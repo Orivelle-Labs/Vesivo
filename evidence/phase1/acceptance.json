@@ -1,0 +1,678 @@
+{
+  "schemaVersion": 1,
+  "product": "Vesivo",
+  "phase": "phase1",
+  "status": "incomplete",
+  "cli": {
+    "version": "1.0.100",
+    "lockFile": "config/cli-lock.json"
+  },
+  "cases": [
+    {
+      "id": "cli_contract",
+      "purpose": "Locked CLI version, source, help/schema, output envelope and safe dry-run",
+      "validationType": "dry_run",
+      "cliVersion": "1.0.100",
+      "status": "passed",
+      "bindingAlias": null,
+      "chatAlias": null,
+      "inputSummary": "Fixed official binary, help/schema inspection and actual offline send/reply dry-run.",
+      "actualResult": "Locked v1.0.100 artifact/binary hashes verified; actual send/reply dry-run passed. Selected schema methods are unavailable and documented, not treated as coverage.",
+      "evidence": [
+        {
+          "kind": "public",
+          "path": "evidence/phase1/cli-probe.json",
+          "summary": "Locked v1.0.100 artifact/binary hashes verified; actual send/reply dry-run passed. Selected schema methods are unavailable and documented, not treated as coverage."
+        },
+        {
+          "kind": "public",
+          "path": "evidence/phase1/offline-run.json",
+          "summary": "71 offline tests passed; no real account operation."
+        }
+      ],
+      "limitations": [
+        "Local simulation or offline dry-run only; not real tenant acceptance."
+      ]
+    },
+    {
+      "id": "auth_identity",
+      "purpose": "Authorized real user identity and stable tenant/application binding",
+      "validationType": "real_read",
+      "cliVersion": "1.0.100",
+      "status": "pending",
+      "bindingAlias": null,
+      "chatAlias": null,
+      "inputSummary": "Not executed. Await explicit owner account/application and credential-write permission, then selected chat/read/write approvals.",
+      "actualResult": null,
+      "evidence": [],
+      "limitations": [
+        "No real account login, chat discovery, history/incremental read or send performed."
+      ]
+    },
+    {
+      "id": "credential_isolation",
+      "purpose": "Actual config/data/Keychain isolation and refresh limitations",
+      "validationType": "real_read",
+      "cliVersion": "1.0.100",
+      "status": "pending",
+      "bindingAlias": null,
+      "chatAlias": null,
+      "inputSummary": "Not executed. Await explicit owner account/application and credential-write permission, then selected chat/read/write approvals.",
+      "actualResult": null,
+      "evidence": [],
+      "limitations": [
+        "No real account login, chat discovery, history/incremental read or send performed."
+      ]
+    },
+    {
+      "id": "discovery_p2p",
+      "purpose": "Existing private chats, explicit user identity and pagination completeness",
+      "validationType": "real_read",
+      "cliVersion": "1.0.100",
+      "status": "pending",
+      "bindingAlias": null,
+      "chatAlias": null,
+      "inputSummary": "Not executed. Await explicit owner account/application and credential-write permission, then selected chat/read/write approvals.",
+      "actualResult": null,
+      "evidence": [],
+      "limitations": [
+        "No real account login, chat discovery, history/incremental read or send performed."
+      ]
+    },
+    {
+      "id": "discovery_group",
+      "purpose": "Existing groups, explicit user identity and pagination completeness",
+      "validationType": "real_read",
+      "cliVersion": "1.0.100",
+      "status": "pending",
+      "bindingAlias": null,
+      "chatAlias": null,
+      "inputSummary": "Not executed. Await explicit owner account/application and credential-write permission, then selected chat/read/write approvals.",
+      "actualResult": null,
+      "evidence": [],
+      "limitations": [
+        "No real account login, chat discovery, history/incremental read or send performed."
+      ]
+    },
+    {
+      "id": "history_p2p",
+      "purpose": "Bounded history of the selected private chat, baseline only",
+      "validationType": "real_read",
+      "cliVersion": "1.0.100",
+      "status": "pending",
+      "bindingAlias": null,
+      "chatAlias": null,
+      "inputSummary": "Not executed. Await explicit owner account/application and credential-write permission, then selected chat/read/write approvals.",
+      "actualResult": null,
+      "evidence": [],
+      "limitations": [
+        "No real account login, chat discovery, history/incremental read or send performed."
+      ]
+    },
+    {
+      "id": "history_group",
+      "purpose": "Bounded history of the selected group, baseline only",
+      "validationType": "real_read",
+      "cliVersion": "1.0.100",
+      "status": "pending",
+      "bindingAlias": null,
+      "chatAlias": null,
+      "inputSummary": "Not executed. Await explicit owner account/application and credential-write permission, then selected chat/read/write approvals.",
+      "actualResult": null,
+      "evidence": [],
+      "limitations": [
+        "No real account login, chat discovery, history/incremental read or send performed."
+      ]
+    },
+    {
+      "id": "incremental_p2p",
+      "purpose": "New message acquisition in the selected private chat",
+      "validationType": "real_read",
+      "cliVersion": "1.0.100",
+      "status": "pending",
+      "bindingAlias": null,
+      "chatAlias": null,
+      "inputSummary": "Not executed. Await explicit owner account/application and credential-write permission, then selected chat/read/write approvals.",
+      "actualResult": null,
+      "evidence": [],
+      "limitations": [
+        "No real account login, chat discovery, history/incremental read or send performed."
+      ]
+    },
+    {
+      "id": "incremental_group",
+      "purpose": "New message acquisition in the selected group",
+      "validationType": "real_read",
+      "cliVersion": "1.0.100",
+      "status": "pending",
+      "bindingAlias": null,
+      "chatAlias": null,
+      "inputSummary": "Not executed. Await explicit owner account/application and credential-write permission, then selected chat/read/write approvals.",
+      "actualResult": null,
+      "evidence": [],
+      "limitations": [
+        "No real account login, chat discovery, history/incremental read or send performed."
+      ]
+    },
+    {
+      "id": "send_p2p",
+      "purpose": "Approved ordinary private-chat send and platform readback verification",
+      "validationType": "real_write",
+      "cliVersion": "1.0.100",
+      "status": "pending",
+      "bindingAlias": null,
+      "chatAlias": null,
+      "inputSummary": "Not executed. Await explicit owner account/application and credential-write permission, then selected chat/read/write approvals.",
+      "actualResult": null,
+      "evidence": [],
+      "limitations": [
+        "No real account login, chat discovery, history/incremental read or send performed."
+      ]
+    },
+    {
+      "id": "reply_p2p",
+      "purpose": "Approved original-message private-chat reply and relationship verification",
+      "validationType": "real_write",
+      "cliVersion": "1.0.100",
+      "status": "pending",
+      "bindingAlias": null,
+      "chatAlias": null,
+      "inputSummary": "Not executed. Await explicit owner account/application and credential-write permission, then selected chat/read/write approvals.",
+      "actualResult": null,
+      "evidence": [],
+      "limitations": [
+        "No real account login, chat discovery, history/incremental read or send performed."
+      ]
+    },
+    {
+      "id": "send_group",
+      "purpose": "Approved ordinary group send and platform readback verification",
+      "validationType": "real_write",
+      "cliVersion": "1.0.100",
+      "status": "pending",
+      "bindingAlias": null,
+      "chatAlias": null,
+      "inputSummary": "Not executed. Await explicit owner account/application and credential-write permission, then selected chat/read/write approvals.",
+      "actualResult": null,
+      "evidence": [],
+      "limitations": [
+        "No real account login, chat discovery, history/incremental read or send performed."
+      ]
+    },
+    {
+      "id": "reply_group",
+      "purpose": "Approved original-message group reply and relationship verification",
+      "validationType": "real_write",
+      "cliVersion": "1.0.100",
+      "status": "pending",
+      "bindingAlias": null,
+      "chatAlias": null,
+      "inputSummary": "Not executed. Await explicit owner account/application and credential-write permission, then selected chat/read/write approvals.",
+      "actualResult": null,
+      "evidence": [],
+      "limitations": [
+        "No real account login, chat discovery, history/incremental read or send performed."
+      ]
+    },
+    {
+      "id": "poll_measurements",
+      "purpose": "Measured chat count, interval, requests, discovery latency and rate-limit observations",
+      "validationType": "real_read",
+      "cliVersion": "1.0.100",
+      "status": "pending",
+      "bindingAlias": null,
+      "chatAlias": null,
+      "inputSummary": "Not executed. Await explicit owner account/application and credential-write permission, then selected chat/read/write approvals.",
+      "actualResult": null,
+      "evidence": [],
+      "limitations": [
+        "No real account login, chat discovery, history/incremental read or send performed."
+      ]
+    },
+    {
+      "id": "fault_time_pagination",
+      "purpose": "Seconds/milliseconds, exclusive bounds, equal timestamps, complete pagination",
+      "validationType": "local_simulation",
+      "cliVersion": "1.0.100",
+      "status": "passed",
+      "bindingAlias": null,
+      "chatAlias": null,
+      "inputSummary": "Synthetic second/millisecond boundaries, same-time messages and all pages.",
+      "actualResult": "Strict-boundary fixtures, full paging and fixed-cutoff recovery passed; real endpoint inclusion remains unverified.",
+      "evidence": [
+        {
+          "kind": "public",
+          "path": "test/state/poller.test.js",
+          "summary": "Strict-boundary fixtures, full paging and fixed-cutoff recovery passed; real endpoint inclusion remains unverified."
+        },
+        {
+          "kind": "public",
+          "path": "evidence/phase1/offline-run.json",
+          "summary": "71 offline tests passed; no real account operation."
+        }
+      ],
+      "limitations": [
+        "Local simulation or offline dry-run only; not real tenant acceptance."
+      ]
+    },
+    {
+      "id": "fault_duplicate_overlap",
+      "purpose": "Overlapping reads and duplicate message IDs do not duplicate delivery",
+      "validationType": "local_simulation",
+      "cliVersion": "1.0.100",
+      "status": "passed",
+      "bindingAlias": null,
+      "chatAlias": null,
+      "inputSummary": "Synthetic duplicate IDs within pages and overlap windows.",
+      "actualResult": "Repeated pulls do not duplicate stored/delivered IDs; baseline classification remains stable.",
+      "evidence": [
+        {
+          "kind": "public",
+          "path": "test/state/poller.test.js",
+          "summary": "Repeated pulls do not duplicate stored/delivered IDs; baseline classification remains stable."
+        },
+        {
+          "kind": "public",
+          "path": "evidence/phase1/offline-run.json",
+          "summary": "71 offline tests passed; no real account operation."
+        }
+      ],
+      "limitations": [
+        "Local simulation or offline dry-run only; not real tenant acceptance."
+      ]
+    },
+    {
+      "id": "fault_concurrent_insert",
+      "purpose": "Bounded windows and overlap recover additions during pagination",
+      "validationType": "local_simulation",
+      "cliVersion": "1.0.100",
+      "status": "passed",
+      "bindingAlias": null,
+      "chatAlias": null,
+      "inputSummary": "Synthetic additions during snapshot pagination and later overlap.",
+      "actualResult": "Bounded windows and subsequent overlap recover tested additions without cursor loss.",
+      "evidence": [
+        {
+          "kind": "public",
+          "path": "test/state/poller.test.js",
+          "summary": "Bounded windows and subsequent overlap recover tested additions without cursor loss."
+        },
+        {
+          "kind": "public",
+          "path": "evidence/phase1/offline-run.json",
+          "summary": "71 offline tests passed; no real account operation."
+        }
+      ],
+      "limitations": [
+        "Local simulation or offline dry-run only; not real tenant acceptance."
+      ]
+    },
+    {
+      "id": "fault_network_recovery",
+      "purpose": "Network failure preserves durable cursor and supports bounded recovery",
+      "validationType": "local_simulation",
+      "cliVersion": "1.0.100",
+      "status": "passed",
+      "bindingAlias": null,
+      "chatAlias": null,
+      "inputSummary": "Controlled network failures, bounded retries and incomplete windows.",
+      "actualResult": "Failed windows do not commit partial messages or advance progress; bounded recovery passed.",
+      "evidence": [
+        {
+          "kind": "public",
+          "path": "test/state/poller.test.js",
+          "summary": "Failed windows do not commit partial messages or advance progress; bounded recovery passed."
+        },
+        {
+          "kind": "public",
+          "path": "evidence/phase1/offline-run.json",
+          "summary": "71 offline tests passed; no real account operation."
+        }
+      ],
+      "limitations": [
+        "Local simulation or offline dry-run only; not real tenant acceptance."
+      ]
+    },
+    {
+      "id": "fault_restart",
+      "purpose": "Process restart resumes durable messages/cursor and unresolved sends",
+      "validationType": "local_simulation",
+      "cliVersion": "1.0.100",
+      "status": "passed",
+      "bindingAlias": null,
+      "chatAlias": null,
+      "inputSummary": "Local SQLite reopen and controlled Node subprocess SIGKILL; no tenant connection.",
+      "actualResult": "Durable messages/cursor/UUID survive; in-flight send becomes unknown and is never resent.",
+      "evidence": [
+        {
+          "kind": "public",
+          "path": "test/state/send.test.js",
+          "summary": "Durable messages/cursor/UUID survive; in-flight send becomes unknown and is never resent."
+        },
+        {
+          "kind": "public",
+          "path": "evidence/phase1/offline-run.json",
+          "summary": "71 offline tests passed; no real account operation."
+        }
+      ],
+      "limitations": [
+        "Local simulation or offline dry-run only; not real tenant acceptance."
+      ]
+    },
+    {
+      "id": "fault_permission_auth",
+      "purpose": "Missing scopes and expired authorization remain diagnostic and stop progress",
+      "validationType": "local_simulation",
+      "cliVersion": "1.0.100",
+      "status": "passed",
+      "bindingAlias": null,
+      "chatAlias": null,
+      "inputSummary": "Synthetic missing scopes and expired authorization envelopes.",
+      "actualResult": "Structured diagnostics stop progress without retrying denied reads; owner grants reject invalid scope/date/binding.",
+      "evidence": [
+        {
+          "kind": "public",
+          "path": "test/cli/adapter.test.js",
+          "summary": "Structured diagnostics stop progress without retrying denied reads; owner grants reject invalid scope/date/binding."
+        },
+        {
+          "kind": "public",
+          "path": "evidence/phase1/offline-run.json",
+          "summary": "71 offline tests passed; no real account operation."
+        }
+      ],
+      "limitations": [
+        "Local simulation or offline dry-run only; not real tenant acceptance."
+      ]
+    },
+    {
+      "id": "fault_rate_limit",
+      "purpose": "Rate-limit retry delay, retry bound and polling cancellation",
+      "validationType": "local_simulation",
+      "cliVersion": "1.0.100",
+      "status": "passed",
+      "bindingAlias": null,
+      "chatAlias": null,
+      "inputSummary": "Synthetic rate-limit failures, Retry-After, retry ceiling and abort.",
+      "actualResult": "Backoff and cancellation passed; an advertised delay above budget stops without premature retry. No real rate limit manufactured.",
+      "evidence": [
+        {
+          "kind": "public",
+          "path": "test/state/poller.test.js",
+          "summary": "Backoff and cancellation passed; an advertised delay above budget stops without premature retry. No real rate limit manufactured."
+        },
+        {
+          "kind": "public",
+          "path": "evidence/phase1/offline-run.json",
+          "summary": "71 offline tests passed; no real account operation."
+        }
+      ],
+      "limitations": [
+        "Local simulation or offline dry-run only; not real tenant acceptance."
+      ]
+    },
+    {
+      "id": "fault_send_unknown",
+      "purpose": "Unknown write outcomes are durable and never unconditionally resent",
+      "validationType": "local_simulation",
+      "cliVersion": "1.0.100",
+      "status": "passed",
+      "bindingAlias": null,
+      "chatAlias": null,
+      "inputSummary": "Synthetic lost success, server_error and partial receipt; platform stub persists a message.",
+      "actualResult": "Unknown remains durable with no auto-resend; returned ID is retained and strict readback can verify it. Candidate association requires owner.",
+      "evidence": [
+        {
+          "kind": "public",
+          "path": "test/validation/adapter-state-integration.test.mjs",
+          "summary": "Unknown remains durable with no auto-resend; returned ID is retained and strict readback can verify it. Candidate association requires owner."
+        },
+        {
+          "kind": "public",
+          "path": "evidence/phase1/offline-run.json",
+          "summary": "71 offline tests passed; no real account operation."
+        }
+      ],
+      "limitations": [
+        "Local simulation or offline dry-run only; not real tenant acceptance."
+      ]
+    },
+    {
+      "id": "send_records",
+      "purpose": "Immutable operation IDs, platform idempotency keys and verified send records",
+      "validationType": "local_simulation",
+      "cliVersion": "1.0.100",
+      "status": "passed",
+      "bindingAlias": null,
+      "chatAlias": null,
+      "inputSummary": "Exact single-use synthetic owner grants and immutable logical operations.",
+      "actualResult": "Persistent UUID/approval/op records prevent redispatch; reply parent routing and readback are checked.",
+      "evidence": [
+        {
+          "kind": "public",
+          "path": "test/state/send.test.js",
+          "summary": "Persistent UUID/approval/op records prevent redispatch; reply parent routing and readback are checked."
+        },
+        {
+          "kind": "public",
+          "path": "evidence/phase1/offline-run.json",
+          "summary": "71 offline tests passed; no real account operation."
+        }
+      ],
+      "limitations": [
+        "Local simulation or offline dry-run only; not real tenant acceptance."
+      ]
+    },
+    {
+      "id": "self_echo",
+      "purpose": "Known send IDs identify agent echoes; other self messages stay unattributed",
+      "validationType": "local_simulation",
+      "cliVersion": "1.0.100",
+      "status": "passed",
+      "bindingAlias": null,
+      "chatAlias": null,
+      "inputSummary": "Synthetic sent IDs return through message polling under the same user sender.",
+      "actualResult": "Known matching send records classify agent_echo; unrelated self messages remain self_unattributed.",
+      "evidence": [
+        {
+          "kind": "public",
+          "path": "test/validation/adapter-state-integration.test.mjs",
+          "summary": "Known matching send records classify agent_echo; unrelated self messages remain self_unattributed."
+        },
+        {
+          "kind": "public",
+          "path": "evidence/phase1/offline-run.json",
+          "summary": "71 offline tests passed; no real account operation."
+        }
+      ],
+      "limitations": [
+        "Local simulation or offline dry-run only; not real tenant acceptance."
+      ]
+    },
+    {
+      "id": "account_isolation",
+      "purpose": "Tenant/user/app/config bindings isolate cursors, selections and operations",
+      "validationType": "local_simulation",
+      "cliVersion": "1.0.100",
+      "status": "passed",
+      "bindingAlias": null,
+      "chatAlias": null,
+      "inputSummary": "Synthetic tenant/user/app/config switches and changed read grants.",
+      "actualResult": "Full binding isolates cursor/operation state; mismatched discovery and read grants fail closed.",
+      "evidence": [
+        {
+          "kind": "public",
+          "path": "test/validation/main-boundaries.test.mjs",
+          "summary": "Full binding isolates cursor/operation state; mismatched discovery and read grants fail closed."
+        },
+        {
+          "kind": "public",
+          "path": "evidence/phase1/offline-run.json",
+          "summary": "71 offline tests passed; no real account operation."
+        }
+      ],
+      "limitations": [
+        "Local simulation or offline dry-run only; not real tenant acceptance."
+      ]
+    },
+    {
+      "id": "independent_review",
+      "purpose": "Independent review completed and acceptance-impacting findings fixed",
+      "validationType": "local_simulation",
+      "cliVersion": "1.0.100",
+      "status": "passed",
+      "bindingAlias": null,
+      "chatAlias": null,
+      "inputSummary": "Subagent C reviewed CLI/state/poller/send/main and recorded reproduced defects.",
+      "actualResult": "R01-R10 resolved and targeted independent 9/9 regressions passed; engineering review only, no real acceptance.",
+      "evidence": [
+        {
+          "kind": "public",
+          "path": "docs/phase1/validation-review.md",
+          "summary": "R01-R10 resolved and targeted independent 9/9 regressions passed; engineering review only, no real acceptance."
+        },
+        {
+          "kind": "public",
+          "path": "evidence/phase1/offline-run.json",
+          "summary": "71 offline tests passed; no real account operation."
+        }
+      ],
+      "limitations": [
+        "Local simulation or offline dry-run only; not real tenant acceptance."
+      ]
+    },
+    {
+      "id": "design_archive",
+      "purpose": "Final approved ink-blue source and design constraints versioned without redesign",
+      "validationType": "local_simulation",
+      "cliVersion": "1.0.100",
+      "status": "passed",
+      "bindingAlias": null,
+      "chatAlias": null,
+      "inputSummary": "Copied eight final approved files without edits, preserved original worktree.",
+      "actualResult": "All archived SHA-256 values verified; preview examples have no authorization or acceptance effect.",
+      "evidence": [
+        {
+          "kind": "public",
+          "path": "design/approved/ink-blue/manifest.json",
+          "summary": "All archived SHA-256 values verified; preview examples have no authorization or acceptance effect."
+        },
+        {
+          "kind": "public",
+          "path": "evidence/phase1/offline-run.json",
+          "summary": "71 offline tests passed; no real account operation."
+        }
+      ],
+      "limitations": [
+        "Local simulation or offline dry-run only; not real tenant acceptance."
+      ]
+    },
+    {
+      "id": "handoff_contract",
+      "purpose": "Reusable interfaces, repeatable commands and accurate stage-two handoff",
+      "validationType": "local_simulation",
+      "cliVersion": "1.0.100",
+      "status": "passed",
+      "bindingAlias": null,
+      "chatAlias": null,
+      "inputSummary": "Public types, version/permission/state contracts, repeatable runbook and exact design source.",
+      "actualResult": "Interfaces and handoff documents are versioned; real prerequisites and phase-two boundary are explicit.",
+      "evidence": [
+        {
+          "kind": "public",
+          "path": "docs/phase1/handoff.md",
+          "summary": "Interfaces and handoff documents are versioned; real prerequisites and phase-two boundary are explicit."
+        },
+        {
+          "kind": "public",
+          "path": "evidence/phase1/offline-run.json",
+          "summary": "71 offline tests passed; no real account operation."
+        }
+      ],
+      "limitations": [
+        "Local simulation or offline dry-run only; not real tenant acceptance."
+      ]
+    }
+  ],
+  "review": {
+    "status": "passed",
+    "reviewer": "subagent-C",
+    "independent": true,
+    "findings": [
+      {
+        "id": "R01",
+        "status": "fixed",
+        "affectsAcceptance": true,
+        "resolutionEvidence": "docs/phase1/validation-review.md and linked regression tests"
+      },
+      {
+        "id": "R02",
+        "status": "fixed",
+        "affectsAcceptance": true,
+        "resolutionEvidence": "docs/phase1/validation-review.md and linked regression tests"
+      },
+      {
+        "id": "R03",
+        "status": "fixed",
+        "affectsAcceptance": true,
+        "resolutionEvidence": "docs/phase1/validation-review.md and linked regression tests"
+      },
+      {
+        "id": "R04",
+        "status": "fixed",
+        "affectsAcceptance": true,
+        "resolutionEvidence": "docs/phase1/validation-review.md and linked regression tests"
+      },
+      {
+        "id": "R05",
+        "status": "fixed",
+        "affectsAcceptance": true,
+        "resolutionEvidence": "docs/phase1/validation-review.md and linked regression tests"
+      },
+      {
+        "id": "R06",
+        "status": "fixed",
+        "affectsAcceptance": true,
+        "resolutionEvidence": "docs/phase1/validation-review.md and linked regression tests"
+      },
+      {
+        "id": "R07",
+        "status": "fixed",
+        "affectsAcceptance": true,
+        "resolutionEvidence": "docs/phase1/validation-review.md and linked regression tests"
+      },
+      {
+        "id": "R08",
+        "status": "fixed",
+        "affectsAcceptance": true,
+        "resolutionEvidence": "docs/phase1/validation-review.md and linked regression tests"
+      },
+      {
+        "id": "R09",
+        "status": "fixed",
+        "affectsAcceptance": true,
+        "resolutionEvidence": "docs/phase1/validation-review.md and linked regression tests"
+      },
+      {
+        "id": "R10",
+        "status": "fixed",
+        "affectsAcceptance": true,
+        "resolutionEvidence": "docs/phase1/validation-review.md and linked regression tests"
+      }
+    ]
+  },
+  "measurements": {
+    "status": "pending",
+    "validationType": "real_read",
+    "chatCount": null,
+    "pollIntervalMs": null,
+    "durationMs": null,
+    "requestCount": null,
+    "discoveredMessageCount": null,
+    "discoveryLatencyMs": [],
+    "rateLimitObserved": null,
+    "recoverySummary": null,
+    "requestCountScope": "Pending real run; message-list request count must remain distinct from identity, send/readback and unobserved CLI internal refresh requests."
+  },
+  "note": "Engineering implemented, 71 offline tests passed and independent engineering review passed. All 13 real acceptance requirements and actual measurements remain pending. No develop merge or goal completion."
+}

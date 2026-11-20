@@ -1,0 +1,16 @@
+{
+  "version": "1.0.100",
+  "tag": "v1.0.100",
+  "platform": "darwin-arm64",
+  "sourceRepository": "https://github.com/larksuite/cli",
+  "sourceRevision": "ac22a60a23d66c37d43a7ec6d9e99b99a4320356",
+  "releaseUrl": "https://github.com/larksuite/cli/releases/tag/v1.0.100",
+  "artifact": {
+    "url": "https://github.com/larksuite/cli/releases/download/v1.0.100/lark-cli-1.0.100-darwin-arm64.tar.gz",
+    "sha256": "d068a27f608335016a8a7fb1b3cd1fccfb96bda92075a027e2bf1c4c23134e30"
+  },
+  "binary": { "sha256": "eb2c76160059bd76ed91946a9d2e7f93f6b6d455df0c7b084bb9d8abf6fb1c78" },
+  "license": "MIT",
+  "verifiedOn": "2026-11-21",
+  "probe": "version/help/schema and dry-run only; no user authorization or live API acceptance"
+}

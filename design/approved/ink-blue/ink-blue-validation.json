@@ -1,0 +1,80 @@
+{
+  "palette": "灰白与石墨 · 墨蓝",
+  "markupMatchesBaseline": true,
+  "nonColorCssMatchesBaseline": true,
+  "geometryMatchesBaseline": [
+    "overview",
+    "conversations",
+    "tasks",
+    "memory",
+    "settings"
+  ],
+  "contrast": {
+    "light": [
+      {
+        "selector": ".vs-attention .vs-primary",
+        "foreground": "rgb(255, 255, 255)",
+        "background": "rgb(55, 90, 125)",
+        "ratio": 7.19
+      },
+      {
+        "selector": ".vs-nav-item.is-active",
+        "foreground": "rgb(55, 90, 125)",
+        "background": "color(srgb 0.929412 0.941765 0.954118)",
+        "ratio": 6.29
+      },
+      {
+        "selector": ".vs-nav-item[data-page=conversations]",
+        "foreground": "rgb(98, 107, 118)",
+        "background": "rgb(241, 242, 244)",
+        "ratio": 4.83
+      },
+      {
+        "selector": ".vs-page-heading p",
+        "foreground": "rgb(98, 107, 118)",
+        "background": "rgb(248, 249, 251)",
+        "ratio": 5.13
+      },
+      {
+        "selector": ".vs-summary-intro",
+        "foreground": "rgb(98, 107, 118)",
+        "background": "rgb(255, 255, 255)",
+        "ratio": 5.41
+      }
+    ],
+    "dark": [
+      {
+        "selector": ".vs-attention .vs-primary",
+        "foreground": "rgb(20, 32, 44)",
+        "background": "rgb(151, 169, 187)",
+        "ratio": 6.84
+      },
+      {
+        "selector": ".vs-nav-item.is-active",
+        "foreground": "rgb(151, 169, 187)",
+        "background": "color(srgb 0.178196 0.198824 0.22302)",
+        "ratio": 5.3
+      },
+      {
+        "selector": ".vs-nav-item[data-page=conversations]",
+        "foreground": "rgb(170, 179, 188)",
+        "background": "rgb(23, 26, 30)",
+        "ratio": 8.22
+      },
+      {
+        "selector": ".vs-page-heading p",
+        "foreground": "rgb(170, 179, 188)",
+        "background": "rgb(27, 30, 34)",
+        "ratio": 7.87
+      },
+      {
+        "selector": ".vs-summary-intro",
+        "foreground": "rgb(170, 179, 188)",
+        "background": "rgb(35, 39, 44)",
+        "ratio": 7.07
+      }
+    ]
+  },
+  "errors": [],
+  "externalRequests": []
+}
