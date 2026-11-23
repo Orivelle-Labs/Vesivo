@@ -50,6 +50,7 @@ test('the actual worker JSONL path starts under a system-only PATH, stays offlin
 test('the actual worker rejects malformed/oversized input and write/generic methods without echoing untrusted payloads', { timeout: 5000 }, async t => {
   const worker = launch(t, isolatedDirectory(t, 'worker-input'));
   assert.equal((await worker.raw('SYNTHETIC_DO_NOT_LOG', 'invalid')).ok, false);
+  for (const input of ['null', 'true', '1', '[]']) assert.equal((await worker.raw(input, 'invalid')).ok, false);
   assert.equal((await worker.raw('x'.repeat(65537), 'invalid')).ok, false);
   for (const method of ['messages.send', 'replyText', 'shell', 'api']) assert.equal((await worker.call(method, { text: 'SYNTHETIC_DO_NOT_LOG', argv: ['logout'] })).ok, false);
   assert.equal((await worker.call('snapshot')).data.writesEnabled, false);

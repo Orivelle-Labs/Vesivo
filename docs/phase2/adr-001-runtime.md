@@ -10,7 +10,7 @@ worker 使用版本化 `client.sqlite` 保存连接尝试、完整绑定、发�
 
 IPC 是 JSONL 请求/响应及 `vesivo://state` 状态事件。公开类型为 `shared/ipc.ts`；原生只接受产品方法白名单，worker 再校验字段、revision、requestId 与当前完整绑定。原生消费内部官方授权 URL effect，前端不能传入浏览器 URL、CLI argv、文件路径或 HTTP API route。模型、聊天文本无授权写入入口。调用参数内的模型 endpoint 仅供固定 OpenAI Chat Completions 请求，禁重定向，不作为 shell/浏览器能力。
 
-连接创建/登录均由用户图形操作发起。取消、重启及迟到结果用持久 session/attempt/revision 防止覆盖新决定；不 logout/revoke，不自动重复创建。读取只在用户签发的新有限许可下手动启动单窗口；所有请求、重试先从持久事务预留，失败/取消不退窗口或请求额度，失败不推进一期游标。睡眠/暂停/撤销取消在途并阻止新窗口，恢复不新增许可。第二阶段原生/worker 两层没有真实消息写入方法。
+连接创建/登录均由用户图形操作发起。取消、重启及迟到结果用持久 session/attempt/revision 防止覆盖新决定；不 logout/revoke，不自动重复创建。读取只在用户签发的新有限许可下手动启动单窗口；每次消息分页调用及本应用重试先从持久事务预留，失败/取消不退窗口或请求额度，失败不推进一期游标。请求额度的单位是 `listMessages` 尝试，不包含每窗绑定身份核验或官方 CLI 内部凭据/网络交互，不声称全部 HTTP 流量上限。睡眠/暂停/撤销取消在途并阻止新窗口，恢复不新增许可。第二阶段原生/worker 两层没有真实消息写入方法。
 
 生产默认数据位置为 macOS Application Support/Vesivo；开发和验收通过宿主启动时的 VESIVO_DATA_DIR 指向项目隔离目录，renderer 无权设路径。不会重定义 HOME；官方 CLI 的 Keychain/共享加密凭据仍可能共享，GUI 明示。实际触碰共享凭据需本轮明确许可。
 

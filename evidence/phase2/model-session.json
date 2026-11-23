@@ -1,0 +1,65 @@
+{
+  "schemaVersion": 1,
+  "phase": 2,
+  "recordedAt": "2026-11-23T08:28:44.935Z",
+  "status": "passed",
+  "sources": [
+    "native"
+  ],
+  "scope": "User-approved dedicated Vesivo test Keychain service and synthetic key; loopback HTTP substitute only.",
+  "observedBy": "Root GUI execution and local fixture/native SQLite inspection",
+  "flow": [
+    {
+      "action": "GUI save",
+      "observed": "Synthetic key and loopback endpoint saved; key input cleared and only configured status shown; no request on save."
+    },
+    {
+      "action": "GUI explicit connection test",
+      "observed": "Fixed minimal Chat Completions request succeeded."
+    },
+    {
+      "action": "GUI modify",
+      "observed": "Model name changed while reusing the saved key without reentry."
+    },
+    {
+      "action": "Explicit quit and native restart",
+      "observed": "Model metadata, theme and paused preference persisted; saved key remained masked."
+    },
+    {
+      "action": "GUI connection test after restart",
+      "observed": "Second fixed request succeeded with the stored key and modified model name."
+    },
+    {
+      "action": "GUI delete",
+      "observed": "Model metadata and owned model credential rows became zero; dedicated system Keychain lookup later found no entries."
+    }
+  ],
+  "fixture": {
+    "requestCount": 2,
+    "validRequests": 2,
+    "authFailures": 0,
+    "protocolFailures": 0,
+    "invalidRequests": 0,
+    "transport": "HTTP IPv4 loopback only",
+    "expectedPrompt": "Reply OK.",
+    "outputTokenLimit": 1,
+    "chatContentIncluded": false,
+    "serverStopped": true
+  },
+  "keyStorage": {
+    "actualMacOSKeychainUsed": true,
+    "secretValuePublished": false,
+    "secretReturnedToRenderer": false,
+    "ordinarySQLiteContainsKey": false,
+    "remainingModelConfigurations": 0,
+    "remainingOwnedModelKeys": 0,
+    "deletionVerified": true
+  },
+  "remoteModel": {
+    "status": "not_run",
+    "actualCalls": 0,
+    "reason": "Owner chose to retain the real endpoint validation gap."
+  },
+  "implementationScope": "Subsequent changes only refined connection failure classification and cleared an obsolete connection prompt; model, credential, HTTP and persistence implementation unchanged.",
+  "screenshot": "evidence/phase2/screenshots/model-local-success.jpg"
+}

@@ -1,0 +1,42 @@
+{
+  "schemaVersion": 1,
+  "phase": 2,
+  "evidenceType": "offline",
+  "status": "passed",
+  "checkedAt": "2026-11-23T09:31:32.213Z",
+  "command": "node --no-warnings --test --test-reporter=tap test/phase2/*.test.mjs",
+  "nodeVersion": "v24.18.0",
+  "sourceRevision": "76560a1ddd719380a0437a0b135f0ee6d85d8aab",
+  "sourceDirty": false,
+  "sourceDigestSha256": "14532793148dbd5d9ad1240bad15280af56dfe5aa7802c6a3e4f1fa6636ba485",
+  "durationMs": 1382,
+  "counts": {
+    "tests": 58,
+    "passed": 58,
+    "failed": 0,
+    "cancelled": 0,
+    "skipped": 0,
+    "todo": 0
+  },
+  "files": [
+    "test/phase2/acceptance-report.test.mjs",
+    "test/phase2/bundle-integrity.test.mjs",
+    "test/phase2/client-database.test.mjs",
+    "test/phase2/client-service.test.mjs",
+    "test/phase2/connection-output.test.mjs",
+    "test/phase2/provisioning.test.mjs",
+    "test/phase2/worker-process.test.mjs"
+  ],
+  "scope": "Actual client service/worker and locked contract code, synthetic adapters, secure-memory substitutes and isolated project data only.",
+  "realOperations": {
+    "feishuCalls": 0,
+    "remoteModelCalls": 0,
+    "keychainOperations": 0,
+    "sentMessages": 0
+  },
+  "limitations": [
+    "Does not prove macOS app launch or lifecycle.",
+    "Does not prove actual Keychain or real Feishu/model connection.",
+    "Subprocess raw output and fixture bodies are intentionally not published."
+  ]
+}

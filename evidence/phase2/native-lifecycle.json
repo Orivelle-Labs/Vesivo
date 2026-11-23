@@ -1,0 +1,125 @@
+{
+  "schemaVersion": 1,
+  "phase": 2,
+  "recordedAt": "2026-11-23T09:46:07.845Z",
+  "status": "passed",
+  "sources": [
+    "native"
+  ],
+  "environment": {
+    "architecture": "arm64",
+    "actualMacOSVersion": "27.2.1",
+    "minimumDeclaredMacOSVersion": "15.0",
+    "testedOnMacOS15": false
+  },
+  "launch": {
+    "productionAppObserved": true,
+    "viteRunning": false,
+    "managedRuntimeVersions": {
+      "node": "24.18.0",
+      "cli": "1.0.100"
+    },
+    "controlledPath": "/usr/bin:/bin",
+    "projectDataDirectory": true,
+    "acceptanceProfile": "Only the acceptance app Info.plist adds VESIVO_DATA_DIR and system-only PATH; delivery has identical executable/resources and no test environment.",
+    "finalBuildRestart": {
+      "status": "passed",
+      "sourceRevision": "3d46d4eb42d0ef4f5219a98741dbd2c85fb9e11a",
+      "nativeBinarySha256": "d55155e51649949b62662b71cb5ae6e4fb8ecd997c5a9d44125bf4cf6760e166",
+      "nativeWindowObserved": true,
+      "productionFrontendUrl": "tauri://localhost",
+      "binaryMatchesFinalArtifact": true,
+      "samePersistedBinding": true,
+      "identityUnverifiedUntilExplicitRestore": true,
+      "noNewIdentityOrDiscoveryOperations": true,
+      "readingGrants": 0,
+      "messageRuns": 0,
+      "windowsReserved": 0,
+      "appearance": "dark",
+      "paused": false,
+      "p2pMetadataRows": 50,
+      "groupMetadataRows": 50,
+      "modelConfigurations": 0,
+      "ownedModelKeys": 0
+    }
+  },
+  "pauseResume": {
+    "actualGuiObserved": true,
+    "persistedAcrossRestart": true
+  },
+  "windowTray": {
+    "closeHidWindow": true,
+    "appRemainedRunning": true,
+    "restore": "User clicked the Vesivo menu-bar icon and restored the window; root observed restored window and same worker.",
+    "sameWorkerAfterRestore": true
+  },
+  "sleepWake": {
+    "userManuallySleptAndWokeMac": true,
+    "actualNativeSleepNotifications": 1,
+    "actualNativeWakeNotifications": 1,
+    "checks": {
+      "actualSleepObserved": true,
+      "actualWakeObserved": true,
+      "sameBinding": true,
+      "sameWorker": true,
+      "pausedPreserved": true,
+      "grantsUnchanged": true,
+      "runsUnchanged": true,
+      "quotaUnchanged": true,
+      "selectedUnchanged": true,
+      "metadataUnchanged": true
+    },
+    "inFlightReadAtSleep": false,
+    "newReadingPermission": false,
+    "automaticReadRequests": 0,
+    "limitation": "Idle lifecycle observed; in-flight cancellation/expiry/quotas are covered separately by actual ClientService offline integration tests."
+  },
+  "exit": {
+    "priorGuiExitObserved": true,
+    "priorKnownNativeAndWorkerReaped": true,
+    "preFinalBuildUserQuit": {
+      "observedAt": "2026-11-23T08:13:12.903Z",
+      "explicitQuit": "user menu/Command-Q confirmation",
+      "processes": [
+        {
+          "role": "native",
+          "status": "reaped"
+        },
+        {
+          "role": "worker",
+          "status": "reaped"
+        }
+      ],
+      "ownerLockRemoved": true
+    },
+    "finalBuildQuit": {
+      "status": "passed",
+      "sourceRevision": "3d46d4eb42d0ef4f5219a98741dbd2c85fb9e11a",
+      "observedAt": "2026-11-23T09:46:07.712Z",
+      "quitMethod": "Root Command-Q with native window unavailable afterward",
+      "native": "reaped",
+      "worker": "reaped",
+      "ownedGroup": "reaped",
+      "ownerLockRemoved": true
+    }
+  },
+  "singleInstance": {
+    "status": "passed",
+    "sourceRevision": "aab33ba09a38438654c42e6ef1c98eaed8d8af32",
+    "method": "Finder double-clicked the same running acceptance app; LaunchServices activated the existing main window.",
+    "sameNativeProcess": true,
+    "sameWorkerProcess": true,
+    "nativeProgramCountBefore": 1,
+    "nativeProgramCountAfter": 1,
+    "workerProgramCountBefore": 1,
+    "workerProgramCountAfter": 1,
+    "measurement": "Only candidates holding the two exact app executable files were inspected; system ThemeWidget file holders were excluded by executable-path comparison.",
+    "laterCodeChange": "Only connection reason cleanup and quota wording changed; Rust lifecycle and frontend control flow/layout unchanged."
+  },
+  "limitations": [
+    "Menu-bar restore and manual sleep are user-assisted native observations, explicitly identified; root directly observed restored window and native event/state receipts.",
+    "CUA temporarily reported locked after sleep. User manually relocked/unlocked, then root directly completed startup, repeated opening, existing identity recovery and explicit exit.",
+    "Window/tray/sleep/model/visual checks and real identity recovery precede the final connection prompt cleanup and quota wording clarification; final new artifact startup/quit and corresponding actual ClientService regression are recorded separately.",
+    "No in-flight real message request was authorized; in-flight cancellation/expiry/quota checks use actual ClientService fixture integration."
+  ]
+}

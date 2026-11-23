@@ -31,6 +31,15 @@ test('OAuth exceptions do not relax malformed or failed process outputs into suc
   }
 });
 
+test('structured CLI login errors on stderr preserve safe network, expiry, policy, storage and DPoP categories', () => {
+  for (const [error, kind] of [[{ type: 'network', subtype: 'network_timeout' }, 'network'], [{ type: 'authentication', subtype: 'token_expired' }, 'expired'], [{ type: 'policy', subtype: 'access_denied' }, 'permission'], [{ type: 'internal', subtype: 'storage' }, 'storage'], [{ type: 'authentication', subtype: 'dpop_key_missing' }, 'auth']]) {
+    const result = parseLoginResult({ stdout: '', stderr: JSON.stringify({ ok: false, error: { ...error, message: 'SYNTHETIC_DIAGNOSTIC_NOT_FOR_GUI' } }), exitCode: 3 });
+    assert.equal(result.ok, false); assert.equal(result.kind, kind);
+    assert.doesNotMatch(JSON.stringify(result), /SYNTHETIC_DIAGNOSTIC_NOT_FOR_GUI/);
+    if (error.subtype === 'dpop_key_missing') assert.equal(result.subtype, 'dpop_key_missing');
+  }
+});
+
 test('browser handoff requires official HTTPS origins and excludes credentials, fragments and other URL schemes', () => {
   assert.ok(officialAuthorizationURL('https://open.feishu.cn/page/cli?user_code=SYNTHETIC&lpv=1.0.100&ocv=1.0.100&from=cli'));
   for (const url of ['http://open.feishu.cn/page/cli', 'https://open.feishu.cn.evil.invalid/page/cli', 'https://evil.invalid/page/cli', 'https://user:pass@open.feishu.cn/page/cli', 'https://open.feishu.cn/page/cli#redirect', 'https://open.feishu.cn:8443/page/cli', 'https://open.feishu.cn/unrelated', 'file:///tmp/config', 'javascript:alert(1)']) assert.equal(officialAuthorizationURL(url), null);

@@ -1,13 +1,13 @@
 @import "tailwindcss";
 
 #vesivo-ui {
-  --vs-ink:light-dark(#252a33,#e8edf2);--vs-sub:light-dark(#626b76,#aab3bc);--vs-dim:light-dark(#66717d,#8e99a4);
-  --vs-paper:light-dark(#fff,#23272c);--vs-canvas:light-dark(#f8f9fb,#1b1e22);--vs-sidebar:light-dark(#f1f2f4,#171a1e);
-  --vs-soft:light-dark(#f1f3f5,#2c3137);--vs-line:light-dark(#e1e5e9,#3b424b);--vs-accent:light-dark(#375a7d,#97a9bb);
-  --vs-accent-ink:light-dark(#fff,#14202c);--vs-tint:light-dark(#e9eef3,#2c3540);
-  --vs-amber:light-dark(#a77732,#e4bb75);--vs-amber-tint:light-dark(#fbf5e9,#352f22);
-  --vs-blue:light-dark(#658fbe,#9cbcdf);--vs-blue-tint:light-dark(#edf2f8,#263443);
-  --vs-shadow:light-dark(0 16px 52px -25px #26334255,0 16px 52px -25px #000a);
+  --vs-ink:#252a33;--vs-sub:#626b76;--vs-dim:#66717d;
+  --vs-paper:#fff;--vs-canvas:#f8f9fb;--vs-sidebar:#f1f2f4;
+  --vs-soft:#f1f3f5;--vs-line:#e1e5e9;--vs-accent:#375a7d;
+  --vs-accent-ink:#fff;--vs-tint:#e9eef3;
+  --vs-amber:#a77732;--vs-amber-tint:#fbf5e9;
+  --vs-blue:#658fbe;--vs-blue-tint:#edf2f8;
+  --vs-shadow:0 16px 52px -25px #26334255;
   font:13px/1.6 -apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC","Microsoft YaHei",sans-serif;
   color:var(--vs-ink);width:100%;--vs-space:1;
 }
@@ -216,7 +216,7 @@
 #vesivo-ui .vs-input-row {display:flex;gap:9px;align-items:center}
 #vesivo-ui .vs-field-help {font-size:9px;color:var(--vs-sub);margin-top:6px;line-height:1.8}
 #vesivo-ui .vs-form-actions {display:flex;gap:8px;align-items:center;margin-top:20px;flex-wrap:wrap}
-#vesivo-ui .vs-overlay {position:absolute;inset:0;z-index:10;display:grid;place-items:center;background:light-dark(#e7e9edbb,#0e1319c9);backdrop-filter:blur(4px);padding:25px;border-radius:inherit}
+#vesivo-ui .vs-overlay {position:absolute;inset:0;z-index:10;display:grid;place-items:center;background:var(--vs-overlay-background);backdrop-filter:blur(4px);padding:25px;border-radius:inherit}
 #vesivo-ui .vs-dialog {width:100%;max-width:425px;border:1px solid var(--vs-line);border-radius:14px;background:var(--vs-paper);box-shadow:0 24px 64px #19212c22;padding:25px;position:relative}
 #vesivo-ui .vs-dialog-close {position:absolute;right:12px;top:12px;background:transparent;padding:4px;display:grid;place-items:center;color:var(--vs-sub);border-radius:5px}
 #vesivo-ui .vs-dialog-close svg {width:14px;height:14px}
@@ -255,7 +255,7 @@
 @media(prefers-reduced-motion:reduce) {#vesivo-ui *{transition:none!important;animation:none!important}}
 
 /* Native viewport adaptation. Approved ink-blue rules above remain unchanged. */
-html,body,#app{margin:0;width:100%;height:100%;overflow:hidden;background:light-dark(#f8f9fb,#1b1e22)}
+html,body,#app{margin:0;width:100%;height:100%;overflow:hidden;background:var(--vs-native-background)}
 #vesivo-ui{height:100%;color-scheme:inherit}
 #vesivo-ui .vs-window{height:100%;border:0;border-radius:0;box-shadow:none}
 #vesivo-ui .vs-main{height:100dvh;overflow:hidden}
@@ -331,3 +331,10 @@ html,body,#app{margin:0;width:100%;height:100%;overflow:hidden;background:light-
 #vesivo-ui .vs-operation-card:last-of-type{border-bottom:0}
 #vesivo-ui .vs-id-list{display:grid;grid-template-columns:65px 1fr;gap:5px;margin:10px 0 0}
 #vesivo-ui .vs-id-list dd{margin:0;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+#vesivo-ui .vs-credential-details{padding:12px 0 0}
+
+/* Explicit approved palette: independent of LightningCSS light-dark helper injection. */
+:root{color-scheme:light;--vs-native-background:#f8f9fb}
+:root[data-vs-theme="dark"]{color-scheme:dark;--vs-native-background:#1b1e22}
+#vesivo-ui{--vs-overlay-background:#e7e9edbb}
+:root[data-vs-theme="dark"] #vesivo-ui{--vs-ink:#e8edf2;--vs-sub:#aab3bc;--vs-dim:#8e99a4;--vs-paper:#23272c;--vs-canvas:#1b1e22;--vs-sidebar:#171a1e;--vs-soft:#2c3137;--vs-line:#3b424b;--vs-accent:#97a9bb;--vs-accent-ink:#14202c;--vs-tint:#2c3540;--vs-amber:#e4bb75;--vs-amber-tint:#352f22;--vs-blue:#9cbcdf;--vs-blue-tint:#263443;--vs-shadow:0 16px 52px -25px #000a;--vs-overlay-background:#0e1319c9}

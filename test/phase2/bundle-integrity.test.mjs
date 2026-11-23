@@ -3,11 +3,18 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { chmodSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { inspectResources, isArm64MachO } from '../../tools/phase2/acceptance-bundle.mjs';
+import { hasDeveloperDependencies, inspectResources, isArm64MachO } from '../../tools/phase2/acceptance-bundle.mjs';
 import { isolatedDirectory } from './fixtures.mjs';
 
 const hash = b => createHash('sha256').update(b).digest('hex');
 const machO = () => { const b = Buffer.alloc(32); b.writeUInt32LE(0xfeedfacf); b.writeUInt32LE(0x0100000c, 4); return b; };
+test('otool executable heading under a developer path is allowed while an actual Homebrew dylib dependency is denied', () => {
+  const heading = '/Users/synthetic/Project With Spaces/Vesivo.app/Contents/MacOS/vesivo:\n';
+  const system = '\t/System/Library/Frameworks/AppKit.framework/Versions/C/AppKit (compatibility version 45.0.0, current version 2778.0.0)\n\t/usr/lib/libSystem.B.dylib (compatibility version 1.0.0, current version 1351.0.0)\n';
+  assert.equal(hasDeveloperDependencies(heading + system), false);
+  assert.equal(hasDeveloperDependencies(heading + system + '\t/opt/homebrew/opt/example/lib/libexample.dylib (compatibility version 1.0.0, current version 1.0.0)\n'), true);
+  assert.equal(hasDeveloperDependencies(heading + '\t/Users/synthetic/local/lib.dylib (compatibility version 1.0.0, current version 1.0.0)\n'), true);
+});
 function resourcesFixture(t) {
   const dir = isolatedDirectory(t, 'bundle');
   const paths = ['runtime/node', 'cli/lark-cli', 'worker/package.json', 'worker/src/client/worker.mjs', 'worker/src/client/service.mjs', 'worker/src/cli/adapter.js', 'worker/src/state/store.js', 'worker/src/messages/poller.js', 'worker/config/cli-lock.json', 'worker/config/runtime-lock.json', 'licenses/node-LICENSE', 'licenses/lark-cli-LICENSE'];

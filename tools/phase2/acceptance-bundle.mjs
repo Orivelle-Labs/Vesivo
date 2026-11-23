@@ -7,6 +7,12 @@ import { spawnSync } from 'node:child_process';
 
 const hash = b => createHash('sha256').update(b).digest('hex');
 export const isArm64MachO = bytes => bytes.length >= 8 && bytes.readUInt32LE(0) === 0xfeedfacf && bytes.readUInt32LE(4) === 0x0100000c;
+export function hasDeveloperDependencies(output) {
+  // otool's first line names the inspected file itself, which may live in /Users.
+  // Only indented dylib records are dependencies, not that executable heading.
+  return output.split(/\r?\n/).slice(1).map(line => line.trim().match(/^(.+?)\s+\((?:compatibility|current) version /)?.[1]).filter(Boolean)
+    .some(path => /^\/(?:opt\/homebrew|Users|usr\/local)\//.test(path));
+}
 const safePath = p => typeof p === 'string' && p.length > 0 && !isAbsolute(p) && !p.includes('\\') && !p.split('/').some(x => ['.', '..', ''].includes(x));
 const regularPath = (root, path) => {
   let current = root;
@@ -70,8 +76,9 @@ export function inspectBundle(bundlePath, options = {}) {
     const binary = join(bundlePath, 'Contents/MacOS', plist.CFBundleExecutable);
     try {
       if (!isArm64MachO(readFileSync(binary))) errors.push('Native executable is not arm64 Mach-O');
-      const dependencies = spawnSync('/usr/bin/otool', ['-L', binary], { encoding: 'utf8' });
-      if (dependencies.status !== 0 || /\/(?:opt\/homebrew|Users|usr\/local)\//.test(dependencies.stdout)) errors.push('Native executable depends on developer-installed libraries');
+      const developerEnv = { ...process.env, ...(process.env.DEVELOPER_DIR ? {} : existsSync('/Library/Developer/CommandLineTools') ? { DEVELOPER_DIR: '/Library/Developer/CommandLineTools' } : {}) };
+      const dependencies = spawnSync('/usr/bin/otool', ['-L', binary], { encoding: 'utf8', env: developerEnv });
+      if (dependencies.status !== 0 || hasDeveloperDependencies(dependencies.stdout)) errors.push('Native executable depends on developer-installed libraries');
     } catch { errors.push('Native executable missing'); }
   }
   if (Number.parseInt(plist.LSMinimumSystemVersion, 10) !== 15) errors.push('Minimum supported macOS must remain 15');

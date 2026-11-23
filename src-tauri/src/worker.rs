@@ -421,10 +421,12 @@ impl Worker {
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
                 .clear();
-            if let Some(mut stdin) = self.stdin.lock().unwrap_or_else(|e| e.into_inner()).take() {
-                let mut request=serde_json::to_vec(&json!({"requestId":format!("shutdown-{}",uuid::Uuid::new_v4()),"method":"runtime.shutdown","params":{}})).unwrap_or_default();
-                request.push(b'\n');
-                let _ = stdin.write_all(&request);
+            // Do not wait for the stdin writer or a full pipe. The worker's SIGTERM
+            // handler runs the same shutdown service; all owned CLI children receive
+            // the signal even when the worker's event loop is unresponsive.
+            #[cfg(unix)]
+            unsafe {
+                libc::kill(-(child.id() as i32), libc::SIGTERM);
             }
             let until = Instant::now() + Duration::from_millis(1200);
             while Instant::now() < until {
@@ -434,10 +436,6 @@ impl Worker {
                 thread::sleep(Duration::from_millis(25));
             }
             // Reap the whole process group even if the worker exited first with a CLI still alive.
-            #[cfg(unix)]
-            unsafe {
-                libc::kill(-(child.id() as i32), libc::SIGTERM);
-            }
             thread::sleep(Duration::from_millis(150));
             #[cfg(unix)]
             unsafe {
@@ -445,6 +443,9 @@ impl Worker {
             }
             let _ = child.kill();
             let _ = child.wait();
+            if let Ok(mut stdin) = self.stdin.try_lock() {
+                stdin.take();
+            }
             self.stopped.store(true, Ordering::SeqCst);
         }
     }
@@ -467,5 +468,62 @@ mod tests {
         ] {
             assert!(verify_assets_with_manifest(root, manifest).is_err());
         }
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn actual_owned_process_group_reaps_worker_and_term_resistant_child() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("resources");
+        let assets =
+            verify_assets(&root).expect("prepare pinned runtime assets before native tests");
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../.local/native-process-test")
+            .join(uuid::Uuid::new_v4().to_string());
+        fs::create_dir_all(&dir).unwrap();
+        let fixture = dir.join("worker-fixture.mjs");
+        fs::write(&fixture,r#"
+import {spawn} from 'node:child_process';
+import {createInterface} from 'node:readline';
+const child=spawn(process.execPath,['--input-type=module','-e',"process.on('SIGTERM',()=>{});console.log('ready');setInterval(()=>{},1000)"],{stdio:['ignore','pipe','ignore']});
+const ready=new Promise(resolve=>child.stdout.once('data',resolve));
+createInterface({input:process.stdin}).on('line',async line=>{const r=JSON.parse(line);await ready;process.stdout.write(JSON.stringify({requestId:r.requestId,revision:0,ok:true,data:{workerPid:process.pid,childPid:child.pid,path:process.env.PATH,nodeVersion:process.version}})+'\n');});
+"#).unwrap();
+        let store = Arc::new(ModelStore::open(&dir).unwrap());
+        // The fixture never emits a credential event; opening metadata cannot access Keychain.
+        let worker = Worker::start(
+            Assets {
+                node: assets.node,
+                cli: assets.cli,
+                worker: fixture,
+            },
+            &dir,
+            store.clone(),
+            Arc::new(|_| {}),
+        )
+        .unwrap();
+        let reply = worker.internal("snapshot", json!({}), None).unwrap();
+        let pid = reply["data"]["workerPid"].as_i64().unwrap() as i32;
+        let child = reply["data"]["childPid"].as_i64().unwrap() as i32;
+        assert_eq!(reply["data"]["nodeVersion"], "v24.18.0");
+        assert_eq!(reply["data"]["path"], "/usr/bin:/bin");
+        assert_eq!(unsafe { libc::getpgid(pid) }, pid);
+        let start = Instant::now();
+        worker.stop();
+        assert!(start.elapsed() < Duration::from_secs(3));
+        let until = Instant::now() + Duration::from_secs(3);
+        while Instant::now() < until && unsafe { libc::kill(child, 0) } == 0 {
+            thread::sleep(Duration::from_millis(20));
+        }
+        let child_alive = unsafe { libc::kill(child, 0) } == 0;
+        if child_alive {
+            unsafe {
+                libc::kill(child, libc::SIGKILL);
+            }
+        }
+        assert!(!child_alive, "native stop left an owned child alive");
+        assert_eq!(unsafe { libc::kill(pid, 0) }, -1);
+        drop(worker);
+        drop(store);
+        fs::remove_dir_all(dir).unwrap();
     }
 }

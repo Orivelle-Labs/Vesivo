@@ -379,6 +379,21 @@ fn setup_services(app: &tauri::AppHandle) -> NativeResult<Services> {
         paused,
         sleeping: Arc::new(AtomicBool::new(false)),
     };
+    // Read persisted local status before creating the tray. This does not authorize
+    // any CLI/account operation and prevents the first tray click using a stale default.
+    let initial = s.worker.internal("snapshot", json!({}), None)?;
+    if initial["ok"] != true {
+        return Err(NativeError::new(
+            "storage",
+            "无法恢复本机运行状态，已有数据已保留。",
+        ));
+    }
+    s.paused.store(
+        initial["data"]["runtime"]["paused"]
+            .as_bool()
+            .unwrap_or(true),
+        Ordering::SeqCst,
+    );
     lifecycle::register_power_notifications(&s);
     Ok(s)
 }

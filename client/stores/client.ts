@@ -48,6 +48,9 @@ export const useClientStore = defineStore('client', () => {
     if (['waiting_browser', 'polling'].includes(c.oauthState)) return '等待本人授权';
     if (c.oauthState === 'expired') return '本次授权已过期';
     if (c.oauthState === 'organization_blocked') return '需要组织允许';
+    if (c.oauthState === 'capability_limited') return '访问能力受限';
+    if (c.oauthState === 'security_confirmation_required') return '需要本人安全确认';
+    if (c.oauthState === 'declined_by_owner') return '本人已拒绝本次连接';
     return '尚未连接';
   });
   const runtimeLabel = computed(() => {
@@ -69,7 +72,7 @@ export const useClientStore = defineStore('client', () => {
       return undefined;
     }
     const requestId = crypto.randomUUID();
-    const readsOnly = ['snapshot', 'data.messages'].includes(method);
+    const readsOnly = ['snapshot', 'data.messages', 'data.operations'].includes(method);
     pending.value = [...pending.value, method];
     error.value = null;
     try {

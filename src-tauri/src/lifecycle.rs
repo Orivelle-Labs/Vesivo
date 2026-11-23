@@ -91,6 +91,9 @@ pub fn setup_tray(app: &tauri::AppHandle) -> tauri::Result<()> {
             }
         })
         .build(app)?;
+    if let Some(s) = &app.state::<HostState>().services {
+        set_tray_paused(app, s.paused.load(Ordering::SeqCst));
+    }
     Ok(())
 }
 

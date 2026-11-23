@@ -12,10 +12,8 @@ export const REQUIRED = Object.freeze([
   { id: 'connection.boundaries', sources: ['offline'] },
   { id: 'connection.gui', sources: ['native', 'feishu'] },
   { id: 'permissions.boundaries', sources: ['offline'] },
-  { id: 'reading.realBounded', sources: ['native', 'feishu'] },
   { id: 'model.protocolFixture', sources: ['offline'] },
   { id: 'model.guiPersistence', sources: ['native'] },
-  { id: 'model.realEndpoint', sources: ['model'] },
   { id: 'data.boundaries', sources: ['offline'] },
   { id: 'data.guiPersistence', sources: ['native'] },
   { id: 'lifecycle.windowTrayExit', sources: ['native'] },
@@ -23,6 +21,13 @@ export const REQUIRED = Object.freeze([
   { id: 'visual.native', sources: ['native'] },
   { id: 'review.independent', sources: ['static'] },
 ]);
+/** Only the original goal's expressly conditional validations may remain unrun at completion. */
+export const CONDITIONAL = Object.freeze([
+  { id: 'reading.realBounded', sources: ['native', 'feishu'], conditionId: 'new_message_read_permission', resolution: 'not_authorized_this_round', clause: '§7.5', anchor: 'scope-message-observation' },
+  { id: 'model.realEndpoint', sources: ['model'], conditionId: 'remote_model_validation', resolution: 'deferred_by_owner', clause: '§7.6', anchor: 'scope-model-remote' },
+  { id: 'connection.firstUse', sources: ['native', 'feishu'], conditionId: 'first_user_organization_validation', resolution: 'unverified_new_user_organization', clause: '§7.4', anchor: 'scope-first-user' },
+]);
+const CONDITIONAL_RECORD = 'docs/phase2/acceptance.md';
 const SOURCES = new Set(['static', 'offline', 'browser', 'native', 'feishu', 'model']);
 const STATUSES = new Set(['passed', 'failed', 'skipped', 'not_run']);
 const sensitiveKey = /^(?:api[_-]?key|app[_-]?secret|access[_-]?token|refresh[_-]?token|device[_-]?code|authorization|stdout|stderr|rawOutput|messageText|chatText|userOpenId|tenantId|appId|chatId)$/i;
@@ -48,6 +53,7 @@ export function validateReport(report, { gate = false, repoRoot } = {}) {
   for (const item of cases) {
     if (!item || typeof item.id !== 'string' || byId.has(item.id)) { errors.push('Missing or duplicate case ID'); continue; }
     byId.set(item.id, item);
+    if (['required', 'mandatory', 'exempt', 'waived'].some(key => Object.hasOwn(item, key))) errors.push(`${item.id}: report flags cannot change a required evidence gate`);
     if (!STATUSES.has(item.status)) errors.push(`${item.id}: invalid status`);
     if (!Array.isArray(item.sources) || item.sources.some(x => !SOURCES.has(x)) || new Set(item.sources).size !== item.sources.length) errors.push(`${item.id}: invalid evidence sources`);
     if (typeof item.observed !== 'string' || !item.observed.trim()) errors.push(`${item.id}: observed facts or missing reason required`);
@@ -67,9 +73,41 @@ export function validateReport(report, { gate = false, repoRoot } = {}) {
   for (const requirement of REQUIRED) {
     const item = byId.get(requirement.id);
     if (!item) { errors.push(`${requirement.id}: mandatory case missing`); continue; }
+    if (item.conditionalScope !== undefined) errors.push(`${item.id}: mandatory native/product evidence cannot be conditionally exempted`);
     if (item.status === 'passed' && requirement.sources.some(source => !Array.isArray(item.sources) || !item.sources.includes(source))) errors.push(`${item.id}: required direct evidence cannot be replaced by a substitute`);
     if ((gate || report.status === 'complete') && item.status !== 'passed') errors.push(`${item.id}: mandatory check is ${item.status}`);
   }
+  for (const requirement of CONDITIONAL) {
+    const item = byId.get(requirement.id);
+    if (!item) { errors.push(`${requirement.id}: conditional case must remain explicitly recorded`); continue; }
+    if (item.status === 'passed') {
+      if (requirement.sources.some(source => !Array.isArray(item.sources) || !item.sources.includes(source))) errors.push(`${item.id}: required direct evidence cannot be replaced by a substitute`);
+      if (item.conditionalScope !== undefined) errors.push(`${item.id}: a passed check cannot claim an unfulfilled condition`);
+      continue;
+    }
+    const scope = item.conditionalScope;
+    if (!scope) {
+      if (gate || report.status === 'complete') errors.push(`${item.id}: unrun conditional validation needs its documented scope decision`);
+      continue;
+    }
+    const keys = ['id', 'resolution', 'clause', 'record', 'anchor', 'actualCalls', 'limitation'];
+    const valid = scope && typeof scope === 'object' && !Array.isArray(scope)
+      && !Object.keys(scope).some(key => !keys.includes(key))
+      && scope.id === requirement.conditionId && scope.resolution === requirement.resolution
+      && scope.clause === requirement.clause && scope.record === CONDITIONAL_RECORD && scope.anchor === requirement.anchor
+      && scope.actualCalls === 0 && typeof scope.limitation === 'string' && scope.limitation.trim().length >= 16
+      && ['not_run', 'skipped'].includes(item.status)
+      && Array.isArray(item.evidence) && item.evidence.includes(CONDITIONAL_RECORD);
+    if (!valid) errors.push(`${item.id}: condition does not match the original goal and documented zero-call scope`);
+    else if (repoRoot) {
+      try {
+        const path = resolve(repoRoot, scope.record);
+        const rel = relative(realpathSync(repoRoot), realpathSync(path));
+        if (rel === '..' || rel.startsWith(`..${sep}`) || isAbsolute(rel) || !readFileSync(path, 'utf8').includes(`<!-- ${scope.anchor} -->`)) errors.push(`${item.id}: conditional scope is not documented in the owning record`);
+      } catch { errors.push(`${item.id}: conditional scope is not documented in the owning record`); }
+    }
+  }
+  for (const item of cases) if (item?.conditionalScope !== undefined && ![...REQUIRED, ...CONDITIONAL].some(requirement => requirement.id === item.id)) errors.push(`${item.id}: arbitrary conditional exemptions are not supported`);
   if (!Array.isArray(report.gaps)) errors.push('gaps must be an array');
   for (const gap of Array.isArray(report.gaps) ? report.gaps : []) if (gap?.blocking !== false && (gate || report.status === 'complete')) errors.push(`Blocking gap: ${gap?.id ?? 'unnamed'}`);
   if ((report.status === 'complete' || gate) && !report.review?.independent) errors.push('Independent review has not completed');

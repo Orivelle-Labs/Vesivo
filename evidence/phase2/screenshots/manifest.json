@@ -1,0 +1,78 @@
+{
+  "evidenceType": "native",
+  "files": [
+    {
+      "file": "evidence/phase2/screenshots/overview-light.jpg",
+      "sha256": "4e22ac0e7f61bfe071301b343313fa923fc75f6fc9d9f1ab4dfe5ad03162b436"
+    },
+    {
+      "file": "evidence/phase2/screenshots/overview-dark.jpg",
+      "sha256": "60be27d5699d208b072bd08a9c6bd13e87db20d568406ce05bfa978cbfb54dbf"
+    },
+    {
+      "file": "evidence/phase2/screenshots/conversations-light.jpg",
+      "sha256": "147886b90a065ee6f4f7ddcccbdd59a0e2fb957bd84aaf6298ffee40db9c941f"
+    },
+    {
+      "file": "evidence/phase2/screenshots/conversations-dark.jpg",
+      "sha256": "a65468542335cb0e655188b24f6c177ebc4ca44d4bc91a5d9bae952e5e9d09df"
+    },
+    {
+      "file": "evidence/phase2/screenshots/tasks-light.jpg",
+      "sha256": "fd253864b38b5e4b53f080c0774602e945e7d41cebc316f4577d93be8387268d"
+    },
+    {
+      "file": "evidence/phase2/screenshots/tasks-dark.jpg",
+      "sha256": "c49713fe049551723b36fabb3039b6ecc7dd37009e97c12d1d2daafbe2f79823"
+    },
+    {
+      "file": "evidence/phase2/screenshots/memory-light.jpg",
+      "sha256": "5e0da6f1f65ef6c856df55d67db55da545927e3dd8dc4ba6b69a3b358575756c"
+    },
+    {
+      "file": "evidence/phase2/screenshots/memory-dark.jpg",
+      "sha256": "62657df5fdd09199e5606808621b788af45eee8c3a06e323faf8973e28b0fd85"
+    },
+    {
+      "file": "evidence/phase2/screenshots/settings-light.jpg",
+      "sha256": "f9a71d7d72d1537950f6aba3f8e872bff2469a7979550f6e1d11acfea4e6eb70"
+    },
+    {
+      "file": "evidence/phase2/screenshots/settings-dark.jpg",
+      "sha256": "09fc537c46e6fa615bf39ade1e182efd8da9ad69b94fba1179ac5a63c2746b08"
+    },
+    {
+      "file": "evidence/phase2/screenshots/connection-light.jpg",
+      "sha256": "4e89fdf615f5228db3fd048e2b33774c3fac4c15a8c19b20bf5b7962465a746a"
+    },
+    {
+      "file": "evidence/phase2/screenshots/connection-dark.jpg",
+      "sha256": "8889512f6d100131103d25a8be87fe54ec3538dc06c485071ea735b3e0e7000d"
+    },
+    {
+      "file": "evidence/phase2/screenshots/model-local-success.jpg",
+      "sha256": "18c94dc3f5f2138c35810d4bcf89f740b4970413b86715709e27643fcfc38b57"
+    }
+  ],
+  "logicalWindow": {
+    "width": 1248,
+    "height": 900
+  },
+  "captureCanvas": {
+    "width": 2496,
+    "height": 1800
+  },
+  "contentRegion": {
+    "x": 0,
+    "y": 0,
+    "width": 1248,
+    "height": 900
+  },
+  "density": "Capture padding mismatch; no device-pixel ratio or pixel-perfect 2x claim.",
+  "captureNotes": [
+    "Original native CUA JPEG bytes retained without cropping, rescaling or image synthesis.",
+    "Visible app occupies the upper-left content region; white canvas remainder is capture padding.",
+    "Purple sharing indicator and traffic-light override are system capture chrome, not the product palette.",
+    "Screenshots cover empty production state before real account metadata was loaded; the loopback model result is a controlled fixture."
+  ]
+}

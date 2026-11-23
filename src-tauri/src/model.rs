@@ -582,6 +582,10 @@ mod tests {
         s.save(config("https://models.example/v1", Some(secret)))
             .unwrap();
         s.finish("id1", true).unwrap();
+        let before_restart = s.metadata().unwrap();
+        drop(s);
+        let s = ModelStore::open_with_vault(&p.join("native.sqlite"), v.clone()).unwrap();
+        assert_eq!(s.metadata().unwrap(), before_restart);
         assert!(s.claim("id1", "model.save").is_err());
         assert!(!s.metadata().unwrap().to_string().contains(secret));
         assert!(
@@ -633,6 +637,8 @@ mod tests {
         assert!(v.0.lock().unwrap().is_empty());
         s.credential(make("set", Some("private-registration-secret")), || true)
             .unwrap();
+        drop(s);
+        let s = ModelStore::open_with_vault(&p.join("native.sqlite"), v.clone()).unwrap();
         assert_eq!(
             s.credential(make("get", None), || true).unwrap().as_deref(),
             Some("private-registration-secret")

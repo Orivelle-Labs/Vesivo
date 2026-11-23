@@ -18,6 +18,9 @@ const oauthLabels: Record<string, string> = {
   cancelled: '已停止本次引导；这不等于飞书服务端撤权', expired: '本次确认请求已过期，请主动重新授权',
   needs_authorization: '需要本人重新确认授权', network_error: '网络暂时不可用，已有配置已保留',
   organization_blocked: '此项能力需要组织允许，已获准能力继续保留',
+  capability_limited: '访问能力受限，已有配置和数据仍保留',
+  security_confirmation_required: '飞书要求本人安全确认，请完成后恢复连接',
+  declined_by_owner: '你已拒绝本次连接准备，当前流程已停止',
 };
 const configLabels: Record<string, string> = {
   missing: '尚无 Vesivo 连接配置', preparing: '正在准备内部连接配置', ready: '连接配置已保存',
@@ -32,6 +35,10 @@ async function prepare() {
   await client.call('connection.prepare', { acceptSharedStorage: consent.value });
 }
 function manageChats() { client.connectionOpen = false; void router.push('/conversations'); }
+function formatCredentialTime(value: string | null | undefined) {
+  const time = value ? Date.parse(value) : NaN;
+  return Number.isFinite(time) ? new Date(time).toLocaleString('zh-CN', { hour12: false }) : '未确认';
+}
 </script>
 
 <template>
@@ -51,6 +58,7 @@ function manageChats() { client.connectionOpen = false; void router.push('/conve
       <div v-if="connection?.identityState === 'awaiting_confirmation' || connection?.identityState === 'mismatch'" class="vs-inline-notice"><strong>请确认这是你要连接的本人账号</strong><p>{{ connection.displayName || '飞书本人账号' }} · {{ connection.accountAlias || '身份待核对' }}</p><p v-if="connection.identityState === 'mismatch'">账号与原绑定不同，旧会话、游标和许可不会迁移。</p><button v-if="connection.identityState === 'awaiting_confirmation'" class="vs-button vs-primary" type="button" :disabled="client.busy" @click="client.call('connection.confirmIdentity', {})">确认这个本人账号</button><button v-else class="vs-button vs-primary" type="button" :disabled="client.busy" @click="client.call('connection.start', { mode: 'restore' })">核对当前本人账号</button></div>
       <template v-if="identityDone">
         <div class="vs-capability-list"><div><span>本人登录</span><strong>已确认</strong></div><div><span>会话读取</span><strong>{{ connection?.readReady ? '可在本人许可内使用' : '权限或连接受限' }}</strong></div><div><span>消息发送</span><strong>第二阶段保持关闭</strong></div><div><span>续期</span><strong>{{ connection?.refresh.issued ? '可尝试续期，仍可能需要重新登录' : '未确认可续期' }}</strong></div></div>
+        <details class="vs-storage-details"><summary>查看续期与本机安全状态</summary><div class="vs-capability-list vs-credential-details"><div><span>当前授权到期</span><strong>{{ formatCredentialTime(connection?.refresh.accessExpiresAt) }}</strong></div><div><span>续期依据到期</span><strong>{{ formatCredentialTime(connection?.refresh.expiresAt) }}</strong></div><div><span>令牌类型</span><strong>{{ connection?.refresh.tokenType || '未确认' }}</strong></div><div><span>DPoP 密钥状态</span><strong>{{ connection?.refresh.dpopKeyStatus || '未确认' }}</strong></div><div><span>本机存储方式</span><strong>{{ [connection?.refresh.dpopKeyProvider, connection?.refresh.dpopKeySecurityLevel].filter(Boolean).join(' / ') || '未确认' }}</strong></div></div><p>本机状态和期限不等于服务端验证。续期仍可能受网络、组织策略、授权失效或密钥不可用影响，不保证永久免登录。</p></details>
         <button class="vs-button vs-primary vs-dialog-wide-button" type="button" @click="manageChats">管理会话与授权</button>
       </template>
       <template v-else-if="!activeFlow && connection?.identityState !== 'awaiting_confirmation' && connection?.identityState !== 'mismatch'">
@@ -58,7 +66,7 @@ function manageChats() { client.connectionOpen = false; void router.push('/conve
         <button v-if="connection?.configState === 'missing'" class="vs-button vs-dialog-wide-button vs-gap-top" type="button" :disabled="client.busy" @click="client.call('connection.start', { mode: 'create' })">首次连接：准备内部配置并授权</button>
         <button v-if="connection?.configState === 'ready'" class="vs-button vs-dialog-wide-button vs-gap-top" type="button" :disabled="client.busy" @click="client.call('connection.start', { mode: 'create' })">重新授权本人账号</button><p v-if="connection?.configState === 'ready'" class="vs-field-help">重新授权复用已经保存的内部配置，不会新建技术应用。</p><p class="vs-field-help">内部 OAuth 配置只是本人连接的技术前提。你仍在原私聊和普通群中交互，无需输入 App Secret；若组织要求审批，需在官方页面完成。</p>
       </template>
-      <div v-if="activeFlow" class="vs-form-actions"><button class="vs-button vs-primary" type="button" :disabled="!connection?.canOpenBrowser || client.isPending('connection.openBrowser')" @click="client.call('connection.openBrowser', {})"><Icon name="external" />在浏览器中授权</button><button class="vs-button" type="button" :disabled="client.isPending('connection.complete')" @click="client.call('connection.complete', {})">我已完成，核对结果</button></div>
+      <div v-if="activeFlow" class="vs-form-actions"><button class="vs-button vs-primary" type="button" :disabled="!connection?.canOpenBrowser || client.isPending('connection.openBrowser')" @click="client.call('connection.openBrowser', {})"><Icon name="external" />在浏览器中授权</button><button class="vs-button" type="button" :disabled="client.isPending('connection.complete') || connection?.oauthState === 'polling' || connection?.configState === 'preparing'" @click="client.call('connection.complete', {})">我已完成，核对结果</button></div>
       <div v-if="connection?.scopeMissing.length" class="vs-inline-notice">部分能力未获准，已经成立的本人登录会保留。<details><summary>查看缺失权限</summary><ul><li v-for="scope in connection.scopeMissing" :key="scope">{{ scope }}</li></ul></details></div>
       <div v-if="connection?.reason" class="vs-field-help">{{ connection.reason }}</div>
       <div class="vs-form-actions vs-centered"><button v-if="activeFlow" class="vs-button" type="button" @click="client.call('connection.cancel', {})">取消本次引导</button><button class="vs-button vs-ghost" type="button" @click="close(false)">返回</button></div>

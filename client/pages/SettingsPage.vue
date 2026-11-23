@@ -24,7 +24,7 @@ const dialogInfo = computed(() => {
     case 'model-delete': return { title: '删除模型配置', description: '删除 Vesivo 保存的模型地址、模型名称及专用钥匙串中的 API Key。不影响消息与本地许可。' };
     case 'delete-bodies': return { title: '删除本机消息正文', description: '删除本机已保存的消息正文。去重记录、游标、UUID、操作状态和必要关联 ID 保留，防止旧消息或 unknown 操作被重放。不删除飞书上的消息。' };
     case 'clear-config': return { title: '清除本地配置', description: '先暂停运行，清除 Vesivo 的本地连接状态、模型配置、会话选择与许可。保留消息、游标、必要操作账本及可复用的内部 CLI 配置引用。不会执行飞书 logout/revoke，也不会清理官方组件的共享凭据。' };
-    case 'erase-all': return { title: '彻底清除 Vesivo 本机数据', description: '先停止运行，再清除本机消息、去重、游标、许可、运行数据、配置与模型密钥。此操作不可恢复，unknown 的核对依据也会删除。仅保留无正文的删除幂等收据与版本号，防止迟到重试误删新配置。官方飞书共享凭据不会被注销或撤销。' };
+    case 'erase-all': return { title: '彻底清除 Vesivo 本机数据', description: '先停止运行，再清除本机消息、去重、游标、许可、运行数据、配置与模型密钥。此操作不可恢复，unknown 的核对依据也会删除。仅保留防止重复执行的最小记录，不保留消息正文。官方飞书共享凭据不会被注销或撤销。' };
     case 'disconnect': return { title: '断开本机连接', description: '停止当前读取并撤销 Vesivo 本地许可，保留已保存数据。此操作不等于飞书服务端 logout/revoke，不会删除官方组件的共享凭据。' };
     default: return { title: '', description: '' };
   }
@@ -53,8 +53,8 @@ async function confirm() {
     }
     case 'model-delete': result = await client.call('model.delete', {}); if (result) { apiKey.value = ''; endpoint.value = ''; model.value = ''; client.notify('模型配置与专用密钥已删除。'); } break;
     case 'delete-bodies': result = await client.call('data.deleteBodies', {}); if (result) client.notify('消息正文已删除，必要去重、游标和操作记录保留。'); break;
-    case 'clear-config': result = await client.call('data.clearConfiguration', { confirm: 'CLEAR_LOCAL_CONFIGURATION' }); if (result) client.notify('本地配置已清除，运行已暂停。'); break;
-    case 'erase-all': if (!eraseAcknowledged.value) return; result = await client.call('data.eraseAll', { confirm: 'ERASE_ALL_LOCAL_DATA' }); if (result) client.notify('Vesivo 本机数据已彻底清除，运行已停止。'); break;
+    case 'clear-config': result = await client.call('data.clearConfiguration', { confirm: 'CLEAR_LOCAL_CONFIGURATION' }); if (result) { apiKey.value = ''; client.notify('本地配置已清除，运行已暂停。'); } break;
+    case 'erase-all': if (!eraseAcknowledged.value) return; result = await client.call('data.eraseAll', { confirm: 'ERASE_ALL_LOCAL_DATA' }); if (result) { apiKey.value = ''; client.notify('Vesivo 本机数据已彻底清除，运行已停止。'); } break;
     case 'disconnect': result = await client.call('connection.disconnect', {}); if (result) client.notify('本机连接已断开，已保存的数据继续保留。'); break;
   }
   if (result) { dialog.value = null; await client.refresh(); }

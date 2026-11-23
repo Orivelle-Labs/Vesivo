@@ -31,7 +31,7 @@ export function isolatedDirectory(t, label = 'client') {
 export function fixtureAdapter({ now = Date.now, records = [], scopes = [...syntheticScopes], identity = {}, onRead, pageSize = 2 } = {}) {
   const state = {
     identity: { platform: 'feishu', tenantId: 'tenant_fixture', appId: 'cli_fixture', userOpenId: 'ou_fixture_owner', ...identity },
-    scopes: [...scopes], records: [...records], reads: [], discoveries: [], statusCalls: 0, identifyCalls: 0, writes: 0,
+    scopes: [...scopes], records: [...records], reads: [], discoveries: [], statusCalls: 0, identifyCalls: 0, writes: 0, identifyFailure: null,
   };
   const factory = ({ configInstance }) => ({
     async authStatus({ signal } = {}) {
@@ -42,6 +42,7 @@ export function fixtureAdapter({ now = Date.now, records = [], scopes = [...synt
     async identify({ signal } = {}) {
       state.identifyCalls++;
       if (signal?.aborted) return failure('process', { stopped: true });
+      if (state.identifyFailure) return state.identifyFailure;
       return ok({ ...state.identity, brand: 'feishu', scopes: state.scopes, configInstance, refreshTokenPresent: true, refreshExpiresAt: new Date(now() + 86400000).toISOString() });
     },
     async listChats({ chatType, pageToken, pageSize: requested = pageSize, signal } = {}) {

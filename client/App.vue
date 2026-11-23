@@ -13,9 +13,15 @@ const routes = [{ name: 'overview', path: '/', label: '代理概览', icon: 'ove
   { name: 'memory', path: '/memory', label: '记忆', icon: 'brain' }];
 const displayName = computed(() => client.snapshot?.connection.displayName || '本机用户');
 const colorScheme = computed(() => client.snapshot?.preferences.appearance ?? 'system');
-watch(colorScheme, value => { document.documentElement.style.colorScheme = value === 'system' ? 'light dark' : value; }, { immediate: true });
+const systemTheme = window.matchMedia('(prefers-color-scheme: dark)');
+function applyAppearance() {
+  document.documentElement.dataset.vsTheme = colorScheme.value === 'system'
+    ? (systemTheme.matches ? 'dark' : 'light') : colorScheme.value;
+}
+watch(colorScheme, applyAppearance, { immediate: true });
+systemTheme.addEventListener('change', applyAppearance);
 onMounted(() => { void client.initialize(); });
-onBeforeUnmount(() => client.dispose());
+onBeforeUnmount(() => { systemTheme.removeEventListener('change', applyAppearance); client.dispose(); });
 </script>
 
 <template>
