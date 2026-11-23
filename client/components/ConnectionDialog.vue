@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue';
+import { computed, ref, watch } from 'vue';
+import type { MethodMap } from '../../shared/ipc';
 import { useRouter } from 'vue-router';
 import Modal from './Modal.vue';
 import Icon from './Icon.vue';
@@ -8,10 +9,16 @@ import { useClientStore } from '../stores/client';
 const client = useClientStore();
 const router = useRouter();
 const consent = ref(false);
+const toolsConsent = ref(false);
+const toolCapabilities = ref<MethodMap['connection.authorizeTools']['capabilities']>([]);
+const toolChoices = [{ key: 'documents', label: '读取文档内容', effect: '允许读取本人可访问的文档；实际使用仍限于本人选定的资料。' }, { key: 'reply', label: '以本人身份发送与回复', effect: '获准后可在原会话发送消息，外部人员可能收到通知。' }, { key: 'calendar_read', label: '读取日历空闲', effect: '用于在指定日历内协调会议，不读取他人完整日历。' }, { key: 'calendar_create', label: '创建日程', effect: '在本人指定的日历写入事件。' }, { key: 'calendar_invite', label: '邀请参会人并通知', effect: '向明确的参会人创建邀请，可能发送通知。' }];
 const connection = computed(() => client.snapshot?.connection);
 const preparationDone = computed(() => connection.value?.sharedStorageAccepted && connection.value.assetState === 'verified');
 const identityDone = computed(() => connection.value?.identityState === 'verified');
 const activeFlow = computed(() => ['waiting_browser', 'polling'].includes(connection.value?.oauthState ?? '') || connection.value?.configState === 'preparing');
+watch(() => toolCapabilities.value.join(','), () => { toolsConsent.value = false; });
+watch(() => client.snapshot?.connection.accountAlias, () => { toolsConsent.value = false; toolCapabilities.value = []; });
+watch(() => client.connectionOpen, open => { if (!open) { toolsConsent.value = false; toolCapabilities.value = []; } });
 const oauthLabels: Record<string, string> = {
   disconnected: '等待开始本人授权', waiting_browser: '请在浏览器中确认账号与访问范围',
   polling: '正在核对飞书确认结果', complete: '本人授权已保存', partial: '本人已连接，部分能力尚未获准',
@@ -34,6 +41,11 @@ async function close(open: boolean) {
 async function prepare() {
   await client.call('connection.prepare', { acceptSharedStorage: consent.value });
 }
+async function authorizeTools() {
+  if (!toolsConsent.value || !toolCapabilities.value.length || activeFlow.value) return;
+  const result = await client.call('connection.authorizeTools', { capabilities: [...toolCapabilities.value], confirm: true });
+  if (result) { toolsConsent.value = false; client.notify('已准备所选能力的官方授权流程。请本人核对访问范围并完成确认，平台授权不会自动启用代理策略。'); }
+}
 function manageChats() { client.connectionOpen = false; void router.push('/conversations'); }
 function formatCredentialTime(value: string | null | undefined) {
   const time = value ? Date.parse(value) : NaN;
@@ -47,7 +59,7 @@ function formatCredentialTime(value: string | null | undefined) {
     <div class="vs-dialog-steps">
       <div class="vs-dialog-step" :class="{ done: preparationDone }"><span><Icon v-if="preparationDone" name="check" /><template v-else>1</template></span><span>准备连接环境<small>{{ connection?.assetState === 'blocked' ? '连接组件校验未通过，已停止使用' : configLabels[connection?.configState ?? 'missing'] || '由 Vesivo 管理官方连接组件' }}</small></span></div>
       <div class="vs-dialog-step" :class="{ done: identityDone }"><span><Icon v-if="identityDone" name="check" /><template v-else>2</template></span><span>授权你的飞书账号<small>{{ connection?.displayName && identityDone ? `${connection.displayName} · 本人账号已确认` : oauthLabels[connection?.oauthState ?? 'disconnected'] || client.connectionLabel }}</small></span></div>
-      <div class="vs-dialog-step" :class="{ done: client.selectedChats.length > 0 }"><span><Icon v-if="client.selectedChats.length" name="check" /><template v-else>3</template></span><span>选择联系人、群聊与可执行动作<small>{{ client.selectedChats.length ? `已选择 ${client.selectedChats.length} 个会话；有限读取需另外批准` : '只关注你选择的会话，第二阶段不会自主发送' }}</small></span></div>
+      <div class="vs-dialog-step" :class="{ done: client.selectedChats.length > 0 }"><span><Icon v-if="client.selectedChats.length" name="check" /><template v-else>3</template></span><span>选择联系人、群聊与可执行动作<small>{{ client.selectedChats.length ? `已选择 ${client.selectedChats.length} 个会话；有限读取需另外批准` : '只关注你选择的会话，自动执行需要另行审阅策略' }}</small></span></div>
     </div>
     <template v-if="!preparationDone">
       <label class="vs-consent"><input v-model="consent" type="checkbox"><span>允许 Vesivo 为本人连接使用官方飞书组件的本机凭据存储。</span></label>
@@ -57,7 +69,7 @@ function formatCredentialTime(value: string | null | undefined) {
     <template v-else>
       <div v-if="connection?.identityState === 'awaiting_confirmation' || connection?.identityState === 'mismatch'" class="vs-inline-notice"><strong>请确认这是你要连接的本人账号</strong><p>{{ connection.displayName || '飞书本人账号' }} · {{ connection.accountAlias || '身份待核对' }}</p><p v-if="connection.identityState === 'mismatch'">账号与原绑定不同，旧会话、游标和许可不会迁移。</p><button v-if="connection.identityState === 'awaiting_confirmation'" class="vs-button vs-primary" type="button" :disabled="client.busy" @click="client.call('connection.confirmIdentity', {})">确认这个本人账号</button><button v-else class="vs-button vs-primary" type="button" :disabled="client.busy" @click="client.call('connection.start', { mode: 'restore' })">核对当前本人账号</button></div>
       <template v-if="identityDone">
-        <div class="vs-capability-list"><div><span>本人登录</span><strong>已确认</strong></div><div><span>会话读取</span><strong>{{ connection?.readReady ? '可在本人许可内使用' : '权限或连接受限' }}</strong></div><div><span>消息发送</span><strong>第二阶段保持关闭</strong></div><div><span>续期</span><strong>{{ connection?.refresh.issued ? '可尝试续期，仍可能需要重新登录' : '未确认可续期' }}</strong></div></div>
+        <div class="vs-capability-list"><div><span>本人登录</span><strong>已确认</strong></div><div><span>会话读取</span><strong>{{ connection?.readReady ? '可在本人许可内使用' : '权限或连接受限' }}</strong></div><div><span>自动消息发送</span><strong>{{ connection?.sendAvailable ? '可在有效策略内执行' : '当前关闭或尚无有效策略' }}</strong></div><div><span>续期</span><strong>{{ connection?.refresh.issued ? '可尝试续期，仍可能需要重新登录' : '未确认可续期' }}</strong></div></div>
         <details class="vs-storage-details"><summary>查看续期与本机安全状态</summary><div class="vs-capability-list vs-credential-details"><div><span>当前授权到期</span><strong>{{ formatCredentialTime(connection?.refresh.accessExpiresAt) }}</strong></div><div><span>续期依据到期</span><strong>{{ formatCredentialTime(connection?.refresh.expiresAt) }}</strong></div><div><span>令牌类型</span><strong>{{ connection?.refresh.tokenType || '未确认' }}</strong></div><div><span>DPoP 密钥状态</span><strong>{{ connection?.refresh.dpopKeyStatus || '未确认' }}</strong></div><div><span>本机存储方式</span><strong>{{ [connection?.refresh.dpopKeyProvider, connection?.refresh.dpopKeySecurityLevel].filter(Boolean).join(' / ') || '未确认' }}</strong></div></div><p>本机状态和期限不等于服务端验证。续期仍可能受网络、组织策略、授权失效或密钥不可用影响，不保证永久免登录。</p></details>
         <button class="vs-button vs-primary vs-dialog-wide-button" type="button" @click="manageChats">管理会话与授权</button>
       </template>
@@ -66,6 +78,7 @@ function formatCredentialTime(value: string | null | undefined) {
         <button v-if="connection?.configState === 'missing'" class="vs-button vs-dialog-wide-button vs-gap-top" type="button" :disabled="client.busy" @click="client.call('connection.start', { mode: 'create' })">首次连接：准备内部配置并授权</button>
         <button v-if="connection?.configState === 'ready'" class="vs-button vs-dialog-wide-button vs-gap-top" type="button" :disabled="client.busy" @click="client.call('connection.start', { mode: 'create' })">重新授权本人账号</button><p v-if="connection?.configState === 'ready'" class="vs-field-help">重新授权复用已经保存的内部配置，不会新建技术应用。</p><p class="vs-field-help">内部 OAuth 配置只是本人连接的技术前提。你仍在原私聊和普通群中交互，无需输入 App Secret；若组织要求审批，需在官方页面完成。</p>
       </template>
+      <details v-if="connection?.configState === 'ready' && !activeFlow" class="vs-storage-details"><summary>添加资料、回复或日历权限</summary><p>只申请你选中的能力所需的最小平台权限。组织仍可能需要管理员处理；平台授权不会启用代理，也不会取代会话策略和单次批准。</p><label v-for="capability in toolChoices" :key="capability.key" class="vs-consent"><input v-model="toolCapabilities" type="checkbox" :value="capability.key" :disabled="client.busy"><span><strong>{{ capability.label }}</strong><small class="vs-field-help vs-capability-effect">{{ capability.effect }}</small></span></label><label class="vs-consent vs-gap-top"><input v-model="toolsConsent" type="checkbox" :disabled="!toolCapabilities.length || client.busy"><span>我理解所选能力与外部影响，允许为当前本人连接发起对应的官方授权流程。</span></label><button class="vs-button" type="button" :disabled="!toolsConsent || !toolCapabilities.length || client.busy" @click="authorizeTools">继续到官方授权<Icon name="external" /></button></details>
       <div v-if="activeFlow" class="vs-form-actions"><button class="vs-button vs-primary" type="button" :disabled="!connection?.canOpenBrowser || client.isPending('connection.openBrowser')" @click="client.call('connection.openBrowser', {})"><Icon name="external" />在浏览器中授权</button><button class="vs-button" type="button" :disabled="client.isPending('connection.complete') || connection?.oauthState === 'polling' || connection?.configState === 'preparing'" @click="client.call('connection.complete', {})">我已完成，核对结果</button></div>
       <div v-if="connection?.scopeMissing.length" class="vs-inline-notice">部分能力未获准，已经成立的本人登录会保留。<details><summary>查看缺失权限</summary><ul><li v-for="scope in connection.scopeMissing" :key="scope">{{ scope }}</li></ul></details></div>
       <div v-if="connection?.reason" class="vs-field-help">{{ connection.reason }}</div>

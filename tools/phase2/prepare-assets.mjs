@@ -7,6 +7,7 @@ import { spawnSync } from 'node:child_process';
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const cache = join(root, '.local/assets');
 const resources = join(root, 'src-tauri/resources');
+const phase3 = process.argv.includes('--phase3');
 const digest = data => createHash('sha256').update(data).digest('hex');
 const readJSON = async p => JSON.parse(await readFile(p, 'utf8'));
 const runtime = await readJSON(join(root, 'config/runtime-lock.json'));
@@ -70,9 +71,20 @@ async function copyTree(source, dest) {
     else if(e.name.endsWith('.js') || e.name.endsWith('.mjs')) await copyFile(s,d);
   }
 }
-await copyTree(join(root,'src'),join(resources,'worker/src'));
-// SendService is intentionally absent from the phase-two runtime; no generic write path.
-await rm(join(resources,'worker/src/messages/send-service.js'),{force:true});
+if (phase3) {
+  const review = await readJSON(join(root, 'config/phase3-assets.json'));
+  if(review.schemaVersion!==1||review.phase!==3||!Array.isArray(review.reviewedSources)||new Set(review.reviewedSources).size!==review.reviewedSources.length)throw Error('Phase-three asset review is missing');
+  for(const path of review.reviewedSources){
+    if(!/^src\/(?:[a-z-]+\/)*[a-z-]+\.(?:mjs|js)$/.test(path))throw Error('Unreviewed runtime source path');
+    let source=root;for(const part of path.split('/')){source=join(source,part);if((await lstat(source)).isSymbolicLink())throw Error('Runtime source cannot be a symlink');}
+    const target=join(resources,'worker',path);await mkdir(resolve(target,'..'),{recursive:true});await copyFile(source,target);
+  }
+  await copyFile(join(root,'config/phase3-assets.json'),join(resources,'worker/config/phase3-assets.json'));
+} else {
+  await copyTree(join(root,'src'),join(resources,'worker/src'));
+  // Historical phase-two packaging retains its explicit write exclusion.
+  await rm(join(resources,'worker/src/messages/send-service.js'),{force:true});
+}
 for (const name of ['cli-lock.json','runtime-lock.json']) await copyFile(join(root,'config',name),join(resources,'worker/config',name));
 const files=[];
 async function walk(dir) {
@@ -83,5 +95,5 @@ async function walk(dir) {
   }
 }
 await walk(resources);
-await writeFile(join(resources,'manifest.json'),JSON.stringify({schemaVersion:1,nodeVersion:'v'+runtime.version,cliVersion:cli.version,files},null,2)+'\n');
-console.log(JSON.stringify({verified:true,architecture:'arm64',files:files.length,nodeVersion:runtime.version,cliVersion:cli.version}));
+await writeFile(join(resources,'manifest.json'),JSON.stringify({schemaVersion:phase3?2:1,...(phase3?{phase:3}:{}),nodeVersion:'v'+runtime.version,cliVersion:cli.version,files},null,2)+'\n');
+console.log(JSON.stringify({verified:true,phase:phase3?3:2,architecture:'arm64',files:files.length,nodeVersion:runtime.version,cliVersion:cli.version}));

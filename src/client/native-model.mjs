@@ -1,5 +1,5 @@
 import { stableId,object } from './schema.mjs';
-const failures={process:'模型请求已停止，已有任务仍保留。',protocol:'模型不支持当前工具协议或返回格式无效。',permission:'模型传输许可或当前配置已失效。',network:'模型服务暂时不可用。',rate_limit:'模型服务限制了请求。',unsupported:'模型服务尚不支持当前工具调用。'};
+const failures={process:'模型请求已停止，已有任务仍保留。',protocol:'模型不支持当前工具协议或返回格式无效。',permission:'模型传输许可或当前配置已失效。',network:'模型服务暂时不可用。',rate_limit:'模型服务限制了请求。',unsupported:'模型服务尚不支持当前工具调用。',auth:'模型凭据不可用，请检查当前配置。',storage:'模型安全存储暂时不可用。',conflict:'模型配置或当前请求已变化，请重新核验任务。',validation:'模型请求超出当前支持范围。'};
 const failure=(callId,kind)=>({callId,ok:false,error:{kind:Object.hasOwn(failures,kind)?kind:'process',message:failures[kind]??failures.process}});
 
 /** Dedicated supervisor channel. A request never contains credentials or endpoint overrides. */

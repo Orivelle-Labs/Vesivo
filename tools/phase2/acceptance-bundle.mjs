@@ -24,13 +24,13 @@ const regularPath = (root, path) => {
   });
 };
 
-export function inspectResources(resources, { nodeDigest, cliDigest, expectedManifestDigest } = {}) {
+export function inspectResources(resources, { nodeDigest, cliDigest, expectedManifestDigest, phase=2, reviewedSources=[] } = {}) {
   const errors = [];
   const manifestPath = join(resources, 'manifest.json');
   let raw, manifest;
   try { if (!regularPath(resources, 'manifest.json')) throw new Error(); raw = readFileSync(manifestPath); manifest = JSON.parse(raw); } catch { return { ok: false, evidenceType: 'static', launched: false, errors: ['Missing or invalid resource manifest'] }; }
   if (expectedManifestDigest && hash(raw) !== expectedManifestDigest) errors.push('Bundle manifest differs from reviewed build manifest');
-  if (manifest.schemaVersion !== 1 || manifest.nodeVersion !== 'v24.18.0' || manifest.cliVersion !== '1.0.100' || !Array.isArray(manifest.files)) errors.push('Unsupported manifest or versions');
+  if ((phase===2?manifest.schemaVersion!==1||manifest.phase!==undefined:phase!==3||manifest.schemaVersion!==2||manifest.phase!==3) || manifest.nodeVersion !== 'v24.18.0' || manifest.cliVersion !== '1.0.100' || !Array.isArray(manifest.files)) errors.push('Unsupported manifest or versions');
   const entries = new Map();
   for (const item of Array.isArray(manifest.files) ? manifest.files : []) {
     if (!safePath(item?.path) || !/^[a-f0-9]{64}$/.test(item?.sha256 ?? '') || entries.has(item.path)) { errors.push('Unsafe or duplicate manifest entry'); continue; }
@@ -57,7 +57,14 @@ export function inspectResources(resources, { nodeDigest, cliDigest, expectedMan
     if (expected && entries.get(path)?.sha256 !== expected) errors.push(`Resource differs from pinned binary: ${path}`);
     try { if (regularPath(resources, path) && !isArm64MachO(readFileSync(join(resources, path)))) errors.push(`Runtime is not arm64 Mach-O: ${path}`); } catch { /* missing reported above */ }
   }
-  if (existsSync(join(resources, 'worker/src/messages/send-service.js'))) errors.push('Phase-two worker includes SendService');
+  if (phase===2&&existsSync(join(resources, 'worker/src/messages/send-service.js'))) errors.push('Phase-two worker includes SendService');
+  if(phase===3){
+    const approved=new Set(reviewedSources.map(p=>'worker/'+p));
+    if(!approved.size)errors.push('Phase-three reviewed source list missing');
+    for(const required of ['worker/config/phase3-assets.json',...approved])if(!entries.has(required))errors.push(`Phase-three required resource absent: ${required}`);
+    for(const path of entries.keys())if(path.startsWith('worker/src/')&&!approved.has(path))errors.push(`Phase-three unreviewed source: ${path}`);
+    try{const review=JSON.parse(readFileSync(join(resources,'worker/config/phase3-assets.json')));if(review.phase!==3||JSON.stringify(review.reviewedSources)!==JSON.stringify(reviewedSources))errors.push('Phase-three review list differs from owning source');}catch{errors.push('Phase-three review list unreadable');}
+  }
   for (const path of entries.keys()) if (path.endsWith('.js') || path.endsWith('.mjs') || path.endsWith('.json')) {
     let contents;
     try { if (!regularPath(resources, path)) continue; contents = readFileSync(join(resources, path), 'utf8'); } catch { continue; }

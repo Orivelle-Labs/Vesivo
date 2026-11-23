@@ -333,6 +333,28 @@ html,body,#app{margin:0;width:100%;height:100%;overflow:hidden;background:var(--
 #vesivo-ui .vs-id-list dd{margin:0;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
 #vesivo-ui .vs-credential-details{padding:12px 0 0}
 
+/* Phase-three content stays within the approved five-page structure and palette. */
+#vesivo-ui .vs-flex-copy{min-width:0;flex:1}
+#vesivo-ui .vs-preserve-text{white-space:pre-wrap;overflow-wrap:anywhere}
+#vesivo-ui .vs-inline-actions{display:flex;gap:8px;flex-wrap:wrap}
+#vesivo-ui .vs-usage-line{display:flex;flex-wrap:wrap;gap:6px 15px;margin-top:13px;color:var(--vs-sub);font-size:10px;font-variant-numeric:tabular-nums}
+#vesivo-ui .vs-result-view{font-size:11px;line-height:1.85;margin-top:8px}
+#vesivo-ui .vs-result-view summary{display:flex;gap:5px;align-items:center;list-style:none}
+#vesivo-ui .vs-result-view summary svg{width:12px;height:12px}
+#vesivo-ui .vs-evidence-list{display:grid;grid-template-columns:74px minmax(0,1fr);gap:6px 10px;margin:10px 0 0}
+#vesivo-ui .vs-evidence-list dt{color:var(--vs-sub)}
+#vesivo-ui .vs-evidence-list dd{margin:0;color:var(--vs-ink);overflow-wrap:anywhere}
+#vesivo-ui .vs-review-fields{margin:20px 0 0;display:grid;gap:6px}
+#vesivo-ui .vs-review-fields dt{font-size:10px;color:var(--vs-sub);margin-top:10px}
+#vesivo-ui .vs-review-fields dd{margin:0;font-size:12px;overflow-wrap:anywhere;line-height:1.9}
+#vesivo-ui .vs-review-fields dd.vs-preserve-text{padding:12px;background:var(--vs-canvas);border:1px solid var(--vs-line);border-radius:7px}
+#vesivo-ui .vs-memory-search{margin-bottom:17px}
+#vesivo-ui .vs-memory-entry{padding:15px 0;border-top:1px solid var(--vs-line)}
+#vesivo-ui .vs-memory-entry:first-of-type{border-top:0;padding-top:3px}
+#vesivo-ui .vs-memory-entry .vs-memory-source{margin-top:12px}
+#vesivo-ui .vs-memory-entry .vs-form-actions{margin-top:12px}
+#vesivo-ui .vs-capability-effect{display:block;margin-top:3px}
+
 /* Explicit approved palette: independent of LightningCSS light-dark helper injection. */
 :root{color-scheme:light;--vs-native-background:#f8f9fb}
 :root[data-vs-theme="dark"]{color-scheme:dark;--vs-native-background:#1b1e22}

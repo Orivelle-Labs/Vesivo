@@ -1,7 +1,7 @@
 import { cliEnvironment,runProcess,parseEnvelope } from '../cli/adapter.js';
 
 export const READ_SCOPES=['im:chat:read','im:message','im:message.p2p_msg:get_as_user','im:message.group_msg:get_as_user'];
-export const TOOL_SCOPES=Object.freeze({documents:['docx:document:readonly'],reply:['im:message.send_as_user'],calendar_read:['calendar:calendar.free_busy:read'],calendar_create:['calendar:calendar.event:create','calendar:calendar.event:read','calendar:calendar:readonly'],calendar_invite:['calendar:calendar.event:update','calendar:calendar.event:read']});
+export const TOOL_SCOPES=Object.freeze({documents:['docx:document:readonly'],reply:['im:message.send_as_user'],calendar_read:['calendar:calendar.free_busy:read','calendar:calendar:readonly'],calendar_create:['calendar:calendar.event:create','calendar:calendar.event:read','calendar:calendar:readonly'],calendar_invite:['calendar:calendar.event:update','calendar:calendar.event:read']});
 const object=x=>!!x&&typeof x==='object'&&!Array.isArray(x);
 const scopes=x=>Array.isArray(x)&&x.every(s=>typeof s==='string'&&/^[a-z0-9_.:-]{1,120}$/.test(s));
 export function officialAuthorizationURL(value) {

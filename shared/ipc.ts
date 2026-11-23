@@ -42,6 +42,8 @@ export interface MethodMap {
   'tasks.update': {taskId:string;title:string;dueAtMs:number|null;completionCriteria:string};
   'tasks.control': {taskId:string;action:'pause'|'resume'|'cancel'|'complete'};
   'tasks.get': {taskId:string};
+  'tasks.list': {offset?:number;limit?:number};
+  'memory.list': {offset?:number;limit?:number};
   'approvals.decide': {approvalId:string;decision:'approve'|'reject'};
   'memory.save': {memoryId?:string;chatId:string;text:string;kind:'owner_preference'|'fact'|'relationship';expiresAtMs:number|null;allowedChatIds:string[]};
   'memory.delete': {memoryId:string};

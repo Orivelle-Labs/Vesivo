@@ -10,14 +10,17 @@ export function migrate(db,now) {
  CREATE TABLE IF NOT EXISTS agent_operations(operation_id TEXT PRIMARY KEY,task_id TEXT NOT NULL,account_key TEXT NOT NULL,chat_id TEXT NOT NULL,business_key TEXT NOT NULL,tool_name TEXT NOT NULL,argument_digest TEXT NOT NULL,arguments_json TEXT NOT NULL,status TEXT NOT NULL,result_json TEXT,policy_id TEXT NOT NULL,policy_version INTEGER NOT NULL,created_ms INTEGER NOT NULL,updated_ms INTEGER NOT NULL,UNIQUE(account_key,chat_id,business_key));
  CREATE TABLE IF NOT EXISTS agent_memories(memory_id TEXT PRIMARY KEY,account_key TEXT NOT NULL,chat_id TEXT NOT NULL,memory_json TEXT NOT NULL,deleted INTEGER NOT NULL DEFAULT 0);
  CREATE TABLE IF NOT EXISTS agent_memory_tombstones(account_key TEXT NOT NULL,content_digest TEXT NOT NULL,created_ms INTEGER NOT NULL,PRIMARY KEY(account_key,content_digest));
+ CREATE TABLE IF NOT EXISTS agent_memory_source_tombstones(account_key TEXT NOT NULL,chat_id TEXT NOT NULL,message_id TEXT NOT NULL,PRIMARY KEY(account_key,chat_id,message_id));
  CREATE TABLE IF NOT EXISTS agent_approvals(approval_id TEXT PRIMARY KEY,task_id TEXT NOT NULL,account_key TEXT NOT NULL,approval_json TEXT NOT NULL);
  CREATE INDEX IF NOT EXISTS agent_task_status ON agent_tasks(account_key,status);
  CREATE INDEX IF NOT EXISTS agent_event_chat ON agent_events(account_key,chat_id);`);
  db.prepare("UPDATE agent_calls SET status='interrupted' WHERE status='running'").run();
  db.prepare("UPDATE agent_operations SET status='unknown',updated_ms=? WHERE status='executing'").run(now());
- for(const row of db.prepare("SELECT task_id,task_json FROM agent_tasks WHERE status='running'").all()) {
+ for(const row of db.prepare('SELECT task_id,task_json FROM agent_tasks').all()) {
   const task=JSON.parse(row.task_json);const unknown=db.prepare("SELECT 1 FROM agent_operations WHERE task_id=? AND status IN ('unknown','accepted') LIMIT 1").get(task.taskId);
-  task.status=unknown?'unknown':'queued';task.reason=unknown?'上次外部动作结果待核对，不会重复执行。':'上次计算已中断，将按当前授权有界恢复。';task.updatedAtMs=now();
+  let changed=false;if(task.status==='running'){task.status=unknown?'unknown':'queued';task.reason=unknown?'上次外部动作结果待核对，不会重复执行。':'上次计算已中断，将按当前授权有界恢复。';task.updatedAtMs=now();changed=true;}
+  for(const step of task.steps??[])if(step.status==='running'){step.status=unknown&&step.name!=='model'?'unknown':'interrupted';step.completedAtMs=now();if(!task.bodyDeleted)step.result={summary:'上次步骤已中断；当前未在运行。'};changed=true;}
+  if(!changed)continue;
   db.prepare('UPDATE agent_tasks SET status=?,task_json=? WHERE task_id=?').run(task.status,JSON.stringify(task),task.taskId);
  }
 }
@@ -34,7 +37,7 @@ export class AgentDatabase {
  saveTask(t){this.db.prepare('INSERT INTO agent_tasks VALUES (?,?,?,?,?,?) ON CONFLICT(task_id) DO UPDATE SET status=excluded.status,task_json=excluded.task_json').run(t.taskId,t.accountKey,t.chatId,t.businessKey,t.status,JSON.stringify(t));return t;}
  context(id){const r=this.db.prepare('SELECT messages_json FROM agent_contexts WHERE task_id=?').get(id);return r?JSON.parse(r.messages_json):[];}
  saveContext(id,messages){this.db.prepare('INSERT INTO agent_contexts VALUES (?,?) ON CONFLICT(task_id) DO UPDATE SET messages_json=excluded.messages_json').run(id,JSON.stringify(messages));}
- operation(id){const r=this.db.prepare('SELECT * FROM agent_operations WHERE operation_id=?').get(id);return r?{operationId:r.operation_id,taskId:r.task_id,accountKey:r.account_key,chatId:r.chat_id,businessKey:r.business_key,toolName:r.tool_name,digest:r.argument_digest,arguments:JSON.parse(r.arguments_json),status:r.status,result:r.result_json?JSON.parse(r.result_json):null,policyId:r.policy_id,policyVersion:r.policy_version}:null;}
+ operation(id){const r=this.db.prepare('SELECT * FROM agent_operations WHERE operation_id=?').get(id);return r?{operationId:r.operation_id,taskId:r.task_id,accountKey:r.account_key,chatId:r.chat_id,businessKey:r.business_key,toolName:r.tool_name,digest:r.argument_digest,arguments:JSON.parse(r.arguments_json),status:r.status,result:r.result_json?JSON.parse(r.result_json):null,policyId:r.policy_id,policyVersion:r.policy_version,createdAtMs:r.created_ms,updatedAtMs:r.updated_ms}:null;}
  operations(task){return this.db.prepare('SELECT operation_id FROM agent_operations WHERE task_id=? ORDER BY created_ms,operation_id').all(task).map(r=>this.operation(r.operation_id));}
  saveOperation(op){this.db.prepare('INSERT INTO agent_operations VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)').run(op.operationId,op.taskId,op.accountKey,op.chatId,op.businessKey,op.toolName,op.digest,JSON.stringify(canonical(op.arguments)),op.status,null,op.policyId,op.policyVersion,this.now(),this.now());return this.operation(op.operationId);}
  finishOperation(id,status,result){this.db.prepare('UPDATE agent_operations SET status=?,result_json=?,updated_ms=? WHERE operation_id=?').run(status,result===undefined?null:JSON.stringify(result),this.now(),id);}

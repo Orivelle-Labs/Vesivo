@@ -28,16 +28,16 @@ export class AgentTools {
  serialize(ctx,fn){const key=ctx.task.accountKey+':'+ctx.task.chatId;const prev=this.locks.get(key)??Promise.resolve();const next=prev.catch(()=>{}).then(fn);this.locks.set(key,next);return next.finally(()=>{if(this.locks.get(key)===next)this.locks.delete(key);});}
  documentAllowed(id,ctx){this.check(ctx,'search_documents',['docx:document:readonly','docx:document']);if(!ctx.policy.documentIds.includes(id)||!validDocumentSource(id,ctx.policy.documentSources?.[id]))fail('permission','文档不在本人选定的资料范围内。');}
  async read(id,ctx){
-  this.documentAllowed(id,ctx);const r=await this.adapter.readDocument({documentId:id,sourceUrl:ctx.policy.documentSources[id],signal:ctx.signal});this.documentAllowed(id,ctx);
+  this.documentAllowed(id,ctx);const r=await this.adapter.readDocument({documentId:id,sourceUrl:ctx.policy.documentSources[id],signal:ctx.signal,assertAuthorized:()=>this.documentAllowed(id,ctx)});this.documentAllowed(id,ctx);
   if(r.ok){if(r.data.documentId!==id||r.data.sourceUrl!==ctx.policy.documentSources[id])return denied('protocol');this.db.prepare('INSERT INTO agent_document_access VALUES (?,?,?,?) ON CONFLICT(account_key,task_id,document_id) DO UPDATE SET content_sha=excluded.content_sha').run(ctx.task.accountKey,ctx.task.taskId,id,digest(r.data.content));}return r;
  }
- async documents_read({documentId},ctx){const r=await this.read(documentId,ctx);if(!r.ok)return r;const {content,...data}=r.data;return {...r,data:{...data,text:content}};}
+ async documents_read({documentId},ctx){const r=await this.read(documentId,ctx);if(!r.ok)return r;const {content,...data}=r.data;return {...r,data:{...data,text:content},evidence:{documentId,sourceUrl:data.sourceUrl,revision:data.revision}};}
  async documents_search({query,documentIds},ctx){
   if(typeof query!=='string'||!query.trim()||query.length>300||!Array.isArray(documentIds)||!documentIds.length||documentIds.length>10||new Set(documentIds).size!==documentIds.length)return denied('validation');
   for(const id of documentIds)this.documentAllowed(id,ctx);
   const found=[];const terms=query.toLocaleLowerCase().split(/\s+/).filter(Boolean);
   for(const id of documentIds){const r=await this.read(id,ctx);if(!r.ok)return r;const content=r.data.content.toLocaleLowerCase();const positions=terms.map(t=>content.indexOf(t)).filter(x=>x>=0);if(!positions.length)continue;const at=Math.min(...positions);found.push({documentId:id,title:r.data.title,sourceUrl:r.data.sourceUrl,revision:r.data.revision,excerpt:r.data.content.slice(Math.max(0,at-160),at+1200),score:positions.length});}
-  return {ok:true,data:{items:found.sort((a,b)=>b.score-a.score),searched:documentIds.length,scope:'selected_docx_bodies'}};
+  return {ok:true,data:{items:found.sort((a,b)=>b.score-a.score),searched:documentIds.length,scope:'selected_docx_bodies'},evidence:{documentIds:found.map(x=>x.documentId),sourceUrls:found.map(x=>x.sourceUrl)}};
  }
  checkDisclosure(args,ctx){
   this.check(ctx,'reply',['im:message.send_as_user']);
@@ -48,23 +48,24 @@ export class AgentTools {
   if(read.some(id=>!args.sourceDocumentIds.includes(id)||!ctx.policy.disclosureDocumentIds.includes(id)&&!exception))fail('permission','任务已读取的资料尚未获准向此会话披露，请本人调整披露范围。');
   if(args.sourceDocumentIds.some(id=>!read.includes(id)||!ctx.policy.disclosureDocumentIds.includes(id)&&!exception||!args.text.includes(ctx.policy.documentSources[id])))fail('permission','回复必须引用实际读取且获准披露的准确来源。');
  }
- async messages_reply(args,ctx){return this.serialize(ctx,async()=>{
-  this.checkDisclosure(args,ctx);const s=this.store();if(s?.accountKey!==ctx.task.accountKey)return denied();
+ async messages_reply(args,ctx){const boundStore=this.store(ctx.task.accountKey);return this.serialize(ctx,async()=>{
+  this.checkDisclosure(args,ctx);const s=boundStore;if(s?.accountKey!==ctx.task.accountKey)return{...denied(),notDispatched:true};
   if(ctx.authorization?.parametersSha256!==digest({toolName:'messages_reply',arguments:args}))return denied();
-  const sends=new SendService({adapter:this.messages,store:s,now:this.now,validateDelegation:()=>{this.checkDisclosure(args,ctx);return true;}});
+  const sends=new SendService({adapter:this.messages,store:s,now:this.now,validateDelegation:operation=>{this.checkDisclosure(args,ctx);const a=operation.authorization;return a.policyId===ctx.policy.policyId&&a.policyVersion===ctx.policy.version&&a.approvalId===ctx.authorization.approvalId&&a.parametersSha256===digest({toolName:'messages_reply',arguments:args});}});
   let op=s.getOperation(ctx.operationId);
   if(!op)op=sends.prepare({operationId:ctx.operationId,chatId:args.chatId,text:args.text,parentMessageId:args.parentMessageId??null,authorization:ctx.authorization});
-  if(op.status==='prepared'){this.checkDisclosure(args,ctx);const dispatched=await sends.dispatch(ctx.operationId,{signal:ctx.signal});op=s.getOperation(ctx.operationId);if(!dispatched.ok&&op?.status!=='accepted')return {...dispatched,status:op?.status??'rejected'};}
+  if(op.status==='prepared'){this.checkDisclosure(args,ctx);const dispatched=await sends.dispatch(ctx.operationId,{signal:ctx.signal});op=s.getOperation(ctx.operationId);if(!dispatched.ok&&op?.status!=='accepted')return {...dispatched,status:op?.status??'rejected',...(op?.status==='prepared'?{notDispatched:true}:{})};}
   if(['accepted','unknown','verified'].includes(op.status)){
-   this.checkDisclosure(args,ctx);const r=await sends.reconcile(ctx.operationId,{signal:ctx.signal});return {...r,status:r.ok?'verified':op.status==='accepted'?'accepted':'unknown',data:{operationId:op.operationId,platformMessageId:op.platformMessageId,status:r.ok?'verified':op.status}};
+   this.checkDisclosure(args,ctx);const r=await sends.reconcile(ctx.operationId,{signal:ctx.signal});return {...r,status:r.ok?'verified':op.status==='accepted'?'accepted':'unknown',data:{operationId:op.operationId,platformMessageId:op.platformMessageId,status:r.ok?'verified':op.status},evidence:{operationId:op.operationId,platformMessageId:op.platformMessageId,chatId:args.chatId,parentMessageId:args.parentMessageId,level:r.ok?'platform_readback':'unverified'}};
   }return denied('unknown');
- });}
+ }).catch(e=>{const op=boundStore?.getOperation(ctx.operationId);if(!op||op.status==='prepared')return{ok:false,kind:e?.kind??'permission',notDispatched:true};throw e;});}
  async messages_reconcile({operationId},ctx){
   this.check(ctx,null,['im:message']);const s=this.store();const op=s?.getOperation(operationId??ctx.operationId);if(!op||op.chatId!==ctx.task.chatId)return denied();
-  const r=await new SendService({adapter:this.messages,store:s,now:this.now}).reconcile(op.operationId,{signal:ctx.signal});this.check(ctx,null,['im:message']);return {...r,status:r.ok?'verified':'unknown',data:{operationId:op.operationId,platformMessageId:op.platformMessageId,status:r.ok?'verified':op.status}};
+  const r=await new SendService({adapter:this.messages,store:s,now:this.now}).reconcile(op.operationId,{signal:ctx.signal});this.check(ctx,null,['im:message']);return {...r,status:r.ok?'verified':'unknown',data:{operationId:op.operationId,platformMessageId:op.platformMessageId,status:r.ok?'verified':op.status},evidence:{operationId:op.operationId,platformMessageId:op.platformMessageId,chatId:op.chatId,parentMessageId:op.parentMessageId,level:r.ok?'platform_readback':'unverified'}};
  }
  async calendar_free_busy({calendarId,startTime,endTime,timeZone},ctx){
   const c=this.check(ctx,'calendar_read',['calendar:calendar.free_busy:read','calendar:calendar:readonly','calendar:calendar']);if(calendarId!==ctx.policy.calendarId)return denied();
+  const cal=await this.adapter.getCalendar({calendarId,signal:ctx.signal});this.check(ctx,'calendar_read');if(!cal.ok||cal.data.type!=='primary'||cal.data.role!=='owner')return denied('unsupported');
   const r=await this.adapter.freeBusy({userId:c.binding.userOpenId,startTime,endTime,signal:ctx.signal});this.check(ctx,'calendar_read');
   return r.ok?{ok:true,data:{...r.data,calendarId,timeZone,scope:'owner_primary_availability_only'}}:r;
  }
@@ -82,9 +83,10 @@ export class AgentTools {
   if(row&&row.params_sha!==digest(args))return denied('conflict');
   if(!row){this.db.prepare('INSERT INTO agent_calendar_operations VALUES (?,?,?,?,?,?,NULL,?,?,?,?)').run(accountKey,ctx.operationId,business,JSON.stringify(args),digest(args),randomUUID(),'prepared','not_started',this.now(),this.now());row=this.row(accountKey,ctx.operationId);}
   if(row.event_status==='prepared'){
-   const cal=await this.adapter.getCalendar({calendarId:args.calendarId,signal:ctx.signal});this.calendarAllowed(args,ctx);if(!cal.ok)return cal;
-   const free=await this.adapter.freeBusy({userId:c.binding.userOpenId,startTime:args.startTime,endTime:args.endTime,signal:ctx.signal});c=this.calendarAllowed(args,ctx);if(!free.ok)return free;
-   if(free.data.busy.some(x=>Date.parse(x.startTime)<Date.parse(args.endTime)&&Date.parse(x.endTime)>Date.parse(args.startTime)))return denied('conflict');
+   const cal=await this.adapter.getCalendar({calendarId:args.calendarId,signal:ctx.signal});this.calendarAllowed(args,ctx);if(!cal.ok)return{...cal,notDispatched:true};if(cal.data.type!=='primary'||cal.data.role!=='owner')return{...denied('unsupported'),notDispatched:true};
+   this.check(ctx,'calendar_read',['calendar:calendar.free_busy:read','calendar:calendar:readonly','calendar:calendar']);
+   const free=await this.adapter.freeBusy({userId:c.binding.userOpenId,startTime:args.startTime,endTime:args.endTime,signal:ctx.signal});c=this.calendarAllowed(args,ctx);this.check(ctx,'calendar_read');if(!free.ok)return{...free,notDispatched:true};
+   if(free.data.busy.some(x=>Date.parse(x.startTime)<Date.parse(args.endTime)&&Date.parse(x.endTime)>Date.parse(args.startTime)))return{...denied('conflict'),notDispatched:true};
    row=this.update(row,'event_status','executing');
    let r;try{this.calendarAllowed(args,ctx);r=await this.adapter.createEvent({...args,idempotencyKey:row.idempotency_key,signal:ctx.signal});}catch{r=denied('unknown');r.resultUnknown=true;}
    row=this.update(row,'event_status',r.ok?'accepted':r.resultUnknown?'unknown':'rejected',r.ok?r.data.eventId:null);
@@ -92,28 +94,34 @@ export class AgentTools {
   }
   if(row.event_status==='unknown'||!row.event_id)return result('unknown',{operationId:row.operation_id,eventId:row.event_id});
   if(row.invite_status==='not_started'&&args.attendeeIds.length){
+   // Verify the created target before any notifications; an ID alone is not proof.
+   if(!await this.verifyEvent(row,args,ctx))return result('unknown',{operationId:row.operation_id,eventId:row.event_id});
    this.calendarAllowed(args,ctx,true);row=this.update(row,'invite_status','executing');let r;
    try{this.calendarAllowed(args,ctx,true);r=await this.adapter.inviteAttendees({calendarId:args.calendarId,eventId:row.event_id,attendeeIds:args.attendeeIds,signal:ctx.signal});}catch{r=denied('unknown');r.resultUnknown=true;}
    row=this.update(row,'invite_status',r.ok?'accepted':r.resultUnknown?'unknown':'rejected');
    if(!r.ok)return {ok:false,kind:r.kind??'unknown',status:row.invite_status==='rejected'?'accepted':'unknown',data:{operationId:row.operation_id,eventId:row.event_id,eventCreated:true,invitesVerified:false}};
   }
   return this.verifyCalendar(row,args,ctx);
- });}
+ }).catch(e=>{const row=this.row(ctx.task.accountKey,ctx.operationId);if(!row||row.event_status==='prepared')return{ok:false,kind:e?.kind??'permission',notDispatched:true};throw e;});}
  async verifyCalendar(row,args,ctx){
   this.check(ctx,null,['calendar:calendar.event:read','calendar:calendar:readonly','calendar:calendar']);if(!row.event_id)return result('unknown',{operationId:row.operation_id,eventId:null});
-  const r=await this.adapter.getEvent({calendarId:args.calendarId,eventId:row.event_id,signal:ctx.signal});this.check(ctx,null);
-  if(!r.ok||r.data.summary!==args.summary||r.data.startTimeSec!==Math.floor(Date.parse(args.startTime)/1000)||r.data.endTimeSec!==Math.floor(Date.parse(args.endTime)/1000)||r.data.timeZone!==args.timeZone||r.data.endTimeZone!==args.timeZone)return result('unknown',{operationId:row.operation_id,eventId:row.event_id});
+  const r=await this.verifyEvent(row,args,ctx);if(!r)return result('unknown',{operationId:row.operation_id,eventId:row.event_id});
   const attendees=[];let pageToken;const seen=new Set();
   for(let page=0;page<5;page++){
    this.check(ctx,null);const a=await this.adapter.listAttendees({calendarId:args.calendarId,eventId:row.event_id,pageToken,signal:ctx.signal});this.check(ctx,null);
    if(!a.ok)return result('unknown',{operationId:row.operation_id,eventId:row.event_id});attendees.push(...a.data.attendees);
    if(!a.data.hasMore){pageToken=null;break;}if(seen.has(a.data.nextPageToken))return result('unknown',{operationId:row.operation_id,eventId:row.event_id});seen.add(a.data.nextPageToken);pageToken=a.data.nextPageToken;
   }
-  if(pageToken||args.attendeeIds.some(id=>!attendees.some(a=>a.userId===id))||attendees.some(a=>!args.attendeeIds.includes(a.userId)&&a.userId!==this.context().binding.userOpenId))return result('unknown',{operationId:row.operation_id,eventId:row.event_id});
+  if(pageToken||attendees.some(a=>!args.attendeeIds.includes(a.userId)&&a.userId!==this.context().binding.userOpenId))return result('unknown',{operationId:row.operation_id,eventId:row.event_id});
+  if(args.attendeeIds.some(id=>!attendees.some(a=>a.userId===id)))return {...result('unknown',{operationId:row.operation_id,eventId:row.event_id}),...(row.invite_status==='not_started'&&!args.bodyDeleted?{resumeSafe:true,notDispatchedInvite:true}:{})};
   row=this.update(row,'event_status','verified');this.update(row,'invite_status','verified');
-  return result('verified',{...r.data,operationId:row.operation_id,attendees,level:'platform_readback',invitationsAcceptedByParticipants:false});
+  return {...result('verified',{...r.data,operationId:row.operation_id,attendees,level:'platform_readback',invitationsAcceptedByParticipants:false}),evidence:{operationId:row.operation_id,eventId:row.event_id,calendarId:args.calendarId,startTime:args.startTime,endTime:args.endTime,timeZone:args.timeZone,attendeeIds:args.attendeeIds,level:'platform_readback'}};
  }
- async calendar_reconcile({operationId},ctx){const row=this.row(ctx.task.accountKey,operationId??ctx.operationId);if(!row||!row.event_id)return result('unknown',{operationId:operationId??ctx.operationId});let args;try{args=JSON.parse(row.params_json);}catch{return denied('unknown');}if(args.bodyDeleted)return denied('unknown');if(args.calendarId!==ctx.policy.calendarId)return denied();return this.verifyCalendar(row,args,ctx);}
- deleteBodies(){this.db.exec('DELETE FROM agent_document_access');for(const r of this.db.prepare('SELECT * FROM agent_calendar_operations').all()){const p=JSON.parse(r.params_json);this.db.prepare('UPDATE agent_calendar_operations SET params_json=? WHERE account_key=? AND operation_id=?').run(JSON.stringify({bodyDeleted:true,summarySha256:digest(p.summary??''),calendarId:p.calendarId,eventId:r.event_id}),r.account_key,r.operation_id);}}
+ async verifyEvent(row,args,ctx){
+  this.check(ctx,null,['calendar:calendar.event:read','calendar:calendar:readonly','calendar:calendar']);const r=await this.adapter.getEvent({calendarId:args.calendarId,eventId:row.event_id,signal:ctx.signal});this.check(ctx,null);
+  if(!r.ok||(args.bodyDeleted?digest(r.data.summary)!==args.summarySha256:r.data.summary!==args.summary)||r.data.startTimeSec!==Math.floor(Date.parse(args.startTime)/1000)||r.data.endTimeSec!==Math.floor(Date.parse(args.endTime)/1000)||r.data.timeZone!==args.timeZone||r.data.endTimeZone!==args.timeZone)return null;return r;
+ }
+ async calendar_reconcile({operationId},ctx){const row=this.row(ctx.task.accountKey,operationId??ctx.operationId);if(!row||!row.event_id)return result('unknown',{operationId:operationId??ctx.operationId});let args;try{args=JSON.parse(row.params_json);}catch{return denied('unknown');}if(args.calendarId!==ctx.policy.calendarId)return denied();const r=await this.verifyCalendar(row,args,ctx);if(args.bodyDeleted&&r.data){delete r.data.summary;}return r;}
+ deleteBodies(){this.db.exec('DELETE FROM agent_document_access');for(const r of this.db.prepare('SELECT * FROM agent_calendar_operations').all()){const p=JSON.parse(r.params_json);if(p.bodyDeleted)continue;this.db.prepare('UPDATE agent_calendar_operations SET params_json=? WHERE account_key=? AND operation_id=?').run(JSON.stringify({bodyDeleted:true,summarySha256:digest(p.summary??''),calendarId:p.calendarId,startTime:p.startTime,endTime:p.endTime,timeZone:p.timeZone,attendeeIds:p.attendeeIds,eventId:r.event_id}),r.account_key,r.operation_id);}}
  clearConfiguration(erase){if(erase)this.db.exec('DELETE FROM agent_document_access;DELETE FROM agent_calendar_operations;');}
 }

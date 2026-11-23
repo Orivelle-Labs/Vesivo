@@ -248,7 +248,11 @@ fn validate_agent(method: &str, p: &Value) -> NativeResult<()> {
                         .iter()
                         .all(|s| s.starts_with("ou_") && valid_id(s))
                     && a.calendar_id.as_ref().is_none_or(|s| {
-                        !s.is_empty() && s.len() <= 256 && !s.chars().any(char::is_control)
+                        !s.is_empty()
+                            && s.len() <= 256
+                            && s != "primary"
+                            && s.bytes()
+                                .all(|b| b.is_ascii_alphanumeric() || b"_-.@".contains(&b))
                     })
                     && budget_ok(&a.budget),
             )?;
@@ -275,9 +279,9 @@ fn validate_agent(method: &str, p: &Value) -> NativeResult<()> {
             )?;
             ensure(
                 p["chatId"].as_str().is_some_and(chat_id)
-                    && text(&p["title"], 200)
-                    && text(&p["instruction"], 8000)
-                    && text(&p["completionCriteria"], 2000)
+                    && text(&p["title"], 240)
+                    && text(&p["instruction"], 4000)
+                    && text(&p["completionCriteria"], 4000)
                     && (p["dueAtMs"].is_null() || p["dueAtMs"].as_u64().is_some()),
             )?;
         }
@@ -285,8 +289,8 @@ fn validate_agent(method: &str, p: &Value) -> NativeResult<()> {
             fields(p, &["taskId", "title", "dueAtMs", "completionCriteria"])?;
             ensure(
                 p["taskId"].as_str().is_some_and(valid_id)
-                    && text(&p["title"], 200)
-                    && text(&p["completionCriteria"], 2000)
+                    && text(&p["title"], 240)
+                    && text(&p["completionCriteria"], 4000)
                     && (p["dueAtMs"].is_null() || p["dueAtMs"].as_u64().is_some()),
             )?;
         }
@@ -302,6 +306,13 @@ fn validate_agent(method: &str, p: &Value) -> NativeResult<()> {
         "tasks.get" => {
             fields(p, &["taskId"])?;
             ensure(p["taskId"].as_str().is_some_and(valid_id))?;
+        }
+        "tasks.list" | "memory.list" => {
+            let p: Operations = decode(p)?;
+            ensure(
+                p.limit.is_none_or(|v| (1..=100).contains(&v))
+                    && p.offset.is_none_or(|v| v <= 10000000),
+            )?;
         }
         "approvals.decide" => {
             fields(p, &["approvalId", "decision"])?;
@@ -325,7 +336,7 @@ fn validate_agent(method: &str, p: &Value) -> NativeResult<()> {
                 p.get("memoryId")
                     .is_none_or(|s| s.as_str().is_some_and(valid_id))
                     && p["chatId"].as_str().is_some_and(chat_id)
-                    && text(&p["text"], 4000)
+                    && text(&p["text"], 2000)
                     && p["kind"]
                         .as_str()
                         .is_some_and(|s| ["owner_preference", "fact", "relationship"].contains(&s))
@@ -384,6 +395,25 @@ pub fn validate_request(r: &ProductRequest) -> NativeResult<()> {
         "connection.start" => {
             let p: Start = decode(&r.params)?;
             ensure(["create", "restore"].contains(&p.mode.as_str()))?;
+        }
+        "connection.authorizeTools" => {
+            fields(&r.params, &["capabilities", "confirm"])?;
+            ensure(
+                r.params["confirm"] == true
+                    && ids(&r.params["capabilities"], 5, |s| {
+                        [
+                            "documents",
+                            "reply",
+                            "calendar_read",
+                            "calendar_create",
+                            "calendar_invite",
+                        ]
+                        .contains(&s)
+                    })
+                    && r.params["capabilities"]
+                        .as_array()
+                        .is_some_and(|a| !a.is_empty()),
+            )?;
         }
         "chats.discover" => {
             let p: Discover = decode(&r.params)?;
@@ -495,6 +525,8 @@ pub fn validate_request(r: &ProductRequest) -> NativeResult<()> {
         "data.messages",
         "data.operations",
         "tasks.get",
+        "tasks.list",
+        "memory.list",
         "app.quit",
     ]
     .contains(&r.method.as_str())
@@ -596,5 +628,44 @@ mod tests {
             ))
             .is_err()
         );
+    }
+    #[test]
+    fn tool_authorization_is_explicit_capabilities_without_arbitrary_scopes() {
+        assert!(
+            validate_request(&request(
+                "connection.authorizeTools",
+                json!({"capabilities":["documents","calendar_read"],"confirm":true})
+            ))
+            .is_ok()
+        );
+        for p in [
+            json!({"capabilities":[],"confirm":true}),
+            json!({"capabilities":["documents","documents"],"confirm":true}),
+            json!({"capabilities":["documents"],"confirm":false}),
+            json!({"capabilities":["admin"],"confirm":true}),
+            json!({"capabilities":["documents"],"confirm":true,"scopes":["*"]}),
+        ] {
+            assert!(validate_request(&request("connection.authorizeTools", p)).is_err());
+        }
+    }
+    #[test]
+    fn paged_task_and_memory_views_are_read_only_and_bounded() {
+        for m in ["tasks.list", "memory.list"] {
+            let mut r = request(m, json!({"offset":100,"limit":100}));
+            r.expected_revision = None;
+            assert!(validate_request(&r).is_ok());
+            r.params = json!({});
+            assert!(validate_request(&r).is_ok());
+            for p in [
+                json!({"limit":0}),
+                json!({"limit":101}),
+                json!({"offset":10000001}),
+                json!({"offset":-1}),
+                json!({"accountKey":"other"}),
+            ] {
+                r.params = p;
+                assert!(validate_request(&r).is_err());
+            }
+        }
     }
 }

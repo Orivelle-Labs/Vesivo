@@ -29,6 +29,8 @@ const MANIFEST: &str = include_str!("../resources/manifest.json");
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct Manifest {
     schema_version: u32,
+    #[serde(default)]
+    phase: Option<u32>,
     node_version: String,
     cli_version: String,
     files: Vec<Asset>,
@@ -53,6 +55,47 @@ fn resource_failure() -> NativeError {
         "连接组件校验未通过，已停止运行。请重新构建或恢复 Vesivo 安装包。",
     )
 }
+fn manifest_phase(version: u32, phase: Option<u32>) -> NativeResult<bool> {
+    match (version, phase) {
+        (1, None) => Ok(false),
+        (2, Some(3)) => Ok(true),
+        _ => Err(resource_failure()),
+    }
+}
+fn inventory(
+    root: &Path,
+    relative: &Path,
+    files: &mut std::collections::HashSet<String>,
+) -> NativeResult<()> {
+    for entry in fs::read_dir(root.join(relative)).map_err(|_| resource_failure())? {
+        let entry = entry.map_err(|_| resource_failure())?;
+        let path = relative.join(entry.file_name());
+        let kind = entry.file_type().map_err(|_| resource_failure())?;
+        if kind.is_dir() {
+            inventory(root, &path, files)?;
+        } else if kind.is_file() {
+            let key = path
+                .to_str()
+                .ok_or_else(resource_failure)?
+                .replace('\\', "/");
+            if !files.insert(key) {
+                return Err(resource_failure());
+            }
+        } else {
+            return Err(resource_failure());
+        }
+    }
+    Ok(())
+}
+fn verify_inventory(root: &Path, expected: &std::collections::HashSet<String>) -> NativeResult<()> {
+    let mut actual = std::collections::HashSet::new();
+    inventory(root, Path::new(""), &mut actual)?;
+    actual.remove("manifest.json");
+    if &actual != expected {
+        return Err(resource_failure());
+    }
+    Ok(())
+}
 pub fn verify_assets(root: &Path) -> NativeResult<Assets> {
     verify_assets_with_manifest(root, MANIFEST)
 }
@@ -65,11 +108,8 @@ fn verify_assets_with_manifest(root: &Path, manifest: &str) -> NativeResult<Asse
         return Err(resource_failure());
     }
     let m: Manifest = serde_json::from_str(manifest).map_err(|_| resource_failure())?;
-    if m.schema_version != 1
-        || m.node_version != "v24.18.0"
-        || m.cli_version != "1.0.100"
-        || m.files.is_empty()
-    {
+    let phase_three = manifest_phase(m.schema_version, m.phase)?;
+    if m.node_version != "v24.18.0" || m.cli_version != "1.0.100" || m.files.is_empty() {
         return Err(resource_failure());
     }
     let mut seen = std::collections::HashSet::new();
@@ -139,6 +179,23 @@ fn verify_assets_with_manifest(root: &Path, manifest: &str) -> NativeResult<Asse
             return Err(resource_failure());
         }
     }
+    if phase_three {
+        for required in [
+            "worker/src/messages/send-service.js",
+            "worker/src/agent/runtime.mjs",
+            "worker/src/agent/database.mjs",
+            "worker/src/agent/schema.mjs",
+            "worker/src/client/native-model.mjs",
+            "worker/src/client/agent-tools.mjs",
+            "worker/src/cli/agent-adapter.mjs",
+            "worker/config/phase3-assets.json",
+        ] {
+            if !seen.contains(required) {
+                return Err(resource_failure());
+            }
+        }
+    }
+    verify_inventory(root, &seen)?;
     Ok(Assets {
         node: root.join("runtime/node"),
         cli: root.join("cli/lark-cli"),
@@ -622,6 +679,51 @@ mod tests {
         ] {
             assert!(verify_assets_with_manifest(root, manifest).is_err());
         }
+    }
+    #[test]
+    fn phase_three_resource_manifest_requires_reviewed_agent_modules() {
+        assert_eq!(manifest_phase(1, None).unwrap(), false);
+        assert_eq!(manifest_phase(2, Some(3)).unwrap(), true);
+        for (version, phase) in [(1, Some(3)), (2, None), (2, Some(2)), (3, Some(3))] {
+            assert!(manifest_phase(version, phase).is_err());
+        }
+        let mut m: Value = serde_json::from_str(MANIFEST).unwrap();
+        m["schemaVersion"] = json!(2);
+        m["phase"] = json!(3);
+        m["files"]
+            .as_array_mut()
+            .unwrap()
+            .retain(|f| f["path"] != "worker/src/messages/send-service.js");
+        assert!(
+            verify_assets_with_manifest(
+                &Path::new(env!("CARGO_MANIFEST_DIR")).join("resources"),
+                &m.to_string()
+            )
+            .is_err()
+        );
+        m["unreviewed"] = json!(true);
+        assert!(serde_json::from_value::<Manifest>(m).is_err());
+    }
+    #[test]
+    fn resource_inventory_rejects_unlisted_files_and_symlinks() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../.local/native-assets-unit")
+            .join(uuid::Uuid::new_v4().to_string());
+        fs::create_dir_all(dir.join("worker")).unwrap();
+        fs::write(dir.join("manifest.json"), "{}").unwrap();
+        fs::write(dir.join("worker/allowed.mjs"), "export{}").unwrap();
+        let expected = std::collections::HashSet::from(["worker/allowed.mjs".to_owned()]);
+        assert!(verify_inventory(&dir, &expected).is_ok());
+        fs::write(dir.join("worker/extra.mjs"), "export{}").unwrap();
+        assert!(verify_inventory(&dir, &expected).is_err());
+        fs::remove_file(dir.join("worker/extra.mjs")).unwrap();
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(dir.join("worker/allowed.mjs"), dir.join("worker/link.mjs"))
+                .unwrap();
+            assert!(verify_inventory(&dir, &expected).is_err());
+        }
+        fs::remove_dir_all(dir).unwrap();
     }
     fn model_fixture_request() -> ModelRequest {
         serde_json::from_value(json!({"callId":"model-fixture","taskId":"task-1","accountKey":"a".repeat(64),"chatId":"oc_fixture","policyId":"policy-1","policyVersion":1,"modelFingerprint":"b".repeat(64),"messages":[{"role":"user","content":"Read selected document"}],"tools":[{"name":"documents_search","description":"Search selected documents","parameters":{"type":"object","properties":{}}}],"maxOutputTokens":64,"timeoutMs":5000})).unwrap()

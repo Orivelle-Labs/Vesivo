@@ -13,7 +13,8 @@ test('client database uses a private versioned SQLite and retains nonsecret sett
   const dir = isolatedDirectory(t, 'persistence');
   let db = new ClientDatabase(dir);
   db.set('preferences', { appearance: 'dark', defaultMarker: false });
-  assert.equal(db.db.prepare('PRAGMA user_version').get().user_version, 1);
+  // Phase three migrates this same store to schema2; retain all original boundaries.
+  assert.equal(db.db.prepare('PRAGMA user_version').get().user_version, 2);
   assert.equal(statSync(join(dir, 'client.sqlite')).mode & 0o777, 0o600);
   assert.equal(statSync(dir).mode & 0o777, 0o700);
   db.close(); db = new ClientDatabase(dir);

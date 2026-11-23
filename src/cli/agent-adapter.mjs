@@ -19,10 +19,12 @@ export class AgentFeishuCli {
   const args=['api',method,path,'--as','user','--format','json'];if(params)args.push('--params',JSON.stringify(params));if(body)args.push('--data','-');
   try{return parseEnvelope(await this.runner({binaryPath:this.binaryPath,args,input:body?JSON.stringify(body):undefined,env:cliEnvironment(this.configDir),cwd:this.configDir,timeoutMs:20000,maxOutputBytes:256*1024,signal}),{write});}catch{return fail(write?'unknown':'process',{resultUnknown:write});}
  }
- async readDocument({documentId,sourceUrl,signal}={}){
+ async readDocument({documentId,sourceUrl,signal,assertAuthorized=()=>{}}={}){
   if(!validDocumentSource(documentId,sourceUrl))return fail();
+  assertAuthorized();
   const meta=await this.#call('GET',`/open-apis/docx/v1/documents/${documentId}`,{signal});if(!meta.ok)return meta;
   if(signal?.aborted)return fail('process');
+  assertAuthorized();
   const d=meta.data.document;if(d?.document_id!==documentId||typeof d.title!=='string'||d.title.length>1000)return fail('protocol');
   const r=await this.#call('GET',`/open-apis/docx/v1/documents/${documentId}/raw_content`,{signal});if(!r.ok)return r;
   if(typeof r.data.content!=='string'||r.data.content.length>24000)return fail('unsupported');

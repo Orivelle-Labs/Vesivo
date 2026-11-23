@@ -675,6 +675,48 @@ mod tests {
         std::fs::remove_dir_all(p).unwrap();
     }
     #[test]
+    fn schema_two_upgrade_preserves_configuration_secrets_and_nonreplay_receipts() {
+        let (p, s, v) = store();
+        s.save(config(
+            "https://models.example/v1",
+            Some("migration-private-key"),
+        ))
+        .unwrap();
+        s.claim("previous-started-operation", "model.save").unwrap();
+        drop(s);
+        let db = Connection::open(p.join("native.sqlite")).unwrap();
+        db.execute_batch("DROP TABLE model_generation; PRAGMA user_version=2;")
+            .unwrap();
+        drop(db);
+        let s = ModelStore::open_with_vault(&p.join("native.sqlite"), v.clone()).unwrap();
+        assert_eq!(s.metadata().unwrap()["model"], "test-model");
+        assert!(s.claim("previous-started-operation", "model.save").is_err());
+        assert_eq!(v.0.lock().unwrap().len(), 1);
+        let fingerprint = s.fingerprint().unwrap().unwrap();
+        drop(s);
+        let s = ModelStore::open_with_vault(&p.join("native.sqlite"), v).unwrap();
+        assert_eq!(
+            s.fingerprint().unwrap().as_deref(),
+            Some(fingerprint.as_str())
+        );
+        assert_eq!(
+            s.db.lock()
+                .unwrap()
+                .pragma_query_value(None, "user_version", |r| r.get::<_, u32>(0))
+                .unwrap(),
+            3
+        );
+        drop(s);
+        let db = Connection::open(p.join("native.sqlite")).unwrap();
+        db.execute_batch("PRAGMA user_version=4").unwrap();
+        drop(db);
+        assert!(
+            ModelStore::open_with_vault(&p.join("native.sqlite"), Arc::new(MemoryVault::default()))
+                .is_err()
+        );
+        std::fs::remove_dir_all(p).unwrap();
+    }
+    #[test]
     fn pending_registration_is_durable_outside_sqlite_and_late_attempt_is_rejected() {
         let (p, s, v) = store();
         let attempt = uuid::Uuid::new_v4().to_string();

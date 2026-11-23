@@ -16,9 +16,10 @@ export const FIELDS={
  'agent.policy.revoke':['policyId'],'agent.takeover':['chatId','takenOver'],
  'tasks.create':['chatId','title','instruction','dueAtMs','completionCriteria'],'tasks.update':['taskId','title','dueAtMs','completionCriteria'],
  'tasks.control':['taskId','action'],'tasks.get':['taskId'],'approvals.decide':['approvalId','decision'],
+ 'tasks.list':['offset','limit'],'memory.list':['offset','limit'],
  'memory.save':['memoryId','chatId','text','kind','expiresAtMs','allowedChatIds'],'memory.delete':['memoryId'],
 };
-export const READ_ONLY=new Set(['snapshot','data.messages','data.operations','tasks.get']);
+export const READ_ONLY=new Set(['snapshot','data.messages','data.operations','tasks.get','tasks.list','memory.list']);
 export const object=x=>!!x&&typeof x==='object'&&!Array.isArray(x);
 export const integer=(x,min=0,max=Number.MAX_SAFE_INTEGER)=>Number.isSafeInteger(x)&&x>=min&&x<=max;
 export const stableId=x=>typeof x==='string'&&/^[A-Za-z0-9_.:-]{1,160}$/.test(x);

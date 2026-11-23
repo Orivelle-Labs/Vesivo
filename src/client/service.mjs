@@ -2,10 +2,14 @@ import { join,isAbsolute } from 'node:path';
 import { mkdirSync,existsSync,readdirSync,unlinkSync,writeFileSync,chmodSync,rmSync } from 'node:fs';
 import { createHash,randomUUID } from 'node:crypto';
 import { ClientDatabase } from './database.mjs';
-import { ConnectionDriver,READ_SCOPES } from './connection.mjs';
+import { ConnectionDriver,READ_SCOPES,TOOL_SCOPES } from './connection.mjs';
 import { FeishuCli,runProcess } from '../cli/adapter.js';
 import { StateStore } from '../state/store.js';
 import { MessagePoller } from '../messages/poller.js';
+import { AgentRuntime } from '../agent/runtime.mjs';
+import { AgentError } from '../agent/schema.mjs';
+import { AgentTools } from './agent-tools.mjs';
+import { AgentFeishuCli } from '../cli/agent-adapter.mjs';
 import { bindingKey } from '../contracts.js';
 import { ACTIONS,INTERNAL,READ_ONLY,ClientError,fail,integer,stableId,object,validateRequest,canonical } from './schema.mjs';
 
@@ -20,7 +24,7 @@ const resultReason=r=>r?.reason==='owner_declined'?'本人未批准本次连接�
 
 /** Product boundary used by the bundled runtime, not a phase-one developer command. */
 export class ClientService {
- constructor({dataDir,cliPath,adapterFactory,runner=runProcess,now=Date.now,onState=()=>{},connectionDriver,credentialStore,registrationRequest}={}) {
+ constructor({dataDir,cliPath,adapterFactory,runner=runProcess,now=Date.now,onState=()=>{},connectionDriver,credentialStore,registrationRequest,modelClient,modelMetadata=null,agentAdapterFactory}={}) {
   if(!isAbsolute(cliPath??''))throw new TypeError('Managed absolute CLI path required');
   Object.assign(this,{dataDir,cliPath,now,onState});this.persistence=new ClientDatabase(dataDir);this.db=this.persistence.db;
   this.configDir=join(dataDir,'lark-config');mkdirSync(this.configDir,{recursive:true,mode:0o700});
@@ -36,7 +40,10 @@ export class ClientService {
   if(this.connection.identityState==='verified'){this.connection.identityState='unverified';this.connection.reason='已有连接记录，恢复后核对本人身份。';}
   this.persistence.set('connection',this.connection);
   this.preferences=this.persistence.get('preferences',{appearance:'system',defaultMarker:false});
-  this.paused=this.persistence.get('paused',true);this.sleeping=false;this.epoch=0;this.controllers=new Map();this.tasks=new Set();this.stores=new Map();this.closed=false;this.connectionTask=null;this.ephemeral=null;
+  this.paused=this.persistence.get('paused',true);this.sleeping=false;this.epoch=0;this.controllers=new Map();this.tasks=new Set();this.stores=new Map();this.closed=false;this.maintenance=false;this.stopping=false;this.connectionTask=null;this.ephemeral=null;
+  this.modelMetadata=modelMetadata;this.modelClient=modelClient;
+  this.agentTools=new AgentTools({db:this.db,adapter:agentAdapterFactory?agentAdapterFactory({cliPath,configDir:this.configDir}):new AgentFeishuCli({binaryPath:cliPath,configDir:this.configDir,runner}),messages:this.adapter,store:key=>this.store(key),context:()=>this.agentContext(),now});
+  this.agent=new AgentRuntime({db:this.db,now,onChange:()=>this.changed(),model:modelClient,host:{context:()=>this.agentContext(),listMessages:chatId=>this.store()?.listMessages(chatId)??[],readGrants:()=>this.grants(),readWindow:p=>this.readWindow(p),assertBinding:signal=>this.assertCurrentBinding(signal),tools:this.agentTools.tools}});
  }
  get revision(){return this.persistence.get('revision',0);}
  get activeKey(){return this.persistence.get('activeKey');}
@@ -44,6 +51,7 @@ export class ClientService {
  bump(){this.persistence.set('revision',this.revision+1);return this.revision;}
  changed(){if(this.closed)return;this.persistence.set('connection',this.connection);this.bump();this.onState(this.snapshot());}
  adapterForBinding(){return this.adapter;}
+ agentContext(){return {accountKey:this.activeKey,binding:this.binding(),verified:this.connection.identityState==='verified'&&this.connection.sharedStorageAccepted,paused:this.paused||this.maintenance||this.stopping,sleeping:this.sleeping,epoch:this.epoch,chats:this.chats(),scopeGranted:[...this.connection.scopeGranted],model:this.modelMetadata};}
  store(key=this.activeKey){
   if(!key)return null;if(this.stores.has(key))return this.stores.get(key);
   const row=this.db.prepare('SELECT binding_json FROM accounts WHERE account_key=?').get(key);if(!row)return null;
@@ -60,16 +68,23 @@ export class ClientService {
  });}
  snapshot(){
   const s=this.activeKey?this.store():null;const count=(table,where='')=>s?s.db.prepare(`SELECT count(*) AS n FROM ${table} WHERE account_key=? ${where}`).get(s.accountKey).n:0;
-  const conn={...this.connection,scopeGranted:[...this.connection.scopeGranted],scopeMissing:[...this.connection.scopeMissing],refresh:{...this.connection.refresh},canOpenBrowser:!!this.ephemeral?.url&&this.ephemeral.expiresAtMs>this.now(),sendAvailable:false};
+  const agent=this.agent?.snapshot();
+  const grants=this.grants(),chats=this.chats();
+  const effective=agent?.enabled&&agent.status!=='paused'&&!this.paused&&!this.maintenance&&!this.stopping&&!this.sleeping&&this.connection.identityState==='verified'&&this.modelMetadata?.keyConfigured?agent.policies.filter(p=>p.enabled&&!p.revoked&&!p.takenOver&&p.expiresAtMs>this.now()&&p.modelConsent&&p.modelFingerprint===this.modelMetadata.fingerprint&&p.usage.modelCalls<p.budget.maxModelCalls&&p.usage.toolCalls<p.budget.maxToolCalls&&p.usage.tokens+(p.reservedTokens??0)<p.budget.maxTokens&&chats.some(c=>c.chatId===p.chatId&&c.selected&&!c.paused&&c.selectable&&c.decision==='allowed'&&(c.expiresAtMs===null||c.expiresAtMs>this.now())&&c.permissionRevision===p.chatRevision)&&grants.some(g=>g.grantId===p.readGrantId&&g.decision==='allowed'&&g.expiresAtMs>this.now()&&g.usage.some(u=>u.chatId===p.chatId&&u.windowsUsed<g.maxWindowsPerChat))):[];
+  const sendAvailable=effective.some(p=>p.actions.includes('reply')&&p.usage.writes<p.budget.maxWrites)&&this.connection.scopeGranted.includes('im:message.send_as_user');
+  const conn={...this.connection,scopeGranted:[...this.connection.scopeGranted],scopeMissing:[...this.connection.scopeMissing],refresh:{...this.connection.refresh},canOpenBrowser:!!this.ephemeral?.url&&this.ephemeral.expiresAtMs>this.now(),sendAvailable};
   conn.readReady=conn.identityState==='verified'&&conn.scopeGranted.includes('im:chat:read')&&conn.scopeGranted.includes('im:message')&&conn.scopeGranted.some(x=>['im:message.p2p_msg:get_as_user','im:message.group_msg:get_as_user'].includes(x));
   // Only public connection fields leave the service; binding candidates and device codes never do.
   delete conn.pendingBinding;delete conn.creationStarted;
-  return {schemaVersion:1,revision:this.revision,phase:2,autonomousEnabled:false,writesEnabled:false,runtime:{status:this.sleeping?'sleeping':this.paused?'paused':this.controllers.size?'reading':'idle',paused:this.paused,sleeping:this.sleeping,activeReads:[...this.controllers.keys()].filter(x=>x.startsWith('read:')).length,nodeVersion:process.version,cliVersion:'1.0.100'},connection:conn,chats:this.chats(),readGrants:this.grants(),preferences:{...this.preferences},data:{messageCount:count('messages'),bodyCount:count('messages',"AND json_type(message_json,'$.text')='text'"),operationCount:count('operations'),unknownCount:count('operations',"AND status IN ('sending','unknown')"),taskCount:0,memoryCount:0},model:null};
+  const clientCount=(table,where='')=>this.activeKey?this.db.prepare(`SELECT count(*) n FROM ${table} WHERE account_key=? ${where}`).get(this.activeKey).n:0;
+  return {schemaVersion:2,revision:this.revision,phase:3,autonomousEnabled:effective.length>0,writesEnabled:sendAvailable||effective.some(p=>p.actions.includes('calendar_create')&&p.usage.writes<p.budget.maxWrites&&this.connection.scopeGranted.some(s=>['calendar:calendar.event:create','calendar:calendar'].includes(s))),runtime:{status:this.sleeping?'sleeping':this.paused?'paused':agent?.status==='running'?'running':this.controllers.size?'reading':'idle',paused:this.paused,sleeping:this.sleeping,activeReads:[...this.controllers.keys()].filter(x=>x.startsWith('read:')).length,nodeVersion:process.version,cliVersion:'1.0.100'},connection:conn,chats:chats.map(c=>({...c,takenOver:agent?.policies.find(p=>p.chatId===c.chatId)?.takenOver??false})),readGrants:grants,preferences:{...this.preferences},data:{messageCount:count('messages'),bodyCount:count('messages',"AND json_type(message_json,'$.text')='text'"),operationCount:count('operations'),unknownCount:count('operations',"AND status IN ('sending','unknown')"),taskCount:clientCount('agent_tasks'),memoryCount:clientCount('agent_memories','AND deleted=0')},model:null,agent};
  }
  async handle(request,{internal=false}={}){
   let claimed=false;
   try{
    if(this.closed)fail('process','客户端已退出。');validateRequest(request,{internal});
+   if(this.stopping&&!READ_ONLY.has(request.method)&&!['runtime.shutdown','runtime.sleep'].includes(request.method))fail('process','客户端正在退出，新的动作已停止。');
+   if(this.maintenance&&!READ_ONLY.has(request.method)&&!['runtime.shutdown','runtime.sleep','runtime.wake','native.modelChanged'].includes(request.method)&&!(request.method==='runtime.pause'&&request.params.paused===true))fail('conflict','正在清理本机数据。清理完成前不能恢复活动、修改配置或下达新任务。');
    const {requestId,method,params,expectedRevision}=request;
    const isInternal=INTERNAL.has(method);const mutation=!READ_ONLY.has(method);
    if(mutation&&!isInternal||method==='native.bump'){
@@ -80,15 +95,16 @@ export class ClientService {
    const data=await this.dispatch(method,params);
    if(claimed)this.db.prepare("UPDATE requests SET status='complete' WHERE request_id=?").run(request.requestId);
    return {requestId:request.requestId,ok:true,revision:this.revision,data:data??this.snapshot()};
-  }catch(e){const kind=e instanceof ClientError?e.kind:'storage';if(claimed&&!this.closed)this.db.prepare("UPDATE requests SET status='failed',error_kind=? WHERE request_id=?").run(kind,request.requestId);return {requestId:stableId(request?.requestId)?request.requestId:'invalid',ok:false,revision:this.closed?0:this.revision,error:e instanceof ClientError?{kind:e.kind,message:e.message}:safeError(kind)};}
+  }catch(e){const known=e instanceof ClientError||e instanceof AgentError;const kind=known?e.kind:'storage';if(claimed&&!this.closed)this.db.prepare("UPDATE requests SET status='failed',error_kind=? WHERE request_id=?").run(kind,request.requestId);return {requestId:stableId(request?.requestId)?request.requestId:'invalid',ok:false,revision:this.closed?0:this.revision,error:known?{kind:e.kind,message:e.message}:safeError(kind)};}
  }
  requireIdentity(){if(this.connection.identityState!=='verified'||!this.activeKey||!this.connection.sharedStorageAccepted)fail('auth','请先恢复连接并核对本人身份。');}
- stop(){this.epoch++;for(const c of this.controllers.values())c.abort();this.ephemeral=null;if(['preparing','remote_created_local_pending'].includes(this.connection.configState))this.connection.configState='recovery_required';if(['waiting_browser','polling'].includes(this.connection.oauthState))this.connection.oauthState='cancelled';}
- async settle(){await Promise.allSettled([...this.tasks]);}
+ stop(){this.epoch++;for(const c of this.controllers.values())c.abort();this.agent?.stop();this.modelClient?.cancelAll?.();this.ephemeral=null;if(['preparing','remote_created_local_pending'].includes(this.connection.configState))this.connection.configState='recovery_required';if(['waiting_browser','polling'].includes(this.connection.oauthState))this.connection.oauthState='cancelled';}
+ async settle(){await Promise.allSettled([...this.tasks]);await this.agent?.settle();}
  track(task){this.tasks.add(task);task.finally(()=>this.tasks.delete(task)).catch(()=>{});return task;}
  loginFailure(r){this.connection.oauthState=connectionFailureState(r);this.connection.reason=resultReason(r);if(r.missingScopes)this.connection.scopeMissing=r.missingScopes;this.changed();}
  launchConnection(task,context){this.connectionTask=this.track(task.catch(e=>{if(this.current(context.epoch,context.session)){if(this.connection.creationStarted&&this.connection.configState!=='ready')this.connection.configState='recovery_required';this.connection.oauthState=connectionFailureState(e);this.connection.reason=resultReason(e)+' 已保留同一准备记录，请先恢复已有结果。';this.changed();}}).finally(()=>{this.connectionTask=null;}));}
  async dispatch(method,p){
+  if(/^(agent\.|tasks\.|memory\.|approvals\.)/.test(method)){const data=await this.agent.handle(method,p);return READ_ONLY.has(method)?data:this.snapshot();}
   switch(method){
    case 'snapshot':return this.snapshot();
    case 'connection.prepare':{
@@ -127,6 +143,13 @@ export class ClientService {
     if(!this.ephemeral?.url||this.ephemeral.expiresAtMs<=this.now())fail('auth','当前浏览器确认已过期，请先恢复已有结果。');
     return {snapshot:this.snapshot(),effect:{openOfficialUrl:this.ephemeral.url}};
    }
+   case 'connection.authorizeTools':{
+    this.requireIdentity();if(p.confirm!==true||!Array.isArray(p.capabilities)||!p.capabilities.length||p.capabilities.length>5||new Set(p.capabilities).size!==p.capabilities.length||p.capabilities.some(x=>!Object.hasOwn(TOOL_SCOPES,x)))fail('validation','请选择明确的工具能力并确认申请范围。');
+    if(this.connectionTask)fail('conflict','当前连接确认仍在进行。');
+    this.stop();const epoch=this.epoch,session=randomUUID(),controller=new AbortController();this.controllers.set('connection',controller);this.connection.sessionId=session;this.connection.identityState='unverified';this.connection.oauthState='polling';this.changed();
+    const toolScopeList=Object.values(TOOL_SCOPES).flat();const scopes=[...new Set([...READ_SCOPES,...this.connection.scopeGranted.filter(s=>toolScopeList.includes(s)),...p.capabilities.flatMap(c=>TOOL_SCOPES[c])])];
+    this.launchConnection((async()=>{try{const r=await this.driver.beginLogin(controller.signal,scopes);if(!this.current(epoch,session))return;if(!r.ok){this.loginFailure(r);return;}if(r.type==='pending'){this.ephemeral={deviceCode:r.deviceCode,url:r.url,expiresAtMs:this.now()+r.expiresIn*1000};this.connection.oauthState='waiting_browser';this.connection.reason=null;this.changed();}else await this.applyLogin(r,{epoch,session,signal:controller.signal});}finally{if(this.controllers.get('connection')===controller)this.controllers.delete('connection');}})(),{epoch,session});break;
+   }
    case 'connection.complete':{
     if(this.connectionTask)fail('conflict','正在等待当前连接结果。');
     if(!this.ephemeral?.deviceCode||this.ephemeral.expiresAtMs<=this.now()){this.connection.oauthState='expired';this.changed();fail('auth','当前授权已过期，请先恢复已保存的登录。');}
@@ -138,13 +161,13 @@ export class ClientService {
     this.stop();const key=bindingKey(binding);this.db.prepare('INSERT OR IGNORE INTO accounts VALUES (?,?)').run(key,JSON.stringify(binding));this.persistence.set('activeKey',key);delete this.connection.pendingBinding;this.connection.identityState='verified';this.connection.accountAlias='account-'+key.slice(0,12);this.connection.reason=null;this.changed();break;
    }
    case 'connection.cancel':this.stop();this.connection.oauthState='cancelled';this.connection.canOpenBrowser=false;this.connection.identityState='unverified';delete this.connection.pendingBinding;this.connection.reason='已停止本次引导。取消不会撤销飞书服务端授权。';this.changed();break;
-   case 'connection.disconnect':this.stop();this.revokeAll();this.paused=true;this.persistence.set('paused',true);this.connection.identityState='unverified';this.connection.oauthState='disconnected';delete this.connection.pendingBinding;this.connection.reason='本地连接已暂停，数据保留；未执行平台退出或撤权。';this.changed();break;
+   case 'connection.disconnect':this.stop();this.revokeAll();this.agent.clearConfiguration(false);this.paused=true;this.persistence.set('paused',true);this.connection.identityState='unverified';this.connection.oauthState='disconnected';delete this.connection.pendingBinding;this.connection.reason='本地连接已暂停，数据保留；未执行平台退出或撤权。';this.changed();break;
    case 'chats.discover':return this.discover(p);
    case 'chats.update':this.updateChat(p);break;
    case 'reading.grant':this.createGrant(p);break;
    case 'reading.revoke':if(!stableId(p.grantId))fail('validation','读取许可标识无效。');this.requireIdentity();this.db.prepare("UPDATE grants SET decision='revoked' WHERE grant_id=? AND account_key=?").run(p.grantId,this.activeKey);this.stop();this.changed();break;
    case 'reading.run':return this.readWindow(p);
-   case 'runtime.pause':if(typeof p.paused!=='boolean')fail('validation','暂停状态无效。');if(p.paused)this.stop();this.paused=p.paused;this.persistence.set('paused',p.paused);this.changed();break;
+   case 'runtime.pause':if(typeof p.paused!=='boolean')fail('validation','暂停状态无效。');if(p.paused)this.stop();this.paused=p.paused;this.persistence.set('paused',p.paused);if(!p.paused)this.agent.kick();this.changed();break;
    case 'preferences.save':if(!['light','dark','system'].includes(p.appearance)||typeof p.defaultMarker!=='boolean')fail('validation','偏好设置无效。');this.preferences={appearance:p.appearance,defaultMarker:p.defaultMarker};this.persistence.set('preferences',this.preferences);this.changed();break;
    case 'data.messages':{
     if(typeof p.chatId!=='string'||!integer(p.offset??0)||!integer(p.limit??50,1,100))fail('validation','消息查看范围无效。');const s=this.store();if(!s)return{messages:[],total:0};
@@ -155,14 +178,18 @@ export class ClientService {
     const rows=this.store()?.listOperations()??[];
     return {operations:rows.slice(p.offset??0,(p.offset??0)+(p.limit??50)).map(o=>({operationId:o.operationId,chatId:o.chatId,parentMessageId:o.parentMessageId,uuid:o.uuid,status:o.status,platformMessageId:o.platformMessageId,createdAtMs:o.createdAtMs,updatedAtMs:o.updatedAtMs,bodyDeleted:o.bodyDeleted===true})),total:rows.length};
    }
-   case 'data.deleteBodies':this.stop();await this.settle();this.deleteBodies();this.changed();break;
+   case 'data.deleteBodies':this.maintenance=true;try{this.stop();this.paused=true;this.persistence.set('paused',true);this.changed();await this.settle();this.deleteBodies();this.changed();}finally{this.maintenance=false;}break;
    case 'data.clearConfiguration':if(p.confirm!=='CLEAR_LOCAL_CONFIGURATION')fail('permission','请明确确认清除本地配置。');await this.clearConfiguration(false);break;
    case 'data.eraseAll':if(p.confirm!=='ERASE_ALL_LOCAL_DATA')fail('permission','请明确确认彻底清除的后果。');await this.clearConfiguration(true);break;
    case 'native.bump':this.changed();break;
+   case 'native.modelChanged':{
+    if(p.model!==null&&(!object(p.model)||Object.keys(p.model).some(k=>!['fingerprint','keyConfigured'].includes(k))||!/^[a-f0-9]{64}$/.test(p.model.fingerprint??'')||typeof p.model.keyConfigured!=='boolean'))fail('validation','原生模型元数据无效。');
+    this.stop();this.modelMetadata=p.model;this.changed();break;
+   }
    case 'runtime.sleep':await this.sleep();break;
    case 'runtime.wake':await this.wake();break;
    case 'runtime.shutdown':this.stop();await this.settle();break;
-   default:fail('unsupported','第二阶段未开放该操作。');
+   default:fail('unsupported','当前客户端未开放该操作。');
   }
  }
  current(epoch,session){return !this.closed&&this.epoch===epoch&&this.connection.sessionId===session;}
@@ -184,6 +211,7 @@ export class ClientService {
   // An actual user_info plus current CLI configuration established the restored app identity.
   // Cleanup of our redundant recovery item is optional; failure never drops the connection.
   try{await this.driver.finalizeConfiguration?.({attemptId:this.connection.attemptId,appId:b.appId});}catch{}
+  if(this.connection.identityState==='verified')this.agent.kick();
  }
  async assertCurrentBinding(signal){
   this.requireIdentity();const expected=this.activeKey;const r=await this.adapter.identify({signal});if(signal?.aborted)fail('process','操作已取消。');
@@ -212,6 +240,7 @@ export class ClientService {
   this.stop();const value={...p,actions:Object.fromEntries(ACTIONS.map(x=>[x,p.actions[x]===true])),revision:this.revision,source:'user_settings',approvedAtMs:this.now()};
   this.db.prepare('INSERT INTO permissions VALUES (?,?,?) ON CONFLICT(account_key,chat_id) DO UPDATE SET permission_json=excluded.permission_json').run(this.activeKey,p.chatId,JSON.stringify(value));
   if(!p.selected||p.decision!=='allowed'||!p.actions.read_context)this.revokeAll(p.chatId);this.changed();
+  this.agent.kick();
  }
  validPermission(chatId){const p=this.permission(chatId);if(!p?.selected||p.paused||p.decision!=='allowed'||!p.actions.read_context||(p.expiresAtMs!==null&&p.expiresAtMs<=this.now()))fail('permission','此会话未获当前有效的读取许可。');return p;}
  createGrant(p){
@@ -256,6 +285,7 @@ export class ClientService {
     const result=await poller.syncChat(p.chatId,{endTimeSec:Math.min(Math.floor(this.now()/1000),Math.floor(g.expiresAtMs/1000)),signal:controller.signal});
     if(!result.ok){this.db.prepare('UPDATE runs SET status=?,error_kind=?,completed_ms=? WHERE run_id=?').run(controller.signal.aborted?'cancelled':'failed',result.kind,this.now(),id);fail(result.kind,safeError(result.kind).message);}
     this.db.prepare("UPDATE runs SET status='complete',completed_ms=? WHERE run_id=?").run(this.now(),id);
+    this.agent.ingest();
    }catch(e){this.db.prepare("UPDATE runs SET status=?,completed_ms=?,error_kind=? WHERE run_id=? AND status='running'").run(controller.signal.aborted?'cancelled':'failed',this.now(),e.kind??'process',id);throw e;}
    finally{this.controllers.delete('read:'+id);this.changed();}
   })();await this.track(task);return this.snapshot();
@@ -268,10 +298,13 @@ export class ClientService {
     for(const op of s.db.prepare('SELECT operation_id,operation_json FROM operations WHERE account_key=?').all(s.accountKey)){const value=JSON.parse(op.operation_json);if(typeof value.text==='string')value.contentSha256=hash(value.text);delete value.text;if(value.authorization){delete value.authorization.text;}value.bodyDeleted=true;s.db.prepare('UPDATE operations SET operation_json=?,last_result_json=NULL WHERE account_key=? AND operation_id=?').run(JSON.stringify(value),s.accountKey,op.operation_id);}
    });s.db.exec('PRAGMA wal_checkpoint(TRUNCATE);VACUUM;');
   }
+  this.agent.deleteBodies();this.agentTools.deleteBodies();
   this.persistence.checkpoint();
  }
  async clearConfiguration(erase){
-  this.stop();await this.settle();this.paused=true;this.persistence.set('paused',true);this.revokeAll();
+  if(this.maintenance)fail('conflict','已有本机数据清理正在进行。');this.maintenance=true;try{
+  this.stop();this.paused=true;this.persistence.set('paused',true);this.changed();await this.settle();this.revokeAll();
+  this.agent.clearConfiguration(erase);this.agentTools.clearConfiguration(erase);
   this.db.exec("UPDATE grants SET decision='revoked';DELETE FROM permissions;DELETE FROM discovered;");
   // CLI config contains only references, but keeping the same config enables recovery without
   // creating another remote application. Its shared encrypted credentials are never revoked here.
@@ -286,9 +319,10 @@ export class ClientService {
    this.connection.reason='本机消息、去重与执行账本已彻底清除。未来重新批准读取可能重新取得历史；未执行平台退出或撤权。';this.db.exec('PRAGMA wal_checkpoint(TRUNCATE);VACUUM;');
   }
   this.changed();
+  }finally{this.maintenance=false;}
  }
  recordPowerEvent(event){const previous=this.persistence.get('powerEvents',{sleepCount:0,wakeCount:0});this.persistence.set('powerEvents',{sleepCount:previous.sleepCount+(event==='sleep'?1:0),wakeCount:previous.wakeCount+(event==='wake'?1:0),lastEvent:event,lastEventAtMs:this.now()});}
  async sleep(){this.stop();this.sleeping=true;this.recordPowerEvent('sleep');this.changed();await this.settle();}
- async wake(){this.sleeping=false;this.recordPowerEvent('wake');this.changed();/* No automatic requests, grants, resets, or writes on wake. */}
- async shutdown(){if(this.closed)return;this.stop();await this.settle();for(const s of this.stores.values())s.close();this.stores.clear();this.persistence.close();this.closed=true;}
+ async wake(){this.sleeping=false;this.recordPowerEvent('wake');this.changed();this.agent.kick();/* Existing valid delegation only; no new grant or budget reset. */}
+ async shutdown(){if(this.closed||this.stopping)return;this.stopping=true;this.stop();await this.settle();await this.agent.close();for(const s of this.stores.values())s.close();this.stores.clear();this.persistence.close();this.closed=true;}
 }

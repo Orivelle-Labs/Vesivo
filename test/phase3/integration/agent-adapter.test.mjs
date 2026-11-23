@@ -14,6 +14,10 @@ test('source, body limits, malformed identity and arbitrary route inputs fail cl
  let calls=0;const a=create(async()=>{calls++;return env({});});assert.equal((await a.readDocument({documentId:'../secret',sourceUrl:source})).ok,false);assert.equal(calls,0);
  const b=create(async x=>env(x.args[2].endsWith('/raw_content')?{content:'x'.repeat(24001)}:{document:{document_id:'doc_fixture000',title:'fixture'}}));assert.equal((await b.readDocument({documentId:'doc_fixture000',sourceUrl:source})).kind,'unsupported');
 });
+test('document authority is rechecked after metadata wait before any body request',async()=>{
+ let live=true,calls=0;const a=create(async()=>{calls++;live=false;return env({document:{document_id:'doc_fixture000',title:'Fixture'}});});
+ await assert.rejects(a.readDocument({documentId:'doc_fixture000',sourceUrl:source,assertAuthorized:()=>{if(!live)throw Error('Fixture revoked');}}),/revoked/);assert.equal(calls,1);
+});
 test('calendar creation and invitations are separate fixed requests with durable key, explicit notifications and ordinary user attendees',async()=>{
  const calls=[];const a=create(async x=>{calls.push(x);return env(x.args[2].endsWith('/attendees')?{}:{event:{event_id:'fixture_event_0'}});});
  const args={calendarId:'fixture@group.calendar.feishu.cn',summary:'合成会议',startTime:'2026-11-24T10:00:00+08:00',endTime:'2026-11-24T10:30:00+08:00',timeZone:'Asia/Shanghai',idempotencyKey:'00000000-0000-4000-8000-000000000000'};

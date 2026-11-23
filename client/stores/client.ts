@@ -4,6 +4,7 @@ import { invoke, isTauri } from '@tauri-apps/api/core';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import type { ClientSnapshot, ErrorKind, MethodMap, ProductMethod, ProductReply } from '../../shared/ipc';
 import { STATE_EVENT } from '../../shared/ipc';
+import { taskActivity } from '../agent';
 
 const errorMessages: Record<ErrorKind, string> = {
   validation: '请检查填写的范围和配置。',
@@ -22,8 +23,10 @@ const errorMessages: Record<ErrorKind, string> = {
 function isSnapshot(value: unknown): value is ClientSnapshot {
   if (!value || typeof value !== 'object') return false;
   const v = value as Partial<ClientSnapshot>;
-  return v.schemaVersion === 1 && v.phase === 2 && typeof v.revision === 'number'
-    && !!v.connection && !!v.runtime && !!v.preferences && !!v.data && Array.isArray(v.chats);
+  return v.schemaVersion === 2 && v.phase === 3 && typeof v.revision === 'number'
+    && !!v.connection && !!v.runtime && !!v.preferences && !!v.data && Array.isArray(v.chats)
+    && !!v.agent && Array.isArray(v.agent.tasks) && Array.isArray(v.agent.memories)
+    && Array.isArray(v.agent.policies) && Array.isArray(v.agent.approvals);
 }
 
 export const useClientStore = defineStore('client', () => {
@@ -34,10 +37,14 @@ export const useClientStore = defineStore('client', () => {
   const error = ref<string | null>(null);
   const notice = ref<string | null>(null);
   const connectionOpen = ref(false);
+  const now = ref(Date.now());
+  let clock: ReturnType<typeof setInterval> | undefined;
   let unlisten: UnlistenFn | undefined;
   let refreshing: Promise<unknown> | undefined;
   const busy = computed(() => pending.value.length > 0);
   const selectedChats = computed(() => snapshot.value?.chats.filter(chat => chat.selected) ?? []);
+  const currentTasks = computed(() => (snapshot.value?.agent.tasks ?? []).filter(task => !['completed', 'cancelled'].includes(task.status)));
+  const pendingApprovals = computed(() => (snapshot.value?.agent.approvals ?? []).filter(approval => approval.status === 'pending' && approval.expiresAtMs > now.value));
   const connectionLabel = computed(() => {
     const c = snapshot.value?.connection;
     if (!c) return nativeAvailable.value ? '正在读取本机状态' : '需要原生客户端';
@@ -57,9 +64,15 @@ export const useClientStore = defineStore('client', () => {
     const runtime = snapshot.value?.runtime;
     if (!runtime) return '客户端尚未就绪';
     if (runtime.sleeping) return '休眠暂停';
-    if (runtime.paused) return '只读运行已暂停';
+    if (runtime.paused) return '全部活动已暂停';
     if (runtime.activeReads > 0) return '正在执行获准读取';
-    return '等待获准读取';
+    if (!snapshot.value?.agent.enabled) return '自主代理未启用';
+    const task = snapshot.value.agent.tasks.find(task => task.status === 'running');
+    if (task) return taskActivity(task);
+    if (snapshot.value.agent.tasks.some(task => task.status === 'unknown')) return '有操作结果待核对';
+    if (pendingApprovals.value.length) return '等待你决定';
+    if (!snapshot.value.autonomousEnabled) return '等待有效会话授权或剩余额度';
+    return '按当前许可关注会话';
   });
 
   function acceptSnapshot(value: unknown) {
@@ -72,7 +85,9 @@ export const useClientStore = defineStore('client', () => {
       return undefined;
     }
     const requestId = crypto.randomUUID();
-    const readsOnly = ['snapshot', 'data.messages', 'data.operations'].includes(method);
+    const readsOnly = ['snapshot', 'data.messages', 'data.operations', 'tasks.get', 'tasks.list', 'memory.list'].includes(method);
+    const alias = snapshot.value?.connection.accountAlias;
+    const accountBound = /^(agent\.|tasks\.|memory\.|approvals\.)/.test(method);
     pending.value = [...pending.value, method];
     error.value = null;
     try {
@@ -83,6 +98,8 @@ export const useClientStore = defineStore('client', () => {
         error.value = errorMessages.protocol;
         return undefined;
       }
+      if (accountBound && alias !== snapshot.value?.connection.accountAlias) return undefined;
+      if (readsOnly && method !== 'snapshot' && snapshot.value && reply.revision < snapshot.value.revision) return undefined;
       if (!reply.ok) {
         error.value = errorMessages[reply.error.kind] ?? errorMessages.unknown;
         if (reply.error.kind === 'conflict') await refresh();
@@ -108,6 +125,7 @@ export const useClientStore = defineStore('client', () => {
   async function initialize() {
     if (initialized.value) return;
     initialized.value = true;
+    clock = setInterval(() => { now.value = Date.now(); }, 1000);
     if (!nativeAvailable.value) return;
     try {
       unlisten = await listen<unknown>(STATE_EVENT, event => {
@@ -120,10 +138,10 @@ export const useClientStore = defineStore('client', () => {
     await refresh();
   }
 
-  function dispose() { unlisten?.(); }
+  function dispose() { unlisten?.(); if (clock) clearInterval(clock); }
   function notify(message: string) { notice.value = message; }
   function isPending(method: ProductMethod) { return pending.value.includes(method); }
 
-  return { snapshot, nativeAvailable, initialized, pending, busy, error, notice, connectionOpen,
-    selectedChats, connectionLabel, runtimeLabel, call, refresh, initialize, dispose, notify, isPending };
+  return { snapshot, nativeAvailable, initialized, pending, busy, error, notice, connectionOpen, now,
+    selectedChats, currentTasks, pendingApprovals, connectionLabel, runtimeLabel, call, refresh, initialize, dispose, notify, isPending };
 });

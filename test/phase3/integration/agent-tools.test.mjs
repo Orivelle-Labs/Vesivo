@@ -59,3 +59,21 @@ test('calendar recovery rejects time, timezone and attendee readback mismatches'
  const {adapter}=calendarAdapter({listAttendees:async()=>ok({attendees:[{userId:'ou_unapproved',rsvpStatus:'accepted'}],hasMore:false,nextPageToken:null})});const f=fixture(t,adapter);assert.equal((await f.tools.calendar_create(calendarArgs,f.ctx)).status,'unknown');
  f.tools.deleteBodies();assert.equal(f.db.prepare('SELECT params_json FROM agent_calendar_operations').get().params_json.includes(calendarArgs.summary),false);
 });
+test('calendar readback mismatch stops before any participant is invited',async t=>{
+ const {adapter,counts}=calendarAdapter({getEvent:async()=>ok({eventId:'fixture_wrong',summary:'different event',startTimeSec:1,endTimeSec:2,timeZone:'Asia/Shanghai',endTimeZone:'Asia/Shanghai'})});const f=fixture(t,adapter);assert.equal((await f.tools.calendar_create(calendarArgs,f.ctx)).status,'unknown');assert.equal(counts.create,1);assert.equal(counts.invite,0);
+});
+test('an accepted send after account switch remains an accepted old-account receipt and never reports not dispatched',async t=>{
+ let f;const adapter={sendText:async({text})=>{f.c.accountKey='different_fixture_account';return ok({message:{messageId:'om_fixture_accepted',chatId:'oc_fixture',text}});}};f=fixture(t,adapter);
+ const args={chatId:'oc_fixture',text:'Synthetic exact body',parentMessageId:null,sourceDocumentIds:[]};f.ctx.authorization={approvalId:'approval_fixture',approvedBy:'policy',source:'policy_delegation',identity:'user',accountKey:f.store.accountKey,chatId:args.chatId,text:args.text,parentMessageId:null,maxUses:1,approvedAt:new Date(now()).toISOString(),expiresAt:new Date(now()+60000).toISOString(),policyId:f.p.policyId,policyVersion:1,parametersSha256:hash({toolName:'messages_reply',arguments:args})};
+ // The active store changes at the same time as the active account.
+ f.tools.store=key=>key===f.store.accountKey?f.store:{accountKey:'different_fixture_account',getOperation:()=>null};
+ await assert.rejects(f.tools.messages_reply(args,f.ctx));assert.equal(f.store.getOperation(f.ctx.operationId).status,'accepted');assert.equal(f.store.getOperation(f.ctx.operationId).platformMessageId,'om_fixture_accepted');
+});
+test('calendar read requires an owner primary calendar and never reads another selected shared calendar',async t=>{
+ let reads=0;const {adapter}=calendarAdapter({getCalendar:async()=>ok({type:'shared',role:'owner'}),freeBusy:async()=>{reads++;return ok({busy:[]});}});const f=fixture(t,adapter);
+ assert.equal((await f.tools.calendar_free_busy(calendarArgs,f.ctx)).kind,'unsupported');assert.equal(reads,0);const r=await f.tools.calendar_create(calendarArgs,f.ctx);assert.equal(r.notDispatched,true);assert.equal(reads,0);
+});
+test('body-deleted calendar receipts retain only digest and routing dimensions for exact read-only verification',async t=>{
+ const {adapter,counts}=calendarAdapter();const f=fixture(t,adapter);await f.tools.calendar_create(calendarArgs,f.ctx);f.tools.deleteBodies();
+ const r=await f.tools.calendar_reconcile({operationId:f.ctx.operationId},f.ctx);assert.equal(r.status,'verified');assert.equal(r.data.summary,undefined);assert.equal(counts.create,1);assert.equal(counts.invite,1);assert.equal(f.db.prepare('SELECT params_json FROM agent_calendar_operations').get().params_json.includes(calendarArgs.summary),false);
+});

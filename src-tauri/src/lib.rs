@@ -103,6 +103,7 @@ async fn vesivo_call(app: tauri::AppHandle, request: ProductRequest) -> Value {
         "connection.disconnect",
         "connection.cancel",
         "connection.confirmIdentity",
+        "connection.authorizeTools",
         "data.deleteBodies",
         "data.clearConfiguration",
         "data.eraseAll",
@@ -118,6 +119,7 @@ async fn vesivo_call(app: tauri::AppHandle, request: ProductRequest) -> Value {
             "reading.run",
             "model.test",
             "connection.start",
+            "connection.authorizeTools",
             "connection.complete",
             "chats.discover",
         ]
@@ -484,6 +486,7 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("Vesivo native initialization failed");
     app.run(|app, event| match event {
+        tauri::RunEvent::Reopen { .. } => lifecycle::show_window(app),
         tauri::RunEvent::ExitRequested { api, .. } => {
             if !app.state::<HostState>().exiting.load(Ordering::SeqCst) {
                 api.prevent_exit();
