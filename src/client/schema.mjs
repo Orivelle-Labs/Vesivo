@@ -1,16 +1,24 @@
 export class ClientError extends Error {constructor(kind,message){super(message);this.kind=kind;}}
 export const fail=(kind,message)=>{throw new ClientError(kind,message);};
 export const ACTIONS=['read_context','search_documents','reply','create_tasks'];
-export const INTERNAL=new Set(['runtime.sleep','runtime.wake','runtime.shutdown','native.bump']);
+export const INTERNAL=new Set(['runtime.sleep','runtime.wake','runtime.shutdown','native.bump','native.modelChanged']);
 const empty=[];
 export const FIELDS={
  snapshot:empty,'connection.prepare':['acceptSharedStorage'],'connection.start':['mode'],'connection.openBrowser':empty,'connection.complete':empty,'connection.confirmIdentity':empty,'connection.cancel':empty,'connection.disconnect':empty,
+ 'connection.authorizeTools':['capabilities','confirm'],
  'chats.discover':['chatType','pageToken'],'chats.update':['chatId','selected','paused','marker','actions','decision','expiresAtMs'],
  'reading.grant':['chatIds','earliestReadSec','expiresAtMs','maxWindowsPerChat','maxMessagesPerWindow','maxRequestsPerWindow','minIntervalMs'],'reading.revoke':['grantId'],'reading.run':['grantId','chatId'],
  'runtime.pause':['paused'],'preferences.save':['appearance','defaultMarker'],'data.messages':['chatId','offset','limit'],'data.operations':['offset','limit'],'data.deleteBodies':empty,'data.clearConfiguration':['confirm'],'data.eraseAll':['confirm'],
  'runtime.sleep':empty,'runtime.wake':empty,'runtime.shutdown':empty,'native.bump':empty,
+ 'native.modelChanged':['model'],
+ 'agent.configure':['enabled'],'agent.budget.save':['budget'],
+ 'agent.policy.save':['chatId','enabled','expiresAtMs','readGrantId','modelConsent','actions','documentIds','documentSources','disclosureDocumentIds','calendarId','attendeeIds','budget'],
+ 'agent.policy.revoke':['policyId'],'agent.takeover':['chatId','takenOver'],
+ 'tasks.create':['chatId','title','instruction','dueAtMs','completionCriteria'],'tasks.update':['taskId','title','dueAtMs','completionCriteria'],
+ 'tasks.control':['taskId','action'],'tasks.get':['taskId'],'approvals.decide':['approvalId','decision'],
+ 'memory.save':['memoryId','chatId','text','kind','expiresAtMs','allowedChatIds'],'memory.delete':['memoryId'],
 };
-export const READ_ONLY=new Set(['snapshot','data.messages','data.operations']);
+export const READ_ONLY=new Set(['snapshot','data.messages','data.operations','tasks.get']);
 export const object=x=>!!x&&typeof x==='object'&&!Array.isArray(x);
 export const integer=(x,min=0,max=Number.MAX_SAFE_INTEGER)=>Number.isSafeInteger(x)&&x>=min&&x<=max;
 export const stableId=x=>typeof x==='string'&&/^[A-Za-z0-9_.:-]{1,160}$/.test(x);

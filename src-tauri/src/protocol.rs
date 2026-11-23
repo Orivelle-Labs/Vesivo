@@ -125,13 +125,229 @@ pub struct ModelSave {
 struct ModelTest {
     confirm_cost: bool,
 }
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct AgentBudget {
+    max_model_calls: u32,
+    max_tool_calls: u32,
+    max_tokens: u64,
+    max_duration_ms: u64,
+    max_writes: u32,
+    max_follow_ups: u32,
+    follow_up_cooldown_ms: u64,
+    active_hours_start: u8,
+    active_hours_end: u8,
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct AgentPolicy {
+    chat_id: String,
+    enabled: bool,
+    expires_at_ms: u64,
+    read_grant_id: String,
+    model_consent: bool,
+    actions: Vec<String>,
+    document_ids: Vec<String>,
+    document_sources: BTreeMap<String, String>,
+    disclosure_document_ids: Vec<String>,
+    calendar_id: Option<String>,
+    attendee_ids: Vec<String>,
+    budget: AgentBudget,
+}
+fn budget_ok(p: &AgentBudget) -> bool {
+    (1..=200).contains(&p.max_model_calls)
+        && (1..=400).contains(&p.max_tool_calls)
+        && (2048..=2_000_000).contains(&p.max_tokens)
+        && (1000..=600000).contains(&p.max_duration_ms)
+        && p.max_writes <= 100
+        && p.max_follow_ups <= 20
+        && (60000..=2_592_000_000).contains(&p.follow_up_cooldown_ms)
+        && p.active_hours_start <= 23
+        && (1..=24).contains(&p.active_hours_end)
+        && p.active_hours_start < p.active_hours_end
+}
+fn text(v: &Value, max: usize) -> bool {
+    v.as_str()
+        .is_some_and(|s| !s.trim().is_empty() && s.len() <= max && !s.contains('\0'))
+}
+fn ids(v: &Value, max: usize, f: impl Fn(&str) -> bool) -> bool {
+    v.as_array().is_some_and(|a| {
+        a.len() <= max
+            && a.iter().all(|v| v.as_str().is_some_and(&f))
+            && a.iter()
+                .map(Value::to_string)
+                .collect::<std::collections::HashSet<_>>()
+                .len()
+                == a.len()
+    })
+}
+fn fields(v: &Value, names: &[&str]) -> NativeResult<()> {
+    ensure(v.as_object().is_some_and(|o| {
+        o.keys().all(|k| names.contains(&k.as_str())) && names.iter().all(|k| o.contains_key(*k))
+    }))
+}
+fn document_source(id: &str, source: &str) -> bool {
+    url::Url::parse(source).is_ok_and(|u| {
+        u.scheme() == "https"
+            && u.host_str()
+                .is_some_and(|h| h == "feishu.cn" || h.ends_with(".feishu.cn"))
+            && u.username().is_empty()
+            && u.password().is_none()
+            && u.port().is_none()
+            && u.query().is_none()
+            && u.fragment().is_none()
+            && u.path() == format!("/docx/{id}")
+    })
+}
+fn validate_agent(method: &str, p: &Value) -> NativeResult<()> {
+    match method {
+        "agent.configure" => {
+            fields(p, &["enabled"])?;
+            ensure(p["enabled"].is_boolean())?;
+        }
+        "agent.budget.save" => {
+            fields(p, &["budget"])?;
+            ensure(budget_ok(&decode::<AgentBudget>(&p["budget"])?))?;
+        }
+        "agent.policy.save" => {
+            let a: AgentPolicy = decode(p)?;
+            ensure(
+                chat_id(&a.chat_id)
+                    && a.expires_at_ms > 0
+                    && valid_id(&a.read_grant_id)
+                    && a.actions.len() <= 7
+                    && a.actions.iter().all(|s| {
+                        [
+                            "reply",
+                            "search_documents",
+                            "create_tasks",
+                            "follow_up",
+                            "calendar_read",
+                            "calendar_create",
+                            "calendar_invite",
+                        ]
+                        .contains(&s.as_str())
+                    })
+                    && a.actions
+                        .iter()
+                        .collect::<std::collections::HashSet<_>>()
+                        .len()
+                        == a.actions.len()
+                    && a.document_ids.len() <= 10
+                    && a.document_ids.iter().all(|s| valid_id(s))
+                    && a.disclosure_document_ids.len() <= 10
+                    && a.disclosure_document_ids
+                        .iter()
+                        .all(|s| a.document_ids.contains(s))
+                    && a.document_sources.len() <= 10
+                    && a.document_sources.iter().all(|(id, s)| {
+                        a.document_ids.contains(id) && s.len() <= 2048 && document_source(id, s)
+                    })
+                    && a.attendee_ids.len() <= 20
+                    && a.attendee_ids
+                        .iter()
+                        .all(|s| s.starts_with("ou_") && valid_id(s))
+                    && a.calendar_id.as_ref().is_none_or(|s| {
+                        !s.is_empty() && s.len() <= 256 && !s.chars().any(char::is_control)
+                    })
+                    && budget_ok(&a.budget),
+            )?;
+            let _ = (a.enabled, a.model_consent);
+        }
+        "agent.policy.revoke" => {
+            fields(p, &["policyId"])?;
+            ensure(p["policyId"].as_str().is_some_and(valid_id))?;
+        }
+        "agent.takeover" => {
+            fields(p, &["chatId", "takenOver"])?;
+            ensure(p["chatId"].as_str().is_some_and(chat_id) && p["takenOver"].is_boolean())?;
+        }
+        "tasks.create" => {
+            fields(
+                p,
+                &[
+                    "chatId",
+                    "title",
+                    "instruction",
+                    "dueAtMs",
+                    "completionCriteria",
+                ],
+            )?;
+            ensure(
+                p["chatId"].as_str().is_some_and(chat_id)
+                    && text(&p["title"], 200)
+                    && text(&p["instruction"], 8000)
+                    && text(&p["completionCriteria"], 2000)
+                    && (p["dueAtMs"].is_null() || p["dueAtMs"].as_u64().is_some()),
+            )?;
+        }
+        "tasks.update" => {
+            fields(p, &["taskId", "title", "dueAtMs", "completionCriteria"])?;
+            ensure(
+                p["taskId"].as_str().is_some_and(valid_id)
+                    && text(&p["title"], 200)
+                    && text(&p["completionCriteria"], 2000)
+                    && (p["dueAtMs"].is_null() || p["dueAtMs"].as_u64().is_some()),
+            )?;
+        }
+        "tasks.control" => {
+            fields(p, &["taskId", "action"])?;
+            ensure(
+                p["taskId"].as_str().is_some_and(valid_id)
+                    && p["action"]
+                        .as_str()
+                        .is_some_and(|s| ["pause", "resume", "cancel", "complete"].contains(&s)),
+            )?;
+        }
+        "tasks.get" => {
+            fields(p, &["taskId"])?;
+            ensure(p["taskId"].as_str().is_some_and(valid_id))?;
+        }
+        "approvals.decide" => {
+            fields(p, &["approvalId", "decision"])?;
+            ensure(
+                p["approvalId"].as_str().is_some_and(valid_id)
+                    && p["decision"]
+                        .as_str()
+                        .is_some_and(|s| ["approve", "reject"].contains(&s)),
+            )?;
+        }
+        "memory.save" => {
+            let mut q = p.clone();
+            if let Some(o) = q.as_object_mut() {
+                o.remove("memoryId");
+            }
+            fields(
+                &q,
+                &["chatId", "text", "kind", "expiresAtMs", "allowedChatIds"],
+            )?;
+            ensure(
+                p.get("memoryId")
+                    .is_none_or(|s| s.as_str().is_some_and(valid_id))
+                    && p["chatId"].as_str().is_some_and(chat_id)
+                    && text(&p["text"], 4000)
+                    && p["kind"]
+                        .as_str()
+                        .is_some_and(|s| ["owner_preference", "fact", "relationship"].contains(&s))
+                    && (p["expiresAtMs"].is_null() || p["expiresAtMs"].as_u64().is_some())
+                    && ids(&p["allowedChatIds"], 50, chat_id),
+            )?;
+        }
+        "memory.delete" => {
+            fields(p, &["memoryId"])?;
+            ensure(p["memoryId"].as_str().is_some_and(valid_id))?;
+        }
+        _ => return Err(NativeError::new("unsupported", "当前客户端未开放此能力。")),
+    }
+    Ok(())
+}
 
 fn valid_id(value: &str) -> bool {
     !value.is_empty()
         && value.len() <= 160
         && value
             .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b"_-.".contains(&b))
+            .all(|b| b.is_ascii_alphanumeric() || b"_-.:".contains(&b))
 }
 fn chat_id(value: &str) -> bool {
     value.starts_with("oc_") && valid_id(value)
@@ -264,9 +480,25 @@ pub fn validate_request(r: &ProductRequest) -> NativeResult<()> {
             let p: ModelTest = decode(&r.params)?;
             ensure(p.confirm_cost)?;
         }
-        _ => return Err(NativeError::new("unsupported", "第二阶段未开放此能力。")),
+        method
+            if method.starts_with("agent.")
+                || method.starts_with("tasks.")
+                || method.starts_with("memory.")
+                || method == "approvals.decide" =>
+        {
+            validate_agent(method, &r.params)?
+        }
+        _ => return Err(NativeError::new("unsupported", "当前客户端未开放此能力。")),
     }
-    if !["snapshot", "data.messages", "data.operations", "app.quit"].contains(&r.method.as_str()) {
+    if ![
+        "snapshot",
+        "data.messages",
+        "data.operations",
+        "tasks.get",
+        "app.quit",
+    ]
+    .contains(&r.method.as_str())
+    {
         ensure(r.expected_revision.is_some())?;
     }
     Ok(())
@@ -318,5 +550,51 @@ mod tests {
     fn invalid_types_and_unbounded_reading_are_rejected() {
         assert!(validate_request(&request("runtime.pause", json!({"paused":"yes"}))).is_err());
         assert!(validate_request(&request("reading.grant",json!({"chatIds":["oc_x"],"earliestReadSec":1,"expiresAtMs":2,"maxWindowsPerChat":999999,"maxMessagesPerWindow":1,"maxRequestsPerWindow":1,"minIntervalMs":1000}))).is_err());
+    }
+    #[test]
+    fn phase_three_policy_requires_bounded_budget_and_exact_owner_document_sources() {
+        let policy = json!({"chatId":"oc_fixture","enabled":true,"expiresAtMs":1800000000000u64,"readGrantId":"grant-1","modelConsent":true,"actions":["reply","search_documents"],"documentIds":["docFixture"],"documentSources":{"docFixture":"https://fixture.feishu.cn/docx/docFixture"},"disclosureDocumentIds":["docFixture"],"calendarId":null,"attendeeIds":[],"budget":{"maxModelCalls":20,"maxToolCalls":40,"maxTokens":20000,"maxDurationMs":120000,"maxWrites":6,"maxFollowUps":2,"followUpCooldownMs":60000,"activeHoursStart":0,"activeHoursEnd":24}});
+        assert!(validate_request(&request("agent.policy.save", policy.clone())).is_ok());
+        for source in [
+            "https://fixture.feishu.cn.evil.example/docx/docFixture",
+            "http://fixture.feishu.cn/docx/docFixture",
+            "https://user:pass@fixture.feishu.cn/docx/docFixture",
+            "https://fixture.feishu.cn/docx/another",
+            "https://fixture.feishu.cn/docx/docFixture?token=hidden",
+        ] {
+            let mut p = policy.clone();
+            p["documentSources"]["docFixture"] = json!(source);
+            assert!(validate_request(&request("agent.policy.save", p)).is_err());
+        }
+        let mut p = policy.clone();
+        p["budget"]["maxWrites"] = json!(101);
+        assert!(validate_request(&request("agent.policy.save", p)).is_err());
+        let mut p = policy;
+        p["approvedBy"] = json!("user");
+        assert!(validate_request(&request("agent.policy.save", p)).is_err());
+        for method in [
+            "native.modelChanged",
+            "model.infer",
+            "agent.shell",
+            "agent.tick",
+        ] {
+            assert!(validate_request(&request(method, json!({}))).is_err());
+        }
+    }
+    #[test]
+    fn task_memory_and_approval_ipc_rejects_changed_target_or_hidden_fields() {
+        let mut r = request("tasks.get", json!({"taskId":"task-1"}));
+        r.expected_revision = None;
+        assert!(validate_request(&r).is_ok());
+        assert!(validate_request(&request("approvals.decide",json!({"approvalId":"approval-1","decision":"approve","arguments":{"chatId":"oc_other"}}))).is_err());
+        assert!(validate_request(&request("memory.save",json!({"chatId":"oc_fixture","text":"Owner preference","kind":"owner_preference","expiresAtMs":null,"allowedChatIds":["oc_fixture"],"trust":"owner"}))).is_err());
+        assert!(validate_request(&request("tasks.create",json!({"chatId":"oc_fixture","title":"Task","instruction":"Follow up","dueAtMs":null,"completionCriteria":"Owner confirms"}))).is_ok());
+        assert!(
+            validate_request(&request(
+                "tasks.control",
+                json!({"taskId":"task-1","action":"resume","bypassPermission":true})
+            ))
+            .is_err()
+        );
     }
 }
