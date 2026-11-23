@@ -1,0 +1,40 @@
+[package]
+name = "vesivo"
+version = "0.2.0"
+edition = "2024"
+rust-version = "1.97.1"
+publish = false
+
+[lib]
+name = "vesivo_desktop"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = "=2.7.2"
+
+[dependencies]
+tauri = { version = "=2.12.3", features = ["tray-icon", "macos-private-api"] }
+tauri-plugin-single-instance = "=2.5.5"
+serde = { version = "=1.0.229", features = ["derive"] }
+serde_json = "=1.0.151"
+sha2 = "=0.10.9"
+rusqlite = { version = "=0.37.0", features = ["bundled"] }
+reqwest = { version = "=0.12.28", default-features = false, features = ["rustls-tls", "json", "stream"] }
+tokio = { version = "=1.53.1", features = ["rt-multi-thread", "macros", "sync", "time"] }
+url = "=2.5.8"
+uuid = { version = "=1.24.0", features = ["v4"] }
+libc = "=0.2.189"
+zeroize = "=1.8.2"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+security-framework = "=3.7.0"
+block2 = "=0.6.2"
+objc2 = "=0.6.4"
+objc2-foundation = { version = "=0.3.2", default-features = false, features = ["std", "NSNotification", "NSOperation", "NSString", "NSObject", "NSURL", "block2"] }
+objc2-app-kit = { version = "=0.3.2", default-features = false, features = ["std", "NSWorkspace"] }
+
+[profile.release]
+lto = "thin"
+codegen-units = 16
+strip = "symbols"
+

@@ -1,0 +1,68 @@
+<script setup lang="ts">
+import { computed, ref } from 'vue';
+import { useRouter } from 'vue-router';
+import Modal from './Modal.vue';
+import Icon from './Icon.vue';
+import { useClientStore } from '../stores/client';
+
+const client = useClientStore();
+const router = useRouter();
+const consent = ref(false);
+const connection = computed(() => client.snapshot?.connection);
+const preparationDone = computed(() => connection.value?.sharedStorageAccepted && connection.value.assetState === 'verified');
+const identityDone = computed(() => connection.value?.identityState === 'verified');
+const activeFlow = computed(() => ['waiting_browser', 'polling'].includes(connection.value?.oauthState ?? '') || connection.value?.configState === 'preparing');
+const oauthLabels: Record<string, string> = {
+  disconnected: '等待开始本人授权', waiting_browser: '请在浏览器中确认账号与访问范围',
+  polling: '正在核对飞书确认结果', complete: '本人授权已保存', partial: '本人已连接，部分能力尚未获准',
+  cancelled: '已停止本次引导；这不等于飞书服务端撤权', expired: '本次确认请求已过期，请主动重新授权',
+  needs_authorization: '需要本人重新确认授权', network_error: '网络暂时不可用，已有配置已保留',
+  organization_blocked: '此项能力需要组织允许，已获准能力继续保留',
+};
+const configLabels: Record<string, string> = {
+  missing: '尚无 Vesivo 连接配置', preparing: '正在准备内部连接配置', ready: '连接配置已保存',
+  remote_created_local_pending: '飞书已完成连接准备，本机保存未完成。请恢复既有结果，不要重复创建。',
+  recovery_required: '现有配置需要恢复，客户端不会自动重建或重置 Secret。',
+};
+async function close(open: boolean) {
+  if (!open && activeFlow.value) await client.call('connection.cancel', {});
+  client.connectionOpen = open;
+}
+async function prepare() {
+  await client.call('connection.prepare', { acceptSharedStorage: consent.value });
+}
+function manageChats() { client.connectionOpen = false; void router.push('/conversations'); }
+</script>
+
+<template>
+  <Modal :open="client.connectionOpen" title="连接你的飞书" description="以本人身份连接原有私聊与群聊，保持你熟悉的沟通方式。" @update:open="close">
+    <template #beforeTitle><div class="vs-connection-hero-icon"><span class="vs-platform-symbol"><Icon name="send" /></span></div></template>
+    <div class="vs-dialog-steps">
+      <div class="vs-dialog-step" :class="{ done: preparationDone }"><span><Icon v-if="preparationDone" name="check" /><template v-else>1</template></span><span>准备连接环境<small>{{ connection?.assetState === 'blocked' ? '连接组件校验未通过，已停止使用' : configLabels[connection?.configState ?? 'missing'] || '由 Vesivo 管理官方连接组件' }}</small></span></div>
+      <div class="vs-dialog-step" :class="{ done: identityDone }"><span><Icon v-if="identityDone" name="check" /><template v-else>2</template></span><span>授权你的飞书账号<small>{{ connection?.displayName && identityDone ? `${connection.displayName} · 本人账号已确认` : oauthLabels[connection?.oauthState ?? 'disconnected'] || client.connectionLabel }}</small></span></div>
+      <div class="vs-dialog-step" :class="{ done: client.selectedChats.length > 0 }"><span><Icon v-if="client.selectedChats.length" name="check" /><template v-else>3</template></span><span>选择联系人、群聊与可执行动作<small>{{ client.selectedChats.length ? `已选择 ${client.selectedChats.length} 个会话；有限读取需另外批准` : '只关注你选择的会话，第二阶段不会自主发送' }}</small></span></div>
+    </div>
+    <template v-if="!preparationDone">
+      <label class="vs-consent"><input v-model="consent" type="checkbox"><span>允许 Vesivo 为本人连接使用官方飞书组件的本机凭据存储。</span></label>
+      <details class="vs-storage-details"><summary>查看存储位置与影响</summary><p>连接配置和消息保存在本机。官方 CLI 还会使用系统钥匙串（lark-cli、keysigner）及 ~/Library/Application Support/lark-cli/ 的共享加密凭据。Vesivo 的独立配置目录不会让这些凭据完全隔离。此操作不读取聊天、不批准发送。</p></details>
+      <button class="vs-button vs-primary vs-dialog-wide-button" type="button" :disabled="!consent || !client.nativeAvailable || client.busy" @click="prepare">准备连接环境</button>
+    </template>
+    <template v-else>
+      <div v-if="connection?.identityState === 'awaiting_confirmation' || connection?.identityState === 'mismatch'" class="vs-inline-notice"><strong>请确认这是你要连接的本人账号</strong><p>{{ connection.displayName || '飞书本人账号' }} · {{ connection.accountAlias || '身份待核对' }}</p><p v-if="connection.identityState === 'mismatch'">账号与原绑定不同，旧会话、游标和许可不会迁移。</p><button v-if="connection.identityState === 'awaiting_confirmation'" class="vs-button vs-primary" type="button" :disabled="client.busy" @click="client.call('connection.confirmIdentity', {})">确认这个本人账号</button><button v-else class="vs-button vs-primary" type="button" :disabled="client.busy" @click="client.call('connection.start', { mode: 'restore' })">核对当前本人账号</button></div>
+      <template v-if="identityDone">
+        <div class="vs-capability-list"><div><span>本人登录</span><strong>已确认</strong></div><div><span>会话读取</span><strong>{{ connection?.readReady ? '可在本人许可内使用' : '权限或连接受限' }}</strong></div><div><span>消息发送</span><strong>第二阶段保持关闭</strong></div><div><span>续期</span><strong>{{ connection?.refresh.issued ? '可尝试续期，仍可能需要重新登录' : '未确认可续期' }}</strong></div></div>
+        <button class="vs-button vs-primary vs-dialog-wide-button" type="button" @click="manageChats">管理会话与授权</button>
+      </template>
+      <template v-else-if="!activeFlow && connection?.identityState !== 'awaiting_confirmation' && connection?.identityState !== 'mismatch'">
+        <button class="vs-button vs-primary vs-dialog-wide-button" type="button" :disabled="client.busy || connection?.assetState !== 'verified'" @click="client.call('connection.start', { mode: 'restore' })">恢复既有本人连接</button>
+        <button v-if="connection?.configState === 'missing'" class="vs-button vs-dialog-wide-button vs-gap-top" type="button" :disabled="client.busy" @click="client.call('connection.start', { mode: 'create' })">首次连接：准备内部配置并授权</button>
+        <button v-if="connection?.configState === 'ready'" class="vs-button vs-dialog-wide-button vs-gap-top" type="button" :disabled="client.busy" @click="client.call('connection.start', { mode: 'create' })">重新授权本人账号</button><p v-if="connection?.configState === 'ready'" class="vs-field-help">重新授权复用已经保存的内部配置，不会新建技术应用。</p><p class="vs-field-help">内部 OAuth 配置只是本人连接的技术前提。你仍在原私聊和普通群中交互，无需输入 App Secret；若组织要求审批，需在官方页面完成。</p>
+      </template>
+      <div v-if="activeFlow" class="vs-form-actions"><button class="vs-button vs-primary" type="button" :disabled="!connection?.canOpenBrowser || client.isPending('connection.openBrowser')" @click="client.call('connection.openBrowser', {})"><Icon name="external" />在浏览器中授权</button><button class="vs-button" type="button" :disabled="client.isPending('connection.complete')" @click="client.call('connection.complete', {})">我已完成，核对结果</button></div>
+      <div v-if="connection?.scopeMissing.length" class="vs-inline-notice">部分能力未获准，已经成立的本人登录会保留。<details><summary>查看缺失权限</summary><ul><li v-for="scope in connection.scopeMissing" :key="scope">{{ scope }}</li></ul></details></div>
+      <div v-if="connection?.reason" class="vs-field-help">{{ connection.reason }}</div>
+      <div class="vs-form-actions vs-centered"><button v-if="activeFlow" class="vs-button" type="button" @click="client.call('connection.cancel', {})">取消本次引导</button><button class="vs-button vs-ghost" type="button" @click="close(false)">返回</button></div>
+    </template>
+    <p class="vs-field-help vs-connection-footnote">取消只停止本机引导；不会注销、撤销飞书授权或删除已有凭据。</p>
+  </Modal>
+</template>

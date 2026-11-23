@@ -1,0 +1,706 @@
+use crate::protocol::{ModelSave, NativeError, NativeResult};
+use rusqlite::{Connection, OptionalExtension, params};
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+#[cfg(unix)]
+use std::os::unix::fs::PermissionsExt;
+use std::{
+    path::Path,
+    sync::{Arc, Mutex},
+    time::Duration,
+};
+use url::Url;
+use zeroize::Zeroizing;
+
+pub trait Vault: Send + Sync {
+    fn set(&self, account: &str, key: &[u8]) -> NativeResult<()>;
+    fn get(&self, account: &str) -> NativeResult<Vec<u8>>;
+    fn get_optional(&self, account: &str) -> NativeResult<Option<Vec<u8>>> {
+        self.get(account).map(Some)
+    }
+    fn delete(&self, account: &str) -> NativeResult<()>;
+}
+pub struct SystemVault {
+    service: String,
+}
+impl SystemVault {
+    pub fn for_directory(path: &Path) -> Self {
+        Self {
+            service: format!(
+                "app.vesivo.client.{}",
+                &format!("{:x}", Sha256::digest(path.as_os_str().as_encoded_bytes()))[..24]
+            ),
+        }
+    }
+}
+#[cfg(target_os = "macos")]
+impl Vault for SystemVault {
+    fn set(&self, account: &str, key: &[u8]) -> NativeResult<()> {
+        security_framework::passwords::set_generic_password(&self.service, account, key).map_err(
+            |_| {
+                NativeError::new(
+                    "storage",
+                    "无法将本应用凭据保存到本机钥匙串。请检查系统授权后重试。",
+                )
+            },
+        )
+    }
+    fn get(&self, account: &str) -> NativeResult<Vec<u8>> {
+        security_framework::passwords::get_generic_password(&self.service, account)
+            .map_err(|_| NativeError::new("auth", "已保存的模型密钥不可用。请重新输入密钥并保存。"))
+    }
+    fn get_optional(&self, account: &str) -> NativeResult<Option<Vec<u8>>> {
+        match security_framework::passwords::get_generic_password(&self.service, account) {
+            Ok(v) => Ok(Some(v)),
+            Err(e) if e.code() == -25300 => Ok(None),
+            Err(_) => Err(NativeError::new(
+                "storage",
+                "无法访问本机连接恢复凭据。请检查钥匙串授权。",
+            )),
+        }
+    }
+    fn delete(&self, account: &str) -> NativeResult<()> {
+        match security_framework::passwords::delete_generic_password(&self.service, account) {
+            Ok(()) => Ok(()),
+            Err(e) if e.code() == -25300 => Ok(()),
+            Err(_) => Err(NativeError::new(
+                "storage",
+                "钥匙串未允许删除本应用凭据，相关模型或恢复记录已保留。请检查系统授权后重试。",
+            )),
+        }
+    }
+}
+#[cfg(not(target_os = "macos"))]
+impl Vault for SystemVault {
+    fn set(&self, _: &str, _: &[u8]) -> NativeResult<()> {
+        Err(NativeError::new(
+            "unsupported",
+            "当前设备不支持 macOS 钥匙串。",
+        ))
+    }
+    fn get(&self, _: &str) -> NativeResult<Vec<u8>> {
+        Err(NativeError::new(
+            "unsupported",
+            "当前设备不支持 macOS 钥匙串。",
+        ))
+    }
+    fn delete(&self, _: &str) -> NativeResult<()> {
+        Err(NativeError::new(
+            "unsupported",
+            "当前设备不支持 macOS 钥匙串。",
+        ))
+    }
+}
+
+pub struct ModelStore {
+    db: Mutex<Connection>,
+    vault: Arc<dyn Vault>,
+    secret_gate: Mutex<()>,
+}
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CredentialRequest {
+    pub event: String,
+    pub request_id: String,
+    pub operation: String,
+    pub attempt_id: String,
+    pub value: Option<String>,
+}
+#[derive(Clone)]
+struct Saved {
+    endpoint: String,
+    model: String,
+    account: String,
+}
+fn storage() -> NativeError {
+    NativeError::new("storage", "无法保存本机模型配置，现有数据已保留。")
+}
+impl ModelStore {
+    pub fn open(data_dir: &Path) -> NativeResult<Self> {
+        Self::open_with_vault(
+            &data_dir.join("native.sqlite"),
+            Arc::new(SystemVault::for_directory(data_dir)),
+        )
+    }
+    fn open_with_vault(db_path: &Path, vault: Arc<dyn Vault>) -> NativeResult<Self> {
+        if std::fs::symlink_metadata(db_path).is_ok_and(|m| m.file_type().is_symlink()) {
+            return Err(storage());
+        }
+        let db = Connection::open(db_path).map_err(|_| storage())?;
+        #[cfg(unix)]
+        std::fs::set_permissions(db_path, std::fs::Permissions::from_mode(0o600))
+            .map_err(|_| storage())?;
+        db.busy_timeout(Duration::from_secs(3))
+            .map_err(|_| storage())?;
+        let version: u32 = db
+            .pragma_query_value(None, "user_version", |r| r.get(0))
+            .map_err(|_| storage())?;
+        if version > 2 {
+            return Err(NativeError::new(
+                "storage",
+                "本机模型数据来自较新的 Vesivo，请使用对应版本打开。",
+            ));
+        }
+        db.execute_batch("PRAGMA secure_delete=ON; BEGIN IMMEDIATE; CREATE TABLE IF NOT EXISTS model_config(id INTEGER PRIMARY KEY CHECK(id=1), endpoint TEXT NOT NULL, model TEXT NOT NULL, key_account TEXT NOT NULL); CREATE TABLE IF NOT EXISTS model_credentials(account TEXT PRIMARY KEY, state TEXT NOT NULL CHECK(state IN ('pending','current','orphan'))); CREATE TABLE IF NOT EXISTS native_receipts(request_id TEXT PRIMARY KEY, method TEXT NOT NULL, status TEXT NOT NULL CHECK(status IN ('started','completed','failed'))); CREATE TABLE IF NOT EXISTS pending_credentials(attempt_id TEXT PRIMARY KEY); PRAGMA user_version=2; COMMIT;").map_err(|_|storage())?;
+        Ok(Self {
+            db: Mutex::new(db),
+            vault,
+            secret_gate: Mutex::new(()),
+        })
+    }
+    fn saved(&self) -> NativeResult<Option<Saved>> {
+        self.db
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .query_row(
+                "SELECT endpoint,model,key_account FROM model_config WHERE id=1",
+                [],
+                |r| {
+                    Ok(Saved {
+                        endpoint: r.get(0)?,
+                        model: r.get(1)?,
+                        account: r.get(2)?,
+                    })
+                },
+            )
+            .optional()
+            .map_err(|_| storage())
+    }
+    pub fn metadata(&self) -> NativeResult<Value> {
+        Ok(self.saved()?.map(|s|json!({"protocol":"openai-chat-completions","endpoint":s.endpoint,"model":s.model,"keyConfigured":true,"keyHint":"已安全保存"})).unwrap_or(Value::Null))
+    }
+    pub fn claim(&self, request_id: &str, method: &str) -> NativeResult<()> {
+        let db = self.db.lock().unwrap_or_else(|e| e.into_inner());
+        let exists: bool = db
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM native_receipts WHERE request_id=?)",
+                [request_id],
+                |r| r.get(0),
+            )
+            .map_err(|_| storage())?;
+        if exists {
+            return Err(NativeError::new(
+                "conflict",
+                "此操作已有持久记录。请刷新当前状态后重新发起，原请求不会重复执行。",
+            ));
+        }
+        db.execute(
+            "INSERT INTO native_receipts(request_id,method,status) VALUES(?,?,'started')",
+            params![request_id, method],
+        )
+        .map_err(|_| storage())?;
+        Ok(())
+    }
+    pub fn finish(&self, id: &str, success: bool) -> NativeResult<()> {
+        self.db
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .execute(
+                "UPDATE native_receipts SET status=? WHERE request_id=?",
+                params![if success { "completed" } else { "failed" }, id],
+            )
+            .map_err(|_| storage())?;
+        Ok(())
+    }
+    pub fn save(&self, p: ModelSave) -> NativeResult<()> {
+        let _gate = self.secret_gate.lock().unwrap_or_else(|e| e.into_inner());
+        let endpoint = validate_endpoint(&p.endpoint)?;
+        if p.protocol != "openai-chat-completions" || p.model.trim().is_empty() {
+            return Err(NativeError::new(
+                "unsupported",
+                "当前仅支持 OpenAI Chat Completions 兼容接口。",
+            ));
+        }
+        let old = self.saved()?;
+        let key = p.api_key.map(Zeroizing::new);
+        let origin_changed = old.as_ref().is_some_and(|s| {
+            Url::parse(&s.endpoint).map(|u| u.origin()).ok() != Some(endpoint.origin())
+        });
+        if key.is_none() && (old.is_none() || origin_changed) {
+            return Err(NativeError::new(
+                "validation",
+                "首次配置或更换 API 服务地址时，请重新输入该服务的密钥。",
+            ));
+        }
+        if key.as_ref().is_some_and(|k| {
+            k.is_empty() || k.len() > 8192 || !k.is_ascii() || k.chars().any(char::is_control)
+        }) {
+            return Err(NativeError::new(
+                "validation",
+                "模型密钥格式不正确，请检查后重新输入。",
+            ));
+        }
+        let new_account = key
+            .as_ref()
+            .map(|_| format!("api-key-{}", uuid::Uuid::new_v4()));
+        let account = new_account
+            .as_ref()
+            .or_else(|| old.as_ref().map(|s| &s.account))
+            .ok_or_else(storage)?
+            .clone();
+        if let Some(key) = key.as_ref() {
+            self.db
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .execute(
+                    "INSERT INTO model_credentials(account,state) VALUES(?,'pending')",
+                    [&account],
+                )
+                .map_err(|_| storage())?;
+            self.vault.set(&account, key.as_bytes())?;
+        }
+        let result = (|| -> NativeResult<()> {
+            let mut db = self.db.lock().unwrap_or_else(|e| e.into_inner());
+            let tx = db.transaction().map_err(|_| storage())?;
+            tx.execute("INSERT INTO model_config(id,endpoint,model,key_account) VALUES(1,?,?,?) ON CONFLICT(id) DO UPDATE SET endpoint=excluded.endpoint,model=excluded.model,key_account=excluded.key_account",params![endpoint.as_str().trim_end_matches('/'),p.model.trim(),account]).map_err(|_|storage())?;
+            tx.execute("UPDATE model_credentials SET state=CASE WHEN account=? THEN 'current' ELSE 'orphan' END",[&account]).map_err(|_|storage())?;
+            tx.commit().map_err(|_| storage())?;
+            Ok(())
+        })();
+        if result.is_err() {
+            if new_account.is_some() {
+                let _ = self.vault.delete(&account);
+            }
+            return result;
+        }
+        if let Some(old) = old.filter(|s| s.account != account) {
+            if self.vault.delete(&old.account).is_err() {
+                return Err(NativeError::new(
+                    "storage",
+                    "模型已保存，但旧密钥尚未从钥匙串删除。你可以在删除模型配置时再次清理。",
+                ));
+            }
+            self.db
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .execute(
+                    "DELETE FROM model_credentials WHERE account=?",
+                    [old.account],
+                )
+                .map_err(|_| storage())?;
+        }
+        Ok(())
+    }
+    pub fn delete(&self) -> NativeResult<()> {
+        let _gate = self.secret_gate.lock().unwrap_or_else(|e| e.into_inner());
+        self.delete_unlocked(false)
+    }
+    pub fn delete_all_local_secrets(&self) -> NativeResult<()> {
+        let _gate = self.secret_gate.lock().unwrap_or_else(|e| e.into_inner());
+        self.delete_unlocked(true)
+    }
+    fn delete_unlocked(&self, include_pending: bool) -> NativeResult<()> {
+        let accounts = {
+            let db = self.db.lock().unwrap_or_else(|e| e.into_inner());
+            let mut stmt = db
+                .prepare("SELECT account FROM model_credentials")
+                .map_err(|_| storage())?;
+            stmt.query_map([], |r| r.get::<_, String>(0))
+                .map_err(|_| storage())?
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(|_| storage())?
+        };
+        for account in accounts {
+            self.vault.delete(&account)?;
+        }
+        if include_pending {
+            let attempts = {
+                let db = self.db.lock().unwrap_or_else(|e| e.into_inner());
+                let mut stmt = db
+                    .prepare("SELECT attempt_id FROM pending_credentials")
+                    .map_err(|_| storage())?;
+                stmt.query_map([], |r| r.get::<_, String>(0))
+                    .map_err(|_| storage())?
+                    .collect::<Result<Vec<_>, _>>()
+                    .map_err(|_| storage())?
+            };
+            for attempt in attempts {
+                self.vault.delete(&format!("feishu-pending-{attempt}"))?;
+            }
+            self.db
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .execute("DELETE FROM pending_credentials", [])
+                .map_err(|_| storage())?;
+        }
+        self.db.lock().unwrap_or_else(|e|e.into_inner()).execute_batch("BEGIN IMMEDIATE; DELETE FROM model_config; DELETE FROM model_credentials; COMMIT; VACUUM;").map_err(|_|storage())?;
+        Ok(())
+    }
+    pub fn credential(
+        &self,
+        p: CredentialRequest,
+        is_current: impl FnOnce() -> bool,
+    ) -> NativeResult<Option<String>> {
+        let _gate = self.secret_gate.lock().unwrap_or_else(|e| e.into_inner());
+        if p.event != "credential"
+            || uuid::Uuid::parse_str(&p.request_id).is_err()
+            || uuid::Uuid::parse_str(&p.attempt_id).is_err()
+            || !["get", "set", "delete"].contains(&p.operation.as_str())
+            || p.value.as_ref().is_some_and(|v| v.len() > 32768)
+            || p.operation == "set" && p.value.is_none()
+            || p.operation != "set" && p.value.is_some()
+        {
+            return Err(NativeError::new(
+                "validation",
+                "连接凭据请求不符合内部协议。",
+            ));
+        }
+        if p.operation != "delete" && !is_current() {
+            return Err(NativeError::new("conflict", "旧连接流程不能更改当前凭据。"));
+        }
+        let account = format!("feishu-pending-{}", p.attempt_id);
+        match p.operation.as_str() {
+            "set" => {
+                self.db
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .execute(
+                        "INSERT OR IGNORE INTO pending_credentials(attempt_id) VALUES(?)",
+                        [&p.attempt_id],
+                    )
+                    .map_err(|_| storage())?;
+                let value = Zeroizing::new(p.value.unwrap_or_default());
+                self.vault.set(&account, value.as_bytes())?;
+                Ok(None)
+            }
+            "get" => {
+                let known: bool = self
+                    .db
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .query_row(
+                        "SELECT EXISTS(SELECT 1 FROM pending_credentials WHERE attempt_id=?)",
+                        [&p.attempt_id],
+                        |r| r.get(0),
+                    )
+                    .map_err(|_| storage())?;
+                if !known {
+                    return Ok(None);
+                }
+                let value = self.vault.get_optional(&account)?;
+                value
+                    .map(|v| {
+                        String::from_utf8(v)
+                            .map_err(|_| NativeError::new("storage", "连接恢复凭据格式不可用。"))
+                    })
+                    .transpose()
+            }
+            "delete" => {
+                let known: bool = self
+                    .db
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .query_row(
+                        "SELECT EXISTS(SELECT 1 FROM pending_credentials WHERE attempt_id=?)",
+                        [&p.attempt_id],
+                        |r| r.get(0),
+                    )
+                    .map_err(|_| storage())?;
+                if known {
+                    self.vault.delete(&account)?;
+                    self.db
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .execute(
+                            "DELETE FROM pending_credentials WHERE attempt_id=?",
+                            [&p.attempt_id],
+                        )
+                        .map_err(|_| storage())?;
+                }
+                Ok(None)
+            }
+            _ => Err(NativeError::new("unsupported", "连接凭据操作不受支持。")),
+        }
+    }
+    pub async fn test(&self) -> NativeResult<Value> {
+        let saved = self
+            .saved()?
+            .ok_or_else(|| NativeError::new("validation", "请先保存模型地址、密钥与模型名称。"))?;
+        let key = Zeroizing::new(self.vault.get(&saved.account)?);
+        let key = std::str::from_utf8(&key)
+            .map_err(|_| NativeError::new("auth", "模型密钥不可用，请重新保存。"))?;
+        test_request(&saved.endpoint, &saved.model, key).await
+    }
+}
+
+pub fn validate_endpoint(input: &str) -> NativeResult<Url> {
+    let url = Url::parse(input.trim())
+        .map_err(|_| NativeError::new("validation", "请输入完整的模型 API 地址。"))?;
+    let loopback = matches!(
+        url.host_str(),
+        Some("localhost" | "127.0.0.1" | "[::1]" | "::1")
+    );
+    if !(url.scheme() == "https" || url.scheme() == "http" && loopback)
+        || url.host_str().is_none()
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.query().is_some()
+        || url.fragment().is_some()
+    {
+        return Err(NativeError::new(
+            "validation",
+            "模型 API 须使用 HTTPS；本机测试服务可使用回环 HTTP。地址中不能包含凭据、查询参数或片段。",
+        ));
+    }
+    Ok(url)
+}
+pub async fn test_request(endpoint: &str, model: &str, key: &str) -> NativeResult<Value> {
+    let mut url = validate_endpoint(endpoint)?;
+    let path = url.path().trim_end_matches('/');
+    let path = if path.ends_with("/chat/completions") {
+        path.to_owned()
+    } else {
+        format!("{path}/chat/completions")
+    };
+    url.set_path(&path);
+    let client = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .connect_timeout(Duration::from_secs(5))
+        .timeout(Duration::from_secs(15))
+        .build()
+        .map_err(|_| NativeError::new("network", "无法准备模型连接。"))?;
+    let mut response=client.post(url).bearer_auth(key).json(&json!({"model":model,"messages":[{"role":"user","content":"Reply OK."}],"max_tokens":1,"stream":false})).send().await.map_err(|_|NativeError::new("network","无法连接模型服务。请检查 API 地址、网络和服务状态。"))?;
+    let status = response.status();
+    if status.as_u16() == 401 || status.as_u16() == 403 {
+        return Err(NativeError::new(
+            "auth",
+            "模型鉴权失败，请检查该服务的 API 密钥与模型权限。",
+        ));
+    }
+    if status.as_u16() == 429 {
+        return Err(NativeError::new(
+            "rate_limit",
+            "模型服务暂时限制请求，请稍后主动重试。",
+        ));
+    }
+    if !status.is_success() {
+        return Err(NativeError::new(
+            "protocol",
+            "服务未接受固定的 OpenAI Chat Completions 测试请求。请检查兼容协议和模型名称。",
+        ));
+    }
+    if !response
+        .headers()
+        .get(reqwest::header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| {
+            v.split(';')
+                .next()
+                .is_some_and(|v| v.trim() == "application/json")
+        })
+    {
+        return Err(NativeError::new(
+            "protocol",
+            "模型服务返回了不支持的响应格式。",
+        ));
+    }
+    let mut body = Vec::new();
+    while let Some(chunk) = response
+        .chunk()
+        .await
+        .map_err(|_| NativeError::new("network", "读取模型测试结果时连接中断。"))?
+    {
+        if body.len() + chunk.len() > 65536 {
+            return Err(NativeError::new("protocol", "模型测试响应超过允许大小。"));
+        }
+        body.extend_from_slice(&chunk);
+    }
+    let payload: Value = serde_json::from_slice(&body)
+        .map_err(|_| NativeError::new("protocol", "模型服务未返回有效的 JSON 响应。"))?;
+    let message = payload["choices"]
+        .as_array()
+        .and_then(|v| v.first())
+        .and_then(|v| v.get("message"));
+    if !message.is_some_and(|m| {
+        m["role"] == "assistant"
+            && (m["content"].is_string() || m["content"].is_null() && m["refusal"].is_string())
+    }) {
+        return Err(NativeError::new(
+            "protocol",
+            "响应不符合已声明的 OpenAI Chat Completions 协议。",
+        ));
+    }
+    Ok(
+        json!({"status":"success","protocol":"openai-chat-completions","requestContent":"固定最小测试内容；未附加会话消息","maxOutputTokens":1}),
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{
+        collections::HashMap,
+        io::{Read, Write},
+        net::TcpListener,
+    };
+    #[derive(Default)]
+    struct MemoryVault(Mutex<HashMap<String, Vec<u8>>>);
+    impl Vault for MemoryVault {
+        fn set(&self, a: &str, k: &[u8]) -> NativeResult<()> {
+            self.0.lock().unwrap().insert(a.into(), k.to_vec());
+            Ok(())
+        }
+        fn get(&self, a: &str) -> NativeResult<Vec<u8>> {
+            self.0
+                .lock()
+                .unwrap()
+                .get(a)
+                .cloned()
+                .ok_or_else(|| NativeError::new("auth", "test unavailable"))
+        }
+        fn get_optional(&self, a: &str) -> NativeResult<Option<Vec<u8>>> {
+            Ok(self.0.lock().unwrap().get(a).cloned())
+        }
+        fn delete(&self, a: &str) -> NativeResult<()> {
+            self.0.lock().unwrap().remove(a);
+            Ok(())
+        }
+    }
+    fn store() -> (std::path::PathBuf, ModelStore, Arc<MemoryVault>) {
+        let p = std::env::current_dir()
+            .unwrap()
+            .join("../.local/native-unit")
+            .join(uuid::Uuid::new_v4().to_string());
+        std::fs::create_dir_all(&p).unwrap();
+        let vault = Arc::new(MemoryVault::default());
+        let s = ModelStore::open_with_vault(&p.join("native.sqlite"), vault.clone()).unwrap();
+        (p, s, vault)
+    }
+    fn config(endpoint: &str, key: Option<&str>) -> ModelSave {
+        ModelSave {
+            protocol: "openai-chat-completions".into(),
+            endpoint: endpoint.into(),
+            model: "test-model".into(),
+            api_key: key.map(str::to_owned),
+        }
+    }
+    #[test]
+    fn metadata_and_sqlite_never_contain_key_and_receipts_prevent_repetition() {
+        let (p, s, v) = store();
+        let secret = "fixture-secret-never-returned";
+        s.claim("id1", "model.save").unwrap();
+        s.save(config("https://models.example/v1", Some(secret)))
+            .unwrap();
+        s.finish("id1", true).unwrap();
+        assert!(s.claim("id1", "model.save").is_err());
+        assert!(!s.metadata().unwrap().to_string().contains(secret));
+        assert!(
+            !std::fs::read(p.join("native.sqlite"))
+                .unwrap()
+                .windows(secret.len())
+                .any(|b| b == secret.as_bytes())
+        );
+        assert_eq!(v.0.lock().unwrap().len(), 1);
+        s.delete().unwrap();
+        assert_eq!(s.metadata().unwrap(), Value::Null);
+        assert!(v.0.lock().unwrap().is_empty());
+        drop(s);
+        std::fs::remove_dir_all(p).unwrap();
+    }
+    #[test]
+    fn endpoint_origin_change_requires_new_key_and_plaintext_remote_is_denied() {
+        let (p, s, _) = store();
+        s.save(config("https://a.example/v1", Some("test-key")))
+            .unwrap();
+        assert!(s.save(config("https://b.example/v1", None)).is_err());
+        assert!(s.save(config("https://a.example/v1", None)).is_ok());
+        for u in [
+            "http://remote.example/v1",
+            "file:///etc/passwd",
+            "https://user:pass@a.example/v1",
+            "https://a.example/v1?key=test",
+        ] {
+            assert!(validate_endpoint(u).is_err());
+        }
+        drop(s);
+        std::fs::remove_dir_all(p).unwrap();
+    }
+    #[test]
+    fn pending_registration_is_durable_outside_sqlite_and_late_attempt_is_rejected() {
+        let (p, s, v) = store();
+        let attempt = uuid::Uuid::new_v4().to_string();
+        let make = |op: &str, value: Option<&str>| CredentialRequest {
+            event: "credential".into(),
+            request_id: uuid::Uuid::new_v4().to_string(),
+            operation: op.into(),
+            attempt_id: attempt.clone(),
+            value: value.map(str::to_owned),
+        };
+        assert!(
+            s.credential(make("set", Some("private-registration-secret")), || false)
+                .is_err()
+        );
+        assert!(v.0.lock().unwrap().is_empty());
+        s.credential(make("set", Some("private-registration-secret")), || true)
+            .unwrap();
+        assert_eq!(
+            s.credential(make("get", None), || true).unwrap().as_deref(),
+            Some("private-registration-secret")
+        );
+        assert!(
+            !std::fs::read(p.join("native.sqlite"))
+                .unwrap()
+                .windows(27)
+                .any(|b| b == b"private-registration-secret")
+        );
+        s.claim("erase-id", "data.eraseAll").unwrap();
+        s.delete_all_local_secrets().unwrap();
+        assert!(v.0.lock().unwrap().is_empty());
+        assert!(s.claim("erase-id", "data.eraseAll").is_err());
+        assert_eq!(s.credential(make("get", None), || true).unwrap(), None);
+        drop(s);
+        std::fs::remove_dir_all(p).unwrap();
+    }
+    async fn fixture(status: &str, body: &str, extra: &str) -> (NativeResult<Value>, String) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let endpoint = format!("http://{}/v1", listener.local_addr().unwrap());
+        let status = status.to_owned();
+        let body = body.to_owned();
+        let extra = extra.to_owned();
+        let thread = std::thread::spawn(move || {
+            let (mut c, _) = listener.accept().unwrap();
+            c.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+            let mut data = Vec::new();
+            let mut b = [0; 8192];
+            loop {
+                let n = c.read(&mut b).unwrap();
+                data.extend_from_slice(&b[..n]);
+                if let Some(i) = data.windows(4).position(|x| x == b"\r\n\r\n") {
+                    let headers = String::from_utf8_lossy(&data[..i]);
+                    let length = headers
+                        .lines()
+                        .find_map(|l| {
+                            l.to_ascii_lowercase()
+                                .strip_prefix("content-length:")
+                                .and_then(|s| s.trim().parse::<usize>().ok())
+                        })
+                        .unwrap_or(0);
+                    if data.len() >= i + 4 + length {
+                        break;
+                    }
+                }
+            }
+            write!(c,"HTTP/1.1 {}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n{}Connection: close\r\n\r\n{}",status,body.len(),extra,body).unwrap();
+            String::from_utf8(data).unwrap()
+        });
+        let r = test_request(&endpoint, "fixture-model", "fixture-key").await;
+        (r, thread.join().unwrap())
+    }
+    #[tokio::test]
+    async fn actual_http_fixed_minimum_protocol_no_chat_and_no_redirect_follow() {
+        let (r, request) = fixture(
+            "200 OK",
+            r#"{"choices":[{"message":{"role":"assistant","content":"OK"}}]}"#,
+            "",
+        )
+        .await;
+        assert!(r.is_ok());
+        assert!(request.starts_with("POST /v1/chat/completions "));
+        assert!(request.contains("\"max_tokens\":1"));
+        assert!(request.contains("Reply OK."));
+        let (r, _) = fixture("302 Found", "{}", "Location: http://127.0.0.1:1/steal\r\n").await;
+        assert_eq!(r.unwrap_err().kind, "protocol");
+        let (r, _) = fixture("401 Unauthorized", "{}", "").await;
+        assert_eq!(r.unwrap_err().kind, "auth");
+    }
+}

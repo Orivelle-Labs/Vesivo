@@ -1,0 +1,197 @@
+{
+  "schemaVersion": 1,
+  "phase": 2,
+  "status": "in_progress",
+  "updatedAt": "2026-11-23T00:00:00.000Z",
+  "review": {
+    "independent": false,
+    "blockingOpen": 0
+  },
+  "cases": [
+    {
+      "id": "phase1.regression",
+      "status": "not_run",
+      "sources": [
+        "offline"
+      ],
+      "observed": "等待第二阶段实现与对应直接验收；未发起真实账号操作。",
+      "evidence": []
+    },
+    {
+      "id": "phase1.strictGate",
+      "status": "not_run",
+      "sources": [
+        "static"
+      ],
+      "observed": "等待第二阶段实现与对应直接验收；未发起真实账号操作。",
+      "evidence": []
+    },
+    {
+      "id": "frontend.production",
+      "status": "not_run",
+      "sources": [
+        "static"
+      ],
+      "observed": "等待第二阶段实现与对应直接验收；未发起真实账号操作。",
+      "evidence": []
+    },
+    {
+      "id": "native.build",
+      "status": "not_run",
+      "sources": [
+        "static"
+      ],
+      "observed": "等待第二阶段实现与对应直接验收；未发起真实账号操作。",
+      "evidence": []
+    },
+    {
+      "id": "worker.integration",
+      "status": "not_run",
+      "sources": [
+        "offline"
+      ],
+      "observed": "等待第二阶段实现与对应直接验收；未发起真实账号操作。",
+      "evidence": []
+    },
+    {
+      "id": "app.standalone",
+      "status": "not_run",
+      "sources": [
+        "native"
+      ],
+      "observed": "等待第二阶段实现与对应直接验收；未发起真实账号操作。",
+      "evidence": []
+    },
+    {
+      "id": "connection.boundaries",
+      "status": "not_run",
+      "sources": [
+        "offline"
+      ],
+      "observed": "等待第二阶段实现与对应直接验收；未发起真实账号操作。",
+      "evidence": []
+    },
+    {
+      "id": "connection.gui",
+      "status": "not_run",
+      "sources": [
+        "native",
+        "feishu"
+      ],
+      "observed": "等待第二阶段实现与对应直接验收；未发起真实账号操作。",
+      "evidence": []
+    },
+    {
+      "id": "permissions.boundaries",
+      "status": "not_run",
+      "sources": [
+        "offline"
+      ],
+      "observed": "等待第二阶段实现与对应直接验收；未发起真实账号操作。",
+      "evidence": []
+    },
+    {
+      "id": "reading.realBounded",
+      "status": "not_run",
+      "sources": [
+        "native",
+        "feishu"
+      ],
+      "observed": "等待第二阶段实现与对应直接验收；未发起真实账号操作。",
+      "evidence": []
+    },
+    {
+      "id": "model.protocolFixture",
+      "status": "not_run",
+      "sources": [
+        "offline"
+      ],
+      "observed": "等待第二阶段实现与对应直接验收；未发起真实账号操作。",
+      "evidence": []
+    },
+    {
+      "id": "model.guiPersistence",
+      "status": "not_run",
+      "sources": [
+        "native"
+      ],
+      "observed": "等待第二阶段实现与对应直接验收；未发起真实账号操作。",
+      "evidence": []
+    },
+    {
+      "id": "model.realEndpoint",
+      "status": "not_run",
+      "sources": [
+        "model"
+      ],
+      "observed": "等待第二阶段实现与对应直接验收；未发起真实账号操作。",
+      "evidence": []
+    },
+    {
+      "id": "data.boundaries",
+      "status": "not_run",
+      "sources": [
+        "offline"
+      ],
+      "observed": "等待第二阶段实现与对应直接验收；未发起真实账号操作。",
+      "evidence": []
+    },
+    {
+      "id": "data.guiPersistence",
+      "status": "not_run",
+      "sources": [
+        "native"
+      ],
+      "observed": "等待第二阶段实现与对应直接验收；未发起真实账号操作。",
+      "evidence": []
+    },
+    {
+      "id": "lifecycle.windowTrayExit",
+      "status": "not_run",
+      "sources": [
+        "native"
+      ],
+      "observed": "等待第二阶段实现与对应直接验收；未发起真实账号操作。",
+      "evidence": []
+    },
+    {
+      "id": "lifecycle.sleepWake",
+      "status": "not_run",
+      "sources": [
+        "native"
+      ],
+      "observed": "等待第二阶段实现与对应直接验收；未发起真实账号操作。",
+      "evidence": []
+    },
+    {
+      "id": "visual.native",
+      "status": "not_run",
+      "sources": [
+        "native"
+      ],
+      "observed": "等待第二阶段实现与对应直接验收；未发起真实账号操作。",
+      "evidence": []
+    },
+    {
+      "id": "review.independent",
+      "status": "not_run",
+      "sources": [
+        "static"
+      ],
+      "observed": "等待第二阶段实现与对应直接验收；未发起真实账号操作。",
+      "evidence": []
+    }
+  ],
+  "gaps": [
+    {
+      "id": "real-acceptance",
+      "blocking": true,
+      "description": "真实客户端、飞书有限只读、Keychain与模型端点需实现后按新许可验收。"
+    },
+    {
+      "id": "first-use-organization",
+      "blocking": true,
+      "description": "普通用户首次开通与组织条件尚未验证，已有授权恢复不能代替。"
+    }
+  ]
+}

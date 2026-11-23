@@ -1,4 +1,6 @@
+import { createHash } from 'node:crypto';
 const failure = (kind, message, extra = {}) => ({ ok: false, kind, message, ...extra });
+const bodyDigest = text => createHash('sha256').update(text).digest('hex');
 const present = value => typeof value === 'string' && value.trim().length > 0;
 const platformMessageId = value => typeof value === 'string' && /^om_[A-Za-z0-9_-]+$/.test(value) ? value : null;
 
@@ -7,6 +9,7 @@ export class SendService {
   constructor({ adapter, store, now = Date.now }) { Object.assign(this, { adapter, store, now }); }
 
   #authorization(operation) {
+    if (operation.bodyDeleted || typeof operation.text !== 'string') throw new TypeError('Deleted message bodies cannot authorize a write');
     const auth = operation.authorization;
     if (!auth || !present(auth.approvalId) || auth.approvedBy !== 'user' || auth.source !== 'user_config' || auth.identity !== 'user' ||
       auth.accountKey !== this.store.accountKey || auth.chatId !== operation.chatId || auth.text !== operation.text ||
@@ -101,7 +104,8 @@ export class SendService {
     if (!result?.ok) return result ?? failure('protocol', 'No verification response', { resultUnknown: true });
     const message = result.data?.message;
     const matches = result.identity === 'user' && message?.messageId === messageId && message.chatId === operation.chatId &&
-      message.sender?.type === 'user' && message.sender.id === this.store.binding.userOpenId && message.msgType === 'text' && message.text === operation.text &&
+      message.sender?.type === 'user' && message.sender.id === this.store.binding.userOpenId && message.msgType === 'text' &&
+      (operation.bodyDeleted ? typeof message.text === 'string' && bodyDigest(message.text) === operation.contentSha256 : message.text === operation.text) &&
       (message.parentId || null) === operation.parentMessageId && !message.deleted;
     if (!matches) return failure('protocol', 'Message ID, chat, sender, text, or reply relation did not match the prepared operation', { resultUnknown: operation.status === 'unknown' });
     const saved = this.store.finishSend(operationId, { status: 'verified', platformMessageId: messageId,

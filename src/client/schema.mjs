@@ -1,0 +1,24 @@
+export class ClientError extends Error {constructor(kind,message){super(message);this.kind=kind;}}
+export const fail=(kind,message)=>{throw new ClientError(kind,message);};
+export const ACTIONS=['read_context','search_documents','reply','create_tasks'];
+export const INTERNAL=new Set(['runtime.sleep','runtime.wake','runtime.shutdown','native.bump']);
+const empty=[];
+export const FIELDS={
+ snapshot:empty,'connection.prepare':['acceptSharedStorage'],'connection.start':['mode'],'connection.openBrowser':empty,'connection.complete':empty,'connection.confirmIdentity':empty,'connection.cancel':empty,'connection.disconnect':empty,
+ 'chats.discover':['chatType','pageToken'],'chats.update':['chatId','selected','paused','marker','actions','decision','expiresAtMs'],
+ 'reading.grant':['chatIds','earliestReadSec','expiresAtMs','maxWindowsPerChat','maxMessagesPerWindow','maxRequestsPerWindow','minIntervalMs'],'reading.revoke':['grantId'],'reading.run':['grantId','chatId'],
+ 'runtime.pause':['paused'],'preferences.save':['appearance','defaultMarker'],'data.messages':['chatId','offset','limit'],'data.operations':['offset','limit'],'data.deleteBodies':empty,'data.clearConfiguration':['confirm'],'data.eraseAll':['confirm'],
+ 'runtime.sleep':empty,'runtime.wake':empty,'runtime.shutdown':empty,'native.bump':empty,
+};
+export const READ_ONLY=new Set(['snapshot','data.messages','data.operations']);
+export const object=x=>!!x&&typeof x==='object'&&!Array.isArray(x);
+export const integer=(x,min=0,max=Number.MAX_SAFE_INTEGER)=>Number.isSafeInteger(x)&&x>=min&&x<=max;
+export const stableId=x=>typeof x==='string'&&/^[A-Za-z0-9_.:-]{1,160}$/.test(x);
+export function validateRequest(r,{internal=false}={}) {
+ if(!object(r)||Object.keys(r).some(k=>!['requestId','method','params','expectedRevision'].includes(k))||!stableId(r.requestId)||typeof r.method!=='string'||!Object.hasOwn(FIELDS,r.method)||(!internal&&INTERNAL.has(r.method)))fail('validation','不支持的客户端操作。');
+ if(!object(r.params)||Object.keys(r.params).some(k=>!FIELDS[r.method].includes(k)))fail('validation','操作包含不支持的字段。');
+ if(!READ_ONLY.has(r.method)&&!INTERNAL.has(r.method)&&!integer(r.expectedRevision))fail('conflict','状态已变化，请刷新后再确认。');
+ if(r.method==='native.bump'&&!integer(r.expectedRevision))fail('conflict','原生配置需要当前版本。');
+ return r;
+}
+export function canonical(value){if(Array.isArray(value))return value.map(canonical);if(object(value))return Object.fromEntries(Object.keys(value).sort().map(k=>[k,canonical(value[k])]));return value;}
