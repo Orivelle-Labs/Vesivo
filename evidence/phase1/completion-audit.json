@@ -1,0 +1,119 @@
+{
+  "schemaVersion": 1,
+  "auditType": "phase1_acceptance_before_git_integration",
+  "observedAt": "2026-11-23T05:28:36.783Z",
+  "requiredCases": 28,
+  "allCasesHaveEvidence": true,
+  "goalRequiresExplicitDevelopMergeAfterAcceptance": true,
+  "criteria": [
+    {
+      "id": 1,
+      "requirement": "Real owner OAuth and stable binding",
+      "evidence": [
+        "evidence/phase1/real-read.json",
+        "evidence/phase1/send-scope-effective-20261123.json",
+        "evidence/phase1/real-write-20261123.json"
+      ],
+      "conclusion": "Verified owner identity and same tenant/app/config, including effective send scope."
+    },
+    {
+      "id": 2,
+      "requirement": "Existing user p2p and group discovery with selected scope",
+      "evidence": [
+        "evidence/phase1/real-read.json",
+        "evidence/phase1/target-change-20261123.json"
+      ],
+      "conclusion": "API pagination exhausted; only stable selected IDs authorized for message validation, no all-chat processing claim."
+    },
+    {
+      "id": 3,
+      "requirement": "Selected p2p/group history and new messages",
+      "evidence": [
+        "evidence/phase1/message-read-20261123.json",
+        "evidence/phase1/final-message-verification-20261123.json"
+      ],
+      "conclusion": "151 p2p baseline records; group original 2 system records supplemented by 2 ordinary test texts via later history/list window; 10 actual new records. Source distinctions explicit."
+    },
+    {
+      "id": 4,
+      "requirement": "Time/pagination/dedup/restart",
+      "evidence": [
+        "evidence/phase1/offline-run.json",
+        "evidence/phase1/message-read-20261123.json",
+        "evidence/phase1/final-message-verification-20261123.json"
+      ],
+      "conclusion": "90 fixtures include equal/exclusive boundaries and duplicate inputs. Actual p2p history 8 pages; clean restart retains 163 IDs/baseline and advances cursors. No forced real duplicate-input claim."
+    },
+    {
+      "id": 5,
+      "requirement": "Owner sends and original-message replies",
+      "evidence": [
+        "evidence/phase1/real-write-20261123.json"
+      ],
+      "conclusion": "4 approved writes, 4 verified IDs, owner/chat/text and two parent relations verified; no delivery/read inference."
+    },
+    {
+      "id": 6,
+      "requirement": "Durable send/idempotency/unknown reconciliation",
+      "evidence": [
+        "evidence/phase1/real-write-20261123.json",
+        "test/state/send.test.js",
+        "evidence/phase1/offline-run.json"
+      ],
+      "conclusion": "Real 4 unique persisted UUIDs/records; unknown/crash safety simulated, no unconditional write retry. Platform one-hour UUID scope remains explicit."
+    },
+    {
+      "id": 7,
+      "requirement": "Known agent echoes and source interface",
+      "evidence": [
+        "evidence/phase1/final-message-verification-20261123.json",
+        "test/state/reply-eligibility.test.js"
+      ],
+      "conclusion": "4 real ID-linked echoes and source-aware false reply eligibility. Other owner messages remain unattributed, not automatically manual."
+    },
+    {
+      "id": 8,
+      "requirement": "Accurate config/data/credential isolation",
+      "evidence": [
+        "evidence/phase1/real-read.json",
+        "docs/phase1/cli-capabilities.md"
+      ],
+      "conclusion": "Private local state and shared CLI/Keychain/DPoP namespace accurately documented; same-binding real test, account switching fixtures only."
+    },
+    {
+      "id": 9,
+      "requirement": "Independent review findings fixed",
+      "evidence": [
+        "docs/phase1/validation-review.md",
+        "test/state/reply-eligibility.test.js"
+      ],
+      "conclusion": "R01-R14 fixed; C independently reviewed source/projections and public real evidence, without raw private originals."
+    },
+    {
+      "id": 10,
+      "requirement": "Deliverables, redacted evidence and phase-two handoff",
+      "evidence": [
+        "docs/phase1/final-handoff.md",
+        "docs/phase1/onboarding-materials.md",
+        "docs/phase1/handoff.md",
+        "design/approved/ink-blue/manifest.json"
+      ],
+      "conclusion": "Interfaces, onboarding/config/OAuth guidance, repeatable commands, exact design and evidence are versioned; no phase-two implementation."
+    }
+  ],
+  "permissionsAtEnd": {
+    "approvedWritesExecuted": 4,
+    "getMessageCalls": 6,
+    "maxApprovedGetMessageCalls": 10,
+    "pollWindowsPerChat": 2,
+    "grantClosed": true,
+    "extraMessageOperationsAllowed": false,
+    "credentialsRetained": true,
+    "logoutExecuted": false
+  },
+  "limitations": [
+    "Only two selected conversations measured; delays include approval pause and serial validation.",
+    "Fault injection results remain simulations; no destructive live fault or rate-limit manufacturing.",
+    "The artifact is an acceptance audit, not a Git merge receipt: final goal completion must separately verify the explicit develop merge."
+  ]
+}

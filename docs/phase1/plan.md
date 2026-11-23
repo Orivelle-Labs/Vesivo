@@ -17,6 +17,10 @@
 
 各自功能分支与 worktree；不修改其他负责人的文件。主 agent 统一集成。只有主 agent 操作真实账号、刷新和发送。
 
+2026-11-21 补充文档分工：A 仅新增 `docs/phase1/feishu-onboarding-guide.md`，B 仅新增 `docs/phase1/connection-guidance-spec.md`，主 agent 负责接入实录、材料索引及总体进度/脱敏证据，C 在集成后独立审阅公开文档与证据并仅更新审阅记录。文档工作不执行真实账号操作，也不进入第二阶段实现。
+
+当前本人明确本轮只读，发送与发送 scope 启用作为缺口等待通知；已结束的有限只读观察不自动延长。此决定优先于早先发送提案，保留第一阶段完整验收门槛，不合并 develop。
+
 ## 最少必要验证
 
 1. CLI 真实离线 version/help/schema 与安全 dry-run；源码核对配置/钥匙串/注销/事件边界。

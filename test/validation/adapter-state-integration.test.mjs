@@ -135,3 +135,51 @@ test('a platform message ID in an incomplete success receipt is retained for rea
     assert.equal(s.calls.filter(c => c.args[1] === 'POST').length, 1);
   } finally { s.store.close(); }
 });
+
+test('simulated system messages with no human sender survive baseline and incremental deduplication without reply eligibility', async () => {
+  const s = scenario();
+  const system = (id, timeMs) => ({
+    ...s.raw(id, 'Synthetic system event', undefined, timeMs),
+    msg_type: 'system', sender: { id: '', sender_type: '' },
+    body: { content: JSON.stringify({ fixtureEvent: 'synthetic_member_change' }) },
+  });
+  try {
+    s.messages.push(s.raw('om_fixturePeerContext', 'Synthetic baseline context', undefined, 94_000));
+    s.messages.push(system('om_fixtureSystemBaseline', 95_000));
+    assert.equal((await s.poller.syncChat('oc_fixtureIntegration')).ok, true);
+    const baseline = s.store.listMessages('oc_fixtureIntegration').find(m => m.messageId === 'om_fixtureSystemBaseline');
+    assert.equal(baseline.sender.id, null);
+    assert.equal(baseline.sender.type, 'system');
+    assert.equal(baseline.source, 'system');
+    assert.equal(baseline.eligibleForReply, false);
+    s.advance(103_500);
+    const increment = system('om_fixtureSystemIncrement', 102_000);
+    // Raw fields follow the observed string/absent contract; null is the normalized ID.
+    delete increment.sender.id;
+    s.messages.push(increment);
+    const incremental = await s.poller.syncChat('oc_fixtureIntegration');
+    assert.equal(incremental.ok, true);
+    assert.equal(incremental.meta.insertedCount, 1);
+    const repeated = await s.poller.syncChat('oc_fixtureIntegration');
+    assert.equal(repeated.ok, true);
+    assert.equal(repeated.meta.insertedCount, 0);
+    assert.equal(repeated.meta.duplicateCount, 1);
+    const systems = s.store.listMessages('oc_fixtureIntegration').filter(m => m.msgType === 'system');
+    assert.equal(systems.length, 2);
+    assert.ok(systems.every(m => m.source === 'system' && m.eligibleForReply === false));
+    assert.equal(systems.find(m => m.messageId === 'om_fixtureSystemIncrement').baseline, false);
+  } finally { s.store.close(); }
+});
+
+test('non-system messages cannot use absent sender identity or a system sender label to enter durable state', async () => {
+  for (const sender of [{ id: '', sender_type: 'user' }, { id: null, sender_type: 'system' }, { id: 'ou_fixturePeer', sender_type: '' }]) {
+    const s = scenario();
+    try {
+      s.messages.push({ ...s.raw('om_fixtureInvalidSender', 'Synthetic malformed ordinary message', undefined, 95_000), sender });
+      assert.equal((await s.poller.syncChat('oc_fixtureIntegration')).ok, false);
+      assert.deepEqual(s.store.listMessages('oc_fixtureIntegration'), []);
+      assert.equal(s.store.getChat('oc_fixtureIntegration').checkpointSec, null);
+      assert.equal(s.store.getChat('oc_fixtureIntegration').baselineDone, false);
+    } finally { s.store.close(); }
+  }
+});

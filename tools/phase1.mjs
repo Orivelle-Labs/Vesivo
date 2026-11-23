@@ -117,10 +117,28 @@ export function validateSelection(profile, selected, discovered) {
   if (!Array.isArray(permit.selectedChatIds) || permit.selectedChatIds.some(id => typeof id !== 'string' || !id.trim())) throw new Error('Owner-selected stable chat IDs must be an array');
   for (const chat of selected) {
     if (!Number.isSafeInteger(chat.historyStartSec) || chat.historyStartSec < permit.historyStartSec || chat.historyStartSec >= Math.floor(Date.now() / 1000)) throw new Error('Selected history window exceeds permission or is invalid');
-    if (!discovered.items.some(c => c.chatId === chat.chatId && c.chatType === chat.chatType)) throw new Error('Selected chat was not discovered under this account');
+    const observed = discovered.items.find(c => c.chatId === chat.chatId && c.chatType === chat.chatType);
+    if (!observed) throw new Error('Selected chat was not discovered under this account');
+    if (observed.chatMode !== chat.chatType) throw new Error('Phase-one test requires observed p2p or ordinary group mode; topic and unverified modes are out of scope');
+    if (chat.chatType === 'p2p' && (observed.p2pTargetType !== 'user' || typeof observed.p2pTargetId !== 'string' || !/^ou_[A-Za-z0-9_-]+$/.test(observed.p2pTargetId))) throw new Error('Selected p2p requires a verified user target and stable open_id from discovery');
     if (!permit.selectedChatIds?.includes(chat.chatId)) throw new Error('Selected history chat needs explicit owner permission');
   }
   return selected;
+}
+
+export function validateReadRunPermit(profile, { cycles, intervalMs, pageSize, maxPages }) {
+  const permit = requireReadPermit(profile);
+  for (const key of ['maxPollCycles', 'minPollIntervalMs', 'maxMessagesPerChatPerCycle']) {
+    if (!Number.isSafeInteger(permit[key]) || permit[key] <= 0) throw new Error('Explicit owner read-run limits required');
+  }
+  if (!Number.isSafeInteger(cycles) || cycles < 1 || cycles > 30 || cycles > permit.maxPollCycles ||
+      !Number.isSafeInteger(intervalMs) || intervalMs < 5000 || intervalMs > 60_000 || intervalMs < permit.minPollIntervalMs ||
+      !Number.isSafeInteger(pageSize) || pageSize < 1 || pageSize > 50 || !Number.isSafeInteger(maxPages) || maxPages < 1 ||
+      !Number.isSafeInteger(pageSize * maxPages) || pageSize * maxPages > permit.maxMessagesPerChatPerCycle) {
+    throw new Error('Read run exceeds the owner-approved cycle, interval or page-volume limit');
+  }
+  return { maxPollCycles: permit.maxPollCycles, minPollIntervalMs: permit.minPollIntervalMs,
+    maxMessagesPerChatPerCycle: permit.maxMessagesPerChatPerCycle };
 }
 
 export function buildSendPlan(profile, selected) {
@@ -237,7 +255,7 @@ export async function main(argv = process.argv.slice(2)) {
       summaries.push({ chatType, count: items.filter(c => c.chatType === chatType).length, pageCount, complete });
     }
     writePrivate('.local/discovery.json', { accountKey: key, cliVersion: lock.version, observedAt: new Date().toISOString(), items, summaries });
-    print({ ok: summaries.every(s => s.complete), type: 'real_read', summaries, conversations: items.map(c => ({ chatAlias: alias(profile, 'chat', c.chatId), chatType: c.chatType })), privateSelectionSource: '.local/discovery.json' });
+    print({ ok: summaries.every(s => s.complete), type: 'real_read', summaries, conversations: items.map(c => ({ chatAlias: alias(profile, 'chat', c.chatId), chatType: c.chatType, chatMode: c.chatMode, ...(c.chatType === 'p2p' ? { p2pTargetType: ['user', 'bot', 'app'].includes(c.p2pTargetType) ? c.p2pTargetType : 'unknown' } : {}) })), privateSelectionSource: '.local/discovery.json' });
     return;
   }
   const store = await stateFor(profile, adapter);
@@ -247,19 +265,20 @@ export async function main(argv = process.argv.slice(2)) {
       return;
     }
     if (command === 'history' || command === 'poll') {
+      const cycles = command === 'history' ? 1 : Number(flags.cycles || 6);
+      const intervalMs = Number(flags['interval-ms'] || 10_000);
+      const pageSize = 20, maxPages = 10;
+      const permissionLimits = validateReadRunPermit(profile, { cycles, intervalMs, pageSize, maxPages });
       const selected = selectionFor(profile);
       for (const c of selected) store.selectChat({ chatId: c.chatId, chatType: c.chatType }, { historyStartSec: c.historyStartSec });
       const { MessagePoller } = await import('../src/messages/poller.js');
-      const poller = new MessagePoller({ adapter, store, overlapSec: 3, pageSize: 20, maxPages: 10, maxRetries: 2 });
+      const poller = new MessagePoller({ adapter, store, overlapSec: 3, pageSize, maxPages, maxRetries: 2 });
       const start = Date.now(), results = [];
       let failed = false;
       const controller = new AbortController();
       const stop = () => controller.abort();
       process.once('SIGINT', stop);
       try {
-        const cycles = command === 'history' ? 1 : Number(flags.cycles || 6);
-        const intervalMs = Number(flags['interval-ms'] || 10_000);
-        if (!Number.isInteger(cycles) || cycles < 1 || cycles > 30 || !Number.isInteger(intervalMs) || intervalMs < 5000 || intervalMs > 60_000) throw new Error('Use 1..30 cycles and 5000..60000 ms interval');
         // Each invocation has a finite end and an explicit stop; no autonomous replies.
         pollCycles: for (let cycle = 0; cycle < cycles && !controller.signal.aborted; cycle++) {
           for (const c of selected) {
@@ -274,7 +293,7 @@ export async function main(argv = process.argv.slice(2)) {
             controller.signal.addEventListener('abort', done, { once: true });
           });
         }
-        const summary = { ok: !failed, type: 'real_read', cliVersion: lock.version, chatCount: selected.length, intervalMs, elapsedMs: Date.now() - start, results, stopped: controller.signal.aborted, stopReason: failed ? 'operation_failed' : controller.signal.aborted ? 'owner_stop' : 'bounded_run_completed', listRequestCount: results.reduce((sum, r) => sum + (r.requestCount || 0), 0), observedLatencyMs: results.flatMap(r => r.observedLatencyMs || []), requestCountScope: 'Message-list API calls including retries; excludes one identity user_info call, CLI internal refresh/probes, send and readback calls' };
+        const summary = { ok: !failed, type: 'real_read', cliVersion: lock.version, authorizationRef: profile.readPermit.authorizationRef, permissionLimits, chatCount: selected.length, intervalMs, elapsedMs: Date.now() - start, results, stopped: controller.signal.aborted, stopReason: failed ? 'operation_failed' : controller.signal.aborted ? 'owner_stop' : 'bounded_run_completed', listRequestCount: results.reduce((sum, r) => sum + (r.requestCount || 0), 0), observedLatencyMs: results.flatMap(r => r.observedLatencyMs || []), requestCountScope: 'Message-list API calls including retries; excludes one identity user_info call, CLI internal refresh/probes, send and readback calls' };
         writePrivate(`.local/runs/poll-${Date.now()}.json`, summary);
         print(summary);
         if (failed) process.exitCode = 1;

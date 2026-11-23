@@ -60,6 +60,9 @@ export class SendService {
         return failure('permission', 'Reply parent does not belong to the approved original chat; no send attempted');
       }
     }
+    // The awaited parent lookup may outlive the approved send window.
+    try { this.#authorization(operation); }
+    catch { return failure('permission', 'Exact send authorization is missing or expired'); }
     if (!this.store.beginSend(operationId)) return failure('validation', 'Operation is already being sent');
     const result = await this.#call(operation, false);
     if (!result?.ok) {

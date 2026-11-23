@@ -1,0 +1,105 @@
+{
+  "schemaVersion": 1,
+  "cliVersion": "1.0.100",
+  "validationType": "real_write",
+  "observedAt": "2026-11-23T02:40:57.364Z",
+  "accountAlias": "account-66ce4e8e7065",
+  "authorizationRef": "approval-owner-scope-application-20261123",
+  "configurationReused": true,
+  "sameBindingVerified": true,
+  "requestedScopes": [
+    "im:message.send_as_user"
+  ],
+  "applicationScopeQuery": {
+    "command": "auth scopes --json",
+    "succeeded": true,
+    "scopeIdentity": "user",
+    "enabledUserScopeCount": 5,
+    "requestedScopeEnabled": false
+  },
+  "userAuthorization": {
+    "status": "ready",
+    "requestedScopeGranted": false,
+    "observedScopes": [
+      "auth:user.id:read",
+      "im:chat:read",
+      "im:message",
+      "im:message.group_msg:get_as_user",
+      "im:message.p2p_msg:get_as_user",
+      "offline_access"
+    ],
+    "supplementalOAuthStatus": "completed_with_requested_scope_missing",
+    "supplementalRequestedScopes": [
+      "im:message.send_as_user"
+    ],
+    "supplementalOAuthStarted": true,
+    "supplementalCompletion": {
+      "exitCode": 3,
+      "event": "authorization_complete",
+      "requested": [
+        "im:message.send_as_user"
+      ],
+      "granted": [
+        "auth:user.id:read",
+        "im:chat:read",
+        "im:message",
+        "im:message.group_msg:get_as_user",
+        "im:message.p2p_msg:get_as_user",
+        "offline_access"
+      ],
+      "missing": [
+        "im:message.send_as_user"
+      ],
+      "warningType": "missing_scope",
+      "refreshTokenIssued": true,
+      "originalReadScopesPreserved": true
+    }
+  },
+  "portal": {
+    "status": "no_permissions_to_enable_displayed",
+    "officialScopeApplyPageOpened": true,
+    "ownerLoginCompleted": true,
+    "observedText": "当前无需开通任何权限",
+    "submittedByAgentFromThisPage": false,
+    "approvalObservedFromThisPage": false
+  },
+  "messageSendingApproved": false,
+  "messageWrites": 0,
+  "historyReads": 0,
+  "evidence": [
+    {
+      "kind": "private_ref",
+      "path": "private://phase1/permissions/application-20261123",
+      "summary": "Pinned CLI app-scope receipt, same-binding identity/status and exact official permission URL retained privately."
+    }
+  ],
+  "limitations": [
+    "Opening the portal does not submit or approve a permission application.",
+    "Application approval, user OAuth grant and permission to send messages are distinct.",
+    "auth:user.id:read was observed in the existing refreshed user scope; no unrelated scope was requested by this run.",
+    "Portal says no permissions need enabling while the app-scope query and completed user OAuth both lack the requested scope. Owner reports waiting for approval; no platform approval receipt is captured.",
+    "Portal fields describe this no-form page only; owner-reported pending review is separately recorded without a captured platform submission/approval receipt."
+  ],
+  "ownerReportedApprovalStatus": "waiting_for_approval",
+  "ownerStatusReportedAt": "2026-11-23T02:46:44.320Z",
+  "applicationReview": {
+    "status": "owner_reported_waiting_for_approval",
+    "requestedScope": "im:message.send_as_user",
+    "source": "Owner response to official device OAuth confirmation",
+    "platformReviewReceiptCaptured": false
+  },
+  "messageSendApproved": false,
+  "operation": "Explicit owner-approved single-scope OAuth request and partial authorization persistence; no message writes",
+  "steps": [
+    {
+      "validationType": "real_read",
+      "operation": "Same-binding identity, local auth state, current application scopes and permission-page observation"
+    },
+    {
+      "validationType": "real_write",
+      "operation": "Device OAuth begin/complete; CLI persisted partial authorization, requested scope remains missing"
+    }
+  ],
+  "snapshotRole": "Initial application/partial-OAuth snapshot before platform approval became effective.",
+  "currentFollowup": "evidence/phase1/send-scope-effective-20261123.json"
+}

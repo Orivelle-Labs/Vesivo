@@ -14,7 +14,7 @@ const required = (value, label) => {
 export function validateMessage(message, chatId) {
   required(message?.messageId, 'messageId');
   if (message.chatId !== chatId) throw new TypeError('Message does not belong to selected chat');
-  required(message.sender?.id, 'sender.id');
+  if (!(message.msgType === 'system' && message.sender?.id === null)) required(message.sender?.id, 'sender.id');
   required(message.sender?.type, 'sender.type');
   required(message.msgType, 'msgType');
   if (!integer(message.createTimeMs)) throw new TypeError('createTimeMs must be integer Unix milliseconds');
@@ -140,7 +140,8 @@ export class StateStore {
       for (const message of messages) {
         const existing = this.db.prepare('SELECT chat_id FROM messages WHERE account_key=? AND message_id=?').get(this.accountKey, message.messageId);
         if (existing && existing.chat_id !== chatId) throw new Error('Message ID already belongs to another chat');
-        const result = statement.run(this.accountKey, message.messageId, chatId, JSON.stringify(message), this.now(), baseline ? 1 : 0, baseline ? 0 : 1);
+        const eligibleForReply = !baseline && message.msgType !== 'system';
+        const result = statement.run(this.accountKey, message.messageId, chatId, JSON.stringify(message), this.now(), baseline ? 1 : 0, eligibleForReply ? 1 : 0);
         if (result.changes) inserted.push(message.messageId);
       }
       this.db.prepare('UPDATE chats SET checkpoint_sec=?,baseline_done=1 WHERE account_key=? AND chat_id=?').run(endTimeSec, this.accountKey, chatId);
@@ -150,6 +151,7 @@ export class StateStore {
   }
 
   classifyMessage(message) {
+    if (message.msgType === 'system') return 'system';
     const known = this.db.prepare("SELECT operation_json FROM operations WHERE account_key=? AND platform_message_id=? AND status IN ('accepted','verified')").get(this.accountKey, message.messageId);
     const expected = known ? JSON.parse(known.operation_json) : null;
     if (expected && message.sender.id === this.binding.userOpenId && message.sender.type === 'user' &&
@@ -161,7 +163,11 @@ export class StateStore {
   listMessages(chatId) {
     return this.db.prepare('SELECT * FROM messages WHERE account_key=? AND chat_id=? ORDER BY first_seen_ms,message_id').all(this.accountKey, chatId).map(row => {
       const message = JSON.parse(row.message_json);
-      return { ...message, baseline: Boolean(row.baseline), eligibleForReply: Boolean(row.eligible_for_reply), firstSeenMs: row.first_seen_ms, source: this.classifyMessage(message) };
+      const source = this.classifyMessage(message);
+      // Source attribution may change after a late send receipt is reconciled.
+      // Keep the stored baseline flag, but never project a self/agent/system event
+      // as a reply candidate solely because it was first seen during an increment.
+      return { ...message, baseline: Boolean(row.baseline), eligibleForReply: Boolean(row.eligible_for_reply) && source === 'peer', firstSeenMs: row.first_seen_ms, source };
     });
   }
 

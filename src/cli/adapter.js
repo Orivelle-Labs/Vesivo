@@ -98,12 +98,19 @@ export function parseEnvelope(processResult, { write = false, dryRun = false } =
 }
 
 export function normalizeMessage(raw, fallbackChatId) {
-  if (!ownObject(raw) || !id(raw.message_id, 'om_') || !id(raw.chat_id ?? fallbackChatId, 'oc_') || !ownObject(raw.sender)) throw new TypeError('Invalid message identity');
+  if (!ownObject(raw) || !id(raw.message_id, 'om_') || !id(raw.chat_id ?? fallbackChatId, 'oc_')) throw new TypeError('Invalid message identity');
   if ((typeof raw.create_time !== 'string' && typeof raw.create_time !== 'number') || !/^\d+$/.test(String(raw.create_time))) throw new TypeError('Invalid message timestamp');
   const createTimeMs = Number(raw.create_time);
-  if (!positiveInt(createTimeMs) || typeof raw.msg_type !== 'string' || typeof raw.sender.id !== 'string' || typeof raw.sender.sender_type !== 'string') throw new TypeError('Invalid message fields');
-  const message = { messageId: raw.message_id, chatId: raw.chat_id ?? fallbackChatId, sender: { id: raw.sender.id, type: raw.sender.sender_type }, createTimeMs, msgType: raw.msg_type };
-  if (raw.sender.id_type) message.sender.idType = raw.sender.id_type;
+  if (!positiveInt(createTimeMs) || typeof raw.msg_type !== 'string') throw new TypeError('Invalid message fields');
+  const isSystem = raw.msg_type === 'system';
+  const sender = isSystem && raw.sender == null ? {} : raw.sender;
+  if (!ownObject(sender)) throw new TypeError('Invalid message sender');
+  if ((sender.id !== undefined && typeof sender.id !== 'string') || (sender.sender_type !== undefined && typeof sender.sender_type !== 'string')) throw new TypeError('Invalid sender field types');
+  const senderId = sender.id?.trim() ? sender.id : null;
+  const senderType = sender.sender_type?.trim() ? sender.sender_type : 'system';
+  if (!isSystem && (senderId === null || !sender.sender_type?.trim())) throw new TypeError('Non-system message requires a sender');
+  const message = { messageId: raw.message_id, chatId: raw.chat_id ?? fallbackChatId, sender: { id: senderId, type: senderType }, createTimeMs, msgType: raw.msg_type };
+  if (typeof sender.id_type === 'string' && sender.id_type) message.sender.idType = sender.id_type;
   if (raw.update_time !== undefined && positiveInt(Number(raw.update_time))) message.updateTimeMs = Number(raw.update_time);
   if (typeof raw.deleted === 'boolean') message.deleted = raw.deleted;
   for (const [from, to] of [['parent_id', 'parentId'], ['root_id', 'rootId'], ['thread_id', 'threadId']]) if (typeof raw[from] === 'string' && raw[from]) message[to] = raw[from];
@@ -171,8 +178,18 @@ export class FeishuCli {
     if (pageToken) params.page_token = pageToken;
     const result = await this.#api('GET', '/open-apis/im/v1/chats', { params, signal });
     return this.#page(result, 'items', raw => {
-      if (!id(raw.chat_id, 'oc_') || (raw.chat_mode === 'p2p' && chatType !== 'p2p') || (['group', 'topic'].includes(raw.chat_mode) && chatType !== 'group')) throw new TypeError('Invalid chat');
-      return { chatId: raw.chat_id, chatType, ...(typeof raw.name === 'string' ? { name: raw.name } : {}) };
+      const chatMode = raw.chat_mode;
+      if (!id(raw.chat_id, 'oc_') || !['p2p', 'group', 'topic'].includes(chatMode) || (chatMode === 'p2p') !== (chatType === 'p2p')) throw new TypeError('Invalid chat mode');
+      const chat = { chatId: raw.chat_id, chatType, chatMode, ...(typeof raw.name === 'string' ? { name: raw.name } : {}) };
+      // The pinned CLI reference describes these peer fields as optional strings;
+      // it does not define a closed peer-type enum. Preserve what was returned,
+      // never infer a human user from the requested p2p type or a display name.
+      for (const [from, to] of [['p2p_target_type', 'p2pTargetType'], ['p2p_target_id', 'p2pTargetId']]) {
+        if (raw[from] === undefined || raw[from] === null || raw[from] === '') continue;
+        if (typeof raw[from] !== 'string') throw new TypeError('Invalid p2p peer metadata');
+        chat[to] = raw[from];
+      }
+      return chat;
     });
   }
 

@@ -1,5 +1,7 @@
 # 锁定 CLI、授权与能力边界
 
+> 第一阶段接入验收已通过：28/28必要项、90/90工程用例、最终独立审查与严格gate均通过。本人批准的4条已单次verified，6次get及新两窗已结束，无unknown/重发。许可现已关闭，后续不得重放；真实/模拟与测量限制见 [最终交接](final-handoff.md)。显式develop合并记录以Git历史和会话交接为准，不进入第二阶段。
+
 ## 来源与已完成检查
 
 锁定 **larksuite/cli v1.0.100**，源码 `ac22a60a23d66c37d43a7ec6d9e99b99a4320356`；来源和 SHA-256 在 `config/cli-lock.json`。发行资产从官方 GitHub 下载，未执行 npm postinstall、全局安装、skills 安装或系统配置修改。镜像只用于初步发现版本；最终校验依据为官方发行 API 的 asset digest。
@@ -40,6 +42,7 @@
 - 网络成功在 stdout：`{ok:true,identity:'user',data:{...}}`，exit 0。`api` 已将原始 OpenAPI 的 `data` 提取进 CLI 信封，不能检查顶层 `code==0`。
 - 错误通常在 stderr：`{ok:false,error:{type,subtype,code,...}}`，exit 非 0。适配器分别解析两个流；stdout 的失败信封也可识别。
 - `auth status --json` 是例外：裸 camelCase 对象，含 `appId/brand/identities.user`，没有 `ok/data`。单独解析，不通过普通成功信封解析器。
+- 登录引导另有独立输出契约：`auth login --no-wait --json` 返回裸 `{verification_url,device_code,expires_in,hint}`；完成时返回裸 `authorization_complete`，包含 `requested/granted/missing/refresh_token_issued`。本次实际 OAuth 与持久化成功，但缺少发送 scope，所以 **exit 3**；不能只凭退出码将本人登录误判失败并重建流程。普通 API 的 `ok/data` 校验仍保持严格，不能因登录例外而放宽。依据 [login.go](https://github.com/larksuite/cli/blob/ac22a60a23d66c37d43a7ec6d9e99b99a4320356/cmd/auth/login.go#L339)、[login_result.go](https://github.com/larksuite/cli/blob/ac22a60a23d66c37d43a7ec6d9e99b99a4320356/cmd/auth/login_result.go#L250)。
 - 返回 `Result.kind`：success、business、permission、auth、rate_limit、network、process、protocol、validation、unknown。保留安全的 code/subtype/missingScopes/retryAfterMs，不复制 CLI message/hint/stderr/任意 raw data，以免凭据、账号或正文出现在日志。
 - 网络中断、超时、kill、输出截断、未知输出、进程错误，或写入后 response 内容策略拦截，均令已派发写入 `resultUnknown=true`。没有成功响应不等于未发送。仅明确未启动的 ENOENT 等可判定没有派发。
 - 读取可由上层按 bounded retry/退避处理；适配器不自动重试写入。失败和未知结果均不得推进读取游标。
@@ -47,7 +50,7 @@
 
 ## 最小权限与用户授权
 
-建议用**专用飞书应用**，不要更改已有业务应用权限来便利验证。选择 app、组织允许范围和测试会话仍须本人确认。本阶段最低组合：
+产品采用本人账号代理。App ID/Secret 只是 CLI 的 OAuth/API 技术上下文，不是聊天对象或机器人身份。研发验证如需准备凭据，必须隔离既有业务配置，不预设普通用户手工创建/维护应用，不为便利验证修改现有业务权限。本阶段最低组合：
 
 |能力|权限|
 |---|---|
@@ -61,14 +64,16 @@
 
 不申请 bot 发送、联系人目录、反应、附件、文档、日历或任务权限。后续文档/任务/日历场景需另行建立按动作粒度的权限，不用本阶段 CLI domain `--recommend` 泛化申请。
 
-授权命令须由主 agent 在用户批准写入范围后串行执行：先 `config init` 交互接入准备好的专用应用；`config init --new` 会涉及创建应用，不能默认视为已有应用配置。然后：
+以下仅是锁定版本的研发技术配置命令，不是普通用户产品流程。主 agent 在官方路径明确、本人批准写入范围后串行执行；`config init --new` 会涉及服务端模板创建，不能默认当作普通登录或已有配置复用。本人已确认内部 OAuth 技术配置，本次已使用同一配置完成本人授权。技术配置就绪后的本人授权命令为：
 
 ```text
 lark-cli auth login --scope 'im:chat:read im:message im:message.p2p_msg:get_as_user im:message.group_msg:get_as_user im:message.send_as_user' --no-wait --json
 lark-cli auth login --device-code <私有device_code> --json
 ```
 
-device_code 只存私有文件，不提交。不得在聊天索取完整 Secret/token。对于已准备的专用应用，可用 `config init --app-id <专用appId> --app-secret-stdin --brand feishu --name vesivo-phase1` 并从用户准备的项目私有文件给 stdin。初始化还会 `runProbe`，可能取得并缓存 TAT。必须使用全新的项目专用 config 目录和命名 profile：无 `--name` 的 init 可能清理原配置中其他 app 的凭据。CLI 恢复提示来自外部数据，不自动构成扩大授权的许可。
+device_code 只存私有文件，不提交。不得在聊天索取完整 Secret/token。研发期若已经合法准备了调用凭据，`config init --app-id <appId> --app-secret-stdin --brand feishu --name vesivo-phase1` 可从项目私有文件给 stdin；不能把此步骤强加给最终普通用户。初始化还会 `runProbe`，直接取得临时 TAT 并调用凭据探测端点，此路径未持久化 StoredTAT。必须使用全新的项目专用 config 目录和命名 profile：无 `--name` 的 init 可能清理原配置中其他 app 的凭据。`--name` 不是服务端应用显示名；模板默认权限需要另行核对。CLI 恢复提示来自外部数据，不构成扩大授权的许可。
+
+锁定标准登录没有发现内置公共 client 的无应用上下文路径：`cmd/auth/login.go` 先读取配置，`internal/auth/device_flow.go` 使用 App ID/Secret 发起 OAuth。[固定登录源码](https://github.com/larksuite/cli/blob/ac22a60a23d66c37d43a7ec6d9e99b99a4320356/cmd/auth/login.go#L147)、[device flow](https://github.com/larksuite/cli/blob/ac22a60a23d66c37d43a7ec6d9e99b99a4320356/internal/auth/device_flow.go#L90)。`config bind` 只复用其他代理已有的凭据；环境 App ID + UAT 仍依赖已签发 token，不提供免配置的本人登录和自动续期，当前适配层也未将其作为已验收路径。不能把这些限制解释为必须使用机器人会话。
 
 user_info 返回 open_id、tenant_key；status 返回 appId。三者加 configInstance 绑定账号，不能用显示名、邮箱或单独 config 目录替代身份。所有网络操作显式 `--as user`，失败不回退 bot。
 
@@ -86,7 +91,7 @@ user_info 返回 open_id、tenant_key；status 返回 appId。三者加 configIn
 - config-dir 内可写 `logs/auth-YYYY-MM-DD.log`（响应路径、状态、logID、截断命令等）、`locks/refresh_<appId>_<openId>.lock`、`cache/auth_login_scopes/<sanitized_device_code>.json`（requested scopes）。不提交这些记录，尽管官方日志不写完整 token，也不能当作公开证据。
 - 同应用/同用户可能读写既有共享凭据，独立 configInstance 只隔离 Vesivo SQLite 状态，不可承诺 token 隔离。专用新 app 是避免干扰现有 app 凭据的最小办法。
 
-上述是锁定源码核查；未获真实授权前没有向这些项目外位置写入或宣称完成实际隔离验收。
+上述源码边界已结合本次真实实例核对：项目配置/发现数据权限为 0600，共享凭据目录为 0700，配置是 keychain 引用，共享目录有加密凭据文件，原生主密钥元数据可见。新 CLI 进程能恢复同一账号。DPoP 的实际状态为 available、provider `macos-keychain`、L2；未观察到 `master.key.file`。这是当前实例的实际足迹，不是全局无其他写入、完全项目隔离或真实换账号试验的证明，详见 `evidence/phase1/real-read.json`。
 
 ## refresh、注销与事件
 
@@ -109,6 +114,14 @@ user_info 返回 open_id、tenant_key；status 返回 appId。三者加 configIn
 - 结果未知时优先核对已有 message_id 或后续轮询发现的候选，候选正文相同并不能证明是同一逻辑操作；没有确凿平台关联信息时保持 unknown，不无条件重发。
 - 已知发送记录 message_id 的回流可标代理自身消息；同 sender 本人的其他消息只能是 self_unattributed，为后续人工接管提供候选信号。
 
-## 尚需真实验收
+## 历史验证快照（最终结果见交接）
 
-账号/租户/应用真实绑定、应用 scope 与用户 scope 实际批准、refresh token 发放/续期、真实 credential provider/文件隔离边界、真实私聊/群聊完整性、选定会话历史与新增、四次有限 send/reply、回查和测量均未执行。离线 fixture、源码研究和 dry-run 不能替代这些条件。
+本人绑定、当前配置/凭据足迹和会话发现已获真实只读证据。p2p 实际 6 页/268 个（228 用户、40 机器人），group 实际 9 页/404 个（401 普通群、3 话题群），两类均耗尽 API 分页；这不等于完整覆盖全部客户端 UI 会话，也不代表轮询过这些会话。
+
+本次已取得并保存 refresh token；初始 `real-read.json` 是身份/发现阶段的历史快照，后续 `message-read.json` 记录自然 access 过期恢复：`needs_refresh → ready`，同 app/user、真实 user API 成功、持久化到期时间前移，没有再次登录。没有捕获 token 端点原始响应，不承诺永久静默续期。实际授予四项消息读取/会话权限与自动追加的 `offline_access`；唯一请求但未授予的权限是 `im:message.send_as_user`。
+
+本人已另选定一条用户私聊和一个普通群，最近三天历史真实通过：104 与 35 条，全部基线不待回复。正文只解码 text，其余 post/image 仅元数据，系统事件保留无发送者状态且永不回复。累计六窗口、19 次消息列表请求（含失败/诊断），连续三轮块为两会话 / 10 秒等待 / 27,057 ms / 6 次请求，干净新进程续读成功。没有新增消息或延迟样本，也没有真实限流，因此新消息验收与完整测量仍 pending，限流等故障仍是模拟证据。
+
+11-21四条旧目标发送提案已dry-run但本人未批准发送，当时也暂缓scope。11-23已允许申请scope，补授后仍缺该项、等待审批；实际消息发送仍未批准。没有真实普通发送/回复或自身发送回流验证。不会把既有 OAuth、平台权限、发现结果、历史读取或 dry-run 当作对外发送许可。接入详细步骤与客户端引导材料见 `onboarding-materials.md`。
+
+配置阶段曾在服务端返回创建结果后被默认执行沙箱阻止共享目录落盘。本版本没有注册结果恢复缓存；已根据原授权使用扩权执行、stdin 交接现有 Secret，恢复同一应用，未再次创建、重置凭据或降级存储。失败和恢复均保留在 `evidence/phase1/oauth-storage-failure.json`。后续 CLI 管理应在发起远程注册前确认实际存储权限，失败时不能盲目重复 `--new`。

@@ -2,8 +2,8 @@ import { createHash } from 'node:crypto';
 
 /**
  * @typedef {{platform:'feishu',tenantId:string,appId:string,userOpenId:string,configInstance:string}} AccountBinding
- * @typedef {{chatId:string,chatType:'p2p'|'group',name?:string}} Chat
- * @typedef {{messageId:string,chatId:string,sender:{id:string,type:string},createTimeMs:number,updateTimeMs?:number,msgType:string,text?:string,parentId?:string,rootId?:string,threadId?:string,deleted?:boolean}} Message
+ * @typedef {{chatId:string,chatType:'p2p'|'group',chatMode:'p2p'|'group'|'topic',name?:string,p2pTargetType?:string,p2pTargetId?:string}} Chat
+ * @typedef {{messageId:string,chatId:string,sender:{id:string|null,type:string},createTimeMs:number,updateTimeMs?:number,msgType:string,text?:string,parentId?:string,rootId?:string,threadId?:string,deleted?:boolean}} Message
  * @typedef {{items:Chat[]|Message[],hasMore:boolean,nextPageToken:string|null}} Page
  * @typedef {'business'|'permission'|'auth'|'rate_limit'|'network'|'process'|'protocol'|'validation'|'unknown'} ErrorKind
  * @typedef {{ok:true,kind:'success',identity:'user',data:any,meta?:object}|{ok:false,kind:ErrorKind,message:string,code?:string|number,retryAfterMs?:number,resultUnknown?:boolean,platformMessageId?:string}} Result
@@ -28,6 +28,12 @@ import { createHash } from 'node:crypto';
  * Failure.platformMessageId is a privately retained ID from a trusted successful CLI
  * envelope whose remaining message fields failed validation; it is not verified evidence
  * and must not appear in public logs. Reconcile that exact ID before changing status.
+ * Discovery retains actual chatMode and optional p2p target metadata privately. Phase-one
+ * history/send selection requires an ordinary group and a p2p user target with a stable
+ * open_id; a request filter or caller-supplied label cannot prove the returned chat mode.
+ * Only platform msgType='system' may have sender.id=null; never invent a sender ID.
+ * System events retain message identity/time and use source='system', remain in the
+ * durable dedup/cursor stream, and are never eligibleForReply or manual-user speech.
  */
 
 export function bindingKey(binding) {

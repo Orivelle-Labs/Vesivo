@@ -1,0 +1,47 @@
+{
+  "schemaVersion": 1,
+  "cliVersion": "1.0.100",
+  "validationType": "real_write",
+  "operation": "Same-application owner OAuth supplement and encrypted credential persistence",
+  "accountAlias": "account-66ce4e8e7065",
+  "observedAt": "2026-11-23T04:13:19.105Z",
+  "application": {
+    "sendAsUserEnabled": true,
+    "userScopeCount": 6,
+    "querySucceeded": true
+  },
+  "userAuthorization": {
+    "completionExitCode": 0,
+    "event": "authorization_complete",
+    "requestedNewBusinessScopes": [
+      "im:message.send_as_user"
+    ],
+    "sendAsUserGranted": true,
+    "missing": [],
+    "requiredReadScopesPreserved": true,
+    "refreshTokenPresent": true,
+    "available": true,
+    "status": "ready"
+  },
+  "bindingUnchanged": true,
+  "dpop": {
+    "tokenType": "DPoP",
+    "keyStatus": "available",
+    "provider": "macos-keychain",
+    "securityLevel": "L2"
+  },
+  "messageSendingApproved": false,
+  "messageWrites": 0,
+  "historyReads": 0,
+  "evidence": [
+    {
+      "kind": "private_ref",
+      "path": "private://phase1/permissions/effective-20261123",
+      "summary": "Same-app enabled-scope response, completed new device OAuth and fresh user_info/auth-state cross-check; token values remain private."
+    }
+  ],
+  "limitations": [
+    "Verified scope availability does not prove message send/reply acceptance.",
+    "No message sending or reply has been approved or executed in this step."
+  ]
+}

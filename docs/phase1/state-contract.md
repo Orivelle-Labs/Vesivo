@@ -8,7 +8,11 @@
 
 使用 `store.selectChat({chatId,chatType:'p2p'|'group'}, {historyStartSec})` 明确选择会话与有限历史起点。名字不参与身份判断。历史起点不可在既有会话上修改，避免把历史误标为新消息。`store.getChat(chatId)` 返回 `{chatId,chatType,historyStartSec,checkpointSec,baselineDone}`。`listChats()` 仅返回本人已经明确选定的会话，不代替平台发现列表。
 
-`store.listMessages(chatId)` 返回规范化消息及 `baseline`、`eligibleForReply`、`firstSeenMs`、`source`。`source` 取 `agent_echo`（发送记录的已知 ID、本人发送者、正文、会话与回复关系全部相符）、`self_unattributed`（本人但未能归因）或 `peer`。不能把 `self_unattributed` 直接当成人工发言，也不能仅凭正文或 sender 判定代理回流。`eligibleForReply` 表示消息是增量而非基线，后续阶段仍必须执行来源判断和授权检查，并非自动回复许可。
+`store.listMessages(chatId)` 返回规范化消息及 `baseline`、`eligibleForReply`、`firstSeenMs`、`source`。`source` 取 `system`（平台系统消息）、`agent_echo`（发送记录的已知 ID、本人发送者、正文、会话与回复关系全部相符）、`self_unattributed`（本人但未能归因）或 `peer`。不能把 `self_unattributed` 直接当成人工发言，也不能仅凭正文或 sender 判定代理回流。`eligibleForReply` 是读取投影时按最新归因计算的候选标记：只有原落库标记允许的增量消息且当前 `source==='peer'` 才为 true；基线、代理回流、未归因本人消息及系统事件始终为 false。后续阶段仍需内容、类型与动作授权检查，该标记不是自动回复许可。
+
+SQLite 的原始 `eligible_for_reply` 保留首次可见时的基线/增量事实，不依赖更新旧记录来修正归因。unknown 发送先落库、随后通过已知收据或本人明确关联候选 ID完成严格核对时，`source` 可以从 `self_unattributed` 变为 `agent_echo`；两种状态的公开候选标记都为 false，无需数据迁移、改游标或再次抓取消息。另一位参与者使用相同正文但不同平台 ID，仍按其真实来源作为 `peer` 增量候选，不能以同正文去重或排除。
+
+仅 `msgType === 'system'` 的消息允许规范化后的 `sender.id=null`，表示平台没有提供可归因发送人；`sender.type` 仍要求非空（adapter 将平台空类型规范化为 `system`，非空报告类型原样保留）。非系统消息继续严格要求非空 `sender.id/type`，其他 ID、会话、毫秒时间和正文类型检查不放宽。系统消息按 `messageId` 正常持久化与去重，和窗口游标原子提交，但来源始终为 `system`，基线和增量的 `eligibleForReply` 都为 false。即使系统事件带有本人发送者字段，也不能把它归为人工发言、本人消息或代理回流。
 
 其他只读接口：`listSyncRuns(chatId)`、`getOperation(operationId)`、`listOperations()`、`binding`、`accountKey`。`close()` 关闭数据库并释放锁。底层写入方法是内部组件接口，不能暴露为聊天可调用动作。
 

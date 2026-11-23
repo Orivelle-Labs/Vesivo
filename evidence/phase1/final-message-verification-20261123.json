@@ -1,0 +1,255 @@
+{
+  "schemaVersion": 1,
+  "cliVersion": "1.0.100",
+  "validationType": "real_read",
+  "observedAt": "2026-11-23T05:22:39.747Z",
+  "accountAlias": "account-66ce4e8e7065",
+  "authorizationRef": "approval-owner-send-validation-20261123-7c46210a",
+  "scope": {
+    "selectedChatCount": 2,
+    "maxWindowsPerChat": 2,
+    "usedWindowsPerChat": 2,
+    "minIntervalMs": 10000,
+    "maxMessagesPerChatPerWindow": 200,
+    "pageSize": 20,
+    "maxPages": 10,
+    "maxReadRetries": 2,
+    "includesApprovalWaitBacklog": true,
+    "attachmentsDownloaded": false
+  },
+  "windows": [
+    {
+      "window": 1,
+      "startedAtMs": 1795411098465,
+      "completedAtMs": 1795411099790,
+      "results": [
+        {
+          "chatAlias": "chat-4b1590946828",
+          "ok": true,
+          "baseline": false,
+          "insertedCount": 8,
+          "duplicateCount": 0,
+          "requestCount": 1,
+          "pageCount": 1,
+          "retryCount": 0,
+          "startTimeSec": 1795402304,
+          "endTimeSec": 1795411098,
+          "startedAtMs": 1795411098466,
+          "completedAtMs": 1795411099188,
+          "observedLatencyMs": [
+            3248833,
+            3239433,
+            3236575,
+            3234884,
+            3233477,
+            3229876,
+            105727,
+            92448
+          ]
+        },
+        {
+          "chatAlias": "chat-03237a11b7fc",
+          "ok": true,
+          "baseline": false,
+          "insertedCount": 2,
+          "duplicateCount": 0,
+          "requestCount": 1,
+          "pageCount": 1,
+          "retryCount": 0,
+          "startTimeSec": 1795402305,
+          "endTimeSec": 1795411099,
+          "startedAtMs": 1795411099191,
+          "completedAtMs": 1795411099787,
+          "observedLatencyMs": [
+            78912,
+            30686
+          ]
+        }
+      ]
+    },
+    {
+      "window": 2,
+      "startedAtMs": 1795411195890,
+      "completedAtMs": 1795411196884,
+      "results": [
+        {
+          "chatAlias": "chat-4b1590946828",
+          "ok": true,
+          "baseline": false,
+          "insertedCount": 0,
+          "duplicateCount": 0,
+          "requestCount": 1,
+          "pageCount": 1,
+          "retryCount": 0,
+          "startTimeSec": 1795411095,
+          "endTimeSec": 1795411195,
+          "startedAtMs": 1795411195892,
+          "completedAtMs": 1795411196391,
+          "observedLatencyMs": []
+        },
+        {
+          "chatAlias": "chat-03237a11b7fc",
+          "ok": true,
+          "baseline": false,
+          "insertedCount": 0,
+          "duplicateCount": 0,
+          "requestCount": 1,
+          "pageCount": 1,
+          "retryCount": 0,
+          "startTimeSec": 1795411096,
+          "endTimeSec": 1795411196,
+          "startedAtMs": 1795411196393,
+          "completedAtMs": 1795411196881,
+          "observedLatencyMs": []
+        }
+      ]
+    }
+  ],
+  "totalMessageListApiCalls": 4,
+  "totalNewMessages": 10,
+  "newMessageSources": {
+    "agent_echo": 4,
+    "peer": 1,
+    "self_unattributed": 5
+  },
+  "retainedMessages": 163,
+  "baselineMessages": 153,
+  "knownAgentEchoes": [
+    {
+      "operationId": "1ce2a30a-da3c-48ab-9094-e5ea9c52b400",
+      "chatAlias": "chat-4b1590946828",
+      "chatType": "p2p",
+      "mode": "send",
+      "status": "verified",
+      "messageAlias": "message-4005c7f7e227",
+      "originalMessageAlias": null,
+      "platformIdReturned": true,
+      "senderIsOwner": true,
+      "chatMatches": true,
+      "exactTextMatches": true,
+      "replyRelationVerified": null,
+      "source": "agent_echo",
+      "eligibleForReply": false
+    },
+    {
+      "operationId": "95615856-178d-4af8-a6aa-08eb3e23f814",
+      "chatAlias": "chat-4b1590946828",
+      "chatType": "p2p",
+      "mode": "reply",
+      "status": "verified",
+      "messageAlias": "message-093c796d4fa5",
+      "originalMessageAlias": "message-4005c7f7e227",
+      "platformIdReturned": true,
+      "senderIsOwner": true,
+      "chatMatches": true,
+      "exactTextMatches": true,
+      "replyRelationVerified": true,
+      "source": "agent_echo",
+      "eligibleForReply": false
+    },
+    {
+      "operationId": "bc99c08f-0cda-44cf-b791-458f591d6cd0",
+      "chatAlias": "chat-03237a11b7fc",
+      "chatType": "group",
+      "mode": "send",
+      "status": "verified",
+      "messageAlias": "message-27b7ea69464b",
+      "originalMessageAlias": null,
+      "platformIdReturned": true,
+      "senderIsOwner": true,
+      "chatMatches": true,
+      "exactTextMatches": true,
+      "replyRelationVerified": null,
+      "source": "agent_echo",
+      "eligibleForReply": false
+    },
+    {
+      "operationId": "c42c1ac9-4c05-49ea-8268-e88f9121da72",
+      "chatAlias": "chat-03237a11b7fc",
+      "chatType": "group",
+      "mode": "reply",
+      "status": "verified",
+      "messageAlias": "message-c106107e494b",
+      "originalMessageAlias": "message-27b7ea69464b",
+      "platformIdReturned": true,
+      "senderIsOwner": true,
+      "chatMatches": true,
+      "exactTextMatches": true,
+      "replyRelationVerified": true,
+      "source": "agent_echo",
+      "eligibleForReply": false
+    }
+  ],
+  "replyCandidates": {
+    "agentEchoesEligible": 0,
+    "unattributedSelfEligible": 0,
+    "systemEligible": 0
+  },
+  "groupOrdinaryMessageEvidence": {
+    "messageCount": 2,
+    "source": "The two explicitly approved owner-agent test sends/replies, observed via the history/list API in an incremental window. The original two system-event baseline is unchanged."
+  },
+  "restart": {
+    "sameMessageIds": true,
+    "cursorsAdvanced": true,
+    "baselinePreserved": true,
+    "verifiedOperationsStillPresent": true,
+    "newProcess": true
+  },
+  "measurements": {
+    "chatCount": 2,
+    "observedSameChatStartGapsMs": [
+      97202,
+      97426
+    ],
+    "pollIntervalMs": 97314,
+    "pollIntervalMeaning": "Observed mean same-chat start gap between the two manual windows; minimum authorized spacing is 10 seconds.",
+    "durationMs": 98419,
+    "requestCount": 4,
+    "discoveredMessageCount": 10,
+    "discoveryLatencyMs": [
+      3248833,
+      3239433,
+      3236575,
+      3234884,
+      3233477,
+      3229876,
+      105727,
+      92448,
+      78912,
+      30686
+    ],
+    "approvedTestMessageLatencyMs": [
+      30686,
+      78912,
+      92448,
+      105727
+    ],
+    "approvalWaitBacklogLatencyMs": [
+      3248833,
+      3229876,
+      3234884,
+      3233477,
+      3236575,
+      3239433
+    ],
+    "latencyDefinition": "Local poll completion minus platform create_time; includes deliberate waiting and sequential send/readback work, not steady-state push latency.",
+    "rateLimitObserved": false,
+    "realRateLimitRecoveryVerified": false
+  },
+  "budgetStatus": "exhausted_completed",
+  "evidence": [
+    {
+      "kind": "private_ref",
+      "path": "private://phase1/messages/final-20261123",
+      "summary": "Approved two-window ledger, real poll receipts, stored message IDs/source metadata, and before/after fresh-process proofs."
+    }
+  ],
+  "limitations": [
+    "Four new messages are explicitly authorized agent test messages, not natural incoming peer messages. Other six are approval-wait backlog; their sender-source counts are reported without manual-speech assumptions.",
+    "Group ordinary-message evidence supplements the initial history API baseline through a subsequent incremental history/list window; it does not rewrite the baseline as ordinary messages.",
+    "Second window returned zero duplicate input IDs; stable 163-ID restart evidence is real, forced duplicate inputs/time boundaries remain fixture evidence.",
+    "Latency contains paused backlog and sequential testing overhead, so it does not establish a production latency guarantee or larger conversation scale.",
+    "No real rate limit, network outage or write interruption was induced; those recovery cases remain simulations."
+  ]
+}

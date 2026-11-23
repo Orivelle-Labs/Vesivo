@@ -1,0 +1,151 @@
+{
+  "schemaVersion": 1,
+  "cliVersion": "1.0.100",
+  "validationType": "real_read",
+  "observedAt": "2026-11-21T01:48:48.620Z",
+  "collectedBy": "primary-agent; serialized real-account reads",
+  "accountAlias": "account-66ce4e8e7065",
+  "authorizationRef": "approval-user-selected-read-20261121",
+  "scope": {
+    "selectedChatCount": 2,
+    "initialHistoryLookbackDays": 3,
+    "frozenHistoryStartSec": 1794965508,
+    "maxReadWindowsPerChat": 6,
+    "configuredCycleWaitMs": 10000,
+    "maxMessagesPerChatPerWindow": 200,
+    "messageWritesAllowed": false,
+    "attachmentDownloadsAllowed": false
+  },
+  "histories": [
+    {
+      "chatAlias": "chat-cc83e44e5876",
+      "chatType": "p2p",
+      "historyStartSec": 1794965508,
+      "initialBaselineEndSec": 1795224741,
+      "baselineMessageCount": 104,
+      "retainedMessageCount": 104,
+      "decodedTextBodyCount": 81,
+      "messageTypes": {
+        "post": 13,
+        "text": 81,
+        "image": 10
+      },
+      "systemMessageCount": 0,
+      "eligibleForReplyCount": 0,
+      "baselinePageCount": 6,
+      "baselineListRequestCount": 6,
+      "observedIncrementalMessageCount": 0,
+      "restart": {
+        "sameMessageIds": true,
+        "cursorAdvanced": true,
+        "baselineNotReset": true
+      }
+    },
+    {
+      "chatAlias": "chat-1bd4a75455af",
+      "chatType": "group",
+      "historyStartSec": 1794965508,
+      "initialBaselineEndSec": 1795225158,
+      "baselineMessageCount": 35,
+      "retainedMessageCount": 35,
+      "decodedTextBodyCount": 32,
+      "messageTypes": {
+        "text": 32,
+        "system": 3
+      },
+      "systemMessageCount": 3,
+      "eligibleForReplyCount": 0,
+      "baselinePageCount": 2,
+      "baselineListRequestCount": 2,
+      "observedIncrementalMessageCount": 0,
+      "restart": {
+        "sameMessageIds": true,
+        "cursorAdvanced": true,
+        "baselineNotReset": true
+      }
+    }
+  ],
+  "requests": {
+    "totalMessageListApiCalls": 19,
+    "runMessageListApiCalls": [
+      7,
+      3,
+      6,
+      2
+    ],
+    "sameFailedWindowDiagnosticCalls": 1,
+    "scope": "Message-list API only, including the failed group attempt and one diagnostic reread; excludes identity/OAuth/CLI internal requests."
+  },
+  "polling": {
+    "selectedChatCount": 2,
+    "cumulativeReadWindowsPerChat": 6,
+    "continuousCycles": 3,
+    "continuousDurationMs": 27057,
+    "continuousMessageListApiCalls": 6,
+    "configuredCycleWaitMs": 10000,
+    "observedSameChatCycleStartIntervalsMs": [
+      12280,
+      12377,
+      12310,
+      12437
+    ],
+    "crossCommandWindowGapsMs": [
+      413584,
+      133607,
+      88437
+    ],
+    "observedNewMessages": 0,
+    "discoveryLatencyMs": [],
+    "rateLimitObserved": false,
+    "realRateLimitRecoveryVerified": false,
+    "incrementalNewMessageAcceptance": "pending: no new message arrived during the approved observation windows"
+  },
+  "restart": {
+    "freshProcessResumeListApiCalls": 2,
+    "elapsedMs": 2275,
+    "bothChatsKeptIdsAndBaseline": true,
+    "bothCursorsAdvanced": true,
+    "messageOperationCount": 0,
+    "scope": "Clean process close/reopen of real selected-chat state; hard-kill/in-flight-send behavior remains synthetic test evidence."
+  },
+  "systemEventRecovery": {
+    "groupFirstAttemptStoppedBeforeCommit": true,
+    "diagnosticSystemEventsWithoutSender": 3,
+    "normalizedSenderCanBeNullOnlyForSystem": true,
+    "systemSource": "system",
+    "systemEventsEligibleForReply": false,
+    "fixedBy": [
+      "34c646e",
+      "66f3cfb"
+    ],
+    "independentRegression": "6/6 synthetic raw-envelope integration cases passed"
+  },
+  "renewal": {
+    "naturalExpiredAccessRecoveryObserved": true,
+    "beforeStatus": "needs_refresh",
+    "afterStatus": "ready",
+    "beforeAccessExpiresAt": "2026-11-21T04:04:31+08:00",
+    "afterAccessExpiresAt": "2026-11-21T11:32:20+08:00",
+    "beforeRefreshExpiresAt": "2026-11-28T02:04:31+08:00",
+    "afterRefreshExpiresAt": "2026-11-28T09:32:20+08:00",
+    "sameUserAndApp": true,
+    "keyAvailableAfter": true,
+    "method": "Expired-access state before a real user_info call, successful user API and advanced persistent expiry metadata afterward; no re-login.",
+    "rawTokenResponseCaptured": false,
+    "indefiniteRenewalClaimed": false
+  },
+  "storage": {
+    "sqliteMode": "0600",
+    "stateDirectoryMode": "0700",
+    "messageBodiesEmittedToChatOrGit": false,
+    "messageWriteOperations": 0
+  },
+  "limitations": [
+    "History acceptance proves the selected API pages and current minimal normalized contract, not full rendering or semantic extraction of every type.",
+    "Text bodies were decoded; post and image records currently retain metadata only. No image/file/attachment bytes were downloaded.",
+    "No new messages were observed, so incremental arrival and discovery latency remain unverified; empty polling is not successful new-message acceptance.",
+    "No real rate limiting was observed; controlled backoff/fault fixtures remain separate synthetic evidence.",
+    "The six-window total and cross-command spacing were coordinated by the primary agent. The reusable CLI guard validates each invocation, not a durable cross-command quota.",
+    "No sending/replying was approved or attempted. im:message.send_as_user still needs platform approval and user scope grant."
+  ]
+}

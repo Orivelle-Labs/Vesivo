@@ -56,14 +56,82 @@ test('message normalization retains millis and reply identity, not arbitrary raw
   assert.throws(() => normalizeMessage({ ...raw, create_time: null }));
 });
 
+test('system messages preserve absent sender as null identity without inventing a user', async () => {
+  const system = { ...rawMessage(), msg_type: 'system' };
+  for (const sender of [undefined, null, {}, { id: '', sender_type: '' }, { id: ' ', sender_type: ' ' }]) {
+    assert.deepEqual(normalizeMessage({ ...system, sender }).sender, { id: null, type: 'system' });
+  }
+  assert.deepEqual(normalizeMessage({ ...system, sender: { id: '', sender_type: 'unknown' } }).sender, { id: null, type: 'unknown' });
+  assert.deepEqual(normalizeMessage({ ...system, sender: { id: 'ou_reported', sender_type: 'user' } }).sender, { id: 'ou_reported', type: 'user' });
+  const cli = adapter(async () => proc({ items: [rawMessage(), { ...system, message_id: 'om_system', sender: null }], has_more: false }));
+  const page = await cli.listMessages({ chatId: 'oc_fixture', startTimeSec: 1700000000, endTimeSec: 1700000010 });
+  assert.equal(page.ok, true);
+  assert.deepEqual(page.data.items[1].sender, { id: null, type: 'system' });
+  assert.equal(page.data.items[1].createTimeMs, 1700000000123);
+});
+
+test('system sender allowance does not accept malformed fields or anonymous non-system messages', () => {
+  for (const msg_type of ['text', 'image', 'system']) {
+    for (const sender of [42, 'system', [], { id: 42, sender_type: 'system' }, { id: 'ou_self', sender_type: false }, { id: null, sender_type: 'system' }, { id: '', sender_type: null }]) {
+      assert.throws(() => normalizeMessage({ ...rawMessage(), msg_type, sender }));
+    }
+  }
+  for (const msg_type of ['text', 'image']) {
+    for (const sender of [undefined, null, {}, { id: '', sender_type: 'user' }, { id: 'ou_self', sender_type: '' }, { id: ' ', sender_type: 'user' }]) {
+      assert.throws(() => normalizeMessage({ ...rawMessage(), msg_type, sender }));
+    }
+  }
+  assert.throws(() => normalizeMessage({ ...rawMessage(), msg_type: 'system', sender: null, create_time: null }));
+  assert.throws(() => normalizeMessage({ ...rawMessage(), msg_type: 'system', sender: null, chat_id: 'other' }));
+});
+
 test('fixed chat listing explicitly selects p2p and preserves pagination', async () => {
   let call;
-  const cli = adapter(async c => { call = c; return proc({ items: [{ chat_id: 'oc_one', chat_mode: 'p2p', name: 'Fixture' }], has_more: true, page_token: 'next' }); });
+  const cli = adapter(async c => { call = c; return proc({ items: [{ chat_id: 'oc_one', chat_mode: 'p2p', p2p_target_type: 'user', p2p_target_id: 'ou_peer', name: 'Fixture' }], has_more: true, page_token: 'next' }); });
   const result = await cli.listChats({ chatType: 'p2p', pageToken: 'resume' });
-  assert.deepEqual(result.data, { items: [{ chatId: 'oc_one', chatType: 'p2p', name: 'Fixture' }], hasMore: true, nextPageToken: 'next' });
+  assert.deepEqual(result.data, { items: [{ chatId: 'oc_one', chatType: 'p2p', chatMode: 'p2p', p2pTargetType: 'user', p2pTargetId: 'ou_peer', name: 'Fixture' }], hasMore: true, nextPageToken: 'next' });
   assert.equal(call.args[call.args.indexOf('--as') + 1], 'user');
   assert.equal(JSON.parse(call.args[call.args.indexOf('--params') + 1]).types, 'p2p');
   assert.equal(call.env.LARKSUITE_CLI_CONFIG_DIR, '/project/.local/config');
+});
+
+test('chat listing rejects absent, unknown or request-incompatible chat modes', async () => {
+  for (const chatType of ['p2p', 'group']) {
+    for (const mode of [undefined, null, '', 'unknown', 'bot', {}, 1, ...(chatType === 'p2p' ? ['group', 'topic'] : ['p2p'])]) {
+      const cli = adapter(async () => proc({ items: [{ chat_id: 'oc_fixture', ...(mode === undefined ? {} : { chat_mode: mode }) }], has_more: false }));
+      assert.equal((await cli.listChats({ chatType })).kind, 'protocol', `${chatType} must reject mode ${JSON.stringify(mode)}`);
+    }
+  }
+});
+
+test('group listing preserves group and topic modes without relabeling them', async () => {
+  let calls = 0;
+  const cli = adapter(async () => { calls++; return proc({ items: [{ chat_id: 'oc_group', chat_mode: 'group' }, { chat_id: 'oc_topic', chat_mode: 'topic' }], has_more: false }); });
+  const result = await cli.listChats({ chatType: 'group' });
+  assert.deepEqual(result.data.items, [{ chatId: 'oc_group', chatType: 'group', chatMode: 'group' }, { chatId: 'oc_topic', chatType: 'group', chatMode: 'topic' }]);
+  assert.equal(calls, 1, 'metadata preservation must not fetch contacts or chat details');
+});
+
+test('p2p metadata remains optional and untrusted peers are not labeled as human users', async () => {
+  const peers = [
+    { chat_id: 'oc_missing', chat_mode: 'p2p' },
+    { chat_id: 'oc_bot', chat_mode: 'p2p', p2p_target_type: 'bot', p2p_target_id: 'cli_bot' },
+    { chat_id: 'oc_unknown', chat_mode: 'p2p', p2p_target_type: 'future_peer_type', p2p_target_id: 'opaque_peer' },
+    { chat_id: 'oc_empty', chat_mode: 'p2p', p2p_target_type: '', p2p_target_id: null },
+  ];
+  const cli = adapter(async () => proc({ items: peers, has_more: false }));
+  const result = await cli.listChats({ chatType: 'p2p' });
+  assert.equal(result.ok, true);
+  assert.deepEqual(result.data.items, [
+    { chatId: 'oc_missing', chatType: 'p2p', chatMode: 'p2p' },
+    { chatId: 'oc_bot', chatType: 'p2p', chatMode: 'p2p', p2pTargetType: 'bot', p2pTargetId: 'cli_bot' },
+    { chatId: 'oc_unknown', chatType: 'p2p', chatMode: 'p2p', p2pTargetType: 'future_peer_type', p2pTargetId: 'opaque_peer' },
+    { chatId: 'oc_empty', chatType: 'p2p', chatMode: 'p2p' },
+  ]);
+  for (const value of [42, true, ['user'], {}]) {
+    const malformed = adapter(async () => proc({ items: [{ chat_id: 'oc_bad', chat_mode: 'p2p', p2p_target_type: value }], has_more: false }));
+    assert.equal((await malformed.listChats({ chatType: 'p2p' })).kind, 'protocol');
+  }
 });
 
 test('history uses fixed raw endpoint, Unix seconds and no enrichment or auto-pagination', async () => {

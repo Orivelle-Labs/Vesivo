@@ -187,6 +187,48 @@ test('reply parent in a different chat is rejected before any send attempt', asy
   store.close();
 });
 
+test('reply authorization expires during parent verification without consuming a send attempt', async () => {
+  for (const lookupDurationMs of [1000, 1001]) {
+    let currentTime = now();
+    let reads = 0;
+    let writes = 0;
+    const store = new StateStore({ dbPath: ':memory:', binding, now: () => currentTime });
+    store.selectChat({ chatId: 'chat-p2p', chatType: 'p2p' }, { historyStartSec: 100 });
+    const service = new SendService({ store, now: () => currentTime, adapter: {
+      getMessage: async () => {
+        reads++;
+        currentTime += lookupDurationMs;
+        return success({ message: message('parent-original', currentTime) });
+      },
+      replyText: async params => {
+        writes++;
+        return success({ message: sentMessage(params.text, { parentId: 'parent-original' }) });
+      },
+    } });
+    try {
+      const authorization = grant(store, {
+        parentMessageId: 'parent-original',
+        expiresAt: new Date(currentTime + 1000).toISOString(),
+      });
+      const prepared = service.prepare({ operationId: 'expiring-reply', chatId: authorization.chatId,
+        text: authorization.text, parentMessageId: authorization.parentMessageId, authorization });
+      const result = await service.dispatch(prepared.operationId);
+      assert.equal(result.kind, 'permission');
+      assert.equal(result.ok, false);
+      assert.equal(reads, 1);
+      assert.equal(writes, 0);
+      const saved = store.getOperation(prepared.operationId);
+      assert.equal(saved.status, 'prepared');
+      assert.equal(saved.uuid, prepared.uuid);
+      assert.equal(saved.platformMessageId, null);
+      assert.equal(saved.lastResult, null);
+      assert.deepEqual(saved.authorization, prepared.authorization);
+    } finally {
+      store.close();
+    }
+  }
+});
+
 test('restart converts persisted in-flight operation to unknown and keeps all IDs', () => {
   mkdirSync(new URL('../../.local/', import.meta.url), { recursive: true });
   const directory = mkdtempSync(new URL('../../.local/send-test-', import.meta.url));
