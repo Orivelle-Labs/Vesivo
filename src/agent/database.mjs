@@ -1,6 +1,8 @@
 import { canonical } from './schema.mjs';
 
 export function migrate(db,now) {
+ db.exec('SAVEPOINT vesivo_agent_startup');
+ try{
  db.exec(`CREATE TABLE IF NOT EXISTS agent_settings(key TEXT PRIMARY KEY,value TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS agent_policies(account_key TEXT NOT NULL,chat_id TEXT NOT NULL,policy_id TEXT NOT NULL UNIQUE,policy_json TEXT NOT NULL,PRIMARY KEY(account_key,chat_id));
  CREATE TABLE IF NOT EXISTS agent_events(event_id TEXT PRIMARY KEY,account_key TEXT NOT NULL,chat_id TEXT NOT NULL,message_id TEXT NOT NULL,task_id TEXT,disposition TEXT NOT NULL,created_ms INTEGER NOT NULL,UNIQUE(account_key,message_id));
@@ -23,6 +25,8 @@ export function migrate(db,now) {
   if(!changed)continue;
   db.prepare('UPDATE agent_tasks SET status=?,task_json=? WHERE task_id=?').run(task.status,JSON.stringify(task),task.taskId);
  }
+ db.exec('RELEASE vesivo_agent_startup');
+ }catch(error){db.exec('ROLLBACK TO vesivo_agent_startup;RELEASE vesivo_agent_startup;');throw error;}
 }
 export class AgentDatabase {
  constructor(db,now){this.db=db;this.now=now;migrate(db,now);}

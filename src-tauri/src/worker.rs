@@ -25,6 +25,10 @@ use std::{
 
 const MAX_LINE: usize = 8 * 1024 * 1024;
 const MANIFEST: &str = include_str!("../resources/manifest.json");
+const RUNTIME_LOCK: &str = include_str!("../../config/runtime-lock.json");
+const CLI_LOCK: &str = include_str!("../../config/cli-lock.json");
+const SOURCE_REVIEW: &str = include_str!("../../config/phase3-assets.json");
+const RELEASE_CONFIG: &str = include_str!("../../config/release.json");
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct Manifest {
@@ -33,7 +37,36 @@ struct Manifest {
     phase: Option<u32>,
     node_version: String,
     cli_version: String,
+    #[serde(default, deserialize_with = "release_if_present")]
+    release: Option<ReleaseManifest>,
     files: Vec<Asset>,
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct ReleaseManifest {
+    protocol_version: u32,
+    bundle_identifier: String,
+    version: String,
+    build_number: String,
+    source_commit: String,
+    team_identifier: String,
+    signing_identity_sha1: String,
+    upstream_binaries: UpstreamBinaries,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct UpstreamBinaries {
+    #[serde(rename = "runtime/node")]
+    node: String,
+    #[serde(rename = "cli/lark-cli")]
+    cli: String,
+}
+// Missing is allowed for historical protocols; an explicit null is not a release record.
+fn release_if_present<'de, D>(deserializer: D) -> Result<Option<ReleaseManifest>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    ReleaseManifest::deserialize(deserializer).map(Some)
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -52,13 +85,14 @@ pub struct Assets {
 fn resource_failure() -> NativeError {
     NativeError::new(
         "storage",
-        "连接组件校验未通过，已停止运行。请重新构建或恢复 Vesivo 安装包。",
+        "连接组件校验未通过，已停止运行。请从原分发来源重新安装 Vesivo；本机数据会保留。",
     )
 }
 fn manifest_phase(version: u32, phase: Option<u32>) -> NativeResult<bool> {
     match (version, phase) {
         (1, None) => Ok(false),
         (2, Some(3)) => Ok(true),
+        (3, Some(4)) => Ok(true),
         _ => Err(resource_failure()),
     }
 }
@@ -66,19 +100,24 @@ fn inventory(
     root: &Path,
     relative: &Path,
     files: &mut std::collections::HashSet<String>,
+    directories: &mut std::collections::HashSet<String>,
 ) -> NativeResult<()> {
     for entry in fs::read_dir(root.join(relative)).map_err(|_| resource_failure())? {
         let entry = entry.map_err(|_| resource_failure())?;
         let path = relative.join(entry.file_name());
         let kind = entry.file_type().map_err(|_| resource_failure())?;
         if kind.is_dir() {
-            inventory(root, &path, files)?;
+            let key = path.to_str().ok_or_else(resource_failure)?.to_owned();
+            if key.contains('\\') || !directories.insert(key) {
+                return Err(resource_failure());
+            }
+            inventory(root, &path, files, directories)?;
         } else if kind.is_file() {
             let key = path
                 .to_str()
                 .ok_or_else(resource_failure)?
                 .replace('\\', "/");
-            if !files.insert(key) {
+            if path.to_string_lossy().contains('\\') || !files.insert(key) {
                 return Err(resource_failure());
             }
         } else {
@@ -89,9 +128,158 @@ fn inventory(
 }
 fn verify_inventory(root: &Path, expected: &std::collections::HashSet<String>) -> NativeResult<()> {
     let mut actual = std::collections::HashSet::new();
-    inventory(root, Path::new(""), &mut actual)?;
+    let mut directories = std::collections::HashSet::new();
+    inventory(root, Path::new(""), &mut actual, &mut directories)?;
     actual.remove("manifest.json");
-    if &actual != expected {
+    let expected_directories: std::collections::HashSet<String> = expected
+        .iter()
+        .flat_map(|path| {
+            Path::new(path)
+                .ancestors()
+                .skip(1)
+                .filter(|parent| !parent.as_os_str().is_empty())
+                .map(|parent| parent.to_string_lossy().into_owned())
+        })
+        .collect();
+    if &actual != expected || directories != expected_directories {
+        return Err(resource_failure());
+    }
+    Ok(())
+}
+fn valid_hex(value: &str, length: usize) -> bool {
+    value.len() == length && value.bytes().all(|b| b.is_ascii_hexdigit())
+}
+fn safe_resource_path(value: &str) -> bool {
+    !value.is_empty()
+        && !value.contains('\\')
+        && !value.split('/').any(|part| matches!(part, "" | "." | ".."))
+        && !Path::new(value).is_absolute()
+        && Path::new(value)
+            .components()
+            .all(|part| matches!(part, Component::Normal(_)))
+}
+fn verify_compiled_resource(root: &Path, relative: &str, expected: &str) -> NativeResult<()> {
+    if !safe_resource_path(relative) {
+        return Err(resource_failure());
+    }
+    let parts: Vec<_> = relative.split('/').collect();
+    let mut path = root.to_path_buf();
+    for (index, part) in parts.iter().enumerate() {
+        path.push(part);
+        let metadata = fs::symlink_metadata(&path).map_err(|_| resource_failure())?;
+        let last = index + 1 == parts.len();
+        if metadata.file_type().is_symlink()
+            || (!last && !metadata.is_dir())
+            || (last && (!metadata.is_file() || metadata.len() != expected.len() as u64))
+        {
+            return Err(resource_failure());
+        }
+    }
+    #[cfg(unix)]
+    let file = {
+        use std::ffi::CString;
+        use std::os::fd::{AsRawFd, FromRawFd};
+        use std::os::unix::fs::OpenOptionsExt;
+        // Anchor traversal to descriptors as well as checking the layout above.
+        // An intermediate directory replaced by a symlink cannot redirect a read.
+        let mut directory = fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC)
+            .open(root)
+            .map_err(|_| resource_failure())?;
+        let mut result = None;
+        for (index, part) in parts.iter().enumerate() {
+            let last = index + 1 == parts.len();
+            let name = CString::new(*part).map_err(|_| resource_failure())?;
+            let flags = libc::O_RDONLY
+                | libc::O_NOFOLLOW
+                | libc::O_CLOEXEC
+                | if last {
+                    libc::O_NONBLOCK
+                } else {
+                    libc::O_DIRECTORY
+                };
+            let fd = unsafe { libc::openat(directory.as_raw_fd(), name.as_ptr(), flags) };
+            if fd < 0 {
+                return Err(resource_failure());
+            }
+            let opened = unsafe { fs::File::from_raw_fd(fd) };
+            if last {
+                result = Some(opened);
+                break;
+            }
+            directory = opened;
+        }
+        result.ok_or_else(resource_failure)?
+    };
+    #[cfg(not(unix))]
+    let file = fs::File::open(path).map_err(|_| resource_failure())?;
+    let metadata = file.metadata().map_err(|_| resource_failure())?;
+    if !metadata.is_file() || metadata.len() != expected.len() as u64 {
+        return Err(resource_failure());
+    }
+    let mut actual = Vec::with_capacity(expected.len() + 1);
+    file.take(expected.len() as u64 + 1)
+        .read_to_end(&mut actual)
+        .map_err(|_| resource_failure())?;
+    if actual != expected.as_bytes() {
+        return Err(resource_failure());
+    }
+    Ok(())
+}
+fn distribution_files() -> NativeResult<std::collections::HashSet<String>> {
+    let review: Value = serde_json::from_str(SOURCE_REVIEW).map_err(|_| resource_failure())?;
+    let mut expected: std::collections::HashSet<String> = [
+        "runtime/node",
+        "cli/lark-cli",
+        "worker/package.json",
+        "worker/config/runtime-lock.json",
+        "worker/config/cli-lock.json",
+        "worker/config/phase3-assets.json",
+        "licenses/node-LICENSE",
+        "licenses/lark-cli-LICENSE",
+        "licenses/lucide-LICENSE",
+    ]
+    .into_iter()
+    .map(str::to_owned)
+    .collect();
+    let sources = review["reviewedSources"]
+        .as_array()
+        .ok_or_else(resource_failure)?;
+    if review["schemaVersion"] != 1 || review["phase"] != 3 || sources.is_empty() {
+        return Err(resource_failure());
+    }
+    for source in sources {
+        let source = source.as_str().ok_or_else(resource_failure)?;
+        if !safe_resource_path(source)
+            || !source.starts_with("src/")
+            || !(source.ends_with(".js") || source.ends_with(".mjs"))
+            || !expected.insert(format!("worker/{source}"))
+        {
+            return Err(resource_failure());
+        }
+    }
+    Ok(expected)
+}
+fn verify_release_metadata(release: &ReleaseManifest) -> NativeResult<()> {
+    let config: Value = serde_json::from_str(RELEASE_CONFIG).map_err(|_| resource_failure())?;
+    let runtime: Value = serde_json::from_str(RUNTIME_LOCK).map_err(|_| resource_failure())?;
+    let cli: Value = serde_json::from_str(CLI_LOCK).map_err(|_| resource_failure())?;
+    if release.protocol_version != 1
+        || release.bundle_identifier != "app.vesivo.client"
+        || config["bundleIdentifier"] != release.bundle_identifier
+        || config["version"] != release.version
+        || config["buildNumber"] != release.build_number
+        || !valid_hex(&release.source_commit, 40)
+        || !valid_hex(&release.signing_identity_sha1, 40)
+        || release.team_identifier.len() != 10
+        || !release
+            .team_identifier
+            .bytes()
+            .all(|byte| byte.is_ascii_uppercase() || byte.is_ascii_digit())
+        || runtime["binary"]["sha256"] != release.upstream_binaries.node
+        || cli["binary"]["sha256"] != release.upstream_binaries.cli
+    {
         return Err(resource_failure());
     }
     Ok(())
@@ -109,19 +297,32 @@ fn verify_assets_with_manifest(root: &Path, manifest: &str) -> NativeResult<Asse
     }
     let m: Manifest = serde_json::from_str(manifest).map_err(|_| resource_failure())?;
     let phase_three = manifest_phase(m.schema_version, m.phase)?;
+    let distribution = m.schema_version == 3;
     if m.node_version != "v24.18.0" || m.cli_version != "1.0.100" || m.files.is_empty() {
+        return Err(resource_failure());
+    }
+    if distribution {
+        verify_release_metadata(m.release.as_ref().ok_or_else(resource_failure)?)?;
+        // The adjacent file is a copy for inspection, never the trust anchor.
+        verify_compiled_resource(root, "manifest.json", manifest)?;
+        for (path, expected) in [
+            ("worker/config/runtime-lock.json", RUNTIME_LOCK),
+            ("worker/config/cli-lock.json", CLI_LOCK),
+            ("worker/config/phase3-assets.json", SOURCE_REVIEW),
+        ] {
+            verify_compiled_resource(root, path, expected)?;
+        }
+    } else if m.release.is_some() {
         return Err(resource_failure());
     }
     let mut seen = std::collections::HashSet::new();
     for a in m.files {
         let relative = Path::new(&a.path);
-        if relative.is_absolute()
-            || relative
-                .components()
-                .any(|p| !matches!(p, Component::Normal(_)))
-            || a.sha256.len() != 64
-            || !a.sha256.bytes().all(|b| b.is_ascii_hexdigit())
+        if !safe_resource_path(&a.path)
+            || !valid_hex(&a.sha256, 64)
             || !seen.insert(a.path.clone())
+            || (distribution
+                && a.executable != matches!(a.path.as_str(), "runtime/node" | "cli/lark-cli"))
         {
             return Err(resource_failure());
         }
@@ -141,7 +342,9 @@ fn verify_assets_with_manifest(root: &Path, manifest: &str) -> NativeResult<Asse
             return Err(resource_failure());
         }
         #[cfg(unix)]
-        if a.executable && metadata.permissions().mode() & 0o111 == 0 {
+        if (a.executable && metadata.permissions().mode() & 0o111 == 0)
+            || (distribution && (metadata.permissions().mode() & 0o111 != 0) != a.executable)
+        {
             return Err(resource_failure());
         }
         let mut f = fs::File::open(&file_path).map_err(|_| resource_failure())?;
@@ -157,17 +360,20 @@ fn verify_assets_with_manifest(root: &Path, manifest: &str) -> NativeResult<Asse
         if format!("{:x}", hash.finalize()) != a.sha256 {
             return Err(resource_failure());
         }
-        if a.path == "cli/lark-cli" || a.path == "runtime/node" {
+        if !distribution && (a.path == "cli/lark-cli" || a.path == "runtime/node") {
             let lock_text = if a.path == "cli/lark-cli" {
-                include_str!("../../config/cli-lock.json")
+                CLI_LOCK
             } else {
-                include_str!("../resources/worker/config/runtime-lock.json")
+                RUNTIME_LOCK
             };
             let lock: Value = serde_json::from_str(lock_text).map_err(|_| resource_failure())?;
             if lock["binary"]["sha256"].as_str() != Some(a.sha256.as_str()) {
                 return Err(resource_failure());
             }
         }
+    }
+    if distribution && seen != distribution_files()? {
+        return Err(resource_failure());
     }
     for required in [
         "runtime/node",
@@ -766,6 +972,294 @@ mod tests {
             assert!(verify_inventory(&dir, &expected).is_err());
         }
         fs::remove_dir_all(dir).unwrap();
+    }
+    struct DistributionFixture {
+        root: PathBuf,
+        manifest: Value,
+    }
+    impl DistributionFixture {
+        fn new() -> Self {
+            let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../.local/phase4-test")
+                .join(format!("native-assets-{}", uuid::Uuid::new_v4()));
+            fs::create_dir_all(&root).unwrap();
+            let mut paths: Vec<_> = distribution_files().unwrap().into_iter().collect();
+            paths.sort();
+            let files: Vec<_> = paths
+                .into_iter()
+                .map(|path| {
+                    let bytes = match path.as_str() {
+                        "worker/config/runtime-lock.json" => RUNTIME_LOCK,
+                        "worker/config/cli-lock.json" => CLI_LOCK,
+                        "worker/config/phase3-assets.json" => SOURCE_REVIEW,
+                        _ => "synthetic final resource bytes; no code signature is claimed\n",
+                    };
+                    let target = root.join(&path);
+                    fs::create_dir_all(target.parent().unwrap()).unwrap();
+                    fs::write(&target, bytes).unwrap();
+                    let executable = matches!(path.as_str(), "runtime/node" | "cli/lark-cli");
+                    #[cfg(unix)]
+                    fs::set_permissions(
+                        &target,
+                        fs::Permissions::from_mode(if executable { 0o755 } else { 0o644 }),
+                    )
+                    .unwrap();
+                    json!({"path":path,"sha256":format!("{:x}",Sha256::digest(bytes)),"executable":executable})
+                })
+                .collect();
+            let runtime: Value = serde_json::from_str(RUNTIME_LOCK).unwrap();
+            let cli: Value = serde_json::from_str(CLI_LOCK).unwrap();
+            let config: Value = serde_json::from_str(RELEASE_CONFIG).unwrap();
+            let manifest = json!({
+                "schemaVersion":3,"phase":4,"nodeVersion":"v24.18.0","cliVersion":"1.0.100",
+                "release":{
+                    "protocolVersion":1,"bundleIdentifier":config["bundleIdentifier"],
+                    "version":config["version"],"buildNumber":config["buildNumber"],
+                    "sourceCommit":"a".repeat(40),"teamIdentifier":"TESTTEAM01",
+                    "signingIdentitySha1":"b".repeat(40),
+                    "upstreamBinaries":{"runtime/node":runtime["binary"]["sha256"],"cli/lark-cli":cli["binary"]["sha256"]}
+                },"files":files
+            });
+            let fixture = Self { root, manifest };
+            fixture.save(&fixture.manifest);
+            fixture
+        }
+        fn save(&self, value: &Value) -> String {
+            let text = value.to_string();
+            fs::write(self.root.join("manifest.json"), &text).unwrap();
+            text
+        }
+        fn verify(&self) -> NativeResult<Assets> {
+            verify_assets_with_manifest(&self.root, &self.manifest.to_string())
+        }
+    }
+    impl Drop for DistributionFixture {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.root);
+        }
+    }
+    #[test]
+    fn distribution_manifest_separates_final_resource_bytes_from_upstream_source_locks() {
+        let fixture = DistributionFixture::new();
+        assert!(fixture.verify().is_ok());
+        assert_eq!(manifest_phase(3, Some(4)).unwrap(), true);
+        // A hypothetical signed artifact has different bytes, but the download lock
+        // still refers to the original upstream binary. Historical rules stay strict.
+        let mut legacy = fixture.manifest.clone();
+        legacy["schemaVersion"] = json!(2);
+        legacy["phase"] = json!(3);
+        legacy.as_object_mut().unwrap().remove("release");
+        assert!(verify_assets_with_manifest(&fixture.root, &legacy.to_string()).is_err());
+        assert!(fixture.verify().is_ok());
+    }
+    #[test]
+    fn distribution_manifest_rejects_metadata_drift_unknown_fields_and_protocol_downgrades() {
+        let fixture = DistributionFixture::new();
+        for (path, value) in [
+            ("/phase", json!(3)),
+            ("/release", Value::Null),
+            ("/release/protocolVersion", json!(2)),
+            ("/release/bundleIdentifier", json!("app.other.client")),
+            ("/release/version", json!("0.3.0")),
+            ("/release/buildNumber", json!("2")),
+            ("/release/sourceCommit", json!("not-a-commit")),
+            ("/release/teamIdentifier", json!("developer")),
+            ("/release/signingIdentitySha1", json!("-")),
+            (
+                "/release/upstreamBinaries/runtime~1node",
+                json!("0".repeat(64)),
+            ),
+        ] {
+            let mut value_manifest = fixture.manifest.clone();
+            *value_manifest.pointer_mut(path).unwrap() = value;
+            let text = fixture.save(&value_manifest);
+            assert!(
+                verify_assets_with_manifest(&fixture.root, &text).is_err(),
+                "accepted {path}"
+            );
+        }
+        for (path, key) in [
+            ("/release", "unreviewed"),
+            ("/release/upstreamBinaries", "extra"),
+        ] {
+            let mut manifest = fixture.manifest.clone();
+            manifest
+                .pointer_mut(path)
+                .unwrap()
+                .as_object_mut()
+                .unwrap()
+                .insert(key.into(), json!(true));
+            let text = fixture.save(&manifest);
+            assert!(verify_assets_with_manifest(&fixture.root, &text).is_err());
+        }
+        let mut historical = fixture.manifest.clone();
+        historical["schemaVersion"] = json!(2);
+        historical["phase"] = json!(3);
+        historical["release"] = Value::Null;
+        assert!(serde_json::from_value::<Manifest>(historical).is_err());
+    }
+    #[test]
+    fn distribution_manifest_uses_compiled_text_instead_of_an_editable_sidecar() {
+        let fixture = DistributionFixture::new();
+        let trusted = fixture.manifest.to_string();
+        fs::write(fixture.root.join("manifest.json"), format!("{trusted}\n")).unwrap();
+        assert!(fixture.verify().is_err());
+        fs::write(fixture.root.join("manifest.json"), "{}").unwrap();
+        assert!(fixture.verify().is_err());
+        let mut replacement = fixture.manifest.clone();
+        let path = "worker/src/client/worker.mjs";
+        fs::write(fixture.root.join(path), "replaced worker").unwrap();
+        for file in replacement["files"].as_array_mut().unwrap() {
+            if file["path"] == path {
+                file["sha256"] = json!(format!("{:x}", Sha256::digest("replaced worker")));
+            }
+        }
+        fixture.save(&replacement);
+        assert!(verify_assets_with_manifest(&fixture.root, &trusted).is_err());
+    }
+    #[test]
+    fn distribution_early_text_reads_refuse_oversized_files_and_every_symlink_component() {
+        let fixture = DistributionFixture::new();
+        let manifest = fixture.manifest.to_string();
+        for (relative, expected) in [
+            ("manifest.json", manifest.as_str()),
+            ("worker/config/runtime-lock.json", RUNTIME_LOCK),
+            ("worker/config/cli-lock.json", CLI_LOCK),
+            ("worker/config/phase3-assets.json", SOURCE_REVIEW),
+        ] {
+            let path = fixture.root.join(relative);
+            // A large, sparse replacement must fail the length check, before any
+            // buffer is allocated based on the file's attacker-controlled size.
+            let file = fs::File::create(&path).unwrap();
+            file.set_len(64 * 1024 * 1024).unwrap();
+            drop(file);
+            assert!(verify_compiled_resource(&fixture.root, relative, expected).is_err());
+            assert!(fixture.verify().is_err());
+            fs::write(&path, expected).unwrap();
+            #[cfg(unix)]
+            {
+                let target = fixture.root.join("synthetic-external-text");
+                fs::write(&target, expected).unwrap();
+                fs::remove_file(&path).unwrap();
+                std::os::unix::fs::symlink(&target, &path).unwrap();
+                // Target bytes match exactly. Only rejecting the link prevents
+                // this helper from treating an out-of-inventory file as trusted.
+                assert!(verify_compiled_resource(&fixture.root, relative, expected).is_err());
+                assert!(fixture.verify().is_err());
+                fs::remove_file(&path).unwrap();
+                fs::remove_file(target).unwrap();
+                fs::write(&path, expected).unwrap();
+            }
+        }
+        #[cfg(unix)]
+        {
+            let original = fixture.root.join("worker/config");
+            let moved = fixture.root.join("worker/config-moved");
+            fs::rename(&original, &moved).unwrap();
+            std::os::unix::fs::symlink(&moved, &original).unwrap();
+            assert!(
+                verify_compiled_resource(
+                    &fixture.root,
+                    "worker/config/runtime-lock.json",
+                    RUNTIME_LOCK
+                )
+                .is_err()
+            );
+            assert!(fixture.verify().is_err());
+            fs::remove_file(&original).unwrap();
+            fs::rename(moved, original).unwrap();
+        }
+        assert!(fixture.verify().is_ok());
+    }
+    #[test]
+    fn distribution_inventory_rejects_extra_empty_directories_and_signature_sidefiles() {
+        let fixture = DistributionFixture::new();
+        for extra in [
+            "extra",
+            "worker/src/agent/unreviewed",
+            "runtime/_CodeSignature",
+        ] {
+            fs::create_dir_all(fixture.root.join(extra)).unwrap();
+            assert!(
+                fixture.verify().is_err(),
+                "accepted extra directory {extra}"
+            );
+            fs::remove_dir_all(fixture.root.join(extra)).unwrap();
+        }
+        fs::create_dir_all(fixture.root.join("runtime/_CodeSignature")).unwrap();
+        fs::write(
+            fixture.root.join("runtime/_CodeSignature/CodeResources"),
+            "unreviewed",
+        )
+        .unwrap();
+        assert!(fixture.verify().is_err());
+        fs::remove_dir_all(fixture.root.join("runtime/_CodeSignature")).unwrap();
+        let mut extra = fixture.manifest.clone();
+        fs::write(fixture.root.join("worker/extra.mjs"), "unreviewed").unwrap();
+        extra["files"].as_array_mut().unwrap().push(json!({"path":"worker/extra.mjs","sha256":format!("{:x}",Sha256::digest("unreviewed"))}));
+        let text = fixture.save(&extra);
+        assert!(verify_assets_with_manifest(&fixture.root, &text).is_err());
+    }
+    #[test]
+    fn distribution_resources_reject_tampering_missing_sources_and_untrusted_locks() {
+        let fixture = DistributionFixture::new();
+        let path = fixture.root.join("runtime/node");
+        fs::write(&path, "changed after signing").unwrap();
+        assert!(fixture.verify().is_err());
+        fs::write(
+            &path,
+            "synthetic final resource bytes; no code signature is claimed\n",
+        )
+        .unwrap();
+        assert!(fixture.verify().is_ok());
+        let lock = fixture.root.join("worker/config/runtime-lock.json");
+        fs::write(&lock, "{}").unwrap();
+        let mut modified = fixture.manifest.clone();
+        for file in modified["files"].as_array_mut().unwrap() {
+            if file["path"] == "worker/config/runtime-lock.json" {
+                file["sha256"] = json!(format!("{:x}", Sha256::digest("{}")));
+            }
+        }
+        let text = fixture.save(&modified);
+        assert!(verify_assets_with_manifest(&fixture.root, &text).is_err());
+        fs::write(lock, RUNTIME_LOCK).unwrap();
+        fixture.save(&fixture.manifest);
+        fs::remove_file(fixture.root.join("worker/src/messages/send-service.js")).unwrap();
+        assert!(fixture.verify().is_err());
+    }
+    #[test]
+    fn distribution_resources_reject_symlinks_escape_paths_and_executable_flag_changes() {
+        let fixture = DistributionFixture::new();
+        for path in [
+            "../escape",
+            "/absolute",
+            "worker/./same",
+            "worker//same",
+            "worker\\escape",
+        ] {
+            let mut manifest = fixture.manifest.clone();
+            manifest["files"][0]["path"] = json!(path);
+            let text = fixture.save(&manifest);
+            assert!(
+                verify_assets_with_manifest(&fixture.root, &text).is_err(),
+                "accepted {path}"
+            );
+        }
+        let mut manifest = fixture.manifest.clone();
+        manifest["files"][0]["executable"] = json!(false);
+        let text = fixture.save(&manifest);
+        assert!(verify_assets_with_manifest(&fixture.root, &text).is_err());
+        fixture.save(&fixture.manifest);
+        #[cfg(unix)]
+        {
+            let source = fixture.root.join("worker/src/client/worker.mjs");
+            fs::set_permissions(&source, fs::Permissions::from_mode(0o755)).unwrap();
+            assert!(fixture.verify().is_err());
+            fs::set_permissions(&source, fs::Permissions::from_mode(0o644)).unwrap();
+            fs::remove_file(&source).unwrap();
+            std::os::unix::fs::symlink(fixture.root.join("worker/package.json"), &source).unwrap();
+            assert!(fixture.verify().is_err());
+        }
     }
     fn model_fixture_request() -> ModelRequest {
         serde_json::from_value(json!({"callId":"model-fixture","taskId":"task-1","accountKey":"a".repeat(64),"chatId":"oc_fixture","policyId":"policy-1","policyVersion":1,"modelFingerprint":"b".repeat(64),"messages":[{"role":"user","content":"Read selected document"}],"tools":[{"name":"documents_search","description":"Search selected documents","parameters":{"type":"object","properties":{}}}],"maxOutputTokens":64,"timeoutMs":5000})).unwrap()

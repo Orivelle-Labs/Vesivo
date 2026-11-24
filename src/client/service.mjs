@@ -27,7 +27,8 @@ const resultReason=r=>r?.reason==='owner_declined'?'本人未批准本次连接�
 export class ClientService {
  constructor({dataDir,cliPath,adapterFactory,runner=runProcess,now=Date.now,onState=()=>{},connectionDriver,credentialStore,registrationRequest,modelClient,modelMetadata=null,agentAdapterFactory}={}) {
   if(!isAbsolute(cliPath??''))throw new TypeError('Managed absolute CLI path required');
-  Object.assign(this,{dataDir,cliPath,now,onState});this.persistence=new ClientDatabase(dataDir);this.db=this.persistence.db;
+  Object.assign(this,{dataDir,cliPath,now,onState});this.persistence=new ClientDatabase(dataDir,{deferStartup:true});this.db=this.persistence.db;
+  try{
   this.configDir=join(dataDir,'lark-config');mkdirSync(this.configDir,{recursive:true,mode:0o700});
   this.configInstance=this.persistence.get('configInstance');if(!this.configInstance){this.configInstance=randomUUID();this.persistence.set('configInstance',this.configInstance);}
   this.adapterFactory=adapterFactory??(o=>new FeishuCli({binaryPath:o.cliPath,...o}));
@@ -45,6 +46,8 @@ export class ClientService {
   this.modelMetadata=modelMetadata;this.modelClient=modelClient;
   this.agentTools=new AgentTools({db:this.db,adapter:agentAdapterFactory?agentAdapterFactory({cliPath,configDir:this.configDir}):new AgentFeishuCli({binaryPath:cliPath,configDir:this.configDir,runner}),messages:this.adapter,store:key=>this.store(key),context:()=>this.agentContext(),now});
   this.agent=new AgentRuntime({db:this.db,now,onChange:()=>this.changed(),model:modelClient,host:{context:()=>this.agentContext(),listMessages:chatId=>this.store()?.listMessages(chatId)??[],readGrants:()=>this.grants(),readWindow:p=>this.readWindow(p),assertBinding:signal=>this.assertCurrentBinding(signal),tools:this.agentTools.tools}});
+  this.persistence.completeStartup();
+  }catch(error){this.persistence.close();throw error;}
  }
  get revision(){return this.persistence.get('revision',0);}
  get activeKey(){return this.persistence.get('activeKey');}

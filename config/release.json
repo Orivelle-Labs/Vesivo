@@ -1,0 +1,15 @@
+{
+  "schemaVersion": 1,
+  "version": "1.0.0",
+  "buildNumber": "1",
+  "bundleIdentifier": "app.vesivo.client",
+  "architecture": "arm64",
+  "minimumSystemVersion": "15.0",
+  "distribution": "developer-id-notarized-dmg",
+  "updateMode": "manual",
+  "resourceProtocolVersion": 3,
+  "nestedCode": [
+    {"path": "runtime/node", "identifier": "app.vesivo.client.runtime.node", "entitlements": "src-tauri/entitlements/node.plist"},
+    {"path": "cli/lark-cli", "identifier": "app.vesivo.client.cli.lark-cli", "entitlements": "src-tauri/entitlements/cli.plist"}
+  ]
+}

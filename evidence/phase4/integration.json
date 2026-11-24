@@ -1,0 +1,27 @@
+{
+  "schemaVersion": 1,
+  "phase": 4,
+  "status": "engineering_integrated_required_real_release_gaps_open",
+  "baseDevelop": "5d3bda6c8fd355140cd0cd638fb6fd6eb3023a74",
+  "codeSource": "4c971a71bb5a25cbbbe90b08802a84557f9dff4c",
+  "featureBranch": "feature/vesivo-phase4-release",
+  "featureImplementationHead": "85ca70071b26086a91db9c2abab753bdfb9d7aa2",
+  "developEngineeringMerge": "aed63f15fa69ade02b8e9d3fe1a85f61436366c6",
+  "mergeParents": [
+    "5d3bda6c8fd355140cd0cd638fb6fd6eb3023a74",
+    "85ca70071b26086a91db9c2abab753bdfb9d7aa2"
+  ],
+  "mergeTreeEqualsFeatureTree": true,
+  "canonicalDevelopWasCleanBeforeAndAfter": true,
+  "main": "69d0ec4a7a0497c2991d2905c489057f844a193b",
+  "mainMerged": false,
+  "phase4Complete": false,
+  "formalCandidateDistributable": false,
+  "developerIdCertificateDeferredByOwner": true,
+  "appleSubmissions": 0,
+  "realNewModelOrFeishuCalls": 0,
+  "publiclyReleased": false,
+  "pushedOrTagged": false,
+  "releaseCreated": false,
+  "note": "This records the actual product-engineering merge. Later explicit documentation merges may advance develop without changing the engineering app or satisfying the remaining formal-release requirements."
+}

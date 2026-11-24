@@ -46,8 +46,12 @@ impl Vault for SystemVault {
         )
     }
     fn get(&self, account: &str) -> NativeResult<Vec<u8>> {
-        security_framework::passwords::get_generic_password(&self.service, account)
-            .map_err(|_| NativeError::new("auth", "已保存的模型密钥不可用。请重新输入密钥并保存。"))
+        security_framework::passwords::get_generic_password(&self.service, account).map_err(|_| {
+            NativeError::new(
+                "auth",
+                "暂时无法访问已保存的模型密钥。请检查钥匙串授权，或在设置中重新保存密钥。",
+            )
+        })
     }
     fn get_optional(&self, account: &str) -> NativeResult<Option<Vec<u8>>> {
         match security_framework::passwords::get_generic_password(&self.service, account) {
@@ -128,10 +132,7 @@ impl ModelStore {
         if std::fs::symlink_metadata(db_path).is_ok_and(|m| m.file_type().is_symlink()) {
             return Err(storage());
         }
-        let db = Connection::open(db_path).map_err(|_| storage())?;
-        #[cfg(unix)]
-        std::fs::set_permissions(db_path, std::fs::Permissions::from_mode(0o600))
-            .map_err(|_| storage())?;
+        let mut db = Connection::open(db_path).map_err(|_| storage())?;
         db.busy_timeout(Duration::from_secs(3))
             .map_err(|_| storage())?;
         let version: u32 = db
@@ -143,12 +144,21 @@ impl ModelStore {
                 "本机模型数据来自较新的 Vesivo，请使用对应版本打开。",
             ));
         }
-        db.execute_batch("PRAGMA secure_delete=ON; BEGIN IMMEDIATE; CREATE TABLE IF NOT EXISTS model_config(id INTEGER PRIMARY KEY CHECK(id=1), endpoint TEXT NOT NULL, model TEXT NOT NULL, key_account TEXT NOT NULL); CREATE TABLE IF NOT EXISTS model_credentials(account TEXT PRIMARY KEY, state TEXT NOT NULL CHECK(state IN ('pending','current','orphan'))); CREATE TABLE IF NOT EXISTS native_receipts(request_id TEXT PRIMARY KEY, method TEXT NOT NULL, status TEXT NOT NULL CHECK(status IN ('started','completed','failed'))); CREATE TABLE IF NOT EXISTS pending_credentials(attempt_id TEXT PRIMARY KEY); CREATE TABLE IF NOT EXISTS model_generation(id INTEGER PRIMARY KEY CHECK(id=1), generation TEXT NOT NULL); CREATE TABLE IF NOT EXISTS active_model(id INTEGER PRIMARY KEY CHECK(id=1),protocol TEXT NOT NULL CHECK(protocol IN ('openai-chat-completions','codex-app-server'))); INSERT OR IGNORE INTO active_model VALUES(1,'openai-chat-completions'); CREATE TABLE IF NOT EXISTS codex_config(id INTEGER PRIMARY KEY CHECK(id=1),configuration TEXT NOT NULL); PRAGMA user_version=4; COMMIT;").map_err(|_|storage())?;
-        db.execute(
-            "INSERT OR IGNORE INTO model_generation VALUES(1,?)",
+        #[cfg(unix)]
+        std::fs::set_permissions(db_path, std::fs::Permissions::from_mode(0o600))
+            .map_err(|_| storage())?;
+        db.execute_batch("PRAGMA secure_delete=ON;")
+            .map_err(|_| storage())?;
+        let tx = db
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+            .map_err(|_| storage())?;
+        tx.execute_batch("CREATE TABLE IF NOT EXISTS model_config(id INTEGER PRIMARY KEY CHECK(id=1), endpoint TEXT NOT NULL, model TEXT NOT NULL, key_account TEXT NOT NULL); CREATE TABLE IF NOT EXISTS model_credentials(account TEXT PRIMARY KEY, state TEXT NOT NULL CHECK(state IN ('pending','current','orphan'))); CREATE TABLE IF NOT EXISTS native_receipts(request_id TEXT PRIMARY KEY, method TEXT NOT NULL, status TEXT NOT NULL CHECK(status IN ('started','completed','failed'))); CREATE TABLE IF NOT EXISTS pending_credentials(attempt_id TEXT PRIMARY KEY); CREATE TABLE IF NOT EXISTS model_generation(id INTEGER PRIMARY KEY CHECK(id=1), generation TEXT NOT NULL); CREATE TABLE IF NOT EXISTS active_model(id INTEGER PRIMARY KEY CHECK(id=1),protocol TEXT NOT NULL CHECK(protocol IN ('openai-chat-completions','codex-app-server'))); INSERT OR IGNORE INTO active_model(id,protocol) VALUES(1,'openai-chat-completions'); CREATE TABLE IF NOT EXISTS codex_config(id INTEGER PRIMARY KEY CHECK(id=1),configuration TEXT NOT NULL); PRAGMA user_version=4;").map_err(|_|storage())?;
+        tx.execute(
+            "INSERT OR IGNORE INTO model_generation(id,generation) VALUES(1,?)",
             [uuid::Uuid::new_v4().to_string()],
         )
         .map_err(|_| storage())?;
+        tx.commit().map_err(|_| storage())?;
         let codex = Arc::new(crate::codex::CodexRuntime::new(
             db_path.parent().ok_or_else(storage)?.to_path_buf(),
         ));
@@ -938,6 +948,109 @@ mod tests {
         assert!(
             ModelStore::open_with_vault(&p.join("native.sqlite"), Arc::new(MemoryVault::default()))
                 .is_err()
+        );
+        std::fs::remove_dir_all(p).unwrap();
+    }
+    #[test]
+    fn native_migration_failure_rolls_back_schema_version_and_existing_metadata() {
+        for malformed in ["model_generation", "active_model"] {
+            let p = Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../.local/phase4-test")
+                .join(format!("native-migration-{}", uuid::Uuid::new_v4()));
+            std::fs::create_dir_all(&p).unwrap();
+            let path = p.join("native.sqlite");
+            let db = Connection::open(&path).unwrap();
+            // A malformed old table forces failure after the new tables are created.
+            // Schema version and all those creations must be rolled back together.
+            db.execute_batch("CREATE TABLE model_config(id INTEGER PRIMARY KEY CHECK(id=1), endpoint TEXT NOT NULL, model TEXT NOT NULL, key_account TEXT NOT NULL); INSERT INTO model_config VALUES(1,'https://models.example/v1','previous-model','previous-key-account'); CREATE TABLE native_receipts(request_id TEXT PRIMARY KEY, method TEXT NOT NULL, status TEXT NOT NULL); INSERT INTO native_receipts VALUES('previous-request','model.save','started'); PRAGMA user_version=2;").unwrap();
+            db.execute_batch(&format!(
+                "CREATE TABLE {malformed}(id INTEGER PRIMARY KEY, invalid_column TEXT NOT NULL);"
+            ))
+            .unwrap();
+            drop(db);
+            let vault = Arc::new(MemoryVault::default());
+            vault
+                .set("previous-key-account", b"synthetic-memory-only-key")
+                .unwrap();
+            assert!(ModelStore::open_with_vault(&path, vault.clone()).is_err());
+            let db = Connection::open(&path).unwrap();
+            assert_eq!(
+                db.pragma_query_value(None, "user_version", |r| r.get::<_, u32>(0))
+                    .unwrap(),
+                2
+            );
+            assert_eq!(
+                db.query_row(
+                    "SELECT model,key_account FROM model_config WHERE id=1",
+                    [],
+                    |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+                )
+                .unwrap(),
+                ("previous-model".into(), "previous-key-account".into())
+            );
+            assert_eq!(
+                db.query_row(
+                    "SELECT status FROM native_receipts WHERE request_id='previous-request'",
+                    [],
+                    |r| r.get::<_, String>(0)
+                )
+                .unwrap(),
+                "started"
+            );
+            for table in [
+                "active_model",
+                "codex_config",
+                "model_credentials",
+                "pending_credentials",
+            ] {
+                assert_eq!(
+                    db.query_row(
+                        "SELECT count(*) FROM sqlite_master WHERE type='table' AND name=?",
+                        [table],
+                        |r| r.get::<_, u32>(0)
+                    )
+                    .unwrap(),
+                    if table == malformed { 1 } else { 0 },
+                    "partially migrated {table}"
+                );
+            }
+            assert_eq!(
+                vault.get("previous-key-account").unwrap(),
+                b"synthetic-memory-only-key"
+            );
+            // Repair only this synthetic old schema, then verify a repeated open is stable.
+            db.execute_batch(&format!("DROP TABLE {malformed}"))
+                .unwrap();
+            drop(db);
+            let store = ModelStore::open_with_vault(&path, vault.clone()).unwrap();
+            let fingerprint = store.fingerprint().unwrap();
+            assert!(store.claim("previous-request", "model.save").is_err());
+            drop(store);
+            let store = ModelStore::open_with_vault(&path, vault).unwrap();
+            assert_eq!(store.fingerprint().unwrap(), fingerprint);
+            drop(store);
+            std::fs::remove_dir_all(p).unwrap();
+        }
+    }
+    #[test]
+    fn unsupported_future_native_schema_preserves_bytes_and_permissions() {
+        let p = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../.local/phase4-test")
+            .join(format!("native-future-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&p).unwrap();
+        let path = p.join("native.sqlite");
+        let db = Connection::open(&path).unwrap();
+        db.execute_batch("CREATE TABLE future_metadata(value TEXT); INSERT INTO future_metadata VALUES('retained'); PRAGMA user_version=5;").unwrap();
+        drop(db);
+        #[cfg(unix)]
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o640)).unwrap();
+        let bytes = std::fs::read(&path).unwrap();
+        assert!(ModelStore::open_with_vault(&path, Arc::new(MemoryVault::default())).is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), bytes);
+        #[cfg(unix)]
+        assert_eq!(
+            std::fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+            0o640
         );
         std::fs::remove_dir_all(p).unwrap();
     }

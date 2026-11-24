@@ -18,7 +18,7 @@ function recoverCompletedSelfUpdates(db,now) {
  if(db.prepare("SELECT count(*) n FROM sqlite_master WHERE type='table' AND name IN ('agent_tasks','agent_contexts')").get().n!==2)return;
  const ids=value=>Array.isArray(value)&&value.length>0&&value.length<=50&&value.every(id)&&new Set(value).size===value.length;
  const sameIds=(a,b)=>ids(a)&&ids(b)&&a.length===b.length&&a.every(value=>b.includes(value));
- db.exec('BEGIN IMMEDIATE');
+ db.exec('SAVEPOINT vesivo_completed_steps');
  try {
   for(const row of db.prepare("SELECT t.task_id,t.account_key,t.chat_id,t.task_json,c.messages_json FROM agent_tasks t JOIN agent_contexts c ON c.task_id=t.task_id WHERE t.status='completed'").all()) {
    let task,messages;try{task=JSON.parse(row.task_json);messages=JSON.parse(row.messages_json);}catch{continue;}
@@ -42,8 +42,8 @@ function recoverCompletedSelfUpdates(db,now) {
    }
    if(changed)db.prepare("UPDATE agent_tasks SET task_json=? WHERE task_id=? AND status='completed'").run(JSON.stringify(task),row.task_id);
   }
-  db.exec('COMMIT');
- }catch(error){db.exec('ROLLBACK');throw error;}
+  db.exec('RELEASE vesivo_completed_steps');
+ }catch(error){db.exec('ROLLBACK TO vesivo_completed_steps;RELEASE vesivo_completed_steps;');throw error;}
 }
 
 /** One local coordinator; every platform read still goes through ClientService.readWindow. */

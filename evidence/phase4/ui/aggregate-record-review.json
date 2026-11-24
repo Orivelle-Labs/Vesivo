@@ -1,0 +1,139 @@
+{
+  "schemaVersion": 1,
+  "phase": 4,
+  "evidenceType": "independent_aggregate_record_consistency_only",
+  "recordedAt": "2026-11-24T12:25:49.336Z",
+  "reviewer": "release_ux_agent_C",
+  "reviewedAuthor": "primary_agent",
+  "reviewedCommit": "1d9e831674699035cd2f382b24aae12c65c980a7",
+  "reviewedFiles": [
+    {
+      "path": "docs/phase4/closeout.md",
+      "sha256": "d6c64a3f7d87165222d42e718bee32f6df9458f02b3b8c47b04e95c2f0cd82f1"
+    },
+    {
+      "path": "docs/phase4/plan.md",
+      "sha256": "01850a96906fd29875c6645eb1f60b2b28a8a78adbb3ea622e119f7235f7f7e7"
+    },
+    {
+      "path": "docs/phase4/release-notes.md",
+      "sha256": "1d10d4a3ceb92ff261cf37c8dee2c708599a94b1e874356adbff4cb47f47d174"
+    },
+    {
+      "path": "evidence/phase4/engineering.json",
+      "sha256": "537edad98090131a38ed8ea97614e8b3d93685d4e73448cb7d919ef4aabb155d"
+    },
+    {
+      "path": "evidence/phase4/acceptance.json",
+      "sha256": "eacd0f1f071d7ecd95b738e2a981eeca96b424948a6d11fd10e046b0a11e692f"
+    }
+  ],
+  "supportingPublicReceipts": [
+    {
+      "path": "evidence/phase4/backend/independent-engineering-bundle.json",
+      "sha256": "0b4faad91e7a4fd463590b3a8c99d960476239f41aa5beabf53805df764e0059"
+    },
+    {
+      "path": "evidence/phase4/backend/independent-review-notices.json",
+      "sha256": "be2e05349011233d088a27e164fa49f0459f5ff95e55097d886df35cfd7e5f50"
+    },
+    {
+      "path": "evidence/phase4/backend/independent-review-release.json",
+      "sha256": "edb8909bd91d1dcca32b681e9a30438a0a339d9fe2567ec9f15729d98c0619cb"
+    },
+    {
+      "path": "evidence/phase4/backend/engineering.json",
+      "sha256": "1e3fd8ce2352bcf7526ff90ba05cad03bae1715d6f5041485bbdbfdffd59fecf"
+    },
+    {
+      "path": "evidence/phase4/native/engineering.json",
+      "sha256": "02a16cf674999100f1aa3775b517f2392b9760076fe801ece631eb66fc427292"
+    },
+    {
+      "path": "evidence/phase4/ui/notices.json",
+      "sha256": "da90b685c88c9a1b685d3db787330f4e6a74001b99988a2064419d17fbdcedb4"
+    }
+  ],
+  "blockingOpen": 0,
+  "materialFindings": [],
+  "facts": {
+    "nodeRuns": {
+      "singleFullPass": 564,
+      "laterTargetedBuild": 3,
+      "laterTargetedNotices": 6,
+      "oneFull573Claimed": false,
+      "packagedWorkerSubset": 3,
+      "packagedSubsetNotAdditive": true
+    },
+    "rust": {
+      "passed": 89,
+      "ignored": 1,
+      "totalUnique": 90,
+      "ignoredRerunThisReview": false
+    },
+    "artifact": {
+      "fileCount": 33,
+      "payloadResourceCount": 27,
+      "workerSourceCount": 18,
+      "nativeSha256": "e266df478dc725181d63f5cb2a63b58fd801a9471b41a05d24f16430c6408c1b",
+      "manifestSha256": "ed90eeac90bea778d1effb6bb14d20f96463b1fdcef150659b6ca1f6189858ed",
+      "noticesSha256": "7ee5399b8bab900093df1bb0806cd6521b15b9ba4259fa36506571313fd3d7f4",
+      "noticesBytes": 3142504,
+      "changedFromRetainedFirst": [
+        "Contents/MacOS/vesivo"
+      ],
+      "otherUnchangedFiles": 32,
+      "manifestProtocol": {
+        "schemaVersion": 2,
+        "phase": 3
+      },
+      "signedReleaseReady": false,
+      "nativeLaunched": false
+    },
+    "source": {
+      "codeCommit": "4c971a71bb5a25cbbbe90b08802a84557f9dff4c",
+      "actualTree": "87d5d2afb31fe7f43293637fdec377c56f7a6c14",
+      "changesAfterCodeCommit": [
+        "docs/phase4/backend/independent-engineering-bundle.md",
+        "docs/phase4/backend/independent-review-release.md",
+        "docs/phase4/closeout.md",
+        "docs/phase4/plan.md",
+        "docs/phase4/release-notes.md",
+        "evidence/phase4/acceptance.json",
+        "evidence/phase4/backend/independent-engineering-bundle.json",
+        "evidence/phase4/backend/independent-review-release.json",
+        "evidence/phase4/engineering.json"
+      ],
+      "afterNodeRunSourceChanges": "Release tools, release build config, third-party notice inputs/tests; no client/shared/worker product changes",
+      "rustSourceAndCargoInputsUnchangedAfter": "f9be28a",
+      "codexSandboxSourceChangedSinceBaseDevelop": false
+    },
+    "branchReadSnapshot": {
+      "develop": "5d3bda6c8fd355140cd0cd638fb6fd6eb3023a74",
+      "main": "69d0ec4a7a0497c2991d2905c489057f844a193b",
+      "meaning": "Read snapshot during this fixed-commit review; later engineering integration is not pre-certified."
+    },
+    "ownerAndScope": {
+      "developerIdDeferred": true,
+      "host": "Apple Silicon/macOS27.2.1",
+      "minimum15ActualAcceptance": false,
+      "realRequiredCasesStillNotRun": true,
+      "mainCloseoutNotRun": true,
+      "publicRelease": false
+    }
+  },
+  "reviewActions": {
+    "appsOpened": 0,
+    "testsRun": 0,
+    "buildsRun": 0,
+    "engineeringArtifactReopened": false,
+    "privateLogsRead": false,
+    "privateDatabasesRead": false,
+    "realFeishu": 0,
+    "realModelOrCodex": 0,
+    "keychain": 0,
+    "apple": 0,
+    "installation": 0
+  },
+  "boundary": "Reviews only the primary author’s aggregate text/JSON against tracked public receipts and Git facts. Does not re-audit C-authored UI/notice source, supersede A/B independent source/engineering-artifact reviews, verify private test logs, or prove signed installation/notarization/native/real-account acceptance."
+}
