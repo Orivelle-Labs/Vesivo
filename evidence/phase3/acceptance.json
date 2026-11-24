@@ -1,0 +1,382 @@
+{
+  "schemaVersion": 1,
+  "phase": 3,
+  "status": "in_progress",
+  "updatedAt": "2026-11-24T05:29:38.195Z",
+  "review": {
+    "independent": true,
+    "complete": false,
+    "blockingOpen": 1,
+    "scope": "Confirmed SDK cancel-output contract fix0d4 and main comment-only refinement5c0 independently source-reviewed0 blockers;new static artifacts passed0. Correct loopback-enabled offline context passed Rust73/1ignored after initial restricted66/7/1 retained. JS329 and worker subset3 retain byte-identical1bf sources. New package unlaunched;actual1bf stream_shape and frozen40000 remain unresolved real acceptance. C independently passed the current seven-file public delta with0 record blockers;overall review and real compatibility remain incomplete."
+  },
+  "realVenues": [],
+  "actualCalls": {
+    "model": 5,
+    "feishu": 23,
+    "codex": 5
+  },
+  "cases": [
+    {
+      "id": "regression",
+      "status": "passed",
+      "sources": [
+        "offline"
+      ],
+      "observed": "JavaScript329/329 passed on1bf with zero failures/cancellations/skips; original154 baseline retained. Nine NativeModel-to-AgentRuntime bridge cases were added there. Current5c0 changes Rust only;unchanged worker/frontend bytes retain that source result rather than a rerun. Packaged3 are the same subset,not3 more unique tests.",
+      "evidence": [
+        "evidence/phase3/engineering.json",
+        "evidence/phase3/local-codex.json",
+        "evidence/phase3/real-preparation-20261124.json"
+      ],
+      "checkedAt": "2026-11-24T04:04:13.709Z"
+    },
+    {
+      "id": "migration",
+      "status": "passed",
+      "sources": [
+        "offline"
+      ],
+      "observed": "Fresh/repeat migration and preserved binding, usage, UUID, unknown/request tombstones passed offline; native schema3 to schema4 preserves API state while adding active Codex configuration.",
+      "evidence": [
+        "evidence/phase3/engineering.json",
+        "evidence/phase3/local-codex.json"
+      ],
+      "checkedAt": "2026-11-23T13:39:49Z"
+    },
+    {
+      "id": "queue",
+      "status": "passed",
+      "sources": [
+        "offline"
+      ],
+      "observed": "Durable rescan and same-database event/task transaction recover committed messages without repeated tasks.",
+      "evidence": [
+        "evidence/phase3/engineering.json"
+      ],
+      "checkedAt": "2026-11-23T11:42:31.419Z"
+    },
+    {
+      "id": "model.fixture",
+      "status": "passed",
+      "sources": [
+        "offline",
+        "local_service"
+      ],
+      "observed": "Strict native API loopback and fixed Codex stdio fixtures passed, now including shared irreversible quarantine after simulated unconfirmed teardown, buffered-plan rejection and serialized spawn/result acceptance. Synthetic confirmation failures occur only after project children safely reap; not real service or OS-failure evidence. Static protocol classification now preserves40 exact phase/reason messages through the actual native bridge; unknown/forged text stays generic and zero-tool/write frozen failures are covered. Source tests passed; no real SDK in fixtures. C3-20 official cancellation output was reproduced as stream_shape on old code,then accepted only for the owned pending call after interrupt enqueue with complete usage and exact bindings. Two new Rust cases include11 refusal scenarios plus body/forged-metadata isolation;other limits,reap and zero SDK tool ack remain. No real SDK in tests.",
+      "evidence": [
+        "evidence/phase3/engineering.json",
+        "evidence/phase3/local-codex.json",
+        "evidence/phase3/real-preparation-20261124.json"
+      ],
+      "checkedAt": "2026-11-24T00:27:47.768Z"
+    },
+    {
+      "id": "model.real",
+      "status": "in_progress",
+      "sources": [
+        "native",
+        "real_model"
+      ],
+      "observed": "Real fixed success remains source-specific to d668. One additional guarded business entry on1bf failed with exact native stream_shape visible through the bridge,task step and private safe code;two business entries total,0 tool execution/writes,unknown allowance40000 remains frozen. No successful dynamic-tool result roundtrip.",
+      "evidence": [
+        "docs/phase3/real-acceptance-plan.md"
+      ]
+    },
+    {
+      "id": "model.codex",
+      "status": "in_progress",
+      "sources": [
+        "offline",
+        "native",
+        "local_service",
+        "real_model"
+      ],
+      "observed": "Owner raised total setup cap30;GUI inspection19/save20 succeeded on1bf with matching accepted source set and prior available model. Fixed3/3 unchanged. One guarded business entry failed stream_shape in31210ms product model step,not upstream timing;model total5 including3 fixed and2 business failures. Global pause restored,SDK residue0,old20000 plus new20000 hold preserved. New confirmed cancel-output contract gap is not claimed as unique actual cause. Confirmed cancellation-output source fix0d4 and prepared5c0 app passed offline/static independent reviews;unlaunched and not revalidated against actual service.",
+      "evidence": [
+        "docs/phase3/adr-002-local-codex.md",
+        "docs/phase3/real-acceptance-plan.md",
+        "evidence/phase3/local-codex.json",
+        "docs/phase3/local-codex-handoff.md",
+        "evidence/phase3/codex-limited-acceptance.json",
+        "evidence/phase3/real-preparation-20261124.json"
+      ]
+    },
+    {
+      "id": "authorization",
+      "status": "passed",
+      "sources": [
+        "offline"
+      ],
+      "observed": "Meaningful backend revocation, await expiry, takeover, identity, scope/disclosure, baseline and budget checks passed offline.",
+      "evidence": [
+        "evidence/phase3/engineering.json"
+      ],
+      "checkedAt": "2026-11-23T11:42:31.419Z"
+    },
+    {
+      "id": "recovery",
+      "status": "passed",
+      "sources": [
+        "offline"
+      ],
+      "observed": "Controlled failures, unknown no-replay, immutable operations, known unstarted invitation resume and maintenance barrier passed offline.",
+      "evidence": [
+        "evidence/phase3/engineering.json"
+      ],
+      "checkedAt": "2026-11-23T11:42:31.419Z"
+    },
+    {
+      "id": "tasks.memory.backend",
+      "status": "passed",
+      "sources": [
+        "offline"
+      ],
+      "observed": "Persistent tasks, sourced scoped memory, local CRUD/narrowing, deletion and replay tombstones passed offline.",
+      "evidence": [
+        "evidence/phase3/engineering.json"
+      ],
+      "checkedAt": "2026-11-23T11:42:31.419Z"
+    },
+    {
+      "id": "tasks.memory.gui",
+      "status": "in_progress",
+      "sources": [
+        "native"
+      ],
+      "observed": "Actual d668 GUI saved the controlled business task/read grant/policy and paused/took over after its protocol failure. One task-related fact was added,corrected,and reference scope narrowed to none. A separate clearly local-only task was created,edited,paused,resumed to queue under global pause,and cancelled in the same ID;its model/tool/write usage stayed0 and persisted DB confirmed it. Business receipt task remains paused. Model memory retrieval,deletion and actual approval execution remain unverified. New1bf startup retained both tasks,local-only cancellation,memory count and prior usage/hold. After the guarded second business failure the real task is waiting_owner under global pause,not marked completed.",
+      "evidence": [
+        "docs/phase3/real-acceptance-plan.md"
+      ]
+    },
+    {
+      "id": "scenario.document.offline",
+      "status": "passed",
+      "sources": [
+        "offline"
+      ],
+      "observed": "Actual ClientService and SendService path with selected docx body/source fixture; private and ordinary group chains tested.",
+      "evidence": [
+        "evidence/phase3/engineering.json"
+      ],
+      "checkedAt": "2026-11-23T11:42:31.419Z"
+    },
+    {
+      "id": "scenario.document.real",
+      "status": "not_run",
+      "sources": [],
+      "observed": "Scene and message read/send authorized. Selected private/group baseline windows each completed with no recent messages; not a document lookup, model decision or native scene chain. Specified wiki/document rights remain deferred; no document body or reply.",
+      "evidence": [
+        "docs/phase3/real-acceptance-plan.md",
+        "evidence/phase3/real-preparation-20261124.json"
+      ]
+    },
+    {
+      "id": "scenario.commitment.offline",
+      "status": "passed",
+      "sources": [
+        "offline"
+      ],
+      "observed": "Actual ClientService owner task, persistent wait, one follow-up and later delivery evidence tested; reminder alone does not complete.",
+      "evidence": [
+        "evidence/phase3/engineering.json"
+      ],
+      "checkedAt": "2026-11-23T11:42:31.419Z"
+    },
+    {
+      "id": "scenario.commitment.real",
+      "status": "in_progress",
+      "sources": [
+        "native",
+        "real_model",
+        "real_feishu"
+      ],
+      "observed": "Same controlled receipt task retained. Owner-approved threshold40000 kept old20000 hold;temporary cumulative policy cap2 allowed exactly one new model entry. One new private read window returned0 messages. Business entry failed stream_shape before tools,approval or sends;task waits owner under global pause. Current hold40000,two business calls total,no follow-up or delivery evidence.",
+      "evidence": [
+        "docs/phase3/real-acceptance-plan.md",
+        "evidence/phase3/real-preparation-20261124.json"
+      ]
+    },
+    {
+      "id": "scenario.meeting.offline",
+      "status": "passed",
+      "sources": [
+        "offline"
+      ],
+      "observed": "Actual ClientService multiround fixture, exact event/readback before invitations and no duplicate recovery tested.",
+      "evidence": [
+        "evidence/phase3/engineering.json"
+      ],
+      "checkedAt": "2026-11-23T11:42:31.419Z"
+    },
+    {
+      "id": "scenario.meeting.real",
+      "status": "not_run",
+      "sources": [],
+      "observed": "Selected ordinary-group baseline completed empty. Calendar business calls, invitation and group model chain remain unrun; seven platform rights are owner-deferred. Fixed model success does not replace tool compatibility or actual meeting coordination.",
+      "evidence": [
+        "docs/phase3/real-acceptance-plan.md",
+        "evidence/phase3/real-preparation-20261124.json"
+      ]
+    },
+    {
+      "id": "frontend.build",
+      "status": "passed",
+      "sources": [
+        "static"
+      ],
+      "observed": "Source5c0 production vue-tsc/Vite succeeded in native build. Frontend/worker/JS source bytes unchanged from1bf;no repeated JS run.",
+      "evidence": [
+        "evidence/phase3/engineering.json",
+        "evidence/phase3/local-codex.json",
+        "evidence/phase3/real-preparation-20261124.json"
+      ],
+      "checkedAt": "2026-11-24T04:04:13.709Z"
+    },
+    {
+      "id": "native.build",
+      "status": "passed",
+      "sources": [
+        "static"
+      ],
+      "observed": "Source5c0 locked/offline arm64 min15 release app built without signing. Correct approved local-loopback offline context:Rust73 passed/1 original OS case ignored,74 unique,27.14s. Initial restricted66/7/1 retained:6 confirmed loopback EPERM and1 lease WouldBlock of unproven unique cause;source unchanged for context rerun.",
+      "evidence": [
+        "evidence/phase3/engineering.json",
+        "evidence/phase3/local-codex.json",
+        "evidence/phase3/codex-limited-acceptance.json",
+        "evidence/phase3/real-preparation-20261124.json"
+      ],
+      "checkedAt": "2026-11-24T04:04:13.709Z"
+    },
+    {
+      "id": "bundle",
+      "status": "passed",
+      "sources": [
+        "static"
+      ],
+      "observed": "Source5c0 new cancellation-fix delivery/acceptance passed primary and independent static inspection:31files/27resources/18worker/3executables,arm64/min15/system dylibs/noRPATH,no extra files or symlinks. Native afcb4e69,manifest unchanged6b25b51a;only acceptance Info environment differs. New app unlaunched.",
+      "evidence": [
+        "evidence/phase3/bundle.json",
+        "evidence/phase3/local-codex.json",
+        "evidence/phase3/codex-limited-acceptance.json",
+        "evidence/phase3/real-preparation-20261124.json"
+      ],
+      "checkedAt": "2026-11-24T04:04:13.709Z"
+    },
+    {
+      "id": "worker.bundle",
+      "status": "passed",
+      "sources": [
+        "offline"
+      ],
+      "observed": "Retain1bf packaged Node/worker3/3 subset of329 because current5c0 worker/frontend/config bytes and resource manifest6b25b51a are unchanged;independent byte verification passed,no repeated process tests.",
+      "evidence": [
+        "evidence/phase3/engineering.json",
+        "evidence/phase3/local-codex.json",
+        "evidence/phase3/real-preparation-20261124.json"
+      ],
+      "checkedAt": "2026-11-24T04:04:13.709Z"
+    },
+    {
+      "id": "native.startup_visual",
+      "status": "in_progress",
+      "sources": [
+        "native"
+      ],
+      "observed": "Actual1bf native startup/login inspection19/save20/connection restore and static diagnostic UI were observed. New5c0 cancellation-fix app is prepared but unlaunched;fresh Runtime needs2 setups within existing30 limit,and actual inference needs newly approved available private token allowance. Current1bf app remains paused.",
+      "evidence": [
+        "evidence/phase3/native-observations.json",
+        "evidence/phase3/local-codex.json",
+        "evidence/phase3/real-preparation-20261124.json"
+      ],
+      "checkedAt": "2026-11-24T04:57:08.596Z"
+    },
+    {
+      "id": "native.lifecycle",
+      "status": "in_progress",
+      "sources": [
+        "native"
+      ],
+      "observed": "Prior6d91 settings quit and d668 startup were observed source-specifically. An additional native close-button attempt on d668 was followed by a window in the accessibility observation;owned process start time predates the continuation,confirming no exit/restart and0 owned SDK residue. Window hiding/menu restoration and actual sleep/wake remain unproved. Latest5c0 cancellation-fix bundle remains unlaunched. d668 normal quit/absence followed by1bf startup is now actual;post-diagnostic process check found1 current native,0 prior native and0 owned SDK. Menu hide/restore and sleep/wake still unproved.",
+      "evidence": [
+        "evidence/phase3/native-observations.json",
+        "evidence/phase3/local-codex.json",
+        "evidence/phase3/real-preparation-20261124.json"
+      ]
+    },
+    {
+      "id": "privacy",
+      "status": "in_progress",
+      "sources": [
+        "static",
+        "offline"
+      ],
+      "observed": "C independently passed the current seven-file diagnostic/cancellation-fix public delta with0 record blockers. SDK cancellation body and forged metadata are discarded by new source and offline regression;only safe static diagnosis is retained. Raw private data stay local,unknown40000 freeze stays intact,and unrun real scenes are not accepted. Full business privacy evidence remains incomplete.",
+      "evidence": [
+        "evidence/phase3/engineering.json",
+        "evidence/phase3/local-codex.json",
+        "evidence/phase3/codex-limited-acceptance.json",
+        "evidence/phase3/real-preparation-20261124.json"
+      ],
+      "checkedAt": "2026-11-24T05:29:38.195Z"
+    },
+    {
+      "id": "review",
+      "status": "in_progress",
+      "sources": [
+        "independent_review"
+      ],
+      "observed": "Confirmed SDK cancel-output contract fix0d4 and main comment-only refinement5c0 independently source-reviewed0 blockers;new static artifacts passed0. Correct loopback-enabled offline context passed Rust73/1ignored after initial restricted66/7/1 retained. JS329 and worker subset3 retain byte-identical1bf sources. New package unlaunched;actual1bf stream_shape and frozen40000 remain unresolved real acceptance. C independently passed the current seven-file public delta with0 record blockers;overall review and real compatibility remain incomplete.",
+      "evidence": [
+        "docs/phase3/review.md",
+        "evidence/phase3/local-codex.json",
+        "docs/phase3/local-codex-review.md",
+        "evidence/phase3/codex-limited-acceptance.json",
+        "evidence/phase3/real-preparation-20261124.json"
+      ],
+      "checkedAt": "2026-11-24T05:29:38.195Z"
+    }
+  ],
+  "gaps": [
+    {
+      "id": "model.real",
+      "blocking": true,
+      "description": "First actual business model entry failed protocol with no tools/writes; unique cause and successful dynamic-tool/result/next-turn evidence remain mandatory."
+    },
+    {
+      "id": "tasks.memory.gui",
+      "blocking": true,
+      "description": "Mandatory actual verification remains; fixture/static evidence is not an exemption."
+    },
+    {
+      "id": "scenario.document.real",
+      "blocking": true,
+      "description": "Mandatory actual verification remains; fixture/static evidence is not an exemption."
+    },
+    {
+      "id": "scenario.commitment.real",
+      "blocking": true,
+      "description": "Native task/policy created but first business inference rejected;follow-up and genuine receipt evidence are absent,unknown usage remains frozen."
+    },
+    {
+      "id": "scenario.meeting.real",
+      "blocking": true,
+      "description": "Mandatory actual verification remains; fixture/static evidence is not an exemption."
+    },
+    {
+      "id": "native.lifecycle",
+      "blocking": true,
+      "description": "Mandatory actual verification remains; fixture/static evidence is not an exemption."
+    },
+    {
+      "id": "model.codex",
+      "blocking": true,
+      "description": "Setup20/30,10 remain;fixed3/3 exhausted. Known official cancellation-output source gap is fixed and offline/static verified. Real business compatibility still requires new guarded revalidation;current40000 threshold is fully held unknown and cannot be reused/refunded."
+    },
+    {
+      "id": "native.startup_visual",
+      "blocking": true,
+      "description": "New5c0 cancellation-fix bundle is unlaunched;prior1bf observations remain source-specific. Needed fresh-Runtime setup fits current30 cap,but actual revalidation has no available private token allowance."
+    }
+  ],
+  "actualCallMeaning": "Twenty-one preparation entries plus two GUI business read windows make23 Feishu product entries. Identity21 and message-page attempts4 are embedded categories,not additive HTTP counts. Five Codex model entries comprise3 fixed(two failures,one success) and2 business protocol failures. New approval raises setup total to30;20 setup entries consumed. Tool execution,sends,document body reads and calendar calls remain0."
+}

@@ -1,11 +1,17 @@
-/** Product-only IPC v2. A renderer cannot supply a command, path, URL to open, or API route. */
+/** Product-only IPC v2. A renderer cannot supply a command, executable path, URL to open, or API route. */
 import type { AgentSnapshot, AgentPolicyInput, AgentBudget } from './agent';
 export type ErrorKind = 'validation'|'conflict'|'permission'|'auth'|'network'|'protocol'|'process'|'rate_limit'|'storage'|'unsupported'|'unknown';
 export type Appearance = 'system'|'light'|'dark';
 export interface Chat {chatId:string;chatType:'p2p'|'group';chatMode:string;name:string;selectable:boolean;unsupportedReason?:string;selected:boolean;paused:boolean;takenOver?:boolean;marker:boolean;actions:Record<string,boolean>;permissionRevision:number;decision:'allowed'|'denied'|'revoked'|'expired';expiresAtMs:number|null}
 export interface Connection {assetState:'verified'|'blocked';configState:string;oauthState:string;identityState:string;sessionId:string|null;attemptId:string|null;displayName:string|null;accountAlias:string|null;scopeGranted:string[];scopeMissing:string[];refresh:{issued:boolean;expiresAt:string|null;status:string;accessExpiresAt?:string|null;tokenType?:string|null;dpopKeyStatus?:string|null;dpopKeyProvider?:string|null;dpopKeySecurityLevel?:string|null};readReady:boolean;sendAvailable:boolean;reason:string|null;canOpenBrowser:boolean;sharedStorageAccepted:boolean}
 export interface ReadGrant {grantId:string;revision:number;accountAlias:string;chatIds:string[];earliestReadSec:number;approvedAtMs:number;expiresAtMs:number;maxWindowsPerChat:number;maxMessagesPerWindow:number;maxRequestsPerWindow:number;minIntervalMs:number;decision:string;usage:{chatId:string;windowsUsed:number;requestsUsed:number;lastStartedAtMs:number|null}[]}
-export interface ModelConfig {protocol:'openai-chat-completions';endpoint:string;model:string;keyConfigured:boolean;keyHint:string|null;fingerprint:string}
+interface ModelBase {model:string;fingerprint:string;ready:boolean;hardOutputTokenLimit:boolean;requiresReportedUsage:boolean}
+export interface ApiModelConfig extends ModelBase {protocol:'openai-chat-completions';endpoint:string;keyConfigured:boolean;keyHint:string|null}
+export interface CodexInstructionSource {path:string;sha256:string}
+export interface CodexModelConfig extends ModelBase {protocol:'codex-app-server';installationId:string;executablePath:string;version:string;authState:'chatgpt'|'needs_check';instructionSources:CodexInstructionSource[]}
+export type ModelConfig = ApiModelConfig | CodexModelConfig;
+export interface CodexInstallation {installationId:string;displayName:string;executablePath:string}
+export interface CodexInspection {installationId:string;executablePath:string;version:string;authState:'chatgpt'|'api_key'|'signed_out';compatible:boolean;models:{id:string;name:string;isDefault:boolean}[];inspectionId:string|null;expiresAtMs:number;reason:string|null;instructionSources:CodexInstructionSource[]}
 export interface ClientSnapshot {schemaVersion:2;revision:number;phase:3;autonomousEnabled:boolean;writesEnabled:boolean;runtime:{status:string;paused:boolean;sleeping:boolean;activeReads:number;nodeVersion:string;cliVersion:string};connection:Connection;chats:Chat[];readGrants:ReadGrant[];preferences:{appearance:Appearance;defaultMarker:boolean};data:{messageCount:number;bodyCount:number;operationCount:number;unknownCount:number;taskCount:number;memoryCount:number};model:ModelConfig|null;agent:AgentSnapshot}
 export interface MessageView {messageId:string;chatId:string;createTimeMs:number;msgType:string;text?:string;baseline:boolean;source:string;eligibleForReply:boolean;bodyDeleted?:boolean}
 export interface MethodMap {
@@ -31,6 +37,9 @@ export interface MethodMap {
   'data.clearConfiguration': {confirm:'CLEAR_LOCAL_CONFIGURATION'};
   'data.eraseAll': {confirm:'ERASE_ALL_LOCAL_DATA'};
   'model.save': {protocol:'openai-chat-completions';endpoint:string;model:string;apiKey?:string};
+  'model.codex.detect': Record<string,never>;
+  'model.codex.inspect': {installationId:string;confirmLocalAccess:true};
+  'model.saveCodex': {inspectionId:string;model:string;acceptLocalInstructions:true};
   'model.delete': Record<string,never>;
   'model.test': {confirmCost:true};
   'agent.configure': {enabled:boolean};

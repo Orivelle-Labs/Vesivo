@@ -65,6 +65,7 @@ export class AgentTools {
  }
  async calendar_free_busy({calendarId,startTime,endTime,timeZone},ctx){
   const c=this.check(ctx,'calendar_read',['calendar:calendar.free_busy:read','calendar:calendar:readonly','calendar:calendar']);if(calendarId!==ctx.policy.calendarId)return denied();
+  this.check(ctx,'calendar_read',['calendar:calendar:read','calendar:calendar:readonly','calendar:calendar']);
   const cal=await this.adapter.getCalendar({calendarId,signal:ctx.signal});this.check(ctx,'calendar_read');if(!cal.ok||cal.data.type!=='primary'||cal.data.role!=='owner')return denied('unsupported');
   const r=await this.adapter.freeBusy({userId:c.binding.userOpenId,startTime,endTime,signal:ctx.signal});this.check(ctx,'calendar_read');
   return r.ok?{ok:true,data:{...r.data,calendarId,timeZone,scope:'owner_primary_availability_only'}}:r;
@@ -83,6 +84,7 @@ export class AgentTools {
   if(row&&row.params_sha!==digest(args))return denied('conflict');
   if(!row){this.db.prepare('INSERT INTO agent_calendar_operations VALUES (?,?,?,?,?,?,NULL,?,?,?,?)').run(accountKey,ctx.operationId,business,JSON.stringify(args),digest(args),randomUUID(),'prepared','not_started',this.now(),this.now());row=this.row(accountKey,ctx.operationId);}
   if(row.event_status==='prepared'){
+   this.check(ctx,'calendar_read',['calendar:calendar:read','calendar:calendar:readonly','calendar:calendar']);
    const cal=await this.adapter.getCalendar({calendarId:args.calendarId,signal:ctx.signal});this.calendarAllowed(args,ctx);if(!cal.ok)return{...cal,notDispatched:true};if(cal.data.type!=='primary'||cal.data.role!=='owner')return{...denied('unsupported'),notDispatched:true};
    this.check(ctx,'calendar_read',['calendar:calendar.free_busy:read','calendar:calendar:readonly','calendar:calendar']);
    const free=await this.adapter.freeBusy({userId:c.binding.userOpenId,startTime:args.startTime,endTime:args.endTime,signal:ctx.signal});c=this.calendarAllowed(args,ctx);this.check(ctx,'calendar_read');if(!free.ok)return{...free,notDispatched:true};

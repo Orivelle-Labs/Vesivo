@@ -32,7 +32,8 @@ export class AgentFeishuCli {
  }
  async getCalendar({calendarId,signal}={}){
   if(!calendar(calendarId))return fail();const r=await this.#call('GET',`/open-apis/calendar/v4/calendars/${encodeURIComponent(calendarId)}`,{signal});if(!r.ok)return r;
-  const c=r.data.calendar;if(c?.calendar_id!==calendarId||!['primary','shared'].includes(c.type)||!['owner','writer'].includes(c.role))return fail('permission');return ok({calendarId,type:c.type,role:c.role});
+  const c=r.data;if(c?.calendar_id!==calendarId||typeof c.type!=='string'||typeof c.role!=='string')return fail('protocol');
+  if(!['primary','shared'].includes(c.type)||!['owner','writer'].includes(c.role))return fail('permission');return ok({calendarId,type:c.type,role:c.role});
  }
  async freeBusy({userId,startTime,endTime,signal}={}){
   if(!user(userId)||!range(startTime,endTime))return fail();

@@ -2,7 +2,7 @@
 export type AgentAction = 'reply'|'search_documents'|'create_tasks'|'follow_up'|'calendar_read'|'calendar_create'|'calendar_invite';
 export type TaskStatus = 'queued'|'running'|'waiting_information'|'waiting_owner'|'paused'|'unknown'|'completed'|'failed'|'cancelled';
 export interface AgentBudget {maxModelCalls:number;maxToolCalls:number;maxTokens:number;maxDurationMs:number;maxWrites:number;maxFollowUps:number;followUpCooldownMs:number;activeHoursStart:number;activeHoursEnd:number}
-export interface AgentUsage {modelCalls:number;toolCalls:number;tokens:number;writes:number;unknownTokenReservations?:number;reportedPromptTokens?:number;reportedCompletionTokens?:number}
+export interface AgentUsage {modelCalls:number;toolCalls:number;tokens:number;writes:number;unknownTokenReservations?:number;unreportedModelCalls?:number;reportedPromptTokens?:number;reportedCompletionTokens?:number}
 export const DEFAULT_AGENT_BUDGET: AgentBudget = {maxModelCalls:20,maxToolCalls:40,maxTokens:20000,maxDurationMs:120000,maxWrites:6,maxFollowUps:2,followUpCooldownMs:60000,activeHoursStart:8,activeHoursEnd:22};
 export interface AgentPolicy {policyId:string;version:number;accountKey:string;chatId:string;enabled:boolean;revoked:boolean;takenOver:boolean;expiresAtMs:number;readGrantId:string;modelConsent:boolean;modelFingerprint:string;actions:AgentAction[];documentIds:string[];documentSources:Record<string,string>;disclosureDocumentIds:string[];calendarId:string|null;attendeeIds:string[];budget:AgentBudget;usage:AgentUsage;source:'owner_gui';createdAtMs:number}
 export type AgentPolicyInput = Pick<AgentPolicy,'chatId'|'enabled'|'expiresAtMs'|'readGrantId'|'modelConsent'|'actions'|'documentIds'|'documentSources'|'disclosureDocumentIds'|'calendarId'|'attendeeIds'|'budget'>;

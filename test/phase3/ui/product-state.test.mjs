@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { taskActivity, needsAttention, isTerminal, approvalFields, parseDocumentSources, withinTextLimit } from '../../../client/agent.ts';
+import { taskActivity, needsAttention, isTerminal, approvalFields, parseDocumentSources, withinTextLimit, tokenUsageLabels, memoryReferenceOptions } from '../../../client/agent.ts';
 
 test('unknown and accepted execution never present a task as completed', () => {
   assert.equal(taskActivity({ status: 'unknown', steps: [{ name: 'messages_reply', status: 'accepted' }] }), '结果待核对');
@@ -38,6 +38,23 @@ test('GUI length checks count UTF-8 bytes, including Chinese text and emoji', ()
   assert.equal(withinTextLimit('会'.repeat(81), 240), false);
   assert.equal(withinTextLimit('🗓️'.repeat(40), 240), false);
   assert.equal(withinTextLimit('a'.repeat(2000), 2000), true);
+});
+
+test('missing usage reports remain unknown while actual partial token fields are shown', () => {
+  const labels = tokenUsageLabels({ modelCalls: 1, toolCalls: 0, tokens: 0, writes: 0, unknownTokenReservations: 2048, reportedPromptTokens: 48, reportedCompletionTokens: 12 });
+  assert.ok(labels.includes('用量未完整报告'));
+  assert.ok(labels.includes('服务已报告输入 48 token'));
+  assert.ok(labels.includes('服务已报告输出 12 token'));
+  assert.ok(!labels.some(label => label.includes('token 0') || label.includes('2048')));
+  assert.ok(labels.some(label => label.includes('不代表实耗')));
+});
+
+test('memory editor retains inactive existing references as removable options', () => {
+  const options = memoryReferenceOptions([{ chatId: 'oc_active', name: '已选会话' }], ['oc_inactive', 'oc_missing', 'oc_active'], [{ chatId: 'oc_inactive', name: '旧会话' }]);
+  assert.equal(options.length, 3);
+  assert.deepEqual(options.find(option => option.chatId === 'oc_inactive'), { chatId: 'oc_inactive', name: '旧会话', selected: false });
+  assert.match(options.find(option => option.chatId === 'oc_missing').name, /oc_missing/);
+  assert.equal(options.find(option => option.chatId === 'oc_active').selected, true);
 });
 
  test('owner commitment approval includes exact completion condition and follow-up time', () => {

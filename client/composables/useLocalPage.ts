@@ -20,7 +20,7 @@ export function useLocalPage<T>(method: 'tasks.list' | 'memory.list', key: 'task
       }
     } finally { if (current === generation) loading.value = false; }
   }
-  watch(() => [client.snapshot?.connection.accountAlias, client.snapshot?.revision, client.snapshot?.data.bodyCount, client.snapshot?.data[count]] as const, (current, previous) => {
+  watch([() => client.snapshot?.connection.accountAlias, () => client.snapshot?.revision, () => client.snapshot?.data.bodyCount, () => client.snapshot?.data[count]], (current, previous) => {
     const changedAccount = current[0] !== previous?.[0];
     const deleted = (typeof current[2] === 'number' && typeof previous?.[2] === 'number' && current[2] < previous[2]) || (typeof current[3] === 'number' && typeof previous?.[3] === 'number' && current[3] < previous[3]);
     if (changedAccount || deleted) { generation++; items.value = []; offset.value = 0; total.value = current[3] ?? 0; loaded.value = false; }

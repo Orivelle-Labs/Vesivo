@@ -287,6 +287,9 @@ test('body deletion scrubs text and raw receipts while retaining UUID/unknown ID
   const operation = s.prepareOperation({ operationId: 'synthetic-unknown', chatId: CHAT, text: body, parentMessageId: null, authorization: { approvalId: 'synthetic-approval', text: body, accountKey: s.accountKey } });
   s.beginSend(operation.operationId); s.finishSend(operation.operationId, { status: 'unknown', platformMessageId: 'om_fixture_unknown_receipt', result: { data: { text: body } } });
   await h.pass('data.deleteBodies');
+  // Phase three holds global pause after body deletion; resuming never grants new quota.
+  assert.equal(h.service.snapshot().runtime.paused, true);
+  await h.pass('runtime.pause', { paused: false });
   const messages = (await h.pass('data.messages', { chatId: CHAT })).data.messages;
   assert.equal(messages.length, 1); assert.equal(messages[0].text, undefined); assert.equal(messages[0].bodyDeleted, true);
   const retained = s.getOperation(operation.operationId);

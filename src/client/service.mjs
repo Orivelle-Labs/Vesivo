@@ -2,7 +2,7 @@ import { join,isAbsolute } from 'node:path';
 import { mkdirSync,existsSync,readdirSync,unlinkSync,writeFileSync,chmodSync,rmSync } from 'node:fs';
 import { createHash,randomUUID } from 'node:crypto';
 import { ClientDatabase } from './database.mjs';
-import { ConnectionDriver,READ_SCOPES,TOOL_SCOPES } from './connection.mjs';
+import { ConnectionDriver,READ_SCOPES,TOOL_SCOPES,LEGACY_TOOL_SCOPES,missingToolScopes } from './connection.mjs';
 import { FeishuCli,runProcess } from '../cli/adapter.js';
 import { StateStore } from '../state/store.js';
 import { MessagePoller } from '../messages/poller.js';
@@ -10,6 +10,7 @@ import { AgentRuntime } from '../agent/runtime.mjs';
 import { AgentError } from '../agent/schema.mjs';
 import { AgentTools } from './agent-tools.mjs';
 import { AgentFeishuCli } from '../cli/agent-adapter.mjs';
+import { modelReady } from './native-model.mjs';
 import { bindingKey } from '../contracts.js';
 import { ACTIONS,INTERNAL,READ_ONLY,ClientError,fail,integer,stableId,object,validateRequest,canonical } from './schema.mjs';
 
@@ -52,6 +53,7 @@ export class ClientService {
  changed(){if(this.closed)return;this.persistence.set('connection',this.connection);this.bump();this.onState(this.snapshot());}
  adapterForBinding(){return this.adapter;}
  agentContext(){return {accountKey:this.activeKey,binding:this.binding(),verified:this.connection.identityState==='verified'&&this.connection.sharedStorageAccepted,paused:this.paused||this.maintenance||this.stopping,sleeping:this.sleeping,epoch:this.epoch,chats:this.chats(),scopeGranted:[...this.connection.scopeGranted],model:this.modelMetadata};}
+ taskUsageView(task){const unknown=this.db.prepare("SELECT COALESCE(SUM(reserved_tokens),0) n FROM agent_calls WHERE task_id=? AND (status<>'completed' OR (usage_json IS NOT NULL AND json_extract(usage_json,'$.known')=0))").get(task.taskId).n;return {...task,usage:{...task.usage,unknownTokenReservations:Math.max(task.usage.unknownTokenReservations??0,unknown)}};}
  store(key=this.activeKey){
   if(!key)return null;if(this.stores.has(key))return this.stores.get(key);
   const row=this.db.prepare('SELECT binding_json FROM accounts WHERE account_key=?').get(key);if(!row)return null;
@@ -69,8 +71,9 @@ export class ClientService {
  snapshot(){
   const s=this.activeKey?this.store():null;const count=(table,where='')=>s?s.db.prepare(`SELECT count(*) AS n FROM ${table} WHERE account_key=? ${where}`).get(s.accountKey).n:0;
   const agent=this.agent?.snapshot();
+  if(agent){agent.policies=agent.policies.map(p=>({...p,usage:{...p.usage,unknownTokenReservations:p.reservedTokens??0}}));agent.tasks=agent.tasks.map(t=>this.taskUsageView(t));}
   const grants=this.grants(),chats=this.chats();
-  const effective=agent?.enabled&&agent.status!=='paused'&&!this.paused&&!this.maintenance&&!this.stopping&&!this.sleeping&&this.connection.identityState==='verified'&&this.modelMetadata?.keyConfigured?agent.policies.filter(p=>p.enabled&&!p.revoked&&!p.takenOver&&p.expiresAtMs>this.now()&&p.modelConsent&&p.modelFingerprint===this.modelMetadata.fingerprint&&p.usage.modelCalls<p.budget.maxModelCalls&&p.usage.toolCalls<p.budget.maxToolCalls&&p.usage.tokens+(p.reservedTokens??0)<p.budget.maxTokens&&chats.some(c=>c.chatId===p.chatId&&c.selected&&!c.paused&&c.selectable&&c.decision==='allowed'&&(c.expiresAtMs===null||c.expiresAtMs>this.now())&&c.permissionRevision===p.chatRevision)&&grants.some(g=>g.grantId===p.readGrantId&&g.decision==='allowed'&&g.expiresAtMs>this.now()&&g.usage.some(u=>u.chatId===p.chatId&&u.windowsUsed<g.maxWindowsPerChat))):[];
+  const effective=agent?.enabled&&agent.status!=='paused'&&!this.paused&&!this.maintenance&&!this.stopping&&!this.sleeping&&this.connection.identityState==='verified'&&modelReady(this.modelMetadata)?agent.policies.filter(p=>p.enabled&&!p.revoked&&!p.takenOver&&p.expiresAtMs>this.now()&&p.modelConsent&&p.modelFingerprint===this.modelMetadata.fingerprint&&p.usage.modelCalls<p.budget.maxModelCalls&&p.usage.toolCalls<p.budget.maxToolCalls&&p.usage.tokens+(p.reservedTokens??0)<p.budget.maxTokens&&chats.some(c=>c.chatId===p.chatId&&c.selected&&!c.paused&&c.selectable&&c.decision==='allowed'&&(c.expiresAtMs===null||c.expiresAtMs>this.now())&&c.permissionRevision===p.chatRevision)&&grants.some(g=>g.grantId===p.readGrantId&&g.decision==='allowed'&&g.expiresAtMs>this.now()&&g.usage.some(u=>u.chatId===p.chatId&&u.windowsUsed<g.maxWindowsPerChat))):[];
   const sendAvailable=effective.some(p=>p.actions.includes('reply')&&p.usage.writes<p.budget.maxWrites)&&this.connection.scopeGranted.includes('im:message.send_as_user');
   const conn={...this.connection,scopeGranted:[...this.connection.scopeGranted],scopeMissing:[...this.connection.scopeMissing],refresh:{...this.connection.refresh},canOpenBrowser:!!this.ephemeral?.url&&this.ephemeral.expiresAtMs>this.now(),sendAvailable};
   conn.readReady=conn.identityState==='verified'&&conn.scopeGranted.includes('im:chat:read')&&conn.scopeGranted.includes('im:message')&&conn.scopeGranted.some(x=>['im:message.p2p_msg:get_as_user','im:message.group_msg:get_as_user'].includes(x));
@@ -104,7 +107,7 @@ export class ClientService {
  loginFailure(r){this.connection.oauthState=connectionFailureState(r);this.connection.reason=resultReason(r);if(r.missingScopes)this.connection.scopeMissing=r.missingScopes;this.changed();}
  launchConnection(task,context){this.connectionTask=this.track(task.catch(e=>{if(this.current(context.epoch,context.session)){if(this.connection.creationStarted&&this.connection.configState!=='ready')this.connection.configState='recovery_required';this.connection.oauthState=connectionFailureState(e);this.connection.reason=resultReason(e)+' 已保留同一准备记录，请先恢复已有结果。';this.changed();}}).finally(()=>{this.connectionTask=null;}));}
  async dispatch(method,p){
-  if(/^(agent\.|tasks\.|memory\.|approvals\.)/.test(method)){const data=await this.agent.handle(method,p);return READ_ONLY.has(method)?data:this.snapshot();}
+  if(/^(agent\.|tasks\.|memory\.|approvals\.)/.test(method)){const data=await this.agent.handle(method,p);if(method==='tasks.get')return this.taskUsageView(data);if(method==='tasks.list')return{...data,tasks:data.tasks.map(t=>this.taskUsageView(t))};return READ_ONLY.has(method)?data:this.snapshot();}
   switch(method){
    case 'snapshot':return this.snapshot();
    case 'connection.prepare':{
@@ -147,7 +150,7 @@ export class ClientService {
     this.requireIdentity();if(p.confirm!==true||!Array.isArray(p.capabilities)||!p.capabilities.length||p.capabilities.length>5||new Set(p.capabilities).size!==p.capabilities.length||p.capabilities.some(x=>!Object.hasOwn(TOOL_SCOPES,x)))fail('validation','请选择明确的工具能力并确认申请范围。');
     if(this.connectionTask)fail('conflict','当前连接确认仍在进行。');
     this.stop();const epoch=this.epoch,session=randomUUID(),controller=new AbortController();this.controllers.set('connection',controller);this.connection.sessionId=session;this.connection.identityState='unverified';this.connection.oauthState='polling';this.changed();
-    const toolScopeList=Object.values(TOOL_SCOPES).flat();const scopes=[...new Set([...READ_SCOPES,...this.connection.scopeGranted.filter(s=>toolScopeList.includes(s)),...p.capabilities.flatMap(c=>TOOL_SCOPES[c])])];
+    const toolScopeList=[...Object.values(TOOL_SCOPES).flat(),...LEGACY_TOOL_SCOPES];const scopes=[...new Set([...READ_SCOPES,...this.connection.scopeGranted.filter(s=>toolScopeList.includes(s)),...missingToolScopes(p.capabilities,this.connection.scopeGranted)])];
     this.launchConnection((async()=>{try{const r=await this.driver.beginLogin(controller.signal,scopes);if(!this.current(epoch,session))return;if(!r.ok){this.loginFailure(r);return;}if(r.type==='pending'){this.ephemeral={deviceCode:r.deviceCode,url:r.url,expiresAtMs:this.now()+r.expiresIn*1000};this.connection.oauthState='waiting_browser';this.connection.reason=null;this.changed();}else await this.applyLogin(r,{epoch,session,signal:controller.signal});}finally{if(this.controllers.get('connection')===controller)this.controllers.delete('connection');}})(),{epoch,session});break;
    }
    case 'connection.complete':{
@@ -183,7 +186,7 @@ export class ClientService {
    case 'data.eraseAll':if(p.confirm!=='ERASE_ALL_LOCAL_DATA')fail('permission','请明确确认彻底清除的后果。');await this.clearConfiguration(true);break;
    case 'native.bump':this.changed();break;
    case 'native.modelChanged':{
-    if(p.model!==null&&(!object(p.model)||Object.keys(p.model).some(k=>!['fingerprint','keyConfigured'].includes(k))||!/^[a-f0-9]{64}$/.test(p.model.fingerprint??'')||typeof p.model.keyConfigured!=='boolean'))fail('validation','原生模型元数据无效。');
+    if(p.model!==null&&(!object(p.model)||Object.keys(p.model).some(k=>!['fingerprint','keyConfigured','ready','protocol','hardOutputTokenLimit','requiresReportedUsage'].includes(k))||!/^[a-f0-9]{64}$/.test(p.model.fingerprint??'')||!['openai-chat-completions','codex-app-server',undefined].includes(p.model.protocol)||typeof(p.model.ready??p.model.keyConfigured)!=='boolean'||['ready','keyConfigured','hardOutputTokenLimit','requiresReportedUsage'].some(k=>Object.hasOwn(p.model,k)&&typeof p.model[k]!=='boolean')||p.model.protocol==='codex-app-server'&&(typeof p.model.ready!=='boolean'||p.model.hardOutputTokenLimit!==false||p.model.requiresReportedUsage!==true||Object.hasOwn(p.model,'keyConfigured'))))fail('validation','原生模型元数据无效。');
     this.stop();this.modelMetadata=p.model;this.changed();break;
    }
    case 'runtime.sleep':await this.sleep();break;

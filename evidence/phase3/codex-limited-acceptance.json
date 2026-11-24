@@ -1,0 +1,245 @@
+{
+  "schemaVersion": 1,
+  "phase": 3,
+  "recordedAt": "2026-11-23T16:06:00.136Z",
+  "status": "isolation_fixed_rebuilt_gui_waits_for_manual_unlock",
+  "authorization": {
+    "currentRoundApproved": true,
+    "scope": "local_codex_setup_and_fixed_test_only",
+    "originalSetupLimit": 3,
+    "previousSetupLimit": 6,
+    "currentSetupLimit": 12,
+    "setupEntriesConsumed": 7,
+    "setupEntriesRemaining": 5,
+    "inferenceEntryLimit": 3,
+    "inferenceEntriesConsumed": 0,
+    "timeWindowRestricted": false,
+    "perSetupTimeoutSeconds": 30,
+    "fixedInferenceNativeDeadlineSeconds": 15,
+    "fixedInferenceOverallLimitSeconds": 60,
+    "failuresConsumeEntries": true,
+    "stopAfterFirstInferenceSuccess": true,
+    "preselectedAvailableModelAccepted": true,
+    "acceptedGlobalInstructionAlias": "G1",
+    "acceptedGlobalInstructionSha256": "d47a5d3c1b49f42f7c3f71f76efa0f38e50c76d723a68a282f701d3e83c1a2fc",
+    "controlledPrivatePeerSelectedForLater": true,
+    "otherRealActionsAwaitUserNotice": true
+  },
+  "attempts": [
+    {
+      "entry": 1,
+      "method": "model.codex.inspect",
+      "source": "native",
+      "productSource": "0274f00c3fc35e6908c752981d189a59908bdcb8",
+      "nativeSha256": "54611adce51a09e29ec85dac751abfbc1fc38e7e4f1747ba2cd34c40fc11c9cb",
+      "result": "unsupported_local_configuration",
+      "compatibilityGap": "service_tier_string",
+      "inferenceSubmitted": false
+    },
+    {
+      "entry": 2,
+      "method": "model.codex.inspect",
+      "source": "native",
+      "productSource": "06280355800f51a2d47f55094716ff122bba689b",
+      "nativeSha256": "d3fb2ea21b7fec0ac7b43e47d3fc24a5e9b87864b3853681f2393ee7b0dd8e86",
+      "result": "unsupported_local_configuration",
+      "compatibilityGap": "known_root_tables",
+      "recordedOwnedProcessPathsConfirmedRequestedArtifact": true,
+      "inferenceSubmitted": false
+    },
+    {
+      "entry": 3,
+      "method": "model.codex.inspect",
+      "source": "native",
+      "productSource": "b8dd041d943154bbd60e355231703808ead471af",
+      "nativeSha256": "91ba72304854a1a680308e257c9af4f0ef02e3ffa8f6166bae8f4a60bded9866",
+      "result": "process_failed",
+      "compatibilityGap": "unsupported_remote_control_cli_flag",
+      "inferenceSubmitted": false
+    },
+    {
+      "entry": 4,
+      "method": "model.codex.inspect",
+      "source": "native",
+      "productSource": "e689536ee887c3b58e769cf3db03fb4502dd0318",
+      "nativeSha256": "4d3a9648178074e249fa4fbefaf8a33c45064e4d2a943fa72df637a005929b40",
+      "result": "unsupported",
+      "inferenceSubmitted": false
+    },
+    {
+      "entry": 5,
+      "method": "model.codex.inspect",
+      "source": "native",
+      "productSource": "97f097ad34a57d916eea85414d752fdcddce34d0",
+      "nativeSha256": "6f4fc20fec5acf0e0e749b580fdbbc416e9a2df9e7f6eb7b26fb704cc81d3435",
+      "result": "startup_probe_reported_error",
+      "inferenceSubmitted": false
+    },
+    {
+      "entry": 6,
+      "method": "private_startup_diagnostic",
+      "source": "main_private_helper",
+      "productionProfileSource": "97f097ad34a57d916eea85414d752fdcddce34d0",
+      "result": "startup_config_load_error",
+      "confirmedCause": "owned_empty_instruction_file_rejected_by_pinned_loader",
+      "startupOnly": true,
+      "stdioInitialized": false,
+      "inferenceSubmitted": false
+    },
+    {
+      "entry": 7,
+      "method": "model.codex.inspect",
+      "source": "native",
+      "productSource": "db0e05f675ce99cf3bf8ca6c57771bb1b1201125",
+      "nativeSha256": "0f0f45e36319f0f73cf45c17f220bdfd1eb30f2b32e5c3dda338e2bd4c82768a",
+      "result": "process_failed_stage_not_yet_known",
+      "inferenceSubmitted": false
+    }
+  ],
+  "configurationDiagnostic": {
+    "source": "authorized_passive_local_configuration_read",
+    "usesExistingProjectTomlDependency": true,
+    "startsCodexOrModelService": false,
+    "readsAuthenticationContents": false,
+    "rawConfigurationValuesPrinted": false,
+    "knownRootTableTypesValid": true,
+    "unknownRootKeysAfterFix": 0,
+    "defaultOrOpenaiRoute": true,
+    "builtInOpenaiOverridePresent": false,
+    "invalidMcpDefinitionCount": 0,
+    "forcedLoginConfigurationPresent": false,
+    "managedPreferencesForced": false
+  },
+  "fixes": {
+    "serviceTierCommit": "664ea99080db94e11cd7f74142fd9abc4986c47e",
+    "knownTablesCommit": "ad24cba4459c1abaf7ebeec606d86a3af6f31c7d",
+    "onlyKnownTypedKeysAccepted": true,
+    "unknownAndForcedLoginStillRejected": true,
+    "originalConfigurationNotWritten": true,
+    "configurationDigestBindingPreserved": true,
+    "openaiRouteAndExecutionGuardsUnchanged": true,
+    "staticConfigurationFailureGuidance": true,
+    "remoteControlEnvironmentCommit": "fa422e0",
+    "staticSetupStagesCommit": "1bb5327",
+    "nonemptyOwnedInstructionsCommit": "b657ca246f06b4de34ed26fa6bb2f0bef96fb56c",
+    "legacyEmptyInstructionsOverrideRetainedAndValid": true,
+    "historyAndEnvironmentIsolationCommit": "da62e6623ec3ac74cee746fee7f6c26b7164c4ed",
+    "staticProcessUiCommit": "9a6d4ead30cdab9a547f81b143a42ec33ea455ee",
+    "processFailureKindPreserved": true,
+    "preconfiguredRemoteEnvironmentRejectedWithoutReading": true
+  },
+  "artifact": {
+    "sourceCommit": "ac9ceb2770991e8947c576fd1b4c212ea6c07d94",
+    "alias": "codex_history_isolation_delivery",
+    "nativeSha256": "ef9a2459e1697d231fcb6d263c7977242ccfbc53de8735d24265e66ea19a2538",
+    "acceptanceCopySameNative": true,
+    "manifestSha256": "91db53f01596b83d7acf65001ec3d7e394ff690e794cf81a15122cac922c261a",
+    "runtimeResources": 27,
+    "reviewedWorkerSources": 18,
+    "architecture": "arm64",
+    "minimumSystemVersion": "15.0",
+    "deliveryHasTestEnvironment": false,
+    "previousArtifactsPreserved": true,
+    "signedOrNotarized": false
+  },
+  "verification": {
+    "rustDefault": {
+      "passed": 53,
+      "failed": 0,
+      "ignored": 1,
+      "uniqueCases": 54
+    },
+    "newRustCases": 10,
+    "sourceJavaScriptUnchangedSince300Passed": false,
+    "workerResourcesUnchangedSincePackaged3Passed": true,
+    "typecheckAndProductionAppBuildPassed": true,
+    "primaryAndIndependentStaticBundlePassed": true,
+    "independentCodeBlockers": 0,
+    "runtimeAndWorkerUnchangedSince300Passed": true,
+    "fullSourceSuiteNotRepeated": true,
+    "existingUiTargetedPassed": 6,
+    "typecheckPassed": true,
+    "newOsProfileVersion": "codex-581161ab-seatbelt-3",
+    "newOsFixture": {
+      "passed": 1,
+      "failed": 0,
+      "source": "actual_macos_project_synthetic_files_only",
+      "runsCodex": false,
+      "usesRealCredentials": false,
+      "lateRegularFileAndSymlinkDenied": true,
+      "historyReadStatAndDirectoryListingDenied": true,
+      "authorizedMetadataAndOwnedDatabaseReadable": true,
+      "priorForkExecWriteRestrictionsPreserved": true
+    },
+    "currentIndependentArtifactReview": "passed"
+  },
+  "sourceReview": {
+    "pinnedCommit": "581161ab41e643d942e1e1b5f561034060bf18e3",
+    "individualOfficialFilesFetchedAndVerified": true,
+    "oldResearchCacheIndexWasDifferentCommit": true,
+    "doesNotClaimEntireCacheIsPinned": true,
+    "desktopConclusionLimitedToReviewedProductionPaths": true
+  },
+  "actualCalls": {
+    "modelInference": 0,
+    "feishuIdentity": 0,
+    "feishuDiscovery": 0,
+    "feishuMessages": 0,
+    "feishuDocuments": 0,
+    "feishuCalendar": 0
+  },
+  "notRun": [
+    "successful_codex_login_model_catalog_and_save",
+    "fixed_actual_model_test",
+    "actual_dynamic_tool_roundtrip",
+    "real_feishu_three_scenarios",
+    "configured_task_memory_approval_takeover_gui",
+    "menu_bar_and_sleep_wake"
+  ],
+  "references": [
+    "docs/phase3/codex-limited-acceptance.md",
+    "docs/phase3/local-codex-review.md",
+    "docs/phase3/real-acceptance-plan.md"
+  ],
+  "diagnostics": {
+    "rawConfigurationAccountOrErrorOutputStored": false,
+    "fixedEnumAndBooleanClassificationOnly": true,
+    "oldHelperWasNotReusedAfterProfileChange": true,
+    "setupDiagnosticConsumesSameSetupLimit": true
+  },
+  "historyBackfillReview": {
+    "source": "independent_pinned_source_review_after_entry_seven",
+    "stdioStartupInitializesOwnedDatabase": true,
+    "mayScanExistingSessionsBeforeRpc": true,
+    "priorEntriesReachedThisStage": "unknown",
+    "oldHistoryReadingAuthorized": false,
+    "furtherStdioStartupPausedPendingIsolation": false,
+    "resolved": true,
+    "resolution": "explicit_os_history_read_denial_and_official_empty_backfill_in_owned_database",
+    "defaultDatabaseCompleteStateManuallyWritten": false,
+    "actualServiceCompatibilityAfterFix": "not_run_mac_locked"
+  },
+  "previousAttemptedArtifact": {
+    "sourceCommit": "db0e05f675ce99cf3bf8ca6c57771bb1b1201125",
+    "nativeSha256": "0f0f45e36319f0f73cf45c17f220bdfd1eb30f2b32e5c3dda338e2bd4c82768a"
+  },
+  "environmentStartupReview": {
+    "fixedPinnedSourceConfirmed": true,
+    "preflightRejectsAnyEnvironmentFilePresence": true,
+    "osDeniesLateFileAndAlias": true,
+    "onlyPassiveRealFileMetadataChecked": true,
+    "realEnvironmentFilePresentAtPassiveCheck": false,
+    "contentsRead": false,
+    "remoteConnectionsStartedByDiagnostic": false,
+    "priorGuiEntriesReachedEnvironmentManager": "unknown",
+    "remoteConnectionFromPriorGui": "not_observed"
+  },
+  "currentBlocker": {
+    "kind": "manual_mac_unlock_required",
+    "nextSetupEntryNotReserved": true,
+    "countsUnchangedWhileLocked": true,
+    "requiresRenewedTimeWindow": false,
+    "userRequestedEngineeringFirst": true,
+    "noRepeatedUnlockRequest": true
+  }
+}

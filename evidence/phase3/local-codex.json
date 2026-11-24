@@ -1,0 +1,170 @@
+{
+  "schemaVersion": 1,
+  "phase": 3,
+  "status": "engineering_verified_real_acceptance_pending",
+  "recordedAt": "2026-11-23T13:39:49Z",
+  "sourceCommit": "0274f00c3fc35e6908c752981d189a59908bdcb8",
+  "branch": "feature/vesivo-local-codex",
+  "artifact": {
+    "alias": "local_codex_delivery",
+    "version": "0.3.0",
+    "architecture": "arm64",
+    "minimumSystemVersion": "15.0",
+    "nativeSha256": "54611adce51a09e29ec85dac751abfbc1fc38e7e4f1747ba2cd34c40fc11c9cb",
+    "manifestSha256": "91db53f01596b83d7acf65001ec3d7e394ff690e794cf81a15122cac922c261a",
+    "runtimeResourceCount": 27,
+    "reviewedWorkerSources": 18,
+    "regularBundleFiles": 31,
+    "declaredExecutables": 3,
+    "nodeVersion": "24.18.0",
+    "feishuCliVersion": "1.0.100",
+    "deliveryHasTestEnvironment": false,
+    "acceptanceCopySameNativeAndResources": true,
+    "signedOrNotarized": false
+  },
+  "sourceTests": {
+    "source": "offline",
+    "tests": 300,
+    "passed": 300,
+    "failed": 0,
+    "cancelled": 0,
+    "skipped": 0,
+    "phaseOneAndTwoRetained": 154,
+    "phaseThree": 146
+  },
+  "rustTests": {
+    "source": "offline_and_fixed_loopback_service",
+    "uniqueCases": 44,
+    "defaultRun": {
+      "passed": 43,
+      "failed": 0,
+      "ignored": 1
+    },
+    "explicitOsProfileRun": {
+      "passed": 1,
+      "failed": 0,
+      "filteredOut": 43,
+      "profileVersion": "codex-581161ab-seatbelt-2",
+      "syntheticOnly": true,
+      "outsideOuterToolSandboxApproved": true,
+      "scratchWriteAllowed": true,
+      "exactAuthenticationTempRenameAndLocksAllowed": true,
+      "necessaryAliasWriteAllowed": true,
+      "outsidePluginAndCacheWritesDenied": true,
+      "otherExecutableAndGitDenied": true,
+      "sameAllowedExecutableForkDenied": true
+    }
+  },
+  "build": {
+    "source": "static",
+    "vueTypecheck": "passed",
+    "viteProduction": "passed",
+    "lockedOfflineArm64App": "passed",
+    "stylesheet": "index-D3jN2lhf.css"
+  },
+  "packagedWorker": {
+    "source": "offline",
+    "nodeAndWorkerFromDelivery": true,
+    "systemOnlyPath": true,
+    "passed": 3,
+    "failed": 0,
+    "cancelled": 0,
+    "skipped": 0,
+    "sourceSuiteSubsetRepeatedOnArtifact": true
+  },
+  "bundleReview": {
+    "source": "static_and_independent_review",
+    "primaryGatePassed": true,
+    "independentPassed": true,
+    "allResourceDigestsMatch": true,
+    "workerAndConfigurationEqualCurrentSource": true,
+    "compiledManifestMatches": true,
+    "onlyDeclaredFilesAndExecutables": true,
+    "symlinks": 0,
+    "developmentDynamicLibraries": 0,
+    "launchedDuringStaticReview": false
+  },
+  "nativeObservation": {
+    "source": "native",
+    "actualOS": "27.2.1",
+    "productionURL": "tauri://localhost",
+    "dataProfile": "new_project_isolated_directory",
+    "systemOnlyPath": true,
+    "accountConfigured": false,
+    "modelConfigured": false,
+    "globalPaused": true,
+    "settingsModes": [
+      "api",
+      "local_codex"
+    ],
+    "appearance": [
+      "light",
+      "dark"
+    ],
+    "fixedInstallationDetection": "chatgpt_bundled_codex_present",
+    "loginAccessConsentChecked": false,
+    "loginInspectionAndModelTestDisabled": true,
+    "closeWindowHidden": true,
+    "reactivationRestoredWindow": true,
+    "quitObserved": true,
+    "recordedWorkerPidAbsent": true,
+    "ownerLockRemoved": true,
+    "globalProcessCensusClaim": false,
+    "screenshots": "original_CUA_images_in_chat_not_exported",
+    "statusMenuAccessibilityProbe": {
+      "observedAt": "2026-11-23T13:49:47.030Z",
+      "applicationWindowAndRegularMenuExposed": true,
+      "statusBarItemExposedInSelectedAppTree": false,
+      "statusBarRestoreOrPauseExercised": false,
+      "quitObserved": true,
+      "ownerAssistanceStillRequired": true
+    }
+  },
+  "independentCodeReview": {
+    "complete": true,
+    "blockingOpen": 0,
+    "runtimeAgentReviewedNativeAndIntegration": true,
+    "nativeAgentReviewedRuntimeAndUI": true,
+    "uiAgentReviewedRuntimeUsage": true,
+    "doesNotReplaceRealAcceptance": true
+  },
+  "actualCalls": {
+    "codexLoginOrMetadataServiceStarts": 0,
+    "modelInference": 0,
+    "feishuIdentity": 0,
+    "feishuDiscovery": 0,
+    "feishuMessages": 0,
+    "feishuDocuments": 0,
+    "feishuCalendar": 0
+  },
+  "deviations": [
+    {
+      "id": "fixture_ancestor_boundary",
+      "observed": "One earlier preflight fixture traversed above its owned fixture root and may have read a real ancestor Codex configuration. Contents were not printed; no actual Codex service, Keychain or model was started.",
+      "fixCommit": "83b38aa",
+      "resolution": "Owned-root traversal and host-probe short circuit independently reviewed; synthetic parent-trap regression passed in final suite.",
+      "mustNotClaimNoRealConfigurationWasEverTouched": true
+    },
+    {
+      "id": "os_profile_initial_failure",
+      "observed": "Initial explicit OS case denied the intended authentication temporary write and rename; fork and forbidden writes were already denied.",
+      "fixCommit": "d00f8d7",
+      "resolution": "Exact regex quoting corrected; explicit case passed, then stronger same-executable fork case passed after 2f4f17d."
+    }
+  ],
+  "notRun": [
+    "actual_codex_login_and_service_compatibility",
+    "actual_subscription_inference_and_dynamic_tool_handoff",
+    "actual_feishu_document_commitment_and_meeting_scenarios",
+    "configured_task_memory_approval_takeover_gui",
+    "menu_bar_restore_with_owner",
+    "actual_sleep_wake",
+    "macos_15_host_execution"
+  ],
+  "references": [
+    "docs/phase3/local-codex-handoff.md",
+    "docs/phase3/local-codex-review.md",
+    "docs/phase3/real-acceptance-plan.md",
+    "docs/phase3/adr-002-local-codex.md"
+  ]
+}

@@ -18,6 +18,21 @@ test('document authority is rechecked after metadata wait before any body reques
  let live=true,calls=0;const a=create(async()=>{calls++;live=false;return env({document:{document_id:'doc_fixture000',title:'Fixture'}});});
  await assert.rejects(a.readDocument({documentId:'doc_fixture000',sourceUrl:source,assertAuthorized:()=>{if(!live)throw Error('Fixture revoked');}}),/revoked/);assert.equal(calls,1);
 });
+test('calendar get consumes the pinned flat calendar response through the fixed user endpoint',async()=>{
+ const calendarId='feishu.cn_fixture000@group.calendar.feishu.cn',calls=[];
+ // ac22a60a calendar.get responseBody is the calendar itself, unlike calendar.primary's nested entries.
+ const official={calendar_id:calendarId,summary:'Synthetic primary calendar',description:'Synthetic metadata',permissions:'private',color:-1,type:'primary',summary_alias:'',is_deleted:false,is_third_party:false,role:'owner'};
+ const a=create(async x=>{calls.push(x);return env(official);});
+ assert.deepEqual(await a.getCalendar({calendarId}),{ok:true,kind:'success',identity:'user',data:{calendarId,type:'primary',role:'owner'}});
+ assert.equal(calls.length,1);assert.deepEqual(calls[0].args,['api','GET',`/open-apis/calendar/v4/calendars/${encodeURIComponent(calendarId)}`,'--as','user','--format','json']);assert.equal(calls[0].input,undefined);
+});
+test('calendar get rejects a wrong wrapper or malformed binding as protocol rather than permission',async()=>{
+ const calendarId='feishu.cn_fixture000@group.calendar.feishu.cn',official={calendar_id:calendarId,type:'primary',role:'owner'};
+ for(const data of [{calendar:official},{},{...official,calendar_id:'another@group.calendar.feishu.cn'},{...official,type:null},{...official,role:null}]){
+  const r=await create(async()=>env(data)).getCalendar({calendarId});assert.equal(r.ok,false);assert.equal(r.kind,'protocol');
+ }
+ const denied=await create(async()=>env({...official,role:'reader'})).getCalendar({calendarId});assert.equal(denied.ok,false);assert.equal(denied.kind,'permission');
+});
 test('calendar creation and invitations are separate fixed requests with durable key, explicit notifications and ordinary user attendees',async()=>{
  const calls=[];const a=create(async x=>{calls.push(x);return env(x.args[2].endsWith('/attendees')?{}:{event:{event_id:'fixture_event_0'}});});
  const args={calendarId:'fixture@group.calendar.feishu.cn',summary:'合成会议',startTime:'2026-11-24T10:00:00+08:00',endTime:'2026-11-24T10:30:00+08:00',timeZone:'Asia/Shanghai',idempotencyKey:'00000000-0000-4000-8000-000000000000'};

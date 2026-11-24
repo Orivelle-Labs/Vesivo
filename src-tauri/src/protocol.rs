@@ -127,6 +127,19 @@ struct ModelTest {
 }
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CodexInspect {
+    pub installation_id: String,
+    pub confirm_local_access: bool,
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CodexSave {
+    pub inspection_id: String,
+    pub model: String,
+    pub accept_local_instructions: bool,
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct AgentBudget {
     max_model_calls: u32,
     max_tool_calls: u32,
@@ -385,6 +398,7 @@ pub fn validate_request(r: &ProductRequest) -> NativeResult<()> {
         | "connection.disconnect"
         | "data.deleteBodies"
         | "model.delete"
+        | "model.codex.detect"
         | "app.quit" => {
             decode::<Empty>(&r.params)?;
         }
@@ -510,6 +524,18 @@ pub fn validate_request(r: &ProductRequest) -> NativeResult<()> {
             let p: ModelTest = decode(&r.params)?;
             ensure(p.confirm_cost)?;
         }
+        "model.codex.inspect" => {
+            let p: CodexInspect = decode(&r.params)?;
+            ensure(p.confirm_local_access && crate::codex::known_installation(&p.installation_id))?;
+        }
+        "model.saveCodex" => {
+            let p: CodexSave = decode(&r.params)?;
+            ensure(
+                uuid::Uuid::parse_str(&p.inspection_id).is_ok()
+                    && p.accept_local_instructions
+                    && crate::codex::valid_model(&p.model),
+            )?;
+        }
         method
             if method.starts_with("agent.")
                 || method.starts_with("tasks.")
@@ -539,6 +565,42 @@ pub fn validate_request(r: &ProductRequest) -> NativeResult<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn codex_methods_require_explicit_local_consent_and_never_accept_paths_or_argv() {
+        assert!(validate_request(&request("model.codex.detect", json!({}))).is_ok());
+        for params in [json!({"path":"/bin/sh"}), json!({"args":["--version"]})] {
+            assert!(validate_request(&request("model.codex.detect", params)).is_err());
+        }
+        assert!(
+            validate_request(&request(
+                "model.codex.inspect",
+                json!({"installationId":"chatgpt-bundled-codex","confirmLocalAccess":true})
+            ))
+            .is_ok()
+        );
+        for params in [
+            json!({"installationId":"/bin/sh","confirmLocalAccess":true}),
+            json!({"installationId":"chatgpt-bundled-codex","confirmLocalAccess":false}),
+            json!({"installationId":"chatgpt-bundled-codex","confirmLocalAccess":true,"args":[]}),
+        ] {
+            assert!(validate_request(&request("model.codex.inspect", params)).is_err());
+        }
+        let proof = uuid::Uuid::new_v4().to_string();
+        assert!(
+            validate_request(&request(
+                "model.saveCodex",
+                json!({"inspectionId":proof,"model":"gpt-model","acceptLocalInstructions":true})
+            ))
+            .is_ok()
+        );
+        assert!(
+            validate_request(&request(
+                "model.saveCodex",
+                json!({"inspectionId":proof,"model":"gpt-model","acceptLocalInstructions":false})
+            ))
+            .is_err()
+        );
+    }
     fn request(method: &str, params: Value) -> ProductRequest {
         ProductRequest {
             request_id: "test-1".into(),

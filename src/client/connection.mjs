@@ -1,7 +1,13 @@
 import { cliEnvironment,runProcess,parseEnvelope } from '../cli/adapter.js';
 
 export const READ_SCOPES=['im:chat:read','im:message','im:message.p2p_msg:get_as_user','im:message.group_msg:get_as_user'];
-export const TOOL_SCOPES=Object.freeze({documents:['docx:document:readonly'],reply:['im:message.send_as_user'],calendar_read:['calendar:calendar.free_busy:read','calendar:calendar:readonly'],calendar_create:['calendar:calendar.event:create','calendar:calendar.event:read','calendar:calendar:readonly'],calendar_invite:['calendar:calendar.event:update','calendar:calendar.event:read']});
+export const TOOL_SCOPES=Object.freeze({documents:['docx:document:readonly'],reply:['im:message.send_as_user'],calendar_read:['calendar:calendar.free_busy:read','calendar:calendar:read'],calendar_create:['calendar:calendar.event:create','calendar:calendar.event:read','calendar:calendar:read'],calendar_invite:['calendar:calendar.event:update','calendar:calendar.event:read']});
+export const LEGACY_TOOL_SCOPES=Object.freeze(['calendar:calendar:readonly','calendar:calendar']);
+// Existing legacy grants remain usable; new requests prefer granular scopes.
+export function missingToolScopes(capabilities,currentScopes=[]){
+ const has=scope=>currentScopes.includes(scope)||scope.startsWith('calendar:')&&currentScopes.includes('calendar:calendar')||['calendar:calendar:read','calendar:calendar.free_busy:read','calendar:calendar.event:read'].includes(scope)&&currentScopes.includes('calendar:calendar:readonly');
+ return [...new Set(capabilities.flatMap(name=>TOOL_SCOPES[name]??[]))].filter(scope=>!has(scope));
+}
 const object=x=>!!x&&typeof x==='object'&&!Array.isArray(x);
 const scopes=x=>Array.isArray(x)&&x.every(s=>typeof s==='string'&&/^[a-z0-9_.:-]{1,120}$/.test(s));
 export function officialAuthorizationURL(value) {
@@ -46,7 +52,7 @@ export class ConnectionDriver {
   constructor({cliPath,configDir,runner=runProcess,credentialStore,request,now=Date.now}){Object.assign(this,{cliPath,configDir,runner,credentialStore,request,now});}
   invoke(args,signal,timeoutMs=30000,input=''){return this.runner({binaryPath:this.cliPath,args,env:cliEnvironment(this.configDir),cwd:this.configDir,input,signal,timeoutMs,maxOutputBytes:1024*1024});}
   async beginLogin(signal,requestedScopes=READ_SCOPES){
-   const allowed=new Set([...READ_SCOPES,...Object.values(TOOL_SCOPES).flat(),'offline_access']);
+   const allowed=new Set([...READ_SCOPES,...Object.values(TOOL_SCOPES).flat(),...LEGACY_TOOL_SCOPES,'offline_access']);
    if(!Array.isArray(requestedScopes)||!requestedScopes.length||requestedScopes.some(s=>!allowed.has(s)))return{ok:false,kind:'validation'};
    return parseLoginResult(await this.invoke(['auth','login','--no-wait','--json','--scope',[...new Set(requestedScopes)].join(' ')],signal));
   }

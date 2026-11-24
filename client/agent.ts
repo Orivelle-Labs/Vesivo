@@ -1,4 +1,4 @@
-import type { AgentAction, AgentApproval, AgentTask, TaskStatus } from '../shared/agent';
+import type { AgentAction, AgentApproval, AgentTask, AgentUsage, TaskStatus } from '../shared/agent';
 
 export const taskLabels: Record<TaskStatus, string> = { queued: '已排队', running: '正在推进', waiting_information: '等待补充信息', waiting_owner: '等待你决定', paused: '已暂停', unknown: '结果待核对', completed: '已完成', failed: '执行未完成', cancelled: '已取消' };
 export const actionLabels: Record<AgentAction, string> = { reply: '在原会话回复', search_documents: '查找指定资料', create_tasks: '建立本地待办', follow_up: '在原会话跟进', calendar_read: '读取指定日历空闲', calendar_create: '创建日程', calendar_invite: '通知并邀请参会人' };
@@ -10,6 +10,21 @@ export const dateLabel = (value: number | null | undefined) => typeof value === 
 export const localDateInput = (value: number) => new Date(value - new Date(value).getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
 export function parseIds(text: string) { return [...new Set(text.split(/[\s,，;；]+/u).map(s => s.trim()).filter(Boolean))]; }
 export const withinTextLimit = (text: string, maxBytes: number) => new TextEncoder().encode(text).byteLength <= maxBytes;
+export function tokenUsageLabels(usage: AgentUsage, maxTokens?: number) {
+  const incomplete = (usage.unknownTokenReservations ?? 0) > 0 || (usage.unreportedModelCalls ?? 0) > 0;
+  const labels = incomplete ? ['用量未完整报告'] : [`已报告 token ${usage.tokens}${maxTokens === undefined ? '' : ` / ${maxTokens}`}`];
+  if ((usage.unreportedModelCalls ?? 0) > 0) labels.push(`有 ${usage.unreportedModelCalls} 轮用量未报告`);
+  if (incomplete && usage.tokens > 0) labels.push(`已报告 token ${usage.tokens}`);
+  if (usage.reportedPromptTokens !== undefined) labels.push(`服务已报告输入 ${usage.reportedPromptTokens} token`);
+  if (usage.reportedCompletionTokens !== undefined) labels.push(`服务已报告输出 ${usage.reportedCompletionTokens} token`);
+  if (incomplete) labels.push(`未报告用量保留预算，不代表实耗${maxTokens === undefined ? '' : ` · token 设定值 ${maxTokens}`}`);
+  return labels;
+}
+export function memoryReferenceOptions(selected: {chatId:string;name:string}[], existingIds: string[], discovered: {chatId:string;name:string}[]) {
+  const options = selected.map(chat => ({ ...chat, selected: true }));
+  for (const chatId of existingIds) if (!options.some(chat => chat.chatId === chatId)) options.push({ chatId, name: discovered.find(chat => chat.chatId === chatId)?.name || `未选会话 · ${chatId}`, selected: false });
+  return options;
+}
 export function parseDocumentSources(text: string) {
   const sources: Record<string, string> = {};
   for (const entry of parseIds(text)) {
