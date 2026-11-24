@@ -1,7 +1,7 @@
 import { createHash,randomUUID } from 'node:crypto';
 import { SendService } from '../messages/send-service.js';
 import { canonical,fail } from './schema.mjs';
-import { validDocumentSource } from '../cli/agent-adapter.mjs';
+import { validDocumentSource,wikiSourceNode } from '../cli/agent-adapter.mjs';
 const digest=x=>createHash('sha256').update(JSON.stringify(canonical(x))).digest('hex');
 const result=(status,data)=>({ok:status==='verified',kind:status==='unknown'?'unknown':'success',status,data});
 const denied=(kind='permission')=>({ok:false,kind});
@@ -26,7 +26,7 @@ export class AgentTools {
   return c;
  }
  serialize(ctx,fn){const key=ctx.task.accountKey+':'+ctx.task.chatId;const prev=this.locks.get(key)??Promise.resolve();const next=prev.catch(()=>{}).then(fn);this.locks.set(key,next);return next.finally(()=>{if(this.locks.get(key)===next)this.locks.delete(key);});}
- documentAllowed(id,ctx){this.check(ctx,'search_documents',['docx:document:readonly','docx:document']);if(!ctx.policy.documentIds.includes(id)||!validDocumentSource(id,ctx.policy.documentSources?.[id]))fail('permission','文档不在本人选定的资料范围内。');}
+ documentAllowed(id,ctx){this.check(ctx,'search_documents',['docx:document:readonly','docx:document']);if(!ctx.policy.documentIds.includes(id)||!validDocumentSource(id,ctx.policy.documentSources?.[id]))fail('permission','文档不在本人选定的资料范围内。');if(wikiSourceNode(ctx.policy.documentSources[id])!==null)this.check(ctx,'search_documents',['wiki:node:read']);}
  async read(id,ctx){
   this.documentAllowed(id,ctx);const r=await this.adapter.readDocument({documentId:id,sourceUrl:ctx.policy.documentSources[id],signal:ctx.signal,assertAuthorized:()=>this.documentAllowed(id,ctx)});this.documentAllowed(id,ctx);
   if(r.ok){if(r.data.documentId!==id||r.data.sourceUrl!==ctx.policy.documentSources[id])return denied('protocol');this.db.prepare('INSERT INTO agent_document_access VALUES (?,?,?,?) ON CONFLICT(account_key,task_id,document_id) DO UPDATE SET content_sha=excluded.content_sha').run(ctx.task.accountKey,ctx.task.taskId,id,digest(r.data.content));}return r;
@@ -64,11 +64,16 @@ export class AgentTools {
   const r=await new SendService({adapter:this.messages,store:s,now:this.now}).reconcile(op.operationId,{signal:ctx.signal});this.check(ctx,null,['im:message']);return {...r,status:r.ok?'verified':'unknown',data:{operationId:op.operationId,platformMessageId:op.platformMessageId,status:r.ok?'verified':op.status},evidence:{operationId:op.operationId,platformMessageId:op.platformMessageId,chatId:op.chatId,parentMessageId:op.parentMessageId,level:r.ok?'platform_readback':'unverified'}};
  }
  async calendar_free_busy({calendarId,startTime,endTime,timeZone},ctx){
-  const c=this.check(ctx,'calendar_read',['calendar:calendar.free_busy:read','calendar:calendar:readonly','calendar:calendar']);if(calendarId!==ctx.policy.calendarId)return denied();
+  let c=this.check(ctx,'calendar_read',['calendar:calendar.free_busy:read','calendar:calendar:readonly','calendar:calendar']);if(calendarId!==ctx.policy.calendarId)return denied();const binding=digest(c.binding);
   this.check(ctx,'calendar_read',['calendar:calendar:read','calendar:calendar:readonly','calendar:calendar']);
-  const cal=await this.adapter.getCalendar({calendarId,signal:ctx.signal});this.check(ctx,'calendar_read');if(!cal.ok||cal.data.type!=='primary'||cal.data.role!=='owner')return denied('unsupported');
-  const r=await this.adapter.freeBusy({userId:c.binding.userOpenId,startTime,endTime,signal:ctx.signal});this.check(ctx,'calendar_read');
+  const cal=await this.adapter.getCalendar({calendarId,signal:ctx.signal});c=this.calendarReadContext(ctx,binding);if(!cal.ok||cal.data.type!=='primary'||cal.data.role!=='owner')return denied('unsupported');
+  const r=await this.adapter.freeBusy({userId:c.binding.userOpenId,startTime,endTime,signal:ctx.signal,verifiedOwnerPrimary:true});this.calendarReadContext(ctx,binding);
   return r.ok?{ok:true,data:{...r.data,calendarId,timeZone,scope:'owner_primary_availability_only'}}:r;
+ }
+ calendarReadContext(ctx,binding){
+  this.check(ctx,'calendar_read',['calendar:calendar:read','calendar:calendar:readonly','calendar:calendar']);
+  const c=this.check(ctx,'calendar_read',['calendar:calendar.free_busy:read','calendar:calendar:readonly','calendar:calendar']);
+  if(!c.binding||digest(c.binding)!==binding)fail('permission','本人连接绑定已变化，日历核对已停止。');return c;
  }
  row(accountKey,operationId){return this.db.prepare('SELECT * FROM agent_calendar_operations WHERE account_key=? AND operation_id=?').get(accountKey,operationId);}
  update(row,column,status,eventId=null){if(!['event_status','invite_status'].includes(column))throw Error('Invalid calendar state');this.db.prepare(`UPDATE agent_calendar_operations SET ${column}=?,event_id=COALESCE(?,event_id),updated_ms=? WHERE account_key=? AND operation_id=?`).run(status,eventId,this.now(),row.account_key,row.operation_id);return this.row(row.account_key,row.operation_id);}
@@ -84,10 +89,11 @@ export class AgentTools {
   if(row&&row.params_sha!==digest(args))return denied('conflict');
   if(!row){this.db.prepare('INSERT INTO agent_calendar_operations VALUES (?,?,?,?,?,?,NULL,?,?,?,?)').run(accountKey,ctx.operationId,business,JSON.stringify(args),digest(args),randomUUID(),'prepared','not_started',this.now(),this.now());row=this.row(accountKey,ctx.operationId);}
   if(row.event_status==='prepared'){
+   const binding=digest(c.binding);
    this.check(ctx,'calendar_read',['calendar:calendar:read','calendar:calendar:readonly','calendar:calendar']);
    const cal=await this.adapter.getCalendar({calendarId:args.calendarId,signal:ctx.signal});this.calendarAllowed(args,ctx);if(!cal.ok)return{...cal,notDispatched:true};if(cal.data.type!=='primary'||cal.data.role!=='owner')return{...denied('unsupported'),notDispatched:true};
-   this.check(ctx,'calendar_read',['calendar:calendar.free_busy:read','calendar:calendar:readonly','calendar:calendar']);
-   const free=await this.adapter.freeBusy({userId:c.binding.userOpenId,startTime:args.startTime,endTime:args.endTime,signal:ctx.signal});c=this.calendarAllowed(args,ctx);this.check(ctx,'calendar_read');if(!free.ok)return{...free,notDispatched:true};
+   c=this.calendarReadContext(ctx,binding);
+   const free=await this.adapter.freeBusy({userId:c.binding.userOpenId,startTime:args.startTime,endTime:args.endTime,signal:ctx.signal,verifiedOwnerPrimary:true});c=this.calendarAllowed(args,ctx);this.calendarReadContext(ctx,binding);if(!free.ok)return{...free,notDispatched:true};
    if(free.data.busy.some(x=>Date.parse(x.startTime)<Date.parse(args.endTime)&&Date.parse(x.endTime)>Date.parse(args.startTime)))return{...denied('conflict'),notDispatched:true};
    row=this.update(row,'event_status','executing');
    let r;try{this.calendarAllowed(args,ctx);r=await this.adapter.createEvent({...args,idempotencyKey:row.idempotency_key,signal:ctx.signal});}catch{r=denied('unknown');r.resultUnknown=true;}

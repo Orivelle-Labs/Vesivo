@@ -1,8 +1,10 @@
 # 第三阶段构建与使用
 
-状态：API和本机Codex工程已实现，完整第三阶段未完成。源JS320/320保留未变来源，默认Rust64通过/1忽略，该未改OS例保留另行1/1通过来源；生产构建/静态包通过。随包worker3/3是同一源套件子集的产物验证，不累加。0.3.0不是阶段完成声明。实际较早原生观察为macOS27.2.1/arm64，最低声明15，没有另外实测15。
+状态：API及本机Codex工程和三个真实业务场景已完成，真实sleep/wake由本人明确改为非阻塞暂缓项并保留未运行，第三阶段已完成并显式合develop。最终运行来源7640951；源Node540/540全套新跑，Rust80通过/1原忽略保留cded同字节Rust来源，最终包内worker子集3/3不累加。完成依据是本轮实际证据与明确范围调整，不以0.3.0版本号代替验收。原生实测macOS27.2.1/arm64，最低声明15，未另实测15。
 
-最新核对计数、授权与缺口见[2026-11-24记录](real-preparation-20261124.md)。新增同运行期回收故障隔离，保留v4安装标识guard、两项ToolsV2投影及历史/远程环境隔离。当前产品源码3a4bcd6，交付`.local/deliverables-codex-reap-quarantine/Vesivo.app`，验收副本`.local/native-codex-quarantine-acceptance-app/Vesivo.app`，本轮数据`.local/real-acceptance-20261124/client`。后台已完成私聊/普通群各一窗空基线；新GUI尚未启动，模型仍未配置。早期包及失败账本均保留，各自摘要不混用。
+当前交付 `.local/deliverables-wait-history/Vesivo.app`，原生副本 `.local/native-wait-history-acceptance-app/Vesivo.app`，数据沿用 `.local/real-acceptance-20261124/client`。七项补权实际grant齐备；setup30/30、固定3/3已满，共同模型26/35、工具18/35。私聊120k/model12经GUI保存，已报告32419/冻结63418，模型12/12满；群模型11/24、工具10/10。最终全局暂停、代理关闭、自有SDK0。等待摘要和历史标签补丁已集成且独立审查0；最终公开记录独立终审0阻塞，sleep/wake保持未验收。当前摘要、历史证据边界见[本轮记录](real-preparation-20261124.md)首节。
+
+实现no-ff合并SHA：`3205b1484812e51b7743d35ccb6ad70b0d56577b`，其树与已验收功能分支完全相同；此次补记仅更新文档/证据，未重建或重做业务。
 
 ## 复现
 
@@ -15,15 +17,15 @@ node tools/phase2/acceptance.mjs --gate
 npm run assets:prepare
 DEVELOPER_DIR=/Library/Developer/CommandLineTools CARGO_HOME="$PWD/.local/cargo-home" CARGO_TARGET_DIR="$PWD/.local/target" cargo test --offline --locked --manifest-path src-tauri/Cargo.toml --lib
 DEVELOPER_DIR=/Library/Developer/CommandLineTools CARGO_HOME="$PWD/.local/cargo-home" CARGO_TARGET_DIR="$PWD/.local/target" npm run tauri -- build --bundles app --no-sign --ci -- --locked --offline
-node tools/phase3/acceptance-bundle.mjs .local/deliverables-codex-reap-quarantine/Vesivo.app
-node tools/phase3/acceptance.mjs --check
+node tools/phase3/acceptance-bundle.mjs .local/deliverables-wait-history/Vesivo.app
+node tools/phase3/acceptance.mjs --gate
 ```
 
 Tauri构建自己执行vue-tsc及生产前端构建，不需先重复一次。构建输出 `.local/target/release/bundle/macos/Vesivo.app`；当前交付、验收副本及隔离数据路径如上。旧API及Codex切片产物均保留。改变worker后必须先重新准备资产再构建。phase3 manifest schema2明确phase3，按 `config/phase3-assets.json` 只带18份经审阅源文件/固定工具，合计27项资源。原生嵌入摘要并拒额外文件、篡改、路径逃逸或symlink；phase2的schema1禁写/SendService排除和历史篡改测试保留。
 
-默认Rust检查中的OS沙箱例明确忽略，因为外层工具沙箱不支持再施加该profile。v4这一例已在工具沙箱外、仅用项目内合成目录另行通过；不能把分开运行写成默认65项全过或累加成66项。三个worker用例以包内Node运行 `test/phase2/worker-process.test.mjs`，环境 `VESIVO_TEST_PRODUCT_ROOT` 指向包内 `Contents/Resources/resources/worker` 且PATH仅`/usr/bin:/bin`；最终仅变更原生，资源与前一583025c包逐字一致，保留其产物3/3来源，不重复跑未变worker。
+默认Rust检查中的OS沙箱例明确忽略，因外层工具沙箱不支持再施加profile；该未改例保留早前项目内合成OS另行1/1来源，不累加81个唯一用例。三个worker用例以包内Node运行 `test/phase2/worker-process.test.mjs`，`VESIVO_TEST_PRODUCT_ROOT` 指向包内 `Contents/Resources/resources/worker`，PATH仅 `/usr/bin:/bin`，最终764包已新跑3/3。
 
-第三阶段gate的 `--check` 验结构/隐私；`--gate` 还要求真实模型、每个真实场景、原生交互/生命周期、p2p与普通群及独立审查。当前 `--gate` 应失败；这不是构建故障。历史两个gate通过只说明其冻结证据仍有效，不代表三阶段真实验收已完成。
+第三阶段gate的 `--check` 验结构/隐私；`--gate` 还要求真实模型、每个真实场景、原生交互/生命周期、p2p与普通群及独立审查。本人最新明确将真实sleep/wake调整为非阻塞暂缓项；该项保留not_run，其他原生要求及运行时睡眠守卫保持。最终独立复核0阻塞且三阶段严格gate已通过；详见[完成审计](completion-audit.md)。历史两个gate仅验证各自冻结证据，不替代本轮真实结果。
 
 ## 在GUI中使用
 
@@ -33,7 +35,7 @@ Tauri构建自己执行vue-tsc及生产前端构建，不需先重复一次。�
 
 模型可选API或本机Codex。API保存地址/模型/密钥；本机Codex先只检测程序，再经本人明确同意核对既有ChatGPT登录、配置/全局指令与可用模型，接受列明的指令来源后保存。不输入API Key、不复制token，重启需重新核对；当前只支持经审阅的精确版本与固定安装路径，兼容条件见[ADR 004](adr-002-local-codex.md)。保存与切换页签均不推理，最小测试另行确认。本机接入仍发送必要内容到其服务。
 
-配置后再审阅会话策略：动作、准确docx链接及独立披露名单、本人主日历稳定ID/参会人、模型上下文传输、期限和累计预算。首版最多10份docx/20位用户参会人；只读本人主日历忙闲，拒共享日历、群参会人、会议室或猜测ID。另启用自主代理并恢复全局活动，才会依当前有效许可持续调度。
+配置后再审阅会话策略：动作、准确docx或显式解析的单wiki链接及独立披露名单、本人主日历稳定ID/参会人、模型上下文传输、期限和累计预算。首版最多10份文档（含最多1个wiki来源）/20位用户参会人；只读本人主日历忙闲，拒共享日历、群参会人、会议室或猜测ID。另启用自主代理并恢复全局活动，才会依当前有效许可持续调度。
 
 概览输入框/任务页创建的是持久任务。第三方愿望要本人具体确认才成为本人承诺；时间到达只跟进，不表示完成。本人承诺只有实际后续交付依据或本人GUI确认才完成，发送催办不是交付。模型最终文字不替代已核验的外部结果。
 

@@ -128,6 +128,7 @@ async fn vesivo_call(app: tauri::AppHandle, request: ProductRequest) -> Value {
             "connection.authorizeTools",
             "connection.complete",
             "chats.discover",
+            "documents.resolveWiki",
         ]
         .contains(&request.method.as_str())
     {

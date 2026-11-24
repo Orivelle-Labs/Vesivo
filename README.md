@@ -2,13 +2,13 @@
 
 **连接你的数字世界。**
 
-个人 AI 智能代理。首发 Apple Silicon / macOS 15+，采用 Tauri 2 原生客户端、Vue 界面及随包运行组件。第三阶段已实现本机任务、记忆、受托策略、持续调度、模型工具循环、接管与恢复，真实模型工具闭环和三个真实飞书场景仍待验收，阶段尚未完成。
+个人 AI 智能代理。首发 Apple Silicon / macOS 15+，采用 Tauri 2 原生客户端、Vue界面及随包运行组件。第三阶段已实现任务、记忆、受托策略、持续调度、模型工具循环、接管与恢复；第三阶段已完成并显式合并develop。三个真实业务场景通过，真实睡眠唤醒经本人明确调整为非阻塞暂缓项，仍未运行。
 
-当前真实结果与缺口见[2026-11-24记录](docs/phase3/real-preparation-20261124.md)：本人已将核对总上限提高到30次，现用20/30；固定测试3/3不变。d668固定推理曾通过；1bf2378包已实际启动、核对/保存并执行一次受控业务诊断，返回静态stream_shape，工具/发送均0。模型累计5/20（3固定＋2业务失败），私聊阈值40000内原20000和本轮20000未知用量均保留冻结，已全局暂停。官方取消收尾事件的确定合同缺口已修复，5c0b35a新包完成构建与独立静态复核，尚未启动或真实重验；不认定该缺陷是实际唯一根因。三场景未通过，七项平台补权仍延期。
+当前结果见[2026-11-24记录](docs/phase3/real-preparation-20261124.md)：原私聊跟进一次后依据真实回执完成；唯一授权文档正文交回模型后，原私聊有来源回复已严格回查；原群实际选时后，唯一会议、既定邀请及结果消息均已核验，A/C由本人GUI确认收尾。会议为11月25日19:00–19:30 Asia/Shanghai，邀请仍待对方回应。最终应用全局暂停、代理关闭，63418未知用量冻结保留。
 
-第三阶段构建与使用见[开发说明](docs/phase3/development.md)，范围见[真实验收计划](docs/phase3/real-acceptance-plan.md)。较早切片另留[本机 Codex 交接](docs/phase3/local-codex-handoff.md)、[前七次Codex核对记录](docs/phase3/codex-limited-acceptance.md)和[API历史交接](docs/phase3/handoff.md)，其次数与摘要只代表各自截点。当前仍在功能分支，未合develop/main、未推送或发布。
+本机Codex接入使用兼容的既有ChatGPT登录并选择模型，无需API Key；保留原API模式，必要上下文仍会发送到所选服务。当前仅支持已审阅的固定官方安装/版本，已真实验证动态工具、平台结果回模型及三场景；兼容边界见[ADR](docs/phase3/adr-002-local-codex.md)。当前包来源7640951，Node540/540，Rust80通过/1原忽略（同源码历史来源），包内worker子集3/3不累加。
 
-已实现[本机 Codex 订阅接入](docs/phase3/adr-002-local-codex.md)，保留原API模式。用户可检测兼容的既有Codex、明确核对ChatGPT登录并选择模型，无需填写API Key；必要上下文仍发送到其服务。当前仅支持已审阅的固定官方安装/版本。真实固定推理已通过，两次真实业务工具链尝试被协议校验拒绝；尚不能保证动态工具业务或任意安装均可用。
+构建使用见[开发说明](docs/phase3/development.md)，授权与消耗见[真实验收计划](docs/phase3/real-acceptance-plan.md)，产物及剩余项见[当前交接](docs/phase3/local-codex-handoff.md)。历史切片[前七次Codex记录](docs/phase3/codex-limited-acceptance.md)和[API历史交接](docs/phase3/handoff.md)只代表各自截点。最终完成条件及实际合并见[逐项审计](docs/phase3/completion-audit.md)；实现no-ff合并SHA为`3205b1484812e51b7743d35ccb6ad70b0d56577b`，未合main、推送或发布。
 
 第二阶段历史构建说明见[开发说明](docs/phase2/development.md)，运行边界见[运行架构](docs/phase2/adr-001-runtime.md)，产物、实现与阶段边界见[第二阶段交接](docs/phase2/final-handoff.md)。原阶段结果与条件性缺口分别见[验收记录](docs/phase2/acceptance.md)和[验收总表](evidence/phase2/acceptance.json)，保持原样；其历史许可不延续到第三阶段。
 

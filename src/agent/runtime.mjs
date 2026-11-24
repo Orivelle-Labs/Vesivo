@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { codexProtocolDiagnostic } from '../client/native-model.mjs';
+import { validDocumentSource,wikiSourceNode } from '../cli/agent-adapter.mjs';
 import { AgentDatabase } from './database.mjs';
 import { AgentError,fail,fields,id,chatId,docId,attendeeId,calendarId,text,list,integer,object,digest,budget,DEFAULT_BUDGET,ACTIONS,TOOLS,TOOL_NAMES,TOOL_ACTION,EXTERNAL_TOOLS,WRITE_TOOLS,validateTool } from './schema.mjs';
 
@@ -92,9 +93,9 @@ export class AgentRuntime {
    if(args.sourceDocumentIds.some(x=>!Object.hasOwn(docs,x)))fail('permission','回复引用了本任务未实际读取的资料。');
    const readIds=Object.keys(docs);
    need(readIds.every(x=>p.disclosureDocumentIds.includes(x))&&args.sourceDocumentIds.every(x=>p.disclosureDocumentIds.includes(x)),'资料可读不代表可向此会话披露，请本人审阅具体正文与来源。','disclosure');
-   if(readIds.length&&(!args.sourceDocumentIds.length||args.sourceDocumentIds.some(x=>!args.text.includes(docs[x].sourceUrl))))fail('permission','资料回复必须包含实际读取且一致的来源链接。');
+   if(readIds.length&&(readIds.some(x=>!args.sourceDocumentIds.includes(x))||args.sourceDocumentIds.some(x=>!args.text.includes(docs[x].sourceUrl))))fail('permission','资料回复必须包含实际读取且一致的来源链接。');
    const urls=args.text.match(/https:\/\/[^\s<>）)]+/g)??[];
-   if(urls.some(url=>/\/docx\//.test(url)&&!sourceURLs(p).includes(url)))fail('permission','回复中包含无法核对的文档来源链接。');
+   if(urls.some(url=>/\/(?:docx|wiki)\//.test(url)&&!sourceURLs(p).includes(url)))fail('permission','回复中包含无法核对的文档来源链接。');
    if(task.trigger==='due') {
     need(p.actions.includes('follow_up'),'此策略未涵盖主动跟进，请本人审阅。','follow_up');
     const hour=new Date(this.now()).getHours();if(hour<p.budget.activeHoursStart||hour>=p.budget.activeHoursEnd)fail('permission','当前不在本人设定的跟进执行时段。');
@@ -165,7 +166,12 @@ export class AgentRuntime {
   const keys=['chatId','enabled','expiresAtMs','readGrantId','modelConsent','actions','documentIds','documentSources','disclosureDocumentIds','calendarId','attendeeIds','budget'];fields(p,keys);
   const c=this.#ownerAccount(),chat=this.#chat(p.chatId);if(typeof p.enabled!=='boolean'||typeof p.modelConsent!=='boolean'||!integer(p.expiresAtMs,this.now()+1,this.now()+30*86400000)||!id(p.readGrantId)||!list(p.actions,x=>ACTIONS.includes(x))||!list(p.documentIds,docId,10)||!list(p.disclosureDocumentIds,docId,10)||p.disclosureDocumentIds.some(x=>!p.documentIds.includes(x))||!list(p.attendeeIds,attendeeId,20)||(p.calendarId!==null&&!calendarId(p.calendarId)))fail('validation','代理策略需要完整、有限且一致的范围。');
   if(!object(p.documentSources)||Object.keys(p.documentSources).length!==p.documentIds.length||p.documentIds.some(d=>!Object.hasOwn(p.documentSources,d)))fail('validation','每份获准资料都需要本人提供的准确来源链接。');
-  for(const [d,url] of Object.entries(p.documentSources)){let u;try{u=new URL(url);}catch{fail('validation','文档来源链接无效。');}if(!p.documentIds.includes(d)||u.protocol!=='https:'||!(u.hostname==='feishu.cn'||u.hostname.endsWith('.feishu.cn'))||u.username||u.password||u.port||u.search||u.hash||u.pathname!==`/docx/${d}`||u.href!==url)fail('validation','文档来源须为准确的飞书 docx 链接。');}
+  for(const [d,url] of Object.entries(p.documentSources)){
+   let u;try{u=new URL(url);}catch{fail('validation','文档来源链接无效。');}
+   const directDocx=u.protocol==='https:'&&(u.hostname==='feishu.cn'||u.hostname.endsWith('.feishu.cn'))&&!u.username&&!u.password&&!u.port&&!u.search&&!u.hash&&u.pathname===`/docx/${d}`;
+   if(!p.documentIds.includes(d)||u.href!==url||!(directDocx||wikiSourceNode(url)!==null&&validDocumentSource(d,url)))fail('validation','文档来源须为规范的飞书 docx 或本人选定的 wiki 链接。');
+  }
+  if(Object.values(p.documentSources).filter(url=>wikiSourceNode(url)!==null).length>1)fail('validation','每个策略最多选择 1 个知识库来源。');
   const g=this.host.readGrants?.().find(x=>x.grantId===p.readGrantId);if(!g||g.decision!=='allowed'||!g.chatIds.includes(p.chatId)||g.expiresAtMs<this.now()||p.expiresAtMs>g.expiresAtMs)fail('permission','策略必须绑定当前会话的有效有限读取许可，不能晚于其期限。');
   if(!modelReady(c.model)||!c.model?.fingerprint)fail('permission','请先配置并核对模型，策略才能绑定具体模型与传输范围。');
   const old=this.storage.policy(c.accountKey,p.chatId);const value={...p,budget:budget(p.budget),policyId:old?.policyId??randomUUID(),version:(old?.version??0)+1,accountKey:c.accountKey,source:'owner_gui',revoked:false,takenOver:old?.takenOver??false,modelFingerprint:c.model.fingerprint,chatRevision:chat.permissionRevision??0,createdAtMs:old?.createdAtMs??this.now(),activatedAtMs:this.now(),usage:old?.usage??zeroUsage(),reservedTokens:old?.reservedTokens??0};
@@ -319,11 +325,12 @@ export class AgentRuntime {
   const codex=this.#context().model?.protocol==='codex-app-server',callId=randomUUID();let reserve;
   this.storage.transaction(()=>{
    const p=this.#base(task,policy,signal),remaining=p.budget.maxTokens-p.usage.tokens-(p.reservedTokens??0);
+   const current=this.storage.task(task.taskId),taskLimit=Object.hasOwn(p.budget,'maxTaskModelCalls')?p.budget.maxTaskModelCalls:8;
    // Codex reports usage after a bounded Vesivo inference turn. Freeze the
    // remaining allowance, not an estimate or a claim about its output-token cap.
    reserve=codex?remaining:totalBytes+2048+512;
-   if(p.usage.modelCalls>=p.budget.maxModelCalls||remaining<=0||reserve>remaining||task.usage.modelCalls>=8)fail('permission','模型请求或 token 预算已耗尽。');
-   p.usage.modelCalls++;p.reservedTokens=(p.reservedTokens??0)+reserve;this.storage.savePolicy(p);task.usage.modelCalls++;this.storage.saveTask(task);
+   if(p.usage.modelCalls>=p.budget.maxModelCalls||remaining<=0||reserve>remaining||!integer(taskLimit,1,24)||!integer(current?.usage?.modelCalls)||current.usage.modelCalls>=taskLimit)fail('permission','模型请求或 token 预算已耗尽。');
+   p.usage.modelCalls++;p.reservedTokens=(p.reservedTokens??0)+reserve;this.storage.savePolicy(p);task.usage.modelCalls=current.usage.modelCalls+1;this.storage.saveTask(task);
    this.db.prepare('INSERT INTO agent_calls VALUES (?,?,?,?,?,?,?,?)').run(callId,task.taskId,p.policyId,p.version,'running',reserve,codex?JSON.stringify({protocol:'codex-app-server',known:false,allowanceFrozen:true,reservedTokens:reserve}):null,this.now());
   });
   task.steps.push({stepId:callId,name:'model',status:'running',startedAtMs:this.now()});this.storage.saveTask(task);this.#changed();
@@ -407,7 +414,7 @@ export class AgentRuntime {
     if(args.status==='completed'&&(!args.completionMessageIds.length||source.length!==args.completionMessageIds.length||source.some(m=>!task.source.messageIds.includes(m.messageId))))fail('permission','完成任务必须关联实际后续信息，不能仅依据到期时间。');
     Object.assign(target,{title:args.title,dueAtMs:args.dueAtMs,completionCriteria:args.completionCriteria,status:args.status,reason:args.status==='completed'?'已根据关联后续消息确认交付。':'等待后续信息。',updatedAtMs:this.now(),result:args.status==='completed'?{summary:'交付完成依据已关联。',evidence:{messageIds:args.completionMessageIds}}:target.result});this.storage.saveTask(target);if(target.taskId===task.taskId)Object.assign(task,target);return{ok:true,data:{taskId:target.taskId,status:target.status},evidence:{messageIds:args.completionMessageIds}};
    }
-   case 'tasks_wait':task.status='waiting_information';task.reason=args.reason;task.dueAtMs=args.dueAtMs;task.updatedAtMs=this.now();this.storage.saveTask(task);return{ok:true,data:{status:task.status,dueAtMs:task.dueAtMs}};
+   case 'tasks_wait':task.status='waiting_information';task.reason=args.reason;task.dueAtMs=args.dueAtMs;task.result={summary:args.reason};task.updatedAtMs=this.now();this.storage.saveTask(task);return{ok:true,data:{status:task.status,dueAtMs:task.dueAtMs}};
    case 'memory_search':return{ok:true,data:{memories:this.#memories(task,args.query)}};
    case 'memory_remember':{
     const known=this.host.listMessages(task.chatId);if(args.sourceMessageIds.some(x=>!task.source.messageIds.includes(x)||!known.some(m=>m.messageId===x&&!m.bodyDeleted)))fail('permission','记忆只能引用当前任务实际可读的来源。');const contentDigest=digest({chatId:task.chatId,text:args.text});if(this.db.prepare('SELECT 1 FROM agent_memory_tombstones WHERE account_key=? AND content_digest=?').get(task.accountKey,contentDigest)||args.sourceMessageIds.some(source=>this.db.prepare('SELECT 1 FROM agent_memory_source_tombstones WHERE account_key=? AND chat_id=? AND message_id=?').get(task.accountKey,task.chatId,source)))return{ok:true,data:{saved:false,reason:'deleted_by_owner'}};

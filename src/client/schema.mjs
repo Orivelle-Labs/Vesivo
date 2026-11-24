@@ -7,6 +7,7 @@ export const FIELDS={
  snapshot:empty,'connection.prepare':['acceptSharedStorage'],'connection.start':['mode'],'connection.openBrowser':empty,'connection.complete':empty,'connection.confirmIdentity':empty,'connection.cancel':empty,'connection.disconnect':empty,
  'connection.authorizeTools':['capabilities','confirm'],
  'chats.discover':['chatType','pageToken'],'chats.update':['chatId','selected','paused','marker','actions','decision','expiresAtMs'],
+ 'documents.resolveWiki':['sourceUrl','confirm'],
  'reading.grant':['chatIds','earliestReadSec','expiresAtMs','maxWindowsPerChat','maxMessagesPerWindow','maxRequestsPerWindow','minIntervalMs'],'reading.revoke':['grantId'],'reading.run':['grantId','chatId'],
  'runtime.pause':['paused'],'preferences.save':['appearance','defaultMarker'],'data.messages':['chatId','offset','limit'],'data.operations':['offset','limit'],'data.deleteBodies':empty,'data.clearConfiguration':['confirm'],'data.eraseAll':['confirm'],
  'runtime.sleep':empty,'runtime.wake':empty,'runtime.shutdown':empty,'native.bump':empty,

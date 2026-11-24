@@ -9,7 +9,7 @@ import { MessagePoller } from '../messages/poller.js';
 import { AgentRuntime } from '../agent/runtime.mjs';
 import { AgentError } from '../agent/schema.mjs';
 import { AgentTools } from './agent-tools.mjs';
-import { AgentFeishuCli } from '../cli/agent-adapter.mjs';
+import { AgentFeishuCli,validDocumentSource,wikiSourceNode } from '../cli/agent-adapter.mjs';
 import { modelReady } from './native-model.mjs';
 import { bindingKey } from '../contracts.js';
 import { ACTIONS,INTERNAL,READ_ONLY,ClientError,fail,integer,stableId,object,validateRequest,canonical } from './schema.mjs';
@@ -147,7 +147,7 @@ export class ClientService {
     return {snapshot:this.snapshot(),effect:{openOfficialUrl:this.ephemeral.url}};
    }
    case 'connection.authorizeTools':{
-    this.requireIdentity();if(p.confirm!==true||!Array.isArray(p.capabilities)||!p.capabilities.length||p.capabilities.length>5||new Set(p.capabilities).size!==p.capabilities.length||p.capabilities.some(x=>!Object.hasOwn(TOOL_SCOPES,x)))fail('validation','请选择明确的工具能力并确认申请范围。');
+    this.requireIdentity();if(p.confirm!==true||!Array.isArray(p.capabilities)||!p.capabilities.length||p.capabilities.length>6||new Set(p.capabilities).size!==p.capabilities.length||p.capabilities.some(x=>!Object.hasOwn(TOOL_SCOPES,x)))fail('validation','请选择明确的工具能力并确认申请范围。');
     if(this.connectionTask)fail('conflict','当前连接确认仍在进行。');
     this.stop();const epoch=this.epoch,session=randomUUID(),controller=new AbortController();this.controllers.set('connection',controller);this.connection.sessionId=session;this.connection.identityState='unverified';this.connection.oauthState='polling';this.changed();
     const toolScopeList=[...Object.values(TOOL_SCOPES).flat(),...LEGACY_TOOL_SCOPES];const scopes=[...new Set([...READ_SCOPES,...this.connection.scopeGranted.filter(s=>toolScopeList.includes(s)),...missingToolScopes(p.capabilities,this.connection.scopeGranted)])];
@@ -167,6 +167,7 @@ export class ClientService {
    case 'connection.disconnect':this.stop();this.revokeAll();this.agent.clearConfiguration(false);this.paused=true;this.persistence.set('paused',true);this.connection.identityState='unverified';this.connection.oauthState='disconnected';delete this.connection.pendingBinding;this.connection.reason='本地连接已暂停，数据保留；未执行平台退出或撤权。';this.changed();break;
    case 'chats.discover':return this.discover(p);
    case 'chats.update':this.updateChat(p);break;
+   case 'documents.resolveWiki':return this.resolveWiki(p);
    case 'reading.grant':this.createGrant(p);break;
    case 'reading.revoke':if(!stableId(p.grantId))fail('validation','读取许可标识无效。');this.requireIdentity();this.db.prepare("UPDATE grants SET decision='revoked' WHERE grant_id=? AND account_key=?").run(p.grantId,this.activeKey);this.stop();this.changed();break;
    case 'reading.run':return this.readWindow(p);
@@ -223,6 +224,20 @@ export class ClientService {
   if(actual!==expected){this.stop();this.revokeAll();this.connection.identityState='mismatch';this.connection.reason='当前账号绑定已改变，旧范围已停止。';this.changed();fail('auth','账号绑定已改变，请恢复连接并确认本人身份。');}
   const scopes=Array.isArray(r.data.scopes)?r.data.scopes:[];
   if(JSON.stringify(scopes)!==JSON.stringify(this.connection.scopeGranted)){this.connection.scopeGranted=scopes;this.connection.scopeMissing=READ_SCOPES.filter(x=>!scopes.includes(x));this.connection.oauthState=this.connection.scopeMissing.length?'partial':'complete';this.changed();}
+ }
+ async resolveWiki(p){
+  this.requireIdentity();const nodeToken=wikiSourceNode(p.sourceUrl);
+  if(p.confirm!==true||!nodeToken)fail('validation','请明确选择一个规范的飞书知识库链接。');
+  const controller=new AbortController(),epoch=this.epoch,key=this.activeKey,id='document:'+randomUUID();
+  const current=()=>{if(controller.signal.aborted||epoch!==this.epoch||key!==this.activeKey||this.sleeping||this.maintenance||this.stopping)fail('process','资料解析已取消。');this.requireIdentity();if(!this.connection.scopeGranted.includes('wiki:node:read'))fail('permission','请先为当前本人连接授权知识库节点读取能力。');};
+  current();this.controllers.set(id,controller);
+  return this.track((async()=>{try{
+   await this.assertCurrentBinding(controller.signal);current();
+   const r=await this.agentTools.adapter.resolveWiki({sourceUrl:p.sourceUrl,signal:controller.signal,assertAuthorized:current});current();
+   if(!r?.ok)fail(r?.kind??'protocol',r?.kind==='unsupported'?'该知识库节点不是当前支持的新版文档。':safeError(r?.kind??'protocol').message);
+   const d=r.data;if(!object(d)||d.sourceType!=='wiki'||d.sourceUrl!==p.sourceUrl||d.nodeToken!==nodeToken||!validDocumentSource(d.documentId,d.sourceUrl)||typeof d.title!=='string'||d.title.length>1000)fail('protocol','资料解析未返回可核对的文档来源。');
+   return {documentId:d.documentId,sourceUrl:d.sourceUrl,sourceType:'wiki',nodeToken:d.nodeToken,title:d.title};
+  }finally{this.controllers.delete(id);this.changed();}})());
  }
  async discover(p){
   this.requireIdentity();if(!['p2p','group'].includes(p.chatType)||(p.pageToken!==undefined&&(typeof p.pageToken!=='string'||p.pageToken.length>8192)))fail('validation','会话分页参数无效。');

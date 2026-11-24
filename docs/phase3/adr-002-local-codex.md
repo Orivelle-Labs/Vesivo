@@ -1,6 +1,8 @@
 # ADR 004 — 本机 Codex 订阅接入
 
-状态：API/本机Codex工程已实现，真实接入仍在验收。核对上限12次、固定推理3次，无整体开发时间窗口；实际消耗、当前产物及未完成项以[2026-11-24记录](real-preparation-20261124.md)为准。Mac暂不能解锁，七项飞书平台补权由本人延期；工程/沙箱通过不能替代真实模型、动态工具或三个业务场景，不合develop。
+当前执行状态见[最终交接](local-codex-handoff.md)与[完成审计](completion-audit.md)。本文件中的“尚未获许可/未真实验证/下一构建”等为各条设计或研究写作时的历史状态，不能覆盖最终实测来源；本人最新将实际sleep/wake设为非阻塞暂缓项，不改变本文件运行时保护契约。最终集成分支为feature/vesivo-task-budget-control。
+
+状态：API/本机Codex工程已实现，固定推理、真实工具往返和回执场景已通过；文档实际正文已读但回复未完成，会议及真实sleep/wake仍在验收。当前许可setup总30、固定推理3（均按累计使用）、共同模型和工具各35；七项飞书补权已生效。实际产物、消耗和缺口以[2026-11-24记录](real-preparation-20261124.md)首节为准，不由历史工程截点替代。
 
 ## 路线与范围
 
@@ -38,9 +40,17 @@ f6c1358增加同一原生CodexRuntime的不可逆故障隔离：actual spawn、C
 
 不人为设`forced_login_method`来改变现有登录。已有不兼容的强制登录/工作区配置保守拒绝，实际account/read前后必须为ChatGPT及同一主体；不调用logout/revoke。除拒绝本身外，不清除或重置其他接入的登录状态。
 
+## 固定低推理强度规划（下一构建验收）
+
+受控规划每轮只作一个动态工具决定。为使该用途的推理强度可核对，固定版本使用仅自有子进程的 `model_reasoning_effort="low"` 覆盖，并在 `turn/start` 显式给 `effort:"low"`，不改宿主默认配置、模型或登录。它有望降低延迟，不保证在时限内完成，也不解释此前实际停止的唯一原因。60秒、usage冻结、首工具截断、取消/fence和确认回收保持。
+
+核对使用原有 `model/list` 返回的 `supportedReasoningEfforts[].reasoningEffort`，仅选定且明确支持low的同一模型可保存；缺失、畸形或不支持时静态拒绝，不换模型或回退默认。私有SavedCodex保存固定 `plannerEffort:"low"`，其完整序列化已参与指纹；旧记录可读但不能沿用旧就绪证明，须重新核对、接受既有指令来源并保存，依赖旧指纹的会话策略仍须本人重新审阅。公开IPC、sanitized模型目录和工具清单不增加旁路。
+
+固定官方依据：[turn/start effort](https://github.com/openai/codex/blob/581161ab41e643d942e1e1b5f561034060bf18e3/codex-rs/app-server-protocol/src/protocol/v2/turn.rs#L280)、[模型支持度](https://github.com/openai/codex/blob/581161ab41e643d942e1e1b5f561034060bf18e3/codex-rs/app-server-protocol/src/protocol/v2/model.rs#L132)。B另逐件核对该字段经turn_processor进入Responses reasoning的消费链；不能把混合版本研究缓存当精确581依据。新的源码/fixture和实际新包验收分别记录，不以旧真实调用给新档位盖章。
+
 ## 预算口径
 
-Codex 模式的 modelCalls 是 Vesivo 推理回合，不是上游 HTTP 次数。每任务8回合/16工具、策略累计回合/工具/写入、单回合最多60秒、任务总时长和输出字节硬限继续生效；不提供工具执行结果让Codex内部展开后续回合，不自动重试整个任务。锁定版内置openai provider忽略配置中的request_max_retries/stream_max_retries覆盖，不能声称已关闭其内部重试；以本机时间/字节/响应数与实际usage/未知冻结限制该回合。
+Codex 模式的 modelCalls 是 Vesivo 推理回合，不是上游 HTTP 次数。单任务累计回合默认8、本人可通过现有GUI/CAS明确设置1..24；与策略累计回合同时核验，跨等待、恢复和重启不重置。每次激活仍至多8回合，单任务16工具、策略累计工具/写入、单回合最多60秒、每次激活时长和输出字节界限继续生效；不提供工具执行结果让Codex内部展开后续回合，不自动重试整个任务。锁定版内置openai provider忽略配置中的request_max_retries/stream_max_retries覆盖，不能声称已关闭其内部重试；以本机时间/字节/响应数与实际usage/未知冻结限制该回合。
 
 锁定 App Server 暂无已证实的单轮输出 token 硬上限。此模式 token 是按真实报告用量停止下一回合的阈值，单轮可能超过，不能写成2048硬限或金额硬限。开始时冻结当前策略剩余 token 额度（非实际 token 估计/上界），有完整 usage 后释放冻结并累计真实值；缺失/失败则保留冻结并在新增工具效果前进入 waiting_owner。本人提高阈值并重新审阅策略才能授予新的可用额度，旧未知记录保留。API模式保留已有输出限制与预留语义。UI说明差异，不伪造token0或费用。
 

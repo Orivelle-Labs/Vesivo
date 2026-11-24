@@ -91,7 +91,7 @@ export const useClientStore = defineStore('client', () => {
     const requestId = crypto.randomUUID();
     const readsOnly = ['snapshot', 'data.messages', 'data.operations', 'tasks.get', 'tasks.list', 'memory.list'].includes(method);
     const alias = snapshot.value?.connection.accountAlias;
-    const accountBound = /^(agent\.|tasks\.|memory\.|approvals\.)/.test(method);
+    const accountBound = /^(agent\.|tasks\.|memory\.|approvals\.|documents\.)/.test(method);
     pending.value = [...pending.value, method];
     error.value = null;
     try {

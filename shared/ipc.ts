@@ -14,11 +14,12 @@ export interface CodexInstallation {installationId:string;displayName:string;exe
 export interface CodexInspection {installationId:string;executablePath:string;version:string;authState:'chatgpt'|'api_key'|'signed_out';compatible:boolean;models:{id:string;name:string;isDefault:boolean}[];inspectionId:string|null;expiresAtMs:number;reason:string|null;instructionSources:CodexInstructionSource[]}
 export interface ClientSnapshot {schemaVersion:2;revision:number;phase:3;autonomousEnabled:boolean;writesEnabled:boolean;runtime:{status:string;paused:boolean;sleeping:boolean;activeReads:number;nodeVersion:string;cliVersion:string};connection:Connection;chats:Chat[];readGrants:ReadGrant[];preferences:{appearance:Appearance;defaultMarker:boolean};data:{messageCount:number;bodyCount:number;operationCount:number;unknownCount:number;taskCount:number;memoryCount:number};model:ModelConfig|null;agent:AgentSnapshot}
 export interface MessageView {messageId:string;chatId:string;createTimeMs:number;msgType:string;text?:string;baseline:boolean;source:string;eligibleForReply:boolean;bodyDeleted?:boolean}
+export interface WikiDocumentResolution {documentId:string;sourceUrl:string;sourceType:'wiki';nodeToken:string;title:string}
 export interface MethodMap {
   'snapshot': Record<string,never>;
   'connection.prepare': {acceptSharedStorage:boolean};
   'connection.start': {mode:'create'|'restore'};
-  'connection.authorizeTools': {capabilities:('documents'|'reply'|'calendar_read'|'calendar_create'|'calendar_invite')[];confirm:true};
+  'connection.authorizeTools': {capabilities:('documents'|'wiki_nodes'|'reply'|'calendar_read'|'calendar_create'|'calendar_invite')[];confirm:true};
   'connection.openBrowser': Record<string,never>;
   'connection.complete': Record<string,never>;
   'connection.confirmIdentity': Record<string,never>;
@@ -26,6 +27,7 @@ export interface MethodMap {
   'connection.disconnect': Record<string,never>;
   'chats.discover': {chatType:'p2p'|'group';pageToken?:string};
   'chats.update': {chatId:string;selected:boolean;paused:boolean;marker:boolean;actions:Record<string,boolean>;decision:'allowed'|'denied'|'revoked';expiresAtMs:number|null};
+  'documents.resolveWiki': {sourceUrl:string;confirm:true};
   'reading.grant': {chatIds:string[];earliestReadSec:number;expiresAtMs:number;maxWindowsPerChat:number;maxMessagesPerWindow:number;maxRequestsPerWindow:number;minIntervalMs:number};
   'reading.revoke': {grantId:string};
   'reading.run': {grantId:string;chatId:string};

@@ -1,4 +1,5 @@
 import type { AgentAction, AgentApproval, AgentTask, AgentUsage, TaskStatus } from '../shared/agent';
+import type { WikiDocumentResolution } from '../shared/ipc';
 
 export const taskLabels: Record<TaskStatus, string> = { queued: '已排队', running: '正在推进', waiting_information: '等待补充信息', waiting_owner: '等待你决定', paused: '已暂停', unknown: '结果待核对', completed: '已完成', failed: '执行未完成', cancelled: '已取消' };
 export const actionLabels: Record<AgentAction, string> = { reply: '在原会话回复', search_documents: '查找指定资料', create_tasks: '建立本地待办', follow_up: '在原会话跟进', calendar_read: '读取指定日历空闲', calendar_create: '创建日程', calendar_invite: '通知并邀请参会人' };
@@ -25,17 +26,74 @@ export function memoryReferenceOptions(selected: {chatId:string;name:string}[], 
   for (const chatId of existingIds) if (!options.some(chat => chat.chatId === chatId)) options.push({ chatId, name: discovered.find(chat => chat.chatId === chatId)?.name || `未选会话 · ${chatId}`, selected: false });
   return options;
 }
-export function parseDocumentSources(text: string) {
+function documentLink(entry: string) {
+  let url: URL; try { url = new URL(entry); } catch { throw new Error('请填写完整的飞书文档或知识库链接，每行一项。'); }
+  const match = url.pathname.match(/^\/(docx|wiki)\/([A-Za-z0-9_-]{1,160})\/?$/);
+  if (url.protocol !== 'https:' || !(url.hostname === 'feishu.cn' || url.hostname.endsWith('.feishu.cn')) || url.username || url.password || url.port || !match) throw new Error('当前仅支持官方飞书 HTTPS 链接，路径应为 /docx/文档标识或 /wiki/节点标识。');
+  return { type: match[1], id: match[2], sourceUrl: `${url.origin}/${match[1]}/${match[2]}` };
+}
+function addDocumentSource(sources: Record<string, string>, id: string, sourceUrl: string) {
+  if (sources[id] && sources[id] !== sourceUrl) throw new Error('同一文档标识对应了不同来源，请保留本人已核对的原链接。');
+  sources[id] = sourceUrl;
+}
+export function parseDocumentLinks(text: string) {
   const sources: Record<string, string> = {};
+  let wikiSourceUrl: string | null = null;
   for (const entry of parseIds(text)) {
-    let url: URL; try { url = new URL(entry); } catch { throw new Error('请填写完整的飞书文档链接，每行一项。'); }
-    const match = url.pathname.match(/^\/docx\/([A-Za-z0-9_-]{1,160})\/?$/);
-    if (url.protocol !== 'https:' || !url.hostname.endsWith('.feishu.cn') || url.username || url.password || url.port || !match) throw new Error('当前仅支持官方飞书 HTTPS 文档链接，路径应为 /docx/文档标识。');
-    const normalized = `${url.origin}/docx/${match[1]}`;
-    if (sources[match[1]] && sources[match[1]] !== normalized) throw new Error('同一文档标识对应了不同来源，请保留本人已核对的原链接。');
-    sources[match[1]] = normalized;
+    const link = documentLink(entry);
+    if (link.type === 'wiki') {
+      if (wikiSourceUrl && wikiSourceUrl !== link.sourceUrl) throw new Error('单个会话策略最多选择一个知识库链接。');
+      wikiSourceUrl = link.sourceUrl;
+    } else addDocumentSource(sources, link.id, link.sourceUrl);
+  }
+  if (Object.keys(sources).length + (wikiSourceUrl ? 1 : 0) > 10) throw new Error('单个会话策略最多选择 10 份必要资料，包含最多一个知识库来源。');
+  return { sources, wikiSourceUrl };
+}
+function wikiResolution(value: unknown, sourceUrl: string): WikiDocumentResolution {
+  const link = documentLink(sourceUrl);
+  const result = value as Partial<WikiDocumentResolution> | null;
+  if (link.type !== 'wiki' || !result || result.sourceType !== 'wiki' || result.sourceUrl !== link.sourceUrl || result.nodeToken !== link.id || typeof result.documentId !== 'string' || !/^[A-Za-z0-9_-]{1,160}$/.test(result.documentId) || typeof result.title !== 'string') throw new Error('知识库解析结果与当前链接不一致，请重新核对。');
+  return { documentId: result.documentId, sourceUrl: result.sourceUrl, sourceType: 'wiki', nodeToken: result.nodeToken, title: result.title };
+}
+export function parseDocumentSources(text: string, options: { wikiResolution?: WikiDocumentResolution | null; savedDocumentSources?: Record<string, string> } = {}) {
+  const { sources, wikiSourceUrl } = parseDocumentLinks(text);
+  if (wikiSourceUrl) {
+    let documentId: string;
+    if (options.wikiResolution) documentId = wikiResolution(options.wikiResolution, wikiSourceUrl).documentId;
+    else {
+      const saved = Object.entries(options.savedDocumentSources ?? {}).filter(([, url]) => url === wikiSourceUrl);
+      if (saved.length !== 1 || !/^[A-Za-z0-9_-]{1,160}$/.test(saved[0][0])) throw new Error('请先显式解析当前知识库链接，再审阅资料范围。');
+      documentId = saved[0][0];
+    }
+    addDocumentSource(sources, documentId, wikiSourceUrl);
   }
   return sources;
+}
+export interface WikiSourceDraftContext { open: boolean; accountAlias: string | null | undefined; chatId: string; links: string }
+export function createWikiSourceResolver(context: () => WikiSourceDraftContext) {
+  let generation = 0;
+  return {
+    get revision() { return generation; },
+    invalidate() { generation++; },
+    async resolve(load: (sourceUrl: string, isCurrent: () => boolean) => Promise<unknown>): Promise<WikiDocumentResolution | null> {
+      const start = { ...context() };
+      if (!start.open || !start.accountAlias) return null;
+      const { wikiSourceUrl } = parseDocumentLinks(start.links);
+      if (!wikiSourceUrl) return null;
+      const request = ++generation;
+      const isCurrent = () => {
+        const current = context();
+        return request === generation && current.open && current.accountAlias === start.accountAlias && current.chatId === start.chatId && current.links === start.links;
+      };
+      let result: unknown;
+      try { result = await load(wikiSourceUrl, isCurrent); }
+      catch { if (!isCurrent()) return null; throw new Error('知识库解析未完成，请核对连接与权限后重试。'); }
+      if (!isCurrent() || result == null) return null;
+      const resolved = wikiResolution(result, wikiSourceUrl);
+      parseDocumentSources(start.links, { wikiResolution: resolved });
+      return resolved;
+    },
+  };
 }
 export function taskActivity(task: AgentTask) {
   if (task.status !== 'running') return taskLabels[task.status];

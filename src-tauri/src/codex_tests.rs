@@ -177,6 +177,155 @@ impl Drop for Fixture {
 }
 
 #[test]
+fn planner_low_effort_is_explicit_without_changing_the_model_catalog_or_single_tool_boundary() {
+    let f = Fixture::new("tool");
+    let home_config = f.root.join("codex-home/config.toml");
+    let original = b"model_reasoning_effort = \"high\"\n";
+    fs::write(&home_config, original).unwrap();
+    let saved = f.saved();
+    assert_eq!(serde_json::to_value(&saved).unwrap()["plannerEffort"], "low");
+    let before = f.runtime.preflight(INSTALLATION).unwrap();
+    for model in [None, Some(saved.model.as_str())] {
+        let scratch = Scratch::new(&f.root).unwrap();
+        let (_, overrides) = profile(&before, &scratch, model).unwrap();
+        assert_eq!(overrides["model_reasoning_effort"], "low");
+        if model.is_some() {
+            let catalog: Value = serde_json::from_slice(&fs::read(scratch.path.join("models.json")).unwrap()).unwrap();
+            assert_eq!(catalog["models"][0]["supported_reasoning_levels"], json!([]));
+            assert_eq!(catalog, sanitized_catalog("gpt-fixture"));
+        }
+        scratch.close().unwrap();
+    }
+    let response = f.runtime.run(&saved, &f.request(), f.runtime.job()).unwrap();
+    assert_eq!(response["usage"]["totalTokens"], 14);
+    assert_eq!(response["message"]["toolCalls"].as_array().unwrap().len(), 1);
+    let records = f.records();
+    let turn = records.iter().find(|r| r["request"]["method"] == "turn/start").unwrap();
+    assert_eq!(turn["request"]["params"]["model"], "gpt-fixture");
+    assert_eq!(turn["request"]["params"]["effort"], "low");
+    assert!(!records.iter().any(|r| r["request"]["id"] == "tool-request"));
+    assert_eq!(fs::read(home_config).unwrap(), original);
+    f.assert_reaped();
+}
+
+#[test]
+fn planner_low_effort_requires_the_selected_models_explicit_capability() {
+    for scenario in [
+        "planner-missing-capabilities",
+        "planner-null-capabilities",
+        "planner-object-capabilities",
+        "planner-empty-capabilities",
+        "planner-high-only",
+        "planner-unrelated-low",
+        "planner-string-capability",
+        "planner-invalid-level",
+        "planner-missing-description",
+        "planner-duplicate-low",
+    ] {
+        let f = Fixture::new(scenario);
+        let mut store = ModelStore::open_with_vault(
+            &f.root.join("native.sqlite"),
+            Arc::new(MemoryVault::default()),
+        ).unwrap();
+        store.codex = f.runtime.clone();
+        let result = store.inspect_codex(CodexInspect {
+            installation_id: INSTALLATION.into(),
+            confirm_local_access: true,
+        });
+        let error = match result {
+            Err(error) => error,
+            Ok(inspection) => {
+                assert_eq!(inspection["models"][0]["id"], "gpt-fixture");
+                assert_eq!(inspection["models"][0]["isDefault"], true);
+                let before = f.records().len();
+                let error = store.save_codex(CodexSave {
+                    inspection_id: inspection["inspectionId"].as_str().unwrap().into(),
+                    model: "gpt-fixture".into(),
+                    accept_local_instructions: true,
+                }).unwrap_err();
+                assert_eq!(f.records().len(), before, "unsupported selection spawned verify: {scenario}");
+                error
+            }
+        };
+        assert_eq!(error.kind, "unsupported", "{scenario}");
+        assert!(error.message.contains("低思考档位"), "{scenario}");
+        assert!(store.saved_codex().unwrap().is_none(), "{scenario}");
+        assert!(store.metadata().unwrap().is_null(), "{scenario}");
+        assert!(!f.records().iter().any(|r| matches!(r["request"]["method"].as_str(), Some("thread/start" | "turn/start"))));
+        f.assert_reaped();
+    }
+}
+
+#[tokio::test]
+async fn planner_low_effort_binds_legacy_configuration_proofs_and_model_fingerprints() {
+    let f = Fixture::new("tool");
+    let store = f.codex_store();
+    let old_fingerprint = store.fingerprint().unwrap().unwrap();
+    let mut legacy = serde_json::to_value(store.saved_codex().unwrap().unwrap()).unwrap();
+    assert_eq!(legacy["plannerEffort"], "low");
+    legacy.as_object_mut().unwrap().remove("plannerEffort");
+    let db = rusqlite::Connection::open(f.root.join("native.sqlite")).unwrap();
+    db.execute("UPDATE codex_config SET configuration=? WHERE id=1", [legacy.to_string()]).unwrap();
+    drop(db);
+    let saved = store.saved_codex().unwrap().unwrap();
+    assert!(saved.planner_effort.is_empty(), "old saved configurations remain readable");
+    assert_ne!(store.fingerprint().unwrap().as_deref(), Some(old_fingerprint.as_str()));
+    assert_eq!(store.metadata().unwrap()["ready"], false);
+    let before = f.records().len();
+    assert_eq!(f.runtime.verify(&saved).unwrap_err().kind, "unsupported");
+    assert_eq!(f.runtime.run(&saved, &f.request(), f.runtime.job()).unwrap_err().kind, "unsupported");
+    assert_eq!(f.records().len(), before, "legacy configuration started an SDK");
+
+    let inspection = store.inspect_codex(CodexInspect {
+        installation_id: INSTALLATION.into(), confirm_local_access: true,
+    }).unwrap();
+    let proof_id = inspection["inspectionId"].as_str().unwrap();
+    f.runtime.proofs.lock().unwrap().get_mut(proof_id).unwrap().saved.planner_effort.clear();
+    let before = f.records().len();
+    assert_eq!(f.runtime.take_proof(proof_id, "gpt-fixture").err().unwrap().kind, "unsupported");
+    assert_eq!(f.records().len(), before, "legacy proof started an SDK");
+
+    let inspection = store.inspect_codex(CodexInspect {
+        installation_id: INSTALLATION.into(), confirm_local_access: true,
+    }).unwrap();
+    store.save_codex(CodexSave {
+        inspection_id: inspection["inspectionId"].as_str().unwrap().into(),
+        model: "gpt-fixture".into(), accept_local_instructions: true,
+    }).unwrap();
+    assert_eq!(store.metadata().unwrap()["model"], "gpt-fixture");
+    assert_eq!(store.metadata().unwrap()["ready"], true);
+    assert_ne!(store.fingerprint().unwrap().as_deref(), Some(old_fingerprint.as_str()));
+    let mut old_request = f.request();
+    old_request.model_fingerprint = old_fingerprint;
+    let before = f.records().len();
+    assert_eq!(store.infer_codex(&old_request, &|| true, &AtomicBool::new(false)).await.unwrap_err().kind, "auth");
+    // The existing public wrapper gives cancellation precedence to a changed
+    // fingerprint after the await; do not change that priority for this profile.
+    assert_eq!(store.infer(old_request, || true).await.unwrap_err().kind, "process");
+    assert_eq!(f.records().len(), before, "old policy fingerprint started an SDK");
+    f.assert_reaped();
+}
+
+#[test]
+fn planner_low_effort_must_survive_effective_configuration_checks_before_context() {
+    let f = Fixture::new("tool");
+    let saved = f.saved();
+    for scenario in ["planner-effective-high", "planner-effective-missing"] {
+        f.scenario(scenario);
+        for error in [
+            f.runtime.inspect(INSTALLATION).unwrap_err(),
+            f.runtime.verify(&saved).unwrap_err(),
+            f.runtime.run(&saved, &f.request(), f.runtime.job()).unwrap_err(),
+        ] {
+            assert_eq!(error.kind, "unsupported", "{scenario}");
+            assert!(error.message.contains("有效配置"), "{scenario}");
+        }
+        assert!(!f.records().iter().any(|r| matches!(r["request"]["method"].as_str(), Some("thread/start" | "turn/start"))));
+        f.assert_reaped();
+    }
+}
+
+#[test]
 fn quarantine_after_simulated_unconfirmed_cleanup_blocks_proofs_ready_and_every_sdk_entry() {
     // Both one-shot and stdio acknowledgement failures are simulated only after
     // the real project-owned child and all pipe threads have safely exited.
@@ -1235,6 +1384,8 @@ case 'config/read':{
  // Fixed 581 ConfigToml -> ApiConfig.ToolsV2 retains only web_search here;
  // raw layer.config and full dotted leaf origins retain both CLI false values.
  const effective=copy(config);effective.tools={web_search:null};
+ if(scenario==='planner-effective-high')effective.model_reasoning_effort='high';
+ if(scenario==='planner-effective-missing')delete effective.model_reasoning_effort;
  const layers=[session],origins=Object.fromEntries(overrideKeys.map(key=>[key,{name:copy(session.name),version:session.version}]));
  if(scenario.startsWith('projection:')){
   const [,mutation,child]=scenario.split(':'),key='tools.'+child+'.enabled';
@@ -1264,7 +1415,21 @@ case 'config/read':{
 }
 case 'configRequirements/read':result(r,{requirements:scenario==='managed-race'||scenario==='routing-requirements'&&routingReady?{featureRequirements:{hooks:true}}:null});break;
 case 'account/read':accounts++;routingReady=true;if(scenario==='process-eof-final-account'&&accounts>1)process.exit(2);if(scenario==='hold-final-account'&&accounts>1){fs.writeFileSync(root+'/buffered-plan-ready','synthetic');break;}if(scenario==='late-duplicate-completion'&&accounts>1)done();if(scenario==='cancel-after-end'&&accounts>1)cancelOutput();if(scenario==='routing-ready')notify('account/updated',{authMode:'chatgpt',reason:'workspaceRoutingReady'});result(r,{account:{type:scenario==='api-key'?'apiKey':'chatgpt',email:'fixture@example.invalid',planType:'pro'},userId:scenario==='subject-missing'?null:scenario==='auth-change'&&accounts>1?'changed-user':'fixture-user',requiresOpenaiAuth:true,workspaceRouting:{chatgptAccountId:'workspace_fixture',backendOrigin:'https://chatgpt.com',accountRoutingOverride:'default'}});break;
-case 'model/list':result(r,{data:[{id:'display-id',model:'gpt-fixture',displayName:'Fixture model',hidden:false,isDefault:true}],nextCursor:null});break;
+case 'model/list':{
+ const low={reasoningEffort:'low',description:'Synthetic lower effort'},high={reasoningEffort:'high',description:'Synthetic higher effort'};
+ const model={id:'display-id',model:'gpt-fixture',displayName:'Fixture model',hidden:false,isDefault:true,supportedReasoningEfforts:[low,high],defaultReasoningEffort:'high'},models=[model];
+ if(scenario==='planner-missing-capabilities'){delete model.supportedReasoningEfforts;model.defaultReasoningEffort='low';}
+ if(scenario==='planner-null-capabilities')model.supportedReasoningEfforts=null;
+ if(scenario==='planner-object-capabilities')model.supportedReasoningEfforts={reasoningEffort:'low'};
+ if(scenario==='planner-empty-capabilities')model.supportedReasoningEfforts=[];
+ if(scenario==='planner-high-only'||scenario==='planner-unrelated-low')model.supportedReasoningEfforts=[high];
+ if(scenario==='planner-unrelated-low')models.push({...model,id:'other-display',model:'gpt-other',isDefault:false,supportedReasoningEfforts:[low]});
+ if(scenario==='planner-string-capability')model.supportedReasoningEfforts=['low'];
+ if(scenario==='planner-invalid-level')model.supportedReasoningEfforts=[{reasoningEffort:true,description:'Synthetic invalid level'}];
+ if(scenario==='planner-missing-description')model.supportedReasoningEfforts=[{reasoningEffort:'low'}];
+ if(scenario==='planner-duplicate-low')model.supportedReasoningEfforts=[low,low];
+ result(r,{data:models,nextCursor:null});break;
+}
 case 'thread/start':if(scenario==='thread-account-change')notify('account/updated',{authMode:'chatgpt',reason:null});result(r,{thread:{id:thread}});break;
 case 'turn/start':result(r,{turn:{id:turn,status:'inProgress'}});if(scenario==='hang')break;if(scenario==='wire-shape'){emit([]);break;}if(scenario==='byte-limit'){emit({method:'fixture/ignored',params:{private:'x'.repeat(262145)}});break;}if(scenario==='event-limit'){for(let i=0;i<1100;i++)notify('fixture/ignored',{});break;}if(scenario==='final'){done();notify('item/completed',{threadId:thread,turnId:turn,item:{id:'message_fixture',type:'agentMessage',text:'Done.',phase:'final_answer'}});notify('turn/completed',{threadId:thread,turn:{id:turn,status:'completed'}});break;}if(scenario==='cancel-no-tool')cancelOutput();if(scenario==='usage-first'){done();tool();}else{tool();if(scenario==='cancel-early'||scenario==='cancel-forged-state')cancelOutput();if(scenario==='exit-before-usage')process.exit(0);if(scenario==='missing-completion'){notify('turn/completed',{threadId:thread,turn:{id:turn,status:'completed'}});break;}if(scenario==='duplicate-tool')tool();done();if(scenario==='double-completion')done();}break;
 case 'turn/interrupt':result(r,{});notify('item/completed',{threadId:thread,turnId:turn,item:{id:'call_fixture',type:'dynamicToolCall',namespace:null,tool:'documents_search',arguments:{query:'approved document'},status:'failed',contentItems:[],success:false,durationMs:1}});if(scenario!=='cancel-after-end')cancelOutput();if(scenario==='cancel-duplicate')cancelOutput();notify('turn/completed',{threadId:thread,turn:{id:turn,status:scenario==='wrong-terminal'?'completed':'interrupted'}});break;

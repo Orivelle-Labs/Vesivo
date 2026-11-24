@@ -31,11 +31,18 @@ pub(crate) const MAX_LINE: usize = 262144;
 pub(crate) const MAX_BYTES: usize = 1048576;
 pub(crate) const MAX_EVENTS: usize = 1024;
 const PROOF_MS: u64 = 300000;
+const PLANNER_EFFORT: &str = "low";
 
 fn unsupported() -> NativeError {
     NativeError::new(
         "unsupported",
         "此本机 Codex 的版本或配置无法满足受限接入要求，请继续使用 API 或核对本机设置。",
+    )
+}
+fn unsupported_planner_effort() -> NativeError {
+    NativeError::new(
+        "unsupported",
+        "所选模型未明确支持 Vesivo 固定的低思考档位，请重新核对并保存当前模型。",
     )
 }
 fn unsupported_configuration() -> NativeError {
@@ -224,6 +231,9 @@ pub struct SavedCodex {
     pub executable_path: String,
     pub version: String,
     pub model: String,
+    // Older configurations remain readable, but cannot reuse readiness/proofs.
+    #[serde(default)]
+    pub planner_effort: String,
     pub binary_digest: String,
     pub config_digest: String,
     pub subject_digest: String,
@@ -233,6 +243,7 @@ pub struct SavedCodex {
 pub struct Inspection {
     pub saved: SavedCodex,
     pub models: BTreeSet<String>,
+    pub low_effort_models: BTreeSet<String>,
     pub expires_at_ms: u64,
 }
 pub struct CodexRuntime {
@@ -540,6 +551,7 @@ impl CodexRuntime {
         }
         let mut models = Vec::new();
         let mut ids = BTreeSet::new();
+        let mut low_effort_models = BTreeSet::new();
         for m in raw_models {
             if m["hidden"] == true {
                 continue;
@@ -550,6 +562,9 @@ impl CodexRuntime {
                 .ok_or_else(unsupported)?;
             if !ids.insert(id.to_owned()) {
                 return Err(invalid());
+            }
+            if model_supports_planner_effort(m)? {
+                low_effort_models.insert(id.to_owned());
             }
             let name = m["displayName"]
                 .as_str()
@@ -577,6 +592,7 @@ impl CodexRuntime {
             executable_path: before.executable.to_string_lossy().into_owned(),
             version: VERSION.into(),
             model: String::new(),
+            planner_effort: PLANNER_EFFORT.into(),
             binary_digest: before.binary_digest,
             config_digest: before.config_digest,
             subject_digest: subject,
@@ -594,6 +610,7 @@ impl CodexRuntime {
                 Inspection {
                     saved,
                     models: ids,
+                    low_effort_models,
                     expires_at_ms: expires,
                 },
             );
@@ -610,6 +627,11 @@ impl CodexRuntime {
         })?;
         if proof.expires_at_ms <= now_ms() || !proof.models.contains(model) {
             return Err(changed());
+        }
+        if proof.saved.planner_effort != PLANNER_EFFORT
+            || !proof.low_effort_models.contains(model)
+        {
+            return Err(unsupported_planner_effort());
         }
         let current = self.preflight(&proof.saved.installation_id)?;
         if current.binary_digest != proof.saved.binary_digest
@@ -685,6 +707,9 @@ impl CodexRuntime {
             || !valid_model(&saved.model)
         {
             return Err(unsupported());
+        }
+        if saved.planner_effort != PLANNER_EFFORT {
+            return Err(unsupported_planner_effort());
         }
         let current = self
             .preflight(&saved.installation_id)
@@ -782,7 +807,7 @@ impl CodexRuntime {
             encode_transcript(&transcript)?
         );
         phase = RunPhase::TurnStart;
-        let turn=process.request(5,"turn/start",json!({"threadId":thread_id,"input":[{"type":"text","text":text,"text_elements":[]}],"environments":[],"approvalPolicy":"never","sandboxPolicy":{"type":"readOnly"},"model":saved.model}))?;
+        let turn=process.request(5,"turn/start",json!({"threadId":thread_id,"input":[{"type":"text","text":text,"text_elements":[]}],"environments":[],"approvalPolicy":"never","sandboxPolicy":{"type":"readOnly"},"model":saved.model,"effort":PLANNER_EFFORT}))?;
         let turn_id = turn["turn"]["id"]
             .as_str()
             .filter(|s| safe_id(s))
@@ -1041,6 +1066,7 @@ fn profile(
         ("include_apps_instructions", json!(false)),
         ("include_collaboration_mode_instructions", json!(false)),
         ("model_provider", json!("openai")),
+        ("model_reasoning_effort", json!(PLANNER_EFFORT)),
         ("history.persistence", json!("none")),
         ("analytics.enabled", json!(false)),
         ("feedback.enabled", json!(false)),
@@ -1100,6 +1126,25 @@ fn sanitized_catalog(model: &str) -> Value {
     // Pinned ModelsResponse requires Some instruction source, even empty text.
     // The owned instruction file and explicit thread base retain precedence.
     json!({"models":[{"slug":model,"display_name":model,"description":null,"supported_reasoning_levels":[],"shell_type":"disabled","visibility":"list","supported_in_api":true,"priority":0,"availability_nux":null,"upgrade":null,"model_messages":null,"base_instructions":"","include_skills_usage_instructions":false,"include_plugin_usage_instructions":false,"include_apps_usage_instructions":false,"support_verbosity":false,"default_verbosity":null,"apply_patch_tool_type":null,"truncation_policy":{"mode":"bytes","limit":24000},"context_window":null,"max_context_window":null,"auto_compact_token_limit":1000000000i64,"experimental_supported_tools":[],"supports_search_tool":false,"supports_experimental_context":false,"node_repl_disabled":true}]})
+}
+fn model_supports_planner_effort(model: &Value) -> NativeResult<bool> {
+    let levels = model["supportedReasoningEfforts"]
+        .as_array()
+        .ok_or_else(unsupported_planner_effort)?;
+    let mut efforts = BTreeSet::new();
+    for level in levels {
+        let effort = level["reasoningEffort"]
+            .as_str()
+            .filter(|s| !s.trim().is_empty())
+            .ok_or_else(unsupported_planner_effort)?;
+        if !level.is_object()
+            || !level["description"].is_string()
+            || !efforts.insert(effort)
+        {
+            return Err(unsupported_planner_effort());
+        }
+    }
+    Ok(efforts.contains(PLANNER_EFFORT))
 }
 #[derive(Clone)]
 pub struct Preflight {

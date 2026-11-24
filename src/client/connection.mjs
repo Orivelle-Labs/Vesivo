@@ -1,7 +1,7 @@
 import { cliEnvironment,runProcess,parseEnvelope } from '../cli/adapter.js';
 
 export const READ_SCOPES=['im:chat:read','im:message','im:message.p2p_msg:get_as_user','im:message.group_msg:get_as_user'];
-export const TOOL_SCOPES=Object.freeze({documents:['docx:document:readonly'],reply:['im:message.send_as_user'],calendar_read:['calendar:calendar.free_busy:read','calendar:calendar:read'],calendar_create:['calendar:calendar.event:create','calendar:calendar.event:read','calendar:calendar:read'],calendar_invite:['calendar:calendar.event:update','calendar:calendar.event:read']});
+export const TOOL_SCOPES=Object.freeze({documents:['docx:document:readonly'],wiki_nodes:['wiki:node:read'],reply:['im:message.send_as_user'],calendar_read:['calendar:calendar.free_busy:read','calendar:calendar:read'],calendar_create:['calendar:calendar.event:create','calendar:calendar.event:read','calendar:calendar:read'],calendar_invite:['calendar:calendar.event:update','calendar:calendar.event:read']});
 export const LEGACY_TOOL_SCOPES=Object.freeze(['calendar:calendar:readonly','calendar:calendar']);
 // Existing legacy grants remain usable; new requests prefer granular scopes.
 export function missingToolScopes(capabilities,currentScopes=[]){

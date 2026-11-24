@@ -1,10 +1,20 @@
-# 第三阶段当前交接（未完成）
+# 第三阶段最终交接
+
+完成后的简单验收见 [post-completion-review.md](post-completion-review.md)：当前540项离线回归、三阶段gate、原交付包及18份worker源码核对通过；本轮没有新增产品修改或真实账号/模型调用，sleep/wake暂缓仍保留原范围。
+
+最新交付、真实场景、调用/冻结、数据与凭据位置、恢复方式和阶段边界见[本机Codex与阶段最终交接](local-codex-handoff.md)、[开发使用说明](development.md)及[逐项完成审计](completion-audit.md)。当前产品包source7640951，三个真实业务场景完成；本人明确将真实sleep/wake设为非阻塞暂缓项，保留not_run。本轮完成条件/记录增量独立复核0阻塞，调整后严格gate已通过，实现已按原约定no-ff合develop，实际SHA `3205b1484812e51b7743d35ccb6ad70b0d56577b`，合并树与已验收功能提交相同，第三阶段完成；不启动第四阶段。
+
+以下完整保留初始API切片交接，旧产物/次数/未运行项及“develop无合并”均只适用于原时点。
+
+## 初始API切片历史交接
+
+### 第三阶段当前交接（未完成）
 
 新增范围说明：以下产物/258项测试/26项Rust和代码审查记录属于6319456及之前的API切片。用户随后新增本机Codex接入，已在`feature/vesivo-local-codex`完成工程实现和必要离线/原生界面检查；当前交付与300项回归、新摘要及未运行项见[本机 Codex 交接](local-codex-handoff.md)，契约见[ADR 004](adr-002-local-codex.md)。原产物与私有材料保留，不把旧包/审查当成新增模式的直接证据。
 
 2026-11-23：实现、工程检查、独立代码与包审查已推进至可审阅原生产物；真实模型、真实飞书三个场景、配置后GUI事务和菜单/睡眠辅助验收尚缺本轮许可/配置。目标保持进行中，不合develop，不把此交接称为阶段完成。
 
-## 实际分支与交付
+#### 实际分支与交付
 
 - 原仓库Vesivo仍在干净develop `4300b6af0c403631126e0448bceea1e25f934e6c`；本轮基于当前源码建立，未reset到历史SHA。
 - 总功能分支 `feature/vesivo-phase3-agent`；worktree `/Users/morton.li/Information Technology/Development/sub2api/.worktrees/vesivo-phase3-agent`。
@@ -18,7 +28,7 @@
 
 最终原生SHA256 `f50a0f0ea4d8f124ba9a8544e317d41d7d3a837450e981436ce666e437910280`；27资源清单SHA256 `748a18526805a447371adb62766e5f218c7f067cf467ef66005fb8b0a262a2f4`。18份worker与当前源一致，代码来源1f7f04e，acac690仅变测试/文档。实际arm64/macOS27.2.1，最低声明15，不声称实测15。
 
-## 已验证与尚未验证
+#### 已验证与尚未验证
 
 |来源|实际结果|
 |---|---|
@@ -35,7 +45,7 @@
 
 必要剩余项：实际所选模型参与三个真实场景；受控私聊与普通群均有原生执行链路；GUI任务/记忆/审批/接管真实操作；本人辅助菜单栏恢复、睡眠/唤醒和带活动收敛观察。具体提案见[真实验收计划](real-acceptance-plan.md)，各项状态见[evidence/phase3/acceptance.json](../../evidence/phase3/acceptance.json)。旧阶段三项条件性缺口没有被复制为本阶段豁免。
 
-## 运行、数据与恢复
+#### 运行、数据与恢复
 
 构建/启动和GUI步骤见[development.md](development.md)；契约见[ADR](adr-001-agent-runtime.md)、[ownership/IPC](implementation-contract.md)、shared/ipc.ts/shared/agent.ts。任务/策略/事件/记忆/审批/模型与工具账本在client.sqlite schema2；账号消息/UUID在完整绑定分隔的messages.sqlite；native.sqlite schema3非敏感配置/指纹，密钥仅在专用Keychain。首次不导入旧私有数据库或消息给模型。
 
