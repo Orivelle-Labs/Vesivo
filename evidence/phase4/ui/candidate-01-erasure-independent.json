@@ -1,0 +1,397 @@
+{
+  "schemaVersion": 1,
+  "phase": 4,
+  "scopeId": "phase4-self-signed-20261125",
+  "caseId": "upgrade",
+  "recordedAt": "2026-11-25T06:04:24.200Z",
+  "reviewer": "release_ux_agent_C_non_author",
+  "reviewBranch": "feature/vesivo-erasure-actual-review",
+  "reviewBaselineCommit": "67c4be6d437e855feba58d4cdb819e4cb4d5a208",
+  "sourceCommit": "3fa33828f3efb61310f70201c153e1253a5c94e5",
+  "nativeSha256": "f32f83ead113cb1d8f6cfecee327b4599a517e78fa1b3e855fcc8eb391573ed9",
+  "manifestSha256": "75c4062fa8c1745afb4693fdc39fe24e226f73b5c5bcea6db1a8d4556e7de9b4",
+  "dmgSha256": "6e7851fce76b45fe994a02c80667d043b8c24a335f4e46e10f9b7e36d7238d64",
+  "evidenceType": "independent_app_retention_and_gui_synthetic_erasure_slice",
+  "status": "reviewed_slice_passed",
+  "actual": true,
+  "simulated": false,
+  "syntheticUserData": true,
+  "nonAuthor": true,
+  "blockingOpen": 0,
+  "closesFullAcceptanceCase": false,
+  "sources": [
+    "real_macos",
+    "real_keychain",
+    "independent_source",
+    "independent_artifact"
+  ],
+  "sourceClassCaveat": "real_keychain describes the primary-owned metadata-only absence receipt; this reviewer did not access Keychain.",
+  "reviewedInputs": [
+    {
+      "path": ".local/self-signed-upgrade/upgrade-20261125/app-removal-reinstall.json",
+      "sha256": "e8a1cd307bdce0a0136798e5c29b71b12a65784b75f295def834ea7b949b4ec5"
+    },
+    {
+      "path": ".local/self-signed-upgrade/upgrade-20261125/gui-erasure-database-check.json",
+      "sha256": "cf0fc54bb7fc0a5ff3c1b7e56435d3b3a162d536101de3e5500cdbe3267250a0"
+    },
+    {
+      "path": ".local/self-signed-upgrade/upgrade-20261125/erased-credential-absence.json",
+      "sha256": "62bc72be000fe1be417341e24d4b631771384a50fa319d66b630e85ee4821e8a"
+    },
+    {
+      "path": ".local/self-signed-upgrade/upgrade-20261125/normal-quit-convergence.json",
+      "sha256": "628b5045cb84b98ce474ca1c830d902537dc891b2edca9a741cdc07967ef10ab"
+    },
+    {
+      "path": ".local/phase4-acceptance/owner-approved-runtime-ledger.json",
+      "sha256": "809ccb3b2d568bd5a3e72ffba152977b1969ed578a427b79fda2196c624574dd"
+    },
+    {
+      "path": ".local/phase4-acceptance/real-profile-isolation.json",
+      "sha256": "521e86674bb87947900f3fe9b83162dbbb79b3439c821d0a8fd4ee8e0fc256b7"
+    }
+  ],
+  "priorIndependentUpgrade": {
+    "commit": "7ab03af",
+    "path": "evidence/phase4/backend/candidate-01-upgrade-independent.json",
+    "sha256": "8e6c3b503ea73d6b47dc972f26ab92563e4ff87ad8cff233202b002187aaedb2",
+    "reviewerRepeatedIts33TableUpgradeOrCredentialProbes": false
+  },
+  "reviewedSource": [
+    {
+      "path": "client/pages/SettingsPage.vue",
+      "sha256": "034a23938e9c0f6c4d2ace85b3f4297f27ea74943ddc53ef78a4c911cd669f24",
+      "matchesFrozenCandidateSource": true
+    },
+    {
+      "path": "src/client/service.mjs",
+      "sha256": "e82aac083b9bf00e540f3788e7742688ec3b1a6eec0e5515fc5a27f82e53bf08",
+      "matchesFrozenCandidateSource": true
+    },
+    {
+      "path": "src/client/database.mjs",
+      "sha256": "239d92c928f395b405fb4a64a2ad3130005c2eb74ccee8671a14aaf56e2dc8e8",
+      "matchesFrozenCandidateSource": true
+    },
+    {
+      "path": "src/client/agent-tools.mjs",
+      "sha256": "601713530aa7be92983149aff7a882a02f507a0d71412127713b5aa526b05965",
+      "matchesFrozenCandidateSource": true
+    },
+    {
+      "path": "src/agent/runtime.mjs",
+      "sha256": "bbf2ebbd90c87792ace7245b5d681163cb2368972bfe449e5dc7eaa5a5e77094",
+      "matchesFrozenCandidateSource": true
+    },
+    {
+      "path": "src-tauri/src/lib.rs",
+      "sha256": "f0f716a37db240a1943a4307e5d2390e013ee1a4c64b7d14b3d2cb13751e881a",
+      "matchesFrozenCandidateSource": true
+    },
+    {
+      "path": "src-tauri/src/model.rs",
+      "sha256": "e988f1253054f56143da6ab65bd3dcf86dc436cbce649a94e6e4ae797b2c580d",
+      "matchesFrozenCandidateSource": true
+    },
+    {
+      "path": "src-tauri/src/agent_model.rs",
+      "sha256": "784ed58b92979bdc6660d0f25850a125e55fcf8a72541da9bec8eef5946408ea",
+      "matchesFrozenCandidateSource": true
+    }
+  ],
+  "profile": {
+    "fixtureId": "16ea6bde-78e3-47fe-b43c-2ea1c612d395",
+    "dataDirectorySha256": "9642ff33a9f9296aa6207f588543927ae6124fc2cadd7d690843cc28e743b1f3",
+    "sourceCanonicalPathConfirmed": true,
+    "oldAccountBindingErased": true,
+    "oldFixtureSnapshotHelperUsed": false,
+    "sourceInventorySha256": "36b7275a08a81b90cc7de5d44e8831259489e5a85cd63e9ad3e60e1d94cd2520",
+    "sourceUnchangedByReview": true,
+    "sourceFileCount": 4,
+    "sourceDirectoryCountIncludingRoot": 4,
+    "allSourceFileModes": "600",
+    "allSourceDirectoryModes": "700",
+    "noAliases": true,
+    "queryMethod": "copy only approved synthetic data into private project scratch; readOnly SQLite plus PRAGMA query_only; original bytes and modes compared before/after",
+    "queryReceipt": {
+      "path": ".local/phase4-erasure-review/review-A4RLRm/read-only-check.json",
+      "sha256": "49d38c19faf822ef466e5a2be95376960fb94f7ac3d6d920782a994f8254eadd"
+    },
+    "sourceFiles": [
+      {
+        "path": "client.sqlite",
+        "mode": "600",
+        "size": 212992,
+        "sha256": "dfe1fcfe18551eea1370e90969135d948a24006f42abb4bed6f03ab291c874e7"
+      },
+      {
+        "path": "client.sqlite-shm",
+        "mode": "600",
+        "size": 32768,
+        "sha256": "fd4c9fda9cd3f9ae7c962b0ddf37232294d55580e1aa165aa06129b8549389eb"
+      },
+      {
+        "path": "client.sqlite-wal",
+        "mode": "600",
+        "size": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      {
+        "path": "native.sqlite",
+        "mode": "600",
+        "size": 45056,
+        "sha256": "963da9990d98bce34b5b61b9f53b71e1c0940d91fa6f15b6d6f7f83c124314ed"
+      }
+    ]
+  },
+  "appRemovalAndReinstall": {
+    "observedBy": "primary_execution_agent",
+    "receiptRecordedAt": "2026-11-25T05:48:41.295Z",
+    "reversibleProjectArchive": true,
+    "applicationAbsentBetweenStepsReported": true,
+    "originalInstalledCopyPreservedReported": true,
+    "fromSameFixedDmgReported": true,
+    "dataFilesAtRetentionStep": 8,
+    "allDataBytesAndModesPreservedReported": true,
+    "installedBytesMatchFrozenCandidateReported": true,
+    "reviewerIndependentlyRepeatedRemovalOrReadInstalledApp": false,
+    "reviewerComparedHistoricalBeforeAfterData": false,
+    "scope": "This primary-owned retention receipt predates deliberate GUI erasure; current independent database query covers only post-erasure state."
+  },
+  "guiErasure": {
+    "observedBy": "primary_execution_agent_not_reviewer",
+    "guiSuccessReported": true,
+    "unknown1WarningAndExplicitAcknowledgementReportedByPrimary": true,
+    "confirmationSourceReviewed": "checkbox gating and ERASE_ALL_LOCAL_DATA request; success only on successful native reply",
+    "allActivitiesPausedReported": true,
+    "agentDisabledReported": true,
+    "officialLoginRevoked": false,
+    "oldBackupPreservedReported": true,
+    "backupIndependentlyReadByThisReviewer": false
+  },
+  "independentPersistedState": {
+    "queriedAt": "2026-11-25T06:01:19.381Z",
+    "schemas": {
+      "client": 2,
+      "native": 4
+    },
+    "integrity": {
+      "client": "ok",
+      "native": "ok"
+    },
+    "all28ExistingUserTableCountsMatchPrimary": true,
+    "tableCounts": {
+      "client": {
+        "accounts": 0,
+        "agent_approvals": 0,
+        "agent_calendar_operations": 0,
+        "agent_calls": 0,
+        "agent_contexts": 0,
+        "agent_document_access": 0,
+        "agent_events": 0,
+        "agent_memories": 0,
+        "agent_memory_source_tombstones": 0,
+        "agent_memory_tombstones": 0,
+        "agent_operations": 0,
+        "agent_policies": 0,
+        "agent_settings": 0,
+        "agent_tasks": 0,
+        "discovered": 0,
+        "grants": 0,
+        "permissions": 0,
+        "requests": 6,
+        "runs": 0,
+        "settings": 6,
+        "usage": 0
+      },
+      "native": {
+        "active_model": 1,
+        "codex_config": 0,
+        "model_config": 0,
+        "model_credentials": 0,
+        "model_generation": 1,
+        "native_receipts": 6,
+        "pending_credentials": 0
+      }
+    },
+    "paused": true,
+    "activeAccount": null,
+    "connection": {
+      "configState": "missing",
+      "identityState": "unverified",
+      "oauthState": "disconnected",
+      "pendingBindingType": null,
+      "creationStartedType": null,
+      "canOpenBrowser": 0,
+      "grantedScopeCount": 0
+    },
+    "agentEnabledDefault": false,
+    "agentDefaultEvidence": "agent_settings empty; AgentRuntime.snapshot uses storage.get(enabled,false)",
+    "messagesDatabaseFilesPresent": 0,
+    "cliConfigFilePresent": false,
+    "sourceClientOwnerFileAbsent": true
+  },
+  "retainedMinimalControlState": {
+    "clientSettingsKeys": [
+      "activeKey",
+      "configInstance",
+      "connection",
+      "paused",
+      "preferences",
+      "revision"
+    ],
+    "clientRequestColumns": [
+      "request_id",
+      "method",
+      "digest",
+      "status",
+      "error_kind",
+      "created_ms"
+    ],
+    "clientRequestsByMethodAndStatus": [
+      {
+        "method": "data.deleteBodies",
+        "status": "complete",
+        "count": 1
+      },
+      {
+        "method": "data.eraseAll",
+        "status": "complete",
+        "count": 1
+      },
+      {
+        "method": "native.bump",
+        "status": "complete",
+        "count": 4
+      }
+    ],
+    "requestDigestLengths": {
+      "min": 64,
+      "max": 64
+    },
+    "nativeReceiptColumns": [
+      "request_id",
+      "method",
+      "status"
+    ],
+    "nativeReceiptsByMethodAndStatus": [
+      {
+        "method": "data.eraseAll",
+        "status": "completed",
+        "count": 1
+      },
+      {
+        "method": "model.save",
+        "status": "completed",
+        "count": 2
+      },
+      {
+        "method": "model.test",
+        "status": "completed",
+        "count": 2
+      },
+      {
+        "method": "model.test",
+        "status": "started",
+        "count": 1
+      }
+    ],
+    "historicalStartedReceiptDoesNotProveActiveWork": true,
+    "destructiveRequestCompletedInBothLedgers": true,
+    "activeModelRows": 1,
+    "activeProtocol": "openai-chat-completions",
+    "modelGenerationRows": [
+      {
+        "id": 1,
+        "length": 36
+      }
+    ],
+    "purpose": "request/native receipt identities, method/digest/status and generation/default protocol prevent replay and stale transitions; they are not retained message/task/key payloads",
+    "rawRequestIdsDigestsGenerationOrDatabaseRowsPublished": false
+  },
+  "credentialAbsence": {
+    "observedBy": "primary_execution_agent_metadata_query_not_reviewer",
+    "recordedAt": "2026-11-25T05:50:53.305Z",
+    "metadataOnly": true,
+    "passwordOutputRequested": false,
+    "exitStatus": 44,
+    "notFound": true,
+    "actualTestItemsCreatedBeforeErasure": 1,
+    "currentCreatedTestItemAbsenceProvenByPrimaryReceipt": true,
+    "orphanWasOnlyReference": true,
+    "physicalOrphanItemDeletionProven": false,
+    "pendingOrphanReferencesAfterErasure": 0,
+    "reviewerAccessedKeychain": false
+  },
+  "sourceChainFindings": {
+    "blockingOpen": 0,
+    "findings": [],
+    "client": "maintenance barrier stops and settles activity, pauses, clears agent/tools state, deletes account/message/config data and VACUUMs; requests and basic settings intentionally remain",
+    "native": "destructive operation is gated and claimed; successful worker erase is followed by scoped delete_all_local_secrets; failure produces an error rather than GUI success; completed request receipt is kept",
+    "scopedVault": "service is derived from the canonical profile hash; tracked model/pending accounts are deleted under that service; missing item is idempotent, no shared login logout/revoke",
+    "secretAndModelMetadata": "model_config/model_credentials/codex_config/pending rows are empty; default active_model and generation remain control metadata, not a configured model"
+  },
+  "quitChronology": {
+    "earlierQuitReceiptAt": "2026-11-25T05:47:48.048Z",
+    "earlierQuitRemainingOwnedProcesses": 0,
+    "earlierQuitUsedAsPostErasureProof": false,
+    "erasureCheckAt": "2026-11-25T05:50:47.881Z",
+    "primaryReportedGuiQuitAfterErasure": true,
+    "primaryReportedDbToolAssertedNoClientOwner": true,
+    "reviewerIndependentlyFoundNoSyntheticClientOwner": true,
+    "subsequentRealProfileIsolationAt": "2026-11-25T05:51:56.899Z",
+    "subsequentProfileInstancesReported": 1,
+    "subsequentProfilePidReported": 55348,
+    "primaryReportedPrelaunchAssertionNoVesivoProcesses": true,
+    "prelaunchAssertionSource": "primary task clarification; not a live process query by C",
+    "independentPostErasureGlobalProcessConvergenceProven": false,
+    "lifecycleCaseFullyAccepted": false,
+    "scopeResolution": "Earlier 05:47 quit predates 05:50 erasure; later quit/prelaunch observations remain primary-owned and do not retroactively change that earlier receipt."
+  },
+  "reviewerPreparation": {
+    "firstCopyIssue": {
+      "path": ".local/phase4-erasure-review/review-A4RLRm/preparation-first-copy.json",
+      "sha256": "d8d3775fa6b9a7a1eceae4747fe73fe6df47512376a7a7b97345fcf3eea2a65d"
+    },
+    "directoryModeMismatches": 4,
+    "sourceModesWereCorrect700": true,
+    "onlyPrivateScratchModesCorrected": true,
+    "queriesBeforeCorrection": 0,
+    "productFailure": false
+  },
+  "limitations": {
+    "notCleanMacosUserOrBrowserDownload": true,
+    "notRealModelOrCodexInference": true,
+    "notRealFeishuFirstConnection": true,
+    "systemSleepWakeNotReviewed": true,
+    "activeModelConvergenceNotReviewed": true,
+    "defaultDataOrRealApiDatabaseNotRead": true,
+    "guiObservationOwnedByPrimary": true,
+    "keychainAbsenceObservationOwnedByPrimary": true,
+    "backupIntentionallyPreserved": true,
+    "noStorageMediumErasureClaim": true,
+    "macos15ActualTest": "removed_by_owner_not_passed",
+    "appleNotarization": "replaced_by_owner_not_passed",
+    "fullUpgradeAndLifecycleAcceptanceNotDeclared": true,
+    "noMainCloseoutOrPublicReleaseClaim": true
+  },
+  "reviewerActions": {
+    "readOnlyReview": true,
+    "appStarted": 0,
+    "cliStarted": 0,
+    "workerStarted": 0,
+    "keychainAccess": 0,
+    "signing": 0,
+    "mounts": 0,
+    "installedAppRead": 0,
+    "defaultUserDataRead": 0,
+    "realApiDatabaseRead": 0,
+    "probeKeyRead": 0,
+    "privateSigningMaterialRead": 0,
+    "modelOrFeishuCalls": 0
+  },
+  "publicEvidenceContainsPrivateDatabasePayloads": false,
+  "publicEvidenceContainsCredentialMaterial": false,
+  "publicEvidenceContainsRealContactOrGroupNames": false
+}

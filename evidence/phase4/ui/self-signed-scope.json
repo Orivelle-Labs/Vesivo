@@ -1,0 +1,120 @@
+{
+  "schemaVersion": 1,
+  "phase": 4,
+  "evidenceType": "offline_self_signed_scope_and_ui",
+  "recordedAt": "2026-11-25T02:38:56.479Z",
+  "baselineCommit": "3b9d74b",
+  "scopeId": "phase4-self-signed-20261125",
+  "version": "1.0.0",
+  "buildNumber": "2",
+  "ownerChanges": {
+    "replacedRequirements": {
+      "apple_signing": "code_signing",
+      "apple_notarization": "distribution_artifact"
+    },
+    "removedRequirements": [
+      "macos15"
+    ],
+    "removedIsNotPassed": true,
+    "remainingRequiredCases": 15
+  },
+  "checks": {
+    "acceptanceTargeted": {
+      "passed": 13,
+      "failed": 0,
+      "skipped": 0
+    },
+    "actualVueHelpTemplate": {
+      "passed": 2,
+      "failed": 0
+    },
+    "vueTypecheck": "passed",
+    "viteProductionBuild": "passed",
+    "currentMatrix": {
+      "bookkeeping": {
+        "exitCode": 0,
+        "ok": true,
+        "complete": false,
+        "errorCount": 0
+      },
+      "gate": {
+        "exitCode": 1,
+        "ok": false,
+        "complete": false,
+        "errorCount": 17
+      }
+    },
+    "legacyDeveloperIdRules": "retained_under_explicit_schema1_fixture",
+    "sourceCSSUnchangedSinceBaseline": true,
+    "historicalSnapshotEqualsBaseline": true,
+    "sealSchemaVersionFollowUp": {
+      "passed": 1,
+      "failed": 0,
+      "scope": "Existing wrong-pin/ad-hoc/notarization group extended with unknown seal schema rejection; original other cases unchanged."
+    }
+  },
+  "inputs": [
+    {
+      "path": "tools/phase4/acceptance.mjs",
+      "sha256": "8d8544df84d2d45cd0ccfe7d34641076c79f6f2863bc9d3d85b978d0037ae5cc"
+    },
+    {
+      "path": "test/phase4/release/acceptance.test.mjs",
+      "sha256": "6c1e46600676380824c47dabc54cb46f81b1ba58254eafd4628a613318634ef2"
+    },
+    {
+      "path": "evidence/phase4/acceptance.json",
+      "sha256": "dbae181b988387d2d17cf51deda4f895efa2612d19864a0df3abafa654e47217"
+    },
+    {
+      "path": "evidence/phase4/ui/acceptance-developer-id-20261124.json",
+      "sha256": "c6df1fa1bbedf8bf7b4ca9c6579878c1d8e34bdc652ca75fb6e310e236ff54cd"
+    },
+    {
+      "path": "client/components/ReleaseHelpDialog.vue",
+      "sha256": "ad573e2c9859203d019ceba8f32f63f877950205bf89ff180ba5b4f1ec921593"
+    },
+    {
+      "path": "client/pages/SettingsPage.vue",
+      "sha256": "034a23938e9c0f6c4d2ace85b3f4297f27ea74943ddc53ef78a4c911cd669f24"
+    },
+    {
+      "path": "docs/phase4/user/guide.md",
+      "sha256": "f61b5be10db48dd1c8f2fbbd1462b1338cdd2c5d644739ce1071cdbd1a38c536"
+    },
+    {
+      "path": "test/phase4/ui/self-signed-help.test.mjs",
+      "sha256": "cba7504cf33ee10c18c35beba895b7df37138aff1c1daaa9af0c7dff95967582"
+    },
+    {
+      "path": "config/release-scope.json",
+      "sha256": "e7db0e60443d208b22ab7623bffa7ef64e6b9614c814083c8cddd1cf83ea7a6d"
+    },
+    {
+      "path": "config/release.json",
+      "sha256": "83dcd8ca879f6723bba81570a92e15480fb825e328db5c4aae0b5f892bdc2635"
+    }
+  ],
+  "frontendAssets": [
+    {
+      "path": "dist/assets/index-Bx0mvo3f.css",
+      "sha256": "a9d895baa319918ec1ce5aa08d7a9156f0d0a16bd1a35b0a8ccd251c18477cf3"
+    },
+    {
+      "path": "dist/assets/index-CEQEjgtK.js",
+      "sha256": "2b839509d4cb2d9ac06c0b88ecc40e8b8e82d98fd76d65f3039374993d5f207b"
+    }
+  ],
+  "realActions": {
+    "signing": 0,
+    "appLaunch": 0,
+    "keychain": 0,
+    "feishu": 0,
+    "model": 0,
+    "codex": 0,
+    "installation": 0,
+    "apple": 0
+  },
+  "independentReview": "pending",
+  "boundary": "Synthetic fixtures, current matrix bookkeeping/failing gate, and production frontend build only. Read-only verification helpers reject a synthetic unsigned fixture; no actual self-signed/native/installation/model acceptance is claimed. Old public evidence remains historical and no original budget, freeze, login, private key or private database was accessed."
+}

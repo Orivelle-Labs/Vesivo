@@ -1,0 +1,70 @@
+{
+  "schemaVersion": 1,
+  "phase": 4,
+  "evidenceType": "independent_native_pin_only_source_review",
+  "recordedAt": "2026-11-25T03:19:04.936Z",
+  "reviewer": "release_ux_agent_C",
+  "author": "native_release_agent_A",
+  "reviewedCommit": "6cfa468ea72ea9cb1b67051723a09aec7e4bec3f",
+  "baselineCommit": "cb3487ba5d97a0159b2c6bc0b8303428c271754f",
+  "blockingOpen": 0,
+  "scope": "Remove native DER include/hash dependency; retain compiled exact signer pin and existing protocol/negative boundaries.",
+  "inputs": [
+    {
+      "path": "src-tauri/src/worker.rs",
+      "sha256": "cde463a849d291d035405e444e678f0b053834d8b10852856fd7b0a1da21540a"
+    },
+    {
+      "path": "docs/phase4/native/download-materials-pin.md",
+      "sha256": "812f2ae99595f8b7d2559a1d22aa42779649fd51264c1f39fd7c6df4d52eeb8e"
+    },
+    {
+      "path": "evidence/phase4/native/download-materials-pin.json",
+      "sha256": "e4981fbf69aa8a4d617c0f864c0aa6456d3f3bed196b0a3fdf83e5c98c47651f"
+    }
+  ],
+  "findings": [],
+  "observed": {
+    "onlyNativeFileChanged": "src-tauri/src/worker.rs",
+    "sourceHashMatchesAuthorReceipt": true,
+    "compiledPinFields": [
+      "kind",
+      "subject",
+      "certificateSha256",
+      "certificateSha1"
+    ],
+    "subjectAndDigestFormatChecksRetained": true,
+    "unknownMissingAndDriftCasesRetained": true,
+    "schemaProtocolCrossRefusalAndBothValidBranchesRetained": true,
+    "resourceAndRuntimeBoundaryCodeUnchanged": true,
+    "noRuntimeAdjacentCertificateFallback": true
+  },
+  "authorTestReceipt": {
+    "existingTargetsExecuted": 2,
+    "passedPerTarget": [
+      1,
+      1
+    ],
+    "independentlyReexecuted": false,
+    "fullSuiteRepeated": false
+  },
+  "reviewActions": {
+    "testsRun": 0,
+    "privateLogReads": 0,
+    "downloadMaterialReads": 0,
+    "privateMaterialReads": 0,
+    "keychain": 0,
+    "codesign": 0,
+    "appLaunch": 0,
+    "installation": 0,
+    "realService": 0
+  },
+  "excluded": [
+    "C-authored gate self-review",
+    "main signature-helper implementation review",
+    "actual embedded certificate or signed product acceptance",
+    "Download migration or private material/Git-object audit",
+    "real6/7/8"
+  ],
+  "boundary": "Non-author static source/public-receipt correspondence only. Actual CMS/certificate verification and config/DER cleanup remain the primary agent’s integration responsibility; no actual signing, startup or material acceptance implied."
+}

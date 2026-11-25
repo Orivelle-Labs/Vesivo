@@ -1,0 +1,81 @@
+{
+  "schemaVersion": 1,
+  "recordedDate": "2026-11-25",
+  "author": "native_agent_A",
+  "status": "research_candidate_not_implemented_or_validated",
+  "sdkVersion": "27.2",
+  "sdkHeaderSha256": {
+    "SecStaticCode.h": "4647531b672952064d7d014057c5147722babb29aa0ab6d11b8fbd45b3fde532",
+    "CSCommon.h": "342063183c1091d94a174b5c8e9fe9623e7bd423ed74d02dbf508dc5ec12b56a",
+    "SecCode.h": "293ccef2de6c872a4f5a4862a74bf96a9ade0f897f898813cd33e8e1d00459c4",
+    "CMSDecoder.h": "56348bcd7c8a21835af738cd016c13eed8c0ab1a4e9c7b473f709e87c8dcec41",
+    "SecTrust.h": "2596ae0621bf36c7e5fa4468a4c5a70b29140048ed778f68d0a3d88828d14500",
+    "SecPolicy.h": "6688a804581e40a5d305016d52b8e323033cdc9bba515863b0f49ca42c713470"
+  },
+  "publicProbe": {
+    "path": ".local/phase4-self-signed/signer-probe-01/signer-probe",
+    "sha256": "0f3080120bc91a657f05d9d22aa3a4e308bfb3b41f2d9cedfe191fee7213669a",
+    "receiptSha256": "b49992a993b979d693a548a0a935d5cd15091b457278c8c34f84efccc33438f3",
+    "fileBytes": 35344,
+    "architecture": "arm64",
+    "signatureBlobs": {
+      "codeDirectory": true,
+      "requirements": true,
+      "xmlEntitlements": true,
+      "derEntitlements": true,
+      "CMS": true
+    },
+    "inspection": "Read-only Mach-O/blob metadata and prior receipt; not executed or verified via API by reviewer"
+  },
+  "primarySources": [
+    "https://developer.apple.com/documentation/security/configuring-a-trust",
+    "https://developer.apple.com/documentation/security/kseccodeinfotrust",
+    "https://developer.apple.com/documentation/security/cmsdecodercopysignercert(_:_:_:)",
+    "https://developer.apple.com/documentation/security/secstaticcodecheckvaliditywitherrors(_:_:_:_:)",
+    "https://developer.apple.com/documentation/security/secpolicycreatewithproperties(_:_:)",
+    "https://github.com/apple-oss-distributions/Security/blob/main/OSX/libsecurity_codesigning/lib/SecStaticCode.cpp#L131",
+    "https://github.com/apple-oss-distributions/Security/blob/main/OSX/libsecurity_codesigning/lib/StaticCode.cpp#L811",
+    "https://github.com/apple-oss-distributions/Security/blob/main/OSX/libsecurity_codesigning/lib/SecStaticCodePriv.h#L64"
+  ],
+  "sourceBoundary": "Apple OSS main retrieved 2026-11-25 is explanatory source, not proof of installed macOS binary implementation",
+  "confirmedConstraints": [
+    "Do not mutate shared kSecCodeInfoTrust",
+    "No public SecStaticCode anchor setter found",
+    "No private checkfix errors/omissions API",
+    "Ordinary NOT_TRUSTED does not establish executable/resource validation",
+    "A new SecTrust can use only the exact pinned leaf as object-local anchor"
+  ],
+  "candidate": "Full static embedded-policy validation plus independently created CodeSigning trust for actual unique CMS leaf, fixed pins/purpose/self-signature/validity, all existing exact inventory and receipt checks",
+  "candidateOnlyContentGateStatuses": [
+    "errSecSuccess",
+    "errSecCSSignatureUntrusted (-66996) only after separately evidenced full validation; never sufficient alone"
+  ],
+  "independentAnchoredTrustMustActuallySucceed": true,
+  "forbiddenSkipFlags": [
+    "kSecCSDoNotValidateExecutable",
+    "kSecCSDoNotValidateResources",
+    "kSecCSBasicValidateOnly"
+  ],
+  "requiredBeforeProductUse": [
+    "Current-host frozen public probe diagnosis after keychain cleanup",
+    "Executable page/CMS/requirements/entitlements tamper rejection",
+    "Missing CMS/ad-hoc/wrong pin/trust-failure rejection",
+    "Actually signed bundle CodeResources positive and tamper/extra-entry tests",
+    "DMG format positive and negative tests",
+    "Non-author review of verifier and gate integration"
+  ],
+  "implementedProductCodeChanged": false,
+  "gateOrFlagsChanged": false,
+  "behavioralTestsExecuted": 0,
+  "realActions": {
+    "signOrResign": 0,
+    "keychain": 0,
+    "trustSettings": 0,
+    "sharedTrustMutation": 0,
+    "appOrProbeExecution": 0,
+    "privateMaterialReads": 0,
+    "downloadMaterialReads": 0
+  },
+  "ordinaryAfterCleanupFailure": "Primary agent reported failure retained; not converted to pass",
+  "releaseAcceptanceClaimed": false
+}

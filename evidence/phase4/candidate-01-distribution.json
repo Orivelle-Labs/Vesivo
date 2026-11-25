@@ -1,0 +1,62 @@
+{
+  "schemaVersion": 1,
+  "phase": 4,
+  "scopeId": "phase4-self-signed-20261125",
+  "status": "passed",
+  "actual": true,
+  "simulated": false,
+  "nativeSha256": "f32f83ead113cb1d8f6cfecee327b4599a517e78fa1b3e855fcc8eb391573ed9",
+  "manifestSha256": "75c4062fa8c1745afb4693fdc39fe24e226f73b5c5bcea6db1a8d4556e7de9b4",
+  "dmgSha256": "6e7851fce76b45fe994a02c80667d043b8c24a335f4e46e10f9b7e36d7238d64",
+  "sourceCommit": "3fa33828f3efb61310f70201c153e1253a5c94e5",
+  "sourceTree": "d6774ab414a235a0c60d5bc264acbdac49fcae17",
+  "caseId": "distribution_artifact",
+  "sources": [
+    "real_distribution_artifact"
+  ],
+  "artifactReceipt": ".local/phase4-self-signed/candidate-01/artifact.json",
+  "artifactReceiptSha256": "1661405d1b429147444ee202bd4e84453895889e53cb5f4832ddd57aff2a1e6e",
+  "dmg": {
+    "path": "Vesivo-1.0.0-build2-arm64-self-signed.dmg",
+    "sha256": "6e7851fce76b45fe994a02c80667d043b8c24a335f4e46e10f9b7e36d7238d64"
+  },
+  "appFileCount": 34,
+  "appDirectoryCount": 16,
+  "containerVerified": {
+    "actual": true,
+    "appFilesSha256": "0aa727c9d97df9c0429c30f613249ac2e1b62bc2a2914100a7f4fc53ec7dc213"
+  },
+  "volumeFileHashes": {
+    "使用与恢复.md": "f61b5be10db48dd1c8f2fbbd1462b1338cdd2c5d644739ce1071cdbd1a38c536",
+    "安装 Vesivo.txt": "c9b61c71b479073ee127ac49e07d769dd347745dcd0ae3edcb25525a27fbdb1b",
+    "签名信息.txt": "46c59ce0d45fba93e6d4b74c97a0e13d5277f604a4c1151e63a2e68622ea0018"
+  },
+  "actualContainerSteps": [
+    {
+      "label": "verify-dmg-container",
+      "exitCode": 0,
+      "log": "22-verify-dmg-container-bd3d7c01-4add-44cf-b7fc-d082785b508a.log"
+    },
+    {
+      "label": "mount-final-dmg",
+      "exitCode": 0,
+      "log": "23-mount-final-dmg-cc12d9ca-c03d-48bc-9d8d-a4713be3f16d.log"
+    },
+    {
+      "label": "detach-final-dmg",
+      "exitCode": 0,
+      "log": "24-detach-final-dmg-efc7c2cb-e201-4e17-9ae8-e881c97c33ce.log"
+    }
+  ],
+  "gatekeeper": {
+    "assessed": true,
+    "accepted": false,
+    "exitCode": 3,
+    "notarizationClaimed": false
+  },
+  "notarization": {
+    "performed": false
+  },
+  "publiclyReleased": false,
+  "limitation": "Local sealed container only; no browser download/quarantine, installation or GUI acceptance claim."
+}

@@ -42,8 +42,14 @@ struct Manifest {
     files: Vec<Asset>,
 }
 #[derive(Deserialize)]
+#[serde(untagged)]
+enum ReleaseManifest {
+    DeveloperId(DeveloperIdRelease),
+    SelfSigned(SelfSignedRelease),
+}
+#[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct ReleaseManifest {
+struct DeveloperIdRelease {
     protocol_version: u32,
     bundle_identifier: String,
     version: String,
@@ -52,6 +58,25 @@ struct ReleaseManifest {
     team_identifier: String,
     signing_identity_sha1: String,
     upstream_binaries: UpstreamBinaries,
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct SelfSignedRelease {
+    protocol_version: u32,
+    bundle_identifier: String,
+    version: String,
+    build_number: String,
+    source_commit: String,
+    signer: SelfSignedSigner,
+    upstream_binaries: UpstreamBinaries,
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct SelfSignedSigner {
+    kind: String,
+    subject: String,
+    certificate_sha256: String,
+    certificate_sha1: String,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -93,6 +118,7 @@ fn manifest_phase(version: u32, phase: Option<u32>) -> NativeResult<bool> {
         (1, None) => Ok(false),
         (2, Some(3)) => Ok(true),
         (3, Some(4)) => Ok(true),
+        (4, Some(4)) => Ok(true),
         _ => Err(resource_failure()),
     }
 }
@@ -261,24 +287,65 @@ fn distribution_files() -> NativeResult<std::collections::HashSet<String>> {
     }
     Ok(expected)
 }
-fn verify_release_metadata(release: &ReleaseManifest) -> NativeResult<()> {
+fn verify_release_metadata(schema_version: u32, release: &ReleaseManifest) -> NativeResult<()> {
     let config: Value = serde_json::from_str(RELEASE_CONFIG).map_err(|_| resource_failure())?;
     let runtime: Value = serde_json::from_str(RUNTIME_LOCK).map_err(|_| resource_failure())?;
     let cli: Value = serde_json::from_str(CLI_LOCK).map_err(|_| resource_failure())?;
-    if release.protocol_version != 1
-        || release.bundle_identifier != "app.vesivo.client"
-        || config["bundleIdentifier"] != release.bundle_identifier
-        || config["version"] != release.version
-        || config["buildNumber"] != release.build_number
-        || !valid_hex(&release.source_commit, 40)
-        || !valid_hex(&release.signing_identity_sha1, 40)
-        || release.team_identifier.len() != 10
-        || !release
-            .team_identifier
-            .bytes()
-            .all(|byte| byte.is_ascii_uppercase() || byte.is_ascii_digit())
-        || runtime["binary"]["sha256"] != release.upstream_binaries.node
-        || cli["binary"]["sha256"] != release.upstream_binaries.cli
+    let (bundle_identifier, version, build_number, source_commit, upstream) =
+        match (schema_version, release) {
+            (3, ReleaseManifest::DeveloperId(release)) => {
+                if release.protocol_version != 1
+                    || !valid_hex(&release.signing_identity_sha1, 40)
+                    || release.team_identifier.len() != 10
+                    || !release
+                        .team_identifier
+                        .bytes()
+                        .all(|byte| byte.is_ascii_uppercase() || byte.is_ascii_digit())
+                {
+                    return Err(resource_failure());
+                }
+                (
+                    &release.bundle_identifier,
+                    &release.version,
+                    &release.build_number,
+                    &release.source_commit,
+                    &release.upstream_binaries,
+                )
+            }
+            (4, ReleaseManifest::SelfSigned(release)) => {
+                let signer = &release.signer;
+                // Runtime trusts the compiled public pins. Release tooling
+                // verifies the actual code-signing certificate before sealing.
+                let pin = &config["signing"];
+                if release.protocol_version != 2
+                    || signer.kind != "self-signed"
+                    || signer.subject.trim().is_empty()
+                    || !valid_hex(&signer.certificate_sha256, 64)
+                    || !valid_hex(&signer.certificate_sha1, 40)
+                    || pin["kind"] != signer.kind
+                    || pin["subject"] != signer.subject
+                    || pin["certificateSha256"] != signer.certificate_sha256
+                    || pin["certificateSha1"] != signer.certificate_sha1
+                {
+                    return Err(resource_failure());
+                }
+                (
+                    &release.bundle_identifier,
+                    &release.version,
+                    &release.build_number,
+                    &release.source_commit,
+                    &release.upstream_binaries,
+                )
+            }
+            _ => return Err(resource_failure()),
+        };
+    if bundle_identifier != "app.vesivo.client"
+        || config["bundleIdentifier"] != *bundle_identifier
+        || config["version"] != *version
+        || config["buildNumber"] != *build_number
+        || !valid_hex(source_commit, 40)
+        || runtime["binary"]["sha256"] != upstream.node
+        || cli["binary"]["sha256"] != upstream.cli
     {
         return Err(resource_failure());
     }
@@ -297,12 +364,15 @@ fn verify_assets_with_manifest(root: &Path, manifest: &str) -> NativeResult<Asse
     }
     let m: Manifest = serde_json::from_str(manifest).map_err(|_| resource_failure())?;
     let phase_three = manifest_phase(m.schema_version, m.phase)?;
-    let distribution = m.schema_version == 3;
+    let distribution = matches!(m.schema_version, 3 | 4);
     if m.node_version != "v24.18.0" || m.cli_version != "1.0.100" || m.files.is_empty() {
         return Err(resource_failure());
     }
     if distribution {
-        verify_release_metadata(m.release.as_ref().ok_or_else(resource_failure)?)?;
+        verify_release_metadata(
+            m.schema_version,
+            m.release.as_ref().ok_or_else(resource_failure)?,
+        )?;
         // The adjacent file is a copy for inspection, never the trust anchor.
         verify_compiled_resource(root, "manifest.json", manifest)?;
         for (path, expected) in [
@@ -1024,6 +1094,26 @@ mod tests {
             fixture.save(&fixture.manifest);
             fixture
         }
+        fn self_signed() -> Self {
+            let mut fixture = Self::new();
+            let config: Value = serde_json::from_str(RELEASE_CONFIG).unwrap();
+            fixture.manifest["schemaVersion"] = json!(4);
+            let release = fixture.manifest["release"].as_object_mut().unwrap();
+            release.remove("teamIdentifier");
+            release.remove("signingIdentitySha1");
+            release.insert("protocolVersion".into(), json!(2));
+            release.insert(
+                "signer".into(),
+                json!({
+                    "kind":config["signing"]["kind"],
+                    "subject":config["signing"]["subject"],
+                    "certificateSha256":config["signing"]["certificateSha256"],
+                    "certificateSha1":config["signing"]["certificateSha1"]
+                }),
+            );
+            fixture.save(&fixture.manifest);
+            fixture
+        }
         fn save(&self, value: &Value) -> String {
             let text = value.to_string();
             fs::write(self.root.join("manifest.json"), &text).unwrap();
@@ -1040,17 +1130,22 @@ mod tests {
     }
     #[test]
     fn distribution_manifest_separates_final_resource_bytes_from_upstream_source_locks() {
-        let fixture = DistributionFixture::new();
-        assert!(fixture.verify().is_ok());
-        assert_eq!(manifest_phase(3, Some(4)).unwrap(), true);
-        // A hypothetical signed artifact has different bytes, but the download lock
-        // still refers to the original upstream binary. Historical rules stay strict.
-        let mut legacy = fixture.manifest.clone();
-        legacy["schemaVersion"] = json!(2);
-        legacy["phase"] = json!(3);
-        legacy.as_object_mut().unwrap().remove("release");
-        assert!(verify_assets_with_manifest(&fixture.root, &legacy.to_string()).is_err());
-        assert!(fixture.verify().is_ok());
+        for fixture in [
+            DistributionFixture::new(),
+            DistributionFixture::self_signed(),
+        ] {
+            assert!(fixture.verify().is_ok());
+            assert_eq!(manifest_phase(3, Some(4)).unwrap(), true);
+            assert_eq!(manifest_phase(4, Some(4)).unwrap(), true);
+            // A hypothetical signed artifact has different bytes, but the download lock
+            // still refers to the original upstream binary. Historical rules stay strict.
+            let mut legacy = fixture.manifest.clone();
+            legacy["schemaVersion"] = json!(2);
+            legacy["phase"] = json!(3);
+            legacy.as_object_mut().unwrap().remove("release");
+            assert!(verify_assets_with_manifest(&fixture.root, &legacy.to_string()).is_err());
+            assert!(fixture.verify().is_ok());
+        }
     }
     #[test]
     fn distribution_manifest_rejects_metadata_drift_unknown_fields_and_protocol_downgrades() {
@@ -1061,7 +1156,7 @@ mod tests {
             ("/release/protocolVersion", json!(2)),
             ("/release/bundleIdentifier", json!("app.other.client")),
             ("/release/version", json!("0.3.0")),
-            ("/release/buildNumber", json!("2")),
+            ("/release/buildNumber", json!("1")),
             ("/release/sourceCommit", json!("not-a-commit")),
             ("/release/teamIdentifier", json!("developer")),
             ("/release/signingIdentitySha1", json!("-")),
@@ -1100,166 +1195,283 @@ mod tests {
     }
     #[test]
     fn distribution_manifest_uses_compiled_text_instead_of_an_editable_sidecar() {
-        let fixture = DistributionFixture::new();
-        let trusted = fixture.manifest.to_string();
-        fs::write(fixture.root.join("manifest.json"), format!("{trusted}\n")).unwrap();
-        assert!(fixture.verify().is_err());
-        fs::write(fixture.root.join("manifest.json"), "{}").unwrap();
-        assert!(fixture.verify().is_err());
-        let mut replacement = fixture.manifest.clone();
-        let path = "worker/src/client/worker.mjs";
-        fs::write(fixture.root.join(path), "replaced worker").unwrap();
-        for file in replacement["files"].as_array_mut().unwrap() {
-            if file["path"] == path {
-                file["sha256"] = json!(format!("{:x}", Sha256::digest("replaced worker")));
+        for fixture in [
+            DistributionFixture::new(),
+            DistributionFixture::self_signed(),
+        ] {
+            let trusted = fixture.manifest.to_string();
+            fs::write(fixture.root.join("manifest.json"), format!("{trusted}\n")).unwrap();
+            assert!(fixture.verify().is_err());
+            fs::write(fixture.root.join("manifest.json"), "{}").unwrap();
+            assert!(fixture.verify().is_err());
+            let mut replacement = fixture.manifest.clone();
+            let path = "worker/src/client/worker.mjs";
+            fs::write(fixture.root.join(path), "replaced worker").unwrap();
+            for file in replacement["files"].as_array_mut().unwrap() {
+                if file["path"] == path {
+                    file["sha256"] = json!(format!("{:x}", Sha256::digest("replaced worker")));
+                }
             }
+            fixture.save(&replacement);
+            assert!(verify_assets_with_manifest(&fixture.root, &trusted).is_err());
         }
-        fixture.save(&replacement);
-        assert!(verify_assets_with_manifest(&fixture.root, &trusted).is_err());
     }
     #[test]
     fn distribution_early_text_reads_refuse_oversized_files_and_every_symlink_component() {
-        let fixture = DistributionFixture::new();
-        let manifest = fixture.manifest.to_string();
-        for (relative, expected) in [
-            ("manifest.json", manifest.as_str()),
-            ("worker/config/runtime-lock.json", RUNTIME_LOCK),
-            ("worker/config/cli-lock.json", CLI_LOCK),
-            ("worker/config/phase3-assets.json", SOURCE_REVIEW),
+        for fixture in [
+            DistributionFixture::new(),
+            DistributionFixture::self_signed(),
         ] {
-            let path = fixture.root.join(relative);
-            // A large, sparse replacement must fail the length check, before any
-            // buffer is allocated based on the file's attacker-controlled size.
-            let file = fs::File::create(&path).unwrap();
-            file.set_len(64 * 1024 * 1024).unwrap();
-            drop(file);
-            assert!(verify_compiled_resource(&fixture.root, relative, expected).is_err());
-            assert!(fixture.verify().is_err());
-            fs::write(&path, expected).unwrap();
-            #[cfg(unix)]
-            {
-                let target = fixture.root.join("synthetic-external-text");
-                fs::write(&target, expected).unwrap();
-                fs::remove_file(&path).unwrap();
-                std::os::unix::fs::symlink(&target, &path).unwrap();
-                // Target bytes match exactly. Only rejecting the link prevents
-                // this helper from treating an out-of-inventory file as trusted.
+            let manifest = fixture.manifest.to_string();
+            for (relative, expected) in [
+                ("manifest.json", manifest.as_str()),
+                ("worker/config/runtime-lock.json", RUNTIME_LOCK),
+                ("worker/config/cli-lock.json", CLI_LOCK),
+                ("worker/config/phase3-assets.json", SOURCE_REVIEW),
+            ] {
+                let path = fixture.root.join(relative);
+                // A large, sparse replacement must fail the length check, before any
+                // buffer is allocated based on the file's attacker-controlled size.
+                let file = fs::File::create(&path).unwrap();
+                file.set_len(64 * 1024 * 1024).unwrap();
+                drop(file);
                 assert!(verify_compiled_resource(&fixture.root, relative, expected).is_err());
                 assert!(fixture.verify().is_err());
-                fs::remove_file(&path).unwrap();
-                fs::remove_file(target).unwrap();
                 fs::write(&path, expected).unwrap();
+                #[cfg(unix)]
+                {
+                    let target = fixture.root.join("synthetic-external-text");
+                    fs::write(&target, expected).unwrap();
+                    fs::remove_file(&path).unwrap();
+                    std::os::unix::fs::symlink(&target, &path).unwrap();
+                    // Target bytes match exactly. Only rejecting the link prevents
+                    // this helper from treating an out-of-inventory file as trusted.
+                    assert!(verify_compiled_resource(&fixture.root, relative, expected).is_err());
+                    assert!(fixture.verify().is_err());
+                    fs::remove_file(&path).unwrap();
+                    fs::remove_file(target).unwrap();
+                    fs::write(&path, expected).unwrap();
+                }
             }
+            #[cfg(unix)]
+            {
+                let original = fixture.root.join("worker/config");
+                let moved = fixture.root.join("worker/config-moved");
+                fs::rename(&original, &moved).unwrap();
+                std::os::unix::fs::symlink(&moved, &original).unwrap();
+                assert!(
+                    verify_compiled_resource(
+                        &fixture.root,
+                        "worker/config/runtime-lock.json",
+                        RUNTIME_LOCK
+                    )
+                    .is_err()
+                );
+                assert!(fixture.verify().is_err());
+                fs::remove_file(&original).unwrap();
+                fs::rename(moved, original).unwrap();
+            }
+            assert!(fixture.verify().is_ok());
         }
-        #[cfg(unix)]
-        {
-            let original = fixture.root.join("worker/config");
-            let moved = fixture.root.join("worker/config-moved");
-            fs::rename(&original, &moved).unwrap();
-            std::os::unix::fs::symlink(&moved, &original).unwrap();
-            assert!(
-                verify_compiled_resource(
-                    &fixture.root,
-                    "worker/config/runtime-lock.json",
-                    RUNTIME_LOCK
-                )
-                .is_err()
-            );
-            assert!(fixture.verify().is_err());
-            fs::remove_file(&original).unwrap();
-            fs::rename(moved, original).unwrap();
-        }
-        assert!(fixture.verify().is_ok());
     }
     #[test]
     fn distribution_inventory_rejects_extra_empty_directories_and_signature_sidefiles() {
-        let fixture = DistributionFixture::new();
-        for extra in [
-            "extra",
-            "worker/src/agent/unreviewed",
-            "runtime/_CodeSignature",
+        for fixture in [
+            DistributionFixture::new(),
+            DistributionFixture::self_signed(),
         ] {
-            fs::create_dir_all(fixture.root.join(extra)).unwrap();
-            assert!(
-                fixture.verify().is_err(),
-                "accepted extra directory {extra}"
-            );
-            fs::remove_dir_all(fixture.root.join(extra)).unwrap();
+            for extra in [
+                "extra",
+                "worker/src/agent/unreviewed",
+                "runtime/_CodeSignature",
+            ] {
+                fs::create_dir_all(fixture.root.join(extra)).unwrap();
+                assert!(
+                    fixture.verify().is_err(),
+                    "accepted extra directory {extra}"
+                );
+                fs::remove_dir_all(fixture.root.join(extra)).unwrap();
+            }
+            fs::create_dir_all(fixture.root.join("runtime/_CodeSignature")).unwrap();
+            fs::write(
+                fixture.root.join("runtime/_CodeSignature/CodeResources"),
+                "unreviewed",
+            )
+            .unwrap();
+            assert!(fixture.verify().is_err());
+            fs::remove_dir_all(fixture.root.join("runtime/_CodeSignature")).unwrap();
+            let mut extra = fixture.manifest.clone();
+            fs::write(fixture.root.join("worker/extra.mjs"), "unreviewed").unwrap();
+            extra["files"].as_array_mut().unwrap().push(json!({"path":"worker/extra.mjs","sha256":format!("{:x}",Sha256::digest("unreviewed"))}));
+            let text = fixture.save(&extra);
+            assert!(verify_assets_with_manifest(&fixture.root, &text).is_err());
         }
-        fs::create_dir_all(fixture.root.join("runtime/_CodeSignature")).unwrap();
-        fs::write(
-            fixture.root.join("runtime/_CodeSignature/CodeResources"),
-            "unreviewed",
-        )
-        .unwrap();
-        assert!(fixture.verify().is_err());
-        fs::remove_dir_all(fixture.root.join("runtime/_CodeSignature")).unwrap();
-        let mut extra = fixture.manifest.clone();
-        fs::write(fixture.root.join("worker/extra.mjs"), "unreviewed").unwrap();
-        extra["files"].as_array_mut().unwrap().push(json!({"path":"worker/extra.mjs","sha256":format!("{:x}",Sha256::digest("unreviewed"))}));
-        let text = fixture.save(&extra);
-        assert!(verify_assets_with_manifest(&fixture.root, &text).is_err());
     }
     #[test]
     fn distribution_resources_reject_tampering_missing_sources_and_untrusted_locks() {
-        let fixture = DistributionFixture::new();
-        let path = fixture.root.join("runtime/node");
-        fs::write(&path, "changed after signing").unwrap();
-        assert!(fixture.verify().is_err());
-        fs::write(
-            &path,
-            "synthetic final resource bytes; no code signature is claimed\n",
-        )
-        .unwrap();
-        assert!(fixture.verify().is_ok());
-        let lock = fixture.root.join("worker/config/runtime-lock.json");
-        fs::write(&lock, "{}").unwrap();
-        let mut modified = fixture.manifest.clone();
-        for file in modified["files"].as_array_mut().unwrap() {
-            if file["path"] == "worker/config/runtime-lock.json" {
-                file["sha256"] = json!(format!("{:x}", Sha256::digest("{}")));
+        for fixture in [
+            DistributionFixture::new(),
+            DistributionFixture::self_signed(),
+        ] {
+            let path = fixture.root.join("runtime/node");
+            fs::write(&path, "changed after signing").unwrap();
+            assert!(fixture.verify().is_err());
+            fs::write(
+                &path,
+                "synthetic final resource bytes; no code signature is claimed\n",
+            )
+            .unwrap();
+            assert!(fixture.verify().is_ok());
+            let lock = fixture.root.join("worker/config/runtime-lock.json");
+            fs::write(&lock, "{}").unwrap();
+            let mut modified = fixture.manifest.clone();
+            for file in modified["files"].as_array_mut().unwrap() {
+                if file["path"] == "worker/config/runtime-lock.json" {
+                    file["sha256"] = json!(format!("{:x}", Sha256::digest("{}")));
+                }
             }
+            let text = fixture.save(&modified);
+            assert!(verify_assets_with_manifest(&fixture.root, &text).is_err());
+            fs::write(lock, RUNTIME_LOCK).unwrap();
+            fixture.save(&fixture.manifest);
+            fs::remove_file(fixture.root.join("worker/src/messages/send-service.js")).unwrap();
+            assert!(fixture.verify().is_err());
         }
-        let text = fixture.save(&modified);
-        assert!(verify_assets_with_manifest(&fixture.root, &text).is_err());
-        fs::write(lock, RUNTIME_LOCK).unwrap();
-        fixture.save(&fixture.manifest);
-        fs::remove_file(fixture.root.join("worker/src/messages/send-service.js")).unwrap();
-        assert!(fixture.verify().is_err());
     }
     #[test]
     fn distribution_resources_reject_symlinks_escape_paths_and_executable_flag_changes() {
-        let fixture = DistributionFixture::new();
-        for path in [
-            "../escape",
-            "/absolute",
-            "worker/./same",
-            "worker//same",
-            "worker\\escape",
+        for fixture in [
+            DistributionFixture::new(),
+            DistributionFixture::self_signed(),
+        ] {
+            for path in [
+                "../escape",
+                "/absolute",
+                "worker/./same",
+                "worker//same",
+                "worker\\escape",
+            ] {
+                let mut manifest = fixture.manifest.clone();
+                manifest["files"][0]["path"] = json!(path);
+                let text = fixture.save(&manifest);
+                assert!(
+                    verify_assets_with_manifest(&fixture.root, &text).is_err(),
+                    "accepted {path}"
+                );
+            }
+            let mut manifest = fixture.manifest.clone();
+            manifest["files"][0]["executable"] = json!(false);
+            let text = fixture.save(&manifest);
+            assert!(verify_assets_with_manifest(&fixture.root, &text).is_err());
+            fixture.save(&fixture.manifest);
+            #[cfg(unix)]
+            {
+                let source = fixture.root.join("worker/src/client/worker.mjs");
+                fs::set_permissions(&source, fs::Permissions::from_mode(0o755)).unwrap();
+                assert!(fixture.verify().is_err());
+                fs::set_permissions(&source, fs::Permissions::from_mode(0o644)).unwrap();
+                fs::remove_file(&source).unwrap();
+                std::os::unix::fs::symlink(fixture.root.join("worker/package.json"), &source)
+                    .unwrap();
+                assert!(fixture.verify().is_err());
+            }
+        }
+    }
+    #[test]
+    fn self_signed_distribution_requires_the_exact_compiled_signer_pins_and_metadata() {
+        let fixture = DistributionFixture::self_signed();
+        assert!(fixture.verify().is_ok());
+        for (path, value) in [
+            ("/schemaVersion", json!(3)),
+            ("/phase", json!(3)),
+            ("/nodeVersion", json!("v25")),
+            ("/release", Value::Null),
+            ("/release/protocolVersion", json!(1)),
+            ("/release/bundleIdentifier", json!("app.other.client")),
+            ("/release/buildNumber", json!("1")),
+            ("/release/sourceCommit", json!("not-a-commit")),
+            ("/release/signer", Value::Null),
+            ("/release/signer/kind", json!("developer-id")),
+            ("/release/signer/subject", json!("Vesivo Code Signing ")),
+            ("/release/signer/certificateSha256", json!("a".repeat(64))),
+            ("/release/signer/certificateSha1", json!("b".repeat(40))),
+            (
+                "/release/upstreamBinaries/runtime~1node",
+                json!("c".repeat(64)),
+            ),
         ] {
             let mut manifest = fixture.manifest.clone();
-            manifest["files"][0]["path"] = json!(path);
+            *manifest.pointer_mut(path).unwrap() = value;
             let text = fixture.save(&manifest);
             assert!(
                 verify_assets_with_manifest(&fixture.root, &text).is_err(),
                 "accepted {path}"
             );
         }
-        let mut manifest = fixture.manifest.clone();
-        manifest["files"][0]["executable"] = json!(false);
-        let text = fixture.save(&manifest);
-        assert!(verify_assets_with_manifest(&fixture.root, &text).is_err());
-        fixture.save(&fixture.manifest);
-        #[cfg(unix)]
-        {
-            let source = fixture.root.join("worker/src/client/worker.mjs");
-            fs::set_permissions(&source, fs::Permissions::from_mode(0o755)).unwrap();
-            assert!(fixture.verify().is_err());
-            fs::set_permissions(&source, fs::Permissions::from_mode(0o644)).unwrap();
-            fs::remove_file(&source).unwrap();
-            std::os::unix::fs::symlink(fixture.root.join("worker/package.json"), &source).unwrap();
-            assert!(fixture.verify().is_err());
+        // Neither Developer ID fields nor notarization flags are part of this
+        // exact self-signed protocol, including when the attempted value is null.
+        for (parent, key, value) in [
+            ("/release", "teamIdentifier", Value::Null),
+            ("/release", "teamIdentifier", json!("")),
+            ("/release", "teamIdentifier", json!("TESTTEAM01")),
+            ("/release", "signingIdentitySha1", json!("b".repeat(40))),
+            ("/release", "notarized", json!(true)),
+            (
+                "/release/signer",
+                "publicCertificate",
+                json!("adjacent.der"),
+            ),
+            ("/release/signer", "ignorePin", json!(true)),
+            ("/release/upstreamBinaries", "unreviewed", json!(true)),
+        ] {
+            let mut manifest = fixture.manifest.clone();
+            manifest
+                .pointer_mut(parent)
+                .unwrap()
+                .as_object_mut()
+                .unwrap()
+                .insert(key.into(), value);
+            let text = fixture.save(&manifest);
+            assert!(
+                verify_assets_with_manifest(&fixture.root, &text).is_err(),
+                "accepted {key}"
+            );
         }
+        for key in ["kind", "subject", "certificateSha256", "certificateSha1"] {
+            let mut manifest = fixture.manifest.clone();
+            manifest["release"]["signer"]
+                .as_object_mut()
+                .unwrap()
+                .remove(key);
+            let text = fixture.save(&manifest);
+            assert!(
+                verify_assets_with_manifest(&fixture.root, &text).is_err(),
+                "accepted missing {key}"
+            );
+        }
+    }
+    #[test]
+    fn distribution_protocols_never_mix_self_signed_and_developer_id_identities() {
+        let developer = DistributionFixture::new();
+        let self_signed = DistributionFixture::self_signed();
+        for (fixture, schema, protocol) in [
+            (&developer, 4, 1),
+            (&developer, 4, 2),
+            (&self_signed, 3, 2),
+            (&self_signed, 3, 1),
+        ] {
+            let mut manifest = fixture.manifest.clone();
+            manifest["schemaVersion"] = json!(schema);
+            manifest["release"]["protocolVersion"] = json!(protocol);
+            let text = fixture.save(&manifest);
+            assert!(verify_assets_with_manifest(&fixture.root, &text).is_err());
+        }
+        // This remains a separately supported historical Developer ID protocol,
+        // not an empty-Team compatibility route for the new self-signed signer.
+        developer.save(&developer.manifest);
+        assert!(developer.verify().is_ok());
+        self_signed.save(&self_signed.manifest);
+        assert!(self_signed.verify().is_ok());
     }
     fn model_fixture_request() -> ModelRequest {
         serde_json::from_value(json!({"callId":"model-fixture","taskId":"task-1","accountKey":"a".repeat(64),"chatId":"oc_fixture","policyId":"policy-1","policyVersion":1,"modelFingerprint":"b".repeat(64),"messages":[{"role":"user","content":"Read selected document"}],"tools":[{"name":"documents_search","description":"Search selected documents","parameters":{"type":"object","properties":{}}}],"maxOutputTokens":64,"timeoutMs":5000})).unwrap()

@@ -1,0 +1,83 @@
+{
+  "schemaVersion": 1,
+  "recordedDate": "2026-11-25",
+  "status": "restricted_tool_sandbox_diagnostic_corrected",
+  "normalMacOSReadOnlyOrbit": {
+    "schemaVersion": 1,
+    "context": "normal_macos_tool_permissions",
+    "app": "Orivelle Orbit",
+    "version": "1.0.11",
+    "standardStrictExitCode": 0,
+    "standardStrictPassed": true,
+    "publicCertificateExtracted": true,
+    "certificatePinMatches": true,
+    "restrictedSandboxPriorFailureWasNotArtifactFailure": true,
+    "keychainChanged": false,
+    "trustChanged": false,
+    "appModified": false
+  },
+  "normalMacOSReadOnlyProbeAfterKeychainCleanup": {
+    "passed": true,
+    "originalStrictVerifierUnchanged": true,
+    "source": "Actual normal-macOS tool result recorded in this turn before candidate build; no duplicate run for receipt creation."
+  },
+  "candidateAfterKeychainCleanup": {
+    "actual": true,
+    "policy": "unchanged_strict_codesign",
+    "appSignatures": [
+      {
+        "ok": true,
+        "kind": "self-signed",
+        "identifier": "app.vesivo.client.runtime.node",
+        "subject": "Vesivo Code Signing",
+        "certificateSha256": "52d05880a379f30004fbc4de8e263a4985175d5cbff61aadb29d9e637313687a",
+        "certificateSha1": "1792602f2178cc07189c060407dca3cfde703e79",
+        "runtime": true,
+        "entitlements": {
+          "com.apple.security.cs.allow-jit": true
+        },
+        "errors": []
+      },
+      {
+        "ok": true,
+        "kind": "self-signed",
+        "identifier": "app.vesivo.client.cli.lark-cli",
+        "subject": "Vesivo Code Signing",
+        "certificateSha256": "52d05880a379f30004fbc4de8e263a4985175d5cbff61aadb29d9e637313687a",
+        "certificateSha1": "1792602f2178cc07189c060407dca3cfde703e79",
+        "runtime": true,
+        "entitlements": {},
+        "errors": []
+      },
+      {
+        "ok": true,
+        "kind": "self-signed",
+        "identifier": "app.vesivo.client",
+        "subject": "Vesivo Code Signing",
+        "certificateSha256": "52d05880a379f30004fbc4de8e263a4985175d5cbff61aadb29d9e637313687a",
+        "certificateSha1": "1792602f2178cc07189c060407dca3cfde703e79",
+        "runtime": true,
+        "entitlements": {},
+        "errors": []
+      }
+    ],
+    "dmgSignature": {
+      "ok": true,
+      "kind": "self-signed",
+      "identifier": "app.vesivo.client.dmg",
+      "subject": "Vesivo Code Signing",
+      "certificateSha256": "52d05880a379f30004fbc4de8e263a4985175d5cbff61aadb29d9e637313687a",
+      "certificateSha1": "1792602f2178cc07189c060407dca3cfde703e79",
+      "runtime": false,
+      "entitlements": {},
+      "errors": []
+    }
+  },
+  "nativeSha256": "f32f83ead113cb1d8f6cfecee327b4599a517e78fa1b3e855fcc8eb391573ed9",
+  "manifestSha256": "75c4062fa8c1745afb4693fdc39fe24e226f73b5c5bcea6db1a8d4556e7de9b4",
+  "dmgSha256": "6e7851fce76b45fe994a02c80667d043b8c24a335f4e46e10f9b7e36d7238d64",
+  "newVerifierWired": false,
+  "globalTrustChanged": false,
+  "rootUnusedWrapperRemoved": true,
+  "originalSandboxDiagnosticsRetained": true
+}

@@ -1,0 +1,80 @@
+{
+  "schemaVersion": 1,
+  "phase": 4,
+  "evidenceType": "acceptance_fixture_progress_independence_regression",
+  "actualArtifactAcceptance": false,
+  "source": {
+    "worktree": "vesivo-self-signed-release",
+    "path": "evidence/phase4/acceptance.json",
+    "sha256": "13ed695501eee7cead96d24ab2aa4fbe12789fd59dcb623f0e2124700bcbafe8",
+    "activePassed": [
+      "engineering",
+      "code_signing",
+      "distribution_artifact",
+      "documentation",
+      "independent_review"
+    ],
+    "activeNotRun": [
+      "resources",
+      "clean_install",
+      "first_connection",
+      "api_real",
+      "codex_real",
+      "upgrade",
+      "macos_newer",
+      "lifecycle",
+      "sleep_wake",
+      "integration"
+    ],
+    "hasRealArtifactReference": true,
+    "reviewComplete": true,
+    "readOnly": true
+  },
+  "originalLocalLedgerSha256": "dbae181b988387d2d17cf51deda4f895efa2612d19864a0df3abafa654e47217",
+  "testSourceSha256": "d4453c76947454b1d75ea3fc59e3b09ef4b1220f9473e17c18205b4a8a8c6ca1",
+  "productionGateSha256": "6b974f9a1fd07e81db9c26b056ff240be8af2e57c5c6e24bf543abe0bff4e2d7",
+  "legacyFixtureSha256": "c6df1fa1bbedf8bf7b4ca9c6579878c1d8e34bdc652ca75fb6e310e236ff54cd",
+  "runDirectory": ".local/phase4-test/ledger-progress-b2E0Xs",
+  "testCommand": "node --test test/phase4/release/acceptance.test.mjs",
+  "actualTestRuns": 1,
+  "realArtifactCopied": false,
+  "actual14Repeated": false,
+  "actions": {
+    "appLaunch": 0,
+    "signing": 0,
+    "keychain": 0,
+    "mount": 0,
+    "realModelOrFeishu": 0
+  },
+  "exitCode": 0,
+  "spawnError": null,
+  "testLogSha256": "ecb6d4e7b3640e0fd4159a8149f05262ec7af115ef10b82ee4d4b5d1baea47e4",
+  "restoredLocalLedgerSha256": "dbae181b988387d2d17cf51deda4f895efa2612d19864a0df3abafa654e47217",
+  "localLedgerRestored": true,
+  "productionGateUnchanged": true,
+  "legacyFixtureUnchanged": true,
+  "status": "passed",
+  "verificationClass": "synthetic gate regression seeded with read-only real ledger metadata",
+  "testCounts": {
+    "tests": 13,
+    "passed": 13,
+    "failed": 0,
+    "skipped": 0
+  },
+  "rawReceipt": {
+    "path": ".local/phase4-test/ledger-progress-b2E0Xs/result.json",
+    "sha256": "4e1bd3fb3e26692da85b9e0632ad068b2749df2f1fd0745f083becdc773f5d7a"
+  },
+  "changeScope": {
+    "currentSelfSignedFixtureOnly": true,
+    "activeNecessaryCasesNormalized": 15,
+    "artifactReferenceClearedBeforeFixtureWrites": true,
+    "reviewReset": true,
+    "retiredRowsKept": true,
+    "legacyConstructorKept": true,
+    "existingCasesAndAssertionsKept": true,
+    "productionGateChanged": false,
+    "mainMatrixChanged": false
+  },
+  "independentReview": "pending primary review of this authored narrow fix"
+}

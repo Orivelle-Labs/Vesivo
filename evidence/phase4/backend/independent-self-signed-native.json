@@ -1,0 +1,49 @@
+{
+  "schemaVersion": 1,
+  "recordedDate": "2026-11-25",
+  "reviewer": "backend_agent_B_non_author",
+  "targetCommit": "3f841f8",
+  "productSourceCommit": "b237ba5bbf709bd9330b84b955f2d11fa2eb1dc2",
+  "baselineCommit": "3b9d74b4ecfc4c937a5540c407023a112987fbc8",
+  "evidenceType": "independent_read_only_source_and_public_der_review",
+  "substantiveFindings": [],
+  "blockingFindings": 0,
+  "productDigestsIndependentlyVerified": {
+    "src-tauri/src/worker.rs": "e37096d51ab30fe78b6c01faa0ce55454a1de2d2fa99e6257a3b1b5d1dfa0357",
+    "src-tauri/tauri.conf.json": "5178c6da21ccc48dd8cc2c39ab26adc494716b14e0b5b55557ae86a9550e205b"
+  },
+  "authorLogsIndependentlyHashedAndReadNotRerun": [
+    {
+      "relativeToTargetWorktree": ".local/self-signed-rust-distribution.log",
+      "sha256": "8389ab7e7cec65eabbbaac34ecab6c9319e7bc615a0a95f308bf0a01a6f6cb22",
+      "passed": 9,
+      "failed": 0,
+      "ignored": 0
+    },
+    {
+      "relativeToTargetWorktree": ".local/self-signed-rust-legacy-manifest.log",
+      "sha256": "e3bc6da38b7c4596f5e13dca2d430b3027c05ac94c1dbb121ab46cfec66cde53",
+      "passed": 2,
+      "failed": 0,
+      "ignored": 0
+    }
+  ],
+  "certificateIndependentlyParsed": {
+    "source": "config/signing/vesivo-self-signed.der",
+    "sha256": "52d05880a379f30004fbc4de8e263a4985175d5cbff61aadb29d9e637313687a",
+    "sha1": "1792602f2178cc07189c060407dca3cfde703e79",
+    "subject": "CN=Vesivo Code Signing",
+    "issuer": "CN=Vesivo Code Signing",
+    "ca": false,
+    "algorithm": "RSA3072",
+    "extendedKeyUsage": ["1.3.6.1.5.5.7.3.3"],
+    "publicSelfSignatureValid": true,
+    "compiledPinMatches": true,
+    "macosTrustAcceptanceEvaluated": false,
+    "privateKeyRead": false
+  },
+  "fullSuiteRepeated": false,
+  "finalSignedArtifactIndependentlyAccepted": false,
+  "realOperationsByReviewer": {"keychain": 0, "codeSigning": 0, "trustSettings": 0, "appleSubmission": 0, "appLaunch": 0, "feishu": 0, "model": 0, "codex": 0},
+  "scopeChanges": {"macos15ActualTest": "removed_by_owner_not_passed", "appleNotarization": "replaced_by_owner_not_passed"}
+}

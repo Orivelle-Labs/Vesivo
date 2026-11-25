@@ -1,0 +1,47 @@
+{
+  "schemaVersion": 1,
+  "recordedDate": "2026-11-25",
+  "author": "native_agent_A",
+  "status": "stopped_diagnostic_direction_not_integrated",
+  "reason": "Primary agent verified the unchanged signed probe successfully with the original strict verifier under normal macOS tool permissions; sandbox trust-service access caused earlier failures",
+  "independentlyRepeatedNormalPermissionVerificationByThisAgent": false,
+  "unfinishedHelper": {
+    "tracked": false,
+    "integrated": false,
+    "preservedPath": ".local/pinned-verifier-native/verify-self-signed-stopped.c",
+    "sha256": "34153d275927af59746e926719d786963895873c3e4f485902cd8be0de5e3ae8",
+    "originalBytesPreserved": true
+  },
+  "retainedLogs": {
+    ".local/pinned-verifier-native/compile.log": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    ".local/pinned-verifier-native/compile-single-cd.log": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    ".local/pinned-verifier-native/positive.log": "2b23cfa0ec3c0687acac63eb035c0b4f229c9364ffda013e4cc83f9d7f4fe86d",
+    ".local/pinned-verifier-native/anchor-diagnostic-compile.log": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    ".local/pinned-verifier-native/anchor-diagnostic.log": "5797ffe79072124c4c3a8999e0d9ff3741f014fda57b67367c554e35130b351a"
+  },
+  "firstAttempt": {
+    "passed": false,
+    "failureStage": "anchor-evaluation",
+    "status": -26276,
+    "certificateOutputWritten": false,
+    "targetExecuted": false
+  },
+  "diagnosticInstrumentationAttempt": {
+    "passed": false,
+    "status": -26276,
+    "purpose": "Public CFError description only; no trust/policy relaxation"
+  },
+  "cmsTamperAttemptExecuted": false,
+  "wrongPinOrIdAttemptExecuted": false,
+  "newProductVerifierIntegrated": false,
+  "gateOrExistingVerifierChanged": false,
+  "realActions": {
+    "signing": 0,
+    "keychain": 0,
+    "trustChanges": 0,
+    "sharedTrustMutation": 0,
+    "targetExecution": 0,
+    "privateOrDownloadsMaterialReads": 0
+  },
+  "nextScope": "Read-only review of primary agent cleanup-then-original-verifier patch after fixed SHA"
+}

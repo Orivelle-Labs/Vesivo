@@ -1,0 +1,47 @@
+{
+  "schemaVersion": 1,
+  "recordedDate": "2026-11-25",
+  "reviewer": "native_agent_A",
+  "reviewType": "independent_narrow_source_review",
+  "fixedCommit": "3fa33828f3efb61310f70201c153e1253a5c94e5",
+  "unchangedVerifierBaseline": "57d1503faea35f9c05ddcb15b12b954494ef1e88",
+  "unresolvedBlockers": 0,
+  "findings": [],
+  "sourceDigests": {
+    "tools/phase4/self-signed-release.mjs": "d8f9ad68a7184dd0b9ea52aa44af7a7e5e33dee5580f45e81ad813ae8a111efd",
+    "tools/phase4/integrity.mjs": "8854b95d116bcce7cc87b2846ecf98a86f0b0210378f7cdc4c98ea2e8a96d6b2",
+    "tools/phase4/self-signed-keychain.mjs": "71627caef7ca81c56bae995b79da7566027afdf122786f3c8d36a2e78b5b30c7",
+    "docs/phase4/adr-003-pinned-self-signed-validation.md": "9487f21ff738ed31add8acef4ef7679cb9d78b8301e7cc7e61300e2d5e4d1827"
+  },
+  "unchangedStrictVerifier": {
+    "wholeIntegrityFileEqualToBaseline": true,
+    "temporaryKeychainManagerEqualToBaseline": true,
+    "verifySignatureFunctionSha256": "c74db656e4f763617919d3c4c12169a0c0809a468a2b36dd950f19184ebf92a5",
+    "inspectAppFunctionSha256": "bcb4f28f8d2271174dd6df281532a9c2c7fdd5d0b4a00e0eaa974e2a3edd7999",
+    "newWrapperAbsentFromCurrentTree": true,
+    "newCVerifierIntegrated": false
+  },
+  "reviewedOrdering": [
+    "Temporary Keychain transaction finishes and cleanupVerified must be true",
+    "Recheck probe or full candidate app with original strict helpers",
+    "Candidate app files must exactly match its frozen pre-cleanup inventory",
+    "Recheck original DMG signature and final SHA256",
+    "Retain separate post-cleanup reports on success or failure",
+    "Assert source unchanged before writing successful final receipt"
+  ],
+  "failureSemantics": "Any post-cleanup failure enters existing failed/firstFailure path; no successful artifact receipt is produced",
+  "normalPermissionEvidence": "Primary agent reported original verifier success on unchanged post-cleanup probe under normal macOS tool permissions; not repeated by reviewer",
+  "researchDirection": "Sandbox-driven alternative verifier excluded; first failures retained; no trust or skip-rule change",
+  "reviewerRepeatedBehavioralTests": 0,
+  "reviewerRealActions": {
+    "privateOrDownloadsReads": 0,
+    "keychain": 0,
+    "signing": 0,
+    "trustChanges": 0,
+    "targetExecution": 0,
+    "mount": 0,
+    "realServices": 0
+  },
+  "actualCandidateAcceptedByThisSourceReview": false,
+  "publicDistributionReadyClaimed": false
+}

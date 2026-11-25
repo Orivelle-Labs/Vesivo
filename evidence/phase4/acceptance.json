@@ -1,39 +1,81 @@
 {
-  "schemaVersion": 1,
+  "schemaVersion": 2,
   "phase": 4,
-  "status": "engineering_validated_required_real_release_gaps_open",
+  "scopeId": "phase4-self-signed-20261125",
+  "scope": {
+    "schemaVersion": 1,
+    "scopeId": "phase4-self-signed-20261125",
+    "ownerDecisionDate": "2026-11-25",
+    "distribution": "self-signed-dmg",
+    "signingRequired": true,
+    "notarizationRequired": false,
+    "removedRequirements": [
+      "macos15"
+    ],
+    "replacedRequirements": {
+      "apple_signing": "code_signing",
+      "apple_notarization": "distribution_artifact"
+    },
+    "priorityRequirements": [
+      "resources",
+      "code_signing",
+      "distribution_artifact",
+      "api_real",
+      "codex_real",
+      "upgrade"
+    ],
+    "minimumSystemVersionDeclaration": "15.0",
+    "macos15ActuallyTested": false,
+    "publicReleaseAuthorized": false
+  },
+  "status": "self_signed_installed_upgrade_passed_real_models_pending",
   "version": "1.0.0",
-  "buildNumber": "1",
+  "buildNumber": "2",
   "architecture": "arm64",
   "minimumSystemVersion": "15.0",
   "publiclyReleased": false,
-  "artifact": null,
+  "artifact": {
+    "receipt": ".local/phase4-self-signed/candidate-01/artifact.json",
+    "dmg": ".local/phase4-self-signed/candidate-01/Vesivo-1.0.0-build2-arm64-self-signed.dmg",
+    "dmgSha256": "6e7851fce76b45fe994a02c80667d043b8c24a335f4e46e10f9b7e36d7238d64"
+  },
   "review": {
     "independent": true,
-    "complete": false,
+    "complete": true,
     "blockingOpen": 0,
-    "scope": "source_and_unsigned_engineering_bundle_only",
-    "finalSignedArtifactReviewed": false
+    "scope": "source_and_frozen_signed_artifact_static_review_only",
+    "finalSignedArtifactReviewed": true
   },
   "actualCalls": {
     "model": 0,
-    "feishu": 0,
+    "feishu": 2,
     "codex": 0,
-    "keychain": 0,
+    "keychain": 6,
     "appleSubmissions": 0
   },
   "ownerDecisions": [
     {
-      "date": "2026-11-24",
-      "decision": "Developer ID Application certificate deferred and kept as an explicit gap; not a notarization or first-release waiver"
+      "date": "2026-11-25",
+      "decision": "Developer ID/Apple notarization replaced by actual pinned self-signed code and DMG verification; current API/Codex/upgrade and all other unremoved requirements remain necessary."
     },
     {
-      "date": "2026-11-24",
-      "decision": "Use current Mac for testing; actual host is Apple Silicon/macOS27.2.1, macOS15 evidence remains absent"
+      "date": "2026-11-25",
+      "decision": "Actual macOS15 acceptance removed_by_owner; minimum system declaration15.0 unchanged, no compatibility pass claimed."
     },
     {
-      "date": "2026-11-24",
-      "decision": "Existing Feishu desktop account is logged in; this is not fresh Vesivo provisioning or a real-call allowance"
+      "date": "2026-11-25",
+      "decision": "Approved candidate-01 concrete installation, isolated upgrade and bounded real API/Codex plan; selected existing CLI app rather than creating a new application."
+    },
+    {
+      "date": "2026-11-25",
+      "decision": "After initial cancellation and failed restore, approved exactly one additional OAuth retry with same application and permissions, up to10minutes from start. API save/restart moved before this retry so identity cap remains4; inference/tool/write limits unchanged."
+    }
+  ],
+  "historicalAcceptance": [
+    {
+      "scopeId": "phase4-developer-id-20261124",
+      "path": "evidence/phase4/ui/acceptance-developer-id-20261124.json",
+      "meaning": "Unmodified prior Developer ID/build1 snapshot; no prior actual allowance or pass is promoted into current signed runtime acceptance."
     }
   ],
   "cases": [
@@ -42,101 +84,140 @@
       "status": "passed",
       "sources": [
         "offline",
-        "local_service",
         "static"
       ],
       "evidence": [
-        "evidence/phase4/engineering.json"
+        "evidence/phase4/candidate-01-engineering.json"
       ],
-      "observed": "Integrated564 passed plus later build3/notice6 targeted cases; Rust89 passed/1originalignored; production engineering build and three historical gates passed. No formal release acceptance implied."
+      "observed": "未变业务源码复用已拥有的原回归，本轮签名协议/目录与实际release编译、独立源审和实际静态反例通过；不证明GUI/真实服务。"
     },
     {
       "id": "resources",
-      "status": "not_run",
+      "status": "passed",
       "sources": [
-        "offline",
-        "static"
+        "signed_native"
       ],
       "evidence": [
-        "evidence/phase4/engineering.json",
-        "evidence/phase4/native/engineering.json"
+        "evidence/phase4/candidate-01-resources.json",
+        "evidence/phase4/native/candidate-01-runtime-independent.json"
       ],
-      "observed": "Versioned protocol and tamper/extra/path/symlink/size tests passed; unsigned engineering27 resources/18sources verified. Final signed-manifest runtime remains unrun."
+      "observed": "最终DMG安装后的签名native先通过编译内schema4/protocol2完整资源校验，再启动随包Node/worker并服务真实GUI；非作者源码及实际启动记录复核通过。"
     },
     {
       "id": "apple_signing",
-      "status": "not_run",
+      "status": "replaced",
       "sources": [],
-      "evidence": [],
-      "observed": "Developer ID certificate deferred by owner; no temporary signature substitutes"
+      "evidence": [
+        "docs/phase4/adr-002-self-signed-distribution.md",
+        "config/release-scope.json"
+      ],
+      "observed": "Owner replaced Developer ID with pinned real self-signed code verification; Apple trust is not claimed.",
+      "replacement": "code_signing"
+    },
+    {
+      "id": "code_signing",
+      "status": "passed",
+      "sources": [
+        "real_code_signing"
+      ],
+      "evidence": [
+        "evidence/phase4/candidate-01-code-signing.json"
+      ],
+      "observed": "原专用证书实际签主程序、Node、CLI和DMG；清理临时Keychain后全部原严格检查通过，未Apple公证。"
     },
     {
       "id": "apple_notarization",
-      "status": "not_run",
+      "status": "replaced",
       "sources": [],
-      "evidence": [],
-      "observed": "Requires actual Accepted logs and app/DMG staple/validate"
+      "evidence": [
+        "docs/phase4/adr-002-self-signed-distribution.md",
+        "config/release-scope.json"
+      ],
+      "observed": "Owner replaced Apple notarization with signed DMG and immutable-byte verification; no Apple submission/Accepted/ticket is claimed.",
+      "replacement": "distribution_artifact"
+    },
+    {
+      "id": "distribution_artifact",
+      "status": "passed",
+      "sources": [
+        "real_distribution_artifact"
+      ],
+      "evidence": [
+        "evidence/phase4/candidate-01-distribution.json"
+      ],
+      "observed": "最终DMG实际校验/只读挂载比对/卸载通过，最终摘要封存；本机产物来源不冒充浏览器分发或首次安装。"
     },
     {
       "id": "clean_install",
       "status": "not_run",
       "sources": [],
       "evidence": [],
-      "observed": "No final signed DMG or clean macOS-user install evidence"
+      "observed": "Pending installation from final self-signed DMG with actual distribution/quarantine source and user approval under normal system protection."
     },
     {
       "id": "first_connection",
       "status": "not_run",
       "sources": [],
       "evidence": [],
-      "observed": "Desktop login is not GUI first Vesivo application provisioning"
+      "observed": "已有CLI应用复用、新本地配置、一次获批OAuth重试及本人绑定已完成；第一页50普通群无目标，按原上限停止且尚未读取消息。不是此前未配置Vesivo的真实新用户验收。"
     },
     {
       "id": "api_real",
       "status": "not_run",
       "sources": [],
       "evidence": [],
-      "observed": "No new real API allowance or signed-production inference"
+      "observed": "本人已GUI输入密钥，完整退出重启后地址/模型/原生凭据引用保留；未点击固定测试，生产模型回合尚未运行。"
     },
     {
       "id": "codex_real",
       "status": "not_run",
       "sources": [],
       "evidence": [],
-      "observed": "Historical setup/model allowances remain closed"
+      "observed": "Historical allowances remain closed; current-scope exact Codex production, reported-usage and confirmed-reaping receipts remain pending."
     },
     {
       "id": "upgrade",
-      "status": "not_run",
+      "status": "passed",
       "sources": [
-        "offline"
+        "offline",
+        "real_macos",
+        "real_keychain"
       ],
       "evidence": [
-        "evidence/phase4/backend/engineering.json",
-        "evidence/phase4/native/engineering.json"
+        "evidence/phase4/candidate-01-upgrade.json",
+        "evidence/phase4/backend/candidate-01-upgrade-independent.json",
+        "evidence/phase4/ui/candidate-01-erasure-independent.json"
       ],
-      "observed": "Synthetic0.3.0 state, repeat startup, crash/rollback, future schema, unknown/budget/UUID/tombstones and same-attempt connection passed. Actual signed installation/Keychain upgrade remains unrun."
+      "observed": "实际0.3.0→同一DMGbuild2升级、33表保持、旧新各一次localhost凭据往返、App移除重装保留、GUI合成数据/唯一测试凭据清除通过；独立复核备份与清除落盘，非真实模型或全生命周期。"
     },
     {
       "id": "macos15",
-      "status": "not_run",
+      "status": "removed_by_owner",
       "sources": [],
-      "evidence": [],
-      "observed": "No actual macOS15 environment; support declaration unchanged"
+      "evidence": [
+        "docs/phase4/adr-002-self-signed-distribution.md",
+        "config/release-scope.json"
+      ],
+      "observed": "Owner explicitly removed actual macOS15 acceptance from this scope. Minimum15.0 is a declaration only, not a passed compatibility test."
     },
     {
       "id": "macos_newer",
-      "status": "not_run",
-      "sources": [],
-      "evidence": [],
-      "observed": "Host27.2.1 available; final signed app not run"
+      "status": "passed",
+      "sources": [
+        "real_macos_newer"
+      ],
+      "evidence": [
+        "evidence/phase4/candidate-01-macos-newer.json",
+        "evidence/phase4/native/candidate-01-runtime-independent.json"
+      ],
+      "observed": "同一冻结签名安装包在实际Apple Silicon/macOS27.2.1启动native、随包worker和GUI；其他生命周期与最低系统另列。"
     },
     {
       "id": "lifecycle",
       "status": "not_run",
       "sources": [],
       "evidence": [],
-      "observed": "Final installed lifecycle and owned-process convergence pending"
+      "observed": "已实际验证正常再次打开复用进程、关窗常驻、普通激活恢复及早前正常退出0自有进程；菜单栏专用入口自动化超时，完整生命周期仍未通过。"
     },
     {
       "id": "sleep_wake",
@@ -149,27 +230,26 @@
       "id": "documentation",
       "status": "passed",
       "sources": [
-        "static",
-        "offline"
+        "static"
       ],
       "evidence": [
-        "docs/phase4/user/guide.md",
-        "evidence/phase4/ui/notices.json",
-        "evidence/phase4/engineering.json"
+        "evidence/phase4/candidate-01-documentation.json",
+        "docs/phase4/user/guide.md"
       ],
-      "observed": "Approved visual retained, first-connect/about/help/Retina icon and ordinary-user recovery guide implemented; original notices bundled and static engineering bytes independently matched."
+      "observed": "实际随包指南与完整第三方通知摘要匹配来源，版本/声明/自签及恢复边界准确；GUI实际体验另列。"
     },
     {
       "id": "independent_review",
-      "status": "not_run",
+      "status": "passed",
       "sources": [
-        "independent_source"
+        "independent_source",
+        "independent_artifact"
       ],
       "evidence": [
-        "evidence/phase4/backend/independent-engineering-bundle.json",
-        "evidence/phase4/native/engineering.json"
+        "evidence/phase4/native/candidate-01-independent-artifact.json",
+        "evidence/phase4/ui/self-signed-artifact-static-candidate-01.json"
       ],
-      "observed": "Non-author source and unsigned engineering bundle reviews0. Final signed/notarized artifact review remains unrun."
+      "observed": "非作者源码与冻结签名产物静态审查通过，0静态问题；运行、升级、模型和首次使用case继续保留未运行。"
     },
     {
       "id": "integration",
@@ -180,7 +260,20 @@
       "evidence": [
         "evidence/phase4/integration.json"
       ],
-      "observed": "Engineering increment explicitly no-ff merged to local develop as aed63f15fa69ade02b8e9d3fe1a85f61436366c6 with identical feature tree. Required formal release/main closeout remains unrun; no push/tag/Release/publication."
+      "observed": "Historical engineering develop merge remains recorded. Current-scope necessary acceptance and local main closeout remain unrun."
     }
-  ]
+  ],
+  "actualCallCounting": {
+    "asOf": "2026-11-25T06:19:58.250Z",
+    "model": "started production inference rounds; fixed localhost probes excluded",
+    "feishu": "owner-approved authorization flows started: initial existing-app setup/OAuth plus one additional OAuth retry; NOT all HTTP requests or identify operations",
+    "codex": "external detection/inspection/generation operations; none yet",
+    "keychain": "explicit logical credential test stages: synthetic creation, two successful App read tests, GUI erasure, metadata absence check, owner real API GUI save; NOT all native/CLI OS queries; temporary signing Keychain covered separately",
+    "logicalIdentityAllowance": 4,
+    "logicalIdentitySlotsReserved": 3,
+    "logicalIdentityCompletedOrFailedObserved": 3,
+    "feishuGroupDiscoveryPages": 1,
+    "feishuMessageWindows": 0,
+    "externalBusinessWrites": 0
+  }
 }
