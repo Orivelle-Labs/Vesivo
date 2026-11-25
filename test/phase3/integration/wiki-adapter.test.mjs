@@ -1,3 +1,4 @@
+import { syntheticRuntimeEnvironment } from '../../phase4/backend/owned-runtime-fixture.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {AgentFeishuCli,validDocumentSource,wikiSourceNode} from '../../../src/cli/agent-adapter.mjs';
@@ -7,7 +8,7 @@ const node={node_token:nodeToken,obj_token:documentId,obj_type:'docx',node_type:
 const reply=data=>({exitCode:0,stdout:JSON.stringify({ok:true,identity:'user',data}),stderr:''});
 function setup({wikiNode=node,onCall=()=>{}}={}){
  const calls=[];
- const adapter=new AgentFeishuCli({binaryPath:'/fixture/cli',configDir:'/fixture/config',runner:async request=>{
+ const adapter=new AgentFeishuCli({binaryPath:'/fixture/cli',configDir:'/project/test-data/external/v1/feishu/config',environment:syntheticRuntimeEnvironment('/project/test-data',{prepare:false}),runner:async request=>{
   calls.push(request);await onCall(request,calls.length);
   const path=request.args[2];
   if(path==='/open-apis/wiki/v2/spaces/get_node')return reply({node:wikiNode});

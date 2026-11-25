@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process';
-import { isAbsolute } from 'node:path';
+import { isAbsolute,dirname,join,resolve } from 'node:path';
 
 const KINDS = {
   validation: 'validation', authentication: 'auth', authorization: 'permission',
@@ -12,6 +12,7 @@ const SAFE_MESSAGES = {
   network: 'CLI network request failed', business: 'Platform rejected the request',
   rate_limit: 'Platform rate limit reached', process: 'CLI process failed',
   protocol: 'CLI returned an unexpected output contract', unknown: 'Write result needs reconciliation',
+  unsupported: 'Vesivo independent runtime protection is unavailable',
 };
 const ok = (data, meta) => ({ ok: true, kind: 'success', identity: 'user', data, ...(meta ? { meta } : {}) });
 const fail = (kind, extra = {}) => ({ ok: false, kind, message: SAFE_MESSAGES[kind], ...extra });
@@ -19,14 +20,26 @@ const positiveInt = (x, max = Number.MAX_SAFE_INTEGER) => Number.isSafeInteger(x
 const id = (x, prefix) => typeof x === 'string' && new RegExp(`^${prefix}[A-Za-z0-9_-]+$`).test(x);
 const ownObject = x => !!x && typeof x === 'object' && !Array.isArray(x);
 
-// Deliberately excludes inherited CLI profile/workspace/token/app variables.
-// HOME is passed through unchanged: it is never redirected to fake keychain isolation.
+export const EXTERNAL_PROFILE = 'vesivo-owned-v1';
+const EXTERNAL_MARKER = 'owned-seatbelt-v1';
+export function externalRuntimePaths(dataDir, runtime) {
+  if (!isAbsolute(dataDir ?? '') || !['node','feishu'].includes(runtime)) throw new TypeError('Owned runtime root required');
+  const root=join(resolve(dataDir),'external','v1',runtime);
+  return Object.fromEntries([['root',root],...['home','cwd','tmp','config','cache','data','state','logs'].map(name=>[name,join(root,name)])]);
+}
+export function externalRuntimeState(dataDir, source = process.env) {
+  const node=externalRuntimePaths(dataDir,'node');
+  const matches=source.VESIVO_EXTERNAL_PROFILE===EXTERNAL_MARKER&&source.VESIVO_DATA_DIR===resolve(dataDir)&&source.HOME===node.home&&source.OPENSSL_CONF===join(node.config,'openssl.cnf')&&source.OPENSSL_CONF_INCLUDE===node.config&&source.OPENSSL_MODULES===join(node.config,'openssl-modules')&&source.OPENSSL_ENGINES===join(node.config,'openssl-engines')&&['TMPDIR','TMP','TEMP'].every(key=>source[key]===node.tmp)&&[['XDG_CONFIG_HOME','config'],['XDG_CACHE_HOME','cache'],['XDG_DATA_HOME','data'],['XDG_STATE_HOME','state']].every(([key,name])=>source[key]===node[name]);
+  return {profile:EXTERNAL_PROFILE,state:matches?'ready':'blocked'};
+}
+const isolationError=()=>Object.assign(new Error('Vesivo independent external runtime is unavailable'),{kind:'unsupported'});
+// The native parent applies the inherited OS sandbox before supplying this
+// marker. It is an internal capability, never a renderer-selected environment.
 export function cliEnvironment(configDir, source = process.env) {
-  const env = {};
-  for (const key of ['HOME', 'PATH', 'TMPDIR', 'LANG', 'LC_ALL', 'HTTPS_PROXY', 'HTTP_PROXY', 'ALL_PROXY', 'NO_PROXY', 'https_proxy', 'http_proxy', 'all_proxy', 'no_proxy', 'SSL_CERT_FILE', 'SSL_CERT_DIR']) {
-    if (source[key] !== undefined) env[key] = source[key];
-  }
-  return { ...env, LARKSUITE_CLI_CONFIG_DIR: configDir, NO_COLOR: '1' };
+  if (!isAbsolute(configDir ?? '')) throw isolationError();
+  const dataDir=dirname(dirname(dirname(dirname(configDir)))),paths=externalRuntimePaths(dataDir,'feishu');
+  if(configDir!==paths.config||externalRuntimeState(dataDir,source).state!=='ready')throw isolationError();
+  return {HOME:paths.home,PATH:'/usr/bin:/bin',TMPDIR:paths.tmp,TMP:paths.tmp,TEMP:paths.tmp,XDG_CONFIG_HOME:paths.config,XDG_CACHE_HOME:paths.cache,XDG_DATA_HOME:paths.data,XDG_STATE_HOME:paths.state,LANG:'en_US.UTF-8',LC_ALL:'en_US.UTF-8',LARKSUITE_CLI_CONFIG_DIR:paths.config,LARKSUITE_CLI_LOG_DIR:paths.logs,LARKSUITE_CLI_NO_UPDATE_NOTIFIER:'1',LARKSUITE_CLI_NO_SKILLS_NOTIFIER:'1',NO_COLOR:'1',VESIVO_EXTERNAL_PROFILE:EXTERNAL_MARKER,VESIVO_DATA_DIR:resolve(dataDir)};
 }
 
 /** Bounded argv-only process execution. Input never goes through a shell or @file expansion. */
@@ -123,14 +136,15 @@ export function normalizeMessage(raw, fallbackChatId) {
 }
 
 export class FeishuCli {
-  constructor({ binaryPath, configDir, configInstance, timeoutMs = 20000, maxOutputBytes = 8 * 1024 * 1024, runner = runProcess }) {
+  constructor({ binaryPath, configDir, configInstance, timeoutMs = 20000, maxOutputBytes = 8 * 1024 * 1024, runner = runProcess, environment = process.env }) {
     if (!isAbsolute(binaryPath ?? '') || !isAbsolute(configDir ?? '') || typeof configInstance !== 'string' || !configInstance.trim() || !positiveInt(timeoutMs, 120000) || timeoutMs < 1 || !positiveInt(maxOutputBytes) || maxOutputBytes < 1) throw new TypeError('Absolute binary/config paths and a configuration instance are required');
-    Object.assign(this, { binaryPath, configDir, configInstance, timeoutMs, maxOutputBytes, runner });
+    Object.assign(this, { binaryPath, configDir, configInstance, timeoutMs, maxOutputBytes, runner, environment });
   }
 
   async #invoke(args, input, options = {}) {
+    let env;try{env=cliEnvironment(this.configDir,this.environment);}catch{return fail('unsupported',{resultUnknown:false});}
     try {
-      const result = await this.runner({ binaryPath: this.binaryPath, args, env: cliEnvironment(this.configDir), cwd: this.configDir, input, timeoutMs: this.timeoutMs, maxOutputBytes: this.maxOutputBytes, signal: options.signal });
+      const result = await this.runner({ binaryPath: this.binaryPath, args, env, cwd: join(dirname(this.configDir),'cwd'), input, timeoutMs: this.timeoutMs, maxOutputBytes: this.maxOutputBytes, signal: options.signal });
       return options.status ? this.#parseStatus(result) : parseEnvelope(result, options);
     } catch {
       return fail(options.write && !options.dryRun ? 'unknown' : 'process', { resultUnknown: !!options.write && !options.dryRun });

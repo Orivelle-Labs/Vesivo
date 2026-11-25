@@ -1,4 +1,6 @@
 import { cliEnvironment,runProcess,parseEnvelope } from '../cli/adapter.js';
+import { dirname,join } from 'node:path';
+import { openSync,closeSync,fstatSync,readSync,constants } from 'node:fs';
 
 export const READ_SCOPES=['im:chat:read','im:message','im:message.p2p_msg:get_as_user','im:message.group_msg:get_as_user'];
 export const TOOL_SCOPES=Object.freeze({documents:['docx:document:readonly'],wiki_nodes:['wiki:node:read'],reply:['im:message.send_as_user'],calendar_read:['calendar:calendar.free_busy:read','calendar:calendar:read'],calendar_create:['calendar:calendar.event:create','calendar:calendar.event:read','calendar:calendar:read'],calendar_invite:['calendar:calendar.event:update','calendar:calendar.event:read']});
@@ -49,15 +51,27 @@ export function parseLoginResult(p) {
 }
 
 export class ConnectionDriver {
-  constructor({cliPath,configDir,runner=runProcess,credentialStore,request,now=Date.now}){Object.assign(this,{cliPath,configDir,runner,credentialStore,request,now});}
-  invoke(args,signal,timeoutMs=30000,input=''){return this.runner({binaryPath:this.cliPath,args,env:cliEnvironment(this.configDir),cwd:this.configDir,input,signal,timeoutMs,maxOutputBytes:1024*1024});}
+  constructor({cliPath,configDir,runner=runProcess,credentialStore,request,now=Date.now,environment=process.env}){Object.assign(this,{cliPath,configDir,runner,credentialStore,request,now,environment});}
+  invoke(args,signal,timeoutMs=30000,input=''){return this.runner({binaryPath:this.cliPath,args,env:cliEnvironment(this.configDir,this.environment),cwd:join(dirname(this.configDir),'cwd'),input,signal,timeoutMs,maxOutputBytes:1024*1024});}
+  configuredDpop(){
+   const fd=openSync(join(this.configDir,'config.json'),constants.O_RDONLY|constants.O_NOFOLLOW|constants.O_NONBLOCK);try{const m=fstatSync(fd);if(!m.isFile()||m.nlink!==1||m.size>262144||(m.mode&0o077)!==0||m.uid!==process.getuid())throw Error('Unmanaged independent configuration');const bytes=Buffer.alloc(262145);let used=0,n;while(used<bytes.length&&(n=readSync(fd,bytes,used,bytes.length-used,null))>0)used+=n;if(used>262144)throw Error('Independent configuration limit');const c=JSON.parse(bytes.subarray(0,used).toString('utf8'));if(!Array.isArray(c.apps)||c.apps.length!==1||c.apps[0].name!=='vesivo'||!/^cli_[A-Za-z0-9]+$/.test(c.apps[0].appId??'')||(c.currentApp&&c.currentApp!=='vesivo'))throw Error('Unmanaged independent application');return c.apps[0].dpopMode;}finally{closeSync(fd);}
+  }
+  async requireDpop(signal){
+   cliEnvironment(this.configDir,this.environment);
+   try{if(this.configuredDpop()==='required')return{ok:true};}catch{return{ok:false,kind:'auth',subtype:'dpop_required'};}
+   const result=await this.invoke(['config','set','dpop','required'],signal);
+   if(result.exitCode!==0||result.spawnError||result.timedOut||result.outputLimit||result.signal||result.aborted)return{ok:false,kind:'auth',subtype:'dpop_required'};
+   try{return this.configuredDpop()==='required'?{ok:true}:{ok:false,kind:'auth',subtype:'dpop_required'};}catch{return{ok:false,kind:'auth',subtype:'dpop_required'};}
+  }
   async beginLogin(signal,requestedScopes=READ_SCOPES){
    const allowed=new Set([...READ_SCOPES,...Object.values(TOOL_SCOPES).flat(),...LEGACY_TOOL_SCOPES,'offline_access']);
    if(!Array.isArray(requestedScopes)||!requestedScopes.length||requestedScopes.some(s=>!allowed.has(s)))return{ok:false,kind:'validation'};
+   const protectedResult=await this.requireDpop(signal);if(!protectedResult.ok)return protectedResult;
    return parseLoginResult(await this.invoke(['auth','login','--no-wait','--json','--scope',[...new Set(requestedScopes)].join(' ')],signal));
   }
-  async completeLogin(deviceCode,signal){return parseLoginResult(await this.invoke(['auth','login','--device-code',deviceCode,'--json'],signal,660000));}
+  async completeLogin(deviceCode,signal){const protectedResult=await this.requireDpop(signal);if(!protectedResult.ok)return protectedResult;return parseLoginResult(await this.invoke(['auth','login','--device-code',deviceCode,'--json'],signal,660000));}
   async createConfiguration(options) {
+    cliEnvironment(this.configDir,this.environment);
     const { Provisioner }=await import('./provisioning.mjs');
     return new Provisioner({credentialStore:this.credentialStore,request:this.request,configDir:this.configDir,now:this.now,invoke:(...args)=>this.invoke(...args)}).configure(options);
   }

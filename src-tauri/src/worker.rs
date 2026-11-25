@@ -13,7 +13,7 @@ use std::{
     fs,
     io::{BufRead, BufReader, Read, Write},
     path::{Component, Path, PathBuf},
-    process::{Child, ChildStdin, Command, Stdio},
+    process::{Child, ChildStdin, Stdio},
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
@@ -29,6 +29,22 @@ const RUNTIME_LOCK: &str = include_str!("../../config/runtime-lock.json");
 const CLI_LOCK: &str = include_str!("../../config/cli-lock.json");
 const SOURCE_REVIEW: &str = include_str!("../../config/phase3-assets.json");
 const RELEASE_CONFIG: &str = include_str!("../../config/release.json");
+fn independent_profile(snapshot: &Value) -> bool {
+    snapshot["runtime"]["externalProfile"]["profile"] == crate::external_runtime::PROFILE_ID
+        && snapshot["runtime"]["externalProfile"]["state"] == "ready"
+        && snapshot["connection"]["profile"] == crate::external_runtime::PROFILE_ID
+        && snapshot["connection"]["sharedStorageAccepted"] == false
+        && snapshot["connection"]["independentStorageAccepted"] == true
+}
+fn secure_dpop(snapshot: &Value) -> bool {
+    let refresh = &snapshot["connection"]["refresh"];
+    refresh["tokenType"]
+        .as_str()
+        .is_some_and(|v| v.eq_ignore_ascii_case("DPoP"))
+        && refresh["dpopKeyStatus"] == "available"
+        && refresh["dpopKeyProvider"] == "software-file"
+        && refresh["dpopKeySecurityLevel"] == "L3"
+}
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct Manifest {
@@ -479,8 +495,121 @@ fn verify_assets_with_manifest(root: &Path, manifest: &str) -> NativeResult<Asse
     })
 }
 
+fn shutdown_unconfirmed(signal_failed: bool) -> NativeError {
+    NativeError::new(
+        "process",
+        if signal_failed {
+            "随包运行组件的停止信号或进程回收尚未确认，请稍后再次退出。"
+        } else {
+            "随包运行组件及其子进程的回收尚未确认，请稍后再次退出。"
+        },
+    )
+}
+/// Keep the leader's unreaped PID through the last group signal. After any
+/// reap attempt, an old PID/PGID may be reused: retries can only observe it.
+struct WorkerChild {
+    child: Child,
+    group_signalled: bool,
+    reaped: bool,
+    signal_failed: bool,
+    #[cfg(test)]
+    fail_confirmation_once: bool,
+    #[cfg(test)]
+    signal_attempts: Arc<AtomicUsize>,
+}
+impl WorkerChild {
+    fn new(child: Child) -> Self {
+        Self {
+            child,
+            group_signalled: false,
+            reaped: false,
+            signal_failed: false,
+            #[cfg(test)]
+            fail_confirmation_once: false,
+            #[cfg(test)]
+            signal_attempts: Arc::new(AtomicUsize::new(0)),
+        }
+    }
+    #[cfg(unix)]
+    fn signal_group(&mut self, signal: libc::c_int) {
+        #[cfg(test)]
+        self.signal_attempts.fetch_add(1, Ordering::SeqCst);
+        if unsafe { libc::kill(-(self.child.id() as i32), signal) } == -1 {
+            // A signal error alone proves neither a live nor an absent group.
+            // Keep the diagnostic; only the independent observations below can
+            // establish actual convergence despite an earlier syscall failure.
+            self.signal_failed = true;
+        }
+    }
+    #[cfg(unix)]
+    fn group_absent(&self) -> NativeResult<bool> {
+        match unsafe { libc::kill(-(self.child.id() as i32), 0) } {
+            0 => Ok(false),
+            _ if std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH) => Ok(true),
+            _ => Err(shutdown_unconfirmed(true)),
+        }
+    }
+    #[cfg(not(unix))]
+    fn group_absent(&self) -> NativeResult<bool> {
+        Err(shutdown_unconfirmed(true))
+    }
+    fn stop(&mut self) -> NativeResult<()> {
+        if !self.group_signalled {
+            #[cfg(unix)]
+            self.signal_group(libc::SIGTERM);
+            // Do not try_wait here: even an already-exited leader must retain
+            // its PID until the last group signal, including a resistant child.
+            thread::sleep(Duration::from_millis(1200));
+            #[cfg(unix)]
+            self.signal_group(libc::SIGKILL);
+            #[cfg(not(unix))]
+            if self.child.kill().is_err() {
+                self.signal_failed = true;
+            }
+            self.group_signalled = true;
+        }
+        // No signal is ever sent below this point, even after a failed wait.
+        let until = Instant::now() + Duration::from_millis(750);
+        loop {
+            if !self.reaped {
+                match self.child.try_wait() {
+                    Ok(Some(_)) => self.reaped = true,
+                    Ok(None) => {}
+                    Err(_) => return Err(shutdown_unconfirmed(self.signal_failed)),
+                }
+            }
+            let absent = if self.reaped {
+                match self.group_absent() {
+                    Ok(absent) => absent,
+                    Err(_) => {
+                        // Darwin may briefly report EPERM for a zombie-only
+                        // group. Keep observing, but only ESRCH can confirm it.
+                        self.signal_failed = true;
+                        false
+                    }
+                }
+            } else {
+                false
+            };
+            if absent {
+                // Inject only after the real synthetic group has disappeared;
+                // the fault test cannot leave an owned fixture process alive.
+                #[cfg(test)]
+                if std::mem::take(&mut self.fail_confirmation_once) {
+                    return Err(shutdown_unconfirmed(false));
+                }
+                return Ok(());
+            }
+            if Instant::now() >= until {
+                return Err(shutdown_unconfirmed(self.signal_failed));
+            }
+            thread::sleep(Duration::from_millis(5));
+        }
+    }
+}
+
 pub struct Worker {
-    child: Mutex<Option<Child>>,
+    child: Mutex<Option<WorkerChild>>,
     stdin: Mutex<Option<ChildStdin>>,
     pending: Mutex<HashMap<String, mpsc::Sender<Value>>>,
     pub revision: AtomicU64,
@@ -498,33 +627,18 @@ impl Worker {
         credential_store: Arc<ModelStore>,
         on_snapshot: Arc<dyn Fn(Value) + Send + Sync>,
     ) -> NativeResult<Arc<Self>> {
-        let mut cmd = Command::new(&assets.node);
+        let external = crate::external_runtime::ExternalRuntime::prepare(
+            data_dir,
+            &assets.node,
+            &assets.cli,
+            &assets.worker,
+        )?;
+        let mut cmd = external.command(&assets.node)?;
         cmd.args(["--no-warnings"])
             .arg(&assets.worker)
-            .current_dir(data_dir)
+            .current_dir(&external.node.cwd)
             .env_clear();
-        for k in [
-            "HOME",
-            "TMPDIR",
-            "LANG",
-            "LC_ALL",
-            "HTTPS_PROXY",
-            "HTTP_PROXY",
-            "ALL_PROXY",
-            "NO_PROXY",
-            "https_proxy",
-            "http_proxy",
-            "all_proxy",
-            "no_proxy",
-        ] {
-            if let Some(v) = std::env::var_os(k) {
-                cmd.env(k, v);
-            }
-        }
-        cmd.env("PATH", "/usr/bin:/bin")
-            .env("VESIVO_DATA_DIR", data_dir)
-            .env("VESIVO_CLI_PATH", &assets.cli)
-            .env("NO_COLOR", "1");
+        cmd.envs(&external.environment);
         cmd.stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
@@ -550,7 +664,7 @@ impl Worker {
             .ok_or_else(|| NativeError::new("process", "运行组件通道不可用。"))?;
         let errors = child.stderr.take();
         let worker = Arc::new(Self {
-            child: Mutex::new(Some(child)),
+            child: Mutex::new(Some(WorkerChild::new(child))),
             stdin: Mutex::new(Some(input)),
             pending: Mutex::new(HashMap::new()),
             revision: AtomicU64::new(0),
@@ -691,9 +805,7 @@ impl Worker {
             let attempt = snapshot["connection"]["attemptId"]
                 .as_str()
                 .map(str::to_owned);
-            let accepted = snapshot["connection"]["sharedStorageAccepted"]
-                .as_bool()
-                .unwrap_or(false);
+            let accepted = independent_profile(snapshot);
             let revision = snapshot["revision"].as_u64().unwrap_or(0);
             let mut context = self
                 .credential_context
@@ -713,6 +825,8 @@ impl Worker {
                     || snapshot["runtime"]["sleeping"] != false
                     || snapshot["agent"]["enabled"] != true
                     || snapshot["connection"]["identityState"] != "verified"
+                    || !independent_profile(snapshot)
+                    || !secure_dpop(snapshot)
                 {
                     self.model.cancel_all();
                 }
@@ -728,7 +842,9 @@ impl Worker {
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap_or_default()
             .as_millis() as u64;
-        s["runtime"]["paused"] == false
+        independent_profile(&s)
+            && secure_dpop(&s)
+            && s["runtime"]["paused"] == false
             && s["runtime"]["sleeping"] == false
             && s["connection"]["identityState"] == "verified"
             && s["agent"]["enabled"] == true
@@ -909,43 +1025,32 @@ impl Worker {
             expected_revision,
         })
     }
-    pub fn stop(&self) {
+    pub fn stop(&self) -> NativeResult<()> {
         self.stopped.store(true, Ordering::SeqCst);
         self.model.cancel_all();
-        let _ = self.model.codex.clear_contexts();
-        if let Some(mut child) = self.child.lock().unwrap_or_else(|e| e.into_inner()).take() {
-            self.stopped.store(true, Ordering::SeqCst);
-            self.pending
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .clear();
-            // Do not wait for the stdin writer or a full pipe. The worker's SIGTERM
-            // handler runs the same shutdown service; all owned CLI children receive
-            // the signal even when the worker's event loop is unresponsive.
-            #[cfg(unix)]
-            unsafe {
-                libc::kill(-(child.id() as i32), libc::SIGTERM);
+        let codex_stopped = self.model.codex.clear_contexts();
+        self.pending
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clear();
+        let node_stopped = {
+            let mut slot = self.child.lock().unwrap_or_else(|e| e.into_inner());
+            match slot.as_mut() {
+                Some(child) => match child.stop() {
+                    Ok(()) => {
+                        // None means confirmed, never merely "stop attempted".
+                        slot.take();
+                        Ok(())
+                    }
+                    Err(error) => Err(error),
+                },
+                None => Ok(()),
             }
-            let until = Instant::now() + Duration::from_millis(1200);
-            while Instant::now() < until {
-                if matches!(child.try_wait(), Ok(Some(_))) {
-                    break;
-                }
-                thread::sleep(Duration::from_millis(25));
-            }
-            // Reap the whole process group even if the worker exited first with a CLI still alive.
-            thread::sleep(Duration::from_millis(150));
-            #[cfg(unix)]
-            unsafe {
-                libc::kill(-(child.id() as i32), libc::SIGKILL);
-            }
-            let _ = child.kill();
-            let _ = child.wait();
-            if let Ok(mut stdin) = self.stdin.try_lock() {
-                stdin.take();
-            }
-            self.stopped.store(true, Ordering::SeqCst);
+        };
+        if let Ok(mut stdin) = self.stdin.try_lock() {
+            stdin.take();
         }
+        codex_stopped.and(node_stopped)
     }
     pub fn sync_model_metadata(&self) -> NativeResult<()> {
         let mut injected = self
@@ -981,7 +1086,7 @@ impl Worker {
 }
 impl Drop for Worker {
     fn drop(&mut self) {
-        self.stop();
+        let _ = self.stop();
     }
 }
 
@@ -1477,7 +1582,7 @@ mod tests {
         serde_json::from_value(json!({"callId":"model-fixture","taskId":"task-1","accountKey":"a".repeat(64),"chatId":"oc_fixture","policyId":"policy-1","policyVersion":1,"modelFingerprint":"b".repeat(64),"messages":[{"role":"user","content":"Read selected document"}],"tools":[{"name":"documents_search","description":"Search selected documents","parameters":{"type":"object","properties":{}}}],"maxOutputTokens":64,"timeoutMs":5000})).unwrap()
     }
     fn model_fixture_snapshot(r: &ModelRequest) -> Value {
-        json!({"schemaVersion":2,"phase":3,"revision":1,"runtime":{"paused":false,"sleeping":false},"connection":{"identityState":"verified","sharedStorageAccepted":true},"chats":[{"chatId":r.chat_id,"selected":true,"paused":false,"selectable":true,"decision":"allowed","expiresAtMs":null}],"agent":{"enabled":true,"modelFingerprint":r.model_fingerprint,"policies":[{"policyId":r.policy_id,"version":r.policy_version,"accountKey":r.account_key,"chatId":r.chat_id,"enabled":true,"revoked":false,"takenOver":false,"modelConsent":true,"modelFingerprint":r.model_fingerprint,"expiresAtMs":std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64+60000}],"tasks":[{"taskId":r.task_id,"accountKey":r.account_key,"chatId":r.chat_id,"status":"running"}]}})
+        json!({"schemaVersion":2,"phase":3,"revision":1,"runtime":{"paused":false,"sleeping":false,"externalProfile":{"profile":"vesivo-owned-v1","state":"ready"}},"connection":{"identityState":"verified","sharedStorageAccepted":false,"profile":"vesivo-owned-v1","independentStorageAccepted":true,"refresh":{"tokenType":"DPoP","dpopKeyStatus":"available","dpopKeyProvider":"software-file","dpopKeySecurityLevel":"L3"}},"chats":[{"chatId":r.chat_id,"selected":true,"paused":false,"selectable":true,"decision":"allowed","expiresAtMs":null}],"agent":{"enabled":true,"modelFingerprint":r.model_fingerprint,"policies":[{"policyId":r.policy_id,"version":r.policy_version,"accountKey":r.account_key,"chatId":r.chat_id,"enabled":true,"revoked":false,"takenOver":false,"modelConsent":true,"modelFingerprint":r.model_fingerprint,"expiresAtMs":std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64+60000}],"tasks":[{"taskId":r.task_id,"accountKey":r.account_key,"chatId":r.chat_id,"status":"running"}]}})
     }
     #[test]
     fn native_model_context_rejects_stale_policy_account_task_and_conversation_state() {
@@ -1506,6 +1611,18 @@ mod tests {
         for (path, v) in [
             ("/runtime/paused", json!(true)),
             ("/runtime/sleeping", json!(true)),
+            ("/runtime/externalProfile/state", json!("blocked")),
+            ("/runtime/externalProfile/profile", json!("unknown")),
+            ("/connection/profile", json!("reconnect-required")),
+            ("/connection/independentStorageAccepted", json!(false)),
+            ("/connection/sharedStorageAccepted", json!(true)),
+            ("/connection/refresh/tokenType", json!("Bearer")),
+            ("/connection/refresh/dpopKeyStatus", json!("unavailable")),
+            (
+                "/connection/refresh/dpopKeyProvider",
+                json!("macos-keychain"),
+            ),
+            ("/connection/refresh/dpopKeySecurityLevel", json!("L1")),
             ("/connection/identityState", json!("unverified")),
             ("/agent/enabled", json!(false)),
             ("/agent/modelFingerprint", json!("c".repeat(64))),
@@ -1640,7 +1757,7 @@ mod tests {
         assert_eq!(result["ok"], true);
         assert_eq!(result["usage"]["totalTokens"], 5);
         assert!(!result.to_string().contains("native-only-key"));
-        worker.stop();
+        worker.stop().unwrap();
         drop(worker);
         drop(store);
         server.join().unwrap();
@@ -1648,8 +1765,19 @@ mod tests {
     }
 
     #[cfg(target_os = "macos")]
-    #[test]
-    fn actual_owned_process_group_reaps_worker_and_term_resistant_child() {
+    fn shutdown_fixture(script: &str) -> (PathBuf, Arc<Worker>, Arc<ModelStore>) {
+        struct NoVault;
+        impl crate::model::Vault for NoVault {
+            fn set(&self, _: &str, _: &[u8]) -> NativeResult<()> {
+                panic!("shutdown fixture must not access Keychain")
+            }
+            fn get(&self, _: &str) -> NativeResult<Vec<u8>> {
+                panic!("shutdown fixture must not access Keychain")
+            }
+            fn delete(&self, _: &str) -> NativeResult<()> {
+                panic!("shutdown fixture must not access Keychain")
+            }
+        }
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("resources");
         let assets =
             verify_assets(&root).expect("prepare pinned runtime assets before native tests");
@@ -1657,27 +1785,54 @@ mod tests {
             .join("../.local/native-process-test")
             .join(uuid::Uuid::new_v4().to_string());
         fs::create_dir_all(&dir).unwrap();
-        let fixture = dir.join("worker-fixture.mjs");
-        fs::write(&fixture,r#"
+        let dir = fs::canonicalize(dir).unwrap();
+        let resources = dir.join("resources");
+        let data = dir.join("data");
+        for path in [
+            &data,
+            &resources.join("runtime"),
+            &resources.join("cli"),
+            &resources.join("worker/src/client"),
+        ] {
+            fs::create_dir_all(path).unwrap();
+        }
+        fs::set_permissions(&data, fs::Permissions::from_mode(0o700)).unwrap();
+        // Preserve the production's exact managed layout, without invoking a
+        // CLI. The only descendant below is the same bundled Node fixture.
+        let node = resources.join("runtime/node");
+        let cli = resources.join("cli/lark-cli");
+        let fixture = resources.join("worker/src/client/worker.mjs");
+        fs::copy(&assets.node, &node).unwrap();
+        fs::write(&cli, b"UNUSED_SYNTHETIC_CLI_CODE").unwrap();
+        fs::write(&fixture, script).unwrap();
+        let store = Arc::new(
+            ModelStore::open_with_vault(&data.join("native.sqlite"), Arc::new(NoVault)).unwrap(),
+        );
+        let worker = Worker::start(
+            Assets {
+                node,
+                cli,
+                worker: fixture,
+            },
+            &data,
+            store.clone(),
+            Arc::new(|_| {}),
+        )
+        .unwrap();
+        (dir, worker, store)
+    }
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn actual_owned_process_group_reaps_worker_and_term_resistant_child() {
+        let (dir, worker, store) = shutdown_fixture(
+            r#"
 import {spawn} from 'node:child_process';
 import {createInterface} from 'node:readline';
 const child=spawn(process.execPath,['--input-type=module','-e',"process.on('SIGTERM',()=>{});console.log('ready');setInterval(()=>{},1000)"],{stdio:['ignore','pipe','ignore']});
 const ready=new Promise(resolve=>child.stdout.once('data',resolve));
 createInterface({input:process.stdin}).on('line',async line=>{const r=JSON.parse(line);await ready;process.stdout.write(JSON.stringify({requestId:r.requestId,revision:0,ok:true,data:{workerPid:process.pid,childPid:child.pid,path:process.env.PATH,nodeVersion:process.version}})+'\n');});
-"#).unwrap();
-        let store = Arc::new(ModelStore::open(&dir).unwrap());
-        // The fixture never emits a credential event; opening metadata cannot access Keychain.
-        let worker = Worker::start(
-            Assets {
-                node: assets.node,
-                cli: assets.cli,
-                worker: fixture,
-            },
-            &dir,
-            store.clone(),
-            Arc::new(|_| {}),
-        )
-        .unwrap();
+"#,
+        );
         let reply = worker.internal("snapshot", json!({}), None).unwrap();
         let pid = reply["data"]["workerPid"].as_i64().unwrap() as i32;
         let child = reply["data"]["childPid"].as_i64().unwrap() as i32;
@@ -1685,7 +1840,7 @@ createInterface({input:process.stdin}).on('line',async line=>{const r=JSON.parse
         assert_eq!(reply["data"]["path"], "/usr/bin:/bin");
         assert_eq!(unsafe { libc::getpgid(pid) }, pid);
         let start = Instant::now();
-        worker.stop();
+        worker.stop().unwrap();
         assert!(start.elapsed() < Duration::from_secs(3));
         let until = Instant::now() + Duration::from_secs(3);
         while Instant::now() < until && unsafe { libc::kill(child, 0) } == 0 {
@@ -1698,6 +1853,55 @@ createInterface({input:process.stdin}).on('line',async line=>{const r=JSON.parse
             }
         }
         assert!(!child_alive, "native stop left an owned child alive");
+        assert_eq!(unsafe { libc::kill(pid, 0) }, -1);
+        drop(worker);
+        drop(store);
+        fs::remove_dir_all(dir).unwrap();
+    }
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn unconfirmed_worker_shutdown_retains_context_and_retry_never_resignals() {
+        let (dir, worker, store) = shutdown_fixture(
+            r#"
+import {createInterface} from 'node:readline';
+createInterface({input:process.stdin}).on('line',line=>{const r=JSON.parse(line);process.stdout.write(JSON.stringify({requestId:r.requestId,revision:0,ok:true,data:{workerPid:process.pid}})+'\n');});
+"#,
+        );
+        let reply = worker.internal("snapshot", json!({}), None).unwrap();
+        let pid = reply["data"]["workerPid"].as_i64().unwrap() as i32;
+        assert_eq!(unsafe { libc::getpgid(pid) }, pid);
+        let attempts = {
+            let mut slot = worker.child.lock().unwrap();
+            let child = slot.as_mut().unwrap();
+            child.fail_confirmation_once = true;
+            Arc::clone(&child.signal_attempts)
+        };
+        let start = Instant::now();
+        assert!(worker.stop().is_err());
+        assert!(start.elapsed() < Duration::from_secs(3));
+        {
+            let slot = worker.child.lock().unwrap();
+            let child = slot
+                .as_ref()
+                .expect("unconfirmed cleanup lost its Child context");
+            assert!(child.group_signalled && child.reaped);
+            assert!(
+                !child.fail_confirmation_once,
+                "fault must follow a real confirmed reap"
+            );
+        }
+        assert_eq!(attempts.load(Ordering::SeqCst), 2);
+        assert!(
+            worker.internal("snapshot", json!({}), None).is_err(),
+            "cleanup failure reopened work"
+        );
+        worker.stop().unwrap();
+        assert!(worker.child.lock().unwrap().is_none());
+        assert_eq!(
+            attempts.load(Ordering::SeqCst),
+            2,
+            "retry signalled a potentially reused PID/PGID"
+        );
         assert_eq!(unsafe { libc::kill(pid, 0) }, -1);
         drop(worker);
         drop(store);

@@ -61,6 +61,7 @@ export async function seedUpgradeFixture(run, { now = Date.now() } = {}) {
     service.persistence.set('configInstance', binding.configInstance); service.persistence.set('activeKey', accountKey); service.persistence.set('paused', true); service.persistence.set('revision', 41);
     db.prepare('INSERT INTO accounts VALUES (?,?)').run(accountKey, JSON.stringify(binding));
     service.connection = { ...service.connection, configState: 'ready', oauthState: 'complete', identityState: 'unverified', sharedStorageAccepted: true, attemptId: randomUUID(), sessionId: randomUUID(), scopeGranted: ['im:chat:read', 'im:message', 'im:message.p2p_msg:get_as_user'], accountAlias: 'account-' + accountKey.slice(0, 12) };
+    delete service.connection.profile;delete service.connection.independentStorageAccepted;delete service.connection.profileInstance;delete service.connection.pendingIndependentConfirmation;service.db.prepare("DELETE FROM settings WHERE key='externalProfileInstance'").run();
     service.persistence.set('connection', service.connection);
     db.prepare('INSERT INTO discovered VALUES (?,?,?)').run(accountKey, chatId, JSON.stringify({ chatId, chatType: 'p2p', chatMode: 'p2p', p2pTargetType: 'user', p2pTargetId: 'ou_fixture_upgrade_peer', name: 'Synthetic upgrade conversation' }));
     db.prepare('INSERT INTO permissions VALUES (?,?,?)').run(accountKey, chatId, JSON.stringify({ chatId, selected: true, paused: false, marker: false, decision: 'allowed', revision: 7, approvedAtMs: now - 1000, expiresAtMs: expiry, source: 'user_settings', actions: { read_context: true, reply: false, search_documents: false, create_tasks: false } }));
@@ -81,7 +82,7 @@ export async function seedUpgradeFixture(run, { now = Date.now() } = {}) {
     store.commitWindow({ chatId, messages: [{ messageId: 'om_fixture_upgrade_baseline', chatId, createTimeMs: now - 20000, msgType: 'text', sender: { id: 'ou_fixture_upgrade_peer', type: 'user' }, bodyDeleted: true, contentSha256: hash('Synthetic deleted message.') }], endTimeSec: Math.floor(now / 1000) - 1, baseline: true, summary: { synthetic: true } });
     for (const [i, status] of ['accepted', 'verified', 'unknown'].entries()) { const op = store.prepareOperation({ operationId: randomUUID(), chatId, text: 'Synthetic historical message ' + i, parentMessageId: null, authorization: { approvalId: randomUUID() } }); store.finishSend(op.operationId, { status, platformMessageId: status === 'unknown' ? null : 'om_fixture_upgrade_message_' + i }); }
     store.db.exec('PRAGMA user_version=0;');
-    writeFileSync(join(service.configDir, 'config.json'), JSON.stringify({ apps: [{ appId: binding.appId, name: 'vesivo', appSecret: { keychain: 'synthetic-reference-only-no-secret' } }] }) + '\n', { mode: 0o600 });
+    writeFileSync(join(directory(join(data,'lark-config'),true), 'config.json'), JSON.stringify({ apps: [{ appId: binding.appId, name: 'vesivo', appSecret: { keychain: 'synthetic-reference-only-no-secret' } }] }) + '\n', { mode: 0o600 });
   } finally { await service?.shutdown(); }
   const native = new DatabaseSync(join(data, 'native.sqlite'));
   chmodSync(join(data, 'native.sqlite'), 0o600);
@@ -144,6 +145,26 @@ export function compareUpgradeSnapshots(before, after) {
   const revision = value => Number(JSON.parse(value.databaseContents.client.settings.find(row => row.key === 'revision')?.value ?? '0'));
   if (!Number.isSafeInteger(revision(after)) || revision(after) < revision(before)) errors.push('Persistent revision regressed');
   return { ok: errors.length === 0, evidenceType: 'synthetic_upgrade_comparison', fixtureId: before.fixtureId, errors, actualKeychainRead: false, realModelOrFeishuCalls: false };
+}
+
+/** Explicit new-profile transition; the original build2 comparison stays strict. */
+export function compareIndependentUpgradeSnapshots(before, after) {
+  const copy=structuredClone(after),rows=copy.databaseContents.client.settings,old=Object.fromEntries(before.databaseContents.client.settings.map(row=>[row.key,row.value])),next=Object.fromEntries(rows.map(row=>[row.key,row.value])),errors=[];
+  const prior=JSON.parse(old.connection),connection=JSON.parse(next.connection),instance=JSON.parse(next.externalProfileInstance);
+  const expected={profile:'reconnect-required',profileInstance:instance,pendingIndependentConfirmation:true,independentStorageAccepted:false,assetState:'verified',configState:'missing',oauthState:'disconnected',identityState:'unverified',sessionId:null,attemptId:null,displayName:null,accountAlias:null,scopeGranted:[],scopeMissing:[],refresh:{issued:false,expiresAt:null,status:'not_verified'},readReady:false,sendAvailable:false,reason:connection.reason,canOpenBrowser:false,sharedStorageAccepted:false};
+  if(prior.profile!==undefined||typeof connection.reason!=='string'||!connection.reason||stable(connection)!==stable(expected))errors.push('Unexpected independent connection transition');
+  if(next.legacySharedConnection!==old.connection||next.legacySharedConfigInstance!==old.configInstance)errors.push('Legacy connection or instance was not preserved exactly');
+  if(typeof instance!=='string'||!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(instance)||next.configInstance!==old.configInstance)errors.push('Owned storage identity or preserved logical identity is invalid');
+  if(next.paused!=='true')errors.push('Independent migration did not pause the client');
+  copy.databaseContents.client.settings=rows.filter(row=>!['legacySharedConnection','legacySharedConfigInstance','externalProfileInstance'].includes(row.key)).map(row=>['connection','paused'].includes(row.key)?{...row,value:old[row.key]}:row);
+  const active=JSON.parse(old.activeKey??'null'),client=before.databaseContents.client;
+  const check=(table,expected)=>{if(stable(after.databaseContents.client[table])!==stable(expected))errors.push('Unexpected independent authorization transition: '+table);copy.databaseContents.client[table]=structuredClone(client[table]);};
+  check('grants',client.grants.map(row=>({...row,decision:row.account_key===active&&row.decision==='allowed'?'revoked':row.decision})));
+  check('permissions',client.permissions.map(row=>{const p=JSON.parse(row.permission_json);Object.assign(p,{selected:false,paused:true,decision:'revoked',revision:(p.revision??0)+1,actions:Object.fromEntries(['read_context','search_documents','reply','create_tasks'].map(name=>[name,false]))});return{...row,permission_json:JSON.stringify(p)};}));
+  check('agent_policies',client.agent_policies.map(row=>{const p=JSON.parse(row.policy_json);p.enabled=false;p.revoked=true;p.version++;return{...row,policy_json:JSON.stringify(p)};}));
+  const oldEnabled=client.agent_settings.find(row=>row.key==='enabled');if(after.databaseContents.client.agent_settings.find(row=>row.key==='enabled')?.value!=='false')errors.push('Independent migration did not disable agent');
+  copy.databaseContents.client.agent_settings=copy.databaseContents.client.agent_settings.filter(row=>oldEnabled||row.key!=='enabled').map(row=>row.key==='enabled'?{...row,value:oldEnabled.value}:row);
+  const result=compareUpgradeSnapshots(before,copy);result.errors.push(...errors);result.ok=result.errors.length===0;result.evidenceType='synthetic_independent_profile_upgrade_comparison';return result;
 }
 
 /** Checks recorded counters only; the owner must separately evidence real system sleep/wake. */

@@ -1,0 +1,237 @@
+{
+  "schemaVersion": 1,
+  "phase": 4,
+  "evidenceType": "offline_owned_profile_gui_regression",
+  "status": "passed",
+  "actual": false,
+  "simulated": true,
+  "author": "release_ux_agent_C",
+  "recordedAt": "2026-11-25T08:14:28.629Z",
+  "branch": "fix/vesivo-model-auth-reason",
+  "parentCommit": "27a2c645a3ce1d93e31f27d4a3e5fda55643615c",
+  "nativeContractCommit": "eb9d66d82ee4245e9f8839fe7e2880906871f43b",
+  "contractMergedWithoutEditingSharedOrRust": true,
+  "sourceInputs": [
+    {
+      "path": "client/App.vue",
+      "sha256": "5670009cc22bf52b7b53fb2da8a2b829512d1da4a0a65f164289ac3fa0b6cabe"
+    },
+    {
+      "path": "client/codex-login.ts",
+      "sha256": "d3cbac28574cee1df18ea41dd28d86604baa721cc2d72e6dc7abeb854e63ec63"
+    },
+    {
+      "path": "client/components/ApprovalCard.vue",
+      "sha256": "e21a3cd9f22dbf7ea7c4f78f10890028c29f6ee7e90efb5425621e4a19ccd307"
+    },
+    {
+      "path": "client/components/ConnectionDialog.vue",
+      "sha256": "9610c6181b138859d87307fd96768bfe2a5f801ca4402790f15fb91a6acad955"
+    },
+    {
+      "path": "client/components/ModelSettings.vue",
+      "sha256": "11572ecd9849ebab659d44bc9f7c4d9a5a11661a0d04a847265927844fb55ce4"
+    },
+    {
+      "path": "client/components/PolicyDialog.vue",
+      "sha256": "79c19fa93dfef1af43468bdceddce2a5b4b80f99b282014873d0c7cc4103ec9a"
+    },
+    {
+      "path": "client/components/ReleaseHelpDialog.vue",
+      "sha256": "4bf5dfcd94d5f1f3faebd6b3bf949d1fb3a3fe8237cca744e412dcb6ebba113f"
+    },
+    {
+      "path": "client/external-state.ts",
+      "sha256": "c1b1f8800130772f5b74dce90fbc9e7f49e12a7e11a44186c1e139d76f1adc9c"
+    },
+    {
+      "path": "client/model-state.ts",
+      "sha256": "a743a7d9d0c5dd67c6b427edca54afdd0ecede1cd429fcaae159ebf3e59ecc12"
+    },
+    {
+      "path": "client/pages/ConversationsPage.vue",
+      "sha256": "5898a6a16951ee9bdf030eb4067b207ac009ebad507fc05709c50b33d5b8de74"
+    },
+    {
+      "path": "client/pages/OverviewPage.vue",
+      "sha256": "18ef00f71c6b4d3b410b80f035f167d67aab700d55e6c958f6a0b2cec6122c54"
+    },
+    {
+      "path": "client/pages/SettingsPage.vue",
+      "sha256": "5bb6ca4af33b6f23bd032ea9cfff6049e8d0814a4520c95128a273500797a3bf"
+    },
+    {
+      "path": "client/pages/TasksPage.vue",
+      "sha256": "472e5a8b1c5352131a8b0f20883a44415da1fb33d75d70d756420a9f75d97853"
+    },
+    {
+      "path": "client/stores/client.ts",
+      "sha256": "30bea745fc4c66b3cb4e81d53b08362c3757831fe52e1463b8a5bd658a834ac7"
+    },
+    {
+      "path": "docs/phase4/user/guide.md",
+      "sha256": "1428a6ea3803f82bbb981be759e9947e83a3a6b1811c70c54d6bcdb3144d1645"
+    },
+    {
+      "path": "docs/phase4/user/owned-profile-gui-review.md",
+      "sha256": "71c3e534636c20b92155694bf16fd6bcacb732e471977f49f7d01086bc5dd0ce"
+    },
+    {
+      "path": "test/phase3/ui/codex-model-state.test.mjs",
+      "sha256": "c9089669aee6c6c4043a1544b917f597c0a0b5b5cf41ba2172906d68f742c424"
+    },
+    {
+      "path": "test/phase4/ui/browser-acceptance.mjs",
+      "sha256": "749fdc30683ac4be900d263bcc42d796cd394fb9728d87a146c7717a7c886c1f"
+    },
+    {
+      "path": "test/phase4/ui/component-script-fixture.mjs",
+      "sha256": "7593dc11dd137ef4422cf55ca01f70d3a7e218a44a74d8e9ea9efb979b7efd93"
+    },
+    {
+      "path": "test/phase4/ui/first-connection.test.mjs",
+      "sha256": "d3e36933bca9a771dc406f6d36ba459554ffb68525f496af67db850280add97a"
+    },
+    {
+      "path": "test/phase4/ui/owned-connection-script.test.mjs",
+      "sha256": "d2f292ece8bf704b093b82c692c629b4ecac2ef1450c1c7e811edeafef4476d2"
+    },
+    {
+      "path": "test/phase4/ui/owned-model-template.test.mjs",
+      "sha256": "ea195d35226b610ab29d4a4696690c7b621fffdd0f5efac2692d1276030ed6c9"
+    },
+    {
+      "path": "test/phase4/ui/owned-profile.test.mjs",
+      "sha256": "b16bd02f6c30e00edaae905419eedd761f2a25d04b8bcfec742949502a19faa5"
+    },
+    {
+      "path": "test/phase4/ui/self-signed-help.test.mjs",
+      "sha256": "d44aa810264cb0bda0a79d992eb451ba4a1d2a15308ab0846dd16ee4f3f6cac2"
+    }
+  ],
+  "sharedContractSha256": "8214b0b4ab9420b44a60c4b2be151293e60a08d3204fe7ca0a0314ad262d3e97",
+  "controls": {
+    "protectionReadyIsNotLoginPassed": true,
+    "legacyMissingOrSharedStateFailsClosed": true,
+    "existingLocalHistoryAndUnknownHoldsRetained": true,
+    "noAutomaticRestoreLoginInspectSaveOrInference": true,
+    "explicitIndependentStorageOnly": true,
+    "logicalIdentityNotResetByUi": true,
+    "builtinRulesSource": "builtin:vesivo-codex-instructions:v1",
+    "ruleHashComesFromNative": true,
+    "rulesBodyCopiedToUi": false,
+    "loginPublicKeys": [
+      "attemptId",
+      "status",
+      "expiresAtMs",
+      "canOpen",
+      "reason"
+    ],
+    "sameAttemptPollingAndExpiry": true,
+    "staleStartCompensatingCancel": true,
+    "cancelLateStatusInvalidation": true,
+    "cancelCanReportAlreadyCompleteWithoutReady": true,
+    "unconfirmedStopBlocksLoginUi": true,
+    "uiDoesNotConstructOrOpenAuthenticationUrl": true,
+    "nativeOwnsIncognitoAuthenticationAndNoBrowserFallback": true
+  },
+  "storageDisclosure": {
+    "api": "Vesivo dedicated Keychain",
+    "feishu": "Vesivo-owned file master and encrypted credentials, software DPoP, directory0700/secret0600; no Bearer fallback",
+    "codex": "Vesivo-owned CODEX_HOME official file auth, directory0700/auth0600",
+    "modelDeleteRetainsOwnedCodexLogin": true,
+    "clearEraseOnlyOwnedProfilesAndNeverHostCredentials": true,
+    "backupsMayContainSdkFileLogin": true
+  },
+  "verification": {
+    "runs": [
+      {
+        "path": ".local/phase4-owned-profile-ui-plan/checks/first-ui-run.log",
+        "sha256": "a405120bf79bf760b58633c09feeba6003bd33a479227c2016fc23628b7b527c",
+        "tests": 27,
+        "passed": 27,
+        "failed": 0,
+        "skipped": 0
+      },
+      {
+        "path": ".local/phase4-owned-profile-ui-plan/checks/connection-watch-run.log",
+        "sha256": "31db11d07740d84f9023a34199463a52ff7231ae4d6352890e0e1191e72338ce",
+        "tests": 3,
+        "passed": 3,
+        "failed": 0,
+        "skipped": 0
+      },
+      {
+        "path": ".local/phase4-owned-profile-ui-plan/checks/connection-final-run.log",
+        "sha256": "803e32126a09c95c8a846af56c04606a879ffff9329f3259392057e0cfe03751",
+        "tests": 1,
+        "passed": 1,
+        "failed": 0,
+        "skipped": 0
+      },
+      {
+        "path": ".local/phase4-owned-profile-ui-plan/checks/help-run.log",
+        "sha256": "308b4bc0193478015627bbc522eef13050f8df90211ba575986422a710041f84",
+        "tests": 3,
+        "passed": 3,
+        "failed": 0,
+        "skipped": 0
+      }
+    ],
+    "uniqueCases": 31,
+    "totalCaseExecutionsAcrossChangedStates": 34,
+    "notOneCombinedFullRun": true,
+    "earlierAuthRegressionSeparateCommit": "3978cbf05e97cc45ddce7ab54ce20c7bdbcf5793",
+    "earlierAuthCasesNotAddedToTheseCounts": true,
+    "typecheck": {
+      "command": "node node_modules/vue-tsc/bin/vue-tsc.js --noEmit",
+      "finalExitCode": 0,
+      "finalLog": {
+        "path": ".local/phase4-owned-profile-ui-plan/checks/typecheck-release.log",
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "initialFailure": {
+        "path": ".local/phase4-owned-profile-ui-plan/checks/typecheck.log",
+        "sha256": "d80e72938876505190766e95bb43d966afac746d4514bbdfe7f7769ae32e6246",
+        "reason": "ready callback inferred literal false; corrected only explicit local option types"
+      }
+    },
+    "browserHarness": {
+      "fixtureUpdated": true,
+      "syntaxChecked": true,
+      "executed": false
+    },
+    "visual": {
+      "cssOrApprovedDesignChanged": false,
+      "navigationLayoutChanged": false,
+      "existingCardsOnly": true,
+      "browserOrNativeVisualValidationPerformed": false
+    }
+  },
+  "installedArtifact": {
+    "sourceCommit": "3fa33828f3efb61310f70201c153e1253a5c94e5",
+    "meetsNewOwnedProfileRequirement": false,
+    "replacedByThisWork": false,
+    "newCodeBuilt": false,
+    "newCodeInstalled": false
+  },
+  "actualActions": {
+    "nativeIpc": 0,
+    "appLaunch": 0,
+    "sdkLaunch": 0,
+    "browserLaunch": 0,
+    "keychain": 0,
+    "hostConfigOrAgentsRead": 0,
+    "realProfileRead": 0,
+    "modelOrFeishuCalls": 0,
+    "credentialsOrTokensCopied": 0,
+    "rustTestsByC": 0
+  },
+  "limitations": [
+    "Author offline GUI regression, not independent review of its own implementation.",
+    "Native/worker process policy, credential ownership and main-window IPC enforcement are separate reviewed dependencies.",
+    "No actual independent SDK login, DPoP generation, controlled authentication compatibility, signed runtime, install, model, clean-user or sleep acceptance.",
+    "No acceptance matrix promotion or release claim."
+  ],
+  "independentReview": "pending primary/non-author review"
+}

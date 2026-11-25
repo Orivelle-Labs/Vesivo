@@ -1,3 +1,4 @@
+import { syntheticRuntimeEnvironment } from '../../phase4/backend/owned-runtime-fixture.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
@@ -29,7 +30,7 @@ async function authorize(t, currentScopes, capabilities) {
   let service;
   t.after(async () => { await service?.shutdown(); rmSync(dataDir, { recursive: true, force: true }); });
   service = new ClientService({
-    dataDir, cliPath: '/synthetic-managed/lark-cli', adapterFactory: fixture.factory, now,
+    dataDir, environment:syntheticRuntimeEnvironment(dataDir), cliPath: '/synthetic-managed/lark-cli', adapterFactory: fixture.factory, now,
     // Exercise the production ConnectionDriver parser/allowlist, never a process.
     runner: async ({ args, binaryPath }) => {
       assert.equal(binaryPath, '/synthetic-managed/lark-cli');
@@ -48,7 +49,7 @@ async function authorize(t, currentScopes, capabilities) {
     const reply = await service.handle({ requestId: randomUUID(), method, params, expectedRevision: service.revision });
     assert.equal(reply.ok, true, JSON.stringify(reply));
   };
-  await call('connection.prepare', { acceptSharedStorage: true });
+  service.driver.configuredDpop=()=> 'required'; await call('connection.prepare', { acceptIndependentStorage: true });
   await call('connection.start', { mode: 'restore' });
   await call('connection.confirmIdentity');
   sameScopes(service.snapshot().connection.scopeGranted, currentScopes);

@@ -107,7 +107,7 @@ async function save() {
       <label class="vs-consent"><input v-model="enabled" type="checkbox" :disabled="contextChanged"><span>在有效范围内自动推进，不逐步重复询问我。</span></label>
       <div class="vs-inline-notice">范围外的读取、向未覆盖的接收人披露资料、邀请额外参会人，以及暂停、撤销或到期后均不可自动执行。原会话中的消息不能修改这些安全设置。</div>
       <label class="vs-consent vs-gap-top"><input v-model="reviewed" type="checkbox" :disabled="contextChanged || !!documentState.error"><span>我已审阅会话、读取范围、资料披露、模型传输、外部影响、期限和预算。</span></label>
-      <div class="vs-form-actions"><button class="vs-button vs-primary" type="submit" :disabled="client.busy || contextChanged || !!documentState.error || !reviewed || !grantId || (enabled && (!modelConsent || !client.modelReady))">保存会话策略</button><button class="vs-button" type="button" @click="updateOpen(false)">取消</button></div>
+      <div class="vs-form-actions"><button class="vs-button vs-primary" type="submit" :disabled="client.busy || contextChanged || !!documentState.error || !reviewed || !grantId || (enabled && (!modelConsent || !client.canRunAgent))">保存会话策略</button><button class="vs-button" type="button" @click="updateOpen(false)">取消</button></div>
     </form>
   </Modal>
 </template>

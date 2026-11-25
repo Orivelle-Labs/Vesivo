@@ -30,7 +30,7 @@ export function isolatedDirectory(t, label = 'client') {
 
 export function fixtureAdapter({ now = Date.now, records = [], scopes = [...syntheticScopes], identity = {}, onRead, pageSize = 2 } = {}) {
   const state = {
-    identity: { platform: 'feishu', tenantId: 'tenant_fixture', appId: 'cli_fixture', userOpenId: 'ou_fixture_owner', ...identity },
+    identity: { tokenType:'DPoP', dpopKeyStatus:'available', dpopKeyProvider:'software-file', dpopKeySecurityLevel:'L3', platform: 'feishu', tenantId: 'tenant_fixture', appId: 'cli_fixture', userOpenId: 'ou_fixture_owner', ...identity },
     scopes: [...scopes], records: [...records], reads: [], discoveries: [], statusCalls: 0, identifyCalls: 0, writes: 0, identifyFailure: null,
   };
   const factory = ({ configInstance }) => ({

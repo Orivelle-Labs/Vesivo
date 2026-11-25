@@ -193,7 +193,7 @@ impl ModelStore {
         let fingerprint = self.fingerprint()?;
         if self.active_protocol()? == "codex-app-server" {
             let ready = self.codex_ready(fingerprint.as_deref());
-            return Ok(self.saved_codex()?.map(|s|json!({"protocol":"codex-app-server","installationId":s.installation_id,"executablePath":s.executable_path,"version":s.version,"model":s.model,"instructionSources":s.instruction_sources,"authState":if ready {"chatgpt"} else {"needs_check"},"ready":ready,"fingerprint":fingerprint,"hardOutputTokenLimit":false,"requiresReportedUsage":true})).unwrap_or(Value::Null));
+            return Ok(self.saved_codex()?.map(|s|json!({"protocol":"codex-app-server","installationId":s.installation_id,"executablePath":s.executable_path,"version":s.version,"model":s.model,"profile":if crate::codex::has_current_profile(&s) {crate::codex_owned::PROFILE} else {"reconnect-required"},"instructionSources":if crate::codex::has_current_profile(&s) {s.instruction_sources.clone()} else {vec![]},"authState":if ready {"chatgpt"} else {"needs_check"},"ready":ready,"fingerprint":fingerprint,"hardOutputTokenLimit":false,"requiresReportedUsage":true})).unwrap_or(Value::Null));
         }
         Ok(self.saved()?.map(|s|json!({"protocol":"openai-chat-completions","endpoint":s.endpoint,"model":s.model,"keyConfigured":true,"keyHint":"已安全保存","ready":true,"hardOutputTokenLimit":true,"requiresReportedUsage":false,"fingerprint":fingerprint})).unwrap_or(Value::Null))
     }
@@ -219,6 +219,10 @@ impl ModelStore {
         self.codex
             .accept(|| {
                 Ok(self.codex.healthy()
+                    && self
+                        .saved_codex()?
+                        .as_ref()
+                        .is_some_and(crate::codex::has_current_profile)
                     && fingerprint.is_some()
                     && self
                         .codex
@@ -284,7 +288,7 @@ impl ModelStore {
         if !p.accept_local_instructions || !crate::codex::valid_model(&p.model) {
             return Err(NativeError::new(
                 "validation",
-                "请明确核对全局指令并选择已列出的模型。",
+                "请明确接受 Vesivo 独立规则并选择已列出的模型。",
             ));
         }
         let saved = self.codex.take_proof(&p.inspection_id, &p.model)?;
@@ -364,6 +368,8 @@ impl ModelStore {
         let bytes = if codex {
             serde_json::to_vec(&(
                 crate::codex_sandbox::PROFILE_VERSION,
+                crate::codex::INSTRUCTION_ID,
+                crate::codex::instruction_fingerprint(),
                 configuration,
                 generation,
             ))
@@ -537,6 +543,9 @@ impl ModelStore {
     fn delete_unlocked(&self, include_pending: bool) -> NativeResult<()> {
         self.codex.invalidate();
         self.codex.clear_contexts()?;
+        if include_pending {
+            self.codex.clear_owned_profile()?;
+        }
         let accounts = {
             let db = self.db.lock().unwrap_or_else(|e| e.into_inner());
             let mut stmt = db
@@ -744,6 +753,7 @@ pub async fn test_request(endpoint: &str, model: &str, key: &str) -> NativeResul
     };
     url.set_path(&path);
     let client = reqwest::Client::builder()
+        .no_proxy()
         .redirect(reqwest::redirect::Policy::none())
         .connect_timeout(Duration::from_secs(5))
         .timeout(Duration::from_secs(15))

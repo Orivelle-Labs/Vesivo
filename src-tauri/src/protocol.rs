@@ -37,7 +37,7 @@ struct Empty {}
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct Prepare {
-    accept_shared_storage: bool,
+    accept_independent_storage: bool,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -130,6 +130,17 @@ struct ModelTest {
 pub struct CodexInspect {
     pub installation_id: String,
     pub confirm_local_access: bool,
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CodexLoginStart {
+    pub installation_id: String,
+    pub confirm_independent_login: bool,
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CodexLoginAttempt {
+    pub attempt_id: String,
 }
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -232,7 +243,9 @@ fn wiki_source(source: &str) -> bool {
                 && u.fragment().is_none()
                 && u.path().strip_prefix("/wiki/").is_some_and(|token| {
                     (8..=128).contains(&token.len())
-                        && token.bytes().all(|b| b.is_ascii_alphanumeric() || b"_-".contains(&b))
+                        && token
+                            .bytes()
+                            .all(|b| b.is_ascii_alphanumeric() || b"_-".contains(&b))
                 })
         })
 }
@@ -282,7 +295,11 @@ fn validate_agent(method: &str, p: &Value) -> NativeResult<()> {
                             && s.len() <= 2048
                             && (document_source(id, s) || wiki_source(s))
                     })
-                    && a.document_sources.values().filter(|s| wiki_source(s)).count() <= 1
+                    && a.document_sources
+                        .values()
+                        .filter(|s| wiki_source(s))
+                        .count()
+                        <= 1
                     && a.attendee_ids.len() <= 20
                     && a.attendee_ids
                         .iter()
@@ -431,7 +448,7 @@ pub fn validate_request(r: &ProductRequest) -> NativeResult<()> {
         }
         "connection.prepare" => {
             let p: Prepare = decode(&r.params)?;
-            let _ = p.accept_shared_storage;
+            ensure(p.accept_independent_storage)?;
         }
         "connection.start" => {
             let p: Start = decode(&r.params)?;
@@ -559,6 +576,16 @@ pub fn validate_request(r: &ProductRequest) -> NativeResult<()> {
             let p: ModelTest = decode(&r.params)?;
             ensure(p.confirm_cost)?;
         }
+        "model.codex.login.start" => {
+            let p: CodexLoginStart = decode(&r.params)?;
+            ensure(
+                p.confirm_independent_login && crate::codex::known_installation(&p.installation_id),
+            )?;
+        }
+        "model.codex.login.status" | "model.codex.login.open" | "model.codex.login.cancel" => {
+            let p: CodexLoginAttempt = decode(&r.params)?;
+            ensure(uuid::Uuid::parse_str(&p.attempt_id).is_ok())?;
+        }
         "model.codex.inspect" => {
             let p: CodexInspect = decode(&r.params)?;
             ensure(p.confirm_local_access && crate::codex::known_installation(&p.installation_id))?;
@@ -636,6 +663,47 @@ mod tests {
             .is_err()
         );
     }
+    #[test]
+    fn independent_connection_and_codex_login_never_accept_shared_storage_or_external_inputs() {
+        assert!(
+            validate_request(&request(
+                "connection.prepare",
+                json!({"acceptIndependentStorage":true})
+            ))
+            .is_ok()
+        );
+        for params in [
+            json!({"acceptSharedStorage":true}),
+            json!({"acceptIndependentStorage":false}),
+            json!({"acceptIndependentStorage":true,"path":"/tmp/host"}),
+        ] {
+            assert!(validate_request(&request("connection.prepare", params)).is_err());
+        }
+        let valid =
+            json!({"installationId":"chatgpt-bundled-codex","confirmIndependentLogin":true});
+        assert!(validate_request(&request("model.codex.login.start", valid.clone())).is_ok());
+        for extra in ["path", "url", "args", "token", "HOME", "CODEX_HOME"] {
+            let mut invalid = valid.clone();
+            invalid[extra] = json!("forbidden");
+            assert!(validate_request(&request("model.codex.login.start", invalid)).is_err());
+        }
+        let attempt = uuid::Uuid::new_v4().to_string();
+        for method in [
+            "model.codex.login.status",
+            "model.codex.login.open",
+            "model.codex.login.cancel",
+        ] {
+            assert!(validate_request(&request(method, json!({"attemptId":attempt}))).is_ok());
+            assert!(validate_request(&request(method, json!({"attemptId":"not-a-uuid"}))).is_err());
+            assert!(
+                validate_request(&request(
+                    method,
+                    json!({"attemptId":attempt,"url":"https://untrusted.invalid"})
+                ))
+                .is_err()
+            );
+        }
+    }
     fn request(method: &str, params: Value) -> ProductRequest {
         ProductRequest {
             request_id: "test-1".into(),
@@ -650,7 +718,10 @@ mod tests {
     #[test]
     fn task_model_budget_is_optional_bounded_and_keeps_other_fields_required() {
         let legacy = policy_fixture()["budget"].clone();
-        assert_eq!(decode::<AgentBudget>(&legacy).unwrap().max_task_model_calls, 8);
+        assert_eq!(
+            decode::<AgentBudget>(&legacy).unwrap().max_task_model_calls,
+            8
+        );
         let requests = |budget: Value| {
             let mut policy = policy_fixture();
             policy["budget"] = budget.clone();
@@ -685,7 +756,11 @@ mod tests {
             let mut budget = legacy.clone();
             budget["maxTaskModelCalls"] = value.clone();
             for r in requests(budget) {
-                assert!(validate_request(&r).is_err(), "invalid {value}: {}", r.method);
+                assert!(
+                    validate_request(&r).is_err(),
+                    "invalid {value}: {}",
+                    r.method
+                );
             }
         }
         for key in legacy.as_object().unwrap().keys() {
@@ -709,7 +784,10 @@ mod tests {
             "https://fixture.feishu.cn/wiki/WikiNode1".to_owned(),
             format!("https://fixture.feishu.cn/wiki/{}", "A".repeat(128)),
         ] {
-            let mut r = request("documents.resolveWiki", json!({"sourceUrl":source,"confirm":true}));
+            let mut r = request(
+                "documents.resolveWiki",
+                json!({"sourceUrl":source,"confirm":true}),
+            );
             assert!(validate_request(&r).is_ok(), "{source}");
             r.expected_revision = None;
             assert!(validate_request(&r).is_err());
@@ -735,7 +813,14 @@ mod tests {
             " https://fixture.feishu.cn/wiki/WikiNode1",
             "https://fixture.feishu.cn/wiki/WikiNode1\n",
         ] {
-            assert!(validate_request(&request("documents.resolveWiki", json!({"sourceUrl":source,"confirm":true}))).is_err(), "{source}");
+            assert!(
+                validate_request(&request(
+                    "documents.resolveWiki",
+                    json!({"sourceUrl":source,"confirm":true})
+                ))
+                .is_err(),
+                "{source}"
+            );
         }
         assert!(validate_request(&request("documents.resolveWiki", json!({"sourceUrl":format!("https://fixture.feishu.cn/wiki/{}", "A".repeat(129)),"confirm":true}))).is_err());
         for params in [
@@ -748,7 +833,13 @@ mod tests {
         ] {
             assert!(validate_request(&request("documents.resolveWiki", params)).is_err());
         }
-        assert!(validate_request(&request("documents.resolveAny", json!({"sourceUrl":"https://fixture.feishu.cn/wiki/WikiNode1","confirm":true}))).is_err());
+        assert!(
+            validate_request(&request(
+                "documents.resolveAny",
+                json!({"sourceUrl":"https://fixture.feishu.cn/wiki/WikiNode1","confirm":true})
+            ))
+            .is_err()
+        );
     }
     #[test]
     fn wiki_policy_keeps_docx_ids_and_allows_only_one_wiki_among_ten_sources() {
@@ -756,7 +847,10 @@ mod tests {
         policy["documentSources"]["docFixture"] = json!("https://fixture.feishu.cn/wiki/WikiNode1");
         assert!(validate_request(&request("agent.policy.save", policy.clone())).is_ok());
         let mut two = policy.clone();
-        two["documentIds"].as_array_mut().unwrap().push(json!("docOther2"));
+        two["documentIds"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!("docOther2"));
         two["documentSources"]["docOther2"] = json!("https://fixture.feishu.cn/wiki/WikiNode2");
         assert!(validate_request(&request("agent.policy.save", two)).is_err());
         for source in [
@@ -768,7 +862,9 @@ mod tests {
             bad["documentSources"]["docFixture"] = json!(source);
             assert!(validate_request(&request("agent.policy.save", bad)).is_err());
         }
-        let ids = (0..10).map(|n| format!("docFixture{n}")).collect::<Vec<_>>();
+        let ids = (0..10)
+            .map(|n| format!("docFixture{n}"))
+            .collect::<Vec<_>>();
         policy["documentIds"] = json!(ids);
         policy["disclosureDocumentIds"] = json!([]);
         policy["documentSources"] = json!({});
@@ -780,8 +876,12 @@ mod tests {
             };
         }
         assert!(validate_request(&request("agent.policy.save", policy.clone())).is_ok());
-        policy["documentIds"].as_array_mut().unwrap().push(json!("docFixture10"));
-        policy["documentSources"]["docFixture10"] = json!("https://fixture.feishu.cn/docx/docFixture10");
+        policy["documentIds"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!("docFixture10"));
+        policy["documentSources"]["docFixture10"] =
+            json!("https://fixture.feishu.cn/docx/docFixture10");
         assert!(validate_request(&request("agent.policy.save", policy)).is_err());
     }
     #[test]
@@ -877,9 +977,22 @@ mod tests {
         );
         for capabilities in [
             json!(["wiki_nodes"]),
-            json!(["documents","wiki_nodes","reply","calendar_read","calendar_create","calendar_invite"]),
+            json!([
+                "documents",
+                "wiki_nodes",
+                "reply",
+                "calendar_read",
+                "calendar_create",
+                "calendar_invite"
+            ]),
         ] {
-            assert!(validate_request(&request("connection.authorizeTools", json!({"capabilities":capabilities,"confirm":true}))).is_ok());
+            assert!(
+                validate_request(&request(
+                    "connection.authorizeTools",
+                    json!({"capabilities":capabilities,"confirm":true})
+                ))
+                .is_ok()
+            );
         }
         for p in [
             json!({"capabilities":[],"confirm":true}),

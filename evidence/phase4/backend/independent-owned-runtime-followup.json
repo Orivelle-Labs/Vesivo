@@ -1,0 +1,90 @@
+{
+  "schemaVersion": 1,
+  "scope": "independent-source-review-root-dns-and-legacy-erase",
+  "reviewer": "B upgrade/connection; non-author of reviewed extraction, Codex changes and Native cleanup",
+  "reviewedCommit": "5426daa8b2c9722dc57f86d4054a929a95dd94d0",
+  "sourceSha256": {
+    "src-tauri/src/external_runtime.rs": "418ca6e74030045ad22e618ed625d89f2b94c3d5c99445f9bfafaecbe1428299",
+    "src-tauri/src/codex_sandbox.rs": "27a09e5effe8869c35f30107249af0060f76aa3860d1893721216f2ffb23c833",
+    "src-tauri/src/local_cleanup.rs": "81b14643d0b78536c05cff868b180b98b645407f4fefb7a29c79917d53b1e622",
+    "src-tauri/src/lib.rs": "1823cab8012c654d9bc38e0a781325d782cfdd20f3294f1634a3360b99d280f5"
+  },
+  "sourceWorktreeMatchedFixedCommit": true,
+  "productSourceEditsDuringReview": false,
+  "blockingFindings": [],
+  "nodeCliPolicyEquivalence": {
+    "kind": "static literal/template equivalence; not a test or runtime execution",
+    "oldCommit": "eeb4d58d38b9d71e337451351f45179d84e65f34",
+    "reviewedCommit": "5426daa8b2c9722dc57f86d4054a929a95dd94d0",
+    "profilePrefixIdentical": true,
+    "formatArgumentsIdentical": true,
+    "socketOperationTemplateIdentical": true,
+    "expandedPolicyTemplateIdentical": true,
+    "expandedTemplateByteLength": 1062,
+    "expandedTemplateSha256": "9d71bc50e2a738256a1e40ac4fda6f280b1e9d9fefcd838d4332d77ade08f620",
+    "sourceSha256": {
+      "old": "195e9a7ca7eace2e7c3170ea880b6fdbb24cafe78093a38259d91a2fdcdb87f1",
+      "reviewed": "418ca6e74030045ad22e618ed625d89f2b94c3d5c99445f9bfafaecbe1428299"
+    },
+    "allPreludeOutsideExtractedHelperIdentical": true,
+    "conclusion": "For the same validated arguments, unchanged constants/quoted builder/prefix/format arguments plus identical expanded suffix yield identical full policy bytes; no runtime or OS test repeated"
+  },
+  "codexChecks": {
+    "profileVersion": "codex-581161ab-seatbelt-7-owned-platform-dns",
+    "defaultDenyRetained": true,
+    "onlyTwoTlsMachServicesRetained": true,
+    "forkAndExtraExecDenialsRetained": true,
+    "hostGlobalInstructionsSkillsPluginsHistoryAndSystemConfigDenialsRetained": true,
+    "loopbackIpOutboundDenialRetained": true,
+    "addedReadBodyPathOnlyCanonicalResolver": "/private/var/run/resolv.conf",
+    "newAncestorAccess": "metadata/test-existence only for resolver and hosts ancestors",
+    "sharedDnsRuleScope": "two exact Unix socket literals, only metadata/test-existence, write-data and outbound; /var and /etc literal metadata/test-existence only",
+    "noNewDirectoryServicesPreferencesKeychainOrDiagnosticsMach": true
+  },
+  "cleanupChecks": {
+    "entryPoint": "data.eraseAll only, inside destructive success branch",
+    "ordering": [
+      "worker reply ok",
+      "owned model and pending credential cleanup succeeds",
+      "fixed legacy subtree removed and absence confirmed",
+      "native operation finish marked true"
+    ],
+    "clearConfigurationAndMigrationDoNotCallCleanup": true,
+    "dataDirectory": "canonical native setup path retained in Services; no IPC path input",
+    "target": "fixed join(dataDir,lark-config)",
+    "rootSymlinkAndNoncanonicalPathsRejected": true,
+    "directoryRemoval": "std::fs::remove_dir_all no-follow link semantics",
+    "otherEntryRemoval": "std::fs::remove_file unlinks the entry, including a root legacy symlink, without entering its target",
+    "noJsonBodyReadOrSecretReferenceResolution": true,
+    "noCliSdkOrHostCredentialCleanup": true,
+    "failure": "fixed storage error plus failed operation completion; never confirms thorough erase after a removal failure"
+  },
+  "authorVerificationNotRerun": {
+    "cleanupUnitCases": {
+      "passed": 2,
+      "failed": 0,
+      "basis": "coordinator-reported; B source review only"
+    },
+    "codexCStandInOsCase": {
+      "passed": 1,
+      "failed": 0,
+      "publicGetaddrinfoLogicalOperations": 1,
+      "log": ".local/phase4-isolation/codex-dns-first-run.log",
+      "logSha256": "1963d78ebaa2f6ec050918499a3273ad0ba2e8b56fbb3bef04d99708d997d830",
+      "binarySha256PrefixCoordinatorReported": "48f5c",
+      "scope": "pure C fixed profile, host read refused, loopback refused and parent listener accepted no connection; not actual SDK"
+    }
+  },
+  "boundaries": {
+    "reviewCompileOrTestExecutions": 0,
+    "reviewDnsOrNetworkOperations": 0,
+    "realSdkInvocations": 0,
+    "httpCalls": 0,
+    "keychainCalls": 0,
+    "appLaunches": 0,
+    "realUserConfigurationOrCredentialBodiesRead": false,
+    "actualSdkOrIndependentLoginAcceptanceNotInferred": true,
+    "totalRelatedCoordinatorGetaddrinfoLogicalOperations": 6,
+    "dnsPacketCount": "unknown; OS internal packets/retries were not observed"
+  }
+}

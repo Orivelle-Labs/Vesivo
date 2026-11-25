@@ -1,0 +1,86 @@
+{
+  "schemaVersion": 1,
+  "kind": "bounded_worker_shutdown_fix",
+  "implementationCommit": "2436d5f31b25ea26a15529d09b256e2f44bacd20",
+  "baseCommit": "7375f27497730898c956f1accf8f76e459b72780",
+  "changedCodeFiles": [
+    "src-tauri/src/worker.rs"
+  ],
+  "workerSourceSha256": "3a4dcad42a4c6092d39b3c255f1979512736914327159c3428a7c4dd6bcbdb30",
+  "testBinarySha256": "d39ddb67fc9f68b545f58886d85b5680ee570679ee7acb0b5ab99eac51725476",
+  "author": "A native agent",
+  "independentReview": {
+    "reviewer": "root coordinator, non-author of this WorkerChild fix",
+    "reportedResult": "no additional blocking finding after fixed-source review",
+    "source": "coordinator message after its unique two-case run; not A self-review"
+  },
+  "problem": {
+    "reviewedCommit": "86718436fc67d79b127e3465f72230873de68c60",
+    "finding": "stop previously discarded Node signal/wait confirmation and Child context while returning only Codex cleanup result; unbounded wait could prevent retry feedback"
+  },
+  "fix": {
+    "unreapedPidHeldThroughLastSignal": true,
+    "termGraceMs": 1200,
+    "observeDeadlineMs": 750,
+    "requiresLeaderReaped": true,
+    "requiresEntireGroupESRCH": true,
+    "groupZeroOnlyAfterLastSignal": true,
+    "noSignalsAfterAnyReapAttempt": true,
+    "unconfirmedContextRetained": true,
+    "retryOnlyObserves": true,
+    "nodeAndCodexMustBothConfirm": true,
+    "noneOnlyAfterPositiveConfirmation": true
+  },
+  "authorCompilation": {
+    "command": "cargo test --manifest-path src-tauri/Cargo.toml --offline --locked --lib --no-run",
+    "log": ".local/worker-shutdown-compile.log",
+    "sha256": "fe89f0dd3db0d9e48b0babdc9750befeff2b5e78817ac4544f963faae237615f",
+    "exitCode": 0,
+    "executedBehaviorCases": 0,
+    "countsAsBehaviorPass": false
+  },
+  "coordinatorBehaviorRun": {
+    "tests": [
+      "worker::tests::actual_owned_process_group_reaps_worker_and_term_resistant_child",
+      "worker::tests::unconfirmed_worker_shutdown_retains_context_and_retry_never_resignals"
+    ],
+    "filter": "--exact --test-threads=1 --nocapture",
+    "passed": 2,
+    "failed": 0,
+    "ignored": 0,
+    "elapsedSeconds": 16.55,
+    "runCount": 1,
+    "normalMacOSPermissions": true,
+    "authorReran": false,
+    "stdoutStorage": "coordinator operator receipt: verbatim transcription of exec/write_stdin completion; original run had no redirected raw log",
+    "operatorReceipt": {
+      "relativeToCoordinatorWorktree": ".local/phase4-isolation/worker-shutdown-first-run.json",
+      "sha256": "e7878586ea5bb2f2ba633e3bf15e17de0e4c870d974cd4b2f35a8b038fea00dd",
+      "provenance": "Transcribed byte-for-byte from the exec/write_stdin completion observed by the coordinator; no redirected raw log was created. This is an operator receipt, not a newly rerun test."
+    },
+    "assertions": [
+      "TERM-resistant same-group descendant disappears",
+      "worker PID disappears",
+      "each tested stop completes under its original 3-second bound",
+      "injected confirmation failure occurs only after a real safe reap/group disappearance",
+      "unconfirmed context remains owned",
+      "stopped worker refuses new requests",
+      "retry sends no further signals; signal-attempt counter remains 2",
+      "successful retry releases the confirmed context"
+    ]
+  },
+  "boundaries": {
+    "actualOSExecution": "synthetic managed Node worker and Node descendant only",
+    "realCliRuns": 0,
+    "realCodexRuns": 0,
+    "keychainCalls": 0,
+    "httpCalls": 0,
+    "modelCalls": 0,
+    "networkCalls": 0,
+    "appLaunches": 0,
+    "newDependencies": false,
+    "otherNativeCodeChanged": false,
+    "notProofOfInstalledAppOrActualSdkShutdown": true,
+    "dnsCompatibilityNotCovered": true
+  }
+}

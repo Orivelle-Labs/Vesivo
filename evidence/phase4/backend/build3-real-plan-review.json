@@ -1,0 +1,38 @@
+{
+  "schemaVersion": 1,
+  "phase": 4,
+  "recordType": "independent_bounded_plan_source_review",
+  "reviewer": "B upgrade/connection agent",
+  "plan": "docs/phase4/build3-next-real-acceptance-plan.md",
+  "reviewedInitialPlanCommit": "a3cf57a",
+  "conclusions": {
+    "unavoidableAdditionalLogicalFeishuIdentityChecks": 2,
+    "previousLogicalIdentitySlots": 12,
+    "existingTotalIdentityCeiling": 14,
+    "additionalDiscoveryPagesRequiredWithSameBindingAndCachedTarget": 0,
+    "additionalBaselineWindows": 1,
+    "localMemorySearchRequiresExternalBindingCheck": false,
+    "consumedBaselineWindowPreventsAutomaticExtraRead": true,
+    "oldModelRoundCount": 1,
+    "requestedAdditionalModelRounds": 4,
+    "requiredExplicitCumulativeModelCeiling": 5,
+    "priorUnknownFrozenTokensMustRemain": 11200,
+    "tokenStopThreshold": 32768
+  },
+  "findingAndResolution": {
+    "finding": "Policy save can requeue prior nonfinal/unpaused waiting tasks, and owner_gui results do not automatically become completed.",
+    "sources": [
+      "src/agent/runtime.mjs:178-180",
+      "src/agent/runtime.mjs:296",
+      "src/agent/runtime.mjs:377-386",
+      "src/client/service.mjs:228-231",
+      "src/client/service.mjs:249",
+      "src/client/service.mjs:319"
+    ],
+    "resolvedInPlan": "Confirm old tasks paused/final before saving/enabling; the observed old task is canceled. Explicitly finish or cancel each new synthetic task before switching mode or exiting; one new task per route.",
+    "implementedBy": "Plan execution preconditions; no product source or allowance was changed"
+  },
+  "newTestsOrServiceCalls": 0,
+  "ownerApprovalReceivedByThisReview": false,
+  "originalPermissionOrBudgetReset": false
+}

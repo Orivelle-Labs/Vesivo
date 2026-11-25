@@ -1,3 +1,4 @@
+import { syntheticRuntimeEnvironment } from '../../phase4/backend/owned-runtime-fixture.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
@@ -21,7 +22,7 @@ const emptyForms = [
 ];
 const envelope = data => ({ exitCode: 0, stdout: JSON.stringify({ ok: true, identity: 'user', data }), stderr: '' });
 const failure = type => ({ exitCode: 1, stdout: '', stderr: JSON.stringify({ ok: false, error: { type } }) });
-const makeAdapter = runner => new AgentFeishuCli({ binaryPath: '/synthetic-managed/lark-cli', configDir: '/synthetic-managed/config', runner });
+const makeAdapter = runner => new AgentFeishuCli({ binaryPath: '/synthetic-managed/lark-cli', configDir: '/project/test-data/external/v1/feishu/config', environment: syntheticRuntimeEnvironment('/project/test-data',{prepare:false}), runner });
 
 test('verified owner-primary proof accepts only the three empty-success forms with a bounded source marker', async t => {
   for (const [name, data] of emptyForms) await t.test(name, async () => {

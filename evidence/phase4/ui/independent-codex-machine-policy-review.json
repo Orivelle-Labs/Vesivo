@@ -1,0 +1,127 @@
+{
+  "schemaVersion": 1,
+  "phase": 4,
+  "evidenceType": "independent_codex_machine_policy_source_review",
+  "status": "passed_in_bounded_source_scope",
+  "reviewer": "release_ux_agent_C",
+  "recordedAt": "2026-11-25T09:50:05.241Z",
+  "reviewMethod": "read_only_fixed_git_objects",
+  "reviewerParent": "86b99172aa9854c79d1a13cb32cc45b4fd9629cd",
+  "sourceAuthor": "native_release_agent_A",
+  "independentOfListedSourceAuthor": true,
+  "reviewOfOwnGui": false,
+  "sourceCommit": "889087b001a4f4f187686e3e39d9f20da48adcb9",
+  "sourceParent": "79b2aee503cd58f49beca3546b314947ef079519",
+  "changedPaths": [
+    "src-tauri/src/codex.rs",
+    "src-tauri/src/codex_owned.rs",
+    "src-tauri/src/codex_policy.rs"
+  ],
+  "sourceInputs": [
+    {
+      "path": "src-tauri/src/codex.rs",
+      "gitBlob": "c00fe2583a5c297cb7feec3d3874afb7e581f55c",
+      "sha256": "a286a9f490e0254e14ac759defdc6ee667e2fdaf6884fc65eae7c2c17dd841f0",
+      "bytes": 93202,
+      "unchangedAtFollowup": true
+    },
+    {
+      "path": "src-tauri/src/codex_owned.rs",
+      "gitBlob": "201ccf5a0315395bba6326801d2a4c8b89184b42",
+      "sha256": "948f92d6545f05d851c28f8d245f6a8a6648f3c72050b7b8f4eac3cc8ea8ec26",
+      "bytes": 3007,
+      "unchangedAtFollowup": true
+    },
+    {
+      "path": "src-tauri/src/codex_policy.rs",
+      "gitBlob": "24ee5a43eca259560233effa13aebf3dc7f54c16",
+      "sha256": "3caf8ee8c5764d11de531984d1e880cec49efc8b32f1dfd8e24a6d0e62b8d984",
+      "bytes": 12285,
+      "unchangedAtFollowup": true
+    }
+  ],
+  "followupSourceByteComparison": {
+    "commit": "215480daa668dcd10d64dc0ce8a192177ebfbc76",
+    "allThreeSourcesEqual": true,
+    "otherFollowupFilesReviewed": false
+  },
+  "conclusion": {
+    "substantiveFindings": 0,
+    "openSourceBlockers": 0,
+    "actualAcceptancePromoted": false
+  },
+  "verifiedSourceControls": {
+    "nativeIsDefaultIncludingTestBuilds": true,
+    "fixtureInjectionExplicitAndTestOnly": true,
+    "probeDoesNotReturnConfigurationOrPreferenceValues": true,
+    "metadataPathsFixed": true,
+    "mandatoryFiles": [
+      "requirements.toml",
+      "managed_config.toml"
+    ],
+    "roots": [
+      "/private/etc/codex",
+      "/etc/codex"
+    ],
+    "forcedDomain": "com.openai.codex",
+    "forcedKeys": [
+      "config_toml_base64",
+      "requirements_toml_base64"
+    ],
+    "policyFilePresenceAnyTypeRejected": true,
+    "unexpectedAncestorAliasesRejected": true,
+    "observableErrorsReject": true,
+    "missingRootsStillCheckForcedKeys": true,
+    "bootstrapGateBeforeOwnedDirectoryCreation": true,
+    "inspectGateBeforeUninitializedReturn": true,
+    "verifyRunAndProofConsumptionRecheck": true,
+    "guardRejectionInvalidatesProofsAndReady": true,
+    "guardRejectionUsesStaticDiagnostic": true
+  },
+  "etcCompatibility": {
+    "acceptedSystemLinkTargets": [
+      "private/etc",
+      "/private/etc"
+    ],
+    "etcDirectoryAlsoChecked": true,
+    "privateAncestorsMustBeDirectories": true,
+    "obviousCompatibilityBlockFound": false,
+    "actualHostLinkQueried": false
+  },
+  "reportedAuthorTests": {
+    "newTargets": 7,
+    "impactedHistoricalPreflightTargets": 1,
+    "reportedFirstRunsPassed": true,
+    "source": "Primary task and author handoff for fixed source; no reviewer log or execution claim.",
+    "independentlyRerunByReviewer": 0,
+    "notAddedToAcceptanceOrHistoricalTotals": true
+  },
+  "cfPreferencesBoundary": {
+    "onlyAppValueIsForcedUsed": true,
+    "copiedValues": false,
+    "separateTransportStatusAvailable": false,
+    "fixtureErrorsProveGuardPropagationOnly": true,
+    "noClaimThatBooleanDistinguishesTransportFailure": true,
+    "checksArePointInTimeNotContinuousMonitoring": true
+  },
+  "reviewerActions": {
+    "machinePolicyMetadataQueries": 0,
+    "cfPreferencesQueries": 0,
+    "hostSdkConfigurationReads": 0,
+    "realProfileReads": 0,
+    "appOrSdkLaunch": 0,
+    "rustOrNodeTestRuns": 0,
+    "policyOrProductSourceChanges": 0,
+    "network": 0
+  },
+  "limitations": [
+    "Source-only review of the three listed files; no actual host policy, forced-preference or managed-device acceptance.",
+    "Unmodified login implementation, main-only IPC, subprocess sandbox/reaping and pinned upstream semantics retain separate ownership and reviews.",
+    "Only API-observable errors can be rejected; the Boolean system API has no independent transport/error channel.",
+    "No signed candidate, real authentication, model or lifecycle acceptance and no matrix promotion."
+  ],
+  "documentation": {
+    "path": "docs/phase4/user/independent-codex-machine-policy-review.md",
+    "sha256": "70a775084cc0789b62bba2fcc1fc9781a81c7e8e00c9fee240ecf604e94a66ff"
+  }
+}

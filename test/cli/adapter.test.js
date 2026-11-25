@@ -1,10 +1,11 @@
+import { syntheticRuntimeEnvironment } from '../phase4/backend/owned-runtime-fixture.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { FeishuCli, parseEnvelope, normalizeMessage, cliEnvironment, runProcess } from '../../src/cli/adapter.js';
 
 const proc = (data, overrides = {}) => ({ stdout: JSON.stringify({ ok: true, identity: 'user', data }), stderr: '', exitCode: 0, ...overrides });
 const rawMessage = () => ({ message_id: 'om_fixture', chat_id: 'oc_fixture', sender: { id: 'ou_self', sender_type: 'user', id_type: 'open_id' }, create_time: '1700000000123', update_time: '1700000000456', msg_type: 'text', body: { content: JSON.stringify({ text: 'fixture' }) } });
-const adapter = runner => new FeishuCli({ binaryPath: '/project/lark-cli', configDir: '/project/.local/config', configInstance: 'test', runner });
+const adapter = runner => new FeishuCli({ binaryPath: '/project/lark-cli', configDir: '/project/test-data/external/v1/feishu/config', environment: syntheticRuntimeEnvironment('/project/test-data',{prepare:false}), configInstance: 'test', runner });
 
 test('actual CLI success envelope differs from raw OpenAPI', () => {
   assert.equal(parseEnvelope(proc({ items: [] })).ok, true);
@@ -92,7 +93,7 @@ test('fixed chat listing explicitly selects p2p and preserves pagination', async
   assert.deepEqual(result.data, { items: [{ chatId: 'oc_one', chatType: 'p2p', chatMode: 'p2p', p2pTargetType: 'user', p2pTargetId: 'ou_peer', name: 'Fixture' }], hasMore: true, nextPageToken: 'next' });
   assert.equal(call.args[call.args.indexOf('--as') + 1], 'user');
   assert.equal(JSON.parse(call.args[call.args.indexOf('--params') + 1]).types, 'p2p');
-  assert.equal(call.env.LARKSUITE_CLI_CONFIG_DIR, '/project/.local/config');
+  assert.equal(call.env.LARKSUITE_CLI_CONFIG_DIR, '/project/test-data/external/v1/feishu/config');
 });
 
 test('chat listing rejects absent, unknown or request-incompatible chat modes', async () => {
@@ -224,8 +225,8 @@ test('dry-run requires actual dry_run marker and leaves input unchanged', async 
 });
 
 test('environment cannot inherit unrelated account, profile or workspace routing', () => {
-  const env = cliEnvironment('/project/config', { HOME: '/real/home', PATH: '/bin', OPENCLAW_HOME: '/other', LARKSUITE_CLI_PROFILE: 'other', FEISHU_APP_ID: 'other', LARKSUITE_CLI_CONFIG_DIR: '/other' });
-  assert.deepEqual(env, { HOME: '/real/home', PATH: '/bin', LARKSUITE_CLI_CONFIG_DIR: '/project/config', NO_COLOR: '1' });
+  const env = cliEnvironment('/project/test-data/external/v1/feishu/config', { ...syntheticRuntimeEnvironment('/project/test-data',{prepare:false}), PATH: '/host-bin', OPENCLAW_HOME: '/other', LARKSUITE_CLI_PROFILE: 'other', FEISHU_APP_ID: 'other', LARKSUITE_CLI_CONFIG_DIR: '/other' });
+  assert.equal(env.HOME,'/project/test-data/external/v1/feishu/home');assert.equal(env.PATH,'/usr/bin:/bin');assert.equal(env.LARKSUITE_CLI_CONFIG_DIR,'/project/test-data/external/v1/feishu/config');assert.doesNotMatch(JSON.stringify(env),/host-bin|\/other/);
 });
 
 test('process runner preserves UTF8 stdin, rejects output overflow and terminates stalls', async () => {

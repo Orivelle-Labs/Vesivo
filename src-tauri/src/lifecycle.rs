@@ -122,29 +122,166 @@ pub fn validate_official_url(input: &str) -> NativeResult<url::Url> {
     }
     Ok(u)
 }
-pub fn open_official_url(input: &str) -> NativeResult<()> {
-    let u = validate_official_url(input)?;
-    // Absolute system utility, fixed argv and validated URL; no shell or renderer URL capability.
-    let status = std::process::Command::new("/usr/bin/open")
-        .arg(u.as_str())
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .status()
-        .map_err(|_| {
-            NativeError::new(
-                "process",
-                "无法打开默认浏览器，请检查本机浏览器设置后重试。",
-            )
-        })?;
-    if status.success() {
-        Ok(())
-    } else {
-        Err(NativeError::new(
-            "process",
-            "默认浏览器未能打开飞书授权页面，请稍后重试。",
-        ))
+#[derive(Clone, Copy)]
+pub enum OfficialAuthPurpose {
+    Feishu,
+    Codex,
+}
+impl OfficialAuthPurpose {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Feishu => "vesivo-auth-feishu",
+            Self::Codex => "vesivo-auth-codex",
+        }
     }
+    fn title(self) -> &'static str {
+        match self {
+            Self::Feishu => "Vesivo · 飞书独立授权",
+            Self::Codex => "Vesivo · Codex 独立登录",
+        }
+    }
+}
+fn clean_https(url: &url::Url) -> bool {
+    url.scheme() == "https"
+        && url.username().is_empty()
+        && url.password().is_none()
+        && url.port().is_none()
+}
+fn codex_callback(url: &url::Url) -> bool {
+    url.scheme() == "http"
+        && url.host_str() == Some("127.0.0.1")
+        && matches!(url.port(), Some(1455 | 1457))
+        && url.username().is_empty()
+        && url.password().is_none()
+        && matches!(url.path(), "/auth/callback" | "/success")
+        && url.fragment().is_none()
+}
+fn validate_auth_start(input: &str, purpose: OfficialAuthPurpose) -> NativeResult<url::Url> {
+    if matches!(purpose, OfficialAuthPurpose::Feishu) {
+        return validate_official_url(input);
+    }
+    let denied = || NativeError::new("permission", "独立登录链接未通过官方来源校验。");
+    let url = url::Url::parse(input).map_err(|_| denied())?;
+    if !clean_https(&url)
+        || url.host_str() != Some("auth.openai.com")
+        || url.path() != "/oauth/authorize"
+        || url.fragment().is_some()
+    {
+        return Err(denied());
+    }
+    let redirects: Vec<_> = url
+        .query_pairs()
+        .filter(|(key, _)| key == "redirect_uri")
+        .collect();
+    if redirects.len() != 1
+        || !url::Url::parse(&redirects[0].1).is_ok_and(|redirect| {
+            codex_callback(&redirect)
+                && redirect.path() == "/auth/callback"
+                && redirect.query().is_none()
+        })
+    {
+        return Err(denied());
+    }
+    Ok(url)
+}
+fn auth_navigation_allowed(
+    url: &url::Url,
+    purpose: OfficialAuthPurpose,
+    callback_port: Option<u16>,
+) -> bool {
+    if matches!(purpose, OfficialAuthPurpose::Codex)
+        && callback_port.is_some()
+        && url.port() == callback_port
+        && codex_callback(url)
+    {
+        return true;
+    }
+    if !clean_https(url) {
+        return false;
+    }
+    match purpose {
+        OfficialAuthPurpose::Feishu => matches!(
+            url.host_str(),
+            Some("open.feishu.cn" | "accounts.feishu.cn" | "passport.feishu.cn")
+        ),
+        OfficialAuthPurpose::Codex => url.host_str() == Some("auth.openai.com"),
+    }
+}
+/// Only call for the current native-owned authorization attempt. No URL is
+/// accepted from the renderer and the remote window has no product IPC access.
+/// Pinned Wry 0.57.3 selects a fresh nonPersistent WKWebsiteDataStore for
+/// incognito=true; no existing browser profile or shared WebView config is used.
+pub fn open_isolated_official_url(
+    app: &tauri::AppHandle,
+    input: &str,
+    purpose: OfficialAuthPurpose,
+) -> NativeResult<()> {
+    let url = validate_auth_start(input, purpose)?;
+    let callback_port = url
+        .query_pairs()
+        .find(|(key, _)| key == "redirect_uri")
+        .and_then(|(_, redirect)| url::Url::parse(&redirect).ok())
+        .and_then(|redirect| redirect.port());
+    if let Some(window) = app.get_webview_window(purpose.label()) {
+        window
+            .show()
+            .and_then(|_| window.set_focus())
+            .map_err(|_| NativeError::new("process", "独立授权窗口无法显示，请取消后重试。"))?;
+        return Ok(());
+    }
+    let on_navigation = app.clone();
+    tauri::WebviewWindowBuilder::new(app, purpose.label(), tauri::WebviewUrl::External(url))
+        .title(purpose.title())
+        .inner_size(940.0, 720.0)
+        .incognito(true)
+        .browser_extensions_enabled(false)
+        .devtools(false)
+        .allow_link_preview(false)
+        .on_navigation(move |url| {
+            let allowed = auth_navigation_allowed(url, purpose, callback_port);
+            if !allowed {
+                if let Some(window) = on_navigation.get_webview_window(purpose.label()) {
+                    let _ = window.set_title("Vesivo · 已阻止未支持的授权跳转，请取消本次连接");
+                }
+            }
+            allowed
+        })
+        .on_new_window(|_, _| tauri::webview::NewWindowResponse::Deny)
+        .on_download(|_, _| false)
+        .on_permission_request(|_, _| tauri::webview::PermissionResponse::Deny)
+        .build()
+        .map_err(|_| NativeError::new("unsupported", "独立授权窗口未能建立，连接未继续。"))?;
+    Ok(())
+}
+pub fn close_isolated_auth(
+    app: &tauri::AppHandle,
+    purpose: OfficialAuthPurpose,
+) -> NativeResult<()> {
+    if let Some(window) = app.get_webview_window(purpose.label()) {
+        window.destroy().map_err(|_| {
+            NativeError::new("process", "独立授权窗口尚未关闭，请先关闭窗口再继续。")
+        })?;
+        // Destroy is dispatched to the UI loop. Do not acknowledge cleanup or
+        // let a later attempt reuse this label until the window is removed.
+        let until = std::time::Instant::now() + std::time::Duration::from_millis(750);
+        while app.get_webview_window(purpose.label()).is_some() {
+            if std::time::Instant::now() >= until {
+                return Err(NativeError::new(
+                    "process",
+                    "独立授权窗口关闭尚未确认，请稍后重试。",
+                ));
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+    }
+    Ok(())
+}
+pub fn close_all_isolated_auth(app: &tauri::AppHandle) -> NativeResult<()> {
+    // Attempt both even when the first fails; never leave the other purpose's
+    // temporary session alive merely because cleanup reported one error.
+    let feishu = close_isolated_auth(app, OfficialAuthPurpose::Feishu);
+    let codex = close_isolated_auth(app, OfficialAuthPurpose::Codex);
+    feishu.and(codex)
 }
 
 #[cfg(target_os = "macos")]
@@ -222,5 +359,53 @@ mod tests {
         ] {
             assert!(validate_official_url(u).is_err());
         }
+    }
+    #[test]
+    fn independent_auth_navigation_never_opens_host_browser_or_arbitrary_loopback() {
+        let codex = OfficialAuthPurpose::Codex;
+        let valid = "https://auth.openai.com/oauth/authorize?redirect_uri=http%3A%2F%2F127.0.0.1%3A1455%2Fauth%2Fcallback&state=fixture";
+        assert!(validate_auth_start(valid, codex).is_ok());
+        assert!(validate_auth_start(&valid.replace("1455", "1457"), codex).is_ok());
+        for invalid in [
+            "https://auth.openai.com/oauth/authorize",
+            "https://auth.openai.com/oauth/authorize?redirect_uri=https%3A%2F%2Fevil.test%2Fcallback",
+            "https://auth.openai.com/oauth/authorize?redirect_uri=http%3A%2F%2Flocalhost%3A9999%2Fauth%2Fcallback",
+            "https://auth.openai.com/oauth/authorize?redirect_uri=http%3A%2F%2F127.0.0.1%3A1455%2Fauth%2Fcallback&redirect_uri=http%3A%2F%2F127.0.0.1%3A1455%2Fauth%2Fcallback",
+            "https://auth.openai.com.evil.test/oauth/authorize?redirect_uri=http%3A%2F%2F127.0.0.1%3A1455%2Fauth%2Fcallback",
+        ] {
+            assert!(validate_auth_start(invalid, codex).is_err());
+        }
+        for allowed in [
+            "https://auth.openai.com/log-in",
+            "http://127.0.0.1:1455/auth/callback?code=fixture&state=fixture",
+            "http://127.0.0.1:1455/success",
+        ] {
+            assert!(auth_navigation_allowed(
+                &url::Url::parse(allowed).unwrap(),
+                codex,
+                Some(1455)
+            ));
+        }
+        for blocked in [
+            "http://localhost:1455/other",
+            "http://localhost:1456/auth/callback",
+            "http://127.0.0.1:1457/auth/callback",
+            "http://localhost.evil.test:1455/auth/callback",
+            "file:///fixture/config.toml",
+            "codex://callback",
+            "https://evil.test/",
+            "https://user:pass@auth.openai.com/log-in",
+        ] {
+            assert!(!auth_navigation_allowed(
+                &url::Url::parse(blocked).unwrap(),
+                codex,
+                Some(1455)
+            ));
+        }
+        assert!(!auth_navigation_allowed(
+            &url::Url::parse("https://auth.openai.com/log-in").unwrap(),
+            OfficialAuthPurpose::Feishu,
+            None,
+        ));
     }
 }

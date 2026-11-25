@@ -3,9 +3,10 @@ import { defineStore } from 'pinia';
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import type { ClientSnapshot, ErrorKind, MethodMap, ProductMethod, ProductReply } from '../../shared/ipc';
-import { STATE_EVENT } from '../../shared/ipc';
+import { STATE_EVENT, QUIT_UNCONFIRMED_EVENT } from '../../shared/ipc';
 import { taskActivity } from '../agent';
-import { modelDisplayLabel, modelProviderLabel, modelReady as configuredModelReady } from '../model-state';
+import { modelDisplayLabel, modelProviderLabel } from '../model-state';
+import * as external from '../external-state';
 
 const errorMessages: Record<ErrorKind, string> = {
   validation: '请检查填写的范围和配置。',
@@ -41,20 +42,28 @@ export const useClientStore = defineStore('client', () => {
   const now = ref(Date.now());
   let clock: ReturnType<typeof setInterval> | undefined;
   let unlisten: UnlistenFn | undefined;
+  let unlistenQuit: UnlistenFn | undefined;
   let refreshing: Promise<unknown> | undefined;
   const busy = computed(() => pending.value.length > 0);
   const selectedChats = computed(() => snapshot.value?.chats.filter(chat => chat.selected) ?? []);
   const currentTasks = computed(() => (snapshot.value?.agent.tasks ?? []).filter(task => !['completed', 'cancelled'].includes(task.status)));
   const pendingApprovals = computed(() => (snapshot.value?.agent.approvals ?? []).filter(approval => approval.status === 'pending' && approval.expiresAtMs > now.value));
-  const modelReady = computed(() => configuredModelReady(snapshot.value?.model));
+  const externalProfileReady = computed(() => external.externalProfileReady(snapshot.value));
+  const ownedFeishuProfile = computed(() => external.ownedFeishuProfile(snapshot.value));
+  const feishuReady = computed(() => external.feishuReady(snapshot.value));
+  const modelReady = computed(() => external.configuredModelReady(snapshot.value));
+  const canRunAgent = computed(() => external.canRunAgent(snapshot.value));
+  const canResumeTask = (taskId: string) => external.canResumeTask(snapshot.value, taskId);
   const modelLabel = computed(() => modelDisplayLabel(snapshot.value?.model));
   const modelProvider = computed(() => modelProviderLabel(snapshot.value?.model));
   const connectionLabel = computed(() => {
     const c = snapshot.value?.connection;
     if (!c) return nativeAvailable.value ? '正在读取本机状态' : '需要原生客户端';
+    if (!externalProfileReady.value) return '独立连接环境未就绪';
+    if (!ownedFeishuProfile.value) return '需为 Vesivo 重新本人连接';
     if (c.identityState === 'mismatch') return '账号已变化，等待核对';
     if (c.identityState === 'awaiting_confirmation') return '请确认本人账号';
-    if (c.readReady) return '本人账号已连接';
+    if (feishuReady.value) return 'Vesivo 本人账号已连接';
     if (c.oauthState === 'partial') return '已连接，部分能力受限';
     if (['waiting_browser', 'polling'].includes(c.oauthState)) return '等待本人授权';
     if (c.oauthState === 'expired') return '本次授权已过期';
@@ -69,8 +78,10 @@ export const useClientStore = defineStore('client', () => {
     if (!runtime) return '客户端尚未就绪';
     if (runtime.sleeping) return '休眠暂停';
     if (runtime.paused) return '全部活动已暂停';
+    if (!feishuReady.value) return '独立本人连接未就绪，活动保持停止';
     if (runtime.activeReads > 0) return '正在执行获准读取';
     if (!snapshot.value?.agent.enabled) return '自主代理未启用';
+    if (!canRunAgent.value) return '模型接入未就绪，自主代理保持停止';
     const task = snapshot.value.agent.tasks.find(task => task.status === 'running');
     if (task) return taskActivity(task);
     if (snapshot.value.agent.tasks.some(task => task.status === 'unknown')) return '有操作结果待核对';
@@ -88,6 +99,8 @@ export const useClientStore = defineStore('client', () => {
       error.value = '请从 Vesivo macOS 客户端打开。浏览器中无法访问本机连接、模型密钥或数据。';
       return undefined;
     }
+    const blocked = external.externalActionBlock(snapshot.value, method, params);
+    if (blocked) { error.value = blocked; return undefined; }
     const requestId = crypto.randomUUID();
     const readsOnly = ['snapshot', 'data.messages', 'data.operations', 'tasks.get', 'tasks.list', 'memory.list'].includes(method);
     const alias = snapshot.value?.connection.accountAlias;
@@ -108,7 +121,7 @@ export const useClientStore = defineStore('client', () => {
       if (!reply.ok) {
         const codex = method.startsWith('model.codex.') || method === 'model.saveCodex' || method === 'model.test' && snapshot.value?.model?.protocol === 'codex-app-server';
         error.value = method.startsWith('model.') && reply.error.kind === 'auth'
-          ? codex ? '本机 Codex 登录需要本人核对，请在 Codex 中完成后重新检查。' : '模型服务未接受当前凭据，请核对 API 设置。'
+          ? codex ? 'Vesivo 的 Codex 独立登录需要重新核对，请在模型连接中操作。' : '模型凭据或访问权限需要核对，请检查模型设置。'
           // Model commands return static native messages, without provider diagnostics.
           : codex && (reply.error.kind === 'unsupported' || reply.error.kind === 'process') ? reply.error.message : errorMessages[reply.error.kind] ?? errorMessages.unknown;
         if (reply.error.kind === 'conflict') await refresh();
@@ -145,13 +158,23 @@ export const useClientStore = defineStore('client', () => {
     } catch {
       error.value = '无法接收本机状态更新。';
     }
+    try {
+      unlistenQuit = await listen<unknown>(QUIT_UNCONFIRMED_EVENT, event => {
+        const payload = event.payload;
+        if (payload && typeof payload === 'object' && !Array.isArray(payload) && Object.keys(payload).length === 1
+          && Object.hasOwn(payload, 'message') && 'message' in payload && typeof payload.message === 'string'
+          && payload.message === '退出尚未确认。新活动已关闭，请稍后再次退出。') error.value = payload.message;
+      }, { target: { kind: 'WebviewWindow', label: 'main' } });
+    } catch {
+      error.value = '无法接收本机退出反馈。';
+    }
     await refresh();
   }
 
-  function dispose() { unlisten?.(); if (clock) clearInterval(clock); }
+  function dispose() { unlisten?.(); unlisten = undefined; unlistenQuit?.(); unlistenQuit = undefined; if (clock) clearInterval(clock); }
   function notify(message: string) { notice.value = message; }
   function isPending(method: ProductMethod) { return pending.value.includes(method); }
 
   return { snapshot, nativeAvailable, initialized, pending, busy, error, notice, connectionOpen, now,
-    selectedChats, currentTasks, pendingApprovals, modelReady, modelLabel, modelProvider, connectionLabel, runtimeLabel, call, refresh, initialize, dispose, notify, isPending };
+    selectedChats, currentTasks, pendingApprovals, externalProfileReady, ownedFeishuProfile, feishuReady, modelReady, canRunAgent, canResumeTask, modelLabel, modelProvider, connectionLabel, runtimeLabel, call, refresh, initialize, dispose, notify, isPending };
 });

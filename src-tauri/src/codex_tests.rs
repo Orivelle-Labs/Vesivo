@@ -41,6 +41,8 @@ impl Fixture {
             .join(uuid::Uuid::new_v4().to_string());
         let home = root.join("codex-home");
         fs::create_dir_all(&home).unwrap();
+        #[cfg(unix)]
+        fs::set_permissions(&home, fs::Permissions::from_mode(0o700)).unwrap();
         fs::write(
             home.join("installation_id"),
             b"00000000-0000-4000-8000-000000000000",
@@ -183,24 +185,41 @@ fn planner_low_effort_is_explicit_without_changing_the_model_catalog_or_single_t
     let original = b"model_reasoning_effort = \"high\"\n";
     fs::write(&home_config, original).unwrap();
     let saved = f.saved();
-    assert_eq!(serde_json::to_value(&saved).unwrap()["plannerEffort"], "low");
+    assert_eq!(
+        serde_json::to_value(&saved).unwrap()["plannerEffort"],
+        "low"
+    );
     let before = f.runtime.preflight(INSTALLATION).unwrap();
     for model in [None, Some(saved.model.as_str())] {
         let scratch = Scratch::new(&f.root).unwrap();
         let (_, overrides) = profile(&before, &scratch, model).unwrap();
         assert_eq!(overrides["model_reasoning_effort"], "low");
         if model.is_some() {
-            let catalog: Value = serde_json::from_slice(&fs::read(scratch.path.join("models.json")).unwrap()).unwrap();
-            assert_eq!(catalog["models"][0]["supported_reasoning_levels"], json!([]));
+            let catalog: Value =
+                serde_json::from_slice(&fs::read(scratch.path.join("models.json")).unwrap())
+                    .unwrap();
+            assert_eq!(
+                catalog["models"][0]["supported_reasoning_levels"],
+                json!([])
+            );
             assert_eq!(catalog, sanitized_catalog("gpt-fixture"));
         }
         scratch.close().unwrap();
     }
-    let response = f.runtime.run(&saved, &f.request(), f.runtime.job()).unwrap();
+    let response = f
+        .runtime
+        .run(&saved, &f.request(), f.runtime.job())
+        .unwrap();
     assert_eq!(response["usage"]["totalTokens"], 14);
-    assert_eq!(response["message"]["toolCalls"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        response["message"]["toolCalls"].as_array().unwrap().len(),
+        1
+    );
     let records = f.records();
-    let turn = records.iter().find(|r| r["request"]["method"] == "turn/start").unwrap();
+    let turn = records
+        .iter()
+        .find(|r| r["request"]["method"] == "turn/start")
+        .unwrap();
     assert_eq!(turn["request"]["params"]["model"], "gpt-fixture");
     assert_eq!(turn["request"]["params"]["effort"], "low");
     assert!(!records.iter().any(|r| r["request"]["id"] == "tool-request"));
@@ -226,7 +245,8 @@ fn planner_low_effort_requires_the_selected_models_explicit_capability() {
         let mut store = ModelStore::open_with_vault(
             &f.root.join("native.sqlite"),
             Arc::new(MemoryVault::default()),
-        ).unwrap();
+        )
+        .unwrap();
         store.codex = f.runtime.clone();
         let result = store.inspect_codex(CodexInspect {
             installation_id: INSTALLATION.into(),
@@ -238,12 +258,18 @@ fn planner_low_effort_requires_the_selected_models_explicit_capability() {
                 assert_eq!(inspection["models"][0]["id"], "gpt-fixture");
                 assert_eq!(inspection["models"][0]["isDefault"], true);
                 let before = f.records().len();
-                let error = store.save_codex(CodexSave {
-                    inspection_id: inspection["inspectionId"].as_str().unwrap().into(),
-                    model: "gpt-fixture".into(),
-                    accept_local_instructions: true,
-                }).unwrap_err();
-                assert_eq!(f.records().len(), before, "unsupported selection spawned verify: {scenario}");
+                let error = store
+                    .save_codex(CodexSave {
+                        inspection_id: inspection["inspectionId"].as_str().unwrap().into(),
+                        model: "gpt-fixture".into(),
+                        accept_local_instructions: true,
+                    })
+                    .unwrap_err();
+                assert_eq!(
+                    f.records().len(),
+                    before,
+                    "unsupported selection spawned verify: {scenario}"
+                );
                 error
             }
         };
@@ -251,7 +277,10 @@ fn planner_low_effort_requires_the_selected_models_explicit_capability() {
         assert!(error.message.contains("低思考档位"), "{scenario}");
         assert!(store.saved_codex().unwrap().is_none(), "{scenario}");
         assert!(store.metadata().unwrap().is_null(), "{scenario}");
-        assert!(!f.records().iter().any(|r| matches!(r["request"]["method"].as_str(), Some("thread/start" | "turn/start"))));
+        assert!(!f.records().iter().any(|r| matches!(
+            r["request"]["method"].as_str(),
+            Some("thread/start" | "turn/start")
+        )));
         f.assert_reaped();
     }
 }
@@ -265,44 +294,105 @@ async fn planner_low_effort_binds_legacy_configuration_proofs_and_model_fingerpr
     assert_eq!(legacy["plannerEffort"], "low");
     legacy.as_object_mut().unwrap().remove("plannerEffort");
     let db = rusqlite::Connection::open(f.root.join("native.sqlite")).unwrap();
-    db.execute("UPDATE codex_config SET configuration=? WHERE id=1", [legacy.to_string()]).unwrap();
+    db.execute(
+        "UPDATE codex_config SET configuration=? WHERE id=1",
+        [legacy.to_string()],
+    )
+    .unwrap();
     drop(db);
     let saved = store.saved_codex().unwrap().unwrap();
-    assert!(saved.planner_effort.is_empty(), "old saved configurations remain readable");
-    assert_ne!(store.fingerprint().unwrap().as_deref(), Some(old_fingerprint.as_str()));
+    assert!(
+        saved.planner_effort.is_empty(),
+        "old saved configurations remain readable"
+    );
+    assert_ne!(
+        store.fingerprint().unwrap().as_deref(),
+        Some(old_fingerprint.as_str())
+    );
     assert_eq!(store.metadata().unwrap()["ready"], false);
     let before = f.records().len();
     assert_eq!(f.runtime.verify(&saved).unwrap_err().kind, "unsupported");
-    assert_eq!(f.runtime.run(&saved, &f.request(), f.runtime.job()).unwrap_err().kind, "unsupported");
-    assert_eq!(f.records().len(), before, "legacy configuration started an SDK");
+    assert_eq!(
+        f.runtime
+            .run(&saved, &f.request(), f.runtime.job())
+            .unwrap_err()
+            .kind,
+        "unsupported"
+    );
+    assert_eq!(
+        f.records().len(),
+        before,
+        "legacy configuration started an SDK"
+    );
 
-    let inspection = store.inspect_codex(CodexInspect {
-        installation_id: INSTALLATION.into(), confirm_local_access: true,
-    }).unwrap();
+    let inspection = store
+        .inspect_codex(CodexInspect {
+            installation_id: INSTALLATION.into(),
+            confirm_local_access: true,
+        })
+        .unwrap();
     let proof_id = inspection["inspectionId"].as_str().unwrap();
-    f.runtime.proofs.lock().unwrap().get_mut(proof_id).unwrap().saved.planner_effort.clear();
+    f.runtime
+        .proofs
+        .lock()
+        .unwrap()
+        .get_mut(proof_id)
+        .unwrap()
+        .saved
+        .planner_effort
+        .clear();
     let before = f.records().len();
-    assert_eq!(f.runtime.take_proof(proof_id, "gpt-fixture").err().unwrap().kind, "unsupported");
+    assert_eq!(
+        f.runtime
+            .take_proof(proof_id, "gpt-fixture")
+            .err()
+            .unwrap()
+            .kind,
+        "unsupported"
+    );
     assert_eq!(f.records().len(), before, "legacy proof started an SDK");
 
-    let inspection = store.inspect_codex(CodexInspect {
-        installation_id: INSTALLATION.into(), confirm_local_access: true,
-    }).unwrap();
-    store.save_codex(CodexSave {
-        inspection_id: inspection["inspectionId"].as_str().unwrap().into(),
-        model: "gpt-fixture".into(), accept_local_instructions: true,
-    }).unwrap();
+    let inspection = store
+        .inspect_codex(CodexInspect {
+            installation_id: INSTALLATION.into(),
+            confirm_local_access: true,
+        })
+        .unwrap();
+    store
+        .save_codex(CodexSave {
+            inspection_id: inspection["inspectionId"].as_str().unwrap().into(),
+            model: "gpt-fixture".into(),
+            accept_local_instructions: true,
+        })
+        .unwrap();
     assert_eq!(store.metadata().unwrap()["model"], "gpt-fixture");
     assert_eq!(store.metadata().unwrap()["ready"], true);
-    assert_ne!(store.fingerprint().unwrap().as_deref(), Some(old_fingerprint.as_str()));
+    assert_ne!(
+        store.fingerprint().unwrap().as_deref(),
+        Some(old_fingerprint.as_str())
+    );
     let mut old_request = f.request();
     old_request.model_fingerprint = old_fingerprint;
     let before = f.records().len();
-    assert_eq!(store.infer_codex(&old_request, &|| true, &AtomicBool::new(false)).await.unwrap_err().kind, "auth");
+    assert_eq!(
+        store
+            .infer_codex(&old_request, &|| true, &AtomicBool::new(false))
+            .await
+            .unwrap_err()
+            .kind,
+        "auth"
+    );
     // The existing public wrapper gives cancellation precedence to a changed
     // fingerprint after the await; do not change that priority for this profile.
-    assert_eq!(store.infer(old_request, || true).await.unwrap_err().kind, "process");
-    assert_eq!(f.records().len(), before, "old policy fingerprint started an SDK");
+    assert_eq!(
+        store.infer(old_request, || true).await.unwrap_err().kind,
+        "process"
+    );
+    assert_eq!(
+        f.records().len(),
+        before,
+        "old policy fingerprint started an SDK"
+    );
     f.assert_reaped();
 }
 
@@ -315,12 +405,17 @@ fn planner_low_effort_must_survive_effective_configuration_checks_before_context
         for error in [
             f.runtime.inspect(INSTALLATION).unwrap_err(),
             f.runtime.verify(&saved).unwrap_err(),
-            f.runtime.run(&saved, &f.request(), f.runtime.job()).unwrap_err(),
+            f.runtime
+                .run(&saved, &f.request(), f.runtime.job())
+                .unwrap_err(),
         ] {
             assert_eq!(error.kind, "unsupported", "{scenario}");
             assert!(error.message.contains("有效配置"), "{scenario}");
         }
-        assert!(!f.records().iter().any(|r| matches!(r["request"]["method"].as_str(), Some("thread/start" | "turn/start"))));
+        assert!(!f.records().iter().any(|r| matches!(
+            r["request"]["method"].as_str(),
+            Some("thread/start" | "turn/start")
+        )));
         f.assert_reaped();
     }
 }
@@ -495,7 +590,11 @@ fn actual_stdio_only_captures_first_dynamic_call_then_interrupts_reaps_and_retur
     assert_eq!(reply["message"]["toolCalls"].as_array().unwrap().len(), 1);
     assert_eq!(reply["usage"]["totalTokens"], 14);
     assert!(reply.to_string().find("fixture-user").is_none());
-    assert!(!reply.to_string().contains("SDK private cancellation fixture"));
+    assert!(
+        !reply
+            .to_string()
+            .contains("SDK private cancellation fixture")
+    );
     let records = f.records();
     assert_eq!(
         records
@@ -547,12 +646,36 @@ fn cancel_output_requires_our_enqueued_interrupt_and_the_exact_pending_call() {
     for (scenario, phase, reason) in [
         ("cancel-no-tool", "等待事件", "收到不符合约定的请求或事件"),
         ("cancel-early", "等待事件", "收到不符合约定的请求或事件"),
-        ("cancel-forged-state", "等待事件", "收到不符合约定的请求或事件"),
-        ("cancel-wrong-call", "等待事件", "收到不符合约定的请求或事件"),
-        ("cancel-wrong-thread", "等待事件", "收到不符合约定的请求或事件"),
-        ("cancel-wrong-turn", "等待事件", "收到不符合约定的请求或事件"),
-        ("cancel-camel-call", "等待事件", "收到不符合约定的请求或事件"),
-        ("cancel-output-shape", "等待事件", "收到不符合约定的请求或事件"),
+        (
+            "cancel-forged-state",
+            "等待事件",
+            "收到不符合约定的请求或事件",
+        ),
+        (
+            "cancel-wrong-call",
+            "等待事件",
+            "收到不符合约定的请求或事件",
+        ),
+        (
+            "cancel-wrong-thread",
+            "等待事件",
+            "收到不符合约定的请求或事件",
+        ),
+        (
+            "cancel-wrong-turn",
+            "等待事件",
+            "收到不符合约定的请求或事件",
+        ),
+        (
+            "cancel-camel-call",
+            "等待事件",
+            "收到不符合约定的请求或事件",
+        ),
+        (
+            "cancel-output-shape",
+            "等待事件",
+            "收到不符合约定的请求或事件",
+        ),
         ("cancel-duplicate", "等待事件", "收到不符合约定的请求或事件"),
         ("cancel-after-end", "结束核对", "收到不符合约定的请求或事件"),
         ("wrong-terminal", "结束核对", "工具调用结束状态不符合约定"),
@@ -569,9 +692,12 @@ fn cancel_output_requires_our_enqueued_interrupt_and_the_exact_pending_call() {
             format!("本机 Codex 在{phase}阶段{reason}，计划未执行。"),
             "{scenario}"
         );
-        assert!(!f.records().iter().skip(offset).any(|r| {
-            r["request"]["id"] == "tool-request"
-        }));
+        assert!(
+            !f.records()
+                .iter()
+                .skip(offset)
+                .any(|r| { r["request"]["id"] == "tool-request" })
+        );
         assert!(f.runtime.healthy(), "{scenario}");
         f.assert_reaped();
     }
@@ -605,10 +731,20 @@ fn cancel_output_body_and_forged_metadata_never_become_plan_or_usage_evidence() 
     owned.consume(&output).unwrap();
     owned.consume(&json!({"method":"turn/completed","params":{"threadId":"thread_fixture","turn":{"id":"turn_fixture","status":"interrupted"}}})).unwrap();
     let reply = owned.finish().unwrap();
-    assert_eq!(reply["usage"], json!({"promptTokens":10,"completionTokens":4,"totalTokens":14}));
+    assert_eq!(
+        reply["usage"],
+        json!({"promptTokens":10,"completionTokens":4,"totalTokens":14})
+    );
     assert_eq!(reply["message"]["toolCalls"][0]["name"], "documents_search");
-    assert_eq!(reply["message"]["toolCalls"][0]["arguments"], json!({"query":"approved document"}));
-    assert!(!reply.to_string().contains("SDK private cancellation fixture"));
+    assert_eq!(
+        reply["message"]["toolCalls"][0]["arguments"],
+        json!({"query":"approved document"})
+    );
+    assert!(
+        !reply
+            .to_string()
+            .contains("SDK private cancellation fixture")
+    );
     assert!(reply["message"]["content"].is_null());
 }
 #[test]
@@ -779,8 +915,7 @@ fn run_protocol_diagnostics_classify_rejected_sequences_without_releasing_tools(
             "{scenario}"
         );
         assert!(!f.records().iter().skip(offset).any(|r| {
-            r["request"]["id"] == "tool-request"
-                || r["request"]["id"] == "tool-request-second"
+            r["request"]["id"] == "tool-request" || r["request"]["id"] == "tool-request-second"
         }));
         assert!(f.runtime.healthy(), "{scenario}");
         f.assert_reaped();
@@ -795,9 +930,21 @@ fn run_protocol_diagnostics_locate_rpc_boundaries_and_late_duplicate_completion(
     let f = Fixture::new("tool");
     let saved = f.saved();
     for (scenario, phase, reason) in [
-        ("rpc-error:account/read", "准备上下文", "收到不符合约定的请求或事件"),
-        ("rpc-error:thread/start", "创建会话", "收到不符合约定的请求或事件"),
-        ("rpc-error:turn/start", "启动本轮", "收到不符合约定的请求或事件"),
+        (
+            "rpc-error:account/read",
+            "准备上下文",
+            "收到不符合约定的请求或事件",
+        ),
+        (
+            "rpc-error:thread/start",
+            "创建会话",
+            "收到不符合约定的请求或事件",
+        ),
+        (
+            "rpc-error:turn/start",
+            "启动本轮",
+            "收到不符合约定的请求或事件",
+        ),
         ("late-duplicate-completion", "结束核对", "收到重复完成事件"),
     ] {
         f.scenario(scenario);
@@ -1096,7 +1243,7 @@ fn existing_api_login_is_reported_without_login_or_logout_requests() {
     f.assert_reaped();
 }
 #[test]
-fn process_timeout_cancellation_and_instruction_drift_reap_owned_processes() {
+fn process_timeout_cancellation_and_builtin_instruction_drift_reap_owned_processes() {
     let f = Fixture::new("hang");
     let saved = f.saved();
     let mut request = f.request();
@@ -1117,7 +1264,13 @@ fn process_timeout_cancellation_and_instruction_drift_reap_owned_processes() {
     drop(stop);
     f.assert_reaped();
     let (_, home) = f.runtime.fixture.as_ref().unwrap();
-    fs::write(home.join("AGENTS.md"), "Changed after inspection.").unwrap();
+    fs::write(
+        home.join("AGENTS.md"),
+        "Synthetic ignored global instruction.",
+    )
+    .unwrap();
+    let mut saved = saved;
+    saved.instruction_sources[0].sha256 = "0".repeat(64);
     assert!(
         f.runtime
             .run(&saved, &f.request(), f.runtime.job())
@@ -1136,6 +1289,7 @@ fn startup_profile_disables_all_registered_utility_authorities_and_sanitizes_mod
     let before = f.runtime.preflight(INSTALLATION).unwrap();
     let scratch = Scratch::new(&f.root).unwrap();
     let (args, settings) = profile(&before, &scratch, Some("gpt-fixture")).unwrap();
+    assert_eq!(settings["cli_auth_credentials_store"], "file");
     assert!(args.contains(&"--strict-config".into()));
     assert!(!args.contains(&"--remote-control-disabled".into()));
     for key in [
@@ -1182,10 +1336,183 @@ fn remote_control_is_disabled_in_child_environment_without_unsupported_cli_flag(
     );
     for launch in launches {
         assert_eq!(launch["remoteControlDisabled"], "1");
+        assert_eq!(launch["hostCredentialEnvPresent"], false);
+        for (key, suffix) in [
+            ("HOME", "home"),
+            ("CODEX_HOME", "codex-home"),
+            ("XDG_CONFIG_HOME", "config"),
+            ("XDG_CACHE_HOME", "cache"),
+            ("XDG_DATA_HOME", "data"),
+            ("XDG_STATE_HOME", "state"),
+            ("TMPDIR", "tmp"),
+            ("CFFIXED_USER_HOME", "home"),
+        ] {
+            assert_eq!(launch["ownedEnv"][key], json!(f.root.join(suffix)));
+        }
         let argv = launch["argv"].as_array().unwrap();
         assert!(!argv.iter().any(|arg| arg == "--remote-control-disabled"));
         assert!(!argv.iter().any(|arg| arg == "--remote-control"));
     }
+    f.assert_reaped();
+}
+
+#[test]
+fn uninitialized_owned_inspection_never_claims_sdk_compatibility_or_starts_a_process() {
+    let f = Fixture::new("final");
+    fs::remove_file(f.root.join("codex-home/installation_id")).unwrap();
+    let inspection = f.runtime.inspect(INSTALLATION).unwrap();
+    assert_eq!(inspection["compatible"], false);
+    assert_eq!(inspection["authState"], "signed_out");
+    assert!(inspection["inspectionId"].is_null());
+    assert_eq!(
+        inspection["instructionSources"],
+        serde_json::to_value(instruction_sources()).unwrap()
+    );
+    assert!(!f.root.join("launches.jsonl").exists());
+}
+fn wait_login(f: &Fixture, id: &str) -> Value {
+    let until = Instant::now() + Duration::from_secs(5);
+    loop {
+        let state = f.runtime.login_status(id).unwrap();
+        if state["status"] != "waiting" {
+            return state;
+        }
+        assert!(Instant::now() < until, "synthetic login did not converge");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+#[test]
+fn independent_login_uses_sdk_created_id_and_does_not_save_or_ready_the_model() {
+    let f = Fixture::new("login-complete");
+    let home = f.root.join("codex-home");
+    fs::remove_file(home.join(crate::codex_installation::FILE_NAME)).unwrap();
+    let public = f.runtime.login_start(INSTALLATION, true).unwrap();
+    let id = public["attemptId"].as_str().unwrap();
+    assert!(public.get("authUrl").is_none());
+    assert!(public.get("token").is_none());
+    assert_eq!(
+        fs::read_to_string(home.join(crate::codex_installation::FILE_NAME)).unwrap(),
+        "00000000-0000-4000-8000-111111111111"
+    );
+    assert_eq!(wait_login(&f, id)["status"], "complete");
+    assert!(f.runtime.ready.lock().unwrap().is_none());
+    assert!(f.runtime.proofs.lock().unwrap().is_empty());
+    assert!(f.runtime.login_open(id, |_| Ok(())).is_err());
+    assert_eq!(f.runtime.login_cancel(id).unwrap()["status"], "complete");
+    let calls = f.records();
+    assert!(
+        calls
+            .iter()
+            .any(|r| r["request"]["method"] == "account/login/start")
+    );
+    assert!(!calls.iter().any(|r| matches!(
+        r["request"]["method"].as_str(),
+        Some("thread/start" | "turn/start" | "account/logout")
+    )));
+    f.assert_reaped();
+}
+#[test]
+fn independent_login_cancel_reaps_and_late_attempt_cannot_open_or_close_the_current_window() {
+    let f = Fixture::new("login-waiting");
+    let first = f.runtime.login_start(INSTALLATION, true).unwrap();
+    let id = first["attemptId"].as_str().unwrap();
+    let mut opened = false;
+    f.runtime
+        .login_open(id, |url| {
+            assert!(url.starts_with("https://auth.openai.com/oauth/authorize?"));
+            opened = true;
+            Ok(())
+        })
+        .unwrap();
+    assert!(opened);
+    assert_eq!(f.runtime.login_cancel(id).unwrap()["status"], "canceled");
+    let second = f.runtime.login_start(INSTALLATION, true).unwrap();
+    assert!(
+        f.runtime
+            .login_open::<()>(id, |_| panic!("stale open reached effect"))
+            .is_err()
+    );
+    assert!(
+        f.runtime
+            .login_close::<()>(id, || panic!("stale close reached effect"))
+            .is_err()
+    );
+    f.runtime
+        .login_cancel(second["attemptId"].as_str().unwrap())
+        .unwrap();
+    assert!(
+        f.records()
+            .iter()
+            .any(|r| r["request"]["method"] == "account/login/cancel")
+    );
+    f.assert_reaped();
+}
+#[test]
+fn independent_login_rejects_wrong_origin_completion_and_an_unresponsive_cancel() {
+    for scenario in ["login-bad-url", "login-wrong-id", "login-hang-cancel"] {
+        let f = Fixture::new(scenario);
+        let started = f.runtime.login_start(INSTALLATION, true);
+        if scenario == "login-bad-url" {
+            assert!(started.is_err());
+        } else {
+            let started = started.unwrap();
+            let id = started["attemptId"].as_str().unwrap();
+            if scenario == "login-hang-cancel" {
+                assert_eq!(f.runtime.login_cancel(id).unwrap()["status"], "failed");
+            } else {
+                assert_eq!(wait_login(&f, id)["status"], "failed");
+            }
+        }
+        assert!(f.runtime.ready.lock().unwrap().is_none());
+        f.assert_reaped();
+    }
+}
+#[test]
+fn deleting_model_preserves_only_owned_login_and_clear_configuration_removes_it() {
+    let f = Fixture::new("final");
+    let store = f.codex_store();
+    let auth = f.root.join("codex-home/auth.json");
+    fs::write(&auth, b"SYNTHETIC_OWNED_AUTH_ONLY").unwrap();
+    store.delete().unwrap();
+    assert!(auth.is_file());
+    assert!(store.metadata().unwrap().is_null());
+    store.delete_all_local_secrets().unwrap();
+    assert!(!auth.exists());
+    assert!(
+        !f.records()
+            .iter()
+            .any(|r| r["request"]["method"] == "account/logout")
+    );
+    f.assert_reaped();
+}
+#[test]
+fn shared_saved_codex_is_viewable_but_cannot_touch_a_legacy_instruction_path_or_become_ready() {
+    let f = Fixture::new("final");
+    let store = f.codex_store();
+    let mut legacy = store.saved_codex().unwrap().unwrap();
+    legacy.profile = String::new();
+    legacy.instruction_sources = vec![InstructionSource {
+        path: "/not-opened/host/AGENTS.md".into(),
+        sha256: "a".repeat(64),
+    }];
+    rusqlite::Connection::open(f.root.join("native.sqlite"))
+        .unwrap()
+        .execute(
+            "UPDATE codex_config SET configuration=? WHERE id=1",
+            [serde_json::to_string(&legacy).unwrap()],
+        )
+        .unwrap();
+    let count = f.records().len();
+    let metadata = store.metadata().unwrap();
+    assert_eq!(metadata["profile"], "reconnect-required");
+    assert_eq!(metadata["ready"], false);
+    assert_eq!(metadata["instructionSources"], json!([]));
+    assert!(f.runtime.verify(&legacy).is_err());
+    assert_eq!(
+        f.records().len(),
+        count,
+        "legacy check spawned an SDK fixture"
+    );
     f.assert_reaped();
 }
 #[test]
@@ -1330,7 +1657,8 @@ async fn dropped_future_and_explicit_clear_stop_processes_before_removing_contex
 
 const MOCK: &str = r#"import fs from 'node:fs';import{createInterface}from'node:readline';
 const root=ROOT_VALUE,scenario=fs.readFileSync(root+'/scenario','utf8'),config={mcp_servers:{}},overrideKeys=[];
-if(scenario==='remote-control-env')fs.appendFileSync(root+'/launches.jsonl',JSON.stringify({argv:process.argv.slice(2),remoteControlDisabled:process.env.CODEX_INTERNAL_APP_SERVER_REMOTE_CONTROL_DISABLED??null})+'\n');
+if(scenario==='remote-control-env')fs.appendFileSync(root+'/launches.jsonl',JSON.stringify({argv:process.argv.slice(2),remoteControlDisabled:process.env.CODEX_INTERNAL_APP_SERVER_REMOTE_CONTROL_DISABLED??null,ownedEnv:Object.fromEntries(['HOME','CODEX_HOME','XDG_CONFIG_HOME','XDG_CACHE_HOME','XDG_DATA_HOME','XDG_STATE_HOME','TMPDIR','CFFIXED_USER_HOME'].map(k=>[k,process.env[k]??null])),hostCredentialEnvPresent:['OPENAI_API_KEY','CODEX_API_KEY','CODEX_ACCESS_TOKEN','CODEX_APP_SERVER_LOGIN_ISSUER','CODEX_EXEC_SERVER_URL'].some(k=>process.env[k]!==undefined)})+'\n');
+if(scenario.startsWith('login-')&&!process.argv.includes('--print-startup-config')&&!fs.existsSync(process.env.CODEX_HOME+'/installation_id')){fs.writeFileSync(process.env.CODEX_HOME+'/installation_id','00000000-0000-4000-8000-111111111111',{mode:0o644});}
 if(scenario==='resist-term')process.on('SIGTERM',()=>{});
 for(let i=2;i<process.argv.length;i++){if(process.argv[i]!=='-c')continue;const value=process.argv[++i],equal=value.indexOf('='),key=value.slice(0,equal),path=key.split('.');overrideKeys.push(key);let cursor=config;for(const part of path.slice(0,-1))cursor=cursor[part]??={};cursor[path.at(-1)]=JSON.parse(value.slice(equal+1));}
 let accounts=0,routingReady=false;const emit=v=>process.stdout.write(JSON.stringify(v)+'\n'),result=(r,v)=>emit({id:r.id,result:v});
@@ -1375,6 +1703,14 @@ if(scenario==='rpc-error:'+r.method){emit({id:r.id,error:{code:-32602,message:'p
 switch(r.method){
 case 'initialize':result(r,{userAgent:scenario==='initialize-agent-missing'?{private:'private-stage-marker'}:'codex_fixture/'+(scenario==='initialize-version'?'0.172.0': '0.171.0-alpha.13')});break;
 case 'initialized':break;
+case 'account/login/start':{
+ const id='00000000-0000-4000-8000-222222222222';
+ const url=scenario==='login-bad-url'?'https://untrusted.invalid/oauth/authorize':'https://auth.openai.com/oauth/authorize?redirect_uri=http%3A%2F%2F127.0.0.1%3A1455%2Fauth%2Fcallback&state=synthetic';
+ result(r,{type:'chatgpt',loginId:id,authUrl:url});
+ if(scenario==='login-complete'||scenario==='login-wrong-id')setTimeout(()=>notify('account/login/completed',{loginId:scenario==='login-wrong-id'?'00000000-0000-4000-8000-333333333333':id,success:true,error:null}),30);
+ break;
+}
+case 'account/login/cancel':if(scenario!=='login-hang-cancel')result(r,{status:'canceled'});break;
 case 'config/read':{
  if(scenario==='extra-mcp')config.mcp_servers.hidden={enabled:true};
  if(scenario==='capability-discovery'||scenario==='routing-config'&&routingReady)config.features.executor_capability_discovery_v2=true;

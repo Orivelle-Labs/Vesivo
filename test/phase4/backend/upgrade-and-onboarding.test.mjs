@@ -1,3 +1,4 @@
+import { syntheticRuntimeEnvironment } from './owned-runtime-fixture.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
@@ -21,10 +22,10 @@ function directory(t, label) {
 }
 function rows(db, name) { return db.prepare('SELECT * FROM ' + name + ' ORDER BY rowid').all(); }
 
-test('representative 0.3.0 schema data survives upgrade and two restarts without new approvals, refunds or replay', async t => {
+test('representative stored business rows survive the message-schema upgrade and two restarts without new approvals, refunds or replay', async t => {
   const dataDir = directory(t, 'representative-upgrade'), fixture = fixtureAdapter({ now: () => NOW });
   let modelCalls = 0, credentialCalls = 0;
-  const options = { dataDir, cliPath: '/synthetic-managed/lark-cli', now: () => NOW, adapterFactory: fixture.factory,
+  const options = { dataDir, environment: syntheticRuntimeEnvironment(dataDir), cliPath: '/synthetic-managed/lark-cli', now: () => NOW, adapterFactory: fixture.factory,
     modelClient: { async complete() { modelCalls++; assert.fail('Upgrade must not infer'); } },
     credentialStore: { async get() { credentialCalls++; assert.fail('Upgrade must not read credentials'); } } };
   let service = new ClientService(options);
@@ -54,7 +55,7 @@ test('representative 0.3.0 schema data survives upgrade and two restarts without
   service.db.prepare('INSERT INTO agent_memory_tombstones VALUES (?,?,?)').run(ACCOUNT, digest({ chatId: CHAT, text: 'Synthetic deleted memory' }), NOW);
   service.db.prepare('INSERT INTO agent_memory_source_tombstones VALUES (?,?,?)').run(ACCOUNT, CHAT, 'om_fixture_deleted_source');
   service.db.prepare('INSERT INTO requests VALUES (?,?,?,?,?,?)').run('fixture_request_tombstone', 'data.deleteBodies', 'b'.repeat(64), 'complete', null, NOW);
-  writeFileSync(join(dataDir, 'lark-config/config.json'), JSON.stringify({ apps: [{ appId: BINDING.appId, name: 'vesivo', appSecret: { keychain: 'synthetic_reference_only' } }] }), { mode: 0o600 });
+  writeFileSync(join(dataDir, 'external/v1/feishu/config/config.json'), JSON.stringify({ apps: [{ appId: BINDING.appId, name: 'vesivo', appSecret: { keychain: 'synthetic_reference_only' } }] }), { mode: 0o600 });
   const store = service.store(ACCOUNT); store.selectChat({ chatId: CHAT, chatType: 'p2p' }, { historyStartSec: NOW / 1000 - 100 });
   store.commitWindow({ chatId: CHAT, messages: [{ messageId: 'om_fixture_peer', chatId: CHAT, createTimeMs: NOW - 20000, msgType: 'text', sender: { id: 'ou_fixture_peer', type: 'user' }, text: 'Synthetic local message' }], endTimeSec: NOW / 1000 - 1, baseline: true, summary: { synthetic: true } });
   for (const [i, status] of ['accepted', 'verified', 'unknown'].entries()) {
@@ -66,7 +67,7 @@ test('representative 0.3.0 schema data survives upgrade and two restarts without
   const clientTables = ['accounts', 'discovered', 'permissions', 'grants', 'usage', 'requests', 'agent_policies', 'agent_tasks', 'agent_calls', 'agent_operations', 'agent_memories', 'agent_memory_tombstones', 'agent_memory_source_tombstones'];
   const before = Object.fromEntries(clientTables.map(name => [name, rows(service.db, name)]));
   const messageBefore = Object.fromEntries(['bindings', 'chats', 'messages', 'operations', 'sync_runs'].map(name => [name, rows(store.db, name)]));
-  const configBefore = readFileSync(join(dataDir, 'lark-config/config.json'));
+  const configBefore = readFileSync(join(dataDir, 'external/v1/feishu/config/config.json'));
   await service.shutdown();
   for (let restart = 0; restart < 2; restart++) {
     service = new ClientService(options);
@@ -79,7 +80,7 @@ test('representative 0.3.0 schema data survives upgrade and two restarts without
     assert.equal(snapshot.agent.policies[0].reservedTokens, 6341); assert.equal(snapshot.agent.policies[0].usage.tokens, 7080);
     assert.equal(snapshot.agent.tasks.find(task => task.status === 'cancelled').taskId, tasks[1].taskId);
     assert.equal(snapshot.agent.memories.length, 0);
-    assert.deepEqual(readFileSync(join(dataDir, 'lark-config/config.json')), configBefore);
+    assert.deepEqual(readFileSync(join(dataDir, 'external/v1/feishu/config/config.json')), configBefore);
     assert.equal(service.persistence.get('configInstance'), BINDING.configInstance);
     await service.shutdown();
   }
@@ -97,20 +98,21 @@ test('the production first-connection path resumes its secure created attempt af
     return form.action === 'begin' ? { device_code: 'synthetic_registration_code', user_code: 'SYNTHETIC', expire_in: 600, interval: 1 } : { client_id: 'cli_fixture', client_secret: SECRET, user_info: { tenant_brand: 'feishu' } };
   };
   const runner = async ({ args, input }) => {
-    if (args[0] === 'config') {
+    if (args[0] === 'config' && args[1] === 'init') {
       saves.push({ args, input });
       if (saves.length === 1) return { exitCode: 5 };
-      writeFileSync(join(dataDir, 'lark-config/config.json'), JSON.stringify({ apps: [{ appId: 'cli_fixture', name: 'vesivo', appSecret: { keychain: 'synthetic_reference_only' } }] }), { mode: 0o600 });
+      writeFileSync(join(dataDir, 'external/v1/feishu/config/config.json'), JSON.stringify({ apps: [{ appId: 'cli_fixture', name: 'vesivo', appSecret: { keychain: 'synthetic_reference_only' } }] }), { mode: 0o600 });
       return { exitCode: 0 };
     }
+    if(args[0]==='config'&&args[1]==='set'){assert.deepEqual(args,['config','set','dpop','required']);const path=join(dataDir,'external/v1/feishu/config/config.json'),c=JSON.parse(readFileSync(path,'utf8'));c.apps[0].dpopMode='required';writeFileSync(path,JSON.stringify(c),{mode:0o600});return{exitCode:0};}
     assert.deepEqual(args.slice(0, 4), ['auth', 'login', '--no-wait', '--json']);
     return { exitCode: 0, stdout: JSON.stringify({ device_code: 'synthetic_oauth_code', verification_url: 'https://accounts.feishu.cn/oauth/v1/authorize?user_code=SYNTHETIC', expires_in: 600 }) };
   };
-  const options = { dataDir, cliPath: '/synthetic-managed/lark-cli', now: () => NOW, adapterFactory: fixture.factory, credentialStore, registrationRequest, runner };
+  const options = { dataDir, environment: syntheticRuntimeEnvironment(dataDir), cliPath: '/synthetic-managed/lark-cli', now: () => NOW, adapterFactory: fixture.factory, credentialStore, registrationRequest, runner };
   let service = new ClientService(options);
   t.after(() => service.shutdown());
   const call = async (method, params) => { const reply = await service.handle({ requestId: randomUUID(), method, params, expectedRevision: service.revision }); assert.equal(reply.ok, true, JSON.stringify(reply)); return reply; };
-  await call('connection.prepare', { acceptSharedStorage: true }); await call('connection.start', { mode: 'create' }); await service.settle();
+  await call('connection.prepare', { acceptIndependentStorage: true }); await call('connection.start', { mode: 'create' }); await service.settle();
   assert.equal(service.snapshot().connection.configState, 'recovery_required');
   const attempt = service.snapshot().connection.attemptId;
   assert.equal(JSON.parse(secure.get(attempt)).stage, 'created'); assert.deepEqual(remote, ['begin', 'poll']);
@@ -123,7 +125,7 @@ test('the production first-connection path resumes its secure created attempt af
   assert.equal(service.snapshot().connection.configState, 'ready'); assert.equal(service.snapshot().connection.oauthState, 'waiting_browser');
   assert.equal(service.snapshot().connection.attemptId, attempt); assert.deepEqual(remote, ['begin', 'poll']); assert.equal(secure.size, 0);
   assert.equal(saves.length, 2); for (const save of saves) { assert.equal(save.args.includes(SECRET), false); assert.equal(save.input, SECRET + '\n'); }
-  assert.doesNotMatch(readFileSync(join(dataDir, 'lark-config/config.json'), 'utf8'), new RegExp(SECRET));
+  assert.doesNotMatch(readFileSync(join(dataDir, 'external/v1/feishu/config/config.json'), 'utf8'), new RegExp(SECRET));
   await call('connection.cancel', {}); await service.shutdown();
   assert.equal(fixture.state.identifyCalls, 0); assert.equal(fixture.state.discoveries.length, 0); assert.equal(fixture.state.reads.length, 0); assert.equal(fixture.state.writes, 0);
   assert.equal(existsSync(join(dataDir, 'client.owner')), false);

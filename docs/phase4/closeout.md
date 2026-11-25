@@ -1,5 +1,13 @@
 # 第四阶段工程收口与首发缺口
 
+2026-11-25 当前：本人已改用 Vesivo 专用自签名证书，真实 build2 App/DMG、安装及0.3.0升级证据已保留；Apple 公证不在当前要求内，macOS15实测由本人移除。build2 曾有1次 API auth 失败，11200未知冻结保留；Codex没有推理。此后本人要求所有外部程序独立配置与登录，build2已退出，不再沿用共享状态。
+
+独立环境、原生约束、GUI登录、旧状态停用、清理和有界退出已集成，有定向离线/OS证据及交叉源审。**1.0.0/build3 已实际签名、从最终DMG安装并验证本机迁移**，冻结源为 `b87995868f50dfcf37f683c206fab62265d7546d`；封存于 `.local/phase4-self-signed/candidate-04/`，DMG SHA-256 为 `4bf5352877b0b85be48b29584c6dc1360f054f3cddcc93c523a681bab0347d0b`。非作者静态产物审查通过，33表迁移保持逻辑身份/任务/记忆/用量及11200冻结，仅撤销旧权限并要求独立重连；关窗驻留、显式第二实例复用和正常退出自有进程0通过。新候选尚未读取API密钥或登录/推理；菜单栏专用入口、真实sleep/wake与干净/新用户仍未关闭。
+
+当前总表为 `evidence/phase4/acceptance.json`，旧表逐字保留于 `evidence/phase4/history/candidate-01-build2-acceptance.json`。目标尚未完成，未公开发布。两次构建驱动选择失败及一次比较脚本预期错误保留原证据；未调整产品签名权限、清库或重置冻结。当前App已退出。实现边界见 [ADR004](adr-004-external-runtime-isolation.md)，本机升级见 [新收据](../../evidence/phase4/build3-local-upgrade.json)，新的独立登录/实际调用范围见 [具体计划](build3-next-real-acceptance-plan.md)；旧4回合内已消耗1，下一步所需4回合会使累计到5，尚待本人明确新额度。build2实际结果见 [历史执行记录](candidate-01-real-execution.md)。
+
+以下内容保留 **2026-11-24 工程截点**，其中Developer ID缺口、零真实调用、build1及当时develop位置仅对应该历史截点，不能代替上述当前状态。
+
 2026-11-24。**工程实现和有界独立审查已就绪，首发目标尚未完成；没有正式签名公证DMG，也没有公开发布。** 本人已明确将Developer ID证书暂缓、作为缺口，仅使用本机测试；当前本机是Apple Silicon/macOS27.2.1。既有飞书桌面登录不替代首次Vesivo配置或新的真实调用许可。
 
 ## 来源与实际变更

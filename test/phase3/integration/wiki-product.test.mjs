@@ -1,3 +1,4 @@
+import { syntheticRuntimeEnvironment } from '../../phase4/backend/owned-runtime-fixture.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
@@ -8,10 +9,10 @@ const resolved={documentId:'actualDocFixture01',sourceUrl,sourceType:'wiki',node
 async function harness(t,{scopes=[...syntheticScopes,'wiki:node:read'],resolver,runner}={}){
  const fixture=fixtureAdapter({scopes});let calls=0,models=0;
  const adapter={resolveWiki:async args=>{calls++;return resolver?resolver(args):ok({...resolved});}};
- const service=new ClientService({dataDir:isolatedDirectory(t,'wiki-product'),cliPath:'/fixture/managed/cli',adapterFactory:fixture.factory,agentAdapterFactory:()=>adapter,runner,modelClient:{complete:async()=>{models++;throw Error('Metadata must never call a model');}}});
- t.after(()=>service.shutdown());
+ const dataDir=isolatedDirectory(t,'wiki-product');const service=new ClientService({dataDir,environment:syntheticRuntimeEnvironment(dataDir),cliPath:'/fixture/managed/cli',adapterFactory:fixture.factory,agentAdapterFactory:()=>adapter,runner,modelClient:{complete:async()=>{models++;throw Error('Metadata must never call a model');}}});
+ service.driver.configuredDpop=()=> 'required';t.after(()=>service.shutdown());
  const call=(method,params={},extra={})=>service.handle({requestId:randomUUID(),method,params,expectedRevision:service.revision,...extra});
- assert.equal((await call('connection.prepare',{acceptSharedStorage:true})).ok,true);assert.equal((await call('connection.start',{mode:'restore'})).ok,true);
+ assert.equal((await call('connection.prepare',{acceptIndependentStorage:true})).ok,true);assert.equal((await call('connection.start',{mode:'restore'})).ok,true);
  if(service.connection.identityState==='awaiting_confirmation')assert.equal((await call('connection.confirmIdentity')).ok,true);
  return {service,fixture,call,counts:()=>({metadata:calls,models,reads:fixture.state.reads.length,writes:fixture.state.writes})};
 }

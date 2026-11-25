@@ -37,3 +37,8 @@ test('version/build and self-signed disclosure are bindings, not fixed release t
   changed.distribution = 'developer-id-notarized-dmg';
   assert.ok(!fixture(t, changed).includes(release.signing.certificateSha256));
 });
+test('help distinguishes SDK file credentials from API Keychain and does not promise host login reuse', t => {
+  const rendered = fixture(t, release);
+  for (const phrase of ['API', '专用钥匙串', '文件主密钥', '加密凭据', '软件 DPoP', '官方 file 登录', '认证文件 0600', '不复用宿主的配置、登录、AGENTS', '不沿用普通浏览器 Cookie', '登录/保存不推理', '清除本地配置', '保留 Vesivo 自有 Codex 登录']) assert.ok(rendered.includes(phrase), phrase);
+  assert.ok(!rendered.includes('官方共享登录不包含在该目录备份中'));
+});

@@ -1,0 +1,132 @@
+{
+  "schemaVersion": 1,
+  "phase": 4,
+  "evidenceType": "independent_auth_policy_probe_source_review",
+  "status": "passed_in_bounded_source_scope",
+  "reviewer": "release_ux_agent_C",
+  "recordedAt": "2026-11-25T08:28:57.899Z",
+  "reviewMethod": "read_only_fixed_git_objects",
+  "independentOfListedSourceAuthors": true,
+  "reviewOfOwnGui": false,
+  "sourceOnly": true,
+  "reviewedInputs": [
+    {
+      "commit": "73d794f62d34973f18c7ceb9acfacb030a8f982d",
+      "changedPaths": [
+        "src-tauri/src/lifecycle.rs"
+      ],
+      "files": [
+        {
+          "path": "src-tauri/src/lifecycle.rs",
+          "gitBlob": "8b3e20274278bdd085df98522ed9de686359e885",
+          "sha256": "6254c4f91d9601c059d4328183967ef408b29f68d7eea1598782484570c54349"
+        }
+      ]
+    },
+    {
+      "commit": "431978c4d287db08c9625762887dccd228c1ded0",
+      "changedPaths": [
+        "docs/phase4/adr-004-external-runtime-isolation.md",
+        "evidence/phase4/external-runtime-isolation-os-probe.json",
+        "test/phase4/native/isolated-tls-probe.c",
+        "tools/phase4/isolation-tls-probe.mjs"
+      ],
+      "files": [
+        {
+          "path": "docs/phase4/adr-004-external-runtime-isolation.md",
+          "gitBlob": "c677ea2898a6d3c6be68889bf1435dc12e21a8fb",
+          "sha256": "56152617194bc140099093f0dcbf7535ed5af3c4976bdcd55b2b9ba6a10fc33f"
+        },
+        {
+          "path": "test/phase4/native/isolated-tls-probe.c",
+          "gitBlob": "bcb8019fdd6a081d9cf8ffc891b9585a80b07e52",
+          "sha256": "55f1e535cb598dd94cac040a19dedfed248de43e19351559d78007fd635faab8"
+        },
+        {
+          "path": "tools/phase4/isolation-tls-probe.mjs",
+          "gitBlob": "9084fbefcc25d199a2f3d6f3d2388fa284bc9dee",
+          "sha256": "1e03b41f883fe5c32f5bc278ff404ec9c0cb1ba3a60f945da582f3a997f0fa05"
+        },
+        {
+          "path": "evidence/phase4/external-runtime-isolation-os-probe.json",
+          "gitBlob": "109208f70b0b69d9f4c0d865d3107747fe7d1caf",
+          "sha256": "8db7a233a1a9f3b2934836f1abbb881a7aa05b4f990c3fc18dfe3d798e505dfb"
+        }
+      ]
+    }
+  ],
+  "conclusion": {
+    "substantiveFindings": 0,
+    "openSourceBlockers": 0,
+    "actualAcceptancePromoted": false
+  },
+  "authPolicy": {
+    "officialInitialOriginsAndPaths": true,
+    "uniquePinnedLoopbackRedirect": true,
+    "callbackPortBoundToInitialUrl": true,
+    "callbackAndSuccessOnly": true,
+    "noUserInfoOrCustomScheme": true,
+    "blockedNavigationHasStaticTitleOnly": true,
+    "fullUrlOrQueryLoggedOrEmitted": false,
+    "incognitoAndRestrictionsRequested": true,
+    "systemBrowserFallback": false,
+    "attemptsBothPurposeClosures": true,
+    "scopeIsNavigationNotAllSubresourceNetwork": true
+  },
+  "integrationPreconditions": [
+    "Only the current Native-owned attempt supplies the URL; no renderer-provided authorization URL.",
+    "Main-only product IPC and event delivery remain separate lib.rs review; remote authentication views must have no product IPC.",
+    "Windows are reused by purpose label, so main/Native must close the previous window for a new attempt and on cancellation, expiry, completion or quit.",
+    "No actual WebView/Wry backend persistence behavior or authentication compatibility was independently executed here."
+  ],
+  "probeBindings": {
+    "publicCSourceMatchesPublicReceipt": true,
+    "publicSourceSha256": "55f1e535cb598dd94cac040a19dedfed248de43e19351559d78007fd635faab8",
+    "otherPublicHashesNotIndependentlyReadFromPrivateFiles": {
+      "binarySha256": "127fc180436f457085504d1154bbef6c16068e98b789fb269920cae2070c94cf",
+      "certificateSha256": "f96eda9de1fc523d6fffde1e75977bbf8a12fa13490e6e5fe16752f1c5aaca86",
+      "rawReceiptSha256": "76b4be2c71bdfd2293137c3575721716411077e3933285f6b86ba4371a958d60",
+      "profiles": {
+        "blocked": "8f5dc8157e9a46e185c70677a76593bae542343c4fefdb60edb87597341d3074",
+        "tlsOnly": "238eb4895345bc751c0f3fbcfdc4a1aa5a6406bb2661c19781a91f3917ddd525"
+      }
+    },
+    "reportedFirstProducer": "First project-only harness retained privately; checked-in C fixture is byte-identical. Public reusable runner was extracted afterward and has not been rerun.",
+    "publicRunnerExecutedByPrimary": false,
+    "privateFirstHarnessReadByReviewer": false,
+    "actualOsRunIndependentlyObservedByReviewer": false
+  },
+  "probeScope": {
+    "suppliedSyntheticAnchorOnly": true,
+    "emptyKeychainSearch": true,
+    "networkFetchDisabled": true,
+    "correctAndWrongHostnames": true,
+    "machAllDeniedVsTwoTrustdNames": true,
+    "noSdkSecItemOrSocketCallsInCSource": true,
+    "checkBindsSourceBinaryCertificate": true,
+    "firstRunPreserved": true,
+    "doesNotProveActualSdkOrTlsHandshake": true,
+    "doesNotProveFullCredentialOrHostConfigurationIsolation": true,
+    "doesNotProveExactNativeSubprocessPolicy": true
+  },
+  "reviewerExecutions": {
+    "probePrepare": 0,
+    "probeCheck": 0,
+    "syntaxCheck": 0,
+    "nodeTests": 0,
+    "rustTests": 0,
+    "appOrSdkLaunch": 0,
+    "keychainOrTrustChange": 0,
+    "realProfileOrPrivateHarnessRead": 0,
+    "network": 0
+  },
+  "limitations": [
+    "Primary-reported OS observations and non-source hashes are carried with their producer attribution, not reissued as reviewer observations.",
+    "Pinned Wry implementation and SDK success page provenance were supplied by primary; this review checks lifecycle parameters and callback policy only.",
+    "No independent review claim for C-authored UI, and no signed candidate, install, login, model or lifecycle acceptance."
+  ],
+  "documentation": {
+    "path": "docs/phase4/user/independent-auth-policy-probe-review.md",
+    "sha256": "34d2de962c45327e5160c4f596c664108d22f9f08a3fd6d3da598ff14ba9495e"
+  }
+}

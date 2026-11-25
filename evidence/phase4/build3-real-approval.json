@@ -1,0 +1,39 @@
+{
+  "schemaVersion": 1,
+  "phase": 4,
+  "scopeId": "phase4-self-signed-20261125",
+  "recordType": "owner-approved-independent-build3-real-plan",
+  "approvedAt": "2026-11-25T10:55:06.150Z",
+  "approvalQuote": "Owner message: 模型累计上限需从 4 增至 8，批准新实测计划。",
+  "plan": "docs/phase4/build3-next-real-acceptance-plan.md",
+  "approvedPlanBaseSha256": "f32a1331c9336342c8ea24f332bfdb64e8cd5bb7d25414c1e54c9b097c9d5057",
+  "effectivePlanSha256": "a9a2381caf9439a36c6c57e6f0b5498deb2130f219bc4ce3716d05df15c92175",
+  "artifactSourceCommit": "b87995868f50dfcf37f683c206fab62265d7546d",
+  "authorizedCumulativeModelCeiling": 8,
+  "allocatedAdditional": {
+    "apiModelRounds": 2,
+    "codexModelRounds": 2,
+    "apiLocalTools": 1,
+    "codexLocalTools": 1,
+    "feishuConnectionAttempts": 1,
+    "codexLoginAttempts": 1,
+    "codexDetections": 1,
+    "codexInspections": 1,
+    "logicalIdentify": 2,
+    "discoveryPages": 0,
+    "messageWindows": 1,
+    "messagePages": 1,
+    "messages": 1,
+    "externalBusinessWrites": 0
+  },
+  "existingUsage": {
+    "modelRounds": 1,
+    "localTools": 0,
+    "logicalIdentify": 12,
+    "modelUnknownFrozenTokens": 11200
+  },
+  "tokenStopThreshold": 32768,
+  "priorUsageOrFrozenReset": false,
+  "permissionOrPerRouteExpansion": false,
+  "realOperationsStartedByThisRecord": 0
+}

@@ -1,0 +1,68 @@
+{
+  "schemaVersion": 1,
+  "phase": 4,
+  "date": "2026-11-25",
+  "sourceCommit": "5426daa",
+  "evidenceType": "synthetic_native_unit_and_real_os_policy_probe",
+  "sourceHashes": {
+    "src-tauri/src/codex_sandbox.rs": "27a09e5effe8869c35f30107249af0060f76aa3860d1893721216f2ffb23c833",
+    "src-tauri/src/external_runtime.rs": "418ca6e74030045ad22e618ed625d89f2b94c3d5c99445f9bfafaecbe1428299",
+    "src-tauri/src/local_cleanup.rs": "81b14643d0b78536c05cff868b180b98b645407f4fefb7a29c79917d53b1e622",
+    "src-tauri/src/lib.rs": "1823cab8012c654d9bc38e0a781325d782cfdd20f3294f1634a3360b99d280f5"
+  },
+  "testBinarySha256": "48f5c08374d43ded651b3d58070d3b97691705f6773e863319e3aee7c1750814",
+  "legacyErase": {
+    "command": "cargo test --lib local_cleanup::tests -- --nocapture",
+    "passed": 2,
+    "failed": 0,
+    "outputOrigin": "Exact tool stdout observed; not described as a redirected raw log",
+    "assertions": [
+      "Only the fixed lark-config child of a canonical Vesivo data root is erased",
+      "Nested symlinks and final-child symlinks are unlinked without entering their synthetic outside targets",
+      "A root symlink is rejected; missing legacy child is idempotent",
+      "No configuration body, secret reference or SDK is opened"
+    ],
+    "independentCallSiteReview": "evidence/phase4/backend/independent-owned-runtime-followup.json",
+    "signedGuiEraseTested": false
+  },
+  "codexDns": {
+    "command": "codex_sandbox::tests::os_owned_codex_profile_resolves_dns_without_host_files_or_loopback --ignored --exact --nocapture",
+    "passed": 1,
+    "failed": 0,
+    "profileVersion": "codex-581161ab-seatbelt-7-owned-platform-dns",
+    "firstRunLog": ".local/phase4-isolation/codex-dns-first-run.log",
+    "firstRunLogSha256": "1963d78ebaa2f6ec050918499a3273ad0ba2e8b56fbb3bef04d99708d997d830",
+    "retainedFixture": ".local/codex-dns-guard/ee8dd05a-c1e2-4cc1-92a3-a961d96e99bb",
+    "fixtureHashes": {
+      "probe.c": "2baf81f6e9752aeaf4af498cc78098ba3f6f4558ed6284143ad4ea763a6ab26f",
+      "probe": "84ab7425d3c389fac7c55560e1b8ca799cfa76be4663b8248104378a3ee24219",
+      "profile.sb": "715b53d521ea2636dd5dba413a10148320f20eb629111e5a807e9769bd59010c"
+    },
+    "observed": {
+      "getaddrinfoReturn": 0,
+      "syntheticHostConfigurationReadDenied": true,
+      "outboundToOwnedLoopbackListenerDenied": true,
+      "listenerAcceptedConnections": 0
+    },
+    "logicalGetaddrinfoOperations": 1,
+    "domain": "example.com",
+    "relatedDnsProbeCumulativeLogicalOperations": 6,
+    "packetCount": null,
+    "internalOsRetriesObserved": false,
+    "nodeCliPolicyChangedByHelperExtraction": false,
+    "policyComparisonEvidence": "evidence/phase4/backend/independent-owned-runtime-followup.json; mechanical source-template comparison, not another OS execution"
+  },
+  "externalEffects": {
+    "sdkProcessesStarted": 0,
+    "httpRequests": 0,
+    "credentialOrKeychainOperations": 0,
+    "hostConfigurationBodiesRead": 0,
+    "modelInferenceRounds": 0,
+    "externalBusinessWrites": 0
+  },
+  "notProven": [
+    "Actual Codex or Feishu SDK login, file-credential fallback or TLS handshake",
+    "Signed candidate startup, GUI erasure and complete native lifecycle",
+    "Machine-policy preflight, which is a separate subsequent source change"
+  ]
+}

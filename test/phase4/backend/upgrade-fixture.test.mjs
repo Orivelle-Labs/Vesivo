@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { compareIndependentUpgradeSnapshots } from './upgrade-fixture.mjs';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
@@ -25,15 +26,15 @@ test('upgrade preparation seeds representative 0.3.0 rows and credential referen
   await assert.rejects(seedUpgradeFixture('../outside'), /run name/);
 });
 
-test('the snapshot comparison accepts only the known message protocol upgrade and monotonic startup revision', async t => {
+test('the explicit independent-profile comparison accepts only the reviewed identity and authorization migration', async t => {
   const f = await fixture(t), before = snapshotUpgradeFixture(f.run, 'before').snapshot;
   let attempted = 0;
   const service = new ClientService({ dataDir: f.data, cliPath: '/synthetic-not-executable', runner: async () => { attempted++; throw Error('No CLI calls in fixture upgrade'); } });
   await service.handle({ requestId: randomUUID(), method: 'native.modelChanged', params: { model: { protocol: 'codex-app-server', fingerprint: 'f'.repeat(64), ready: false, hardOutputTokenLimit: false, requiresReportedUsage: true } } }, { internal: true });
   service.snapshot(); await service.shutdown();
   const after = snapshotUpgradeFixture(f.run, 'after').snapshot;
-  assert.equal(after.schemas.messages, 1); assert.equal(compareUpgradeSnapshots(before, after).ok, true);
-  assert.equal(attempted, 0); assert.equal(after.databaseContents.client.agent_policies[0].policy_json, before.databaseContents.client.agent_policies[0].policy_json);
+  assert.equal(after.schemas.messages, 1); assert.equal(compareUpgradeSnapshots(before, after).ok, false);assert.equal(compareIndependentUpgradeSnapshots(before, after).ok, true);
+  assert.equal(attempted, 0); const oldPolicy=JSON.parse(before.databaseContents.client.agent_policies[0].policy_json),policy=JSON.parse(after.databaseContents.client.agent_policies[0].policy_json);assert.deepEqual(policy.usage,oldPolicy.usage);assert.equal(policy.reservedTokens,oldPolicy.reservedTokens);assert.equal(policy.revoked,true);
   assert.equal(after.keychainAccessed, false);
 });
 

@@ -4,7 +4,7 @@ export const ACTIONS=['read_context','search_documents','reply','create_tasks'];
 export const INTERNAL=new Set(['runtime.sleep','runtime.wake','runtime.shutdown','native.bump','native.modelChanged']);
 const empty=[];
 export const FIELDS={
- snapshot:empty,'connection.prepare':['acceptSharedStorage'],'connection.start':['mode'],'connection.openBrowser':empty,'connection.complete':empty,'connection.confirmIdentity':empty,'connection.cancel':empty,'connection.disconnect':empty,
+ snapshot:empty,'connection.prepare':['acceptIndependentStorage'],'connection.start':['mode'],'connection.openBrowser':empty,'connection.complete':empty,'connection.confirmIdentity':empty,'connection.cancel':empty,'connection.disconnect':empty,
  'connection.authorizeTools':['capabilities','confirm'],
  'chats.discover':['chatType','pageToken'],'chats.update':['chatId','selected','paused','marker','actions','decision','expiresAtMs'],
  'documents.resolveWiki':['sourceUrl','confirm'],

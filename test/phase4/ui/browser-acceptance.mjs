@@ -43,8 +43,8 @@ try {
   await browser.addInitScript(() => {
     const snapshot = {
       schemaVersion: 2, phase: 3, revision: 1, autonomousEnabled: false, writesEnabled: false,
-      runtime: { status: 'paused', paused: true, sleeping: false, activeReads: 0, nodeVersion: 'v24.18.0', cliVersion: '1.0.100' },
-      connection: { assetState: 'verified', configState: 'missing', oauthState: 'disconnected', identityState: 'unverified', sessionId: null, attemptId: null, displayName: null, accountAlias: null, scopeGranted: [], scopeMissing: [], refresh: { issued: false, expiresAt: null, status: 'unconfigured' }, readReady: false, sendAvailable: false, reason: null, canOpenBrowser: false, sharedStorageAccepted: true },
+      runtime: { status: 'paused', paused: true, sleeping: false, activeReads: 0, nodeVersion: 'v24.18.0', cliVersion: '1.0.100', externalProfile: { profile: 'vesivo-owned-v1', state: 'ready' } },
+      connection: { assetState: 'verified', configState: 'missing', oauthState: 'disconnected', identityState: 'unverified', sessionId: null, attemptId: null, displayName: null, accountAlias: null, scopeGranted: [], scopeMissing: [], refresh: { issued: false, expiresAt: null, status: 'unconfigured' }, readReady: false, sendAvailable: false, reason: null, canOpenBrowser: false, sharedStorageAccepted: false, profile: 'vesivo-owned-v1', independentStorageAccepted: true },
       chats: [], readGrants: [], preferences: { appearance: 'system', defaultMarker: false },
       data: { messageCount: 0, bodyCount: 0, operationCount: 0, unknownCount: 0, taskCount: 0, memoryCount: 0 }, model: null,
       agent: { enabled: false, status: 'disabled', modelFingerprint: null, budget: { maxModelCalls: 20, maxToolCalls: 40, maxTokens: 20000, maxDurationMs: 120000, maxWrites: 6, maxFollowUps: 2, followUpCooldownMs: 60000, activeHoursStart: 8, activeHoursEnd: 22 }, policies: [], tasks: [], memories: [], approvals: [] },
