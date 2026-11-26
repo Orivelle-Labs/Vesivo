@@ -1,0 +1,40 @@
+{
+  "schemaVersion": 1,
+  "phase": 4,
+  "scopeId": "phase4-self-signed-20261125",
+  "sourceCommit": "176ccd04bd3d0eca0bb870308a39c190fba057ce",
+  "sourceTree": "67ebf74460433312471be1945235c543838b9fad",
+  "version": "1.0.0",
+  "buildNumber": "8",
+  "nativeSha256": "9c92ecc0c264fe8686a6fd1ed806fc1e9a2f871f5fc01f3e793386097f30eb9e",
+  "manifestSha256": "2fccee91b9a15a0ef93adefcddf58607b3c94e0654dfc254f3c3b30655bde6a0",
+  "dmgSha256": "e0137f7c4fd79c0f44894be63c1966290c605dc5bd48bdd21843aa6d66154025",
+  "actual": true,
+  "simulated": false,
+  "artifact": {
+    "receipt": ".local/phase4-self-signed/candidate-09/artifact.json",
+    "sha256": "8e964c50138ab145f9c575af19e42a4117946502cf608dd1c1e5063bc2540d07"
+  },
+  "caseId": "independent_review",
+  "status": "passed",
+  "sources": [
+    "independent_source",
+    "independent_artifact"
+  ],
+  "nonAuthor": true,
+  "blockingOpen": 0,
+  "sourceReview": {
+    "path": "evidence/phase4/backend/auth-navigation-diagnostics-independent.json",
+    "sha256": "56f333096a8f75c976e100cb1a41d9e70ec168f46e5d9901f3ed786e23e18ac1"
+  },
+  "owningNonAuthorArtifactReceipt": {
+    "path": "evidence/phase4/ui/candidate-09-independent-static.json",
+    "sha256": "b3e435bb77260304611c739feec48bfe7542ff20a13b442600ca142685e0fbb9"
+  },
+  "verificationActor": "B independently reviewed changed Native/UI/shared/guide; C independently verified Root assembled and signed final artifact; A independently compared saved installed-data and process/GUI receipts. Root owns actual GUI/OS observations.",
+  "scope": "Source and actual final artifact static review; not live account/model/sleep or full credential-upgrade acceptance",
+  "independentInstalledReceiptConsistencyReview": {
+    "path": "evidence/phase4/native/build8-installed-runtime-review.json",
+    "sha256": "aee16bc328cf15bb7db053303e64fbe3b8616deb79cd7704a45a2bfcae9c4789"
+  }
+}

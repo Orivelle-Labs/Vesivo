@@ -1,0 +1,497 @@
+{
+  "schemaVersion": 1,
+  "reviewDate": "2026-11-25",
+  "caseId": "build5_upgrade_installation_and_captured_data_review",
+  "status": "reviewed",
+  "reviewBlockingOpen": 0,
+  "reviewer": "A native/release non-operator",
+  "nonAuthor": true,
+  "nonAuthorScope": "Root installation/data operator and actual execution receipts; not a claim that the reviewer authored none of the product",
+  "scope": "Limited installation binding, operator source coverage, captured project-profile JSON equality, and attributed startup/quit incident receipt audit",
+  "sourceCommit": "fbfdfae1e7cbea59214407cfd5b3566f7caa5e94",
+  "sourceTree": "ddf4ec0d29a0b222ad5cbf57210df724138853b2",
+  "artifact": {
+    "version": "1.0.0",
+    "buildNumber": "5",
+    "nativeSha256": "eb7e180d668b4a711cb3a85f316742a5559a21fa76cb8e735b399693251b768b",
+    "manifestSha256": "91fe4692bb062207bfa61be294e0912a3705468c0594ac89aba0f925119957fe",
+    "dmgSha256": "ed0d07e44e1b5af4162d3b44fa85fe6d2b10dca2a1404d2259f400573861ef19",
+    "artifactReceiptSha256": "4b0263abcefbd8b986cb2f55e0def18eedb286a22cfc6f4d05a916ee766e1a7e"
+  },
+  "sourceClasses": [
+    {
+      "class": "operator_source",
+      "observation": "A read and hashed project-local source; did not execute it"
+    },
+    {
+      "class": "project_snapshot_bytes",
+      "observation": "A read existing before/after JSON and independently compared every captured row in memory"
+    },
+    {
+      "class": "installation_execution_receipts",
+      "observation": "Root executed installation; A checked receipt hashes and binding, not the installed App bytes again"
+    },
+    {
+      "class": "gui_and_process_receipts",
+      "observation": "Root GUI/process observations; A inspected structured receipts, not the GUI or live processes"
+    }
+  ],
+  "inputHashes": {
+    "privateRun": "project-local owned-build4-upgrade",
+    "receipts": {
+      "after.json": "fd0ccb1acedc4b7b952cea68fd9b84dc6c0d964d73704c39aa79d41ff2ea2c79",
+      "before.json": "80189f030a7d30ce6813eb04cffbc9ba4ae996ac9300ade760fd839a91a4260b",
+      "build5-normal-quit.json": "a4da4224710d45c7d7716784d292a11e26a4a2157d5868b7874816de333c2419",
+      "comparison.json": "2414d7ee6c885a54852b55406791453481ee204f835d74c6ae39897de86bdb36",
+      "first-restricted-launch-failure.json": "57ceb40a302b5f87a3283b03d271a35d8f1d30006dc75f2966dde074c1a07cec",
+      "install-build5-execution.json": "a75672bd5fb5b98da5b2452c9b9a487dd48455be570046523432960a223197a6",
+      "installed.json": "c3b21e35bcefc4e5328b759d3f2f7e8c895541c53ff8e5298d30a62f3345eae0",
+      "nested-sandbox-classification.json": "ea141038418b0dabad0871e8ae84a2e2cfb6d204a4c0f1bd701bc7f259ad8ccc",
+      "post-quit-instance-observation.json": "df63a1de0bf01047f0dbd631500247c323182280c215ebe9a78b21b1d095f864",
+      "post-quit-worker-cwd-observation.json": "55ce9e2f97685acaab271bc61da84bcc1cc266a8ca408f93249a47784098ae20",
+      "install-mount-cleanup.json": "4ffa5c3260ef3f35d306c750f43dd5b69527ecf9ec8c2b05b6b35d64e84cea86",
+      "build5-launch.json": "70e486b11c3a05b258178e4febdcd41267d70f3c4bb8b38824b695f4cf55b13d",
+      "build5-normal-launch.json": "74903ae89843eb856c549ea189a13f6175dbe3131cca0925d73bac48ca572751",
+      "build5-gui-observation.json": "1ea251000a1779c619975a7689f2eadec7e259c6d72675660cf51d250d64a791",
+      "build5-capture-after-execution.json": "5711274719eb5a3b39cd852de6afe8ceca8ee28f85685ad74cff7c2b02e5d28c",
+      "build5-compare-execution.json": "e6e0c1fbe0eb3898a6f216547e290d1345a6650b0674d5cb8b88b6a16d6f20b8",
+      "reviewed-build5-binding.json": "6c4d47bb8187c9433c4744ef55c238b2a30fc9a6bc6f66ba16393d68d7943cfc"
+    },
+    "dataOperatorSha256": "57e2c1746cd99af2dbb21983ec63aad5c874d69c019057ad0f7b50c1497b306c",
+    "installerOperatorSha256": "54af6089ce7b5b2408d9bb8c0e37057007e651c5aa618cba9cf034c3d6dd57d6",
+    "nestedSandboxStderrSha256": "d34a4e4359a4dc36526cf5b363da32f7b7594a3a09eea17cbdfd6425b052d93e"
+  },
+  "installation": {
+    "sourceCommit": "fbfdfae1e7cbea59214407cfd5b3566f7caa5e94",
+    "sourceTree": "ddf4ec0d29a0b222ad5cbf57210df724138853b2",
+    "version": "1.0.0",
+    "buildNumber": "5",
+    "nativeSha256": "eb7e180d668b4a711cb3a85f316742a5559a21fa76cb8e735b399693251b768b",
+    "manifestSha256": "91fe4692bb062207bfa61be294e0912a3705468c0594ac89aba0f925119957fe",
+    "dmgSha256": "ed0d07e44e1b5af4162d3b44fa85fe6d2b10dca2a1404d2259f400573861ef19",
+    "artifactReceiptSha256": "4b0263abcefbd8b986cb2f55e0def18eedb286a22cfc6f4d05a916ee766e1a7e",
+    "installedBindingMatches": true,
+    "installationExecutionBindsReviewedBinding": true,
+    "coldPreparedHashMatchesReviewedPreviousReceipt": true,
+    "coldBackupInventoryHashMatchesReviewedPreviousReceipt": true,
+    "exitCode": 0,
+    "signal": null,
+    "operatorSha256": "54af6089ce7b5b2408d9bb8c0e37057007e651c5aa618cba9cf034c3d6dd57d6",
+    "stagedStrictOk": true,
+    "stagedManifestMatches": true,
+    "stagedResourceCount": 27,
+    "stagedFileCount": 34,
+    "signaturesAllOk": true,
+    "oldAppBackupRecorded": true,
+    "quarantineAttributesRemoved": false,
+    "globalSettingsChanged": false,
+    "mountCleanup": {
+      "attachAttempted": true,
+      "attachReturnedSuccess": true,
+      "detachExitCode": 0,
+      "unmountedAtObservation": true,
+      "originalFailurePreserved": false
+    },
+    "executionBindsCurrentInstallerSource": true,
+    "stagedBoundNativeDigestMatchCount": 1,
+    "recordedStagedSignatureCount": 3,
+    "oldBackupExistenceCheckedByReviewer": false,
+    "installedAppOrDmgReverifiedByReviewer": false
+  },
+  "snapshotComparison": {
+    "method": "Sort object keys recursively, preserve array order, compare all database keys/schema versions/table keys/captured rows; compare parsed client settings separately to classify the sole changed setting. No source operator or database executed.",
+    "databasesBefore": 3,
+    "databasesAfter": 3,
+    "databaseNamesSame": true,
+    "schemaVersionsSame": true,
+    "tableNamesSame": true,
+    "tablesBefore": 33,
+    "tablesAfter": 33,
+    "unchangedTableCanonicalDigests": 32,
+    "changedTables": [
+      {
+        "database": "client",
+        "table": "settings"
+      }
+    ],
+    "changedSettingKeys": [
+      "revision"
+    ],
+    "allOtherSettingsExact": true,
+    "revisionSafeIntegers": true,
+    "revisionIncreased": true,
+    "comparisonBeforeShaMatches": true,
+    "comparisonAfterShaMatches": true,
+    "comparisonReportedPassed": true,
+    "recordedSummary": {
+      "databaseCount": 3,
+      "tableCount": 33,
+      "paused": true,
+      "agentEnabled": false,
+      "unknownHold": 11200,
+      "modelCallCount": 1
+    },
+    "actualKeychainProofClaim": false,
+    "authFlowsAdded": 0,
+    "modelCallsAdded": 0,
+    "independentAfterSummary": {
+      "databaseCount": 3,
+      "tableCount": 33,
+      "paused": true,
+      "agentEnabled": false,
+      "unknownHold": 11200,
+      "modelCallCount": 1,
+      "taskCount": 1
+    },
+    "tableComparisons": [
+      {
+        "database": "client",
+        "table": "accounts",
+        "beforeCanonicalSha256": "18aefe2c6e8178878bd9c9fc9877f5f9b5fd99ed71e83aee6cbefb5e1c6fb512",
+        "afterCanonicalSha256": "18aefe2c6e8178878bd9c9fc9877f5f9b5fd99ed71e83aee6cbefb5e1c6fb512",
+        "equal": true
+      },
+      {
+        "database": "client",
+        "table": "agent_approvals",
+        "beforeCanonicalSha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "afterCanonicalSha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "equal": true
+      },
+      {
+        "database": "client",
+        "table": "agent_calendar_operations",
+        "beforeCanonicalSha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "afterCanonicalSha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "equal": true
+      },
+      {
+        "database": "client",
+        "table": "agent_calls",
+        "beforeCanonicalSha256": "1fdb6e3ffabe12649caa78b6889da6ddd81e203a7fd26344ca4997f5669a11f5",
+        "afterCanonicalSha256": "1fdb6e3ffabe12649caa78b6889da6ddd81e203a7fd26344ca4997f5669a11f5",
+        "equal": true
+      },
+      {
+        "database": "client",
+        "table": "agent_contexts",
+        "beforeCanonicalSha256": "d15c3ba7187d483f9c96dd3a6e1a9f8fe3b90a732cd23ec9822c8c2e85eeb31f",
+        "afterCanonicalSha256": "d15c3ba7187d483f9c96dd3a6e1a9f8fe3b90a732cd23ec9822c8c2e85eeb31f",
+        "equal": true
+      },
+      {
+        "database": "client",
+        "table": "agent_document_access",
+        "beforeCanonicalSha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "afterCanonicalSha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "equal": true
+      },
+      {
+        "database": "client",
+        "table": "agent_events",
+        "beforeCanonicalSha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "afterCanonicalSha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "equal": true
+      },
+      {
+        "database": "client",
+        "table": "agent_memories",
+        "beforeCanonicalSha256": "44b23b8f41f6bb8ef59ae1537a53346d1a8f5d0700b4fec7a8b26c668a49861f",
+        "afterCanonicalSha256": "44b23b8f41f6bb8ef59ae1537a53346d1a8f5d0700b4fec7a8b26c668a49861f",
+        "equal": true
+      },
+      {
+        "database": "client",
+        "table": "agent_memory_source_tombstones",
+        "beforeCanonicalSha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "afterCanonicalSha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "equal": true
+      },
+      {
+        "database": "client",
+        "table": "agent_memory_tombstones",
+        "beforeCanonicalSha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "afterCanonicalSha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "equal": true
+      },
+      {
+        "database": "client",
+        "table": "agent_operations",
+        "beforeCanonicalSha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "afterCanonicalSha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "equal": true
+      },
+      {
+        "database": "client",
+        "table": "agent_policies",
+        "beforeCanonicalSha256": "d16171224ad0f495815c357fde4f5d6060f73499f241b0a394b3806e81c4bf30",
+        "afterCanonicalSha256": "d16171224ad0f495815c357fde4f5d6060f73499f241b0a394b3806e81c4bf30",
+        "equal": true
+      },
+      {
+        "database": "client",
+        "table": "agent_settings",
+        "beforeCanonicalSha256": "2962bbc47255935b49ea82487f8b171303d6fbc0371f9f2a9e15b7fe22b949c4",
+        "afterCanonicalSha256": "2962bbc47255935b49ea82487f8b171303d6fbc0371f9f2a9e15b7fe22b949c4",
+        "equal": true
+      },
+      {
+        "database": "client",
+        "table": "agent_tasks",
+        "beforeCanonicalSha256": "0ba5075ac0655fd459f1d8cd3a9fc1c3a5ac3cab1b1c4b35d98c4f5441b0e516",
+        "afterCanonicalSha256": "0ba5075ac0655fd459f1d8cd3a9fc1c3a5ac3cab1b1c4b35d98c4f5441b0e516",
+        "equal": true
+      },
+      {
+        "database": "client",
+        "table": "discovered",
+        "beforeCanonicalSha256": "60e1cd619575482497407f025a84334ea91daa52b09d03eafab097a8302f02ac",
+        "afterCanonicalSha256": "60e1cd619575482497407f025a84334ea91daa52b09d03eafab097a8302f02ac",
+        "equal": true
+      },
+      {
+        "database": "client",
+        "table": "grants",
+        "beforeCanonicalSha256": "c27460ae7cf7643c2209e353e7e8824dd9cadf78ba7928df9af1b4dd033f6342",
+        "afterCanonicalSha256": "c27460ae7cf7643c2209e353e7e8824dd9cadf78ba7928df9af1b4dd033f6342",
+        "equal": true
+      },
+      {
+        "database": "client",
+        "table": "permissions",
+        "beforeCanonicalSha256": "ddba3c5fb044c39cde615f24fda2d3834d83a6809a2acea7177590ea33bdad54",
+        "afterCanonicalSha256": "ddba3c5fb044c39cde615f24fda2d3834d83a6809a2acea7177590ea33bdad54",
+        "equal": true
+      },
+      {
+        "database": "client",
+        "table": "requests",
+        "beforeCanonicalSha256": "01b4222c14bac030ddacbce2f761db36d1f41394033f5c192b75d91e0f6f574a",
+        "afterCanonicalSha256": "01b4222c14bac030ddacbce2f761db36d1f41394033f5c192b75d91e0f6f574a",
+        "equal": true
+      },
+      {
+        "database": "client",
+        "table": "runs",
+        "beforeCanonicalSha256": "e3535e2f7fa9fff33280771635ed48547fafaf09fcabb570b723a830c76111ff",
+        "afterCanonicalSha256": "e3535e2f7fa9fff33280771635ed48547fafaf09fcabb570b723a830c76111ff",
+        "equal": true
+      },
+      {
+        "database": "client",
+        "table": "settings",
+        "beforeCanonicalSha256": "9212bf76ef74eadc3fd6485cb5822a82978939271089b2a3dc85b740368891d1",
+        "afterCanonicalSha256": "0ae23922dbdb1c98ab7d72f941c81e229d06d23600a01f4b38b8567b79c3b10e",
+        "equal": false
+      },
+      {
+        "database": "client",
+        "table": "usage",
+        "beforeCanonicalSha256": "4184153a706a7cb026f1c12ed5afcef2a85efd1e39bc328191947d47b419468d",
+        "afterCanonicalSha256": "4184153a706a7cb026f1c12ed5afcef2a85efd1e39bc328191947d47b419468d",
+        "equal": true
+      },
+      {
+        "database": "messages",
+        "table": "bindings",
+        "beforeCanonicalSha256": "18aefe2c6e8178878bd9c9fc9877f5f9b5fd99ed71e83aee6cbefb5e1c6fb512",
+        "afterCanonicalSha256": "18aefe2c6e8178878bd9c9fc9877f5f9b5fd99ed71e83aee6cbefb5e1c6fb512",
+        "equal": true
+      },
+      {
+        "database": "messages",
+        "table": "chats",
+        "beforeCanonicalSha256": "2bdd79945ebad244d3cc5cda66ab31917372bb28307bb42c1acb5830786c7a6d",
+        "afterCanonicalSha256": "2bdd79945ebad244d3cc5cda66ab31917372bb28307bb42c1acb5830786c7a6d",
+        "equal": true
+      },
+      {
+        "database": "messages",
+        "table": "messages",
+        "beforeCanonicalSha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "afterCanonicalSha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "equal": true
+      },
+      {
+        "database": "messages",
+        "table": "operations",
+        "beforeCanonicalSha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "afterCanonicalSha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "equal": true
+      },
+      {
+        "database": "messages",
+        "table": "sync_runs",
+        "beforeCanonicalSha256": "4d325464b56d46f820f704a07222f5ab7b26fa9e963b69b6629e5ab81f3f8c5e",
+        "afterCanonicalSha256": "4d325464b56d46f820f704a07222f5ab7b26fa9e963b69b6629e5ab81f3f8c5e",
+        "equal": true
+      },
+      {
+        "database": "native",
+        "table": "active_model",
+        "beforeCanonicalSha256": "6cbe2a07364c4c3673aff78bcd86f334500a9d0ceb04765feb24564d4adb4276",
+        "afterCanonicalSha256": "6cbe2a07364c4c3673aff78bcd86f334500a9d0ceb04765feb24564d4adb4276",
+        "equal": true
+      },
+      {
+        "database": "native",
+        "table": "codex_config",
+        "beforeCanonicalSha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "afterCanonicalSha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "equal": true
+      },
+      {
+        "database": "native",
+        "table": "model_config",
+        "beforeCanonicalSha256": "ab043d631c55c89369d2e0dddeed4aa8dc607915546bf7e8dff20a9b5a8aa465",
+        "afterCanonicalSha256": "ab043d631c55c89369d2e0dddeed4aa8dc607915546bf7e8dff20a9b5a8aa465",
+        "equal": true
+      },
+      {
+        "database": "native",
+        "table": "model_credentials",
+        "beforeCanonicalSha256": "2050944de797a5549dd80f0163c3da07f307d776966f48631ffb8c2d7c8d7d3e",
+        "afterCanonicalSha256": "2050944de797a5549dd80f0163c3da07f307d776966f48631ffb8c2d7c8d7d3e",
+        "equal": true
+      },
+      {
+        "database": "native",
+        "table": "model_generation",
+        "beforeCanonicalSha256": "9d640ff89c2bf826c54a8e144cb42bc418ebc2afd1c54a2656a05d741ba9c4fc",
+        "afterCanonicalSha256": "9d640ff89c2bf826c54a8e144cb42bc418ebc2afd1c54a2656a05d741ba9c4fc",
+        "equal": true
+      },
+      {
+        "database": "native",
+        "table": "native_receipts",
+        "beforeCanonicalSha256": "3b7d110566d5bf439b0a1e3aa59ce74b62774c4e04d801b66ef75c0a783040c8",
+        "afterCanonicalSha256": "3b7d110566d5bf439b0a1e3aa59ce74b62774c4e04d801b66ef75c0a783040c8",
+        "equal": true
+      },
+      {
+        "database": "native",
+        "table": "pending_credentials",
+        "beforeCanonicalSha256": "30116c922f36a17f4533ce070cc56af7dc17b4e91bbfd0885dc71903676b5084",
+        "afterCanonicalSha256": "30116c922f36a17f4533ce070cc56af7dc17b4e91bbfd0885dc71903676b5084",
+        "equal": true
+      }
+    ],
+    "rawRowsOrConfigurationValuesPrinted": false,
+    "sqliteOrVaultOpened": false,
+    "operatorAllDatabaseTableKeysetsChecked": true,
+    "operatorAllRowsComparedExceptClientSettingsRevision": true,
+    "operatorRevisionRequirement": "Nondecreasing; actual independent review additionally found safe-integer strict increase",
+    "operatorCountAssertions": {
+      "databases": 3,
+      "tables": 33
+    },
+    "captureExecution": {
+      "phase": "capture-after",
+      "exitCode": 0,
+      "signal": null,
+      "privateLogSha256": "1aa3adff1859af1b32eac1cc28e4ac1f99d88b5ea54c4461e1151ba8dc48aa0a"
+    },
+    "comparisonExecution": {
+      "phase": "compare",
+      "exitCode": 0,
+      "signal": null,
+      "privateLogSha256": "3551388c022ac7cab7ce6754e8aa7e6867df4d8f5b10b4cef9c3cb79b74f6e50"
+    }
+  },
+  "restrictedFailure": {
+    "nativeCount": 1,
+    "workerCount": 0,
+    "guiClientReady": false,
+    "normalGuiQuit": true,
+    "remainingOwnedProcesses": 0,
+    "policyMatchesPriorExtraPolicy": true,
+    "launchReceiptBound": true,
+    "originalInitPermissionRegexResult": false,
+    "originalNestedExitCode": 71,
+    "stderrSha256": "d34a4e4359a4dc36526cf5b363da32f7b7594a3a09eea17cbdfd6425b052d93e",
+    "stderrActualMatchesOriginalAndClassification": true,
+    "stderrExactlySandboxApplyOperationNotPermitted": true,
+    "classificationBindsOriginalFailure": true,
+    "supplementalPermissionClass": true,
+    "helperReexecutedForClassification": false,
+    "classificationBindsNormalLaunch": true
+  },
+  "normalLaunch": {
+    "nativeCount": 1,
+    "workerCount": 1,
+    "additionalParentSandbox": false,
+    "productionChildSandboxesUnchanged": true,
+    "sameNativeDigestInInstalledRestrictedNormalGui": true,
+    "sameApprovedProjectProfileAndEnvKeys": true,
+    "authFlowsStarted": 0,
+    "modelCallsStarted": 0
+  },
+  "guiObservation": {
+    "source": "Root structured GUI receipt; A did not observe GUI",
+    "sourceCommitMatches": true,
+    "buildNumber": "5",
+    "paused": true,
+    "agentEnabled": false,
+    "oldTaskCount": 1,
+    "oldTaskIsCancelled": true,
+    "oldMemoryCount": 1,
+    "keyConfiguredMetadata": true,
+    "keyValueReadProven": false,
+    "archiveDetailsVisible": true,
+    "archiveCheckboxChecked": false,
+    "archiveButtonDisabled": true,
+    "archiveOrRestoreInvoked": false,
+    "modelTestClicked": false,
+    "newAuthFlows": 0,
+    "newIdentityChecks": 0,
+    "newModelCalls": 0,
+    "apiConfigurationMetadataPresent": true,
+    "apiConfigurationValuesPublished": false
+  },
+  "postQuitIncident": {
+    "source": "Root structured process/cwd/quit receipts; A did not inspect live processes",
+    "previousTestNativeStillPresent": false,
+    "previousTestWorkerStillPresent": false,
+    "cwdObservationExitCode": 0,
+    "cwdClassificationMentionsDefault": true,
+    "fullCwdPrinted": false,
+    "profileContentsRead": false,
+    "testInstanceStopped": true,
+    "defaultInstanceStopped": true,
+    "remainingOwnedCount": 0,
+    "operatorSignals": 0,
+    "configurationCleared": false,
+    "defaultProfileContentsRead": false,
+    "newAuthFlows": 0,
+    "newModelCalls": 0,
+    "defaultProfileInitializationUpdatesOrRollbackAudited": false,
+    "defaultProfileDataUnchangedOrRolledBackClaimed": false,
+    "defaultProfileContentReadByReviewer": false
+  },
+  "remainingBoundaries": {
+    "apiWithoutUsableCodexNotProven": true,
+    "normalActualApiAndCodexTestsNotStarted": true,
+    "fullUpgradeCredentialRoundTripNotProven": true,
+    "actualKeychainValueOrApiKeyReadNotProven": true,
+    "fullLifecycleNotProven": true,
+    "cleanUserOrFirstAuthorizationNotProven": true,
+    "mainOrReleaseAcceptanceNotGranted": true,
+    "identityApprovedCap": 14,
+    "identityCap15ProposalWithdrawn": true,
+    "modelCallCap": 8,
+    "newModelCallsInThisScope": 0,
+    "retainedHistoricalModelCallCount": 1
+  },
+  "reviewerActions": {
+    "appStarts": 0,
+    "sdkExecutions": 0,
+    "loginOrIdentityOrModelCalls": 0,
+    "networkOrKeychainAccess": 0,
+    "databaseOpens": 0,
+    "defaultProfileReads": 0,
+    "sourceComparatorRuns": 0,
+    "testsRerun": 0,
+    "artifactModifications": 0
+  },
+  "conclusion": "No substantive blocking issue in the limited source/receipt/captured-data review. Preserve the failed extra parent-sandbox launch and the unaudited default-profile relaunch incident. This is not a full upgrade/API/credential/lifecycle acceptance."
+}

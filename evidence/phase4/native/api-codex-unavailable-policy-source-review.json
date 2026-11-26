@@ -1,0 +1,41 @@
+{
+  "schemaVersion": 1,
+  "phase": 4,
+  "recordType": "independent-source-only-acceptance-environment-policy-review",
+  "status": "reviewed",
+  "nonAuthor": true,
+  "reviewBlockingOpen": 0,
+  "frozenProductCommit": "fbfdfae1e7cbea59214407cfd5b3566f7caa5e94",
+  "frozenProductTree": "ddf4ec0d29a0b222ad5cbf57210df724138853b2",
+  "policyReference": ".local/phase4-acceptance/api-codex-unavailable.sb",
+  "policySha256": "eddea475dc41382e3563a0183c00e7e4e2b253a925023d732e85cf811c35aae2",
+  "sourceConclusions": {
+    "profileVersion": 1,
+    "baseline": "allow default",
+    "onlyAdditionalRule": "deny exact known supported external Codex executable",
+    "deniedOperations": ["file-read*", "file-map-executable", "process-exec"],
+    "exactTarget": "/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex",
+    "matchesFrozenNativeExecutableConstant": true,
+    "nativeDetectIsMetadataOnlyAtThatConstant": true,
+    "noPathSearchVersionExecutionOrCodexHomeReadInDetect": true,
+    "apiInferenceRemainsSeparateActiveProtocolBranch": true,
+    "nativeApiNoProxyProtectionUnchanged": true,
+    "productChildSandboxSourceOrInvocationChanged": false,
+    "additionalAllowsBeyondBaseline": false,
+    "sdkInstallationOrHostConfigurationOperationInPolicy": false,
+    "scope": "Additional per-launch restriction; no claim that a source review proves it has been applied. Product child profiles remain additional restrictions."
+  },
+  "plannedProbeNotExecutedByReviewer": {
+    "positive": "/usr/bin/true under policy",
+    "negative": "metadata stat of exact target under policy",
+    "noSdkVersionOrExecutableInvocation": true,
+    "proofBoundary": "Successful helper and denied metadata would not alone prove GUI detect output or real API inference."
+  },
+  "reviewerActions": {"policyExecutions": 0, "metadataProbesAgainstSdk": 0, "sdkExecutions": 0, "applicationLaunches": 0, "identityChecks": 0, "modelCalls": 0, "hostConfigurationReads": 0, "keychainOperations": 0, "productSourceOrArtifactMutations": 0},
+  "authorizationBoundary": "No new identity/model allowance is approved, spent or reset by this source review. Actual API execution remains subject to the owner's concrete updated plan.",
+  "limitations": [
+    "This source-only record does not pass API, GUI detection, installation, lifecycle or Codex acceptance.",
+    "Effective application of the restriction must be recorded on the actual signed Native process; syntax/helper results are separate.",
+    "A later normal restart for Codex removes this per-launch acceptance restriction rather than changing host policy."
+  ]
+}

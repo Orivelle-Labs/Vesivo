@@ -5,6 +5,7 @@ export const INTERNAL=new Set(['runtime.sleep','runtime.wake','runtime.shutdown'
 const empty=[];
 export const FIELDS={
  snapshot:empty,'connection.prepare':['acceptIndependentStorage'],'connection.start':['mode'],'connection.openBrowser':empty,'connection.complete':empty,'connection.confirmIdentity':empty,'connection.cancel':empty,'connection.disconnect':empty,
+ 'connection.archivePreparation':['attemptId','confirm'],
  'connection.authorizeTools':['capabilities','confirm'],
  'chats.discover':['chatType','pageToken'],'chats.update':['chatId','selected','paused','marker','actions','decision','expiresAtMs'],
  'documents.resolveWiki':['sourceUrl','confirm'],
@@ -27,6 +28,7 @@ export const stableId=x=>typeof x==='string'&&/^[A-Za-z0-9_.:-]{1,160}$/.test(x)
 export function validateRequest(r,{internal=false}={}) {
  if(!object(r)||Object.keys(r).some(k=>!['requestId','method','params','expectedRevision'].includes(k))||!stableId(r.requestId)||typeof r.method!=='string'||!Object.hasOwn(FIELDS,r.method)||(!internal&&INTERNAL.has(r.method)))fail('validation','不支持的客户端操作。');
  if(!object(r.params)||Object.keys(r.params).some(k=>!FIELDS[r.method].includes(k)))fail('validation','操作包含不支持的字段。');
+ if(r.method==='connection.archivePreparation'&&(r.params.confirm!==true||typeof r.params.attemptId!=='string'||!/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(r.params.attemptId)))fail('validation','请明确确认归档当前连接准备。');
  if(!READ_ONLY.has(r.method)&&!INTERNAL.has(r.method)&&!integer(r.expectedRevision))fail('conflict','状态已变化，请刷新后再确认。');
  if(r.method==='native.bump'&&!integer(r.expectedRevision))fail('conflict','原生配置需要当前版本。');
  return r;

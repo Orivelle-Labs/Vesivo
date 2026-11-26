@@ -1,0 +1,154 @@
+{
+  "schemaVersion": 1,
+  "phase": 4,
+  "scopeId": "phase4-self-signed-20261125",
+  "sourceCommit": "40788b719f3e75ba85bb5f4095c6271fc309539e",
+  "sourceTree": "b09220c5dae377a54bf01c9fce5a839af1c0af92",
+  "version": "1.0.0",
+  "buildNumber": "9",
+  "nativeSha256": "6f84bafe08208ada44fcd0404166a4f0583bd505b83f695864154356a98bb1ec",
+  "dmgSha256": "f05f54a474c75277e775b154d9f4bbb1f6ca52fbbc9920625b7f2d8836883644",
+  "actual": true,
+  "simulated": false,
+  "status": "closed_real_flow_preservation_passed_for_reviewed_root_scope",
+  "sources": [
+    "signed_native",
+    "real_macos",
+    "saved_database_comparison"
+  ],
+  "captures": [
+    {
+      "path": ".local/phase4-acceptance/owned-build9-real-03/after-normal-quit.json",
+      "sha256": "186a2b5514ca61c0c30f174aef67de5f7971122082e866f04c04113ee2ef0b70"
+    },
+    {
+      "path": ".local/phase4-acceptance/owned-build9-real-03/post-real-preservation.json",
+      "sha256": "4c0138224f1d1b8d74e2a9aea98a2008afdd91f3afe088346fbf9ebfeedf378e"
+    },
+    {
+      "path": ".local/phase4-acceptance/owned-build9-real-03/cold-source-inventory.json",
+      "sha256": "4087ca206c7b866f19d7016bdf95e75932b7b311cbac6a739d8974a54d1d5902"
+    },
+    {
+      "path": ".local/phase4-acceptance/owned-build9-real-03/cold-backup-inventory.json",
+      "sha256": "9521752d5e976cdc4edb5b56535ca31e1cee6a036a1adfad1ee0fd0dfa954488"
+    },
+    {
+      "path": ".local/phase4-acceptance/owned-build9-real-03/normal-quit.json",
+      "sha256": "09c0d99dd1fe75ae932cd8e4fff8286bc93825322e2e5b1d479da6c3a7dde2d2"
+    },
+    {
+      "path": ".local/phase4-acceptance/owned-build9-real-03/normal-quit-sdk-ownership-refinement.json",
+      "sha256": "2fcd5dc9255f43ff70f0c80df09a4a21f080fb569ffdfcf5a6398b3d5441b079"
+    },
+    {
+      "path": ".local/phase4-acceptance/owned-build9-real-03/backup-scope-boundary.json",
+      "sha256": "490d03484984c1a73ea74466b1d930cde04df33d6325563334fac3ba3d1b5559"
+    },
+    {
+      "path": ".local/phase4-acceptance/owned-build9-real-03/first-capture-operator.mjs",
+      "sha256": "44e3cb5214fd4e91abb8eeceedfe6089bd524cad50cc930eec6fca984dd6175d"
+    },
+    {
+      "path": ".local/phase4-acceptance/owned-build9-real-03/capture.stderr",
+      "sha256": "f84936fc5d17186064b24889876518fffe1c8da3e11e3486d8e9c756bd1c88fe"
+    },
+    {
+      "path": ".local/phase4-acceptance/owned-build9-real-03/capture-corrected.stderr",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": ".local/phase4-acceptance/capture-build9-real-final.mjs",
+      "sha256": "58bb93587bd7ce3a4978b45cb30b2befb652c2e11b80ca61ef1f63103dccffef"
+    }
+  ],
+  "databaseCount": 3,
+  "tableCount": 33,
+  "changedScopes": [
+    {
+      "database": "client",
+      "table": "agent_policies"
+    },
+    {
+      "database": "client",
+      "table": "agent_tasks"
+    },
+    {
+      "database": "client",
+      "table": "grants"
+    },
+    {
+      "database": "client",
+      "table": "permissions"
+    },
+    {
+      "database": "client",
+      "table": "requests"
+    },
+    {
+      "database": "client",
+      "table": "runs"
+    },
+    {
+      "database": "client",
+      "table": "settings"
+    },
+    {
+      "database": "client",
+      "table": "usage"
+    },
+    {
+      "database": "native",
+      "table": "native_receipts"
+    },
+    {
+      "database": "messages",
+      "table": "chats"
+    },
+    {
+      "database": "messages",
+      "table": "sync_runs"
+    }
+  ],
+  "historicalModelCallsExact": true,
+  "historicalTasksAndRequestsRetainedExact": true,
+  "historicalNativeRecoveryRowsRetainedExact": true,
+  "otherAgentTablesExact": true,
+  "policyUsageAnd11200FrozenExact": true,
+  "newTaskCancelledWithZeroModelAndTools": true,
+  "newBaseline": {
+    "windows": 1,
+    "pageCalls": 1,
+    "messages": 0
+  },
+  "endState": {
+    "paused": true,
+    "agentEnabled": false,
+    "grantsRevoked": true,
+    "testPoliciesDisabledAndRevoked": true
+  },
+  "coldBackup": {
+    "entries": 78,
+    "fullOwnedDataBytesAndDatabaseRowsEqual": true,
+    "permissionTightenings": 6,
+    "sourcePermissionChanges": 0,
+    "exactVendorLinksPreservedVerbatimWithoutFollowing": 2,
+    "linkedExternalBinaryBytesCopied": false,
+    "firstOverbroadSymlinkRuleFailureRetained": true,
+    "correctedRunReusedImmutableDatabaseCapture": true
+  },
+  "credentialBoundary": "Full cold backup and hashes may read owned auth-file bytes; no Keychain value request, credential decoding or value emission. This does not prove full credential round trip.",
+  "quit": {
+    "osQueryExitCode": 0,
+    "appExitCode": null,
+    "ownedNativeAndWorkerProcessesRemaining": 0,
+    "ownedCodexDataMarkerCandidates": 0,
+    "fixedBinaryPresenceAloneNotOwnershipProof": true,
+    "otherSdkProcessesTerminated": false,
+    "appAxReadAfterQuit": false
+  },
+  "independentCurrentSavedRuntimeReview": {
+    "path": "evidence/phase4/backend/build9-real-saved-review.json",
+    "sha256": "70486d0d1091f0c35a784922d4cfb129569a2427d6756c5b9d67ec650a9a6240"
+  }
+}

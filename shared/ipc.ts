@@ -18,12 +18,33 @@ export interface CodexInspection {installationId:string;executablePath:string;ve
 export interface ClientSnapshot {schemaVersion:2;revision:number;phase:3;autonomousEnabled:boolean;writesEnabled:boolean;runtime:{status:string;paused:boolean;sleeping:boolean;activeReads:number;nodeVersion:string;cliVersion:string;externalProfile:ExternalProfileStatus};connection:Connection;chats:Chat[];readGrants:ReadGrant[];preferences:{appearance:Appearance;defaultMarker:boolean};data:{messageCount:number;bodyCount:number;operationCount:number;unknownCount:number;taskCount:number;memoryCount:number};model:ModelConfig|null;agent:AgentSnapshot}
 export interface MessageView {messageId:string;chatId:string;createTimeMs:number;msgType:string;text?:string;baseline:boolean;source:string;eligibleForReply:boolean;bodyDeleted?:boolean}
 export interface WikiDocumentResolution {documentId:string;sourceUrl:string;sourceType:'wiki';nodeToken:string;title:string}
+/** Native memory only; never contains an authorization URL, path, code or attempt identifier. */
+export interface AuthNavigationRejection {
+  schemeClass:'https'|'http'|'about_blank'|'about_other'|'data'|'blob'|'file'|'other';
+  hostClass:'open_feishu'|'accounts_feishu'|'passport_feishu'|'login_feishu'|'accounts_doubao'|'other'|'none';
+  /** Only a normalized host is hashed, and only when hostClass is other. */
+  hostSha256:string|null;
+  reason:'scheme'|'credentials'|'port'|'host';
+  frame:'not_exposed';
+}
+export interface AuthNavigationDiagnostics {
+  schemaVersion:1;
+  purpose:'feishu';
+  rejectedCount:number;
+  countSaturated:boolean;
+  first:AuthNavigationRejection|null;
+  latest:AuthNavigationRejection|null;
+}
 export interface MethodMap {
   'snapshot': Record<string,never>;
   'connection.prepare': {acceptIndependentStorage:true};
   'connection.start': {mode:'create'|'restore'};
+  /** Local-only retirement of this stopped, incomplete preparation; never starts another attempt. */
+  'connection.archivePreparation': {attemptId:string;confirm:true};
   'connection.authorizeTools': {capabilities:('documents'|'wiki_nodes'|'reply'|'calendar_read'|'calendar_create'|'calendar_invite')[];confirm:true};
   'connection.openBrowser': Record<string,never>;
+  /** Read the current Feishu attempt's native in-memory rejection classifications; no SDK or network call. */
+  'connection.authDiagnostics': Record<string,never>;
   'connection.complete': Record<string,never>;
   'connection.confirmIdentity': Record<string,never>;
   'connection.cancel': Record<string,never>;

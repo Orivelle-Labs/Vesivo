@@ -1,0 +1,116 @@
+{
+  "schemaVersion": 1,
+  "phase": 4,
+  "scopeId": "phase4-self-signed-20261125",
+  "sourceCommit": "7bbc3afb243ba9adabf4ee963aef86a976e62b9d",
+  "sourceTree": "83d40f4af41581557e4c130883a02c5cec54f6b1",
+  "version": "1.0.0",
+  "buildNumber": "6",
+  "nativeSha256": "9f2b6e433adf99e92192bba9ff8f526fe94d0ddb5cca25eb535c2e640e7a6d16",
+  "manifestSha256": "f4d7d681b75d258c98dd816810dac8104089498cb4d7a7e1777d9f60a1de0897",
+  "dmgSha256": "3d01c2c28fd6612143fb0c27f605660b5d6b55e7db86e452a7ecf8fe770c4844",
+  "actual": true,
+  "simulated": false,
+  "status": "observed_partial_acceptance",
+  "artifact": {
+    "receipt": ".local/phase4-self-signed/candidate-07/artifact.json",
+    "sha256": "2ef1eb6eed2e6c0fc37810185757df20f147676baecce2b3054f64c7dd024abb"
+  },
+  "caseId": "upgrade",
+  "sources": [
+    "offline",
+    "real_macos"
+  ],
+  "installedFromFinalDmg": true,
+  "oldBuild5AppPreserved": true,
+  "oldAppBackup": ".local/phase4-acceptance/owned-build6-upgrade/installed-build5.app",
+  "installer": {
+    "path": ".local/phase4-acceptance/install-build6.mjs",
+    "sha256": "7bc615de4d30bc62a507c262865d9c640fa052d939b1640e200b8707096aa649"
+  },
+  "binding": {
+    "path": ".local/phase4-acceptance/owned-build6-upgrade/reviewed-build6-binding.json",
+    "sha256": "47b15eb77d4f313322accee3c20bc1aee6330ea7c01bac1d2b3a5844fc570afc"
+  },
+  "installedReceipt": {
+    "path": ".local/phase4-acceptance/owned-build6-upgrade/installed.json",
+    "sha256": "5d6d70e6b6583d2d225afb93685b38e96cbf4ef3b6b00403498223779d0960e2"
+  },
+  "coldBackupBeforeInstallation": {
+    "prepared": {
+      "path": ".local/phase4-acceptance/owned-build6-upgrade/prepared.json",
+      "sha256": "e898e065280c99842e38a9f33beee1b6f2be75280197bb336d4dcd0767a8c230"
+    },
+    "inventory": {
+      "path": ".local/phase4-acceptance/owned-build6-upgrade/cold-backup-inventory.json",
+      "sha256": "406393b263a7f55b6b2171065c4dd02432c6a397d7c9d79623b22c49623b255f"
+    },
+    "byteAndDatabaseContentsMatched": true,
+    "summary": {
+      "databaseCount": 3,
+      "tableCount": 33,
+      "paused": true,
+      "agentEnabled": false,
+      "policyUnknownFrozenTokens": 11200,
+      "taskCount": 1,
+      "modelCallCount": 1
+    }
+  },
+  "normalLaunch": {
+    "path": ".local/phase4-acceptance/owned-build6-upgrade/normal-launch.json",
+    "sha256": "888add43b07d965af0159c74e9cdfbb8af50d1e3a9a2768f060822eea5497fef"
+  },
+  "livePausedBudgetMetadata": {
+    "path": ".local/phase4-acceptance/owned-build6-upgrade/gui-locked-observation.json",
+    "sha256": "b8e97631f9285090d60a2355a6c136902645a45ebef230bfd9ab8f6206744ad5"
+  },
+  "postQuitAllTableComparisonPerformed": true,
+  "guiVersionOrWindowStateVerified": true,
+  "actualCredentialValueRoundTripProven": false,
+  "newAuthFlows": 0,
+  "newModelCalls": 0,
+  "wholeCasePassClaimed": false,
+  "guiObservation": {
+    "path": ".local/phase4-acceptance/owned-build6-upgrade/gui-observation.json",
+    "sha256": "ee5be3fa5c9e86df5fa4faacd3e8ee21fb695e992782a1a30be3c09fe4b5a8ee"
+  },
+  "windowCloseObservation": {
+    "path": ".local/phase4-acceptance/owned-build6-upgrade/window-close-observation.json",
+    "sha256": "4e73d550cae3ea7108ff827be2e6c5ac0cfbae887ca1622592d0fd21f4d9ca2c"
+  },
+  "sameEnvironmentSecondInvocation": {
+    "path": ".local/phase4-acceptance/owned-build6-upgrade/second-instance.json",
+    "sha256": "f691f6a7198f5725790334b80995ff20f8dfe6abd8bf77ad323605724b340f05"
+  },
+  "normalQuit": {
+    "path": ".local/phase4-acceptance/owned-build6-upgrade/normal-quit.json",
+    "sha256": "5278014149f6452adbd76072310fa009d70edcc61f87f0507b51264eae9f48ec"
+  },
+  "postQuitComparison": {
+    "path": ".local/phase4-acceptance/owned-build6-upgrade/comparison.json",
+    "sha256": "bf7b640a2d2de73eb299c36eb12e70c0962ca95f1d0575a39e4ad53fb32ada7d"
+  },
+  "independentReceiptConsistencyReview": {
+    "path": "evidence/phase4/native/build6-installed-runtime-review.json",
+    "sha256": "7a0b767d2aed4753b36113256bc034c416666b3b788ab501278f6daf11b99afe"
+  },
+  "postQuitSummary": {
+    "databaseCount": 3,
+    "tableCount": 33,
+    "changes": [
+      "client/settings/revision"
+    ],
+    "allOtherTablesAndSettingsUnchanged": true,
+    "paused": true,
+    "agentEnabled": false,
+    "historicalModelRounds": 1,
+    "unknownFrozenTokens": 11200
+  },
+  "windowInventoryAfterCommandW": {
+    "available": false,
+    "visibleCount": null,
+    "appAndOriginalOwnedProcessesRetained": true
+  },
+  "fullLifecycleProven": false,
+  "scopeBoundary": "This closed installation/GUI/data-comparison segment had no new authorization or model call. The subsequent archive and failed Feishu flow are separate in build6-feishu-navigation-failure.json."
+}

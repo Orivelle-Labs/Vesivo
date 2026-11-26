@@ -1,0 +1,64 @@
+{
+  "schemaVersion": 1,
+  "phase": 4,
+  "scopeId": "phase4-self-signed-20261125",
+  "sourceCommit": "fbfdfae1e7cbea59214407cfd5b3566f7caa5e94",
+  "sourceTree": "ddf4ec0d29a0b222ad5cbf57210df724138853b2",
+  "version": "1.0.0",
+  "buildNumber": "5",
+  "nativeSha256": "eb7e180d668b4a711cb3a85f316742a5559a21fa76cb8e735b399693251b768b",
+  "manifestSha256": "91fe4692bb062207bfa61be294e0912a3705468c0594ac89aba0f925119957fe",
+  "dmgSha256": "ed0d07e44e1b5af4162d3b44fa85fe6d2b10dca2a1404d2259f400573861ef19",
+  "actual": true,
+  "simulated": false,
+  "status": "partial",
+  "artifact": {
+    "receipt": ".local/phase4-self-signed/candidate-06/artifact.json",
+    "sha256": "4b0263abcefbd8b986cb2f55e0def18eedb286a22cfc6f4d05a916ee766e1a7e"
+  },
+  "caseId": "upgrade",
+  "sources": [
+    "offline",
+    "real_macos"
+  ],
+  "component": "Installed build3 to build5 on approved test profile; existing earlier 0.3.0 chain retains original receipts",
+  "componentStatus": "passed",
+  "actualInstall": {
+    "path": ".local/phase4-acceptance/owned-build4-upgrade/installed.json",
+    "sha256": "c3b21e35bcefc4e5328b759d3f2f7e8c895541c53ff8e5298d30a62f3345eae0"
+  },
+  "normalLaunch": {
+    "path": ".local/phase4-acceptance/owned-build4-upgrade/build5-normal-launch.json",
+    "sha256": "74903ae89843eb856c549ea189a13f6175dbe3131cca0925d73bac48ca572751"
+  },
+  "gui": {
+    "path": ".local/phase4-acceptance/owned-build4-upgrade/build5-gui-observation.json",
+    "sha256": "1ea251000a1779c619975a7689f2eadec7e259c6d72675660cf51d250d64a791"
+  },
+  "normalQuit": {
+    "path": ".local/phase4-acceptance/owned-build4-upgrade/build5-normal-quit.json",
+    "sha256": "a4da4224710d45c7d7716784d292a11e26a4a2157d5868b7874816de333c2419"
+  },
+  "comparison": {
+    "path": ".local/phase4-acceptance/owned-build4-upgrade/comparison.json",
+    "sha256": "2414d7ee6c885a54852b55406791453481ee204f835d74c6ae39897de86bdb36"
+  },
+  "coldBackupRetained": true,
+  "oldBuild3AppRetained": true,
+  "databaseCount": 3,
+  "tableCount": 33,
+  "onlyChange": "client/settings/revision",
+  "allOtherTablesAndSettingsUnchanged": true,
+  "summary": {
+    "databaseCount": 3,
+    "tableCount": 33,
+    "paused": true,
+    "agentEnabled": false,
+    "policyUnknownFrozenTokens": 11200,
+    "taskCount": 1,
+    "modelCallCount": 1
+  },
+  "readCurrentKeychainValueProven": false,
+  "newAuthFlows": 0,
+  "newModelCalls": 0
+}

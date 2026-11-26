@@ -1,0 +1,45 @@
+{
+  "schemaVersion": 1,
+  "phase": 4,
+  "scopeId": "phase4-self-signed-20261125",
+  "sourceCommit": "fbfdfae1e7cbea59214407cfd5b3566f7caa5e94",
+  "sourceTree": "ddf4ec0d29a0b222ad5cbf57210df724138853b2",
+  "version": "1.0.0",
+  "buildNumber": "5",
+  "nativeSha256": "eb7e180d668b4a711cb3a85f316742a5559a21fa76cb8e735b399693251b768b",
+  "manifestSha256": "91fe4692bb062207bfa61be294e0912a3705468c0594ac89aba0f925119957fe",
+  "dmgSha256": "ed0d07e44e1b5af4162d3b44fa85fe6d2b10dca2a1404d2259f400573861ef19",
+  "actual": true,
+  "simulated": false,
+  "status": "passed",
+  "artifact": {
+    "receipt": ".local/phase4-self-signed/candidate-06/artifact.json",
+    "sha256": "4b0263abcefbd8b986cb2f55e0def18eedb286a22cfc6f4d05a916ee766e1a7e"
+  },
+  "caseId": "engineering",
+  "sources": [
+    "offline"
+  ],
+  "verificationKind": "Actual offline build and bounded synthetic-provider tests, not service acceptance",
+  "actualLockedOfflineBuild": {
+    "exitCode": 0,
+    "privateLog": {
+      "path": ".local/phase4-self-signed/candidate-06/20-compile-pinned-self-signed-app-45e82f91-07b5-4f86-a276-86315f1aa53d.log",
+      "sha256": "0ea90612d71c9ae5ac49453736c6f517fce232434ae83e99b5f92a031ac1dead"
+    }
+  },
+  "targetedSavedConfigChecks": {
+    "newUnique": 10,
+    "existingTargeted": 3,
+    "acrossIncrementalRuns": true,
+    "fullFinalSuiteRerun": false,
+    "authorEvidence": "evidence/phase4/backend/saved-config-reauthorization.json",
+    "independentReview": "evidence/phase4/native/independent-saved-config-reauthorization-review.json"
+  },
+  "unchangedChecksRetainOriginalOwnership": [
+    "evidence/phase4/build4-engineering.json",
+    "evidence/phase4/feishu-public-navigation-preflight.json",
+    "evidence/phase4/backend/preparation-archive.json"
+  ],
+  "actualSdkOrModelAcceptanceClaimed": false
+}

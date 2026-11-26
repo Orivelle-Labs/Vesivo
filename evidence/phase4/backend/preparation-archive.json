@@ -1,0 +1,85 @@
+{
+  "schemaVersion": 1,
+  "scope": "author-local-feishu-preparation-archive",
+  "implementationCommit": "7c6f8837dfd4f4e3bdeadf99fb51f372ca15a218",
+  "baseCommit": "95a06652a18ebc780b960aef522b52dd51d4612e",
+  "sourceSha256": {
+    "src/client/connection.mjs": "a6f44a0ad41b284192a305b18a5d2b5201579317bb724a54b3393231425a6bfa",
+    "src/client/schema.mjs": "2772ed3d77ee5ba6e83bad7be6f5ba5f606b8eba6a66be749272eb5eceb5dc34",
+    "src/client/service.mjs": "192c3d205ff61035d69395764bedf4179c2009fdc3e4fc043d2fa420c8454fa6",
+    "test/phase4/backend/preparation-archive.test.mjs": "9969f75904fda2d802648a4b8836df48cdaba82fcaa73d349498781179d0344e"
+  },
+  "independentBackendReview": "A pending; author does not self-approve",
+  "behavior": {
+    "entry": "connection.archivePreparation with exact current attemptId, confirm true, requestId and expectedRevision CAS",
+    "eligible": "accepted owned profile; private profile instance matches; unverified recovery_required and one of eight stopped OAuth states; no config entry including aliases or special files",
+    "barrier": "maintenance blocks new external mutations; stop and global pause/agent-off, then finite wait for existing tracked work",
+    "classification": "existing trusted credentialStore get only; strict internal awaiting_browser shape may retire; valid application credentials require restore, malformed/missing/begin_started/unknown refused; no payload exported",
+    "waitBoundMsPerPhase": 5000,
+    "postAwaitGuard": "epoch, revision, sessionId, current attemptId, eligibility and config absence checked after settle and after classification, again in archive transaction",
+    "archive": "settings preparationArchives contains only old attempt/session, profile, local states, time, recovery-stage label and remoteOutcome unknown",
+    "preservation": "old secure value remains untouched; configInstance/profileInstance/activeKey, all business rows, API/Codex references, policy usage/reservations and 11200 freeze preserved",
+    "retirement": "only current preparation flags/session/attempt/ephemeral cleared; stays paused/unverified/agent-off; new Start is a separate user action and new UUID",
+    "lateEvents": "old context epoch cannot publish into the next attempt; completed archive requestId replay is rejected when another current attempt exists, avoiding success-triggered close of its auth window",
+    "erasure": "only explicit eraseAll additionally removes non-sensitive archive metadata; archive does not invoke full configuration clear"
+  },
+  "runs": [
+    {
+      "path": ".local/feishu-isolation-research/preparation-archive-first.log",
+      "sha256": "f2a5a6e28031c579ee03a9dddb5377d00120f5910b624df5fa4158b78f3c6c35",
+      "result": {
+        "passed": 8,
+        "failed": 1,
+        "uniqueCases": 9
+      },
+      "purpose": "First synthetic collection retained; failed test incorrectly expected the new flow ephemeral URL to be null after a separate Start. Product logic was not changed for this correction."
+    },
+    {
+      "path": ".local/feishu-isolation-research/preparation-archive-target-correction.log",
+      "sha256": "4e6c1e8d35b905afb12af344c9e71a516b07a3fde6a5877e1180beadfce11b4b",
+      "result": {
+        "passed": 2,
+        "failed": 0
+      },
+      "purpose": "Only corrected ninth case (old callbacks must preserve new ephemeral) plus new tenth thorough-erase metadata case."
+    },
+    {
+      "path": ".local/feishu-isolation-research/preparation-archive-related-regression.log",
+      "sha256": "6cc4fcd79c15531f48cab23d300fcb994818e06030a964a8c3127e59845f1d88",
+      "result": {
+        "passed": 4,
+        "failed": 0
+      },
+      "purpose": "Only existing legacy migration, owned cleanup, legacy DB archive erase and secure-created first-connection recovery cases."
+    }
+  ],
+  "counting": "10 unique new cases covered across the retained 9-case first run and 2-case narrow correction/addition; overlap is not summed. Four separate affected historical cases passed. No final all-10 or broad suite rerun is claimed.",
+  "commands": [
+    "node --test test/phase4/backend/preparation-archive.test.mjs",
+    "node --test --test-name-pattern='only a separate Start|explicit thorough erase' test/phase4/backend/preparation-archive.test.mjs",
+    "node --test --test-name-pattern='production first-connection path resumes|legacy shared connection|local clearing removes|only eraseAll removes archived' test/phase4/backend/upgrade-and-onboarding.test.mjs test/phase4/backend/owned-runtime.test.mjs"
+  ],
+  "verifiedCases": [
+    "CAS and explicit confirmation, stale current attempt, unsafe extra fields before secure reads",
+    "active, ready, remote-created, identity-confirmed, unaccepted and any existing config entry refuse",
+    "created credentials, begin_started, missing, malformed/ambiguous recovery payloads and store failure refuse with fixed safe messages",
+    "convergence rejection, unresolved finite wait and live controller preserve the old attempt",
+    "cancelled late poll may preserve created credentials but cannot archive them or invoke CLI",
+    "revision/epoch changes during secure classification fail before retirement",
+    "full synthetic business rows, native API/Codex database bytes, budgets, identities and 11200 frozen tokens preserved through archive/restart",
+    "separate new Start uses a new UUID; old callbacks and request replays cannot attach; old secure item remains",
+    "explicit thorough erase removes new archive metadata"
+  ],
+  "boundaries": {
+    "realCredentialStoreOrKeychainAccesses": 0,
+    "realSdkInvocations": 0,
+    "realFeishuOrModelCalls": 0,
+    "networkOrDnsOperations": 0,
+    "hostOrPrivateDatabaseBodyReads": false,
+    "globalConfigurationChanges": false,
+    "allFixtures": "project .local/phase4-test; mock secure Map and mocked registration callbacks only",
+    "mockedNewStartDoesNotAuthorizeRealRetry": true,
+    "actualSignedGuiArchiveOrNewConnection": "not_run; root controls later concrete owner authorization",
+    "realAttemptOrBudgetCountsReset": false
+  }
+}

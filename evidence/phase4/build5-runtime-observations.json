@@ -1,0 +1,64 @@
+{
+  "schemaVersion": 1,
+  "phase": 4,
+  "scopeId": "phase4-self-signed-20261125",
+  "sourceCommit": "fbfdfae1e7cbea59214407cfd5b3566f7caa5e94",
+  "sourceTree": "ddf4ec0d29a0b222ad5cbf57210df724138853b2",
+  "version": "1.0.0",
+  "buildNumber": "5",
+  "nativeSha256": "eb7e180d668b4a711cb3a85f316742a5559a21fa76cb8e735b399693251b768b",
+  "manifestSha256": "91fe4692bb062207bfa61be294e0912a3705468c0594ac89aba0f925119957fe",
+  "dmgSha256": "ed0d07e44e1b5af4162d3b44fa85fe6d2b10dca2a1404d2259f400573861ef19",
+  "actual": true,
+  "simulated": false,
+  "status": "observed_not_full_acceptance",
+  "artifact": {
+    "receipt": ".local/phase4-self-signed/candidate-06/artifact.json",
+    "sha256": "4b0263abcefbd8b986cb2f55e0def18eedb286a22cfc6f4d05a916ee766e1a7e"
+  },
+  "recordType": "test_environment_failure_and_operator_instance_observation",
+  "sources": [
+    "real_macos"
+  ],
+  "additionalParentSandbox": {
+    "status": "failed_test_environment",
+    "firstFailure": {
+      "path": ".local/phase4-acceptance/owned-build4-upgrade/first-restricted-launch-failure.json",
+      "sha256": "57ceb40a302b5f87a3283b03d271a35d8f1d30006dc75f2966dde074c1a07cec"
+    },
+    "classification": {
+      "path": ".local/phase4-acceptance/owned-build4-upgrade/nested-sandbox-classification.json",
+      "sha256": "ea141038418b0dabad0871e8ae84a2e2cfb6d204a4c0f1bd701bc7f259ad8ccc"
+    },
+    "nestedSandboxApplyPermissionDenied": true,
+    "normalSameSignedAppStarted": true,
+    "productSandboxRelaxed": false,
+    "apiWithoutCodexProven": false
+  },
+  "postQuitInstance": {
+    "observed": true,
+    "sequence": "AX read after normal test-instance quit was followed by a new default-profile instance",
+    "processObservation": {
+      "path": ".local/phase4-acceptance/owned-build4-upgrade/post-quit-instance-observation.json",
+      "sha256": "df63a1de0bf01047f0dbd631500247c323182280c215ebe9a78b21b1d095f864"
+    },
+    "cwdMetadataObservation": {
+      "path": ".local/phase4-acceptance/owned-build4-upgrade/post-quit-worker-cwd-observation.json",
+      "sha256": "55ce9e2f97685acaab271bc61da84bcc1cc266a8ca408f93249a47784098ae20"
+    },
+    "normalExit": {
+      "path": ".local/phase4-acceptance/owned-build4-upgrade/build5-normal-quit.json",
+      "sha256": "a4da4224710d45c7d7716784d292a11e26a4a2157d5868b7874816de333c2419"
+    },
+    "defaultProfileContentsInspected": false,
+    "defaultProfileRestoredOrDeleted": false,
+    "defaultLocalStateInitializationOrUpdateNotAudited": true,
+    "excludedFromUpgradeProof": true
+  },
+  "remainingOwnedProcesses": 0,
+  "identity15Proposal": "withdrawn; approved ceiling remains14",
+  "modelCeiling": 8,
+  "newAuthFlows": 0,
+  "newIdentityChecks": 0,
+  "newModelCalls": 0
+}

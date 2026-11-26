@@ -1,0 +1,185 @@
+{
+  "schemaVersion": 1,
+  "phase": 4,
+  "recordType": "api_unknown_usage_halt_author",
+  "status": "implemented_targeted_offline_checks_passed",
+  "nonAuthor": false,
+  "independentReview": "pending",
+  "baseCommit": "0387cd7a98850b4175c8dd7d86c8ef6c13138664",
+  "sourceCommit": "a7f7b543d412de96e46c6623638a2cd8ba611947",
+  "baselineRuntimeBlob": "39d381d89654d0af5b1d9f78ca015442e4f60b03",
+  "rootBaselineRuntimeBlobMatched": true,
+  "sources": [
+    {
+      "path": "src/agent/runtime.mjs",
+      "sha256": "fa51ede8a16a3f5569254325f1c5c7b85577b6f0919893cf2439856cf2773711"
+    },
+    {
+      "path": "test/phase4/backend/api-unknown-usage-halt.test.mjs",
+      "sha256": "571b457d0c3fb483e8c585d00e8dcfa649e75014a0824ed966c09e1817ee1cfe"
+    },
+    {
+      "path": "test/phase3/agent/runtime.test.mjs",
+      "sha256": "77cd8ea21294e4c9a19dd4ff085535bc471c9d658a6e03b66e980c510b0f9056",
+      "unchanged": true
+    }
+  ],
+  "beforeFixRuntimeSha256": "6bb89e2908aa3caea9063885c1df003cbccfeb66463cb7c8c1adc552d069b226",
+  "firstAndInitialPostfixTestSha256": "f927595900eb294ece58929b6935f96ad3699318f4a467697bc594d79a705025",
+  "postfixRuntimeBeforeAssertionCorrectionSha256": "fa51ede8a16a3f5569254325f1c5c7b85577b6f0919893cf2439856cf2773711",
+  "productionUnchangedDuringAssertionCorrection": true,
+  "behavior": {
+    "missingTotalTokensApiAndCodexStopsCurrentActivation": true,
+    "knownSuppliedComponentsKeptInTaskAndCall": true,
+    "completeActualTokensNotFabricated": true,
+    "reservationRetained": true,
+    "oldSyntheticUnknownHold": 11200,
+    "oldCallAndTaskRowsExact": true,
+    "currentInformationVersionAndTerminalGuardsKept": true,
+    "unsentPendingPlanDiscarded": true,
+    "noToolOrSecondInferenceForUnknown": true,
+    "noAutomaticRetryOrCancelRefund": true,
+    "unknownApiStepMarkedFailed": true,
+    "apiTaskReason": "模型服务未报告完整用量，本轮计划已停止，预算预留保持冻结。请先核对已用量，不会自动重试。",
+    "apiStepSummary": "模型服务未报告完整用量，预算预留保持冻结，未执行本轮计划。",
+    "codexExistingReasonAndRemainingAllowanceSemanticsUnchanged": true,
+    "knownAndInvalidUsageValidationUnchanged": true,
+    "thresholdOrAuthenticationPolicyChanged": false,
+    "oldCallsRetrospectivelyRewritten": false,
+    "installedApplicationChanged": false
+  },
+  "syntheticFixture": {
+    "runtime": "Production AgentRuntime and local memory_search implementation",
+    "model": "In-memory deterministic model port, not an API or Codex service",
+    "storage": "node:sqlite DatabaseSync(:memory:)",
+    "scope": "Synthetic account/group/owner_gui task with actions=[], spent 1/1 read grant and 11200 historical hold",
+    "oldUsageReportedComponentsPreserved": true,
+    "newComponentsOnlyInCurrentTaskAndCall": true,
+    "knownControl": {
+      "modelAttempts": 2,
+      "localTools": 1,
+      "actualToolJsonInSecondRequest": true,
+      "policyModelCallsIncludingHistory": 3,
+      "historicalHoldRetained": 11200,
+      "businessState": "waiting_information",
+      "businessCompletionNotFabricated": true
+    },
+    "unknownCases": [
+      {
+        "usage": "omitted",
+        "modelAttempts": 1,
+        "tools": 0,
+        "secondInference": 0
+      },
+      {
+        "usage": "promptTokens/completionTokens only",
+        "modelAttempts": 1,
+        "tools": 0,
+        "secondInference": 0
+      }
+    ],
+    "identityOrMessageReads": 0,
+    "externalWrites": 0
+  },
+  "checks": {
+    "logs": [
+      {
+        "path": ".local/phase4-api-unknown-usage-halt/first-failure.log",
+        "sha256": "ea0cf1a30168e0449c11785bf03daf5752a35555521637021d5c4d3595ca3879",
+        "exitCode": 1,
+        "passed": 0,
+        "failed": 1,
+        "cancelled": 0,
+        "skipped": 0,
+        "meaning": "Original production gap: unknown usage executed one local tool before the new zero-tool assertion",
+        "command": "node --test --test-name-pattern='API missing total tokens' test/phase4/backend/api-unknown-usage-halt.test.mjs"
+      },
+      {
+        "path": ".local/phase4-api-unknown-usage-halt/targeted-final.log",
+        "sha256": "c533fa14ae9a4f8ab597b3b04b4136f0633478710d4abfc13efb2f731e2364ff",
+        "exitCode": 1,
+        "passed": 1,
+        "failed": 2,
+        "cancelled": 0,
+        "skipped": 0,
+        "meaning": "First post-fix run; two new-fixture expectation failures retained (historical policy component fields and owner_gui business status)",
+        "command": "node --test test/phase4/backend/api-unknown-usage-halt.test.mjs"
+      },
+      {
+        "path": ".local/phase4-api-unknown-usage-halt/targeted-correction.log",
+        "sha256": "79c7a9c2c880fb22dcadc8e11deae9452d8a411f19ccd7ba3c8c4049a395b18d",
+        "exitCode": 0,
+        "passed": 2,
+        "failed": 0,
+        "cancelled": 0,
+        "skipped": 0,
+        "meaning": "Only the two fixture-assertion corrections rerun; production unchanged",
+        "command": "node --test --test-name-pattern='API component-only usage|known API totals' test/phase4/backend/api-unknown-usage-halt.test.mjs"
+      },
+      {
+        "path": ".local/phase4-api-unknown-usage-halt/existing-targeted.log",
+        "sha256": "7f179c69fbe45c3ca8b14e54594d51f1fadbf1e1176c7f9f01f1f43868265a4d",
+        "exitCode": 0,
+        "passed": 3,
+        "failed": 0,
+        "cancelled": 0,
+        "skipped": 0,
+        "meaning": "Three existing affected missing/partial API and partial Codex targets; no old test edited",
+        "command": "node --test --test-name-pattern='missing model usage keeps|partial reported usage is retained exactly|Codex partial usage records' test/phase3/agent/runtime.test.mjs"
+      }
+    ],
+    "newUnique": 3,
+    "existingUnique": 3,
+    "finalUniquePassed": 6,
+    "beforeFixReproductionUniqueNotAdded": 1,
+    "initialPostfixNewPassed": 1,
+    "initialPostfixNewFixtureFailures": 2,
+    "fixtureCorrectionTargetsPassed": 2,
+    "existingTargetsPassed": 3,
+    "allThreeFinalNewCasesClaimedAsOneRun": false,
+    "passedMissingCaseNotRepeated": true,
+    "missingCaseCorrectedExpectationsSemanticallyIdentical": true,
+    "existingTestAssertionsChanged": false,
+    "fullMatrixRepeated": false,
+    "firstFailuresRetained": true,
+    "fixtureCorrectionRationale": [
+      {
+        "failure": "80 was not 92 in policy reportedPromptTokens",
+        "basis": "runtime records current response components on current task/call; historical policy metadata is preserved, not recalculated",
+        "change": "Assert old policy component fields unchanged and current task/call exact components"
+      },
+      {
+        "failure": "waiting_information was not completed for a known-use owner_gui memory round trip",
+        "basis": "Existing runtime completion rules require actual delivery/owner confirmation; two model rounds and a local tool are not business delivery",
+        "change": "Assert real second-request tool JSON and waiting_information with the returned result"
+      }
+    ]
+  },
+  "environment": {
+    "node": "v24.18.0",
+    "noDependenciesInstalled": true,
+    "allFilesWrittenWithinProject": true,
+    "noFileDatabase": true
+  },
+  "actualActions": {
+    "appStarts": 0,
+    "guiOperations": 0,
+    "realModelCalls": 0,
+    "sdkExecutions": 0,
+    "networkCalls": 0,
+    "realProfileOrDatabaseReads": 0,
+    "keychainOrVaultCalls": 0,
+    "signingOrInstallation": 0
+  },
+  "notRun": [
+    "Actual provider behavior with omitted or partial usage",
+    "New signed bundle or installed application",
+    "Real API/Codex/tool acceptance",
+    "Unrelated Node/Rust/UI regression matrices"
+  ],
+  "limitations": [
+    "The 11200 hold and all account data here are synthetic, not a read of the current real acceptance profile.",
+    "Only this current model activation is halted; ordinary explicit owner workflows retain their existing semantics and never release the unknown hold.",
+    "No new threshold, real-operation allowance or actual acceptance pass is granted."
+  ]
+}

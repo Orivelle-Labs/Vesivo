@@ -1,0 +1,74 @@
+{
+  "schemaVersion": 1,
+  "phase": 4,
+  "scopeId": "phase4-self-signed-20261125",
+  "caseId": "first_connection",
+  "status": "failed_cancelled_unsupported_navigation",
+  "actual": true,
+  "simulated": false,
+  "sourceCommit": "7bbc3afb243ba9adabf4ee963aef86a976e62b9d",
+  "nativeSha256": "9f2b6e433adf99e92192bba9ff8f526fe94d0ddb5cca25eb535c2e640e7a6d16",
+  "manifestSha256": "f4d7d681b75d258c98dd816810dac8104089498cb4d7a7e1777d9f60a1de0897",
+  "dmgSha256": "3d01c2c28fd6612143fb0c27f605660b5d6b55e7db86e452a7ecf8fe770c4844",
+  "sources": ["real_feishu", "real_macos"],
+  "startedAt": "2026-11-26T02:07:51.225Z",
+  "deadlineMs": 1795659471225,
+  "localArchive": {
+    "priorFailedChecksRetained": 1,
+    "build6RechecksStarted": 1,
+    "build6RecheckSucceeded": true,
+    "oldRecoveryMaterialRetained": true,
+    "remoteOutcomeOfOldPreparationStillUnknown": true,
+    "operatorReadSecretValue": false,
+    "notProofOfFullApiKeyRoundTrip": true
+  },
+  "remoteFlow": {
+    "approvedAdditionalFlows": 1,
+    "startedWithinThisAllowance": 1,
+    "remainingAutomaticFlows": 0,
+    "independentWindowOpened": true,
+    "unsupportedNavigationTitleObserved": true,
+    "lastAllowedDocumentHost": "accounts.feishu.cn",
+    "rejectedNavigationTargetKnown": false,
+    "lastAllowedHostIsNotEvidenceOfRejectedTarget": true,
+    "ownerAuthorizationOrCredentialEntryOccurred": false,
+    "agentClickedFinalOAuthGrant": false,
+    "windowClosedThenSameAttemptCancelledInGui": true,
+    "postCancellationConfigState": "recovery_required",
+    "postCancellationOauthState": "cancelled",
+    "sameAttemptRecoveryOffered": true,
+    "serverRevocationClaimed": false
+  },
+  "normalQuit": {
+    "method": "GUI Command-Q then OS process inventory only",
+    "ownedProcessesRemaining": 0,
+    "postQuitAppAxRead": false
+  },
+  "newActualOperations": {
+    "identity": 0,
+    "messageWindows": 0,
+    "modelRounds": 0,
+    "localTools": 0,
+    "codexDetection": 0,
+    "codexLogin": 0,
+    "codexInspection": 0,
+    "externalBusinessWrites": 0
+  },
+  "preservedLimits": {
+    "identityCumulativeCeiling": 14,
+    "modelCumulativeCeiling": 8,
+    "historicalModelRounds": 1,
+    "unknownFrozenTokens": 11200,
+    "tokenStopThreshold": 32768
+  },
+  "privateFirstFailureReceipt": {
+    "path": ".local/phase4-acceptance/owned-build6-real-01/navigation-failure-and-quit.json",
+    "sha256": "d94e44535bea5b64b4dcc82ff2b1a4fcd3d595583bbf87f6b5195e94c5fd26e8"
+  },
+  "privacy": {
+    "fullUrlOrQueryOrCodeIncluded": false,
+    "secretOrAccountOrMessageIncluded": false
+  },
+  "nextRequirement": "Identify the blocked navigation without reusing this real flow; fix and review before a concrete additional retry proposal.",
+  "wholeCasePassClaimed": false
+}

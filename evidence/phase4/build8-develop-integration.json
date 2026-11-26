@@ -1,0 +1,18 @@
+{
+  "schemaVersion": 1,
+  "phase": 4,
+  "recordType": "local_develop_implementation_integration",
+  "status": "implemented_integrated_runtime_acceptance_pending",
+  "featureBranch": "fix/vesivo-auth-navigation-diagnostics",
+  "featureHead": "cee8ed8",
+  "developImplementationMerge": "12144c0244de3d6b3af6faf7a6474d82d6eb9052",
+  "mergeKind": "explicit_no_ff",
+  "artifactSourceCommit": "176ccd04bd3d0eca0bb870308a39c190fba057ce",
+  "artifactSourceTree": "67ebf74460433312471be1945235c543838b9fad",
+  "productionPathsChangedAfterArtifactFreeze": false,
+  "wholeFeatureTreeMatchedDevelopAfterMerge": true,
+  "mainHead": "69d0ec4a7a0497c2991d2905c489057f844a193b",
+  "mainClosed": false,
+  "pushTagOrPublicRelease": false,
+  "newAuthOrModelCalls": 0
+}

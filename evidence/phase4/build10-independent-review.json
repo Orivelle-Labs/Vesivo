@@ -1,0 +1,46 @@
+{
+  "schemaVersion": 1,
+  "phase": 4,
+  "scopeId": "phase4-self-signed-20261125",
+  "sourceCommit": "132f4ed2227d5adf04cdd11e36028cf77f2648ab",
+  "sourceTree": "3b99adc0e99ef2b3d974e47fca9b9c1a24b4574b",
+  "version": "1.0.0",
+  "buildNumber": "10",
+  "nativeSha256": "7da7537854f4a08ee56b9fd57d9effad4d69007dc98263ea0a4d51f05f23a57a",
+  "manifestSha256": "9472c7222bdf51f59ca1c27c7d405a6906c8b31e7b0c062722a731bc011d60e5",
+  "dmgSha256": "d46cf23fb3eb577dbfa4e83d86fb8fef81cd639c71cce6d7a6da7e1bcef0efdd",
+  "actual": true,
+  "simulated": false,
+  "artifact": {
+    "receipt": ".local/phase4-self-signed/candidate-11/artifact.json",
+    "sha256": "28ea8bb916310e67f2af48633c0a40cc68e96fe02618a1fc72e83a3ec415b5ce"
+  },
+  "caseId": "independent_review",
+  "status": "passed",
+  "sources": [
+    "independent_source",
+    "independent_artifact"
+  ],
+  "nonAuthor": true,
+  "blockingOpen": 0,
+  "owningNonAuthorArtifactReceipt": {
+    "path": "evidence/phase4/ui/candidate-11-independent-static.json",
+    "sha256": "f529f514bc95f2559f3e9ee2e28e11c535a6f48167fd84e5055d79ee4160b143"
+  },
+  "verificationActor": "C independently reviewed B API and A Native source plus Root final build10 artifact; A independently reviewed Root operators, metadata and saved installed-data comparison. Root owns actual GUI/OS.",
+  "scope": "Changed source, final signed artifact and bounded saved installation/runtime/data review; no new real model/SDK/first-user/credential round-trip pass.",
+  "sourceReviews": [
+    {
+      "path": "evidence/phase4/ui/api-unknown-halt-independent.json",
+      "sha256": "4a52943ec757063393be5ba44b3cd0a049ec2b5a2b2752d2d0c864e388b9bf7a"
+    },
+    {
+      "path": "evidence/phase4/ui/codex-startup-classification-independent.json",
+      "sha256": "e1d5d5ffe2b1f09aa821703b76178fae6d4e6e3c37e703b1828c55a1682b1efb"
+    }
+  ],
+  "installedSavedConsistencyReview": {
+    "path": "evidence/phase4/native/build10-installed-runtime-review.json",
+    "sha256": "74e77c056736f730cb79c808860d29d1e3b885f8358b6ca5633a27ac5e6c3f8a"
+  }
+}

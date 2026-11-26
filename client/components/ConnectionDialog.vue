@@ -1,23 +1,80 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue';
-import type { MethodMap } from '../../shared/ipc';
+import { computed, ref, shallowRef, watch, onScopeDispose } from 'vue';
+import type { AuthNavigationDiagnostics, MethodMap } from '../../shared/ipc';
 import { useRouter } from 'vue-router';
 import Modal from './Modal.vue';
 import Icon from './Icon.vue';
 import { useClientStore } from '../stores/client';
 import { canCancelFeishuConnection } from '../external-state';
+import { decodeAuthNavigationDiagnostics, describeAuthNavigationRejection } from '../auth-navigation-diagnostics';
 
 const client = useClientStore();
 const router = useRouter();
 const consent = ref(false);
 const toolsConsent = ref(false);
+const archiveConsent = ref(false);
 const toolCapabilities = ref<MethodMap['connection.authorizeTools']['capabilities']>([]);
 const toolChoices = [{ key: 'documents', label: '读取文档内容', effect: '允许读取本人可访问的文档；实际使用仍限于本人选定的资料。' }, { key: 'wiki_nodes', label: '解析知识库节点', effect: '仅核对本人指定链接对应的文档标识，不遍历知识库或读取正文；正文读取仍需另选文档权限。' }, { key: 'reply', label: '以本人身份发送与回复', effect: '获准后可在原会话发送消息，外部人员可能收到通知。' }, { key: 'calendar_read', label: '读取日历空闲', effect: '用于在指定日历内协调会议，不读取他人完整日历。' }, { key: 'calendar_create', label: '创建日程', effect: '在本人指定的日历写入事件。' }, { key: 'calendar_invite', label: '邀请参会人并通知', effect: '向明确的参会人创建邀请，可能发送通知。' }];
 const connection = computed(() => client.snapshot?.connection);
+const connectionContext = computed(() => JSON.stringify([connection.value?.attemptId, connection.value?.sessionId,
+  connection.value?.profile, connection.value?.independentStorageAccepted]));
+const diagnosticsContext = computed(() => JSON.stringify([connectionContext.value, connection.value?.accountAlias,
+  connection.value?.configState, connection.value?.oauthState, connection.value?.identityState,
+  client.externalProfileReady, client.nativeAvailable]));
+const authDiagnostics = shallowRef<AuthNavigationDiagnostics | null>(null);
+const diagnosticsLoading = ref(false);
+const diagnosticsError = ref<string | null>(null);
+let diagnosticsGeneration = 0;
+function clearAuthDiagnostics() {
+  diagnosticsGeneration++;
+  authDiagnostics.value = null;
+  diagnosticsLoading.value = false;
+  diagnosticsError.value = null;
+}
+watch([() => client.connectionOpen, diagnosticsContext], clearAuthDiagnostics, { flush: 'sync' });
+onScopeDispose(clearAuthDiagnostics);
+const diagnosticEntries = computed(() => authDiagnostics.value?.first && authDiagnostics.value.latest
+  ? [{ label: '首次拒绝', description: describeAuthNavigationRejection(authDiagnostics.value.first) },
+    { label: '最近拒绝', description: describeAuthNavigationRejection(authDiagnostics.value.latest) }] : []);
+async function readAuthDiagnostics() {
+  clearAuthDiagnostics();
+  if (!client.connectionOpen || !client.nativeAvailable) return;
+  const generation = diagnosticsGeneration, context = diagnosticsContext.value;
+  const isCurrent = () => generation === diagnosticsGeneration && client.connectionOpen && context === diagnosticsContext.value;
+  diagnosticsLoading.value = true;
+  try {
+    const reply = await client.call('connection.authDiagnostics', {}, { isCurrent });
+    if (!isCurrent()) return;
+    const decoded = decodeAuthNavigationDiagnostics(reply);
+    if (decoded) authDiagnostics.value = decoded;
+    else diagnosticsError.value = '本次未取得可显示的本机诊断记录。请保留当前连接状态。';
+  } catch {
+    if (isCurrent()) diagnosticsError.value = '本次未取得可显示的本机诊断记录。请保留当前连接状态。';
+  } finally {
+    if (isCurrent()) diagnosticsLoading.value = false;
+  }
+}
+function onDiagnosticsToggle(event: Event) {
+  if ((event.currentTarget as HTMLDetailsElement).open === false) clearAuthDiagnostics();
+}
+watch([() => client.connectionOpen, connectionContext], ([open]) => {
+  if (open) client.error = null;
+}, { flush: 'sync' });
 const preparationDone = computed(() => client.ownedFeishuProfile && connection.value?.assetState === 'verified');
 const identityDone = computed(() => preparationDone.value && connection.value?.identityState === 'verified');
 const activeFlow = computed(() => client.ownedFeishuProfile && (['waiting_browser', 'polling'].includes(connection.value?.oauthState ?? '') || connection.value?.configState === 'preparing'));
 const cancellableFlow = computed(() => canCancelFeishuConnection(client.snapshot) && (['waiting_browser', 'polling'].includes(connection.value?.oauthState ?? '') || connection.value?.configState === 'preparing'));
+const archivablePreparation = computed(() => {
+  const current = connection.value;
+  return current?.profile === 'vesivo-owned-v1' && current.independentStorageAccepted === true
+    && typeof current.attemptId === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(current.attemptId)
+    && current.configState === 'recovery_required' && current.identityState === 'unverified'
+    && ['cancelled', 'expired', 'network_error', 'needs_authorization', 'organization_blocked', 'capability_limited', 'security_confirmation_required', 'declined_by_owner'].includes(current.oauthState);
+});
+watch(() => JSON.stringify([connection.value?.attemptId, connection.value?.sessionId, connection.value?.profile,
+  connection.value?.independentStorageAccepted, connection.value?.configState, connection.value?.oauthState,
+  connection.value?.identityState, connection.value?.assetState, client.externalProfileReady, client.nativeAvailable,
+  client.connectionOpen]), () => { archiveConsent.value = false; }, { flush: 'sync' });
 watch(() => client.externalProfileReady, () => { consent.value = false; toolsConsent.value = false; });
 watch(() => [connection.value?.profile, connection.value?.independentStorageAccepted, connection.value?.sessionId], () => { consent.value = false; toolsConsent.value = false; toolCapabilities.value = []; });
 watch(() => toolCapabilities.value.join(','), () => { toolsConsent.value = false; });
@@ -39,6 +96,7 @@ const configLabels: Record<string, string> = {
   recovery_required: '现有配置需要恢复，客户端不会自动重建或重置 Secret。',
 };
 async function close(open: boolean) {
+  if (!open) clearAuthDiagnostics();
   if (!open && cancellableFlow.value) await client.call('connection.cancel', {});
   client.connectionOpen = open;
 }
@@ -51,6 +109,13 @@ async function authorizeTools() {
   if (!identityDone.value || !toolsConsent.value || !toolCapabilities.value.length || activeFlow.value) return;
   const result = await client.call('connection.authorizeTools', { capabilities: [...toolCapabilities.value], confirm: true });
   if (result) { toolsConsent.value = false; client.notify('已准备所选能力的官方授权流程。请本人核对访问范围并完成确认，平台授权不会自动启用代理策略。'); }
+}
+async function archivePreparation() {
+  const attemptId = connection.value?.attemptId;
+  if (!archiveConsent.value || !archivablePreparation.value || !attemptId || !client.nativeAvailable || client.busy) return;
+  const context = connectionContext.value;
+  archiveConsent.value = false;
+  await client.call('connection.archivePreparation', { attemptId, confirm: true }, { isCurrent: () => connectionContext.value === context });
 }
 function manageChats() { client.connectionOpen = false; void router.push('/conversations'); }
 function formatCredentialTime(value: string | null | undefined) {
@@ -67,6 +132,7 @@ function formatCredentialTime(value: string | null | undefined) {
       <div class="vs-dialog-step" :class="{ done: identityDone }"><span><Icon v-if="identityDone" name="check" /><template v-else>2</template></span><span>授权你的飞书账号<small>{{ !client.ownedFeishuProfile ? '旧共享接入未启用，需重新本人连接' : connection?.displayName && identityDone ? `${connection.displayName} · 本人账号已确认` : oauthLabels[connection?.oauthState ?? 'disconnected'] || client.connectionLabel }}</small></span></div>
       <div class="vs-dialog-step" :class="{ done: identityDone && client.selectedChats.length > 0 }"><span><Icon v-if="identityDone && client.selectedChats.length" name="check" /><template v-else>3</template></span><span>选择联系人、群聊与可执行动作<small>{{ client.selectedChats.length ? identityDone ? `已选择 ${client.selectedChats.length} 个会话；有限读取需另外批准` : `保留 ${client.selectedChats.length} 个历史会话，重新连接后再审阅` : '只关注你选择的会话，自动执行需要另行审阅策略' }}</small></span></div>
     </div>
+    <p v-if="client.error" class="vs-inline-notice" role="alert">{{ client.error }}</p>
     <p v-if="!client.externalProfileReady" class="vs-inline-notice">独立运行保护尚未就绪，暂不可连接；旧共享接入不会自动恢复，本地任务、预算与待核对记录保留。</p>
     <p v-else-if="connection?.profile !== 'vesivo-owned-v1'" class="vs-inline-notice">请为 Vesivo 重新本人连接。旧共享登录与配置不会读取、复制或迁入；旧准备和执行记录只作历史保留。</p>
     <template v-if="!preparationDone">
@@ -91,6 +157,31 @@ function formatCredentialTime(value: string | null | undefined) {
       <div v-if="connection?.scopeMissing.length" class="vs-inline-notice">部分能力未获准，已经成立的本人登录会保留。<details><summary>查看缺失权限</summary><ul><li v-for="scope in connection.scopeMissing" :key="scope">{{ scope }}</li></ul></details></div>
       <div v-if="connection?.reason" class="vs-field-help">{{ connection.reason }}</div>
     </template>
+    <details v-if="archivablePreparation" class="vs-storage-details">
+      <summary>归档这次未完成的本地准备</summary>
+      <p>远端结果尚未确认。归档只结束本机这次准备，保留旧恢复安全材料，以及 API 和 Codex 配置；不会撤销飞书服务端授权。若已有应用凭据，应恢复既有结果，后端核对后可能拒绝归档。</p>
+      <p>归档不会自动发起新准备或授权。之后如需再次连接，请由本人另行操作。</p>
+      <label class="vs-consent"><input v-model="archiveConsent" type="checkbox" :disabled="!client.nativeAvailable || client.busy"><span>我理解远端结果仍未确认，同意仅归档本机这次未完成准备，保留旧恢复材料及 API / Codex 配置。</span></label>
+      <button class="vs-button" type="button" :disabled="!archiveConsent || !client.nativeAvailable || client.busy" @click="archivePreparation">归档本次本地准备</button>
+    </details>
+    <details class="vs-storage-details" @toggle="onDiagnosticsToggle">
+      <summary>授权窗口诊断</summary>
+      <p>仅在点击时读取本进程、本次飞书连接准备的内存记录，不会登录、重试或修改导航规则。退出应用后记录即丢弃，无法恢复此前已退出进程的失败。</p>
+      <button class="vs-button" type="button" :disabled="!client.nativeAvailable" @click="readAuthDiagnostics">查看本机诊断</button>
+      <p v-if="diagnosticsLoading" class="vs-field-help" role="status">正在读取本进程的内存记录…</p>
+      <p v-if="diagnosticsError" class="vs-inline-notice" role="alert">{{ diagnosticsError }}</p>
+      <template v-if="authDiagnostics">
+        <p v-if="authDiagnostics.rejectedCount === 0" class="vs-field-help">本进程本次没有可用的授权跳转拒绝记录。这不表示连接完成或登录成功。</p>
+        <template v-else>
+          <p class="vs-field-help">已记录 {{ authDiagnostics.rejectedCount }} 次拒绝{{ authDiagnostics.countSaturated ? '（计数已达上限）' : '' }}。当前接口不提供页面层级信息，不能据此判断主页面或子页面。</p>
+          <div v-for="entry in diagnosticEntries" :key="entry.label" class="vs-inline-notice">
+            <strong>{{ entry.label }}</strong>
+            <div class="vs-capability-list"><div><span>协议分类</span><strong>{{ entry.description.scheme }}</strong></div><div><span>主机分类</span><strong>{{ entry.description.host }}</strong></div><div><span>拒绝分类</span><strong>{{ entry.description.reason }}</strong></div></div>
+            <p v-if="entry.description.hostDigestPrefix" class="vs-field-help">主机 SHA-256 摘要前12位：{{ entry.description.hostDigestPrefix }}。摘要仅供定位，不能作为放行依据。</p>
+          </div>
+        </template>
+      </template>
+    </details>
     <div v-if="preparationDone || cancellableFlow" class="vs-form-actions vs-centered"><button v-if="cancellableFlow" class="vs-button" type="button" @click="client.call('connection.cancel', {})">取消本次引导</button><button class="vs-button vs-ghost" type="button" @click="close(false)">返回</button></div>
     <p class="vs-field-help vs-connection-footnote">认证窗口不沿用普通浏览器 Cookie，不支持的跳转会停止，不自动回退系统浏览器。取消仅停止本次 Vesivo 专用引导，不注销宿主登录或撤销官方服务端授权。</p>
   </Modal>

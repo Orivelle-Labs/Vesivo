@@ -1,0 +1,210 @@
+{
+  "schemaVersion": 1,
+  "case": "codex_startup_error_classification",
+  "status": "implemented_targeted_offline_checks_passed",
+  "nonAuthor": false,
+  "independentReview": "pending",
+  "baseCommit": "a1a6292665d171564a4da203a93a697479f18a5f",
+  "sourceCommit": "d20eb765ce2da83e6e1d34503fb221556ea10282",
+  "sourcePath": "src-tauri/src/codex.rs",
+  "sourceSha256": "3a1905ae16e59601768532dba74bfd26ba7cf062e2000856d1751086d864a2d4",
+  "sourceClasses": [
+    "production_source_change",
+    "pinned_official_source_review",
+    "synthetic_offline_rust_tests"
+  ],
+  "purpose": "Static safe diagnostics only; the cause of the actual build9 startup failure remains unknown.",
+  "originalObservedFailure": {
+    "provenance": "Root reported the GUI static startup-error message; A did not read a real stdout/error payload or private authentication/profile.",
+    "rawErrorRetained": false,
+    "causeKnown": false,
+    "rootNullSuccessHypothesisConfirmed": false
+  },
+  "officialSchemaFindings": {
+    "commit": "581161ab41e643d942e1e1b5f561034060bf18e3",
+    "startupSuccess": "StartupConfig serializes appServerVersion and configRequirements, without a top-level error field.",
+    "startupFailure": "print_startup_config serializes a top-level error containing JSONRPCErrorError.",
+    "errorType": "Required integer int64 code and string message; data is arbitrary.",
+    "markers": [
+      "config_errors: failed to load configuration: ",
+      "startup_error fallback data.reason=configLoad",
+      "config_errors cloud data.reason=cloudConfigBundle",
+      "loader: Failed to read config file "
+    ],
+    "sources": [
+      {
+        "path": "codex-rs/app-server/src/startup_config.rs",
+        "url": "https://github.com/openai/codex/blob/581161ab41e643d942e1e1b5f561034060bf18e3/codex-rs/app-server/src/startup_config.rs",
+        "gitBlobSha1": "71dc648265e811e919854c3dd78f125ef7db5150",
+        "sha256": "fda9fa408bc2870ea1519f025cf37220a6e15f62767866da107da5b04385790a",
+        "pinnedTreeMatched": true
+      },
+      {
+        "path": "codex-rs/app-server/src/request_processors/config_errors.rs",
+        "url": "https://github.com/openai/codex/blob/581161ab41e643d942e1e1b5f561034060bf18e3/codex-rs/app-server/src/request_processors/config_errors.rs",
+        "gitBlobSha1": "d630534724e20b04179dfcfe821691069f61c329",
+        "sha256": "687e1de6928669fa7d1fec869f1c5e24aa6918fa14d6eca74c38cec461c1e90b",
+        "pinnedTreeMatched": true
+      },
+      {
+        "path": "codex-rs/app-server-protocol/schema/json/JSONRPCErrorError.json",
+        "url": "https://github.com/openai/codex/blob/581161ab41e643d942e1e1b5f561034060bf18e3/codex-rs/app-server-protocol/schema/json/JSONRPCErrorError.json",
+        "gitBlobSha1": "932ef33c9a7bd762b90d0153b791f7cbdfaf3c70",
+        "sha256": "12cc5cd5d9df9246defa609c472375020fe5250f3aeabd7d529076cecd9f541e",
+        "pinnedTreeMatched": true
+      },
+      {
+        "path": "codex-rs/config/src/loader/mod.rs",
+        "url": "https://github.com/openai/codex/blob/581161ab41e643d942e1e1b5f561034060bf18e3/codex-rs/config/src/loader/mod.rs",
+        "gitBlobSha1": "ec769d6b5a0eac53ee7bc6ab452f3ca7aec9d90b",
+        "sha256": "247ac1e072577cb542894919c46c70c50786c9e0f2c8e99af6f0677829af8dee",
+        "pinnedTreeMatched": true
+      },
+      {
+        "path": "codex-rs/core/src/config/mod.rs",
+        "url": "https://github.com/openai/codex/blob/581161ab41e643d942e1e1b5f561034060bf18e3/codex-rs/core/src/config/mod.rs",
+        "gitBlobSha1": "1006e07ec09f746cb9537eee17047b434981b02d",
+        "sha256": "5ee50f161265c3dbd91d359ca66a819f767ac0d9a416bb8e28b4bd5fc25ff548",
+        "pinnedTreeMatched": true
+      },
+      {
+        "path": "codex-rs/config/src/config_toml.rs",
+        "url": "https://github.com/openai/codex/blob/581161ab41e643d942e1e1b5f561034060bf18e3/codex-rs/config/src/config_toml.rs",
+        "gitBlobSha1": "c485a2e61413539987610a378836b22142cb92b4",
+        "sha256": "a21f6a97f9a6f9f9d628ce0ad001df93174fc9b2e539c140f4139914668d1631",
+        "pinnedTreeMatched": true
+      }
+    ],
+    "sourceRetrieval": "Read-only official fixed-commit sources. Two previously uncached small source/schema files were retrieved with curl --disable/--noproxy and checked against pinned tree Git blobs after web cache misses; no SDK was downloaded or executed."
+  },
+  "classification": [
+    {
+      "class": "config_file_read",
+      "requires": "Valid error object code/message; fixed configuration message prefix; data object reason configLoad; detail begins the exact official file-read wrapper.",
+      "nativeMessage": "本机 Codex 无法读取启动配置文件，未启动会话。"
+    },
+    {
+      "class": "config_load",
+      "requires": "Valid error object and fixed configuration prefix with reason configLoad; no reliable narrower file-read marker.",
+      "nativeMessage": "本机 Codex 启动配置检查未通过，未启动会话。"
+    },
+    {
+      "class": "cloud_config",
+      "requires": "Valid error object and fixed configuration prefix with reason cloudConfigBundle.",
+      "nativeMessage": "本机 Codex 云端启动配置检查未通过，未启动会话。"
+    },
+    {
+      "class": "other",
+      "requires": "All unknown, null, malformed, missing or unrecognized structures/markers.",
+      "nativeMessage": "本机 Codex 启动探测报告错误，未启动会话。"
+    }
+  ],
+  "privacyAndAcceptance": {
+    "allTopLevelErrorsStillRejected": true,
+    "nullAndEveryJsonErrorShapeStillRejected": true,
+    "nativeErrorKindRemains": "unsupported",
+    "onlyExistingStaticMessageChanges": true,
+    "newIpcFields": false,
+    "providerErrorOrLocationOrUrlOrIdOrSliceOrDigestEmitted": false,
+    "rawProviderValuePersisted": false,
+    "canariesTested": [
+      "token-like text",
+      "private paths",
+      "account IDs",
+      "URLs with code/query/fragment",
+      "arbitrary nested provider data"
+    ],
+    "fixedClassesNotRootCauseProof": true
+  },
+  "unchangedVersionAndManagedGuardTailSha256": "1ea33229a803cdae961ac67ed3702d529ae3fbdba84b99996731d60b91204855",
+  "unchangedFunctionSha256": {
+    "profile_settings": "c1418dbafda9c3cd93600e00269effb3281fafeb00efa762d2867fb02b59547d",
+    "startup_arguments": "1a893cc53ddacd0992f939f7906d3bcd145cd11d082fe32c0bdfd518575f7c73",
+    "validate_live_requirements": "34ef807ec76bd994045c60854666b6d8729d721c009f0bdb5c80cf4e8bb33559",
+    "validate_configuration": "97f40596a59fbffa18f974628123ab1cacf740b7702338fef021bdadbb505132"
+  },
+  "unchangedFileSha256": {
+    "src-tauri/src/codex_login.rs": "4e0fcc829f5a507ba1e789e1af85aa31bc713e6e504642b623f832b2ca9c94c4",
+    "src-tauri/src/codex_owned.rs": "948f92d6545f05d851c28f8d245f6a8a6648f3c72050b7b8f4eac3cc8ea8ec26",
+    "src-tauri/src/codex_sandbox.rs": "27a09e5effe8869c35f30107249af0060f76aa3860d1893721216f2ffb23c833",
+    "src-tauri/src/codex_policy.rs": "3caf8ee8c5764d11de531984d1e880cec49efc8b32f1dfd8e24a6d0e62b8d984",
+    "src-tauri/src/codex_installation.rs": "d758e347726acf8a13ff0ad39dc7a14f46ed0e5b789165f479b504396e3e26ab",
+    "src-tauri/src/codex_process.rs": "a056f8746fc30ab793f5d8dac13df66d8f5a42a869da2a1d250b625fdb8180c4",
+    "src-tauri/src/protocol.rs": "aa9dbd4f4af4127d391d3cbbd8878597b04bed89807bc0f98f63103bc465ddae",
+    "shared/ipc.ts": "b3f720e0e1bfd75e814c6c2cfc6212667b65d2bf1fb1970ea57f5b5bc167b505"
+  },
+  "zeroBoundaryResearch": {
+    "model_post_turn_compact_threshold_percent": {
+      "zeroSupported": true,
+      "source": "core/src/config/mod.rs3467 rejects only >100; 680-682 explicitly describes zero as disabling turn-end compaction."
+    },
+    "rollout_trace_budgets": {
+      "zeroRejectedInConfigLoad": false,
+      "source": "config_toml Option<usize>/Option<u64>; core Config loader4166-4171 assigns provided zero directly into TraceCaptureLimits. No claim about all subsequent trace metadata behavior."
+    },
+    "project_doc_max_bytes": {
+      "zeroSupported": true,
+      "source": "core Config loader4738 keeps zero; agents_md project loader early-returns at zero."
+    },
+    "ordinaryOwnedConfigMissing": "Official loader treats NotFound as an empty layer; Root separately reported the owned config.toml was absent. A did not query the actual profile.",
+    "staticOverrideReview": "44 literal override keys and all DISABLED_FEATURES names occur in the pinned schema; selected never/user/read-only/file/disabled/none enum values are supported. This does not validate every runtime or cross-field condition."
+  },
+  "tests": {
+    "newUnique": 3,
+    "existingUnique": 1,
+    "passed": 4,
+    "failed": 0,
+    "ignored": 0,
+    "firstFailure": null,
+    "variantMatricesCountedAsExtraTests": false,
+    "realCliOrNodeProcessStarted": false,
+    "compileOnlyCountedAsTests": false,
+    "testBinarySha256": "fb96acd0568743be0f0f85f395e34ca8c85ceee459b4f9acb4d51f72cccff973",
+    "logs": [
+      {
+        "path": ".local/codex-startup-classification/first.log",
+        "sha256": "2825e40f221b3a4e366afbdf37b863333fc7eeaf8e008f872e6c4f6fd1965500",
+        "command": "cargo test --manifest-path src-tauri/Cargo.toml --offline --locked --lib codex::tests::startup_ -- --nocapture",
+        "exitCode": 0,
+        "passed": 3,
+        "failed": 0,
+        "ignored": 0,
+        "filteredOut": 129,
+        "scope": "3 new pure-function classification/privacy and original startup-guard regression cases"
+      },
+      {
+        "path": ".local/codex-startup-classification/profile-regression.log",
+        "sha256": "b9f3b311ae4da442c6b2f6000bf19197b009dc6eefac465a5bf3a1166849aea6",
+        "command": ".local/target/debug/deps/vesivo_desktop-95c49777e35a7123 --exact codex::process_tests::startup_profile_disables_all_registered_utility_authorities_and_sanitizes_model_catalog --nocapture",
+        "exitCode": 0,
+        "passed": 1,
+        "failed": 0,
+        "ignored": 0,
+        "filteredOut": 131,
+        "scope": "1 existing synthetic profile regression; fixture configuration only, no process/SDK started"
+      }
+    ]
+  },
+  "environment": {
+    "developerDir": "/Library/Developer/CommandLineTools",
+    "cargoHome": ".local/cargo-home",
+    "cargoTargetDir": ".local/target",
+    "tmpDir": ".local/tmp",
+    "clangModuleCachePath": ".local/clang-module-cache",
+    "offline": true,
+    "locked": true,
+    "fixturesWithinProject": true
+  },
+  "notRun": [
+    "real CLI/startup probe or GUI",
+    "account/login/start or other real RPC",
+    "private auth/token/user ID/config contents",
+    "Keychain or real managed preference status query",
+    "real model/inference/tool/business action",
+    "signing/building installer/installation",
+    "unrelated Rust/UI test matrix"
+  ],
+  "profileBudgetMachinePolicyOrPermissionsChanged": false,
+  "newProbeOrRealFlowAuthorizedByThisChange": false,
+  "actualCodexCompatibilityPassed": false
+}

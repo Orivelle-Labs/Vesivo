@@ -1,4 +1,5 @@
 mod agent_model;
+mod auth_navigation;
 mod codex;
 mod codex_installation;
 mod codex_owned;
@@ -208,6 +209,12 @@ async fn vesivo_call(
             revision,
             NativeError::new("process", "Vesivo 正在退出，新活动已关闭。"),
         );
+    }
+    if request.method == "connection.authDiagnostics" {
+        // Validated trusted-main request; this is an in-memory read only. Do
+        // not enter worker.call/native.bump, model metadata, or a receipt path.
+        let (revision, diagnostics) = s.worker.auth_navigation_diagnostics();
+        return json!({"requestId":id,"revision":revision,"ok":true,"data":diagnostics});
     }
     if [
         "model.save",
@@ -663,6 +670,7 @@ async fn vesivo_call(
     if reply["ok"] == true
         && [
             "connection.cancel",
+            "connection.archivePreparation",
             "connection.disconnect",
             "connection.complete",
             "connection.confirmIdentity",

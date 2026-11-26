@@ -1,0 +1,114 @@
+{
+  "schemaVersion": 1,
+  "phase": 4,
+  "scopeId": "phase4-self-signed-20261125",
+  "sourceCommit": "132f4ed2227d5adf04cdd11e36028cf77f2648ab",
+  "sourceTree": "3b99adc0e99ef2b3d974e47fca9b9c1a24b4574b",
+  "version": "1.0.0",
+  "buildNumber": "10",
+  "nativeSha256": "7da7537854f4a08ee56b9fd57d9effad4d69007dc98263ea0a4d51f05f23a57a",
+  "manifestSha256": "9472c7222bdf51f59ca1c27c7d405a6906c8b31e7b0c062722a731bc011d60e5",
+  "dmgSha256": "d46cf23fb3eb577dbfa4e83d86fb8fef81cd639c71cce6d7a6da7e1bcef0efdd",
+  "actual": true,
+  "simulated": false,
+  "artifact": {
+    "receipt": ".local/phase4-self-signed/candidate-11/artifact.json",
+    "sha256": "28ea8bb916310e67f2af48633c0a40cc68e96fe02618a1fc72e83a3ec415b5ce"
+  },
+  "recordType": "actual_signed_build9_to_build10_local_upgrade",
+  "status": "local_consistency_passed_full_credential_upgrade_pending",
+  "sources": [
+    "signed_native",
+    "real_macos"
+  ],
+  "captures": {
+    "reviewed-build10-binding.json": {
+      "path": ".local/phase4-acceptance/owned-build10-upgrade/reviewed-build10-binding.json",
+      "sha256": "8f86122eaa6c207e5e08ce35f522f87a5d0bae83e67907360b10170fa3a062ba"
+    },
+    "prepared.json": {
+      "path": ".local/phase4-acceptance/owned-build10-upgrade/prepared.json",
+      "sha256": "413337e2046c2d41d735d80062114818797d67a6b27f6af1cb8cfbead8184a0f"
+    },
+    "installed.json": {
+      "path": ".local/phase4-acceptance/owned-build10-upgrade/installed.json",
+      "sha256": "5bc1c2414b43fb9e5102c414654207f6be2176d67c00344dd03c432060f136f5"
+    },
+    "normal-launch.json": {
+      "path": ".local/phase4-acceptance/owned-build10-upgrade/normal-launch.json",
+      "sha256": "b4881bcacdeb43ee848fad6156a65a97a95e79773c5b9c681ce5bdab428b1f88"
+    },
+    "gui-observation.json": {
+      "path": ".local/phase4-acceptance/owned-build10-upgrade/gui-observation.json",
+      "sha256": "d047384fbf2fed13f907e8ee1de62aeebd57e468eb7866299aed4800217ed182"
+    },
+    "normal-quit.json": {
+      "path": ".local/phase4-acceptance/owned-build10-upgrade/normal-quit.json",
+      "sha256": "95cb34101fadb7c9b78d83e8e66dc5d4c18e2ada5b7b6416a3b107243dee51f1"
+    },
+    "before.json": {
+      "path": ".local/phase4-acceptance/owned-build10-upgrade/before.json",
+      "sha256": "186a2b5514ca61c0c30f174aef67de5f7971122082e866f04c04113ee2ef0b70"
+    },
+    "after.json": {
+      "path": ".local/phase4-acceptance/owned-build10-upgrade/after.json",
+      "sha256": "906cb8b6ef4b923e41116c06b011ff6077cb3ebd8e71c8e40242ba823ca68a73"
+    },
+    "comparison.json": {
+      "path": ".local/phase4-acceptance/owned-build10-upgrade/comparison.json",
+      "sha256": "2c8241028dad0a6aaa4ee17b8397aad456b7cbf5d8e76d16d47412842a9bc6a8"
+    },
+    "install-mount-cleanup.json": {
+      "path": ".local/phase4-acceptance/owned-build10-upgrade/install-mount-cleanup.json",
+      "sha256": "4ffa5c3260ef3f35d306c750f43dd5b69527ecf9ec8c2b05b6b35d64e84cea86"
+    }
+  },
+  "installer": {
+    "path": ".local/phase4-acceptance/install-build10.mjs",
+    "sha256": "06659f0c929832ad1e62312939cd0e4d6733db03469bb450d472dd2221d24497"
+  },
+  "backupComparisonOperator": {
+    "path": ".local/phase4-acceptance/owned-build10-upgrade.mjs",
+    "sha256": "1c72c9d8732cd435a0273805b8d2f5261b08e3a98cc010053c42f57416a30da5"
+  },
+  "launcher": {
+    "path": ".local/phase4-acceptance/launch-build10-lifecycle.mjs",
+    "sha256": "9f8800e8c58176c8f8a3cabbf63fa46e8a49114a51bfbd07502762635f4d6e1b"
+  },
+  "summary": {
+    "databaseCount": 3,
+    "tableCount": 33,
+    "paused": true,
+    "agentEnabled": false,
+    "identityState": "unverified",
+    "policyUnknownFrozenTokens": 11200,
+    "taskCount": 2,
+    "modelCallCount": 1
+  },
+  "changes": [
+    "client/settings/connection.identityState",
+    "client/settings/connection.reason",
+    "client/settings/revision"
+  ],
+  "oldAppAndCompleteColdDataBackupPreserved": true,
+  "operatorReadApiKeyValue": false,
+  "apiCodexCredentialRoundTripProven": false,
+  "guiAndOsObserver": "Root actual CUA/OS; A independently reviewed source/metadata and saved installed-data consistency, without new runtime execution.",
+  "normalQuitAppExitCode": null,
+  "normalQuitOsQueryExitCode": 0,
+  "additionalAuthFlows": 0,
+  "additionalModelRounds": 0,
+  "wholeUpgradePassClaimed": false,
+  "allOtherTablesAndSettingsUnchangedExceptListed": true,
+  "connectionStateChange": "Existing startup rule requires identity recheck: verified to unverified and fixed reason; no implicit identity call or allowance reset.",
+  "preInstallMetadataReview": {
+    "path": ".local/phase4-acceptance/owned-build10-upgrade/preinstall-metadata-review.json",
+    "sha256": "5f1dbaabac73a6f1b1319a051f6f1c7d7d208dababc4c64337758f53871cf57f"
+  },
+  "reusedClosedCompleteColdBackup": true,
+  "fullBackupProvenance": "Owned build9 real03 completed backup and independent B saved review; prepare inventory proves source/backup still exact.",
+  "installedSavedConsistencyReview": {
+    "path": "evidence/phase4/native/build10-installed-runtime-review.json",
+    "sha256": "74e77c056736f730cb79c808860d29d1e3b885f8358b6ca5633a27ac5e6c3f8a"
+  }
+}

@@ -1,0 +1,29 @@
+{
+  "schemaVersion": 1,
+  "phase": 4,
+  "scopeId": "phase4-self-signed-20261125",
+  "sourceCommit": "8000904bf4e0347bd430bd9fc6d607c97171aa23",
+  "sourceTree": "25d156ada20a3ba1b9c1c6027a48534b39dfa998",
+  "version": "1.0.0",
+  "buildNumber": "4",
+  "nativeSha256": "112b52983552dcfd2545c74376d31404303284ce3025a872d17138c045e5f223",
+  "manifestSha256": "b5449eabd0ce38e7f7b57e13c970a182b0bfa97310ee6d99c1dbbdbb66c2d6f4",
+  "dmgSha256": "7a11a6d2144fa6783d00649dfcbc5acc74bddccaa69ebaadb55d239db3876cc8",
+  "actual": true,
+  "simulated": false,
+  "status": "passed",
+  "artifact": {
+    "receipt": ".local/phase4-self-signed/candidate-05/artifact.json",
+    "sha256": "0f219d521032a32fb88244f2b092f76a71286fce84f4d2921229f831e09d67e7"
+  },
+  "caseId": "documentation",
+  "sources": [
+    "static"
+  ],
+  "guideSha256": "3dcf0609f1d41a7f5a772cb3adaba306193d271b00ff3288b8328499bdc0a0c4",
+  "noticesSha256": "7ee5399b8bab900093df1bb0806cd6521b15b9ba4259fa36506571313fd3d7f4",
+  "guideExactlyMatchesFrozenSourceAndSignedApp": true,
+  "noticesIncluded": true,
+  "contents": "Installation, independent connection/auth, stopped preparation local archive, API/Codex boundaries, budgets, data clear/recovery, self-signing and lack of notarization",
+  "realServiceAcceptanceClaimed": false
+}

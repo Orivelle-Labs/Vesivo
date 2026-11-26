@@ -1,0 +1,31 @@
+{
+  "schemaVersion": 1,
+  "scope": "independent-ui-source-review-preparation-archive",
+  "reviewer": "B backend author; non-author of C UI change",
+  "reviewedCommit": "346e80d15c824bc54f2f95cbe304889a8c7bf247",
+  "sourceSha256": {
+    "client/components/ConnectionDialog.vue": "1ab65682f70c9cbf46aada48ff7c64c6c9da69b2165b369739297b1f7d2b1c60",
+    "test/phase4/ui/connection-archive.test.mjs": "f3ab572160baba7a883cdd88f07d408df6fdd16685af46f6b964425264edbb76",
+    "test/phase4/ui/first-connection.test.mjs": "d8ead1ae5608d5e1af125fa44691fe0a9b12700f0e6a06347c62482f40f5d9f2"
+  },
+  "blockingFindings": [],
+  "checks": [
+    "entry limited to owned consent, UUID current attempt, unverified recovery_required and eight stopped OAuth states; active/ready/remote-created excluded",
+    "sync watcher clears consent on attempt/session/profile/storage/state/asset/runtime/native/dialog context changes",
+    "explicit checkbox plus click; consent cleared before request; only current attemptId and literal confirm true sent via existing store CAS",
+    "does not send Start, auto-authorize or edit API/Codex/history on archive or refusal",
+    "UI accurately says remote outcome unknown, old recovery and API/Codex retained, no remote revoke; created/partial config may be rejected by backend",
+    "no secret, device code or URL added to public UI contract; no broader IPC or native/store changes"
+  ],
+  "authorVerificationNotRepeated": {
+    "reportedUiTestsPassed": 11,
+    "reportedUiTestsFailed": 0,
+    "reportedTypecheckPassed": true
+  },
+  "reviewExecution": {
+    "sourceOnly": true,
+    "testsRepeated": false,
+    "realSdkNetworkKeychainOrAppRuns": 0
+  },
+  "acceptance": "Does not establish real signed GUI, official OAuth, or server-side outcomes"
+}

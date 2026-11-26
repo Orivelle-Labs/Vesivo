@@ -1,0 +1,371 @@
+{
+  "schemaVersion": 1,
+  "phase": 4,
+  "reviewType": "independent_source_and_existing_receipts",
+  "status": "passed_scoped_source_review",
+  "nonAuthor": true,
+  "reviewer": "B",
+  "baseCommit": "34a45b5e9c4db2c53c93235d63317622af43fb90",
+  "blockingOpen": 0,
+  "findings": [],
+  "actualRuntimeAcceptance": false,
+  "wholeAcceptancePassClaimed": false,
+  "sourceReviews": {
+    "native": {
+      "sourceCommit": "0a231c3b3b7e5f3f3215774299e810d4e767ca07",
+      "authorRecordCommit": "705b957ff0566b6074fd49f36d1a155dc1e34efe",
+      "files": [
+        {
+          "path": "src-tauri/src/auth_navigation.rs",
+          "sha256": "0cf2295f3e11ceaf58a96c90e0c175976b1600e77069432f1d0df04c9bd1c1b0"
+        },
+        {
+          "path": "src-tauri/src/lib.rs",
+          "sha256": "f7fd3b883ad552c821a3cba42a57b5cfe9da040edf798a0078eaddc2f9dc1526"
+        },
+        {
+          "path": "src-tauri/src/lifecycle.rs",
+          "sha256": "d1b22e226a7ba014a6f05370d0b5aa37aadc5009d9f3ecbf0cb1568bb56424be"
+        },
+        {
+          "path": "src-tauri/src/protocol.rs",
+          "sha256": "aa9dbd4f4af4127d391d3cbbd8878597b04bed89807bc0f98f63103bc465ddae"
+        },
+        {
+          "path": "src-tauri/src/worker.rs",
+          "sha256": "148f35767150d21ea08abfc569f880f5f9550a77eac6609cde0d793068e1f474"
+        }
+      ],
+      "sourceHashesVerified": true,
+      "authorReceipt": {
+        "path": "evidence/phase4/native/auth-navigation-diagnostics.json",
+        "sha256": "d9911ca9d06442cbde3eed5882cd5d63bd2ae6a6a3e05331e6736ce9f229041e"
+      },
+      "authorLogs": [
+        {
+          "owner": "native_release",
+          "path": ".local/auth-navigation-diagnostics/first.log",
+          "sha256": "6355182436f701cc3a7f95e7042e06218abd888041c51f1e6ed3560e006990ab",
+          "hashAndSummaryVerified": true,
+          "passed": 5,
+          "failed": 0,
+          "ignored": 0,
+          "filteredOut": 123
+        },
+        {
+          "owner": "native_release",
+          "path": ".local/auth-navigation-diagnostics/protocol-first.log",
+          "sha256": "492d4421badfc2e401a1aa3a6a84e9481d27008f3408bf6125a155c32fae68a7",
+          "hashAndSummaryVerified": true,
+          "passed": 0,
+          "failed": 1,
+          "ignored": 0,
+          "filteredOut": 127
+        },
+        {
+          "owner": "native_release",
+          "path": ".local/auth-navigation-diagnostics/origin-first.log",
+          "sha256": "10ee4f4a6c1a19c1d1963268947839fb991c529b702e53f1fa0721de3ab16518",
+          "hashAndSummaryVerified": true,
+          "passed": 1,
+          "failed": 0,
+          "ignored": 0,
+          "filteredOut": 127
+        },
+        {
+          "owner": "native_release",
+          "path": ".local/auth-navigation-diagnostics/navigation-policy-first.log",
+          "sha256": "4136dc4ce36b11f1dddd67ebe0353f46d64d5355ccaa5f106c2e29a0c6fe2192",
+          "hashAndSummaryVerified": true,
+          "passed": 3,
+          "failed": 0,
+          "ignored": 0,
+          "filteredOut": 125
+        },
+        {
+          "owner": "native_release",
+          "path": ".local/auth-navigation-diagnostics/protocol-object-repair.log",
+          "sha256": "399fb4ec795c2efd4a6f52a34a7954b8ff0d4c8e50f59327b708468892438dd1",
+          "hashAndSummaryVerified": true,
+          "passed": 1,
+          "failed": 0,
+          "ignored": 0,
+          "filteredOut": 127
+        }
+      ],
+      "tests": {
+        "newUnique": 5,
+        "existingUnique": 5,
+        "reviewerExecutions": 0,
+        "firstProtocolEmptyArrayFailureRetained": true,
+        "onlyFailedProtocolTargetRechecked": 1,
+        "authorBinaryHashesReadFromReceiptOnly": true
+      }
+    },
+    "ui": {
+      "sourceCommit": "d636297b156eb671faf6d2c303502982e9115838",
+      "files": [
+        {
+          "path": "client/auth-navigation-diagnostics.ts",
+          "sha256": "c1162c559c81f6d237e7b09e0306405e6305c68c7b749db7a5f4b77732d0eac7"
+        },
+        {
+          "path": "client/components/ConnectionDialog.vue",
+          "sha256": "842eeae4efede27f71dc61e6a9c5f7848595ece616324374551e395b1f6a97c5"
+        },
+        {
+          "path": "client/stores/client.ts",
+          "sha256": "1dab51ed37651d9bde01ae7f579b7d3208874aeda74b7b7eab3d550535543e01"
+        },
+        {
+          "path": "test/phase4/ui/auth-navigation-diagnostics.test.mjs",
+          "sha256": "1c07a5b0cbf2cbf225d0a01a5135ed980887fe96909d78986dcc61e21dca1112"
+        },
+        {
+          "path": "test/phase4/ui/connection-archive.test.mjs",
+          "sha256": "3f8349e8b1e6a0533c3f177c6b03afffb1b00f6f73d772b7dbd597a8b5472a8a"
+        },
+        {
+          "path": "test/phase4/ui/connection-errors.test.mjs",
+          "sha256": "f6dc1b3cefcd8848e237f43639690fbad6b35324b5ef6521fd2c296042ec7b1c"
+        },
+        {
+          "path": "test/phase4/ui/owned-connection-script.test.mjs",
+          "sha256": "183f32b3c723eeaae2dfd714262f4da384c8c1805a993570c5bb7bc5346987dc"
+        },
+        {
+          "path": "test/phase4/ui/first-connection.test.mjs",
+          "sha256": "1e3d3cd297f8baa41fbea7b02c87ada7c27fd97bc9dcebd6bfe481f6d7d4ad37"
+        }
+      ],
+      "sourceHashesVerified": true,
+      "authorReceipt": {
+        "owner": "release_ux",
+        "path": ".local/phase4-auth-diagnostics-ui-01/receipt.json",
+        "sha256": "47897411b27bf0300b18e8e397752aa773e2c4f11b83f7aea28f07d667cafa70"
+      },
+      "authorLogs": [
+        {
+          "owner": "release_ux",
+          "path": ".local/phase4-auth-diagnostics-ui-01/ui-first.log",
+          "sha256": "0f14435a10e2ee9bb9684a03536a236eead5e62fb29df430c53c9bbcdb3efe6f",
+          "hashVerified": true
+        },
+        {
+          "owner": "release_ux",
+          "path": ".local/phase4-auth-diagnostics-ui-01/typecheck-first.log",
+          "sha256": "a92c6c501ddbf338cda1570e5f8546c19a8a484edf0892e96c4510a9eec0e10e",
+          "hashVerified": true
+        }
+      ],
+      "tests": {
+        "authorFirstPassed": 23,
+        "newUnique": 8,
+        "existingAffected": 15,
+        "failed": 0,
+        "typecheckExitCode": 0,
+        "reviewerExecutions": 0
+      }
+    },
+    "rootRecords": {
+      "commit": "6f79405e5f53f60a55c11a6de6e89b178593841b",
+      "files": [
+        {
+          "commit": "6f79405e5f53f60a55c11a6de6e89b178593841b",
+          "path": "docs/phase4/build7-installed-status.md",
+          "sha256": "5def504527815e848f921e9cecbd4628812fd1d49dc51ea192612c64c1d62853"
+        },
+        {
+          "commit": "6f79405e5f53f60a55c11a6de6e89b178593841b",
+          "path": "docs/phase4/visible-public-navigation-keychain-observation.md",
+          "sha256": "b30782222934400e81822c492230f7433807bb7a86c4f7a22c54104c29effe4c"
+        },
+        {
+          "commit": "6f79405e5f53f60a55c11a6de6e89b178593841b",
+          "path": "evidence/phase4/acceptance.json",
+          "sha256": "968ba4e0743827036dc0a7779096fc3b0f45d8bfd6ce84366eddc36732a2c855"
+        },
+        {
+          "commit": "6f79405e5f53f60a55c11a6de6e89b178593841b",
+          "path": "evidence/phase4/build7-owner-menu-restoration.json",
+          "sha256": "64de2729c8b42a16055fce79c71469a9d8f0aa46ccd0aedb48ff42c2f5a1da96"
+        },
+        {
+          "commit": "6f79405e5f53f60a55c11a6de6e89b178593841b",
+          "path": "evidence/phase4/public-visible-navigation-keychain-failure.json",
+          "sha256": "2fb4f49032838255a5940998ee0ec10b7ec1a9e7f742d80bd6bc7cee7938b7e6"
+        }
+      ],
+      "limitedToExplicitlyAllowedSavedMaterials": true,
+      "noBeforeAfterRowsRead": true,
+      "menuGuiAndProcessWitness": "Owner/Root, not reviewer",
+      "imageNotReadByReviewer": true,
+      "rootEvidenceIsNotIndependentRuntimeProof": true
+    },
+    "guide": {
+      "commit": "567e8e4e7812ab8e507b89c2a92436eb30df58c5",
+      "path": "docs/phase4/user/guide.md",
+      "sha256": "5ed1ac3f892fee4129ce02b8f2b745dabb1649f21a9546fc02d6d4357f75431b",
+      "labelsAndCancelledReadSemanticsMatch": true,
+      "notClaimedInstalledInBuild7": true
+    },
+    "build8": {
+      "commit": "691bbf5e4cc25580292563fa793cfbccf4cc545d",
+      "onlyBuildFieldsChanged": true,
+      "oldMatrixExactHistory": true,
+      "allReviewedProductSourcesUnchanged": true,
+      "requiredNotRunCount": 15,
+      "passedCount": 0,
+      "actualCallsUnchanged": true,
+      "modelAllowanceUnchanged": true,
+      "realFeishuFlowCounterUnchanged": true,
+      "localArchiveChecksUnchanged": true,
+      "anonymousCount": 3,
+      "installedBuildRemains": "7",
+      "historySha256": "7bbf5782970faf473d81f9ff8ca8142e7532805a6dc0623edfc47e5b2c6a16b5"
+    }
+  },
+  "reviewedProperties": {
+    "trustedMainLocalOriginBeforeGetter": true,
+    "exactEmptyJsonObject": true,
+    "noExpectedRevisionRequired": true,
+    "currentCachedOwnedAttemptAndWindowGeneration": true,
+    "getterWorkerRpc": false,
+    "getterNativeBump": false,
+    "getterVaultOrDatabase": false,
+    "getterPersistentReceipt": false,
+    "serializableUrlOrAttempt": false,
+    "normalizedHostOnlySha256": true,
+    "boundedFirstLatestAndU16Saturation": true,
+    "cancelKeepsSameAttemptButClosesCallbacks": true,
+    "newAttemptOrClearDropsOld": true,
+    "originalLifecyclePrefixByteIdentical": true,
+    "originalStartAndNavigationPolicyUnchanged": true,
+    "codexIncognitoPopupDownloadPermissionUnchanged": true,
+    "uiStrictDecoderAndCoherence": true,
+    "uiManualReadOnly": true,
+    "uiRejectsLateResponsesAndErrors": true,
+    "uiClearsOnContextCloseFoldDisposeAndNewRead": true,
+    "uiSnapshotAbsorption": false,
+    "uiDiagnosticConflictRefresh": false,
+    "uiAutomaticConnectionOrRetry": false
+  },
+  "titleRaceSourceReview": {
+    "conclusion": "No demonstrated replacement-window retitle path in the pinned synchronous UI callback; not an OS race experiment",
+    "dependencies": [
+      {
+        "cacheAlias": "release:.local/cargo-home/registry/src/<registry>",
+        "path": "wry-0.57.3/src/wkwebview/class/wry_navigation_delegate.rs",
+        "lines": "43,50-57",
+        "sha256": "910165f5234cef00bf32f2164423998473644d1e9af2d2624452af08cc5a6803"
+      },
+      {
+        "cacheAlias": "release:.local/cargo-home/registry/src/<registry>",
+        "path": "wry-0.57.3/src/wkwebview/navigation.rs",
+        "lines": "64-101",
+        "sha256": "d8b300068ab5f3772ba61a2c3886693dfe022c5b547fae214b29c993e91eb153"
+      },
+      {
+        "cacheAlias": "release:.local/cargo-home/registry/src/<registry>",
+        "path": "tauri-runtime-wry-2.12.5/src/lib.rs",
+        "lines": "259-274,2080-2084,3377,4823-4828",
+        "sha256": "1081ef0edb2f6f6cbf38703d48c44fdf6888335d50bd82dc23b9919dbc076b60"
+      },
+      {
+        "cacheAlias": "release:.local/cargo-home/registry/src/<registry>",
+        "path": "tauri-2.12.3/src/lib.rs",
+        "lines": "603-609",
+        "sha256": "fda874d750f7ce7959b5914707257ebd49b4a619d2e1c23c74b52821371c2bd0"
+      },
+      {
+        "cacheAlias": "release:.local/cargo-home/registry/src/<registry>",
+        "path": "tauri-2.12.3/src/manager/mod.rs",
+        "lines": "673-675",
+        "sha256": "6e39aff7d45d40f163a26f2b9484f1aab6977209762204a0650b9d3ad9636793"
+      }
+    ],
+    "frameworkCallbackMainThreadOnly": true,
+    "productHandlerHasNoYield": true,
+    "titleUsesRetrievedWindowId": true,
+    "osExperimentPerformed": false
+  },
+  "preservedSavedMaterialFacts": {
+    "approvedSources": [
+      {
+        "owner": "root",
+        "path": ".local/phase4-acceptance/keychain-metadata-diagnosis-01/environment-comparison.json",
+        "sha256": "03747aaaf040070fcfd98d7780447fd0a4ce7dbf3f4aba1d14c79c0506d5306e"
+      },
+      {
+        "owner": "root",
+        "path": ".local/phase4-acceptance/keychain-metadata-diagnosis-01/production-native-parent-boundary.json",
+        "sha256": "44132ba1f4b80054fdf259b953d728732093a72f14f6b9e0a8a781d15158991f"
+      },
+      {
+        "owner": "root",
+        "path": ".local/phase4-acceptance/build7-owner-lifecycle-01/comparison.json",
+        "sha256": "5ccc4049d8c5c885e162dfdf708c52ba199e3b2f65802ddb38ae1fc2fed7e5af"
+      },
+      {
+        "owner": "root",
+        "path": ".local/phase4-acceptance/build7-owner-lifecycle-01/owner-menu-and-process-observation.json",
+        "sha256": "80d480ccf2be151dcf8f792b5fd9cb54c31cd426d2e3a03719863d40028c0bf4"
+      },
+      {
+        "owner": "release_ux",
+        "path": ".local/phase4-visible-public-nav-01/v2/runtime-result.json",
+        "sha256": "76faf08440b519ab77477b6a58025507dfbd53cbb6c3b03c829c1b255531d1a2"
+      }
+    ],
+    "approvedSourceHashesMatched": true,
+    "menuDatabaseCount": 3,
+    "menuTableCount": 33,
+    "menuSavedComparisonChangesEmpty": true,
+    "paused": true,
+    "agentEnabled": false,
+    "historicalModels": 1,
+    "unknownFrozenTokens": 11200,
+    "menuNotPromotedToSleepOrWholeLifecycle": true,
+    "liveNotColdClaimed": true,
+    "visibleProbeFinished": false,
+    "visibleProbeDeniedActionLocated": false,
+    "visibleProbeExitCode": null,
+    "actualPastTargetStillUnknown": true,
+    "hostMetadataDefaultAndSearchPresent": true,
+    "privateDiagnosticMetadataNoDefaultAndZeroSearch": true,
+    "keychainItemOrSecretQueries": 0,
+    "keychainMutations": 0,
+    "metadataNotItemAccessProof": true,
+    "productionInfoLSEnvironmentAbsentPerSavedCheck": true,
+    "productionSamePopupOrUniqueCauseNotProven": true,
+    "anonymousPublicProbesCumulative": 3,
+    "realCountersAndPriorMatrixStatusesNotPromotedIn6f79405": true
+  },
+  "reviewerToolingObservation": {
+    "operation": "saved JSON consistency script",
+    "firstAttempt": "Explicit /usr/bin/git selected the Xcode shim and returned 69",
+    "correction": "Used the already available git executable for the same saved-source reads",
+    "licenseAccepted": false,
+    "environmentChanged": false,
+    "behavioralTest": false,
+    "retainedInToolTranscript": true
+  },
+  "reviewerActions": {
+    "authorTestsRerun": 0,
+    "newBehaviorTests": 0,
+    "systemQueries": 0,
+    "appOrGuiStarts": 0,
+    "sdkExecutions": 0,
+    "networkOrPublicProbes": 0,
+    "liveProfileDatabaseReads": 0,
+    "credentialVaultOrKeychainReads": 0,
+    "signingOrInstallation": 0
+  },
+  "limitations": [
+    "Source and existing-log review only; no new runtime or real authorization result.",
+    "Cannot recover exited build6/build7 rejected target or frame.",
+    "Public callback does not expose frame; a host digest never authorizes navigation.",
+    "System Item mechanism research belongs to A; saved GUI/OS observations belong to Owner/Root.",
+    "All consumed flow/archive/model budgets and actual acceptance gaps remain; this review grants no future real operation."
+  ]
+}

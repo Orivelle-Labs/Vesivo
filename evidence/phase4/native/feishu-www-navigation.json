@@ -1,0 +1,170 @@
+{
+  "schemaVersion": 1,
+  "case": "feishu_www_navigation",
+  "status": "implemented_targeted_offline_checks_passed",
+  "nonAuthor": false,
+  "independentReview": "pending",
+  "baseCommit": "f2309872a168f2b91b448967a55faaa51481eb09",
+  "sourceCommit": "7e6fd88c554369868e82b5579c7e91199d42299f",
+  "sourceSha256": "91ee2b2f413094384ff2165785d09673c01c0407d81d0f94d8b17a3d6e5294eb",
+  "productionDelta": "One exact www.feishu.cn host in Feishu clean-HTTPS follow-up navigation only.",
+  "diagnosticSchemaVersion": 1,
+  "diagnosticSchemaUnchanged": true,
+  "classificationTableIsNotTheAllowlist": true,
+  "unchangedSourceSha256": {
+    "src-tauri/src/auth_navigation.rs": "0cf2295f3e11ceaf58a96c90e0c175976b1600e77069432f1d0df04c9bd1c1b0",
+    "src-tauri/src/lib.rs": "f7fd3b883ad552c821a3cba42a57b5cfe9da040edf798a0078eaddc2f9dc1526",
+    "src-tauri/src/protocol.rs": "aa9dbd4f4af4127d391d3cbbd8878597b04bed89807bc0f98f63103bc465ddae",
+    "shared/ipc.ts": "b3f720e0e1bfd75e814c6c2cfc6212667b65d2bf1fb1970ea57f5b5bc167b505"
+  },
+  "preservedBoundaries": [
+    "Initial Feishu authorization URL validation",
+    "Codex start/navigation/callback rules",
+    "trusted main/local IPC origin",
+    "userinfo and nondefault port rejection",
+    "about/data/blob/file/custom scheme rules",
+    "remote IPC prohibition",
+    "incognito window, popup/download/permission denial",
+    "current attempt/window generation guards",
+    "Feishu DPoP, application, identity and scope requirements"
+  ],
+  "evidenceChain": {
+    "observedClassificationProvenance": "Root reported the build8 production UI classification; A did not inspect a private URL, raw flow log, profile or full RPC response.",
+    "observedRejectedCount": 1,
+    "observedSchemeClass": "https",
+    "observedHostClass": "other",
+    "observedReason": "host",
+    "observedFrame": "not_exposed",
+    "observedHostSha256Prefix": "a640a9cc8fe0",
+    "candidateHost": "www.feishu.cn",
+    "candidateHostSha256": "a640a9cc8fe05b5a09909a69e10d77da9012c7e7d02e9fee113d02302ce32673",
+    "hashInput": "ASCII normalized host only; no scheme/authority/path/query/fragment/userinfo.",
+    "onlyPrefixMatched": true,
+    "actualFullDigestAvailable": false,
+    "actualOriginalTargetOrPathOrFrameKnown": false,
+    "candidateSource": "Official authentication/account URLs listed below; no inferred wildcard or synthesized subdomain.",
+    "accountHostIsNotAuthExclusive": true,
+    "officialHostDoesNotAuthorizeAnyNewScopeOrIdentity": true
+  },
+  "primarySources": [
+    {
+      "url": "https://www.feishu.cn/hc/zh-CN/articles/335787416164-%E7%AE%A1%E7%90%86%E5%91%98%E9%85%8D%E7%BD%AE-saml-2.0-sso-%E7%99%BB%E5%BD%95-%E4%BB%A5-google-workspace-idp-%E4%B8%BA%E4%BE%8B",
+      "title": "管理员配置 SAML 2.0 SSO 登录（以 Google Workspace IdP 为例）",
+      "publisher": "Feishu Help Center",
+      "retrievalDate": "2026-11-26",
+      "readableVia": "A observed official indexed search excerpt in a combined web search batch; not downloaded page body.",
+      "queryBatch": [
+        {
+          "q": "\"配置企业内网防火墙域名和 IP 白名单\" feishu",
+          "domains": [
+            "feishu.cn"
+          ]
+        },
+        {
+          "q": "\"豆包飞书账号服务须知\" 登录",
+          "domains": [
+            "feishu.cn",
+            "doubao.com"
+          ]
+        },
+        {
+          "q": "\"飞书\" \"登录\" \"https://\" \"passport\" 域名",
+          "domains": [
+            "feishu.cn",
+            "open.feishu.cn"
+          ]
+        }
+      ],
+      "shortObservedSupport": "ACS 网址：https://www.feishu.cn/suite/passport/authentication/idp/saml/call_back",
+      "authorSubsequentDirectOpen": "0 readable lines",
+      "supports": "The exact host is used in an official Feishu SAML login configuration.",
+      "doesNotSupport": "The original CLI redirect path, frame or requiredness of this particular visit."
+    },
+    {
+      "url": "https://www.feishu.cn/hc/zh-CN/articles/604638197917-%E9%82%AE%E7%AE%B1%E7%99%BB%E5%BD%95%E5%B8%B8%E8%A7%81%E9%97%AE%E9%A2%98",
+      "title": "邮箱登录常见问题",
+      "publisher": "Feishu Help Center",
+      "retrievalDate": "2026-11-26",
+      "readableVia": "A observed official indexed search text in a combined web search batch; no raw HTML saved.",
+      "queryBatch": [
+        {
+          "q": "\"www.feishu.cn\" \"网页版\" \"登录\"",
+          "domains": [
+            "feishu.cn",
+            "open.feishu.cn"
+          ]
+        },
+        {
+          "q": "\"www.feishu.cn\" \"OAuth\" 登录",
+          "domains": [
+            "feishu.cn",
+            "open.feishu.cn"
+          ]
+        },
+        {
+          "q": "\"www.feishu.cn\" \"统一账号\" 登录",
+          "domains": [
+            "feishu.cn",
+            "open.feishu.cn"
+          ]
+        }
+      ],
+      "shortObservedSupport": [
+        "企业成员登录飞书账号即可使用邮箱",
+        "www.feishu.cn/mail"
+      ],
+      "authorDirectOpen": "Not performed; source used was the indexed result.",
+      "supports": "The exact host carries a Feishu account-based web service; it is not authentication-exclusive.",
+      "doesNotSupport": "A fixed CLI OAuth redirect chain."
+    }
+  ],
+  "primaryRetrievalLimitations": {
+    "excerptProvenance": "A transcription of short actually observed web-search output, not a raw downloaded page or an independently frozen HTML response.",
+    "rootReportedDirectRetrieval": "Root reported empty/image direct opens and zero results for exact-ID searches; no claim that Root obtained the page body.",
+    "searchReproducibility": "The query batches and exact URLs are recorded, but later searches may return different or no indexed text."
+  },
+  "pinnedCliSourceLimits": {
+    "commit": "ac22a60a23d66c37d43a7ec6d9e99b99a4320356",
+    "appRegistration": "https://github.com/larksuite/cli/blob/ac22a60a23d66c37d43a7ec6d9e99b99a4320356/internal/auth/app_registration.go#L162",
+    "deviceFlow": "https://github.com/larksuite/cli/blob/ac22a60a23d66c37d43a7ec6d9e99b99a4320356/internal/auth/device_flow.go#L135",
+    "observation": "App registration constructs ep.Open/page/cli; user OAuth accepts server verification_uri(_complete). These client sources do not enumerate the later web redirect path."
+  },
+  "tests": {
+    "command": "cargo test --manifest-path src-tauri/Cargo.toml --offline --locked --lib lifecycle::tests:: -- --nocapture",
+    "passed": 5,
+    "failed": 0,
+    "ignored": 0,
+    "filteredOut": 124,
+    "newUnique": 1,
+    "existingUnique": 4,
+    "newCasePositiveUrls": 2,
+    "newCaseNegativeUrls": 9,
+    "firstFailure": null,
+    "firstRunLog": ".local/feishu-www-navigation/first.log",
+    "logSha256": "6a65e4b46f61957212d2acdf9e15dd65178ec7463bbd931d0b8a457c3edc9679",
+    "testBinarySha256": "cfd301578ee45a2e46ea7dcbf922f97b1f0a5fbcbf3de34d1033f16ed350e437",
+    "diagnosticMatrixRepeated": false,
+    "compileOnlyCountedAsTests": false
+  },
+  "testEnvironment": {
+    "developerDir": "/Library/Developer/CommandLineTools",
+    "cargoHome": ".local/cargo-home",
+    "cargoTargetDir": ".local/target",
+    "tmpDir": ".local/tmp",
+    "clangModuleCachePath": ".local/clang-module-cache",
+    "offline": true,
+    "locked": true
+  },
+  "notRun": [
+    "App or GUI",
+    "SDK or actual OAuth/device-registration flow",
+    "public navigation probe",
+    "Keychain or host configuration access",
+    "real identity/message/model/business action",
+    "signing, packaging or installation",
+    "unrelated diagnostic/Rust/UI regressions"
+  ],
+  "actualRoutePassClaimed": false,
+  "pastTargetRecoveredClaimed": false,
+  "realFlowAuthorizationChanged": false
+}

@@ -1,0 +1,180 @@
+{
+  "schemaVersion": 1,
+  "phase": 4,
+  "evidenceType": "independent_private_build4_installer_source_review",
+  "status": "passed_in_bounded_source_scope",
+  "reviewer": "release_ux_agent_C",
+  "sourceAuthor": "root_agent",
+  "independentOfOperatorAuthor": true,
+  "reviewMethod": "read_only_source",
+  "recordedAt": "2026-11-25T12:06:26.751Z",
+  "branch": "feature/vesivo-build4-installer-review",
+  "reviewerParent": "346e80d15c824bc54f2f95cbe304889a8c7bf247",
+  "sourceFreeze": {
+    "commit": "8000904bf4e0347bd430bd9fc6d607c97171aa23",
+    "tree": "25d156ada20a3ba1b9c1c6027a48534b39dfa998",
+    "reportedByPrimary": true
+  },
+  "operatorInitial": {
+    "path": ".local/phase4-acceptance/install-build4.mjs",
+    "sha256": "fb8557bcb8160dba56673a891da91145e408cbb70a09e3dca1765dd88bb9fc18",
+    "bytes": 4458,
+    "lines": 49,
+    "unexecutedReviewerCopy": ".local/phase4-build4-installer-review/operator-first.mjs"
+  },
+  "auxiliarySource": {
+    "commit": "8000904bf4e0347bd430bd9fc6d607c97171aa23",
+    "path": "tools/phase4/integrity.mjs",
+    "sha256": "8854b95d116bcce7cc87b2846ecf98a86f0b0210378f7cdc4c98ea2e8a96d6b2",
+    "inspectionOnly": true,
+    "executed": false
+  },
+  "initialFindings": [
+    {
+      "id": "C-I-01",
+      "severity": "required_precondition",
+      "status": "closed_by_fixed_source_review",
+      "lines": [
+        14,
+        17
+      ],
+      "finding": "Installed-App process prefixes do not alone cover the optional owned external Codex process.",
+      "primaryPlannedResolution": "Bind fixed-instance no-owned-Codex actions/ledger and normal-quit convergence receipts, recheck installed Native/worker zero; no host Codex scan or cleanup."
+    },
+    {
+      "id": "C-I-02",
+      "severity": "required_precondition",
+      "status": "closed_by_fixed_source_review",
+      "lines": [
+        34,
+        36
+      ],
+      "finding": "Prepared backup Boolean assertions do not establish that the complete reviewed backup inventory remains present and non-aliased.",
+      "primaryPlannedResolution": "Bind prepared/inventory file hashes and compare complete current backup byte inventory; no repeated database query."
+    },
+    {
+      "id": "C-I-03",
+      "severity": "bounded_cleanup_robustness",
+      "status": "closed_by_fixed_source_review",
+      "lines": [
+        40,
+        49
+      ],
+      "finding": "Attach can have side effects before command completion or log write; the late mounted flag can omit cleanup.",
+      "primaryPlannedResolution": "Mark attempted before attach, inspect only the fixed mountpoint and perform bounded detach while retaining the first error."
+    }
+  ],
+  "verifiedInitialSourceProperties": {
+    "explicitReviewedArtifactBinding": true,
+    "readonlyFinalDmg": true,
+    "dittoPreservesResourceAndExtendedAttributes": true,
+    "noQuarantineRemovalCommand": true,
+    "stagedStrictInspectionAndSealedFilesComparison": true,
+    "sameFilesystemOldAppRenameBeforeNewApp": true,
+    "newRenameFailureAttemptsOldAppRestore": true,
+    "noAuthModelOrDataClearCommands": true
+  },
+  "primaryRuntimeClaimsNotIndependentlyRechecked": [
+    "Fixed build3 instance had no owned Codex start/detect/login/inspect and normal quit reached the existing convergence gate.",
+    "Cold backup contents were checked before this operator source review."
+  ],
+  "finalReview": {
+    "operator": {
+      "path": ".local/phase4-acceptance/install-build4.mjs",
+      "sha256": "92aac8fd0d5909b21dcf0b7971b05865af684d980fd9a301deea33c9897b12ef",
+      "bytes": 7508,
+      "lines": 83,
+      "executedByReviewer": false
+    },
+    "bindingSha256": "38ef9fd5127c470ddf824067f803de5f1bd9b35bb19bb96500c3c5d64c3a9b51",
+    "binding": {
+      "schemaVersion": 1,
+      "createdAt": "2026-11-25T11:57:47.284Z",
+      "sourceCommit": "8000904bf4e0347bd430bd9fc6d607c97171aa23",
+      "sourceTree": "25d156ada20a3ba1b9c1c6027a48534b39dfa998",
+      "version": "1.0.0",
+      "buildNumber": "4",
+      "nativeSha256": "112b52983552dcfd2545c74376d31404303284ce3025a872d17138c045e5f223",
+      "manifestSha256": "b5449eabd0ce38e7f7b57e13c970a182b0bfa97310ee6d99c1dbbdbb66c2d6f4",
+      "dmgSha256": "7a11a6d2144fa6783d00649dfcbc5acc74bddccaa69ebaadb55d239db3876cc8",
+      "artifactReceiptSha256": "0f219d521032a32fb88244f2b092f76a71286fce84f4d2921229f831e09d67e7",
+      "coldBackupPreparedSha256": "250724832db4b7cf846c6aa7997ca983fe6b51e3aaa2b823b5ffe20f7afe9b4a",
+      "coldBackupInventorySha256": "729cdac0612bfaa564fb923912cdb7615b90cab166fd6dfd0a66aae96cb17fd6",
+      "normalQuitReceiptSha256": "85e2a71c98d4750550563a4a31e4bda60dc750f684df6d5668ef1817967ae403",
+      "controlledActionsLedgerSha256": "ca69674cf6b3fd93465e7490c4f0daa6e42914ac3590e9b32746b49b4a8fbf36",
+      "noOwnedCodexStartedInThisFixedInstance": true,
+      "processEvidenceScope": "Fixed controlled build3 run only: known actions never started Codex; normal GUI quit acknowledged with native/worker absent. Not a generic host SDK process inventory.",
+      "newAuthorizationFlows": 0,
+      "newModelCalls": 0
+    },
+    "preconditionReceiptDigestsVerified": true,
+    "backupDirectoryObserved": {
+      "exists": true,
+      "isDirectory": true,
+      "isSymlink": false,
+      "realPathMatches": true
+    },
+    "fullCurrentBackupInventoryReadByReviewer": false,
+    "normalQuitReceiptObservation": {
+      "action": "normal GUI Cmd-Q; no signal or clear",
+      "settlementObserved": true,
+      "remainingOwnedProcesses": [],
+      "source": "Primary receipt, not a new process query by reviewer"
+    },
+    "codexCountsFromBoundPrimaryLedger": {
+      "codexLoginAttemptsStarted": 0,
+      "codexDetectionsStarted": 0,
+      "codexInspectionsStarted": 0
+    },
+    "preparationDatabaseValidationAttributedToPrimary": true,
+    "observedSourceResolutionLines": {
+      "C-I-01": [
+        50,
+        59
+      ],
+      "C-I-02": [
+        45,
+        49
+      ],
+      "C-I-03": [
+        63,
+        83
+      ]
+    },
+    "openSubstantiveBlockers": 0,
+    "scope": "Operator source and approved precondition receipts only; actual candidate inspection is separate."
+  },
+  "reviewerActualActions": {
+    "installerExecutions": 0,
+    "syntaxChecksOrTests": 0,
+    "candidateArtifactReads": 0,
+    "mounts": 0,
+    "signOrResign": 0,
+    "appOrSdkLaunch": 0,
+    "hostProcessQueries": 0,
+    "databaseReads": 0,
+    "hostSdkConfigurationReads": 0,
+    "keychain": 0,
+    "systemSettingsChanges": 0,
+    "approvedPreconditionReceiptReads": true,
+    "backupRootMetadataOnly": true
+  },
+  "acceptancePromoted": false,
+  "limitations": [
+    "Private unexecuted operator source review only; not actual installation or final artifact verification.",
+    "Final candidate source/hash binding will be reviewed only after primary reports sealing complete.",
+    "Prior primary observations remain attributed to their owning receipts."
+  ],
+  "documentation": {
+    "path": "docs/phase4/user/build4-installer-independent-review.md",
+    "sha256": "cac534f40b81406fb4d975914aa1930254631a26ccd762185d4e1f01b2877bdb"
+  },
+  "primarySubsequentDisposition": {
+    "build4InstallationPerformed": false,
+    "build4InstallationWillNotProceed": true,
+    "reason": "Subsequently confirmed saved-configuration recovery path gap outside this static/source review scope.",
+    "successor": "build5/candidate-06 planned",
+    "successorArtifactStaticReviewNotPerformed": true,
+    "preservesThisBoundedResult": true
+  }
+}

@@ -1,0 +1,88 @@
+{
+  "schemaVersion": 1,
+  "scope": "independent-in-memory-review-of-six-cold-build7-json-records",
+  "reviewer": "B",
+  "nonAuthorOfCaptureOrRootComparators": true,
+  "branchBase": "c3c3d2edfca1e185da72e93e6530e43915263963",
+  "blockingOpenWithinDataPreservationScope": 0,
+  "inputScopeExpanded": false,
+  "sources": [
+    { "path": ".local/phase4-acceptance/owned-build7-upgrade/after.json", "sha256": "a0ac8dd4d37b7439a41ea2f1ad2bbb83e3066fa4325a5a46e632025e47fbae68", "role": "baseline saved snapshot" },
+    { "path": ".local/phase4-acceptance/owned-build7-real-01/after-normal-quit.json", "sha256": "2008b279211896125a520175d50210f48ea4e45c36d6d5944fc3dff2ffd1478f", "role": "saved post-quit snapshot" },
+    { "path": ".local/phase4-acceptance/owned-build7-real-01/post-cancellation-preservation.json", "sha256": "7f3f521d485e1ee18c91259d18bea93f5ae0ce763469f2758bce853805565b2d", "role": "Root corrected comparison" },
+    { "path": ".local/phase4-acceptance/owned-build7-real-01/capture-comparison-first-failure.json", "sha256": "7ccbf4ca48d618b46a319286f9406ecc43018f56f69847ba81a09f2cb20aa510", "role": "first capture-comparison failure retained" },
+    { "path": ".local/phase4-acceptance/owned-build7-real-01/saved-comparison-first-failure.json", "sha256": "92d4bc7773ae4dee008142ee161f65ca868accf11f41a0180e70cced832a3b68", "role": "first saved-comparison failure retained" },
+    { "path": ".local/phase4-acceptance/owned-build7-real-01/navigation-failure-and-quit.json", "sha256": "11dc85575ec5279381f101a6678dbcdb6af614747cd060d979a18e4e0fe5c789", "role": "Root reported runtime observations; not repeated by reviewer" }
+  ],
+  "comparison": {
+    "method": "JSON parse in memory; object keys normalized, primitive values and stored JSON strings preserved, table row-array order retained; no row or identifier is included here",
+    "databaseAliasesOnly": ["client", "native", "messages"],
+    "databaseCount": 3,
+    "tableCount": 33,
+    "tableCounts": { "client": 21, "native": 7, "messages": 5 },
+    "availableSchemaMatches": true,
+    "schemaScope": "snapshot marker, DB userVersion, table sets and available populated-row column shapes; no DDL/index/trigger data present",
+    "onlyChangedTables": ["client.requests", "client.settings", "native.pending_credentials"],
+    "onlyChangedSettings": ["connection", "revision", "preparationArchives"],
+    "revisionIncreased": true,
+    "allOtherRowsAndSettingsValueExact": true,
+    "archive": {
+      "before": 1,
+      "after": 2,
+      "oldValueExactPrefixPreserved": true,
+      "oneNewRecordExactFieldSet": true,
+      "matchesPreviousStoppedAttemptSessionProfileConfigOauth": true,
+      "recoveryStage": "awaiting_browser",
+      "remoteOutcome": "unknown",
+      "timestampWithinSavedSnapshotInterval": true
+    },
+    "requests": { "before": 48, "after": 52, "oldRowsExact": true, "newMethods": ["connection.archivePreparation", "connection.start", "connection.openBrowser", "connection.cancel"] },
+    "pendingCredentials": { "before": 2, "after": 3, "oldRowsExact": true, "newRowMatchesCurrentAttempt": true, "vaultValuesReadOrCompared": false },
+    "currentPreparationStoppedOwnedUnverified": true,
+    "summary": { "paused": true, "agentEnabled": false, "modelCallCount": 1, "taskCount": 1, "policyUnknownFrozenTokens": 11200, "callReservedTokens": 11200 },
+    "rootSummaryAndSourceHashesMatch": true,
+    "rootChangedTableAndSettingNamesMatch": true
+  },
+  "rootComparatorProvenance": {
+    "firstCaptureComparisonExitCode": 1,
+    "firstCaptureAssertionMentionsPrototype": true,
+    "reportedActiveModelValuesMatchBothSavedSnapshots": true,
+    "originalPrototypeDifferenceRepresentableInSavedJson": false,
+    "secondSavedComparisonExitCode": 1,
+    "secondFailureDocumentsPreparationArchivesExpectation": true,
+    "firstFailuresPreserved": true,
+    "capturedSnapshotHashMatchesExistingPostQuitJson": true,
+    "rootRecordsSayCorrectionsOnlyParsedSavedJson": true,
+    "reviewerReplayedCaptureOrOriginalFailure": false,
+    "preservedOperatorReferenceFollowed": false
+  },
+  "reportedRuntimeBoundary": {
+    "actor": "Root",
+    "reviewerIndependentlyObservedGuiOrOs": false,
+    "remainingOwnedProcessesReported": 0,
+    "appExitCode": null,
+    "appExitZeroClaimed": false,
+    "newIdentityModelMessageCodexToolBusinessWriteReported": 0,
+    "ownerCredentialEntryObservedReported": false,
+    "rejectedTargetKnown": false,
+    "cumulativeLocalArchiveChecksReported": 3,
+    "cumulativeFeishuFlowsReported": 5,
+    "identityPriorAndCeilingReported": [12, 14],
+    "modelPriorAndCeilingReported": [1, 8],
+    "wholeLoginModelOrUpgradePassClaimed": false
+  },
+  "reviewerOutputBoundary": {
+    "initialStructureInspectionIncident": "one private database-key summary suffix appeared in tool output; no data rows or secure values printed",
+    "correction": "subsequent output uses only fixed database aliases, aggregate counts and boolean checks",
+    "identifierIncludedInPublicRecordOrUsedToDerivePublicFields": false,
+    "zeroIdentifiersAcrossAllPriorToolOutputClaimed": false
+  },
+  "reviewerActions": {
+    "coldExistingJsonFilesRead": 6,
+    "liveDatabaseProfileOrVaultReads": 0,
+    "additionalLogsOrOperatorFilesRead": 0,
+    "appSdkProcessQueryNetworkOrTestRuns": 0,
+    "sourceSnapshotFilesChanged": 0,
+    "productionChanges": 0
+  }
+}

@@ -1,0 +1,35 @@
+{
+  "schemaVersion": 1,
+  "phase": 4,
+  "scopeId": "phase4-self-signed-20261125",
+  "sourceCommit": "176ccd04bd3d0eca0bb870308a39c190fba057ce",
+  "sourceTree": "67ebf74460433312471be1945235c543838b9fad",
+  "version": "1.0.0",
+  "buildNumber": "8",
+  "nativeSha256": "9c92ecc0c264fe8686a6fd1ed806fc1e9a2f871f5fc01f3e793386097f30eb9e",
+  "manifestSha256": "2fccee91b9a15a0ef93adefcddf58607b3c94e0654dfc254f3c3b30655bde6a0",
+  "dmgSha256": "e0137f7c4fd79c0f44894be63c1966290c605dc5bd48bdd21843aa6d66154025",
+  "actual": true,
+  "simulated": false,
+  "artifact": {
+    "receipt": ".local/phase4-self-signed/candidate-09/artifact.json",
+    "sha256": "8e964c50138ab145f9c575af19e42a4117946502cf608dd1c1e5063bc2540d07"
+  },
+  "caseId": "documentation",
+  "status": "passed",
+  "sources": [
+    "static"
+  ],
+  "guideSha256": "5ed1ac3f892fee4129ce02b8f2b745dabb1649f21a9546fc02d6d4357f75431b",
+  "noticesSha256": "7ee5399b8bab900093df1bb0806cd6521b15b9ba4259fa36506571313fd3d7f4",
+  "frozenGuideMatchesBundledBytes": true,
+  "sourceReview": {
+    "path": "evidence/phase4/backend/auth-navigation-diagnostics-independent.json",
+    "sha256": "56f333096a8f75c976e100cb1a41d9e70ec168f46e5d9901f3ed786e23e18ac1"
+  },
+  "independentStaticReceipt": {
+    "path": "evidence/phase4/ui/candidate-09-independent-static.json",
+    "sha256": "b3e435bb77260304611c739feec48bfe7542ff20a13b442600ca142685e0fbb9"
+  },
+  "ordinaryUserGuide": "docs/phase4/user/guide.md"
+}

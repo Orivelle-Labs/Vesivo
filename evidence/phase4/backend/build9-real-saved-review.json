@@ -1,0 +1,361 @@
+{
+  "schemaVersion": 1,
+  "phase": 4,
+  "reviewType": "non_author_existing_real_build9_materials_only",
+  "status": "passed_scoped_saved_material_review",
+  "nonAuthor": true,
+  "reviewer": "B",
+  "baseCommit": "4681c1195e83aeece952cd78815db5dc9f607940",
+  "blockingOpen": 0,
+  "findings": [],
+  "privateInputCount": 19,
+  "privateInputs": [
+    {
+      "owner": "Root",
+      "path": ".local/phase4-acceptance/owned-build9-upgrade/after.json",
+      "sha256": "fb51ae28ece00467006c8b737abaf2f6f3bda5355ee5aa09879603a4515c3c12"
+    },
+    {
+      "owner": "Root",
+      "path": ".local/phase4-acceptance/owned-build9-real-02/expiry-and-config-preservation.json",
+      "sha256": "814ceb479f65b35eeff6974dfbd0482e866ea1fe851e1f1019be290f19fe7646"
+    },
+    {
+      "owner": "Root",
+      "path": ".local/phase4-acceptance/owned-build9-real-03/identity-binding-check.json",
+      "sha256": "2924121fabf9745c7a782995ce9f39855115a15056fe8a5d2b544e8122fa7c64"
+    },
+    {
+      "owner": "Root",
+      "path": ".local/phase4-acceptance/owned-build9-real-03/authorization-result.json",
+      "sha256": "37595f3192c9082d48173d5aaf670fba3fd8bf765b7e124ff6d73a7eb78bee16"
+    },
+    {
+      "owner": "Root",
+      "path": ".local/phase4-acceptance/owned-build9-real-03/baseline-result.json",
+      "sha256": "7d2da53e7de27196232b8d02c774e928ab9bd99cb1353997be764e61898aee34"
+    },
+    {
+      "owner": "Root",
+      "path": ".local/phase4-acceptance/owned-build9-real-03/api-preflight-paused.json",
+      "sha256": "20698f130b15c7c64487588ef10992ebdc5c38788cb6103ee74a5134e925a6bc"
+    },
+    {
+      "owner": "Root",
+      "path": ".local/phase4-acceptance/owned-build9-real-03/codex-startup-failure.json",
+      "sha256": "cf0e037669796431eb123cc2c7b80c229b71aa098886dc944c894a339956922d"
+    },
+    {
+      "owner": "Root",
+      "path": ".local/phase4-acceptance/owned-build9-real-03/end-gui-observation.json",
+      "sha256": "4914e9e0e3c07b6cccc18cd1bd74219637f00f2f7db23641890543dd59df0525"
+    },
+    {
+      "owner": "Root",
+      "path": ".local/phase4-acceptance/owned-build9-real-03/normal-quit.json",
+      "sha256": "09c0d99dd1fe75ae932cd8e4fff8286bc93825322e2e5b1d479da6c3a7dde2d2"
+    },
+    {
+      "owner": "Root",
+      "path": ".local/phase4-acceptance/owned-build9-real-03/normal-quit-sdk-ownership-refinement.json",
+      "sha256": "2fcd5dc9255f43ff70f0c80df09a4a21f080fb569ffdfcf5a6398b3d5441b079"
+    },
+    {
+      "owner": "Root",
+      "path": ".local/phase4-acceptance/owned-build9-real-03/after-normal-quit.json",
+      "sha256": "186a2b5514ca61c0c30f174aef67de5f7971122082e866f04c04113ee2ef0b70"
+    },
+    {
+      "owner": "Root",
+      "path": ".local/phase4-acceptance/owned-build9-real-03/post-real-preservation.json",
+      "sha256": "4c0138224f1d1b8d74e2a9aea98a2008afdd91f3afe088346fbf9ebfeedf378e"
+    },
+    {
+      "owner": "Root",
+      "path": ".local/phase4-acceptance/owned-build9-real-03/backup-scope-boundary.json",
+      "sha256": "490d03484984c1a73ea74466b1d930cde04df33d6325563334fac3ba3d1b5559"
+    },
+    {
+      "owner": "Root",
+      "path": ".local/phase4-acceptance/owned-build9-real-03/cold-source-inventory.json",
+      "sha256": "4087ca206c7b866f19d7016bdf95e75932b7b311cbac6a739d8974a54d1d5902"
+    },
+    {
+      "owner": "Root",
+      "path": ".local/phase4-acceptance/owned-build9-real-03/cold-backup-inventory.json",
+      "sha256": "9521752d5e976cdc4edb5b56535ca31e1cee6a036a1adfad1ee0fd0dfa954488"
+    },
+    {
+      "owner": "Root",
+      "path": ".local/phase4-acceptance/owned-build9-real-03/capture.stderr",
+      "sha256": "f84936fc5d17186064b24889876518fffe1c8da3e11e3486d8e9c756bd1c88fe"
+    },
+    {
+      "owner": "Root",
+      "path": ".local/phase4-acceptance/owned-build9-real-03/capture-corrected.stderr",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "owner": "Root",
+      "path": ".local/phase4-acceptance/owned-build9-real-03/first-capture-operator.mjs",
+      "sha256": "44e3cb5214fd4e91abb8eeceedfe6089bd524cad50cc930eec6fca984dd6175d"
+    },
+    {
+      "owner": "Root",
+      "path": ".local/phase4-acceptance/capture-build9-real-final.mjs",
+      "sha256": "58bb93587bd7ce3a4978b45cb30b2befb652c2e11b80ca61ef1f63103dccffef"
+    }
+  ],
+  "snapshotComparison": {
+    "performedInMemoryOnSavedJson": true,
+    "liveOrBackupDatabaseOpenedByReviewer": false,
+    "databaseCount": 3,
+    "tableCounts": {
+      "client": 21,
+      "native": 7,
+      "messages": 5
+    },
+    "databaseKeysEqualWithoutOutput": true,
+    "userVersionsEqual": true,
+    "tableSetsEqual": true,
+    "populatedRowColumnSetsEqual": true,
+    "ddlIndexesTriggersCompared": false,
+    "changedTableCount": 11,
+    "changedTableClasses": [
+      "client.settings",
+      "client.requests",
+      "client.grants",
+      "client.usage",
+      "client.runs",
+      "client.permissions",
+      "client.agent_policies",
+      "client.agent_tasks",
+      "native.native_receipts",
+      "messages.chats",
+      "messages.sync_runs"
+    ],
+    "oldRows": [
+      {
+        "alias": "modelCalls",
+        "before": 1,
+        "after": 1,
+        "allOldRowsExact": true
+      },
+      {
+        "alias": "tasks",
+        "before": 1,
+        "after": 2,
+        "allOldRowsExact": true
+      },
+      {
+        "alias": "requests",
+        "before": 56,
+        "after": 83,
+        "allOldRowsExact": true
+      },
+      {
+        "alias": "memories",
+        "before": 1,
+        "after": 1,
+        "allOldRowsExact": true
+      },
+      {
+        "alias": "nativeRecovery",
+        "before": 4,
+        "after": 4,
+        "allOldRowsExact": true
+      },
+      {
+        "alias": "nativeReceipts",
+        "before": 3,
+        "after": 5,
+        "allOldRowsExact": true
+      }
+    ],
+    "allOtherNativeTablesExact": true,
+    "newNativeReceiptDetectionCount": 1,
+    "newNativeReceiptLoginStartCount": 1,
+    "newNativeModelSaveOrTest": false,
+    "logicalConfigAndActiveKeyExact": true,
+    "oldPolicyUsageAndFreezeExact": true,
+    "unknownFrozenTokensBefore": 11200,
+    "unknownFrozenTokensAfter": 11200,
+    "messageStore": {
+      "bindingRowsExact": true,
+      "chatIdentityAndHistoryStartExact": true,
+      "onlyCheckpointAndBaselineColumnsChanged": true,
+      "checkpointNonRegressing": true,
+      "baselineNeverReset": true,
+      "oldSyncPrefixExact": true,
+      "newSyncRows": 1,
+      "messageRowsBefore": 0,
+      "messageRowsAfter": 0,
+      "messageRowsExact": true,
+      "operationRowsBefore": 0,
+      "operationRowsAfter": 0,
+      "operationRowsExact": true,
+      "realMessageOrSendBehaviorProven": false
+    },
+    "baseline": {
+      "newGrants": 2,
+      "bothSingleChatWindowPageMessageBounds": true,
+      "unusedRevokedGrants": 1,
+      "newWindowRuns": 1,
+      "completeWindowRuns": 1,
+      "windowsUsed": 1,
+      "pageRequests": 1,
+      "messages": 0,
+      "allGrantsRevokedAtEnd": true
+    },
+    "endState": {
+      "readyAndVerifiedSavedConnection": true,
+      "paused": true,
+      "agentEnabled": false,
+      "allTestPoliciesDisabledAndRevoked": true,
+      "controlledPermissionsPaused": true,
+      "newTaskCount": 1,
+      "newTaskCancelled": true,
+      "newTaskModelAndToolCalls": 0,
+      "newModelRows": 0
+    }
+  },
+  "savedRuntimeObservations": {
+    "witness": "Owner/Root; B only reviewed their saved records",
+    "expiredFlow": {
+      "noNewIdentityModelMessageOrCodexAfterDeadline": true,
+      "cancellationFollowedDetectionAndOwnerReport": true,
+      "exactOwnerClickAndCancellationTimeNotInstrumented": true,
+      "serverRevocationNotClaimed": true
+    },
+    "oauth": {
+      "samePriorApprovedBinding": true,
+      "ownerReportedCompletion": true,
+      "completionCheckRequests": 1,
+      "logicalIdentityUsed": 1,
+      "cumulativeAfterCompletion": 13,
+      "completedBeforeOriginalDeadlineAccordingToRoot": true,
+      "deadlineExtended": false,
+      "exactOwnerClickTimeKnown": false,
+      "broaderFirstUseOrCleanUserPass": false
+    },
+    "baseline": {
+      "cumulativeIdentity": 14,
+      "singleWindowPageRequest": true,
+      "messages": 0
+    },
+    "api": {
+      "taskCancelledBeforeInference": true,
+      "newInference": 0
+    },
+    "codex": {
+      "detectionRequests": 1,
+      "loginStartAttempts": 1,
+      "officialAuthWindowObserved": false,
+      "webGrants": 0,
+      "inspectionRequests": 0,
+      "inferenceRounds": 0,
+      "localTools": 0,
+      "startupProbeFailed": true,
+      "underlyingErrorCaptured": false,
+      "exactRootCauseProven": false
+    },
+    "quit": {
+      "rootReportedNormalGuiQuit": true,
+      "osQueryExitCodesZero": true,
+      "priorNativeAndWorkerAbsent": true,
+      "appExitCode": null,
+      "ownedProcessesRemaining": 0,
+      "executablePathAloneDoesNotEstablishOwnership": true,
+      "refinedOwnedDataOrPriorParentMatches": 0,
+      "otherSdkProcessesTerminated": false
+    },
+    "noFutureRealFlowAuthorizationGranted": true
+  },
+  "coldBackup": {
+    "sourceEntries": 78,
+    "backupEntries": 78,
+    "directories": 49,
+    "files": 27,
+    "links": 2,
+    "relativeEntrySetsExact": true,
+    "allContentDigestsKindsAndLinkTargetsExactIgnoringMode": true,
+    "modeOnlyChanges": 6,
+    "modeOnlyChangesByType": {
+      "directories": 2,
+      "files": 2,
+      "links": 2
+    },
+    "allModeChangesRemovePermissionsOnly": true,
+    "allBackupFilesAndDirectoriesPrivate": true,
+    "linkTargetsVerbatim": true,
+    "linkTargetExactApprovedCodex": true,
+    "twoExpectedVendorToolNames": true,
+    "externalLinkedBinaryBytesNotCopied": true,
+    "sourcePermissionChangeCountFromRootRecord": 0,
+    "noFreshTreeReadByReviewer": true
+  },
+  "captureOperatorSourceReview": {
+    "firstFailureRetained": true,
+    "firstSavedStderrMatchesOverbroadLinkRejection": true,
+    "firstSnapshotSavePrecedesInventoryCopyFailure": true,
+    "correctedReusesSavedImmutableAfterJson": true,
+    "correctedLiveSqliteRecaptureCalls": 0,
+    "correctedStillHashesAndCopiesOwnedFileBytes": true,
+    "correctedBackupSnapshotValidationCalls": 1,
+    "backupValidationOpensDatabasesReadOnly": true,
+    "zeroDatabaseReadsByOperatorNotClaimed": true,
+    "correctedStderrEmpty": true,
+    "copyDereference": false,
+    "copyVerbatimSymlinks": true,
+    "copyOverwrite": false,
+    "usesLstatAndReadlink": true,
+    "exactOwnedArg0RegexAnchored": true,
+    "actualSavedLinksMatch": true,
+    "alteredPrefixSuffixFilenameProfileAndArg0Rejected": true,
+    "linkTargetFixedEqualityRequired": true,
+    "linkedTargetNotReadAsRegularFile": true,
+    "reviewerExecutedOperator": false
+  },
+  "authBackupBoundary": {
+    "oldBooleanIsNotProofOfZeroAuthByteReads": true,
+    "wholeByteCopyAndHashMayReadOwnedAuthFiles": true,
+    "noCredentialValueQueryDecodeOrEmissionClaimFromRoot": true,
+    "noKeychainItemRead": true,
+    "noHostSdkDataCopiedByThisOperatorScope": true,
+    "reviewerReadSavedInventoryOnlyNotAuthFiles": true
+  },
+  "reviewerCorrections": [
+    {
+      "kind": "scope wording",
+      "finalMeaning": "Copy-only omits live logical SQLite recapture; it still hashes/copies owned file bytes and opens backup SQLite read-only."
+    },
+    {
+      "kind": "static path analysis",
+      "finalMeaning": "An initial exact /arg0/ replacement did not match the saved path form; replacing the actual arg0 token was checked and rejected. No product rule changed."
+    }
+  ],
+  "reviewerActions": {
+    "savedInputsOnly": true,
+    "privateRowsIdsNamesOrDatabaseSuffixesOutput": false,
+    "apiSourceEdited": false,
+    "guiActions": 0,
+    "systemOrProcessQueries": 0,
+    "sdkExecutions": 0,
+    "networkCalls": 0,
+    "liveProfileReads": 0,
+    "liveOrBackupDatabaseOpens": 0,
+    "backupTreeReads": 0,
+    "keychainOrVaultCalls": 0,
+    "operatorExecutions": 0,
+    "newTests": 0,
+    "signingOrInstallation": 0
+  },
+  "limitations": [
+    "Saved JSON and inventories, not independently repeated runtime or filesystem capture.",
+    "GUI, owner click, system process observations and local SDK outcomes belong to Owner/Root.",
+    "Only userVersion/table sets and populated-row columns were compared, not DDL/index/trigger definitions.",
+    "No new real API/Codex inference occurred; startup failure does not prove its exact cause.",
+    "No full credential round trip, clean-user or lifecycle acceptance is closed here.",
+    "This preserves one old installed build9 run and is not future candidate/runtime acceptance or new authority."
+  ]
+}

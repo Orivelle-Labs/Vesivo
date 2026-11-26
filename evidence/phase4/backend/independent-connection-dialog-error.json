@@ -1,0 +1,57 @@
+{
+  "schemaVersion": 1,
+  "scope": "independent-source-review-connection-dialog-error-feedback",
+  "reviewer": "B",
+  "nonAuthor": true,
+  "reviewedCommit": "f4d88f2e8ff0e1d5d8b1637ed3c4db4f8d9331a6",
+  "baseCommit": "77d313f65b18f83ea7ff98dc6e53a094523bdfed",
+  "blockingOpen": 0,
+  "findings": [],
+  "sourceSha256": {
+    "client/components/ConnectionDialog.vue": "493c533d21ddfc396e842886f6d51605f494825c4b9ade8b6776e0ff61e14229",
+    "client/stores/client.ts": "af746fa04340dc10b6132100a431aa82b13c4bc322f702f9db68ae1c9df4404b",
+    "test/phase4/ui/connection-errors.test.mjs": "c0f8612a92b8e2a42362d91e90393a6853e858b54d0e045da4aa63d807f346f2"
+  },
+  "authorEvidenceRead": {
+    "worktree": "vesivo-self-signed-ux",
+    "receipt": ".local/phase4-connection-error-01/receipt.json",
+    "receiptSha256": "0b17df07176ccef4249932a28b5d30b488fbace383529584fec55e0a223c28db",
+    "logs": [
+      {
+        "path": ".local/phase4-connection-error-01/ui-first.log",
+        "sha256": "00163788a1ca037330930397db4791dc05f8fa7b3962cc7fd223831e0b6c9047",
+        "observedAuthorResult": "first 8/8: four new actual-SFC/store synthetic cases plus four existing archive UI cases; not eight new cases"
+      },
+      {
+        "path": ".local/phase4-connection-error-01/typecheck-first.log",
+        "sha256": "a92c6c501ddbf338cda1570e5f8546c19a8a484edf0892e96c4510a9eec0e10e",
+        "observedAuthorResult": "vue-tsc --noEmit exit0 according to matching author receipt and log"
+      }
+    ],
+    "hashVerification": "fixed-commit three source hashes, author receipt hash and both log hashes independently matched",
+    "behaviorTestsRerunByReviewer": 0
+  },
+  "verifiedControls": [
+    "open modal renders client.error as escaped text in role=alert; no arbitrary HTML or raw diagnostic insertion",
+    "new pass-through is restricted to connection.archivePreparation plus permission plus one of three exact static local refusal messages",
+    "archive storage/unknown and non-whitelisted, suffixed or private diagnostic messages retain generic mapping",
+    "attempt/session/profile/independent-consent changes synchronously clear stale feedback; explicit reopening clears old feedback",
+    "ordinary same-context progress and closing retain current failure, including a failed close-time cancellation",
+    "archive captures connection context and store checks isCurrent before handling reply or exception; old-context error cannot overwrite new state/error",
+    "confirmation clears before dispatch, fresh expectedRevision remains, request contains only current attemptId and confirm",
+    "no archive retry, Start, new authorization or success inference is added"
+  ],
+  "limitations": [
+    "source and synthetic author evidence review only; no actual modal/storage failure reproduction by reviewer",
+    "does not diagnose the actual archive storage cause or establish backend deadline fix success on a real candidate",
+    "pre-existing unrelated model diagnostic behavior was not broadened or newly accepted by this narrow review"
+  ],
+  "reviewerActualOperations": {
+    "sdkOrApp": 0,
+    "vaultOrKeychain": 0,
+    "realProfileDatabaseOrLogReads": 0,
+    "network": 0,
+    "model": 0,
+    "authorSourceChanges": 0
+  }
+}

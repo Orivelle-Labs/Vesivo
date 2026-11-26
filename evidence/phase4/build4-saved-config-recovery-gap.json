@@ -1,0 +1,42 @@
+{
+  "schemaVersion": 1,
+  "phase": 4,
+  "recordType": "source_confirmed_saved_configuration_recovery_blocker",
+  "status": "source_confirmed_fix_pending",
+  "sourceCommit": "8000904bf4e0347bd430bd9fc6d607c97171aa23",
+  "candidate": ".local/phase4-self-signed/candidate-05",
+  "buildNumber": "4",
+  "installed": false,
+  "actualRuntimeObserved": false,
+  "currentControlledProfileAffectedStateObserved": false,
+  "sourcePaths": {
+    "savedConfigurationThenRecoveryDeletion": "src/client/provisioning.mjs:63",
+    "restoreExistingConfiguration": "src/client/service.mjs:152",
+    "identityFailureLeavesConfigurationState": "src/client/service.mjs:270",
+    "reauthorizationButtonRequiresReady": "client/components/ConnectionDialog.vue:105"
+  },
+  "reachableTrigger": "Valid owned CLI configuration is saved; cancellation before ready publication or failure deleting redundant created recovery item prevents ready publication before user OAuth",
+  "result": "Recovery-required with saved valid configuration repeatedly restores identity without OAuth; GUI has no reauthorization action because configuration is not ready",
+  "sourceReviewedBy": [
+    "root",
+    "upgrade_connection",
+    "native_release"
+  ],
+  "nextCandidate": "build5/candidate-06",
+  "minimumFix": "Strict local verification of the owned saved configuration, then a separate owner reauthorization action; revalidate stable app/secret-ref binding and never fall back to registration if missing or replaced",
+  "corruptOrPartial": "Fail closed, retain recovery material; no archive or recreate",
+  "newSdkCalls": 0,
+  "newIdentityChecks": 0,
+  "newMessages": 0,
+  "newModelCalls": 0,
+  "priorUnknownFrozenTokens": 11200,
+  "modelCeilingRemains": 8,
+  "latestStatus": "fixed_in_source_independent_review_passed_build5_signed_runtime_pending",
+  "fix": {
+    "productCommit": "cc62d8136ef3dc2defad9d9b3b07234db3b6326f",
+    "independentReviewCommit": "46ca8b5392d50fce035db849c287b9889e8a779f",
+    "independentEvidence": "evidence/phase4/native/independent-saved-config-reauthorization-review.json",
+    "blockingOpen": 0,
+    "actualAccountValidation": false
+  }
+}

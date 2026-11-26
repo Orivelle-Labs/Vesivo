@@ -1,0 +1,48 @@
+{
+  "schemaVersion": 1,
+  "phase": 4,
+  "scopeId": "phase4-self-signed-20261125",
+  "sourceCommit": "176ccd04bd3d0eca0bb870308a39c190fba057ce",
+  "sourceTree": "67ebf74460433312471be1945235c543838b9fad",
+  "version": "1.0.0",
+  "buildNumber": "8",
+  "nativeSha256": "9c92ecc0c264fe8686a6fd1ed806fc1e9a2f871f5fc01f3e793386097f30eb9e",
+  "manifestSha256": "2fccee91b9a15a0ef93adefcddf58607b3c94e0654dfc254f3c3b30655bde6a0",
+  "dmgSha256": "e0137f7c4fd79c0f44894be63c1966290c605dc5bd48bdd21843aa6d66154025",
+  "actual": true,
+  "simulated": false,
+  "artifact": {
+    "receipt": ".local/phase4-self-signed/candidate-09/artifact.json",
+    "sha256": "8e964c50138ab145f9c575af19e42a4117946502cf608dd1c1e5063bc2540d07"
+  },
+  "caseId": "resources",
+  "status": "passed",
+  "sources": [
+    "signed_native"
+  ],
+  "installedFromFinalDmg": true,
+  "strictStagedAppInventoryEqualsSeal": true,
+  "manifestResourceCount": 27,
+  "manifestWorkerSourceCount": 18,
+  "nativeCount": 1,
+  "workerCount": 1,
+  "normalLaunch": {
+    "path": ".local/phase4-acceptance/owned-build8-upgrade/normal-launch.json",
+    "sha256": "78c9f6f146ce313ec1f0314c19db4c9d8ae65a244dd744eb2f20f462dd619a93"
+  },
+  "guiObservation": {
+    "path": ".local/phase4-acceptance/owned-build8-upgrade/gui-observation.json",
+    "sha256": "b1bbc09b4d2c6d2ec13f0398e3b17b2795579c21fbbd677778d2e6ffa679a889"
+  },
+  "normalQuit": {
+    "path": ".local/phase4-acceptance/owned-build8-upgrade/normal-quit.json",
+    "sha256": "d1e7beb3328a4cc71a7525ac49cdb546b4e441075fa1bc790fde3c29901cfb83"
+  },
+  "guiClientReadinessProven": true,
+  "authenticationOrLiveModelProven": false,
+  "wholeCasePassClaimed": true,
+  "independentInstalledReceiptConsistencyReview": {
+    "path": "evidence/phase4/native/build8-installed-runtime-review.json",
+    "sha256": "aee16bc328cf15bb7db053303e64fbe3b8616deb79cd7704a45a2bfcae9c4789"
+  }
+}

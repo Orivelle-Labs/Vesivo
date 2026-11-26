@@ -1,0 +1,61 @@
+{
+  "schemaVersion": 1,
+  "phase": 4,
+  "recordType": "post_cancellation_preservation",
+  "status": "passed_bounded_preservation_check",
+  "actual": true,
+  "simulated": false,
+  "sourceCommit": "7bbc3afb243ba9adabf4ee963aef86a976e62b9d",
+  "nativeSha256": "9f2b6e433adf99e92192bba9ff8f526fe94d0ddb5cca25eb535c2e640e7a6d16",
+  "afterSnapshotSha256": "9cd3ad2b4e2d72da06c77f8bc7548368a73705668f36cf32d76fe802bda837d0",
+  "baselineSnapshotSha256": "3e613fa116c28d6dff61f1fb8ad10197589888a7927910ab7a3312bfcd1fc722",
+  "changes": [
+    {
+      "database": "client",
+      "table": "requests"
+    },
+    {
+      "database": "client",
+      "table": "settings"
+    },
+    {
+      "database": "native",
+      "table": "pending_credentials"
+    }
+  ],
+  "changedSettingKeys": [
+    "connection",
+    "revision"
+  ],
+  "priorRequestsPreserved": true,
+  "requestsAdded": 4,
+  "allOtherClientTablesExact": true,
+  "allOtherNativeTablesExact": true,
+  "priorNativeRecoveryRowsExact": true,
+  "oldPendingRecoveryRows": 1,
+  "currentPendingRecoveryRows": 2,
+  "summary": {
+    "databaseCount": 3,
+    "tableCount": 33,
+    "paused": true,
+    "agentEnabled": false,
+    "policyUnknownFrozenTokens": 11200,
+    "taskCount": 1,
+    "modelCallCount": 1
+  },
+  "osOwnedProcessesRemaining": 0,
+  "newSdkOrVaultOrIdentityCallsForThisCheck": 0,
+  "operatorReadSecretValue": false,
+  "oldRemotePreparationOutcomeStillUnknown": true,
+  "privateReceipts": [
+    {
+      "path": ".local/phase4-acceptance/owned-build6-real-01/post-cancellation-preservation.json",
+      "sha256": "908d470bbc98e9219a3f0984b8e005ecb2eda38e1ba7b8479c614af1f0dd3e2d"
+    },
+    {
+      "path": ".local/phase4-acceptance/owned-build6-real-01/native-recovery-preservation.json",
+      "sha256": "6074b26643f268eb92c7d6a1b89a6a2da30c6c883b601b237650908a13cfe507"
+    }
+  ],
+  "firstConnectionOrFullUpgradePassClaimed": false
+}

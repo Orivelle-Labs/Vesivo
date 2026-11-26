@@ -1,5 +1,5 @@
 import { join,isAbsolute } from 'node:path';
-import { mkdirSync,existsSync,readdirSync,unlinkSync,writeFileSync,chmodSync,rmSync } from 'node:fs';
+import { mkdirSync,existsSync,readdirSync,unlinkSync,writeFileSync,chmodSync,rmSync,lstatSync } from 'node:fs';
 import { createHash,randomUUID } from 'node:crypto';
 import { ClientDatabase } from './database.mjs';
 import { ConnectionDriver,READ_SCOPES,TOOL_SCOPES,LEGACY_TOOL_SCOPES,missingToolScopes } from './connection.mjs';
@@ -11,10 +11,14 @@ import { AgentError } from '../agent/schema.mjs';
 import { AgentTools } from './agent-tools.mjs';
 import { AgentFeishuCli,validDocumentSource,wikiSourceNode } from '../cli/agent-adapter.mjs';
 import { modelReady } from './native-model.mjs';
+import { NATIVE_CREDENTIAL_TIMEOUT_MS } from './native-credentials.mjs';
 import { bindingKey } from '../contracts.js';
 import { ACTIONS,INTERNAL,READ_ONLY,ClientError,fail,integer,stableId,object,validateRequest,canonical } from './schema.mjs';
 
 const hash=x=>createHash('sha256').update(typeof x==='string'?x:JSON.stringify(canonical(x))).digest('hex');
+const STOPPED_PREPARATION_STATES=new Set(['cancelled','expired','declined_by_owner','needs_authorization','network_error','organization_blocked','capability_limited','security_confirmation_required']);
+const PREPARATION_ARCHIVE_SETTLE_WAIT_MS=5000;
+const PREPARATION_ARCHIVE_CREDENTIAL_WAIT_MS=NATIVE_CREDENTIAL_TIMEOUT_MS+1000;
 const defaultConnection=()=>({profile:EXTERNAL_PROFILE,independentStorageAccepted:false,pendingIndependentConfirmation:true,assetState:'verified',configState:'missing',oauthState:'disconnected',identityState:'unverified',sessionId:null,attemptId:null,displayName:null,accountAlias:null,scopeGranted:[],scopeMissing:[],refresh:{issued:false,expiresAt:null,status:'not_verified'},readReady:false,sendAvailable:false,reason:null,canOpenBrowser:false,sharedStorageAccepted:false});
 const supported=c=>c.chatType==='group'?c.chatMode==='group':c.chatType==='p2p'&&c.chatMode==='p2p'&&c.p2pTargetType==='user'&&/^ou_[A-Za-z0-9_-]+$/.test(c.p2pTargetId??'');
 const safeError=k=>({kind:['validation','conflict','permission','auth','network','protocol','process','rate_limit','storage','unsupported','unknown'].includes(k)?k:'process',message:({auth:'本人登录不可用，请恢复连接或重新授权。',permission:'当前许可、平台权限或组织策略不允许此操作。',network:'网络连接失败，已有配置和数据已保留。',protocol:'连接组件返回了无法识别的结果，已停止本次操作。',rate_limit:'平台请求受限，本次额度已记录。',storage:'本机保存未完成，请检查数据目录的访问权限。',process:'操作已停止或连接组件不可用。',unknown:'操作结果仍待核对，请先恢复已有结果。'})[k]??'操作未完成，请检查当前状态。'});
@@ -103,7 +107,7 @@ export class ClientService {
   const conn={...this.connection,scopeGranted:[...this.connection.scopeGranted],scopeMissing:[...this.connection.scopeMissing],refresh:{...this.connection.refresh},canOpenBrowser:!!this.ephemeral?.url&&this.ephemeral.expiresAtMs>this.now(),sendAvailable};
   conn.readReady=this.verifiedConnection()&&conn.scopeGranted.includes('im:chat:read')&&conn.scopeGranted.includes('im:message')&&conn.scopeGranted.some(x=>['im:message.p2p_msg:get_as_user','im:message.group_msg:get_as_user'].includes(x));
   // Only public connection fields leave the service; binding candidates and device codes never do.
-  delete conn.pendingBinding;delete conn.creationStarted;delete conn.pendingIndependentConfirmation;delete conn.profileInstance;
+  delete conn.pendingBinding;delete conn.creationStarted;delete conn.pendingIndependentConfirmation;delete conn.profileInstance;delete conn.savedConfigurationAuthorization;
   const clientCount=(table,where='')=>this.activeKey?this.db.prepare(`SELECT count(*) n FROM ${table} WHERE account_key=? ${where}`).get(this.activeKey).n:0;
   return {schemaVersion:2,revision:this.revision,phase:3,autonomousEnabled:effective.length>0,writesEnabled:sendAvailable||effective.some(p=>p.actions.includes('calendar_create')&&p.usage.writes<p.budget.maxWrites&&this.connection.scopeGranted.some(s=>['calendar:calendar.event:create','calendar:calendar'].includes(s))),runtime:{status:this.sleeping?'sleeping':this.paused?'paused':agent?.status==='running'?'running':this.controllers.size?'reading':'idle',paused:this.paused,sleeping:this.sleeping,activeReads:[...this.controllers.keys()].filter(x=>x.startsWith('read:')).length,nodeVersion:process.version,cliVersion:'1.0.100',externalProfile:{...this.externalProfile}},connection:conn,chats:chats.map(c=>({...c,takenOver:agent?.policies.find(p=>p.chatId===c.chatId)?.takenOver??false})),readGrants:grants,preferences:{...this.preferences},data:{messageCount:count('messages'),bodyCount:count('messages',"AND json_type(message_json,'$.text')='text'"),operationCount:count('operations'),unknownCount:count('operations',"AND status IN ('sending','unknown')"),taskCount:clientCount('agent_tasks'),memoryCount:clientCount('agent_memories','AND deleted=0')},model:null,agent};
  }
@@ -117,7 +121,7 @@ export class ClientService {
    const isInternal=INTERNAL.has(method);const mutation=!READ_ONLY.has(method);
    if(mutation&&!isInternal||method==='native.bump'){
     const digest=hash({method,params});const previous=this.db.prepare('SELECT * FROM requests WHERE request_id=?').get(requestId);
-    if(previous){if(previous.method!==method||previous.digest!==digest)fail('conflict','同一请求标识不能用于其他操作。');if(previous.status==='started')fail('conflict','这项操作仍在进行，请等待当前结果。');if(previous.status!=='complete')fail(previous.error_kind??'unknown','上次操作未完成，请刷新后用新的操作核对。');return {requestId,ok:true,revision:this.revision,data:this.snapshot(),duplicate:true};}
+    if(previous){if(previous.method!==method||previous.digest!==digest)fail('conflict','同一请求标识不能用于其他操作。');if(previous.status==='started')fail('conflict','这项操作仍在进行，请等待当前结果。');if(previous.status!=='complete')fail(previous.error_kind??'unknown','上次操作未完成，请刷新后用新的操作核对。');if(method==='connection.archivePreparation'&&this.connection.attemptId!==null)fail('conflict','当前连接准备已变化，旧归档请求不能作用于新的准备。');return {requestId,ok:true,revision:this.revision,data:this.snapshot(),duplicate:true};}
     this.persistence.transaction(()=>{if(expectedRevision!==this.revision)fail('conflict','状态已变化，请刷新后再确认。');this.db.prepare('INSERT INTO requests VALUES (?,?,?,?,?,?)').run(requestId,method,digest,'started',null,this.now());this.bump();});claimed=true;
    }
    const data=await this.dispatch(method,params);
@@ -145,15 +149,25 @@ export class ClientService {
     if(!['create','restore'].includes(p.mode))fail('validation','请选择新连接或恢复。');
     this.requireExternalProfile();if(!this.independentReady())fail('permission','请先阅读并同意 Vesivo 独立存储说明。');
     if(this.connectionTask)fail('conflict','当前连接仍在进行。');
+    const preparationRecovery=['preparing','remote_created_local_pending','recovery_required'].includes(this.connection.configState),savedAuthorization=Object.hasOwn(this.connection,'savedConfigurationAuthorization');
+    if((preparationRecovery||savedAuthorization)&&(this.connection.creationStarted!==true||!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(this.connection.attemptId??'')))fail('unknown','当前准备记录无法确认，已有配置与恢复材料保留，不开始新的准备或授权。');
+    const incompletePreparation=preparationRecovery&&this.connection.creationStarted===true;
+    if(p.mode==='create'&&incompletePreparation&&!savedAuthorization)fail('permission','本次准备尚未恢复，请先核对已有结果，不重新创建或重置配置。');
+    const restoreSaved=p.mode==='restore'&&(savedAuthorization||incompletePreparation&&this.hasConfigurationEntry());
     this.stop();const epoch=this.epoch,session=randomUUID(),controller=new AbortController();this.controllers.set('connection',controller);
     this.connection.sessionId=session;this.connection.oauthState='polling';this.connection.identityState='unverified';this.changed();
+    if(restoreSaved){
+     try{await this.inspectSavedPreparation({epoch,session,signal:controller.signal},true);}
+     finally{if(this.controllers.get('connection')===controller)this.controllers.delete('connection');}break;
+    }
     if(p.mode==='restore'&&(!this.connection.attemptId||existsSync(join(this.configDir,'config.json')))){
      try {const context={epoch,session,signal:controller.signal};if(await this.requireDpop(context))await this.identifyConnection(context);}
      finally{if(this.controllers.get('connection')===controller)this.controllers.delete('connection');}break;
     }
     this.launchConnection((async()=>{
      try{
-      if(!existsSync(join(this.configDir,'config.json'))){
+      if(savedAuthorization&&!await this.inspectSavedPreparation({epoch,session,signal:controller.signal},false))return;
+      if(!savedAuthorization&&!existsSync(join(this.configDir,'config.json'))){
        const recovering=!!this.connection.creationStarted&&!!this.connection.attemptId;
        this.connection.configState='preparing';this.connection.attemptId??=randomUUID();this.connection.creationStarted=true;this.changed();
        const r=await this.driver.createConfiguration({attemptId:this.connection.attemptId,recoverOnly:recovering,signal:controller.signal,onUrl:url=>{if(this.current(epoch,session)){this.ephemeral={url,expiresAtMs:this.now()+600000};this.connection.oauthState='waiting_browser';this.changed();}},onRemoteCreated:()=>{if(this.current(epoch,session)){this.connection.configState='remote_created_local_pending';this.changed();}}});
@@ -162,6 +176,7 @@ export class ClientService {
        this.connection.configState='ready';this.ephemeral=null;this.changed();
       }
       if(!await this.requireDpop({epoch,session,signal:controller.signal}))return;
+      if(savedAuthorization&&!await this.inspectSavedPreparation({epoch,session,signal:controller.signal},false))return;
       const r=await this.driver.beginLogin(controller.signal);if(!this.current(epoch,session))return;
       if(!r.ok){this.loginFailure(r);return;}
       if(r.type==='pending'){this.ephemeral={deviceCode:r.deviceCode,url:r.url,expiresAtMs:this.now()+r.expiresIn*1000};this.connection.oauthState='waiting_browser';this.connection.reason=null;this.changed();}
@@ -184,13 +199,20 @@ export class ClientService {
     if(this.connectionTask)fail('conflict','正在等待当前连接结果。');
     if(!this.ephemeral?.deviceCode||this.ephemeral.expiresAtMs<=this.now()){this.connection.oauthState='expired';this.changed();fail('auth','当前授权已过期，请先恢复已保存的登录。');}
     const epoch=this.epoch,session=this.connection.sessionId,code=this.ephemeral.deviceCode,c=new AbortController();this.controllers.set('connection',c);this.connection.oauthState='polling';this.changed();
-    this.launchConnection((async()=>{try{const r=await this.driver.completeLogin(code,c.signal);if(!this.current(epoch,session))return;if(!r.ok){this.loginFailure(r);return;}await this.applyLogin(r,{epoch,session,signal:c.signal});}finally{if(this.controllers.get('connection')===c)this.controllers.delete('connection');}})(),{epoch,session});break;
+    this.launchConnection((async()=>{try{
+     const context={epoch,session,signal:c.signal},savedAuthorization=Object.hasOwn(this.connection,'savedConfigurationAuthorization');
+     if(savedAuthorization){if(!await this.inspectSavedPreparation(context,false))return;if(!await this.requireDpop(context))return;if(!await this.inspectSavedPreparation(context,false))return;}
+     const r=await this.driver.completeLogin(code,c.signal);if(!this.current(epoch,session))return;if(!r.ok){this.loginFailure(r);return;}
+     if(savedAuthorization&&!await this.inspectSavedPreparation(context,false))return;
+     await this.applyLogin(r,context);
+    }finally{if(this.controllers.get('connection')===c)this.controllers.delete('connection');}})(),{epoch,session});break;
    }
    case 'connection.confirmIdentity':{
     const binding=this.connection.pendingBinding;if(!binding||this.connection.identityState!=='awaiting_confirmation')fail('auth','没有待确认的本人身份。');
     this.stop();const key=bindingKey(binding);this.db.prepare('INSERT OR IGNORE INTO accounts VALUES (?,?)').run(key,JSON.stringify(binding));this.persistence.set('activeKey',key);delete this.connection.pendingBinding;delete this.connection.pendingIndependentConfirmation;this.connection.identityState='verified';this.connection.accountAlias='account-'+key.slice(0,12);this.connection.reason=null;this.changed();break;
    }
    case 'connection.cancel':this.stop();this.connection.oauthState='cancelled';this.connection.canOpenBrowser=false;this.connection.identityState='unverified';delete this.connection.pendingBinding;this.connection.reason='已停止本次引导。取消不会撤销飞书服务端授权。';this.changed();break;
+   case 'connection.archivePreparation':return this.archivePreparation(p);
    case 'connection.disconnect':this.stop();this.revokeAll();this.agent.clearConfiguration(false);this.paused=true;this.persistence.set('paused',true);this.connection.identityState='unverified';this.connection.oauthState='disconnected';delete this.connection.pendingBinding;this.connection.reason='本地连接已暂停，数据保留；未执行平台退出或撤权。';this.changed();break;
    case 'chats.discover':return this.discover(p);
    case 'chats.update':this.updateChat(p);break;
@@ -223,6 +245,60 @@ export class ClientService {
    default:fail('unsupported','当前客户端未开放该操作。');
   }
  }
+ hasConfigurationEntry(){
+  try{lstatSync(join(this.configDir,'config.json'));return true;}catch(error){if(error.code==='ENOENT')return false;fail('storage','无法核对现有独立配置，未开始新的准备。');}
+ }
+ async inspectSavedPreparation(context,publish,identity){
+  if(typeof this.driver.inspectSavedConfiguration!=='function')fail('unsupported','当前组件不能在本机核对已保存的内部配置。');
+  const attemptId=this.connection.attemptId,revision=this.revision,expected=this.connection.savedConfigurationAuthorization;
+  const r=await this.driver.inspectSavedConfiguration();
+  if(!this.current(context.epoch,context.session)||context.signal.aborted)return false;
+  if(this.connection.attemptId!==attemptId||this.revision!==revision)fail('conflict','核对期间状态已变化，未恢复内部配置或发起授权。');
+  if(!r?.ok||!/^[a-f0-9]{64}$/.test(r.fingerprint??'')||expected!==undefined&&expected!==r.fingerprint||identity&&r.appId!==identity.appId){
+   this.connection.configState='recovery_required';this.connection.oauthState='needs_authorization';this.connection.reason='已有独立内部配置不完整、已变化或无法在本机核对。旧准备与安全材料保留；不会重新创建、重置配置或开始授权。';this.changed();fail('storage',this.connection.reason);
+  }
+  if(publish){
+   this.connection.savedConfigurationAuthorization=r.fingerprint;this.connection.configState='ready';this.connection.oauthState='needs_authorization';this.connection.identityState='unverified';this.connection.pendingIndependentConfirmation=true;delete this.connection.pendingBinding;
+   this.connection.reason='已在本机核对保存的内部配置，尚未核对本人授权或 DPoP。请由本人单独点击“重新授权此独立连接”；本次恢复未发起登录、身份核验或重新创建。';this.changed();
+  }
+  return true;
+ }
+ assertArchivablePreparation(attemptId){
+  if(this.closed||this.stopping||this.sleeping)fail('process','当前本机活动尚不能归档连接准备。');
+  if(this.connection.profile!==EXTERNAL_PROFILE||this.connection.profileInstance!==this.profileInstance||this.connection.independentStorageAccepted!==true||this.connection.sharedStorageAccepted!==false)fail('permission','仅可归档本人已接受的 Vesivo 独立连接准备。');
+  if(this.connection.attemptId!==attemptId)fail('conflict','当前连接准备已变化，请刷新后核对。');
+  if(Object.hasOwn(this.connection,'savedConfigurationAuthorization'))fail('permission','本次准备已保存过内部配置，不能归档或重新创建。当前配置与旧恢复材料均保留待核对。');
+  if(this.connection.creationStarted!==true||this.connection.configState!=='recovery_required'||this.connection.identityState!=='unverified'||!STOPPED_PREPARATION_STATES.has(this.connection.oauthState))fail('permission','仅可归档已经停止、尚未保存配置的连接准备。已有结果应先恢复。');
+  try{lstatSync(join(this.configDir,'config.json'));}catch(error){if(error.code==='ENOENT')return;fail('storage','无法确认当前独立配置是否已保存，未归档准备。');}
+  fail('permission','当前独立配置已经存在，请恢复已有连接，不归档准备。');
+ }
+ async waitForPreparationArchive(operation,timeoutMs){
+  let timer;try{return await Promise.race([Promise.resolve().then(operation),new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('Local preparation wait expired')),timeoutMs);})]);}
+  catch{fail('storage','本次准备尚未安全收敛或恢复项无法核对，未归档。旧恢复材料已保留，请稍后核对。');}
+  finally{clearTimeout(timer);}
+ }
+ async archivePreparation({attemptId}){
+  this.assertArchivablePreparation(attemptId);
+  this.maintenance=true;
+  try{
+   this.stop();this.paused=true;this.persistence.set('paused',true);this.agent.storage.set('enabled',false);this.changed();
+   const epoch=this.epoch,revision=this.revision,sessionId=this.connection.sessionId;
+   const current=()=>{if(this.epoch!==epoch||this.revision!==revision||this.connection.sessionId!==sessionId)fail('conflict','归档期间状态已变化，旧准备未解除。');this.assertArchivablePreparation(attemptId);};
+   await this.waitForPreparationArchive(()=>this.settle(),PREPARATION_ARCHIVE_SETTLE_WAIT_MS);current();
+   if(this.tasks.size||this.controllers.size||this.connectionTask)fail('storage','当前连接活动尚未收敛，未归档准备。');
+   if(typeof this.driver.classifyPreparation!=='function')fail('unsupported','当前组件不能安全核对准备恢复项，未归档。');
+   const stage=await this.waitForPreparationArchive(()=>this.driver.classifyPreparation(attemptId),PREPARATION_ARCHIVE_CREDENTIAL_WAIT_MS);current();
+   if(stage==='created')fail('permission','本次准备已取得应用凭据，请恢复同一准备；不会归档或重新创建。');
+   if(stage!=='awaiting_browser')fail('unknown','本次准备的恢复项不完整或结果无法确认，未归档。请保留原记录并核对；不会重新发起。');
+   const archives=this.persistence.get('preparationArchives',[]);
+   if(!Array.isArray(archives)||archives.some(item=>!object(item)||typeof item.attemptId!=='string'||item.attemptId===attemptId))fail('storage','原准备归档记录无法确认，当前恢复项已保留。');
+   const archived={attemptId,sessionId,profile:EXTERNAL_PROFILE,configState:this.connection.configState,oauthState:this.connection.oauthState,recoveryStage:'awaiting_browser',archivedAtMs:this.now(),remoteOutcome:'unknown'};
+   const next={...this.connection,configState:'missing',oauthState:'disconnected',identityState:'unverified',sessionId:null,attemptId:null,canOpenBrowser:false,pendingIndependentConfirmation:true,reason:'本次准备已在本机归档，旧恢复材料保留，飞书远端结果未确认。尚未开始新的准备；再次开始需要本人单独决定。'};
+   delete next.creationStarted;delete next.pendingBinding;
+   this.persistence.transaction(()=>{current();this.persistence.set('preparationArchives',[...archives,archived]);this.persistence.set('connection',next);this.bump();});
+   this.connection=next;this.ephemeral=null;this.onState(this.snapshot());return this.snapshot();
+  }finally{this.maintenance=false;}
+ }
  current(epoch,session){return !this.closed&&this.epoch===epoch&&this.connection.sessionId===session;}
  async applyLogin(r,context){
   this.ephemeral=null;this.connection.oauthState=r.missing.length?'partial':'complete';this.connection.displayName=r.displayName;this.connection.scopeGranted=r.granted;this.connection.scopeMissing=r.missing;this.connection.refresh={issued:r.refreshIssued,expiresAt:r.expiresAt,status:'reported'};this.changed();await this.identifyConnection(context,r.userOpenId);
@@ -230,10 +306,11 @@ export class ClientService {
  async identifyConnection({epoch,session,signal},expectedOpenId){
   const r=await this.adapter.identify({signal});if(!this.current(epoch,session)||signal?.aborted)return;
   if(!r?.ok||r.identity!=='user'){this.connection.oauthState=r?.kind==='network'?'network_error':'needs_authorization';this.connection.identityState='unverified';this.connection.reason=resultReason(r);this.changed();return;}
+  if(Object.hasOwn(this.connection,'savedConfigurationAuthorization')&&!await this.inspectSavedPreparation({epoch,session,signal},false,{appId:r.data?.appId}))return;
   if(!secureDpop(r.data)){this.connection.identityState='unverified';this.loginFailure({kind:'auth',subtype:'dpop_required'});return;}
   const b={platform:'feishu',tenantId:r.data.tenantId,appId:r.data.appId,userOpenId:r.data.userOpenId,configInstance:this.configInstance};const key=bindingKey(b);
   if(expectedOpenId&&b.userOpenId!==expectedOpenId){this.stop();this.connection.identityState='mismatch';this.connection.reason='网页确认与当前本人身份不一致，请重新核对。';this.changed();return;}
-  this.connection.configState='ready';this.connection.scopeGranted=r.data.scopes??this.connection.scopeGranted;this.connection.scopeMissing=READ_SCOPES.filter(x=>!this.connection.scopeGranted.includes(x));this.connection.refresh={issued:!!r.data.refreshTokenPresent,expiresAt:r.data.refreshExpiresAt??null,status:'local_metadata',accessExpiresAt:r.data.accessExpiresAt??null,tokenType:r.data.tokenType??null,dpopKeyStatus:r.data.dpopKeyStatus??null,dpopKeyProvider:r.data.dpopKeyProvider??null,dpopKeySecurityLevel:r.data.dpopKeySecurityLevel??null};
+  this.connection.configState='ready';delete this.connection.savedConfigurationAuthorization;this.connection.scopeGranted=r.data.scopes??this.connection.scopeGranted;this.connection.scopeMissing=READ_SCOPES.filter(x=>!this.connection.scopeGranted.includes(x));this.connection.refresh={issued:!!r.data.refreshTokenPresent,expiresAt:r.data.refreshExpiresAt??null,status:'local_metadata',accessExpiresAt:r.data.accessExpiresAt??null,tokenType:r.data.tokenType??null,dpopKeyStatus:r.data.dpopKeyStatus??null,dpopKeyProvider:r.data.dpopKeyProvider??null,dpopKeySecurityLevel:r.data.dpopKeySecurityLevel??null};
   if(typeof r.data.displayName==='string')this.connection.displayName=r.data.displayName;
   this.connection.oauthState=this.connection.scopeMissing.length?'partial':'complete';this.connection.reason=null;
   if(this.activeKey&&this.activeKey!==key){this.stop();this.revokeAll();this.paused=true;this.persistence.set('paused',true);this.connection.reason='检测到不同账号，旧选择和许可已停止。确认后为此账号建立独立范围。';}
@@ -373,7 +450,7 @@ export class ClientService {
    for(const s of this.stores.values())s.close();this.stores.clear();
    for(const row of this.db.prepare('SELECT account_key FROM accounts').all()){const dir=join(this.dataDir,'accounts',row.account_key);for(const name of ['messages.sqlite','messages.sqlite-wal','messages.sqlite-shm','messages.sqlite.lock']){try{unlinkSync(join(dir,name));}catch(e){if(e.code!=='ENOENT')throw e;}}}
    this.db.exec('DELETE FROM accounts;DELETE FROM grants;DELETE FROM usage;DELETE FROM runs;DELETE FROM discovered;DELETE FROM permissions;');
-   this.db.prepare("DELETE FROM settings WHERE key IN ('powerEvents','legacySharedConnection','legacySharedConfigInstance')").run();
+   this.db.prepare("DELETE FROM settings WHERE key IN ('powerEvents','legacySharedConnection','legacySharedConfigInstance','preparationArchives')").run();
    this.connection.reason='本机消息、去重与执行账本已彻底清除。未来重新批准读取可能重新取得历史；未执行平台退出或撤权。';this.db.exec('PRAGMA wal_checkpoint(TRUNCATE);VACUUM;');
   }
   this.changed();

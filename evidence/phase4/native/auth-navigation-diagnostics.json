@@ -1,0 +1,170 @@
+{
+  "schemaVersion": 1,
+  "case": "native_auth_navigation_diagnostics",
+  "status": "implemented_offline_checks_passed",
+  "nonAuthor": false,
+  "independentReview": "pending",
+  "baseCommit": "34a45b5e9c4db2c53c93235d63317622af43fb90",
+  "sourceCommit": "0a231c3b3b7e5f3f3215774299e810d4e767ca07",
+  "sourceClasses": [
+    "production_source",
+    "synthetic_offline_rust_tests"
+  ],
+  "sourceSha256": {
+    "src-tauri/src/auth_navigation.rs": "0cf2295f3e11ceaf58a96c90e0c175976b1600e77069432f1d0df04c9bd1c1b0",
+    "src-tauri/src/lib.rs": "f7fd3b883ad552c821a3cba42a57b5cfe9da040edf798a0078eaddc2f9dc1526",
+    "src-tauri/src/lifecycle.rs": "d1b22e226a7ba014a6f05370d0b5aa37aadc5009d9f3ecbf0cb1568bb56424be",
+    "src-tauri/src/protocol.rs": "aa9dbd4f4af4127d391d3cbbd8878597b04bed89807bc0f98f63103bc465ddae",
+    "src-tauri/src/worker.rs": "148f35767150d21ea08abfc569f880f5f9550a77eac6609cde0d793068e1f474"
+  },
+  "firstRunSourceSha256": {
+    "src-tauri/src/auth_navigation.rs": "0cf2295f3e11ceaf58a96c90e0c175976b1600e77069432f1d0df04c9bd1c1b0",
+    "src-tauri/src/lib.rs": "f7fd3b883ad552c821a3cba42a57b5cfe9da040edf798a0078eaddc2f9dc1526",
+    "src-tauri/src/lifecycle.rs": "d1b22e226a7ba014a6f05370d0b5aa37aadc5009d9f3ecbf0cb1568bb56424be",
+    "src-tauri/src/protocol.rs": "9d32f0d6feb1322d47d86076617c15d12ae0d44bea8155e38c815174b20626df",
+    "src-tauri/src/worker.rs": "148f35767150d21ea08abfc569f880f5f9550a77eac6609cde0d793068e1f474"
+  },
+  "firstRunTestBinarySha256": "9eb823a2b3c23ac88c7f38b945f83f8fbb8b31c293ce46e340bba6dd53d86ed3",
+  "finalTestBinarySha256": "f4c85dc13b1f5ba6c54c6051d2e7bbe9bbda597649443b86e92877b863707e45",
+  "sharedContract": {
+    "baseCommit": "34a45b5e9c4db2c53c93235d63317622af43fb90",
+    "path": "shared/ipc.ts",
+    "request": "connection.authDiagnostics",
+    "params": "exact empty JSON object",
+    "responseTopLevelKeys": [
+      "schemaVersion",
+      "purpose",
+      "rejectedCount",
+      "countSaturated",
+      "first",
+      "latest"
+    ],
+    "recordKeys": [
+      "schemeClass",
+      "hostClass",
+      "hostSha256",
+      "reason",
+      "frame"
+    ],
+    "frame": "not_exposed",
+    "saturatedIffCount": 65535
+  },
+  "implementation": {
+    "nativeMemoryOnly": true,
+    "workerRpcFromGetter": false,
+    "nativeBumpFromGetter": false,
+    "persistentReceiptFromGetter": false,
+    "urlOrAttemptSerialized": false,
+    "normalizedHostOnlySha256": true,
+    "currentOwnedAttemptAndWindowGenerationGuard": true,
+    "cancelClosesCallbackGenerationButRetainsCurrentAttempt": true,
+    "newAttemptOrUnownedOrClearDiscardsPreviousRecords": true,
+    "existingWindowCanOnlyRefocusSameLiveAttempt": true,
+    "lateGenerationCannotRecordOrRetitleNewWindow": true,
+    "replyRevision": "maximum of cached connection revision and worker atomic revision"
+  },
+  "unchangedScopes": {
+    "lifecyclePrefixThroughOriginalStartAndNavigationPredicatesSha256": "bdd1b0e509151bba5eace9f78de490bc6749afc93249663f9dc375b5c573069e",
+    "trustedProductOriginFunctionSha256": "95523796d9ef8a3ca79e23ebbc8f3f694cf2655dbfa47db79958fcb3e095c2dc",
+    "codexNavigationAndCallbackPolicy": true,
+    "popupDownloadPermissionAndIncognitoPolicy": true,
+    "sharedRootClientFilesChanged": false
+  },
+  "tests": {
+    "newUnique": 5,
+    "existingUnique": 5,
+    "newFinalPassed": 5,
+    "existingPassed": 5,
+    "firstFailure": {
+      "log": ".local/auth-navigation-diagnostics/protocol-first.log",
+      "kind": "new protocol validation rejected neither all non-object shapes nor empty array",
+      "correction": "only connection.authDiagnostics now requires an empty JSON object; existing method semantics unchanged",
+      "targetedRepairPassed": 1
+    },
+    "samePassedStateRerun": false,
+    "compileOnlyCountedAsTests": false,
+    "logs": [
+      {
+        "path": ".local/auth-navigation-diagnostics/first.log",
+        "sha256": "6355182436f701cc3a7f95e7042e06218abd888041c51f1e6ed3560e006990ab",
+        "exitCode": 0,
+        "passed": 5,
+        "failed": 0,
+        "ignored": 0,
+        "filteredOut": 123,
+        "command": "cargo test --manifest-path src-tauri/Cargo.toml --offline --locked --lib auth_navigation -- --nocapture",
+        "scope": "3 new classification/state/counter + 1 new production Worker cache + 1 existing Codex navigation test"
+      },
+      {
+        "path": ".local/auth-navigation-diagnostics/protocol-first.log",
+        "sha256": "492d4421badfc2e401a1aa3a6a84e9481d27008f3408bf6125a155c32fae68a7",
+        "exitCode": 101,
+        "passed": 0,
+        "failed": 1,
+        "ignored": 0,
+        "filteredOut": 127,
+        "command": ".local/target/debug/deps/vesivo_desktop-95c49777e35a7123 --exact protocol::tests::auth_diagnostics_is_an_empty_read_only_request_without_revision_or_targets --nocapture",
+        "scope": "first run retained; empty-struct deserialization accepted an empty array"
+      },
+      {
+        "path": ".local/auth-navigation-diagnostics/origin-first.log",
+        "sha256": "10ee4f4a6c1a19c1d1963268947839fb991c529b702e53f1fa0721de3ab16518",
+        "exitCode": 0,
+        "passed": 1,
+        "failed": 0,
+        "ignored": 0,
+        "filteredOut": 127,
+        "command": ".local/target/debug/deps/vesivo_desktop-95c49777e35a7123 --exact codex_publication_tests::codex_auth_windows_and_remote_main_origins_cannot_use_product_ipc --nocapture",
+        "scope": "existing trusted-main/local-origin boundary"
+      },
+      {
+        "path": ".local/auth-navigation-diagnostics/navigation-policy-first.log",
+        "sha256": "4136dc4ce36b11f1dddd67ebe0353f46d64d5355ccaa5f106c2e29a0c6fe2192",
+        "exitCode": 0,
+        "passed": 3,
+        "failed": 0,
+        "ignored": 0,
+        "filteredOut": 125,
+        "command": ".local/target/debug/deps/vesivo_desktop-95c49777e35a7123 lifecycle::tests:: --skip independent_auth_navigation_never_opens_host_browser_or_arbitrary_loopback --nocapture",
+        "scope": "3 remaining existing navigation/start URL boundary tests; avoids repeating the earlier existing test"
+      },
+      {
+        "path": ".local/auth-navigation-diagnostics/protocol-object-repair.log",
+        "sha256": "399fb4ec795c2efd4a6f52a34a7954b8ff0d4c8e50f59327b708468892438dd1",
+        "exitCode": 0,
+        "passed": 1,
+        "failed": 0,
+        "ignored": 0,
+        "filteredOut": 127,
+        "command": "cargo test --manifest-path src-tauri/Cargo.toml --offline --locked --lib protocol::tests::auth_diagnostics_is_an_empty_read_only_request_without_revision_or_targets -- --exact --nocapture",
+        "scope": "same new protocol test after getter-only explicit empty-object validation"
+      }
+    ]
+  },
+  "environment": {
+    "developerDir": "/Library/Developer/CommandLineTools",
+    "cargoHome": ".local/cargo-home",
+    "cargoTargetDir": ".local/target",
+    "tmpDir": ".local/tmp",
+    "clangModuleCachePath": ".local/clang-module-cache",
+    "offline": true,
+    "locked": true,
+    "allFixturesWithinProject": true
+  },
+  "notRun": [
+    "App/GUI",
+    "real Feishu or Codex SDK",
+    "authorization or account flow",
+    "Keychain API or host configuration access",
+    "network or public probe",
+    "signing/packaging/installation",
+    "real navigation reproduction",
+    "full unrelated Rust regression matrix"
+  ],
+  "limitations": [
+    "Cannot recover past closed build6/build7 navigation targets.",
+    "The pinned public callback supplies no frame information.",
+    "An unknown-host hash does not identify or authorize a new host.",
+    "Offline tests prove classification and binding logic, not a real authorization route."
+  ]
+}

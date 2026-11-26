@@ -1,0 +1,73 @@
+{
+  "schemaVersion": 1,
+  "phase": 4,
+  "scopeId": "phase4-self-signed-20261125",
+  "recordType": "anonymous_visible_navigation_diagnosis",
+  "status": "failed_test_environment",
+  "actual": true,
+  "simulated": false,
+  "sourceSha256": "77062583084883a1fe7ea97640dff55a9e24478e1492e14895c05bd21a2351e8",
+  "binarySha256": "2c50904dd52cb71313d381420503543d7d27dd1cae4de04f65d467678ac1675b",
+  "oneVisibleLaunchStarted": true,
+  "anonymousPublicProbesCumulative": 3,
+  "productionApplicationLaunched": false,
+  "productionFeishuFlowUsed": 0,
+  "modelRoundsUsed": 0,
+  "accountOrCredentialsEntered": false,
+  "navigation": {
+    "fixedPublicEntryWithoutAuthParameters": true,
+    "rawUrlOrDomRead": false,
+    "finished": false,
+    "rejectedActionObserved": false,
+    "actualBuild7RejectedTargetLocated": false
+  },
+  "observations": {
+    "ownerScreenshotMissingKeychainPrompt": true,
+    "promptItemBelongsToDiagnosticBundle": true,
+    "appOnlyAxDidNotExposeSystemPrompt": true,
+    "diagnosticProcessNoLongerPresent": true,
+    "appExitCode": null,
+    "exitCodeNotObserved": true,
+    "normalSoftFinishNotRecorded": true
+  },
+  "keychainMetadata": {
+    "hostDefaultReturned": true,
+    "hostDefaultFileExists": true,
+    "hostDefaultSettingsReadable": true,
+    "hostTemporarySigningPathPresent": false,
+    "diagnosticPrivateDefaultReturned": false,
+    "diagnosticPrivateSearchEntryCount": 0,
+    "itemOrSecretQueries": 0,
+    "createDeleteResetUnlockOrDefaultSearchTrustChanges": 0,
+    "metadataIsNotWebKitItemAccessTest": true,
+    "exactPopupCauseNotProven": true
+  },
+  "productionEnvironmentBoundary": {
+    "nativeParentUsesNormalHome": true,
+    "nativeParentCfixedUserHomeAbsent": true,
+    "sealedInfoLSEnvironmentAbsent": true,
+    "sdkChildrenKeepIndependentHomesAndConfigurations": true,
+    "ownerUnsureWhetherNormalProductShowedSamePrompt": true,
+    "normalProductSameFailureClaimed": false
+  },
+  "privateEvidence": [
+    {
+      "path": "release_ux:.local/phase4-visible-public-nav-01/v2/runtime-result.json",
+      "sha256": "76faf08440b519ab77477b6a58025507dfbd53cbb6c3b03c829c1b255531d1a2"
+    },
+    {
+      "path": ".local/phase4-acceptance/keychain-metadata-diagnosis-01/environment-comparison.json",
+      "sha256": "03747aaaf040070fcfd98d7780447fd0a4ce7dbf3f4aba1d14c79c0506d5306e"
+    },
+    {
+      "path": ".local/phase4-acceptance/keychain-metadata-diagnosis-01/production-native-parent-boundary.json",
+      "sha256": "44132ba1f4b80054fdf259b953d728732093a72f14f6b9e0a8a781d15158991f"
+    },
+    {
+      "path": ".local/phase4-acceptance/keychain-metadata-diagnosis-01/owner-provided-keychain-prompt.png",
+      "sha256": "05f0ddd45c67328cb67f896cb7a7a1ee721c42e7c27ea2fe2202204f9c42c5ed"
+    }
+  ],
+  "nextStep": "Stop private-Native-HOME public probe; implement only native in-memory denial classifications in normal product; no policy relaxation or real flow retry",
+  "wholeCasePassClaimed": false
+}
