@@ -1,0 +1,127 @@
+{
+  "schemaVersion": 1,
+  "phase": 4,
+  "scopeId": "phase4-self-signed-20261125",
+  "caseId": "independent_review",
+  "status": "passed",
+  "actual": true,
+  "simulated": false,
+  "nonAuthor": true,
+  "blockingOpen": 0,
+  "sources": [
+    "independent_source",
+    "independent_artifact"
+  ],
+  "sourceScope": "Independent review of Root-owned packaging/verification and sealed artifact/source binding only; A-authored Native implementation is excluded.",
+  "nativeImplementationAuthor": true,
+  "independentNativeImplementationReviewByThisReceipt": false,
+  "implementationReviewBoundary": "Separate Native and new UI non-author reviews remain attributed to their original reviewers; no implementation tests rerun here.",
+  "reviewBaseCommit": "6eb5e7452583183f9c77bd80f6f512d110cafb84",
+  "sourceCommit": "6eb5e7452583183f9c77bd80f6f512d110cafb84",
+  "sourceTree": "358179646b69ef2a4074c97048d74f397b441f8b",
+  "nativeSha256": "2f296556fbc57fd27d8e042daf247fb669e23d6217fbe12979b7808f0b9faa44",
+  "manifestSha256": "72833f273cf9a93c20a4822cd4708e3388ed066e577f422a802efcb9ece6ca2c",
+  "dmgSha256": "057595bd2af5c0d8b4212a70b3bdea39f2d8dc3f56be7d9949dc5fe2637031fd",
+  "artifactReceiptSha256": "f25ce43f19be5b88fa64b159e5f16d53a740fd12d1491044a4c8df7722be33c5",
+  "buildNumber": "14",
+  "version": "1.0.0",
+  "bundleIdentifier": "app.vesivo.client",
+  "architecture": "arm64",
+  "minimumSystemVersionDeclaration": "15.0",
+  "signer": {
+    "kind": "self-signed",
+    "subject": "Vesivo Code Signing",
+    "certificateSha256": "52d05880a379f30004fbc4de8e263a4985175d5cbff61aadb29d9e637313687a",
+    "certificateSha1": "1792602f2178cc07189c060407dca3cfde703e79"
+  },
+  "inputSha256": {
+    "artifact.json": "f25ce43f19be5b88fa64b159e5f16d53a740fd12d1491044a4c8df7722be33c5",
+    "build-manifest.json": "72833f273cf9a93c20a4822cd4708e3388ed066e577f422a802efcb9ece6ca2c"
+  },
+  "verification": {
+    "singleReadOnlyDmgAttach": true,
+    "sourceAppAndMountedAppExact": true,
+    "appFiles": 34,
+    "appDirectories": 16,
+    "resources": 27,
+    "frozenWorkerSources": 18,
+    "strictSignatureCount": 4,
+    "strictSignatureIdentifiers": [
+      "app.vesivo.client.runtime.node",
+      "app.vesivo.client.cli.lark-cli",
+      "app.vesivo.client",
+      "app.vesivo.client.dmg"
+    ],
+    "originalStrictPolicyAndPinnedLeafRequirement": true,
+    "embeddedCertificateDualPinsAndCodeSigningPurpose": true,
+    "entitlements": {
+      "node": {
+        "com.apple.security.cs.allow-jit": true
+      },
+      "cli": {},
+      "main": {},
+      "dmg": {}
+    },
+    "dmgRuntimeRequired": false,
+    "compiledManifestExact": true,
+    "manifestSchema": 4,
+    "releaseProtocolVersion": 2,
+    "upstreamRawLocksFrozenAndSeparatedFromPrivateSignedDigests": true,
+    "exactAppTreeWithoutWorkingDatabaseCredentialFilesOrExternalCodexBinary": true,
+    "specifiedPrivateBuildPathsAndViteOriginsAbsent": true,
+    "nativeDevelopmentLibraryDependencyAbsent": true,
+    "guideSha256": "5391220aa14e50da17de7207b87a74242f63ed65cc80aefc366d7b11e70151e4",
+    "noticesSha256": "7ee5399b8bab900093df1bb0806cd6521b15b9ba4259fa36506571313fd3d7f4",
+    "volumeTextsAndApplicationsLinkMatchArtifact": true,
+    "sealedArtifactDigestsUnchangedAcrossReview": true
+  },
+  "cleanup": {
+    "attachAttempts": 1,
+    "attachReturnedSuccess": true,
+    "detachAttempts": 1,
+    "detachExitCode": 0,
+    "ownedMountsAfter": 0,
+    "unmountedAtObservation": true,
+    "allOtherSystemMounts": "not changed or claimed absent",
+    "rootTemporarySigningCleanup": "Root artifact cleanupVerified and strict-after-cleanup metadata reviewed; no Keychain inventory queried by A"
+  },
+  "distributionBoundary": {
+    "notarizationPerformed": false,
+    "gatekeeperRerun": false,
+    "gatekeeperRecordedExitCode": 3,
+    "gatekeeperAccepted": false,
+    "gatekeeperCountedAsPassed": false,
+    "readyForPublicDistribution": false,
+    "publiclyReleased": false
+  },
+  "privateEvidence": {
+    "worktreeRole": "native",
+    "directory": ".local/candidate-15-independent-review",
+    "sha256": {
+      "inspect.mjs": "68cc580f6977cbe9271e7000c072ab72b2742045863ee117723b613c9057513d",
+      "actual.json": "feedd3a29e8c33af5765c138d853294d4613ff6c0aa3603de34553606ae14710",
+      "cleanup.json": "a470d99276f48b5826a238cb076c2b02a4cab6def35ff09b137d76f426e31b7b",
+      "command-observations.json": "a34b378587c22529dc20c745cf4e8ba06bac4ac71e284e285316642d881b713d"
+    },
+    "integrityHelperSha256": "8854b95d116bcce7cc87b2846ecf98a86f0b0210378f7cdc4c98ea2e8a96d6b2",
+    "checkerSyntaxCheckExitCode": 0,
+    "actualInspectionFirstFailure": null
+  },
+  "actions": {
+    "appLaunched": false,
+    "sdkOrCliOrLoginOrModelInvoked": false,
+    "modelKeychainOrDataRead": false,
+    "signingPrivateIdentityRead": false,
+    "signatureOrArtifactWritten": false,
+    "trustDefaultOrSearchListChanged": false,
+    "sourceTestsOrRuntimeSmokeRepeated": false,
+    "publicGlobalMountMetadataRetained": false
+  },
+  "limitations": [
+    "Accepts only this sealed candidate static artifact and its Root packaging/source binding",
+    "Does not independently accept A-authored Native implementation or replace separate UI/Native source reviews",
+    "Does not prove GUI, credential readability, real model/connection, clean user, macOS15 runtime, sleep/wake or lifecycle behavior",
+    "Root smoke and temporary-signing-cleanup claims remain Root metadata; A did not rerun them",
+    "Self-signed strict verification is not Apple notarization or Gatekeeper acceptance"
+  ]
+}

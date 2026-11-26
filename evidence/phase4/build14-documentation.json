@@ -1,0 +1,44 @@
+{
+  "schemaVersion": 1,
+  "phase": 4,
+  "scopeId": "phase4-self-signed-20261125",
+  "version": "1.0.0",
+  "buildNumber": "14",
+  "sourceCommit": "6eb5e7452583183f9c77bd80f6f512d110cafb84",
+  "sourceTree": "358179646b69ef2a4074c97048d74f397b441f8b",
+  "nativeSha256": "2f296556fbc57fd27d8e042daf247fb669e23d6217fbe12979b7808f0b9faa44",
+  "manifestSha256": "72833f273cf9a93c20a4822cd4708e3388ed066e577f422a802efcb9ece6ca2c",
+  "dmgSha256": "057595bd2af5c0d8b4212a70b3bdea39f2d8dc3f56be7d9949dc5fe2637031fd",
+  "actual": true,
+  "simulated": false,
+  "artifact": {
+    "path": ".local/phase4-self-signed/candidate-15/artifact.json",
+    "sha256": "f25ce43f19be5b88fa64b159e5f16d53a740fd12d1491044a4c8df7722be33c5"
+  },
+  "caseId": "documentation",
+  "status": "passed",
+  "sources": [
+    "static"
+  ],
+  "scope": "Same sealed Guide/Notices; new14 installed-local status clearly keeps last real13 API failure and unresolved obligations separate.",
+  "supplementHashes": {
+    "Contents/Resources/THIRD-PARTY-NOTICES.txt": "7ee5399b8bab900093df1bb0806cd6521b15b9ba4259fa36506571313fd3d7f4",
+    "Contents/Resources/Vesivo-Guide.md": "5391220aa14e50da17de7207b87a74242f63ed65cc80aefc366d7b11e70151e4"
+  },
+  "installedStatus": {
+    "path": "docs/phase4/build14-installed-status.md",
+    "sha256": "aeda962c2bb349b91dbf7abf0f28e654060ec96fda647ef1b13e7392360fddef"
+  },
+  "candidatePlan": {
+    "path": "docs/phase4/build14-candidate-plan.md",
+    "sha256": "ef02c88f7ce1e238db6d29140029bdaca25de65d33e6c691c127e6d94c7afe23"
+  },
+  "localPlan": {
+    "path": "docs/phase4/build14-local-upgrade-plan.md",
+    "sha256": "b6a8383af55155ca6801e24f3d0b5f05658e815603aad51549cdea9496233fe6"
+  },
+  "independentStaticReceipt": {
+    "path": "evidence/phase4/native/candidate-15-independent-static.json",
+    "sha256": "0b4cbdd876ca762a4996609fcfd826c43591ca916aadf075ab3baedb04e37188"
+  }
+}

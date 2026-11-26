@@ -1,0 +1,107 @@
+{
+  "schemaVersion": 1,
+  "phase": 4,
+  "kind": "limited_read_only_api_keychain_signature_continuity",
+  "recordedAt": "2026-11-26T16:12:40.709Z",
+  "status": "saved_pins_and_reported_requirement_match_root_cause_unresolved",
+  "independentRuntimeAcceptance": false,
+  "observedBy": "Root",
+  "signingObservation": {
+    "privatePath": ".local/phase4-acceptance/signature-continuity-observation-20261127.json",
+    "sha256": "8429f6ba6e2e71c8e51b5a5e1ae993123c145499016e2c2238a41155cae0e63c",
+    "rawCodesignStdoutSaved": false,
+    "observationTimeCaptured": false,
+    "recordedAfterObservation": true,
+    "commandWasDisplayOnly": true,
+    "strictSignatureValidationRerun": false,
+    "displayExitCodes": [
+      0,
+      0
+    ],
+    "displayedDesignatedRequirement": "designated => identifier \"app.vesivo.client\" and certificate leaf = H\"1792602f2178cc07189c060407dca3cfde703e79\"",
+    "sameDisplayedRequirement": true,
+    "sameSelfSignedArgumentsSourceFunction": true,
+    "designatedRequirementIsNormalizedReportedText": true
+  },
+  "artifacts": [
+    {
+      "role": "initial_api_configuration_acceptance_bound_app",
+      "artifactPath": ".local/phase4-self-signed/candidate-01/artifact.json",
+      "artifactSha256": "1661405d1b429147444ee202bd4e84453895889e53cb5f4832ddd57aff2a1e6e",
+      "sourceCommit": "3fa33828f3efb61310f70201c153e1253a5c94e5",
+      "sourceTree": "d6774ab414a235a0c60d5bc264acbdac49fcae17",
+      "version": "1.0.0",
+      "buildNumber": "2",
+      "nativeSha256": "f32f83ead113cb1d8f6cfecee327b4599a517e78fa1b3e855fcc8eb391573ed9",
+      "signing": {
+        "kind": "self-signed",
+        "subject": "Vesivo Code Signing",
+        "certificateSha256": "52d05880a379f30004fbc4de8e263a4985175d5cbff61aadb29d9e637313687a",
+        "certificateSha1": "1792602f2178cc07189c060407dca3cfde703e79"
+      }
+    },
+    {
+      "role": "current_installed_candidate_source_app",
+      "artifactPath": ".local/phase4-self-signed/candidate-15/artifact.json",
+      "artifactSha256": "f25ce43f19be5b88fa64b159e5f16d53a740fd12d1491044a4c8df7722be33c5",
+      "sourceCommit": "6eb5e7452583183f9c77bd80f6f512d110cafb84",
+      "sourceTree": "358179646b69ef2a4074c97048d74f397b441f8b",
+      "version": "1.0.0",
+      "buildNumber": "14",
+      "nativeSha256": "2f296556fbc57fd27d8e042daf247fb669e23d6217fbe12979b7808f0b9faa44",
+      "signing": {
+        "kind": "self-signed",
+        "subject": "Vesivo Code Signing",
+        "certificateSha256": "52d05880a379f30004fbc4de8e263a4985175d5cbff61aadb29d9e637313687a",
+        "certificateSha1": "1792602f2178cc07189c060407dca3cfde703e79"
+      }
+    }
+  ],
+  "ownedDiagnosticProcessObservation": {
+    "privatePath": ".local/phase4-acceptance/diagnostic-probe-process-observation-20261127.json",
+    "sha256": "25d080e2f95da6e1d062119df25818dff061c0218dfa3292c50b08ed57f041f4",
+    "recordedAt": "2026-11-26T16:10:51.693Z",
+    "scope": "Known project-owned visible-public-navigation probe executable prefix; process comm metadata only",
+    "exitCode": 0,
+    "matchingNativeProbeProcesses": 0,
+    "processMutationPerformed": false,
+    "historicalExitTimeKnown": false,
+    "historicalExitCodeKnown": false,
+    "globalWebKitOrSecurityAgentInventory": false,
+    "systemDialogInventory": false
+  },
+  "relatedSourceEvidence": {
+    "path": "evidence/phase4/native/build13-api-vault-timeout-source.json",
+    "sha256": "9a274dc4ea696e4bd89a974c89b203be68b2981f52f075913f7d7ea3aa135e99"
+  },
+  "conclusions": [
+    "Root's saved records show no difference in the two archived App certificate pins or the reported normalized designated requirement. This is not raw stdout evidence or an exclusion of signing/access-control causes.",
+    "The previous diagnostic Native executable was not present at the new scoped process observation.",
+    "These observations do not establish a Keychain item access decision or the cause of the API credential wait."
+  ],
+  "notEstablished": [
+    "Actual Keychain item creator, ACL, partition list or trusted application entries",
+    "Keychain access based on CDHash, path, other ACL state, OS interaction or returned error",
+    "OS entry, prompt appearance, user response, missing default keychain or Security deadlock from a Rust stage mark",
+    "Absence of all system dialogs or WebKit/SecurityAgent processes",
+    "Credential readability or real API/Codex success"
+  ],
+  "performed": {
+    "credentialItemQueries": 0,
+    "credentialValueReadbacks": 0,
+    "keychainConfigurationMutations": 0,
+    "appLaunches": 0,
+    "processMutations": 0,
+    "feishuOrIdentityCalls": 0,
+    "modelCalls": 0,
+    "externalWrites": 0
+  },
+  "ownerBuild13PromptFeedback": "not_received",
+  "actualInstalledBuild": "14",
+  "lastRealApiBuild": "13",
+  "lastRealApiResult": "model_auth_credential_vault_call_timeout",
+  "knownUsage": false,
+  "cumulativeModelAttempts": 5,
+  "cumulativeModelCeiling": 8,
+  "unknownFrozenTokens": 57833
+}
