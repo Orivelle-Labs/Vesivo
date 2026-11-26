@@ -1,0 +1,50 @@
+{
+  "schemaVersion": 1,
+  "phase": 4,
+  "scopeId": "phase4-self-signed-20261125",
+  "sourceCommit": "8457df840b5483b4ed8786fa781dbbeb0e2900c5",
+  "sourceTree": "8d3f9d5bf82756b0a5c4f6a3d912e9c505e6d2a1",
+  "version": "1.0.0",
+  "buildNumber": "11",
+  "nativeSha256": "2134fbd19df4c4ee5ff047227ef9e22773c1597d4f9fd61b100aff30982e3819",
+  "manifestSha256": "a0931a4dc65a3c002812e9ed6a000e1a9c94619a0b6942b8b1a1dd59490e54a8",
+  "dmgSha256": "9374e866447ce8c48e21b620eb388a49718d717ffb1f6b2c4b17a9d829e3a4a4",
+  "actual": true,
+  "simulated": false,
+  "artifact": {
+    "path": ".local/phase4-self-signed/candidate-12/artifact.json",
+    "sha256": "5b3ae5b65c19765102a58439a63c7b6cb99da44ba0c45b7513fb9aba1454947f"
+  },
+  "caseId": "code_signing",
+  "status": "passed",
+  "sources": [
+    "real_code_signing"
+  ],
+  "signer": {
+    "kind": "self-signed",
+    "subject": "Vesivo Code Signing",
+    "certificateSha256": "52d05880a379f30004fbc4de8e263a4985175d5cbff61aadb29d9e637313687a",
+    "certificateSha1": "1792602f2178cc07189c060407dca3cfde703e79"
+  },
+  "strictAppAndNestedVerificationPassed": true,
+  "strictDmgVerificationPassed": true,
+  "temporaryKeychainCleanupVerified": true,
+  "strictVerificationAfterCleanup": true,
+  "notarization": {
+    "performed": false
+  },
+  "trustSettingsChanged": false,
+  "defaultKeychainChanged": false,
+  "postCleanupApp": {
+    "path": ".local/phase4-self-signed/candidate-12/post-cleanup-app-verification.json",
+    "sha256": "7bba03d2965931c21009906764055c485fa370e6285e5af0a341c6ed3a3b82f9"
+  },
+  "postCleanupDmg": {
+    "path": ".local/phase4-self-signed/candidate-12/post-cleanup-dmg-verification.json",
+    "sha256": "47b409aa45a4358ed0494663701fd9cede54cf1571b6cfb49d90f534ffcd9065"
+  },
+  "independentStaticReceipt": {
+    "path": "evidence/phase4/ui/candidate-12-independent-static.json",
+    "sha256": "0bff8907f63f9ed370e837bd2ad5535a6d8e35c668e227057cbe9b08fcd52998"
+  }
+}

@@ -1,0 +1,127 @@
+{
+  "schemaVersion": 1,
+  "phase": 4,
+  "scopeId": "phase4-self-signed-20261125",
+  "sourceCommit": "033df915cd588b8ceb777f0f5059d02c2db1036a",
+  "sourceTree": "4bf3279f5ae69af1059fe7cd54cc5b94d5384c30",
+  "version": "1.0.0",
+  "buildNumber": "12",
+  "nativeSha256": "89443856207bf6a006acaddb72b44b07f40f9afd5e8cc8d57e27faf9c97f4a20",
+  "manifestSha256": "922354708cbdaef9469bc2d8139353ec4d6e1fa9658562e25f2ca5f5826dd7f1",
+  "dmgSha256": "6e06b16f108cd0dd3f3a3544d1b9eb778ee93913e661a47a615ad80c1e9a47e7",
+  "actual": true,
+  "simulated": false,
+  "artifact": {
+    "path": ".local/phase4-self-signed/candidate-13/artifact.json",
+    "sha256": "711993294b92bb98ee263e1ad38b4d2400f08e92b35ac25a9bb2c4aff050c2db"
+  },
+  "status": "closed_local_stop_complete_identity_dependent_revocation_pending",
+  "sources": [
+    "real_macos"
+  ],
+  "normalQuit": {
+    "path": ".local/phase4-acceptance/owned-build12-real-01/normal-quit.json",
+    "sha256": "3308a0e4dd6ff15d20882194e65483e40bd06282f224fce3bf8b42c0aac39230"
+  },
+  "firstQuit": {
+    "path": ".local/phase4-acceptance/owned-build12-real-01/quit-first-observation.json",
+    "sha256": "89181d30020d4652d7f5bfa1b0a3e6ed7ec462929fbf54f0846c8dd6fcd7da18"
+  },
+  "preservation": {
+    "path": ".local/phase4-acceptance/owned-build12-real-01/post-real-preservation.json",
+    "sha256": "2b3fd36753ee6cb6c93433522889519a2577f73e8de94742bbc3684b7491bd08"
+  },
+  "captureOperator": {
+    "path": ".local/phase4-acceptance/capture-build12-real-final.mjs",
+    "sha256": "7d858c2155e612b52b67832dc91e02b991400ca847068a179507874ff383ba00"
+  },
+  "cleanupStartupSafety": {
+    "path": ".local/phase4-acceptance/owned-build12-real-01/cleanup-startup-safety.json",
+    "sha256": "626b87cdccc6acb3e21930af53db6b893e71dca1d4e90397de7f9da5c6fd58df"
+  },
+  "cleanupFirstRejection": {
+    "path": ".local/phase4-acceptance/owned-build12-real-01/cleanup-first-rejection.json",
+    "sha256": "a5bcc69eba8f65daef80d6d097cea859ce79979679684b5875ce46820d3a3699"
+  },
+  "cleanupLaunch": {
+    "path": ".local/phase4-acceptance/owned-build12-real-01/cleanup-instance/normal-launch.json",
+    "sha256": "890f5e66368c4605ee58b29ffc84fba72651557fb6038af15919a9feb25b79c2"
+  },
+  "cleanupPaused": {
+    "path": ".local/phase4-acceptance/owned-build12-real-01/cleanup-paused.json",
+    "sha256": "c737921e9f2cb7ad8d31f3dd01302defe677f296f46d43622fc31a7811be19d0"
+  },
+  "preflightFirstFailure": {
+    "path": ".local/phase4-acceptance/owned-build12-real-01/preflight-first-failure.json",
+    "sha256": "ed78e817f2a7ec8157209e67181dcb8fcdef982a1ecb2838bdaa829ea6eb0995"
+  },
+  "preflightCorrectedComparison": {
+    "path": ".local/phase4-acceptance/owned-build12-real-01/preflight-corrected-comparison.json",
+    "sha256": "f39f260fb2c91bba6b88f8cadaea2da3dec9f57da9fad19306e550aa2e05c75f"
+  },
+  "summaryAssumptionFailure": {
+    "path": ".local/phase4-acceptance/owned-build12-real-01/summary-first-assumption-failure.json",
+    "sha256": "7addd5617bd80ffcd4e4bb7d8d7d19f9b1c5710302b1d56603857eedf7008434"
+  },
+  "savedExecutionIndependentReview": {
+    "path": "evidence/phase4/upgrade/build12-real-acceptance-independent.json",
+    "sha256": "256449db63b48ae8585547b707ec3a2df7a0bcb33d39ddac7462ab039c204e02"
+  },
+  "summary": {
+    "at": "2026-11-26T11:09:25.701Z",
+    "actual": true,
+    "databaseCount": 3,
+    "tableCount": 33,
+    "historicalModelTaskContextRequestRowsExact": true,
+    "fullBindingRetained": true,
+    "newApiRounds": 1,
+    "newApiStatus": "failed",
+    "diagnosticCode": "model_auth_keychain_read",
+    "newReportedUsage": null,
+    "newTools": 0,
+    "secondRound": 0,
+    "externalWrites": 0,
+    "previousUnknownFrozenTokens": 22640,
+    "newUnknownFrozenTokens": 11756,
+    "totalUnknownFrozenTokens": 34396,
+    "totalModelCalls": 3,
+    "totalTasks": 4,
+    "allTasksCancelled": true,
+    "paused": true,
+    "agentEnabled": false,
+    "identityState": "unverified",
+    "allPoliciesDisabledRevoked": false,
+    "allReadGrantsRevoked": false,
+    "remainingPolicyOrGrantExpiryMs": 1795691400000,
+    "revocationDeferredBecauseFreshIdentityRequired": true,
+    "noExtraIdentityOrRestoreUsedForCleanup": true,
+    "newWindowComplete": true,
+    "newWindowPages": 1,
+    "newWindowMessages": 0,
+    "messageHistoryBaselineAndOldLedgersRetained": true,
+    "nativeConfigurationAndReceiptTablesExact": true,
+    "coldBackupByteAndDatabaseEquality": true,
+    "coldBackupEntries": 79,
+    "backupPermissionTightenings": 6,
+    "vendorLinksPreservedWithoutFollowing": 2,
+    "operatorRequestedApiKeyValue": false,
+    "opaqueAuthBytesMayBeHashedAndCopied": true,
+    "newSdkActions": 0
+  },
+  "appRunning": false,
+  "paused": true,
+  "agentEnabled": false,
+  "allTasksCancelled": true,
+  "allPoliciesAndGrantsRevoked": false,
+  "identityState": "unverified",
+  "identityDependentCleanupNotSilentlyBypassed": true,
+  "scopesExpireAtMs": 1795691400000,
+  "noNewCallsDuringCleanup": true,
+  "fullCredentialRoundTripProven": false,
+  "initialControlIssue": "Root batched cancel entry and pause without first observing and submitting the cancel confirmation; no product persistence defect established.",
+  "privateOutputDeviation": "Initial private preflight strict comparison expanded SQLite null-prototype versus parsed JSON row details in tool output. Preserved and corrected using a boolean structural comparison of existing captures; no new external call.",
+  "watcherDisplayDeviation": "Non-null SQL usage cell was an unknown-hold diagnostic object, not complete usage; production accounting remained correct.",
+  "automaticReviewRejectionResolved": "Same cleanup restart initially rejected; allowed after fixed-source fresh-identity and stopped-process proof, then actual pause/off/cancel/Q preserved.",
+  "codexSdkActionsThisInterval": 0,
+  "sdkTerminology": "The private capture hardcoded newSdkActions:0 describes no program launch by that capture operator; the whole interval has no Codex SDK actions based on Root action sequence and unchanged Native setup receipt tables. Feishu CLI restore/identity/window calls occurred and are separately counted; no new Codex OS query was performed."
+}

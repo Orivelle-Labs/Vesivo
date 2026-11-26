@@ -1,0 +1,23 @@
+{
+  "schemaVersion": 1,
+  "phase": 4,
+  "recordType": "offline_headroom_from_saved_failed_request",
+  "actualNetworkCalls": 0,
+  "modelCalls": 0,
+  "apiTotalBytes": 8880,
+  "reservationFormula": "UTF-8 bytes of serialized messages/tools +2048 output allowance +512 overhead",
+  "recordedAndReconstructedReservation": 11440,
+  "retainedUnknownFrozenTokens": 22640,
+  "currentTokenStoppingThreshold": 32768,
+  "availableAfterRetention": 10128,
+  "sameRequestReservationFits": false,
+  "minimumThresholdForSameReservation": 34080,
+  "actualServiceTokensOrFeesClaimed": false,
+  "budgetChanged": false,
+  "modelAllowanceIncreased": false,
+  "sourceCommit": "8457df840b5483b4ed8786fa781dbbeb0e2900c5",
+  "savedEvidence": {
+    "path": ".local/phase4-acceptance/owned-build11-real-01/api-terminal-before-cancel.json",
+    "sha256": "834ca8901e4b1264b1e86aef38c5afee38bbeb5340bacaaccd6d52a713477a12"
+  }
+}

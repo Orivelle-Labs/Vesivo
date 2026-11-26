@@ -118,6 +118,13 @@ const nativeAuthCases = [
   { message: '暂时无法访问已保存的模型密钥。请检查钥匙串授权，或在设置中重新保存密钥。', diagnosticCode: 'model_auth_keychain_read', reason: '模型凭据读取未完成，请核对系统钥匙串授权和模型设置。任务和已用额度已保留。' },
   { message: '模型密钥不可用，请重新保存。', diagnosticCode: 'model_auth_key_encoding', reason: '模型凭据格式不可用，请在模型设置中重新保存。任务和已用额度已保留。' },
   { message: '模型服务未接受当前凭据或权限。', diagnosticCode: 'model_auth_http_401_403', reason: '模型服务返回了认证或权限拒绝，请核对模型设置中的凭据与访问权限。任务和已用额度已保留。' },
+  { message: '模型凭据读取未完成（gate_wait/timeout），模型请求未发送。', diagnosticCode: 'model_auth_credential_gate_wait_timeout', reason: '等待模型凭据超时，请核对钥匙串授权。任务和已用额度已保留。' },
+  { message: '模型凭据读取未完成（not_started/job_failure），模型请求未发送。', diagnosticCode: 'model_auth_credential_not_started_job_failure', reason: '模型凭据暂时无法读取。任务和已用额度已保留。' },
+  { message: '模型凭据读取未完成（vault_call/returned_item_not_found），模型请求未发送。', diagnosticCode: 'model_auth_credential_vault_call_returned_item_not_found', reason: '未找到已保存的模型密钥，请在模型设置中重新保存。任务和已用额度已保留。' },
+  { message: '模型凭据读取未完成（vault_call/returned_user_cancelled），模型请求未发送。', diagnosticCode: 'model_auth_credential_vault_call_returned_user_cancelled', reason: '模型凭据访问已取消。任务和已用额度已保留。' },
+  { message: '模型凭据读取未完成（vault_call/returned_interaction_not_allowed），模型请求未发送。', diagnosticCode: 'model_auth_credential_vault_call_returned_interaction_not_allowed', reason: '系统未允许读取模型凭据，请核对钥匙串授权。任务和已用额度已保留。' },
+  { message: '模型凭据读取未完成（vault_call/returned_auth_failed），模型请求未发送。', diagnosticCode: 'model_auth_credential_vault_call_returned_auth_failed', reason: '模型凭据的系统授权未通过，请核对钥匙串授权。任务和已用额度已保留。' },
+  { message: '模型凭据读取未完成（vault_call/returned_other），模型请求未发送。', diagnosticCode: 'model_auth_credential_vault_call_returned_other', reason: '模型凭据读取失败，请核对系统钥匙串授权和模型设置。任务和已用额度已保留。' },
 ];
 for (const expected of nativeAuthCases) test('native fixed auth vocabulary retains only ' + expected.diagnosticCode + ' and keeps the unknown hold', async t => {
   let native;
@@ -143,6 +150,11 @@ test('private, prefixed or misclassified messages and self-reported diagnostic c
     { kind: 'auth', message: nativeAuthCases[0].message + RAW },
     { kind: 'network', message: nativeAuthCases[2].message },
     { kind: 'auth', diagnosticCode: 'model_auth_http_401_403' },
+    { kind: 'auth', message: '模型凭据读取未完成（gate_wait/returned_other），模型请求未发送。' },
+    { kind: 'auth', message: '模型凭据读取未完成（vault_call/returned_unknown_status），模型请求未发送。' },
+    { kind: 'auth', message: '模型凭据读取未完成（vault_call/timeout），模型请求未发送。\n' },
+    { kind: 'auth', message: '模型凭据读取未完成（vault_call/timeout），模型请求未发送。'+RAW },
+    { kind: 'network', message: '模型凭据读取未完成（vault_call/timeout），模型请求未发送。' },
   ]) assert.equal(modelAuthDiagnostic(error), undefined);
 });
 

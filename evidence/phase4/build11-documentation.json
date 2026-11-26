@@ -1,0 +1,40 @@
+{
+  "schemaVersion": 1,
+  "phase": 4,
+  "scopeId": "phase4-self-signed-20261125",
+  "sourceCommit": "8457df840b5483b4ed8786fa781dbbeb0e2900c5",
+  "sourceTree": "8d3f9d5bf82756b0a5c4f6a3d912e9c505e6d2a1",
+  "version": "1.0.0",
+  "buildNumber": "11",
+  "nativeSha256": "2134fbd19df4c4ee5ff047227ef9e22773c1597d4f9fd61b100aff30982e3819",
+  "manifestSha256": "a0931a4dc65a3c002812e9ed6a000e1a9c94619a0b6942b8b1a1dd59490e54a8",
+  "dmgSha256": "9374e866447ce8c48e21b620eb388a49718d717ffb1f6b2c4b17a9d829e3a4a4",
+  "actual": true,
+  "simulated": false,
+  "artifact": {
+    "path": ".local/phase4-self-signed/candidate-12/artifact.json",
+    "sha256": "5b3ae5b65c19765102a58439a63c7b6cb99da44ba0c45b7513fb9aba1454947f"
+  },
+  "caseId": "documentation",
+  "status": "passed",
+  "sources": [
+    "static"
+  ],
+  "guideSha256": "5391220aa14e50da17de7207b87a74242f63ed65cc80aefc366d7b11e70151e4",
+  "noticesSha256": "7ee5399b8bab900093df1bb0806cd6521b15b9ba4259fa36506571313fd3d7f4",
+  "frozenGuideMatchesBundledBytes": true,
+  "sourceReview": {
+    "path": "evidence/phase4/backend/feishu-www-navigation-independent.json",
+    "sha256": "d8b37e5bdebce9c60d4f0ed90531802777ea503465082ef14022b65672ae09e3"
+  },
+  "independentStaticReceipt": {
+    "path": "evidence/phase4/ui/candidate-12-independent-static.json",
+    "sha256": "0bff8907f63f9ed370e837bd2ad5535a6d8e35c668e227057cbe9b08fcd52998"
+  },
+  "ordinaryUserGuide": "docs/phase4/user/guide.md",
+  "supplementHashes": {
+    "Contents/Resources/THIRD-PARTY-NOTICES.txt": "7ee5399b8bab900093df1bb0806cd6521b15b9ba4259fa36506571313fd3d7f4",
+    "Contents/Resources/Vesivo-Guide.md": "5391220aa14e50da17de7207b87a74242f63ed65cc80aefc366d7b11e70151e4"
+  },
+  "scope": "Same previously reviewed Guide/Notices sealed in this artifact; engineering acceptance and API effort correction are separately recorded."
+}

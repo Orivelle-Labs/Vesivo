@@ -1,0 +1,196 @@
+{
+  "schemaVersion": 1,
+  "phase": 4,
+  "case": "build12_keychain_retry_plan_independent_review",
+  "reviewedAtUtc": "2026-11-26T11:16:25.953Z",
+  "reviewer": "C",
+  "nonAuthor": true,
+  "reviewType": "proposal_consistency_only",
+  "status": "passed_bounded_plan_review",
+  "blockingOpen": 0,
+  "findings": [],
+  "proposal": {
+    "path": "docs/phase4/build12-keychain-approved-retry-plan.md",
+    "sha256": "5505fb04abc4f88e54d8514a2d8c31f8b01ce8d9c350d5070bb9c3c2abd597c4",
+    "exactDigestMatched": true,
+    "rootWorkingTreeProposalReadOnly": true,
+    "proposalEditedByReviewer": false,
+    "proposalIncludedInReviewerCommit": false,
+    "authorizationStatusAtReviewRequest": "Quantified new scope still awaiting owner approval.",
+    "reviewDoesNotGrantAuthorization": true,
+    "filenameIsNotAuthorization": true
+  },
+  "startingPoint": {
+    "provenance": "Root-provided report and proposal; no independent actual-state verification by C.",
+    "logicalFlows": 10,
+    "identityChecks": 18,
+    "modelAttemptsUsed": 3,
+    "modelAttemptGlobalLimit": 8,
+    "previousReadWindows": 4,
+    "previousReadMessages": 0,
+    "toolsUsed": 0,
+    "unknownFrozenTokens": 34396,
+    "frozenComponents": [
+      11200,
+      11440,
+      11756
+    ],
+    "paused": true,
+    "agentOff": true,
+    "oldTasksCancelled": 4,
+    "ownProcessesReportedStopped": true,
+    "oldPolicyAndGrantExpiration": "19:10",
+    "persistedDecisionNotFalselyDeclaredRevoked": true,
+    "actualStateReviewOwnedByB": true,
+    "exactAuthDiagnosticSourceBoundaryOwnedByAAndB": true
+  },
+  "arithmetic": {
+    "flow": {
+      "start": 10,
+      "incrementMax": 1,
+      "endMax": 11
+    },
+    "identity": {
+      "start": 18,
+      "restore": 1,
+      "windowEmbedded": 1,
+      "endMax": 20
+    },
+    "models": {
+      "used": 3,
+      "thisApiMax": 2,
+      "totalAfterThisMax": 5,
+      "globalLimitUnchanged": 8,
+      "reservedCodexNotUsedHere": 2,
+      "unallocatedNotUsedHere": 1,
+      "fullAllocationSum": 8
+    },
+    "frozen": {
+      "componentsSum": 34396,
+      "retained": true,
+      "notRefundedOrReclassifiedAsActualCost": true
+    },
+    "tokenThreshold": {
+      "old": 49152,
+      "proposed": 65536,
+      "increase": 16384,
+      "remainingBeforeNewReportedUsageOrReservations": 31140,
+      "recomputePerRound": true,
+      "notMonetaryOrSingleRoundHardCap": true
+    },
+    "tool": {
+      "priorUsageReported": 0,
+      "targetMemorySearchMax": 1,
+      "cumulativeToolBudget": 1,
+      "writes": 0,
+      "followUps": 0,
+      "actions": [],
+      "writeMetricScope": "Business/external write limit; local GUI configuration, task and usage-ledger persistence still occurs."
+    }
+  },
+  "scope": {
+    "artifactUnchanged": true,
+    "frozenSource": "033df915cd588b8ceb777f0f5059d02c2db1036a",
+    "buildNumber": "12",
+    "readonlyArtifactRecheck": false,
+    "connection": "Only restore saved same platform/tenant/app/owner/configuration; stop if OAuth/new identity/configuration/permissions are required.",
+    "readWindow": {
+      "countMax": 1,
+      "pagesMax": 1,
+      "messagesMax": 1,
+      "recentSeconds": 60,
+      "controlledGroupAlias": "controlled-group-01",
+      "discoveryOrPaginationBeyondOne": 0,
+      "noReusingConsumedWindow": true
+    },
+    "task": {
+      "newOwnerGuiTasksMax": 1,
+      "modelRoundsMax": 2,
+      "durationMs": 120000,
+      "memorySearchQueryInPlan": "violet-pebble-6402",
+      "target": "memory_search once, then one model continuation using the actual result; no completion tool"
+    },
+    "nativeCall": {
+      "credentialAndHttpCombinedTimeoutMsMax": 60000,
+      "originalBridgeDeadlineUnchanged": true
+    },
+    "restoreTimeoutMinutes": 10,
+    "readAndPolicyLifetimeMinutesMax": 30,
+    "model": "gpt-6.1-luna",
+    "serviceConfigurationUnchangedAsProposed": true,
+    "contextUploadDisclosed": true,
+    "codexOperations": 0,
+    "noExtraModelListingOrConnectivityTest": true,
+    "fullToolCatalogStillPresent": true,
+    "notHardMemoryOnly": true,
+    "secondRoundOrSuccessNotGuaranteed": true
+  },
+  "sequence": {
+    "freshRestoreBeforeRevocation": true,
+    "oldPolicyAndAllReadGrantsRevokedAfterVerifiedIdentity": true,
+    "waitForOld1910ExpiryBeforeNewWindow": true,
+    "readAgentOff": true,
+    "windowCompleteBeforePolicySave": true,
+    "minimumCompleteToPolicySaveMs": 1000,
+    "samePolicyIdPreservesUsageAndFrozenReservations": true,
+    "exhaustedButUnexpiredGrantCanSupportCurrentTaskWithoutExtraReadBalance": true,
+    "noOtherRunnableTaskOrUnprovenTimingAllowed": true,
+    "incrementalCleanupMustBeObserved": true,
+    "identityLossCleanupDoesNotSpendExtraIdentity": true
+  },
+  "stopRules": [
+    "Any failure, unknown/missing full usage, deviation, binding/scope change, deadline/budget insufficiency or unconfirmed cleanup ends the logical test.",
+    "No retry, auto-resume or time extension from the Keychain permission choice.",
+    "If key resave is required, stop; do not save then automatically continue.",
+    "If fresh identity would be required during cleanup, do local pause/off/cancel and exit; report pending revocation rather than spend extra identity."
+  ],
+  "sourceChecks": [
+    {
+      "path": "src/agent/runtime.mjs",
+      "lines": "68-80,166-180,323-361",
+      "scope": "Current grant validity; same policy retains ID/usage/reserved tokens; per-call model/token reservation and unknown halt.",
+      "commit": "e050b1a6b71301e01961e3ee0739652477edb49f",
+      "sha256": "fa51ede8a16a3f5569254325f1c5c7b85577b6f0919893cf2439856cf2773711"
+    },
+    {
+      "path": "src/agent/schema.mjs",
+      "lines": "19-25,30-45",
+      "scope": "Allowed budget ranges and full tool catalog; actions empty is not a memory-only catalog.",
+      "commit": "e050b1a6b71301e01961e3ee0739652477edb49f",
+      "sha256": "46873eb8791dc999aec5cf1a981ced1fc6c15bf254d4239fdfc0abe7b5bede09"
+    },
+    {
+      "path": "src/client/service.mjs",
+      "lines": "380-409",
+      "scope": "Read window has an identity check, upfront window/page accounting, and message/page caps.",
+      "commit": "e050b1a6b71301e01961e3ee0739652477edb49f",
+      "sha256": "aa0ee4279bcd587b9da571b47aeacfe3448412225cae020b2eaf4a3a80b9e461"
+    }
+  ],
+  "actualSourcePurpose": "Only minimal contract checks for arithmetic, scope and sequencing. No repeat of A classification/credential root-cause review or B saved actual-state review.",
+  "reviewerActionCounts": {
+    "realAppOrGui": 0,
+    "sdkOrAuthenticationCalls": 0,
+    "keychainOperations": 0,
+    "ownerDataOrLiveDatabaseReads": 0,
+    "processQueries": 0,
+    "networkRequests": 0,
+    "modelOrToolCalls": 0,
+    "signingMountOrArtifactChecks": 0,
+    "testExecutions": 0,
+    "productionOrProposalEdits": 0
+  },
+  "limits": {
+    "onlyProposalCoherenceReviewed": true,
+    "actualStartingStateNotIndependentlyProven": true,
+    "actualKeyReadabilityOrCauseNotProven": true,
+    "ownerQuantifiedApprovalNotVerifiedByC": true,
+    "noNewPermissionOrAllowanceGranted": true,
+    "noAcceptancePromotion": true,
+    "noMainOrPublishingAuthorization": true
+  },
+  "documentation": {
+    "path": "docs/phase4/ui/build12-keychain-retry-plan-independent-review.md",
+    "sha256": "4a4b9d2b5dcd436f9360e42953d657ebe0dc0661ef3e15142fe28883b59b2b62"
+  }
+}

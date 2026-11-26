@@ -1,0 +1,49 @@
+{
+  "schemaVersion": 1,
+  "phase": 4,
+  "scopeId": "phase4-self-signed-20261125",
+  "sourceCommit": "8457df840b5483b4ed8786fa781dbbeb0e2900c5",
+  "sourceTree": "8d3f9d5bf82756b0a5c4f6a3d912e9c505e6d2a1",
+  "version": "1.0.0",
+  "buildNumber": "11",
+  "nativeSha256": "2134fbd19df4c4ee5ff047227ef9e22773c1597d4f9fd61b100aff30982e3819",
+  "manifestSha256": "a0931a4dc65a3c002812e9ed6a000e1a9c94619a0b6942b8b1a1dd59490e54a8",
+  "dmgSha256": "9374e866447ce8c48e21b620eb388a49718d717ffb1f6b2c4b17a9d829e3a4a4",
+  "actual": true,
+  "simulated": false,
+  "artifact": {
+    "path": ".local/phase4-self-signed/candidate-12/artifact.json",
+    "sha256": "5b3ae5b65c19765102a58439a63c7b6cb99da44ba0c45b7513fb9aba1454947f"
+  },
+  "status": "saved_same_binding_restore_and_incremental_window_complete",
+  "sources": [
+    "real_feishu",
+    "real_macos"
+  ],
+  "restore": {
+    "path": ".local/phase4-acceptance/owned-build11-real-01/feishu-restore-result.json",
+    "sha256": "3d8f0752916f73814d668db346dfbe3036288171e7a2bf4132dfdf41fc820814"
+  },
+  "window": {
+    "path": ".local/phase4-acceptance/owned-build11-real-01/window-result.json",
+    "sha256": "a87325a27ba9e4bbf75a3248219693031c529a4469e8ae110cdabba4a76ff0bf"
+  },
+  "fullPlatformTenantAppUserConfigBindingExact": true,
+  "existingReadScopeSetExact": true,
+  "newOAuth": 0,
+  "newApps": 0,
+  "secretResets": 0,
+  "cumulativeLogicalFlow": 9,
+  "cumulativeIdentity": 16,
+  "newWindows": 1,
+  "messagePageCalls": 1,
+  "messagesRead": 0,
+  "initialBaselineAlreadyDone": true,
+  "baselineHistoryAndCheckpointRetained": true,
+  "cleanUserFirstUseProven": false,
+  "allScopesRevokedAtEnd": true,
+  "savedRealAttemptIndependentReview": {
+    "path": "evidence/phase4/upgrade/build11-real-acceptance-independent.json",
+    "sha256": "7cfe9c2cc216cc9a0c1141a4ace8ff09c37faa7cad7aa4fdb38e91725371d879"
+  }
+}

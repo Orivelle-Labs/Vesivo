@@ -1,0 +1,57 @@
+{
+  "schemaVersion": 1,
+  "phase": 4,
+  "scopeId": "phase4-self-signed-20261125",
+  "actual": true,
+  "simulated": false,
+  "sourceCommit": "132f4ed2227d5adf04cdd11e36028cf77f2648ab",
+  "sourceTree": "3b99adc0e99ef2b3d974e47fca9b9c1a24b4574b",
+  "version": "1.0.0",
+  "buildNumber": "10",
+  "nativeSha256": "7da7537854f4a08ee56b9fd57d9effad4d69007dc98263ea0a4d51f05f23a57a",
+  "manifestSha256": "9472c7222bdf51f59ca1c27c7d405a6906c8b31e7b0c062722a731bc011d60e5",
+  "dmgSha256": "d46cf23fb3eb577dbfa4e83d86fb8fef81cd639c71cce6d7a6da7e1bcef0efdd",
+  "status": "startup_configuration_check_failed_before_session",
+  "staticCategory": "config_load",
+  "staticGuiReason": "本机 Codex 启动配置检查未通过，未启动会话。",
+  "exactCause": "Unknown; configLoad stage is identified, not a specific parse/file/management cause.",
+  "ownerNewApproval": "Approved exact plan8418; three new detections/login flows maximum, owner OAuth total1; no unchanged blind retry.",
+  "thisApproval": {
+    "fileDetections": 2,
+    "loginFlows": 1,
+    "ownerOAuth": 0,
+    "inspections": 0,
+    "feishuRestore": 0,
+    "identity": 0,
+    "messageWindows": 0,
+    "modelRounds": 0,
+    "externalBusinessWrites": 0
+  },
+  "remaining": {
+    "fileDetections": 1,
+    "loginFlows": 2,
+    "ownerOAuth": 1
+  },
+  "capture": {
+    "path": ".local/phase4-acceptance/owned-build10-real-01/codex-flow1-failure.json",
+    "sha256": "119c5d035a1d644c8454746d050fca280ae2f7d057c013a9e93ef0d217410f87"
+  },
+  "rawProviderErrorOrPathOrValueSaved": false,
+  "hostConfigurationImported": false,
+  "apiSavedConfigurationChanged": false,
+  "followup": "Pinned source investigation before any new flow; preserve both old generic and current configuration failure.",
+  "additionalStaticProgramMetadata": {
+    "path": ".local/phase4-acceptance/owned-build10-real-01/program-code-metadata-check.json",
+    "sha256": "2d1d2ea01146f17805dfe9440604bc0d815a065db5f0fdd46faa5c7692cf5df2"
+  },
+  "ownedProcessConvergence": {
+    "path": ".local/phase4-acceptance/owned-build10-real-01/codex-flow1-convergence.json",
+    "sha256": "4ddd6c45210a0001ca2e63c76e685779564d8ae171a162a7cc3d691c657d3c73"
+  },
+  "codeMetadataBoundary": "A separate read-only code metadata investigation was conservatively charged as file check2; no repeated GUI detection or SDK execution. Embedded version candidate does not prove runtime version or official source build identity.",
+  "normalQuit": {
+    "path": ".local/phase4-acceptance/owned-build10-real-01/normal-quit.json",
+    "exactOwnedPidsAbsent": true,
+    "noPostQuitAppAX": true
+  }
+}

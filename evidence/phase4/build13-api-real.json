@@ -1,0 +1,236 @@
+{
+  "schemaVersion": 1,
+  "phase": 4,
+  "scopeId": "phase4-self-signed-20261125",
+  "caseId": "api_real",
+  "status": "failed",
+  "actual": true,
+  "simulated": false,
+  "version": "1.0.0",
+  "buildNumber": "13",
+  "sourceCommit": "a3a5414f6eea7b91171b1ff335f480d89d5db18b",
+  "sourceTree": "55c43912c9e22a8012379394776b1391a732b140",
+  "nativeSha256": "2998cdcb6f6079f04c51297aa102e6261629d78b096c9a7e5d93eb4c689a4209",
+  "manifestSha256": "1c33ce0aab986b5ae4d21f1ce2d74bae51354d4f8284ed7c29c8a3f14fa1c5ca",
+  "dmgSha256": "0c712127509dfcdd78707b7e8fd145f79330de5780f1533e310fcfff1fe6a1a2",
+  "at": "2026-11-26T14:45:52.957Z",
+  "approval": {
+    "ownerApproved": true,
+    "ownerQuote": "批准 build13 API 增量计划，继续推进。",
+    "proposal": {
+      "path": "docs/phase4/build13-next-api-acceptance-plan.md",
+      "sha256": "847c3634b9e539530218fe1eb98ccd417aaac7c341ba8bd56404a0b34cd8b429"
+    }
+  },
+  "sources": [
+    "signed_native",
+    "production_inference_attempt"
+  ],
+  "apiAcceptancePassed": false,
+  "approvedPlanCompletelySatisfied": false,
+  "observed": {
+    "newProductionAttempts": 1,
+    "cumulativeProductionAttempts": 5,
+    "modelRoundCeiling": 8,
+    "secondRound": 0,
+    "memorySearch": 0,
+    "otherTools": 0,
+    "externalWrites": 0,
+    "codexActions": 0,
+    "status": "failed",
+    "diagnosticCode": "model_auth_credential_vault_call_timeout",
+    "elapsedMs": 60047,
+    "completeUsageReported": false,
+    "newUnknownFrozenTokens": 11668,
+    "priorUnknownFrozenTokens": 46165,
+    "totalUnknownFrozenTokens": 57833,
+    "reportedTaskTokens": 0,
+    "reportedTaskTokensAreNotKnownConsumption": true
+  },
+  "flow": {
+    "savedRestores": 1,
+    "oauth": 0,
+    "totalLogicalFlows": 12,
+    "flowCeiling": 12,
+    "newIdentityChecks": 2,
+    "totalLogicalIdentity": 22,
+    "identityCeiling": 22,
+    "fullBindingAndOwnedProfileUnchanged": true,
+    "scopeCount": 90,
+    "scopeSetUnchanged": true
+  },
+  "window": {
+    "windows": 1,
+    "pageCalls": 1,
+    "messages": 0,
+    "startGapMs": 30073,
+    "policyActivationAfterWindowMs": 52225
+  },
+  "policy": {
+    "samePolicyAndPriorUsage": true,
+    "limits": {
+      "savedRestore": 1,
+      "oauth": 0,
+      "identity": 2,
+      "flowCeiling": 12,
+      "identityCeiling": 22,
+      "windows": 1,
+      "pages": 1,
+      "messagesMaximum": 1,
+      "apiModelRounds": 2,
+      "cumulativePolicyModelCeiling": 6,
+      "cumulativeModelCeiling": 8,
+      "memorySearch": 1,
+      "tokenThreshold": 81920,
+      "taskDurationMs": 120000,
+      "externalWrites": 0,
+      "codexActions": 0
+    },
+    "tokenStopThreshold": 81920,
+    "priorUnknownFrozenTokens": 46165,
+    "unknownFrozenComponents": [
+      11200,
+      11440,
+      11756,
+      11769,
+      11668
+    ],
+    "readAndPolicyExpiryMs": 1795705140000,
+    "actions": []
+  },
+  "nativeDiagnostic": {
+    "code": "model_auth_credential_vault_call_timeout",
+    "lastRustStage": "vault_call",
+    "termination": "timeout",
+    "osRootCauseProven": false,
+    "osCallEntryOrPromptProven": false,
+    "modelHttpDispatchBeforeFailure": false,
+    "httpStatementBasis": "Fixed diagnostic plus frozen Native source ordering, not packet capture",
+    "authorSourceExplanation": {
+      "path": "evidence/phase4/native/build13-api-vault-timeout-source.json",
+      "sha256": "9a274dc4ea696e4bd89a974c89b203be68b2981f52f075913f7d7ea3aa135e99"
+    }
+  },
+  "executionDeviations": [
+    {
+      "kind": "follow_expiry_not_persisted",
+      "observed": "GUI displayed bounded follow expiry, but saved permission expiry remained null before/during/after. Root preflight omitted this check.",
+      "readingGrantAndPolicyExpiryBounded": true,
+      "groupPausedAndAllScopesRevokedAtEnd": true,
+      "productDefectOrInputEventCauseNotYetProven": true
+    }
+  ],
+  "guiSourceExplanation": {
+    "by": "C; bounded source-only explanation",
+    "draftResetPathFound": true,
+    "thisRunCauseProven": false,
+    "validExplicitSavedDateSilentlyConvertedToNullProven": false,
+    "productOrHostChanged": false
+  },
+  "preservation": {
+    "databases": 3,
+    "tables": 33,
+    "exactTables": 21,
+    "expectedChangedTables": [
+      "client/agent_calls",
+      "client/agent_contexts",
+      "client/agent_policies",
+      "client/agent_tasks",
+      "client/grants",
+      "client/permissions",
+      "client/requests",
+      "client/runs",
+      "client/settings",
+      "client/usage",
+      "account-messages/chats",
+      "account-messages/sync_runs"
+    ],
+    "fullBindingRetained": true,
+    "nativeSevenTablesExact": true,
+    "historicalRowsPreserved": true,
+    "messageHistoryAndBaselineRetained": true,
+    "afterQuitRowsEqualStoppedSnapshot": true
+  },
+  "stopped": {
+    "globalPaused": true,
+    "agentEnabled": false,
+    "tasks": 6,
+    "allTasksCancelled": true,
+    "policiesDisabledRevoked": true,
+    "allNineReadGrantsRevoked": true,
+    "controlledGroupPaused": true
+  },
+  "normalQuit": {
+    "schemaVersion": 1,
+    "at": "2026-11-26T14:45:52.957Z",
+    "ownedNativeWorkerCliRemaining": 0,
+    "scope": "Installed Native/resource prefix plus exact launched Native pid and owned worker process group; no global SDK query",
+    "primaryAppExitCodeKnown": false,
+    "postQuitAccessibilityQuery": false
+  },
+  "backup": {
+    "at": "2026-11-26T14:49:14.915Z",
+    "byteTypePathAndLinkTargetsEqual": true,
+    "sourceUnchangedDuringCopy": true,
+    "entries": 79,
+    "permissionsNotBroadened": true,
+    "permissionTightenings": 6,
+    "linksPreservedWithoutFollowing": 2,
+    "databaseAndWalFilesCopiedByteExactly": true,
+    "backupDatabaseReopened": false,
+    "operatorRequestedKeychainValues": false,
+    "opaqueOwnedAuthBytesHashedAndCopied": true,
+    "previousCompleteFailureBackupRetained": true,
+    "newAuthIdentitySdkModelBusinessCalls": 0
+  },
+  "independentExecutionReview": {
+    "path": "evidence/phase4/upgrade/build13-api-execution-review.json",
+    "sha256": "ba58a05daab8534d746c436d93609c3b14566b7edb24a4af11190b476f102752"
+  },
+  "independentReviewScope": "Saved Root operators/material only; GUI/OS and inventory results remain Root observations",
+  "ownerKeychainPromptReport": {
+    "status": "not_reported_for_this_run",
+    "absenceClaimed": false
+  },
+  "preparationCorrections": [
+    {
+      "stage": "before_app_or_real_flow",
+      "observed": "ps blocked in restricted exec; Root erroneously continued readonly snapshot then RUN missing. Both preserved, no real action."
+    },
+    {
+      "stage": "before_model_activation",
+      "observed": "Root protocol expectation api corrected to existing openai-chat-completions enum. No product or configuration change."
+    }
+  ],
+  "privateEvidence": {
+    "comparison": {
+      "path": ".local/phase4-acceptance/owned-build13-real-01/comparison.json",
+      "sha256": "f341348f135a9321114f07f0bdbe5d10cb3dd48c1f4db4a03772c6ff249ac3fe"
+    },
+    "before": {
+      "path": ".local/phase4-acceptance/owned-build13-real-01/before-launch.json",
+      "sha256": "3c91ba3fb5b815e3935bc2f388090167020fd979ac230c6e14ffe986ad9508b7"
+    },
+    "terminal": {
+      "path": ".local/phase4-acceptance/owned-build13-real-01/api-terminal-before-cancel.json",
+      "sha256": "008738acf30d29dfad101bc3d50ba9f96a2a67366f0797d66bc223c08ba54ffc"
+    },
+    "after": {
+      "path": ".local/phase4-acceptance/owned-build13-real-01/after-normal-quit.json",
+      "sha256": "d1a9a442dc274d6b6f492681585e16bb44dcbc438c73de749e8a126311856c3f"
+    },
+    "backup": {
+      "path": ".local/phase4-acceptance/owned-build13-real-01/backup-result.json",
+      "sha256": "31ebd8286013fb16f840520e342072298572bdd7f1511e490eb60fd1ad474020"
+    }
+  },
+  "captureLimitations": [
+    "Owner Keychain prompt report remains pending; absence is not claimed.",
+    "Fixed Rust diagnostic and source ordering are not packet capture or an OS root-cause proof.",
+    "Private AX output included cached unrelated conversation names; public evidence excludes them.",
+    "Initial local ps and missing-RUN failures, plus wrong API-protocol expectation, are preserved as operator preparation failures; not additional real model attempts."
+  ],
+  "noAutomaticRetry": true,
+  "wholeGoalComplete": false,
+  "publiclyReleased": false
+}

@@ -9,9 +9,9 @@ use std::{
     collections::{HashMap, HashSet, VecDeque},
     sync::{
         Arc, Mutex,
-        atomic::{AtomicBool, AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering},
     },
-    time::Duration,
+    time::{Duration, Instant},
 };
 use tokio::sync::Notify;
 
@@ -73,6 +73,100 @@ fn invalid() -> NativeError {
 }
 fn cancelled() -> NativeError {
     NativeError::new("process", "模型推理已停止，已用请求额度保留。")
+}
+#[derive(Clone, Copy, Debug)]
+#[repr(u8)]
+pub(crate) enum CredentialStage {
+    NotStarted,
+    GateWait,
+    MetadataCheck,
+    VaultCall,
+    ResultFence,
+}
+
+#[derive(Default)]
+pub(crate) struct CredentialProgress(AtomicU8);
+
+macro_rules! credential_message {
+    ($stage:literal, $termination:literal) => {
+        concat!(
+            "模型凭据读取未完成（", $stage, "/", $termination,
+            "），模型请求未发送。"
+        )
+    };
+}
+
+impl CredentialProgress {
+    pub(crate) fn set(&self, stage: CredentialStage) {
+        self.0.store(stage as u8, Ordering::SeqCst);
+    }
+
+    fn stage(&self) -> CredentialStage {
+        match self.0.load(Ordering::SeqCst) {
+            1 => CredentialStage::GateWait,
+            2 => CredentialStage::MetadataCheck,
+            3 => CredentialStage::VaultCall,
+            4 => CredentialStage::ResultFence,
+            _ => CredentialStage::NotStarted,
+        }
+    }
+
+    // This samples the last Rust marker. It does not establish OS entry or
+    // identify the exact component that is currently blocked.
+    fn timeout(&self) -> NativeError {
+        let message = match self.stage() {
+            CredentialStage::NotStarted => credential_message!("not_started", "timeout"),
+            CredentialStage::GateWait => credential_message!("gate_wait", "timeout"),
+            CredentialStage::MetadataCheck => credential_message!("metadata_check", "timeout"),
+            CredentialStage::VaultCall => credential_message!("vault_call", "timeout"),
+            CredentialStage::ResultFence => credential_message!("result_fence", "timeout"),
+        };
+        NativeError::new("auth", message)
+    }
+
+    fn job_failure(&self) -> NativeError {
+        let message = match self.stage() {
+            CredentialStage::NotStarted => credential_message!("not_started", "job_failure"),
+            CredentialStage::GateWait => credential_message!("gate_wait", "job_failure"),
+            CredentialStage::MetadataCheck => credential_message!("metadata_check", "job_failure"),
+            CredentialStage::VaultCall => credential_message!("vault_call", "job_failure"),
+            CredentialStage::ResultFence => credential_message!("result_fence", "job_failure"),
+        };
+        NativeError::new("auth", message)
+    }
+}
+
+const RETURNED_CREDENTIAL_MESSAGES: [&str; 5] = [
+    credential_message!("vault_call", "returned_item_not_found"),
+    credential_message!("vault_call", "returned_user_cancelled"),
+    credential_message!("vault_call", "returned_interaction_not_allowed"),
+    credential_message!("vault_call", "returned_auth_failed"),
+    credential_message!("vault_call", "returned_other"),
+];
+
+pub(crate) fn credential_security_error(status: i32) -> NativeError {
+    // Public Apple SDK SecBase.h constants. Neither raw OSStatus nor error
+    // text is retained. Unknown statuses remain a fixed failure bucket.
+    let index = match status {
+        -25300 => 0, // errSecItemNotFound
+        -128 => 1,   // errSecUserCanceled
+        -25308 => 2, // errSecInteractionNotAllowed
+        -25293 => 3, // errSecAuthFailed
+        _ => 4,
+    };
+    NativeError::new("auth", RETURNED_CREDENTIAL_MESSAGES[index])
+}
+
+pub(crate) fn credential_vault_error(mut error: NativeError) -> NativeError {
+    // Only failures returned by Vault.get_for_inference enter this normalization.
+    // Metadata, binding and cancellation errors keep their existing semantics.
+    if error.kind == "auth" && !RETURNED_CREDENTIAL_MESSAGES.contains(&error.message) {
+        error.message = RETURNED_CREDENTIAL_MESSAGES[4];
+    }
+    error
+}
+fn api_timeout() -> NativeError {
+    NativeError::new("network", "模型请求超时，任务已保留，未自动重试。")
 }
 fn id(v: &str) -> bool {
     !v.is_empty()
@@ -171,6 +265,13 @@ pub struct ModelCalls {
     active: Mutex<HashMap<String, Arc<Cancel>>>,
     cancelled: Mutex<VecDeque<String>>,
     generation: AtomicU64,
+    api_credential_in_flight: Arc<AtomicBool>,
+}
+struct CredentialLease(Arc<AtomicBool>);
+impl Drop for CredentialLease {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::SeqCst);
+    }
 }
 #[derive(Default)]
 struct Cancel {
@@ -199,6 +300,10 @@ impl Cancel {
     }
 }
 impl ModelStore {
+    #[cfg(test)]
+    pub(crate) fn api_credential_read_pending(&self) -> bool {
+        self.calls.api_credential_in_flight.load(Ordering::SeqCst)
+    }
     pub fn cancel_call(&self, id: &str) {
         if !self::id(id) {
             return;
@@ -240,8 +345,13 @@ impl ModelStore {
     pub fn inference_generation(&self) -> u64 {
         self.calls.generation.load(Ordering::SeqCst)
     }
-    pub async fn infer(&self, r: ModelRequest, current: impl Fn() -> bool) -> NativeResult<Value> {
+    pub async fn infer(
+        self: &Arc<Self>,
+        r: ModelRequest,
+        current: impl Fn() -> bool,
+    ) -> NativeResult<Value> {
         r.validate()?;
+        let deadline = Instant::now() + Duration::from_millis(r.timeout_ms);
         if !current()
             || self
                 .calls
@@ -283,7 +393,20 @@ impl ModelStore {
         let result = if self.active_protocol()? == "codex-app-server" {
             self.infer_codex(&r, &current, &cancel.cancelled).await
         } else {
-            tokio::select! {biased;_ = cancel.notify.notified()=>Err(cancelled()),v = tokio::time::timeout(Duration::from_millis(r.timeout_ms),self.infer_inner(&r,&current,&cancel))=>v.unwrap_or_else(|_|Err(NativeError::new("network","模型请求超时，任务已保留，未自动重试。")))}
+            let waiting_credentials = AtomicBool::new(true);
+            let credential_progress = Arc::new(CredentialProgress::default());
+            tokio::select! {
+                biased;
+                _ = cancel.notify.notified()=>Err(cancelled()),
+                v = tokio::time::timeout_at(
+                    tokio::time::Instant::from_std(deadline),
+                    self.infer_inner(&r, &current, &cancel, deadline, &waiting_credentials, &credential_progress)
+                )=>v.unwrap_or_else(|_|Err(if waiting_credentials.load(Ordering::SeqCst) {
+                    credential_progress.timeout()
+                } else {
+                    api_timeout()
+                }))
+            }
         };
         self.calls
             .active
@@ -350,18 +473,84 @@ impl ModelStore {
         // Runtime.run may have returned before a different job was quarantined.
         self.codex.accept(|| result)
     }
+    async fn api_credential(
+        self: &Arc<Self>,
+        fingerprint: &str,
+        cancel: &Arc<Cancel>,
+        deadline: Instant,
+        progress: &Arc<CredentialProgress>,
+    ) -> NativeResult<(crate::model::Saved, zeroize::Zeroizing<Vec<u8>>)> {
+        if cancel.cancelled.load(Ordering::SeqCst) {
+            return Err(cancelled());
+        }
+        if Instant::now() >= deadline {
+            return Err(progress.timeout());
+        }
+        if self
+            .calls
+            .api_credential_in_flight
+            .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+            .is_err()
+        {
+            return Err(NativeError::new(
+                "conflict",
+                "已有模型凭据读取尚未结束，请等待当前操作完成。",
+            ));
+        }
+        let lease = CredentialLease(self.calls.api_credential_in_flight.clone());
+        let store = self.clone();
+        let fingerprint = fingerprint.to_owned();
+        let cancel = cancel.clone();
+        let job_progress = progress.clone();
+        let (sender, receiver) = tokio::sync::oneshot::channel();
+        // A Security call cannot be forcibly cancelled. Keep exactly one
+        // tracked lease until the real read exits, without a Tokio blocking
+        // task whose runtime Drop could delay the model reply.
+        std::thread::Builder::new()
+            .name("vesivo-api-credential".into())
+            .spawn(move || {
+                let _lease = lease;
+                let result = store.inference_secret(&fingerprint, &job_progress, || {
+                    if cancel.cancelled.load(Ordering::SeqCst) || sender.is_closed() {
+                        Err(cancelled())
+                    } else if Instant::now() >= deadline {
+                        Err(job_progress.timeout())
+                    } else {
+                        Ok(())
+                    }
+                });
+                if let Err(late) = sender.send(result) {
+                    // The returned payload owns Zeroizing key bytes, including
+                    // the receiver-closed race after the last fence check.
+                    drop(late);
+                }
+            })
+            .map_err(|_| progress.job_failure())?;
+        receiver
+            .await
+            .unwrap_or_else(|_| Err(progress.job_failure()))
+    }
     async fn infer_inner(
-        &self,
+        self: &Arc<Self>,
         r: &ModelRequest,
         current: &impl Fn() -> bool,
-        cancel: &Cancel,
+        cancel: &Arc<Cancel>,
+        deadline: Instant,
+        waiting_credentials: &AtomicBool,
+        progress: &Arc<CredentialProgress>,
     ) -> NativeResult<Value> {
-        let (saved, key) = self.inference_secret(&r.model_fingerprint)?;
+        let (saved, key) = self
+            .api_credential(&r.model_fingerprint, cancel, deadline, progress)
+            .await?;
         if cancel.cancelled.load(Ordering::SeqCst) || !current() {
             return Err(cancelled());
         }
+        if Instant::now() >= deadline {
+            return Err(progress.timeout());
+        }
         let key = std::str::from_utf8(&key)
             .map_err(|_| NativeError::new("auth", "模型密钥不可用，请重新保存。"))?;
+        waiting_credentials.store(false, Ordering::SeqCst);
         let mut url = validate_endpoint(&saved.endpoint)?;
         let path = url.path().trim_end_matches('/');
         let path = if path.ends_with("/chat/completions") {
@@ -370,11 +559,15 @@ impl ModelStore {
             format!("{path}/chat/completions")
         };
         url.set_path(&path);
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            return Err(api_timeout());
+        }
         let client = reqwest::Client::builder()
             .no_proxy()
             .redirect(reqwest::redirect::Policy::none())
-            .connect_timeout(Duration::from_secs(5))
-            .timeout(Duration::from_millis(r.timeout_ms))
+            .connect_timeout(Duration::from_secs(5).min(remaining))
+            .timeout(remaining)
             .build()
             .map_err(|_| NativeError::new("network", "无法准备模型连接。"))?;
         if cancel.cancelled.load(Ordering::SeqCst)
@@ -382,6 +575,9 @@ impl ModelStore {
             || self.fingerprint()?.as_deref() != Some(r.model_fingerprint.as_str())
         {
             return Err(cancelled());
+        }
+        if Instant::now() >= deadline {
+            return Err(api_timeout());
         }
         let mut response = client
             .post(url)
@@ -628,6 +824,474 @@ mod tests {
             }],
             max_output_tokens: 128,
             timeout_ms: 5000,
+        }
+    }
+    #[test]
+    fn credential_diagnostics_are_a_closed_vocabulary_without_private_values() {
+        let mut messages = HashSet::new();
+        for (stage, label) in [
+            (CredentialStage::NotStarted, "not_started"),
+            (CredentialStage::GateWait, "gate_wait"),
+            (CredentialStage::MetadataCheck, "metadata_check"),
+            (CredentialStage::VaultCall, "vault_call"),
+            (CredentialStage::ResultFence, "result_fence"),
+        ] {
+            let progress = CredentialProgress::default();
+            progress.set(stage);
+            for (error, termination) in [
+                (progress.timeout(), "timeout"),
+                (progress.job_failure(), "job_failure"),
+            ] {
+                assert_eq!(error.kind, "auth");
+                assert_eq!(
+                    error.message,
+                    format!("模型凭据读取未完成（{label}/{termination}），模型请求未发送。")
+                );
+                messages.insert(error.message);
+            }
+        }
+        for (status, termination) in [
+            (-25300, "returned_item_not_found"),
+            (-128, "returned_user_cancelled"),
+            (-25308, "returned_interaction_not_allowed"),
+            (-25293, "returned_auth_failed"),
+            (i32::MIN, "returned_other"),
+            (i32::MAX, "returned_other"),
+            (0, "returned_other"),
+        ] {
+            let error = credential_security_error(status);
+            assert_eq!(error.kind, "auth");
+            assert_eq!(
+                error.message,
+                format!("模型凭据读取未完成（vault_call/{termination}），模型请求未发送。")
+            );
+            messages.insert(error.message);
+        }
+        let canary = "CANARY-secret-account-service-/private/SYNTHETIC-https://synthetic.invalid/?token=CANARY";
+        let error = credential_vault_error(NativeError::new("auth", canary));
+        let wire = crate::protocol::error_reply("synthetic-request", 0, error).to_string();
+        assert!(!wire.contains(canary) && !wire.contains("CANARY"));
+        assert_eq!(messages.len(), 15);
+        let progress = CredentialProgress::default();
+        progress.0.store(u8::MAX, Ordering::SeqCst);
+        assert_eq!(
+            progress.timeout().message,
+            credential_message!("not_started", "timeout")
+        );
+    }
+
+    #[test]
+    fn credential_result_classification_preserves_success_and_metadata_errors() {
+        struct ResultVault {
+            returned_error: bool,
+            reads: std::sync::atomic::AtomicUsize,
+        }
+        impl Vault for ResultVault {
+            fn set(&self, _: &str, _: &[u8]) -> NativeResult<()> {
+                Ok(())
+            }
+            fn delete(&self, _: &str) -> NativeResult<()> {
+                Ok(())
+            }
+            fn get(&self, _: &str) -> NativeResult<Vec<u8>> {
+                self.reads.fetch_add(1, Ordering::SeqCst);
+                if self.returned_error {
+                    Err(credential_security_error(-25300))
+                } else {
+                    Ok(b"synthetic-valid-api-key".to_vec())
+                }
+            }
+        }
+        for (returned_error, metadata_mismatch) in [(true, false), (false, false), (false, true)] {
+            let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../.local/native-credential-result")
+                .join(uuid::Uuid::new_v4().to_string());
+            std::fs::create_dir_all(&dir).unwrap();
+            let vault = Arc::new(ResultVault {
+                returned_error,
+                reads: std::sync::atomic::AtomicUsize::new(0),
+            });
+            let store = Arc::new(
+                ModelStore::open_with_vault(&dir.join("native.sqlite"), vault.clone()).unwrap(),
+            );
+            store
+                .save(ModelSave {
+                    protocol: "openai-chat-completions".into(),
+                    endpoint: "https://synthetic.invalid/v1".into(),
+                    model: "fixture-model".into(),
+                    api_key: Some("synthetic-private-api-key".into()),
+                })
+                .unwrap();
+            let fingerprint = if metadata_mismatch {
+                "synthetic-mismatched-fingerprint".into()
+            } else {
+                store.fingerprint().unwrap().unwrap()
+            };
+            let progress = Arc::new(CredentialProgress::default());
+            let runtime = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap();
+            let result = runtime.block_on(store.api_credential(
+                &fingerprint,
+                &Arc::new(Cancel::default()),
+                Instant::now() + Duration::from_secs(2),
+                &progress,
+            ));
+            if metadata_mismatch {
+                let Err(error) = result else {
+                    panic!("metadata mismatch accepted")
+                };
+                assert_eq!(error.kind, "conflict");
+                assert!(matches!(progress.stage(), CredentialStage::MetadataCheck));
+            } else if returned_error {
+                let Err(error) = result else {
+                    panic!("Vault failure accepted")
+                };
+                assert_eq!(
+                    error.message,
+                    credential_message!("vault_call", "returned_item_not_found")
+                );
+                assert!(matches!(progress.stage(), CredentialStage::VaultCall));
+            } else {
+                let Ok((_, key)) = result else {
+                    panic!("synthetic credential success failed")
+                };
+                assert_eq!(&*key, b"synthetic-valid-api-key");
+                assert!(matches!(progress.stage(), CredentialStage::ResultFence));
+            }
+            assert_eq!(
+                vault.reads.load(Ordering::SeqCst),
+                if metadata_mismatch { 0 } else { 1 }
+            );
+            let until = Instant::now() + Duration::from_secs(2);
+            while store.api_credential_read_pending() && Instant::now() < until {
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            assert!(!store.api_credential_read_pending());
+            drop(runtime);
+            drop(store);
+            std::fs::remove_dir_all(dir).unwrap();
+        }
+    }
+
+    #[test]
+    fn api_credential_wait_returns_on_deadline_and_cancel_before_vault_release() {
+        struct BlockingVault {
+            entered: Mutex<Option<mpsc::Sender<()>>>,
+            release: Mutex<mpsc::Receiver<()>>,
+        }
+        impl Vault for BlockingVault {
+            fn set(&self, _: &str, _: &[u8]) -> NativeResult<()> {
+                Ok(())
+            }
+            fn get(&self, _: &str) -> NativeResult<Vec<u8>> {
+                if let Some(tx) = self.entered.lock().unwrap().take() {
+                    tx.send(()).unwrap();
+                }
+                self.release
+                    .lock()
+                    .unwrap()
+                    .recv_timeout(Duration::from_secs(5))
+                    .map_err(|_| invalid())?;
+                // No HTTP is possible even if a future regression misses the
+                // current/cancel guard: this synthetic key is not UTF-8.
+                Ok(vec![0xff])
+            }
+            fn delete(&self, _: &str) -> NativeResult<()> {
+                Ok(())
+            }
+        }
+        let mut observations = Vec::new();
+        for cancel_early in [false, true] {
+            let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../.local/native-api-credential-deadline")
+                .join(uuid::Uuid::new_v4().to_string());
+            std::fs::create_dir_all(&dir).unwrap();
+            let (entered_tx, entered_rx) = mpsc::channel();
+            let (release_tx, release_rx) = mpsc::channel();
+            let store = Arc::new(
+                ModelStore::open_with_vault(
+                    &dir.join("native.sqlite"),
+                    Arc::new(BlockingVault {
+                        entered: Mutex::new(Some(entered_tx)),
+                        release: Mutex::new(release_rx),
+                    }),
+                )
+                .unwrap(),
+            );
+            store
+                .save(ModelSave {
+                    protocol: "openai-chat-completions".into(),
+                    endpoint: "https://synthetic.invalid/v1".into(),
+                    model: "fixture-model".into(),
+                    api_key: Some("fixture-private-key".into()),
+                })
+                .unwrap();
+            let mut owned = request(&store);
+            owned.timeout_ms = 1000;
+            let call_id = owned.call_id.clone();
+            let current = Arc::new(AtomicBool::new(true));
+            let check_current = current.clone();
+            let inference_store = store.clone();
+            let (done_tx, done_rx) = mpsc::channel();
+            let inference = std::thread::spawn(move || {
+                // Match Worker.begin_model: the runtime arm is dropped before
+                // completion is published, so detached Tokio blocking jobs
+                // cannot make this observation falsely look timely.
+                let result = match tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build()
+                {
+                    Ok(runtime) => runtime.block_on(
+                        inference_store.infer(owned, || check_current.load(Ordering::SeqCst)),
+                    ),
+                    Err(_) => Err(invalid()),
+                };
+                done_tx.send(result).unwrap();
+            });
+            let entered = entered_rx.recv_timeout(Duration::from_secs(2)).is_ok();
+            if cancel_early {
+                store.cancel_call(&call_id);
+            }
+            let started = std::time::Instant::now();
+            let observed = done_rx.recv_timeout(if cancel_early {
+                Duration::from_millis(300)
+            } else {
+                Duration::from_millis(1500)
+            });
+            let returned_before_release = observed.is_ok();
+            let elapsed = started.elapsed();
+            // Always release and reap the fixture before the expected red
+            // assertion. Current=false and cancellation precede release.
+            current.store(false, Ordering::SeqCst);
+            store.cancel_call(&call_id);
+            let _ = release_tx.send(());
+            let result = match observed {
+                Ok(result) => result,
+                Err(_) => done_rx.recv_timeout(Duration::from_secs(3)).unwrap(),
+            };
+            inference.join().unwrap();
+            let until = Instant::now() + Duration::from_secs(2);
+            while store.api_credential_read_pending() && Instant::now() < until {
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            assert!(
+                !store.api_credential_read_pending(),
+                "credential lease outlived fixture cleanup"
+            );
+            assert!(entered, "fixture never entered the synthetic Vault");
+            assert!(result.is_err(), "fixture accepted a late model result");
+            assert_eq!(
+                result.unwrap_err().message,
+                if cancel_early {
+                    cancelled().message
+                } else {
+                    credential_message!("vault_call", "timeout")
+                }
+            );
+            let scenario = if cancel_early { "cancel" } else { "deadline" };
+            println!(
+                "synthetic_credential_wait scenario={scenario} returned_before_release={returned_before_release} outer_elapsed_ms={} current_and_cancel_set_before_release=true sdk_keychain_http=0",
+                elapsed.as_millis()
+            );
+            observations.push((scenario, returned_before_release));
+            drop(store);
+            std::fs::remove_dir_all(dir).unwrap();
+        }
+        assert!(
+            observations.iter().all(|(_, returned)| *returned),
+            "API deadline/cancel must complete while credential access is still pending"
+        );
+    }
+    #[test]
+    fn api_credential_lease_bounds_late_work_and_rechecks_after_secret_gate() {
+        struct LeaseVault {
+            block_pending: bool,
+            api_reads: std::sync::atomic::AtomicUsize,
+            entered: Mutex<Option<mpsc::Sender<()>>>,
+            release: Mutex<mpsc::Receiver<()>>,
+        }
+        impl Vault for LeaseVault {
+            fn set(&self, _: &str, _: &[u8]) -> NativeResult<()> {
+                Ok(())
+            }
+            fn delete(&self, _: &str) -> NativeResult<()> {
+                Ok(())
+            }
+            fn get(&self, account: &str) -> NativeResult<Vec<u8>> {
+                let pending = account.starts_with("feishu-pending-");
+                if !pending {
+                    self.api_reads.fetch_add(1, Ordering::SeqCst);
+                }
+                if pending == self.block_pending {
+                    if let Some(tx) = self.entered.lock().unwrap().take() {
+                        tx.send(()).unwrap();
+                    }
+                    self.release
+                        .lock()
+                        .unwrap()
+                        .recv_timeout(Duration::from_secs(5))
+                        .map_err(|_| invalid())?;
+                }
+                Ok(if pending {
+                    b"synthetic-pending".to_vec()
+                } else {
+                    b"synthetic-valid-api-key".to_vec()
+                })
+            }
+        }
+        for (block_pending, cancel_early) in [(false, false), (true, true), (true, false)] {
+            let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../.local/native-api-credential-lease")
+                .join(uuid::Uuid::new_v4().to_string());
+            std::fs::create_dir_all(&dir).unwrap();
+            let (entered_tx, entered_rx) = mpsc::channel();
+            let (release_tx, release_rx) = mpsc::channel();
+            let vault = Arc::new(LeaseVault {
+                block_pending,
+                api_reads: std::sync::atomic::AtomicUsize::new(0),
+                entered: Mutex::new(Some(entered_tx)),
+                release: Mutex::new(release_rx),
+            });
+            let store = Arc::new(
+                ModelStore::open_with_vault(&dir.join("native.sqlite"), vault.clone()).unwrap(),
+            );
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            listener.set_nonblocking(true).unwrap();
+            store
+                .save(ModelSave {
+                    protocol: "openai-chat-completions".into(),
+                    endpoint: format!("http://{}/v1", listener.local_addr().unwrap()),
+                    model: "fixture-model".into(),
+                    api_key: Some("fixture-private-key".into()),
+                })
+                .unwrap();
+            let mut gate_holder = None;
+            if block_pending {
+                let attempt = uuid::Uuid::new_v4().to_string();
+                store
+                    .credential(
+                        crate::model::CredentialRequest {
+                            event: "credential".into(),
+                            request_id: uuid::Uuid::new_v4().to_string(),
+                            operation: "set".into(),
+                            attempt_id: attempt.clone(),
+                            value: Some("synthetic-pending".into()),
+                        },
+                        || true,
+                    )
+                    .unwrap();
+                let holder = store.clone();
+                gate_holder = Some(std::thread::spawn(move || {
+                    holder.credential(
+                        crate::model::CredentialRequest {
+                            event: "credential".into(),
+                            request_id: uuid::Uuid::new_v4().to_string(),
+                            operation: "get".into(),
+                            attempt_id: attempt,
+                            value: None,
+                        },
+                        || true,
+                    )
+                }));
+                entered_rx.recv_timeout(Duration::from_secs(2)).unwrap();
+            }
+            let mut owned = request(&store);
+            owned.timeout_ms = 1000;
+            let call_id = owned.call_id.clone();
+            let current = Arc::new(AtomicBool::new(true));
+            let check_current = current.clone();
+            let infer_store = store.clone();
+            let (done_tx, done_rx) = mpsc::channel();
+            let inference = std::thread::spawn(move || {
+                let result = match tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build()
+                {
+                    Ok(runtime) => runtime.block_on(
+                        infer_store.infer(owned, || check_current.load(Ordering::SeqCst)),
+                    ),
+                    Err(_) => Err(invalid()),
+                };
+                done_tx.send(result).unwrap();
+            });
+            if block_pending {
+                let until = Instant::now() + Duration::from_secs(2);
+                while !store.api_credential_read_pending() && Instant::now() < until {
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+                if cancel_early {
+                    store.cancel_call(&call_id);
+                }
+            } else {
+                entered_rx.recv_timeout(Duration::from_secs(2)).unwrap();
+            }
+            let result = done_rx.recv_timeout(Duration::from_millis(1500));
+            let returned_before_release = result.is_ok();
+            let lease_held = store.api_credential_read_pending();
+            let mut duplicate_rejected = true;
+            if !block_pending && returned_before_release {
+                let runtime = tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build()
+                    .unwrap();
+                duplicate_rejected = runtime
+                    .block_on(store.infer(request(&store), || true))
+                    .is_err_and(|e| e.kind == "conflict");
+            }
+            // Keep current valid while releasing a valid late key. Only the
+            // completed operation's own fence may prevent transport startup.
+            let _ = release_tx.send(());
+            let result =
+                result.unwrap_or_else(|_| done_rx.recv_timeout(Duration::from_secs(3)).unwrap());
+            inference.join().unwrap();
+            if let Some(holder) = gate_holder {
+                holder.join().unwrap().unwrap();
+            }
+            let until = Instant::now() + Duration::from_secs(2);
+            while store.api_credential_read_pending() && Instant::now() < until {
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            let reads = vault.api_reads.load(Ordering::SeqCst);
+            let mut connections = 0;
+            let until = Instant::now() + Duration::from_millis(100);
+            while Instant::now() < until {
+                match listener.accept() {
+                    Ok((stream, _)) => {
+                        connections += 1;
+                        drop(stream);
+                    }
+                    Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                        std::thread::sleep(Duration::from_millis(1))
+                    }
+                    Err(_) => panic!("synthetic listener failed"),
+                }
+            }
+            current.store(false, Ordering::SeqCst);
+            store.cancel_all();
+            assert!(returned_before_release && lease_held && duplicate_rejected);
+            let error = result.unwrap_err();
+            assert_eq!(error.kind, if cancel_early { "process" } else { "auth" });
+            assert_eq!(error.message, if cancel_early {
+                cancelled().message
+            } else if block_pending {
+                credential_message!("gate_wait", "timeout")
+            } else {
+                credential_message!("vault_call", "timeout")
+            });
+            assert_eq!(
+                reads,
+                if block_pending { 0 } else { 1 },
+                "cancelled gate waiter read credentials or duplicate work escaped the cap"
+            );
+            assert!(!store.api_credential_read_pending());
+            assert_eq!(connections, 0, "valid late key started an HTTP connection");
+            println!(
+                "synthetic_credential_lease block_pending={block_pending} cancel_early={cancel_early} timely=true cap_or_gate_fence=true lease_released_after_read=true valid_late_key_http_connections={connections} sdk_keychain=0"
+            );
+            drop(store);
+            std::fs::remove_dir_all(dir).unwrap();
         }
     }
     fn server(

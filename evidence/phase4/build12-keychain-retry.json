@@ -1,0 +1,347 @@
+{
+  "schemaVersion": 1,
+  "phase": 4,
+  "scopeId": "phase4-self-signed-20261125",
+  "sourceCommit": "033df915cd588b8ceb777f0f5059d02c2db1036a",
+  "sourceTree": "4bf3279f5ae69af1059fe7cd54cc5b94d5384c30",
+  "version": "1.0.0",
+  "buildNumber": "12",
+  "nativeSha256": "89443856207bf6a006acaddb72b44b07f40f9afd5e8cc8d57e27faf9c97f4a20",
+  "manifestSha256": "922354708cbdaef9469bc2d8139353ec4d6e1fa9658562e25f2ca5f5826dd7f1",
+  "dmgSha256": "6e06b16f108cd0dd3f3a3544d1b9eb778ee93913e661a47a615ad80c1e9a47e7",
+  "actual": true,
+  "simulated": false,
+  "artifact": {
+    "path": ".local/phase4-self-signed/candidate-13/artifact.json",
+    "sha256": "711993294b92bb98ee263e1ad38b4d2400f08e92b35ac25a9bb2c4aff050c2db"
+  },
+  "status": "single_approved_test_failed_credential_read_closed_and_revoked",
+  "sources": [
+    "real_macos",
+    "signed_native"
+  ],
+  "scope": "Owner-approved exact plan5505, one new logical API tool test. Failure closes the whole test; unused second round is not retry allowance.",
+  "approvedPlan": {
+    "path": "docs/phase4/build12-keychain-approved-retry-plan.md",
+    "sha256": "5505fb04abc4f88e54d8514a2d8c31f8b01ce8d9c350d5070bb9c3c2abd597c4"
+  },
+  "ownerApproval": {
+    "path": ".local/phase4-acceptance/owned-build12-real-02/owner-approval.json",
+    "sha256": "dd1f8dbc02a38d47d821ce282e19897f1220b6b6bdbf4ef54bb917d89758a254"
+  },
+  "independentPlanReview": {
+    "path": "evidence/phase4/ui/build12-keychain-retry-plan-independent.json",
+    "sha256": "f613a5dd3d0cb98f6dfe2fceba387f304b820c430084d7a3214c19b2a39cc027"
+  },
+  "captures": {
+    "owner-approval.json": {
+      "path": ".local/phase4-acceptance/owned-build12-real-02/owner-approval.json",
+      "sha256": "dd1f8dbc02a38d47d821ce282e19897f1220b6b6bdbf4ef54bb917d89758a254"
+    },
+    "before-launch.json": {
+      "path": ".local/phase4-acceptance/owned-build12-real-02/before-launch.json",
+      "sha256": "5b6b36180977c9250fc5d6887b48350f1c75a2586a3c0e393af238909dbb8e18"
+    },
+    "active-instance/normal-launch.json": {
+      "path": ".local/phase4-acceptance/owned-build12-real-02/active-instance/normal-launch.json",
+      "sha256": "efe9db4d9b7ac210bf20642a334b375234091240829754e4edeb72427a865794"
+    },
+    "restore-result.json": {
+      "path": ".local/phase4-acceptance/owned-build12-real-02/restore-result.json",
+      "sha256": "8d08396d73233296ea2bc60a91b0c707d0be805a721cb3e8ff588229fe4a5aca"
+    },
+    "old-scopes-stopped.json": {
+      "path": ".local/phase4-acceptance/owned-build12-real-02/old-scopes-stopped.json",
+      "sha256": "0b487aec6d92665110e2004b0cddb0764505f8a881058563f7987c0bb315c788"
+    },
+    "window-result.json": {
+      "path": ".local/phase4-acceptance/owned-build12-real-02/window-result.json",
+      "sha256": "5268babf8de1cbcbb0836bf466c3bd08d9e2eb7e014562e34c6a7bf98bc20e7d"
+    },
+    "window-summary.json": {
+      "path": ".local/phase4-acceptance/owned-build12-real-02/window-summary.json",
+      "sha256": "551c049fa91bf26619407a51c96b47dfa12c632f442d0fd138730ebac8595224"
+    },
+    "policy-ready.json": {
+      "path": ".local/phase4-acceptance/owned-build12-real-02/policy-ready.json",
+      "sha256": "b68231843f5bfec1475bd44226dee7b0890bc5b885ed29a99c6638d8e10ecc01"
+    },
+    "policy-preflight.json": {
+      "path": ".local/phase4-acceptance/owned-build12-real-02/policy-preflight.json",
+      "sha256": "f5d094923a2d4b299b21386fa9370464ca1490896597a56a631c554ad495e1e8"
+    },
+    "task-ready.json": {
+      "path": ".local/phase4-acceptance/owned-build12-real-02/task-ready.json",
+      "sha256": "fe3bac412f223a5e5dc5c3b3714467ced4717d2ae44990cbaf9486cb09390876"
+    },
+    "task-preflight.json": {
+      "path": ".local/phase4-acceptance/owned-build12-real-02/task-preflight.json",
+      "sha256": "1b5bd3ca0210e2635684b0adcd7387b28184684d75272652db77fa5dafcee444"
+    },
+    "activation-plan.json": {
+      "path": ".local/phase4-acceptance/owned-build12-real-02/activation-plan.json",
+      "sha256": "6440047f4e35c0fff34c2fc6ce7201b4ae744599ac5ab49d7c6c204c0c0a855a"
+    },
+    "api-observation-events.jsonl": {
+      "path": ".local/phase4-acceptance/owned-build12-real-02/api-observation-events.jsonl",
+      "sha256": "fb474c406a4374856428ea6ea71ff19669a5ea2c11ecc866a1da660f502f37d7"
+    },
+    "api-terminal-before-cancel.json": {
+      "path": ".local/phase4-acceptance/owned-build12-real-02/api-terminal-before-cancel.json",
+      "sha256": "e6d65fe80d4e6097dbefca839b228e05b3f5e102b7e8ed60b2975cf54d1e19c8"
+    },
+    "stopped-before-quit.json": {
+      "path": ".local/phase4-acceptance/owned-build12-real-02/stopped-before-quit.json",
+      "sha256": "3e0d2fe6e8d311c6597d96e4687fb0f646802260b840df960b1ae67f0c574bcc"
+    },
+    "normal-quit.json": {
+      "path": ".local/phase4-acceptance/owned-build12-real-02/normal-quit.json",
+      "sha256": "f4c242a4b8d0ffb8abdcac3b0be58e9632ed767a2e67dd2991a6453295db3580"
+    },
+    "after-normal-quit.json": {
+      "path": ".local/phase4-acceptance/owned-build12-real-02/after-normal-quit.json",
+      "sha256": "5972be86a912a69d7acd9cd55e5549e04987a07398d0674ad7aa0bb4ddcf8a72"
+    },
+    "comparison.json": {
+      "path": ".local/phase4-acceptance/owned-build12-real-02/comparison.json",
+      "sha256": "cde56361cef0fa23f307e17957b83a1a3a3f81426d16f70d960a7f34bb272bab"
+    },
+    "backup-result.json": {
+      "path": ".local/phase4-acceptance/owned-build12-real-02/backup-result.json",
+      "sha256": "3e0c68cd4a03371ab542772814880a9fbecf20f52ac9977ad060423904b90903"
+    },
+    "cold-source-inventory.json": {
+      "path": ".local/phase4-acceptance/owned-build12-real-02/cold-source-inventory.json",
+      "sha256": "bb84e542d272946c9b88b65bcb0d7ed12c8e3b1fee8f8b2cfab29f279126a87e"
+    },
+    "cold-backup-inventory.json": {
+      "path": ".local/phase4-acceptance/owned-build12-real-02/cold-backup-inventory.json",
+      "sha256": "4182245f46159b60763cddb9f043a0004328fe640415580a5a1e7f8ef0572ad2"
+    },
+    "operator-notes.json": {
+      "path": ".local/phase4-acceptance/owned-build12-real-02/operator-notes.json",
+      "sha256": "9bff38c8fa891b3294b604e9179349b08019461b47ee011cfbfdd39bf071b102"
+    },
+    "owner-keychain-report.json": {
+      "path": ".local/phase4-acceptance/owned-build12-real-02/owner-keychain-report.json",
+      "sha256": "ce76420a7bbda6ae863a7e36ff5fe92102e3f8d412f8babf9fe27d1a36e48ae6"
+    },
+    "owner-keychain-report-v2.json": {
+      "path": ".local/phase4-acceptance/owned-build12-real-02/owner-keychain-report-v2.json",
+      "sha256": "83f3028a3e7a3dd354a41689913fe846b3d11b4aa0fab607c80da43fed3e05e4"
+    },
+    "ledger-summary-correction.json": {
+      "path": ".local/phase4-acceptance/owned-build12-real-02/ledger-summary-correction.json",
+      "sha256": "8abb62e89394fc88abc59770773aba1711c3f4712744e14f6adbbcbda7a45ed3"
+    },
+    "final-ledger-snapshot.json": {
+      "path": ".local/phase4-acceptance/owned-build12-real-02/final-ledger-snapshot.json",
+      "sha256": "dd784ff7325fdb91d4d54b9275091df9c9c9dd1612f8de8b779c52f6c1e50f4c"
+    }
+  },
+  "operators": [
+    {
+      "path": ".local/phase4-acceptance/build12-keychain-retry-ops.mjs",
+      "sha256": "f193e1a1c4dd36915b450188d49a4f616f02d72d6c918ecb79fad32131121a63"
+    },
+    {
+      "path": ".local/phase4-acceptance/watch-build12-keychain-retry.mjs",
+      "sha256": "024364a8722f34ec17252d033a24a9180970013d9961125ec2bb7d9a6d37d174"
+    },
+    {
+      "path": ".local/phase4-acceptance/finalize-build12-keychain-retry.mjs",
+      "sha256": "d1e9e02a47b6a49140e254ddeec41aee1c2f605f8a9fe4daaa4b3fc34df0a508"
+    },
+    {
+      "path": ".local/phase4-acceptance/backup-build12-keychain-retry.mjs",
+      "sha256": "f0a20913b734993e7ad704810cff74bc1ef9508d5e2d690521a08a7335c13591"
+    }
+  ],
+  "sourceExplanation": {
+    "path": "evidence/phase4/native/build12-keychain-retry-source-review.json",
+    "sha256": "c66ce168b9c5cfbac86f19504d0b82a273f201edc9d3b10e6810f32a05ec0c08",
+    "nativeAuthor": true,
+    "independentNativeImplementationReview": false
+  },
+  "independentSavedExecutionReview": {
+    "path": "evidence/phase4/upgrade/build12-keychain-retry-execution-review.json",
+    "sha256": "88fdab80de4a708341df1c66261ccf73fceffe15a601bc1134e375802c6e9a4c"
+  },
+  "restore": {
+    "savedRestores": 1,
+    "newOAuth": 0,
+    "newApplications": 0,
+    "secretResets": 0,
+    "fullBindingRetained": true,
+    "scopeSetUnchanged": true,
+    "scopeCount": 90,
+    "missingScopes": 0
+  },
+  "window": {
+    "windows": 1,
+    "pageCalls": 1,
+    "messages": 0,
+    "historyStartLocal": "2026-11-26 20:11:00 Asia/Shanghai",
+    "startedAtMs": 1795695081915,
+    "completedAtMs": 1795695082553,
+    "lookbackAtStartMs": 21915,
+    "oldBaselinesAndHistoryPreserved": true,
+    "checkpointNondecreasing": true
+  },
+  "policy": {
+    "samePolicyId": true,
+    "oldUsageRetained": true,
+    "oldUnknownFrozenRetained": 34396,
+    "activatedAtMs": 1795695163498,
+    "activationDelayAfterWindowMs": 80945,
+    "expiresAtMs": 1795696500000,
+    "maxModelCalls": 5,
+    "maxTaskModelCalls": 2,
+    "maxToolCalls": 1,
+    "maxTokens": 65536,
+    "maxDurationMs": 120000,
+    "maxWrites": 0,
+    "maxFollowUps": 0,
+    "actions": [],
+    "modelConsent": true,
+    "fullProductionToolCatalogPresent": true,
+    "hardMemoryOnlyClaimed": false,
+    "spentButUnexpiredReadGrantBound": true,
+    "additionalBackgroundReadBalance": 0
+  },
+  "task": {
+    "newOwnerGuiTasks": 1,
+    "oldTasksUnchanged": 4,
+    "followUpDueAt": null,
+    "syntheticMemoryQuery": "violet-pebble-6402",
+    "expectedTool": "memory_search",
+    "expectedSecondRound": "Plain text based on actual tool result; not reached"
+  },
+  "api": {
+    "newProductionAttempts": 1,
+    "cumulativeProductionAttempts": 4,
+    "modelRoundCeiling": 8,
+    "secondRound": 0,
+    "memorySearch": 0,
+    "otherTools": 0,
+    "externalWrites": 0,
+    "codexActions": 0,
+    "status": "failed",
+    "diagnosticCode": "model_auth_keychain_read",
+    "elapsedMs": 60061,
+    "completeUsageReported": false,
+    "newUnknownFrozenTokens": 11769,
+    "priorUnknownFrozenTokens": 34396,
+    "totalUnknownFrozenTokens": 46165,
+    "reportedTaskTokens": 0,
+    "reportedTaskTokensAreNotKnownConsumption": true,
+    "model": "gpt-6.1-luna",
+    "endpoint": "https://us-la-2.node.orivelle.powerbyte.io/v1",
+    "reasoningEffort": "service_default",
+    "credentialBodyReadBackByOperator": false,
+    "fixedConnectivityOrModelsListCalls": 0,
+    "startedAtMs": 1795695535651,
+    "completedAtMs": 1795695595712,
+    "httpDispatchBeforeFailure": false,
+    "httpDispatchConclusion": "Inference from exact fixed diagnostic and frozen Native control-flow ordering; no packet capture",
+    "specificOsKeychainCauseKnown": false,
+    "deadlineVersusReturnedSecurityErrorDistinguishable": false,
+    "toolResultIntoSecondRound": false
+  },
+  "ownerKeychainReport": {
+    "promptReported": true,
+    "reportedIdentifierPattern": "app.vesivo.client.[hash]",
+    "systemVaultServiceFormatMatches": true,
+    "exactHashSupplied": false,
+    "requesterOrItemFieldRoleConfirmed": false,
+    "requesterProgramKnown": false,
+    "buttonsKnown": false,
+    "sameAsEarlierWebCryptoMissingKeychainPromptClaimed": false
+  },
+  "totals": {
+    "logicalFeishuFlows": 11,
+    "logicalFeishuFlowCeiling": 11,
+    "logicalIdentity": 20,
+    "logicalIdentityCeiling": 20,
+    "productionModelAttempts": 4,
+    "productionModelCeiling": 8,
+    "unknownFrozenTokens": 46165,
+    "unknownFreezeComponents": [
+      11200,
+      11440,
+      11756,
+      11769
+    ],
+    "unknownFreezeIsNotKnownConsumption": true
+  },
+  "preservation": {
+    "databases": 3,
+    "tables": 33,
+    "exactTables": 21,
+    "expectedChangedTables": [
+      "client/agent_calls",
+      "client/agent_contexts",
+      "client/agent_policies",
+      "client/agent_tasks",
+      "client/grants",
+      "client/permissions",
+      "client/requests",
+      "client/runs",
+      "client/settings",
+      "client/usage",
+      "account-messages/chats",
+      "account-messages/sync_runs"
+    ],
+    "fullAccountAndConfigurationBindingRetained": true,
+    "nativeTablesExact": true,
+    "historicalRowsPreserved": true,
+    "baselineAndMessageHistoryRetained": true,
+    "checkpointNondecreasing": true,
+    "afterQuitRowsEqualStoppedSnapshot": true
+  },
+  "stopped": {
+    "globalPaused": true,
+    "agentEnabled": false,
+    "tasks": 5,
+    "allTasksCancelled": true,
+    "policiesDisabledRevoked": true,
+    "allEightReadGrantsRevoked": true,
+    "controlledGroupPaused": true
+  },
+  "normalQuit": {
+    "at": "2026-11-26T12:21:54.399Z",
+    "normalCmdQ": true,
+    "observedNativePid": 40067,
+    "observedWorkerPid": 40086,
+    "ownedNativeWorkerCliRemaining": 0,
+    "remaining": [],
+    "appExitCode": null,
+    "scope": "Observed native/worker IDs, worker process group, direct children, installed Vesivo executable/resource paths; not all host SDKs"
+  },
+  "backup": {
+    "at": "2026-11-26T12:25:12.843Z",
+    "byteTypePathAndLinkTargetsEqual": true,
+    "sourceUnchangedDuringCopy": true,
+    "entries": 79,
+    "permissionsNotBroadened": true,
+    "permissionTightenings": 6,
+    "linksPreservedWithoutFollowing": 2,
+    "databaseAndWalFilesCopiedByteExactly": true,
+    "backupDatabaseReopened": false,
+    "operatorRequestedKeychainValues": false,
+    "opaqueOwnedAuthBytesHashedAndCopied": true,
+    "previousCompleteFailureBackupRetained": true,
+    "newAuthIdentitySdkModelBusinessCalls": 0
+  },
+  "limitations": [
+    "API real tool acceptance failed; there was no memory_search or second round.",
+    "Fixed auth diagnostic folds deadline/job failures and returned Security errors together; elapsed time does not establish the exact layer or a deadlock.",
+    "Root corrected two overly strict local comparison assertions; no runtime call or original capture was replayed.",
+    "Cleanup AX filtering exposed cached conversation names in private tool output; no new discovery or extra message read occurred. Public records omit those names.",
+    "No Codex action, actual sleep/wake, clean-user first use, full credential upgrade or no-compatible-SDK proof is added."
+  ],
+  "furtherRealCallsAuthorizedByUnusedAllowance": false,
+  "wholeGoalComplete": false,
+  "mainClosure": false,
+  "publicRelease": false
+}

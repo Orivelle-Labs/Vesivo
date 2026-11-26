@@ -1,0 +1,160 @@
+{
+  "schemaVersion": 1,
+  "case": "build12_local_revocation_review",
+  "status": "passed_limited_saved_material_review",
+  "baseCommit": "a9b4a8ee8ab56132b05c5bd8900a6575bbe0c24b",
+  "nonAuthor": true,
+  "scope": "Non-author review of Root operators and their saved materials only; A authored Native implementation is not independently reaccepted here",
+  "sourceClasses": [
+    "Root_private_operator_source",
+    "Root_saved_json",
+    "saved_database_row_snapshots"
+  ],
+  "binding": {
+    "sourceCommit": "033df915cd588b8ceb777f0f5059d02c2db1036a",
+    "buildNumber": "12",
+    "nativeSha256": "89443856207bf6a006acaddb72b44b07f40f9afd5e8cc8d57e27faf9c97f4a20",
+    "verification": "Saved plan/launch pin consistency only; no fresh App bytes or signature verification"
+  },
+  "inputSha256": {
+    ".local/phase4-acceptance/owned-build12-local-revocation/plan.json": "eb9bbb752a7e41770869dbc92f9b9ff04f1bb2bbccb2a76fb4f3942b77fed9e8",
+    ".local/phase4-acceptance/owned-build12-local-revocation/before.json": "a8289c95b5731ec3c9d5306cf6540d364dd7d2b681e8abbff2a48fb8e18b0ad2",
+    ".local/phase4-acceptance/owned-build12-local-revocation/active-instance/normal-launch.json": "3d387635d1e5c04bcbbe455b4d12d847f024b4e09765928e5642daf14b816536",
+    ".local/phase4-acceptance/owned-build12-local-revocation/gui-observation.json": "853d7c7b19e0adfff8ddcbad165e7ba2eb8c8ba1e9fde3c745a8d1acd341be88",
+    ".local/phase4-acceptance/owned-build12-local-revocation/normal-quit.json": "d64564615c6e6a4f6ef38247c1ecefc2061e3d23ab5353369eb6da9747254cec",
+    ".local/phase4-acceptance/owned-build12-local-revocation/after.json": "7d3169e26dbcd6357b66ac3dae4c8b2b9c115b0e01358a160fae46fe770b8e03",
+    ".local/phase4-acceptance/owned-build12-local-revocation/comparison.json": "16d11128ef524c3c0dea5422dca0ff850844c59e1b9deac2b3a1eaf59638ac94",
+    ".local/phase4-acceptance/owned-build12-local-revocation/backup-result.json": "d5132837d8da5fa234b2f0a5be4e411f74d3e05f29073e1caa5637fbfa288661"
+  },
+  "operatorSha256": {
+    ".local/phase4-acceptance/build12-local-revocation.mjs": "651c199ffccee116dd30a686fdc9346494f5a09bf1ebe4f4c275654bb1c10efd",
+    ".local/phase4-acceptance/launch-build12-local-revocation.mjs": "753a0b5756eff4d782ea714d249fac5ec2fa2c45936fc7a27d3f02508a8b1cb8",
+    ".local/phase4-acceptance/backup-build12-local-revocation.mjs": "a18ae296b43091f74ae4619aae0b4490484719d2b3335ff2ac1a25dd2ab8c528"
+  },
+  "operatorReview": {
+    "snapshot": "Read-only/query_only transactions and deterministic table-row capture; original snapshots are written O_EXCL",
+    "scope": "Only connection.disconnect is the approved UI mutation; clearConfiguration and eraseAll are excluded",
+    "launch": "Pins installed build12 Native and dedicated project data, requires zero prior owned processes, launches one Native/worker pair with fixed Native environment; no SDK command is issued by these operators",
+    "upstreamApprovalLedgerAndSafetyReferences": "Visible in operator source only; not reopened or independently reverified by A",
+    "comparison": "All saved database versions/table sets and rows covered by A additional in-memory comparison, including unchanged Native and message databases",
+    "backup": "Source uses lstat, permits only the two exact approved vendor links and target, copies without dereferencing, checks byte/type/path/target equality and permission subset, preserves prior backup; A reviewed source and result, not backup contents"
+  },
+  "independentSavedRowComparison": {
+    "databaseCount": 3,
+    "tableCount": 33,
+    "unchangedWholeTables": 29,
+    "userVersionsAndDatabaseTableSetsEqual": true,
+    "changedTables": [
+      "client/agent_policies",
+      "client/grants",
+      "client/requests",
+      "client/settings"
+    ],
+    "policyRows": "Only enabled=false, revoked=true and version+1; other JSON fields and row metadata exact, including usage/reserved values",
+    "grants": {
+      "accountCount": 1,
+      "grantCount": 7,
+      "allBoundToPreservedActiveKey": true,
+      "allRevoked": true,
+      "onlyAllowedToRevokedDecisionChange": true
+    },
+    "requests": {
+      "allHistoricalRowsExact": true,
+      "addedCount": 1,
+      "method": "connection.disconnect",
+      "status": "complete",
+      "errorKind": null
+    },
+    "settings": {
+      "keySetsAndRowMetadataEqual": true,
+      "changedKeys": [
+        "connection",
+        "revision"
+      ],
+      "identityStateUnchanged": "unverified",
+      "oauthStateBefore": "complete",
+      "oauthStateAfter": "disconnected",
+      "fixedReason": "本地连接已暂停，数据保留；未执行平台退出或撤权。",
+      "revisionNondecreasingSafeInteger": true,
+      "allOtherSettingsAndConnectionValuesExact": true
+    },
+    "preserved": {
+      "paused": true,
+      "agentEnabled": false,
+      "cancelledTasks": 4,
+      "historicalModelCalls": 3,
+      "unknownFrozenTokens": 34396,
+      "nativeSevenTablesExact": true,
+      "messagesBindingsCredentialReferencesContextsTasksMemoriesExact": true,
+      "conversationPermissionRowsExact": true
+    },
+    "rootComparisonAgrees": true,
+    "groupPausedStoredTrueNotEstablished": true,
+    "ddlIndexesTriggersNotProven": true
+  },
+  "rootRuntimeObservations": {
+    "provenance": "Root actions/captures only; A did not reenact or independently query OS/GUI",
+    "gui": {
+      "onlyConfirmedMethod": "connection.disconnect",
+      "confirmationPreservesDataAndOwnedLogin": true,
+      "successObservedByRoot": true,
+      "clearConfigurationOrEraseNotClicked": true,
+      "apiConfiguredMetadataOnly": true,
+      "apiKeyValueRead": false
+    },
+    "launch": {
+      "nativePid": 31572,
+      "workerPid": 31586,
+      "workerParent": 31572,
+      "workerGroup": 31586,
+      "nativeCount": 1,
+      "workerCount": 1
+    },
+    "quit": {
+      "normalCmdQ": true,
+      "osQueryExitCode": 0,
+      "ownedNativeWorkerCliRemaining": 0,
+      "appExitCode": null,
+      "noPostQuitAppAX": true,
+      "otherProcessesTerminated": false
+    },
+    "reportedNewRestoreIdentityOAuthSdkModelBusinessCalls": 0
+  },
+  "rootSavedBackupResult": {
+    "provenance": "Root result plus operator source only; no A tree or database revalidation",
+    "entries": 79,
+    "permissionTightenings": 6,
+    "linksPreservedWithoutFollowing": 2,
+    "byteTypePathAndLinkTargetsEqual": true,
+    "sourceUnchangedDuringCopy": true,
+    "permissionsNotBroadened": true,
+    "databaseAndWalFilesCopiedByteExactly": true,
+    "backupDatabaseReopened": false,
+    "operatorRequestedKeychainValues": false,
+    "opaqueOwnedAuthBytesHashedAndCopied": true,
+    "previousCompleteFailureBackupRetained": true
+  },
+  "reviewProcessIncident": {
+    "description": "One A structure-preview output included the opaque account-derived message-database key suffix. No row, configuration value or credential value was output. Subsequent output and this public record use the normalized messages name; the original tool output is not rewritten.",
+    "actualSuffixExcludedFromPublicFiles": true
+  },
+  "boundaries": {
+    "nativeImplementationIndependentAcceptance": false,
+    "remoteAuthorizationRevoked": false,
+    "conversationPausedProven": false,
+    "newNumeric5505ProposalApprovedByThisRecord": false,
+    "newApiRetryPerformed": false,
+    "credentialRoundTripOrFullLifecycleAccepted": false
+  },
+  "reviewActions": {
+    "savedJsonRead": 8,
+    "operatorSourcesRead": 3,
+    "inMemorySavedRowComparison": true,
+    "directoryEnumeration": false,
+    "liveDatabaseOrProfileRead": false,
+    "backupTreeOrAuthFileRead": false,
+    "newAppOsSignatureSdkNetworkOrBehavioralTestExecution": false,
+    "productionFilesChanged": false
+  },
+  "unresolvedMaterialFindings": []
+}

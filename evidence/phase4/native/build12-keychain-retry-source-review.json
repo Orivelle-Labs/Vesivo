@@ -1,0 +1,186 @@
+{
+  "schemaVersion": 1,
+  "case": "build12_keychain_retry_source_review",
+  "recordType": "Native_author_source_explanation",
+  "independentCodeAcceptance": false,
+  "baseCommit": "6581af195d60ca6db2213dc43477e73a3807ddb4",
+  "frozenProductCommit": "033df915cd588b8ceb777f0f5059d02c2db1036a",
+  "author": "A, original Native implementation author",
+  "scope": "Frozen Native credential/timeout/send order plus exact allowed real-02 saved materials; no fresh execution and no static artifact revalidation",
+  "frozenSourceSha256": {
+    "src-tauri/src/agent_model.rs": "be0fe6a5c497319ea1b3f2a42be96384cda1ef69ecdfc837c0af9e40b6005b03",
+    "src-tauri/src/model.rs": "83a7ebffa2ff250bbfb6cce9a0da62f721ea23605fce2255b532291f38214a2c",
+    "src-tauri/src/worker.rs": "c864d4dc4aa754b33e9134c3c79ea71d4f578ad2b0c4ef699bfdc26648b21e29",
+    "src-tauri/src/lib.rs": "f7fd3b883ad552c821a3cba42a57b5cfe9da040edf798a0078eaddc2f9dc1526",
+    "src/client/native-model.mjs": "0a80fa6293b2f5f49bf53587623f87c76c6924698f8cb4dc14a940e20d84da55"
+  },
+  "inputSha256": {
+    ".local/phase4-acceptance/owned-build12-real-02/api-terminal-before-cancel.json": "e6d65fe80d4e6097dbefca839b228e05b3f5e102b7e8ed60b2975cf54d1e19c8",
+    ".local/phase4-acceptance/owned-build12-real-02/normal-quit.json": "f4c242a4b8d0ffb8abdcac3b0be58e9632ed767a2e67dd2991a6453295db3580",
+    ".local/phase4-acceptance/owned-build12-real-02/after-normal-quit.json": "5972be86a912a69d7acd9cd55e5549e04987a07398d0674ad7aa0bb4ddcf8a72",
+    ".local/phase4-acceptance/owned-build12-real-02/owner-approval.json": "dd1f8dbc02a38d47d821ce282e19897f1220b6b6bdbf4ef54bb917d89758a254",
+    ".local/phase4-acceptance/owned-build12-real-02/activation-plan.json": "6440047f4e35c0fff34c2fc6ce7201b4ae744599ac5ab49d7c6c204c0c0a855a",
+    ".local/phase4-acceptance/owned-build12-real-02/policy-preflight.json": "f5d094923a2d4b299b21386fa9370464ca1490896597a56a631c554ad495e1e8",
+    ".local/phase4-acceptance/owned-build12-real-02/task-preflight.json": "1b5bd3ca0210e2635684b0adcd7387b28184684d75272652db77fa5dafcee444",
+    ".local/phase4-acceptance/owned-build12-real-02/window-summary.json": "551c049fa91bf26619407a51c96b47dfa12c632f442d0fd138730ebac8595224",
+    ".local/phase4-acceptance/owned-build12-real-02/owner-keychain-report.json": "ce76420a7bbda6ae863a7e36ff5fe92102e3f8d412f8babf9fe27d1a36e48ae6"
+  },
+  "operatorSha256": {
+    ".local/phase4-acceptance/build12-keychain-retry-ops.mjs": "f193e1a1c4dd36915b450188d49a4f616f02d72d6c918ecb79fad32131121a63",
+    ".local/phase4-acceptance/watch-build12-keychain-retry.mjs": "024364a8722f34ec17252d033a24a9180970013d9961125ec2bb7d9a6d37d174"
+  },
+  "approval": {
+    "ownerApprovedInSavedReceipt": true,
+    "planSha256": "5505fb04abc4f88e54d8514a2d8c31f8b01ce8d9c350d5070bb9c3c2abd597c4",
+    "noNewAttemptAuthorizedByThisExplanation": true
+  },
+  "savedTerminalFindings": {
+    "derivation": "A parsed only the already-saved terminal in memory; no task text, context, identifiers or account values were output",
+    "newModelAttempts": 1,
+    "modelStepStatus": "failed",
+    "taskStatusBeforeCancel": "waiting_owner",
+    "observedDurationMs": 60061,
+    "known": false,
+    "reservedTokens": 11769,
+    "diagnosticCode": "model_auth_keychain_read",
+    "secondRound": 0,
+    "toolCalls": 0,
+    "businessWrites": 0,
+    "reportedServiceUsageEstablished": false
+  },
+  "httpBoundary": {
+    "conclusion": "This reported attempt returned before HTTP dispatch, by exact fixed diagnostic mapping and frozen control flow",
+    "sources": [
+      "src/client/native-model.mjs:12-18,42-46",
+      "src-tauri/src/agent_model.rs:77-82,263-336,390-500",
+      "src-tauri/src/model.rs:386-415"
+    ],
+    "http401403HasSeparateDiagnostic": true,
+    "credentialsCurrentDeadlineAndEncodingMustPassBeforeSend": true,
+    "lateSecretCannotReachHttp": true,
+    "notFreshNetworkTelemetry": true
+  },
+  "newlyExplicitDiagnosticGap": {
+    "source": "src-tauri/src/model.rs:48-55 and src-tauri/src/agent_model.rs:390-443",
+    "systemVaultReturnedErrors": "Every get_generic_password error is reduced to the same fixed auth message; original OSStatus is not retained",
+    "otherSameMessagePaths": [
+      "credential-stage absolute deadline",
+      "credential worker spawn failure",
+      "oneshot receive failure",
+      "deadline fence after credential result"
+    ],
+    "therefore": "The 60061ms observation does not uniquely establish timeout, an entered OS read, a specific Keychain failure or deadlock.",
+    "stageCouldBe": [
+      "worker scheduling",
+      "secret_gate wait",
+      "model protocol/fingerprint/configuration database mutex reads",
+      "Vault get",
+      "post-result deadline/cancellation/channel fences"
+    ],
+    "newBlockingImplementationDefectEstablished": false,
+    "specificOperatingSystemCauseEstablished": false
+  },
+  "ownerPromptAssociation": {
+    "input": "owner-keychain-report.json",
+    "sourceClass": "SystemVault",
+    "serviceShape": "app.vesivo.client.[data-directory-derived suffix]",
+    "source": "src-tauri/src/model.rs:26-33",
+    "prefixShapeCorresponds": true,
+    "actualServiceSuffixIndependentlyMatched": false,
+    "accountEstablished": false,
+    "requestingProgramEstablished": false,
+    "promptFieldAndButtonEstablished": false,
+    "osJobStageEstablished": false,
+    "sameAsWebCryptoMissingDefaultKeychainEstablished": false,
+    "originalScopeClassNameTypoCorrectedByRootMessage": true,
+    "originalReportRetained": true
+  },
+  "stoppedSnapshotFindings": {
+    "derivation": "A read only the allowed stopped JSON row snapshot; no before/after full preservation comparison was repeated",
+    "databaseCount": 3,
+    "tableCount": 33,
+    "historicalModelCallCount": 4,
+    "taskCount": 5,
+    "allTasksCancelled": true,
+    "paused": true,
+    "agentEnabled": false,
+    "unknownFrozenTokens": 46165,
+    "rootReportedHistoricalUnknownFrozenTokensRetained": 34396,
+    "newUnknownReservation": 11769,
+    "sumMatches": true,
+    "normalCmdQFromRootReceipt": true,
+    "ownedNativeWorkerCliRemainingFromRootReceipt": 0,
+    "appExitCodeFromRootReceipt": null
+  },
+  "preservedSafetySemantics": {
+    "oneCredentialReadJobPerStore": true,
+    "leaseEndsOnlyWhenRealJobEnds": true,
+    "osCallNotForciblyCancelable": true,
+    "lateKeyZeroizingAndReceiverFencesRetained": true,
+    "cancellationFingerprintAndCurrentContextChecksRetained": true,
+    "oneAbsoluteCredentialAndHttpDeadlineRetained": true,
+    "noBudgetRefundOrCountResetSuggested": true,
+    "noClaimAllSqliteOrPipeOperationsHaveHardWallClockBound": true
+  },
+  "minimalFollowUpProposal": {
+    "status": "Suggestion only, not implemented or an approved wire contract",
+    "approach": "Per-call bounded in-memory fixed stage and termination enums, using the existing result path; no additional read, retry or permissions",
+    "suggestedStages": [
+      "not_started",
+      "gate_wait",
+      "metadata_check",
+      "vault_call",
+      "result_fence"
+    ],
+    "vaultCallMeaning": "The Rust Vault call site was reached, not proof that a Security service accepted or processed the request",
+    "suggestedOutcomes": [
+      "timeout",
+      "returned_error",
+      "job_failure",
+      "cancelled"
+    ],
+    "timeoutVersusReturnedError": "Keep the existing auth failure safety result but distinguish a Native deadline branch from a returned provider/job error without exposing the underlying text",
+    "forbiddenOutputs": [
+      "credential bytes",
+      "service suffix or account",
+      "request or user identifiers",
+      "raw OS error or arbitrary detail",
+      "paths",
+      "URLs",
+      "query or fragment",
+      "message or context text",
+      "per-field hashes of secret, identifier or URL values"
+    ],
+    "unchanged": [
+      "Keychain permission and interaction policy",
+      "trust/default/search-list settings",
+      "profile and sandbox",
+      "machine policy",
+      "deadline",
+      "in-flight cap and lease lifetime",
+      "late-secret fences",
+      "budget and unknown reservation behavior",
+      "no automatic retry"
+    ],
+    "futureValidation": "Only explicitly authorized synthetic Vault/channel tests; no real Keychain/model probe is requested by this record"
+  },
+  "limitations": [
+    "A is the Native author; these are source explanations, not independent implementation acceptance",
+    "The fixed diagnostic identifies the pre-HTTP credential phase but cannot choose the exact return site or waiting component",
+    "60061ms is an observed Node step duration, not proof of OS entry or a particular timeout firing",
+    "Owner prompt shape is a limited naming association, not a matched account, requester or Security error",
+    "Root full comparison, new cold backup and operator/AX notes are being reviewed separately by B; A did not reread those materials or claim their independent closure",
+    "The stopped snapshot is not DDL/index/trigger or secret readability proof"
+  ],
+  "actions": {
+    "savedJsonInputsRead": 9,
+    "operatorSourcesRead": 2,
+    "sourceOnlyNativeAnalysis": true,
+    "liveDatabaseProfileOrAuthFilesRead": false,
+    "systemKeychainUiLoginNetworkOrSdkTriggered": false,
+    "modelOrBehavioralTestsRun": 0,
+    "productFilesChanged": false,
+    "staticSigningOrDmgChecksRepeated": false,
+    "privateIdsAccountFieldsOriginalMessagesOrCredentialValuesOutput": false
+  }
+}

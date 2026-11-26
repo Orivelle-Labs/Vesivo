@@ -1788,6 +1788,159 @@ mod tests {
 
     #[cfg(target_os = "macos")]
     #[test]
+    fn actual_private_model_bridge_replies_before_blocked_vault_release() {
+        use crate::{model::Vault, protocol::ModelSave};
+        struct BlockingVault {
+            entered: Mutex<Option<mpsc::Sender<()>>>,
+            release: Mutex<mpsc::Receiver<()>>,
+        }
+        impl Vault for BlockingVault {
+            fn set(&self, _: &str, _: &[u8]) -> NativeResult<()> {
+                Ok(())
+            }
+            fn delete(&self, _: &str) -> NativeResult<()> {
+                Ok(())
+            }
+            fn get(&self, _: &str) -> NativeResult<Vec<u8>> {
+                if let Some(tx) = self.entered.lock().unwrap().take() {
+                    tx.send(()).unwrap();
+                }
+                self.release
+                    .lock()
+                    .unwrap()
+                    .recv_timeout(Duration::from_secs(5))
+                    .map_err(|_| NativeError::new("auth", "synthetic Vault wait ended"))?;
+                Ok(b"synthetic-valid-api-key".to_vec())
+            }
+        }
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../.local/native-credential-bridge")
+            .join(uuid::Uuid::new_v4().to_string());
+        fs::create_dir_all(&root).unwrap();
+        let root = fs::canonicalize(root).unwrap();
+        let resources = root.join("resources");
+        let data = root.join("data");
+        for path in [
+            resources.join("runtime"),
+            resources.join("cli"),
+            resources.join("worker/src/client"),
+            data.clone(),
+        ] {
+            fs::create_dir_all(path).unwrap();
+        }
+        fs::set_permissions(&data, fs::Permissions::from_mode(0o700)).unwrap();
+        let node = resources.join("runtime/node");
+        // Only the existing project Node cache is copied; no installed SDK or
+        // real CLI is executed. Keep ExternalRuntime's exact resource layout.
+        fs::copy(
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("resources/runtime/node"),
+            &node,
+        )
+        .unwrap();
+        let cli = resources.join("cli/lark-cli");
+        fs::write(&cli, b"synthetic CLI placeholder; never executed").unwrap();
+        let (entered_tx, entered_rx) = mpsc::channel();
+        let (release_tx, release_rx) = mpsc::channel();
+        let store = Arc::new(
+            ModelStore::open_with_vault(
+                &data.join("native.sqlite"),
+                Arc::new(BlockingVault {
+                    entered: Mutex::new(Some(entered_tx)),
+                    release: Mutex::new(release_rx),
+                }),
+            )
+            .unwrap(),
+        );
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        store
+            .save(ModelSave {
+                protocol: "openai-chat-completions".into(),
+                endpoint: format!("http://{}/v1", listener.local_addr().unwrap()),
+                model: "fixture-model".into(),
+                api_key: Some("fixture-private-key".into()),
+            })
+            .unwrap();
+        let mut request = model_fixture_request();
+        request.timeout_ms = 1000;
+        request.model_fingerprint = store.fingerprint().unwrap().unwrap();
+        let snapshot = model_fixture_snapshot(&request);
+        let fixture = resources.join("worker/src/client/worker.mjs");
+        let script=r#"import{createInterface}from'node:readline';const snapshot=SNAPSHOT;const request=REQUEST;let reply=null;createInterface({input:process.stdin}).on('line',line=>{const r=JSON.parse(line);if(r.nativeModelReply){reply=r.nativeModelReply;return;}if(r.method==='start'){process.stdout.write(JSON.stringify({event:'state',snapshot})+'\n');process.stdout.write(JSON.stringify({event:'model',request})+'\n');}process.stdout.write(JSON.stringify({requestId:r.requestId,revision:1,ok:true,data:r.method==='probe'?{reply}:snapshot})+'\n');});"#.replace("SNAPSHOT",&snapshot.to_string()).replace("REQUEST",&serde_json::to_string(&request).unwrap());
+        fs::write(&fixture, script).unwrap();
+        let worker = Worker::start(
+            Assets {
+                node: node.clone(),
+                cli,
+                worker: fixture,
+            },
+            &data,
+            store.clone(),
+            Arc::new(|_| {}),
+        )
+        .unwrap();
+        // Match real bootstrap: ready API metadata is already injected. The
+        // credential timeout must not manufacture a readiness-change RPC.
+        worker.sync_model_metadata().unwrap();
+        let started = Instant::now();
+        worker.internal("start", json!({}), None).unwrap();
+        let entered = entered_rx.recv_timeout(Duration::from_secs(2)).is_ok();
+        let until = started + Duration::from_millis(1500);
+        let mut reply = Value::Null;
+        while Instant::now() < until {
+            reply = worker.internal("probe", json!({}), None).unwrap()["data"]["reply"].clone();
+            if !reply.is_null() {
+                break;
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
+        let elapsed = started.elapsed();
+        let lease_held = store.api_credential_read_pending();
+        // Leave the valid policy/fingerprint/current context in place while
+        // releasing a valid late key; count real loopback transport starts.
+        let _ = release_tx.send(());
+        let until = Instant::now() + Duration::from_secs(2);
+        while store.api_credential_read_pending() && Instant::now() < until {
+            thread::sleep(Duration::from_millis(1));
+        }
+        let lease_released = !store.api_credential_read_pending();
+        let mut connections = 0;
+        let until = Instant::now() + Duration::from_millis(100);
+        while Instant::now() < until {
+            match listener.accept() {
+                Ok((stream, _)) => {
+                    connections += 1;
+                    drop(stream);
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                    thread::sleep(Duration::from_millis(1))
+                }
+                Err(_) => panic!("synthetic listener failed"),
+            }
+        }
+        let stopped = worker.stop();
+        assert!(entered && lease_held && lease_released);
+        assert!(elapsed < Duration::from_millis(1500));
+        assert!(
+            reply["callId"] == request.call_id
+                && reply["ok"] == false
+                && reply["error"]["kind"] == "auth",
+            "Worker did not deliver the credential failure before release"
+        );
+        assert!(!reply.to_string().contains("synthetic-valid-api-key"));
+        assert_eq!(connections, 0, "valid late key started an HTTP connection");
+        stopped.unwrap();
+        println!(
+            "synthetic_worker_credential_reply elapsed_ms={} reply_auth_before_release=true lease_released_after_read=true valid_late_key_http_connections={connections} sdk_keychain=0 node_sha256={:x}",
+            elapsed.as_millis(),
+            Sha256::digest(fs::read(node).unwrap())
+        );
+        drop(worker);
+        drop(store);
+        fs::remove_dir_all(root).unwrap();
+    }
+    #[cfg(target_os = "macos")]
+    #[test]
     fn actual_private_model_bridge_keeps_worker_requests_responsive() {
         use crate::{model::Vault, protocol::ModelSave};
         use std::net::TcpListener;

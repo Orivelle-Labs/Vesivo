@@ -14,6 +14,21 @@ const modelAuthDiagnostics=new Map([
  ['模型密钥不可用，请重新保存。', {code:'model_auth_key_encoding',reason:'模型凭据格式不可用，请在模型设置中重新保存。任务和已用额度已保留。'}],
  ['模型服务未接受当前凭据或权限。', {code:'model_auth_http_401_403',reason:'模型服务返回了认证或权限拒绝，请核对模型设置中的凭据与访问权限。任务和已用额度已保留。'}],
 ].map(([message,diagnostic])=>[message,Object.freeze({...diagnostic,message})]));
+const credentialReasons={
+ timeout:'等待模型凭据超时，请核对钥匙串授权。任务和已用额度已保留。',
+ job_failure:'模型凭据暂时无法读取。任务和已用额度已保留。',
+ returned_item_not_found:'未找到已保存的模型密钥，请在模型设置中重新保存。任务和已用额度已保留。',
+ returned_user_cancelled:'模型凭据访问已取消。任务和已用额度已保留。',
+ returned_interaction_not_allowed:'系统未允许读取模型凭据，请核对钥匙串授权。任务和已用额度已保留。',
+ returned_auth_failed:'模型凭据的系统授权未通过，请核对钥匙串授权。任务和已用额度已保留。',
+ returned_other:'模型凭据读取失败，请核对系统钥匙串授权和模型设置。任务和已用额度已保留。',
+};
+for(const stage of ['not_started','gate_wait','metadata_check','vault_call','result_fence']) {
+ for(const termination of ['timeout','job_failure',...(stage==='vault_call'?['returned_item_not_found','returned_user_cancelled','returned_interaction_not_allowed','returned_auth_failed','returned_other']:[])]) {
+  const message=`模型凭据读取未完成（${stage}/${termination}），模型请求未发送。`;
+  modelAuthDiagnostics.set(message,Object.freeze({code:`model_auth_credential_${stage}_${termination}`,reason:credentialReasons[termination],message}));
+ }
+}
 /** Only exact native auth vocabulary identifies a cause; supplied codes are never trusted. */
 export const modelAuthDiagnostic=error=>error?.kind==='auth'&&typeof error.message==='string'?modelAuthDiagnostics.get(error.message):undefined;
 const failure=(callId,kind,message)=>{
