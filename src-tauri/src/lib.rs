@@ -6,6 +6,7 @@ mod codex_owned;
 mod codex_process;
 mod codex_sandbox;
 mod external_runtime;
+mod http_rejection;
 mod lifecycle;
 mod local_cleanup;
 mod model;

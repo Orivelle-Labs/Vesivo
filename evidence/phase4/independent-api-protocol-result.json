@@ -1,0 +1,180 @@
+{
+  "schemaVersion": 1,
+  "kind": "independent_synthetic_real_api_tool_loop",
+  "status": "passed_independent_api_service_only",
+  "date": "2026-11-27",
+  "endpoint": "https://us-la-2.node.orivelle.powerbyte.io/v1/chat/completions",
+  "initialModel": "gpt-6.1-luna",
+  "ownerCorrectedModel": "gpt-6-luna",
+  "reasoningEffort": "service_default",
+  "request": {
+    "stream": false,
+    "maxTokens": 2048,
+    "toolChoice": "auto",
+    "parallelToolCalls": false,
+    "toolCatalogSize": 10
+  },
+  "calls": [
+    {
+      "index": 1,
+      "status": "failed",
+      "startedAt": "2026-11-27T10:47:29.535Z",
+      "endedAt": "2026-11-27T10:47:59.561Z",
+      "variant": "native",
+      "requestedModel": "gpt-6.1-luna",
+      "reservedTokens": 9681,
+      "httpDispatchAttempted": false,
+      "httpDispatched": false,
+      "httpStatus": null,
+      "diagnostic": null,
+      "failure": "credential_timeout_no_http_dispatch",
+      "usage": null,
+      "firstInputAlreadyHadSyntheticText": false,
+      "secondInputContainsToolReceipt": false
+    },
+    {
+      "index": 2,
+      "status": "failed",
+      "startedAt": "2026-11-27T10:49:44.796Z",
+      "endedAt": "2026-11-27T10:49:51.785Z",
+      "variant": "credential_ready",
+      "requestedModel": "gpt-6.1-luna",
+      "reservedTokens": 9681,
+      "httpDispatchAttempted": true,
+      "httpDispatched": true,
+      "httpStatus": 422,
+      "diagnostic": {
+        "httpStatus": 422,
+        "errorCode": "model_unavailable",
+        "parameter": "unknown",
+        "labels": []
+      },
+      "failure": "http_rejected",
+      "usage": null,
+      "firstInputAlreadyHadSyntheticText": false,
+      "secondInputContainsToolReceipt": false
+    },
+    {
+      "index": 3,
+      "status": "completed",
+      "startedAt": "2026-11-27T10:53:51.165Z",
+      "endedAt": "2026-11-27T10:53:54.854Z",
+      "variant": "model_corrected",
+      "requestedModel": "gpt-6-luna",
+      "reservedTokens": 9681,
+      "httpDispatchAttempted": true,
+      "httpDispatched": true,
+      "httpStatus": 200,
+      "diagnostic": null,
+      "failure": null,
+      "usage": {
+        "totalTokens": 1253,
+        "promptTokens": 1228,
+        "completionTokens": 25
+      },
+      "firstInputAlreadyHadSyntheticText": false,
+      "secondInputContainsToolReceipt": false
+    },
+    {
+      "index": 4,
+      "status": "completed",
+      "startedAt": "2026-11-27T10:53:54.872Z",
+      "endedAt": "2026-11-27T10:53:57.907Z",
+      "variant": "model_corrected",
+      "requestedModel": "gpt-6-luna",
+      "reservedTokens": 10140,
+      "httpDispatchAttempted": true,
+      "httpDispatched": true,
+      "httpStatus": 200,
+      "diagnostic": null,
+      "failure": null,
+      "usage": {
+        "totalTokens": 1374,
+        "promptTokens": 1322,
+        "completionTokens": 52
+      },
+      "firstInputAlreadyHadSyntheticText": true,
+      "secondInputContainsToolReceipt": true
+    }
+  ],
+  "credentialReads": 3,
+  "memoryTools": 1,
+  "externalBusinessWrites": 0,
+  "realFeishuMessagesSent": 0,
+  "roundAccounting": {
+    "physicalAttemptRecords": 4,
+    "confirmedNoHttpPreparationRecords": 1,
+    "httpModelRounds": 3,
+    "successfulInferenceRounds": 2,
+    "cumulativeConservativeAttemptReservations": 12,
+    "globalCeiling": 14,
+    "historicalProductAttemptsPlusDirectHttpRounds": 11,
+    "historicalCumulativeHttpModelRoundsKnown": false,
+    "clarification": "Historical product attempts may include failures before HTTP; only the three independent HTTP rounds are confirmed here."
+  },
+  "tokens": {
+    "newKnown": 2627,
+    "previousUnknown": 92642,
+    "newUnknown": 19362,
+    "totalUnknown": 112004,
+    "knownPlusUnknown": 114631,
+    "authorizedStopThreshold": 131072,
+    "remainingThresholdHeadroom": 16441,
+    "unknownHoldsRefunded": false
+  },
+  "successCriteria": {
+    "firstSuccessInputExcludedSyntheticNonce": true,
+    "actualSyntheticSqliteMemorySearch": true,
+    "secondInputContainedActualToolReceipt": true,
+    "secondResponseQuotedActualSyntheticText": true,
+    "completeCompatibleUsageBothRounds": true
+  },
+  "boundaries": {
+    "independentServiceToolLoopPassed": true,
+    "productNativeRoutePassed": false,
+    "productConfigModified": false,
+    "appInstalledOrStarted": false,
+    "priorBuild18ExactRejectionSubcauseProven": false,
+    "historicalUnknownRefunded": false,
+    "providerRawErrorTextPersisted": false,
+    "keysLoggedOrWrittenByHarness": false,
+    "fullGoalComplete": false
+  },
+  "sources": {
+    "workerBaseCommit": "86ce3b7a8616a62a717e039bd179d063edcb3e87",
+    "scriptHistory": {
+      "first": "68ebc7befb813898404f85b361d412d4f54086a7656a2d6da589a16738c3fe4b",
+      "second": "e2d02bd17ab3e3403e3fc835ef8f4d0083c5fe7c2916a652a48a6968d02f1b6b",
+      "successful": "7dcf291af1360d2967eef3d85277a7b0d2d46affdbe1e241388948d146021c31"
+    },
+    "firstTwoScriptByteSnapshotsPreserved": false,
+    "privateResultSha256": "8b4c4b05b121c4a8d6d016817996e581b632261c1b6cc4584dda373b44271be1",
+    "privateStateSha256": "ffffb7cd0843f5b5928ccad18382f4e185ea3f0e0294bb31724f5942399b9a8f",
+    "independentSavedReview": {
+      "reviewer": "C",
+      "sha256": "4c4fba0b645e4d9ecf9271e2eafba03d587799493970deac604cfb452287dd32",
+      "openIssues": 0,
+      "replayedCalls": 0,
+      "openedDatabases": 0,
+      "productDatabaseBeforeAfterPreservationIndependentlyProven": false
+    }
+  },
+  "productSourceRepair": {
+    "authorCommit": "8cc5c69646a28188ba9d61c6a834a9321cd1df0e",
+    "rootIntegration": "66228d6",
+    "scope": "Fixed actionable model-name/access reason only for normalized HTTP422/model_unavailable; no model rename or request change.",
+    "authorTargetChecks": {
+      "passed": 3,
+      "newUnique": 2,
+      "affectedExisting": 1,
+      "firstRedRetained": true
+    },
+    "rootNonAuthorSourceReview": {
+      "sha256": "d687db88b322983a78cf1a5e16e09b767a52549737cda65e1b57464e9e0074da",
+      "openIssues": 0,
+      "repeatedTests": 0
+    },
+    "candidateBuildNumber": "20",
+    "signedOrInstalled": false
+  }
+}

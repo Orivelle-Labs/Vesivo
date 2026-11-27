@@ -1,0 +1,118 @@
+{
+  "schemaVersion": 1,
+  "kind": "corrected_key_api_operator_preparation_not_runtime_acceptance",
+  "status": "operator_ready_owner_approval_pending",
+  "buildNumber": "17",
+  "sourceCommit": "f238a07007678e2a8a749c33eb98274025daa93e",
+  "plan": {
+    "path": "docs/phase4/build17-corrected-key-api-acceptance-plan.md",
+    "sha256": "ae5ba118220ff99b746bd0afc2ad27bf7eb90233b2a89b862ab7450e90aa1d70"
+  },
+  "reviewedBaselineBinding": {
+    "path": ".local/phase4-acceptance/build17-corrected-key-api-binding.json",
+    "sha256": "e68a710ff9c1a9a704957e02050a9eeb2801e169c56a7f1a8148388314ea2673"
+  },
+  "normalizedUnapprovedProposal": {
+    "path": ".local/phase4-acceptance/build17-corrected-key-api-proposed-scope.json",
+    "sha256": "a65753fe43260c3d1a58f828e15a0566a4b8156dfc70536281ac020429d66bc8"
+  },
+  "author": {
+    "role": "A",
+    "v1Manifest": {
+      "path": ".local/build17-corrected-key-api-helper-author/source-manifest.json",
+      "sha256": "31bc6e089d887fb225848858cc4e244e1347b46998a04e89492c611a52f30853"
+    },
+    "v1Receipt": {
+      "path": ".local/build17-corrected-key-api-helper-author/receipt-final.json",
+      "sha256": "4c2d0890423ea3ea2cccaf7902d3d9e15564b755e4c678d005a928a8bbc7117f"
+    },
+    "v2Manifest": {
+      "path": ".local/build17-corrected-key-api-helper-author/v2/source-manifest.json",
+      "sha256": "db37fe96791fe699459198d8a620b622f2048007776572729491e15c1c5178ee"
+    },
+    "v2Receipt": {
+      "path": ".local/build17-corrected-key-api-helper-author/v2/receipt.json",
+      "sha256": "5646a05bd8b29165db23b3a3946131f6f4f7c16291ed3d51301405129ac75250"
+    },
+    "v2CopyVerification": {
+      "path": ".local/build17-corrected-key-api-helper-author/v2/root-copy-verification.json",
+      "sha256": "3b12fe5dcaba930de21ebc916a11f4631c5c75588a9ede9cdac90ea506331bd2"
+    },
+    "sourceFiles": 9,
+    "v2ChangedFiles": 2,
+    "v2UnchangedFiles": 7,
+    "uniqueSyntaxFiles": 9,
+    "firstSyntheticTargetsPassed": 6,
+    "startupOverlapTargets": 1,
+    "v2NewFailureClosureTarget": 1,
+    "totalUniqueTargets": 7,
+    "oneSevenOfSevenSuite": false,
+    "v1FirstSourcesReconstructedNotCaptured": true,
+    "v2TestedMapCapturedBeforeRun": true,
+    "firstTestFailure": null
+  },
+  "nonAuthorReview": {
+    "reviewer": "B",
+    "scope": "A new corrected-key delta only; inherited B17 templates excluded from a new full-module self-review",
+    "planReview": {
+      "path": ".local/build17-corrected-key-api-plan-review/review.json",
+      "sha256": "ad73b76d823151993ac3dc419f90ac2330eb8ae2121bf57e85970b0bab6128a5"
+    },
+    "firstOperatorReview": {
+      "path": ".local/build17-corrected-key-api-operator-review/review-v1.json",
+      "sha256": "d191ce17dd8fae5d9bcb4a5f59f9c09fcab03871135ed228475bcb86232aa89c"
+    },
+    "finalOperatorReview": {
+      "path": ".local/build17-corrected-key-api-operator-review/review.json",
+      "sha256": "25b6bd11fae1061340cdcee8a3b8526ecf1bbabc338a2bc78b6a9f8a6ba6b0b0"
+    },
+    "finding": "CORRECTED-KEY-01",
+    "findingClosed": true,
+    "materialIssuesOpen": 0,
+    "reviewerTestsOrPhasesRun": 0
+  },
+  "actualState": {
+    "newScopeApproved": false,
+    "newScopeExecutions": 0,
+    "currentModels": 6,
+    "approvedGlobalModelCeiling": 14,
+    "unknownFrozen": 69408,
+    "usedFlows": 14,
+    "currentFlowCeiling": 14,
+    "usedIdentities": 25,
+    "currentIdentityCeiling": 25,
+    "logicalCredentialStages": 10,
+    "appRunning": false
+  },
+  "requestedIncrement": {
+    "installations": 0,
+    "appLaunches": 1,
+    "savedRestore": 1,
+    "oauth": 0,
+    "identity": 2,
+    "logicalFeishuFlowCeiling": 15,
+    "logicalIdentityCeiling": 27,
+    "windows": 1,
+    "pages": 1,
+    "messagesMaximum": 1,
+    "unusedGrantNarrowings": 1,
+    "apiModelRounds": 2,
+    "cumulativePolicyModelCeiling": 8,
+    "cumulativeModelCeilingRequested": 14,
+    "memorySearch": 1,
+    "tokenThreshold": 98304,
+    "taskDurationMs": 120000,
+    "flowDurationMs": 1800000,
+    "restoreDurationMs": 600000,
+    "minimumFlowTimeBeforeModelMs": 420000,
+    "minimumGrantTimeBeforeModelMs": 180000,
+    "cleanupDurationMs": 300000,
+    "credentialReadsPerApiRound": 1,
+    "standaloneCredentialChecks": 0,
+    "credentialSaves": 0,
+    "externalWrites": 0,
+    "codexActions": 0
+  },
+  "rootTestsOrRealActionsByPreparation": 0,
+  "completeGoalAchieved": false
+}

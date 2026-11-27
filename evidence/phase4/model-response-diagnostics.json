@@ -1,0 +1,68 @@
+{
+  "schemaVersion": 1,
+  "kind": "fixed_response_diagnostics_packaged_installed_actual_http_status_observed",
+  "status": "build18_installed_actual_http422_observed",
+  "buildNumber": "18",
+  "sourceCommit": "55bf2f5840110ed09256a3b6afe3914e96cdf45f",
+  "nativeAuthorCommit": "9148c1993c160bfb517084bf8cf4c1df0b908041",
+  "nodeAuthorCommit": "68093e1e04d7348f46a03b6442787769b41ded16",
+  "native": {
+    "author": "A",
+    "receipt": {
+      "path": ".local/api-http-response-diagnostics/receipt.json",
+      "sha256": "1be6f830d283390f55f85ea08c7a62b5b39186660c1e027b1ad4bec80c1e928d"
+    },
+    "compileOnlyPassed": true,
+    "firstTargetsPassed": 5,
+    "newPureTargets": 2,
+    "relatedExistingTargets": 3,
+    "independentReview": {
+      "path": ".local/model-response-diagnostics/native-independent-review.json",
+      "sha256": "f9e2b118bb32ef7133c6da6199ca45df730ee1bc8486249390af5efe7adebd10"
+    }
+  },
+  "node": {
+    "author": "B",
+    "receipt": {
+      "path": ".local/model-response-diagnostics/author-receipt-final.json",
+      "sha256": "67bdb51f068314ec0e0ea9ed7b926bf9431d9f4365efe67f48b12a8c3f62af0b"
+    },
+    "firstBatchTargetsPassed": 32,
+    "addedModeTargetPassed": 1,
+    "uniqueTargets": 33,
+    "oneThirtyThreeTargetRun": false,
+    "independentReview": {
+      "path": ".local/model-response-diagnostics-independent-review/review.json",
+      "sha256": "0737ab00c9241bd6a45acdba4307971088ed9fc065c95e10dc09b899c0d52ed4"
+    }
+  },
+  "behavior": {
+    "actualHttpStatusFixedVocabulary": true,
+    "roleRefusalAndModeSeparated": true,
+    "exactKindAndWholeMessageRequired": true,
+    "rawProviderDataNotPreserved": true,
+    "nativeErrorAndIpcSchemaUnchanged": true,
+    "requestTimeoutToolsUsageFrozenAndRetryRulesUnchanged": true,
+    "legacyFailuresNotRetrospectivelyReclassified": true
+  },
+  "rootRepeatedTests": 0,
+  "newRealCallsByFix": 0,
+  "signedPackagedInstalledOrRealAcceptance": true,
+  "originalOfflineSourceCutoff": {
+    "status": "source_reviewed_preparing_build18",
+    "sourceCommit": "ab6822478966229c97f208fc4294b6828061563c",
+    "signedPackagedInstalledOrRealAcceptance": false
+  },
+  "apiToolLoopAcceptance": false,
+  "actualSignedRuntimeResult": {
+    "path": "evidence/phase4/build18-api-result.json",
+    "sha256": "d99607a26aceda95873518157e78db01815e76febff22fc4d638a30eedb67443"
+  },
+  "productionObservations": {
+    "httpStatus": 422,
+    "persistedCode": "model_http_422",
+    "rawProviderErrorNotRetained": true,
+    "modelServiceAcceptance": false,
+    "newRealModelAttempts": 1
+  }
+}

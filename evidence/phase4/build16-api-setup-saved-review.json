@@ -1,0 +1,223 @@
+{
+  "schemaVersion": 1,
+  "kind": "root_build16_api_setup_saved_execution_consistency_review",
+  "status": "consistent_saved_failure_and_closed_scope",
+  "blockingOpen": 0,
+  "apiAcceptancePassed": false,
+  "planCompletelySatisfied": false,
+  "reviewer": {
+    "role": "A",
+    "helperAndNativeImplementationAuthor": true,
+    "independentOfRootActualOperation": true,
+    "independentHelperOrNativeSourceAcceptance": false
+  },
+  "inputSha256": {
+    "real-outcome-summary.json": "63709c3ed532c3db0ccffd1992f9c829bacbf285fb84f9a071d872c2b8bae22e",
+    "before-launch.json": "abbe7bee57024447cc0b3b7c133eab429350e76fa63240267c9cc16d49e84b69",
+    "restore-result.json": "291ff9176ff2d2c4b4db3c7bc7e6a37af19886aac77baed9e5019f5915f9763e",
+    "scopes-ready.json": "19b85a24c0cc5846ef036bb9be2cec88dee5692347df8216cf9e255c0e3a5252",
+    "saved-expiry-diagnostic.json": "69952a117f7ff79fd24d238fbbfc226f51a7228c37d8aadb691856a8fbc303ab",
+    "stopped-before-quit.json": "2b6d598ae85cd0ead8d977f0df4c04a9c8dd98666fd4994d8fd4fe9bdb44e57d",
+    "after-normal-quit.json": "7387303a33ae84deb6d4ee4c7ee7b54b43c4189c8410fa665af4782f10f21244",
+    "normal-launch.json": "58d2f6f3f9b0e4eee940adebee7ea1feeb9109d1a58ba22e9966bcf62cc116ea",
+    "data-path-binding.json": "1a36f83b935f810079f1df9f72445cbecf2eea2e4fc3ea4f33ea67a539ceb661",
+    "normal-quit.json": "57e67fa51cefbf6d1f6f2be3ff979ddff3438d0d7ad9665299eb2fb4be12249e",
+    "comparison.json": "c5bb9968143f45a6227eae69f293a7e8ec7f543381949ba01ddbc72e6c8ee60a",
+    "backup-result.json": "eaa8a4c1cfd328c55e0c914f8ef37cbe8fc0c32a715a9b7fdd07a5398e4552d4",
+    "closure.json": "a285077d8dcaacbf572b1a2d79cf1fd25f3205efbb737ddc9966cbbc4fff6678",
+    "final-ledger-snapshot.json": "e2d9bb129bfd01640353bed1856849d9ebe08f9f03190443dd5575b0539c15af",
+    "final-ledger-after-status-correction.json": "be238ad3343bf75e4e24a8a83ff0dddd90c29b40aaf29073a571e7e3cbacd049"
+  },
+  "ownerApprovalSha256": "3b26f4a17557b4c2505e233b073d3bc1adb9bd386fc30e984a444ac30328001c",
+  "global14IndependentReviewSha256": "a0c923b613c2ed3394bda35adf92b0667af5876127214bf9a3ec086d1138c541",
+  "directSavedRowComparison": {
+    "schemaVersion": 1,
+    "fullSavedRowComparisons": 1,
+    "snapshots": 5,
+    "stageComparisons": [
+      {
+        "stage": "before-launch",
+        "databases": 3,
+        "tables": 33,
+        "exactTables": 33,
+        "changedTables": [],
+        "native7Exact": true,
+        "messageTablesExact": true,
+        "scopeCount": 90,
+        "oldRowsPreserved": true
+      },
+      {
+        "stage": "restore-result",
+        "databases": 3,
+        "tables": 33,
+        "exactTables": 31,
+        "changedTables": [
+          "client/requests",
+          "client/settings"
+        ],
+        "native7Exact": true,
+        "messageTablesExact": true,
+        "scopeCount": 90,
+        "oldRowsPreserved": true
+      },
+      {
+        "stage": "scopes-ready",
+        "databases": 3,
+        "tables": 33,
+        "exactTables": 28,
+        "changedTables": [
+          "client/grants",
+          "client/permissions",
+          "client/requests",
+          "client/settings",
+          "client/usage"
+        ],
+        "native7Exact": true,
+        "messageTablesExact": true,
+        "scopeCount": 90,
+        "oldRowsPreserved": true
+      },
+      {
+        "stage": "stopped-before-quit",
+        "databases": 3,
+        "tables": 33,
+        "exactTables": 28,
+        "changedTables": [
+          "client/grants",
+          "client/permissions",
+          "client/requests",
+          "client/settings",
+          "client/usage"
+        ],
+        "native7Exact": true,
+        "messageTablesExact": true,
+        "scopeCount": 90,
+        "oldRowsPreserved": true
+      },
+      {
+        "stage": "after-normal-quit",
+        "databases": 3,
+        "tables": 33,
+        "exactTables": 28,
+        "changedTables": [
+          "client/grants",
+          "client/permissions",
+          "client/requests",
+          "client/settings",
+          "client/usage"
+        ],
+        "native7Exact": true,
+        "messageTablesExact": true,
+        "scopeCount": 90,
+        "oldRowsPreserved": true
+      }
+    ],
+    "finalExactTables": 28,
+    "nativeTablesExact": 7,
+    "messageTablesFullExact": true,
+    "oldTasks": 6,
+    "oldModelCalls": 5,
+    "priorUnknownFrozen": 57833,
+    "newUnknownFrozen": 0,
+    "oldGrants": 9,
+    "newGrants": 1,
+    "allFinalGrantsRevoked": 10,
+    "newGrantWindows": 0,
+    "newGrantRequests": 0,
+    "newTasks": 0,
+    "newModelCalls": 0,
+    "failedCheckpointFollowExpiryNull": true,
+    "failedCheckpointGrantExpiryValidBounded": true,
+    "finalFollowExpiryMatchesGrant": true,
+    "failedCheckpointNotRewritten": true,
+    "finalIdentity": "verified",
+    "finalOauth": "complete",
+    "globalPaused": true,
+    "agentEnabled": false,
+    "groupPaused": true,
+    "requestMethodCounts": {
+      "connection.start": 1,
+      "chats.update": 3,
+      "reading.grant": 1,
+      "reading.revoke": 1
+    }
+  },
+  "ledgerCorrection": {
+    "originalSnapshotRetained": true,
+    "allOutsideCurrentRuntimeTotalsExact": true,
+    "allExistingBudgetsCountersUsedFieldsAndPlanObservedExact": true,
+    "onlyAllowedDescriptiveFieldsChanged": [
+      "scope",
+      "connectionIdentityState",
+      "currentBuild16ApiRestores",
+      "currentBuild16ApiIdentityChecks",
+      "currentBuild16ApiMessageWindows",
+      "currentBuild16ApiModelRounds",
+      "currentBuild16ApiMemoryTools",
+      "currentBuild16ApiNewUnknownFrozen",
+      "currentBuild16ApiFailure",
+      "currentBuild16ApiGrantCount",
+      "currentBuild16ApiAllReadGrantsRevoked",
+      "currentBuild16ApiFollowExpiresAtMs",
+      "currentBuild16ApiReadGrantExpiresAtMs",
+      "testScopeExpiryFieldsAreHistoricalForBuild13"
+    ],
+    "identityDescriptionCorrectedToSavedVerified": true,
+    "newCurrentRunLabelsMatchSavedRows": true
+  },
+  "rootAttributedExecution": {
+    "oneInstalledNativeAndOwnedWorkerLaunchSaved": true,
+    "parentAndGroupAssociationsMatch": true,
+    "approvedDataPathMetadataMatch": true,
+    "restore": 1,
+    "oauth": 0,
+    "identityChecks": 1,
+    "windows": 0,
+    "pages": 0,
+    "apiModels": 0,
+    "credentialReadCommands": 0,
+    "memoryTools": 0,
+    "codexOrBusinessWrites": 0,
+    "normalQuitRemaining": 0,
+    "signals": 0,
+    "appExitCode": null,
+    "noPostQuitAccessibilityQuery": true
+  },
+  "rootBackupMetadataOnly": {
+    "entries": 80,
+    "permissionTightenings": 6,
+    "fixedVendorLinksNotFollowed": 2,
+    "bytesTypePathLinkAndSourceStableRecorded": true,
+    "backupDatabaseReopened": false,
+    "reviewerRecheckedTreeOrBytes": false
+  },
+  "timing": {
+    "flowStartToBackupMs": 490720,
+    "failureSnapshotToQuitMs": 74156,
+    "failureSnapshotToBackupMs": 117339,
+    "flowWithin30Minutes": true,
+    "cleanupAndBackupWithin5Minutes": true
+  },
+  "diagnosticPreparation": {
+    "rootReportedImportFailureBeforeBody": true,
+    "correctedIdenticalSourceImportForSavedSnapshotOnly": true,
+    "realRetry": false,
+    "independentlyReexecutedByReviewer": false
+  },
+  "reviewerPreparationFailure": {
+    "file": "first-reviewer-analysis-failure.json",
+    "category": "undefined_new_ledger_field_not_handled_by_sanitizer",
+    "beforeRowComparison": true,
+    "notProductOrRootRuntimeFailure": true
+  },
+  "boundaries": {
+    "ownCompareFunctionImported": false,
+    "rootOperatorsOrTestsExecuted": false,
+    "liveLedgerDbProfileAuthOrColdTreeRead": false,
+    "osAppGuiSdkKeychainNetworkOrRealCredentialActions": false,
+    "rawIdsNamesRowsOrConfigurationValuesPrinted": false,
+    "guiProcessesPhysicalBackupFactsRemainRootAttributed": true,
+    "failedNullExpiryNotErasedByLaterCleanupState": true,
+    "newAuthorizationOrRetryGranted": false
+  }
+}

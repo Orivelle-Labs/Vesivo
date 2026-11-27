@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { codexProtocolDiagnostic,modelAuthDiagnostic } from '../client/native-model.mjs';
+import { codexProtocolDiagnostic,modelAuthDiagnostic,modelResponseDiagnostic } from '../client/native-model.mjs';
 import { validDocumentSource,wikiSourceNode } from '../cli/agent-adapter.mjs';
 import { AgentDatabase } from './database.mjs';
 import { AgentError,fail,fields,id,chatId,docId,attendeeId,calendarId,text,list,integer,object,digest,budget,DEFAULT_BUDGET,ACTIONS,TOOLS,TOOL_NAMES,TOOL_ACTION,EXTERNAL_TOOLS,WRITE_TOOLS,validateTool } from './schema.mjs';
@@ -310,10 +310,10 @@ export class AgentRuntime {
    current.updatedAtMs=this.now();this.storage.saveTask(current);this.#changed();
   } finally{clearTimeout(timer);this.controllers.delete(taskId);}
  }
- #unreportedCall(task,callId,status,codex,reported,diagnosticCode){
+ #unreportedCall(task,callId,status,codex,reported,diagnosticCode,httpDiagnostic){
   this.storage.transaction(()=>{
    const available=reported?Object.fromEntries(['promptTokens','completionTokens'].filter(field=>Object.hasOwn(reported,field)&&integer(reported[field])).map(field=>[field,reported[field]])):null;
-   if(available||diagnosticCode){const reserve=this.db.prepare('SELECT reserved_tokens FROM agent_calls WHERE call_id=?').get(callId).reserved_tokens;this.db.prepare('UPDATE agent_calls SET status=?,usage_json=? WHERE call_id=?').run(status,JSON.stringify({...available,known:false,reservedTokens:reserve,...(codex?{protocol:'codex-app-server',allowanceFrozen:true}:{}),...(diagnosticCode?{diagnosticCode}:{})}),callId);}
+   if(available||diagnosticCode){const reserve=this.db.prepare('SELECT reserved_tokens FROM agent_calls WHERE call_id=?').get(callId).reserved_tokens;this.db.prepare('UPDATE agent_calls SET status=?,usage_json=? WHERE call_id=?').run(status,JSON.stringify({...available,known:false,reservedTokens:reserve,...(codex?{protocol:'codex-app-server',allowanceFrozen:true}:{}),...(diagnosticCode?{diagnosticCode}:{}),...(httpDiagnostic?{httpDiagnostic}:{})}),callId);}
    else this.db.prepare('UPDATE agent_calls SET status=? WHERE call_id=?').run(status,callId);
    const current=this.storage.task(task.taskId),p=this.storage.policy(task.accountKey,task.chatId);
    if(current){if(available)for(const [field,target]of[['promptTokens','reportedPromptTokens'],['completionTokens','reportedCompletionTokens']])if(Object.hasOwn(available,field))current.usage[target]=(current.usage[target]??0)+available[field];current.usage.unreportedModelCalls=Math.max(current.usage.unreportedModelCalls??0,this.#unreportedModelCalls('task',task.taskId));if(codex&&current.informationVersion===task.informationVersion&&!finalStates.has(current.status)&&!current.bodyDeleted){current.pendingCalls=[];current.result=null;}this.storage.saveTask(current);}
@@ -337,8 +337,8 @@ export class AgentRuntime {
   task.steps.push({stepId:callId,name:'model',status:'running',startedAtMs:this.now()});this.storage.saveTask(task);this.#changed();
   let reply;
   try{reply=await this.#await(this.model.complete({callId,taskId:task.taskId,accountKey:task.accountKey,chatId:task.chatId,policyId:policy.policyId,policyVersion:policy.version,modelFingerprint:policy.modelFingerprint,messages,tools:TOOLS,maxOutputTokens:2048,timeoutMs:Math.min(60000,policy.budget.maxDurationMs)},{signal}),signal);}
-  catch(error){const kind=safeKind(error?.kind??'process'),diagnostic=modelAuthDiagnostic(error),reason=diagnostic?.reason??modelReason(kind);this.#unreportedCall(task,callId,'interrupted',codex,undefined,diagnostic?.code);this.#finishStep(task.taskId,callId,signal.aborted?'cancelled':'failed',reason);if(kind==='auth')fail(kind,reason);throw error;}
-  if(!reply?.ok||reply.callId!==callId||reply.modelFingerprint!==policy.modelFingerprint){const diagnostic=reply?.ok===false?(modelAuthDiagnostic(reply.error)??codexProtocolDiagnostic(reply.error)):undefined;const kind=safeKind(reply?.error?.kind??'protocol'),reason=diagnostic?.reason??diagnostic?.message??modelReason(kind);this.#unreportedCall(task,callId,'failed',codex,undefined,diagnostic?.code);this.#finishStep(task.taskId,callId,'failed',reason);fail(kind,reason);}
+  catch(error){const kind=safeKind(error?.kind??'process'),diagnostic=modelResponseDiagnostic(error)??modelAuthDiagnostic(error),reason=diagnostic?.reason??modelReason(kind);this.#unreportedCall(task,callId,'interrupted',codex,undefined,diagnostic?.code,diagnostic?.httpDiagnostic);this.#finishStep(task.taskId,callId,signal.aborted?'cancelled':'failed',reason);if(kind==='auth'||diagnostic)fail(kind,reason);throw error;}
+  if(!reply?.ok||reply.callId!==callId||reply.modelFingerprint!==policy.modelFingerprint){const diagnostic=reply?.ok===false?(modelResponseDiagnostic(reply.error)??modelAuthDiagnostic(reply.error)??codexProtocolDiagnostic(reply.error)):undefined;const kind=safeKind(reply?.error?.kind??'protocol'),reason=diagnostic?.reason??diagnostic?.message??modelReason(kind);this.#unreportedCall(task,callId,'failed',codex,undefined,diagnostic?.code,diagnostic?.httpDiagnostic);this.#finishStep(task.taskId,callId,'failed',reason);fail(kind,reason);}
   const usage=reply.usage??{};
   // A supplied total must cover every supplied component. An absent total is
   // still unknown; neither an estimate nor contradictory numbers settle a hold.

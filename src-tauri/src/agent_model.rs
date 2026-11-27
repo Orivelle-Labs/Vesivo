@@ -9,7 +9,7 @@ use std::{
     collections::{HashMap, HashSet, VecDeque},
     sync::{
         Arc, Mutex,
-        atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU8, AtomicU16, AtomicU64, Ordering},
     },
     time::{Duration, Instant},
 };
@@ -167,6 +167,49 @@ pub(crate) fn credential_vault_error(mut error: NativeError) -> NativeError {
 }
 fn api_timeout() -> NativeError {
     NativeError::new("network", "模型请求超时，任务已保留，未自动重试。")
+}
+const HTTP_ERROR_PREFIX: &[u8] = "模型服务返回 HTTP ".as_bytes();
+const HTTP_ERROR_SUFFIX: &[u8] = "，本轮请求未完成。".as_bytes();
+const HTTP_ERROR_MESSAGE_LEN: usize = HTTP_ERROR_PREFIX.len() + 3 + HTTP_ERROR_SUFFIX.len();
+// NativeError holds static text. Generate the finite StatusCode vocabulary at
+// compile time rather than retaining provider text or leaking formatted strings.
+const fn http_error_messages() -> [[u8; HTTP_ERROR_MESSAGE_LEN]; 900] {
+    let mut messages = [[0; HTTP_ERROR_MESSAGE_LEN]; 900];
+    let mut index = 0;
+    while index < messages.len() {
+        let mut offset = 0;
+        while offset < HTTP_ERROR_PREFIX.len() {
+            messages[index][offset] = HTTP_ERROR_PREFIX[offset];
+            offset += 1;
+        }
+        let code = index + 100;
+        messages[index][offset] = b'0' + (code / 100) as u8;
+        messages[index][offset + 1] = b'0' + (code / 10 % 10) as u8;
+        messages[index][offset + 2] = b'0' + (code % 10) as u8;
+        let mut suffix = 0;
+        while suffix < HTTP_ERROR_SUFFIX.len() {
+            messages[index][offset + 3 + suffix] = HTTP_ERROR_SUFFIX[suffix];
+            suffix += 1;
+        }
+        index += 1;
+    }
+    messages
+}
+static HTTP_ERROR_MESSAGES: [[u8; HTTP_ERROR_MESSAGE_LEN]; 900] = http_error_messages();
+fn http_status_error(status: reqwest::StatusCode) -> NativeError {
+    let code = status.as_u16();
+    let message = std::str::from_utf8(&HTTP_ERROR_MESSAGES[usize::from(code) - 100])
+        .expect("static HTTP diagnostic is UTF-8");
+    NativeError::new(
+        match code {
+            401 | 403 => "auth",
+            429 => "rate_limit",
+            500..=599 => "network",
+            _ => "unsupported",
+        },
+        message,
+    )
+    .with_http_diagnostic(crate::http_rejection::HttpDiagnostic::unknown(code))
 }
 fn id(v: &str) -> bool {
     !v.is_empty()
@@ -748,13 +791,16 @@ impl ModelStore {
         } else {
             let waiting_credentials = AtomicBool::new(true);
             let credential_progress = Arc::new(CredentialProgress::default());
+            let received_http_status = AtomicU16::new(0);
             tokio::select! {
                 biased;
                 _ = cancel.notify.notified()=>Err(cancelled()),
                 v = tokio::time::timeout_at(
                     tokio::time::Instant::from_std(deadline),
-                    self.infer_inner(&r, &current, &cancel, deadline, &waiting_credentials, &credential_progress)
-                )=>v.unwrap_or_else(|_|Err(if waiting_credentials.load(Ordering::SeqCst) {
+                    self.infer_inner(&r, &current, &cancel, deadline, &waiting_credentials, &credential_progress, &received_http_status)
+                )=>v.unwrap_or_else(|_|Err(if let Ok(status) = reqwest::StatusCode::from_u16(received_http_status.load(Ordering::SeqCst)) {
+                    http_status_error(status)
+                } else if waiting_credentials.load(Ordering::SeqCst) {
                     credential_progress.timeout()
                 } else {
                     api_timeout()
@@ -891,6 +937,7 @@ impl ModelStore {
         deadline: Instant,
         waiting_credentials: &AtomicBool,
         progress: &Arc<CredentialProgress>,
+        received_http_status: &AtomicU16,
     ) -> NativeResult<Value> {
         let (saved, key) = self
             .api_credential(&r.model_fingerprint, cancel, deadline, progress)
@@ -940,24 +987,13 @@ impl ModelStore {
             .await
             .map_err(|_| NativeError::new("network", "模型连接中断，任务已保留。"))?;
         let status = response.status();
-        if [401, 403].contains(&status.as_u16()) {
-            return Err(NativeError::new("auth", "模型服务未接受当前凭据或权限。"));
-        }
-        if status.as_u16() == 429 {
-            return Err(NativeError::new(
-                "rate_limit",
-                "模型服务限制了请求，未自动重试。",
-            ));
-        }
         if !status.is_success() {
-            return Err(NativeError::new(
-                if status.is_server_error() {
-                    "network"
-                } else {
-                    "unsupported"
-                },
-                "模型服务未完成当前工具调用请求，请核对接口能力。",
-            ));
+            received_http_status.store(status.as_u16(), Ordering::SeqCst);
+            if cancel.cancelled.load(Ordering::SeqCst) || !current() {
+                return Err(cancelled());
+            }
+            let diagnostic = crate::http_rejection::read(&mut response, deadline).await;
+            return Err(http_status_error(status).with_http_diagnostic(diagnostic));
         }
         if response
             .content_length()
@@ -996,10 +1032,16 @@ pub fn normalize_response(r: &ModelRequest, payload: &Value) -> NativeResult<Val
     }
     let choice = &choices[0];
     let m = &choice["message"];
-    if m["role"] != "assistant" || m["refusal"].is_string() {
+    if m["role"] != "assistant" {
         return Err(NativeError::new(
             "unsupported",
-            "模型未能完成此项推理，任务等待本人处理。",
+            "模型响应角色不符合当前协议。",
+        ));
+    }
+    if m["refusal"].is_string() {
+        return Err(NativeError::new(
+            "unsupported",
+            "模型响应包含拒绝标记，计划未执行。",
         ));
     }
     let content = match m.get("content") {
@@ -2058,6 +2100,178 @@ mod tests {
     }
     const TOOL: &str = r#"{"choices":[{"finish_reason":"tool_calls","message":{"role":"assistant","content":null,"tool_calls":[{"id":"call_fixture","type":"function","function":{"name":"documents_search","arguments":"{\"query\":\"release\"}"}}]}}],"usage":{"prompt_tokens":10,"completion_tokens":4,"total_tokens":14}}"#;
     const TEXT: &str = r#"{"choices":[{"finish_reason":"stop","message":{"role":"assistant","content":"The selected document was found."}}],"usage":{"total_tokens":9}}"#;
+    #[tokio::test]
+    async fn http_rejection_detail_keeps_received_status_at_deadline_and_honors_cancel_fences() {
+        for variant in ["deadline", "cancel", "configuration"] {
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let endpoint = format!("http://{}/v1", listener.local_addr().unwrap());
+            let header_sent = Arc::new(AtomicBool::new(false));
+            let sent = header_sent.clone();
+            let (release_tx, release_rx) = mpsc::channel();
+            let server = std::thread::spawn(move || {
+                let (mut stream, _) = listener.accept().unwrap();
+                stream
+                    .set_read_timeout(Some(Duration::from_secs(2)))
+                    .unwrap();
+                let mut request = Vec::new();
+                let mut chunk = [0; 8192];
+                loop {
+                    let n = stream.read(&mut chunk).unwrap();
+                    if n == 0 {
+                        break;
+                    }
+                    request.extend_from_slice(&chunk[..n]);
+                    if let Some(i) = request.windows(4).position(|s| s == b"\r\n\r\n") {
+                        let headers = String::from_utf8_lossy(&request[..i]);
+                        let len = headers
+                            .lines()
+                            .find_map(|s| {
+                                s.to_ascii_lowercase()
+                                    .strip_prefix("content-length:")
+                                    .and_then(|s| s.trim().parse::<usize>().ok())
+                            })
+                            .unwrap_or(0);
+                        if request.len() >= i + 4 + len {
+                            break;
+                        }
+                    }
+                }
+                let body = br#"{"error":{"code":"invalid_request","param":"tools","message":"CANARY-private-provider-body"}}"#;
+                sent.store(true, Ordering::SeqCst);
+                write!(stream,"HTTP/1.1 422 Unprocessable Entity\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",body.len()).unwrap();
+                stream.flush().unwrap();
+                let _ = release_rx.recv_timeout(Duration::from_secs(3));
+                let _ = stream.write_all(body);
+                1usize
+            });
+            let (dir, store) = store(&endpoint);
+            let mut r = request(&store);
+            r.timeout_ms = if variant == "deadline" { 1000 } else { 60000 };
+            let id = r.call_id.clone();
+            let (notice_tx, notice_rx) = tokio::sync::oneshot::channel();
+            let notice = Arc::new(Mutex::new(Some(notice_tx)));
+            let infer_store = store.clone();
+            let started = Instant::now();
+            let inference = tokio::spawn(async move {
+                infer_store
+                    .infer(r, || {
+                        if header_sent.load(Ordering::SeqCst) {
+                            if let Some(sender) = notice.lock().unwrap().take() {
+                                let _ = sender.send(());
+                            }
+                        }
+                        true
+                    })
+                    .await
+            });
+            tokio::time::timeout(Duration::from_secs(2), notice_rx)
+                .await
+                .unwrap()
+                .unwrap();
+            if variant == "cancel" {
+                store.cancel_call(&id);
+            }
+            if variant == "configuration" {
+                store
+                    .save(crate::protocol::ModelSave {
+                        protocol: "openai-chat-completions".into(),
+                        endpoint: endpoint.clone(),
+                        model: "changed-synthetic-model".into(),
+                        api_key: None,
+                    })
+                    .unwrap();
+            }
+            let result = tokio::time::timeout(Duration::from_millis(1400), inference).await;
+            let _ = release_tx.send(());
+            assert_eq!(server.join().unwrap(), 1);
+            let error = result.unwrap().unwrap().unwrap_err();
+            if variant == "deadline" {
+                assert_eq!(error.kind, "unsupported");
+                assert_eq!(error.message, "模型服务返回 HTTP 422，本轮请求未完成。");
+                assert_eq!(
+                    error.http_diagnostic,
+                    Some(crate::http_rejection::HttpDiagnostic::unknown(422))
+                );
+                assert!(started.elapsed() < Duration::from_millis(1600));
+            } else {
+                assert_eq!(error.kind, "process");
+                assert!(error.http_diagnostic.is_none());
+            }
+            assert!(!error.private_model_error().to_string().contains("CANARY"));
+            drop(store);
+            std::fs::remove_dir_all(dir).unwrap();
+        }
+    }
+    #[test]
+    fn http_status_diagnostics_use_only_the_actual_code_and_original_groups() {
+        for code in 100..=999 {
+            let status = reqwest::StatusCode::from_u16(code).unwrap();
+            if status.is_success() {
+                continue;
+            }
+            let error = http_status_error(status);
+            let expected_kind = match code {
+                401 | 403 => "auth",
+                429 => "rate_limit",
+                500..=599 => "network",
+                _ => "unsupported",
+            };
+            assert_eq!(error.kind, expected_kind);
+            assert_eq!(
+                error.message,
+                format!("模型服务返回 HTTP {code}，本轮请求未完成。")
+            );
+        }
+    }
+    #[test]
+    fn response_role_and_refusal_have_fixed_diagnostics_without_changing_protocol_guards() {
+        let (dir, store) = store("http://127.0.0.1:1/v1");
+        let request = request(&store);
+        for role in [None, Some(json!(null)), Some(json!("user")), Some(json!(1))] {
+            let mut payload: Value = serde_json::from_str(TEXT).unwrap();
+            let message = payload["choices"][0]["message"].as_object_mut().unwrap();
+            message.remove("role");
+            if let Some(role) = role {
+                message.insert("role".into(), role);
+            }
+            message.insert("refusal".into(), json!("CANARY-provider-private-text"));
+            let error = normalize_response(&request, &payload).unwrap_err();
+            assert_eq!(error.kind, "unsupported");
+            assert_eq!(error.message, "模型响应角色不符合当前协议。");
+            assert!(!format!("{error:?}").contains("CANARY"));
+        }
+        for refusal in ["", "CANARY-provider-private-text"] {
+            let mut payload: Value = serde_json::from_str(TEXT).unwrap();
+            payload["choices"][0]["message"]["refusal"] = json!(refusal);
+            let error = normalize_response(&request, &payload).unwrap_err();
+            assert_eq!(error.kind, "unsupported");
+            assert_eq!(error.message, "模型响应包含拒绝标记，计划未执行。");
+            assert!(!format!("{error:?}").contains("CANARY"));
+        }
+        for refusal in [None, Some(Value::Null)] {
+            let mut payload: Value = serde_json::from_str(TEXT).unwrap();
+            if let Some(refusal) = refusal {
+                payload["choices"][0]["message"]["refusal"] = refusal;
+            }
+            let result = normalize_response(&request, &payload).unwrap();
+            assert_eq!(result["message"]["role"], "assistant");
+            assert_eq!(result["usage"]["totalTokens"], 9);
+        }
+        for body in [
+            r#"{"choices":[]}"#,
+            r#"{"choices":[{"finish_reason":"length","message":{"role":"assistant","content":"CANARY-provider-private-text"}}]}"#,
+            r#"{"choices":[{"finish_reason":"tool_calls","message":{"role":"assistant","content":null}}]}"#,
+            r#"{"choices":[{"finish_reason":"stop","message":{"role":"assistant","content":[]}}]}"#,
+            r#"{"choices":[{"finish_reason":"stop","message":{"role":"assistant","content":"text"}}],"usage":{"prompt_tokens":3,"total_tokens":2}}"#,
+        ] {
+            let error = normalize_response(&request, &serde_json::from_str(body).unwrap())
+                .unwrap_err();
+            assert_eq!(error.kind, "protocol");
+            assert!(!format!("{error:?}").contains("CANARY"));
+        }
+        drop(store);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
     #[test]
     fn rejects_arbitrary_tools_payload_overrides_and_unpaired_tool_results() {
         let (dir, s) = store("http://127.0.0.1:1/v1");
@@ -2134,9 +2348,13 @@ mod tests {
     async fn redirects_auth_rate_limit_and_raw_errors_never_escape() {
         for (status, kind) in [
             ("302 Found", "unsupported"),
+            ("400 Bad Request", "unsupported"),
             ("401 Unauthorized", "auth"),
+            ("403 Forbidden", "auth"),
+            ("422 Unprocessable Entity", "unsupported"),
             ("429 Too Many Requests", "rate_limit"),
             ("500 Failure", "network"),
+            ("503 Service Unavailable", "network"),
         ] {
             let (endpoint, _rx, thread) = server(
                 vec![(
@@ -2148,6 +2366,10 @@ mod tests {
             let (dir, s) = store(&endpoint);
             let e = s.infer(request(&s), || true).await.unwrap_err();
             assert_eq!(e.kind, kind);
+            assert_eq!(
+                e.message,
+                format!("模型服务返回 HTTP {}，本轮请求未完成。", &status[..3])
+            );
             assert!(!e.message.contains("private-response"));
             thread.join().unwrap();
             drop(s);

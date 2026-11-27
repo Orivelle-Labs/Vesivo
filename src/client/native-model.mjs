@@ -31,9 +31,44 @@ for(const stage of ['not_started','gate_wait','metadata_check','vault_call','res
 }
 /** Only exact native auth vocabulary identifies a cause; supplied codes are never trusted. */
 export const modelAuthDiagnostic=error=>error?.kind==='auth'&&typeof error.message==='string'?modelAuthDiagnostics.get(error.message):undefined;
-const failure=(callId,kind,message)=>{
+const httpErrorCodes=new Set([
+ 'unknown','invalid_request','invalid_request_error','invalid_json','unsupported_parameter','invalid_stream','invalid_prompt_cache_context','previous_response_id_unsupported','context_length_exceeded','unprocessable_entity','model_required',
+ 'model_unavailable','upstream_model_not_authorized','execution_preflight_denied','execution_preflight_binding_changed','execution_already_finished','execution_request_conflict','subaccount_generation_admission_conflict','subaccount_generation_admission_expired',
+ 'reasoning_invalid_shape','reasoning_duplicate_control','reasoning_update_order_invalid','reasoning_update_invalid','reasoning_controls_too_large','reasoning_invalid_operation','reasoning_effort_denied','reasoning_effort_required','reasoning_effort_unsupported','reasoning_capability_unknown','reasoning_final_control_mismatch','reasoning_inheritance_unknown',
+ 'service_tier_invalid_shape','fast_mode_unsupported','fast_policy_unavailable','invalid_api_key','codex_client_version_too_old',
+]);
+const httpParameters=new Set(['model','messages','tools_schema','tool_choice','parallel_tool_calls','max_tokens','stream','unknown']);
+const modelResponseDiagnostics=new Map();
+for(let status=100;status<=999;status++) {
+ if(status>=200&&status<300)continue;
+ const kind=status===401||status===403?'auth':status===429?'rate_limit':status>=500&&status<600?'network':'unsupported';
+ modelResponseDiagnostics.set(`模型服务返回 HTTP ${status}，本轮请求未完成。`,{kind,httpStatus:status,diagnostic:Object.freeze({code:`model_http_${status}`,reason:`模型服务返回 HTTP ${status}，本轮请求未完成。任务和已用额度已保留。`})});
+}
+for(const [message,code,reason] of [
+ ['模型响应角色不符合当前协议。','model_response_role_invalid','模型响应角色不符合当前协议。任务和已用额度已保留。'],
+ ['模型响应包含拒绝标记，计划未执行。','model_response_refusal','模型响应包含拒绝标记，计划未执行。任务和已用额度已保留。'],
+ ['当前接入模式不使用 API 密钥。','model_request_mode_not_api','当前接入模式不使用 API 密钥。任务和已用额度已保留。'],
+])modelResponseDiagnostics.set(message,{kind:'unsupported',diagnostic:Object.freeze({code,reason})});
+/** Private HTTP details are closed enums bound to the existing exact native HTTP vocabulary. */
+const httpDiagnostic=(error,httpStatus)=>{
+ if(!httpStatus||!Object.hasOwn(error,'httpDiagnostic'))return undefined;
+ const value=error.httpDiagnostic;
+ const valid=object(value)&&Object.keys(value).length===3&&['httpStatus','errorCode','parameter'].every(key=>Object.hasOwn(value,key))&&value.httpStatus===httpStatus&&httpErrorCodes.has(value.errorCode)&&httpParameters.has(value.parameter);
+ return Object.freeze({httpStatus,errorCode:valid?value.errorCode:'unknown',parameter:valid?value.parameter:'unknown'});
+};
+/** Exact native kind/text first; raw provider fields confer no authority. Legacy failures remain unchanged. */
+export const modelResponseDiagnostic=error=>{
+ const entry=typeof error?.message==='string'?modelResponseDiagnostics.get(error.message):undefined;
+ if(entry?.kind!==error?.kind||!entry)return undefined;
+ const detail=httpDiagnostic(error,entry.httpStatus);
+ const reason=detail?.httpStatus===422&&detail.errorCode==='model_unavailable'?'模型服务返回 HTTP 422，当前模型不可用。请核对服务要求的精确模型名称及当前凭据的模型访问权限。任务和已用额度已保留。':entry.diagnostic.reason;
+ return detail?Object.freeze({...entry.diagnostic,reason,httpDiagnostic:detail}):entry.diagnostic;
+};
+const failure=(callId,kind,message,source)=>{
  const safeKind=Object.hasOwn(failures,kind)?kind:'process';
- return {callId,ok:false,error:{kind:safeKind,message:modelAuthDiagnostic({kind,message})?.message??codexProtocolDiagnostic({kind,message})?.message??failures[safeKind]}};
+ const diagnostic=modelResponseDiagnostic({kind,message,...(source&&Object.hasOwn(source,'httpDiagnostic')?{httpDiagnostic:source.httpDiagnostic}:{})});
+ const safeMessage=diagnostic?message:modelAuthDiagnostic({kind,message})?.message??codexProtocolDiagnostic({kind,message})?.message??failures[safeKind];
+ return {callId,ok:false,error:{kind:safeKind,message:safeMessage,...(diagnostic?.httpDiagnostic?{httpDiagnostic:diagnostic.httpDiagnostic}:{})}};
 };
 /** Current native providers use ready; keyConfigured is accepted only for older API metadata. */
 export const modelReady=model=>typeof model?.ready==='boolean'?model.ready:model?.protocol!=='codex-app-server'&&model?.keyConfigured===true;
@@ -57,7 +92,7 @@ export class NativeModel {
  receive(reply){
   const p=this.pending.get(reply?.callId);if(!p)return false;
   if(reply.ok===true&&reply.modelFingerprint===p.modelFingerprint&&object(reply.message)&&reply.message.role==='assistant'&&object(reply.usage)&&Buffer.byteLength(JSON.stringify(reply))<=131072)p.finish(reply);
-  else p.finish(failure(reply.callId,reply.ok===false?reply.error?.kind:'protocol',reply.ok===false?reply.error?.message:undefined));
+  else p.finish(failure(reply.callId,reply.ok===false?reply.error?.kind:'protocol',reply.ok===false?reply.error?.message:undefined,reply.ok===false?reply.error:undefined));
   return true;
  }
  cancelAll(){for(const p of [...this.pending.values()])p.cancel();}

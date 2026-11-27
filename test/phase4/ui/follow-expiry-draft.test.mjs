@@ -29,7 +29,7 @@ const text = target => target.text + target.children.map(text).join('');
 const descendants = target => [target, ...target.children.flatMap(descendants)];
 function node(kind, value = '') {
   const listeners = new Map();
-  return { kind, tagName: kind.toUpperCase(), text: value, value: '', defaultValue: '', props: {}, children: [], parent: null,
+  return { kind, tagName: kind.toUpperCase(), text: value, value: '', defaultValue: '', validity: { badInput: false }, props: {}, children: [], parent: null,
     getRootNode() { return this.parent ? this.parent.getRootNode() : this; },
     addEventListener(event, listener) { const list = listeners.get(event) ?? []; list.push(listener); listeners.set(event, list); },
     removeEventListener(event, listener) { listeners.set(event, (listeners.get(event) ?? []).filter(item => item !== listener)); },
@@ -90,10 +90,10 @@ function fixture(t, expiry = null) {
   const input = () => find(target => target.props.id === 'action-expiry');
   const click = async label => { const target = button(label); assert.ok(!target.props.disabled, 'control is enabled'); target.props.onClick(); await Vue.nextTick(); };
   const settle = async () => { await new Promise(resolve => setImmediate(resolve)); await Vue.nextTick(); };
-  const edit = async value => {
+  const edit = async (value, event = 'input') => {
     const target = input(); assert.ok(!target.props.disabled); target.value = value;
-    target.fire('input');
-    for (const handler of [target.props.onInput].flat().filter(Boolean)) handler({ target, currentTarget: target });
+    target.fire(event);
+    for (const handler of [target.props['on' + event[0].toUpperCase() + event.slice(1)]].flat().filter(Boolean)) handler({ target, currentTarget: target });
     await Vue.nextTick();
   };
   const snapshot = (id, patch) => {
@@ -174,4 +174,51 @@ test('switching conversations loads their saved expiry and an earlier save reply
   assert.equal(f.input().value, '');
   await f.select('合成会话 A'); assert.equal(f.input().value, future);
   await f.select('合成会话 B'); assert.equal(f.input().value, later); assert.equal(f.calls.length, 1);
+});
+
+test('change-committed expiry survives unpausing and is sent by the separate explicit save', async t => {
+  const f = fixture(t); f.client.snapshot = f.snapshot('chat-a', { paused: true }); await f.select('合成会话 A');
+  f.port.respond = async request => ({ ok: true, data: f.snapshot('chat-a', request.params) });
+  await f.edit(future, 'change'); assert.equal(f.input().value, future);
+  await f.click('暂停这个会话'); await f.settle(); await f.save(); await f.settle();
+  assert.equal(f.calls.length, 2); assert.equal(f.calls[0].params.paused, false);
+  assert.equal(f.calls[0].params.expiresAtMs, null, 'pause uses only the saved permission; it must not approve the draft');
+  assert.equal(f.calls[1].params.expiresAtMs, new Date(future).getTime());
+  assert.equal(f.client.snapshot.chats[0].expiresAtMs, new Date(future).getTime());
+});
+
+test('pause and save capture the actual committed control value even without a model input event', async t => {
+  const f = fixture(t); f.client.snapshot = f.snapshot('chat-a', { paused: true }); await f.select('合成会话 A');
+  f.port.respond = async request => ({ ok: true, data: f.snapshot('chat-a', request.params) });
+  // Native control value/blur and rendered button events, never direct draft-ref assignment.
+  // This is a synthetic event boundary, not a claim about the observed WebKit trace.
+  await f.edit(future, 'blur'); await f.click('暂停这个会话'); await f.settle();
+  assert.equal(f.input().value, future); assert.equal(f.calls[0].params.expiresAtMs, null);
+  await f.edit(later, 'blur'); await f.save(); await f.settle();
+  assert.equal(f.calls[1].params.expiresAtMs, new Date(later).getTime());
+});
+
+test('an existing saved expiry is preserved by unpause and save without an expiry edit', async t => {
+  const f = fixture(t, new Date(future).getTime()); f.client.snapshot = f.snapshot('chat-a', { paused: true }); await f.select('合成会话 A');
+  f.port.respond = async request => ({ ok: true, data: f.snapshot('chat-a', request.params) });
+  await f.click('暂停这个会话'); await f.settle(); await f.save(); await f.settle();
+  assert.deepEqual(f.calls.map(request => request.params.expiresAtMs), [new Date(future).getTime(), new Date(future).getTime()]);
+});
+
+test('change-committed clearing stays nullable and only the explicit save removes the stored expiry', async t => {
+  const f = fixture(t, new Date(future).getTime()); f.client.snapshot = f.snapshot('chat-a', { paused: true }); await f.select('合成会话 A');
+  f.port.respond = async request => ({ ok: true, data: f.snapshot('chat-a', request.params) });
+  await f.edit('', 'change'); await f.click('暂停这个会话'); await f.settle(); await f.save(); await f.settle();
+  assert.deepEqual(f.calls.map(request => request.params.expiresAtMs), [new Date(future).getTime(), null]);
+  assert.equal(f.client.snapshot.chats[0].expiresAtMs, null);
+});
+
+test('an incomplete native date does not silently save null after unpausing', async t => {
+  const f = fixture(t); f.client.snapshot = f.snapshot('chat-a', { paused: true }); await f.select('合成会话 A');
+  f.port.respond = async request => ({ ok: true, data: f.snapshot('chat-a', request.params) });
+  f.input().validity.badInput = true; await f.edit('', 'change');
+  await f.click('暂停这个会话'); await f.settle(); await f.save(); await f.settle();
+  assert.equal(f.calls.length, 1, 'an invalid expiry must not produce a save request');
+  assert.equal(f.calls[0].params.paused, false, 'the original pause action remains available');
+  assert.equal(f.client.notice, null); assert.match(f.client.error, /完整填写.*清空/);
 });

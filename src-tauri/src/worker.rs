@@ -957,7 +957,7 @@ impl Worker {
         let reply = match result {
             Ok(v) => v,
             Err(e) => {
-                json!({"callId":call_id,"ok":false,"error":{"kind":e.kind,"message":e.message}})
+                json!({"callId":call_id,"ok":false,"error":e.private_model_error()})
             }
         };
         let mut bytes = zeroize::Zeroizing::new(

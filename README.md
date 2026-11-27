@@ -2,9 +2,9 @@
 
 **连接你的数字世界。**
 
-第四阶段工程已就绪：1.0.0 / build 1 的签名资源协议、发行工具、迁移保护、首次使用/恢复说明及Retina图标已完成源码与离线工程检查。**正式首发仍未完成**：Developer ID证书按本人决定暂缓，真实签名公证、最终DMG/首次安装连接、两模型、签名升级凭据、macOS15及sleep/wake保持缺口；工程包不能作为正式分发候选。没有公开发布或main收口。
+第四阶段正在收尾，**首发尚未完成**。按本人决定采用 Vesivo 专用自签名证书，Apple 公证和 macOS15 实测已移出本轮要求，最低系统声明仍为15.0。已安装 build18，build20 自签名 DMG 已封存并独立复核。2026-11-27 独立 API 两轮真实记忆工具验证通过，产品中的模型不可用提示已修正；产品原生 API、Codex、干净用户首次使用、完整升级及生命周期验收仍有缺口。没有公开发布或 main 收口。
 
-最新结果见[第四阶段工程收口与缺口](docs/phase4/closeout.md)、[验收总表](evidence/phase4/acceptance.json)。普通用户说明见[使用与恢复](docs/phase4/user/guide.md)，构建和实际发行步骤见[第四阶段开发说明](docs/phase4/development.md)。下文保留第三阶段及更早交接，其“当前包/当前结果”只属于各自历史截点，不覆盖第四阶段工程来源，也不延续旧真实许可。
+最新结果见[独立 API 验证](docs/phase4/independent-api-protocol-result.md)、[第四阶段工程收口与缺口](docs/phase4/closeout.md)、[验收总表](evidence/phase4/acceptance.json)。普通用户说明见[使用与恢复](docs/phase4/user/guide.md)，构建和实际发行步骤见[第四阶段开发说明](docs/phase4/development.md)。下文保留第三阶段及更早交接，其“当前包/当前结果”只属于各自历史截点，不覆盖第四阶段工程来源，也不延续旧真实许可。
 
 个人 AI 智能代理。首发 Apple Silicon / macOS 15+，采用 Tauri 2 原生客户端、Vue界面及随包运行组件。第三阶段已实现任务、记忆、受托策略、持续调度、模型工具循环、接管与恢复；第三阶段已完成并显式合并develop。三个真实业务场景通过，真实睡眠唤醒经本人明确调整为非阻塞暂缓项，仍未运行。
 

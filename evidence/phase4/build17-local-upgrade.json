@@ -1,0 +1,59 @@
+{
+  "schemaVersion": 1,
+  "phase": 4,
+  "scopeId": "phase4-self-signed-20261125",
+  "version": "1.0.0",
+  "buildNumber": "17",
+  "sourceCommit": "f238a07007678e2a8a749c33eb98274025daa93e",
+  "sourceTree": "48e04cec6477bef77685938641274a8d47fdbfda",
+  "nativeSha256": "193a10bfd7824d6ed5b31c74b1a9a50649dedeec4ef4c5d04f338d2b155329d9",
+  "manifestSha256": "8f49e0f543e10ee808ca3b8da6bd1d740de95743cd5ce56c071b62d4f994a5be",
+  "dmgSha256": "8797d4d93ed04463d2e776efc8cbe990ccb6690a707451074c6fcfd51bd1a99a",
+  "simulated": false,
+  "artifact": {
+    "path": ".local/phase4-self-signed/candidate-18/artifact.json",
+    "sha256": "b4ac894ac293a3d790272e595261908eaab41b28b34a3345634bab8295f948a2"
+  },
+  "caseId": "upgrade",
+  "status": "not_run",
+  "sources": [
+    "real_macos"
+  ],
+  "actual": true,
+  "scope": "Actual16→17 preservation subset passed; representative0.3 complete credential upgrade remains unproven.",
+  "priorBuild16Setup": {
+    "path": "evidence/phase4/build16-api-real-result.json",
+    "sha256": "7b4f35776730cee435a82cc732223b1276db06f97f98a61aeb843004fbcd3137"
+  },
+  "installedBuildNumber": "17",
+  "currentCandidateBuildNumber": "17",
+  "baselineDatabases": 3,
+  "baselineTables": 33,
+  "baselineColdEntries": 80,
+  "oldTasks": 6,
+  "oldModels": 5,
+  "oldRevokedGrants": 10,
+  "completeCredentialRoundTripProven": false,
+  "representative03UpgradeProven": false,
+  "localUpgradeSubsetPassed": true,
+  "exactNonSettingsTablesAtBoot": 32,
+  "onlyConstructorIdentityReasonRevisionChanged": true,
+  "sessionIdUnchanged": true,
+  "oldBuild16Preserved": true,
+  "comparison": {
+    "path": ".local/phase4-acceptance/owned-build17-upgrade/local-upgrade-comparison.json",
+    "sha256": "c0c54bd215a98af39501e640bd22bfbaa41275a8c17dd6d919a63730adcb6bb9"
+  },
+  "installation": {
+    "path": ".local/phase4-acceptance/owned-build17-upgrade/installed.json",
+    "sha256": "5ab9e61f6a29f72bdf3f9a6a766a967a8ca2de156d199f1db2dc187fa5eaa425"
+  },
+  "fullRun": {
+    "path": "evidence/phase4/build17-api-real-result.json",
+    "sha256": "419e2caa76a33ee9be251a3aa5245304d04485e26e262109f32244da26f8006a"
+  },
+  "backup": {
+    "path": ".local/phase4-acceptance/owned-build17-api-real-01/backup-result.json",
+    "sha256": "c23e2732981733ddad7ba3796d12e03f411012203fb499859778503cc562498c"
+  }
+}

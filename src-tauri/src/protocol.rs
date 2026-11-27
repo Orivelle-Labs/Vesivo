@@ -16,10 +16,29 @@ pub struct ProductRequest {
 pub struct NativeError {
     pub kind: &'static str,
     pub message: &'static str,
+    pub(crate) http_diagnostic: Option<crate::http_rejection::HttpDiagnostic>,
 }
 impl NativeError {
     pub fn new(kind: &'static str, message: &'static str) -> Self {
-        Self { kind, message }
+        Self {
+            kind,
+            message,
+            http_diagnostic: None,
+        }
+    }
+    pub(crate) fn with_http_diagnostic(
+        mut self,
+        diagnostic: crate::http_rejection::HttpDiagnostic,
+    ) -> Self {
+        self.http_diagnostic = Some(diagnostic);
+        self
+    }
+    pub(crate) fn private_model_error(&self) -> Value {
+        let mut value = json!({"kind":self.kind,"message":self.message});
+        if let Some(diagnostic) = self.http_diagnostic {
+            value["httpDiagnostic"] = json!(diagnostic);
+        }
+        value
     }
 }
 pub type NativeResult<T> = Result<T, NativeError>;
