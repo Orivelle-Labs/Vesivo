@@ -160,6 +160,250 @@ fn trusted_product_origin(label: &str, url: &reqwest::Url) -> bool {
                 && url.host_str() == Some("localhost")
                 && url.port() == Some(1428)))
 }
+async fn run_local_credential_check(
+    check: &agent_model::LocalCredentialCheck,
+    gate: &tokio::sync::Mutex<()>,
+    current: impl Fn() -> bool,
+    audit: impl FnOnce() -> NativeResult<Value> + Send + 'static,
+) -> agent_model::CredentialCheckReply {
+    use agent_model::CredentialCheckReason as Reason;
+    let _guard = match check.wait(gate.lock()).await {
+        Ok(guard) => guard,
+        Err(reason) => return reason.reply(),
+    };
+    if !current() {
+        return Reason::Stopped.reply();
+    }
+    let audited = match check.audit(audit).await {
+        Ok(Ok(reply)) => reply,
+        Ok(Err(_)) => return Reason::JobFailed.reply(),
+        Err(reason) => return reason.reply(),
+    };
+    if audited["ok"] != true {
+        return if audited["error"]["kind"] == "conflict" {
+            Reason::ConfigurationChanged.reply()
+        } else {
+            Reason::Unavailable.reply()
+        };
+    }
+    if !current() {
+        return Reason::Stopped.reply();
+    }
+    check.read(current).await
+}
+#[cfg(test)]
+mod local_credential_check_tests {
+    use super::*;
+    use crate::agent_model::{CredentialCheckReason as Reason, CredentialCheckReply};
+    use std::sync::{atomic::AtomicUsize, mpsc};
+    struct MockVault(AtomicUsize);
+    impl model::Vault for MockVault {
+        fn set(&self, _: &str, _: &[u8]) -> NativeResult<()> {
+            Ok(())
+        }
+        fn get(&self, _: &str) -> NativeResult<Vec<u8>> {
+            self.0.fetch_add(1, Ordering::SeqCst);
+            Ok(b"synthetic-valid-key".to_vec())
+        }
+        fn delete(&self, _: &str) -> NativeResult<()> {
+            panic!("local check must not delete")
+        }
+    }
+    fn fixture() -> (PathBuf, Arc<model::ModelStore>, Arc<MockVault>) {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../.local/local-credential-ipc-fixtures")
+            .join(uuid::Uuid::new_v4().to_string());
+        std::fs::create_dir_all(&dir).unwrap();
+        let vault = Arc::new(MockVault(AtomicUsize::new(0)));
+        let store = Arc::new(
+            model::ModelStore::open_with_vault(&dir.join("native.sqlite"), vault.clone()).unwrap(),
+        );
+        store
+            .save(protocol::ModelSave {
+                protocol: "openai-chat-completions".into(),
+                endpoint: "https://synthetic.invalid/credential-only".into(),
+                model: "synthetic-model".into(),
+                api_key: Some("synthetic-key".into()),
+            })
+            .unwrap();
+        (dir, store, vault)
+    }
+    fn runtime() -> tokio::runtime::Runtime {
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+    }
+    fn settled(s: &model::ModelStore) {
+        let until = std::time::Instant::now() + Duration::from_secs(2);
+        while (s.credential_audit_pending() || s.api_credential_read_pending())
+            && std::time::Instant::now() < until
+        {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        assert!(!s.credential_audit_pending() && !s.api_credential_read_pending());
+    }
+    #[test]
+    fn local_credential_check_global_gate_wait_is_cancellable_and_deadlined() {
+        for cancel in [true, false] {
+            let (dir, store, vault) = fixture();
+            let fp = store.fingerprint().unwrap().unwrap();
+            let rt = runtime();
+            let gate = tokio::sync::Mutex::new(());
+            let held = rt.block_on(gate.lock());
+            let check = store
+                .credential_check_fixture("queued", &fp, Duration::from_millis(120))
+                .unwrap();
+            let audits = Arc::new(AtomicUsize::new(0));
+            let called = audits.clone();
+            let canceller = if cancel {
+                let s = store.clone();
+                Some(std::thread::spawn(move || {
+                    std::thread::sleep(Duration::from_millis(20));
+                    s.cancel_credential_check("queued");
+                }))
+            } else {
+                None
+            };
+            let result = rt.block_on(run_local_credential_check(
+                &check,
+                &gate,
+                || true,
+                move || {
+                    called.fetch_add(1, Ordering::SeqCst);
+                    Ok(json!({"ok":true}))
+                },
+            ));
+            assert_eq!(
+                result,
+                if cancel {
+                    Reason::Stopped.reply()
+                } else {
+                    Reason::Timeout.reply()
+                }
+            );
+            drop(held);
+            if let Some(c) = canceller {
+                c.join().unwrap();
+            }
+            assert_eq!(audits.load(Ordering::SeqCst), 0);
+            assert_eq!(vault.0.load(Ordering::SeqCst), 0);
+            drop(check);
+            drop(rt);
+            drop(store);
+            std::fs::remove_dir_all(dir).unwrap();
+        }
+    }
+    #[test]
+    fn local_credential_check_late_audit_is_bounded_and_cannot_start_vault() {
+        let (dir, store, vault) = fixture();
+        let fp = store.fingerprint().unwrap().unwrap();
+        let check = store
+            .credential_check_fixture("audit-timeout", &fp, Duration::from_millis(120))
+            .unwrap();
+        let (entered_tx, entered_rx) = mpsc::channel();
+        let (release_tx, release_rx) = mpsc::channel();
+        let (done_tx, done_rx) = mpsc::channel();
+        let job = std::thread::spawn(move || {
+            let rt = runtime();
+            let result = rt.block_on(run_local_credential_check(
+                &check,
+                &tokio::sync::Mutex::new(()),
+                || true,
+                move || {
+                    entered_tx.send(()).unwrap();
+                    release_rx.recv().unwrap();
+                    Ok(json!({"ok":true}))
+                },
+            ));
+            drop(check);
+            drop(rt);
+            done_tx.send(result).unwrap();
+        });
+        entered_rx.recv_timeout(Duration::from_secs(2)).unwrap();
+        assert_eq!(
+            done_rx.recv_timeout(Duration::from_secs(1)).unwrap(),
+            Reason::Timeout.reply()
+        );
+        assert!(store.credential_audit_pending());
+        let next = store.begin_credential_check("new-audit", &fp).unwrap();
+        let audits = Arc::new(AtomicUsize::new(0));
+        let counted = audits.clone();
+        assert_eq!(
+            runtime().block_on(run_local_credential_check(
+                &next,
+                &tokio::sync::Mutex::new(()),
+                || true,
+                move || {
+                    counted.fetch_add(1, Ordering::SeqCst);
+                    Ok(json!({"ok":true}))
+                }
+            )),
+            Reason::Unavailable.reply()
+        );
+        drop(next);
+        assert_eq!(audits.load(Ordering::SeqCst), 0);
+        assert_eq!(vault.0.load(Ordering::SeqCst), 0);
+        release_tx.send(()).unwrap();
+        job.join().unwrap();
+        settled(&store);
+        assert_eq!(vault.0.load(Ordering::SeqCst), 0);
+        drop(store);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+    #[test]
+    fn local_credential_check_pipeline_fences_lifecycle_cas_and_returns_no_secret() {
+        for scenario in 0..5 {
+            let (dir, store, vault) = fixture();
+            let before = store.metadata().unwrap();
+            let check = store
+                .begin_credential_check("pipeline", before["fingerprint"].as_str().unwrap())
+                .unwrap();
+            let current = Arc::new(AtomicBool::new(true));
+            let changed = current.clone();
+            let audit_store = store.clone();
+            let result = runtime().block_on(run_local_credential_check(
+                &check,
+                &tokio::sync::Mutex::new(()),
+                || current.load(Ordering::SeqCst),
+                move || {
+                    if scenario == 0 {
+                        return Ok(json!({"ok":false,"error":{"kind":"conflict"}}));
+                    }
+                    if scenario == 1 {
+                        changed.store(false, Ordering::SeqCst);
+                    }
+                    if scenario == 2 {
+                        audit_store.cancel_all();
+                    }
+                    if scenario == 3 {
+                        return Err(NativeError::new(
+                            "process",
+                            "CANARY-private-path-account-secret",
+                        ));
+                    }
+                    Ok(json!({"ok":true}))
+                },
+            ));
+            assert_eq!(
+                result,
+                match scenario {
+                    0 => Reason::ConfigurationChanged.reply(),
+                    1 | 2 => Reason::Stopped.reply(),
+                    3 => Reason::JobFailed.reply(),
+                    _ => CredentialCheckReply::Readable,
+                }
+            );
+            assert_eq!(vault.0.load(Ordering::SeqCst), usize::from(scenario == 4));
+            assert!(!serde_json::to_string(&result).unwrap().contains("CANARY"));
+            assert_eq!(store.metadata().unwrap(), before);
+            drop(check);
+            settled(&store);
+            drop(store);
+            std::fs::remove_dir_all(dir).unwrap();
+        }
+    }
+}
 #[tauri::command]
 async fn vesivo_call(
     app: tauri::AppHandle,
@@ -210,6 +454,23 @@ async fn vesivo_call(
             NativeError::new("process", "Vesivo 正在退出，新活动已关闭。"),
         );
     }
+    if request.method == "model.credential.cancel" {
+        // A cancellation may precede registration of its check RPC. Keep it in
+        // the bounded check-only registry, without claiming a global UUID or
+        // waiting on the gate, worker, metadata, or any credential operation.
+        let p: protocol::ModelCredentialCancel = match serde_json::from_value(request.params) {
+            Ok(p) => p,
+            Err(_) => {
+                return error_reply(
+                    &id,
+                    revision,
+                    NativeError::new("validation", "本机凭据核对取消字段无效。"),
+                );
+            }
+        };
+        let result = s.model.cancel_credential_check(&p.check_request_id);
+        return json!({"requestId":id,"revision":s.worker.revision.load(Ordering::SeqCst),"ok":true,"data":result});
+    }
     if request.method == "connection.authDiagnostics" {
         // Validated trusted-main request; this is an in-memory read only. Do
         // not enter worker.call/native.bump, model metadata, or a receipt path.
@@ -242,6 +503,7 @@ async fn vesivo_call(
         && [
             "reading.run",
             "model.test",
+            "model.credential.check",
             "model.codex.inspect",
             "model.codex.login.start",
             "model.codex.login.open",
@@ -261,6 +523,59 @@ async fn vesivo_call(
                 "Mac 休眠期间暂停活动，唤醒后仍须满足原许可与额度。",
             ),
         );
+    }
+    if request.method == "model.credential.check" {
+        let p: protocol::ModelCredentialCheck =
+            match serde_json::from_value::<protocol::ModelCredentialCheck>(request.params) {
+                Ok(p) if p.confirm_local_access => p,
+                _ => {
+                    return error_reply(
+                        &id,
+                        revision,
+                        NativeError::new("validation", "请明确同意本次本机凭据核对。"),
+                    );
+                }
+            };
+        // Registration and the one absolute deadline precede all gate/worker
+        // waiting. Native receipts provide persistent request deduplication;
+        // queued cancellation cannot subsequently start a credential read.
+        let check = match s.model.begin_credential_check(&id, &p.model_fingerprint) {
+            Ok(check) => check,
+            Err(error) => return error_reply(&id, revision, error),
+        };
+        if let Err(error) = s.model.claim(&id, &request.method) {
+            return error_reply(&id, revision, error);
+        }
+        let worker = s.worker.clone();
+        let bump_id = id.clone();
+        let expected_revision = request.expected_revision;
+        let result = run_local_credential_check(
+            &check,
+            &s.gate,
+            || !state.quit.exiting() && !s.sleeping.load(Ordering::SeqCst),
+            move || {
+                worker.call(ProductRequest {
+                    request_id: bump_id,
+                    method: "native.bump".into(),
+                    params: json!({}),
+                    expected_revision,
+                })
+            },
+        )
+        .await;
+        let result = check.fence_reply(result, || {
+            !state.quit.exiting() && !s.sleeping.load(Ordering::SeqCst)
+        });
+        let success = matches!(result, agent_model::CredentialCheckReply::Readable);
+        if let Err(error) = s.model.finish(&id, success) {
+            return error_reply(&id, s.worker.revision.load(Ordering::SeqCst), error);
+        }
+        let result = check.fence_reply(result, || {
+            !state.quit.exiting() && !s.sleeping.load(Ordering::SeqCst)
+        });
+        // Never enter the generic model metadata/snapshot path or hand secret
+        // bytes to the worker. Only the finite check result crosses IPC.
+        return json!({"requestId":id,"revision":s.worker.revision.load(Ordering::SeqCst),"ok":true,"data":result});
     }
     if request.method.starts_with("model.") {
         let _guard = s.gate.lock().await;

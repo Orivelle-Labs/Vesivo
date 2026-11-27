@@ -28,9 +28,9 @@
     "macos15ActuallyTested": false,
     "publicReleaseAuthorized": false
   },
-  "status": "build14_signed_installed_local_subset_closed_real_paths_unproven",
+  "status": "build16_local_saved_key_readable_scope_closed_api_codex_real_paths_pending",
   "version": "1.0.0",
-  "buildNumber": "14",
+  "buildNumber": "16",
   "architecture": "arm64",
   "minimumSystemVersion": "15.0",
   "publiclyReleased": false,
@@ -39,24 +39,24 @@
     "complete": false,
     "blockingOpen": 0,
     "runtimeBlockingOpen": 2,
-    "scope": "B independent new Native/Root delta; A independent Root artifact and saved local execution, with Native-author exclusion. Existing current13 API is not tested.",
+    "scope": "Current Native source/Root artifact/initial install scopes retained; B saved execution review confirms new local-read capture without new inconsistency. API/Codex runtime paths remain incomplete.",
     "finalSignedArtifactReviewed": true,
-    "runtimeBlockingReason": "Latest real API remains build12 credential-read failure; new13 has diagnosis only, no new model trial. Last real Codex setup remains build11 managed_preferences_sync failure.",
+    "runtimeBlockingReason": "Manual saved-key read on16 now succeeds; API production remains last13 credential-timeout failure, Codex last11 managed_preferences_sync. New real model test is unapproved; historical API root cause remains unproven.",
     "savedRealAttemptIndependentReview": {
       "path": "evidence/phase4/upgrade/build12-real-acceptance-independent.json",
       "sha256": "256449db63b48ae8585547b707ec3a2df7a0bcb33d39ddac7462ab039c204e02"
     },
     "savedInstalledIntervalIndependentReview": {
-      "path": "evidence/phase4/native/build13-installed-runtime-review.json",
-      "sha256": "783f67b8260277aeac31f935da8187bc2a19052cfefc7680d68b71837f2b51e7"
+      "path": "evidence/phase4/native/build16-installed-runtime-review.json",
+      "sha256": "bf90ea5bed50c77d98424b02d3e7ac507e78f629c986c0e006bd2cfb58e7ddfe"
     },
     "currentSourceIndependentReview": {
-      "path": "evidence/phase4/upgrade/api-credential-stage-independent-review.json",
-      "sha256": "107a84984431ceb2ee2d8135a107ee40745bb96233311d771a0e04dd8cc39b9b"
+      "path": "evidence/phase4/ui/local-credential-cancellation-purpose-review.json",
+      "sha256": "a3c09a2b932726cdcd962b8d40dff624643b6db575d0ca622444198c99c2fb06"
     },
     "currentArtifactIndependentReview": {
-      "path": "evidence/phase4/native/candidate-14-independent-static.json",
-      "sha256": "bc6e44917511cf4d019dda1306e4ba017680d7cf1c20d6947a04f3fa5ef85a3a"
+      "path": "evidence/phase4/native/candidate-17-independent-static.json",
+      "sha256": "d89a3c58c396762067821991024255ccf5424c47816cc3a5cc171ac44ed89d96"
     },
     "localRevocationSavedReview": {
       "path": "evidence/phase4/native/build12-local-revocation-review.json",
@@ -77,13 +77,59 @@
     "windowLifecycleSavedReview": {
       "path": "evidence/phase4/upgrade/build13-window-lifecycle-review.json",
       "sha256": "911201e99f5c5caa3025eb469b85deeb27ae998bcd0952e1e0af85afa73e32a6"
+    },
+    "currentRootArtifactReview": {
+      "path": "evidence/phase4/native/build16-artifact-independent-review.json",
+      "sha256": "0899322e9d475560a1cdc9e9c1b5670dae77ea841571e44270f70fb86e45eff6"
+    },
+    "blockingCountsMayOverlapApiRuntimePath": true,
+    "originalFeatureSourceIndependentReview": {
+      "path": "evidence/phase4/upgrade/local-api-credential-check-source-review.json",
+      "sha256": "0a0f94cc832fd69183a757334cd8ceda44bf9493db536cb326971230a76f8060"
+    },
+    "pendingLocalCredentialPlanReview": {
+      "path": "evidence/phase4/upgrade/build16-credential-check-plan-review.json",
+      "sha256": "ad654f9d059883b633c770bd08393301d06c4a4421c8af8e8c01e941fd3de106"
+    },
+    "priorBuild15SavedLocalCheckExecutionReview": {
+      "path": "evidence/phase4/upgrade/build15-credential-check-execution-review.json",
+      "sha256": "392fcfb72ddcd23a436e8469e9a49a5b869341b26af86096ec8bb7ce7d9a4e65"
+    },
+    "closedEngineeringFinding": {
+      "kind": "manual_check_self_cancelled_by_production_context",
+      "result": {
+        "path": "evidence/phase4/build15-local-credential-check-real.json",
+        "sha256": "37ba44a4b4f74cd0052ec4a08153d8b3b30fef9397abaedce2d7af6f1a71b94f"
+      },
+      "correctionPlan": {
+        "path": "docs/phase4/local-credential-cancellation-purpose-plan.md",
+        "sha256": "9028490a048a11c6011545119d7f4016bba014bfc92ea2e88438effccff6cde6"
+      },
+      "status": "offline_fixed_reviewed_packaged_installed_on16",
+      "resolution": {
+        "path": "evidence/phase4/local-credential-cancellation-purpose.json",
+        "sha256": "bc269ed303abf27c55a6b4569802abb0897a5d0ab5b8a13f93bf930952d62a46"
+      },
+      "currentRealReadStatus": "readable"
+    },
+    "currentSavedLocalCheckExecutionReview": {
+      "path": "evidence/phase4/upgrade/build16-credential-check-execution-review.json",
+      "sha256": "6144fd2ec6014c51bae79cbbc9912aec5dd1ff0d35a759a36f3a4544dab138b8"
+    },
+    "currentLocalReadabilityResult": {
+      "path": "evidence/phase4/build16-local-credential-check-real.json",
+      "sha256": "58aafddabd137f38c5b830256bdf9430e19c1019ac20b120ef75b29ad04093d6"
+    },
+    "currentApiOperatorPreflight": {
+      "path": "evidence/phase4/upgrade/build16-next-api-plan-preflight.json",
+      "sha256": "2c9d2912f945b90ed8362718775702cb6913fdcdb0d7ed2130f490e79f8e3cc4"
     }
   },
   "actualCalls": {
     "model": 5,
     "feishu": 12,
     "codex": 9,
-    "keychain": 6,
+    "keychain": 8,
     "appleSubmissions": 0
   },
   "ownerDecisions": [
@@ -240,9 +286,9 @@
         "offline"
       ],
       "evidence": [
-        "evidence/phase4/build14-engineering.json"
+        "evidence/phase4/build16-engineering.json"
       ],
-      "observed": "14实际离线locked签封编译、Node/CLI探针通过；已审UI6唯一及typecheck字节一致，旧Native7/桥29不重跑不叠加。"
+      "observed": "Purpose fix13 unique synthetic targets and actual locked/offline16 build pass; first red retained; no real Keychain proof."
     },
     {
       "id": "resources",
@@ -251,9 +297,9 @@
         "signed_native"
       ],
       "evidence": [
-        "evidence/phase4/build14-resources.json"
+        "evidence/phase4/build16-resources.json"
       ],
-      "observed": "已安装14 Native/worker各1、About14/暂停历史、单实例及窗口子项、正常Q own0直接观察；无新恢复/模型。"
+      "observed": "Root installed16 trusted Native/worker and About/settings observed; normal settings-button exit leaves owned0."
     },
     {
       "id": "apple_signing",
@@ -273,9 +319,9 @@
         "real_code_signing"
       ],
       "evidence": [
-        "evidence/phase4/build14-code-signing.json"
+        "evidence/phase4/build16-code-signing.json"
       ],
-      "observed": "同证书签App/Node/CLI/DMG，临时链清理后严格核对及A新产物复核通过，无Apple公证/信任调整。"
+      "observed": "Pinned self-signed16 App/Node/CLI/DMG strict verification and cleanup proven; not Apple notarization."
     },
     {
       "id": "apple_notarization",
@@ -295,9 +341,9 @@
         "real_distribution_artifact"
       ],
       "evidence": [
-        "evidence/phase4/build14-distribution-artifact.json"
+        "evidence/phase4/build16-distribution-artifact.json"
       ],
-      "observed": "新candidate15最终DMG、34files16dirs27resources18worker/source绑定经A一次readonly mount及4strict核对，卸载own0；Gatekeeper3。"
+      "observed": "Sealed candidate17 reviewed and locally installed; no clean downloaded first-open acceptance."
     },
     {
       "id": "clean_install",
@@ -317,7 +363,7 @@
         "evidence/phase4/build12-keychain-retry.json",
         "evidence/phase4/build13-api-real.json"
       ],
-      "observed": "最后13仍仅恢复同一本人原完整绑定，90scope不变/OAuth0；14无新恢复，不证明首次用户开通。"
+      "observed": "Last13 only restored the same saved owner binding/OAuth0. Current16 local saved-key check adds0 Feishu restore/identity/connection; no first-user proof."
     },
     {
       "id": "api_real",
@@ -326,9 +372,9 @@
       "evidence": [
         "evidence/phase4/build13-api-real.json"
       ],
-      "observed": "最后实际13首API60047ms失败vault_call_timeout，累计5/8及57833未知冻结；14无新实测，工具往返仍未证。",
+      "observed": "Last production13 failed credential wait; current16 local saved-key readability confirmed, no current16 API request or tool roundtrip.",
       "lastActualBuildNumber": "13",
-      "currentBuildNumber": "14",
+      "currentBuildNumber": "16",
       "currentBuildRetestStatus": "not_run"
     },
     {
@@ -338,9 +384,9 @@
       "evidence": [
         "evidence/phase4/build11-codex-managed-sync-failure.json"
       ],
-      "observed": "最后实际11卡managed_preferences_sync；14无新检测/登录/推理，不改宿主配置或机器策略。",
+      "observed": "Last setup11 failed managed_preferences_sync; no new Codex action on16.",
       "lastActualBuildNumber": "11",
-      "currentBuildNumber": "14",
+      "currentBuildNumber": "16",
       "currentBuildRetestStatus": "not_run"
     },
     {
@@ -348,9 +394,9 @@
       "status": "not_run",
       "sources": [],
       "evidence": [
-        "evidence/phase4/build14-local-upgrade.json"
+        "evidence/phase4/build16-local-upgrade.json"
       ],
-      "observed": "13→14三库33表32exact，仅既有启动身份待核对和revision；5model/57833/全撤销、79项冷备保持；完整凭据与当前代表性0.3升级未证。"
+      "observed": "15→16 local subset3DB33tables32exact/revision only and complete cold backup passed; real credentials/representative0.3 remain pending."
     },
     {
       "id": "macos15",
@@ -367,19 +413,19 @@
       "status": "not_run",
       "sources": [],
       "evidence": [
-        "evidence/phase4/build14-local-upgrade.json",
-        "evidence/phase4/build14-resources.json"
+        "evidence/phase4/build16-local-upgrade.json",
+        "evidence/phase4/build16-resources.json"
       ],
-      "observed": "本机arm64实际14启动/About/窗口/退出有证，完整真实模型关键路径未过。"
+      "observed": "Current owner Mac16 local window/data subset only; full newer-system acceptance remains pending."
     },
     {
       "id": "lifecycle",
       "status": "not_run",
       "sources": [],
       "evidence": [
-        "evidence/phase4/build14-local-lifecycle.json"
+        "evidence/phase4/build16-local-lifecycle.json"
       ],
-      "observed": "14实际单实例154ms、CmdW驻留、同binary恢复134ms及正常Q own0通过子项；实际tray/物理sleep未做，整项not_run。"
+      "observed": "16 About/settings and settings-button normal exit/owned0 only; Q dispatch aborted, no new single-instance/CmdW/repeat/tray/sleep proof."
     },
     {
       "id": "sleep_wake",
@@ -395,9 +441,9 @@
         "static"
       ],
       "evidence": [
-        "evidence/phase4/build14-documentation.json"
+        "evidence/phase4/build16-local-credential-check-documentation.json"
       ],
-      "observed": "同Guide/Notices封存摘要；当前14已安装本地子项与最后13实测失败/执行偏差明确区分。"
+      "observed": "Same16 one local read confirmed, owner prompt report/closed permission and pending API proposal documented; initial installation docs retained unchanged."
     },
     {
       "id": "independent_review",
@@ -407,9 +453,9 @@
         "independent_artifact"
       ],
       "evidence": [
-        "evidence/phase4/build14-independent-review.json"
+        "evidence/phase4/build16-local-credential-check-independent.json"
       ],
-      "observed": "B审C当前UI delta；A审Root新14产物与算子保存材料，A自己的Native实现作者范围排除，不称完成全部首发审计。"
+      "observed": "Prior source/artifact/install scopes plus B new saved local-read execution review have0 open scoped issues; no full-goal/runtime promotion."
     },
     {
       "id": "integration",
@@ -418,15 +464,15 @@
       "evidence": [
         "evidence/phase4/build10-develop-integration.json"
       ],
-      "observed": "本轮14冻结源码及分批证据在功能分支，按既有no-ff逐次合develop；必要首发条件与main仍未达到。"
+      "observed": "本轮16冻结源码及分批证据在功能分支，按既有no-ff逐次合develop；完整首发条件与main仍未达到，未push或发布。"
     }
   ],
   "actualCallCounting": {
-    "asOf": "2026-11-26T15:35:56.377Z",
+    "asOf": "2026-11-27T01:56:08.351Z",
     "model": "started production inference rounds; fixed localhost probes excluded",
     "feishu": "Twelve cumulative logical flows; latest build13 same saved restore1/OAuth0. Not HTTP count.",
     "codex": "Prior shared2 + old owned detection/login2 + this approval three file/code checks and two failed login flows5 =9 logical setup stages; no HTTP/inference count.",
-    "keychain": "explicit logical credential test stages: synthetic creation, two successful App read tests, GUI erasure, metadata absence check, owner real API GUI save; NOT all native/CLI OS queries; temporary signing Keychain covered separately",
+    "keychain": "Eight cumulative explicit logical credential-test stages, including15 stopped and16 readable; not all Native/CLI OS queries. Signing chains are recorded separately.",
     "logicalIdentityAllowance": 22,
     "logicalIdentitySlotsReserved": 22,
     "logicalIdentityCompletedOrFailedObserved": 22,
@@ -437,10 +483,10 @@
     "feishuMessagesRead": 0,
     "modelReportedUsage": null,
     "modelUnknownFrozenAllowance": 57833,
-    "currentCandidate": "Build14 signed/installed/local idle-window subset closed. No new real test; last API13 failed, counts5/57833 retained; actual tray/physical sleep and other requirements remain unproven.",
-    "buildOnlyFixedCliVersionProcesses": 14,
+    "currentCandidate": "Same installed16; one approved local saved-key read now confirmed after owner-handled prompt, normally quit and cold-backed within5min. No model/API/Feishu/Codex action added.",
+    "buildOnlyFixedCliVersionProcesses": 16,
     "localArchiveChecks": 5,
-    "localArchiveOutcome": "Five cumulative checks: retained failed1/successful4; two of the three new checks used successfully, one unused. No archive or app creation in final saved-config reauthorization.",
+    "localArchiveOutcome": "Five cumulative checks: retained failed1/successful4; two of the three new checks used successfully, one unused. No archive or app creation in final saved-config reauthorization. This is a historical unused balance only and grants no new retry or archive permission.",
     "localArchiveCredentialValueOutcome": "Owned pending-recovery classification succeeded; operator did not read secret values, full API/Codex credential round trip not proven",
     "anonymousPublicNavigationProbesStarted": 3,
     "anonymousPublicNavigationProbeBoundary": "Two retained anonymous headless probes plus one visible read-only public probe. Visible probe blocked by missing-Keychain prompt in private Native environment, did not finish; none are registration/OAuth or model calls, HTTP asset/JS request counts unobserved.",
@@ -474,6 +520,27 @@
     "build14LocalInterval": {
       "path": "evidence/phase4/build14-local-upgrade.json",
       "sha256": "5bab8ced28efdc10bfd46d326a782245e4ab7687a95c96bfaddef7d5879a10c9"
+    },
+    "localCredentialCheckRequestsThisBuild": 1,
+    "build15LocalInterval": {
+      "path": "evidence/phase4/build15-local-upgrade.json",
+      "sha256": "5eafe80ecb2712f0acf6c073771d4780694b760e8dd545d212e82162476a5adc"
+    },
+    "build16LocalInterval": {
+      "path": "evidence/phase4/build16-local-upgrade.json",
+      "sha256": "f3de4d0f2d7a7f6a892d0713008849610055fe158c9a1eb0fc3ca7bd1556206d"
+    },
+    "priorBuild15LocalCredentialCheckResult": {
+      "path": "evidence/phase4/build15-local-credential-check-real.json",
+      "sha256": "37ba44a4b4f74cd0052ec4a08153d8b3b30fef9397abaedce2d7af6f1a71b94f"
+    },
+    "localCredentialCheckResult": {
+      "path": "evidence/phase4/build16-local-credential-check-real.json",
+      "sha256": "58aafddabd137f38c5b830256bdf9430e19c1019ac20b120ef75b29ad04093d6"
+    },
+    "build16LocalCredentialResult": {
+      "path": "evidence/phase4/build16-local-credential-check-real.json",
+      "sha256": "58aafddabd137f38c5b830256bdf9430e19c1019ac20b120ef75b29ad04093d6"
     }
   },
   "modelAllowance": {
@@ -488,7 +555,7 @@
     "additionalFeishuFlow": "All12/12 approved logical flows consumed; no restore remains.",
     "identityCeiling": 22,
     "identity15Proposal": "withdrawn",
-    "localArchiveCheck": "Two of three additional checks succeeded; cumulative5/6 and one unused. Current saved ready configuration must not be archived/recreated for the proposed restore.",
+    "localArchiveCheck": "Historical cumulative5/6, one unused. This is not reusable retry/archive authorization; current saved configuration must not be archived/recreated on that basis.",
     "currentCumulativeProductionRounds": 5,
     "thisApprovalApiCalls": 1,
     "unusedSecondApiCallIsNotRetryAllowance": true,
@@ -510,7 +577,12 @@
     "remainingTotalSlots": 3,
     "minimumNewRoundsForBothToolRoundTrips": 4,
     "currentRemainingSlotsInsufficientForBoth": true,
-    "currentRetryAuthorized": false
+    "currentRetryAuthorized": false,
+    "localCredentialCheckPermissionConsumed": true,
+    "consumedCredentialPermissionBuildNumber": "16",
+    "build16CredentialCheckAuthorized": false,
+    "proposedCumulativeModelCeiling": 9,
+    "proposedCeilingNotApproved": true
   },
   "compatibilityCoverage": {
     "apiWithoutUsableCodexExecutable": {
@@ -526,27 +598,36 @@
       "evidence": "evidence/phase4/build13-api-real.json",
       "httpDispatchBeforeFailure": false,
       "toolRoundTrip": false,
-      "currentBuildNumber": "14",
+      "currentBuildNumber": "16",
       "currentBuildRetestStatus": "not_run",
-      "diagnosticCode": "model_auth_credential_vault_call_timeout"
+      "diagnosticCode": "model_auth_credential_vault_call_timeout",
+      "localCredentialReadabilityOn16": {
+        "status": "passed_local_read_only",
+        "result": {
+          "path": "evidence/phase4/build16-local-credential-check-real.json",
+          "sha256": "58aafddabd137f38c5b830256bdf9430e19c1019ac20b120ef75b29ad04093d6"
+        },
+        "doesNotProveProductionInference": true
+      }
     },
     "ownedCodexProduction": {
       "status": "not_run",
       "lastSetupBuildNumber": "11",
       "setupStatus": "failed_managed_preferences_sync",
-      "evidence": "evidence/phase4/build11-codex-managed-sync-failure.json"
+      "evidence": "evidence/phase4/build11-codex-managed-sync-failure.json",
+      "currentBuildNumber": "16",
+      "currentBuildRetestStatus": "not_run"
     }
   },
   "inProgressEngineering": {
-    "branch": "fix/vesivo-auth-navigation-diagnostics",
-    "scope": "Build14 UI draft source fix signed, installed and local-only subset closed; API13/Codex11 failures and execution deviation retained, no fresh real quota.",
+    "branch": "fix/vesivo-build16-candidate",
+    "scope": "Installed16 purpose fix has one successful real local saved-key read; the single scope is consumed/closed. API production and Codex paths remain pending separate approval.",
     "installedArtifactChanged": true,
     "realConnectionStarted": false,
     "newRealModelCalls": 0,
     "apiToolRoundTripProven": false,
     "codexToolRoundTripProven": false,
     "appCurrentlyRunning": false,
-    "remainingAdditionalLocalArchive": 1,
     "remainingAdditionalFeishuFlows": 0,
     "uiSourceFixDeployment": {
       "historicalSourceProof": {
@@ -555,45 +636,105 @@
       },
       "packaged": true,
       "installed": true,
-      "buildNumber": "14",
+      "buildNumber": "16",
       "actualExpiryNullCauseProven": false,
-      "actualDatePickerSaveVerified": false
+      "actualDatePickerSaveVerified": false,
+      "carriedForwardWithoutSourceChange": true
+    },
+    "historicalUnusedAdditionalLocalArchive": 1,
+    "historicalUnusedArchiveDoesNotAuthorizeRetry": true,
+    "localCredentialCheckDeployment": {
+      "originalFeatureSourceEvidence": {
+        "path": "evidence/phase4/local-api-credential-check-source.json",
+        "sha256": "18064ae6033360743c9bb1e96bbeec4bdb5e3cb2ebe28e7dbdab3de3e0170b64"
+      },
+      "originalFeatureSourceNonAuthorReview": {
+        "path": "evidence/phase4/upgrade/local-api-credential-check-source-review.json",
+        "sha256": "0a0f94cc832fd69183a757334cd8ceda44bf9493db536cb326971230a76f8060"
+      },
+      "purposeFixSourceEvidence": {
+        "path": "evidence/phase4/local-credential-cancellation-purpose.json",
+        "sha256": "bc269ed303abf27c55a6b4569802abb0897a5d0ab5b8a13f93bf930952d62a46"
+      },
+      "purposeFixSourceNonAuthorReview": {
+        "path": "evidence/phase4/ui/local-credential-cancellation-purpose-review.json",
+        "sha256": "a3c09a2b932726cdcd962b8d40dff624643b6db575d0ca622444198c99c2fb06"
+      },
+      "buildNumber": "16",
+      "packaged": true,
+      "installed": true,
+      "guiControlAndHelpObservedByRoot": true,
+      "actualReadStatus": "readable",
+      "newCredentialCheckRequests": 1,
+      "readabilityConfirmed": true,
+      "lastActualRead": {
+        "buildNumber": "16",
+        "result": {
+          "path": "evidence/phase4/build16-local-credential-check-real.json",
+          "sha256": "58aafddabd137f38c5b830256bdf9430e19c1019ac20b120ef75b29ad04093d6"
+        },
+        "status": "readable",
+        "permissionConsumed": true
+      },
+      "actualOsQueryCountOrTimingMeasured": false,
+      "rawOsEntryReturnTimingInstrumented": false
+    },
+    "localCredentialCancellationFix": {
+      "plan": {
+        "path": "docs/phase4/local-credential-cancellation-purpose-plan.md",
+        "sha256": "9028490a048a11c6011545119d7f4016bba014bfc92ea2e88438effccff6cde6"
+      },
+      "status": "offline_fixed_reviewed_installed_real_manual_read_passed_no_api_retest",
+      "sourceOwner": "A",
+      "newRealCalls": 0,
+      "sourceEvidence": {
+        "path": "evidence/phase4/local-credential-cancellation-purpose.json",
+        "sha256": "bc269ed303abf27c55a6b4569802abb0897a5d0ab5b8a13f93bf930952d62a46"
+      },
+      "sourceNonAuthorReview": {
+        "path": "evidence/phase4/ui/local-credential-cancellation-purpose-review.json",
+        "sha256": "a3c09a2b932726cdcd962b8d40dff624643b6db575d0ca622444198c99c2fb06"
+      },
+      "buildNumber": "16"
     }
   },
   "installedArtifact": {
-    "buildNumber": "14",
-    "sourceCommit": "6eb5e7452583183f9c77bd80f6f512d110cafb84",
-    "sourceTree": "358179646b69ef2a4074c97048d74f397b441f8b",
-    "nativeSha256": "2f296556fbc57fd27d8e042daf247fb669e23d6217fbe12979b7808f0b9faa44",
-    "manifestSha256": "72833f273cf9a93c20a4822cd4708e3388ed066e577f422a802efcb9ece6ca2c",
-    "dmgSha256": "057595bd2af5c0d8b4212a70b3bdea39f2d8dc3f56be7d9949dc5fe2637031fd"
+    "buildNumber": "16",
+    "sourceCommit": "1281fcc84f903900fdcb7d5e9a28aac83bb02dc2",
+    "sourceTree": "9c1955026ed24ffff6ce3516e6487ad87b52c581",
+    "nativeSha256": "3c49d3a3aa94db80295509a00bfe0d4056d28f2937b544abda0e006603e32ad4",
+    "manifestSha256": "1fe9616fb5cbc0e36f768917d9d7cd880ab6aa1b27a93647ff0ed3ed55585804",
+    "dmgSha256": "8bce917284f3d65fbfeac5ee7e268f9cbcc6c56d3f1239eb5087059cb29b0a0c"
   },
-  "sourceCommit": "6eb5e7452583183f9c77bd80f6f512d110cafb84",
-  "sourceTree": "358179646b69ef2a4074c97048d74f397b441f8b",
+  "sourceCommit": "1281fcc84f903900fdcb7d5e9a28aac83bb02dc2",
+  "sourceTree": "9c1955026ed24ffff6ce3516e6487ad87b52c581",
   "artifact": {
-    "receipt": ".local/phase4-self-signed/candidate-15/artifact.json",
-    "dmg": ".local/phase4-self-signed/candidate-15/Vesivo-1.0.0-build14-arm64-self-signed.dmg",
-    "dmgSha256": "057595bd2af5c0d8b4212a70b3bdea39f2d8dc3f56be7d9949dc5fe2637031fd"
+    "receipt": ".local/phase4-self-signed/candidate-17/artifact.json",
+    "receiptSha256": "af5ea7db854ad1a9189adaa15405684c98ab153d9804ed33f62c6b672c406ba9",
+    "dmg": ".local/phase4-self-signed/candidate-17/Vesivo-1.0.0-build16-arm64-self-signed.dmg",
+    "dmgSha256": "8bce917284f3d65fbfeac5ee7e268f9cbcc6c56d3f1239eb5087059cb29b0a0c"
   },
   "boundedRealEvidence": [
     "evidence/phase4/build9-feishu-real-connection.json",
     "evidence/phase4/build9-codex-startup-failure.json",
-    "evidence/phase4/build9-real-preservation.json"
+    "evidence/phase4/build9-real-preservation.json",
+    "evidence/phase4/build15-local-credential-check-real.json",
+    "evidence/phase4/build16-local-upgrade.json"
   ],
   "installedLocalContext": {
-    "buildNumber": "14",
-    "sourceCommit": "6eb5e7452583183f9c77bd80f6f512d110cafb84",
-    "sourceTree": "358179646b69ef2a4074c97048d74f397b441f8b",
-    "nativeSha256": "2f296556fbc57fd27d8e042daf247fb669e23d6217fbe12979b7808f0b9faa44",
-    "manifestSha256": "72833f273cf9a93c20a4822cd4708e3388ed066e577f422a802efcb9ece6ca2c",
-    "dmgSha256": "057595bd2af5c0d8b4212a70b3bdea39f2d8dc3f56be7d9949dc5fe2637031fd",
+    "buildNumber": "16",
+    "sourceCommit": "1281fcc84f903900fdcb7d5e9a28aac83bb02dc2",
+    "sourceTree": "9c1955026ed24ffff6ce3516e6487ad87b52c581",
+    "nativeSha256": "3c49d3a3aa94db80295509a00bfe0d4056d28f2937b544abda0e006603e32ad4",
+    "manifestSha256": "1fe9616fb5cbc0e36f768917d9d7cd880ab6aa1b27a93647ff0ed3ed55585804",
+    "dmgSha256": "8bce917284f3d65fbfeac5ee7e268f9cbcc6c56d3f1239eb5087059cb29b0a0c",
     "localInterval": {
-      "path": "evidence/phase4/build14-local-upgrade.json",
-      "sha256": "5bab8ced28efdc10bfd46d326a782245e4ab7687a95c96bfaddef7d5879a10c9"
+      "path": "evidence/phase4/build16-local-upgrade.json",
+      "sha256": "f3de4d0f2d7a7f6a892d0713008849610055fe158c9a1eb0fc3ca7bd1556206d"
     },
     "lifecycleSubset": {
-      "path": "evidence/phase4/build14-local-lifecycle.json",
-      "sha256": "ba0e0a46de20c1a7491a5a957264537e7524c16b14c7a4893312c214ac08c0f2"
+      "path": "evidence/phase4/build16-local-lifecycle.json",
+      "sha256": "48c0b12ad1a30136f54b8929486eef762181bc28a353cf63ac619ad4b218d9d2"
     },
     "appRunning": false,
     "identityVerifiedAtFinalQuit": false,
@@ -608,11 +749,29 @@
         "sha256": "59185379f3cdbecfe87962e9b001c5d8908211492a2ebd496c1a177cc44641dc"
       }
     },
-    "latestLocalQuitAt": "2026-11-26T15:35:56.377Z",
+    "latestLocalQuitAt": "2026-11-27T01:55:52.364Z",
     "previousLocalContextHistory": {
-      "path": "evidence/phase4/history/build13-before-build14-acceptance.json",
-      "sha256": "f393badebcb0c52c9530918d1c5a85575686c2193401410348b2a97b7ee17749"
-    }
+      "path": "evidence/phase4/history/build15-before-build16-acceptance.json",
+      "sha256": "c674a94bf44712c48b47547d93fe3d39d47b53adbcf963683f878cec185cb113"
+    },
+    "credentialControlVisible": true,
+    "credentialReadStatus": "readable",
+    "priorBuild15LocalCredentialCheck": {
+      "result": {
+        "path": "evidence/phase4/build15-local-credential-check-real.json",
+        "sha256": "37ba44a4b4f74cd0052ec4a08153d8b3b30fef9397abaedce2d7af6f1a71b94f"
+      },
+      "status": "unconfirmed_stopped",
+      "permissionConsumedAndNotReusable": true
+    },
+    "normalQuitMethod": "settings_exit_button",
+    "cmdQOnCurrentBuildProven": false,
+    "localCredentialCheckExecution": {
+      "path": "evidence/phase4/build16-local-credential-check-real.json",
+      "sha256": "58aafddabd137f38c5b830256bdf9430e19c1019ac20b120ef75b29ad04093d6"
+    },
+    "ownerReportedKeychainPromptAndHandled": true,
+    "ownerAuthorizationPersistenceKnown": false
   },
   "approvedRealPlan": {
     "path": "docs/phase4/build10-next-real-acceptance-plan.md",
@@ -807,27 +966,41 @@
       "readingGrantAndPolicyExpiryBounded": true,
       "groupPausedAndAllScopesRevokedAtEnd": true,
       "productDefectOrInputEventCauseNotYetProven": true
+    },
+    {
+      "buildNumber": "16",
+      "kind": "normal_quit_controller_dispatch",
+      "planned": "CmdQ",
+      "abortedBeforeDispatch": 2,
+      "actual": "Settings Exit Vesivo -> graceful_quit",
+      "ownedRemaining": 0,
+      "forcedKill": false,
+      "cmdQProven": false,
+      "evidence": {
+        "path": ".local/phase4-acceptance/owned-build16-upgrade/gui-observations.json",
+        "sha256": "64d5d884bc087d3d11bc260636522f14408bdca7852c176d5fa508c8d9707e49"
+      }
     }
   ],
   "priorCurrentMatrix": {
-    "path": "evidence/phase4/history/build13-before-real-acceptance.json",
-    "sha256": "454ec90b495c911eeae26b8c9b3099fc8f2ba1f0a65002324cf809bb40587832"
+    "path": "evidence/phase4/history/build15-before-build16-acceptance.json",
+    "sha256": "c674a94bf44712c48b47547d93fe3d39d47b53adbcf963683f878cec185cb113"
   },
   "beforeUiSourceFix": {
     "path": "evidence/phase4/history/build13-before-ui-source-acceptance.json",
     "sha256": "49968091ed67b48bf4f657e5ba68bb6c44f50ab444d4ea97a6ddde241b4917d4"
   },
   "previousCandidateMatrix": {
-    "path": "evidence/phase4/history/build13-before-build14-acceptance.json",
-    "sha256": "f393badebcb0c52c9530918d1c5a85575686c2193401410348b2a97b7ee17749"
+    "path": "evidence/phase4/history/build15-before-build16-acceptance.json",
+    "sha256": "c674a94bf44712c48b47547d93fe3d39d47b53adbcf963683f878cec185cb113"
   },
   "previousInstalledArtifact": {
-    "buildNumber": "13",
-    "sourceCommit": "a3a5414f6eea7b91171b1ff335f480d89d5db18b",
-    "sourceTree": "55c43912c9e22a8012379394776b1391a732b140",
-    "nativeSha256": "2998cdcb6f6079f04c51297aa102e6261629d78b096c9a7e5d93eb4c689a4209",
-    "manifestSha256": "1c33ce0aab986b5ae4d21f1ce2d74bae51354d4f8284ed7c29c8a3f14fa1c5ca",
-    "dmgSha256": "0c712127509dfcdd78707b7e8fd145f79330de5780f1533e310fcfff1fe6a1a2"
+    "buildNumber": "15",
+    "sourceCommit": "2e32847330581bd42d6d8e3eda9da1e0ad8ae539",
+    "sourceTree": "9ec00b5645df365e9038868ba048fe50d849e6b2",
+    "nativeSha256": "5b81e5d35a54fa6c902810086ad921200c02024e4c447f50879aa35d04bcb595",
+    "manifestSha256": "44a8415548ec8218cb5869335b08b602c746913ad1f56e6adf03a94fcbf7ff73",
+    "dmgSha256": "02e282d3b29a01137670e66d10b11fb5645a735aeaf0314023d8e289e8f95deb"
   },
   "localBuild14Only": {
     "plan": {
@@ -840,5 +1013,134 @@
     "newModel": 0,
     "newTools": 0,
     "newWrites": 0
+  },
+  "localBuild15Only": {
+    "plan": {
+      "path": "docs/phase4/build15-local-upgrade-plan.md",
+      "sha256": "e2e2f33aa862195af9a374eed821c1594a9e003a9648099f0dc2ecbf816c3313"
+    },
+    "status": "completed_local_subset",
+    "newRestore": 0,
+    "newIdentity": 0,
+    "newModel": 0,
+    "newTools": 0,
+    "newWrites": 0,
+    "newCredentialChecks": 0,
+    "aboutAndCredentialControlPresenceObservedByRoot": true,
+    "singleInstanceCmdWRepeatTrialOn15": "not_run",
+    "normalQuitOwnedZero": true
+  },
+  "pendingLocalCredentialCheckPlan": {
+    "path": "docs/phase4/build16-single-local-credential-check-plan.md",
+    "sha256": "21b005bccb9f86543b1ddd02ee3aace05b07a671273128a8029328b578256b03",
+    "status": "approved_consumed_readable_closed",
+    "technicalReview": {
+      "path": "evidence/phase4/upgrade/build16-credential-check-plan-review.json",
+      "sha256": "ad654f9d059883b633c770bd08393301d06c4a4421c8af8e8c01e941fd3de106"
+    },
+    "technicalReviewDoesNotGrantAuthorization": true,
+    "actualChecks": 1,
+    "explicitOwnerApproval": true,
+    "permissionReusable": false,
+    "modelCeilingUnchanged": 8,
+    "retainedUnknownFrozenTokens": 57833,
+    "result": {
+      "path": "evidence/phase4/build16-local-credential-check-real.json",
+      "sha256": "58aafddabd137f38c5b830256bdf9430e19c1019ac20b120ef75b29ad04093d6"
+    }
+  },
+  "beforeBuild15LocalCredentialCheck": {
+    "path": "evidence/phase4/history/build15-before-local-credential-check-acceptance.json",
+    "sha256": "1ca16de9beb7c4b8b25991c95b170797bcc41f272f2e94b19698d457374fd5f7"
+  },
+  "beforeBuild16": {
+    "path": "evidence/phase4/history/build15-before-build16-acceptance.json",
+    "sha256": "c674a94bf44712c48b47547d93fe3d39d47b53adbcf963683f878cec185cb113"
+  },
+  "previousBuild15LocalCredentialCheckPlan": {
+    "path": "docs/phase4/build15-single-local-credential-check-plan.md",
+    "sha256": "63cf4644307143dc9a3575408e29827e04e0a8cba100ad7e6b88ff61f5bc85fa",
+    "status": "approved_consumed_unconfirmed_stopped_closed",
+    "technicalReview": {
+      "path": "evidence/phase4/upgrade/build15-credential-check-plan-review.json",
+      "sha256": "1a6c41d401b27859fe2704d3443c04e8ef8bcd20637d3ae05989931025b157ce"
+    },
+    "technicalReviewDoesNotGrantAuthorization": true,
+    "actualChecks": 1,
+    "modelCeilingUnchanged": 8,
+    "retainedUnknownFrozenTokens": 57833,
+    "explicitOwnerApproval": true,
+    "permissionReusable": false,
+    "result": {
+      "path": "evidence/phase4/build15-local-credential-check-real.json",
+      "sha256": "37ba44a4b4f74cd0052ec4a08153d8b3b30fef9397abaedce2d7af6f1a71b94f"
+    }
+  },
+  "localBuild16Only": {
+    "plan": {
+      "path": "docs/phase4/build16-local-upgrade-plan.md",
+      "sha256": "35fbdaae48c3b65aa0635186bf54e3498438278022afc3f27301d6140c5e51b9"
+    },
+    "status": "completed_local_subset",
+    "newRestore": 0,
+    "newIdentity": 0,
+    "newModel": 0,
+    "newTools": 0,
+    "newWrites": 0,
+    "newCredentialChecks": 0,
+    "aboutAndCredentialControlPresenceObservedByRoot": true,
+    "normalSettingsButtonQuitOwnedZero": true,
+    "cmdQOn16": "not_run_dispatch_aborted",
+    "trayAndPhysicalSleep": "not_run"
+  },
+  "beforeBuild16LocalCredentialCheck": {
+    "path": "evidence/phase4/history/build16-before-local-credential-check-acceptance.json",
+    "sha256": "50694366bfd2f2cb0394693050c688612ea8abd75e64a74d36b27c6f7e1ebc6b"
+  },
+  "completedBuild16LocalCredentialCheckPlan": {
+    "path": "docs/phase4/build16-single-local-credential-check-plan.md",
+    "sha256": "21b005bccb9f86543b1ddd02ee3aace05b07a671273128a8029328b578256b03",
+    "status": "approved_consumed_readable_closed",
+    "technicalReview": {
+      "path": "evidence/phase4/upgrade/build16-credential-check-plan-review.json",
+      "sha256": "ad654f9d059883b633c770bd08393301d06c4a4421c8af8e8c01e941fd3de106"
+    },
+    "technicalReviewDoesNotGrantAuthorization": true,
+    "actualChecks": 1,
+    "explicitOwnerApproval": true,
+    "permissionReusable": false,
+    "modelCeilingUnchanged": 8,
+    "retainedUnknownFrozenTokens": 57833,
+    "result": {
+      "path": "evidence/phase4/build16-local-credential-check-real.json",
+      "sha256": "58aafddabd137f38c5b830256bdf9430e19c1019ac20b120ef75b29ad04093d6"
+    }
+  },
+  "proposedBuild16ApiPlan": {
+    "path": "docs/phase4/build16-next-api-acceptance-plan.md",
+    "sha256": "7ccb75bb7f04f05181b1e9cce5d1d7c339dc1e121c49672a5a27cfea7d173bab",
+    "status": "operator_prepared_and_independently_reviewed_owner_approval_pending",
+    "explicitOwnerApproval": false,
+    "requestedModelCeiling": 9,
+    "currentlyAuthorizedModelCeiling": 8,
+    "requestedFlowCeiling": 13,
+    "currentlyAuthorizedFlowCeiling": 12,
+    "requestedIdentityCeiling": 24,
+    "currentlyAuthorizedIdentityCeiling": 22,
+    "maximumAdditionalApiRounds": 2,
+    "codexActions": 0,
+    "realExecutions": 0,
+    "operatorPreparation": {
+      "path": "evidence/phase4/build16-api-operator-preparation.json",
+      "sha256": "13833fba51185e3874fa4bc7bde31c0b94d9cfc91778dc9d0d2dde91cf221dcb"
+    },
+    "helperSourceAndRecipePreflight": {
+      "path": "evidence/phase4/upgrade/build16-next-api-plan-preflight.json",
+      "sha256": "2c9d2912f945b90ed8362718775702cb6913fdcdb0d7ed2130f490e79f8e3cc4"
+    },
+    "preparationHistory": {
+      "path": "evidence/phase4/history/build16-after-local-read-before-api-preparation-acceptance.json",
+      "sha256": "619ec1b84c8550b28305bf9f5a0bf1368f965a2439cfe6a4554a63ac2b25c84f"
+    }
   }
 }

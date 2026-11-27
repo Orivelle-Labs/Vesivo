@@ -1,0 +1,47 @@
+{
+  "schemaVersion": 1,
+  "phase": 4,
+  "scopeId": "phase4-self-signed-20261125",
+  "version": "1.0.0",
+  "buildNumber": "15",
+  "sourceCommit": "2e32847330581bd42d6d8e3eda9da1e0ad8ae539",
+  "sourceTree": "9ec00b5645df365e9038868ba048fe50d849e6b2",
+  "nativeSha256": "5b81e5d35a54fa6c902810086ad921200c02024e4c447f50879aa35d04bcb595",
+  "manifestSha256": "44a8415548ec8218cb5869335b08b602c746913ad1f56e6adf03a94fcbf7ff73",
+  "dmgSha256": "02e282d3b29a01137670e66d10b11fb5645a735aeaf0314023d8e289e8f95deb",
+  "actual": true,
+  "simulated": false,
+  "artifact": {
+    "path": ".local/phase4-self-signed/candidate-16/artifact.json",
+    "sha256": "86db6c629457819390a68811c1848ee7ff4d1d9df54936dde03b0cdb8168e917"
+  },
+  "caseId": "independent_review",
+  "status": "passed",
+  "sources": [
+    "independent_source",
+    "independent_artifact"
+  ],
+  "nonAuthor": true,
+  "blockingOpen": 0,
+  "scope": "B non-author review covers the seven-file Native/shared/UI source delta and saved offline evidence. A, a Native author, independently reviews only Root packaging/artifact and saved operators/execution, not own implementation. C authors this mapping and the UI, not an independent implementation review.",
+  "sourceNonAuthorReview": {
+    "path": "evidence/phase4/upgrade/local-api-credential-check-source-review.json",
+    "sha256": "0a0f94cc832fd69183a757334cd8ceda44bf9493db536cb326971230a76f8060"
+  },
+  "independentStaticReceipt": {
+    "path": "evidence/phase4/native/candidate-16-independent-static.json",
+    "sha256": "f92d68d0173edec6e62e0b65f61b7fc11f7b4f4316167396f3d29e041d3f5d44"
+  },
+  "artifactReview": {
+    "path": "evidence/phase4/native/build15-artifact-independent-review.json",
+    "sha256": "34e200c044bbcbeec3a20d2f096e8dd72bfb97c749ca63a77ff6d4065b61371f"
+  },
+  "runtimeReview": {
+    "path": "evidence/phase4/native/build15-installed-runtime-review.json",
+    "sha256": "36d8a64fbf4f0c227f503cff7f43ee5dbd9034acaf50c8fe40dfc4ec2d256061"
+  },
+  "ownNativeAuthorReviewExcluded": true,
+  "ownUiAuthorReviewExcluded": true,
+  "wholeGoalFinalReviewComplete": false,
+  "aggregationAttribution": "C writes this source mapping as UI implementation author. Root GUI/OS/backup facts and existing A/B reviews retain their original attribution; C performs no new runtime or independent implementation acceptance."
+}

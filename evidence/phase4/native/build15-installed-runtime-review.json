@@ -1,0 +1,127 @@
+{
+  "schemaVersion": 1,
+  "phase": 4,
+  "kind": "independent_saved_execution_material_review",
+  "status": "passed",
+  "blockingOpen": 0,
+  "nonAuthorForRootOperatorsAndSavedMaterial": true,
+  "nativeImplementationAuthor": true,
+  "independentNativeImplementationAcceptance": false,
+  "reviewBaseCommit": "71a74d15da75b38af3d2a46db10ca9f69af92816",
+  "sourceCommit": "2e32847330581bd42d6d8e3eda9da1e0ad8ae539",
+  "sourceTree": "9ec00b5645df365e9038868ba048fe50d849e6b2",
+  "buildNumber": "15",
+  "nativeSha256": "5b81e5d35a54fa6c902810086ad921200c02024e4c447f50879aa35d04bcb595",
+  "manifestSha256": "44a8415548ec8218cb5869335b08b602c746913ad1f56e6adf03a94fcbf7ff73",
+  "dmgSha256": "02e282d3b29a01137670e66d10b11fb5645a735aeaf0314023d8e289e8f95deb",
+  "artifactReceiptSha256": "86db6c629457819390a68811c1848ee7ff4d1d9df54936dde03b0cdb8168e917",
+  "inputSha256": {
+    "reviewed-build15-binding.json": "4ca3bf8fc88253584ef9d2e4cb6b22a35dc1635cbe975608fdb5b591c68b3e34",
+    "independent-install-preflight.json": "76a7e68decbe23ed46553a692ff95916ad1d933b08b083626c79154e36f30a30",
+    "prepared.json": "942b4c5fa483d4f59f71d397f6e5a6fdfb78d2a305ef7767f136caac887b963b",
+    "installed.json": "d176e234275f36d1489fdfc206da673251c116e0383da576a4fb31701f37e811",
+    "install-mount-cleanup.json": "4ffa5c3260ef3f35d306c750f43dd5b69527ecf9ec8c2b05b6b35d64e84cea86",
+    "normal-launch.json": "d9d00cd59b3ea77eecbbc6fbb13b962d44800f168f12e3523751ca70b0d319b4",
+    "normal-quit.json": "17ce3f55a1ab4b901063d68e43550d5913a7c330fcdbeb1091c3e3f2f1ffdf2a",
+    "gui-observations.json": "ad8411b56fc6015a6c29de54a3f5878f55f65c7ff7e2b60d031a0826ced3b415",
+    "before.json": "92578e4fd3ed105e7542685437599a652a7e5b78a5af99d6d7c3d27ed33a099f",
+    "after.json": "06ca9289f898ef459fb56050a87c6212a618b871eba7fff9db62cde16618d359",
+    "comparison.json": "a16e41f81fd8a5e73207c7daf83dcb42fe02cd1467c3f43e742649183723cc6d",
+    "backup-result.json": "8a5c6e5621f47f9f0ea73f1db7b15946e6ad4330cbbb824102d2bd19619046d5",
+    "final-ledger-snapshot.json": "69260bf5f3e8166c89cda0779367182c5aea8a685d0b5b513d3f02db07054340"
+  },
+  "archivedOperatorSha256": {
+    "owned-build15-upgrade.mjs": "9320229d34f21e91b06b89c0c95ff9f7aead9d65a338e110fea36196f24a0ac7",
+    "install-build15.mjs": "93865100eb2e3342c432e1936653e9e8796a376a27b3f87216ef16ed04d258ad",
+    "launch-build15-lifecycle.mjs": "b5606f85bdc71adfced57569a82c9ae1504cac445337487eeefab71cd38427e7",
+    "observe-build15-normal-quit.mjs": "add1242aaeb0895f30f16876c29ea66cbeee1091613c8725d42cb85a72768e22",
+    "backup-build15-local-checks.mjs": "6088f6b5cf12fbee93c2974e176b85e285751e95d6d1a4206fc510e6bfbb96dc"
+  },
+  "publicPlanSha256": "e2e2f33aa862195af9a374eed821c1594a9e003a9648099f0dc2ecbf816c3313",
+  "priorIndependentArtifactReceipt": {
+    "path": "evidence/phase4/native/candidate-16-independent-static.json",
+    "sha256": "f92d68d0173edec6e62e0b65f61b7fc11f7b4f4316167396f3d29e041d3f5d44",
+    "usedForBindingOnlyNoSignatureRerun": true
+  },
+  "independentSavedSnapshotComparison": {
+    "databases": 3,
+    "tables": 33,
+    "wholeTablesExact": 32,
+    "nativeTablesExact": 7,
+    "userVersionsAndTableSetsExact": true,
+    "onlyChangedSetting": "revision",
+    "revisionNondecreasing": true,
+    "connectionAndAllOtherSettingsExact": true,
+    "identityState": "unverified",
+    "oauthState": "complete",
+    "modelCalls": 5,
+    "unknownFrozen": 57833,
+    "cancelledTasks": 6,
+    "revokedReadGrants": 9,
+    "paused": true,
+    "agentEnabled": false,
+    "allPoliciesDisabledRevoked": true,
+    "allControlledGroupsPaused": true
+  },
+  "rootSavedObservations": {
+    "old14AppPreserved": true,
+    "stageStrictVerificationRecordedPassed": true,
+    "mountCleanupRecorded": true,
+    "originalNativeWorkerAndGroupBindingsMatch": true,
+    "about15AndNewButtonVisible": true,
+    "credentialButtonClicked": false,
+    "otherSaveTestConnectionAction": false,
+    "normalQuitScopedRemaining": 0,
+    "primaryAppExitCode": null,
+    "noPostQuitAxQuery": true,
+    "systemDialogInventoryPerformed": false,
+    "build13PromptFeedbackKnown": false,
+    "cuaAmbiguityResolvedByExactInstalledPathWithoutNewLaunch": true,
+    "trayOrSleepPerformed": false
+  },
+  "rootBackupSourceAndResultOnly": {
+    "entries": 79,
+    "permissionTightenings": 6,
+    "vendorLinksPreservedWithoutFollowing": 2,
+    "byteExactAndSourceUnchangedRecorded": true,
+    "backupDatabaseReopened": false,
+    "reviewerReadColdTreeOrInventory": false
+  },
+  "finalLedgerSnapshotReferenceReview": {
+    "onlyBoundFinalSnapshotRead": true,
+    "resultReferencesAndLatestAfterBackupHashesMatch": true,
+    "build15AppStopped": true,
+    "newCredentialCheckAndServiceActions": 0,
+    "noNewAuthorizationCreated": true
+  },
+  "attribution": {
+    "reviewer": "Root archived operator source and saved references; one in-memory full-table JSON comparison",
+    "guiProcessInstallationMountAndBackup": "Root operations and captures, not independently repeated by A",
+    "archivedVsExecutionPaths": "A checked archived bytes against binding and B technical preflight; did not re-read changing execution paths",
+    "preflight": "Technical review only; does not grant owner authority"
+  },
+  "privateReviewEvidence": {
+    "directory": ".local/build15-installed-runtime-review",
+    "sha256": {
+      "snapshot-review.json": "121ab20376a52d94ac448e300e6ab330fdf71e0b0e0a2e532063c5e94d8e3610",
+      "result.json": "3cb64175dd2de984b7cac01728fddd749b832e5c3f1120b4d64c7ca75a66987d"
+    },
+    "firstReviewerFailure": null
+  },
+  "reviewerActions": {
+    "operatorsExecuted": false,
+    "liveDatabaseOrOpaqueAuthRead": false,
+    "coldTreeOrInventoryRead": false,
+    "appOsUiSdkKeychainNetworkSignatureOrTestRun": false
+  },
+  "limitations": [
+    "No independent acceptance of A-authored Native implementation",
+    "Only saved rows compared; no DDL/index/trigger or credential roundtrip proof",
+    "About15 and new credential-check control visibility remain Root GUI observations; control was not clicked",
+    "No comprehensive system-dialog inventory or new build13 prompt feedback",
+    "Primary App exit code remains unknown; no post-quit AX query",
+    "Opaque owned-auth byte copying is not a Keychain value-read test",
+    "No full 0.3 upgrade, real credential readability, tray/sleep, API/Codex closed-loop or public-distribution acceptance",
+    "No future action or new real-call budget approval is created"
+  ]
+}

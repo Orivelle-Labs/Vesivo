@@ -1,0 +1,144 @@
+{
+  "schemaVersion": 1,
+  "phase": 4,
+  "reviewKind": "non_author_root_public_mapping_consistency_only",
+  "status": "consistent_after_closed_current_status_correction",
+  "reviewedRootCommit": "c3a0a2e7b9e61b0a48d9eb66de0767cbf7a3e863",
+  "correctedRootCommit": "088b1ce63a040d3babf81fa2007fea8f8120e83c",
+  "reviewer": {
+    "nonAuthorForNewRootPublicMapping": true,
+    "existingUiImplementationAuthor": true,
+    "ownUiOrNewNativeFixAcceptance": false
+  },
+  "publicMappingBlockingOpen": 0,
+  "productImplementationBlockingOpen": 1,
+  "wholeAcceptanceComplete": false,
+  "inputs": [
+    {
+      "path": "docs/phase4/build15-local-credential-check-result.md",
+      "sha256": "7786dfa6b2176e2a68508d56c2c09ebf88e374a4d02be05389e630986aa33470"
+    },
+    {
+      "path": "evidence/phase4/build15-local-credential-check-real.json",
+      "sha256": "37ba44a4b4f74cd0052ec4a08153d8b3b30fef9397abaedce2d7af6f1a71b94f"
+    },
+    {
+      "path": "evidence/phase4/build15-local-credential-check-documentation.json",
+      "sha256": "b73d70203ac46cef971883e01aec620137fd9a55e65750100d4d6d0bf18ad84e"
+    },
+    {
+      "path": "evidence/phase4/acceptance.json",
+      "sha256": "c674a94bf44712c48b47547d93fe3d39d47b53adbcf963683f878cec185cb113"
+    },
+    {
+      "path": "evidence/phase4/history/build15-before-local-credential-check-acceptance.json",
+      "sha256": "1ca16de9beb7c4b8b25991c95b170797bcc41f272f2e94b19698d457374fd5f7"
+    },
+    {
+      "path": "evidence/phase4/upgrade/build15-credential-check-execution-review.json",
+      "sha256": "392fcfb72ddcd23a436e8469e9a49a5b869341b26af86096ec8bb7ce7d9a4e65"
+    }
+  ],
+  "closedFinding": {
+    "id": "C-PUB-15-01",
+    "jsonPointer": "/installedLocalContext/credentialReadStatus",
+    "original": "not_run",
+    "corrected": "unconfirmed_stopped",
+    "resolution": "Root088b1ce changes only this current matrix field; historical not_run and all other inputs preserved"
+  },
+  "hashReview": {
+    "directPublicRefsChecked": 9,
+    "approvedRootMetadataRefsChecked": 7,
+    "originalEightBuild15InstallationSidecarsByteUnchanged": true,
+    "historyEqualsOriginalInstallationMatrix": true,
+    "approvedRootMetadataRefs": [
+      {
+        "path": ".local/phase4-acceptance/owned-build15-credential-check-01/gui-result.json",
+        "sha256": "9d0ded10ad2ccd52662bc2eac364dbbcdee9c12a45900e9b56d02a73e94f9597"
+      },
+      {
+        "path": ".local/phase4-acceptance/owned-build15-credential-check-01/normal-launch.json",
+        "sha256": "8b0743446da099634e8b24f4108291b22d2a82df8a504caab03364d8233980b8"
+      },
+      {
+        "path": ".local/phase4-acceptance/owned-build15-credential-check-01/normal-quit.json",
+        "sha256": "77f1b7c7742a4c5672f63ead3f37d59ca9238b3ba7160e6bd7d62501d7b729f6"
+      },
+      {
+        "path": ".local/phase4-acceptance/owned-build15-credential-check-01/comparison.json",
+        "sha256": "3561f52feb747fe9c58b12f156fff98f384482f63a977d6345b59061401de466"
+      },
+      {
+        "path": ".local/phase4-acceptance/owned-build15-credential-check-01/backup-result.json",
+        "sha256": "45b9d2e1f6863a7586cf57ef1d20fbaa5cec0108b99c2a98504b1744a89401b8"
+      },
+      {
+        "path": ".local/phase4-acceptance/owned-build15-credential-check-01/flow-started.json",
+        "sha256": "b281a54ebf5f9fde7dd50e04d57618e42190f44f03840238304b4662a2afcf2b"
+      },
+      {
+        "path": ".local/phase4-acceptance/owned-build15-credential-check-01/executed-auxiliaries.json",
+        "sha256": "fc2c7338667d925941459c27ea55719f5978f7898264be6bffa8d3081ccf7921"
+      }
+    ],
+    "historicalInstallationMatrixSha256": "1ca16de9beb7c4b8b25991c95b170797bcc41f272f2e94b19698d457374fd5f7",
+    "planOriginalBytesSha256": "63cf4644307143dc9a3575408e29827e04e0a8cba100ad7e6b88ff61f5bc85fa"
+  },
+  "mapping": {
+    "appLaunches": 1,
+    "guiCheckCommands": 1,
+    "result": {
+      "status": "unconfirmed",
+      "reason": "stopped",
+      "readabilityConfirmed": false
+    },
+    "targetedStopRequests": 0,
+    "newModelsToolsServicesAndBusinessWrites": 0,
+    "clickAndAxToolWallSeconds": 4.546,
+    "toolWallIsNotNativeOrOsDuration": true,
+    "startToBackupMs": 152552,
+    "wholeRoundLimitMs": 300000,
+    "normalQuitOwnedZero": true,
+    "primaryAppExitCodeKnown": false,
+    "postQuitAxQueried": false,
+    "exactNonSettingsTables": 30,
+    "nativeFailedAuditRowsAdded": 1,
+    "workerCompleteAuditRowsAdded": 1,
+    "newAuditIdsMatched": true,
+    "oldAuditRowsRetained": true,
+    "modelAttempts": 5,
+    "modelCeiling": 8,
+    "unknownFrozenTokens": 57833,
+    "cancelledTasks": 6,
+    "revokedReadGrants": 9,
+    "backupEntries": 79,
+    "permissionTightenings": 6,
+    "linksNotFollowed": 2,
+    "logicalCredentialStages": {
+      "before": 6,
+      "after": 7,
+      "notMeasuredOsCalls": true
+    },
+    "osEntryReturnOrPromptProven": false,
+    "permissionConsumedClosedNoRetry": true,
+    "engineeringAndIndependentReviewCases": "failed",
+    "lastRealApiBuild": "13",
+    "lastRealCodexBuild": "11",
+    "oldExpiryDeviationRetained": true
+  },
+  "attribution": {
+    "guiOsTimingAndBackup": "Root saved observations",
+    "savedRowsAndAuditDelta": "B independent saved material review; not repeated by C",
+    "sourceCancellationFinding": "A/Root source conclusion, not reviewed as actual runtime trace or old API OS cause by C",
+    "newNativeFix": "outside this mapping review"
+  },
+  "reviewerActions": {
+    "publicJsonDocumentsAndSevenApprovedMetadataOnly": true,
+    "testsOrGatesRun": 0,
+    "signatureMountOrSystemOperations": 0,
+    "appGuiSdkNetworkKeychainOperations": 0,
+    "beforeAfterLedgerProfileAuthColdInventoryOrBackupDataRead": false,
+    "rootFiftyRefAndNonGateCheckRepeated": false,
+    "newReadOrRetryPermissionGranted": false
+  }
+}
