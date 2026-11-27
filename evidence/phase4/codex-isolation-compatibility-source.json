@@ -1,0 +1,118 @@
+{
+  "schemaVersion": 1,
+  "phase": 4,
+  "scopeId": "phase4-self-signed-20261125",
+  "status": "source_reviewed_platform_cause_still_unobserved",
+  "officialCommit": "581161ab41e643d942e1e1b5f561034060bf18e3",
+  "scope": "Only the two applicable fixed app-server public entry points, current owned environment and Native metadata guard; not a new SDK execution.",
+  "sourceAuthor": "B",
+  "nonAuthorReviewer": "Root",
+  "sourceInconsistenciesOpen": 0,
+  "authorReport": {
+    "path": ".local/codex-isolation-compatibility-source/author-report.json",
+    "sha256": "03967c56999dee24bc4ec94d200b1a63833c0fa5af77af0c0009da87151eb886"
+  },
+  "nonAuthorReview": {
+    "path": ".local/codex-isolation-compatibility-source/root-review.json",
+    "sha256": "d0ac252288b8d17df7995c646bc9570e6d3c274ab581ebc2d5c6d758cc3e2826"
+  },
+  "facts": {
+    "bothApplicableEntrypointsUseDefaultLoaderOverrides": true,
+    "profileAndDebugUserConfigOverrideOnlyUserLayer": true,
+    "ownedHomeCfixedHomeCodexHomeAlreadyExplicit": true,
+    "internalIgnoreOrEmptyOverrideWouldDropManagementRequirements": true,
+    "noSupportedPolicyPreservingBypassFoundInReviewedRoutes": true,
+    "nativeForcedMetadataBooleanDoesNotProveSyncTransportSuccess": true
+  },
+  "historicalActualFailure": {
+    "path": "evidence/phase4/build11-codex-managed-sync-failure.json",
+    "sha256": "a4a8b1ec3ca85996db4c9f6c3846974700c109488bab7a462f577aca7f9c6b10"
+  },
+  "actualFailureStage": "managed_preferences_sync",
+  "actualOsCause": "unknown",
+  "nextMissingObservation": "A narrowly attributable CoreFoundation synchronization denial operation under the owned environment and unchanged confinement; first establish writeback/IPC isolation, not just HOME.",
+  "candidateProbeNotPreparedOrAuthorized": true,
+  "officialSources": [
+    {
+      "repositoryPath": "codex-rs/cli/src/main.rs",
+      "sha256": "cfc8bcd6f0012914a2250eaa41960b4feb4bed9726bc8c192adc49609450dfce",
+      "gitBlob": "c8e23b67352824b9842dcc3f15910ad7e81aecd7",
+      "sourceUrl": "https://github.com/openai/codex/blob/581161ab41e643d942e1e1b5f561034060bf18e3/codex-rs/cli/src/main.rs",
+      "gitBlobVerifiedByAuthor": true
+    },
+    {
+      "repositoryPath": "codex-rs/app-server/src/lib.rs",
+      "sha256": "0c82d2343d9ebd4dc0d443eaddb13744c241be13ee301b7a083f0e0457be1877",
+      "gitBlob": "d7cc906c88ccc9910a9de1c883c3a590d7392ec4",
+      "sourceUrl": "https://github.com/openai/codex/blob/581161ab41e643d942e1e1b5f561034060bf18e3/codex-rs/app-server/src/lib.rs",
+      "gitBlobVerifiedByAuthor": true
+    },
+    {
+      "repositoryPath": "codex-rs/config/src/loader/application.rs",
+      "sha256": "2ba93ecbbfbc777ea004a135a2241a4df0ec68c1a7946cb16b51fc853a810da3",
+      "gitBlob": "ab0786c35f00cef372bbae230f8ed7d145bd17ea",
+      "sourceUrl": "https://github.com/openai/codex/blob/581161ab41e643d942e1e1b5f561034060bf18e3/codex-rs/config/src/loader/application.rs",
+      "gitBlobVerifiedByAuthor": true
+    },
+    {
+      "repositoryPath": "codex-rs/config/src/loader/macos.rs",
+      "sha256": "36dd560f67b3b45bf3d63f4e2b962571456c12dc2f9ca55304f8729d49bee0c5",
+      "gitBlob": "592bb2570b7d611879f7b43326e0af00b351c116",
+      "sourceUrl": "https://github.com/openai/codex/blob/581161ab41e643d942e1e1b5f561034060bf18e3/codex-rs/config/src/loader/macos.rs",
+      "gitBlobVerifiedByAuthor": true
+    },
+    {
+      "repositoryPath": "codex-rs/config/src/loader/managed_requirements.rs",
+      "sha256": "00595b2320674364053537213638735da20739a8864c92947bd4acb869fcf448",
+      "gitBlob": "f2b55fc315866a4e15b487773e867f17d17b3dff",
+      "sourceUrl": "https://github.com/openai/codex/blob/581161ab41e643d942e1e1b5f561034060bf18e3/codex-rs/config/src/loader/managed_requirements.rs",
+      "gitBlobVerifiedByAuthor": true
+    },
+    {
+      "repositoryPath": "codex-rs/core/config.schema.json",
+      "sha256": "025625b51c9c7f51f87d89c5b5ec8a47acb6e4fe90737b95880fc1b3f9e52fdd",
+      "gitBlob": "b99d4360b0c2b598eb0bd095741ef747e802c321",
+      "sourceUrl": "https://github.com/openai/codex/blob/581161ab41e643d942e1e1b5f561034060bf18e3/codex-rs/core/config.schema.json",
+      "gitBlobVerifiedByAuthor": true
+    }
+  ],
+  "localSources": [
+    {
+      "path": "src-tauri/src/codex.rs",
+      "sha256": "2bf0c5a30581e1276fd937c9c5fcf78c7dec9635d3480b2bc6bb2783ddb06c5a"
+    },
+    {
+      "path": "src-tauri/src/codex_owned.rs",
+      "sha256": "948f92d6545f05d851c28f8d245f6a8a6648f3c72050b7b8f4eac3cc8ea8ec26"
+    },
+    {
+      "path": "src-tauri/src/codex_sandbox.rs",
+      "sha256": "27a09e5effe8869c35f30107249af0060f76aa3860d1893721216f2ffb23c833"
+    },
+    {
+      "path": "src-tauri/src/codex_policy.rs",
+      "sha256": "3caf8ee8c5764d11de531984d1e880cec49efc8b32f1dfd8e24a6d0e62b8d984"
+    },
+    {
+      "path": "evidence/phase4/build11-codex-managed-sync-failure.json",
+      "sha256": "a4a8b1ec3ca85996db4c9f6c3846974700c109488bab7a462f577aca7f9c6b10"
+    },
+    {
+      "path": "docs/phase4/native/codex-machine-policy-guard.md",
+      "sha256": "42f342096e3f699e943a037a664c0eda04926b143d73f52b0b1523f83d608b8a"
+    }
+  ],
+  "boundaries": {
+    "productSourceChanged": false,
+    "newFileDetections": 0,
+    "newLoginFlows": 0,
+    "newSdkProcesses": 0,
+    "newSystemPreferenceOrHostConfigReads": 0,
+    "newKeychainActions": 0,
+    "newNetworkOrModelCalls": 0,
+    "productionPolicyNotWeakened": true,
+    "externalCodexNotModifiedOrResigned": true,
+    "codexAcceptancePassed": false,
+    "wholeGoalComplete": false
+  }
+}

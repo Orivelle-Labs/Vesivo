@@ -1,0 +1,59 @@
+{
+  "schemaVersion": 1,
+  "phase": 4,
+  "scopeId": "phase4-self-signed-20261125",
+  "status": "source_fixed_affected_targets_passed_independently_reviewed",
+  "sourceAuthor": "B",
+  "reviewer": "A",
+  "rootIntegrationBranch": "fix/vesivo-expired-chat-reactivation-release",
+  "authorCommit": "224141a4440b197cef6eb8f9964f4372669f6d75",
+  "rootCherryPick": "420dd8a",
+  "rootObservedFailure": {
+    "path": "evidence/phase4/build21-installed-api-checkpoint.json",
+    "sha256": "45b4f1671d987b67ca9e04342c9b8b4cf300de94b7e99efbd6a302bc64de1bae"
+  },
+  "changedSources": {
+    "client/pages/ConversationsPage.vue": "62123402ae2d5698e96701d67e85f93b7b03abe207c23041da48af4b9574f134",
+    "test/phase4/ui/follow-expiry-draft.test.mjs": "b35dc33f0fb5f86fe661d9014bfe9ba920998ae7104bc9e86f0398f24f89417f"
+  },
+  "behavior": {
+    "exception": "Previously unselected conversation with saved elapsed expiry",
+    "editableFutureExpiryAndExplicitDraftActions": true,
+    "oldToggleDisabled": true,
+    "explicitSaveLabel": "保存并关注",
+    "nullInvalidOrPastExpiryRejectedLocally": true,
+    "newSelectionPaused": true,
+    "backendFutureExpiryValidationUnchanged": true,
+    "normalSelectedNullableSaveUnchanged": true,
+    "noAutomaticExpiryExtensionReadGrantPolicyOrInference": true,
+    "existingDraftContextAndCasProtectionsPreserved": true
+  },
+  "verification": {
+    "newUniqueRegression": 1,
+    "necessaryExistingTargets": 11,
+    "affectedPassed": 12,
+    "affectedFailed": 0,
+    "typecheckExit": 0,
+    "firstRealSfcFailureRetained": true,
+    "firstFailure": "expired_unfollowed_expiry_must_be_editable",
+    "receiptPreparationFailureSeparate": true,
+    "authorReceipt": {
+      "path": ".local/build22-expired-follow-source/author/author-receipt.json",
+      "sha256": "99442cb9f953e15d6e6aa8eb2c145d27c7c45969b4fc845989ac5781bf859298"
+    },
+    "independentReview": {
+      "path": ".local/build22-expired-follow-source/independent-review.json",
+      "sha256": "6dcab51f93b6753b247f22a82b9c7265b06adf405dccfe683334c6faa4a98d81"
+    },
+    "independentReviewOpen": 0,
+    "rootRepeatedAuthorTests": false
+  },
+  "boundaries": {
+    "nativeAppGuiSdkKeychainAccountOrModelActions": 0,
+    "newDependencies": 0,
+    "installed": false,
+    "actualWebKitReactivationPassed": false,
+    "apiAcceptancePassed": false,
+    "wholeGoalComplete": false
+  }
+}

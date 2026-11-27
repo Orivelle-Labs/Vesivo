@@ -1,0 +1,151 @@
+{
+  "schemaVersion": 1,
+  "phase": 4,
+  "scopeId": "phase4-self-signed-20261125",
+  "status": "closed_before_api_activation_follow_reactivation_blocked",
+  "observedDateLocal": "2026-11-28",
+  "timezone": "Asia/Shanghai",
+  "exactRuntimeTimesNotIndependentlyReadByC": true,
+  "version": "1.0.0",
+  "buildNumber": "21",
+  "sourceCommit": "fba892bd43ae7f09fee5f1249af45ad1e2ab1c86",
+  "sourceTree": "61179e4f3f1370dec27b0eca72d4df882ae01891",
+  "nativeSha256": "455b6dfaea93220f4cca2274c2410f070183fcb8b04ac5a109465667ed74517f",
+  "manifestSha256": "658bb5ad57bd9ef59f16d0f607b8d7c3cb49f0accc683bf3a2d508ea555da70b",
+  "dmgSha256": "a6214311291eaee959e786b288b927d5c82985dcefa09f0aaadc37b478b5baa6",
+  "attribution": {
+    "actualObservations": "Root",
+    "projectionAuthor": "C",
+    "independentCRuntimeOrSavedRowReview": false,
+    "privateSnapshotsLedgerDatabaseCredentialsOrColdTreeReadByC": false,
+    "privateRefHashes": "Exact hashes supplied by Root; no payload hash verification by C."
+  },
+  "installation": {
+    "installed": true,
+    "strictStagingPassed": true,
+    "readonlyMountDetached": true,
+    "oldBuild20AppPreserved": true,
+    "dataUnchangedDuringReplacement": true,
+    "packageBytesNotModified": true,
+    "receipt": {
+      "path": ".local/phase4-acceptance/owned-build21-upgrade/upgrade/installed.json",
+      "sha256": "fa8108bbd7151c4a22e89d25cee365bfa5e61f8ded59e10483e228d6bb3eafc1"
+    }
+  },
+  "actualThisRun": {
+    "savedRestores": 1,
+    "oauthFlows": 0,
+    "identityChecks": 1,
+    "modelCalls": 0,
+    "tools": 0,
+    "messageWindows": 0,
+    "messagePageCalls": 0,
+    "messages": 0,
+    "externalBusinessWrites": 0,
+    "observerTemplateRuns": 0
+  },
+  "cumulative": {
+    "logicalFeishuFlows": 19,
+    "logicalFeishuFlowCeiling": 19,
+    "logicalIdentityChecks": 33,
+    "logicalIdentityCeiling": 34,
+    "conservativeModelAttemptRecords": 12,
+    "modelCeiling": 18,
+    "productAttemptRecords": 8,
+    "independentAttemptRecords": 4,
+    "countsAreConservativeAttemptsNotHttpSuccesses": true,
+    "productUnknownFrozen": 92642,
+    "independentUnknownFrozen": 19362,
+    "totalUnknownFrozen": 112004,
+    "knownReportedTokens": 2627,
+    "knownPlusUnknownStopConsumption": 114631,
+    "tokenStopThreshold": 131072,
+    "tokenHeadroom": 16441,
+    "noRefundOrReset": true
+  },
+  "expiredWithdrawal": {
+    "rootObservedGuiPauseAndRevokeSucceeded": true,
+    "storedSelected": false,
+    "storedPaused": true,
+    "priorExpiredTimestampRetained": true,
+    "snapshotDecisionCanRemainExpired": true,
+    "readGrants": 15,
+    "allReadGrantsRevoked": true,
+    "oldUsageAndUnknownPreserved": true,
+    "automaticPolicyRequiresSeparateRevocation": true
+  },
+  "followReactivation": {
+    "status": "blocked_before_model_activation",
+    "errorKind": "validation",
+    "safeGuiMessage": "请检查填写的范围和配置。",
+    "sourceExplanation": "Unselected chat disables the old expiry input; the old follow toggle carries the stored expired expiry rather than a new future expiry.",
+    "nativeApiOutcome": "not_started",
+    "httpOutcome": "not_run",
+    "notHttpOrModelFailure": true,
+    "newUiFixInstalled": false
+  },
+  "closure": {
+    "allTasks": 10,
+    "allTasksCancelled": true,
+    "normalQuitObservedByRoot": true,
+    "ownedProcessesAfterQuit": 0,
+    "primaryAppExitCode": null,
+    "primaryAppExitCodeNotClaimed": true,
+    "coldBackupCompleted": true,
+    "coldItems": 80,
+    "permissionTightenedItems": 6,
+    "linksNotFollowed": 2,
+    "rootReportedBytesAndSourceUnchanged": true,
+    "fullLifecycleAcceptance": false
+  },
+  "rootPrivateReferences": {
+    "normalQuit": {
+      "path": ".local/phase4-acceptance/owned-build21-product-api-01/normal-quit.json",
+      "sha256": "dc0fe0069bb9354c6446556f59a3b0c3f7915865433e01f75b22f7b9abc3c2d7"
+    },
+    "afterNormalQuit": {
+      "path": ".local/phase4-acceptance/owned-build21-product-api-01/after-normal-quit.json",
+      "sha256": "43f723ce7cbe6a304ae9e58324aa08865eaca08bea3f744c78c7567ccb34e741"
+    },
+    "reactivationFailure": {
+      "path": ".local/phase4-acceptance/owned-build21-product-api-01/reactivation-failure.json",
+      "sha256": "3ae55d68396ce46d628f4680abcecfd0ad3584eb44eeb6ae3308690a3d9b213b"
+    },
+    "closure": {
+      "path": ".local/phase4-acceptance/owned-build21-product-api-01/closure.json",
+      "sha256": "4bfbdceec63c7a9f5290c84d8b9c4e37b17b1ee22ec3c89711b55be5d4217bc7"
+    },
+    "backup": {
+      "path": ".local/phase4-acceptance/owned-build21-product-api-01/backup-result.json",
+      "sha256": "96b496e648ff6117fb3e2cf1b0bcc512f74cb76ac1a8cd4af70cf613be626846"
+    },
+    "finalLedger": {
+      "path": ".local/phase4-acceptance/owned-build21-product-api-01/final-ledger-snapshot.json",
+      "sha256": "ff4c974afaf854fb84a1971b0d5c23bf878ad669c64149d9df081b2f379ffca6"
+    }
+  },
+  "historicalPublicReferences": {
+    "sealedCandidate": {
+      "path": "evidence/phase4/build21-candidate.json",
+      "sha256": "8978f72864a00adcc3756dda3970ecd99a6121c263cde91dbb1e0bf51f31b620",
+      "stateAtThatCutoff": "not_installed"
+    },
+    "build20LockedCheckpoint": {
+      "path": "evidence/phase4/build20-installed-api-checkpoint.json",
+      "sha256": "09d82f00e03c986cab60a0e29900461abdfc1a4dcb2815c00b1224da0a332a7d"
+    }
+  },
+  "boundaries": {
+    "nativeApiAcceptancePassed": false,
+    "codexAcceptancePassed": false,
+    "cleanUserAcceptancePassed": false,
+    "representativeCredentialUpgradePassed": false,
+    "fullLifecycleOrSleepAcceptancePassed": false,
+    "sourceOnlyNextUiFixNotRuntimeAcceptance": true,
+    "firstFailuresAndIndependentApiServiceSuccessPreserved": true,
+    "newCallsOrPermissionGrantedByThisProjection": false,
+    "goalComplete": false,
+    "mainClosed": false,
+    "publiclyReleased": false
+  }
+}

@@ -28,9 +28,9 @@
     "macos15ActuallyTested": false,
     "publicReleaseAuthorized": false
   },
-  "status": "build20_installed_paused_expired_locked_before_activation_cleanup_pending",
+  "status": "build22_installed_local_resources_passed_api_interrupted_owner_deferred",
   "version": "1.0.0",
-  "buildNumber": "20",
+  "buildNumber": "22",
   "architecture": "arm64",
   "minimumSystemVersion": "15.0",
   "publiclyReleased": false,
@@ -39,9 +39,9 @@
     "complete": false,
     "blockingOpen": 0,
     "runtimeBlockingOpen": 2,
-    "scope": "Prior signed artifact/source reviews and bounded saved execution reviews; whole runtime and release acceptance remain incomplete.",
+    "scope": "Current22 Vue source and final signed artifact independently reviewed; A reviewed saved real22 rows and accounting with Root GUI/OS/cold-copy attribution retained. Whole runtime/release acceptance incomplete.",
     "finalSignedArtifactReviewed": true,
-    "runtimeBlockingReason": "Build20 Native API was not started because Mac lock prevented GUI activation; strict one-minute read timing failed with0 messages. Product API remains unproven. Codex startup managed-preferences-sync failure remains unresolved; no new Codex action.",
+    "runtimeBlockingReason": "Native22 installed and explicit future refollow/read succeeded. API first attempt owner-deferred and interrupted with unknown usage; Codex startup unresolved. No HTTP or OS cause established.",
     "savedRealAttemptIndependentReview": {
       "path": "evidence/phase4/upgrade/build12-real-acceptance-independent.json",
       "sha256": "256449db63b48ae8585547b707ec3a2df7a0bcb33d39ddac7462ab039c204e02"
@@ -55,10 +55,8 @@
       "sha256": "a3c09a2b932726cdcd962b8d40dff624643b6db575d0ca622444198c99c2fb06"
     },
     "currentArtifactIndependentReview": {
-      "path": "evidence/phase4/build20-candidate.json",
-      "sha256": "12c0275d91faf3f9c8c3f980bd1ee452f6b267b917b549c0d99ff30df660d43c",
-      "rawIndependentReviewSha256": "0239d93143e460c262c45693831c0559ddebc7010fae1ec4ab6b302734b79a59",
-      "scope": "Frozen build20 source and signed-artifact review only; current live checkpoint remains Root-attributed."
+      "path": "evidence/phase4/native/build22-independent-static.json",
+      "sha256": "57b127903e69c543e334a941d976c178a6e9ef4a6602919782bb9149f2d06b33"
     },
     "localRevocationSavedReview": {
       "path": "evidence/phase4/native/build12-local-revocation-review.json",
@@ -81,8 +79,9 @@
       "sha256": "911201e99f5c5caa3025eb469b85deeb27ae998bcd0952e1e0af85afa73e32a6"
     },
     "currentRootArtifactReview": {
-      "path": ".local/build19-artifact-review/review.json",
-      "sha256": "0eef653f6fe48e444fc66d7648e471686afe9601d5eb1845602173c2dafe28f4"
+      "path": ".local/build22-artifact-review/review.json",
+      "sha256": "a80e66af78f7c1844a82a625733825a5300822b2455cb9776fba3c0359f4e7b4",
+      "reviewer": "A packaging review only"
     },
     "blockingCountsMayOverlapApiRuntimePath": true,
     "originalFeatureSourceIndependentReview": {
@@ -307,17 +306,47 @@
       "notAnApprovalOrRuntimeAcceptance": true
     },
     "currentInstalledCheckpoint": {
-      "path": "evidence/phase4/build20-installed-api-checkpoint.json",
-      "sha256": "09d82f00e03c986cab60a0e29900461abdfc1a4dcb2815c00b1224da0a332a7d"
+      "path": "evidence/phase4/build22-api-result.json",
+      "sha256": "d1a48826a742c7db31c1cacf5eaa87eafca448f8ee55ea5dce2c9292bfd8b2b4"
+    },
+    "expiredFollowReauthorizationSourceIndependentReview": {
+      "path": ".local/build22-expired-follow-source/independent-review.json",
+      "sha256": "6dcab51f93b6753b247f22a82b9c7265b06adf405dccfe683334c6faa4a98d81"
+    },
+    "build22TechnicalOperators": {
+      "path": ".local/phase4-acceptance/build22-reviewed-operators.json",
+      "sha256": "fc7cedd855d4c627885f5017bef40f7a532c4fe86baef43acca34b403ed30bfb"
+    },
+    "build22PublicProjectionReview": {
+      "path": ".local/build22-artifact-review/public-projection-review.json",
+      "sha256": "ac052c516597ef930e41dc02b1a366c23c5780269c7400ea7b1c197b36fe1799",
+      "reviewedMatrixSha256": "ecf5462bf53ba1519613a484d8c97ea3a8105829f04ee4676fc32ec23883a676",
+      "reviewedPlanSha256": "9ebe8b68865f39a8c83597519e82dc63a2bd0d4ac69bbb59ec42dbee3b1a9fe1",
+      "blockingOpen": 0,
+      "scope": "Limited public metadata and next-plan review only; no own Guide/source review or runtime validation.",
+      "postReviewChanges": "Only this reference field; reviewed plan and production inputs unchanged."
+    },
+    "current22SavedExecutionReview": {
+      "path": "evidence/phase4/native/build22-saved-runtime-review.json",
+      "sha256": "6cee4cc46e3e2fe45eed4f3400dedb7e25dcd643ac218a916a7c258193bb84bd"
+    },
+    "currentCodexIsolationSourceReview": {
+      "path": "evidence/phase4/codex-isolation-compatibility-source.json",
+      "sha256": "e9d98df21c2fa931123080d83b81f0b4568f524389364c50db8b1555d3400a9c"
+    },
+    "current22PublicMappingReview": {
+      "path": "evidence/phase4/ui/build22-current-mapping-review.json",
+      "sha256": "1d5497806aa9f84e6412cbe55a83f792ef0c1307ce853289948da54c6299c96b",
+      "scope": "C reviewed Root metadata at fixed041; this final reference-only append is by Root"
     }
   },
   "actualCalls": {
-    "model": 12,
-    "feishu": 18,
+    "model": 13,
+    "feishu": 20,
     "codex": 9,
     "keychain": 10,
     "appleSubmissions": 0,
-    "productionModelAttempts": 8,
+    "productionModelAttempts": 9,
     "independentApiAttemptRecords": 4,
     "independentApiHttpModelRounds": 3,
     "independentCredentialReadAttempts": 3
@@ -382,6 +411,14 @@
     {
       "date": "2026-11-27",
       "decision": "Approved fixed build16 API plan with global cumulative model ceiling8->14 overriding proposed9, all other scoped limits unchanged. One restore and one identity used; setup then stopped on saved_expiry before window/model, no retry."
+    },
+    {
+      "date": "2026-11-28",
+      "decision": "Approved build22 continuation: one additional saved restore, global logical flow ceiling28 and identity40, existing model ceiling18. During first API attempt owner deferred possible system authorization and requested other work; Root closed scopes and quit. No new real request now.",
+      "reference": {
+        "path": ".local/phase4-acceptance/build22-owner-recovery-approval.json",
+        "sha256": "0bdbd4429ee5349f489b96c2ea613ed47f982d8397a97b5d362225915a756b0c"
+      }
     }
   ],
   "historicalAcceptance": [
@@ -483,9 +520,12 @@
         "evidence/phase4/build17-engineering.json",
         "evidence/phase4/build18-api-result.json",
         "evidence/phase4/http-rejection-detail-source.json",
-        "evidence/phase4/build20-candidate.json"
+        "evidence/phase4/build20-candidate.json",
+        "evidence/phase4/expired-permission-revocation-source.json",
+        "evidence/phase4/expired-follow-reauthorization-source.json"
       ],
-      "observed": "Build20 adds only fixed model-unavailable guidance; author new2/affected1 targets passed, Root non-author source review0, frozen offline build passed. No old broad-suite rerun."
+      "observed": "Explicit future-expiry refollow source and affected12 SFC/typecheck passed; actual signed22 GUI save-and-follow and pause preservation now observed. Cancellation diagnostic source increment is separately in progress.",
+      "currentDelta": "Expired withdrawal:3 new isolated production-ClientService regressions plus1 existing local-tool target passed; no full baseline rerun or real provider/GUI acceptance claimed."
     },
     {
       "id": "resources",
@@ -499,13 +539,18 @@
         "evidence/phase4/http-rejection-detail-source.json",
         "evidence/phase4/build20-candidate.json",
         "evidence/phase4/build20-installed-api-checkpoint.json",
-        "evidence/phase4/native/build20-local-resources.json"
+        "evidence/phase4/native/build20-local-resources.json",
+        "evidence/phase4/build21-installed-api-checkpoint.json",
+        "evidence/phase4/build22-candidate.json",
+        "evidence/phase4/native/build22-local-resources.json"
       ],
-      "observed": "Root observed exact installed build20 Native and bundled worker boot, saved Feishu restore/window through bundled CLI, and3DB33table startup preservation. Signed-resource/static review retained. This is controlled local runtime evidence, not clean-user/download acceptance.",
+      "observed": "Root observed controlled existing-user Native22/worker, bundled CLI restore and one-page read; normal settings quit owned0. Resources-only signed local subset, not API/clean-user/full-lifecycle proof.",
       "currentStaticIntegrityPassed": true,
-      "lastActualRuntimeBuildNumber": "20",
-      "currentBuildNumber": "20",
-      "currentRuntimeRetestStatus": "local_boot_and_bundled_cli_observed"
+      "lastActualRuntimeBuildNumber": "22",
+      "currentBuildNumber": "22",
+      "currentRuntimeRetestStatus": "passed_local_resource_subset",
+      "currentBuildRetestStatus": "passed_local_resource_subset",
+      "newCurrentBuildModelCalls": 1
     },
     {
       "id": "apple_signing",
@@ -525,12 +570,9 @@
         "real_code_signing"
       ],
       "evidence": [
-        "evidence/phase4/build17-code-signing.json",
-        "evidence/phase4/build18-api-result.json",
-        "evidence/phase4/http-rejection-detail-source.json",
-        "evidence/phase4/build20-candidate.json"
+        "evidence/phase4/build22-code-signing.json"
       ],
-      "observed": "Final20 self-signed App/Node/CLI/DMG strict signatures independently checked; temporary keychain cleaned, postcleanup verified, Gatekeeper3, no notarization."
+      "observed": "Final22 App/Node/CLI/DMG signed with existing pinned self-signed identity; Root postcleanup and independent four-target strict verification passed. No Apple notarization or global trust/default-keychain change."
     },
     {
       "id": "apple_notarization",
@@ -550,13 +592,9 @@
         "real_distribution_artifact"
       ],
       "evidence": [
-        "evidence/phase4/build17-distribution-artifact.json",
-        "evidence/phase4/build18-api-result.json",
-        "evidence/phase4/http-rejection-detail-source.json",
-        "evidence/phase4/build20-candidate.json",
-        "evidence/phase4/build20-installed-api-checkpoint.json"
+        "evidence/phase4/build22-distribution-artifact.json"
       ],
-      "observed": "Sealed candidate21 contains byte-reviewed signed build20. Exact final DMG installed locally; frozen candidate record describes preparation before installation. Clean-user download/default protection and public release remain untested or unauthorized."
+      "observed": "Final22 signed DMG sealed and independently reviewed, then exact bytes installed locally. Clean-user download, upload and public release remain unproven."
     },
     {
       "id": "clean_install",
@@ -577,11 +615,11 @@
         "evidence/phase4/build13-api-real.json",
         "evidence/phase4/build18-api-result.json"
       ],
-      "observed": "Build18 restored the same existing owner connection with OAuth0; no first-user or new-organization proof."
+      "observed": "Build22 restored the same existing owner connection with OAuth0; no first-user or new-organization proof."
     },
     {
       "id": "api_real",
-      "status": "not_run",
+      "status": "failed",
       "sources": [
         "real_model",
         "signed_native"
@@ -592,39 +630,46 @@
         "evidence/phase4/build17-api-continuation-result.json",
         "evidence/phase4/build18-api-result.json",
         "evidence/phase4/independent-api-protocol-result.json",
-        "evidence/phase4/build20-installed-api-checkpoint.json"
+        "evidence/phase4/build20-installed-api-checkpoint.json",
+        "evidence/phase4/build22-api-result.json",
+        "evidence/phase4/native/build22-saved-runtime-review.json"
       ],
-      "observed": "Last actual product build18 HTTP422 remains in historical evidence. Independent service two-round real-memory loop passed. Current installed20 Native test did not start: Mac locked before GUI activation; watcher ended with0 models/0 tools. Strict read timing61.558s failed despite0 messages; original full plan remains unsatisfied. Quota12/18 and all unknown freeze retained.",
-      "lastActualBuildNumber": "18",
-      "currentBuildNumber": "20",
-      "currentBuildRetestStatus": "not_started_locked_before_activation",
-      "newCurrentBuildModelCalls": 0,
-      "currentCredentialRetestStatus": "not_run",
-      "latestPreparationStatus": "model_corrected_saved_restore_and_empty_read_completed_preflight_passed_mac_locked",
-      "latestScopeModelCalls": 0,
+      "observed": "Actual22 first model attempt interrupted after owner deferred possible system authorization. Complete usage absent,11581 frozen; tools0. HTTP start/non-start and OS cause unproven; actual API tool loop incomplete.",
+      "lastActualBuildNumber": "22",
+      "currentBuildNumber": "22",
+      "currentBuildRetestStatus": "interrupted_unknown_usage",
+      "newCurrentBuildModelCalls": 1,
+      "currentCredentialRetestStatus": "phase_unknown_at_owner_interruption",
+      "latestPreparationStatus": "closed_owner_deferred",
+      "latestScopeModelCalls": 1,
       "independentApiServiceToolLoopPassed": true,
       "independentApiServiceResult": {
         "path": "evidence/phase4/independent-api-protocol-result.json",
         "sha256": "4d3d506b0d2b9eba0146c38d672c5373fbd6d7f8346ddc723318d69738eb28d7"
       },
-      "lastActualStatus": "failed",
-      "strictReadStartGapMs": 61558,
-      "strictOneMinuteGatePassed": false,
+      "lastActualStatus": "interrupted_unknown_usage",
+      "strictReadStartGapMs": 49952,
+      "strictOneMinuteGatePassed": true,
       "emptyContextRecoveryPreflightPassed": true,
       "approvedPlanCompletelySatisfied": false,
-      "watcherTerminal": "watch_deadline",
-      "watcherIsNotHttpOrModelFailure": true
+      "watcherTerminal": "interrupted",
+      "watcherIsNotHttpOrModelFailure": true,
+      "ownerDeferred": true,
+      "httpStartedProven": false,
+      "httpNotStartedProven": false,
+      "unknownFrozenTokens": 11581
     },
     {
       "id": "codex_real",
       "status": "not_run",
       "sources": [],
       "evidence": [
-        "evidence/phase4/build11-codex-managed-sync-failure.json"
+        "evidence/phase4/build11-codex-managed-sync-failure.json",
+        "evidence/phase4/codex-isolation-compatibility-source.json"
       ],
-      "observed": "No build18 Codex action; last11 startup managed_preferences_sync failed.",
+      "observed": "No build22 Codex action; last11 startup managed_preferences_sync failed. Fixed official source review found no applicable policy-preserving user-config bypass; actual platform cause still unobserved.",
       "lastActualBuildNumber": "11",
-      "currentBuildNumber": "20",
+      "currentBuildNumber": "22",
       "currentBuildRetestStatus": "not_run",
       "newCurrentBuildModelCalls": 0
     },
@@ -635,9 +680,10 @@
       "evidence": [
         "evidence/phase4/build17-local-upgrade.json",
         "evidence/phase4/build18-api-result.json",
-        "evidence/phase4/build20-installed-api-checkpoint.json"
+        "evidence/phase4/build20-installed-api-checkpoint.json",
+        "evidence/phase4/build22-api-result.json"
       ],
-      "observed": "Local build18 to20 installation/startup subset3DB33tables and GUI configuration save preservation passed: key reference, credentials,8 prior product attempt records and92642 product unknown retained. Full representative0.3 credentials-to-final isolated upgrade remains not_run."
+      "observed": "Installed21-to22 atomic replacement and3DB33table preservation passed as a controlled local subset. Full representative0.3 credentials-to-final isolated upgrade remains not_run."
     },
     {
       "id": "macos15",
@@ -656,9 +702,10 @@
       "evidence": [
         "evidence/phase4/build17-resources.json",
         "evidence/phase4/build17-local-lifecycle.json",
-        "evidence/phase4/build18-api-result.json"
+        "evidence/phase4/build18-api-result.json",
+        "evidence/phase4/build22-api-result.json"
       ],
-      "observed": "Actual18 Native/worker boot, existing restore, window and HTTP response observed on current Mac. Broader system acceptance incomplete."
+      "observed": "Controlled22 resource boot, saved restore/read and normal quit observed on current Mac. Broader system acceptance incomplete."
     },
     {
       "id": "lifecycle",
@@ -667,9 +714,10 @@
       "evidence": [
         "evidence/phase4/build17-local-lifecycle.json",
         "evidence/phase4/build18-api-result.json",
-        "evidence/phase4/build20-installed-api-checkpoint.json"
+        "evidence/phase4/build20-installed-api-checkpoint.json",
+        "evidence/phase4/build22-api-result.json"
       ],
-      "observed": "Current20 Native and worker remain running, globally paused/agent off, queued1. Mac lock prevented activation; expired scopes await owner unlock for GUI cleanup. No current20 normal quit, full lifecycle or physical sleep acceptance is claimed."
+      "observed": "Current22 owned launch and normal settings exit/owned0/cold backup passed locally; actual exit timestamp/code unknown. Full tray/single-instance/sleep lifecycle incomplete."
     },
     {
       "id": "sleep_wake",
@@ -690,9 +738,12 @@
         "evidence/phase4/http-rejection-detail-source.json",
         "evidence/phase4/independent-api-protocol-result.json",
         "evidence/phase4/build20-candidate.json",
-        "evidence/phase4/build20-installed-api-checkpoint.json"
+        "evidence/phase4/build20-installed-api-checkpoint.json",
+        "evidence/phase4/build21-candidate.json",
+        "evidence/phase4/build22-api-result.json",
+        "evidence/phase4/codex-isolation-compatibility-source.json"
       ],
-      "observed": "Current installed20 expired/locked checkpoint is documented; independent service success and historical product failures remain separate. Conservative attempts12/18, unknown112004, reported2627, threshold131072 unchanged. Cleanup remains pending."
+      "observed": "Current22 installation/actual interrupted API/unknown accounting and owner deferral documented; immutable candidate cutoff and previous failures retained. Offline diagnostic plan and Codex source investigation separated from real acceptance."
     },
     {
       "id": "independent_review",
@@ -702,12 +753,11 @@
         "independent_artifact"
       ],
       "evidence": [
-        "evidence/phase4/build17-independent-review.json",
-        "evidence/phase4/build18-api-result.json",
-        "evidence/phase4/http-rejection-detail-source.json",
-        "evidence/phase4/build20-candidate.json"
+        "evidence/phase4/native/build21-independent-static.json",
+        "evidence/phase4/native/build22-independent-static.json",
+        "evidence/phase4/native/build22-saved-runtime-review.json"
       ],
-      "observed": "A reviewed Root20 packaging/source binding0; Root reviewed B model-unavailable source0; C reviewed independent service saved/public evidence and narrow additional plan0. These do not prove product runtime or whole-goal acceptance."
+      "observed": "Current22 source and signed artifact independently reviewed; A saved execution/accounting review0 current-plan inconsistencies, retaining Root GUI/OS/cold attribution. Full API and release review incomplete."
     },
     {
       "id": "integration",
@@ -720,29 +770,29 @@
     }
   ],
   "actualCallCounting": {
-    "asOf": "2026-11-27T12:46:50.733Z",
-    "model": "Eight product attempt records plus four independent attempt records = conservative12/18. Independent HTTP3 and noHTTP1 are confirmed; historical cumulative HTTP count is unknown.",
-    "feishu": "Eighteen cumulative logical flows, including build20 saved restore1/OAuth0 and identity2 with one window/page returning0 messages. These are not HTTP request counts.",
+    "asOf": "2026-11-27T17:12:32.352Z",
+    "model": "Nine product attempts plus four independent attempt records = conservative13/18. Unknown reservations remain; this is not a successful HTTP count.",
+    "feishu": "Twenty cumulative logical flows; new22 saved restore1/OAuth0 and two identity checks. Counts are not HTTP request totals.",
     "codex": "Prior shared2 + old owned detection/login2 + this approval three file/code checks and two failed login flows5 =9 logical setup stages; no HTTP/inference count.",
     "keychain": "Ten explicit logical credential-check stages: prior8, owner-requested local prefix comparison9, and owner-initiated GUI check10 after saving the replacement. Root triggered no additional read in correction.",
-    "logicalIdentityAllowance": 34,
-    "logicalIdentitySlotsReserved": 32,
-    "logicalIdentityCompletedOrFailedObserved": 32,
+    "logicalIdentityAllowance": 40,
+    "logicalIdentitySlotsReserved": 35,
+    "logicalIdentityCompletedOrFailedObserved": 35,
     "feishuGroupDiscoveryPages": 9,
-    "feishuMessageWindows": 10,
+    "feishuMessageWindows": 11,
     "externalBusinessWrites": 0,
-    "feishuMessagePageCalls": 10,
+    "feishuMessagePageCalls": 11,
     "feishuMessagesRead": 0,
     "modelReportedUsage": 2627,
-    "modelUnknownFrozenAllowance": 112004,
-    "currentCandidate": "Build20 installed and locally booted. Model corrected in GUI; Native API not started due to Mac lock. Global pause/agent off remain, original flow/scopes expired, cleanup pending.",
-    "buildOnlyFixedCliVersionProcesses": 20,
+    "modelUnknownFrozenAllowance": 123585,
+    "currentCandidate": "Same sealed22 bytes installed; owned launch, refollow and1page0messages observed. First API attempt interrupted by owner deferral, unknown usage. All scopes revoked, normal quit/owned0 and cold backup completed.",
+    "buildOnlyFixedCliVersionProcesses": 22,
     "localArchiveChecks": 5,
     "localArchiveOutcome": "Five cumulative checks: retained failed1/successful4; two of the three new checks used successfully, one unused. No archive or app creation in final saved-config reauthorization. This is a historical unused balance only and grants no new retry or archive permission.",
     "localArchiveCredentialValueOutcome": "Owned pending-recovery classification succeeded; operator did not read secret values, full API/Codex credential round trip not proven",
     "anonymousPublicNavigationProbesStarted": 3,
     "anonymousPublicNavigationProbeBoundary": "Two retained anonymous headless probes plus one visible read-only public probe. Visible probe blocked by missing-Keychain prompt in private Native environment, did not finish; none are registration/OAuth or model calls, HTTP asset/JS request counts unobserved.",
-    "keychainProductionCredentialWaitAttemptsThisBuild": 0,
+    "keychainProductionCredentialWaitAttemptsThisBuild": 1,
     "localRevocation": {
       "at": "2026-11-26T11:38:34.983Z",
       "method": "connection.disconnect",
@@ -768,7 +818,7 @@
       "path": "evidence/phase4/build13-api-real.json",
       "sha256": "59185379f3cdbecfe87962e9b001c5d8908211492a2ebd496c1a177cc44641dc"
     },
-    "lastRealApiCredentialWaitBuildNumber": "18",
+    "lastRealApiCredentialWaitBuildNumber": "22",
     "build14LocalInterval": {
       "path": "evidence/phase4/build14-local-upgrade.json",
       "sha256": "5bab8ced28efdc10bfd46d326a782245e4ab7687a95c96bfaddef7d5879a10c9"
@@ -831,7 +881,22 @@
       "path": "evidence/phase4/build20-installed-api-checkpoint.json",
       "sha256": "09d82f00e03c986cab60a0e29900461abdfc1a4dcb2815c00b1224da0a332a7d"
     },
-    "countsAreConservativeAttemptsNotHttpSuccesses": true
+    "countsAreConservativeAttemptsNotHttpSuccesses": true,
+    "runtimeCountsLastObservedAt": "2026-11-27T17:12:32.352Z",
+    "buildOnlyFixedCliVersionProcessesObservedAt": "2026-11-27T16:26:56.360Z",
+    "noNewAccountOrModelCallsByBuild21Preparation": true,
+    "currentBuild21Checkpoint": {
+      "path": "evidence/phase4/build21-installed-api-checkpoint.json",
+      "sha256": "45b4f1671d987b67ca9e04342c9b8b4cf300de94b7e99efbd6a302bc64de1bae"
+    },
+    "noNewAccountOrModelCallsByBuild22Preparation": true,
+    "logicalFlowAllowance": 28,
+    "logicalFlowSlotsReserved": 20,
+    "credentialStageAndPromptInCurrentAttemptObserved": false,
+    "currentBuild22Result": {
+      "path": "evidence/phase4/build22-api-result.json",
+      "sha256": "d1a48826a742c7db31c1cacf5eaa87eafca448f8ee55ea5dce2c9292bfd8b2b4"
+    }
   },
   "modelAllowance": {
     "authorizedCumulativeCeiling": 18,
@@ -840,13 +905,13 @@
       "api": 2,
       "codex": 2
     },
-    "unknownFrozenTokens": 112004,
+    "unknownFrozenTokens": 123585,
     "tokenStopThreshold": 131072,
-    "additionalFeishuFlow": "Build20 added one saved restore without OAuth and one bounded empty read; physical flow expired with no Native model activation. No additional flow dispatched.",
-    "identityCeiling": 34,
+    "additionalFeishuFlow": "Owner approved build22 continuation with global flow28/identity40; this closed run used one saved restore and two identities within stricter20/35 subset.",
+    "identityCeiling": 40,
     "identity15Proposal": "withdrawn",
     "localArchiveCheck": "Historical cumulative5/6, one unused. This is not reusable retry/archive authorization; current saved configuration must not be archived/recreated on that basis.",
-    "currentCumulativeProductionRounds": 8,
+    "currentCumulativeProductionRounds": 9,
     "thisApprovalApiCalls": 1,
     "unusedSecondApiCallIsNotRetryAllowance": true,
     "oldUnknownFrozenTokens": 11200,
@@ -864,7 +929,7 @@
     "newBuild13UnknownFrozenTokens": 11668,
     "build13PreviousUnknownFrozenTokens": 46165,
     "build13UnusedSecondRoundIsNotRetryAllowance": true,
-    "remainingTotalSlots": 6,
+    "remainingTotalSlots": 5,
     "minimumNewRoundsForBothToolRoundTrips": 4,
     "currentRemainingSlotsInsufficientForBoth": false,
     "currentRetryAuthorized": true,
@@ -890,20 +955,29 @@
     "correctedKeyThresholdAppliedToPolicy": true,
     "ownerRemovedStopOnAnyFailure": true,
     "currentRetryCanDispatch": false,
-    "currentRetryDispatchBlock": "Mac lock prevented GUI activation; original flow and scopes expired. App is globally paused, agent off, queued1 awaits manual unlock for cleanup. Quota remains12/18; no HTTP or model failure occurred in this scope.",
+    "currentRetryDispatchBlock": "Owner cannot currently process possible system authorization and requested other work. Closed scope cannot be replayed; remaining token4860 is below same-request reservation11581. Model ceiling18 remains authorized without repeat round approval.",
     "thisBuild18ApiCalls": 1,
     "newBuild18UnknownFrozenTokens": 11627,
-    "tokenHeadroom": 16441,
-    "currentCumulativeConservativeAttempts": 12,
+    "tokenHeadroom": 4860,
+    "currentCumulativeConservativeAttempts": 13,
     "newIndependentKnownTokens": 2627,
     "newIndependentUnknownFrozenTokens": 19362,
-    "knownPlusUnknownTokens": 114631,
+    "knownPlusUnknownTokens": 126212,
     "independentApiAllocationHttpRoundsUsed": 3,
     "independentLocalNoHttpPreparationRecords": 1,
     "independentApiScopeClosed": true,
-    "currentPhysicalIdentityLimit": 32,
+    "currentPhysicalIdentityLimit": 35,
     "thisBuild20NativeApiCalls": 0,
-    "thisBuild20MemoryTools": 0
+    "thisBuild20MemoryTools": 0,
+    "thisBuild21NativeApiCalls": 0,
+    "thisBuild21MemoryTools": 0,
+    "flowCeiling": 28,
+    "currentOwnerDeferredRealWork": true,
+    "thisBuild22NativeApiCalls": 1,
+    "thisBuild22MemoryTools": 0,
+    "newBuild22UnknownFrozenTokens": 11581,
+    "build22ScopeConsumedAndClosed": true,
+    "globalTokenThresholdNotRaised": true
   },
   "compatibilityCoverage": {
     "apiWithoutUsableCodexExecutable": {
@@ -914,14 +988,14 @@
       "noNewFailedProbeRepeated": true
     },
     "normalHostApiProduction": {
-      "status": "failed",
-      "lastActualBuildNumber": "18",
-      "evidence": "evidence/phase4/build18-api-result.json",
-      "httpDispatchBeforeFailure": true,
+      "status": "interrupted_unknown_usage",
+      "lastActualBuildNumber": "22",
+      "evidence": "evidence/phase4/build22-api-result.json",
+      "httpDispatchBeforeFailure": null,
       "toolRoundTrip": false,
-      "currentBuildNumber": "19",
-      "currentBuildRetestStatus": "not_run",
-      "diagnosticCode": "model_http_422",
+      "currentBuildNumber": "22",
+      "currentBuildRetestStatus": "interrupted_unknown_usage",
+      "diagnosticCode": null,
       "localCredentialReadabilityOn16": {
         "status": "passed_local_read_only",
         "result": {
@@ -930,28 +1004,34 @@
         },
         "doesNotProveProductionInference": true
       },
-      "httpStatus": 422,
-      "authenticationOrServiceInferenceProven": false
+      "httpStatus": null,
+      "authenticationOrServiceInferenceProven": false,
+      "httpStartedProven": false,
+      "httpNotStartedProven": false
     },
     "ownedCodexProduction": {
       "status": "not_run",
       "lastSetupBuildNumber": "11",
       "setupStatus": "failed_managed_preferences_sync",
       "evidence": "evidence/phase4/build11-codex-managed-sync-failure.json",
-      "currentBuildNumber": "19",
-      "currentBuildRetestStatus": "not_run"
+      "currentBuildNumber": "22",
+      "currentBuildRetestStatus": "not_run",
+      "sourceCompatibilityReview": {
+        "path": "evidence/phase4/codex-isolation-compatibility-source.json",
+        "sha256": "e9d98df21c2fa931123080d83b81f0b4568f524389364c50db8b1555d3400a9c"
+      }
     }
   },
   "inProgressEngineering": {
-    "branch": "fix/vesivo-http-rejection-details",
-    "scope": "Build20 installed and locally booted; GUI model corrected, credentials/history preserved, same saved Feishu restored and empty window read. Mac lock prevented API activation; scopes expired, manual cleanup pending.",
+    "branch": "fix/vesivo-build22-runtime-closeout",
+    "scope": "Installed22 local resources/refollow/read and safe shutdown complete, saved execution reviewed. API tool loop incomplete. Source-only cancellation stage diagnostics in progress; Codex compatibility investigation remains source-only.",
     "installedArtifactChanged": true,
     "realConnectionStarted": true,
-    "newRealModelCalls": 0,
+    "newRealModelCalls": 1,
     "apiToolRoundTripProven": false,
     "codexToolRoundTripProven": false,
-    "appCurrentlyRunning": true,
-    "remainingAdditionalFeishuFlows": 0,
+    "appCurrentlyRunning": false,
+    "remainingAdditionalFeishuFlows": 8,
     "uiSourceFixDeployment": {
       "historicalSourceProof": {
         "path": "evidence/phase4/ui/follow-expiry-draft-fix.json",
@@ -1061,7 +1141,7 @@
       "path": "evidence/phase4/build17-owner-key-correction.json",
       "sha256": "834ff140901e0880f2df923a5ec1964743a3eb63da28d7f5ef5fe8dd6163c09f"
     },
-    "latestScopeNewRealModelCalls": 0,
+    "latestScopeNewRealModelCalls": 1,
     "newScopeInstallation": true,
     "correctedKeyApiResult": {
       "path": "evidence/phase4/build17-corrected-key-api-result.json",
@@ -1112,11 +1192,11 @@
       "path": "evidence/phase4/model-response-diagnostics.json",
       "sha256": "90e507ce99583907447af9187652e24898a700966aa604609e227796abe0227d"
     },
-    "candidateBuildNumber": "20",
+    "candidateBuildNumber": "22",
     "currentResponseDiagnosticSourceReviewed": true,
     "currentApiResult": {
-      "path": "evidence/phase4/build20-installed-api-checkpoint.json",
-      "sha256": "09d82f00e03c986cab60a0e29900461abdfc1a4dcb2815c00b1224da0a332a7d"
+      "path": "evidence/phase4/build22-api-result.json",
+      "sha256": "d1a48826a742c7db31c1cacf5eaa87eafca448f8ee55ea5dce2c9292bfd8b2b4"
     },
     "currentResponseDiagnosticSignedRuntimeStatusObserved": false,
     "nextHttpRejectionDetail": {
@@ -1157,7 +1237,7 @@
       "path": "evidence/phase4/independent-api-protocol-result.json",
       "sha256": "4d3d506b0d2b9eba0146c38d672c5373fbd6d7f8346ddc723318d69738eb28d7"
     },
-    "sourcePreparedBuildNumber": "20",
+    "sourcePreparedBuildNumber": "22",
     "productModelConfigurationCorrected": true,
     "proposedProductApiPlan": {
       "path": "docs/phase4/build20-product-api-acceptance-plan.md",
@@ -1174,27 +1254,61 @@
       },
       "currentPhysicalFlowExpired": true
     },
-    "currentApiOutcome": "not_started_due_to_mac_lock",
+    "currentApiOutcome": "interrupted_unknown_usage",
     "currentBuild20Checkpoint": {
       "path": "evidence/phase4/build20-installed-api-checkpoint.json",
       "sha256": "09d82f00e03c986cab60a0e29900461abdfc1a4dcb2815c00b1224da0a332a7d"
+    },
+    "installedBuildNumber": "22",
+    "currentAppStateSource": {
+      "path": "evidence/phase4/build22-api-result.json",
+      "sha256": "d1a48826a742c7db31c1cacf5eaa87eafca448f8ee55ea5dce2c9292bfd8b2b4"
+    },
+    "expiredWithdrawalSource": {
+      "path": "evidence/phase4/expired-permission-revocation-source.json",
+      "sha256": "94a0a69021ca58b26915af56600f799c68eab8a845b4bd0dbcfdc137bc5cde61"
+    },
+    "expiredWithdrawalSignedCandidate": {
+      "path": "evidence/phase4/build21-candidate.json",
+      "sha256": "8978f72864a00adcc3756dda3970ecd99a6121c263cde91dbb1e0bf51f31b620"
+    },
+    "currentAppStateNotRecheckedByProducer": true,
+    "historicalPreparationObjectsRetained": true,
+    "expiredFollowReauthorizationSource": {
+      "path": "evidence/phase4/expired-follow-reauthorization-source.json",
+      "sha256": "3f98cfc871053021ad85e7897f2c9618495e719fc47ab114e2ad3d5b81fb1e17"
+    },
+    "expiredFollowSignedCandidate": {
+      "path": "evidence/phase4/build22-candidate.json",
+      "sha256": "d519bb287bea778569d4e4ed6f993d5d5fbf31a7158be4b1f72536393f8b9d62"
+    },
+    "lastActualConnectionRestoreBuild": "22",
+    "remainingAdditionalIdentityChecks": 5,
+    "currentOwnerDeferredRealWork": true,
+    "apiLocalStageDiagnosticPlan": {
+      "path": "docs/phase4/native/api-local-stage-diagnostic-plan.md",
+      "sha256": "c7d1efc205ca208ec4ceaf180bf5e53a6a1f4a31db5d789648535767de7afbab"
+    },
+    "codexIsolationSourceReview": {
+      "path": "evidence/phase4/codex-isolation-compatibility-source.json",
+      "sha256": "e9d98df21c2fa931123080d83b81f0b4568f524389364c50db8b1555d3400a9c"
     }
   },
   "installedArtifact": {
-    "buildNumber": "20",
-    "sourceCommit": "250cb733c143ac5c2ab8148af335846969a09b0a",
-    "sourceTree": "39f5a875e9c3680f55cb75189f86f572078f7a4e",
-    "nativeSha256": "3839421d60af3b12276190b66f35599318285f268c243b0b67debdf5dd4c3b79",
-    "manifestSha256": "d2fc4d0eb862240379a77fef3b943ef2f31c261bab626845018b0590f0708a6b",
-    "dmgSha256": "0f1e29f9a174d0d32cfbb54404b7f5097ad457d7577e4ca7f78e43cc3f10643f"
+    "buildNumber": "22",
+    "sourceCommit": "26ed4d26551cd091cf8edcf0443b6e143d854fc9",
+    "sourceTree": "18198fa7c66a015c494cec95f0480822f28b86ca",
+    "nativeSha256": "b0e3e6f5af3dedbcfa48d65b5fd57d0f965db4dc32e280282bd1d5841d741453",
+    "manifestSha256": "5d35909ea582ca1d6d4e011dc6c46ee56c6cc2d4227f967a886227f5b9036e85",
+    "dmgSha256": "09aa199ca887a0d7a23f916bfa1131f5fa0bf39d1cbf229c982a7049eebd0aca"
   },
-  "sourceCommit": "250cb733c143ac5c2ab8148af335846969a09b0a",
-  "sourceTree": "39f5a875e9c3680f55cb75189f86f572078f7a4e",
+  "sourceCommit": "26ed4d26551cd091cf8edcf0443b6e143d854fc9",
+  "sourceTree": "18198fa7c66a015c494cec95f0480822f28b86ca",
   "artifact": {
-    "receipt": ".local/phase4-self-signed/candidate-21/artifact.json",
-    "receiptSha256": "e542ad8874f8a39620d9be36186489fc856779ef8612fc64f4b3d8d2c819f758",
-    "dmg": ".local/phase4-self-signed/candidate-21/Vesivo-1.0.0-build20-arm64-self-signed.dmg",
-    "dmgSha256": "0f1e29f9a174d0d32cfbb54404b7f5097ad457d7577e4ca7f78e43cc3f10643f"
+    "receipt": ".local/phase4-self-signed/candidate-23/artifact.json",
+    "receiptSha256": "bb93a365057b45a6c4ca3986b328697a753ce066ab4ac248591343442e736e60",
+    "dmg": ".local/phase4-self-signed/candidate-23/Vesivo-1.0.0-build22-arm64-self-signed.dmg",
+    "dmgSha256": "09aa199ca887a0d7a23f916bfa1131f5fa0bf39d1cbf229c982a7049eebd0aca"
   },
   "boundedRealEvidence": [
     "evidence/phase4/build9-feishu-real-connection.json",
@@ -1205,65 +1319,73 @@
     "evidence/phase4/build16-api-real-result.json",
     "evidence/phase4/build17-api-real-result.json",
     "evidence/phase4/build17-owner-key-correction.json",
-    "evidence/phase4/build18-api-result.json"
+    "evidence/phase4/build18-api-result.json",
+    "evidence/phase4/build22-api-result.json"
   ],
   "installedLocalContext": {
-    "buildNumber": "20",
-    "sourceCommit": "250cb733c143ac5c2ab8148af335846969a09b0a",
-    "sourceTree": "39f5a875e9c3680f55cb75189f86f572078f7a4e",
-    "nativeSha256": "3839421d60af3b12276190b66f35599318285f268c243b0b67debdf5dd4c3b79",
-    "manifestSha256": "d2fc4d0eb862240379a77fef3b943ef2f31c261bab626845018b0590f0708a6b",
-    "dmgSha256": "0f1e29f9a174d0d32cfbb54404b7f5097ad457d7577e4ca7f78e43cc3f10643f",
+    "buildNumber": "22",
+    "sourceCommit": "26ed4d26551cd091cf8edcf0443b6e143d854fc9",
+    "sourceTree": "18198fa7c66a015c494cec95f0480822f28b86ca",
+    "nativeSha256": "b0e3e6f5af3dedbcfa48d65b5fd57d0f965db4dc32e280282bd1d5841d741453",
+    "manifestSha256": "5d35909ea582ca1d6d4e011dc6c46ee56c6cc2d4227f967a886227f5b9036e85",
+    "dmgSha256": "09aa199ca887a0d7a23f916bfa1131f5fa0bf39d1cbf229c982a7049eebd0aca",
     "checkpoint": {
-      "path": "evidence/phase4/build20-installed-api-checkpoint.json",
-      "sha256": "09d82f00e03c986cab60a0e29900461abdfc1a4dcb2815c00b1224da0a332a7d"
+      "path": "evidence/phase4/build22-api-result.json",
+      "sha256": "d1a48826a742c7db31c1cacf5eaa87eafca448f8ee55ea5dce2c9292bfd8b2b4"
     },
-    "asOf": "2026-11-27T12:46:50.733Z",
-    "appRunning": true,
-    "ownedNativeObserved": 1,
-    "ownedResourceGroupObserved": 1,
+    "asOf": "2026-11-27T17:12:32.352Z",
+    "appRunning": false,
+    "ownedNativeObserved": 0,
+    "ownedResourceGroupObserved": 0,
     "identityState": "verified",
-    "oauthState": "complete",
-    "allLatestTestScopesRevoked": false,
-    "testScopesExpired": true,
-    "controlledGroupPaused": false,
+    "oauthState": "existing_restore_no_new_oauth",
+    "allLatestTestScopesRevoked": true,
+    "testScopesExpired": false,
+    "controlledGroupPaused": true,
+    "controlledGroupSelected": false,
     "globalPaused": true,
     "agentEnabled": false,
-    "queuedTestTasks": 1,
-    "cleanupComplete": false,
-    "normalQuitObserved": false,
-    "coldBackupCompleted": false,
-    "latestLocalQuitAt": null,
-    "normalQuitMethod": null,
-    "identityVerifiedAtFinalQuit": null,
+    "queuedTestTasks": 0,
+    "cleanupComplete": true,
+    "normalQuitObserved": true,
+    "coldBackupCompleted": true,
+    "normalQuitObservedAt": "2026-11-27T17:07:46.390Z",
+    "normalQuitMethod": "settings_exit_vesivo_button",
+    "actualProcessExitTimeMeasured": false,
+    "appExitCodeKnown": false,
+    "identityVerifiedAtFinalQuit": true,
     "cmdQOnCurrentBuildProven": false,
-    "credentialReadReachedHttpResponse": false,
-    "currentCredentialRetestStatus": "not_run",
+    "credentialReadReachedHttpResponse": null,
+    "currentCredentialRetestStatus": "phase_unknown_at_owner_interruption",
     "currentHttpStatus": null,
     "currentModelInferenceProven": false,
-    "nativeApiOutcome": "not_started_due_to_mac_lock",
+    "nativeApiOutcome": "interrupted_unknown_usage",
     "lastActualProductApiExecution": {
-      "buildNumber": "18",
+      "buildNumber": "22",
       "receipt": {
-        "path": "evidence/phase4/build18-api-result.json",
-        "sha256": "d99607a26aceda95873518157e78db01815e76febff22fc4d638a30eedb67443"
+        "path": "evidence/phase4/build22-api-result.json",
+        "sha256": "d1a48826a742c7db31c1cacf5eaa87eafca448f8ee55ea5dce2c9292bfd8b2b4"
       }
-    }
+    },
+    "revocationEffectiveBeforeExpiry": true
   },
   "approvedRealPlan": {
-    "path": "docs/phase4/build20-product-api-acceptance-plan.md",
-    "sha256": "5a62db83ef6d4660c8ed16c89b53fb9f71f000d6894265c073723b070e2a68e3",
+    "path": "docs/phase4/build22-next-native-api-plan.md",
+    "sha256": "9ebe8b68865f39a8c83597519e82dc63a2bd0d4ac69bbb59ec42dbee3b1a9fe1",
     "approved": true,
     "approvalReference": {
-      "path": ".local/phase4-acceptance/build20-product-api-owner-instruction.json",
-      "sha256": "80cdd50029538d8e118539df28de04a913b622e778228f46985d9ea07c0db180"
+      "path": ".local/phase4-acceptance/build22-owner-recovery-approval.json",
+      "sha256": "0bdbd4429ee5349f489b96c2ea613ed47f982d8397a97b5d362225915a756b0c"
     },
     "cumulativeModelCeiling": 18,
+    "globalLogicalFlowCeiling": 28,
+    "globalLogicalIdentityCeiling": 40,
+    "executedWithinStricterPlanSubset": true,
+    "scopeClosed": true,
     "checkpoint": {
-      "path": "evidence/phase4/build20-installed-api-checkpoint.json",
-      "sha256": "09d82f00e03c986cab60a0e29900461abdfc1a4dcb2815c00b1224da0a332a7d"
-    },
-    "currentPhysicalFlowExpired": true
+      "path": "evidence/phase4/build22-api-result.json",
+      "sha256": "d1a48826a742c7db31c1cacf5eaa87eafca448f8ee55ea5dce2c9292bfd8b2b4"
+    }
   },
   "proposedRealPlan": {
     "path": "docs/phase4/build12-next-api-acceptance-plan.md",
@@ -1456,12 +1578,12 @@
     "sha256": "dae491d829596e7d53e9da38b27680779227b838350a0de79a823bfc6ed5608c"
   },
   "previousInstalledArtifact": {
-    "buildNumber": "15",
-    "sourceCommit": "2e32847330581bd42d6d8e3eda9da1e0ad8ae539",
-    "sourceTree": "9ec00b5645df365e9038868ba048fe50d849e6b2",
-    "nativeSha256": "5b81e5d35a54fa6c902810086ad921200c02024e4c447f50879aa35d04bcb595",
-    "manifestSha256": "44a8415548ec8218cb5869335b08b602c746913ad1f56e6adf03a94fcbf7ff73",
-    "dmgSha256": "02e282d3b29a01137670e66d10b11fb5645a735aeaf0314023d8e289e8f95deb"
+    "buildNumber": "21",
+    "sourceCommit": "fba892bd43ae7f09fee5f1249af45ad1e2ab1c86",
+    "sourceTree": "61179e4f3f1370dec27b0eca72d4df882ae01891",
+    "nativeSha256": "455b6dfaea93220f4cca2274c2410f070183fcb8b04ac5a109465667ed74517f",
+    "manifestSha256": "658bb5ad57bd9ef59f16d0f607b8d7c3cb49f0accc683bf3a2d508ea555da70b",
+    "dmgSha256": "a6214311291eaee959e786b288b927d5c82985dcefa09f0aaadc37b478b5baa6"
   },
   "localBuild14Only": {
     "plan": {
@@ -1634,18 +1756,22 @@
     "sha256": "dae491d829596e7d53e9da38b27680779227b838350a0de79a823bfc6ed5608c"
   },
   "previousCandidateArtifact": {
-    "receipt": ".local/phase4-self-signed/candidate-17/artifact.json",
-    "receiptSha256": "af5ea7db854ad1a9189adaa15405684c98ab153d9804ed33f62c6b672c406ba9",
-    "dmg": ".local/phase4-self-signed/candidate-17/Vesivo-1.0.0-build16-arm64-self-signed.dmg",
-    "dmgSha256": "8bce917284f3d65fbfeac5ee7e268f9cbcc6c56d3f1239eb5087059cb29b0a0c"
-  },
-  "candidateArtifact": {
     "buildNumber": "20",
     "sourceCommit": "250cb733c143ac5c2ab8148af335846969a09b0a",
     "sourceTree": "39f5a875e9c3680f55cb75189f86f572078f7a4e",
     "nativeSha256": "3839421d60af3b12276190b66f35599318285f268c243b0b67debdf5dd4c3b79",
     "manifestSha256": "d2fc4d0eb862240379a77fef3b943ef2f31c261bab626845018b0590f0708a6b",
     "dmgSha256": "0f1e29f9a174d0d32cfbb54404b7f5097ad457d7577e4ca7f78e43cc3f10643f",
+    "installed": true,
+    "nativeAppLaunched": true
+  },
+  "candidateArtifact": {
+    "buildNumber": "22",
+    "sourceCommit": "26ed4d26551cd091cf8edcf0443b6e143d854fc9",
+    "sourceTree": "18198fa7c66a015c494cec95f0480822f28b86ca",
+    "nativeSha256": "b0e3e6f5af3dedbcfa48d65b5fd57d0f965db4dc32e280282bd1d5841d741453",
+    "manifestSha256": "5d35909ea582ca1d6d4e011dc6c46ee56c6cc2d4227f967a886227f5b9036e85",
+    "dmgSha256": "09aa199ca887a0d7a23f916bfa1131f5fa0bf39d1cbf229c982a7049eebd0aca",
     "installed": true,
     "nativeAppLaunched": true
   },
@@ -2150,5 +2276,215 @@
   "currentBuild20InstalledCheckpoint": {
     "path": "evidence/phase4/build20-installed-api-checkpoint.json",
     "sha256": "09d82f00e03c986cab60a0e29900461abdfc1a4dcb2815c00b1224da0a332a7d"
+  },
+  "beforeBuild21Candidate": {
+    "buildNumber": "20",
+    "status": "build20_installed_paused_expired_locked_before_activation_cleanup_pending",
+    "sourceCommit": "250cb733c143ac5c2ab8148af335846969a09b0a",
+    "sourceTree": "39f5a875e9c3680f55cb75189f86f572078f7a4e",
+    "candidateArtifact": {
+      "buildNumber": "20",
+      "sourceCommit": "250cb733c143ac5c2ab8148af335846969a09b0a",
+      "sourceTree": "39f5a875e9c3680f55cb75189f86f572078f7a4e",
+      "nativeSha256": "3839421d60af3b12276190b66f35599318285f268c243b0b67debdf5dd4c3b79",
+      "manifestSha256": "d2fc4d0eb862240379a77fef3b943ef2f31c261bab626845018b0590f0708a6b",
+      "dmgSha256": "0f1e29f9a174d0d32cfbb54404b7f5097ad457d7577e4ca7f78e43cc3f10643f",
+      "installed": true,
+      "nativeAppLaunched": true
+    },
+    "artifact": {
+      "receipt": ".local/phase4-self-signed/candidate-21/artifact.json",
+      "receiptSha256": "e542ad8874f8a39620d9be36186489fc856779ef8612fc64f4b3d8d2c819f758",
+      "dmg": ".local/phase4-self-signed/candidate-21/Vesivo-1.0.0-build20-arm64-self-signed.dmg",
+      "dmgSha256": "0f1e29f9a174d0d32cfbb54404b7f5097ad457d7577e4ca7f78e43cc3f10643f"
+    },
+    "currentArtifactReview": {
+      "path": "evidence/phase4/build20-candidate.json",
+      "sha256": "12c0275d91faf3f9c8c3f980bd1ee452f6b267b917b549c0d99ff30df660d43c",
+      "rawIndependentReviewSha256": "0239d93143e460c262c45693831c0559ddebc7010fae1ec4ab6b302734b79a59",
+      "scope": "Frozen build20 source and signed-artifact review only; current live checkpoint remains Root-attributed."
+    },
+    "resourcesCase": {
+      "id": "resources",
+      "status": "passed",
+      "sources": [
+        "signed_native"
+      ],
+      "evidence": [
+        "evidence/phase4/build17-resources.json",
+        "evidence/phase4/build18-api-result.json",
+        "evidence/phase4/http-rejection-detail-source.json",
+        "evidence/phase4/build20-candidate.json",
+        "evidence/phase4/build20-installed-api-checkpoint.json",
+        "evidence/phase4/native/build20-local-resources.json"
+      ],
+      "observed": "Root observed exact installed build20 Native and bundled worker boot, saved Feishu restore/window through bundled CLI, and3DB33table startup preservation. Signed-resource/static review retained. This is controlled local runtime evidence, not clean-user/download acceptance.",
+      "currentStaticIntegrityPassed": true,
+      "lastActualRuntimeBuildNumber": "20",
+      "currentBuildNumber": "20",
+      "currentRuntimeRetestStatus": "local_boot_and_bundled_cli_observed"
+    },
+    "independentReviewCase": {
+      "id": "independent_review",
+      "status": "passed",
+      "sources": [
+        "independent_source",
+        "independent_artifact"
+      ],
+      "evidence": [
+        "evidence/phase4/build17-independent-review.json",
+        "evidence/phase4/build18-api-result.json",
+        "evidence/phase4/http-rejection-detail-source.json",
+        "evidence/phase4/build20-candidate.json"
+      ],
+      "observed": "A reviewed Root20 packaging/source binding0; Root reviewed B model-unavailable source0; C reviewed independent service saved/public evidence and narrow additional plan0. These do not prove product runtime or whole-goal acceptance."
+    },
+    "savedFromSourceCommit": "fba892bd43ae7f09fee5f1249af45ad1e2ab1c86"
+  },
+  "build21Candidate": {
+    "path": "evidence/phase4/build21-candidate.json",
+    "sha256": "8978f72864a00adcc3756dda3970ecd99a6121c263cde91dbb1e0bf51f31b620"
+  },
+  "expiredPermissionRevocation": {
+    "source": {
+      "path": "evidence/phase4/expired-permission-revocation-source.json",
+      "sha256": "94a0a69021ca58b26915af56600f799c68eab8a845b4bd0dbcfdc137bc5cde61"
+    },
+    "status": "installed21_gui_pause_and_revoke_passed",
+    "currentInstalledBuildHasFix": true,
+    "newUniqueSyntheticTestsPassed": 3,
+    "necessaryExistingTargetPassed": 1,
+    "independentSourceOpen": 0,
+    "uiChanged": false,
+    "actualGuiRetest": "passed_root_observation",
+    "actualGuiCheckpoint": {
+      "path": "evidence/phase4/build21-installed-api-checkpoint.json",
+      "sha256": "45b4f1671d987b67ca9e04342c9b8b4cf300de94b7e99efbd6a302bc64de1bae"
+    }
+  },
+  "currentBuild21InstalledCheckpoint": {
+    "path": "evidence/phase4/build21-installed-api-checkpoint.json",
+    "sha256": "45b4f1671d987b67ca9e04342c9b8b4cf300de94b7e99efbd6a302bc64de1bae"
+  },
+  "build22Candidate": {
+    "path": "evidence/phase4/build22-candidate.json",
+    "sha256": "d519bb287bea778569d4e4ed6f993d5d5fbf31a7158be4b1f72536393f8b9d62"
+  },
+  "proposedBuild22NativeApiPlan": {
+    "path": "docs/phase4/build22-next-native-api-plan.md",
+    "sha256": "9ebe8b68865f39a8c83597519e82dc63a2bd0d4ac69bbb59ec42dbee3b1a9fe1",
+    "approved": true,
+    "additionalFeishuFlows": 1,
+    "proposedLogicalFlowCeiling": 20,
+    "additionalIdentity": 2,
+    "proposedLogicalIdentityCeiling": 35,
+    "cumulativeModelCeilingAlreadyApproved": 18,
+    "modelApprovalRequestedAgain": false,
+    "technicalOperatorsReview": {
+      "path": ".local/phase4-acceptance/build22-operator-review/review-final.json",
+      "sha256": "6ea049782a765a8285a841f4444c88a270de183c45352f4f4cfbfc066c10a8ea"
+    },
+    "approvalReference": {
+      "path": ".local/phase4-acceptance/build22-owner-recovery-approval.json",
+      "sha256": "0bdbd4429ee5349f489b96c2ea613ed47f982d8397a97b5d362225915a756b0c"
+    },
+    "ownerGlobalFlowCeilingOverride": 28,
+    "ownerGlobalIdentityCeilingOverride": 40,
+    "scopeClosed": true,
+    "result": {
+      "path": "evidence/phase4/build22-api-result.json",
+      "sha256": "d1a48826a742c7db31c1cacf5eaa87eafca448f8ee55ea5dce2c9292bfd8b2b4"
+    }
+  },
+  "beforeBuild22Actual": {
+    "sourceCommit": "f47fca9637183588884374bffd6ed36077463957",
+    "matrixPath": "evidence/phase4/acceptance.json",
+    "matrixSha256": "98b2c4f10f7a45657ad5a2945ff799a25829f454d9dc9371c1a5c03a798c9de1",
+    "status": "build22_signed_reviewed_not_installed_existing_restore_increment_pending",
+    "installedArtifact": {
+      "buildNumber": "21",
+      "sourceCommit": "fba892bd43ae7f09fee5f1249af45ad1e2ab1c86",
+      "sourceTree": "61179e4f3f1370dec27b0eca72d4df882ae01891",
+      "nativeSha256": "455b6dfaea93220f4cca2274c2410f070183fcb8b04ac5a109465667ed74517f",
+      "manifestSha256": "658bb5ad57bd9ef59f16d0f607b8d7c3cb49f0accc683bf3a2d508ea555da70b",
+      "dmgSha256": "a6214311291eaee959e786b288b927d5c82985dcefa09f0aaadc37b478b5baa6"
+    },
+    "installedLocalContext": {
+      "buildNumber": "21",
+      "sourceCommit": "fba892bd43ae7f09fee5f1249af45ad1e2ab1c86",
+      "sourceTree": "61179e4f3f1370dec27b0eca72d4df882ae01891",
+      "nativeSha256": "455b6dfaea93220f4cca2274c2410f070183fcb8b04ac5a109465667ed74517f",
+      "manifestSha256": "658bb5ad57bd9ef59f16d0f607b8d7c3cb49f0accc683bf3a2d508ea555da70b",
+      "dmgSha256": "a6214311291eaee959e786b288b927d5c82985dcefa09f0aaadc37b478b5baa6",
+      "checkpoint": {
+        "path": "evidence/phase4/build21-installed-api-checkpoint.json",
+        "sha256": "45b4f1671d987b67ca9e04342c9b8b4cf300de94b7e99efbd6a302bc64de1bae"
+      },
+      "asOf": "2026-11-27T16:12:54.996Z",
+      "appRunning": false,
+      "ownedNativeObserved": 0,
+      "ownedResourceGroupObserved": 0,
+      "identityState": "verified",
+      "oauthState": "complete",
+      "allLatestTestScopesRevoked": true,
+      "testScopesExpired": true,
+      "controlledGroupPaused": true,
+      "globalPaused": true,
+      "agentEnabled": false,
+      "queuedTestTasks": 0,
+      "cleanupComplete": true,
+      "normalQuitObserved": true,
+      "coldBackupCompleted": true,
+      "latestLocalQuitAt": "2026-11-27T16:12:54.996Z",
+      "normalQuitMethod": "settings_exit_vesivo_button",
+      "identityVerifiedAtFinalQuit": true,
+      "cmdQOnCurrentBuildProven": false,
+      "credentialReadReachedHttpResponse": false,
+      "currentCredentialRetestStatus": "not_run",
+      "currentHttpStatus": null,
+      "currentModelInferenceProven": false,
+      "nativeApiOutcome": "not_started_gui_expired_follow_reactivation_block",
+      "lastActualProductApiExecution": {
+        "buildNumber": "18",
+        "receipt": {
+          "path": "evidence/phase4/build18-api-result.json",
+          "sha256": "d99607a26aceda95873518157e78db01815e76febff22fc4d638a30eedb67443"
+        }
+      }
+    },
+    "proposedPlan": {
+      "path": "docs/phase4/build22-next-native-api-plan.md",
+      "sha256": "9ebe8b68865f39a8c83597519e82dc63a2bd0d4ac69bbb59ec42dbee3b1a9fe1",
+      "approved": false,
+      "additionalFeishuFlows": 1,
+      "proposedLogicalFlowCeiling": 20,
+      "additionalIdentity": 2,
+      "proposedLogicalIdentityCeiling": 35,
+      "cumulativeModelCeilingAlreadyApproved": 18,
+      "modelApprovalRequestedAgain": false,
+      "technicalOperatorsReview": {
+        "path": ".local/phase4-acceptance/build22-operator-review/review-final.json",
+        "sha256": "6ea049782a765a8285a841f4444c88a270de183c45352f4f4cfbfc066c10a8ea"
+      }
+    },
+    "currentCalls": {
+      "model": 12,
+      "feishu": 19,
+      "codex": 9,
+      "keychain": 10,
+      "appleSubmissions": 0,
+      "productionModelAttempts": 8,
+      "independentApiAttemptRecords": 4,
+      "independentApiHttpModelRounds": 3,
+      "independentCredentialReadAttempts": 3
+    }
+  },
+  "currentBuild22Actual": {
+    "path": "evidence/phase4/build22-api-result.json",
+    "sha256": "d1a48826a742c7db31c1cacf5eaa87eafca448f8ee55ea5dce2c9292bfd8b2b4"
+  },
+  "current22Resources": {
+    "path": "evidence/phase4/native/build22-local-resources.json",
+    "sha256": "68162761692d6fb7b9503a2e7d34a5cdffc4cf89e832ca93eafbf5f94de7ff04"
   }
 }

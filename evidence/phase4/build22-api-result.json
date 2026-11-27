@@ -1,0 +1,349 @@
+{
+  "schemaVersion": 1,
+  "phase": 4,
+  "scopeId": "phase4-self-signed-20261125",
+  "caseId": "api_real",
+  "status": "interrupted_unknown_usage",
+  "actual": true,
+  "simulated": false,
+  "sources": [
+    "real_model",
+    "signed_native"
+  ],
+  "at": "2026-11-27T17:12:32.352Z",
+  "version": "1.0.0",
+  "buildNumber": "22",
+  "sourceCommit": "26ed4d26551cd091cf8edcf0443b6e143d854fc9",
+  "sourceTree": "18198fa7c66a015c494cec95f0480822f28b86ca",
+  "nativeSha256": "b0e3e6f5af3dedbcfa48d65b5fd57d0f965db4dc32e280282bd1d5841d741453",
+  "manifestSha256": "5d35909ea582ca1d6d4e011dc6c46ee56c6cc2d4227f967a886227f5b9036e85",
+  "dmgSha256": "09aa199ca887a0d7a23f916bfa1131f5fa0bf39d1cbf229c982a7049eebd0aca",
+  "attribution": {
+    "runtimeGuiOsInstallationQuitAndColdCopy": "Root",
+    "publicProjectionAuthor": "C",
+    "independentCRuntimeOrSavedRowReview": false,
+    "sourceInputsReadByC": [
+      "Root safe observation supplement",
+      "Root comparison metadata",
+      "public frozen candidate"
+    ],
+    "rawSnapshotLedgerDatabaseAuthOrColdTreeReadByC": false,
+    "rawReferencesNotFollowed": true,
+    "independentSavedExecutionReview": {
+      "status": "limited_saved_evidence_review_complete",
+      "appendedBy": "Root",
+      "reference": {
+        "path": "evidence/phase4/native/build22-saved-runtime-review.json",
+        "sha256": "6cee4cc46e3e2fe45eed4f3400dedb7e25dcd643ac218a916a7c258193bb84bd"
+      },
+      "reviewer": "A",
+      "openSubstantiveCurrentPlanInconsistencies": 0,
+      "apiAcceptancePassed": false,
+      "guiOsAndColdCopyNotReenacted": true
+    }
+  },
+  "authorization": {
+    "ownerApprovedGlobalLogicalCeilingsAsReportedByRoot": {
+      "flows": 28,
+      "identity": 40
+    },
+    "existingModelCeiling": 18,
+    "executedWithinPriorNarrowerSubset": {
+      "logicalFlows": 20,
+      "logicalIdentity": 35,
+      "plan": {
+        "path": "docs/phase4/build22-next-native-api-plan.md",
+        "sha256": "9ebe8b68865f39a8c83597519e82dc63a2bd0d4ac69bbb59ec42dbee3b1a9fe1"
+      }
+    },
+    "newPermissionGrantedByThisRecord": false
+  },
+  "installation": {
+    "atomicReplacement": true,
+    "strictStage": true,
+    "old21Preserved": true,
+    "dataByteInventoryUnchanged": true,
+    "mountCleanupConfirmed": true,
+    "receipt": {
+      "path": ".local/phase4-acceptance/owned-build22-upgrade/upgrade/installed.json",
+      "sha256": "b98e599f6ec4fa6e26104c0bba2323149c413cc302a0fb3f867e7308e18f428b"
+    }
+  },
+  "resources": {
+    "ownedNative": 1,
+    "ownedWorker": 1,
+    "ownedParentGroupAndDataBinding": true,
+    "renderedBuild22AndSavedModelObserved": true,
+    "existingFeishuRestoreThroughBundledCli": true,
+    "defaultProfileNotUsed": true,
+    "normalQuitOwnedProcesses": 0,
+    "appExitCodeUnknown": true,
+    "owningReceiptPath": "evidence/phase4/native/build22-local-resources.json",
+    "wholeRuntimeAcceptance": false
+  },
+  "followUi": {
+    "actualFutureSaveWhileUnselectedSucceeded": true,
+    "afterSaveSelected": true,
+    "afterSavePaused": true,
+    "globalPauseAndAgentOffPreserved": true,
+    "explicitUnpauseKeptSameExpiry": true,
+    "followGrantAndPolicyExpiryBound": true,
+    "historyAndNativeUnchangedBeforeModel": true,
+    "observedBy": "Root",
+    "independentCWebKitAcceptance": false
+  },
+  "reading": {
+    "windows": 1,
+    "pages": 1,
+    "messages": 0,
+    "readStartGapMs": 49952,
+    "minuteStartPassed": true,
+    "strictOneMinuteLimitMs": 60000,
+    "oldBuild20ReadStartFailureRetained": true
+  },
+  "preflight": {
+    "passed": true,
+    "physicalDeadlineMs": 1795800285613,
+    "scopeExpiresAtMs": 1795800120000,
+    "at": "2026-11-27T16:59:49.882Z"
+  },
+  "actualThisRun": {
+    "savedRestores": 1,
+    "oauthFlows": 0,
+    "identityChecks": 2,
+    "modelAttempts": 1,
+    "toolCalls": 0,
+    "externalBusinessWrites": 0,
+    "windows": 1,
+    "pages": 1,
+    "messages": 0,
+    "credentialSaves": 0,
+    "standaloneCredentialChecks": 0,
+    "codexActions": 0,
+    "retries": 0
+  },
+  "runtime": {
+    "modelStatus": "interrupted",
+    "reportedUsageComplete": false,
+    "newUnknownFrozen": 11581,
+    "observerElapsedMs": 68331,
+    "httpStatusObserved": null,
+    "httpStartedProven": false,
+    "httpNotStartedProven": false,
+    "keychainPromptSeenByOwner": null,
+    "rootStoppedViaGlobalPause": true,
+    "taskSubsequentlyCancelled": true,
+    "classification": "owner_deferred_possible_system_authorization_then_interrupted",
+    "httpOrOsRootCauseKnown": false,
+    "httpFailureClaimed": false,
+    "noBillingClaimed": false,
+    "ownerDirectedOtherWork": true,
+    "furtherApiRequestedOrRetried": false
+  },
+  "accounting": {
+    "productionModelRounds": 9,
+    "cumulativeModelAttempts": 13,
+    "productUnknownFrozenTokens": 104223,
+    "totalUnknownFrozenTokens": 123585,
+    "productReportedTokens": 0,
+    "cumulativeKnownTokens": 2627,
+    "aggregateTokenStopConsumed": 126212,
+    "globalModelCeiling": 18,
+    "globalTokenStop": 131072,
+    "remainingTokenHeadroom": 4860,
+    "logicalFeishuFlows": 20,
+    "logicalIdentity": 35,
+    "logicalFlowCeiling": 28,
+    "logicalIdentityCeiling": 40,
+    "independentAttemptRecords": 4,
+    "independentUnknownFrozenTokens": 19362,
+    "independentKnownTokens": 2627,
+    "priorProductUnknownFrozenTokens": 92642,
+    "priorTotalUnknownFrozenTokens": 112004,
+    "originalUnknownReservationsRetained": true,
+    "countsAreConservativeAttemptsNotHttpSuccesses": true,
+    "unknownIsNotProvenActualUsageOrFee": true,
+    "unusedModelSlotsDoNotGuaranteeTokenBudget": true
+  },
+  "preservation": {
+    "reportedBy": "Root saved comparison metadata",
+    "preservationPassed": true,
+    "databases": 3,
+    "tables": 33,
+    "exactTables": 21,
+    "nativeTablesExact": 7,
+    "historicalRowsPreserved": true,
+    "originalUnknownReservationsRetained": true,
+    "cleanupComplete": true,
+    "comparison": {
+      "path": ".local/phase4-acceptance/owned-build22-product-api-01/comparison.json",
+      "sha256": "2840ff4617c9489c468f945019a96b9adba13ff73f953c97284a95136f3b58e9"
+    },
+    "rowComparisonRepeatedByC": false
+  },
+  "closure": {
+    "allTasks": 11,
+    "allTasksCancelled": true,
+    "grants": 16,
+    "allGrantsRevoked": true,
+    "policyRevoked": true,
+    "groupSelected": false,
+    "groupPaused": true,
+    "globalPaused": true,
+    "agentEnabled": false,
+    "normalQuitOwnedProcesses": 0,
+    "coldEntries": 80,
+    "permissionTightenings": 6,
+    "linksPreservedWithoutFollowing": 2,
+    "copyBytesAndSourceUnchanged": true,
+    "appExitCodeUnknown": true,
+    "normalQuitObservedBy": "Root",
+    "quitMethodNotInferredByC": true,
+    "fullLifecycleOrSleepPassed": false
+  },
+  "sourceObservation": {
+    "path": ".local/phase4-acceptance/owned-build22-product-api-01/root-observation-supplement.json",
+    "sha256": "d4c4a36883d026c805a3922878feebe89fa06b011a23f2f55dc38eff68d5580f"
+  },
+  "rootOwningReferences": {
+    "installed": {
+      "path": ".local/phase4-acceptance/owned-build22-upgrade/upgrade/installed.json",
+      "sha256": "b98e599f6ec4fa6e26104c0bba2323149c413cc302a0fb3f867e7308e18f428b"
+    },
+    "before-launch.json": {
+      "path": ".local/phase4-acceptance/owned-build22-product-api-01/before-launch.json",
+      "sha256": "934934aa8e5c06f2c43f3e1784ee0a479c0d93b979a0b5b902d7bc72404f6ea5"
+    },
+    "startup.json": {
+      "path": ".local/phase4-acceptance/owned-build22-product-api-01/startup.json",
+      "sha256": "e81f3bb30ea04ad8e09989125b430affe85d810342165f529574a42a33d6f45c"
+    },
+    "restore.json": {
+      "path": ".local/phase4-acceptance/owned-build22-product-api-01/restore.json",
+      "sha256": "79bcdd5dacc2c27fabe642d83b9e0f3cd9dd18642fa1461b5ecabb0bdbd66a38"
+    },
+    "scope-baseline.json": {
+      "path": ".local/phase4-acceptance/owned-build22-product-api-01/scope-baseline.json",
+      "sha256": "12c0910da6720486d1a39fea8854c69a8fba17b5a27814277c3ac293074706b3"
+    },
+    "follow-paused.json": {
+      "path": ".local/phase4-acceptance/owned-build22-product-api-01/follow-paused.json",
+      "sha256": "2d9df392332797921f9c69c96a5c3ef2566f26f7ddaeae8ae88a86075bac7973"
+    },
+    "before-window.json": {
+      "path": ".local/phase4-acceptance/owned-build22-product-api-01/before-window.json",
+      "sha256": "b8604af7f9ea9eac69f0e73949573f326d62e05eda37e6ab0a7636f11b3900e0"
+    },
+    "window-result.json": {
+      "path": ".local/phase4-acceptance/owned-build22-product-api-01/window-result.json",
+      "sha256": "6709c2cf88222a10a1e26fa14f7172374eda070a182f1352ec4541b547f07786"
+    },
+    "actual-before-model.json": {
+      "path": ".local/phase4-acceptance/owned-build22-product-api-01/actual-before-model.json",
+      "sha256": "8c1e526395126f9c5f12569943961cf182716709a462902c4d33d69e8547d545"
+    },
+    "api-preflight.json": {
+      "path": ".local/phase4-acceptance/owned-build22-product-api-01/api-preflight.json",
+      "sha256": "f17280504221ec6d1e7cf3f56c00b3d7732c25989785294c8cd78ec63989d883"
+    },
+    "observer/api-terminal-before-cancel.json": {
+      "path": ".local/phase4-acceptance/owned-build22-product-api-01/observer/api-terminal-before-cancel.json",
+      "sha256": "95e4190be62374c031ba9b1b05c2b4a1b059686e7fec1c57c777d163d38832da"
+    },
+    "stopped-before-quit.json": {
+      "path": ".local/phase4-acceptance/owned-build22-product-api-01/stopped-before-quit.json",
+      "sha256": "741ab782628f97e61ffc1e905a7b8ac7216ff9f1c1e575f132388ee58401bfb1"
+    },
+    "after-normal-quit.json": {
+      "path": ".local/phase4-acceptance/owned-build22-product-api-01/after-normal-quit.json",
+      "sha256": "16a88c14234b8a3d9e3ac337c04e172f434eb58ab0be0222a458a451eab331df"
+    },
+    "comparison.json": {
+      "path": ".local/phase4-acceptance/owned-build22-product-api-01/comparison.json",
+      "sha256": "2840ff4617c9489c468f945019a96b9adba13ff73f953c97284a95136f3b58e9"
+    },
+    "normal-quit.json": {
+      "path": ".local/phase4-acceptance/owned-build22-product-api-01/normal-quit.json",
+      "sha256": "b3bdc03999b8f116db8729ea605f34952082f84f066e7f4ee7fe6f761dc7bac8"
+    },
+    "backup-result.json": {
+      "path": ".local/phase4-acceptance/owned-build22-product-api-01/backup-result.json",
+      "sha256": "4a665bc1388c728fc6575bf30dac2b6803b34df7e851e8a7e03fad6da1936ba5"
+    },
+    "closure.json": {
+      "path": ".local/phase4-acceptance/owned-build22-product-api-01/closure.json",
+      "sha256": "a8bb9f2a5c086ff3c4b7d99da4f28dde171cda6ec7a9b406ef05aa61eadf9e07"
+    },
+    "final-ledger-snapshot.json": {
+      "path": ".local/phase4-acceptance/owned-build22-product-api-01/final-ledger-snapshot.json",
+      "sha256": "b98a5ecfe3aabed1edab9f038d7d2b039bb21c45daa9b8645dee4a6c8cc3ddcc"
+    },
+    "normal-launch.json": {
+      "path": ".local/phase4-acceptance/owned-build22-product-api-01/normal-launch.json",
+      "sha256": "0e15b854b1cca5dea6cc8a2d3b91d0a1dd0e06d84e03132296403ffb089b95bc"
+    },
+    "data-path-binding.json": {
+      "path": ".local/phase4-acceptance/owned-build22-product-api-01/data-path-binding.json",
+      "sha256": "eb96f8777396f6c13060eae6e760f6e20bd0f099a6adc73e6110b57ab342934f"
+    }
+  },
+  "referenceNote": "Root safe projection supplies the19 run-reference hashes. C did not open raw referenced snapshots, observer contents, ledger, auth or cold data.",
+  "publicHistoricalReferences": {
+    "sealedCandidate": {
+      "path": "evidence/phase4/build22-candidate.json",
+      "sha256": "d519bb287bea778569d4e4ed6f993d5d5fbf31a7158be4b1f72536393f8b9d62",
+      "stateAtThatCutoff": "not_installed"
+    },
+    "staticPackageReview": {
+      "path": "evidence/phase4/native/build22-independent-static.json",
+      "sha256": "57b127903e69c543e334a941d976c178a6e9ef4a6602919782bb9149f2d06b33"
+    },
+    "independentApiServiceResult": {
+      "path": "evidence/phase4/independent-api-protocol-result.json",
+      "sha256": "4d3d506b0d2b9eba0146c38d672c5373fbd6d7f8346ddc723318d69738eb28d7",
+      "notNativeProductAcceptance": true
+    }
+  },
+  "boundaries": {
+    "rootAttributedRuntimeOnly": true,
+    "apiToolLoopPassed": false,
+    "realCleanUserPassed": false,
+    "fullRepresentative03CredentialUpgradePassed": false,
+    "fullLifecycleOrSleepPassed": false,
+    "noNewCredentialTestOrSave": true,
+    "goalComplete": false,
+    "wholeNativeApiPlanPassed": false,
+    "noNewProgramTestSignatureGateOrRuntimeActionsByC": true,
+    "noSourceOrGuideOrPackageChanged": true,
+    "fullCleanUserCredentialUpgradeLifecycleAndSleepUnfinished": true,
+    "noRetryOrNewPlanAuthorizedHere": true,
+    "mainComplete": false,
+    "publiclyReleased": false
+  },
+  "timing": {
+    "reference": {
+      "path": ".local/phase4-acceptance/owned-build22-product-api-01/root-timing-supplement.json",
+      "sha256": "c1cb558d4ae7755d92daa02675317da38053532ab47294f1fb62c0205efc5ae2"
+    },
+    "reportedBy": "Root fixed saved timestamps",
+    "supplementAt": "2026-11-27T17:24:24.365Z",
+    "observerTerminalAt": "2026-11-27T17:01:55.837Z",
+    "ownedZeroObservedAt": "2026-11-27T17:07:46.390Z",
+    "backupRecordedAt": "2026-11-27T17:07:46.430Z",
+    "terminalToOwnedZeroObservationMs": 350553,
+    "terminalToBackupRecordMs": 350593,
+    "legacyFiveMinuteComparisonMs": 300000,
+    "legacyFiveMinuteComparisonPassed": false,
+    "legacyFiveMinuteComparisonOverByMs": 50593,
+    "current22PlanHasNoSeparateFiveMinuteCleanupClause": true,
+    "launchToOwnedZeroObservationMs": 780777,
+    "launchToBackupRecordMs": 780817,
+    "wholeFlowCeilingMs": 1800000,
+    "wholeFlowWithin30Minutes": true,
+    "actualProcessExitTimeNotMeasured": true,
+    "appExitCodeUnknown": true,
+    "apiAcceptancePassed": false,
+    "noTerminalAnchorShift": true,
+    "notWholeLifecycleAcceptance": true
+  }
+}

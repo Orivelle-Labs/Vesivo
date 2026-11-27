@@ -359,8 +359,13 @@ export class ClientService {
   }finally{this.controllers.delete(id);}})());
  }
  updateChat(p){
-  this.requireIdentity();if(!/^oc_[A-Za-z0-9_-]+$/.test(p.chatId??'')||['selected','paused','marker'].some(k=>typeof p[k]!=='boolean')||!object(p.actions)||Object.keys(p.actions).some(k=>!ACTIONS.includes(k)||typeof p.actions[k]!=='boolean')||!['allowed','denied','revoked'].includes(p.decision)||(p.expiresAtMs!==null&&!integer(p.expiresAtMs,this.now()+1)))fail('validation','会话许可设置无效。');
+  this.requireIdentity();if(!/^oc_[A-Za-z0-9_-]+$/.test(p.chatId??'')||['selected','paused','marker'].some(k=>typeof p[k]!=='boolean')||!object(p.actions)||Object.keys(p.actions).some(k=>!ACTIONS.includes(k)||typeof p.actions[k]!=='boolean')||!['allowed','denied','revoked'].includes(p.decision)||(p.expiresAtMs!==null&&!integer(p.expiresAtMs,1)))fail('validation','会话许可设置无效。');
   const row=this.db.prepare('SELECT chat_json FROM discovered WHERE account_key=? AND chat_id=?').get(this.activeKey,p.chatId);if(!row||!supported(JSON.parse(row.chat_json)))fail('permission','不能选择未发现、未知类型或未支持的会话。');
+  if(p.expiresAtMs!==null&&p.expiresAtMs<=this.now()){
+   const previous=this.permission(p.chatId);
+   // An elapsed deadline can be retained only while explicitly withdrawing the same stored permission.
+   if(!previous||previous.expiresAtMs!==p.expiresAtMs||typeof previous.selected!=='boolean'||typeof previous.paused!=='boolean'||!object(previous.actions)||p.decision==='allowed'||p.selected&&!previous.selected||previous.paused&&!p.paused||ACTIONS.some(action=>p.actions[action]===true&&previous.actions[action]!==true))fail('validation','会话许可设置无效。');
+  }
   this.stop();const value={...p,actions:Object.fromEntries(ACTIONS.map(x=>[x,p.actions[x]===true])),revision:this.revision,source:'user_settings',approvedAtMs:this.now()};
   this.db.prepare('INSERT INTO permissions VALUES (?,?,?) ON CONFLICT(account_key,chat_id) DO UPDATE SET permission_json=excluded.permission_json').run(this.activeKey,p.chatId,JSON.stringify(value));
   if(!p.selected||p.decision!=='allowed'||!p.actions.read_context)this.revokeAll(p.chatId);this.changed();
