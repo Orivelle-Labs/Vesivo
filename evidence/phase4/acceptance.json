@@ -28,7 +28,7 @@
     "macos15ActuallyTested": false,
     "publicReleaseAuthorized": false
   },
-  "status": "build23_native_api_and_tray_restore_subitems_passed_remaining_release_gates_open",
+  "status": "build23_api_and_menu_passed_current_codex_startup_failed_managed_preferences_sync_log_query_failed",
   "version": "1.0.0",
   "buildNumber": "23",
   "architecture": "arm64",
@@ -41,7 +41,7 @@
     "runtimeBlockingOpen": 1,
     "scope": "Current23 source/final signed artifact and limited saved execution independently reviewed; native API actual tool loop passed, A saved-row/accounting review0. GUI/OS/Keychain/cold facts remain Root-attributed. Complete release review remains false.",
     "finalSignedArtifactReviewed": true,
-    "runtimeBlockingReason": "Native API two complete-usage rounds and actual memory tool loop now passed. Isolated Codex startup remains unresolved; other release gates remain incomplete.",
+    "runtimeBlockingReason": "Current approved Native diagnostic reached fixed SDK startup with matching e1c3 precheck; SDK returned managed_preferences_sync/exit1 in45ms, confirmed exited/group empty. Runtime version not observed. Scoped log query exited64 without retained error text or denial records, so platform rejection cause unproven. Installed23 Codex tool loop and full release remain incomplete.",
     "savedRealAttemptIndependentReview": {
       "path": "evidence/phase4/upgrade/build12-real-acceptance-independent.json",
       "sha256": "256449db63b48ae8585547b707ec3a2df7a0bcb33d39ddac7462ab039c204e02"
@@ -394,12 +394,53 @@
     "currentMenuSavedMetadataAndMappingReview": {
       "path": "evidence/phase4/native/build23-menu-saved-mapping-review.json",
       "sha256": "d5d049f0c1b2d7ddc4d6899e14e6c40125256c349f1835adf6895a19103904fb"
-    }
+    },
+    "codexDiagnosticPreparation": {
+      "path": "evidence/phase4/codex-startup-observation-preparation.json",
+      "sha256": "0567bdf9d572953819fa26cb5ff778c743bc3d6d796a3d3e8ed558c638dac80f"
+    },
+    "codexDiagnosticPreparationMappingReview": {
+      "path": "evidence/phase4/codex-startup-observation-review.json",
+      "sha256": "b993a1da458710f7ccb50d344ce7c6ad200964e8a49048df36637b7d9bb67786"
+    },
+    "codexDiagnosticDispatchMappingReview": {
+      "path": "evidence/phase4/codex-startup-observation-dispatch-review.json",
+      "sha256": "c6370a0182df2efbf900a75631b8b348c60637ca160e92b511a3cc1b27799c47"
+    },
+    "codexDiagnosticActualSavedReview": {
+      "path": "evidence/phase4/codex-startup-observation-result-review.json",
+      "sha256": "a4cac3b0b2162cd31420e96bf4b6e9322e33ae4b8d277a03ff907d54011ae12c"
+    },
+    "codexDiagnosticActualPublicMappingReview": {
+      "path": "evidence/phase4/codex-startup-observation-public-review.json",
+      "sha256": "a8ec3886a216647db19c9769b52e0949e90ff808257c541e928cfc19ae2ccdcf"
+    },
+    "currentCodeIdentitySourceReview": {
+      "path": "evidence/phase4/codex-code-identity-source-review.json",
+      "sha256": "f41f843dee3b3f3eda699ea0e81e3ddedf52ae277d0295e39c3563eb94c224a0"
+    },
+    "currentCodeIdentityExecutionReview": {
+      "path": "evidence/phase4/codex-code-identity-result-review.json",
+      "sha256": "c73c2b1b7df1667fc9284331748717eebd43b211aa3b95e9f976cb5215bc418a"
+    },
+    "currentCodeIdentityPublicMappingReview": {
+      "path": "evidence/phase4/codex-code-identity-public-review.json",
+      "sha256": "9adf84f5b1eb745e3c42b15aea6e6fa489948af0fc8646dfcd311f3b140941c7"
+    },
+    "currentStartupSourceReview": {
+      "path": "evidence/phase4/codex-current-startup-source-review.json",
+      "sha256": "750c2b991e5d6c622af74eb4c19ca2d10e414920b419ca495a00c543c0cb72d0"
+    },
+    "currentStartupObservationExecutionReview": {
+      "path": "evidence/phase4/codex-current-startup-observation-result-review.json",
+      "sha256": "60c9d61a83ef3870c94be7af990d2eb063a6c1a63fd2bbd44a4b683b483c39ac"
+    },
+    "currentStartupObservationIndependentReviewPending": false
   },
   "actualCalls": {
     "model": 16,
     "feishu": 22,
-    "codex": 9,
+    "codex": 13,
     "keychain": 10,
     "appleSubmissions": 0,
     "productionModelAttempts": 12,
@@ -752,13 +793,25 @@
       "sources": [],
       "evidence": [
         "evidence/phase4/build11-codex-managed-sync-failure.json",
-        "evidence/phase4/codex-isolation-compatibility-source.json"
+        "evidence/phase4/codex-isolation-compatibility-source.json",
+        "evidence/phase4/codex-startup-observation-preparation.json",
+        "evidence/phase4/codex-startup-historical-sdk-identity.json",
+        "evidence/phase4/codex-startup-observation-dispatch-block.json",
+        "evidence/phase4/codex-startup-observation-result.json",
+        "evidence/phase4/codex-code-identity-result.json",
+        "evidence/phase4/codex-current-startup-observation-result.json"
       ],
-      "observed": "No build23 Codex action; last11 startup managed_preferences_sync failed. Fixed official source review found no applicable policy-preserving user-config bypass; actual platform cause still unobserved.",
+      "observed": "Current standalone Native diagnostic, not installed23 product acceptance: fixed e1c3 precheck1, SDK child1 reported managed_preferences_sync/exit1 in45ms, exited/group empty. Runtime version not observed; log command1 exited64 with no denial records and no retained error text. Logical stages13; models/login/OAuth0. Last installed-product SDK attempt remains build11; current signed-product Codex tool loop not_run.",
       "lastActualBuildNumber": "11",
       "currentBuildNumber": "23",
       "currentBuildRetestStatus": "not_run",
-      "newCurrentBuildModelCalls": 0
+      "newCurrentBuildModelCalls": 0,
+      "latestPreparationStatus": "current_sdk_started_managed_preferences_sync_log_query_failed",
+      "latestStandaloneDiagnostic": {
+        "path": "evidence/phase4/codex-current-startup-observation-result.json",
+        "sha256": "a1e671f3eb7c72e606026c25de6b4381ec14c022f5b8fef7a691cb1e68f75b62"
+      },
+      "latestDiagnosticIsInstalledProductRun": false
     },
     {
       "id": "upgrade",
@@ -921,10 +974,10 @@
     }
   ],
   "actualCallCounting": {
-    "asOf": "2026-11-30T02:23:18.186Z",
+    "asOf": "2026-11-30T06:13:07.256Z",
     "model": "Twelve product attempts plus four independent records = conservative16/18, not successful HTTP count. Latest two product calls have full1714+1969 usage.",
     "feishu": "Twenty-two cumulative logical flows; latest saved restore1/OAuth0 and two identity checks. These are not network request totals.",
-    "codex": "Prior shared2 + old owned detection/login2 + this approval three file/code checks and two failed login flows5 =9 logical setup stages; no HTTP/inference count.",
+    "codex": "Prior11 logical stages plus current approved fixed SDK code check1 and SDK child1 =13. Child reported managed_preferences_sync/exit1 and confirmed group empty; runtime version not observed. One scoped log command exited64 without records. Models/login/OAuth0; scope closed, no retry allowance.",
     "keychain": "Ten explicit logical credential-check stages: prior8, owner-requested local prefix comparison9, and owner-initiated GUI check10 after saving the replacement. Root triggered no additional read in correction.",
     "logicalIdentityAllowance": 40,
     "logicalIdentitySlotsReserved": 39,
@@ -1124,6 +1177,19 @@
       "credentialSaveOrCheckCommands": 0,
       "externalBusinessWrites": 0,
       "physicalSleepWake": "not_run"
+    },
+    "codexBeforeStartupObservation": "Prior shared2 + old owned detection/login2 + this approval three file/code checks and two failed login flows5 =9 logical setup stages; no HTTP/inference count.",
+    "currentCodexDiagnostic": {
+      "path": "evidence/phase4/codex-startup-observation-result.json",
+      "sha256": "675ac03637a71253437d0969f617467c210d68a816029e447fd76b401de991ef"
+    },
+    "currentCodeIdentity": {
+      "path": "evidence/phase4/codex-code-identity-result.json",
+      "sha256": "b4d75be033b25a94f9ac3cfbd21ac366450a468439d93dd6b002db36729799db"
+    },
+    "currentStartupObservation": {
+      "path": "evidence/phase4/codex-current-startup-observation-result.json",
+      "sha256": "a1e671f3eb7c72e606026c25de6b4381ec14c022f5b8fef7a691cb1e68f75b62"
     }
   },
   "modelAllowance": {
@@ -3482,5 +3548,41 @@
   "currentMenuRestoreActual": {
     "path": "evidence/phase4/native/build23-menu-restore-result.json",
     "sha256": "790d0e7b2b6c4c34247331bad4c1614c25ba4c5ce1d828a3292e9ce458074bb8"
+  },
+  "currentCodexDiagnosticPreparation": {
+    "path": "evidence/phase4/codex-startup-observation-preparation.json",
+    "sha256": "0567bdf9d572953819fa26cb5ff778c743bc3d6d796a3d3e8ed558c638dac80f"
+  },
+  "currentCodexDiagnosticDispatch": {
+    "path": "evidence/phase4/codex-startup-observation-dispatch-block.json",
+    "sha256": "96470694b9f4cd300ce4dccbfadcb4304eb6126e78629dc03928c1651153a462"
+  },
+  "currentCodexDiagnosticActual": {
+    "path": "evidence/phase4/codex-startup-observation-result.json",
+    "sha256": "675ac03637a71253437d0969f617467c210d68a816029e447fd76b401de991ef"
+  },
+  "currentCodeIdentityPreparation": {
+    "path": "evidence/phase4/codex-code-identity-preparation.json",
+    "sha256": "ee12303704302c2ef5f19d07f2975e8f7ab40f6535129d6cbe7a6f9f6370dbb1"
+  },
+  "currentCodeIdentityActual": {
+    "path": "evidence/phase4/codex-code-identity-result.json",
+    "sha256": "b4d75be033b25a94f9ac3cfbd21ac366450a468439d93dd6b002db36729799db"
+  },
+  "currentCodeIdentitySourceComparison": {
+    "path": "evidence/phase4/codex-current-source-comparison.json",
+    "sha256": "5f21a91c0592e3d9e3aa927ceb37c4c39fb1e9acd28db4b850c0f409fe0d17d3"
+  },
+  "currentStartupObservationPreparation": {
+    "path": "evidence/phase4/codex-current-startup-preparation.json",
+    "sha256": "c8564ad0620033458b4a19a6c48e455a10aa37590b407b3dd0bce9bc3ed1ac45"
+  },
+  "currentStartupObservationActual": {
+    "path": "evidence/phase4/codex-current-startup-observation-result.json",
+    "sha256": "a1e671f3eb7c72e606026c25de6b4381ec14c022f5b8fef7a691cb1e68f75b62"
+  },
+  "currentStartupLogCommandReview": {
+    "path": "evidence/phase4/codex-current-log-command-review.json",
+    "sha256": "4bb2641cef0f6e8b1616cc3b73eabea7dde97e4af9cb0075935b8e3f9d7b57e5"
   }
 }

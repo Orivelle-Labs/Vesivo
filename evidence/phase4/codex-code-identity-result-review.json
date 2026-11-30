@@ -1,0 +1,20 @@
+{
+  "schemaVersion": 1,
+  "phase": 4,
+  "at": "2026-11-30T05:18:41.133Z",
+  "status": "limited_saved_code_identity_execution_review_passed",
+  "blockingOpen": 0,
+  "reviewer": "B; not the author or operator",
+  "result": {
+    "path": "evidence/phase4/codex-code-identity-result.json",
+    "sha256": "b4d75be033b25a94f9ac3cfbd21ac366450a468439d93dd6b002db36729799db"
+  },
+  "privateReview": {
+    "path": ".local/codex-code-identity/execution-independent-review.json",
+    "sha256": "608bc694c81d8646b60f3d7c69ca4152a8b3be294101488c6af82f8bd5a99274"
+  },
+  "scope": "Six saved receipts and frozen source contract, no SDK/host/ledger reading or target rerun; actual session95120 and process outcome Root-attributed",
+  "runtimeVersionVerified": false,
+  "newSdkExecutions": 0,
+  "wholeReleaseAcceptance": false
+}

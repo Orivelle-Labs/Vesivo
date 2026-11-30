@@ -1,0 +1,39 @@
+{
+  "schemaVersion": 1,
+  "phase": 4,
+  "status": "limited_current_startup_source_and_operator_review_passed",
+  "at": "2026-11-30T06:02:48.613Z",
+  "reviewer": "B; not author of Native/Root operators",
+  "blockingOpen": 0,
+  "privateReview": {
+    "path": ".local/codex-current-startup-observation-preparation/independent-source-review.json",
+    "sha256": "42d1cae0862a33411f346fb629f1c6c4b7c8169c700cd18f87fdca35bafa550a"
+  },
+  "plan": {
+    "path": "docs/phase4/native/codex-current-startup-observation-plan.md",
+    "sha256": "46ddb89b3410e185024ba841fcc1f24cdbdc2d102fa95298324831909e32398b"
+  },
+  "producer": {
+    "path": ".local/codex-current-startup-observation-preparation/sealed-producer-v2",
+    "sha256": "07eed33b21d0c6739852eb6cd1069a96f362e5098faa28072cbafde766f12e93"
+  },
+  "launcher": {
+    "path": ".local/codex-current-startup-observation-preparation/launch-approved.mjs",
+    "sha256": "0aa2d99c9e27cede5f798c8c3530e36f9274969bf1cefd67a0f3b821bf6f5bc0"
+  },
+  "collector": {
+    "path": ".local/codex-current-startup-observation-preparation/collect-approved-logs.mjs",
+    "sha256": "9b0a8b21bacf5ef0c5b3bc9c6de119aae3437ce146da151e002b5a227ae5c3c8"
+  },
+  "scope": "Pinned Native delta, preserved production sources and pure blocks, author test/log attribution, Root compile/sealed copy and bounded operator deltas; no runtime or SDK reenactment",
+  "findingClosed": "CURRENT-OBSERVATION-DEADLINE-01",
+  "newPreSpawnStrictBudgetMs": 20000,
+  "unchangedSdkWindowMs": 30000,
+  "unchangedOuterWindowMs": 60000,
+  "kernelOrOsSuspendHardCancellationProven": false,
+  "uniqueCurrentPureTargets": 3,
+  "overlappingRechecksNotAdded": true,
+  "newSdkPolicyLogModelActions": 0,
+  "sourceReviewNotOwnerAuthorization": true,
+  "wholeReleaseAcceptance": false
+}

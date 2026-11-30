@@ -1,0 +1,32 @@
+{
+  "schemaVersion": 1,
+  "phase": 4,
+  "at": "2026-11-30T04:25:56.352Z",
+  "status": "limited_saved_mapping_review_passed",
+  "reviewer": "A; not the author of dispatch result or parent-HOME clarification",
+  "blockingOpen": 0,
+  "reviewedResult": {
+    "path": "evidence/phase4/codex-startup-observation-dispatch-block.json",
+    "sha256": "96470694b9f4cd300ce4dccbfadcb4304eb6126e78629dc03928c1651153a462"
+  },
+  "clarificationProposal": {
+    "path": "docs/phase4/native/codex-startup-parent-environment-clarification.md",
+    "sha256": "9baa1d97729f302f38c155ad07ed88f430563cac3b5b3d95f200e61d8fa301f8"
+  },
+  "privateReview": {
+    "path": ".local/codex-startup-observation/reviews/dispatch-mapping-independent.json",
+    "sha256": "5f93bc719cb3b3bb3d0cfdc669a5b0fd5b74eae5adf01a9606525460e1236225"
+  },
+  "scope": "13 saved input hashes, approval/scope distinction, immutable original plan, source-only/pure environment evidence, public/current/historical matrix mapping; no new runtime or host observation",
+  "facts": {
+    "originalOneFileOneStartupOneLogApproved": true,
+    "notDispatched": true,
+    "actualCountersUnchanged": true,
+    "childOwnedEnvironmentSourceAndPureOnly": true,
+    "fullyOwnedParentManagementSemantics": "not_established",
+    "fullyOwnedParentCandidateNotExecuted": true,
+    "parentHomeProposalRequiresExplicitOwnerDecisionAndAutomaticReview": true
+  },
+  "attribution": "Rejection responses and no-dispatch facts are attributed to Root saved extraction/observation. A did not inspect sessions or runtime directories, run the producer, inspect the installed SDK or query host policy/logs.",
+  "wholeReleaseAcceptance": false
+}

@@ -1,0 +1,42 @@
+{
+  "schemaVersion": 1,
+  "sourceCommit": "b9fe09e",
+  "files": [
+    {
+      "path": "src-tauri/src/codex.rs",
+      "sha256": "2bf0c5a30581e1276fd937c9c5fcf78c7dec9635d3480b2bc6bb2783ddb06c5a"
+    },
+    {
+      "path": "src-tauri/src/codex_owned.rs",
+      "sha256": "948f92d6545f05d851c28f8d245f6a8a6648f3c72050b7b8f4eac3cc8ea8ec26"
+    },
+    {
+      "path": "src-tauri/src/codex_policy.rs",
+      "sha256": "3caf8ee8c5764d11de531984d1e880cec49efc8b32f1dfd8e24a6d0e62b8d984"
+    },
+    {
+      "path": "src-tauri/src/codex_sandbox.rs",
+      "sha256": "27a09e5effe8869c35f30107249af0060f76aa3860d1893721216f2ffb23c833"
+    },
+    {
+      "path": "src-tauri/src/codex_installation.rs",
+      "sha256": "d758e347726acf8a13ff0ad39dc7a14f46ed0e5b789165f479b504396e3e26ab"
+    },
+    {
+      "path": "src-tauri/src/external_runtime.rs",
+      "sha256": "418ca6e74030045ad22e618ed625d89f2b94c3d5c99445f9bfafaecbe1428299"
+    },
+    {
+      "path": "src-tauri/instructions/vesivo-codex-v1.md",
+      "sha256": "c6fb99a2852d7fb0826a2153be5c049e9892a3e8505d4fbe2d05f6299c7f4218"
+    },
+    {
+      "path": "docs/phase4/native/codex-current-startup-observation-plan.md",
+      "sha256": "46ddb89b3410e185024ba841fcc1f24cdbdc2d102fa95298324831909e32398b"
+    },
+    {
+      "path": "src-tauri/Cargo.toml",
+      "sha256": "e7ebea42a76c7103f28a663063ba8e3929016b779a413c5b48a5b17b3712f135"
+    }
+  ]
+}

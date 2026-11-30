@@ -1,0 +1,276 @@
+{
+  "schemaVersion": 1,
+  "phase": 4,
+  "status": "offline_prepared_not_executed_or_authorized",
+  "at": "2026-11-30T03:42:18.276Z",
+  "sourceCommit": "e2c6a67838a749468d960dfa0575018308dd5130",
+  "plan": {
+    "path": "docs/phase4/native/codex-startup-observation-plan.md",
+    "sha256": "7b290c576e6980c0cc51f9aab2bcabd32e0b4bc54c322d30697e0085a9884512"
+  },
+  "sources": [
+    {
+      "path": "test/phase4/codex-observation-events.test.mjs",
+      "sha256": "04e2a7a83556d0cc547746a617727eb39e92b757fb63c502aa738870a33ebbbe"
+    },
+    {
+      "path": "test/phase4/codex-observation-query.test.mjs",
+      "sha256": "f892acec64d5ea3a1320f4c49044f350906af452f6e4ca9686e994a6018bf53e"
+    },
+    {
+      "path": "tools/phase4/codex-observation-events.mjs",
+      "sha256": "78a22f7911cc7815d1b3195111412c07c4928a850c5fc97137ab199e6c29078c"
+    },
+    {
+      "path": "tools/phase4/codex-observation-native/Cargo.lock",
+      "sha256": "435deab6dc259c5ce88b6689a54a41db83f0803b7dad92e6a92970ddad603b7d"
+    },
+    {
+      "path": "tools/phase4/codex-observation-native/Cargo.toml",
+      "sha256": "8605eb03ed365f380ff494d869c82a3b3e3b2684a77a043f0e38c4094f765680"
+    },
+    {
+      "path": "tools/phase4/codex-observation-native/README.md",
+      "sha256": "c41bec8389a9d9691de6d2f02976aeada48211d0b1c0a4b9511a97eb837714c1"
+    },
+    {
+      "path": "tools/phase4/codex-observation-native/build.rs",
+      "sha256": "5e7c40405691b628a42beda5e14465c1d4ebae1c22fe8c620f709237955dd0a7"
+    },
+    {
+      "path": "tools/phase4/codex-observation-native/source-pins.json",
+      "sha256": "67ce023e1a3db44b779a6a954ab6d5cff8fc7398de8a413312032826b14fe678"
+    },
+    {
+      "path": "tools/phase4/codex-observation-native/src/main.rs",
+      "sha256": "52009b1760edf71d2568e8c9b3a17ee90a5299950dad24ba4689cb7fedcb3568"
+    },
+    {
+      "path": "tools/phase4/codex-observation-native/src/production_support.rs",
+      "sha256": "6b43bfde012caef355368fd6c463062699dcbdfec6cc71c26a989705a13e4d2d"
+    },
+    {
+      "path": "tools/phase4/codex-observation-query.mjs",
+      "sha256": "b030fa4fd9466b1486b2afd07100e6c47071232c96974afa33eafd699c64da6b"
+    }
+  ],
+  "productionSourcePins": [
+    {
+      "path": "src-tauri/src/codex.rs",
+      "sha256": "2bf0c5a30581e1276fd937c9c5fcf78c7dec9635d3480b2bc6bb2783ddb06c5a"
+    },
+    {
+      "path": "src-tauri/src/codex_owned.rs",
+      "sha256": "948f92d6545f05d851c28f8d245f6a8a6648f3c72050b7b8f4eac3cc8ea8ec26"
+    },
+    {
+      "path": "src-tauri/src/codex_policy.rs",
+      "sha256": "3caf8ee8c5764d11de531984d1e880cec49efc8b32f1dfd8e24a6d0e62b8d984"
+    },
+    {
+      "path": "src-tauri/src/codex_sandbox.rs",
+      "sha256": "27a09e5effe8869c35f30107249af0060f76aa3860d1893721216f2ffb23c833"
+    },
+    {
+      "path": "src-tauri/src/codex_installation.rs",
+      "sha256": "d758e347726acf8a13ff0ad39dc7a14f46ed0e5b789165f479b504396e3e26ab"
+    },
+    {
+      "path": "src-tauri/src/external_runtime.rs",
+      "sha256": "418ca6e74030045ad22e618ed625d89f2b94c3d5c99445f9bfafaecbe1428299"
+    },
+    {
+      "path": "src-tauri/instructions/vesivo-codex-v1.md",
+      "sha256": "c6fb99a2852d7fb0826a2153be5c049e9892a3e8505d4fbe2d05f6299c7f4218"
+    },
+    {
+      "path": "docs/phase4/native/codex-startup-observation-plan.md",
+      "sha256": "7b290c576e6980c0cc51f9aab2bcabd32e0b4bc54c322d30697e0085a9884512"
+    },
+    {
+      "path": "src-tauri/Cargo.toml",
+      "sha256": "e7ebea42a76c7103f28a663063ba8e3929016b779a413c5b48a5b17b3712f135"
+    }
+  ],
+  "extractedPureBlocks": [
+    {
+      "anchor": "pub const VERSION:",
+      "sha256": "b81c0a884ab140870280dfb64dd08221592de641862baa92e8d8f930337eea9d"
+    },
+    {
+      "anchor": "const EXECUTABLE:",
+      "sha256": "345c4a4b0fc9a83a00c62a28a39c956e0152f29126a0b6096a31ae7310615132"
+    },
+    {
+      "anchor": "const PLANNER_EFFORT:",
+      "sha256": "08e457bce6f638c829e3663663a3df810801e2db690122b8947ecdc267ee99d5"
+    },
+    {
+      "anchor": "fn unsupported()",
+      "sha256": "61d72191b8516d34ed51be996c278f14c03ec35865244e27cf205aa62c4bbd6f"
+    },
+    {
+      "anchor": "fn unsupported_stage(",
+      "sha256": "0ce83a747bc521045ab7332f1723116ebffb291fc6a8fcad7ca6ddf248c9619f"
+    },
+    {
+      "anchor": "#[derive(Clone, Copy)]\npub(crate) enum ProtocolReason",
+      "sha256": "498fb385a11016553b0aa1a05b1ba47393434734fb0c44973d18fdade81d2f06"
+    },
+    {
+      "anchor": "pub(crate) fn protocol_error(",
+      "sha256": "bbd72a67ba1d0752afc201f5b58af841e5fd1dca082d13f50325986c635115a9"
+    },
+    {
+      "anchor": "fn storage(",
+      "sha256": "3a806e217f653a63c4ac9e45cf532c8bcb51e85dcbd59f319eb999176cf177c0"
+    },
+    {
+      "anchor": "pub(crate) fn invalid(",
+      "sha256": "5ed688f38bdd512eb818b46ff4383ffd762a70a8cb45b43e719adc153b6536a9"
+    },
+    {
+      "anchor": "pub fn valid_model(",
+      "sha256": "4cf36c44e7e7f64f61b14b8565051c274c3211bffe5141704b6459922167276f"
+    },
+    {
+      "anchor": "fn write_private(",
+      "sha256": "4d445d0a6e9002efec96cb465440ce98ad626b05e06075d5d7f22ed555d5985d"
+    },
+    {
+      "anchor": "const DISABLED_FEATURES:",
+      "sha256": "ea7fb95dabd1167ad24f335c065676fc0f4eea6cd4740704d4d3b8d222c9e701"
+    },
+    {
+      "anchor": "fn profile_settings(",
+      "sha256": "c59de4dd0888f3bf119b80a322c3370bbc4ff538a027364b9d508aecdf643c52"
+    },
+    {
+      "anchor": "fn sanitized_catalog(",
+      "sha256": "f81b64aea134418da0aac36043c98f847d2db0478d5440faf47d348831acc57d"
+    },
+    {
+      "anchor": "fn startup_arguments(",
+      "sha256": "495efb25ce0bebf6d5cb4fbf1c031c154491513ea14ae045cc6b531c1d8c5e42"
+    },
+    {
+      "anchor": "fn hash_binary(",
+      "sha256": "e6d9576546b44ac0b764cb6b3ea888b278670aef192e607c9de5f280ea0f149e"
+    },
+    {
+      "anchor": "#[derive(Clone, Copy, Debug, PartialEq, Eq)]\nenum StartupFailureClass",
+      "sha256": "34b02fb14df3c769137363017d9ed9e79cc4bb5849d8e25cd0b7d613ab95c254"
+    }
+  ],
+  "producer": {
+    "path": ".local/codex-startup-observation/root-build/debug/vesivo-codex-startup-observation",
+    "sha256": "a001b579bda16b371f7f48628e1e7d9b959eb07e66a1f2be3a0d41dae34024f1",
+    "bytes": 2838592,
+    "executed": false,
+    "compiledProjectRoot": "current release worktree; exact path retained in private build receipt"
+  },
+  "collector": {
+    "path": ".local/codex-startup-observation/collect-approved-logs.mjs",
+    "sha256": "0b13295ee598a2c191a86f32ff7da391e9fe698b21c628d7aa02d6b708b5f7bd"
+  },
+  "checks": {
+    "uniqueNewPureTargets": 10,
+    "passed": 10,
+    "failed": 0,
+    "skipped": 0,
+    "attribution": {
+      "native": 2,
+      "events": 6,
+      "query": 2
+    },
+    "overlappingNarrowRechecksNotAddedToUnique": true,
+    "firstAuthorFormatCompileAndSourceFindingsRetained": true,
+    "rootCompile": {
+      "path": ".local/codex-startup-observation/root-build-result.json",
+      "sha256": "11dc424e09944681a6ef0d932890fd985ad95b57016723b111a6bd5d8be69611"
+    },
+    "rootQueryFirst2": {
+      "path": ".local/codex-startup-observation/query-first-test-result.json",
+      "sha256": "e1f8626e35b4d31d6c3707ae6d402b6365e2e8a5a1d39eb1ac4f784971cf3f6c"
+    },
+    "collectorSyntaxOnly": true
+  },
+  "independentReviews": [
+    {
+      "path": ".local/codex-startup-observation/reviews/native-independent.json",
+      "sha256": "7058a0aa5822d687cc2afdbf7981f8853d322c3293be74e36e3b5ab91694889c"
+    },
+    {
+      "path": ".local/codex-startup-observation/reviews/events-independent.json",
+      "sha256": "d04bf393719516ff81ed74b87dd433f5af319a90bb3083369ea43b9bfb4d6b32"
+    },
+    {
+      "path": ".local/codex-startup-observation/reviews/query-independent.json",
+      "sha256": "4e98ec8bea7f84ce7c453456ce87963a1ef328a45c3fb58d2118f7913dcabfc3"
+    },
+    {
+      "path": ".local/codex-startup-observation/reviews/collector-independent.json",
+      "sha256": "293c284eca0921ab130417b9c3989b27eb047af43b38978e99c044fcfc0d9aaa"
+    }
+  ],
+  "scope": {
+    "newSdkFileDetections": 0,
+    "newSdkProcesses": 0,
+    "newHostPreferenceApiChecks": 0,
+    "newSystemLogDataQueries": 0,
+    "logToolHelpRead": true,
+    "newKeychainCommands": 0,
+    "newModels": 0,
+    "newFeishu": 0,
+    "newOAuth": 0,
+    "newExternalBusinessWrites": 0,
+    "installedAppOrDmgChanged": false,
+    "osFrameworkIoInstrumented": false,
+    "operatorInitiatedCountsOnly": true
+  },
+  "historicalSdkIdentity": {
+    "path": "evidence/phase4/codex-startup-historical-sdk-identity.json",
+    "sha256": "b098d28f3ff69dd8382af96cc2366787fc640b560c2bfa107c5ddd5e259faafd"
+  },
+  "actualExecution": {
+    "authorized": false,
+    "ownerRecordsPresent": false,
+    "newFileDetectionProposed": 1,
+    "newSdkStartupAttemptProposed": 1,
+    "sdkChildAttemptsMaximum": 1,
+    "sdkDurationMsMaximum": 30000,
+    "logQueriesMaximum": 1,
+    "logQueryOuterWindowMsMaximum": 31000,
+    "logQueryTimeoutMsMaximum": 5000,
+    "logOutputBytesMaximum": 1048576,
+    "sdkLogicalStagesBefore": 9,
+    "sdkLogicalStagesProposedMaximum": 11,
+    "oldFileCheckSlotsRemaining": 0,
+    "oldClosedScopeNotReused": true,
+    "login": 0,
+    "oauth": 0,
+    "models": 0,
+    "policyMetadataAndTwoForcedBooleansNeedExplicitApproval": true,
+    "preferenceValuesOrHostConfigurationReuse": false
+  },
+  "realAccountingUnchanged": {
+    "models": 16,
+    "modelCeiling": 18,
+    "knownTokens": 6310,
+    "unknownFrozen": 135166,
+    "tokenStop": 163840,
+    "headroom": 22364,
+    "feishuFlows": 22,
+    "identity": 39
+  },
+  "codexRealAcceptancePassed": false,
+  "actualPlatformFailureCause": "unobserved",
+  "wholeReleaseComplete": false,
+  "mainMerged": false,
+  "publiclyReleased": false,
+  "preparationMappingIndependentReview": {
+    "path": "evidence/phase4/codex-startup-observation-review.json",
+    "sha256": "b993a1da458710f7ccb50d344ce7c6ad200964e8a49048df36637b7d9bb67786"
+  },
+  "reviewBindingAddedByRootAfterFixedInputReview": true
+}

@@ -1,0 +1,127 @@
+{
+  "schemaVersion": 1,
+  "phase": 4,
+  "at": "2026-11-30T04:32:26.164Z",
+  "status": "stopped_sdk_file_binding_changed_before_sdk_startup",
+  "plan": {
+    "path": "docs/phase4/native/codex-startup-observation-plan.md",
+    "sha256": "7b290c576e6980c0cc51f9aab2bcabd32e0b4bc54c322d30697e0085a9884512"
+  },
+  "preparation": {
+    "path": "evidence/phase4/codex-startup-observation-preparation.json",
+    "sha256": "0567bdf9d572953819fa26cb5ff778c743bc3d6d796a3d3e8ed558c638dac80f"
+  },
+  "parentHomeOwnerApproval": {
+    "path": ".local/codex-startup-observation/parent-home-owner-approval.json",
+    "sha256": "fce8ba21402c62f5d4899e31c28b6c2105168e1c9602c6c3eff22f11c0543c39"
+  },
+  "ownerReportedMachineManagement": {
+    "value": "no forced management policy",
+    "attribution": "owner_statement_not_os_measurement",
+    "record": {
+      "path": ".local/codex-startup-observation/owner-management-environment-statement.json",
+      "sha256": "6e8e850b1449afc61c5e0fb6d4175866a0906ad4ecd52995414d862bdabb5b9f"
+    }
+  },
+  "producer": {
+    "sha256": "a001b579bda16b371f7f48628e1e7d9b959eb07e66a1f2be3a0d41dae34024f1",
+    "invocations": 1,
+    "exitCode": 0,
+    "elapsedMs": 11201,
+    "receiptSaved": true
+  },
+  "sdkCodeCheck": {
+    "fixedExecutable": "/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex",
+    "expectedSha256": "3b6d00deea5fabc50ad34be1872b8e4ead1638d23c68fabb7837edc07f0cf1e0",
+    "comparison": "different",
+    "fileDetectionCount": 1,
+    "actualCurrentHashPersisted": false,
+    "currentRuntimeVersionVerified": false,
+    "updateOrTamperingCause": "not_established",
+    "historicalExpectedIdentityNotRewritten": true
+  },
+  "outcome": {
+    "errorClass": "sdk_file_binding_changed",
+    "sdkChildCreated": false,
+    "spawnMetadata": null,
+    "managementMetadataOrForcedBooleansReached": false,
+    "logQueryEligible": false,
+    "logQueryAttempted": false,
+    "executionBindingPresent": false,
+    "runFiles": [
+      "producer-result.json",
+      "startup-reservation.json"
+    ],
+    "cleanupSignalsNeeded": false
+  },
+  "newCounts": {
+    "producerInvocations": 1,
+    "fixedSdkFileDetections": 1,
+    "sdkProcesses": 0,
+    "sdkVersionProcesses": 0,
+    "policyApiChecks": 0,
+    "logDataQueries": 0,
+    "models": 0,
+    "tools": 0,
+    "feishuFlows": 0,
+    "identities": 0,
+    "oauth": 0,
+    "keychainCommands": 0,
+    "externalBusinessWrites": 0,
+    "appStarts": 0
+  },
+  "privateReceipts": {
+    "dispatch": {
+      "path": ".local/codex-startup-observation/dispatch.json",
+      "sha256": "ac3ae04914e82668e1b2d6b374685e66ad6bf14b7825470ca0ce9e32f14ffdea"
+    },
+    "startupReservation": {
+      "path": ".local/codex-startup-observation/run-01/startup-reservation.json",
+      "sha256": "addf761ed20b5b14004e1b829c1c4103ffbdccbd871f9a028aad6ffc89edef9f"
+    },
+    "invocation": {
+      "path": ".local/codex-startup-observation/producer-invocation-result.json",
+      "sha256": "4cd433f90387f27e0ffa6dda6c9875f4addf0e45bbcbd90b6b9993ad67af8fa5"
+    },
+    "result": {
+      "path": ".local/codex-startup-observation/run-01/producer-result.json",
+      "sha256": "e2500f29e226542207217631c4e043047dcee409ced22ddc8fd6c6b939b12f55"
+    }
+  },
+  "accounting": {
+    "logicalCodexPreparationStagesBefore": 9,
+    "logicalCodexPreparationStagesNow": 10,
+    "addedLogicalStage": "one code-file detection; not an SDK process or model request",
+    "modelAttempts": 16,
+    "modelCeiling": 18,
+    "knownTokens": 6310,
+    "unknownFrozen": 135166,
+    "tokenStopThreshold": 163840,
+    "tokenHeadroom": 22364,
+    "feishuFlows": 22,
+    "feishuFlowCeiling": 28,
+    "identities": 39,
+    "identityCeiling": 40,
+    "modelAccountingUnchanged": true
+  },
+  "hostConfigurationProtection": {
+    "normalHomeOnlyInApprovedParentEnvironment": true,
+    "parentEnvironmentInheritedVariablesCleared": true,
+    "sdkChildEnvironmentWouldBeProductionOwnedEnvClearButNotReached": true,
+    "explicitHostConfigurationReadWriteLogicNotReached": true,
+    "osFrameworkInternalIoInstrumented": false,
+    "hostConfigurationBeforeAfterCompared": false,
+    "installedAppOrDmgChanged": false,
+    "productCodeChanged": false
+  },
+  "historicalAutomaticDispatchBlock": {
+    "path": "evidence/phase4/codex-startup-observation-dispatch-block.json",
+    "sha256": "96470694b9f4cd300ce4dccbfadcb4304eb6126e78629dc03928c1651153a462"
+  },
+  "priorAutomaticBlockResolvedByExplicitParentHomeApproval": true,
+  "realCodexStartupOrToolLoopPassed": false,
+  "wholeReleaseComplete": false,
+  "mainClosed": false,
+  "publiclyReleased": false,
+  "nextAction": "Audit a separately approved fresh current code identity before any SDK startup. Do not rerun this one-shot producer, rewrite expected hash from its own output, query logs without a child PID, or assume the current version."
+}

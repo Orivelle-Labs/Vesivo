@@ -1,0 +1,194 @@
+{
+  "schemaVersion": 1,
+  "phase": 4,
+  "status": "current_sdk_startup_failed_managed_preferences_sync_log_query_failed",
+  "actual": {
+    "sdkFileDetectionCount": 1,
+    "sdkProcessesStarted": 1,
+    "sdkVersionProcessesStarted": 0,
+    "logQueryAttempts": 1,
+    "models": 0,
+    "login": 0,
+    "oauth": 0,
+    "feishu": 0,
+    "keychainCommands": 0,
+    "externalBusinessWrites": 0,
+    "vesivoAppLaunches": 0,
+    "buildsOrInstalls": 0
+  },
+  "simulated": false,
+  "at": "2026-11-30T06:13:07.256Z",
+  "sourceAttribution": "Root approved Native diagnostic; not an installed Vesivo product run",
+  "plan": {
+    "path": "docs/phase4/native/codex-current-startup-observation-plan.md",
+    "sha256": "46ddb89b3410e185024ba841fcc1f24cdbdc2d102fa95298324831909e32398b"
+  },
+  "producer": {
+    "path": ".local/codex-current-startup-observation-preparation/sealed-producer-v2",
+    "sha256": "07eed33b21d0c6739852eb6cd1069a96f362e5098faa28072cbafde766f12e93"
+  },
+  "launcher": {
+    "path": ".local/codex-current-startup-observation-preparation/launch-approved.mjs",
+    "sha256": "0aa2d99c9e27cede5f798c8c3530e36f9274969bf1cefd67a0f3b821bf6f5bc0"
+  },
+  "collector": {
+    "path": ".local/codex-current-startup-observation-preparation/collect-approved-logs.mjs",
+    "sha256": "9b0a8b21bacf5ef0c5b3bc9c6de119aae3437ce146da151e002b5a227ae5c3c8"
+  },
+  "authorization": {
+    "ownerDecision": {
+      "path": ".local/codex-current-startup-observation/owner-decision.json",
+      "sha256": "9eba12d80d675ecf2eb3626ad05fd557ecdc4d12f6838a95da614a50666d60fc"
+    },
+    "ownerApproval": {
+      "path": ".local/codex-current-startup-observation/owner-approval.json",
+      "sha256": "98450f3964bc1fe5fb4ff1163d015cac196881fa6890aebf09865645e8cdf319"
+    },
+    "logReadApproval": {
+      "path": ".local/codex-current-startup-observation/log-read-approval.json",
+      "sha256": "1e575cbc5e70f3528364cf58cf56593acf39d40631ef281d1dff88de8d56f44d"
+    },
+    "binding": {
+      "path": ".local/codex-current-startup-observation/approved-startup-binding.json",
+      "sha256": "2b6b8c0f8d157f5b63d39c5a444db0e25497c72b973ee4b559b23c6b6e9ec604"
+    },
+    "scopeConsumedAndClosed": true,
+    "retryAuthorized": false
+  },
+  "observed": {
+    "expectedSdkSha256": "e1c3d034b7fd295d160d6ab412357f9c54241c8ed7a2a861f4730b8a4dd88ddb",
+    "observedSdkSha256": "e1c3d034b7fd295d160d6ab412357f9c54241c8ed7a2a861f4730b8a4dd88ddb",
+    "stableFdIdentityEstablished": false,
+    "runtimeVersionReport": "not_observed",
+    "productionSupportedVersion": "0.171.0-alpha.13",
+    "productionVersionUnchanged": true,
+    "parentPolicyMetadataGuardPassedBeforeSpawn": true,
+    "sdkErrorClass": "managed_preferences_sync",
+    "sdkExitCode": 1,
+    "sdkElapsedToCleanupMs": 45,
+    "binding": {
+      "endedAt": "2026-11-30T06:12:40.095Z",
+      "origin": "approved_sdk_startup",
+      "parentPid": 93249,
+      "pid": 93291,
+      "processGroup": 93291,
+      "schemaVersion": 1,
+      "startedAt": "2026-11-30T06:12:40.050Z"
+    },
+    "exitConfirmed": true,
+    "ownProcessGroupEmpty": true,
+    "withinThirtySeconds": true,
+    "installationIdCreatedBySdk": false,
+    "installationGuardAcceptedIfPresent": false,
+    "environment": "production_codex_owned_env_clear",
+    "argvSha256": "0712aabd0a1ad094d369e1f3d53e606eecb2faa03be07b2a044420a6f5b9b5a8",
+    "profileSha256": "93c664598dceba7f7a457490aac640f31a9713a0ff1197ceaed62ecfa38bbc5b",
+    "sandboxProfileVersion": "codex-581161ab-seatbelt-7-owned-platform-dns"
+  },
+  "log": {
+    "status": "query_failed",
+    "queryExitCode": 64,
+    "querySignal": null,
+    "spawnOrReadErrorPresent": false,
+    "stdoutBytes": 0,
+    "stderrBytes": 89,
+    "denialRecords": null,
+    "errorTextRetained": false,
+    "platformCauseEstablished": false,
+    "exactFailureReasonNotPreserved": true,
+    "maximumOutputBytes": 1048576,
+    "timeoutMs": 5000,
+    "noSecondQuery": true
+  },
+  "privacy": {
+    "rawSdkStdoutOrStderrPersisted": false,
+    "rawLogStdoutOrStderrPersisted": false,
+    "hostConfigurationModified": false,
+    "normalParentHomeForManagementMetadataOnly": true,
+    "sdkOwnedEnvironmentPreserved": true,
+    "sdkInternalNetworkFullyInstrumented": false,
+    "osFrameworkInternalIoFullyInstrumented": false
+  },
+  "preparationFailure": {
+    "path": {
+      "path": ".local/codex-current-startup-observation-preparation/owner-record-preparation-first-failure.json",
+      "sha256": "94fa64cb756b9fae0d02f17f05d1ab015cdb0452d3dcdb1a7ff5f6dadcd7c679"
+    },
+    "classification": "missing_project_operator_home_detected_before_owner_records_or_sdk",
+    "sdkCodeChecks": 0,
+    "sdkProcesses": 0,
+    "logQueries": 0,
+    "correction": "Created project-owned operator-home/operator-tmp; frozen source/programs unchanged"
+  },
+  "accounting": {
+    "logicalCodexStagesBefore": 11,
+    "logicalCodexStagesAfter": 13,
+    "modelAttempts": 16,
+    "modelCeiling": 18,
+    "knownTokens": 6310,
+    "unknownFrozen": 135166,
+    "tokenStopThreshold": 163840,
+    "headroom": 22364,
+    "feishuFlows": 22,
+    "flowCeiling": 28,
+    "identity": 39,
+    "identityCeiling": 40,
+    "modelAllowanceUnchanged": true
+  },
+  "owningReferences": [
+    {
+      "path": ".local/codex-current-startup-observation/owner-decision.json",
+      "sha256": "9eba12d80d675ecf2eb3626ad05fd557ecdc4d12f6838a95da614a50666d60fc"
+    },
+    {
+      "path": ".local/codex-current-startup-observation/owner-approval.json",
+      "sha256": "98450f3964bc1fe5fb4ff1163d015cac196881fa6890aebf09865645e8cdf319"
+    },
+    {
+      "path": ".local/codex-current-startup-observation/log-read-approval.json",
+      "sha256": "1e575cbc5e70f3528364cf58cf56593acf39d40631ef281d1dff88de8d56f44d"
+    },
+    {
+      "path": ".local/codex-current-startup-observation/approved-startup-binding.json",
+      "sha256": "2b6b8c0f8d157f5b63d39c5a444db0e25497c72b973ee4b559b23c6b6e9ec604"
+    },
+    {
+      "path": ".local/codex-current-startup-observation/dispatch.json",
+      "sha256": "34f24559ef0b7c20e0de8fd3d17615b5bcf4b5592fc88d598107c7bb39570b3b"
+    },
+    {
+      "path": ".local/codex-current-startup-observation/producer-invocation-result.json",
+      "sha256": "ccb3d5b95f52643d9511a9b261250f2621c0b05a0a6fffc9fc3ff58d5224d452"
+    },
+    {
+      "path": ".local/codex-current-startup-observation/run-01/startup-reservation.json",
+      "sha256": "9bc0627079e2acb409667e14d8d4ad21dcaea2c1687dd2db24f88a5e9ab9d231"
+    },
+    {
+      "path": ".local/codex-current-startup-observation/run-01/startup-spawn.json",
+      "sha256": "fd4b22b1fb45ea595d301d99a9baf0cf33200521be534d06ac4dbda6d611e517"
+    },
+    {
+      "path": ".local/codex-current-startup-observation/run-01/producer-result.json",
+      "sha256": "cb32fb3db203d5f17cc135ceef8f41a02e6f997ce363d583d42771b96b87cf03"
+    },
+    {
+      "path": ".local/codex-current-startup-observation/run-01/execution-binding.json",
+      "sha256": "ffc89d833b14058d492f9602e086d82ee8349a1c8d27cb3365c5bd32df57657a"
+    },
+    {
+      "path": ".local/codex-current-startup-observation/run-01/log-query-reservation.json",
+      "sha256": "2f38389e01d668fea57b3e82ca09ec17a5f1563c957219f9effc7ff184dd5736"
+    },
+    {
+      "path": ".local/codex-current-startup-observation/run-01/log-observation.json",
+      "sha256": "a6b7a3f4c6f07ea48bddcb5f6e340b9ee9dc6c0163666cb33b44cedf5150b66a"
+    }
+  ],
+  "runtimeVersionVerified": false,
+  "productCodexToolLoopPassed": false,
+  "wholeReleaseComplete": false,
+  "mainMerged": false,
+  "publiclyReleased": false,
+  "executionIndependentReviewPending": true
+}

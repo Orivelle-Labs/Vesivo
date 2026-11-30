@@ -1,0 +1,29 @@
+{
+  "schemaVersion": 1,
+  "phase": 4,
+  "status": "limited_public_mapping_review_passed",
+  "at": "2026-11-30T04:40:43.609Z",
+  "reviewer": "B; not the author of Root result/docs/matrix",
+  "blockingOpen": 0,
+  "privateReview": {
+    "path": ".local/codex-startup-observation/reviews/result-mapping-independent.json",
+    "sha256": "67d8d66b9cbfb2411ebb19ae26838e96d7654daa4ad6d1fbb7d1bfbbc5501684"
+  },
+  "reviewedResult": {
+    "path": "evidence/phase4/codex-startup-observation-result.json",
+    "sha256": "675ac03637a71253437d0969f617467c210d68a816029e447fd76b401de991ef"
+  },
+  "scope": "Public result and saved-review wrapper, result/status/closeout documentation, current and historical matrix accounting. Five execution receipts were hash-bound via prior review rather than reopened.",
+  "newFileChecks": 1,
+  "newSdkPolicyLogModelActions": 0,
+  "logicalCodexStages": {
+    "before": 9,
+    "after": 10
+  },
+  "modelAllowanceExactlyUnchanged": true,
+  "nonCodexActualCallsExactlyUnchanged": true,
+  "currentSdkHashVersionOrChangeCauseEstablished": false,
+  "nextIdentityPlanExecutedOrReviewed": false,
+  "independentRuntimeObservation": false,
+  "wholeReleaseAcceptance": false
+}
