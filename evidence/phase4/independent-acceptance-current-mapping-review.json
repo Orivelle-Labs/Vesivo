@@ -1,0 +1,33 @@
+{
+  "schemaVersion": 1,
+  "phase": 4,
+  "scopeId": "phase4-self-signed-20261125",
+  "status": "limited_non_author_current_mapping_review_complete",
+  "reviewer": "B",
+  "projectionAuthor": "Root",
+  "openSubstantiveFindings": 0,
+  "reviewedCommit": "2b2f41053d1b04898189a4f824ad4383100f6176",
+  "reviewedBaseCommit": "a48db6d",
+  "reviewedMatrixSha256": "68da02b4ccd00a2e01feee003a5bff6896d4c9e472e5300a1feb9c56d8619f42",
+  "review": {
+    "path": ".local/independent-acceptance/reviews/current-mapping.json",
+    "sha256": "591f2d0b5db63fda0a61f3ae2da38bd12fceba15aaee95e9c7a9d048bde51615"
+  },
+  "scope": {
+    "RootChangedFiles": [
+      "README.md",
+      "docs/phase4/closeout.md",
+      "docs/phase4/keychain-independent-acceptance-result.md",
+      "evidence/phase4/acceptance.json",
+      "evidence/phase4/independent-acceptance-reviews.json"
+    ],
+    "ownFixtureSourceAndPlanNotReviewed": true,
+    "publicCResultsUsedForMappingOnly": true,
+    "savedRootProjectionOnly": true,
+    "rawOrPrivateReportsNotFollowed": true
+  },
+  "reviewerRuntimeActions": 0,
+  "ownFixtureImplementationNotSelfReviewed": true,
+  "fullGoalAcceptance": false,
+  "postReviewChanges": "Root appended only this review wrapper and its matrix review reference; reviewed results, counts, documents and runtime facts unchanged."
+}

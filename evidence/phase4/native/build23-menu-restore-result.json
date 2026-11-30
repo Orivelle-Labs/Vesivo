@@ -1,0 +1,178 @@
+{
+  "schemaVersion": 1,
+  "phase": 4,
+  "scopeId": "phase4-self-signed-20261125",
+  "caseId": "lifecycle",
+  "status": "not_run",
+  "statusMeaning": "Current actual tray restoration subitem passed; complete lifecycle is not passed.",
+  "actual": true,
+  "simulated": false,
+  "sources": [
+    "real_macos"
+  ],
+  "at": "2026-11-30T02:38:38.925Z",
+  "version": "1.0.0",
+  "buildNumber": "23",
+  "sourceCommit": "05b75c729ecb4d08ebafef2fa5536b05d5e9f99b",
+  "nativeSha256": "66dca3f203f97bc1c3a50886255cfa7d392b8a5b6c5c27e09db34878035c6d29",
+  "manifestSha256": "b4e450d25e2f50d435868f7d6ea3ee4ae942b8454640ebbeff915c1a332b4d84",
+  "dmgSha256": "31f4216c16975288d2f19f8eef2754440f884f3ed773df3d2c50e961bf5f85e8",
+  "plan": {
+    "path": "docs/phase4/build23-menu-restore-plan.md",
+    "sha256": "f0b3af1137b720959a0e89a042ce8b7d4d91c15d8f61827f49c1060afac504f0"
+  },
+  "workflow": {
+    "primaryStarts": 1,
+    "secondaryInvocations": 0,
+    "installs": 0,
+    "builds": 0,
+    "feishuFlows": 0,
+    "identityChecks": 0,
+    "messageWindows": 0,
+    "modelCalls": 0,
+    "tools": 0,
+    "codexActions": 0,
+    "credentialSaveOrCheckCommands": 0,
+    "externalBusinessWrites": 0,
+    "physicalSleepWake": "not_run"
+  },
+  "subitems": {
+    "trayRestore": {
+      "status": "passed",
+      "ownerReportedRequestedCloseAndActualTrayRestore": true,
+      "ownerReportedResult": "窗口已恢复，仍显示全部活动已暂停",
+      "rootObservedRestoredWindowAfterOwnerReport": true,
+      "noAppTargetQueryBetweenRequestAndOwnerResult": true,
+      "noSecondaryBinaryInvocation": true,
+      "samePrimaryAndWorker": true
+    },
+    "pausedStateAfterRestore": {
+      "status": "passed",
+      "globalPaused": true,
+      "agentEnabled": false,
+      "emptyAccountsModelsTasksScopes": true,
+      "initialRestoredAndQuitSnapshotExactlyEqual": true
+    },
+    "windowHiding": {
+      "status": "owner_reported_sequence",
+      "rootDirectlyObserved": false,
+      "restoredAxQueryNotUsedAsProofOfPriorHiddenState": true
+    },
+    "trayPauseToggleSynchronization": {
+      "status": "not_run",
+      "pauseMenuTogglePerformed": false
+    },
+    "normalQuit": {
+      "status": "passed",
+      "rootActualCmdQ": true,
+      "ownedRemaining": 0,
+      "postQuitAppAxQueried": false,
+      "primaryAppExitCodeKnown": false,
+      "elapsedToQuitRecordMs": 418244,
+      "withinTwentyMinutes": true,
+      "actualOsExitInstantMeasured": false
+    },
+    "physicalSleepWake": {
+      "status": "not_run",
+      "ownerDecision": "保留缺口"
+    }
+  },
+  "emptyFinalSnapshot": {
+    "accounts": 0,
+    "grants": 0,
+    "policies": 0,
+    "tasks": 0,
+    "calls": 0,
+    "contexts": 0,
+    "memories": 0,
+    "operations": 0,
+    "paused": true,
+    "pausedStored": null,
+    "agentEnabled": false,
+    "identityUnverified": true,
+    "oauthDisconnected": true,
+    "scopes": 0,
+    "activeAccountAbsent": true,
+    "pauseRequestCount": 0,
+    "onlyPauseRequests": true,
+    "modelConfigurations": 0,
+    "modelCredentials": 0,
+    "codexConfigurations": 0,
+    "pendingCredentials": 0,
+    "nativeAuditRows": 0,
+    "modelProtocolDefaultApi": true,
+    "feishuFiles": 0,
+    "codexFiles": 0
+  },
+  "realApiProfileOrBudgetMutatedByMenuWorkflow": false,
+  "realApiAccountingUnchanged": {
+    "modelAttempts": 16,
+    "modelCeiling": 18,
+    "knownTokens": 6310,
+    "unknownFrozen": 135166,
+    "stopConsumed": 141476,
+    "stopThreshold": 163840,
+    "headroom": 22364,
+    "logicalFlows": 22,
+    "identity": 39,
+    "source": {
+      "path": ".local/phase4-acceptance/owned-build23-product-api-02/clarified-ledger-snapshot.json",
+      "sha256": "995e79e2cb50b49849190a75f9e0b3a3586e7648bac7896bc0225a8e973d3903"
+    }
+  },
+  "osFrameworkIoInstrumented": false,
+  "keychainOsCallTelemetryCaptured": false,
+  "attribution": {
+    "actualCloseAndTrayAction": "Owner report",
+    "restoredGuiCmdQAndProcessObservation": "Root",
+    "sourceDeltaIndependentReview": "B",
+    "savedMetadataIndependentReviewPending": false,
+    "savedMetadataAndMappingIndependentReview": {
+      "path": "evidence/phase4/native/build23-menu-saved-mapping-review.json",
+      "sha256": "d5d049f0c1b2d7ddc4d6899e14e6c40125256c349f1835adf6895a19103904fb"
+    },
+    "reviewAddedByRootAfterProjection": true
+  },
+  "sourceReview": {
+    "path": ".local/menu-restore-20261130/source-independent-review.json",
+    "sha256": "4dc6b0dbd2f70c21fc8e4e994f7dbcac71030d90cc1091a62a9ea6560e7b2798"
+  },
+  "owningReferences": {
+    "normal-launch": {
+      "path": ".local/menu-restore-20261130/build23-empty-02/receipts/normal-launch.json",
+      "sha256": "33ae87725fd0631f5b3c61bc590aaea03de680c82b4c0a59fd24628a350e6812"
+    },
+    "initial": {
+      "path": ".local/menu-restore-20261130/build23-empty-02/receipts/initial.json",
+      "sha256": "bd6694bec3beeab2c51f3849ea104b3ce4730d0639e1822aea4417d6dc4c5405"
+    },
+    "gui-initial": {
+      "path": ".local/menu-restore-20261130/build23-empty-02/receipts/gui-initial.json",
+      "sha256": "bb984bfd8fd75f9c6b8f5bb5f0a6744e4e409ffd029ab21405e8e3e00135c297"
+    },
+    "owner-instruction": {
+      "path": ".local/menu-restore-20261130/build23-empty-02/receipts/owner-instruction.json",
+      "sha256": "0162a0db9d410f94872fdc591c6fc5beefe9e911583f4e6cce19b99b5c33ee9c"
+    },
+    "owner-menu-result": {
+      "path": ".local/menu-restore-20261130/build23-empty-02/receipts/owner-menu-result.json",
+      "sha256": "9d6d3878fe8deeaacf4b7dad14f4d75bb1ebb054b1f9dc40a93168675523b641"
+    },
+    "tray-restored": {
+      "path": ".local/menu-restore-20261130/build23-empty-02/receipts/tray-restored.json",
+      "sha256": "06cd7c7da6b059d51b3250f987b3de8d13c9c0f810d8abf75e8df8dfa6e63d81"
+    },
+    "gui-restored-and-quit": {
+      "path": ".local/menu-restore-20261130/build23-empty-02/receipts/gui-restored-and-quit.json",
+      "sha256": "66b637c1f2b720b8bbaa986019300a59d9b223d81deefac4c04f56c45b8c76a0"
+    },
+    "normal-quit": {
+      "path": ".local/menu-restore-20261130/build23-empty-02/receipts/normal-quit.json",
+      "sha256": "5cd5ea4c81afb6b2382d99c4e0eb5c85c44e4fb278fd0f7d58d5583740f74313"
+    }
+  },
+  "wholeLifecyclePassed": false,
+  "wholeReleaseComplete": false,
+  "mainMerged": false,
+  "publiclyReleased": false
+}

@@ -17,6 +17,7 @@ pub struct NativeError {
     pub kind: &'static str,
     pub message: &'static str,
     pub(crate) http_diagnostic: Option<crate::http_rejection::HttpDiagnostic>,
+    pub(crate) api_local_diagnostic: Option<crate::agent_model::ApiLocalDiagnostic>,
 }
 impl NativeError {
     pub fn new(kind: &'static str, message: &'static str) -> Self {
@@ -24,6 +25,7 @@ impl NativeError {
             kind,
             message,
             http_diagnostic: None,
+            api_local_diagnostic: None,
         }
     }
     pub(crate) fn with_http_diagnostic(
@@ -31,6 +33,13 @@ impl NativeError {
         diagnostic: crate::http_rejection::HttpDiagnostic,
     ) -> Self {
         self.http_diagnostic = Some(diagnostic);
+        self
+    }
+    pub(crate) fn with_api_local_diagnostic(
+        mut self,
+        diagnostic: crate::agent_model::ApiLocalDiagnostic,
+    ) -> Self {
+        self.api_local_diagnostic = Some(diagnostic);
         self
     }
     pub(crate) fn private_model_error(&self) -> Value {

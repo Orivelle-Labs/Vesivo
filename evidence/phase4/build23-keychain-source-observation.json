@@ -1,0 +1,31 @@
+{
+  "schemaVersion": 1,
+  "phase": 4,
+  "scopeId": "phase4-self-signed-20261125",
+  "status": "source_reviewed_no_determined_software_fix",
+  "reviewer": "B",
+  "projectionAuthor": "Root",
+  "review": {
+    "path": ".local/build23-keychain-source-observation/review.json",
+    "sha256": "cd50961c76cad99aefbe01f8a7d16baad1e482a307ea2f5d4ef782c1d0ba1de4"
+  },
+  "sourceCommit": "05b75c729ecb4d08ebafef2fa5536b05d5e9f99b",
+  "facts": {
+    "serviceDerivedFromDataPathNotBuild": true,
+    "nonemptyNewKeyCreatesNewAccount": true,
+    "emptySameOriginSaveKeepsExistingAccount": true,
+    "generationChangeAloneDoesNotChangeKeyAccount": true,
+    "ordinarySystemPasswordApiWithoutCustomAclOrPersistenceOption": true,
+    "explicitSigningRequirementUsesIdentifierAndCertificateOnly": true
+  },
+  "limits": {
+    "existingSignatureContinuityNoteIsRetrospectiveWithoutRawOutput": true,
+    "signingOrAclCauseNotRuledOut": true,
+    "vaultCallIsRustPointNotOsStatus": true,
+    "noHttpInferenceFromStageAlone": true
+  },
+  "nextMissingFact": "Owner handling of the actual system prompt and its requester/options/outcome; no extra item or ACL probe performed.",
+  "newKeychainOrHostConfigurationQueries": 0,
+  "newModelSdkOrNetworkActions": 0,
+  "softwareChanged": false
+}

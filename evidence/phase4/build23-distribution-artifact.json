@@ -1,0 +1,43 @@
+{
+  "schemaVersion": 1,
+  "phase": 4,
+  "scopeId": "phase4-self-signed-20261125",
+  "status": "passed",
+  "actual": true,
+  "simulated": false,
+  "version": "1.0.0",
+  "buildNumber": "23",
+  "sourceCommit": "05b75c729ecb4d08ebafef2fa5536b05d5e9f99b",
+  "sourceTree": "bfa3307539687aeb943ad6abaa94f00732e2dde5",
+  "nativeSha256": "66dca3f203f97bc1c3a50886255cfa7d392b8a5b6c5c27e09db34878035c6d29",
+  "manifestSha256": "b4e450d25e2f50d435868f7d6ea3ee4ae942b8454640ebbeff915c1a332b4d84",
+  "dmgSha256": "31f4216c16975288d2f19f8eef2754440f884f3ed773df3d2c50e961bf5f85e8",
+  "caseId": "distribution_artifact",
+  "sources": [
+    "real_distribution_artifact"
+  ],
+  "artifact": {
+    "path": ".local/phase4-self-signed/candidate-24/artifact.json",
+    "sha256": "b4b1084e87df749d56de10a3def0bbd9a0c0268957977db7f4f23ddfd823930e"
+  },
+  "dmgPath": ".local/phase4-self-signed/candidate-24/Vesivo-1.0.0-build23-arm64-self-signed.dmg",
+  "containerVerified": {
+    "actual": true,
+    "appFilesSha256": "c4b6736dba41c21055978c145804e2d764b5cd1af71fb2844dacaab5a97d7930"
+  },
+  "rootReadonlyMountByteCompareDetachPassed": true,
+  "independentPackagingReview": {
+    "path": ".local/build23-artifact-review/review.json",
+    "sha256": "588af0a901452417643785dc82e98340d49e19f20e08eed8c49150d66478d7a1"
+  },
+  "guideSha256": "27e431188ba9ec9a76f5a28a836a1eca2f83b3b40dfd8bb7cacfb408c5c1117c",
+  "gatekeeper": {
+    "assessed": true,
+    "accepted": false,
+    "exitCode": 3,
+    "notarizationClaimed": false
+  },
+  "appleNotarizationClaimed": false,
+  "cleanUserBrowserDownloadProven": false,
+  "publiclyReleased": false
+}

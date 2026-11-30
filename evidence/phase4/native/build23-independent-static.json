@@ -1,0 +1,52 @@
+{
+  "schemaVersion": 1,
+  "phase": 4,
+  "scopeId": "phase4-self-signed-20261125",
+  "status": "passed",
+  "actual": true,
+  "simulated": false,
+  "version": "1.0.0",
+  "buildNumber": "23",
+  "sourceCommit": "05b75c729ecb4d08ebafef2fa5536b05d5e9f99b",
+  "sourceTree": "bfa3307539687aeb943ad6abaa94f00732e2dde5",
+  "nativeSha256": "66dca3f203f97bc1c3a50886255cfa7d392b8a5b6c5c27e09db34878035c6d29",
+  "manifestSha256": "b4e450d25e2f50d435868f7d6ea3ee4ae942b8454640ebbeff915c1a332b4d84",
+  "dmgSha256": "31f4216c16975288d2f19f8eef2754440f884f3ed773df3d2c50e961bf5f85e8",
+  "caseId": "independent_review",
+  "sources": [
+    "independent_source",
+    "independent_artifact"
+  ],
+  "nonAuthor": true,
+  "blockingOpen": 0,
+  "projectionAuthor": "Root",
+  "artifactReviewer": "A",
+  "artifactReview": {
+    "path": ".local/build23-artifact-review/review.json",
+    "sha256": "588af0a901452417643785dc82e98340d49e19f20e08eed8c49150d66478d7a1"
+  },
+  "sourceReviews": {
+    "nativeAndRootPairedFixture": {
+      "path": ".local/api-local-stage-diagnostic-source/native-and-integration-review/review.json",
+      "sha256": "4c65fe0f4fa253adae908db8c01f49c186064a750ab07355847264bcee5f5b7b"
+    },
+    "node": {
+      "path": ".local/api-local-stage-diagnostic-source/node-review/review.json",
+      "sha256": "2d7a4eb6553839c76484cac9e9584df263bdc2b972c6e758dc94fb65e7fc0660"
+    },
+    "freezeMetadata": {
+      "path": ".local/build23-sourcefreeze-review/review.json",
+      "sha256": "a80338af99067bdd9d44833c61bca34ace37ab80f1102524a32227a052da58ff"
+    }
+  },
+  "currentArtifact": {
+    "files": 34,
+    "directories": 16,
+    "resources": 27,
+    "workerSources": 18,
+    "strictTargets": 4
+  },
+  "authorNativeImplementationNotSelfCertifiedByPackagingReview": true,
+  "rootProducerRuntimeSmokeAndMountKeepRootAttribution": true,
+  "scope": "Current source deltas and final signed artifact only; full release and API acceptance incomplete."
+}

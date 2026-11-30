@@ -1,0 +1,70 @@
+{
+  "schemaVersion": 1,
+  "phase": 4,
+  "scopeId": "phase4-self-signed-20261125",
+  "status": "limited_independent_preparation_and_saved_evidence_review_complete",
+  "projectionAuthor": "Root",
+  "openSubstantiveFindings": 0,
+  "fixedPlan": {
+    "path": "docs/phase4/keychain-independent-acceptance-plan.md",
+    "sha256": "a398312e227844e4b029df69c9c43e6b76718917041f0c4cc80949e356d8406a"
+  },
+  "preparation": {
+    "reviewer": "C",
+    "dependencyAndPlan": {
+      "path": ".local/independent-acceptance/reviews/dependency.json",
+      "sha256": "dcf9b83328d562bf56e15ba8cee9fff8a454cd08eae707635ecd683178a536e9"
+    },
+    "operators": {
+      "path": ".local/independent-acceptance/reviews/operators.json",
+      "sha256": "03a1242d6feefc5a64c5c36eb79d9367ee5e6a0908fe5c7f818425a97b352636"
+    },
+    "runtimeExecutedByReviewer": false
+  },
+  "lifecycleSaved": {
+    "reviewer": "C",
+    "review": {
+      "path": ".local/independent-acceptance/reviews/lifecycle-saved.json",
+      "sha256": "0007483d5f34c5a43ad52cb5c9c7dc4df1edbcd80e550659e35e42dc9b58847d"
+    },
+    "safeCountInputs": 7,
+    "openSubstantiveInconsistencies": 0,
+    "scope": "Saved counts/metadata only; no GUI, OS, source or database re-enactment.",
+    "wholeLifecyclePassed": false
+  },
+  "upgradeSaved": {
+    "reviewer": "A",
+    "review": {
+      "path": ".local/independent-acceptance/reviews/upgrade-saved.json",
+      "sha256": "7cf813775121559a9e67157251563bf83d49df20f5110e71a28419560c603eef"
+    },
+    "snapshots": 3,
+    "firstExactTables": 29,
+    "secondExactTables": 32,
+    "tables": 33,
+    "nativeTablesExact": 7,
+    "scope": "Independent direct saved-row review only, excluding own Native implementation acceptance and Root GUI/OS/version/data-PID observation.",
+    "policyUsageTokens": 7080,
+    "policyUnknownReservedTokens": 6341,
+    "notReconstructedFromLimitedHistoricalCallRows": true,
+    "firstReviewerAccountingGuardCorrectionRetained": true,
+    "fullRowReviewNotRepeatedAfterAccountingScopeCorrection": true,
+    "actualRootRuntimeNotReplayed": true,
+    "currentCredentialOrOriginalServiceContinuityProven": false
+  },
+  "osContext": {
+    "schemaVersion": 1,
+    "recordedAt": "2026-11-28T03:00:09.489Z",
+    "productVersion": "27.2.1",
+    "architecture": "arm64",
+    "noHardwareOrAccountIdentifiersCaptured": true,
+    "scope": "OS metadata for current completed controlled native runs only, no broad compatibility pass",
+    "reference": {
+      "path": ".local/independent-acceptance/os-context.json",
+      "sha256": "efeec04b466d4e0c2094a7b88d359f1f51753debe28e7f8e6db8430cd9c34c92"
+    }
+  },
+  "actualGuiAndCmdQAndProcessAndDataBindingAttribution": "Root",
+  "originalEngineeringSuitesNotRerun": true,
+  "wholeApiLifecycleUpgradeOrReleasePassed": false
+}

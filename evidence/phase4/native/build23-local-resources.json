@@ -1,0 +1,99 @@
+{
+  "schemaVersion": 1,
+  "phase": 4,
+  "scopeId": "phase4-self-signed-20261125",
+  "caseId": "resources",
+  "status": "passed",
+  "actual": true,
+  "simulated": false,
+  "sources": [
+    "signed_native"
+  ],
+  "version": "1.0.0",
+  "buildNumber": "23",
+  "sourceCommit": "05b75c729ecb4d08ebafef2fa5536b05d5e9f99b",
+  "sourceTree": "bfa3307539687aeb943ad6abaa94f00732e2dde5",
+  "nativeSha256": "66dca3f203f97bc1c3a50886255cfa7d392b8a5b6c5c27e09db34878035c6d29",
+  "manifestSha256": "b4e450d25e2f50d435868f7d6ea3ee4ae942b8454640ebbeff915c1a332b4d84",
+  "dmgSha256": "31f4216c16975288d2f19f8eef2754440f884f3ed773df3d2c50e961bf5f85e8",
+  "at": "2026-11-27T18:56:04.644Z",
+  "observedBy": "Root",
+  "independentRuntimeReview": false,
+  "scope": "Controlled existing-user local signed resource execution only; not Native API tool-loop, clean-user, representative credential upgrade or whole lifecycle acceptance.",
+  "observed": {
+    "exactFrozenSignedDmgInstalled": true,
+    "strictStage": true,
+    "atomicReplacement": true,
+    "oldBuild22Preserved": true,
+    "dataByteInventoryUnchangedDuringInstall": true,
+    "containerMountCleanupConfirmed": true,
+    "controlledAppLaunches": 1,
+    "ownedNativeObserved": 1,
+    "ownedWorkerObserved": 1,
+    "ownedDataBinding": true,
+    "renderedBuild23AndSavedModel": true,
+    "existingRestoreThroughBundledCli": true,
+    "defaultProfileNotUsed": true,
+    "boundedReadThroughBundledCliCompleted": true,
+    "readWindows": 1,
+    "readPages": 1,
+    "readMessages": 0,
+    "rootObservedCmdQ": true,
+    "normalQuitOwnedProcesses": 0,
+    "appExitCodeKnown": false
+  },
+  "sourceObservation": {
+    "path": ".local/phase4-acceptance/owned-build23-product-api-01/root-observation-supplement.json",
+    "sha256": "5e7495421fc6db74a2da2249541821e0ce588a00cb8eb869dae072e82c9a10fe"
+  },
+  "comparisonReference": {
+    "path": ".local/phase4-acceptance/owned-build23-product-api-01/comparison.json",
+    "sha256": "4e22614714c459f13417ce6175c2f30c9dfc7b752b18241b435d15e3452b507f"
+  },
+  "privateOwningEvidence": [
+    {
+      "path": ".local/phase4-acceptance/owned-build23-upgrade/upgrade/installed.json",
+      "sha256": "2cc25bbcf2e3f1fa3f813f7456c8ca8938f8df60dafff262e77be4e0d461036d"
+    },
+    {
+      "path": ".local/phase4-acceptance/owned-build23-product-api-01/normal-launch.json",
+      "sha256": "f43233d426facefa597d03b79e9cb26764dfab74c86524cb6eb20ebee61a72cb"
+    },
+    {
+      "path": ".local/phase4-acceptance/owned-build23-product-api-01/data-path-binding.json",
+      "sha256": "e5d93ab4dd3b0347f045d5bbd984c91b9123f0f7069f1a0cde908465228f1e7a"
+    },
+    {
+      "path": ".local/phase4-acceptance/owned-build23-product-api-01/startup.json",
+      "sha256": "242455f37c89245119123bab1f4322699974a00f4c74514477483d3a0ae4dca1"
+    },
+    {
+      "path": ".local/phase4-acceptance/owned-build23-product-api-01/restore.json",
+      "sha256": "7056f0182fde4fb4c70614d09e014fcd1cc550924c26f9daaef7b0752db588ad"
+    },
+    {
+      "path": ".local/phase4-acceptance/owned-build23-product-api-01/window-result.json",
+      "sha256": "ded06f4b95b57a2660df38232205bcfe026e9db62a98e2aa41f2fe04a08d91a0"
+    },
+    {
+      "path": ".local/phase4-acceptance/owned-build23-product-api-01/normal-quit.json",
+      "sha256": "42a04f0294cfcdf595214daeb8c4cb2013b996fe100083d8ce196e4fa05e6c23"
+    }
+  ],
+  "publicResultPath": "evidence/phase4/build23-api-result.json",
+  "boundaries": {
+    "controlledExistingUserOnly": true,
+    "strictReadStartGapMs": 28360,
+    "strictOneMinuteReadTimingPassed": true,
+    "interruptedModelAttemptDoesNotProveApiToolLoop": true,
+    "realNativeApiToolLoopPassed": false,
+    "cleanUserInstallationPassed": false,
+    "fullRepresentative03CredentialUpgradePassed": false,
+    "fullLifecycleOrSleepPassed": false,
+    "rustDiagnosticNotOsOrNetworkProof": true,
+    "sourceAndStaticArtifactReviewsRetainOriginalAttribution": true,
+    "cDidNotExecuteResourcesOrReadProductData": true,
+    "rawOwningEvidenceNotReadByC": true,
+    "actualOsExitTimeMeasured": false
+  }
+}

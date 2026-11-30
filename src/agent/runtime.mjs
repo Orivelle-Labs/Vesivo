@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { codexProtocolDiagnostic,modelAuthDiagnostic,modelResponseDiagnostic } from '../client/native-model.mjs';
+import { apiLocalDiagnostic,codexProtocolDiagnostic,modelAuthDiagnostic,modelResponseDiagnostic } from '../client/native-model.mjs';
 import { validDocumentSource,wikiSourceNode } from '../cli/agent-adapter.mjs';
 import { AgentDatabase } from './database.mjs';
 import { AgentError,fail,fields,id,chatId,docId,attendeeId,calendarId,text,list,integer,object,digest,budget,DEFAULT_BUDGET,ACTIONS,TOOLS,TOOL_NAMES,TOOL_ACTION,EXTERNAL_TOOLS,WRITE_TOOLS,validateTool } from './schema.mjs';
@@ -10,6 +10,7 @@ const modelReady=model=>typeof model?.ready==='boolean'?model.ready:model?.proto
 const safeKind=k=>['auth','permission','network','rate_limit','protocol','process','validation','unsupported','unknown','storage'].includes(k)?k:'process';
 const safeReason=k=>({auth:'本人连接需要恢复，任务和已用额度已保留。',permission:'当前授权不允许继续，请审阅具体范围。',network:'网络请求未完成，任务已保留，可在当前授权下恢复。',rate_limit:'服务请求受限，任务已停止，已用额度保留。',protocol:'模型或工具返回了不兼容的结果，未继续执行。',unsupported:'当前服务不支持所需工具调用，任务等待本人处理。',unknown:'外部动作结果待核对，不会自动重复执行。',process:'活动已停止，已用额度及外部动作账本保留。',storage:'本机保存未完成，任务已停止。',validation:'模型提出的参数不完整或无效，任务等待本人处理。'})[k]??'操作未完成，任务已保留。';
 const modelReason=k=>k==='auth'?'模型凭据或访问权限需要核对，请检查模型设置。任务和已用额度已保留。':safeReason(k);
+const savedApiLocalDiagnostic=value=>{try{return apiLocalDiagnostic(JSON.parse(value??'null')?.apiLocalDiagnostic);}catch{return undefined;}};
 const sourceURLs=policy=>Object.values(policy.documentSources??{});
 const resultSummary=(name,status)=>({documents_search:'已在获准资料内完成查找。',documents_read:'已读取获准资料正文及来源。',messages_reply:status==='verified'?'已按原会话、本人身份、正文和回复关系核对消息。':'消息结果仍待核对。',calendar_free_busy:'已读取指定日历的空闲信息。',calendar_create:status==='verified'?'已核对日历事件、时间、时区和参会人；不代表参会人已接受。':'日历操作结果仍待核对。',tasks_create:'已建立本机任务。',tasks_update:'已更新本机任务及来源依据。',tasks_wait:'已保存等待原因和下次跟进时间。',memory_search:'已检索当前范围内的相关记忆。',memory_remember:'已保存带来源的第三方信息。'})[name];
 
@@ -310,10 +311,23 @@ export class AgentRuntime {
    current.updatedAtMs=this.now();this.storage.saveTask(current);this.#changed();
   } finally{clearTimeout(timer);this.controllers.delete(taskId);}
  }
+ #recordApiLocalDiagnostic(registration,diagnostic){
+  const value=apiLocalDiagnostic(diagnostic);if(!value||this.closed)return;
+  try{
+   if(this.#context().accountKey!==registration.accountKey)return;
+   this.storage.transaction(()=>{
+    const stored=this.db.prepare('SELECT account_key,chat_id,task_json FROM agent_tasks WHERE task_id=?').get(registration.taskId),task=stored&&JSON.parse(stored.task_json),row=this.db.prepare('SELECT * FROM agent_calls WHERE call_id=?').get(registration.callId);
+    if(!task||stored.account_key!==registration.accountKey||stored.chat_id!==registration.chatId||task.accountKey!==registration.accountKey||task.chatId!==registration.chatId||task.bodyDeleted||!task.steps.some(step=>step.name==='model'&&step.stepId===registration.callId)||!row||row.task_id!==registration.taskId||row.policy_id!==registration.policyId||row.policy_version!==registration.policyVersion)return;
+    let usage;try{usage=JSON.parse(row.usage_json??'null');}catch{return;}
+    if(usage!==null&&!object(usage)||usage?.known===true||row.status==='completed'&&usage?.known!==false&&integer(usage?.totalTokens)||usage&&Object.hasOwn(usage,'apiLocalDiagnostic'))return;
+    this.db.prepare('UPDATE agent_calls SET usage_json=? WHERE call_id=?').run(JSON.stringify({...usage,apiLocalDiagnostic:value}),registration.callId);
+   });
+  }catch{/* A late diagnostic never revives cleared rows or changes the model outcome. */}
+ }
  #unreportedCall(task,callId,status,codex,reported,diagnosticCode,httpDiagnostic){
   this.storage.transaction(()=>{
    const available=reported?Object.fromEntries(['promptTokens','completionTokens'].filter(field=>Object.hasOwn(reported,field)&&integer(reported[field])).map(field=>[field,reported[field]])):null;
-   if(available||diagnosticCode){const reserve=this.db.prepare('SELECT reserved_tokens FROM agent_calls WHERE call_id=?').get(callId).reserved_tokens;this.db.prepare('UPDATE agent_calls SET status=?,usage_json=? WHERE call_id=?').run(status,JSON.stringify({...available,known:false,reservedTokens:reserve,...(codex?{protocol:'codex-app-server',allowanceFrozen:true}:{}),...(diagnosticCode?{diagnosticCode}:{}),...(httpDiagnostic?{httpDiagnostic}:{})}),callId);}
+   if(available||diagnosticCode){const previous=this.db.prepare('SELECT reserved_tokens,usage_json FROM agent_calls WHERE call_id=?').get(callId),reserve=previous.reserved_tokens,local=savedApiLocalDiagnostic(previous.usage_json);this.db.prepare('UPDATE agent_calls SET status=?,usage_json=? WHERE call_id=?').run(status,JSON.stringify({...available,known:false,reservedTokens:reserve,...(codex?{protocol:'codex-app-server',allowanceFrozen:true}:{}),...(diagnosticCode?{diagnosticCode}:{}),...(httpDiagnostic?{httpDiagnostic}:{}),...(local?{apiLocalDiagnostic:local}:{})}),callId);}
    else this.db.prepare('UPDATE agent_calls SET status=? WHERE call_id=?').run(status,callId);
    const current=this.storage.task(task.taskId),p=this.storage.policy(task.accountKey,task.chatId);
    if(current){if(available)for(const [field,target]of[['promptTokens','reportedPromptTokens'],['completionTokens','reportedCompletionTokens']])if(Object.hasOwn(available,field))current.usage[target]=(current.usage[target]??0)+available[field];current.usage.unreportedModelCalls=Math.max(current.usage.unreportedModelCalls??0,this.#unreportedModelCalls('task',task.taskId));if(codex&&current.informationVersion===task.informationVersion&&!finalStates.has(current.status)&&!current.bodyDeleted){current.pendingCalls=[];current.result=null;}this.storage.saveTask(current);}
@@ -336,7 +350,8 @@ export class AgentRuntime {
   });
   task.steps.push({stepId:callId,name:'model',status:'running',startedAtMs:this.now()});this.storage.saveTask(task);this.#changed();
   let reply;
-  try{reply=await this.#await(this.model.complete({callId,taskId:task.taskId,accountKey:task.accountKey,chatId:task.chatId,policyId:policy.policyId,policyVersion:policy.version,modelFingerprint:policy.modelFingerprint,messages,tools:TOOLS,maxOutputTokens:2048,timeoutMs:Math.min(60000,policy.budget.maxDurationMs)},{signal}),signal);}
+  const registration={callId,taskId:task.taskId,accountKey:task.accountKey,chatId:task.chatId,policyId:policy.policyId,policyVersion:policy.version};
+  try{reply=await this.#await(this.model.complete({callId,taskId:task.taskId,accountKey:task.accountKey,chatId:task.chatId,policyId:policy.policyId,policyVersion:policy.version,modelFingerprint:policy.modelFingerprint,messages,tools:TOOLS,maxOutputTokens:2048,timeoutMs:Math.min(60000,policy.budget.maxDurationMs)},{signal,...(!codex?{onLocalDiagnostic:value=>this.#recordApiLocalDiagnostic(registration,value)}:{})}),signal);}
   catch(error){const kind=safeKind(error?.kind??'process'),diagnostic=modelResponseDiagnostic(error)??modelAuthDiagnostic(error),reason=diagnostic?.reason??modelReason(kind);this.#unreportedCall(task,callId,'interrupted',codex,undefined,diagnostic?.code,diagnostic?.httpDiagnostic);this.#finishStep(task.taskId,callId,signal.aborted?'cancelled':'failed',reason);if(kind==='auth'||diagnostic)fail(kind,reason);throw error;}
   if(!reply?.ok||reply.callId!==callId||reply.modelFingerprint!==policy.modelFingerprint){const diagnostic=reply?.ok===false?(modelResponseDiagnostic(reply.error)??modelAuthDiagnostic(reply.error)??codexProtocolDiagnostic(reply.error)):undefined;const kind=safeKind(reply?.error?.kind??'protocol'),reason=diagnostic?.reason??diagnostic?.message??modelReason(kind);this.#unreportedCall(task,callId,'failed',codex,undefined,diagnostic?.code,diagnostic?.httpDiagnostic);this.#finishStep(task.taskId,callId,'failed',reason);fail(kind,reason);}
   const usage=reply.usage??{};
@@ -352,6 +367,7 @@ export class AgentRuntime {
    else{current.usage.unknownTokenReservations=(current.usage.unknownTokenReservations??0)+reserve;if(current.informationVersion===task.informationVersion&&!finalStates.has(current.status)&&!current.bodyDeleted){current.pendingCalls=[];current.result=null;}}
    for(const [field,target]of[['promptTokens','reportedPromptTokens'],['completionTokens','reportedCompletionTokens']])if(integer(usage[field]))current.usage[target]=(current.usage[target]??0)+usage[field];
    const callUsage=codex?{...usage,protocol:'codex-app-server',known,...(!known?{allowanceFrozen:true,reservedTokens:reserve}:{})}:known?usage:{...usage,known:false,reservedTokens:reserve};
+   if(!codex&&!known){const local=savedApiLocalDiagnostic(this.db.prepare('SELECT usage_json FROM agent_calls WHERE call_id=?').get(callId)?.usage_json);if(local)callUsage.apiLocalDiagnostic=local;}
    this.db.prepare('UPDATE agent_calls SET status=?,usage_json=? WHERE call_id=?').run('completed',JSON.stringify(callUsage),callId);
    if(!known){p.usage.unreportedModelCalls=Math.max(p.usage.unreportedModelCalls??0,this.#unreportedModelCalls('policy',p.policyId));current.usage.unreportedModelCalls=Math.max(current.usage.unreportedModelCalls??0,this.#unreportedModelCalls('task',task.taskId));}
    const step=current.steps.find(s=>s.stepId===callId);if(step){step.status=known?'completed':'failed';step.completedAtMs=this.now();if(!current.bodyDeleted)step.result={summary:known?'模型推理已返回，实际 usage 已记录。':codex?'Codex 未报告完整用量，剩余额度保持冻结，未执行本轮计划。':'模型服务未报告完整用量，预算预留保持冻结，未执行本轮计划。'};}

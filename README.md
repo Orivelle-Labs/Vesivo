@@ -2,9 +2,9 @@
 
 **连接你的数字世界。**
 
-第四阶段正在收尾，**首发尚未完成**。按本人决定采用 Vesivo 专用自签名证书，Apple 公证和 macOS15 实测已移出本轮要求，最低系统声明仍为15.0。build22 已安装，本机资源运行、未来期限重新关注和一窗读取已通过；首个模型尝试按本人暂缓系统授权的安排中断，用量未知，产品原生工具闭环未通过。应用已正常退出、许可撤销并冷备，详见[实际结果](docs/phase4/build22-api-result.md)。累计模型保守13/18，停止阈值余4,860，未知冻结全部保留。当前推进合成离线阶段诊断，不再触发真实授权或请求。独立 API 服务的两轮记忆工具验证保持通过；Codex、干净用户首次使用、完整升级及生命周期仍有缺口。没有公开发布或 main 收口。
+第四阶段正在收尾，**首发尚未完成**。按本人决定采用 Vesivo 专用自签名证书，Apple 公证和 macOS15 实测已移出本轮要求，最低系统声明仍为15.0。build23 的[原生 API 工具闭环](docs/phase4/build23-api-tool-loop-result.md)已通过：两轮真实推理、一次记忆检索，完整用量共 3,683 tokens。本机单实例、[菜单栏恢复](docs/phase4/build23-menu-restore-result.md)、保留0.3合成数据到当前版本的非凭据升级及重复启动也已通过。隔离 Codex、当前凭据升级往返、干净用户首次使用、无可用 Codex 程序的真实 API 环境及完整生命周期仍有缺口；睡眠／唤醒按本人指示保留缺口。全部本轮实例已退出，API 许可撤销，累计保守 16/18，阈值余 22,364，旧未知冻结 135,166 保留。没有公开发布或 main 收口。
 
-最新结果见[独立 API 验证](docs/phase4/independent-api-protocol-result.md)、[第四阶段工程收口与缺口](docs/phase4/closeout.md)、[验收总表](evidence/phase4/acceptance.json)。普通用户说明见[使用与恢复](docs/phase4/user/guide.md)，构建和实际发行步骤见[第四阶段开发说明](docs/phase4/development.md)。下文保留第三阶段及更早交接，其“当前包/当前结果”只属于各自历史截点，不覆盖第四阶段工程来源，也不延续旧真实许可。
+最新结果见[原生 API 验证](docs/phase4/build23-api-tool-loop-result.md)、[第四阶段工程收口与缺口](docs/phase4/closeout.md)、[验收总表](evidence/phase4/acceptance.json)。普通用户说明见[使用与恢复](docs/phase4/user/guide.md)，构建和实际发行步骤见[第四阶段开发说明](docs/phase4/development.md)。下文保留第三阶段及更早交接，其“当前包/当前结果”只属于各自历史截点，不覆盖第四阶段工程来源，也不延续旧真实许可。
 
 个人 AI 智能代理。首发 Apple Silicon / macOS 15+，采用 Tauri 2 原生客户端、Vue界面及随包运行组件。第三阶段已实现任务、记忆、受托策略、持续调度、模型工具循环、接管与恢复；第三阶段已完成并显式合并develop。三个真实业务场景通过，真实睡眠唤醒经本人明确调整为非阻塞暂缓项，仍未运行。
 

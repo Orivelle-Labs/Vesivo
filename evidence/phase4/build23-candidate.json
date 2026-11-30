@@ -1,0 +1,82 @@
+{
+  "schemaVersion": 1,
+  "phase": 4,
+  "scopeId": "phase4-self-signed-20261125",
+  "status": "signed_installed_api_interrupted_owner_deferred_keychain",
+  "version": "1.0.0",
+  "buildNumber": "23",
+  "architecture": "arm64",
+  "minimumSystemVersion": "15.0",
+  "sourceCommit": "05b75c729ecb4d08ebafef2fa5536b05d5e9f99b",
+  "sourceTree": "bfa3307539687aeb943ad6abaa94f00732e2dde5",
+  "nativeSha256": "66dca3f203f97bc1c3a50886255cfa7d392b8a5b6c5c27e09db34878035c6d29",
+  "manifestSha256": "b4e450d25e2f50d435868f7d6ea3ee4ae942b8454640ebbeff915c1a332b4d84",
+  "dmgSha256": "31f4216c16975288d2f19f8eef2754440f884f3ed773df3d2c50e961bf5f85e8",
+  "artifact": {
+    "path": ".local/phase4-self-signed/candidate-24/artifact.json",
+    "sha256": "b4b1084e87df749d56de10a3def0bbd9a0c0268957977db7f4f23ddfd823930e"
+  },
+  "independentArtifactReview": {
+    "path": ".local/build23-artifact-review/review.json",
+    "sha256": "588af0a901452417643785dc82e98340d49e19f20e08eed8c49150d66478d7a1"
+  },
+  "sourceFreezeReview": {
+    "path": ".local/build23-sourcefreeze-review/review.json",
+    "sha256": "a80338af99067bdd9d44833c61bca34ace37ab80f1102524a32227a052da58ff"
+  },
+  "savedExecutionReview": {
+    "path": ".local/build23-saved-runtime-review/review.json",
+    "sha256": "b0a8d04f80f21c5e1f40ea460f55f8bed72a2da3ebea64a7b745ead84a78fb5f"
+  },
+  "guideSha256": "27e431188ba9ec9a76f5a28a836a1eca2f83b3b40dfd8bb7cacfb408c5c1117c",
+  "producerSteps": 31,
+  "temporarySigningKeychainCleaned": true,
+  "strictPostCleanupVerified": true,
+  "buildOnlyCliVersionProcesses": 23,
+  "installed": true,
+  "nativeAppLaunched": true,
+  "actualResultPath": "evidence/phase4/build23-api-result.json",
+  "actualThisRun": {
+    "restores": 1,
+    "oauth": 0,
+    "identities": 2,
+    "modelAttempts": 1,
+    "memoryTools": 0,
+    "externalWrites": 0,
+    "credentialSaves": 0,
+    "standaloneCredentialChecks": 0,
+    "codexActions": 0,
+    "retries": 0
+  },
+  "accounting": {
+    "productionModelRounds": 10,
+    "cumulativeModelAttempts": 14,
+    "productUnknownFrozenTokens": 115804,
+    "totalUnknownFrozenTokens": 135166,
+    "productReportedTokens": 0,
+    "cumulativeKnownTokens": 2627,
+    "aggregateTokenStopConsumed": 137793,
+    "productStartingRounds": 9,
+    "productStartingUnknown": 104223,
+    "directAttempts": 4,
+    "directUnknown": 19362,
+    "directKnown": 2627,
+    "cumulativeModelCeiling": 18,
+    "tokenThreshold": 163840,
+    "tokenHeadroom": 26047,
+    "logicalFlows": 21,
+    "logicalFlowCeiling": 28,
+    "logicalIdentity": 37,
+    "logicalIdentityCeiling": 40,
+    "unknownIsNotProvenActualUsageOrFee": true
+  },
+  "sourceOnlyKeychainInvestigation": "evidence/phase4/build23-keychain-source-observation.json",
+  "appRunning": false,
+  "allScopesRevoked": true,
+  "apiToolLoopPassed": false,
+  "cleanUserFirstConnectionPassed": false,
+  "wholeReleaseComplete": false,
+  "readyForPublicDistribution": false,
+  "notarized": false,
+  "publiclyReleased": false
+}

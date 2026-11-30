@@ -72,29 +72,51 @@ const failure=(callId,kind,message,source)=>{
 };
 /** Current native providers use ready; keyConfigured is accepted only for older API metadata. */
 export const modelReady=model=>typeof model?.ready==='boolean'?model.ready:model?.protocol!=='codex-app-server'&&model?.keyConfigured===true;
+const apiLocalStages=new Set(['credential_not_started','gate_wait','metadata_check','vault_call','result_fence','http_prepare','http_wait_entered','response_headers_received']);
+const apiLocalTerminations=new Set(['stopped','deadline','returned_error']);
+/** Last observed local point only; http_wait_entered does not prove OS transmission. */
+export const apiLocalDiagnostic=value=>object(value)&&Reflect.ownKeys(value).length===2&&Object.hasOwn(value,'stage')&&Object.hasOwn(value,'termination')&&apiLocalStages.has(value.stage)&&apiLocalTerminations.has(value.termination)?Object.freeze({stage:value.stage,termination:value.termination}):undefined;
 
 /** Dedicated supervisor channel. A request never contains credentials or endpoint overrides. */
 export class NativeModel {
+ #cancelled=new Map();
  constructor(emit){this.emit=emit;this.pending=new Map();this.closed=false;}
- complete(request,{signal}={}){
+ #retainCancelled(callId,p){
+  if(this.closed||!p.localDiagnosticEnabled)return;
+  while(this.#cancelled.size>=64){const first=this.#cancelled.keys().next().value;clearTimeout(this.#cancelled.get(first).retireTimer);this.#cancelled.delete(first);}
+  p.retireTimer=setTimeout(()=>{if(this.#cancelled.get(callId)===p)this.#cancelled.delete(callId);},5000);p.retireTimer.unref?.();this.#cancelled.set(callId,p);
+ }
+ #localDiagnostic(reply,p){
+  if(this.closed||!p?.localDiagnosticEnabled||p.diagnosticReceived||Object.hasOwn(reply,'modelFingerprint')&&reply.modelFingerprint!==p.modelFingerprint)return false;
+  const only=!Object.hasOwn(reply,'ok');
+  if(only?Reflect.ownKeys(reply).length!==2||!Object.hasOwn(reply,'callId')||!Object.hasOwn(reply,'apiLocalDiagnostic'):reply.ok!==false||Reflect.ownKeys(reply).some(key=>!['callId','ok','error','modelFingerprint','apiLocalDiagnostic'].includes(key)))return false;
+  const value=apiLocalDiagnostic(reply.apiLocalDiagnostic);if(!value)return false;
+  p.diagnosticReceived=true;const callback=p.onLocalDiagnostic;p.onLocalDiagnostic=null;
+  try{callback(value);}catch{/* Diagnostics never change completion, cancellation, or usage. */}return true;
+ }
+ complete(request,{signal,onLocalDiagnostic}={}){
   const callId=request?.callId;
   if(this.closed||signal?.aborted)return Promise.resolve(failure(callId,'process'));
-  if(!object(request)||!stableId(callId)||this.pending.has(callId)||!Array.isArray(request.messages)||!Array.isArray(request.tools)||Buffer.byteLength(JSON.stringify(request))>65536||!Number.isSafeInteger(request.timeoutMs)||request.timeoutMs<1||request.timeoutMs>60000)return Promise.resolve(failure(callId,'protocol'));
+  if(!object(request)||!stableId(callId)||this.pending.has(callId)||this.#cancelled.has(callId)||!Array.isArray(request.messages)||!Array.isArray(request.tools)||Buffer.byteLength(JSON.stringify(request))>65536||!Number.isSafeInteger(request.timeoutMs)||request.timeoutMs<1||request.timeoutMs>60000)return Promise.resolve(failure(callId,'protocol'));
   return new Promise(resolve=>{
-   const finish=value=>{const p=this.pending.get(callId);if(!p)return;this.pending.delete(callId);clearTimeout(p.timer);signal?.removeEventListener('abort',cancel);resolve(value);};
-   const cancel=()=>{this.emit({event:'model_cancel',callId});finish(failure(callId,'process'));};
+   const finish=value=>{const p=this.pending.get(callId);if(!p)return;this.pending.delete(callId);clearTimeout(p.timer);signal?.removeEventListener('abort',cancel);if(p.cancelled)this.#retainCancelled(callId,p);resolve(value);};
+   const cancel=()=>{const p=this.pending.get(callId);if(!p)return;p.cancelled=true;this.emit({event:'model_cancel',callId});finish(failure(callId,'process'));};
    const timer=setTimeout(cancel,request.timeoutMs+1500);
-   this.pending.set(callId,{finish,timer,modelFingerprint:request.modelFingerprint,cancel});
+   this.pending.set(callId,{finish,timer,modelFingerprint:request.modelFingerprint,cancel,onLocalDiagnostic,localDiagnosticEnabled:typeof onLocalDiagnostic==='function'&&typeof request.modelFingerprint==='string',diagnosticReceived:false});
    signal?.addEventListener('abort',cancel,{once:true});
    this.emit({event:'model',request});
   });
  }
  receive(reply){
-  const p=this.pending.get(reply?.callId);if(!p)return false;
+  if(this.closed||!object(reply)||!stableId(reply.callId))return false;
+  const p=this.pending.get(reply.callId);
+  if(!p)return this.#localDiagnostic(reply,this.#cancelled.get(reply.callId));
+  if(Object.hasOwn(reply,'apiLocalDiagnostic')&&!Object.hasOwn(reply,'ok'))return this.#localDiagnostic(reply,p);
+  if(reply.ok===false)this.#localDiagnostic(reply,p);
   if(reply.ok===true&&reply.modelFingerprint===p.modelFingerprint&&object(reply.message)&&reply.message.role==='assistant'&&object(reply.usage)&&Buffer.byteLength(JSON.stringify(reply))<=131072)p.finish(reply);
   else p.finish(failure(reply.callId,reply.ok===false?reply.error?.kind:'protocol',reply.ok===false?reply.error?.message:undefined,reply.ok===false?reply.error:undefined));
   return true;
  }
  cancelAll(){for(const p of [...this.pending.values()])p.cancel();}
- close(){this.closed=true;this.cancelAll();}
+ close(){this.closed=true;try{this.cancelAll();}finally{for(const p of this.#cancelled.values())clearTimeout(p.retireTimer);this.#cancelled.clear();}}
 }

@@ -1,0 +1,206 @@
+{
+  "schemaVersion": 1,
+  "phase": 4,
+  "scopeId": "phase4-self-signed-20261125",
+  "status": "offline_fixed_reviewed_not_packaged",
+  "sourceCommit": "e11bb04612ef0d02d1032c3bf75bc863041bbd54",
+  "sourceTree": "513d716f3fe8475855f3742c0faedcb074aaac8a",
+  "authors": {
+    "native": {
+      "role": "A",
+      "commit": "6958911023a6e8826df8ab295d3edaafc546ee72",
+      "receipt": {
+        "path": ".local/api-local-stage-diagnostic-source/native-author/author-receipt.json",
+        "sha256": "deb13d9de12884adc90186d6d8129b5114fb3d1a9271bc17390515b8799aa37f"
+      }
+    },
+    "node": {
+      "role": "B",
+      "commit": "759966900d569eff946f2d236f0dbe709685ebaf",
+      "receipt": {
+        "path": ".local/api-local-stage-diagnostic-source/node-author/author-receipt.json",
+        "sha256": "689e3664b910c5bacee32fc55df2b97a1b043dae5ac0e2bbde0a4be7439459e5"
+      }
+    },
+    "pairedFixture": {
+      "role": "Root",
+      "commit": "e11bb04612ef0d02d1032c3bf75bc863041bbd54"
+    }
+  },
+  "sourceHashes": {
+    "src-tauri/src/agent_model.rs": "bb8e008208391c997ad395ee6eb05daa4788adda7b4eeeb27cc194455523da21",
+    "src-tauri/src/protocol.rs": "f1f84c2c5a81b975e4fe0059181007b0e839a50a93cab48ebbbb5945bb8ce908",
+    "src-tauri/src/worker.rs": "f39bfd86474c32fb93a6b3783ea2e621affbbe42abb4db85a60b0bd53a4f4d18",
+    "src/client/native-model.mjs": "e43194ac4b8f8d77fc7f1be2dbd5e30c78178318613f0e70af85b7f679c62d60",
+    "src/client/schema.mjs": "2772ed3d77ee5ba6e83bad7be6f5ba5f606b8eba6a66be749272eb5eceb5dc34",
+    "src/agent/runtime.mjs": "70409eba0b50f322b917e79303b0b82dc32e53a9586f0703556b522f3c0d4719",
+    "test/phase4/backend/api-local-diagnostic.test.mjs": "c279fffe5f4e3741522ae6f9d958824328302b28b0cd70144f369266c56b5830"
+  },
+  "contract": {
+    "privateField": "apiLocalDiagnostic",
+    "keys": [
+      "stage",
+      "termination"
+    ],
+    "diagnosticOnlyEnvelopeKeys": [
+      "callId",
+      "apiLocalDiagnostic"
+    ],
+    "stages": [
+      "credential_not_started",
+      "gate_wait",
+      "metadata_check",
+      "vault_call",
+      "result_fence",
+      "http_prepare",
+      "http_wait_entered",
+      "response_headers_received"
+    ],
+    "terminations": [
+      "stopped",
+      "deadline",
+      "returned_error"
+    ],
+    "newIdentityOrValueFields": false,
+    "httpWaitDoesNotProveOsTransmission": true,
+    "retroactiveBuild22Stage": null
+  },
+  "implementation": {
+    "nativeRetention": "Existing active cap2 plus last16 observed failure snapshots; success and unobserved drops removed",
+    "nodeRetention": "At most64 recently cancelled handles for5000ms; close clears callbacks and timers",
+    "lateRuntimeUpdate": "Original existing call/task/account/chat/policy/version bound; only safe usage_json diagnostic; no cleared/closed/body-deleted/known usage writes",
+    "unchanged": [
+      "SystemVault and key access implementation",
+      "public IPC and UI",
+      "provider request wire and reasoning options",
+      "timeouts and authorization fences",
+      "model, token and hold accounting",
+      "task outcome and retry rules",
+      "installed signed22 and sealed DMG"
+    ]
+  },
+  "verification": {
+    "native": {
+      "newAggregates": 3,
+      "affectedOriginals": 2,
+      "authorUniqueTargets": 5,
+      "fail": 0,
+      "wholeSuiteRerun": false,
+      "authorSourceManifest": {
+        "path": ".local/api-local-stage-diagnostic-source/native-author/source-manifest.json",
+        "sha256": "02a60ee329d2584b4cf2a08ecbaed4cd01a1d2499323f90bb34786cd38a2ab65"
+      }
+    },
+    "node": {
+      "newAggregates": 3,
+      "affectedOriginals": 8,
+      "uniqueTargets": 11,
+      "fail": 0,
+      "syntaxChecks": 3,
+      "wholeSuiteRerun": false
+    },
+    "paired": {
+      "target": "worker::tests::api_local_diagnostic_actual_jsonl_cancel_snapshot_arrives_before_vault_release",
+      "pass": 1,
+      "fail": 0,
+      "ignored": 0,
+      "enhancedSameAuthorTarget": true,
+      "additionalUniqueTargets": 0,
+      "actualRustWorkerAndNodeNativeModel": true,
+      "actualAgentRuntimeInThisPairedTarget": false,
+      "callbackOnce": true,
+      "completionRemainsProcess": true,
+      "pendingZero": true,
+      "noMetadataSelfCancellation": true,
+      "lateKeyHttpRequests": 0,
+      "compile": {
+        "path": ".local/api-local-stage-diagnostic-source/integration/compile.json",
+        "sha256": "015bf48711bdce70bf7459f311b8936147688b1e33f19819a9851634f2969e65"
+      },
+      "binding": {
+        "path": ".local/api-local-stage-diagnostic-source/integration/binding.json",
+        "sha256": "d7daf240534b8cf0d566d74c7795a9532aa8c31d922534435534127f36c51abd"
+      },
+      "run": {
+        "path": ".local/api-local-stage-diagnostic-source/integration/paired-first.json",
+        "sha256": "6d2e61e93537d756c01a4759238fb944e3f0ca407d7bae704a0deb8f6c55a2f9"
+      },
+      "stdout": {
+        "path": ".local/api-local-stage-diagnostic-source/integration/paired-first.stdout.log",
+        "sha256": "ff4cad820c2228f6ec785d68c0953b46192cdc175125bae18c6fa4fe02dd96fd"
+      }
+    }
+  },
+  "independentReviews": {
+    "node": {
+      "reviewer": "A",
+      "reference": {
+        "path": ".local/api-local-stage-diagnostic-source/node-review/review.json",
+        "sha256": "2d7a4eb6553839c76484cac9e9584df263bdc2b972c6e758dc94fb65e7fc0660"
+      },
+      "open": 0,
+      "reviewerOwnNativeNotCertified": true
+    },
+    "nativeAndRootFixture": {
+      "reviewer": "B",
+      "reference": {
+        "path": ".local/api-local-stage-diagnostic-source/native-and-integration-review/review.json",
+        "sha256": "4c65fe0f4fa253adae908db8c01f49c186064a750ab07355847264bcee5f5b7b"
+      },
+      "open": 0,
+      "reviewerOwnNodeNotCertified": true,
+      "rootProductionWorkerPrefixUnchanged": true
+    },
+    "reviewersReranAuthorTests": false,
+    "rootFinalProjectionIndependentlyCertified": false
+  },
+  "firstFailuresPreserved": {
+    "nativePreparationFailures": 2,
+    "nativeFirstCompileExit": 101,
+    "nativeCompileCause": "Old test field accessor after internal progress representation changed; original assertion retained",
+    "nodeFirstBehaviorFailure": "Diagnostic-only frame incorrectly settled pending completion; fixed and original red retained",
+    "rootPairedFirstCompileExit": 0,
+    "rootPairedFirstRunExit": 0
+  },
+  "limitations": [
+    "Best-effort last observed Native infer point, not OS or service root cause",
+    "Registration rejection, success trace cleanup before metadata/reply, expired handles and closed channels can lack diagnostics",
+    "Missing diagnostic never proves HTTP was not sent",
+    "Historical22 phase remains unknown; no freeze refund",
+    "Source and synthetic offline evidence only; no real Native API tool loop or full release proof"
+  ],
+  "actualAdditional": {
+    "installedApplications": 0,
+    "realFeishuFlows": 0,
+    "realIdentityChecks": 0,
+    "realModelAttempts": 0,
+    "realToolCalls": 0,
+    "codexActions": 0,
+    "keychainActions": 0,
+    "externalBusinessWrites": 0
+  },
+  "currentRealAccountingUnchanged": {
+    "modelAttempts": 13,
+    "modelCeiling": 18,
+    "unknownFrozen": 123585,
+    "knownTokens": 2627,
+    "tokenStopConsumed": 126212,
+    "tokenStopThreshold": 131072,
+    "tokenHeadroom": 4860,
+    "feishuFlows": 20,
+    "flowCeiling": 28,
+    "identities": 35,
+    "identityCeiling": 40
+  },
+  "boundaries": {
+    "syntheticLoopbackOnly": true,
+    "dependenciesInstalled": false,
+    "hostConfigurationModified": false,
+    "signingOrInstallationPerformed": false,
+    "sourceIncrementPackaged": false,
+    "nativeApiToolLoopPassed": false,
+    "codexAcceptancePassed": false,
+    "wholeGoalComplete": false,
+    "publiclyReleased": false
+  }
+}
