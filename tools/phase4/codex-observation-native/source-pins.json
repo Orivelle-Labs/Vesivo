@@ -1,14 +1,14 @@
 {
   "schemaVersion": 1,
-  "sourceCommit": "b9fe09e",
+  "sourceCommit": "0827c4c",
   "files": [
     {
       "path": "src-tauri/src/codex.rs",
-      "sha256": "2bf0c5a30581e1276fd937c9c5fcf78c7dec9635d3480b2bc6bb2783ddb06c5a"
+      "sha256": "85e2230948946f6a879c6d6c4212e316283d7bc22c5865cdf07d11518c014318"
     },
     {
       "path": "src-tauri/src/codex_owned.rs",
-      "sha256": "948f92d6545f05d851c28f8d245f6a8a6648f3c72050b7b8f4eac3cc8ea8ec26"
+      "sha256": "fa3b3d6fda1888315a5471f3c28719469fb2117d11297ea80435ba79a30ed135"
     },
     {
       "path": "src-tauri/src/codex_policy.rs",
@@ -16,7 +16,7 @@
     },
     {
       "path": "src-tauri/src/codex_sandbox.rs",
-      "sha256": "27a09e5effe8869c35f30107249af0060f76aa3860d1893721216f2ffb23c833"
+      "sha256": "dabaeb109d064f8b398ab53eec4d2a150abc5875d675a077f12fd48f442145b6"
     },
     {
       "path": "src-tauri/src/codex_installation.rs",

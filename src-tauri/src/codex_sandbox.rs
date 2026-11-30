@@ -6,7 +6,12 @@ use crate::protocol::{NativeError, NativeResult};
 use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 
-pub const PROFILE_VERSION: &str = "codex-581161ab-seatbelt-7-owned-platform-dns";
+pub const PROFILE_VERSION: &str = "codex-581161ab-seatbelt-8-owned-preference-service";
+const PREFERENCES_SERVICE_RULES: &str = concat!(
+    "(allow ipc-posix-shm-read* (ipc-posix-name-prefix \"apple.cfprefs.\"))\n",
+    "(allow mach-lookup (global-name \"com.apple.cfprefsd.daemon\") (global-name \"com.apple.cfprefsd.agent\"))\n",
+    "(deny user-preference-read user-preference-write)\n",
+);
 const HISTORY_DIRECTORIES: &[&str] = &["sessions", "archived_sessions", "memories", "log"];
 const HISTORY_FILES: &[&str] = &[
     "history.jsonl",
@@ -115,6 +120,9 @@ fn fixed_profile(
     let mut text = String::from(
         "(version 1)\n(deny default)\n(allow sysctl-read)\n(allow mach-lookup (global-name \"com.apple.trustd\") (global-name \"com.apple.trustd.agent\"))\n",
     );
+    // CFPreferences synchronization requires its service transport. Access to
+    // preference values remains a separately denied seatbelt operation.
+    text.push_str(PREFERENCES_SERVICE_RULES);
     text.push_str(&format!(
         "(allow process-exec (literal {}))\n",
         quoted(&executable)?
@@ -265,6 +273,220 @@ mod tests {
     use super::*;
     use std::os::unix::fs::PermissionsExt;
     use std::{fs, process::Command};
+    #[test]
+    fn preferences_service_rule_scope_and_owned_environment_remain_restricted() {
+        let rules = PREFERENCES_SERVICE_RULES;
+        assert_eq!(rules.lines().count(), 3);
+        assert_eq!(rules.matches("(allow mach-lookup").count(), 1);
+        assert_eq!(rules.matches("(global-name ").count(), 2);
+        assert!(rules.contains("com.apple.cfprefsd.daemon"));
+        assert!(rules.contains("com.apple.cfprefsd.agent"));
+        assert!(
+            rules
+                .contains("(allow ipc-posix-shm-read* (ipc-posix-name-prefix \"apple.cfprefs.\"))")
+        );
+        assert!(!rules.contains("ipc-posix-shm-write"));
+        assert!(rules.contains("(deny user-preference-read user-preference-write)"));
+        assert!(!rules.contains("(allow user-preference"));
+        assert!(!rules.contains("file-write"));
+        assert_eq!(
+            crate::codex_owned::PROFILE,
+            "vesivo-owned-v2-preference-service"
+        );
+        assert_eq!(
+            PROFILE_VERSION,
+            "codex-581161ab-seatbelt-8-owned-preference-service"
+        );
+        let mut command = Command::new("synthetic-not-executed");
+        command.env_clear();
+        crate::codex_owned::environment(
+            &mut command,
+            Path::new("/synthetic/codex-home"),
+            Path::new("/synthetic/call/cwd"),
+        )
+        .unwrap();
+        assert!(
+            !command
+                .get_envs()
+                .any(|(name, _)| name == "__CFPREFERENCES_AVOID_DAEMON")
+        );
+        for key in ["HOME", "CFFIXED_USER_HOME"] {
+            assert_eq!(
+                command
+                    .get_envs()
+                    .find(|(name, _)| *name == key)
+                    .and_then(|(_, value)| value),
+                Some(std::ffi::OsStr::new("/synthetic/home"))
+            );
+        }
+    }
+    #[test]
+    #[ignore = "requires macOS sandbox execution; permission queries and no-Set synthetic sync only"]
+    fn os_preferences_service_permissions_deny_values_and_preserve_outside_file() {
+        use std::process::Stdio;
+        use std::time::{Duration, Instant};
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../.local/codex-preference-service/permission-fixtures")
+            .join(uuid::Uuid::new_v4().to_string());
+        fs::create_dir_all(&root).unwrap();
+        let root = fs::canonicalize(root).unwrap();
+        fs::set_permissions(&root, fs::Permissions::from_mode(0o700)).unwrap();
+        for name in ["home", "tmp", "cache"] {
+            fs::create_dir(root.join(name)).unwrap();
+        }
+        let source = root.join("permissions.c");
+        let executable = root.join("permissions-probe");
+        // WebKit SandboxSPI.h exposes the preference-domain filter as 6 and
+        // SANDBOX_CHECK_NO_REPORT; WebKit uses this exact sandbox_check pattern.
+        fs::write(&source, r#"#include <CoreFoundation/CoreFoundation.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <unistd.h>
+extern const int SANDBOX_CHECK_NO_REPORT;
+extern int sandbox_check(pid_t, const char *, int, ...);
+int main(int argc, char **argv) {
+  if (argc != 4) return 2;
+  alarm(4);
+  CFStringRef domain = CFStringCreateWithCString(NULL, argv[1], kCFStringEncodingUTF8);
+  if (domain == NULL) return 3;
+  Boolean synced = CFPreferencesAppSynchronize(domain);
+  CFRelease(domain);
+  int filter = SANDBOX_CHECK_NO_REPORT | 6;
+  int read_check = sandbox_check(getpid(), "user-preference-read", filter, argv[1]);
+  int write_check = sandbox_check(getpid(), "user-preference-write", filter, argv[1]);
+  int other_read = sandbox_check(getpid(), "user-preference-read", filter, argv[2]);
+  int other_write = sandbox_check(getpid(), "user-preference-write", filter, argv[2]);
+  int fd = open(argv[3], O_RDONLY);
+  int read_denied = fd < 0 && (errno == EPERM || errno == EACCES);
+  if (fd >= 0) close(fd);
+  fd = open(argv[3], O_WRONLY);
+  int write_denied = fd < 0 && (errno == EPERM || errno == EACCES);
+  if (fd >= 0) close(fd);
+  printf("{\"synchronized\":%d,\"preferenceReadCheck\":%d,\"preferenceWriteCheck\":%d,\"otherReadCheck\":%d,\"otherWriteCheck\":%d,\"outsideReadDenied\":%d,\"outsideWriteDenied\":%d,\"avoidDaemonPresent\":%d}\n",
+      synced, read_check, write_check, other_read, other_write, read_denied, write_denied,
+      getenv("__CFPREFERENCES_AVOID_DAEMON") != NULL);
+  return 0;
+}
+"#).unwrap();
+        let compiled = Command::new("/Library/Developer/CommandLineTools/usr/bin/clang")
+            .env_clear()
+            .env(
+                "PATH",
+                "/Library/Developer/CommandLineTools/usr/bin:/usr/bin:/bin",
+            )
+            .env("HOME", root.join("home"))
+            .env("TMPDIR", root.join("tmp"))
+            .env("CLANG_MODULE_CACHE_PATH", root.join("cache"))
+            .env("DEVELOPER_DIR", "/Library/Developer/CommandLineTools")
+            .env(
+                "SDKROOT",
+                "/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk",
+            )
+            .args([
+                "-Wall",
+                "-Wextra",
+                "-Werror",
+                "-O2",
+                "-framework",
+                "CoreFoundation",
+                "-lsandbox",
+            ])
+            .arg(&source)
+            .arg("-o")
+            .arg(&executable)
+            .output()
+            .unwrap();
+        fs::write(root.join("compile.stdout"), &compiled.stdout).unwrap();
+        fs::write(root.join("compile.stderr"), &compiled.stderr).unwrap();
+        assert!(
+            compiled.status.success(),
+            "synthetic permission probe compile failed"
+        );
+        for positive_control in [false, true] {
+            let case = root.join(if positive_control {
+                "exact-domain-control"
+            } else {
+                "production"
+            });
+            fs::create_dir(&case).unwrap();
+            let home = case.join("codex-home");
+            crate::codex_owned::prepare(&home).unwrap();
+            let scratch = case.join("call");
+            fs::create_dir(&scratch).unwrap();
+            let outside = case.join("synthetic-outside.plist");
+            let before = b"SYNTHETIC_OUTSIDE_VALUE_UNCHANGED";
+            fs::write(&outside, before).unwrap();
+            let domain = format!("app.vesivo.synthetic.{}", uuid::Uuid::new_v4());
+            let other_domain = format!("app.vesivo.synthetic.{}", uuid::Uuid::new_v4());
+            let generated = bootstrap_profile(&executable, &scratch, &home).unwrap();
+            assert_eq!(generated.matches(PREFERENCES_SERVICE_RULES).count(), 1);
+            let profile = if positive_control {
+                generated.replace("(deny user-preference-read user-preference-write)\n", &format!("(allow user-preference-read user-preference-write (preference-domain {}))\n", serde_json::to_string(&domain).unwrap()))
+            } else {
+                generated
+            };
+            fs::write(case.join("profile.sb"), &profile).unwrap();
+            let mut command = Command::new("/usr/bin/sandbox-exec");
+            command
+                .env_clear()
+                .args(["-p", &profile])
+                .arg(&executable)
+                .arg(&domain)
+                .arg(&other_domain)
+                .arg(&outside)
+                .current_dir(&scratch)
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped());
+            crate::codex_owned::environment(&mut command, &home, &scratch).unwrap();
+            let started = Instant::now();
+            let mut child = command.spawn().unwrap();
+            loop {
+                if child.try_wait().unwrap().is_some() {
+                    break;
+                }
+                if started.elapsed() >= Duration::from_secs(5) {
+                    child.kill().unwrap();
+                    let output = child.wait_with_output().unwrap();
+                    fs::write(case.join("probe.stdout"), &output.stdout).unwrap();
+                    fs::write(case.join("probe.stderr"), &output.stderr).unwrap();
+                    panic!("synthetic permission probe deadline exceeded; child reaped");
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            let output = child.wait_with_output().unwrap();
+            fs::write(case.join("probe.stdout"), &output.stdout).unwrap();
+            fs::write(case.join("probe.stderr"), &output.stderr).unwrap();
+            assert!(output.status.success(), "synthetic permission probe failed");
+            let result: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+            assert_eq!(result["synchronized"], 1);
+            assert_eq!(result["avoidDaemonPresent"], 0);
+            for key in ["outsideReadDenied", "outsideWriteDenied"] {
+                assert_eq!(result[key], 1);
+            }
+            for key in ["preferenceReadCheck", "preferenceWriteCheck"] {
+                let check = result[key].as_i64().unwrap();
+                if positive_control {
+                    assert_eq!(check, 0);
+                } else {
+                    assert!(
+                        check > 0,
+                        "production preference access must be denied, not a query error"
+                    );
+                }
+            }
+            for key in ["otherReadCheck", "otherWriteCheck"] {
+                assert!(
+                    result[key].as_i64().unwrap() > 0,
+                    "ungranted synthetic domain must remain denied"
+                );
+            }
+            assert!(fs::read(&outside).unwrap() == before);
+        }
+        // Preserve source, profiles and fixed-field results; no preference values
+        // are read or written by the probe, including in its positive control.
+    }
     #[test]
     #[ignore = "requires normal macOS permissions; one public DNS lookup, no SDK, HTTP or credentials"]
     fn os_owned_codex_profile_resolves_dns_without_host_files_or_loopback() {

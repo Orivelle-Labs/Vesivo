@@ -731,6 +731,177 @@ mod observation_preparation_tests {
         (b, o)
     }
     #[test]
+    #[ignore = "real fixed SDK startup; owned project files, no login/model/log query"]
+    fn real_sdk_preferences_sync_uses_owned_files() {
+        use std::os::fd::AsRawFd;
+        let operation_started = Instant::now();
+        let root = project_root().unwrap();
+        let run = root.join(".local/codex-preferences-real-regression");
+        let mut builder = fs::DirBuilder::new();
+        std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+        builder
+            .create(&run)
+            .expect("real regression must not be replayed");
+        write_new(
+            &run.join("reservation.json"),
+            &json!({
+                "schemaVersion":1,"at":utc_now().unwrap(),
+                "purpose":"authorized Codex isolation fix regression",
+                "maximumSdkProcesses":1,"sdkFileDetectionCount":1,
+                "maximumDurationMs":30000,"login":0,"models":0,"logQueries":0
+            }),
+        )
+        .unwrap();
+        let sdk = production_pure::sdk_file_hash().unwrap();
+        assert_eq!(sdk, EXPECTED_SDK_SHA, "fixed SDK changed before regression");
+        policy_before_deadline(Instant::now() + Duration::from_secs(5)).unwrap();
+        let owned = run.join("owned");
+        codex_owned::private_directory(&owned).unwrap();
+        let home = owned.join("codex-home");
+        codex_owned::prepare(&home).unwrap();
+        let scratch = owned.join("scratch");
+        codex_owned::private_directory(&scratch).unwrap();
+        let cwd = scratch.join("cwd");
+        codex_owned::private_directory(&cwd).unwrap();
+        for (name, contents) in [
+            (
+                "instructions.md",
+                include_bytes!("../../../../src-tauri/instructions/vesivo-codex-v1.md").as_slice(),
+            ),
+            ("openssl.cnf", b"".as_slice()),
+        ] {
+            let mut file = OpenOptions::new()
+                .create_new(true)
+                .write(true)
+                .mode(0o600)
+                .open(scratch.join(name))
+                .unwrap();
+            file.write_all(contents).unwrap();
+        }
+        let args = production_pure::arguments(&scratch).unwrap();
+        let profile = codex_sandbox::bootstrap_profile(
+            Path::new(production_pure::executable()),
+            &scratch,
+            &home,
+        )
+        .unwrap();
+        let mut cmd = command(
+            Path::new(production_pure::executable()),
+            &args,
+            &home,
+            &cwd,
+            &profile,
+        )
+        .unwrap();
+        for (key, expected) in [
+            ("HOME", owned.join("home")),
+            ("CFFIXED_USER_HOME", owned.join("home")),
+            ("CODEX_HOME", home.clone()),
+        ] {
+            assert_eq!(
+                cmd.get_envs()
+                    .find(|(name, _)| *name == key)
+                    .and_then(|(_, value)| value),
+                Some(expected.as_os_str())
+            );
+        }
+        assert!(profile.contains("(deny user-preference-read user-preference-write)"));
+        assert!(!profile.contains("(allow user-preference-"));
+        let started_at = utc_now().unwrap();
+        let started = Instant::now();
+        let deadline = started + Duration::from_secs(30);
+        preparation_before_spawn(operation_started.elapsed()).unwrap();
+        let mut child = cmd.spawn().unwrap();
+        let pid = child.id();
+        let group = unsafe { libc::getpgid(pid as i32) };
+        let output = (|| -> SafeResult<Value> {
+            if group != pid as i32 {
+                return Err("process_group_rejected");
+            }
+            let mut stdout = child.stdout.take().ok_or("stdio_setup_failed")?;
+            let mut stderr = child.stderr.take().ok_or("stdio_setup_failed")?;
+            drop(child.stdin.take());
+            nonblocking(stdout.as_raw_fd())?;
+            nonblocking(stderr.as_raw_fd())?;
+            let (mut bytes, mut out_count, mut err_count) = (Vec::new(), 0, 0);
+            loop {
+                drain(&mut stdout, Some(&mut bytes), &mut out_count)?;
+                drain(&mut stderr, None, &mut err_count)?;
+                if child
+                    .try_wait()
+                    .map_err(|_| "sdk_wait_unconfirmed")?
+                    .is_some()
+                {
+                    break;
+                }
+                if Instant::now() >= started + Duration::from_secs(26) {
+                    return Err("startup_deadline");
+                }
+                thread::sleep(Duration::from_millis(5));
+            }
+            drain(&mut stdout, Some(&mut bytes), &mut out_count)?;
+            serde_json::from_slice(&bytes).map_err(|_| "startup_output_unrecognized")
+        })();
+        let cleanup = reap(&mut child, pid as i32, deadline, output.is_err());
+        let exit = cleanup.status.and_then(|status| status.code());
+        let sync_ok = output.as_ref().is_ok_and(|value| {
+            value.is_object()
+                && value.get("error").is_none()
+                && matches!(
+                    value.get("appServerVersion").and_then(Value::as_str),
+                    Some("0.171.0-alpha.13" | "0.171.0-alpha.13.2")
+                )
+                && value
+                    .get("configRequirements")
+                    .and_then(|v| v.get("requirements"))
+                    .is_some_and(|v| v.is_null() || v.as_object().is_some_and(|o| o.is_empty()))
+        });
+        let version = output
+            .as_ref()
+            .map(runtime_version_report)
+            .unwrap_or(RuntimeVersionReport::NotObserved);
+        let class = output
+            .as_ref()
+            .map(production_pure::output_class)
+            .unwrap_or_else(|code| *code);
+        let elapsed = started.elapsed().as_millis();
+        let ended_at = utc_now().unwrap();
+        let binding = execution_binding(
+            pid,
+            std::process::id(),
+            pid,
+            &started_at,
+            &ended_at,
+            elapsed,
+            cleanup.status.is_some() && cleanup.empty && group == pid as i32,
+        )
+        .ok();
+        let within_window = elapsed <= u128::from(MAX_MS) && binding.is_some();
+        let result = observation_metadata(
+            json!({
+                "schemaVersion":1,"purpose":"source fix real startup regression",
+                "sdkFileDetectionCount":1,"sdkProcessesStarted":1,"sdkVersionProcessesStarted":0,
+                "startedAt":started_at,"endedAt":ended_at,"elapsedMs":elapsed,
+                "binding":binding,"withinThirtySeconds":within_window,
+                "pid":pid,"processGroup":group,"exitCode":exit,
+                "exitConfirmed":cleanup.status.is_some(),"ownProcessGroupEmpty":cleanup.empty,
+                "managementSyncCleared":sync_ok,"startupClass":class,
+                "productionStartupAccepted":class=="startup_configuration_accepted",
+                "rawStdoutPersisted":false,"rawStderrPersisted":false,
+                "login":0,"models":0,"logQueries":0,
+                "sandboxProfileVersion":codex_sandbox::PROFILE_VERSION
+            }),
+            Some(&sdk),
+            version,
+        );
+        write_new(&run.join("result.json"), &result).unwrap();
+        println!("{}", serde_json::to_string(&result).unwrap());
+        assert!(cleanup.status.is_some() && cleanup.empty && group == pid as i32);
+        assert!(within_window, "SDK exceeded original startup window");
+        assert_eq!(exit, Some(0));
+        assert!(sync_ok, "SDK startup still reports an error: {class}");
+    }
+    #[test]
     fn preparation_approval_and_binding_guards_are_pure_fail_closed() {
         let (b, o) = synthetic();
         assert!(approve(&b, &o, &"c".repeat(64), &"a".repeat(64)).is_ok());
@@ -941,12 +1112,15 @@ mod observation_preparation_tests {
             assert_eq!(saved["observedSdkSha256"], Value::Null);
             assert_eq!(saved["reportOnly"], true);
             assert_eq!(saved["productionVersionUnchanged"], true);
-            assert_eq!(saved["productionSupportedVersion"], "0.171.0-alpha.13");
+            assert_eq!(
+                saved["productionSupportedVersion"],
+                production_pure::VERSION
+            );
             assert!(!saved.to_string().contains("PRIVATE_CANARY"));
         }
         assert_eq!(
             production_pure::output_class(
-                &json!({"appServerVersion":"0.171.0-alpha.13.2","configRequirements":{"requirements":{}}})
+                &json!({"appServerVersion":"0.171.0-alpha.99","configRequirements":{"requirements":{}}})
             ),
             "startup_configuration_rejected"
         );

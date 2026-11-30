@@ -1735,6 +1735,98 @@ mod tests {
         );
     }
     #[test]
+    fn codex_setup_purpose_survives_real_snapshot_audit_while_production_stops() {
+        let mut all_setup_alive = true;
+        for mode in 0..4 {
+            let (dir, worker, reads) = credential_purpose_fixture();
+            let request = model_fixture_request();
+            let mut snapshot = model_fixture_snapshot(&request);
+            snapshot["runtime"]["paused"] = json!(true);
+            snapshot["agent"]["enabled"] = json!(false);
+            snapshot["connection"]["identityState"] = json!("unverified");
+            worker.accept_snapshot_or_reply(json!({"event":"state","snapshot":snapshot}), &|_| {});
+            assert!(!worker.model_allowed(&request));
+            let setup = worker.model.codex.setup_job();
+            let production = worker.model.codex.job();
+            snapshot["revision"] = json!(2);
+            let (tx, rx) = mpsc::channel();
+            worker.pending.lock().unwrap().insert("synthetic-codex-audit".into(), tx);
+            if mode == 0 || mode == 2 {
+                worker.accept_snapshot_or_reply(json!({"event":"state","snapshot":snapshot}), &|_| {});
+            }
+            let data = match mode {
+                0 => Value::Null,
+                3 => json!({"snapshot":snapshot}),
+                _ => snapshot,
+            };
+            worker.accept_snapshot_or_reply(
+                json!({"requestId":"synthetic-codex-audit","ok":true,"revision":2,"data":data}),
+                &|_| {},
+            );
+            assert!(rx.recv_timeout(Duration::from_secs(1)).is_ok());
+            assert!(production.load(Ordering::SeqCst));
+            let setup_alive = !setup.load(Ordering::SeqCst);
+            println!("codex_purpose_snapshot mode={mode} setup_alive={setup_alive} production_stopped=true sdk_vault_network=0");
+            all_setup_alive &= setup_alive;
+            assert!(!worker.model_allowed(&request));
+            assert_eq!(reads.load(Ordering::SeqCst), 0);
+            drop(setup);
+            drop(production);
+            drop(worker);
+            fs::remove_dir_all(dir).unwrap();
+        }
+        assert!(all_setup_alive, "paused/off/unverified audit must not cancel explicit Codex setup");
+    }
+    #[test]
+    fn codex_setup_and_production_both_stop_for_sleep_and_explicit_full_cancellation() {
+        for cause in 0..6 {
+            let (dir, worker, reads) = credential_purpose_fixture();
+            let setup = worker.model.codex.setup_job();
+            let production = worker.model.codex.job();
+            if cause == 2 {
+                // Like real operation owners, release both handles after they
+                // observe cancellation so clear_contexts can confirm quiescence.
+                let owner = thread::spawn(move || {
+                    let until = Instant::now() + Duration::from_secs(1);
+                    while !(setup.load(Ordering::SeqCst) && production.load(Ordering::SeqCst))
+                        && Instant::now() < until
+                    {
+                        thread::sleep(Duration::from_millis(1));
+                    }
+                    (setup.load(Ordering::SeqCst), production.load(Ordering::SeqCst))
+                });
+                worker.stop().unwrap();
+                assert_eq!(owner.join().unwrap(), (true, true));
+                assert_eq!(reads.load(Ordering::SeqCst), 0);
+                drop(worker);
+                fs::remove_dir_all(dir).unwrap();
+                continue;
+            }
+            match cause {
+                0 | 1 => {
+                    let mut snapshot = model_fixture_snapshot(&model_fixture_request());
+                    if cause == 0 {
+                        snapshot["runtime"]["sleeping"] = json!(true);
+                    } else {
+                        snapshot["runtime"].as_object_mut().unwrap().remove("sleeping");
+                    }
+                    worker.accept_snapshot_or_reply(json!({"event":"state","snapshot":snapshot}), &|_| {});
+                }
+                2 => unreachable!(),
+                3 => worker.reader_closed(),
+                4 => worker.model.cancel_all(),
+                _ => worker.model.codex.invalidate(),
+            }
+            assert!(setup.load(Ordering::SeqCst), "setup survived full cancellation cause={cause}");
+            assert!(production.load(Ordering::SeqCst), "production survived full cancellation cause={cause}");
+            assert_eq!(reads.load(Ordering::SeqCst), 0);
+            drop(setup);
+            drop(production);
+            drop(worker);
+            fs::remove_dir_all(dir).unwrap();
+        }
+    }
+    #[test]
     fn credential_purpose_actual_snapshot_audit_allows_paused_manual_read() {
         use crate::agent_model::CredentialCheckReply;
         let mut all_readable = true;

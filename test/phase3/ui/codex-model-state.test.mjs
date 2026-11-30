@@ -4,12 +4,13 @@ import { canSaveCodex, codexInspectionLabel, createModelDraftGuard, modelBudgetD
 import { tokenUsageLabels } from '../../../client/agent.ts';
 
 const now = 1_800_000_000_000;
-const inspection = { installationId: 'installation-one', executablePath: '/controlled/Codex.app/Contents/Resources/codex', version: 'fixture-version', profile: 'vesivo-owned-v1', authState: 'chatgpt', compatible: true, models: [{ id: 'model-one', name: '受控模型', isDefault: true }], inspectionId: 'proof-one', expiresAtMs: now + 30_000, reason: null, instructionSources: [{ path: 'builtin:vesivo-codex-instructions:v1', sha256: 'a'.repeat(64) }] };
+const inspection = { installationId: 'installation-one', executablePath: '/controlled/Codex.app/Contents/Resources/codex', version: 'fixture-version', profile: 'vesivo-isolated-local-auth-v1', authenticationSource: { kind: 'local-codex-auth', readOnly: true }, authState: 'chatgpt', compatible: true, models: [{ id: 'model-one', name: '受控模型', isDefault: true }], inspectionId: 'proof-one', expiresAtMs: now + 30_000, reason: null, instructionSources: [{ path: 'builtin:vesivo-codex-instructions:v1', sha256: 'a'.repeat(64) }] };
 
 test('Codex readiness has no API-key dependency and a restored unchecked config is not ready', () => {
-  const codex = { protocol: 'codex-app-server', profile: 'vesivo-owned-v1', instructionSources: inspection.instructionSources, ready: true, model: 'model-one', authState: 'chatgpt', fingerprint: 'opaque' };
+  const codex = { protocol: 'codex-app-server', profile: 'vesivo-isolated-local-auth-v1', authenticationSource: { kind: 'local-codex-auth', readOnly: true }, instructionSources: inspection.instructionSources, ready: true, model: 'model-one', authState: 'chatgpt', fingerprint: 'opaque' };
   assert.equal('keyConfigured' in codex, false);
   assert.equal(modelReady(codex), true);
+  assert.equal(modelReady({ ...codex, authenticationSource: undefined }), false);
   assert.equal(modelMode(codex), 'codex');
   assert.equal(modelDisplayLabel(codex), '本机 Codex · model-one');
   assert.equal(modelReady({ ...codex, ready: false, authState: 'needs_check' }), false);
@@ -24,14 +25,14 @@ test('saving Codex requires the exact fresh inspection, listed model and explici
   assert.equal(canSaveCodex(inspection, 'installation-other', 'model-one', now, true), false);
   assert.equal(canSaveCodex(inspection, 'installation-one', 'guessed-model', now, true), false);
   assert.equal(canSaveCodex(inspection, 'installation-one', 'model-one', now + 30_000, true), false);
-  for (const patch of [{ authState: 'api_key' }, { authState: 'signed_out' }, { compatible: false }, { inspectionId: null }]) assert.equal(canSaveCodex({ ...inspection, ...patch }, 'installation-one', 'model-one', now, true), false);
+  for (const patch of [{ authState: 'api_key' }, { authState: 'signed_out' }, { compatible: false }, { inspectionId: null }, { authenticationSource: undefined }, { authenticationSource: { kind: 'local-codex-auth', readOnly: false } }]) assert.equal(canSaveCodex({ ...inspection, ...patch }, 'installation-one', 'model-one', now, true), false);
   assert.equal(canSaveCodex({ ...inspection, instructionSources: [] }, 'installation-one', 'model-one', now), false);
 });
 
-test('login and compatibility states never imply subscription inference has passed', () => {
+test('authentication and compatibility states never imply subscription inference has passed', () => {
   assert.match(codexInspectionLabel(inspection, now), /尚未进行推理测试/);
   assert.match(codexInspectionLabel({ ...inspection, authState: 'api_key' }, now), /不能作为订阅接入/);
-  assert.match(codexInspectionLabel({ ...inspection, authState: 'signed_out' }, now), /尚未完成/);
+  assert.match(codexInspectionLabel({ ...inspection, authState: 'signed_out' }, now), /鉴权尚未就绪/);
   assert.match(codexInspectionLabel({ ...inspection, compatible: false }, now), /不满足/);
   assert.match(codexInspectionLabel(inspection, now + 30_000), /已过期/);
 });
@@ -66,4 +67,14 @@ test('Codex budget explains a next-round threshold and unreported rounds without
   assert.ok(!labels.some(label => label.includes('token 0')));
   assert.ok(labels.some(label => label.includes('不代表实耗')));
   assert.doesNotMatch(modelBudgetDescription('openai-chat-completions'), /订阅额度/);
+});
+
+test('prior Codex profile cannot become ready or be saved under the new isolation contract', () => {
+  const old = { ...inspection, profile: 'vesivo-owned-v1' };
+  assert.equal(canSaveCodex(old, old.installationId, 'model-one', now, true), false);
+  assert.equal(modelReady({ ...old, protocol: 'codex-app-server', model: 'model-one', ready: true }), false);
+  assert.match(codexInspectionLabel(old, now), /本机鉴权/);
+  const priorOwned = { ...inspection, profile: 'vesivo-owned-v2-preference-service' };
+  assert.equal(canSaveCodex(priorOwned, priorOwned.installationId, 'model-one', now, true), false);
+  assert.equal(modelReady({ ...priorOwned, protocol: 'codex-app-server', model: 'model-one', ready: true }), false);
 });

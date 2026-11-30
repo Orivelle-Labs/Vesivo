@@ -33,6 +33,7 @@ impl Vault for MemoryVault {
 struct Fixture {
     root: PathBuf,
     runtime: Arc<CodexRuntime>,
+    auth: Arc<crate::codex_auth::fixtures::Source>,
 }
 impl Fixture {
     fn new(scenario: &str) -> Self {
@@ -79,9 +80,12 @@ impl Fixture {
         let mut runtime = CodexRuntime::new(root.clone());
         runtime.policy = crate::codex_owned::PolicyGuard::unmanaged_fixture();
         runtime.fixture = Some((executable, home));
+        let auth=crate::codex_auth::fixtures::source();
+        runtime.local_auth = auth.clone();
         Self {
             root,
             runtime: Arc::new(runtime),
+            auth,
         }
     }
     fn scenario(&self, value: &str) {
@@ -586,6 +590,60 @@ fn quarantine_discards_an_inflight_buffered_tool_plan_and_prevents_further_spawn
     assert!(f.runtime.inspect(INSTALLATION).is_err());
     assert_eq!(f.runtime.fence.spawn_count(), spawns);
     f.assert_reaped();
+}
+
+#[test]
+fn alpha13_2_wire_requires_exact_version_and_explicit_daybreak_opt_out() {
+    let f = Fixture::new("tool");
+    let saved = f.saved();
+    let mut previous_version = saved.clone();
+    previous_version.version = "0.171.0-alpha.13".into();
+    let before = f.records().len();
+    assert!(f.runtime.verify(&previous_version).is_err());
+    assert_eq!(
+        f.records().len(),
+        before,
+        "old proof must not start a mock process"
+    );
+    let reply = f
+        .runtime
+        .run(&saved, &f.request(), f.runtime.job())
+        .unwrap();
+    assert_eq!(reply["usage"]["totalTokens"], 14);
+    let records = f.records();
+    let thread = records
+        .iter()
+        .find(|record| record["request"]["method"] == "thread/start")
+        .unwrap();
+    let params = &thread["request"]["params"];
+    assert_eq!(params["daybreakProgramPropagationEnrolled"], false);
+    assert!(params.get("daybreakEnabled").is_none());
+    assert_eq!(params["ephemeral"], true);
+    assert_eq!(params["runtimeWorkspaceRoots"], json!([]));
+    assert_eq!(params["selectedCapabilityRoots"], json!([]));
+    assert_eq!(params["approvalPolicy"], "never");
+    assert_eq!(params["sandbox"], "read-only");
+    f.assert_reaped();
+
+    for scenario in [
+        "startup-previous-version",
+        "initialize-previous-version",
+        "startup-near-version",
+        "initialize-near-version",
+    ] {
+        let rejected = Fixture::new(scenario);
+        assert!(
+            rejected.runtime.inspect(INSTALLATION).is_err(),
+            "{scenario}"
+        );
+        assert!(!rejected.records().iter().any(|record| {
+            matches!(
+                record["request"]["method"].as_str(),
+                Some("thread/start" | "turn/start")
+            )
+        }));
+        rejected.assert_reaped();
+    }
 }
 
 #[test]
@@ -1238,7 +1296,7 @@ fn routing_refresh_is_checked_after_account_read_and_setup_identity_changes_stop
     f.assert_reaped();
 }
 #[test]
-fn existing_api_login_is_reported_without_login_or_logout_requests() {
+fn external_auth_never_falls_back_to_an_sdk_api_key_or_oauth_login() {
     let f = Fixture::new("api-key");
     let response = f.runtime.inspect(INSTALLATION).unwrap();
     assert_eq!(response["authState"], "api_key");
@@ -1246,8 +1304,9 @@ fn existing_api_login_is_reported_without_login_or_logout_requests() {
     assert!(!f.records().iter().any(|v| {
         v["request"]["method"]
             .as_str()
-            .is_some_and(|s| s.contains("login") || s.contains("logout") || s == "thread/start")
+            .is_some_and(|s| s.contains("logout") || s == "thread/start")
     }));
+    assert!(f.records().iter().filter(|v|v["request"]["method"]=="account/login/start").all(|v|v["request"]["params"]["type"]=="chatgptAuthTokens"));
     f.assert_reaped();
 }
 #[test]
@@ -1297,7 +1356,7 @@ fn startup_profile_disables_all_registered_utility_authorities_and_sanitizes_mod
     let before = f.runtime.preflight(INSTALLATION).unwrap();
     let scratch = Scratch::new(&f.root).unwrap();
     let (args, settings) = profile(&before, &scratch, Some("gpt-fixture")).unwrap();
-    assert_eq!(settings["cli_auth_credentials_store"], "file");
+    assert_eq!(settings["cli_auth_credentials_store"], "ephemeral");
     assert!(args.contains(&"--strict-config".into()));
     assert!(!args.contains(&"--remote-control-disabled".into()));
     for key in [
@@ -1343,6 +1402,10 @@ fn remote_control_is_disabled_in_child_environment_without_unsupported_cli_flag(
         "startup probe and stdio must both be covered"
     );
     for launch in launches {
+        let expected=crate::codex_tls::Guard::acquire(&f.root.join("codex-home")).unwrap();
+        assert_eq!(launch["caFile"].as_str(),Some(expected.path().to_str().unwrap()));
+        assert_eq!(launch["sslCertFile"],launch["caFile"]);
+        assert_eq!(launch["sslCertDirPresent"],false);
         assert_eq!(launch["remoteControlDisabled"], "1");
         assert_eq!(launch["hostCredentialEnvPresent"], false);
         for (key, suffix) in [
@@ -1365,18 +1428,13 @@ fn remote_control_is_disabled_in_child_environment_without_unsupported_cli_flag(
 }
 
 #[test]
-fn uninitialized_owned_inspection_never_claims_sdk_compatibility_or_starts_a_process() {
+fn uninitialized_owned_inspection_bootstraps_without_auth_and_requires_sdk_created_identity() {
     let f = Fixture::new("final");
     fs::remove_file(f.root.join("codex-home/installation_id")).unwrap();
-    let inspection = f.runtime.inspect(INSTALLATION).unwrap();
-    assert_eq!(inspection["compatible"], false);
-    assert_eq!(inspection["authState"], "signed_out");
-    assert!(inspection["inspectionId"].is_null());
-    assert_eq!(
-        inspection["instructionSources"],
-        serde_json::to_value(instruction_sources()).unwrap()
-    );
-    assert!(!f.root.join("launches.jsonl").exists());
+    assert!(f.runtime.inspect(INSTALLATION).is_err());
+    assert_eq!(f.auth.reads.load(Ordering::SeqCst),0);
+    assert!(!f.records().iter().any(|v|v["request"]["method"]=="account/login/start"));
+    f.assert_reaped();
 }
 fn wait_login(f: &Fixture, id: &str) -> Value {
     let until = Instant::now() + Duration::from_secs(5);
@@ -1663,9 +1721,89 @@ async fn dropped_future_and_explicit_clear_stop_processes_before_removing_contex
     f.assert_reaped();
 }
 
+#[test]
+fn local_access_stdio_injection_guards_binding_refresh_and_public_marker() {
+    for scenario in ["wrong-version","initialize-version","managed-startup","managed-layer","managed-race","capability-discovery"] {
+        let f=Fixture::new(scenario);
+        assert!(f.runtime.inspect(INSTALLATION).is_err(),"{scenario}");
+        assert_eq!(f.auth.reads.load(Ordering::SeqCst),0,"{scenario}");
+        assert!(!f.records().iter().any(|v|v["request"]["method"]=="account/login/start"));
+        f.assert_reaped();
+    }
+    let f=Fixture::new("final");
+    readonly_inspection_trace::start();
+    let inspection=f.runtime.inspect(INSTALLATION).unwrap();
+    readonly_inspection_trace::event(readonly_inspection_trace::Stage::Entry,true);
+    let trace=readonly_inspection_trace::take();
+    let events=trace["events"].as_array().unwrap();
+    let at=|stage:&str,event:&str|events.iter().position(|v|v["stage"]==stage&&v["event"]==event).unwrap();
+    assert!(at("config_read","completed")<at("local_auth_read","entered"));
+    assert!(at("requirements_read","completed")<at("local_auth_read","entered"));
+    assert!(at("local_auth_read","completed")<at("external_auth_login","entered"));
+    assert_eq!(trace["externalLoginCompletionsObserved"],1);
+    assert_eq!(trace["accountUpdatesObserved"],1);
+    assert_eq!(trace["pendingStages"],json!([]));
+    assert!(events.iter().all(|e|e.as_object().unwrap().len()==3&&e["elapsedMs"].as_u64().is_some()));
+    let safe_trace=serde_json::to_string(&trace).unwrap();
+    assert!(!safe_trace.contains("fixture-user")&&!safe_trace.contains("workspace_fixture")&&!safe_trace.contains("accessToken"));
+    assert_eq!(inspection["profile"],"vesivo-isolated-local-auth-v1");
+    assert_eq!(inspection["authenticationSource"],crate::codex_auth::marker());
+    let records=f.records();
+    let login=records.iter().position(|v|v["request"]["method"]=="account/login/start").unwrap();
+    assert!(records[..login].iter().any(|v|v["request"]["method"]=="config/read"));
+    assert!(records[..login].iter().any(|v|v["request"]["method"]=="configRequirements/read"));
+    let wire=serde_json::to_string(&records).unwrap();
+    assert!(!wire.contains("synthetic-refresh-must-never") && !wire.contains("synthetic-id-token-must-never"));
+    let saved=f.runtime.take_proof(inspection["inspectionId"].as_str().unwrap(),"gpt-fixture").unwrap();
+    f.runtime.verify_setup(&saved).unwrap();
+    let output=f.runtime.run(&saved,&f.request(),f.runtime.job()).unwrap();
+    assert_eq!(output["usage"]["totalTokens"],14);
+    assert!(!f.root.join("codex-home/auth.json").exists());
+    *f.auth.bytes.lock().unwrap()=crate::codex_auth::fixtures::bytes("other-user","workspace_fixture","same-workspace-change",false);
+    readonly_inspection_trace::start();
+    assert_eq!(f.runtime.verify(&saved).unwrap_err().kind,"auth");
+    let mismatch=readonly_inspection_trace::take();
+    assert_eq!(mismatch["authRejection"],"account_identity_binding");
+    assert_eq!(mismatch["accountBinding"]["personMatches"],false);
+    assert_eq!(mismatch["accountBinding"]["workspaceMatches"],true);
+    f.assert_reaped();
+    let rejected=Fixture::new("external-login-failure");
+    readonly_inspection_trace::start();
+    assert_eq!(rejected.runtime.inspect(INSTALLATION).unwrap_err().kind,"auth");
+    let failure=readonly_inspection_trace::take();
+    assert_eq!(failure["authRejection"],"login_completion_not_successful");
+    assert_eq!(failure["loginCompletion"]["successTrue"],false);
+    assert_eq!(failure["loginCompletion"]["errorPresent"],true);
+    assert_eq!(failure["loginCompletion"]["sdkReportedRoutingError"],"discovery_failed");
+    assert!(failure["accountBinding"].is_null());
+    assert!(!serde_json::to_string(&failure).unwrap().contains("workspace routing discovery failed"));
+    rejected.assert_reaped();
+    for scenario in ["external-refresh","external-refresh-twice","external-refresh-mismatch","external-refresh-unchanged"] {
+        let f=Fixture::new(scenario);
+        if scenario!="external-refresh-unchanged" {
+            *f.auth.next.lock().unwrap()=Some(crate::codex_auth::fixtures::bytes("fixture-user","workspace_fixture","updated-signature",false));
+        }
+        let result=f.runtime.inspect(INSTALLATION);
+        assert_eq!(result.is_ok(),scenario=="external-refresh","{scenario}");
+        let replies=f.records().iter().filter(|v|v["request"]["id"]=="external-refresh" && v["request"].get("result").is_some()).count();
+        if scenario=="external-refresh" {assert_eq!(replies,1);}
+        else if scenario=="external-refresh-twice" {
+            // An admitted first reply need not be flushed before the second
+            // request aborts/reaps the process. It may never cause a third read.
+            assert!(replies<=1);assert_eq!(f.auth.reads.load(Ordering::SeqCst),2);
+        } else {assert_eq!(replies,0);}
+        f.assert_reaped();
+    }
+    let mut standalone=CodexRuntime::new(f.root.clone());
+    standalone.local_auth=f.auth.clone();
+    let before=f.auth.reads.load(Ordering::SeqCst);
+    assert_eq!(Arc::new(standalone).login_start(INSTALLATION,true).unwrap_err().kind,"auth");
+    assert_eq!(f.auth.reads.load(Ordering::SeqCst),before);
+}
+
 const MOCK: &str = r#"import fs from 'node:fs';import{createInterface}from'node:readline';
 const root=ROOT_VALUE,scenario=fs.readFileSync(root+'/scenario','utf8'),config={mcp_servers:{}},overrideKeys=[];
-if(scenario==='remote-control-env')fs.appendFileSync(root+'/launches.jsonl',JSON.stringify({argv:process.argv.slice(2),remoteControlDisabled:process.env.CODEX_INTERNAL_APP_SERVER_REMOTE_CONTROL_DISABLED??null,ownedEnv:Object.fromEntries(['HOME','CODEX_HOME','XDG_CONFIG_HOME','XDG_CACHE_HOME','XDG_DATA_HOME','XDG_STATE_HOME','TMPDIR','CFFIXED_USER_HOME'].map(k=>[k,process.env[k]??null])),hostCredentialEnvPresent:['OPENAI_API_KEY','CODEX_API_KEY','CODEX_ACCESS_TOKEN','CODEX_APP_SERVER_LOGIN_ISSUER','CODEX_EXEC_SERVER_URL'].some(k=>process.env[k]!==undefined)})+'\n');
+if(scenario==='remote-control-env')fs.appendFileSync(root+'/launches.jsonl',JSON.stringify({argv:process.argv.slice(2),caFile:process.env.CODEX_CA_CERTIFICATE??null,sslCertFile:process.env.SSL_CERT_FILE??null,sslCertDirPresent:process.env.SSL_CERT_DIR!==undefined,remoteControlDisabled:process.env.CODEX_INTERNAL_APP_SERVER_REMOTE_CONTROL_DISABLED??null,ownedEnv:Object.fromEntries(['HOME','CODEX_HOME','XDG_CONFIG_HOME','XDG_CACHE_HOME','XDG_DATA_HOME','XDG_STATE_HOME','TMPDIR','CFFIXED_USER_HOME'].map(k=>[k,process.env[k]??null])),hostCredentialEnvPresent:['OPENAI_API_KEY','CODEX_API_KEY','CODEX_ACCESS_TOKEN','CODEX_APP_SERVER_LOGIN_ISSUER','CODEX_EXEC_SERVER_URL'].some(k=>process.env[k]!==undefined)})+'\n');
 if(scenario.startsWith('login-')&&!process.argv.includes('--print-startup-config')&&!fs.existsSync(process.env.CODEX_HOME+'/installation_id')){fs.writeFileSync(process.env.CODEX_HOME+'/installation_id','00000000-0000-4000-8000-111111111111',{mode:0o644});}
 if(scenario==='resist-term')process.on('SIGTERM',()=>{});
 for(let i=2;i<process.argv.length;i++){if(process.argv[i]!=='-c')continue;const value=process.argv[++i],equal=value.indexOf('='),key=value.slice(0,equal),path=key.split('.');overrideKeys.push(key);let cursor=config;for(const part of path.slice(0,-1))cursor=cursor[part]??={};cursor[path.at(-1)]=JSON.parse(value.slice(equal+1));}
@@ -1692,7 +1830,7 @@ if(process.argv.includes('--print-startup-config')){
  }
  fs.appendFileSync(root+'/requests.jsonl',JSON.stringify({pid:process.pid,request:{method:'startup/check',catalogContract}})+'\n');
  if(scenario==='process-eof:startup')process.exit(2);
- emit(catalogContract==='rejected'?{error:{message:'pinned catalog instruction contract'}}:scenario==='startup-error'?{error:{message:'private-stage-marker'}}:{appServerVersion:scenario==='wrong-version'?'0.172.0':'0.171.0-alpha.13',configRequirements:{requirements:scenario==='startup-requirements-shape'?[]:scenario==='managed-startup'?{featureRequirements:{plugins:true}}:null}});process.exit(0);
+ emit(catalogContract==='rejected'?{error:{message:'pinned catalog instruction contract'}}:scenario==='startup-error'?{error:{message:'private-stage-marker'}}:{appServerVersion:scenario==='wrong-version'?'0.172.0':scenario==='startup-previous-version'?'0.171.0-alpha.13':scenario==='startup-near-version'?'0.171.0-alpha.13.20':'0.171.0-alpha.13.2',configRequirements:{requirements:scenario==='startup-requirements-shape'?[]:scenario==='managed-startup'?{featureRequirements:{plugins:true}}:null}});process.exit(0);
 }
 const notify=(method,params)=>emit({method,params});const thread='thread_fixture',turn='turn_fixture';
 const usage=scenario==='missing-usage'?null:scenario==='contradictory-usage'?{inputTokens:10,outputTokens:4,totalTokens:0}:{inputTokens:10,outputTokens:4,totalTokens:14};
@@ -1705,13 +1843,21 @@ const cancelOutput=()=>{const p={threadId:thread,turnId:turn,item:{type:'functio
 // turn ends. Keep the normal fixture on that complete public wire sequence.
 const tool=()=>{const args={query:scenario==='oversize'?'x'.repeat(9000):'approved document'},name=scenario==='unknown-tool'?'shell':'documents_search';notify('rawResponseItem/completed',{threadId:thread,turnId:turn,item:{type:'function_call',id:'fc_fixture',call_id:'call_fixture',name,arguments:JSON.stringify(args)}});notify('item/started',{threadId:thread,turnId:turn,item:{id:'call_fixture',type:'dynamicToolCall',namespace:null,tool:name,arguments:args,status:'inProgress',contentItems:null,success:null,durationMs:null}});emit({id:'tool-request',method:'item/tool/call',params:{threadId:scenario==='wrong-thread'?'wrong_thread':thread,turnId:turn,callId:'call_fixture',namespace:null,tool:name,arguments:args}});};
 createInterface({input:process.stdin}).on('line',line=>{const r=JSON.parse(line);fs.appendFileSync(root+'/requests.jsonl',JSON.stringify({pid:process.pid,request:r})+'\n');
+if(r.id==='external-refresh'&&r.result){if(Object.keys(r.result).sort().join(',')!=='accessToken,chatgptAccountId,chatgptPlanType'||!r.result.accessToken.endsWith('.updated-signature'))process.exit(3);return;}
 if(scenario==='process-eof:'+r.method)process.exit(2);
 if(scenario==='process-hang:'+r.method)return;
 if(scenario==='rpc-error:'+r.method){emit({id:r.id,error:{code:-32602,message:'private-protocol-marker'}});return;}
 switch(r.method){
-case 'initialize':result(r,{userAgent:scenario==='initialize-agent-missing'?{private:'private-stage-marker'}:'codex_fixture/'+(scenario==='initialize-version'?'0.172.0': '0.171.0-alpha.13')});break;
+case 'initialize':result(r,{userAgent:scenario==='initialize-agent-missing'?{private:'private-stage-marker'}:'codex_fixture/'+(scenario==='initialize-version'?'0.172.0':scenario==='initialize-previous-version'?'0.171.0-alpha.13':scenario==='initialize-near-version'?'0.171.0-alpha.13.20':'0.171.0-alpha.13.2')});break;
 case 'initialized':break;
 case 'account/login/start':{
+ if(r.params.type==='chatgptAuthTokens'){
+  if(Object.keys(r.params).sort().join(',')!=='accessToken,chatgptAccountId,chatgptPlanType,type'||r.params.chatgptAccountId!=='workspace_fixture'||typeof r.params.accessToken!=='string'||r.params.chatgptPlanType!==null){emit({id:r.id,error:{code:-1,message:'synthetic token shape'}});break;}
+  result(r,{type:'chatgptAuthTokens'});
+  if(scenario==='external-login-failure'){notify('account/login/completed',{loginId:null,success:false,error:'workspace routing discovery failed'});break;}
+  notify('account/login/completed',{loginId:null,success:true,error:null});
+  notify('account/updated',{authMode:'chatgptAuthTokens',planType:'pro',reason:null});break;
+ }
  const id='00000000-0000-4000-8000-222222222222';
  const url=scenario==='login-bad-url'?'https://untrusted.invalid/oauth/authorize':'https://auth.openai.com/oauth/authorize?redirect_uri=http%3A%2F%2F127.0.0.1%3A1455%2Fauth%2Fcallback&state=synthetic';
  result(r,{type:'chatgpt',loginId:id,authUrl:url});
@@ -1758,7 +1904,7 @@ case 'config/read':{
  result(r,{config:effective,layers,origins});break;
 }
 case 'configRequirements/read':result(r,{requirements:scenario==='managed-race'||scenario==='routing-requirements'&&routingReady?{featureRequirements:{hooks:true}}:null});break;
-case 'account/read':accounts++;routingReady=true;if(scenario==='process-eof-final-account'&&accounts>1)process.exit(2);if(scenario==='hold-final-account'&&accounts>1){fs.writeFileSync(root+'/buffered-plan-ready','synthetic');break;}if(scenario==='late-duplicate-completion'&&accounts>1)done();if(scenario==='cancel-after-end'&&accounts>1)cancelOutput();if(scenario==='routing-ready')notify('account/updated',{authMode:'chatgpt',reason:'workspaceRoutingReady'});result(r,{account:{type:scenario==='api-key'?'apiKey':'chatgpt',email:'fixture@example.invalid',planType:'pro'},userId:scenario==='subject-missing'?null:scenario==='auth-change'&&accounts>1?'changed-user':'fixture-user',requiresOpenaiAuth:true,workspaceRouting:{chatgptAccountId:'workspace_fixture',backendOrigin:'https://chatgpt.com',accountRoutingOverride:'default'}});break;
+case 'account/read':accounts++;routingReady=true;if(scenario.startsWith('external-refresh')&&accounts===1){const p={reason:'unauthorized',previousAccountId:scenario==='external-refresh-mismatch'?'wrong-workspace':'workspace_fixture'};emit({id:'external-refresh',method:'account/chatgptAuthTokens/refresh',params:p});if(scenario==='external-refresh-twice')emit({id:'external-refresh-2',method:'account/chatgptAuthTokens/refresh',params:p});}if(scenario==='process-eof-final-account'&&accounts>1)process.exit(2);if(scenario==='hold-final-account'&&accounts>1){fs.writeFileSync(root+'/buffered-plan-ready','synthetic');break;}if(scenario==='late-duplicate-completion'&&accounts>1)done();if(scenario==='cancel-after-end'&&accounts>1)cancelOutput();if(scenario==='routing-ready')notify('account/updated',{authMode:'chatgpt',reason:'workspaceRoutingReady'});result(r,{account:{type:scenario==='api-key'?'apiKey':'chatgpt',email:'fixture@example.invalid',planType:'pro'},userId:scenario==='subject-missing'?null:scenario==='auth-change'&&accounts>1?'changed-user':'fixture-user',requiresOpenaiAuth:true,workspaceRouting:{chatgptAccountId:'workspace_fixture',backendOrigin:'https://chatgpt.com',accountRoutingOverride:'default'}});break;
 case 'model/list':{
  const low={reasoningEffort:'low',description:'Synthetic lower effort'},high={reasoningEffort:'high',description:'Synthetic higher effort'};
  const model={id:'display-id',model:'gpt-fixture',displayName:'Fixture model',hidden:false,isDefault:true,supportedReasoningEfforts:[low,high],defaultReasoningEffort:'high'},models=[model];
