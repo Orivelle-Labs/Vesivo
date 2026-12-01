@@ -2,6 +2,8 @@
 
 本候选按本人 2026-12-01 调整的首发范围验收。整体独立复核与本地 develop→main 集成已完成；未公开上传、push、tag 或发布 Release。
 
+最新最终分发复核见 [final-distribution-audit.md](final-distribution-audit.md)：自签名受控范围通过，普通用户默认信任发行仍有明确差距。该复核及测试收尾没有修改本候选字节。
+
 | 项目 | 结果 |
 |---|---|
 | 分发 | Apple Silicon；自签名 DMG；手动覆盖升级 |

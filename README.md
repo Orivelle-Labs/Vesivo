@@ -4,7 +4,7 @@
 
 当前自签名 build27 已完成原生 API、隔离 Codex 的真实工具闭环，以及代表性 0.3 数据与凭据升级验证。按 12 月 1 日本人调整的口径，软件清理重装与默认目录首次启动／重启已通过；已有 CLI 连接及窗口／菜单恢复、暂停状态保持证据直接复用，Codex 不可用以检测入口注入及本机 HTTP 回归验证。睡眠／唤醒保留未测缺口，菜单暂停双向切换未冒充通过。整体独立复核及本地 develop→main 集成已完成，按本人调整范围收口；尚未公开发布。Apple 公证和 macOS15 实测按本人决定不在本轮要求内，最低系统15.0仅为声明。
 
-当前结果、精确测试边界与剩余条件见[第四阶段收口记录](docs/phase4/closeout.md)和[验收总表](evidence/phase4/acceptance.json)。普通用户说明见[使用与恢复](docs/phase4/user/guide.md)，构建步骤见[第四阶段开发说明](docs/phase4/development.md)。下文保留第三阶段及更早交接，其“当前包／当前结果”只属于各自历史截点，不覆盖第四阶段来源或延续旧真实许可。
+当前结果、精确测试边界与剩余条件见[第四阶段收口记录](docs/phase4/closeout.md)、[验收总表](evidence/phase4/acceptance.json)和[最终分发验收](docs/phase4/final-distribution-audit.md)。普通用户说明见[使用与恢复](docs/phase4/user/guide.md)，构建步骤见[第四阶段开发说明](docs/phase4/development.md)。下文保留第三阶段及更早交接，其“当前包／当前结果”只属于各自历史截点，不覆盖第四阶段来源或延续旧真实许可。
 
 个人 AI 智能代理。首发 Apple Silicon / macOS 15+，采用 Tauri 2 原生客户端、Vue界面及随包运行组件。第三阶段已实现任务、记忆、受托策略、持续调度、模型工具循环、接管与恢复；第三阶段已完成并显式合并develop。三个真实业务场景通过，真实睡眠唤醒经本人明确调整为非阻塞暂缓项，仍未运行。
 
