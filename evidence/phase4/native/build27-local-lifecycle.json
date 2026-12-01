@@ -1,0 +1,126 @@
+{
+  "schemaVersion": 1,
+  "phase": 4,
+  "scopeId": "phase4-self-signed-20261125",
+  "caseId": "lifecycle",
+  "status": "not_run",
+  "statusMeaning": "Current signed27 local subitems passed; complete lifecycle still lacks actual window-hiding/tray-pause/sleep evidence.",
+  "actual": true,
+  "simulated": false,
+  "sources": [
+    "real_macos"
+  ],
+  "version": "1.0.0",
+  "buildNumber": "27",
+  "sourceCommit": "8dccd94ce0bcc128fede25f6bbb960d2c0fc1b9f",
+  "nativeSha256": "a500fa07a468f3e6359b416e8ddd2ba6a3c6cd80fc0c297add05f0944b7aa250",
+  "manifestSha256": "fbaf3103e1e1ec3bc1dc900083f2820f83bef2b1641c7c55bb46d9dc09ef74b4",
+  "dmgSha256": "61c9d6cbc0059981056221c6d5985d2cdf8853460f659a3d9f07045075f3922a",
+  "workflow": {
+    "primaryStarts": 1,
+    "secondaryInvocations": 1,
+    "installations": 0,
+    "builds": 0,
+    "feishuFlows": 0,
+    "identities": 0,
+    "readWindows": 0,
+    "modelRounds": 0,
+    "memoryTools": 0,
+    "codexActions": 0,
+    "credentialSaveOrCheckCommands": 0,
+    "externalBusinessWrites": 0
+  },
+  "subitems": {
+    "singleInstance": {
+      "status": "passed",
+      "secondaryExitCode": 0,
+      "sentinelCreated": false,
+      "sameNativeAndWorker": true
+    },
+    "closeRequestThenResidency": {
+      "status": "passed_limited",
+      "rootCommandW": true,
+      "sameNativeAndWorker": true,
+      "windowHiddenProven": false
+    },
+    "restoredWindow": {
+      "status": "passed_secondary_invocation_only",
+      "rootPausedGui": true,
+      "actualTrayRestore": false
+    },
+    "pausedEmptyState": {
+      "status": "passed",
+      "initialClosedAndQuitSafetyProjectionsEqual": true,
+      "accounts": 0,
+      "models": 0,
+      "tasks": 0,
+      "agentEnabled": false
+    },
+    "normalQuit": {
+      "status": "passed",
+      "rootCommandQ": true,
+      "ownProcesses": 0,
+      "postQuitAppAx": false,
+      "withinTwentyMinutes": true,
+      "appExitCodeKnown": false
+    },
+    "trayPauseSynchronization": {
+      "status": "not_run",
+      "systemHostSelectionErrors": [
+        -10005,
+        -10005
+      ],
+      "productFaultEstablished": false
+    },
+    "physicalWindowHiding": {
+      "status": "not_proven"
+    },
+    "physicalSleepWake": {
+      "status": "not_run_owner_kept_gap"
+    }
+  },
+  "realApiDataOpenedByWorkflow": false,
+  "realAccountingUnchanged": {
+    "models": 18,
+    "modelCeiling": 18,
+    "identity": 41,
+    "identityCeiling": 41,
+    "knownTokens": 9859,
+    "unknownFrozenTokens": 135166
+  },
+  "osFrameworkIoInstrumented": false,
+  "wholeLifecyclePassed": false,
+  "wholeReleaseComplete": false,
+  "mainMerged": false,
+  "publiclyReleased": false,
+  "attribution": {
+    "actualGuiAndProcessObservation": "Root",
+    "independentSavedReviewStoredSeparately": true
+  },
+  "owningReferences": {
+    "normal-launch": {
+      "path": ".local/build27-lifecycle/build27-empty-01/receipts/normal-launch.json",
+      "sha256": "64e2db80b967cea9dd73e2e23b32188b95f6fa2a154e7f23655baa43783e132e"
+    },
+    "initial": {
+      "path": ".local/build27-lifecycle/build27-empty-01/receipts/initial.json",
+      "sha256": "68c1d2fb9b62009622a4d1788f9e155eff8f08c2fcf54db383cdab43549c16e6"
+    },
+    "window-hidden": {
+      "path": ".local/build27-lifecycle/build27-empty-01/receipts/window-hidden.json",
+      "sha256": "1d0c3e242a8d460502f0cfc15bee42617c0b484b712d8d1cc565426ddc2519e3"
+    },
+    "second-instance": {
+      "path": ".local/build27-lifecycle/build27-empty-01/receipts/second-instance.json",
+      "sha256": "f4976161b04cf1812659b70abc38a69aca4548da76079f543b8b6ed2ad7a48c0"
+    },
+    "normal-quit": {
+      "path": ".local/build27-lifecycle/build27-empty-01/receipts/normal-quit.json",
+      "sha256": "5312457b26ea2625a0efe2a731902eef3cf93869575f71a88a8d5beb27d84b48"
+    },
+    "gui-observations": {
+      "path": ".local/build27-lifecycle/build27-empty-01/receipts/gui-observations.json",
+      "sha256": "5ea96fea3310f6b4e9c25f3c9e74641df48f21d9acbd5b0697bfbd6784a1fc50"
+    }
+  }
+}

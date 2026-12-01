@@ -2498,6 +2498,222 @@ createInterface({input:process.stdin}).on('line',line=>{
     }
     #[cfg(target_os = "macos")]
     #[test]
+    fn unavailable_codex_detection_preserves_api_restart_and_http_tool_bridge() {
+        use crate::{model::Vault, protocol::ModelSave};
+        use std::net::TcpListener;
+
+        #[derive(Default)]
+        struct MemoryVault {
+            values: Mutex<HashMap<String, Vec<u8>>>,
+            writes: AtomicUsize,
+            reads: AtomicUsize,
+        }
+        impl Vault for MemoryVault {
+            fn set(&self, account: &str, value: &[u8]) -> NativeResult<()> {
+                self.writes.fetch_add(1, Ordering::SeqCst);
+                self.values.lock().unwrap().insert(account.into(), value.to_vec());
+                Ok(())
+            }
+            fn get(&self, account: &str) -> NativeResult<Vec<u8>> {
+                self.reads.fetch_add(1, Ordering::SeqCst);
+                Ok(self.values.lock().unwrap().get(account).unwrap().clone())
+            }
+            fn delete(&self, _: &str) -> NativeResult<()> {
+                panic!("this fixture never deletes a credential");
+            }
+        }
+
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../.local/api-without-codex-fixtures")
+            .join(uuid::Uuid::new_v4().to_string());
+        fs::create_dir_all(&root).unwrap();
+        let root = fs::canonicalize(root).unwrap();
+        let data = root.join("data");
+        fs::create_dir(&data).unwrap();
+        fs::set_permissions(&data, fs::Permissions::from_mode(0o700)).unwrap();
+        let missing = root.join("not-installed/codex");
+        let missing_home = root.join("not-installed/home");
+        let inject_missing = |store: &mut ModelStore| {
+            // The existing test-only installation override enters the same
+            // detect() used by model.codex.detect, without statting the real SDK.
+            Arc::get_mut(&mut store.codex).unwrap().fixture =
+                Some((missing.clone(), missing_home.clone()));
+            assert_eq!(store.codex.detect(), json!({"installations": []}));
+        };
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let endpoint = format!("http://{}/v1", listener.local_addr().unwrap());
+        let (requests_tx, requests_rx) = mpsc::channel();
+        let server = thread::spawn(move || {
+            let bodies = [
+                r#"{"choices":[{"finish_reason":"tool_calls","message":{"role":"assistant","content":null,"tool_calls":[{"id":"synthetic-memory-call","type":"function","function":{"name":"memory_search","arguments":"{\"query\":\"violet-pebble\"}"}}]}}],"usage":{"prompt_tokens":10,"completion_tokens":4,"total_tokens":14}}"#,
+                r#"{"choices":[{"finish_reason":"stop","message":{"role":"assistant","content":"Saved synthetic memory: violet-pebble result."}}],"usage":{"prompt_tokens":20,"completion_tokens":5,"total_tokens":25}}"#,
+            ];
+            let until = Instant::now() + Duration::from_secs(15);
+            for body in bodies {
+                let mut connection = loop {
+                    match listener.accept() {
+                        Ok((connection, _)) => break connection,
+                        Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                            assert!(Instant::now() < until, "local HTTP request missing");
+                            thread::sleep(Duration::from_millis(5));
+                        }
+                        Err(_) => panic!("local HTTP accept failed"),
+                    }
+                };
+                connection.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+                let mut bytes = Vec::new();
+                let mut chunk = [0u8; 4096];
+                let payload = loop {
+                    let count = connection.read(&mut chunk).unwrap();
+                    assert!(count > 0 && bytes.len() + count <= 65536);
+                    bytes.extend_from_slice(&chunk[..count]);
+                    if let Some(end) = bytes.windows(4).position(|p| p == b"\r\n\r\n") {
+                        let headers = String::from_utf8_lossy(&bytes[..end]);
+                        let length: usize = headers.lines().find_map(|line| {
+                            line.to_ascii_lowercase().strip_prefix("content-length:")
+                                .and_then(|value| value.trim().parse().ok())
+                        }).unwrap();
+                        if bytes.len() >= end + 4 + length {
+                            assert!(headers.starts_with("POST /v1/chat/completions "));
+                            assert!(headers.to_ascii_lowercase().contains(
+                                "authorization: bearer canary-synthetic-api-key"
+                            ));
+                            break serde_json::from_slice::<Value>(&bytes[end + 4..end + 4 + length]).unwrap();
+                        }
+                    }
+                };
+                requests_tx.send(payload).unwrap();
+                write!(connection, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
+            }
+        });
+
+        let vault = Arc::new(MemoryVault::default());
+        let mut initial = ModelStore::open_with_vault(&data.join("native.sqlite"), vault.clone()).unwrap();
+        inject_missing(&mut initial);
+        assert!(initial.metadata().unwrap().is_null());
+        initial.save(ModelSave {
+            protocol: "openai-chat-completions".into(), endpoint: endpoint.clone(),
+            model: "synthetic-api-model".into(), api_key: Some("CANARY-synthetic-api-key".into()),
+        }).unwrap();
+        let saved = initial.saved().unwrap().unwrap();
+        let fingerprint = initial.fingerprint().unwrap();
+        let metadata = initial.metadata().unwrap();
+        assert_eq!(metadata["ready"], true);
+        assert_eq!(initial.codex.detect(), json!({"installations": []}));
+        assert_eq!(initial.metadata().unwrap(), metadata);
+        drop(initial);
+        let mut restored = ModelStore::open_with_vault(&data.join("native.sqlite"), vault.clone()).unwrap();
+        inject_missing(&mut restored);
+        assert_eq!(restored.fingerprint().unwrap(), fingerprint);
+        assert_eq!(restored.saved().unwrap().unwrap().account, saved.account);
+        assert_eq!(restored.metadata().unwrap(), metadata);
+        restored.save(ModelSave {
+            protocol: "openai-chat-completions".into(), endpoint,
+            model: "synthetic-api-model".into(), api_key: None,
+        }).unwrap();
+        assert_eq!(restored.saved().unwrap().unwrap().account, saved.account);
+        assert_eq!(vault.writes.load(Ordering::SeqCst), 1);
+        assert_eq!(vault.reads.load(Ordering::SeqCst), 0);
+        let store = Arc::new(restored);
+
+        let resources = root.join("resources");
+        for directory in ["runtime", "cli", "worker/src/client"] {
+            fs::create_dir_all(resources.join(directory)).unwrap();
+        }
+        let node = resources.join("runtime/node");
+        fs::copy(Path::new(env!("CARGO_MANIFEST_DIR")).join("resources/runtime/node"), &node).unwrap();
+        let lock: Value = serde_json::from_str(RUNTIME_LOCK).unwrap();
+        assert_eq!(format!("{:x}", Sha256::digest(fs::read(&node).unwrap())), lock["binary"]["sha256"]);
+        let cli = resources.join("cli/lark-cli");
+        fs::write(&cli, b"synthetic CLI placeholder; never executed").unwrap();
+        for name in ["native-model.mjs", "schema.mjs"] {
+            fs::copy(Path::new(env!("CARGO_MANIFEST_DIR")).join("../src/client").join(name),
+                resources.join("worker/src/client").join(name)).unwrap();
+        }
+        let mut request = model_fixture_request();
+        request.call_id = "synthetic-api-first".into();
+        request.model_fingerprint = store.fingerprint().unwrap().unwrap();
+        request.messages[0].content = Some("Find the violet-pebble synthetic memory.".into());
+        request.tools = serde_json::from_value(json!([{
+            "name":"memory_search","description":"Search the synthetic local fixture",
+            "parameters":{"type":"object","properties":{"query":{"type":"string"}},"required":["query"],"additionalProperties":false}
+        }])).unwrap();
+        let snapshot = model_fixture_snapshot(&request);
+        let fixture = resources.join("worker/src/client/worker.mjs");
+        let script = r#"import{createInterface}from'node:readline';
+import{NativeModel}from'./native-model.mjs';
+const snapshot=SNAPSHOT,request=REQUEST;
+const state={results:[],toolExecutions:0,done:false,failed:false};
+const model=new NativeModel(value=>process.stdout.write(JSON.stringify(value)+'\n'));
+async function run(){
+ const first=await model.complete(request);state.results.push(first);
+ if(first.ok!==true)throw Error('first_failed');
+ const call=first.message.toolCalls?.[0];
+ if(first.message.toolCalls.length!==1||call.name!=='memory_search'||call.arguments.query!=='violet-pebble')throw Error('unexpected_tool');
+ // Synthetic tool execution only; this is not product memory-store acceptance.
+ const memories=[{query:'violet-pebble',text:'violet-pebble result'}];
+ const result={matches:memories.filter(row=>row.query===call.arguments.query).map(row=>({text:row.text}))};
+ state.toolExecutions++;
+ const second={...request,callId:'synthetic-api-second',messages:[...request.messages,first.message,{role:'tool',content:JSON.stringify(result),toolCallId:call.id}]};
+ state.results.push(await model.complete(second));state.done=true;
+}
+createInterface({input:process.stdin}).on('line',line=>{
+ const value=JSON.parse(line);
+ if(value.nativeModelReply){model.receive(value.nativeModelReply);return;}
+ if(value.method==='start'){
+  process.stdout.write(JSON.stringify({event:'state',snapshot})+'\n');
+  run().catch(()=>{state.failed=true;state.done=true;});
+ }
+ if(value.method==='runtime.shutdown')model.close();
+ process.stdout.write(JSON.stringify({requestId:value.requestId,revision:1,ok:true,data:value.method==='probe'?{...state,pending:model.pending.size}:snapshot})+'\n');
+});"#.replace("SNAPSHOT", &snapshot.to_string()).replace("REQUEST", &serde_json::to_string(&request).unwrap());
+        fs::write(&fixture, script).unwrap();
+        let worker = Worker::start(Assets {node,cli,worker:fixture}, &data, store.clone(), Arc::new(|_| {})).unwrap();
+        worker.sync_model_metadata().unwrap();
+        worker.internal("start", json!({}), None).unwrap();
+        let until = Instant::now() + Duration::from_secs(8);
+        let mut result = Value::Null;
+        while Instant::now() < until {
+            result = worker.internal("probe", json!({}), None).unwrap()["data"].clone();
+            if result["done"] == true {break;}
+            thread::sleep(Duration::from_millis(10));
+        }
+        worker.stop().unwrap();
+        assert_eq!(result["done"], true);
+        assert_eq!(result["failed"], false);
+        assert_eq!(result["pending"], 0);
+        assert_eq!(result["toolExecutions"], 1);
+        assert_eq!(result["results"].as_array().unwrap().len(), 2);
+        for (index, usage) in [(0,json!({"promptTokens":10,"completionTokens":4,"totalTokens":14})), (1,json!({"promptTokens":20,"completionTokens":5,"totalTokens":25}))] {
+            assert_eq!(result["results"][index]["ok"], true);
+            for key in ["promptTokens", "completionTokens", "totalTokens"] {
+                assert_eq!(result["results"][index]["usage"][key], usage[key]);
+            }
+        }
+        assert_eq!(result["results"][1]["message"]["content"], "Saved synthetic memory: violet-pebble result.");
+        assert!(!result.to_string().contains("CANARY"));
+        assert_eq!(vault.writes.load(Ordering::SeqCst), 1);
+        assert_eq!(vault.reads.load(Ordering::SeqCst), 2);
+        assert_eq!(store.codex.detect(), json!({"installations": []}));
+        let first = requests_rx.recv_timeout(Duration::from_secs(1)).unwrap();
+        let second = requests_rx.recv_timeout(Duration::from_secs(1)).unwrap();
+        assert_eq!(first["model"], "synthetic-api-model");
+        assert_eq!(second["messages"][1]["tool_calls"][0]["id"], "synthetic-memory-call");
+        assert_eq!(second["messages"][2]["role"], "tool");
+        assert_eq!(second["messages"][2]["tool_call_id"], "synthetic-memory-call");
+        assert!(second["messages"][2]["content"].as_str().unwrap().contains("violet-pebble result"));
+        assert!(requests_rx.try_recv().is_err());
+        server.join().unwrap();
+        assert!(!missing.exists() && !missing_home.exists());
+        println!("simulated_codex_unavailable detect_empty=true api_save_restore=true blank_key_reused=true production_native_jsonl=true local_http_rounds=2 synthetic_memory_tools=1 sdk_keychain_external_provider=0");
+        drop(worker);
+        drop(store);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
     fn actual_private_model_bridge_keeps_worker_requests_responsive() {
         use crate::{model::Vault, protocol::ModelSave};
         use std::net::TcpListener;

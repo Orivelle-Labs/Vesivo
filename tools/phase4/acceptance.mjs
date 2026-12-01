@@ -42,6 +42,17 @@ const expectedScope = {
   priorityRequirements: ['resources', 'code_signing', 'distribution_artifact', 'api_real', 'codex_real', 'upgrade'],
   minimumSystemVersionDeclaration: '15.0', macos15ActuallyTested: false, publicReleaseAuthorized: false,
 };
+const ownerAdjustedScope = {
+  ...expectedScope, schemaVersion: 2, ownerAmendmentDate: '2026-12-01',
+  ownerAmendmentEvidence: 'evidence/phase4/owner-scope-20261201.json',
+  acceptanceCriteria: {
+    clean_install: 'software_state_reset_same_macos_user',
+    first_connection: 'existing_cli_connection_equivalence',
+    api_dependency: 'unavailable_detection_simulation_plus_real_api',
+    lifecycle: 'retained_close_residency_menu_restore_paused_state_quit',
+    sleep_wake: 'owner_deferred_not_run',
+  },
+};
 const digest = value => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
 const sameSet = (a, b) => a.size === b.size && [...a].every(value => b.has(value));
 const canonical = value => Array.isArray(value) ? value.map(canonical) : value && typeof value === 'object' ? Object.fromEntries(Object.keys(value).sort().map(key => [key, canonical(value[key])])) : value;
@@ -85,7 +96,10 @@ function owningProof(item, value, root, binding, errors) {
     if (typeof path !== 'string' || !path.endsWith('.json')) continue;
     try { receipts.push(owningJSON(root, path)); } catch { /* Common path checks own unreadable files. */ }
   }
-  const proof = receipts.find(receipt => actualReceiptMatches(receipt, { caseId: item.id, binding }));
+  const criterion = value.scope?.schemaVersion === 2 && ['clean_install', 'first_connection', 'lifecycle'].includes(item.id)
+    ? ownerAdjustedScope.acceptanceCriteria[item.id] : null;
+  const proof = receipts.find(receipt => actualReceiptMatches(receipt, { caseId: item.id, binding })
+    && (!criterion || receipt.acceptanceCriterion === criterion));
   if (!proof) errors.push(`Passed case lacks an actual owning receipt bound to the final artifact: ${item.id}`);
 }
 
@@ -138,7 +152,21 @@ export function checkAcceptance(value, { gate = false, root = ROOT } = {}) {
   let configuredScope;
   try { configuredScope = owningJSON(root, 'config/release-scope.json'); } catch { errors.push('Explicit owner scope record missing'); }
   if (value?.schemaVersion !== 2 || value?.scopeId !== SELF_SIGNED_SCOPE) errors.push('Unsupported phase-four acceptance scope');
-  if (!equal(configuredScope, expectedScope) || !equal(value?.scope, expectedScope)) errors.push('Owner scope permits only the two replacements and macos15 removal');
+  const amended = equal(value?.scope, ownerAdjustedScope);
+  const acceptedScope = amended ? ownerAdjustedScope : expectedScope;
+  if (!equal(configuredScope, acceptedScope) || !equal(value?.scope, acceptedScope)) errors.push('Owner scope permits only the two replacements, macos15 removal and the explicit 2026-12-01 amendment');
+  if (amended) {
+    try {
+      const decision = owningJSON(root, ownerAdjustedScope.ownerAmendmentEvidence);
+      if (decision.schemaVersion !== 1 || decision.phase !== 4 || decision.decisionDate !== '2026-12-01' || decision.source !== 'owner_current_message'
+        || decision.cleanInstall?.accepted !== 'software_state_reset_and_same_macos_user_reinstall'
+        || decision.firstConnection?.newFeishuUserNotRequiredForThisScope !== true
+        || decision.apiDependency?.physicallyAbsentSdkMacNotRequiredForThisScope !== true
+        || decision.lifecycle?.unperformedMenuPauseToggleNotPromotedToActualPass !== true
+        || decision.sleepWake?.status !== 'not_run' || decision.sleepWake?.ownerDeferred !== true
+        || decision.publicReleaseAuthorized !== false || decision.hostSharedConfigurationChangesAuthorized !== false) throw Error('owner amendment');
+    } catch { errors.push('Explicit owner amendment evidence missing or inconsistent'); }
+  }
   if (c.distribution !== 'self-signed-dmg' || c.resourceProtocolVersion !== 4 || c.signing?.kind !== 'self-signed' || c.signing?.notarizationRequired !== false) errors.push('Self-signed scope does not match pinned release configuration');
   if (value?.phase !== 4 || value?.version !== c.version || value?.buildNumber !== c.buildNumber || value?.architecture !== 'arm64' || value?.minimumSystemVersion !== '15.0' || typeof value?.publiclyReleased !== 'boolean' || !Array.isArray(value?.cases)) errors.push('Invalid phase-four evidence header');
   if (value?.publiclyReleased === true) errors.push('Public release is not authorized by this owner scope');
@@ -154,16 +182,26 @@ export function checkAcceptance(value, { gate = false, root = ROOT } = {}) {
     }
     if (item.status === 'passed' && (!selfSignedRequired[item.id].every(source => item.sources.includes(source)) || !item.evidence.length)) errors.push(`Passed case lacks necessary direct evidence class: ${item.id}`);
     if (item.status === 'passed' && !['engineering', 'documentation'].includes(item.id)) boundCases.push(item);
-    if (gate && item.status !== 'passed') errors.push(`First-release requirement not passed: ${item.id}`);
+    const ownerDeferredSleep = amended && item.id === 'sleep_wake' && item.status === 'not_run' && item.ownerDeferred === true
+      && item.evidence.includes(ownerAdjustedScope.ownerAmendmentEvidence);
+    if (gate && item.status !== 'passed' && !ownerDeferredSleep) errors.push(`First-release requirement not passed: ${item.id}`);
   }
   if (!sameSet(ids, expectedIds)) errors.push('Missing required first-release case');
   let binding = null;
   if (gate) {
     if (!value?.review?.independent || !value?.review?.complete || value?.review?.blockingOpen !== 0 || value?.review?.finalSignedArtifactReviewed !== true) errors.push('Final independent review not complete');
     binding = selfSignedArtifact(value, c, root, errors);
+    if (amended) {
+      try {
+        const proof = owningJSON(root, 'evidence/phase4/api-without-codex-simulation-result.json');
+        if (proof.status !== 'passed' || proof.actual !== false || proof.simulated !== true || proof.codexUnavailableDetected !== true
+          || proof.apiRestartAndSavedCredentialReferencePreserved !== true || proof.productionBridgeLocalHttpToolLoopPassed !== true
+          || proof.realProviderCalls !== 0 || proof.installedArtifactChanged !== false) throw Error('dependency simulation');
+      } catch { errors.push('Codex-unavailable dependency simulation evidence missing or inconsistent'); }
+    }
   }
   for (const item of boundCases) owningProof(item, value, root, binding, errors);
-  return { ok: errors.length === 0, gate, phase: 4, scopeId: SELF_SIGNED_SCOPE, complete: gate && errors.length === 0, publiclyReleased: value?.publiclyReleased === true, removedByOwner: ['macos15'], replacedRequirements: { ...replacements }, errors };
+  return { ok: errors.length === 0, gate, phase: 4, scopeId: SELF_SIGNED_SCOPE, complete: gate && errors.length === 0, publiclyReleased: value?.publiclyReleased === true, removedByOwner: ['macos15'], deferredByOwner: amended ? ['sleep_wake'] : [], replacedRequirements: { ...replacements }, errors };
 }
 
 if(process.argv[1]&&import.meta.url===pathToFileURL(resolve(process.argv[1])).href){try{const result=checkAcceptance(readJSON(join(ROOT,'evidence/phase4/acceptance.json')),{gate:process.argv.includes('--gate')});console.log(JSON.stringify(result,null,2));process.exitCode=result.ok?0:1;}catch{console.error('Phase-four evidence unreadable');process.exitCode=1;}}

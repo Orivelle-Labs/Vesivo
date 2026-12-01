@@ -384,7 +384,7 @@ pub struct CodexRuntime {
     login: Mutex<Option<LoginAttempt>>,
     local_auth: Arc<dyn crate::codex_auth::TokenSource>,
     #[cfg(test)]
-    fixture: Option<(PathBuf, PathBuf)>,
+    pub(crate) fixture: Option<(PathBuf, PathBuf)>,
 }
 impl CodexRuntime {
     pub fn new(root: PathBuf) -> Self {

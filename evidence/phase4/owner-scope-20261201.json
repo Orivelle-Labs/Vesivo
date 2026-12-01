@@ -1,0 +1,33 @@
+{
+  "schemaVersion": 1,
+  "phase": 4,
+  "decisionDate": "2026-12-01",
+  "source": "owner_current_message",
+  "cleanInstall": {
+    "accepted": "software_state_reset_and_same_macos_user_reinstall",
+    "hostSystemPermissionsKeychainEnvironmentAndDeveloperToolsRetained": true,
+    "ownerQuote": "接受系统权限、钥匙串环境和开发工具的情况，从我们的软件侧来看这其实并不会影响什么"
+  },
+  "firstConnection": {
+    "accepted": "reuse_existing_cli_connection",
+    "newFeishuUserNotRequiredForThisScope": true,
+    "ownerQuote": "飞书新用户首次开通只要用户按要求开通，和我们当前选择已有cli是一样的效果。"
+  },
+  "apiDependency": {
+    "accepted": "simulate_codex_unavailable_at_detection_boundary",
+    "physicallyAbsentSdkMacNotRequiredForThisScope": true,
+    "ownerQuote": "我们只需要改一个关键识别功能，让其检测不到不就能模拟走这条路径了吗？"
+  },
+  "lifecycle": {
+    "accepted": "reuse_actual_close_residency_menu_restore_paused_state_and_quit_receipts",
+    "unperformedMenuPauseToggleNotPromotedToActualPass": true,
+    "ownerQuote": "关窗、菜单栏恢复、菜单栏暂停不都已经验证过了？"
+  },
+  "sleepWake": {
+    "status": "not_run",
+    "ownerDeferred": true,
+    "ownerQuote": "睡眠、唤醒保持缺口。"
+  },
+  "publicReleaseAuthorized": false,
+  "hostSharedConfigurationChangesAuthorized": false
+}

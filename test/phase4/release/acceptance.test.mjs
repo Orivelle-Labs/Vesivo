@@ -28,13 +28,19 @@ function fixture(t, legacy = false) {
   put('docs/phase4/plan.md', 'Synthetic plan, never direct real acceptance.');
   json('config/release.json', c);
   if (!legacy) {
-    json('config/release-scope.json', readJSON(join(ROOT, 'config/release-scope.json')));
+    const scope = readJSON(join(ROOT, 'config/release-scope.json'));
+    json('config/release-scope.json', scope);
+    if (scope.schemaVersion === 2) {
+      json(scope.ownerAmendmentEvidence, readJSON(join(ROOT, scope.ownerAmendmentEvidence)));
+      const sleep = value.cases.find(item => item.id === 'sleep_wake');
+      sleep.ownerDeferred = true; sleep.evidence = [scope.ownerAmendmentEvidence];
+    }
   }
   return { root, value, c, put, json, check: gate => checkAcceptance(value, { root, gate }) };
 }
 const retired = id => ['apple_signing', 'apple_notarization', 'macos15'].includes(id);
 function claimedProof(caseId, binding) {
-  return { schemaVersion: 1, phase: 4, scopeId: SELF_SIGNED_SCOPE, caseId, status: 'passed', actual: true, simulated: false, sources: allSources, nonAuthor: true, blockingOpen: 0, ...binding };
+  return { schemaVersion: 1, phase: 4, scopeId: SELF_SIGNED_SCOPE, caseId, status: 'passed', actual: true, simulated: false, sources: allSources, nonAuthor: true, blockingOpen: 0, acceptanceCriterion: readJSON(join(ROOT, 'config/release-scope.json')).acceptanceCriteria?.[caseId], ...binding };
 }
 function claimCases(f, proof = false, binding = { nativeSha256: 'a'.repeat(64), manifestSha256: 'b'.repeat(64), dmgSha256: 'c'.repeat(64) }) {
   for (const item of f.value.cases) if (!retired(item.id)) {
@@ -80,12 +86,42 @@ test('legacy Apple Accepted and both staple requirements remain strict', t => {
   f.json('run/artifact.json', receipt); assert.ok(!f.check(true).errors.some(error => error.includes('real Apple receipt binding')));
   for (const kind of ['app', 'dmg']) { const changed = structuredClone(receipt); changed.notarization[kind].stapled = false; f.json('run/artifact.json', changed); assert.ok(f.check(true).errors.some(error => error.includes('real Apple receipt binding'))); }
 });
-test('current scope removes only macos15 and replaces Apple rows without promoting new required cases', t => {
+test('owner-adjusted scope retains all real gates while explicitly deferring untested physical sleep', t => {
   const f = fixture(t); assert.equal(f.check(false).ok, true);
   const r = f.check(true); assert.equal(r.ok, false); assert.equal(r.complete, false);
-  assert.deepEqual(r.removedByOwner, ['macos15']); assert.equal(r.errors.filter(error => error.startsWith('First-release requirement')).length, 15);
-  for (const id of ['code_signing','distribution_artifact','resources','api_real','codex_real','upgrade','clean_install','first_connection','lifecycle','sleep_wake','integration']) assert.ok(r.errors.some(error => error.endsWith(': ' + id)), id);
+  assert.deepEqual(r.removedByOwner, ['macos15']); assert.deepEqual(r.deferredByOwner, ['sleep_wake']);
+  assert.equal(r.errors.filter(error => error.startsWith('First-release requirement')).length, 14);
+  for (const id of ['code_signing','distribution_artifact','resources','api_real','codex_real','upgrade','clean_install','first_connection','lifecycle','integration']) assert.ok(r.errors.some(error => error.endsWith(': ' + id)), id);
+  assert.ok(!r.errors.some(error => error === 'First-release requirement not passed: sleep_wake'));
   assert.ok(!r.errors.some(error => /First-release requirement.*(?:apple_signing|apple_notarization|macos15)/.test(error)));
+});
+test('owner deferral requires its exact decision and cannot waive API or become a physical sleep pass', t => {
+  const f = fixture(t); f.value.cases.find(item => item.id === 'sleep_wake').ownerDeferred = false;
+  assert.ok(f.check(true).errors.includes('First-release requirement not passed: sleep_wake'));
+  f.value.cases.find(item => item.id === 'api_real').ownerDeferred = true;
+  assert.ok(f.check(true).errors.includes('First-release requirement not passed: api_real'));
+  const g = fixture(t); g.value.cases.find(item => item.id === 'sleep_wake').status = 'passed';
+  assert.ok(g.check(false).errors.some(error => error.includes('direct evidence class: sleep_wake')));
+  rmSync(join(g.root, g.value.scope.ownerAmendmentEvidence));
+  assert.ok(g.check(false).errors.includes('Explicit owner amendment evidence missing or inconsistent'));
+});
+test('amended clean-install and lifecycle receipts must state the actual accepted criterion', t => {
+  for (const id of ['clean_install', 'first_connection', 'lifecycle']) {
+    const f = fixture(t); claimCases(f, true);
+    const item = f.value.cases.find(item => item.id === id), proof = readJSON(join(f.root, item.evidence[0]));
+    assert.ok(!f.check(false).errors.some(error => error.endsWith(': ' + id)));
+    delete proof.acceptanceCriterion; f.json(item.evidence[0], proof);
+    assert.ok(f.check(false).errors.some(error => error.includes('actual owning receipt') && error.endsWith(': ' + id)));
+  }
+});
+test('dependency simulation remains simulated and cannot replace signed real API acceptance', t => {
+  const f = fixture(t);
+  const simulation = { status: 'passed', actual: false, simulated: true, codexUnavailableDetected: true, apiRestartAndSavedCredentialReferencePreserved: true, productionBridgeLocalHttpToolLoopPassed: true, realProviderCalls: 0, installedArtifactChanged: false };
+  const p = 'evidence/phase4/api-without-codex-simulation-result.json'; f.json(p, simulation);
+  assert.ok(!f.check(true).errors.some(error => error.includes('dependency simulation')));
+  assert.ok(f.check(true).errors.includes('First-release requirement not passed: api_real'));
+  f.json(p, { ...simulation, actual: true, simulated: false });
+  assert.ok(f.check(true).errors.some(error => error.includes('dependency simulation')));
 });
 test('scope or status edits cannot remove other requirements or claim removed/replaced rows passed', t => {
   const f = fixture(t); f.value.scope.removedRequirements.push('api_real'); f.json('config/release-scope.json', f.value.scope);

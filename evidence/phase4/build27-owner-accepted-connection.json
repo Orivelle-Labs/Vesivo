@@ -1,0 +1,36 @@
+{
+  "schemaVersion": 1,
+  "phase": 4,
+  "scopeId": "phase4-self-signed-20261125",
+  "status": "passed",
+  "actual": true,
+  "simulated": false,
+  "version": "1.0.0",
+  "buildNumber": "27",
+  "sourceCommit": "8dccd94ce0bcc128fede25f6bbb960d2c0fc1b9f",
+  "sourceTree": "ffc5e97f2538534055692a6c1d5cae7ebd45311e",
+  "nativeSha256": "a500fa07a468f3e6359b416e8ddd2ba6a3c6cd80fc0c297add05f0944b7aa250",
+  "manifestSha256": "fbaf3103e1e1ec3bc1dc900083f2820f83bef2b1641c7c55bb46d9dc09ef74b4",
+  "dmgSha256": "61c9d6cbc0059981056221c6d5985d2cdf8853460f659a3d9f07045075f3922a",
+  "ownerDecision": {
+    "path": "evidence/phase4/owner-scope-20261201.json",
+    "sha256": "69cd35b74a0ffc18095346b436c4f1861d9ca1f6bd350dfea948f54bd63b5fb5"
+  },
+  "caseId": "first_connection",
+  "sources": [
+    "real_feishu",
+    "real_macos"
+  ],
+  "acceptanceCriterion": "existing_cli_connection_equivalence",
+  "statusMeaning": "Existing owner and existing CLI application restoration accepted as sufficient for this release by explicit owner decision; no new-user provisioning claim.",
+  "actualCurrentRestore": {
+    "path": "evidence/phase4/build27-api-tool-loop-result.json",
+    "sha256": "c9d3cf0aeeb9ab2c6caea4a7130a74f971fc19b0cf44d762af31eb577240df94",
+    "savedFeishuRestores": 1,
+    "oauth": 0,
+    "identityChecks": 3
+  },
+  "previouslyUnconfiguredFeishuUserActuallyTested": false,
+  "newOAuthOrConnectionFlows": 0,
+  "newRealCalls": 0
+}
