@@ -1,34 +1,7 @@
 # 第三阶段最终独立审查
 
-最终764运行时/原生/界面、准确来源提示和两个静态包均已分别由非作者审查0阻塞，最终公开8文件由C只读终审0阻塞；详见[增量问题及来源](local-codex-review.md)。本人最新仅调整真实sleep/wake为非阻塞暂缓项，仍not_run；其余完成条件见[逐项审计](completion-audit.md)。本轮A完成条件/来源审计及C14文件范围/最终交接独立增量复核均0阻塞；调整后严格gate已通过，实现已显式no-ff合develop：`3205b1484812e51b7743d35ccb6ad70b0d56577b`；第三阶段完成。
+本页是既有验收验证器引用的历史事实摘要，只适用于对应阶段的环境和权限。现行产品行为见[文档索引](../README.md)，最新结果见[当前候选](../phase4/release-candidate.md)。当时的次数、额度及操作许可已经结束。
 
-以下为初始API切片审查，原源SHA、测试数和当时真实缺口均保留，不替代后续本机Codex与真实场景证据。
+- **review · passed**：Non-author source/static final-bundle reviews0,prior C8 public delta0,A original-completion-requirement audit0,and current C14 scope/final-handoff public delta0. Source/bundle/real/private checks retain separate owning evidence;no review rewrites real sleep/wake as tested. 完成后简单验收重新运行540项和三阶段gate、核对交付包及18份worker源；两位子agent有界复核无阻塞，本轮无产品代码或真实账号/模型操作。
 
-## 初始API切片历史审查
-
-### 第三阶段独立审查
-
-范围：A的运行时至cfd4985，B原生至7181cda，C界面至269fb49，主接合/工具/资产/清理至3652ae4与用量/证据gate至1f7f04e。状态：代码及最终包限定审查已收口，未关闭代码问题0。真实服务和完整原生事务/菜单/睡眠验收另列，不因审查通过变成阶段完成。
-
-四角色从公共契约6ae7a00开始，各自独立功能分支/worktree。主显式--no-ff集成A/B/C；少数B只含原生的收口提交由主cherry-pick后保留在总功能分支，原工作树不删除。公共契约同步导致的重复主文件冲突，仅在明确主所有权文件保留主最新实现，没有覆盖C界面或旧worktree。实现者不自审盖章：A审B/主及最终包，B审A/C/主；主复核全部测试、fixture/门槛与记录。
-
-|问题|影响|修复与独立复核|
-|---|---|---|
-|R3-01|已发提醒后模型final可把本人承诺误标完成|A改为真实新交付依据/本人确认；B独立复现后对应回归关闭|
-|R3-02|模型失败/取消/崩溃遗留running步骤，核对可覆盖取消/完成终态|A终结timeline并保留终态；B对应故障/恢复用例通过|
-|R3-03|换号后的发送catch查询新账号库，误报旧账号accepted为未派发|主固定入口原store；A独立复现，主补实际StateStore回归，B复核关闭|
-|R3-04|通知参会人前未核对已创建事件的精确目标|主先核对事件主题/时间/双时区再邀请，错误回查不通知；B复核及主回归通过|
-|R3-05|自由忙闲实际读primary，却按任意所选日历显示；真实日历ID含@被拒|首版明确仅本人primary+owner，固定元数据先核对，专用ID校验、20位用户上限；A/B/主一致回归|
-|R3-06|stop旧cycle在await后仍可开下一任务/复建timer；清理等待中可重新启用|A运行代次/stopRequested，主同步暂停+maintenance/stopping屏障；B独立产品服务并发回归通过|
-|R3-07|重规划缺已完成结果、改措辞可能重复写；建会后未派发邀请无法继续|A最少已核验操作上下文/固定逻辑操作；主只读证明not_started后resumeSafe，只续原步骤；B独立恢复用例及主实际ClientService E2E通过|
-|R3-08|来源漏标可隐去已读资料；旧文档范围可进入新grant模型上下文；基线父消息可被选作回复|主按任务记录实际读取资料并要求完整披露/真实原链接；A按当前下界裁上下文、基线/回流父ID硬拒；对应后台回归通过|
-|R3-09|owner记忆暂停后不能修正/收窄，旧引用在界面不可见；删除可能经来源改写重建|A本地CRUD/来源墓碑/缓存失效，C既有引用并集可取消；B独立2项CRUD+2项UI回归关闭|
-|R3-10|缺usage/失败调用在任务及策略视图看似token0|主从持久调用/预留只读投影未知状态，C区分实际报告与预留；B独立missing/failed用量两子场景和结构门槛3项通过|
-|R3-11|第101个旧任务运行时不在native快照，模型被拒；本机记录只显示100|A快照优先running，新增有界只读分页，C按账号/代次防旧响应回填；对应回归关闭|
-|R3-12|实际原生隐藏后再次打开没有恢复窗口|主补RunEvent::Reopen只恢复既有窗口；B源审通过，主最终包直接观察关闭后重新打开成功|
-
-B对主最终固定工具/ClientService独立26/26通过；A对主模型桥接及工具相关13/13通过并发现R3-03。这些是脱敏fixture/实际本机SQLite/回环HTTP或进程证据，不是真实飞书或真实模型。主最终源树258/258、Rust26/26、随包Node/worker3/3的集中检查另见engineering.json。
-
-A最终独立只读检查.app：27资源精确白名单、18份worker源和3份config逐字节等于拥有源；无多余/遗漏/symlink；Node/CLI原生皆arm64，锁摘要匹配；minimum15.0、0.3.0、无开发dylib，交付无LSEnvironment。该审查明确static/launched=false。主真实空数据GUI和最终退出另有native-observations.json，不能相互替代。
-
-258项包含原154项有效回归和新增104项。旧schema断言随schema2升级；删除正文后新增全局暂停，旧重叠补读回归先显式恢复，其余正文不复活/UUID/unknown/游标/配额断言保留。没有删除安全测试或修改历史一、二阶段证据。正式三阶段gate继续拒绝真实模型/三场景/完整原生或两场所缺口。
+机器原始结果：[阶段验收报告](../../evidence/phase3/acceptance.json)。原始回执保持其真实/合成、失败及未知状态，本文不将历史通过外推到当前版本。

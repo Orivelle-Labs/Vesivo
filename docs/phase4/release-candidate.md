@@ -1,31 +1,36 @@
-# Vesivo 1.0.0 / build27 自签名候选
+# Vesivo 当前候选与验证范围
 
-本候选按本人 2026-12-01 调整的首发范围验收。整体独立复核与本地 develop→main 集成已完成；未公开上传、push、tag 或发布 Release。
+截至 2026-12-01，1.0.0 / build27 已按本人确认的受控自签名范围收口，尚未公开发布。当前范围以 [release-scope.json](../../config/release-scope.json)和[本人范围决定](../../evidence/phase4/owner-scope-20261201.json)为准；本文不扩大为默认 Apple 信任或所有环境均通过。
 
-最新最终分发复核见 [final-distribution-audit.md](final-distribution-audit.md)：自签名受控范围通过，普通用户默认信任发行仍有明确差距。该复核及测试收尾没有修改本候选字节。
+## 封存身份
 
-| 项目 | 结果 |
-|---|---|
-| 分发 | Apple Silicon；自签名 DMG；手动覆盖升级 |
-| 系统 | 最低 15.0 为声明；实际验证 macOS 27.2.1；15 实测按本人决定移出范围 |
-| 签名 | Vesivo Code Signing；未经过 Apple 公证，不声称 Apple 信任 |
-| 发行源码 | `8dccd94ce0bcc128fede25f6bbb960d2c0fc1b9f` |
-| 发行源码树 | `ffc5e97f2538534055692a6c1d5cae7ebd45311e` |
-| DMG SHA-256 | `61c9d6cbc0059981056221c6d5985d2cdf8853460f659a3d9f07045075f3922a` |
-| Native SHA-256 | `a500fa07a468f3e6359b416e8ddd2ba6a3c6cd80fc0c297add05f0944b7aa250` |
-| 资源 manifest SHA-256 | `fbaf3103e1e1ec3bc1dc900083f2820f83bef2b1641c7c55bb46d9dc09ef74b4` |
-| 证书 SHA-256 | `52d05880a379f30004fbc4de8e263a4985175d5cbff61aadb29d9e637313687a` |
+| 项目             | 值                                                                 |
+| ---------------- | ------------------------------------------------------------------ |
+| 产物             | `Vesivo-1.0.0-build27-arm64-self-signed.dmg`                       |
+| 分发             | Apple Silicon、自签名 DMG、手动覆盖升级                            |
+| 最低系统         | 声明 15.0；实际验证 macOS 27.2.1                                   |
+| 发行源码         | `8dccd94ce0bcc128fede25f6bbb960d2c0fc1b9f`                         |
+| DMG SHA-256      | `61c9d6cbc0059981056221c6d5985d2cdf8853460f659a3d9f07045075f3922a` |
+| Native SHA-256   | `a500fa07a468f3e6359b416e8ddd2ba6a3c6cd80fc0c297add05f0944b7aa250` |
+| Manifest SHA-256 | `fbaf3103e1e1ec3bc1dc900083f2820f83bef2b1641c7c55bb46d9dc09ef74b4` |
+| 证书 SHA-256     | `52d05880a379f30004fbc4de8e263a4985175d5cbff61aadb29d9e637313687a` |
 
-最终 DMG 和相同 `.app` 保留在总工作树 `.local/phase4-self-signed/candidate-28/`；DMG 名为 `Vesivo-1.0.0-build27-arm64-self-signed.dmg`。它们保持此前真实 API、Codex 与升级验收的同一字节，没有为本次补验重新签名或打包。此后的原生源码增量只有 test-only 检测注入可见性及回归测试，发行逻辑未改变；当前分支的测试与记录不能冒充已重新构建的另一个版本。
+原产物保留在主工作区的项目私有候选目录，路径由[验收总表](../../evidence/phase4/acceptance.json)与封存收据绑定。文档和测试收尾不等于重新构建、签名或验收了另一套发行字节。
 
-软件清理重装在真实 `/Applications/Vesivo.app` 和默认 `~/Library/Application Support/Vesivo` 完成。旧默认数据及旧安装包在项目私有 `.local/owner-adjusted-release-20261201/` 可恢复保留；新默认配置为空、全局暂停、代理关闭，应用已正常退出。真实模型验收使用的项目隔离数据、凭据和账本保留，未自动导入默认目录。恢复旧数据时先退出应用，按[使用与恢复](user/guide.md)操作；不要让旧程序直接打开已升级的数据库。
+## 已验证的关键能力
 
-真实模型路径均使用同一签名 build27：API 为本人配置的服务及 `gpt-6-luna`，两轮加一次真实 `memory_search`；Codex 只读复用本人既有鉴权，独立配置／指令／运行目录，两轮加一次真实工具。代表性 0.3→27 的 33 表数据保持与旧版创建凭据的实际读取已通过。详细来源分别见[API](../../evidence/phase4/build27-api-tool-loop-result.json)、[Codex](../../evidence/phase4/build27-codex-tool-loop-result.json)及[升级](../../evidence/phase4/upgrade/build27-credential-upgrade-result.json)。
+- 同一签名 build27 完成 [API](../../evidence/phase4/build27-api-tool-loop-result.json)及 [Codex](../../evidence/phase4/build27-codex-tool-loop-result.json)两轮模型和一次 `memory_search` 闭环，真实工具结果进入后续模型并被引用；不外推所有服务或版本。
+- 代表性 0.3 数据的[直接升级](../../evidence/phase4/upgrade/build27-direct-data-upgrade.json)及[旧版凭据实际读取](../../evidence/phase4/upgrade/build27-credential-upgrade-result.json)通过，原账本、UUID、未知与冻结保留。
+- 同 macOS 用户的软件[清理重装](../../evidence/phase4/build27-clean-reinstall-result.json)和空默认目录首次启动/重启通过；已有 CLI 连接按本人接受的等效范围复用。
+- [Codex 不可用模拟](../../evidence/phase4/api-without-codex-simulation-result.json)覆盖检测入口、API 保存/恢复及本机 HTTP 工具续推，真实 SDK、钥匙串和模型服务调用为零。
+- 原生单实例、关窗驻留、菜单恢复、暂停状态保持及正常退出按[本人接受的生命周期子集](../../evidence/phase4/native/build27-owner-accepted-lifecycle.json)判断。
 
-本轮软件清理重装及依赖模拟新增真实模型／飞书／Codex／钥匙串指令均为 0。累计模型 21/26、身份 46/48、飞书流程 25/28；已报 13,516、未知冻结 146,727，停止阈值占用 160,243/196,608。未知不作为实耗或费用，既有失败不退款，所有真实许可已撤销、任务取消、代理关闭。
+2026-12-01 分发复核的 Node 结果为 740 通过、1 条需真实样本的签名篡改测试跳过；独立诊断工具另有 12 个合成目标。首轮过期 fixture 失败与修正复跑分开记录，不改生产保护或封存包。这些是当时结果，当前源码检查另见[验证指南](../testing/validation.md)。
 
-保留的未测边界：物理睡眠／唤醒、菜单暂停双向切换、Root 对此前窗口实际隐藏的直接观察；新 macOS 用户／真实浏览器下载来源、新飞书用户应用开通、物理无 Codex 程序机器未另外实测。前述环境项按本人决定由软件清理重装、已有 CLI 连接及检测不可用模拟覆盖本轮目标。钥匙串反复提示的根因及跨重启授权持久性仍未证明，不承诺无提示升级。
+## 仍需准确表达的范围
 
-完整用户说明、恢复办法和第三方许可证已随原候选封装。最终验收与独立复核索引见[总表](../../evidence/phase4/acceptance.json)；集成事实以实际本地 Git 和最终集成收据为准。公开发布仍由本人对具体渠道作决定。
+自签名已通过当前受控范围，Apple 公证未执行。macOS 15 实测、全新系统用户/新飞书用户、实际无 Codex 机器均不能由已有等效或模拟结果外推。物理睡眠唤醒、菜单暂停双向切换及此前窗口实际隐藏的直接观察未测；钥匙串反复提示根因与跨重启授权持久性未证明。
 
-待本人决定的公开分发方案：使用本仓库当前配置的 [Orivelle-Labs/Vesivo](https://github.com/Orivelle-Labs/Vesivo) GitHub 渠道，拟用版本标记 `v1.0.0`，上传上述同字节 DMG，并附 SHA-256、本页已知边界与用户说明；发布后重新下载核对封存摘要。这里只提出目标与动作，未查询或创建远端版本、上传产物或切换渠道；最终渠道、标记及发布时间由本人决定。
+原验收已结束，任务与许可已撤销、代理关闭。146,727 未知冻结不算已证实实耗，剩余额度不构成新测试许可。未完成项按本人决定接受或暂缓，不在本次文档整理中新增真实测试或改写为通过。
+
+公开发布需明确渠道、版本与操作范围，再对同一封存字节上传并下载核对。签名、产物身份、受控分发就绪和已经公开发布分别判断；当前没有公开 Release 的通过声明。安装、备份和恢复见[随包指南](user/guide.md)。
