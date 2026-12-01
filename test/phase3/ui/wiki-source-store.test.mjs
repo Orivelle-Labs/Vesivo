@@ -27,9 +27,14 @@ test('the actual client store discards wiki responses and errors from an old acc
     });
     setActivePinia(createPinia());
     const client = useClientStore(); client.nativeAvailable = true;
-    client.snapshot = { revision: 1, connection: { accountAlias: 'account_fixture' } };
+    client.snapshot = { revision: 1,
+      runtime: { externalProfile: { profile: 'vesivo-owned-v1', state: 'ready' } },
+      connection: { profile: 'vesivo-owned-v1', independentStorageAccepted: true, accountAlias: 'account_fixture', identityState: 'verified', readReady: true },
+    };
     const pending = client.call('documents.resolveWiki', { sourceUrl: resolution.sourceUrl, confirm: true });
-    client.snapshot = { revision: 2, connection: { accountAlias: 'account_other' } };
+    assert.equal(typeof request?.requestId, 'string');
+    assert.deepEqual(client.pending, ['documents.resolveWiki']);
+    client.snapshot = { ...client.snapshot, revision: 2, connection: { ...client.snapshot.connection, accountAlias: 'account_other' } };
     finish({ requestId: request.requestId, revision: 1, ok, ...(ok ? { data: resolution } : { error: { kind: 'permission', message: 'synthetic old-account detail' } }) });
     assert.equal(await pending, undefined);
     assert.equal(client.error, null);

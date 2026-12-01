@@ -352,7 +352,12 @@ test('restart clears ephemeral device confirmation and retries only the same per
   const persistedAttempt = h.service.snapshot().connection.attemptId;
   await h.reopen();
   assert.equal(h.service.snapshot().connection.canOpenBrowser, false); assert.equal(creations, 1);
-  await h.pass('connection.start', { mode: 'create' }); await h.service.settle(); assert.equal(creations, 1);
+  const rejectedCreate = await h.call('connection.start', { mode: 'create' });
+  assert.equal(rejectedCreate.ok, false); assert.equal(rejectedCreate.error.kind, 'permission');
+  await h.service.settle(); assert.equal(creations, 1);
+  assert.equal(h.service.snapshot().connection.attemptId, persistedAttempt);
+  assert.deepEqual(attempts, [{ recoverOnly: false, attemptId: persistedAttempt }]);
+  await h.pass('connection.start', { mode: 'restore' }); await h.service.settle(); assert.equal(creations, 1);
   assert.deepEqual(attempts, [{ recoverOnly: false, attemptId: persistedAttempt }, { recoverOnly: true, attemptId: persistedAttempt }]);
   assert.equal(h.service.snapshot().connection.configState, 'recovery_required');
   assert.equal(h.fixture.state.identifyCalls, 0); assert.equal(h.fixture.state.reads.length, 0);

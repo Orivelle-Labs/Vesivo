@@ -1,3 +1,4 @@
+import { syntheticRuntimeEnvironment } from '../phase4/backend/owned-runtime-fixture.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { resolve } from 'node:path';
@@ -21,7 +22,7 @@ function scenario() {
     msg_type: 'text', create_time: String(timeMs), body: { content: JSON.stringify({ text }) },
     ...(parentId ? { parent_id: parentId, root_id: parentId } : {}),
   });
-  const cli = new FeishuCli({ binaryPath: '/fixture/lark-cli', configDir: '/fixture/config', configInstance: binding.configInstance, runner: async request => {
+  const cli = new FeishuCli({ binaryPath: '/fixture/lark-cli', configDir: '/fixture/test-data/external/v1/feishu/config', environment: syntheticRuntimeEnvironment('/fixture/test-data', { prepare: false }), configInstance: binding.configInstance, runner: async request => {
     calls.push(request);
     const [, method, endpoint] = request.args;
     assert.equal(request.args[request.args.indexOf('--as') + 1], 'user');
