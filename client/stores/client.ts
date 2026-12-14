@@ -1,4 +1,4 @@
-import { computed, ref, shallowRef } from 'vue';
+import { computed, ref, shallowRef, watch } from 'vue';
 import { defineStore } from 'pinia';
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
@@ -102,6 +102,36 @@ export const useClientStore = defineStore('client', () => {
     if (isSnapshot(value) && (!snapshot.value || value.revision >= snapshot.value.revision)) snapshot.value = value;
   }
 
+  // Only a successful, user-initiated connection in this dialog can drive the
+  // handoff. A restored snapshot or a manually closed window cannot restart it.
+  const guidedSession = ref<string | null>(null);
+  let openedStep: string | undefined;
+  const browserStep = computed(() => {
+    const c = snapshot.value?.connection;
+    if (!connectionOpen.value || !nativeAvailable.value || !ownedFeishuProfile.value || c?.assetState !== 'verified'
+      || !c.sessionId || !c.canOpenBrowser || !['preparing', 'ready'].includes(c.configState)
+      || !['waiting_browser', 'polling'].includes(c.oauthState) || isPending('connection.cancel')) return;
+    return c.sessionId + '/' + c.configState;
+  });
+  watch(connectionOpen, open => { if (!open) guidedSession.value = null; }, { flush: 'sync' });
+  watch([browserStep, guidedSession, busy], ([step, session, pending]) => {
+    const c = snapshot.value?.connection;
+    if (!pending && step && step !== openedStep && session && session === c?.sessionId && c.oauthState === 'waiting_browser') {
+      void openFeishuWindow();
+    }
+  });
+  async function openFeishuWindow() {
+    const step = browserStep.value;
+    if (!step || busy.value) return;
+    openedStep = step;
+    const current = () => browserStep.value === step;
+    const opened = await call('connection.openBrowser', {}, { isCurrent: current });
+    const c = snapshot.value?.connection;
+    if (opened && current() && c?.configState === 'ready' && c.oauthState === 'waiting_browser') {
+      await call('connection.complete', {});
+    }
+  }
+
   async function call<M extends ProductMethod>(method: M, params: MethodMap[M], options: { isCurrent?: () => boolean; onRequestId?: (id: string) => void } = {}): Promise<unknown | undefined> {
     if (!nativeAvailable.value) {
       error.value = '请在 Vesivo 客户端中操作。';
@@ -109,6 +139,8 @@ export const useClientStore = defineStore('client', () => {
     }
     const blocked = external.externalActionBlock(snapshot.value, method, params);
     if (blocked) { error.value = blocked; return undefined; }
+    const startsConnection = method === 'connection.start' || method === 'connection.authorizeTools';
+    if (startsConnection || method === 'connection.cancel' || method === 'connection.disconnect') guidedSession.value = null;
     const requestId = crypto.randomUUID();
     const credentialCommand = method === 'model.credential.check' || method === 'model.credential.cancel';
     const readsOnly = ['snapshot', 'connection.authDiagnostics', 'data.messages', 'data.operations', 'tasks.get', 'tasks.list', 'memory.list'].includes(method);
@@ -143,6 +175,9 @@ export const useClientStore = defineStore('client', () => {
       if (!credentialCommand) {
         acceptSnapshot(reply.data);
         if (reply.data && typeof reply.data === 'object' && 'snapshot' in reply.data) acceptSnapshot(reply.data.snapshot);
+        if (startsConnection && connectionOpen.value && !isPending('connection.cancel') && isSnapshot(reply.data)) {
+          guidedSession.value = reply.data.connection.sessionId;
+        }
       }
       return reply.data;
     } catch {
@@ -190,6 +225,6 @@ export const useClientStore = defineStore('client', () => {
   function notify(message: string) { notice.value = message; }
   function isPending(method: ProductMethod) { return pending.value.includes(method); }
 
-  return { snapshot, nativeAvailable, initialized, pending, busy, error, notice, connectionOpen, now,
+  return { snapshot, nativeAvailable, initialized, pending, busy, error, notice, connectionOpen, openFeishuWindow, now,
     selectedChats, currentTasks, pendingApprovals, externalProfileReady, ownedFeishuProfile, feishuReady, modelReady, canRunAgent, canResumeTask, modelLabel, modelProvider, connectionLabel, runtimeLabel, call, refresh, initialize, dispose, notify, isPending };
 });

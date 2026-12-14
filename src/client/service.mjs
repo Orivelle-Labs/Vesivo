@@ -76,7 +76,12 @@ export class ClientService {
  get activeKey(){return this.persistence.get('activeKey');}
  binding(){const key=this.activeKey;const row=key&&this.db.prepare('SELECT binding_json FROM accounts WHERE account_key=?').get(key);return row?JSON.parse(row.binding_json):null;}
  bump(){this.persistence.set('revision',this.revision+1);return this.revision;}
- changed(){if(this.closed)return;this.persistence.set('connection',this.connection);this.bump();if(!this.starting)this.onState(this.snapshot());}
+ changed(){
+  if(this.closed)return;
+  // A completed or failed challenge must never supply a URL to a later step.
+  if(!['waiting_browser','polling'].includes(this.connection.oauthState))this.ephemeral=null;
+  this.persistence.set('connection',this.connection);this.bump();if(!this.starting)this.onState(this.snapshot());
+ }
  adapterForBinding(){return this.adapter;}
  independentReady(){return this.externalProfile.state==='ready'&&this.connection.profile===EXTERNAL_PROFILE&&this.connection.profileInstance===this.profileInstance&&this.connection.independentStorageAccepted===true;}
  verifiedConnection(){return this.connection.identityState==='verified'&&this.independentReady()&&secureDpop(this.connection.refresh);}
@@ -170,13 +175,24 @@ export class ClientService {
       if(!savedAuthorization&&!existsSync(join(this.configDir,'config.json'))){
        const recovering=!!this.connection.creationStarted&&!!this.connection.attemptId;
        this.connection.configState='preparing';this.connection.attemptId??=randomUUID();this.connection.creationStarted=true;this.changed();
-       const r=await this.driver.createConfiguration({attemptId:this.connection.attemptId,recoverOnly:recovering,signal:controller.signal,onUrl:url=>{if(this.current(epoch,session)){this.ephemeral={url,expiresAtMs:this.now()+600000};this.connection.oauthState='waiting_browser';this.changed();}},onRemoteCreated:()=>{if(this.current(epoch,session)){this.connection.configState='remote_created_local_pending';this.changed();}}});
+       const r=await this.driver.createConfiguration({
+        attemptId:this.connection.attemptId,recoverOnly:recovering,signal:controller.signal,
+        onUrl:(url,expiresAtMs=this.now()+600000)=>{
+         if(!this.current(epoch,session))return;
+         this.ephemeral={url,expiresAtMs};this.connection.oauthState='waiting_browser';this.changed();
+        },
+        onRemoteCreated:()=>{
+         if(!this.current(epoch,session))return;
+         this.ephemeral=null;this.connection.configState='remote_created_local_pending';this.connection.oauthState='polling';this.changed();
+        }
+       });
        if(!this.current(epoch,session))return;
        if(r.exitCode!==0||r.aborted||r.spawnError||r.timedOut){this.connection.configState='recovery_required';this.connection.oauthState='needs_authorization';this.connection.reason='连接准备结果待恢复。不会重复创建或重置配置；请先恢复已有结果。';this.changed();return;}
-       this.connection.configState='ready';this.ephemeral=null;this.changed();
+       this.connection.configState='ready';this.ephemeral=null;this.connection.oauthState='polling';this.changed();
       }
       if(!await this.requireDpop({epoch,session,signal:controller.signal}))return;
       if(savedAuthorization&&!await this.inspectSavedPreparation({epoch,session,signal:controller.signal},false))return;
+      this.connection.configState='ready';
       const r=await this.driver.beginLogin(controller.signal);if(!this.current(epoch,session))return;
       if(!r.ok){this.loginFailure(r);return;}
       if(r.type==='pending'){this.ephemeral={deviceCode:r.deviceCode,url:r.url,expiresAtMs:this.now()+r.expiresIn*1000};this.connection.oauthState='waiting_browser';this.connection.reason=null;this.changed();}
@@ -186,7 +202,10 @@ export class ClientService {
    }
    case 'connection.openBrowser':{
     if(!this.ephemeral?.url||this.ephemeral.expiresAtMs<=this.now())fail('auth','当前浏览器确认已过期，请先恢复已有结果。');
-    return {snapshot:this.snapshot(),effect:{openOfficialUrl:this.ephemeral.url}};
+    // Publish the claimed revision before native window creation. A concurrent
+    // cancel or retry must still have it if the window fails to open.
+    const snapshot=this.snapshot();this.onState(snapshot);
+    return {snapshot,effect:{openOfficialUrl:this.ephemeral.url}};
    }
    case 'connection.authorizeTools':{
     this.requireIdentity();if(p.confirm!==true||!Array.isArray(p.capabilities)||!p.capabilities.length||p.capabilities.length>6||new Set(p.capabilities).size!==p.capabilities.length||p.capabilities.some(x=>!Object.hasOwn(TOOL_SCOPES,x)))fail('validation','请选择明确的工具能力并确认申请范围。');
@@ -197,6 +216,7 @@ export class ClientService {
    }
    case 'connection.complete':{
     if(this.connectionTask)fail('conflict','正在等待当前连接结果。');
+    if(this.connection.configState!=='ready'||this.connection.oauthState!=='waiting_browser')fail('conflict','当前没有待核对的飞书授权。');
     if(!this.ephemeral?.deviceCode||this.ephemeral.expiresAtMs<=this.now()){this.connection.oauthState='expired';this.changed();fail('auth','当前授权已过期，请先恢复已保存的登录。');}
     const epoch=this.epoch,session=this.connection.sessionId,code=this.ephemeral.deviceCode,c=new AbortController();this.controllers.set('connection',c);this.connection.oauthState='polling';this.changed();
     this.launchConnection((async()=>{try{

@@ -41,7 +41,7 @@ watch(() => toolCapabilities.value.join(','), () => { toolsConsent.value = false
 watch(() => client.snapshot?.connection.accountAlias, () => { toolsConsent.value = false; toolCapabilities.value = []; });
 watch(() => client.connectionOpen, open => { if (!open) { toolsConsent.value = false; toolCapabilities.value = []; } });
 const oauthLabels: Record<string, string> = {
-  disconnected: '等待授权', waiting_browser: '请在认证窗口确认账号和权限',
+  disconnected: '等待授权', waiting_browser: '请在飞书确认授权',
   polling: '正在核对授权结果', complete: '授权已保存', partial: '已连接，部分权限未获批',
   cancelled: '已取消，飞书授权未撤销', expired: '请求已过期，请重新授权',
   needs_authorization: '请重新授权', network_error: '网络不可用，已保留配置',
@@ -52,7 +52,7 @@ const oauthLabels: Record<string, string> = {
 };
 const configLabels: Record<string, string> = {
   missing: '独立环境已就绪', preparing: '正在配置…', ready: '已配置',
-  remote_created_local_pending: '飞书已就绪，本机未保存。请恢复连接，勿重复创建。',
+  remote_created_local_pending: '待保存配置',
   recovery_required: '请恢复配置，应用不会自动重建或重置密钥。',
 };
 async function close(open: boolean) {
@@ -88,7 +88,7 @@ function formatCredentialTime(value: string | null | undefined) {
     <template #beforeTitle><div class="vs-connection-hero-icon"><span class="vs-platform-symbol"><Icon name="send" /></span></div></template>
     <div class="vs-dialog-steps">
       <div class="vs-dialog-step" :class="{ done: preparationDone }"><span><Icon v-if="preparationDone" name="check" /><template v-else>1</template></span><span>准备连接<small>{{ !client.externalProfileReady ? '独立环境未就绪' : connection?.assetState === 'blocked' ? '组件校验失败，已停用' : !preparationDone ? '待准备' : configLabels[connection?.configState ?? 'missing'] || 'Vesivo 独立管理' }}</small></span></div>
-      <div class="vs-dialog-step" :class="{ done: identityDone }"><span><Icon v-if="identityDone" name="check" /><template v-else>2</template></span><span>确认账号<small>{{ !client.ownedFeishuProfile ? '等待准备' : connection?.displayName && identityDone ? `${connection.displayName} · 已确认` : oauthLabels[connection?.oauthState ?? 'disconnected'] || client.connectionLabel }}</small></span></div>
+      <div class="vs-dialog-step" :class="{ done: identityDone }"><span><Icon v-if="identityDone" name="check" /><template v-else>2</template></span><span>确认账号<small>{{ !client.ownedFeishuProfile ? '等待准备' : connection?.displayName && identityDone ? `${connection.displayName} · 已确认` : connection?.canOpenBrowser ? oauthLabels.waiting_browser : oauthLabels[connection?.oauthState ?? 'disconnected'] || client.connectionLabel }}</small></span></div>
       <div class="vs-dialog-step" :class="{ done: identityDone && client.selectedChats.length > 0 }"><span><Icon v-if="identityDone && client.selectedChats.length" name="check" /><template v-else>3</template></span><span>选择会话<small>{{ client.selectedChats.length ? identityDone ? `已选 ${client.selectedChats.length} 个会话，读取需单独授权` : `重连后请核对 ${client.selectedChats.length} 个会话` : '读取和自动执行需分别授权' }}</small></span></div>
     </div>
     <p v-if="client.error" class="vs-inline-notice" role="alert">{{ client.error }}</p>
@@ -111,7 +111,9 @@ function formatCredentialTime(value: string | null | undefined) {
         <button v-if="connection?.configState === 'ready'" class="vs-button vs-dialog-wide-button vs-gap-top" type="button" :disabled="client.busy" @click="client.call('connection.start', { mode: 'create' })">重新授权</button><p class="vs-field-help">如需组织审批，请按飞书提示操作。</p>
       </template>
       <details v-if="identityDone && connection?.configState === 'ready' && !activeFlow" class="vs-storage-details"><summary>添加资料、回复或日历权限</summary><p>仅申请勾选的权限，可能需管理员审批。授权不会自动启用代理或代替会话审批。</p><label v-for="capability in toolChoices" :key="capability.key" class="vs-consent"><input v-model="toolCapabilities" type="checkbox" :value="capability.key" :disabled="client.busy"><span><strong>{{ capability.label }}</strong><small class="vs-field-help vs-capability-effect">{{ capability.effect }}</small></span></label><label class="vs-consent vs-gap-top"><input v-model="toolsConsent" type="checkbox" :disabled="!toolCapabilities.length || client.busy"><span>我了解上述影响，同意为当前账号申请所选权限。</span></label><button class="vs-button" type="button" :disabled="!toolsConsent || !toolCapabilities.length || client.busy" @click="authorizeTools">前往飞书授权<Icon name="external" /></button></details>
-      <div v-if="activeFlow" class="vs-form-actions"><button class="vs-button vs-primary" type="button" :disabled="!connection?.canOpenBrowser || client.isPending('connection.openBrowser')" @click="client.call('connection.openBrowser', {})"><Icon name="external" />打开独立认证窗口</button><button class="vs-button" type="button" :disabled="client.isPending('connection.complete') || connection?.oauthState === 'polling' || connection?.configState === 'preparing'" @click="client.call('connection.complete', {})">核对授权结果</button></div>
+      <div v-if="activeFlow && connection?.canOpenBrowser" class="vs-form-actions">
+        <button class="vs-button vs-primary" type="button" :disabled="client.busy" @click="client.openFeishuWindow()"><Icon name="external" />重新打开认证窗口</button>
+      </div>
       <div v-if="connection?.scopeMissing.length" class="vs-inline-notice">部分权限未获批，登录已保留。<details><summary>查看缺失权限</summary><ul><li v-for="scope in connection.scopeMissing" :key="scope">{{ scope }}</li></ul></details></div>
       <div v-if="connection?.reason" class="vs-field-help">{{ connection.reason }}</div>
     </template>

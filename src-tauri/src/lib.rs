@@ -33,6 +33,7 @@ pub(crate) struct Services {
     pub worker: Arc<worker::Worker>,
     pub model: Arc<model::ModelStore>,
     pub gate: Arc<tokio::sync::Mutex<()>>,
+    pub feishu_window: Arc<std::sync::Mutex<Option<lifecycle::FeishuPage>>>,
     pub paused: Arc<AtomicBool>,
     pub sleeping: Arc<AtomicBool>,
 }
@@ -965,11 +966,9 @@ async fn vesivo_call(
                 );
             }
             if let Some(url) = effect["openOfficialUrl"].as_str() {
-                if let Err(e) = lifecycle::open_isolated_official_url(
-                    &app,
-                    url,
-                    lifecycle::OfficialAuthPurpose::Feishu,
-                ) {
+                if let Err(e) =
+                    lifecycle::open_feishu_page(&app, &s, url, &reply["data"]["snapshot"])
+                {
                     return error_reply(&id, s.worker.revision.load(Ordering::SeqCst), e);
                 }
             }
@@ -990,7 +989,6 @@ async fn vesivo_call(
             "connection.cancel",
             "connection.archivePreparation",
             "connection.disconnect",
-            "connection.complete",
             "connection.confirmIdentity",
             "data.eraseAll",
             "data.clearConfiguration",
@@ -1123,6 +1121,7 @@ fn setup_services(app: &tauri::AppHandle) -> NativeResult<Services> {
             let paused = snapshot["runtime"]["paused"].as_bool().unwrap_or(true);
             paused_event.store(paused, Ordering::SeqCst);
             lifecycle::set_tray_paused(&app_event, paused);
+            lifecycle::observe_feishu_page(&app_event, &snapshot);
             if merge_snapshot(&mut snapshot, &model_event).is_ok() {
                 let _ = app_event.emit_to("main", "vesivo://state", snapshot);
             }
@@ -1133,6 +1132,7 @@ fn setup_services(app: &tauri::AppHandle) -> NativeResult<Services> {
         worker: w,
         model,
         gate: Arc::new(tokio::sync::Mutex::new(())),
+        feishu_window: Default::default(),
         paused,
         sleeping: Arc::new(AtomicBool::new(false)),
     };

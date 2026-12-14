@@ -857,6 +857,13 @@ impl Worker {
             }
         }
     }
+    pub(crate) fn current_feishu_page(&self) -> Option<crate::lifecycle::FeishuPage> {
+        let snapshot = self.model_context.lock().unwrap_or_else(|e| e.into_inner());
+        if !independent_profile(&snapshot) {
+            return None;
+        }
+        crate::lifecycle::FeishuPage::from_snapshot(&snapshot)
+    }
     pub(crate) fn auth_navigation_diagnostics(&self) -> (u64, crate::auth_navigation::Diagnostics) {
         let context = self
             .credential_context
@@ -2048,7 +2055,12 @@ mod tests {
         };
         let mut snapshot = model_fixture_snapshot(&model_fixture_request());
         snapshot["connection"]["attemptId"] = json!("synthetic-attempt-a");
+        snapshot["connection"]["sessionId"] = json!("session-a");
+        snapshot["connection"]["configState"] = json!("preparing");
+        snapshot["connection"]["oauthState"] = json!("waiting_browser");
+        snapshot["connection"]["canOpenBrowser"] = json!(true);
         w.update_credential_context(&snapshot);
+        assert!(matches!(w.current_feishu_page(), Some(crate::lifecycle::FeishuPage::Setup(_))));
         let generation = w.auth_navigation_window(false).unwrap();
         let denied = url::Url::parse("about:blank").unwrap();
         assert!(w.auth_navigation_rejected(&generation, &denied));
@@ -2058,6 +2070,7 @@ mod tests {
         snapshot["revision"] = json!(2);
         snapshot["connection"]["oauthState"] = json!("cancelled");
         w.update_credential_context(&snapshot);
+        assert!(w.current_feishu_page().is_none());
         assert_eq!(
             read().1["rejectedCount"],
             1,
@@ -2066,6 +2079,9 @@ mod tests {
         assert!(!w.auth_navigation_rejected(&generation, &denied));
         snapshot["revision"] = json!(3);
         snapshot["connection"]["attemptId"] = json!("synthetic-attempt-b");
+        snapshot["connection"]["sessionId"] = json!("session-b");
+        snapshot["connection"]["configState"] = json!("ready");
+        snapshot["connection"]["oauthState"] = json!("polling");
         w.update_credential_context(&snapshot);
         assert_eq!(read().1["rejectedCount"], 0);
         assert!(
@@ -2077,12 +2093,15 @@ mod tests {
         let mut stale = snapshot.clone();
         stale["revision"] = json!(2);
         stale["connection"]["attemptId"] = json!("synthetic-attempt-a");
+        stale["connection"]["oauthState"] = json!("complete");
         w.update_credential_context(&stale);
+        assert!(matches!(w.current_feishu_page(), Some(crate::lifecycle::FeishuPage::Login(id)) if id == "session-b"));
         assert!(!w.auth_navigation_rejected(&generation, &denied));
         assert_eq!(read().1["rejectedCount"], 1);
         snapshot["revision"] = json!(4);
         snapshot["connection"]["independentStorageAccepted"] = json!(false);
         w.update_credential_context(&snapshot);
+        assert!(w.current_feishu_page().is_none());
         assert_eq!(read().1["rejectedCount"], 0);
         assert!(!w.auth_navigation_rejected(&current, &denied));
         w.revision.store(8, Ordering::SeqCst);
