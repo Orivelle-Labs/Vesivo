@@ -1,0 +1,886 @@
+{
+  "schemaVersion": 1,
+  "product": "Vesivo",
+  "phase": "phase1",
+  "status": "incomplete",
+  "cli": {
+    "version": "1.0.100",
+    "lockFile": "config/cli-lock.json"
+  },
+  "cases": [
+    {
+      "id": "cli_contract",
+      "purpose": "Locked CLI version, source, help/schema, output envelope and safe dry-run",
+      "validationType": "dry_run",
+      "cliVersion": "1.0.100",
+      "status": "passed",
+      "bindingAlias": null,
+      "chatAlias": null,
+      "inputSummary": "Fixed official binary, help/schema inspection and actual offline send/reply dry-run.",
+      "actualResult": "Locked v1.0.100 artifact/binary hashes verified; actual send/reply dry-run passed. Selected schema methods are unavailable and documented, not treated as coverage.",
+      "evidence": [
+        {
+          "kind": "public",
+          "path": "evidence/phase1/cli-probe.json",
+          "summary": "Locked v1.0.100 artifact/binary hashes verified; actual send/reply dry-run passed. Selected schema methods are unavailable and documented, not treated as coverage."
+        },
+        {
+          "kind": "public",
+          "path": "evidence/phase1/archive/offline-run-87.json",
+          "summary": "87 offline tests passed; real-message acceptance is recorded separately."
+        }
+      ],
+      "limitations": [
+        "Local simulation or offline dry-run only; not real tenant acceptance."
+      ]
+    },
+    {
+      "id": "auth_identity",
+      "purpose": "Authorized real user identity and stable tenant/application binding",
+      "validationType": "real_read",
+      "cliVersion": "1.0.100",
+      "status": "passed",
+      "bindingAlias": "account-66ce4e8e7065",
+      "chatAlias": null,
+      "inputSummary": "Owner-approved internal CLI OAuth, stable identity, credential-footprint observation and chat-list metadata only; no history/send approval.",
+      "actualResult": "Owner OAuth persisted despite exit 3 for one missing send scope; explicit-user user_info and fresh CLI status verified the full stable binding.",
+      "evidence": [
+        {
+          "kind": "public",
+          "path": "evidence/phase1/real-read.json",
+          "summary": "Owner OAuth persisted despite exit 3 for one missing send scope; explicit-user user_info and fresh CLI status verified the full stable binding."
+        },
+        {
+          "kind": "private_ref",
+          "path": "private://phase1/auth/identity-proof",
+          "summary": "Primary agent serialized collection; private evidence index retains the raw stable mapping."
+        }
+      ],
+      "limitations": [
+        "This case records the initial identity/discovery snapshot, before separately approved selected-chat history; it never authorizes message sends.",
+        "Representative discovered aliases are observations, not selections."
+      ],
+      "authorization": {
+        "reference": "approval-user-feishu-setup-20261121",
+        "scopeSummary": "Internal OAuth/credential writes, user identity and existing-conversation discovery; no selected-chat history or external message writes."
+      }
+    },
+    {
+      "id": "credential_isolation",
+      "purpose": "Actual config/data/Keychain isolation and refresh limitations",
+      "validationType": "real_read",
+      "cliVersion": "1.0.100",
+      "status": "passed",
+      "bindingAlias": "account-66ce4e8e7065",
+      "chatAlias": null,
+      "inputSummary": "Owner-approved internal CLI OAuth, stable identity, credential-footprint observation and chat-list metadata only; no history/send approval.",
+      "actualResult": "Observed private project config/data permissions, keychain SecretRef, encrypted shared credential files, native master-key existence and available DPoP macos-keychain L2; fresh process recovered the same binding. Shared credential namespace is explicitly not project-isolated.",
+      "evidence": [
+        {
+          "kind": "public",
+          "path": "evidence/phase1/real-read.json",
+          "summary": "Observed private project config/data permissions, keychain SecretRef, encrypted shared credential files, native master-key existence and available DPoP macos-keychain L2; fresh process recovered the same binding. Shared credential namespace is explicitly not project-isolated."
+        },
+        {
+          "kind": "private_ref",
+          "path": "private://phase1/auth/credential-footprint",
+          "summary": "Primary agent serialized collection; private evidence index retains the raw stable mapping."
+        },
+        {
+          "kind": "public",
+          "path": "evidence/phase1/message-read.json",
+          "summary": "Subsequent natural needs_refresh-to-ready recovery with same user/app and persistent expiry advance."
+        }
+      ],
+      "limitations": [
+        "No real second-account switch or real SQLite message-isolation trial; those boundaries currently have synthetic tests.",
+        "Initial snapshot proves refresh-token issuance/storage only; later message-read.json observes natural expired-access recovery without raw token-response capture or indefinite renewal.",
+        "DPoP macos-keychain L2 is the observed provider; no stronger hardware-security claim.",
+        "Only the specifically created temporary plaintext handoff file was removed; no universal claim about all locations."
+      ],
+      "authorization": {
+        "reference": "approval-user-feishu-setup-20261121",
+        "scopeSummary": "Internal OAuth/credential writes, user identity and existing-conversation discovery; no selected-chat history or external message writes."
+      }
+    },
+    {
+      "id": "discovery_p2p",
+      "purpose": "Existing private chats, explicit user identity and pagination completeness",
+      "validationType": "real_read",
+      "cliVersion": "1.0.100",
+      "status": "passed",
+      "bindingAlias": "account-66ce4e8e7065",
+      "chatAlias": "chat-33f67d788759",
+      "inputSummary": "Owner-approved internal CLI OAuth, stable identity, credential-footprint observation and chat-list metadata only; no history/send approval.",
+      "actualResult": "API exhausted 6 pages: 268 p2p conversations, 228 user peers and 40 bots; no message contents read.",
+      "evidence": [
+        {
+          "kind": "public",
+          "path": "evidence/phase1/real-read.json",
+          "summary": "API exhausted 6 pages: 268 p2p conversations, 228 user peers and 40 bots; no message contents read."
+        },
+        {
+          "kind": "private_ref",
+          "path": "private://phase1/discovery/chats",
+          "summary": "Primary agent serialized collection; private evidence index retains the raw stable mapping."
+        }
+      ],
+      "limitations": [
+        "This case records the initial identity/discovery snapshot, before separately approved selected-chat history; it never authorizes message sends.",
+        "Representative discovered aliases are observations, not selections."
+      ],
+      "authorization": {
+        "reference": "approval-user-feishu-setup-20261121",
+        "scopeSummary": "Internal OAuth/credential writes, user identity and existing-conversation discovery; no selected-chat history or external message writes."
+      }
+    },
+    {
+      "id": "discovery_group",
+      "purpose": "Existing groups, explicit user identity and pagination completeness",
+      "validationType": "real_read",
+      "cliVersion": "1.0.100",
+      "status": "passed",
+      "bindingAlias": "account-66ce4e8e7065",
+      "chatAlias": "chat-875c17c47924",
+      "inputSummary": "Owner-approved internal CLI OAuth, stable identity, credential-footprint observation and chat-list metadata only; no history/send approval.",
+      "actualResult": "API exhausted 9 pages: 404 group-filter conversations, 401 ordinary groups and 3 topic groups; no message contents read.",
+      "evidence": [
+        {
+          "kind": "public",
+          "path": "evidence/phase1/real-read.json",
+          "summary": "API exhausted 9 pages: 404 group-filter conversations, 401 ordinary groups and 3 topic groups; no message contents read."
+        },
+        {
+          "kind": "private_ref",
+          "path": "private://phase1/discovery/chats",
+          "summary": "Primary agent serialized collection; private evidence index retains the raw stable mapping."
+        }
+      ],
+      "limitations": [
+        "This case records the initial identity/discovery snapshot, before separately approved selected-chat history; it never authorizes message sends.",
+        "Representative discovered aliases are observations, not selections."
+      ],
+      "authorization": {
+        "reference": "approval-user-feishu-setup-20261121",
+        "scopeSummary": "Internal OAuth/credential writes, user identity and existing-conversation discovery; no selected-chat history or external message writes."
+      }
+    },
+    {
+      "id": "history_p2p",
+      "purpose": "Bounded history of the selected private chat, baseline only",
+      "validationType": "real_read",
+      "cliVersion": "1.0.100",
+      "status": "passed",
+      "bindingAlias": "account-66ce4e8e7065",
+      "chatAlias": "chat-cc83e44e5876",
+      "inputSummary": "Owner selected this stable user p2p/ordinary group, authorized recent three-day history and bounded read-only observation. No sends or attachment downloads.",
+      "actualResult": "104 baseline records across 6 complete pages; 81 decoded text bodies; 0 system events. Initial messages are not reply candidates.",
+      "evidence": [
+        {
+          "kind": "public",
+          "path": "evidence/phase1/message-read.json",
+          "summary": "Actual bounded history, request counts and clean restart observations; content decoding limitations are explicit."
+        },
+        {
+          "kind": "private_ref",
+          "path": "private://phase1/messages/read-runs",
+          "summary": "Primary-agent serialized CLI read receipts plus private SQLite selected-message state; mappings remain private."
+        }
+      ],
+      "limitations": [
+        "History acceptance proves the selected API pages and current minimal normalized contract, not full rendering or semantic extraction of every type.",
+        "Text bodies were decoded; post and image records currently retain metadata only. No image/file/attachment bytes were downloaded.",
+        "No new messages were observed, so incremental arrival and discovery latency remain unverified; empty polling is not successful new-message acceptance.",
+        "No real rate limiting was observed; controlled backoff/fault fixtures remain separate synthetic evidence."
+      ],
+      "authorization": {
+        "reference": "approval-user-selected-read-20261121",
+        "scopeSummary": "Exactly two owner-selected conversations, frozen recent-three-day lower bound, <=6 windows, >=10s spacing, <=200 messages per chat/window, read only."
+      }
+    },
+    {
+      "id": "history_group",
+      "purpose": "Bounded history of the selected group, baseline only",
+      "validationType": "real_read",
+      "cliVersion": "1.0.100",
+      "status": "passed",
+      "bindingAlias": "account-66ce4e8e7065",
+      "chatAlias": "chat-1bd4a75455af",
+      "inputSummary": "Owner selected this stable user p2p/ordinary group, authorized recent three-day history and bounded read-only observation. No sends or attachment downloads.",
+      "actualResult": "35 baseline records across 2 complete pages; 32 decoded text bodies; 3 system events. Initial messages are not reply candidates.",
+      "evidence": [
+        {
+          "kind": "public",
+          "path": "evidence/phase1/message-read.json",
+          "summary": "Actual bounded history, request counts and clean restart observations; content decoding limitations are explicit."
+        },
+        {
+          "kind": "private_ref",
+          "path": "private://phase1/messages/read-runs",
+          "summary": "Primary-agent serialized CLI read receipts plus private SQLite selected-message state; mappings remain private."
+        }
+      ],
+      "limitations": [
+        "History acceptance proves the selected API pages and current minimal normalized contract, not full rendering or semantic extraction of every type.",
+        "Text bodies were decoded; post and image records currently retain metadata only. No image/file/attachment bytes were downloaded.",
+        "No new messages were observed, so incremental arrival and discovery latency remain unverified; empty polling is not successful new-message acceptance.",
+        "No real rate limiting was observed; controlled backoff/fault fixtures remain separate synthetic evidence."
+      ],
+      "authorization": {
+        "reference": "approval-user-selected-read-20261121",
+        "scopeSummary": "Exactly two owner-selected conversations, frozen recent-three-day lower bound, <=6 windows, >=10s spacing, <=200 messages per chat/window, read only."
+      }
+    },
+    {
+      "id": "incremental_p2p",
+      "purpose": "New message acquisition in the selected private chat",
+      "validationType": "real_read",
+      "cliVersion": "1.0.100",
+      "status": "pending",
+      "bindingAlias": "account-66ce4e8e7065",
+      "chatAlias": "chat-cc83e44e5876",
+      "inputSummary": "Executed owner-approved recent-three-day baseline and bounded read-only observation of exactly two selected chats. Six coordinated windows per chat ended with no newly arrived messages; no extra observation is currently authorized.",
+      "actualResult": null,
+      "evidence": [
+        {
+          "kind": "public",
+          "path": "evidence/phase1/message-read.json",
+          "summary": "Actual baseline, empty incremental observations, clean restart, request counts and unsupported latency conclusion."
+        },
+        {
+          "kind": "private_ref",
+          "path": "private://phase1/messages/read-runs",
+          "summary": "Serialized read receipts and selected SQLite state retained privately; no new-message sample."
+        }
+      ],
+      "limitations": [
+        "No new messages arrived, so new-message acquisition and discovery latency remain unverified; empty successful reads cannot pass these gates.",
+        "Owner kept this round read only and declined the proposed write plan, including its additional verification windows. Do not automatically poll again or request sending permission again."
+      ],
+      "executionStatus": "approved_observation_executed_no_arrival_sample",
+      "authorization": {
+        "reference": "approval-user-selected-read-20261121",
+        "scopeSummary": "Exactly two selected chats, frozen three-day lower bound, <=6 coordinated windows, >=10s spacing, <=200 records/chat/window; read only. This bounded run is over."
+      }
+    },
+    {
+      "id": "incremental_group",
+      "purpose": "New message acquisition in the selected group",
+      "validationType": "real_read",
+      "cliVersion": "1.0.100",
+      "status": "pending",
+      "bindingAlias": "account-66ce4e8e7065",
+      "chatAlias": "chat-1bd4a75455af",
+      "inputSummary": "Executed owner-approved recent-three-day baseline and bounded read-only observation of exactly two selected chats. Six coordinated windows per chat ended with no newly arrived messages; no extra observation is currently authorized.",
+      "actualResult": null,
+      "evidence": [
+        {
+          "kind": "public",
+          "path": "evidence/phase1/message-read.json",
+          "summary": "Actual baseline, empty incremental observations, clean restart, request counts and unsupported latency conclusion."
+        },
+        {
+          "kind": "private_ref",
+          "path": "private://phase1/messages/read-runs",
+          "summary": "Serialized read receipts and selected SQLite state retained privately; no new-message sample."
+        }
+      ],
+      "limitations": [
+        "No new messages arrived, so new-message acquisition and discovery latency remain unverified; empty successful reads cannot pass these gates.",
+        "Owner kept this round read only and declined the proposed write plan, including its additional verification windows. Do not automatically poll again or request sending permission again."
+      ],
+      "executionStatus": "approved_observation_executed_no_arrival_sample",
+      "authorization": {
+        "reference": "approval-user-selected-read-20261121",
+        "scopeSummary": "Exactly two selected chats, frozen three-day lower bound, <=6 coordinated windows, >=10s spacing, <=200 records/chat/window; read only. This bounded run is over."
+      }
+    },
+    {
+      "id": "send_p2p",
+      "purpose": "Approved ordinary private-chat send and platform readback verification",
+      "validationType": "real_write",
+      "cliVersion": "1.0.100",
+      "status": "pending",
+      "bindingAlias": "account-66ce4e8e7065",
+      "chatAlias": "chat-cc83e44e5876",
+      "inputSummary": "Not executed. Exact four-operation plan was generated and dry-run passed, but owner explicitly declined sending and send-scope enablement this round; keep as a gap until owner notice.",
+      "actualResult": null,
+      "evidence": [
+        {
+          "kind": "public",
+          "path": "evidence/phase1/proposed-send.json",
+          "summary": "Dry-run only; plan has no owner approval and no message write has occurred."
+        }
+      ],
+      "limitations": [
+        "im:message.send_as_user is not granted. Owner has deferred enabling it and all real sends/replies.",
+        "No future automatic execution or repeated approval request; wait for explicit owner steering. A future platform scope grant alone would not authorize a message send."
+      ],
+      "executionStatus": "deferred_by_owner_read_only"
+    },
+    {
+      "id": "reply_p2p",
+      "purpose": "Approved original-message private-chat reply and relationship verification",
+      "validationType": "real_write",
+      "cliVersion": "1.0.100",
+      "status": "pending",
+      "bindingAlias": "account-66ce4e8e7065",
+      "chatAlias": "chat-cc83e44e5876",
+      "inputSummary": "Not executed. Exact four-operation plan was generated and dry-run passed, but owner explicitly declined sending and send-scope enablement this round; keep as a gap until owner notice.",
+      "actualResult": null,
+      "evidence": [
+        {
+          "kind": "public",
+          "path": "evidence/phase1/proposed-send.json",
+          "summary": "Dry-run only; plan has no owner approval and no message write has occurred."
+        }
+      ],
+      "limitations": [
+        "im:message.send_as_user is not granted. Owner has deferred enabling it and all real sends/replies.",
+        "No future automatic execution or repeated approval request; wait for explicit owner steering. A future platform scope grant alone would not authorize a message send."
+      ],
+      "executionStatus": "deferred_by_owner_read_only"
+    },
+    {
+      "id": "send_group",
+      "purpose": "Approved ordinary group send and platform readback verification",
+      "validationType": "real_write",
+      "cliVersion": "1.0.100",
+      "status": "pending",
+      "bindingAlias": "account-66ce4e8e7065",
+      "chatAlias": "chat-1bd4a75455af",
+      "inputSummary": "Not executed. Exact four-operation plan was generated and dry-run passed, but owner explicitly declined sending and send-scope enablement this round; keep as a gap until owner notice.",
+      "actualResult": null,
+      "evidence": [
+        {
+          "kind": "public",
+          "path": "evidence/phase1/proposed-send.json",
+          "summary": "Dry-run only; plan has no owner approval and no message write has occurred."
+        }
+      ],
+      "limitations": [
+        "im:message.send_as_user is not granted. Owner has deferred enabling it and all real sends/replies.",
+        "No future automatic execution or repeated approval request; wait for explicit owner steering. A future platform scope grant alone would not authorize a message send."
+      ],
+      "executionStatus": "deferred_by_owner_read_only"
+    },
+    {
+      "id": "reply_group",
+      "purpose": "Approved original-message group reply and relationship verification",
+      "validationType": "real_write",
+      "cliVersion": "1.0.100",
+      "status": "pending",
+      "bindingAlias": "account-66ce4e8e7065",
+      "chatAlias": "chat-1bd4a75455af",
+      "inputSummary": "Not executed. Exact four-operation plan was generated and dry-run passed, but owner explicitly declined sending and send-scope enablement this round; keep as a gap until owner notice.",
+      "actualResult": null,
+      "evidence": [
+        {
+          "kind": "public",
+          "path": "evidence/phase1/proposed-send.json",
+          "summary": "Dry-run only; plan has no owner approval and no message write has occurred."
+        }
+      ],
+      "limitations": [
+        "im:message.send_as_user is not granted. Owner has deferred enabling it and all real sends/replies.",
+        "No future automatic execution or repeated approval request; wait for explicit owner steering. A future platform scope grant alone would not authorize a message send."
+      ],
+      "executionStatus": "deferred_by_owner_read_only"
+    },
+    {
+      "id": "poll_measurements",
+      "purpose": "Measured chat count, interval, requests, discovery latency and rate-limit observations",
+      "validationType": "real_read",
+      "cliVersion": "1.0.100",
+      "status": "pending",
+      "bindingAlias": "account-66ce4e8e7065",
+      "chatAlias": null,
+      "inputSummary": "Executed owner-approved recent-three-day baseline and bounded read-only observation of exactly two selected chats. Six coordinated windows per chat ended with no newly arrived messages; no extra observation is currently authorized.",
+      "actualResult": null,
+      "evidence": [
+        {
+          "kind": "public",
+          "path": "evidence/phase1/message-read.json",
+          "summary": "Actual baseline, empty incremental observations, clean restart, request counts and unsupported latency conclusion."
+        },
+        {
+          "kind": "private_ref",
+          "path": "private://phase1/messages/read-runs",
+          "summary": "Serialized read receipts and selected SQLite state retained privately; no new-message sample."
+        }
+      ],
+      "limitations": [
+        "No new messages arrived, so new-message acquisition and discovery latency remain unverified; empty successful reads cannot pass these gates.",
+        "Owner kept this round read only and declined the proposed write plan, including its additional verification windows. Do not automatically poll again or request sending permission again."
+      ],
+      "executionStatus": "approved_observation_executed_no_arrival_sample",
+      "authorization": {
+        "reference": "approval-user-selected-read-20261121",
+        "scopeSummary": "Exactly two selected chats, frozen three-day lower bound, <=6 coordinated windows, >=10s spacing, <=200 records/chat/window; read only. This bounded run is over."
+      }
+    },
+    {
+      "id": "fault_time_pagination",
+      "purpose": "Seconds/milliseconds, exclusive bounds, equal timestamps, complete pagination",
+      "validationType": "local_simulation",
+      "cliVersion": "1.0.100",
+      "status": "passed",
+      "bindingAlias": null,
+      "chatAlias": null,
+      "inputSummary": "Synthetic second/millisecond boundaries, same-time messages and all pages.",
+      "actualResult": "Strict-boundary fixtures, full paging and fixed-cutoff recovery passed; real endpoint inclusion remains unverified.",
+      "evidence": [
+        {
+          "kind": "public",
+          "path": "test/state/poller.test.js",
+          "summary": "Strict-boundary fixtures, full paging and fixed-cutoff recovery passed; real endpoint inclusion remains unverified."
+        },
+        {
+          "kind": "public",
+          "path": "evidence/phase1/archive/offline-run-87.json",
+          "summary": "87 offline tests passed; real-message acceptance is recorded separately."
+        }
+      ],
+      "limitations": [
+        "Local simulation or offline dry-run only; not real tenant acceptance."
+      ]
+    },
+    {
+      "id": "fault_duplicate_overlap",
+      "purpose": "Overlapping reads and duplicate message IDs do not duplicate delivery",
+      "validationType": "local_simulation",
+      "cliVersion": "1.0.100",
+      "status": "passed",
+      "bindingAlias": null,
+      "chatAlias": null,
+      "inputSummary": "Synthetic duplicate IDs within pages and overlap windows.",
+      "actualResult": "Repeated pulls do not duplicate stored/delivered IDs; baseline classification remains stable.",
+      "evidence": [
+        {
+          "kind": "public",
+          "path": "test/state/poller.test.js",
+          "summary": "Repeated pulls do not duplicate stored/delivered IDs; baseline classification remains stable."
+        },
+        {
+          "kind": "public",
+          "path": "evidence/phase1/archive/offline-run-87.json",
+          "summary": "87 offline tests passed; real-message acceptance is recorded separately."
+        }
+      ],
+      "limitations": [
+        "Local simulation or offline dry-run only; not real tenant acceptance."
+      ]
+    },
+    {
+      "id": "fault_concurrent_insert",
+      "purpose": "Bounded windows and overlap recover additions during pagination",
+      "validationType": "local_simulation",
+      "cliVersion": "1.0.100",
+      "status": "passed",
+      "bindingAlias": null,
+      "chatAlias": null,
+      "inputSummary": "Synthetic additions during snapshot pagination and later overlap.",
+      "actualResult": "Bounded windows and subsequent overlap recover tested additions without cursor loss.",
+      "evidence": [
+        {
+          "kind": "public",
+          "path": "test/state/poller.test.js",
+          "summary": "Bounded windows and subsequent overlap recover tested additions without cursor loss."
+        },
+        {
+          "kind": "public",
+          "path": "evidence/phase1/archive/offline-run-87.json",
+          "summary": "87 offline tests passed; real-message acceptance is recorded separately."
+        }
+      ],
+      "limitations": [
+        "Local simulation or offline dry-run only; not real tenant acceptance."
+      ]
+    },
+    {
+      "id": "fault_network_recovery",
+      "purpose": "Network failure preserves durable cursor and supports bounded recovery",
+      "validationType": "local_simulation",
+      "cliVersion": "1.0.100",
+      "status": "passed",
+      "bindingAlias": null,
+      "chatAlias": null,
+      "inputSummary": "Controlled network failures, bounded retries and incomplete windows.",
+      "actualResult": "Failed windows do not commit partial messages or advance progress; bounded recovery passed.",
+      "evidence": [
+        {
+          "kind": "public",
+          "path": "test/state/poller.test.js",
+          "summary": "Failed windows do not commit partial messages or advance progress; bounded recovery passed."
+        },
+        {
+          "kind": "public",
+          "path": "evidence/phase1/archive/offline-run-87.json",
+          "summary": "87 offline tests passed; real-message acceptance is recorded separately."
+        }
+      ],
+      "limitations": [
+        "Local simulation or offline dry-run only; not real tenant acceptance."
+      ]
+    },
+    {
+      "id": "fault_restart",
+      "purpose": "Process restart resumes durable messages/cursor and unresolved sends",
+      "validationType": "local_simulation",
+      "cliVersion": "1.0.100",
+      "status": "passed",
+      "bindingAlias": null,
+      "chatAlias": null,
+      "inputSummary": "Local SQLite reopen and controlled Node subprocess SIGKILL; no tenant connection.",
+      "actualResult": "Durable messages/cursor/UUID survive; in-flight send becomes unknown and is never resent.",
+      "evidence": [
+        {
+          "kind": "public",
+          "path": "test/state/send.test.js",
+          "summary": "Durable messages/cursor/UUID survive; in-flight send becomes unknown and is never resent."
+        },
+        {
+          "kind": "public",
+          "path": "evidence/phase1/archive/offline-run-87.json",
+          "summary": "87 offline tests passed; real-message acceptance is recorded separately."
+        }
+      ],
+      "limitations": [
+        "Local simulation or offline dry-run only; not real tenant acceptance."
+      ]
+    },
+    {
+      "id": "fault_permission_auth",
+      "purpose": "Missing scopes and expired authorization remain diagnostic and stop progress",
+      "validationType": "local_simulation",
+      "cliVersion": "1.0.100",
+      "status": "passed",
+      "bindingAlias": null,
+      "chatAlias": null,
+      "inputSummary": "Synthetic missing scopes and expired authorization envelopes.",
+      "actualResult": "Structured diagnostics stop progress without retrying denied reads; owner grants reject invalid scope/date/binding.",
+      "evidence": [
+        {
+          "kind": "public",
+          "path": "test/cli/adapter.test.js",
+          "summary": "Structured diagnostics stop progress without retrying denied reads; owner grants reject invalid scope/date/binding."
+        },
+        {
+          "kind": "public",
+          "path": "evidence/phase1/archive/offline-run-87.json",
+          "summary": "87 offline tests passed; real-message acceptance is recorded separately."
+        }
+      ],
+      "limitations": [
+        "Local simulation or offline dry-run only; not real tenant acceptance."
+      ]
+    },
+    {
+      "id": "fault_rate_limit",
+      "purpose": "Rate-limit retry delay, retry bound and polling cancellation",
+      "validationType": "local_simulation",
+      "cliVersion": "1.0.100",
+      "status": "passed",
+      "bindingAlias": null,
+      "chatAlias": null,
+      "inputSummary": "Synthetic rate-limit failures, Retry-After, retry ceiling and abort.",
+      "actualResult": "Backoff and cancellation passed; an advertised delay above budget stops without premature retry. No real rate limit manufactured.",
+      "evidence": [
+        {
+          "kind": "public",
+          "path": "test/state/poller.test.js",
+          "summary": "Backoff and cancellation passed; an advertised delay above budget stops without premature retry. No real rate limit manufactured."
+        },
+        {
+          "kind": "public",
+          "path": "evidence/phase1/archive/offline-run-87.json",
+          "summary": "87 offline tests passed; real-message acceptance is recorded separately."
+        }
+      ],
+      "limitations": [
+        "Local simulation or offline dry-run only; not real tenant acceptance."
+      ]
+    },
+    {
+      "id": "fault_send_unknown",
+      "purpose": "Unknown write outcomes are durable and never unconditionally resent",
+      "validationType": "local_simulation",
+      "cliVersion": "1.0.100",
+      "status": "passed",
+      "bindingAlias": null,
+      "chatAlias": null,
+      "inputSummary": "Synthetic lost success, server_error and partial receipt; platform stub persists a message.",
+      "actualResult": "Unknown remains durable with no auto-resend; returned ID is retained and strict readback can verify it. Candidate association requires owner.",
+      "evidence": [
+        {
+          "kind": "public",
+          "path": "test/validation/adapter-state-integration.test.mjs",
+          "summary": "Unknown remains durable with no auto-resend; returned ID is retained and strict readback can verify it. Candidate association requires owner."
+        },
+        {
+          "kind": "public",
+          "path": "evidence/phase1/archive/offline-run-87.json",
+          "summary": "87 offline tests passed; real-message acceptance is recorded separately."
+        }
+      ],
+      "limitations": [
+        "Local simulation or offline dry-run only; not real tenant acceptance."
+      ]
+    },
+    {
+      "id": "send_records",
+      "purpose": "Immutable operation IDs, platform idempotency keys and verified send records",
+      "validationType": "local_simulation",
+      "cliVersion": "1.0.100",
+      "status": "passed",
+      "bindingAlias": null,
+      "chatAlias": null,
+      "inputSummary": "Exact single-use synthetic owner grants and immutable logical operations.",
+      "actualResult": "Persistent UUID/approval/op records prevent redispatch; reply parent routing and readback are checked.",
+      "evidence": [
+        {
+          "kind": "public",
+          "path": "test/state/send.test.js",
+          "summary": "Persistent UUID/approval/op records prevent redispatch; reply parent routing and readback are checked."
+        },
+        {
+          "kind": "public",
+          "path": "evidence/phase1/archive/offline-run-87.json",
+          "summary": "87 offline tests passed; real-message acceptance is recorded separately."
+        }
+      ],
+      "limitations": [
+        "Local simulation or offline dry-run only; not real tenant acceptance."
+      ]
+    },
+    {
+      "id": "self_echo",
+      "purpose": "Known send IDs identify agent echoes; other self messages stay unattributed",
+      "validationType": "local_simulation",
+      "cliVersion": "1.0.100",
+      "status": "passed",
+      "bindingAlias": null,
+      "chatAlias": null,
+      "inputSummary": "Synthetic sent IDs return through message polling under the same user sender.",
+      "actualResult": "Known matching send records classify agent_echo; unrelated self messages remain self_unattributed.",
+      "evidence": [
+        {
+          "kind": "public",
+          "path": "test/validation/adapter-state-integration.test.mjs",
+          "summary": "Known matching send records classify agent_echo; unrelated self messages remain self_unattributed."
+        },
+        {
+          "kind": "public",
+          "path": "evidence/phase1/archive/offline-run-87.json",
+          "summary": "87 offline tests passed; real-message acceptance is recorded separately."
+        }
+      ],
+      "limitations": [
+        "Local simulation or offline dry-run only; not real tenant acceptance."
+      ]
+    },
+    {
+      "id": "account_isolation",
+      "purpose": "Tenant/user/app/config bindings isolate cursors, selections and operations",
+      "validationType": "local_simulation",
+      "cliVersion": "1.0.100",
+      "status": "passed",
+      "bindingAlias": null,
+      "chatAlias": null,
+      "inputSummary": "Synthetic tenant/user/app/config switches and changed read grants.",
+      "actualResult": "Full binding isolates cursor/operation state; mismatched discovery and read grants fail closed.",
+      "evidence": [
+        {
+          "kind": "public",
+          "path": "test/validation/main-boundaries.test.mjs",
+          "summary": "Full binding isolates cursor/operation state; mismatched discovery and read grants fail closed."
+        },
+        {
+          "kind": "public",
+          "path": "evidence/phase1/archive/offline-run-87.json",
+          "summary": "87 offline tests passed; real-message acceptance is recorded separately."
+        }
+      ],
+      "limitations": [
+        "Local simulation or offline dry-run only; not real tenant acceptance."
+      ]
+    },
+    {
+      "id": "independent_review",
+      "purpose": "Independent review completed and acceptance-impacting findings fixed",
+      "validationType": "local_simulation",
+      "cliVersion": "1.0.100",
+      "status": "passed",
+      "bindingAlias": null,
+      "chatAlias": null,
+      "inputSummary": "Subagent C reviewed CLI/state/poller/send/main and recorded reproduced defects.",
+      "actualResult": "R01-R13 resolved; owner read bounds and system-event raw-CLI-to-store regressions passed independently. Real read evidence remains separately scoped.",
+      "evidence": [
+        {
+          "kind": "public",
+          "path": "docs/phase1/validation-review.md",
+          "summary": "R01-R10 resolved and targeted independent 9/9 regressions passed; engineering review only, no real acceptance."
+        },
+        {
+          "kind": "public",
+          "path": "evidence/phase1/archive/offline-run-87.json",
+          "summary": "87 offline tests passed; real-message acceptance is recorded separately."
+        }
+      ],
+      "limitations": [
+        "Local simulation or offline dry-run only; not real tenant acceptance."
+      ]
+    },
+    {
+      "id": "design_archive",
+      "purpose": "Final approved ink-blue source and design constraints versioned without redesign",
+      "validationType": "local_simulation",
+      "cliVersion": "1.0.100",
+      "status": "passed",
+      "bindingAlias": null,
+      "chatAlias": null,
+      "inputSummary": "Copied eight final approved files without edits, preserved original worktree.",
+      "actualResult": "All archived SHA-256 values verified; preview examples have no authorization or acceptance effect.",
+      "evidence": [
+        {
+          "kind": "public",
+          "path": "design/approved/ink-blue/manifest.json",
+          "summary": "All archived SHA-256 values verified; preview examples have no authorization or acceptance effect."
+        },
+        {
+          "kind": "public",
+          "path": "evidence/phase1/archive/offline-run-87.json",
+          "summary": "87 offline tests passed; real-message acceptance is recorded separately."
+        }
+      ],
+      "limitations": [
+        "Local simulation or offline dry-run only; not real tenant acceptance."
+      ]
+    },
+    {
+      "id": "handoff_contract",
+      "purpose": "Reusable interfaces, repeatable commands and accurate stage-two handoff",
+      "validationType": "local_simulation",
+      "cliVersion": "1.0.100",
+      "status": "passed",
+      "bindingAlias": null,
+      "chatAlias": null,
+      "inputSummary": "Public types, version/permission/state contracts, repeatable runbook and exact design source.",
+      "actualResult": "Interfaces and handoff documents are versioned; real prerequisites and phase-two boundary are explicit.",
+      "evidence": [
+        {
+          "kind": "public",
+          "path": "docs/phase1/handoff.md",
+          "summary": "Interfaces and handoff documents are versioned; real prerequisites and phase-two boundary are explicit."
+        },
+        {
+          "kind": "public",
+          "path": "evidence/phase1/archive/offline-run-87.json",
+          "summary": "87 offline tests passed; real-message acceptance is recorded separately."
+        }
+      ],
+      "limitations": [
+        "Local simulation or offline dry-run only; not real tenant acceptance."
+      ]
+    }
+  ],
+  "review": {
+    "status": "passed",
+    "reviewer": "subagent-C",
+    "independent": true,
+    "findings": [
+      {
+        "id": "R01",
+        "status": "fixed",
+        "affectsAcceptance": true,
+        "resolutionEvidence": "docs/phase1/validation-review.md and linked regression tests"
+      },
+      {
+        "id": "R02",
+        "status": "fixed",
+        "affectsAcceptance": true,
+        "resolutionEvidence": "docs/phase1/validation-review.md and linked regression tests"
+      },
+      {
+        "id": "R03",
+        "status": "fixed",
+        "affectsAcceptance": true,
+        "resolutionEvidence": "docs/phase1/validation-review.md and linked regression tests"
+      },
+      {
+        "id": "R04",
+        "status": "fixed",
+        "affectsAcceptance": true,
+        "resolutionEvidence": "docs/phase1/validation-review.md and linked regression tests"
+      },
+      {
+        "id": "R05",
+        "status": "fixed",
+        "affectsAcceptance": true,
+        "resolutionEvidence": "docs/phase1/validation-review.md and linked regression tests"
+      },
+      {
+        "id": "R06",
+        "status": "fixed",
+        "affectsAcceptance": true,
+        "resolutionEvidence": "docs/phase1/validation-review.md and linked regression tests"
+      },
+      {
+        "id": "R07",
+        "status": "fixed",
+        "affectsAcceptance": true,
+        "resolutionEvidence": "docs/phase1/validation-review.md and linked regression tests"
+      },
+      {
+        "id": "R08",
+        "status": "fixed",
+        "affectsAcceptance": true,
+        "resolutionEvidence": "docs/phase1/validation-review.md and linked regression tests"
+      },
+      {
+        "id": "R09",
+        "status": "fixed",
+        "affectsAcceptance": true,
+        "resolutionEvidence": "docs/phase1/validation-review.md and linked regression tests"
+      },
+      {
+        "id": "R10",
+        "status": "fixed",
+        "affectsAcceptance": true,
+        "resolutionEvidence": "docs/phase1/validation-review.md and linked regression tests"
+      },
+      {
+        "id": "R11",
+        "status": "fixed",
+        "affectsAcceptance": true,
+        "resolutionEvidence": "docs/phase1/validation-review.md and main-boundaries/CLI regression tests"
+      },
+      {
+        "id": "R12",
+        "status": "fixed",
+        "affectsAcceptance": true,
+        "resolutionEvidence": "docs/phase1/validation-review.md and targeted read-run/system-event integration regressions"
+      },
+      {
+        "id": "R13",
+        "status": "fixed",
+        "affectsAcceptance": true,
+        "resolutionEvidence": "docs/phase1/validation-review.md and targeted read-run/system-event integration regressions"
+      }
+    ]
+  },
+  "measurements": {
+    "status": "pending",
+    "validationType": "real_read",
+    "chatCount": 2,
+    "pollIntervalMs": 10000,
+    "durationMs": 27057,
+    "requestCount": 6,
+    "discoveredMessageCount": 0,
+    "discoveryLatencyMs": [],
+    "rateLimitObserved": false,
+    "recoverySummary": "Clean restart resumed real selected state; no real rate limit occurred. New-message arrival/latency has no sample, so measurement gate remains pending.",
+    "requestCountScope": "Three-cycle continuous observation: 6 message-list API calls. Other history, diagnostic and restart calls are reported separately in message-read.json."
+  },
+  "note": "Twenty-one requirements passed (fifteen offline/dry-run and six real read); seven real incremental/write/measurement requirements remain pending. Owner explicitly keeps this round read only and defers all sending and send-scope enablement until further notice. Approved bounded reads have ended. No develop merge or phase completion."
+}

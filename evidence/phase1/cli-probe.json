@@ -1,0 +1,89 @@
+{
+  "schemaVersion": 1,
+  "validationType": "dry_run",
+  "cliVersion": "1.0.100",
+  "performedBy": "subagent-A",
+  "sourceRevision": "ac22a60a23d66c37d43a7ec6d9e99b99a4320356",
+  "binaryChecksumVerified": true,
+  "versionOutput": "lark-cli version 1.0.100",
+  "helpVerified": [
+    "root",
+    "api",
+    "im +chat-list",
+    "im +chat-messages-list",
+    "im +messages-send",
+    "im +messages-reply"
+  ],
+  "schema": {
+    "imMessages": "Metadata available",
+    "messageListCreateReply": "Unknown method: replaced by shortcut; documented limitation, not schema coverage"
+  },
+  "sendDryRun": {
+    "ok": true,
+    "identity": "user",
+    "dry_run": true,
+    "platformRequests": 0
+  },
+  "replyDryRun": {
+    "ok": true,
+    "identity": "user",
+    "dry_run": true,
+    "platformRequests": 0,
+    "observation": "Subagent A executed adapter replyText with synthetic parent; reported pass; no real authorization or send"
+  },
+  "rawProbeFiles": [
+    {
+      "file": "authen-schema.txt",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "retention": "Untracked agent CLI worktree .local/cli-public/probe; source-derived data, not private account evidence"
+    },
+    {
+      "file": "chat-help.txt",
+      "bytes": 2008,
+      "sha256": "71748961c99a971e89a450469c55c21447ec59c77119ee28b27c0d5b508e1520",
+      "retention": "Untracked agent CLI worktree .local/cli-public/probe; source-derived data, not private account evidence"
+    },
+    {
+      "file": "help.txt",
+      "bytes": 3674,
+      "sha256": "2f5cab62461825c80dad6a92d7d0bfb8bb8dfdfdbdabf7e74f35b307712b1c62",
+      "retention": "Untracked agent CLI worktree .local/cli-public/probe; source-derived data, not private account evidence"
+    },
+    {
+      "file": "history-dry.json",
+      "bytes": 493,
+      "sha256": "f43838bf8f22a940e9b2a73ca3496112571a365f415ab923fe3b28b4022ce946",
+      "retention": "Untracked agent CLI worktree .local/cli-public/probe; source-derived data, not private account evidence"
+    },
+    {
+      "file": "history-help.txt",
+      "bytes": 2322,
+      "sha256": "18996a5b7a2ce3108028a98a461e09ea1c6ffe31644b8fa0e537d949ea2b899f",
+      "retention": "Untracked agent CLI worktree .local/cli-public/probe; source-derived data, not private account evidence"
+    },
+    {
+      "file": "history-schema.json",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "retention": "Untracked agent CLI worktree .local/cli-public/probe; source-derived data, not private account evidence"
+    },
+    {
+      "file": "im-schema.txt",
+      "bytes": 227635,
+      "sha256": "ac85bda09a7b564c4a81315276127cacb9efc21b2ea085b6f80b3817bc69ac83",
+      "retention": "Untracked agent CLI worktree .local/cli-public/probe; source-derived data, not private account evidence"
+    },
+    {
+      "file": "send-dry.json",
+      "bytes": 686,
+      "sha256": "ecdbb3c61856a0a020990d5aaad9874059496692f0610544db3e9c0c7877bd64",
+      "retention": "Untracked agent CLI worktree .local/cli-public/probe; source-derived data, not private account evidence"
+    }
+  ],
+  "limitations": [
+    "Only local CLI request/output contract verified; no real account, permissions or tenant acceptance.",
+    "Empty schema probe outputs are unsupported-method attempts; they are not valid schema responses.",
+    "Synthetic targets and placeholder configuration confer no real read/write authority."
+  ]
+}

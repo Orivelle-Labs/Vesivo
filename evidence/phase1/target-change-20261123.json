@@ -1,0 +1,64 @@
+{
+  "schemaVersion": 1,
+  "cliVersion": "1.0.100",
+  "validationType": "real_read",
+  "observedAt": "2026-11-23T02:40:57.364Z",
+  "accountAlias": "account-66ce4e8e7065",
+  "selectionRevision": "selection-20261123",
+  "ownerDecisionRef": "approval-owner-target-selection-20261123",
+  "targets": [
+    {
+      "chatAlias": "chat-4b1590946828",
+      "chatType": "p2p",
+      "chatMode": "p2p",
+      "p2pTargetType": "user",
+      "matchCount": 1,
+      "source": "Unique match in previously completed 2026-11-21 private-chat discovery; stable user peer ID present."
+    },
+    {
+      "chatAlias": "chat-03237a11b7fc",
+      "chatType": "group",
+      "chatMode": "group",
+      "matchCount": 1,
+      "source": "Fresh same-account complete group discovery on 2026-11-23."
+    }
+  ],
+  "freshGroupDiscovery": {
+    "count": 405,
+    "pageCount": 9,
+    "complete": true,
+    "chatListApiCalls": 9,
+    "messageReads": 0
+  },
+  "messageReadBudgetApproved": true,
+  "messageSendApproved": true,
+  "oldMessageStatePreserved": true,
+  "oldSendPlanArchivedInactive": true,
+  "oldReadBudgetNotTransferred": true,
+  "priorAcceptanceSnapshot": "evidence/phase1/archive/acceptance-20261121.json",
+  "evidence": [
+    {
+      "kind": "private_ref",
+      "path": "private://phase1/selection/change-20261123",
+      "summary": "Owner target choice, exact stable mappings, private archive and existing/fresh discovery sources."
+    }
+  ],
+  "limitations": [
+    "This verifies selected metadata, not history, new-message acquisition, sending or replies in the new targets.",
+    "At selection time both new histories were pending. Subsequent p2p history is passed; group ordinary-message history remains pending in message-read-20261123.json.",
+    "New group ordinary-message evidence is now supplied by the two explicitly approved owner-agent test texts in the final incremental history/list window."
+  ],
+  "messageReadAuthorizationRef": "approval-owner-selected-read-20261123",
+  "readScope": {
+    "historyStartSec": 1795142804,
+    "maxWindowsPerChat": 6,
+    "minIntervalMs": 10000,
+    "maxMessagesPerChatPerWindow": 200,
+    "attachmentDownloads": false,
+    "messageWrites": false
+  },
+  "readBudgetStatus": "exhausted_completed",
+  "currentReadEvidence": "evidence/phase1/final-message-verification-20261123.json",
+  "ownerPermissionToApplyScope": true,
+  "finalFollowup": "evidence/phase1/real-write-20261123.json"
+}

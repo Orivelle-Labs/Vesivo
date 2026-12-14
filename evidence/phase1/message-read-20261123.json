@@ -1,0 +1,123 @@
+{
+  "schemaVersion": 1,
+  "cliVersion": "1.0.100",
+  "validationType": "real_read",
+  "observedAt": "2026-11-23T02:53:24.904Z",
+  "accountAlias": "account-66ce4e8e7065",
+  "authorizationRef": "approval-owner-selected-read-20261123",
+  "selectionRevision": "selection-20261123",
+  "scope": {
+    "selectedChatCount": 2,
+    "initialHistoryLookbackDays": 3,
+    "frozenHistoryStartSec": 1795142804,
+    "maxWindowsPerChat": 6,
+    "minIntervalMs": 10000,
+    "maxMessagesPerChatPerWindow": 200,
+    "messageWritesAllowed": false,
+    "attachmentDownloadsAllowed": false
+  },
+  "histories": [
+    {
+      "chatAlias": "chat-03237a11b7fc",
+      "chatType": "group",
+      "historyStartSec": 1795142804,
+      "baselineEndSec": 1795402052,
+      "records": 2,
+      "baselineCount": 2,
+      "eligibleForReplyCount": 0,
+      "decodedTextBodyCount": 0,
+      "messageTypes": {
+        "system": 2
+      },
+      "ordinaryMessageCount": 0,
+      "baselinePageCount": 1,
+      "baselineListRequestCount": 1,
+      "historyAcceptance": "pending_ordinary_message_sample"
+    },
+    {
+      "chatAlias": "chat-4b1590946828",
+      "chatType": "p2p",
+      "historyStartSec": 1795142804,
+      "baselineEndSec": 1795402047,
+      "records": 151,
+      "baselineCount": 151,
+      "eligibleForReplyCount": 0,
+      "decodedTextBodyCount": 142,
+      "messageTypes": {
+        "image": 7,
+        "post": 2,
+        "text": 142
+      },
+      "ordinaryMessageCount": 151,
+      "baselinePageCount": 8,
+      "baselineListRequestCount": 8,
+      "historyAcceptance": "passed"
+    }
+  ],
+  "requests": {
+    "totalMessageListApiCalls": 19,
+    "runMessageListApiCalls": [
+      9,
+      8,
+      2
+    ],
+    "scope": "Message-list API only; excludes group discovery, identity, OAuth and CLI internal requests."
+  },
+  "polling": {
+    "cumulativeWindowsPerChat": 6,
+    "continuousCycles": 4,
+    "continuousDurationMs": 94598,
+    "continuousConfiguredWaitMs": 30000,
+    "continuousMessageListApiCalls": 8,
+    "observedSameChatCycleStartIntervalsMs": [
+      31185,
+      31150,
+      31150,
+      31124,
+      31202,
+      31137
+    ],
+    "crossCommandGapsMs": [
+      78174,
+      81365
+    ],
+    "observedNewMessages": 0,
+    "discoveryLatencyMs": [],
+    "rateLimitObserved": false
+  },
+  "restart": {
+    "sameMessageIds": true,
+    "cursorsAdvanced": true,
+    "baselineNotReset": true,
+    "freshProcessMessageListApiCalls": 2,
+    "elapsedMs": 988,
+    "scope": "Clean close and fresh process resume; hard-kill behavior remains synthetic."
+  },
+  "storage": {
+    "messageOperationCount": 0,
+    "sqliteMode": "600",
+    "stateDirectoryMode": "700",
+    "oldStateRetained": true,
+    "messageBodiesEmittedToChatOrGit": false
+  },
+  "readBudget": {
+    "status": "exhausted_completed",
+    "usedWindowsPerChat": 6,
+    "maxWindowsPerChat": 6,
+    "coordinatedBy": "Primary serialized execution ledger; reusable CLI still validates each invocation, not a cross-command quota."
+  },
+  "evidence": [
+    {
+      "kind": "private_ref",
+      "path": "private://phase1/messages/read-20261123",
+      "summary": "Private authorized run receipts, new selected SQLite state and before/after restart metadata proofs."
+    }
+  ],
+  "limitations": [
+    "Only text bodies are decoded; post/image records retain metadata and no media bytes are downloaded.",
+    "The group has only two system events in the observed history; ordinary group message sender/text remains without a real sample, so history_group stays pending.",
+    "No new messages arrived; incremental arrival and discovery latency are unverified. Empty polling never substitutes for a new-message sample.",
+    "No real rate limiting occurred; fault/backoff/unknown/self-echo evidence remains synthetic until a separately approved real scenario.",
+    "No message sending/replying is approved; scope application is pending and does not authorize sends."
+  ]
+}

@@ -1,0 +1,26 @@
+{
+  "validationType": "local_simulation",
+  "purpose": "Evidence validator and offline fixture tests only; not platform acceptance",
+  "cliVersion": null,
+  "tests": {
+    "command": "node --test test/validation/acceptance.test.mjs",
+    "passed": 15,
+    "failed": 0
+  },
+  "formatCheck": {
+    "command": "node tools/acceptance.mjs --check",
+    "ok": true,
+    "gatePassed": false
+  },
+  "completionGate": {
+    "command": "node tools/acceptance.mjs --gate",
+    "exitCode": 1,
+    "gatePassed": false,
+    "rejectedReasons": 31
+  },
+  "limitations": [
+    "No real Feishu account, messages, credentials or network calls used.",
+    "Does not validate production state/poller behavior or platform semantics.",
+    "CLI version not yet selected at execution time."
+  ]
+}

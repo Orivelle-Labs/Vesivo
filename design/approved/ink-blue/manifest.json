@@ -1,0 +1,38 @@
+{
+  "source": "/Users/morton.li/Information Technology/Development/sub2api/.worktrees/vesivo-ui-preview/previews",
+  "decision": "灰白、石墨与墨蓝；仅颜色调整；原预览保留；示例不构成真实证据",
+  "files": [
+    {
+      "file": "vesivo-ink-blue-preview.html",
+      "sha256": "71e1f12b0cda3eedbc41e4ee9abbb83e1826785007dcef1e814232e3df169943"
+    },
+    {
+      "file": "vesivo-ink-blue-standalone.html",
+      "sha256": "f40fb79e1f970dcb5552e4c62aff9567f3cb215a39f6774c3c3044af33d11fd9"
+    },
+    {
+      "file": "ink-blue-overview-light.png",
+      "sha256": "22d1b250395ab2c50333c9b94ec955e1600cce44ba8b98012c840f0506b4b888"
+    },
+    {
+      "file": "ink-blue-overview-dark.png",
+      "sha256": "e3b42d32f04a7c5a0b678de958ab14d138b736d1a66542942582f18b718751a7"
+    },
+    {
+      "file": "ink-blue-conversations-light.png",
+      "sha256": "85b0269bb08a39ba92f852094bee751c0acaab41a1e219ca25f4e9f5a6bcb582"
+    },
+    {
+      "file": "ink-blue-task-light.png",
+      "sha256": "fbb30003e0ee1486a7d85b7c4b4c4ce203cab95e03f27cee3984fc2d59fb5145"
+    },
+    {
+      "file": "ink-blue-connect-light.png",
+      "sha256": "c3b6d8336e454eccf7789201ef866eb66c2f38aaf5a9d03e3cc0f16b15b43d01"
+    },
+    {
+      "file": "ink-blue-validation.json",
+      "sha256": "1f38ff7ea94d0a21d1e182718268c3896888012a5ccf49ab6a178000359ea376"
+    }
+  ]
+}

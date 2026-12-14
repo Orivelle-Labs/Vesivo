@@ -1,0 +1,67 @@
+{
+  "schemaVersion": 1,
+  "cliVersion": "1.0.100",
+  "validationType": "dry_run",
+  "status": "deferred_by_owner_read_only",
+  "planDigest": "d32b9f1100d389388cde1c1944a6af85de382a57fb5df97f2daf317ebeeca191",
+  "identity": "user",
+  "maxWrites": 4,
+  "operations": [
+    {
+      "operationId": "9e5a627b-a595-4901-bcb2-baf204d2959c",
+      "chatAlias": "chat-cc83e44e5876",
+      "chatType": "p2p",
+      "mode": "send",
+      "text": "Vesivo 第一阶段接入验证：本人账号普通发送测试（私聊）。无需回复。",
+      "parentOperationId": null
+    },
+    {
+      "operationId": "5ff5e7cd-e65e-4323-b4f3-fb4a0a99db0c",
+      "chatAlias": "chat-cc83e44e5876",
+      "chatType": "p2p",
+      "mode": "reply",
+      "text": "Vesivo 第一阶段接入验证：本人账号原消息回复测试（私聊）。无需回复。",
+      "parentOperationId": "9e5a627b-a595-4901-bcb2-baf204d2959c"
+    },
+    {
+      "operationId": "31c88063-6630-4a68-93ab-2e7014b9b536",
+      "chatAlias": "chat-1bd4a75455af",
+      "chatType": "group",
+      "mode": "send",
+      "text": "Vesivo 第一阶段接入验证：本人账号普通发送测试（群聊）。无需回复。",
+      "parentOperationId": null
+    },
+    {
+      "operationId": "6238aa86-0992-42d7-93fc-63c1a256e24e",
+      "chatAlias": "chat-1bd4a75455af",
+      "chatType": "group",
+      "mode": "reply",
+      "text": "Vesivo 第一阶段接入验证：本人账号原消息回复测试（群聊）。无需回复。",
+      "parentOperationId": "31c88063-6630-4a68-93ab-2e7014b9b536"
+    }
+  ],
+  "dryRun": {
+    "executed": true,
+    "passedOperations": 4,
+    "actualMessageWrites": 0,
+    "replyParent": "Synthetic preview only; actual reply parent must be the verified message ID from the approved ordinary-send operation",
+    "idempotencyKey": "Actual platform UUID is generated/persisted by SendService on preparation; preview uses the logical operation ID"
+  },
+  "requiredOwnerApproval": "Exact selected chat/body/user identity/count/reply dependency and bounded verification reads",
+  "missingPlatformScope": [
+    "im:message.send_as_user"
+  ],
+  "authorizationGranted": false,
+  "limitations": [
+    "No send or reply has occurred.",
+    "Dry-run proves request shape, not platform permission, target membership, delivery or read status.",
+    "Owner explicitly declined this plan and deferred send-scope enablement this round. The exact plan remains a reviewable proposal, never an executable approval."
+  ],
+  "ownerDecision": {
+    "reference": "decision-owner-read-only-20261121",
+    "sendingApproved": false,
+    "sendScopeEnablementApproved": false,
+    "additionalVerificationWindowsApproved": false,
+    "requiredNextTrigger": "Explicit future owner notice; no automatic resubmission or execution."
+  }
+}

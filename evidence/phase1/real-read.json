@@ -1,0 +1,105 @@
+{
+  "schemaVersion": 1,
+  "cliVersion": "1.0.100",
+  "validationType": "real_read",
+  "observedAt": "2026-11-20T18:14:30.419Z",
+  "collectedBy": "primary-agent; real account operations serialized",
+  "accountAlias": "account-66ce4e8e7065",
+  "authorizationRef": "approval-user-feishu-setup-20261121",
+  "identity": {
+    "userOAuthCompleted": true,
+    "userInfoSucceededAsUser": true,
+    "oauthAndLocalSubjectMatched": true,
+    "tenantAppUserConfigBindingVerified": true,
+    "freshCliProcessSameBinding": true
+  },
+  "scopes": {
+    "granted": [
+      "im:message",
+      "im:message.p2p_msg:get_as_user",
+      "im:message.group_msg:get_as_user",
+      "im:chat:read",
+      "offline_access"
+    ],
+    "missing": [
+      "im:message.send_as_user"
+    ],
+    "authorizationCompleteExitCode": 3,
+    "interpretation": "User login persisted; missing send-as-user scope does not invalidate successful identity/read authorization.",
+    "requestedByCaller": [
+      "im:chat:read",
+      "im:message",
+      "im:message.p2p_msg:get_as_user",
+      "im:message.group_msg:get_as_user",
+      "im:message.send_as_user"
+    ],
+    "automaticallyRequestedByCli": [
+      "offline_access"
+    ]
+  },
+  "refresh": {
+    "tokenIssued": true,
+    "tokenPresentInFreshStatus": true,
+    "refreshExpiresAt": "2026-11-28T02:04:31+08:00",
+    "actualRefreshExchangeVerified": false,
+    "snapshotMeaning": "At this initial observation no refresh exchange had been verified. Subsequent natural expired-access recovery is recorded in message-read.json; this historical value is not the current cumulative conclusion."
+  },
+  "credentials": {
+    "configMode": "0600",
+    "localDiscoveryDataMode": "0600",
+    "privateRootMode": "0700",
+    "sharedCredentialDirectoryMode": "0700",
+    "appSecretConfigSource": "keychain reference",
+    "encryptedCredentialFileCount": 3,
+    "nativeMasterKeyMetadataObserved": true,
+    "masterKeyValueRequested": false,
+    "fileMasterKeyObserved": false,
+    "tokenType": "DPoP",
+    "dpopMode": "preferred",
+    "dpopKeyStatus": "available",
+    "dpopKeyProvider": "macos-keychain",
+    "dpopKeySecurityLevel": "L2",
+    "temporaryPlainHandoffFileRemoved": true,
+    "isolationConclusion": "Project config/discovery data are private local files; credential master key, encrypted files and DPoP storage are shared by the official CLI namespace, not completely project-isolated."
+  },
+  "discovery": {
+    "observedAt": "2026-11-20T18:07:43.966Z",
+    "summaries": [
+      {
+        "chatType": "p2p",
+        "count": 268,
+        "pageCount": 6,
+        "complete": true
+      },
+      {
+        "chatType": "group",
+        "count": 404,
+        "pageCount": 9,
+        "complete": true
+      }
+    ],
+    "userP2pCount": 228,
+    "botP2pCount": 40,
+    "eligibleUserP2pCount": 228,
+    "ordinaryGroupCount": 401,
+    "topicGroupCount": 3,
+    "listApiRequestCount": 15,
+    "requestCountScope": "Chat-list API calls only; excludes user_info, OAuth, CLI internal refresh/probes/update notices.",
+    "representativeObservedUserP2pAlias": "chat-33f67d788759",
+    "representativeObservedOrdinaryGroupAlias": "chat-875c17c47924",
+    "completenessMeaning": "Both API result sets reached has_more=false under this account, filter, permissions and observation time; not proof of every UI-visible or historical conversation."
+  },
+  "messageHistoryReadCount": 0,
+  "messageSendCount": 0,
+  "messagePollingMeasurements": "not_run",
+  "limitations": [
+    "No selected-chat history, message increment, send or reply acceptance yet.",
+    "Discovered aliases do not authorize message processing; local owner selection/approval remains required.",
+    "No real second-account switch or real SQLite message-isolation trial; those boundaries currently have synthetic tests.",
+    "Refresh token issuance/storage metadata does not demonstrate an actual refresh exchange or indefinite renewal.",
+    "DPoP macos-keychain L2 is the observed provider; no stronger hardware-security claim.",
+    "Only the specifically created temporary plaintext handoff file was removed; no universal claim about all locations."
+  ],
+  "snapshotRole": "Initial identity/discovery/credential snapshot before selected-chat history; not the final accumulated phase report.",
+  "subsequentEvidence": "evidence/phase1/message-read.json"
+}

@@ -1,0 +1,12 @@
+{
+  "name": "vesivo-phase1-feishu",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=24.0.0" },
+  "scripts": {
+    "test": "node --test test/cli/*.test.js test/state/*.test.js test/validation/*.test.mjs",
+    "verify": "node tools/phase1.mjs verify",
+    "phase1": "node tools/phase1.mjs"
+  }
+}
