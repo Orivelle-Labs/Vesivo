@@ -5,7 +5,6 @@ import * as Vue from 'vue';
 import { parse } from 'vue/compiler-sfc';
 import { componentScript } from './component-script-fixture.mjs';
 import { canCancelFeishuConnection } from '../../../client/external-state.ts';
-import * as authNavigationDiagnostics from '../../../client/auth-navigation-diagnostics.ts';
 
 test('actual connection setup invalidates consent on profile/session changes and never cancels a legacy shared flow', async t => {
   const { descriptor, errors } = parse(readFileSync(new URL('../../../client/components/ConnectionDialog.vue', import.meta.url), 'utf8'));
@@ -16,7 +15,7 @@ test('actual connection setup invalidates consent on profile/session changes and
     get ownedFeishuProfile() { return this.externalProfileReady && connection.profile === 'vesivo-owned-v1' && connection.independentStorageAccepted; },
     call: async (method, params) => { calls.push({ method, params }); return {}; },
   });
-  const component = componentScript(descriptor, { vue: Vue, 'vue-router': { useRouter: () => ({ push: async () => {} }) }, './Modal.vue': { default: {} }, './Icon.vue': { default: {} }, '../stores/client': { useClientStore: () => client }, '../external-state': { canCancelFeishuConnection }, '../auth-navigation-diagnostics': authNavigationDiagnostics });
+  const component = componentScript(descriptor, { vue: Vue, 'vue-router': { useRouter: () => ({ push: async () => {} }) }, './Modal.vue': { default: {} }, './Icon.vue': { default: {} }, '../stores/client': { useClientStore: () => client }, '../external-state': { canCancelFeishuConnection } });
   const ui = scope.run(() => component.setup({}, { expose() {} }));
   assert.deepEqual(calls, []);
   ui.toolCapabilities.value = ['reply']; await Vue.nextTick(); ui.toolsConsent.value = true; ui.consent.value = true;
@@ -42,7 +41,7 @@ test('actual connection close stops an owned flow after protection loss without 
     get ownedFeishuProfile() { return this.externalProfileReady && connection.profile === 'vesivo-owned-v1' && connection.independentStorageAccepted; },
     call: async (method, params) => { calls.push({ method, params }); return {}; },
   });
-  const component = componentScript(descriptor, { vue: Vue, 'vue-router': { useRouter: () => ({ push: async () => {} }) }, './Modal.vue': { default: {} }, './Icon.vue': { default: {} }, '../stores/client': { useClientStore: () => client }, '../external-state': { canCancelFeishuConnection }, '../auth-navigation-diagnostics': authNavigationDiagnostics });
+  const component = componentScript(descriptor, { vue: Vue, 'vue-router': { useRouter: () => ({ push: async () => {} }) }, './Modal.vue': { default: {} }, './Icon.vue': { default: {} }, '../stores/client': { useClientStore: () => client }, '../external-state': { canCancelFeishuConnection } });
   const ui = scope.run(() => component.setup({}, { expose() {} }));
   assert.deepEqual(calls, []);
   client.externalProfileReady = false; await Vue.nextTick();

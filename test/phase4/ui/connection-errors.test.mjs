@@ -9,7 +9,6 @@ import { parse } from 'vue/compiler-sfc';
 import { mockIPC, clearMocks } from '@tauri-apps/api/mocks';
 import { componentScript } from './component-script-fixture.mjs';
 import { canCancelFeishuConnection } from '../../../client/external-state.ts';
-import * as authNavigationDiagnostics from '../../../client/auth-navigation-diagnostics.ts';
 
 const hook = registerHooks({ resolve(specifier, context, next) {
   try { return next(specifier, context); }
@@ -55,7 +54,7 @@ function fixture(t) {
   client.connectionOpen = true;
   const Modal = { props: ['open'], emits: ['update:open'], setup: (props, { slots }) => () => props.open ? Vue.h('div', { role: 'dialog' }, slots.default?.()) : null };
   const Icon = { setup: () => () => Vue.h('span') };
-  const component = componentScript(descriptor, { vue: Vue, 'vue-router': { useRouter: () => ({ push: async () => {} }) }, './Modal.vue': { default: Modal }, './Icon.vue': { default: Icon }, '../stores/client': { useClientStore: () => client }, '../external-state': { canCancelFeishuConnection }, '../auth-navigation-diagnostics': authNavigationDiagnostics });
+  const component = componentScript(descriptor, { vue: Vue, 'vue-router': { useRouter: () => ({ push: async () => {} }) }, './Modal.vue': { default: Modal }, './Icon.vue': { default: Icon }, '../stores/client': { useClientStore: () => client }, '../external-state': { canCancelFeishuConnection } });
   const ui = scope.run(() => component.setup({}, { expose() {} }));
   const html = () => renderToString(Vue.createSSRApp({ components: { Modal, Icon }, setup: () => ({ ...ui }), render }));
   t.after(() => { scope.stop(); client.dispose(); clearMocks(); if (previousWindow === undefined) delete globalThis.window; else globalThis.window = previousWindow; });

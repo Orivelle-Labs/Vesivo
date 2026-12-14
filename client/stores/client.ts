@@ -7,6 +7,7 @@ import { STATE_EVENT, QUIT_UNCONFIRMED_EVENT } from '../../shared/ipc';
 import { taskActivity } from '../agent';
 import { modelDisplayLabel, modelProviderLabel } from '../model-state';
 import * as external from '../external-state';
+import { decodeAuthNavigationDiagnostics } from '../auth-navigation-diagnostics';
 
 const errorMessages: Record<ErrorKind, string> = {
   validation: '请检查输入和配置。',
@@ -138,7 +139,8 @@ export const useClientStore = defineStore('client', () => {
         if (reply.error.kind === 'conflict' && method !== 'connection.authDiagnostics' && !credentialCommand) await refresh();
         return undefined;
       }
-      if (method !== 'connection.authDiagnostics' && !credentialCommand) {
+      if (method === 'connection.authDiagnostics') return decodeAuthNavigationDiagnostics(reply.data) ?? undefined;
+      if (!credentialCommand) {
         acceptSnapshot(reply.data);
         if (reply.data && typeof reply.data === 'object' && 'snapshot' in reply.data) acceptSnapshot(reply.data.snapshot);
       }

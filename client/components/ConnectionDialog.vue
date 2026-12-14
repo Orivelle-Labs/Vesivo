@@ -1,12 +1,11 @@
 <script setup lang="ts">
-import { computed, ref, shallowRef, watch, onScopeDispose } from 'vue';
-import type { AuthNavigationDiagnostics, MethodMap } from '../../shared/ipc';
+import { computed, ref, watch } from 'vue';
+import type { MethodMap } from '../../shared/ipc';
 import { useRouter } from 'vue-router';
 import Modal from './Modal.vue';
 import Icon from './Icon.vue';
 import { useClientStore } from '../stores/client';
 import { canCancelFeishuConnection } from '../external-state';
-import { decodeAuthNavigationDiagnostics, describeAuthNavigationRejection } from '../auth-navigation-diagnostics';
 
 const client = useClientStore();
 const router = useRouter();
@@ -18,45 +17,6 @@ const toolChoices = [{ key: 'documents', label: '读取文档内容', effect: '�
 const connection = computed(() => client.snapshot?.connection);
 const connectionContext = computed(() => JSON.stringify([connection.value?.attemptId, connection.value?.sessionId,
   connection.value?.profile, connection.value?.independentStorageAccepted]));
-const diagnosticsContext = computed(() => JSON.stringify([connectionContext.value, connection.value?.accountAlias,
-  connection.value?.configState, connection.value?.oauthState, connection.value?.identityState,
-  client.externalProfileReady, client.nativeAvailable]));
-const authDiagnostics = shallowRef<AuthNavigationDiagnostics | null>(null);
-const diagnosticsLoading = ref(false);
-const diagnosticsError = ref<string | null>(null);
-let diagnosticsGeneration = 0;
-function clearAuthDiagnostics() {
-  diagnosticsGeneration++;
-  authDiagnostics.value = null;
-  diagnosticsLoading.value = false;
-  diagnosticsError.value = null;
-}
-watch([() => client.connectionOpen, diagnosticsContext], clearAuthDiagnostics, { flush: 'sync' });
-onScopeDispose(clearAuthDiagnostics);
-const diagnosticEntries = computed(() => authDiagnostics.value?.first && authDiagnostics.value.latest
-  ? [{ label: '首次拒绝', description: describeAuthNavigationRejection(authDiagnostics.value.first) },
-    { label: '最近拒绝', description: describeAuthNavigationRejection(authDiagnostics.value.latest) }] : []);
-async function readAuthDiagnostics() {
-  clearAuthDiagnostics();
-  if (!client.connectionOpen || !client.nativeAvailable) return;
-  const generation = diagnosticsGeneration, context = diagnosticsContext.value;
-  const isCurrent = () => generation === diagnosticsGeneration && client.connectionOpen && context === diagnosticsContext.value;
-  diagnosticsLoading.value = true;
-  try {
-    const reply = await client.call('connection.authDiagnostics', {}, { isCurrent });
-    if (!isCurrent()) return;
-    const decoded = decodeAuthNavigationDiagnostics(reply);
-    if (decoded) authDiagnostics.value = decoded;
-    else diagnosticsError.value = '未取得诊断记录，请保留当前连接。';
-  } catch {
-    if (isCurrent()) diagnosticsError.value = '未取得诊断记录，请保留当前连接。';
-  } finally {
-    if (isCurrent()) diagnosticsLoading.value = false;
-  }
-}
-function onDiagnosticsToggle(event: Event) {
-  if ((event.currentTarget as HTMLDetailsElement).open === false) clearAuthDiagnostics();
-}
 watch([() => client.connectionOpen, connectionContext], ([open]) => {
   if (open) client.error = null;
 }, { flush: 'sync' });
@@ -96,7 +56,6 @@ const configLabels: Record<string, string> = {
   recovery_required: '请恢复配置，应用不会自动重建或重置密钥。',
 };
 async function close(open: boolean) {
-  if (!open) clearAuthDiagnostics();
   if (!open && cancellableFlow.value) await client.call('connection.cancel', {});
   client.connectionOpen = open;
 }
@@ -137,8 +96,7 @@ function formatCredentialTime(value: string | null | undefined) {
     <p v-else-if="connection?.profile !== 'vesivo-owned-v1'" class="vs-inline-notice">请重新连接。旧共享登录与配置不会读取或迁入，历史记录保留。</p>
     <template v-if="!preparationDone">
       <label class="vs-consent"><input v-model="consent" type="checkbox" :disabled="!client.externalProfileReady || client.busy"><span>允许 Vesivo 独立保存飞书配置和凭据，不使用共享登录。</span></label>
-      <details class="vs-storage-details"><summary>存储与权限</summary><p>飞书主密钥和加密凭据保存在仅本人可访问的目录，使用软件 DPoP。请妥善保管备份。</p><p>环境准备不会登录飞书、读取聊天或授权发送。安全检查失败时停止连接。</p></details>
-      <button class="vs-button vs-primary vs-dialog-wide-button" type="button" :disabled="!consent || !client.nativeAvailable || !client.externalProfileReady || connection?.assetState !== 'verified' || client.busy" @click="prepare">准备独立连接环境</button>
+      <button class="vs-button vs-primary vs-dialog-wide-button vs-gap-top" type="button" :disabled="!consent || !client.nativeAvailable || !client.externalProfileReady || connection?.assetState !== 'verified' || client.busy" @click="prepare">准备独立连接环境</button>
     </template>
     <template v-else>
       <div v-if="connection?.identityState === 'awaiting_confirmation' || connection?.identityState === 'mismatch'" class="vs-inline-notice"><strong>请核对本人账号</strong><p>{{ connection.displayName || '飞书本人账号' }} · {{ connection.accountAlias || '身份待核对' }}</p><p v-if="connection.identityState === 'mismatch'">账号已更换，不迁移旧会话、读取进度和授权。</p><button v-if="connection.identityState === 'awaiting_confirmation'" class="vs-button vs-primary" type="button" :disabled="client.busy" @click="client.call('connection.confirmIdentity', {})">确认账号</button><button v-else class="vs-button vs-primary" type="button" :disabled="client.busy" @click="client.call('connection.start', { mode: 'restore' })">重新核对</button></div>
@@ -163,24 +121,6 @@ function formatCredentialTime(value: string | null | undefined) {
       <p>归档后不会自动重连或授权。</p>
       <label class="vs-consent"><input v-model="archiveConsent" type="checkbox" :disabled="!client.nativeAvailable || client.busy"><span>我同意仅归档本机这次未完成的准备。</span></label>
       <button class="vs-button" type="button" :disabled="!archiveConsent || !client.nativeAvailable || client.busy" @click="archivePreparation">归档本次本地准备</button>
-    </details>
-    <details class="vs-storage-details" @toggle="onDiagnosticsToggle">
-      <summary>授权窗口诊断</summary>
-      <p>仅读取本次连接的内存记录，不触发登录或重试。退出应用后记录即丢弃。</p>
-      <button class="vs-button" type="button" :disabled="!client.nativeAvailable" @click="readAuthDiagnostics">查看本机诊断</button>
-      <p v-if="diagnosticsLoading" class="vs-field-help" role="status">正在读取…</p>
-      <p v-if="diagnosticsError" class="vs-inline-notice" role="alert">{{ diagnosticsError }}</p>
-      <template v-if="authDiagnostics">
-        <p v-if="authDiagnostics.rejectedCount === 0" class="vs-field-help">暂无跳转拒绝记录。这不表示连接完成或登录成功。</p>
-        <template v-else>
-          <p class="vs-field-help">已记录 {{ authDiagnostics.rejectedCount }} 次拒绝{{ authDiagnostics.countSaturated ? '（计数已达上限）' : '' }}。当前接口不提供页面层级信息。</p>
-          <div v-for="entry in diagnosticEntries" :key="entry.label" class="vs-inline-notice">
-            <strong>{{ entry.label }}</strong>
-            <div class="vs-capability-list"><div><span>协议分类</span><strong>{{ entry.description.scheme }}</strong></div><div><span>主机分类</span><strong>{{ entry.description.host }}</strong></div><div><span>拒绝分类</span><strong>{{ entry.description.reason }}</strong></div></div>
-            <p v-if="entry.description.hostDigestPrefix" class="vs-field-help">主机 SHA-256 前 12 位 {{ entry.description.hostDigestPrefix }}，不能作为放行依据。</p>
-          </div>
-        </template>
-      </template>
     </details>
     <div v-if="preparationDone || cancellableFlow" class="vs-form-actions vs-centered"><button v-if="cancellableFlow" class="vs-button" type="button" @click="client.call('connection.cancel', {})">取消本次引导</button><button class="vs-button vs-ghost" type="button" @click="close(false)">返回</button></div>
     <p v-if="cancellableFlow" class="vs-field-help vs-connection-footnote">认证窗口不共享浏览器登录。取消仅停止引导，不会注销账号或撤销飞书授权。</p>

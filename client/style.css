@@ -59,11 +59,11 @@
 #vesivo-ui .vs-local-status {display:flex;align-items:center;gap:6px;font-size:10px;color:var(--vs-sub);white-space:nowrap}
 #vesivo-ui .vs-local-status svg {width:13px;height:13px}
 #vesivo-ui .vs-button {display:inline-flex;justify-content:center;align-items:center;gap:6px;min-height:32px;padding:6px 11px;background:var(--vs-paper);border:1px solid var(--vs-line);border-radius:6px;font-size:11px;white-space:nowrap;flex-shrink:0;box-shadow:0 1px 1px #00000003}
-#vesivo-ui .vs-button:hover {background:var(--vs-soft)}
+#vesivo-ui .vs-button:not(:disabled):hover {background:var(--vs-soft)}
 #vesivo-ui .vs-button svg {width:13px;height:13px}
 #vesivo-ui .vs-button-small {min-height:27px;padding:4px 8px;font-size:10px}
 #vesivo-ui .vs-primary {background:var(--vs-accent);color:var(--vs-accent-ink);border-color:transparent}
-#vesivo-ui .vs-primary:hover {background:color-mix(in srgb,var(--vs-accent),var(--vs-ink) 9%)}
+#vesivo-ui .vs-primary:not(:disabled):hover {background:color-mix(in srgb,var(--vs-accent),var(--vs-ink) 9%)}
 #vesivo-ui .vs-ghost {box-shadow:none;background:transparent;border-color:transparent;color:var(--vs-sub)}
 #vesivo-ui .vs-content {padding:calc(27px * var(--vs-space)) 27px 26px;background:var(--vs-canvas);flex:1;min-height:654px}
 #vesivo-ui .vs-page-heading {display:flex;align-items:center;justify-content:space-between;gap:14px;margin-bottom:24px}
@@ -264,7 +264,6 @@ html,body,#app{margin:0;width:100%;height:100%;overflow:hidden;background:var(--
 #vesivo-ui a:focus-visible{outline:2px solid var(--vs-accent);outline-offset:3px}
 #vesivo-ui button:not(:disabled),#vesivo-ui a,#vesivo-ui summary{cursor:pointer}
 #vesivo-ui button:disabled,#vesivo-ui input:disabled{cursor:default;opacity:.5}
-#vesivo-ui button:disabled:hover{background:revert-layer}
 #vesivo-ui .vs-dot.is-inactive{background:var(--vs-dim)}
 #vesivo-ui .vs-row-title .vs-input{flex-shrink:0}
 #vesivo-ui .vs-empty-state{padding:42px 24px;text-align:center;display:flex;align-items:center;flex-direction:column;gap:10px;color:var(--vs-sub)}

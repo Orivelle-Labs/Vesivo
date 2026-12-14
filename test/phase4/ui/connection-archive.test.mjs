@@ -6,7 +6,6 @@ import { parse } from 'vue/compiler-sfc';
 import { renderToString } from '@vue/server-renderer';
 import { componentScript } from './component-script-fixture.mjs';
 import { canCancelFeishuConnection } from '../../../client/external-state.ts';
-import * as authNavigationDiagnostics from '../../../client/auth-navigation-diagnostics.ts';
 
 const attemptId = '11111111-1111-4111-8111-111111111111';
 const anotherId = '22222222-2222-4222-8222-222222222222';
@@ -34,7 +33,7 @@ function fixture(t, options = {}) {
     },
   });
   const Modal = { setup: (_props, { slots }) => () => Vue.h('div', slots.default?.()) }, Icon = { setup: () => () => Vue.h('span') };
-  const component = componentScript(descriptor, { vue: Vue, 'vue-router': { useRouter: () => ({ push: async () => {} }) }, './Modal.vue': { default: Modal }, './Icon.vue': { default: Icon }, '../stores/client': { useClientStore: () => client }, '../external-state': { canCancelFeishuConnection }, '../auth-navigation-diagnostics': authNavigationDiagnostics });
+  const component = componentScript(descriptor, { vue: Vue, 'vue-router': { useRouter: () => ({ push: async () => {} }) }, './Modal.vue': { default: Modal }, './Icon.vue': { default: Icon }, '../stores/client': { useClientStore: () => client }, '../external-state': { canCancelFeishuConnection } });
   const ui = scope.run(() => component.setup({}, { expose() {} }));
   const html = () => renderToString(Vue.createSSRApp({ components: { Modal, Icon }, setup: () => ({ ...ui }), render }));
   t.after(() => scope.stop());
