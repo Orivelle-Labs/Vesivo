@@ -22,6 +22,15 @@ watch([() => client.connectionOpen, connectionContext], ([open]) => {
 }, { flush: 'sync' });
 const preparationDone = computed(() => client.ownedFeishuProfile && connection.value?.assetState === 'verified');
 const identityDone = computed(() => preparationDone.value && connection.value?.identityState === 'verified');
+// A saved CLI configuration alone cannot restore a user login. In particular,
+// an unsuccessful restore must lead to authorization, never another identical check.
+const canRestoreLogin = computed(() => {
+  const c = connection.value;
+  if (c?.configState !== 'ready') return false;
+  if (['complete', 'partial'].includes(c.oauthState)) return true;
+  return ['network_error', 'disconnected', 'cancelled', 'security_confirmation_required'].includes(c.oauthState)
+    && !!(c.accountAlias || c.refresh?.status === 'reported' || c.refresh?.status === 'local_metadata');
+});
 const activeFlow = computed(() => client.ownedFeishuProfile && (['waiting_browser', 'polling'].includes(connection.value?.oauthState ?? '') || connection.value?.configState === 'preparing'));
 const cancellableFlow = computed(() => canCancelFeishuConnection(client.snapshot) && (['waiting_browser', 'polling'].includes(connection.value?.oauthState ?? '') || connection.value?.configState === 'preparing'));
 const archivablePreparation = computed(() => {
@@ -42,9 +51,9 @@ watch(() => client.snapshot?.connection.accountAlias, () => { toolsConsent.value
 watch(() => client.connectionOpen, open => { if (!open) { toolsConsent.value = false; toolCapabilities.value = []; } });
 const oauthLabels: Record<string, string> = {
   disconnected: '等待授权', waiting_browser: '请在飞书确认授权',
-  polling: '正在核对授权结果', complete: '授权已保存', partial: '已连接，部分权限未获批',
-  cancelled: '已取消，飞书授权未撤销', expired: '请求已过期，请重新授权',
-  needs_authorization: '请重新授权', network_error: '网络不可用，已保留配置',
+  polling: '正在连接…', complete: '授权已保存', partial: '部分权限未获批',
+  cancelled: '已取消', expired: '授权已过期',
+  needs_authorization: '待授权', network_error: '网络不可用，已保留配置',
   organization_blocked: '需组织审批，已有权限保留',
   capability_limited: '访问受限，配置和数据保留',
   security_confirmation_required: '请完成飞书安全确认后恢复连接',
@@ -103,19 +112,23 @@ function formatCredentialTime(value: string | null | undefined) {
       <template v-if="identityDone">
         <div class="vs-capability-list"><div><span>本人登录</span><strong>已确认</strong></div><div><span>会话读取</span><strong>{{ connection?.readReady ? '按授权读取' : '权限或连接受限' }}</strong></div><div><span>自动发送</span><strong>{{ connection?.sendAvailable ? '按策略发送' : '已关闭或无有效策略' }}</strong></div><div><span>续期</span><strong>{{ connection?.refresh.issued ? '可尝试续期' : '未确认' }}</strong></div></div>
         <details class="vs-storage-details"><summary>续期与安全</summary><div class="vs-capability-list vs-credential-details"><div><span>当前授权到期</span><strong>{{ formatCredentialTime(connection?.refresh.accessExpiresAt) }}</strong></div><div><span>续期凭据到期</span><strong>{{ formatCredentialTime(connection?.refresh.expiresAt) }}</strong></div><div><span>令牌类型</span><strong>{{ connection?.refresh.tokenType || '未确认' }}</strong></div><div><span>DPoP 密钥状态</span><strong>{{ connection?.refresh.dpopKeyStatus || '未确认' }}</strong></div><div><span>本机存储方式</span><strong>{{ [connection?.refresh.dpopKeyProvider, connection?.refresh.dpopKeySecurityLevel].filter(Boolean).join(' / ') || '未确认' }}</strong></div></div><p>以上为本机记录。续期失败时可能需要重新登录。</p></details>
-        <button class="vs-button vs-primary vs-dialog-wide-button" type="button" @click="manageChats">管理会话与授权</button>
+        <button v-if="client.feishuReady" class="vs-button vs-primary vs-dialog-wide-button" type="button" @click="manageChats">管理会话与授权</button>
+        <button v-else class="vs-button vs-primary vs-dialog-wide-button" type="button" :disabled="client.busy" @click="client.call('connection.start', { mode: 'create' })">补充读取权限</button>
       </template>
       <template v-else-if="!activeFlow && connection?.identityState !== 'awaiting_confirmation' && connection?.identityState !== 'mismatch'">
         <button v-if="connection?.configState === 'missing'" class="vs-button vs-primary vs-dialog-wide-button" type="button" :disabled="client.busy || connection?.assetState !== 'verified'" @click="client.call('connection.start', { mode: 'create' })">首次连接并授权</button>
-        <button v-if="connection?.configState !== 'missing'" class="vs-button vs-primary vs-dialog-wide-button" type="button" :disabled="client.busy || connection?.assetState !== 'verified'" @click="client.call('connection.start', { mode: 'restore' })">{{ ['remote_created_local_pending', 'recovery_required'].includes(connection?.configState ?? '') ? '恢复本次独立连接准备' : '核对连接' }}</button>
-        <button v-if="connection?.configState === 'ready'" class="vs-button vs-dialog-wide-button vs-gap-top" type="button" :disabled="client.busy" @click="client.call('connection.start', { mode: 'create' })">重新授权</button><p class="vs-field-help">如需组织审批，请按飞书提示操作。</p>
+        <template v-else-if="connection?.configState === 'ready'">
+          <button v-if="canRestoreLogin" class="vs-button vs-primary vs-dialog-wide-button" type="button" :disabled="client.busy" @click="client.call('connection.start', { mode: 'restore' })">恢复登录</button>
+          <button class="vs-button vs-dialog-wide-button" :class="canRestoreLogin ? 'vs-gap-top' : 'vs-primary'" type="button" :disabled="client.busy" @click="client.call('connection.start', { mode: 'create' })">{{ canRestoreLogin ? '重新授权' : '授权飞书账号' }}</button>
+        </template>
+        <button v-else-if="['remote_created_local_pending', 'recovery_required'].includes(connection?.configState ?? '')" class="vs-button vs-primary vs-dialog-wide-button" type="button" :disabled="client.busy" @click="client.call('connection.start', { mode: 'restore' })">恢复本次独立连接准备</button>
       </template>
       <details v-if="identityDone && connection?.configState === 'ready' && !activeFlow" class="vs-storage-details"><summary>添加资料、回复或日历权限</summary><p>仅申请勾选的权限，可能需管理员审批。授权不会自动启用代理或代替会话审批。</p><label v-for="capability in toolChoices" :key="capability.key" class="vs-consent"><input v-model="toolCapabilities" type="checkbox" :value="capability.key" :disabled="client.busy"><span><strong>{{ capability.label }}</strong><small class="vs-field-help vs-capability-effect">{{ capability.effect }}</small></span></label><label class="vs-consent vs-gap-top"><input v-model="toolsConsent" type="checkbox" :disabled="!toolCapabilities.length || client.busy"><span>我了解上述影响，同意为当前账号申请所选权限。</span></label><button class="vs-button" type="button" :disabled="!toolsConsent || !toolCapabilities.length || client.busy" @click="authorizeTools">前往飞书授权<Icon name="external" /></button></details>
       <div v-if="activeFlow && connection?.canOpenBrowser" class="vs-form-actions">
         <button class="vs-button vs-primary" type="button" :disabled="client.busy" @click="client.openFeishuWindow()"><Icon name="external" />重新打开认证窗口</button>
       </div>
       <div v-if="connection?.scopeMissing.length" class="vs-inline-notice">部分权限未获批，登录已保留。<details><summary>查看缺失权限</summary><ul><li v-for="scope in connection.scopeMissing" :key="scope">{{ scope }}</li></ul></details></div>
-      <div v-if="connection?.reason" class="vs-field-help">{{ connection.reason }}</div>
+      <div v-if="!activeFlow && connection?.reason" class="vs-field-help" role="status">{{ connection.reason }}</div>
     </template>
     <details v-if="archivablePreparation" class="vs-storage-details">
       <summary>归档这次未完成的本地准备</summary>

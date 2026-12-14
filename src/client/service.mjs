@@ -110,6 +110,7 @@ export class ClientService {
   const effective=agent?.enabled&&agent.status!=='paused'&&!this.paused&&!this.maintenance&&!this.stopping&&!this.sleeping&&this.verifiedConnection()&&modelReady(this.modelMetadata)?agent.policies.filter(p=>p.enabled&&!p.revoked&&!p.takenOver&&p.expiresAtMs>this.now()&&p.modelConsent&&p.modelFingerprint===this.modelMetadata.fingerprint&&p.usage.modelCalls<p.budget.maxModelCalls&&p.usage.toolCalls<p.budget.maxToolCalls&&p.usage.tokens+(p.reservedTokens??0)<p.budget.maxTokens&&chats.some(c=>c.chatId===p.chatId&&c.selected&&!c.paused&&c.selectable&&c.decision==='allowed'&&(c.expiresAtMs===null||c.expiresAtMs>this.now())&&c.permissionRevision===p.chatRevision)&&grants.some(g=>g.grantId===p.readGrantId&&g.decision==='allowed'&&g.expiresAtMs>this.now()&&g.usage.some(u=>u.chatId===p.chatId&&u.windowsUsed<g.maxWindowsPerChat))):[];
   const sendAvailable=effective.some(p=>p.actions.includes('reply')&&p.usage.writes<p.budget.maxWrites)&&this.connection.scopeGranted.includes('im:message.send_as_user');
   const conn={...this.connection,scopeGranted:[...this.connection.scopeGranted],scopeMissing:[...this.connection.scopeMissing],refresh:{...this.connection.refresh},canOpenBrowser:!!this.ephemeral?.url&&this.ephemeral.expiresAtMs>this.now(),sendAvailable};
+  if(conn.configState==='ready'&&conn.oauthState==='needs_authorization'&&conn.reason===safeError('auth').message)conn.reason='未找到有效登录，请授权飞书账号。';
   conn.readReady=this.verifiedConnection()&&conn.scopeGranted.includes('im:chat:read')&&conn.scopeGranted.includes('im:message')&&conn.scopeGranted.some(x=>['im:message.p2p_msg:get_as_user','im:message.group_msg:get_as_user'].includes(x));
   // Only public connection fields leave the service; binding candidates and device codes never do.
   delete conn.pendingBinding;delete conn.creationStarted;delete conn.pendingIndependentConfirmation;delete conn.profileInstance;delete conn.savedConfigurationAuthorization;
@@ -279,7 +280,7 @@ export class ClientService {
   }
   if(publish){
    this.connection.savedConfigurationAuthorization=r.fingerprint;this.connection.configState='ready';this.connection.oauthState='needs_authorization';this.connection.identityState='unverified';this.connection.pendingIndependentConfirmation=true;delete this.connection.pendingBinding;
-   this.connection.reason='已在本机核对保存的内部配置，尚未核对本人授权或 DPoP。请由本人单独点击“重新授权此独立连接”；本次恢复未发起登录、身份核验或重新创建。';this.changed();
+   this.connection.reason='已恢复本机配置，请授权飞书账号。';this.changed();
   }
   return true;
  }
