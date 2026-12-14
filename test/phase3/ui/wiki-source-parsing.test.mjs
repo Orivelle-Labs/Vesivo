@@ -10,15 +10,15 @@ test('one explicit wiki resolution uses the returned docx token and retains the 
   const links = `${DOCX}?share=fixture#position\n${WIKI}/?share=fixture#position`;
   assert.deepEqual(parseDocumentLinks(links), { sources: { doc_direct: DOCX }, wikiSourceUrl: WIKI });
   assert.deepEqual(parseDocumentSources(links, { wikiResolution: resolution }), { doc_direct: DOCX, doc_actual_token: WIKI });
-  assert.throws(() => parseDocumentSources(WIKI), /先显式解析/);
+  assert.throws(() => parseDocumentSources(WIKI), /先点击「解析知识库链接」/);
 });
 
 test('saved wiki mappings remain usable only for the exact unchanged source and never infer a docx URL', () => {
   const savedDocumentSources = { doc_actual_token: WIKI };
   assert.deepEqual(parseDocumentSources(WIKI, { savedDocumentSources }), savedDocumentSources);
-  assert.throws(() => parseDocumentSources('https://fixture.feishu.cn/wiki/node_other', { savedDocumentSources }), /先显式解析/);
-  assert.throws(() => parseDocumentSources(WIKI, { savedDocumentSources: { doc_other: WIKI, doc_actual_token: WIKI } }), /先显式解析/);
-  assert.throws(() => parseDocumentSources(WIKI, { savedDocumentSources: { doc_actual_token: 'https://fixture.feishu.cn/docx/doc_actual_token' } }), /先显式解析/);
+  assert.throws(() => parseDocumentSources('https://fixture.feishu.cn/wiki/node_other', { savedDocumentSources }), /先点击「解析知识库链接」/);
+  assert.throws(() => parseDocumentSources(WIKI, { savedDocumentSources: { doc_other: WIKI, doc_actual_token: WIKI } }), /先点击「解析知识库链接」/);
+  assert.throws(() => parseDocumentSources(WIKI, { savedDocumentSources: { doc_actual_token: 'https://fixture.feishu.cn/docx/doc_actual_token' } }), /先点击「解析知识库链接」/);
 });
 
 test('source conflicts, multiple wiki nodes and more than ten documents are refused', () => {

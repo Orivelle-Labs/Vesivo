@@ -70,9 +70,9 @@ test('archive needs a checkbox and a separate explicit action, sends only the cu
   const before = JSON.stringify({ model: f.client.snapshot.model, localModels: f.client.snapshot.localModels, history: f.client.snapshot.localHistory });
   const initial = await f.html();
   assert.match(archiveButton(initial), /\bdisabled\b/);
-  assert.match(initial, /远端结果尚未确认/); assert.match(initial, /保留旧恢复安全材料/);
-  assert.match(initial, /API 和 Codex 配置/); assert.match(initial, /若已有应用凭据，应恢复既有结果/);
-  assert.match(initial, /后端核对后可能拒绝归档/); assert.match(initial, /不会自动发起新准备或授权/);
+  assert.match(initial, /远端结果尚未确认/); assert.match(initial, /保留恢复材料/);
+  assert.match(initial, /API 和 Codex 配置/); assert.match(initial, /已有应用凭据时，请恢复原连接/);
+  assert.match(initial, /系统可能拒绝归档/); assert.match(initial, /归档后不会自动重连或授权/);
   await f.ui.archivePreparation(); assert.deepEqual(f.calls, []);
   f.ui.archiveConsent.value = true; await Vue.nextTick();
   assert.deepEqual(f.calls, [], 'checking alone has no effect');
@@ -80,7 +80,7 @@ test('archive needs a checkbox and a separate explicit action, sends only the cu
   await f.ui.archivePreparation(); await Vue.nextTick();
   assert.deepEqual(f.calls, [{ method: 'connection.archivePreparation', params: { attemptId, confirm: true } }]);
   assert.equal(f.ui.archiveConsent.value, false); assert.equal(f.ui.archivablePreparation.value, false);
-  const after = await f.html(); assert.ok(!after.includes(archiveTitle)); assert.match(after, /首次连接：准备内部配置并授权/);
+  const after = await f.html(); assert.ok(!after.includes(archiveTitle)); assert.match(after, /首次连接并授权/);
   assert.equal(JSON.stringify({ model: f.client.snapshot.model, localModels: f.client.snapshot.localModels, history: f.client.snapshot.localHistory }), before);
   assert.equal(f.calls.length, 1, 'rendering the new first-connect button does not click Start');
 });

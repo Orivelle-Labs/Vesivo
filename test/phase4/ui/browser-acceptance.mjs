@@ -82,10 +82,13 @@ try {
   }));
   assert.deepEqual(layout, { sidebar: 184, toolbar: 54, navigation: 5, accent: '#375a7d' });
   if (!helpOnly) {
+    assert.equal(await page.getByText('点击「继续活动」恢复运行。').count(), 0, 'do not suggest resuming before Feishu is ready');
+    assert.equal(await page.locator('.vs-empty-state p').count(), 0, 'an empty overview needs no explanatory paragraphs');
     await capture('overview-light');
     await page.getByRole('button', { name: '开始连接' }).click();
-    const first = page.getByRole('button', { name: '首次连接：准备内部配置并授权' });
+    const first = page.getByRole('button', { name: '首次连接并授权' });
     await first.waitFor();
+    assert.equal(await page.locator('.vs-dialog-step.done small').first().innerText(), '独立环境已就绪');
     assert.match(await first.getAttribute('class'), /vs-primary/);
     await capture('connection-light');
     await first.click();

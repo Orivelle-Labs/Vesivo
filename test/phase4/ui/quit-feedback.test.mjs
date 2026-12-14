@@ -77,11 +77,11 @@ test('owned Feishu users can resume manual finite reading without a model while 
   };
   assert.doesNotMatch(await toolbarAttributes(), /\bdisabled\b/, 'the actual toolbar permits resuming finite reads without a model');
   client.snapshot = { ...s, runtime: { ...s.runtime, paused: false, activeReads: 1 } };
-  assert.equal(client.runtimeLabel, '正在执行获准读取');
+  assert.equal(client.runtimeLabel, '正在读取消息');
   client.snapshot = { ...s, runtime: { ...s.runtime, paused: false } };
   assert.equal(client.runtimeLabel, '自主代理未启用');
   client.snapshot = { ...s, runtime: { ...s.runtime, paused: false }, agent: { ...s.agent, enabled: true } };
-  assert.equal(client.runtimeLabel, '模型接入未就绪，自主代理保持停止');
+  assert.equal(client.runtimeLabel, '模型未就绪，代理已停止');
   for (const connection of [{ ...s.connection, profile: 'reconnect-required', sharedStorageAccepted: true }, { ...s.connection, independentStorageAccepted: false }]) {
     assert.ok(externalActionBlock({ ...s, connection }, 'runtime.pause', { paused: false }));
     assert.ok(externalActionBlock({ ...s, connection }, 'reading.run', {}));

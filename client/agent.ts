@@ -27,13 +27,13 @@ export function memoryReferenceOptions(selected: {chatId:string;name:string}[], 
   return options;
 }
 function documentLink(entry: string) {
-  let url: URL; try { url = new URL(entry); } catch { throw new Error('请填写完整的飞书文档或知识库链接，每行一项。'); }
+  let url: URL; try { url = new URL(entry); } catch { throw new Error('请每行填写一个完整的飞书链接。'); }
   const match = url.pathname.match(/^\/(docx|wiki)\/([A-Za-z0-9_-]{1,160})\/?$/);
-  if (url.protocol !== 'https:' || !(url.hostname === 'feishu.cn' || url.hostname.endsWith('.feishu.cn')) || url.username || url.password || url.port || !match) throw new Error('当前仅支持官方飞书 HTTPS 链接，路径应为 /docx/文档标识或 /wiki/节点标识。');
+  if (url.protocol !== 'https:' || !(url.hostname === 'feishu.cn' || url.hostname.endsWith('.feishu.cn')) || url.username || url.password || url.port || !match) throw new Error('仅支持飞书 HTTPS 链接，路径须以 /docx/ 或 /wiki/ 开头。');
   return { type: match[1], id: match[2], sourceUrl: `${url.origin}/${match[1]}/${match[2]}` };
 }
 function addDocumentSource(sources: Record<string, string>, id: string, sourceUrl: string) {
-  if (sources[id] && sources[id] !== sourceUrl) throw new Error('同一文档标识对应了不同来源，请保留本人已核对的原链接。');
+  if (sources[id] && sources[id] !== sourceUrl) throw new Error('同一文档有不同来源，请保留核对过的链接。');
   sources[id] = sourceUrl;
 }
 export function parseDocumentLinks(text: string) {
@@ -42,11 +42,11 @@ export function parseDocumentLinks(text: string) {
   for (const entry of parseIds(text)) {
     const link = documentLink(entry);
     if (link.type === 'wiki') {
-      if (wikiSourceUrl && wikiSourceUrl !== link.sourceUrl) throw new Error('单个会话策略最多选择一个知识库链接。');
+      if (wikiSourceUrl && wikiSourceUrl !== link.sourceUrl) throw new Error('每个会话最多选择一个知识库链接。');
       wikiSourceUrl = link.sourceUrl;
     } else addDocumentSource(sources, link.id, link.sourceUrl);
   }
-  if (Object.keys(sources).length + (wikiSourceUrl ? 1 : 0) > 10) throw new Error('单个会话策略最多选择 10 份必要资料，包含最多一个知识库来源。');
+  if (Object.keys(sources).length + (wikiSourceUrl ? 1 : 0) > 10) throw new Error('每个会话最多选择 10 份资料，含至多一个知识库链接。');
   return { sources, wikiSourceUrl };
 }
 function wikiResolution(value: unknown, sourceUrl: string): WikiDocumentResolution {
@@ -62,7 +62,7 @@ export function parseDocumentSources(text: string, options: { wikiResolution?: W
     if (options.wikiResolution) documentId = wikiResolution(options.wikiResolution, wikiSourceUrl).documentId;
     else {
       const saved = Object.entries(options.savedDocumentSources ?? {}).filter(([, url]) => url === wikiSourceUrl);
-      if (saved.length !== 1 || !/^[A-Za-z0-9_-]{1,160}$/.test(saved[0][0])) throw new Error('请先显式解析当前知识库链接，再审阅资料范围。');
+      if (saved.length !== 1 || !/^[A-Za-z0-9_-]{1,160}$/.test(saved[0][0])) throw new Error('请先点击「解析知识库链接」。');
       documentId = saved[0][0];
     }
     addDocumentSource(sources, documentId, wikiSourceUrl);
@@ -87,7 +87,7 @@ export function createWikiSourceResolver(context: () => WikiSourceDraftContext) 
       };
       let result: unknown;
       try { result = await load(wikiSourceUrl, isCurrent); }
-      catch { if (!isCurrent()) return null; throw new Error('知识库解析未完成，请核对连接与权限后重试。'); }
+      catch { if (!isCurrent()) return null; throw new Error('解析失败，请检查连接和权限后重试。'); }
       if (!isCurrent() || result == null) return null;
       const resolved = wikiResolution(result, wikiSourceUrl);
       parseDocumentSources(start.links, { wikiResolution: resolved });

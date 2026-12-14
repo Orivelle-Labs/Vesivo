@@ -9,16 +9,16 @@ import { modelDisplayLabel, modelProviderLabel } from '../model-state';
 import * as external from '../external-state';
 
 const errorMessages: Record<ErrorKind, string> = {
-  validation: '请检查填写的范围和配置。',
-  conflict: '状态已发生变化，请查看最新状态后重试。',
-  permission: '本次操作未获许可，或许可范围、期限、剩余额度不满足要求。',
-  auth: '本人连接需要重新核对，请打开连接引导。',
-  network: '暂时无法连接服务，现有数据与配置已保留。',
-  protocol: '服务返回的格式不符合当前支持的协议。',
-  process: '连接组件未能完成操作，请核对运行状态后重试。',
-  rate_limit: '服务暂时限制了请求，请稍后在原许可范围内重试。',
+  validation: '请检查输入和配置。',
+  conflict: '状态已变化，请核对后重试。',
+  permission: '操作受限，请检查授权范围、期限和余额。',
+  auth: '请在「管理连接」中核对账号。',
+  network: '无法连接服务，数据和配置已保留。',
+  protocol: '暂不支持此响应格式。',
+  process: '连接失败，请检查状态后重试。',
+  rate_limit: '请求过于频繁，请稍后重试。',
   storage: '无法安全保存本机数据，请检查存储权限。',
-  unsupported: '当前阶段或服务协议尚不支持此项操作。',
+  unsupported: '暂不支持此操作。',
   unknown: '结果暂时无法确认，请先核对现有状态。',
 };
 
@@ -67,17 +67,17 @@ export const useClientStore = defineStore('client', () => {
     const c = snapshot.value?.connection;
     if (!c) return nativeAvailable.value ? '正在读取本机状态' : '需要原生客户端';
     if (!externalProfileReady.value) return '独立连接环境未就绪';
-    if (!ownedFeishuProfile.value) return '需为 Vesivo 重新本人连接';
-    if (c.identityState === 'mismatch') return '账号已变化，等待核对';
+    if (!ownedFeishuProfile.value) return '请重新连接飞书';
+    if (c.identityState === 'mismatch') return '账号已变更，待核对';
     if (c.identityState === 'awaiting_confirmation') return '请确认本人账号';
-    if (feishuReady.value) return 'Vesivo 本人账号已连接';
+    if (feishuReady.value) return '已连接';
     if (c.oauthState === 'partial') return '已连接，部分能力受限';
     if (['waiting_browser', 'polling'].includes(c.oauthState)) return '等待本人授权';
-    if (c.oauthState === 'expired') return '本次授权已过期';
-    if (c.oauthState === 'organization_blocked') return '需要组织允许';
+    if (c.oauthState === 'expired') return '授权已过期';
+    if (c.oauthState === 'organization_blocked') return '需组织审批';
     if (c.oauthState === 'capability_limited') return '访问能力受限';
     if (c.oauthState === 'security_confirmation_required') return '需要本人安全确认';
-    if (c.oauthState === 'declined_by_owner') return '本人已拒绝本次连接';
+    if (c.oauthState === 'declined_by_owner') return '已拒绝连接';
     return '尚未连接';
   });
   const runtimeLabel = computed(() => {
@@ -85,16 +85,16 @@ export const useClientStore = defineStore('client', () => {
     if (!runtime) return '客户端尚未就绪';
     if (runtime.sleeping) return '休眠暂停';
     if (runtime.paused) return '全部活动已暂停';
-    if (!feishuReady.value) return '独立本人连接未就绪，活动保持停止';
-    if (runtime.activeReads > 0) return '正在执行获准读取';
+    if (!feishuReady.value) return '等待飞书连接';
+    if (runtime.activeReads > 0) return '正在读取消息';
     if (!snapshot.value?.agent.enabled) return '自主代理未启用';
-    if (!canRunAgent.value) return '模型接入未就绪，自主代理保持停止';
+    if (!canRunAgent.value) return '模型未就绪，代理已停止';
     const task = snapshot.value.agent.tasks.find(task => task.status === 'running');
     if (task) return taskActivity(task);
     if (snapshot.value.agent.tasks.some(task => task.status === 'unknown')) return '有操作结果待核对';
     if (pendingApprovals.value.length) return '等待你决定';
-    if (!snapshot.value.autonomousEnabled) return '等待有效会话授权或剩余额度';
-    return '按当前许可关注会话';
+    if (!snapshot.value.autonomousEnabled) return '等待会话授权或额度';
+    return '正在关注会话';
   });
 
   function acceptSnapshot(value: unknown) {
@@ -103,7 +103,7 @@ export const useClientStore = defineStore('client', () => {
 
   async function call<M extends ProductMethod>(method: M, params: MethodMap[M], options: { isCurrent?: () => boolean; onRequestId?: (id: string) => void } = {}): Promise<unknown | undefined> {
     if (!nativeAvailable.value) {
-      error.value = '请从 Vesivo macOS 客户端打开。浏览器中无法访问本机连接、模型密钥或数据。';
+      error.value = '请在 Vesivo 客户端中操作。';
       return undefined;
     }
     const blocked = external.externalActionBlock(snapshot.value, method, params);
@@ -132,7 +132,7 @@ export const useClientStore = defineStore('client', () => {
         error.value = method === 'connection.archivePreparation' && reply.error.kind === 'permission' && archivePreparationRejections.has(reply.error.message)
           ? reply.error.message
           : method.startsWith('model.') && reply.error.kind === 'auth'
-          ? codex ? 'Codex 的本机鉴权需要重新核对，请在模型连接中操作。' : '模型凭据或访问权限需要核对，请检查模型设置。'
+          ? codex ? '请在「模型连接」中重新核对 Codex 鉴权。' : '模型凭据或访问权限需要核对，请检查模型设置。'
           // Model commands return static native messages, without provider diagnostics.
           : codex && (reply.error.kind === 'unsupported' || reply.error.kind === 'process') ? reply.error.message : errorMessages[reply.error.kind] ?? errorMessages.unknown;
         if (reply.error.kind === 'conflict' && method !== 'connection.authDiagnostics' && !credentialCommand) await refresh();
@@ -145,7 +145,7 @@ export const useClientStore = defineStore('client', () => {
       return reply.data;
     } catch {
       if (options.isCurrent && !options.isCurrent()) return undefined;
-      error.value = '原生服务暂时不可用，请重新读取状态或重启客户端。';
+      error.value = '本机服务不可用，请刷新状态或重启客户端。';
       return undefined;
     } finally {
       const index = pending.value.indexOf(method);

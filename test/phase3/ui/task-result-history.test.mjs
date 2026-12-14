@@ -17,7 +17,7 @@ function findResultCard(node) {
 const card = findResultCard(descriptor.template.ast);
 assert.ok(card, 'compile the saved-result card actually used by the task page');
 const render = Vue.compile(card.loc.source);
-const notice = '最新进展以上方状态与核验步骤为准。';
+const notice = '最新进展见上方执行步骤。';
 const savedResult = Object.freeze({ summary: '合成的此前说明', evidence: Object.freeze({ platformMessageId: 'fixture_message', operationId: 'fixture_operation' }) });
 
 function node(kind, text = '') { return { kind, text, children: [], parent: null }; }

@@ -8,13 +8,64 @@ defineEmits<{ 'update:open': [value: boolean] }>();
 
 <template>
   <Modal :open="open" title="使用与恢复" :description="`Vesivo ${release.version} · build ${release.buildNumber} · Apple Silicon · 最低声明 macOS ${release.minimumSystemVersion}+`" @update:open="$emit('update:open', $event)">
-    <details class="vs-storage-details" open><summary>安装与首次使用</summary><p>打开取得的 Vesivo DMG，将 Vesivo 拖到 Applications（应用程序），再从应用程序打开。连接组件由客户端管理，无需终端、Node、全局 CLI 或开发工具。安装前核对来源、最终摘要和证书指纹；若提示应用损坏、签名不符或产物被更改，停止使用。</p><p>先连接本人飞书，在官方页面确认账号和访问范围；再主动发现、选择会话，批准有限读取。配置模型、审阅会话委托并启用自主代理后，才按有效许可工作。首次启动不会自动读取所有消息或启用代理。</p><p>最低系统15.0是声明，macOS15尚未实测。实际兼容证据以随产物提供的系统/版本记录为准。</p></details>
-    <details v-if="selfSigned" class="vs-storage-details"><summary>自签名、系统批准与证书核对</summary><p>本次分发采用 Vesivo 专用真实自签名证书，未经过 Apple 公证，不代表系统默认信任。核对产物后，系统仍可能要求你在「系统设置 → 隐私与安全性」中，仅对这一个 Vesivo 手动批准打开；由你决定，客户端不会代为批准。</p><p>不要移除下载隔离属性、关闭全局 Gatekeeper 或给证书添加全局信任。若组织策略不允许批准，保留限制；一般自签名提示不能用来解释签名损坏或摘要不符。</p><p>本版本预期证书：{{ release.signing.subject }}。SHA-256：<code style="overflow-wrap:anywhere">{{ release.signing.certificateSha256 }}</code></p><p>固定公钥标识用于核对，不能单独证明任意安装包已经通过实际签名、运行或安装验收。</p></details>
-    <details class="vs-storage-details"><summary>飞书连接与组织审批</summary><p>在「管理连接」中，原生独立运行保护就绪后，同意为 Vesivo 准备自己的存储范围并首次连接。旧共享登录与配置不读取或迁入，本地任务、预算和 unknown 保留。只有本应用独立范围内的准备可以恢复，无需终端或 App Secret。</p><p>在新的非持久官方认证窗口确认账号与组织审批，不沿用普通浏览器 Cookie；不支持的跳转停止，不自动回退系统浏览器。取消仅停止本次专用引导，不操作宿主凭据或撤销官方服务端授权。权限不足时准确保留受限状态，不反复创建或重置 Secret。</p><p>飞书组件使用本应用受保护目录内的文件主密钥、加密凭据与软件 DPoP；目录 0700，秘密文件 0600，不使用宿主 Keychain/Secure Enclave 项。保护就绪不是官方登录已通过。</p></details>
-    <details class="vs-storage-details"><summary>选择模型与上下文传输</summary><p>API 模式自行填写兼容的 API 地址、模型和密钥，不依赖 Codex；密钥由原生服务保存在本应用专用钥匙串；保存后的原密钥不会回读界面或传给随包连接组件。仅声明支持工具调用的非流式 OpenAI Chat Completions；不兼容时停止。</p><p>Codex 只读复用本机已有鉴权，配置、指令、插件和运行目录独立管理。先检测，明确同意只读核对本机鉴权与模型，再审阅原生提供的 builtin 独立规则 ID、版本和 SHA-256，明确同意后保存。访问令牌注入隔离 SDK 的内存鉴权，不复制整份宿主鉴权文件，不使用宿主刷新令牌或代为续期。</p><p>旧接入需要重新核对；独立环境未就绪则不启动 SDK。宿主鉴权过期时，请在原程序正常登录或续期，再回到 Vesivo 核对。重启后需重新核对。必要上下文仍发送到所选服务，本机接入不代表离线或免费。核对/保存不推理，固定测试另需成本同意，也不等于代理业务路径已通过。</p></details>
-    <details class="vs-storage-details"><summary>委托、接管与预算</summary><p>发现会话、选择关注、批准读取、批准模型传输和外部动作是不同决定。在会话页审阅动作、期限、资料及披露名单、日历与参会人、预算后才授予委托。消息、资料和模型结果不能扩大授权。</p><p>顶栏「全局暂停」停止新动作；会话「我来处理」让你接管。已派发的外部操作无法因此保证撤回。结果为 unknown 时先在任务页「核对已有结果」，不要重复发送或创建邀请。</p><p>已报告 token、未知用量冻结和金额费用分开。Codex 的 token 设置是停止下一轮的阈值，单轮可能超过；用量不完整时保留冻结并等待你处理。暂停、修改策略和升级都不会退还已用额度或清空未知冻结。</p></details>
-    <details class="vs-storage-details"><summary>菜单栏、睡眠与退出</summary><p>关闭窗口后仍留在菜单栏，可从菜单恢复窗口、暂停或退出。只有 Mac 唤醒且 Vesivo 运行时才工作，休眠期间暂停，没有云端全天代跑。唤醒后仍受原许可、期限、暂停和剩余额度约束。</p><p>需要完全停止时选择「退出 Vesivo」，等待应用结束。若提示 Codex 无法确认安全结束，本次运行会停用该接入；完全退出再打开后，按原许可重新核对。只关闭窗口不能解除该状态。</p></details>
-    <details class="vs-storage-details"><summary>手动升级、备份与恢复</summary><p>先全局暂停并处理待核对结果，然后完全退出 Vesivo。用 Finder 的「前往文件夹」打开 ~/Library/Application Support/Vesivo，备份整个目录。它可能包含 Vesivo 的登录与加密凭据，应按敏感资料保管；API 专用 Keychain 不在普通目录备份中。</p><p>打开新版本 DMG，将应用拖到 Applications，确认替换，再从应用程序打开。此版本手动升级，没有自动更新服务；不要迁入宿主凭据或开发测试数据。恢复后仍需重新核对接入、授权与冻结状态。</p><p>数据版本过新或升级失败时保留原应用和完整备份；若降级，完全退出后同时恢复与旧应用相配的升级前备份，不让旧程序直接打开不兼容的新库。通过 GUI 重新登录或核对，不导出明文密钥。</p></details>
-    <details class="vs-storage-details"><summary>本机数据、卸载与彻底清除</summary><p>任务、消息、记忆和执行记录默认保存在 ~/Library/Application Support/Vesivo，不做云同步。移除 Applications 中的 Vesivo.app 保留本机数据和本应用自有登录；再次安装仍可能恢复。</p><p>「删除本机正文」保留防重放、游标、UUID 和 unknown 核对摘要。「清除本地配置」停止活动、删除 Vesivo 自有飞书登录、Codex 隔离目录和配置，保留消息、账本及用量冻结；「彻底清除」还删除本机消息和账本等数据，unknown 核对依据丢失，仅留最小防重复请求记录。失败不表示成功。</p><p>「删除模型配置」与彻底清除不同；本机 Codex 鉴权均保持只读。所有清除仅处理本应用范围，不操作宿主凭据，不撤回已发送内容或撤销官方服务端授权，服务端撤权由本人处理。</p></details>
+    <details class="vs-storage-details" open>
+      <summary>安装与首次使用</summary>
+      <p>核对来源、摘要和证书指纹。应用损坏或核对不符时，请停止安装。</p>
+      <p>打开 DMG，将 Vesivo 拖入「应用程序」后打开。macOS 15 尚未实测。</p>
+      <p>连接飞书并授权读取。要自动执行，请配置模型和会话策略，再启用代理。</p>
+    </details>
+    <details v-if="selfSigned" class="vs-storage-details">
+      <summary>自签名与证书</summary>
+      <p>本版自签名，未经 Apple 公证，系统可能不信任。请与可信来源核对以下证书和 SHA-256 指纹。</p>
+      <p>{{ release.signing.subject }}<br><code style="overflow-wrap:anywhere">{{ release.signing.certificateSha256 }}</code></p>
+      <p>核对无误且组织允许时，可在「系统设置 → 隐私与安全性」仅批准打开 Vesivo。</p>
+      <p>不要移除下载隔离属性、关闭 Gatekeeper 或全局信任证书。</p>
+    </details>
+    <details class="vs-storage-details">
+      <summary>飞书连接与组织审批</summary>
+      <p>在「管理连接」同意独立存储，再选择「首次连接并授权」。旧共享登录和配置不会迁入，任务、预算及待核对记录保留。</p>
+      <p>在认证窗口确认账号、权限和组织审批。窗口不沿用普通浏览器 Cookie。取消引导不会撤销飞书授权。</p>
+      <p>若连接中断，请恢复原有配置，勿重复创建或重置密钥。</p>
+      <details>
+        <summary>凭据存储</summary>
+        <p>飞书使用文件主密钥、加密凭据和软件 DPoP，不使用宿主 Keychain/Secure Enclave 项。目录权限 0700，凭据文件权限 0600。</p>
+      </details>
+    </details>
+    <details class="vs-storage-details">
+      <summary>选择模型与上下文传输</summary>
+      <p>API 和本机 Codex 都会把必要内容发送给所选服务。核对和保存不会调用模型。测试需另行同意，可能产生费用或消耗订阅额度。</p>
+      <p>API 需支持非流式 OpenAI Chat Completions 和工具调用。填写地址、模型和密钥，密钥存入专用钥匙串。</p>
+      <p>使用 Codex 时，先检测程序并核对账号和模型，再核对独立规则的来源、版本和摘要后保存。重启后需重新核对，登录过期请先在原程序续期。</p>
+      <details>
+        <summary>Codex 登录与隔离</summary>
+        <p>Codex 只读复用本机已有鉴权，配置、指令、插件和运行目录独立管理。隔离 SDK 仅在内存中使用访问令牌，不复制整份宿主鉴权文件，不使用宿主刷新令牌或代为续期。</p>
+      </details>
+    </details>
+    <details class="vs-storage-details">
+      <summary>委托、接管与预算</summary>
+      <p>选择会话后，分别批准读取、模型传输和对外操作。请核对资料接收人、日历、参会人、期限和预算。</p>
+      <p>「全局暂停」停止所有新操作。「我来处理」只接管当前会话。已发出的操作可能无法撤回。结果未知时先「核对已有结果」，避免重复发送或邀请。</p>
+      <p>Codex 达到 token 阈值后停止下一轮，单轮可能超出。用量不明时额度继续冻结。暂停、修改策略或升级不会重置用量或解除冻结。</p>
+    </details>
+    <details class="vs-storage-details">
+      <summary>菜单栏、睡眠与退出</summary>
+      <p>关窗后 Vesivo 留在菜单栏，可重新打开、暂停或退出。Mac 休眠时暂停，唤醒后仍按原授权和剩余额度运行。</p>
+      <p>若无法确认 Codex 已安全结束，请选择「退出 Vesivo」，等应用完全退出后再打开并核对连接。</p>
+    </details>
+    <details class="vs-storage-details">
+      <summary>手动升级、备份与恢复</summary>
+      <p>先全局暂停，核对待处理结果并退出 Vesivo。保留旧版应用，在访达中备份整个 <code>~/Library/Application Support/Vesivo</code> 目录。</p>
+      <p>备份含登录信息和加密凭据，请妥善保管。API 钥匙串需另行管理。</p>
+      <p>打开新版 DMG，替换「应用程序」中的 Vesivo。升级后重新核对连接、权限和冻结额度。</p>
+      <p>升级失败时保留完整备份。回退前先退出，同时恢复旧版应用和匹配的备份。请勿用旧版打开新版数据库。</p>
+    </details>
+    <details class="vs-storage-details">
+      <summary>本机数据、卸载与彻底清除</summary>
+      <p>卸载会保留本机数据和登录信息。要删除数据，请先在设置中清除。</p>
+      <p>「删除本机正文」保留去重记录、读取进度和核对摘要。</p>
+      <p>「清除本地配置」会停止活动，删除 Vesivo 自有飞书登录、Codex 隔离目录和配置，保留消息、账本与冻结额度。</p>
+      <p>「彻底清除」还会永久删除消息、账本和待核对依据，仅保留最少的防重复记录。</p>
+      <p>清除仅限 Vesivo，不改动其他应用的凭据。本机 Codex 鉴权始终只读。已发内容和服务端授权需到对应平台处理。</p>
+    </details>
   </Modal>
 </template>
