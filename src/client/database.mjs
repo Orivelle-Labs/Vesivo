@@ -17,7 +17,7 @@ export class ClientDatabase {
     try {
       this.db=new DatabaseSync(this.path);chmodSync(this.path,0o600);
       const version=this.db.prepare('PRAGMA user_version').get().user_version;
-      if(version>1)throw Error('Newer database schema is unsupported');
+      if(version>2)throw Error('Newer database schema is unsupported');
       this.db.exec(`PRAGMA journal_mode=WAL;PRAGMA secure_delete=ON;PRAGMA foreign_keys=ON;PRAGMA busy_timeout=5000;
       CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY,value TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS accounts(account_key TEXT PRIMARY KEY,binding_json TEXT NOT NULL);
@@ -27,7 +27,7 @@ export class ClientDatabase {
       CREATE TABLE IF NOT EXISTS usage(grant_id TEXT NOT NULL,chat_id TEXT NOT NULL,windows_used INTEGER NOT NULL DEFAULT 0,requests_used INTEGER NOT NULL DEFAULT 0,last_started_ms INTEGER,PRIMARY KEY(grant_id,chat_id));
       CREATE TABLE IF NOT EXISTS runs(run_id TEXT PRIMARY KEY,grant_id TEXT NOT NULL,account_key TEXT NOT NULL,chat_id TEXT NOT NULL,status TEXT NOT NULL,started_ms INTEGER NOT NULL,completed_ms INTEGER,requests INTEGER NOT NULL DEFAULT 0,messages INTEGER NOT NULL DEFAULT 0,error_kind TEXT);
       CREATE TABLE IF NOT EXISTS requests(request_id TEXT PRIMARY KEY,method TEXT NOT NULL,digest TEXT NOT NULL,status TEXT NOT NULL,error_kind TEXT,created_ms INTEGER NOT NULL);
-      PRAGMA user_version=1;`);
+      PRAGMA user_version=2;`);
       this.db.prepare("UPDATE runs SET status='interrupted',error_kind='process' WHERE status='running'").run();
       this.db.prepare("UPDATE requests SET status='interrupted',error_kind='unknown' WHERE status='started'").run();
     }catch(e){this.close();throw e;}

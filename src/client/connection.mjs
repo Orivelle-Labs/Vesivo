@@ -1,6 +1,7 @@
 import { cliEnvironment,runProcess,parseEnvelope } from '../cli/adapter.js';
 
 export const READ_SCOPES=['im:chat:read','im:message','im:message.p2p_msg:get_as_user','im:message.group_msg:get_as_user'];
+export const TOOL_SCOPES=Object.freeze({documents:['docx:document:readonly'],reply:['im:message.send_as_user'],calendar_read:['calendar:calendar.free_busy:read','calendar:calendar:readonly'],calendar_create:['calendar:calendar.event:create','calendar:calendar.event:read','calendar:calendar:readonly'],calendar_invite:['calendar:calendar.event:update','calendar:calendar.event:read']});
 const object=x=>!!x&&typeof x==='object'&&!Array.isArray(x);
 const scopes=x=>Array.isArray(x)&&x.every(s=>typeof s==='string'&&/^[a-z0-9_.:-]{1,120}$/.test(s));
 export function officialAuthorizationURL(value) {
@@ -44,7 +45,11 @@ export function parseLoginResult(p) {
 export class ConnectionDriver {
   constructor({cliPath,configDir,runner=runProcess,credentialStore,request,now=Date.now}){Object.assign(this,{cliPath,configDir,runner,credentialStore,request,now});}
   invoke(args,signal,timeoutMs=30000,input=''){return this.runner({binaryPath:this.cliPath,args,env:cliEnvironment(this.configDir),cwd:this.configDir,input,signal,timeoutMs,maxOutputBytes:1024*1024});}
-  async beginLogin(signal){return parseLoginResult(await this.invoke(['auth','login','--no-wait','--json','--scope',READ_SCOPES.join(' ')],signal));}
+  async beginLogin(signal,requestedScopes=READ_SCOPES){
+   const allowed=new Set([...READ_SCOPES,...Object.values(TOOL_SCOPES).flat(),'offline_access']);
+   if(!Array.isArray(requestedScopes)||!requestedScopes.length||requestedScopes.some(s=>!allowed.has(s)))return{ok:false,kind:'validation'};
+   return parseLoginResult(await this.invoke(['auth','login','--no-wait','--json','--scope',[...new Set(requestedScopes)].join(' ')],signal));
+  }
   async completeLogin(deviceCode,signal){return parseLoginResult(await this.invoke(['auth','login','--device-code',deviceCode,'--json'],signal,660000));}
   async createConfiguration(options) {
     const { Provisioner }=await import('./provisioning.mjs');

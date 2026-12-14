@@ -18,9 +18,9 @@ pub fn set_tray_paused(app: &tauri::AppHandle, paused: bool) {
     }
     if let Some(tray) = app.tray_by_id("vesivo") {
         let _ = tray.set_tooltip(Some(if paused {
-            "Vesivo · 只读活动已暂停"
+            "Vesivo · 代理活动已暂停"
         } else {
-            "Vesivo · 只读活动就绪"
+            "Vesivo · 代理活动就绪"
         }));
     }
 }
@@ -34,7 +34,7 @@ pub fn show_window(app: &tauri::AppHandle) {
 }
 pub fn setup_tray(app: &tauri::AppHandle) -> tauri::Result<()> {
     let show = MenuItem::with_id(app, "show", "打开 Vesivo", true, None::<&str>)?;
-    let pause = CheckMenuItem::with_id(app, "pause", "暂停只读活动", true, true, None::<&str>)?;
+    let pause = CheckMenuItem::with_id(app, "pause", "暂停代理活动", true, true, None::<&str>)?;
     let quit = MenuItem::with_id(app, "quit", "退出 Vesivo", true, Some("CmdOrCtrl+Q"))?;
     let menu = Menu::with_items(app, &[&show, &pause, &quit])?;
     app.manage(PauseMenu(pause));
@@ -56,7 +56,7 @@ pub fn setup_tray(app: &tauri::AppHandle) -> tauri::Result<()> {
     TrayIconBuilder::with_id("vesivo")
         .icon(Image::new_owned(rgba, 22, 22))
         .icon_as_template(true)
-        .tooltip("Vesivo · 第二阶段客户端基础")
+        .tooltip("Vesivo · 个人代理")
         .menu(&menu)
         .show_menu_on_left_click(false)
         .on_menu_event(|app, event| match event.id().as_ref() {
@@ -67,6 +67,9 @@ pub fn setup_tray(app: &tauri::AppHandle) -> tauri::Result<()> {
                 if let Some(s) = state.services.clone() {
                     std::thread::spawn(move || {
                         let paused = !s.paused.load(Ordering::SeqCst);
+                        if paused {
+                            s.model.cancel_all();
+                        }
                         let revision = s.worker.revision.load(Ordering::SeqCst);
                         let _ = s.worker.internal(
                             "runtime.pause",
@@ -178,8 +181,12 @@ pub fn register_power_notifications(s: &Services) {
     ] {
         let tx = tx.clone();
         let sleeping = s.sleeping.clone();
+        let model = s.model.clone();
         let block = RcBlock::new(move |_notification: NonNull<NSNotification>| {
             sleeping.store(sleep, Ordering::SeqCst);
+            if sleep {
+                model.cancel_all();
+            }
             let _ = tx.send(sleep);
         });
         // Notification center retains the block and observer for this process lifetime.

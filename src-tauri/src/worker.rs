@@ -1,5 +1,8 @@
-use crate::model::{CredentialRequest, ModelStore};
 use crate::protocol::{NativeError, NativeResult, ProductRequest};
+use crate::{
+    agent_model::ModelRequest,
+    model::{CredentialRequest, ModelStore},
+};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -13,7 +16,7 @@ use std::{
     process::{Child, ChildStdin, Command, Stdio},
     sync::{
         Arc, Mutex,
-        atomic::{AtomicBool, AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
         mpsc,
     },
     thread,
@@ -26,6 +29,8 @@ const MANIFEST: &str = include_str!("../resources/manifest.json");
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct Manifest {
     schema_version: u32,
+    #[serde(default)]
+    phase: Option<u32>,
     node_version: String,
     cli_version: String,
     files: Vec<Asset>,
@@ -50,6 +55,47 @@ fn resource_failure() -> NativeError {
         "连接组件校验未通过，已停止运行。请重新构建或恢复 Vesivo 安装包。",
     )
 }
+fn manifest_phase(version: u32, phase: Option<u32>) -> NativeResult<bool> {
+    match (version, phase) {
+        (1, None) => Ok(false),
+        (2, Some(3)) => Ok(true),
+        _ => Err(resource_failure()),
+    }
+}
+fn inventory(
+    root: &Path,
+    relative: &Path,
+    files: &mut std::collections::HashSet<String>,
+) -> NativeResult<()> {
+    for entry in fs::read_dir(root.join(relative)).map_err(|_| resource_failure())? {
+        let entry = entry.map_err(|_| resource_failure())?;
+        let path = relative.join(entry.file_name());
+        let kind = entry.file_type().map_err(|_| resource_failure())?;
+        if kind.is_dir() {
+            inventory(root, &path, files)?;
+        } else if kind.is_file() {
+            let key = path
+                .to_str()
+                .ok_or_else(resource_failure)?
+                .replace('\\', "/");
+            if !files.insert(key) {
+                return Err(resource_failure());
+            }
+        } else {
+            return Err(resource_failure());
+        }
+    }
+    Ok(())
+}
+fn verify_inventory(root: &Path, expected: &std::collections::HashSet<String>) -> NativeResult<()> {
+    let mut actual = std::collections::HashSet::new();
+    inventory(root, Path::new(""), &mut actual)?;
+    actual.remove("manifest.json");
+    if &actual != expected {
+        return Err(resource_failure());
+    }
+    Ok(())
+}
 pub fn verify_assets(root: &Path) -> NativeResult<Assets> {
     verify_assets_with_manifest(root, MANIFEST)
 }
@@ -62,11 +108,8 @@ fn verify_assets_with_manifest(root: &Path, manifest: &str) -> NativeResult<Asse
         return Err(resource_failure());
     }
     let m: Manifest = serde_json::from_str(manifest).map_err(|_| resource_failure())?;
-    if m.schema_version != 1
-        || m.node_version != "v24.18.0"
-        || m.cli_version != "1.0.100"
-        || m.files.is_empty()
-    {
+    let phase_three = manifest_phase(m.schema_version, m.phase)?;
+    if m.node_version != "v24.18.0" || m.cli_version != "1.0.100" || m.files.is_empty() {
         return Err(resource_failure());
     }
     let mut seen = std::collections::HashSet::new();
@@ -136,6 +179,23 @@ fn verify_assets_with_manifest(root: &Path, manifest: &str) -> NativeResult<Asse
             return Err(resource_failure());
         }
     }
+    if phase_three {
+        for required in [
+            "worker/src/messages/send-service.js",
+            "worker/src/agent/runtime.mjs",
+            "worker/src/agent/database.mjs",
+            "worker/src/agent/schema.mjs",
+            "worker/src/client/native-model.mjs",
+            "worker/src/client/agent-tools.mjs",
+            "worker/src/cli/agent-adapter.mjs",
+            "worker/config/phase3-assets.json",
+        ] {
+            if !seen.contains(required) {
+                return Err(resource_failure());
+            }
+        }
+    }
+    verify_inventory(root, &seen)?;
     Ok(Assets {
         node: root.join("runtime/node"),
         cli: root.join("cli/lark-cli"),
@@ -150,6 +210,9 @@ pub struct Worker {
     pub revision: AtomicU64,
     stopped: AtomicBool,
     credential_context: Mutex<(Option<String>, bool, u64)>,
+    model_context: Mutex<Value>,
+    model_jobs: AtomicUsize,
+    model: Arc<ModelStore>,
 }
 impl Worker {
     pub fn start(
@@ -216,6 +279,9 @@ impl Worker {
             revision: AtomicU64::new(0),
             stopped: AtomicBool::new(false),
             credential_context: Mutex::new((None, false, 0)),
+            model_context: Mutex::new(Value::Null),
+            model_jobs: AtomicUsize::new(0),
+            model: credential_store.clone(),
         });
         let (credentials_tx, credentials_rx) = mpsc::sync_channel::<Value>(8);
         let credential_worker = Arc::downgrade(&worker);
@@ -298,6 +364,12 @@ impl Worker {
                         }
                         on_snapshot(snapshot.clone());
                     }
+                } else if value.get("event").and_then(Value::as_str) == Some("model") {
+                    worker.begin_model(value);
+                } else if value.get("event").and_then(Value::as_str) == Some("model_cancel") {
+                    if let Some(id) = value["callId"].as_str() {
+                        worker.model.cancel_call(id);
+                    }
                 } else if value.get("event").and_then(Value::as_str) == Some("credential") {
                     if credentials_tx.try_send(value).is_err() {
                         break;
@@ -324,6 +396,7 @@ impl Worker {
             }
             if let Some(worker) = weak.upgrade() {
                 worker.stopped.store(true, Ordering::SeqCst);
+                worker.model.cancel_all();
                 worker
                     .pending
                     .lock()
@@ -334,7 +407,9 @@ impl Worker {
         Ok(worker)
     }
     fn update_credential_context(&self, snapshot: &Value) {
-        if snapshot["schemaVersion"] == 1 && snapshot["phase"] == 2 {
+        if snapshot["schemaVersion"] == 1 && snapshot["phase"] == 2
+            || snapshot["schemaVersion"] == 2 && snapshot["phase"] == 3
+        {
             let attempt = snapshot["connection"]["attemptId"]
                 .as_str()
                 .map(str::to_owned);
@@ -350,6 +425,141 @@ impl Worker {
                 *context = (attempt, accepted, revision);
             }
         }
+        if snapshot["schemaVersion"] == 2 && snapshot["phase"] == 3 {
+            let mut context = self.model_context.lock().unwrap_or_else(|e| e.into_inner());
+            if snapshot["revision"].as_u64().unwrap_or(0)
+                >= context["revision"].as_u64().unwrap_or(0)
+            {
+                *context = snapshot.clone();
+                if snapshot["runtime"]["paused"] != false
+                    || snapshot["runtime"]["sleeping"] != false
+                    || snapshot["agent"]["enabled"] != true
+                    || snapshot["connection"]["identityState"] != "verified"
+                {
+                    self.model.cancel_all();
+                }
+            }
+        }
+    }
+    fn model_allowed(&self, r: &ModelRequest) -> bool {
+        if self.stopped.load(Ordering::SeqCst) {
+            return false;
+        }
+        let s = self.model_context.lock().unwrap_or_else(|e| e.into_inner());
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_millis() as u64;
+        s["runtime"]["paused"] == false
+            && s["runtime"]["sleeping"] == false
+            && s["connection"]["identityState"] == "verified"
+            && s["agent"]["enabled"] == true
+            && s["agent"]["modelFingerprint"].as_str() == Some(r.model_fingerprint.as_str())
+            && s["agent"]["policies"].as_array().is_some_and(|p| {
+                p.iter().any(|p| {
+                    p["policyId"] == r.policy_id
+                        && p["version"] == r.policy_version
+                        && p["accountKey"] == r.account_key
+                        && p["chatId"] == r.chat_id
+                        && p["enabled"] == true
+                        && p["revoked"] == false
+                        && p["takenOver"] == false
+                        && p["modelConsent"] == true
+                        && p["modelFingerprint"] == r.model_fingerprint
+                        && p["expiresAtMs"].as_u64().is_some_and(|x| x > now)
+                })
+            })
+            && s["agent"]["tasks"].as_array().is_some_and(|t| {
+                t.iter().any(|t| {
+                    t["taskId"] == r.task_id
+                        && t["accountKey"] == r.account_key
+                        && t["chatId"] == r.chat_id
+                        && t["status"] == "running"
+                })
+            })
+            && s["chats"].as_array().is_some_and(|c| {
+                c.iter().any(|c| {
+                    c["chatId"] == r.chat_id
+                        && c["selected"] == true
+                        && c["paused"] == false
+                        && c["takenOver"] != true
+                        && c["selectable"] == true
+                        && c["decision"] == "allowed"
+                        && (c["expiresAtMs"].is_null()
+                            || c["expiresAtMs"].as_u64().is_some_and(|x| x > now))
+                })
+            })
+    }
+    fn model_reply(&self, call_id: &str, result: NativeResult<Value>) {
+        let reply = match result {
+            Ok(v) => v,
+            Err(e) => {
+                json!({"callId":call_id,"ok":false,"error":{"kind":e.kind,"message":e.message}})
+            }
+        };
+        let mut bytes = zeroize::Zeroizing::new(
+            serde_json::to_vec(&json!({"nativeModelReply":reply})).unwrap_or_default(),
+        );
+        bytes.push(b'\n');
+        if let Some(stdin) = self
+            .stdin
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_mut()
+        {
+            let _ = stdin.write_all(&bytes);
+        }
+    }
+    fn begin_model(self: &Arc<Self>, value: Value) {
+        let id = value["request"]["callId"]
+            .as_str()
+            .unwrap_or("invalid")
+            .to_owned();
+        let request =
+            serde_json::from_value::<ModelRequest>(value["request"].clone()).and_then(|r| {
+                if value.as_object().is_some_and(|v| v.len() == 2) {
+                    Ok(r)
+                } else {
+                    Err(serde::de::Error::custom("invalid model event"))
+                }
+            });
+        let request = match request {
+            Ok(r) => r,
+            Err(_) => {
+                self.model_reply(
+                    &id,
+                    Err(NativeError::new("validation", "内部模型请求格式无效。")),
+                );
+                return;
+            }
+        };
+        if self.model_jobs.fetch_add(1, Ordering::SeqCst) >= 2 {
+            self.model_jobs.fetch_sub(1, Ordering::SeqCst);
+            self.model_reply(
+                &id,
+                Err(NativeError::new("conflict", "已有模型请求正在执行。")),
+            );
+            return;
+        }
+        let generation = self.model.inference_generation();
+        let worker = Arc::downgrade(self);
+        thread::spawn(move || {
+            let Some(worker) = worker.upgrade() else {
+                return;
+            };
+            let result = match tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+            {
+                Ok(runtime) => runtime.block_on(worker.model.infer(request.clone(), || {
+                    worker.model.inference_generation() == generation
+                        && worker.model_allowed(&request)
+                })),
+                Err(_) => Err(NativeError::new("process", "本机模型执行器不可用。")),
+            };
+            worker.model_jobs.fetch_sub(1, Ordering::SeqCst);
+            worker.model_reply(&id, result);
+        });
     }
     pub fn call(&self, request: ProductRequest) -> NativeResult<Value> {
         if self.stopped.load(Ordering::SeqCst) {
@@ -415,6 +625,7 @@ impl Worker {
         })
     }
     pub fn stop(&self) {
+        self.model.cancel_all();
         if let Some(mut child) = self.child.lock().unwrap_or_else(|e| e.into_inner()).take() {
             self.stopped.store(true, Ordering::SeqCst);
             self.pending
@@ -468,6 +679,223 @@ mod tests {
         ] {
             assert!(verify_assets_with_manifest(root, manifest).is_err());
         }
+    }
+    #[test]
+    fn phase_three_resource_manifest_requires_reviewed_agent_modules() {
+        assert_eq!(manifest_phase(1, None).unwrap(), false);
+        assert_eq!(manifest_phase(2, Some(3)).unwrap(), true);
+        for (version, phase) in [(1, Some(3)), (2, None), (2, Some(2)), (3, Some(3))] {
+            assert!(manifest_phase(version, phase).is_err());
+        }
+        let mut m: Value = serde_json::from_str(MANIFEST).unwrap();
+        m["schemaVersion"] = json!(2);
+        m["phase"] = json!(3);
+        m["files"]
+            .as_array_mut()
+            .unwrap()
+            .retain(|f| f["path"] != "worker/src/messages/send-service.js");
+        assert!(
+            verify_assets_with_manifest(
+                &Path::new(env!("CARGO_MANIFEST_DIR")).join("resources"),
+                &m.to_string()
+            )
+            .is_err()
+        );
+        m["unreviewed"] = json!(true);
+        assert!(serde_json::from_value::<Manifest>(m).is_err());
+    }
+    #[test]
+    fn resource_inventory_rejects_unlisted_files_and_symlinks() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../.local/native-assets-unit")
+            .join(uuid::Uuid::new_v4().to_string());
+        fs::create_dir_all(dir.join("worker")).unwrap();
+        fs::write(dir.join("manifest.json"), "{}").unwrap();
+        fs::write(dir.join("worker/allowed.mjs"), "export{}").unwrap();
+        let expected = std::collections::HashSet::from(["worker/allowed.mjs".to_owned()]);
+        assert!(verify_inventory(&dir, &expected).is_ok());
+        fs::write(dir.join("worker/extra.mjs"), "export{}").unwrap();
+        assert!(verify_inventory(&dir, &expected).is_err());
+        fs::remove_file(dir.join("worker/extra.mjs")).unwrap();
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(dir.join("worker/allowed.mjs"), dir.join("worker/link.mjs"))
+                .unwrap();
+            assert!(verify_inventory(&dir, &expected).is_err());
+        }
+        fs::remove_dir_all(dir).unwrap();
+    }
+    fn model_fixture_request() -> ModelRequest {
+        serde_json::from_value(json!({"callId":"model-fixture","taskId":"task-1","accountKey":"a".repeat(64),"chatId":"oc_fixture","policyId":"policy-1","policyVersion":1,"modelFingerprint":"b".repeat(64),"messages":[{"role":"user","content":"Read selected document"}],"tools":[{"name":"documents_search","description":"Search selected documents","parameters":{"type":"object","properties":{}}}],"maxOutputTokens":64,"timeoutMs":5000})).unwrap()
+    }
+    fn model_fixture_snapshot(r: &ModelRequest) -> Value {
+        json!({"schemaVersion":2,"phase":3,"revision":1,"runtime":{"paused":false,"sleeping":false},"connection":{"identityState":"verified","sharedStorageAccepted":true},"chats":[{"chatId":r.chat_id,"selected":true,"paused":false,"selectable":true,"decision":"allowed","expiresAtMs":null}],"agent":{"enabled":true,"modelFingerprint":r.model_fingerprint,"policies":[{"policyId":r.policy_id,"version":r.policy_version,"accountKey":r.account_key,"chatId":r.chat_id,"enabled":true,"revoked":false,"takenOver":false,"modelConsent":true,"modelFingerprint":r.model_fingerprint,"expiresAtMs":std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64+60000}],"tasks":[{"taskId":r.task_id,"accountKey":r.account_key,"chatId":r.chat_id,"status":"running"}]}})
+    }
+    #[test]
+    fn native_model_context_rejects_stale_policy_account_task_and_conversation_state() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../.local/native-context-unit")
+            .join(uuid::Uuid::new_v4().to_string());
+        fs::create_dir_all(&dir).unwrap();
+        // Empty metadata only: this check never accesses SystemVault / Keychain.
+        let model = Arc::new(ModelStore::open(&dir).unwrap());
+        let r = model_fixture_request();
+        let snapshot = model_fixture_snapshot(&r);
+        let w = Worker {
+            child: Mutex::new(None),
+            stdin: Mutex::new(None),
+            pending: Mutex::new(HashMap::new()),
+            revision: AtomicU64::new(0),
+            stopped: AtomicBool::new(false),
+            credential_context: Mutex::new((None, false, 0)),
+            model_context: Mutex::new(Value::Null),
+            model_jobs: AtomicUsize::new(0),
+            model,
+        };
+        w.update_credential_context(&snapshot);
+        assert!(w.model_allowed(&r));
+        for (path, v) in [
+            ("/runtime/paused", json!(true)),
+            ("/runtime/sleeping", json!(true)),
+            ("/connection/identityState", json!("unverified")),
+            ("/agent/enabled", json!(false)),
+            ("/agent/modelFingerprint", json!("c".repeat(64))),
+            ("/agent/policies/0/version", json!(2)),
+            ("/agent/policies/0/accountKey", json!("c".repeat(64))),
+            ("/agent/policies/0/takenOver", json!(true)),
+            ("/agent/policies/0/expiresAtMs", json!(1)),
+            ("/agent/tasks/0/status", json!("cancelled")),
+            ("/chats/0/selected", json!(false)),
+            ("/chats/0/decision", json!("revoked")),
+            ("/chats/0/expiresAtMs", json!(1)),
+        ] {
+            let mut s = snapshot.clone();
+            *s.pointer_mut(path).unwrap() = v;
+            *w.model_context.lock().unwrap() = s;
+            assert!(!w.model_allowed(&r), "context accepted {path}");
+        }
+        *w.model_context.lock().unwrap() = snapshot.clone();
+        let mut older = snapshot.clone();
+        older["revision"] = json!(0);
+        older["agent"]["enabled"] = json!(false);
+        w.update_credential_context(&older);
+        assert!(w.model_allowed(&r));
+        drop(w);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn actual_private_model_bridge_keeps_worker_requests_responsive() {
+        use crate::{model::Vault, protocol::ModelSave};
+        use std::net::TcpListener;
+        #[derive(Default)]
+        struct MemoryVault(Mutex<HashMap<String, Vec<u8>>>);
+        impl Vault for MemoryVault {
+            fn set(&self, a: &str, k: &[u8]) -> NativeResult<()> {
+                self.0.lock().unwrap().insert(a.into(), k.to_vec());
+                Ok(())
+            }
+            fn get(&self, a: &str) -> NativeResult<Vec<u8>> {
+                Ok(self.0.lock().unwrap().get(a).unwrap().clone())
+            }
+            fn delete(&self, a: &str) -> NativeResult<()> {
+                self.0.lock().unwrap().remove(a);
+                Ok(())
+            }
+        }
+        let assets =
+            verify_assets(&Path::new(env!("CARGO_MANIFEST_DIR")).join("resources")).unwrap();
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../.local/native-bridge-unit")
+            .join(uuid::Uuid::new_v4().to_string());
+        fs::create_dir_all(&dir).unwrap();
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let endpoint = format!("http://{}/v1", listener.local_addr().unwrap());
+        let (seen_tx, seen_rx) = mpsc::channel();
+        let server = thread::spawn(move || {
+            let (mut c, _) = listener.accept().unwrap();
+            c.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+            let mut data = Vec::new();
+            let mut chunk = [0; 8192];
+            loop {
+                let n = c.read(&mut chunk).unwrap();
+                assert!(n > 0);
+                data.extend_from_slice(&chunk[..n]);
+                if let Some(i) = data.windows(4).position(|b| b == b"\r\n\r\n") {
+                    let h = String::from_utf8_lossy(&data[..i]);
+                    let len = h
+                        .lines()
+                        .find_map(|l| {
+                            l.to_ascii_lowercase()
+                                .strip_prefix("content-length:")
+                                .and_then(|s| s.trim().parse::<usize>().ok())
+                        })
+                        .unwrap_or(0);
+                    if data.len() >= i + 4 + len {
+                        break;
+                    }
+                }
+            }
+            seen_tx.send(()).unwrap();
+            thread::sleep(Duration::from_millis(400));
+            let body = r#"{"choices":[{"finish_reason":"stop","message":{"role":"assistant","content":"Selected document result."}}],"usage":{"total_tokens":5}}"#;
+            write!(c,"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",body.len()).unwrap();
+        });
+        let store = Arc::new(
+            ModelStore::open_with_vault(
+                &dir.join("native.sqlite"),
+                Arc::new(MemoryVault::default()),
+            )
+            .unwrap(),
+        );
+        store
+            .save(ModelSave {
+                protocol: "openai-chat-completions".into(),
+                endpoint,
+                model: "native-only-model".into(),
+                api_key: Some("native-only-key".into()),
+            })
+            .unwrap();
+        let mut request = model_fixture_request();
+        request.model_fingerprint = store.fingerprint().unwrap().unwrap();
+        let snapshot = model_fixture_snapshot(&request);
+        let fixture = dir.join("worker-fixture.mjs");
+        let script=r#"import{createInterface}from'node:readline';const snapshot=SNAPSHOT;const request=REQUEST;let reply=null;createInterface({input:process.stdin}).on('line',line=>{const r=JSON.parse(line);if(r.nativeModelReply){reply=r.nativeModelReply;return;}if(r.method==='start'){process.stdout.write(JSON.stringify({event:'state',snapshot})+'\n');process.stdout.write(JSON.stringify({event:'model',request})+'\n');}process.stdout.write(JSON.stringify({requestId:r.requestId,revision:1,ok:true,data:r.method==='probe'?{reply}:snapshot})+'\n');});"#.replace("SNAPSHOT",&snapshot.to_string()).replace("REQUEST",&serde_json::to_string(&request).unwrap());
+        fs::write(&fixture, script).unwrap();
+        let worker = Worker::start(
+            Assets {
+                node: assets.node,
+                cli: assets.cli,
+                worker: fixture,
+            },
+            &dir,
+            store.clone(),
+            Arc::new(|_| {}),
+        )
+        .unwrap();
+        worker.internal("start", json!({}), None).unwrap();
+        seen_rx.recv_timeout(Duration::from_secs(3)).unwrap();
+        let start = Instant::now();
+        assert!(worker.internal("snapshot", json!({}), None).unwrap()["ok"] == true);
+        assert!(start.elapsed() < Duration::from_millis(250));
+        let until = Instant::now() + Duration::from_secs(3);
+        let mut result = Value::Null;
+        while Instant::now() < until {
+            result = worker.internal("probe", json!({}), None).unwrap()["data"]["reply"].clone();
+            if !result.is_null() {
+                break;
+            }
+            thread::sleep(Duration::from_millis(30));
+        }
+        assert_eq!(result["ok"], true);
+        assert_eq!(result["usage"]["totalTokens"], 5);
+        assert!(!result.to_string().contains("native-only-key"));
+        worker.stop();
+        drop(worker);
+        drop(store);
+        server.join().unwrap();
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[cfg(target_os = "macos")]

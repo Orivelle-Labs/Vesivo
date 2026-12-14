@@ -1,3 +1,4 @@
+mod agent_model;
 mod lifecycle;
 mod model;
 mod protocol;
@@ -36,6 +37,9 @@ pub(crate) fn merge_snapshot(value: &mut Value, model: &model::ModelStore) -> Na
         value["writesEnabled"] = json!(false);
         value["autonomousEnabled"] = json!(false);
         value["connection"]["sendAvailable"] = json!(false);
+    }
+    if value["schemaVersion"] == 2 && value["phase"] == 3 {
+        value["model"] = model.metadata()?;
     }
     Ok(())
 }
@@ -89,11 +93,33 @@ async fn vesivo_call(app: tauri::AppHandle, request: ProductRequest) -> Value {
         graceful_quit(app.clone());
         return json!({"requestId":id,"revision":revision,"ok":true,"data":{"status":"quitting"}});
     }
+    if [
+        "model.save",
+        "model.delete",
+        "agent.policy.save",
+        "agent.policy.revoke",
+        "agent.takeover",
+        "tasks.control",
+        "connection.disconnect",
+        "connection.cancel",
+        "connection.confirmIdentity",
+        "connection.authorizeTools",
+        "data.deleteBodies",
+        "data.clearConfiguration",
+        "data.eraseAll",
+    ]
+    .contains(&request.method.as_str())
+        || request.method == "runtime.pause" && request.params["paused"] == true
+        || request.method == "agent.configure" && request.params["enabled"] == false
+    {
+        s.model.cancel_all();
+    }
     if s.sleeping.load(Ordering::SeqCst)
         && [
             "reading.run",
             "model.test",
             "connection.start",
+            "connection.authorizeTools",
             "connection.complete",
             "chats.discover",
         ]
@@ -176,6 +202,12 @@ async fn vesivo_call(app: tauri::AppHandle, request: ProductRequest) -> Value {
             _ => Err(NativeError::new("unsupported", "当前模型能力不可用。")),
         };
         let success = result.is_ok();
+        if request.method != "model.test" {
+            if let Err(e) = publish_model_metadata(&s.worker, &s.model) {
+                let _ = s.model.finish(&id, false);
+                return error_reply(&id, s.worker.revision.load(Ordering::SeqCst), e);
+            }
+        }
         let receipt = s.model.finish(&id, success);
         emit_snapshot(&app, &s);
         let revision = s.worker.revision.load(Ordering::SeqCst);
@@ -255,6 +287,9 @@ async fn vesivo_call(app: tauri::AppHandle, request: ProductRequest) -> Value {
             if let Err(e) = s.model.finish(&id, true) {
                 return error_reply(&id, s.worker.revision.load(Ordering::SeqCst), e);
             }
+            if let Err(e) = publish_model_metadata(&s.worker, &s.model) {
+                return error_reply(&id, s.worker.revision.load(Ordering::SeqCst), e);
+            }
         }
         if let Some(effect) = reply
             .get_mut("data")
@@ -307,6 +342,7 @@ pub(crate) fn graceful_quit(app: tauri::AppHandle) {
     let services = state.services.clone();
     std::thread::spawn(move || {
         if let Some(s) = services {
+            s.model.cancel_all();
             s.worker.stop();
         }
         std::thread::sleep(Duration::from_millis(50));
@@ -379,6 +415,7 @@ fn setup_services(app: &tauri::AppHandle) -> NativeResult<Services> {
         paused,
         sleeping: Arc::new(AtomicBool::new(false)),
     };
+    publish_model_metadata(&s.worker, &s.model)?;
     // Read persisted local status before creating the tray. This does not authorize
     // any CLI/account operation and prevents the first tray click using a stale default.
     let initial = s.worker.internal("snapshot", json!({}), None)?;
@@ -396,6 +433,20 @@ fn setup_services(app: &tauri::AppHandle) -> NativeResult<Services> {
     );
     lifecycle::register_power_notifications(&s);
     Ok(s)
+}
+fn publish_model_metadata(worker: &worker::Worker, model: &model::ModelStore) -> NativeResult<()> {
+    let fingerprint = model.fingerprint()?;
+    let metadata = fingerprint
+        .map(|f| json!({"fingerprint":f,"keyConfigured":true}))
+        .unwrap_or(Value::Null);
+    let reply = worker.internal("native.modelChanged", json!({"model":metadata}), None)?;
+    if reply["ok"] != true {
+        return Err(NativeError::new(
+            "process",
+            "模型配置已处理，但代理状态同步尚未完成。",
+        ));
+    }
+    Ok(())
 }
 
 pub fn run() {
@@ -435,6 +486,7 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("Vesivo native initialization failed");
     app.run(|app, event| match event {
+        tauri::RunEvent::Reopen { .. } => lifecycle::show_window(app),
         tauri::RunEvent::ExitRequested { api, .. } => {
             if !app.state::<HostState>().exiting.load(Ordering::SeqCst) {
                 api.prevent_exit();

@@ -6,17 +6,21 @@ const platformMessageId = value => typeof value === 'string' && /^om_[A-Za-z0-9_
 
 /** Exact user-approved writes only. There is deliberately no automatic write retry. */
 export class SendService {
-  constructor({ adapter, store, now = Date.now }) { Object.assign(this, { adapter, store, now }); }
+  constructor({ adapter, store, now = Date.now, validateDelegation }) { Object.assign(this, { adapter, store, now, validateDelegation }); }
 
   #authorization(operation) {
     if (operation.bodyDeleted || typeof operation.text !== 'string') throw new TypeError('Deleted message bodies cannot authorize a write');
     const auth = operation.authorization;
-    if (!auth || !present(auth.approvalId) || auth.approvedBy !== 'user' || auth.source !== 'user_config' || auth.identity !== 'user' ||
+    const exact = auth?.approvedBy === 'user' && auth?.source === 'user_config';
+    const delegated = auth?.approvedBy === 'policy' && auth?.source === 'policy_delegation' && present(auth.policyId) && Number.isSafeInteger(auth.policyVersion) &&
+      /^[a-f0-9]{64}$/.test(auth.parametersSha256 ?? '') && typeof this.validateDelegation === 'function';
+    if (!auth || !present(auth.approvalId) || (!exact && !delegated) || auth.identity !== 'user' ||
       auth.accountKey !== this.store.accountKey || auth.chatId !== operation.chatId || auth.text !== operation.text ||
       (auth.parentMessageId ?? null) !== operation.parentMessageId || auth.maxUses !== 1 || !Number.isFinite(Date.parse(auth.approvedAt)) ||
       Date.parse(auth.approvedAt) > this.now() || (auth.expiresAt !== undefined && (!Number.isFinite(Date.parse(auth.expiresAt)) || Date.parse(auth.expiresAt) <= this.now()))) {
       throw new TypeError('Exact, current, single-use user authorization required');
     }
+    if (delegated && this.validateDelegation(operation) !== true) throw new TypeError('Current delegated policy verification required');
   }
 
   prepare({ operationId, chatId, text, parentMessageId = null, authorization }) {
@@ -37,15 +41,15 @@ export class SendService {
     return this.#call(operation, true);
   }
 
-  async #call(operation, dryRun) {
+  async #call(operation, dryRun, signal) {
     try {
       return operation.parentMessageId
-        ? await this.adapter.replyText({ messageId: operation.parentMessageId, text: operation.text, uuid: operation.uuid, dryRun, replyInThread: false })
-        : await this.adapter.sendText({ chatId: operation.chatId, text: operation.text, uuid: operation.uuid, dryRun });
+        ? await this.adapter.replyText({ messageId: operation.parentMessageId, text: operation.text, uuid: operation.uuid, dryRun, replyInThread: false, signal })
+        : await this.adapter.sendText({ chatId: operation.chatId, text: operation.text, uuid: operation.uuid, dryRun, signal });
     } catch { return failure('process', 'Write adapter threw an exception', { resultUnknown: !dryRun }); }
   }
 
-  async dispatch(operationId) {
+  async dispatch(operationId, { signal } = {}) {
     const operation = this.store.getOperation(operationId);
     if (!operation) return failure('validation', 'Unknown logical operation');
     if (operation.status !== 'prepared') return failure('validation', 'Operation already dispatched or finalized; inspect and reconcile instead of resending', { data: operation, resultUnknown: ['sending', 'unknown'].includes(operation.status) });
@@ -55,7 +59,7 @@ export class SendService {
     // Verify that routing before consuming the one permitted send attempt.
     if (operation.parentMessageId) {
       let parent;
-      try { parent = await this.adapter.getMessage({ messageId: operation.parentMessageId }); }
+      try { parent = await this.adapter.getMessage({ messageId: operation.parentMessageId, signal }); }
       catch { return failure('network', 'Could not verify reply target; no send attempted'); }
       if (!parent?.ok) return parent ?? failure('protocol', 'No reply target verification response');
       if (parent.identity !== 'user' || parent.data?.message?.messageId !== operation.parentMessageId ||
@@ -66,8 +70,9 @@ export class SendService {
     // The awaited parent lookup may outlive the approved send window.
     try { this.#authorization(operation); }
     catch { return failure('permission', 'Exact send authorization is missing or expired'); }
+    if (signal?.aborted) return failure('process', 'Send was cancelled before dispatch');
     if (!this.store.beginSend(operationId)) return failure('validation', 'Operation is already being sent');
-    const result = await this.#call(operation, false);
+    const result = await this.#call(operation, false, signal);
     if (!result?.ok) {
       // An accepted CLI envelope can return an ID while lacking enough fields to
       // normalize/verify the complete message. Preserve that receipt privately;
@@ -89,7 +94,7 @@ export class SendService {
     return { ok: true, kind: 'success', identity: 'user', data: saved };
   }
 
-  async reconcile(operationId, { candidateMessageId, candidateApprovedByUser = false } = {}) {
+  async reconcile(operationId, { candidateMessageId, candidateApprovedByUser = false, signal } = {}) {
     const operation = this.store.getOperation(operationId);
     if (!operation) return failure('validation', 'Unknown logical operation');
     if (!['accepted', 'verified', 'unknown'].includes(operation.status)) return failure('validation', 'Operation is not eligible for reconciliation');
@@ -99,7 +104,7 @@ export class SendService {
       messageId = candidateMessageId;
     } else if (candidateMessageId && candidateMessageId !== messageId) return failure('validation', 'Candidate differs from the recorded platform message ID');
     let result;
-    try { result = await this.adapter.getMessage({ messageId }); }
+    try { result = await this.adapter.getMessage({ messageId, signal }); }
     catch { return failure('network', 'Message verification could not complete', { resultUnknown: true }); }
     if (!result?.ok) return result ?? failure('protocol', 'No verification response', { resultUnknown: true });
     const message = result.data?.message;

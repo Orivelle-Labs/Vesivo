@@ -96,6 +96,7 @@ pub struct ModelStore {
     db: Mutex<Connection>,
     vault: Arc<dyn Vault>,
     secret_gate: Mutex<()>,
+    pub(crate) calls: crate::agent_model::ModelCalls,
 }
 #[derive(serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -107,10 +108,10 @@ pub struct CredentialRequest {
     pub value: Option<String>,
 }
 #[derive(Clone)]
-struct Saved {
-    endpoint: String,
-    model: String,
-    account: String,
+pub(crate) struct Saved {
+    pub(crate) endpoint: String,
+    pub(crate) model: String,
+    pub(crate) account: String,
 }
 fn storage() -> NativeError {
     NativeError::new("storage", "无法保存本机模型配置，现有数据已保留。")
@@ -122,7 +123,7 @@ impl ModelStore {
             Arc::new(SystemVault::for_directory(data_dir)),
         )
     }
-    fn open_with_vault(db_path: &Path, vault: Arc<dyn Vault>) -> NativeResult<Self> {
+    pub(crate) fn open_with_vault(db_path: &Path, vault: Arc<dyn Vault>) -> NativeResult<Self> {
         if std::fs::symlink_metadata(db_path).is_ok_and(|m| m.file_type().is_symlink()) {
             return Err(storage());
         }
@@ -135,20 +136,26 @@ impl ModelStore {
         let version: u32 = db
             .pragma_query_value(None, "user_version", |r| r.get(0))
             .map_err(|_| storage())?;
-        if version > 2 {
+        if version > 3 {
             return Err(NativeError::new(
                 "storage",
                 "本机模型数据来自较新的 Vesivo，请使用对应版本打开。",
             ));
         }
-        db.execute_batch("PRAGMA secure_delete=ON; BEGIN IMMEDIATE; CREATE TABLE IF NOT EXISTS model_config(id INTEGER PRIMARY KEY CHECK(id=1), endpoint TEXT NOT NULL, model TEXT NOT NULL, key_account TEXT NOT NULL); CREATE TABLE IF NOT EXISTS model_credentials(account TEXT PRIMARY KEY, state TEXT NOT NULL CHECK(state IN ('pending','current','orphan'))); CREATE TABLE IF NOT EXISTS native_receipts(request_id TEXT PRIMARY KEY, method TEXT NOT NULL, status TEXT NOT NULL CHECK(status IN ('started','completed','failed'))); CREATE TABLE IF NOT EXISTS pending_credentials(attempt_id TEXT PRIMARY KEY); PRAGMA user_version=2; COMMIT;").map_err(|_|storage())?;
+        db.execute_batch("PRAGMA secure_delete=ON; BEGIN IMMEDIATE; CREATE TABLE IF NOT EXISTS model_config(id INTEGER PRIMARY KEY CHECK(id=1), endpoint TEXT NOT NULL, model TEXT NOT NULL, key_account TEXT NOT NULL); CREATE TABLE IF NOT EXISTS model_credentials(account TEXT PRIMARY KEY, state TEXT NOT NULL CHECK(state IN ('pending','current','orphan'))); CREATE TABLE IF NOT EXISTS native_receipts(request_id TEXT PRIMARY KEY, method TEXT NOT NULL, status TEXT NOT NULL CHECK(status IN ('started','completed','failed'))); CREATE TABLE IF NOT EXISTS pending_credentials(attempt_id TEXT PRIMARY KEY); CREATE TABLE IF NOT EXISTS model_generation(id INTEGER PRIMARY KEY CHECK(id=1), generation TEXT NOT NULL); PRAGMA user_version=3; COMMIT;").map_err(|_|storage())?;
+        db.execute(
+            "INSERT OR IGNORE INTO model_generation VALUES(1,?)",
+            [uuid::Uuid::new_v4().to_string()],
+        )
+        .map_err(|_| storage())?;
         Ok(Self {
             db: Mutex::new(db),
             vault,
             secret_gate: Mutex::new(()),
+            calls: Default::default(),
         })
     }
-    fn saved(&self) -> NativeResult<Option<Saved>> {
+    pub(crate) fn saved(&self) -> NativeResult<Option<Saved>> {
         self.db
             .lock()
             .unwrap_or_else(|e| e.into_inner())
@@ -167,7 +174,47 @@ impl ModelStore {
             .map_err(|_| storage())
     }
     pub fn metadata(&self) -> NativeResult<Value> {
-        Ok(self.saved()?.map(|s|json!({"protocol":"openai-chat-completions","endpoint":s.endpoint,"model":s.model,"keyConfigured":true,"keyHint":"已安全保存"})).unwrap_or(Value::Null))
+        let fingerprint = self.fingerprint()?;
+        Ok(self.saved()?.map(|s|json!({"protocol":"openai-chat-completions","endpoint":s.endpoint,"model":s.model,"keyConfigured":true,"keyHint":"已安全保存","fingerprint":fingerprint})).unwrap_or(Value::Null))
+    }
+    pub fn fingerprint(&self) -> NativeResult<Option<String>> {
+        let Some(saved) = self.saved()? else {
+            return Ok(None);
+        };
+        let generation: String = self
+            .db
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .query_row(
+                "SELECT generation FROM model_generation WHERE id=1",
+                [],
+                |r| r.get(0),
+            )
+            .map_err(|_| storage())?;
+        Ok(Some(format!(
+            "{:x}",
+            Sha256::digest(
+                serde_json::to_vec(&(saved.endpoint, saved.model, generation))
+                    .map_err(|_| storage())?
+            )
+        )))
+    }
+    pub(crate) fn inference_secret(
+        &self,
+        fingerprint: &str,
+    ) -> NativeResult<(Saved, Zeroizing<Vec<u8>>)> {
+        let _gate = self.secret_gate.lock().unwrap_or_else(|e| e.into_inner());
+        if self.fingerprint()?.as_deref() != Some(fingerprint) {
+            return Err(NativeError::new(
+                "conflict",
+                "模型配置已改变，请重新审阅当前策略。",
+            ));
+        }
+        let saved = self
+            .saved()?
+            .ok_or_else(|| NativeError::new("validation", "请先保存模型配置。"))?;
+        let key = Zeroizing::new(self.vault.get(&saved.account)?);
+        Ok((saved, key))
     }
     pub fn claim(&self, request_id: &str, method: &str) -> NativeResult<()> {
         let db = self.db.lock().unwrap_or_else(|e| e.into_inner());
@@ -203,6 +250,7 @@ impl ModelStore {
         Ok(())
     }
     pub fn save(&self, p: ModelSave) -> NativeResult<()> {
+        self.cancel_all();
         let _gate = self.secret_gate.lock().unwrap_or_else(|e| e.into_inner());
         let endpoint = validate_endpoint(&p.endpoint)?;
         if p.protocol != "openai-chat-completions" || p.model.trim().is_empty() {
@@ -254,6 +302,11 @@ impl ModelStore {
             let tx = db.transaction().map_err(|_| storage())?;
             tx.execute("INSERT INTO model_config(id,endpoint,model,key_account) VALUES(1,?,?,?) ON CONFLICT(id) DO UPDATE SET endpoint=excluded.endpoint,model=excluded.model,key_account=excluded.key_account",params![endpoint.as_str().trim_end_matches('/'),p.model.trim(),account]).map_err(|_|storage())?;
             tx.execute("UPDATE model_credentials SET state=CASE WHEN account=? THEN 'current' ELSE 'orphan' END",[&account]).map_err(|_|storage())?;
+            tx.execute(
+                "UPDATE model_generation SET generation=? WHERE id=1",
+                [uuid::Uuid::new_v4().to_string()],
+            )
+            .map_err(|_| storage())?;
             tx.commit().map_err(|_| storage())?;
             Ok(())
         })();
@@ -282,10 +335,12 @@ impl ModelStore {
         Ok(())
     }
     pub fn delete(&self) -> NativeResult<()> {
+        self.cancel_all();
         let _gate = self.secret_gate.lock().unwrap_or_else(|e| e.into_inner());
         self.delete_unlocked(false)
     }
     pub fn delete_all_local_secrets(&self) -> NativeResult<()> {
+        self.cancel_all();
         let _gate = self.secret_gate.lock().unwrap_or_else(|e| e.into_inner());
         self.delete_unlocked(true)
     }
@@ -617,6 +672,48 @@ mod tests {
             assert!(validate_endpoint(u).is_err());
         }
         drop(s);
+        std::fs::remove_dir_all(p).unwrap();
+    }
+    #[test]
+    fn schema_two_upgrade_preserves_configuration_secrets_and_nonreplay_receipts() {
+        let (p, s, v) = store();
+        s.save(config(
+            "https://models.example/v1",
+            Some("migration-private-key"),
+        ))
+        .unwrap();
+        s.claim("previous-started-operation", "model.save").unwrap();
+        drop(s);
+        let db = Connection::open(p.join("native.sqlite")).unwrap();
+        db.execute_batch("DROP TABLE model_generation; PRAGMA user_version=2;")
+            .unwrap();
+        drop(db);
+        let s = ModelStore::open_with_vault(&p.join("native.sqlite"), v.clone()).unwrap();
+        assert_eq!(s.metadata().unwrap()["model"], "test-model");
+        assert!(s.claim("previous-started-operation", "model.save").is_err());
+        assert_eq!(v.0.lock().unwrap().len(), 1);
+        let fingerprint = s.fingerprint().unwrap().unwrap();
+        drop(s);
+        let s = ModelStore::open_with_vault(&p.join("native.sqlite"), v).unwrap();
+        assert_eq!(
+            s.fingerprint().unwrap().as_deref(),
+            Some(fingerprint.as_str())
+        );
+        assert_eq!(
+            s.db.lock()
+                .unwrap()
+                .pragma_query_value(None, "user_version", |r| r.get::<_, u32>(0))
+                .unwrap(),
+            3
+        );
+        drop(s);
+        let db = Connection::open(p.join("native.sqlite")).unwrap();
+        db.execute_batch("PRAGMA user_version=4").unwrap();
+        drop(db);
+        assert!(
+            ModelStore::open_with_vault(&p.join("native.sqlite"), Arc::new(MemoryVault::default()))
+                .is_err()
+        );
         std::fs::remove_dir_all(p).unwrap();
     }
     #[test]

@@ -1,0 +1,18 @@
+<script setup lang="ts">
+import type { AgentBudget } from '../../shared/agent';
+const props = defineProps<{ modelValue: AgentBudget; prefix: string; disabled?: boolean }>();
+const emit = defineEmits<{ 'update:modelValue': [value: AgentBudget] }>();
+const fields: {key:keyof AgentBudget;label:string;min:number;max:number;step:number;unit?:number}[] = [
+  { key: 'maxModelCalls', label: '累计模型请求上限', min: 1, max: 200, step: 1 },
+  { key: 'maxToolCalls', label: '累计工具调用上限', min: 1, max: 400, step: 1 },
+  { key: 'maxTokens', label: '累计 token 预算', min: 2048, max: 2000000, step: 1 },
+  { key: 'maxDurationMs', label: '每任务运行上限（秒）', min: 1, max: 600, step: 1, unit: 1000 },
+  { key: 'maxWrites', label: '累计外部动作上限', min: 0, max: 100, step: 1 },
+  { key: 'maxFollowUps', label: '每任务跟进上限', min: 0, max: 20, step: 1 },
+  { key: 'followUpCooldownMs', label: '跟进最小间隔（分钟）', min: 1, max: 43200, step: 1, unit: 60000 },
+  { key: 'activeHoursStart', label: '跟进时段起始（本机小时）', min: 0, max: 23, step: 1 },
+  { key: 'activeHoursEnd', label: '跟进时段结束（本机小时）', min: 1, max: 24, step: 1 },
+];
+function update(key: keyof AgentBudget, event: Event, unit = 1) { const value = Number((event.target as HTMLInputElement).value) * unit; emit('update:modelValue', { ...props.modelValue, [key]: value }); }
+</script>
+<template><div class="vs-two-columns"><div v-for="field in fields" :key="field.key" class="vs-field"><label class="vs-label" :for="`${prefix}-${field.key}`">{{ field.label }}</label><input :id="`${prefix}-${field.key}`" class="vs-input" type="number" :value="modelValue[field.key] / (field.unit ?? 1)" :min="field.min" :max="field.max" :step="field.step" :disabled="disabled" required @input="update(field.key, $event, field.unit)"></div></div><p class="vs-field-help">模型、工具和外部动作按策略累计，失败与取消不退回已预留额度。token 按服务返回的实际 usage 记录；未返回时会保守占用预算，不估算费用。跟进时段在同一天内，结束小时须晚于起始小时；单任务另有模型轮数和工具次数上限。</p></template>

@@ -1,0 +1,26 @@
+{
+  "schemaVersion": 1,
+  "phase": 3,
+  "reviewedSources": [
+    "src/contracts.js",
+    "src/cli/adapter.js",
+    "src/cli/agent-adapter.mjs",
+    "src/state/store.js",
+    "src/messages/poller.js",
+    "src/messages/send-service.js",
+    "src/client/service.mjs",
+    "src/client/database.mjs",
+    "src/client/connection.mjs",
+    "src/client/provisioning.mjs",
+    "src/client/schema.mjs",
+    "src/client/native-credentials.mjs",
+    "src/client/native-model.mjs",
+    "src/client/agent-tools.mjs",
+    "src/client/worker.mjs",
+    "src/agent/schema.mjs",
+    "src/agent/database.mjs",
+    "src/agent/runtime.mjs"
+  ],
+  "externalTools": ["documents_search", "documents_read", "messages_reply", "calendar_free_busy", "calendar_create"],
+  "boundaries": ["fixed-user-identity", "owner-policy-per-effect", "native-only-model-key", "persistent-unknown-no-replay", "docx-allowlist", "owner-primary-calendar-only"]
+}

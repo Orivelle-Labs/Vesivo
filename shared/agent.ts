@@ -1,0 +1,20 @@
+/** Phase 3 product contract. IDs and decisions originate in trusted local runtime. */
+export type AgentAction = 'reply'|'search_documents'|'create_tasks'|'follow_up'|'calendar_read'|'calendar_create'|'calendar_invite';
+export type TaskStatus = 'queued'|'running'|'waiting_information'|'waiting_owner'|'paused'|'unknown'|'completed'|'failed'|'cancelled';
+export interface AgentBudget {maxModelCalls:number;maxToolCalls:number;maxTokens:number;maxDurationMs:number;maxWrites:number;maxFollowUps:number;followUpCooldownMs:number;activeHoursStart:number;activeHoursEnd:number}
+export interface AgentUsage {modelCalls:number;toolCalls:number;tokens:number;writes:number;unknownTokenReservations?:number;reportedPromptTokens?:number;reportedCompletionTokens?:number}
+export const DEFAULT_AGENT_BUDGET: AgentBudget = {maxModelCalls:20,maxToolCalls:40,maxTokens:20000,maxDurationMs:120000,maxWrites:6,maxFollowUps:2,followUpCooldownMs:60000,activeHoursStart:8,activeHoursEnd:22};
+export interface AgentPolicy {policyId:string;version:number;accountKey:string;chatId:string;enabled:boolean;revoked:boolean;takenOver:boolean;expiresAtMs:number;readGrantId:string;modelConsent:boolean;modelFingerprint:string;actions:AgentAction[];documentIds:string[];documentSources:Record<string,string>;disclosureDocumentIds:string[];calendarId:string|null;attendeeIds:string[];budget:AgentBudget;usage:AgentUsage;source:'owner_gui';createdAtMs:number}
+export type AgentPolicyInput = Pick<AgentPolicy,'chatId'|'enabled'|'expiresAtMs'|'readGrantId'|'modelConsent'|'actions'|'documentIds'|'documentSources'|'disclosureDocumentIds'|'calendarId'|'attendeeIds'|'budget'>;
+export interface TaskStep {stepId:string;name:string;status:string;startedAtMs:number;completedAtMs?:number;result?:unknown}
+export interface AgentTask {taskId:string;accountKey:string;chatId:string;businessKey:string;title:string;instruction:string;completionCriteria:string;source:{type:'owner_gui'|'message';messageIds:string[]};status:TaskStatus;reason:string|null;dueAtMs:number|null;createdAtMs:number;updatedAtMs:number;steps:TaskStep[];result:unknown;usage:AgentUsage;bodyDeleted?:boolean}
+export interface AgentMemory {memoryId:string;accountKey:string;chatId:string;text:string;kind:'owner_preference'|'fact'|'relationship';trust:'owner'|'third_party';source:{type:string;messageIds:string[];taskId?:string};allowedChatIds:string[];createdAtMs:number;updatedAtMs:number;expiresAtMs:number|null}
+export interface AgentApproval {approvalId:string;taskId:string;chatId:string;toolName:string;arguments:Record<string,unknown>;digest:string;policyId:string;policyVersion:number;expiresAtMs:number;status:'pending'|'approved'|'rejected'|'expired';reason:string}
+export interface AgentSnapshot {enabled:boolean;status:string;modelFingerprint:string|null;budget:AgentBudget;policies:AgentPolicy[];tasks:AgentTask[];memories:AgentMemory[];approvals:AgentApproval[]}
+export interface ModelToolCall {id:string;name:string;arguments:Record<string,unknown>}
+export interface ModelMessage {role:'system'|'user'|'assistant'|'tool';content:string|null;toolCalls?:ModelToolCall[];toolCallId?:string}
+export interface ModelTool {name:string;description:string;parameters:Record<string,unknown>}
+/** Private worker -> native. Endpoint/model/key cannot be overridden by this payload. */
+export interface AgentModelRequest {callId:string;taskId:string;accountKey:string;chatId:string;policyId:string;policyVersion:number;modelFingerprint:string;messages:ModelMessage[];tools:ModelTool[];maxOutputTokens:number;timeoutMs:number}
+export type AgentModelReply = {callId:string;ok:true;modelFingerprint:string;message:ModelMessage;usage:{promptTokens?:number;completionTokens?:number;totalTokens?:number}}|{callId:string;ok:false;error:{kind:string;message:string}};
+export const AGENT_TOOL_NAMES = ['documents_search','documents_read','messages_reply','tasks_create','tasks_update','tasks_wait','memory_search','memory_remember','calendar_free_busy','calendar_create'] as const;
