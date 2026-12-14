@@ -1,0 +1,20 @@
+{
+  "ok": true,
+  "evidenceType": "static",
+  "launched": false,
+  "nodeVersion": "v24.18.0",
+  "cliVersion": "1.0.100",
+  "resourceCount": 19,
+  "manifestDigest": "25b86f892c5879c0b6f5a22e2c7e2342ef54917e66c95f29059f8e9080f3b2ee",
+  "errors": [],
+  "architecture": "arm64",
+  "minimumSystemVersion": "15.0",
+  "checkedAt": "2026-11-23T09:44:06.588Z",
+  "sourceRevision": "3d46d4eb42d0ef4f5219a98741dbd2c85fb9e11a",
+  "buildStartedFrom": "3d46d4e",
+  "changeFromPriorArtifact": "UI quota accounting wording only; Rust and worker implementation unchanged.",
+  "nativeBinarySha256": "d55155e51649949b62662b71cb5ae6e4fb8ecd997c5a9d44125bf4cf6760e166",
+  "acceptanceNativeBinaryIdentical": true,
+  "acceptanceResourcesIdentical": true,
+  "deliveryHasTestEnvironment": false
+}

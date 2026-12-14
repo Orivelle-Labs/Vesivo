@@ -158,7 +158,8 @@ export class FeishuCli {
       return fail('auth', { status: typeof u.status === 'string' ? u.status : 'missing' });
     }
     if (!id(u.openId, 'ou_') || raw.brand !== 'feishu') return fail('auth');
-    return ok({ appId: raw.appId, brand: raw.brand, userOpenId: u.openId, status: u.status, scopes: typeof u.scope === 'string' ? u.scope.split(/\s+/).filter(Boolean) : [], expiresAt: u.expiresAt ?? null, refreshExpiresAt: u.refreshExpiresAt ?? null, refreshTokenPresent: typeof u.refreshExpiresAt === 'string' && !!u.refreshExpiresAt, tokenType: raw.tokenType ?? null, configInstance: this.configInstance });
+    return ok({ appId: raw.appId, brand: raw.brand, userOpenId: u.openId, status: u.status, scopes: typeof u.scope === 'string' ? u.scope.split(/\s+/).filter(Boolean) : [], expiresAt: u.expiresAt ?? null, refreshExpiresAt: u.refreshExpiresAt ?? null, refreshTokenPresent: typeof u.refreshExpiresAt === 'string' && !!u.refreshExpiresAt, tokenType: raw.tokenType ?? null, configInstance: this.configInstance,
+      ...Object.fromEntries(['dpopKeyStatus','dpopKeyProvider','dpopKeySecurityLevel'].filter(k=>typeof raw[k]==='string'&&/^[A-Za-z0-9_.-]{1,64}$/.test(raw[k])).map(k=>[k,raw[k]])) });
   }
 
   authStatus({ signal } = {}) { return this.#invoke(['auth', 'status', '--json'], undefined, { status: true, signal }); }
@@ -169,7 +170,10 @@ export class FeishuCli {
     const info = await this.#api('GET', '/open-apis/authen/v1/user_info', { signal });
     if (!info.ok) return info;
     if (info.data.open_id !== status.data.userOpenId || typeof info.data.tenant_key !== 'string' || !info.data.tenant_key) return fail('protocol');
-    return ok({ userOpenId: info.data.open_id, tenantId: info.data.tenant_key, appId: status.data.appId, configInstance: this.configInstance, brand: 'feishu', refreshTokenPresent: status.data.refreshTokenPresent, refreshExpiresAt: status.data.refreshExpiresAt, scopes: status.data.scopes });
+    return ok({ userOpenId: info.data.open_id, tenantId: info.data.tenant_key, appId: status.data.appId, configInstance: this.configInstance, brand: 'feishu', refreshTokenPresent: status.data.refreshTokenPresent, refreshExpiresAt: status.data.refreshExpiresAt, scopes: status.data.scopes,
+      ...(typeof info.data.name === 'string' ? { displayName: info.data.name.slice(0, 100) } : {}),
+      accessExpiresAt: status.data.expiresAt, tokenType: status.data.tokenType,
+      ...Object.fromEntries(['dpopKeyStatus','dpopKeyProvider','dpopKeySecurityLevel'].filter(k=>typeof status.data[k]==='string').map(k=>[k,status.data[k]])) });
   }
 
   async listChats({ chatType, pageSize = 50, pageToken, signal } = {}) {

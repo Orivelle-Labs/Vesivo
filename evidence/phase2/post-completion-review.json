@@ -1,0 +1,86 @@
+{
+  "schemaVersion": 1,
+  "phase": 2,
+  "evidenceType": "post_completion_review",
+  "status": "passed",
+  "checkedAt": "2026-11-23T10:14:21.395Z",
+  "baseRevision": "a2c20375a826d08f39b446e5ad7dd43b79434f54",
+  "sourceRevision": "78077f7e46c884f311086315b20949e9c6f3ff18",
+  "finding": {
+    "id": "R2-11",
+    "status": "fixed",
+    "implementation": "phase1_prompt_review",
+    "reviewer": "root",
+    "independentOfImplementation": true,
+    "regression": {
+      "oldImplementationFailed": true,
+      "newImplementation": {
+        "tests": 5,
+        "passed": 5,
+        "failed": 0
+      },
+      "cases": [
+        "pause",
+        "sleep",
+        "deleteBodies",
+        "eraseAll"
+      ]
+    }
+  },
+  "checks": {
+    "sourceOffline": {
+      "command": "node --test --test-reporter=spec test/cli/*.test.js test/state/*.test.js test/validation/*.test.mjs test/phase2/*.test.mjs",
+      "tests": 154,
+      "passed": 154,
+      "failed": 0,
+      "cancelled": 0,
+      "skipped": 0,
+      "phase1": 91,
+      "phase2": 63
+    },
+    "build": {
+      "command": "npm run tauri -- build --bundles app --no-sign --ci -- --locked",
+      "typecheckPassed": true,
+      "frontendProductionPassed": true,
+      "releaseAppPassed": true,
+      "cargoOffline": true,
+      "signing": false
+    },
+    "patchedBundle": {
+      "evidenceType": "static",
+      "ok": true,
+      "launched": false,
+      "path": "/Users/morton.li/Information Technology/Development/sub2api/.worktrees/vesivo-phase2-discovery-cancellation/.local/deliverables/Vesivo.app",
+      "architecture": "arm64",
+      "minimumSystemVersion": "15.0",
+      "resourceCount": 19,
+      "manifestDigest": "f2c5ba1bfedd0af2cecb9403f3a1d10c1d930c534ffddf23ad45413ab2376bbd",
+      "nativeBinarySha256": "331e1640f59f3d1c9274ebf0e6da8ce8b7df6116bbba228d59ad44dfaaa31d54",
+      "workerSourcesChecked": 11,
+      "workerSourcesMatch": true
+    },
+    "packagedWorker": {
+      "evidenceType": "offline",
+      "tests": 3,
+      "passed": 3,
+      "failed": 0,
+      "runtime": "bundled Node24.18.0",
+      "source": "patched app bundled worker",
+      "guiLaunched": false
+    }
+  },
+  "realOperations": {
+    "feishuProductCalls": 0,
+    "messageReads": 0,
+    "messageWrites": 0,
+    "calendarWrites": 0,
+    "remoteModelCalls": 0,
+    "keychainOperations": 0
+  },
+  "limitations": [
+    "No patched GUI launch or new native lifecycle observation was performed.",
+    "Original native/Keychain/Feishu evidence remains tied to its historical artifacts.",
+    "All previous finite account grants remain closed.",
+    "Original phase-two offline-run.json remains the historical 58-test receipt."
+  ]
+}

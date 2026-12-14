@@ -1,10 +1,11 @@
 import { DatabaseSync } from 'node:sqlite';
 import { mkdirSync, chmodSync, openSync, closeSync, writeFileSync, readFileSync, unlinkSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
-import { randomUUID } from 'node:crypto';
+import { randomUUID, createHash } from 'node:crypto';
 import { bindingKey } from '../contracts.js';
 
 const clone = value => JSON.parse(JSON.stringify(value));
+const bodyDigest = text => createHash('sha256').update(text).digest('hex');
 const integer = value => Number.isSafeInteger(value) && value >= 0;
 const required = (value, label) => {
   if (typeof value !== 'string' || !value.trim()) throw new TypeError(`${label} required`);
@@ -155,7 +156,8 @@ export class StateStore {
     const known = this.db.prepare("SELECT operation_json FROM operations WHERE account_key=? AND platform_message_id=? AND status IN ('accepted','verified')").get(this.accountKey, message.messageId);
     const expected = known ? JSON.parse(known.operation_json) : null;
     if (expected && message.sender.id === this.binding.userOpenId && message.sender.type === 'user' &&
-      message.chatId === expected.chatId && message.msgType === 'text' && message.text === expected.text &&
+      message.chatId === expected.chatId && message.msgType === 'text' &&
+      (expected.bodyDeleted ? expected.contentSha256 === (message.bodyDeleted ? message.contentSha256 : typeof message.text === 'string' ? bodyDigest(message.text) : null) : message.text === expected.text) &&
       (message.parentId || null) === expected.parentMessageId) return 'agent_echo';
     return message.sender.id === this.binding.userOpenId && message.sender.type === 'user' ? 'self_unattributed' : 'peer';
   }
@@ -167,7 +169,7 @@ export class StateStore {
       // Source attribution may change after a late send receipt is reconciled.
       // Keep the stored baseline flag, but never project a self/agent/system event
       // as a reply candidate solely because it was first seen during an increment.
-      return { ...message, baseline: Boolean(row.baseline), eligibleForReply: Boolean(row.eligible_for_reply) && source === 'peer', firstSeenMs: row.first_seen_ms, source };
+      return { ...message, baseline: Boolean(row.baseline), eligibleForReply: !message.bodyDeleted && Boolean(row.eligible_for_reply) && source === 'peer', firstSeenMs: row.first_seen_ms, source };
     });
   }
 

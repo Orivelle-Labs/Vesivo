@@ -1,0 +1,72 @@
+{
+  "schemaVersion": 1,
+  "phase": 2,
+  "recordedAt": "2026-11-23T08:28:44.933Z",
+  "status": "passed",
+  "records": [
+    {
+      "id": "phase1.regression",
+      "evidenceType": "offline",
+      "command": "npm test",
+      "counts": {
+        "tests": 91,
+        "passed": 91,
+        "failed": 0,
+        "skipped": 0
+      },
+      "executedOn": "2026-11-23",
+      "observation": "Original phase-one contracts executed after the reused adapter/store changes; later phase-two-only classification changes do not change this suite."
+    },
+    {
+      "id": "phase1.strictGate",
+      "evidenceType": "static",
+      "command": "node tools/acceptance.mjs --gate",
+      "gatePassed": true,
+      "executedOn": "2026-11-23",
+      "observation": "Original strict gate passed; historical phase-one evidence was not rewritten."
+    },
+    {
+      "id": "frontend.production",
+      "evidenceType": "static",
+      "command": "npm run tauri -- build --bundles app --no-sign --ci -- --locked",
+      "sourceRevision": "3d46d4eb42d0ef4f5219a98741dbd2c85fb9e11a",
+      "typecheckPassed": true,
+      "viteProductionBuildPassed": true,
+      "mockFallback": false,
+      "devServerStarted": false,
+      "observation": "beforeBuildCommand executed vue-tsc and Vite production build; 690 modules transformed."
+    },
+    {
+      "id": "native.build",
+      "evidenceType": "static",
+      "sourceRevision": "3d46d4eb42d0ef4f5219a98741dbd2c85fb9e11a",
+      "releaseBuildPassed": true,
+      "architecture": "arm64",
+      "minimumSystemVersion": "15.0",
+      "bundles": [
+        "app"
+      ],
+      "signing": "Skipped by explicit --no-sign; signing/notarization/distribution remain phase four."
+    },
+    {
+      "id": "native.tests",
+      "evidenceType": "offline",
+      "command": "cargo test --locked --manifest-path src-tauri/Cargo.toml -- --nocapture",
+      "counts": {
+        "tests": 11,
+        "passed": 11,
+        "failed": 0,
+        "ignored": 0
+      },
+      "executedOn": "2026-11-23",
+      "nativeImplementationRevision": "050354ac5e446ad6013f7f3251308f43349ec85e",
+      "observation": "Includes actual owned process-group/TERM-resistant child cleanup and actual loopback HTTP request/no-redirect checks. Memory vault replaces Keychain in these tests. Native Rust source unchanged after this tested implementation."
+    }
+  ],
+  "limitations": [
+    "Compilation/static bundle inspection does not establish real GUI launch.",
+    "Native HTTP fixture and secure-memory tests are not real remote model or Keychain acceptance."
+  ],
+  "actualGuiEvidence": "evidence/phase2/model-session.json",
+  "updatedAt": "2026-11-23T09:46:07.845Z"
+}

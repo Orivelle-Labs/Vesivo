@@ -1,0 +1,78 @@
+{
+  "schemaVersion": 1,
+  "phase": 2,
+  "recordedAt": "2026-11-23T09:36:21.983Z",
+  "status": "passed_existing_restore_and_restart",
+  "sources": [
+    "native",
+    "feishu"
+  ],
+  "observedBy": "Root actual native GUI and private persistence inspection; no account data shared with agents",
+  "scope": {
+    "identityMaximum": 4,
+    "discoveryMaximumPagesPerKind": 10,
+    "messagePermission": false,
+    "sendingPermission": false,
+    "normalOfficialCredentialRenewalAllowed": true
+  },
+  "completedOperations": {
+    "identityChecks": 4,
+    "discoveryPages": {
+      "p2p": 1,
+      "group": 1
+    },
+    "explicitListMessageCalls": 0,
+    "messageWrites": 0,
+    "newApplicationRegistrations": 0,
+    "logoutOrRevoke": 0
+  },
+  "reservedButNotExecuted": {
+    "identityChecks": 0
+  },
+  "observed": {
+    "restoredThroughNativeGui": true,
+    "existingConfigurationReferencesOnly": true,
+    "personalIdentityMatchedExistingReference": true,
+    "displayedIdentityAndCapabilities": true,
+    "requiredReadScopesMissing": 0,
+    "grantedScopesCount": 7,
+    "dpopStatus": "available",
+    "p2pMetadataRows": 50,
+    "groupMetadataRows": 50,
+    "p2pHasMore": true,
+    "groupHasMore": true,
+    "listComplete": false,
+    "selectedChats": 0,
+    "readingGrants": 0,
+    "messageWindows": 0,
+    "messageRecordsImported": 0,
+    "modelRemoteRequests": 0,
+    "connectionGuiRestoreCount": 2,
+    "persistedMetadataDisplayedAfterRestart": true,
+    "sameBindingAfterRestart": true
+  },
+  "finalBuildRecovery": {
+    "status": "passed",
+    "realRecoverySourceRevision": "aab33ba09a38438654c42e6ef1c98eaed8d8af32",
+    "sameBinding": true,
+    "identityVerified": true,
+    "scopeMissingCount": 0,
+    "selectionAndQuotaPreserved": true,
+    "subsequentChange": "5f407da clears the obsolete success prompt; independently covered by full/partial-scope actual ClientService regression. No fifth real identity request.",
+    "latestArtifactSourceRevision": "3d46d4eb42d0ef4f5219a98741dbd2c85fb9e11a",
+    "latestArtifactStartupMadeNoAccountCalls": true
+  },
+  "limitations": [
+    "Existing personal authorization recovery is not a new-user or organization onboarding test.",
+    "Only the first page of each chat kind was fetched; neither list is complete.",
+    "The 4 identity product operations each called user_info after local auth status. Official CLI internal credential renewal network traffic was not independently packet-counted.",
+    "No contacts, account identifiers, tokens, one-time URLs, raw stdout/stderr or chat content are included in this public receipt."
+  ],
+  "knownReadApiOperations": {
+    "userInfo": 4,
+    "listChats": 2,
+    "listMessages": 0
+  },
+  "operationCounting": "Four user-info commands and two chat-list commands are known product API operations, not packet/HTTP-attempt counts; official CLI internal credential/network interactions were not independently traced.",
+  "updatedAt": "2026-11-23T09:49:09.891Z"
+}
