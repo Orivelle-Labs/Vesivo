@@ -57,7 +57,7 @@ const globalStatus = computed(() => {
   if (p.modelFingerprint !== client.snapshot?.model?.fingerprint) return '模型已变更，请重新审阅';
   if (!p.enabled || !p.modelConsent) return '已停用';
   if (!client.snapshot?.agent.enabled) return '已保存 · 代理未启用';
-  if (client.snapshot.runtime.paused) return '已保存 · 全局暂停';
+  if (client.snapshot.runtime.paused) return '已保存 · 全部停止';
   if (!globalGrant.value || !activeGrant(globalGrant.value)) return '仅限单独获准读取的会话';
   return '有效至 ' + formatTime(p.expiresAtMs);
 });
@@ -125,7 +125,7 @@ const messagesLoaded = ref(false);
 let messageGeneration = 0;
 const grantOpen = ref(false);
 const grantTarget = ref<Chat | null>(null);
-const grantTitle = computed(() => grantTarget.value ? '单独读取 · ' + grantTarget.value.name : '全局读取权限');
+const grantTitle = computed(() => grantTarget.value ? '单独读取 · ' + grantTarget.value.name : '收集范围');
 const earliest = ref('');
 const expires = ref('');
 const maxWindows = ref(2);
@@ -239,7 +239,7 @@ async function grant() {
   const result = await client.call('reading.grant', { scope: target ? 'chat' : 'global', chatIds: target ? [target.chatId] : [],
     earliestReadSec: start, expiresAtMs: end, maxWindowsPerChat: maxWindows.value, maxMessagesPerWindow: maxMessages.value,
     maxRequestsPerWindow: maxRequests.value, minIntervalMs: intervalSeconds.value * 1000 });
-  if (result) { grantOpen.value = false; client.notify(target ? '已单独设置读取权限。' : '全局读取权限已保存。'); }
+  if (result) { grantOpen.value = false; client.notify(target ? '已单独设置读取权限。' : '收集范围已保存。'); }
 }
 async function setReadMode(readMode: 'inherit' | 'off') {
   const result = await updateChat({ readMode, actions: {}, expiresAtMs: null, decision: 'allowed' });
@@ -281,7 +281,7 @@ const sourceLabels: Record<string, string> = { peer: '对方', self_unattributed
   <div v-if="client.chatSyncError" class="vs-inline-notice" role="alert">{{ client.chatSyncError }}</div>
   <section class="vs-panel vs-conversation-defaults" aria-label="全局设置">
     <div class="vs-row-title">
-      <div><strong>{{ inboxOn ? '自动收信 · ' + formatTime(globalGrant!.expiresAtMs) + ' 到期' : '全局读取权限' }}</strong>
+      <div><strong>{{ inboxOn ? '收集 · ' + formatTime(globalGrant!.expiresAtMs) + ' 到期' : '收集范围' }}</strong>
         <p v-if="inboxOn">{{ inboxStatus }}</p>
         <p v-else-if="globalGrant && activeGrant(globalGrant)">{{ readCount }} 个会话 · 每个限读 {{ globalGrant.maxWindowsPerChat }} 次</p>
         <p v-else>{{ globalGrant ? '已到期' : '未设置' }} · 适用于当前和新增会话</p>
@@ -293,8 +293,8 @@ const sourceLabels: Record<string, string> = { peer: '对方', self_unattributed
       </div>
     </div>
     <div class="vs-row-title">
-      <div><strong>{{ globalPolicy?.draftOnly ? '自动起草 · 逐条确认发送' : '全局自动执行策略' }}</strong>
-        <p>{{ globalPolicy ? globalStatus : globalGrant && activeGrant(globalGrant) ? '未设置' : '先设置全局读取权限' }}</p>
+      <div><strong>{{ globalPolicy?.draftOnly ? '处理 · 仅回复私聊和群内 @ 我' : '全局自动执行策略' }}</strong>
+        <p>{{ globalPolicy ? globalStatus : globalGrant && activeGrant(globalGrant) ? '未设置' : '先设置收集范围' }}</p>
       </div>
       <div class="vs-default-actions">
         <button v-if="globalPolicy" type="button" class="vs-text-action" :disabled="client.busy"
@@ -366,7 +366,7 @@ const sourceLabels: Record<string, string> = { peer: '对方', self_unattributed
             <h2>读取权限</h2>
             <span class="vs-chip neutral">{{ selectedChat.readMode === 'off' ? '已禁止' : localRead ? '单独设置' : '跟随全局' }}</span>
           </div>
-          <p v-if="!activeGrants.length" class="vs-field-help">{{ selectedChat.readMode === 'off' ? '此会话不读取消息。' : localRead ? '单独许可已失效或未设置。' : '全局读取权限未生效。' }}</p>
+          <p v-if="!activeGrants.length" class="vs-field-help">{{ selectedChat.readMode === 'off' ? '此会话不读取消息。' : localRead ? '单独许可已失效或未设置。' : '收集范围未生效。' }}</p>
           <div v-for="g in activeGrants" :key="g.grantId">
             <p class="vs-field-help">有效至 {{ formatTime(g.expiresAtMs) }} · 每次最多 {{ g.maxMessagesPerWindow }} 条</p>
             <div v-for="usage in g.usage.filter(u => u.chatId === activeId)" :key="usage.chatId" class="vs-grant-usage">
@@ -419,7 +419,7 @@ const sourceLabels: Record<string, string> = { peer: '对方', self_unattributed
   <PolicyDialog :open="globalPolicyOpen" chat-id="" global @update:open="globalPolicyOpen = $event" />
   <Modal :open="inboxOpen" title="自动收信" description="从现在起 24 小时，轮询未排除的个人私聊和普通群。单独设置优先。" @update:open="inboxOpen = $event">
     <form @submit.prevent="startInbox">
-      <p class="vs-field-help">新消息保存在本机。优先检查活跃会话，每个会话至少间隔 30 秒，每次最多 100 条。全局暂停或退出后停止。</p>
+      <p class="vs-field-help">新消息保存在本机。优先检查活跃会话，每个会话至少间隔 30 秒，每次最多 100 条。全部停止或退出后停止。</p>
       <label class="vs-consent"><input v-model="drafts" type="checkbox" :disabled="!client.canRunAgent" aria-label="自动起草回复"><span>启用自动起草，发送前逐条确认</span></label>
       <p v-if="!client.canRunAgent" class="vs-field-help">连接模型后可自动起草。</p>
       <p v-else-if="drafts" class="vs-field-help">将必要的来信、上下文和偏好发给 {{ client.modelLabel }}。使用默认预算，仅起草回复。</p>

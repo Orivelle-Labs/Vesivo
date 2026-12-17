@@ -20,7 +20,7 @@ export interface CodexModelConfig extends ModelBase {protocol:'codex-app-server'
 export type ModelConfig = ApiModelConfig | CodexModelConfig;
 export interface CodexInstallation {installationId:string;displayName:string;executablePath:string}
 export interface CodexInspection {installationId:string;executablePath:string;version:string;authState:'chatgpt'|'api_key'|'signed_out';compatible:boolean;profile:CodexProfile;authenticationSource?:CodexAuthenticationSource;models:{id:string;name:string;isDefault:boolean}[];inspectionId:string|null;expiresAtMs:number;reason:string|null;instructionSources:CodexInstructionSource[]}
-export interface ClientSnapshot {schemaVersion:2;revision:number;phase:3;autonomousEnabled:boolean;writesEnabled:boolean;runtime:{inbox?:{lastReadMs:number|null;lastDiscoveryMs:number|null;error:string|null;recentIds:{p2p:string[];group:string[]}};status:string;paused:boolean;sleeping:boolean;activeReads:number;nodeVersion:string;cliVersion:string;externalProfile:ExternalProfileStatus};connection:Connection;chats:Chat[];readGrants:ReadGrant[];preferences:{appearance:Appearance;defaultMarker:boolean};data:{messageCount:number;bodyCount:number;operationCount:number;unknownCount:number;taskCount:number;memoryCount:number};model:ModelConfig|null;agent:AgentSnapshot}
+export interface ClientSnapshot {schemaVersion:2;revision:number;phase:3;autonomousEnabled:boolean;writesEnabled:boolean;runtime:{inbox?:{lastReadMs:number|null;lastDiscoveryMs:number|null;error:string|null;recentIds:{p2p:string[];group:string[]}};status:string;paused:boolean;sleeping:boolean;activeReads:number;nodeVersion:string;cliVersion:string;externalProfile:ExternalProfileStatus};connection:Connection;chats:Chat[];readGrants:ReadGrant[];preferences:{appearance:Appearance;defaultMarker:boolean};data:{messageCount:number;bodyCount:number;operationCount:number;unknownCount:number;taskCount:number;workCount?:number;memoryCount:number};model:ModelConfig|null;agent:AgentSnapshot}
 export interface MessageView {messageId:string;chatId:string;createTimeMs:number;msgType:string;text?:string;baseline:boolean;source:string;eligibleForReply:boolean;bodyDeleted?:boolean}
 export interface WikiDocumentResolution {documentId:string;sourceUrl:string;sourceType:'wiki';nodeToken:string;title:string}
 /** Native memory only; never contains an authorization URL, path, code or attempt identifier. */
@@ -92,6 +92,8 @@ export interface MethodMap {
   'tasks.update': {taskId:string;title:string;dueAtMs:number|null;completionCriteria:string};
   'tasks.control': {taskId:string;action:'pause'|'resume'|'cancel'|'complete'};
   'tasks.get': {taskId:string};
+  'tasks.inbox': {taskId:string;version:number;action:'answer'|'dismiss'|'save';note:string};
+  'tasks.work': {offset?:number;limit?:number};
   'tasks.list': {offset?:number;limit?:number};
   'memory.list': {offset?:number;limit?:number};
   'approvals.decide': {approvalId:string;decision:'approve'|'reject';replyText?:string;review?:boolean};

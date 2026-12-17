@@ -421,7 +421,17 @@ fn validate_agent(method: &str, p: &Value) -> NativeResult<()> {
             fields(p, &["taskId"])?;
             ensure(p["taskId"].as_str().is_some_and(valid_id))?;
         }
-        "tasks.list" | "memory.list" => {
+        "tasks.inbox" => {
+            fields(p, &["taskId", "version", "action", "note"])?;
+            ensure(p["taskId"].as_str().is_some_and(valid_id)
+                && p["version"].is_u64()
+                && match p["action"].as_str() {
+                    Some("answer") => text(&p["note"], 1000),
+                    Some("save" | "dismiss") => p["note"] == "",
+                    _ => false,
+                })?;
+        }
+        "tasks.work" | "tasks.list" | "memory.list" => {
             let p: Operations = decode(p)?;
             ensure(
                 p.limit.is_none_or(|v| (1..=100).contains(&v))
@@ -740,6 +750,7 @@ pub fn validate_request(r: &ProductRequest) -> NativeResult<()> {
         "data.operations",
         "tasks.get",
         "tasks.list",
+        "tasks.work",
         "memory.list",
         "app.quit",
     ]

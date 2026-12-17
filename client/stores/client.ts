@@ -90,7 +90,7 @@ export const useClientStore = defineStore('client', () => {
     if (runtime.paused) return '全部活动已暂停';
     if (!feishuReady.value) return '等待飞书连接';
     if (runtime.activeReads > 0) return '正在读取消息';
-    if (!snapshot.value?.agent.enabled) return '自主代理未启用';
+    if (!snapshot.value?.agent.enabled) return runtime.inbox ? '仅收集 · 处理已暂停' : '自主代理未启用';
     if (!canRunAgent.value) return '模型未就绪，代理已停止';
     const task = snapshot.value.agent.tasks.find(task => task.status === 'running');
     if (task) return taskActivity(task);
@@ -153,7 +153,7 @@ export const useClientStore = defineStore('client', () => {
     if (startsConnection || method === 'connection.cancel' || method === 'connection.disconnect') guidedSession.value = null;
     const requestId = crypto.randomUUID();
     const credentialCommand = method === 'model.credential.check' || method === 'model.credential.cancel';
-    const readsOnly = ['snapshot', 'connection.authDiagnostics', 'data.messages', 'data.operations', 'tasks.get', 'tasks.list', 'memory.list'].includes(method);
+    const readsOnly = ['snapshot', 'connection.authDiagnostics', 'data.messages', 'data.operations', 'tasks.get', 'tasks.list', 'tasks.work', 'memory.list'].includes(method);
     const alias = snapshot.value?.connection.accountAlias;
     const accountBound = /^(reading\.|chats\.|agent\.|tasks\.|memory\.|approvals\.|documents\.)/.test(method);
     pending.value = [...pending.value, method];

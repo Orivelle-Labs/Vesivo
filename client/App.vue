@@ -7,7 +7,7 @@ import { useClientStore } from './stores/client';
 
 const client = useClientStore();
 const route = useRoute();
-const routes = [{ name: 'overview', path: '/', label: '代理概览', icon: 'overview' },
+const routes = [{ name: 'overview', path: '/', label: '收件箱', icon: 'overview' },
   { name: 'conversations', path: '/conversations', label: '会话', icon: 'messages' },
   { name: 'tasks', path: '/tasks', label: '任务', icon: 'tasks' },
   { name: 'memory', path: '/memory', label: '记忆', icon: 'brain' }];
@@ -31,7 +31,7 @@ onBeforeUnmount(() => { systemTheme.removeEventListener('change', applyAppearanc
         <div class="vs-traffic" data-tauri-drag-region aria-hidden="true"></div>
         <div class="vs-brand" data-tauri-drag-region><span class="vs-brand-symbol"><Icon name="waypoints" /></span><span>Vesivo</span></div>
         <nav class="vs-nav" aria-label="主导航">
-          <RouterLink v-for="item in routes" :key="item.name" :to="item.path" class="vs-nav-item" :class="{ 'is-active': route.name === item.name }" :aria-current="route.name === item.name ? 'page' : undefined"><Icon :name="item.icon" /><span>{{ item.label }}</span><span v-if="item.name === 'conversations' && client.newChats.length" class="vs-nav-count">{{ client.newChats.length }}</span><span v-if="item.name === 'tasks'" class="vs-nav-count">{{ client.snapshot?.data.taskCount ?? 0 }}</span></RouterLink>
+          <RouterLink v-for="item in routes" :key="item.name" :to="item.path" class="vs-nav-item" :class="{ 'is-active': route.name === item.name }" :aria-current="route.name === item.name ? 'page' : undefined"><Icon :name="item.icon" /><span>{{ item.label }}</span><span v-if="item.name === 'overview' && client.pendingApprovals.length" class="vs-nav-count">{{ client.pendingApprovals.length }}</span><span v-if="item.name === 'conversations' && client.newChats.length" class="vs-nav-count">{{ client.newChats.length }}</span><span v-if="item.name === 'tasks'" class="vs-nav-count">{{ client.snapshot?.data.workCount ?? 0 }}</span></RouterLink>
         </nav>
         <div class="vs-side-bottom">
           <button class="vs-connection" type="button" @click="client.connectionOpen = true"><span class="vs-platform-symbol"><Icon name="send" /></span><span><strong>飞书</strong><small>{{ client.feishuReady ? client.snapshot?.connection.displayName || client.connectionLabel : client.connectionLabel }}</small></span><span class="vs-dot" :class="{ 'is-inactive': !client.feishuReady }"></span></button>
@@ -40,7 +40,15 @@ onBeforeUnmount(() => { systemTheme.removeEventListener('change', applyAppearanc
         </div>
       </aside>
       <div class="vs-main">
-        <header class="vs-toolbar" data-tauri-drag-region><div class="vs-breadcrumb"><span>个人工作空间</span><Icon name="chevron" /><strong>{{ route.meta.title }}</strong></div><div class="vs-toolbar-end"><span class="vs-local-status"><Icon name="monitor" />本机运行</span><button class="vs-button vs-button-small" :disabled="!client.snapshot || client.isPending('runtime.pause') || (client.snapshot.runtime.paused && !client.feishuReady)" type="button" @click="client.call('runtime.pause', { paused: !client.snapshot?.runtime.paused })"><Icon :name="client.snapshot?.runtime.paused ? 'play' : 'pause'" /><span>{{ client.snapshot?.runtime.paused ? '继续活动' : '全局暂停' }}</span></button></div></header>
+        <header class="vs-toolbar" data-tauri-drag-region><div class="vs-breadcrumb"><span>个人工作空间</span><Icon name="chevron" /><strong>{{ route.meta.title }}</strong></div><div class="vs-toolbar-end">
+          <span v-if="!client.snapshot?.runtime.paused && client.snapshot?.runtime.inbox && client.feishuReady" class="vs-local-status"><span class="vs-dot"></span>{{ client.snapshot.runtime.inbox.error || '收集中' }}</span>
+          <button v-if="!client.snapshot?.runtime.paused && client.snapshot?.agent.policies?.length" class="vs-button vs-button-small" :disabled="client.isPending('agent.configure') || (!client.snapshot.agent.enabled && !client.canRunAgent)" type="button" @click="client.call('agent.configure', { enabled: !client.snapshot.agent.enabled })">
+            <Icon :name="client.snapshot.agent.enabled ? 'pause' : 'play'"/>{{ client.snapshot.agent.enabled ? '暂停处理' : '继续处理' }}
+          </button>
+          <button class="vs-button vs-button-small" :disabled="!client.snapshot || client.isPending('runtime.pause') || (client.snapshot.runtime.paused && !client.feishuReady)" type="button" @click="client.call('runtime.pause', { paused: !client.snapshot?.runtime.paused })">
+            {{ client.snapshot?.runtime.paused ? '继续活动' : '全部停止' }}
+          </button>
+        </div></header>
         <main id="vs-content" class="vs-content">
           <div v-if="!client.nativeAvailable" class="vs-inline-notice vs-native-notice" role="status"><Icon name="info" /><span>请在 Vesivo 客户端中连接飞书或查看本机数据。</span></div>
           <div v-if="client.error" class="vs-error-banner" role="alert"><Icon name="info" /><span>{{ client.error }}</span><button class="vs-text-action" type="button" @click="client.error = null">关闭</button></div>

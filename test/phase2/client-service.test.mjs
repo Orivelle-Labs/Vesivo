@@ -725,9 +725,81 @@ test('large cached directory rotates old conversations and a newly active one in
  assert.equal(new Set(h.fixture.state.reads.map(r=>r.chatId)).size,3);
  const chatId='oc_newActive';
  items.unshift({...syntheticChats[1],chatId});
- h.fixture.state.records.push(syntheticMessage({chatId,id:'om_active_in_new_group',atMs:h.now()+1000}));
+ h.fixture.state.records.push({...syntheticMessage({chatId,id:'om_active_in_new_group',atMs:h.now()+1000}),mentionOpenIds:['ou_fixture_owner']});
  await advanceInbox(h,31000);
  assert.equal(s.chats().find(c=>c.chatId===chatId).activity.kind,'message');
  assert.equal(s.snapshot().agent.approvals.find(a=>a.status==='pending').chatId,chatId);
  assert.equal(h.fixture.state.writes,0);
+});
+
+async function activeInbox(t,answer=()=>({role:'assistant',content:'这是草稿'})){
+ const requests=[],model={fingerprint:'d'.repeat(64),ready:true,protocol:'codex-app-server'};
+ const h=await harness(t,{modelMetadata:model,modelClient:{complete:async r=>{
+  requests.push(r);return {ok:true,callId:r.callId,modelFingerprint:r.modelFingerprint,message:answer(r,requests.length),usage:{totalTokens:20}};
+ }}});
+ await startListening(h,{confirm:true,drafts:true,modelFingerprint:model.fingerprint});
+ const put=(id,text,extra={})=>h.fixture.state.records.push({...syntheticMessage({id,text,atMs:h.now()+h.fixture.state.records.length+1}),...extra});
+ const poll=async(ms=31000)=>{await advanceInbox(h,ms);await advanceInbox(h,2100);};
+ const pending=()=>h.service.snapshot().agent.approvals.filter(a=>a.status==='pending');
+ return Object.assign(h,{requests,put,poll,pending,model});
+}
+test('only an explicit Open ID mention opens a group turn, personal replies are merged, pauses keep collecting',async t=>{
+ const h=await activeInbox(t),g={chatId:groupId};
+ const {normalizeMessage}=await import(pathToFileURL(resolve(productRoot,'src/cli/adapter.js')));
+ const raw={message_id:'om_mention',chat_id:groupId,sender:{id:'ou_peer',sender_type:'user'},create_time:h.now()+10,msg_type:'text',body:{content:'{"text":"请审阅"}'}};
+ for(const [i,mentions] of [[],[{id:'all',id_type:'open_id'}],[{id:'ou_fixture_owner',id_type:'user_id'}],[{id:'ou_other',id_type:'open_id'}]].entries()){
+  h.fixture.state.records.push(normalizeMessage({...raw,message_id:'om_other_'+i,mentions,body:{content:'{"text":"@我 @所有人"}'}}));
+ }
+ h.put('om_ack','收到！');await h.poll();assert.equal(h.requests.length,0);
+ await h.pass('agent.configure',{enabled:false});
+ h.fixture.state.records.push(normalizeMessage({...raw,create_time:h.now()+10,mentions:[{id:'ou_fixture_owner',id_type:'open_id'}]}));
+ h.put('om_first','关于明天');h.put('om_second','什么时候开始？');await h.poll();
+ assert.equal(h.service.store().listMessages(groupId).length,5);
+ assert.equal(h.requests.length,0);assert.equal(h.service.snapshot().agent.tasks.length,0);
+ await h.pass('agent.configure',{enabled:true});await h.service.settle();
+ assert.equal(h.requests.length,2);assert.equal(h.pending().length,2);
+ assert.ok(h.pending().some(a=>a.arguments.parentMessageId==='om_second'));
+ assert.ok(h.pending().some(a=>a.arguments.parentMessageId==='om_mention'));
+ assert.equal(h.fixture.state.writes,0);
+});
+test('automatic handoff lasts until a new peer turn after 30 minutes of silence, explicit handoff persists',async t=>{
+ const h=await activeInbox(t);
+ h.put('om_start','哪里开会？');await h.poll();
+ const draft=h.pending()[0];assert.ok(draft);
+ h.put('om_self','三层',{sender:{type:'user',id:'ou_fixture_owner'}});await h.poll();
+ assert.equal(h.pending().length,0);
+ assert.equal((await h.call('approvals.decide',{approvalId:draft.approvalId,decision:'approve'})).ok,false);
+ h.put('om_soon','几点？');await h.poll();assert.equal(h.requests.length,1);
+ h.advance(1800001);h.put('om_later','新问题');await h.poll();assert.equal(h.requests.length,2);
+ await h.pass('agent.takeover',{chatId:CHAT,takenOver:true});h.advance(1800001);h.put('om_again','下个问题');await h.poll();
+ assert.equal(h.requests.length,2);assert.equal(h.pending().length,0);assert.equal(h.fixture.state.writes,0);
+});
+
+test('inbox decisions and results stay outside work until explicitly saved, answer cannot send',async t=>{
+ const h=await activeInbox(t,(_,n)=>({role:'assistant',content:n===1?'{"decision":"你希望怎么安排？"}':'建议明天。'}));
+ h.put('om_question','什么时候见面？');await h.poll();const task=h.service.snapshot().agent.tasks[0];
+ const data={taskId:task.taskId,version:task.informationVersion};
+ assert.equal(task.question,'你希望怎么安排？');assert.equal(h.pending().length,0);
+ assert.equal((await h.pass('tasks.work',{})).data.total,0);
+ await h.pass('tasks.inbox',{...data,action:'answer',note:'明天'});await h.service.settle();
+ assert.equal(h.pending().length,1);assert.match(h.requests[1].messages[1].content,/明天/);
+ assert.equal((await h.call('tasks.inbox',{...data,action:'dismiss',note:''})).ok,false);
+ const save={...data,version:data.version+1,action:'save',note:''};
+ await h.pass('tasks.inbox',save);await h.pass('tasks.inbox',save);
+ assert.equal((await h.pass('tasks.work',{})).data.total,1);
+ assert.equal(h.requests.length,2);assert.equal(h.fixture.state.writes,0);
+});
+test('local commitments and progress come from the owner, never from an unaccepted request',async t=>{
+ const h=await activeInbox(t),self={sender:{type:'user',id:'ou_fixture_owner'}};
+ h.put('om_request','请你周五把报告给我！');h.put('om_doubt','我看看',self);await h.poll();
+ const work=async()=> (await h.pass('tasks.work',{})).data.tasks;
+ assert.equal((await work()).length,0);
+ h.put('om_commit','我明天把报告给你',self);await h.poll();
+ let items=await work();assert.equal(items.length,1);assert.ok(items[0].dueDay);assert.equal(items[0].owner,'我');
+ h.put('om_progress','报告还需要补一份附件');h.put('om_confirm','我明天把报告给你',self);await h.poll();
+ items=await work();assert.equal(items.length,1);assert.equal(items[0].source.messageIds.length,3);
+ h.put('om_other','你先整理，我明天验收。',self);await h.poll();assert.equal((await work()).length,2);
+ assert.equal(h.requests.length,0);assert.equal(h.fixture.state.writes,0);
+ await h.pass('tasks.control',{taskId:items[0].taskId,action:'complete'});
+ assert.equal((await work()).find(x=>x.taskId===items[0].taskId).status,'completed');
 });

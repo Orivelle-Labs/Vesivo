@@ -124,6 +124,11 @@ export function normalizeMessage(raw, fallbackChatId) {
   if (!isSystem && (senderId === null || !sender.sender_type?.trim())) throw new TypeError('Non-system message requires a sender');
   const message = { messageId: raw.message_id, chatId: raw.chat_id ?? fallbackChatId, sender: { id: senderId, type: senderType }, createTimeMs, msgType: raw.msg_type };
   if (typeof sender.id_type === 'string' && sender.id_type) message.sender.idType = sender.id_type;
+  // Names, quoted text and @all cannot establish a personal mention.
+  if (Array.isArray(raw.mentions)) {
+    const ids = raw.mentions.filter(m => m?.id_type === 'open_id' && id(m.id, 'ou_')).map(m => m.id);
+    if (ids.length) message.mentionOpenIds = [...new Set(ids)];
+  }
   if (raw.update_time !== undefined && positiveInt(Number(raw.update_time))) message.updateTimeMs = Number(raw.update_time);
   if (typeof raw.deleted === 'boolean') message.deleted = raw.deleted;
   for (const [from, to] of [['parent_id', 'parentId'], ['root_id', 'rootId'], ['thread_id', 'threadId']]) if (typeof raw[from] === 'string' && raw[from]) message[to] = raw[from];

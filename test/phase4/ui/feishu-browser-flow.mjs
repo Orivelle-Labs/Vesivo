@@ -328,7 +328,7 @@ try {
   await chat('产品讨论群').waitFor();assert.equal(await recentLabels.count(),2);
   assert.equal(await button('标为已看').count(),0);
   assert.ok(service.snapshot().chats.every(c => !c.activity));
-  await nav('代理概览');await click('审阅回复');
+  await nav('收件箱');await click('审阅回复');
   assert.ok(await button('确认发送').isDisabled());
   await dialog.getByText('预计什么时候交付？',{exact:true}).waitFor();
   await click('稍后决定');await click('审阅回复');
@@ -345,7 +345,7 @@ try {
   // A subsequent Feishu owner message must not be mistaken for a model send.
   clock+=3000;messages.push(syntheticMessage({id:'om_next',chatId:'oc_fixture',atMs:clock-1500,text:'那具体何时能好？'}));
   for(let i=0;i<3;i++)await tick();
-  await nav('代理概览');await button('审阅回复').waitFor();
+  await nav('收件箱');await button('审阅回复').waitFor();
   assert.equal(modelRequests.length,4);
   assert.match(modelRequests[3].messages[1].content,/先确认交付范围/);
   clock+=3000;messages.push(syntheticMessage({id:'om_self',chatId:'oc_fixture',atMs:clock-1500,text:'我问下依赖方再答复。',senderId:openId}));
@@ -360,7 +360,7 @@ try {
   await click('继续此会话');await until(()=>service.snapshot().agent.memories.length===2);
   assert.equal(sends.length,1);assert.match(modelRequests[4].messages[1].content,/我问下依赖方再答复/);
   await nav('设置');await page.getByRole('switch',{name:'启用自主代理'}).click();
-  await until(()=>!service.snapshot().agent.enabled);await click('全局暂停');
+  await until(()=>!service.snapshot().agent.enabled);await click('全部停止');
   await nav('会话');await click('撤销全局策略');await button('撤销全局策略').waitFor({state:'hidden'});
   await click('撤销全局读取');await button('撤销全局读取').waitFor({state:'hidden'});
   assert.equal(service.snapshot().agent.defaultPolicy,null);
@@ -376,8 +376,8 @@ try {
   await screenshot('inbox-consent'); await click('开启 24 小时');await dialog.waitFor({state:'hidden'});
   assert.ok(service.globalRead().automatic);assert.equal(service.snapshot().agent.defaultPolicy.draftOnly,true);
   assert.equal(service.snapshot().runtime.paused,true);
-  clock+=3000;messages.push(syntheticMessage({id:'om_auto',chatId:'oc_group',atMs:clock-1200,text:'能帮我看一下文档吗？'}));
-  await click('继续活动'); await nav('代理概览');
+  clock+=3000;messages.push({...syntheticMessage({id:'om_auto',chatId:'oc_group',atMs:clock-1200,text:'能帮我看一下文档吗？'}),mentionOpenIds:[openId]});
+  await click('继续活动'); await nav('收件箱');
   await button('审阅回复').waitFor({timeout:10000});
   assert.equal(modelRequests.length,6);assert.equal(sends.length,1);
   assert.deepEqual(modelRequests[5].tools.map(x=>x.name),['messages_reply']);
