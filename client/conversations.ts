@@ -1,0 +1,66 @@
+import type { AgentApproval, AgentTask } from '../shared/agent';
+import type { Chat } from '../shared/ipc';
+
+export type ConversationTab = '待处理' | '新动态' | '已处理';
+export type ConversationPanel = { kind: 'directory' | 'global' | 'inbox'; chatId?: string };
+export type ConversationItem = {
+  key: string; chatId: string; time: number; summary: string;
+  task?: AgentTask; approval?: AgentApproval; senderName?: string; mentionedMe?: boolean;
+};
+export type ConversationGroup = { title: string; rows: ConversationItem[]; icon?: string };
+export type ReplyEdit = { body: string; learn: boolean };
+
+export function decisionPrompt(t: AgentTask) {
+  if (t.status === 'unknown') return '结果待核对';
+  return t.question || (t.pendingCalls?.length && t.status === 'waiting_owner' ? '草稿已过期' : t.reason) || '补充回复要点';
+}
+
+// Only use choices quoted in the conversation. A choice fills the editor, never submits.
+export function decisionChoices(message = '') {
+  const match = message.match(/((?:周|星期)[一二三四五六日天](?:上午|下午|中午|晚上)?|今天|明天|后天)\s*(?:和|还是|或者|或|、)\s*((?:周|星期)[一二三四五六日天](?:上午|下午|中午|晚上)?|今天|明天|后天)/)
+    ?? message.match(/(?:^|[，,。？?：:])\s*([^，,。？?：:\n]{1,12}?)\s*还是\s*([^，,。？?：:\n]{1,12})(?=[，,。？?]|$)/);
+  if (!match) return [];
+  const choices = [...new Set(match.slice(1).map(s => s.trim()))];
+  return choices.length === 2 && choices.every(Boolean) ? choices : [];
+}
+
+export function conversationQueue(tasks: AgentTask[], pending: AgentApproval[]) {
+  const replies: ConversationItem[] = [], decisions: ConversationItem[] = [], done: ConversationItem[] = [];
+  const byId = new Map(tasks.map(t => [t.taskId, t]));
+  const reviewing = new Set(pending.map(a => a.taskId));
+  for (const approval of pending) {
+    const task = byId.get(approval.taskId);
+    if (task?.bodyDeleted) continue;
+    const reply = approval.toolName === 'messages_reply';
+    (reply ? replies : decisions).push({
+      key: [approval.approvalId, approval.digest, approval.policyVersion].join('/'),
+      chatId: approval.chatId, task, approval, time: task?.updatedAtMs || 0,
+      summary: approval.incoming || task?.incoming || task?.title || (reply ? '待确认回复' : '待审阅操作'),
+    });
+  }
+  for (const task of tasks) {
+    if (task.bodyDeleted || !task.businessKey?.startsWith('inbox:') || reviewing.has(task.taskId)) continue;
+    const finished = ['completed', 'cancelled'].includes(task.status)
+      || task.status === 'paused' && ['reply_declined', 'takeover'].includes(task.pauseSource ?? '');
+    if (!finished && !['waiting_owner','waiting_information','unknown','failed'].includes(task.status)) continue;
+    (finished ? done : decisions).push({
+      key: task.taskId + '/' + (task.informationVersion ?? 0), chatId: task.chatId, task, time: task.updatedAtMs,
+      summary: finished ? [task.reason || '已处理', task.incoming].filter(Boolean).join(' · ') : decisionPrompt(task),
+    });
+  }
+  for (const rows of [replies, decisions, done]) rows.sort((a,b) => b.time - a.time);
+  return { replies, decisions, done, count: replies.length + decisions.length };
+}
+
+export function activityGroups(chats: Chat[], recent: Chat[], search: boolean): ConversationGroup[] {
+  const fallback = !search && !chats.length;
+  const entries = fallback ? recent : chats;
+  return (['p2p', 'group'] as const).map(type => ({
+    title: (fallback ? '最近活跃 · ' : '') + (type === 'p2p' ? '联系人' : '群聊'),
+    rows: entries.filter(c => c.chatType === type).map(c => ({
+      key: 'chat/' + c.chatId, chatId: c.chatId, time: c.activity?.atMs || 0,
+      senderName:c.activity?.senderName, mentionedMe:c.activity?.mentionedMe,
+      summary: c.activity?.preview || (c.activity?.kind === 'message' ? '新消息' : c.activity ? '新发现' : c.paused ? '已暂停' : ''),
+    })).sort((a,b) => b.time - a.time),
+  }));
+}

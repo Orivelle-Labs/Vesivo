@@ -89,6 +89,7 @@ struct Discover {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct ChatUpdate {
+    processing: Option<String>,
     read_mode: Option<String>,
     chat_id: String,
     selected: bool,
@@ -443,7 +444,12 @@ fn validate_agent(method: &str, p: &Value) -> NativeResult<()> {
             ensure(p["taskId"].as_str().is_some_and(valid_id))?;
         }
         "tasks.capture" => {
-            fields(p, &["chatId","messageId"])?;
+            if let Some(title) = p.get("title") {
+                fields(p, &["chatId","messageId","title"])?;
+                ensure(text(title, 240))?;
+            } else {
+                fields(p, &["chatId","messageId"])?;
+            }
             ensure(p["chatId"].as_str().is_some_and(chat_id)
                 && p["messageId"].as_str().is_some_and(|v| v.starts_with("om_") && valid_id(v)))?;
         }
@@ -453,7 +459,7 @@ fn validate_agent(method: &str, p: &Value) -> NativeResult<()> {
                 && p["version"].is_u64()
                 && match p["action"].as_str() {
                     Some("answer") => text(&p["note"], 1000),
-                    Some("save" | "dismiss") => p["note"] == "",
+                    Some("save" | "dismiss" | "redraft") => p["note"] == "",
                     _ => false,
                 })?;
         }
@@ -615,6 +621,8 @@ pub fn validate_request(r: &ProductRequest) -> NativeResult<()> {
         }
         "chats.update" => {
             let p: ChatUpdate = decode(&r.params)?;
+            ensure(r.params.get("processing").is_none()
+                || (p.selected && p.decision == "allowed" && matches!(p.processing.as_deref(), Some("inherit" | "off"))))?;
             ensure(
                 r.params.get("readMode").is_none()
                     || matches!(p.read_mode.as_deref(), Some("inherit" | "off")),
@@ -967,6 +975,10 @@ mod tests {
         assert!(!valid("chats.discover", json!({"chatType":"group","recent":"yes"})));
         assert!(valid("chats.seen", json!({"chatId":"oc_x","activityId":"event-1"})));
         assert!(!valid("chats.seen", json!({"chatId":"oc_x"})));
+        assert!(valid("tasks.capture",json!({"chatId":"oc_work","messageId":"om_incoming","title":"约时间"})));
+        assert!(!valid("tasks.capture",json!({"chatId":"oc_work","messageId":"om_incoming","title":""})));
+        assert!(valid("tasks.inbox",json!({"taskId":"work1","version":2,"action":"redraft","note":""})));
+        assert!(!valid("tasks.inbox",json!({"taskId":"work1","version":2,"action":"redraft","note":"send"})));
         assert!(valid("tasks.capture",json!({"chatId":"oc_work","messageId":"om_incoming"})));
         assert!(!valid("tasks.capture",json!({"chatId":"oc_work","messageId":"om_incoming","text":"forged"})));
         assert!(valid("tasks.inbox",json!({"taskId":"work1","version":2,"action":"answer","note":"先确认"})));

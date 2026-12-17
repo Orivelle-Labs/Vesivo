@@ -1,26 +1,32 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
+import type { ReplyEdit } from '../conversations';
 import type { AgentApproval } from '../../shared/agent';
 import Icon from './Icon.vue';
 import Modal from './Modal.vue';
 import { useClientStore } from '../stores/client';
 import { approvalFields, dateLabel, toolLabels } from '../agent';
-const props = defineProps<{ approval: AgentApproval; inline?: boolean }>();
+const props = defineProps<{ approval: AgentApproval; inline?: boolean; edit?: ReplyEdit; recipient?: string; redraft?: boolean }>();
+const emit = defineEmits<{ 'update:edit': [edit: ReplyEdit]; redraft: [] }>();
 const client = useClientStore();
 const open = ref(false), reviewed = ref(false), now = ref(Date.now());
 const isReply = computed(() => props.approval.toolName === 'messages_reply');
 const marker = '\n\n（由 Vesivo 代回复）';
 const original = computed(() => String(props.approval.arguments.text ?? ''));
 const suffix = computed(() => original.value.endsWith(marker) ? marker : '');
-const body = ref(original.value.slice(0,original.value.length - suffix.value.length)),  learn = ref(true);
+const body = ref(props.edit?.body ?? original.value.slice(0,original.value.length - suffix.value.length)), learn = ref(props.edit?.learn ?? true);
 const finalText = computed(() => body.value + suffix.value);
 const edited = computed(() => isReply.value && finalText.value !== original.value);
 const invalid = computed(() => isReply.value && (!body.value.trim() || new TextEncoder().encode(finalText.value).length > 4000));
 function show() {
   if (!props.inline) body.value = original.value.slice(0, original.value.length - suffix.value.length);
-  learn.value = true; reviewed.value = false; open.value = true;
+  if (!props.inline) learn.value = true;
+  reviewed.value = false; open.value = true;
 }
-watch([body,learn], () => { reviewed.value = false; }, { flush: 'sync' });
+watch([body,learn], () => {
+  reviewed.value = false;
+  if (props.inline) emit('update:edit', {body:body.value,learn:learn.value});
+}, { flush: 'sync' });
 const clock = setInterval(() => { now.value = Date.now(); }, 1000);
 onBeforeUnmount(() => clearInterval(clock));
 const chatName = (id: string) => client.snapshot?.chats.find(chat => chat.chatId === id)?.name || '未识别会话';
@@ -41,18 +47,24 @@ async function decide(decision: 'approve' | 'reject', direct = false) {
 }
 </script>
 <template>
-  <article v-if="inline && isReply" class="vs-panel vs-inbox-card">
-    <div class="vs-row-title"><h3>{{ chatName(approval.chatId) }}</h3><span class="vs-meta">{{ new Date(approval.expiresAtMs).toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit'}) }} 前确认</span></div>
-    <p v-if="approval.incoming" class="vs-preserve-text">{{ approval.incoming }}</p>
-    <textarea v-if="simple" class="vs-input" aria-label="回复草稿" rows="3" v-model="body" :disabled="!canDecide || client.busy" />
-    <p v-if="simple && suffix" class="vs-field-help">{{ suffix }}</p>
+  <article v-if="inline && isReply" class="draft">
+    <div class="editor-title">
+      <button class="review-link" aria-label="审阅回复" title="审阅回复" @click="show"><strong><Icon name="spark"/>回复草稿</strong></button>
+      <small class="ellipsis">回复 {{ recipient || chatName(approval.chatId) }}</small>
+      <span class="spacer"></span>
+      <button v-if="redraft" class="plain" :disabled="client.busy || !enabled || !canDecide" @click="emit('redraft')"><Icon name="refresh"/>重新起草</button>
+    </div>
+    <textarea v-if="simple" aria-label="回复草稿" rows="3" v-model="body" :disabled="!canDecide || client.busy"/>
+    <p v-else class="vs-preserve-text vc-review">{{ body }}</p>
+    <p v-if="suffix" class="vs-field-help">{{ suffix }}</p>
+    <p v-if="invalid" class="vs-field-help">请填写正文，含标识最多 4000 字节。</p>
     <label v-if="simple && edited" class="vs-consent"><input v-model="learn" type="checkbox">核验后复盘修改稿</label>
-    <div class="vs-default-actions">
-      <button v-if="simple && !open" class="vs-button vs-primary" type="button" :disabled="client.busy || !enabled || invalid || !canDecide" @click="decide('approve',true)">确认发送</button>
-      <button class="vs-button" type="button" @click="show">审阅回复</button>
-      <button class="vs-text-action" type="button" :disabled="client.busy" @click="client.call('agent.takeover',{chatId:approval.chatId,takenOver:true})">我来处理</button>
-      <button class="vs-text-action" type="button" :disabled="client.busy || !canDecide" @click="decide('reject')">忽略</button>
-      <slot/>
+    <div class="draft-actions">
+      <button class="plain" type="button" :disabled="client.busy" @click="client.call('agent.takeover',{chatId:approval.chatId,takenOver:true})"><Icon name="hand"/>我来处理</button>
+      <button class="plain" type="button" :disabled="client.busy || !canDecide" @click="decide('reject')"><Icon name="x"/>忽略</button>
+      <span class="spacer"></span>
+      <button v-if="simple && !open" class="primary" type="button" :disabled="client.busy || !enabled || invalid || !canDecide" @click="decide('approve',true)"><Icon name="plane"/>确认发送</button>
+      <button v-else-if="!simple" class="primary" @click="show">核对详情</button>
     </div>
   </article>
   <article v-else class="vs-attention">

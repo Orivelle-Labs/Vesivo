@@ -137,11 +137,42 @@ export class ClientService {
    return {...g,accountAlias:'account-'+row.account_key.slice(0,12),decision,usage};
   });
  }
+ contactNames(){
+  const contacts=this.db.prepare("SELECT chat_json FROM discovered WHERE account_key=? AND json_extract(chat_json,'$.chatType')='p2p'").all(this.activeKey);
+  const names=new Map();
+  for(const row of contacts){
+   const contact=JSON.parse(row.chat_json);
+   if(supported(contact)&&contact.name?.trim())names.set(contact.p2pTargetId,contact.name.trim());
+  }
+  return names;
+ }
+ // Project a bounded preview directly from local storage. No copy of the body
+ // is saved in discovery metadata, and deleting a body removes its preview.
+ activityPreviews(store,chats){
+  const active=chats.filter(c=>c.activity?.kind==='message').sort((a,b)=>b.activity.atMs-a.activity.atMs).slice(0,40);
+  if(!active.length)return;
+  const statement=store.db.prepare("SELECT message_json FROM messages WHERE account_key=? AND chat_id=? AND baseline=0 AND json_extract(message_json,'$.createTimeMs')=? ORDER BY first_seen_ms DESC LIMIT 1");
+  const owner=this.binding()?.userOpenId;
+  let names;
+  for(const chat of active){
+   const row=statement.get(store.accountKey,chat.chatId,chat.activity.atMs);
+   if(!row)continue;
+   const m=JSON.parse(row.message_json);
+   if(m.bodyDeleted||m.deleted||!m.text||store.classifyMessage(m)!=='peer')continue;
+   chat.activity.preview=Array.from(m.text).slice(0,90).join('');
+   if(chat.chatType==='group'){
+    names??=this.contactNames();
+    chat.activity.mentionedMe=!!owner&&!!m.mentionOpenIds?.includes(owner);
+    chat.activity.senderName=names.get(m.sender?.id);
+   }
+  }
+ }
  snapshot(){
   const s=this.activeKey?this.store():null;const count=(table,where='')=>s?s.db.prepare(`SELECT count(*) AS n FROM ${table} WHERE account_key=? ${where}`).get(s.accountKey).n:0;
   const agent=this.agent?.snapshot();
   if(agent){agent.policies=agent.policies.map(p=>({...p,usage:{...p.usage,unknownTokenReservations:p.reservedTokens??0}}));agent.tasks=agent.tasks.map(t=>this.taskUsageView(t));}
   const chats=this.chats(),grants=this.grants(chats);
+  if(s&&this.verifiedConnection())this.activityPreviews(s,chats);
   const policyByChat=new Map(agent?.policies.map(p=>[p.chatId,p]));
   const chatIndex=new Map(chats.map(c=>[c.chatId,c]));
   const available=new Map(grants.filter(g=>g.decision==='allowed'&&g.expiresAtMs>this.now()).map(g=>{
@@ -310,7 +341,18 @@ export class ClientService {
    case 'data.messages':{
     if(typeof p.chatId!=='string'||!integer(p.offset??0)||!integer(p.limit??50,1,100))fail('validation','消息查看范围无效。');const s=this.store();if(!s)return{messages:[],total:0};
     const rows=s.listMessages(p.chatId),group=this.chats().find(chat=>chat.chatId===p.chatId)?.chatType==='group',owner=this.binding()?.userOpenId;
-    return{messages:rows.slice(p.offset??0,(p.offset??0)+(p.limit??50)).map(({sender,firstSeenMs,mentionOpenIds,...rest})=>({...rest,eligibleForReply:rest.eligibleForReply&&(!group||!!mentionOpenIds?.includes(owner))})),total:rows.length};
+    // Resolve names from this account's existing contacts. Never send member IDs to the view.
+    const names=group?this.contactNames():new Map();
+    if(group){
+     let n=0;
+     for(const m of rows)if(m.source==='peer'&&m.sender?.id&&!names.has(m.sender.id))names.set(m.sender.id,'群成员 '+ ++n);
+    }
+    rows.sort((a,b)=>b.createTimeMs-a.createTimeMs||b.firstSeenMs-a.firstSeenMs);
+    return{messages:rows.slice(p.offset??0,(p.offset??0)+(p.limit??50)).map(({sender,firstSeenMs,mentionOpenIds,...rest})=>{
+     const mentionedMe=group&&!!owner&&!!mentionOpenIds?.includes(owner);
+     return {...rest,...(group&&rest.source==='peer'?{senderName:names.get(sender?.id)||'群成员',mentionedMe}:{}),
+      eligibleForReply:rest.eligibleForReply&&(!group||mentionedMe)};
+    }),total:rows.length};
    }
    case 'data.operations':{
     if(!integer(p.offset??0)||!integer(p.limit??50,1,100))fail('validation','执行记录查看范围无效。');
@@ -476,9 +518,11 @@ export class ClientService {
   }
   if(p.readMode!==undefined&&!['inherit','off'].includes(p.readMode))fail('validation','读取设置无效。');
   const excluded=!p.selected||p.decision!=='allowed';
+  if(p.processing!==undefined&&(excluded||!['off','inherit'].includes(p.processing)))fail('validation','处理设置无效。');
   const previous=this.permission(p.chatId);
   const mode=excluded?'inherit':p.readMode??(p.actions.read_context?'custom':previous?.selected===false?'inherit':'off');
-  this.stop();const value={...p,readMode:mode,actions:Object.fromEntries(ACTIONS.map(x=>[x,!excluded&&p.actions[x]===true&&(x!=='read_context'||mode==='custom')])),revision:this.revision,source:'user_settings',approvedAtMs:this.now()};
+  const {processing,...permission}=p;
+  this.stop();const value={...permission,readMode:mode,actions:Object.fromEntries(ACTIONS.map(x=>[x,!excluded&&p.actions[x]===true&&(x!=='read_context'||mode==='custom')])),revision:this.revision,source:'user_settings',approvedAtMs:this.now()};
   this.persistence.transaction(()=>{
    this.db.prepare('INSERT INTO permissions VALUES (?,?,?) ON CONFLICT(account_key,chat_id) DO UPDATE SET permission_json=excluded.permission_json').run(this.activeKey,p.chatId,JSON.stringify(value));
    if(!value.actions.read_context)this.revokeAll(p.chatId);
@@ -486,7 +530,7 @@ export class ClientService {
     this.db.prepare("UPDATE discovered SET chat_json=json_remove(chat_json,'$.activity') WHERE account_key=? AND chat_id=?").run(this.activeKey,p.chatId);
     this.agent.excludeChat(p.chatId);
    }
-   else this.agent.syncReadPolicies(p.chatId);
+   else this.agent.applyChatRules(p.chatId,processing);
   });
   this.changed();
   this.agent.kick();

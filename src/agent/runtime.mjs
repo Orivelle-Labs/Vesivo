@@ -219,12 +219,13 @@ export class AgentRuntime {
    }
    case 'tasks.get':fields(params,['taskId']);if(!id(params.taskId))fail('validation','任务标识无效。');return this.#currentTask(params.taskId);
    case 'tasks.capture':{
-    fields(params,['chatId','messageId']);const c=this.#ownerAccount();
+    fields(params,['chatId','messageId','title'],['chatId','messageId']);const c=this.#ownerAccount();
+    if(params.title!==undefined&&!text(params.title,240))fail('validation','任务名称无效。');
     if(!chatId(params.chatId)||!id(params.messageId)||!params.messageId.startsWith('om_'))fail('validation','消息无效。');
     this.#chat(params.chatId);
     const msg=this.host.listMessages(params.chatId).find(m=>m.messageId===params.messageId&&m.chatId===params.chatId);
     if(!msg||msg.bodyDeleted||msg.deleted||!text(msg.text))fail('permission','无法读取消息。');
-    this.storage.transaction(()=>this.#saveCommitment({accountKey:c.accountKey,chatId:params.chatId,taskId:msg.messageId,incoming:msg.text,source:{messageIds:[msg.messageId]}}));
+    this.storage.transaction(()=>this.#saveCommitment({accountKey:c.accountKey,chatId:params.chatId,taskId:msg.messageId,incoming:msg.text,source:{messageIds:[msg.messageId]}},params.title?.trim()));
     break;
    }
    case 'tasks.inbox':this.storage.transaction(()=>this.#inboxAction(params));break;
@@ -244,14 +245,16 @@ export class AgentRuntime {
  #inboxAction(params){
   fields(params,['taskId','version','action','note']);
   const {taskId,version,action,note}=params;
-  if(!id(taskId)||!integer(version)||!['answer','save','dismiss'].includes(action)||(action==='answer'?!text(note,1000):note!==''))fail('validation','操作无效。');
+  if(!id(taskId)||!integer(version)||!['answer','redraft','save','dismiss'].includes(action)||(action==='answer'?!text(note,1000):note!==''))fail('validation','操作无效。');
   const t=this.#currentTask(taskId);
   if(!isInbox(t)||t.bodyDeleted||t.informationVersion!==version||t.status==='unknown'||this.storage.operations(t.taskId).some(o=>['unknown','accepted','executing'].includes(o.status)))fail('conflict','来信已更新，请重新查看。');
   if(action==='save'){this.#saveCommitment(t);return;}
   if(!['waiting_owner','waiting_information','failed','paused'].includes(t.status))fail('conflict','这条消息已处理。');
-  if(action==='answer'){
-   this.#base(t,null,null,{allowNotRunning:true});
-   t.ownerNote=note.trim();t.status='queued';t.reason=null;delete t.pauseSource;
+  if(action==='answer'||action==='redraft'){
+   const policy=this.#base(t,null,null,{allowNotRunning:true});
+   if(action==='redraft'&&(!policy.draftOnly||t.status!=='waiting_owner'||!t.pendingCalls?.length))fail('conflict','没有可更新的草稿。');
+   if(action==='answer')t.ownerNote=note.trim();
+   t.status='queued';t.reason=null;delete t.pauseSource;
   }else{t.status='cancelled';t.reason='已忽略';}
   t.updatedAtMs=this.now();t.pendingCalls=[];t.informationVersion++;delete t.question;
   this.#invalidateApprovals(t.chatId,t.taskId);this.storage.saveContext(t.taskId,[]);this.storage.saveTask(t);
@@ -275,11 +278,11 @@ export class AgentRuntime {
   if(item.source.messageIds.length>50)item.source.messageIds.splice(1,1);
   item.lastProgress=m.text.slice(0,320);item.updatedAtMs=this.now();this.storage.saveTask(item);
  }
- #saveCommitment(t){
+ #saveCommitment(t,customTitle){
   this.#ownerAccount();this.#chat(t.chatId);
   const key='saved:'+(t.source.messageIds.at(-1)??t.taskId);
   if(this.storage.tasks(t.accountKey,t.chatId).some(job=>job.businessKey===key||job.localOnly&&job.source.messageIds.some(mid=>t.source.messageIds.includes(mid))))return;
-  const title=Array.from(t.incoming||t.title).slice(0,56).join('');
+  const title=customTitle||Array.from(t.incoming||t.title).slice(0,56).join('');
   const item=this.#newTask({chatId:t.chatId,businessKey:key,title,instruction:t.incoming||title,completionCriteria:'本人确认完成',source:{type:'owner_gui',messageIds:t.source.messageIds.slice(-8)}});
   Object.assign(item,{localOnly:true,owner:'我',status:'waiting_information',reason:'待跟进'});this.storage.saveTask(item);
  }
@@ -320,6 +323,13 @@ export class AgentRuntime {
  }
  // Called inside the same transaction as discovery, scope changes or policy edits.
  // Keep a distinct identity, version, takeover and spend ledger for each chat.
+ // Change the processing override in the same transaction as the read permission.
+ applyChatRules(chatId,processing){
+  if(processing!=='off')return this.syncReadPolicies(chatId,processing==='inherit');
+  const p=this.storage.policies(this.#context().accountKey).find(row=>row.chatId===chatId);
+  if(!p)fail('conflict','会话策略已变化。');
+  this.#replacePolicy({...p,revoked:true,enabled:false,inherited:false,version:p.version+1});
+ }
  syncReadPolicies(onlyChat,reset=false){
   const c=this.#context(),global=this.defaultPolicy(c.accountKey);
   if(!c.accountKey)return;
@@ -351,7 +361,10 @@ export class AgentRuntime {
    const next={...source,chatId:chat.chatId,policyId:old?.policyId??randomUUID(),version:(old?.version??0)+1,
     inherited:!!inherit,templateId:inherit?global.policyId:null,templateVersion,readBlocked,
     chatRevision:revision,readGrantId:grant?.grantId??source.readGrantId,
-    takenOver:old?.takenOver??false,autoUntil:old?.autoUntil??null,createdAtMs:old?.createdAtMs??this.now(),activatedAtMs:this.now(),
+    takenOver:old?.takenOver??false,autoUntil:old?.autoUntil??null,createdAtMs:old?.createdAtMs??this.now(),
+    // Ingest uses an inclusive firstSeenMs cutoff. A message collected while a
+    // per-chat policy was off must stay local even on the same clock tick.
+    activatedAtMs:this.now()+(reset&&old?.revoked&&!old.inherited?1:0),
     usage:old?.usage??zeroUsage(),reservedTokens:old?.reservedTokens??0};
    if(!old)this.storage.savePolicy(next);
    else this.#replacePolicy(next);
