@@ -12,7 +12,7 @@ defineEmits<{ 'update:open': [value: boolean] }>();
       <summary>安装与首次使用</summary>
       <p>核对来源、摘要和证书指纹。应用损坏或核对不符时，请停止安装。</p>
       <p>打开 DMG，将 Vesivo 拖入「应用程序」后打开。macOS 15 尚未实测。</p>
-      <p>连接飞书并授权读取。要自动执行，请配置模型和会话策略，再启用代理。</p>
+      <p>在「会话」设置全局读取和自动执行策略。特殊会话可单独设置或排除。启用代理前请连接模型。</p>
     </details>
     <details v-if="selfSigned" class="vs-storage-details">
       <summary>自签名与证书</summary>
@@ -43,7 +43,7 @@ defineEmits<{ 'update:open': [value: boolean] }>();
     </details>
     <details class="vs-storage-details">
       <summary>委托、接管与预算</summary>
-      <p>选择会话后，分别批准读取、模型传输和对外操作。请核对资料接收人、日历、参会人、期限和预算。</p>
+      <p>确认账号后自动同步会话，可排除联系人或群聊。读取、模型传输和对外操作需单独批准。请核对资料接收人、日历、参会人、期限和预算。</p>
       <p>「全局暂停」停止所有新操作。「我来处理」只接管当前会话。已发出的操作可能无法撤回。结果未知时先「核对已有结果」，避免重复发送或邀请。</p>
       <p>Codex 达到 token 阈值后停止下一轮，单轮可能超出。用量不明时额度继续冻结。暂停、修改策略或升级不会重置用量或解除冻结。</p>
     </details>

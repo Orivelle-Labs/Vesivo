@@ -10,7 +10,7 @@ import { deferred,fixtureAdapter,ok,syntheticChats,syntheticMessage,syntheticSco
 const DOC='doc_fixture000',SOURCE='https://fixture.feishu.cn/docx/'+DOC,CAL='fixture@group.calendar.feishu.cn';
 const tool=(name,args)=>({role:'assistant',content:null,toolCalls:[{id:'call-'+randomUUID(),name,arguments:args}]});
 const final=content=>({role:'assistant',content});
-async function harness(t,chatId=syntheticChats[0].chatId){
+async function harness(t,chatId=syntheticChats[0].chatId,{defaults=false}={}){
  mkdirSync('.local/phase3-test',{recursive:true,mode:0o700});const dataDir=mkdtempSync(resolve('.local/phase3-test','client-agent-'));let clock=Date.parse('2026-11-23T02:00:00Z');
  const fixture=fixtureAdapter({now:()=>clock,scopes:[...syntheticScopes,'im:message.send_as_user','docx:document:readonly','calendar:calendar','calendar:calendar.event:read','calendar:calendar.free_busy:read'],pageSize:50});
  const queue=[],models=[],effects={sends:0,creates:0,invites:0,documents:0};let event;
@@ -21,14 +21,36 @@ async function harness(t,chatId=syntheticChats[0].chatId){
  t.after(async()=>{await service.shutdown();rmSync(dataDir,{recursive:true,force:true});});
  const call=async(method,params={})=>{const r=await service.handle({requestId:randomUUID(),method,params,...(!['snapshot','tasks.get','tasks.list','memory.list'].includes(method)?{expectedRevision:service.revision}:{})});assert.equal(r.ok,true,JSON.stringify(r));return r.data;};
  const connect=async()=>{await call('connection.prepare',{acceptIndependentStorage:true});await call('connection.start',{mode:'restore'});if(service.connection.identityState==='awaiting_confirmation')await call('connection.confirmIdentity');};
- await connect();await call('chats.discover',{chatType:chatId===syntheticChats[1].chatId?'group':'p2p'});await call('chats.update',{chatId,selected:true,paused:false,marker:false,actions:{read_context:true,search_documents:false,reply:false,create_tasks:false},decision:'allowed',expiresAtMs:clock+3600000});await call('runtime.pause',{paused:false});
+ await connect();await call('chats.discover',{chatType:chatId===syntheticChats[1].chatId?'group':'p2p'});
+ if(!defaults){await call('chats.update',{chatId,selected:true,paused:false,marker:false,actions:{read_context:true,search_documents:false,reply:false,create_tasks:false},decision:'allowed',expiresAtMs:clock+3600000});await call('runtime.pause',{paused:false});
  await call('reading.grant',{chatIds:[chatId],earliestReadSec:Math.floor(clock/1000)-60,expiresAtMs:clock+3500000,maxWindowsPerChat:20,maxMessagesPerWindow:30,maxRequestsPerWindow:3,minIntervalMs:1000});const grant=service.grants()[0];await call('reading.run',{grantId:grant.grantId,chatId});
  await call('agent.policy.save',{chatId,enabled:true,expiresAtMs:clock+3000000,readGrantId:grant.grantId,modelConsent:true,actions:['reply','search_documents','create_tasks','follow_up','calendar_read','calendar_create','calendar_invite'],documentIds:[DOC],documentSources:{[DOC]:SOURCE},disclosureDocumentIds:[DOC],calendarId:CAL,attendeeIds:['ou_fixture_peer'],budget:{...DEFAULT_BUDGET,maxTokens:200000,activeHoursStart:0,activeHoursEnd:24}});
- await call('agent.configure',{enabled:true});await service.agent.settle();
+ await call('agent.configure',{enabled:true});await service.agent.settle();}
  const tick=async()=>{service.agent.kick();await service.agent.settle();};
  const add=async(id,text)=>{clock+=2000;fixture.state.records.push(syntheticMessage({id,chatId,atMs:clock-500,text}));await tick();};
  return{get service(){return service;},call,connect,queue,models,effects,fixture,agentAdapter,add,tick,now:()=>clock,advance:ms=>{clock+=ms;},reopen:async()=>{await service.shutdown();service=new ClientService(options);}};
 }
+test('excluding a chat freezes pending work and revokes policy and read access even when re-included', async t => {
+ const h=await harness(t),chatId=syntheticChats[0].chatId;
+ h.queue.push(tool('tasks_wait',{reason:'Waiting for confirmation.',dueAtMs:null}));
+ await h.add('om_fixture_before_exclusion','Follow up on this request.');
+ assert.equal(h.service.snapshot().agent.tasks.length,1);
+ const before=h.service.chats().find(c=>c.chatId===chatId);
+ const update=selected=>h.call('chats.update',{chatId,selected,paused:false,marker:false,actions:{},decision:selected?'allowed':'denied',expiresAtMs:null});
+ assert.equal(before.selected,true);
+ await update(false);await h.tick();
+ const stopped=h.service.snapshot();
+ assert.equal(stopped.agent.tasks[0].status,'paused');
+ assert.equal(stopped.agent.policies[0].revoked,true);
+ assert.equal(stopped.readGrants[0].decision,'revoked');
+ const reads=h.fixture.state.reads.length,calls=h.models.length;
+ await h.add('om_fixture_excluded','Should not be fetched.');
+ await update(true);await h.add('om_fixture_reincluded','Should still not be fetched.');
+ assert.equal(h.fixture.state.reads.length,reads);assert.equal(h.models.length,calls);assert.equal(h.effects.sends,0);
+ assert.equal(h.service.snapshot().agent.tasks[0].status,'paused');
+ assert.equal(h.service.snapshot().autonomousEnabled,false);
+});
+
 test('actual ClientService polling -> durable agent -> source-bound delegated SendService readback works in private and ordinary group paths',async t=>{
  for(const chatId of [syntheticChats[0].chatId,syntheticChats[1].chatId])await t.test(chatId===syntheticChats[0].chatId?'private fixture':'ordinary group fixture',async t=>{
   const h=await harness(t,chatId);assert.equal(h.service.snapshot().data.taskCount,0);h.queue.push(tool('documents_search',{query:'retention',documentIds:[DOC]}),tool('documents_read',{documentId:DOC}),tool('messages_reply',{chatId,text:'30 days. '+SOURCE,parentMessageId:'om_fixture_question',sourceDocumentIds:[DOC]}),final('Answered from source.'));
@@ -91,4 +113,121 @@ test('switching API and local Codex uses native readiness and requires renewed p
  const consumed=h.service.snapshot().agent.policies[0].usage.modelCalls;assert.equal(consumed,1);
  assert.equal((await native({fingerprint:'c'.repeat(64),protocol:'openai-chat-completions',ready:true,hardOutputTokenLimit:true,requiresReportedUsage:false})).ok,true);
  assert.equal(h.service.snapshot().autonomousEnabled,false);assert.equal(h.service.snapshot().agent.policies[0].usage.modelCalls,consumed);
+});
+
+async function defaultHarness(t) {
+ const h=await harness(t,syntheticChats[0].chatId,{defaults:true});
+ const read={scope:'global',chatIds:[],earliestReadSec:Math.floor(h.now()/1000)-60,expiresAtMs:h.now()+3600000,maxWindowsPerChat:10,maxMessagesPerWindow:20,maxRequestsPerWindow:3,minIntervalMs:1000};
+ await h.call('reading.grant',read);
+ const grant=h.service.grants()[0];
+ const policy={enabled:true,modelConsent:true,readGrantId:grant.grantId,expiresAtMs:h.now()+3000000,actions:['reply'],documentIds:[],documentSources:{},disclosureDocumentIds:[],calendarId:null,attendeeIds:[],budget:{...DEFAULT_BUDGET,maxTokens:200000}};
+ await h.call('agent.policy.default',policy);
+ const lookup=id=>h.service.snapshot().agent.policies.find(p=>p.chatId===id);
+ const change=(chatId,mode='inherit',selected=true)=>h.call('chats.update',{chatId,selected,decision:selected?'allowed':'denied',readMode:mode,actions:{},paused:false,marker:false,expiresAtMs:null});
+ const attempt=(method,params)=>h.service.handle({requestId:randomUUID(),expectedRevision:h.service.revision,method,params});
+ return {h,read,policy,lookup,change,attempt};
+}
+
+test('inherited policy runs synthetic reads and model, exclusion stops work, restoring defaults preserves spend',async t=>{
+ const {h,read,policy,lookup,change}=await defaultHarness(t),person=syntheticChats[0].chatId,group=syntheticChats[1].chatId;
+ assert.equal(lookup(person).inherited,true);
+ assert.equal(h.service.snapshot().agent.policies.length,1);
+ assert.equal(h.fixture.state.reads.length,0);assert.equal(h.models.length,0);
+ await h.call('runtime.pause',{paused:false});await h.call('agent.configure',{enabled:true});await h.tick();
+ assert.equal(h.fixture.state.reads.length,1);
+ h.queue.push(tool('messages_reply',{chatId:person,parentMessageId:'om_inherited',text:'Synthetic inherited reply.',sourceDocumentIds:[]}),final('Finished'));
+ await h.add('om_inherited','new peer message');
+ assert.ok(h.models.length);assert.equal(h.effects.sends,1);
+ await h.call('agent.configure',{enabled:false});
+ const before=lookup(person);
+ await h.call('chats.discover',{chatType:'group'});
+ assert.equal(lookup(group).inherited,true);
+ assert.notEqual(lookup(group).policyId,before.policyId);
+ assert.equal(lookup(group).usage.writes,0);
+ assert.equal(lookup(person).version,before.version);
+ await change(person,'inherit',false);
+ assert.equal(lookup(person).revoked,true);
+ await h.call('agent.policy.default',{...policy,actions:['create_tasks']});
+ assert.equal(lookup(person).revoked,true);
+ assert.deepEqual(lookup(group).actions,['create_tasks']);
+ await change(person);
+ assert.equal(lookup(person).revoked,false);
+ assert.equal(lookup(person).policyId,before.policyId);
+ assert.deepEqual(lookup(person).actions,['create_tasks']);
+ assert.equal(lookup(person).usage.writes,1);
+ await h.call('reading.grant',{...read,scope:'chat',chatIds:[person],maxWindowsPerChat:3});
+ assert.equal(lookup(person).readGrantId,h.service.grants()[0].grantId);
+ assert.equal(lookup(group).readGrantId,policy.readGrantId);
+ await change(person,'off');
+ assert.equal(lookup(person).readBlocked,true);
+ await h.call('agent.configure',{enabled:true});await h.tick();
+ const reads=h.fixture.state.reads.length,models=h.models.length;
+ await h.add('om_blocked_inheritance','No disclosure.');
+ assert.ok(h.fixture.state.reads.slice(reads).every(r=>r.chatId===group));
+ assert.equal(h.models.length,models);
+ await h.call('agent.configure',{enabled:false});
+ await h.reopen();await h.connect();
+ assert.equal(lookup(person).readBlocked,true);
+ await change(person);
+ assert.equal(lookup(person).readGrantId,policy.readGrantId);
+ assert.equal(lookup(person).readBlocked,false);
+ assert.equal(lookup(person).usage.writes,1);
+});
+
+test('policy overrides, individual disable and takeover survive edits until reset, revoking the template leaves custom policy intact',async t=>{
+ const {h,read,policy,lookup,attempt}=await defaultHarness(t),person=syntheticChats[0].chatId,group=syntheticChats[1].chatId;
+ await h.call('chats.discover',{chatType:'group'});
+ await h.call('agent.policy.save',{...policy,chatId:person,actions:['create_tasks']});
+ await h.call('agent.takeover',{chatId:group,takenOver:true});
+ const separate=lookup(person);
+ await h.call('agent.policy.default',{...policy,actions:['follow_up']});
+ assert.deepEqual(lookup(person),separate);
+ assert.equal(lookup(group).takenOver,true);assert.deepEqual(lookup(group).actions,['follow_up']);
+ await h.call('agent.policy.revoke',{policyId:lookup(group).policyId});
+ await h.call('agent.policy.default',policy);assert.equal(lookup(group).revoked,true);
+ await h.call('agent.policy.inherit',{chatId:group});
+ assert.equal(lookup(group).revoked,false);assert.equal(lookup(group).takenOver,true);
+ await h.call('reading.grant',{...read,maxWindowsPerChat:7});
+ const next=h.service.grants()[0];
+ assert.equal(lookup(group).readGrantId,next.grantId);assert.equal(lookup(person).readGrantId,next.grantId);
+ assert.deepEqual(lookup(person).actions,['create_tasks']);
+ const global=h.service.snapshot().agent.defaultPolicy;
+ await h.call('agent.policy.revoke',{policyId:global.policyId});
+ assert.equal(lookup(group).revoked,true);assert.equal(lookup(person).revoked,false);
+ assert.equal(h.service.snapshot().agent.defaultPolicy,null);
+ await h.call('agent.policy.inherit',{chatId:person});
+ assert.equal(lookup(person).revoked,true);
+ await h.call('agent.policy.default',{...policy,readGrantId:next.grantId});
+ assert.deepEqual(lookup(person).actions,['reply']);
+ for(const bad of [{...policy},{...policy,chatId:person},{...policy,readGrantId:next.grantId,actions:['admin']}])assert.equal((await attempt('agent.policy.default',bad)).ok,false);
+ await h.call('reading.revoke',{grantId:next.grantId});
+ assert.ok(h.service.snapshot().agent.policies.every(p=>p.readBlocked));
+ await h.call('runtime.pause',{paused:false});await h.call('agent.configure',{enabled:true});await h.tick();
+ assert.equal(h.fixture.state.reads.length,0);assert.equal(h.models.length,0);
+});
+
+test('700 inherited policies keep distinct budgets and one resource list, including after restart and model changes',async t=>{
+ const {h,policy}=await defaultHarness(t);
+ h.service.adapter.listChats=async()=>ok({items:Array.from({length:699},(_,i)=>({...syntheticChats[1],chatId:'oc_team_'+i})),hasMore:false});
+ await h.call('chats.discover',{chatType:'group'});
+ const documents=Array.from({length:10},(_,i)=>'doc_'+i+'_'+ 'a'.repeat(140));
+ const documentSources=Object.fromEntries(documents.map(d=>[d,'https://fixture.feishu.cn/docx/'+d]));
+ const attendeeIds=Array.from({length:20},(_,i)=>'ou_'+i+'_'+ 'p'.repeat(140));
+ await h.call('agent.policy.default',{...policy,documentIds:documents,documentSources,disclosureDocumentIds:documents,
+   calendarId:CAL,attendeeIds,actions:['calendar_read','search_documents']});
+ const s=h.service.snapshot(),wire=JSON.stringify(s);
+ assert.equal(s.agent.policies.length,700);
+ assert.equal(new Set(s.agent.policies.map(p=>p.policyId)).size,700);
+ assert.equal(wire.split(documentSources[documents[0]]).length,2);
+ assert.equal(wire.split(attendeeIds[0]).length,2);
+ assert.ok(Buffer.byteLength(wire)<2*1024*1024);
+ await h.reopen();await h.connect();
+ const p=h.service.agent.storage.policy(h.service.activeKey,'oc_team_692');
+ assert.deepEqual(p.documentSources,documentSources);assert.deepEqual(p.attendeeIds,attendeeIds);
+ assert.equal(p.modelFingerprint,'a'.repeat(64));
+ const changed=await h.service.handle({requestId:randomUUID(),method:'native.modelChanged',params:{model:{keyConfigured:true,fingerprint:'b'.repeat(64)}}},{internal:true});
+ assert.equal(changed.ok,true);
+ await h.call('runtime.pause',{paused:false});await h.call('agent.configure',{enabled:true});await h.tick();
+ assert.equal(h.service.snapshot().autonomousEnabled,false);
+ assert.equal(h.fixture.state.reads.length,0);assert.equal(h.models.length,0);
 });

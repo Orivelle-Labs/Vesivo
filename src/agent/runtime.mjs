@@ -5,6 +5,9 @@ import { AgentDatabase } from './database.mjs';
 import { AgentError,fail,fields,id,chatId,docId,attendeeId,calendarId,text,list,integer,object,digest,budget,DEFAULT_BUDGET,ACTIONS,TOOLS,TOOL_NAMES,TOOL_ACTION,EXTERNAL_TOOLS,WRITE_TOOLS,validateTool } from './schema.mjs';
 
 const finalStates=new Set(['completed','failed','cancelled']);
+function indexGrants(grants){
+ return new Map(grants.map(g=>[g.grantId,{...g,members:new Set(g.chatIds),counters:new Map(g.usage?.map(u=>[u.chatId,u]))}]));
+}
 const zeroUsage=()=>({modelCalls:0,toolCalls:0,tokens:0,writes:0});
 const modelReady=model=>typeof model?.ready==='boolean'?model.ready:model?.protocol!=='codex-app-server'&&model?.keyConfigured===true;
 const safeKind=k=>['auth','permission','network','rate_limit','protocol','process','validation','unsupported','unknown','storage'].includes(k)?k:'process';
@@ -59,11 +62,11 @@ export class AgentRuntime {
  #changed(){if(!this.closed)this.onChange();}
  #unreportedModelCalls(scope,value){return this.db.prepare(`SELECT count(*) n FROM agent_calls WHERE ${scope==='task'?'task_id':'policy_id'}=? AND (status<>'completed' OR json_extract(usage_json,'$.known')=0)`).get(value).n;}
  #taskView(task){return {...task,usage:{...task.usage,unreportedModelCalls:Math.max(task.usage.unreportedModelCalls??0,this.#unreportedModelCalls('task',task.taskId))}};}
- #policyView(policy){return {...policy,usage:{...policy.usage,unreportedModelCalls:Math.max(policy.usage.unreportedModelCalls??0,this.#unreportedModelCalls('policy',policy.policyId))}};}
+ #policyView(policy,unreported=this.#unreportedModelCalls('policy',policy.policyId)){return {...policy,usage:{...policy.usage,unreportedModelCalls:Math.max(policy.usage.unreportedModelCalls??0,unreported)}};}
  #trackExternal(promise){const pending=Promise.resolve(promise);this.pending.add(pending);pending.finally(()=>this.pending.delete(pending)).catch(()=>{});return pending;}
  #finishStep(taskId,stepId,status,summary){const current=this.storage.task(taskId);if(!current)return;const step=current.steps.find(s=>s.stepId===stepId);if(!step)return;step.status=status;step.completedAtMs=this.now();if(!current.bodyDeleted)step.result={summary};this.storage.saveTask(current);}
  #currentTask(taskId){const t=this.storage.task(taskId);if(!t||t.accountKey!==this.#context().accountKey)fail('permission','任务不属于当前本人账号。');return this.#taskView(t);}
- #chat(chat){const c=this.#context().chats?.find(x=>x.chatId===chat);if(!c?.selectable||!c.selected||c.decision!=='allowed'||c.paused||(c.expiresAtMs!==null&&c.expiresAtMs!==undefined&&c.expiresAtMs<=this.now()))fail('permission','此会话未获当前有效的选择与操作范围。');return c;}
+ #chat(chat,c=this.#context().chats?.find(x=>x.chatId===chat)){if(!c?.selectable||!c.selected||c.decision!=='allowed'||c.paused||(c.expiresAtMs!==null&&c.expiresAtMs!==undefined&&c.expiresAtMs<=this.now()))fail('permission','此会话未获当前有效的选择与操作范围。');return c;}
  #ownerAccount(){const c=this.#context();if(!c.verified||!c.accountKey)fail('auth','请先恢复本人连接并核对账号。');return c;}
  #localOwnerAccount(){const c=this.#context();if(!c.accountKey||!c.binding)fail('auth','请先选择具有完整本机绑定记录的本人账号。');return c;}
  #base(task,expectedPolicy,signal,{allowNotRunning=false}={}) {
@@ -71,7 +74,7 @@ export class AgentRuntime {
   if(!this.storage.get('enabled',false)||c.paused||c.sleeping)fail('permission','代理当前已暂停。');
   if(!c.verified||!c.accountKey||task.accountKey!==c.accountKey)fail('auth','当前本人账号或连接已变化。');
   const chat=this.#chat(task.chatId),p=this.storage.policy(c.accountKey,task.chatId);
-  if(!p||!p.enabled||p.revoked||p.takenOver||p.expiresAtMs<=this.now()||p.source!=='owner_gui')fail('permission','此会话的代理授权已暂停、撤销或到期。');
+  if(!p||!p.enabled||p.readBlocked||p.revoked||p.takenOver||p.expiresAtMs<=this.now()||p.source!=='owner_gui')fail('permission','此会话的代理授权已暂停、撤销或到期。');
   if(expectedPolicy&&(expectedPolicy.policyId!==p.policyId||expectedPolicy.version!==p.version))fail('permission','代理授权版本已变化，请重新审阅待执行计划。');
   if(p.chatRevision!==(chat.permissionRevision??0))fail('permission','会话设置已变化，需要重新保存代理策略。');
   if(!p.modelConsent||!modelReady(c.model)||p.modelFingerprint!==c.model.fingerprint)fail('permission','模型传输许可或模型配置已变化，请重新审阅策略。');
@@ -117,18 +120,38 @@ export class AgentRuntime {
   return {policy:p,approval};
  }
  snapshot() {
-  const c=this.#context(),account=c.accountKey;const policies=this.storage.policies(account).map(p=>this.#policyView(p)),all=this.storage.tasks(account);const running=all.filter(t=>t.status==='running');const tasks=[...running,...all.reverse().filter(t=>t.status!=='running')].slice(0,100).map(t=>this.#taskView(t));
+  const c=this.#context(),account=c.accountKey;
+  const missing=new Map(this.db.prepare(`SELECT policy_id,count(*) n FROM agent_calls
+    WHERE status<>'completed' OR json_extract(usage_json,'$.known')=0 GROUP BY policy_id`).all().map(r=>[r.policy_id,r.n]));
+  const policies=this.storage.policies(account).map(p=>this.#policyView(p,missing.get(p.policyId)??0)),all=this.storage.tasks(account);const running=all.filter(t=>t.status==='running');const tasks=[...running,...all.reverse().filter(t=>t.status!=='running')].slice(0,100).map(t=>this.#taskView(t));
   const approvals=this.storage.approvals(account).filter(a=>a.status==='pending'||a.status==='approved').map(a=>a.expiresAtMs<=this.now()?{...a,status:'expired'}:a);
-  const enabled=this.storage.get('enabled',false);return {enabled,status:this.closed?'stopped':c.sleeping?'sleeping':c.paused||!enabled||this.stopRequested||!modelReady(c.model)?'paused':this.active?'running':'idle',modelFingerprint:c.model?.fingerprint??null,budget:this.storage.get('budget',DEFAULT_BUDGET),policies,tasks,memories:this.storage.memories(account).slice(0,100),approvals};
+  const enabled=this.storage.get('enabled',false);return {defaultPolicy:this.defaultPolicy(account),enabled,status:this.closed?'stopped':c.sleeping?'sleeping':c.paused||!enabled||this.stopRequested||!modelReady(c.model)?'paused':this.active?'running':'idle',modelFingerprint:c.model?.fingerprint??null,budget:this.storage.get('budget',DEFAULT_BUDGET),policies,tasks,memories:this.storage.memories(account).slice(0,100),approvals};
  }
  async handle(method,params) {
   if(this.closed)fail('process','代理运行时已关闭。');
   switch(method) {
    case 'agent.configure':fields(params,['enabled']);if(typeof params.enabled!=='boolean')fail('validation','代理开关无效。');if(params.enabled){const c=this.#ownerAccount();if(!modelReady(c.model))fail('permission','请先配置并核对模型，再审阅并启用代理。');}else this.stop();this.storage.set('enabled',params.enabled);break;
    case 'agent.budget.save':fields(params,['budget']);this.storage.set('budget',budget(params.budget));break;
-   case 'agent.policy.save':this.#savePolicy(params);break;
+   case 'agent.policy.save':case 'agent.policy.default':
+    this.storage.transaction(()=>this.#savePolicy(params,method==='agent.policy.default'));break;
+   case 'agent.policy.inherit':{
+    fields(params,['chatId']);const c=this.#ownerAccount();
+    if(!chatId(params.chatId)||!c.chats.some(chat=>chat.chatId===params.chatId&&chat.selected&&chat.selectable))fail('permission','不能修改已排除的会话。');
+    this.storage.transaction(()=>this.syncReadPolicies(params.chatId,true));break;
+   }
    case 'agent.policy.revoke':{
-    fields(params,['policyId']);if(!id(params.policyId))fail('validation','策略标识无效。');const c=this.#ownerAccount(),p=this.storage.policies(c.accountKey).find(x=>x.policyId===params.policyId);if(!p)fail('permission','策略不属于当前账号。');p.revoked=true;p.enabled=false;p.version++;this.storage.savePolicy(p);this.#abortChat(p.chatId);this.#invalidateApprovals(p.chatId);break;
+    fields(params,['policyId']);if(!id(params.policyId))fail('validation','策略标识无效。');
+    const c=this.#ownerAccount(),global=this.defaultPolicy(c.accountKey);
+    this.storage.transaction(()=>{
+     if(global?.policyId===params.policyId){
+      this.storage.set('defaultPolicy:'+c.accountKey,null);
+      this.syncReadPolicies();
+     }else{
+      const p=this.storage.policies(c.accountKey).find(x=>x.policyId===params.policyId);
+      if(!p)fail('permission','策略不属于当前账号。');
+      this.#replacePolicy({...p,revoked:true,enabled:false,inherited:false,version:p.version+1});
+     }
+    });break;
    }
    case 'agent.takeover':{
     fields(params,['chatId','takenOver']);if(!chatId(params.chatId)||typeof params.takenOver!=='boolean')fail('validation','接管范围无效。');const c=this.#ownerAccount(),p=this.storage.policy(c.accountKey,params.chatId);if(!p)fail('permission','此会话没有代理策略。');this.#takeover(p,params.takenOver,'本人已接管此会话。');break;
@@ -164,9 +187,10 @@ export class AgentRuntime {
   this.#changed();this.kick();return this.snapshot();
  }
  #validateTaskInput(p){if(!chatId(p.chatId)||!text(p.title,240)||!text(p.instruction)||!text(p.completionCriteria)||!(p.dueAtMs===null||integer(p.dueAtMs,this.now()+1)))fail('validation','任务需要明确会话、事项、时间和完成条件。');}
- #savePolicy(p) {
-  const keys=['chatId','enabled','expiresAtMs','readGrantId','modelConsent','actions','documentIds','documentSources','disclosureDocumentIds','calendarId','attendeeIds','budget'];fields(p,keys);
-  const c=this.#ownerAccount(),chat=this.#chat(p.chatId);if(typeof p.enabled!=='boolean'||typeof p.modelConsent!=='boolean'||!integer(p.expiresAtMs,this.now()+1,this.now()+30*86400000)||!id(p.readGrantId)||!list(p.actions,x=>ACTIONS.includes(x))||!list(p.documentIds,docId,10)||!list(p.disclosureDocumentIds,docId,10)||p.disclosureDocumentIds.some(x=>!p.documentIds.includes(x))||!list(p.attendeeIds,attendeeId,20)||(p.calendarId!==null&&!calendarId(p.calendarId)))fail('validation','代理策略需要完整、有限且一致的范围。');
+ defaultPolicy(account){return account?this.storage.get('defaultPolicy:'+account):null;}
+ #savePolicy(p,global) {
+  const keys=['chatId','enabled','expiresAtMs','readGrantId','modelConsent','actions','documentIds','documentSources','disclosureDocumentIds','calendarId','attendeeIds','budget'];fields(p,global?keys.slice(1):keys);
+  const c=this.#ownerAccount(),chat=global?null:this.#chat(p.chatId);if(typeof p.enabled!=='boolean'||typeof p.modelConsent!=='boolean'||!integer(p.expiresAtMs,this.now()+1,this.now()+30*86400000)||!id(p.readGrantId)||!list(p.actions,x=>ACTIONS.includes(x))||!list(p.documentIds,docId,10)||!list(p.disclosureDocumentIds,docId,10)||p.disclosureDocumentIds.some(x=>!p.documentIds.includes(x))||!list(p.attendeeIds,attendeeId,20)||(p.calendarId!==null&&!calendarId(p.calendarId)))fail('validation','代理策略需要完整、有限且一致的范围。');
   if(!object(p.documentSources)||Object.keys(p.documentSources).length!==p.documentIds.length||p.documentIds.some(d=>!Object.hasOwn(p.documentSources,d)))fail('validation','每份获准资料都需要本人提供的准确来源链接。');
   for(const [d,url] of Object.entries(p.documentSources)){
    let u;try{u=new URL(url);}catch{fail('validation','文档来源链接无效。');}
@@ -174,19 +198,87 @@ export class AgentRuntime {
    if(!p.documentIds.includes(d)||u.href!==url||!(directDocx||wikiSourceNode(url)!==null&&validDocumentSource(d,url)))fail('validation','文档来源须为规范的飞书 docx 或本人选定的 wiki 链接。');
   }
   if(Object.values(p.documentSources).filter(url=>wikiSourceNode(url)!==null).length>1)fail('validation','每个策略最多选择 1 个知识库来源。');
-  const g=this.host.readGrants?.().find(x=>x.grantId===p.readGrantId);if(!g||g.decision!=='allowed'||!g.chatIds.includes(p.chatId)||g.expiresAtMs<this.now()||p.expiresAtMs>g.expiresAtMs)fail('permission','策略必须绑定当前会话的有效有限读取许可，不能晚于其期限。');
+  const g=this.host.readGrants?.().find(x=>x.grantId===p.readGrantId);if(!g||g.decision!=='allowed'||(global?g.scope!=='global':!g.chatIds.includes(p.chatId))||g.expiresAtMs<=this.now()||p.expiresAtMs>g.expiresAtMs)fail('permission','策略必须绑定当前会话的有效有限读取许可，不能晚于其期限。');
   if(!modelReady(c.model)||!c.model?.fingerprint)fail('permission','请先配置并核对模型，策略才能绑定具体模型与传输范围。');
-  const old=this.storage.policy(c.accountKey,p.chatId);const value={...p,budget:budget(p.budget),policyId:old?.policyId??randomUUID(),version:(old?.version??0)+1,accountKey:c.accountKey,source:'owner_gui',revoked:false,takenOver:old?.takenOver??false,modelFingerprint:c.model.fingerprint,chatRevision:chat.permissionRevision??0,createdAtMs:old?.createdAtMs??this.now(),activatedAtMs:this.now(),usage:old?.usage??zeroUsage(),reservedTokens:old?.reservedTokens??0};
-  this.#abortChat(p.chatId);this.storage.savePolicy(value);this.#invalidateApprovals(p.chatId);
-  for(const t of this.storage.tasks(c.accountKey,p.chatId))if(!finalStates.has(t.status)&&t.status!=='unknown'&&!t.bodyDeleted){t.pendingCalls=[];t.documentEvidence={};t.informationVersion=(t.informationVersion??0)+1;t.updatedAtMs=this.now();if(t.status!=='paused'){t.status='queued';t.reason='策略已更新，待按新范围重新核验。';}this.storage.saveTask(t);this.storage.saveContext(t.taskId,[]);}
+  const old=global?this.defaultPolicy(c.accountKey):this.storage.policy(c.accountKey,p.chatId);
+  const value={...p,budget:budget(p.budget),policyId:old?.policyId??randomUUID(),version:(old?.version??0)+1,
+   accountKey:c.accountKey,source:'owner_gui',revoked:false,modelFingerprint:c.model.fingerprint,
+   createdAtMs:old?.createdAtMs??this.now(),activatedAtMs:this.now()};
+  if(global){
+   this.storage.set('defaultPolicy:'+c.accountKey,value);
+   this.syncReadPolicies();
+  }else this.#replacePolicy({...value,followRead:!!g.scope,chatRevision:chat.permissionRevision??0,takenOver:old?.takenOver??false,
+   usage:old?.usage??zeroUsage(),reservedTokens:old?.reservedTokens??0});
+ }
+ // Called inside the same transaction as discovery, scope changes or policy edits.
+ // Keep a distinct identity, version, takeover and spend ledger for each chat.
+ syncReadPolicies(onlyChat,reset=false){
+  const c=this.#context(),global=this.defaultPolicy(c.accountKey);
+  if(!c.accountKey)return;
+  const existing=new Map(this.storage.policies(c.accountKey).map(p=>[p.chatId,p]));
+  if(!global&&!existing.size)return;
+  const grants=this.host.readGrants?.()??[],byChat=new Map();
+  const current=grants.find(g=>g.scope==='global'&&g.decision==='allowed');
+  if(global&&current&&global.readGrantId!==current.grantId){
+   global.readGrantId=current.grantId;
+   this.storage.set('defaultPolicy:'+c.accountKey,global);
+  }
+  for(const g of grants)if(g.decision==='allowed'&&g.expiresAtMs>this.now()){
+   for(const id of g.chatIds)if(!byChat.has(id))byChat.set(id,g);
+  }
+  for(const chat of c.chats){
+   if(onlyChat&&onlyChat!==chat.chatId)continue;
+   const old=existing.get(chat.chatId),inherit=reset||!old||old.inherited;
+   if(!inherit&&(old.revoked||!old.followRead))continue;
+   const source=inherit?global:old;
+   if(!source||!chat.selectable||!chat.selected){
+    if(old&&(reset||!old.revoked))this.#replacePolicy({...old,revoked:true,enabled:false,inherited:!!inherit,version:old.version+1});
+    continue;
+   }
+   const grant=byChat.get(chat.chatId),revision=chat.permissionRevision??0;
+   const readBlocked=!grant||chat.decision!=='allowed'||chat.paused;
+   const templateVersion=inherit?global.version:null;
+   if(old&&!reset&&!old.revoked&&(!inherit||old.templateId===global.policyId&&old.templateVersion===templateVersion)
+    &&old.chatRevision===revision&&!!old.readBlocked===readBlocked&&(!grant||old.readGrantId===grant.grantId))continue;
+   const next={...source,chatId:chat.chatId,policyId:old?.policyId??randomUUID(),version:(old?.version??0)+1,
+    inherited:!!inherit,templateId:inherit?global.policyId:null,templateVersion,readBlocked,
+    chatRevision:revision,readGrantId:grant?.grantId??source.readGrantId,
+    takenOver:old?.takenOver??false,createdAtMs:old?.createdAtMs??this.now(),activatedAtMs:this.now(),
+    usage:old?.usage??zeroUsage(),reservedTokens:old?.reservedTokens??0};
+   if(!old)this.storage.savePolicy(next);
+   else this.#replacePolicy(next);
+  }
+ }
+ #replacePolicy(p){
+  this.#abortChat(p.chatId);this.storage.savePolicy(p);this.#invalidateApprovals(p.chatId,undefined,p.accountKey);
+  for(const t of this.storage.tasks(p.accountKey,p.chatId))if(!finalStates.has(t.status)&&t.status!=='unknown'&&!t.bodyDeleted){
+   t.pendingCalls=[];t.documentEvidence={};t.informationVersion=(t.informationVersion??0)+1;t.updatedAtMs=this.now();
+   if(t.status!=='paused'){
+    const stopped=p.revoked||!p.enabled||p.readBlocked||p.takenOver;
+    t.status=stopped?'paused':'queued';t.reason=stopped?'会话策略或读取已停用。':'策略已更新，待按新范围重新核验。';
+   }
+   this.storage.saveTask(t);this.storage.saveContext(t.taskId,[]);
+  }
  }
  #newTask(p) {
   const c=this.#context(),task={taskId:randomUUID(),accountKey:c.accountKey,chatId:p.chatId,businessKey:p.businessKey,title:p.title,instruction:p.instruction,completionCriteria:p.completionCriteria,source:p.source,status:'queued',reason:null,dueAtMs:p.dueAtMs??null,createdAtMs:this.now(),updatedAtMs:this.now(),steps:[],result:null,usage:zeroUsage(),informationVersion:0,messageGeneration:0,followUpGeneration:0,pendingCalls:[],contextMessageIds:[],documentEvidence:{},followUps:0,lastFollowUpAtMs:null};this.storage.saveTask(task);return task;
  }
  #takeover(p,takenOver,reason){p.takenOver=takenOver;p.version++;this.storage.savePolicy(p);this.#abortChat(p.chatId);this.#invalidateApprovals(p.chatId);for(const t of this.storage.tasks(p.accountKey,p.chatId))if(!finalStates.has(t.status)&&t.status!=='unknown'){if(takenOver){t.status='paused';t.reason=reason;t.pauseSource='takeover';}else if(t.pauseSource==='takeover'){t.status='queued';t.reason=null;delete t.pauseSource;t.pendingCalls=[];this.storage.saveContext(t.taskId,[]);}t.updatedAtMs=this.now();this.storage.saveTask(t);}}
+ excludeChat(chatId){
+  const {accountKey}=this.#ownerAccount(),policy=this.storage.policy(accountKey,chatId);
+  if(policy&&!policy.revoked){
+   policy.revoked=true;policy.enabled=false;policy.inherited=true;policy.version++;this.storage.savePolicy(policy);
+  }
+  this.#abortChat(chatId);this.#invalidateApprovals(chatId);
+  for(const task of this.storage.tasks(accountKey,chatId)){
+   if(finalStates.has(task.status)||task.status==='unknown'||task.status==='paused')continue;
+   task.status='paused';task.reason='会话已排除。';task.updatedAtMs=this.now();
+   task.pendingCalls=[];this.storage.saveTask(task);this.storage.saveContext(task.taskId,[]);
+  }
+ }
  #abortTask(taskId){this.controllers.get(taskId)?.abort();}
  #abortChat(chat){for(const [taskId,c] of this.controllers)if(this.storage.task(taskId)?.chatId===chat)c.abort();}
- #invalidateApprovals(chat,taskId){const c=this.#context();for(const a of this.storage.approvals(c.accountKey))if(a.chatId===chat&&(!taskId||a.taskId===taskId)&&['pending','approved'].includes(a.status)){a.status='expired';this.storage.saveApproval(a,c.accountKey);}}
+ #invalidateApprovals(chat,taskId,account=this.#context().accountKey){for(const a of this.storage.approvals(account))if(a.chatId===chat&&(!taskId||a.taskId===taskId)&&['pending','approved'].includes(a.status)){a.status='expired';this.storage.saveApproval(a,account);}}
  #saveOwnerMemory(p) {
   fields(p,['memoryId','chatId','text','kind','expiresAtMs','allowedChatIds'],['chatId','text','kind','expiresAtMs','allowedChatIds']);const c=this.#localOwnerAccount();
   if(p.memoryId!==undefined&&!id(p.memoryId)||!chatId(p.chatId)||!text(p.text,2000)||!['owner_preference','fact','relationship'].includes(p.kind)||!list(p.allowedChatIds,chatId)||!(p.expiresAtMs===null||integer(p.expiresAtMs,this.now()+1)))fail('validation','记忆正文、适用会话或时间无效。');
@@ -200,23 +292,26 @@ export class AgentRuntime {
  #clearMemoryReferences(account){for(const t of this.storage.tasks(account)){this.storage.saveContext(t.taskId,[]);if(!finalStates.has(t.status)&&t.status!=='unknown'){this.#abortTask(t.taskId);t.pendingCalls=[];t.informationVersion=(t.informationVersion??0)+1;if(t.status==='running')t.status='queued';this.storage.saveTask(t);}}}
  #decideApproval(p) {
   fields(p,['approvalId','decision']);if(!id(p.approvalId)||!['approve','reject'].includes(p.decision))fail('validation','审批决定无效。');const c=this.#ownerAccount(),a=this.storage.approvals(c.accountKey).find(x=>x.approvalId===p.approvalId);if(!a||a.status!=='pending'||a.expiresAtMs<=this.now())fail('permission','此项审批已失效或不属于当前账号。');const t=this.#currentTask(a.taskId),policy=this.storage.policy(c.accountKey,a.chatId);
-  if(!policy||policy.revoked||!policy.enabled||policy.takenOver||policy.version!==a.policyVersion||policy.policyId!==a.policyId||policy.expiresAtMs<=this.now()||t.informationVersion!==a.informationVersion||t.status!=='waiting_owner')fail('permission','任务或授权范围已变化，旧审批不能继续使用。');
+  if(!policy||policy.readBlocked||policy.revoked||!policy.enabled||policy.takenOver||policy.version!==a.policyVersion||policy.policyId!==a.policyId||policy.expiresAtMs<=this.now()||t.informationVersion!==a.informationVersion||t.status!=='waiting_owner')fail('permission','任务或授权范围已变化，旧审批不能继续使用。');
   a.status=p.decision==='approve'?'approved':'rejected';this.storage.saveApproval(a,c.accountKey);t.status=p.decision==='approve'?'queued':'paused';t.reason=p.decision==='approve'?null:'本人未批准此动作，任务已暂停。';if(p.decision==='reject')t.pauseSource='owner';
   if(p.decision==='approve'&&a.resumeOperationId){const op=this.storage.operation(a.resumeOperationId);if(!op||op.toolName!=='calendar_create'||op.digest!==a.digest||t.bodyDeleted)fail('permission','待恢复的日程操作已变化。');this.storage.finishOperation(op.operationId,'prepared',{resumeApprovedBy:a.approvalId});this.#prepareResumeCall(t,op,policy);}
   t.updatedAtMs=this.now();this.storage.saveTask(t);
  }
  /** Re-scans committed message rows. Event and queue commit together, never a lossy callback. */
- ingest() {
+ ingest(onlyChat) {
   if(this.closed)return 0;const c=this.#context();if(!c.accountKey||!c.verified)return 0;let count=0;
-  for(const p of this.storage.policies(c.accountKey)) {
-   if(!p.enabled||p.revoked||p.expiresAtMs<=this.now())continue;
-   let chat;try{chat=this.#chat(p.chatId);}catch{continue;}if(!chat)continue;
+  const chats=new Map(c.chats.map(chat=>[chat.chatId,chat])),grants=indexGrants(this.host.readGrants?.()??[]);
+  const policies=onlyChat?[this.storage.policy(c.accountKey,onlyChat)]:this.storage.policies(c.accountKey);
+  for(const p of policies) {
+   if(!p||!p.enabled||p.revoked||p.readBlocked||p.expiresAtMs<=this.now())continue;
+   const chat=chats.get(p.chatId),grant=grants.get(p.readGrantId);
+   if(!chat||p.chatRevision!==(chat.permissionRevision??0)||grant?.decision!=='allowed'||grant.expiresAtMs<=this.now()||!grant.members.has(p.chatId))continue;
+   try{this.#chat(p.chatId,chat);}catch{continue;}
    for(const m of this.host.listMessages(p.chatId)) {
     if(!id(m.messageId)||m.chatId!==p.chatId)continue;const eventId=digest({accountKey:c.accountKey,chatId:p.chatId,messageId:m.messageId});if(this.db.prepare('SELECT 1 FROM agent_events WHERE event_id=?').get(eventId))continue;
     let changedTask=null,takeover=false;
     this.storage.transaction(()=>{
      let disposition='ignored',taskId=null;
-     const grant=this.host.readGrants?.().find(g=>g.grantId===p.readGrantId);
      const fresh=(m.firstSeenMs??m.createTimeMs)>=p.activatedAtMs&&m.createTimeMs>=(grant?.earliestReadSec??Infinity)*1000&&m.createTimeMs<=this.now();
      if(fresh&&!m.baseline&&!m.bodyDeleted&&!m.deleted&&m.source==='self_unattributed') {disposition='self_unattributed';takeover=true;}
      else if(fresh&&!m.baseline&&!m.bodyDeleted&&!m.deleted&&m.source==='peer'&&m.eligibleForReply&&typeof m.text==='string'&&m.text.trim()&&m.msgType==='text') {
@@ -242,12 +337,21 @@ export class AgentRuntime {
   this.requested=false;const c=this.#context(),generation=this.generation;const continuing=()=>{const current=this.#context();return !this.closed&&!this.stopRequested&&generation===this.generation&&current.epoch===c.epoch&&this.storage.get('enabled',false)&&!current.paused&&!current.sleeping&&current.verified&&modelReady(current.model);};if(!continuing())return;
   this.ingest();
   // At most one finite ClientService window per tick. Cumulative quotas remain owned there.
-  for(const p of this.storage.policies(c.accountKey)){
+  const chats=new Map(c.chats.map(chat=>[chat.chatId,chat])),grants=indexGrants(this.host.readGrants?.()??[]);
+  const policies=this.storage.policies(c.accountKey);
+  // Resume after the previous chat, including after a failed window. A busy
+  // first page must not consume all turns when hundreds of chats inherit.
+  const start=(policies.findIndex(p=>p.chatId===this.lastReadChat)+1)%Math.max(1,policies.length);
+  for(let i=0;i<policies.length;i++){
+   const p=policies[(start+i)%policies.length],chat=chats.get(p.chatId);
+   if(!chat||p.chatRevision!==(chat.permissionRevision??0)||!p.enabled||p.readBlocked||p.revoked||p.takenOver||!p.modelConsent||p.modelFingerprint!==c.model?.fingerprint||p.expiresAtMs<=this.now()||p.usage.modelCalls>=p.budget.maxModelCalls||p.usage.toolCalls>=p.budget.maxToolCalls||p.usage.tokens+(p.reservedTokens??0)>=p.budget.maxTokens)continue;
+   const grant=grants.get(p.readGrantId),u=grant?.counters.get(p.chatId);
+   if(!grant||!grant.members.has(p.chatId)||grant.decision!=='allowed'||grant.expiresAtMs<=this.now()||!u||u.windowsUsed>=grant.maxWindowsPerChat||u.lastStartedAtMs!==null&&this.now()-u.lastStartedAtMs<grant.minIntervalMs)continue;
+   try{this.#chat(p.chatId,chat);}catch{continue;}
    if(!continuing())return;
-   if(!p.enabled||p.revoked||p.takenOver||!p.modelConsent||p.modelFingerprint!==c.model?.fingerprint||p.expiresAtMs<=this.now()||p.usage.modelCalls>=p.budget.maxModelCalls||p.usage.toolCalls>=p.budget.maxToolCalls||p.usage.tokens+(p.reservedTokens??0)>=p.budget.maxTokens)continue;
-   const grant=this.host.readGrants?.().find(g=>g.grantId===p.readGrantId),u=grant?.usage?.find(x=>x.chatId===p.chatId);
-   if(!grant||grant.decision!=='allowed'||grant.expiresAtMs<=this.now()||!u||u.windowsUsed>=grant.maxWindowsPerChat||u.lastStartedAtMs!==null&&this.now()-u.lastStartedAtMs<grant.minIntervalMs)continue;
-   try{this.#chat(p.chatId);}catch{continue;}try{await this.host.readWindow({grantId:p.readGrantId,chatId:p.chatId});}catch{}if(!continuing())return;this.ingest();break;
+   this.lastReadChat=p.chatId;
+   try{await this.host.readWindow({grantId:p.readGrantId,chatId:p.chatId});}catch{}
+   if(!continuing())return;this.ingest(p.chatId);break;
   }
   for(const task of this.storage.tasks(this.#context().accountKey)) {
    if(!continuing())return;
@@ -484,7 +588,9 @@ export class AgentRuntime {
   });this.#changed();
  }
  clearConfiguration(erase=false) {
-  this.stop();this.storage.set('enabled',false);for(const row of this.db.prepare('SELECT policy_json FROM agent_policies').all()){const p=JSON.parse(row.policy_json);p.enabled=false;p.revoked=true;p.version++;this.storage.savePolicy(p);}
+  this.stop();this.storage.set('enabled',false);
+  this.db.exec("DELETE FROM agent_settings WHERE key LIKE 'defaultPolicy:%'");
+  for(const row of this.db.prepare('SELECT policy_json FROM agent_policies').all()){const p=JSON.parse(row.policy_json);p.enabled=false;p.revoked=true;p.version++;this.storage.savePolicy(p);}
   if(erase){this.db.exec('DELETE FROM agent_contexts; DELETE FROM agent_calls; DELETE FROM agent_operations; DELETE FROM agent_events; DELETE FROM agent_tasks; DELETE FROM agent_memories; DELETE FROM agent_memory_tombstones; DELETE FROM agent_memory_source_tombstones; DELETE FROM agent_approvals; DELETE FROM agent_policies; DELETE FROM agent_settings;');}
   this.#changed();
  }

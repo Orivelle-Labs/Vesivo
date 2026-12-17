@@ -8,7 +8,7 @@ import { useClientStore } from './stores/client';
 const client = useClientStore();
 const route = useRoute();
 const routes = [{ name: 'overview', path: '/', label: '代理概览', icon: 'overview' },
-  { name: 'conversations', path: '/conversations', label: '会话与授权', icon: 'messages' },
+  { name: 'conversations', path: '/conversations', label: '会话', icon: 'messages' },
   { name: 'tasks', path: '/tasks', label: '任务', icon: 'tasks' },
   { name: 'memory', path: '/memory', label: '记忆', icon: 'brain' }];
 const displayName = computed(() => client.snapshot?.connection.displayName || '本机用户');

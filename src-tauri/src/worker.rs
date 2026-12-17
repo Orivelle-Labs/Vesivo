@@ -936,6 +936,7 @@ impl Worker {
                         && p["chatId"] == r.chat_id
                         && p["enabled"] == true
                         && p["revoked"] == false
+                        && p["readBlocked"] != true
                         && p["takenOver"] == false
                         && p["modelConsent"] == true
                         && p["modelFingerprint"] == r.model_fingerprint
@@ -1678,7 +1679,7 @@ mod tests {
         serde_json::from_value(json!({"callId":"model-fixture","taskId":"task-1","accountKey":"a".repeat(64),"chatId":"oc_fixture","policyId":"policy-1","policyVersion":1,"modelFingerprint":"b".repeat(64),"messages":[{"role":"user","content":"Read selected document"}],"tools":[{"name":"documents_search","description":"Search selected documents","parameters":{"type":"object","properties":{}}}],"maxOutputTokens":64,"timeoutMs":5000})).unwrap()
     }
     fn model_fixture_snapshot(r: &ModelRequest) -> Value {
-        json!({"schemaVersion":2,"phase":3,"revision":1,"runtime":{"paused":false,"sleeping":false,"externalProfile":{"profile":"vesivo-owned-v1","state":"ready"}},"connection":{"identityState":"verified","sharedStorageAccepted":false,"profile":"vesivo-owned-v1","independentStorageAccepted":true,"refresh":{"tokenType":"DPoP","dpopKeyStatus":"available","dpopKeyProvider":"software-file","dpopKeySecurityLevel":"L3"}},"chats":[{"chatId":r.chat_id,"selected":true,"paused":false,"selectable":true,"decision":"allowed","expiresAtMs":null}],"agent":{"enabled":true,"modelFingerprint":r.model_fingerprint,"policies":[{"policyId":r.policy_id,"version":r.policy_version,"accountKey":r.account_key,"chatId":r.chat_id,"enabled":true,"revoked":false,"takenOver":false,"modelConsent":true,"modelFingerprint":r.model_fingerprint,"expiresAtMs":std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64+60000}],"tasks":[{"taskId":r.task_id,"accountKey":r.account_key,"chatId":r.chat_id,"status":"running"}]}})
+        json!({"schemaVersion":2,"phase":3,"revision":1,"runtime":{"paused":false,"sleeping":false,"externalProfile":{"profile":"vesivo-owned-v1","state":"ready"}},"connection":{"identityState":"verified","sharedStorageAccepted":false,"profile":"vesivo-owned-v1","independentStorageAccepted":true,"refresh":{"tokenType":"DPoP","dpopKeyStatus":"available","dpopKeyProvider":"software-file","dpopKeySecurityLevel":"L3"}},"chats":[{"chatId":r.chat_id,"selected":true,"paused":false,"selectable":true,"decision":"allowed","expiresAtMs":null}],"agent":{"enabled":true,"modelFingerprint":r.model_fingerprint,"policies":[{"policyId":r.policy_id,"version":r.policy_version,"accountKey":r.account_key,"chatId":r.chat_id,"enabled":true,"revoked":false,"readBlocked":false,"takenOver":false,"modelConsent":true,"modelFingerprint":r.model_fingerprint,"expiresAtMs":std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64+60000}],"tasks":[{"taskId":r.task_id,"accountKey":r.account_key,"chatId":r.chat_id,"status":"running"}]}})
     }
     fn credential_purpose_fixture() -> (PathBuf, Arc<Worker>, Arc<AtomicUsize>) {
         struct MockVault(Arc<AtomicUsize>);
@@ -2156,6 +2157,7 @@ mod tests {
             ("/agent/policies/0/version", json!(2)),
             ("/agent/policies/0/accountKey", json!("c".repeat(64))),
             ("/agent/policies/0/takenOver", json!(true)),
+            ("/agent/policies/0/readBlocked", json!(true)),
             ("/agent/policies/0/expiresAtMs", json!(1)),
             ("/agent/tasks/0/status", json!("cancelled")),
             ("/chats/0/selected", json!(false)),

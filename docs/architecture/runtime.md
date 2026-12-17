@@ -8,7 +8,7 @@ Vesivo 在 Mac 本机运行。Vue 客户端负责展示、选择与确认；Taur
 | -------- | ------------------------------------------------------------------------------------------------------------------------------------- |
 | 客户端   | [五个业务页面](../../client/pages/)、[代理交互](../../client/agent.ts)；只使用闭合原生接口                                            |
 | 原生壳   | [src-tauri/src](../../src-tauri/src/)：资源完整性、系统 Vault、API/Codex、窗口与生命周期                                              |
-| 连接服务 | [ClientService](../../src/client/service.mjs)、[CLI 适配器](../../src/cli/)：身份、会话选择、有限读取和操作记录                       |
+| 连接服务 | [ClientService](../../src/client/service.mjs)、[CLI 适配器](../../src/cli/)：身份、会话排除设置、有限读取和操作记录                       |
 | 代理     | [AgentRuntime](../../src/agent/runtime.mjs)、[本地数据库](../../src/agent/database.mjs)、[平台工具](../../src/client/agent-tools.mjs) |
 
 IPC 不接受任意 shell、程序路径或通用网络代理。界面结果不能绕过原生资格和授权检查；会话、连接与模型配置变化后，迟到结果不能覆盖新作用域。

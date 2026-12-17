@@ -55,9 +55,20 @@ async function runner({ args, signal }) {
     dpopKeySecurityLevel: 'L3', identities: { user: { available: scopes.length > 0, openId, scope: scopes.join(' ') } },
   });
   if (key === 'api GET /open-apis/authen/v1/user_info') return envelope({ open_id: openId, tenant_key: 'fixture', name: '模拟账号' });
-  if (key === 'api GET /open-apis/im/v1/chats') return envelope({ has_more: false, items: [{
-    chat_id: 'oc_fixture', name: '测试会话', chat_mode: 'p2p', p2p_target_type: 'user', p2p_target_id: 'ou_peer',
-  }] });
+  if (key === 'api GET /open-apis/im/v1/chats') {
+    const params = JSON.parse(args[args.indexOf('--params') + 1]);
+    assert.equal(service.connection.identityState, 'verified');
+    if (params.types === 'group') return envelope({ has_more: false, items: [
+      { chat_id: 'oc_group', name: '产品讨论群', chat_mode: 'group' },
+    ] });
+    assert.equal(params.types, 'p2p');
+    if (params.page_token === 'second') return envelope({ has_more: false, items: [
+      { chat_id: 'oc_second', name: '李明', chat_mode: 'p2p', p2p_target_type: 'user', p2p_target_id: 'ou_second' },
+    ] });
+    return envelope({ has_more: true, page_token: 'second', items: [{
+      chat_id: 'oc_fixture', name: '林悦', chat_mode: 'p2p', p2p_target_type: 'user', p2p_target_id: 'ou_peer',
+    }] });
+  }
   faults.push('Unexpected CLI action: ' + key); throw Error('Unexpected CLI action');
 }
 
@@ -70,8 +81,11 @@ const page = browser.pages()[0];
 page.setDefaultTimeout(5000);
 page.on('pageerror', error => faults.push(error.message));
 let events = Promise.resolve();
+// The native shell supplies the public model summary alongside worker state.
+const fixtureModel = { protocol: 'openai-chat-completions', ready: true, keyConfigured: true, model: 'fixture', fingerprint: 'a'.repeat(64) };
+const nativeView = snapshot => ({ ...snapshot, model: fixtureModel });
 const options = {
-  dataDir, environment: syntheticRuntimeEnvironment(dataDir), cliPath: '/synthetic/cli', runner,
+  modelMetadata: fixtureModel, dataDir, environment: syntheticRuntimeEnvironment(dataDir), cliPath: '/synthetic/cli', runner,
   adapterFactory: args => new FeishuCli({ ...args, binaryPath: args.cliPath, runner }),
   credentialStore: storage,
   registrationRequest: async form => {
@@ -83,7 +97,7 @@ const options = {
     return setup.promise;
   },
   onState(snapshot) {
-    events = events.then(() => page.evaluate(s => globalThis.pushState(s), snapshot));
+    events = events.then(() => page.evaluate(s => globalThis.pushState(s), nativeView(snapshot)));
   },
 };
 let service = new ClientService(options);
@@ -117,6 +131,8 @@ try {
       pages.push(new URL(reply.data.effect.openOfficialUrl).hostname);
       reply.data = reply.data.snapshot;
     }
+    if (reply.ok && reply.data?.chats) reply.data = nativeView(reply.data);
+    if (reply.ok && reply.data?.snapshot) reply.data.snapshot = nativeView(reply.data.snapshot);
     await events;
     return reply;
   });
@@ -157,18 +173,42 @@ try {
   await click('授权飞书账号'); await until(() => polls === 3); login.resolve('partial');
   await button('确认账号').waitFor(); await screenshot('confirm');
   assert.equal(service.snapshot().connection.identityState, 'awaiting_confirmation');
+  assert.equal(await dialog.locator('.vs-dialog-step').count(), 2);
+  assert.equal(commands.includes('chats.discover'), false);
   await click('确认账号'); await button('补充读取权限').waitFor();
-  assert.equal(await button('管理会话与授权').count(), 0);
+  assert.equal(await button('查看会话').count(), 0);
+  assert.equal(commands.includes('chats.discover'), false);
   await click('补充读取权限'); await until(() => polls === 4); login.resolve('grant');
-  await button('管理会话与授权').waitFor(); await screenshot('connected');
+  await button('查看会话').waitFor(); await screenshot('connected');
   assert.equal(service.snapshot().connection.readReady, true);
-  await restart(); await click('恢复登录'); await click('管理会话与授权');
+  const syncCount = () => commands.filter(command => command === 'chats.discover').length;
+  await until(() => syncCount() === 3 && service.snapshot().chats.length === 3);
+  await click('查看会话');
   assert.equal(polls, 4); assert.equal(registrations, 1); assert.equal(configured, 1);
-  await click('选择会话'); await click('加载列表'); await dialog.getByText(/已加载完毕/).waitFor();
-  await click('返回列表'); await page.locator('.vs-chat-choice').filter({ hasText: '测试会话' }).click();
-  await page.getByRole('switch', { name: '关注这个会话' }).click();
-  await page.getByText('已选 1 个会话', { exact: true }).waitFor();
-  assert.equal(service.snapshot().chats[0].selected, true);
+  await page.getByRole('heading', { name: '会话', exact: true }).waitFor();
+  assert.equal(await button('选择会话').count(), 0);
+  assert.ok(service.snapshot().chats.every(c => c.selected));
+  const chat = name => page.locator('.vs-chat-choice').filter({ hasText: name });
+  const exclude = page.getByRole('switch', { name: '排除此会话' });
+  await click('群聊 1'); await chat('产品讨论群').waitFor(); assert.equal(await chat('林悦').count(), 0);
+  await click('排除 产品讨论群'); await button('已排除 1').waitFor();
+  await click('解除排除 产品讨论群'); await button('已排除 0').waitFor();
+  const search = page.getByRole('textbox', { name: '搜索联系人或群聊' });
+  await click('全部 3'); await search.fill('林悦'); await chat('林悦').waitFor();
+  assert.equal(await chat('产品讨论群').count(), 0); await search.fill('');
+  await click('联系人 2'); await chat('李明').waitFor(); await chat('林悦').click();
+  assert.equal(await exclude.isChecked(), false);
+  await exclude.click(); await button('已排除 1').waitFor();
+  await click('刷新会话'); await until(() => syncCount() === 6);
+  await click('已排除 1'); await chat('林悦').waitFor(); assert.equal(await chat('李明').count(), 0);
+  await restart(); await click('恢复登录'); await until(() => syncCount() === 9); await click('查看会话');
+  await chat('林悦').click(); assert.equal(await exclude.isChecked(), true);
+  assert.equal(await button('设置策略').count(), 0);
+  assert.equal(await button('单独设置策略').count(), 0);
+  await page.screenshot({ path: join(work, 'excluded.png') });
+  await exclude.click(); await button('已排除 0').waitFor();
+  await page.screenshot({ path: join(work, 'included.png') });
+  assert.ok(service.snapshot().chats.every(c => c.selected && !c.actions.read_context));
   assert.equal(service.snapshot().readGrants.length, 0);
   assert.equal(service.snapshot().data.messageCount, 0);
   assert.equal(service.snapshot().runtime.paused, true);
@@ -178,11 +218,59 @@ try {
   await restart(); await click('恢复登录'); await button('授权飞书账号').waitFor();
   assert.equal(await button('恢复登录').count(), 0); assert.equal(polls, 4);
   await click('授权飞书账号'); await until(() => polls === 5); login.resolve('grant');
-  await button('管理会话与授权').waitFor();
-  assert.equal(service.snapshot().chats[0].selected, true);
+  await button('查看会话').waitFor(); await until(() => syncCount() === 12);
+  assert.ok(service.snapshot().chats.every(c => c.selected));
   assert.equal(registrations, 1); assert.equal(configured, 1);
+  await click('查看会话');
+  await click('排除 产品讨论群'); await button('已排除 1').waitFor();
+  assert.equal(await button('设置全局策略').isDisabled(), true);
+  await click('设置全局读取');
+  assert.equal(await dialog.getByRole('checkbox').count(), 1);
+  assert.ok((await dialog.innerText()).includes('2 个会话'));
+  await screenshot('global-read');
+  await dialog.getByRole('checkbox').check(); await click('保存全局读取');
+  await dialog.waitFor({state:'hidden'});
+  assert.deepEqual(new Set(service.grants()[0].chatIds),new Set(['oc_fixture','oc_second']));
+  await click('设置全局策略');
+  const consent = dialog.getByRole('checkbox',{name:/允许将必要的消息/});
+  const reviewed = dialog.getByRole('checkbox',{name:/我已核对/});
+  await dialog.getByRole('checkbox',{name:'在原会话回复'}).check();
+  const source = 'https://fixture.feishu.cn/docx/doc_fixture000';
+  await dialog.getByRole('checkbox',{name:'查找指定资料'}).check();
+  await dialog.locator('#policy-documents').fill(source);
+  await consent.check();await reviewed.check();
+  await screenshot('global-policy');await click('保存全局策略');await dialog.waitFor({state:'hidden'});
+  assert.equal(service.snapshot().agent.policies.length,2);
+  assert.ok(service.snapshot().agent.policies.every(p=>p.inherited&&p.actions.includes('reply')));
+  await click('解除排除 产品讨论群');await button('已排除 0').waitFor();
+  assert.equal(service.snapshot().agent.policies.filter(p=>!p.revoked).length,3);
+  await chat('林悦').click();
+  const access=page.getByText('跟随全局',{exact:true});
+  assert.equal(await access.count(),2);
+  await page.screenshot({path:join(work,'defaults.png')});
+  await click('单独设置读取'); await dialog.locator('#read-windows').fill('4');
+  await dialog.getByRole('checkbox').check(); await click('保存单独读取');
+  await button('恢复全局读取').waitFor();
+  await click('单独设置策略');
+  assert.equal(await dialog.locator('#policy-documents').inputValue(),source);
+  await dialog.getByRole('checkbox',{name:'在原会话回复'}).uncheck();
+  await reviewed.check();await click('保存会话策略');await button('恢复全局策略').waitFor();
+  await button('单独设置 1').waitFor();
+  assert.equal(service.snapshot().agent.policies.filter(p=>!p.inherited).length,1);
+  await page.screenshot({path:join(work,'custom.png')});
+  await click('禁止读取');await page.getByText('已禁止',{exact:true}).waitFor();
+  await click('恢复全局读取');await click('停用此会话策略');
+  await page.getByText('已停用',{exact:true}).waitFor();
+  await click('恢复全局策略');await button('单独设置 0').waitFor();
+  assert.equal(await access.count(),2);
+  await click('撤销全局策略');await button('撤销全局策略').waitFor({state:'hidden'});
+  await click('撤销全局读取');await button('撤销全局读取').waitFor({state:'hidden'});
+  assert.equal(service.snapshot().agent.defaultPolicy,null);
+  assert.equal(service.snapshot().readGrants.filter(g=>g.decision==='allowed').length,0);
+  assert.ok(!commands.includes('reading.run')&&!commands.includes('agent.configure'));
+  assert.equal(service.snapshot().data.messageCount,0);
   assert.deepEqual(faults, []);
-  console.log(JSON.stringify({ work, registrations, configured, pages, polls, commands, selected: 1, messages: 0 }));
+  console.log(JSON.stringify({ work, registrations, configured, pages, polls, commands, included: 3, messages: 0 }));
 } catch (error) {
   console.error({ work, commands, pages, faults, oauth: service.connection.oauthState });
   await page.screenshot({ path: join(work, 'failure.png') });

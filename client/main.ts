@@ -13,7 +13,7 @@ const router = createRouter({
   history: createWebHashHistory(),
   routes: [
     { path: '/', name: 'overview', component: OverviewPage, meta: { title: '代理概览' } },
-    { path: '/conversations', name: 'conversations', component: ConversationsPage, meta: { title: '会话与授权' } },
+    { path: '/conversations', name: 'conversations', component: ConversationsPage, meta: { title: '会话' } },
     { path: '/tasks', name: 'tasks', component: TasksPage, meta: { title: '任务' } },
     { path: '/memory', name: 'memory', component: MemoryPage, meta: { title: '记忆' } },
     { path: '/settings', name: 'settings', component: SettingsPage, meta: { title: '设置' } },

@@ -87,6 +87,7 @@ struct Discover {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct ChatUpdate {
+    read_mode: Option<String>,
     chat_id: String,
     selected: bool,
     paused: bool,
@@ -98,6 +99,7 @@ struct ChatUpdate {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct Grant {
+    scope: Option<String>,
     chat_ids: Vec<String>,
     earliest_read_sec: u64,
     expires_at_ms: u64,
@@ -212,7 +214,7 @@ struct AgentBudget {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct AgentPolicy {
-    chat_id: String,
+    chat_id: Option<String>,
     enabled: bool,
     expires_at_ms: u64,
     read_grant_id: String,
@@ -304,11 +306,19 @@ fn validate_agent(method: &str, p: &Value) -> NativeResult<()> {
             fields(p, &["budget"])?;
             ensure(budget_ok(&decode::<AgentBudget>(&p["budget"])?))?;
         }
-        "agent.policy.save" => {
+        "agent.policy.inherit" => {
+            fields(p, &["chatId"])?;
+            ensure(p["chatId"].as_str().is_some_and(chat_id))?;
+        }
+        "agent.policy.save" | "agent.policy.default" => {
             let a: AgentPolicy = decode(p)?;
+            ensure(if method == "agent.policy.default" {
+                p.get("chatId").is_none()
+            } else {
+                a.chat_id.as_deref().is_some_and(chat_id)
+            })?;
             ensure(
-                chat_id(&a.chat_id)
-                    && a.expires_at_ms > 0
+                a.expires_at_ms > 0
                     && valid_id(&a.read_grant_id)
                     && a.actions.len() <= 7
                     && a.actions.iter().all(|s| {
@@ -547,6 +557,10 @@ pub fn validate_request(r: &ProductRequest) -> NativeResult<()> {
         "chats.update" => {
             let p: ChatUpdate = decode(&r.params)?;
             ensure(
+                r.params.get("readMode").is_none()
+                    || matches!(p.read_mode.as_deref(), Some("inherit" | "off")),
+            )?;
+            ensure(
                 chat_id(&p.chat_id)
                     && ["allowed", "denied", "revoked"].contains(&p.decision.as_str())
                     && p.actions.keys().all(|k| {
@@ -558,9 +572,14 @@ pub fn validate_request(r: &ProductRequest) -> NativeResult<()> {
         }
         "reading.grant" => {
             let p: Grant = decode(&r.params)?;
+            ensure(match p.scope.as_deref() {
+                Some("global") => p.chat_ids.is_empty(),
+                Some("chat") => p.chat_ids.len() == 1,
+                None => r.params.get("scope").is_none() && !p.chat_ids.is_empty(),
+                _ => false,
+            })?;
             ensure(
-                !p.chat_ids.is_empty()
-                    && p.chat_ids.len() <= 50
+                p.chat_ids.len() <= 50
                     && p.chat_ids.iter().all(|c| chat_id(c))
                     && p.earliest_read_sec > 0
                     && p.expires_at_ms > 0
@@ -863,6 +882,31 @@ mod tests {
     }
     fn policy_fixture() -> Value {
         json!({"chatId":"oc_fixture","enabled":true,"expiresAtMs":1800000000000u64,"readGrantId":"grant-1","modelConsent":true,"actions":["reply","search_documents"],"documentIds":["docFixture"],"documentSources":{"docFixture":"https://fixture.feishu.cn/docx/docFixture"},"disclosureDocumentIds":["docFixture"],"calendarId":null,"attendeeIds":[],"budget":{"maxModelCalls":20,"maxToolCalls":40,"maxTokens":20000,"maxDurationMs":120000,"maxWrites":6,"maxFollowUps":2,"followUpCooldownMs":60000,"activeHoursStart":0,"activeHoursEnd":24}})
+    }
+    #[test]
+    fn global_and_individual_scopes_are_explicit_and_disjoint() {
+        let mut g = json!({"chatIds":[],"earliestReadSec":1,"expiresAtMs":2,"maxWindowsPerChat":2,"maxMessagesPerWindow":1,"maxRequestsPerWindow":1,"minIntervalMs":1000});
+        let valid = |p: &Value| validate_request(&request("reading.grant", p.clone())).is_ok();
+        assert!(!valid(&g));
+        g["scope"] = json!("global");
+        assert!(valid(&g));
+        g["chatIds"] = json!(["oc_x"]);
+        assert!(!valid(&g));
+        g["scope"] = json!("chat");
+        assert!(valid(&g));
+        g["chatIds"] = json!(["oc_x", "oc_y"]);
+        assert!(!valid(&g));
+        let mut p = policy_fixture();
+        assert!(validate_request(&request("agent.policy.default", p.clone())).is_err());
+        p.as_object_mut().unwrap().remove("chatId");
+        assert!(validate_request(&request("agent.policy.default", p.clone())).is_ok());
+        assert!(validate_request(&request("agent.policy.save", p.clone())).is_err());
+        p["actions"] = json!(["admin"]);
+        assert!(validate_request(&request("agent.policy.default", p)).is_err());
+        assert!(
+            validate_request(&request("agent.policy.inherit", json!({"chatId":"oc_x"}))).is_ok()
+        );
+        assert!(validate_request(&request("agent.policy.inherit", json!({"chatId":"*"}))).is_err());
     }
     #[test]
     fn task_model_budget_is_optional_bounded_and_keeps_other_fields_required() {
