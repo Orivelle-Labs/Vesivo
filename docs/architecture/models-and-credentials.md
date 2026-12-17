@@ -12,7 +12,7 @@ Vesivo 提供自配 API 和可选本机 Codex 两条模型路径。保存配置�
 
 ## Codex
 
-当前产品固定目标为 ChatGPT.app 中的 Codex `0.171.0-alpha.13.2`，准确安装路径、版本和鉴权条件见用户指南。它不随 Vesivo 分发，不选择任意 PATH 可执行程序或包装器。
+当前产品固定目标为 ChatGPT.app 中的 Codex `0.178.0-alpha.5`，准确安装路径、版本和鉴权条件见用户指南。它不随 Vesivo 分发，不选择任意 PATH 可执行程序或包装器。
 
 原生层只读使用 `~/.codex/auth.json` 的已有 ChatGPT 访问令牌及账号标识，通过内存鉴权交给隔离 SDK；不复制整份文件，不传宿主 refresh token，不替宿主续期。`CODEX_HOME`、配置、安装标识、工作目录、缓存和临时状态由 Vesivo 独立管理，不加载宿主全局或项目 AGENTS。
 

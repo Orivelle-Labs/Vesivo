@@ -99,6 +99,7 @@ const options = {
       {role:'assistant',content:JSON.stringify({style:'用短句，先交代判断。',experience:'先确认交付范围。'})},
       {role:'assistant',content:null,toolCalls:[{id:'draft-2',name:'messages_reply',arguments:{chatId:'oc_fixture',parentMessageId:null,text:'我将在今天完成。',sourceDocumentIds:[]}}]},
       {role:'assistant',content:JSON.stringify({style:'回答直接，给出下一步。',experience:'先核对依赖，再承诺时间。'})},
+      {role:'assistant',content:null,toolCalls:[{id:'draft-inbox',name:'messages_reply',arguments:{chatId:'oc_group',parentMessageId:'om_auto',text:'可以，麻烦发一下链接。',sourceDocumentIds:[]}}]},
     ][modelRequests.length - 1];
     assert.ok(result);
     return {ok:true,callId:request.callId,modelFingerprint:request.modelFingerprint,message:result,usage:{promptTokens:100,completionTokens:20,totalTokens:120}};
@@ -366,7 +367,29 @@ try {
   assert.equal(service.snapshot().readGrants.filter(g=>g.decision==='allowed').length,0);
   assert.equal(sends.length,1);
   assert.equal(modelRequests.length,5);
-  assert.deepEqual(faults, []);
+  // No manual kicks or read commands: the owned worker must handle an old
+  // group's first new message even with the conversations page closed.
+  await click('开启自动收信');
+  assert.equal(await button('开启 24 小时').isDisabled(),true);
+  await dialog.getByRole('checkbox',{name:'自动起草回复'}).check();
+  await dialog.getByRole('checkbox',{name:'确认自动收信范围'}).check();
+  await screenshot('inbox-consent'); await click('开启 24 小时');await dialog.waitFor({state:'hidden'});
+  assert.ok(service.globalRead().automatic);assert.equal(service.snapshot().agent.defaultPolicy.draftOnly,true);
+  assert.equal(service.snapshot().runtime.paused,true);
+  clock+=3000;messages.push(syntheticMessage({id:'om_auto',chatId:'oc_group',atMs:clock-1200,text:'能帮我看一下文档吗？'}));
+  await click('继续活动'); await nav('代理概览');
+  await button('审阅回复').waitFor({timeout:10000});
+  assert.equal(modelRequests.length,6);assert.equal(sends.length,1);
+  assert.deepEqual(modelRequests[5].tools.map(x=>x.name),['messages_reply']);
+  await click('审阅回复');await dialog.getByText('能帮我看一下文档吗？',{exact:true}).waitFor();
+  assert.equal(await button('确认发送').isDisabled(),true);
+  await click('稍后决定');await nav('会话');
+  await chat('产品讨论群').filter({hasText:'待确认回复'}).click();
+  await click('审阅回复');await dialog.getByText('能帮我看一下文档吗？',{exact:true}).waitFor();
+  await click('稍后决定');
+  assert.ok(!commands.includes('reading.run'));assert.equal(sends.length,1);
+  await click('撤销全局读取');await button('开启自动收信').waitFor();
+  assert.equal(service.globalRead(),null);assert.deepEqual(faults, []);
   console.log(JSON.stringify({ work, registrations, configured, pages, polls, commands, included: 3, simulatedSends: sends.length, simulatedModelCalls: modelRequests.length }));
 } catch (error) {
   console.error({ work, commands, pages, faults, oauth: service.connection.oauthState });

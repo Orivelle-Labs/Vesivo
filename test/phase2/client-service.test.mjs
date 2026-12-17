@@ -16,7 +16,7 @@ async function harness(t, options = {}) {
   const dataDir = isolatedDirectory(t, 'service');
   let clock = 1795400000000;
   const fixture = fixtureAdapter({ now: () => clock, ...options });
-  const serviceOptions = { dataDir, environment: syntheticRuntimeEnvironment(dataDir), cliPath: '/synthetic-managed/lark-cli', adapterFactory: fixture.factory, now: () => clock, connectionDriver: { async requireDpop(){return {ok:true};}, ...(options.connectionDriver??{}) } };
+  const serviceOptions = { dataDir, modelMetadata:options.modelMetadata,modelClient:options.modelClient, environment: syntheticRuntimeEnvironment(dataDir), cliPath: '/synthetic-managed/lark-cli', adapterFactory: fixture.factory, now: () => clock, connectionDriver: { async requireDpop(){return {ok:true};}, ...(options.connectionDriver??{}) } };
   let service = new ClientService(serviceOptions);
   t.after(async () => { await service.shutdown(); });
   const call = (method, params = {}, extras = {}) => service.handle({ requestId: randomUUID(), method, params, ...(!['snapshot', 'data.messages'].includes(method) ? { expectedRevision: service.revision } : {}), ...extras });
@@ -629,4 +629,105 @@ test('only newly committed peer messages resurface old chats, not history, overl
  await h.pass('chats.seen',{chatId:CHAT,activityId:activity().id});
  add('om_own',h.service.store().binding.userOpenId);await run();assert.equal(activity(),undefined);
  h.advance(2000);await run();assert.equal(activity(),undefined);
+});
+
+const inboxRead={confirm:true,drafts:false,modelFingerprint:null};
+const groupId=syntheticChats[1].chatId;
+async function startListening(h,params=inboxRead){
+ await h.connect(); await h.discover('p2p');await h.discover('group');
+ await h.pass('reading.inbox',params);
+ await h.pass('runtime.pause',{paused:false});await h.service.settle();
+}
+async function advanceInbox(h,ms=3000){
+ h.advance(ms);await h.service.inbox.run();await h.service.settle();
+}
+test('automatic inbox reads new messages in old chats without a model or active WebView, including the first window',async t=>{
+ const h=await harness(t);h.advance(350);await startListening(h);
+ const {service,fixture}=h;
+ assert.equal(service.globalRead().expiresAtMs-h.now(),86400000);
+ assert.ok(service.inbox.timer);
+ fixture.state.records.push(syntheticMessage({atMs:h.now()-1,id:'om_before'}),syntheticMessage({atMs:h.now()+1,id:'om_after'}),syntheticMessage({chatId:groupId,atMs:h.now()+30,id:'om_group'}));
+ await advanceInbox(h);await advanceInbox(h);
+ assert.equal(fixture.state.reads.length,2);
+ assert.deepEqual(service.store().listMessages(CHAT).map(m=>m.messageId),['om_after']);
+ const first=service.chats().find(c=>c.chatId===CHAT).activity;
+ assert.equal(first.kind,'message');
+ assert.equal(service.chats().find(c=>c.chatId===groupId).activity.kind,'message');
+ assert.equal(service.snapshot().agent.enabled,false);assert.equal(fixture.state.writes,0);
+ await h.pass('chats.seen',{chatId:CHAT,activityId:first.id});
+ await advanceInbox(h,31000);await advanceInbox(h);
+ assert.equal(service.chats().find(c=>c.chatId===CHAT).activity,undefined);
+ await advanceInbox(h,86400000);assert.equal(fixture.state.reads.length,4);
+ assert.equal(service.inbox.timer,null);
+});
+test('automatic inbox excludes blocked chats, pauses, stops and never resumes revoked reads',async t=>{
+ const h=await harness(t);await startListening(h);
+ await h.select(CHAT,{selected:false,decision:'denied',expiresAtMs:null});
+ await advanceInbox(h);await advanceInbox(h);
+ assert.deepEqual(h.fixture.state.reads.map(r=>r.chatId),[groupId]);
+ await h.pass('runtime.pause',{paused:true});await advanceInbox(h,31000);
+ assert.equal(h.fixture.state.reads.length,1);
+ await h.pass('runtime.pause',{paused:false});
+ await h.pass('reading.revoke',{grantId:h.service.globalRead().grantId});
+ await advanceInbox(h);assert.equal(h.fixture.state.reads.length,1);
+ assert.equal(h.service.inbox.current(),null);
+});
+test('inbox model consent binds the model, proposes one draft for a new text and invalidates it on newer input',async t=>{
+ const requests=[];
+ const model={fingerprint:'b'.repeat(64),ready:true,protocol:'codex-app-server'};
+ const h=await harness(t,{modelMetadata:model,modelClient:{complete:async r=>{
+  requests.push(r);
+  return {ok:true,callId:r.callId,modelFingerprint:r.modelFingerprint,message:{role:'assistant',content:'拟好的简短回复'},usage:{totalTokens:100}};
+ }}});
+ await h.connect();await h.discover('p2p');await h.discover('group');
+ for(const params of [{...inboxRead,confirm:false},{...inboxRead,drafts:true},{...inboxRead,drafts:true,modelFingerprint:'a'.repeat(64)},{...inboxRead,earliestReadSec:1}]){
+  assert.equal((await h.call('reading.inbox',params)).ok,false);
+ }
+ assert.equal(h.service.globalRead(),null);
+ await h.pass('reading.inbox',{confirm:true,drafts:true,modelFingerprint:model.fingerprint});
+ await h.pass('runtime.pause',{paused:false});
+ const {service,fixture}=h;
+ const peer=()=>service.snapshot().agent.approvals.filter(a=>a.status==='pending');
+ const message=(id,text)=>fixture.state.records.push(syntheticMessage({id,text,atMs:h.now()+50}));
+ message('om_one','确认下明天几点？');await advanceInbox(h);await advanceInbox(h);
+ assert.equal(requests.length,1,JSON.stringify(service.snapshot().agent.tasks));
+ assert.deepEqual(requests[0].tools.map(t=>t.name),['messages_reply']);
+ assert.match(requests[0].messages[1].content,/明天几点/);
+ assert.equal(peer().length,1);const first=peer()[0];
+ assert.equal(first.arguments.parentMessageId,'om_one');assert.equal(fixture.state.writes,0);
+ message('om_two','时间能改下午吗？');await advanceInbox(h,31000);await advanceInbox(h);
+ assert.equal(requests.length,2);assert.equal(peer().length,1);
+ assert.equal(peer()[0].arguments.parentMessageId,'om_two');
+ assert.equal((await h.call('approvals.decide',{approvalId:first.approvalId,decision:'approve'})).ok,false);
+ assert.equal(fixture.state.writes,0);
+ await h.pass('reading.revoke',{grantId:service.globalRead().grantId});await service.settle();
+ assert.equal(peer().length,0);assert.equal(service.snapshot().agent.defaultPolicy,null);
+});
+
+test('large cached directory rotates old conversations and a newly active one inherits the start boundary',async t=>{
+ const model={fingerprint:'a'.repeat(64),ready:true,protocol:'codex-app-server'};
+ const h=await harness(t,{modelMetadata:model,modelClient:{complete:async r=>({ok:true,callId:r.callId,
+  modelFingerprint:r.modelFingerprint,message:{role:'assistant',content:'收到。'},usage:{totalTokens:100}})}});
+ await h.connect();
+ const s=h.service;
+ const items=Array.from({length:704},(_,i)=>({...syntheticChats[i<247?0:1],chatId:'oc_cached'+i}));
+ s.persistence.transaction(()=>{
+  const save=s.db.prepare('INSERT INTO discovered VALUES (?,?,?)');
+  for(const c of items)save.run(s.activeKey,c.chatId,JSON.stringify(c));
+ });
+ s.adapter.listChats=async({chatType,pageSize})=>ok({items:items.filter(x=>x.chatType===chatType).slice(0,pageSize),hasMore:true,nextPageToken:'old'});
+ await h.pass('reading.inbox',{confirm:true,drafts:true,modelFingerprint:model.fingerprint});
+ assert.equal(s.snapshot().agent.policies.length,704);
+ assert.ok(Buffer.byteLength(JSON.stringify(s.snapshot()))<8*1024*1024);
+ await h.pass('runtime.pause',{paused:false});
+ for(let i=0;i<3;i++)await advanceInbox(h);
+ assert.equal(h.fixture.state.reads.length,3);
+ assert.equal(new Set(h.fixture.state.reads.map(r=>r.chatId)).size,3);
+ const chatId='oc_newActive';
+ items.unshift({...syntheticChats[1],chatId});
+ h.fixture.state.records.push(syntheticMessage({chatId,id:'om_active_in_new_group',atMs:h.now()+1000}));
+ await advanceInbox(h,31000);
+ assert.equal(s.chats().find(c=>c.chatId===chatId).activity.kind,'message');
+ assert.equal(s.snapshot().agent.approvals.find(a=>a.status==='pending').chatId,chatId);
+ assert.equal(h.fixture.state.writes,0);
 });

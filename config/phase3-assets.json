@@ -9,6 +9,7 @@
     "src/messages/poller.js",
     "src/messages/send-service.js",
     "src/client/service.mjs",
+    "src/client/inbox.mjs",
     "src/client/database.mjs",
     "src/client/connection.mjs",
     "src/client/provisioning.mjs",

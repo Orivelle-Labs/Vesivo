@@ -6,16 +6,41 @@ import Toggle from '../components/Toggle.vue';
 import Modal from '../components/Modal.vue';
 import EmptyState from '../components/EmptyState.vue';
 import PolicyDialog from '../components/PolicyDialog.vue';
+import ApprovalCard from '../components/ApprovalCard.vue';
 import { actionLabels, tokenUsageLabels } from '../agent';
 import { useClientStore } from '../stores/client';
 
 const client = useClientStore();
 const query = ref('');
 const activeId = ref('');
+const pendingReplies = computed(() => client.pendingApprovals.filter(a => a.toolName === 'messages_reply'));
+const chatReplies = computed(() => pendingReplies.value.filter(a => a.chatId === activeId.value));
+const pendingChatIds = computed(() => new Set(pendingReplies.value.map(a => a.chatId)));
 const selectedChat = computed(() => client.snapshot?.chats.find(chat => chat.chatId === activeId.value) ?? null);
 const globalPolicyOpen = ref(false);
 const globalPolicy = computed(() => client.snapshot?.agent.defaultPolicy);
 const globalGrant = computed(() => client.snapshot?.readGrants.find(g => g.scope === 'global' && g.decision !== 'revoked'));
+const inboxOpen = ref(false);
+const drafts = ref(false);
+const inboxConfirmed = ref(false);
+const inboxOn = computed(() => globalGrant.value?.automatic && activeGrant(globalGrant.value));
+const inboxState = computed(() => client.snapshot?.runtime.inbox);
+const inboxStatus = computed(() => {
+  if (!client.feishuReady) return '请恢复飞书登录';
+  if (client.snapshot?.runtime.paused || client.snapshot?.runtime.sleeping) return '收信已暂停';
+  if (inboxState.value?.error) return inboxState.value.error;
+  return inboxState.value?.lastReadMs ? '最近检查 ' + formatTime(inboxState.value.lastReadMs) : '正在检查新消息…';
+});
+watch([() => client.snapshot?.connection.accountAlias, () => client.snapshot?.model?.fingerprint, inboxOpen], () => {
+  drafts.value = false; inboxConfirmed.value = false;
+}, { flush: 'sync' });
+watch(drafts, () => { inboxConfirmed.value = false; }, { flush: 'sync' });
+async function startInbox() {
+  if (!inboxConfirmed.value || !client.feishuReady || (drafts.value && !client.canRunAgent)) return;
+  const result = await client.call('reading.inbox', { confirm: true, drafts: drafts.value,
+    modelFingerprint: drafts.value ? client.snapshot?.model?.fingerprint ?? null : null });
+  if (result) { inboxOpen.value = false; client.notify(client.snapshot?.runtime.paused ? '点击「继续活动」开始收信。' : '已开启自动收信。'); }
+}
 const chatPolicy = computed(() => client.snapshot?.agent.policies.find(p => p.chatId === activeId.value));
 const selectedPolicy = computed(() => chatPolicy.value?.revoked ? null : chatPolicy.value);
 const localPolicy = computed(() => !!chatPolicy.value && !chatPolicy.value.inherited);
@@ -248,23 +273,27 @@ const sourceLabels: Record<string, string> = { peer: '对方', self_unattributed
 <template>
   <div class="vs-page-heading">
     <h1>会话</h1>
+    <div class="vs-default-actions">
+    <button v-if="!globalGrant || !activeGrant(globalGrant)" class="vs-button vs-primary" type="button" :disabled="!client.feishuReady || client.busy" @click="client.error = null; inboxOpen = true">开启自动收信</button>
     <button class="vs-button" type="button" :disabled="!client.canSyncChats || client.busy || client.syncingChats" @click="client.syncChats()"><Icon name="refresh" />{{ client.syncingChats ? '同步中…' : '刷新会话' }}</button>
+    </div>
   </div>
   <div v-if="client.chatSyncError" class="vs-inline-notice" role="alert">{{ client.chatSyncError }}</div>
   <section class="vs-panel vs-conversation-defaults" aria-label="全局设置">
     <div class="vs-row-title">
-      <div><strong>全局读取权限</strong>
-        <p v-if="globalGrant && activeGrant(globalGrant)">{{ readCount }} 个会话 · 每个限读 {{ globalGrant.maxWindowsPerChat }} 次</p>
+      <div><strong>{{ inboxOn ? '自动收信 · ' + formatTime(globalGrant!.expiresAtMs) + ' 到期' : '全局读取权限' }}</strong>
+        <p v-if="inboxOn">{{ inboxStatus }}</p>
+        <p v-else-if="globalGrant && activeGrant(globalGrant)">{{ readCount }} 个会话 · 每个限读 {{ globalGrant.maxWindowsPerChat }} 次</p>
         <p v-else>{{ globalGrant ? '已到期' : '未设置' }} · 适用于当前和新增会话</p>
       </div>
       <div class="vs-default-actions">
         <button v-if="globalGrant && activeGrant(globalGrant)" type="button" class="vs-text-action" :disabled="client.busy"
-          aria-label="撤销全局读取" @click="client.call('reading.revoke', { grantId: globalGrant.grantId })">撤销</button>
-        <button class="vs-button vs-button-small" type="button" :disabled="client.busy || !client.feishuReady" aria-label="设置全局读取" @click="openGrant(null)">设置读取</button>
+          aria-label="撤销全局读取" @click="client.call('reading.revoke', { grantId: globalGrant.grantId })">{{ inboxOn ? '停止收信' : '撤销' }}</button>
+        <button v-if="!inboxOn" class="vs-button vs-button-small" type="button" :disabled="client.busy || !client.feishuReady" aria-label="设置全局读取" @click="openGrant(null)">设置读取</button>
       </div>
     </div>
     <div class="vs-row-title">
-      <div><strong>全局自动执行策略</strong>
+      <div><strong>{{ globalPolicy?.draftOnly ? '自动起草 · 逐条确认发送' : '全局自动执行策略' }}</strong>
         <p>{{ globalPolicy ? globalStatus : globalGrant && activeGrant(globalGrant) ? '未设置' : '先设置全局读取权限' }}</p>
       </div>
       <div class="vs-default-actions">
@@ -289,7 +318,7 @@ const sourceLabels: Record<string, string> = { peer: '对方', self_unattributed
           <button class="vs-chat-choice"
             :class="{ 'is-selected': chat.chatId === activeId }" type="button" :aria-pressed="chat.chatId === activeId" @click="activeId = chat.chatId">
             <span class="vs-avatar" :class="{ blue: chat.chatType === 'group' }">{{ (chat.name || '会话').slice(0, 1) }}</span>
-            <span :title="chat.name">{{ chat.name }}<small v-if="chat.activity">{{ chat.activity.kind === 'message' ? '新消息' : '新发现' }} · {{ formatTime(chat.activity.atMs) }}</small><small v-else-if="!chat.selected || chat.paused || chat.takenOver || chat.decision === 'expired' || custom(chat)">{{ chatStatus(chat) }}</small></span>
+            <span :title="chat.name">{{ chat.name }}<small v-if="pendingChatIds.has(chat.chatId)">待确认回复</small><small v-else-if="chat.activity">{{ chat.activity.kind === 'message' ? '新消息' : '新发现' }} · {{ formatTime(chat.activity.atMs) }}</small><small v-else-if="!chat.selected || chat.paused || chat.takenOver || chat.decision === 'expired' || custom(chat)">{{ chatStatus(chat) }}</small></span>
           </button>
           <button v-if="chat.selectable && !needsRenewal(chat)" class="vs-text-action vs-chat-exclude" type="button"
             :aria-label="(chat.selected ? '排除 ' : '解除排除 ') + chat.name" :disabled="client.busy || !client.canSyncChats"
@@ -305,6 +334,9 @@ const sourceLabels: Record<string, string> = { peer: '对方', self_unattributed
       </div>
     </section>
     <section v-if="selectedChat" class="vs-panel"><div class="vs-detail-head"><div class="vs-contact-info"><span class="vs-avatar">{{ (selectedChat.name || '会话').slice(0, 1) }}</span><span><h2>{{ selectedChat.name || '未命名会话' }}</h2><p>飞书 · {{ selectedChat.chatType === 'p2p' ? '私聊' : '群聊' }}</p></span></div><button v-if="selectedChat.activity" class="vs-text-action" type="button" :disabled="client.busy" @click="client.call('chats.seen', {chatId:selectedChat.chatId, activityId:selectedChat.activity.id})">标为已看</button><span class="vs-chip" :class="{ neutral: !selectedChat.selected || selectedChat.paused }">{{ chatStatus(selectedChat) }}</span></div>
+      <div v-if="chatReplies.length" class="vs-detail-block">
+        <ApprovalCard v-for="item in chatReplies" :key="item.approvalId" :approval="item" />
+      </div>
       <div v-if="!selectedChat.selectable" class="vs-detail-block"><div class="vs-inline-notice">{{ selectedChat.unsupportedReason || '仅支持个人私聊和普通群。' }}</div></div>
       <template v-else>
         <div class="vs-detail-block">
@@ -378,13 +410,24 @@ const sourceLabels: Record<string, string> = { peer: '对方', self_unattributed
     </section>
     <section v-else class="vs-panel"><EmptyState icon="messages"
       :title="client.canSyncChats ? '选择会话查看设置' : '连接飞书后自动同步会话'"
-      :detail="showingRecent ? '最近活跃按飞书排序。读取到新来信后才会标记新消息。' : undefined"><button v-if="!client.canSyncChats" class="vs-button vs-primary" type="button" @click="client.connectionOpen = true">连接飞书</button></EmptyState></section>
+      :detail="showingRecent ? inboxOn ? '新来信会显示在这里。' : '最近活跃按飞书排序。开启自动收信后可识别新来信。' : undefined"><button v-if="!client.canSyncChats" class="vs-button vs-primary" type="button" @click="client.connectionOpen = true">连接飞书</button></EmptyState></section>
   </div>
 
   <PolicyDialog :open="policyOpen" :chat-id="activeId" @update:open="policyOpen = $event" />
 
 
   <PolicyDialog :open="globalPolicyOpen" chat-id="" global @update:open="globalPolicyOpen = $event" />
+  <Modal :open="inboxOpen" title="自动收信" description="从现在起 24 小时，轮询未排除的个人私聊和普通群。单独设置优先。" @update:open="inboxOpen = $event">
+    <form @submit.prevent="startInbox">
+      <p class="vs-field-help">新消息保存在本机。优先检查活跃会话，每个会话至少间隔 30 秒，每次最多 100 条。全局暂停或退出后停止。</p>
+      <label class="vs-consent"><input v-model="drafts" type="checkbox" :disabled="!client.canRunAgent" aria-label="自动起草回复"><span>启用自动起草，发送前逐条确认</span></label>
+      <p v-if="!client.canRunAgent" class="vs-field-help">连接模型后可自动起草。</p>
+      <p v-else-if="drafts" class="vs-field-help">将必要的来信、上下文和偏好发给 {{ client.modelLabel }}。使用默认预算，仅起草回复。</p>
+      <label class="vs-consent"><input v-model="inboxConfirmed" type="checkbox" aria-label="确认自动收信范围"><span>{{ drafts ? '同意上述读取和模型传输范围' : '同意上述读取范围' }}</span></label>
+      <p v-if="client.error" role="alert" class="vs-inline-notice">{{ client.error }}</p>
+      <div class="vs-form-actions"><button class="vs-button vs-primary" type="submit" :disabled="!inboxConfirmed || !client.feishuReady || client.busy || (drafts && !client.canRunAgent)">开启 24 小时</button></div>
+    </form>
+  </Modal>
   <Modal :open="grantOpen" :title="grantTitle" wide @update:open="grantOpen = $event"
     :description="grantTarget ? '仅替换此会话的读取权限。' : '适用于 ' + readCount + ' 个会话及以后新增的联系人和普通群，已排除或单独设置读取的除外。'">
     <form @submit.prevent="grant">

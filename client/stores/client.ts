@@ -219,7 +219,9 @@ export const useClientStore = defineStore('client', () => {
   const recentIds = ref<Record<ChatType, string[]>>({ p2p: [], group: [] });
   const recentChats = computed(() => {
     const byId = new Map(selectedChats.value.map(chat => [chat.chatId, chat]));
-    return (['p2p', 'group'] as const).flatMap(type => recentIds.value[type]
+    const inbox = snapshot.value?.runtime.inbox;
+    const pages = inbox?.lastDiscoveryMs && canSyncChats.value ? inbox.recentIds : recentIds.value;
+    return (['p2p', 'group'] as const).flatMap(type => pages[type]
       .map(id => byId.get(id))
       .filter((chat): chat is Chat => chat?.chatType === type)
       .slice(0, 5));
@@ -277,6 +279,7 @@ export const useClientStore = defineStore('client', () => {
     clock = setInterval(() => { now.value = Date.now(); }, 1000);
     if (!nativeAvailable.value) return;
     recentTimer = setInterval(() => {
+      if (snapshot.value?.readGrants.some(g => g.automatic && g.decision === 'allowed' && g.expiresAtMs > Date.now())) return;
       if (document.visibilityState === 'visible' && !snapshot.value?.runtime.paused && !snapshot.value?.runtime.sleeping && !chatSyncError.value && !connectionOpen.value && !document.querySelector('[role="dialog"]')) void syncChats();
     }, 60_000);
     try {

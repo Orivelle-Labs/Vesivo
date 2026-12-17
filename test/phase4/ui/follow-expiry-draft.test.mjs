@@ -67,7 +67,7 @@ function fixture(t, expiry = null) {
     'aria-label': props.label, disabled: props.disabled, onClick: () => emit('update:modelValue', !props.modelValue),
   }, props.label) };
   const component = componentScript(descriptor, { vue: Vue, '../components/Icon.vue': { default: Icon }, '../components/Toggle.vue': { default: Toggle },
-    '../components/Modal.vue': { default: Modal }, '../components/EmptyState.vue': { default: EmptyState }, '../components/PolicyDialog.vue': { default: EmptyState },
+    '../components/Modal.vue': { default: Modal }, '../components/EmptyState.vue': { default: EmptyState }, '../components/PolicyDialog.vue': { default: EmptyState }, '../components/ApprovalCard.vue': { default: EmptyState },
     '../agent': { actionLabels: {}, tokenUsageLabels: () => [] }, '../stores/client': { useClientStore: () => client },
   });
   const root = node('root'), renderer = Vue.createRenderer({
@@ -82,7 +82,7 @@ function fixture(t, expiry = null) {
     remove(child) { const index = child.parent?.children.indexOf(child) ?? -1; if (index >= 0) child.parent.children.splice(index, 1); child.parent = null; },
     parentNode: target => target.parent, nextSibling: target => target.parent?.children[target.parent.children.indexOf(target) + 1] ?? null,
   });
-  const app = renderer.createApp({ components: { Icon, Toggle, Modal, EmptyState, PolicyDialog: EmptyState },
+  const app = renderer.createApp({ components: { Icon, Toggle, Modal, EmptyState, PolicyDialog: EmptyState, ApprovalCard: EmptyState },
     setup: (props, context) => ({ ...component.setup(props, context) }), render });
   app.config.warnHandler = message => warnings.push(message); app.mount(root);
   const find = predicate => { const target = descendants(root).find(predicate); assert.ok(target, 'rendered control exists'); return target; };

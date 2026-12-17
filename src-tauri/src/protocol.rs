@@ -593,6 +593,18 @@ pub fn validate_request(r: &ProductRequest) -> NativeResult<()> {
             )?;
             let _ = (p.selected, p.paused, p.marker, p.expires_at_ms);
         }
+        "reading.inbox" => {
+            let p = &r.params;
+            fields(p, &["confirm", "drafts", "modelFingerprint"])?;
+            ensure(p["confirm"] == true && p["drafts"].is_boolean())?;
+            ensure(if p["drafts"] == true {
+                p["modelFingerprint"].as_str().is_some_and(|s| {
+                    s.len() == 64 && s.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+                })
+            } else {
+                p["modelFingerprint"].is_null()
+            })?;
+        }
         "reading.grant" => {
             let p: Grant = decode(&r.params)?;
             ensure(match p.scope.as_deref() {
@@ -909,6 +921,11 @@ mod tests {
     #[test]
     fn reply_review_and_conversation_activity_reject_forged_fields() {
         let valid = |method: &str, params: Value| validate_request(&request(method, params)).is_ok();
+        assert!(valid("reading.inbox", json!({"confirm":true,"drafts":false,"modelFingerprint":null})));
+        assert!(valid("reading.inbox", json!({"confirm":true,"drafts":true,"modelFingerprint":"b".repeat(64)})));
+        assert!(!valid("reading.inbox", json!({"confirm":false,"drafts":true,"modelFingerprint":"a".repeat(64)})));
+        assert!(!valid("reading.inbox", json!({"confirm":true,"drafts":true,"modelFingerprint":null})));
+        assert!(!valid("reading.inbox", json!({"confirm":true,"drafts":false,"modelFingerprint":null,"earliestReadSec":1})));
         assert!(valid("chats.discover", json!({"chatType":"group","recent":true})));
         assert!(!valid("chats.discover", json!({"chatType":"group","recent":"yes"})));
         assert!(valid("chats.seen", json!({"chatId":"oc_x","activityId":"event-1"})));

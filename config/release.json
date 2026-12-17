@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "version": "1.0.0",
-  "buildNumber": "36",
+  "buildNumber": "37",
   "bundleIdentifier": "app.vesivo.client",
   "architecture": "arm64",
   "minimumSystemVersion": "15.0",
