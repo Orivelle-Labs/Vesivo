@@ -54,20 +54,20 @@ test('excluding a chat freezes pending work and revokes policy and read access e
 test('actual ClientService polling -> durable agent -> source-bound delegated SendService readback works in private and ordinary group paths',async t=>{
  for(const chatId of [syntheticChats[0].chatId,syntheticChats[1].chatId])await t.test(chatId===syntheticChats[0].chatId?'private fixture':'ordinary group fixture',async t=>{
   const h=await harness(t,chatId);assert.equal(h.service.snapshot().data.taskCount,0);h.queue.push(tool('documents_search',{query:'retention',documentIds:[DOC]}),tool('documents_read',{documentId:DOC}),tool('messages_reply',{chatId,text:'30 days. '+SOURCE,parentMessageId:'om_fixture_question',sourceDocumentIds:[DOC]}),final('Answered from source.'));
-  await h.add('om_fixture_question','What is the retention period?');const snapshot=h.service.snapshot();assert.equal(snapshot.agent.tasks[0].status,'completed');assert.equal(snapshot.data.taskCount,1);assert.equal(h.effects.sends,1);assert.equal(h.effects.documents,2);assert.equal(h.service.store().listOperations()[0].status,'verified');assert.equal(h.models.length,4);assert.ok(h.models[2].messages.some(x=>x.role==='tool'&&x.content.includes('30 days')));
+  await h.add('om_fixture_question','What is the retention period?');await confirmSend(h);const snapshot=h.service.snapshot();assert.equal(snapshot.agent.tasks[0].status,'completed');assert.equal(snapshot.data.taskCount,1);assert.equal(h.effects.sends,1);assert.equal(h.effects.documents,2);assert.equal(h.service.store().listOperations()[0].status,'verified');assert.equal(h.models.length,4);assert.ok(h.models[2].messages.some(x=>x.role==='tool'&&x.content.includes('30 days')));
   h.advance(2000);await h.tick();assert.equal(h.effects.sends,1);assert.equal(h.service.snapshot().data.taskCount,1);assert.equal(h.service.store().listMessages(chatId).find(m=>m.messageId==='om_fixture_write_1').source,'agent_echo');
  });
 });
 test('client-created commitment waits, follows up once, completes from later delivery and survives restart without automatic identity or replay',async t=>{
  const h=await harness(t);h.queue.push(tool('tasks_wait',{reason:'Waiting for the agreed report.',dueAtMs:h.now()+60000}));await h.call('tasks.create',{chatId:syntheticChats[0].chatId,title:'Deliver fixture report',instruction:'I will deliver the report. Follow up within the selected conversation if needed.',dueAtMs:null,completionCriteria:'Actual delivery or owner confirmation.'});await h.service.agent.settle();const id=h.service.snapshot().agent.tasks[0].taskId;
- h.advance(60001);h.queue.push(tool('messages_reply',{chatId:syntheticChats[0].chatId,text:'Please confirm the report delivery.',parentMessageId:null,sourceDocumentIds:[]}),tool('tasks_wait',{reason:'Awaiting actual delivery.',dueAtMs:null}));await h.tick();assert.equal(h.effects.sends,1);assert.equal(h.service.snapshot().agent.tasks[0].status,'waiting_information');
+ h.advance(60001);h.queue.push(tool('messages_reply',{chatId:syntheticChats[0].chatId,text:'Please confirm the report delivery.',parentMessageId:null,sourceDocumentIds:[]}),tool('tasks_wait',{reason:'Awaiting actual delivery.',dueAtMs:null}));await h.tick();await confirmSend(h);assert.equal(h.effects.sends,1);assert.equal(h.service.snapshot().agent.tasks[0].status,'waiting_information');
  h.queue.push(tool('tasks_update',{taskId:id,title:'Deliver fixture report',dueAtMs:null,completionCriteria:'Report delivered.',status:'completed',completionMessageIds:['om_fixture_delivery']}));await h.add('om_fixture_delivery','The report has been delivered and checked.');assert.equal(h.service.snapshot().agent.tasks[0].status,'completed');
  const identities=h.fixture.state.identifyCalls,models=h.models.length;await h.reopen();assert.equal(h.fixture.state.identifyCalls,identities);assert.equal(h.models.length,models);assert.equal(h.service.snapshot().agent.tasks[0].taskId,id);assert.equal(h.effects.sends,1);
 });
 test('same production client coordinates across turns, verifies event before invitation and reports exact calendar outcome once',async t=>{
  const chatId=syntheticChats[1].chatId,h=await harness(t,chatId);h.queue.push(tool('tasks_wait',{reason:'Confirm time and the permitted attendee.',dueAtMs:null}));await h.add('om_fixture_meeting','Please arrange the permitted review meeting.');const id=h.service.snapshot().agent.tasks[0].taskId;
  const start=new Date(h.now()+3600000).toISOString(),end=new Date(h.now()+5400000).toISOString();h.queue.push(tool('calendar_free_busy',{calendarId:CAL,startTime:start,endTime:end,timeZone:'Asia/Shanghai'}),tool('calendar_create',{calendarId:CAL,summary:'Fixture review',startTime:start,endTime:end,timeZone:'Asia/Shanghai',attendeeIds:['ou_fixture_peer']}),tool('messages_reply',{chatId,text:'The meeting and invitation are verified; participant acceptance is pending.',parentMessageId:'om_fixture_confirm',sourceDocumentIds:[]}),final('Verified meeting.'));
- await h.add('om_fixture_confirm','Confirmed the specified time and participant.');assert.equal(h.service.snapshot().agent.tasks[0].taskId,id);assert.equal(h.service.snapshot().agent.tasks[0].status,'completed');assert.deepEqual(h.effects,{sends:1,creates:1,invites:1,documents:0});assert.equal(h.service.db.prepare('SELECT event_status,invite_status FROM agent_calendar_operations').get().event_status,'verified');
+ await h.add('om_fixture_confirm','Confirmed the specified time and participant.');await confirmSend(h);assert.equal(h.service.snapshot().agent.tasks[0].taskId,id);assert.equal(h.service.snapshot().agent.tasks[0].status,'completed');assert.deepEqual(h.effects,{sends:1,creates:1,invites:1,documents:0});assert.equal(h.service.db.prepare('SELECT event_status,invite_status FROM agent_calendar_operations').get().event_status,'verified');
  h.advance(2000);await h.tick();assert.equal(h.effects.creates,1);assert.equal(h.effects.invites,1);
 });
 test('product deletion removes task, model, tool and memory copies while preserving event and message tombstones',async t=>{
@@ -77,7 +77,7 @@ test('product deletion removes task, model, tool and memory copies while preserv
 test('cleanup holds a backend maintenance barrier until a real in-flight tool settles',async t=>{
  for(const [method,params]of [['data.deleteBodies',{}],['data.clearConfiguration',{confirm:'CLEAR_LOCAL_CONFIGURATION'}],['data.eraseAll',{confirm:'ERASE_ALL_LOCAL_DATA'}]])await t.test(method,async t=>{
   const h=await harness(t),entered=deferred(),release=deferred();const original=h.service.adapter.getMessage;h.service.adapter.getMessage=async p=>{entered.resolve();await release.promise;return original(p);};
-  h.queue.push(tool('messages_reply',{chatId:syntheticChats[0].chatId,text:'Fixture send exactly once before cleanup.',parentMessageId:null,sourceDocumentIds:[]}));const addition=h.add('om_fixture_cleanup','Please reply once.');await entered.promise;
+  h.queue.push(tool('messages_reply',{chatId:syntheticChats[0].chatId,text:'Fixture send exactly once before cleanup.',parentMessageId:null,sourceDocumentIds:[]}));await h.add('om_fixture_cleanup','Please reply once.');const addition=confirmSend(h);await entered.promise;
   const cleanup=h.call(method,params);assert.equal(h.service.maintenance,true);assert.equal(h.service.paused,true);const before=h.models.length;
   const mutate=(method,params)=>h.service.handle({requestId:randomUUID(),method,params,expectedRevision:h.service.revision});
   assert.equal((await mutate('runtime.pause',{paused:false})).error.kind,'conflict');assert.equal((await mutate('agent.configure',{enabled:true})).error.kind,'conflict');assert.equal((await mutate('tasks.create',{chatId:syntheticChats[0].chatId,title:'New during cleanup',instruction:'Must not start.',dueAtMs:null,completionCriteria:'No execution.'})).error.kind,'conflict');assert.equal(h.models.length,before);assert.equal(h.effects.sends,1);
@@ -89,7 +89,7 @@ test('accepted event with definitely unstarted invitation recovers the same subs
  h.agentAdapter.createEvent=async args=>{const receipt=await original(args);if(stopOnce){stopOnce=false;await h.call('runtime.pause',{paused:true});}return receipt;};
  const start=new Date(h.now()+3600000).toISOString(),end=new Date(h.now()+5400000).toISOString();h.queue.push(tool('calendar_create',{calendarId:CAL,summary:'Fixture recovery review',startTime:start,endTime:end,timeZone:'Asia/Shanghai',attendeeIds:['ou_fixture_peer']}),tool('messages_reply',{chatId,text:'The recovered meeting and invitation were verified.',parentMessageId:'om_fixture_partial_calendar',sourceDocumentIds:[]}),final('Meeting verified.'));
  await h.add('om_fixture_partial_calendar','Arrange the exact permitted meeting.');const task=h.service.snapshot().agent.tasks[0];assert.equal(task.status,'unknown');assert.equal(h.effects.creates,1);assert.equal(h.effects.invites,0);assert.equal(h.service.db.prepare('SELECT invite_status FROM agent_calendar_operations').get().invite_status,'not_started');
- await h.call('runtime.pause',{paused:false});await h.service.agent.settle();await h.call('tasks.control',{taskId:task.taskId,action:'resume'});await h.service.agent.settle();
+ await h.call('runtime.pause',{paused:false});await h.service.agent.settle();await h.call('tasks.control',{taskId:task.taskId,action:'resume'});await h.service.agent.settle();await confirmSend(h);
  assert.equal(h.effects.creates,1);assert.equal(h.effects.invites,1);assert.equal(h.effects.sends,1);assert.equal(h.service.snapshot().agent.tasks[0].status,'completed');assert.equal(h.service.snapshot().agent.policies[0].usage.writes,3);
 });
 test('product task, list and policy usage views mark missing and failed model usage as unknown without fabricating consumed tokens',async t=>{
@@ -136,7 +136,7 @@ test('inherited policy runs synthetic reads and model, exclusion stops work, res
  await h.call('runtime.pause',{paused:false});await h.call('agent.configure',{enabled:true});await h.tick();
  assert.equal(h.fixture.state.reads.length,1);
  h.queue.push(tool('messages_reply',{chatId:person,parentMessageId:'om_inherited',text:'Synthetic inherited reply.',sourceDocumentIds:[]}),final('Finished'));
- await h.add('om_inherited','new peer message');
+ await h.add('om_inherited','new peer message');await confirmSend(h);
  assert.ok(h.models.length);assert.equal(h.effects.sends,1);
  await h.call('agent.configure',{enabled:false});
  const before=lookup(person);
@@ -231,3 +231,10 @@ test('700 inherited policies keep distinct budgets and one resource list, includ
  assert.equal(h.service.snapshot().autonomousEnabled,false);
  assert.equal(h.fixture.state.reads.length,0);assert.equal(h.models.length,0);
 });
+
+async function confirmSend(h){
+ const pending=h.service.snapshot().agent.approvals.filter(a=>a.toolName==='messages_reply'&&a.status==='pending');
+ assert.equal(pending.length,1);assert.equal(h.effects.sends,0);
+ await h.call('approvals.decide',{approvalId:pending[0].approvalId,decision:'approve'});
+ await h.service.agent.settle();
+}

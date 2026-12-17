@@ -108,7 +108,12 @@ function fixture(t, expiry = null) {
     assert.deepEqual(warnings, []);
   });
   return { client, calls, port, input, edit, click, settle, snapshot, find,
-    select: async name => { const target = find(item => item.kind === 'button' && item.props.class?.includes('vs-chat-choice') && text(item).includes(name)); target.props.onClick(); await Vue.nextTick(); },
+    select: async name => {
+      const groups = find(item => item.kind === 'button' && item.props.class?.includes('vs-tab') && text(item).startsWith('群聊'));
+      if (!groups.props['aria-pressed']) { groups.props.onClick(); await Vue.nextTick(); }
+      const target = find(item => item.kind === 'button' && item.props.class?.includes('vs-chat-choice') && text(item).includes(name));
+      target.props.onClick(); await Vue.nextTick();
+    },
     save: () => click('保存读取设置与期限'),
   };
 }

@@ -9,7 +9,7 @@ import { chromium } from '@playwright/test';
 import { ClientService } from '../../../src/client/service.mjs';
 import { FeishuCli } from '../../../src/cli/adapter.js';
 import { syntheticRuntimeEnvironment } from '../backend/owned-runtime-fixture.mjs';
-import { deferred, syntheticScopes } from '../../phase2/fixtures.mjs';
+import { deferred, syntheticScopes, syntheticMessage, ok } from '../../phase2/fixtures.mjs';
 
 const scratch = resolve('.local/phase4-test');
 mkdirSync(scratch, { recursive: true, mode: 0o700 });
@@ -47,7 +47,7 @@ async function runner({ args, signal }) {
     if (action === 'cancel') return { aborted: true };
     if (action === 'expire') return output({ event: 'authorization_failed', error: 'Device code expired, please try again' }, 3);
     const missing = action === 'partial' ? ['im:chat:read'] : [];
-    scopes = syntheticScopes.filter(scope => !missing.includes(scope));
+    scopes = [...syntheticScopes,'im:message.send_as_user'].filter(scope => !missing.includes(scope));
     return output({ event: 'authorization_complete', user_open_id: openId, granted: scopes, missing }, missing.length ? 3 : 0);
   }
   if (key === 'auth status --json') return output({
@@ -58,6 +58,8 @@ async function runner({ args, signal }) {
   if (key === 'api GET /open-apis/im/v1/chats') {
     const params = JSON.parse(args[args.indexOf('--params') + 1]);
     assert.equal(service.connection.identityState, 'verified');
+    assert.equal(params.sort_type, 'ByActiveTimeDesc');
+    assert.equal(params.page_size, 30);
     if (params.types === 'group') return envelope({ has_more: false, items: [
       { chat_id: 'oc_group', name: '产品讨论群', chat_mode: 'group' },
     ] });
@@ -78,15 +80,38 @@ const browser = await chromium.launchPersistentContext(join(work, 'profile'), {
   args: ['--disable-background-networking', '--disable-component-update', '--disable-sync', '--disable-extensions', '--disable-breakpad'],
 });
 const page = browser.pages()[0];
+page.setDefaultTimeout(7500);
 page.setDefaultTimeout(5000);
 page.on('pageerror', error => faults.push(error.message));
 let events = Promise.resolve();
 // The native shell supplies the public model summary alongside worker state.
 const fixtureModel = { protocol: 'openai-chat-completions', ready: true, keyConfigured: true, model: 'fixture', fingerprint: 'a'.repeat(64) };
 const nativeView = snapshot => ({ ...snapshot, model: fixtureModel });
+const messages = [], sends = [], modelRequests = [];
+let clock = Date.now();
 const options = {
+  now: () => clock,
+  modelClient: {complete: async request => {
+    modelRequests.push(request);
+    const result = [
+      {role:'assistant',content:null,toolCalls:[{id:'draft-1',name:'messages_reply',arguments:{chatId:'oc_fixture',parentMessageId:null,text:'我们尽快核对。',sourceDocumentIds:[]}}]},
+      {role:'assistant',content:'已核验'},
+      {role:'assistant',content:JSON.stringify({style:'用短句，先交代判断。',experience:'先确认交付范围。'})},
+      {role:'assistant',content:null,toolCalls:[{id:'draft-2',name:'messages_reply',arguments:{chatId:'oc_fixture',parentMessageId:null,text:'我将在今天完成。',sourceDocumentIds:[]}}]},
+      {role:'assistant',content:JSON.stringify({style:'回答直接，给出下一步。',experience:'先核对依赖，再承诺时间。'})},
+    ][modelRequests.length - 1];
+    assert.ok(result);
+    return {ok:true,callId:request.callId,modelFingerprint:request.modelFingerprint,message:result,usage:{promptTokens:100,completionTokens:20,totalTokens:120}};
+  }},
   modelMetadata: fixtureModel, dataDir, environment: syntheticRuntimeEnvironment(dataDir), cliPath: '/synthetic/cli', runner,
-  adapterFactory: args => new FeishuCli({ ...args, binaryPath: args.cliPath, runner }),
+  adapterFactory: args => Object.assign(new FeishuCli({ ...args, binaryPath: args.cliPath, runner }), {
+    async listMessages({chatId}) {return ok({items:messages.filter(m=>m.chatId===chatId),hasMore:false});},
+    async sendText({chatId,text}) {
+      const message=syntheticMessage({chatId,text,id:'om_checked',atMs:clock,senderId:openId});
+      sends.push(message);messages.push(message);return ok({message});
+    },
+    async getMessage({messageId}) {return ok({message:messages.find(m=>m.messageId===messageId)});}
+  }),
   credentialStore: storage,
   registrationRequest: async form => {
     if (form.action === 'begin') {
@@ -182,7 +207,7 @@ try {
   await button('查看会话').waitFor(); await screenshot('connected');
   assert.equal(service.snapshot().connection.readReady, true);
   const syncCount = () => commands.filter(command => command === 'chats.discover').length;
-  await until(() => syncCount() === 3 && service.snapshot().chats.length === 3);
+  await until(() => syncCount() === 2 && service.snapshot().chats.length === 2);
   await click('查看会话');
   assert.equal(polls, 4); assert.equal(registrations, 1); assert.equal(configured, 1);
   await page.getByRole('heading', { name: '会话', exact: true }).waitFor();
@@ -190,19 +215,37 @@ try {
   assert.ok(service.snapshot().chats.every(c => c.selected));
   const chat = name => page.locator('.vs-chat-choice').filter({ hasText: name });
   const exclude = page.getByRole('switch', { name: '排除此会话' });
+  await button('新动态').waitFor();
+  const recentLabels = page.locator('.vs-chat-list .vs-list-label').filter({ hasText:'最近活跃' });
+  await chat('林悦').waitFor(); await chat('产品讨论群').waitFor();
+  assert.deepEqual(await recentLabels.allTextContents(),['最近活跃 · 联系人 · 1','最近活跃 · 群聊 · 1']);
+  assert.equal(await page.locator('.vs-chat-choice').count(),2);
+  assert.equal(await page.locator('.vs-chat-choice small').count(),0);
+  assert.ok(service.snapshot().chats.every(c => !c.activity));
+  assert.equal(await page.locator('.vs-nav-item').filter({hasText:'会话'}).locator('.vs-nav-count').count(),0);
+  assert.equal(await chat('李明').count(),0);
+  assert.equal(commands.includes('reading.run'), false);
+  await page.screenshot({path:join(work, 'recent.png')});
+  await click('联系人 1');await click('从飞书加载更多');
+  await until(() => syncCount() === 3 && service.snapshot().chats.length === 3);
   await click('群聊 1'); await chat('产品讨论群').waitFor(); assert.equal(await chat('林悦').count(), 0);
   await click('排除 产品讨论群'); await button('已排除 1').waitFor();
   await click('解除排除 产品讨论群'); await button('已排除 0').waitFor();
   const search = page.getByRole('textbox', { name: '搜索联系人或群聊' });
-  await click('全部 3'); await search.fill('林悦'); await chat('林悦').waitFor();
+  await click('新动态'); await chat('林悦').waitFor();
+  assert.equal(await chat('李明').count(),0,'older pagination cannot replace the latest page');
+  await search.fill('林悦'); await chat('林悦').waitFor();
   assert.equal(await chat('产品讨论群').count(), 0); await search.fill('');
   await click('联系人 2'); await chat('李明').waitFor(); await chat('林悦').click();
   assert.equal(await exclude.isChecked(), false);
   await exclude.click(); await button('已排除 1').waitFor();
-  await click('刷新会话'); await until(() => syncCount() === 6);
+  await click('刷新会话'); await until(() => syncCount() === 5);
   await click('已排除 1'); await chat('林悦').waitFor(); assert.equal(await chat('李明').count(), 0);
-  await restart(); await click('恢复登录'); await until(() => syncCount() === 9); await click('查看会话');
-  await chat('林悦').click(); assert.equal(await exclude.isChecked(), true);
+  await restart(); await click('恢复登录'); await until(() => syncCount() === 7); await click('查看会话');
+  await chat('产品讨论群').waitFor();
+  assert.equal(await chat('林悦').count(),0,'exclusions also apply to the recent preview after restart');
+  assert.equal(await chat('李明').count(),0);
+  await click('已排除 1');await chat('林悦').click(); assert.equal(await exclude.isChecked(), true);
   assert.equal(await button('设置策略').count(), 0);
   assert.equal(await button('单独设置策略').count(), 0);
   await page.screenshot({ path: join(work, 'excluded.png') });
@@ -218,15 +261,17 @@ try {
   await restart(); await click('恢复登录'); await button('授权飞书账号').waitFor();
   assert.equal(await button('恢复登录').count(), 0); assert.equal(polls, 4);
   await click('授权飞书账号'); await until(() => polls === 5); login.resolve('grant');
-  await button('查看会话').waitFor(); await until(() => syncCount() === 12);
+  await button('查看会话').waitFor(); await until(() => syncCount() === 9);
   assert.ok(service.snapshot().chats.every(c => c.selected));
   assert.equal(registrations, 1); assert.equal(configured, 1);
-  await click('查看会话');
+  await click('查看会话');await click('群聊 1');
   await click('排除 产品讨论群'); await button('已排除 1').waitFor();
   assert.equal(await button('设置全局策略').isDisabled(), true);
   await click('设置全局读取');
   assert.equal(await dialog.getByRole('checkbox').count(), 1);
   assert.ok((await dialog.innerText()).includes('2 个会话'));
+  await dialog.locator('#read-windows').fill('8');
+  await dialog.locator('#read-interval').fill('1');
   await screenshot('global-read');
   await dialog.getByRole('checkbox').check(); await click('保存全局读取');
   await dialog.waitFor({state:'hidden'});
@@ -234,7 +279,7 @@ try {
   await click('设置全局策略');
   const consent = dialog.getByRole('checkbox',{name:/允许将必要的消息/});
   const reviewed = dialog.getByRole('checkbox',{name:/我已核对/});
-  await dialog.getByRole('checkbox',{name:'在原会话回复'}).check();
+  await dialog.getByRole('checkbox',{name:'起草回复'}).check();
   const source = 'https://fixture.feishu.cn/docx/doc_fixture000';
   await dialog.getByRole('checkbox',{name:'查找指定资料'}).check();
   await dialog.locator('#policy-documents').fill(source);
@@ -244,7 +289,7 @@ try {
   assert.ok(service.snapshot().agent.policies.every(p=>p.inherited&&p.actions.includes('reply')));
   await click('解除排除 产品讨论群');await button('已排除 0').waitFor();
   assert.equal(service.snapshot().agent.policies.filter(p=>!p.revoked).length,3);
-  await chat('林悦').click();
+  await click('联系人 2');await chat('林悦').click();
   const access=page.getByText('跟随全局',{exact:true});
   assert.equal(await access.count(),2);
   await page.screenshot({path:join(work,'defaults.png')});
@@ -253,7 +298,7 @@ try {
   await button('恢复全局读取').waitFor();
   await click('单独设置策略');
   assert.equal(await dialog.locator('#policy-documents').inputValue(),source);
-  await dialog.getByRole('checkbox',{name:'在原会话回复'}).uncheck();
+  await dialog.getByRole('checkbox',{name:'起草回复'}).uncheck();
   await reviewed.check();await click('保存会话策略');await button('恢复全局策略').waitFor();
   await button('单独设置 1').waitFor();
   assert.equal(service.snapshot().agent.policies.filter(p=>!p.inherited).length,1);
@@ -263,14 +308,66 @@ try {
   await page.getByText('已停用',{exact:true}).waitFor();
   await click('恢复全局策略');await button('单独设置 0').waitFor();
   assert.equal(await access.count(),2);
-  await click('撤销全局策略');await button('撤销全局策略').waitFor({state:'hidden'});
+  // Exercise the Vue controls down to the real send guard, using synthetic adapters only.
+  assert.ok(!commands.includes('reading.run')&&!commands.includes('agent.configure'));
+  assert.equal(service.snapshot().data.messageCount,0);
+  const nav = name => page.locator('.vs-nav-item').filter({hasText:name}).click();
+  await click('继续活动');await nav('设置');
+  await page.getByRole('switch',{name:'启用自主代理'}).click();
+  const tick=async()=>{service.agent.kick();await service.agent.settle();await events;};
+  await until(()=>service.snapshot().agent.enabled);
+  for(let i=0;i<3;i++)await tick();
+  assert.equal(modelRequests.length,0);
+  clock+=3000;messages.push(syntheticMessage({id:'om_new',chatId:'oc_fixture',atMs:clock-1500,text:'预计什么时候交付？'}));
+  for(let i=0;i<3;i++)await tick();
+  await nav('会话');await button('新动态 1').waitFor();await chat('林悦').click();
+  assert.equal(await recentLabels.count(),0,'confirmed activity takes precedence over the preview');
+  assert.equal(await chat('产品讨论群').count(),0);
+  await click('标为已看');await button('新动态').waitFor();
+  await chat('产品讨论群').waitFor();assert.equal(await recentLabels.count(),2);
+  assert.equal(await button('标为已看').count(),0);
+  assert.ok(service.snapshot().chats.every(c => !c.activity));
+  await nav('代理概览');await click('审阅回复');
+  assert.ok(await button('确认发送').isDisabled());
+  await dialog.getByText('预计什么时候交付？',{exact:true}).waitFor();
+  await click('稍后决定');await click('审阅回复');
+  assert.equal(sends.length,0);
+  await reviewed.check();
+  const draft = dialog.getByRole('textbox',{name:'最终发送正文'});
+  await draft.fill('先定范围。');
+  assert.ok(await button('确认发送').isDisabled());
+  await reviewed.check();await screenshot('reply-confirmation');await click('确认发送');
+  await until(()=>sends.length===1);await tick();
+  assert.equal(sends[0].text,'先定范围。');
+  assert.equal(service.snapshot().agent.memories.length,1);
+  await nav('记忆');await page.getByText(/用短句，先交代判断/).waitFor();
+  // A subsequent Feishu owner message must not be mistaken for a model send.
+  clock+=3000;messages.push(syntheticMessage({id:'om_next',chatId:'oc_fixture',atMs:clock-1500,text:'那具体何时能好？'}));
+  for(let i=0;i<3;i++)await tick();
+  await nav('代理概览');await button('审阅回复').waitFor();
+  assert.equal(modelRequests.length,4);
+  assert.match(modelRequests[3].messages[1].content,/先确认交付范围/);
+  clock+=3000;messages.push(syntheticMessage({id:'om_self',chatId:'oc_fixture',atMs:clock-1500,text:'我问下依赖方再答复。',senderId:openId}));
+  for(let i=0;i<3;i++)await tick();
+  assert.equal(sends.length,1);assert.equal(modelRequests.length,4);
+  assert.equal(await button('审阅回复').count(),0);
+  await page.locator('.vs-attention').filter({hasText:'回复复盘'}).getByRole('link').click();
+  await page.getByText('我问下依赖方再答复。',{exact:true}).waitFor();
+  await page.screenshot({path:join(work,'owner-review.png')});
+  await click('确认是我的回复并复盘');await button('继续此会话').waitFor();
+  assert.equal(modelRequests.length,4);
+  await click('继续此会话');await until(()=>service.snapshot().agent.memories.length===2);
+  assert.equal(sends.length,1);assert.match(modelRequests[4].messages[1].content,/我问下依赖方再答复/);
+  await nav('设置');await page.getByRole('switch',{name:'启用自主代理'}).click();
+  await until(()=>!service.snapshot().agent.enabled);await click('全局暂停');
+  await nav('会话');await click('撤销全局策略');await button('撤销全局策略').waitFor({state:'hidden'});
   await click('撤销全局读取');await button('撤销全局读取').waitFor({state:'hidden'});
   assert.equal(service.snapshot().agent.defaultPolicy,null);
   assert.equal(service.snapshot().readGrants.filter(g=>g.decision==='allowed').length,0);
-  assert.ok(!commands.includes('reading.run')&&!commands.includes('agent.configure'));
-  assert.equal(service.snapshot().data.messageCount,0);
+  assert.equal(sends.length,1);
+  assert.equal(modelRequests.length,5);
   assert.deepEqual(faults, []);
-  console.log(JSON.stringify({ work, registrations, configured, pages, polls, commands, included: 3, messages: 0 }));
+  console.log(JSON.stringify({ work, registrations, configured, pages, polls, commands, included: 3, simulatedSends: sends.length, simulatedModelCalls: modelRequests.length }));
 } catch (error) {
   console.error({ work, commands, pages, faults, oauth: service.connection.oauthState });
   await page.screenshot({ path: join(work, 'failure.png') });

@@ -7,7 +7,7 @@ export const FIELDS={
  snapshot:empty,'connection.prepare':['acceptIndependentStorage'],'connection.start':['mode'],'connection.openBrowser':empty,'connection.complete':empty,'connection.confirmIdentity':empty,'connection.cancel':empty,'connection.disconnect':empty,
  'connection.archivePreparation':['attemptId','confirm'],
  'connection.authorizeTools':['capabilities','confirm'],
- 'chats.discover':['chatType','pageToken'],'chats.update':['readMode','chatId','selected','paused','marker','actions','decision','expiresAtMs'],
+ 'chats.discover':['chatType','pageToken','recent'],'chats.seen':['chatId','activityId'],'chats.update':['readMode','chatId','selected','paused','marker','actions','decision','expiresAtMs'],
  'documents.resolveWiki':['sourceUrl','confirm'],
  'reading.grant':['scope','chatIds','earliestReadSec','expiresAtMs','maxWindowsPerChat','maxMessagesPerWindow','maxRequestsPerWindow','minIntervalMs'],'reading.revoke':['grantId'],'reading.run':['grantId','chatId'],
  'runtime.pause':['paused'],'preferences.save':['appearance','defaultMarker'],'data.messages':['chatId','offset','limit'],'data.operations':['offset','limit'],'data.deleteBodies':empty,'data.clearConfiguration':['confirm'],'data.eraseAll':['confirm'],
@@ -19,7 +19,7 @@ export const FIELDS={
  'agent.policy.inherit':['chatId'],
  'agent.policy.revoke':['policyId'],'agent.takeover':['chatId','takenOver'],
  'tasks.create':['chatId','title','instruction','dueAtMs','completionCriteria'],'tasks.update':['taskId','title','dueAtMs','completionCriteria'],
- 'tasks.control':['taskId','action'],'tasks.get':['taskId'],'approvals.decide':['approvalId','decision'],
+ 'tasks.control':['taskId','action'],'tasks.get':['taskId'],'approvals.decide':['approvalId','decision','replyText','review'],'tasks.review':['taskId','confirm'],
  'tasks.list':['offset','limit'],'memory.list':['offset','limit'],
  'memory.save':['memoryId','chatId','text','kind','expiresAtMs','allowedChatIds'],'memory.delete':['memoryId'],
 };

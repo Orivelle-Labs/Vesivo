@@ -22,6 +22,7 @@ test('policy delegation requires a live backend verifier and rechecks after pare
  let sends=0;let f;const adapter={getMessage:async()=>{f.revoke();return ok({message:{messageId:'om_parent',chatId:'oc_fixture'}});},replyText:async()=>{sends++;return ok({});}};f=fixture(t,adapter);
  const args={chatId:'oc_fixture',text:'synthetic reply',parentMessageId:'om_parent',sourceDocumentIds:[]};
  f.ctx.authorization={approvalId:'approval_fixture',approvedBy:'policy',source:'policy_delegation',identity:'user',accountKey:f.store.accountKey,chatId:args.chatId,text:args.text,parentMessageId:args.parentMessageId,maxUses:1,approvedAt:new Date(now()).toISOString(),expiresAt:new Date(now()+60000).toISOString(),policyId:f.p.policyId,policyVersion:1,parametersSha256:hash({toolName:'messages_reply',arguments:args})};
+ confirmSend(f,args);
  const plain=new SendService({store:f.store,adapter,now});assert.throws(()=>plain.prepare({operationId:'other',chatId:args.chatId,text:args.text,parentMessageId:args.parentMessageId,authorization:f.ctx.authorization}),/authorization/);
  assert.equal((await f.tools.messages_reply(args,f.ctx)).ok,false);assert.equal(sends,0);assert.equal(f.store.getOperation('op_fixture').status,'prepared');
 });
@@ -65,6 +66,7 @@ test('calendar readback mismatch stops before any participant is invited',async 
 test('an accepted send after account switch remains an accepted old-account receipt and never reports not dispatched',async t=>{
  let f;const adapter={sendText:async({text})=>{f.c.accountKey='different_fixture_account';return ok({message:{messageId:'om_fixture_accepted',chatId:'oc_fixture',text}});}};f=fixture(t,adapter);
  const args={chatId:'oc_fixture',text:'Synthetic exact body',parentMessageId:null,sourceDocumentIds:[]};f.ctx.authorization={approvalId:'approval_fixture',approvedBy:'policy',source:'policy_delegation',identity:'user',accountKey:f.store.accountKey,chatId:args.chatId,text:args.text,parentMessageId:null,maxUses:1,approvedAt:new Date(now()).toISOString(),expiresAt:new Date(now()+60000).toISOString(),policyId:f.p.policyId,policyVersion:1,parametersSha256:hash({toolName:'messages_reply',arguments:args})};
+ confirmSend(f,args);
  // The active store changes at the same time as the active account.
  f.tools.store=key=>key===f.store.accountKey?f.store:{accountKey:'different_fixture_account',getOperation:()=>null};
  await assert.rejects(f.tools.messages_reply(args,f.ctx));assert.equal(f.store.getOperation(f.ctx.operationId).status,'accepted');assert.equal(f.store.getOperation(f.ctx.operationId).platformMessageId,'om_fixture_accepted');
@@ -91,3 +93,10 @@ test('wiki scope revoked during a document read cannot commit content access or 
  f.p.documentSources.doc_fixture000='https://fixture.feishu.cn/wiki/wikiNodeFixture01';f.c.scopeGranted.push('wiki:node:read');
  await assert.rejects(f.tools.documents_read({documentId:'doc_fixture000'},f.ctx),e=>e.kind==='permission');assert.equal(f.db.prepare('SELECT count(*) n FROM agent_document_access').get().n,0);
 });
+
+function confirmSend(f,args){
+ const original=f.ctx.assertAuthorized;
+ const a=f.ctx.authorization;
+ a.delegationType='owner_exception';
+ f.ctx.assertAuthorized=()=>{original();return {approval:{approvalId:a.approvalId,taskId:f.ctx.task.taskId,chatId:args.chatId,policyId:a.policyId,policyVersion:a.policyVersion,status:'approved',expiresAtMs:now()+60000,toolName:'messages_reply',digest:a.parametersSha256}};};
+}

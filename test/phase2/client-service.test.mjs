@@ -580,3 +580,53 @@ test('global grant covers more than 50 chats and validates every later page agai
   assert.equal((await run).ok,false);assert.equal(h.fixture.state.reads.length,1);
   assert.equal(h.service.snapshot().data.messageCount,0);
 });
+
+test('activity order comes from the recent page even when the whole directory is already cached',async t=>{
+ const h=await harness(t);await h.connect();
+ const peers=['a','c','b','d'].map(key=>({...syntheticChats[0],chatId:'oc_'+key,name:'合成联系人 '+key}));
+ let items=peers;
+ h.service.adapter.listChats=async()=>ok({items,hasMore:false});
+ await h.discover('p2p');
+ const recent=async()=>{
+  const {data}=await h.pass('chats.discover',{chatType:'p2p',recent:true});
+  assert.equal(data.snapshot.chats.length,4);
+  assert.ok(data.snapshot.chats.every(c=>!c.activity));
+  return data.page.items.map(c=>c.chatId);
+ };
+ items=[peers[1],peers[0],peers[2]];
+ assert.deepEqual(await recent(),['oc_c','oc_a','oc_b']);
+ items=[peers[2],peers[0],peers[2]];
+ assert.deepEqual(await recent(),['oc_b','oc_a']);
+ assert.deepEqual(h.service.snapshot().readGrants,[]);
+ assert.equal(h.fixture.state.reads.length,0);assert.equal(h.fixture.state.writes,0);
+});
+
+test('recent discovery establishes a quiet baseline, preserves new activity and rejects stale acknowledgements',async t=>{
+ const h=await harness(t);await h.connect();const service=h.service;
+ const peer={...syntheticChats[0],chatId:'oc_recent',name:'新会话'};
+ let items=[syntheticChats[0]];
+ service.adapter.listChats=async({recent,pageSize})=>{assert.equal(recent,true);assert.equal(pageSize,30);return ok({items,hasMore:true,nextPageToken:'older'});};
+ const sync=()=>h.pass('chats.discover',{chatType:'p2p',recent:true});
+ await sync();assert.equal(service.chats().filter(c=>c.activity).length,0);
+ items=[peer,syntheticChats[0]];await sync();
+ const seen=()=>service.chats().find(c=>c.chatId===peer.chatId)?.activity;
+ const first=seen();assert.equal(first.kind,'discovered');
+ await sync();assert.equal(seen().id,first.id);
+ await h.pass('chats.seen',{chatId:peer.chatId,activityId:first.id});
+ await sync();assert.equal(seen(),undefined);
+ await h.reopen();await h.connect();assert.equal(h.service.chats().filter(c=>c.activity).length,0);
+});
+test('only newly committed peer messages resurface old chats, not history, overlap or self replies',async t=>{
+ const h=await harness(t);await h.ready();
+ const g=await h.grant({maxWindowsPerChat:5});
+ const run=()=>h.pass('reading.run',{grantId:g.grantId,chatId:CHAT});
+ const add=(id,senderId)=>{h.advance(2000);h.fixture.state.records.push(syntheticMessage({id,senderId,atMs:h.now()-1100}));};
+ const activity=()=>h.service.chats().find(c=>c.chatId===CHAT).activity;
+ add('om_history');await run();assert.equal(activity(),undefined);
+ add('om_incoming');await run();const previous=activity();assert.equal(previous.kind,'message');
+ add('om_second');await run();assert.notEqual(activity().id,previous.id);
+ assert.equal((await h.call('chats.seen',{chatId:CHAT,activityId:previous.id})).error.kind,'conflict');
+ await h.pass('chats.seen',{chatId:CHAT,activityId:activity().id});
+ add('om_own',h.service.store().binding.userOpenId);await run();assert.equal(activity(),undefined);
+ h.advance(2000);await run();assert.equal(activity(),undefined);
+});

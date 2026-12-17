@@ -82,6 +82,8 @@ struct ArchivePreparation {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct Discover {
     chat_type: String,
+    #[serde(default)]
+    recent: bool,
     page_token: Option<String>,
 }
 #[derive(Deserialize)]
@@ -426,8 +428,21 @@ fn validate_agent(method: &str, p: &Value) -> NativeResult<()> {
                     && p.offset.is_none_or(|v| v <= 10000000),
             )?;
         }
+        "tasks.review" => {
+            fields(p, &["taskId", "confirm"])?;
+            ensure(p["taskId"].as_str().is_some_and(valid_id) && p["confirm"] == true)?;
+        }
         "approvals.decide" => {
-            fields(p, &["approvalId", "decision"])?;
+            let mut base = p.clone();
+            if let Some(o) = base.as_object_mut() {
+                if let Some(body) = o.remove("replyText") {
+                    ensure(p["decision"] == "approve" && text(&body, 4000))?;
+                }
+                if let Some(review) = o.remove("review") {
+                    ensure(review.is_boolean() && p.get("replyText").is_some())?;
+                }
+            }
+            fields(&base, &["approvalId", "decision"])?;
             ensure(
                 p["approvalId"].as_str().is_some_and(valid_id)
                     && p["decision"]
@@ -545,8 +560,16 @@ pub fn validate_request(r: &ProductRequest) -> NativeResult<()> {
                     && r.params["sourceUrl"].as_str().is_some_and(wiki_source),
             )?;
         }
+        "chats.seen" => {
+            fields(&r.params, &["chatId", "activityId"])?;
+            ensure(
+                r.params["chatId"].as_str().is_some_and(chat_id)
+                    && r.params["activityId"].as_str().is_some_and(valid_id),
+            )?;
+        }
         "chats.discover" => {
             let p: Discover = decode(&r.params)?;
+            ensure(r.params.get("recent").is_none() || p.recent)?;
             ensure(
                 ["p2p", "group"].contains(&p.chat_type.as_str())
                     && p.page_token
@@ -882,6 +905,28 @@ mod tests {
     }
     fn policy_fixture() -> Value {
         json!({"chatId":"oc_fixture","enabled":true,"expiresAtMs":1800000000000u64,"readGrantId":"grant-1","modelConsent":true,"actions":["reply","search_documents"],"documentIds":["docFixture"],"documentSources":{"docFixture":"https://fixture.feishu.cn/docx/docFixture"},"disclosureDocumentIds":["docFixture"],"calendarId":null,"attendeeIds":[],"budget":{"maxModelCalls":20,"maxToolCalls":40,"maxTokens":20000,"maxDurationMs":120000,"maxWrites":6,"maxFollowUps":2,"followUpCooldownMs":60000,"activeHoursStart":0,"activeHoursEnd":24}})
+    }
+    #[test]
+    fn reply_review_and_conversation_activity_reject_forged_fields() {
+        let valid = |method: &str, params: Value| validate_request(&request(method, params)).is_ok();
+        assert!(valid("chats.discover", json!({"chatType":"group","recent":true})));
+        assert!(!valid("chats.discover", json!({"chatType":"group","recent":"yes"})));
+        assert!(valid("chats.seen", json!({"chatId":"oc_x","activityId":"event-1"})));
+        assert!(!valid("chats.seen", json!({"chatId":"oc_x"})));
+        assert!(valid("tasks.review", json!({"taskId":"t1","confirm":true})));
+        assert!(!valid("tasks.review", json!({"taskId":"t1","confirm":true,"actual":"invented"})));
+        let approved = json!({"approvalId":"a1","decision":"approve","replyText":"修改稿","review":true});
+        assert!(valid("approvals.decide", approved.clone()));
+        for (key, value) in [
+            ("decision", json!("reject")),
+            ("chatId", json!("oc_new")),
+            ("replyText", json!(" ")),
+            ("review", json!("auto")),
+        ] {
+            let mut changed = approved.clone();
+            changed[key] = value;
+            assert!(!valid("approvals.decide", changed));
+        }
     }
     #[test]
     fn global_and_individual_scopes_are_explicit_and_disjoint() {

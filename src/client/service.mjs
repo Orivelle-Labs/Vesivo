@@ -114,7 +114,7 @@ export class ClientService {
   actions.read_context=included&&(mode==='inherit'?active:mode==='custom'&&actions.read_context===true);
   return {chatId:c.chatId,chatType:c.chatType,chatMode:c.chatMode,name:c.name?.trim()||'未命名会话',selectable,
    ...(!selectable?{unsupportedReason:'仅支持可核实的个人私聊和普通群。'}:{}),
-   selected:included,paused:p?.paused??false,marker:p?.marker??this.preferences.defaultMarker,
+   ...(included&&c.activity?{activity:c.activity}:{}),selected:included,paused:p?.paused??false,marker:p?.marker??this.preferences.defaultMarker,
    actions,readMode:mode,permissionRevision:p?.revision??0,
    decision:expired?'expired':included?'allowed':p?.decision==='revoked'?'revoked':'denied',expiresAtMs:p?.expiresAtMs??null};
  });}
@@ -152,7 +152,9 @@ export class ClientService {
     &&c.permissionRevision===p.chatRevision&&available.get(p.readGrantId)?.has(p.chatId);
   };
   const effective=agent?.enabled&&agent.status!=='paused'&&!this.paused&&!this.maintenance&&!this.stopping&&!this.sleeping&&this.verifiedConnection()&&modelReady(this.modelMetadata)?agent.policies.filter(p=>p.enabled&&!p.readBlocked&&!p.revoked&&!p.takenOver&&p.expiresAtMs>this.now()&&p.modelConsent&&p.modelFingerprint===this.modelMetadata.fingerprint&&p.usage.modelCalls<p.budget.maxModelCalls&&p.usage.toolCalls<p.budget.maxToolCalls&&p.usage.tokens+(p.reservedTokens??0)<p.budget.maxTokens&&ready(p)):[];
-  const sendAvailable=effective.some(p=>p.actions.includes('reply')&&p.usage.writes<p.budget.maxWrites)&&this.connection.scopeGranted.includes('im:message.send_as_user');
+  const sendAvailable=this.connection.scopeGranted.includes('im:message.send_as_user')&&effective.some(p=>
+   p.usage.writes<p.budget.maxWrites&&agent.approvals.some(a=>a.toolName==='messages_reply'&&a.policyId===p.policyId&&
+    a.policyVersion===p.version&&a.status==='approved'&&a.turn&&a.callId&&a.expiresAtMs>this.now()));
   const conn={...this.connection,scopeGranted:[...this.connection.scopeGranted],scopeMissing:[...this.connection.scopeMissing],refresh:{...this.connection.refresh},canOpenBrowser:!!this.ephemeral?.url&&this.ephemeral.expiresAtMs>this.now(),sendAvailable};
   if(conn.configState==='ready'&&conn.oauthState==='needs_authorization'&&conn.reason===safeError('auth').message)conn.reason='未找到有效登录，请授权飞书账号。';
   conn.readReady=this.verifiedConnection()&&conn.scopeGranted.includes('im:chat:read')&&conn.scopeGranted.includes('im:message')&&conn.scopeGranted.some(x=>['im:message.p2p_msg:get_as_user','im:message.group_msg:get_as_user'].includes(x));
@@ -280,6 +282,13 @@ export class ClientService {
    case 'connection.archivePreparation':return this.archivePreparation(p);
    case 'connection.disconnect':this.stop();this.revokeAll();this.agent.clearConfiguration(false);this.paused=true;this.persistence.set('paused',true);this.connection.identityState='unverified';this.connection.oauthState='disconnected';delete this.connection.pendingBinding;this.connection.reason='本地连接已暂停，数据保留；未执行平台退出或撤权。';this.changed();break;
    case 'chats.discover':return this.discover(p);
+   case 'chats.seen':{
+    this.requireIdentity();
+    if(!stableId(p.activityId)||!stableId(p.chatId))fail('validation','动态标识无效。');
+    const updated=this.db.prepare("UPDATE discovered SET chat_json=json_remove(chat_json,'$.activity') WHERE account_key=? AND chat_id=? AND json_extract(chat_json,'$.activity.id')=?").run(this.activeKey,p.chatId,p.activityId);
+    if(!updated.changes)fail('conflict','会话已有新动态，请刷新。');
+    this.changed();break;
+   }
    case 'chats.update':this.updateChat(p);break;
    case 'documents.resolveWiki':return this.resolveWiki(p);
    case 'reading.grant':this.createGrant(p);break;
@@ -418,18 +427,38 @@ export class ClientService {
   }finally{this.controllers.delete(id);this.changed();}})());
  }
  async discover(p){
-  this.requireIdentity();if(!['p2p','group'].includes(p.chatType)||(p.pageToken!==undefined&&(typeof p.pageToken!=='string'||p.pageToken.length>8192)))fail('validation','会话分页参数无效。');
+  this.requireIdentity();if(p.recent!==undefined&&p.recent!==true||!['p2p','group'].includes(p.chatType)||(p.pageToken!==undefined&&(typeof p.pageToken!=='string'||p.pageToken.length>8192)))fail('validation','会话分页参数无效。');
   const c=new AbortController(),epoch=this.epoch,id='discovery:'+randomUUID();this.controllers.set(id,c);
   return this.track((async()=>{try{
    await this.assertCurrentBinding(c.signal);if(epoch!==this.epoch)fail('process','发现已取消。');
    if(!this.connection.scopeGranted.includes('im:chat:read'))fail('permission','平台尚未授予会话发现能力。');
-   const r=await this.adapter.listChats({chatType:p.chatType,pageSize:50,...(p.pageToken?{pageToken:p.pageToken}:{}),signal:c.signal});
+   const r=await this.adapter.listChats({chatType:p.chatType,pageSize:p.recent?30:50,...(p.recent?{recent:true}:{}),...(p.pageToken?{pageToken:p.pageToken}:{}),signal:c.signal});
    if(epoch!==this.epoch||c.signal.aborted)fail('process','发现已取消。');if(!r?.ok||r.identity!=='user')fail(r?.kind??'protocol',safeError(r?.kind??'protocol').message);
    if(!Array.isArray(r.data?.items)||typeof r.data.hasMore!=='boolean')fail('protocol','会话分页结果无效。');
-   this.persistence.transaction(()=>{for(const chat of r.data.items){if(!/^oc_[A-Za-z0-9_-]+$/.test(chat.chatId??'')||!['p2p','group'].includes(chat.chatType)||chat.chatType!==p.chatType||typeof chat.chatMode!=='string')fail('protocol','会话类型无法核对。');this.db.prepare('INSERT INTO discovered VALUES (?,?,?) ON CONFLICT(account_key,chat_id) DO UPDATE SET chat_json=excluded.chat_json').run(this.activeKey,chat.chatId,JSON.stringify(chat));}
+   this.persistence.transaction(()=>{
+    // A first page establishes a baseline. Existing installs already have a
+    // directory. Older pages requested explicitly are never inbox events.
+    const key='chatBaseline:'+this.activeKey+':'+p.chatType;
+    const baseline=this.persistence.get(key,false)||!!this.db.prepare("SELECT 1 FROM discovered WHERE account_key=? AND json_extract(chat_json,'$.chatType')=? LIMIT 1").get(this.activeKey,p.chatType);
+    const get=this.db.prepare('SELECT chat_json FROM discovered WHERE account_key=? AND chat_id=?');
+    const save=this.db.prepare('INSERT INTO discovered VALUES (?,?,?) ON CONFLICT(account_key,chat_id) DO UPDATE SET chat_json=excluded.chat_json');
+    for(const chat of r.data.items){
+     if(!/^oc_[A-Za-z0-9_-]+$/.test(chat.chatId??'')||!['p2p','group'].includes(chat.chatType)||chat.chatType!==p.chatType||typeof chat.chatMode!=='string')fail('protocol','会话类型无法核对。');
+     const old=get.get(this.activeKey,chat.chatId);
+     const record={...chat};delete record.activity;
+     if(old)record.activity=JSON.parse(old.chat_json).activity;
+     else if(baseline&&!p.pageToken&&supported(chat))record.activity={kind:'discovered',id:randomUUID(),atMs:this.now()};
+     save.run(this.activeKey,chat.chatId,JSON.stringify(record));
+    }
+    if(!p.pageToken)this.persistence.set(key,true);
     if(this.agent.defaultPolicy(this.activeKey))this.agent.syncReadPolicies();
    });
-   this.changed();return{snapshot:this.snapshot(),page:{items:this.chats().filter(x=>r.data.items.some(i=>i.chatId===x.chatId)),hasMore:r.data.hasMore,nextPageToken:r.data.nextPageToken}};
+   // The directory is keyed by ID. The page must retain Feishu's activity
+   // order, including for chats already in the directory before this sync.
+   this.changed();
+   const snapshot=this.snapshot(),byId=new Map(snapshot.chats.map(chat=>[chat.chatId,chat]));
+   const items=[...new Set(r.data.items.map(chat=>chat.chatId))].map(id=>byId.get(id));
+   return{snapshot,page:{items,hasMore:r.data.hasMore,nextPageToken:r.data.nextPageToken}};
   }finally{this.controllers.delete(id);}})());
  }
  updateChat(p){
@@ -448,7 +477,10 @@ export class ClientService {
   this.persistence.transaction(()=>{
    this.db.prepare('INSERT INTO permissions VALUES (?,?,?) ON CONFLICT(account_key,chat_id) DO UPDATE SET permission_json=excluded.permission_json').run(this.activeKey,p.chatId,JSON.stringify(value));
    if(!value.actions.read_context)this.revokeAll(p.chatId);
-   if(excluded)this.agent.excludeChat(p.chatId);
+   if(excluded){
+    this.db.prepare("UPDATE discovered SET chat_json=json_remove(chat_json,'$.activity') WHERE account_key=? AND chat_id=?").run(this.activeKey,p.chatId);
+    this.agent.excludeChat(p.chatId);
+   }
    else this.agent.syncReadPolicies(p.chatId);
   });
   this.changed();
@@ -540,6 +572,14 @@ export class ClientService {
     const result=await poller.syncChat(p.chatId,{endTimeSec:Math.min(Math.floor(this.now()/1000),Math.floor(g.expiresAtMs/1000)),signal:controller.signal});
     if(!result.ok){this.db.prepare('UPDATE runs SET status=?,error_kind=?,completed_ms=? WHERE run_id=?').run(controller.signal.aborted?'cancelled':'failed',result.kind,this.now(),id);fail(result.kind,safeError(result.kind).message);}
     this.db.prepare("UPDATE runs SET status='complete',completed_ms=? WHERE run_id=?").run(this.now(),id);
+    if(!result.data.baseline&&result.data.insertedMessageIds.length){
+     const fresh=new Set(result.data.insertedMessageIds);
+     const incoming=store.listMessages(p.chatId).filter(m=>fresh.has(m.messageId)&&m.source==='peer'&&!m.deleted&&!m.bodyDeleted);
+     if(incoming.length){
+      const activity={kind:'message',id:randomUUID(),atMs:Math.max(...incoming.map(m=>m.createTimeMs))};
+      this.db.prepare("UPDATE discovered SET chat_json=json_set(chat_json,'$.activity',json(?)) WHERE account_key=? AND chat_id=?").run(JSON.stringify(activity),key,p.chatId);
+     }
+    }
     this.agent.ingest(p.chatId);
    }catch(e){this.db.prepare("UPDATE runs SET status=?,completed_ms=?,error_kind=? WHERE run_id=? AND status='running'").run(controller.signal.aborted?'cancelled':'failed',this.now(),e.kind??'process',id);throw e;}
    finally{this.controllers.delete('read:'+id);this.changed();}
@@ -553,6 +593,7 @@ export class ClientService {
     for(const op of s.db.prepare('SELECT operation_id,operation_json FROM operations WHERE account_key=?').all(s.accountKey)){const value=JSON.parse(op.operation_json);if(typeof value.text==='string')value.contentSha256=hash(value.text);delete value.text;if(value.authorization){delete value.authorization.text;}value.bodyDeleted=true;s.db.prepare('UPDATE operations SET operation_json=?,last_result_json=NULL WHERE account_key=? AND operation_id=?').run(JSON.stringify(value),s.accountKey,op.operation_id);}
    });s.db.exec('PRAGMA wal_checkpoint(TRUNCATE);VACUUM;');
   }
+  this.db.exec("UPDATE discovered SET chat_json=json_remove(chat_json,'$.activity') WHERE json_extract(chat_json,'$.activity.kind')='message'");
   this.agent.deleteBodies();this.agentTools.deleteBodies();
   this.persistence.checkpoint();
  }
@@ -560,7 +601,7 @@ export class ClientService {
   if(this.maintenance)fail('conflict','已有本机数据清理正在进行。');this.maintenance=true;try{
   this.stop();this.paused=true;this.persistence.set('paused',true);this.connection.identityState='unverified';this.connection.independentStorageAccepted=false;this.changed();await this.settle();this.revokeAll();
   this.agent.clearConfiguration(erase);this.agentTools.clearConfiguration(erase);
-  this.db.exec("UPDATE grants SET decision='revoked';DELETE FROM permissions;DELETE FROM discovered;");
+  this.db.exec("UPDATE grants SET decision='revoked';DELETE FROM permissions;DELETE FROM discovered;DELETE FROM settings WHERE key LIKE 'chatBaseline:%';");
   // Only our own profile is removed, after every child operation has settled.
   // Host/shared credentials and server-side authorizations are never touched.
   rmSync(this.feishuPaths.root,{recursive:true,force:true});if(this.externalProfile.state==='ready')for(const path of Object.values(this.feishuPaths))mkdirSync(path,{recursive:true,mode:0o700});

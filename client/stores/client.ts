@@ -2,7 +2,7 @@ import { computed, ref, shallowRef, watch } from 'vue';
 import { defineStore } from 'pinia';
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
-import type { ClientSnapshot, ErrorKind, MethodMap, ProductMethod, ProductReply } from '../../shared/ipc';
+import type { Chat, ClientSnapshot, ErrorKind, MethodMap, ProductMethod, ProductReply } from '../../shared/ipc';
 import { STATE_EVENT, QUIT_UNCONFIRMED_EVENT } from '../../shared/ipc';
 import { taskActivity } from '../agent';
 import { modelDisplayLabel, modelProviderLabel } from '../model-state';
@@ -205,18 +205,35 @@ export const useClientStore = defineStore('client', () => {
     return refreshing;
   }
 
-  // List metadata only, once per verified session. No timer or message read.
+  // Only the recent metadata page is automatic. Fetch older pages on demand.
   const chatSyncKey = computed(() => {
     const c = snapshot.value?.connection;
     return initialized.value && nativeAvailable.value && external.canListChats(snapshot.value) && c?.accountAlias && c.sessionId
       ? c.accountAlias + '/' + c.sessionId : '';
   });
   const syncingChats = ref(false);
+  type ChatType = 'p2p' | 'group';
+  const nextPages = ref<Partial<Record<ChatType, string>>>({});
+  // Keep only the latest page order for this login. Resolve permissions
+  // against the current snapshot so an exclusion takes effect immediately.
+  const recentIds = ref<Record<ChatType, string[]>>({ p2p: [], group: [] });
+  const recentChats = computed(() => {
+    const byId = new Map(selectedChats.value.map(chat => [chat.chatId, chat]));
+    return (['p2p', 'group'] as const).flatMap(type => recentIds.value[type]
+      .map(id => byId.get(id))
+      .filter((chat): chat is Chat => chat?.chatType === type)
+      .slice(0, 5));
+  });
+  const hasOlderChats = computed(() => !!Object.keys(nextPages.value).length);
+  const newChats = computed(() => selectedChats.value.filter(c => !!c.activity));
+  let recentTimer: ReturnType<typeof setInterval> | undefined;
   const chatSyncError = ref('');
   const canSyncChats = computed(() => !!chatSyncKey.value);
   let syncGeneration = 0;
   let syncedKey = '';
   watch(chatSyncKey, () => {
+    nextPages.value = {};
+    recentIds.value = { p2p: [], group: [] };
     syncGeneration++;
     syncedKey = '';
     chatSyncError.value = '';
@@ -224,7 +241,7 @@ export const useClientStore = defineStore('client', () => {
   watch([chatSyncKey, busy, syncingChats], ([key, pending, running]) => {
     if (key && key !== syncedKey && !pending && !running) void syncChats();
   });
-  async function syncChats() {
+  async function syncChats(older = false) {
     const key = chatSyncKey.value, generation = syncGeneration;
     if (!key || syncingChats.value || busy.value) return;
     const current = () => key === chatSyncKey.value && generation === syncGeneration;
@@ -234,22 +251,19 @@ export const useClientStore = defineStore('client', () => {
     const failed: string[] = [];
     try {
       for (const chatType of ['p2p', 'group'] as const) {
-        const seen = new Set<string>();
-        let pageToken: string | undefined;
-        while (current()) {
-          const result = await call('chats.discover', { chatType, ...(pageToken ? { pageToken } : {}) }, { isCurrent: current });
-          if (!current()) return;
-          const page = result && typeof result === 'object' && 'page' in result
-            ? result.page as { hasMore?: boolean; nextPageToken?: string } | null : null;
-          if (page?.hasMore === false) break;
-          const next = page?.nextPageToken;
-          if (page?.hasMore !== true || typeof next !== 'string' || !next || next.length > 4096 || seen.has(next)) {
-            failed.push(chatType === 'p2p' ? '联系人' : '群聊');
-            break;
-          }
-          seen.add(next);
-          pageToken = next;
+        const cursor = older ? nextPages.value[chatType] : undefined;
+        if (older && !cursor) continue;
+        const result = await call('chats.discover', { chatType, recent: true, ...(cursor ? { pageToken: cursor } : {}) }, { isCurrent: current });
+        if (!current()) return;
+        const page = result && typeof result === 'object' && 'page' in result
+          ? result.page as { items?: Chat[]; hasMore?: boolean; nextPageToken?: string } | null : null;
+        if (!older && Array.isArray(page?.items)) {
+          recentIds.value[chatType] = page.items.map(chat => chat.chatId);
         }
+        const next = page?.nextPageToken;
+        if (page?.hasMore === false) delete nextPages.value[chatType];
+        else if (page?.hasMore && typeof next === 'string' && next && next !== cursor && next.length <= 4096) nextPages.value[chatType] = next;
+        else failed.push(chatType === 'p2p' ? '联系人' : '群聊');
       }
       if (current() && failed.length) chatSyncError.value = failed.join('、') + '未同步完整，请刷新重试。';
     } finally {
@@ -262,6 +276,9 @@ export const useClientStore = defineStore('client', () => {
     initialized.value = true;
     clock = setInterval(() => { now.value = Date.now(); }, 1000);
     if (!nativeAvailable.value) return;
+    recentTimer = setInterval(() => {
+      if (document.visibilityState === 'visible' && !snapshot.value?.runtime.paused && !snapshot.value?.runtime.sleeping && !chatSyncError.value && !connectionOpen.value && !document.querySelector('[role="dialog"]')) void syncChats();
+    }, 60_000);
     try {
       unlisten = await listen<unknown>(STATE_EVENT, event => {
         if (isSnapshot(event.payload)) acceptSnapshot(event.payload);
@@ -283,11 +300,11 @@ export const useClientStore = defineStore('client', () => {
     await refresh();
   }
 
-  function dispose() { initialized.value = false; unlisten?.(); unlisten = undefined; unlistenQuit?.(); unlistenQuit = undefined; if (clock) clearInterval(clock); }
+  function dispose() { if (recentTimer) clearInterval(recentTimer); initialized.value = false; unlisten?.(); unlisten = undefined; unlistenQuit?.(); unlistenQuit = undefined; if (clock) clearInterval(clock); }
   function notify(message: string) { notice.value = message; }
   function isPending(method: ProductMethod) { return pending.value.includes(method); }
 
   return { snapshot, nativeAvailable, initialized, pending, busy, error, notice, connectionOpen, openFeishuWindow, now,
     canSyncChats, syncChats, syncingChats, chatSyncError,
-    selectedChats, currentTasks, pendingApprovals, externalProfileReady, ownedFeishuProfile, feishuReady, modelReady, canRunAgent, canResumeTask, modelLabel, modelProvider, connectionLabel, runtimeLabel, call, refresh, initialize, dispose, notify, isPending };
+    selectedChats, newChats, recentChats, hasOlderChats, currentTasks, pendingApprovals, externalProfileReady, ownedFeishuProfile, feishuReady, modelReady, canRunAgent, canResumeTask, modelLabel, modelProvider, connectionLabel, runtimeLabel, call, refresh, initialize, dispose, notify, isPending };
 });

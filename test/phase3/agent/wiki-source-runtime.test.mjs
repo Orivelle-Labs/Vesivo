@@ -1,3 +1,4 @@
+import { confirmReply } from '../confirm-reply.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
@@ -35,7 +36,7 @@ for(const name of ['documents_read','documents_search'])test(`${name} retains th
   assert.deepEqual(request.tools.map(x=>x.name),TOOL_NAMES);
   assert.equal(request.tools.some(x=>x.name==='documents.resolveWiki'),false);
   return reply(`Grounded synthetic answer. ${WIKI}`,[DOC]);
- }]});await h.save();await h.run();
+ }]});await h.save();await h.run();assert.equal(h.state.writes.length,0);await confirmReply(h.agent);
  const task=h.agent.snapshot().tasks[0],policy=h.agent.snapshot().policies[0];
  assert.notEqual(DOC,NODE);assert.equal(task.status,'completed');assert.equal(h.state.writes.length,1);
  assert.deepEqual(policy.documentIds,[DOC]);assert.deepEqual(policy.documentSources,{[DOC]:WIKI});assert.deepEqual(policy.disclosureDocumentIds,[DOC]);
@@ -43,7 +44,7 @@ for(const name of ['documents_read','documents_search'])test(`${name} retains th
 });
 
 test('old docx sources retain their existing ID and citation behavior',async t=>{
- const h=await harness(t,{sources:{[DOC]:DOCX},script:[tool('documents_read',{documentId:DOC}),reply(`Synthetic docx answer. ${DOCX}`,[DOC])]});await h.save();await h.run();assert.equal(h.agent.snapshot().tasks[0].status,'completed');assert.equal(h.state.writes.length,1);assert.deepEqual(h.state.reads,[{documentId:DOC}]);
+ const h=await harness(t,{sources:{[DOC]:DOCX},script:[tool('documents_read',{documentId:DOC}),reply(`Synthetic docx answer. ${DOCX}`,[DOC])]});await h.save();await h.run();assert.equal(h.state.writes.length,0);await confirmReply(h.agent);assert.equal(h.agent.snapshot().tasks[0].status,'completed');assert.equal(h.state.writes.length,1);assert.deepEqual(h.state.reads,[{documentId:DOC}]);
 });
 
 test('direct docx policy saves retain the original 1-to-160 ID range without attempting a read',async t=>{
@@ -92,7 +93,7 @@ test('permission to read a wiki-backed document does not grant disclosure to the
 test('a reply must list every read object and retain the wiki source alongside docx evidence',async t=>{
  const sources={[DOC]:WIKI,[OTHER]:OTHER_URL};
  for(const includeWiki of [false,true])await t.test(includeWiki?'all sources':'wiki omitted',async t=>{
-  const h=await harness(t,{sources,script:[tool('documents_search',{query:'synthetic',documentIds:[DOC,OTHER]}),reply(`Combined answer. ${OTHER_URL}${includeWiki?' '+WIKI:''}`,includeWiki?[DOC,OTHER]:[OTHER])]});await h.save();await h.run();assert.equal(h.state.writes.length,includeWiki?1:0);assert.equal(h.agent.snapshot().tasks[0].status,includeWiki?'completed':'waiting_owner');
+  const h=await harness(t,{sources,script:[tool('documents_search',{query:'synthetic',documentIds:[DOC,OTHER]}),reply(`Combined answer. ${OTHER_URL}${includeWiki?' '+WIKI:''}`,includeWiki?[DOC,OTHER]:[OTHER])]});await h.save();await h.run();if(includeWiki)await confirmReply(h.agent);assert.equal(h.state.writes.length,includeWiki?1:0);assert.equal(h.agent.snapshot().tasks[0].status,includeWiki?'completed':'waiting_owner');
  });
 });
 

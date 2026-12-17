@@ -50,24 +50,32 @@ const policyStatus = computed(() => {
   if (!client.snapshot?.agent.enabled) return '代理未启用';
   return '策略已保存';
 });
-const category = ref<'all' | 'p2p' | 'group' | 'excluded' | 'custom'>('all');
+const category = ref<'new' | 'p2p' | 'group' | 'excluded' | 'custom'>('new');
 const excluded = (chat: Chat) => chat.selectable && !chat.selected;
 const chats = computed(() => client.snapshot?.chats ?? []);
 const filters = computed(() => ([
-  { key: 'all', label: '全部', count: chats.value.length },
+  { key: 'new', label: '新动态', count: client.newChats.length },
   { key: 'p2p', label: '联系人', count: chats.value.filter(c => c.chatType === 'p2p' && c.selectable).length },
   { key: 'group', label: '群聊', count: chats.value.filter(c => c.chatType === 'group' && c.selectable).length },
   { key: 'excluded', label: '已排除', count: chats.value.filter(excluded).length },
   { key: 'custom', label: '单独设置', count: chats.value.filter(custom).length },
 ] as const));
-const groups = computed(() => {
+const limit = ref(30);
+watch([category, query], () => { limit.value = 30; });
+const showingRecent = computed(() => category.value === 'new' && !query.value.trim()
+  && !client.newChats.length && !!client.recentChats.length);
+const matching = computed(() => {
   const match = query.value.trim().toLocaleLowerCase();
-  const found = chats.value.filter(c => c.name.toLocaleLowerCase().includes(match)
-    && (category.value === 'all' || (category.value === 'excluded' ? excluded(c) : category.value === 'custom' ? custom(c) : c.selectable && c.chatType === category.value)));
+  if (showingRecent.value) return client.recentChats;
+  if (category.value === 'new' && !match) return [...client.newChats].sort((a,b) => b.activity!.atMs - a.activity!.atMs);
+  return chats.value.filter(c => c.selectable && c.name.toLocaleLowerCase().includes(match)
+    && (category.value === 'new' || (category.value === 'excluded' ? excluded(c) : category.value === 'custom' ? custom(c) : c.chatType === category.value)));
+});
+const groups = computed(() => {
+  const found = matching.value.slice(0,limit.value);
   return [
-    { title: '联系人', rows: found.filter(c => c.selectable && c.chatType === 'p2p') },
-    { title: '群聊', rows: found.filter(c => c.selectable && c.chatType === 'group') },
-    { title: '暂不支持', rows: found.filter(c => !c.selectable) },
+    { title: '联系人', rows: found.filter(c => c.chatType === 'p2p') },
+    { title: '群聊', rows: found.filter(c => c.chatType === 'group') },
   ].filter(section => section.rows.length);
 });
 function chatStatus(chat: Chat) {
@@ -130,7 +138,7 @@ watch([() => selectedChat.value?.chatId, () => selectedChat.value?.permissionRev
 watch(() => client.snapshot?.connection.accountAlias, () => {
   messageGeneration++;
   activeId.value = '';
-  category.value = 'all'; query.value = '';
+  category.value = 'new'; query.value = '';
   localMessages.value = []; messagesLoaded.value = false; grantOpen.value = false; policyOpen.value = false; globalPolicyOpen.value = false; grantTarget.value = null;
 });
 watch(() => client.snapshot?.data.bodyCount, (count, previous) => {
@@ -269,30 +277,34 @@ const sourceLabels: Record<string, string> = { peer: '对方', self_unattributed
   </section>
   <div class="vs-tabs vs-chat-tabs" aria-label="会话分类">
     <button v-for="tab in filters" :key="tab.key" class="vs-tab" :class="{ 'is-active': category === tab.key }"
-      :aria-pressed="category === tab.key" type="button" @click="category = tab.key">{{ tab.label }} <span>{{ tab.count }}</span></button>
+      :aria-pressed="category === tab.key" type="button" @click="category = tab.key; query = ''">{{ tab.label }} <span v-if="tab.key !== 'new' || tab.count">{{ tab.count }}</span></button>
   </div>
   <div class="vs-split vs-chat-split">
     <section class="vs-panel">
       <div class="vs-list-tools"><label class="vs-search"><Icon name="search" /><input v-model="query" aria-label="搜索联系人或群聊" placeholder="搜索联系人或群聊"></label></div>
       <div class="vs-choice-list vs-chat-list">
         <template v-for="group in groups" :key="group.title">
-          <div class="vs-list-label">{{ group.title }} · {{ group.rows.length }}</div>
+          <div class="vs-list-label">{{ showingRecent ? '最近活跃 · ' : '' }}{{ group.title }} · {{ group.rows.length }}</div>
           <div v-for="chat in group.rows" :key="chat.chatId" class="vs-chat-row">
           <button class="vs-chat-choice"
             :class="{ 'is-selected': chat.chatId === activeId }" type="button" :aria-pressed="chat.chatId === activeId" @click="activeId = chat.chatId">
             <span class="vs-avatar" :class="{ blue: chat.chatType === 'group' }">{{ (chat.name || '会话').slice(0, 1) }}</span>
-            <span :title="chat.name">{{ chat.name }}<small v-if="!chat.selected || chat.paused || chat.takenOver || chat.decision === 'expired' || custom(chat)">{{ chatStatus(chat) }}</small></span>
+            <span :title="chat.name">{{ chat.name }}<small v-if="chat.activity">{{ chat.activity.kind === 'message' ? '新消息' : '新发现' }} · {{ formatTime(chat.activity.atMs) }}</small><small v-else-if="!chat.selected || chat.paused || chat.takenOver || chat.decision === 'expired' || custom(chat)">{{ chatStatus(chat) }}</small></span>
           </button>
           <button v-if="chat.selectable && !needsRenewal(chat)" class="vs-text-action vs-chat-exclude" type="button"
             :aria-label="(chat.selected ? '排除 ' : '解除排除 ') + chat.name" :disabled="client.busy || !client.canSyncChats"
             @click="setExcluded(chat.selected, chat)">{{ chat.selected ? '排除' : '解除排除' }}</button>
           </div>
         </template>
+        <button v-if="matching.length > limit" type="button" class="vs-text-action" @click="limit += 30">显示更多</button>
       </div>
-      <EmptyState v-if="!groups.length" icon="messages" :title="client.syncingChats ? '正在同步…' : query ? '没有匹配的会话' : category === 'excluded' ? '暂无排除项' : category === 'custom' ? '暂无单独设置' : '暂无会话'" compact />
-      <div class="vs-list-footer">未排除 {{ client.selectedChats.length }} · 已排除 {{ filters[3].count }}</div>
+      <EmptyState v-if="!groups.length" icon="messages" :title="client.syncingChats ? '正在同步…' : query ? '没有匹配的会话' : category === 'excluded' ? '暂无排除项' : category === 'custom' ? '暂无单独设置' : category === 'new' ? '暂无新动态' : '暂无会话'" compact />
+      <div class="vs-list-footer">
+        <button v-if="client.hasOlderChats && (query || category === 'group' || category === 'p2p')" type="button" class="vs-text-action" :disabled="client.busy || client.syncingChats" @click="client.syncChats(true)">从飞书加载更多</button>
+        <span v-else>{{ category === 'new' && !query ? '搜索可查找已有会话' : '匹配 ' + matching.length + ' 个会话' }}</span>
+      </div>
     </section>
-    <section v-if="selectedChat" class="vs-panel"><div class="vs-detail-head"><div class="vs-contact-info"><span class="vs-avatar">{{ (selectedChat.name || '会话').slice(0, 1) }}</span><span><h2>{{ selectedChat.name || '未命名会话' }}</h2><p>飞书 · {{ selectedChat.chatType === 'p2p' ? '私聊' : '群聊' }}</p></span></div><span class="vs-chip" :class="{ neutral: !selectedChat.selected || selectedChat.paused }">{{ chatStatus(selectedChat) }}</span></div>
+    <section v-if="selectedChat" class="vs-panel"><div class="vs-detail-head"><div class="vs-contact-info"><span class="vs-avatar">{{ (selectedChat.name || '会话').slice(0, 1) }}</span><span><h2>{{ selectedChat.name || '未命名会话' }}</h2><p>飞书 · {{ selectedChat.chatType === 'p2p' ? '私聊' : '群聊' }}</p></span></div><button v-if="selectedChat.activity" class="vs-text-action" type="button" :disabled="client.busy" @click="client.call('chats.seen', {chatId:selectedChat.chatId, activityId:selectedChat.activity.id})">标为已看</button><span class="vs-chip" :class="{ neutral: !selectedChat.selected || selectedChat.paused }">{{ chatStatus(selectedChat) }}</span></div>
       <div v-if="!selectedChat.selectable" class="vs-detail-block"><div class="vs-inline-notice">{{ selectedChat.unsupportedReason || '仅支持个人私聊和普通群。' }}</div></div>
       <template v-else>
         <div class="vs-detail-block">
@@ -359,12 +371,14 @@ const sourceLabels: Record<string, string> = { peer: '对方', self_unattributed
             <button v-if="localPolicy" class="vs-text-action" type="button" :disabled="client.busy || !client.feishuReady" @click="inheritPolicy">恢复全局策略</button>
           </div>
         </div>
-        <div class="vs-detail-block"><div class="vs-section-heading"><h2>本机消息</h2><button class="vs-text-action" type="button" :disabled="client.isPending('data.messages')" @click="loadMessages()">查看消息<Icon name="chevron" /></button></div><div v-if="messagesLoaded && localMessages.length" class="vs-chat-preview"><article v-for="message in localMessages" :key="message.messageId" class="vs-message" :class="{ outgoing: ['agent_echo', 'self_unattributed'].includes(message.source) }"><div class="vs-message-name">{{ sourceLabels[message.source] || '消息' }} · {{ formatTime(message.createTimeMs) }}</div><div class="vs-message-bubble">{{ message.text ?? (message.bodyDeleted ? '正文已删除' : `仅保存 ${message.msgType} 元数据`) }}</div><div class="vs-message-provenance">{{ message.baseline ? '历史消息 · 仅供参考' : message.eligibleForReply ? '新消息 · 回复需授权' : '不自动回复' }}</div></article></div><EmptyState v-else-if="messagesLoaded" icon="messages" title="暂无本机消息" compact /><p v-else class="vs-field-help">仅查看本机记录，不从飞书读取。</p><div v-if="messagesLoaded && messageTotal > 30" class="vs-form-actions"><button class="vs-button vs-button-small" :disabled="messageOffset === 0 || client.busy" type="button" @click="loadMessages(Math.max(0, messageOffset - 30))">上一页</button><span class="vs-field-help">{{ messageOffset + 1 }}–{{ Math.min(messageOffset + 30, messageTotal) }} / {{ messageTotal }}</span><button class="vs-button vs-button-small" :disabled="messageOffset + 30 >= messageTotal || client.busy" type="button" @click="loadMessages(messageOffset + 30)">下一页</button></div></div>
+        <div class="vs-detail-block"><div class="vs-section-heading"><h2>本机消息</h2><button class="vs-text-action" type="button" :disabled="client.isPending('data.messages')" @click="loadMessages()">查看消息<Icon name="chevron" /></button></div><div v-if="messagesLoaded && localMessages.length" class="vs-chat-preview"><article v-for="message in localMessages" :key="message.messageId" class="vs-message" :class="{ outgoing: ['agent_echo', 'self_unattributed'].includes(message.source) }"><div class="vs-message-name">{{ sourceLabels[message.source] || '消息' }} · {{ formatTime(message.createTimeMs) }}</div><div class="vs-message-bubble">{{ message.text ?? (message.bodyDeleted ? '正文已删除' : `仅保存 ${message.msgType} 元数据`) }}</div><div class="vs-message-provenance">{{ message.baseline ? '历史消息 · 仅供参考' : message.eligibleForReply ? '新消息 · 发送前须确认' : '不触发回复' }}</div></article></div><EmptyState v-else-if="messagesLoaded" icon="messages" title="暂无本机消息" compact /><p v-else class="vs-field-help">仅查看本机记录，不从飞书读取。</p><div v-if="messagesLoaded && messageTotal > 30" class="vs-form-actions"><button class="vs-button vs-button-small" :disabled="messageOffset === 0 || client.busy" type="button" @click="loadMessages(Math.max(0, messageOffset - 30))">上一页</button><span class="vs-field-help">{{ messageOffset + 1 }}–{{ Math.min(messageOffset + 30, messageTotal) }} / {{ messageTotal }}</span><button class="vs-button vs-button-small" :disabled="messageOffset + 30 >= messageTotal || client.busy" type="button" @click="loadMessages(messageOffset + 30)">下一页</button></div></div>
         </template>
       </template>
       <div v-if="selectedChat.selected && selectedPolicy" class="vs-detail-footer"><span class="vs-field-help"><Icon name="hand" />本人消息来源不明时，代理会暂停。</span><button class="vs-button" type="button" :disabled="!selectedChat.selected || client.isPending('agent.takeover') || ((selectedChat.takenOver || selectedPolicy?.takenOver) && !client.canRunAgent)" @click="client.call('agent.takeover', { chatId: selectedChat.chatId, takenOver: !(selectedChat.takenOver || selectedPolicy?.takenOver) })"><Icon :name="selectedChat.takenOver || selectedPolicy?.takenOver ? 'play' : 'hand'" />{{ selectedChat.takenOver || selectedPolicy?.takenOver ? '继续交给代理' : '我来处理' }}</button></div>
     </section>
-    <section v-else class="vs-panel"><EmptyState icon="messages" :title="client.canSyncChats ? '点击联系人或群聊查看设置' : '连接飞书后自动同步会话'"><button v-if="!client.canSyncChats" class="vs-button vs-primary" type="button" @click="client.connectionOpen = true">连接飞书</button></EmptyState></section>
+    <section v-else class="vs-panel"><EmptyState icon="messages"
+      :title="client.canSyncChats ? '选择会话查看设置' : '连接飞书后自动同步会话'"
+      :detail="showingRecent ? '最近活跃按飞书排序。读取到新来信后才会标记新消息。' : undefined"><button v-if="!client.canSyncChats" class="vs-button vs-primary" type="button" @click="client.connectionOpen = true">连接飞书</button></EmptyState></section>
   </div>
 
   <PolicyDialog :open="policyOpen" :chat-id="activeId" @update:open="policyOpen = $event" />
