@@ -303,8 +303,12 @@ export const useClientStore = defineStore('client', () => {
     await refresh();
   }
 
-  function dispose() { if (recentTimer) clearInterval(recentTimer); initialized.value = false; unlisten?.(); unlisten = undefined; unlistenQuit?.(); unlistenQuit = undefined; if (clock) clearInterval(clock); }
-  function notify(message: string) { notice.value = message; }
+  function dispose() { clearTimeout(noticeTimer);if (recentTimer) clearInterval(recentTimer); initialized.value = false; unlisten?.(); unlisten = undefined; unlistenQuit?.(); unlistenQuit = undefined; if (clock) clearInterval(clock); }
+  let noticeTimer: ReturnType<typeof setTimeout>|undefined;
+  function notify(message: string) {
+    clearTimeout(noticeTimer);notice.value = message;
+    noticeTimer=setTimeout(()=>{notice.value=null;},4000);
+  }
   function isPending(method: ProductMethod) { return pending.value.includes(method); }
 
   return { snapshot, nativeAvailable, initialized, pending, busy, error, notice, connectionOpen, openFeishuWindow, now,

@@ -20,6 +20,7 @@
     "src/client/worker.mjs",
     "src/agent/schema.mjs",
     "src/agent/database.mjs",
+    "src/agent/learning.mjs",
     "src/agent/commitments.mjs",
     "src/agent/runtime.mjs"
   ],

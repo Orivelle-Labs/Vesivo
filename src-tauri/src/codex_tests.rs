@@ -1616,6 +1616,49 @@ fn transcript_json_escapes_legacy_mentions_without_changing_any_original_text() 
     assert!(!raw.contains('$') && !raw.contains('@') && !raw.contains('/'));
 }
 #[test]
+fn unchanged_codex_recheck_preserves_binding_only_after_fresh_proof() {
+    let f = Fixture::new("final");
+    let original = f.codex_store().fingerprint().unwrap().unwrap();
+    *f.runtime.ready.lock().unwrap() = None;
+    let mut store = ModelStore::open_with_vault(
+        &f.root.join("native.sqlite"),
+        Arc::new(MemoryVault::default()),
+    )
+    .unwrap();
+    store.codex = f.runtime.clone();
+    let save = |proof: &str| {
+        store.save_codex(CodexSave {
+            inspection_id: proof.into(),
+            model: "gpt-fixture".into(),
+            accept_local_instructions: true,
+        })
+    };
+    let inspect = || {
+        store.inspect_codex(CodexInspect {
+            installation_id: INSTALLATION.into(),
+            confirm_local_access: true,
+        })
+        .unwrap()
+    };
+    assert_eq!(store.metadata().unwrap()["ready"], false);
+    let inspection = inspect();
+    let proof = inspection["inspectionId"].as_str().unwrap();
+    assert_eq!(store.metadata().unwrap()["ready"], false);
+    save(proof).unwrap();
+    assert_eq!(store.metadata().unwrap()["ready"], true);
+    assert_eq!(store.fingerprint().unwrap().unwrap(), original);
+    assert!(save(proof).is_err(), "proof must remain single-use");
+
+    store.invalidate_codex_configuration().unwrap();
+    let rotated = store.fingerprint().unwrap().unwrap();
+    assert_ne!(rotated, original);
+    assert_eq!(store.metadata().unwrap()["ready"], false);
+    save(inspect()["inspectionId"].as_str().unwrap()).unwrap();
+    assert_eq!(store.fingerprint().unwrap().unwrap(), rotated);
+    assert!(!f.records().iter().any(|r| r["request"]["method"] == "turn/start"));
+}
+
+#[test]
 fn codex_switch_preserves_inactive_api_secret_and_restart_requires_fresh_inspection() {
     let f = Fixture::new("final");
     let vault = Arc::new(MemoryVault::default());

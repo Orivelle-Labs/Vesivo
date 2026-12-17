@@ -803,3 +803,96 @@ test('local commitments and progress come from the owner, never from an unaccept
  await h.pass('tasks.control',{taskId:items[0].taskId,action:'complete'});
  assert.equal((await work()).find(x=>x.taskId===items[0].taskId).status,'completed');
 });
+
+const scheduleFor=(h,limit=5)=>({hour:(new Date(h.now()).getHours()+1)%24,weekDay:0,monthDay:1,limit,modelFingerprint:h.model.fingerprint,enabled:true});
+const learningReply=(indices=[0])=>({role:'assistant',content:JSON.stringify({notes:[
+ {category:'style',text:'先给结论。',indices,conflict:false},
+ {category:'knowledge',text:'项目需要复核。',indices,conflict:false},
+ {category:'habit',text:'先确认期限。',indices,conflict:true}
+]})});
+test('scheduled summaries collect original replies without drafts, survive processing pause and never release a handoff',async t=>{
+ const h=await activeInbox(t,()=>learningReply([0,1])),self={sender:{type:'user',id:'ou_fixture_owner'}};
+ await h.pass('agent.configure',{enabled:false});await h.pass('agent.learning',scheduleFor(h));
+ h.put('om_1','能答复吗？');h.put('om_s1','可以，先确认下期限。',self);
+ h.put('om_2','今天可以吗？');h.put('om_s2','行。先对齐时间。',self);
+ await h.poll();h.advance(3600000);await h.service.agent.kick();await h.service.settle();
+ assert.equal(h.service.store().listMessages(CHAT).length,4);assert.equal(h.requests.length,0);
+ await h.pass('agent.configure',{enabled:true});await h.service.settle();
+ const a=h.service.snapshot().agent;
+ assert.equal(h.requests.length,1);assert.deepEqual(h.requests[0].tools.map(t=>t.name),['memory_search']);
+ assert.equal(JSON.parse(h.requests[0].messages[1].content).length,2);
+ assert.equal(a.policies.find(p=>p.chatId===CHAT).takenOver,true);
+ assert.equal(a.memories.length,3);assert.equal(a.learning.used,1);assert.equal(a.learning.ready,0);
+ assert.ok(a.memories.filter(m=>m.category!=='style').every(m=>m.pending));
+ const style=a.memories.find(m=>m.category==='style');assert.equal(style.observations,2);assert.equal(style.pending,false);
+ assert.deepEqual(style.allowedChatIds,[CHAT]);
+ await h.pass('memory.manage',{memoryId:style.memoryId,action:'global'});
+ assert.equal((await h.call('memory.manage',{memoryId:a.memories.find(m=>m.category==='knowledge').memoryId,action:'global'})).ok,false);
+ await h.pass('memory.manage',{memoryId:style.memoryId,action:'disable'});
+ assert.equal(h.service.snapshot().agent.memories.find(m=>m.memoryId===style.memoryId).disabled,true);
+ assert.equal((await h.pass('tasks.work',{})).data.total,0);
+ assert.equal(h.pending().length,0);assert.equal(h.fixture.state.writes,0);
+ await h.pass('runtime.pause',{paused:true});await h.pass('data.deleteBodies',{});
+ assert.equal(h.service.db.prepare('select count(*) n from agent_samples').get().n,0);
+ assert.equal(h.service.snapshot().agent.memories.length,0);
+});
+test('uncertain owner messages require attestation and model output cannot cause an action',async t=>{
+ const h=await activeInbox(t,()=>({role:'assistant',content:null,toolCalls:[{id:'x',name:'messages_reply',arguments:{text:'x'}}]}));
+ const settings=scheduleFor(h,1);await h.pass('agent.learning',settings);
+ h.put('om_solo','主动发起的新话题。',{sender:{type:'user',id:'ou_fixture_owner'}});
+ await h.poll();h.advance(3600000);h.service.agent.kick();await h.service.settle();
+ const [candidate]=h.service.snapshot().agent.learning.candidates;assert.ok(candidate);assert.equal(h.requests.length,0);
+ await h.pass('memory.samples',{sampleIds:[candidate.sampleId],confirm:true});await h.service.settle();
+ assert.equal(h.requests.length,1);assert.equal(h.pending().length,0);assert.equal(h.service.snapshot().agent.memories.length,0);
+ assert.equal(h.fixture.state.writes,0);
+ await h.pass('agent.learning',{...settings,enabled:false,modelFingerprint:null});
+ await h.pass('agent.learning',settings);await h.service.settle();
+ assert.equal(h.service.snapshot().agent.learning.used,1);assert.equal(h.requests.length,1);
+});
+test('unmodified proposals are not training examples, revoked or expired reads cannot power summaries',async t=>{
+ const h=await activeInbox(t),self={sender:{id:'ou_fixture_owner',type:'user'}};
+ await h.pass('agent.learning',scheduleFor(h));h.put('om_d','几点？');await h.poll();
+ const reply=h.pending()[0];assert.ok(reply);
+ h.put('om_echo',reply.arguments.text,self);await h.poll();
+ assert.equal(h.service.snapshot().agent.learning.ready,0);
+ h.put('om_s','这是我手动给出的答案。',self);await h.poll();
+ assert.equal(h.service.snapshot().agent.learning.ready,1);
+ await h.pass('reading.revoke',{grantId:h.service.globalRead().grantId});h.advance(3600000);
+ h.service.agent.kick();await h.service.settle();
+ assert.equal(h.requests.length,1);assert.equal(h.fixture.state.writes,0);
+});
+
+test('legacy unmentioned group proposals retire while processing is paused, capture stays local and deduplicated',async t=>{
+ const h=await activeInbox(t);
+ h.put('om_legacy','关于明天的安排',{chatId:groupId,mentionOpenIds:['ou_fixture_owner']});await h.poll();
+ assert.equal(h.pending().length,1);
+ await h.pass('agent.configure',{enabled:false});
+ h.service.store().db.prepare("update messages set message_json=json_remove(message_json,'$.mentionOpenIds') where message_id=?").run('om_legacy');
+ h.service.agent.recheckInbox();
+ assert.equal(h.pending().length,0);assert.equal(h.requests.length,1);
+ assert.equal(h.service.snapshot().agent.tasks[0].status,'cancelled');
+ const message={chatId:groupId,messageId:'om_legacy'};
+ assert.equal((await h.call('tasks.capture',{...message,text:'forged'})).ok,false);
+ await h.pass('tasks.capture',message);await h.pass('tasks.capture',message);
+ const rows=(await h.pass('tasks.work',{})).data.tasks;
+ assert.equal(rows.length,1);assert.equal(rows[0].title,'关于明天的安排');
+ assert.equal(h.requests.length,1);assert.equal(h.fixture.state.writes,0);
+});
+test('a bounded batch honors the daily allowance, weekly and monthly local upkeep leave owner corrections alone',async t=>{
+ const h=await activeInbox(t,()=>learningReply());
+ const cfg=scheduleFor(h,1);await h.pass('agent.learning',cfg);
+ for(const chatId of [groupId,CHAT]){
+  h.put('om_in_'+chatId,'确认范围？',{chatId});
+  h.put('om_me_'+chatId,'先看一下清单。',{chatId,sender:{type:'user',id:'ou_fixture_owner'}});
+ }
+ await h.poll();h.advance(3600000);h.service.agent.kick();await h.service.settle();
+ const a=h.service.snapshot().agent;
+ assert.equal(h.requests.length,1);assert.equal(a.learning.ready,1);assert.equal(a.learning.used,1);
+ const style=a.memories.find(m=>m.category==='style');
+ await h.pass('memory.manage',{memoryId:style.memoryId,action:'confirm'});
+ h.advance(130*86400000);h.service.agent.journal.maintenance(h.service.activeKey);
+ const notes=h.service.snapshot().agent.memories;
+ assert.ok(notes.find(m=>m.memoryId===style.memoryId&&!m.disabled));
+ assert.ok(notes.filter(m=>m.trust!=='owner').every(m=>m.disabled));
+ assert.equal(h.fixture.state.writes,0);
+});

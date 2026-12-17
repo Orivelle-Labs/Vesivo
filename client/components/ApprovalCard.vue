@@ -42,7 +42,7 @@ async function decide(decision: 'approve' | 'reject', direct = false) {
 </script>
 <template>
   <article v-if="inline && isReply" class="vs-panel vs-inbox-card">
-    <div class="vs-row-title"><h3>{{ chatName(approval.chatId) }}</h3><span class="vs-meta">{{ dateLabel(approval.expiresAtMs) }} 前确认</span></div>
+    <div class="vs-row-title"><h3>{{ chatName(approval.chatId) }}</h3><span class="vs-meta">{{ new Date(approval.expiresAtMs).toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit'}) }} 前确认</span></div>
     <p v-if="approval.incoming" class="vs-preserve-text">{{ approval.incoming }}</p>
     <textarea v-if="simple" class="vs-input" aria-label="回复草稿" rows="3" v-model="body" :disabled="!canDecide || client.busy" />
     <p v-if="simple && suffix" class="vs-field-help">{{ suffix }}</p>

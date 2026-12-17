@@ -20,6 +20,7 @@ function applyAppearance() {
 }
 watch(colorScheme, applyAppearance, { immediate: true });
 systemTheme.addEventListener('change', applyAppearance);
+watch(() => route.path, () => { client.notice = null; });
 onMounted(() => { void client.initialize(); });
 onBeforeUnmount(() => { systemTheme.removeEventListener('change', applyAppearance); client.dispose(); });
 </script>
@@ -42,7 +43,8 @@ onBeforeUnmount(() => { systemTheme.removeEventListener('change', applyAppearanc
       <div class="vs-main">
         <header class="vs-toolbar" data-tauri-drag-region><div class="vs-breadcrumb"><span>个人工作空间</span><Icon name="chevron" /><strong>{{ route.meta.title }}</strong></div><div class="vs-toolbar-end">
           <span v-if="!client.snapshot?.runtime.paused && client.snapshot?.runtime.inbox && client.feishuReady" class="vs-local-status"><span class="vs-dot"></span>{{ client.snapshot.runtime.inbox.error || '收集中' }}</span>
-          <button v-if="!client.snapshot?.runtime.paused && client.snapshot?.agent.policies?.length" class="vs-button vs-button-small" :disabled="client.isPending('agent.configure') || (!client.snapshot.agent.enabled && !client.canRunAgent)" type="button" @click="client.call('agent.configure', { enabled: !client.snapshot.agent.enabled })">
+          <RouterLink v-if="client.feishuReady && client.snapshot?.agent.policies?.length && !client.modelReady && route.name !== 'settings'" to="/settings" class="vs-text-action">核对模型</RouterLink>
+          <button v-if="!client.snapshot?.runtime.paused && client.snapshot?.agent.policies?.length && (client.snapshot.agent.enabled || client.modelReady)" class="vs-button vs-button-small" :disabled="client.isPending('agent.configure') || (!client.snapshot.agent.enabled && !client.canRunAgent)" type="button" @click="client.call('agent.configure', { enabled: !client.snapshot.agent.enabled })">
             <Icon :name="client.snapshot.agent.enabled ? 'pause' : 'play'"/>{{ client.snapshot.agent.enabled ? '暂停处理' : '继续处理' }}
           </button>
           <button class="vs-button vs-button-small" :disabled="!client.snapshot || client.isPending('runtime.pause') || (client.snapshot.runtime.paused && !client.feishuReady)" type="button" @click="client.call('runtime.pause', { paused: !client.snapshot?.runtime.paused })">

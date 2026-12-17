@@ -100,6 +100,9 @@ const options = {
       {role:'assistant',content:null,toolCalls:[{id:'draft-2',name:'messages_reply',arguments:{chatId:'oc_fixture',parentMessageId:null,text:'我将在今天完成。',sourceDocumentIds:[]}}]},
       {role:'assistant',content:JSON.stringify({style:'回答直接，给出下一步。',experience:'先核对依赖，再承诺时间。'})},
       {role:'assistant',content:null,toolCalls:[{id:'draft-inbox',name:'messages_reply',arguments:{chatId:'oc_group',parentMessageId:'om_auto',text:'可以，麻烦发一下链接。',sourceDocumentIds:[]}}]},
+      {role:'assistant',content:JSON.stringify({notes:[{category:'style',text:'先给判断，再给时间。',indices:[0],conflict:false}]})},
+      {role:'assistant',content:JSON.stringify({decision:'你希望安排哪一天？'})},
+      {role:'assistant',content:'周三下午方便。'},
     ][modelRequests.length - 1];
     assert.ok(result);
     return {ok:true,callId:request.callId,modelFingerprint:request.modelFingerprint,message:result,usage:{promptTokens:100,completionTokens:20,totalTokens:120}};
@@ -352,7 +355,7 @@ try {
   for(let i=0;i<3;i++)await tick();
   assert.equal(sends.length,1);assert.equal(modelRequests.length,4);
   assert.equal(await button('审阅回复').count(),0);
-  await page.locator('.vs-attention').filter({hasText:'回复复盘'}).getByRole('link').click();
+  await nav('记忆');await page.getByText(/回复复盘/).first().waitFor();
   await page.getByText('我问下依赖方再答复。',{exact:true}).waitFor();
   await page.screenshot({path:join(work,'owner-review.png')});
   await click('确认是我的回复并复盘');await button('继续此会话').waitFor();
@@ -381,6 +384,10 @@ try {
   await button('审阅回复').waitFor({timeout:10000});
   assert.equal(modelRequests.length,6);assert.equal(sends.length,1);
   assert.deepEqual(modelRequests[5].tools.map(x=>x.name),['messages_reply']);
+  const inline=page.getByRole('textbox',{name:'回复草稿'});await inline.fill('请把链接发来。');
+  await page.evaluate(s=>globalThis.pushState(s),nativeView(service.snapshot()));
+  assert.equal(await inline.inputValue(),'请把链接发来。');
+  await page.screenshot({path:join(work,'inbox.png')});
   await click('审阅回复');await dialog.getByText('能帮我看一下文档吗？',{exact:true}).waitFor();
   assert.equal(await button('确认发送').isDisabled(),true);
   await click('稍后决定');await nav('会话');
@@ -388,7 +395,44 @@ try {
   await click('审阅回复');await dialog.getByText('能帮我看一下文档吗？',{exact:true}).waitFor();
   await click('稍后决定');
   assert.ok(!commands.includes('reading.run'));assert.equal(sends.length,1);
-  await click('撤销全局读取');await button('开启自动收信').waitFor();
+  await nav('收件箱');await click('忽略');
+  await click('暂停处理');await button('继续处理').waitFor();
+  await nav('记忆');await click('开启学习');
+  assert.ok(await button('保存学习设置').isDisabled());
+  const nextHour=(new Date(clock).getHours()+1)%24;
+  await dialog.getByRole('combobox',{name:'每日总结'}).selectOption(String(nextHour));
+  await dialog.getByRole('checkbox',{name:'允许模型定期总结'}).check();
+  await click('保存学习设置');await dialog.waitFor({state:'hidden'});
+  assert.ok(service.snapshot().agent.learning.enabled);
+  assert.equal(service.snapshot().agent.learning.limit,5);
+  await page.screenshot({path:join(work,'learning.png')});
+  clock+=33000;
+  messages.push(syntheticMessage({id:'om_report',chatId:'oc_fixture',atMs:clock-2000,text:'能给我发一份报告吗？'}),
+   syntheticMessage({id:'om_manual',chatId:'oc_fixture',atMs:clock-1200,text:'可以，我明天把报告给你。',senderId:openId}),
+   syntheticMessage({id:'om_chat',chatId:'oc_group',atMs:clock-1000,text:'普通群聊'}));
+  const cycle=async()=>{await service.inbox.run();await service.settle();await events;};
+  await cycle();await cycle();
+  assert.ok(service.store().listMessages('oc_fixture').some(m=>m.messageId==='om_manual'));
+  assert.equal(service.snapshot().data.workCount,0);assert.equal(modelRequests.length,6);
+  clock+=3600000;await click('继续处理');
+  await until(()=>service.snapshot().agent.learning.last?.count===1);
+  await page.getByText('先给判断，再给时间。',{exact:true}).waitFor();
+  await click('确认采用');await until(()=>service.snapshot().agent.memories.some(m=>m.source.type==='scheduled'&&m.trust==='owner'));
+  assert.equal(modelRequests.length,7);
+  await nav('任务');await page.locator('.vs-task-choice').filter({hasText:'报告'}).click();
+  await page.getByText('可以，我明天把报告给你。',{exact:true}).waitFor();
+  assert.equal(await page.locator('.vs-task-choice').count(),1);
+  await page.screenshot({path:join(work,'commitment.png')});
+  await click('标记完成');await dialog.getByRole('button',{name:'确认完成'}).click();await dialog.waitFor({state:'hidden'});
+  await nav('收件箱');
+  clock+=33000;messages.push(syntheticMessage({id:'om_decide',chatId:'oc_fixture',atMs:clock-1200,text:'下周什么时候方便？'}));
+  await cycle();await cycle();
+  await page.getByText('你希望安排哪一天？',{exact:true}).waitFor();
+  await page.getByRole('textbox',{name:'补充信息'}).fill('周三下午');await click('重新起草');
+  await inline.waitFor();assert.equal(await inline.inputValue(),'周三下午方便。');
+  assert.equal(sends.length,1);assert.equal(modelRequests.length,9);
+  await click('我来处理');await inline.waitFor({state:'hidden'});
+  await nav('会话');await click('撤销全局读取');await button('开启自动收信').waitFor();
   assert.equal(service.globalRead(),null);assert.deepEqual(faults, []);
   console.log(JSON.stringify({ work, registrations, configured, pages, polls, commands, included: 3, simulatedSends: sends.length, simulatedModelCalls: modelRequests.length }));
 } catch (error) {

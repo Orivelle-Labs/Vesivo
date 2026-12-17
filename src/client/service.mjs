@@ -309,7 +309,8 @@ export class ClientService {
    case 'preferences.save':if(!['light','dark','system'].includes(p.appearance)||typeof p.defaultMarker!=='boolean')fail('validation','偏好设置无效。');this.preferences={appearance:p.appearance,defaultMarker:p.defaultMarker};this.persistence.set('preferences',this.preferences);this.changed();break;
    case 'data.messages':{
     if(typeof p.chatId!=='string'||!integer(p.offset??0)||!integer(p.limit??50,1,100))fail('validation','消息查看范围无效。');const s=this.store();if(!s)return{messages:[],total:0};
-    const rows=s.listMessages(p.chatId);return{messages:rows.slice(p.offset??0,(p.offset??0)+(p.limit??50)).map(({sender,firstSeenMs,...rest})=>rest),total:rows.length};
+    const rows=s.listMessages(p.chatId),group=this.chats().find(chat=>chat.chatId===p.chatId)?.chatType==='group',owner=this.binding()?.userOpenId;
+    return{messages:rows.slice(p.offset??0,(p.offset??0)+(p.limit??50)).map(({sender,firstSeenMs,mentionOpenIds,...rest})=>({...rest,eligibleForReply:rest.eligibleForReply&&(!group||!!mentionOpenIds?.includes(owner))})),total:rows.length};
    }
    case 'data.operations':{
     if(!integer(p.offset??0)||!integer(p.limit??50,1,100))fail('validation','执行记录查看范围无效。');
@@ -405,7 +406,7 @@ export class ClientService {
   // An actual user_info plus current CLI configuration established the restored app identity.
   // Cleanup of our redundant recovery item is optional; failure never drops the connection.
   try{await this.driver.finalizeConfiguration?.({attemptId:this.connection.attemptId,appId:b.appId});}catch{}
-  if(this.connection.identityState==='verified')this.agent.kick();
+  if(this.connection.identityState==='verified'){this.agent.recheckInbox();this.agent.kick();}
  }
  async assertCurrentBinding(signal){
   this.requireIdentity();const expected=this.activeKey;const r=await this.adapter.identify({signal});if(signal?.aborted)fail('process','操作已取消。');

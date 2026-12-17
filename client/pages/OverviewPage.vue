@@ -38,10 +38,10 @@ async function act(t:AgentTask|undefined,action:'answer'|'dismiss'|'save'){
     <RouterLink v-else-if="!hasInbox" class="vs-button vs-primary" to="/conversations">设置收集</RouterLink>
     <RouterLink v-else class="vs-inline-link" to="/conversations">查看会话</RouterLink>
   </div>
-  <div class="vs-tabs" aria-label="收件箱筛选">
+  <div class="vs-tabs vs-chat-tabs" aria-label="收件箱筛选">
     <button v-for="(count,key) in tabs" :key="key" class="vs-tab" :class="{'is-active':key===tab}" :aria-pressed="key===tab" @click="tab=key">{{key}}<span v-if="count"> {{count}}</span></button>
   </div>
-  <div v-if="client.snapshot?.runtime.inbox?.error" role="status" class="vs-inline-notice">{{client.snapshot.runtime.inbox.error}}</div>
+  <div v-if="client.snapshot?.runtime.inbox?.error && !client.snapshot.runtime.paused" role="status" class="vs-inline-notice">{{client.snapshot.runtime.inbox.error}}</div>
   <section class="vs-inbox" v-if="tab==='待回复'">
     <ApprovalCard v-for="a of replies" :key="a.approvalId" :approval="a" inline>
       <button v-if="find(a.taskId)" class="vs-text-action" :disabled="client.busy" @click="act(find(a.taskId),'save')">加入任务</button>

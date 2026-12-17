@@ -309,17 +309,34 @@ impl ModelStore {
         {
             let mut db = self.db.lock().unwrap_or_else(|e| e.into_inner());
             let tx = db.transaction().map_err(|_| storage())?;
-            tx.execute("INSERT INTO codex_config VALUES(1,?) ON CONFLICT(id) DO UPDATE SET configuration=excluded.configuration",[text]).map_err(|_|storage())?;
-            tx.execute(
-                "UPDATE active_model SET protocol='codex-app-server' WHERE id=1",
-                [],
-            )
-            .map_err(|_| storage())?;
-            tx.execute(
-                "UPDATE model_generation SET generation=? WHERE id=1",
-                [uuid::Uuid::new_v4().to_string()],
-            )
-            .map_err(|_| storage())?;
+            // Readiness is process-local. After a fresh proof and verify_setup,
+            // preserve the current generation only for an identical active binding.
+            // A previous invalidation has already rotated it and stays effective.
+            let unchanged: bool = tx
+                .query_row(
+                    "SELECT EXISTS(SELECT 1 FROM codex_config c JOIN active_model a ON a.id=c.id
+                     WHERE c.id=1 AND a.protocol='codex-app-server' AND c.configuration=?)",
+                    [&text],
+                    |row| row.get(0),
+                )
+                .map_err(|_| storage())?;
+            if !unchanged {
+                tx.execute(
+                    "INSERT INTO codex_config VALUES(1,?) ON CONFLICT(id) DO UPDATE SET configuration=excluded.configuration",
+                    [text],
+                )
+                .map_err(|_| storage())?;
+                tx.execute(
+                    "UPDATE active_model SET protocol='codex-app-server' WHERE id=1",
+                    [],
+                )
+                .map_err(|_| storage())?;
+                tx.execute(
+                    "UPDATE model_generation SET generation=? WHERE id=1",
+                    [uuid::Uuid::new_v4().to_string()],
+                )
+                .map_err(|_| storage())?;
+            }
             tx.commit().map_err(|_| storage())?;
         }
         let fingerprint = self.fingerprint()?;

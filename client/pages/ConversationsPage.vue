@@ -39,7 +39,7 @@ async function startInbox() {
   if (!inboxConfirmed.value || !client.feishuReady || (drafts.value && !client.canRunAgent)) return;
   const result = await client.call('reading.inbox', { confirm: true, drafts: drafts.value,
     modelFingerprint: drafts.value ? client.snapshot?.model?.fingerprint ?? null : null });
-  if (result) { inboxOpen.value = false; client.notify(client.snapshot?.runtime.paused ? '点击「继续活动」开始收信。' : '已开启自动收信。'); }
+  if (result) { inboxOpen.value = false; if (!client.snapshot?.runtime.paused) client.notify('已开启收集。'); }
 }
 const chatPolicy = computed(() => client.snapshot?.agent.policies.find(p => p.chatId === activeId.value));
 const selectedPolicy = computed(() => chatPolicy.value?.revoked ? null : chatPolicy.value);
@@ -56,8 +56,8 @@ const globalStatus = computed(() => {
   if (p.expiresAtMs <= now.value) return '已到期';
   if (p.modelFingerprint !== client.snapshot?.model?.fingerprint) return '模型已变更，请重新审阅';
   if (!p.enabled || !p.modelConsent) return '已停用';
-  if (!client.snapshot?.agent.enabled) return '已保存 · 代理未启用';
-  if (client.snapshot.runtime.paused) return '已保存 · 全部停止';
+  if (client.snapshot?.runtime.paused) return '全部停止';
+  if (!client.snapshot?.agent.enabled) return inboxOn.value && client.feishuReady ? '已暂停 · 仍收集消息' : '处理已暂停';
   if (!globalGrant.value || !activeGrant(globalGrant.value)) return '仅限单独获准读取的会话';
   return '有效至 ' + formatTime(p.expiresAtMs);
 });
@@ -66,7 +66,7 @@ const selectedActionSummary = computed(() => selectedPolicy.value?.actions.map(a
 const policyStatus = computed(() => {
   const p = selectedPolicy.value;
   if (!p) return '未设置策略';
-  if (p.takenOver || selectedChat.value?.takenOver) return '本人已接管';
+  if (p.takenOver || selectedChat.value?.takenOver) return p.autoUntil ? '本人回复后暂缓起草' : '我来处理';
   if (p.expiresAtMs <= now.value) return '策略已到期';
   if (p.modelFingerprint !== client.snapshot?.model?.fingerprint) return '模型已更换，请重新审阅';
   if (!p.enabled || !p.modelConsent) return '策略未启用';
@@ -267,6 +267,9 @@ async function loadMessages(offset = 0) {
     messageOffset.value = offset; messagesLoaded.value = true;
   }
 }
+async function capture(message: MessageView) {
+  if (await client.call('tasks.capture', {chatId:message.chatId,messageId:message.messageId})) client.notify('已加入任务。');
+}
 const sourceLabels: Record<string, string> = { peer: '对方', self_unattributed: '本人消息 · 来源待核对', agent_echo: '代理发送 · 已核对', system: '系统事件' };
 </script>
 
@@ -293,7 +296,7 @@ const sourceLabels: Record<string, string> = { peer: '对方', self_unattributed
       </div>
     </div>
     <div class="vs-row-title">
-      <div><strong>{{ globalPolicy?.draftOnly ? '处理 · 仅回复私聊和群内 @ 我' : '全局自动执行策略' }}</strong>
+      <div><strong>{{ globalPolicy?.draftOnly ? '处理 · 私聊和群内 @ 我 · 逐条确认' : '全局自动执行策略' }}</strong>
         <p>{{ globalPolicy ? globalStatus : globalGrant && activeGrant(globalGrant) ? '未设置' : '先设置收集范围' }}</p>
       </div>
       <div class="vs-default-actions">
@@ -345,7 +348,7 @@ const sourceLabels: Record<string, string> = { peer: '对方', self_unattributed
             <Toggle :model-value="!selectedChat.selected" label="排除此会话" :disabled="client.busy || expiredUnselected" @update:model-value="setExcluded" />
           </div>
           <div v-if="selectedChat.selected" class="vs-row-title vs-gap-top">
-            <div><strong>暂停这个会话</strong><p>暂停后会中断当前读取。</p></div>
+            <div><strong>暂停这个会话</strong><p>停止收集和处理。</p></div>
             <Toggle :model-value="selectedChat.paused" label="暂停这个会话" :disabled="client.isPending('chats.update')" @update:model-value="updateChat({ paused: $event })" />
           </div>
           <details v-if="(selectedChat.selected && legacyPermission) || expiredUnselected" :open="expiredUnselected || selectedChat.decision === 'expired'" class="vs-gap-top">
@@ -403,7 +406,7 @@ const sourceLabels: Record<string, string> = { peer: '对方', self_unattributed
             <button v-if="localPolicy" class="vs-text-action" type="button" :disabled="client.busy || !client.feishuReady" @click="inheritPolicy">恢复全局策略</button>
           </div>
         </div>
-        <div class="vs-detail-block"><div class="vs-section-heading"><h2>本机消息</h2><button class="vs-text-action" type="button" :disabled="client.isPending('data.messages')" @click="loadMessages()">查看消息<Icon name="chevron" /></button></div><div v-if="messagesLoaded && localMessages.length" class="vs-chat-preview"><article v-for="message in localMessages" :key="message.messageId" class="vs-message" :class="{ outgoing: ['agent_echo', 'self_unattributed'].includes(message.source) }"><div class="vs-message-name">{{ sourceLabels[message.source] || '消息' }} · {{ formatTime(message.createTimeMs) }}</div><div class="vs-message-bubble">{{ message.text ?? (message.bodyDeleted ? '正文已删除' : `仅保存 ${message.msgType} 元数据`) }}</div><div class="vs-message-provenance">{{ message.baseline ? '历史消息 · 仅供参考' : message.eligibleForReply ? '新消息 · 发送前须确认' : '不触发回复' }}</div></article></div><EmptyState v-else-if="messagesLoaded" icon="messages" title="暂无本机消息" compact /><p v-else class="vs-field-help">仅查看本机记录，不从飞书读取。</p><div v-if="messagesLoaded && messageTotal > 30" class="vs-form-actions"><button class="vs-button vs-button-small" :disabled="messageOffset === 0 || client.busy" type="button" @click="loadMessages(Math.max(0, messageOffset - 30))">上一页</button><span class="vs-field-help">{{ messageOffset + 1 }}–{{ Math.min(messageOffset + 30, messageTotal) }} / {{ messageTotal }}</span><button class="vs-button vs-button-small" :disabled="messageOffset + 30 >= messageTotal || client.busy" type="button" @click="loadMessages(messageOffset + 30)">下一页</button></div></div>
+        <div class="vs-detail-block"><div class="vs-section-heading"><h2>本机消息</h2><button class="vs-text-action" type="button" :disabled="client.isPending('data.messages')" @click="loadMessages()">查看消息<Icon name="chevron" /></button></div><div v-if="messagesLoaded && localMessages.length" class="vs-chat-preview"><article v-for="message in localMessages" :key="message.messageId" class="vs-message" :class="{ outgoing: ['agent_echo', 'self_unattributed'].includes(message.source) }"><div class="vs-message-name">{{ sourceLabels[message.source] || '消息' }} · {{ formatTime(message.createTimeMs) }}</div><div class="vs-message-bubble">{{ message.text ?? (message.bodyDeleted ? '正文已删除' : `仅保存 ${message.msgType} 元数据`) }}</div><div class="vs-message-provenance">{{ message.baseline ? '历史消息 · 仅供参考' : message.eligibleForReply ? '新消息' : '仅收集' }} <button v-if="message.text && !message.bodyDeleted && selectedChat.selected" class="vs-text-action" :disabled="client.busy || !client.feishuReady" @click="capture(message)">加入任务</button></div></article></div><EmptyState v-else-if="messagesLoaded" icon="messages" title="暂无本机消息" compact /><p v-else class="vs-field-help">仅查看本机记录，不从飞书读取。</p><div v-if="messagesLoaded && messageTotal > 30" class="vs-form-actions"><button class="vs-button vs-button-small" :disabled="messageOffset === 0 || client.busy" type="button" @click="loadMessages(Math.max(0, messageOffset - 30))">上一页</button><span class="vs-field-help">{{ messageOffset + 1 }}–{{ Math.min(messageOffset + 30, messageTotal) }} / {{ messageTotal }}</span><button class="vs-button vs-button-small" :disabled="messageOffset + 30 >= messageTotal || client.busy" type="button" @click="loadMessages(messageOffset + 30)">下一页</button></div></div>
         </template>
       </template>
       <div v-if="selectedChat.selected && selectedPolicy" class="vs-detail-footer"><span class="vs-field-help"><Icon name="hand" />本人消息来源不明时，代理会暂停。</span><button class="vs-button" type="button" :disabled="!selectedChat.selected || client.isPending('agent.takeover') || ((selectedChat.takenOver || selectedPolicy?.takenOver) && !client.canRunAgent)" @click="client.call('agent.takeover', { chatId: selectedChat.chatId, takenOver: !(selectedChat.takenOver || selectedPolicy?.takenOver) })"><Icon :name="selectedChat.takenOver || selectedPolicy?.takenOver ? 'play' : 'hand'" />{{ selectedChat.takenOver || selectedPolicy?.takenOver ? '继续交给代理' : '我来处理' }}</button></div>

@@ -81,6 +81,9 @@ export interface MethodMap {
   'model.saveCodex': {inspectionId:string;model:string;acceptLocalInstructions:true};
   'model.delete': Record<string,never>;
   'model.test': {confirmCost:true};
+  'agent.learning': {enabled:boolean;hour:number;weekDay:number;monthDay:number;limit:number;modelFingerprint:string|null};
+  'memory.samples': {sampleIds:string[];confirm:boolean};
+  'memory.manage': {memoryId:string;action:'confirm'|'enable'|'disable'|'global'|'chat'};
   'agent.configure': {enabled:boolean};
   'agent.budget.save': {budget:AgentBudget};
   'agent.policy.save': AgentPolicyInput;
@@ -92,6 +95,7 @@ export interface MethodMap {
   'tasks.update': {taskId:string;title:string;dueAtMs:number|null;completionCriteria:string};
   'tasks.control': {taskId:string;action:'pause'|'resume'|'cancel'|'complete'};
   'tasks.get': {taskId:string};
+  'tasks.capture': {chatId:string;messageId:string};
   'tasks.inbox': {taskId:string;version:number;action:'answer'|'dismiss'|'save';note:string};
   'tasks.work': {offset?:number;limit?:number};
   'tasks.list': {offset?:number;limit?:number};

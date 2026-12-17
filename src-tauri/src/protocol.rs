@@ -300,6 +300,27 @@ fn wiki_source(source: &str) -> bool {
 }
 fn validate_agent(method: &str, p: &Value) -> NativeResult<()> {
     match method {
+        "agent.learning" => {
+            fields(p, &["enabled","hour","weekDay","monthDay","limit","modelFingerprint"])?;
+            ensure(p["enabled"].is_boolean()
+                && p["hour"].as_u64().is_some_and(|n| n < 24)
+                && p["weekDay"].as_u64().is_some_and(|n| n < 7)
+                && p["monthDay"].as_u64().is_some_and(|n| (1..=28).contains(&n))
+                && p["limit"].as_u64().is_some_and(|n| (1..=20).contains(&n))
+                && if p["enabled"] == true {
+                    p["modelFingerprint"].as_str().is_some_and(|s| s.len()==64 && s.bytes().all(|b| b.is_ascii_hexdigit()))
+                } else { p["modelFingerprint"].is_null() })?;
+        }
+        "memory.samples" => {
+            fields(p, &["sampleIds","confirm"])?;
+            ensure(p["confirm"].is_boolean() && p["sampleIds"].as_array().is_some_and(|ids|
+                (1..=30).contains(&ids.len()) && ids.iter().all(|v|v.as_str().is_some_and(valid_id))))?;
+        }
+        "memory.manage" => {
+            fields(p, &["memoryId","action"])?;
+            ensure(p["memoryId"].as_str().is_some_and(valid_id)
+                && matches!(p["action"].as_str(),Some("confirm" | "enable" | "disable" | "global" | "chat")))?;
+        }
         "agent.configure" => {
             fields(p, &["enabled"])?;
             ensure(p["enabled"].is_boolean())?;
@@ -420,6 +441,11 @@ fn validate_agent(method: &str, p: &Value) -> NativeResult<()> {
         "tasks.get" => {
             fields(p, &["taskId"])?;
             ensure(p["taskId"].as_str().is_some_and(valid_id))?;
+        }
+        "tasks.capture" => {
+            fields(p, &["chatId","messageId"])?;
+            ensure(p["chatId"].as_str().is_some_and(chat_id)
+                && p["messageId"].as_str().is_some_and(|v| v.starts_with("om_") && valid_id(v)))?;
         }
         "tasks.inbox" => {
             fields(p, &["taskId", "version", "action", "note"])?;
@@ -941,6 +967,17 @@ mod tests {
         assert!(!valid("chats.discover", json!({"chatType":"group","recent":"yes"})));
         assert!(valid("chats.seen", json!({"chatId":"oc_x","activityId":"event-1"})));
         assert!(!valid("chats.seen", json!({"chatId":"oc_x"})));
+        assert!(valid("tasks.capture",json!({"chatId":"oc_work","messageId":"om_incoming"})));
+        assert!(!valid("tasks.capture",json!({"chatId":"oc_work","messageId":"om_incoming","text":"forged"})));
+        assert!(valid("tasks.inbox",json!({"taskId":"work1","version":2,"action":"answer","note":"先确认"})));
+        assert!(!valid("tasks.inbox",json!({"taskId":"work1","version":2,"action":"send","note":"草稿"})));
+        let options=json!({"enabled":true,"hour":22,"weekDay":0,"monthDay":1,"limit":5,"modelFingerprint":"d".repeat(64)});
+        assert!(valid("agent.learning",options.clone()));
+        for (key,value) in [("hour",json!(24)),("weekDay",json!(-1)),("monthDay",json!(32)),("limit",json!(0)),("secret",json!(true))] {
+            let mut invalid=options.clone();
+            invalid[key]=value;
+            assert!(!valid("agent.learning",invalid));
+        }
         assert!(valid("tasks.review", json!({"taskId":"t1","confirm":true})));
         assert!(!valid("tasks.review", json!({"taskId":"t1","confirm":true,"actual":"invented"})));
         let approved = json!({"approvalId":"a1","decision":"approve","replyText":"修改稿","review":true});
@@ -1274,7 +1311,7 @@ mod tests {
     }
     #[test]
     fn paged_task_and_memory_views_are_read_only_and_bounded() {
-        for m in ["tasks.list", "memory.list"] {
+        for m in ["tasks.work", "tasks.list", "memory.list"] {
             let mut r = request(m, json!({"offset":100,"limit":100}));
             r.expected_revision = None;
             assert!(validate_request(&r).is_ok());
