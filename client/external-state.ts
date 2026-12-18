@@ -29,11 +29,11 @@ export function externalActionBlock<M extends ProductMethod>(snapshot: ClientSna
   if (method === 'connection.cancel') return canCancelFeishuConnection(snapshot) ? null : connection;
   if (['connection.start', 'connection.authorizeTools', 'connection.openBrowser', 'connection.complete', 'connection.confirmIdentity'].includes(method)) return ownedFeishuProfile(snapshot) ? null : connection;
   if (method === 'chats.discover') return canListChats(snapshot) ? null : connection;
-  if (['reading.inbox', 'reading.pause', 'reading.grant', 'reading.run', 'documents.resolveWiki', 'agent.policy.inherit'].includes(method)) return feishuReady(snapshot) ? null : connection;
+  if (['reading.inbox', 'reading.pause', 'reading.grant', 'reading.run', 'documents.resolveWiki', 'agent.policy.inherit', 'agent.replies'].includes(method)) return feishuReady(snapshot) ? null : connection;
   if (method === 'chats.update' && !(p.selected === false || p.paused === true || ['denied', 'revoked'].includes(String(p.decision)))) return feishuReady(snapshot) ? null : connection;
   if (method === 'runtime.pause' && p.paused === false) return feishuReady(snapshot) ? null : connection;
   const resumes = method === 'agent.learnNow' || method === 'agent.configure' && p.enabled === true
-    || (method === 'agent.policy.save' || method === 'agent.policy.default') && p.enabled === true || method === 'approvals.decide' && p.decision === 'approve'
+    || method === 'agent.drafts' || method === 'agent.policy.save' && p.enabled === true || method === 'approvals.decide' && p.decision === 'approve'
     || method === 'agent.takeover' && p.takenOver === false;
   if (resumes) return canRunAgent(snapshot) ? null : '请先检查飞书和模型连接。已用及冻结额度保留。';
   if (method === 'tasks.control' && p.action === 'resume') return typeof p.taskId === 'string' && canResumeTask(snapshot, p.taskId) ? null : connection;

@@ -10,6 +10,16 @@ import { canCancelFeishuConnection } from '../external-state';
 const client = useClientStore();
 const router = useRouter();
 const consent = ref(false);
+const revokeRead = ref(false);
+watch([() => client.connectionOpen, () => client.globalRead?.grantId], () => { revokeRead.value = false; });
+async function updateGrant(extend: boolean) {
+  const grant = client.globalRead;
+  if (!grant || client.busy || !client.feishuReady) return;
+  const result = extend
+    ? await client.call('reading.inbox', {confirm:true, drafts:false, modelFingerprint:null, extendGrantId:grant.grantId})
+    : await client.call('reading.revoke', {grantId:grant.grantId});
+  if (result) client.notify(extend ? '已改为持续收信。' : '已撤销收信。');
+}
 const toolsConsent = ref(false);
 const archiveConsent = ref(false);
 const toolCapabilities = ref<MethodMap['connection.authorizeTools']['capabilities']>([]);
@@ -114,7 +124,7 @@ function formatCredentialTime(value: string | null | undefined) {
     <template v-else>
       <div v-if="connection?.identityState === 'awaiting_confirmation' || connection?.identityState === 'mismatch'" class="vs-inline-notice"><strong>请核对本人账号</strong><p>{{ connection.displayName || '飞书本人账号' }} · {{ connection.accountAlias || '身份待核对' }}</p><p v-if="connection.identityState === 'mismatch'">账号已更换，不迁移旧会话、读取进度和授权。</p><button v-if="connection.identityState === 'awaiting_confirmation'" class="vs-button vs-primary" type="button" :disabled="client.busy" @click="confirmAccount">确认账号</button><button v-else class="vs-button vs-primary" type="button" :disabled="client.busy" @click="client.call('connection.start', { mode: 'restore' })">重新核对</button></div>
       <template v-if="identityDone">
-        <div class="vs-capability-list"><div><span>本人登录</span><strong>已确认</strong></div><div><span>会话读取</span><strong>{{ connection?.readReady ? '按授权读取' : '权限或连接受限' }}</strong></div><div><span>发送消息</span><strong>逐条确认</strong></div><div><span>续期</span><strong>{{ connection?.refresh.issued ? '可尝试续期' : '未确认' }}</strong></div></div>
+        <div class="vs-capability-list"><div><span>本人登录</span><strong>已确认</strong></div><div><span>会话读取</span><strong>{{ connection?.readReady ? '按授权读取' : '权限或连接受限' }}</strong></div><div><span>发送消息</span><strong>{{ client.replies?.delivery === 'auto' ? '自动发送' : '逐条确认' }}</strong></div><div><span>续期</span><strong>{{ connection?.refresh.issued ? '可尝试续期' : '未确认' }}</strong></div></div>
         <details class="vs-storage-details"><summary>续期与安全</summary><div class="vs-capability-list vs-credential-details"><div><span>当前授权到期</span><strong>{{ formatCredentialTime(connection?.refresh.accessExpiresAt) }}</strong></div><div><span>续期凭据到期</span><strong>{{ formatCredentialTime(connection?.refresh.expiresAt) }}</strong></div><div><span>令牌类型</span><strong>{{ connection?.refresh.tokenType || '未确认' }}</strong></div><div><span>DPoP 密钥状态</span><strong>{{ connection?.refresh.dpopKeyStatus || '未确认' }}</strong></div><div><span>本机存储方式</span><strong>{{ [connection?.refresh.dpopKeyProvider, connection?.refresh.dpopKeySecurityLevel].filter(Boolean).join(' / ') || '未确认' }}</strong></div></div><p>以上为本机记录。续期失败时可能需要重新登录。</p></details>
         <button v-if="client.feishuReady" class="vs-button vs-primary vs-dialog-wide-button" type="button" @click="manageChats">查看会话</button>
         <button v-else class="vs-button vs-primary vs-dialog-wide-button" type="button" :disabled="client.busy" @click="client.call('connection.start', { mode: 'create' })">补充读取权限</button>
@@ -127,7 +137,13 @@ function formatCredentialTime(value: string | null | undefined) {
         </template>
         <button v-else-if="['remote_created_local_pending', 'recovery_required'].includes(connection?.configState ?? '')" class="vs-button vs-primary vs-dialog-wide-button" type="button" :disabled="client.busy" @click="client.call('connection.start', { mode: 'restore' })">恢复本次独立连接准备</button>
       </template>
-      <details v-if="identityDone && connection?.configState === 'ready' && !activeFlow" class="vs-storage-details"><summary>添加资料、回复或日历权限</summary><p>仅申请勾选的权限，可能需管理员审批。授权不会自动启用代理或代替发送确认。</p><label v-for="capability in toolChoices" :key="capability.key" class="vs-consent"><input v-model="toolCapabilities" type="checkbox" :value="capability.key" :disabled="client.busy"><span><strong>{{ capability.label }}</strong><small class="vs-field-help vs-capability-effect">{{ capability.effect }}</small></span></label><label class="vs-consent vs-gap-top"><input v-model="toolsConsent" type="checkbox" :disabled="!toolCapabilities.length || client.busy"><span>我了解上述影响，同意为当前账号申请所选权限。</span></label><button class="vs-button" type="button" :disabled="!toolsConsent || !toolCapabilities.length || client.busy" @click="authorizeTools">前往飞书授权<Icon name="external" /></button></details>
+      <div v-if="client.feishuReady && client.globalRead" class="vs-row-title vs-gap-top">
+        <strong>{{ revokeRead ? '撤销后停止全局收信和起草' : !client.globalRead.automatic ? '按需读取' : client.globalRead.expiresAtMs ? '限时收信' : '持续收信' }}</strong>
+        <button v-if="!revokeRead && client.globalRead.automatic && client.globalRead.expiresAtMs" class="vs-text-action" :disabled="client.busy" @click="updateGrant(true)">改为持续收信</button>
+        <button v-if="revokeRead" class="vs-text-action" @click="revokeRead=false">取消</button>
+        <button class="vs-text-action" :disabled="client.busy" @click="revokeRead ? updateGrant(false) : revokeRead=true">{{ revokeRead ? '确认撤销' : '撤销收信' }}</button>
+      </div>
+      <details v-if="identityDone && connection?.configState === 'ready' && !activeFlow" class="vs-storage-details"><summary>添加资料、回复或日历权限</summary><p>仅申请勾选的权限，可能需管理员审批。授权不会自动启用代理。</p><label v-for="capability in toolChoices" :key="capability.key" class="vs-consent"><input v-model="toolCapabilities" type="checkbox" :value="capability.key" :disabled="client.busy"><span><strong>{{ capability.label }}</strong><small class="vs-field-help vs-capability-effect">{{ capability.effect }}</small></span></label><label class="vs-consent vs-gap-top"><input v-model="toolsConsent" type="checkbox" :disabled="!toolCapabilities.length || client.busy"><span>我了解上述影响，同意为当前账号申请所选权限。</span></label><button class="vs-button" type="button" :disabled="!toolsConsent || !toolCapabilities.length || client.busy" @click="authorizeTools">前往飞书授权<Icon name="external" /></button></details>
       <div v-if="activeFlow && connection?.canOpenBrowser" class="vs-form-actions">
         <button class="vs-button vs-primary" type="button" :disabled="client.busy" @click="client.openFeishuWindow()"><Icon name="external" />重新打开认证窗口</button>
       </div>

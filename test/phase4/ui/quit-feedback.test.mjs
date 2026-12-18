@@ -48,7 +48,7 @@ test('actual store accepts only static quit feedback for main, renders the exist
   const { descriptor, errors } = parse(readFileSync(new URL('../../../client/App.vue', import.meta.url), 'utf8'));
   assert.deepEqual(errors, []);
   const empty = { render: () => null };
-  const app = Vue.createSSRApp({ components: { Icon: empty, RouterLink: empty, RouterView: empty, ConversationAvatar: empty, ConversationManager: empty, ConnectionDialog: empty }, setup: () => ({ client, conversations: false, collectionLabel: "全部暂停", routes: [], displayName: '合成本人', route: { name: 'settings', meta: { title: '设置' } } }), render: Vue.compile(descriptor.template.content) });
+  const app = Vue.createSSRApp({ components: { Icon: empty, RouterLink: empty, RouterView: empty, ConversationAvatar: empty, ConversationManager: empty, AgentDialog: empty, ConnectionDialog: empty }, setup: () => ({ client, conversations: false, collectionLabel: "全部暂停", routes: [], displayName: '合成本人', route: { name: 'settings', meta: { title: '设置' } } }), render: Vue.compile(descriptor.template.content) });
   const html = await renderToString(app);
   assert.match(html, /class="vs-error-banner" role="alert"/); assert.ok(html.includes(message));
   await client.call('app.quit', {}); emitTo('main', { message }); await client.call('app.quit', {});
@@ -71,7 +71,7 @@ test('owned Feishu users can resume manual finite reading without a model while 
   assert.deepEqual(errors, []);
   const empty = { render: () => null };
   const shell = async (conversations = false) => {
-    const app = Vue.createSSRApp({ components: { Icon: empty, RouterLink: empty, RouterView: empty, ConversationAvatar: empty, ConversationManager: empty, ConnectionDialog: empty }, setup: () => ({ client, conversations, routes: [], displayName: '合成本人', route: { name: 'settings', meta: { title: '设置' } } }), render: Vue.compile(descriptor.template.content) });
+    const app = Vue.createSSRApp({ components: { Icon: empty, RouterLink: empty, RouterView: empty, ConversationAvatar: empty, ConversationManager: empty, AgentDialog: empty, ConnectionDialog: empty }, setup: () => ({ client, conversations, routes: [], displayName: '合成本人', route: { name: 'settings', meta: { title: '设置' } } }), render: Vue.compile(descriptor.template.content) });
     return renderToString(app);
   };
   const controlsTemplate = parse(readFileSync(new URL('../../../client/components/OverviewControls.vue', import.meta.url),'utf8')).descriptor.template.content;
@@ -83,7 +83,7 @@ test('owned Feishu users can resume manual finite reading without a model while 
     assert.match(html, /<footer[^>]*>.*自主代理.*已暂停.*自动收集.*已暂停.*<\/footer>/);
     assert.doesNotMatch(html,/全部停止|数据保存在本机/);
   }
-  client.snapshot = { ...s, runtime:{...s.runtime,paused:false,inbox:{}},readGrants:[{automatic:true,decision:'allowed',expiresAtMs:null}] };
+  client.snapshot = { ...s, runtime:{...s.runtime,paused:false,inbox:{}},readGrants:[{scope:'global',automatic:true,decision:'allowed',expiresAtMs:null}] };
   assert.match(await shell(true), /自主代理.*已暂停.*自动收集.*运行中/);
   client.snapshot = { ...s, runtime: { ...s.runtime, paused: false, activeReads: 1 } };
   assert.equal(client.runtimeLabel, '正在读取消息');

@@ -6,9 +6,8 @@ import type { Chat, ClientSnapshot, ErrorKind, MethodMap, ProductMethod, Product
 import { STATE_EVENT, QUIT_UNCONFIRMED_EVENT } from '../../shared/ipc';
 import { conversationQueue, type ConversationPanel, type ReplyEdit } from '../conversations';
 import { taskActivity } from '../agent';
-import { decodeCatalog, modelDisplayLabel, modelProviderLabel, type ModelOption } from '../model-state';
+import { decodeCatalog, modelDisplayLabel, type ModelOption } from '../model-state';
 import * as external from '../external-state';
-import { decodeAuthNavigationDiagnostics } from '../auth-navigation-diagnostics';
 
 const errorMessages: Record<ErrorKind, string> = {
   validation: '请检查输入和配置。',
@@ -56,7 +55,6 @@ export const useClientStore = defineStore('client', () => {
   let refreshing: Promise<unknown> | undefined;
   const busy = computed(() => pending.value.length > 0);
   const selectedChats = computed(() => snapshot.value?.chats.filter(chat => chat.selectable && chat.selected) ?? []);
-  const currentTasks = computed(() => (snapshot.value?.agent.tasks ?? []).filter(task => !['completed', 'cancelled'].includes(task.status)));
   const pendingApprovals = computed(() => (snapshot.value?.agent?.approvals ?? []).filter(approval => approval.status === 'pending' && approval.expiresAtMs > now.value));
   const feishuReady = computed(() => external.feishuReady(snapshot.value));
   const queue = computed(() => conversationQueue(snapshot.value?.agent?.tasks ?? [], pendingApprovals.value));
@@ -74,9 +72,14 @@ export const useClientStore = defineStore('client', () => {
       for (const key of Object.keys(drafts)) if (!pending.has(key)) delete drafts[key];
     }
   });
+  const replies = computed(() => snapshot.value?.agent?.replySettings ?? {scope:'both', delivery:'review'} as const);
+  const inReplyScope = (type: 'p2p' | 'group') => replies.value.scope === 'both'
+    || replies.value.scope === (type === 'p2p' ? 'direct' : 'mentioned');
+  const globalRead = computed(() => snapshot.value?.readGrants?.find(g => g.scope === 'global'
+    && g.decision === 'allowed' && (g.expiresAtMs === null || g.expiresAtMs > now.value)));
   const collecting = computed(() => !!snapshot.value?.runtime.inbox && feishuReady.value
     && !snapshot.value.runtime.paused && !snapshot.value.runtime.sleeping && !snapshot.value.runtime.inbox.error
-    && snapshot.value.readGrants.some(g => g.automatic && !g.collectionPaused && g.decision === 'allowed' && (g.expiresAtMs === null || g.expiresAtMs > now.value)));
+    && !!globalRead.value?.automatic && !globalRead.value.collectionPaused);
   watch(() => snapshot.value?.connection.accountAlias, () => { conversationPanel.value = null; });
   const externalProfileReady = computed(() => external.externalProfileReady(snapshot.value));
   const ownedFeishuProfile = computed(() => external.ownedFeishuProfile(snapshot.value));
@@ -84,7 +87,6 @@ export const useClientStore = defineStore('client', () => {
   const canRunAgent = computed(() => external.canRunAgent(snapshot.value));
   const canResumeTask = (taskId: string) => external.canResumeTask(snapshot.value, taskId);
   const modelLabel = computed(() => modelDisplayLabel(snapshot.value?.model));
-  const modelProvider = computed(() => modelProviderLabel(snapshot.value?.model));
   const connectionLabel = computed(() => {
     const c = snapshot.value?.connection;
     if (!c) return nativeAvailable.value ? '正在读取本机状态' : '需要原生客户端';
@@ -199,7 +201,7 @@ export const useClientStore = defineStore('client', () => {
     };
     const credentialCommand = method === 'model.credential.check' || method === 'model.credential.cancel';
     const connectionDraft = method === 'model.list' || method.startsWith('model.login.');
-    const readsOnly = connectionDraft || ['snapshot', 'connection.authDiagnostics', 'data.messages', 'data.operations', 'tasks.get', 'tasks.list', 'tasks.work', 'memory.list'].includes(method);
+    const readsOnly = connectionDraft || ['snapshot', 'data.messages', 'data.operations', 'tasks.get', 'tasks.list', 'tasks.work', 'memory.list'].includes(method);
     const alias = snapshot.value?.connection.accountAlias;
     const accountBound = /^(reading\.|chats\.|agent\.|tasks\.|memory\.|approvals\.|documents\.)/.test(method);
     const history = method === 'data.messages';
@@ -231,11 +233,10 @@ export const useClientStore = defineStore('client', () => {
           ? '模型凭据或权限需重新确认。'
           // Model commands return static native messages, without provider diagnostics.
           : errorMessages[reply.error.kind] ?? errorMessages.unknown;
-        if (reply.error.kind === 'conflict' && method !== 'connection.authDiagnostics' && !credentialCommand) await refresh();
+        if (reply.error.kind === 'conflict' && !credentialCommand) await refresh();
         return undefined;
       }
       if (connectionDraft) return reply.data;
-      if (method === 'connection.authDiagnostics') return decodeAuthNavigationDiagnostics(reply.data) ?? undefined;
       if (!credentialCommand) {
         acceptSnapshot(reply.data);
         if (reply.data && typeof reply.data === 'object' && 'snapshot' in reply.data) acceptSnapshot(reply.data.snapshot);
@@ -397,7 +398,7 @@ export const useClientStore = defineStore('client', () => {
   }
   function isPending(method: ProductMethod) { return pending.value.includes(method); }
 
-  return { snapshot, queue, replyEdits, decisionNotes, collecting, conversationPanel, nativeAvailable, initialized, pending, busy, error, notice, connectionOpen, openFeishuWindow, now,
+  return { snapshot, queue, replyEdits, decisionNotes, replies, inReplyScope, globalRead, collecting, conversationPanel, nativeAvailable, initialized, pending, busy, error, notice, connectionOpen, openFeishuWindow, now,
     canSyncChats, syncChats, syncingChats, chatSyncError,
-    selectedChats, newChats, recentChats, hasOlderChats, currentTasks, pendingApprovals, externalProfileReady, ownedFeishuProfile, feishuReady, modelReady, canRunAgent, canResumeTask, modelLabel, modelProvider, connectionLabel, runtimeLabel, agentState, collectionState, apiCatalog, rememberApiCatalog, call, refresh, initialize, dispose, notify, isPending };
+    selectedChats, newChats, recentChats, hasOlderChats, pendingApprovals, externalProfileReady, ownedFeishuProfile, feishuReady, modelReady, canRunAgent, canResumeTask, modelLabel, connectionLabel, runtimeLabel, agentState, collectionState, apiCatalog, rememberApiCatalog, call, refresh, initialize, dispose, notify, isPending };
 });

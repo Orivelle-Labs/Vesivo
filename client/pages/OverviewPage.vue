@@ -91,7 +91,7 @@ async function complete() {
       <div class="scene" aria-hidden="true"></div>
       <div class="hello">
         <div class="greeting" data-tauri-drag-region>
-          <h1 data-tauri-drag-region>{{greeting}}{{ name ? '，'+name : '' }}</h1>
+          <h1 data-tauri-drag-region><template v-if="name"><span data-tauri-drag-region :title="name">{{name}}</span>，</template>{{greeting}}</h1>
           <div class="date">{{date.getMonth()+1}} 月 {{date.getDate()}} 日<span>星期{{'日一二三四五六'[date.getDay()]}}</span></div>
         </div>
         <p class="digest">{{digest}}</p>

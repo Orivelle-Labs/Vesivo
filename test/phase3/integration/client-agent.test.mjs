@@ -1,3 +1,4 @@
+import { legacyGrant, legacyPolicy } from '../../phase2/legacy-defaults.mjs';
 import { syntheticRuntimeEnvironment } from '../../phase4/backend/owned-runtime-fixture.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -118,10 +119,10 @@ test('switching API and local Codex uses native readiness and requires renewed p
 async function defaultHarness(t) {
  const h=await harness(t,syntheticChats[0].chatId,{defaults:true});
  const read={scope:'global',chatIds:[],earliestReadSec:Math.floor(h.now()/1000)-60,expiresAtMs:h.now()+3600000,maxWindowsPerChat:10,maxMessagesPerWindow:20,maxRequestsPerWindow:3,minIntervalMs:1000};
- await h.call('reading.grant',read);
+ legacyGrant(h.service,read);
  const grant=h.service.grants()[0];
  const policy={enabled:true,modelConsent:true,readGrantId:grant.grantId,expiresAtMs:h.now()+3000000,actions:['reply'],documentIds:[],documentSources:{},disclosureDocumentIds:[],calendarId:null,attendeeIds:[],budget:{...DEFAULT_BUDGET,maxTokens:200000}};
- await h.call('agent.policy.default',policy);
+ legacyPolicy(h.service,policy);
  const lookup=id=>h.service.snapshot().agent.policies.find(p=>p.chatId===id);
  const change=(chatId,mode='inherit',selected=true)=>h.call('chats.update',{chatId,selected,decision:selected?'allowed':'denied',readMode:mode,actions:{},paused:false,marker:false,expiresAtMs:null});
  const attempt=(method,params)=>h.service.handle({requestId:randomUUID(),expectedRevision:h.service.revision,method,params});
@@ -147,7 +148,7 @@ test('inherited policy runs synthetic reads and model, exclusion stops work, res
  assert.equal(lookup(person).version,before.version);
  await change(person,'inherit',false);
  assert.equal(lookup(person).revoked,true);
- await h.call('agent.policy.default',{...policy,actions:['create_tasks']});
+ legacyPolicy(h.service,{...policy,actions:['create_tasks']});
  assert.equal(lookup(person).revoked,true);
  assert.deepEqual(lookup(group).actions,['create_tasks']);
  await change(person);
@@ -180,14 +181,14 @@ test('policy overrides, individual disable and takeover survive edits until rese
  await h.call('agent.policy.save',{...policy,chatId:person,actions:['create_tasks']});
  await h.call('agent.takeover',{chatId:group,takenOver:true});
  const separate=lookup(person);
- await h.call('agent.policy.default',{...policy,actions:['follow_up']});
+ legacyPolicy(h.service,{...policy,actions:['follow_up']});
  assert.deepEqual(lookup(person),separate);
  assert.equal(lookup(group).takenOver,true);assert.deepEqual(lookup(group).actions,['follow_up']);
  await h.call('agent.policy.revoke',{policyId:lookup(group).policyId});
- await h.call('agent.policy.default',policy);assert.equal(lookup(group).revoked,true);
+ legacyPolicy(h.service,policy);assert.equal(lookup(group).revoked,true);
  await h.call('agent.policy.inherit',{chatId:group});
  assert.equal(lookup(group).revoked,false);assert.equal(lookup(group).takenOver,true);
- await h.call('reading.grant',{...read,maxWindowsPerChat:7});
+ legacyGrant(h.service,{...read,maxWindowsPerChat:7});
  const next=h.service.grants()[0];
  assert.equal(lookup(group).readGrantId,next.grantId);assert.equal(lookup(person).readGrantId,next.grantId);
  assert.deepEqual(lookup(person).actions,['create_tasks']);
@@ -197,7 +198,7 @@ test('policy overrides, individual disable and takeover survive edits until rese
  assert.equal(h.service.snapshot().agent.defaultPolicy,null);
  await h.call('agent.policy.inherit',{chatId:person});
  assert.equal(lookup(person).revoked,true);
- await h.call('agent.policy.default',{...policy,readGrantId:next.grantId});
+ legacyPolicy(h.service,{...policy,readGrantId:next.grantId});
  assert.deepEqual(lookup(person).actions,['reply']);
  for(const bad of [{...policy},{...policy,chatId:person},{...policy,readGrantId:next.grantId,actions:['admin']}])assert.equal((await attempt('agent.policy.default',bad)).ok,false);
  await h.call('reading.revoke',{grantId:next.grantId});
@@ -213,7 +214,7 @@ test('700 inherited policies keep distinct budgets and one resource list, includ
  const documents=Array.from({length:10},(_,i)=>'doc_'+i+'_'+ 'a'.repeat(140));
  const documentSources=Object.fromEntries(documents.map(d=>[d,'https://fixture.feishu.cn/docx/'+d]));
  const attendeeIds=Array.from({length:20},(_,i)=>'ou_'+i+'_'+ 'p'.repeat(140));
- await h.call('agent.policy.default',{...policy,documentIds:documents,documentSources,disclosureDocumentIds:documents,
+ legacyPolicy(h.service,{...policy,documentIds:documents,documentSources,disclosureDocumentIds:documents,
    calendarId:CAL,attendeeIds,actions:['calendar_read','search_documents']});
  const s=h.service.snapshot(),wire=JSON.stringify(s);
  assert.equal(s.agent.policies.length,700);
@@ -238,3 +239,93 @@ async function confirmSend(h){
  await h.call('approvals.decide',{approvalId:pending[0].approvalId,decision:'approve'});
  await h.service.agent.settle();
 }
+
+async function inboxHarness(t, index = 0) {
+ const chatId=syntheticChats[index].chatId;
+ const h=await harness(t,chatId,{defaults:true});
+ await h.call('reading.inbox',{confirm:true,drafts:false,modelFingerprint:null});
+ const grant=h.service.globalRead();
+ await h.call('agent.drafts',{confirm:true,grantId:grant.grantId,modelFingerprint:h.service.modelMetadata.fingerprint});
+ await h.call('runtime.pause',{paused:false});await h.service.settle();
+ const receive=async(id,mention=true)=>{
+  h.advance(31000);
+  h.fixture.state.records.push({...syntheticMessage({id,chatId,atMs:h.now()-1000,text:'请问今天下午是否方便？'}),mentionOpenIds:mention?['ou_fixture_owner']:[]});
+  // Each window reads one chat. Let both the group and direct chat take a turn.
+  await h.service.inbox.run();await h.service.settle();
+  h.advance(2100);await h.service.inbox.run();await h.service.settle();
+  assert.ok(h.service.store().listMessages(chatId).some(m=>m.messageId===id));
+ };
+ const save=(scope,delivery)=>h.call('agent.replies',{scope,delivery});
+ return {h,receive,save,chatId,grant};
+}
+test('auto dispatch is opt-in, bound to a new message and a current account, and never sweeps existing drafts', async t=>{
+ const {h,receive,save,chatId,grant}=await inboxHarness(t);
+ const pending=()=>h.service.snapshot().agent.approvals.filter(a=>a.status==='pending');
+ assert.deepEqual(h.service.snapshot().agent.replySettings,{scope:'both',delivery:'review'});
+ h.queue.push(final('请把议程发一下。'));
+ await receive('om_original');
+ assert.equal(pending().length,1);assert.equal(h.effects.sends,0);
+ const old=pending()[0];
+ await save('direct','auto');await h.tick();
+ assert.equal(h.effects.sends,0);assert.equal(pending()[0].approvalId,old.approvalId);
+ assert.deepEqual(h.service.globalRead(),grant);
+ h.queue.push(final('可以先把议程发给我。'));
+ await receive('om_auto');
+ assert.equal(h.effects.sends,1,JSON.stringify(h.service.snapshot().agent.tasks));
+ assert.equal(pending().length,0);
+ const sent=h.fixture.state.records.find(m=>m.messageId==='om_fixture_write_1');
+ assert.equal(sent.chatId,chatId);assert.equal(sent.parentId,'om_auto');
+ assert.equal(h.service.snapshot().agent.tasks.find(t=>t.businessKey.startsWith('inbox:')).status,'completed');
+ await h.tick();assert.equal(h.effects.sends,1);
+ await h.call('agent.configure',{enabled:false});
+ await save('both','review');assert.equal(h.service.snapshot().agent.enabled,false);
+ await h.reopen();await h.connect();
+ assert.deepEqual(h.service.snapshot().agent.replySettings,{scope:'both',delivery:'review'});
+ assert.equal(h.effects.sends,1);
+});
+test('reply scope filters generation, cancels stale drafts and still requires an explicit group mention after restart',async t=>{
+ const {h,receive,save}=await inboxHarness(t,1);
+ await save('direct','auto');
+ await receive('om_group_excluded');
+ assert.equal(h.models.length,0);assert.equal(h.effects.sends,0);
+ assert.ok(h.service.store().listMessages(syntheticChats[1].chatId).some(m=>m.messageId==='om_group_excluded'));
+ await save('mentioned','review');
+ h.queue.push(final('好，发我看看。'));await receive('om_group_review');
+ const approval=h.service.snapshot().agent.approvals.find(a=>a.status==='pending');
+ assert.ok(approval);
+ await save('direct','review');
+ const result=await h.service.handle({requestId:randomUUID(),expectedRevision:h.service.revision,method:'approvals.decide',params:{approvalId:approval.approvalId,decision:'approve'}});
+ assert.equal(result.ok,false);
+ await save('mentioned','auto');
+ await h.reopen();await h.connect();
+ assert.deepEqual(h.service.snapshot().agent.replySettings,{scope:'mentioned',delivery:'auto'});
+ await receive('om_group_not_addressed',false);assert.equal(h.models.length,1);
+ h.queue.push(final('请发议程。'));await receive('om_group_addressed');
+ assert.equal(h.effects.sends,1);assert.equal(h.models.length,2);
+ assert.equal(h.fixture.state.records.find(m=>m.messageId==='om_fixture_write_1').parentId,'om_group_addressed');
+});
+test('changing back to review during parent verification prevents the delegated send',async t=>{
+ const {h,receive,save}=await inboxHarness(t);
+ await save('both','auto');
+ const get=h.service.adapter.getMessage;
+ let checked=false;
+ h.service.adapter.getMessage=async args=>{
+  if(!checked){checked=true;await save('both','review');}
+  return get(args);
+ };
+ h.queue.push(final('请把议程发给我。'));await receive('om_race');
+ assert.ok(checked);assert.equal(h.effects.sends,0);
+ await save('both','auto');await h.tick();
+ assert.equal(h.effects.sends,0,'a re-enabled rule cannot reuse the previous authorization');
+});
+test('reply rule rejects unsupported actions, mismatched models and disabled grants without starting any work',async t=>{
+ const h=await harness(t,syntheticChats[0].chatId,{defaults:true});
+ const invalid=async(method,params)=>assert.equal((await h.service.handle({method,params,expectedRevision:h.service.revision,requestId:randomUUID()})).ok,false);
+ await h.call('reading.inbox',{confirm:true,drafts:false,modelFingerprint:null});
+ const g=h.service.globalRead(),bind={confirm:true,grantId:g.grantId,modelFingerprint:h.service.modelMetadata.fingerprint};
+ for(const p of [{scope:'group',delivery:'auto'},{scope:'direct',delivery:'other'},{scope:'both',delivery:'auto',enabled:true}])await invalid('agent.replies',p);
+ await invalid('agent.drafts',{...bind,modelFingerprint:'b'.repeat(64)});
+ await invalid('agent.drafts',{...bind,confirm:false});
+ await h.call('reading.revoke',{grantId:g.grantId});await invalid('agent.drafts',bind);
+ assert.equal(h.service.snapshot().agent.enabled,false);assert.equal(h.effects.sends,0);assert.equal(h.models.length,0);
+});

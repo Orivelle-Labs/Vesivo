@@ -484,18 +484,12 @@ async fn vesivo_call(
         let result = s.model.cancel_credential_check(&p.check_request_id);
         return json!({"requestId":id,"revision":s.worker.revision.load(Ordering::SeqCst),"ok":true,"data":result});
     }
-    if request.method == "connection.authDiagnostics" {
-        // Validated trusted-main request; this is an in-memory read only. Do
-        // not enter worker.call/native.bump, model metadata, or a receipt path.
-        let (revision, diagnostics) = s.worker.auth_navigation_diagnostics();
-        return json!({"requestId":id,"revision":revision,"ok":true,"data":diagnostics});
-    }
     if [
         "model.save",
         "model.saveChatGPT",
         "model.delete",
         "agent.policy.save",
-        "agent.policy.default",
+        "agent.drafts",
         "agent.policy.inherit",
         "reading.inbox",
         "reading.grant",
@@ -521,6 +515,7 @@ async fn vesivo_call(
     if s.sleeping.load(Ordering::SeqCst)
         && [
             "reading.inbox",
+            "agent.drafts",
             "reading.run",
             "model.test",
             "model.credential.check",

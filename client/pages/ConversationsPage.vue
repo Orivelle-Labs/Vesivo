@@ -55,10 +55,11 @@ const subtitle = computed(() => {
   if (chat.value.paused) return '会话已暂停';
   if (taken.value) return policy.value?.autoUntil ? '本人已回复 · 暂缓起草' : '我来处理';
   if (!chat.value.actions.read_context) return '未开启读取';
-  if (!policy.value?.enabled || !policy.value.actions.includes('reply')) return '仅收集';
+  if (!client.inReplyScope(chat.value.chatType) || !policy.value?.enabled || !policy.value.actions.includes('reply')) return '仅收集';
+  if (client.replies.delivery === 'auto') return group.value ? '仅在 @ 我时自动回复' : '自动发送';
   return group.value ? '仅在 @ 我时起草' : '发送前逐条确认';
 });
-const collectingAllowed = computed(() => client.snapshot?.readGrants.some(g => g.decision==='allowed' && (g.expiresAtMs===null||g.expiresAtMs>client.now) && g.scope==='global'));
+const collectingAllowed = computed(() => !!client.globalRead);
 const empty = computed(() => !client.feishuReady ? '连接飞书后收取消息' : keyword.value ? '未找到会话'
   : tab.value === '待处理' ? '暂无待处理消息' : tab.value === '已处理' ? '暂无处理记录' : client.syncingChats ? '正在同步…' : '暂无新动态');
 
@@ -139,7 +140,6 @@ function markSeen() {
     <section class="vc-list">
       <div class="list-title" data-tauri-drag-region>
         <h1 data-tauri-drag-region>会话</h1>
-        <button class="plain manage" @click="client.conversationPanel={kind:'directory'}"><Icon name="book"/>管理</button>
       </div>
       <label class="searchbar">
         <Icon name="search"/>
@@ -218,6 +218,7 @@ function markSeen() {
         </div>
       </template>
       <div v-else class="empty" data-tauri-drag-region>
+        <button v-if="client.feishuReady" class="icon empty-settings" title="会话设置" aria-label="会话设置" @click="client.conversationPanel={kind:'directory'}"><Icon name="settings"/></button>
         <Icon name="messages"/>{{active?'会话不可用':empty}}
         <ApprovalCard v-if="approval" :key="active.key" :approval="approval"/>
         <button v-if="client.feishuReady && !collectingAllowed" class="primary" @click="client.conversationPanel={kind:'inbox'}">开启自动收信</button>

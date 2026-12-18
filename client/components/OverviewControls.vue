@@ -6,18 +6,17 @@ import { useClientStore } from '../stores/client';
 
 const client = useClientStore();
 const router = useRouter();
-const grant = computed(() => client.snapshot?.readGrants?.find(g => g.scope === 'global'
-  && g.decision === 'allowed' && (g.expiresAtMs === null || g.expiresAtMs > client.now)));
+const grant = computed(() => client.globalRead);
 const collecting = computed(() => grant.value?.automatic === true && !grant.value.collectionPaused);
 const enabled = computed(() => !!client.snapshot?.agent.enabled);
 const locked = computed(() => client.busy || client.snapshot?.runtime.sleeping);
 function manage() {
-  client.conversationPanel = {kind:'global'};
+  client.error = null;
+  client.conversationPanel = {kind:'agent'};
 }
 async function switchCollection() {
   const g = grant.value;
-  if (!g) { client.conversationPanel = {kind:'inbox'}; return; }
-  if (!g.automatic) { manage(); return; }
+  if (!g?.automatic) { client.conversationPanel = {kind:'inbox'}; return; }
   const paused = collecting.value;
   if (await client.call('reading.pause', {grantId:g.grantId, paused}))
     client.notify(paused ? '自动收集已暂停。' : '已恢复收信。');
@@ -26,9 +25,12 @@ async function switchAgent() {
   const start = !enabled.value;
   if (start) {
     if (!client.modelReady) { await router.push('/settings'); client.notify('请先连接模型。'); return; }
-    const agent = client.snapshot?.agent;
-    if (!agent?.defaultPolicy && !agent?.policies.some(p => p.enabled && !p.revoked)) {
-      client.conversationPanel = {kind:grant.value ? 'global' : 'inbox'};
+    const policy = client.snapshot?.agent.defaultPolicy;
+    const current = policy?.enabled && policy.modelConsent && policy.modelFingerprint === client.snapshot?.model?.fingerprint
+      && (policy.expiresAtMs === null || policy.expiresAtMs > client.now) && policy.readGrantId === grant.value?.grantId;
+    const custom = client.snapshot?.agent.policies.some(p => !p.inherited && p.enabled && !p.revoked && !p.readBlocked);
+    if (!current && (grant.value?.automatic || !custom)) {
+      client.conversationPanel = {kind:'drafts'};
       return;
     }
   }
@@ -50,7 +52,7 @@ async function switchAgent() {
       <button role="switch" :aria-checked="enabled" :title="enabled ? '暂停处理' : !client.modelReady ? '核对模型' : '继续处理'"
         :disabled="locked" @click="switchAgent"><Icon name="sparkle"/>自主代理<i aria-hidden="true"/></button>
     </template>
-    <button v-if="client.feishuReady" class="manage" aria-haspopup="dialog" title="收集与处理" @click="manage">
+    <button v-if="client.feishuReady" class="manage" aria-haspopup="dialog" title="自主代理设置" @click="manage">
       <Icon name="settings"/>管理
     </button>
   </div>

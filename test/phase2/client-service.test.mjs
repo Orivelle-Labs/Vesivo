@@ -1,3 +1,4 @@
+import { legacyGrant } from './legacy-defaults.mjs';
 import { syntheticRuntimeEnvironment } from '../phase4/backend/owned-runtime-fixture.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -506,7 +507,8 @@ test('one global grant follows discovery and exclusions, without implicit reads 
   for(const invalid of [{scope:undefined},{scope:'chat'},{scope:'unknown'},{chatIds:[CHAT]},{maxWindowsPerChat:0}]){
     assert.equal((await h.call('reading.grant',{...input,...invalid})).ok,false);
   }
-  await h.pass('reading.grant',input);
+  assert.equal((await h.call('reading.grant',input)).ok,false,'new arbitrary global reads are no longer accepted');
+  legacyGrant(h.service,input);
   assert.deepEqual(h.service.grants()[0].chatIds,[CHAT]);
   await h.discover('group');
   const grantId=h.service.grants()[0].grantId;
@@ -530,7 +532,7 @@ test('one global grant follows discovery and exclusions, without implicit reads 
   assert.equal(h.service.grants()[0].usage.find(u=>u.chatId===CHAT).windowsUsed,1);
   assert.equal((await read(CHAT)).ok,false,'cooldown must survive re-inclusion and restart');
   h.advance(2000);assert.equal((await read(CHAT)).ok,true);
-  await h.pass('reading.grant',{...input,expiresAtMs:h.now()+900000});
+  legacyGrant(h.service,{...input,expiresAtMs:h.now()+900000});
   const replacement=h.service.grants()[0];
   assert.notEqual(replacement.grantId,grantId);
   assert.equal(replacement.usage.find(u=>u.chatId===CHAT).windowsUsed,2);
@@ -545,7 +547,7 @@ test('one global grant follows discovery and exclusions, without implicit reads 
 test('global reads never override local refusal, expired custom scope or another account',async t=>{
   const h=await harness(t),group=syntheticChats[1].chatId;
   await h.ready();await h.discover('group');const legacy=await h.grant();
-  await h.pass('reading.grant',globalRead(h));
+  legacyGrant(h.service,globalRead(h));
   const global=h.service.grants()[0];
   assert.deepEqual(global.chatIds,[group]);
   const read=(grantId,chatId)=>h.call('reading.run',{grantId,chatId});
@@ -573,7 +575,7 @@ test('global grant covers more than 50 chats and validates every later page agai
   const h=await harness(t,{onRead:async()=>{started.resolve();await finish.promise;return ok({items:[],hasMore:true,nextPageToken:'next'});}});
   await h.connect();
   h.service.adapter.listChats=async()=>ok({items:Array.from({length:700},(_,i)=>({...syntheticChats[1],chatId:'oc_group_'+i})),hasMore:false});
-  await h.discover('group');await h.pass('runtime.pause',{paused:false});await h.pass('reading.grant',globalRead(h));
+  await h.discover('group');await h.pass('runtime.pause',{paused:false});legacyGrant(h.service,globalRead(h));
   const g=h.service.grants()[0];assert.equal(g.chatIds.length,700);
   const run=h.call('reading.run',{grantId:g.grantId,chatId:'oc_group_699'});
   await started.promise;await h.pass('reading.revoke',{grantId:g.grantId});finish.resolve();

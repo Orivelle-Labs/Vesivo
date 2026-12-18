@@ -20,7 +20,7 @@ export const FIELDS={
  'memory.samples':['sampleIds','confirm'],'memory.manage':['memoryId','action'],
  'agent.configure':['enabled'],'agent.budget.save':['budget'],
  'agent.policy.save':['chatId','enabled','expiresAtMs','readGrantId','modelConsent','actions','documentIds','documentSources','disclosureDocumentIds','calendarId','attendeeIds','budget'],
- 'agent.policy.default':['enabled','expiresAtMs','readGrantId','modelConsent','actions','documentIds','documentSources','disclosureDocumentIds','calendarId','attendeeIds','budget'],
+ 'agent.replies':['scope','delivery'],'agent.drafts':['grantId','modelFingerprint','confirm'],
  'agent.policy.inherit':['chatId'],
  'agent.policy.revoke':['policyId'],'agent.takeover':['chatId','takenOver'],
  'tasks.capture':['chatId','messageId','title'],

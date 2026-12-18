@@ -12,7 +12,7 @@ defineEmits<{ 'update:open': [value: boolean] }>();
       <summary>安装与首次使用</summary>
       <p>核对来源、摘要和证书指纹。应用损坏或核对不符时，请停止安装。</p>
       <p>打开 DMG，将 Vesivo 拖入「应用程序」后打开。macOS 15 尚未实测。</p>
-      <p>在「会话」设置全局读取和自动执行策略。特殊会话可单独设置或排除。启用代理前请连接模型。</p>
+      <p>在「概览」开启自动收集，连接模型后可开启自主代理。点会话右上角的齿轮可单独设置或排除。</p>
     </details>
     <details v-if="selfSigned" class="vs-storage-details">
       <summary>自签名与证书</summary>
@@ -39,8 +39,8 @@ defineEmits<{ 'update:open': [value: boolean] }>();
     </details>
     <details class="vs-storage-details">
       <summary>委托、接管与预算</summary>
-      <p>会话默认显示新动态，可搜索或排除已有会话。回复与跟进逐条确认，修改稿可在发送核验后复盘。请核对资料接收人、日历、参会人、期限和预算。</p>
-      <p>在「概览」分别开关自动收集和自主代理。暂停处理仍可收信，暂停收集保留原授权。在「管理」里选择「全部停止」可暂停两者。「我来处理」只接管当前会话。已发出的操作可能无法撤回。结果未知时先「核对已有结果」，避免重复发送或邀请。</p>
+      <p>在「概览 → 管理」设置回复范围和发送方式。默认逐条确认。开启自动发送后，只自动回复范围内的新消息。已有草稿、资料引用和主动跟进仍需确认。</p>
+      <p>在「概览」分别开关自动收集和自主代理。暂停处理仍可收信，暂停收集保留原授权。「我来处理」只接管当前会话。已发出的操作可能无法撤回。结果未知时先「核对已有结果」，避免重复发送或邀请。</p>
       <p>ChatGPT 达到 token 阈值后停止下一轮，单轮可能超出。用量不明时额度继续冻结。暂停、修改策略或升级不会重置用量或解除冻结。</p>
     </details>
     <details class="vs-storage-details">
@@ -49,7 +49,7 @@ defineEmits<{ 'update:open': [value: boolean] }>();
     </details>
     <details class="vs-storage-details">
       <summary>手动升级、备份与恢复</summary>
-      <p>先全部停止，核对待处理结果并退出 Vesivo。保留旧版应用，在访达中备份整个 <code>~/Library/Application Support/Vesivo</code> 目录。</p>
+      <p>先暂停收集和处理，核对待处理结果并退出 Vesivo。保留旧版应用，在访达中备份整个 <code>~/Library/Application Support/Vesivo</code> 目录。</p>
       <p>备份含登录信息和加密凭据，请妥善保管。API 钥匙串需另行管理。</p>
       <p>打开新版 DMG，替换「应用程序」中的 Vesivo。升级后重新核对连接、权限和冻结额度。</p>
       <p>升级失败时保留完整备份。回退前先退出，同时恢复旧版应用和匹配的备份。请勿用旧版打开新版数据库。</p>

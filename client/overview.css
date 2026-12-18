@@ -11,13 +11,16 @@
 #vesivo-ui .vo :is(button,a) {display:inline-flex;align-items:center;justify-content:center;gap:7px;border-radius:7px;white-space:nowrap;user-select:none;transition:background .14s,color .14s}
 #vesivo-ui .vo :is(button:enabled,a):hover {color:var(--strong);background:var(--mist)}
 #vesivo-ui .vo :is(a,.bin):focus-visible {outline:2px solid var(--blue);outline-offset:1px}
-#vesivo-ui .vo header {overflow:clip;overflow-clip-margin:14px}
-#vesivo-ui .vo .scene {background:url('./assets/overview-lake.svg') right center / 100% 100% no-repeat}
+#vesivo-ui .vo .scene {
+  position:absolute;pointer-events:none;inset:0 0 0 auto;width:min(78%,988px);
+  background:url('./assets/overview-lake.svg') right center / 100% 100% no-repeat;
+  mask-image:linear-gradient(to bottom,#000 65%,rgba(0,0,0,.82) 79%,rgba(0,0,0,.2) 93%,transparent 99%);
+}
 #vesivo-ui .vo .hello {max-width:calc(100% - var(--pad) * 2)}
-#vesivo-ui .vo h1 {max-width:min(33vw,424px);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#vesivo-ui .vo h1 {display:flex;max-width:min(33vw,424px);white-space:nowrap}
+#vesivo-ui .vo h1 span {overflow:hidden;text-overflow:ellipsis}
 #vesivo-ui .vo .date {white-space:nowrap}
 #vesivo-ui .vo header {height:clamp(134px,18vh,186px);position:relative}
-#vesivo-ui .vo .scene {position:absolute;pointer-events:none;inset:0 0 -14px auto;width:min(78%,988px)}
 #vesivo-ui .vo .hello {position:absolute;left:var(--pad);top:50%;transform:translateY(-49%);z-index:1}
 #vesivo-ui .vo .greeting {display:flex;align-items:center;gap:17px}
 #vesivo-ui .vo .date {display:flex;align-items:center;gap:10px;color:var(--secondary);font-size:13px;font-weight:450;line-height:1.4;margin-top:4px}
@@ -182,7 +185,7 @@
   #vesivo-ui .vo .note .stamp {width:28px;height:28px}
   #vesivo-ui .vo .next {min-height:33px;font-size:11.5px}
   #vesivo-ui .vo .notes {gap:1px;padding-bottom:3px}
-  #vesivo-ui .vo .scene {inset:0 0 -8px auto;width:min(68%,675px)}
+  #vesivo-ui .vo .scene {width:min(68%,675px)}
 }
 
 #vesivo-ui .vo .copy strong>span:first-child {min-width:0;overflow:hidden;text-overflow:ellipsis}
@@ -225,13 +228,8 @@
 :root[data-vs-theme="dark"] #vesivo-ui .vo .controls [role=switch] i {background:#596673}
 :root[data-vs-theme="dark"] #vesivo-ui .vo .controls [aria-checked=true] i {background:#5288be}
 
-#vesivo-ui .vo-setting {padding:16px 0;gap:16px}
-#vesivo-ui .vo-setting+.vo-setting {border-top:1px solid var(--line)}
-#vesivo-ui .vo-setting strong {font-size:14px}
-#vesivo-ui .vo-setting p {font-size:13px;color:var(--secondary);margin-top:4px}
-#vesivo-ui .vo-rules {display:grid;gap:10px;background:var(--vs-blue-tint);border-radius:10px;padding:13px 15px}
-#vesivo-ui .vo-rules div {display:flex;align-items:center;justify-content:space-between;color:var(--secondary)}
-#vesivo-ui .vo-rules span {color:var(--ink);font-weight:500}
-#vesivo-ui .vo-edit {margin-top:12px}
-#vesivo-ui .vs-reka-dialog:has(.vo-setting):not(.vs-dialog-wide) {max-width:510px}
-#vesivo-ui .vo-runtime-actions {justify-content:flex-end;border-top:1px solid var(--line);padding-top:15px}
+#vesivo-ui .vs-reka-dialog:has(.vo-agent) {max-width:448px}
+#vesivo-ui .vo-agent label {display:grid;grid-template-columns:1fr minmax(178px,55%);gap:12px;align-items:center;font-size:14px;padding:12px 0}
+#vesivo-ui .vo-agent :is(.vs-input,.vs-button) {font-size:13px}
+#vesivo-ui .vo-agent label+label {border-top:1px solid var(--vs-line)}
+#vesivo-ui .vo-agent .vs-form-actions {justify-content:flex-end;margin-top:12px}

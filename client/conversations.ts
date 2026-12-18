@@ -2,7 +2,7 @@ import type { AgentApproval, AgentTask } from '../shared/agent';
 import type { Chat } from '../shared/ipc';
 
 export type ConversationTab = '待处理' | '新动态' | '已处理';
-export type ConversationPanel = { kind: 'directory' | 'global' | 'inbox'; chatId?: string };
+export type ConversationPanel = { kind: 'directory' | 'agent' | 'inbox' | 'drafts'; chatId?: string };
 export type ConversationItem = {
   key: string; chatId: string; time: number; summary: string;
   task?: AgentTask; approval?: AgentApproval; senderName?: string; mentionedMe?: boolean;

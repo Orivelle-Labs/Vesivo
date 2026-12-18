@@ -4,6 +4,7 @@ import { RouterLink, RouterView, useRoute } from 'vue-router';
 import Icon from './components/Icon.vue';
 import ConversationAvatar from './components/ConversationAvatar.vue';
 import ConversationManager from './pages/ConversationManager.vue';
+import AgentDialog from './components/AgentDialog.vue';
 import ConnectionDialog from './components/ConnectionDialog.vue';
 import { useClientStore } from './stores/client';
 
@@ -62,7 +63,8 @@ onBeforeUnmount(() => { systemTheme.removeEventListener('change', applyAppearanc
           </div>
         </footer>
       </div>
-      <ConversationManager v-if="client.conversationPanel" />
+      <ConversationManager v-if="client.conversationPanel?.kind === 'directory'" />
+      <AgentDialog v-else-if="client.conversationPanel" :key="client.conversationPanel.kind" />
       <ConnectionDialog />
     </div>
   </div>
