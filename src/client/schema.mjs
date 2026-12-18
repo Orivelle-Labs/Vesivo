@@ -14,6 +14,7 @@ export const FIELDS={
  'runtime.pause':['paused'],'preferences.save':['appearance','defaultMarker'],'data.messages':['chatId','offset','limit'],'data.operations':['offset','limit'],'data.deleteBodies':empty,'data.clearConfiguration':['confirm'],'data.eraseAll':['confirm'],
  'runtime.sleep':empty,'runtime.wake':empty,'runtime.shutdown':empty,'native.bump':empty,
  'native.modelChanged':['model'],
+ 'agent.learnNow':['modelFingerprint'],
  'agent.learning':['enabled','hour','weekDay','monthDay','limit','modelFingerprint'],
  'memory.samples':['sampleIds','confirm'],'memory.manage':['memoryId','action'],
  'agent.configure':['enabled'],'agent.budget.save':['budget'],

@@ -15,7 +15,7 @@ export const canListChats = (snapshot: ClientSnapshot | null | undefined) => own
   && snapshot?.connection?.identityState === 'verified' && snapshot.connection.scopeGranted?.includes('im:chat:read') === true
   && snapshot.runtime.sleeping === false;
 export const configuredModelReady = (snapshot: ClientSnapshot | null | undefined) => modelReady(snapshot?.model)
-  && (snapshot?.model?.protocol !== 'codex-app-server' || externalProfileReady(snapshot));
+  && (snapshot?.model?.protocol === 'openai-chat-completions' || externalProfileReady(snapshot));
 export const canRunAgent = (snapshot: ClientSnapshot | null | undefined) => feishuReady(snapshot) && configuredModelReady(snapshot);
 export const canResumeTask = (snapshot: ClientSnapshot | null | undefined, taskId: string) => feishuReady(snapshot)
   && (snapshot?.agent.tasks.find(task => task.taskId === taskId)?.status === 'unknown' || configuredModelReady(snapshot));
@@ -27,7 +27,7 @@ export function externalActionBlock<M extends ProductMethod>(snapshot: ClientSna
   const connection = '请重新连接本人飞书，旧共享登录和配置不会迁入。';
   if (method === 'model.codex.detect' || method === 'model.codex.login.cancel') return null;
   if (method.startsWith('model.codex.') || method === 'model.saveCodex') return externalProfileReady(snapshot) ? null : environment;
-  if (method === 'model.test' && snapshot?.model?.protocol === 'codex-app-server') return configuredModelReady(snapshot) ? null : '请先核对并保存 Codex 本机鉴权与独立规则。';
+  if (method === 'model.test' && snapshot?.model && snapshot.model.protocol !== 'openai-chat-completions') return configuredModelReady(snapshot) ? null : '请先核对并保存 Codex CLI 配置。';
   if (method === 'connection.prepare') return externalProfileReady(snapshot) ? null : environment;
   if (method === 'connection.cancel') return canCancelFeishuConnection(snapshot) ? null : connection;
   if (['connection.start', 'connection.authorizeTools', 'connection.openBrowser', 'connection.complete', 'connection.confirmIdentity'].includes(method)) return ownedFeishuProfile(snapshot) ? null : connection;
@@ -35,7 +35,7 @@ export function externalActionBlock<M extends ProductMethod>(snapshot: ClientSna
   if (['reading.inbox', 'reading.grant', 'reading.run', 'documents.resolveWiki', 'agent.policy.inherit'].includes(method)) return feishuReady(snapshot) ? null : connection;
   if (method === 'chats.update' && !(p.selected === false || p.paused === true || ['denied', 'revoked'].includes(String(p.decision)))) return feishuReady(snapshot) ? null : connection;
   if (method === 'runtime.pause' && p.paused === false) return feishuReady(snapshot) ? null : connection;
-  const resumes = method === 'agent.configure' && p.enabled === true
+  const resumes = method === 'agent.learnNow' || method === 'agent.configure' && p.enabled === true
     || (method === 'agent.policy.save' || method === 'agent.policy.default') && p.enabled === true || method === 'approvals.decide' && p.decision === 'approve'
     || method === 'agent.takeover' && p.takenOver === false;
   if (resumes) return canRunAgent(snapshot) ? null : '请先检查飞书和模型连接。已用及冻结额度保留。';

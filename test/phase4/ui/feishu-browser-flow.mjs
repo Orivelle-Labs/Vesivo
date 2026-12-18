@@ -443,11 +443,15 @@ try {
   await cycle();await cycle();
   assert.ok(service.store().listMessages('oc_fixture').some(m=>m.messageId==='om_manual'));
   assert.equal(service.snapshot().data.workCount,0);assert.equal(modelRequests.length,6);
-  clock+=3600000;await click('继续处理');
+  assert.ok(await button('立即学习').isDisabled());
+  await click('继续处理');
+  await click('立即学习');
   await until(()=>service.snapshot().agent.learning.last?.count===1);
   await page.getByText('先给判断，再给时间。',{exact:true}).waitFor();
   await click('确认采用');await until(()=>service.snapshot().agent.memories.some(m=>m.source.type==='scheduled'&&m.trust==='owner'));
   assert.equal(modelRequests.length,7);
+  assert.ok(service.snapshot().agent.tasks.some(t=>t.learning?.manual===true));
+  clock+=3600000;await cycle();assert.equal(modelRequests.length,7);
   await nav('任务');await page.locator('.vs-task-choice').filter({hasText:'报告'}).click();
   await page.getByText('可以，我明天把报告给你。',{exact:true}).waitFor();
   assert.equal(await page.locator('.vs-task-choice').count(),1);

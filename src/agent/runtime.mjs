@@ -143,15 +143,29 @@ export class AgentRuntime {
     WHERE status<>'completed' OR json_extract(usage_json,'$.known')=0 GROUP BY policy_id`).all().map(r=>[r.policy_id,r.n]));
   const policies=this.storage.policies(account).map(p=>this.#policyView(p,missing.get(p.policyId)??0)),all=this.storage.tasks(account);const running=all.filter(t=>t.status==='running');const tasks=[...running,...all.reverse().filter(t=>t.status!=='running')].slice(0,100).map(t=>this.#taskView(t));
   const approvals=this.storage.approvals(account).filter(a=>a.status==='pending'||a.status==='approved').map(a=>a.expiresAtMs<=this.now()?{...a,status:'expired'}:a);
-  const enabled=this.storage.get('enabled',false);return {learning:this.journal.view(c),workCount:all.filter(isWork).length,defaultPolicy:this.defaultPolicy(account),enabled,status:this.closed?'stopped':c.sleeping?'sleeping':c.paused||!enabled||this.stopRequested||!modelReady(c.model)?'paused':this.active?'running':'idle',modelFingerprint:c.model?.fingerprint??null,budget:this.storage.get('budget',DEFAULT_BUDGET),policies,tasks,memories:this.storage.memories(account).slice(0,100),approvals};
+  const learning=this.journal.view(c);
+  learning.running=!!this.manualBatch||running.some(t=>t.learning);
+  const latest=all.filter(t=>t.learning&&t.learning.generation===learning.generation).sort((a,b)=>b.updatedAtMs-a.updatedAtMs)[0];
+  if(latest?.status==='waiting_owner')learning.error=latest.reason;
+  const enabled=this.storage.get('enabled',false);return {learning,workCount:all.filter(isWork).length,defaultPolicy:this.defaultPolicy(account),enabled,status:this.closed?'stopped':c.sleeping?'sleeping':c.paused||!enabled||this.stopRequested||!modelReady(c.model)?'paused':this.active?'running':'idle',modelFingerprint:c.model?.fingerprint??null,budget:this.storage.get('budget',DEFAULT_BUDGET),policies,tasks,memories:this.storage.memories(account).slice(0,100),approvals};
  }
  async handle(method,params) {
   if(this.closed)fail('process','代理运行时已关闭。');
   switch(method) {
+   case 'agent.learnNow':{
+    fields(params,['modelFingerprint']);
+    const c=this.#ownerAccount();
+    if(c.paused||c.sleeping||!this.storage.get('enabled',false)||!modelReady(c.model)||params.modelFingerprint!==c.model.fingerprint)fail('permission','请先核对模型并恢复处理。');
+    if(this.manualBatch||this.storage.tasks(c.accountKey).some(t=>t.learning&&t.status==='running'))fail('conflict','正在总结。');
+    // Bind one batch now. Never carry it across a pause or a consent change.
+    const batch=this.journal.next(c,true);
+    if(!batch)fail('permission','暂无获准总结的样本或今日额度已用完。');
+    this.manualBatch={...batch,accountKey:c.accountKey};break;
+   }
    case 'agent.learning':{
     const c=params.enabled?this.#ownerAccount():this.#localOwnerAccount();
     this.storage.transaction(()=>{
-     this.journal.configure(c,params);
+     this.journal.configure(c,params);this.manualBatch=null;
      for(const t of this.storage.tasks(c.accountKey))if(t.learning&&!finalStates.has(t.status)){
       this.#abortTask(t.taskId);t.status='cancelled';this.storage.saveTask(t);
      }
@@ -681,10 +695,13 @@ export class AgentRuntime {
    if(!continuing())break;
   }
   if(!continuing())return;
-  const next=this.journal.next(c);
+  const manual=this.manualBatch;
+  this.manualBatch=null;
+  const next=manual??this.journal.next(c);
+  if(manual&&(manual.accountKey!==c.accountKey||manual.learning.generation!==this.journal.config(c.accountKey).generation||this.journal.usage(c.accountKey)>=this.journal.config(c.accountKey).limit)){this.#changed();return;}
   if(next){
    const job=this.storage.transaction(()=>{
-    const item=this.#newTask({chatId:next.chatId,businessKey:next.key,title:'定期总结',instruction:'',completionCriteria:'',source:{type:'message',messageIds:[]}});
+    const item=this.#newTask({chatId:next.chatId,businessKey:next.key,title:manual?'手动总结':'定期总结',instruction:'',completionCriteria:'',source:{type:'message',messageIds:[]}});
     item.learning=next.learning;return this.storage.saveTask(item);
    });
    await this.#run(job.taskId);
@@ -956,7 +973,7 @@ export class AgentRuntime {
   }finally{this.controllers.delete(task.taskId);}
  }
  #await(promise,signal) {if(signal?.aborted)return Promise.reject(new AgentError('process','活动已取消。'));return new Promise((resolve,reject)=>{const abort=()=>{signal.removeEventListener('abort',abort);reject(new AgentError('process','活动已取消。'));};signal.addEventListener('abort',abort,{once:true});Promise.resolve(promise).then(value=>{signal.removeEventListener('abort',abort);resolve(value);},error=>{signal.removeEventListener('abort',abort);reject(error);});});}
- stop(){clearTimeout(this.learningTimer);this.generation++;this.stopRequested=true;this.requested=false;clearTimeout(this.timer);this.timer=null;for(const c of this.controllers.values())c.abort();}
+ stop(){this.manualBatch=null;clearTimeout(this.learningTimer);this.generation++;this.stopRequested=true;this.requested=false;clearTimeout(this.timer);this.timer=null;for(const c of this.controllers.values())c.abort();}
  async settle(){await this.active;await Promise.allSettled([...this.pending]);}
  deleteBodies() {
   this.stop();this.storage.transaction(()=>{

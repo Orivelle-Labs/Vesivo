@@ -151,9 +151,50 @@ struct Operations {
 struct Confirm {
     confirm: String,
 }
+#[derive(Clone, Default, PartialEq, Eq, serde::Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct ModelRoutes {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reply: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub task: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub review: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub learning: Option<String>,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ModelPurpose {
+    Default,
+    Reply,
+    Task,
+    Review,
+    Learning,
+}
+impl ModelRoutes {
+    pub fn iter(&self) -> impl Iterator<Item = &str> {
+        [&self.reply, &self.task, &self.review, &self.learning]
+            .into_iter()
+            .filter_map(|v| v.as_deref())
+    }
+    pub fn valid(&self) -> bool {
+        self.iter().all(crate::codex::valid_model)
+    }
+    pub fn select(self, purpose: ModelPurpose) -> Option<String> {
+        match purpose {
+            ModelPurpose::Default => None,
+            ModelPurpose::Reply => self.reply,
+            ModelPurpose::Task => self.task,
+            ModelPurpose::Review => self.review,
+            ModelPurpose::Learning => self.learning,
+        }
+    }
+}
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ModelSave {
+    #[serde(default)]
+    pub models: ModelRoutes,
     pub protocol: String,
     pub endpoint: String,
     pub model: String,
@@ -195,6 +236,8 @@ pub struct CodexLoginAttempt {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct CodexSave {
+    #[serde(default)]
+    pub models: ModelRoutes,
     pub inspection_id: String,
     pub model: String,
     pub accept_local_instructions: bool,
@@ -301,6 +344,14 @@ fn wiki_source(source: &str) -> bool {
 }
 fn validate_agent(method: &str, p: &Value) -> NativeResult<()> {
     match method {
+        "agent.learnNow" => {
+            fields(p, &["modelFingerprint"])?;
+            ensure(
+                p["modelFingerprint"]
+                    .as_str()
+                    .is_some_and(|s| s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit())),
+            )?;
+        }
         "agent.learning" => {
             fields(p, &["enabled","hour","weekDay","monthDay","limit","modelFingerprint"])?;
             ensure(p["enabled"].is_boolean()
@@ -714,7 +765,9 @@ pub fn validate_request(r: &ProductRequest) -> NativeResult<()> {
         "model.save" => {
             let p: ModelSave = decode(&r.params)?;
             ensure(
-                p.protocol == "openai-chat-completions"
+                (p.protocol == "openai-chat-completions"
+                    || p.protocol == "codex-cli" && crate::codex::valid_model(&p.model))
+                    && p.models.valid()
                     && !p.model.trim().is_empty()
                     && p.model.len() <= 256
                     && !p.model.chars().any(char::is_control)
@@ -763,6 +816,7 @@ pub fn validate_request(r: &ProductRequest) -> NativeResult<()> {
             ensure(
                 uuid::Uuid::parse_str(&p.inspection_id).is_ok()
                     && p.accept_local_instructions
+                    && p.models.valid()
                     && crate::codex::valid_model(&p.model),
             )?;
         }
@@ -975,20 +1029,59 @@ mod tests {
         assert!(!valid("chats.discover", json!({"chatType":"group","recent":"yes"})));
         assert!(valid("chats.seen", json!({"chatId":"oc_x","activityId":"event-1"})));
         assert!(!valid("chats.seen", json!({"chatId":"oc_x"})));
-        assert!(valid("tasks.capture",json!({"chatId":"oc_work","messageId":"om_incoming","title":"约时间"})));
-        assert!(!valid("tasks.capture",json!({"chatId":"oc_work","messageId":"om_incoming","title":""})));
-        assert!(valid("tasks.inbox",json!({"taskId":"work1","version":2,"action":"redraft","note":""})));
-        assert!(!valid("tasks.inbox",json!({"taskId":"work1","version":2,"action":"redraft","note":"send"})));
-        assert!(valid("tasks.capture",json!({"chatId":"oc_work","messageId":"om_incoming"})));
-        assert!(!valid("tasks.capture",json!({"chatId":"oc_work","messageId":"om_incoming","text":"forged"})));
-        assert!(valid("tasks.inbox",json!({"taskId":"work1","version":2,"action":"answer","note":"先确认"})));
-        assert!(!valid("tasks.inbox",json!({"taskId":"work1","version":2,"action":"send","note":"草稿"})));
-        let options=json!({"enabled":true,"hour":22,"weekDay":0,"monthDay":1,"limit":5,"modelFingerprint":"d".repeat(64)});
-        assert!(valid("agent.learning",options.clone()));
-        for (key,value) in [("hour",json!(24)),("weekDay",json!(-1)),("monthDay",json!(32)),("limit",json!(0)),("secret",json!(true))] {
-            let mut invalid=options.clone();
-            invalid[key]=value;
-            assert!(!valid("agent.learning",invalid));
+        assert!(valid(
+            "tasks.capture",
+            json!({"chatId":"oc_work","messageId":"om_incoming","title":"约时间"})
+        ));
+        assert!(!valid(
+            "tasks.capture",
+            json!({"chatId":"oc_work","messageId":"om_incoming","title":""})
+        ));
+        assert!(valid(
+            "tasks.inbox",
+            json!({"taskId":"work1","version":2,"action":"redraft","note":""})
+        ));
+        assert!(!valid(
+            "tasks.inbox",
+            json!({"taskId":"work1","version":2,"action":"redraft","note":"send"})
+        ));
+        assert!(valid(
+            "tasks.capture",
+            json!({"chatId":"oc_work","messageId":"om_incoming"})
+        ));
+        assert!(!valid(
+            "tasks.capture",
+            json!({"chatId":"oc_work","messageId":"om_incoming","text":"forged"})
+        ));
+        assert!(valid(
+            "tasks.inbox",
+            json!({"taskId":"work1","version":2,"action":"answer","note":"先确认"})
+        ));
+        assert!(!valid(
+            "tasks.inbox",
+            json!({"taskId":"work1","version":2,"action":"send","note":"草稿"})
+        ));
+        let options = json!({"enabled":true,"hour":22,"weekDay":0,"monthDay":1,"limit":5,"modelFingerprint":"d".repeat(64)});
+        assert!(valid(
+            "agent.learnNow",
+            json!({"modelFingerprint":"a".repeat(64)})
+        ));
+        assert!(!valid(
+            "agent.learnNow",
+            json!({"modelFingerprint":"a".repeat(64),"force":true})
+        ));
+        assert!(!valid("agent.learnNow", json!({})));
+        assert!(valid("agent.learning", options.clone()));
+        for (key, value) in [
+            ("hour", json!(24)),
+            ("weekDay", json!(-1)),
+            ("monthDay", json!(32)),
+            ("limit", json!(0)),
+            ("secret", json!(true)),
+        ] {
+            let mut invalid = options.clone();
+            invalid[key] = value;
+            assert!(!valid("agent.learning", invalid));
         }
         assert!(valid("tasks.review", json!({"taskId":"t1","confirm":true})));
         assert!(!valid("tasks.review", json!({"taskId":"t1","confirm":true,"actual":"invented"})));

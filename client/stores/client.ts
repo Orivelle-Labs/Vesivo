@@ -195,7 +195,7 @@ export const useClientStore = defineStore('client', () => {
       if (accountBound && alias !== snapshot.value?.connection.accountAlias) return undefined;
       if (readsOnly && method !== 'snapshot' && snapshot.value && reply.revision < snapshot.value.revision) return undefined;
       if (!reply.ok) {
-        const codex = method.startsWith('model.codex.') || method === 'model.saveCodex' || method === 'model.test' && snapshot.value?.model?.protocol === 'codex-app-server';
+        const codex = method.startsWith('model.codex.') || method === 'model.saveCodex' || method === 'model.test' && snapshot.value?.model?.protocol !== 'openai-chat-completions';
         error.value = method === 'connection.archivePreparation' && reply.error.kind === 'permission' && archivePreparationRejections.has(reply.error.message)
           ? reply.error.message
           : method.startsWith('model.') && reply.error.kind === 'auth'

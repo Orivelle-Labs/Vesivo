@@ -22,54 +22,6 @@ use std::{
     time::{Duration, Instant},
 };
 
-#[cfg(test)]
-mod tls_stderr {
-    use super::*;
-    pub(super) const LOG_FILTER:&str="off,codex_http_client::custom_ca=warn,codex_http_client::native_roots=warn";
-    const PHRASES:[&[u8];3]=[
-        b"failed to build client while using system root certificates",
-        b"failed to build client after loading custom CA bundle",
-        b"encountered errors while loading native root certificates",
-    ];
-    const MAX:usize=64;
-    const fn prefix(pattern:&[u8])->[usize;MAX] {
-        let mut table=[0;MAX];let mut i=1;let mut n=0;
-        while i<pattern.len(){while n>0&&pattern[i]!=pattern[n]{n=table[n-1];}if pattern[i]==pattern[n]{n+=1;}table[i]=n;i+=1;}table
-    }
-    const PREFIX:[[usize;MAX];3]=[prefix(PHRASES[0]),prefix(PHRASES[1]),prefix(PHRASES[2])];
-    // Numeric prefix positions only: no raw stderr, substring or error body is retained.
-    pub(super) struct Matcher {flags:Arc<std::sync::atomic::AtomicU8>,progress:[usize;3]}
-    impl Matcher {
-        pub(super) fn new(flags:Arc<std::sync::atomic::AtomicU8>)->Self {Self{flags,progress:[0;3]}}
-        pub(super) fn feed(&mut self,chunk:&[u8]) {
-            for byte in chunk {for i in 0..3 {
-                let p=PHRASES[i];let n=&mut self.progress[i];
-                while *n>0&&*byte!=p[*n]{*n=PREFIX[i][*n-1];}
-                if *byte==p[*n]{*n+=1;}
-                if *n==p.len(){self.flags.fetch_or(1<<i,Ordering::SeqCst);*n=PREFIX[i][*n-1];}
-            }}
-        }
-    }
-    #[test]
-    fn warning_matcher_recognizes_chunk_boundaries_without_retaining_error_body() {
-        use crate::codex::readonly_inspection_trace as trace;
-        for (i,phrase) in PHRASES.iter().enumerate() {for split in 0..=phrase.len(){
-            let flags=Arc::new(std::sync::atomic::AtomicU8::new(0));let mut matcher=Matcher::new(Arc::clone(&flags));
-            matcher.feed(b"private-prefix-canary: ");matcher.feed(&phrase[..split]);matcher.feed(&phrase[split..]);matcher.feed(b": private-error-body-canary\n");
-            assert_eq!(flags.load(Ordering::SeqCst),1<<i);
-            let output=serde_json::to_string(&trace::tls_diagnostics(flags.load(Ordering::SeqCst))).unwrap();
-            assert!(!output.contains("private")&&!output.contains(std::str::from_utf8(phrase).unwrap()));
-        }}
-        let flags=Arc::new(std::sync::atomic::AtomicU8::new(0));let mut matcher=Matcher::new(Arc::clone(&flags));
-        matcher.feed(b"failed to build client while using custom root certificates\nprivate-error-body-canary");assert_eq!(flags.load(Ordering::SeqCst),0);
-        for phrase in PHRASES {for byte in phrase {matcher.feed(std::slice::from_ref(byte));}}
-        assert_eq!(flags.load(Ordering::SeqCst),7);
-        assert_eq!(serde_json::to_value(trace::tls_diagnostics(7)).unwrap(),json!(["system_root_client_build_failed","custom_ca_client_build_failed","native_root_load_errors"]));
-        trace::start();assert!(trace::sdk_stderr_flags().is_none());trace::take();
-        assert_eq!(LOG_FILTER,"off,codex_http_client::custom_ca=warn,codex_http_client::native_roots=warn");
-    }
-}
-
 const DEADLINE_MESSAGE: &str = "本机 Codex 已达到本轮时限，未自动重试，已用额度保留。";
 fn deadline_error() -> NativeError {
     NativeError::new("process", DEADLINE_MESSAGE)
@@ -194,10 +146,6 @@ pub(crate) struct Process {
     termination_failed: bool,
     installation: Option<InstallationUse>,
     runtime: Arc<RuntimeFence>,
-    local_auth: Option<crate::codex_auth::Session>,
-    local_login_window: bool,
-    local_login_completed: bool,
-    local_login_updated: bool,
     public_ca: crate::codex_tls::Guard,
 }
 impl Process {
@@ -211,6 +159,29 @@ impl Process {
         installation: Arc<InstallationGuard>,
         runtime: Arc<RuntimeFence>,
     ) -> NativeResult<Self> {
+        Self::spawn_with_key(
+            executable,
+            args,
+            cwd,
+            stop,
+            deadline,
+            sandbox_profile,
+            installation,
+            runtime,
+            None,
+        )
+    }
+    pub(super) fn spawn_with_key(
+        executable: &Path,
+        args: &[String],
+        cwd: &Path,
+        stop: Arc<AtomicBool>,
+        deadline: Instant,
+        sandbox_profile: Option<&str>,
+        installation: Arc<InstallationGuard>,
+        runtime: Arc<RuntimeFence>,
+        api_key: Option<&str>,
+    ) -> NativeResult<Self> {
         let home = installation.home().to_path_buf();
         Self::spawn_owned(
             executable,
@@ -222,6 +193,7 @@ impl Process {
             &home,
             Some(installation),
             runtime,
+            api_key,
         )
     }
     /// Only the pinned SDK's first independent startup may create its own ID.
@@ -246,6 +218,7 @@ impl Process {
             codex_home,
             None,
             runtime,
+            None,
         )
     }
     fn spawn_owned(
@@ -258,6 +231,7 @@ impl Process {
         codex_home: &Path,
         installation: Option<Arc<InstallationGuard>>,
         runtime: Arc<RuntimeFence>,
+        api_key: Option<&str>,
     ) -> NativeResult<Self> {
         check_running(&runtime, &stop, deadline)?;
         let public_ca=crate::codex_tls::Guard::acquire(codex_home)?;
@@ -297,7 +271,13 @@ impl Process {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
         crate::codex_owned::environment(&mut command, codex_home, cwd)?;
-        command.env("CODEX_CA_CERTIFICATE",public_ca.path()).env("SSL_CERT_FILE",public_ca.path());
+        if let Some(key) = api_key {
+            // Never serialize provider credentials into argv, config or logs.
+            command.env("VESIVO_CODEX_API_KEY", key);
+        }
+        command
+            .env("CODEX_CA_CERTIFICATE", public_ca.path())
+            .env("SSL_CERT_FILE", public_ca.path());
         command
             .env("PATH", "/usr/bin:/bin")
             .env("RUST_LOG", "off")
@@ -305,10 +285,6 @@ impl Process {
             // Pinned app-server-transport consumes this marker before starting
             // threads; there is no --remote-control-disabled CLI argument.
             .env("CODEX_INTERNAL_APP_SERVER_REMOTE_CONTROL_DISABLED", "1");
-        #[cfg(test)]
-        let tls_stderr_flags=crate::codex::readonly_inspection_trace::sdk_stderr_flags();
-        #[cfg(test)]
-        if tls_stderr_flags.is_some(){command.env("RUST_LOG",tls_stderr::LOG_FILTER);}
         #[cfg(unix)]
         unsafe {
             command.pre_exec(|| {
@@ -346,10 +322,6 @@ impl Process {
                 termination_failed: false,
                 installation: installation.as_ref().map(|guard| guard.begin_use()),
                 runtime: Arc::clone(&runtime),
-                local_auth: None,
-                local_login_window: false,
-                local_login_completed: false,
-                local_login_updated: false,
                 public_ca,
             })
         })?;
@@ -418,8 +390,6 @@ impl Process {
             .map_err(|_| stopped())?;
         process.readers.push(out);
         let stderr_stop = stop.clone();
-        #[cfg(test)]
-        let mut tls_stderr_matcher=tls_stderr_flags.map(tls_stderr::Matcher::new);
         let err = thread::Builder::new()
             .spawn(move || {
                 let mut stderr = stderr;
@@ -434,7 +404,6 @@ impl Process {
                         stderr_stop.store(true, Ordering::SeqCst);
                         break;
                     }
-                    #[cfg(test)] if let Some(matcher)=tls_stderr_matcher.as_mut(){matcher.feed(&buffer[..n]);}
                 }
                 #[cfg(test)] {use zeroize::Zeroize;buffer.zeroize();}
             })
@@ -443,24 +412,12 @@ impl Process {
         Ok(process)
     }
     pub fn send(&self, id: Option<u64>, method: &str, params: Value) -> NativeResult<()> {
-        let mut value = serde_json::json!({"method":method});
-        value["params"]=params;
+        self.check()?;
+        let mut value = json!({"method":method,"params":params});
         if let Some(id) = id {
             value["id"] = json!(id)
         }
-        self.send_value(&mut value)
-    }
-    fn send_value(&self, value: &mut Value) -> NativeResult<()> {
-        // Secret fields exist only in the bounded private pipe. Wipe both the
-        // transient JSON Strings and the queued serialized buffer on every exit.
-        let encoded = serde_json::to_vec(&value);
-        use zeroize::Zeroize;
-        for parent in ["params", "result"] {
-            for key in ["accessToken", "chatgptAccountId"] {
-                if let Some(Value::String(s))=value.get_mut(parent).and_then(|v|v.get_mut(key)) {s.zeroize();}
-            }
-        }
-        let mut bytes = zeroize::Zeroizing::new(encoded.map_err(|_| invalid())?);
+        let mut bytes = zeroize::Zeroizing::new(serde_json::to_vec(&value).map_err(|_| invalid())?);
         if bytes.len() > 262144 {
             return Err(protocol_error(ProtocolReason::ByteLimit));
         }
@@ -473,79 +430,6 @@ impl Process {
                 .try_send(bytes)
                 .map_err(|_| stopped())
         })
-    }
-    pub(crate) fn start_local_auth(&mut self, source: Arc<dyn crate::codex_auth::TokenSource>) -> NativeResult<()> {
-        self.check()?;
-        #[cfg(test)] crate::codex::readonly_inspection_trace::event(crate::codex::readonly_inspection_trace::Stage::LocalAuthRead,false);
-        let session=crate::codex_auth::Session::open(source)?;
-        self.check()?;
-        session.valid_for(self.deadline.saturating_duration_since(Instant::now()))?;
-        #[cfg(test)] crate::codex::readonly_inspection_trace::event(crate::codex::readonly_inspection_trace::Stage::LocalAuthRead,true);
-        let payload=session.login_payload()?;
-        self.local_auth=Some(session);
-        self.local_login_window=true;
-        let result=self.request(20,"account/login/start",payload)?;
-        if result!=serde_json::json!({"type":"chatgptAuthTokens"}) {return Err(crate::codex_auth::unavailable());}
-        Ok(())
-    }
-    pub(crate) fn close_local_login_window(&mut self) {self.local_login_window=false;}
-    pub(crate) fn recheck_local_auth(&self) -> NativeResult<()> {
-        self.check()?;
-        #[cfg(test)] crate::codex::readonly_inspection_trace::event(crate::codex::readonly_inspection_trace::Stage::SourceRecheck,false);
-        self.local_auth.as_ref().ok_or_else(crate::codex_auth::unavailable)?.recheck()?;
-        #[cfg(test)] crate::codex::readonly_inspection_trace::event(crate::codex::readonly_inspection_trace::Stage::SourceRecheck,true);
-        self.check()
-    }
-    pub(crate) fn local_subject(&self, account:&Value, reread:bool) -> NativeResult<String> {
-        self.check()?;
-        let auth=self.local_auth.as_ref().ok_or_else(crate::codex_auth::unavailable)?;
-        if reread {
-            #[cfg(test)] crate::codex::readonly_inspection_trace::event(crate::codex::readonly_inspection_trace::Stage::SourceRecheck,false);
-            auth.recheck()?;
-            #[cfg(test)] crate::codex::readonly_inspection_trace::event(crate::codex::readonly_inspection_trace::Stage::SourceRecheck,true);
-            self.check()?;
-        }
-        let identity=auth.bind_account(account)?;
-        Ok(crate::codex::digest(&serde_json::to_vec(&(crate::codex::subject(account)?,identity)).map_err(|_| invalid())?))
-    }
-    pub(crate) fn read_local_subject(&mut self, id:u64, reread:bool) -> NativeResult<String> {
-        let account=self.request(id,"account/read",serde_json::json!({"refreshToken":false}))?;
-        self.local_subject(&account,reread)
-    }
-    fn consume_local_auth(&mut self, value:&mut Value) -> NativeResult<bool> {
-        #[cfg(test)] if let Some(method)=value["method"].as_str() {crate::codex::readonly_inspection_trace::notification(method);}
-        if value["method"]=="account/chatgptAuthTokens/refresh" {
-            if value.as_object().is_none_or(|v|v.keys().any(|k|!matches!(k.as_str(),"id"|"method"|"params"|"jsonrpc"))) {return Err(crate::codex_auth::unavailable());}
-            let id=value.get("id").filter(|id|id.as_u64().is_some() || id.as_str().is_some_and(|s|!s.is_empty() && s.len()<=128 && s.bytes().all(|c|c.is_ascii_alphanumeric() || b"-_:".contains(&c)))).cloned().ok_or_else(crate::codex_auth::unavailable)?;
-            self.check()?;
-            let params=value.get_mut("params").map(Value::take).ok_or_else(crate::codex_auth::unavailable)?;
-            let remaining=self.deadline.saturating_duration_since(Instant::now());
-            let result=self.local_auth.as_mut().ok_or_else(crate::codex_auth::unavailable)?.refresh(params,remaining)?;
-            let mut reply=serde_json::json!({"id":id});reply["result"]=result;
-            self.send_value(&mut reply)?;
-            return Ok(true);
-        }
-        if self.local_login_window && value.get("id").is_none() {
-            if value["method"]=="account/login/completed" {
-                let p=&value["params"];
-                #[cfg(test)] crate::codex::readonly_inspection_trace::completion(p,self.local_login_completed);
-                #[cfg(test)] if self.local_login_completed || p["success"]!=true || !p["loginId"].is_null() || !p["error"].is_null() {
-                    use crate::codex::readonly_inspection_trace::{self as trace,AuthRejection as R};
-                    trace::reject(if self.local_login_completed{R::LoginCompletionRepeated}else if p["success"]!=true{R::LoginCompletionNotSuccessful}else if !p["loginId"].is_null(){R::LoginCompletionHasId}else{R::LoginCompletionHasError});
-                }
-                if self.local_login_completed || p["success"]!=true || !p["loginId"].is_null() || !p["error"].is_null() {return Err(crate::codex_auth::unavailable());}
-                self.local_login_completed=true; return Ok(true);
-            }
-            if value["method"]=="account/updated" && value["params"]["reason"].is_null() {
-                #[cfg(test)] if self.local_login_updated || value["params"]["authMode"]!="chatgptAuthTokens" {
-                    use crate::codex::readonly_inspection_trace::{self as trace,AuthRejection as R};
-                    trace::reject(if self.local_login_updated{R::AccountUpdateRepeated}else{R::AccountUpdateMode});
-                }
-                if self.local_login_updated || value["params"]["authMode"]!="chatgptAuthTokens" {return Err(crate::codex_auth::unavailable());}
-                self.local_login_updated=true; return Ok(true);
-            }
-        }
-        Ok(false)
     }
     fn check(&self) -> NativeResult<()> {
         check_running(&self.runtime, &self.stop, self.deadline)
@@ -560,8 +444,7 @@ impl Process {
                 if self.count > MAX_EVENTS {
                     return Err(protocol_error(ProtocolReason::EventLimit));
                 }
-                let mut value=v?;
-                if self.consume_local_auth(&mut value)? {Ok(None)} else {Ok(Some(value))}
+                v.map(Some)
             }
             Err(mpsc::RecvTimeoutError::Timeout) => Ok(None),
             Err(_) => Err(stopped()),
@@ -576,7 +459,6 @@ impl Process {
         }
     }
     pub fn request(&mut self, id: u64, method: &str, params: Value) -> NativeResult<Value> {
-        #[cfg(test)] crate::codex::readonly_inspection_trace::rpc(method,false);
         self.send(Some(id), method, params)?;
         loop {
             if let Some(v) = self.receive(Duration::from_millis(20))? {
@@ -598,7 +480,6 @@ impl Process {
                 if v["id"] != id || v.get("error").is_some() || v.get("result").is_none() {
                     return Err(invalid());
                 }
-                #[cfg(test)] crate::codex::readonly_inspection_trace::rpc(method,true);
                 return Ok(v["result"].clone());
             }
         }

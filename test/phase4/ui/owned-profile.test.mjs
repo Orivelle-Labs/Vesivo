@@ -6,7 +6,7 @@ import { externalActionBlock, externalProfileReady, feishuReady, canRunAgent, ca
 
 const now = 1_800_000_000_000;
 const rules = [{ path: 'builtin:vesivo-codex-instructions:v1', sha256: 'a'.repeat(64) }];
-const codex = { protocol: 'codex-app-server', profile: 'vesivo-isolated-local-auth-v1', authenticationSource: { kind: 'local-codex-auth', readOnly: true }, instructionSources: rules, ready: true, model: 'fixture-model' };
+const codex = { protocol: 'codex-app-server', profile: 'vesivo-cli-oauth-v1', instructionSources: rules, ready: true, model: 'fixture-model' };
 const inspection = { ...codex, installationId: 'fixture-installation', authState: 'chatgpt', compatible: true, inspectionId: 'fixture-proof', expiresAtMs: now + 30000, models: [{ id: 'fixture-model' }] };
 const snapshot = () => ({ runtime: { externalProfile: { profile: 'vesivo-owned-v1', state: 'ready' } }, connection: { profile: 'vesivo-owned-v1', independentStorageAccepted: true, identityState: 'verified', readReady: true }, model: { protocol: 'openai-chat-completions', ready: true }, agent: { tasks: [{ taskId: 'fixture-task', status: 'unknown' }] }, localHistory: { used: 7080, frozen: 6341 } });
 const waiting = (attemptId = 'fixture-attempt') => ({ attemptId, status: 'waiting', expiresAtMs: now + 30000, canOpen: true, reason: null });
@@ -26,7 +26,7 @@ function loginFixture(t, overrides = {}) {
 test('missing or old shared capability cannot become ready or issue external work while local history stays available', () => {
   const s = snapshot(); s.connection.profile = 'reconnect-required'; s.connection.independentStorageAccepted = false; s.connection.sharedStorageAccepted = true; s.model = { ...codex, profile: 'reconnect-required' };
   const before = JSON.stringify(s);
-  assert.equal(feishuReady(s), false); assert.equal(canRunAgent(s), false); assert.equal(modelReady(s.model), false); assert.match(modelStatusLabel(s.model), /本机鉴权/);
+  assert.equal(feishuReady(s), false); assert.equal(canRunAgent(s), false); assert.equal(modelReady(s.model), false); assert.match(modelStatusLabel(s.model), /独立登录/);
   for (const [method, params] of [['connection.start', { mode: 'restore' }], ['connection.openBrowser', {}], ['chats.discover', {}], ['reading.run', {}], ['agent.configure', { enabled: true }], ['runtime.pause', { paused: false }], ['tasks.control', { taskId: 'fixture-task', action: 'resume' }], ['approvals.decide', { decision: 'approve' }]]) assert.ok(externalActionBlock(s, method, params), method);
   for (const [method, params] of [['snapshot', {}], ['data.messages', {}], ['runtime.pause', { paused: true }], ['tasks.control', { action: 'cancel' }], ['approvals.decide', { decision: 'reject' }], ['data.eraseAll', { confirm: 'ERASE_ALL_LOCAL_DATA' }]]) assert.equal(externalActionBlock(s, method, params), null, method);
   assert.equal(JSON.stringify(s), before);

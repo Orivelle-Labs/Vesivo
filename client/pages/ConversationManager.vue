@@ -430,7 +430,7 @@ async function readWindow(grant: ReadGrant, chatId: string) {
       <p class="vs-field-help">新消息保存在本机。优先检查活跃会话，每个会话至少间隔 30 秒，每次最多 100 条。全部停止或退出后停止。</p>
       <label class="vs-consent"><input v-model="drafts" type="checkbox" :disabled="!client.canRunAgent" aria-label="自动起草回复"><span>启用自动起草，发送前逐条确认</span></label>
       <p v-if="!client.canRunAgent" class="vs-field-help">连接模型后可自动起草。</p>
-      <p v-else-if="drafts" class="vs-field-help">将必要的来信、上下文和偏好发给 {{ client.modelLabel }}。使用默认预算，仅起草回复。</p>
+      <p v-else-if="drafts" class="vs-field-help">将必要的来信、上下文和偏好发给 {{ client.snapshot?.model?.models?.reply || client.snapshot?.model?.model }}。使用默认预算，仅起草回复。</p>
       <label class="vs-consent"><input v-model="inboxConfirmed" type="checkbox" aria-label="确认自动收信范围"><span>{{ drafts ? '同意上述读取和模型传输范围' : '同意上述读取范围' }}</span></label>
       <p v-if="client.error" role="alert" class="vs-inline-notice">{{ client.error }}</p>
       <div class="vs-form-actions"><button class="vs-button vs-primary" type="submit" :disabled="!inboxConfirmed || !client.feishuReady || client.busy || (drafts && !client.canRunAgent)">开启 24 小时</button></div>

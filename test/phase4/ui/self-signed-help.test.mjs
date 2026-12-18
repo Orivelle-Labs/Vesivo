@@ -37,13 +37,13 @@ test('version/build and self-signed disclosure are bindings, not fixed release t
   changed.distribution = 'developer-id-notarized-dmg';
   assert.ok(!fixture(t, changed).includes(release.signing.certificateSha256));
 });
-test('help separates SDK file credentials and API Keychain from read-only host Codex authentication', t => {
+test('help separates SDK file credentials and API Keychain from independent Codex CLI authentication', t => {
   const rendered = fixture(t, release);
   for (const phrase of [
     'API', '专用钥匙串', '文件主密钥', '加密凭据', '软件 DPoP', '凭据文件权限 0600', '不使用宿主 Keychain/Secure Enclave 项',
-    'Codex 只读复用本机已有鉴权', '配置、指令、插件和运行目录独立管理', '隔离 SDK 仅在内存中使用访问令牌',
-    '不复制整份宿主鉴权文件', '不使用宿主刷新令牌或代为续期', '不沿用普通浏览器 Cookie', '核对和保存不会调用模型',
-    '清除本地配置', '删除 Vesivo 自有飞书登录、Codex 隔离目录和配置', '本机 Codex 鉴权始终只读', '不改动其他应用的凭据',
+    'Codex CLI 支持官方登录', '兼容 Responses', '直接 API 使用 Chat Completions',
+    '手动学习和定期学习共用模型与额度', '不沿用普通浏览器 Cookie', '保存不调用模型',
+    '清除本地配置', '删除 Vesivo 自有飞书登录、Codex 隔离目录和配置', '不改动其他应用的凭据',
   ]) assert.ok(rendered.includes(phrase), phrase);
   assert.ok(!rendered.includes('官方共享登录不包含在该目录备份中'));
   assert.ok(!rendered.includes('官方 file 登录'));

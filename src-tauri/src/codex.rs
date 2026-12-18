@@ -1,7 +1,6 @@
 //! Version-pinned Codex stdio provider. This module owns every process and consumes all
 //! account/configuration/raw-response data privately. It never executes a proposed tool.
-//! The alpha.13.2 protocol is reviewed against openai/codex commit
-//! ad9d659a8491fc5169a00dcf7b7e6ca8a87adf69; the runtime version remains exact.
+//! Runtime and wire fixtures use the same exact CLI version.
 use crate::protocol::{NativeError, NativeResult};
 use crate::{
     agent_model::{Message, ModelRequest, ToolCall},
@@ -29,73 +28,6 @@ use std::{
 };
 
 pub const VERSION: &str = "0.178.0-alpha.5";
-#[cfg(test)]
-pub(crate) mod readonly_inspection_trace {
-    use super::*;
-    use std::cell::RefCell;
-    #[derive(Clone,Copy,PartialEq,Serialize)]
-    #[serde(rename_all="snake_case")]
-    pub(crate) enum Stage { Entry, InitialCodePin, MachinePolicy, OwnedBootstrap, BootstrapCodePin, CodeBinding, StartupOutput, Initialize, ConfigRead, RequirementsRead, LocalAuthRead, ExternalAuthLogin, AccountRead, ModelList, SourceRecheck, Teardown }
-    #[derive(Clone,Copy,Serialize)]
-    #[serde(rename_all="snake_case")]
-    pub(crate) enum AuthRejection { LoginCompletionRepeated, LoginCompletionNotSuccessful, LoginCompletionHasId, LoginCompletionHasError, AccountUpdateRepeated, AccountUpdateMode, AccountIdentityBinding }
-    #[derive(Clone,Copy,Serialize)]
-    #[serde(rename_all="snake_case")]
-    enum ReportedRoutingError { NotReported, DiscoveryFailed, DiscoveryUnauthorized, DiscoveryTimeout, MissingWorkspace, DuplicateWorkspace, AccountChanged, Unknown }
-    #[derive(Clone,Copy,Serialize)]
-    #[serde(rename_all="snake_case")]
-    pub(crate) enum HttpClientBuildDiagnostic { SystemRootClientBuildFailed, CustomCaClientBuildFailed, NativeRootLoadErrors }
-    pub(crate) fn tls_diagnostics(mask:u8)->Vec<HttpClientBuildDiagnostic> {
-        [(1,HttpClientBuildDiagnostic::SystemRootClientBuildFailed),(2,HttpClientBuildDiagnostic::CustomCaClientBuildFailed),(4,HttpClientBuildDiagnostic::NativeRootLoadErrors)].into_iter().filter_map(|(bit,label)|(mask&bit!=0).then_some(label)).collect()
-    }
-    struct Trace { started:Instant, events:Vec<Value>, active:Vec<Stage>, completedNotifications:u32, updatedNotifications:u32, refreshRequests:u32, authRejection:Option<AuthRejection>, loginCompletion:Option<Value>, accountBinding:Option<Value>, sdkStderrEnabled:bool, tlsFlags:Arc<std::sync::atomic::AtomicU8> }
-    thread_local! {static TRACE:RefCell<Option<Trace>>=const {RefCell::new(None)};}
-    pub(crate) fn start() {
-        TRACE.with(|slot|*slot.borrow_mut()=Some(Trace {started:Instant::now(),events:Vec::new(),active:Vec::new(),completedNotifications:0,updatedNotifications:0,refreshRequests:0,authRejection:None,loginCompletion:None,accountBinding:None,sdkStderrEnabled:false,tlsFlags:Arc::new(std::sync::atomic::AtomicU8::new(0))}));
-        event(Stage::Entry,false);
-    }
-    // Only the explicit, ignored real-inspection entry enables SDK logging.
-    pub(crate) fn enable_sdk_stderr() {TRACE.with(|s|{if let Some(t)=s.borrow_mut().as_mut(){t.sdkStderrEnabled=true;}});}
-    pub(crate) fn sdk_stderr_flags()->Option<Arc<std::sync::atomic::AtomicU8>> {TRACE.with(|s|s.borrow().as_ref().filter(|t|t.sdkStderrEnabled).map(|t|Arc::clone(&t.tlsFlags)))}
-    pub(crate) fn event(stage:Stage,completed:bool) {
-        TRACE.with(|slot|{if let Some(trace)=slot.borrow_mut().as_mut() {
-            if trace.events.len()<128 {trace.events.push(json!({"stage":stage,"event":if completed{"completed"}else{"entered"},"elapsedMs":trace.started.elapsed().as_millis()}));}
-            if completed {if let Some(i)=trace.active.iter().rposition(|s|*s==stage){trace.active.remove(i);}}
-            else if trace.active.len()<32 {trace.active.push(stage);}
-        }});
-    }
-    pub(crate) fn rpc(method:&str,completed:bool) {
-        let stage=match method {"initialize"=>Stage::Initialize,"config/read"=>Stage::ConfigRead,"configRequirements/read"=>Stage::RequirementsRead,"account/login/start"=>Stage::ExternalAuthLogin,"account/read"=>Stage::AccountRead,"model/list"=>Stage::ModelList,_=>return};
-        event(stage,completed);
-    }
-    pub(crate) fn notification(method:&str) {
-        TRACE.with(|slot|{if let Some(t)=slot.borrow_mut().as_mut() {match method {"account/login/completed"=>t.completedNotifications=t.completedNotifications.saturating_add(1),"account/updated"=>t.updatedNotifications=t.updatedNotifications.saturating_add(1),"account/chatgptAuthTokens/refresh"=>t.refreshRequests=t.refreshRequests.saturating_add(1),_=>{}}}});
-    }
-    pub(crate) fn reject(reason:AuthRejection) {
-        TRACE.with(|slot|{if let Some(t)=slot.borrow_mut().as_mut(){if t.authRejection.is_none(){t.authRejection=Some(reason);}}});
-    }
-    pub(crate) fn completion(params:&Value,repeated:bool) {
-        let error=&params["error"];
-        // Exact cached ad9 WorkspaceRoutingError strings only. This class is an
-        // SDK declaration, never an independently observed upstream status.
-        let class=if error.is_null(){ReportedRoutingError::NotReported}else{match error.as_str() {
-            Some("workspace routing discovery failed")=>ReportedRoutingError::DiscoveryFailed,
-            Some("workspace routing discovery unauthorized (401)")=>ReportedRoutingError::DiscoveryUnauthorized,
-            Some("workspace routing discovery timed out")=>ReportedRoutingError::DiscoveryTimeout,
-            Some("selected workspace missing from routing discovery")=>ReportedRoutingError::MissingWorkspace,
-            Some("duplicate workspace in routing discovery")=>ReportedRoutingError::DuplicateWorkspace,
-            Some("account changed during workspace routing discovery")=>ReportedRoutingError::AccountChanged,
-            _=>ReportedRoutingError::Unknown
-        }};
-        TRACE.with(|slot|{if let Some(t)=slot.borrow_mut().as_mut(){t.loginCompletion=Some(json!({"successIsBoolean":params["success"].is_boolean(),"successTrue":params["success"]==true,"loginIdPresent":!params["loginId"].is_null(),"errorPresent":!error.is_null(),"repeated":repeated,"sdkReportedRoutingError":class}));}});
-    }
-    pub(crate) fn binding(chatgpt:bool,person_present:bool,person_matches:bool,workspace_present:bool,workspace_matches:bool) {
-        TRACE.with(|slot|{if let Some(t)=slot.borrow_mut().as_mut(){t.accountBinding=Some(json!({"chatgptAccountType":chatgpt,"personPresent":person_present,"personMatches":person_matches,"workspacePresent":workspace_present,"workspaceMatches":workspace_matches}));}});
-    }
-    pub(crate) fn take()->Value {
-        TRACE.with(|slot|slot.borrow_mut().take().map(|t|json!({"events":t.events,"pendingStages":t.active,"externalLoginCompletionsObserved":t.completedNotifications,"accountUpdatesObserved":t.updatedNotifications,"refreshRequestsObserved":t.refreshRequests,"authRejection":t.authRejection,"loginCompletion":t.loginCompletion,"accountBinding":t.accountBinding,"httpClientBuildDiagnosticsEnabled":t.sdkStderrEnabled,"httpClientBuildDiagnostics":tls_diagnostics(t.tlsFlags.load(Ordering::SeqCst))})).unwrap_or(Value::Null))
-    }
-}
 const INSTALLATION: &str = "chatgpt-bundled-codex";
 const EXECUTABLE: &str =
     "/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex";
@@ -373,6 +305,7 @@ struct RuntimeJob {
     stop: std::sync::Weak<AtomicBool>,
 }
 pub struct CodexRuntime {
+    api_mode: bool,
     root: PathBuf,
     policy: crate::codex_owned::PolicyGuard,
     pub proofs: Mutex<HashMap<String, Inspection>>,
@@ -382,13 +315,19 @@ pub struct CodexRuntime {
     jobs: Mutex<Vec<RuntimeJob>>,
     pub(crate) fence: Arc<RuntimeFence>,
     login: Mutex<Option<LoginAttempt>>,
-    local_auth: Arc<dyn crate::codex_auth::TokenSource>,
     #[cfg(test)]
     pub(crate) fixture: Option<(PathBuf, PathBuf)>,
 }
 impl CodexRuntime {
+    pub(crate) fn for_api(root: PathBuf) -> Self {
+        Self {
+            api_mode: true,
+            ..Self::new(root)
+        }
+    }
     pub fn new(root: PathBuf) -> Self {
         Self {
+            api_mode: false,
             root,
             policy: crate::codex_owned::PolicyGuard::native(),
             proofs: Mutex::new(HashMap::new()),
@@ -396,7 +335,6 @@ impl CodexRuntime {
             jobs: Mutex::new(Vec::new()),
             fence: Arc::new(RuntimeFence::default()),
             login: Mutex::new(None),
-            local_auth: Arc::new(crate::codex_auth::LocalSource),
             #[cfg(test)]
             fixture: None,
         }
@@ -456,13 +394,17 @@ impl CodexRuntime {
             &self.root,
             crate::external_runtime::RuntimeKind::Codex,
         )?;
+        let root = if self.api_mode {
+            let isolated = root.join("cli-api");
+            crate::codex_owned::private_directory(&isolated)?;
+            isolated
+        } else {
+            root
+        };
         Ok(root.join("codex-home"))
     }
     fn check_machine_policy(&self) -> NativeResult<()> {
-        #[cfg(test)] readonly_inspection_trace::event(readonly_inspection_trace::Stage::MachinePolicy,false);
-        let result=self.policy.check().inspect_err(|_| self.invalidate());
-        #[cfg(test)] if result.is_ok() {readonly_inspection_trace::event(readonly_inspection_trace::Stage::MachinePolicy,true);}
-        result
+        self.policy.check().inspect_err(|_| self.invalidate())
     }
     fn prepare_home(&self) -> NativeResult<PathBuf> {
         // This also gates the first normal SDK bootstrap, before an installation
@@ -504,7 +446,6 @@ impl CodexRuntime {
             .map(|entry| entry.purpose)
     }
     pub fn preflight(&self, id: &str) -> NativeResult<Preflight> {
-        #[cfg(test)] readonly_inspection_trace::event(readonly_inspection_trace::Stage::CodeBinding,false);
         let executable = self.executable(id)?;
         let binary_digest = hash_binary(&executable)?;
         let home = self.prepare_home()?;
@@ -581,7 +522,6 @@ impl CodexRuntime {
             ));
         }
         let sources = instruction_sources();
-        #[cfg(test)] readonly_inspection_trace::event(readonly_inspection_trace::Stage::CodeBinding,true);
         Ok(Preflight {
             executable,
             binary_digest,
@@ -610,16 +550,16 @@ impl CodexRuntime {
     pub fn inspect(&self, id: &str) -> NativeResult<Value> {
         self.ensure_healthy()?;
         self.check_machine_policy()?;
-        let stop = self.setup_job();
         let home = self.codex_home()?;
         if fs::symlink_metadata(home.join(crate::codex_installation::FILE_NAME))
             .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
         {
-            // Installation bootstrap is unauthenticated. Host auth is not read
-            // until the separate, fully checked stdio process below is ready.
-            self.bootstrap_owned_with_stop(id, stop.clone())?;
+            return Ok(
+                json!({"installationId":id,"executablePath":self.executable(id)?,"version":VERSION,"authState":"signed_out","compatible":false,"profile":crate::codex_owned::PROFILE,"models":[],"inspectionId":null,"expiresAtMs":0,"reason":"请先登录 Codex CLI。","instructionSources":instruction_sources()}),
+            );
         }
         let deadline = Instant::now() + Duration::from_secs(30);
+        let stop = self.setup_job();
         let before = self.preflight(id)?;
         let scratch = self.scratch()?;
         let (args, overrides) = profile(&before, &scratch, None)?;
@@ -650,7 +590,6 @@ impl CodexRuntime {
             "本机 Codex 会话进程未能启动，请核对运行环境。",
         )?;
         initialize(&mut process)?;
-        self.authenticate_local(&mut process, &before, &scratch, &overrides)?;
         let account = setup_process_stage(
             process.request(3, "account/read", json!({"refreshToken":false})),
             "本机 Codex 账号核对连接中断或超时。",
@@ -664,10 +603,10 @@ impl CodexRuntime {
             process.finish()?;
             scratch.close()?;
             return self.accept(|| Ok(
-                json!({"installationId":id,"executablePath":before.executable,"version":VERSION,"authState":auth_state,"compatible":false,"profile":crate::codex_owned::PROFILE,"authenticationSource":crate::codex_auth::marker(),"models":[],"inspectionId":null,"expiresAtMs":0,"reason":"请在本机原应用核对 ChatGPT 鉴权后重新检查。","instructionSources":before.instruction_sources}),
+                json!({"installationId":id,"executablePath":before.executable,"version":VERSION,"authState":auth_state,"compatible":false,"profile":crate::codex_owned::PROFILE,"models":[],"inspectionId":null,"expiresAtMs":0,"reason":"请先在 Vesivo 内完成独立 ChatGPT 登录，再明确重新核对。","instructionSources":before.instruction_sources}),
             ));
         }
-        let subject = process.local_subject(&account, false)?;
+        let subject = subject(&account)?;
         reject_setup_requests(&mut process)?;
         // account/read may finish routing discovery and reload policy. Validate
         // effective configuration only after that await, before any thread.
@@ -727,8 +666,6 @@ impl CodexRuntime {
             return Err(unsupported());
         }
         reject_setup_requests(&mut process)?;
-        process.local_subject(&account, true)?;
-        process.close_local_login_window();
         process.finish()?;
         scratch.close()?;
         let after = self.preflight(id)?;
@@ -752,7 +689,7 @@ impl CodexRuntime {
             subject_digest: subject,
             instruction_sources: before.instruction_sources,
         };
-        let public = json!({"installationId":id,"executablePath":saved.executable_path,"version":VERSION,"authState":"chatgpt","compatible":true,"profile":crate::codex_owned::PROFILE,"authenticationSource":crate::codex_auth::marker(),"models":models,"inspectionId":proof,"expiresAtMs":expires,"reason":null,"instructionSources":saved.instruction_sources});
+        let public = json!({"installationId":id,"executablePath":saved.executable_path,"version":VERSION,"authState":"chatgpt","compatible":true,"profile":crate::codex_owned::PROFILE,"models":models,"inspectionId":proof,"expiresAtMs":expires,"reason":null,"instructionSources":saved.instruction_sources});
         self.accept(|| {
             let mut proofs = self.proofs.lock().unwrap_or_else(|e| e.into_inner());
             proofs.retain(|_, p| p.expires_at_ms > now_ms());
@@ -771,7 +708,16 @@ impl CodexRuntime {
             Ok(public)
         })
     }
+    #[cfg(test)]
     pub fn take_proof(&self, id: &str, model: &str) -> NativeResult<SavedCodex> {
+        self.take_routed_proof(id, model, &Default::default())
+    }
+    pub fn take_routed_proof(
+        &self,
+        id: &str,
+        model: &str,
+        routes: &crate::protocol::ModelRoutes,
+    ) -> NativeResult<SavedCodex> {
         let proof = self.accept(|| {
             self.proofs
                 .lock()
@@ -785,6 +731,9 @@ impl CodexRuntime {
         if !has_current_profile(&proof.saved)
             || proof.saved.planner_effort != PLANNER_EFFORT
             || !proof.low_effort_models.contains(model)
+            || routes
+                .iter()
+                .any(|m| !proof.models.contains(m) || !proof.low_effort_models.contains(m))
         {
             return Err(unsupported_planner_effort());
         }
@@ -798,6 +747,7 @@ impl CodexRuntime {
         saved.model = model.into();
         self.accept(|| Ok(saved))
     }
+    #[cfg(test)]
     pub fn verify(&self, saved: &SavedCodex) -> NativeResult<()> {
         self.verify_with_stop(saved, self.job())
     }
@@ -832,8 +782,7 @@ impl CodexRuntime {
             Arc::clone(&self.fence),
         )?;
         initialize(&mut process)?;
-        self.authenticate_local(&mut process, &before, &scratch, &overrides)?;
-        if process.read_local_subject(3, false)?
+        if subject(&process.request(3, "account/read", json!({"refreshToken":false}))?)?
             != saved.subject_digest
         {
             return Err(changed());
@@ -850,8 +799,6 @@ impl CodexRuntime {
         )?;
         validate_live_requirements(&process.request(8, "configRequirements/read", json!({}))?)?;
         reject_setup_requests(&mut process)?;
-        process.recheck_local_auth()?;
-        process.close_local_login_window();
         process.finish()?;
         scratch.close()?;
         self.checked_preflight(saved)?;
@@ -889,21 +836,52 @@ impl CodexRuntime {
         }
         Ok(current)
     }
-    fn authenticate_local(&self, process: &mut Process, before: &Preflight, scratch: &Scratch, overrides: &Value) -> NativeResult<()> {
-        // Never inject into a process whose version, effective config, live
-        // requirements, installation or code identity have not been checked.
-        validate_configuration(&process.request(30,"config/read",json!({"includeLayers":true,"cwd":scratch.path.join("cwd")}))?,overrides,before)?;
-        validate_live_requirements(&process.request(31,"configRequirements/read",json!({}))?)?;
-        reject_setup_requests(process)?;
-        if !same_preflight(before,&self.preflight(INSTALLATION)?) {return Err(changed());}
-        process.start_local_auth(Arc::clone(&self.local_auth))
-    }
     pub fn run(
         &self,
         saved: &SavedCodex,
         r: &ModelRequest,
         stop: Arc<AtomicBool>,
     ) -> NativeResult<Value> {
+        self.run_inner(saved, r, stop, None)
+    }
+    pub(crate) fn run_api(
+        &self,
+        endpoint: &str,
+        key: &str,
+        model: &str,
+        r: &ModelRequest,
+        stop: Arc<AtomicBool>,
+    ) -> NativeResult<Value> {
+        self.ensure_healthy()?;
+        if !self.api_mode || key.is_empty() || !valid_model(model) {
+            return Err(invalid());
+        }
+        crate::model::validate_endpoint(endpoint)?;
+        let before = self.bootstrap_owned_with_stop(INSTALLATION, stop.clone())?;
+        let saved = SavedCodex {
+            profile: crate::codex_owned::PROFILE.into(),
+            installation_id: INSTALLATION.into(),
+            executable_path: before.executable.to_string_lossy().into_owned(),
+            version: VERSION.into(),
+            model: model.into(),
+            planner_effort: PLANNER_EFFORT.into(),
+            binary_digest: before.binary_digest,
+            config_digest: before.config_digest,
+            subject_digest: String::new(),
+            instruction_sources: before.instruction_sources,
+        };
+        self.run_inner(&saved, r, stop, Some((endpoint, key)))
+    }
+    fn run_inner(
+        &self,
+        saved: &SavedCodex,
+        r: &ModelRequest,
+        stop: Arc<AtomicBool>,
+        api: Option<(&str, &str)>,
+    ) -> NativeResult<Value> {
+        if self.api_mode != api.is_some() {
+            return Err(unsupported());
+        }
         self.ensure_healthy()?;
         // Setup can verify metadata or log in, but its cancellation exemption
         // must never be usable to dispatch a production thread or turn.
@@ -915,8 +893,14 @@ impl CodexRuntime {
         let deadline = Instant::now() + Duration::from_millis(r.timeout_ms.min(60000));
         let before = self.checked_preflight(saved)?;
         let scratch = self.scratch()?;
-        let (args, overrides) = profile(&before, &scratch, Some(&saved.model))?;
-        let sandbox = self.sandbox(&before, &scratch)?;
+        let (args, overrides) = match api {
+            None => profile(&before, &scratch, Some(&saved.model))?,
+            Some((endpoint,_)) => api_profile(&before, &scratch, &saved.model, endpoint)?,
+        };
+        let mut sandbox = self.sandbox(&before, &scratch)?;
+        if let (Some((endpoint,_)), Some(profile)) = (api, &mut sandbox) {
+            crate::codex_sandbox::allow_api_loopback(profile, endpoint)?;
+        }
         startup_check(
             &before,
             &scratch,
@@ -927,7 +911,7 @@ impl CodexRuntime {
             Arc::clone(&self.fence),
         )?;
         self.checked_preflight(saved)?;
-        let mut process = Process::spawn(
+        let mut process = Process::spawn_with_key(
             &before.executable,
             &args,
             &scratch.path.join("cwd"),
@@ -936,10 +920,10 @@ impl CodexRuntime {
             sandbox.as_deref(),
             Arc::clone(&before.installation),
             Arc::clone(&self.fence),
+            api.map(|(_,key)|key),
         )?;
         initialize(&mut process)?;
-        self.authenticate_local(&mut process, &before, &scratch, &overrides)?;
-        if process.read_local_subject(3, false)?
+        if api.is_none() && subject(&process.request(3, "account/read", json!({"refreshToken":false}))?)?
             != saved.subject_digest
         {
             return Err(changed());
@@ -956,8 +940,6 @@ impl CodexRuntime {
         )?;
         validate_live_requirements(&process.request(8, "configRequirements/read", json!({}))?)?;
         reject_setup_requests(&mut process)?;
-        process.recheck_local_auth()?;
-        process.close_local_login_window();
         let system = r
             .messages
             .iter()
@@ -977,7 +959,7 @@ impl CodexRuntime {
         // ad9 ThreadStartParams: false opts this root out of propagation without
         // overriding managed requirements. daybreakEnabled is not valid for an
         // ephemeral thread and must remain absent.
-        let start=process.request(4,"thread/start",json!({"model":saved.model,"modelProvider":"openai","cwd":scratch.path.join("cwd"),"runtimeWorkspaceRoots":[],"approvalPolicy":"never","sandbox":"read-only","ephemeral":true,"daybreakProgramPropagationEnrolled":false,"environments":[],"selectedCapabilityRoots":[],"baseInstructions":base,"developerInstructions":OWNED_STARTUP_INSTRUCTIONS,"dynamicTools":tools,"experimentalRawEvents":true}))?;
+        let start=process.request(4,"thread/start",json!({"model":saved.model,"modelProvider":overrides["model_provider"],"cwd":scratch.path.join("cwd"),"runtimeWorkspaceRoots":[],"approvalPolicy":"never","sandbox":"read-only","ephemeral":true,"daybreakProgramPropagationEnrolled":false,"environments":[],"selectedCapabilityRoots":[],"baseInstructions":base,"developerInstructions":OWNED_STARTUP_INSTRUCTIONS,"dynamicTools":tools,"experimentalRawEvents":true}))?;
         let thread_id = start["thread"]["id"]
             .as_str()
             .filter(|s| safe_id(s))
@@ -1036,7 +1018,9 @@ impl CodexRuntime {
             }
         }
         phase = RunPhase::FinalCheck;
-        if process.read_local_subject(7, true)?
+        if api.is_some() {
+            validate_live_requirements(&process.request(7, "configRequirements/read", json!({}))?)?;
+        } else if subject(&process.request(7, "account/read", json!({"refreshToken":false}))?)?
             != saved.subject_digest
         {
             return Err(changed());
@@ -1288,7 +1272,7 @@ fn profile_settings(
         ("include_permissions_instructions", json!(false)),
         ("include_apps_instructions", json!(false)),
         ("include_collaboration_mode_instructions", json!(false)),
-        ("cli_auth_credentials_store", json!("ephemeral")),
+        ("cli_auth_credentials_store", json!("file")),
         ("model_provider", json!("openai")),
         ("model_reasoning_effort", json!(PLANNER_EFFORT)),
         ("history.persistence", json!("none")),
@@ -1332,6 +1316,33 @@ fn profile_settings(
         overrides.insert("model_catalog_json".into(), json!(path));
         overrides.insert("model".into(), json!(model));
     }
+    profile_args(overrides)
+}
+fn api_profile(
+    before: &Preflight,
+    scratch: &Scratch,
+    model: &str,
+    endpoint: &str,
+) -> NativeResult<(Vec<String>, Value)> {
+    let (_, Value::Object(mut overrides)) = profile(before, scratch, Some(model))? else {
+        return Err(invalid());
+    };
+    overrides.insert("cli_auth_credentials_store".into(), json!("ephemeral"));
+    overrides.insert("model_provider".into(), json!("vesivo"));
+    for (key, value) in [
+        ("name", json!("Vesivo")),
+        ("base_url", json!(endpoint)),
+        ("wire_api", json!("responses")),
+        ("env_key", json!("VESIVO_CODEX_API_KEY")),
+        ("requires_openai_auth", json!(false)),
+        ("request_max_retries", json!(0)),
+        ("stream_max_retries", json!(0)),
+    ] {
+        overrides.insert(format!("model_providers.vesivo.{key}"), value);
+    }
+    profile_args(overrides)
+}
+fn profile_args(overrides: serde_json::Map<String, Value>) -> NativeResult<(Vec<String>, Value)> {
     let mut args = Vec::new();
     for (key, value) in &overrides {
         let value = toml::Value::try_from(value.clone()).map_err(|_| invalid())?;
@@ -1736,7 +1747,6 @@ fn startup_check(
     Ok(())
 }
 fn validate_startup_process(process: &mut Process) -> NativeResult<()> {
-    #[cfg(test)] readonly_inspection_trace::event(readonly_inspection_trace::Stage::StartupOutput,false);
     let output = loop {
         if let Some(v) = setup_process_stage(
             process.next(Duration::from_millis(20)),
@@ -1745,9 +1755,7 @@ fn validate_startup_process(process: &mut Process) -> NativeResult<()> {
             break v;
         }
     };
-    let result=validate_startup_output(&output);
-    #[cfg(test)] if result.is_ok() {readonly_inspection_trace::event(readonly_inspection_trace::Stage::StartupOutput,true);}
-    result
+    validate_startup_output(&output)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -2002,11 +2010,11 @@ fn validate_configuration(
     }
     Ok(())
 }
-pub(crate) fn subject(account: &Value) -> NativeResult<String> {
+fn subject(account: &Value) -> NativeResult<String> {
     if account["account"]["type"] != "chatgpt" {
         return Err(NativeError::new(
             "auth",
-            "请在本机原应用核对 ChatGPT 鉴权后重新检查。",
+            "请先为 Vesivo 独立登录 ChatGPT 订阅账号，再重新核对。",
         ));
     }
     let incompatible =
@@ -2043,8 +2051,7 @@ fn reject_setup_requests(process: &mut Process) -> NativeResult<()> {
 fn same_owner_routing_ready(params: &Value) -> bool {
     // Pinned account.rs624 explicitly defines this reason as initial discovery
     // for the same authenticated owner. All untagged/unknown changes abort.
-    params["reason"] == "workspaceRoutingReady"
-        && matches!(params["authMode"].as_str(),Some("chatgpt"|"chatgptAuthTokens"))
+    params["reason"] == "workspaceRoutingReady" && params["authMode"] == "chatgpt"
 }
 fn exists(p: &Path) -> NativeResult<bool> {
     match fs::symlink_metadata(p) {
@@ -2181,7 +2188,7 @@ fn read_configuration(bytes: &[u8], mcps: &mut BTreeSet<String>) -> NativeResult
     if table.keys().any(|k| !ALLOWED.contains(&k.as_str()))
         || table
             .get("cli_auth_credentials_store")
-            .is_some_and(|v| v.as_str() != Some("ephemeral"))
+            .is_some_and(|v| v.as_str() != Some("file"))
         || table
             .get("model_provider")
             .is_some_and(|v| v.as_str() != Some("openai"))
@@ -2900,9 +2907,9 @@ mod tests {
     #[test]
     fn independent_credential_storage_refuses_keyring_or_auto_fallback() {
         assert!(
-            read_configuration(b"cli_auth_credentials_store='ephemeral'", &mut BTreeSet::new()).is_ok()
+            read_configuration(b"cli_auth_credentials_store='file'", &mut BTreeSet::new()).is_ok()
         );
-        for value in ["auto", "keyring", "file"] {
+        for value in ["auto", "keyring", "ephemeral"] {
             assert!(
                 read_configuration(
                     format!("cli_auth_credentials_store='{value}'").as_bytes(),

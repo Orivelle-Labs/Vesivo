@@ -40,6 +40,21 @@ fn quoted(path: &Path) -> NativeResult<String> {
         .ok_or_else(unsupported)?;
     serde_json::to_string(text).map_err(|_| unsupported())
 }
+// A custom CLI provider can opt in to exactly its loopback port. The
+// separate login sandbox still denies all outgoing loopback requests.
+pub(crate) fn allow_api_loopback(profile: &mut String, endpoint: &str) -> NativeResult<()> {
+    let url = crate::model::validate_endpoint(endpoint)?;
+    if matches!(
+        url.host_str(),
+        Some("localhost" | "127.0.0.1" | "[::1]" | "::1")
+    ) {
+        let port = url.port_or_known_default().ok_or_else(unsupported)?;
+        profile.push_str(&format!(
+            "(allow network-outbound (remote ip \"localhost:{port}\"))\n"
+        ));
+    }
+    Ok(())
+}
 pub(crate) fn validate_history_roots(codex_home: &Path) -> NativeResult<()> {
     // Metadata only: never enumerate directories or read historical contents.
     // Reject aliases before Codex starts, so resolving a symlink cannot move a
@@ -291,7 +306,7 @@ mod tests {
         assert!(!rules.contains("file-write"));
         assert_eq!(
             crate::codex_owned::PROFILE,
-            "vesivo-owned-v2-preference-service"
+            "vesivo-cli-oauth-v1"
         );
         assert_eq!(
             PROFILE_VERSION,

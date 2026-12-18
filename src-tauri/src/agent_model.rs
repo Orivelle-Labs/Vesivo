@@ -1,4 +1,5 @@
 //! Private, bounded worker-to-native inference. No saved secret crosses this boundary.
+use crate::protocol::ModelPurpose;
 use crate::{
     model::{ModelStore, validate_endpoint},
     protocol::{NativeError, NativeResult},
@@ -857,6 +858,7 @@ impl ModelStore {
     /// not an explicitly approved credential-only read with its own purpose.
     pub(crate) fn cancel_production(&self) {
         self.codex.cancel_production();
+        self.cli.cancel_production();
         self.calls.generation.fetch_add(1, Ordering::SeqCst);
         self.calls.freeze_api(None);
         for c in self
@@ -871,6 +873,7 @@ impl ModelStore {
     }
     pub fn cancel_all(&self) {
         self.codex.cancel();
+        self.cli.cancel();
         self.calls
             .credential_check_generation
             .fetch_add(1, Ordering::SeqCst);
@@ -900,12 +903,41 @@ impl ModelStore {
             .get(id)
             .and_then(|progress| progress.frozen())
     }
+    #[cfg(test)]
     pub async fn infer(
         self: &Arc<Self>,
         r: ModelRequest,
         current: impl Fn() -> bool,
     ) -> NativeResult<Value> {
+        self.infer_for(r, ModelPurpose::Default, current).await
+    }
+    pub(crate) async fn infer_for(
+        self: &Arc<Self>,
+        r: ModelRequest,
+        purpose: ModelPurpose,
+        current: impl Fn() -> bool,
+    ) -> NativeResult<Value> {
         r.validate()?;
+        self.infer_registered(r, purpose, current).await
+    }
+    // Only the fixed native smoke test can have an empty tool list.
+    pub(crate) async fn infer_fixed_test(self: &Arc<Self>, r: ModelRequest) -> NativeResult<Value> {
+        if r.task_id != "model-test"
+            || !r.tools.is_empty()
+            || r.messages.len() != 1
+            || r.messages[0].content.as_deref() != Some("Reply OK.")
+        {
+            return Err(invalid());
+        }
+        self.infer_registered(r, ModelPurpose::Default, || true)
+            .await
+    }
+    async fn infer_registered(
+        self: &Arc<Self>,
+        r: ModelRequest,
+        purpose: ModelPurpose,
+        current: impl Fn() -> bool,
+    ) -> NativeResult<Value> {
         let deadline = Instant::now() + Duration::from_millis(r.timeout_ms);
         if !current()
             || self
@@ -949,7 +981,8 @@ impl ModelStore {
         let mut api_registration = None;
         let mut deadline_reached = false;
         let result = if self.active_protocol()? == "codex-app-server" {
-            self.infer_codex(&r, &current, &cancel.cancelled).await
+            self.infer_oauth(&r, &current, &cancel.cancelled, purpose)
+                .await
         } else {
             let waiting_credentials = AtomicBool::new(true);
             let registration = self.calls.register_api(&r.call_id);
@@ -962,7 +995,7 @@ impl ModelStore {
                 _ = cancel.notify.notified()=>Err(cancelled()),
                 v = tokio::time::timeout_at(
                     tokio::time::Instant::from_std(deadline),
-                    self.infer_inner(&r, &current, &cancel, deadline, &waiting_credentials, &credential_progress, &received_http_status, &progress)
+                    self.infer_inner(&r, &current, &cancel, purpose, deadline, &waiting_credentials, &credential_progress, &received_http_status, &progress)
                 )=>match v {
                     Ok(result) => result,
                     Err(_) => {
@@ -1029,11 +1062,22 @@ impl ModelStore {
             (None, result) => result,
         }
     }
+    #[cfg(test)]
     pub(crate) async fn infer_codex(
         &self,
         r: &ModelRequest,
         current: &impl Fn() -> bool,
         cancelled: &AtomicBool,
+    ) -> NativeResult<Value> {
+        self.infer_oauth(r, current, cancelled, ModelPurpose::Default)
+            .await
+    }
+    async fn infer_oauth(
+        &self,
+        r: &ModelRequest,
+        current: &impl Fn() -> bool,
+        cancelled: &AtomicBool,
+        purpose: ModelPurpose,
     ) -> NativeResult<Value> {
         self.codex.ensure_healthy()?;
         if self.internal_metadata()?["ready"] != true
@@ -1044,8 +1088,49 @@ impl ModelStore {
                 "本机 Codex 尚未完成本次启动的核对，请先在设置中重新核对并保存。",
             ));
         }
-        let saved = self.saved_codex()?.ok_or_else(invalid)?;
-        let runtime = self.codex.clone();
+        let mut saved = self.saved_codex()?.ok_or_else(invalid)?;
+        if let Some(model) = self.routes()?.select(purpose) {
+            saved.model = model;
+        }
+        let result = self
+            .execute_cli(
+                r,
+                current,
+                cancelled,
+                self.codex.clone(),
+                move |runtime, request, stop| runtime.run(&saved, request, stop),
+            )
+            .await;
+        if result
+            .as_ref()
+            .is_err_and(|e| ["conflict", "auth", "unsupported"].contains(&e.kind))
+        {
+            self.invalidate_codex_configuration()?;
+        }
+        result
+    }
+
+    async fn execute_cli(
+        &self,
+        r: &ModelRequest,
+        current: &impl Fn() -> bool,
+        cancelled: &AtomicBool,
+        runtime: Arc<crate::codex::CodexRuntime>,
+        execute: impl FnOnce(
+            &crate::codex::CodexRuntime,
+            &ModelRequest,
+            Arc<AtomicBool>,
+        ) -> NativeResult<Value>
+        + Send
+        + 'static,
+    ) -> NativeResult<Value> {
+        if !current()
+            || cancelled.load(Ordering::SeqCst)
+            || self.fingerprint()?.as_deref() != Some(&r.model_fingerprint)
+        {
+            return Err(self::cancelled());
+        }
+        let runner = runtime.clone();
         let stop = runtime.job();
         struct StopOnDrop(Arc<AtomicBool>);
         impl Drop for StopOnDrop {
@@ -1057,7 +1142,7 @@ impl ModelStore {
         let owned = r.clone();
         let process_stop = stop.clone();
         let mut handle =
-            tokio::task::spawn_blocking(move || runtime.run(&saved, &owned, process_stop));
+            tokio::task::spawn_blocking(move || execute(&runner, &owned, process_stop));
         let mut aborted = false;
         let result = loop {
             tokio::select! {
@@ -1068,18 +1153,12 @@ impl ModelStore {
             }
         };
         drop(guard);
-        if result
-            .as_ref()
-            .is_err_and(|e| ["conflict", "auth", "unsupported"].contains(&e.kind))
-        {
-            self.invalidate_codex_configuration()?;
-        }
         if aborted {
             return Err(self::cancelled());
         }
         // This is the native result-acceptance point after the blocking job.
         // Runtime.run may have returned before a different job was quarantined.
-        self.codex.accept(|| result)
+        runtime.accept(|| result)
     }
     async fn api_credential(
         self: &Arc<Self>,
@@ -1143,13 +1222,14 @@ impl ModelStore {
         r: &ModelRequest,
         current: &impl Fn() -> bool,
         cancel: &Arc<Cancel>,
+        purpose: ModelPurpose,
         deadline: Instant,
         waiting_credentials: &AtomicBool,
         progress: &Arc<CredentialProgress>,
         received_http_status: &AtomicU16,
         api_progress: &ApiProgress,
     ) -> NativeResult<Value> {
-        let (saved, key) = self
+        let (mut saved, key) = self
             .api_credential(&r.model_fingerprint, cancel, deadline, progress)
             .await?;
         if cancel.cancelled.load(Ordering::SeqCst) || !current() {
@@ -1158,9 +1238,27 @@ impl ModelStore {
         if Instant::now() >= deadline {
             return Err(progress.timeout());
         }
+        if let Some(model) = self.routes()?.select(purpose) {
+            saved.model = model;
+        }
+        waiting_credentials.store(false, Ordering::SeqCst);
+        if self.active_protocol()? == "codex-cli" {
+            return self
+                .execute_cli(
+                    r,
+                    current,
+                    &cancel.cancelled,
+                    self.cli.clone(),
+                    move |runtime, request, stop| {
+                        let key = std::str::from_utf8(&key)
+                            .map_err(|_| NativeError::new("auth", "请重新保存密钥。"))?;
+                        runtime.run_api(&saved.endpoint, key, &saved.model, request, stop)
+                    },
+                )
+                .await;
+        }
         let key = std::str::from_utf8(&key)
             .map_err(|_| NativeError::new("auth", "模型密钥不可用，请重新保存。"))?;
-        waiting_credentials.store(false, Ordering::SeqCst);
         api_progress.advance_http(1);
         let mut url = validate_endpoint(&saved.endpoint)?;
         let path = url.path().trim_end_matches('/');
@@ -1393,6 +1491,7 @@ mod local_credential_check_tests {
             Arc::new(ModelStore::open_with_vault(&dir.join("native.sqlite"), vault).unwrap());
         store
             .save(ModelSave {
+                models: Default::default(),
                 protocol: "openai-chat-completions".into(),
                 endpoint: "https://synthetic.invalid/credential-only".into(),
                 model: "synthetic-model".into(),
@@ -1742,6 +1841,7 @@ mod tests {
             .unwrap(),
         );
         s.save(ModelSave {
+            models: Default::default(),
             protocol: "openai-chat-completions".into(),
             endpoint: endpoint.into(),
             model: "fixture-model".into(),
@@ -1944,6 +2044,7 @@ mod tests {
             );
             store
                 .save(ModelSave {
+                    models: Default::default(),
                     protocol: "openai-chat-completions".into(),
                     endpoint: format!("http://{}/v1", listener.local_addr().unwrap()),
                     model: "fixture-model".into(),
@@ -2281,6 +2382,7 @@ mod tests {
             );
             store
                 .save(ModelSave {
+                    models: Default::default(),
                     protocol: "openai-chat-completions".into(),
                     endpoint: "https://synthetic.invalid/v1".into(),
                     model: "fixture-model".into(),
@@ -2387,6 +2489,7 @@ mod tests {
             );
             store
                 .save(ModelSave {
+                    models: Default::default(),
                     protocol: "openai-chat-completions".into(),
                     endpoint: "https://synthetic.invalid/v1".into(),
                     model: "fixture-model".into(),
@@ -2526,6 +2629,7 @@ mod tests {
             listener.set_nonblocking(true).unwrap();
             store
                 .save(ModelSave {
+                    models: Default::default(),
                     protocol: "openai-chat-completions".into(),
                     endpoint: format!("http://{}/v1", listener.local_addr().unwrap()),
                     model: "fixture-model".into(),
@@ -2785,6 +2889,7 @@ mod tests {
             if variant == "configuration" {
                 store
                     .save(crate::protocol::ModelSave {
+                        models: Default::default(),
                         protocol: "openai-chat-completions".into(),
                         endpoint: endpoint.clone(),
                         model: "changed-synthetic-model".into(),
@@ -3031,6 +3136,7 @@ mod tests {
             .await
             .unwrap();
         s.save(ModelSave {
+            models: Default::default(),
             protocol: "openai-chat-completions".into(),
             endpoint,
             model: "different-model".into(),

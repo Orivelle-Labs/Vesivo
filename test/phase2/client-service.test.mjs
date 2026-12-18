@@ -810,6 +810,30 @@ const learningReply=(indices=[0])=>({role:'assistant',content:JSON.stringify({no
  {category:'knowledge',text:'项目需要复核。',indices,conflict:false},
  {category:'habit',text:'先确认期限。',indices,conflict:true}
 ]})});
+test('manual learning takes one approved batch before the schedule and shares its daily limit',async t=>{
+ const h=await activeInbox(t,()=>learningReply()),self={sender:{type:'user',id:'ou_fixture_owner'}};
+ const now={modelFingerprint:h.model.fingerprint},cfg=scheduleFor(h,1);
+ assert.equal((await h.call('agent.learnNow',now)).ok,false);
+ await h.pass('agent.learning',cfg);
+ await h.pass('agent.configure',{enabled:false});
+ h.put('om_1','能答复吗？');h.put('om_s1','可以，先确认下期限。',self);
+ await h.poll();await h.service.settle();
+ assert.equal((await h.call('agent.learnNow',now)).ok,false);
+ await h.pass('agent.configure',{enabled:true});await h.service.settle();
+ assert.equal(h.requests.length,0);
+ assert.equal((await h.call('agent.learnNow',{modelFingerprint:'0'.repeat(64)})).ok,false);
+ await h.pass('agent.learnNow',now);await h.service.settle();
+ const a=h.service.snapshot().agent;
+ assert.equal(h.requests.length,1);assert.deepEqual(h.requests[0].tools.map(x=>x.name),['memory_search']);
+ assert.equal(a.learning.running,false);assert.equal(a.learning.used,1);assert.equal(a.learning.hour,cfg.hour);
+ assert.equal(a.learning.ready,0);assert.equal(a.memories.length,3);
+ assert.equal(a.policies.find(p=>p.chatId===CHAT).takenOver,true);
+ assert.equal(a.tasks.find(t=>t.learning).learning.manual,true);
+ h.put('om_2','今天可以吗？');h.put('om_s2','行。先对齐时间。',self);
+ await h.poll();await h.service.settle();
+ assert.equal((await h.call('agent.learnNow',now)).ok,false);
+ assert.equal(h.requests.length,1);
+});
 test('scheduled summaries collect original replies without drafts, survive processing pause and never release a handoff',async t=>{
  const h=await activeInbox(t,()=>learningReply([0,1])),self={sender:{type:'user',id:'ou_fixture_owner'}};
  await h.pass('agent.configure',{enabled:false});await h.pass('agent.learning',scheduleFor(h));

@@ -1,7 +1,6 @@
 mod agent_model;
 mod auth_navigation;
 mod codex;
-mod codex_auth;
 mod codex_installation;
 mod codex_owned;
 mod codex_process;
@@ -224,6 +223,7 @@ mod local_credential_check_tests {
         );
         store
             .save(protocol::ModelSave {
+                models: Default::default(),
                 protocol: "openai-chat-completions".into(),
                 endpoint: "https://synthetic.invalid/credential-only".into(),
                 model: "synthetic-model".into(),
@@ -908,7 +908,7 @@ async fn vesivo_call(
         if method == "data.deleteBodies" {
             let model = s.model.clone();
             if let Err(e) =
-                tauri::async_runtime::spawn_blocking(move || model.codex.clear_contexts())
+                tauri::async_runtime::spawn_blocking(move || model.clear_contexts())
                     .await
                     .unwrap_or_else(|_| {
                         Err(NativeError::new(

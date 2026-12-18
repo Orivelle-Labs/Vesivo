@@ -33,13 +33,9 @@ defineEmits<{ 'update:open': [value: boolean] }>();
     </details>
     <details class="vs-storage-details">
       <summary>选择模型与上下文传输</summary>
-      <p>API 和本机 Codex 都会把必要内容发送给所选服务。核对和保存不会调用模型。测试需另行同意，可能产生费用或消耗订阅额度。</p>
-      <p>API 需支持非流式 OpenAI Chat Completions 和工具调用。填写地址、模型和密钥，密钥存入专用钥匙串。</p>
-      <p>使用 Codex 时，先检测程序并核对账号和模型，再核对独立规则的来源、版本和摘要后保存。重启后需重新核对，登录过期请先在原程序续期。</p>
-      <details>
-        <summary>Codex 登录与隔离</summary>
-        <p>Codex 只读复用本机已有鉴权，配置、指令、插件和运行目录独立管理。隔离 SDK 仅在内存中使用访问令牌，不复制整份宿主鉴权文件，不使用宿主刷新令牌或代为续期。</p>
-      </details>
+      <p>Codex CLI 支持官方登录，或填写兼容 Responses 的服务地址和密钥。直接 API 使用 Chat Completions。密钥保存在专用钥匙串。</p>
+      <p>四项功能可单独选模型，留空沿用默认模型。手动学习和定期学习共用模型与额度。</p>
+      <p>保存不调用模型。测试和处理会发送必要内容，可能产生费用。</p>
     </details>
     <details class="vs-storage-details">
       <summary>委托、接管与预算</summary>
@@ -65,7 +61,7 @@ defineEmits<{ 'update:open': [value: boolean] }>();
       <p>「删除本机正文」保留去重记录、读取进度和核对摘要。</p>
       <p>「清除本地配置」会停止活动，删除 Vesivo 自有飞书登录、Codex 隔离目录和配置，保留消息、账本与冻结额度。</p>
       <p>「彻底清除」还会永久删除消息、账本和待核对依据，仅保留最少的防重复记录。</p>
-      <p>清除仅限 Vesivo，不改动其他应用的凭据。本机 Codex 鉴权始终只读。已发内容和服务端授权需到对应平台处理。</p>
+      <p>清除仅限 Vesivo，不改动其他应用的凭据。已发内容和服务端授权需到对应平台处理。</p>
     </details>
   </Modal>
 </template>
