@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createCodexLoginFlow, isCodexLoginAttempt } from '../../../client/codex-login.ts';
-import { canSaveCodex, hasVesivoCodexRules, modelReady, modelStatusLabel } from '../../../client/model-state.ts';
+import { createModelLoginFlow, isModelLoginAttempt } from '../../../client/model-login.ts';
+import { decodeCatalog, modelReady, modelStatusLabel } from '../../../client/model-state.ts';
 import { externalActionBlock, externalProfileReady, feishuReady, canRunAgent, canResumeTask } from '../../../client/external-state.ts';
 
 const now = 1_800_000_000_000;
@@ -18,7 +18,7 @@ function loginFixture(t, overrides = {}) {
     calls.push({ method, id });
     return overrides[method] ? overrides[method](id) : method === 'cancel' ? finished('canceled', id) : method === 'start' ? waiting() : waiting(id);
   }]));
-  const flow = createCodexLoginFlow(port, { now: () => clock, ready: () => ready, later: callback => { const id = ++sequence; timers.set(id, callback); return id; }, clear: id => timers.delete(id) });
+  const flow = createModelLoginFlow(port, { now: () => clock, ready: () => ready, later: callback => { const id = ++sequence; timers.set(id, callback); return id; }, clear: id => timers.delete(id) });
   t.after(() => flow.dispose());
   return { flow, calls, timers, advance: value => { clock = value; }, ready: value => { ready = value; } };
 }
@@ -38,9 +38,12 @@ test('native protection readiness is distinct from login and each model keeps it
   s.model.ready = false; assert.equal(canRunAgent(s), false); assert.equal(canResumeTask(s, 'fixture-task'), true);
   s.connection.identityState = 'unverified'; assert.equal(canResumeTask(s, 'fixture-task'), false);
   s.runtime.externalProfile.state = 'blocked'; s.model = codex;
-  assert.ok(externalActionBlock(s, 'model.codex.login.start', {})); assert.ok(externalActionBlock(s, 'model.test', {}));
-  assert.equal(externalActionBlock(s, 'model.codex.detect', {}), null);
-  assert.equal(externalActionBlock(s, 'model.codex.login.cancel', { attemptId: 'fixture-attempt' }), null, 'owned cleanup remains available when protection becomes blocked');
+  assert.ok(externalActionBlock(s, 'model.test', {}));
+  for (const protocol of ['chatgpt','openai-responses']) {
+    s.model={protocol,ready:true}; assert.equal(externalActionBlock(s,'model.test',{}),null);
+    assert.equal(canRunAgent(s),false);
+  }
+  assert.equal(externalActionBlock(s, 'model.login.cancel', { attemptId: 'fixture-attempt' }), null, 'owned cleanup remains available when protection becomes blocked');
 });
 
 test('local cancellation requires an accepted owned attempt but survives missing or blocked protection', () => {
@@ -58,14 +61,12 @@ test('local cancellation requires an accepted owned attempt but survives missing
   }
 });
 
-test('only the owned profile with a singleton builtin source and explicit fresh consent can be saved', () => {
-  assert.equal(canSaveCodex(inspection, 'fixture-installation', 'fixture-model', now, true), true);
-  assert.equal(canSaveCodex(inspection, 'fixture-installation', 'fixture-model', now, false), false);
-  for (const sources of [[], [{ path: '/controlled/AGENTS.md', sha256: 'a'.repeat(64) }], [...rules, ...rules], [{ ...rules[0], sha256: 'A'.repeat(64) }], [{ ...rules[0], content: 'a second instruction copy' }]]) {
-    assert.equal(hasVesivoCodexRules(sources), false); assert.equal(modelReady({ ...codex, instructionSources: sources }), false);
-    assert.equal(canSaveCodex({ ...inspection, instructionSources: sources }, 'fixture-installation', 'fixture-model', now, true), false);
+test('legacy proofs and local rule sources cannot authorize browser login', () => {
+  assert.equal(decodeCatalog(inspection,true),null);
+  for (const sources of [rules, [], [{ path:'/controlled/AGENTS.md',sha256:'a'.repeat(64) }], [...rules,...rules], [{...rules[0],content:'secret'}]]) {
+    assert.equal(modelReady({...codex,instructionSources:sources}),false);
+    assert.equal(decodeCatalog({...inspection,instructionSources:sources},true),null);
   }
-  for (const profile of [undefined, 'reconnect-required']) assert.equal(canSaveCodex({ ...inspection, profile }, 'fixture-installation', 'fixture-model', now, true), false);
 });
 
 test('construction makes no call and login completion never inspects, saves or implies model readiness', async t => {
@@ -104,7 +105,7 @@ test('an unconfirmed owned cancellation fails closed and a completed cancellatio
 });
 
 test('login public values cannot carry URLs, tokens, profile paths or a different attempt into the UI', async t => {
-  for (const patch of [{ attemptId: undefined }, { url: 'https://fixture.invalid/auth' }, { token: 'synthetic-token' }, { profilePath: '/controlled/profile' }, { status: 'complete', canOpen: true }]) assert.equal(isCodexLoginAttempt({ ...waiting(), ...patch }), false);
+  for (const patch of [{ attemptId: undefined }, { url: 'https://fixture.invalid/auth' }, { token: 'synthetic-token' }, { profilePath: '/controlled/profile' }, { status: 'complete', canOpen: true }]) assert.equal(isModelLoginAttempt({ ...waiting(), ...patch }), false);
   const h = loginFixture(t, { status: () => waiting('another-attempt') }); await h.flow.start('fixture-installation'); await h.flow.refresh();
   assert.equal(h.flow.attempt.value.attemptId, 'fixture-attempt'); assert.match(h.flow.error.value, /未能确认/);
 });

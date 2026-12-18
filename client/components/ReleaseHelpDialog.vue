@@ -33,20 +33,19 @@ defineEmits<{ 'update:open': [value: boolean] }>();
     </details>
     <details class="vs-storage-details">
       <summary>选择模型与上下文传输</summary>
-      <p>Codex CLI 支持官方登录，或填写兼容 Responses 的服务地址和密钥。直接 API 使用 Chat Completions。密钥保存在专用钥匙串。</p>
-      <p>四项功能可单独选模型，留空沿用默认模型。手动学习和定期学习共用模型与额度。</p>
+      <p>填入地址和 API Key，或在浏览器登录 ChatGPT。凭据保存在专用钥匙串。</p>
+      <p>API 支持 Responses 和 Chat Completions。模型列表自动加载，可按功能选择。手动学习和定期学习共用模型与额度。</p>
       <p>保存不调用模型。测试和处理会发送必要内容，可能产生费用。</p>
     </details>
     <details class="vs-storage-details">
       <summary>委托、接管与预算</summary>
       <p>会话默认显示新动态，可搜索或排除已有会话。回复与跟进逐条确认，修改稿可在发送核验后复盘。请核对资料接收人、日历、参会人、期限和预算。</p>
       <p>「暂停处理」保留收信。「全部停止」同时暂停收信。「我来处理」只接管当前会话。已发出的操作可能无法撤回。结果未知时先「核对已有结果」，避免重复发送或邀请。</p>
-      <p>Codex 达到 token 阈值后停止下一轮，单轮可能超出。用量不明时额度继续冻结。暂停、修改策略或升级不会重置用量或解除冻结。</p>
+      <p>ChatGPT 达到 token 阈值后停止下一轮，单轮可能超出。用量不明时额度继续冻结。暂停、修改策略或升级不会重置用量或解除冻结。</p>
     </details>
     <details class="vs-storage-details">
       <summary>菜单栏、睡眠与退出</summary>
       <p>关窗后 Vesivo 留在菜单栏，可重新打开、暂停或退出。Mac 休眠时暂停，唤醒后仍按原授权和剩余额度运行。</p>
-      <p>若无法确认 Codex 已安全结束，请选择「退出 Vesivo」，等应用完全退出后再打开并核对连接。</p>
     </details>
     <details class="vs-storage-details">
       <summary>手动升级、备份与恢复</summary>
@@ -59,7 +58,7 @@ defineEmits<{ 'update:open': [value: boolean] }>();
       <summary>本机数据、卸载与彻底清除</summary>
       <p>卸载会保留本机数据和登录信息。要删除数据，请先在设置中清除。</p>
       <p>「删除本机正文」保留去重记录、读取进度和核对摘要。</p>
-      <p>「清除本地配置」会停止活动，删除 Vesivo 自有飞书登录、Codex 隔离目录和配置，保留消息、账本与冻结额度。</p>
+      <p>「清除本地配置」会停止活动，删除 Vesivo 自有飞书登录、模型凭据和旧版隔离目录，保留消息、账本与冻结额度。</p>
       <p>「彻底清除」还会永久删除消息、账本和待核对依据，仅保留最少的防重复记录。</p>
       <p>清除仅限 Vesivo，不改动其他应用的凭据。已发内容和服务端授权需到对应平台处理。</p>
     </details>

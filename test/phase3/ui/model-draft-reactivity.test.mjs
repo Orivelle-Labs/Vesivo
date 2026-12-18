@@ -24,11 +24,11 @@ function draftHarness(t) {
 
 test('fresh equal model objects and unrelated revisions retain Codex draft, API input and current request', async t => {
   const h = draftHarness(t);
-  h.mode.value = 'codex'; h.endpoint.value = 'https://edited.invalid/v1'; h.apiModel.value = 'edited-model'; h.apiKey.value = 'synthetic-unsaved-key'; h.proof.value = 'synthetic-proof';
+  h.mode.value = 'chatgpt'; h.endpoint.value = 'https://edited.invalid/v1'; h.apiModel.value = 'edited-model'; h.apiKey.value = 'synthetic-unsaved-key'; h.proof.value = 'synthetic-proof';
   const request = h.guard.begin();
   for (const revision of [2, 3]) { h.snapshot.value = { revision, model: { ...api } }; await nextTick(); }
   h.snapshot.value = { ...h.snapshot.value, revision: 4 }; await nextTick();
-  assert.equal(h.mode.value, 'codex'); assert.equal(h.endpoint.value, 'https://edited.invalid/v1'); assert.equal(h.apiModel.value, 'edited-model');
+  assert.equal(h.mode.value, 'chatgpt'); assert.equal(h.endpoint.value, 'https://edited.invalid/v1'); assert.equal(h.apiModel.value, 'edited-model');
   assert.equal(h.apiKey.value, 'synthetic-unsaved-key'); assert.equal(h.proof.value, 'synthetic-proof'); assert.equal(h.guard.accepts(request), true);
   assert.deepEqual(h.counts, { selection: 1, api: 1, fingerprint: 0 });
 });
@@ -36,7 +36,7 @@ test('fresh equal model objects and unrelated revisions retain Codex draft, API 
 test('actual saved protocol and model changes invalidate the pending draft request', async t => {
   const h = draftHarness(t); h.proof.value = 'old-proof';
   const apiRequest = h.guard.begin(); h.snapshot.value = { revision: 2, model: { ...codex } }; await nextTick();
-  assert.equal(h.mode.value, 'codex'); assert.equal(h.guard.accepts(apiRequest), false); assert.equal(h.proof.value, null); assert.equal(h.counts.selection, 2);
+  assert.equal(h.mode.value, 'chatgpt'); assert.equal(h.guard.accepts(apiRequest), false); assert.equal(h.proof.value, null); assert.equal(h.counts.selection, 2);
   const codexRequest = h.guard.begin(); h.proof.value = 'old-model-proof';
   h.snapshot.value = { revision: 3, model: { ...codex, model: 'another-listed-model', fingerprint: 'codex-two' } }; await nextTick();
   assert.equal(h.guard.accepts(codexRequest), false); assert.equal(h.proof.value, null); assert.equal(h.counts.selection, 3);
@@ -53,9 +53,9 @@ test('API endpoint or model content refreshes API fields while equal snapshots p
 });
 
 test('fingerprint-specific invalidation still clears idle proof but preserves the explicitly pending inspection', async t => {
-  const h = draftHarness(t); h.mode.value = 'codex'; h.apiKey.value = 'synthetic-key'; h.proof.value = 'idle-proof';
+  const h = draftHarness(t); h.mode.value = 'chatgpt'; h.apiKey.value = 'synthetic-key'; h.proof.value = 'idle-proof';
   h.snapshot.value = { revision: 2, model: { ...api, fingerprint: 'api-two' } }; await nextTick();
-  assert.equal(h.mode.value, 'codex'); assert.equal(h.apiKey.value, ''); assert.equal(h.proof.value, null); assert.equal(h.counts.selection, 1); assert.equal(h.counts.api, 1);
+  assert.equal(h.mode.value, 'chatgpt'); assert.equal(h.apiKey.value, ''); assert.equal(h.proof.value, null); assert.equal(h.counts.selection, 1); assert.equal(h.counts.api, 1);
   h.inspecting.value = true; h.proof.value = 'new-explicit-inspection';
   h.snapshot.value = { revision: 3, model: { ...api, fingerprint: 'api-three' } }; await nextTick();
   assert.equal(h.proof.value, 'new-explicit-inspection'); assert.equal(h.counts.fingerprint, 2); assert.equal(h.counts.selection, 1);

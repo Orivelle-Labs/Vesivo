@@ -8,7 +8,7 @@ import { parse } from 'vue/compiler-sfc';
 import { mockIPC, clearMocks } from '@tauri-apps/api/mocks';
 import { componentScript } from './component-script-fixture.mjs';
 import * as model from '../../../client/model-state.ts';
-import { createCodexLoginFlow } from '../../../client/codex-login.ts';
+import { createModelLoginFlow } from '../../../client/model-login.ts';
 
 const hook = registerHooks({ resolve(specifier, context, next) {
   try { return next(specifier, context); }
@@ -28,6 +28,7 @@ const api = () => ({ protocol: 'openai-chat-completions', endpoint: 'https://mod
 function node(kind, value = '') {
   const listeners = new Map();
   return { kind, tagName: kind.toUpperCase(), text: value, value: '', defaultValue: '', props: {}, children: [], parent: null,
+    get options() { return this.children.filter(item=>item.kind==="option"); },
     getRootNode() { return this.parent ? this.parent.getRootNode() : this; },
     addEventListener(event, listener) { const list = listeners.get(event) ?? []; list.push(listener); listeners.set(event, list); },
     removeEventListener(event, listener) { listeners.set(event, (listeners.get(event) ?? []).filter(item => item !== listener)); },
@@ -60,7 +61,7 @@ function fixture(t, saved = api()) {
   const initial = structuredClone(client.snapshot), Icon = { setup: () => () => Vue.h('span') };
   const Modal = { props: ['open'], setup: (props, { slots }) => () => props.open ? Vue.h('div', slots.default?.()) : null };
   const component = componentScript(descriptor, { vue: Vue, './Icon.vue': { default: Icon }, './Modal.vue': { default: Modal },
-    '../agent': { dateLabel: () => '合成日期' }, '../model-state': model, '../codex-login': { createCodexLoginFlow }, '../stores/client': { useClientStore: () => client } });
+    '../agent': { dateLabel: () => '合成日期' }, '../model-state': model, '../model-login': { createModelLoginFlow }, '../stores/client': { useClientStore: () => client } });
   let ui;
   const root = node('root'), renderer = Vue.createRenderer({
     createElement: kind => node(kind), createText: value => node('text', value), createComment: () => node('comment'),
@@ -128,7 +129,7 @@ test('pending check blocks duplicates but allows one targeted stop while the glo
 });
 
 test('saved configuration, account or tab changes cancel once, clear output and reject late successes and errors', async t => {
-  const changes = [f => f.ui.selectMode('codex'),
+  const changes = [f => f.ui.selectMode('chatgpt'),
     f => { f.client.snapshot = { ...f.client.snapshot, model: { ...api(), fingerprint: replacementFingerprint } }; },
     f => { f.client.snapshot = { ...f.client.snapshot, model: { ...api(), endpoint: 'https://replacement.invalid/v1' } }; },
     f => { f.client.snapshot = { ...f.client.snapshot, model: null }; },

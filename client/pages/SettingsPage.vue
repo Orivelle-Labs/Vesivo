@@ -25,7 +25,7 @@ watch(() => client.snapshot?.connection.accountAlias, () => { dialog.value = nul
 const dialogInfo = computed(() => {
   switch (dialog.value) {
     case 'delete-bodies': return { title: '删除本机正文', description: '删除消息及其在任务、草稿、模型缓存、工具结果、记忆和索引中的副本与引用。保留去重和核对记录。飞书及模型服务中的数据不受影响。' };
-    case 'clear-config': return { title: '清除本地配置', description: '暂停运行，清除 Vesivo 的飞书登录、模型配置、Codex 独立环境和本机授权。保留消息、账本、已用和冻结额度。不影响其他应用登录或服务端授权。' };
+    case 'clear-config': return { title: '清除本地配置', description: '暂停运行，清除 Vesivo 的飞书登录、模型凭据、旧版隔离目录和本机授权。保留消息、账本、已用和冻结额度。不影响其他应用登录或服务端授权。' };
     case 'erase-all': return { title: '彻底清除 Vesivo 本机数据', description: '停止运行并永久删除 Vesivo 的登录凭据、配置、消息、授权和账本，包括待核对记录。仅保留必要的去重记录。不影响其他应用登录或服务端授权。' };
     case 'disconnect': return { title: '断开本机连接', description: '停止运行并撤销本机授权，保留数据和登录配置。飞书登录和服务端授权不变。' };
     default: return { title: '', description: '' };

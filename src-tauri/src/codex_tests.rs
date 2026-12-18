@@ -30,12 +30,10 @@ impl Vault for MemoryVault {
     }
 }
 
-// The non-fixture binary test is opt-in. Its service
-// and key are synthetic, and its CLI home lives under the test directory.
+// All four routes and the fixed test go straight to a loopback provider.
 #[cfg(target_os = "macos")]
 #[tokio::test]
-#[ignore = "pinned Codex CLI and loopback Responses stub, no user credentials or external inference"]
-async fn real_cli_with_synthetic_responses_provider() {
+async fn direct_responses_routes_with_loopback_provider() {
     use std::io::{BufRead, BufReader, Read, Write};
     let f = Fixture::new("final");
     let store = Arc::new(
@@ -49,7 +47,7 @@ async fn real_cli_with_synthetic_responses_provider() {
     let endpoint = format!("http://{}/v1", listener.local_addr().unwrap());
     let key = "vesivo-synthetic-loopback-key";
     store.save(ModelSave {
-        protocol:"codex-cli".into(), endpoint, model:"fixture-default".into(),
+        protocol:"openai-responses".into(), endpoint, model:"fixture-default".into(),
         models:serde_json::from_value(json!({"reply":"fixture-draft","task":"fixture-task","review":"fixture-review","learning":"fixture-learning"})).unwrap(),
         api_key:Some(key.into()),
     }).unwrap();
@@ -116,7 +114,7 @@ async fn real_cli_with_synthetic_responses_provider() {
     }
     assert_eq!(store.test().await.unwrap()["status"], "success");
     server.join().unwrap();
-    assert!(!store.cli.codex_home().unwrap().join("auth.json").exists());
+    assert!(!f.root.join("external/v1/codex/cli-api").exists());
     assert!(!store.codex.codex_home().unwrap().join("auth.json").exists());
 }
 #[cfg(target_os = "macos")]
@@ -1511,10 +1509,13 @@ fn remote_control_is_disabled_in_child_environment_without_unsupported_cli_flag(
         "startup probe and stdio must both be covered"
     );
     for launch in launches {
-        let expected=crate::codex_tls::Guard::acquire(&f.root.join("codex-home")).unwrap();
-        assert_eq!(launch["caFile"].as_str(),Some(expected.path().to_str().unwrap()));
-        assert_eq!(launch["sslCertFile"],launch["caFile"]);
-        assert_eq!(launch["sslCertDirPresent"],false);
+        let expected = crate::codex_tls::Guard::acquire(&f.root.join("codex-home")).unwrap();
+        assert_eq!(
+            launch["caFile"].as_str(),
+            Some(expected.path().to_str().unwrap())
+        );
+        assert_eq!(launch["sslCertFile"], launch["caFile"]);
+        assert_eq!(launch["sslCertDirPresent"], false);
         assert_eq!(launch["remoteControlDisabled"], "1");
         assert_eq!(launch["hostCredentialEnvPresent"], false);
         for (key, suffix) in [
@@ -1749,11 +1750,12 @@ fn unchanged_codex_recheck_preserves_binding_only_after_fresh_proof() {
         })
     };
     let inspect = || {
-        store.inspect_codex(CodexInspect {
-            installation_id: INSTALLATION.into(),
-            confirm_local_access: true,
-        })
-        .unwrap()
+        store
+            .inspect_codex(CodexInspect {
+                installation_id: INSTALLATION.into(),
+                confirm_local_access: true,
+            })
+            .unwrap()
     };
     assert_eq!(store.metadata().unwrap()["ready"], false);
     let inspection = inspect();
@@ -1770,7 +1772,11 @@ fn unchanged_codex_recheck_preserves_binding_only_after_fresh_proof() {
     assert_eq!(store.metadata().unwrap()["ready"], false);
     save(inspect()["inspectionId"].as_str().unwrap()).unwrap();
     assert_eq!(store.fingerprint().unwrap().unwrap(), rotated);
-    assert!(!f.records().iter().any(|r| r["request"]["method"] == "turn/start"));
+    assert!(
+        !f.records()
+            .iter()
+            .any(|r| r["request"]["method"] == "turn/start")
+    );
 }
 
 #[test]

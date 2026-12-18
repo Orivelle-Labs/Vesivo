@@ -7,19 +7,17 @@ export interface Connection {assetState:'verified'|'blocked';configState:string;
 export interface ReadGrant {automatic?:boolean;scope?:'global'|'chat';grantId:string;revision:number;accountAlias:string;chatIds:string[];earliestReadSec:number;approvedAtMs:number;expiresAtMs:number;maxWindowsPerChat:number;maxMessagesPerWindow:number;maxRequestsPerWindow:number;minIntervalMs:number;decision:string;usage:{chatId:string;windowsUsed:number;requestsUsed:number;lastStartedAtMs:number|null}[]}
 export type ModelRoutes = Partial<Record<'reply'|'task'|'review'|'learning',string>>;
 interface ModelBase {models?:ModelRoutes;model:string;fingerprint:string;ready:boolean;hardOutputTokenLimit:boolean;requiresReportedUsage:boolean}
-export interface ApiModelConfig extends ModelBase {protocol:'openai-chat-completions'|'codex-cli';endpoint:string;keyConfigured:boolean;keyHint:string|null}
+export interface ApiModelConfig extends ModelBase {protocol:'openai-chat-completions'|'openai-responses'|'chatgpt'|'codex-cli';endpoint:string;keyConfigured:boolean;keyHint:string|null}
 export type ApiCredentialCheckReason = 'timeout'|'stopped'|'item_not_found'|'user_cancelled'|'interaction_not_allowed'|'auth_failed'|'unavailable'|'configuration_changed'|'job_failed';
 /** Local readability only; never carries a credential or proves service authentication. */
 export type ApiCredentialCheckResult = {status:'readable'}|{status:'unconfirmed';reason:ApiCredentialCheckReason};
 export type ApiCredentialCancelResult = {status:'stopping'|'not_active'};
 export interface CodexInstructionSource {path:string;sha256:string}
 export type CodexProfile = 'vesivo-cli-oauth-v1'|'reconnect-required';
-export interface CodexLoginAttempt {attemptId:string;status:'waiting'|'complete'|'canceled'|'failed'|'expired';expiresAtMs:number;canOpen:boolean;reason:string|null}
+export interface ModelLoginAttempt {attemptId:string;status:'waiting'|'complete'|'canceled'|'failed'|'expired';expiresAtMs:number;canOpen:boolean;reason:string|null}
 export interface ExternalProfileStatus {profile:'vesivo-owned-v1';state:'ready'|'blocked'}
 export interface CodexModelConfig extends ModelBase {protocol:'codex-app-server';installationId:string;executablePath:string;version:string;authState:'chatgpt'|'needs_check';profile:CodexProfile;instructionSources:CodexInstructionSource[]}
 export type ModelConfig = ApiModelConfig | CodexModelConfig;
-export interface CodexInstallation {installationId:string;displayName:string;executablePath:string}
-export interface CodexInspection {installationId:string;executablePath:string;version:string;authState:'chatgpt'|'api_key'|'signed_out';compatible:boolean;profile:CodexProfile;models:{id:string;name:string;isDefault:boolean}[];inspectionId:string|null;expiresAtMs:number;reason:string|null;instructionSources:CodexInstructionSource[]}
 export interface ClientSnapshot {schemaVersion:2;revision:number;phase:3;autonomousEnabled:boolean;writesEnabled:boolean;runtime:{inbox?:{lastReadMs:number|null;lastDiscoveryMs:number|null;error:string|null;recentIds:{p2p:string[];group:string[]}};status:string;paused:boolean;sleeping:boolean;activeReads:number;nodeVersion:string;cliVersion:string;externalProfile:ExternalProfileStatus};connection:Connection;chats:Chat[];readGrants:ReadGrant[];preferences:{appearance:Appearance;defaultMarker:boolean};data:{messageCount:number;bodyCount:number;operationCount:number;unknownCount:number;taskCount:number;workCount?:number;memoryCount:number};model:ModelConfig|null;agent:AgentSnapshot}
 export interface MessageView {senderName?:string;mentionedMe?:boolean;deleted?:boolean;messageId:string;chatId:string;createTimeMs:number;msgType:string;text?:string;baseline:boolean;source:string;eligibleForReply:boolean;bodyDeleted?:boolean}
 export interface WikiDocumentResolution {documentId:string;sourceUrl:string;sourceType:'wiki';nodeToken:string;title:string}
@@ -69,16 +67,15 @@ export interface MethodMap {
   'data.deleteBodies': Record<string,never>;
   'data.clearConfiguration': {confirm:'CLEAR_LOCAL_CONFIGURATION'};
   'data.eraseAll': {confirm:'ERASE_ALL_LOCAL_DATA'};
-  'model.save': {protocol:'openai-chat-completions'|'codex-cli';endpoint:string;model:string;apiKey?:string;models?:ModelRoutes};
+  'model.save': {protocol:'openai-chat-completions'|'openai-responses';endpoint:string;model:string;apiKey?:string;models?:ModelRoutes};
   'model.credential.check': {modelFingerprint:string;confirmLocalAccess:true};
   'model.credential.cancel': {checkRequestId:string};
-  'model.codex.detect': Record<string,never>;
-  'model.codex.login.start': {installationId:string;confirmIndependentLogin:true};
-  'model.codex.login.status': {attemptId:string};
-  'model.codex.login.open': {attemptId:string};
-  'model.codex.login.cancel': {attemptId:string};
-  'model.codex.inspect': {installationId:string;confirmLocalAccess:true};
-  'model.saveCodex': {inspectionId:string;model:string;acceptLocalInstructions:true;models?:ModelRoutes};
+  'model.list': {endpoint:string;apiKey:string} | {endpoint?:string;modelFingerprint:string} | {attemptId:string};
+  'model.login.start': {confirmIndependentLogin:true;newAccount?:boolean};
+  'model.login.status': {attemptId:string};
+  'model.login.open': {attemptId:string};
+  'model.login.cancel': {attemptId:string};
+  'model.saveChatGPT': {catalogId:string;model:string;models:ModelRoutes};
   'model.delete': Record<string,never>;
   'model.test': {confirmCost:true};
   'agent.learnNow': {modelFingerprint:string};

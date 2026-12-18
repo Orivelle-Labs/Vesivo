@@ -136,7 +136,7 @@ function formatCredentialTime(value: string | null | undefined) {
     </template>
     <details v-if="archivablePreparation" class="vs-storage-details">
       <summary>归档这次未完成的本地准备</summary>
-      <p>远端结果尚未确认。归档保留恢复材料、API 和 Codex 配置，不撤销飞书授权。已有应用凭据时，请恢复原连接，系统可能拒绝归档。</p>
+      <p>远端结果尚未确认。归档保留恢复材料、模型配置，不撤销飞书授权。已有应用凭据时，请恢复原连接，系统可能拒绝归档。</p>
       <p>归档后不会自动重连或授权。</p>
       <label class="vs-consent"><input v-model="archiveConsent" type="checkbox" :disabled="!client.nativeAvailable || client.busy"><span>我同意仅归档本机这次未完成的准备。</span></label>
       <button class="vs-button" type="button" :disabled="!archiveConsent || !client.nativeAvailable || client.busy" @click="archivePreparation">归档本次本地准备</button>

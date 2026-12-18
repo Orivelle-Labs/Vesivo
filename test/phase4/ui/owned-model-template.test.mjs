@@ -5,7 +5,7 @@ import * as Vue from 'vue';
 import { parse } from 'vue/compiler-sfc';
 import { renderToString } from '@vue/server-renderer';
 import { componentScript } from './component-script-fixture.mjs';
-import {createCodexLoginFlow} from '../../../client/codex-login.ts';
+import {createModelLoginFlow} from '../../../client/model-login.ts';
 import * as model from '../../../client/model-state.ts';
 
 const now = 1_800_000_000_000;
@@ -20,11 +20,19 @@ function fixture(t, saved = null) {
   const calls = [], disposers = [], scope = Vue.effectScope();
   const client = Vue.reactive({ snapshot: { model: saved, connection: { accountAlias: 'fixture-account' } }, now, nativeAvailable: true, externalProfileReady: true, busy: false, error: null,
     get modelReady() { return model.modelReady(this.snapshot.model); }, modelLabel: '合成模型', isPending: () => false,
-    call: async (method, params) => { calls.push({ method, params }); if (method === 'model.codex.detect') return { installations: [{ installationId: inspection.installationId, displayName: '合成程序', executablePath: inspection.executablePath }] }; if (method === 'model.codex.inspect') return structuredClone(inspection); return {}; },
+    call: async (method, params) => {
+      calls.push({method,params});
+      if(method==='model.list') return {manual:false,models:['base','fast','deep','long'].map(id=>({id,name:id})), ...(params.attemptId ? {catalogId:'proof'} : {})};
+      if(method.startsWith('model.login.')){
+        const waiting=method!=='model.login.status' && method!=='model.login.cancel';
+        return {attemptId:'fixture-login',status:waiting?'waiting':method==='model.login.cancel'?'canceled':'complete',canOpen:waiting,expiresAtMs:now+30000,reason:null};
+      }
+      return {};
+    },
     refresh: async () => {}, notify: () => {},
   });
   const Modal = { props: ['open'], setup: props => () => props.open ? Vue.h('div') : null }, Icon = { setup: () => () => Vue.h('span') };
-  const modules = { '../codex-login':{createCodexLoginFlow}, vue: { ...Vue, onBeforeUnmount: callback => disposers.push(callback) }, './Modal.vue': { default: Modal }, './Icon.vue': { default: Icon }, '../stores/client': { useClientStore: () => client }, '../agent': { dateLabel: () => '合成到期' }, '../model-state': model };
+  const modules = { '../model-login':{createModelLoginFlow}, vue: { ...Vue, onBeforeUnmount: callback => disposers.push(callback) }, './Modal.vue': { default: Modal }, './Icon.vue': { default: Icon }, '../stores/client': { useClientStore: () => client }, '../agent': { dateLabel: () => '合成到期' }, '../model-state': model };
   const component = componentScript(descriptor, modules);
   const ui = scope.run(() => component.setup({}, { expose() {} }));
   const html = () => renderToString(Vue.createSSRApp({ components: { Modal, Icon }, setup: () => ({ ...ui }), render: Vue.compile(descriptor.template.content) }));
@@ -39,52 +47,45 @@ test('legacy shared saved state renders as reconnect-required without SDK calls 
   assert.equal(f.client.modelReady, false); assert.deepEqual(f.calls, []);
 });
 
-test('actual model component consumes native builtin metadata and saves only after explicit rules consent', async t => {
-  const f = fixture(t); f.ui.selectMode('codex');
-  await f.ui.detectCodex(); f.ui.inspectConsent.value = true; await f.ui.inspectCodex();
-  const html = await f.html();
-  assert.match(html, /builtin:vesivo-codex-instructions:v1/); assert.match(html, /规则版本：v1/); assert.match(html, new RegExp(source.sha256));
-  assert.doesNotMatch(html, /只读.*本机.*鉴权/); assert.match(html, /登录 ChatGPT/); assert.doesNotMatch(html, /允许.*本机全局指令影响推理/);
-  assert.equal(f.ui.saveCodexAllowed.value, false);
-  f.ui.acceptVesivoRules.value = true; assert.equal(f.ui.saveCodexAllowed.value, true);
-  await f.ui.saveCodex();
-  assert.deepEqual(f.calls.map(x => x.method), ['model.codex.detect', 'model.codex.inspect', 'model.saveCodex']);
-  assert.deepEqual(f.calls.at(-1).params, { inspectionId: 'fixture-proof', model: 'fixture-model', acceptLocalInstructions: true, models: {} });
-  assert.equal(f.ui.saveCodexAllowed.value, false);
+test('browser login gets its own models and requires explicit save of listed choices', async t=>{
+ const f=fixture(t);f.ui.selectMode('chatgpt');
+ assert.deepEqual(f.calls,[]);
+ await f.ui.startLogin();await f.ui.login.refresh();await Vue.nextTick();
+ assert.deepEqual(f.calls,[
+  {method:'model.login.start',params:{confirmIndependentLogin:true,newAccount:false}},
+  {method:'model.login.open',params:{attemptId:'fixture-login'}},
+  {method:'model.login.status',params:{attemptId:'fixture-login'}},
+  {method:'model.list',params:{attemptId:'fixture-login'}}]);
+ assert.equal(f.ui.allowSave.value,false);
+ f.ui.choose('name','base');f.ui.choose('reply','unlisted');assert.equal(f.ui.allowSave.value,false);
+ f.ui.choose('reply','fast');assert.equal(f.ui.allowSave.value,true);
+ await f.ui.saveApi();
+ assert.deepEqual(f.calls.at(-1),{method:'model.saveChatGPT',params:{catalogId:'proof',model:'base',models:{reply:'fast'}}});
+ assert.doesNotMatch(await f.html(),/查找 Codex|独立规则|API 密钥/);
 });
 
-test('CLI key and four routes use a shared endpoint and clear the secret draft',async t=>{
+test('pasting a key requests a catalog only, saves shared routes explicitly and clears the draft',async t=>{
  const f=fixture(t);
  const html=await f.html();
- for(const label of ['CLI · API Key','CLI · 官方登录','回复起草','任务处理','回复复盘','定期学习'])assert.ok(html.includes(label),label);
- assert.equal(f.calls.length,0);
- f.ui.endpoint.value='https://fixture.invalid/v1';f.ui.apiModel.value='base';f.ui.apiKey.value='synthetic';
- f.ui.routes.value={reply:'fast',task:'deep',review:'',learning:'long'};
+ for(const label of ['API Key','ChatGPT','回复起草','任务处理','回复复盘','定期学习'])assert.ok(html.includes(label),label);
+ assert.doesNotMatch(html,/CLI ·|查找 Codex/);assert.equal(f.calls.length,0);
+ f.ui.endpoint.value='https://fixture.invalid/v1';f.ui.apiKey.value='synthetic';
+ await new Promise(resolve=>setTimeout(resolve,420));
+ assert.deepEqual(f.calls,[{method:'model.list',params:{endpoint:'https://fixture.invalid/v1',apiKey:'synthetic'}}]);
+ f.ui.choose('name','base');f.ui.routes.value={reply:'fast',task:'deep',review:'',learning:'long'};
  await f.ui.saveApi();
- assert.deepEqual(f.calls,[{method:'model.save',params:{protocol:'codex-cli',endpoint:'https://fixture.invalid/v1',apiKey:'synthetic',model:'base',models:{reply:'fast',task:'deep',learning:'long'}}}]);
- assert.equal(f.ui.apiKey.value,'');f.ui.selectMode('codex');assert.deepEqual(f.ui.routes.value,{});
+ assert.deepEqual(f.calls.at(-1),{method:'model.save',params:{protocol:'openai-responses',endpoint:'https://fixture.invalid/v1',apiKey:'synthetic',model:'base',models:{reply:'fast',task:'deep',learning:'long'}}});
+ assert.equal(f.ui.apiKey.value,'');f.ui.selectMode('chatgpt');assert.deepEqual(f.ui.routes.value,{});
 });
 
-test('explicit login opens only the current isolated attempt without a second click', async t => {
-  const f = fixture(t);
-  f.ui.selectMode('codex');
-  await f.ui.detectCodex();
-  const calls = [];
-  f.client.call = async (method, params) => {
-    calls.push({ method, params });
-    const waiting = method !== 'model.codex.login.status';
-    return { attemptId: 'fixture-login', status: waiting ? 'waiting' : 'complete', canOpen: waiting, expiresAtMs: now + 30000, reason: null };
-  };
-  await f.ui.startLogin();
-  assert.deepEqual(calls, []);
-  f.ui.loginConsent.value = true;
-  await f.ui.startLogin();
-  await f.ui.login.refresh();
-  assert.deepEqual(calls, [
-    { method: 'model.codex.login.start', params: { installationId: inspection.installationId, confirmIndependentLogin: true } },
-    { method: 'model.codex.login.open', params: { attemptId: 'fixture-login' } },
-    { method: 'model.codex.login.status', params: { attemptId: 'fixture-login' } },
-  ]);
-  assert.equal(f.ui.loginAttempt.value.status, 'complete');
-  assert.equal(f.ui.saveCodexAllowed.value, false);
+test('a service switch discards the key, route choices and any late listing', async t=>{
+ const f=fixture(t);
+ let finish;f.client.call=()=>new Promise(resolve=>{finish=resolve});
+ f.ui.endpoint.value='https://example.invalid/tenant1/v1';f.ui.apiKey.value='fake-key';
+ f.ui.apiModel.value='base';f.ui.routes.value={learning:'long'};
+ const pending=f.ui.refreshModels();
+ f.ui.endpoint.value='https://example.invalid/tenant2/v1';
+ finish({models:[{id:'foreign',name:'foreign'}],manual:false});await pending;
+ assert.equal(f.ui.apiKey.value,'');assert.equal(f.ui.apiModel.value,'');assert.deepEqual(f.ui.catalog.value,[]);
+ assert.deepEqual(f.ui.routes.value,{});assert.equal(f.ui.allowSave.value,false);
 });

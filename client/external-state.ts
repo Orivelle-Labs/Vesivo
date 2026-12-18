@@ -14,8 +14,7 @@ export const feishuReady = (snapshot: ClientSnapshot | null | undefined) => owne
 export const canListChats = (snapshot: ClientSnapshot | null | undefined) => ownedFeishuProfile(snapshot)
   && snapshot?.connection?.identityState === 'verified' && snapshot.connection.scopeGranted?.includes('im:chat:read') === true
   && snapshot.runtime.sleeping === false;
-export const configuredModelReady = (snapshot: ClientSnapshot | null | undefined) => modelReady(snapshot?.model)
-  && (snapshot?.model?.protocol === 'openai-chat-completions' || externalProfileReady(snapshot));
+export const configuredModelReady = (snapshot: ClientSnapshot | null | undefined) => modelReady(snapshot?.model);
 export const canRunAgent = (snapshot: ClientSnapshot | null | undefined) => feishuReady(snapshot) && configuredModelReady(snapshot);
 export const canResumeTask = (snapshot: ClientSnapshot | null | undefined, taskId: string) => feishuReady(snapshot)
   && (snapshot?.agent.tasks.find(task => task.taskId === taskId)?.status === 'unknown' || configuredModelReady(snapshot));
@@ -25,9 +24,7 @@ export function externalActionBlock<M extends ProductMethod>(snapshot: ClientSna
   const p = params as Record<string, unknown>;
   const environment = '独立环境未就绪，旧共享连接不会恢复。任务、预算和待核对记录已保留。';
   const connection = '请重新连接本人飞书，旧共享登录和配置不会迁入。';
-  if (method === 'model.codex.detect' || method === 'model.codex.login.cancel') return null;
-  if (method.startsWith('model.codex.') || method === 'model.saveCodex') return externalProfileReady(snapshot) ? null : environment;
-  if (method === 'model.test' && snapshot?.model && snapshot.model.protocol !== 'openai-chat-completions') return configuredModelReady(snapshot) ? null : '请先核对并保存 Codex CLI 配置。';
+  if (method === 'model.test' && !configuredModelReady(snapshot)) return '请先保存模型。';
   if (method === 'connection.prepare') return externalProfileReady(snapshot) ? null : environment;
   if (method === 'connection.cancel') return canCancelFeishuConnection(snapshot) ? null : connection;
   if (['connection.start', 'connection.authorizeTools', 'connection.openBrowser', 'connection.complete', 'connection.confirmIdentity'].includes(method)) return ownedFeishuProfile(snapshot) ? null : connection;

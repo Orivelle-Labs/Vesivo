@@ -174,11 +174,12 @@ export const useClientStore = defineStore('client', () => {
     if (startsConnection || method === 'connection.cancel' || method === 'connection.disconnect') guidedSession.value = null;
     const requestId = crypto.randomUUID();
     const credentialCommand = method === 'model.credential.check' || method === 'model.credential.cancel';
-    const readsOnly = ['snapshot', 'connection.authDiagnostics', 'data.messages', 'data.operations', 'tasks.get', 'tasks.list', 'tasks.work', 'memory.list'].includes(method);
+    const connectionDraft = method === 'model.list' || method.startsWith('model.login.');
+    const readsOnly = connectionDraft || ['snapshot', 'connection.authDiagnostics', 'data.messages', 'data.operations', 'tasks.get', 'tasks.list', 'tasks.work', 'memory.list'].includes(method);
     const alias = snapshot.value?.connection.accountAlias;
     const accountBound = /^(reading\.|chats\.|agent\.|tasks\.|memory\.|approvals\.|documents\.)/.test(method);
     const history = method === 'data.messages';
-    if (!history) {
+    if (!history && !connectionDraft) {
       pending.value = [...pending.value, method];
       error.value = null;
     }
@@ -193,18 +194,23 @@ export const useClientStore = defineStore('client', () => {
         return undefined;
       }
       if (accountBound && alias !== snapshot.value?.connection.accountAlias) return undefined;
-      if (readsOnly && method !== 'snapshot' && snapshot.value && reply.revision < snapshot.value.revision) return undefined;
+      if (!connectionDraft && readsOnly && method !== 'snapshot' && snapshot.value && reply.revision < snapshot.value.revision) return undefined;
       if (!reply.ok) {
-        const codex = method.startsWith('model.codex.') || method === 'model.saveCodex' || method === 'model.test' && snapshot.value?.model?.protocol !== 'openai-chat-completions';
+        if (connectionDraft || method === 'model.saveChatGPT') {
+          // Native model setup returns only fixed local messages, never provider text.
+          error.value = reply.error.message;
+          return undefined;
+        }
         error.value = method === 'connection.archivePreparation' && reply.error.kind === 'permission' && archivePreparationRejections.has(reply.error.message)
           ? reply.error.message
           : method.startsWith('model.') && reply.error.kind === 'auth'
-          ? codex ? '请在「模型连接」中重新核对 Codex 鉴权。' : '模型凭据或访问权限需要核对，请检查模型设置。'
+          ? '模型凭据或权限需重新确认。'
           // Model commands return static native messages, without provider diagnostics.
-          : codex && (reply.error.kind === 'unsupported' || reply.error.kind === 'process') ? reply.error.message : errorMessages[reply.error.kind] ?? errorMessages.unknown;
+          : errorMessages[reply.error.kind] ?? errorMessages.unknown;
         if (reply.error.kind === 'conflict' && method !== 'connection.authDiagnostics' && !credentialCommand) await refresh();
         return undefined;
       }
+      if (connectionDraft) return reply.data;
       if (method === 'connection.authDiagnostics') return decodeAuthNavigationDiagnostics(reply.data) ?? undefined;
       if (!credentialCommand) {
         acceptSnapshot(reply.data);

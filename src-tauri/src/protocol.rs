@@ -178,7 +178,7 @@ impl ModelRoutes {
             .filter_map(|v| v.as_deref())
     }
     pub fn valid(&self) -> bool {
-        self.iter().all(crate::codex::valid_model)
+        self.iter().all(crate::model::valid_model)
     }
     pub fn select(self, purpose: ModelPurpose) -> Option<String> {
         match purpose {
@@ -218,23 +218,42 @@ pub(crate) struct ModelCredentialCancel {
 }
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ModelList {
+    pub endpoint: Option<String>,
+    pub api_key: Option<String>,
+    pub model_fingerprint: Option<String>,
+    pub attempt_id: Option<String>,
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PlanSave {
+    pub catalog_id: String,
+    pub model: String,
+    #[serde(default)]
+    pub models: ModelRoutes,
+}
+#[cfg(test)]
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct CodexInspect {
     pub installation_id: String,
     pub confirm_local_access: bool,
 }
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct CodexLoginStart {
-    pub installation_id: String,
+pub struct LoginStart {
+    #[serde(default)]
+    pub new_account: bool,
     pub confirm_independent_login: bool,
 }
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct CodexLoginAttempt {
+pub struct LoginAttempt {
     pub attempt_id: String,
 }
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[cfg(test)]
 pub struct CodexSave {
     #[serde(default)]
     pub models: ModelRoutes,
@@ -610,7 +629,6 @@ pub fn validate_request(r: &ProductRequest) -> NativeResult<()> {
         | "connection.disconnect"
         | "data.deleteBodies"
         | "model.delete"
-        | "model.codex.detect"
         | "app.quit" => {
             decode::<Empty>(&r.params)?;
         }
@@ -765,8 +783,8 @@ pub fn validate_request(r: &ProductRequest) -> NativeResult<()> {
         "model.save" => {
             let p: ModelSave = decode(&r.params)?;
             ensure(
-                (p.protocol == "openai-chat-completions"
-                    || p.protocol == "codex-cli" && crate::codex::valid_model(&p.model))
+                (p.protocol == "openai-chat-completions" || p.protocol == "openai-responses")
+                    && crate::model::valid_model(&p.model)
                     && p.models.valid()
                     && !p.model.trim().is_empty()
                     && p.model.len() <= 256
@@ -797,27 +815,39 @@ pub fn validate_request(r: &ProductRequest) -> NativeResult<()> {
             let p: ModelCredentialCancel = decode(&r.params)?;
             ensure(valid_id(&p.check_request_id))?;
         }
-        "model.codex.login.start" => {
-            let p: CodexLoginStart = decode(&r.params)?;
+        "model.list" => {
+            ensure(r.params.is_object())?;
+            let p: ModelList = decode(&r.params)?;
             ensure(
-                p.confirm_independent_login && crate::codex::known_installation(&p.installation_id),
+                match (&p.endpoint, &p.api_key, &p.model_fingerprint, &p.attempt_id) {
+                    (Some(e), Some(k), None, None) => {
+                        e.len() <= 2048 && crate::model::valid_key(k.as_bytes())
+                    }
+                    (_, None, Some(f), None) => {
+                        f.len() == 64
+                            && f.bytes().all(|b| b.is_ascii_hexdigit())
+                            && p.endpoint.is_none_or(|e| e.len() <= 2048)
+                    }
+                    (None, None, None, Some(id)) => uuid::Uuid::parse_str(id).is_ok(),
+                    _ => false,
+                },
             )?;
         }
-        "model.codex.login.status" | "model.codex.login.open" | "model.codex.login.cancel" => {
-            let p: CodexLoginAttempt = decode(&r.params)?;
-            ensure(uuid::Uuid::parse_str(&p.attempt_id).is_ok())?;
+        "model.login.start" => {
+            let p: LoginStart = decode(&r.params)?;
+            ensure(r.params.is_object() && p.confirm_independent_login)?;
         }
-        "model.codex.inspect" => {
-            let p: CodexInspect = decode(&r.params)?;
-            ensure(p.confirm_local_access && crate::codex::known_installation(&p.installation_id))?;
+        "model.login.status" | "model.login.open" | "model.login.cancel" => {
+            let p: LoginAttempt = decode(&r.params)?;
+            ensure(r.params.is_object() && uuid::Uuid::parse_str(&p.attempt_id).is_ok())?;
         }
-        "model.saveCodex" => {
-            let p: CodexSave = decode(&r.params)?;
+        "model.saveChatGPT" => {
+            let p: PlanSave = decode(&r.params)?;
             ensure(
-                uuid::Uuid::parse_str(&p.inspection_id).is_ok()
-                    && p.accept_local_instructions
+                r.params.is_object()
+                    && uuid::Uuid::parse_str(&p.catalog_id).is_ok()
                     && p.models.valid()
-                    && crate::codex::valid_model(&p.model),
+                    && crate::model::valid_model(&p.model),
             )?;
         }
         method
@@ -834,6 +864,11 @@ pub fn validate_request(r: &ProductRequest) -> NativeResult<()> {
         "snapshot",
         "connection.authDiagnostics",
         "model.credential.cancel",
+        "model.list",
+        "model.login.start",
+        "model.login.open",
+        "model.login.status",
+        "model.login.cancel",
         "data.messages",
         "data.operations",
         "tasks.get",
@@ -930,43 +965,32 @@ mod tests {
         }
     }
     #[test]
-    fn codex_methods_require_explicit_local_consent_and_never_accept_paths_or_argv() {
-        assert!(validate_request(&request("model.codex.detect", json!({}))).is_ok());
-        for params in [json!({"path":"/bin/sh"}), json!({"args":["--version"]})] {
-            assert!(validate_request(&request("model.codex.detect", params)).is_err());
-        }
-        assert!(
-            validate_request(&request(
-                "model.codex.inspect",
-                json!({"installationId":"chatgpt-bundled-codex","confirmLocalAccess":true})
-            ))
-            .is_ok()
-        );
-        for params in [
-            json!({"installationId":"/bin/sh","confirmLocalAccess":true}),
-            json!({"installationId":"chatgpt-bundled-codex","confirmLocalAccess":false}),
-            json!({"installationId":"chatgpt-bundled-codex","confirmLocalAccess":true,"args":[]}),
+    fn retired_cli_is_closed_and_catalog_uses_exactly_one_source() {
+        for method in [
+            "model.codex.detect",
+            "model.codex.inspect",
+            "model.saveCodex",
+            "model.codex.login.start",
         ] {
-            assert!(validate_request(&request("model.codex.inspect", params)).is_err());
+            assert!(validate_request(&request(method, json!({}))).is_err());
         }
-        let proof = uuid::Uuid::new_v4().to_string();
-        assert!(
-            validate_request(&request(
-                "model.saveCodex",
-                json!({"inspectionId":proof,"model":"gpt-model","acceptLocalInstructions":true})
-            ))
-            .is_ok()
-        );
-        assert!(
-            validate_request(&request(
-                "model.saveCodex",
-                json!({"inspectionId":proof,"model":"gpt-model","acceptLocalInstructions":false})
-            ))
-            .is_err()
-        );
+        let good = json!({"endpoint":"https://fixture.invalid/v1","apiKey":"only-a-fixture"});
+        assert!(validate_request(&request("model.list", good.clone())).is_ok());
+        for extra in ["url", "modelFingerprint", "attemptId", "args", "token"] {
+            let mut bad = good.clone();
+            bad[extra] = json!("fake");
+            assert!(validate_request(&request("model.list", bad)).is_err());
+        }
+        for bad in [
+            json!({}),
+            json!({"modelFingerprint":"incomplete"}),
+            json!({"endpoint":"https://fixture.invalid/v1"}),
+        ] {
+            assert!(validate_request(&request("model.list", bad)).is_err());
+        }
     }
     #[test]
-    fn independent_connection_and_codex_login_never_accept_shared_storage_or_external_inputs() {
+    fn independent_connection_and_browser_login_never_accept_shared_storage_or_external_inputs() {
         assert!(
             validate_request(&request(
                 "connection.prepare",
@@ -981,19 +1005,18 @@ mod tests {
         ] {
             assert!(validate_request(&request("connection.prepare", params)).is_err());
         }
-        let valid =
-            json!({"installationId":"chatgpt-bundled-codex","confirmIndependentLogin":true});
-        assert!(validate_request(&request("model.codex.login.start", valid.clone())).is_ok());
+        let valid = json!({"confirmIndependentLogin":true});
+        assert!(validate_request(&request("model.login.start", valid.clone())).is_ok());
         for extra in ["path", "url", "args", "token", "HOME", "CODEX_HOME"] {
             let mut invalid = valid.clone();
             invalid[extra] = json!("forbidden");
-            assert!(validate_request(&request("model.codex.login.start", invalid)).is_err());
+            assert!(validate_request(&request("model.login.start", invalid)).is_err());
         }
         let attempt = uuid::Uuid::new_v4().to_string();
         for method in [
-            "model.codex.login.status",
-            "model.codex.login.open",
-            "model.codex.login.cancel",
+            "model.login.status",
+            "model.login.open",
+            "model.login.cancel",
         ] {
             assert!(validate_request(&request(method, json!({"attemptId":attempt}))).is_ok());
             assert!(validate_request(&request(method, json!({"attemptId":"not-a-uuid"}))).is_err());

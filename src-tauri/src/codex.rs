@@ -319,12 +319,6 @@ pub struct CodexRuntime {
     pub(crate) fixture: Option<(PathBuf, PathBuf)>,
 }
 impl CodexRuntime {
-    pub(crate) fn for_api(root: PathBuf) -> Self {
-        Self {
-            api_mode: true,
-            ..Self::new(root)
-        }
-    }
     pub fn new(root: PathBuf) -> Self {
         Self {
             api_mode: false,
@@ -843,34 +837,6 @@ impl CodexRuntime {
         stop: Arc<AtomicBool>,
     ) -> NativeResult<Value> {
         self.run_inner(saved, r, stop, None)
-    }
-    pub(crate) fn run_api(
-        &self,
-        endpoint: &str,
-        key: &str,
-        model: &str,
-        r: &ModelRequest,
-        stop: Arc<AtomicBool>,
-    ) -> NativeResult<Value> {
-        self.ensure_healthy()?;
-        if !self.api_mode || key.is_empty() || !valid_model(model) {
-            return Err(invalid());
-        }
-        crate::model::validate_endpoint(endpoint)?;
-        let before = self.bootstrap_owned_with_stop(INSTALLATION, stop.clone())?;
-        let saved = SavedCodex {
-            profile: crate::codex_owned::PROFILE.into(),
-            installation_id: INSTALLATION.into(),
-            executable_path: before.executable.to_string_lossy().into_owned(),
-            version: VERSION.into(),
-            model: model.into(),
-            planner_effort: PLANNER_EFFORT.into(),
-            binary_digest: before.binary_digest,
-            config_digest: before.config_digest,
-            subject_digest: String::new(),
-            instruction_sources: before.instruction_sources,
-        };
-        self.run_inner(&saved, r, stop, Some((endpoint, key)))
     }
     fn run_inner(
         &self,

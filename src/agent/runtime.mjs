@@ -804,10 +804,11 @@ export class AgentRuntime {
    });
   }catch{/* A late diagnostic never revives cleared rows or changes the model outcome. */}
  }
- #unreportedCall(task,callId,status,codex,reported,diagnosticCode,httpDiagnostic){
+ #unreportedCall(task,callId,status,protocol,reported,diagnosticCode,httpDiagnostic){
+  const codex=['chatgpt','codex-app-server'].includes(protocol);
   this.storage.transaction(()=>{
    const available=reported?Object.fromEntries(['promptTokens','completionTokens'].filter(field=>Object.hasOwn(reported,field)&&integer(reported[field])).map(field=>[field,reported[field]])):null;
-   if(available||diagnosticCode){const previous=this.db.prepare('SELECT reserved_tokens,usage_json FROM agent_calls WHERE call_id=?').get(callId),reserve=previous.reserved_tokens,local=savedApiLocalDiagnostic(previous.usage_json);this.db.prepare('UPDATE agent_calls SET status=?,usage_json=? WHERE call_id=?').run(status,JSON.stringify({...available,known:false,reservedTokens:reserve,...(codex?{protocol:'codex-app-server',allowanceFrozen:true}:{}),...(diagnosticCode?{diagnosticCode}:{}),...(httpDiagnostic?{httpDiagnostic}:{}),...(local?{apiLocalDiagnostic:local}:{})}),callId);}
+   if(available||diagnosticCode){const previous=this.db.prepare('SELECT reserved_tokens,usage_json FROM agent_calls WHERE call_id=?').get(callId),reserve=previous.reserved_tokens,local=savedApiLocalDiagnostic(previous.usage_json);this.db.prepare('UPDATE agent_calls SET status=?,usage_json=? WHERE call_id=?').run(status,JSON.stringify({...available,known:false,reservedTokens:reserve,...(codex?{protocol,allowanceFrozen:true}:{}),...(diagnosticCode?{diagnosticCode}:{}),...(httpDiagnostic?{httpDiagnostic}:{}),...(local?{apiLocalDiagnostic:local}:{})}),callId);}
    else this.db.prepare('UPDATE agent_calls SET status=? WHERE call_id=?').run(status,callId);
    const current=this.storage.task(task.taskId),p=this.storage.policy(task.accountKey,task.chatId);
    if(current){if(available)for(const [field,target]of[['promptTokens','reportedPromptTokens'],['completionTokens','reportedCompletionTokens']])if(Object.hasOwn(available,field))current.usage[target]=(current.usage[target]??0)+available[field];current.usage.unreportedModelCalls=Math.max(current.usage.unreportedModelCalls??0,this.#unreportedModelCalls('task',task.taskId));if(codex&&current.informationVersion===task.informationVersion&&!finalStates.has(current.status)&&!current.bodyDeleted){current.pendingCalls=[];current.result=null;}this.storage.saveTask(current);}
@@ -817,44 +818,44 @@ export class AgentRuntime {
  async #infer(task,policy,messages,signal,tools=TOOLS) {
   policy=this.#base(task,policy,signal);if(!this.model?.complete)fail('unsupported','原生模型推理服务不可用。');
   const totalBytes=Buffer.byteLength(JSON.stringify({messages,tools}),'utf8');if(totalBytes>24000)fail('permission','必要上下文已达到本次模型传输上限，请缩小任务范围。');
-  const codex=this.#context().model?.protocol==='codex-app-server',callId=randomUUID();let reserve;
+  const protocol=this.#context().model?.protocol,codex=['chatgpt','codex-app-server'].includes(protocol),callId=randomUUID();let reserve;
   this.storage.transaction(()=>{
    const p=this.#base(task,policy,signal),remaining=p.budget.maxTokens-p.usage.tokens-(p.reservedTokens??0);
    const current=this.storage.task(task.taskId),taskLimit=Object.hasOwn(p.budget,'maxTaskModelCalls')?p.budget.maxTaskModelCalls:8;
-   // Codex reports usage after a bounded Vesivo inference turn. Freeze the
+   // ChatGPT reports usage after a bounded Vesivo inference turn. Freeze the
    // remaining allowance, not an estimate or a claim about its output-token cap.
    reserve=codex?remaining:totalBytes+2048+512;
    if(p.usage.modelCalls>=p.budget.maxModelCalls||remaining<=0||reserve>remaining||!integer(taskLimit,1,24)||!integer(current?.usage?.modelCalls)||current.usage.modelCalls>=taskLimit)fail('permission','模型请求或 token 预算已耗尽。');
    p.usage.modelCalls++;p.reservedTokens=(p.reservedTokens??0)+reserve;this.storage.savePolicy(p);task.usage.modelCalls=current.usage.modelCalls+1;this.storage.saveTask(task);
-   this.db.prepare('INSERT INTO agent_calls VALUES (?,?,?,?,?,?,?,?)').run(callId,task.taskId,p.policyId,p.version,'running',reserve,codex?JSON.stringify({protocol:'codex-app-server',known:false,allowanceFrozen:true,reservedTokens:reserve}):null,this.now());
+   this.db.prepare('INSERT INTO agent_calls VALUES (?,?,?,?,?,?,?,?)').run(callId,task.taskId,p.policyId,p.version,'running',reserve,codex?JSON.stringify({protocol,known:false,allowanceFrozen:true,reservedTokens:reserve}):null,this.now());
   });
   task.steps.push({stepId:callId,name:'model',status:'running',startedAtMs:this.now()});this.storage.saveTask(task);this.#changed();
   let reply;
   const registration={callId,taskId:task.taskId,accountKey:task.accountKey,chatId:task.chatId,policyId:policy.policyId,policyVersion:policy.version};
   try{reply=await this.#await(this.model.complete({callId,taskId:task.taskId,accountKey:task.accountKey,chatId:task.chatId,policyId:policy.policyId,policyVersion:policy.version,modelFingerprint:policy.modelFingerprint,messages,tools,maxOutputTokens:2048,timeoutMs:Math.min(60000,policy.budget.maxDurationMs)},{signal,...(!codex?{onLocalDiagnostic:value=>this.#recordApiLocalDiagnostic(registration,value)}:{})}),signal);}
-  catch(error){const kind=safeKind(error?.kind??'process'),diagnostic=modelResponseDiagnostic(error)??modelAuthDiagnostic(error),reason=diagnostic?.reason??modelReason(kind);this.#unreportedCall(task,callId,'interrupted',codex,undefined,diagnostic?.code,diagnostic?.httpDiagnostic);this.#finishStep(task.taskId,callId,signal.aborted?'cancelled':'failed',reason);if(kind==='auth'||diagnostic)fail(kind,reason);throw error;}
-  if(!reply?.ok||reply.callId!==callId||reply.modelFingerprint!==policy.modelFingerprint){const diagnostic=reply?.ok===false?(modelResponseDiagnostic(reply.error)??modelAuthDiagnostic(reply.error)??codexProtocolDiagnostic(reply.error)):undefined;const kind=safeKind(reply?.error?.kind??'protocol'),reason=diagnostic?.reason??diagnostic?.message??modelReason(kind);this.#unreportedCall(task,callId,'failed',codex,undefined,diagnostic?.code,diagnostic?.httpDiagnostic);this.#finishStep(task.taskId,callId,'failed',reason);fail(kind,reason);}
+  catch(error){const kind=safeKind(error?.kind??'process'),diagnostic=modelResponseDiagnostic(error)??modelAuthDiagnostic(error),reason=diagnostic?.reason??modelReason(kind);this.#unreportedCall(task,callId,'interrupted',protocol,undefined,diagnostic?.code,diagnostic?.httpDiagnostic);this.#finishStep(task.taskId,callId,signal.aborted?'cancelled':'failed',reason);if(kind==='auth'||diagnostic)fail(kind,reason);throw error;}
+  if(!reply?.ok||reply.callId!==callId||reply.modelFingerprint!==policy.modelFingerprint){const diagnostic=reply?.ok===false?(modelResponseDiagnostic(reply.error)??modelAuthDiagnostic(reply.error)??codexProtocolDiagnostic(reply.error)):undefined;const kind=safeKind(reply?.error?.kind??'protocol'),reason=diagnostic?.reason??diagnostic?.message??modelReason(kind);this.#unreportedCall(task,callId,'failed',protocol,undefined,diagnostic?.code,diagnostic?.httpDiagnostic);this.#finishStep(task.taskId,callId,'failed',reason);fail(kind,reason);}
   const usage=reply.usage??{};
   // A supplied total must cover every supplied component. An absent total is
   // still unknown; neither an estimate nor contradictory numbers settle a hold.
   if(!object(usage)||['promptTokens','completionTokens','totalTokens'].some(field=>Object.hasOwn(usage,field)&&!integer(usage[field]))||Object.hasOwn(usage,'totalTokens')&&(
    Object.hasOwn(usage,'promptTokens')&&usage.totalTokens<usage.promptTokens||Object.hasOwn(usage,'completionTokens')&&usage.totalTokens<usage.completionTokens||Object.hasOwn(usage,'promptTokens')&&Object.hasOwn(usage,'completionTokens')&&(!integer(usage.promptTokens+usage.completionTokens)||usage.totalTokens<usage.promptTokens+usage.completionTokens)
-  )){this.#unreportedCall(task,callId,'failed',codex,object(usage)?usage:{});this.#finishStep(task.taskId,callId,'failed',safeReason('protocol'));fail('protocol',safeReason('protocol'));}
+  )){this.#unreportedCall(task,callId,'failed',protocol,object(usage)?usage:{});this.#finishStep(task.taskId,callId,'failed',safeReason('protocol'));fail('protocol',safeReason('protocol'));}
   const known=integer(usage.totalTokens);
   this.storage.transaction(()=>{
    const p=this.storage.policy(task.accountKey,task.chatId),current=this.storage.task(task.taskId);
    if(known){p.reservedTokens=Math.max(0,(p.reservedTokens??0)-reserve);p.usage.tokens+=usage.totalTokens;current.usage.tokens+=usage.totalTokens;}
    else{current.usage.unknownTokenReservations=(current.usage.unknownTokenReservations??0)+reserve;if(current.informationVersion===task.informationVersion&&!finalStates.has(current.status)&&!current.bodyDeleted){current.pendingCalls=[];current.result=null;}}
    for(const [field,target]of[['promptTokens','reportedPromptTokens'],['completionTokens','reportedCompletionTokens']])if(integer(usage[field]))current.usage[target]=(current.usage[target]??0)+usage[field];
-   const callUsage=codex?{...usage,protocol:'codex-app-server',known,...(!known?{allowanceFrozen:true,reservedTokens:reserve}:{})}:known?usage:{...usage,known:false,reservedTokens:reserve};
+   const callUsage=codex?{...usage,protocol,known,...(!known?{allowanceFrozen:true,reservedTokens:reserve}:{})}:known?usage:{...usage,known:false,reservedTokens:reserve};
    if(!codex&&!known){const local=savedApiLocalDiagnostic(this.db.prepare('SELECT usage_json FROM agent_calls WHERE call_id=?').get(callId)?.usage_json);if(local)callUsage.apiLocalDiagnostic=local;}
    this.db.prepare('UPDATE agent_calls SET status=?,usage_json=? WHERE call_id=?').run('completed',JSON.stringify(callUsage),callId);
    if(!known){p.usage.unreportedModelCalls=Math.max(p.usage.unreportedModelCalls??0,this.#unreportedModelCalls('policy',p.policyId));current.usage.unreportedModelCalls=Math.max(current.usage.unreportedModelCalls??0,this.#unreportedModelCalls('task',task.taskId));}
-   const step=current.steps.find(s=>s.stepId===callId);if(step){step.status=known?'completed':'failed';step.completedAtMs=this.now();if(!current.bodyDeleted)step.result={summary:known?'模型推理已返回，实际 usage 已记录。':codex?'Codex 未报告完整用量，剩余额度保持冻结，未执行本轮计划。':'模型服务未报告完整用量，预算预留保持冻结，未执行本轮计划。'};}
+   const step=current.steps.find(s=>s.stepId===callId);if(step){step.status=known?'completed':'failed';step.completedAtMs=this.now();if(!current.bodyDeleted)step.result={summary:known?'模型推理已返回，实际 usage 已记录。':codex?(protocol==='chatgpt'?'ChatGPT':'Codex')+' 未报告完整用量，剩余额度保持冻结，未执行本轮计划。':'模型服务未报告完整用量，预算预留保持冻结，未执行本轮计划。'};}
    this.storage.savePolicy(p);this.storage.saveTask(current);
   });
   // A returned model plan is not executable until its total usage is known.
-  if(!known)fail('permission',codex?'Codex 未报告完整用量，剩余额度已冻结，未执行本轮计划。只有本人提高 token 停止阈值并重新审阅策略后，才能开始新的推理回合。':'模型服务未报告完整用量，本轮计划已停止，预算预留保持冻结。请先核对已用量，不会自动重试。');
+  if(!known)fail('permission',codex?(protocol==='chatgpt'?'ChatGPT':'Codex')+' 未报告完整用量，剩余额度已冻结，未执行本轮计划。只有本人提高 token 停止阈值并重新审阅策略后，才能开始新的推理回合。':'模型服务未报告完整用量，本轮计划已停止，预算预留保持冻结。请先核对已用量，不会自动重试。');
   return reply;
  }
  async #execute(task,policy,call,signal) {

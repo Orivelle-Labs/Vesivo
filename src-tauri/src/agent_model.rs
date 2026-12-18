@@ -1,7 +1,7 @@
 //! Private, bounded worker-to-native inference. No saved secret crosses this boundary.
 use crate::protocol::ModelPurpose;
 use crate::{
-    model::{ModelStore, validate_endpoint},
+    model::{ModelStore, resource},
     protocol::{NativeError, NativeResult},
 };
 use serde::{Deserialize, Serialize};
@@ -857,8 +857,8 @@ impl ModelStore {
     /// A loss of agent/connection eligibility cancels production inference,
     /// not an explicitly approved credential-only read with its own purpose.
     pub(crate) fn cancel_production(&self) {
+        #[cfg(test)]
         self.codex.cancel_production();
-        self.cli.cancel_production();
         self.calls.generation.fetch_add(1, Ordering::SeqCst);
         self.calls.freeze_api(None);
         for c in self
@@ -872,8 +872,9 @@ impl ModelStore {
         }
     }
     pub fn cancel_all(&self) {
+        self.login.cancel_waiting();
+        #[cfg(test)]
         self.codex.cancel();
-        self.cli.cancel();
         self.calls
             .credential_check_generation
             .fetch_add(1, Ordering::SeqCst);
@@ -978,11 +979,17 @@ impl ModelStore {
         {
             cancel.cancel();
         }
-        let mut api_registration = None;
+        let mut api_registration;
         let mut deadline_reached = false;
         let result = if self.active_protocol()? == "codex-app-server" {
-            self.infer_oauth(&r, &current, &cancel.cancelled, purpose)
-                .await
+            #[cfg(not(test))]
+            return Err(NativeError::new("auth", "请重新连接模型。"));
+            #[cfg(test)]
+            {
+                api_registration = None;
+                self.infer_oauth(&r, &current, &cancel.cancelled, purpose)
+                    .await
+            }
         } else {
             let waiting_credentials = AtomicBool::new(true);
             let registration = self.calls.register_api(&r.call_id);
@@ -1072,6 +1079,7 @@ impl ModelStore {
         self.infer_oauth(r, current, cancelled, ModelPurpose::Default)
             .await
     }
+    #[cfg(test)]
     async fn infer_oauth(
         &self,
         r: &ModelRequest,
@@ -1110,6 +1118,7 @@ impl ModelStore {
         result
     }
 
+    #[cfg(test)]
     async fn execute_cli(
         &self,
         r: &ModelRequest,
@@ -1229,6 +1238,17 @@ impl ModelStore {
         received_http_status: &AtomicU16,
         api_progress: &ApiProgress,
     ) -> NativeResult<Value> {
+        let protocol = self.active_protocol()?;
+        let plan = protocol == "chatgpt";
+        let responses = matches!(protocol.as_str(), "openai-responses" | "chatgpt");
+        if !responses && protocol != "openai-chat-completions" {
+            return Err(NativeError::new("auth", "请重新连接模型。"));
+        }
+        let lock = if plan {
+            Some(self.refresh_gate.lock().await)
+        } else {
+            None
+        };
         let (mut saved, key) = self
             .api_credential(&r.model_fingerprint, cancel, deadline, progress)
             .await?;
@@ -1242,32 +1262,32 @@ impl ModelStore {
             saved.model = model;
         }
         waiting_credentials.store(false, Ordering::SeqCst);
-        if self.active_protocol()? == "codex-cli" {
-            return self
-                .execute_cli(
-                    r,
-                    current,
-                    &cancel.cancelled,
-                    self.cli.clone(),
-                    move |runtime, request, stop| {
-                        let key = std::str::from_utf8(&key)
-                            .map_err(|_| NativeError::new("auth", "请重新保存密钥。"))?;
-                        runtime.run_api(&saved.endpoint, key, &saved.model, request, stop)
-                    },
-                )
-                .await;
-        }
-        let key = std::str::from_utf8(&key)
-            .map_err(|_| NativeError::new("auth", "模型密钥不可用，请重新保存。"))?;
-        api_progress.advance_http(1);
-        let mut url = validate_endpoint(&saved.endpoint)?;
-        let path = url.path().trim_end_matches('/');
-        let path = if path.ends_with("/chat/completions") {
-            path.to_owned()
+        let key = if plan {
+            if saved.endpoint != crate::model_login::RESOURCE
+                || !saved.account.starts_with("chatgpt-")
+            {
+                return Err(cancelled());
+            }
+            self.plan_token(&r.model_fingerprint, &saved.account, &key)
+                .await?
         } else {
-            format!("{path}/chat/completions")
+            if saved.account.starts_with("chatgpt-") {
+                return Err(cancelled());
+            }
+            key
         };
-        url.set_path(&path);
+        drop(lock);
+        let key =
+            std::str::from_utf8(&key).map_err(|_| NativeError::new("auth", "请重新连接模型。"))?;
+        api_progress.advance_http(1);
+        let url = resource(
+            &saved.endpoint,
+            if responses {
+                "responses"
+            } else {
+                "chat/completions"
+            },
+        )?;
         let remaining = deadline.saturating_duration_since(Instant::now());
         if remaining.is_zero() {
             api_progress.deadline_observed.store(true, Ordering::SeqCst);
@@ -1290,10 +1310,12 @@ impl ModelStore {
             api_progress.deadline_observed.store(true, Ordering::SeqCst);
             return Err(api_timeout());
         }
-        let request = client
-            .post(url)
-            .bearer_auth(key)
-            .json(&r.wire(&saved.model));
+        let body = if responses {
+            crate::responses::wire(r, &saved.model, plan)
+        } else {
+            r.wire(&saved.model)
+        };
+        let request = client.post(url).bearer_auth(key).json(&body);
         // A Rust await-entry marker is not proof that the OS sent bytes.
         api_progress.advance_http(2);
         let mut response = request.send().await.map_err(|error| {
@@ -1311,6 +1333,9 @@ impl ModelStore {
             }
             let diagnostic = crate::http_rejection::read(&mut response, deadline).await;
             return Err(http_status_error(status).with_http_diagnostic(diagnostic));
+        }
+        if responses {
+            return crate::responses::read(r, response, plan).await;
         }
         if response
             .content_length()

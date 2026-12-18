@@ -1,10 +1,19 @@
 mod agent_model;
 mod auth_navigation;
+mod model_login;
+mod responses;
+// The old CLI implementation is kept solely for offline regression fixtures.
+#[cfg(test)]
 mod codex;
+#[cfg(test)]
 mod codex_installation;
+#[cfg(test)]
 mod codex_owned;
+#[cfg(test)]
 mod codex_process;
+#[cfg(test)]
 mod codex_sandbox;
+#[cfg(test)]
 mod codex_tls;
 mod external_runtime;
 mod http_rejection;
@@ -483,7 +492,7 @@ async fn vesivo_call(
     }
     if [
         "model.save",
-        "model.saveCodex",
+        "model.saveChatGPT",
         "model.delete",
         "agent.policy.save",
         "agent.policy.default",
@@ -515,9 +524,9 @@ async fn vesivo_call(
             "reading.run",
             "model.test",
             "model.credential.check",
-            "model.codex.inspect",
-            "model.codex.login.start",
-            "model.codex.login.open",
+            "model.list",
+            "model.login.start",
+            "model.login.open",
             "connection.start",
             "connection.authorizeTools",
             "connection.complete",
@@ -534,6 +543,19 @@ async fn vesivo_call(
                 "Mac 休眠期间暂停活动，唤醒后仍须满足原许可与额度。",
             ),
         );
+    }
+    // Catalog reads and polling are scoped to the draft. They must not bump the
+    // worker revision, block inbox processing or carry a credential to Node.
+    if request.method == "model.list" || request.method.starts_with("model.login.") {
+        let result = s
+            .model
+            .connection_action(&request.method, request.params)
+            .await;
+        let revision = s.worker.revision.load(Ordering::SeqCst);
+        return match result {
+            Ok(data) => json!({"requestId":id,"revision":revision,"ok":true,"data":data}),
+            Err(e) => error_reply(&id, revision, e),
+        };
     }
     if request.method == "model.credential.check" {
         let p: protocol::ModelCredentialCheck =
@@ -649,134 +671,15 @@ async fn vesivo_call(
             }
         };
         let result = match request.method.as_str() {
-            "model.codex.detect" => Ok(s.model.codex.detect()),
-            "model.codex.login.start" => {
-                let p = serde_json::from_value::<protocol::CodexLoginStart>(request.params);
-                match p {
-                    Ok(p) => {
-                        if let Err(error) = lifecycle::close_isolated_auth(
-                            &app,
-                            lifecycle::OfficialAuthPurpose::Codex,
-                        ) {
-                            Err(error)
-                        } else {
-                            let codex = Arc::clone(&s.model.codex);
-                            let result = tauri::async_runtime::spawn_blocking(move || {
-                                codex.login_start(&p.installation_id, p.confirm_independent_login)
-                            })
-                            .await
-                            .unwrap_or_else(|_| {
-                                Err(NativeError::new("process", "独立 Codex 连接已中断。"))
-                            });
-                            if let Ok(public) = &result {
-                                let attempt =
-                                    public["attemptId"].as_str().unwrap_or_default().to_owned();
-                                let app = app.clone();
-                                let codex = Arc::clone(&s.model.codex);
-                                tauri::async_runtime::spawn(async move {
-                                    loop {
-                                        tokio::time::sleep(Duration::from_millis(500)).await;
-                                        match codex.login_status(&attempt) {
-                                            Ok(state) if state["status"] == "waiting" => continue,
-                                            _ => {
-                                                let _ = codex.login_close(&attempt, || {
-                                                    lifecycle::close_isolated_auth(
-                                                        &app,
-                                                        lifecycle::OfficialAuthPurpose::Codex,
-                                                    )
-                                                });
-                                                break;
-                                            }
-                                        }
-                                    }
-                                });
-                            }
-                            result
-                        }
-                    }
-                    Err(_) => Err(NativeError::new("validation", "独立 Codex 连接字段无效。")),
-                }
-            }
-            "model.codex.login.status" | "model.codex.login.open" | "model.codex.login.cancel" => {
-                match serde_json::from_value::<protocol::CodexLoginAttempt>(request.params) {
-                    Ok(p) => {
-                        if request.method == "model.codex.login.open" {
-                            s.model
-                                .codex
-                                .login_open(&p.attempt_id, |url| {
-                                    lifecycle::open_isolated_official_url(
-                                        &app,
-                                        url,
-                                        lifecycle::OfficialAuthPurpose::Codex,
-                                    )
-                                })
-                                .and_then(|_| s.model.codex.login_status(&p.attempt_id))
-                        } else {
-                            let result = if request.method == "model.codex.login.cancel" {
-                                let codex = Arc::clone(&s.model.codex);
-                                let id = p.attempt_id.clone();
-                                tauri::async_runtime::spawn_blocking(move || {
-                                    codex.login_cancel(&id)
-                                })
-                                .await
-                                .unwrap_or_else(|_| {
-                                    Err(NativeError::new(
-                                        "process",
-                                        "独立 Codex 登录回收尚未确认。",
-                                    ))
-                                })
-                            } else {
-                                s.model.codex.login_status(&p.attempt_id)
-                            };
-                            if result
-                                .as_ref()
-                                .is_ok_and(|state| state["status"] != "waiting")
-                            {
-                                match s.model.codex.login_close(&p.attempt_id, || {
-                                    lifecycle::close_isolated_auth(
-                                        &app,
-                                        lifecycle::OfficialAuthPurpose::Codex,
-                                    )
-                                }) {
-                                    Ok(()) => result,
-                                    Err(error) => Err(error),
-                                }
-                            } else {
-                                result
-                            }
-                        }
-                    }
-                    Err(_) => Err(NativeError::new(
-                        "validation",
-                        "独立 Codex 连接尝试字段无效。",
-                    )),
-                }
-            }
-
-            "model.codex.inspect" => {
-                let model = s.model.clone();
-                let params = serde_json::from_value::<protocol::CodexInspect>(request.params);
-                match params {
-                    Ok(p) => tauri::async_runtime::spawn_blocking(move || model.inspect_codex(p))
-                        .await
-                        .unwrap_or_else(|_| {
-                            Err(NativeError::new("process", "本机 Codex 核对已中断。"))
-                        }),
-                    Err(_) => Err(NativeError::new("validation", "本机 Codex 核对字段无效。")),
-                }
-            }
-            "model.saveCodex" => {
-                let model = s.model.clone();
-                let params = serde_json::from_value::<protocol::CodexSave>(request.params);
-                match params {
-                    Ok(p) => tauri::async_runtime::spawn_blocking(move || model.save_codex(p))
-                        .await
-                        .unwrap_or_else(|_| {
-                            Err(NativeError::new("storage", "本机 Codex 保存尚未确认。"))
-                        })
-                        .map(|_| Value::Null),
-                    Err(_) => Err(NativeError::new("validation", "本机 Codex 保存字段无效。")),
-                }
+            "model.saveChatGPT" => {
+                let m = s.model.clone();
+                tauri::async_runtime::spawn_blocking(move || {
+                    let params = serde_json::from_value(request.params)
+                        .map_err(|_| NativeError::new("validation", "请重新选择模型。"))?;
+                    m.save_chatgpt(params).map(|_| Value::Null)
+                })
+                .await
+                .unwrap_or_else(|_| Err(NativeError::new("storage", "模型保存未完成。")))
             }
             "model.save" => {
                 let p = serde_json::from_value::<protocol::ModelSave>(request.params);
@@ -830,18 +733,7 @@ async fn vesivo_call(
         }
         return match result {
             Err(e) => error_reply(&id, revision, e),
-            Ok(data)
-                if [
-                    "model.test",
-                    "model.codex.detect",
-                    "model.codex.inspect",
-                    "model.codex.login.start",
-                    "model.codex.login.status",
-                    "model.codex.login.open",
-                    "model.codex.login.cancel",
-                ]
-                .contains(&request.method.as_str()) =>
-            {
+            Ok(data) if request.method == "model.test" => {
                 json!({"requestId":id,"revision":revision,"ok":true,"data":data})
             }
             Ok(_) => {
