@@ -11,7 +11,10 @@ export interface AgentTask {pendingCalls?:unknown[];pauseSource?:string;incoming
 export interface AgentMemory {category?:'knowledge'|'experience'|'habit'|'style';scope?:'chat'|'global';disabled?:boolean;pending?:boolean;observations?:number;conflict?:boolean;memoryId:string;accountKey:string;chatId:string;text:string;kind:'owner_preference'|'fact'|'relationship';trust:'owner'|'third_party';source:{type:string;messageIds:string[];taskId?:string};allowedChatIds:string[];createdAtMs:number;updatedAtMs:number;expiresAtMs:number|null}
 export interface AgentApproval {incoming?:string;approvalId:string;taskId:string;chatId:string;toolName:string;arguments:Record<string,unknown>;digest:string;policyId:string;policyVersion:number;expiresAtMs:number;status:'pending'|'approved'|'rejected'|'expired';reason:string}
 export interface LearningConfig {running?:boolean;error?:string;enabled:boolean;hour:number;weekDay:number;monthDay:number;limit:number;modelFingerprint:string|null;used:number;ready:number;last?:{at:number;count:number}|null;candidates:{sampleId:string;at:number;chatId:string;text:string}[]}
-export interface AgentSnapshot {learning?:LearningConfig;defaultPolicy?:Omit<AgentPolicy,'chatId'|'takenOver'|'usage'>|null;enabled:boolean;status:string;modelFingerprint:string|null;budget:AgentBudget;policies:AgentPolicy[];tasks:AgentTask[];memories:AgentMemory[];approvals:AgentApproval[]}
+export type UpcomingTask = Pick<AgentTask,'taskId'|'chatId'|'title'|'dueAtMs'|'dueDay'|'status'|'updatedAtMs'>;
+export type LearnedNote = Pick<AgentMemory,'memoryId'|'category'|'text'|'pending'|'conflict'|'expiresAtMs'>;
+export type AgentOverview = {openCount:number; dueToday:number; upcoming:UpcomingTask[]; notes:LearnedNote[]};
+export interface AgentSnapshot {overview?:AgentOverview;learning?:LearningConfig;defaultPolicy?:Omit<AgentPolicy,'chatId'|'takenOver'|'usage'>|null;enabled:boolean;status:string;modelFingerprint:string|null;budget:AgentBudget;policies:AgentPolicy[];tasks:AgentTask[];memories:AgentMemory[];approvals:AgentApproval[]}
 export interface ModelToolCall {id:string;name:string;arguments:Record<string,unknown>}
 export interface ModelMessage {role:'system'|'user'|'assistant'|'tool';content:string|null;toolCalls?:ModelToolCall[];toolCallId?:string}
 export interface ModelTool {name:string;description:string;parameters:Record<string,unknown>}

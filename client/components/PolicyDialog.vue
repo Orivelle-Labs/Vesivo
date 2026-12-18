@@ -113,7 +113,7 @@ async function save() {
       <label class="vs-consent"><input v-model="enabled" type="checkbox" :disabled="contextChanged"><span>允许在上述范围内自动执行。</span></label>
       <p v-if="client.error" role="alert" class="vs-inline-notice">{{ client.error }}</p>
       <p v-else-if="!client.modelReady" class="vs-inline-notice">请先在「设置」中连接模型。</p>
-      <p v-else-if="!client.snapshot?.agent.enabled" class="vs-field-help">代理已关闭。保存后可在「设置」中启用。</p>
+      <p v-else-if="!client.snapshot?.agent.enabled" class="vs-field-help">保存后可在「概览」启用自主代理。</p>
       <label class="vs-consent vs-gap-top"><input v-model="reviewed" type="checkbox" :disabled="contextChanged || !!documentState.error"><span>{{ global ? '我已核对当前及新增会话的操作、模型传输、分享范围、期限和每个会话的预算。' : '我已核对会话、操作、模型传输、分享范围、期限和预算。' }}</span></label>
       <div class="vs-form-actions"><button class="vs-button vs-primary" type="submit" :disabled="client.busy || contextChanged || !!documentState.error || !reviewed || !grantId || !client.modelReady || (enabled && (!modelConsent || !client.canRunAgent))">{{ global ? '保存全局策略' : '保存会话策略' }}</button><button class="vs-button" type="button" @click="updateOpen(false)">取消</button></div>
     </form>

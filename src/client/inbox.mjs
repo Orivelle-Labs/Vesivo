@@ -28,7 +28,7 @@ export class InboxMonitor {
   const s=this.service;
   if(s.closed||s.starting||s.stopping||s.maintenance||s.paused||s.sleeping||!s.verifiedConnection())return null;
   const g=s.globalRead();
-  return g?.automatic&&readDeadline(g)>s.now()?g:null;
+  return g?.automatic&&!g.collectionPaused&&readDeadline(g)>s.now()?g:null;
  }
  cancel() { clearTimeout(this.timer);this.timer=null; }
  schedule(delay=1500) {
@@ -105,4 +105,56 @@ export class InboxMonitor {
   const queued=previous.length?moved:ids.slice(0,3);
   this.priority=new Set([...queued,...this.priority].slice(0,60));
  }
+}
+
+// Only counts cross IPC. A change of account uses a different store, and a
+// local midnight (including a DST transition) starts a new calendar window.
+const cachedTraffic = new WeakMap();
+export const invalidateTraffic = store => cachedTraffic.delete(store);
+export function incomingTraffic(store, now, messageCount, bodyCount) {
+ const today = new Date(now);
+ today.setHours(0, 0, 0, 0);
+ const key = [today.getTime(), new Date(now).getTimezoneOffset(), messageCount, bodyCount].join('/');
+ const cached = cachedTraffic.get(store);
+ if (cached?.key === key && now >= cached.at && now < cached.next) return cached.value;
+ const bucket = () => ({p2p:0, group:0, mentions:0});
+ const days = Array.from({length:7}, (_,i) => {
+  const start = new Date(today);
+  start.setDate(today.getDate() + i - 6);
+  return {...bucket(), start:start.getTime()};
+ });
+ const hours = Array.from({length:24}, bucket);
+ const active = new Set(), recent = new Set();
+ const value = {days, hours, activeToday:0, activeWeek:0};
+ let next = Infinity;
+ const rows = store.db.prepare(`
+  SELECT m.chat_id, c.chat_type, json_extract(m.message_json,'$.createTimeMs') AS at,
+         CASE WHEN c.chat_type='group' THEN EXISTS (
+           SELECT 1 FROM json_each(m.message_json,'$.mentionOpenIds') WHERE value=?
+         ) ELSE 0 END AS mentioned
+  FROM messages m JOIN chats c ON c.account_key=m.account_key AND c.chat_id=m.chat_id
+  WHERE m.account_key=? AND m.baseline=0 AND m.first_seen_ms>=? AND c.chat_type IN ('p2p','group')
+   AND json_extract(m.message_json,'$.msgType')!='system'
+   AND NOT (json_extract(m.message_json,'$.sender.id')=? AND json_extract(m.message_json,'$.sender.type')='user')
+   AND NOT coalesce(json_extract(m.message_json,'$.deleted'),0)
+   AND NOT coalesce(json_extract(m.message_json,'$.bodyDeleted'),0)`);
+ const owner = store.binding.userOpenId;
+ for (const row of rows.iterate(owner,store.accountKey,days[0].start,owner)) {
+  if (row.at < days[0].start) continue;
+  if (row.at > now) { next = Math.min(next,row.at); continue; }
+  const day = days.findLast(d => row.at >= d.start);
+  day[row.chat_type]++;
+  day.mentions += row.mentioned;
+  active.add(row.chat_id);
+  if (day === days[6]) {
+   const hour = hours[new Date(row.at).getHours()];
+   hour[row.chat_type]++;
+   hour.mentions += row.mentioned;
+   recent.add(row.chat_id);
+  }
+ }
+ value.activeToday = recent.size;
+ value.activeWeek = active.size;
+ cachedTraffic.set(store, {key,at:now,next,value});
+ return value;
 }

@@ -22,6 +22,23 @@ const withoutMarker=value=>value.endsWith(replyMarker)?value.slice(0,-replyMarke
 const replyTurn=t=>t.trigger==='due'?'due:'+(t.followUpGeneration??0):'message:'+(t.messageGeneration??t.source.messageIds.length);
 const isInbox=t=>t.businessKey?.startsWith('inbox:')===true;
 const isWork=t=>!t.review&&!isInbox(t)&&!t.businessKey?.startsWith('review:')&&!t.businessKey?.startsWith('learning:');
+// Project current work before truncating the detailed task history. A day-only
+// commitment sorts after timed items on that day without acquiring a time.
+function overviewWork(tasks, now) {
+ const today=new Date(now);
+ today.setHours(0,0,0,0);
+ const tomorrow=new Date(today);
+ tomorrow.setDate(today.getDate()+1);
+ const deadline=t=>t.dueAtMs??(t.dueDay?new Date(t.dueDay+'T23:59:59.999').getTime():Infinity);
+ const open=tasks.filter(t=>!t.bodyDeleted&&!['completed','cancelled'].includes(t.status));
+ open.sort((a,b)=>deadline(a)-deadline(b)||b.updatedAtMs-a.updatedAtMs);
+ return {
+  openCount:open.length,
+  dueToday:open.filter(t=>deadline(t)>=today.getTime()&&deadline(t)<tomorrow.getTime()).length,
+  upcoming:open.slice(0,3).map(({taskId,chatId,title,dueAtMs,dueDay,status,updatedAtMs})=>
+    ({taskId,chatId,title,dueAtMs,dueDay,status,updatedAtMs})),
+ };
+}
 const mentioned=(message,owner)=>!!owner&&Array.isArray(message?.mentionOpenIds)&&message.mentionOpenIds.includes(owner);
 const handoffMs=30*60*1000;
 const sourceURLs=policy=>Object.values(policy.documentSources??{});
@@ -148,7 +165,12 @@ export class AgentRuntime {
   learning.running=!!this.manualBatch||running.some(t=>t.learning);
   const latest=all.filter(t=>t.learning&&t.learning.generation===learning.generation).sort((a,b)=>b.updatedAtMs-a.updatedAtMs)[0];
   if(latest?.status==='waiting_owner')learning.error=latest.reason;
-  const enabled=this.storage.get('enabled',false);return {learning,workCount:all.filter(isWork).length,defaultPolicy:this.defaultPolicy(account),enabled,status:this.closed?'stopped':c.sleeping?'sleeping':c.paused||!enabled||this.stopRequested||!modelReady(c.model)?'paused':this.active?'running':'idle',modelFingerprint:c.model?.fingerprint??null,budget:this.storage.get('budget',DEFAULT_BUDGET),policies,tasks,memories:this.storage.memories(account).slice(0,100),approvals};
+  const work=all.filter(isWork), memories=this.storage.memories(account);
+  const notes=memories.filter(m=>['scheduled','reply_review'].includes(m.source?.type)&&!m.disabled
+    &&(!m.expiresAtMs||m.expiresAtMs>this.now())).sort((a,b)=>b.updatedAtMs-a.updatedAtMs).slice(0,2)
+    .map(({memoryId,category,text,pending,conflict,expiresAtMs})=>({memoryId,category,text,pending,conflict,expiresAtMs}));
+  const overview={...overviewWork(work,this.now()),notes};
+  const enabled=this.storage.get('enabled',false);return {learning,overview,workCount:work.length,defaultPolicy:this.defaultPolicy(account),enabled,status:this.closed?'stopped':c.sleeping?'sleeping':c.paused||!enabled||this.stopRequested||!modelReady(c.model)?'paused':this.active?'running':'idle',modelFingerprint:c.model?.fingerprint??null,budget:this.storage.get('budget',DEFAULT_BUDGET),policies,tasks,memories:memories.slice(0,100),approvals};
  }
  async handle(method,params) {
   if(this.closed)fail('process','代理运行时已关闭。');

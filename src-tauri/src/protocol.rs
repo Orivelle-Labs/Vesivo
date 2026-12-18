@@ -742,6 +742,10 @@ pub fn validate_request(r: &ProductRequest) -> NativeResult<()> {
                     && (1000..=86400000).contains(&p.min_interval_ms),
             )?;
         }
+        "reading.pause" => {
+            fields(&r.params, &["grantId", "paused"])?;
+            ensure(r.params["grantId"].as_str().is_some_and(valid_id) && r.params["paused"].is_boolean())?;
+        }
         "reading.revoke" => {
             let p: Revoke = decode(&r.params)?;
             ensure(valid_id(&p.grant_id))?;
@@ -1049,6 +1053,11 @@ mod tests {
     fn reply_review_and_conversation_activity_reject_forged_fields() {
         let valid = |method: &str, params: Value| validate_request(&request(method, params)).is_ok();
         assert!(valid("reading.inbox", json!({"confirm":true,"drafts":false,"modelFingerprint":null})));
+        assert!(valid("reading.pause", json!({"grantId":"read-1","paused":true})));
+        assert!(valid("reading.pause", json!({"grantId":"read-1","paused":false})));
+        assert!(!valid("reading.pause", json!({"grantId":"","paused":true})));
+        assert!(!valid("reading.pause", json!({"grantId":"read-1","paused":"true"})));
+        assert!(!valid("reading.pause", json!({"grantId":"read-1","paused":false,"drafts":true})));
         assert!(valid("reading.inbox", json!({"confirm":true,"drafts":false,"modelFingerprint":null,"extendGrantId":"read-1"})));
         assert!(!valid("reading.inbox", json!({"confirm":true,"drafts":true,"modelFingerprint":"b".repeat(64),"extendGrantId":"read-1"})));
         assert!(!valid("reading.inbox", json!({"confirm":true,"drafts":false,"modelFingerprint":null,"extendGrantId":""})));

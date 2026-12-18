@@ -28,10 +28,12 @@ const globalGrant = computed(() => client.snapshot?.readGrants.find(g => g.scope
 const inboxOpen = ref(panel?.kind === 'inbox');
 const drafts = ref(false);
 const inboxOn = computed(() => globalGrant.value?.automatic && activeGrant(globalGrant.value));
+const showRules = ref(directory || !globalPolicy.value);
+const runtimePaused = computed(() => !!client.snapshot?.runtime.paused || !!client.snapshot?.runtime.sleeping);
 const inboxState = computed(() => client.snapshot?.runtime.inbox);
 const inboxStatus = computed(() => {
   if (!client.feishuReady) return '请恢复飞书登录';
-  if (client.snapshot?.runtime.paused || client.snapshot?.runtime.sleeping) return '收信已暂停';
+  if (runtimePaused.value || globalGrant.value?.collectionPaused) return '收信已暂停';
   if (inboxState.value?.error) return inboxState.value.error;
   return inboxState.value?.lastReadMs ? '最近检查 ' + formatTime(inboxState.value.lastReadMs) : '正在检查新消息…';
 });
@@ -386,9 +388,28 @@ async function readWindow(grant: ReadGrant, chatId: string) {
       </div>
     </div>
   </Modal>
-  <Modal :open="globalOpen && settingsOpen" title="收集与处理" wide @update:open="back">
+  <Modal :open="globalOpen && settingsOpen" title="收集与处理" :wide="!inboxOn || showRules" @update:open="back">
+    <template v-if="inboxOn && globalGrant">
+      <div class="vs-row-title vo-setting">
+        <div><strong>自动收集</strong><p>{{ globalGrant.expiresAtMs ? formatTime(globalGrant.expiresAtMs)+' 到期' : '持续接收未排除的私聊和普通群消息。' }}</p></div>
+        <Toggle label="自动收集" :model-value="!runtimePaused && !globalGrant.collectionPaused"
+          :disabled="client.busy || runtimePaused || !client.feishuReady"
+          @update:model-value="client.call('reading.pause',{grantId:globalGrant!.grantId,paused:!$event})"/>
+      </div>
+      <div class="vs-row-title vo-setting">
+        <div><strong>自主代理</strong><p>{{ !client.modelReady ? '请先连接模型。' : '起草回复、处理任务和定期学习。' }}</p></div>
+        <Toggle label="自主代理" :model-value="!runtimePaused && !!client.snapshot?.agent.enabled"
+          :disabled="client.busy || runtimePaused || (!client.snapshot?.agent.enabled && !client.canRunAgent)"
+          @update:model-value="client.call('agent.configure',{enabled:$event})"/>
+      </div>
+      <div class="vo-rules">
+        <div>回复范围<span>{{ globalPolicy?.draftOnly ? '私聊和群内 @我' : globalPolicy ? '按授权策略' : '未设置全局策略' }}</span></div>
+        <div>发送方式<span>逐条确认</span></div>
+      </div>
+      <button v-if="!directory" class="vs-text-action vo-edit" :aria-expanded="showRules" @click="showRules=!showRules">{{showRules?'收起规则':'全局规则'}}</button>
+    </template>
     <button v-if="!globalRead" class="vs-button vs-primary vs-gap-top" :disabled="!client.feishuReady || client.busy" @click="client.error=null;inboxOpen=true">开启自动收信</button>
-  <section class="vs-panel vs-conversation-defaults" aria-label="全局设置">
+  <section v-if="!inboxOn || showRules" class="vs-panel vs-conversation-defaults" aria-label="全局设置">
     <div class="vs-row-title">
       <div><strong>{{ !inboxOn ? '收集范围' : globalGrant?.expiresAtMs ? '收集 · ' + formatTime(globalGrant.expiresAtMs) + ' 到期' : '持续收信' }}</strong>
         <p v-if="inboxOn">{{ inboxStatus }}</p>
@@ -414,14 +435,14 @@ async function readWindow(grant: ReadGrant, chatId: string) {
       </div>
     </div>
   </section>
-    <div class="vs-row-title vs-gap-top">
+    <div v-if="!inboxOn" class="vs-row-title vs-gap-top">
       <div><strong>处理消息</strong><p class="vs-field-help">{{ client.snapshot?.agent.enabled ? '发送前逐条确认' : '已暂停' }}</p></div>
       <Toggle label="处理消息" :model-value="!!client.snapshot?.agent.enabled"
         :disabled="client.busy || !!client.snapshot?.runtime.paused || (!client.snapshot?.agent.enabled && !client.canRunAgent)"
         @update:model-value="client.call('agent.configure',{enabled:$event})"/>
     </div>
     <p v-if="client.error" class="vs-inline-notice" role="alert">{{ client.error }}</p>
-    <div class="vs-form-actions">
+    <div class="vs-form-actions vo-runtime-actions">
       <button class="vs-button" :disabled="!client.snapshot || client.busy || (client.snapshot.runtime.paused && !client.feishuReady)" @click="client.call('runtime.pause',{paused:!client.snapshot?.runtime.paused})">{{client.snapshot?.runtime.paused?'继续活动':'全部停止'}}</button>
       <button class="vs-button vs-primary" @click="back">完成</button>
     </div>

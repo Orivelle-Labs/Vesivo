@@ -978,3 +978,78 @@ test('a bounded batch honors the daily allowance, weekly and monthly local upkee
  assert.ok(notes.filter(m=>m.trust!=='owner').every(m=>m.disabled));
  assert.equal(h.fixture.state.writes,0);
 });
+
+test('overview collection pause keeps its authorization and independent agent through a restart', async t=>{
+ const h=await activeInbox(t);
+ const original=h.service.globalRead(), grantId=original.grantId;
+ const command=paused=>h.pass('reading.pause',{grantId,paused});
+ const policy=h.service.snapshot().agent.defaultPolicy;
+ assert.equal((await h.call('reading.pause',{grantId:'other',paused:true})).ok,false);
+ assert.equal((await h.call('reading.pause',{grantId,paused:'yes'})).ok,false);
+ await command(true);
+ assert.equal(h.service.snapshot().agent.enabled,true);
+ assert.equal(h.service.inbox.current(),null);
+ assert.equal((await h.call('reading.run',{chatId:CHAT,grantId})).ok,false);
+ h.put('om_wait','等恢复后再看。');
+ await h.poll();
+ assert.equal(h.fixture.state.reads.length,0);
+ await h.reopen();await h.connect();
+ assert.equal(h.service.globalRead().collectionPaused,true);
+ assert.deepEqual(h.service.snapshot().agent.defaultPolicy,policy);
+ await h.pass('runtime.pause',{paused:true});
+ assert.equal((await h.call('reading.pause',{grantId,paused:false})).ok,false);
+ await h.pass('runtime.pause',{paused:false});
+ assert.equal(h.service.inbox.current(),null);
+ await h.pass('agent.configure',{enabled:false});
+ await command(false);
+ assert.deepEqual(h.service.globalRead(),{...original,collectionPaused:false});
+ await h.poll();
+ assert.equal(h.service.store().listMessages(CHAT).filter(m=>m.messageId==='om_wait').length,1);
+ assert.equal(h.service.snapshot().agent.enabled,false);
+ assert.equal(h.requests.length,0);
+ assert.equal(h.fixture.state.writes,0);
+ await h.pass('reading.revoke',{grantId});
+ assert.equal((await h.call('reading.pause',{grantId,paused:false})).ok,false);
+});
+
+test('overview aggregates unique peer deliveries, excludes baselines and owners, rolls over and drops deleted bodies',async t=>{
+ const h=await harness(t);await startListening(h);
+ const {service,fixture}=h,owner=service.store().binding.userOpenId;
+ const traffic=()=>service.snapshot().data.traffic;
+ const at=h.now()+200;
+ const row=(id,fields={})=>({...syntheticMessage({id,atMs:at,text:'PRIVATE_BODY'}),...fields});
+ fixture.state.records.push(row('om_direct'),row('om_own',{sender:{id:owner,type:'user'}}),
+   row('om_mention',{chatId:groupId,mentionOpenIds:[owner,owner]}),row('om_other',{chatId:groupId,mentionOpenIds:['ou_someone']}),
+   row('om_system',{msgType:'system',sender:{id:null,type:'system'}}),row('om_withdrawn',{deleted:true}));
+ await advanceInbox(h);await advanceInbox(h);
+ const data=traffic();
+ assert.equal(data.activeToday,2);assert.equal(data.activeWeek,2);
+ assert.deepEqual(data.hours[new Date(at).getHours()],{p2p:1,group:2,mentions:1});
+ assert.equal(data.days.at(-1).group,2);
+ assert.doesNotMatch(JSON.stringify(data),/PRIVATE_BODY|ou_|oc_|om_/);
+ await advanceInbox(h,86400000);
+ assert.equal(traffic().activeToday,0);assert.equal(traffic().activeWeek,2);
+ assert.equal(traffic().days.at(-2).p2p,1);
+ await h.pass('data.deleteBodies');
+ assert.equal(traffic().activeWeek,0);
+});
+
+test('overview includes real open commitments beyond the 100-row activity window and never counts inbox or internal tasks',async t=>{
+ const h=await activeInbox(t);
+ h.put('om_request','周三能确认吗？');await h.poll();
+ const db=h.service.agent.storage,account=h.service.activeKey;
+ const task=db.tasks(account)[0];
+ assert.ok(task.businessKey.startsWith('inbox:'));
+ const save=(key,dueAtMs,extra={})=>db.saveTask({...task,businessKey:key,taskId:randomUUID(),title:key,dueAtMs,...extra});
+ save('work:due',h.now()+12000);
+ save('work:later',h.now()+48000);
+ save('work:done',h.now()+1000,{status:'completed'});
+ save('work:cancelled',h.now()+800,{status:'cancelled'});
+ save('work:gone',h.now()+1000,{bodyDeleted:true});
+ for(let i=0;i<102;i++)save('learning:'+i,null);
+ save('review:test',null);
+ const report=h.service.snapshot().agent.overview;
+ assert.equal(report.openCount,2);assert.equal(report.dueToday,2);
+ assert.deepEqual(report.upcoming.map(t=>t.title),['work:due','work:later']);
+ assert.equal(h.fixture.state.writes,0);
+});

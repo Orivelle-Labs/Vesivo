@@ -2,7 +2,7 @@ import { join,isAbsolute } from 'node:path';
 import { mkdirSync,existsSync,readdirSync,unlinkSync,writeFileSync,chmodSync,rmSync,lstatSync } from 'node:fs';
 import { createHash,randomUUID } from 'node:crypto';
 import { ClientDatabase } from './database.mjs';
-import { InboxMonitor,readDeadline,hasReadWindow } from './inbox.mjs';
+import { InboxMonitor,incomingTraffic,invalidateTraffic,readDeadline,hasReadWindow } from './inbox.mjs';
 import { ConnectionDriver,READ_SCOPES,TOOL_SCOPES,LEGACY_TOOL_SCOPES,missingToolScopes } from './connection.mjs';
 import { FeishuCli,runProcess,externalRuntimePaths,externalRuntimeState,EXTERNAL_PROFILE } from '../cli/adapter.js';
 import { StateStore } from '../state/store.js';
@@ -162,6 +162,7 @@ export class ClientService {
    chat.activity.preview=Array.from(m.text).slice(0,90).join('');
    if(chat.chatType==='group'){
     names??=this.contactNames();
+    chat.activity.messageId=m.messageId;
     chat.activity.mentionedMe=!!owner&&!!m.mentionOpenIds?.includes(owner);
     chat.activity.senderName=names.get(m.sender?.id);
    }
@@ -194,7 +195,9 @@ export class ClientService {
   // Only public connection fields leave the service; binding candidates and device codes never do.
   delete conn.pendingBinding;delete conn.creationStarted;delete conn.pendingIndependentConfirmation;delete conn.profileInstance;delete conn.savedConfigurationAuthorization;
   const clientCount=(table,where='')=>this.activeKey?this.db.prepare(`SELECT count(*) n FROM ${table} WHERE account_key=? ${where}`).get(this.activeKey).n:0;
-  return {schemaVersion:2,revision:this.revision,phase:3,autonomousEnabled:effective.length>0,writesEnabled:sendAvailable||effective.some(p=>p.actions.includes('calendar_create')&&p.usage.writes<p.budget.maxWrites&&this.connection.scopeGranted.some(s=>['calendar:calendar.event:create','calendar:calendar'].includes(s))),runtime:{inbox:this.inbox?.view(grants.find(g=>g.automatic&&g.decision==='allowed')),status:this.sleeping?'sleeping':this.paused?'paused':agent?.status==='running'?'running':this.controllers.size?'reading':'idle',paused:this.paused,sleeping:this.sleeping,activeReads:[...this.controllers.keys()].filter(x=>x.startsWith('read:')).length,nodeVersion:process.version,cliVersion:'1.0.100',externalProfile:{...this.externalProfile}},connection:conn,chats:chats.map(c=>({...c,takenOver:policyByChat.get(c.chatId)?.takenOver??false})),readGrants:grants,preferences:{...this.preferences},data:{messageCount:count('messages'),bodyCount:count('messages',"AND json_type(message_json,'$.text')='text'"),operationCount:count('operations'),unknownCount:count('operations',"AND status IN ('sending','unknown')"),taskCount:clientCount('agent_tasks'),workCount:agent?.workCount??0,memoryCount:clientCount('agent_memories','AND deleted=0')},model:null,agent};
+  const messageCount=count('messages'),bodyCount=count('messages',"AND json_type(message_json,'$.text')='text'");
+  const traffic=s&&this.verifiedConnection()?incomingTraffic(s,this.now(),messageCount,bodyCount):undefined;
+  return {schemaVersion:2,revision:this.revision,phase:3,autonomousEnabled:effective.length>0,writesEnabled:sendAvailable||effective.some(p=>p.actions.includes('calendar_create')&&p.usage.writes<p.budget.maxWrites&&this.connection.scopeGranted.some(s=>['calendar:calendar.event:create','calendar:calendar'].includes(s))),runtime:{inbox:this.inbox?.view(grants.find(g=>g.automatic&&g.decision==='allowed')),status:this.sleeping?'sleeping':this.paused?'paused':agent?.status==='running'?'running':this.controllers.size?'reading':'idle',paused:this.paused,sleeping:this.sleeping,activeReads:[...this.controllers.keys()].filter(x=>x.startsWith('read:')).length,nodeVersion:process.version,cliVersion:'1.0.100',externalProfile:{...this.externalProfile}},connection:conn,chats:chats.map(c=>({...c,takenOver:policyByChat.get(c.chatId)?.takenOver??false})),readGrants:grants,preferences:{...this.preferences},data:{messageCount,bodyCount,traffic,operationCount:count('operations'),unknownCount:count('operations',"AND status IN ('sending','unknown')"),taskCount:clientCount('agent_tasks'),workCount:agent?.workCount??0,memoryCount:clientCount('agent_memories','AND deleted=0')},model:null,agent};
  }
  async handle(request,{internal=false}={}){
   let claimed=false;
@@ -325,6 +328,23 @@ export class ClientService {
    case 'chats.update':this.updateChat(p);break;
    case 'documents.resolveWiki':return this.resolveWiki(p);
    case 'reading.inbox':this.startInbox(p);break;
+   case 'reading.pause':{
+    if(!stableId(p.grantId)||typeof p.paused!=='boolean')fail('validation','收信开关无效。');
+    this.requireIdentity();
+    const grant=this.globalRead();
+    if(!grant?.automatic||grant.grantId!==p.grantId||readDeadline(grant)<=this.now())fail('conflict','收信授权已变化。');
+    if(!p.paused&&(this.paused||this.sleeping))fail('permission','请先恢复活动。');
+    // Keep the cursor, original cutoff, policy and counters on this grant.
+    grant.collectionPaused=p.paused;
+    this.db.prepare("UPDATE grants SET grant_json=? WHERE grant_id=? AND account_key=? AND decision='allowed'")
+      .run(JSON.stringify(grant),grant.grantId,this.activeKey);
+    if(p.paused){
+     this.inbox.cancel();
+     for(const row of this.db.prepare("SELECT run_id FROM runs WHERE grant_id=? AND status='running'").all(grant.grantId))
+      this.controllers.get('read:'+row.run_id)?.abort();
+    }
+    this.changed();break;
+   }
    case 'reading.grant':this.createGrant(p);break;
    case 'reading.revoke':
     if(!stableId(p.grantId))fail('validation','读取许可标识无效。');
@@ -626,6 +646,7 @@ export class ClientService {
   this.requireIdentity();if(this.paused||this.sleeping)fail('permission','读取已暂停。');
   const row=this.db.prepare('SELECT * FROM grants WHERE grant_id=? AND account_key=?').get(grantId,this.activeKey);if(!row||row.decision!=='allowed')fail('permission','读取许可已撤销或不属于当前账号。');
   const g=JSON.parse(row.grant_json),chat=this.chats().find(x=>x.chatId===chatId);
+  if(g.automatic&&g.collectionPaused)fail('permission','自动收集已暂停。');
   if(!chat?.selectable||!chat.selected||chat.paused||chat.decision!=='allowed'||!chat.actions.read_context)fail('permission','此会话未获当前有效的读取许可。');
   if(readDeadline(g)<=this.now()||(g.scope==='global'?chat.readMode!=='inherit':chat.readMode!=='custom'||!g.chatIds.includes(chatId)))fail('permission','读取许可已到期或不包含此会话。');
   const scope=chat.chatType==='p2p'?'im:message.p2p_msg:get_as_user':'im:message.group_msg:get_as_user';if(!this.connection.scopeGranted.includes(scope)||!this.connection.scopeGranted.includes('im:message'))fail('permission','平台尚未授予此类型的消息读取能力。');return g;
@@ -682,7 +703,7 @@ export class ClientService {
    s.transaction(()=>{
     for(const m of s.db.prepare('SELECT message_id,message_json FROM messages WHERE account_key=?').all(s.accountKey)){const value=JSON.parse(m.message_json);if(typeof value.text==='string')value.contentSha256=hash(value.text);delete value.text;value.bodyDeleted=true;s.db.prepare('UPDATE messages SET message_json=? WHERE account_key=? AND message_id=?').run(JSON.stringify(value),s.accountKey,m.message_id);}
     for(const op of s.db.prepare('SELECT operation_id,operation_json FROM operations WHERE account_key=?').all(s.accountKey)){const value=JSON.parse(op.operation_json);if(typeof value.text==='string')value.contentSha256=hash(value.text);delete value.text;if(value.authorization){delete value.authorization.text;}value.bodyDeleted=true;s.db.prepare('UPDATE operations SET operation_json=?,last_result_json=NULL WHERE account_key=? AND operation_id=?').run(JSON.stringify(value),s.accountKey,op.operation_id);}
-   });s.db.exec('PRAGMA wal_checkpoint(TRUNCATE);VACUUM;');
+   });invalidateTraffic(s);s.db.exec('PRAGMA wal_checkpoint(TRUNCATE);VACUUM;');
   }
   this.db.exec("UPDATE discovered SET chat_json=json_remove(chat_json,'$.activity') WHERE json_extract(chat_json,'$.activity.kind')='message'");
   this.agent.deleteBodies();this.agentTools.deleteBodies();

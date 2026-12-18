@@ -151,7 +151,7 @@ async function restart() {
 try {
   await browser.route('**/*', route => {
     const url = new URL(route.request().url());
-    if (url.origin !== 'https://vesivo.test' || !/^\/(assets\/[\w.-]+\.(js|css))?$/.test(url.pathname)) return route.abort();
+    if (url.origin !== 'https://vesivo.test' || !/^\/(assets\/[\w.-]+\.(js|css|svg))?$/.test(url.pathname)) return route.abort();
     return route.fulfill({ path: join(dist, url.pathname === '/' ? 'index.html' : url.pathname) });
   });
   await page.exposeFunction('callService', async request => {
@@ -226,7 +226,9 @@ try {
     await manage(); await click(tab); await contact(name).click(); await exclude.click(); await save();
   };
   assert.equal(await page.getByRole('link',{name:'收件箱'}).count(),0);
-  assert.equal(await page.locator('.vs-nav-item').count(),4);
+  assert.equal(await page.locator('.vs-nav-item').count(),5);
+  assert.equal(await page.locator('.vs-sidebar [role=switch],.vs-sidebar .controls,.vs-sidebar .vc-state').count(),0);
+  assert.equal(await page.locator('.vs-side-bottom a,.vs-side-bottom button').count(),2);
   const exclude = page.getByRole('switch', { name: '排除此会话' });
   await button('新动态').waitFor();
   const recentLabels = page.locator('.vc-rows .section-name').filter({ hasText:'最近活跃' });
@@ -328,7 +330,7 @@ try {
   assert.ok(!commands.includes('reading.run')&&!commands.includes('agent.configure'));
   assert.equal(service.snapshot().data.messageCount,0);
   const nav = name => page.locator('.vs-nav-item').filter({hasText:name}).click();
-  await click('继续活动');await nav('设置');
+  await nav('概览');await click('继续活动');await nav('设置');
   await page.getByRole('switch',{name:'启用自主代理'}).click();
   const tick=async()=>{service.agent.kick();await service.agent.settle();await events;};
   await until(()=>service.snapshot().agent.enabled);
@@ -377,7 +379,7 @@ try {
   await nav('设置');await page.getByRole('switch',{name:'启用自主代理'}).click();
   await until(()=>!service.snapshot().agent.enabled);
   assert.equal(await button('全部停止').count(),0);
-  await nav('会话');await click('收集与处理');await click('全部停止');
+  await nav('概览');await click('管理');await click('全部停止');
   await until(()=>service.snapshot().runtime.paused);
   await click('撤销全局策略');await button('撤销全局策略').waitFor({state:'hidden'});
   await click('撤销全局读取');await button('撤销全局读取').waitFor({state:'hidden'});
@@ -398,7 +400,21 @@ try {
   assert.ok(service.globalRead().automatic);assert.equal(service.snapshot().agent.defaultPolicy.draftOnly,true);
   assert.equal(service.snapshot().runtime.paused,true);
   clock+=3000;messages.push({...syntheticMessage({id:'om_auto',chatId:'oc_group',atMs:clock-1200,text:'能帮我看一下文档吗？'}),mentionOpenIds:[openId]});
-  await click('继续活动'); await nav('会话');await click('待处理');
+  await click('继续活动');
+  const control = name => page.locator('.vo').getByRole('switch',{name,exact:true});
+  const collector = control('自动收集'), agent = control('自主代理');
+  await page.locator('.vo .proposal').waitFor({timeout:12000});
+  assert.equal(await collector.isChecked(),true);assert.equal(await agent.isChecked(),true);
+  assert.equal(await page.locator('.vo .trigger .at').innerText(),'@我');
+  await click('近 7 天');assert.equal(await page.locator('.vo .bin').count(),7);
+  assert.equal(Number(await page.locator('.vo .totals strong').first().innerText()),service.snapshot().data.traffic.days.reduce((n,d)=>n+d.p2p+d.group,0));
+  await click('今天');
+  await page.screenshot({path:join(work,'overview.png')});
+  await click('审阅回复');await dialog.getByRole('textbox',{name:'回复草稿'}).fill('先保留修改。');
+  await dialog.getByRole('button',{name:'关闭',exact:true}).click();await dialog.waitFor({state:'hidden'});
+  assert.equal(sends.length,1);
+  await nav('会话');await click('待处理');
+  assert.equal(await page.getByRole('textbox',{name:'回复草稿'}).inputValue(),'先保留修改。');
   await button('审阅回复').waitFor({timeout:10000});
   assert.equal(modelRequests.length,6);assert.equal(sends.length,1);
   assert.deepEqual(modelRequests[5].tools.map(x=>x.name),['messages_reply']);
@@ -431,7 +447,20 @@ try {
   await click('稍后决定');
   assert.ok(!commands.includes('reading.run'));assert.equal(sends.length,1);
   await nav('会话');await click('待处理');await click('忽略');
-  await click('暂停处理');await button('继续处理').waitFor();
+  await nav('概览');
+  const grantBefore=service.globalRead(),policyBefore=service.snapshot().agent.defaultPolicy;
+  await collector.click();await until(()=>service.globalRead().collectionPaused===true);
+  assert.equal(service.snapshot().agent.enabled,true);assert.equal(service.inbox.current(),null);
+  await collector.click();await until(()=>service.globalRead().collectionPaused===false);
+  assert.deepEqual(service.globalRead(),{...grantBefore,collectionPaused:false});
+  assert.deepEqual(service.snapshot().agent.defaultPolicy,policyBefore);
+  await agent.click();await until(()=>!service.snapshot().agent.enabled);
+  assert.equal(await collector.isChecked(),true);
+  await click('管理');await screenshot('overview-controls');
+  await click('全部停止');await until(()=>service.snapshot().runtime.paused);
+  await dialog.getByRole('button',{name:'继续活动'}).click();await until(()=>!service.snapshot().runtime.paused);
+  assert.equal(service.snapshot().agent.enabled,false);
+  await click('完成');await dialog.waitFor({state:'hidden'});
   await nav('记忆');await click('开启学习');
   assert.ok(await button('保存学习设置').isDisabled());
   const nextHour=(new Date(clock).getHours()+1)%24;
@@ -450,7 +479,7 @@ try {
   assert.ok(service.store().listMessages('oc_fixture').some(m=>m.messageId==='om_manual'));
   assert.equal(service.snapshot().data.workCount,0);assert.equal(modelRequests.length,6);
   assert.ok(await button('立即学习').isDisabled());
-  await click('继续处理');
+  await nav('概览');await agent.click();await until(()=>service.snapshot().agent.enabled);await nav('记忆');
   await click('立即学习');
   await until(()=>service.snapshot().agent.learning.last?.count===1);
   await page.getByText('先给判断，再给时间。',{exact:true}).waitFor();
@@ -458,7 +487,9 @@ try {
   assert.equal(modelRequests.length,7);
   assert.ok(service.snapshot().agent.tasks.some(t=>t.learning?.manual===true));
   clock+=3600000;await cycle();assert.equal(modelRequests.length,7);
-  await nav('任务');await page.locator('.vs-task-choice').filter({hasText:'报告'}).click();
+  await nav('概览');await page.locator('.vo .note').filter({hasText:'先给判断，再给时间。'}).waitFor();
+  await page.locator('.vo .jobinfo').filter({hasText:'报告'}).click();
+  await page.locator('.vs-task-choice').filter({hasText:'报告'}).click();
   await page.getByText('可以，我明天把报告给你。',{exact:true}).waitFor();
   assert.equal(await page.locator('.vs-task-choice').count(),1);
   await page.screenshot({path:join(work,'commitment.png')});
@@ -468,7 +499,10 @@ try {
   await cycle();await cycle();
   await page.locator('.askbox').getByText('你希望安排哪一天？',{exact:true}).waitFor();
   await page.screenshot({path:join(work,'decision.png')});
-  await click('周三下午');assert.equal(await page.getByRole('textbox',{name:'补充信息'}).inputValue(),'周三下午');
+  await nav('概览');await click('选择回复');
+  await click('周三下午');
+  await dialog.getByRole('button',{name:'关闭',exact:true}).click();
+  await nav('会话');await click('待处理');assert.equal(await page.getByRole('textbox',{name:'补充信息'}).inputValue(),'周三下午');
   assert.equal(sends.length,1);assert.equal(modelRequests.length,8);
   await click('生成草稿');
   await inline.waitFor();assert.equal(await inline.inputValue(),'周三下午方便。');
@@ -504,7 +538,10 @@ try {
   await service.agent.settle();await events;
   assert.equal(modelRequests.length,10,'restoring defaults cannot reprocess messages from collect-only mode');
   assert.equal(sends.length,1);
-  await click('收集与处理');await click('撤销全局读取');await button('开启自动收信').waitFor();
+  await nav('概览');await page.locator('.vo .todo').click();
+  await dialog.getByRole('button',{name:'标记完成'}).click();await dialog.waitFor({state:'hidden'});
+  assert.equal(service.snapshot().agent.overview.openCount,0);
+  await click('管理');await click('全局规则');await click('撤销全局读取');await button('开启自动收信').waitFor();
   assert.equal(service.globalRead(),null);assert.deepEqual(faults, []);
   console.log(JSON.stringify({ work, registrations, configured, pages, polls, commands, included: 3, simulatedSends: sends.length, simulatedModelCalls: modelRequests.length }));
 } catch (error) {

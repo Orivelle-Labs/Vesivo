@@ -74,9 +74,12 @@ test('owned Feishu users can resume manual finite reading without a model while 
     const app = Vue.createSSRApp({ components: { Icon: empty, RouterLink: empty, RouterView: empty, ConversationAvatar: empty, ConversationManager: empty, ConnectionDialog: empty }, setup: () => ({ client, conversations, routes: [], displayName: '合成本人', route: { name: 'settings', meta: { title: '设置' } } }), render: Vue.compile(descriptor.template.content) });
     return renderToString(app);
   };
+  const controlsTemplate = parse(readFileSync(new URL('../../../client/components/OverviewControls.vue', import.meta.url),'utf8')).descriptor.template.content;
+  const controls = () => renderToString(Vue.createSSRApp({components:{Icon:empty},setup:()=>({client,locked:false,manage:()=>{}}),render:Vue.compile(controlsTemplate)}));
+  assert.match(await controls(), /继续活动/, 'a verified owner can resume from overview without a model');
   for (const conversations of [false,true]) {
     const html = await shell(conversations);
-    assert.match(html, /<button class="vc-switch">[^<]*.*继续活动<\/button>/, 'a verified owner can resume from the sidebar without a model');
+    assert.doesNotMatch(html, /继续活动|收集与处理|vc-switch/);
     assert.match(html, /<footer[^>]*>.*自主代理.*已暂停.*自动收集.*已暂停.*<\/footer>/);
     assert.doesNotMatch(html,/全部停止|数据保存在本机/);
   }
@@ -91,6 +94,6 @@ test('owned Feishu users can resume manual finite reading without a model while 
   for (const connection of [{ ...s.connection, profile: 'reconnect-required', sharedStorageAccepted: true }, { ...s.connection, independentStorageAccepted: false }]) {
     assert.ok(externalActionBlock({ ...s, connection }, 'runtime.pause', { paused: false }));
     assert.ok(externalActionBlock({ ...s, connection }, 'reading.run', {}));
-    client.snapshot = { ...s, connection }; assert.doesNotMatch(await shell(), /继续活动/);
+    client.snapshot = { ...s, connection }; assert.doesNotMatch(await controls(), /继续活动/);
   }
 });

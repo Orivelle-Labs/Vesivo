@@ -76,7 +76,7 @@ export const useClientStore = defineStore('client', () => {
   });
   const collecting = computed(() => !!snapshot.value?.runtime.inbox && feishuReady.value
     && !snapshot.value.runtime.paused && !snapshot.value.runtime.sleeping && !snapshot.value.runtime.inbox.error
-    && snapshot.value.readGrants.some(g => g.automatic && g.decision === 'allowed' && (g.expiresAtMs === null || g.expiresAtMs > now.value)));
+    && snapshot.value.readGrants.some(g => g.automatic && !g.collectionPaused && g.decision === 'allowed' && (g.expiresAtMs === null || g.expiresAtMs > now.value)));
   watch(() => snapshot.value?.connection.accountAlias, () => { conversationPanel.value = null; });
   const externalProfileReady = computed(() => external.externalProfileReady(snapshot.value));
   const ownedFeishuProfile = computed(() => external.ownedFeishuProfile(snapshot.value));
@@ -120,6 +120,7 @@ export const useClientStore = defineStore('client', () => {
     const grant = snapshot.value?.readGrants?.find(g => g.automatic && g.decision !== 'revoked');
     if (!grant) return '未开启';
     if (grant.decision === 'expired' || (grant.expiresAtMs !== null && grant.expiresAtMs <= now.value)) return '已到期';
+    if (grant.collectionPaused) return '已暂停';
     if (runtime.inbox?.error) return '异常';
     return collecting.value ? '运行中' : '准备中';
   });
@@ -130,7 +131,7 @@ export const useClientStore = defineStore('client', () => {
     if (runtime.paused) return '全部活动已暂停';
     if (!feishuReady.value) return '等待飞书连接';
     if (runtime.activeReads > 0) return '正在读取消息';
-    if (!snapshot.value?.agent.enabled) return runtime.inbox ? '仅收集 · 处理已暂停' : '自主代理未启用';
+    if (!snapshot.value?.agent.enabled) return collecting.value ? '仅收集 · 处理已暂停' : '自主代理未启用';
     if (!canRunAgent.value) return '模型未就绪，代理已停止';
     const task = snapshot.value.agent.tasks.find(task => task.status === 'running');
     if (task) return taskActivity(task);

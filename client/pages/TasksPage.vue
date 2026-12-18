@@ -21,7 +21,7 @@ const visibleTasks = computed(() => tasks.value.filter(task => filter.value === 
 const selected = computed(() => client.snapshot?.agent.tasks.find(task => task.taskId === activeId.value) ?? tasks.value.find(task => task.taskId === activeId.value) ?? (detailTask.value?.taskId === activeId.value ? detailTask.value : null));
 const approvals = computed(() => client.pendingApprovals.filter(approval => approval.taskId === selected.value?.taskId));
 watch(() => route.query.task, value => { if (typeof value === 'string') activeId.value = value; }, { immediate: true });
-watch([() => activeId.value, () => client.snapshot?.revision], () => { void loadDetail(); });
+watch([() => activeId.value, () => client.snapshot?.revision], () => { void loadDetail(); }, { immediate: true });
 watch(() => client.snapshot?.connection.accountAlias, () => { detailGeneration++; detailTask.value = null; activeId.value = ''; composerOpen.value = false; confirmAction.value = null; });
 watch(() => client.snapshot?.data.bodyCount, (count, previous) => { if (typeof count === 'number' && typeof previous === 'number' && count < previous) { detailGeneration++; detailTask.value = null; composerOpen.value = false; confirmAction.value = null; } });
 onBeforeUnmount(() => { detailGeneration++; });
