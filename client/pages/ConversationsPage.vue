@@ -59,7 +59,7 @@ const subtitle = computed(() => {
   if (!policy.value?.enabled || !policy.value.actions.includes('reply')) return '仅收集';
   return group.value ? '仅在 @ 我时起草' : '发送前逐条确认';
 });
-const collectingAllowed = computed(() => client.snapshot?.readGrants.some(g => g.decision==='allowed' && g.expiresAtMs>client.now && g.scope==='global'));
+const collectingAllowed = computed(() => client.snapshot?.readGrants.some(g => g.decision==='allowed' && (g.expiresAtMs===null||g.expiresAtMs>client.now) && g.scope==='global'));
 const empty = computed(() => !client.feishuReady ? '连接飞书后收取消息' : keyword.value ? '未找到会话'
   : tab.value === '待处理' ? '暂无待处理消息' : tab.value === '已处理' ? '暂无处理记录' : client.syncingChats ? '正在同步…' : '暂无新动态');
 

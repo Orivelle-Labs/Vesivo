@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
-import { digest, fail, fields, id, integer, object, text } from './schema.mjs';
+import { readDeadline } from '../client/inbox.mjs';
+import { policyDeadline, digest, fail, fields, id, integer, object, text } from './schema.mjs';
 
 const categories=['style','habit','experience','knowledge'];
 const initial={enabled:false,hour:22,weekDay:0,monthDay:1,limit:5,since:0,modelFingerprint:null};
@@ -32,7 +33,7 @@ export class LearningJournal {
  }
  active(p,at){
   const s=this.config(p.accountKey);
-  return s.enabled&&at>=s.since&&p.modelConsent&&p.modelFingerprint===s.modelFingerprint&&p.enabled&&!p.readBlocked&&!p.revoked&&p.expiresAtMs>this.now();
+  return s.enabled&&at>=s.since&&p.modelConsent&&p.modelFingerprint===s.modelFingerprint&&p.enabled&&!p.readBlocked&&!p.revoked&&policyDeadline(p)>this.now();
  }
  add(p,source,ref,at,related=null,uncertain=false){
   if(!id(ref)||!this.active(p,at))return;
@@ -128,7 +129,7 @@ export class LearningJournal {
   const rows=this.db.prepare("SELECT * FROM agent_samples WHERE account_key=? AND created_ms<=? AND status='ready' ORDER BY created_ms").all(c.accountKey,slot);
   for(const chatId of new Set(rows.map(x=>x.chat_id))){
    const p=this.store.policy(c.accountKey,chatId),g=grants.get(p?.readGrantId);
-   if(!p||!this.active(p,this.now())||g?.decision!=='allowed'||g.expiresAtMs<=this.now()||!g.chatIds.includes(chatId)||p.usage.modelCalls>=p.budget.maxModelCalls||p.usage.tokens+(p.reservedTokens??0)>=p.budget.maxTokens)continue;
+   if(!p||!this.active(p,this.now())||g?.decision!=='allowed'||readDeadline(g)<=this.now()||!g.chatIds.includes(chatId)||p.usage.modelCalls>=p.budget.maxModelCalls||p.usage.tokens+(p.reservedTokens??0)>=p.budget.maxTokens)continue;
    const key=manual?'learning:manual:'+randomUUID():'learning:'+digest({chatId,slot});
    if(!manual&&this.store.tasks(c.accountKey,chatId).some(t=>t.businessKey===key))continue;
    const batch=rows.filter(r=>r.chat_id===chatId&&r.grant_id===g.grantId&&r.created_ms>=Math.max(cfg.since,g.earliestReadSec*1000)).slice(0,10);

@@ -34,13 +34,13 @@ defineEmits<{ 'update:open': [value: boolean] }>();
     <details class="vs-storage-details">
       <summary>选择模型与上下文传输</summary>
       <p>填入地址和 API Key，或在浏览器登录 ChatGPT。凭据保存在专用钥匙串。</p>
-      <p>API 支持 Responses 和 Chat Completions。模型列表自动加载，可按功能选择。手动学习和定期学习共用模型与额度。</p>
-      <p>保存不调用模型。测试和处理会发送必要内容，可能产生费用。</p>
+      <p>API 支持 Responses 和 Chat Completions。点击「测试连接」获取列表，再按功能选择模型。手动学习和定期学习共用模型与额度。</p>
+      <p>保存不调用模型。发送测试文本和处理消息可能产生费用。</p>
     </details>
     <details class="vs-storage-details">
       <summary>委托、接管与预算</summary>
       <p>会话默认显示新动态，可搜索或排除已有会话。回复与跟进逐条确认，修改稿可在发送核验后复盘。请核对资料接收人、日历、参会人、期限和预算。</p>
-      <p>「暂停处理」保留收信。「全部停止」同时暂停收信。「我来处理」只接管当前会话。已发出的操作可能无法撤回。结果未知时先「核对已有结果」，避免重复发送或邀请。</p>
+      <p>收信持续到手动停止。「暂停处理」保留收信。「收集与处理」中的「全部停止」同时暂停收信。「我来处理」只接管当前会话。已发出的操作可能无法撤回。结果未知时先「核对已有结果」，避免重复发送或邀请。</p>
       <p>ChatGPT 达到 token 阈值后停止下一轮，单轮可能超出。用量不明时额度继续冻结。暂停、修改策略或升级不会重置用量或解除冻结。</p>
     </details>
     <details class="vs-storage-details">

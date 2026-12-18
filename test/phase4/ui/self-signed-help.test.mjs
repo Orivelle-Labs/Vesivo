@@ -41,7 +41,7 @@ test('help separates SDK file credentials and API Keychain from independent Chat
   const rendered = fixture(t, release);
   for (const phrase of [
     'API', '专用钥匙串', '文件主密钥', '加密凭据', '软件 DPoP', '凭据文件权限 0600', '不使用宿主 Keychain/Secure Enclave 项',
-    '浏览器登录 ChatGPT', 'Responses', 'Chat Completions', '模型列表自动加载',
+    '浏览器登录 ChatGPT', 'Responses', 'Chat Completions', '点击「测试连接」获取列表',
     '手动学习和定期学习共用模型与额度', '不沿用普通浏览器 Cookie', '保存不调用模型',
     '清除本地配置', '删除 Vesivo 自有飞书登录、模型凭据和旧版隔离目录', '不改动其他应用的凭据',
   ]) assert.ok(rendered.includes(phrase), phrase);

@@ -1,3 +1,10 @@
+// Only a continuous automatic grant has two explicit nulls. A missing
+// deadline, malformed record or ordinary grant must never become unlimited.
+export const continuousInbox = g => g?.scope==='global' && g.automatic===true
+ && g.expiresAtMs===null && g.maxWindowsPerChat===null;
+export const readDeadline = g => continuousInbox(g) ? Infinity : Number.isSafeInteger(g?.expiresAtMs) ? g.expiresAtMs : 0;
+export const hasReadWindow = (g,used) => continuousInbox(g) || used<g.maxWindowsPerChat;
+
 // Runs in the owned worker, including while the WebView is hidden. Metadata
 // ranks only schedule reads. Only a committed peer message creates an alert.
 export class InboxMonitor {
@@ -21,7 +28,7 @@ export class InboxMonitor {
   const s=this.service;
   if(s.closed||s.starting||s.stopping||s.maintenance||s.paused||s.sleeping||!s.verifiedConnection())return null;
   const g=s.globalRead();
-  return g?.automatic&&g.expiresAtMs>s.now()?g:null;
+  return g?.automatic&&readDeadline(g)>s.now()?g:null;
  }
  cancel() { clearTimeout(this.timer);this.timer=null; }
  schedule(delay=1500) {
@@ -57,7 +64,7 @@ export class InboxMonitor {
    const usage=new Map(s.db.prepare('SELECT chat_id,windows_used,last_started_ms FROM usage WHERE grant_id=?').all(g.grantId).map(u=>[u.chat_id,u]));
    const due=new Set(chats.filter(c=>{
     const u=usage.get(c.chatId);
-    return !u||u.windows_used<g.maxWindowsPerChat&&(u.last_started_ms==null||s.now()-u.last_started_ms>=g.minIntervalMs);
+    return hasReadWindow(g,u?.windows_used??0)&&(u?.last_started_ms==null||s.now()-u.last_started_ms>=g.minIntervalMs);
    }).map(c=>c.chatId));
    if(!due.size){delay=5000;return;}
    // Reserve regular turns for old conversations, even under constant activity.

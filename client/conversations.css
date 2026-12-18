@@ -18,11 +18,9 @@
 #vesivo-ui .vs-nav-item.is-active {background:color-mix(in srgb,var(--blue) 10%,var(--vs-sidebar));color:var(--blue)}
 #vesivo-ui .is-active .vs-nav-count {background:var(--button);color:white;border-radius:7px;line-height:20px;padding:0 4px}
 #vesivo-ui .vc-state {margin:0 1px 14px;background:var(--paper);border:1px solid var(--line);padding:10px;border-radius:11px}
-#vesivo-ui .vc-state-head {display:flex;align-items:center;justify-content:space-between;font-weight:550;font-size:13px;padding-left:4px}
-#vesivo-ui .vc-state-head i {display:inline-block;width:7px;height:7px;background:var(--dust);box-shadow:0 0 0 3px var(--soft);border-radius:50%;margin-right:9px}
-#vesivo-ui .vc-state-head i.live {background:#46a185;box-shadow:0 0 0 3px #46a18524}
-#vesivo-ui .vc-state-head button {width:22px;height:22px;border-radius:5px;color:var(--secondary);display:grid;place-items:center}
-#vesivo-ui .vc-state-head button:hover {background:var(--soft)}
+#vesivo-ui .vc-state-head {display:flex;width:100%;align-items:center;justify-content:space-between;font-weight:550;font-size:13px;padding:4px;border-radius:5px;color:var(--ink)}
+#vesivo-ui .vc-state-head svg {width:16px;height:16px;color:var(--secondary)}
+#vesivo-ui .vc-state-head:hover {background:var(--soft)}
 #vesivo-ui .vc-switch {display:flex;align-items:center;justify-content:center;gap:6px;width:100%;margin-top:9px;height:32px;background:var(--soft);color:var(--blue);font-size:12.5px;font-weight:500;border-radius:6px}
 #vesivo-ui .vc-switch svg {width:14px;height:14px}
 #vesivo-ui .vc-switch:not(:disabled):hover {background:var(--tint)}

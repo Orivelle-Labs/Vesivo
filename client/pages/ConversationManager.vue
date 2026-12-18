@@ -27,7 +27,6 @@ const globalPolicy = computed(() => client.snapshot?.agent.defaultPolicy);
 const globalGrant = computed(() => client.snapshot?.readGrants.find(g => g.scope === 'global' && g.decision !== 'revoked'));
 const inboxOpen = ref(panel?.kind === 'inbox');
 const drafts = ref(false);
-const inboxConfirmed = ref(false);
 const inboxOn = computed(() => globalGrant.value?.automatic && activeGrant(globalGrant.value));
 const inboxState = computed(() => client.snapshot?.runtime.inbox);
 const inboxStatus = computed(() => {
@@ -37,14 +36,19 @@ const inboxStatus = computed(() => {
   return inboxState.value?.lastReadMs ? '最近检查 ' + formatTime(inboxState.value.lastReadMs) : '正在检查新消息…';
 });
 watch([() => client.snapshot?.connection.accountAlias, () => client.snapshot?.model?.fingerprint, inboxOpen], () => {
-  drafts.value = false; inboxConfirmed.value = false;
+  drafts.value = false;
 }, { flush: 'sync' });
-watch(drafts, () => { inboxConfirmed.value = false; }, { flush: 'sync' });
+async function continueInbox() {
+  const grant = globalGrant.value;
+  if (!inboxOn.value || !grant?.expiresAtMs || !client.feishuReady || client.busy) return;
+  const result = await client.call('reading.inbox', { confirm:true, drafts:false, modelFingerprint:null, extendGrantId:grant.grantId });
+  if (result) client.notify('已改为持续收信。');
+}
 async function startInbox() {
-  if (!inboxConfirmed.value || !client.feishuReady || (drafts.value && !client.canRunAgent)) return;
+  if (!inboxOpen.value || client.busy || !client.feishuReady || (drafts.value && !client.canRunAgent)) return;
   const result = await client.call('reading.inbox', { confirm: true, drafts: drafts.value,
     modelFingerprint: drafts.value ? client.snapshot?.model?.fingerprint ?? null : null });
-  if (result) { close(); inboxOpen.value = false; if (!client.snapshot?.runtime.paused) client.notify('已开启收集。'); }
+  if (result) { close(); inboxOpen.value = false; if (!client.snapshot?.runtime.paused) client.notify('已开启持续收信。'); }
 }
 const chatPolicy = computed(() => client.snapshot?.agent.policies.find(p => p.chatId === activeId.value));
 const selectedPolicy = computed(() => chatPolicy.value?.revoked ? null : chatPolicy.value);
@@ -58,13 +62,13 @@ const legacyPermission = computed(() => !selectedChat.value?.readMode || selecte
 const globalStatus = computed(() => {
   const p = globalPolicy.value;
   if (!p) return '未设置';
-  if (p.expiresAtMs <= now.value) return '已到期';
+  if (p.expiresAtMs !== null && p.expiresAtMs <= now.value) return '已到期';
   if (p.modelFingerprint !== client.snapshot?.model?.fingerprint) return '模型已变更，请重新审阅';
   if (!p.enabled || !p.modelConsent) return '已停用';
   if (client.snapshot?.runtime.paused) return '全部停止';
   if (!client.snapshot?.agent.enabled) return inboxOn.value && client.feishuReady ? '已暂停 · 仍收集消息' : '处理已暂停';
   if (!globalGrant.value || !activeGrant(globalGrant.value)) return '仅限单独获准读取的会话';
-  return '有效至 ' + formatTime(p.expiresAtMs);
+  return p.expiresAtMs === null ? '随收信启用' : '有效至 ' + formatTime(p.expiresAtMs);
 });
 const policyOpen = ref(false);
 const selectedActionSummary = computed(() => selectedPolicy.value?.actions.map(action => actionLabels[action]).join('、') || '未选择操作');
@@ -72,7 +76,7 @@ const policyStatus = computed(() => {
   const p = selectedPolicy.value;
   if (!p) return '未设置策略';
   if (p.takenOver || selectedChat.value?.takenOver) return p.autoUntil ? '本人回复后暂缓起草' : '我来处理';
-  if (p.expiresAtMs <= now.value) return '策略已到期';
+  if (p.expiresAtMs !== null && p.expiresAtMs <= now.value) return '策略已到期';
   if (p.modelFingerprint !== client.snapshot?.model?.fingerprint) return '模型已更换，请重新审阅';
   if (!p.enabled || !p.modelConsent) return '策略未启用';
   if (selectedChat.value?.paused || client.snapshot?.runtime.paused) return '活动已暂停';
@@ -214,7 +218,7 @@ function openGrant(chat: Chat | null) {
   const previous = chat ? activeGrants.value[0] : globalGrant.value;
   grantTarget.value = chat;
   earliest.value = toLocalInput(previous ? previous.earliestReadSec * 1000 : time - 24 * 60 * 60_000);
-  expires.value = toLocalInput(previous && previous.expiresAtMs > time + 60000 ? previous.expiresAtMs : time + 30 * 60_000);
+  expires.value = toLocalInput(previous?.expiresAtMs && previous.expiresAtMs > time + 60000 ? previous.expiresAtMs : time + 30 * 60_000);
   maxWindows.value = previous?.maxWindowsPerChat ?? 2;
   maxMessages.value = previous?.maxMessagesPerWindow ?? 100;
   maxRequests.value = previous?.maxRequestsPerWindow ?? 4;
@@ -245,7 +249,7 @@ async function inheritPolicy() {
   const result = await client.call('agent.policy.inherit', { chatId: activeId.value });
   if (result) client.notify('已恢复全局策略。');
 }
-function activeGrant(grant: ReadGrant) { return grant.decision === 'allowed' && grant.expiresAtMs > now.value; }
+function activeGrant(grant: ReadGrant) { return grant.decision === 'allowed' && (grant.expiresAtMs === null || grant.expiresAtMs > now.value); }
 async function readWindow(grant: ReadGrant, chatId: string) {
   const result = await client.call('reading.run', { grantId: grant.grantId, chatId });
   if (result) client.notify('本次读取已结束。');
@@ -334,11 +338,11 @@ async function readWindow(grant: ReadGrant, chatId: string) {
           </div>
           <p v-if="!activeGrants.length" class="vs-field-help">{{ selectedChat.readMode === 'off' ? '此会话不读取消息。' : localRead ? '单独许可已失效或未设置。' : '收集范围未生效。' }}</p>
           <div v-for="g in activeGrants" :key="g.grantId">
-            <p class="vs-field-help">有效至 {{ formatTime(g.expiresAtMs) }} · 每次最多 {{ g.maxMessagesPerWindow }} 条</p>
+            <p class="vs-field-help">{{ g.expiresAtMs === null ? '持续收信' : '有效至 ' + formatTime(g.expiresAtMs) }} · 每次最多 {{ g.maxMessagesPerWindow }} 条</p>
             <div v-for="usage in g.usage.filter(u => u.chatId === activeId)" :key="usage.chatId" class="vs-grant-usage">
-              <span>已读 {{ usage.windowsUsed }}/{{ g.maxWindowsPerChat }} 次 · 分页请求 {{ usage.requestsUsed }} 次</span>
+              <span>已读 {{ usage.windowsUsed }}{{ g.maxWindowsPerChat === null ? '' : '/' + g.maxWindowsPerChat }} 次 · 分页请求 {{ usage.requestsUsed }} 次</span>
               <button class="vs-button vs-button-small" type="button"
-                :disabled="!client.feishuReady || usage.windowsUsed >= g.maxWindowsPerChat || client.snapshot?.runtime.paused || selectedChat.paused || client.busy"
+                :disabled="!client.feishuReady || (g.maxWindowsPerChat !== null && usage.windowsUsed >= g.maxWindowsPerChat) || client.snapshot?.runtime.paused || selectedChat.paused || client.busy"
                 @click="readWindow(g, activeId)">读取一次</button>
             </div>
           </div>
@@ -355,7 +359,7 @@ async function readWindow(grant: ReadGrant, chatId: string) {
           </div>
           <p class="vs-field-help">{{ localPolicy && chatPolicy?.revoked ? '此会话不自动执行。' : policyStatus }}</p>
           <template v-if="selectedPolicy">
-            <p class="vs-field-help">{{ selectedActionSummary }} · 有效至 {{ formatTime(selectedPolicy.expiresAtMs) }}</p>
+            <p class="vs-field-help">{{ selectedActionSummary }} · {{ selectedPolicy.expiresAtMs === null ? '随收信启用' : '有效至 ' + formatTime(selectedPolicy.expiresAtMs) }}</p>
             <div class="vs-usage-line">
               <span>模型回合 {{ selectedPolicy.usage.modelCalls }}/{{ selectedPolicy.budget.maxModelCalls }}</span>
               <span>工具 {{ selectedPolicy.usage.toolCalls }}/{{ selectedPolicy.budget.maxToolCalls }}</span>
@@ -386,12 +390,13 @@ async function readWindow(grant: ReadGrant, chatId: string) {
     <button v-if="!globalRead" class="vs-button vs-primary vs-gap-top" :disabled="!client.feishuReady || client.busy" @click="client.error=null;inboxOpen=true">开启自动收信</button>
   <section class="vs-panel vs-conversation-defaults" aria-label="全局设置">
     <div class="vs-row-title">
-      <div><strong>{{ inboxOn ? '收集 · ' + formatTime(globalGrant!.expiresAtMs) + ' 到期' : '收集范围' }}</strong>
+      <div><strong>{{ !inboxOn ? '收集范围' : globalGrant?.expiresAtMs ? '收集 · ' + formatTime(globalGrant.expiresAtMs) + ' 到期' : '持续收信' }}</strong>
         <p v-if="inboxOn">{{ inboxStatus }}</p>
         <p v-else-if="globalGrant && activeGrant(globalGrant)">{{ readCount }} 个会话 · 每个限读 {{ globalGrant.maxWindowsPerChat }} 次</p>
         <p v-else>{{ globalGrant ? '已到期' : '未设置' }} · 适用于当前和新增会话</p>
       </div>
       <div class="vs-default-actions">
+        <button v-if="inboxOn && globalGrant?.expiresAtMs" type="button" class="vs-button vs-button-small" :disabled="client.busy || !client.feishuReady" @click="continueInbox">改为持续收信</button>
         <button v-if="globalGrant && activeGrant(globalGrant)" type="button" class="vs-text-action" :disabled="client.busy"
           aria-label="撤销全局读取" @click="client.call('reading.revoke', { grantId: globalGrant.grantId })">{{ inboxOn ? '停止收信' : '撤销' }}</button>
         <button v-if="!inboxOn" class="vs-button vs-button-small" type="button" :disabled="client.busy || !client.feishuReady" aria-label="设置全局读取" @click="openGrant(null)">设置读取</button>
@@ -425,15 +430,15 @@ async function readWindow(grant: ReadGrant, chatId: string) {
 
 
   <PolicyDialog :open="globalPolicyOpen" chat-id="" global @update:open="globalPolicyOpen = $event" />
-  <Modal :open="inboxOpen" title="自动收信" description="从现在起 24 小时，轮询未排除的个人私聊和普通群。单独设置优先。" @update:open="inboxOpen=false; if (!globalOpen) close()">
+  <Modal :open="inboxOpen" title="自动收信" description="持续收集未排除的私聊和普通群新消息，可随时停止。单独设置优先。" @update:open="inboxOpen=false; if (!globalOpen) close()">
     <form @submit.prevent="startInbox">
-      <p class="vs-field-help">新消息保存在本机。优先检查活跃会话，每个会话至少间隔 30 秒，每次最多 100 条。全部停止或退出后停止。</p>
-      <label class="vs-consent"><input v-model="drafts" type="checkbox" :disabled="!client.canRunAgent" aria-label="自动起草回复"><span>启用自动起草，发送前逐条确认</span></label>
-      <p v-if="!client.canRunAgent" class="vs-field-help">连接模型后可自动起草。</p>
-      <p v-else-if="drafts" class="vs-field-help">将必要的来信、上下文和偏好发给 {{ client.snapshot?.model?.models?.reply || client.snapshot?.model?.model }}。使用默认预算，仅起草回复。</p>
-      <label class="vs-consent"><input v-model="inboxConfirmed" type="checkbox" aria-label="确认自动收信范围"><span>{{ drafts ? '同意上述读取和模型传输范围' : '同意上述读取范围' }}</span></label>
+      <div class="vs-row-title vs-gap-top">
+        <div><strong>自动起草回复</strong><p>{{ client.canRunAgent ? '私聊和群内 @ 我，发送前逐条确认。' : '连接模型后可开启。' }}</p></div>
+        <Toggle v-model="drafts" label="自动起草回复" :disabled="!client.canRunAgent || client.busy" />
+      </div>
+      <p v-if="drafts" class="vs-field-help">收信期间将必要的消息和偏好交给 {{ client.snapshot?.model?.models?.reply || client.snapshot?.model?.model }} 起草，沿用默认预算。</p>
       <p v-if="client.error" role="alert" class="vs-inline-notice">{{ client.error }}</p>
-      <div class="vs-form-actions"><button class="vs-button vs-primary" type="submit" :disabled="!inboxConfirmed || !client.feishuReady || client.busy || (drafts && !client.canRunAgent)">开启 24 小时</button></div>
+      <div class="vs-form-actions"><button class="vs-button vs-primary" type="submit" :disabled="!client.feishuReady || client.busy || (drafts && !client.canRunAgent)">{{ drafts ? '开启收信和起草' : '开启收信' }}</button></div>
     </form>
   </Modal>
   <Modal :open="grantOpen" :title="grantTitle" wide @update:open="grantOpen = $event"

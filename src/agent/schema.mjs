@@ -66,3 +66,10 @@ export function validateTool(name,args,now) {
  }
  return canonical(args);
 }
+
+// Only the generated, reply-only inbox policy can follow an open-ended read.
+// Signed action approvals retain their own finite deadlines.
+export function policyDeadline(p) {
+ if(p?.draftOnly===true&&p.expiresAtMs===null&&p.actions?.length===1&&p.actions[0]==='reply')return Infinity;
+ return Number.isSafeInteger(p?.expiresAtMs)?p.expiresAtMs:0;
+}

@@ -708,7 +708,12 @@ pub fn validate_request(r: &ProductRequest) -> NativeResult<()> {
         }
         "reading.inbox" => {
             let p = &r.params;
-            fields(p, &["confirm", "drafts", "modelFingerprint"])?;
+            if let Some(grant) = p.get("extendGrantId") {
+                fields(p, &["confirm", "drafts", "modelFingerprint", "extendGrantId"])?;
+                ensure(grant.as_str().is_some_and(valid_id) && p["drafts"] == false)?;
+            } else {
+                fields(p, &["confirm", "drafts", "modelFingerprint"])?;
+            }
             ensure(p["confirm"] == true && p["drafts"].is_boolean())?;
             ensure(if p["drafts"] == true {
                 p["modelFingerprint"].as_str().is_some_and(|s| {
@@ -1044,6 +1049,9 @@ mod tests {
     fn reply_review_and_conversation_activity_reject_forged_fields() {
         let valid = |method: &str, params: Value| validate_request(&request(method, params)).is_ok();
         assert!(valid("reading.inbox", json!({"confirm":true,"drafts":false,"modelFingerprint":null})));
+        assert!(valid("reading.inbox", json!({"confirm":true,"drafts":false,"modelFingerprint":null,"extendGrantId":"read-1"})));
+        assert!(!valid("reading.inbox", json!({"confirm":true,"drafts":true,"modelFingerprint":"b".repeat(64),"extendGrantId":"read-1"})));
+        assert!(!valid("reading.inbox", json!({"confirm":true,"drafts":false,"modelFingerprint":null,"extendGrantId":""})));
         assert!(valid("reading.inbox", json!({"confirm":true,"drafts":true,"modelFingerprint":"b".repeat(64)})));
         assert!(!valid("reading.inbox", json!({"confirm":false,"drafts":true,"modelFingerprint":"a".repeat(64)})));
         assert!(!valid("reading.inbox", json!({"confirm":true,"drafts":true,"modelFingerprint":null})));
