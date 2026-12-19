@@ -1,0 +1,11 @@
+# 凭据阶段诊断增量独立审查
+
+B只读审Root桥增量 `8539e5484549a7230912db0679bc4a5a2f097bd6`、A Native增量 `47f9936e4c759f1814e3845670dc6716718d8f62`（Root cherry `adbda2a`）及指定合成证据，0个未关闭实质问题。三份Native源摘要与Root cherry逐字相同。B曾参与旧桥/Runtime，本结论仅为本次非本人新增delta的非作者审查，不冒称重审整个模块。未运行测试、App、SDK、OS/Keychain/网络或读取真实数据/auth。
+
+生产端和消费端同为15项闭集：5个Rust阶段各timeout/job_failure，加vault_call专属5种returned类别。Native只保留静态类别，未知OSStatus进入returned_other，不回传原始状态、文字、账号或service；四个公开SDK状态常量与指定复制头文件相符。桥仅接受kind=auth及精确整句，拒绝非法组合、后缀/换行、错kind和外来diagnostic字段。legacy三条映射未升级，普通reason不显示stage，旧用量不被追溯改写。
+
+`get_for_inference`默认单次委托get；SystemVault覆盖也只进行一次相同Security API读取。原get/get_optional/model.test未改；分类仅围住inference的Vault返回，metadata的conflict/unsupported/validation及取消保留原语义。阶段是原子保存的最后Rust调用点，不证明OS实际进入、具体阻塞原因或精确钥匙串项。新诊断只在HTTP发送前产生，不用于推断旧legacy失败的阶段。
+
+共享绝对期限、HTTP剩余期限、perStore单作业lease、取消/指纹/current校验、迟到密钥Zeroizing丢弃及发送前守卫保持。Node timer/receive、ClientService、Runtime和Worker相对已审桥原字节保持，因此预算、unknown冻结、停止及不自动重试语义没有新增修改；沙箱、IPC与metadata权限未扩大。
+
+Root原始spec输出29/29、0fail/skip，与更正的metadata记录一致；首次摘要因按TAP解析而为空，原件保留，没有重跑。A最终7 unique为新2＋必要旧5；中间pure-first重复2、错误Codex命名空间0-test和辅助空目标均不叠加。已核8份原始log摘要及作者receipt引用，未重测；合成Vault、loopback和Worker替身不是真实Keychain/API/产品完整运行证明。源码、日志和SDK复制摘要见最小JSON；本审查不关闭真实模型缺口或授权新操作。

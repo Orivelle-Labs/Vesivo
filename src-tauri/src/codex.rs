@@ -1617,6 +1617,10 @@ enum StartupFailureClass {
     ConfigLoad,
     CloudConfig,
     Other,
+    ManagedPreferencesSync,
+    AuthPolicy,
+    OwnedHome,
+    InstructionFile,
 }
 impl StartupFailureClass {
     fn error(self) -> NativeError {
@@ -1625,6 +1629,10 @@ impl StartupFailureClass {
             Self::ConfigLoad => "本机 Codex 启动配置检查未通过，未启动会话。",
             Self::CloudConfig => "本机 Codex 云端启动配置检查未通过，未启动会话。",
             Self::Other => "本机 Codex 启动探测报告错误，未启动会话。",
+            Self::ManagedPreferencesSync => "本机 Codex 受管偏好同步未通过，未启动会话。",
+            Self::AuthPolicy => "本机 Codex 认证策略检查未通过，未启动会话。",
+            Self::OwnedHome => "本机 Codex 独立数据目录检查未通过，未启动会话。",
+            Self::InstructionFile => "本机 Codex 启动指令文件检查未通过，未启动会话。",
         })
     }
 }
@@ -1648,12 +1656,32 @@ fn classify_startup_failure(error: &Value) -> StartupFailureClass {
     };
     match data.get("reason").and_then(Value::as_str) {
         Some("configLoad") => {
-            if data
-                .get("detail")
-                .and_then(Value::as_str)
-                .is_some_and(|detail| detail.starts_with("Failed to read config file "))
-            {
+            let detail = data.get("detail").and_then(Value::as_str).unwrap_or("");
+            if detail.starts_with("Failed to read config file ") {
                 StartupFailureClass::ConfigFileRead
+            } else if detail == "Failed to synchronize managed preferences" {
+                StartupFailureClass::ManagedPreferencesSync
+            } else if detail == "authentication requirements do not permit any usable login method"
+            {
+                StartupFailureClass::AuthPolicy
+            } else if detail.starts_with("failed to read CODEX_HOME ")
+                || detail.starts_with("failed to canonicalize CODEX_HOME ")
+                || detail == "Could not find home directory"
+                || (detail.starts_with("CODEX_HOME points to ")
+                    && (detail.ends_with(", but that path does not exist")
+                        || detail.ends_with(", but that path is not a directory")))
+            {
+                StartupFailureClass::OwnedHome
+            } else if [
+                "failed to read model instructions file ",
+                "failed to read experimental compact prompt file ",
+                "model instructions file is empty: ",
+                "experimental compact prompt file is empty: ",
+            ]
+            .iter()
+            .any(|prefix| detail.starts_with(prefix))
+            {
+                StartupFailureClass::InstructionFile
             } else {
                 StartupFailureClass::ConfigLoad
             }
@@ -2168,6 +2196,143 @@ mod tests {
                     );
                 }
             }
+        }
+    }
+    #[test]
+    fn startup_config_load_subclasses_preserve_gates_and_private_canaries() {
+        let path = "/SYNTHETIC_PRIVATE/CANARY_ACCOUNT_ID";
+        let token = "CANARY_TOKEN_492a";
+        let url = "https://CANARY_USER:CANARY_PASSWORD@synthetic.invalid/private?code=CANARY_CODE#CANARY_FRAGMENT";
+        let digest = "deadbeef0123456789abcdef0123456789abcdef0123456789abcdef0123456789";
+        let private = format!("{path}: {token} {url}");
+        for (detail, expected) in [
+            (
+                "Failed to synchronize managed preferences".to_string(),
+                StartupFailureClass::ManagedPreferencesSync,
+            ),
+            (
+                "authentication requirements do not permit any usable login method".to_string(),
+                StartupFailureClass::AuthPolicy,
+            ),
+            (
+                format!("failed to read CODEX_HOME {private}"),
+                StartupFailureClass::OwnedHome,
+            ),
+            (
+                format!("failed to canonicalize CODEX_HOME {private}"),
+                StartupFailureClass::OwnedHome,
+            ),
+            (
+                format!("CODEX_HOME points to {path:?}, but that path does not exist"),
+                StartupFailureClass::OwnedHome,
+            ),
+            (
+                format!("CODEX_HOME points to {path:?}, but that path is not a directory"),
+                StartupFailureClass::OwnedHome,
+            ),
+            (
+                "Could not find home directory".to_string(),
+                StartupFailureClass::OwnedHome,
+            ),
+            (
+                format!("failed to read model instructions file {private}"),
+                StartupFailureClass::InstructionFile,
+            ),
+            (
+                format!("failed to read experimental compact prompt file {private}"),
+                StartupFailureClass::InstructionFile,
+            ),
+            (
+                format!("model instructions file is empty: {path}"),
+                StartupFailureClass::InstructionFile,
+            ),
+            (
+                format!("experimental compact prompt file is empty: {path}"),
+                StartupFailureClass::InstructionFile,
+            ),
+        ] {
+            let mut error = startup_failure_fixture("configLoad", &detail);
+            error["data"]["filePath"] = json!(path);
+            error["data"]["arbitrary"] = json!({"token":token,"url":url,"sha256":digest});
+            assert_eq!(classify_startup_failure(&error), expected);
+            let output = json!({"appServerVersion":VERSION,"configRequirements":{"requirements":null},"error":error});
+            let native = validate_startup_output(&output).unwrap_err();
+            assert_eq!(native.kind, "unsupported");
+            assert_eq!(
+                native.message,
+                match expected {
+                    StartupFailureClass::ManagedPreferencesSync =>
+                        "本机 Codex 受管偏好同步未通过，未启动会话。",
+                    StartupFailureClass::AuthPolicy =>
+                        "本机 Codex 认证策略检查未通过，未启动会话。",
+                    StartupFailureClass::OwnedHome =>
+                        "本机 Codex 独立数据目录检查未通过，未启动会话。",
+                    StartupFailureClass::InstructionFile =>
+                        "本机 Codex 启动指令文件检查未通过，未启动会话。",
+                    _ => panic!("fixture must select a new static class"),
+                }
+            );
+            let serialized = crate::protocol::error_reply("startup-fixture", 0, native).to_string();
+            for canary in [
+                path,
+                token,
+                url,
+                digest,
+                "CANARY_",
+                "filePath",
+                "sha256",
+                "configLoad",
+            ] {
+                assert!(
+                    !serialized.contains(canary),
+                    "startup subclass leaked provider data"
+                );
+            }
+            for (field, value) in [
+                ("code", json!(null)),
+                ("code", json!("-32600")),
+                ("message", json!("CANARY_UNRECOGNIZED_PREFIX")),
+                ("data", json!(null)),
+            ] {
+                let mut malformed = error.clone();
+                malformed[field] = value;
+                assert_eq!(
+                    classify_startup_failure(&malformed),
+                    StartupFailureClass::Other
+                );
+            }
+            assert_eq!(
+                classify_startup_failure(&startup_failure_fixture("cloudConfigBundle", &detail)),
+                StartupFailureClass::CloudConfig
+            );
+            assert_eq!(
+                classify_startup_failure(&startup_failure_fixture(
+                    "CANARY_UNKNOWN_REASON",
+                    &detail
+                )),
+                StartupFailureClass::Other
+            );
+        }
+        // Similar text, arbitrary I/O, parsing, and runtime initialization do not
+        // identify one of the pinned startup error wrappers.
+        for detail in [
+            "Failed to synchronize managed preferences: CANARY_EXTRA",
+            "prefix Failed to synchronize managed preferences",
+            "authentication requirements do not permit any usable login methods",
+            "failed to read CODEX_HOME_SUFFIX CANARY_PRIVATE",
+            "CODEX_HOME points to CANARY_PRIVATE, but an unknown problem occurred",
+            "Could not find home directory: CANARY_EXTRA",
+            "Failed to read model instructions file CANARY_PRIVATE",
+            "prefix model instructions file is empty: CANARY_PRIVATE",
+            "Permission denied (os error 13)",
+            "TOML parse error: CANARY_PRIVATE",
+            "Failed to load managed requirements",
+            "failed to initialize installation_id: CANARY_PRIVATE",
+        ] {
+            assert_eq!(
+                classify_startup_failure(&startup_failure_fixture("configLoad", detail)),
+                StartupFailureClass::ConfigLoad
+            );
         }
     }
     #[test]

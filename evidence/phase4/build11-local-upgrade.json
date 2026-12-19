@@ -1,0 +1,104 @@
+{
+  "schemaVersion": 1,
+  "phase": 4,
+  "scopeId": "phase4-self-signed-20261125",
+  "sourceCommit": "8457df840b5483b4ed8786fa781dbbeb0e2900c5",
+  "sourceTree": "8d3f9d5bf82756b0a5c4f6a3d912e9c505e6d2a1",
+  "version": "1.0.0",
+  "buildNumber": "11",
+  "nativeSha256": "2134fbd19df4c4ee5ff047227ef9e22773c1597d4f9fd61b100aff30982e3819",
+  "manifestSha256": "a0931a4dc65a3c002812e9ed6a000e1a9c94619a0b6942b8b1a1dd59490e54a8",
+  "dmgSha256": "9374e866447ce8c48e21b620eb388a49718d717ffb1f6b2c4b17a9d829e3a4a4",
+  "actual": true,
+  "simulated": false,
+  "artifact": {
+    "path": ".local/phase4-self-signed/candidate-12/artifact.json",
+    "sha256": "5b3ae5b65c19765102a58439a63c7b6cb99da44ba0c45b7513fb9aba1454947f"
+  },
+  "recordType": "actual_signed_build10_to_build11_local_upgrade",
+  "status": "local_consistency_passed_full_credential_upgrade_pending",
+  "sources": [
+    "signed_native",
+    "real_macos"
+  ],
+  "captures": {
+    "prepared.json": {
+      "path": ".local/phase4-acceptance/owned-build11-upgrade/prepared.json",
+      "sha256": "7d8180bfe76b54b7e8136d08ae709fcd6ab9be2df777bb429c7a47bd25577e62"
+    },
+    "reviewed-build11-binding.json": {
+      "path": ".local/phase4-acceptance/owned-build11-upgrade/reviewed-build11-binding.json",
+      "sha256": "02438c70364821eee96a909cfe2da1164a8d294e35ef82adad7ea855fc4f08db"
+    },
+    "installed.json": {
+      "path": ".local/phase4-acceptance/owned-build11-upgrade/installed.json",
+      "sha256": "a987043736274a42dd23aab7d5206e7b39292c8e231afb59566daec33fd986f0"
+    },
+    "install-mount-cleanup.json": {
+      "path": ".local/phase4-acceptance/owned-build11-upgrade/install-mount-cleanup.json",
+      "sha256": "4ffa5c3260ef3f35d306c750f43dd5b69527ecf9ec8c2b05b6b35d64e84cea86"
+    },
+    "normal-launch.json": {
+      "path": ".local/phase4-acceptance/owned-build11-upgrade/normal-launch.json",
+      "sha256": "041b02ff7ce0f3fa773582b6efc0cce3bfd524b9470e79df80773cc8dbbf8943"
+    },
+    "gui-observation.json": {
+      "path": ".local/phase4-acceptance/owned-build11-upgrade/gui-observation.json",
+      "sha256": "efa3d1b10fdf402787a64c4e1d2f4e3fbed37e80d53fda0076f2044f8d7a87c7"
+    },
+    "normal-quit.json": {
+      "path": ".local/phase4-acceptance/owned-build11-upgrade/normal-quit.json",
+      "sha256": "0649106c6da8335c3ba39146ee1f68966b1171b6df2b8e73031070bfcd43e215"
+    },
+    "before.json": {
+      "path": ".local/phase4-acceptance/owned-build11-upgrade/before.json",
+      "sha256": "2b2fe387f7f5ecafc4ffc5580753957594d06307f19358f1f1a63e84b7c98ac7"
+    },
+    "after.json": {
+      "path": ".local/phase4-acceptance/owned-build11-upgrade/after.json",
+      "sha256": "1777c05ae32032d099c9e21b3fc0d3b5b7fe4ba3cc61a67a15049f7ac4116537"
+    },
+    "comparison.json": {
+      "path": ".local/phase4-acceptance/owned-build11-upgrade/comparison.json",
+      "sha256": "cc2ad0147cf4f4e4159abafeceb1a977fd86260d500b48207bfa46ec8caf9b0c"
+    }
+  },
+  "installer": {
+    "path": ".local/phase4-acceptance/install-build11.mjs",
+    "sha256": "d87f2dfee3b0546fd3b4e124f23db084818ede12465d7b7f8e418a7afa97c8dd"
+  },
+  "backupComparisonOperator": {
+    "path": ".local/phase4-acceptance/owned-build11-upgrade.mjs",
+    "sha256": "0709916143ffa2d8ff02721e5ebd383ab2d5883cbe1e838e22849f712d3e9b08"
+  },
+  "launcher": {
+    "path": ".local/phase4-acceptance/launch-build11-lifecycle.mjs",
+    "sha256": "f6211f78f3dcd008a68c06db2775ea5d92f2ae244982c0f16deb8cbbd997a176"
+  },
+  "summary": {
+    "databaseCount": 3,
+    "tableCount": 33,
+    "paused": true,
+    "agentEnabled": false,
+    "identityState": "unverified",
+    "policyUnknownFrozenTokens": 11200,
+    "taskCount": 2,
+    "modelCallCount": 1
+  },
+  "changes": [
+    "client/settings/revision"
+  ],
+  "allOtherTablesAndSettingsExact": true,
+  "oldAppAndCompleteColdDataBackupPreserved": true,
+  "backupProvenance": "Closed build10 failed setup full snapshot/cold backup; exact two Native receipts and matching client bumps retained, first capture guard failure kept; no connection archive consumed.",
+  "installedSavedConsistencyReview": {
+    "path": "evidence/phase4/native/build11-installed-runtime-review.json",
+    "sha256": "a189cf4c705965f308ee42f5cb612ff511b9b9e2f8f79305977142386854bb08"
+  },
+  "credentialValueRoundTripProven": false,
+  "wholeUpgradePassClaimed": false,
+  "newIdentityChecks": 0,
+  "newAuthFlows": 0,
+  "newModelCalls": 0,
+  "scope": "Closed local-only interval; later real attempt is separate."
+}

@@ -1,0 +1,708 @@
+{
+  "schemaVersion": 2,
+  "phase": 4,
+  "scopeId": "phase4-self-signed-20261125",
+  "scope": {
+    "schemaVersion": 1,
+    "scopeId": "phase4-self-signed-20261125",
+    "ownerDecisionDate": "2026-11-25",
+    "distribution": "self-signed-dmg",
+    "signingRequired": true,
+    "notarizationRequired": false,
+    "removedRequirements": [
+      "macos15"
+    ],
+    "replacedRequirements": {
+      "apple_signing": "code_signing",
+      "apple_notarization": "distribution_artifact"
+    },
+    "priorityRequirements": [
+      "resources",
+      "code_signing",
+      "distribution_artifact",
+      "api_real",
+      "codex_real",
+      "upgrade"
+    ],
+    "minimumSystemVersionDeclaration": "15.0",
+    "macos15ActuallyTested": false,
+    "publicReleaseAuthorized": false
+  },
+  "status": "build12_keychain_approved_single_retry_failed_closed_and_revoked",
+  "version": "1.0.0",
+  "buildNumber": "12",
+  "architecture": "arm64",
+  "minimumSystemVersion": "15.0",
+  "publiclyReleased": false,
+  "review": {
+    "independent": true,
+    "complete": true,
+    "blockingOpen": 0,
+    "runtimeBlockingOpen": 2,
+    "scope": "C unchanged build12 Native/final-artifact independence retained; A current source explanation attributed to Native author; B non-author Root saved real-02 execution/capture review. No model acceptance or complete lifecycle pass.",
+    "finalSignedArtifactReviewed": true,
+    "runtimeBlockingReason": "Latest build12 API attempt again failed before HTTP in the collapsed credential-read category. Specific OS cause remains unknown. Codex last actual build11 managed-sync failure remains. All latest test scopes revoked and controlled group paused.",
+    "savedRealAttemptIndependentReview": {
+      "path": "evidence/phase4/upgrade/build12-real-acceptance-independent.json",
+      "sha256": "256449db63b48ae8585547b707ec3a2df7a0bcb33d39ddac7462ab039c204e02"
+    },
+    "savedInstalledIntervalIndependentReview": {
+      "path": "evidence/phase4/native/build12-installed-runtime-review.json",
+      "sha256": "947bf4c2082143b8d40fe0ab49134f325cb315f9a34317c3f3e07fec673b5bc3"
+    },
+    "currentSourceIndependentReview": {
+      "path": "evidence/phase4/ui/api-credential-deadline-independent.json",
+      "sha256": "2ccb0fe6e088f6e5da12ba133c9645604b07d9ecffc1a17a17158501d0b9e58e"
+    },
+    "currentArtifactIndependentReview": {
+      "path": "evidence/phase4/ui/candidate-13-independent-static.json",
+      "sha256": "e838acd14cae0274414146dff5278d40a43c61de3b2b8e31bdc2f6c585cb48d2"
+    },
+    "localRevocationSavedReview": {
+      "path": "evidence/phase4/native/build12-local-revocation-review.json",
+      "sha256": "2f35fdcd35e93a13823c5fd6c27cfa0ee79a2b4bd1ea2f5b87c464b1b7acc427"
+    },
+    "savedKeychainRetryExecutionIndependentReview": {
+      "path": "evidence/phase4/upgrade/build12-keychain-retry-execution-review.json",
+      "sha256": "88fdab80de4a708341df1c66261ccf73fceffe15a601bc1134e375802c6e9a4c"
+    }
+  },
+  "actualCalls": {
+    "model": 4,
+    "feishu": 11,
+    "codex": 9,
+    "keychain": 6,
+    "appleSubmissions": 0
+  },
+  "ownerDecisions": [
+    {
+      "date": "2026-11-25",
+      "decision": "Developer ID/Apple notarization replaced by actual pinned self-signed code and DMG verification; current API/Codex/upgrade and all other unremoved requirements remain necessary."
+    },
+    {
+      "date": "2026-11-25",
+      "decision": "Actual macOS15 acceptance removed_by_owner; minimum system declaration15.0 unchanged, no compatibility pass claimed."
+    },
+    {
+      "date": "2026-11-25",
+      "decision": "Approved candidate-01 concrete installation, isolated upgrade and bounded real API/Codex plan; selected existing CLI app rather than creating a new application."
+    },
+    {
+      "date": "2026-11-25",
+      "decision": "After initial cancellation and failed restore, approved exactly one additional OAuth retry with same application and permissions, up to10minutes from start. API save/restart moved before this retry so identity cap remains4; inference/tool/write limits unchanged."
+    },
+    {
+      "date": "2026-11-25",
+      "decision": "Approved up to10 additional ordinary group pages and total14 logical identity slots; target found page9. Later rejected host Codex instructions and all host external-program configuration: owned profiles and independent login are required, old shared connections cannot continue."
+    },
+    {
+      "date": "2026-11-25",
+      "decision": "Owner explicitly increased cumulative production model ceiling from4 to8 and approved the next real plan; API/Codex allocations remain2+2, old model1/unknown11200 retained. A failed/cancelled Feishu attempt is not renewed by model approval."
+    },
+    {
+      "date": "2026-11-26",
+      "decision": "Owner approved exactly one additional Feishu flow under frozen build5 plan047ed17; only its one local archive check ran and failed storage. No new Feishu flow/identity/model started; no automatic retry or allowance reset."
+    },
+    {
+      "date": "2026-11-26",
+      "decision": "Owner unlocked Mac and continued after build6 repair. Root used the necessary one local recheck under the original unused one-flow approval; archive succeeded, then that one remote flow started and failed before owner authorization. No new retry approval or allowance reset is inferred."
+    },
+    {
+      "date": "2026-11-26",
+      "decision": "Owner explicitly approved build7 plan615c4ef: new1 local archive check and1 Feishu flow, all model/identity/write limits unchanged. Check succeeded, one flow failed/cancelled unsupported navigation before owner authorization; allowance consumed, no automatic extra retry."
+    },
+    {
+      "date": "2026-11-26",
+      "decision": "Owner approved build8 plan with additional3 local archive checks and3 Feishu flows, all other limits unchanged. First new check succeeded and first new flow failed/cancelled before owner authorization; two each remain."
+    },
+    {
+      "date": "2026-11-26",
+      "decision": "The three newly approved Feishu flow slots were consumed: build8 host rejection, build9 expired app-configuration confirmation, then build9 saved-config OAuth and same-identity confirmation completed. Two new archive checks used, one remains unused. One final identity slot used for the single recent baseline; identity14/14 exhausted. No new model rounds or business writes."
+    },
+    {
+      "date": "2026-11-26",
+      "decision": "Owner approved exact plan8418: additional3 Codex file detections/3 login flows, owner OAuth total1; saved Feishu restore1/OAuth0, identity cumulative16 and incremental window1/page1/message max1. Prior model8/API2/Codex2/memory1each/11200/write0 unchanged. First Codex setup failed config_load; two new attempts remain, no unchanged retry."
+    },
+    {
+      "date": "2026-11-26",
+      "decision": "Owner explicitly approved exact5505 single Keychain-after-authorization increment: one saved restore/OAuth0, two identities to20, one1/1/1 recent window, API max2, model total8 unchanged, threshold65536 retaining34396 frozen. One failed attempt consumed11769 new unknown freeze; entire test closed without second round or retry."
+    }
+  ],
+  "historicalAcceptance": [
+    {
+      "scopeId": "phase4-developer-id-20261124",
+      "path": "evidence/phase4/ui/acceptance-developer-id-20261124.json",
+      "meaning": "Unmodified prior Developer ID/build1 snapshot; no prior actual allowance or pass is promoted into current signed runtime acceptance."
+    },
+    {
+      "scopeId": "phase4-self-signed-20261125",
+      "path": "evidence/phase4/history/candidate-01-build2-acceptance.json",
+      "meaning": "Exact prior build2 snapshot, including immutable artifact binding, passed upgrade and failed API round with11200 unknown hold; no result is promoted into changed build3."
+    },
+    {
+      "scopeId": "phase4-self-signed-20261125",
+      "path": "evidence/phase4/history/build3-before-build5-acceptance.json",
+      "meaning": "Exact prior build3 acceptance including failed independent preparation; not promoted into current build5 runtime results"
+    },
+    {
+      "scopeId": "phase4-self-signed-20261125",
+      "path": "evidence/phase4/history/build5-before-build6-acceptance.json",
+      "meaning": "Exact prior build5 snapshot with the approved but unstarted additional flow and one failed local archive; no old runtime result promoted into changed build6"
+    },
+    {
+      "scopeId": "phase4-self-signed-20261125",
+      "path": "evidence/phase4/history/build6-before-build7-acceptance.json",
+      "meaning": "Exact build6 snapshot after actual installed GUI/quit/data-preservation subset and failed/cancelled sole additional Feishu flow. No result is promoted into new build7 bytes."
+    },
+    {
+      "scopeId": "phase4-self-signed-20261125",
+      "path": "evidence/phase4/history/build7-before-build8-acceptance.json",
+      "meaning": "Exact installed build7 record, including failed/cancelled sole approved extra flow, owner menu-only result and separate public diagnostic environment failure. No runtime pass promoted to unbuilt build8."
+    },
+    {
+      "scopeId": "phase4-self-signed-20261125",
+      "path": "evidence/phase4/history/build8-before-build9-acceptance.json",
+      "meaning": "Exact build8 snapshot after first of3 new owner-approved archive/flows failed/cancelled with one HTTPS host rejection and saved3DB33table preservation. Not promoted to new build9."
+    },
+    {
+      "scopeId": "phase4-self-signed-20261125",
+      "path": "evidence/phase4/history/build9-before-build10-acceptance.json",
+      "meaning": "Closed build9 same-identity OAuth/baseline plus preserved old model/11200; not promoted into new signed build10 model or first-use acceptance."
+    },
+    {
+      "scopeId": "phase4-self-signed-20261125",
+      "path": "evidence/phase4/history/build10-before-build11-acceptance.json",
+      "meaning": "Historical build10 source-investigation generation; current build11 scope/counts/failures supersede it."
+    },
+    {
+      "scopeId": "phase4-self-signed-20261125",
+      "path": "evidence/phase4/history/build11-before-build12-acceptance.json",
+      "meaning": "Exact closed build11 real execution, independent reviews and failures; current build12 only has new offline and local installation/lifecycle evidence."
+    },
+    {
+      "scopeId": "phase4-self-signed-20261125",
+      "path": "evidence/phase4/history/build12-before-real-01-acceptance.json",
+      "sourceRevision": "e050b1a6b71301e01961e3ee0739652477edb49f",
+      "meaning": "Exact pre-real build12 local-only matrix; its original documentation receipt/status resolve at the given Git revision, with receipt bytes also separately preserved."
+    },
+    {
+      "scopeId": "phase4-self-signed-20261125",
+      "path": "evidence/phase4/history/build12-before-local-revocation-acceptance.json",
+      "sourceRevision": "a9b4a8ee8ab56132b05c5bd8900a6575bbe0c24b",
+      "meaning": "Exact prior real-01 report with19:09 raw scopes not revoked; follow-up local-only revocation is separately evidenced, not backdated."
+    },
+    {
+      "scopeId": "phase4-self-signed-20261125",
+      "path": "evidence/phase4/history/build12-before-keychain-retry-acceptance.json",
+      "sourceRevision": "6581af195d60ca6db2213dc43477e73a3807ddb4",
+      "meaning": "Exact prior report after local revocation but before the numeric retry approval/execution. Preserved, not rewritten as current counts."
+    }
+  ],
+  "cases": [
+    {
+      "id": "engineering",
+      "status": "passed",
+      "sources": [
+        "offline"
+      ],
+      "evidence": [
+        "evidence/phase4/build12-engineering.json"
+      ],
+      "observed": "API凭据等待期限修复：3新增及6必要既有目标通过，按9唯一测试计；锁定缓存实际构建通过，C非作者源码复核关闭。"
+    },
+    {
+      "id": "resources",
+      "status": "passed",
+      "sources": [
+        "signed_native"
+      ],
+      "evidence": [
+        "evidence/phase4/build12-resources.json"
+      ],
+      "observed": "build12实际安装、本地GUI/单实例/关窗常驻/重复启动恢复/正常Q；3库33表仅既有启动identity/reason/revision变化，无新增账号/SDK/模型。"
+    },
+    {
+      "id": "apple_signing",
+      "status": "replaced",
+      "sources": [],
+      "evidence": [
+        "docs/phase4/adr-002-self-signed-distribution.md",
+        "config/release-scope.json"
+      ],
+      "observed": "Owner replaced Developer ID with pinned real self-signed code verification; Apple trust is not claimed.",
+      "replacement": "code_signing"
+    },
+    {
+      "id": "code_signing",
+      "status": "passed",
+      "sources": [
+        "real_code_signing"
+      ],
+      "evidence": [
+        "evidence/phase4/build12-code-signing.json"
+      ],
+      "observed": "同一专用证书签App/Node/CLI/DMG，临时链清理后严格复核通过，无Apple公证或全局信任修改。"
+    },
+    {
+      "id": "apple_notarization",
+      "status": "replaced",
+      "sources": [],
+      "evidence": [
+        "docs/phase4/adr-002-self-signed-distribution.md",
+        "config/release-scope.json"
+      ],
+      "observed": "Owner replaced Apple notarization with signed DMG and immutable-byte verification; no Apple submission/Accepted/ticket is claimed.",
+      "replacement": "distribution_artifact"
+    },
+    {
+      "id": "distribution_artifact",
+      "status": "passed",
+      "sources": [
+        "real_distribution_artifact"
+      ],
+      "evidence": [
+        "evidence/phase4/build12-distribution-artifact.json"
+      ],
+      "observed": "C非作者一次只读挂载、四严格签名及34文件16目录27资源18worker匹配；未公证、Gatekeeper3拒绝、未证明干净下载首次安装。"
+    },
+    {
+      "id": "clean_install",
+      "status": "not_run",
+      "sources": [],
+      "evidence": [],
+      "observed": "本机仍含旧Vesivo及开发环境，干净用户/真实分发来源未证。"
+    },
+    {
+      "id": "first_connection",
+      "status": "not_run",
+      "sources": [],
+      "evidence": [
+        "evidence/phase4/build9-feishu-real-connection.json",
+        "evidence/phase4/build11-feishu-real-restore.json",
+        "evidence/phase4/build12-feishu-real-restore.json",
+        "evidence/phase4/build12-keychain-retry.json"
+      ],
+      "observed": "两次build12均仅恢复同一本人既有完整绑定；本次scope90不变/OAuth0，近期窗1页0消息，仍不是新用户首次开通。"
+    },
+    {
+      "id": "api_real",
+      "status": "failed",
+      "sources": [],
+      "evidence": [
+        "evidence/phase4/build12-api-real-attempt.json",
+        "evidence/phase4/build12-keychain-retry.json"
+      ],
+      "observed": "钥匙串已允许后获批的唯一新增生产尝试仍于60061ms以model_auth_keychain_read失败；未知11769新增，累计model4/8和冻结46165，工具/第二回合/写入0；同码不能定位具体OS错误或超时层。",
+      "lastActualBuildNumber": "12",
+      "currentBuildNumber": "12",
+      "currentBuildRetestStatus": "failed"
+    },
+    {
+      "id": "codex_real",
+      "status": "failed",
+      "sources": [],
+      "evidence": [
+        "evidence/phase4/build11-codex-managed-sync-failure.json"
+      ],
+      "observed": "最后实际build11第2新增登录managed_preferences_sync失败，未到认证/OAuth/核对/推理；build12无新检测或登录，不放宽机器策略/沙箱。",
+      "lastActualBuildNumber": "11",
+      "currentBuildNumber": "12",
+      "currentBuildRetestStatus": "not_run"
+    },
+    {
+      "id": "upgrade",
+      "status": "not_run",
+      "sources": [],
+      "evidence": [
+        "evidence/phase4/build12-local-upgrade.json",
+        "evidence/phase4/build12-real-preservation.json",
+        "evidence/phase4/build12-local-revocation.json",
+        "evidence/phase4/build12-keychain-retry.json"
+      ],
+      "observed": "11→12本地保持通过；最新实测3库33表、旧历史及Native7表保持，新冷备79条。完整凭据往返及代表性0.3升级仍未证明。"
+    },
+    {
+      "id": "macos15",
+      "status": "removed_by_owner",
+      "sources": [],
+      "evidence": [
+        "docs/phase4/adr-002-self-signed-distribution.md",
+        "config/release-scope.json"
+      ],
+      "observed": "Owner explicitly removed actual macOS15 acceptance from this scope. Minimum15.0 is a declaration only, not a passed compatibility test."
+    },
+    {
+      "id": "macos_newer",
+      "status": "not_run",
+      "sources": [],
+      "evidence": [
+        "evidence/phase4/build12-local-upgrade.json"
+      ],
+      "observed": "本机arm64/macOS27.2.1的build12启动/GUI/部分生命周期有直接证据；完整关键模型路径未通过。"
+    },
+    {
+      "id": "lifecycle",
+      "status": "not_run",
+      "sources": [],
+      "evidence": [
+        "evidence/phase4/build12-local-lifecycle.json",
+        "evidence/phase4/build12-real-preservation.json",
+        "evidence/phase4/build12-local-revocation.json",
+        "evidence/phase4/build12-keychain-retry.json"
+      ],
+      "observed": "最新单次测试结束后5任务全取消、paused/off、策略与8grants全撤销、群暂停，正常Q自有Native/worker/CLI0；实际菜单与真实睡眠整项仍未通过。"
+    },
+    {
+      "id": "sleep_wake",
+      "status": "not_run",
+      "sources": [],
+      "evidence": [],
+      "observed": "本人仅旧7菜单恢复，没有真实sleep/wake通过。"
+    },
+    {
+      "id": "documentation",
+      "status": "passed",
+      "sources": [
+        "static"
+      ],
+      "evidence": [
+        "evidence/phase4/build12-documentation.json"
+      ],
+      "observed": "相同Guide/Notices最终字节由C检查；修复和安装结果分开记，未扩大能力或隐去失败。"
+    },
+    {
+      "id": "independent_review",
+      "status": "passed",
+      "sources": [
+        "independent_source",
+        "independent_artifact"
+      ],
+      "evidence": [
+        "evidence/phase4/build12-independent-review.json",
+        "evidence/phase4/upgrade/build12-real-acceptance-independent.json",
+        "evidence/phase4/build12-local-revocation.json",
+        "evidence/phase4/build12-keychain-retry.json"
+      ],
+      "observed": "原C Native/最终DMG和A安装审保持；最新B非作者有限审Root real-02保存材料，A源码解释明确为Native作者。"
+    },
+    {
+      "id": "integration",
+      "status": "not_run",
+      "sources": [],
+      "evidence": [
+        "evidence/phase4/build10-develop-integration.json"
+      ],
+      "observed": "build12修复/签封与本地子项在fix分支记录；develop集成另附，完整首发与main收口仍未达到。"
+    }
+  ],
+  "actualCallCounting": {
+    "asOf": "2026-11-26T12:21:54.399Z",
+    "model": "started production inference rounds; fixed localhost probes excluded",
+    "feishu": "Eleven cumulative logical flows; latest build12 saved restore1/OAuth0. Not HTTP count.",
+    "codex": "Prior shared2 + old owned detection/login2 + this approval three file/code checks and two failed login flows5 =9 logical setup stages; no HTTP/inference count.",
+    "keychain": "explicit logical credential test stages: synthetic creation, two successful App read tests, GUI erasure, metadata absence check, owner real API GUI save; NOT all native/CLI OS queries; temporary signing Keychain covered separately",
+    "logicalIdentityAllowance": 20,
+    "logicalIdentitySlotsReserved": 20,
+    "logicalIdentityCompletedOrFailedObserved": 20,
+    "feishuGroupDiscoveryPages": 9,
+    "feishuMessageWindows": 5,
+    "externalBusinessWrites": 0,
+    "feishuMessagePageCalls": 5,
+    "feishuMessagesRead": 0,
+    "modelReportedUsage": null,
+    "modelUnknownFrozenAllowance": 46165,
+    "currentCandidate": "Build12 approved single retry closed: new1 failed credential-stage attempt/60061ms/unknown11769; cumulative4/8 and46165 frozen. One restore/two identities/one window-one page-zero messages. All5 tasks cancelled, paused/off, all8 grants and policy revoked, group paused, normalQ owned processes0.",
+    "buildOnlyFixedCliVersionProcesses": 12,
+    "localArchiveChecks": 5,
+    "localArchiveOutcome": "Five cumulative checks: retained failed1/successful4; two of the three new checks used successfully, one unused. No archive or app creation in final saved-config reauthorization.",
+    "localArchiveCredentialValueOutcome": "Owned pending-recovery classification succeeded; operator did not read secret values, full API/Codex credential round trip not proven",
+    "anonymousPublicNavigationProbesStarted": 3,
+    "anonymousPublicNavigationProbeBoundary": "Two retained anonymous headless probes plus one visible read-only public probe. Visible probe blocked by missing-Keychain prompt in private Native environment, did not finish; none are registration/OAuth or model calls, HTTP asset/JS request counts unobserved.",
+    "keychainProductionCredentialWaitAttemptsThisBuild": 2,
+    "localRevocation": {
+      "at": "2026-11-26T11:38:34.983Z",
+      "method": "connection.disconnect",
+      "newIdentity": 0,
+      "newRestore": 0,
+      "newModels": 0,
+      "allTestPoliciesAndReadGrantsRevoked": true,
+      "groupPausedStoredNotChanged": true,
+      "receipt": {
+        "path": "evidence/phase4/build12-local-revocation.json",
+        "sha256": "e5dbfbd5d0a4a2135fc095f38b7a4bd44a142c7f80cabb2868f2b2df271e0cce"
+      }
+    },
+    "keychainRetryReceipt": {
+      "path": "evidence/phase4/build12-keychain-retry.json",
+      "sha256": "f329a3cfda5b8ccf505b9e4e6aa4585a8a6f6f911d47cef74bda586b9b6435c2"
+    }
+  },
+  "modelAllowance": {
+    "authorizedCumulativeCeiling": 8,
+    "existingProductionRounds": 1,
+    "allocatedAdditional": {
+      "api": 2,
+      "codex": 2
+    },
+    "unknownFrozenTokens": 46165,
+    "tokenStopThreshold": 65536,
+    "additionalFeishuFlow": "All11/11 approved logical flows consumed; no restore remains.",
+    "identityCeiling": 20,
+    "identity15Proposal": "withdrawn",
+    "localArchiveCheck": "Two of three additional checks succeeded; cumulative5/6 and one unused. Current saved ready configuration must not be archived/recreated for the proposed restore.",
+    "currentCumulativeProductionRounds": 4,
+    "thisApprovalApiCalls": 1,
+    "unusedSecondApiCallIsNotRetryAllowance": true,
+    "oldUnknownFrozenTokens": 11200,
+    "newUnknownFrozenTokens": 11440,
+    "currentExecutionStoppedOnFirstApiFailure": true,
+    "thisBuild12ApprovalApiCalls": 1,
+    "previousUnknownFrozenTokens": 22640,
+    "newBuild12UnknownFrozenTokens": 11756,
+    "thisBuild12KeychainRetryApiCalls": 1,
+    "keychainRetryPreviousUnknownFrozenTokens": 34396,
+    "keychainRetryNewUnknownFrozenTokens": 11769,
+    "keychainRetryUnusedSecondRoundIsNotRetryAllowance": true,
+    "originalAllocationFieldsAreHistorical": true
+  },
+  "compatibilityCoverage": {
+    "apiWithoutUsableCodexExecutable": {
+      "status": "not_run",
+      "attemptedAdditionalParentSandbox": "failed_test_environment",
+      "evidence": "evidence/phase4/build5-runtime-observations.json",
+      "environmentGap": "Fixed SDK absolute path is present on this host. Parent Seatbelt makes protected worker sandbox initialization fail; changing PATH or owned HOME cannot hide the fixed path. No proven no-host-change simulation is available; normal API without Codex login/ready is a narrower case.",
+      "noNewFailedProbeRepeated": true
+    },
+    "normalHostApiProduction": {
+      "status": "failed",
+      "lastActualBuildNumber": "12",
+      "evidence": "evidence/phase4/build12-keychain-retry.json",
+      "httpDispatchBeforeFailure": false,
+      "toolRoundTrip": false
+    },
+    "ownedCodexProduction": {
+      "status": "not_run",
+      "lastSetupBuildNumber": "11",
+      "setupStatus": "failed_managed_preferences_sync",
+      "evidence": "evidence/phase4/build11-codex-managed-sync-failure.json"
+    }
+  },
+  "inProgressEngineering": {
+    "branch": "fix/vesivo-auth-navigation-diagnostics",
+    "scope": "Actual real-02 execution used exactly frozen033df91. Approved5505 single retry executed and failed; data, unknown usage, complete revocation and exact captures preserved. Project-only next diagnostic work is separate and does not change the installed runtime or grant another real retry.",
+    "installedArtifactChanged": true,
+    "realConnectionStarted": true,
+    "newRealModelCalls": 2,
+    "apiToolRoundTripProven": false,
+    "codexToolRoundTripProven": false,
+    "appCurrentlyRunning": false,
+    "remainingAdditionalLocalArchive": 1,
+    "remainingAdditionalFeishuFlows": 0,
+    "currentExecutionNewRealModelCalls": 1
+  },
+  "installedArtifact": {
+    "buildNumber": "12",
+    "sourceCommit": "033df915cd588b8ceb777f0f5059d02c2db1036a",
+    "sourceTree": "4bf3279f5ae69af1059fe7cd54cc5b94d5384c30",
+    "nativeSha256": "89443856207bf6a006acaddb72b44b07f40f9afd5e8cc8d57e27faf9c97f4a20",
+    "manifestSha256": "922354708cbdaef9469bc2d8139353ec4d6e1fa9658562e25f2ca5f5826dd7f1",
+    "dmgSha256": "6e06b16f108cd0dd3f3a3544d1b9eb778ee93913e661a47a615ad80c1e9a47e7"
+  },
+  "sourceCommit": "033df915cd588b8ceb777f0f5059d02c2db1036a",
+  "sourceTree": "4bf3279f5ae69af1059fe7cd54cc5b94d5384c30",
+  "artifact": {
+    "receipt": ".local/phase4-self-signed/candidate-13/artifact.json",
+    "dmg": ".local/phase4-self-signed/candidate-13/Vesivo-1.0.0-build12-arm64-self-signed.dmg",
+    "dmgSha256": "6e06b16f108cd0dd3f3a3544d1b9eb778ee93913e661a47a615ad80c1e9a47e7"
+  },
+  "boundedRealEvidence": [
+    "evidence/phase4/build9-feishu-real-connection.json",
+    "evidence/phase4/build9-codex-startup-failure.json",
+    "evidence/phase4/build9-real-preservation.json"
+  ],
+  "installedLocalContext": {
+    "buildNumber": "12",
+    "sourceCommit": "033df915cd588b8ceb777f0f5059d02c2db1036a",
+    "sourceTree": "4bf3279f5ae69af1059fe7cd54cc5b94d5384c30",
+    "nativeSha256": "89443856207bf6a006acaddb72b44b07f40f9afd5e8cc8d57e27faf9c97f4a20",
+    "manifestSha256": "922354708cbdaef9469bc2d8139353ec4d6e1fa9658562e25f2ca5f5826dd7f1",
+    "dmgSha256": "6e06b16f108cd0dd3f3a3544d1b9eb778ee93913e661a47a615ad80c1e9a47e7",
+    "localInterval": {
+      "path": "evidence/phase4/build12-local-upgrade.json",
+      "sha256": "b326999cb384dd4caf84283e7cfc8b5e678fb9a2bab4de52d0550f62360b9e9d"
+    },
+    "lifecycleSubset": {
+      "path": "evidence/phase4/build12-local-lifecycle.json",
+      "sha256": "60ab370d49bed813bf70010d07dd87409112b50db37d5712453f3c808ee36634"
+    },
+    "lastRealInterval": {
+      "buildNumber": "11",
+      "receipt": {
+        "path": "evidence/phase4/build11-real-preservation.json",
+        "sha256": "ffe0b20fbeecb15dc394cb5be517bb051c30a8300f57a34bf2922050a1c3f122"
+      }
+    },
+    "appRunning": false,
+    "identityVerifiedAtFinalQuit": true,
+    "identityState": "verified",
+    "finalRealInterval": {
+      "buildNumber": "12",
+      "receipt": {
+        "path": "evidence/phase4/build12-keychain-retry.json",
+        "sha256": "f329a3cfda5b8ccf505b9e4e6aa4585a8a6f6f911d47cef74bda586b9b6435c2"
+      }
+    },
+    "followupLocalRevocation": {
+      "path": "evidence/phase4/build12-local-revocation.json",
+      "sha256": "e5dbfbd5d0a4a2135fc095f38b7a4bd44a142c7f80cabb2868f2b2df271e0cce"
+    },
+    "oauthState": "complete",
+    "previousFinalRealInterval": {
+      "buildNumber": "12",
+      "receipt": {
+        "path": "evidence/phase4/build12-real-preservation.json",
+        "sha256": "f55c600fe58adea2fab9729bd085112838d26ca689a17ca07814cbd67ce24366"
+      }
+    },
+    "latestExecutionScopesRevoked": true,
+    "controlledGroupPaused": true
+  },
+  "approvedRealPlan": {
+    "path": "docs/phase4/build10-next-real-acceptance-plan.md",
+    "status": "owner_approved",
+    "independentScopeReview": "B read-only source/count review of this exact digest;0 definite issues, no authority granted",
+    "requestedAdditional": {
+      "codexFileDetections": 3,
+      "codexLoginFlows": 3,
+      "codexOwnerOAuthTotal": 1,
+      "feishuSavedConnectionRestore": 1,
+      "feishuOAuth": 0,
+      "identityChecks": 2,
+      "identityCumulativeCeilingProposed": 16,
+      "recentIncrementalWindows": 1,
+      "messagePages": 1,
+      "messagesMaximum": 1
+    },
+    "modelCeilingUnchanged": 8,
+    "apiRoundsUnchanged": 2,
+    "codexRoundsUnchanged": 2,
+    "unknownFrozenUnchanged": 11200,
+    "externalBusinessWrites": 0,
+    "approvedBaseSha256": "8418c6594dc4171270a502a4c9f8961e216c80011f3e0e65f7cdbe5e49425e59",
+    "approvedBaseSourceCommit": "0efa124c4fe964d95273ea153c0323332441e4d7",
+    "currentAnnotatedFileSha256": "3b6d7f9cc1eaa8b99b427d5b4f0bcdf8d179d6041ebcd7d49262751b42bbcf0a",
+    "executionStatus": "closed_after_first_api_failure; unused allowances do not authorize unchanged retry",
+    "usedThisApproval": {
+      "fileChecks": 3,
+      "codexLoginFlows": 2,
+      "codexOwnerOAuth": 0,
+      "codexInspections": 0,
+      "feishuSavedRestores": 1,
+      "identity": 2,
+      "incrementalWindows": 1,
+      "pageCalls": 1,
+      "messages": 0,
+      "apiModelRounds": 1,
+      "codexModelRounds": 0,
+      "memoryTools": 0,
+      "externalWrites": 0
+    },
+    "apiEffortCorrection": {
+      "path": "docs/phase4/build11-api-effort-amendment.md",
+      "approvedSha256": "fea57a3377a282cfc6cabf09e9fe85ca499bbf8e1b0257cb4019b23b16c9d6ec",
+      "ownerApproved": true
+    }
+  },
+  "proposedRealPlan": {
+    "path": "docs/phase4/build12-next-api-acceptance-plan.md",
+    "sha256": "c46e3df5592ed8b79cca970b765fb45a2d00cc60e182e7a4f52b5de3da180736",
+    "status": "owner_approved_execution_closed_after_first_credential_failure",
+    "independentScopeReview": {
+      "path": "evidence/phase4/upgrade/build12-next-api-plan-independent.json",
+      "sha256": "def1f10fcf12a8e4ce325da07632f2f616edb7c816037a2230a086200e8e1fb9"
+    },
+    "requestedAdditional": {
+      "feishuSavedRestore": 1,
+      "feishuOAuth": 0,
+      "identityChecks": 2,
+      "identityCeiling": 18,
+      "incrementalWindows": 1,
+      "messagePages": 1,
+      "messagesMaximum": 1,
+      "apiModelRounds": 2,
+      "apiMemoryTools": 1,
+      "tokenStopThreshold": 49152
+    },
+    "authorizedModelCeilingUnchanged": 8,
+    "retainedUnknownFrozenTokens": 22640,
+    "externalBusinessWrites": 0,
+    "existingThresholdUnchangedUntilOwnerApproval": 32768,
+    "ownerApproval": {
+      "path": ".local/phase4-acceptance/owned-build12-real-01/owner-approval.json",
+      "sha256": "9efb9155da8cfb6d0fa753250383f90dc68e364a55e335a5dad5f4b7d8c1f8a6"
+    },
+    "used": {
+      "savedRestore": 1,
+      "identity": 2,
+      "windows": 1,
+      "pages": 1,
+      "messages": 0,
+      "apiRounds": 1,
+      "tools": 0,
+      "externalWrites": 0
+    },
+    "unusedRoundDoesNotAutomaticallyAuthorizeRetry": true
+  },
+  "ownerRequestedRetry": {
+    "ownerIntent": "Reported Always Allow and explicitly approved exact plan5505 for one bounded logical test",
+    "intentReceived": true,
+    "secondApiAttemptStarted": true,
+    "additionalNumericScopeApproved": true,
+    "proposal": {
+      "path": "docs/phase4/build12-keychain-approved-retry-plan.md",
+      "sha256": "5505fb04abc4f88e54d8514a2d8c31f8b01ce8d9c350d5070bb9c3c2abd597c4"
+    },
+    "independentScopeReview": {
+      "path": "evidence/phase4/ui/build12-keychain-retry-plan-independent.json",
+      "sha256": "f613a5dd3d0cb98f6dfe2fceba387f304b820c430084d7a3214c19b2a39cc027"
+    },
+    "requested": {
+      "additionalSavedRestore": 1,
+      "flowCeiling": 11,
+      "additionalIdentity": 2,
+      "identityCeiling": 20,
+      "windows": 1,
+      "pages": 1,
+      "messagesMaximum": 1,
+      "apiRounds": 2,
+      "cumulativePolicyModelCeiling": 5,
+      "totalModelCeilingUnchanged": 8,
+      "toolMemorySearch": 1,
+      "tokenThreshold": 65536,
+      "retainedUnknown": 34396,
+      "externalWrites": 0
+    },
+    "ownerApproval": {
+      "path": ".local/phase4-acceptance/owned-build12-real-02/owner-approval.json",
+      "sha256": "dd1f8dbc02a38d47d821ce282e19897f1220b6b6bdbf4ef54bb917d89758a254"
+    },
+    "executionStatus": "single_test_failed_closed_and_revoked",
+    "executionReceipt": {
+      "path": "evidence/phase4/build12-keychain-retry.json",
+      "sha256": "f329a3cfda5b8ccf505b9e4e6aa4585a8a6f6f911d47cef74bda586b9b6435c2"
+    },
+    "used": {
+      "savedRestore": 1,
+      "identity": 2,
+      "windows": 1,
+      "pages": 1,
+      "messages": 0,
+      "apiRounds": 1,
+      "memorySearch": 0,
+      "secondRound": 0,
+      "externalWrites": 0,
+      "codexActions": 0
+    },
+    "unusedSecondRoundDoesNotAuthorizeRetry": true
+  }
+}

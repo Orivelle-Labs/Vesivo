@@ -1,0 +1,55 @@
+{
+  "schemaVersion": 1,
+  "phase": 4,
+  "scopeId": "phase4-self-signed-20261125",
+  "version": "1.0.0",
+  "buildNumber": "15",
+  "sourceCommit": "2e32847330581bd42d6d8e3eda9da1e0ad8ae539",
+  "sourceTree": "9ec00b5645df365e9038868ba048fe50d849e6b2",
+  "nativeSha256": "5b81e5d35a54fa6c902810086ad921200c02024e4c447f50879aa35d04bcb595",
+  "manifestSha256": "44a8415548ec8218cb5869335b08b602c746913ad1f56e6adf03a94fcbf7ff73",
+  "dmgSha256": "02e282d3b29a01137670e66d10b11fb5645a735aeaf0314023d8e289e8f95deb",
+  "actual": true,
+  "simulated": false,
+  "artifact": {
+    "path": ".local/phase4-self-signed/candidate-16/artifact.json",
+    "sha256": "86db6c629457819390a68811c1848ee7ff4d1d9df54936dde03b0cdb8168e917"
+  },
+  "caseId": "documentation",
+  "status": "passed",
+  "sources": [
+    "static"
+  ],
+  "scope": "Same sealed Guide/Notices; installed15 local observations and source-stage history are explicit. New one-time credential-only plan remains pending, not an authorization or successful read.",
+  "supplementHashes": {
+    "Contents/Resources/THIRD-PARTY-NOTICES.txt": "7ee5399b8bab900093df1bb0806cd6521b15b9ba4259fa36506571313fd3d7f4",
+    "Contents/Resources/Vesivo-Guide.md": "5391220aa14e50da17de7207b87a74242f63ed65cc80aefc366d7b11e70151e4"
+  },
+  "installedStatus": {
+    "path": "docs/phase4/build15-installed-status.md",
+    "sha256": "bc87cfe4d3e3a98b52025a588a65e31c14f890059500e6a2b965efac90e5f1ed"
+  },
+  "sourceStatus": {
+    "path": "docs/phase4/local-api-credential-check-source-status.md",
+    "sha256": "2aed0c281e0a12621ab378b377d217bb75bc6aefcd4d1d28467b8286104a8e15"
+  },
+  "localPlan": {
+    "path": "docs/phase4/build15-local-upgrade-plan.md",
+    "sha256": "e2e2f33aa862195af9a374eed821c1594a9e003a9648099f0dc2ecbf816c3313"
+  },
+  "pendingLocalCredentialPlan": {
+    "path": "docs/phase4/build15-single-local-credential-check-plan.md",
+    "sha256": "63cf4644307143dc9a3575408e29827e04e0a8cba100ad7e6b88ff61f5bc85fa"
+  },
+  "planTechnicalReview": {
+    "path": "evidence/phase4/upgrade/build15-credential-check-plan-review.json",
+    "sha256": "1a6c41d401b27859fe2704d3443c04e8ef8bcd20637d3ae05989931025b157ce"
+  },
+  "independentStaticReceipt": {
+    "path": "evidence/phase4/native/candidate-16-independent-static.json",
+    "sha256": "f92d68d0173edec6e62e0b65f61b7fc11f7b4f4316167396f3d29e041d3f5d44"
+  },
+  "actualCredentialReadAcceptance": "not_run",
+  "currentRetryAuthorized": false,
+  "aggregationAttribution": "C writes this source mapping as UI implementation author. Root GUI/OS/backup facts and existing A/B reviews retain their original attribution; C performs no new runtime or independent implementation acceptance."
+}

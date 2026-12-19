@@ -1,0 +1,116 @@
+{
+  "schemaVersion": 1,
+  "phase": 4,
+  "case": "build12_keychain_retry_public_mapping_review",
+  "reviewedAtUtc": "2026-11-26T13:12:57.015Z",
+  "reviewer": "C",
+  "nonAuthor": true,
+  "scope": "Root public mapping at a fixed historical revision only",
+  "status": "passed_bounded_public_consistency_review",
+  "blockingOpen": 0,
+  "findings": [],
+  "fixedRevision": "f32767085c66705ed555a10a871abd11942adfaf",
+  "sourceCommit": "033df915cd588b8ceb777f0f5059d02c2db1036a",
+  "buildNumber": "12",
+  "inputs": {
+    "docs/phase4/build12-installed-status.md": "50d524d18d9ac890e2b686575bb4fe25034c3e335c45b005c40768b182c1b108",
+    "evidence/phase4/build12-keychain-retry.json": "f329a3cfda5b8ccf505b9e4e6aa4585a8a6f6f911d47cef74bda586b9b6435c2",
+    "evidence/phase4/build12-documentation.json": "a04b96ad04ace9f45eef98b923ad24a0b0a98c9ea553c5d1800a354e447d31da",
+    "evidence/phase4/acceptance.json": "12c6773b2a1e4422488e181491a1d1a5b34cdd52c8462967e6eed22f9fed9c44",
+    "evidence/phase4/history/build12-before-keychain-retry-documentation.json": "6daa297e69e195be9709820872dc8f91d85fb7111b7c81d76302345a4fd732a1",
+    "evidence/phase4/history/build12-before-keychain-retry-acceptance.json": "3a73249eb9a0d0eff3f9515cf1e8cbe13053e8f645f8d28e6261449999538a4e",
+    "docs/phase4/native/build12-keychain-retry-source-review.md": "d949c9fc8c57ebad6be0cec07b3c6eed7930194afceeecf5a3b4f76c9ef573e3",
+    "evidence/phase4/native/build12-keychain-retry-source-review.json": "c66ce168b9c5cfbac86f19504d0b82a273f201edc9d3b10e6810f32a05ec0c08",
+    "docs/phase4/upgrade/build12-keychain-retry-execution-review.md": "36d2b2d9da9f0a53d68c3b068d3ad41f38242be08a4a627dcff91164ed66bb02",
+    "evidence/phase4/upgrade/build12-keychain-retry-execution-review.json": "88fdab80de4a708341df1c66261ccf73fceffe15a601bc1134e375802c6e9a4c"
+  },
+  "publicReferences": {
+    "occurrencesChecked": 53,
+    "duplicatesCountedAsOccurrences": true,
+    "allMatched": true,
+    "historicalInstalledStatusReferences": [
+      {
+        "path": "docs/phase4/build12-installed-status.md",
+        "sha256": "9fa9ac88e145ad0ec1b990b7d94764923e48a6221f3fae0b45ecb5dda62e1730",
+        "revision": "e050b1a6b71301e01961e3ee0739652477edb49f"
+      },
+      {
+        "path": "docs/phase4/build12-installed-status.md",
+        "sha256": "737bda03041dfe8f6200e3ec7635b3f8dfa76d2aa9c8ecf819fa709ba56b670d",
+        "revision": "a9b4a8ee8ab56132b05c5bd8900a6575bbe0c24b"
+      },
+      {
+        "path": "docs/phase4/build12-installed-status.md",
+        "sha256": "45cf50c16bd654cc1ab9c3148bb291108cbad0aa1abc273a7907fcec8e1c5b55",
+        "revision": "6581af195d60ca6db2213dc43477e73a3807ddb4"
+      }
+    ],
+    "archiveSourceRevision": "6581af195d60ca6db2213dc43477e73a3807ddb4",
+    "bothHistoryJsonByteIdenticalToOriginal": true,
+    "privateTargetsOpened": 0
+  },
+  "mappedOutcome": {
+    "approvedPlanSha256": "5505fb04abc4f88e54d8514a2d8c31f8b01ce8d9c350d5070bb9c3c2abd597c4",
+    "savedRestores": 1,
+    "identityDelta": 2,
+    "windows": 1,
+    "pages": 1,
+    "messages": 0,
+    "newApiAttempts": 1,
+    "apiElapsedMs": 60061,
+    "diagnosticCode": "model_auth_keychain_read",
+    "apiStatus": "failed",
+    "newUnknownFreeze": 11769,
+    "priorUnknownFreeze": 34396,
+    "totalUnknownFreeze": 46165,
+    "flowTotal": 11,
+    "identityTotal": 20,
+    "modelTotal": 4,
+    "modelCeiling": 8,
+    "tools": 0,
+    "secondRound": 0,
+    "businessWrites": 0,
+    "codexDelta": 0,
+    "tasksCancelled": 5,
+    "allEightGrantsRevoked": true,
+    "policyRevoked": true,
+    "groupPaused": true,
+    "paused": true,
+    "agentEnabled": false,
+    "ownedRemainingFromRootRecord": 0,
+    "appExitCode": null,
+    "backupEntriesFromRootAndB": 79
+  },
+  "boundaries": {
+    "aNativeExplanationIsAuthorSourceExplanation": true,
+    "bNonAuthorScopeIsSavedRootExecutionOnly": true,
+    "cDidNotRepeatActualStateOrImplementationOrArtifactReview": true,
+    "ownerReportedPatternOnly": "app.vesivo.client.[hash]",
+    "exactKeychainItemRequesterOrOsCauseKnown": false,
+    "elapsedDurationDoesNotProveTimeoutOrDeadlock": true,
+    "privateAxDisclosureAndSummaryCorrectionsAcknowledged": true,
+    "apiAndCodexRemainFailed": true,
+    "wholeGoalOrMainOrPublicReleaseComplete": false,
+    "unusedSecondRoundIsNotRetryPermission": true,
+    "build13Excluded": true
+  },
+  "rootReportedChecksNotRepeatedByC": {
+    "hashReferences": 45,
+    "nonGate": {
+      "ok": true,
+      "complete": false
+    },
+    "provenance": "Root completion message; no private input or gate execution by C."
+  },
+  "actions": {
+    "privateRuntimeAuthOrDatabaseReads": 0,
+    "appSdkGuiOrSystemQueries": 0,
+    "networkOrModelCalls": 0,
+    "testsOrGateRuns": 0,
+    "mountsSigningOrArtifactRuns": 0
+  },
+  "documentation": {
+    "path": "docs/phase4/ui/build12-keychain-retry-public-review.md",
+    "sha256": "aac6cef9133147477d288fb2fc34f9f4646cd3c3d58095c91f6e3aaa1414582d"
+  }
+}

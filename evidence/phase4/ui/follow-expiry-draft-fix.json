@@ -1,0 +1,83 @@
+{
+  "schemaVersion": 1,
+  "phase": 4,
+  "status": "offline_verified_source_fix_not_packaged_or_installed",
+  "author": "C",
+  "originalAuthorCommit": "14f21cd0a57655db2f018ccf2fb16b16083bb83d",
+  "base": "a6090c66f90073a5680110c15cc0aabceefcdc58",
+  "source": {
+    "path": "client/pages/ConversationsPage.vue",
+    "sha256": "14bd0d0cb88e8b74d78a6cb763ad844a83706bbd6edb1b059e1ea01b2b45dc87"
+  },
+  "test": {
+    "path": "test/phase4/ui/follow-expiry-draft.test.mjs",
+    "sha256": "131f81dc0e0ef12259fd4e989f77fff5c008ee563d1be95073669fe59add226a"
+  },
+  "tests": {
+    "kind": "Actual compiled page setup/render, Vue native v-model and Pinia; presentation stubs and JSON IPC memory port; no initialize or native service",
+    "uniquePassed": 6,
+    "failed": 0,
+    "typecheckExitCode": 0,
+    "originalFailurePreserved": true,
+    "fixturePreparationFailuresPreserved": true,
+    "authorReceipt": {
+      "path": ".local/phase4-follow-expiry-draft/receipt.json",
+      "sha256": "35253e80080bf0af62a5b2b60caaffb039479c335a729219ce32600ebc0afb16"
+    },
+    "logs": [
+      {
+        "path": ".local/phase4-follow-expiry-draft/first-red.log",
+        "sha256": "83f6cc6f2cf3e50ce4042c9eeaca4af13aba977b22ef23eacd287a7ac2984d81",
+        "meaning": "fixture compilation failed before cases: runtime template compiler cannot parse TS non-null assertion"
+      },
+      {
+        "path": ".local/phase4-follow-expiry-draft/baseline-red.log",
+        "sha256": "4988dd33f78509066978047a241beadad8a933e92f1f8a40b6259bf5f2cb1dc4",
+        "meaning": "original page reproduced the pending-pause reply clearing the entered expiry; 0 pass/1 expected fail"
+      },
+      {
+        "path": ".local/phase4-follow-expiry-draft/targeted-first.log",
+        "sha256": "c8a4e314f4d2fe522c967cc64b1e5668b2d91d30acac15ec536faf8ba651312f",
+        "meaning": "postfix page: pause case passed; 5 fixture failures due structuredClone of reactive request actions"
+      },
+      {
+        "path": ".local/phase4-follow-expiry-draft/fixture-correction.log",
+        "sha256": "e4097d7b3998389a0e3e11edb27e34d86d6252f27b09b2b3ad46c11ccc349cc9",
+        "meaning": "4 passed; remaining confirmed-snapshot case failed at fixture structuredClone after response retained a request Proxy"
+      },
+      {
+        "path": ".local/phase4-follow-expiry-draft/confirmed-snapshot-correction.log",
+        "sha256": "e2622415346a206bb8710466a7040828bde7480d9cb4057cafcf7efaea71fc85",
+        "meaning": "1/1 corrected confirmed-snapshot case"
+      },
+      {
+        "path": ".local/phase4-follow-expiry-draft/final-component-targets.log",
+        "sha256": "6263c091fd9bdfcd86a2bab95e49c3ef60e9b08eececeaf7e77a986345743865",
+        "meaning": "final exact test source: 6/6 unique behavior cases"
+      },
+      {
+        "path": ".local/phase4-follow-expiry-draft/typecheck-first.log",
+        "sha256": "a92c6c501ddbf338cda1570e5f8546c19a8a484edf0892e96c4510a9eec0e10e",
+        "meaning": "npm run typecheck exit0; product source unchanged thereafter"
+      }
+    ],
+    "rootTestsRerun": false
+  },
+  "review": {
+    "path": "evidence/phase4/upgrade/follow-expiry-draft-review.json",
+    "sha256": "e76a9ea45975d524ff9e0513ae861eb00afa79bc1666edaa055e96302cbccd72"
+  },
+  "behaviour": "Preserve edited expiry across same-chat permission updates; accept confirmed successful save only without newer edit/context; switch chat reloads saved value; failed save retains draft",
+  "actualBuild13ExpiryNullCauseProven": false,
+  "actualDateTimePickerVerified": false,
+  "noProductBuild": true,
+  "installed": false,
+  "installedArtifactUnchanged": {
+    "buildNumber": "13",
+    "sourceCommit": "a3a5414f6eea7b91171b1ff335f480d89d5db18b",
+    "nativeSha256": "2998cdcb6f6079f04c51297aa102e6261629d78b096c9a7e5d93eb4c689a4209"
+  },
+  "newRealActions": 0,
+  "realUsageLedgerChangedByThisFix": false,
+  "wholeGoalComplete": false
+}

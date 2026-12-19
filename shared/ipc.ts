@@ -7,6 +7,10 @@ export interface Connection {assetState:'verified'|'blocked';configState:string;
 export interface ReadGrant {grantId:string;revision:number;accountAlias:string;chatIds:string[];earliestReadSec:number;approvedAtMs:number;expiresAtMs:number;maxWindowsPerChat:number;maxMessagesPerWindow:number;maxRequestsPerWindow:number;minIntervalMs:number;decision:string;usage:{chatId:string;windowsUsed:number;requestsUsed:number;lastStartedAtMs:number|null}[]}
 interface ModelBase {model:string;fingerprint:string;ready:boolean;hardOutputTokenLimit:boolean;requiresReportedUsage:boolean}
 export interface ApiModelConfig extends ModelBase {protocol:'openai-chat-completions';endpoint:string;keyConfigured:boolean;keyHint:string|null}
+export type ApiCredentialCheckReason = 'timeout'|'stopped'|'item_not_found'|'user_cancelled'|'interaction_not_allowed'|'auth_failed'|'unavailable'|'configuration_changed'|'job_failed';
+/** Local readability only; never carries a credential or proves service authentication. */
+export type ApiCredentialCheckResult = {status:'readable'}|{status:'unconfirmed';reason:ApiCredentialCheckReason};
+export type ApiCredentialCancelResult = {status:'stopping'|'not_active'};
 export interface CodexInstructionSource {path:string;sha256:string}
 export type CodexProfile = 'vesivo-owned-v1'|'reconnect-required';
 export interface CodexLoginAttempt {attemptId:string;status:'waiting'|'complete'|'canceled'|'failed'|'expired';expiresAtMs:number;canOpen:boolean;reason:string|null}
@@ -63,6 +67,8 @@ export interface MethodMap {
   'data.clearConfiguration': {confirm:'CLEAR_LOCAL_CONFIGURATION'};
   'data.eraseAll': {confirm:'ERASE_ALL_LOCAL_DATA'};
   'model.save': {protocol:'openai-chat-completions';endpoint:string;model:string;apiKey?:string};
+  'model.credential.check': {modelFingerprint:string;confirmLocalAccess:true};
+  'model.credential.cancel': {checkRequestId:string};
   'model.codex.detect': Record<string,never>;
   'model.codex.login.start': {installationId:string;confirmIndependentLogin:true};
   'model.codex.login.status': {attemptId:string};

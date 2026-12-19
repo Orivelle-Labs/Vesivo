@@ -1,0 +1,345 @@
+{
+  "schemaVersion": 1,
+  "case": "build12_real_saved_materials_independent_review",
+  "status": "passed_for_saved_material_consistency_only",
+  "reviewer": "B upgrade reviewer",
+  "nonAuthor": true,
+  "nonAuthorScope": "Root actual-operation/capture saved-material consistency; not a new review of own Runtime implementation",
+  "blockingReviewFindings": 0,
+  "actualRuntimeObservedByReviewer": false,
+  "modelRoundtripPassed": false,
+  "fullCleanupComplete": false,
+  "newAuthorityGrantedByReview": 0,
+  "reviewBaseCommit": "e050b1a6b71301e01961e3ee0739652477edb49f",
+  "sourceCommit": "033df915cd588b8ceb777f0f5059d02c2db1036a",
+  "version": "1.0.0",
+  "buildNumber": "12",
+  "nativeSha256": "89443856207bf6a006acaddb72b44b07f40f9afd5e8cc8d57e27faf9c97f4a20",
+  "manifestSha256": "922354708cbdaef9469bc2d8139353ec4d6e1fa9658562e25f2ca5f5826dd7f1",
+  "dmgSha256": "6e06b16f108cd0dd3f3a3544d1b9eb778ee93913e661a47a615ad80c1e9a47e7",
+  "artifactReinspection": false,
+  "ownerApprovalPlanSha256": "c46e3df5592ed8b79cca970b765fb45a2d00cc60e182e7a4f52b5de3da180736",
+  "priorNativeIndependentImplementationReview": "50fcc910a005b091063ce1437a10abf017e0ee7a",
+  "databaseCount": 3,
+  "tableCount": 33,
+  "fullSnapshotsCompared": 8,
+  "versions": {
+    "client": 2,
+    "native": 4,
+    "messages": 1
+  },
+  "rowCounts": {
+    "agent_calls": {
+      "before": 2,
+      "after": 3
+    },
+    "agent_tasks": {
+      "before": 3,
+      "after": 4
+    },
+    "agent_contexts": {
+      "before": 2,
+      "after": 3
+    },
+    "requests": {
+      "before": 102,
+      "after": 116
+    },
+    "runs": {
+      "before": 3,
+      "after": 4
+    },
+    "grants": {
+      "before": 5,
+      "after": 7
+    },
+    "usage": {
+      "before": 5,
+      "after": 7
+    },
+    "agent_memories": {
+      "before": 1,
+      "after": 1
+    }
+  },
+  "oldRowsExactPrefixes": {
+    "agent_calls": true,
+    "agent_contexts": true,
+    "agent_tasks": true,
+    "requests": true,
+    "runs": true,
+    "grants": true,
+    "usage": true
+  },
+  "nativeAllSevenTablesExactAcrossAllSnapshots": true,
+  "logicalBindingCredentialsMemoryTombstonesAndOperationsRetained": true,
+  "messageHistoryBaselineCursorAndOldLedgersPreserved": true,
+  "restore": {
+    "scopeCount": 90,
+    "sameBinding": true,
+    "ownerOAuth": 0,
+    "identityAfterRestore": 17,
+    "identityAfterWindow": 18,
+    "logicalFlowTotal": 10
+  },
+  "window": {
+    "count": 1,
+    "pages": 1,
+    "messages": 0,
+    "activationDelayMs": 94196,
+    "newGrantRows": 2,
+    "firstUnusedGrantWindows": 0,
+    "firstUnusedGrantRequests": 0
+  },
+  "policy": {
+    "samePolicyIdentityAndOldUsage": true,
+    "oldUnknownTokens": 22640,
+    "maxModelCalls": 4,
+    "maxTaskModelCalls": 2,
+    "maxToolCalls": 1,
+    "maxTokens": 49152,
+    "maxDurationMs": 120000,
+    "maxWrites": 0,
+    "maxFollowUps": 0,
+    "actionsEmpty": true
+  },
+  "api": {
+    "newAttempt": 1,
+    "totalAttempts": 3,
+    "status": "failed",
+    "diagnosticCode": "model_auth_keychain_read",
+    "reportedUsage": false,
+    "oldUnknownTokens": 22640,
+    "newUnknownTokens": 11756,
+    "totalUnknownTokens": 34396,
+    "durationMs": 60047,
+    "toolCalls": 0,
+    "secondRound": 0,
+    "externalWrites": 0,
+    "contextRoles": [
+      "system",
+      "user"
+    ],
+    "usageIsUnknownDiagnosticObjectNotReportedComponents": true,
+    "credentialStageBeforeHttpByFixedSourceMapping": true,
+    "systemKeychainRootCauseKnown": false,
+    "ownerPromptAttributedOnlyToOwnerAndRoot": true
+  },
+  "cleanup": {
+    "initialCancelPersisted": false,
+    "initialGlobalPausePersisted": false,
+    "initialAgentOffPersisted": false,
+    "finalAllTasksCancelled": true,
+    "finalPaused": true,
+    "finalAgentEnabled": false,
+    "finalIdentity": "unverified",
+    "allPoliciesDisabledRevoked": false,
+    "allReadGrantsRevoked": false,
+    "conversationPausedStored": false,
+    "policyAndUsedGrantExpiredAtCapture": false,
+    "remainingExpiryLocal": "2026-11-26 19:10 +08:00",
+    "appExitCode": null,
+    "rootOwnedProcessRemaining": 0,
+    "savedCaptureAtUtc": "2026-11-26T11:09:25.635Z",
+    "policyEnabledStored": true,
+    "policyRevokedStored": false,
+    "usedGrantDecisionStored": "allowed"
+  },
+  "cleanupNotFullyRevokedAndNotExpiredAtSavedCapture": true,
+  "quitObservationsAreRootSavedEvidenceNotReviewerLiveChecks": true,
+  "codex": {
+    "newActionsInApprovedSequence": 0,
+    "nativeTablesAndSetupReceiptsUnchanged": true,
+    "noAdditionalSdkOsQueryByReviewer": true
+  },
+  "originalNewSdkActionsZeroFieldScope": "Capture operator launches no new process; not zero Feishu CLI/SDK execution over real-01.",
+  "backupRootReported": {
+    "entries": 79,
+    "permissionTightenings": 6,
+    "preservedVendorLinks": 2,
+    "logicalAndByteEquality": true,
+    "independentlyRecheckedByReviewer": false
+  },
+  "operatorBoundary": {
+    "liveAndBackupDatabaseReadOnlySnapshotsInCaptureSource": true,
+    "opaqueOwnedAuthBytesMayBeHashedAndCopied": true,
+    "noReviewerBackupTreeOrAuthContentRead": true
+  },
+  "preservedOperatorFailures": {
+    "preflightPrototypeStrictEqualityFailureRetained": true,
+    "correctionReusedSavedSnapshotWithNoNewDatabaseRead": true,
+    "watcherNonNullCellIsNotUsageEvidence": true,
+    "summaryFirstAssumptionRetainedAndAccountingUnchanged": true,
+    "rootRawAssertionOutputNotRepublishedOrCertifiedGloballyRedacted": true
+  },
+  "reviewMethod": {
+    "fullSavedJsonMemoryComparisonRuns": 1,
+    "narrowTimeAssumptionCorrectionRuns": 1,
+    "fullComparisonRerun": false,
+    "finalUnexplainedMismatchCount": 0,
+    "independentReviewerCorrection": {
+      "firstRunSingleAssumptionFailure": "Assumed fixed scope expiry had already passed at saved capture; saved capture is earlier.",
+      "productOrRootDataMismatch": false,
+      "allOtherFirstRunChecksPassed": true,
+      "fullComparisonRerun": false,
+      "followUpReadOnlyFinalSavedJson": true,
+      "firstResultSha256": "0db6f373f223b4b36d6e7c6e7318e889dd12688f4f90eee41ba116de88973e0c"
+    }
+  },
+  "executionBoundary": {
+    "exactWhitelistOnly": true,
+    "directoryEnumeration": false,
+    "liveDatabaseOrAuthOrPrivateLedgerRead": false,
+    "sqliteOpened": false,
+    "backupTreeRead": false,
+    "sdkGuiOsKeychainNetworkModelOrTestsRun": false,
+    "productOrOperatorSourceModified": false
+  },
+  "retryBoundary": {
+    "secondApiAttemptInThisExecution": 0,
+    "quantifiedNewRetryAuthorityAtReview": false,
+    "remainingMechanicalSlotIsNotPermission": true
+  },
+  "inputCount": 27,
+  "inputs": [
+    {
+      "path": ".local/phase4-acceptance/owned-build12-real-01/owner-approval.json",
+      "sha256": "9efb9155da8cfb6d0fa753250383f90dc68e364a55e335a5dad5f4b7d8c1f8a6"
+    },
+    {
+      "path": ".local/phase4-acceptance/owned-build12-real-01/before-launch.json",
+      "sha256": "7a3f07915a5e84eae07c99a7eba3db4f59333016c1b94f0a715d2acd494b3b07"
+    },
+    {
+      "path": ".local/phase4-acceptance/owned-build12-real-01/preflight-first-failure.json",
+      "sha256": "ed78e817f2a7ec8157209e67181dcb8fcdef982a1ecb2838bdaa829ea6eb0995"
+    },
+    {
+      "path": ".local/phase4-acceptance/owned-build12-real-01/preflight-corrected-comparison.json",
+      "sha256": "f39f260fb2c91bba6b88f8cadaea2da3dec9f57da9fad19306e550aa2e05c75f"
+    },
+    {
+      "path": ".local/phase4-acceptance/owned-build12-real-01/restore-result.json",
+      "sha256": "97b14611b1f221fb967cc8af7ffe11b1a40362cdfe743455a0fbe74f4eee399e"
+    },
+    {
+      "path": ".local/phase4-acceptance/owned-build12-real-01/restore-binding-result.json",
+      "sha256": "533af4f21640275af45d147ed7b3d258de564b27cf62bfc3583a821a4872f78a"
+    },
+    {
+      "path": ".local/phase4-acceptance/owned-build12-real-01/unused-grant-time-correction.json",
+      "sha256": "c6b88d471f96a526c19e06eca20c9a574d2ba70d789d5d427f5b402d2174e8f7"
+    },
+    {
+      "path": ".local/phase4-acceptance/owned-build12-real-01/window-result.json",
+      "sha256": "a414f640588a12ace73953974f25af4c9b36a30cd218962000c7fa6b3b966d29"
+    },
+    {
+      "path": ".local/phase4-acceptance/owned-build12-real-01/window-summary.json",
+      "sha256": "26a9782bb9c5430671b32ce6daf8ce08bb55beeb39acf75e3467c0dae9e2aae9"
+    },
+    {
+      "path": ".local/phase4-acceptance/owned-build12-real-01/policy-ready.json",
+      "sha256": "41c87d0f2790928c734f964a1e924087bbf72cacf852e59a6b11c6590b6b9e74"
+    },
+    {
+      "path": ".local/phase4-acceptance/owned-build12-real-01/policy-preflight.json",
+      "sha256": "d3fb1d479895e473e480da7d9bd09057479fe8ca071f678a23531d6e813be3e9"
+    },
+    {
+      "path": ".local/phase4-acceptance/owned-build12-real-01/task-ready.json",
+      "sha256": "c3284a99f2b31512939f156968df261757f3a1af28fe589787600fcb62ec5030"
+    },
+    {
+      "path": ".local/phase4-acceptance/owned-build12-real-01/task-preflight.json",
+      "sha256": "26daac8bd91ad51b700a99ac78bda67953b585040617ffd55ceb782fb2b6ea51"
+    },
+    {
+      "path": ".local/phase4-acceptance/owned-build12-real-01/api-activation-plan.json",
+      "sha256": "4e61dfb15b6166386d44baae62ac041629a0405517c41062e541566176ccc6b9"
+    },
+    {
+      "path": ".local/phase4-acceptance/owned-build12-real-01/api-terminal-before-cancel.json",
+      "sha256": "6b9bebe4bd984c4efbbfea2a56efd5fecaa93d48b7b3a1bc277b805a41b504d4"
+    },
+    {
+      "path": ".local/phase4-acceptance/owned-build12-real-01/api-failure-summary.json",
+      "sha256": "6f14ea95813b3f420b894f2ee00d1cdd0f8239d59c3b9c5b16d7fbd4d2899727"
+    },
+    {
+      "path": ".local/phase4-acceptance/owned-build12-real-01/summary-first-assumption-failure.json",
+      "sha256": "7addd5617bd80ffcd4e4bb7d8d7d19f9b1c5710302b1d56603857eedf7008434"
+    },
+    {
+      "path": ".local/phase4-acceptance/owned-build12-real-01/after-stop-request.json",
+      "sha256": "879c56434825595f6ae9cdb8366e01cdc90cc3c7cb1b4c2a79ddbf1e6577e60e"
+    },
+    {
+      "path": ".local/phase4-acceptance/owned-build12-real-01/quit-first-observation.json",
+      "sha256": "89181d30020d4652d7f5bfa1b0a3e6ed7ec462929fbf54f0846c8dd6fcd7da18"
+    },
+    {
+      "path": ".local/phase4-acceptance/owned-build12-real-01/cleanup-startup-safety.json",
+      "sha256": "626b87cdccc6acb3e21930af53db6b893e71dca1d4e90397de7f9da5c6fd58df"
+    },
+    {
+      "path": ".local/phase4-acceptance/owned-build12-real-01/cleanup-first-rejection.json",
+      "sha256": "a5bcc69eba8f65daef80d6d097cea859ce79979679684b5875ce46820d3a3699"
+    },
+    {
+      "path": ".local/phase4-acceptance/owned-build12-real-01/cleanup-paused.json",
+      "sha256": "c737921e9f2cb7ad8d31f3dd01302defe677f296f46d43622fc31a7811be19d0"
+    },
+    {
+      "path": ".local/phase4-acceptance/owned-build12-real-01/normal-quit.json",
+      "sha256": "3308a0e4dd6ff15d20882194e65483e40bd06282f224fce3bf8b42c0aac39230"
+    },
+    {
+      "path": ".local/phase4-acceptance/owned-build12-real-01/after-normal-quit.json",
+      "sha256": "3c6bb6689edf4f97db15dd2b23a27808a0ef8ae071b4c6f7f0445f697d926baf"
+    },
+    {
+      "path": ".local/phase4-acceptance/owned-build12-real-01/post-real-preservation.json",
+      "sha256": "2b3fd36753ee6cb6c93433522889519a2577f73e8de94742bbc3684b7491bd08"
+    },
+    {
+      "path": ".local/phase4-acceptance/owned-build12-real-01/active-instance/normal-launch.json",
+      "sha256": "74bb0deaefff95c68c04f8abe2504242f58246dbdc5169e94fbfbc19a600114e"
+    },
+    {
+      "path": ".local/phase4-acceptance/owned-build12-real-01/cleanup-instance/normal-launch.json",
+      "sha256": "890f5e66368c4605ee58b29ffc84fba72651557fb6038af15919a9feb25b79c2"
+    }
+  ],
+  "sourceCount": 6,
+  "sources": [
+    {
+      "path": ".local/phase4-acceptance/owned-build12-real-01/preflight-first-ops.mjs",
+      "sha256": "b8d600d05f45f594a3cd977901ae3ce6c781954c4892e358df105f11d6e6be61"
+    },
+    {
+      "path": ".local/phase4-acceptance/build12-real-ops.mjs",
+      "sha256": "525ab0012296e9a12608c77ce9a98fc4fdfdd0527291beb8edcae561016f1c93"
+    },
+    {
+      "path": ".local/phase4-acceptance/launch-build12-real-first.mjs",
+      "sha256": "5ae067051683beeb882db4ac42b0153b68328f653fe9f79cb6826f8cee50753c"
+    },
+    {
+      "path": ".local/phase4-acceptance/watch-build12-api.mjs",
+      "sha256": "2d04e533bf2c9d3fc724784768cb044344e6927063a3205dd71978fc904f49f8"
+    },
+    {
+      "path": ".local/phase4-acceptance/launch-build12-cleanup.mjs",
+      "sha256": "5120ae2b3e040058a50448430f4c6380935f529217f1ee5da829f58ec9f5e50b"
+    },
+    {
+      "path": ".local/phase4-acceptance/capture-build12-real-final.mjs",
+      "sha256": "7d858c2155e612b52b67832dc91e02b991400ca847068a179507874ff383ba00"
+    }
+  ],
+  "report": {
+    "path": "docs/phase4/upgrade/build12-real-acceptance-independent-review.md",
+    "sha256": "75661cf5b82bdd936249d837913d2983ac009d907f4943221d2da603c5878971"
+  }
+}

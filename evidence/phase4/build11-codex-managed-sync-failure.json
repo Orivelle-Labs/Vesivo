@@ -1,0 +1,45 @@
+{
+  "schemaVersion": 1,
+  "phase": 4,
+  "scopeId": "phase4-self-signed-20261125",
+  "sourceCommit": "8457df840b5483b4ed8786fa781dbbeb0e2900c5",
+  "sourceTree": "8d3f9d5bf82756b0a5c4f6a3d912e9c505e6d2a1",
+  "version": "1.0.0",
+  "buildNumber": "11",
+  "nativeSha256": "2134fbd19df4c4ee5ff047227ef9e22773c1597d4f9fd61b100aff30982e3819",
+  "manifestSha256": "a0931a4dc65a3c002812e9ed6a000e1a9c94619a0b6942b8b1a1dd59490e54a8",
+  "dmgSha256": "9374e866447ce8c48e21b620eb388a49718d717ffb1f6b2c4b17a9d829e3a4a4",
+  "actual": true,
+  "simulated": false,
+  "artifact": {
+    "path": ".local/phase4-self-signed/candidate-12/artifact.json",
+    "sha256": "5b3ae5b65c19765102a58439a63c7b6cb99da44ba0c45b7513fb9aba1454947f"
+  },
+  "caseId": "codex_real",
+  "status": "failed",
+  "sources": [
+    "signed_native",
+    "real_macos"
+  ],
+  "staticCategory": "managed_preferences_sync",
+  "staticGuiReason": "本机 Codex 受管偏好同步未通过，未启动会话。",
+  "capture": {
+    "path": ".local/phase4-acceptance/owned-build11-real-01/codex-flow2-failure.json",
+    "sha256": "91533c432b3f16850196ebc35af3f1ebfca731f055aa2b77a2cf185c7d7827cd"
+  },
+  "convergence": {
+    "path": ".local/phase4-acceptance/owned-build11-real-01/codex-flow2-convergence.json",
+    "sha256": "cf8af89405f315cf7d24e01fcc853e2132289546b16c5efce2a5628aac66d59c"
+  },
+  "thisApprovalFileChecks": 3,
+  "thisApprovalLoginFlows": 2,
+  "remainingFileChecks": 0,
+  "remainingLoginFlows": 1,
+  "ownerOAuth": 0,
+  "inspections": 0,
+  "modelRounds": 0,
+  "whySystemSynchronizationFailed": "Not observed; category identifies SDK startup stage, not the specific OS service denial or machine-policy content.",
+  "rawProviderErrorOrHostConfigurationSaved": false,
+  "profileSandboxOrManagementChanged": false,
+  "unchangedRetryAllowed": false
+}

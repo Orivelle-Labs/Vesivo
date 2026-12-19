@@ -1,0 +1,52 @@
+{
+  "schemaVersion": 1,
+  "phase": 4,
+  "kind": "limited_independent_root_artifact_review",
+  "status": "passed",
+  "blockingOpen": 0,
+  "nonAuthorForRootPackagingAndArtifactReview": true,
+  "nativeImplementationAuthor": true,
+  "independentNativeImplementationAcceptance": false,
+  "candidate": "candidate-15",
+  "buildNumber": "14",
+  "sourceCommit": "6eb5e7452583183f9c77bd80f6f512d110cafb84",
+  "sourceTree": "358179646b69ef2a4074c97048d74f397b441f8b",
+  "nativeSha256": "2f296556fbc57fd27d8e042daf247fb669e23d6217fbe12979b7808f0b9faa44",
+  "manifestSha256": "72833f273cf9a93c20a4822cd4708e3388ed066e577f422a802efcb9ece6ca2c",
+  "dmgSha256": "057595bd2af5c0d8b4212a70b3bdea39f2d8dc3f56be7d9949dc5fe2637031fd",
+  "artifactReceiptSha256": "f25ce43f19be5b88fa64b159e5f16d53a740fd12d1491044a4c8df7722be33c5",
+  "staticReceipt": {
+    "path": "evidence/phase4/native/candidate-15-independent-static.json",
+    "sha256": "0b4cbdd876ca762a4996609fcfd826c43591ca916aadf075ab3baedb04e37188"
+  },
+  "counts": {
+    "appFiles": 34,
+    "appDirectories": 16,
+    "resources": 27,
+    "frozenWorkerSources": 18,
+    "actualStrictSignatures": 4,
+    "readOnlyAttach": 1,
+    "detach": 1,
+    "ownedMountsAfter": 0
+  },
+  "firstActualInspectionFailure": null,
+  "notPerformed": [
+    "App/SDK/CLI execution",
+    "login/model calls",
+    "real data or model Keychain reads",
+    "private signing identity reads",
+    "signing or repacking",
+    "host configuration/trust/default/search-list changes",
+    "old build13 check or source-test reruns"
+  ],
+  "distribution": "Self-signed only; Root Gatekeeper exit3 accepted=false retained, no notarization/public release claim",
+  "privateEvidence": {
+    "directory": ".local/candidate-15-independent-review",
+    "sha256": {
+      "inspect.mjs": "68cc580f6977cbe9271e7000c072ab72b2742045863ee117723b613c9057513d",
+      "actual.json": "feedd3a29e8c33af5765c138d853294d4613ff6c0aa3603de34553606ae14710",
+      "cleanup.json": "a470d99276f48b5826a238cb076c2b02a4cab6def35ff09b137d76f426e31b7b",
+      "command-observations.json": "a34b378587c22529dc20c745cf4e8ba06bac4ac71e284e285316642d881b713d"
+    }
+  }
+}

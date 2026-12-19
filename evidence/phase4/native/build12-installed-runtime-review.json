@@ -1,0 +1,223 @@
+{
+  "schemaVersion": 1,
+  "case": "build12_installed_runtime_review",
+  "status": "passed_limited_saved_material_review",
+  "nonAuthor": true,
+  "reviewBaseCommit": "0bbe5dd93869ca1d0dceedce4bee5a31772977d3",
+  "reviewer": "A native reviewer",
+  "reviewScope": "Root installation operators and saved installation/runtime/row-snapshot evidence; A Native implementation is excluded and remains separately reviewed by C",
+  "sourceClasses": [
+    "root_operator_source",
+    "root_saved_json",
+    "saved_database_row_snapshots"
+  ],
+  "artifactBinding": {
+    "sourceCommit": "033df915cd588b8ceb777f0f5059d02c2db1036a",
+    "sourceTree": "4bf3279f5ae69af1059fe7cd54cc5b94d5384c30",
+    "version": "1.0.0",
+    "buildNumber": "12",
+    "nativeSha256": "89443856207bf6a006acaddb72b44b07f40f9afd5e8cc8d57e27faf9c97f4a20",
+    "manifestSha256": "922354708cbdaef9469bc2d8139353ec4d6e1fa9658562e25f2ca5f5826dd7f1",
+    "dmgSha256": "6e06b16f108cd0dd3f3a3544d1b9eb778ee93913e661a47a615ad80c1e9a47e7",
+    "artifactReceiptSha256": "711993294b92bb98ee263e1ad38b4d2400f08e92b35ac25a9bb2c4aff050c2db",
+    "independentArtifactReviewReceiptSha256": "e838acd14cae0274414146dff5278d40a43c61de3b2b8e31bdc2f6c585cb48d2",
+    "verification": "saved metadata consistency only; no fresh signature, mount, artifact bytes or independent artifact revalidation"
+  },
+  "inputSha256": {
+    ".local/phase4-acceptance/owned-build12-upgrade/prepared.json": "3a41c511cfbc6de70131f699da8b350eb39fabb5dff934a6d198e7638f36c7ed",
+    ".local/phase4-acceptance/owned-build12-upgrade/installed.json": "1a32a6be6a2d30a41a197e79b3e21764eb02dd985e959f11df7df08571fb5b04",
+    ".local/phase4-acceptance/owned-build12-upgrade/install-mount-cleanup.json": "4ffa5c3260ef3f35d306c750f43dd5b69527ecf9ec8c2b05b6b35d64e84cea86",
+    ".local/phase4-acceptance/owned-build12-upgrade/normal-launch.json": "012e172557bc8669b645261efc244ecba391af680cba504a46594083cb05c100",
+    ".local/phase4-acceptance/owned-build12-upgrade/gui-observation.json": "40adcb514a4f3b4f089ea91b021adedca2897d30b36c4eb18cbe07a16cefdbbe",
+    ".local/phase4-acceptance/owned-build12-upgrade/normal-quit.json": "ed2c0da65ac0b4d68ee887bf5112ca628ac56bfdc7b6f04eb4f0b661f27ef070",
+    ".local/phase4-acceptance/owned-build12-upgrade/before.json": "2c5de1976822a51d40c9e498c371872bd6f48f7a1dd0f1d66964aea9af32138d",
+    ".local/phase4-acceptance/owned-build12-upgrade/after.json": "74617e579077a224b14be3204b6ade3d015f95f686a9ee7e6b7196e01579e2fa",
+    ".local/phase4-acceptance/owned-build12-upgrade/comparison.json": "9a7d3aa21e652ab01f6781fb0b4e52aad51ecb8bf53579157ee0c56301ad5fef",
+    ".local/phase4-acceptance/owned-build12-upgrade/reviewed-build12-binding.json": "2632f35e04309a2ca8696402a6604a01d77d11944b08ef9b1d7a9e56117cae8f",
+    ".local/phase4-acceptance/owned-build12-upgrade/reviewed-build12-binding-v2.json": "952a2284a444f6b818806304c6bfa61e7f8e18e9f94687e33a5768a8b8b16e76",
+    ".local/phase4-acceptance/owned-build12-upgrade/install-first-failure.json": "cd6110c4b0e53b59917f5e5f88c3a00f4bc4f7fafb659d89aa0bdfeedd96ef18",
+    ".local/phase4-acceptance/owned-build12-upgrade/single-instance-plan.json": "29dbb4d367d95e0d6ccca5b6a15cca3872d536fdc00bf3730c135836944815ac",
+    ".local/phase4-acceptance/owned-build12-upgrade/single-instance-result.json": "0efe89d8880c3a68e80113b99d4bdcace9469f0a1d7c9960bfb9961dd9e4d6c5",
+    ".local/phase4-acceptance/owned-build12-upgrade/window-hide.json": "c9d405725056a92ffe514fb1b17644f44d2ab8f63813efebc74655f63928811f",
+    ".local/phase4-acceptance/owned-build12-upgrade/window-reopen-process.json": "333d69a4b5cf823699d25ee69c49332cd4b148a725b3d869454b52f5328803a2",
+    ".local/phase4-acceptance/owned-build12-upgrade/window-reopen-gui.json": "f076d15c6da274c77378479efbdca964a86df813b44af17accc246212df84901",
+    ".local/phase4-acceptance/owned-build12-upgrade/normal-lifecycle-plan.json": "89f23732f054e851c53507065e466336aa91f6130c17f0875c5081ac7b738e3b",
+    ".local/phase4-acceptance/owned-build12-upgrade/install-first-failed.mjs": "3a24c67d3fb6fba5a8c26ead2eb7dd956d921290a8c00780b204d0c5993101b8"
+  },
+  "operatorSha256": {
+    ".local/phase4-acceptance/owned-build12-upgrade.mjs": "dd84920b01a2d8124235af851917dd5aa28d456143fb5ab0db0250f8a7135e82",
+    ".local/phase4-acceptance/install-build12.mjs": "f8fc6ffba5c3bab08da5cf552ea2f64e4426bc8e866c68369876f3d67ace22d3",
+    ".local/phase4-acceptance/launch-build12-lifecycle.mjs": "cab7c90c1a314a884626b2027ce35578bece4a300b461e1ed6ef83d8a2ecb445"
+  },
+  "bindingChecks": {
+    "installedEqualsV2": true,
+    "v1UnchangedAndSupersededByByteHash": true,
+    "preparedAndInventoryPinsMatch": true,
+    "currentOperatorsMatchV2": true,
+    "sourceTreeVersionAndThreeArtifactHashesUnchangedBetweenBindings": true,
+    "firstFailureReceiptAndRetainedScriptPinsMatch": true,
+    "controlledActionsLedger": "historical opaque byte-hash references in the bindings only; ledger not opened or independently rechecked",
+    "newRealOperationPermissionUnchanged": true
+  },
+  "firstInstallationFailure": {
+    "retained": true,
+    "stage": "before mount, staging or App replacement",
+    "cause": "JSON serialization compared object property order",
+    "entryCount": 79,
+    "semanticInventoryEqual": true,
+    "serializedInventoryEqual": false,
+    "oldNativeUnchangedAccordingToSavedCapture": true,
+    "retainedOperatorSha256": "3a24c67d3fb6fba5a8c26ead2eb7dd956d921290a8c00780b204d0c5993101b8",
+    "receiptSha256": "cd6110c4b0e53b59917f5e5f88c3a00f4bc4f7fafb659d89aa0bdfeedd96ef18",
+    "v2SourceDelta": [
+      "import isDeepStrictEqual",
+      "use immutable v2 binding",
+      "replace two JSON serialization inventory comparisons with isDeepStrictEqual boolean assertions"
+    ],
+    "v2KeepsAllInventoryFieldsTypesValuesAndArrayOrder": true,
+    "newAuthModelOrKeychainValueCalls": 0,
+    "classification": "installation operator comparator failure; no product runtime failure inferred"
+  },
+  "operatorReview": {
+    "coldBackup": "uses the retained complete closed backup and saved source inventories; this review did not open backup trees or database files",
+    "inventory": "lstat-based inventory preserves exact approved vendor links without following; byte/type/mode/path fields remain compared",
+    "stoppedAndOldNativeChecks": true,
+    "stageAndOldAppPreservedOnSameFilesystem": true,
+    "appReplacement": "old App retained; stage rename failure restores it only while destination absent",
+    "laterFailureBoundary": "post-replacement receipt or detach failure is preserved and is not described as automatic whole-install rollback",
+    "readonlyMountAndFinallyDetach": true,
+    "launcher": "fixed installed build12 Native and approved project data directory with ordinary Native HOME; no new SDK, authentication, diagnostic getter or model operation"
+  },
+  "savedStageVerification": {
+    "provenance": "Root captured result, not A execution",
+    "ok": true,
+    "resourceCount": 27,
+    "appFileCount": 34,
+    "architecture": "arm64",
+    "minimumSystemVersion": "15.0",
+    "signatureResults": 3,
+    "allSignatureResultsOk": true,
+    "manifestMatchesBinding": true,
+    "globalSettingsChanged": false,
+    "quarantineAttributesRemoved": false
+  },
+  "savedDatabaseComparison": {
+    "provenance": "A independently compared only the two already-saved JSON snapshots in memory",
+    "databaseCount": 3,
+    "tableCount": 33,
+    "userVersionsAndTableSetsEqual": true,
+    "wholeTablesExactlyEqual": 32,
+    "changedTable": "client/settings",
+    "settingKeySetsAndRowMetadataEqual": true,
+    "allowedChangedSettings": [
+      "connection",
+      "revision"
+    ],
+    "connectionChange": {
+      "from": "verified",
+      "to": "unverified",
+      "fixedReason": "已有连接记录，恢复后核对本人身份。",
+      "allOtherConnectionValuesEqual": true,
+      "existingConstructorBehavior": true
+    },
+    "revisionNondecreasingSafeInteger": true,
+    "allOtherRowsAndSettingsEqual": true,
+    "beforeSha256": "2c5de1976822a51d40c9e498c371872bd6f48f7a1dd0f1d66964aea9af32138d",
+    "afterSha256": "74617e579077a224b14be3204b6ade3d015f95f686a9ee7e6b7196e01579e2fa",
+    "rootComparisonMatchesIndependentResult": true,
+    "historicalModelCallCount": 2,
+    "historicalTaskCount": 3,
+    "historicalPolicyUnknownFrozenTokens": 22640,
+    "paused": true,
+    "agentEnabled": false,
+    "credentialValueRoundTripProven": false,
+    "ddlIndexesAndTriggersNotEstablished": true
+  },
+  "rootRuntimeObservations": {
+    "provenance": "Root GUI actions and saved process captures; A did not observe or repeat the OS/GUI",
+    "launch": {
+      "nativePid": 99935,
+      "workerPid": 119,
+      "workerParent": 99935,
+      "workerGroup": 119,
+      "nativeCount": 1,
+      "workerCount": 1,
+      "additionalParentSandbox": false
+    },
+    "gui": {
+      "version": "1.0.0",
+      "buildNumber": "12",
+      "paused": true,
+      "agentEnabled": false,
+      "tasksThreeOldCancelledObserved": true,
+      "memoryCount": 1,
+      "apiConfiguredMetadataOnly": true,
+      "apiKeyValueRead": false
+    },
+    "singleInstance": {
+      "additionalInvocations": 2,
+      "invocationPids": [
+        923,
+        2003
+      ],
+      "exitCodes": [
+        0,
+        0
+      ],
+      "originalNativeAndWorkerRetained": true,
+      "sameDedicatedData": true,
+      "signalsSent": 0
+    },
+    "window": {
+      "rootCmdW": true,
+      "cachedCuaResult": "noWindowsAvailable",
+      "visibleWindowCount": null,
+      "rootReportedHiddenWithProcessesResident": true,
+      "cachedResultIndependentlyProvesHidden": false,
+      "rootObservedRestoredBySameBinaryInvocation": true,
+      "actualTrayClick": false
+    },
+    "quit": {
+      "normalCmdQ": true,
+      "osQueryExitCode": 0,
+      "ownedNativeWorkerCliRemaining": 0,
+      "appExitCode": null,
+      "appExitCodeKnown": false,
+      "noPostQuitAppAX": true,
+      "otherProcessesTerminated": false
+    },
+    "newSdkAuthIdentityModelBusinessCalls": 0
+  },
+  "mountCleanup": {
+    "provenance": "Root saved receipt only",
+    "attachAttempted": true,
+    "attachReturnedSuccess": true,
+    "detachExitCode": 0,
+    "unmountedAtObservation": true,
+    "originalFailurePreserved": false,
+    "originalFailurePreservedMeaning": "this successful install/detach run had no active failure; the separate first comparator failure remains retained"
+  },
+  "reviewActions": {
+    "exactSavedJsonFilesRead": 18,
+    "retainedFailedOperatorRead": 1,
+    "currentOperatorSourcesRead": 3,
+    "directoryEnumeration": false,
+    "readLiveDatabaseOrProfile": false,
+    "readBackupTree": false,
+    "readAuthSecretsOrKeychain": false,
+    "runAppOsSdkNetworkSignatureOrBehavioralTests": false,
+    "productionSourceChanged": false
+  },
+  "limitations": [
+    "No independent reenactment of Root GUI or OS observations",
+    "No self-review of A Native implementation",
+    "No fresh actual-artifact or signature validation",
+    "No credential value or Keychain round trip",
+    "No clean-user or complete upgrade acceptance",
+    "No API or Codex inference, OAuth, identity check or unavailable-SDK API proof",
+    "No tray-specific menu click, sleep/wake, full lifecycle or takeover acceptance",
+    "Row snapshots do not establish database DDL, indexes or triggers",
+    "Historical model/task/frozen-token counts are preservation facts, not new execution or a refreshed budget"
+  ],
+  "unresolvedMaterialFindings": []
+}

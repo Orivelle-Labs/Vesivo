@@ -1,0 +1,59 @@
+{
+  "schemaVersion": 1,
+  "phase": 4,
+  "scopeId": "phase4-self-signed-20261125",
+  "sourceCommit": "033df915cd588b8ceb777f0f5059d02c2db1036a",
+  "sourceTree": "4bf3279f5ae69af1059fe7cd54cc5b94d5384c30",
+  "version": "1.0.0",
+  "buildNumber": "12",
+  "nativeSha256": "89443856207bf6a006acaddb72b44b07f40f9afd5e8cc8d57e27faf9c97f4a20",
+  "manifestSha256": "922354708cbdaef9469bc2d8139353ec4d6e1fa9658562e25f2ca5f5826dd7f1",
+  "dmgSha256": "6e06b16f108cd0dd3f3a3544d1b9eb778ee93913e661a47a615ad80c1e9a47e7",
+  "actual": true,
+  "simulated": false,
+  "artifact": {
+    "path": ".local/phase4-self-signed/candidate-13/artifact.json",
+    "sha256": "711993294b92bb98ee263e1ad38b4d2400f08e92b35ac25a9bb2c4aff050c2db"
+  },
+  "caseId": "engineering",
+  "status": "passed",
+  "sources": [
+    "offline"
+  ],
+  "scope": "Credential-read deadline/cancellation repair only:9 unique affected targets,3 new and6 existing; actual cached locked release compilation. No real SDK, Keychain value, CFPrefs, remote model or Feishu call in these tests.",
+  "uniqueTestsPassed": 9,
+  "newTests": 3,
+  "existingTests": 6,
+  "authorReceipts": [
+    {
+      "path": "evidence/phase4/native/api-credential-deadline.json",
+      "sha256": "266bfa4cd5d20a98383ab8328391bb738da53f3d67a031a46d58e31032792c7f"
+    }
+  ],
+  "independentSourceReviews": [
+    {
+      "path": "evidence/phase4/ui/api-credential-deadline-independent.json",
+      "sha256": "2ccb0fe6e088f6e5da12ba133c9645604b07d9ecffc1a17a17158501d0b9e58e"
+    }
+  ],
+  "compilation": [
+    {
+      "label": "compile-owned-runtime-plan",
+      "exitCode": 0,
+      "log": {
+        "path": ".local/phase4-self-signed/candidate-13/16-compile-owned-runtime-plan-fbd50f8e-5818-4ce3-8847-9222f7795ccf.log",
+        "sha256": "2dee0c7423bac9663a8e2aa8b7f1c100cae6f0044a92ae5ceb95670a2d49d2f0"
+      }
+    },
+    {
+      "label": "compile-pinned-self-signed-app",
+      "exitCode": 0,
+      "log": {
+        "path": ".local/phase4-self-signed/candidate-13/20-compile-pinned-self-signed-app-27afc4e1-30cc-47ca-9f44-8dba7d84e4df.log",
+        "sha256": "55ba409721337fa53eae5cb3d66c5de2eef94a8bd5e31689f7b4ebd3aa5937e1"
+      }
+    }
+  ],
+  "actualBuild11FailureRootCauseFixedClaimed": false,
+  "priorFailedFixtureAndFirstRedPreserved": true
+}

@@ -751,13 +751,7 @@ impl Worker {
                     break;
                 };
                 if value.get("event").and_then(Value::as_str) == Some("state") {
-                    if let Some(snapshot) = value.get("snapshot") {
-                        worker.update_credential_context(snapshot);
-                        if let Some(revision) = snapshot["revision"].as_u64() {
-                            worker.revision.fetch_max(revision, Ordering::SeqCst);
-                        }
-                        on_snapshot(snapshot.clone());
-                    }
+                    worker.accept_snapshot_or_reply(value, on_snapshot.as_ref());
                 } else if value.get("event").and_then(Value::as_str) == Some("model") {
                     worker.begin_model(value);
                 } else if value.get("event").and_then(Value::as_str) == Some("model_cancel") {
@@ -768,37 +762,54 @@ impl Worker {
                     if credentials_tx.try_send(value).is_err() {
                         break;
                     }
-                } else if let Some(id) = value["requestId"].as_str() {
-                    if let Some(data) = value.get("data") {
-                        worker.update_credential_context(data);
-                        if let Some(snapshot) = data.get("snapshot") {
-                            worker.update_credential_context(snapshot);
-                        }
-                    }
-                    if let Some(revision) = value["revision"].as_u64() {
-                        worker.revision.fetch_max(revision, Ordering::SeqCst);
-                    }
-                    if let Some(tx) = worker
-                        .pending
-                        .lock()
-                        .unwrap_or_else(|e| e.into_inner())
-                        .remove(id)
-                    {
-                        let _ = tx.send(value);
-                    }
+                } else if value["requestId"].as_str().is_some() {
+                    worker.accept_snapshot_or_reply(value, on_snapshot.as_ref());
                 }
             }
             if let Some(worker) = weak.upgrade() {
-                worker.stopped.store(true, Ordering::SeqCst);
-                worker.model.cancel_all();
-                worker
-                    .pending
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .clear();
+                worker.reader_closed();
             }
         });
         Ok(worker)
+    }
+    /// Shared by the actual JSONL reader and synthetic frame tests. Context
+    /// ingestion must remain before callback / pending-reply delivery.
+    fn accept_snapshot_or_reply(&self, value: Value, on_snapshot: &dyn Fn(Value)) {
+        if value.get("event").and_then(Value::as_str) == Some("state") {
+            if let Some(snapshot) = value.get("snapshot") {
+                self.update_credential_context(snapshot);
+                if let Some(revision) = snapshot["revision"].as_u64() {
+                    self.revision.fetch_max(revision, Ordering::SeqCst);
+                }
+                on_snapshot(snapshot.clone());
+            }
+        } else if let Some(id) = value["requestId"].as_str() {
+            if let Some(data) = value.get("data") {
+                self.update_credential_context(data);
+                if let Some(snapshot) = data.get("snapshot") {
+                    self.update_credential_context(snapshot);
+                }
+            }
+            if let Some(revision) = value["revision"].as_u64() {
+                self.revision.fetch_max(revision, Ordering::SeqCst);
+            }
+            if let Some(tx) = self
+                .pending
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .remove(id)
+            {
+                let _ = tx.send(value);
+            }
+        }
+    }
+    fn reader_closed(&self) {
+        self.stopped.store(true, Ordering::SeqCst);
+        self.model.cancel_all();
+        self.pending
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clear();
     }
     fn update_credential_context(&self, snapshot: &Value) {
         if snapshot["schemaVersion"] == 1 && snapshot["phase"] == 2
@@ -832,7 +843,13 @@ impl Worker {
                     || !independent_profile(snapshot)
                     || !secure_dpop(snapshot)
                 {
-                    self.model.cancel_all();
+                    if snapshot["runtime"]["sleeping"] != false {
+                        // Sleep (including unknown/missing sleep state) still
+                        // closes every purpose, not merely agent inference.
+                        self.model.cancel_all();
+                    } else {
+                        self.model.cancel_production();
+                    }
                 }
             }
         }
@@ -1636,6 +1653,249 @@ mod tests {
     fn model_fixture_snapshot(r: &ModelRequest) -> Value {
         json!({"schemaVersion":2,"phase":3,"revision":1,"runtime":{"paused":false,"sleeping":false,"externalProfile":{"profile":"vesivo-owned-v1","state":"ready"}},"connection":{"identityState":"verified","sharedStorageAccepted":false,"profile":"vesivo-owned-v1","independentStorageAccepted":true,"refresh":{"tokenType":"DPoP","dpopKeyStatus":"available","dpopKeyProvider":"software-file","dpopKeySecurityLevel":"L3"}},"chats":[{"chatId":r.chat_id,"selected":true,"paused":false,"selectable":true,"decision":"allowed","expiresAtMs":null}],"agent":{"enabled":true,"modelFingerprint":r.model_fingerprint,"policies":[{"policyId":r.policy_id,"version":r.policy_version,"accountKey":r.account_key,"chatId":r.chat_id,"enabled":true,"revoked":false,"takenOver":false,"modelConsent":true,"modelFingerprint":r.model_fingerprint,"expiresAtMs":std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64+60000}],"tasks":[{"taskId":r.task_id,"accountKey":r.account_key,"chatId":r.chat_id,"status":"running"}]}})
     }
+    fn credential_purpose_fixture() -> (PathBuf, Arc<Worker>, Arc<AtomicUsize>) {
+        struct MockVault(Arc<AtomicUsize>);
+        impl crate::model::Vault for MockVault {
+            fn set(&self, _: &str, _: &[u8]) -> NativeResult<()> {
+                Ok(())
+            }
+            fn get(&self, _: &str) -> NativeResult<Vec<u8>> {
+                self.0.fetch_add(1, Ordering::SeqCst);
+                Ok(b"synthetic-credential-only-key".to_vec())
+            }
+            fn delete(&self, _: &str) -> NativeResult<()> {
+                panic!("fixture must not delete credentials")
+            }
+        }
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../.local/credential-purpose-fixtures")
+            .join(uuid::Uuid::new_v4().to_string());
+        fs::create_dir_all(&dir).unwrap();
+        let reads = Arc::new(AtomicUsize::new(0));
+        let model = Arc::new(
+            ModelStore::open_with_vault(
+                &dir.join("native.sqlite"),
+                Arc::new(MockVault(reads.clone())),
+            )
+            .unwrap(),
+        );
+        model
+            .save(crate::protocol::ModelSave {
+                protocol: "openai-chat-completions".into(),
+                endpoint: "https://synthetic.invalid/credential-only".into(),
+                model: "synthetic-model".into(),
+                api_key: Some("synthetic-key".into()),
+            })
+            .unwrap();
+        let worker = Arc::new(Worker {
+            child: Mutex::new(None),
+            stdin: Mutex::new(None),
+            pending: Mutex::new(HashMap::new()),
+            revision: AtomicU64::new(0),
+            stopped: AtomicBool::new(false),
+            credential_context: Mutex::new((None, false, 0)),
+            auth_navigation: Default::default(),
+            model_context: Mutex::new(Value::Null),
+            model_metadata: Mutex::new(Value::Null),
+            model_jobs: AtomicUsize::new(0),
+            model,
+        });
+        (dir, worker, reads)
+    }
+    fn credential_purpose_settled(worker: &Worker) {
+        let until = Instant::now() + Duration::from_secs(2);
+        while (worker.model.credential_audit_pending()
+            || worker.model.api_credential_read_pending())
+            && Instant::now() < until
+        {
+            thread::sleep(Duration::from_millis(1));
+        }
+        assert!(
+            !worker.model.credential_audit_pending() && !worker.model.api_credential_read_pending()
+        );
+    }
+    #[test]
+    fn credential_purpose_actual_snapshot_audit_allows_paused_manual_read() {
+        use crate::agent_model::CredentialCheckReply;
+        let mut all_readable = true;
+        for mode in 0..4 {
+            let (dir, worker, reads) = credential_purpose_fixture();
+            let mut snapshot = model_fixture_snapshot(&model_fixture_request());
+            snapshot["runtime"]["paused"] = json!(true);
+            snapshot["agent"]["enabled"] = json!(false);
+            snapshot["connection"]["identityState"] = json!("unverified");
+            worker.accept_snapshot_or_reply(json!({"event":"state","snapshot":snapshot}), &|_| {});
+            let fingerprint = worker.model.fingerprint().unwrap().unwrap();
+            let check = worker
+                .model
+                .begin_credential_check("synthetic-local-check", &fingerprint)
+                .unwrap();
+            snapshot["revision"] = json!(2);
+            let audit_worker = worker.clone();
+            let callbacks = Arc::new(AtomicUsize::new(0));
+            let seen = callbacks.clone();
+            let runtime = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap();
+            let result = runtime.block_on(crate::run_local_credential_check(
+                &check,
+                &tokio::sync::Mutex::new(()),
+                || true,
+                move || {
+                    let (tx, rx) = mpsc::channel();
+                    audit_worker
+                        .pending
+                        .lock()
+                        .unwrap()
+                        .insert("synthetic-audit".into(), tx);
+                    if mode == 0 || mode == 2 {
+                        audit_worker.accept_snapshot_or_reply(
+                            json!({"event":"state","snapshot":snapshot}),
+                            &|_| {
+                                seen.fetch_add(1, Ordering::SeqCst);
+                            },
+                        );
+                    }
+                    let data = if mode == 0 {
+                        Value::Null
+                    } else if mode == 3 {
+                        json!({"snapshot":snapshot})
+                    } else {
+                        snapshot
+                    };
+                    // Same production method as the JSONL reader, including
+                    // context update before pending-reply delivery. Mode 2's
+                    // state and RPC snapshots intentionally share revision 2.
+                    audit_worker.accept_snapshot_or_reply(
+                        json!({"requestId":"synthetic-audit","ok":true,"revision":2,"data":data}),
+                        &|_| {},
+                    );
+                    rx.recv_timeout(Duration::from_secs(2))
+                        .map_err(|_| NativeError::new("process", "synthetic audit delivery failed"))
+                },
+            ));
+            let count = reads.load(Ordering::SeqCst);
+            println!(
+                "synthetic_snapshot_audit mode={mode} result={} vault_reads={count} sdk_security_http=0",
+                serde_json::to_string(&result).unwrap()
+            );
+            all_readable &= result == CredentialCheckReply::Readable && count == 1;
+            assert_eq!(
+                callbacks.load(Ordering::SeqCst),
+                usize::from(mode == 0 || mode == 2)
+            );
+            assert_eq!(worker.revision.load(Ordering::SeqCst), 2);
+            drop(check);
+            drop(runtime);
+            credential_purpose_settled(&worker);
+            drop(worker);
+            fs::remove_dir_all(dir).unwrap();
+        }
+        assert!(
+            all_readable,
+            "ordinary paused/off/unverified audit snapshots must permit exactly one credential-only read"
+        );
+    }
+    #[test]
+    fn credential_purpose_all_production_context_conditions_still_cancel_inference() {
+        use crate::agent_model::CredentialCheckReply;
+        for (field, value) in [
+            ("/runtime/paused", json!(true)),
+            ("/agent/enabled", json!(false)),
+            ("/connection/identityState", json!("unverified")),
+            ("/runtime/externalProfile/state", json!("blocked")),
+            ("/runtime/externalProfile/profile", json!("other")),
+            ("/connection/profile", json!("reconnect-required")),
+            ("/connection/sharedStorageAccepted", json!(true)),
+            ("/connection/independentStorageAccepted", json!(false)),
+            ("/connection/refresh/tokenType", json!("Bearer")),
+            ("/connection/refresh/dpopKeyStatus", json!("unavailable")),
+            ("/connection/refresh/dpopKeyProvider", json!("unknown")),
+            ("/connection/refresh/dpopKeySecurityLevel", json!("L2")),
+        ] {
+            let (dir, worker, reads) = credential_purpose_fixture();
+            let request = model_fixture_request();
+            let mut snapshot = model_fixture_snapshot(&request);
+            worker.accept_snapshot_or_reply(json!({"event":"state","snapshot":snapshot}), &|_| {});
+            assert!(worker.model_allowed(&request));
+            let before = worker.model.inference_generation();
+            let fingerprint = worker.model.fingerprint().unwrap().unwrap();
+            let check = worker
+                .model
+                .begin_credential_check("synthetic-check", &fingerprint)
+                .unwrap();
+            *snapshot.pointer_mut(field).unwrap() = value;
+            snapshot["revision"] = json!(2);
+            worker.accept_snapshot_or_reply(json!({"event":"state","snapshot":snapshot}), &|_| {});
+            assert!(worker.model.inference_generation() > before);
+            assert!(!worker.model_allowed(&request));
+            assert!(check.status().is_ok());
+            let runtime = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap();
+            assert_eq!(
+                runtime.block_on(check.read(|| true)),
+                CredentialCheckReply::Readable
+            );
+            assert_eq!(reads.load(Ordering::SeqCst), 1);
+            drop(check);
+            drop(runtime);
+            credential_purpose_settled(&worker);
+            drop(worker);
+            fs::remove_dir_all(dir).unwrap();
+        }
+    }
+    #[test]
+    fn credential_purpose_sleep_unknown_sleep_stop_eof_and_all_still_stop_manual_checks() {
+        use crate::agent_model::CredentialCheckReason;
+        for cause in 0..5 {
+            let (dir, worker, reads) = credential_purpose_fixture();
+            let fingerprint = worker.model.fingerprint().unwrap().unwrap();
+            let check = worker
+                .model
+                .begin_credential_check("synthetic-check", &fingerprint)
+                .unwrap();
+            let before = worker.model.inference_generation();
+            if cause < 2 {
+                let mut snapshot = model_fixture_snapshot(&model_fixture_request());
+                if cause == 0 {
+                    snapshot["runtime"]["sleeping"] = json!(true);
+                } else {
+                    snapshot["runtime"]
+                        .as_object_mut()
+                        .unwrap()
+                        .remove("sleeping");
+                }
+                worker.accept_snapshot_or_reply(
+                    json!({"event":"state","snapshot":snapshot}),
+                    &|_| {},
+                );
+            } else if cause == 2 {
+                worker.stop().unwrap();
+            } else if cause == 3 {
+                worker.reader_closed();
+            } else {
+                worker.model.cancel_all();
+            }
+            assert!(worker.model.inference_generation() > before);
+            let runtime = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap();
+            assert_eq!(
+                runtime.block_on(check.read(|| true)),
+                CredentialCheckReason::Stopped.reply()
+            );
+            assert_eq!(reads.load(Ordering::SeqCst), 0);
+            drop(check);
+            drop(runtime);
+            credential_purpose_settled(&worker);
+            drop(worker);
+            fs::remove_dir_all(dir).unwrap();
+        }
+    }
     #[test]
     fn auth_navigation_uses_current_cached_binding_without_worker_or_vault_requests() {
         struct NoVault;
@@ -1786,6 +2046,159 @@ mod tests {
         fs::remove_dir_all(dir).unwrap();
     }
 
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn actual_private_model_bridge_replies_before_blocked_vault_release() {
+        use crate::{model::Vault, protocol::ModelSave};
+        struct BlockingVault {
+            entered: Mutex<Option<mpsc::Sender<()>>>,
+            release: Mutex<mpsc::Receiver<()>>,
+        }
+        impl Vault for BlockingVault {
+            fn set(&self, _: &str, _: &[u8]) -> NativeResult<()> {
+                Ok(())
+            }
+            fn delete(&self, _: &str) -> NativeResult<()> {
+                Ok(())
+            }
+            fn get(&self, _: &str) -> NativeResult<Vec<u8>> {
+                if let Some(tx) = self.entered.lock().unwrap().take() {
+                    tx.send(()).unwrap();
+                }
+                self.release
+                    .lock()
+                    .unwrap()
+                    .recv_timeout(Duration::from_secs(5))
+                    .map_err(|_| NativeError::new("auth", "synthetic Vault wait ended"))?;
+                Ok(b"synthetic-valid-api-key".to_vec())
+            }
+        }
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../.local/native-credential-bridge")
+            .join(uuid::Uuid::new_v4().to_string());
+        fs::create_dir_all(&root).unwrap();
+        let root = fs::canonicalize(root).unwrap();
+        let resources = root.join("resources");
+        let data = root.join("data");
+        for path in [
+            resources.join("runtime"),
+            resources.join("cli"),
+            resources.join("worker/src/client"),
+            data.clone(),
+        ] {
+            fs::create_dir_all(path).unwrap();
+        }
+        fs::set_permissions(&data, fs::Permissions::from_mode(0o700)).unwrap();
+        let node = resources.join("runtime/node");
+        // Only the existing project Node cache is copied; no installed SDK or
+        // real CLI is executed. Keep ExternalRuntime's exact resource layout.
+        fs::copy(
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("resources/runtime/node"),
+            &node,
+        )
+        .unwrap();
+        let cli = resources.join("cli/lark-cli");
+        fs::write(&cli, b"synthetic CLI placeholder; never executed").unwrap();
+        let (entered_tx, entered_rx) = mpsc::channel();
+        let (release_tx, release_rx) = mpsc::channel();
+        let store = Arc::new(
+            ModelStore::open_with_vault(
+                &data.join("native.sqlite"),
+                Arc::new(BlockingVault {
+                    entered: Mutex::new(Some(entered_tx)),
+                    release: Mutex::new(release_rx),
+                }),
+            )
+            .unwrap(),
+        );
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        store
+            .save(ModelSave {
+                protocol: "openai-chat-completions".into(),
+                endpoint: format!("http://{}/v1", listener.local_addr().unwrap()),
+                model: "fixture-model".into(),
+                api_key: Some("fixture-private-key".into()),
+            })
+            .unwrap();
+        let mut request = model_fixture_request();
+        request.timeout_ms = 1000;
+        request.model_fingerprint = store.fingerprint().unwrap().unwrap();
+        let snapshot = model_fixture_snapshot(&request);
+        let fixture = resources.join("worker/src/client/worker.mjs");
+        let script=r#"import{createInterface}from'node:readline';const snapshot=SNAPSHOT;const request=REQUEST;let reply=null;createInterface({input:process.stdin}).on('line',line=>{const r=JSON.parse(line);if(r.nativeModelReply){reply=r.nativeModelReply;return;}if(r.method==='start'){process.stdout.write(JSON.stringify({event:'state',snapshot})+'\n');process.stdout.write(JSON.stringify({event:'model',request})+'\n');}process.stdout.write(JSON.stringify({requestId:r.requestId,revision:1,ok:true,data:r.method==='probe'?{reply}:snapshot})+'\n');});"#.replace("SNAPSHOT",&snapshot.to_string()).replace("REQUEST",&serde_json::to_string(&request).unwrap());
+        fs::write(&fixture, script).unwrap();
+        let worker = Worker::start(
+            Assets {
+                node: node.clone(),
+                cli,
+                worker: fixture,
+            },
+            &data,
+            store.clone(),
+            Arc::new(|_| {}),
+        )
+        .unwrap();
+        // Match real bootstrap: ready API metadata is already injected. The
+        // credential timeout must not manufacture a readiness-change RPC.
+        worker.sync_model_metadata().unwrap();
+        let started = Instant::now();
+        worker.internal("start", json!({}), None).unwrap();
+        let entered = entered_rx.recv_timeout(Duration::from_secs(2)).is_ok();
+        let until = started + Duration::from_millis(1500);
+        let mut reply = Value::Null;
+        while Instant::now() < until {
+            reply = worker.internal("probe", json!({}), None).unwrap()["data"]["reply"].clone();
+            if !reply.is_null() {
+                break;
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
+        let elapsed = started.elapsed();
+        let lease_held = store.api_credential_read_pending();
+        // Leave the valid policy/fingerprint/current context in place while
+        // releasing a valid late key; count real loopback transport starts.
+        let _ = release_tx.send(());
+        let until = Instant::now() + Duration::from_secs(2);
+        while store.api_credential_read_pending() && Instant::now() < until {
+            thread::sleep(Duration::from_millis(1));
+        }
+        let lease_released = !store.api_credential_read_pending();
+        let mut connections = 0;
+        let until = Instant::now() + Duration::from_millis(100);
+        while Instant::now() < until {
+            match listener.accept() {
+                Ok((stream, _)) => {
+                    connections += 1;
+                    drop(stream);
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                    thread::sleep(Duration::from_millis(1))
+                }
+                Err(_) => panic!("synthetic listener failed"),
+            }
+        }
+        let stopped = worker.stop();
+        assert!(entered && lease_held && lease_released);
+        assert!(elapsed < Duration::from_millis(1500));
+        assert!(
+            reply["callId"] == request.call_id
+                && reply["ok"] == false
+                && reply["error"]["kind"] == "auth",
+            "Worker did not deliver the credential failure before release"
+        );
+        assert!(!reply.to_string().contains("synthetic-valid-api-key"));
+        assert_eq!(connections, 0, "valid late key started an HTTP connection");
+        stopped.unwrap();
+        println!(
+            "synthetic_worker_credential_reply elapsed_ms={} reply_auth_before_release=true lease_released_after_read=true valid_late_key_http_connections={connections} sdk_keychain=0 node_sha256={:x}",
+            elapsed.as_millis(),
+            Sha256::digest(fs::read(node).unwrap())
+        );
+        drop(worker);
+        drop(store);
+        fs::remove_dir_all(root).unwrap();
+    }
     #[cfg(target_os = "macos")]
     #[test]
     fn actual_private_model_bridge_keeps_worker_requests_responsive() {

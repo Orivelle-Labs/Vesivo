@@ -1,0 +1,215 @@
+{
+  "schemaVersion": 1,
+  "case": "build12_next_api_plan_independent_review",
+  "status": "passed_for_plan_consistency_only",
+  "reviewer": "B upgrade reviewer",
+  "nonAuthor": true,
+  "nonAuthorScope": "Root proposed scope/counter/headroom/order and consistency with existing production code",
+  "blockingPlanFindings": 0,
+  "ownerAuthorizedByThisReview": false,
+  "planExecutedByReviewer": false,
+  "newRealQuotaGrantedByReview": 0,
+  "plan": {
+    "path": "docs/phase4/build12-next-api-acceptance-plan.md",
+    "sha256": "c46e3df5592ed8b79cca970b765fb45a2d00cc60e182e7a4f52b5de3da180736",
+    "statusAtReview": "proposed_requires_explicit_owner_approval"
+  },
+  "reviewBaseCommit": "0bbe5dd93869ca1d0dceedce4bee5a31772977d3",
+  "productionSourceCommit": "033df915cd588b8ceb777f0f5059d02c2db1036a",
+  "productionSourceTree": "4bf3279f5ae69af1059fe7cd54cc5b94d5384c30",
+  "version": "1.0.0",
+  "buildNumber": "12",
+  "artifactBinding": {
+    "nativeSha256": "89443856207bf6a006acaddb72b44b07f40f9afd5e8cc8d57e27faf9c97f4a20",
+    "manifestSha256": "922354708cbdaef9469bc2d8139353ec4d6e1fa9658562e25f2ca5f5826dd7f1",
+    "dmgSha256": "6e06b16f108cd0dd3f3a3544d1b9eb778ee93913e661a47a615ad80c1e9a47e7",
+    "reverifiedByThisReview": false
+  },
+  "counterBasis": {
+    "rootSuppliedClosedExecutionFacts": true,
+    "publicCounterDocument": {
+      "path": "evidence/phase4/acceptance.json",
+      "revision": "0bbe5dd93869ca1d0dceedce4bee5a31772977d3",
+      "sha256": "abe88a14f349bbcd8e6431af60ae2ad161e37419168af1ca45f80913519bcca9",
+      "buildNumber": "11",
+      "notPromotedToNewBuildRuntimeProof": true
+    },
+    "feishuFlowsUsed": 9,
+    "feishuPreviousCeiling": 9,
+    "identityUsed": 16,
+    "identityPreviousCeiling": 16,
+    "modelCallsUsed": 2,
+    "modelAuthorizationCeiling": 8,
+    "preservedUnknownFrozenTokens": 22640,
+    "oldExecutionStopped": true
+  },
+  "requestedIncrement": {
+    "savedRestoreFlows": 1,
+    "feishuFlowCeilingAfterApproval": 10,
+    "ownerOAuth": 0,
+    "newAppOrResetSecret": 0,
+    "identityChecks": 2,
+    "identityCeilingAfterApproval": 18,
+    "readWindows": 1,
+    "messagePageCalls": 1,
+    "maxMessages": 1,
+    "lookbackSeconds": 60,
+    "maxGrantAndPolicyDurationMinutes": 30,
+    "apiModelAttempts": 2,
+    "cumulativeModelCeilingForThisPolicy": 4,
+    "totalModelAuthorizationCeilingUnchanged": 8,
+    "perTaskModelCalls": 2,
+    "memorySearchCalls": 1,
+    "cumulativeToolCalls": 1,
+    "externalWrites": 0,
+    "followUps": 0,
+    "newCodexActions": 0,
+    "newMachinePolicyChanges": 0
+  },
+  "headroom": {
+    "oldThreshold": 32768,
+    "preservedUnknownFrozenTokens": 22640,
+    "oldRemainingBeforeNewReportedUsage": 10128,
+    "referencePreviousReservation": 11440,
+    "oldRemainingBelowReferenceReservation": true,
+    "proposedThreshold": 49152,
+    "proposedRemainingBeforeNewReportedUsage": 26512,
+    "twoRoundsGuaranteed": false,
+    "everyRequestMustRecomputeActualContextUsageAndReservations": true,
+    "firstFailureOrUnknownStopsWholeExecution": true,
+    "unusedSlotsDoNotAuthorizeRetry": true
+  },
+  "productionOrder": {
+    "startPausedAgentOffOldTasksCancelled": true,
+    "restoreSameSavedBindingOnly": true,
+    "changedIdentityScopeConfigurationOrOAuthRequirementStops": true,
+    "windowGlobalActivityResumedWhileAgentOff": true,
+    "oldPoliciesDisabledRevokedDuringWindow": true,
+    "oneWindowAttemptNoRetryOrRefund": true,
+    "windowCompleteThenAtLeastOneSecondBeforePolicySave": true,
+    "noOtherRunnableTasksAndOrderMustBeEstablished": true,
+    "samePolicyIdUsageAndUnknownReservationsPreserved": true,
+    "newActivationAfterWindowRequired": true,
+    "spentGrantStillValidAndBoundToPolicy": true,
+    "spentGrantPreventsBackgroundRead": true,
+    "onlyNewOwnerGuiSyntheticTask": true,
+    "memorySearchUsesLocalBranchWithoutAdditionalIdentity": true,
+    "onlyExistingGuiNativeProductionPath": true
+  },
+  "policyBudget": {
+    "maxModelCalls": 4,
+    "maxTaskModelCalls": 2,
+    "maxToolCalls": 1,
+    "maxTokens": 49152,
+    "maxDurationMs": 120000,
+    "maxWrites": 0,
+    "maxFollowUps": 0,
+    "actionsEmpty": true,
+    "allFiniteWithinExistingSchema": true,
+    "globalDefaultBudgetDoesNotReplaceSameChatPolicy": true
+  },
+  "modelAndToolBoundary": {
+    "sameApiServiceModelAndSavedKey": true,
+    "newConnectionTestOrModelListRequest": false,
+    "apiReasoningEffortSpecified": false,
+    "serviceActualEffort": "unknown",
+    "defaultEffortUsesPriorOwnerAmendment": true,
+    "necessaryContextMayIncludeUpToOneAuthorizedMessageAndRelatedMemory": true,
+    "fullToolCatalogRemains": true,
+    "hardMemoryOnlyCatalogClaimed": false,
+    "toolDeviationStopsAndIsNotSuccess": true,
+    "actualToolResultMustFeedSecondModelTurnForFutureSuccess": true,
+    "operatorDoesNotReadBackKey": true,
+    "normalNativeCredentialUseOnlyAfterRealApproval": true,
+    "doNotResetKeychainOrHostConfiguration": true
+  },
+  "stopAndEnd": {
+    "failureUnknownUsageBudgetExpiryOrBindingChangeStops": true,
+    "noKeySaveThenAutomaticContinue": true,
+    "lateCredentialResultDoesNotStartHttp": true,
+    "preserveUsageReservationsOldAppsFailuresAndRecoveryMaterials": true,
+    "saveEvidenceThenCancelTaskPauseOffRevokeGrantAndPolicy": true,
+    "controlledConversationPausedAndNormalQuitExpected": true,
+    "noRemoteRevocationOrNoCostInference": true
+  },
+  "reviewedSources": [
+    {
+      "path": "src/client/service.mjs",
+      "sha256": "aa0ee4279bcd587b9da571b47aeacfe3448412225cae020b2eaf4a3a80b9e461",
+      "owningLines": [
+        163,
+        380,
+        386,
+        390,
+        396,
+        408,
+        411
+      ]
+    },
+    {
+      "path": "src/agent/runtime.mjs",
+      "sha256": "fa51ede8a16a3f5569254325f1c5c7b85577b6f0919893cf2439856cf2773711",
+      "owningLines": [
+        178,
+        211,
+        219,
+        248,
+        325,
+        333,
+        341,
+        348,
+        361,
+        404,
+        420
+      ]
+    },
+    {
+      "path": "src/agent/schema.mjs",
+      "sha256": "46873eb8791dc999aec5cf1a981ced1fc6c15bf254d4239fdfc0abe7b5bede09",
+      "owningLines": [
+        22,
+        23,
+        24
+      ]
+    },
+    {
+      "path": "src-tauri/src/agent_model.rs",
+      "sha256": "be0fe6a5c497319ea1b3f2a42be96384cda1ef69ecdfc837c0af9e40b6005b03",
+      "owningLines": [
+        173,
+        175,
+        269,
+        315,
+        390,
+        405,
+        425,
+        453,
+        473,
+        484,
+        490
+      ]
+    }
+  ],
+  "roleLimit": {
+    "reviewerPreviouslyContributedRuntimeCode": true,
+    "thisIsIndependentRootPlanReviewNotNewIndependentReviewOfOwnImplementation": true,
+    "reusedPriorStaticReviewsOfUnchangedProductionGuards": true,
+    "installedUpgradeAndLifecycleFactsNotReperformed": true,
+    "allBroaderReleaseGapsRetained": true
+  },
+  "executionBoundary": {
+    "privateAuthOrLiveDataOrBackupOrPrivateLedgerRead": false,
+    "productOrTestExecuted": false,
+    "sdkCalls": 0,
+    "guiOperations": 0,
+    "networkRequests": 0,
+    "systemQueries": 0,
+    "sqliteOpens": 0,
+    "keychainOperations": 0,
+    "dependencyOrHostChanges": 0
+  },
+  "report": {
+    "path": "docs/phase4/upgrade/build12-next-api-plan-independent-review.md",
+    "sha256": "94a1dd72acf55626b0d6080bc3aaa14d04de1551e25f9805303f2ce869557708"
+  }
+}

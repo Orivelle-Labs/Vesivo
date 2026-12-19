@@ -1,0 +1,305 @@
+{
+  "schemaVersion": 1,
+  "phase": 4,
+  "case": "codex_startup_subclasses_independent_review",
+  "reviewedAtUtc": "2026-11-26T08:17:45.041Z",
+  "reviewer": "C",
+  "nonAuthor": true,
+  "reviewType": "read_only_fixed_source_public_primary_cache_and_saved_log",
+  "status": "passed_bounded_review",
+  "blockingOpen": 0,
+  "findings": [],
+  "source": {
+    "baseCommit": "5c5c6bee9fe9ac2993c26fb45925aaf2c5d93129",
+    "codeCommit": "803e87c6047f740106ba405e3d459ad17836d6d5",
+    "path": "src-tauri/src/codex.rs",
+    "sha256": "2bf0c5a30581e1276fd937c9c5fcf78c7dec9635d3480b2bc6bb2783ddb06c5a",
+    "onlyProductPathChanged": "src-tauri/src/codex.rs",
+    "authorDocumentationHead": "333555016b3d4d50b62aa57787b9c6e4f32a3eff",
+    "sourceUnchangedAtAuthorDocumentationHead": true
+  },
+  "authorEvidence": {
+    "path": "evidence/phase4/native/codex-startup-error-subclasses.json",
+    "sha256": "c3182637f6a545a512a46b1c14e4788bb877c8acd9905d9a46520e9994477198",
+    "documentPath": "docs/phase4/native/codex-startup-error-subclasses.md",
+    "documentSha256": "f09f4e1dcf2b8d5fda02ab05c1fecc781d8c7c2b4b6ddc4487cca2c9f7c5a927",
+    "authorCannotServeAsOwnIndependentReview": true
+  },
+  "primarySources": {
+    "commit": "581161ab41e643d942e1e1b5f561034060bf18e3",
+    "provenance": "A-prepared fixed official public-source cache; C read the relevant lines and independently recomputed Git blob and SHA-256 against the cached pinned tree. No retrieval or SDK execution by C.",
+    "cachedTreeSha256": "081fc59ccd6ee0c093fc2efd9893f82e8824f30d05afbcc123114c79ab9b4f2c",
+    "files": [
+      {
+        "path": "codex-rs/app-server/src/startup_config.rs",
+        "gitBlobSha1": "71dc648265e811e919854c3dd78f125ef7db5150",
+        "sha256": "fda9fa408bc2870ea1519f025cf37220a6e15f62767866da107da5b04385790a",
+        "cachedPinnedTreeMatched": true,
+        "url": "https://github.com/openai/codex/blob/581161ab41e643d942e1e1b5f561034060bf18e3/codex-rs/app-server/src/startup_config.rs",
+        "sourceId": "startupErrors",
+        "linesReadForNewClasses": "113,122-130,158-159,177-189"
+      },
+      {
+        "path": "codex-rs/app-server/src/request_processors/config_errors.rs",
+        "gitBlobSha1": "d630534724e20b04179dfcfe821691069f61c329",
+        "sha256": "687e1de6928669fa7d1fec869f1c5e24aa6918fa14d6eca74c38cec461c1e90b",
+        "cachedPinnedTreeMatched": true,
+        "url": "https://github.com/openai/codex/blob/581161ab41e643d942e1e1b5f561034060bf18e3/codex-rs/app-server/src/request_processors/config_errors.rs",
+        "scope": "Existing shared startup wrapper and schema already reviewed; immutable byte pin rechecked."
+      },
+      {
+        "path": "codex-rs/app-server-protocol/schema/json/JSONRPCErrorError.json",
+        "gitBlobSha1": "932ef33c9a7bd762b90d0153b791f7cbdfaf3c70",
+        "sha256": "12cc5cd5d9df9246defa609c472375020fe5250f3aeabd7d529076cecd9f541e",
+        "cachedPinnedTreeMatched": true,
+        "url": "https://github.com/openai/codex/blob/581161ab41e643d942e1e1b5f561034060bf18e3/codex-rs/app-server-protocol/schema/json/JSONRPCErrorError.json",
+        "scope": "Existing shared startup wrapper and schema already reviewed; immutable byte pin rechecked."
+      },
+      {
+        "path": "codex-rs/config/src/loader/application.rs",
+        "gitBlobSha1": "ab0786c35f00cef372bbae230f8ed7d145bd17ea",
+        "sha256": "2ba93ecbbfbc777ea004a135a2241a4df0ec68c1a7946cb16b51fc853a810da3",
+        "cachedPinnedTreeMatched": true,
+        "url": "https://github.com/openai/codex/blob/581161ab41e643d942e1e1b5f561034060bf18e3/codex-rs/config/src/loader/application.rs",
+        "sourceId": "applicationRequirements",
+        "linesReadForNewClasses": "42-74"
+      },
+      {
+        "path": "codex-rs/app-server/src/application_network.rs",
+        "gitBlobSha1": "1a3223eff5a08a6569b1734a0e9d41395dbeec0d",
+        "sha256": "c712033949fa73f753c7145710b20025ade26531ef74089e623c92d6162bb5e0",
+        "cachedPinnedTreeMatched": true,
+        "url": "https://github.com/openai/codex/blob/581161ab41e643d942e1e1b5f561034060bf18e3/codex-rs/app-server/src/application_network.rs",
+        "sourceId": "applicationNetwork",
+        "linesReadForNewClasses": "44-77"
+      },
+      {
+        "path": "codex-rs/utils/home-dir/src/lib.rs",
+        "gitBlobSha1": "caa43569c78bae9f5cc875092f378f4d935b8063",
+        "sha256": "1338259489ade54b01caa1468b6d25fc5a183657fa94cca0add8b91865635ef5",
+        "cachedPinnedTreeMatched": true,
+        "url": "https://github.com/openai/codex/blob/581161ab41e643d942e1e1b5f561034060bf18e3/codex-rs/utils/home-dir/src/lib.rs",
+        "sourceId": "homeDirectory",
+        "linesReadForNewClasses": "21-60"
+      },
+      {
+        "path": "codex-rs/config/src/loader/macos.rs",
+        "gitBlobSha1": "592bb2570b7d611879f7b43326e0af00b351c116",
+        "sha256": "36dd560f67b3b45bf3d63f4e2b962571456c12dc2f9ca55304f8729d49bee0c5",
+        "cachedPinnedTreeMatched": true,
+        "url": "https://github.com/openai/codex/blob/581161ab41e643d942e1e1b5f561034060bf18e3/codex-rs/config/src/loader/macos.rs",
+        "sourceId": "macosPreferences",
+        "linesReadForNewClasses": "136-147"
+      },
+      {
+        "path": "codex-rs/login/src/auth/manager.rs",
+        "gitBlobSha1": "4e8f825ab243034c0c10a572399fb88a929c074c",
+        "sha256": "325495287ec6dd81dfec0f2f8beb702518e57a57b3f5fe63b73214505befd5d9",
+        "cachedPinnedTreeMatched": true,
+        "url": "https://github.com/openai/codex/blob/581161ab41e643d942e1e1b5f561034060bf18e3/codex-rs/login/src/auth/manager.rs",
+        "sourceId": "authPolicy",
+        "linesReadForNewClasses": "1310-1320"
+      },
+      {
+        "path": "codex-rs/core/src/config/mod.rs",
+        "gitBlobSha1": "1006e07ec09f746cb9537eee17047b434981b02d",
+        "sha256": "5ee50f161265c3dbd91d359ca66a819f767ac0d9a416bb8e28b4bd5fc25ff548",
+        "cachedPinnedTreeMatched": true,
+        "url": "https://github.com/openai/codex/blob/581161ab41e643d942e1e1b5f561034060bf18e3/codex-rs/core/src/config/mod.rs",
+        "sourceId": "instructionFiles",
+        "linesReadForNewClasses": "4331-4337,4434-4440,4998-5029,5388-5389"
+      },
+      {
+        "path": "codex-rs/app-server/src/config_manager.rs",
+        "gitBlobSha1": "dc75d18c0735639cbeed698674ddc1288fce8307",
+        "sha256": "c6c7a7aeb3b6e73dac21d334ca92c93f59e87de01f96e160ff03445424073232",
+        "cachedPinnedTreeMatched": true,
+        "url": "https://github.com/openai/codex/blob/581161ab41e643d942e1e1b5f561034060bf18e3/codex-rs/app-server/src/config_manager.rs",
+        "sourceId": "configManager",
+        "linesReadForNewClasses": "259-272,431-466,647-706"
+      },
+      {
+        "path": "codex-rs/cli/src/main.rs",
+        "gitBlobSha1": "c8e23b67352824b9842dcc3f15910ad7e81aecd7",
+        "sha256": "cfc8bcd6f0012914a2250eaa41960b4feb4bed9726bc8c192adc49609450dfce",
+        "cachedPinnedTreeMatched": true,
+        "url": "https://github.com/openai/codex/blob/581161ab41e643d942e1e1b5f561034060bf18e3/codex-rs/cli/src/main.rs",
+        "sourceId": "cliEntry",
+        "linesReadForNewClasses": "1311-1325"
+      }
+    ]
+  },
+  "classification": {
+    "sharedGateUnchanged": [
+      "error must be object",
+      "code must be an integer representable as i64",
+      "message must begin with failed to load configuration: ",
+      "data must be object",
+      "new subclasses require exact reason configLoad"
+    ],
+    "newStaticClasses": [
+      {
+        "name": "managed_preferences_sync",
+        "detailExact": [
+          "Failed to synchronize managed preferences"
+        ],
+        "message": "本机 Codex 受管偏好同步未通过，未启动会话。",
+        "sourceIds": [
+          "macosPreferences",
+          "applicationRequirements",
+          "applicationNetwork",
+          "configManager",
+          "cliEntry"
+        ]
+      },
+      {
+        "name": "auth_policy",
+        "detailExact": [
+          "authentication requirements do not permit any usable login method"
+        ],
+        "message": "本机 Codex 认证策略检查未通过，未启动会话。",
+        "sourceIds": [
+          "authPolicy",
+          "startupErrors"
+        ]
+      },
+      {
+        "name": "owned_home",
+        "detailPrefixes": [
+          "failed to read CODEX_HOME ",
+          "failed to canonicalize CODEX_HOME "
+        ],
+        "detailExact": [
+          "Could not find home directory"
+        ],
+        "detailPrefixAndSuffix": {
+          "prefix": "CODEX_HOME points to ",
+          "oneOfSuffixes": [
+            ", but that path does not exist",
+            ", but that path is not a directory"
+          ]
+        },
+        "message": "本机 Codex 独立数据目录检查未通过，未启动会话。",
+        "sourceIds": [
+          "homeDirectory",
+          "startupErrors"
+        ]
+      },
+      {
+        "name": "instruction_file",
+        "detailPrefixes": [
+          "failed to read model instructions file ",
+          "failed to read experimental compact prompt file ",
+          "model instructions file is empty: ",
+          "experimental compact prompt file is empty: "
+        ],
+        "message": "本机 Codex 启动指令文件检查未通过，未启动会话。",
+        "sourceIds": [
+          "instructionFiles"
+        ]
+      }
+    ],
+    "originalFourClassRoutesPreserved": true,
+    "ordinaryIoParseCredentialInstallationOrTaskJoinErrorsNotGenericallyReclassified": true,
+    "outputKind": "unsupported",
+    "onlyFixedNativeMessagesReturned": true,
+    "rawProviderValuesReturnedOrHashedOrNewlyPersisted": false
+  },
+  "reachability": {
+    "managedSyncChainVerified": [
+      "Native startup arguments retain --strict-config.",
+      "CLI one-shot print-startup branch uses default LoaderOverrides.",
+      "startup_config calls load_managed_startup_config.",
+      "ConfigManager strict load_startup_config -> load_latest_config -> load_with_cli_overrides -> load_with_validation.",
+      "Application policy refresh precedes ConfigBuilder.",
+      "Default macOS local application requirements call synchronize_managed_preferences.",
+      "False synchronization returns the exact fixed error; propagation reaches startup_error/configLoad."
+    ],
+    "authPolicy": "startup_config calls AuthConfig.validate; only its exact no-usable-login-method error gets the static policy label.",
+    "ownedHome": "startup_config home lookup routes the official home-dir resolver wrappers through startup_error.",
+    "instructionFile": "Configured model and compact instruction paths use the official read/nonempty helper during Config building; Native existing paths remain own scratch files.",
+    "limitations": [
+      "Conditionally reachable source is not an observation of actual sync, forced preferences, IPC denial or current failure.",
+      "No generic credential or installation failure class was added.",
+      "No change to current permission, policy, profile, sandbox or fallback behavior."
+    ]
+  },
+  "unchangedGuards": {
+    "fatalVersionAndRequirementsFunctionByteIdenticalToBase": true,
+    "sha256": "a79b291e72ddc7377e54180cefb343c5784dcdefae8ea80d86d764002eafc4a0",
+    "everyTopLevelErrorIncludingNullOrMalformedFatal": true,
+    "unknownAndUnrecognizedDiagnosticsStillRejected": true,
+    "versionRequirementsProfileArgumentsSandboxMachinePolicyIdentityBudgetAndCancellationNotRelaxed": true
+  },
+  "savedTestEvidence": {
+    "provenance": "A first offline batch; C checked source, raw saved log and byte hashes only.",
+    "command": "DEVELOPER_DIR=/Library/Developer/CommandLineTools CARGO_HOME=$PWD/.local/cargo-home CARGO_TARGET_DIR=$PWD/.local/target TMPDIR=$PWD/.local/tmp CLANG_MODULE_CACHE_PATH=$PWD/.local/clang-module-cache cargo test --manifest-path src-tauri/Cargo.toml --offline --locked --lib codex::tests::startup_ -- --nocapture > .local/codex-startup-subclasses/first.log 2>&1",
+    "log": {
+      "path": ".local/codex-startup-subclasses/first.log",
+      "sha256": "820046cee6f6fd4adf8ade296cdc068cfd79ba6c0412cd280c0040090d9865cd",
+      "type": "raw redirected cargo stdout and stderr",
+      "reviewerSha256AndSummaryMatched": true
+    },
+    "newUnique": 1,
+    "existingUnique": 3,
+    "totalUnique": 4,
+    "passed": 4,
+    "failed": 0,
+    "ignored": 0,
+    "filteredOut": 129,
+    "firstFailure": null,
+    "internalFixtureCountNotAdditionalTests": true,
+    "reviewerTestExecutions": 0,
+    "testedSource": {
+      "path": ".local/codex-startup-subclasses/tested-source.rs",
+      "sha256": "0fadd336ec509161f0e924942713f35fcd5676ac3c1f790dce22aaa5cba8d95d"
+    },
+    "committedSourceSha256": "2bf0c5a30581e1276fd937c9c5fcf78c7dec9635d3480b2bc6bb2783ddb06c5a",
+    "testedFinalDifference": "Read-only diff: three import-order groups and one unrelated pre-existing assert formatting restored; no classifier/new-test change.",
+    "testedFinalExactBlocks": [
+      {
+        "name": "classifier",
+        "sha256": "c5b4199baec6584624da921820094f4ae1629260c98374a356e1f965770f0fbe",
+        "testedAndFinalByteIdentical": true,
+        "start": "#[derive(Clone, Copy, Debug, PartialEq, Eq)]\nenum StartupFailureClass",
+        "end": "\nfn validate_startup_output"
+      },
+      {
+        "name": "newTest",
+        "sha256": "e798d8629700ad7b26e964ed934dc11a236f0d957b7b0cffc761edf66d6fe85d",
+        "testedAndFinalByteIdentical": true,
+        "start": "    fn startup_config_load_subclasses_preserve_gates_and_private_canaries()",
+        "end": "    #[test]\n    fn startup_output_preserves_error_shape_version_and_managed_requirement_guards"
+      }
+    ],
+    "authorTestBinaryHashNotIndependentlyRecomputed": true
+  },
+  "actualFailureBoundary": {
+    "rootObservedCategory": "config_load",
+    "rawDetailRetained": false,
+    "causeKnown": false,
+    "newClassificationProvesFixOrCause": false,
+    "actualSyncOrTransportDenialProven": false,
+    "externalBinaryBuildIdentityOrRuntimeVersionProven": false,
+    "actualCodexCompatibilityPassed": false
+  },
+  "reviewerActionCounts": {
+    "testExecutions": 0,
+    "appGuiOrSdkExecutions": 0,
+    "cfPreferencesOrForcedStateQueries": 0,
+    "keychainOperations": 0,
+    "realProfileOrAuthReads": 0,
+    "liveDatabaseReads": 0,
+    "processQueries": 0,
+    "networkRequests": 0,
+    "modelOrToolCalls": 0,
+    "signingOrInstallation": 0
+  },
+  "documentation": {
+    "path": "docs/phase4/ui/codex-startup-subclasses-independent-review.md",
+    "sha256": "f5004237a9ebd2848d383721ab0a96cd76c59c78350327f9981aa2b9178c98c8"
+  },
+  "noNewRealFlowOrPermissionAuthorized": true,
+  "noUsageOrFreezeChanged": true,
+  "noAutomaticAcceptancePromotion": true
+}

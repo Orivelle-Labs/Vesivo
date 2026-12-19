@@ -1,0 +1,74 @@
+{
+  "schemaVersion": 1,
+  "phase": 4,
+  "scopeId": "phase4-self-signed-20261125",
+  "version": "1.0.0",
+  "buildNumber": "14",
+  "sourceCommit": "6eb5e7452583183f9c77bd80f6f512d110cafb84",
+  "sourceTree": "358179646b69ef2a4074c97048d74f397b441f8b",
+  "nativeSha256": "2f296556fbc57fd27d8e042daf247fb669e23d6217fbe12979b7808f0b9faa44",
+  "manifestSha256": "72833f273cf9a93c20a4822cd4708e3388ed066e577f422a802efcb9ece6ca2c",
+  "dmgSha256": "057595bd2af5c0d8b4212a70b3bdea39f2d8dc3f56be7d9949dc5fe2637031fd",
+  "actual": true,
+  "simulated": false,
+  "artifact": {
+    "path": ".local/phase4-self-signed/candidate-15/artifact.json",
+    "sha256": "f25ce43f19be5b88fa64b159e5f16d53a740fd12d1491044a4c8df7722be33c5"
+  },
+  "caseId": "upgrade",
+  "status": "not_run",
+  "sources": [
+    "real_macos"
+  ],
+  "scope": "Actual13→14 local upgrade/data-preservation subset; complete credentials and representative0.3 acceptance remain unproven.",
+  "before": {
+    "path": ".local/phase4-acceptance/owned-build14-upgrade/before.json",
+    "sha256": "d1a9a442dc274d6b6f492681585e16bb44dcbc438c73de749e8a126311856c3f"
+  },
+  "after": {
+    "path": ".local/phase4-acceptance/owned-build14-upgrade/after.json",
+    "sha256": "92578e4fd3ed105e7542685437599a652a7e5b78a5af99d6d7c3d27ed33a099f"
+  },
+  "comparison": {
+    "path": ".local/phase4-acceptance/owned-build14-upgrade/comparison.json",
+    "sha256": "866837e2e084fa7a2eb6375ba96dec47686e881611f169ad11d0c730ac3219d7"
+  },
+  "binding": {
+    "path": ".local/phase4-acceptance/owned-build14-upgrade/reviewed-build14-binding.json",
+    "sha256": "1fcd2bee9f57fd0d586fe3c0aafec1d34c0decd38feef0d6c542393bed4872db"
+  },
+  "backup": {
+    "path": ".local/phase4-acceptance/owned-build14-upgrade/backup-result.json",
+    "sha256": "6cefb2a9085cee9ea914c938d39e2c6e40ba7b8ac2a69015639f7a95e8d0d645"
+  },
+  "runtimeReview": {
+    "path": "evidence/phase4/native/build14-installed-runtime-review.json",
+    "sha256": "3930532531f50380a1e5c687ee1fc45bb9d48fd3db9fdf822c83d29007f4b9fc"
+  },
+  "databases": 3,
+  "tables": 33,
+  "exactTables": 32,
+  "allowedChanges": [
+    "client/settings/connection.identityState",
+    "client/settings/connection.reason",
+    "client/settings/revision"
+  ],
+  "nativeSevenTablesAndAllOtherRowsExact": true,
+  "models": 5,
+  "unknownFrozen": 57833,
+  "newAuthFlows": 0,
+  "newIdentity": 0,
+  "newModels": 0,
+  "newTools": 0,
+  "newBusinessWrites": 0,
+  "allSixTasksCancelled": true,
+  "policiesDisabledRevoked": true,
+  "allNineReadGrantsRevoked": true,
+  "controlledGroupPaused": true,
+  "globalPaused": true,
+  "agentEnabled": false,
+  "identityState": "unverified",
+  "oauthState": "complete",
+  "completeCredentialRoundTripProven": false,
+  "representative03UpgradeProven": false
+}

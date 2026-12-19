@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue';
-import type { CodexInspection, CodexInstallation } from '../../shared/ipc';
+import type { ApiCredentialCheckReason, ApiCredentialCheckResult, ApiCredentialCancelResult, CodexInspection, CodexInstallation } from '../../shared/ipc';
 import Modal from './Modal.vue';
 import Icon from './Icon.vue';
 import { useClientStore } from '../stores/client';
@@ -14,6 +14,73 @@ const apiConfig = computed(() => saved.value?.protocol === 'openai-chat-completi
 const codexConfig = computed(() => saved.value?.protocol === 'codex-app-server' ? saved.value : null);
 const mode = ref<ModelMode>(modelMode(saved.value));
 const endpoint = ref(''), apiModel = ref(''), apiKey = ref('');
+const credentialPending = ref(false), credentialStopping = ref(false), credentialStopRequested = ref(false);
+const credentialMessage = ref<string | null>(null);
+let credentialGeneration = 0, credentialClosed = false, credentialRequestId: string | null = null;
+const credentialAvailable = computed(() => mode.value === 'api' && client.nativeAvailable && apiConfig.value?.keyConfigured === true
+  && /^[a-f0-9]{64}$/.test(apiConfig.value.fingerprint));
+const credentialUnconfirmed = '本次本机密钥读取未确认。未发送模型请求。';
+const credentialReasons: Record<ApiCredentialCheckReason, string> = {
+  timeout: '本次密钥读取未在期限内完成，原因尚未确认。未发送模型请求。',
+  stopped: '本次已停止等待密钥读取；这不表示底层系统调用已经结束。未发送模型请求。',
+  item_not_found: '未找到已保存的模型密钥，请核对模型设置。未发送模型请求。',
+  user_cancelled: '本次系统访问已取消，未确认密钥可读。未发送模型请求。',
+  interaction_not_allowed: '系统未允许本次密钥访问，未确认密钥可读。未发送模型请求。',
+  auth_failed: '本次系统授权未通过，未确认密钥可读。未发送模型请求。',
+  unavailable: credentialUnconfirmed,
+  configuration_changed: '已保存的模型配置已变化，本次读取未确认。未发送模型请求。',
+  job_failed: credentialUnconfirmed,
+};
+function credentialShape(value: unknown, keys: string[]): value is Record<string, unknown> {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const descriptors = Object.getOwnPropertyDescriptors(value);
+  return Reflect.ownKeys(value).length === keys.length && keys.every(key => descriptors[key] && 'value' in descriptors[key]);
+}
+function decodeCredentialCheck(value: unknown): ApiCredentialCheckResult | null {
+  if (credentialShape(value, ['status']) && value.status === 'readable') return { status: 'readable' };
+  if (credentialShape(value, ['status', 'reason']) && value.status === 'unconfirmed' && typeof value.reason === 'string' && Object.hasOwn(credentialReasons, value.reason)) {
+    return { status: 'unconfirmed', reason: value.reason as ApiCredentialCheckReason };
+  }
+  return null;
+}
+function decodeCredentialCancel(value: unknown): ApiCredentialCancelResult | null {
+  return credentialShape(value, ['status']) && (value.status === 'stopping' || value.status === 'not_active') ? { status: value.status } : null;
+}
+async function stopCredentialCheck(feedback = true) {
+  if (!credentialPending.value || credentialStopRequested.value || !credentialRequestId) return;
+  credentialStopRequested.value = true; credentialStopping.value = true;
+  const generation = ++credentialGeneration, checkRequestId = credentialRequestId;
+  const current = () => feedback && !credentialClosed && generation === credentialGeneration;
+  if (feedback) credentialMessage.value = '正在请求停止等待；这不表示底层系统调用已经结束。';
+  try {
+    const result = await client.call('model.credential.cancel', { checkRequestId }, { isCurrent: current });
+    if (current()) credentialMessage.value = decodeCredentialCancel(result)
+      ? '停止等待请求已处理，不再使用本次后续读取结果；这不表示底层系统调用已经结束。'
+      : '停止等待尚未确认，不再使用本次后续读取结果；底层系统调用可能仍在结束。';
+  } finally { credentialStopping.value = false; }
+}
+function resetCredentialCheck() {
+  credentialGeneration++; credentialMessage.value = null;
+  void stopCredentialCheck(false);
+}
+async function checkCredential() {
+  if (!credentialAvailable.value || client.busy || credentialPending.value || credentialStopping.value) return;
+  const modelFingerprint = apiConfig.value!.fingerprint, generation = ++credentialGeneration;
+  const current = () => !credentialClosed && generation === credentialGeneration && credentialAvailable.value && apiConfig.value?.fingerprint === modelFingerprint;
+  credentialPending.value = true; credentialStopRequested.value = false; credentialMessage.value = null;
+  try {
+    const value = await client.call('model.credential.check', { modelFingerprint, confirmLocalAccess: true }, {
+      isCurrent: current, onRequestId: id => { credentialRequestId = id; },
+    });
+    if (!current()) return;
+    const result = decodeCredentialCheck(value);
+    credentialMessage.value = result?.status === 'readable'
+      ? '本次已读取已保存密钥；尚未验证 API 连通、密钥有效性或模型权限。'
+      : result?.status === 'unconfirmed' ? credentialReasons[result.reason] : credentialUnconfirmed;
+  } finally { credentialPending.value = false; credentialRequestId = null; }
+}
+watch([() => mode.value, () => apiConfig.value?.fingerprint, () => apiConfig.value?.endpoint, () => apiConfig.value?.model,
+  () => apiConfig.value?.keyConfigured, () => client.nativeAvailable, () => client.snapshot?.connection.accountAlias], resetCredentialCheck, { flush: 'sync' });
 const installations = shallowRef<CodexInstallation[]>([]), inspection = shallowRef<CodexInspection | null>(null);
 const installationId = ref(''), codexModel = ref(''), detected = ref(false), inspectConsent = ref(false);
 const acceptVesivoRules = ref(false);
@@ -65,7 +132,7 @@ watch(() => saved.value?.fingerprint, () => {
 });
 watch(() => client.snapshot?.connection.accountAlias, () => { void login.reset(); loginConsent.value = false; guard.invalidate(); apiKey.value = ''; clearInspection(); dialog.value = null; testConsent.value = false; });
 watch(() => client.externalProfileReady, ready => { if (!ready) { void login.reset(); loginConsent.value = false; guard.invalidate(); clearInspection(); } });
-onBeforeUnmount(() => { void login.dispose(); guard.close(); apiKey.value = ''; clearInspection(); installations.value = []; });
+onBeforeUnmount(() => { credentialClosed = true; resetCredentialCheck(); void login.dispose(); guard.close(); apiKey.value = ''; clearInspection(); installations.value = []; });
 
 async function startLogin() {
   if (!loginConsent.value || !selectedInstallation.value || !client.externalProfileReady) return;
@@ -105,6 +172,7 @@ async function inspectCodex() {
 }
 async function saveApi() {
   if (mode.value !== 'api') return;
+  resetCredentialCheck();
   const result = await client.call('model.save', { protocol: 'openai-chat-completions', endpoint: endpoint.value.trim(), model: apiModel.value.trim(), ...(apiKey.value ? { apiKey: apiKey.value } : {}) });
   apiKey.value = '';
   if (result) { client.notify('API 接入已保存。保存不会推理；依赖旧接入或模型的策略需重新审阅。'); await client.refresh(); }
@@ -115,7 +183,7 @@ async function saveCodex() {
   const result = await client.call('model.saveCodex', { inspectionId: proof.inspectionId, model: codexModel.value, acceptLocalInstructions: true });
   if (result) { client.notify('Vesivo 的 Codex 独立接入与规则已保存。保存不会推理；旧策略需重新审阅。'); clearInspection(); await client.refresh(); }
 }
-function openDialog(next: 'test' | 'delete') { dialog.value = next; testConsent.value = false; testFingerprint.value = saved.value?.fingerprint ?? ''; }
+function openDialog(next: 'test' | 'delete') { if (next === 'delete') resetCredentialCheck(); dialog.value = next; testConsent.value = false; testFingerprint.value = saved.value?.fingerprint ?? ''; }
 function closeDialog(open: boolean) { if (!open) { guard.invalidate(); dialog.value = null; testConsent.value = false; } }
 async function confirmDialog() {
   if (dialog.value === 'test') {
@@ -126,6 +194,7 @@ async function confirmDialog() {
     if (result && typeof result === 'object' && 'status' in result && result.status === 'success') client.notify('固定最小请求测试通过。此结果不替代代理工具闭环或真实业务场景验收。');
     if (result) { dialog.value = null; await client.refresh(); }
   } else if (dialog.value === 'delete') {
+    resetCredentialCheck();
     await login.reset(); if (login.blocked.value) return;
     const result = await client.call('model.delete', {});
     if (result) { guard.invalidate(); apiKey.value = ''; endpoint.value = ''; apiModel.value = ''; clearInspection(); dialog.value = null; client.notify('Vesivo 模型设置与专用 API 密钥已删除；Vesivo 自有 Codex 登录保留，宿主登录未操作。'); await client.refresh(); }
@@ -145,7 +214,9 @@ async function confirmDialog() {
         <div class="vs-field"><label class="vs-label" for="model-key">API Key</label><input id="model-key" v-model="apiKey" class="vs-input" type="password" :placeholder="apiConfig?.keyConfigured ? '已安全保存；留空保留同源密钥' : '输入 API Key，或复用此前保存的同源密钥'" autocomplete="new-password" autocapitalize="off" spellcheck="false"><p class="vs-field-help">{{ apiConfig?.keyConfigured ? `已配置 ${apiConfig.keyHint || '••••'}。原密钥不会回读到界面。` : '密钥由原生服务保存在专用系统钥匙串。若此前已保存同一地址的密钥，可留空复用；否则请填写。' }}</p></div>
         <div class="vs-field"><label class="vs-label" for="model-name">模型</label><input id="model-name" v-model="apiModel" class="vs-input" required spellcheck="false" placeholder="填写服务支持的模型 ID"></div>
         <div class="vs-inline-notice">任务所需的必要内容会发送到你选择的服务。保存配置不会自动推理；API 请求可能产生费用。</div>
-        <div class="vs-form-actions"><button class="vs-button vs-primary" type="submit" :disabled="client.busy || !client.nativeAvailable || !endpoint.trim() || !apiModel.trim() || (!apiKey && !apiConfig?.keyConfigured && !codexConfig)">保存 API 配置</button></div>
+        <div class="vs-form-actions"><button class="vs-button vs-primary" type="submit" :disabled="client.busy || !client.nativeAvailable || !endpoint.trim() || !apiModel.trim() || (!apiKey && !apiConfig?.keyConfigured && !codexConfig)">保存 API 配置</button><button class="vs-button" type="button" :disabled="!credentialAvailable || client.busy || credentialPending || credentialStopping" @click="checkCredential">检查已保存密钥读取</button><button v-if="credentialPending" class="vs-button" type="button" :disabled="credentialStopRequested || credentialStopping" @click="stopCredentialCheck()">停止等待</button></div>
+        <p class="vs-field-help">点击核对仅在本机读取当前已保存的 API 密钥，不读取输入框草稿，不发送模型请求。系统可能提示访问授权，选择可能被系统记住，请本人核对后决定。本次读取不证明 API 连通或服务权限。</p>
+        <p v-if="credentialMessage || credentialPending" class="vs-inline-notice" role="status">{{ credentialMessage || (credentialStopRequested ? '已请求停止等待，不再使用本次后续读取结果；底层系统调用可能仍在结束。' : '正在核对本机密钥读取…') }}</p>
       </form>
       <div v-else>
         <div class="vs-inline-notice">Vesivo 仅使用自己管理的 Codex 登录、配置与独立规则，不读取、复制或迁入宿主 ChatGPT/Codex 的登录、配置或 AGENTS 指令。必要上下文仍会发送到服务，不代表离线或免费。</div>

@@ -1,0 +1,126 @@
+{
+  "schemaVersion": 1,
+  "phase": 4,
+  "reviewKind": "limited_non_author_root_operator_preparation_public_mapping_review",
+  "status": "consistent",
+  "blockingOpen": 0,
+  "reviewedRootCommit": "7b384ab26227d2656f93bf9b2f1d95e84fad5f5d",
+  "comparisonBase": "67c0b82",
+  "scope": {
+    "rootChangedFiles": 4,
+    "publicMappingOnly": true,
+    "auxiliaryImplementationOrRuntimeSourceReaudited": false
+  },
+  "inputSha256": {
+    "docs/phase4/build16-api-operator-preparation.md": "e8b90aba2ff750a12afc7ca72886b42af36881ffee664a228f5211986a0a67cf",
+    "evidence/phase4/build16-api-operator-preparation.json": "13833fba51185e3874fa4bc7bde31c0b94d9cfc91778dc9d0d2dde91cf221dcb",
+    "evidence/phase4/acceptance.json": "43fbb263911c32bcb3629534087a84fcf64254a6dc0ed2a9faa96fdd3cececf1",
+    "evidence/phase4/history/build16-after-local-read-before-api-preparation-acceptance.json": "619ec1b84c8550b28305bf9f5a0bf1368f965a2439cfe6a4554a63ac2b25c84f"
+  },
+  "referenceValidation": {
+    "directPublicRefs": 6,
+    "approvedMetadataRefs": 6,
+    "metadataRefs": [
+      {
+        "path": ".local/phase4-build16-api-plan-preflight/operator-preparation-binding.json",
+        "sha256": "00bb3f8659ce67ba48248d07e5260175bcdbd029512f6e4dc1146a3b07b6c4b0"
+      },
+      {
+        "path": ".local/build16-api-helper-author/v2/source-manifest.json",
+        "sha256": "db6283240479770f0ebd5861e6132f1952cb231356aa65c652304687988a4545"
+      },
+      {
+        "path": ".local/build16-api-helper-author/v2/receipt.json",
+        "sha256": "6e1c00deaefe52a21d17e296f69b3235d17b21897e8a4ce78d5e2ed1fa48d39d"
+      },
+      {
+        "path": ".local/build16-api-helper-author/v2/root-copy-verification.json",
+        "sha256": "e5e4048f57dfaec9d3ec8a4c310a6a0933476bc8ef9027a89fd3404095ec36da"
+      },
+      {
+        "path": ".local/phase4-build16-api-plan-preflight/public-mapping-validation.json",
+        "sha256": "c740b077397218703afe5978e49ba55824cdf22b079b1151d13bee8190e962b1"
+      },
+      {
+        "path": ".local/phase4-build16-api-plan-preflight/acceptance-default.json",
+        "sha256": "effddee4a3bd07b3178c8bd5ae775b017287a4a67f586898434d076de4c87344"
+      }
+    ],
+    "exactMatrixDelta": "proposal status + three proposal refs + one review ref",
+    "allOtherMatrixValuesUnchanged": true,
+    "priorMatrixRawBytesRetained": true
+  },
+  "provenance": {
+    "sourceMapsAgreeAcrossAuthorManifestReceiptBAndRoot": true,
+    "sourceFilesInMap": 9,
+    "executionOperatorSources": 8,
+    "pureTestSources": 1,
+    "helperSourceOrTestFilesReadByC": 0,
+    "bPublicReviewSha256": "2c9d2912f945b90ed8362718775702cb6913fdcdb0d7ed2130f490e79f8e3cc4",
+    "authorManifestSha256": "db6283240479770f0ebd5861e6132f1952cb231356aa65c652304687988a4545",
+    "authorReceiptSha256": "6e1c00deaefe52a21d17e296f69b3235d17b21897e8a4ce78d5e2ed1fa48d39d",
+    "bHelperReviewScope": "new A helpers and plan; existing B Runtime only compatibility contract, not renewed independent Runtime implementation acceptance",
+    "v1DifferentPureTargets": 9,
+    "v1FirstBatch": {
+      "executed": 8,
+      "passed": 6,
+      "fixtureFailures": 2
+    },
+    "v2Delta": {
+      "syntaxFiles": 5,
+      "newTargets": 3,
+      "overlappingOldTargets": 2,
+      "executed": 5,
+      "passed": 5,
+      "firstFailures": 0
+    },
+    "crossVersionDifferentTargets": 12,
+    "notOneTwelveTargetRun": true,
+    "originalFailuresAndOverlapsRetained": true,
+    "patchAndPythonShimPreparationFailuresAttributedToAuthor": true,
+    "reviewerTestsRerun": 0
+  },
+  "operatingNarrative": {
+    "threeClosedHelperFindingsConsistent": true,
+    "reportedTotalSettlementDistinctFromCompleteComponentSuccess": true,
+    "missingComponentsStayNullAndFailStrictSuccess": true,
+    "oldUnknown57833NotRefunded": true,
+    "watcherStopNotSynchronousFence": true,
+    "allFinalStartedCallsAndToolsCounted": true,
+    "earlyStopObservationIsOnlyPrefix": true,
+    "failedLateSecondCallAccountedWithoutSuccessOnlySecondInputFile": true,
+    "comparisonDoesNotReplaceQuitBackupAndLedgerClosure": true
+  },
+  "unchangedCurrentState": {
+    "modelAttempts": 5,
+    "authorizedModelCeiling": 8,
+    "unknownFrozenTokens": 57833,
+    "logicalFeishuFlows": 12,
+    "logicalIdentity": 22,
+    "localReadability": "readable",
+    "requestedModelCeiling": 9,
+    "requestedCeilingApproved": false,
+    "newApiOwnerApproval": false,
+    "newApiRunsOrCalls": 0,
+    "apiCodexCasePromotion": false,
+    "wholeGoalComplete": false
+  },
+  "baselineBoundary": {
+    "onlyExistingPublic58aReadRecordUsedForClosedBaseline": true,
+    "closedSnapshotLedgerOrDataReopened": false
+  },
+  "rootSelfChecks": {
+    "directRefsReportedByRoot": 15,
+    "nonGateOk": true,
+    "complete": false,
+    "gate": false,
+    "repeatedByC": false
+  },
+  "reviewerActions": {
+    "testsGatesOrActualPhaseExecutions": 0,
+    "appOsSdkKeychainNetworkOrSystemOperations": 0,
+    "auxiliarySourceOrTestRead": false,
+    "closedRunLiveDbLedgerAuthInventoryOrColdTreeRead": false,
+    "newReadRestoreApiOrBudgetPermissionGranted": false
+  }
+}

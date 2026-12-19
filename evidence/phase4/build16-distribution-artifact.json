@@ -1,0 +1,49 @@
+{
+  "schemaVersion": 1,
+  "phase": 4,
+  "scopeId": "phase4-self-signed-20261125",
+  "version": "1.0.0",
+  "buildNumber": "16",
+  "sourceCommit": "1281fcc84f903900fdcb7d5e9a28aac83bb02dc2",
+  "sourceTree": "9c1955026ed24ffff6ce3516e6487ad87b52c581",
+  "nativeSha256": "3c49d3a3aa94db80295509a00bfe0d4056d28f2937b544abda0e006603e32ad4",
+  "manifestSha256": "1fe9616fb5cbc0e36f768917d9d7cd880ab6aa1b27a93647ff0ed3ed55585804",
+  "dmgSha256": "8bce917284f3d65fbfeac5ee7e268f9cbcc6c56d3f1239eb5087059cb29b0a0c",
+  "actual": true,
+  "simulated": false,
+  "artifact": {
+    "path": ".local/phase4-self-signed/candidate-17/artifact.json",
+    "sha256": "af5ea7db854ad1a9189adaa15405684c98ab153d9804ed33f62c6b672c406ba9"
+  },
+  "caseId": "distribution_artifact",
+  "status": "passed",
+  "sources": [
+    "real_distribution_artifact"
+  ],
+  "scope": "New sealed candidate17 and its contained signed App/source. Local installation source only; no real browser download, clean-user or default-protection first-open acceptance.",
+  "dmg": {
+    "path": ".local/phase4-self-signed/candidate-17/Vesivo-1.0.0-build16-arm64-self-signed.dmg",
+    "sha256": "8bce917284f3d65fbfeac5ee7e268f9cbcc6c56d3f1239eb5087059cb29b0a0c"
+  },
+  "files": 34,
+  "directories": 16,
+  "manifestResources": 27,
+  "frozenWorkerSources": 18,
+  "independentStaticReceipt": {
+    "path": "evidence/phase4/native/candidate-17-independent-static.json",
+    "sha256": "d89a3c58c396762067821991024255ccf5424c47816cc3a5cc171ac44ed89d96"
+  },
+  "artifactReview": {
+    "path": "evidence/phase4/native/build16-artifact-independent-review.json",
+    "sha256": "0899322e9d475560a1cdc9e9c1b5670dae77ea841571e44270f70fb86e45eff6"
+  },
+  "appleNotarizationPerformed": false,
+  "gatekeeper": {
+    "assessed": true,
+    "accepted": false,
+    "exitCode": 3,
+    "notarizationClaimed": false
+  },
+  "readyForPublicDistribution": false,
+  "aggregationAttribution": "Root aggregates actual Root build/GUI/OS/backup records. C independently reviews only A Native fix; B reviews original feature and Root operators/plans; A independently reviews Root packaging and saved execution, excluding own Native implementation. No reviewer reran tests or GUI/data/OS operations unless its record explicitly says so."
+}

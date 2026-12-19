@@ -34,6 +34,8 @@ const pages = ref<Record<'p2p' | 'group', { started: boolean; hasMore: boolean; 
 });
 const draftActions = ref<Record<string, boolean>>({});
 const draftExpiry = ref('');
+let expiryEdited = false;
+let expiryEditGeneration = 0;
 const localMessages = ref<MessageView[]>([]);
 const messageTotal = ref(0);
 const messageOffset = ref(0);
@@ -56,12 +58,16 @@ const eligibleGrantChats = computed(() => client.selectedChats.filter(chat => cl
   && chat.decision === 'allowed' && chat.actions.read_context && (!chat.expiresAtMs || chat.expiresAtMs > now.value)));
 const actions = [{ key: 'read_context', label: '允许有限读取会话上下文' }];
 function toLocalInput(time: number) { return new Date(time - new Date(time).getTimezoneOffset() * 60_000).toISOString().slice(0, 16); }
+function syncExpiry() { draftExpiry.value = selectedChat.value?.expiresAtMs ? toLocalInput(selectedChat.value.expiresAtMs) : ''; }
+function editExpiry() { expiryEdited = true; expiryEditGeneration++; }
 function formatTime(time: number) { return new Date(time).toLocaleString('zh-CN', { hour12: false }); }
 function chatName(chatId: string) { return client.snapshot?.chats.find(chat => chat.chatId === chatId)?.name || '已授权会话'; }
-watch([() => selectedChat.value?.chatId, () => selectedChat.value?.permissionRevision], () => {
+watch([() => selectedChat.value?.chatId, () => selectedChat.value?.permissionRevision], ([chatId], [previousChatId]) => {
   messageGeneration++;
   draftActions.value = { ...(selectedChat.value?.actions ?? {}) };
-  draftExpiry.value = selectedChat.value?.expiresAtMs ? toLocalInput(selectedChat.value.expiresAtMs) : '';
+  if (chatId !== previousChatId) { expiryEdited = false; expiryEditGeneration++; }
+  // Toggle replies may update permissionRevision while this field is being edited.
+  if (!expiryEdited) syncExpiry();
   localMessages.value = []; messagesLoaded.value = false; messageOffset.value = 0; messageTotal.value = 0;
 });
 watch(() => client.snapshot?.connection.accountAlias, () => {
@@ -97,11 +103,17 @@ async function updateChat(overrides: Partial<Omit<MethodMap['chats.update'], 'ch
     paused: chat.paused, marker: chat.marker, actions: chat.actions, expiresAtMs: chat.expiresAtMs,
     ...overrides, decision });
   if (result) client.notify('会话设置已保存。有限读取与自动执行策略分别核验。');
+  return result;
 }
 async function saveActions() {
   const expiry = draftExpiry.value ? new Date(draftExpiry.value).getTime() : null;
   if (expiry !== null && (!Number.isFinite(expiry) || expiry <= Date.now())) { client.error = '动作许可的到期时间必须晚于当前时间。'; return; }
-  await updateChat({ actions: draftActions.value, expiresAtMs: expiry, decision: 'allowed' });
+  const chatId = selectedChat.value?.chatId, alias = client.snapshot?.connection.accountAlias, generation = expiryEditGeneration;
+  const result = await updateChat({ actions: draftActions.value, expiresAtMs: expiry, decision: 'allowed' });
+  if (result && chatId === selectedChat.value?.chatId && alias === client.snapshot?.connection.accountAlias && generation === expiryEditGeneration) {
+    expiryEdited = false;
+    syncExpiry();
+  }
 }
 function openGrant() {
   const time = Date.now();
@@ -152,7 +164,7 @@ const sourceLabels: Record<string, string> = { peer: '对方', self_unattributed
     <section v-if="selectedChat" class="vs-panel"><div class="vs-detail-head"><div class="vs-contact-info"><span class="vs-avatar">{{ (selectedChat.name || '会话').slice(0, 1) }}</span><span><h2>{{ selectedChat.name || '未命名会话' }}</h2><p>飞书 · {{ selectedChat.chatType === 'p2p' ? '私聊' : '群聊' }}</p></span></div><span class="vs-chip" :class="{ neutral: !selectedChat.selected || selectedChat.paused }">{{ selectedChat.selected ? (selectedChat.paused ? '已暂停' : '已选择') : '未选择' }}</span></div>
       <div v-if="!selectedChat.selectable" class="vs-detail-block"><div class="vs-inline-notice">{{ selectedChat.unsupportedReason || '当前仅支持已识别的用户私聊与普通群。机器人、话题群和未知类型暂不可选择。' }}</div></div>
       <template v-else>
-        <div class="vs-detail-block"><div class="vs-row-title"><div><strong>关注这个会话</strong><p>保存关注范围；消息读取需要下面的有限许可。</p></div><Toggle :model-value="selectedChat.selected" label="关注这个会话" :disabled="client.busy" @update:model-value="updateChat({ selected: $event, decision: $event ? 'allowed' : 'revoked' })" /></div><div v-if="selectedChat.selected" class="vs-row-title vs-gap-top"><div><strong>暂停这个会话</strong><p>暂停后不再启动新窗口，并取消在途读取。</p></div><Toggle :model-value="selectedChat.paused" label="暂停这个会话" :disabled="client.isPending('chats.update')" @update:model-value="updateChat({ paused: $event })" /></div><div class="vs-permission-grid"><label v-for="action in actions" :key="action.key" class="vs-permission"><input v-model="draftActions[action.key]" type="checkbox" :disabled="!selectedChat.selected || client.busy"><span>{{ action.label }}</span></label><div class="vs-permission is-locked"><Icon name="lock" />变更资料权限需确认</div><div class="vs-permission is-locked"><Icon name="lock" />扩大授权范围需确认</div></div><div class="vs-field"><label class="vs-label" for="action-expiry">会话关注到期时间（可留空）</label><input id="action-expiry" v-model="draftExpiry" class="vs-input" type="datetime-local" :disabled="!selectedChat.selected"><p class="vs-field-help">这里保存会话关注和读取设置。自动回复、资料披露、任务与日程另需下面的新策略，不继承历史动作意向。</p></div><div class="vs-form-actions"><button class="vs-button" type="button" :disabled="!selectedChat.selected || client.busy" @click="saveActions">保存读取设置与期限</button><button class="vs-button vs-ghost" type="button" :disabled="client.isPending('chats.update')" @click="updateChat({ selected: false, decision: 'denied' })">拒绝此会话</button><button class="vs-button vs-ghost" type="button" :disabled="client.isPending('chats.update')" @click="updateChat({ selected: false, decision: 'revoked' })">撤销本地许可</button></div></div>
+        <div class="vs-detail-block"><div class="vs-row-title"><div><strong>关注这个会话</strong><p>保存关注范围；消息读取需要下面的有限许可。</p></div><Toggle :model-value="selectedChat.selected" label="关注这个会话" :disabled="client.busy" @update:model-value="updateChat({ selected: $event, decision: $event ? 'allowed' : 'revoked' })" /></div><div v-if="selectedChat.selected" class="vs-row-title vs-gap-top"><div><strong>暂停这个会话</strong><p>暂停后不再启动新窗口，并取消在途读取。</p></div><Toggle :model-value="selectedChat.paused" label="暂停这个会话" :disabled="client.isPending('chats.update')" @update:model-value="updateChat({ paused: $event })" /></div><div class="vs-permission-grid"><label v-for="action in actions" :key="action.key" class="vs-permission"><input v-model="draftActions[action.key]" type="checkbox" :disabled="!selectedChat.selected || client.busy"><span>{{ action.label }}</span></label><div class="vs-permission is-locked"><Icon name="lock" />变更资料权限需确认</div><div class="vs-permission is-locked"><Icon name="lock" />扩大授权范围需确认</div></div><div class="vs-field"><label class="vs-label" for="action-expiry">会话关注到期时间（可留空）</label><input id="action-expiry" v-model="draftExpiry" @input="editExpiry" class="vs-input" type="datetime-local" :disabled="!selectedChat.selected"><p class="vs-field-help">这里保存会话关注和读取设置。自动回复、资料披露、任务与日程另需下面的新策略，不继承历史动作意向。</p></div><div class="vs-form-actions"><button class="vs-button" type="button" :disabled="!selectedChat.selected || client.busy" @click="saveActions">保存读取设置与期限</button><button class="vs-button vs-ghost" type="button" :disabled="client.isPending('chats.update')" @click="updateChat({ selected: false, decision: 'denied' })">拒绝此会话</button><button class="vs-button vs-ghost" type="button" :disabled="client.isPending('chats.update')" @click="updateChat({ selected: false, decision: 'revoked' })">撤销本地许可</button></div></div>
         <div class="vs-detail-block"><div class="vs-row-title"><div><strong>显示代回复标识</strong><p>获准自动回复末尾附上「由 Vesivo 代为回复」。</p></div><Toggle :model-value="selectedChat.marker" label="显示代回复标识" :disabled="client.busy" @update:model-value="updateChat({ marker: $event })" /></div><p class="vs-field-help">标识会进入最终正文、审批与去重核对，不会在发送后再改写。</p></div>
         <div class="vs-detail-block"><div class="vs-section-heading"><h2>自动执行策略</h2><button class="vs-text-action" type="button" :disabled="!selectedChat.selected || client.busy" @click="policyOpen = true">{{ selectedPolicy ? '审阅与调整' : '设置自动范围' }}<Icon name="chevron" /></button></div><span class="vs-chip neutral">{{ policyStatus }}</span><template v-if="selectedPolicy"><p class="vs-field-help">有效至 {{ formatTime(selectedPolicy.expiresAtMs) }} · 每次外部动作前重新核验。</p><p class="vs-field-help">{{ selectedActionSummary }}</p><div class="vs-usage-line"><span>模型回合 {{ selectedPolicy.usage.modelCalls }}/{{ selectedPolicy.budget.maxModelCalls }}</span><span>工具 {{ selectedPolicy.usage.toolCalls }}/{{ selectedPolicy.budget.maxToolCalls }}</span><span v-for="label in tokenUsageLabels(selectedPolicy.usage, selectedPolicy.budget.maxTokens)" :key="label">{{ label }}</span><span>外部动作 {{ selectedPolicy.usage.writes }}/{{ selectedPolicy.budget.maxWrites }}</span></div><div class="vs-form-actions"><button class="vs-button vs-ghost" type="button" :disabled="client.isPending('agent.policy.revoke')" @click="client.call('agent.policy.revoke', { policyId: selectedPolicy.policyId })">撤销自动策略</button></div></template><p v-else class="vs-field-help">默认关闭。为此会话单独批准动作、资料披露、模型传输、日历影响、期限和预算后，才能自主推进。</p></div>
         <div class="vs-detail-block"><div class="vs-section-heading"><h2>有限读取许可</h2><button class="vs-text-action" type="button" :disabled="!eligibleGrantChats.length || client.busy" @click="openGrant">批准读取范围<Icon name="plus" /></button></div><p class="vs-field-help">历史仅建立上下文基线。读取不会发送消息；重启、失败、取消和唤醒都不重置累计额度。消息分页及本应用重试计数；身份核对和官方组件内部交互不计入，此数字不是全部网络请求上限。</p><div v-for="grant in (client.snapshot?.readGrants ?? []).filter(g => g.chatIds.includes(selectedChat!.chatId))" :key="grant.grantId" class="vs-grant-card"><div class="vs-row-title"><strong>{{ activeGrant(grant) ? '已批准的有限读取' : '已结束或已撤销' }}</strong><button class="vs-text-action" type="button" :disabled="!activeGrant(grant) || client.isPending('reading.revoke')" @click="client.call('reading.revoke', { grantId: grant.grantId })">撤销</button></div><p>起点 {{ formatTime(grant.earliestReadSec * 1000) }}<br>到期 {{ formatTime(grant.expiresAtMs) }}</p><p>每会话最多 {{ grant.maxWindowsPerChat }} 窗 · 每窗 {{ grant.maxMessagesPerWindow }} 条 / {{ grant.maxRequestsPerWindow }} 次消息分页调用 · 间隔至少 {{ grant.minIntervalMs / 1000 }} 秒</p><div v-for="usage in grant.usage.filter(item => item.chatId === selectedChat!.chatId)" :key="usage.chatId" class="vs-grant-usage"><span>已用 {{ usage.windowsUsed }}/{{ grant.maxWindowsPerChat }} 窗，{{ usage.requestsUsed }} 次消息分页调用</span><button class="vs-button vs-button-small" type="button" :disabled="!client.feishuReady || !activeGrant(grant) || usage.windowsUsed >= grant.maxWindowsPerChat || client.snapshot?.runtime.paused || selectedChat.paused || client.isPending('reading.run')" @click="readWindow(grant, usage.chatId)">运行一个窗口</button></div></div><EmptyState v-if="!(client.snapshot?.readGrants ?? []).some(g => g.chatIds.includes(selectedChat!.chatId))" icon="shield" title="尚未批准消息读取" detail="选择会话不等于允许读取消息。请明确时间、窗口、消息分页调用和条数上限。" compact /></div>

@@ -1,0 +1,59 @@
+{
+  "schemaVersion": 1,
+  "phase": 4,
+  "scopeId": "phase4-self-signed-20261125",
+  "version": "1.0.0",
+  "buildNumber": "15",
+  "sourceCommit": "2e32847330581bd42d6d8e3eda9da1e0ad8ae539",
+  "sourceTree": "9ec00b5645df365e9038868ba048fe50d849e6b2",
+  "nativeSha256": "5b81e5d35a54fa6c902810086ad921200c02024e4c447f50879aa35d04bcb595",
+  "manifestSha256": "44a8415548ec8218cb5869335b08b602c746913ad1f56e6adf03a94fcbf7ff73",
+  "dmgSha256": "02e282d3b29a01137670e66d10b11fb5645a735aeaf0314023d8e289e8f95deb",
+  "actual": true,
+  "simulated": false,
+  "artifact": {
+    "path": ".local/phase4-self-signed/candidate-16/artifact.json",
+    "sha256": "86db6c629457819390a68811c1848ee7ff4d1d9df54936dde03b0cdb8168e917"
+  },
+  "caseId": "resources",
+  "status": "passed",
+  "sources": [
+    "signed_native"
+  ],
+  "scope": "Root actually started installed15 Native and trusted worker on the same owned data. About15/settings control presence and normal quit only; no new single-instance, CmdW or repeat-binary trial.",
+  "gui": {
+    "path": ".local/phase4-acceptance/owned-build15-upgrade/gui-observations.json",
+    "sha256": "ad8411b56fc6015a6c29de54a3f5878f55f65c7ff7e2b60d031a0826ced3b415"
+  },
+  "launch": {
+    "path": ".local/phase4-acceptance/owned-build15-upgrade/normal-launch.json",
+    "sha256": "d9d00cd59b3ea77eecbbc6fbb13b962d44800f168f12e3523751ca70b0d319b4"
+  },
+  "quit": {
+    "path": ".local/phase4-acceptance/owned-build15-upgrade/normal-quit.json",
+    "sha256": "17ce3f55a1ab4b901063d68e43550d5913a7c330fcdbeb1091c3e3f2f1ffdf2a"
+  },
+  "runtimeReview": {
+    "path": "evidence/phase4/native/build15-installed-runtime-review.json",
+    "sha256": "36d8a64fbf4f0c227f503cff7f43ee5dbd9034acaf50c8fe40dfc4ec2d256061"
+  },
+  "nativeCountAtLaunch": 1,
+  "workerCountAtLaunch": 1,
+  "nativePid": 57535,
+  "workerPid": 57564,
+  "workerGroup": 57564,
+  "explicitApprovedDataDirectory": true,
+  "additionalParentSandbox": false,
+  "manifestResourceCount": 27,
+  "workerSourceCount": 18,
+  "aboutExactText": "Vesivo Version 1.0.0 (15)",
+  "credentialControlVisible": true,
+  "credentialControlClicked": false,
+  "actualCredentialReadAcceptance": "not_run",
+  "newAuthFlows": 0,
+  "newIdentity": 0,
+  "newModels": 0,
+  "newTools": 0,
+  "newBusinessWrites": 0,
+  "aggregationAttribution": "C writes this source mapping as UI implementation author. Root GUI/OS/backup facts and existing A/B reviews retain their original attribution; C performs no new runtime or independent implementation acceptance."
+}

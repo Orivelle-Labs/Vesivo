@@ -101,7 +101,7 @@ export const useClientStore = defineStore('client', () => {
     if (isSnapshot(value) && (!snapshot.value || value.revision >= snapshot.value.revision)) snapshot.value = value;
   }
 
-  async function call<M extends ProductMethod>(method: M, params: MethodMap[M], options: { isCurrent?: () => boolean } = {}): Promise<unknown | undefined> {
+  async function call<M extends ProductMethod>(method: M, params: MethodMap[M], options: { isCurrent?: () => boolean; onRequestId?: (id: string) => void } = {}): Promise<unknown | undefined> {
     if (!nativeAvailable.value) {
       error.value = '请从 Vesivo macOS 客户端打开。浏览器中无法访问本机连接、模型密钥或数据。';
       return undefined;
@@ -109,12 +109,14 @@ export const useClientStore = defineStore('client', () => {
     const blocked = external.externalActionBlock(snapshot.value, method, params);
     if (blocked) { error.value = blocked; return undefined; }
     const requestId = crypto.randomUUID();
+    const credentialCommand = method === 'model.credential.check' || method === 'model.credential.cancel';
     const readsOnly = ['snapshot', 'connection.authDiagnostics', 'data.messages', 'data.operations', 'tasks.get', 'tasks.list', 'memory.list'].includes(method);
     const alias = snapshot.value?.connection.accountAlias;
     const accountBound = /^(agent\.|tasks\.|memory\.|approvals\.|documents\.)/.test(method);
     pending.value = [...pending.value, method];
     error.value = null;
     try {
+      options.onRequestId?.(requestId);
       const reply = await invoke<ProductReply>('vesivo_call', {
         request: { requestId, method, params, ...(!readsOnly && snapshot.value ? { expectedRevision: snapshot.value.revision } : {}) },
       });
@@ -133,10 +135,10 @@ export const useClientStore = defineStore('client', () => {
           ? codex ? 'Vesivo 的 Codex 独立登录需要重新核对，请在模型连接中操作。' : '模型凭据或访问权限需要核对，请检查模型设置。'
           // Model commands return static native messages, without provider diagnostics.
           : codex && (reply.error.kind === 'unsupported' || reply.error.kind === 'process') ? reply.error.message : errorMessages[reply.error.kind] ?? errorMessages.unknown;
-        if (reply.error.kind === 'conflict' && method !== 'connection.authDiagnostics') await refresh();
+        if (reply.error.kind === 'conflict' && method !== 'connection.authDiagnostics' && !credentialCommand) await refresh();
         return undefined;
       }
-      if (method !== 'connection.authDiagnostics') {
+      if (method !== 'connection.authDiagnostics' && !credentialCommand) {
         acceptSnapshot(reply.data);
         if (reply.data && typeof reply.data === 'object' && 'snapshot' in reply.data) acceptSnapshot(reply.data.snapshot);
       }

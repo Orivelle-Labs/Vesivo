@@ -15,6 +15,9 @@ use zeroize::Zeroizing;
 pub trait Vault: Send + Sync {
     fn set(&self, account: &str, key: &[u8]) -> NativeResult<()>;
     fn get(&self, account: &str) -> NativeResult<Vec<u8>>;
+    fn get_for_inference(&self, account: &str) -> NativeResult<Vec<u8>> {
+        self.get(account)
+    }
     fn get_optional(&self, account: &str) -> NativeResult<Option<Vec<u8>>> {
         self.get(account).map(Some)
     }
@@ -52,6 +55,10 @@ impl Vault for SystemVault {
                 "暂时无法访问已保存的模型密钥。请检查钥匙串授权，或在设置中重新保存密钥。",
             )
         })
+    }
+    fn get_for_inference(&self, account: &str) -> NativeResult<Vec<u8>> {
+        security_framework::passwords::get_generic_password(&self.service, account)
+            .map_err(|error| crate::agent_model::credential_security_error(error.code()))
     }
     fn get_optional(&self, account: &str) -> NativeResult<Option<Vec<u8>>> {
         match security_framework::passwords::get_generic_password(&self.service, account) {
@@ -386,8 +393,16 @@ impl ModelStore {
     pub(crate) fn inference_secret(
         &self,
         fingerprint: &str,
+        progress: &crate::agent_model::CredentialProgress,
+        check: impl Fn() -> NativeResult<()>,
     ) -> NativeResult<(Saved, Zeroizing<Vec<u8>>)> {
+        use crate::agent_model::CredentialStage;
+        progress.set(CredentialStage::GateWait);
         let _gate = self.secret_gate.lock().unwrap_or_else(|e| e.into_inner());
+        progress.set(CredentialStage::MetadataCheck);
+        // A cancelled/expired operation may have waited behind another Vault
+        // call. Recheck after acquiring the gate, before touching credentials.
+        check()?;
         if self.active_protocol()? != "openai-chat-completions" {
             return Err(NativeError::new(
                 "unsupported",
@@ -403,7 +418,15 @@ impl ModelStore {
         let saved = self
             .saved()?
             .ok_or_else(|| NativeError::new("validation", "请先保存模型配置。"))?;
-        let key = Zeroizing::new(self.vault.get(&saved.account)?);
+        check()?;
+        progress.set(CredentialStage::VaultCall);
+        let key = Zeroizing::new(
+            self.vault
+                .get_for_inference(&saved.account)
+                .map_err(crate::agent_model::credential_vault_error)?,
+        );
+        progress.set(CredentialStage::ResultFence);
+        check()?;
         Ok((saved, key))
     }
     pub fn claim(&self, request_id: &str, method: &str) -> NativeResult<()> {

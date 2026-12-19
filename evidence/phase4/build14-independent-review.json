@@ -1,0 +1,46 @@
+{
+  "schemaVersion": 1,
+  "phase": 4,
+  "scopeId": "phase4-self-signed-20261125",
+  "version": "1.0.0",
+  "buildNumber": "14",
+  "sourceCommit": "6eb5e7452583183f9c77bd80f6f512d110cafb84",
+  "sourceTree": "358179646b69ef2a4074c97048d74f397b441f8b",
+  "nativeSha256": "2f296556fbc57fd27d8e042daf247fb669e23d6217fbe12979b7808f0b9faa44",
+  "manifestSha256": "72833f273cf9a93c20a4822cd4708e3388ed066e577f422a802efcb9ece6ca2c",
+  "dmgSha256": "057595bd2af5c0d8b4212a70b3bdea39f2d8dc3f56be7d9949dc5fe2637031fd",
+  "actual": true,
+  "simulated": false,
+  "artifact": {
+    "path": ".local/phase4-self-signed/candidate-15/artifact.json",
+    "sha256": "f25ce43f19be5b88fa64b159e5f16d53a740fd12d1491044a4c8df7722be33c5"
+  },
+  "caseId": "independent_review",
+  "status": "passed",
+  "sources": [
+    "independent_source",
+    "independent_artifact"
+  ],
+  "nonAuthor": true,
+  "blockingOpen": 0,
+  "scope": "B reviewed C exact UI delta; A independently reviewed Root new artifact and saved execution/operators. A authored Native implementation is excluded; its unchanged prior delta review retains original scope.",
+  "uiNonAuthorReview": {
+    "path": "evidence/phase4/upgrade/follow-expiry-draft-review.json",
+    "sha256": "e76a9ea45975d524ff9e0513ae861eb00afa79bc1666edaa055e96302cbccd72"
+  },
+  "independentStaticReceipt": {
+    "path": "evidence/phase4/native/candidate-15-independent-static.json",
+    "sha256": "0b4cbdd876ca762a4996609fcfd826c43591ca916aadf075ab3baedb04e37188"
+  },
+  "runtimeReview": {
+    "path": "evidence/phase4/native/build14-installed-runtime-review.json",
+    "sha256": "3930532531f50380a1e5c687ee1fc45bb9d48fd3db9fdf822c83d29007f4b9fc"
+  },
+  "priorNativeBridgeDeltaReview": {
+    "path": "evidence/phase4/upgrade/api-credential-stage-independent-review.json",
+    "sha256": "107a84984431ceb2ee2d8135a107ee40745bb96233311d771a0e04dd8cc39b9b"
+  },
+  "unchangedNativeAndBridgeCodeVerified": true,
+  "ownNativeAuthorReviewExcluded": true,
+  "wholeGoalFinalReviewComplete": false
+}

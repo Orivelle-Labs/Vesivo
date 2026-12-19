@@ -1,0 +1,59 @@
+{
+  "schemaVersion": 1,
+  "phase": 4,
+  "kind": "limited_independent_root_artifact_review",
+  "status": "passed",
+  "blockingOpen": 0,
+  "nonAuthorForRootPackagingAndArtifactReview": true,
+  "nativeImplementationAuthor": true,
+  "independentNativeImplementationAcceptance": false,
+  "candidate": "candidate-16",
+  "buildNumber": "15",
+  "sourceCommit": "2e32847330581bd42d6d8e3eda9da1e0ad8ae539",
+  "sourceTree": "9ec00b5645df365e9038868ba048fe50d849e6b2",
+  "nativeSha256": "5b81e5d35a54fa6c902810086ad921200c02024e4c447f50879aa35d04bcb595",
+  "manifestSha256": "44a8415548ec8218cb5869335b08b602c746913ad1f56e6adf03a94fcbf7ff73",
+  "dmgSha256": "02e282d3b29a01137670e66d10b11fb5645a735aeaf0314023d8e289e8f95deb",
+  "artifactReceiptSha256": "86db6c629457819390a68811c1848ee7ff4d1d9df54936dde03b0cdb8168e917",
+  "rootBuildCompletionReceipt": {
+    "path": ".local/phase4-acceptance/build15-build-completion.json",
+    "sha256": "018715d42d7ee2716f9dbcf02fd6385a0e89aa6d987422bcaee8717b5285273b",
+    "attribution": "Root build exit0, temporary-signing cleanup, strict-after-cleanup and build-smoke metadata only; not rerun by A"
+  },
+  "staticReceipt": {
+    "path": "evidence/phase4/native/candidate-16-independent-static.json",
+    "sha256": "f92d68d0173edec6e62e0b65f61b7fc11f7b4f4316167396f3d29e041d3f5d44"
+  },
+  "counts": {
+    "appFiles": 34,
+    "appDirectories": 16,
+    "resources": 27,
+    "frozenWorkerSources": 18,
+    "actualStrictSignatures": 4,
+    "readOnlyAttach": 1,
+    "detach": 1,
+    "ownedMountsAfter": 0
+  },
+  "firstActualInspectionFailure": null,
+  "notPerformed": [
+    "candidate App/Node/CLI/SDK execution",
+    "GUI or installation",
+    "login, real credential-read or model request",
+    "real data or model Keychain-item query",
+    "private signing-identity read",
+    "signing/repacking or host configuration changes",
+    "old candidate or source-test reruns"
+  ],
+  "distribution": "Self-signed only; Root Gatekeeper exit3 accepted=false retained, no notarization/public release claim",
+  "privateEvidence": {
+    "directory": ".local/candidate-16-independent-review",
+    "sha256": {
+      "inspect.mjs": "3d174fcf6574ecf4b7851b7f5fdd5e711ad156d3b0f70b06ddedffbd054b52a3",
+      "actual.json": "38d5167b5cecdb75cb93d54870273468358f3bc583cb29c27a648e9749d64a08",
+      "cleanup.json": "a470d99276f48b5826a238cb076c2b02a4cab6def35ff09b137d76f426e31b7b",
+      "command-observations.json": "674503d999f274d1e3778c271ca81cfb93d12bc6bc9fd9ddb752fd95c2802b67",
+      "inspection-first.log": "37c4618af96ea2bdf82aba7da51d638f4529a88802e47f6eeb3e7d4df6739bac",
+      "inspection-execution.json": "828120a3c7525c9a86a198439d29077e59b0c6440972970ca09f3ab11a4e02c3"
+    }
+  }
+}

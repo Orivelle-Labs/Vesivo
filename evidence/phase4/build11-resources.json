@@ -1,0 +1,63 @@
+{
+  "schemaVersion": 1,
+  "phase": 4,
+  "scopeId": "phase4-self-signed-20261125",
+  "sourceCommit": "8457df840b5483b4ed8786fa781dbbeb0e2900c5",
+  "sourceTree": "8d3f9d5bf82756b0a5c4f6a3d912e9c505e6d2a1",
+  "version": "1.0.0",
+  "buildNumber": "11",
+  "nativeSha256": "2134fbd19df4c4ee5ff047227ef9e22773c1597d4f9fd61b100aff30982e3819",
+  "manifestSha256": "a0931a4dc65a3c002812e9ed6a000e1a9c94619a0b6942b8b1a1dd59490e54a8",
+  "dmgSha256": "9374e866447ce8c48e21b620eb388a49718d717ffb1f6b2c4b17a9d829e3a4a4",
+  "actual": true,
+  "simulated": false,
+  "artifact": {
+    "path": ".local/phase4-self-signed/candidate-12/artifact.json",
+    "sha256": "5b3ae5b65c19765102a58439a63c7b6cb99da44ba0c45b7513fb9aba1454947f"
+  },
+  "caseId": "resources",
+  "status": "passed",
+  "sources": [
+    "signed_native"
+  ],
+  "installedFromFinalDmg": true,
+  "strictStagedAppInventoryEqualsSeal": true,
+  "manifestResourceCount": 27,
+  "manifestWorkerSourceCount": 18,
+  "nativeCount": 1,
+  "workerCount": 1,
+  "normalLaunch": {
+    "path": ".local/phase4-acceptance/owned-build11-upgrade/normal-launch.json",
+    "sha256": "041b02ff7ce0f3fa773582b6efc0cce3bfd524b9470e79df80773cc8dbbf8943"
+  },
+  "guiObservation": {
+    "path": ".local/phase4-acceptance/owned-build11-upgrade/gui-observation.json",
+    "sha256": "efa3d1b10fdf402787a64c4e1d2f4e3fbed37e80d53fda0076f2044f8d7a87c7"
+  },
+  "normalQuit": {
+    "path": ".local/phase4-acceptance/owned-build11-upgrade/normal-quit.json",
+    "sha256": "0649106c6da8335c3ba39146ee1f68966b1171b6df2b8e73031070bfcd43e215"
+  },
+  "guiClientReadinessProven": true,
+  "authenticationOrLiveModelProven": false,
+  "wholeCasePassClaimed": true,
+  "summary": {
+    "databaseCount": 3,
+    "tableCount": 33,
+    "paused": true,
+    "agentEnabled": false,
+    "identityState": "unverified",
+    "policyUnknownFrozenTokens": 11200,
+    "taskCount": 2,
+    "modelCallCount": 1
+  },
+  "independentStaticReceipt": {
+    "path": "evidence/phase4/ui/candidate-12-independent-static.json",
+    "sha256": "0bff8907f63f9ed370e837bd2ad5535a6d8e35c668e227057cbe9b08fcd52998"
+  },
+  "installedSavedConsistencyReview": {
+    "path": "evidence/phase4/native/build11-installed-runtime-review.json",
+    "sha256": "a189cf4c705965f308ee42f5cb612ff511b9b9e2f8f79305977142386854bb08"
+  },
+  "scope": "Closed local installation interval before new real setup and API attempt"
+}

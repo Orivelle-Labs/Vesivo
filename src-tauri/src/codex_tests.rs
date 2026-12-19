@@ -77,6 +77,7 @@ impl Fixture {
         )
         .unwrap();
         let mut runtime = CodexRuntime::new(root.clone());
+        runtime.policy = crate::codex_owned::PolicyGuard::unmanaged_fixture();
         runtime.fixture = Some((executable, home));
         Self {
             root,
@@ -385,7 +386,11 @@ async fn planner_low_effort_binds_legacy_configuration_proofs_and_model_fingerpr
     // The existing public wrapper gives cancellation precedence to a changed
     // fingerprint after the await; do not change that priority for this profile.
     assert_eq!(
-        store.infer(old_request, || true).await.unwrap_err().kind,
+        Arc::new(store)
+            .infer(old_request, || true)
+            .await
+            .unwrap_err()
+            .kind,
         "process"
     );
     assert_eq!(
@@ -547,7 +552,10 @@ fn quarantine_does_not_follow_confirmed_success_cancel_or_partial_setup_or_revok
     assert!(f.runtime.inspect(INSTALLATION).is_err());
     assert_eq!(before, store.internal_metadata().unwrap());
     assert_eq!(
-        &*store.inference_secret(&fingerprint).unwrap().1,
+        &*store
+            .inference_secret(&fingerprint, &Default::default(), || Ok(()))
+            .unwrap()
+            .1,
         b"memory-only-private-api-key"
     );
     f.assert_reaped();

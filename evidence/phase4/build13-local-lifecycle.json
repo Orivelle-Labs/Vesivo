@@ -1,0 +1,73 @@
+{
+  "schemaVersion": 1,
+  "phase": 4,
+  "scopeId": "phase4-self-signed-20261125",
+  "sourceCommit": "a3a5414f6eea7b91171b1ff335f480d89d5db18b",
+  "sourceTree": "55c43912c9e22a8012379394776b1391a732b140",
+  "version": "1.0.0",
+  "buildNumber": "13",
+  "nativeSha256": "2998cdcb6f6079f04c51297aa102e6261629d78b096c9a7e5d93eb4c689a4209",
+  "manifestSha256": "1c33ce0aab986b5ae4d21f1ce2d74bae51354d4f8284ed7c29c8a3f14fa1c5ca",
+  "dmgSha256": "0c712127509dfcdd78707b7e8fd145f79330de5780f1533e310fcfff1fe6a1a2",
+  "actual": true,
+  "simulated": false,
+  "artifact": {
+    "path": ".local/phase4-self-signed/candidate-14/artifact.json",
+    "sha256": "07e44ffd44e491ff6b081995fa5c469ce3331a061c78c625347db93a7934bb6a"
+  },
+  "status": "single_instance_closed_window_binary_restore_normal_quit_subset_only",
+  "sources": [
+    "real_macos",
+    "signed_native"
+  ],
+  "launch": {
+    "path": ".local/phase4-acceptance/owned-build13-upgrade/normal-launch.json",
+    "sha256": "af9376d0ef9a5d6743a7a50aa97bfc15a5a4cfbe042e4fd9ed1f1ce76a74b303"
+  },
+  "gui": {
+    "path": ".local/phase4-acceptance/owned-build13-upgrade/gui-observation.json",
+    "sha256": "c2c3cca9fcf67d25e810c516f1ba2b92b5639db5682f0be87523d3caa56fa26e"
+  },
+  "normalQuit": {
+    "path": ".local/phase4-acceptance/owned-build13-upgrade/normal-quit.json",
+    "sha256": "60d821e45d1b67a2ab8e64f7e2f38573b19136370d573015ead12d95b761428d"
+  },
+  "postDataComparison": {
+    "path": ".local/phase4-acceptance/owned-build13-upgrade/comparison.json",
+    "sha256": "721634d7de0cebc49891ed8c1a07ae3efd4aed6c9f4e35f5af36e5998dd0722f"
+  },
+  "independentSavedReview": {
+    "path": "evidence/phase4/native/build13-installed-runtime-review.json",
+    "sha256": "783f67b8260277aeac31f935da8187bc2a19052cfefc7680d68b71837f2b51e7"
+  },
+  "singleObservedNativeAndWorker": true,
+  "repeatedBinarySingleInstanceTest": true,
+  "closedWindowResidentTest": true,
+  "actualTrayMenuRestore": false,
+  "realSleepWake": false,
+  "wholeLifecycleProven": false,
+  "paused": true,
+  "agentEnabled": false,
+  "allFiveTasksCancelled": true,
+  "allPoliciesAndEightReadGrantsRevoked": true,
+  "groupPaused": true,
+  "modelCount": 4,
+  "unknownFrozenTokens": 46165,
+  "priorSubsetReceipt": {
+    "path": "evidence/phase4/history/build13-before-window-lifecycle.json",
+    "sha256": "1fa8cdf10bff42fb55820e522210decc949275f54219c64b453dd32399ea0c00"
+  },
+  "windowChecks": {
+    "path": "evidence/phase4/build13-window-lifecycle.json",
+    "sha256": "9d84857c6dd880ee3712a6e19f35a9f85f31a5a491b0287b0983ba602c70774b"
+  },
+  "independentWindowSavedReview": {
+    "path": "evidence/phase4/upgrade/build13-window-lifecycle-review.json",
+    "sha256": "911201e99f5c5caa3025eb469b85deeb27ae998bcd0952e1e0af85afa73e32a6"
+  },
+  "repeatedBinaryWindowRestore": true,
+  "latestNormalQuit": {
+    "path": ".local/phase4-acceptance/build13-idle-lifecycle-01/normal-quit.json",
+    "sha256": "82e144e09c90a2f81ef309e2184c167aabfb0771dc4f74c1f9548575b5a0a488"
+  }
+}
