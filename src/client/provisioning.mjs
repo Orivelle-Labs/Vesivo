@@ -42,7 +42,7 @@ export class Provisioner {
   if(pending.stage==='begin_started')issue('unknown');
   if(pending.stage==='awaiting_browser'){
    if(!officialAuthorizationURL(pending.url)||!goodString(pending.deviceCode,8192)||!Number.isSafeInteger(pending.expiresAtMs))issue('protocol');
-   if(pending.expiresAtMs<=this.now())issue('expired');onUrl(pending.url);
+   if(pending.expiresAtMs<=this.now())issue('expired');onUrl(pending.url,pending.expiresAtMs);
    let first=true;
    while(pending.stage==='awaiting_browser'){
     abort(signal);if(!first)await this.sleep(pending.intervalSec*1000,undefined,{signal});first=false;abort(signal);if(this.now()>=pending.expiresAtMs)issue('expired');
