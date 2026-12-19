@@ -35,7 +35,10 @@ onBeforeUnmount(() => { systemTheme.removeEventListener('change', applyAppearanc
     <div class="vs-window">
       <aside class="vs-sidebar">
         <div class="vs-traffic" data-tauri-drag-region aria-hidden="true"></div>
-        <div class="vs-brand" data-tauri-drag-region><span class="vs-brand-symbol"><Icon name="waypoints" /></span><span>Vesivo</span></div>
+        <div class="vs-brand" data-tauri-drag-region>
+          <img class="vs-brand-symbol" src="./assets/vesivo-mark.svg" alt="" draggable="false" />
+          <span>Vesivo</span>
+        </div>
         <nav class="vs-nav" aria-label="主导航">
           <RouterLink v-for="item in routes" :key="item.name" :to="item.path" class="vs-nav-item" :class="{ 'is-active': route.name === item.name }" :aria-current="route.name === item.name ? 'page' : undefined"><Icon :name="item.icon" /><span>{{ item.label }}</span><span v-if="item.name === 'conversations' && client.queue.count" class="vs-nav-count">{{ client.queue.count }}</span><span v-if="item.name === 'tasks'" class="vs-nav-count">{{ client.snapshot?.agent.overview?.openCount ?? client.snapshot?.data.workCount ?? 0 }}</span></RouterLink>
         </nav>

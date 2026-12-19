@@ -18,7 +18,7 @@ defineProps<{state:'start'|'wait'|'confirm'|'restore'}>();
  </svg>
  <div v-if="state==='confirm'" class="portrait"><ConversationAvatar seed="owner" :size="72"/><span><img :src="plane" alt="" class="plane"/></span></div>
  <div v-else-if="state==='wait'" class="auth-window"><div class="screen"><i/><i/><i/><div><img :src="plane" alt="" class="plane"/></div></div><span><Icon name="clock"/></span></div>
- <div v-else class="bridge"><div class="tile mark"><Icon name="waypoints"/></div>
+ <div v-else class="bridge"><div class="tile"><img src="../assets/vesivo-mark.svg" alt="" class="mark"/></div>
   <div class="dots"><b/><b/><b/></div><div class="tile"><img :src="plane" alt="" class="plane"/></div></div>
  </div>
 </template>

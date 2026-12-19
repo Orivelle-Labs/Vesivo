@@ -17,7 +17,7 @@
   "bundle": {
     "active": true,
     "targets": ["app"],
-    "icon": ["icons/Vesivo.icns", "icons/icon-1024.png"],
+    "icon": ["icons/Vesivo.icns", "icons/icon.png"],
     "resources": {"resources/":"resources/"},
     "macOS": {"minimumSystemVersion":"15.0","bundleVersion":"48","hardenedRuntime":true,"entitlements":"entitlements/main.plist"}
   }

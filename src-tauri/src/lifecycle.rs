@@ -6,7 +6,6 @@ use serde_json::json;
 use std::sync::atomic::Ordering;
 use tauri::{
     Manager,
-    image::Image,
     menu::{CheckMenuItem, Menu, MenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
 };
@@ -38,23 +37,8 @@ pub fn setup_tray(app: &tauri::AppHandle) -> tauri::Result<()> {
     let quit = MenuItem::with_id(app, "quit", "退出 Vesivo", true, Some("CmdOrCtrl+Q"))?;
     let menu = Menu::with_items(app, &[&show, &pause, &quit])?;
     app.manage(PauseMenu(pause));
-    let mut rgba = vec![0u8; 22 * 22 * 4];
-    // Code-native version of the approved connection-node symbol, suitable as a template icon.
-    for y in 0i32..22 {
-        for x in 0i32..22 {
-            let dot = [(5, 5), (16, 5), (5, 16), (16, 16), (11, 11)]
-                .iter()
-                .any(|(a, b)| (x - a).pow(2) + (y - b).pow(2) <= 4);
-            let line = (x - y).abs() <= 1 && (5..=16).contains(&x)
-                || (x + y - 21).abs() <= 1 && (5..=16).contains(&x);
-            if dot || line {
-                let i = (y as usize * 22 + x as usize) * 4;
-                rgba[i..i + 4].copy_from_slice(&[55, 90, 125, 255]);
-            }
-        }
-    }
     TrayIconBuilder::with_id("vesivo")
-        .icon(Image::new_owned(rgba, 22, 22))
+        .icon(tauri::include_image!("icons/tray-template@2x.png"))
         .icon_as_template(true)
         .tooltip("Vesivo · 个人代理")
         .menu(&menu)
