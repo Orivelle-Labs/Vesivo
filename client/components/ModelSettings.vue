@@ -161,8 +161,15 @@ async function saveApi() {
 async function saveCodex() {
   const proof = inspection.value;
   if (!saveCodexAllowed.value || !proof?.inspectionId) return;
+  const previous = codexConfig.value?.fingerprint;
   const result = await client.call('model.saveCodex', { inspectionId: proof.inspectionId, model: codexModel.value, acceptLocalInstructions: true });
-  if (result) { client.notify('Codex 配置和规则已保存，请重新审阅旧策略。'); clearInspection(); await client.refresh(); }
+  if (result) {
+    clearInspection();
+    await client.refresh();
+    client.notify(previous && previous === codexConfig.value?.fingerprint
+      ? 'Codex 已核对，原策略不变。'
+      : 'Codex 已保存，请重新审阅旧策略。');
+  }
 }
 function openDialog(next: 'test' | 'delete') { if (next === 'delete') resetCredentialCheck(); dialog.value = next; testConsent.value = false; testFingerprint.value = saved.value?.fingerprint ?? ''; }
 function closeDialog(open: boolean) { if (!open) { guard.invalidate(); dialog.value = null; testConsent.value = false; } }

@@ -2,17 +2,17 @@ import { createApp } from 'vue';
 import { createPinia } from 'pinia';
 import { createRouter, createWebHashHistory } from 'vue-router';
 import App from './App.vue';
-import OverviewPage from './pages/OverviewPage.vue';
 import ConversationsPage from './pages/ConversationsPage.vue';
 import TasksPage from './pages/TasksPage.vue';
 import MemoryPage from './pages/MemoryPage.vue';
 import SettingsPage from './pages/SettingsPage.vue';
 import './style.css';
+import './conversations.css';
 
 const router = createRouter({
   history: createWebHashHistory(),
   routes: [
-    { path: '/', name: 'overview', component: OverviewPage, meta: { title: '代理概览' } },
+    { path: '/', redirect: '/conversations' },
     { path: '/conversations', name: 'conversations', component: ConversationsPage, meta: { title: '会话' } },
     { path: '/tasks', name: 'tasks', component: TasksPage, meta: { title: '任务' } },
     { path: '/memory', name: 'memory', component: MemoryPage, meta: { title: '记忆' } },

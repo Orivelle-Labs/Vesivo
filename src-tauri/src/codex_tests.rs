@@ -593,11 +593,11 @@ fn quarantine_discards_an_inflight_buffered_tool_plan_and_prevents_further_spawn
 }
 
 #[test]
-fn alpha13_2_wire_requires_exact_version_and_explicit_daybreak_opt_out() {
+fn codex_178_alpha5_wire_requires_exact_version_and_explicit_daybreak_opt_out() {
     let f = Fixture::new("tool");
     let saved = f.saved();
     let mut previous_version = saved.clone();
-    previous_version.version = "0.171.0-alpha.13".into();
+    previous_version.version = "0.171.0-alpha.13.2".into();
     let before = f.records().len();
     assert!(f.runtime.verify(&previous_version).is_err());
     assert_eq!(
@@ -1616,6 +1616,49 @@ fn transcript_json_escapes_legacy_mentions_without_changing_any_original_text() 
     assert!(!raw.contains('$') && !raw.contains('@') && !raw.contains('/'));
 }
 #[test]
+fn unchanged_codex_recheck_preserves_binding_only_after_fresh_proof() {
+    let f = Fixture::new("final");
+    let original = f.codex_store().fingerprint().unwrap().unwrap();
+    *f.runtime.ready.lock().unwrap() = None;
+    let mut store = ModelStore::open_with_vault(
+        &f.root.join("native.sqlite"),
+        Arc::new(MemoryVault::default()),
+    )
+    .unwrap();
+    store.codex = f.runtime.clone();
+    let save = |proof: &str| {
+        store.save_codex(CodexSave {
+            inspection_id: proof.into(),
+            model: "gpt-fixture".into(),
+            accept_local_instructions: true,
+        })
+    };
+    let inspect = || {
+        store.inspect_codex(CodexInspect {
+            installation_id: INSTALLATION.into(),
+            confirm_local_access: true,
+        })
+        .unwrap()
+    };
+    assert_eq!(store.metadata().unwrap()["ready"], false);
+    let inspection = inspect();
+    let proof = inspection["inspectionId"].as_str().unwrap();
+    assert_eq!(store.metadata().unwrap()["ready"], false);
+    save(proof).unwrap();
+    assert_eq!(store.metadata().unwrap()["ready"], true);
+    assert_eq!(store.fingerprint().unwrap().unwrap(), original);
+    assert!(save(proof).is_err(), "proof must remain single-use");
+
+    store.invalidate_codex_configuration().unwrap();
+    let rotated = store.fingerprint().unwrap().unwrap();
+    assert_ne!(rotated, original);
+    assert_eq!(store.metadata().unwrap()["ready"], false);
+    save(inspect()["inspectionId"].as_str().unwrap()).unwrap();
+    assert_eq!(store.fingerprint().unwrap().unwrap(), rotated);
+    assert!(!f.records().iter().any(|r| r["request"]["method"] == "turn/start"));
+}
+
+#[test]
 fn codex_switch_preserves_inactive_api_secret_and_restart_requires_fresh_inspection() {
     let f = Fixture::new("final");
     let vault = Arc::new(MemoryVault::default());
@@ -1830,7 +1873,7 @@ if(process.argv.includes('--print-startup-config')){
  }
  fs.appendFileSync(root+'/requests.jsonl',JSON.stringify({pid:process.pid,request:{method:'startup/check',catalogContract}})+'\n');
  if(scenario==='process-eof:startup')process.exit(2);
- emit(catalogContract==='rejected'?{error:{message:'pinned catalog instruction contract'}}:scenario==='startup-error'?{error:{message:'private-stage-marker'}}:{appServerVersion:scenario==='wrong-version'?'0.172.0':scenario==='startup-previous-version'?'0.171.0-alpha.13':scenario==='startup-near-version'?'0.171.0-alpha.13.20':'0.171.0-alpha.13.2',configRequirements:{requirements:scenario==='startup-requirements-shape'?[]:scenario==='managed-startup'?{featureRequirements:{plugins:true}}:null}});process.exit(0);
+ emit(catalogContract==='rejected'?{error:{message:'pinned catalog instruction contract'}}:scenario==='startup-error'?{error:{message:'private-stage-marker'}}:{appServerVersion:scenario==='wrong-version'?'0.172.0':scenario==='startup-previous-version'?'0.171.0-alpha.13.2':scenario==='startup-near-version'?'0.178.0-alpha.50':'0.178.0-alpha.5',configRequirements:{requirements:scenario==='startup-requirements-shape'?[]:scenario==='managed-startup'?{featureRequirements:{plugins:true}}:null}});process.exit(0);
 }
 const notify=(method,params)=>emit({method,params});const thread='thread_fixture',turn='turn_fixture';
 const usage=scenario==='missing-usage'?null:scenario==='contradictory-usage'?{inputTokens:10,outputTokens:4,totalTokens:0}:{inputTokens:10,outputTokens:4,totalTokens:14};
@@ -1848,7 +1891,7 @@ if(scenario==='process-eof:'+r.method)process.exit(2);
 if(scenario==='process-hang:'+r.method)return;
 if(scenario==='rpc-error:'+r.method){emit({id:r.id,error:{code:-32602,message:'private-protocol-marker'}});return;}
 switch(r.method){
-case 'initialize':result(r,{userAgent:scenario==='initialize-agent-missing'?{private:'private-stage-marker'}:'codex_fixture/'+(scenario==='initialize-version'?'0.172.0':scenario==='initialize-previous-version'?'0.171.0-alpha.13':scenario==='initialize-near-version'?'0.171.0-alpha.13.20':'0.171.0-alpha.13.2')});break;
+case 'initialize':result(r,{userAgent:scenario==='initialize-agent-missing'?{private:'private-stage-marker'}:'codex_fixture/'+(scenario==='initialize-version'?'0.172.0':scenario==='initialize-previous-version'?'0.171.0-alpha.13.2':scenario==='initialize-near-version'?'0.178.0-alpha.50':'0.178.0-alpha.5')});break;
 case 'initialized':break;
 case 'account/login/start':{
  if(r.params.type==='chatgptAuthTokens'){

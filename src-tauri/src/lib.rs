@@ -488,6 +488,7 @@ async fn vesivo_call(
         "agent.policy.save",
         "agent.policy.default",
         "agent.policy.inherit",
+        "reading.inbox",
         "reading.grant",
         "reading.revoke",
         "chats.update",
@@ -510,6 +511,7 @@ async fn vesivo_call(
     }
     if s.sleeping.load(Ordering::SeqCst)
         && [
+            "reading.inbox",
             "reading.run",
             "model.test",
             "model.credential.check",

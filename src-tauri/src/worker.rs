@@ -921,6 +921,15 @@ impl Worker {
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap_or_default()
             .as_millis() as u64;
+        // A scheduled summary may run during a per-chat handoff. It has
+        // exactly the read-only placeholder schema and no execution loop.
+        let learning = s["agent"]["learning"]["enabled"] == true
+            && s["agent"]["learning"]["modelFingerprint"] == r.model_fingerprint
+            && r.tools.len() == 1 && r.tools[0].name == "memory_search"
+            && s["agent"]["tasks"].as_array().is_some_and(|tasks| tasks.iter().any(|t|
+                t["taskId"] == r.task_id && t["learning"]["generation"] == s["agent"]["learning"]["generation"]
+                && t["learning"]["generation"].is_string()
+                && t["learning"]["modelFingerprint"] == r.model_fingerprint));
         independent_profile(&s)
             && secure_dpop(&s)
             && s["runtime"]["paused"] == false
@@ -937,7 +946,7 @@ impl Worker {
                         && p["enabled"] == true
                         && p["revoked"] == false
                         && p["readBlocked"] != true
-                        && p["takenOver"] == false
+                        && (p["takenOver"] == false || learning)
                         && p["modelConsent"] == true
                         && p["modelFingerprint"] == r.model_fingerprint
                         && p["expiresAtMs"].as_u64().is_some_and(|x| x > now)
@@ -956,7 +965,7 @@ impl Worker {
                     c["chatId"] == r.chat_id
                         && c["selected"] == true
                         && c["paused"] == false
-                        && c["takenOver"] != true
+                        && (c["takenOver"] != true || learning)
                         && c["selectable"] == true
                         && c["decision"] == "allowed"
                         && (c["expiresAtMs"].is_null()
@@ -2169,6 +2178,26 @@ mod tests {
             *w.model_context.lock().unwrap() = s;
             assert!(!w.model_allowed(&r), "context accepted {path}");
         }
+        *w.model_context.lock().unwrap() = snapshot.clone();
+        let mut studying = snapshot.clone();
+        studying["agent"]["policies"][0]["takenOver"] = json!(true);
+        studying["chats"][0]["takenOver"] = json!(true);
+        let mut analysis = r.clone();
+        analysis.tools = vec![crate::agent_model::Tool {
+            name: "memory_search".into(),
+            description: "read only".into(),
+            parameters: json!({}),
+        }];
+        studying["agent"]["learning"] = json!({"generation":"study","enabled":true,"modelFingerprint":r.model_fingerprint});
+        studying["agent"]["tasks"][0]["learning"] = json!({"generation":"study","modelFingerprint":r.model_fingerprint});
+        *w.model_context.lock().unwrap() = studying.clone();
+        assert!(w.model_allowed(&analysis));
+        analysis.tools[0].name = "messages_reply".into();
+        assert!(!w.model_allowed(&analysis));
+        analysis.tools[0].name = "memory_search".into();
+        studying["agent"]["enabled"] = json!(false);
+        *w.model_context.lock().unwrap() = studying;
+        assert!(!w.model_allowed(&analysis));
         *w.model_context.lock().unwrap() = snapshot.clone();
         let mut older = snapshot.clone();
         older["revision"] = json!(0);

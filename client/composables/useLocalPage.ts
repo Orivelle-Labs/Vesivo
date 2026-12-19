@@ -2,7 +2,7 @@ import { onBeforeUnmount, ref, shallowRef, watch } from 'vue';
 import { useClientStore } from '../stores/client';
 
 /** Local-only pages. Neither a delayed account response nor deleted bodies can repopulate a page. */
-export function useLocalPage<T>(method: 'tasks.list' | 'memory.list', key: 'tasks' | 'memories', count: 'taskCount' | 'memoryCount', limit = 25) {
+export function useLocalPage<T>(method: 'tasks.work' | 'tasks.list' | 'memory.list', key: 'tasks' | 'memories', count: 'workCount' | 'taskCount' | 'memoryCount', limit = 25) {
   const client = useClientStore();
   const items = shallowRef<T[]>([]), offset = ref(0), total = ref(0), loaded = ref(false), loading = ref(false);
   let generation = 0, stopped = false;

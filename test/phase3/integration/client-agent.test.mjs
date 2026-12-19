@@ -27,7 +27,7 @@ async function harness(t,chatId=syntheticChats[0].chatId,{defaults=false}={}){
  await call('agent.policy.save',{chatId,enabled:true,expiresAtMs:clock+3000000,readGrantId:grant.grantId,modelConsent:true,actions:['reply','search_documents','create_tasks','follow_up','calendar_read','calendar_create','calendar_invite'],documentIds:[DOC],documentSources:{[DOC]:SOURCE},disclosureDocumentIds:[DOC],calendarId:CAL,attendeeIds:['ou_fixture_peer'],budget:{...DEFAULT_BUDGET,maxTokens:200000,activeHoursStart:0,activeHoursEnd:24}});
  await call('agent.configure',{enabled:true});await service.agent.settle();}
  const tick=async()=>{service.agent.kick();await service.agent.settle();};
- const add=async(id,text)=>{clock+=2000;fixture.state.records.push(syntheticMessage({id,chatId,atMs:clock-500,text}));await tick();};
+ const add=async(id,text)=>{clock+=2000;fixture.state.records.push({...syntheticMessage({id,chatId,atMs:clock-500,text}),mentionOpenIds:['ou_fixture_owner']});await tick();};
  return{get service(){return service;},call,connect,queue,models,effects,fixture,agentAdapter,add,tick,now:()=>clock,advance:ms=>{clock+=ms;},reopen:async()=>{await service.shutdown();service=new ClientService(options);}};
 }
 test('excluding a chat freezes pending work and revokes policy and read access even when re-included', async t => {

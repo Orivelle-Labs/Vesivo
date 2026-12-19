@@ -4,6 +4,13 @@
  * Source SHA-256: fde878a4f7aebe548b071eaaf343d898f66d275e93970abe95d8ca5fda290b51
  */
 export const iconNodes: Record<string, Array<[string, Record<string,string|number>]>> = {
+  book: [["rect",{"x":"4","y":"3","width":"16","height":"18","rx":"2.4"}], ["path",{"d":"M2 7h4m-4 5h4m-4 5h4M9.6 16.3a3.4 3.4 0 0 1 6.8 0"}], ["circle",{"cx":"13","cy":"9","r":"2.2"}]],
+  more: [["circle",{"fill":"currentColor","cx":"5","cy":"12","r":"1"}], ["circle",{"fill":"currentColor","cx":"12","cy":"12","r":"1"}], ["circle",{"fill":"currentColor","cx":"19","cy":"12","r":"1"}]],
+  reply: [["path",{"d":"m9 5-7 7 7 7M3 12h10q8 0 8 8"}]],
+  decision: [["circle",{"cx":"12","cy":"12","r":"9"}], ["path",{"d":"M9.5 9a2.5 2.5 0 1 1 4.3 1.7C12.5 12 12 12 12 13.5M12 16.7h.01"}]],
+  addTask: [["path",{"d":"M20 11V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2h7M7 11l3 3 5-6m3 7v7m-3.5-3.5h7"}]],
+  plane: [["path",{"d":"M21 3 3 10.5q-.7.3 0 .7l7.5 2.6 2.7 7.3q.2.7.6 0L21 3Zm0 0L10.5 13.8"}]],
+  spark: [["path",{"fill":"currentColor","stroke-width":".5","d":"M10 3q1 9 9 10-8 1-9 10-1-9-9-10 8-1 9-10Zm9-2q.5 4 4 4.5-3.5.5-4 5-.5-4.5-4-5Q18.5 5 19 1Z"}]],
   "waypoints": [
     [
       "path",

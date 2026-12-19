@@ -18,7 +18,7 @@ mod real_bootstrap_regression {
         let started=Instant::now();
         let outcome=(|| {
             readonly_inspection_trace::event(readonly_inspection_trace::Stage::InitialCodePin,false);
-            if hash_binary(&runtime.executable(INSTALLATION)?)?!="e1c3d034b7fd295d160d6ab412357f9c54241c8ed7a2a861f4730b8a4dd88ddb" {return Err(changed());}
+            if hash_binary(&runtime.executable(INSTALLATION)?)?!="3b5d27fa797887349bf144e55dfcd1529edb0aee72f073d0f0ec1afacc7a8b56" {return Err(changed());}
             readonly_inspection_trace::event(readonly_inspection_trace::Stage::InitialCodePin,true);
             runtime.inspect(INSTALLATION) // exactly one production inspection; no verify/run/save
         })();
@@ -51,6 +51,45 @@ mod real_bootstrap_regression {
         file.write_all(&serde_json::to_vec_pretty(&result).unwrap()).unwrap();file.sync_all().unwrap();
         println!("{}",result);
         assert!(passed,"read-only inspection requirements not satisfied; safe result preserved");
+    }
+
+    #[test]
+    #[ignore = "one authorized inference for a synthetic reply, no Feishu adapter or dispatch"]
+    fn real_codex_inbox_draft_only() {
+        assert_eq!(std::env::var("VESIVO_INBOX_DRAFT_PROBE").as_deref(), Ok("1"));
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../.local/codex-inbox-probe")
+            .join(uuid::Uuid::new_v4().to_string());
+        fs::create_dir_all(&root).unwrap();
+        fs::set_permissions(&root, fs::Permissions::from_mode(0o700)).unwrap();
+        let runtime = CodexRuntime::new(fs::canonicalize(root).unwrap());
+        let info = runtime.inspect(INSTALLATION).unwrap();
+        let models = info["models"].as_array().unwrap();
+        let model = models.iter().find(|v| v["isDefault"] == true).unwrap_or(&models[0]);
+        let id = model["id"].as_str().unwrap();
+        println!("Default model {id}");
+        let saved = runtime.take_proof(info["inspectionId"].as_str().unwrap(), id).unwrap();
+        let request: ModelRequest = serde_json::from_value(json!({
+            "callId":"inbox-probe","taskId":"inbox-fixture","accountKey":"0".repeat(64),
+            "chatId":"oc_fixture","policyId":"inbox-fixture","policyVersion":1,
+            "modelFingerprint":"a".repeat(64),"maxOutputTokens":2048,"timeoutMs":60000,
+            "messages":[{"role":"system","content":"请仅调用一次 messages_reply 提交一条简短的回复草稿，不要做其他操作。chatId 为 oc_fixture，parentMessageId 为 om_fixture，sourceDocumentIds 为空数组。"},
+                        {"role":"user","content":"测试来信：你想要哪种颜色？请回复蓝色。"}],
+            "tools":[{"name":"messages_reply","description":"Propose a reply for owner review.","parameters":{
+                "type":"object","properties":{"chatId":{"type":"string"},"text":{"type":"string"},
+                    "parentMessageId":{"type":["string","null"]},"sourceDocumentIds":{"type":"array","items":{"type":"string"}}},
+                "required":["chatId","text","parentMessageId","sourceDocumentIds"],"additionalProperties":false}}]
+        })).unwrap();
+        let outcome = runtime.run(&saved, &request, runtime.job());
+        runtime.clear_contexts().unwrap();
+        let result = outcome.unwrap();
+        let calls = result["message"]["toolCalls"].as_array().unwrap();
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0]["name"], "messages_reply");
+        assert_eq!(calls[0]["arguments"]["chatId"], "oc_fixture");
+        assert_eq!(calls[0]["arguments"]["parentMessageId"], "om_fixture");
+        assert!(calls[0]["arguments"]["text"].as_str().unwrap().contains('蓝'));
+        assert!(result["usage"]["totalTokens"].as_u64().unwrap()>0);
     }
 
     #[test]
@@ -97,10 +136,10 @@ mod real_bootstrap_regression {
         .unwrap();
         println!("{}", result);
         let preflight = outcome.unwrap();
-        assert_eq!(VERSION, "0.171.0-alpha.13.2");
+        assert_eq!(VERSION, "0.178.0-alpha.5");
         assert_eq!(
             preflight.binary_digest,
-            "e1c3d034b7fd295d160d6ab412357f9c54241c8ed7a2a861f4730b8a4dd88ddb"
+            "3b5d27fa797887349bf144e55dfcd1529edb0aee72f073d0f0ec1afacc7a8b56"
         );
         assert_eq!(result["authFileAbsent"], true);
         runtime.ensure_healthy().unwrap();

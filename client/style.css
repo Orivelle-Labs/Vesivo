@@ -377,3 +377,22 @@ html,body,#app{margin:0;width:100%;height:100%;overflow:hidden;background:var(--
 :root[data-vs-theme="dark"]{color-scheme:dark;--vs-native-background:#1b1e22}
 #vesivo-ui{--vs-overlay-background:#e7e9edbb}
 :root[data-vs-theme="dark"] #vesivo-ui{--vs-ink:#e8edf2;--vs-sub:#aab3bc;--vs-dim:#8e99a4;--vs-paper:#23272c;--vs-canvas:#1b1e22;--vs-sidebar:#171a1e;--vs-soft:#2c3137;--vs-line:#3b424b;--vs-accent:#97a9bb;--vs-accent-ink:#14202c;--vs-tint:#2c3540;--vs-amber:#e4bb75;--vs-amber-tint:#352f22;--vs-blue:#9cbcdf;--vs-blue-tint:#263443;--vs-shadow:0 16px 52px -25px #000a;--vs-overlay-background:#0e1319c9}
+
+#vesivo-ui .vs-inbox {display:grid;gap:14px}
+#vesivo-ui .vs-inbox-card {display:grid;gap:12px;padding:18px 20px;min-width:0}
+#vesivo-ui .vs-inbox-card h3 {font-size:14px;font-weight:600;overflow-wrap:anywhere}
+#vesivo-ui .vs-inbox-card p {font-size:13px;line-height:1.65;overflow-wrap:anywhere}
+#vesivo-ui .vs-inbox-card .vs-input {width:100%;padding:10px 12px;font-size:13px;line-height:1.6;min-height:68px;resize:vertical}
+#vesivo-ui .vs-inbox-card .vs-default-actions {flex-wrap:wrap;justify-content:flex-start;gap:14px}
+#vesivo-ui .vs-inbox-prompt {font-weight:500;color:var(--vs-accent)}
+
+#vesivo-ui .vs-learning-grid {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;margin-bottom:16px}
+#vesivo-ui .vs-learning-grid label {display:grid;gap:5px;color:var(--vs-sub);font-size:12px}
+#vesivo-ui .vs-memory-entry .vs-form-actions {flex-wrap:wrap;gap:10px}
+
+#vesivo-ui .vs-learning-panel {padding:16px 18px;margin-bottom:16px}
+#vesivo-ui .vs-learning-panel .vs-row-title {align-items:center}
+#vesivo-ui .vs-learning-panel strong {font-size:14px;font-weight:600}
+#vesivo-ui .vs-learning-panel p {font-size:12px;color:var(--vs-sub);margin-top:5px}
+#vesivo-ui .vs-memory-card .vs-empty {min-height:110px}
+#vesivo-ui .vs-task-choice:first-child {border-radius:10px 10px 0 0}

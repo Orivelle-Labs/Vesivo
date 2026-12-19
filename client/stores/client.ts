@@ -4,6 +4,7 @@ import { invoke, isTauri } from '@tauri-apps/api/core';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import type { Chat, ClientSnapshot, ErrorKind, MethodMap, ProductMethod, ProductReply } from '../../shared/ipc';
 import { STATE_EVENT, QUIT_UNCONFIRMED_EVENT } from '../../shared/ipc';
+import { conversationQueue, type ConversationPanel, type ReplyEdit } from '../conversations';
 import { taskActivity } from '../agent';
 import { modelDisplayLabel, modelProviderLabel } from '../model-state';
 import * as external from '../external-state';
@@ -47,6 +48,7 @@ export const useClientStore = defineStore('client', () => {
   const error = ref<string | null>(null);
   const notice = ref<string | null>(null);
   const connectionOpen = ref(false);
+  const conversationPanel = ref<ConversationPanel | null>(null);
   const now = ref(Date.now());
   let clock: ReturnType<typeof setInterval> | undefined;
   let unlisten: UnlistenFn | undefined;
@@ -55,10 +57,29 @@ export const useClientStore = defineStore('client', () => {
   const busy = computed(() => pending.value.length > 0);
   const selectedChats = computed(() => snapshot.value?.chats.filter(chat => chat.selectable && chat.selected) ?? []);
   const currentTasks = computed(() => (snapshot.value?.agent.tasks ?? []).filter(task => !['completed', 'cancelled'].includes(task.status)));
-  const pendingApprovals = computed(() => (snapshot.value?.agent.approvals ?? []).filter(approval => approval.status === 'pending' && approval.expiresAtMs > now.value));
+  const pendingApprovals = computed(() => (snapshot.value?.agent?.approvals ?? []).filter(approval => approval.status === 'pending' && approval.expiresAtMs > now.value));
+  const feishuReady = computed(() => external.feishuReady(snapshot.value));
+  const queue = computed(() => conversationQueue(snapshot.value?.agent?.tasks ?? [], pendingApprovals.value));
+  // Keep unsent edits in this session only, bound to an exact approval or decision.
+  const replyEdits = ref<Record<string, ReplyEdit>>({});
+  const decisionNotes = ref<Record<string, string>>({});
+  watch([queue, () => snapshot.value?.connection.accountAlias, feishuReady], ([items, alias, verified], [, previous]) => {
+    if (!verified || alias !== previous) {
+      replyEdits.value = {};
+      decisionNotes.value = {};
+      return;
+    }
+    const pending = new Set([...items.replies, ...items.decisions].map(item => item.key));
+    for (const drafts of [replyEdits.value, decisionNotes.value]) {
+      for (const key of Object.keys(drafts)) if (!pending.has(key)) delete drafts[key];
+    }
+  });
+  const collecting = computed(() => !!snapshot.value?.runtime.inbox && feishuReady.value
+    && !snapshot.value.runtime.paused && !snapshot.value.runtime.sleeping && !snapshot.value.runtime.inbox.error
+    && snapshot.value.readGrants.some(g => g.automatic && g.decision === 'allowed' && g.expiresAtMs > now.value));
+  watch(() => snapshot.value?.connection.accountAlias, () => { conversationPanel.value = null; });
   const externalProfileReady = computed(() => external.externalProfileReady(snapshot.value));
   const ownedFeishuProfile = computed(() => external.ownedFeishuProfile(snapshot.value));
-  const feishuReady = computed(() => external.feishuReady(snapshot.value));
   const modelReady = computed(() => external.configuredModelReady(snapshot.value));
   const canRunAgent = computed(() => external.canRunAgent(snapshot.value));
   const canResumeTask = (taskId: string) => external.canResumeTask(snapshot.value, taskId);
@@ -90,7 +111,7 @@ export const useClientStore = defineStore('client', () => {
     if (runtime.paused) return '全部活动已暂停';
     if (!feishuReady.value) return '等待飞书连接';
     if (runtime.activeReads > 0) return '正在读取消息';
-    if (!snapshot.value?.agent.enabled) return '自主代理未启用';
+    if (!snapshot.value?.agent.enabled) return runtime.inbox ? '仅收集 · 处理已暂停' : '自主代理未启用';
     if (!canRunAgent.value) return '模型未就绪，代理已停止';
     const task = snapshot.value.agent.tasks.find(task => task.status === 'running');
     if (task) return taskActivity(task);
@@ -153,11 +174,14 @@ export const useClientStore = defineStore('client', () => {
     if (startsConnection || method === 'connection.cancel' || method === 'connection.disconnect') guidedSession.value = null;
     const requestId = crypto.randomUUID();
     const credentialCommand = method === 'model.credential.check' || method === 'model.credential.cancel';
-    const readsOnly = ['snapshot', 'connection.authDiagnostics', 'data.messages', 'data.operations', 'tasks.get', 'tasks.list', 'memory.list'].includes(method);
+    const readsOnly = ['snapshot', 'connection.authDiagnostics', 'data.messages', 'data.operations', 'tasks.get', 'tasks.list', 'tasks.work', 'memory.list'].includes(method);
     const alias = snapshot.value?.connection.accountAlias;
     const accountBound = /^(reading\.|chats\.|agent\.|tasks\.|memory\.|approvals\.|documents\.)/.test(method);
-    pending.value = [...pending.value, method];
-    error.value = null;
+    const history = method === 'data.messages';
+    if (!history) {
+      pending.value = [...pending.value, method];
+      error.value = null;
+    }
     try {
       options.onRequestId?.(requestId);
       const reply = await invoke<ProductReply>('vesivo_call', {
@@ -219,7 +243,9 @@ export const useClientStore = defineStore('client', () => {
   const recentIds = ref<Record<ChatType, string[]>>({ p2p: [], group: [] });
   const recentChats = computed(() => {
     const byId = new Map(selectedChats.value.map(chat => [chat.chatId, chat]));
-    return (['p2p', 'group'] as const).flatMap(type => recentIds.value[type]
+    const inbox = snapshot.value?.runtime.inbox;
+    const pages = inbox?.lastDiscoveryMs && canSyncChats.value ? inbox.recentIds : recentIds.value;
+    return (['p2p', 'group'] as const).flatMap(type => pages[type]
       .map(id => byId.get(id))
       .filter((chat): chat is Chat => chat?.chatType === type)
       .slice(0, 5));
@@ -277,6 +303,7 @@ export const useClientStore = defineStore('client', () => {
     clock = setInterval(() => { now.value = Date.now(); }, 1000);
     if (!nativeAvailable.value) return;
     recentTimer = setInterval(() => {
+      if (snapshot.value?.readGrants.some(g => g.automatic && g.decision === 'allowed' && g.expiresAtMs > Date.now())) return;
       if (document.visibilityState === 'visible' && !snapshot.value?.runtime.paused && !snapshot.value?.runtime.sleeping && !chatSyncError.value && !connectionOpen.value && !document.querySelector('[role="dialog"]')) void syncChats();
     }, 60_000);
     try {
@@ -300,11 +327,15 @@ export const useClientStore = defineStore('client', () => {
     await refresh();
   }
 
-  function dispose() { if (recentTimer) clearInterval(recentTimer); initialized.value = false; unlisten?.(); unlisten = undefined; unlistenQuit?.(); unlistenQuit = undefined; if (clock) clearInterval(clock); }
-  function notify(message: string) { notice.value = message; }
+  function dispose() { clearTimeout(noticeTimer);if (recentTimer) clearInterval(recentTimer); initialized.value = false; unlisten?.(); unlisten = undefined; unlistenQuit?.(); unlistenQuit = undefined; if (clock) clearInterval(clock); }
+  let noticeTimer: ReturnType<typeof setTimeout>|undefined;
+  function notify(message: string) {
+    clearTimeout(noticeTimer);notice.value = message;
+    noticeTimer=setTimeout(()=>{notice.value=null;},4000);
+  }
   function isPending(method: ProductMethod) { return pending.value.includes(method); }
 
-  return { snapshot, nativeAvailable, initialized, pending, busy, error, notice, connectionOpen, openFeishuWindow, now,
+  return { snapshot, queue, replyEdits, decisionNotes, collecting, conversationPanel, nativeAvailable, initialized, pending, busy, error, notice, connectionOpen, openFeishuWindow, now,
     canSyncChats, syncChats, syncingChats, chatSyncError,
     selectedChats, newChats, recentChats, hasOlderChats, currentTasks, pendingApprovals, externalProfileReady, ownedFeishuProfile, feishuReady, modelReady, canRunAgent, canResumeTask, modelLabel, modelProvider, connectionLabel, runtimeLabel, call, refresh, initialize, dispose, notify, isPending };
 });

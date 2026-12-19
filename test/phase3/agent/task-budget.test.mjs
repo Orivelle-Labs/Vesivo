@@ -65,7 +65,7 @@ function fixture(t, { limits = {}, respond = final } = {}) {
     restart: async () => { await agent.close(); agent = new AgentRuntime({ db, host, model, now: () => clock }); },
     addPeer: async () => {
       clock += 1000;
-      state.messages.push({ messageId: `om_fixture_peer_${state.messages.length}`, chatId: CHAT, createTimeMs: clock, firstSeenMs: clock,
+      state.messages.push({ mentionOpenIds:['ou_fixture_owner'], messageId: `om_fixture_peer_${state.messages.length}`, chatId: CHAT, createTimeMs: clock, firstSeenMs: clock,
         msgType: 'text', text: 'Synthetic new information, without permission to change a budget.', source: 'peer',
         eligibleForReply: true, baseline: false, sender: { id: 'ou_fixture_peer', type: 'user' } });
       agent.kick(); await agent.settle();

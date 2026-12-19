@@ -16,7 +16,7 @@ async function harness(t, options = {}) {
   const dataDir = isolatedDirectory(t, 'service');
   let clock = 1795400000000;
   const fixture = fixtureAdapter({ now: () => clock, ...options });
-  const serviceOptions = { dataDir, environment: syntheticRuntimeEnvironment(dataDir), cliPath: '/synthetic-managed/lark-cli', adapterFactory: fixture.factory, now: () => clock, connectionDriver: { async requireDpop(){return {ok:true};}, ...(options.connectionDriver??{}) } };
+  const serviceOptions = { dataDir, modelMetadata:options.modelMetadata,modelClient:options.modelClient, environment: syntheticRuntimeEnvironment(dataDir), cliPath: '/synthetic-managed/lark-cli', adapterFactory: fixture.factory, now: () => clock, connectionDriver: { async requireDpop(){return {ok:true};}, ...(options.connectionDriver??{}) } };
   let service = new ClientService(serviceOptions);
   t.after(async () => { await service.shutdown(); });
   const call = (method, params = {}, extras = {}) => service.handle({ requestId: randomUUID(), method, params, ...(!['snapshot', 'data.messages'].includes(method) ? { expectedRevision: service.revision } : {}), ...extras });
@@ -629,4 +629,270 @@ test('only newly committed peer messages resurface old chats, not history, overl
  await h.pass('chats.seen',{chatId:CHAT,activityId:activity().id});
  add('om_own',h.service.store().binding.userOpenId);await run();assert.equal(activity(),undefined);
  h.advance(2000);await run();assert.equal(activity(),undefined);
+});
+
+const inboxRead={confirm:true,drafts:false,modelFingerprint:null};
+const groupId=syntheticChats[1].chatId;
+async function startListening(h,params=inboxRead){
+ await h.connect(); await h.discover('p2p');await h.discover('group');
+ await h.pass('reading.inbox',params);
+ await h.pass('runtime.pause',{paused:false});await h.service.settle();
+}
+async function advanceInbox(h,ms=3000){
+ h.advance(ms);await h.service.inbox.run();await h.service.settle();
+}
+test('automatic inbox reads new messages in old chats without a model or active WebView, including the first window',async t=>{
+ const h=await harness(t);h.advance(350);await startListening(h);
+ const {service,fixture}=h;
+ assert.equal(service.globalRead().expiresAtMs-h.now(),86400000);
+ assert.ok(service.inbox.timer);
+ fixture.state.records.push(syntheticMessage({atMs:h.now()-1,id:'om_before'}),syntheticMessage({atMs:h.now()+1,id:'om_after'}),syntheticMessage({chatId:groupId,atMs:h.now()+30,id:'om_group'}));
+ await advanceInbox(h);await advanceInbox(h);
+ assert.equal(fixture.state.reads.length,2);
+ assert.deepEqual(service.store().listMessages(CHAT).map(m=>m.messageId),['om_after']);
+ const first=service.chats().find(c=>c.chatId===CHAT).activity;
+ assert.equal(first.kind,'message');
+ assert.equal(service.chats().find(c=>c.chatId===groupId).activity.kind,'message');
+ assert.equal(service.snapshot().agent.enabled,false);assert.equal(fixture.state.writes,0);
+ await h.pass('chats.seen',{chatId:CHAT,activityId:first.id});
+ await advanceInbox(h,31000);await advanceInbox(h);
+ assert.equal(service.chats().find(c=>c.chatId===CHAT).activity,undefined);
+ await advanceInbox(h,86400000);assert.equal(fixture.state.reads.length,4);
+ assert.equal(service.inbox.timer,null);
+});
+test('automatic inbox excludes blocked chats, pauses, stops and never resumes revoked reads',async t=>{
+ const h=await harness(t);await startListening(h);
+ await h.select(CHAT,{selected:false,decision:'denied',expiresAtMs:null});
+ await advanceInbox(h);await advanceInbox(h);
+ assert.deepEqual(h.fixture.state.reads.map(r=>r.chatId),[groupId]);
+ await h.pass('runtime.pause',{paused:true});await advanceInbox(h,31000);
+ assert.equal(h.fixture.state.reads.length,1);
+ await h.pass('runtime.pause',{paused:false});
+ await h.pass('reading.revoke',{grantId:h.service.globalRead().grantId});
+ await advanceInbox(h);assert.equal(h.fixture.state.reads.length,1);
+ assert.equal(h.service.inbox.current(),null);
+});
+test('inbox model consent binds the model, proposes one draft for a new text and invalidates it on newer input',async t=>{
+ const requests=[];
+ const model={fingerprint:'b'.repeat(64),ready:true,protocol:'codex-app-server'};
+ const h=await harness(t,{modelMetadata:model,modelClient:{complete:async r=>{
+  requests.push(r);
+  return {ok:true,callId:r.callId,modelFingerprint:r.modelFingerprint,message:{role:'assistant',content:'拟好的简短回复'},usage:{totalTokens:100}};
+ }}});
+ await h.connect();await h.discover('p2p');await h.discover('group');
+ for(const params of [{...inboxRead,confirm:false},{...inboxRead,drafts:true},{...inboxRead,drafts:true,modelFingerprint:'a'.repeat(64)},{...inboxRead,earliestReadSec:1}]){
+  assert.equal((await h.call('reading.inbox',params)).ok,false);
+ }
+ assert.equal(h.service.globalRead(),null);
+ await h.pass('reading.inbox',{confirm:true,drafts:true,modelFingerprint:model.fingerprint});
+ await h.pass('runtime.pause',{paused:false});
+ const {service,fixture}=h;
+ const peer=()=>service.snapshot().agent.approvals.filter(a=>a.status==='pending');
+ const message=(id,text)=>fixture.state.records.push(syntheticMessage({id,text,atMs:h.now()+50}));
+ message('om_one','确认下明天几点？');await advanceInbox(h);await advanceInbox(h);
+ assert.equal(requests.length,1,JSON.stringify(service.snapshot().agent.tasks));
+ assert.deepEqual(requests[0].tools.map(t=>t.name),['messages_reply']);
+ assert.match(requests[0].messages[1].content,/明天几点/);
+ assert.equal(peer().length,1);const first=peer()[0];
+ assert.equal(first.arguments.parentMessageId,'om_one');assert.equal(fixture.state.writes,0);
+ message('om_two','时间能改下午吗？');await advanceInbox(h,31000);await advanceInbox(h);
+ assert.equal(requests.length,2);assert.equal(peer().length,1);
+ assert.equal(peer()[0].arguments.parentMessageId,'om_two');
+ assert.equal((await h.call('approvals.decide',{approvalId:first.approvalId,decision:'approve'})).ok,false);
+ assert.equal(fixture.state.writes,0);
+ await h.pass('reading.revoke',{grantId:service.globalRead().grantId});await service.settle();
+ assert.equal(peer().length,0);assert.equal(service.snapshot().agent.defaultPolicy,null);
+});
+
+test('large cached directory rotates old conversations and a newly active one inherits the start boundary',async t=>{
+ const model={fingerprint:'a'.repeat(64),ready:true,protocol:'codex-app-server'};
+ const h=await harness(t,{modelMetadata:model,modelClient:{complete:async r=>({ok:true,callId:r.callId,
+  modelFingerprint:r.modelFingerprint,message:{role:'assistant',content:'收到。'},usage:{totalTokens:100}})}});
+ await h.connect();
+ const s=h.service;
+ const items=Array.from({length:704},(_,i)=>({...syntheticChats[i<247?0:1],chatId:'oc_cached'+i}));
+ s.persistence.transaction(()=>{
+  const save=s.db.prepare('INSERT INTO discovered VALUES (?,?,?)');
+  for(const c of items)save.run(s.activeKey,c.chatId,JSON.stringify(c));
+ });
+ s.adapter.listChats=async({chatType,pageSize})=>ok({items:items.filter(x=>x.chatType===chatType).slice(0,pageSize),hasMore:true,nextPageToken:'old'});
+ await h.pass('reading.inbox',{confirm:true,drafts:true,modelFingerprint:model.fingerprint});
+ assert.equal(s.snapshot().agent.policies.length,704);
+ assert.ok(Buffer.byteLength(JSON.stringify(s.snapshot()))<8*1024*1024);
+ await h.pass('runtime.pause',{paused:false});
+ for(let i=0;i<3;i++)await advanceInbox(h);
+ assert.equal(h.fixture.state.reads.length,3);
+ assert.equal(new Set(h.fixture.state.reads.map(r=>r.chatId)).size,3);
+ const chatId='oc_newActive';
+ items.unshift({...syntheticChats[1],chatId});
+ h.fixture.state.records.push({...syntheticMessage({chatId,id:'om_active_in_new_group',atMs:h.now()+1000}),mentionOpenIds:['ou_fixture_owner']});
+ await advanceInbox(h,31000);
+ assert.equal(s.chats().find(c=>c.chatId===chatId).activity.kind,'message');
+ assert.equal(s.snapshot().agent.approvals.find(a=>a.status==='pending').chatId,chatId);
+ assert.equal(h.fixture.state.writes,0);
+});
+
+async function activeInbox(t,answer=()=>({role:'assistant',content:'这是草稿'})){
+ const requests=[],model={fingerprint:'d'.repeat(64),ready:true,protocol:'codex-app-server'};
+ const h=await harness(t,{modelMetadata:model,modelClient:{complete:async r=>{
+  requests.push(r);return {ok:true,callId:r.callId,modelFingerprint:r.modelFingerprint,message:answer(r,requests.length),usage:{totalTokens:20}};
+ }}});
+ await startListening(h,{confirm:true,drafts:true,modelFingerprint:model.fingerprint});
+ const put=(id,text,extra={})=>h.fixture.state.records.push({...syntheticMessage({id,text,atMs:h.now()+h.fixture.state.records.length+1}),...extra});
+ const poll=async(ms=31000)=>{await advanceInbox(h,ms);await advanceInbox(h,2100);};
+ const pending=()=>h.service.snapshot().agent.approvals.filter(a=>a.status==='pending');
+ return Object.assign(h,{requests,put,poll,pending,model});
+}
+test('only an explicit Open ID mention opens a group turn, personal replies are merged, pauses keep collecting',async t=>{
+ const h=await activeInbox(t),g={chatId:groupId};
+ const {normalizeMessage}=await import(pathToFileURL(resolve(productRoot,'src/cli/adapter.js')));
+ const raw={message_id:'om_mention',chat_id:groupId,sender:{id:'ou_peer',sender_type:'user'},create_time:h.now()+10,msg_type:'text',body:{content:'{"text":"请审阅"}'}};
+ for(const [i,mentions] of [[],[{id:'all',id_type:'open_id'}],[{id:'ou_fixture_owner',id_type:'user_id'}],[{id:'ou_other',id_type:'open_id'}]].entries()){
+  h.fixture.state.records.push(normalizeMessage({...raw,message_id:'om_other_'+i,mentions,body:{content:'{"text":"@我 @所有人"}'}}));
+ }
+ h.put('om_ack','收到！');await h.poll();assert.equal(h.requests.length,0);
+ await h.pass('agent.configure',{enabled:false});
+ h.fixture.state.records.push(normalizeMessage({...raw,create_time:h.now()+10,mentions:[{id:'ou_fixture_owner',id_type:'open_id'}]}));
+ h.put('om_first','关于明天');h.put('om_second','什么时候开始？');await h.poll();
+ assert.equal(h.service.store().listMessages(groupId).length,5);
+ assert.equal(h.requests.length,0);assert.equal(h.service.snapshot().agent.tasks.length,0);
+ await h.pass('agent.configure',{enabled:true});await h.service.settle();
+ assert.equal(h.requests.length,2);assert.equal(h.pending().length,2);
+ assert.ok(h.pending().some(a=>a.arguments.parentMessageId==='om_second'));
+ assert.ok(h.pending().some(a=>a.arguments.parentMessageId==='om_mention'));
+ assert.equal(h.fixture.state.writes,0);
+});
+test('automatic handoff lasts until a new peer turn after 30 minutes of silence, explicit handoff persists',async t=>{
+ const h=await activeInbox(t);
+ h.put('om_start','哪里开会？');await h.poll();
+ const draft=h.pending()[0];assert.ok(draft);
+ h.put('om_self','三层',{sender:{type:'user',id:'ou_fixture_owner'}});await h.poll();
+ assert.equal(h.pending().length,0);
+ assert.equal((await h.call('approvals.decide',{approvalId:draft.approvalId,decision:'approve'})).ok,false);
+ h.put('om_soon','几点？');await h.poll();assert.equal(h.requests.length,1);
+ h.advance(1800001);h.put('om_later','新问题');await h.poll();assert.equal(h.requests.length,2);
+ await h.pass('agent.takeover',{chatId:CHAT,takenOver:true});h.advance(1800001);h.put('om_again','下个问题');await h.poll();
+ assert.equal(h.requests.length,2);assert.equal(h.pending().length,0);assert.equal(h.fixture.state.writes,0);
+});
+
+test('inbox decisions and results stay outside work until explicitly saved, answer cannot send',async t=>{
+ const h=await activeInbox(t,(_,n)=>({role:'assistant',content:n===1?'{"decision":"你希望怎么安排？"}':'建议明天。'}));
+ h.put('om_question','什么时候见面？');await h.poll();const task=h.service.snapshot().agent.tasks[0];
+ const data={taskId:task.taskId,version:task.informationVersion};
+ assert.equal(task.question,'你希望怎么安排？');assert.equal(h.pending().length,0);
+ assert.equal((await h.pass('tasks.work',{})).data.total,0);
+ await h.pass('tasks.inbox',{...data,action:'answer',note:'明天'});await h.service.settle();
+ assert.equal(h.pending().length,1);assert.match(h.requests[1].messages[1].content,/明天/);
+ assert.equal((await h.call('tasks.inbox',{...data,action:'dismiss',note:''})).ok,false);
+ const save={...data,version:data.version+1,action:'save',note:''};
+ await h.pass('tasks.inbox',save);await h.pass('tasks.inbox',save);
+ assert.equal((await h.pass('tasks.work',{})).data.total,1);
+ assert.equal(h.requests.length,2);assert.equal(h.fixture.state.writes,0);
+});
+test('local commitments and progress come from the owner, never from an unaccepted request',async t=>{
+ const h=await activeInbox(t),self={sender:{type:'user',id:'ou_fixture_owner'}};
+ h.put('om_request','请你周五把报告给我！');h.put('om_doubt','我看看',self);await h.poll();
+ const work=async()=> (await h.pass('tasks.work',{})).data.tasks;
+ assert.equal((await work()).length,0);
+ h.put('om_commit','我明天把报告给你',self);await h.poll();
+ let items=await work();assert.equal(items.length,1);assert.ok(items[0].dueDay);assert.equal(items[0].owner,'我');
+ h.put('om_progress','报告还需要补一份附件');h.put('om_confirm','我明天把报告给你',self);await h.poll();
+ items=await work();assert.equal(items.length,1);assert.equal(items[0].source.messageIds.length,3);
+ h.put('om_other','你先整理，我明天验收。',self);await h.poll();assert.equal((await work()).length,2);
+ assert.equal(h.requests.length,0);assert.equal(h.fixture.state.writes,0);
+ await h.pass('tasks.control',{taskId:items[0].taskId,action:'complete'});
+ assert.equal((await work()).find(x=>x.taskId===items[0].taskId).status,'completed');
+});
+
+const scheduleFor=(h,limit=5)=>({hour:(new Date(h.now()).getHours()+1)%24,weekDay:0,monthDay:1,limit,modelFingerprint:h.model.fingerprint,enabled:true});
+const learningReply=(indices=[0])=>({role:'assistant',content:JSON.stringify({notes:[
+ {category:'style',text:'先给结论。',indices,conflict:false},
+ {category:'knowledge',text:'项目需要复核。',indices,conflict:false},
+ {category:'habit',text:'先确认期限。',indices,conflict:true}
+]})});
+test('scheduled summaries collect original replies without drafts, survive processing pause and never release a handoff',async t=>{
+ const h=await activeInbox(t,()=>learningReply([0,1])),self={sender:{type:'user',id:'ou_fixture_owner'}};
+ await h.pass('agent.configure',{enabled:false});await h.pass('agent.learning',scheduleFor(h));
+ h.put('om_1','能答复吗？');h.put('om_s1','可以，先确认下期限。',self);
+ h.put('om_2','今天可以吗？');h.put('om_s2','行。先对齐时间。',self);
+ await h.poll();h.advance(3600000);await h.service.agent.kick();await h.service.settle();
+ assert.equal(h.service.store().listMessages(CHAT).length,4);assert.equal(h.requests.length,0);
+ await h.pass('agent.configure',{enabled:true});await h.service.settle();
+ const a=h.service.snapshot().agent;
+ assert.equal(h.requests.length,1);assert.deepEqual(h.requests[0].tools.map(t=>t.name),['memory_search']);
+ assert.equal(JSON.parse(h.requests[0].messages[1].content).length,2);
+ assert.equal(a.policies.find(p=>p.chatId===CHAT).takenOver,true);
+ assert.equal(a.memories.length,3);assert.equal(a.learning.used,1);assert.equal(a.learning.ready,0);
+ assert.ok(a.memories.filter(m=>m.category!=='style').every(m=>m.pending));
+ const style=a.memories.find(m=>m.category==='style');assert.equal(style.observations,2);assert.equal(style.pending,false);
+ assert.deepEqual(style.allowedChatIds,[CHAT]);
+ await h.pass('memory.manage',{memoryId:style.memoryId,action:'global'});
+ assert.equal((await h.call('memory.manage',{memoryId:a.memories.find(m=>m.category==='knowledge').memoryId,action:'global'})).ok,false);
+ await h.pass('memory.manage',{memoryId:style.memoryId,action:'disable'});
+ assert.equal(h.service.snapshot().agent.memories.find(m=>m.memoryId===style.memoryId).disabled,true);
+ assert.equal((await h.pass('tasks.work',{})).data.total,0);
+ assert.equal(h.pending().length,0);assert.equal(h.fixture.state.writes,0);
+ await h.pass('runtime.pause',{paused:true});await h.pass('data.deleteBodies',{});
+ assert.equal(h.service.db.prepare('select count(*) n from agent_samples').get().n,0);
+ assert.equal(h.service.snapshot().agent.memories.length,0);
+});
+test('uncertain owner messages require attestation and model output cannot cause an action',async t=>{
+ const h=await activeInbox(t,()=>({role:'assistant',content:null,toolCalls:[{id:'x',name:'messages_reply',arguments:{text:'x'}}]}));
+ const settings=scheduleFor(h,1);await h.pass('agent.learning',settings);
+ h.put('om_solo','主动发起的新话题。',{sender:{type:'user',id:'ou_fixture_owner'}});
+ await h.poll();h.advance(3600000);h.service.agent.kick();await h.service.settle();
+ const [candidate]=h.service.snapshot().agent.learning.candidates;assert.ok(candidate);assert.equal(h.requests.length,0);
+ await h.pass('memory.samples',{sampleIds:[candidate.sampleId],confirm:true});await h.service.settle();
+ assert.equal(h.requests.length,1);assert.equal(h.pending().length,0);assert.equal(h.service.snapshot().agent.memories.length,0);
+ assert.equal(h.fixture.state.writes,0);
+ await h.pass('agent.learning',{...settings,enabled:false,modelFingerprint:null});
+ await h.pass('agent.learning',settings);await h.service.settle();
+ assert.equal(h.service.snapshot().agent.learning.used,1);assert.equal(h.requests.length,1);
+});
+test('unmodified proposals are not training examples, revoked or expired reads cannot power summaries',async t=>{
+ const h=await activeInbox(t),self={sender:{id:'ou_fixture_owner',type:'user'}};
+ await h.pass('agent.learning',scheduleFor(h));h.put('om_d','几点？');await h.poll();
+ const reply=h.pending()[0];assert.ok(reply);
+ h.put('om_echo',reply.arguments.text,self);await h.poll();
+ assert.equal(h.service.snapshot().agent.learning.ready,0);
+ h.put('om_s','这是我手动给出的答案。',self);await h.poll();
+ assert.equal(h.service.snapshot().agent.learning.ready,1);
+ await h.pass('reading.revoke',{grantId:h.service.globalRead().grantId});h.advance(3600000);
+ h.service.agent.kick();await h.service.settle();
+ assert.equal(h.requests.length,1);assert.equal(h.fixture.state.writes,0);
+});
+
+test('legacy unmentioned group proposals retire while processing is paused, capture stays local and deduplicated',async t=>{
+ const h=await activeInbox(t);
+ h.put('om_legacy','关于明天的安排',{chatId:groupId,mentionOpenIds:['ou_fixture_owner']});await h.poll();
+ assert.equal(h.pending().length,1);
+ await h.pass('agent.configure',{enabled:false});
+ h.service.store().db.prepare("update messages set message_json=json_remove(message_json,'$.mentionOpenIds') where message_id=?").run('om_legacy');
+ h.service.agent.recheckInbox();
+ assert.equal(h.pending().length,0);assert.equal(h.requests.length,1);
+ assert.equal(h.service.snapshot().agent.tasks[0].status,'cancelled');
+ const message={chatId:groupId,messageId:'om_legacy'};
+ assert.equal((await h.call('tasks.capture',{...message,text:'forged'})).ok,false);
+ await h.pass('tasks.capture',message);await h.pass('tasks.capture',message);
+ const rows=(await h.pass('tasks.work',{})).data.tasks;
+ assert.equal(rows.length,1);assert.equal(rows[0].title,'关于明天的安排');
+ assert.equal(h.requests.length,1);assert.equal(h.fixture.state.writes,0);
+});
+test('a bounded batch honors the daily allowance, weekly and monthly local upkeep leave owner corrections alone',async t=>{
+ const h=await activeInbox(t,()=>learningReply());
+ const cfg=scheduleFor(h,1);await h.pass('agent.learning',cfg);
+ for(const chatId of [groupId,CHAT]){
+  h.put('om_in_'+chatId,'确认范围？',{chatId});
+  h.put('om_me_'+chatId,'先看一下清单。',{chatId,sender:{type:'user',id:'ou_fixture_owner'}});
+ }
+ await h.poll();h.advance(3600000);h.service.agent.kick();await h.service.settle();
+ const a=h.service.snapshot().agent;
+ assert.equal(h.requests.length,1);assert.equal(a.learning.ready,1);assert.equal(a.learning.used,1);
+ const style=a.memories.find(m=>m.category==='style');
+ await h.pass('memory.manage',{memoryId:style.memoryId,action:'confirm'});
+ h.advance(130*86400000);h.service.agent.journal.maintenance(h.service.activeKey);
+ const notes=h.service.snapshot().agent.memories;
+ assert.ok(notes.find(m=>m.memoryId===style.memoryId&&!m.disabled));
+ assert.ok(notes.filter(m=>m.trust!=='owner').every(m=>m.disabled));
+ assert.equal(h.fixture.state.writes,0);
 });

@@ -80,11 +80,11 @@ try {
   assert.deepEqual(await page.evaluate(() => globalThis.__vesivoFixtureCalls.map(request => request.method)), ['snapshot']);
   const layout = await page.evaluate(() => ({
     sidebar: document.querySelector('.vs-sidebar').getBoundingClientRect().width,
-    toolbar: document.querySelector('.vs-toolbar').getBoundingClientRect().height,
+    toolbar: document.querySelector('.vs-toolbar')?.getBoundingClientRect().height ?? 0,
     navigation: document.querySelectorAll('.vs-sidebar a.vs-nav-item').length,
     accent: getComputedStyle(document.querySelector('#vesivo-ui')).getPropertyValue('--vs-accent').trim(),
   }));
-  assert.deepEqual(layout, { sidebar: 184, toolbar: 54, navigation: 5, accent: '#375a7d' });
+  assert.deepEqual(layout, { sidebar: 176, toolbar: helpOnly ? 54 : 0, navigation: 4, accent: '#375a7d' });
   if (!helpOnly) {
     assert.equal(await page.getByText('点击「继续活动」恢复运行。').count(), 0, 'do not suggest resuming before Feishu is ready');
     assert.equal(await page.locator('.vs-empty-state p').count(), 0, 'an empty overview needs no explanatory paragraphs');

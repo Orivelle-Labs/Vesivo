@@ -18,7 +18,7 @@ pub fn set_tray_paused(app: &tauri::AppHandle, paused: bool) {
     }
     if let Some(tray) = app.tray_by_id("vesivo") {
         let _ = tray.set_tooltip(Some(if paused {
-            "Vesivo · 代理活动已暂停"
+            "Vesivo · 已全部停止"
         } else {
             "Vesivo · 代理活动就绪"
         }));
@@ -34,7 +34,7 @@ pub fn show_window(app: &tauri::AppHandle) {
 }
 pub fn setup_tray(app: &tauri::AppHandle) -> tauri::Result<()> {
     let show = MenuItem::with_id(app, "show", "打开 Vesivo", true, None::<&str>)?;
-    let pause = CheckMenuItem::with_id(app, "pause", "暂停代理活动", true, true, None::<&str>)?;
+    let pause = CheckMenuItem::with_id(app, "pause", "全部停止", true, true, None::<&str>)?;
     let quit = MenuItem::with_id(app, "quit", "退出 Vesivo", true, Some("CmdOrCtrl+Q"))?;
     let menu = Menu::with_items(app, &[&show, &pause, &quit])?;
     app.manage(PauseMenu(pause));

@@ -19,6 +19,6 @@
     "targets": ["app"],
     "icon": ["icons/Vesivo.icns", "icons/icon-1024.png"],
     "resources": {"resources/":"resources/"},
-    "macOS": {"minimumSystemVersion":"15.0","bundleVersion":"36","hardenedRuntime":true,"entitlements":"entitlements/main.plist"}
+    "macOS": {"minimumSystemVersion":"15.0","bundleVersion":"40","hardenedRuntime":true,"entitlements":"entitlements/main.plist"}
   }
 }

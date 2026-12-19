@@ -28,7 +28,7 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
-pub const VERSION: &str = "0.171.0-alpha.13.2";
+pub const VERSION: &str = "0.178.0-alpha.5";
 #[cfg(test)]
 pub(crate) mod readonly_inspection_trace {
     use super::*;
@@ -1158,7 +1158,7 @@ impl Drop for Scratch {
     }
 }
 
-// Pinned to rust-v0.171.0-alpha.13. spec_plan.rs registers utilities separately
+// The pinned SDK registers utilities separately
 // from model metadata: catalog sanitization alone cannot disable those tools.
 const DISABLED_FEATURES: &[&str] = &[
     "plugins",

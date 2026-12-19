@@ -32,7 +32,7 @@ export function externalActionBlock<M extends ProductMethod>(snapshot: ClientSna
   if (method === 'connection.cancel') return canCancelFeishuConnection(snapshot) ? null : connection;
   if (['connection.start', 'connection.authorizeTools', 'connection.openBrowser', 'connection.complete', 'connection.confirmIdentity'].includes(method)) return ownedFeishuProfile(snapshot) ? null : connection;
   if (method === 'chats.discover') return canListChats(snapshot) ? null : connection;
-  if (['reading.grant', 'reading.run', 'documents.resolveWiki', 'agent.policy.inherit'].includes(method)) return feishuReady(snapshot) ? null : connection;
+  if (['reading.inbox', 'reading.grant', 'reading.run', 'documents.resolveWiki', 'agent.policy.inherit'].includes(method)) return feishuReady(snapshot) ? null : connection;
   if (method === 'chats.update' && !(p.selected === false || p.paused === true || ['denied', 'revoked'].includes(String(p.decision)))) return feishuReady(snapshot) ? null : connection;
   if (method === 'runtime.pause' && p.paused === false) return feishuReady(snapshot) ? null : connection;
   const resumes = method === 'agent.configure' && p.enabled === true
