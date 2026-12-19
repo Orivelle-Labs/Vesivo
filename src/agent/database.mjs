@@ -34,8 +34,23 @@ export class AgentDatabase {
  get(key,fallback=null){const row=this.db.prepare('SELECT value FROM agent_settings WHERE key=?').get(key);return row?JSON.parse(row.value):fallback;}
  set(key,value){this.db.prepare('INSERT INTO agent_settings VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value').run(key,JSON.stringify(value));}
  policies(account){return account?this.db.prepare('SELECT policy_json FROM agent_policies WHERE account_key=? ORDER BY chat_id').all(account).map(r=>JSON.parse(r.policy_json)):[];}
- policy(account,chat){const r=this.db.prepare('SELECT policy_json FROM agent_policies WHERE account_key=? AND chat_id=?').get(account,chat);return r?JSON.parse(r.policy_json):null;}
- savePolicy(p){this.db.prepare('INSERT INTO agent_policies VALUES (?,?,?,?) ON CONFLICT(account_key,chat_id) DO UPDATE SET policy_id=excluded.policy_id,policy_json=excluded.policy_json').run(p.accountKey,p.chatId,p.policyId,JSON.stringify(p));return p;}
+ // Bulk lists carry only per-chat state. Resolve the reviewed resource list
+ // from the matching account and template version when executing one policy.
+ policy(account,chat){
+  const r=this.db.prepare('SELECT policy_json FROM agent_policies WHERE account_key=? AND chat_id=?').get(account,chat);
+  if(!r)return null;
+  const p=JSON.parse(r.policy_json);
+  if(!p.inherited||p.revoked)return p;
+  const source=this.get('defaultPolicy:'+account);
+  if(!source||source.accountKey!==account||source.policyId!==p.templateId||source.version!==p.templateVersion)return {...p,enabled:false,revoked:true};
+  return {...p,documentIds:source.documentIds,documentSources:source.documentSources,disclosureDocumentIds:source.disclosureDocumentIds,attendeeIds:source.attendeeIds};
+ }
+ savePolicy(p){
+  // Avoid multiplying sensitive links and attendee lists by the chat count.
+  const row=p.inherited?{...p,documentIds:[],documentSources:{},disclosureDocumentIds:[],attendeeIds:[]}:p;
+  this.db.prepare('INSERT INTO agent_policies VALUES (?,?,?,?) ON CONFLICT(account_key,chat_id) DO UPDATE SET policy_id=excluded.policy_id,policy_json=excluded.policy_json').run(p.accountKey,p.chatId,p.policyId,JSON.stringify(row));
+  return p;
+ }
  tasks(account,chat){return account?this.db.prepare('SELECT task_json FROM agent_tasks WHERE account_key=? '+(chat?'AND chat_id=? ':'')+'ORDER BY rowid').all(...(chat?[account,chat]:[account])).map(r=>JSON.parse(r.task_json)):[];}
  task(id){const row=this.db.prepare('SELECT task_json FROM agent_tasks WHERE task_id=?').get(id);return row?JSON.parse(row.task_json):null;}
  saveTask(t){this.db.prepare('INSERT INTO agent_tasks VALUES (?,?,?,?,?,?) ON CONFLICT(task_id) DO UPDATE SET status=excluded.status,task_json=excluded.task_json').run(t.taskId,t.accountKey,t.chatId,t.businessKey,t.status,JSON.stringify(t));return t;}

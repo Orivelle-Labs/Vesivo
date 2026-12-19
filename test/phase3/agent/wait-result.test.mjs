@@ -1,3 +1,4 @@
+import { confirmReply } from '../confirm-reply.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
@@ -94,6 +95,7 @@ async function verifiedSendThenWait(f, dueAtMs) {
     },
   );
   await f.resume();
+  await confirmReply(f.agent);
   return { failedStep, frozen };
 }
 

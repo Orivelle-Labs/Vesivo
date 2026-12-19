@@ -2,8 +2,8 @@ import type { AgentAction, AgentApproval, AgentTask, AgentUsage, TaskStatus } fr
 import type { WikiDocumentResolution } from '../shared/ipc';
 
 export const taskLabels: Record<TaskStatus, string> = { queued: '已排队', running: '正在推进', waiting_information: '等待补充信息', waiting_owner: '等待你决定', paused: '已暂停', unknown: '结果待核对', completed: '已完成', failed: '执行未完成', cancelled: '已取消' };
-export const actionLabels: Record<AgentAction, string> = { reply: '在原会话回复', search_documents: '查找指定资料', create_tasks: '建立本地待办', follow_up: '在原会话跟进', calendar_read: '读取指定日历空闲', calendar_create: '创建日程', calendar_invite: '通知并邀请参会人' };
-export const toolLabels: Record<string, string> = { documents_search: '查找授权资料', documents_read: '阅读授权文档', messages_reply: '在原会话回复', tasks_create: '建立本地待办', tasks_update: '更新本地任务', tasks_wait: '安排后续跟进', memory_search: '查找相关记忆', memory_remember: '保存有来源的事实', calendar_free_busy: '查看日历空闲', calendar_create: '创建日程与邀请' };
+export const actionLabels: Record<AgentAction, string> = { reply: '起草回复', search_documents: '查找指定资料', create_tasks: '建立本地待办', follow_up: '起草跟进消息', calendar_read: '读取指定日历空闲', calendar_create: '创建日程', calendar_invite: '通知并邀请参会人' };
+export const toolLabels: Record<string, string> = { documents_search: '查找授权资料', documents_read: '阅读授权文档', messages_reply: '确认后回复', tasks_create: '建立本地待办', tasks_update: '更新本地任务', tasks_wait: '安排后续跟进', memory_search: '查找相关记忆', memory_remember: '保存有来源的事实', calendar_free_busy: '查看日历空闲', calendar_create: '创建日程与邀请' };
 export const stepLabels: Record<string, string> = { queued: '等待执行', running: '执行中', executing: '执行中', completed: '已完成', complete: '已完成', verified: '已回查核对', accepted: '平台已接受，待核对', failed: '未完成', rejected: '已拒绝', unknown: '结果待核对', waiting_owner: '等待你决定', cancelled: '已取消', paused: '已暂停' };
 export const isTerminal = (status: TaskStatus) => ['completed', 'cancelled'].includes(status);
 export const needsAttention = (status: TaskStatus) => ['waiting_owner', 'unknown', 'failed'].includes(status);

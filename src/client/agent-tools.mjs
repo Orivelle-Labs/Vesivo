@@ -48,15 +48,22 @@ export class AgentTools {
   if(read.some(id=>!args.sourceDocumentIds.includes(id)||!ctx.policy.disclosureDocumentIds.includes(id)&&!exception))fail('permission','任务已读取的资料尚未获准向此会话披露，请本人调整披露范围。');
   if(args.sourceDocumentIds.some(id=>!read.includes(id)||!ctx.policy.disclosureDocumentIds.includes(id)&&!exception||!args.text.includes(ctx.policy.documentSources[id])))fail('permission','回复必须引用实际读取且获准披露的准确来源。');
  }
+ checkReply(args,ctx){
+  this.checkDisclosure(args,ctx);
+  const approval=ctx.assertAuthorized()?.approval;
+  if(approval?.status!=='approved'||approval.expiresAtMs<=this.now()||approval.toolName!=='messages_reply'||approval.digest!==digest({toolName:'messages_reply',arguments:args})||ctx.authorization?.delegationType!=='owner_exception'||approval.approvalId!==ctx.authorization.approvalId||
+     approval.taskId!==ctx.task.taskId||approval.chatId!==args.chatId||approval.policyId!==ctx.policy.policyId||approval.policyVersion!==ctx.policy.version)
+   fail('permission','消息须由本人逐条确认。');
+ }
  async messages_reply(args,ctx){const boundStore=this.store(ctx.task.accountKey);return this.serialize(ctx,async()=>{
-  this.checkDisclosure(args,ctx);const s=boundStore;if(s?.accountKey!==ctx.task.accountKey)return{...denied(),notDispatched:true};
+  this.checkReply(args,ctx);const s=boundStore;if(s?.accountKey!==ctx.task.accountKey)return{...denied(),notDispatched:true};
   if(ctx.authorization?.parametersSha256!==digest({toolName:'messages_reply',arguments:args}))return denied();
-  const sends=new SendService({adapter:this.messages,store:s,now:this.now,validateDelegation:operation=>{this.checkDisclosure(args,ctx);const a=operation.authorization;return a.policyId===ctx.policy.policyId&&a.policyVersion===ctx.policy.version&&a.approvalId===ctx.authorization.approvalId&&a.parametersSha256===digest({toolName:'messages_reply',arguments:args});}});
+  const sends=new SendService({adapter:this.messages,store:s,now:this.now,validateDelegation:operation=>{this.checkReply(args,ctx);const a=operation.authorization;return a.policyId===ctx.policy.policyId&&a.policyVersion===ctx.policy.version&&a.approvalId===ctx.authorization.approvalId&&a.parametersSha256===digest({toolName:'messages_reply',arguments:args});}});
   let op=s.getOperation(ctx.operationId);
   if(!op)op=sends.prepare({operationId:ctx.operationId,chatId:args.chatId,text:args.text,parentMessageId:args.parentMessageId??null,authorization:ctx.authorization});
-  if(op.status==='prepared'){this.checkDisclosure(args,ctx);const dispatched=await sends.dispatch(ctx.operationId,{signal:ctx.signal});op=s.getOperation(ctx.operationId);if(!dispatched.ok&&op?.status!=='accepted')return {...dispatched,status:op?.status??'rejected',...(op?.status==='prepared'?{notDispatched:true}:{})};}
+  if(op.status==='prepared'){this.checkReply(args,ctx);const dispatched=await sends.dispatch(ctx.operationId,{signal:ctx.signal});op=s.getOperation(ctx.operationId);if(!dispatched.ok&&op?.status!=='accepted')return {...dispatched,status:op?.status??'rejected',...(op?.status==='prepared'?{notDispatched:true}:{})};}
   if(['accepted','unknown','verified'].includes(op.status)){
-   this.checkDisclosure(args,ctx);const r=await sends.reconcile(ctx.operationId,{signal:ctx.signal});return {...r,status:r.ok?'verified':op.status==='accepted'?'accepted':'unknown',data:{operationId:op.operationId,platformMessageId:op.platformMessageId,status:r.ok?'verified':op.status},evidence:{operationId:op.operationId,platformMessageId:op.platformMessageId,chatId:args.chatId,parentMessageId:args.parentMessageId,level:r.ok?'platform_readback':'unverified'}};
+   this.checkReply(args,ctx);const r=await sends.reconcile(ctx.operationId,{signal:ctx.signal});return {...r,status:r.ok?'verified':op.status==='accepted'?'accepted':'unknown',data:{operationId:op.operationId,platformMessageId:op.platformMessageId,status:r.ok?'verified':op.status},evidence:{operationId:op.operationId,platformMessageId:op.platformMessageId,chatId:args.chatId,parentMessageId:args.parentMessageId,level:r.ok?'platform_readback':'unverified'}};
   }return denied('unknown');
  }).catch(e=>{const op=boundStore?.getOperation(ctx.operationId);if(!op||op.status==='prepared')return{ok:false,kind:e?.kind??'permission',notDispatched:true};throw e;});}
  async messages_reconcile({operationId},ctx){

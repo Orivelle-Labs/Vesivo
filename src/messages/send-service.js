@@ -12,7 +12,7 @@ export class SendService {
     if (operation.bodyDeleted || typeof operation.text !== 'string') throw new TypeError('Deleted message bodies cannot authorize a write');
     const auth = operation.authorization;
     const exact = auth?.approvedBy === 'user' && auth?.source === 'user_config';
-    const delegated = auth?.approvedBy === 'policy' && auth?.source === 'policy_delegation' && present(auth.policyId) && Number.isSafeInteger(auth.policyVersion) &&
+    const delegated = auth?.approvedBy === 'policy' && auth?.source === 'policy_delegation' && auth.delegationType === 'owner_exception' && present(auth.policyId) && Number.isSafeInteger(auth.policyVersion) &&
       /^[a-f0-9]{64}$/.test(auth.parametersSha256 ?? '') && typeof this.validateDelegation === 'function';
     if (!auth || !present(auth.approvalId) || (!exact && !delegated) || auth.identity !== 'user' ||
       auth.accountKey !== this.store.accountKey || auth.chatId !== operation.chatId || auth.text !== operation.text ||

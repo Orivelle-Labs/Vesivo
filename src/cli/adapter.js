@@ -190,9 +190,9 @@ export class FeishuCli {
       ...Object.fromEntries(['dpopKeyStatus','dpopKeyProvider','dpopKeySecurityLevel'].filter(k=>typeof status.data[k]==='string').map(k=>[k,status.data[k]])) });
   }
 
-  async listChats({ chatType, pageSize = 50, pageToken, signal } = {}) {
+  async listChats({ chatType, pageSize = 50, pageToken, recent = false, signal } = {}) {
     if (!['p2p', 'group'].includes(chatType) || !positiveInt(pageSize, 100) || pageSize < 1 || (pageToken !== undefined && typeof pageToken !== 'string')) return fail('validation');
-    const params = { types: chatType, page_size: pageSize, sort_type: 'ByCreateTimeAsc', user_id_type: 'open_id' };
+    const params = { types: chatType, page_size: pageSize, sort_type: recent ? 'ByActiveTimeDesc' : 'ByCreateTimeAsc', user_id_type: 'open_id' };
     if (pageToken) params.page_token = pageToken;
     const result = await this.#api('GET', '/open-apis/im/v1/chats', { params, signal });
     return this.#page(result, 'items', raw => {

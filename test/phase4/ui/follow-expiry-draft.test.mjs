@@ -108,7 +108,12 @@ function fixture(t, expiry = null) {
     assert.deepEqual(warnings, []);
   });
   return { client, calls, port, input, edit, click, settle, snapshot, find,
-    select: async name => { const target = find(item => item.kind === 'button' && item.props.class?.includes('vs-chat-choice') && text(item).includes(name)); target.props.onClick(); await Vue.nextTick(); },
+    select: async name => {
+      const groups = find(item => item.kind === 'button' && item.props.class?.includes('vs-tab') && text(item).startsWith('群聊'));
+      if (!groups.props['aria-pressed']) { groups.props.onClick(); await Vue.nextTick(); }
+      const target = find(item => item.kind === 'button' && item.props.class?.includes('vs-chat-choice') && text(item).includes(name));
+      target.props.onClick(); await Vue.nextTick();
+    },
     save: () => click('保存读取设置与期限'),
   };
 }
@@ -118,19 +123,19 @@ test('an unfollowed expired conversation requires an explicit future expiry and 
   f.client.snapshot = f.snapshot('chat-a', { selected: false, paused: true, decision: 'expired' });
   await f.select('合成会话 A');
   assert.equal(f.input().props.disabled, false, 'expired_unfollowed_expiry_must_be_editable');
-  assert.equal(f.find(target => target.props['aria-label'] === '关注这个会话').props.disabled, true);
+  assert.equal(f.find(target => target.props['aria-label'] === '排除此会话').props.disabled, true);
   assert.deepEqual(f.calls, []);
-  await f.edit(''); await f.click('保存并关注'); await f.settle();
+  await f.edit(''); await f.click('保存并解除排除'); await f.settle();
   assert.deepEqual(f.calls, []); assert.ok(f.client.error.includes('未来到期时间'));
   assert.equal(f.client.snapshot.chats[0].expiresAtMs, expired);
-  await f.edit('2000-01-02T10:30'); await f.click('保存并关注'); await f.settle();
+  await f.edit('2000-01-02T10:30'); await f.click('保存并解除排除'); await f.settle();
   assert.deepEqual(f.calls, []);
   await f.edit(future, 'change');
   const read = f.find(target => target.kind === 'input' && target.props.type === 'checkbox');
   assert.equal(read.props.disabled, false); read.checked = false; read.fire('change'); await Vue.nextTick();
   assert.deepEqual(f.calls, []); assert.equal(f.client.snapshot.chats[0].selected, false);
   f.port.respond = async request => ({ ok: true, data: f.snapshot('chat-a', request.params) });
-  await f.click('保存并关注'); await f.settle();
+  await f.click('保存并解除排除'); await f.settle();
   assert.equal(f.calls.length, 1); assert.equal(f.calls[0].method, 'chats.update');
   assert.deepEqual(f.calls[0].params, { chatId: 'chat-a', selected: true, paused: true, marker: false,
     actions: { read_context: false }, expiresAtMs: new Date(future).getTime(), decision: 'allowed' });

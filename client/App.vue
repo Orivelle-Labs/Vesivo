@@ -8,7 +8,7 @@ import { useClientStore } from './stores/client';
 const client = useClientStore();
 const route = useRoute();
 const routes = [{ name: 'overview', path: '/', label: '代理概览', icon: 'overview' },
-  { name: 'conversations', path: '/conversations', label: '会话与授权', icon: 'messages' },
+  { name: 'conversations', path: '/conversations', label: '会话', icon: 'messages' },
   { name: 'tasks', path: '/tasks', label: '任务', icon: 'tasks' },
   { name: 'memory', path: '/memory', label: '记忆', icon: 'brain' }];
 const displayName = computed(() => client.snapshot?.connection.displayName || '本机用户');
@@ -31,7 +31,7 @@ onBeforeUnmount(() => { systemTheme.removeEventListener('change', applyAppearanc
         <div class="vs-traffic" data-tauri-drag-region aria-hidden="true"></div>
         <div class="vs-brand" data-tauri-drag-region><span class="vs-brand-symbol"><Icon name="waypoints" /></span><span>Vesivo</span></div>
         <nav class="vs-nav" aria-label="主导航">
-          <RouterLink v-for="item in routes" :key="item.name" :to="item.path" class="vs-nav-item" :class="{ 'is-active': route.name === item.name }" :aria-current="route.name === item.name ? 'page' : undefined"><Icon :name="item.icon" /><span>{{ item.label }}</span><span v-if="item.name === 'conversations'" class="vs-nav-count">{{ client.selectedChats.length }}</span><span v-if="item.name === 'tasks'" class="vs-nav-count">{{ client.snapshot?.data.taskCount ?? 0 }}</span></RouterLink>
+          <RouterLink v-for="item in routes" :key="item.name" :to="item.path" class="vs-nav-item" :class="{ 'is-active': route.name === item.name }" :aria-current="route.name === item.name ? 'page' : undefined"><Icon :name="item.icon" /><span>{{ item.label }}</span><span v-if="item.name === 'conversations' && client.newChats.length" class="vs-nav-count">{{ client.newChats.length }}</span><span v-if="item.name === 'tasks'" class="vs-nav-count">{{ client.snapshot?.data.taskCount ?? 0 }}</span></RouterLink>
         </nav>
         <div class="vs-side-bottom">
           <button class="vs-connection" type="button" @click="client.connectionOpen = true"><span class="vs-platform-symbol"><Icon name="send" /></span><span><strong>飞书</strong><small>{{ client.feishuReady ? client.snapshot?.connection.displayName || client.connectionLabel : client.connectionLabel }}</small></span><span class="vs-dot" :class="{ 'is-inactive': !client.feishuReady }"></span></button>
