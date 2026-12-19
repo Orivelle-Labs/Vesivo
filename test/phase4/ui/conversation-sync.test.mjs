@@ -48,3 +48,39 @@ test('an active inbox supplies recent pages without duplicate discovery, preserv
   failGroup=false;await client.syncChats(true);
   assert.equal(calls.at(-1).pageToken,'third');
 });
+
+test('collector refresh cannot block a learning save or silently override a changed consent',async t=>{
+  const previousWindow=globalThis.window;
+  globalThis.window={crypto:globalThis.crypto};
+  setActivePinia(createPinia());
+  const client=useClientStore();
+  t.after(()=>{client.dispose();clearMocks();if(previousWindow===undefined)delete globalThis.window;else globalThis.window=previousWindow;});
+  client.nativeAvailable=true;
+  const params={enabled:true,modelFingerprint:'a'.repeat(64),hour:22,limit:5,monthDay:1,weekDay:0};
+  const initial={schemaVersion:2,phase:3,revision:1,connection:{accountAlias:'owner',sessionId:'session',identityState:'verified'},
+    runtime:{paused:false,sleeping:false},preferences:{},data:{},chats:[],readGrants:[],model:{fingerprint:params.modelFingerprint,ready:true},
+    agent:{tasks:[],policies:[],approvals:[],memories:[],enabled:false,learning:{...params,generation:'first'}}};
+  let next,attempts,resolveMemory;
+  mockIPC((command,{request})=>{
+    const answer={requestId:request.requestId,revision:2,ok:true};
+    if(request.method==='memory.list')return new Promise(done=>{resolveMemory=()=>done({...answer,data:{memories:[],total:0}})});
+    if(request.method==='snapshot')return {...answer,data:next};
+    assert.equal(request.method,'agent.learning');
+    attempts.push(request);
+    return {...answer,ok:false,error:{kind:'conflict'}};
+  });
+  for(const mode of ['same','edited','model','account','setting','session']){
+    attempts=[];client.snapshot=initial;next=structuredClone(initial);next.revision=2;
+    if(mode==='model')next.model.fingerprint='b'.repeat(64);
+    if(mode==='account')next.connection.accountAlias='someone-else';
+    if(mode==='setting')next.agent.learning.generation='another';
+    if(mode==='session')next.connection.sessionId='another';
+    const loading=client.call('memory.list',{offset:0,limit:25});
+    assert.equal(client.busy,false);
+    await client.saveLearning(params,()=>mode!=='edited');
+    assert.deepEqual(attempts.map(r=>r.expectedRevision),mode==='same'?[1,2]:[1]);
+    assert.equal(new Set(attempts.map(r=>r.requestId)).size,attempts.length);
+    resolveMemory();await loading;
+    assert.equal(client.error,'状态已变化，请核对后重试。');
+  }
+});

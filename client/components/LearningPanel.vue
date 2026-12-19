@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue';
+import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import Modal from './Modal.vue';
 import { useClientStore } from '../stores/client';
 import { dateLabel } from '../agent';
@@ -7,6 +7,9 @@ const client=useClientStore();
 const current=computed(()=>client.snapshot?.agent.learning);
 const open=ref(false),consent=ref(false),hour=ref(22),weekDay=ref(0),monthDay=ref(1),limit=ref(5);
 const samples=ref<string[]>([]);
+let formVersion=0;
+watch([open,consent,hour,weekDay,monthDay,limit],()=>{formVersion++;},{flush:'sync'});
+onBeforeUnmount(()=>{formVersion++;});
 const days=['周日','周一','周二','周三','周四','周五','周六'];
 const legacy=computed(()=>client.snapshot?.agent.tasks.filter(t=>t.review&&!t.bodyDeleted&&(t.status==='waiting_owner'||t.status==='paused'))??[]);
 const name=(id:string)=>client.snapshot?.chats.find(c=>c.chatId===id)?.name||'会话';
@@ -34,7 +37,11 @@ function edit(){
 async function save(enabled:boolean){
  if(!current.value||enabled&&(!consent.value||!model.value?.fingerprint))return;
  const cfg=enabled?{hour:hour.value,weekDay:weekDay.value,monthDay:monthDay.value,limit:limit.value}:current.value;
- const result=await client.call('agent.learning',{enabled,hour:cfg.hour,weekDay:cfg.weekDay,monthDay:cfg.monthDay,limit:cfg.limit,modelFingerprint:enabled?model.value!.fingerprint:null});
+ const version=formVersion;
+ const result=await client.saveLearning({
+  enabled,hour:cfg.hour,weekDay:cfg.weekDay,monthDay:cfg.monthDay,limit:cfg.limit,
+  modelFingerprint:enabled?model.value!.fingerprint:null,
+ },()=>version===formVersion);
  if(result){open.value=false;samples.value=[];client.notify(enabled?'定期学习已开启。':'定期学习已停止。');}
 }
 async function attest(confirm:boolean){

@@ -185,7 +185,7 @@ export const useClientStore = defineStore('client', () => {
     }
   }
 
-  async function call<M extends ProductMethod>(method: M, params: MethodMap[M], options: { isCurrent?: () => boolean; onRequestId?: (id: string) => void; onListError?: (message: string) => void; onDiscoveryError?: (kind: ErrorKind) => void } = {}): Promise<unknown | undefined> {
+  async function call<M extends ProductMethod>(method: M, params: MethodMap[M], options: { isCurrent?: () => boolean; onRequestId?: (id: string) => void; onListError?: (message: string) => void; onDiscoveryError?: (kind: ErrorKind) => void; onLearningConflict?: () => void } = {}): Promise<unknown | undefined> {
     if (!nativeAvailable.value) {
       error.value = '请在 Vesivo 客户端中操作。';
       return undefined;
@@ -206,8 +206,10 @@ export const useClientStore = defineStore('client', () => {
     const readsOnly = connectionDraft || ['snapshot', 'data.messages', 'data.operations', 'tasks.get', 'tasks.list', 'tasks.work', 'memory.list'].includes(method);
     const alias = snapshot.value?.connection.accountAlias;
     const accountBound = /^(reading\.|chats\.|agent\.|tasks\.|memory\.|approvals\.|documents\.)/.test(method);
-    const history = method === 'data.messages';
-    if (!history && !connectionDraft) {
+    // These queries rerun on every collector revision. They have their own
+    // loading state and must not disable a dialog or clear a save error.
+    const background = method === 'data.messages' || method === 'memory.list' || method === 'tasks.work';
+    if (!background && !connectionDraft) {
       pending.value = [...pending.value, method];
       if (!discovery) error.value = null;
     }
@@ -234,13 +236,16 @@ export const useClientStore = defineStore('client', () => {
           reportError(reply.error.message);
           return undefined;
         }
+        if (reply.error.kind === 'conflict' && !credentialCommand) {
+          const refreshed = await refresh();
+          if (method === 'agent.learning' && refreshed && options.onLearningConflict) options.onLearningConflict();
+        }
         error.value = method === 'connection.archivePreparation' && reply.error.kind === 'permission' && archivePreparationRejections.has(reply.error.message)
           ? reply.error.message
           : method.startsWith('model.') && reply.error.kind === 'auth'
           ? '模型凭据或权限需重新确认。'
           // Model commands return static native messages, without provider diagnostics.
           : errorMessages[reply.error.kind] ?? errorMessages.unknown;
-        if (reply.error.kind === 'conflict' && !credentialCommand) await refresh();
         return undefined;
       }
       if (connectionDraft) return reply.data;
@@ -260,6 +265,23 @@ export const useClientStore = defineStore('client', () => {
       const index = pending.value.indexOf(method);
       if (index >= 0) pending.value = pending.value.filter((_, i) => i !== index);
     }
+  }
+
+  // A completed read can invalidate the worker revision without changing
+  // learning consent. Retry only an explicit conflict, once, never learnNow.
+  async function saveLearning(params: MethodMap['agent.learning'], stillEditing: () => boolean) {
+    const binding = () => {
+      const s = snapshot.value, cfg = s?.agent.learning;
+      if (!s?.connection.accountAlias || !s.connection.sessionId || !cfg) return null;
+      return JSON.stringify([s.connection.accountAlias, s.connection.sessionId, s.connection.identityState,
+        s.model?.fingerprint, s.model?.ready, cfg.generation, cfg.enabled, cfg.modelFingerprint,
+        cfg.hour, cfg.weekDay, cfg.monthDay, cfg.limit, s.agent.enabled, s.runtime.paused, s.runtime.sleeping]);
+    };
+    const before = binding();
+    let conflict = false;
+    const result = await call('agent.learning', params, { onLearningConflict: () => { conflict = true; } });
+    if (result || !conflict || !before || binding() !== before || !stillEditing()) return result;
+    return call('agent.learning', params);
   }
 
   // Refresh only the saved API connection. Never retain a key or send a
@@ -426,5 +448,5 @@ export const useClientStore = defineStore('client', () => {
 
   return { snapshot, queue, replyEdits, decisionNotes, replies, inReplyScope, globalRead, collecting, conversationPanel, nativeAvailable, initialized, pending, busy, error, notice, connectionOpen, openFeishuWindow, now,
     canSyncChats, syncChats, syncingChats, chatSyncError,
-    selectedChats, newChats, recentChats, hasOlderChats, pendingApprovals, externalProfileReady, ownedFeishuProfile, feishuReady, modelReady, canRunAgent, canResumeTask, modelLabel, connectionLabel, runtimeLabel, agentState, collectionState, apiCatalog, rememberApiCatalog, call, refresh, initialize, dispose, notify, isPending };
+    selectedChats, newChats, recentChats, hasOlderChats, pendingApprovals, externalProfileReady, ownedFeishuProfile, feishuReady, modelReady, canRunAgent, canResumeTask, modelLabel, connectionLabel, runtimeLabel, agentState, collectionState, apiCatalog, rememberApiCatalog, call, saveLearning, refresh, initialize, dispose, notify, isPending };
 });

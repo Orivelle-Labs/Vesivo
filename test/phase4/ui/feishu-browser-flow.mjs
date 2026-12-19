@@ -155,12 +155,16 @@ try {
     if (url.origin !== 'https://vesivo.test' || !/^\/(assets\/[\w.-]+\.(js|css|svg))?$/.test(url.pathname)) return route.abort();
     return route.fulfill({ path: join(dist, url.pathname === '/' ? 'index.html' : url.pathname) });
   });
-  let conflictOnGroup = true;
+  let conflictOnGroup = true, conflictOnLearning = true;
   await page.exposeFunction('callService', async request => {
     commands.push(request.method);
     if (conflictOnGroup && request.method==='chats.discover' && request.params.chatType==='group') {
       conflictOnGroup=false;
       service.bump(); // A collector commit after the contact page, before the group request.
+    }
+    if (conflictOnLearning && request.method==='agent.learning') {
+      conflictOnLearning=false;
+      service.bump(); // A read window completed while the consent dialog was open.
     }
     const reply = await service.handle(request);
     if (reply.ok && reply.data?.effect) {
@@ -494,6 +498,7 @@ try {
   await dialog.getByRole('checkbox',{name:'允许模型定期总结'}).check();
   await click('保存学习设置');await dialog.waitFor({state:'hidden'});
   assert.ok(service.snapshot().agent.learning.enabled);
+  assert.equal(commands.filter(m=>m==='agent.learning').length,2,'a single click retries the interrupted save once');
   assert.equal(service.snapshot().agent.learning.limit,5);
   const stored=service.agent.journal.config(service.activeKey);
   service.agent.storage.set('learning:'+service.activeKey,{...stored,modelFingerprint:'b'.repeat(64)});
