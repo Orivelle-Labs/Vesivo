@@ -46,7 +46,7 @@ test('missing usage reports remain unknown while actual partial token fields are
   assert.ok(labels.includes('服务已报告输入 48 token'));
   assert.ok(labels.includes('服务已报告输出 12 token'));
   assert.ok(!labels.some(label => label.includes('token 0') || label.includes('2048')));
-  assert.ok(labels.some(label => label.includes('不代表实耗')));
+  assert.ok(labels.includes('用量未完整报告'));
 });
 
 test('memory editor retains inactive existing references as removable options', () => {

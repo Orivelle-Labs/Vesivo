@@ -1,3 +1,4 @@
+import { LEGACY_BUDGET as DEFAULT_BUDGET } from './legacy-policy.mjs';
 /** Project-only synthetic upgrade preparation. Never reads Keychain or real profiles. */
 import { DatabaseSync } from 'node:sqlite';
 import { createHash, randomUUID } from 'node:crypto';
@@ -6,7 +7,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { ClientService } from '../../../src/client/service.mjs';
 import { bindingKey } from '../../../src/contracts.js';
-import { DEFAULT_BUDGET, digest } from '../../../src/agent/schema.mjs';
+import { digest } from '../../../src/agent/schema.mjs';
 
 export const ROOT = fileURLToPath(new URL('../../../', import.meta.url));
 const BASE = join(ROOT, '.local/self-signed-upgrade');

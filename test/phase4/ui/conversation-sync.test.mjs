@@ -1,0 +1,86 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { registerHooks } from 'node:module';
+import { createPinia, setActivePinia } from 'pinia';
+import * as Vue from 'vue';
+import { mockIPC, clearMocks } from '@tauri-apps/api/mocks';
+
+const hook = registerHooks({ resolve(specifier, context, next) {
+  try { return next(specifier, context); }
+  catch (error) { if (error.code === 'ERR_MODULE_NOT_FOUND' && specifier.startsWith('.')) return next(specifier + '.ts', context); throw error; }
+} });
+const { useClientStore } = await import('../../../client/stores/client.ts');
+hook.deregister();
+
+test('an active inbox supplies recent pages without duplicate discovery, preserves older cursors and clears transient warnings',async t=>{
+  const previousWindow=globalThis.window;
+  globalThis.window={crypto:globalThis.crypto};
+  setActivePinia(createPinia());
+  const client=useClientStore(), calls=[];
+  t.after(()=>{client.dispose();clearMocks();if(previousWindow===undefined)delete globalThis.window;else globalThis.window=previousWindow;});
+  client.nativeAvailable=true;
+  let failGroup=false;
+  mockIPC((command,{request})=>{
+    assert.equal(command,'vesivo_call');
+    const {params,requestId}=request;
+    calls.push(params);
+    if(failGroup&&params.chatType==='group')return {requestId,ok:false,error:{kind:'network'}};
+    return {requestId,ok:true,data:{page:{items:[],hasMore:!params.pageToken,nextPageToken:params.chatType+'-older'}}};
+  });
+  const profile='vesivo-owned-v1';
+  const snapshot=(at,cursor)=>({
+    connection:{accountAlias:'fixture',sessionId:'session-one',identityState:'verified',profile,independentStorageAccepted:true,readReady:true,scopeGranted:['im:chat:read']},
+    readGrants:[{automatic:true,decision:'allowed',scope:'global',expiresAtMs:null}],
+    runtime:{paused:false,sleeping:false,externalProfile:{profile,state:'ready'},inbox:{lastDiscoveryMs:at,recentIds:{p2p:[],group:['oc_group']},nextPages:{group:cursor}}},
+    chats:[{chatId:'oc_group',selected:true,selectable:true,chatType:'group'}],agent:{tasks:[],approvals:[]}
+  });
+  client.initialized=true;client.snapshot=snapshot(1,'first');await Vue.nextTick();
+  assert.deepEqual(calls,[]);
+  assert.equal(client.recentChats[0].chatId,'oc_group');assert.equal(client.hasOlderChats,true);
+  await client.syncChats(true);
+  assert.deepEqual(calls,[{chatType:'group',recent:true,pageToken:'first'}]);
+  client.snapshot=snapshot(2,'second');await Vue.nextTick();
+  assert.equal(client.hasOlderChats,false,'an automatic refresh cannot rewind user pagination');
+  failGroup=true;await client.syncChats();
+  assert.match(client.chatSyncError,/群聊/);
+  client.snapshot=snapshot(3,'third');await Vue.nextTick();
+  assert.equal(client.chatSyncError,'');assert.equal(client.hasOlderChats,true);
+  failGroup=false;await client.syncChats(true);
+  assert.equal(calls.at(-1).pageToken,'third');
+});
+
+test('collector refresh cannot block a learning save or silently override a changed consent',async t=>{
+  const previousWindow=globalThis.window;
+  globalThis.window={crypto:globalThis.crypto};
+  setActivePinia(createPinia());
+  const client=useClientStore();
+  t.after(()=>{client.dispose();clearMocks();if(previousWindow===undefined)delete globalThis.window;else globalThis.window=previousWindow;});
+  client.nativeAvailable=true;
+  const params={enabled:true,modelFingerprint:'a'.repeat(64),hour:22,limit:5,monthDay:1,weekDay:0};
+  const initial={schemaVersion:2,phase:3,revision:1,connection:{accountAlias:'owner',sessionId:'session',identityState:'verified'},
+    runtime:{paused:false,sleeping:false},preferences:{},data:{},chats:[],readGrants:[],model:{fingerprint:params.modelFingerprint,ready:true},
+    agent:{tasks:[],policies:[],approvals:[],memories:[],enabled:false,learning:{...params,generation:'first'}}};
+  let next,attempts,resolveMemory;
+  mockIPC((command,{request})=>{
+    const answer={requestId:request.requestId,revision:2,ok:true};
+    if(request.method==='memory.list')return new Promise(done=>{resolveMemory=()=>done({...answer,data:{memories:[],total:0}})});
+    if(request.method==='snapshot')return {...answer,data:next};
+    assert.equal(request.method,'agent.learning');
+    attempts.push(request);
+    return {...answer,ok:false,error:{kind:'conflict'}};
+  });
+  for(const mode of ['same','edited','model','account','setting','session']){
+    attempts=[];client.snapshot=initial;next=structuredClone(initial);next.revision=2;
+    if(mode==='model')next.model.fingerprint='b'.repeat(64);
+    if(mode==='account')next.connection.accountAlias='someone-else';
+    if(mode==='setting')next.agent.learning.generation='another';
+    if(mode==='session')next.connection.sessionId='another';
+    const loading=client.call('memory.list',{offset:0,limit:25});
+    assert.equal(client.busy,false);
+    await client.saveLearning(params,()=>mode!=='edited');
+    assert.deepEqual(attempts.map(r=>r.expectedRevision),mode==='same'?[1,2]:[1]);
+    assert.equal(new Set(attempts.map(r=>r.requestId)).size,attempts.length);
+    resolveMemory();await loading;
+    assert.equal(client.error,'状态已变化，请核对后重试。');
+  }
+});

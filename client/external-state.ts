@@ -22,7 +22,7 @@ export const canResumeTask = (snapshot: ClientSnapshot | null | undefined, taskI
 /** UI guard only. Native and worker independently enforce the same boundary. */
 export function externalActionBlock<M extends ProductMethod>(snapshot: ClientSnapshot | null, method: M, params: MethodMap[M]): string | null {
   const p = params as Record<string, unknown>;
-  const environment = '独立环境未就绪，旧共享连接不会恢复。任务、预算和待核对记录已保留。';
+  const environment = '独立环境未就绪，旧共享连接不会恢复。任务和待核对记录已保留。';
   const connection = '请重新连接本人飞书，旧共享登录和配置不会迁入。';
   if (method === 'model.test' && !configuredModelReady(snapshot)) return '请先保存模型。';
   if (method === 'connection.prepare') return externalProfileReady(snapshot) ? null : environment;
@@ -35,7 +35,7 @@ export function externalActionBlock<M extends ProductMethod>(snapshot: ClientSna
   const resumes = method === 'agent.learnNow' || method === 'agent.configure' && p.enabled === true
     || method === 'agent.drafts' || method === 'agent.policy.save' && p.enabled === true || method === 'approvals.decide' && p.decision === 'approve'
     || method === 'agent.takeover' && p.takenOver === false;
-  if (resumes) return canRunAgent(snapshot) ? null : '请先检查飞书和模型连接。已用及冻结额度保留。';
+  if (resumes) return canRunAgent(snapshot) ? null : '请先检查飞书和模型连接。';
   if (method === 'tasks.control' && p.action === 'resume') return typeof p.taskId === 'string' && canResumeTask(snapshot, p.taskId) ? null : connection;
   return null;
 }

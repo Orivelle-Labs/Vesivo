@@ -1,10 +1,8 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue';
-import type { AgentAction, AgentBudget, AgentPolicyInput } from '../../shared/agent';
+import type { AgentAction, AgentPolicyInput } from '../../shared/agent';
 import type { WikiDocumentResolution } from '../../shared/ipc';
-import { DEFAULT_AGENT_BUDGET } from '../../shared/agent';
 import Modal from './Modal.vue';
-import BudgetFields from './BudgetFields.vue';
 import { useClientStore } from '../stores/client';
 import { actionLabels, createWikiSourceResolver, dateLabel, localDateInput, parseDocumentLinks, parseDocumentSources, parseIds } from '../agent';
 const props = defineProps<{ open: boolean; chatId: string }>();
@@ -13,7 +11,6 @@ const client = useClientStore();
 const enabled = ref(true), expiry = ref(''), grantId = ref(''), modelConsent = ref(false), reviewed = ref(false);
 const actions = ref<AgentAction[]>([]), documentLinks = ref(''), disclosed = ref<string[]>([]), calendarId = ref(''), attendees = ref('');
 const resolvedWiki = shallowRef<WikiDocumentResolution | null>(null), savedDocumentSources = ref<Record<string, string>>({});
-const budget = ref<AgentBudget>({ ...DEFAULT_AGENT_BUDGET });
 const contextChanged = ref(false);
 const chat = computed(() => client.snapshot?.chats.find(chat => chat.chatId === props.chatId));
 const policy = computed(() => client.snapshot?.agent.policies.find(policy => policy.chatId === props.chatId && !policy.revoked));
@@ -48,11 +45,10 @@ watch(() => props.open, open => {
   savedDocumentSources.value = { ...(p?.documentSources ?? {}) };
   disclosed.value = [...(p?.disclosureDocumentIds ?? [])];
   calendarId.value = p?.calendarId ?? ''; attendees.value = p?.attendeeIds.join('\n') ?? '';
-  budget.value = { ...(p?.budget ?? client.snapshot?.agent.budget ?? DEFAULT_AGENT_BUDGET) };
 }, { flush: 'sync' });
 watch([() => client.snapshot?.connection.accountAlias, () => props.chatId], () => { invalidateWiki(); savedDocumentSources.value = {}; if (props.open) { contextChanged.value = true; documentLinks.value = ''; attendees.value = ''; } }, { flush: 'sync' });
 watch(() => client.snapshot?.model?.fingerprint, () => { if (props.open) { modelConsent.value = false; reviewed.value = false; } });
-watch(() => [documentLinks.value, actions.value.join(','), expiry.value, modelConsent.value, enabled.value, calendarId.value, attendees.value, grantId.value, disclosed.value.join(','), JSON.stringify(budget.value)], () => { reviewed.value = false; });
+watch(() => [documentLinks.value, actions.value.join(','), expiry.value, modelConsent.value, enabled.value, calendarId.value, attendees.value, grantId.value, disclosed.value.join(',')], () => { reviewed.value = false; });
 onBeforeUnmount(() => wikiResolver.invalidate());
 async function resolveWiki() {
   if (client.busy || contextChanged.value || !wikiSourceUrl.value) return;
@@ -77,7 +73,6 @@ async function save() {
   if (!Number.isFinite(expiresAtMs) || expiresAtMs <= Date.now()) { client.error = '策略到期时间须晚于现在。'; return; }
   const g = grants.value.find(grant => grant.grantId === grantId.value);
   if (!g || (g.expiresAtMs !== null && (g.expiresAtMs <= Date.now() || expiresAtMs > g.expiresAtMs))) { client.error = '策略不能晚于读取许可到期。'; return; }
-  if (budget.value.activeHoursStart >= budget.value.activeHoursEnd) { client.error = '跟进结束时间须晚于开始时间。'; return; }
   let documentSources: Record<string, string>;
   try { documentSources = parseDocumentSources(documentLinks.value, { wikiResolution: resolvedWiki.value, savedDocumentSources: savedDocumentSources.value }); } catch (e) { client.error = e instanceof Error ? e.message : '文档范围不完整。'; return; }
   const documentIds = Object.keys(documentSources);
@@ -87,7 +82,7 @@ async function save() {
   const input: Omit<AgentPolicyInput, 'chatId'> = { enabled: enabled.value, expiresAtMs, readGrantId: grantId.value,
     modelConsent: modelConsent.value, actions: [...actions.value], documentIds, documentSources,
     disclosureDocumentIds: disclosed.value.filter(id => documentIds.includes(id)), calendarId: calendarsUsed.value ? calendarId.value.trim() || null : null,
-    attendeeIds, budget: { ...budget.value } };
+    attendeeIds };
   const alias = client.snapshot?.connection.accountAlias;
   const result = await client.call('agent.policy.save', { ...input, chatId: props.chatId });
   if (alias !== client.snapshot?.connection.accountAlias) return;
@@ -103,13 +98,12 @@ async function save() {
       <p class="vs-field-help">回复和跟进沿用概览中的发送方式。</p>
       <div v-if="actions.includes('search_documents')" class="vs-field"><label class="vs-label" for="policy-documents">飞书文档或知识库链接（每行一个）</label><textarea id="policy-documents" v-model="documentLinks" class="vs-input" rows="3" placeholder="https://你的组织.feishu.cn/docx/文档标识" :disabled="contextChanged"></textarea><p class="vs-field-help">仅查找所选资料，最多 10 份，其中知识库链接限 1 个。引用保留原链接，移除分享参数。</p><div v-if="wikiSourceUrl" class="vs-form-actions"><button class="vs-button" type="button" :disabled="client.busy || contextChanged || !client.snapshot?.connection.accountAlias" @click="resolveWiki">{{ client.isPending('documents.resolveWiki') ? '正在解析知识库链接…' : '解析知识库链接' }}</button></div><p v-if="wikiSourceUrl" class="vs-field-help">解析只核对文档 ID。访问节点和读取正文需分别授权。</p><p v-if="resolvedWiki" class="vs-field-help vs-break-anywhere">已解析 {{ resolvedWiki.title || '所选文档' }} · {{ resolvedWiki.documentId }}。读取前会再次核对。</p><p v-else-if="savedWikiVisible" class="vs-field-help">沿用上次解析结果，读取前会再次核对。</p><p v-if="documentState.error" class="vs-field-help">{{ documentState.error }}</p><span v-if="documents.length" class="vs-label vs-gap-top">允许在此会话分享的资料</span><label v-for="[id, url] in documents" :key="id" class="vs-consent"><input v-model="disclosed" type="checkbox" :value="id" :disabled="contextChanged"><span class="vs-break-anywhere">{{ url }}</span></label><p v-if="documents.length" class="vs-field-help">回复只能引用勾选的资料。修改链接后需重新勾选。</p></div>
       <template v-if="calendarsUsed"><div class="vs-field"><label class="vs-label" for="policy-calendar">本人主日历 ID</label><input id="policy-calendar" v-model="calendarId" class="vs-input" spellcheck="false" :disabled="contextChanged" required><p class="vs-field-help">请填写实际 ID，不能填 primary 或共享日历。仅查询必要的空闲时段。</p></div><div v-if="actions.includes('calendar_invite')" class="vs-field"><label class="vs-label" for="policy-attendees">参会人 Open ID（每行一位，最多 20 位）</label><textarea id="policy-attendees" v-model="attendees" class="vs-input" rows="2" spellcheck="false" :disabled="contextChanged"></textarea><p class="vs-field-help">创建日程和发送邀请需分别授权。参会人仍需接受邀请。</p></div></template>
-      <details class="vs-field"><summary class="vs-label">累计预算与跟进时段</summary><BudgetFields v-model="budget" prefix="policy-budget" :protocol="client.snapshot?.model?.protocol" :disabled="contextChanged" /></details>
       <label class="vs-consent vs-gap-top"><input v-model="modelConsent" type="checkbox" :disabled="contextChanged"><span>允许将必要的消息、记忆和所选文档片段发给{{ client.snapshot?.model ? ' ' + client.modelLabel : '所选模型' }}，用于规划任务和调用工具。{{ client.snapshot?.model ? '更换接入方式、模型、程序或账号后需重新审阅。' : '请先在「设置」中连接模型。' }}</span></label>
       <label class="vs-consent"><input v-model="enabled" type="checkbox" :disabled="contextChanged"><span>允许在上述范围内自动执行。</span></label>
       <p v-if="client.error" role="alert" class="vs-inline-notice">{{ client.error }}</p>
       <p v-else-if="!client.modelReady" class="vs-inline-notice">请先在「设置」中连接模型。</p>
       <p v-else-if="!client.snapshot?.agent.enabled" class="vs-field-help">保存后可在「概览」启用自主代理。</p>
-      <label class="vs-consent vs-gap-top"><input v-model="reviewed" type="checkbox" :disabled="contextChanged || !!documentState.error"><span>我已核对会话、操作、模型传输、分享范围、期限和预算。</span></label>
+      <label class="vs-consent vs-gap-top"><input v-model="reviewed" type="checkbox" :disabled="contextChanged || !!documentState.error"><span>我已核对会话、操作、模型传输、分享范围和期限。</span></label>
       <div class="vs-form-actions"><button class="vs-button vs-primary" type="submit" :disabled="client.busy || contextChanged || !!documentState.error || !reviewed || !grantId || !client.modelReady || (enabled && (!modelConsent || !client.canRunAgent))">保存会话策略</button><button class="vs-button" type="button" @click="updateOpen(false)">取消</button></div>
     </form>
   </Modal>

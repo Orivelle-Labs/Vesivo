@@ -1,5 +1,5 @@
 /** Product-only IPC v2. A renderer cannot supply a command, executable path, URL to open, or API route. */
-import type { AgentSnapshot, AgentPolicyInput, AgentBudget, ReplySettings } from './agent';
+import type { AgentSnapshot, AgentPolicyInput, ReplySettings } from './agent';
 export type ErrorKind = 'validation'|'conflict'|'permission'|'auth'|'network'|'protocol'|'process'|'rate_limit'|'storage'|'unsupported'|'unknown';
 export type Appearance = 'system'|'light'|'dark';
 export interface Chat {activity?:{id:string;kind:'discovered'|'message';atMs:number;preview?:string;messageId?:string;mentionedMe?:boolean;senderName?:string};readMode?:'inherit'|'custom'|'off';chatId:string;chatType:'p2p'|'group';chatMode:string;name:string;selectable:boolean;unsupportedReason?:string;selected:boolean;paused:boolean;takenOver?:boolean;marker:boolean;actions:Record<string,boolean>;permissionRevision:number;decision:'allowed'|'denied'|'revoked'|'expired';expiresAtMs:number|null}
@@ -21,7 +21,7 @@ export type IncomingTraffic = {
  days: (TrafficBucket & {start:number})[]; hours: TrafficBucket[];
  activeToday:number; activeWeek:number;
 };
-export interface ClientSnapshot {schemaVersion:2;revision:number;phase:3;autonomousEnabled:boolean;writesEnabled:boolean;runtime:{inbox?:{lastReadMs:number|null;lastDiscoveryMs:number|null;error:string|null;recentIds:{p2p:string[];group:string[]}};status:string;paused:boolean;sleeping:boolean;activeReads:number;nodeVersion:string;cliVersion:string;externalProfile:ExternalProfileStatus};connection:Connection;chats:Chat[];readGrants:ReadGrant[];preferences:{appearance:Appearance;defaultMarker:boolean};data:{traffic?:IncomingTraffic;messageCount:number;bodyCount:number;operationCount:number;unknownCount:number;taskCount:number;workCount?:number;memoryCount:number};model:ModelConfig|null;agent:AgentSnapshot}
+export interface ClientSnapshot {schemaVersion:2;revision:number;phase:3;autonomousEnabled:boolean;writesEnabled:boolean;runtime:{inbox?:{nextPages?:Partial<Record<"p2p"|"group",string>>;lastReadMs:number|null;lastDiscoveryMs:number|null;error:string|null;recentIds:{p2p:string[];group:string[]}};status:string;paused:boolean;sleeping:boolean;activeReads:number;nodeVersion:string;cliVersion:string;externalProfile:ExternalProfileStatus};connection:Connection;chats:Chat[];readGrants:ReadGrant[];preferences:{appearance:Appearance;defaultMarker:boolean};data:{traffic?:IncomingTraffic;messageCount:number;bodyCount:number;operationCount:number;unknownCount:number;taskCount:number;workCount?:number;memoryCount:number};model:ModelConfig|null;agent:AgentSnapshot}
 export interface MessageView {senderName?:string;mentionedMe?:boolean;deleted?:boolean;messageId:string;chatId:string;createTimeMs:number;msgType:string;text?:string;baseline:boolean;source:string;eligibleForReply:boolean;bodyDeleted?:boolean}
 export interface WikiDocumentResolution {documentId:string;sourceUrl:string;sourceType:'wiki';nodeToken:string;title:string}
 export interface MethodMap {
@@ -38,7 +38,6 @@ export interface MethodMap {
   'connection.cancel': Record<string,never>;
   'connection.disconnect': Record<string,never>;
   'chats.discover': {chatType:'p2p'|'group';pageToken?:string;recent?:true};
-  'chats.seen': {chatId:string;activityId:string};
   'chats.update': {processing?:'inherit'|'off';readMode?:'inherit'|'off';chatId:string;selected:boolean;paused:boolean;marker:boolean;actions:Record<string,boolean>;decision:'allowed'|'denied'|'revoked';expiresAtMs:number|null};
   'documents.resolveWiki': {sourceUrl:string;confirm:true};
   'reading.inbox': {confirm:true;drafts:boolean;modelFingerprint:string|null;extendGrantId?:string};
@@ -69,7 +68,6 @@ export interface MethodMap {
   'memory.samples': {sampleIds:string[];confirm:boolean};
   'memory.manage': {memoryId:string;action:'confirm'|'enable'|'disable'|'global'|'chat'};
   'agent.configure': {enabled:boolean};
-  'agent.budget.save': {budget:AgentBudget};
   'agent.policy.save': AgentPolicyInput;
   'agent.replies': ReplySettings;
   'agent.drafts': {grantId:string;modelFingerprint:string;confirm:true};
@@ -89,7 +87,6 @@ export interface MethodMap {
   'tasks.review': {taskId:string;confirm:true};
   'memory.save': {memoryId?:string;chatId:string;text:string;kind:'owner_preference'|'fact'|'relationship';expiresAtMs:number|null;allowedChatIds:string[]};
   'memory.delete': {memoryId:string};
-  'app.quit': Record<string,never>;
 }
 export type ProductMethod = keyof MethodMap;
 export type ProductRequest<M extends ProductMethod = ProductMethod> = {requestId:string;method:M;params:MethodMap[M];expectedRevision?:number};

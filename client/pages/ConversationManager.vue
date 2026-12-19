@@ -315,10 +315,10 @@ async function readWindow(grant: ReadGrant, chatId: string) {
           <template v-if="selectedPolicy">
             <p class="vs-field-help">{{ selectedActionSummary }} · {{ selectedPolicy.expiresAtMs === null ? '随收信启用' : '有效至 ' + formatTime(selectedPolicy.expiresAtMs) }}</p>
             <div class="vs-usage-line">
-              <span>模型回合 {{ selectedPolicy.usage.modelCalls }}/{{ selectedPolicy.budget.maxModelCalls }}</span>
-              <span>工具 {{ selectedPolicy.usage.toolCalls }}/{{ selectedPolicy.budget.maxToolCalls }}</span>
-              <span v-for="label in tokenUsageLabels(selectedPolicy.usage, selectedPolicy.budget.maxTokens)" :key="label">{{ label }}</span>
-              <span>外部动作 {{ selectedPolicy.usage.writes }}/{{ selectedPolicy.budget.maxWrites }}</span>
+              <span>模型回合 {{ selectedPolicy.usage.modelCalls }}</span>
+              <span>工具 {{ selectedPolicy.usage.toolCalls }}</span>
+              <span v-for="label in tokenUsageLabels(selectedPolicy.usage)" :key="label">{{ label }}</span>
+              <span>外部动作 {{ selectedPolicy.usage.writes }}</span>
             </div>
           </template>
           <div class="vs-form-actions">

@@ -6,7 +6,6 @@ import { randomUUID } from 'node:crypto';
 import { mkdirSync,mkdtempSync,rmSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { ClientService } from '../../../src/client/service.mjs';
-import { DEFAULT_BUDGET } from '../../../src/agent/schema.mjs';
 import { deferred,fixtureAdapter,ok,syntheticChats,syntheticMessage,syntheticScopes } from '../../phase2/fixtures.mjs';
 const DOC='doc_fixture000',SOURCE='https://fixture.feishu.cn/docx/'+DOC,CAL='fixture@group.calendar.feishu.cn';
 const tool=(name,args)=>({role:'assistant',content:null,toolCalls:[{id:'call-'+randomUUID(),name,arguments:args}]});
@@ -25,7 +24,7 @@ async function harness(t,chatId=syntheticChats[0].chatId,{defaults=false}={}){
  await connect();await call('chats.discover',{chatType:chatId===syntheticChats[1].chatId?'group':'p2p'});
  if(!defaults){await call('chats.update',{chatId,selected:true,paused:false,marker:false,actions:{read_context:true,search_documents:false,reply:false,create_tasks:false},decision:'allowed',expiresAtMs:clock+3600000});await call('runtime.pause',{paused:false});
  await call('reading.grant',{chatIds:[chatId],earliestReadSec:Math.floor(clock/1000)-60,expiresAtMs:clock+3500000,maxWindowsPerChat:20,maxMessagesPerWindow:30,maxRequestsPerWindow:3,minIntervalMs:1000});const grant=service.grants()[0];await call('reading.run',{grantId:grant.grantId,chatId});
- await call('agent.policy.save',{chatId,enabled:true,expiresAtMs:clock+3000000,readGrantId:grant.grantId,modelConsent:true,actions:['reply','search_documents','create_tasks','follow_up','calendar_read','calendar_create','calendar_invite'],documentIds:[DOC],documentSources:{[DOC]:SOURCE},disclosureDocumentIds:[DOC],calendarId:CAL,attendeeIds:['ou_fixture_peer'],budget:{...DEFAULT_BUDGET,maxTokens:200000,activeHoursStart:0,activeHoursEnd:24}});
+ await call('agent.policy.save',{chatId,enabled:true,expiresAtMs:clock+3000000,readGrantId:grant.grantId,modelConsent:true,actions:['reply','search_documents','create_tasks','follow_up','calendar_read','calendar_create','calendar_invite'],documentIds:[DOC],documentSources:{[DOC]:SOURCE},disclosureDocumentIds:[DOC],calendarId:CAL,attendeeIds:['ou_fixture_peer']});
  await call('agent.configure',{enabled:true});await service.agent.settle();}
  const tick=async()=>{service.agent.kick();await service.agent.settle();};
  const add=async(id,text)=>{clock+=2000;fixture.state.records.push({...syntheticMessage({id,chatId,atMs:clock-500,text}),mentionOpenIds:['ou_fixture_owner']});await tick();};
@@ -96,7 +95,7 @@ test('accepted event with definitely unstarted invitation recovers the same subs
 test('product task, list and policy usage views mark missing and failed model usage as unknown without fabricating consumed tokens',async t=>{
  for(const mode of ['missing_usage','failed_request'])await t.test(mode,async t=>{
   const h=await harness(t);const original=h.service.agent.model.complete;h.service.agent.model.complete=async r=>{if(mode==='failed_request')return{callId:r.callId,ok:false,error:{kind:'network',message:'Fixture request interrupted'}};const reply=await original(r);reply.usage={};return reply;};
-  h.queue.push(tool('tasks_wait',{reason:'Waiting for more information.',dueAtMs:null}));await h.add('om_fixture_usage','Handle the fixture request.');const s=h.service.snapshot(),task=s.agent.tasks[0];assert.ok(task.usage.unknownTokenReservations>0);assert.equal(task.usage.tokens,0);assert.ok(s.agent.policies[0].usage.unknownTokenReservations>0);assert.ok((await h.call('tasks.get',{taskId:task.taskId})).usage.unknownTokenReservations>0);assert.ok((await h.call('tasks.list',{})).tasks[0].usage.unknownTokenReservations>0);
+  h.queue.push(tool('tasks_wait',{reason:'Waiting for more information.',dueAtMs:null}));await h.add('om_fixture_usage','Handle the fixture request.');const s=h.service.snapshot(),task=s.agent.tasks[0];assert.ok(task.usage.unreportedModelCalls===1);assert.equal(task.usage.tokens,0);assert.ok(s.agent.policies[0].usage.unreportedModelCalls===1);assert.ok((await h.call('tasks.get',{taskId:task.taskId})).usage.unreportedModelCalls===1);assert.ok((await h.call('tasks.list',{})).tasks[0].usage.unreportedModelCalls===1);
  });
 });
 test('switching API and local Codex uses native readiness and requires renewed policy binding before the same production task path can run',async t=>{
@@ -107,7 +106,7 @@ test('switching API and local Codex uses native readiness and requires renewed p
  assert.equal((await native({...codex,endpoint:'https://fixture.invalid'})).ok,false);
  assert.equal((await native(codex)).ok,true);assert.equal(h.service.snapshot().autonomousEnabled,false);assert.equal(h.service.snapshot().writesEnabled,false);
  assert.equal((await native({...codex,ready:true})).ok,true);assert.equal(h.service.snapshot().autonomousEnabled,false);
- const policy=h.service.snapshot().agent.policies[0],params=Object.fromEntries(['chatId','enabled','expiresAtMs','readGrantId','modelConsent','actions','documentIds','documentSources','disclosureDocumentIds','calendarId','attendeeIds','budget'].map(key=>[key,policy[key]]));
+ const policy=h.service.snapshot().agent.policies[0],params=Object.fromEntries(['chatId','enabled','expiresAtMs','readGrantId','modelConsent','actions','documentIds','documentSources','disclosureDocumentIds','calendarId','attendeeIds'].map(key=>[key,policy[key]]));
  await h.call('agent.policy.save',params);await h.call('agent.configure',{enabled:true});assert.equal(h.service.snapshot().autonomousEnabled,true);
  h.queue.push(tool('tasks_wait',{reason:'Waiting for the requested fixture information.',dueAtMs:null}));await h.add('om_fixture_codex_route','Please follow the permitted fixture task.');
  assert.equal(h.models.length,1);assert.equal(h.models[0].modelFingerprint,fingerprint);assert.equal(h.service.snapshot().agent.tasks[0].status,'waiting_information');assert.equal(h.effects.sends,0);assert.equal('executablePath' in h.models[0],false);
@@ -121,7 +120,7 @@ async function defaultHarness(t) {
  const read={scope:'global',chatIds:[],earliestReadSec:Math.floor(h.now()/1000)-60,expiresAtMs:h.now()+3600000,maxWindowsPerChat:10,maxMessagesPerWindow:20,maxRequestsPerWindow:3,minIntervalMs:1000};
  legacyGrant(h.service,read);
  const grant=h.service.grants()[0];
- const policy={enabled:true,modelConsent:true,readGrantId:grant.grantId,expiresAtMs:h.now()+3000000,actions:['reply'],documentIds:[],documentSources:{},disclosureDocumentIds:[],calendarId:null,attendeeIds:[],budget:{...DEFAULT_BUDGET,maxTokens:200000}};
+ const policy={enabled:true,modelConsent:true,readGrantId:grant.grantId,expiresAtMs:h.now()+3000000,actions:['reply'],documentIds:[],documentSources:{},disclosureDocumentIds:[],calendarId:null,attendeeIds:[]};
  legacyPolicy(h.service,policy);
  const lookup=id=>h.service.snapshot().agent.policies.find(p=>p.chatId===id);
  const change=(chatId,mode='inherit',selected=true)=>h.call('chats.update',{chatId,selected,decision:selected?'allowed':'denied',readMode:mode,actions:{},paused:false,marker:false,expiresAtMs:null});
@@ -207,7 +206,7 @@ test('policy overrides, individual disable and takeover survive edits until rese
  assert.equal(h.fixture.state.reads.length,0);assert.equal(h.models.length,0);
 });
 
-test('700 inherited policies keep distinct budgets and one resource list, including after restart and model changes',async t=>{
+test('700 inherited policies keep distinct usage ledgers and one resource list, including after restart and model changes',async t=>{
  const {h,policy}=await defaultHarness(t);
  h.service.adapter.listChats=async()=>ok({items:Array.from({length:699},(_,i)=>({...syntheticChats[1],chatId:'oc_team_'+i})),hasMore:false});
  await h.call('chats.discover',{chatType:'group'});

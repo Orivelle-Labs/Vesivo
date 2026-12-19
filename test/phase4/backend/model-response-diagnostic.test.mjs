@@ -3,7 +3,6 @@ import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import { NativeModel, modelResponseDiagnostic } from '../../../src/client/native-model.mjs';
 import { AgentRuntime } from '../../../src/agent/runtime.mjs';
-import { DEFAULT_BUDGET } from '../../../src/agent/schema.mjs';
 
 const RAW = 'synthetic-private-response-body-path-token-never-retain';
 const HOLD = 11200;
@@ -64,22 +63,22 @@ async function fixture(t,complete) {
   const binding=structuredClone(context.binding),grant={grantId:'synthetic_spent_grant',chatIds:[CHAT],decision:'allowed',expiresAtMs:NOW+1800000,earliestReadSec:NOW/1000-60,maxWindowsPerChat:1,minIntervalMs:1000,usage:[{chatId:CHAT,windowsUsed:1,requestsUsed:1,lastStartedAtMs:NOW}]};
   const agent=new AgentRuntime({db,now:()=>NOW,model:{complete:async(r,o)=>{state.requests++;return complete(r,o);}},host:{context:()=>context,listMessages:()=>[],readGrants:()=>[grant],readWindow:async()=>{state.reads++;assert.fail('No new synthetic read window');},assertBinding:async()=>{state.identities++;assert.fail('No external tool is authorized');},tools:{}}});
   t.after(async()=>{await agent.close();db.close();});
-  await agent.handle('agent.policy.save',{chatId:CHAT,enabled:true,expiresAtMs:NOW+1200000,readGrantId:grant.grantId,modelConsent:true,actions:[],documentIds:[],documentSources:{},disclosureDocumentIds:[],calendarId:null,attendeeIds:[],budget:{...DEFAULT_BUDGET,maxModelCalls:3,maxTaskModelCalls:2,maxToolCalls:1,maxTokens:32768,maxDurationMs:120000,maxWrites:0,maxFollowUps:0}});
+  await agent.handle('agent.policy.save',{chatId:CHAT,enabled:true,expiresAtMs:NOW+1200000,readGrantId:grant.grantId,modelConsent:true,actions:[],documentIds:[],documentSources:{},disclosureDocumentIds:[],calendarId:null,attendeeIds:[]});
   await agent.settle();const policy=agent.storage.policy(context.accountKey,CHAT);policy.usage={modelCalls:1,toolCalls:0,tokens:0,writes:0,reportedPromptTokens:80,reportedCompletionTokens:20,unreportedModelCalls:1};policy.reservedTokens=HOLD;agent.storage.savePolicy(policy);
   agent.storage.saveTask({taskId:OLD_TASK,accountKey:context.accountKey,chatId:CHAT,businessKey:'synthetic_old_business',status:'cancelled',title:'Retained synthetic task',instruction:'Never resume.',completionCriteria:'Cancelled.',dueAtMs:null,source:{type:'owner_gui',messageIds:[]},steps:[],pendingCalls:[],result:null,informationVersion:0,usage:{modelCalls:1,toolCalls:0,tokens:0,writes:0,unknownTokenReservations:HOLD},createdAtMs:NOW-1000,updatedAtMs:NOW-1000});
   db.prepare('INSERT INTO agent_calls VALUES (?,?,?,?,?,?,?,?)').run(OLD_CALL,OLD_TASK,policy.policyId,policy.version,'failed',HOLD,JSON.stringify({known:false,reservedTokens:HOLD,promptTokens:80,completionTokens:20}),NOW-1000);
-  const oldCall=db.prepare('SELECT * FROM agent_calls WHERE call_id=?').get(OLD_CALL),oldTask=db.prepare('SELECT * FROM agent_tasks WHERE task_id=?').get(OLD_TASK),oldBudget=structuredClone(policy.budget);
+  const oldCall=db.prepare('SELECT * FROM agent_calls WHERE call_id=?').get(OLD_CALL),oldTask=db.prepare('SELECT * FROM agent_tasks WHERE task_id=?').get(OLD_TASK);
   await agent.handle('tasks.create',{chatId:CHAT,title:'Synthetic response failure',instruction:'Use only synthetic context.',completionCriteria:'Owner confirms.',dueAtMs:null});await agent.settle();const task=agent.snapshot().tasks.find(x=>x.taskId!==OLD_TASK);
   const start=async()=>{await agent.handle('agent.configure',{enabled:true});await agent.settle();};
-  const assertHistory=()=>{assert.deepEqual(db.prepare('SELECT * FROM agent_calls WHERE call_id=?').get(OLD_CALL),oldCall);assert.deepEqual(db.prepare('SELECT * FROM agent_tasks WHERE task_id=?').get(OLD_TASK),oldTask);assert.deepEqual(agent.storage.policy(context.accountKey,CHAT).budget,oldBudget);assert.deepEqual(context.binding,binding);assert.equal(context.verified,true);assert.equal(state.reads,0);assert.equal(state.identities,0);assert.equal(db.prepare('SELECT count(*) n FROM agent_operations').get().n,0);};
+  const assertHistory=()=>{assert.deepEqual(db.prepare('SELECT * FROM agent_calls WHERE call_id=?').get(OLD_CALL),oldCall);assert.deepEqual(db.prepare('SELECT * FROM agent_tasks WHERE task_id=?').get(OLD_TASK),oldTask);assert.equal('budget' in agent.storage.policy(context.accountKey,CHAT),false);assert.deepEqual(context.binding,binding);assert.equal(context.verified,true);assert.equal(state.reads,0);assert.equal(state.identities,0);assert.equal(db.prepare('SELECT count(*) n FROM agent_operations').get().n,0);};
   return {db,agent,state,context,taskId:task.taskId,start,assertHistory,task:()=>agent.storage.task(task.taskId),policy:()=>agent.storage.policy(context.accountKey,CHAT)};
 }
 
 async function assertFailed(h,expected,status) {
   const task=h.task(),policy=h.policy(),call=h.db.prepare('SELECT * FROM agent_calls WHERE call_id<>?').get(OLD_CALL);
   assert.equal(task.status,'waiting_owner');assert.equal(task.reason,expected.reason);assert.equal(task.steps.length,1);assert.equal(task.steps[0].status,'failed');assert.equal(task.steps[0].result.summary,expected.reason);
-  assert.equal(call.status,status);assert.deepEqual(JSON.parse(call.usage_json),{known:false,reservedTokens:call.reserved_tokens,diagnosticCode:expected.code});
-  assert.equal(h.state.requests,1);assert.equal(task.usage.modelCalls,1);assert.equal(policy.usage.modelCalls,2);assert.equal(task.usage.toolCalls,0);assert.equal(policy.usage.toolCalls,0);assert.equal(task.usage.tokens,0);assert.equal(policy.usage.tokens,0);assert.equal(policy.reservedTokens,HOLD+call.reserved_tokens);assert.ok(call.reserved_tokens>2048);assert.equal(policy.usage.reportedPromptTokens,80);assert.equal(policy.usage.reportedCompletionTokens,20);assert.equal(policy.usage.unreportedModelCalls,2);
+  assert.equal(call.status,status);assert.deepEqual(JSON.parse(call.usage_json),{known:false,diagnosticCode:expected.code});
+  assert.equal(h.state.requests,1);assert.equal(task.usage.modelCalls,1);assert.equal(policy.usage.modelCalls,2);assert.equal(task.usage.toolCalls,0);assert.equal(policy.usage.toolCalls,0);assert.equal(task.usage.tokens,0);assert.equal(policy.usage.tokens,0);assert.equal(policy.reservedTokens,HOLD+call.reserved_tokens);assert.equal(call.reserved_tokens,0);assert.equal(policy.usage.reportedPromptTokens,80);assert.equal(policy.usage.reportedCompletionTokens,20);assert.equal(policy.usage.unreportedModelCalls,2);
   assert.equal(JSON.stringify(h.agent.snapshot()).includes(RAW),false);h.assertHistory();h.agent.kick();await h.agent.settle();assert.equal(h.state.requests,1);
   await h.agent.handle('tasks.control',{taskId:h.taskId,action:'cancel'});await h.agent.settle();assert.equal(h.task().status,'cancelled');assert.equal(h.policy().reservedTokens,HOLD+call.reserved_tokens);assert.equal(h.state.requests,1);h.assertHistory();
 }

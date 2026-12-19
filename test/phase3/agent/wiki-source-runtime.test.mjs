@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import { AgentRuntime } from '../../../src/agent/runtime.mjs';
-import { DEFAULT_BUDGET, TOOL_NAMES } from '../../../src/agent/schema.mjs';
+import { TOOL_NAMES } from '../../../src/agent/schema.mjs';
 
 const NOW=1795400000000,CHAT='oc_wiki_fixture',DOC='docx_fixture_primary',OTHER='docx_fixture_other';
 const NODE='wiki_fixture_selected',WIKI=`https://fixture.feishu.cn/wiki/${NODE}`;
@@ -23,7 +23,7 @@ async function harness(t,{sources={[DOC]:WIKI},script=[],readResult,searchResult
  }};
  const queue=[...script],model={complete:async request=>{state.models.push(structuredClone(request));const next=queue.shift();return{callId:request.callId,ok:true,modelFingerprint:request.modelFingerprint,message:typeof next==='function'?next(request):next??{role:'assistant',content:'Synthetic result checked.'},usage:{promptTokens:120,completionTokens:30,totalTokens:150}};}};
  agent=new AgentRuntime({db,host,model,now:()=>NOW});t.after(async()=>{await agent.close();db.close();});
- const policy={chatId:CHAT,enabled:true,expiresAtMs:NOW+3500000,readGrantId:grant.grantId,modelConsent:true,actions:['search_documents','reply'],documentIds:Object.keys(sources),documentSources:sources,disclosureDocumentIds:Object.keys(sources),calendarId:null,attendeeIds:[],budget:{...DEFAULT_BUDGET,maxTokens:20000,maxWrites:1}};
+ const policy={chatId:CHAT,enabled:true,expiresAtMs:NOW+3500000,readGrantId:grant.grantId,modelConsent:true,actions:['search_documents','reply'],documentIds:Object.keys(sources),documentSources:sources,disclosureDocumentIds:Object.keys(sources),calendarId:null,attendeeIds:[]};
  return{agent,db,state,policy,save:async overrides=>{await agent.handle('agent.policy.save',{...policy,...overrides});await agent.settle();},run:async()=>{await agent.handle('agent.configure',{enabled:true});await agent.settle();}};
 }
 

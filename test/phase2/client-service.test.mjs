@@ -603,7 +603,7 @@ test('activity order comes from the recent page even when the whole directory is
  assert.equal(h.fixture.state.reads.length,0);assert.equal(h.fixture.state.writes,0);
 });
 
-test('recent discovery establishes a quiet baseline, preserves new activity and rejects stale acknowledgements',async t=>{
+test('recent discovery establishes a quiet baseline, preserves activity across restarts and has no manual acknowledgement',async t=>{
  const h=await harness(t);await h.connect();const service=h.service;
  const peer={...syntheticChats[0],chatId:'oc_recent',name:'新会话'};
  let items=[syntheticChats[0]];
@@ -614,9 +614,9 @@ test('recent discovery establishes a quiet baseline, preserves new activity and 
  const seen=()=>service.chats().find(c=>c.chatId===peer.chatId)?.activity;
  const first=seen();assert.equal(first.kind,'discovered');
  await sync();assert.equal(seen().id,first.id);
- await h.pass('chats.seen',{chatId:peer.chatId,activityId:first.id});
- await sync();assert.equal(seen(),undefined);
- await h.reopen();await h.connect();assert.equal(h.service.chats().filter(c=>c.activity).length,0);
+ assert.equal((await h.call('chats.seen',{chatId:peer.chatId,activityId:first.id})).ok,false);
+ await sync();assert.equal(seen().id,first.id);
+ await h.reopen();await h.connect();assert.equal(h.service.chats().find(c=>c.chatId===peer.chatId).activity.id,first.id);
 });
 test('only newly committed peer messages resurface old chats, not history, overlap or self replies',async t=>{
  const h=await harness(t);await h.ready();
@@ -627,10 +627,9 @@ test('only newly committed peer messages resurface old chats, not history, overl
  add('om_history');await run();assert.equal(activity(),undefined);
  add('om_incoming');await run();const previous=activity();assert.equal(previous.kind,'message');
  add('om_second');await run();assert.notEqual(activity().id,previous.id);
- assert.equal((await h.call('chats.seen',{chatId:CHAT,activityId:previous.id})).error.kind,'conflict');
- await h.pass('chats.seen',{chatId:CHAT,activityId:activity().id});
- add('om_own',h.service.store().binding.userOpenId);await run();assert.equal(activity(),undefined);
- h.advance(2000);await run();assert.equal(activity(),undefined);
+ const latest=activity();
+ add('om_own',h.service.store().binding.userOpenId);await run();assert.deepEqual(activity(),latest);
+ h.advance(2000);await run();assert.deepEqual(activity(),latest);
 });
 
 const inboxRead={confirm:true,drafts:false,modelFingerprint:null};
@@ -657,9 +656,8 @@ test('automatic inbox reads new messages in old chats without a model or active 
  assert.equal(first.kind,'message');
  assert.equal(service.chats().find(c=>c.chatId===groupId).activity.kind,'message');
  assert.equal(service.snapshot().agent.enabled,false);assert.equal(fixture.state.writes,0);
- await h.pass('chats.seen',{chatId:CHAT,activityId:first.id});
  await advanceInbox(h,31000);await advanceInbox(h);
- assert.equal(service.chats().find(c=>c.chatId===CHAT).activity,undefined);
+ assert.equal(service.chats().find(c=>c.chatId===CHAT).activity.id,first.id);
  service.db.prepare('UPDATE usage SET windows_used=2880 WHERE grant_id=?').run(service.globalRead().grantId);
  await advanceInbox(h,86400000);await advanceInbox(h);
  assert.equal(fixture.state.reads.length,6);
@@ -894,6 +892,30 @@ test('manual learning takes one approved batch before the schedule and shares it
  assert.equal((await h.call('agent.learnNow',now)).ok,false);
  assert.equal(h.requests.length,1);
 });
+test('reconfirming a new learning model collects only new local samples while processing is paused and the old default is expired', async t=>{
+ const h=await activeInbox(t,()=>learningReply());
+ await h.pass('agent.configure',{enabled:false});
+ await h.pass('agent.learning',scheduleFor(h));
+ const s=h.service,account=s.activeKey,policy=s.agent.storage.policy(account,CHAT);
+ const current={...h.model,fingerprint:'e'.repeat(64)};
+ s.modelMetadata=current;
+ s.agent.storage.savePolicy({...policy,expiresAtMs:h.now()-1});
+ assert.equal((await h.call('agent.learning',scheduleFor(h))).ok,false);
+ const cfg={...scheduleFor(h),modelFingerprint:current.fingerprint};
+ await h.pass('agent.learning',cfg);
+ h.put('om_q','进度如何？');h.put('om_a','可以，先确认下期限。',{sender:{type:'user',id:'ou_fixture_owner'}});
+ await h.poll();
+ const a=s.snapshot().agent;
+ assert.equal(a.learning.ready,1);assert.equal(a.learning.modelFingerprint,current.fingerprint);
+ assert.equal(a.enabled,false);assert.equal(h.requests.length,0);assert.equal(h.fixture.state.writes,0);
+ assert.ok(s.agent.storage.policy(account,CHAT).expiresAtMs<h.now());
+ await h.pass('agent.drafts',{confirm:true,grantId:s.globalRead().grantId,modelFingerprint:current.fingerprint});
+ await s.settle();assert.equal(h.requests.length,0);
+ h.advance(3600000);s.agent.kick();await s.settle();
+ assert.equal(h.requests.length,1);assert.equal(h.requests[0].modelFingerprint,current.fingerprint);
+ assert.equal(s.snapshot().agent.learning.ready,0);assert.equal(h.fixture.state.writes,0);
+});
+
 test('scheduled summaries collect original replies without drafts, survive processing pause and never release a handoff',async t=>{
  const h=await activeInbox(t,()=>learningReply([0,1])),self={sender:{type:'user',id:'ou_fixture_owner'}};
  await h.pass('agent.configure',{enabled:false});await h.pass('agent.learning',scheduleFor(h));
@@ -901,6 +923,7 @@ test('scheduled summaries collect original replies without drafts, survive proce
  h.put('om_2','今天可以吗？');h.put('om_s2','行。先对齐时间。',self);
  await h.poll();h.advance(3600000);await h.service.agent.kick();await h.service.settle();
  assert.equal(h.service.store().listMessages(CHAT).length,4);assert.equal(h.requests.length,0);
+ assert.equal(h.service.snapshot().agent.learning.ready,2);
  await h.pass('agent.configure',{enabled:true});await h.service.settle();
  const a=h.service.snapshot().agent;
  assert.equal(h.requests.length,1);assert.deepEqual(h.requests[0].tools.map(t=>t.name),['memory_search']);

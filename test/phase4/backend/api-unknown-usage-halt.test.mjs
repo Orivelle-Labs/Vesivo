@@ -2,7 +2,6 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import { AgentRuntime } from '../../../src/agent/runtime.mjs';
-import { DEFAULT_BUDGET } from '../../../src/agent/schema.mjs';
 
 const CHAT = 'oc_synthetic_usage_halt';
 const OLD_TASK = 'synthetic_old_cancelled_task';
@@ -11,7 +10,7 @@ const HOLD = 11200;
 const VALUE = 'synthetic-memory-result-74';
 const PLAN = 'synthetic_unsent_lookup';
 const KNOWN = { promptTokens: 12, completionTokens: 3, totalTokens: 15 };
-const UNKNOWN_REASON = '模型服务未报告完整用量，本轮计划已停止，预算预留保持冻结。请先核对已用量，不会自动重试。';
+const UNKNOWN_REASON = '模型未报告完整用量，未执行本轮计划。请核对模型服务后重试。';
 
 async function fixture(t, firstUsage) {
   const db = new DatabaseSync(':memory:'), now = 1795580000000;
@@ -44,7 +43,6 @@ async function fixture(t, firstUsage) {
   await agent.handle('agent.policy.save', {
     chatId: CHAT, enabled: true, expiresAtMs: now + 1200000, readGrantId: grant.grantId, modelConsent: true,
     actions: [], documentIds: [], documentSources: {}, disclosureDocumentIds: [], calendarId: null, attendeeIds: [],
-    budget: { ...DEFAULT_BUDGET, maxModelCalls: 3, maxTaskModelCalls: 2, maxToolCalls: 1, maxTokens: 32768, maxDurationMs: 120000, maxWrites: 0, maxFollowUps: 0 },
   });
   await agent.settle();
   const policy = agent.storage.policy(context.accountKey, CHAT);
@@ -94,9 +92,9 @@ for (const [name, usage] of [['missing total tokens', undefined], ['component-on
     assert.equal(policy.usage.modelCalls, 2); assert.equal(task.usage.modelCalls, 1);
     assert.equal(policy.usage.toolCalls, 0); assert.equal(task.usage.toolCalls, 0);
     assert.equal(policy.usage.tokens, 0); assert.equal(task.usage.tokens, 0);
-    assert.ok(call.reserved_tokens > 2048); assert.equal(policy.reservedTokens, HOLD + call.reserved_tokens);
-    assert.equal(task.usage.unknownTokenReservations, call.reserved_tokens);
-    assert.deepEqual(savedUsage, { ...(usage ?? {}), known: false, reservedTokens: call.reserved_tokens });
+    assert.equal(call.reserved_tokens, 0); assert.equal(policy.reservedTokens, HOLD + call.reserved_tokens);
+    assert.equal(task.usage.unreportedModelCalls, 1);
+    assert.deepEqual(savedUsage, { ...(usage ?? {}), known: false });
     // Existing policy metadata stays intact; new components belong to this task and call.
     assert.equal(policy.usage.reportedPromptTokens, 80);
     assert.equal(policy.usage.reportedCompletionTokens, 20);
@@ -109,7 +107,7 @@ for (const [name, usage] of [['missing total tokens', undefined], ['component-on
     h.agent.kick(); await h.agent.settle(); assert.equal(h.state.requests.length, 1, 'No automatic retry');
     await h.agent.handle('tasks.control', { taskId: h.taskId, action: 'cancel' }); await h.agent.settle();
     assert.equal(h.task().status, 'cancelled'); assert.equal(h.policy().reservedTokens, HOLD + call.reserved_tokens);
-    assert.equal(h.policy().usage.modelCalls, 2); assert.equal(h.task().usage.unknownTokenReservations, call.reserved_tokens);
+    assert.equal(h.policy().usage.modelCalls, 2); assert.equal(h.task().usage.unreportedModelCalls, 1);
     assert.equal(h.state.requests.length, 1); h.assertHistory();
   });
 }

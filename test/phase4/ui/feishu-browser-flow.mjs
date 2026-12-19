@@ -7,7 +7,6 @@ import { join, resolve } from 'node:path';
 import { setTimeout as wait } from 'node:timers/promises';
 import { chromium } from '@playwright/test';
 import { legacyGrant, legacyPolicy } from '../../phase2/legacy-defaults.mjs';
-import { DEFAULT_BUDGET } from '../../../src/agent/schema.mjs';
 import { ClientService } from '../../../src/client/service.mjs';
 import { FeishuCli } from '../../../src/cli/adapter.js';
 import { syntheticRuntimeEnvironment } from '../backend/owned-runtime-fixture.mjs';
@@ -156,8 +155,17 @@ try {
     if (url.origin !== 'https://vesivo.test' || !/^\/(assets\/[\w.-]+\.(js|css|svg))?$/.test(url.pathname)) return route.abort();
     return route.fulfill({ path: join(dist, url.pathname === '/' ? 'index.html' : url.pathname) });
   });
+  let conflictOnGroup = true, conflictOnLearning = true;
   await page.exposeFunction('callService', async request => {
     commands.push(request.method);
+    if (conflictOnGroup && request.method==='chats.discover' && request.params.chatType==='group') {
+      conflictOnGroup=false;
+      service.bump(); // A collector commit after the contact page, before the group request.
+    }
+    if (conflictOnLearning && request.method==='agent.learning') {
+      conflictOnLearning=false;
+      service.bump(); // A read window completed while the consent dialog was open.
+    }
     const reply = await service.handle(request);
     if (reply.ok && reply.data?.effect) {
       pages.push(new URL(reply.data.effect.openOfficialUrl).hostname);
@@ -214,12 +222,13 @@ try {
   await button('查看会话').waitFor(); await screenshot('connected');
   assert.equal(service.snapshot().connection.readReady, true);
   const syncCount = () => commands.filter(command => command === 'chats.discover').length;
-  await until(() => syncCount() === 2 && service.snapshot().chats.length === 2);
+  await until(() => syncCount() === 3 && service.snapshot().chats.length === 2);
   await click('查看会话');
   assert.equal(polls, 4); assert.equal(registrations, 1); assert.equal(configured, 1);
   await page.getByRole('heading', { name: '会话', exact: true }).waitFor();
   assert.equal(await button('选择会话').count(), 0);
   assert.ok(service.snapshot().chats.every(c => c.selected));
+  assert.equal(await page.getByText(/未同步完整|状态已变化/).count(),0);
   const chat = name => page.locator('.vc-rows .row').filter({ hasText: name });
   const contact = name => dialog.locator('.vs-chat-choice').filter({ hasText: name });
   const manage = async () => {assert.equal(await button('管理').count(),0);await click('会话设置');await dialog.getByText('会话管理',{exact:true}).waitFor();};
@@ -244,7 +253,7 @@ try {
   assert.equal(commands.includes('reading.run'), false);
   await page.screenshot({path:join(work, 'recent.png')});
   await manage();await click('联系人 1');await click('从飞书加载更多');
-  await until(() => syncCount() === 3 && service.snapshot().chats.length === 3);
+  await until(() => syncCount() === 4 && service.snapshot().chats.length === 3);
   await click('群聊 1'); await contact('产品讨论群').waitFor(); assert.equal(await contact('林悦').count(), 0);
   await screenshot('management');
   await exclude.click();assert.equal(service.snapshot().chats.find(c=>c.chatId==='oc_group').selected,true);
@@ -258,9 +267,9 @@ try {
   await manage();await click('联系人 2'); await contact('李明').waitFor(); await contact('林悦').click();
   assert.equal(await exclude.isChecked(), false);
   await exclude.click(); await save(); await manage();await button('已排除 1').waitFor();
-  await click('刷新会话'); await until(() => syncCount() === 5);
+  await click('刷新会话'); await until(() => syncCount() === 6);
   await click('已排除 1'); await contact('林悦').waitFor(); assert.equal(await contact('李明').count(), 0);
-  await restart(); await click('恢复登录'); await until(() => syncCount() === 7); await click('查看会话');
+  await restart(); await click('恢复登录'); await until(() => syncCount() === 8); await click('查看会话');
   await chat('产品讨论群').waitFor();
   assert.equal(await chat('林悦').count(),0,'exclusions also apply to the recent preview after restart');
   assert.equal(await chat('李明').count(),0);
@@ -280,7 +289,7 @@ try {
   await restart(); await click('恢复登录'); await button('授权飞书账号').waitFor();
   assert.equal(await button('恢复登录').count(), 0); assert.equal(polls, 4);
   await click('授权飞书账号'); await until(() => polls === 5); login.resolve('grant');
-  await button('查看会话').waitFor(); await until(() => syncCount() === 9);
+  await button('查看会话').waitFor(); await until(() => syncCount() === 10);
   assert.ok(service.snapshot().chats.every(c => c.selected));
   assert.equal(registrations, 1); assert.equal(configured, 1);
   await click('查看会话');await toggleExclusion('产品讨论群','群聊 1');
@@ -292,7 +301,7 @@ try {
   const legacy=legacyGrant(service,{scope:'global',chatIds:[],earliestReadSec:Math.floor(clock/1000)-600,expiresAtMs:clock+3600000,
     maxWindowsPerChat:8,maxMessagesPerWindow:100,maxRequestsPerWindow:4,minIntervalMs:1000});
   legacyPolicy(service,{enabled:true,modelConsent:true,readGrantId:legacy.grantId,expiresAtMs:legacy.expiresAtMs,actions:['reply','search_documents'],
-    documentIds:['doc_fixture000'],documentSources:{doc_fixture000:source},disclosureDocumentIds:[],calendarId:null,attendeeIds:[],budget:DEFAULT_BUDGET});
+    documentIds:['doc_fixture000'],documentSources:{doc_fixture000:source},disclosureDocumentIds:[],calendarId:null,attendeeIds:[]});
   await events;
   const reviewed = dialog.getByRole('checkbox',{name:/我已核对/});
   assert.deepEqual(new Set(service.grants()[0].chatIds),new Set(['oc_fixture','oc_second']));
@@ -325,7 +334,12 @@ try {
   assert.ok(!commands.includes('reading.run')&&!commands.includes('agent.configure'));
   assert.equal(service.snapshot().data.messageCount,0);
   const nav = name => page.locator('.vs-nav-item').filter({hasText:name}).click();
+  const taskBadge = () => page.locator('.vs-nav-item').filter({hasText:'任务'}).locator('.vs-nav-count')
+    .evaluate(el=>{const style=getComputedStyle(el);return [style.backgroundColor,style.color,style.borderRadius,style.lineHeight]});
+  const inactive=await taskBadge();
+  assert.notEqual(inactive[0],'rgba(0, 0, 0, 0)');
   await nav('任务');await page.getByText('暂无任务',{exact:true}).waitFor();
+  assert.deepEqual(await taskBadge(),inactive);
   assert.equal(await page.locator('.vs-empty-tasks>.vs-panel').count(),2);
   for(const panel of await page.locator('.vs-empty-tasks>.vs-panel').all())assert.ok((await panel.boundingBox()).height>=270);
   await page.screenshot({path:join(work,'empty-tasks.png')});
@@ -343,13 +357,11 @@ try {
   assert.equal(modelRequests.length,0);
   clock+=3000;messages.push(syntheticMessage({id:'om_new',chatId:'oc_fixture',atMs:clock-1500,text:'预计什么时候交付？'}));
   for(let i=0;i<3;i++)await tick();
-  await nav('会话');await click('新动态');await page.locator('.small-dot').waitFor();await chat('林悦').click();
+  await nav('会话');await click('新动态');assert.equal(await page.locator('.small-dot').count(),0);await chat('林悦').click();
   assert.equal(await recentLabels.count(),0,'confirmed activity takes precedence over the preview');
   assert.equal(await chat('产品讨论群').count(),0);
-  await click('标为已看');await button('新动态').waitFor();
-  await chat('产品讨论群').waitFor();assert.equal(await recentLabels.count(),2);
   assert.equal(await button('标为已看').count(),0);
-  assert.ok(service.snapshot().chats.every(c => !c.activity));
+  assert.equal(service.snapshot().chats.find(c=>c.chatId==='oc_fixture').activity.kind,'message');
   await nav('会话');await click('待处理');await click('审阅回复');
   assert.ok(await button('确认发送').isDisabled());
   await dialog.getByText('预计什么时候交付？',{exact:true}).waitFor();
@@ -383,6 +395,9 @@ try {
   assert.equal(sends.length,1);assert.match(modelRequests[4].messages[1].content,/我问下依赖方再答复/);
   await nav('设置');assert.equal(await page.getByRole('switch',{name:'启用自主代理'}).count(),0);
   assert.equal(await page.getByText('全局规则').count(),0);
+  await page.getByRole('heading',{name:'数据',exact:true}).waitFor();
+  assert.doesNotMatch(await page.locator('.vs-settings').innerText(),/默认预算|关于 Vesivo|使用与恢复|后台运行|平台连接|退出 Vesivo/);
+  await page.screenshot({path:join(work,'settings.png')});
   await nav('概览');await agent.click();
   await until(()=>!service.snapshot().agent.enabled);
   assert.equal(await button('全部停止').count(),0);
@@ -483,7 +498,17 @@ try {
   await dialog.getByRole('checkbox',{name:'允许模型定期总结'}).check();
   await click('保存学习设置');await dialog.waitFor({state:'hidden'});
   assert.ok(service.snapshot().agent.learning.enabled);
+  assert.equal(commands.filter(m=>m==='agent.learning').length,2,'a single click retries the interrupted save once');
   assert.equal(service.snapshot().agent.learning.limit,5);
+  const stored=service.agent.journal.config(service.activeKey);
+  service.agent.storage.set('learning:'+service.activeKey,{...stored,modelFingerprint:'b'.repeat(64)});
+  service.changed();await events;
+  await click('确认学习模型');assert.ok(await button('确认并启用').isDisabled());
+  await dialog.getByRole('checkbox',{name:'允许模型定期总结'}).check();
+  await click('确认并启用');await dialog.waitFor({state:'hidden'});
+  assert.equal(service.snapshot().agent.learning.modelFingerprint,fixtureModel.fingerprint);
+  assert.equal(service.snapshot().agent.learning.hour,nextHour);
+  assert.equal(service.snapshot().agent.enabled,false);
   await page.screenshot({path:join(work,'learning.png')});
   clock+=33000;
   messages.push(syntheticMessage({id:'om_report',chatId:'oc_fixture',atMs:clock-2000,text:'能给我发一份报告吗？'}),
@@ -493,6 +518,7 @@ try {
   await cycle();await cycle();
   assert.ok(service.store().listMessages('oc_fixture').some(m=>m.messageId==='om_manual'));
   assert.equal(service.snapshot().data.workCount,0);assert.equal(modelRequests.length,6);
+  assert.equal(service.snapshot().agent.learning.ready,1);
   assert.ok(await button('立即学习').isDisabled());
   await nav('概览');await agent.click();await until(()=>service.snapshot().agent.enabled);await nav('记忆');
   await click('立即学习');

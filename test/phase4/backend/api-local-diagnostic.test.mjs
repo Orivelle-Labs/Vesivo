@@ -3,7 +3,6 @@ import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import { NativeModel } from '../../../src/client/native-model.mjs';
 import { AgentRuntime } from '../../../src/agent/runtime.mjs';
-import { DEFAULT_BUDGET } from '../../../src/agent/schema.mjs';
 
 const NOW = 1795600000000, CHAT = 'oc_synthetic_local_stage', HOLD = 11200;
 const STAGES = ['credential_not_started', 'gate_wait', 'metadata_check', 'vault_call', 'result_fence', 'http_prepare', 'http_wait_entered', 'response_headers_received'];
@@ -77,8 +76,7 @@ async function runtimeFixture(t, cancelSnapshot = 'late') {
     readWindow: async () => { state.reads++; assert.fail('No read'); }, assertBinding: async () => { state.identities++; assert.fail('No identify'); } } });
   t.after(async () => { bridge.close(); await agent.close(); db.close(); });
   await agent.handle('agent.policy.save', { chatId: CHAT, enabled: true, expiresAtMs: NOW + 1200000, readGrantId: grant.grantId, modelConsent: true,
-    actions: [], documentIds: [], documentSources: {}, disclosureDocumentIds: [], calendarId: null, attendeeIds: [],
-    budget: { ...DEFAULT_BUDGET, maxModelCalls: 3, maxTaskModelCalls: 2, maxToolCalls: 1, maxTokens: 32768, maxDurationMs: 120000, maxWrites: 0, maxFollowUps: 0 } });
+    actions: [], documentIds: [], documentSources: {}, disclosureDocumentIds: [], calendarId: null, attendeeIds: [] });
   await agent.settle(); const policy = agent.storage.policy(context.accountKey, CHAT); policy.usage.modelCalls = 1; policy.reservedTokens = HOLD; agent.storage.savePolicy(policy);
   const oldTask = { taskId: 'synthetic_old_task', accountKey: context.accountKey, chatId: CHAT, businessKey: 'synthetic_old_business', status: 'cancelled',
     title: 'Retained synthetic task', instruction: 'Do not resume', completionCriteria: 'Closed', dueAtMs: null, source: { type: 'owner_gui', messageIds: [] },

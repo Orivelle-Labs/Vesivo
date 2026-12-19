@@ -185,9 +185,8 @@ export class ClientService {
    return c?.selected&&!c.paused&&c.selectable&&c.decision==='allowed'&&(c.expiresAtMs===null||c.expiresAtMs>this.now())
     &&c.permissionRevision===p.chatRevision&&available.get(p.readGrantId)?.has(p.chatId);
   };
-  const effective=agent?.enabled&&agent.status!=='paused'&&!this.paused&&!this.maintenance&&!this.stopping&&!this.sleeping&&this.verifiedConnection()&&modelReady(this.modelMetadata)?agent.policies.filter(p=>p.enabled&&!p.readBlocked&&!p.revoked&&!p.takenOver&&policyDeadline(p)>this.now()&&p.modelConsent&&p.modelFingerprint===this.modelMetadata.fingerprint&&p.usage.modelCalls<p.budget.maxModelCalls&&p.usage.toolCalls<p.budget.maxToolCalls&&p.usage.tokens+(p.reservedTokens??0)<p.budget.maxTokens&&ready(p)):[];
+  const effective=agent?.enabled&&agent.status!=='paused'&&!this.paused&&!this.maintenance&&!this.stopping&&!this.sleeping&&this.verifiedConnection()&&modelReady(this.modelMetadata)?agent.policies.filter(p=>p.enabled&&!p.readBlocked&&!p.revoked&&!p.takenOver&&policyDeadline(p)>this.now()&&p.modelConsent&&p.modelFingerprint===this.modelMetadata.fingerprint&&ready(p)):[];
   const sendAvailable=this.connection.scopeGranted.includes('im:message.send_as_user')&&effective.some(p=>{
-   if(p.usage.writes>=p.budget.maxWrites)return false;
    if(agent.replySettings.delivery==='auto'&&p.actions.includes('reply')&&includesChat(agent.replySettings.scope,chatIndex.get(p.chatId)))return true;
    return agent.approvals.some(a=>a.toolName==='messages_reply'&&a.policyId===p.policyId&&a.policyVersion===p.version
     &&a.status==='approved'&&a.turn&&a.callId&&a.expiresAtMs>this.now());
@@ -200,7 +199,7 @@ export class ClientService {
   const clientCount=(table,where='')=>this.activeKey?this.db.prepare(`SELECT count(*) n FROM ${table} WHERE account_key=? ${where}`).get(this.activeKey).n:0;
   const messageCount=count('messages'),bodyCount=count('messages',"AND json_type(message_json,'$.text')='text'");
   const traffic=s&&this.verifiedConnection()?incomingTraffic(s,this.now(),messageCount,bodyCount):undefined;
-  return {schemaVersion:2,revision:this.revision,phase:3,autonomousEnabled:effective.length>0,writesEnabled:sendAvailable||effective.some(p=>p.actions.includes('calendar_create')&&p.usage.writes<p.budget.maxWrites&&this.connection.scopeGranted.some(s=>['calendar:calendar.event:create','calendar:calendar'].includes(s))),runtime:{inbox:this.inbox?.view(grants.find(g=>g.automatic&&g.decision==='allowed')),status:this.sleeping?'sleeping':this.paused?'paused':agent?.status==='running'?'running':this.controllers.size?'reading':'idle',paused:this.paused,sleeping:this.sleeping,activeReads:[...this.controllers.keys()].filter(x=>x.startsWith('read:')).length,nodeVersion:process.version,cliVersion:'1.0.100',externalProfile:{...this.externalProfile}},connection:conn,chats:chats.map(c=>({...c,takenOver:policyByChat.get(c.chatId)?.takenOver??false})),readGrants:grants,preferences:{...this.preferences},data:{messageCount,bodyCount,traffic,operationCount:count('operations'),unknownCount:count('operations',"AND status IN ('sending','unknown')"),taskCount:clientCount('agent_tasks'),workCount:agent?.workCount??0,memoryCount:clientCount('agent_memories','AND deleted=0')},model:null,agent};
+  return {schemaVersion:2,revision:this.revision,phase:3,autonomousEnabled:effective.length>0,writesEnabled:sendAvailable||effective.some(p=>p.actions.includes('calendar_create')&&this.connection.scopeGranted.some(s=>['calendar:calendar.event:create','calendar:calendar'].includes(s))),runtime:{inbox:this.inbox?.view(grants.find(g=>g.automatic&&g.decision==='allowed')),status:this.sleeping?'sleeping':this.paused?'paused':agent?.status==='running'?'running':this.controllers.size?'reading':'idle',paused:this.paused,sleeping:this.sleeping,activeReads:[...this.controllers.keys()].filter(x=>x.startsWith('read:')).length,nodeVersion:process.version,cliVersion:'1.0.100',externalProfile:{...this.externalProfile}},connection:conn,chats:chats.map(c=>({...c,takenOver:policyByChat.get(c.chatId)?.takenOver??false})),readGrants:grants,preferences:{...this.preferences},data:{messageCount,bodyCount,traffic,operationCount:count('operations'),unknownCount:count('operations',"AND status IN ('sending','unknown')"),taskCount:clientCount('agent_tasks'),workCount:agent?.workCount??0,memoryCount:clientCount('agent_memories','AND deleted=0')},model:null,agent};
  }
  async handle(request,{internal=false}={}){
   let claimed=false;
@@ -321,13 +320,6 @@ export class ClientService {
    case 'connection.archivePreparation':return this.archivePreparation(p);
    case 'connection.disconnect':this.stop();this.revokeAll();this.agent.clearConfiguration(false);this.paused=true;this.persistence.set('paused',true);this.connection.identityState='unverified';this.connection.oauthState='disconnected';delete this.connection.pendingBinding;this.connection.reason='本地连接已暂停，数据保留；未执行平台退出或撤权。';this.changed();break;
    case 'chats.discover':return this.discover(p);
-   case 'chats.seen':{
-    this.requireIdentity();
-    if(!stableId(p.activityId)||!stableId(p.chatId))fail('validation','动态标识无效。');
-    const updated=this.db.prepare("UPDATE discovered SET chat_json=json_remove(chat_json,'$.activity') WHERE account_key=? AND chat_id=? AND json_extract(chat_json,'$.activity.id')=?").run(this.activeKey,p.chatId,p.activityId);
-    if(!updated.changes)fail('conflict','会话已有新动态，请刷新。');
-    this.changed();break;
-   }
    case 'chats.update':this.updateChat(p);break;
    case 'documents.resolveWiki':return this.resolveWiki(p);
    case 'reading.inbox':this.startInbox(p);break;
@@ -504,7 +496,8 @@ export class ClientService {
    if(!this.connection.scopeGranted.includes('im:chat:read'))fail('permission','平台尚未授予会话发现能力。');
    const r=await this.adapter.listChats({chatType:p.chatType,pageSize:p.recent?30:50,...(p.recent?{recent:true}:{}),...(p.pageToken?{pageToken:p.pageToken}:{}),signal:c.signal});
    if(epoch!==this.epoch||c.signal.aborted)fail('process','发现已取消。');if(!r?.ok||r.identity!=='user')fail(r?.kind??'protocol',safeError(r?.kind??'protocol').message);
-   if(!Array.isArray(r.data?.items)||typeof r.data.hasMore!=='boolean')fail('protocol','会话分页结果无效。');
+   if(!Array.isArray(r.data?.items)||typeof r.data.hasMore!=='boolean'
+     ||r.data.hasMore&&(typeof r.data.nextPageToken!=='string'||!r.data.nextPageToken||r.data.nextPageToken===p.pageToken||Buffer.byteLength(r.data.nextPageToken)>4096))fail('protocol','会话分页结果无效。');
    this.persistence.transaction(()=>{
     // A first page establishes a baseline. Existing installs already have a
     // directory. Older pages requested explicitly are never inbox events.
@@ -686,7 +679,9 @@ export class ClientService {
     this.db.prepare("UPDATE runs SET status='complete',completed_ms=? WHERE run_id=?").run(this.now(),id);
     if(!result.data.baseline&&result.data.insertedMessageIds.length){
      const fresh=new Set(result.data.insertedMessageIds);
-     const incoming=store.listMessages(p.chatId).filter(m=>fresh.has(m.messageId)&&m.source==='peer'&&!m.deleted&&!m.bodyDeleted);
+     const messages=store.listMessages(p.chatId);
+     if(messages.some(m=>fresh.has(m.messageId)&&m.source==='self_unattributed'))this.agent.journal.collect(p.chatId,p.grantId,messages,fresh);
+     const incoming=messages.filter(m=>fresh.has(m.messageId)&&m.source==='peer'&&!m.deleted&&!m.bodyDeleted);
      if(incoming.length){
       const activity={kind:'message',id:randomUUID(),atMs:Math.max(...incoming.map(m=>m.createTimeMs))};
       this.db.prepare("UPDATE discovered SET chat_json=json_set(chat_json,'$.activity',json(?)) WHERE account_key=? AND chat_id=?").run(JSON.stringify(activity),key,p.chatId);
@@ -742,6 +737,6 @@ export class ClientService {
  }
  recordPowerEvent(event){const previous=this.persistence.get('powerEvents',{sleepCount:0,wakeCount:0});this.persistence.set('powerEvents',{sleepCount:previous.sleepCount+(event==='sleep'?1:0),wakeCount:previous.wakeCount+(event==='wake'?1:0),lastEvent:event,lastEventAtMs:this.now()});}
  async sleep(){this.stop();this.sleeping=true;this.recordPowerEvent('sleep');this.changed();await this.settle();}
- async wake(){this.sleeping=false;this.recordPowerEvent('wake');this.changed();this.agent.kick();/* Existing valid delegation only; no new grant or budget reset. */}
+ async wake(){this.sleeping=false;this.recordPowerEvent('wake');this.changed();this.agent.kick();/* Existing valid delegation only; no new grant. */}
  async shutdown(){if(this.closed||this.stopping)return;this.stopping=true;this.stop();await this.settle();await this.agent.close();for(const s of this.stores.values())s.close();this.stores.clear();this.persistence.close();this.closed=true;}
 }

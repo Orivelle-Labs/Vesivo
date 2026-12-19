@@ -8,10 +8,9 @@ import { fileURLToPath } from 'node:url';
 import { chromium } from '@playwright/test';
 
 const root = fileURLToPath(new URL('../../../', import.meta.url));
-const helpOnly = process.argv.includes('--help-only');
 const dist = join(root, 'dist');
 const scratch = join(root, '.local/phase4-test');
-const out = join(root, 'evidence/phase4/ui');
+const out = process.argv.includes('--local') ? join(scratch,'settings-check') : join(root, 'evidence/phase4/ui');
 mkdirSync(scratch, { recursive: true, mode: 0o700 });
 mkdirSync(join(out, 'screenshots'), { recursive: true });
 const profile = mkdtempSync(join(scratch, 'browser-'));
@@ -47,7 +46,7 @@ try {
       connection: { assetState: 'verified', configState: 'missing', oauthState: 'disconnected', identityState: 'unverified', sessionId: null, attemptId: null, displayName: null, accountAlias: null, scopeGranted: [], scopeMissing: [], refresh: { issued: false, expiresAt: null, status: 'unconfigured' }, readReady: false, sendAvailable: false, reason: null, canOpenBrowser: false, sharedStorageAccepted: false, profile: 'vesivo-owned-v1', independentStorageAccepted: false },
       chats: [], readGrants: [], preferences: { appearance: 'system', defaultMarker: false },
       data: { messageCount: 0, bodyCount: 0, operationCount: 0, unknownCount: 0, taskCount: 0, memoryCount: 0 }, model: null,
-      agent: { enabled: false, status: 'disabled', modelFingerprint: null, budget: { maxModelCalls: 20, maxToolCalls: 40, maxTokens: 20000, maxDurationMs: 120000, maxWrites: 6, maxFollowUps: 2, followUpCooldownMs: 60000, activeHoursStart: 8, activeHoursEnd: 22 }, policies: [], tasks: [], memories: [], approvals: [] },
+      agent: { enabled: false, status: 'disabled', modelFingerprint: null, policies: [], tasks: [], memories: [], approvals: [] },
     };
     globalThis.isTauri = true;
     globalThis.__vesivoFixtureCalls = [];
@@ -75,8 +74,8 @@ try {
     await page.screenshot({ path });
     screenshots.push({ path: 'evidence/phase4/ui/screenshots/' + name + '.png', sha256: createHash('sha256').update(readFileSync(path)).digest('hex') });
   };
-  await page.goto(origin + (helpOnly ? '/#/settings' : '/'));
-  await page.getByRole('button', { name: helpOnly ? '使用与恢复' : '开始连接' }).waitFor();
+  await page.goto(origin + '/');
+  await page.getByRole('button', { name: '开始连接' }).waitFor();
   assert.deepEqual(await page.evaluate(() => globalThis.__vesivoFixtureCalls.map(request => request.method)), ['snapshot']);
   const layout = await page.evaluate(() => ({
     sidebar: document.querySelector('.vs-sidebar').getBoundingClientRect().width,
@@ -84,8 +83,8 @@ try {
     navigation: document.querySelectorAll('.vs-sidebar a.vs-nav-item').length,
     accent: getComputedStyle(document.querySelector('#vesivo-ui')).getPropertyValue('--vs-accent').trim(),
   }));
-  assert.deepEqual(layout, { sidebar: 176, toolbar: helpOnly ? 54 : 0, navigation: 5, accent: '#375a7d' });
-  if (!helpOnly) {
+  assert.deepEqual(layout, { sidebar: 176, toolbar: 0, navigation: 5, accent: '#375a7d' });
+  {
     assert.equal(await page.getByText('点击「继续活动」恢复运行。').count(), 0, 'do not suggest resuming before Feishu is ready');
     assert.equal(await page.locator('.vs-empty-state p').count(), 0, 'an empty overview needs no explanatory paragraphs');
     await page.locator('.vo .scene').evaluate(async el=>{
@@ -141,26 +140,20 @@ try {
     await page.getByRole('button', { name: '关闭', exact: true }).click();
     await page.getByRole('link', { name: '设置', exact: true }).click();
   }
-  await page.getByText(`${release.version} · build ${release.buildNumber}`, { exact: true }).waitFor();
-  if (!helpOnly) await capture('settings-light');
-  await page.getByRole('button', { name: '使用与恢复' }).click();
-  await page.getByRole('heading', { name: '使用与恢复' }).waitFor();
-  await capture(helpOnly ? 'help-light-corrected' : 'help-light');
-  for (const summary of ['飞书连接与组织审批', '选择模型与上下文传输', '委托、接管与预算', '菜单栏、睡眠与退出', '手动升级、备份与恢复', '本机数据、卸载与彻底清除']) {
-    await page.locator('summary').getByText(summary, { exact: true }).click();
-  }
-  const dialog = page.getByRole('dialog');
-  const geometry = await dialog.evaluate(element => ({ width: element.clientWidth, scrollWidth: element.scrollWidth, height: element.clientHeight, scrollHeight: element.scrollHeight, overflow: getComputedStyle(element).overflowY }));
-  assert.ok(geometry.scrollWidth <= geometry.width + 1, 'help must wrap horizontally');
-  assert.ok(geometry.scrollHeight <= geometry.height || ['auto', 'scroll'].includes(geometry.overflow), 'expanded help remains vertically accessible');
+  await page.getByRole('heading',{name:'数据',exact:true}).waitFor();
+  const settings = page.locator('.vs-settings');
+  assert.doesNotMatch(await settings.innerText(),/平台连接|使用与恢复|关于 Vesivo|后台运行|退出 Vesivo|默认预算/);
+  assert.equal(await page.locator('.vs-content aside').count(),0);
+  const geometry=await settings.evaluate(el=>({width:el.clientWidth,scrollWidth:el.scrollWidth}));
+  assert.ok(geometry.scrollWidth<=geometry.width+1);
+  await capture('settings-light');
   await page.emulateMedia({ colorScheme: 'dark' });
   await page.waitForFunction(() => document.documentElement.dataset.vsTheme === 'dark');
   assert.equal(await page.locator('#vesivo-ui').evaluate(element => getComputedStyle(element).getPropertyValue('--vs-accent').trim()), '#97a9bb');
-  await dialog.evaluate(element => { element.scrollTop = 0; });
-  await capture(helpOnly ? 'help-dark-corrected' : 'help-dark');
+  await capture('settings-dark');
   assert.deepEqual(pageErrors, []);
-  const report = { schemaVersion: 1, evidenceType: 'offline_browser', scope: helpOnly ? 'help_copy_correction_only' : 'first_use_and_help', passed: true, recordedAt: new Date().toISOString(), productVersion: release.version, buildNumber: release.buildNumber, architecture: process.arch, viewport: { width: 1248, height: 900 }, layout, expandedHelpGeometry: geometry, helpSourceSha256: hashFile('client/components/ReleaseHelpDialog.vue'), calls: { syntheticSnapshot: 1, syntheticConnectionPrepare: helpOnly ? 0 : 1, syntheticConnectionStart: helpOnly ? 0 : 1, realNative: 0, realFeishu: 0, realModel: 0, keychain: 0 }, boundary: 'Production frontend bytes with in-memory synthetic IPC; existing Chrome in a project-owned isolated profile. Does not prove native WebView, signed installation, notarization, first real connection, minimum macOS or sleep/wake.', screenshots };
-  writeFileSync(join(out, helpOnly ? 'browser-help-correction.json' : 'browser-acceptance.json'), JSON.stringify(report, null, 2) + '\n');
+  const report = { schemaVersion: 1, evidenceType: 'offline_browser', scope: 'first_use_and_settings', passed: true, recordedAt: new Date().toISOString(), productVersion: release.version, buildNumber: release.buildNumber, architecture: process.arch, viewport: { width: 1248, height: 900 }, layout, settingsGeometry: geometry, settingsSourceSha256: hashFile('client/pages/SettingsPage.vue'), calls: { syntheticSnapshot: 1, syntheticConnectionPrepare: 1, syntheticConnectionStart: 1, realNative: 0, realFeishu: 0, realModel: 0, keychain: 0 }, boundary: 'Production frontend bytes with in-memory synthetic IPC; existing Chrome in a project-owned isolated profile. Does not prove native WebView, signed installation, notarization, first real connection, minimum macOS or sleep/wake.', screenshots };
+  writeFileSync(join(out, 'browser-acceptance.json'), JSON.stringify(report, null, 2) + '\n');
   console.log(JSON.stringify({ passed: true, layout, screenshots: screenshots.length, realCalls: 0 }));
 } catch (error) {
   writeFileSync(join(profile, 'failure.txt'), String(error) + '\n');

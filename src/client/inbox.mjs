@@ -15,6 +15,7 @@ export class InboxMonitor {
  reset(grantId) {
   this.grantId=grantId;
   this.recentIds={p2p:[],group:[]};
+  this.nextPages={};
   this.priority=new Set();
   this.lastDiscoveryMs=this.lastReadMs=this.lastChat=this.error=null;
   this.turn=0;
@@ -22,7 +23,7 @@ export class InboxMonitor {
  view(grant) {
   if(!grant?.automatic||grant.grantId!==this.grantId)return undefined;
   const {recentIds,lastReadMs,lastDiscoveryMs,error}=this;
-  return {recentIds,lastReadMs,lastDiscoveryMs,error};
+  return {recentIds,lastReadMs,lastDiscoveryMs,error,nextPages:this.nextPages};
  }
  current() {
   const s=this.service;
@@ -51,13 +52,24 @@ export class InboxMonitor {
   let delay=3000;
   try{
    if(this.lastDiscoveryMs===null||s.now()-this.lastDiscoveryMs>=30000) {
+    const pages={};
     for(const type of ['p2p','group']){
      if(!current())return;
      const {page}=await s.discover({chatType:type,recent:true});
      if(!current())return;
-     this.rank(type,page.items);
+     pages[type]=page;
     }
+    // Commit both pages together. The foreground uses these cursors only
+    // to continue pagination on demand, never to start another poll.
+    const next={};
+    for(const [type,page] of Object.entries(pages)){
+     this.rank(type,page.items);
+     if(page.hasMore)next[type]=page.nextPageToken;
+    }
+    this.nextPages=next;
     this.lastDiscoveryMs=s.now();
+    this.error=null;
+    s.changed();
    }
    if(!current()||s.now()<g.approvedAtMs+1000)return;
    const chats=s.chats().filter(c=>c.selected&&c.readMode==='inherit'&&!c.paused&&c.decision==='allowed'&&c.actions.read_context);

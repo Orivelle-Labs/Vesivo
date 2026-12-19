@@ -1,3 +1,4 @@
+import { LEGACY_BUDGET as DEFAULT_BUDGET } from './legacy-policy.mjs';
 import { syntheticRuntimeEnvironment } from './owned-runtime-fixture.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -8,7 +9,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { ClientService } from '../../../src/client/service.mjs';
 import { StateStore } from '../../../src/state/store.js';
 import { bindingKey } from '../../../src/contracts.js';
-import { DEFAULT_BUDGET, digest } from '../../../src/agent/schema.mjs';
+import { digest } from '../../../src/agent/schema.mjs';
 import { fixtureAdapter, syntheticChats } from '../../phase2/fixtures.mjs';
 
 const NOW = 1795500000000, CHAT = syntheticChats[0].chatId;

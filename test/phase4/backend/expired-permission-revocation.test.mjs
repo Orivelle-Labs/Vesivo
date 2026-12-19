@@ -1,10 +1,11 @@
+import { LEGACY_BUDGET as DEFAULT_BUDGET } from './legacy-policy.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { resolve, join } from 'node:path';
 import { ClientService } from '../../../src/client/service.mjs';
-import { DEFAULT_BUDGET } from '../../../src/agent/schema.mjs';
+
 import { fixtureAdapter, syntheticChats } from '../../phase2/fixtures.mjs';
 import { syntheticRuntimeEnvironment } from './owned-runtime-fixture.mjs';
 

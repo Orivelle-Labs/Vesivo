@@ -129,10 +129,6 @@ async function saveTask() {
     client.notify('已加入任务。');
   }
 }
-function markSeen() {
-  const c = chat.value;
-  if (c?.activity) void client.call('chats.seen', {chatId:c.chatId,activityId:c.activity.id});
-}
 </script>
 
 <template>
@@ -148,7 +144,7 @@ function markSeen() {
       </label>
       <div class="tabs" aria-label="会话筛选">
         <button v-for="name in tabs" :key="name" :aria-label="name" :class="{selected:tab===name}" :aria-pressed="tab===name" @click="changeTab(name)">
-          {{ name }}<span v-if="name==='新动态' && client.newChats.length" class="small-dot" aria-hidden="true" :title="client.newChats.length+' 个新动态'"></span>
+          {{ name }}
         </button>
       </div>
       <div ref="list" class="vc-rows">
@@ -178,7 +174,6 @@ function markSeen() {
             <div class="name" data-tauri-drag-region><h2 class="ellipsis">{{chat.name}}</h2><span class="tag">{{ group?'群聊':'私聊' }}</span></div>
             <small class="ellipsis">{{subtitle}}</small>
           </div>
-          <button v-if="chat.activity && !task && !approval" class="plain" :disabled="client.busy" @click="markSeen">标为已看</button>
           <button v-if="source?.text && !source.bodyDeleted && !source.deleted && chat.selected" class="plain" :disabled="client.busy || !client.feishuReady" @click="add(source)"><Icon name="addTask"/>加入任务</button>
           <button v-else-if="task?.businessKey.startsWith('inbox:') && task.status!=='unknown' && chat.selected" class="plain" :disabled="client.busy || !client.feishuReady" @click="saveDecision"><Icon name="addTask"/>加入任务</button>
           <i class="separator"></i>
