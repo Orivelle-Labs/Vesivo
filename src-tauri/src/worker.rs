@@ -2646,61 +2646,6 @@ createInterface({input:process.stdin}).on('line',line=>{
         listener.set_nonblocking(true).unwrap();
         let endpoint = format!("http://{}/v1", listener.local_addr().unwrap());
         let (requests_tx, requests_rx) = mpsc::channel();
-        let server = thread::spawn(move || {
-            let bodies = [
-                r#"{"choices":[{"finish_reason":"tool_calls","message":{"role":"assistant","content":null,"tool_calls":[{"id":"synthetic-memory-call","type":"function","function":{"name":"memory_search","arguments":"{\"query\":\"violet-pebble\"}"}}]}}],"usage":{"prompt_tokens":10,"completion_tokens":4,"total_tokens":14}}"#,
-                r#"{"choices":[{"finish_reason":"stop","message":{"role":"assistant","content":"Saved synthetic memory: violet-pebble result."}}],"usage":{"prompt_tokens":20,"completion_tokens":5,"total_tokens":25}}"#,
-            ];
-            let until = Instant::now() + Duration::from_secs(15);
-            for body in bodies {
-                let mut connection = loop {
-                    match listener.accept() {
-                        Ok((connection, _)) => break connection,
-                        Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
-                            assert!(Instant::now() < until, "local HTTP request missing");
-                            thread::sleep(Duration::from_millis(5));
-                        }
-                        Err(_) => panic!("local HTTP accept failed"),
-                    }
-                };
-                connection
-                    .set_read_timeout(Some(Duration::from_secs(3)))
-                    .unwrap();
-                let mut bytes = Vec::new();
-                let mut chunk = [0u8; 4096];
-                let payload = loop {
-                    let count = connection.read(&mut chunk).unwrap();
-                    assert!(count > 0 && bytes.len() + count <= 65536);
-                    bytes.extend_from_slice(&chunk[..count]);
-                    if let Some(end) = bytes.windows(4).position(|p| p == b"\r\n\r\n") {
-                        let headers = String::from_utf8_lossy(&bytes[..end]);
-                        let length: usize = headers
-                            .lines()
-                            .find_map(|line| {
-                                line.to_ascii_lowercase()
-                                    .strip_prefix("content-length:")
-                                    .and_then(|value| value.trim().parse().ok())
-                            })
-                            .unwrap();
-                        if bytes.len() >= end + 4 + length {
-                            assert!(headers.starts_with("POST /v1/chat/completions "));
-                            assert!(
-                                headers
-                                    .to_ascii_lowercase()
-                                    .contains("authorization: bearer canary-synthetic-api-key")
-                            );
-                            break serde_json::from_slice::<Value>(
-                                &bytes[end + 4..end + 4 + length],
-                            )
-                            .unwrap();
-                        }
-                    }
-                };
-                requests_tx.send(payload).unwrap();
-                write!(connection, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
-            }
-        });
-
         let vault = Arc::new(MemoryVault::default());
         let mut initial =
             ModelStore::open_with_vault(&data.join("native.sqlite"), vault.clone()).unwrap();
@@ -2818,6 +2763,64 @@ createInterface({input:process.stdin}).on('line',line=>{
         )
         .unwrap();
         worker.sync_model_metadata().unwrap();
+        // Start the request deadline after preparing and verifying the runtime.
+        let server = thread::spawn(move || {
+            let bodies = [
+                r#"{"choices":[{"finish_reason":"tool_calls","message":{"role":"assistant","content":null,"tool_calls":[{"id":"synthetic-memory-call","type":"function","function":{"name":"memory_search","arguments":"{\"query\":\"violet-pebble\"}"}}]}}],"usage":{"prompt_tokens":10,"completion_tokens":4,"total_tokens":14}}"#,
+                r#"{"choices":[{"finish_reason":"stop","message":{"role":"assistant","content":"Saved synthetic memory: violet-pebble result."}}],"usage":{"prompt_tokens":20,"completion_tokens":5,"total_tokens":25}}"#,
+            ];
+            let until = Instant::now() + Duration::from_secs(15);
+            for body in bodies {
+                let mut connection = loop {
+                    match listener.accept() {
+                        Ok((connection, _)) => break connection,
+                        Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                            assert!(Instant::now() < until, "local HTTP request missing");
+                            thread::sleep(Duration::from_millis(5));
+                        }
+                        Err(_) => panic!("local HTTP accept failed"),
+                    }
+                };
+                // On macOS an accepted socket may inherit O_NONBLOCK. The
+                // bounded read below must wait for the request after accept.
+                connection.set_nonblocking(false).unwrap();
+                connection
+                    .set_read_timeout(Some(Duration::from_secs(3)))
+                    .unwrap();
+                let mut bytes = Vec::new();
+                let mut chunk = [0u8; 4096];
+                let payload = loop {
+                    let count = connection.read(&mut chunk).unwrap();
+                    assert!(count > 0 && bytes.len() + count <= 65536);
+                    bytes.extend_from_slice(&chunk[..count]);
+                    if let Some(end) = bytes.windows(4).position(|p| p == b"\r\n\r\n") {
+                        let headers = String::from_utf8_lossy(&bytes[..end]);
+                        let length: usize = headers
+                            .lines()
+                            .find_map(|line| {
+                                line.to_ascii_lowercase()
+                                    .strip_prefix("content-length:")
+                                    .and_then(|value| value.trim().parse().ok())
+                            })
+                            .unwrap();
+                        if bytes.len() >= end + 4 + length {
+                            assert!(headers.starts_with("POST /v1/chat/completions "));
+                            assert!(
+                                headers
+                                    .to_ascii_lowercase()
+                                    .contains("authorization: bearer canary-synthetic-api-key")
+                            );
+                            break serde_json::from_slice::<Value>(
+                                &bytes[end + 4..end + 4 + length],
+                            )
+                            .unwrap();
+                        }
+                    }
+                };
+                requests_tx.send(payload).unwrap();
+                write!(connection, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
+            }
+        });
         worker.internal("start", json!({}), None).unwrap();
         let until = Instant::now() + Duration::from_secs(8);
         let mut result = Value::Null;
