@@ -11,7 +11,8 @@ import { createHash } from 'node:crypto';
  * Adapter (all network calls explicitly use user identity; no bot fallback):
  * identify() -> Result<{userOpenId,tenantId,appId,...}>
  * authStatus() -> Result (never return tokens)
- * listChats({chatType,pageSize?,pageToken?}) -> Result<Page<Chat>>
+ * listChats({chatType,pageSize?,pageToken?,recent?}) -> Result<Page<Chat>>
+ * groupMuteStatus({chatIds}) -> Result<Map<string,boolean>>
  * listMessages({chatId,startTimeSec,endTimeSec,pageSize?,pageToken?}) -> Result<Page<Message>>
  * getMessage({messageId}) -> Result<{message:Message}>
  * sendText({chatId,text,uuid,dryRun?}) -> Result<{message:Message}> (dry-run data is a preview)

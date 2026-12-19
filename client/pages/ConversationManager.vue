@@ -237,7 +237,7 @@ async function readWindow(grant: ReadGrant, chatId: string) {
           <div class="conf-body" :key="activeId">
             <div class="who">
               <ConversationAvatar :seed="activeId" :size="46" :group="selectedChat.chatType==='group'"/>
-              <div class="identity"><h3 class="ellipsis">{{ selectedChat.name }}</h3><small>飞书 · {{ selectedChat.chatType==='group'?'群聊':'私聊' }}</small></div>
+              <div class="identity"><h3 class="ellipsis">{{ selectedChat.name }}</h3><small>飞书 · {{ selectedChat.chatType==='group'?'群聊':'私聊' }}{{ selectedChat.muted?' · 免打扰':'' }}</small></div>
             </div>
             <template v-if="!blocked">
               <div class="line"><span>会话规则</span>

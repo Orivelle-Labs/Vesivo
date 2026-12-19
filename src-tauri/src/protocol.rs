@@ -730,7 +730,8 @@ pub fn validate_request(r: &ProductRequest) -> NativeResult<()> {
             let p: Discover = decode(&r.params)?;
             ensure(r.params.get("recent").is_none() || p.recent)?;
             ensure(
-                ["p2p", "group"].contains(&p.chat_type.as_str())
+                (["p2p", "group"].contains(&p.chat_type.as_str())
+                    || (p.recent && p.chat_type == "all"))
                     && p.page_token
                         .as_ref()
                         .is_none_or(|v| !v.is_empty() && v.len() <= 4096),
@@ -1173,6 +1174,11 @@ mod tests {
             "chats.discover",
             json!({"chatType":"group","recent":true})
         ));
+        assert!(valid(
+            "chats.discover",
+            json!({"chatType":"all","recent":true})
+        ));
+        assert!(!valid("chats.discover", json!({"chatType":"all"})));
         assert!(!valid(
             "chats.discover",
             json!({"chatType":"group","recent":"yes"})

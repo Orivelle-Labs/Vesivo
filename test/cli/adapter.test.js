@@ -96,6 +96,37 @@ test('fixed chat listing explicitly selects p2p and preserves pagination', async
   assert.equal(call.env.LARKSUITE_CLI_CONFIG_DIR, '/project/test-data/external/v1/feishu/config');
 });
 
+test('recent mixed listing keeps server rank, peer metadata and the single continuation cursor', async () => {
+  const cli=adapter(async ({args})=>{
+    assert.equal(args[args.indexOf('--as')+1],'user');
+    assert.deepEqual(JSON.parse(args[args.indexOf('--params')+1]),{types:'p2p,group',page_size:50,page_token:'more',sort_type:'ByActiveTimeDesc',user_id_type:'open_id'});
+    return proc({items:[{chat_id:'oc_group',chat_mode:'group'},{chat_id:'oc_peer',chat_mode:'p2p',p2p_target_id:'ou_member',p2p_target_type:'user'}],has_more:true,page_token:'next'});
+  });
+  assert.equal((await cli.listChats({chatType:'all'})).kind,'validation');
+  const r=await cli.listChats({chatType:'all',recent:true,pageToken:'more'});
+  assert.deepEqual(r.data.items.map(c=>c.chatType),['group','p2p']);
+  assert.equal(r.data.items[1].p2pTargetId,'ou_member');
+  assert.equal(r.data.nextPageToken,'next');
+});
+test('user-only mute lookup matches requested group IDs, leaves invalid and missing states unknown', async () => {
+  const calls=[];
+  const cli=adapter(async c=>{
+    calls.push(c);
+    return proc({items:[{chat_id:'oc_b',is_muted:false,is_mute_at_all:true},{chat_id:'oc_not_requested',is_muted:true},
+      {chat_id:'oc_a',is_muted:true},{chat_id:'oc_bad',is_muted:true}],invalid_id_list:[{id:'oc_bad'}]});
+  });
+  assert.equal((await cli.groupMuteStatus({chatIds:[]})).data.size,0);
+  assert.equal((await cli.groupMuteStatus({chatIds:Array(101).fill('oc_a')})).kind,'validation');
+  assert.equal((await cli.groupMuteStatus({chatIds:['ou_invalid']})).kind,'validation');
+  const result=await cli.groupMuteStatus({chatIds:['oc_a','oc_a','oc_b','oc_unknown','oc_bad']});
+  assert.equal(calls.length,1);
+  assert.deepEqual(calls[0].args,['api','POST','/open-apis/im/v1/chat_user_setting/batch_get_mute_status','--as','user','--format','json','--data','-']);
+  assert.deepEqual(JSON.parse(calls[0].input),{chat_ids:['oc_a','oc_b','oc_unknown','oc_bad']});
+  assert.deepEqual(result.data,new Map([['oc_a',true],['oc_b',false]]));
+  const invalid=adapter(async()=>proc({items:[{chat_id:'oc_a',is_muted:'false'}]}));
+  assert.equal((await invalid.groupMuteStatus({chatIds:['oc_a']})).kind,'protocol');
+});
+
 test('chat listing rejects absent, unknown or request-incompatible chat modes', async () => {
   for (const chatType of ['p2p', 'group']) {
     for (const mode of [undefined, null, '', 'unknown', 'bot', {}, 1, ...(chatType === 'p2p' ? ['group', 'topic'] : ['p2p'])]) {

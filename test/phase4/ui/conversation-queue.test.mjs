@@ -37,12 +37,23 @@ test('a change in approval digest, policy or information version discards the ol
   assert.notEqual(note(1),note(2));
 });
 
-test('activity remains separate from recent contacts, split by type and newest first', () => {
+test('activity mixes groups and contacts in last speech order, without showing muted groups', () => {
   const item = (chatId,chatType,atMs) => ({chatId,chatType,activity:atMs?{kind:'message',atMs,preview:'合成摘要'}:undefined});
   const recent = [item('old','p2p')];
   const groups = activityGroups([item('a','group',5),item('b','group',10),item('c','p2p',7)], recent, false);
-  assert.deepEqual(groups.map(g=>g.rows.map(r=>r.chatId)),[['c'],['b','a']]);
-  assert.equal(groups[1].rows[0].summary,'合成摘要');
+  assert.deepEqual(groups.map(g=>g.rows.map(r=>r.chatId)),[['b','c','a']]);
+  assert.equal(groups[0].rows[0].summary,'合成摘要');
+  const own={...item('a','group',5),lastMessageAtMs:12};
+  const muted={...item('silent','group',14),muted:true};
+  const discovered={chatId:'new',chatType:'p2p',activity:{kind:'discovered',atMs:20}};
+  for(const search of [true,false]){
+    const rows=activityGroups([muted,discovered,item('c','p2p',7),own],recent,search)[0].rows;
+    assert.deepEqual(rows.map(r=>[r.chatId,r.time]),[['a',12],['c',7],['new',0]]);
+  }
+  const order=[muted,item('g','group'),item('p','p2p'),item('h','group')];
+  assert.deepEqual(activityGroups([muted],order,false)[0].rows.map(r=>r.chatId),['g','p','h']);
+  const many=Array.from({length:12},(_,i)=>item('g'+i,'group'));
+  assert.deepEqual(activityGroups([],many,false)[0].rows.map(r=>r.chatId),many.slice(0,10).map(c=>c.chatId));
   assert.equal(activityGroups([],recent,false)[0].rows[0].chatId,'old');
   assert.equal(activityGroups([],recent,true)[0].rows.length,0);
 });

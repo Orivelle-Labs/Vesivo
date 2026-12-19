@@ -22,7 +22,8 @@ const storage = new Map(), setup = deferred(), commands = [], pages = [], faults
 const output = (value, exitCode = 0) => ({ exitCode, stdout: JSON.stringify(value), stderr: '' });
 const envelope = data => output({ ok: true, identity: 'user', data });
 let scopes = [], login, registrations = 0, configured = 0, polls = 0;
-async function runner({ args, signal }) {
+let groupMuted = false;
+async function runner({ args, input, signal }) {
   const key = args.slice(0, 3).join(' ');
   if (key === 'config init --app-id') {
     configured++;
@@ -60,17 +61,18 @@ async function runner({ args, signal }) {
     const params = JSON.parse(args[args.indexOf('--params') + 1]);
     assert.equal(service.connection.identityState, 'verified');
     assert.equal(params.sort_type, 'ByActiveTimeDesc');
-    assert.equal(params.page_size, 30);
-    if (params.types === 'group') return envelope({ has_more: false, items: [
-      { chat_id: 'oc_group', name: '产品讨论群', chat_mode: 'group' },
-    ] });
-    assert.equal(params.types, 'p2p');
+    assert.equal(params.page_size, 50);
+    assert.equal(params.types, 'p2p,group');
     if (params.page_token === 'second') return envelope({ has_more: false, items: [
       { chat_id: 'oc_second', name: '李明', chat_mode: 'p2p', p2p_target_type: 'user', p2p_target_id: 'ou_second' },
     ] });
-    return envelope({ has_more: true, page_token: 'second', items: [{
+    return envelope({ has_more: true, page_token: 'second', items: [{ chat_id: 'oc_group', name: '产品讨论群', chat_mode: 'group' }, {
       chat_id: 'oc_fixture', name: '林悦', chat_mode: 'p2p', p2p_target_type: 'user', p2p_target_id: 'ou_peer',
     }] });
+  }
+  if (key === 'api POST /open-apis/im/v1/chat_user_setting/batch_get_mute_status') {
+    assert.deepEqual(JSON.parse(input),{chat_ids:['oc_group']});
+    return envelope({items:[{chat_id:'oc_group',is_muted:groupMuted}]});
   }
   faults.push('Unexpected CLI action: ' + key); throw Error('Unexpected CLI action');
 }
@@ -155,12 +157,12 @@ try {
     if (url.origin !== 'https://vesivo.test' || !/^\/(assets\/[\w.-]+\.(js|css|svg))?$/.test(url.pathname)) return route.abort();
     return route.fulfill({ path: join(dist, url.pathname === '/' ? 'index.html' : url.pathname) });
   });
-  let conflictOnGroup = true, conflictOnLearning = true;
+  let conflictOnDiscovery = true, conflictOnLearning = true;
   await page.exposeFunction('callService', async request => {
     commands.push(request.method);
-    if (conflictOnGroup && request.method==='chats.discover' && request.params.chatType==='group') {
-      conflictOnGroup=false;
-      service.bump(); // A collector commit after the contact page, before the group request.
+    if (conflictOnDiscovery && request.method==='chats.discover' && request.params.chatType==='all') {
+      conflictOnDiscovery=false;
+      service.bump(); // A collector commit before the mixed page request.
     }
     if (conflictOnLearning && request.method==='agent.learning') {
       conflictOnLearning=false;
@@ -225,7 +227,7 @@ try {
   await button('查看会话').waitFor(); await screenshot('connected');
   assert.equal(service.snapshot().connection.readReady, true);
   const syncCount = () => commands.filter(command => command === 'chats.discover').length;
-  await until(() => syncCount() === 3 && service.snapshot().chats.length === 2);
+  await until(() => syncCount() === 2 && service.snapshot().chats.length === 2);
   await click('查看会话');
   assert.equal(polls, 4); assert.equal(registrations, 1); assert.equal(configured, 1);
   await page.getByRole('heading', { name: '会话', exact: true }).waitFor();
@@ -247,7 +249,9 @@ try {
   await button('新动态').waitFor();
   const recentLabels = page.locator('.vc-rows .section-name').filter({ hasText:'最近活跃' });
   await chat('林悦').waitFor(); await chat('产品讨论群').waitFor();
-  assert.deepEqual(await recentLabels.allTextContents(),['最近活跃 · 联系人1','最近活跃 · 群聊1']);
+  assert.deepEqual(await recentLabels.allTextContents(),['最近活跃2']);
+  const displayedNames=()=>page.locator('.vc-rows .row-name').allTextContents();
+  assert.deepEqual(await displayedNames(),['产品讨论群','林悦']);
   assert.equal(await page.locator('.vc-rows .row').count(),2);
   assert.equal(await page.locator('.vc-rows .row small').count(),0);
   assert.ok(service.snapshot().chats.every(c => !c.activity));
@@ -256,7 +260,7 @@ try {
   assert.equal(commands.includes('reading.run'), false);
   await page.screenshot({path:join(work, 'recent.png')});
   await manage();await click('联系人 1');await click('从飞书加载更多');
-  await until(() => syncCount() === 4 && service.snapshot().chats.length === 3);
+  await until(() => syncCount() === 3 && service.snapshot().chats.length === 3);
   await click('群聊 1'); await contact('产品讨论群').waitFor(); assert.equal(await contact('林悦').count(), 0);
   await screenshot('management');
   await exclude.click();assert.equal(service.snapshot().chats.find(c=>c.chatId==='oc_group').selected,true);
@@ -270,9 +274,9 @@ try {
   await manage();await click('联系人 2'); await contact('李明').waitFor(); await contact('林悦').click();
   assert.equal(await exclude.isChecked(), false);
   await exclude.click(); await save(); await manage();await button('已排除 1').waitFor();
-  await click('刷新会话'); await until(() => syncCount() === 6);
+  await click('刷新会话'); await until(() => syncCount() === 4);
   await click('已排除 1'); await contact('林悦').waitFor(); assert.equal(await contact('李明').count(), 0);
-  await restart(); await click('恢复登录'); await until(() => syncCount() === 8); await dialog.waitFor({state:'hidden'});
+  await restart(); await click('恢复登录'); await until(() => syncCount() === 5); await dialog.waitFor({state:'hidden'});
   await page.locator('.vs-nav-item').filter({hasText:'会话'}).click();
   await chat('产品讨论群').waitFor();
   assert.equal(await chat('林悦').count(),0,'exclusions also apply to the recent preview after restart');
@@ -293,7 +297,7 @@ try {
   await restart(); await click('恢复登录'); await button('前往飞书授权').waitFor();
   assert.equal(await button('恢复登录').count(), 0); assert.equal(polls, 4);
   await click('前往飞书授权'); await until(() => polls === 5); login.resolve('grant');
-  await button('查看会话').waitFor(); await until(() => syncCount() === 10);
+  await button('查看会话').waitFor(); await until(() => syncCount() === 6);
   assert.ok(service.snapshot().chats.every(c => c.selected));
   assert.equal(registrations, 1); assert.equal(configured, 1);
   await click('查看会话');await toggleExclusion('产品讨论群','群聊 1');
@@ -439,6 +443,7 @@ try {
   assert.equal(modelRequests.length,5);
   // No manual kicks or read commands: the owned worker must handle an old
   // group's first new message even with the conversations page closed.
+  groupMuted=true;
   await collector.click();
   assert.equal(await dialog.getByRole('checkbox').count(),0);
   assert.equal(await dialog.getByRole('switch').count(),0);
@@ -476,8 +481,13 @@ try {
   await click('审阅回复');await dialog.getByText('能帮我看一下文档吗？',{exact:true}).waitFor();
   assert.equal(await button('确认发送').isDisabled(),true);
   await click('稍后决定');await nav('会话');
-  await click('新动态');await chat('产品讨论群').click();await page.locator('.history .at').waitFor();
+  assert.equal(service.snapshot().chats.find(c=>c.chatId==='oc_group').muted,true);
+  await click('新动态');await chat('林悦').waitFor();
+  assert.equal(await chat('产品讨论群').count(),0);
+  await page.screenshot({path:join(work,'muted.png')});
+  groupMuted=false;
   await click('待处理');await chat('产品讨论群').filter({hasText:'能帮我看一下文档吗？'}).click();
+  await page.locator('.history .at').waitFor();
   assert.equal(await inline.inputValue(),'请把链接发来。');
   await page.keyboard.press('Meta+k');assert.ok(await search.evaluate(el=>el===document.activeElement));
   await search.fill('林悦');assert.equal(await inline.count(),0);await chat('林悦').waitFor();await search.fill('');
@@ -626,6 +636,7 @@ try {
   await click('加入');await dialog.waitFor({state:'hidden'});assert.equal(service.snapshot().data.workCount,workBefore+1);
   await nav('任务');await page.locator('.vs-task-choice').filter({hasText:'安排访谈'}).waitFor();
   await nav('会话');await click('新动态');await chat('产品讨论群').click();
+  assert.deepEqual(await displayedNames(),['林悦','产品讨论群']);
   await click('会话设置');await click('单独设置');await click('仅收集');await save();
   const groupPolicy = () => service.snapshot().agent.policies.find(p=>p.chatId==='oc_group');
   assert.equal(groupPolicy().revoked,true);
@@ -636,6 +647,8 @@ try {
   assert.ok(service.store().listMessages('oc_group').some(m=>m.messageId==='om_collect_only'));
   assert.equal(modelRequests.length,10);assert.equal(sends.length,1);
   await chat('产品讨论群').getByText(/仅收集测试/).waitFor();
+  assert.deepEqual(await displayedNames(),['产品讨论群','林悦']);
+  await page.screenshot({path:join(work,'mixed.png')});
   await click('会话设置');await click('跟随全局');await save();
   assert.ok(groupPolicy().draftOnly && groupPolicy().inherited && !groupPolicy().revoked);
   await service.agent.settle();await events;
