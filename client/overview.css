@@ -1,0 +1,235 @@
+/* The overview keeps the window's existing rail, notices and status bar. */
+#vesivo-ui .vo-content {padding:0;background:#f5f7fa}
+#vesivo-ui .vo-content>.vs-notice-banner {position:fixed;left:50%;bottom:44px;transform:translateX(-50%);z-index:5;margin:0;box-shadow:var(--vs-shadow)}
+#vesivo-ui .vo-content>.vs-error-banner {margin:6px 12px}
+#vesivo-ui .vo {
+  --pad:clamp(24px,2.43vw,42px);--gap:clamp(16px,1.50vw,24px);--in:clamp(18px,1.78vw,28px);
+  --ink:#202b39;--secondary:#566474;--muted:#68798c;--line:#e1e7ed;--rule:1px solid var(--line);
+  --bar:#527fa9;--sky:#afcfe2;--mist:#f1f5fa;--mint:#eaf4f1;--warm:var(--vs-amber-tint);
+  font-size:14px;line-height:1.5;color:var(--ink);font-variant-numeric:tabular-nums;
+}
+#vesivo-ui .vo :is(button,a) {display:inline-flex;align-items:center;justify-content:center;gap:7px;border-radius:7px;white-space:nowrap;user-select:none;transition:background .14s,color .14s}
+#vesivo-ui .vo :is(button:enabled,a):hover {color:var(--strong);background:var(--mist)}
+#vesivo-ui .vo :is(a,.bin):focus-visible {outline:2px solid var(--blue);outline-offset:1px}
+#vesivo-ui .vo .scene {
+  position:absolute;pointer-events:none;inset:0 0 0 auto;width:min(78%,988px);
+  background:url('./assets/overview-lake.svg') right center / 100% 100% no-repeat;
+  mask-image:linear-gradient(to bottom,#000 65%,rgba(0,0,0,.82) 79%,rgba(0,0,0,.2) 93%,transparent 99%);
+}
+#vesivo-ui .vo .hello {max-width:calc(100% - var(--pad) * 2)}
+#vesivo-ui .vo h1 {display:flex;max-width:min(33vw,424px);white-space:nowrap}
+#vesivo-ui .vo h1 span {overflow:hidden;text-overflow:ellipsis}
+#vesivo-ui .vo .date {white-space:nowrap}
+#vesivo-ui .vo header {height:clamp(134px,18vh,186px);position:relative}
+#vesivo-ui .vo .hello {position:absolute;left:var(--pad);top:50%;transform:translateY(-49%);z-index:1}
+#vesivo-ui .vo .greeting {display:flex;align-items:center;gap:17px}
+#vesivo-ui .vo .date {display:flex;align-items:center;gap:10px;color:var(--secondary);font-size:13px;font-weight:450;line-height:1.4;margin-top:4px}
+#vesivo-ui .vo .date:before {content:"";height:15px;border-left:1px solid #c6d2df;margin-right:6px}
+#vesivo-ui .vo .date span {display:flex;gap:10px;align-items:center}
+#vesivo-ui .vo .date span:before {content:"";width:3px;height:3px;border-radius:50%;background:var(--muted)}
+#vesivo-ui .vo h1 {font-size:29px;letter-spacing:-.7px;font-weight:640;line-height:1.4;margin:0}
+#vesivo-ui .vo .hello p {font-size:14px;color:var(--secondary);letter-spacing:.15px}
+#vesivo-ui .vo .at {flex:none}
+#vesivo-ui .vo .digest {margin:4px 0 15px 1px}
+#vesivo-ui .vo .controls {display:inline-flex;align-items:center;vertical-align:top;background:color-mix(in srgb,var(--paper) 90%,transparent);border:1px solid var(--line);border-radius:11px;padding:3px;box-shadow:0 1px 3px #26496906;backdrop-filter:blur(10px)}
+#vesivo-ui .vo .controls button {position:relative;gap:7px;height:32px;padding:0 13px;font-size:13px;font-weight:510;color:var(--ink)}
+#vesivo-ui .vo .controls button+button {margin-left:3px}
+#vesivo-ui .vo .controls button+button:before {content:"";position:absolute;left:-2px;height:16px;border-left:1px solid var(--line)}
+#vesivo-ui .vo .controls svg {width:16px;height:16px;color:var(--blue);stroke-width:1.8}
+#vesivo-ui .vo .controls button.manage {color:var(--blue);padding-inline:12px}
+#vesivo-ui .vo .controls [role=switch] i {width:31px;height:18px;position:relative;border-radius:20px;display:block;background:#b1beca;box-shadow:0 1px 2px #193e6012 inset;transition:background .16s;margin-left:3px}
+#vesivo-ui .vo .controls [role=switch] i:after {content:"";position:absolute;left:2px;top:2px;width:14px;height:14px;border-radius:50%;background:#fff;box-shadow:0 1px 3px #233c5f38;transition:transform .16s}
+#vesivo-ui .vo .controls [aria-checked=true] i {background:var(--button)}
+#vesivo-ui .vo .controls [aria-checked=true] i:after {transform:translateX(13px)}
+#vesivo-ui .vo .controls [aria-checked=false] svg {color:var(--muted)}
+#vesivo-ui .vo .controls button:hover {background:var(--mist)}
+#vesivo-ui .vo .controls [aria-checked=true]:hover i {background:#2c5275}
+#vesivo-ui .vo .panels {display:grid;position:relative;grid-template-columns:minmax(0,1.58fr) minmax(326px,1fr);gap:var(--gap);grid-template-rows:clamp(393px,45vh,490px) clamp(244px,calc(37vh - var(--gap) - 58px),321px);padding:0 var(--pad) 24px}
+#vesivo-ui .vo .card {min-width:0;border:var(--rule);border-radius:14px;background:var(--paper);display:flex;flex-direction:column;box-shadow:0 2px 4px #142c4503,0 4px 16px #142c4502;padding:0 var(--in)}
+#vesivo-ui .vo .hd {display:flex;align-items:center;justify-content:space-between;height:clamp(54px,6.5vh,66px);flex-shrink:0}
+#vesivo-ui .vo h2 {font-size:16.5px;letter-spacing:-.22px;font-weight:610;display:flex;align-items:center;gap:9px}
+#vesivo-ui .vo h2 span {color:var(--blue);font-size:12px;background:var(--tint);padding:0 6px;min-width:21px;line-height:21px;border-radius:7px;text-align:center;font-weight:570}
+#vesivo-ui .vo .more {gap:3px;color:var(--secondary);font-size:12.5px;padding:5px 0 5px 7px}
+#vesivo-ui .vo .more svg {width:14px;height:14px}
+#vesivo-ui .vo .pending,#vesivo-ui .vo .upcoming,#vesivo-ui .vo .notes {display:flex;flex:1;min-height:0;flex-direction:column;justify-content:flex-start}
+#vesivo-ui .vo .pending {padding-bottom:7px}
+#vesivo-ui .vo .con {display:flex;flex-direction:column;justify-content:center;flex:1;min-height:0;position:relative}
+#vesivo-ui .vo .con+.con,#vesivo-ui .vo .job+.job {border-top:var(--rule)}
+#vesivo-ui .vo .con.open {flex:2.1}
+#vesivo-ui .vo .trigger {width:calc(100% + 18px);margin:0 -9px;gap:13px;padding:6px 9px;text-align:left;justify-content:start;transition:background .13s}
+#vesivo-ui .vo .copy {flex:1;min-width:0}
+#vesivo-ui .vo .copy strong {font-size:14.4px;font-weight:575;display:flex;align-items:center;gap:9px;line-height:21px}
+#vesivo-ui .vo .copy .summary {font-size:13.2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;line-height:20px;color:var(--secondary);margin-top:3px}
+#vesivo-ui .vo .detail {display:flex;align-items:center;flex-direction:column;gap:4px;justify-content:center;font-size:12px;color:var(--muted)}
+#vesivo-ui .vo .tag {padding:2px 7px;background:var(--mist);color:var(--blue);border-radius:5px;line-height:17px;font-size:11.5px;font-weight:500}
+#vesivo-ui .vo .tag.ask {color:var(--gold);background:var(--warm)}
+#vesivo-ui .vo .at {color:var(--blue);font-size:12px;line-height:18px;display:inline-flex;align-items:center}
+#vesivo-ui .vo .open .detail {align-self:flex-start;padding-top:2px}
+#vesivo-ui .vo .proposal {margin:5px 0 12px 51px;display:flex;align-items:center;gap:12px;justify-content:space-between;background:var(--mist);border-radius:9px;padding:11px 13px 12px 15px}
+#vesivo-ui .vo .proposal .cap {display:flex;align-items:center;gap:5px;color:var(--blue);font-size:12px;font-weight:550;margin-bottom:3px}
+#vesivo-ui .vo .proposal svg {width:15px;height:15px}
+#vesivo-ui .vo .proposal p {font-size:13.5px;line-height:21px;color:var(--ink);display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
+#vesivo-ui .vo .btn {flex:none;font-size:13px;padding:0 13px;min-height:32px;color:var(--secondary);font-weight:500;border:var(--rule);background:var(--paper)}
+#vesivo-ui .vo .primary {border-color:transparent;color:#fff;background:var(--button);box-shadow:0 1px 2px #28384a15}
+#vesivo-ui .vo .primary:enabled:hover {background:#284d70;color:#fff}
+#vesivo-ui .vo .empty {display:flex;flex:1;color:var(--muted);align-items:center;justify-content:center;gap:8px;font-size:14px}
+#vesivo-ui .vo .segment {display:flex;align-items:center;border-radius:8px;background:var(--soft);gap:2px;padding:3px}
+#vesivo-ui .vo .segment button {height:24px;font-size:12px;color:var(--muted);padding:0 10px;border-radius:6px}
+#vesivo-ui .vo .segment [aria-pressed=true] {background:var(--paper);font-weight:550;color:var(--ink);box-shadow:0 1px 3px #21344718,0 0 1px #26394d21}
+#vesivo-ui .vo .totals {display:flex;align-items:center;gap:23px;margin:13px 0 0}
+#vesivo-ui .vo .totals div {display:flex;align-items:baseline;gap:7px}
+#vesivo-ui .vo .totals div+div {padding-left:23px;position:relative}
+#vesivo-ui .vo .totals div+div:before {content:"";position:absolute;left:0;height:22px;top:50%;transform:translateY(-50%);background:var(--line);width:1px}
+#vesivo-ui .vo .totals strong {font-size:32px;font-weight:580;line-height:1.25;letter-spacing:-.95px}
+#vesivo-ui .vo .totals span {font-size:12.5px;color:var(--secondary)}
+#vesivo-ui .vo .plot {position:relative;flex:1;margin:29px 0 37px 27px;min-height:60px}
+#vesivo-ui .vo .axis,#vesivo-ui .vo .bars {position:absolute;inset:0}
+#vesivo-ui .vo .axis div {height:0;position:absolute;width:100%;border-top:1px dashed var(--line)}
+#vesivo-ui .vo .axis div:first-child {border-top-style:solid}
+#vesivo-ui .vo .axis span {position:absolute;color:var(--muted);transform:translate(-100%,-53%);left:-9px;font-size:11px}
+#vesivo-ui .vo .bars {display:flex}
+#vesivo-ui .vo .bin {position:relative;height:100%;flex:1;display:flex;flex-direction:column;justify-content:flex-end;align-items:center;outline-offset:1px;cursor:default}
+#vesivo-ui .vo .bin:hover,#vesivo-ui .vo .bin:focus-visible {background:color-mix(in srgb,var(--tint) 48%,transparent)}
+#vesivo-ui .vo .bin em {font-size:11.4px;position:absolute;bottom:-24px;color:var(--muted);font-style:normal;white-space:nowrap}
+#vesivo-ui .vo .bar {width:48%;max-width:33px;display:flex;flex-direction:column;justify-content:flex-end;overflow:hidden;border-radius:5px 5px 1px 1px}
+#vesivo-ui .vo .bar i {display:block}
+#vesivo-ui .vo .tip {position:absolute;bottom:85%;background:#1e344ceF;border-radius:8px;padding:9px 14px;z-index:2;color:white;font-size:12px;pointer-events:none;box-shadow:0 6px 21px #23395016;line-height:21px}
+#vesivo-ui .vo .direct {background:var(--bar)}
+#vesivo-ui .vo i.group {background:var(--sky)}
+#vesivo-ui .vo .key {display:flex;align-items:center;gap:16px;min-height:60px;color:var(--secondary);font-size:12.5px}
+#vesivo-ui .vo .key span {display:flex;align-items:center;gap:6px}
+#vesivo-ui .vo .key .mentions {margin-left:auto;font-size:12px;color:var(--muted)}
+#vesivo-ui .vo .key i {width:9px;height:9px;border-radius:3px}
+#vesivo-ui .vo .key b {font-weight:550;color:var(--ink)}
+#vesivo-ui .vo .upcoming {padding-bottom:8px}
+#vesivo-ui .vo .job {flex:1;gap:11px;display:flex;align-items:center}
+#vesivo-ui .vo .job .todo {width:25px;flex:none;height:32px;border-radius:6px;margin-left:-3px}
+#vesivo-ui .vo .todo i {display:block;width:17px;height:17px;border-radius:50%;border:1.6px solid #a1b1c2}
+#vesivo-ui .vo .todo:hover i {border-color:var(--blue);box-shadow:inset 0 0 0 3px var(--paper);background:var(--tint)}
+#vesivo-ui .vo .jobinfo {display:flex;flex:1;justify-content:space-between;gap:9px;min-width:0;min-height:40px;margin:0 -6px;padding:4px 6px}
+#vesivo-ui .vo .jobinfo strong {font-weight:525;font-size:14px;white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
+#vesivo-ui .vo .jobinfo span {display:flex;gap:6px;color:var(--muted);align-items:center;font-size:12.5px}
+#vesivo-ui .vo .jobinfo svg {width:14px;height:14px;display:none}
+#vesivo-ui .vo .jobinfo span.today {color:var(--gold)}
+#vesivo-ui .vo .source {font-size:12px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;text-align:left;display:block}
+#vesivo-ui .vo .notes {padding-bottom:6px;gap:4px}
+#vesivo-ui .vo .note {display:flex;flex:1;white-space:normal;text-align:left;justify-content:flex-start;gap:12px;padding:4px 7px;margin:0 -7px}
+#vesivo-ui .vo .note .stamp {width:31px;height:31px;flex:none;display:grid;place-items:center;border-radius:9px;background:var(--mist);color:var(--blue)}
+#vesivo-ui .vo .note:nth-child(even) .stamp {background:var(--mint);color:var(--green)}
+#vesivo-ui .vo .note b {font-size:12.4px;font-weight:550;color:var(--blue)}
+#vesivo-ui .vo .note:nth-child(even) b {color:var(--green)}
+#vesivo-ui .vo .note .summary {margin-top:3px;line-height:1.55;font-size:13.5px;color:var(--ink)}
+#vesivo-ui .vo .next {min-height:45px;border-top:var(--rule);display:flex;align-items:center;gap:7px;font-size:12px;color:var(--muted)}
+#vesivo-ui .vo .next svg {width:14px;height:14px}
+#vesivo-ui .vo .jobinfo>div {min-width:0;text-align:left}
+#vesivo-ui .vo .jobinfo strong {display:block}
+@media(min-width:1420px){
+  #vesivo-ui .vo .hello {left:var(--pad)}
+  #vesivo-ui .vo .copy .summary,#vesivo-ui .vo .proposal p,#vesivo-ui .vo .note .summary {font-size:14px}
+  #vesivo-ui .vo .card {--in:26px}
+  #vesivo-ui .vo .jobinfo strong {font-size:14.5px}
+}
+@media(max-width:1110px){
+  #vesivo-ui .vo {--gap:14px;--pad:21px;--in:17px}
+  #vesivo-ui .vo .panels {grid-template-columns:minmax(0,1.46fr) minmax(298px,1fr)}
+  #vesivo-ui .vo .controls button,#vesivo-ui .vo .controls button.manage {padding-inline:10px;gap:5px}
+  #vesivo-ui .vo .trigger {gap:10px}
+  #vesivo-ui .vo .proposal {margin-left:0}
+  #vesivo-ui .vo .copy .summary,#vesivo-ui .vo .note .summary,#vesivo-ui .vo .proposal p {font-size:13px}
+  #vesivo-ui .vo .proposal {padding:10px 11px;gap:9px}
+  #vesivo-ui .vo .totals {gap:14px}
+  #vesivo-ui .vo .totals div+div {padding-left:15px}
+  #vesivo-ui .vo .totals strong {font-size:28px}
+  #vesivo-ui .vo .totals span {font-size:12px}
+  #vesivo-ui .vo .key {gap:11px;font-size:12px}
+  #vesivo-ui .vo .key .mentions {font-size:11px}
+  #vesivo-ui .vo .key span {gap:5px}
+  #vesivo-ui .vo .plot {margin-left:22px}
+  #vesivo-ui .vo .bin em {font-size:10px}
+  #vesivo-ui .vo .note {gap:9px}
+  #vesivo-ui .vo .segment button {font-size:11.5px;padding:0 8px}
+  #vesivo-ui .vo .scene {width:73%}
+  #vesivo-ui .vo .hello {left:var(--pad)}
+}
+@media(max-height:822px) and (min-width:861px){
+  #vesivo-ui .vo header {height:clamp(109px,15vh,125px)}
+  #vesivo-ui .vo .date {font-size:12px}
+  #vesivo-ui .vo h1 {font-size:23px;margin:0}
+  #vesivo-ui .vo .digest {margin:1px 0 8px 1px}
+  #vesivo-ui .vo .controls {padding:2px;border-radius:9px}
+  #vesivo-ui .vo .controls button {font-size:12px;height:27px}
+  #vesivo-ui .vo .controls svg {width:15px;height:15px}
+  #vesivo-ui .vo .hello p {font-size:13px}
+  #vesivo-ui .vo .panels {grid-template-rows:clamp(323px,45.2vh,373px) clamp(200px,calc(39.8vh - var(--gap) - 52px),249px);padding-bottom:8px}
+  #vesivo-ui .vo .hd {height:46px}
+  #vesivo-ui .vo h2 {font-size:15px}
+  #vesivo-ui .vo .copy strong {font-size:13.7px;line-height:19px}
+  #vesivo-ui .vo .copy .summary {margin-top:1px;line-height:18px;font-size:12.4px}
+  #vesivo-ui .vo .trigger {padding-block:3px}
+  #vesivo-ui .vo .detail {gap:1px;font-size:11.5px}
+  #vesivo-ui .vo .tag {font-size:11px;padding:1px 6px}
+  #vesivo-ui .vo .con.open {flex:2.15}
+  #vesivo-ui .vo .con .vc-avatar {width:33px;height:33px}
+  #vesivo-ui .vo .proposal {margin:3px 0 5px 0;padding:7px 10px}
+  #vesivo-ui .vo .proposal .cap {margin-bottom:0;font-size:11.5px}
+  #vesivo-ui .vo .proposal p {font-size:12.5px;line-height:18px}
+  #vesivo-ui .vo .btn {font-size:12px;min-height:29px;padding-inline:10px}
+  #vesivo-ui .vo .totals {margin-top:5px}
+  #vesivo-ui .vo .plot {margin-top:23px;margin-bottom:32px}
+  #vesivo-ui .vo .key {min-height:48px}
+  #vesivo-ui .vo .upcoming {padding-bottom:4px}
+  #vesivo-ui .vo .jobinfo strong {font-size:13.2px}
+  #vesivo-ui .vo .source {font-size:11px}
+  #vesivo-ui .vo .jobinfo span {font-size:12px}
+  #vesivo-ui .vo .note .summary {margin-top:1px;font-size:12.5px;line-height:18px}
+  #vesivo-ui .vo .note .stamp {width:28px;height:28px}
+  #vesivo-ui .vo .next {min-height:33px;font-size:11.5px}
+  #vesivo-ui .vo .notes {gap:1px;padding-bottom:3px}
+  #vesivo-ui .vo .scene {width:min(68%,675px)}
+}
+
+#vesivo-ui .vo .copy strong>span:first-child {min-width:0;overflow:hidden;text-overflow:ellipsis}
+#vesivo-ui .vo .summary {display:block}
+#vesivo-ui .vo .proposal>div,#vesivo-ui .vo .note>span:last-child {min-width:0}
+#vesivo-ui .vo .proposal p,#vesivo-ui .vo .note .summary {white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:block}
+#vesivo-ui .vo .proposal p {max-width:100%}
+#vesivo-ui .vo .con {max-height:82px}
+#vesivo-ui .vo .con.open {max-height:160px}
+#vesivo-ui .vo .job {max-height:76px}
+#vesivo-ui .vo .note {max-height:80px}
+#vesivo-ui .vo .next {justify-content:flex-start;border-radius:0}
+#vesivo-ui .vo .bin .tip {white-space:nowrap}
+#vesivo-ui .vo .bin .tip.first {left:-6px}
+#vesivo-ui .vo .bin .tip.last {right:-6px}
+#vesivo-ui .vo .no-traffic {position:absolute;inset:50% auto auto 50%;transform:translate(-50%,-50%);color:var(--muted);background:var(--paper);padding:5px 10px;pointer-events:none;font-size:13px}
+#vesivo-ui .vo-review>.vs-preserve-text {background:var(--soft);padding:13px 16px;border-radius:10px;margin:15px 0;max-height:20vh;overflow:auto}
+#vesivo-ui .vo-review .idle-note {color:var(--gold);margin:8px 0}
+#vesivo-ui .vo-review .vs-inline-notice {margin-top:12px}
+@media(max-height:822px){
+  #vesivo-ui .vo .con {max-height:60px}
+  #vesivo-ui .vo .con .vc-avatar {flex-basis:33px}
+  #vesivo-ui .vo .con.open {max-height:122px}
+  #vesivo-ui .vo .job {max-height:59px}
+  #vesivo-ui .vo .note {max-height:63px}
+}
+@media(max-width:870px){
+  #vesivo-ui .vo .panels {grid-template-columns:minmax(0,1fr);grid-template-rows:400px 350px 240px 240px}
+  #vesivo-ui .vo .date {display:none}
+}
+@media(prefers-reduced-motion:reduce){
+  #vesivo-ui .vo .controls [role=switch] i,#vesivo-ui .vo .controls [role=switch] i:after {transition:none}
+}
+:root[data-vs-theme="dark"] #vesivo-ui .vo-content {background:var(--vs-canvas)}
+:root[data-vs-theme="dark"] #vesivo-ui .vo {
+  --ink:var(--vs-ink);--secondary:var(--vs-sub);--muted:var(--vs-dim);--line:var(--vs-line);
+  --bar:#91bde6;--sky:#4f718d;--mist:#2c3640;--mint:#273c37;
+}
+:root[data-vs-theme="dark"] #vesivo-ui .vo .scene {filter:brightness(.58) saturate(.85);opacity:.87}
+:root[data-vs-theme="dark"] #vesivo-ui .vo .controls [role=switch] i {background:#596673}
+:root[data-vs-theme="dark"] #vesivo-ui .vo .controls [aria-checked=true] i {background:#5288be}
+
+#vesivo-ui .vs-reka-dialog:has(.vo-agent) {max-width:448px}
+#vesivo-ui .vo-agent .vo-preference {display:grid;grid-template-columns:1fr minmax(178px,55%);gap:12px;align-items:center;font-size:14px;padding:12px 0}
+#vesivo-ui .vo-agent :is(.vs-input,.vs-button) {font-size:13px}
+#vesivo-ui .vo-agent .vo-preference+.vo-preference {border-top:1px solid var(--vs-line)}
+#vesivo-ui .vo-agent .vs-form-actions {justify-content:flex-end;margin-top:12px}

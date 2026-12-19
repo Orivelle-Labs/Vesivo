@@ -1,0 +1,150 @@
+{
+  "schemaVersion": 1,
+  "phase": 4,
+  "at": "2026-11-30T05:30:24.592Z",
+  "status": "selected_official_source_comparison_only_no_runtime_compatibility_acceptance",
+  "observedCodeIdentity": {
+    "path": "evidence/phase4/codex-code-identity-result.json",
+    "sha256": "b4d75be033b25a94f9ac3cfbd21ac366450a468439d93dd6b002db36729799db"
+  },
+  "oldReviewedVersion": "0.171.0-alpha.13",
+  "oldReviewedCommit": "581161ab41e643d942e1e1b5f561034060bf18e3",
+  "candidateFromAmbiguousEmbeddedHints": "0.171.0-alpha.13.2",
+  "candidateOfficialTag": "rust-v0.171.0-alpha.13.2",
+  "candidateCommit": "ad9d659a8491fc5169a00dcf7b7e6ca8a87adf69",
+  "primarySources": {
+    "release": "https://github.com/openai/codex/releases/tag/rust-v0.171.0-alpha.13.2",
+    "commit": "https://github.com/openai/codex/commit/ad9d659a8491fc5169a00dcf7b7e6ca8a87adf69",
+    "compare": "https://api.github.com/repos/openai/codex/compare/581161ab41e643d942e1e1b5f561034060bf18e3...ad9d659a8491fc5169a00dcf7b7e6ca8a87adf69"
+  },
+  "selectedFiles": [
+    {
+      "path": "codex-rs/app-server/src/lib.rs",
+      "sha256": "0c82d2343d9ebd4dc0d443eaddb13744c241be13ee301b7a083f0e0457be1877",
+      "computedGitBlob": "d7cc906c88ccc9910a9de1c883c3a590d7392ec4",
+      "sourceUrl": "https://raw.githubusercontent.com/openai/codex/ad9d659a8491fc5169a00dcf7b7e6ca8a87adf69/codex-rs/app-server/src/lib.rs",
+      "relationTo581": "Exact bytes equal to old verified blob",
+      "newTreeIndependentlyVerifiedByRoot": false
+    },
+    {
+      "path": "codex-rs/app-server/src/startup_config.rs",
+      "sha256": "fda9fa408bc2870ea1519f025cf37220a6e15f62767866da107da5b04385790a",
+      "computedGitBlob": "71dc648265e811e919854c3dd78f125ef7db5150",
+      "sourceUrl": "https://raw.githubusercontent.com/openai/codex/ad9d659a8491fc5169a00dcf7b7e6ca8a87adf69/codex-rs/app-server/src/startup_config.rs",
+      "relationTo581": "Exact bytes equal to old verified blob",
+      "newTreeIndependentlyVerifiedByRoot": false
+    },
+    {
+      "path": "codex-rs/Cargo.toml",
+      "sha256": "6a70b713b9bf15f2c6ab58467d80d00fd6a2a19a2e8072be2c1af63d79fd8c75",
+      "computedGitBlob": "9862cdefd875c8c51880b9dc6963e512e57ae705",
+      "sourceUrl": "https://raw.githubusercontent.com/openai/codex/ad9d659a8491fc5169a00dcf7b7e6ca8a87adf69/codex-rs/Cargo.toml",
+      "relationTo581": "Only version literal differs; replacing13.2 with13 exactly reconstructs old tree blob",
+      "newTreeIndependentlyVerifiedByRoot": false
+    },
+    {
+      "path": "codex-rs/cli/src/main.rs",
+      "sha256": "cfc8bcd6f0012914a2250eaa41960b4feb4bed9726bc8c192adc49609450dfce",
+      "computedGitBlob": "c8e23b67352824b9842dcc3f15910ad7e81aecd7",
+      "sourceUrl": "https://raw.githubusercontent.com/openai/codex/ad9d659a8491fc5169a00dcf7b7e6ca8a87adf69/codex-rs/cli/src/main.rs",
+      "relationTo581": "Exact bytes equal to old verified blob",
+      "newTreeIndependentlyVerifiedByRoot": false
+    },
+    {
+      "path": "codex-rs/config/src/loader/application.rs",
+      "sha256": "2ba93ecbbfbc777ea004a135a2241a4df0ec68c1a7946cb16b51fc853a810da3",
+      "computedGitBlob": "ab0786c35f00cef372bbae230f8ed7d145bd17ea",
+      "sourceUrl": "https://raw.githubusercontent.com/openai/codex/ad9d659a8491fc5169a00dcf7b7e6ca8a87adf69/codex-rs/config/src/loader/application.rs",
+      "relationTo581": "Exact bytes equal to old verified blob",
+      "newTreeIndependentlyVerifiedByRoot": false
+    },
+    {
+      "path": "codex-rs/config/src/loader/macos.rs",
+      "sha256": "36dd560f67b3b45bf3d63f4e2b962571456c12dc2f9ca55304f8729d49bee0c5",
+      "computedGitBlob": "592bb2570b7d611879f7b43326e0af00b351c116",
+      "sourceUrl": "https://raw.githubusercontent.com/openai/codex/ad9d659a8491fc5169a00dcf7b7e6ca8a87adf69/codex-rs/config/src/loader/macos.rs",
+      "relationTo581": "Exact bytes equal to old verified blob",
+      "newTreeIndependentlyVerifiedByRoot": false
+    },
+    {
+      "path": "codex-rs/config/src/loader/managed_requirements.rs",
+      "sha256": "00595b2320674364053537213638735da20739a8864c92947bd4acb869fcf448",
+      "computedGitBlob": "f2b55fc315866a4e15b487773e867f17d17b3dff",
+      "sourceUrl": "https://raw.githubusercontent.com/openai/codex/ad9d659a8491fc5169a00dcf7b7e6ca8a87adf69/codex-rs/config/src/loader/managed_requirements.rs",
+      "relationTo581": "Exact bytes equal to old verified blob",
+      "newTreeIndependentlyVerifiedByRoot": false
+    },
+    {
+      "path": "codex-rs/core/config.schema.json",
+      "sha256": "025625b51c9c7f51f87d89c5b5ec8a47acb6e4fe90737b95880fc1b3f9e52fdd",
+      "computedGitBlob": "b99d4360b0c2b598eb0bd095741ef747e802c321",
+      "sourceUrl": "https://raw.githubusercontent.com/openai/codex/ad9d659a8491fc5169a00dcf7b7e6ca8a87adf69/codex-rs/core/config.schema.json",
+      "relationTo581": "Exact bytes equal to old verified blob",
+      "newTreeIndependentlyVerifiedByRoot": false
+    }
+  ],
+  "compareGraph": {
+    "status": "diverged",
+    "aheadBy": 5,
+    "behindBy": 1,
+    "mergeBase": "1b84166252b6ecfd36be9e12c29ac01454a30d7e",
+    "returnedFileEntries": 76,
+    "notTreatedAsDirectEndpointDiff": true,
+    "notOnlyVersionChange": true,
+    "selectedOtherChangedPaths": [
+      "codex-rs/app-server-protocol/src/protocol/v2/thread.rs",
+      "codex-rs/app-server/src/request_processors/thread_processor.rs",
+      "codex-rs/core/src/agents_md.rs",
+      "codex-rs/ext/skills/src/host_roots.rs"
+    ]
+  },
+  "sourceReceipts": {
+    "initialDefaultSandboxFailure": {
+      "path": ".local/codex-source-compat-13-2/fetch-receipt.json",
+      "sha256": "4057fbac44808e7181d10fcbdf08aa06bc2643f790ce09f52e1761249adf331e"
+    },
+    "pinnedRawFetch": {
+      "path": ".local/codex-source-compat-13-2/fetch-receipt-02.json",
+      "sha256": "caa685ed8a955f8f0a3a260ae873ad6cbde9b1e1aa981e4e5b646f0dc71e7d4b"
+    },
+    "compareResponse": {
+      "path": ".local/codex-source-compat-13-2/compare-response.json",
+      "sha256": "530976f037a986b3d9e202e4cdbf1876d87c90b3c82efe60afc49d25ff0e69b1"
+    },
+    "compareSummary": {
+      "path": ".local/codex-source-compat-13-2/compare-summary.json",
+      "sha256": "492ea9685b2c21855aeb98b649bdbbd6eb88b5a4c07582b622f3d35b1efde657"
+    },
+    "aOldGateReview": {
+      "path": ".local/codex-source-compat-13-2/a-review.json",
+      "sha256": "74485085c4c756acd268b8ff48e6ee0912be3528eb943051f3e27a979e0a2152"
+    },
+    "aSelectedFilesReview": {
+      "path": ".local/codex-source-compat-13-2/a-official-13-2-selected-files.json",
+      "sha256": "883f8859d306284cdf9c772a65455afb2ed1edd648c36417ffa31327233313df"
+    },
+    "aCompareAddendum": {
+      "path": ".local/codex-source-compat-13-2/a-official-13-2-compare-addendum.json",
+      "sha256": "5dd029278e942615ab92b631e8ed3493520fe97bcc30c5686f0ee283f48a263d"
+    }
+  },
+  "gateFacts": {
+    "productionHasDynamicBinaryFingerprintNotGlobalOldShaWhitelist": true,
+    "oldSavedOrReadyProofCannotBeReusedForChangedDigest": true,
+    "productionRuntimeVersionStillExact13": true,
+    "alpha13_2RuntimeWouldNeedIndependentSupportReview": true,
+    "oldBuild11FailureNotCurrentRuntimeEvidence": true
+  },
+  "limits": {
+    "selectedFileEqualityNotWholeVersionCompatibility": true,
+    "ambiguousHintsNotRuntimeVersion": true,
+    "installedBinaryNotCryptographicallyTiedToCandidateBuild": true,
+    "productPinOrSourceNotChanged": true,
+    "newInstalledSdkReads": 0,
+    "newSdkExecutions": 0,
+    "newModels": 0,
+    "hostConfigurationWrites": 0,
+    "officialSourceHttpFetchesSeparateFromVesivoProviderCalls": true,
+    "wholeReleaseComplete": false
+  }
+}

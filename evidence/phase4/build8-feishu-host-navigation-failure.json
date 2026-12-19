@@ -1,0 +1,86 @@
+{
+  "schemaVersion": 1,
+  "phase": 4,
+  "scopeId": "phase4-self-signed-20261125",
+  "sourceCommit": "176ccd04bd3d0eca0bb870308a39c190fba057ce",
+  "sourceTree": "67ebf74460433312471be1945235c543838b9fad",
+  "version": "1.0.0",
+  "buildNumber": "8",
+  "nativeSha256": "9c92ecc0c264fe8686a6fd1ed806fc1e9a2f871f5fc01f3e793386097f30eb9e",
+  "manifestSha256": "2fccee91b9a15a0ef93adefcddf58607b3c94e0654dfc254f3c3b30655bde6a0",
+  "dmgSha256": "e0137f7c4fd79c0f44894be63c1966290c605dc5bd48bdd21843aa6d66154025",
+  "actual": true,
+  "simulated": false,
+  "caseId": "first_connection",
+  "status": "failed_cancelled_unsupported_host",
+  "ownerAmendedApproval": {
+    "additionalArchiveMaximum": 3,
+    "additionalFeishuFlowMaximum": 3,
+    "basePlanSha256": "308fbc2ed2a62a28b9ff9361a536e7956df93b2a57f0f7174667f96977560e63",
+    "privateApproval": {
+      "path": ".local/phase4-acceptance/owned-build8-real-01/owner-approval.json",
+      "sha256": "6a009cdf487d1b168decf59f2311d249894d046629d4c7c50c9739542215b57a"
+    }
+  },
+  "thisRun": {
+    "localArchiveChecks": 1,
+    "logicalFeishuFlows": 1,
+    "ownerOAuthGrantsObserved": 0,
+    "identity": 0,
+    "messageWindows": 0,
+    "modelRounds": 0,
+    "localTools": 0,
+    "codex": 0,
+    "businessWrites": 0
+  },
+  "cumulative": {
+    "localArchiveChecks": 4,
+    "logicalFeishuFlows": 6,
+    "identity": 12,
+    "modelRounds": 1,
+    "unknownFrozenTokens": 11200
+  },
+  "remainingAdditional": {
+    "localArchiveChecks": 2,
+    "logicalFeishuFlows": 2
+  },
+  "observations": {
+    "unsupportedNavigationTitle": true,
+    "authWindowClosedThenSameAttemptCancelled": true,
+    "configStateAfterCancel": "recovery_required",
+    "oauthStateAfterCancel": "cancelled",
+    "serverRevocationClaimed": false,
+    "ownerCredentialEntryOrGrantObserved": false,
+    "systemKeychainPromptStatus": "not_established_by_app_AX; no product-absence claim",
+    "rawUrlOrPageTextSaved": false
+  },
+  "nativeDiagnostics": {
+    "manualGetterCalls": 1,
+    "rejectedCount": 1,
+    "firstAndLatestEqual": true,
+    "schemeClass": "https",
+    "hostClass": "other",
+    "reason": "host",
+    "frame": "not_exposed",
+    "hostSha256Prefix": "a640a9cc8fe0",
+    "digestCharactersExposed": 12,
+    "fullRejectedHostOrUrlObserved": false,
+    "hashIsNotAllowlistAuthority": true
+  },
+  "normalQuit": {
+    "osProcessQueryExitCode": 0,
+    "appExitCode": null,
+    "ownedProcesses": 0,
+    "appAxReadAfterQuit": false
+  },
+  "privateFailure": {
+    "path": ".local/phase4-acceptance/owned-build8-real-01/first-flow-failure.json",
+    "sha256": "66dd877f47dab7d312328aae0cb8fa44908d6405cc6a99fcf14cd3f73b1a2c33"
+  },
+  "privateQuit": {
+    "path": ".local/phase4-acceptance/owned-build8-real-01/normal-quit.json",
+    "sha256": "98cbc89be58a3b3825317d9e3899766cef643fed828dacb3923067fedde2e4b7"
+  },
+  "sameStateRetryPerformed": false,
+  "wholeCasePassClaimed": false
+}

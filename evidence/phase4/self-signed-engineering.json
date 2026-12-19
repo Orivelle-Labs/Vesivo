@@ -1,0 +1,76 @@
+{
+  "schemaVersion": 1,
+  "phase": 4,
+  "scopeId": "phase4-self-signed-20261125",
+  "recordedDate": "2026-11-25",
+  "status": "engineering_prepared_actual_acceptance_pending",
+  "notActualSignedAcceptance": true,
+  "mainToolSourceCommit": "fc5e49e",
+  "nativeSourceCommit": "b237ba5bbf709bd9330b84b955f2d11fa2eb1dc2",
+  "uxSourceCommit": "1a8ea33",
+  "backendSourceCommit": "738beec",
+  "ownerSelectedApi": {
+    "endpoint": "https://us-la-2.node.orivelle.powerbyte.io/v1",
+    "model": "gpt-6.1-luna",
+    "secretProvided": false
+  },
+  "publicCertificateSha256": "52d05880a379f30004fbc4de8e263a4985175d5cbff61aadb29d9e637313687a",
+  "checks": [
+    {
+      "kind": "initial_integrity_and_identity",
+      "passed": 19,
+      "log": ".local/self-signed-release-tests.log",
+      "sha256": "202c7b764b7221f493e32f497380272fb1422023c7300e20d1f9705eb24ee572"
+    },
+    {
+      "kind": "private_boundary_repair",
+      "passed": 5,
+      "overlapsInitial": 3,
+      "newUniqueCases": 2,
+      "log": ".local/self-signed-private-boundary-tests.log",
+      "sha256": "77f5ad48685bbb6cd7f58e24fa07b0f71bad0d9be521c28c7bc5bf91aa02449b"
+    },
+    {
+      "kind": "integrated_current_gate_regressions",
+      "passed": 13,
+      "log": ".local/self-signed-integrated-gate-tests.log",
+      "sha256": "6fe1420937fd1b0c0b2a418b015365fdc1c15df2dabbdd153259d362177ed698"
+    }
+  ],
+  "sourceReviews": {
+    "mainAndBackend": "evidence/phase4/native/independent-self-signed-review.json",
+    "native": "evidence/phase4/backend/independent-self-signed-native.json",
+    "ux": "evidence/phase4/backend/independent-self-signed-ui.json",
+    "blockingOpen": 0,
+    "notFinalArtifactReview": true
+  },
+  "syntheticUpgrade": {
+    "prepared": true,
+    "seededSnapshotSha256": "20bb187dec493976b7bf8fb0d19b55375e7232af2a75aee4581d3be9baee1440",
+    "keychainCreated": false,
+    "realAccountCopied": false,
+    "notActualUpgrade": true
+  },
+  "actualOperations": {
+    "signingKeychainsCreated": 0,
+    "codeSignaturesMade": 0,
+    "applicationsStarted": 0,
+    "applicationsInstalled": 0,
+    "modelCalls": 0,
+    "codexCalls": 0,
+    "feishuCalls": 0,
+    "genericKeychainCredentialOperations": 0,
+    "appleSubmissions": 0
+  },
+  "pending": {
+    "temporarySigningKeychainPermission": true,
+    "finalSignedAppAndDmg": true,
+    "apiReal": true,
+    "codexReal": true,
+    "upgradeReal": true,
+    "otherUnwaivedActualRequirements": true
+  },
+  "macos15": "removed_by_owner_not_passed",
+  "publiclyReleased": false,
+  "mainComplete": false
+}

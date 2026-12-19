@@ -1,0 +1,182 @@
+{
+  "schemaVersion": 1,
+  "phase": 4,
+  "scopeId": "phase4-self-signed-20261125",
+  "sourceCommit": "a3a5414f6eea7b91171b1ff335f480d89d5db18b",
+  "sourceTree": "55c43912c9e22a8012379394776b1391a732b140",
+  "version": "1.0.0",
+  "buildNumber": "13",
+  "nativeSha256": "2998cdcb6f6079f04c51297aa102e6261629d78b096c9a7e5d93eb4c689a4209",
+  "manifestSha256": "1c33ce0aab986b5ae4d21f1ce2d74bae51354d4f8284ed7c29c8a3f14fa1c5ca",
+  "dmgSha256": "0c712127509dfcdd78707b7e8fd145f79330de5780f1533e310fcfff1fe6a1a2",
+  "actual": true,
+  "simulated": false,
+  "artifact": {
+    "path": ".local/phase4-self-signed/candidate-14/artifact.json",
+    "sha256": "07e44ffd44e491ff6b081995fa5c469ce3331a061c78c625347db93a7934bb6a"
+  },
+  "status": "actual_local_subset_passed_whole_upgrade_not_proven",
+  "sources": [
+    "real_macos",
+    "signed_native"
+  ],
+  "captures": {
+    "prepared.json": {
+      "path": ".local/phase4-acceptance/owned-build13-upgrade/prepared.json",
+      "sha256": "bd9428ed902c3e88843f664dbb606ac3de53c9638a72c738285b56fedc2fd77d"
+    },
+    "before.json": {
+      "path": ".local/phase4-acceptance/owned-build13-upgrade/before.json",
+      "sha256": "5972be86a912a69d7acd9cd55e5549e04987a07398d0674ad7aa0bb4ddcf8a72"
+    },
+    "reviewed-build13-binding.json": {
+      "path": ".local/phase4-acceptance/owned-build13-upgrade/reviewed-build13-binding.json",
+      "sha256": "0c1c99d69ba0b65f8f65c82d34233808df6580343f5ebc614caffbdd7192159c"
+    },
+    "installed.json": {
+      "path": ".local/phase4-acceptance/owned-build13-upgrade/installed.json",
+      "sha256": "f8f7b4bcd0fbb6ed19c9d05640a2b1380209d27120545d7c7010d685d66b5a5f"
+    },
+    "install-mount-cleanup.json": {
+      "path": ".local/phase4-acceptance/owned-build13-upgrade/install-mount-cleanup.json",
+      "sha256": "4ffa5c3260ef3f35d306c750f43dd5b69527ecf9ec8c2b05b6b35d64e84cea86"
+    },
+    "normal-lifecycle-plan.json": {
+      "path": ".local/phase4-acceptance/owned-build13-upgrade/normal-lifecycle-plan.json",
+      "sha256": "9cf6c88186a2a269c49373c79a8ff46e989be3acafe5f311b25a421e2f62bd67"
+    },
+    "normal-launch.json": {
+      "path": ".local/phase4-acceptance/owned-build13-upgrade/normal-launch.json",
+      "sha256": "af9376d0ef9a5d6743a7a50aa97bfc15a5a4cfbe042e4fd9ed1f1ce76a74b303"
+    },
+    "gui-observation.json": {
+      "path": ".local/phase4-acceptance/owned-build13-upgrade/gui-observation.json",
+      "sha256": "c2c3cca9fcf67d25e810c516f1ba2b92b5639db5682f0be87523d3caa56fa26e"
+    },
+    "normal-quit.json": {
+      "path": ".local/phase4-acceptance/owned-build13-upgrade/normal-quit.json",
+      "sha256": "60d821e45d1b67a2ab8e64f7e2f38573b19136370d573015ead12d95b761428d"
+    },
+    "after.json": {
+      "path": ".local/phase4-acceptance/owned-build13-upgrade/after.json",
+      "sha256": "230315155352e14137921843cab05cf5618abe5dc3cb7d455e6805c89e2dadf8"
+    },
+    "comparison.json": {
+      "path": ".local/phase4-acceptance/owned-build13-upgrade/comparison.json",
+      "sha256": "721634d7de0cebc49891ed8c1a07ae3efd4aed6c9f4e35f5af36e5998dd0722f"
+    },
+    "backup-result.json": {
+      "path": ".local/phase4-acceptance/owned-build13-upgrade/backup-result.json",
+      "sha256": "aea99caf69902366138f982a541236b79d7c9d7f7f769f12c6dc8dc01b782f38"
+    },
+    "cold-source-inventory.json": {
+      "path": ".local/phase4-acceptance/owned-build13-upgrade/cold-source-inventory.json",
+      "sha256": "b0070f54d442d36491b7940e3839a6ca84b5da8e41194e9d0bc55ea8e20653de"
+    },
+    "cold-backup-inventory.json": {
+      "path": ".local/phase4-acceptance/owned-build13-upgrade/cold-backup-inventory.json",
+      "sha256": "cdde5a6ce9ff863e16cf5f63d37c44f25a881a37737a0fbf59f25e0b5b6e6076"
+    },
+    "final-ledger-snapshot.json": {
+      "path": ".local/phase4-acceptance/owned-build13-upgrade/final-ledger-snapshot.json",
+      "sha256": "586478161bda51dd9be8df746d4c39cff7d3f4279927f2f3cb4f512417853b5f"
+    },
+    "installer-preparation-notes.json": {
+      "path": ".local/phase4-acceptance/owned-build13-upgrade/installer-preparation-notes.json",
+      "sha256": "2ed185dcf4d82c59f787adce8831b96575ee9ec2be5550ff03ecb6dadb6ec849"
+    },
+    "installer-binding-correction.json": {
+      "path": ".local/phase4-acceptance/owned-build13-upgrade/installer-binding-correction.json",
+      "sha256": "9651041cf2488ae4cba2fbc64e80d53ee8aedaf0ff5f5598b9c6fbfc0818e937"
+    }
+  },
+  "operators": [
+    {
+      "path": ".local/phase4-acceptance/owned-build13-upgrade.mjs",
+      "sha256": "5318e768e61c592fc75fa9418b5c9ccd435309fed797a2fed7d3375bc7eb03e6"
+    },
+    {
+      "path": ".local/phase4-acceptance/install-build13-v2.mjs",
+      "sha256": "3e1bef0e42056d92c1237c5ab8fd9f5ef7ffeba700638fd9e72e1510605aab56"
+    },
+    {
+      "path": ".local/phase4-acceptance/launch-build13-lifecycle.mjs",
+      "sha256": "db14cc0ca8c96d81f08df0e74d45927eb6e31cfdc5780810aadfd3aca64e1008"
+    },
+    {
+      "path": ".local/phase4-acceptance/backup-build13-local-checks.mjs",
+      "sha256": "26fc6595b34e34886b9f1c171d2ec6227c9b5fcfb253f11b79554435569088b2"
+    },
+    {
+      "path": ".local/phase4-acceptance/record-build13-local-closed.mjs",
+      "sha256": "7aeabd8ed5fe384a20b486362224d6424e8c010e4deb3f15a1b52a0d633daf8e"
+    }
+  ],
+  "independentBindingReview": {
+    "path": "evidence/phase4/upgrade/build13-local-upgrade-binding-review.json",
+    "sha256": "365722aa5abec6b5e7576754191ceeb3aa3fdc891904873f3ed8eb1470cfe374"
+  },
+  "independentSavedRuntimeReview": {
+    "path": "evidence/phase4/native/build13-installed-runtime-review.json",
+    "sha256": "783f67b8260277aeac31f935da8187bc2a19052cfefc7680d68b71837f2b51e7"
+  },
+  "summary": {
+    "databases": 3,
+    "tables": 33,
+    "paused": true,
+    "agentEnabled": false,
+    "identityState": "unverified",
+    "oauthState": "complete",
+    "tasks": 5,
+    "allTasksCancelled": true,
+    "modelCalls": 4,
+    "unknownFrozen": 46165,
+    "allPoliciesDisabledRevoked": true,
+    "allReadGrantsRevoked": true,
+    "allControlledGroupsPaused": true
+  },
+  "exactTables": 32,
+  "expectedChanges": [
+    "client/settings/connection.identityState",
+    "client/settings/connection.reason",
+    "client/settings/revision"
+  ],
+  "fullAccountConfigurationAndHistoricalRowsRetained": true,
+  "nativeSevenTablesExact": true,
+  "oldBuild12AppPreserved": true,
+  "backup": {
+    "at": "2026-11-26T13:23:55.440Z",
+    "byteTypePathAndLinkTargetsEqual": true,
+    "sourceUnchangedDuringCopy": true,
+    "entries": 79,
+    "permissionsNotBroadened": true,
+    "permissionTightenings": 6,
+    "linksPreservedWithoutFollowing": 2,
+    "databaseAndWalFilesCopiedByteExactly": true,
+    "backupDatabaseReopened": false,
+    "operatorRequestedKeychainValues": false,
+    "opaqueOwnedAuthBytesHashedAndCopied": true,
+    "previousCompleteFailureBackupRetained": true,
+    "newAuthIdentitySdkModelBusinessCalls": 0
+  },
+  "normalQuit": {
+    "at": "2026-11-26T13:21:48.779Z",
+    "normalCmdQ": true,
+    "nativePidObserved": 76697,
+    "workerPidObserved": 76731,
+    "ownedNativeWorkerCliRemaining": 0,
+    "appExitCode": null,
+    "scope": "Observed native/worker IDs, group, direct children and installed executable/resource paths; no unrelated host SDK inventory",
+    "noPostQuitAppAX": true
+  },
+  "newRestores": 0,
+  "newIdentity": 0,
+  "newModels": 0,
+  "newTools": 0,
+  "newExternalWrites": 0,
+  "wholeCredentialRoundTripProven": false,
+  "representative03UpgradeProven": false,
+  "sdkCounterScope": "Zero invocations by capture operator; operation sequence has no SDK action; no independent aggregate host-SDK OS query",
+  "credentialBoundary": "Owned opaque authentication bytes were hashed/copied; no credential-interface readback, parse or display",
+  "preparationCorrections": "First generator failed before file creation; B caught two output version literals before installation; v1 retained, only v2 executed"
+}

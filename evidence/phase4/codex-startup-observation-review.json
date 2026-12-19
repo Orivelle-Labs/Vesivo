@@ -1,0 +1,23 @@
+{
+  "schemaVersion": 1,
+  "phase": 4,
+  "status": "passed_limited_offline_preparation_review",
+  "blockingOpen": 0,
+  "reviewer": "B",
+  "nonAuthorOfRootMappingAndNativeProducer": true,
+  "underlying": {
+    "path": ".local/codex-startup-observation/reviews/preparation-mapping-independent.json",
+    "sha256": "f9ed568f0dc3506f104649bed9ad6301db0b5aa0c2a38947aee32a75d83e754f"
+  },
+  "sourceAttribution": {
+    "nativeProducer": "A; B independent review",
+    "events": "B; A independent review",
+    "query": "Root; A independent review",
+    "collector": "Root; B independent review",
+    "preparedPublicMapping": "Root; B independent review"
+  },
+  "scope": "31 direct source/review/build references,11 sources/9 production pins/17 pure blocks, test provenance and no-new-actual-action boundaries. No SDK or OS verification performed by this review.",
+  "uniquePureTargets": 10,
+  "actualSdkOrLogQueryAuthorized": false,
+  "wholeReleaseComplete": false
+}

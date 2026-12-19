@@ -1,0 +1,48 @@
+{
+  "schemaVersion": 1,
+  "phase": 4,
+  "scopeId": "phase4-self-signed-20261125",
+  "sourceCommit": "40788b719f3e75ba85bb5f4095c6271fc309539e",
+  "sourceTree": "b09220c5dae377a54bf01c9fce5a839af1c0af92",
+  "version": "1.0.0",
+  "buildNumber": "9",
+  "nativeSha256": "6f84bafe08208ada44fcd0404166a4f0583bd505b83f695864154356a98bb1ec",
+  "manifestSha256": "28da274119bc7829c39378342a2e10bdd93e0c81b2af5bda566b8c61ff9f9ec6",
+  "dmgSha256": "f05f54a474c75277e775b154d9f4bbb1f6ca52fbbc9920625b7f2d8836883644",
+  "actual": true,
+  "simulated": false,
+  "artifact": {
+    "receipt": ".local/phase4-self-signed/candidate-10/artifact.json",
+    "sha256": "4c57c59993cd720cbe8a8264c26f3b53e8ef46a8a194fe7211f053ee5b9001df"
+  },
+  "caseId": "engineering",
+  "status": "passed",
+  "sources": [
+    "offline"
+  ],
+  "scope": "One new and four existing lifecycle tests plus actual offline locked release compilation; historical full regressions and unchanged diagnostic/UI suites keep their original source",
+  "nativeAuthorReceipt": {
+    "path": "evidence/phase4/native/feishu-www-navigation.json",
+    "sha256": "5feb6d525e6c4f47441d61ee680a3e214786ea60fe6e88db402624a3d199d546"
+  },
+  "independentSourceReview": {
+    "path": "evidence/phase4/backend/feishu-www-navigation-independent.json",
+    "sha256": "d8b37e5bdebce9c60d4f0ed90531802777ea503465082ef14022b65672ae09e3"
+  },
+  "guideSourceCommit": "8cacd58b94088f8f3921249eef23c4aa12c6528e",
+  "compilation": [
+    {
+      "label": "compile-owned-runtime-plan",
+      "exitCode": 0,
+      "log": ".local/phase4-self-signed/candidate-10/16-compile-owned-runtime-plan-78d65b02-54fa-4702-84c7-850683c87ce7.log",
+      "sha256": "be41e7aa42d419b5e934e1662f03cbfc066d03f6cfa32dac1d5b447a239dea73"
+    },
+    {
+      "label": "compile-pinned-self-signed-app",
+      "exitCode": 0,
+      "log": ".local/phase4-self-signed/candidate-10/20-compile-pinned-self-signed-app-8f3d78c9-e929-4252-8e92-f4ea5b64405f.log",
+      "sha256": "235d6de7c99b068682e68a68e6c4c7c9951eed7b1613beaa11369d40a1223fcc"
+    }
+  ],
+  "actualRouteFixedClaimed": false
+}

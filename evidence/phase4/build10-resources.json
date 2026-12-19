@@ -1,0 +1,58 @@
+{
+  "schemaVersion": 1,
+  "phase": 4,
+  "scopeId": "phase4-self-signed-20261125",
+  "sourceCommit": "132f4ed2227d5adf04cdd11e36028cf77f2648ab",
+  "sourceTree": "3b99adc0e99ef2b3d974e47fca9b9c1a24b4574b",
+  "version": "1.0.0",
+  "buildNumber": "10",
+  "nativeSha256": "7da7537854f4a08ee56b9fd57d9effad4d69007dc98263ea0a4d51f05f23a57a",
+  "manifestSha256": "9472c7222bdf51f59ca1c27c7d405a6906c8b31e7b0c062722a731bc011d60e5",
+  "dmgSha256": "d46cf23fb3eb577dbfa4e83d86fb8fef81cd639c71cce6d7a6da7e1bcef0efdd",
+  "actual": true,
+  "simulated": false,
+  "artifact": {
+    "receipt": ".local/phase4-self-signed/candidate-11/artifact.json",
+    "sha256": "28ea8bb916310e67f2af48633c0a40cc68e96fe02618a1fc72e83a3ec415b5ce"
+  },
+  "caseId": "resources",
+  "status": "passed",
+  "sources": [
+    "signed_native"
+  ],
+  "installedFromFinalDmg": true,
+  "strictStagedAppInventoryEqualsSeal": true,
+  "manifestResourceCount": 27,
+  "manifestWorkerSourceCount": 18,
+  "nativeCount": 1,
+  "workerCount": 1,
+  "normalLaunch": {
+    "path": ".local/phase4-acceptance/owned-build10-upgrade/normal-launch.json",
+    "sha256": "b4881bcacdeb43ee848fad6156a65a97a95e79773c5b9c681ce5bdab428b1f88"
+  },
+  "guiObservation": {
+    "path": ".local/phase4-acceptance/owned-build10-upgrade/gui-observation.json",
+    "sha256": "d047384fbf2fed13f907e8ee1de62aeebd57e468eb7866299aed4800217ed182"
+  },
+  "normalQuit": {
+    "path": ".local/phase4-acceptance/owned-build10-upgrade/normal-quit.json",
+    "sha256": "95cb34101fadb7c9b78d83e8e66dc5d4c18e2ada5b7b6416a3b107243dee51f1"
+  },
+  "guiClientReadinessProven": true,
+  "authenticationOrLiveModelProven": false,
+  "wholeCasePassClaimed": true,
+  "summary": {
+    "databaseCount": 3,
+    "tableCount": 33,
+    "paused": true,
+    "agentEnabled": false,
+    "identityState": "unverified",
+    "policyUnknownFrozenTokens": 11200,
+    "taskCount": 2,
+    "modelCallCount": 1
+  },
+  "installedSavedConsistencyReview": {
+    "path": "evidence/phase4/native/build10-installed-runtime-review.json",
+    "sha256": "74e77c056736f730cb79c808860d29d1e3b885f8358b6ca5633a27ac5e6c3f8a"
+  }
+}

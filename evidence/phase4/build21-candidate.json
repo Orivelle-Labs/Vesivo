@@ -1,0 +1,73 @@
+{
+  "schemaVersion": 1,
+  "status": "signed_sealed_independently_reviewed_not_installed",
+  "version": "1.0.0",
+  "buildNumber": "21",
+  "sourceCommit": "fba892bd43ae7f09fee5f1249af45ad1e2ab1c86",
+  "sourceTree": "61179e4f3f1370dec27b0eca72d4df882ae01891",
+  "architecture": "arm64",
+  "minimumSystemVersionDeclaration": "15.0",
+  "macos15ActuallyTested": false,
+  "signing": {
+    "kind": "self-signed",
+    "subject": "Vesivo Code Signing",
+    "certificateSha256": "52d05880a379f30004fbc4de8e263a4985175d5cbff61aadb29d9e637313687a",
+    "certificateSha1": "1792602f2178cc07189c060407dca3cfde703e79"
+  },
+  "notarized": false,
+  "artifact": {
+    "path": ".local/phase4-self-signed/candidate-22/artifact.json",
+    "sha256": "8fa062aeeae48093d92c79af85e52909b8f74fae0d694fda250bc5fc0bf9554e"
+  },
+  "nativeSha256": "455b6dfaea93220f4cca2274c2410f070183fcb8b04ac5a109465667ed74517f",
+  "manifestSha256": "658bb5ad57bd9ef59f16d0f607b8d7c3cb49f0accc683bf3a2d508ea555da70b",
+  "dmgSha256": "a6214311291eaee959e786b288b927d5c82985dcefa09f0aaadc37b478b5baa6",
+  "dmg": {
+    "path": ".local/phase4-self-signed/candidate-22/Vesivo-1.0.0-build21-arm64-self-signed.dmg",
+    "sha256": "a6214311291eaee959e786b288b927d5c82985dcefa09f0aaadc37b478b5baa6"
+  },
+  "sourceFix": {
+    "path": "evidence/phase4/expired-permission-revocation-source.json",
+    "sha256": "94a0a69021ca58b26915af56600f799c68eab8a845b4bd0dbcfdc137bc5cde61"
+  },
+  "producer": {
+    "steps": 31,
+    "signedNodeV8SqliteSmokePassed": true,
+    "fixedBundledCliVersionPassed": true,
+    "cumulativeBuildOnlyCliVersionProcesses": 21,
+    "finalDmgReadonlyMountedComparedAndDetached": true,
+    "temporaryKeychainCleanupVerified": true,
+    "searchListAndDefaultRestored": true,
+    "strictVerificationAfterCleanupPassed": true,
+    "gatekeeperExit": 3,
+    "nativeAppLaunched": false,
+    "realModelCalls": 0
+  },
+  "independentArtifactReview": {
+    "path": "evidence/phase4/native/build21-independent-static.json",
+    "sha256": "95b9622df4a21f792d97554a88d61f9407de1899f5a3331fdae1085f49cb2176"
+  },
+  "independentApiService": {
+    "path": "evidence/phase4/independent-api-protocol-result.json",
+    "sha256": "4d3d506b0d2b9eba0146c38d672c5373fbd6d7f8346ddc723318d69738eb28d7",
+    "productNativeAcceptance": false
+  },
+  "installedCheckpoint": {
+    "path": "evidence/phase4/build20-installed-api-checkpoint.json",
+    "sha256": "09d82f00e03c986cab60a0e29900461abdfc1a4dcb2815c00b1224da0a332a7d",
+    "buildNumber": "20",
+    "state": "Latest saved locked/expired globally-paused agent-off checkpoint; cleanup and normal quit pending. Producer did not modify /Applications."
+  },
+  "budget": {
+    "conservativeAttempts": 12,
+    "ceiling": 18,
+    "unknownFrozen": 112004,
+    "newKnownTokens": 2627,
+    "stopThreshold": 131072,
+    "newProductionInferenceDispatched": false,
+    "sameApiScopeBelowCeilingNeedsNoRepeatedRoundApproval": true
+  },
+  "readyForPublicDistribution": false,
+  "publiclyReleased": false,
+  "fullGoalComplete": false
+}

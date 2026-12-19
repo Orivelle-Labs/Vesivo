@@ -1,0 +1,184 @@
+{
+  "schemaVersion": 1,
+  "reviewDate": "2026-11-25",
+  "caseId": "build5_window_lifecycle_receipt_review",
+  "status": "reviewed",
+  "reviewBlockingOpen": 0,
+  "reviewer": "A native/release, non-operator",
+  "nonAuthor": true,
+  "nonAuthorScope": "Root window/single-instance/quit execution and its receipts, not all product implementation",
+  "reviewedEvidenceCommit": "098efdc4d1d6fba34869cbd347086edfc2f78640",
+  "reviewBaseCommit": "32cf4633efe732ac2dcba62d397b2762cd4d8b0c",
+  "sourceCommit": "fbfdfae1e7cbea59214407cfd5b3566f7caa5e94",
+  "sourceTree": "ddf4ec0d29a0b222ad5cbf57210df724138853b2",
+  "buildNumber": "5",
+  "artifact": {
+    "nativeSha256": "eb7e180d668b4a711cb3a85f316742a5559a21fa76cb8e735b399693251b768b",
+    "manifestSha256": "91fe4692bb062207bfa61be294e0912a3705468c0594ac89aba0f925119957fe",
+    "dmgSha256": "ed0d07e44e1b5af4162d3b44fa85fe6d2b10dca2a1404d2259f400573861ef19",
+    "artifactReceiptSha256": "4b0263abcefbd8b986cb2f55e0def18eedb286a22cfc6f4d05a916ee766e1a7e"
+  },
+  "sourceClasses": [
+    {
+      "class": "Root actual GUI and OS process receipts",
+      "reviewerAction": "A read existing records only; no independent live GUI or process observation"
+    },
+    {
+      "class": "public evidence and acceptance metadata",
+      "reviewerAction": "A compared receipt hashes and lifecycle subitem only"
+    },
+    {
+      "class": "sealed candidate artifact receipt",
+      "reviewerAction": "A checked public receipt binding; did not reverify App/DMG bytes or signatures"
+    }
+  ],
+  "inputs": {
+    "publicEvidence": {
+      "path": "evidence/phase4/build5-window-lifecycle.json",
+      "sha256": "e4d15f50dde7deafd39f3df45132206d14eeb6879699dc7d756692aa66e9177b",
+      "expectedSha256Matches": true
+    },
+    "privateReceipts": {
+      "plan": {
+        "path": ".local/phase4-acceptance/build5-lifecycle-01/plan.json",
+        "sha256": "66965d8bbdc6308fa10695dc7c8f3d6e45645d7e4ff6cd1d33481093c8b426c8",
+        "declaredSha256Matches": true
+      },
+      "launch": {
+        "path": ".local/phase4-acceptance/build5-lifecycle-01/launch.json",
+        "sha256": "6a19b4672d0f7e4f11256cc7b8c7224c4679bf9547a2883a427a7f46eee0cd63",
+        "declaredSha256Matches": true
+      },
+      "closed-window": {
+        "path": ".local/phase4-acceptance/build5-lifecycle-01/closed-window.json",
+        "sha256": "0ea4309e1fa1ee8cc24c3455e730c06c724019528d456d3eb196e4d8bb0d545d",
+        "declaredSha256Matches": true
+      },
+      "second-instance": {
+        "path": ".local/phase4-acceptance/build5-lifecycle-01/second-instance.json",
+        "sha256": "1dd4c3df694e9f3d5616ce40672a389d5bcac2b048c58e5562b5b8246bdad42b",
+        "declaredSha256Matches": true
+      },
+      "quit": {
+        "path": ".local/phase4-acceptance/build5-lifecycle-01/quit.json",
+        "sha256": "bc11d77f49133193873d91788f53e903f1c60c34292d8f8ec612979cc9745f7c",
+        "declaredSha256Matches": true
+      },
+      "gui-observation": {
+        "path": ".local/phase4-acceptance/build5-lifecycle-01/gui-observation.json",
+        "sha256": "42be1ff03ea2780a5e76fc939ab4fa2e3a0cdcc4498f1d3ac96dac3f6e378894",
+        "declaredSha256Matches": true
+      }
+    },
+    "installedStatus": {
+      "path": "docs/phase4/build5-installed-status.md",
+      "sha256": "780bd875ba61d56df74c9bf3d48eb8358da99a1a6d9045dc6257643dc42056f0"
+    },
+    "acceptance": {
+      "path": "evidence/phase4/acceptance.json",
+      "fileSha256": "f34447ac0aa6e133b19c58d91621123928b3240eaba79544d6b356b4bc67c813",
+      "reviewedSubitemOnly": "lifecycle",
+      "subitemCanonicalSha256": "2aca8620f79d9f8942027e3f0cbf0f17f0bcafa0a79d4ebfb6ec4ebda01c9c65"
+    },
+    "artifactReceipt": {
+      "path": ".local/phase4-self-signed/candidate-06/artifact.json",
+      "sha256": "4b0263abcefbd8b986cb2f55e0def18eedb286a22cfc6f4d05a916ee766e1a7e"
+    },
+    "specifiedTrackedFilesEqualReviewedCommit": true
+  },
+  "bindingChecks": {
+    "publicReceiptHashMatchesRootFreeze": true,
+    "allSixReceiptHashesMatch": true,
+    "artifactReceiptHashMatches": true,
+    "sourceCommitMatchesArtifact": true,
+    "buildMatchesArtifact": true,
+    "manifestMatchesArtifact": true,
+    "nativeDigestAppearsExactlyOnceInArtifactFileList": true,
+    "dmgDigestMatchesArtifact": true,
+    "planSourceBuildNativeMatch": true
+  },
+  "recordAssociations": {
+    "launchSpawnMatchesOriginalNative": true,
+    "launchNativeAndWorkerCountsAreOne": true,
+    "workerGroupMatchesOriginalWorkerPid": true,
+    "closedWindowNativePidMatchesLaunch": true,
+    "closedWindowWorkerPidMatchesLaunch": true,
+    "closedWindowBothOriginalProcessesRemain": true,
+    "closedWindowAppStillRunning": true,
+    "closedWindowVisibleWindowCountIsZero": true,
+    "secondInvocationPidDiffersFromOriginal": true,
+    "secondInvocationExitedZero": true,
+    "secondInvocationReportedSameEnvAndApprovedDataDirectory": true,
+    "secondInvocationNativeAndWorkerCountsAreOne": true,
+    "secondInvocationOriginalNativeAndWorkerRetained": true,
+    "quitNativeWorkerAndOriginalWorkerGroupCountsAreZero": true,
+    "quitRemainingOwnedProcessesEmpty": true
+  },
+  "rootObservedGui": {
+    "source": "Root actual CUA accessibility observation; A did not observe GUI",
+    "restoredWindowVisible": true,
+    "restorationVia": "Explicit same-environment second Native invocation",
+    "globalPaused": true,
+    "agentEnabled": false,
+    "enabledPolicyCount": 0,
+    "oldTaskCount": 1,
+    "oldTaskIsCancelled": true,
+    "oldMemoryCount": 1,
+    "publicGuiFieldsMatchPrivateReceipt": true
+  },
+  "quitObservation": {
+    "source": "Root actual GUI quit and subsequent OS inventories; A did not inspect live processes",
+    "normalGuiQuit": true,
+    "postQuitAxRead": false,
+    "initialPostQuitInventoryStillRunning": true,
+    "subsequentOsInventoryOwnedCount": 0,
+    "finalNativeCount": 0,
+    "finalWorkerCount": 0,
+    "finalOriginalWorkerProcessGroupCount": 0,
+    "remainingOwnedProcessesCount": 0,
+    "defaultProfileStartedInThisRunReported": false,
+    "defaultProfileContentsRead": false,
+    "defaultProfileUnchangedClaimed": false
+  },
+  "recordedCounters": {
+    "allReportedNewCountersZero": true,
+    "newAuthFlows": 0,
+    "newIdentityChecks": 0,
+    "newModelCalls": 0,
+    "newBusinessWrites": 0,
+    "modelCumulativeCeiling": 8,
+    "retainedHistoricalModelCalls": 1,
+    "historicalUnknownFrozenTokens": 11200,
+    "historicalCountersInLedgerReset": false,
+    "currentRunDatabaseBudgetComparisonPerformed": false,
+    "historicalLedgerValuesIndependentlyRecheckedThisReview": false
+  },
+  "remainingBoundaries": {
+    "wholeLifecycleStatus": "not_run",
+    "wholeLifecycleSources": [],
+    "fullLifecycleAccepted": false,
+    "promotesLifecycleCase": false,
+    "untested": [
+      "dedicated statusbar menu and click restoration not tested",
+      "full owner takeover not tested",
+      "actual sleep/wake not tested",
+      "no-SDK API environment not proven",
+      "real connection/API/Codex paths not started",
+      "whole lifecycle acceptance remains pending"
+    ],
+    "actualFeishuAdditionalFlowStillPending": true,
+    "reviewerDoesNotClaimLiveGuiOrCurrentDatabaseBudgetComparison": true
+  },
+  "reviewerActions": {
+    "appStarts": 0,
+    "processInventoryCommands": 0,
+    "sdkExecutions": 0,
+    "networkAccess": 0,
+    "keychainAccess": 0,
+    "databaseOpens": 0,
+    "defaultProfileReads": 0,
+    "testRuns": 0,
+    "artifactModifications": 0
+  },
+  "conclusion": "No substantive issue in the limited receipt/hash/association review. Only the recorded window-close retention, single-instance restoration and final quit convergence are supported. Whole lifecycle stays not_run; Root remains the actual GUI/process observer."
+}

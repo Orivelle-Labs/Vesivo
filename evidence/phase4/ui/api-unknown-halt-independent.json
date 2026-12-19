@@ -1,0 +1,264 @@
+{
+  "schemaVersion": 1,
+  "phase": 4,
+  "recordType": "api_unknown_usage_halt_independent_source_review",
+  "status": "reviewed_no_substantive_issue_in_scope",
+  "reviewer": "release_ux_agent_C",
+  "nonAuthor": true,
+  "nonAuthorScope": "B three-site unknown completion change and new fixture; not C-authored unchanged model-authentication branches or an independent execution of tests.",
+  "blockingOpen": 0,
+  "baseCommit": "0387cd7a98850b4175c8dd7d86c8ef6c13138664",
+  "sourceCommit": "a7f7b543d412de96e46c6623638a2cd8ba611947",
+  "authorRecordCommit": "4681c1195e83aeece952cd78815db5dc9f607940",
+  "authorReceipt": {
+    "path": "evidence/phase4/backend/api-unknown-usage-halt.json",
+    "sha256": "48c1798a34c6204daa007e892914ed9f92c5f35f4af8a3281d1cb300d4881916"
+  },
+  "authorDocumentation": {
+    "path": "docs/phase4/backend/api-unknown-usage-halt.md",
+    "sha256": "5034ea8ef15ba136f282e90acae4126a808027b2a70f533ac03031bfcfa6dbff"
+  },
+  "sourceFiles": [
+    {
+      "path": "src/agent/runtime.mjs",
+      "sha256": "fa51ede8a16a3f5569254325f1c5c7b85577b6f0919893cf2439856cf2773711"
+    },
+    {
+      "path": "test/phase4/backend/api-unknown-usage-halt.test.mjs",
+      "sha256": "571b457d0c3fb483e8c585d00e8dcfa649e75014a0824ed966c09e1817ee1cfe"
+    },
+    {
+      "path": "test/phase3/agent/runtime.test.mjs",
+      "sha256": "77cd8ea21294e4c9a19dd4ff085535bc471c9d658a6e03b66e980c510b0f9056",
+      "unchanged": true
+    }
+  ],
+  "sourceDigestsVerified": true,
+  "baselineRuntime": {
+    "gitBlob": "39d381d89654d0af5b1d9f78ca015442e4f60b03",
+    "sha256": "6bb89e2908aa3caea9063885c1df003cbccfeb66463cb7c8c1adc552d069b226",
+    "verifiedAgainstFixedBase": true
+  },
+  "sourceFindings": {
+    "unknownFailBeforeReturningModelReply": true,
+    "runMessageAndToolPlanProcessingUnreachedForUnknown": true,
+    "unknownModelStepFailedNotCallNeverMade": true,
+    "callCompletedWithKnownFalseNotSettlementClaim": true,
+    "currentInformationVersionTerminalAndBodyDeletionGuardsRetained": true,
+    "unsentPendingPlanAndResultClearedForCurrentTask": true,
+    "runCatchWaitsOwnerForReviewedCases": true,
+    "noQuiescentAutomaticKickRetry": true,
+    "reservedAmountAndPreviouslyReportedComponentsRetained": true,
+    "historical11200OnlySyntheticSentinel": true,
+    "oldSyntheticCallAndTaskRowsComparedExactlyInFixture": true,
+    "knownApiControlUnchanged": true,
+    "knownControlActualLocalToolJsonInSecondSyntheticRequest": true,
+    "knownControlWaitingInformationNotFabricatedDelivery": true,
+    "codexExistingBooleanBehaviorReasonAndRemainingFreezeEquivalent": true,
+    "contradictoryUsageValidationAndThresholdsUnchanged": true,
+    "authenticationAndAuthorizationGuardsUnchanged": true,
+    "stopScope": "Current unknown activation/plan only; not a new account-wide halt policy."
+  },
+  "reviewedExecutionPath": [
+    {
+      "path": "src/agent/runtime.mjs",
+      "lines": [
+        287,
+        288,
+        289,
+        290,
+        291,
+        292
+      ],
+      "finding": "Model reply handling and plan persistence are downstream of awaited #infer."
+    },
+    {
+      "path": "src/agent/runtime.mjs",
+      "lines": [
+        342,
+        345,
+        348,
+        349,
+        350,
+        351,
+        352,
+        353,
+        354,
+        355,
+        356,
+        357,
+        358,
+        361,
+        362
+      ],
+      "finding": "Known validation/settlement retained; unknown records components/hold/counts, clears unsent current plan, marks step failed and throws before return."
+    },
+    {
+      "path": "src/agent/runtime.mjs",
+      "lines": [
+        304,
+        305,
+        306,
+        307,
+        308,
+        309,
+        310
+      ],
+      "finding": "Preserved newer-input/final-state guards; ordinary unknown-usage permission failure becomes waiting_owner."
+    },
+    {
+      "path": "src/agent/runtime.mjs",
+      "lines": [
+        251,
+        254,
+        258
+      ],
+      "finding": "Quiescent cycle runs queued tasks; fixture checks a later kick does not retry the waiting_owner activation."
+    }
+  ],
+  "savedAuthorLogs": [
+    {
+      "path": ".local/phase4-api-unknown-usage-halt/first-failure.log",
+      "sha256": "ea0cf1a30168e0449c11785bf03daf5752a35555521637021d5c4d3595ca3879",
+      "exitCode": 1,
+      "passed": 0,
+      "failed": 1,
+      "cancelled": 0,
+      "skipped": 0,
+      "meaning": "Original production gap: unknown usage executed one local tool before the new zero-tool assertion",
+      "command": "node --test --test-name-pattern='API missing total tokens' test/phase4/backend/api-unknown-usage-halt.test.mjs",
+      "owner": "B",
+      "savedBytesSha256VerifiedByC": true,
+      "executedByC": false
+    },
+    {
+      "path": ".local/phase4-api-unknown-usage-halt/targeted-final.log",
+      "sha256": "c533fa14ae9a4f8ab597b3b04b4136f0633478710d4abfc13efb2f731e2364ff",
+      "exitCode": 1,
+      "passed": 1,
+      "failed": 2,
+      "cancelled": 0,
+      "skipped": 0,
+      "meaning": "First post-fix run; two new-fixture expectation failures retained (historical policy component fields and owner_gui business status)",
+      "command": "node --test test/phase4/backend/api-unknown-usage-halt.test.mjs",
+      "owner": "B",
+      "savedBytesSha256VerifiedByC": true,
+      "executedByC": false
+    },
+    {
+      "path": ".local/phase4-api-unknown-usage-halt/targeted-correction.log",
+      "sha256": "79c7a9c2c880fb22dcadc8e11deae9452d8a411f19ccd7ba3c8c4049a395b18d",
+      "exitCode": 0,
+      "passed": 2,
+      "failed": 0,
+      "cancelled": 0,
+      "skipped": 0,
+      "meaning": "Only the two fixture-assertion corrections rerun; production unchanged",
+      "command": "node --test --test-name-pattern='API component-only usage|known API totals' test/phase4/backend/api-unknown-usage-halt.test.mjs",
+      "owner": "B",
+      "savedBytesSha256VerifiedByC": true,
+      "executedByC": false
+    },
+    {
+      "path": ".local/phase4-api-unknown-usage-halt/existing-targeted.log",
+      "sha256": "7f179c69fbe45c3ca8b14e54594d51f1fadbf1e1176c7f9f01f1f43868265a4d",
+      "exitCode": 0,
+      "passed": 3,
+      "failed": 0,
+      "cancelled": 0,
+      "skipped": 0,
+      "meaning": "Three existing affected missing/partial API and partial Codex targets; no old test edited",
+      "command": "node --test --test-name-pattern='missing model usage keeps|partial reported usage is retained exactly|Codex partial usage records' test/phase3/agent/runtime.test.mjs",
+      "owner": "B",
+      "savedBytesSha256VerifiedByC": true,
+      "executedByC": false
+    }
+  ],
+  "failureOwnership": {
+    "originalRuntimeFailure": {
+      "log": "first-failure.log",
+      "kind": "product_gap_reproduced_by_B_synthetic_fixture",
+      "passed": 0,
+      "failed": 1,
+      "observedLocalTools": 1,
+      "expectedLocalTools": 0
+    },
+    "initialPostfix": {
+      "log": "targeted-final.log",
+      "fileNameDoesNotMeanFinalPass": true,
+      "passed": 1,
+      "failed": 2,
+      "kind": "two_new_fixture_expectation_errors",
+      "details": [
+        "Policy historical reported components were incorrectly expected to auto-accumulate current task/call components.",
+        "Owner GUI memory/model round trip was incorrectly expected to count as completed business delivery."
+      ],
+      "productionFurtherChangedToSatisfyAssertions": false
+    },
+    "correction": {
+      "log": "targeted-correction.log",
+      "onlyTwoFailedTargetsRerun": true,
+      "passed": 2,
+      "failed": 0,
+      "priorPassedMissingCaseNotRerun": true
+    }
+  },
+  "versionAttribution": {
+    "firstAndInitialPostfixFixtureSha256FromAuthorReceipt": "f927595900eb294ece58929b6935f96ad3699318f4a467697bc594d79a705025",
+    "initialFixtureSourceReadByC": false,
+    "finalFixtureSha256": "571b457d0c3fb483e8c585d00e8dcfa649e75014a0824ed966c09e1817ee1cfe",
+    "postfixRuntimeBeforeFixtureCorrectionSha256FromAuthorReceipt": "fa51ede8a16a3f5569254325f1c5c7b85577b6f0919893cf2439856cf2773711",
+    "postfixRuntimeDigestMatchesFixedSource": true,
+    "productionUnchangedDuringFixtureCorrectionProvenance": "B fixed author receipt; consistent with fixed source and saved failure/result logs, no C rerun or original fixture read.",
+    "missingCaseChangedAssertionHasSameExpectedHistoricalValueWhenUsageOmitted": true
+  },
+  "checkAccounting": {
+    "newUniquePassed": 3,
+    "existingUniquePassed": 3,
+    "totalUniquePassed": 6,
+    "successBatches": [
+      {
+        "log": "targeted-final.log",
+        "uniquePassed": 1
+      },
+      {
+        "log": "targeted-correction.log",
+        "uniquePassed": 2
+      },
+      {
+        "log": "existing-targeted.log",
+        "uniquePassed": 3
+      }
+    ],
+    "notClaimedAsOneSixCaseRun": true,
+    "firstFailureAndRerunsNotAddedToUniqueCount": true,
+    "existingTestsByteUnchangedAgainstBase": true,
+    "testsExecutedByC": 0
+  },
+  "reviewerActions": {
+    "appStarts": 0,
+    "guiOperations": 0,
+    "sdkOrModelExecutions": 0,
+    "networkRequests": 0,
+    "keychainOrVaultCalls": 0,
+    "liveProfileOrDatabaseReads": 0,
+    "sqliteDatabaseOpens": 0,
+    "operatorExecutions": 0,
+    "testsRun": 0,
+    "signingOrInstallation": 0,
+    "productSourceOrAuthorRecordChanges": 0
+  },
+  "acceptanceBoundary": {
+    "actualProviderOmittedUsageProven": false,
+    "actualApiCodexOrToolAcceptanceProven": false,
+    "real11200BudgetOrUsageReverified": false,
+    "newSignedOrInstalledArtifactProven": false,
+    "existingInstalledAppClaimedUpdated": false,
+    "noNewOperationAllowanceOrThreshold": true,
+    "noOtherMatrixPromotion": true
+  },
+  "documentation": {
+    "path": "docs/phase4/ui/api-unknown-halt-independent-review.md",
+    "sha256": "5ce3a64ba9107a624835a7e694f43d3e9628b87819c991850d4f5c024f02b633"
+  }
+}

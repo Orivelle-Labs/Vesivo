@@ -1,0 +1,284 @@
+{
+  "schemaVersion": 1,
+  "phase": 4,
+  "reviewType": "independent_exact_followup_host_source_guide_and_saved_data",
+  "status": "passed_scoped_review",
+  "nonAuthor": true,
+  "reviewer": "B",
+  "baseCommit": "f2309872a168f2b91b448967a55faaa51481eb09",
+  "blockingOpen": 0,
+  "findings": [],
+  "wholeAcceptancePassClaimed": false,
+  "actualNewCandidateRuntimeAcceptance": false,
+  "native": {
+    "sourceCommit": "7e6fd88c554369868e82b5579c7e91199d42299f",
+    "authorRecordCommit": "b4d435032bd21c4b352a78ba799cd888c0619c43",
+    "sourcePath": "src-tauri/src/lifecycle.rs",
+    "sourceSha256": "91ee2b2f413094384ff2165785d09673c01c0407d81d0f94d8b17a3d6e5294eb",
+    "sourceHashVerified": true,
+    "onlyOneProductionHostLineAndOneNewAggregateTest": true,
+    "otherLifecycleBytesExactAfterRemovingThoseAdditions": true,
+    "authorReceipt": {
+      "path": "evidence/phase4/native/feishu-www-navigation.json",
+      "sha256": "5feb6d525e6c4f47441d61ee680a3e214786ea60fe6e88db402624a3d199d546",
+      "hashVerified": true
+    },
+    "authorFirstLog": {
+      "owner": "native_release",
+      "path": ".local/feishu-www-navigation/first.log",
+      "sha256": "6a65e4b46f61957212d2acdf9e15dd65178ec7463bbd931d0b8a457c3edc9679",
+      "hashAndSummaryVerified": true,
+      "passed": 5,
+      "failed": 0,
+      "ignored": 0,
+      "filteredOut": 124,
+      "newUnique": 1,
+      "existingUnique": 4,
+      "testBinarySha256ReadFromAuthorReceipt": "cfd301578ee45a2e46ea7dcbf922f97b1f0a5fbcbf3de34d1033f16ed350e437",
+      "reviewerTestExecutions": 0
+    }
+  },
+  "guide": {
+    "commit": "8cacd58b94088f8f3921249eef23c4aa12c6528e",
+    "path": "docs/phase4/user/guide.md",
+    "sha256": "5391220aa14e50da17de7207b87a74242f63ed65cc80aefc366d7b11e70151e4",
+    "hashVerified": true,
+    "oneLoginEntrySentenceAndOwnerChecksOnly": true,
+    "doesNotClaimExactPriorTargetOrSuccessfulRoute": true,
+    "notClaimedInstalledInPriorBuild8": true
+  },
+  "boundaries": {
+    "onlyFeishuFollowupCleanHttpsExactWww": true,
+    "default443CanonicalizationPreserved": true,
+    "initialFeishuStartStillRejectsWww": true,
+    "codexStillRejectsWww": true,
+    "noWildcardParentSubdomainOrSuffixAllow": true,
+    "nonHttpsUserinfoAndNondefaultPortStillRejected": true,
+    "remoteIpcProhibitionUnchanged": true,
+    "currentAttemptAndWindowGenerationUnchanged": true,
+    "incognitoPopupDownloadPermissionUnchanged": true,
+    "diagnosticSchemaVersion": 1,
+    "diagnosticSchemaUnchanged": true,
+    "classificationTableDoesNotGrantNavigation": true,
+    "dpopAppIdentityAndScopesUnchanged": true,
+    "otherSamlIdentityProvidersNotAuthorized": true
+  },
+  "primaryEvidence": {
+    "retrievalDate": "2026-11-26",
+    "reviewerObservedSearchBatch": [
+      {
+        "q": "\"335787416164\" site:feishu.cn",
+        "domains": [
+          "feishu.cn"
+        ]
+      },
+      {
+        "q": "site:open.feishu.cn \"www.feishu.cn/suite/passport\" OAuth",
+        "domains": [
+          "open.feishu.cn"
+        ]
+      }
+    ],
+    "readableResult": {
+      "url": "https://open.feishu.cn/community/articles/7271149634339569666",
+      "title": "Lark/Feishu 接入Keycloak SAML",
+      "publisherAsIndexed": "飞书专业服务团队",
+      "evidenceKind": "web_search_indexed_excerpt",
+      "shortSupport": "如果是Feishu，且通过管理后台接入，写入：https://www.feishu.cn",
+      "indexedOfficialAcs": "https://www.feishu.cn/suite/passport/authentication/idp/saml/call_back",
+      "indexedWwwLoginEntry": true
+    },
+    "subsequentDirectOpens": [
+      {
+        "url": "https://open.feishu.cn/community/articles/7271149634339569666",
+        "outcome": "Image-only page output; no article body"
+      },
+      {
+        "url": "https://www.feishu.cn/hc/zh-CN/articles/335787416164",
+        "outcome": "Official title/redirect, zero readable article lines"
+      }
+    ],
+    "subsequentUnsuccessfulQueries": [
+      {
+        "q": "site:open.feishu.cn \"www.feishu.cn\" \"用户身份验证\"",
+        "domains": [
+          "open.feishu.cn"
+        ]
+      },
+      {
+        "q": "site:open.feishu.cn \"www.feishu.cn/suite/passport/oauth\"",
+        "domains": [
+          "open.feishu.cn"
+        ]
+      }
+    ],
+    "sourceNotFrozenHtml": true,
+    "indexMayChangeOrBeUnavailableOnRepeat": true,
+    "rootFullPageBodyNotClaimed": true,
+    "authorOtherIndexedHelpSourcesAttributedToAuthorOnly": true,
+    "supports": "Exact Feishu-controlled authentication/account host and a bounded candidate source increment",
+    "doesNotSupport": "The original CLI target, path, frame, exact full observed digest, or necessity/success of that navigation"
+  },
+  "candidate": {
+    "normalizedHost": "www.feishu.cn",
+    "sha256": "a640a9cc8fe05b5a09909a69e10d77da9012c7e7d02e9fee113d02302ce32673",
+    "independentlyComputedOffline": true,
+    "observedDisplayPrefix": "a640a9cc8fe0",
+    "onlyPrefixMatched": true,
+    "actualFullDigestAvailable": false,
+    "originalTargetPathFrameKnown": false,
+    "hostAuthenticationExclusive": false,
+    "hashAloneIsNotAllowlistAuthority": true,
+    "noHiddenUrlReconstructionRequested": true,
+    "noNewGetterOrProbeForResearch": true
+  },
+  "savedBuild8Run": {
+    "scope": "Existing Root first-flow JSON only, not new candidate runtime",
+    "sources": [
+      {
+        "path": ".local/phase4-acceptance/owned-build8-real-01/first-flow-failure.json",
+        "sha256": "66dd877f47dab7d312328aae0cb8fa44908d6405cc6a99fcf14cd3f73b1a2c33"
+      },
+      {
+        "path": ".local/phase4-acceptance/owned-build8-real-01/normal-quit.json",
+        "sha256": "98cbc89be58a3b3825317d9e3899766cef643fed828dacb3923067fedde2e4b7"
+      },
+      {
+        "path": ".local/phase4-acceptance/owned-build8-real-01/post-cancellation-preservation.json",
+        "sha256": "dfa4b24d4cf55fe5874cf5d3002e4376310bd26d89ec1dfc837944dea6ccac8b"
+      },
+      {
+        "path": ".local/phase4-acceptance/owned-build8-real-01/pre-flow-backup/before.json",
+        "sha256": "947b5055d93afb78c0dc2d2b929062daee55a578c3d95936faac58066df82dde"
+      },
+      {
+        "path": ".local/phase4-acceptance/owned-build8-real-01/pre-flow-backup/after.json",
+        "sha256": "3e57b323ada9acd3214d50dd941af3134ccb3e9c4a083e456a80b350740fbe00"
+      },
+      {
+        "path": ".local/phase4-acceptance/owned-build8-real-01/pre-flow-backup/prepared.json",
+        "sha256": "c8bfce5537b04a7c0bfae1530080e79d2855f6b1b19e3351cd34b19d940c2e2a"
+      }
+    ],
+    "sourceHashesComputed": true,
+    "onlyFixedClientNativeMessagesAliasesOutput": true,
+    "rawRowsOrPrivateDatabaseKeysOutput": false,
+    "inMemorySavedRowComparison": true,
+    "databaseCount": 3,
+    "tableCounts": {
+      "client": 21,
+      "native": 7,
+      "messages": 5
+    },
+    "exactSavedDatabaseKeysEqual": true,
+    "userVersionsAndTableSetsEqual": true,
+    "populatedRowColumnsEqual": true,
+    "ddlIndexesOrTriggersCompared": false,
+    "onlyChangedTables": [
+      "client.requests",
+      "client.settings",
+      "native.pending_credentials"
+    ],
+    "onlyChangedSettings": [
+      "connection",
+      "revision",
+      "preparationArchives"
+    ],
+    "revisionIncreased": true,
+    "logicalConfigInstanceAndActiveKeyPresentAndExact": true,
+    "priorStoppedRecoveryAndNewCancelledUnverified": true,
+    "requests": {
+      "before": 52,
+      "after": 56,
+      "oldExactPrefix": true,
+      "newMethodsInOrder": [
+        "connection.archivePreparation",
+        "connection.start",
+        "connection.openBrowser",
+        "connection.cancel"
+      ],
+      "allNewComplete": true
+    },
+    "archives": {
+      "oldExactPrefixPlusOne": true,
+      "matchesOldAttemptAndSession": true,
+      "matchesOldConfigAndOauthState": true,
+      "profile": "vesivo-owned-v1",
+      "recoveryStage": "awaiting_browser",
+      "remoteOutcome": "unknown"
+    },
+    "pending": {
+      "before": 3,
+      "after": 4,
+      "oldRowsExact": true,
+      "oneNewMatchesCurrentCancelledAttempt": true
+    },
+    "allOtherTablesAndSettingsExact": true,
+    "paused": true,
+    "agentEnabled": false,
+    "historicalModelRows": 1,
+    "unknownFrozenTokens": 11200,
+    "taskCount": 1,
+    "backupFilesNotIndependentlyRead": true,
+    "backupPreparationPassIsRootSavedReceiptOnly": true,
+    "diagnostics": {
+      "getterCalls": 1,
+      "rejectedCount": 1,
+      "firstLatestEqual": true,
+      "schemeClass": "https",
+      "hostClass": "other",
+      "reason": "host",
+      "frame": "not_exposed",
+      "rawTargetNotObserved": true
+    },
+    "quit": {
+      "witness": "Root saved observations, not reviewer GUI/OS",
+      "firstCmdQAbortedBeforeDispatch": true,
+      "subsequentNormalQuitReported": true,
+      "osOwnedProcessQueryExitCode": 0,
+      "ownedProcessCount": 0,
+      "appExitCode": null,
+      "appExitCodeNotObserved": true
+    },
+    "counters": {
+      "newApprovalArchive": 3,
+      "newApprovalFlow": 3,
+      "thisRunArchive": 1,
+      "thisRunFlow": 1,
+      "cumulativeArchive": 4,
+      "cumulativeFlow": 6,
+      "archiveCumulativeCap": 6,
+      "flowCumulativeCap": 8,
+      "remainingArchive": 2,
+      "remainingFlow": 2,
+      "identityUsed": 12,
+      "identityCapRetained": 14,
+      "modelUsed": 1,
+      "modelCapRetained": 8,
+      "unknownFrozenTokens": 11200,
+      "tokenStopThresholdRetained": 32768,
+      "noCounterOrFreezeReset": true
+    }
+  },
+  "reviewerActions": {
+    "behavioralTests": 0,
+    "authorTestsRerun": 0,
+    "appOrGuiStarts": 0,
+    "sdkCalls": 0,
+    "publicProbeLaunches": 0,
+    "realAccountFlows": 0,
+    "systemQueries": 0,
+    "liveProfileOrDatabaseReads": 0,
+    "keychainOrVaultCalls": 0,
+    "signingOrInstallation": 0,
+    "publicDocumentationLookup": "Two earlier bounded web tool calls recorded above; no repeat during fixed-source review",
+    "offlinePublicHostHash": true
+  },
+  "limitations": [
+    "Official indexed text is not a full downloaded page or actual CLI redirect trace.",
+    "Prefix correspondence does not establish the actual full digest, path, frame or requiredness.",
+    "No route-success claim for this unbuilt candidate; later authorized artifact/runtime observation is still required.",
+    "Prior build8 data consistency is not a new candidate runtime pass.",
+    "The reviewer grants no additional operation or permission."
+  ]
+}

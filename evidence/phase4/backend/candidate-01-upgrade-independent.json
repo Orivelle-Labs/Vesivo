@@ -1,0 +1,324 @@
+{
+  "schemaVersion": 1,
+  "phase": 4,
+  "scopeId": "phase4-self-signed-20261125",
+  "caseId": "upgrade",
+  "recordedDate": "2026-11-25",
+  "reviewer": "backend_agent_B_non_author",
+  "reviewBranch": "feature/vesivo-upgrade-actual-review",
+  "reviewBaselineCommit": "67c4be6d437e855feba58d4cdb819e4cb4d5a208",
+  "evidenceType": "independent_actual_installation_and_synthetic_upgrade_slice",
+  "status": "reviewed_slice_passed",
+  "actual": true,
+  "simulated": false,
+  "syntheticUserData": true,
+  "nonAuthor": true,
+  "blockingOpen": 0,
+  "closesFullAcceptanceCase": false,
+  "sources": [
+    "offline",
+    "real_macos",
+    "real_keychain",
+    "independent_source",
+    "independent_artifact"
+  ],
+  "sourceCommit": "3fa33828f3efb61310f70201c153e1253a5c94e5",
+  "nativeSha256": "f32f83ead113cb1d8f6cfecee327b4599a517e78fa1b3e855fcc8eb391573ed9",
+  "manifestSha256": "75c4062fa8c1745afb4693fdc39fe24e226f73b5c5bcea6db1a8d4556e7de9b4",
+  "dmgSha256": "6e7851fce76b45fe994a02c80667d043b8c24a335f4e46e10f9b7e36d7238d64",
+  "version": "1.0.0",
+  "buildNumber": "2",
+  "architecture": "arm64",
+  "minimumSystemVersionDeclaration": "15.0",
+  "reviewedPrivateInputs": [
+    {
+      "path": ".local/self-signed-upgrade/upgrade-20261125/old-installation.json",
+      "sha256": "7428fe8ed3c9444c60a0bb14c47da89cd47d67739faa8ddd771a7b1ee5b0d06b"
+    },
+    {
+      "path": ".local/self-signed-upgrade/upgrade-20261125/candidate-installation.json",
+      "sha256": "544fb95703610d865258000f3c5f82e0f2b196ec7636b51bd78d4d99b4b96dd8"
+    },
+    {
+      "path": ".local/self-signed-upgrade/upgrade-20261125/credential-created.json",
+      "sha256": "73045781d2c9fd22a16d7896ad111154acbff3dc67e14cf6ddbb36325bfa383f"
+    },
+    {
+      "path": ".local/self-signed-upgrade/upgrade-20261125/credential-probe-before.json",
+      "sha256": "d9270417797b369ff1ef12ba6bda5c4d5abe8c51dd694e7ce8455f2d14dfb70a"
+    },
+    {
+      "path": ".local/self-signed-upgrade/upgrade-20261125/credential-probe-after.json",
+      "sha256": "d8f7843b5addae8c5a0793c0343dad6fbd9d3dcd27f0f6c8dee32a0f25703d29"
+    },
+    {
+      "path": ".local/self-signed-upgrade/upgrade-20261125/prepared-inactive-api-baseline.json",
+      "sha256": "8e987d7bdfdfff4c3f8f372ebdfbd985730634486f8b10416bc2968f61175c9b"
+    },
+    {
+      "path": ".local/self-signed-upgrade/upgrade-20261125/launchservices-isolation.json",
+      "sha256": "ca0d9f1c5f6c37ba580a163e73c0ba7b707982ab964c2d2a8d48a5d30a06c643"
+    },
+    {
+      "path": ".local/self-signed-upgrade/upgrade-20261125/ordinary-second-launch.json",
+      "sha256": "8f75981613279c8bb7ab0dd70e01f3e433d1908b6f68530bcb71043769928a7b"
+    },
+    {
+      "path": ".local/self-signed-upgrade/upgrade-20261125/snapshots/old-baseline.json",
+      "sha256": "371912da97ee11b691b97a039fa0d3223f2142268603cd9f01f2943fb493cff0"
+    },
+    {
+      "path": ".local/self-signed-upgrade/upgrade-20261125/snapshots/upgraded.json",
+      "sha256": "23fa9a347781e802a7be951c877609d375961a1d9cd70e2c883a48a3bc60a541"
+    }
+  ],
+  "installation": {
+    "oldVersion": "0.3.0",
+    "oldNativeSha256": "a1514a32829e0e0704e2dcbaa671439ad93178e9fac008c4337086bd1713ba0e",
+    "oldManifestSha256": "56f6de17eeaa21a054eab6fb9a2f4de6d29b78489e82e56179976b6230ea0100",
+    "oldOriginalPreservedReportedByPrimary": true,
+    "actualDmgReplacementReportedByPrimary": true,
+    "reviewerIndependentlyReadInstalledAppInventory": true,
+    "installedMatchesFrozenApp": true,
+    "regularFiles": 34,
+    "directories": 16,
+    "changedEntries": 0,
+    "manifestSourceBuildAndSignerMatch": true,
+    "reviewerRepeatedSignatureOrGatekeeperEvaluation": false
+  },
+  "snapshotComparison": {
+    "beforeCapturedAt": "2026-11-25T05:30:42.025Z",
+    "afterCapturedAt": "2026-11-25T05:34:28.430Z",
+    "fixtureId": "16ea6bde-78e3-47fe-b43c-2ea1c612d395",
+    "dataDirectorySha256": "9642ff33a9f9296aa6207f588543927ae6124fc2cadd7d690843cc28e743b1f3",
+    "allLogicalTablesCompared": 33,
+    "schemasBefore": {
+      "client": 2,
+      "native": 4,
+      "messages": 0
+    },
+    "schemasAfter": {
+      "client": 2,
+      "native": 4,
+      "messages": 1
+    },
+    "permittedChanges": [
+      {
+        "field": "client.settings.revision",
+        "before": 47,
+        "after": 48
+      },
+      {
+        "field": "messages.user_version",
+        "before": 0,
+        "after": 1
+      }
+    ],
+    "allOtherLogicalRowsIdentical": true,
+    "configurationSha256": "677529be270f8518257c9b0c3908f171a78f5751314e02b4411fb9ab3961b305",
+    "configurationUnchanged": true,
+    "globalPausedPreserved": true,
+    "agentDisabledPreserved": true,
+    "ownerTakeoverPreserved": true
+  },
+  "protectedState": {
+    "allBudgetValuesSynthetic": true,
+    "policyUsage": {
+      "modelCalls": 5,
+      "toolCalls": 3,
+      "tokens": 7080,
+      "writes": 0
+    },
+    "unknownFrozenTokens": 6341,
+    "unknownTaskFrozenTokens": 6341,
+    "grantUsage": {
+      "windowsUsed": 2,
+      "requestsUsed": 3,
+      "unchanged": true
+    },
+    "taskStatuses": [
+      "paused",
+      "cancelled",
+      "completed",
+      "unknown"
+    ],
+    "tasksRevived": 0,
+    "messageOperationStatuses": [
+      "accepted",
+      "verified",
+      "unknown"
+    ],
+    "toolOperationStatuses": [
+      "accepted",
+      "verified",
+      "unknown"
+    ],
+    "messageUuidsAndCursorUnchanged": true,
+    "operationRowsUnchanged": true,
+    "liveAndDeletedMemoryRowsUnchanged": true,
+    "memoryContentTombstones": 1,
+    "memorySourceTombstones": 1,
+    "requestLedgerRowsUnchanged": true,
+    "modelGenerationUnchanged": true,
+    "nativeReceiptsUnchanged": true,
+    "pendingAndOrphanCredentialReferencesUnchanged": true
+  },
+  "inactiveApi": {
+    "activeProtocolBeforeAndAfter": "codex-app-server",
+    "apiWasInactiveDuringUpgrade": true,
+    "apiEndpointKind": "fixed_loopback_fixture",
+    "apiAccountReferenceUnchanged": true,
+    "createdCredentialAccountMatchesInactiveApiReference": true,
+    "credentialAccountReferenceSha256": "ba676f0296a5bac695f9e4e562ab7910d2f2307904367124b108ca97a5ea2bf0",
+    "dedicatedServiceMatchesCanonicalDirectoryHash": true,
+    "savedCodexConfigurationUnchanged": true,
+    "savedCodexConfigurationSha256": "2b570ae6681fa2d10dcc92bf9c401f7cf35e48f4338a163b06b2ef40ad5504ca",
+    "realCodexLoginProven": false,
+    "baselinePreparationExplicitlyChangedOnlyActiveProtocol": true
+  },
+  "localCredentialRoundTrip": {
+    "createdSyntheticTestItemsReportedByPrimary": 1,
+    "credentialCreationOsStatus": 0,
+    "before": {
+      "requests": 1,
+      "authenticated": true,
+      "recordedAt": "2026-11-25T05:30:15.386Z"
+    },
+    "after": {
+      "requests": 1,
+      "authenticated": true,
+      "recordedAt": "2026-11-25T05:36:10.455Z"
+    },
+    "totalFixedLoopbackRequests": 2,
+    "actualProviderRequests": 0,
+    "guiFixedTestSuccessObservedBy": "primary_execution_agent_not_reviewer",
+    "keychainAccessObservedBy": "primary_execution_agent_native_path_not_reviewer",
+    "probeDoesNotReadKeychain": true,
+    "reviewerReadProbeKey": false,
+    "noRawCredentialHeaderBodyOrKeyMaterialInThisReceipt": true,
+    "snapshotKeychainAccessedFalseDescribesSnapshotToolOnly": true
+  },
+  "isolatedLaunchEvidence": {
+    "observedBy": "primary_execution_agent_lsof_and_gui_not_reviewer",
+    "pid": 49688,
+    "instances": 1,
+    "expectedDataDirectoryConfirmed": true,
+    "defaultDatabaseOpenedFalseScope": "only_this_subsequent_isolated_instance",
+    "launchRecordedAt": "2026-11-25T05:35:20.789Z",
+    "secondLaunchRecordedAt": "2026-11-25T05:36:47.371Z",
+    "ordinarySecondLaunchKeptSameSolePid": true,
+    "launchEvidencePostdatesUpgradeSnapshot": true,
+    "priorUnexpectedBlankDefaultInstance": {
+      "reported": true,
+      "endedByNormalGuiQuitReportedByPrimary": true,
+      "notErasedByLaterDefaultDatabaseOpenedFalse": true,
+      "defaultDataInspectedByReviewer": false
+    },
+    "reviewerStartedOrQueriedLiveProcesses": false
+  },
+  "backup": {
+    "fileCount": 8,
+    "directoryCountIncludingRoot": 4,
+    "allFileModes": "600",
+    "allDirectoryModes": "700",
+    "allFilesSingleLink": true,
+    "noSymlinks": true,
+    "schemasMatchOldBaseline": true,
+    "all33LogicalTablesMatchOldBaseline": true,
+    "configurationMatchesOldBaseline": true,
+    "sourceBackupUnchangedByReview": true,
+    "sqliteReadOnlyQueriesUsedPrivateProjectCopy": true,
+    "currentPostUpgradeDataWasNotComparedToBackup": true,
+    "initialCopyIssueReportedByPrimary": {
+      "directoryModeMismatches": 3,
+      "fileBytesMatched": true,
+      "correctedBeforeFinalBackup": true,
+      "firstFailureRetained": true
+    },
+    "reviewerIndependentlyCheckedCorrectedFinalModes": true,
+    "fileInventory": [
+      {
+        "path": "accounts/<synthetic-account>/messages.sqlite",
+        "sha256": "253858b07a734120e4754b7ebe86ab54dfbfc5bf7c8c85a6968f1b5078d1ccd8",
+        "size": 61440,
+        "mode": "600"
+      },
+      {
+        "path": "accounts/<synthetic-account>/messages.sqlite-shm",
+        "sha256": "fd4c9fda9cd3f9ae7c962b0ddf37232294d55580e1aa165aa06129b8549389eb",
+        "size": 32768,
+        "mode": "600"
+      },
+      {
+        "path": "accounts/<synthetic-account>/messages.sqlite-wal",
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "size": 0,
+        "mode": "600"
+      },
+      {
+        "path": "client.sqlite",
+        "sha256": "db73b00cc5b27eb76348310f0d13dba9864df211a8581097f3cf82b05e867a87",
+        "size": 212992,
+        "mode": "600"
+      },
+      {
+        "path": "client.sqlite-shm",
+        "sha256": "fd4c9fda9cd3f9ae7c962b0ddf37232294d55580e1aa165aa06129b8549389eb",
+        "size": 32768,
+        "mode": "600"
+      },
+      {
+        "path": "client.sqlite-wal",
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "size": 0,
+        "mode": "600"
+      },
+      {
+        "path": "lark-config/config.json",
+        "sha256": "677529be270f8518257c9b0c3908f171a78f5751314e02b4411fb9ab3961b305",
+        "size": 121,
+        "mode": "600"
+      },
+      {
+        "path": "native.sqlite",
+        "sha256": "4e34bdd7a013fcd4adb7fc6ff07017c7340d317cb0c4eb2a27bae5c26cdd058f",
+        "size": 45056,
+        "mode": "600"
+      }
+    ]
+  },
+  "limitations": {
+    "thisIsAReviewedUpgradeSliceNotFinalAllCaseAcceptance": true,
+    "guiAndLsofEvidenceOwnedByPrimary": true,
+    "syntheticIdentityWasNotRestoredToFeishu": true,
+    "syntheticCodexConfigurationIsNotActualCodex": true,
+    "noTrueApiOrCodexInferenceProven": true,
+    "notACleanMacosUserOrBrowserDownloadAcceptance": true,
+    "uninstallReinstallDataRetention": "not_reviewed",
+    "guiCompleteDataAndCredentialErasure": "not_reviewed",
+    "nativeMenuWindowLifecycle": "not_reviewed",
+    "actualSystemSleepWake": "not_reviewed",
+    "activeModelConvergence": "not_reviewed",
+    "realFeishuFirstConnection": "not_reviewed",
+    "realApiProductionRoundTrip": "not_reviewed",
+    "realCodexProductionRoundTrip": "not_reviewed",
+    "macos15ActualTest": "removed_by_owner_not_passed",
+    "appleNotarization": "replaced_by_owner_not_passed"
+  },
+  "reviewerActions": {
+    "readOnlyReview": true,
+    "appStarted": 0,
+    "bundledCliStarted": 0,
+    "workerStarted": 0,
+    "keychainAccess": 0,
+    "signing": 0,
+    "trustSettingsChanged": 0,
+    "defaultUserDataRead": 0,
+    "realApiProfileRead": 0,
+    "probeKeyRead": 0,
+    "modelCalls": 0,
+    "feishuCalls": 0
+  },
+  "publicEvidenceContainsPrivateDatabaseRows": false,
+  "publicEvidenceContainsCredentialMaterial": false
+}

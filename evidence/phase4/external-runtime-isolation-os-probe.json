@@ -1,0 +1,55 @@
+{
+  "schemaVersion": 1,
+  "phase": 4,
+  "kind": "external_runtime_isolation_os_probe",
+  "status": "passed_synthetic_scope_only",
+  "actualOsExecution": true,
+  "syntheticOnly": true,
+  "sdkCalls": 0,
+  "credentialCalls": 0,
+  "networkCalls": 0,
+  "sourceSha256": "55f1e535cb598dd94cac040a19dedfed248de43e19351559d78007fd635faab8",
+  "binarySha256": "127fc180436f457085504d1154bbef6c16068e98b789fb269920cae2070c94cf",
+  "certificateSha256": "f96eda9de1fc523d6fffde1e75977bbf8a12fa13490e6e5fe16752f1c5aaca86",
+  "profiles": {
+    "blocked": "8f5dc8157e9a46e185c70677a76593bae542343c4fefdb60edb87597341d3074",
+    "tlsOnly": "238eb4895345bc751c0f3fbcfdc4a1aa5a6406bb2661c19781a91f3917ddd525"
+  },
+  "blocked": {
+    "matchingHostnameAccepted": false,
+    "matchingCode": -26276,
+    "wrongHostnameRejected": true,
+    "wrongCode": -26276,
+    "anchorsOnly": true,
+    "keychainsEmpty": true,
+    "networkFetchAllowed": false,
+    "sdkCalls": 0,
+    "credentialCalls": 0
+  },
+  "tlsOnly": {
+    "matchingHostnameAccepted": true,
+    "matchingCode": 0,
+    "wrongHostnameRejected": true,
+    "wrongCode": -67602,
+    "anchorsOnly": true,
+    "keychainsEmpty": true,
+    "networkFetchAllowed": false,
+    "sdkCalls": 0,
+    "credentialCalls": 0
+  },
+  "rawReceiptSha256": "76b4be2c71bdfd2293137c3575721716411077e3933285f6b86ba4371a958d60",
+  "producer": "First project-only harness retained privately; checked-in C fixture is byte-identical. Public reusable runner was extracted afterward and has not been rerun.",
+  "limitations": [
+    "No actual CLI/Codex execution, login, credential creation or TLS handshake was performed.",
+    "Only the supplied synthetic certificate was trusted; Keychain search and network fetch were disabled.",
+    "This does not establish the exact native subprocess policy, actual SDK compatibility, or complete credential isolation."
+  ],
+  "platformEvidence": [
+    "/System/Library/Sandbox/Profiles/system.sb:176",
+    "/System/Library/Sandbox/Profiles/quicklook-thumbnail-secure.sb:441"
+  ],
+  "primaryReferences": [
+    "https://raw.githubusercontent.com/golang/go/go1.26.8/src/crypto/x509/root_darwin.go",
+    "https://raw.githubusercontent.com/apple-oss-distributions/Security/main/OSX/sec/Security/SecTrust.c"
+  ]
+}

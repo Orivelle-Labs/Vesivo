@@ -1,0 +1,101 @@
+{
+  "schemaVersion": 1,
+  "phase": 4,
+  "scopeId": "phase4-self-signed-20261125",
+  "caseId": "api_real",
+  "status": "failed",
+  "actual": true,
+  "simulated": false,
+  "sources": [
+    "real_model",
+    "signed_native"
+  ],
+  "version": "1.0.0",
+  "buildNumber": "27",
+  "sourceCommit": "8dccd94ce0bcc128fede25f6bbb960d2c0fc1b9f",
+  "nativeSha256": "a500fa07a468f3e6359b416e8ddd2ba6a3c6cd80fc0c297add05f0944b7aa250",
+  "manifestSha256": "fbaf3103e1e1ec3bc1dc900083f2820f83bef2b1641c7c55bb46d9dc09ef74b4",
+  "dmgSha256": "61c9d6cbc0059981056221c6d5985d2cdf8853460f659a3d9f07045075f3922a",
+  "request": {
+    "url": "https://us-la-2.node.orivelle.powerbyte.io/v1/chat/completions",
+    "method": "POST",
+    "model": "gpt-6-luna",
+    "startedAt": "2026-12-01T01:46:40.647Z",
+    "completedAt": "2026-12-01T01:46:48.099Z",
+    "reasoningEffort": "service_default"
+  },
+  "result": {
+    "httpStatus": 526,
+    "errorCode": "unknown",
+    "parameter": "unknown",
+    "localStage": "response_headers_received",
+    "termination": "returned_error",
+    "credentialPathCompletedForThisRequest": true,
+    "upstreamAuthenticationOrInferenceProven": false,
+    "providerErrorLayerNotYetIdentified": true,
+    "fullUsageReported": false,
+    "reservationRetainedAsUnknown": 11561,
+    "memoryTools": 0,
+    "externalBusinessWrites": 0
+  },
+  "anonymousDiagnostic": {
+    "method": "HEAD",
+    "authenticationSent": false,
+    "modelInferenceRequests": 0,
+    "status": 405,
+    "interpretation": "The same public entry returned405 to anonymous HEAD; that does not identify which layer produced526 for the model request.",
+    "evidence": {
+      "path": ".local/phase4-acceptance/owned-build27-api-02/anonymous-head.json",
+      "sha256": "e8e944c413801789cb2902e9e4df70145d33293199d53c13c989528d9560809e"
+    }
+  },
+  "accounting": {
+    "models": 19,
+    "modelCeiling": 26,
+    "productionModels": 15,
+    "independentRecords": 4,
+    "identity": 45,
+    "identityCeiling": 48,
+    "feishuFlows": 25,
+    "feishuCeiling": 28,
+    "knownTokens": 9859,
+    "unknownFrozenTokens": 146727,
+    "newUnknownFrozenTokens": 11561,
+    "tokenStopConsumed": 156586,
+    "tokenStop": 163840,
+    "remainingTokenThreshold": 7254,
+    "noHistoricalRefund": true
+  },
+  "ownerChanges": {
+    "keychainPromptHandled": true,
+    "fixedTestDeadlineRemoved": true,
+    "taskDurationMsStill120000": true
+  },
+  "stateAtRecord": {
+    "globallyPaused": true,
+    "agentEnabled": false,
+    "taskWaitingOwner": true,
+    "testScopesStillLocalActive": true,
+    "appRunning": true
+  },
+  "evidence": {
+    "modelFailure": {
+      "path": ".local/phase4-acceptance/owned-build27-api-02/model-terminal-failure.json",
+      "sha256": "0ccc2b2fedbb41105d21217fcafa158c76a6cb4b2b58a6adad1a47033f6bcb28"
+    },
+    "beforeModel": {
+      "path": ".local/phase4-acceptance/owned-build27-api-02/actual-before-model.json",
+      "sha256": "ac08459f87264bf52f4d1ac6c2d7aca75345a76118f7469aa3e4271b570dd266"
+    },
+    "paused": {
+      "path": ".local/phase4-acceptance/owned-build27-api-02/after-http-526-paused.json",
+      "sha256": "d35918a4119995094eb9fb7b55a5640a1daf36af6af37bd0a01e6ebcd0abcfa5"
+    },
+    "ownerDeadlineAmendment": {
+      "path": ".local/phase4-acceptance/owned-build27-api-02/owner-deadline-amendment.json",
+      "sha256": "954038beae696c76fa34a2cf6f248cc4a039079986514507b2407a3527cbed51"
+    }
+  },
+  "wholePhaseComplete": false,
+  "publiclyReleased": false
+}

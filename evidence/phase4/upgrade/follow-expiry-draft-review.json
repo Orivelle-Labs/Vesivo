@@ -1,0 +1,67 @@
+{
+  "schemaVersion": 1,
+  "reviewKind": "non_author_fixed_ui_delta_and_author_synthetic_evidence",
+  "status": "passed_within_reviewed_scope",
+  "blockingOpen": 0,
+  "nonAuthor": true,
+  "reviewedCommit": "14f21cd0a57655db2f018ccf2fb16b16083bb83d",
+  "parentCommit": "a6090c66f90073a5680110c15cc0aabceefcdc58",
+  "source": {
+    "path": "client/pages/ConversationsPage.vue",
+    "sha256": "14bd0d0cb88e8b74d78a6cb763ad844a83706bbd6edb1b059e1ea01b2b45dc87",
+    "parentSha256": "5898a6a16951ee9bdf030eb4067b207ac009ebad507fc05709c50b33d5b8de74"
+  },
+  "fixture": {
+    "path": "test/phase4/ui/follow-expiry-draft.test.mjs",
+    "sha256": "131f81dc0e0ef12259fd4e989f77fff5c008ee563d1be95073669fe59add226a",
+    "actualSfcSetupAndRender": true,
+    "vueNativeModelAndActualPiniaCall": true,
+    "jsonIpcMemoryPortAndPresentationStubsOnly": true,
+    "editsExerciseInputEventsNotPrivateDraftRefs": true,
+    "noPersistentResolverOrProductBypassAdded": true,
+    "perCaseUnmountDisposeMockAndGlobalCleanupReviewed": true
+  },
+  "sourceConclusions": {
+    "sameChatDirtyExpirySurvivesPermissionReply": true,
+    "emptyExpiryIsAlsoAnUnsavedEdit": true,
+    "chatSwitchResetsDraftAndAdvancesGeneration": true,
+    "accountWatcherClearsCurrentChat": true,
+    "explicitSuccessRequiresSameChatAliasAndEditGenerationToSync": true,
+    "newerDraftNotClearedByEarlierSuccess": true,
+    "failedSaveKeepsDraftWithoutSuccessNotification": true,
+    "toggleUsesPersistedExpiryNotDraft": true,
+    "accountSwitchConclusionFromSourceOnly": true,
+    "nativeProtocolAndRealAllowanceUnchanged": true
+  },
+  "authorEvidence": {
+    "receiptSha256": "35253e80080bf0af62a5b2b60caaffb039479c335a729219ce32600ebc0afb16",
+    "sourceParentFixtureAndSevenLogHashesMatched": true,
+    "finalUnique": 6,
+    "finalPassed": 6,
+    "finalFailed": 0,
+    "finalSkipped": 0,
+    "typecheckExitCodeReportedByC": 0,
+    "baselinePendingPauseOverwriteRedRetained": true,
+    "fixtureCompileAndProxyCloneFailuresRetained": true,
+    "intermediateAndCorrectedSingleCaseResultsNotAddedToUniqueCount": true,
+    "logSha256": {
+      "first-red.log": "83f6cc6f2cf3e50ce4042c9eeaca4af13aba977b22ef23eacd287a7ac2984d81",
+      "baseline-red.log": "4988dd33f78509066978047a241beadad8a933e92f1f8a40b6259bf5f2cb1dc4",
+      "targeted-first.log": "c8a4e314f4d2fe522c967cc64b1e5668b2d91d30acac15ec536faf8ba651312f",
+      "fixture-correction.log": "e4097d7b3998389a0e3e11edb27e34d86d6252f27b09b2b3ad46c11ccc349cc9",
+      "confirmed-snapshot-correction.log": "e2622415346a206bb8710466a7040828bde7480d9cb4057cafcf7efaea71fc85",
+      "final-component-targets.log": "6263c091fd9bdfcd86a2bab95e49c3ef60e9b08eececeaf7e77a986345743865",
+      "typecheck-first.log": "a92c6c501ddbf338cda1570e5f8546c19a8a484edf0892e96c4510a9eec0e10e"
+    }
+  },
+  "boundaries": {
+    "onlyTwoFixedSourceFilesAndExplicitAuthorEvidenceReviewed": true,
+    "testsOrTypecheckRepeatedByB": false,
+    "realRuntimeProfileCredentialOsSdkUiNetworkAccessByB": false,
+    "builtOrInstalledByThisReview": false,
+    "actualBuild13ExpiryNullCauseProven": false,
+    "actualDateTimePickerVerified": false,
+    "authorEvidencePresentedAsIndependentRerun": false,
+    "newRealAllowanceGranted": false
+  }
+}

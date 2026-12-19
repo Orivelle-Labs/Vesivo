@@ -1,0 +1,1633 @@
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use serde_json::{Value, json};
+use std::collections::BTreeMap;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ProductRequest {
+    pub request_id: String,
+    pub method: String,
+    pub params: Value,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub expected_revision: Option<u64>,
+}
+
+#[derive(Debug, Clone)]
+pub struct NativeError {
+    pub kind: &'static str,
+    pub message: &'static str,
+    pub(crate) http_diagnostic: Option<crate::http_rejection::HttpDiagnostic>,
+    pub(crate) api_local_diagnostic: Option<crate::agent_model::ApiLocalDiagnostic>,
+}
+impl NativeError {
+    pub fn new(kind: &'static str, message: &'static str) -> Self {
+        Self {
+            kind,
+            message,
+            http_diagnostic: None,
+            api_local_diagnostic: None,
+        }
+    }
+    pub(crate) fn with_http_diagnostic(
+        mut self,
+        diagnostic: crate::http_rejection::HttpDiagnostic,
+    ) -> Self {
+        self.http_diagnostic = Some(diagnostic);
+        self
+    }
+    pub(crate) fn with_api_local_diagnostic(
+        mut self,
+        diagnostic: crate::agent_model::ApiLocalDiagnostic,
+    ) -> Self {
+        self.api_local_diagnostic = Some(diagnostic);
+        self
+    }
+    pub(crate) fn private_model_error(&self) -> Value {
+        let mut value = json!({"kind":self.kind,"message":self.message});
+        if let Some(diagnostic) = self.http_diagnostic {
+            value["httpDiagnostic"] = json!(diagnostic);
+        }
+        value
+    }
+}
+pub type NativeResult<T> = Result<T, NativeError>;
+pub fn error_reply(id: &str, revision: u64, e: NativeError) -> Value {
+    json!({"requestId":id,"revision":revision,"ok":false,"error":{"kind":e.kind,"message":e.message}})
+}
+
+fn decode<T: DeserializeOwned>(v: &Value) -> NativeResult<T> {
+    serde_json::from_value(v.clone())
+        .map_err(|_| NativeError::new("validation", "请求字段不符合当前客户端协议。"))
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Empty {}
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct Prepare {
+    accept_independent_storage: bool,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Start {
+    mode: String,
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct ArchivePreparation {
+    attempt_id: String,
+    confirm: bool,
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct Discover {
+    chat_type: String,
+    #[serde(default)]
+    recent: bool,
+    page_token: Option<String>,
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct ChatUpdate {
+    processing: Option<String>,
+    read_mode: Option<String>,
+    chat_id: String,
+    selected: bool,
+    paused: bool,
+    marker: bool,
+    actions: BTreeMap<String, bool>,
+    decision: String,
+    expires_at_ms: Option<u64>,
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct Grant {
+    scope: Option<String>,
+    chat_ids: Vec<String>,
+    earliest_read_sec: u64,
+    expires_at_ms: u64,
+    max_windows_per_chat: u32,
+    max_messages_per_window: u32,
+    max_requests_per_window: u32,
+    min_interval_ms: u64,
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct Revoke {
+    grant_id: String,
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct ReadRun {
+    grant_id: String,
+    chat_id: String,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Pause {
+    paused: bool,
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct Preferences {
+    appearance: String,
+    default_marker: bool,
+    automatic_updates: Option<bool>,
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct Messages {
+    chat_id: String,
+    offset: Option<u32>,
+    limit: Option<u32>,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Operations {
+    offset: Option<u32>,
+    limit: Option<u32>,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Confirm {
+    confirm: String,
+}
+#[derive(Clone, Default, PartialEq, Eq, serde::Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct ModelRoutes {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reply: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub task: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub review: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub learning: Option<String>,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ModelPurpose {
+    Default,
+    Reply,
+    Task,
+    Review,
+    Learning,
+}
+impl ModelRoutes {
+    pub fn iter(&self) -> impl Iterator<Item = &str> {
+        [&self.reply, &self.task, &self.review, &self.learning]
+            .into_iter()
+            .filter_map(|v| v.as_deref())
+    }
+    pub fn valid(&self) -> bool {
+        self.iter().all(crate::model::valid_model)
+    }
+    pub fn select(self, purpose: ModelPurpose) -> Option<String> {
+        match purpose {
+            ModelPurpose::Default => None,
+            ModelPurpose::Reply => self.reply,
+            ModelPurpose::Task => self.task,
+            ModelPurpose::Review => self.review,
+            ModelPurpose::Learning => self.learning,
+        }
+    }
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ModelSave {
+    #[serde(default)]
+    pub models: ModelRoutes,
+    pub protocol: String,
+    pub endpoint: String,
+    pub model: String,
+    pub api_key: Option<String>,
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct ModelTest {
+    confirm_cost: bool,
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct ModelCredentialCheck {
+    pub model_fingerprint: String,
+    pub confirm_local_access: bool,
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct ModelCredentialCancel {
+    pub check_request_id: String,
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ModelList {
+    #[serde(default)]
+    pub background: bool,
+    pub endpoint: Option<String>,
+    pub api_key: Option<String>,
+    pub model_fingerprint: Option<String>,
+    pub attempt_id: Option<String>,
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PlanSave {
+    pub catalog_id: String,
+    pub model: String,
+    #[serde(default)]
+    pub models: ModelRoutes,
+}
+#[cfg(test)]
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CodexInspect {
+    pub installation_id: String,
+    pub confirm_local_access: bool,
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct LoginStart {
+    #[serde(default)]
+    pub new_account: bool,
+    pub confirm_independent_login: bool,
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct LoginAttempt {
+    pub attempt_id: String,
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[cfg(test)]
+pub struct CodexSave {
+    #[serde(default)]
+    pub models: ModelRoutes,
+    pub inspection_id: String,
+    pub model: String,
+    pub accept_local_instructions: bool,
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct AgentPolicy {
+    chat_id: Option<String>,
+    enabled: bool,
+    expires_at_ms: u64,
+    read_grant_id: String,
+    model_consent: bool,
+    actions: Vec<String>,
+    document_ids: Vec<String>,
+    document_sources: BTreeMap<String, String>,
+    disclosure_document_ids: Vec<String>,
+    calendar_id: Option<String>,
+    attendee_ids: Vec<String>,
+}
+fn text(v: &Value, max: usize) -> bool {
+    v.as_str()
+        .is_some_and(|s| !s.trim().is_empty() && s.len() <= max && !s.contains('\0'))
+}
+fn ids(v: &Value, max: usize, f: impl Fn(&str) -> bool) -> bool {
+    v.as_array().is_some_and(|a| {
+        a.len() <= max
+            && a.iter().all(|v| v.as_str().is_some_and(&f))
+            && a.iter()
+                .map(Value::to_string)
+                .collect::<std::collections::HashSet<_>>()
+                .len()
+                == a.len()
+    })
+}
+fn fields(v: &Value, names: &[&str]) -> NativeResult<()> {
+    ensure(v.as_object().is_some_and(|o| {
+        o.keys().all(|k| names.contains(&k.as_str())) && names.iter().all(|k| o.contains_key(*k))
+    }))
+}
+fn document_source(id: &str, source: &str) -> bool {
+    url::Url::parse(source).is_ok_and(|u| {
+        u.scheme() == "https"
+            && u.host_str()
+                .is_some_and(|h| h == "feishu.cn" || h.ends_with(".feishu.cn"))
+            && u.username().is_empty()
+            && u.password().is_none()
+            && u.port().is_none()
+            && u.query().is_none()
+            && u.fragment().is_none()
+            && u.path() == format!("/docx/{id}")
+    })
+}
+fn wiki_source(source: &str) -> bool {
+    source.len() <= 2048
+        && url::Url::parse(source).is_ok_and(|u| {
+            u.scheme() == "https"
+                && u.as_str() == source
+                && u.host_str()
+                    .is_some_and(|h| h == "feishu.cn" || h.ends_with(".feishu.cn"))
+                && u.username().is_empty()
+                && u.password().is_none()
+                && u.port().is_none()
+                && u.query().is_none()
+                && u.fragment().is_none()
+                && u.path().strip_prefix("/wiki/").is_some_and(|token| {
+                    (8..=128).contains(&token.len())
+                        && token
+                            .bytes()
+                            .all(|b| b.is_ascii_alphanumeric() || b"_-".contains(&b))
+                })
+        })
+}
+fn memory_category(value: &Value) -> bool {
+    matches!(
+        value.as_str(),
+        Some("knowledge" | "experience" | "habit" | "style")
+    )
+}
+
+fn validate_agent(method: &str, p: &Value) -> NativeResult<()> {
+    match method {
+        "agent.learnNow" => {
+            if let Some(token) = p.get("confirmation") {
+                fields(p, &["modelFingerprint", "confirmation"])?;
+                ensure(
+                    token
+                        .as_str()
+                        .is_some_and(|s| s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit())),
+                )?;
+            } else {
+                fields(p, &["modelFingerprint"])?;
+            }
+            ensure(
+                p["modelFingerprint"]
+                    .as_str()
+                    .is_some_and(|s| s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit())),
+            )?;
+        }
+        "agent.learning" => {
+            if let Some(scheduled) = p.get("scheduled") {
+                fields(
+                    p,
+                    &[
+                        "enabled",
+                        "scheduled",
+                        "hour",
+                        "weekDay",
+                        "modelFingerprint",
+                    ],
+                )?;
+                ensure(scheduled.is_boolean())?;
+            } else {
+                fields(p, &["enabled", "hour", "weekDay", "modelFingerprint"])?;
+            }
+            ensure(
+                p["enabled"].is_boolean()
+                    && p["hour"].as_u64().is_some_and(|n| n < 24)
+                    && p["weekDay"].as_u64().is_some_and(|n| n < 7)
+                    && if p["enabled"] == true {
+                        p["modelFingerprint"].as_str().is_some_and(|s| {
+                            s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit())
+                        })
+                    } else {
+                        p["modelFingerprint"].is_null()
+                    },
+            )?;
+        }
+        "memory.samples" => {
+            fields(p, &["sampleIds", "confirm"])?;
+            ensure(
+                p["confirm"].is_boolean()
+                    && p["sampleIds"].as_array().is_some_and(|ids| {
+                        (1..=30).contains(&ids.len())
+                            && ids.iter().all(|v| v.as_str().is_some_and(valid_id))
+                    }),
+            )?;
+        }
+        "memory.manage" => {
+            if p.get("category").is_some() {
+                fields(p, &["memoryId", "action", "category", "text"])?;
+                ensure(
+                    p["action"] == "confirm"
+                        && memory_category(&p["category"])
+                        && text(&p["text"], 2000),
+                )?;
+            } else {
+                fields(p, &["memoryId", "action"])?;
+            }
+            ensure(
+                p["memoryId"].as_str().is_some_and(valid_id)
+                    && matches!(
+                        p["action"].as_str(),
+                        Some("confirm" | "dismiss" | "enable" | "disable" | "global" | "chat")
+                    ),
+            )?;
+        }
+        "agent.configure" => {
+            fields(p, &["enabled"])?;
+            ensure(p["enabled"].is_boolean())?;
+        }
+        "agent.policy.inherit" => {
+            fields(p, &["chatId"])?;
+            ensure(p["chatId"].as_str().is_some_and(chat_id))?;
+        }
+        "agent.replies" => {
+            fields(p, &["scope", "delivery"])?;
+            ensure(
+                matches!(p["scope"].as_str(), Some("both" | "direct" | "mentioned"))
+                    && matches!(p["delivery"].as_str(), Some("review" | "auto")),
+            )?;
+        }
+        "agent.drafts" => {
+            fields(p, &["grantId", "modelFingerprint", "confirm"])?;
+            ensure(
+                p["confirm"] == true
+                    && p["grantId"].as_str().is_some_and(valid_id)
+                    && p["modelFingerprint"].as_str().is_some_and(|s| {
+                        s.len() == 64
+                            && s.bytes()
+                                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+                    }),
+            )?;
+        }
+        "agent.policy.save" => {
+            let a: AgentPolicy = decode(p)?;
+            ensure(a.chat_id.as_deref().is_some_and(chat_id))?;
+            ensure(
+                a.expires_at_ms > 0
+                    && valid_id(&a.read_grant_id)
+                    && a.actions.len() <= 7
+                    && a.actions.iter().all(|s| {
+                        [
+                            "reply",
+                            "search_documents",
+                            "create_tasks",
+                            "follow_up",
+                            "calendar_read",
+                            "calendar_create",
+                            "calendar_invite",
+                        ]
+                        .contains(&s.as_str())
+                    })
+                    && a.actions
+                        .iter()
+                        .collect::<std::collections::HashSet<_>>()
+                        .len()
+                        == a.actions.len()
+                    && a.document_ids.len() <= 10
+                    && a.document_ids.iter().all(|s| valid_id(s))
+                    && a.disclosure_document_ids.len() <= 10
+                    && a.disclosure_document_ids
+                        .iter()
+                        .all(|s| a.document_ids.contains(s))
+                    && a.document_sources.len() <= 10
+                    && a.document_sources.iter().all(|(id, s)| {
+                        a.document_ids.contains(id)
+                            && s.len() <= 2048
+                            && (document_source(id, s) || wiki_source(s))
+                    })
+                    && a.document_sources
+                        .values()
+                        .filter(|s| wiki_source(s))
+                        .count()
+                        <= 1
+                    && a.attendee_ids.len() <= 20
+                    && a.attendee_ids
+                        .iter()
+                        .all(|s| s.starts_with("ou_") && valid_id(s))
+                    && a.calendar_id.as_ref().is_none_or(|s| {
+                        !s.is_empty()
+                            && s.len() <= 256
+                            && s != "primary"
+                            && s.bytes()
+                                .all(|b| b.is_ascii_alphanumeric() || b"_-.@".contains(&b))
+                    }),
+            )?;
+            let _ = (a.enabled, a.model_consent);
+        }
+        "agent.policy.revoke" => {
+            fields(p, &["policyId"])?;
+            ensure(p["policyId"].as_str().is_some_and(valid_id))?;
+        }
+        "agent.takeover" => {
+            fields(p, &["chatId", "takenOver"])?;
+            ensure(p["chatId"].as_str().is_some_and(chat_id) && p["takenOver"].is_boolean())?;
+        }
+        "tasks.create" => {
+            fields(
+                p,
+                &[
+                    "chatId",
+                    "title",
+                    "instruction",
+                    "dueAtMs",
+                    "completionCriteria",
+                ],
+            )?;
+            ensure(
+                p["chatId"].as_str().is_some_and(chat_id)
+                    && text(&p["title"], 240)
+                    && text(&p["instruction"], 4000)
+                    && text(&p["completionCriteria"], 4000)
+                    && (p["dueAtMs"].is_null() || p["dueAtMs"].as_u64().is_some()),
+            )?;
+        }
+        "tasks.update" => {
+            fields(p, &["taskId", "title", "dueAtMs", "completionCriteria"])?;
+            ensure(
+                p["taskId"].as_str().is_some_and(valid_id)
+                    && text(&p["title"], 240)
+                    && text(&p["completionCriteria"], 4000)
+                    && (p["dueAtMs"].is_null() || p["dueAtMs"].as_u64().is_some()),
+            )?;
+        }
+        "tasks.control" => {
+            fields(p, &["taskId", "action"])?;
+            ensure(
+                p["taskId"].as_str().is_some_and(valid_id)
+                    && p["action"]
+                        .as_str()
+                        .is_some_and(|s| ["pause", "resume", "cancel", "complete"].contains(&s)),
+            )?;
+        }
+        "tasks.get" => {
+            fields(p, &["taskId"])?;
+            ensure(p["taskId"].as_str().is_some_and(valid_id))?;
+        }
+        "tasks.capture" => {
+            if let Some(title) = p.get("title") {
+                fields(p, &["chatId", "messageId", "title"])?;
+                ensure(text(title, 240))?;
+            } else {
+                fields(p, &["chatId", "messageId"])?;
+            }
+            ensure(
+                p["chatId"].as_str().is_some_and(chat_id)
+                    && p["messageId"]
+                        .as_str()
+                        .is_some_and(|v| v.starts_with("om_") && valid_id(v)),
+            )?;
+        }
+        "tasks.inbox" => {
+            fields(p, &["taskId", "version", "action", "note"])?;
+            ensure(
+                p["taskId"].as_str().is_some_and(valid_id)
+                    && p["version"].is_u64()
+                    && match p["action"].as_str() {
+                        Some("answer") => text(&p["note"], 1000),
+                        Some("save" | "dismiss" | "redraft") => p["note"] == "",
+                        _ => false,
+                    },
+            )?;
+        }
+        "tasks.work" | "tasks.list" | "memory.list" => {
+            let mut page = p.clone();
+            if let Some(section) = page.as_object_mut().and_then(|o| o.remove("section")) {
+                ensure(
+                    method == "memory.list"
+                        && matches!(section.as_str(), Some("proposals" | "samples")),
+                )?;
+            }
+            let p: Operations = decode(&page)?;
+            ensure(
+                p.limit.is_none_or(|v| (1..=100).contains(&v))
+                    && p.offset.is_none_or(|v| v <= 10000000),
+            )?;
+        }
+        "tasks.review" => {
+            fields(p, &["taskId", "confirm"])?;
+            ensure(p["taskId"].as_str().is_some_and(valid_id) && p["confirm"] == true)?;
+        }
+        "approvals.decide" => {
+            let mut base = p.clone();
+            if let Some(o) = base.as_object_mut() {
+                if let Some(body) = o.remove("replyText") {
+                    ensure(p["decision"] == "approve" && text(&body, 4000))?;
+                }
+                if let Some(review) = o.remove("review") {
+                    ensure(review.is_boolean() && p.get("replyText").is_some())?;
+                }
+            }
+            fields(&base, &["approvalId", "decision"])?;
+            ensure(
+                p["approvalId"].as_str().is_some_and(valid_id)
+                    && p["decision"]
+                        .as_str()
+                        .is_some_and(|s| ["approve", "reject"].contains(&s)),
+            )?;
+        }
+        "memory.save" => {
+            let mut q = p.clone();
+            if let Some(o) = q.as_object_mut() {
+                o.remove("memoryId");
+            }
+            if p.get("category").is_some() {
+                fields(
+                    &q,
+                    &[
+                        "chatId",
+                        "text",
+                        "category",
+                        "expiresAtMs",
+                        "allowedChatIds",
+                    ],
+                )?;
+                ensure(memory_category(&p["category"]))?;
+            } else {
+                fields(
+                    &q,
+                    &["chatId", "text", "kind", "expiresAtMs", "allowedChatIds"],
+                )?;
+                ensure(matches!(
+                    p["kind"].as_str(),
+                    Some("owner_preference" | "fact" | "relationship")
+                ))?;
+            }
+            ensure(
+                p.get("memoryId")
+                    .is_none_or(|s| s.as_str().is_some_and(valid_id))
+                    && p["chatId"].as_str().is_some_and(chat_id)
+                    && text(&p["text"], 2000)
+                    && (p["expiresAtMs"].is_null() || p["expiresAtMs"].as_u64().is_some())
+                    && ids(&p["allowedChatIds"], 50, chat_id),
+            )?;
+        }
+        "memory.delete" => {
+            fields(p, &["memoryId"])?;
+            ensure(p["memoryId"].as_str().is_some_and(valid_id))?;
+        }
+        _ => return Err(NativeError::new("unsupported", "当前客户端未开放此能力。")),
+    }
+    Ok(())
+}
+
+fn valid_id(value: &str) -> bool {
+    !value.is_empty()
+        && value.len() <= 160
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"_-.:".contains(&b))
+}
+fn chat_id(value: &str) -> bool {
+    value.starts_with("oc_") && valid_id(value)
+}
+fn ensure(ok: bool) -> NativeResult<()> {
+    if ok {
+        Ok(())
+    } else {
+        Err(NativeError::new(
+            "validation",
+            "请求超出当前客户端允许的范围。",
+        ))
+    }
+}
+
+pub fn validate_request(r: &ProductRequest) -> NativeResult<()> {
+    ensure(valid_id(&r.request_id))?;
+    match r.method.as_str() {
+        "update.check" => {
+            decode::<Empty>(&r.params)?;
+            return Ok(());
+        }
+        "update.cancel" => {
+            fields(&r.params, &["downloadId"])?;
+            return ensure(
+                r.params["downloadId"]
+                    .as_str()
+                    .is_some_and(|id| uuid::Uuid::parse_str(id).is_ok()),
+            );
+        }
+        "update.download" | "update.install" => {
+            fields(&r.params, &["version", "confirm"])?;
+            return ensure(
+                uuid::Uuid::parse_str(&r.request_id).is_ok()
+                    && r.params["confirm"] == true
+                    && r.params["version"]
+                        .as_str()
+                        .is_some_and(|s| crate::updates::version(s).is_ok()),
+            );
+        }
+        "snapshot"
+        | "connection.openBrowser"
+        | "connection.complete"
+        | "connection.confirmIdentity"
+        | "connection.cancel"
+        | "connection.disconnect"
+        | "data.deleteBodies"
+        | "model.delete" => {
+            decode::<Empty>(&r.params)?;
+        }
+        "connection.prepare" => {
+            let p: Prepare = decode(&r.params)?;
+            ensure(p.accept_independent_storage)?;
+        }
+        "connection.start" => {
+            let p: Start = decode(&r.params)?;
+            ensure(["create", "restore"].contains(&p.mode.as_str()))?;
+        }
+        "connection.archivePreparation" => {
+            let p: ArchivePreparation = decode(&r.params)?;
+            ensure(p.confirm && uuid::Uuid::parse_str(&p.attempt_id).is_ok())?;
+        }
+        "connection.authorizeTools" => {
+            fields(&r.params, &["capabilities", "confirm"])?;
+            ensure(
+                r.params["confirm"] == true
+                    && ids(&r.params["capabilities"], 6, |s| {
+                        [
+                            "documents",
+                            "wiki_nodes",
+                            "reply",
+                            "calendar_read",
+                            "calendar_create",
+                            "calendar_invite",
+                        ]
+                        .contains(&s)
+                    })
+                    && r.params["capabilities"]
+                        .as_array()
+                        .is_some_and(|a| !a.is_empty()),
+            )?;
+        }
+        "documents.resolveWiki" => {
+            fields(&r.params, &["sourceUrl", "confirm"])?;
+            ensure(
+                r.params["confirm"] == true
+                    && r.params["sourceUrl"].as_str().is_some_and(wiki_source),
+            )?;
+        }
+        "chats.discover" => {
+            let p: Discover = decode(&r.params)?;
+            ensure(r.params.get("recent").is_none() || p.recent)?;
+            ensure(
+                (["p2p", "group"].contains(&p.chat_type.as_str())
+                    || (p.recent && p.chat_type == "all"))
+                    && p.page_token
+                        .as_ref()
+                        .is_none_or(|v| !v.is_empty() && v.len() <= 4096),
+            )?;
+        }
+        "chats.update" => {
+            let p: ChatUpdate = decode(&r.params)?;
+            ensure(
+                r.params.get("processing").is_none()
+                    || (p.selected
+                        && p.decision == "allowed"
+                        && matches!(p.processing.as_deref(), Some("inherit" | "off"))),
+            )?;
+            ensure(
+                r.params.get("readMode").is_none()
+                    || matches!(p.read_mode.as_deref(), Some("inherit" | "off")),
+            )?;
+            ensure(
+                chat_id(&p.chat_id)
+                    && ["allowed", "denied", "revoked"].contains(&p.decision.as_str())
+                    && p.actions.keys().all(|k| {
+                        ["read_context", "search_documents", "reply", "create_tasks"]
+                            .contains(&k.as_str())
+                    }),
+            )?;
+            let _ = (p.selected, p.paused, p.marker, p.expires_at_ms);
+        }
+        "reading.inbox" => {
+            let p = &r.params;
+            if let Some(grant) = p.get("extendGrantId") {
+                fields(
+                    p,
+                    &["confirm", "drafts", "modelFingerprint", "extendGrantId"],
+                )?;
+                ensure(grant.as_str().is_some_and(valid_id) && p["drafts"] == false)?;
+            } else {
+                fields(p, &["confirm", "drafts", "modelFingerprint"])?;
+            }
+            ensure(p["confirm"] == true && p["drafts"].is_boolean())?;
+            ensure(if p["drafts"] == true {
+                p["modelFingerprint"].as_str().is_some_and(|s| {
+                    s.len() == 64
+                        && s.bytes()
+                            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+                })
+            } else {
+                p["modelFingerprint"].is_null()
+            })?;
+        }
+        "reading.grant" => {
+            let p: Grant = decode(&r.params)?;
+            ensure(match p.scope.as_deref() {
+                Some("chat") => p.chat_ids.len() == 1,
+                None => r.params.get("scope").is_none() && !p.chat_ids.is_empty(),
+                _ => false,
+            })?;
+            ensure(
+                p.chat_ids.len() <= 50
+                    && p.chat_ids.iter().all(|c| chat_id(c))
+                    && p.earliest_read_sec > 0
+                    && p.expires_at_ms > 0
+                    && (1..=1000).contains(&p.max_windows_per_chat)
+                    && (1..=1000).contains(&p.max_messages_per_window)
+                    && (1..=100).contains(&p.max_requests_per_window)
+                    && (1000..=86400000).contains(&p.min_interval_ms),
+            )?;
+        }
+        "reading.pause" => {
+            fields(&r.params, &["grantId", "paused"])?;
+            ensure(
+                r.params["grantId"].as_str().is_some_and(valid_id)
+                    && r.params["paused"].is_boolean(),
+            )?;
+        }
+        "reading.revoke" => {
+            let p: Revoke = decode(&r.params)?;
+            ensure(valid_id(&p.grant_id))?;
+        }
+        "reading.run" => {
+            let p: ReadRun = decode(&r.params)?;
+            ensure(valid_id(&p.grant_id) && chat_id(&p.chat_id))?;
+        }
+        "runtime.pause" => {
+            let p: Pause = decode(&r.params)?;
+            let _ = p.paused;
+        }
+        "preferences.save" => {
+            let p: Preferences = decode(&r.params)?;
+            ensure(["system", "light", "dark"].contains(&p.appearance.as_str()))?;
+            let _ = (p.default_marker, p.automatic_updates);
+        }
+        "data.messages" => {
+            let p: Messages = decode(&r.params)?;
+            ensure(
+                chat_id(&p.chat_id)
+                    && p.limit.is_none_or(|v| (1..=100).contains(&v))
+                    && p.offset.is_none_or(|v| v <= 10000000),
+            )?;
+        }
+        "data.operations" => {
+            let p: Operations = decode(&r.params)?;
+            ensure(
+                p.limit.is_none_or(|v| (1..=100).contains(&v))
+                    && p.offset.is_none_or(|v| v <= 10000000),
+            )?;
+        }
+        "data.clearConfiguration" | "data.eraseAll" => {
+            let p: Confirm = decode(&r.params)?;
+            ensure(
+                p.confirm
+                    == if r.method == "data.eraseAll" {
+                        "ERASE_ALL_LOCAL_DATA"
+                    } else {
+                        "CLEAR_LOCAL_CONFIGURATION"
+                    },
+            )?;
+        }
+        "model.save" => {
+            let p: ModelSave = decode(&r.params)?;
+            ensure(
+                (p.protocol == "openai-chat-completions" || p.protocol == "openai-responses")
+                    && crate::model::valid_model(&p.model)
+                    && p.models.valid()
+                    && !p.model.trim().is_empty()
+                    && p.model.len() <= 256
+                    && !p.model.chars().any(char::is_control)
+                    && p.endpoint.len() <= 2048
+                    && p.api_key.as_ref().is_none_or(|k| {
+                        !k.is_empty() && k.len() <= 8192 && !k.chars().any(char::is_control)
+                    }),
+            )?;
+        }
+        "model.test" => {
+            let p: ModelTest = decode(&r.params)?;
+            ensure(p.confirm_cost)?;
+        }
+        "model.credential.check" => {
+            ensure(r.params.is_object())?;
+            let p: ModelCredentialCheck = decode(&r.params)?;
+            ensure(
+                p.confirm_local_access
+                    && p.model_fingerprint.len() == 64
+                    && p.model_fingerprint
+                        .bytes()
+                        .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)),
+            )?;
+        }
+        "model.credential.cancel" => {
+            ensure(r.params.is_object())?;
+            let p: ModelCredentialCancel = decode(&r.params)?;
+            ensure(valid_id(&p.check_request_id))?;
+        }
+        "model.list" => {
+            ensure(r.params.is_object())?;
+            let p: ModelList = decode(&r.params)?;
+            if p.background {
+                ensure(p.endpoint.is_some() && p.model_fingerprint.is_some())?;
+            }
+            ensure(
+                match (&p.endpoint, &p.api_key, &p.model_fingerprint, &p.attempt_id) {
+                    (Some(e), Some(k), None, None) => {
+                        e.len() <= 2048 && crate::model::valid_key(k.as_bytes())
+                    }
+                    (_, None, Some(f), None) => {
+                        f.len() == 64
+                            && f.bytes().all(|b| b.is_ascii_hexdigit())
+                            && p.endpoint.is_none_or(|e| e.len() <= 2048)
+                    }
+                    (None, None, None, Some(id)) => uuid::Uuid::parse_str(id).is_ok(),
+                    _ => false,
+                },
+            )?;
+        }
+        "model.login.start" => {
+            let p: LoginStart = decode(&r.params)?;
+            ensure(r.params.is_object() && p.confirm_independent_login)?;
+        }
+        "model.login.status" | "model.login.open" | "model.login.cancel" => {
+            let p: LoginAttempt = decode(&r.params)?;
+            ensure(r.params.is_object() && uuid::Uuid::parse_str(&p.attempt_id).is_ok())?;
+        }
+        "model.saveChatGPT" => {
+            let p: PlanSave = decode(&r.params)?;
+            ensure(
+                r.params.is_object()
+                    && uuid::Uuid::parse_str(&p.catalog_id).is_ok()
+                    && p.models.valid()
+                    && crate::model::valid_model(&p.model),
+            )?;
+        }
+        method
+            if method.starts_with("agent.")
+                || method.starts_with("tasks.")
+                || method.starts_with("memory.")
+                || method == "approvals.decide" =>
+        {
+            validate_agent(method, &r.params)?
+        }
+        _ => return Err(NativeError::new("unsupported", "当前客户端未开放此能力。")),
+    }
+    if ![
+        "snapshot",
+        "model.credential.cancel",
+        "model.list",
+        "model.login.start",
+        "model.login.open",
+        "model.login.status",
+        "model.login.cancel",
+        "data.messages",
+        "data.operations",
+        "tasks.get",
+        "tasks.list",
+        "tasks.work",
+        "memory.list",
+    ]
+    .contains(&r.method.as_str())
+    {
+        ensure(r.expected_revision.is_some())?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn local_credential_check_requires_exact_consent_binding_and_scoped_cancel() {
+        let fingerprint = "a".repeat(64);
+        let good = json!({"modelFingerprint":fingerprint,"confirmLocalAccess":true});
+        assert!(validate_request(&request("model.credential.check", good.clone())).is_ok());
+        let mut no_revision = request("model.credential.check", good.clone());
+        no_revision.expected_revision = None;
+        assert!(validate_request(&no_revision).is_err());
+        for bad in [
+            json!(null),
+            json!([]),
+            json!([fingerprint, true]),
+            json!({"modelFingerprint":fingerprint,"confirmLocalAccess":false}),
+            json!({"modelFingerprint":"not-a-fingerprint","confirmLocalAccess":true}),
+            json!({"modelFingerprint":"A".repeat(64),"confirmLocalAccess":true}),
+            json!({"modelFingerprint":fingerprint,"confirmLocalAccess":true,"apiKey":"CANARY"}),
+            json!({"modelFingerprint":fingerprint,"confirmLocalAccess":true,"timeoutMs":1}),
+            json!({"modelFingerprint":fingerprint,"confirmLocalAccess":true,"service":"CANARY"}),
+        ] {
+            assert!(validate_request(&request("model.credential.check", bad)).is_err());
+        }
+        let mut cancel = request(
+            "model.credential.cancel",
+            json!({"checkRequestId":"synthetic-check"}),
+        );
+        cancel.expected_revision = None;
+        assert!(validate_request(&cancel).is_ok());
+        for bad in [
+            json!([]),
+            json!(["synthetic-check"]),
+            json!({}),
+            json!({"checkRequestId":""}),
+            json!({"checkRequestId":"synthetic-check","callId":"production-call"}),
+            json!({"checkRequestId":"synthetic-check","all":true}),
+        ] {
+            cancel.params = bad;
+            assert!(validate_request(&cancel).is_err());
+        }
+    }
+    #[test]
+    fn removed_auth_diagnostics_is_unavailable_with_or_without_revision() {
+        let mut read = request("connection.authDiagnostics", json!({}));
+        assert!(validate_request(&read).is_err());
+        read.expected_revision = None;
+        assert!(validate_request(&read).is_err());
+        for invalid in [
+            json!(null),
+            json!([]),
+            json!({"attemptId":"fixture"}),
+            json!({"url":"https://example.test/private?code=SECRET"}),
+            json!({"path":"/private"}),
+            json!({"purpose":"codex"}),
+            json!({"clear":true}),
+            json!({"refresh":true}),
+        ] {
+            read.params = invalid;
+            assert!(validate_request(&read).is_err());
+        }
+    }
+    #[test]
+    fn preparation_archive_requires_an_exact_attempt_explicit_consent_and_revision() {
+        let params = json!({"attemptId":uuid::Uuid::new_v4().to_string(),"confirm":true});
+        assert!(
+            validate_request(&request("connection.archivePreparation", params.clone())).is_ok()
+        );
+        let mut no_revision = request("connection.archivePreparation", params.clone());
+        no_revision.expected_revision = None;
+        assert!(validate_request(&no_revision).is_err());
+        for invalid in [
+            json!({"attemptId":"not-a-uuid","confirm":true}),
+            json!({"attemptId":params["attemptId"],"confirm":false}),
+            json!({"attemptId":params["attemptId"]}),
+            json!({"attemptId":params["attemptId"],"confirm":true,"deleteCredentials":true}),
+            json!({"attemptId":params["attemptId"],"confirm":true,"startNew":true}),
+        ] {
+            assert!(validate_request(&request("connection.archivePreparation", invalid)).is_err());
+        }
+    }
+    #[test]
+    fn retired_cli_is_closed_and_catalog_uses_exactly_one_source() {
+        for method in [
+            "model.codex.detect",
+            "model.codex.inspect",
+            "model.saveCodex",
+            "model.codex.login.start",
+        ] {
+            assert!(validate_request(&request(method, json!({}))).is_err());
+        }
+        let good = json!({"endpoint":"https://fixture.invalid/v1","apiKey":"only-a-fixture"});
+        assert!(validate_request(&request("model.list", good.clone())).is_ok());
+        let mut bg = json!({"background":true, "modelFingerprint":"a".repeat(64)});
+        assert!(validate_request(&request("model.list", bg.clone())).is_err());
+        bg["endpoint"] = good["endpoint"].clone();
+        assert!(validate_request(&request("model.list", bg.clone())).is_ok());
+        bg["apiKey"] = good["apiKey"].clone();
+        assert!(validate_request(&request("model.list", bg)).is_err());
+        for extra in ["url", "modelFingerprint", "attemptId", "args", "token"] {
+            let mut bad = good.clone();
+            bad[extra] = json!("fake");
+            assert!(validate_request(&request("model.list", bad)).is_err());
+        }
+        for bad in [
+            json!({}),
+            json!({"modelFingerprint":"incomplete"}),
+            json!({"endpoint":"https://fixture.invalid/v1"}),
+        ] {
+            assert!(validate_request(&request("model.list", bad)).is_err());
+        }
+    }
+    #[test]
+    fn independent_connection_and_browser_login_never_accept_shared_storage_or_external_inputs() {
+        assert!(
+            validate_request(&request(
+                "connection.prepare",
+                json!({"acceptIndependentStorage":true})
+            ))
+            .is_ok()
+        );
+        for params in [
+            json!({"acceptSharedStorage":true}),
+            json!({"acceptIndependentStorage":false}),
+            json!({"acceptIndependentStorage":true,"path":"/tmp/host"}),
+        ] {
+            assert!(validate_request(&request("connection.prepare", params)).is_err());
+        }
+        let valid = json!({"confirmIndependentLogin":true});
+        assert!(validate_request(&request("model.login.start", valid.clone())).is_ok());
+        for extra in ["path", "url", "args", "token", "HOME", "CODEX_HOME"] {
+            let mut invalid = valid.clone();
+            invalid[extra] = json!("forbidden");
+            assert!(validate_request(&request("model.login.start", invalid)).is_err());
+        }
+        let attempt = uuid::Uuid::new_v4().to_string();
+        for method in [
+            "model.login.status",
+            "model.login.open",
+            "model.login.cancel",
+        ] {
+            assert!(validate_request(&request(method, json!({"attemptId":attempt}))).is_ok());
+            assert!(validate_request(&request(method, json!({"attemptId":"not-a-uuid"}))).is_err());
+            assert!(
+                validate_request(&request(
+                    method,
+                    json!({"attemptId":attempt,"url":"https://untrusted.invalid"})
+                ))
+                .is_err()
+            );
+        }
+    }
+    fn request(method: &str, params: Value) -> ProductRequest {
+        ProductRequest {
+            request_id: "test-1".into(),
+            method: method.into(),
+            params,
+            expected_revision: Some(1),
+        }
+    }
+    fn policy_fixture() -> Value {
+        json!({"chatId":"oc_fixture","enabled":true,"expiresAtMs":1800000000000u64,"readGrantId":"grant-1","modelConsent":true,"actions":["reply","search_documents"],"documentIds":["docFixture"],"documentSources":{"docFixture":"https://fixture.feishu.cn/docx/docFixture"},"disclosureDocumentIds":["docFixture"],"calendarId":null,"attendeeIds":[]})
+    }
+    #[test]
+    fn reply_review_and_conversation_activity_reject_forged_fields() {
+        let valid =
+            |method: &str, params: Value| validate_request(&request(method, params)).is_ok();
+        assert!(valid(
+            "reading.inbox",
+            json!({"confirm":true,"drafts":false,"modelFingerprint":null})
+        ));
+        assert!(valid(
+            "reading.pause",
+            json!({"grantId":"read-1","paused":true})
+        ));
+        assert!(valid(
+            "reading.pause",
+            json!({"grantId":"read-1","paused":false})
+        ));
+        assert!(!valid("reading.pause", json!({"grantId":"","paused":true})));
+        assert!(!valid(
+            "reading.pause",
+            json!({"grantId":"read-1","paused":"true"})
+        ));
+        assert!(!valid(
+            "reading.pause",
+            json!({"grantId":"read-1","paused":false,"drafts":true})
+        ));
+        assert!(valid(
+            "reading.inbox",
+            json!({"confirm":true,"drafts":false,"modelFingerprint":null,"extendGrantId":"read-1"})
+        ));
+        assert!(!valid(
+            "reading.inbox",
+            json!({"confirm":true,"drafts":true,"modelFingerprint":"b".repeat(64),"extendGrantId":"read-1"})
+        ));
+        assert!(!valid(
+            "reading.inbox",
+            json!({"confirm":true,"drafts":false,"modelFingerprint":null,"extendGrantId":""})
+        ));
+        assert!(valid(
+            "reading.inbox",
+            json!({"confirm":true,"drafts":true,"modelFingerprint":"b".repeat(64)})
+        ));
+        assert!(!valid(
+            "reading.inbox",
+            json!({"confirm":false,"drafts":true,"modelFingerprint":"a".repeat(64)})
+        ));
+        assert!(!valid(
+            "reading.inbox",
+            json!({"confirm":true,"drafts":true,"modelFingerprint":null})
+        ));
+        assert!(!valid(
+            "reading.inbox",
+            json!({"confirm":true,"drafts":false,"modelFingerprint":null,"earliestReadSec":1})
+        ));
+        assert!(valid(
+            "chats.discover",
+            json!({"chatType":"group","recent":true})
+        ));
+        assert!(valid(
+            "chats.discover",
+            json!({"chatType":"all","recent":true})
+        ));
+        assert!(!valid("chats.discover", json!({"chatType":"all"})));
+        assert!(!valid(
+            "chats.discover",
+            json!({"chatType":"group","recent":"yes"})
+        ));
+        assert!(!valid(
+            "chats.seen",
+            json!({"chatId":"oc_x","activityId":"event-1"})
+        ));
+        assert!(!valid("app.quit", json!({})));
+        assert!(valid(
+            "tasks.capture",
+            json!({"chatId":"oc_work","messageId":"om_incoming","title":"约时间"})
+        ));
+        assert!(!valid(
+            "tasks.capture",
+            json!({"chatId":"oc_work","messageId":"om_incoming","title":""})
+        ));
+        assert!(valid(
+            "tasks.inbox",
+            json!({"taskId":"work1","version":2,"action":"redraft","note":""})
+        ));
+        assert!(!valid(
+            "tasks.inbox",
+            json!({"taskId":"work1","version":2,"action":"redraft","note":"send"})
+        ));
+        assert!(valid(
+            "tasks.capture",
+            json!({"chatId":"oc_work","messageId":"om_incoming"})
+        ));
+        assert!(!valid(
+            "tasks.capture",
+            json!({"chatId":"oc_work","messageId":"om_incoming","text":"forged"})
+        ));
+        assert!(valid(
+            "tasks.inbox",
+            json!({"taskId":"work1","version":2,"action":"answer","note":"先确认"})
+        ));
+        assert!(!valid(
+            "tasks.inbox",
+            json!({"taskId":"work1","version":2,"action":"send","note":"草稿"})
+        ));
+        let options =
+            json!({"enabled":true,"hour":22,"weekDay":0,"modelFingerprint":"d".repeat(64)});
+        assert!(valid(
+            "agent.learnNow",
+            json!({"modelFingerprint":"a".repeat(64)})
+        ));
+        assert!(!valid(
+            "agent.learnNow",
+            json!({"modelFingerprint":"a".repeat(64),"force":true})
+        ));
+        assert!(!valid("agent.learnNow", json!({})));
+        assert!(valid("agent.learning", options.clone()));
+        for category in ["knowledge", "experience", "habit", "style"] {
+            assert!(valid(
+                "memory.save",
+                json!({"category":category,"text":"内容","chatId":"oc_test","allowedChatIds":[],"expiresAtMs":null})
+            ));
+            assert!(valid(
+                "memory.manage",
+                json!({"memoryId":"note1","action":"confirm","category":category,"text":"内容"})
+            ));
+        }
+        assert!(valid(
+            "memory.manage",
+            json!({"memoryId":"note1","action":"dismiss"})
+        ));
+        assert!(!valid(
+            "memory.manage",
+            json!({"memoryId":"note1","action":"global","category":"style","text":"内容"})
+        ));
+        assert!(!valid(
+            "memory.manage",
+            json!({"memoryId":"note1","action":"confirm","category":"other","text":"内容"})
+        ));
+        for section in ["samples", "proposals"] {
+            assert!(valid("memory.list", json!({"section":section,"limit":20})));
+            assert!(!valid("tasks.list", json!({"section":section,"limit":20})));
+        }
+        for (key, value) in [
+            ("hour", json!(24)),
+            ("weekDay", json!(-1)),
+            ("monthDay", json!(1)),
+            ("limit", json!(5)),
+            ("secret", json!(true)),
+        ] {
+            let mut invalid = options.clone();
+            invalid[key] = value;
+            assert!(!valid("agent.learning", invalid));
+        }
+        assert!(valid("tasks.review", json!({"taskId":"t1","confirm":true})));
+        assert!(!valid(
+            "tasks.review",
+            json!({"taskId":"t1","confirm":true,"actual":"invented"})
+        ));
+        let approved =
+            json!({"approvalId":"a1","decision":"approve","replyText":"修改稿","review":true});
+        assert!(valid("approvals.decide", approved.clone()));
+        for (key, value) in [
+            ("decision", json!("reject")),
+            ("chatId", json!("oc_new")),
+            ("replyText", json!(" ")),
+            ("review", json!("auto")),
+        ] {
+            let mut changed = approved.clone();
+            changed[key] = value;
+            assert!(!valid("approvals.decide", changed));
+        }
+    }
+    #[test]
+    fn reply_settings_do_not_grant_more_actions_or_start_processing() {
+        let valid = |m: &str, p: Value| validate_request(&request(m, p)).is_ok();
+        for scope in ["both", "direct", "mentioned"] {
+            for delivery in ["review", "auto"] {
+                assert!(valid(
+                    "agent.replies",
+                    json!({"scope":scope, "delivery":delivery})
+                ));
+            }
+        }
+        assert!(!valid(
+            "agent.replies",
+            json!({"scope":"group", "delivery":"review"})
+        ));
+        assert!(!valid(
+            "agent.replies",
+            json!({"scope":"both", "delivery":"other"})
+        ));
+        assert!(!valid(
+            "agent.replies",
+            json!({"scope":"both", "delivery":"auto", "enabled":true})
+        ));
+        assert!(valid(
+            "agent.drafts",
+            json!({"grantId":"read1","modelFingerprint":"b".repeat(64),"confirm":true})
+        ));
+        assert!(!valid(
+            "agent.drafts",
+            json!({"grantId":"read1","modelFingerprint":"b".repeat(64),"confirm":false})
+        ));
+        assert!(!valid(
+            "agent.drafts",
+            json!({"grantId":"read1","modelFingerprint":"","confirm":true})
+        ));
+    }
+    #[test]
+    fn global_and_individual_scopes_are_explicit_and_disjoint() {
+        let mut g = json!({"chatIds":[],"earliestReadSec":1,"expiresAtMs":2,"maxWindowsPerChat":2,"maxMessagesPerWindow":1,"maxRequestsPerWindow":1,"minIntervalMs":1000});
+        let valid = |p: &Value| validate_request(&request("reading.grant", p.clone())).is_ok();
+        assert!(!valid(&g));
+        g["scope"] = json!("global");
+        assert!(!valid(&g));
+        g["chatIds"] = json!(["oc_x"]);
+        assert!(!valid(&g));
+        g["scope"] = json!("chat");
+        assert!(valid(&g));
+        g["chatIds"] = json!(["oc_x", "oc_y"]);
+        assert!(!valid(&g));
+        let mut p = policy_fixture();
+        assert!(validate_request(&request("agent.policy.default", p.clone())).is_err());
+        p.as_object_mut().unwrap().remove("chatId");
+        assert!(validate_request(&request("agent.policy.default", p.clone())).is_err());
+        assert!(validate_request(&request("agent.policy.save", p.clone())).is_err());
+        p["actions"] = json!(["admin"]);
+        assert!(validate_request(&request("agent.policy.default", p)).is_err());
+        assert!(
+            validate_request(&request("agent.policy.inherit", json!({"chatId":"oc_x"}))).is_ok()
+        );
+        assert!(validate_request(&request("agent.policy.inherit", json!({"chatId":"*"}))).is_err());
+    }
+    #[test]
+    fn retired_policy_limits_cannot_be_set_or_sent_to_the_worker() {
+        let mut policy = policy_fixture();
+        assert!(validate_request(&request("agent.policy.save", policy.clone())).is_ok());
+        let limits = json!({"maxTaskModelCalls": 1, "maxTokens": 2048});
+        policy["budget"] = limits.clone();
+        assert!(validate_request(&request("agent.policy.save", policy)).is_err());
+        assert!(validate_request(&request("agent.budget.save", json!({"budget":limits}))).is_err());
+    }
+    #[test]
+    fn wiki_resolution_requires_canonical_owner_source_consent_and_cas() {
+        for source in [
+            "https://feishu.cn/wiki/WikiNode1".to_owned(),
+            "https://fixture.feishu.cn/wiki/WikiNode1".to_owned(),
+            format!("https://fixture.feishu.cn/wiki/{}", "A".repeat(128)),
+        ] {
+            let mut r = request(
+                "documents.resolveWiki",
+                json!({"sourceUrl":source,"confirm":true}),
+            );
+            assert!(validate_request(&r).is_ok(), "{source}");
+            r.expected_revision = None;
+            assert!(validate_request(&r).is_err());
+        }
+        for source in [
+            "http://fixture.feishu.cn/wiki/WikiNode1",
+            "https://fixture.feishu.cn.evil.test/wiki/WikiNode1",
+            "https://evilfeishu.cn/wiki/WikiNode1",
+            "https://user:pass@fixture.feishu.cn/wiki/WikiNode1",
+            "https://@fixture.feishu.cn/wiki/WikiNode1",
+            "https://fixture.feishu.cn:443/wiki/WikiNode1",
+            "https://fixture.feishu.cn:444/wiki/WikiNode1",
+            "https://fixture.feishu.cn/wiki/WikiNode1?from=other",
+            "https://fixture.feishu.cn/wiki/WikiNode1#fragment",
+            "https://fixture.feishu.cn/docx/docFixture",
+            "https://fixture.feishu.cn/wiki/short",
+            "https://fixture.feishu.cn/wiki/WikiNode1/child",
+            "https://fixture.feishu.cn/wiki/WikiNode1/",
+            "https://fixture.feishu.cn/wiki/%57ikiNode1",
+            "https://fixture.feishu.cn/other/../wiki/WikiNode1",
+            "HTTPS://fixture.feishu.cn/wiki/WikiNode1",
+            "https://FIXTURE.feishu.cn/wiki/WikiNode1",
+            " https://fixture.feishu.cn/wiki/WikiNode1",
+            "https://fixture.feishu.cn/wiki/WikiNode1\n",
+        ] {
+            assert!(
+                validate_request(&request(
+                    "documents.resolveWiki",
+                    json!({"sourceUrl":source,"confirm":true})
+                ))
+                .is_err(),
+                "{source}"
+            );
+        }
+        assert!(validate_request(&request("documents.resolveWiki", json!({"sourceUrl":format!("https://fixture.feishu.cn/wiki/{}", "A".repeat(129)),"confirm":true}))).is_err());
+        for params in [
+            json!({"sourceUrl":"https://fixture.feishu.cn/wiki/WikiNode1","confirm":false}),
+            json!({"sourceUrl":"https://fixture.feishu.cn/wiki/WikiNode1","confirm":"true"}),
+            json!({"sourceUrl":"https://fixture.feishu.cn/wiki/WikiNode1"}),
+            json!({"sourceUrl":null,"confirm":true}),
+            json!({"sourceUrl":"https://fixture.feishu.cn/wiki/WikiNode1","confirm":true,"token":"another"}),
+            json!({"sourceUrl":"https://fixture.feishu.cn/wiki/WikiNode1","confirm":true,"url":"https://evil.test"}),
+        ] {
+            assert!(validate_request(&request("documents.resolveWiki", params)).is_err());
+        }
+        assert!(
+            validate_request(&request(
+                "documents.resolveAny",
+                json!({"sourceUrl":"https://fixture.feishu.cn/wiki/WikiNode1","confirm":true})
+            ))
+            .is_err()
+        );
+    }
+    #[test]
+    fn wiki_policy_keeps_docx_ids_and_allows_only_one_wiki_among_ten_sources() {
+        let mut policy = policy_fixture();
+        policy["documentSources"]["docFixture"] = json!("https://fixture.feishu.cn/wiki/WikiNode1");
+        assert!(validate_request(&request("agent.policy.save", policy.clone())).is_ok());
+        let mut two = policy.clone();
+        two["documentIds"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!("docOther2"));
+        two["documentSources"]["docOther2"] = json!("https://fixture.feishu.cn/wiki/WikiNode2");
+        assert!(validate_request(&request("agent.policy.save", two)).is_err());
+        for source in [
+            "https://fixture.feishu.cn/wiki/WikiNode1?hidden=1",
+            "https://fixture.feishu.cn.evil.test/wiki/WikiNode1",
+            "https://fixture.feishu.cn:443/wiki/WikiNode1",
+        ] {
+            let mut bad = policy.clone();
+            bad["documentSources"]["docFixture"] = json!(source);
+            assert!(validate_request(&request("agent.policy.save", bad)).is_err());
+        }
+        let ids = (0..10)
+            .map(|n| format!("docFixture{n}"))
+            .collect::<Vec<_>>();
+        policy["documentIds"] = json!(ids);
+        policy["disclosureDocumentIds"] = json!([]);
+        policy["documentSources"] = json!({});
+        for (n, id) in ids.iter().enumerate() {
+            policy["documentSources"][id] = if n == 0 {
+                json!("https://fixture.feishu.cn/wiki/WikiNode1")
+            } else {
+                json!(format!("https://fixture.feishu.cn/docx/{id}"))
+            };
+        }
+        assert!(validate_request(&request("agent.policy.save", policy.clone())).is_ok());
+        policy["documentIds"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!("docFixture10"));
+        policy["documentSources"]["docFixture10"] =
+            json!("https://fixture.feishu.cn/docx/docFixture10");
+        assert!(validate_request(&request("agent.policy.save", policy)).is_err());
+    }
+    #[test]
+    fn rejects_arbitrary_commands_and_internal_capabilities() {
+        for m in [
+            "shell",
+            "api",
+            "sendText",
+            "runtime.shutdown",
+            "native.bump",
+            "runtime.sleep",
+        ] {
+            assert!(validate_request(&request(m, json!({}))).is_err());
+        }
+    }
+    #[test]
+    fn rejects_extra_fields_and_permission_injection() {
+        assert!(
+            validate_request(&request(
+                "connection.openBrowser",
+                json!({"url":"https://evil.test"})
+            ))
+            .is_err()
+        );
+        assert!(validate_request(&request("chats.update",json!({"chatId":"oc_x","selected":true,"paused":false,"marker":false,"actions":{"admin":true},"decision":"allowed","expiresAtMs":null}))).is_err());
+    }
+    #[test]
+    fn requires_exact_cost_consent_and_revisions() {
+        assert!(validate_request(&request("model.test", json!({"confirmCost":false}))).is_err());
+        let mut r = request("model.delete", json!({}));
+        r.expected_revision = None;
+        assert!(validate_request(&r).is_err());
+    }
+    #[test]
+    fn invalid_types_and_unbounded_reading_are_rejected() {
+        assert!(validate_request(&request("runtime.pause", json!({"paused":"yes"}))).is_err());
+        assert!(validate_request(&request("reading.grant",json!({"chatIds":["oc_x"],"earliestReadSec":1,"expiresAtMs":2,"maxWindowsPerChat":999999,"maxMessagesPerWindow":1,"maxRequestsPerWindow":1,"minIntervalMs":1000}))).is_err());
+    }
+    #[test]
+    fn phase_three_policy_requires_exact_owner_document_sources_and_no_unknown_fields() {
+        let policy = policy_fixture();
+        assert!(validate_request(&request("agent.policy.save", policy.clone())).is_ok());
+        for source in [
+            "https://fixture.feishu.cn.evil.example/docx/docFixture",
+            "http://fixture.feishu.cn/docx/docFixture",
+            "https://user:pass@fixture.feishu.cn/docx/docFixture",
+            "https://fixture.feishu.cn/docx/another",
+            "https://fixture.feishu.cn/docx/docFixture?token=hidden",
+        ] {
+            let mut p = policy.clone();
+            p["documentSources"]["docFixture"] = json!(source);
+            assert!(validate_request(&request("agent.policy.save", p)).is_err());
+        }
+        let mut p = policy.clone();
+        p["budget"]["maxWrites"] = json!(101);
+        assert!(validate_request(&request("agent.policy.save", p)).is_err());
+        let mut p = policy;
+        p["approvedBy"] = json!("user");
+        assert!(validate_request(&request("agent.policy.save", p)).is_err());
+        for method in [
+            "native.modelChanged",
+            "model.infer",
+            "agent.shell",
+            "agent.tick",
+        ] {
+            assert!(validate_request(&request(method, json!({}))).is_err());
+        }
+    }
+    #[test]
+    fn task_memory_and_approval_ipc_rejects_changed_target_or_hidden_fields() {
+        let mut r = request("tasks.get", json!({"taskId":"task-1"}));
+        r.expected_revision = None;
+        assert!(validate_request(&r).is_ok());
+        assert!(validate_request(&request("approvals.decide",json!({"approvalId":"approval-1","decision":"approve","arguments":{"chatId":"oc_other"}}))).is_err());
+        assert!(validate_request(&request("memory.save",json!({"chatId":"oc_fixture","text":"Owner preference","kind":"owner_preference","expiresAtMs":null,"allowedChatIds":["oc_fixture"],"trust":"owner"}))).is_err());
+        assert!(validate_request(&request("tasks.create",json!({"chatId":"oc_fixture","title":"Task","instruction":"Follow up","dueAtMs":null,"completionCriteria":"Owner confirms"}))).is_ok());
+        assert!(
+            validate_request(&request(
+                "tasks.control",
+                json!({"taskId":"task-1","action":"resume","bypassPermission":true})
+            ))
+            .is_err()
+        );
+    }
+    #[test]
+    fn tool_authorization_is_explicit_capabilities_without_arbitrary_scopes() {
+        assert!(
+            validate_request(&request(
+                "connection.authorizeTools",
+                json!({"capabilities":["documents","calendar_read"],"confirm":true})
+            ))
+            .is_ok()
+        );
+        for capabilities in [
+            json!(["wiki_nodes"]),
+            json!([
+                "documents",
+                "wiki_nodes",
+                "reply",
+                "calendar_read",
+                "calendar_create",
+                "calendar_invite"
+            ]),
+        ] {
+            assert!(
+                validate_request(&request(
+                    "connection.authorizeTools",
+                    json!({"capabilities":capabilities,"confirm":true})
+                ))
+                .is_ok()
+            );
+        }
+        for p in [
+            json!({"capabilities":[],"confirm":true}),
+            json!({"capabilities":["documents","documents"],"confirm":true}),
+            json!({"capabilities":["documents"],"confirm":false}),
+            json!({"capabilities":["admin"],"confirm":true}),
+            json!({"capabilities":["documents"],"confirm":true,"scopes":["*"]}),
+            json!({"capabilities":["wiki_nodes","wiki_nodes"],"confirm":true}),
+            json!({"capabilities":["documents","wiki_nodes","reply","calendar_read","calendar_create","calendar_invite","admin"],"confirm":true}),
+        ] {
+            assert!(validate_request(&request("connection.authorizeTools", p)).is_err());
+        }
+    }
+    #[test]
+    fn paged_task_and_memory_views_are_read_only_and_bounded() {
+        for m in ["tasks.work", "tasks.list", "memory.list"] {
+            let mut r = request(m, json!({"offset":100,"limit":100}));
+            r.expected_revision = None;
+            assert!(validate_request(&r).is_ok());
+            r.params = json!({});
+            assert!(validate_request(&r).is_ok());
+            for p in [
+                json!({"limit":0}),
+                json!({"limit":101}),
+                json!({"offset":10000001}),
+                json!({"offset":-1}),
+                json!({"accountKey":"other"}),
+            ] {
+                r.params = p;
+                assert!(validate_request(&r).is_err());
+            }
+        }
+    }
+}

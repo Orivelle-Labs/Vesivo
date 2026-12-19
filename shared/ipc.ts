@@ -1,0 +1,101 @@
+/** Product-only IPC v2. A renderer cannot supply a command, executable path, URL to open, or API route. */
+import type { AgentSnapshot, AgentPolicyInput, MemoryCategory, ReplySettings } from './agent';
+export type ErrorKind = 'validation'|'conflict'|'permission'|'auth'|'network'|'protocol'|'process'|'rate_limit'|'storage'|'unsupported'|'unknown';
+export type Appearance = 'system'|'light'|'dark';
+export interface Chat {muted?:boolean;lastMessageAtMs?:number;activity?:{id:string;kind:'discovered'|'message';atMs:number;preview?:string;messageId?:string;mentionedMe?:boolean;senderName?:string};readMode?:'inherit'|'custom'|'off';chatId:string;chatType:'p2p'|'group';chatMode:string;name:string;selectable:boolean;unsupportedReason?:string;selected:boolean;paused:boolean;takenOver?:boolean;marker:boolean;actions:Record<string,boolean>;permissionRevision:number;decision:'allowed'|'denied'|'revoked'|'expired';expiresAtMs:number|null}
+export interface Connection {assetState:'verified'|'blocked';configState:string;oauthState:string;identityState:string;sessionId:string|null;attemptId:string|null;displayName:string|null;accountAlias:string|null;scopeGranted:string[];scopeMissing:string[];refresh:{issued:boolean;expiresAt:string|null;status:string;accessExpiresAt?:string|null;tokenType?:string|null;dpopKeyStatus?:string|null;dpopKeyProvider?:string|null;dpopKeySecurityLevel?:string|null};readReady:boolean;sendAvailable:boolean;reason:string|null;canOpenBrowser:boolean;sharedStorageAccepted:boolean;profile:'vesivo-owned-v1'|'reconnect-required';independentStorageAccepted:boolean}
+export interface ReadGrant {collectionPaused?:boolean;automatic?:boolean;scope?:'global'|'chat';grantId:string;revision:number;accountAlias:string;chatIds:string[];earliestReadSec:number;approvedAtMs:number;expiresAtMs:number|null;maxWindowsPerChat:number|null;maxMessagesPerWindow:number;maxRequestsPerWindow:number;minIntervalMs:number;decision:string;usage:{chatId:string;windowsUsed:number;requestsUsed:number;lastStartedAtMs:number|null}[]}
+export type ModelRoutes = Partial<Record<'reply'|'task'|'review'|'learning',string>>;
+interface ModelBase {models?:ModelRoutes;model:string;fingerprint:string;ready:boolean;hardOutputTokenLimit:boolean;requiresReportedUsage:boolean}
+export interface ApiModelConfig extends ModelBase {protocol:'openai-chat-completions'|'openai-responses'|'chatgpt'|'codex-cli';endpoint:string;keyConfigured:boolean;keyHint:string|null}
+export type ApiCredentialCheckReason = 'timeout'|'stopped'|'item_not_found'|'user_cancelled'|'interaction_not_allowed'|'auth_failed'|'unavailable'|'configuration_changed'|'job_failed';
+/** Local readability only; never carries a credential or proves service authentication. */
+export type ApiCredentialCheckResult = {status:'readable'}|{status:'unconfirmed';reason:ApiCredentialCheckReason};
+export type ApiCredentialCancelResult = {status:'stopping'|'not_active'};
+export interface ModelLoginAttempt {attemptId:string;status:'waiting'|'complete'|'canceled'|'failed'|'expired';expiresAtMs:number;canOpen:boolean;reason:string|null}
+export interface ExternalProfileStatus {profile:'vesivo-owned-v1';state:'ready'|'blocked'}
+/** Read-only marker for retired configurations. No executable or login details cross IPC. */
+export type ModelConfig = ApiModelConfig | (ModelBase & {protocol:'codex-app-server';ready:false});
+export type TrafficBucket = {p2p:number; group:number; mentions:number};
+export type IncomingTraffic = {
+ days: (TrafficBucket & {start:number})[]; hours: TrafficBucket[];
+ activeToday:number; activeWeek:number;
+};
+export interface ClientSnapshot {schemaVersion:2;revision:number;phase:3;autonomousEnabled:boolean;writesEnabled:boolean;runtime:{inbox?:{nextPageToken?:string;lastReadMs:number|null;lastDiscoveryMs:number|null;error:string|null;recentIds:string[]};status:string;paused:boolean;sleeping:boolean;activeReads:number;nodeVersion:string;cliVersion:string;externalProfile:ExternalProfileStatus};connection:Connection;chats:Chat[];readGrants:ReadGrant[];preferences:{appearance:Appearance;defaultMarker:boolean;automaticUpdates?:boolean};data:{traffic?:IncomingTraffic;messageCount:number;bodyCount:number;operationCount:number;unknownCount:number;taskCount:number;workCount?:number;memoryCount:number;proposalCount?:number};model:ModelConfig|null;agent:AgentSnapshot}
+export interface MessageView {senderName?:string;mentionedMe?:boolean;deleted?:boolean;messageId:string;chatId:string;createTimeMs:number;msgType:string;text?:string;baseline:boolean;source:string;eligibleForReply:boolean;bodyDeleted?:boolean}
+export interface WikiDocumentResolution {documentId:string;sourceUrl:string;sourceType:'wiki';nodeToken:string;title:string}
+export interface MethodMap {
+  'update.check': Record<string,never>;
+  'update.download': {version:string; confirm:true};
+  'update.cancel': {downloadId:string};
+  'update.install': {version:string; confirm:true};
+  'snapshot': Record<string,never>;
+  'connection.prepare': {acceptIndependentStorage:true};
+  'connection.start': {mode:'create'|'restore'};
+  /** Local-only retirement of this stopped, incomplete preparation; never starts another attempt. */
+  'connection.archivePreparation': {attemptId:string;confirm:true};
+  'connection.authorizeTools': {capabilities:('documents'|'wiki_nodes'|'reply'|'calendar_read'|'calendar_create'|'calendar_invite')[];confirm:true};
+  'connection.openBrowser': Record<string,never>;
+  /** Read the current Feishu attempt's native in-memory rejection classifications; no SDK or network call. */
+  'connection.complete': Record<string,never>;
+  'connection.confirmIdentity': Record<string,never>;
+  'connection.cancel': Record<string,never>;
+  'connection.disconnect': Record<string,never>;
+  'chats.discover': {chatType:'p2p'|'group';pageToken?:string;recent?:true} | {chatType:'all';pageToken?:string;recent:true};
+  'chats.update': {processing?:'inherit'|'off';readMode?:'inherit'|'off';chatId:string;selected:boolean;paused:boolean;marker:boolean;actions:Record<string,boolean>;decision:'allowed'|'denied'|'revoked';expiresAtMs:number|null};
+  'documents.resolveWiki': {sourceUrl:string;confirm:true};
+  'reading.inbox': {confirm:true;drafts:boolean;modelFingerprint:string|null;extendGrantId?:string};
+  'reading.pause': {grantId:string;paused:boolean};
+  'reading.grant': {scope:'chat';chatIds:string[];earliestReadSec:number;expiresAtMs:number;maxWindowsPerChat:number;maxMessagesPerWindow:number;maxRequestsPerWindow:number;minIntervalMs:number};
+  'reading.revoke': {grantId:string};
+  'reading.run': {grantId:string;chatId:string};
+  'runtime.pause': {paused:boolean};
+  'preferences.save': {appearance:Appearance;defaultMarker:boolean;automaticUpdates?:boolean};
+  'data.messages': {chatId:string;offset?:number;limit?:number};
+  'data.operations': {offset?:number;limit?:number};
+  'data.deleteBodies': Record<string,never>;
+  'data.clearConfiguration': {confirm:'CLEAR_LOCAL_CONFIGURATION'};
+  'data.eraseAll': {confirm:'ERASE_ALL_LOCAL_DATA'};
+  'model.save': {protocol:'openai-chat-completions'|'openai-responses';endpoint:string;model:string;apiKey?:string;models?:ModelRoutes};
+  'model.credential.check': {modelFingerprint:string;confirmLocalAccess:true};
+  'model.credential.cancel': {checkRequestId:string};
+  'model.list': {endpoint:string;apiKey:string} | {endpoint?:string;modelFingerprint:string;background?:true} | {attemptId:string};
+  'model.login.start': {confirmIndependentLogin:true;newAccount?:boolean};
+  'model.login.status': {attemptId:string};
+  'model.login.open': {attemptId:string};
+  'model.login.cancel': {attemptId:string};
+  'model.saveChatGPT': {catalogId:string;model:string;models:ModelRoutes};
+  'model.delete': Record<string,never>;
+  'model.test': {confirmCost:true};
+  'agent.learnNow': {modelFingerprint:string;confirmation?:string};
+  'agent.learning': {enabled:boolean;scheduled?:boolean;hour:number;weekDay:number;modelFingerprint:string|null};
+  'memory.samples': {sampleIds:string[];confirm:boolean};
+  'memory.manage': {memoryId:string;action:'confirm'|'dismiss'|'enable'|'disable'|'global'|'chat';text?:string;category?:MemoryCategory};
+  'agent.configure': {enabled:boolean};
+  'agent.policy.save': AgentPolicyInput;
+  'agent.replies': ReplySettings;
+  'agent.drafts': {grantId:string;modelFingerprint:string;confirm:true};
+  'agent.policy.inherit': {chatId:string};
+  'agent.policy.revoke': {policyId:string};
+  'agent.takeover': {chatId:string;takenOver:boolean};
+  'tasks.create': {chatId:string;title:string;instruction:string;dueAtMs:number|null;completionCriteria:string};
+  'tasks.update': {taskId:string;title:string;dueAtMs:number|null;completionCriteria:string};
+  'tasks.control': {taskId:string;action:'pause'|'resume'|'cancel'|'complete'};
+  'tasks.get': {taskId:string};
+  'tasks.capture': {title?:string;chatId:string;messageId:string};
+  'tasks.inbox': {taskId:string;version:number;action:'answer'|'redraft'|'dismiss'|'save';note:string};
+  'tasks.work': {offset?:number;limit?:number};
+  'tasks.list': {offset?:number;limit?:number};
+  'memory.list': {offset?:number;limit?:number;section?:'proposals'|'samples'};
+  'approvals.decide': {approvalId:string;decision:'approve'|'reject';replyText?:string;review?:boolean};
+  'tasks.review': {taskId:string;confirm:true};
+  'memory.save': {memoryId?:string;chatId:string;text:string;category:MemoryCategory;expiresAtMs:number|null;allowedChatIds:string[]};
+  'memory.delete': {memoryId:string};
+}
+export type ProductMethod = keyof MethodMap;
+export type ProductRequest<M extends ProductMethod = ProductMethod> = {requestId:string;method:M;params:MethodMap[M];expectedRevision?:number};
+export type ProductReply = {requestId:string;revision:number;ok:true;data:unknown}|{requestId:string;revision:number;ok:false;error:{kind:ErrorKind;message:string;retryable?:boolean}};
+/** Native consumes internal worker effects and never forwards authorization URLs/device codes. */
+export const STATE_EVENT = 'vesivo://state';
+/** Static native-only exit feedback; no task, URL, credential or provider error. */
+export const QUIT_UNCONFIRMED_EVENT = 'vesivo://quit-unconfirmed';

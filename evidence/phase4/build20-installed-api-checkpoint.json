@@ -1,0 +1,119 @@
+{
+  "schemaVersion": 1,
+  "asOf": "2026-11-27T12:46:50.733Z",
+  "status": "build20_installed_paused_mac_locked_product_api_not_started_cleanup_pending",
+  "version": "1.0.0",
+  "buildNumber": "20",
+  "architecture": "arm64",
+  "sourceCommit": "250cb733c143ac5c2ab8148af335846969a09b0a",
+  "nativeSha256": "3839421d60af3b12276190b66f35599318285f268c243b0b67debdf5dd4c3b79",
+  "dmgSha256": "0f1e29f9a174d0d32cfbb54404b7f5097ad457d7577e4ca7f78e43cc3f10643f",
+  "distribution": "self-signed-dmg",
+  "notarized": false,
+  "minimumSystemDeclaration": "15.0",
+  "macos15AcceptanceRemovedByOwner": true,
+  "installation": {
+    "passed": true,
+    "controlledOwnedLaunches": 1,
+    "threeDatabaseThirtyThreeTableStartupPreservationPassed": true,
+    "representative03UpgradeNotClaimed": true
+  },
+  "configuration": {
+    "model": "gpt-6-luna",
+    "guiSaves": 1,
+    "newCredentialSaves": 0,
+    "proof": {
+      "passed": true,
+      "models": 8,
+      "productUnknownFrozen": 92642,
+      "keyAccountPreserved": true,
+      "modelCredentialsPreserved": true,
+      "endpointPreserved": true,
+      "modelNameCorrected": true,
+      "generationRenewed": true,
+      "nativeSaveReceipts": 1,
+      "workerBumpReceipts": 1,
+      "metadataNotificationAddsRequest": false,
+      "noInferenceOrServiceCallByComparison": true
+    }
+  },
+  "ownerAuthorization": {
+    "cumulativeModelCeiling": 18,
+    "sameApiScopeBelowCeilingNeedsNoRepeatedRoundApproval": true,
+    "tokenStopThreshold": 131072,
+    "originalPhysicalDeadlineExtended": false,
+    "originalExecutionDeadline": "2026-11-27T12:46:14.562Z",
+    "originalLatestModelActivation": "2026-11-27T12:39:14.562Z"
+  },
+  "reading": {
+    "savedRestore": 1,
+    "oauth": 0,
+    "identityChecksAdded": 2,
+    "windows": 1,
+    "pages": 1,
+    "decodedMessages": 0,
+    "persistentMessages": 0,
+    "startGapMs": 61558,
+    "strictOneMinuteGatePassed": false,
+    "overrunMs": 1558,
+    "newReadsForRecovery": 0,
+    "scopeExpiredAt": "2026-11-27T12:45:00.000Z"
+  },
+  "api": {
+    "nativeOutcome": "not_started_due_to_mac_lock",
+    "newModelRounds": 0,
+    "newTools": 0,
+    "externalWrites": 0,
+    "codexActions": 0,
+    "independentServiceToolLoopPassed": true,
+    "independentSuccessDoesNotProveNativeSuccess": true,
+    "emptyMessageSupplementPreflightPassed": true,
+    "emptyMessageSupplementNativeAcceptancePassed": false,
+    "originalPlanAcceptancePassed": false,
+    "approvedPlanCompletelySatisfied": false
+  },
+  "runtime": {
+    "appRunning": true,
+    "globallyPaused": true,
+    "agentEnabled": false,
+    "queuedTestTasks": 1,
+    "furtherModelCallsStopped": true,
+    "cleanupComplete": false,
+    "normalQuitObserved": false,
+    "coldBackupCompleted": false,
+    "manualUnlockRequired": true,
+    "executionWindowExpired": true,
+    "testScopesExpired": true,
+    "currentRetryCanDispatch": false,
+    "ownedNativeObserved": 1,
+    "ownedResourceGroupObserved": 1,
+    "processObservationAt": "2026-11-27T12:47:19.407Z"
+  },
+  "accounting": {
+    "productionModelRounds": 8,
+    "cumulativeModelAttempts": 12,
+    "productUnknownFrozenTokens": 92642,
+    "totalUnknownFrozenTokens": 112004,
+    "productReportedTokens": 0,
+    "cumulativeKnownTokens": 2627,
+    "aggregateTokenStopConsumed": 114631,
+    "productionModelCeiling": 18,
+    "tokenStopThreshold": 131072,
+    "unknownIsNotActualSpend": true,
+    "countsAreConservativeAttemptsNotHttpSuccesses": true
+  },
+  "privateEvidenceSha256": {
+    "installation": "f8cb9e7371e54394419399659a91c0e7692f6bb5f906e6ac188fb26158d01860",
+    "lockInterruption": "b85c389ba32140613bd9bbddeca3ec302ca021efb51f7adb5daab2abca5d9d74",
+    "emptyRecoveryIndependentSourceReview": "4bc73da97286a98c46f97f8cb16511ee3b5cec9e7f4c7fb744f43578ad48296b",
+    "expiredNoModelResult": "a5e58820010e04636485004f81f0f57dacfbb8fd2cc225f91a62e589b9921f77",
+    "expiredOwnedProcesses": "2b06415f8f9c725cd743e2d17cebc7409af2c8b56252d9db644b3c50e37ff08b"
+  },
+  "publicRelease": {
+    "mainClosed": false,
+    "uploaded": false,
+    "pushedOrTagged": false,
+    "published": false
+  },
+  "limits": "Checkpoint before GUI cleanup; no final Native API acceptance or final data closure claimed."
+}

@@ -1,0 +1,29 @@
+{
+  "schemaVersion": 1,
+  "phase": 4,
+  "scopeId": "phase4-self-signed-20261125",
+  "status": "passed_limited_current_public_mapping_review",
+  "reviewer": "C",
+  "projectionAuthor": "Root",
+  "blockingOpen": 0,
+  "reviewedBaseCommit": "cb67acf787984bd5c317d8db8eef399754623471",
+  "reviewedCommit": "365f57d88ed51a4cb82a5f6401e96318738320b1",
+  "reviewedMatrixSha256": "cac3fed0b17d8120de43630c1dd99aa33bbd8e8fd5162a4ef76e921bbc615719",
+  "review": {
+    "path": ".local/build23-current-mapping-review/review.json",
+    "sha256": "6b10812f97672fdde91584e4353929be5f7407d81eddb6a07975d0100621ca02"
+  },
+  "scope": "Only Root13-file cb67acf..365f57d increment. No independent re-certification of C original three files, product/source, real GUI/OS/resource execution or database rows.",
+  "historical22NodesPreserved": true,
+  "current23PinsCountsAndLimitedAttributionConsistent": true,
+  "necessaryPublicReferenceChecks": {
+    "references": 17,
+    "allMatch": true,
+    "scope": "Only current build23 target refs and Root A-review append; private references and older historical target refs not followed."
+  },
+  "reviewerRealActions": 0,
+  "reviewerRawOrPrivateReportsRead": false,
+  "ownOriginalCResultNotReaccepted": true,
+  "fullApiOrReleaseAcceptance": false,
+  "postReviewChanges": "Root appended only this review wrapper and its reference in acceptance.review; reviewed runtime, counts, result and documents unchanged."
+}

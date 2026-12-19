@@ -1,0 +1,45 @@
+{
+  "schemaVersion": 1,
+  "phase": 4,
+  "scopeId": "phase4-self-signed-20261125",
+  "version": "1.0.0",
+  "buildNumber": "27",
+  "sourceCommit": "8dccd94ce0bcc128fede25f6bbb960d2c0fc1b9f",
+  "sourceTree": "ffc5e97f2538534055692a6c1d5cae7ebd45311e",
+  "nativeSha256": "a500fa07a468f3e6359b416e8ddd2ba6a3c6cd80fc0c297add05f0944b7aa250",
+  "manifestSha256": "fbaf3103e1e1ec3bc1dc900083f2820f83bef2b1641c7c55bb46d9dc09ef74b4",
+  "dmgSha256": "61c9d6cbc0059981056221c6d5985d2cdf8853460f659a3d9f07045075f3922a",
+  "caseId": "integration",
+  "status": "passed",
+  "actual": true,
+  "simulated": false,
+  "sources": [
+    "git"
+  ],
+  "at": "2026-12-01T05:52:41.811Z",
+  "developAcceptanceMerge": "6ac242a8244ad4cf1e6b2587825f845b89166816",
+  "mainMergeAnchor": "a006658ce387727492d3c463ca63b92dc814487b",
+  "mainParents": [
+    "69d0ec4a7a0497c2991d2905c489057f844a193b",
+    "6ac242a8244ad4cf1e6b2587825f845b89166816"
+  ],
+  "validatedTree": "5ca9f4dafee3708520fa227f14a9b58d6c718124",
+  "featureAcceptanceCommit": "d0fde243923b9709e99fa415d5bf762e0d5d4685",
+  "workingTreesCleanAtIntegration": true,
+  "mainAndDevelopAndFeatureTreesEqual": true,
+  "productionSourceMapping": {
+    "releaseSourceCommit": "8dccd94ce0bcc128fede25f6bbb960d2c0fc1b9f",
+    "changedRuntimeSourcePaths": [
+      "src-tauri/src/codex.rs",
+      "src-tauri/src/worker.rs"
+    ],
+    "workerProductionPrefixExact": true,
+    "codexOnlyCfgTestFieldVisibility": true,
+    "releaseBehaviorUnchanged": true,
+    "newNativeBuildRequired": false
+  },
+  "subsequentEvidenceOnlyMergeExpected": true,
+  "subsequentEvidenceMeaning": "Final evidence and status updates may be descendants of these actual integration anchors; final branch tips are recorded by local Git and the private final receipt.",
+  "publicPushTagUploadOrRelease": 0,
+  "ownerDeferredPhysicalSleepStillNotRun": true
+}

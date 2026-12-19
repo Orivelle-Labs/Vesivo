@@ -1,0 +1,47 @@
+{
+  "schemaVersion": 1,
+  "phase": 4,
+  "scopeId": "phase4-self-signed-20261125",
+  "recordType": "installed_menu_only_observation",
+  "status": "passed_menu_restoration_subset",
+  "actual": true,
+  "simulated": false,
+  "sourceCommit": "65e52fa27849c5a41f868d0679c17e2810169f53",
+  "nativeSha256": "bd0f812afd7b60f97ae2fe5735040d0df052853cce325ccead8e1b52574c4ea4",
+  "menuActionWitness": "Owner report; Root observed restored GUI and same original native/worker instance",
+  "rootCuaRestoredWindowObserved": true,
+  "originalOwnedInstanceRetained": true,
+  "ownedNativeCount": 1,
+  "ownedWorkerCount": 1,
+  "paused": true,
+  "agentEnabled": false,
+  "noActiveTask": true,
+  "snapshots": {
+    "databaseCount": 3,
+    "tableCount": 33,
+    "beforeSha256": "2228bd9089f7cf74e0b96367e82fac291034227ea46b39b2250486ae11141ab4",
+    "afterSha256": "2dab33328329445296541249bfe005d0b01500e7062d46b5e8ad0875940aadc9",
+    "changedTablesOrSettings": [],
+    "allTablesAndSettingsExact": true,
+    "readOnlyLiveCapture": true,
+    "coldSnapshotsClaimed": false
+  },
+  "historicalModelRounds": 1,
+  "unknownFrozenTokens": 11200,
+  "newSdkOrModelCalls": 0,
+  "sleepWakePerformed": false,
+  "sleepWakePassClaimed": false,
+  "windowHiddenIndependentlyProven": false,
+  "wholeLifecyclePassClaimed": false,
+  "privateEvidence": [
+    {
+      "path": ".local/phase4-acceptance/build7-owner-lifecycle-01/comparison.json",
+      "sha256": "5ccc4049d8c5c885e162dfdf708c52ba199e3b2f65802ddb38ae1fc2fed7e5af"
+    },
+    {
+      "path": ".local/phase4-acceptance/build7-owner-lifecycle-01/owner-menu-and-process-observation.json",
+      "sha256": "80d480ccf2be151dcf8f792b5fd9cb54c31cd426d2e3a03719863d40028c0bf4"
+    }
+  ],
+  "nativeAndWorkerLeftRunningForOwner": true
+}

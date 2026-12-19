@@ -1,0 +1,61 @@
+{
+  "schemaVersion": 1,
+  "phase": 4,
+  "scopeId": "phase4-self-signed-20261125",
+  "version": "1.0.0",
+  "buildNumber": "14",
+  "sourceCommit": "6eb5e7452583183f9c77bd80f6f512d110cafb84",
+  "sourceTree": "358179646b69ef2a4074c97048d74f397b441f8b",
+  "nativeSha256": "2f296556fbc57fd27d8e042daf247fb669e23d6217fbe12979b7808f0b9faa44",
+  "manifestSha256": "72833f273cf9a93c20a4822cd4708e3388ed066e577f422a802efcb9ece6ca2c",
+  "dmgSha256": "057595bd2af5c0d8b4212a70b3bdea39f2d8dc3f56be7d9949dc5fe2637031fd",
+  "actual": true,
+  "simulated": false,
+  "artifact": {
+    "path": ".local/phase4-self-signed/candidate-15/artifact.json",
+    "sha256": "f25ce43f19be5b88fa64b159e5f16d53a740fd12d1491044a4c8df7722be33c5"
+  },
+  "caseId": "lifecycle",
+  "status": "not_run",
+  "sources": [
+    "real_macos"
+  ],
+  "scope": "Final14 idle-window subset only; actual tray and owner physical sleep/wake unperformed.",
+  "gui": {
+    "path": ".local/phase4-acceptance/owned-build14-upgrade/gui-observations.json",
+    "sha256": "8a0f8270c244d21877f544e5f5a68ce1dd21ee2a8f91785cc4e4af0ac3593d10"
+  },
+  "singleInstance": {
+    "path": ".local/phase4-acceptance/owned-build14-upgrade/single-instance.json",
+    "sha256": "b405fa5fc0edfcd4cb6df30c70268325085416ea85ffa59d710923aae24f2d49"
+  },
+  "closedWindowResidents": {
+    "path": ".local/phase4-acceptance/owned-build14-upgrade/closed-window-processes.json",
+    "sha256": "7c16344a297d281cf405be3e27ebc0d9b68351e93afac27deced003477ff39e9"
+  },
+  "repeatBinaryRestore": {
+    "path": ".local/phase4-acceptance/owned-build14-upgrade/repeat-binary-process.json",
+    "sha256": "45fae26f9cea2b78154130060227a1d39ccaafaec37f0437e222e24e9f8ef5f2"
+  },
+  "normalQuit": {
+    "path": ".local/phase4-acceptance/owned-build14-upgrade/normal-quit.json",
+    "sha256": "135d9f6e87bda6c4e54236ddd5dd00727a4d9b332937673c1c1e36fea83117eb"
+  },
+  "runtimeReview": {
+    "path": "evidence/phase4/native/build14-installed-runtime-review.json",
+    "sha256": "3930532531f50380a1e5c687ee1fc45bb9d48fd3db9fdf822c83d29007f4b9fc"
+  },
+  "checks": {
+    "about14": true,
+    "singleInstance": true,
+    "cmdWResident": true,
+    "repeatBinaryRestoredOriginalWindow": true,
+    "normalQuitOwnedProcessesZero": true,
+    "actualTrayRestore": false,
+    "ownerPhysicalSleepWake": false
+  },
+  "primaryAppExitCodeKnown": false,
+  "postQuitAccessibilityQueried": false,
+  "newRealCalls": 0,
+  "wholeLifecyclePassed": false
+}

@@ -1,0 +1,106 @@
+{
+  "schemaVersion": 1,
+  "scope": "independent-source-review-isolated-build-smoke",
+  "reviewer": "B upgrade/connection; non-author of build example and signing-pipeline change",
+  "reviewedCommit": "86701b727b755ea75bfa73511805119d70cad250",
+  "sourceSha256": {
+    "src-tauri/examples/owned_runtime_plan.rs": "d504fd6070763d9fc9fe40544f353aa0b616ef55c641ac2bb684731029993603",
+    "tools/phase4/self-signed-release.mjs": "1d52d883d6075ebe8d49aafc57fe9bdc9cbf29703f2527685b423c638d8b42ed"
+  },
+  "sourceWorktreeMatchedFixedCommit": true,
+  "productionDependency": {
+    "path": "src-tauri/src/external_runtime.rs",
+    "sha256": "418ca6e74030045ad22e618ed625d89f2b94c3d5c99445f9bfafaecbe1428299",
+    "sameAsReviewed5426daa": true,
+    "directRustPathImport": true
+  },
+  "blockingFindings": [],
+  "planChecks": {
+    "exampleOnly": true,
+    "noProductIpc": true,
+    "doesNotLaunchNodeCliOrSdk": true,
+    "arguments": "exactly resource root and a new absolute private data directory; no command/argv/token input",
+    "dataPreparation": "new mode0700 directory; production ExternalRuntime prepares private roots, validates aliases/permissions and emits fixed empty OpenSSL settings",
+    "assetDerivation": "fixed runtime/node, cli/lark-cli and worker/src/client/worker.mjs below canonical resources",
+    "environment": "new explicit owned Node and CLI HOME/TMP/XDG/config paths; no host environment merge",
+    "network": "production policy plus final deny network*",
+    "output": "schemaVersion/sandbox and only binary, cwd, environment for each of two fixed assets",
+    "notInstalledOrBundled": "example target remains .local/target/release/examples; no new resources or bundle/IPC references"
+  },
+  "pipelineChecks": {
+    "callerInputs": "fixed ROOT resources and isolated-smoke child of a newly private signing run; stdout consumed only from the just-built trusted example",
+    "argv": "JS supplies fixed Node V8/in-memory SQLite code and CLI --version; plan supplies no argv",
+    "spawn": "sandbox-exec with explicit returned environment/cwd, configured20000ms timeout and default nonzero-failure stop",
+    "privateUmask": "only synchronous smoke spawn in build process; original value restored in finally even on errors",
+    "failure": "step log retained and outer pipeline fails before final artifact publication; no fallback to inherited SDK environment",
+    "order": [
+      "verify unchanged original upstream binary locks",
+      "sign and verify nested Node/CLI",
+      "create final signed-resource manifest",
+      "compile plan and run two fixed isolated smoke checks",
+      "build Native/main with existing release config and assert source unchanged",
+      "add fixed notices/guide and outer-sign app",
+      "strict app and final DMG checks, keychain cleanup and unchanged final digest verification"
+    ],
+    "manifestIntegrity": "same final signed-resource manifest before Native compilation; smoke policy cannot write resources; final app inspection and source assertions retained"
+  },
+  "firstAuthorPlanInspected": {
+    "path": ".local/phase4-isolation/build-smoke-plan.json",
+    "sha256": "52d7ce8e5905b873bb97fda130f2ec4b8e85356476e9ef273b4f391092f271c6",
+    "schemaVersion": 1,
+    "nodeEnvironmentKeys": [
+      "HOME",
+      "LANG",
+      "LC_ALL",
+      "NO_COLOR",
+      "OPENSSL_CONF",
+      "OPENSSL_CONF_INCLUDE",
+      "OPENSSL_ENGINES",
+      "OPENSSL_MODULES",
+      "PATH",
+      "TEMP",
+      "TMP",
+      "TMPDIR",
+      "VESIVO_CLI_PATH",
+      "VESIVO_DATA_DIR",
+      "VESIVO_EXTERNAL_PROFILE",
+      "XDG_CACHE_HOME",
+      "XDG_CONFIG_HOME",
+      "XDG_DATA_HOME",
+      "XDG_STATE_HOME"
+    ],
+    "cliEnvironmentKeys": [
+      "HOME",
+      "LANG",
+      "LARKSUITE_CLI_CONFIG_DIR",
+      "LC_ALL",
+      "NO_COLOR",
+      "PATH",
+      "TEMP",
+      "TMP",
+      "TMPDIR",
+      "XDG_CACHE_HOME",
+      "XDG_CONFIG_HOME",
+      "XDG_DATA_HOME",
+      "XDG_STATE_HOME"
+    ],
+    "sandboxEndsWithNetworkDeny": true,
+    "privatePathsNotCopiedIntoPublicReceipt": true,
+    "notASmokeExecutionReceipt": true
+  },
+  "authorPrerequisitesNotRepeated": [
+    "debug example compilation",
+    "JS syntax check",
+    "plan metadata validation"
+  ],
+  "boundaries": {
+    "reviewCompileOrTestExecutions": 0,
+    "helperExecutionsDuringReview": 0,
+    "nodeCliSdkExecutionsDuringReview": 0,
+    "networkOperations": 0,
+    "keychainOperations": 0,
+    "hostConfigurationOrCredentialBodyReads": false,
+    "actualNewCandidateSmokeRuns": "not_run at reviewed source snapshot; execution deferred to candidate build",
+    "realIndependentLoginOrModelAcceptanceNotInferred": true
+  }
+}

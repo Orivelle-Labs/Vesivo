@@ -1,0 +1,26 @@
+{
+  "schemaVersion": 1,
+  "phase": 4,
+  "at": "2026-11-30T04:37:18.672Z",
+  "status": "limited_saved_execution_review_passed",
+  "reviewer": "B; not the author of frozen producer or Root execution",
+  "blockingOpen": 0,
+  "result": {
+    "path": "evidence/phase4/codex-startup-observation-result.json",
+    "sha256": "675ac03637a71253437d0969f617467c210d68a816029e447fd76b401de991ef"
+  },
+  "privateReview": {
+    "path": ".local/codex-startup-observation/reviews/file-identity-execution-independent.json",
+    "sha256": "43d401776c3179bb28d43f26b4bf5f4e95df2103cf73290ee4b87677e76649c1"
+  },
+  "scope": "Five saved receipts and pinned project source branch order; actual tool/session outcome remains Root attributed",
+  "newFixedFileChecks": 1,
+  "newSdkProcesses": 0,
+  "newPolicyChecks": 0,
+  "newLogQueries": 0,
+  "newModels": 0,
+  "currentSdkHashOrVersionEstablished": false,
+  "updateCauseEstablished": false,
+  "independentlyReranTarget": false,
+  "wholeReleaseAcceptance": false
+}

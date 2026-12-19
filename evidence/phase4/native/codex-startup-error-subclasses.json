@@ -1,0 +1,280 @@
+{
+  "schemaVersion": 1,
+  "case": "codex_startup_error_subclasses",
+  "role": "native_author",
+  "codeCommit": "803e87c6047f740106ba405e3d459ad17836d6d5",
+  "baseCommit": "5c5c6bee9fe9ac2993c26fb45925aaf2c5d93129",
+  "purpose": "Add four safe static startup diagnostic classes without changing acceptance, policy, profile, permissions, or actual authorization.",
+  "actualFailureBoundary": {
+    "provenance": "Root reported the build10 GUI config_load message; A did not read an actual startup error payload, profile, authentication material, or live process.",
+    "rawErrorAvailable": false,
+    "actualCauseKnown": false,
+    "managedPreferencesSyncIsReachableSourceCandidateOnly": true,
+    "transportDenialProven": false,
+    "binaryVersionBoundary": "The external target remains the fixed supported installation/version. A did not run it; a code-string version candidate is not runtime startup-version proof."
+  },
+  "classification": {
+    "existingFourMappingsPreserved": [
+      "config_file_read",
+      "config_load",
+      "cloud_config",
+      "other"
+    ],
+    "sharedGatesUnchanged": [
+      "error must be object",
+      "code must be an integer representable as i64",
+      "message must begin with failed to load configuration: ",
+      "data must be object",
+      "new subclasses require exact reason configLoad"
+    ],
+    "newStaticClasses": [
+      {
+        "name": "managed_preferences_sync",
+        "detailExact": [
+          "Failed to synchronize managed preferences"
+        ],
+        "message": "本机 Codex 受管偏好同步未通过，未启动会话。",
+        "sourceIds": [
+          "macosPreferences",
+          "applicationRequirements",
+          "applicationNetwork",
+          "configManager",
+          "cliEntry"
+        ]
+      },
+      {
+        "name": "auth_policy",
+        "detailExact": [
+          "authentication requirements do not permit any usable login method"
+        ],
+        "message": "本机 Codex 认证策略检查未通过，未启动会话。",
+        "sourceIds": [
+          "authPolicy",
+          "startupErrors"
+        ]
+      },
+      {
+        "name": "owned_home",
+        "detailPrefixes": [
+          "failed to read CODEX_HOME ",
+          "failed to canonicalize CODEX_HOME "
+        ],
+        "detailExact": [
+          "Could not find home directory"
+        ],
+        "detailPrefixAndSuffix": {
+          "prefix": "CODEX_HOME points to ",
+          "oneOfSuffixes": [
+            ", but that path does not exist",
+            ", but that path is not a directory"
+          ]
+        },
+        "message": "本机 Codex 独立数据目录检查未通过，未启动会话。",
+        "sourceIds": [
+          "homeDirectory",
+          "startupErrors"
+        ]
+      },
+      {
+        "name": "instruction_file",
+        "detailPrefixes": [
+          "failed to read model instructions file ",
+          "failed to read experimental compact prompt file ",
+          "model instructions file is empty: ",
+          "experimental compact prompt file is empty: "
+        ],
+        "message": "本机 Codex 启动指令文件检查未通过，未启动会话。",
+        "sourceIds": [
+          "instructionFiles"
+        ]
+      }
+    ],
+    "fallback": "Ordinary I/O, parsing, managed task-join errors and unrecognized values remain config_load. Unknown/malformed top-level structures remain other and fatal.",
+    "retainedOrReturnedProviderValues": [],
+    "providerValuesHashed": false,
+    "rawErrorPersistenceAdded": false,
+    "fatalStartupGuardByteIdenticalToBase": true,
+    "fatalStartupGuardSha256": "a79b291e72ddc7377e54180cefb343c5784dcdefae8ea80d86d764002eafc4a0"
+  },
+  "sourceReachability": {
+    "managedSyncChain": [
+      "CLI print branch passes LoaderOverrides::default()",
+      "read_startup_config calls load_managed_startup_config",
+      "strict bootstrap calls load_latest_config/load_with_validation",
+      "application policy refresh loads local application requirements",
+      "macOS requirements override is None under the default loader",
+      "CFPreferencesAppSynchronize false returns the exact selected error",
+      "question-mark propagation reaches startup_error/configLoad"
+    ],
+    "limitations": [
+      "Sync failure does not identify why it failed, whether a host has forced preferences, or whether a specific IPC call was denied.",
+      "No CFPreferences, forced-state or host-file query was performed by A.",
+      "Instruction-file markers apply only if those paths are configured; source reachability does not establish the actual failure.",
+      "Initial ordinary File auth-load errors are absorbed by AuthManager new_from_auth_config; no generic credential-read diagnosis is added.",
+      "Installation ID initialization is on the normal app-server path, outside this one-shot print-startup_config branch; no installation failure category is invented."
+    ]
+  },
+  "officialSourceCommit": "581161ab41e643d942e1e1b5f561034060bf18e3",
+  "officialSourceTreeReference": {
+    "worktree": "vesivo-phase3-native",
+    "path": ".local/codex-review/581161ab41e643d942e1e1b5f561034060bf18e3/tree.json"
+  },
+  "officialSources": [
+    {
+      "id": "cliEntry",
+      "path": "codex-rs/cli/src/main.rs",
+      "url": "https://github.com/openai/codex/blob/581161ab41e643d942e1e1b5f561034060bf18e3/codex-rs/cli/src/main.rs",
+      "gitBlobSha1": "c8e23b67352824b9842dcc3f15910ad7e81aecd7",
+      "sha256": "cfc8bcd6f0012914a2250eaa41960b4feb4bed9726bc8c192adc49609450dfce",
+      "lines": "1311-1325",
+      "supports": "Print-startup uses default loader overrides and returns before the normal server."
+    },
+    {
+      "id": "startupErrors",
+      "path": "codex-rs/app-server/src/startup_config.rs",
+      "url": "https://github.com/openai/codex/blob/581161ab41e643d942e1e1b5f561034060bf18e3/codex-rs/app-server/src/startup_config.rs",
+      "gitBlobSha1": "71dc648265e811e919854c3dd78f125ef7db5150",
+      "sha256": "fda9fa408bc2870ea1519f025cf37220a6e15f62767866da107da5b04385790a",
+      "lines": "85-185",
+      "supports": "Home resolution, configuration, and auth validation route errors through startup_error."
+    },
+    {
+      "id": "configManager",
+      "path": "codex-rs/app-server/src/config_manager.rs",
+      "url": "https://github.com/openai/codex/blob/581161ab41e643d942e1e1b5f561034060bf18e3/codex-rs/app-server/src/config_manager.rs",
+      "gitBlobSha1": "dc75d18c0735639cbeed698674ddc1288fce8307",
+      "sha256": "c6c7a7aeb3b6e73dac21d334ca92c93f59e87de01f96e160ff03445424073232",
+      "lines": "259-272,431-466,647-706",
+      "supports": "Strict bootstrap calls the application policy refresh before ConfigBuilder."
+    },
+    {
+      "id": "applicationNetwork",
+      "path": "codex-rs/app-server/src/application_network.rs",
+      "url": "https://github.com/openai/codex/blob/581161ab41e643d942e1e1b5f561034060bf18e3/codex-rs/app-server/src/application_network.rs",
+      "gitBlobSha1": "1a3223eff5a08a6569b1734a0e9d41395dbeec0d",
+      "sha256": "c712033949fa73f753c7145710b20025ade26531ef74089e623c92d6162bb5e0",
+      "lines": "44-77",
+      "supports": "Local application policy failures propagate before config construction."
+    },
+    {
+      "id": "applicationRequirements",
+      "path": "codex-rs/config/src/loader/application.rs",
+      "url": "https://github.com/openai/codex/blob/581161ab41e643d942e1e1b5f561034060bf18e3/codex-rs/config/src/loader/application.rs",
+      "gitBlobSha1": "ab0786c35f00cef372bbae230f8ed7d145bd17ea",
+      "sha256": "2ba93ecbbfbc777ea004a135a2241a4df0ec68c1a7946cb16b51fc853a810da3",
+      "lines": "42-74",
+      "supports": "Default macOS requirements loading requires a successful preference synchronization."
+    },
+    {
+      "id": "macosPreferences",
+      "path": "codex-rs/config/src/loader/macos.rs",
+      "url": "https://github.com/openai/codex/blob/581161ab41e643d942e1e1b5f561034060bf18e3/codex-rs/config/src/loader/macos.rs",
+      "gitBlobSha1": "592bb2570b7d611879f7b43326e0af00b351c116",
+      "sha256": "36dd560f67b3b45bf3d63f4e2b962571456c12dc2f9ca55304f8729d49bee0c5",
+      "lines": "136-147,185-207",
+      "supports": "Sync false emits the exact selected marker; ordinary non-forced/null reads return None."
+    },
+    {
+      "id": "authPolicy",
+      "path": "codex-rs/login/src/auth/manager.rs",
+      "url": "https://github.com/openai/codex/blob/581161ab41e643d942e1e1b5f561034060bf18e3/codex-rs/login/src/auth/manager.rs",
+      "gitBlobSha1": "4e8f825ab243034c0c10a572399fb88a929c074c",
+      "sha256": "325495287ec6dd81dfec0f2f8beb702518e57a57b3f5fe63b73214505befd5d9",
+      "lines": "1310-1320,2377-2388,3407-3425",
+      "supports": "AuthConfig validation has the selected exact marker; initial ordinary auth-load errors are absorbed."
+    },
+    {
+      "id": "homeDirectory",
+      "path": "codex-rs/utils/home-dir/src/lib.rs",
+      "url": "https://github.com/openai/codex/blob/581161ab41e643d942e1e1b5f561034060bf18e3/codex-rs/utils/home-dir/src/lib.rs",
+      "gitBlobSha1": "caa43569c78bae9f5cc875092f378f4d935b8063",
+      "sha256": "1338259489ade54b01caa1468b6d25fc5a183657fa94cca0add8b91865635ef5",
+      "lines": "21-60",
+      "supports": "Home metadata/canonicalization use the selected fixed wrappers."
+    },
+    {
+      "id": "instructionFiles",
+      "path": "codex-rs/core/src/config/mod.rs",
+      "url": "https://github.com/openai/codex/blob/581161ab41e643d942e1e1b5f561034060bf18e3/codex-rs/core/src/config/mod.rs",
+      "gitBlobSha1": "1006e07ec09f746cb9537eee17047b434981b02d",
+      "sha256": "5ee50f161265c3dbd91d359ca66a819f767ac0d9a416bb8e28b4bd5fc25ff548",
+      "lines": "4331-4337,4434-4440,4998-5029",
+      "supports": "Configured instruction/compact files are read and must be nonempty."
+    }
+  ],
+  "sourceAcquisition": "Read fixed official public source only. New application policy/home resolver bytes were fetched from immutable raw.githubusercontent.com paths and checked against the preexisting fixed tree blobs; no SDK was downloaded or executed.",
+  "code": {
+    "path": "src-tauri/src/codex.rs",
+    "sha256": "2bf0c5a30581e1276fd937c9c5fcf78c7dec9635d3480b2bc6bb2783ddb06c5a"
+  },
+  "validation": {
+    "command": "DEVELOPER_DIR=/Library/Developer/CommandLineTools CARGO_HOME=$PWD/.local/cargo-home CARGO_TARGET_DIR=$PWD/.local/target TMPDIR=$PWD/.local/tmp CLANG_MODULE_CACHE_PATH=$PWD/.local/clang-module-cache cargo test --manifest-path src-tauri/Cargo.toml --offline --locked --lib codex::tests::startup_ -- --nocapture > .local/codex-startup-subclasses/first.log 2>&1",
+    "exitCode": 0,
+    "passed": 4,
+    "failed": 0,
+    "ignored": 0,
+    "filteredOut": 129,
+    "newUniqueCases": 1,
+    "existingAffectedCases": 3,
+    "newCase": "codex::tests::startup_config_load_subclasses_preserve_gates_and_private_canaries",
+    "existingCases": [
+      "codex::tests::startup_failure_classes_require_pinned_structure_and_exact_markers",
+      "codex::tests::startup_failure_canaries_never_escape_the_native_error_reply",
+      "codex::tests::startup_output_preserves_error_shape_version_and_managed_requirement_guards"
+    ],
+    "newCaseInternalFixtureCount": 11,
+    "internalMatrixIsNotAdditionalTestCount": true,
+    "scope": "Pure in-memory classification, static messages, malformed/gate boundaries, NativeError serialization canaries and original fatal/version/managed-requirement guards. No subprocess fixtures or SDK are used.",
+    "log": {
+      "path": ".local/codex-startup-subclasses/first.log",
+      "sha256": "820046cee6f6fd4adf8ade296cdc068cfd79ba6c0412cd280c0040090d9865cd",
+      "type": "raw redirected cargo stdout and stderr"
+    },
+    "binary": {
+      "path": ".local/target/debug/deps/vesivo_desktop-95c49777e35a7123",
+      "sha256": "d6017fe54d285ebc8616b5a1a35823b6ccc30a8dd577f706510bbf29de2c04dd"
+    },
+    "firstFailure": null,
+    "testedSource": {
+      "path": ".local/codex-startup-subclasses/tested-source.rs",
+      "sha256": "0fadd336ec509161f0e924942713f35fcd5676ac3c1f790dce22aaa5cba8d95d"
+    },
+    "postTestChange": "Restored only unrelated rustfmt import ordering and one preexisting auth-store assertion layout. The classification and new test substrings are byte-identical between tested and committed source; no behavior change or repeat test run.",
+    "testedFinalBlocks": [
+      {
+        "name": "classification",
+        "startInclusive": "#[derive(Clone, Copy, Debug, PartialEq, Eq)]\nenum StartupFailureClass",
+        "endExclusive": "\nfn validate_startup_output",
+        "sha256Utf8": "c5b4199baec6584624da921820094f4ae1629260c98374a356e1f965770f0fbe",
+        "testedEqualsFinal": true
+      },
+      {
+        "name": "newTest",
+        "startInclusive": "    fn startup_config_load_subclasses_preserve_gates_and_private_canaries()",
+        "endExclusive": "    #[test]\n    fn startup_output_preserves_error_shape_version_and_managed_requirement_guards",
+        "sha256Utf8": "e798d8629700ad7b26e964ed934dc11a236f0d957b7b0cffc761edf66d6fe85d",
+        "testedEqualsFinal": true
+      }
+    ]
+  },
+  "unchanged": [
+    "profile settings and command arguments",
+    "owned HOME/CODEX_HOME and all sandbox rules",
+    "machine mandatory-policy guard",
+    "supported external executable/version and installation guard",
+    "top-level error including null/malformed rejection",
+    "all existing startup version/shape/managed requirement checks",
+    "login, OAuth, model, use and budget authorization"
+  ],
+  "notRun": [
+    "real Codex CLI/startup or RPC",
+    "CFPreferences/forced-state queries",
+    "Keychain",
+    "real profile/authentication/database access",
+    "App/GUI or installation",
+    "new account/OAuth/network-service flow",
+    "model or tool calls",
+    "unrelated Rust/UI regression suites"
+  ],
+  "independentReview": "Pending separate non-author review; this record is authored by A."
+}

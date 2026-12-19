@@ -1,0 +1,31 @@
+{
+  "schemaVersion": 1,
+  "evidenceType": "source_mapping",
+  "recordedAt": "2026-11-24T11:43:15.525Z",
+  "baselineCommit": "6d21ad0",
+  "workingTreeChangesOwnedBy": "release_ux",
+  "productFiles": {
+    "client/components/ConnectionDialog.vue": "5ac5b7cabafe9e0670242568d199b0432f321fbf1fc1de43c95e5e7796e291ff",
+    "client/components/ReleaseHelpDialog.vue": "e41516aca9f25fb0d39ab8cb47f3289ee16a9134511843edfe1e4ff4b8439533",
+    "client/pages/OverviewPage.vue": "db485378edd1d9f15bf6abf1e67f3e1789491a98e77482a54de7b6f8cf215421",
+    "client/pages/SettingsPage.vue": "bcb31e6068e51ba825bccb8f073b8a20e8b1684c464c24ee6e320ca22b08329e",
+    "client/style.css": "933e9626b440ac461c1498538b5e3dfb5914b0dce5529e00da8ea06248377444",
+    "config/release.json": "797cdd3b2b18fe3a95c6f1d3eaa109d8b0333e70b967b7184f7621be3f95bc94"
+  },
+  "frontendAssets": {
+    "dist/assets/index-B6A3Akfd.css": "f8f2d3f135ba28f234e442a1a94b73d80c7e69e84e43b207611c8efdc1419465",
+    "dist/assets/index-BoAyHKOh.js": "6ca5185f1d852e88f4f706ee82b04930894467a711a942a0de5fa9d95591ef1b"
+  },
+  "checks": {
+    "sourceTemplateTests": {
+      "passed": 3,
+      "failed": 0
+    },
+    "vueTypecheck": "passed",
+    "viteProductionBuild": "passed",
+    "offlineBrowser": "passed",
+    "nativeSignedInstallation": "not_run",
+    "independentReview": "pending"
+  },
+  "boundary": "Digests identify UI bytes exercised in the same-state offline run; no signed/native/real-account acceptance is implied."
+}

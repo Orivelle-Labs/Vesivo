@@ -1,0 +1,69 @@
+{
+  "schemaVersion": 1,
+  "phase": 4,
+  "scopeId": "phase4-self-signed-20261125",
+  "caseId": "resources",
+  "status": "passed",
+  "actual": true,
+  "simulated": false,
+  "sources": [
+    "signed_native"
+  ],
+  "buildNumber": "20",
+  "sourceCommit": "250cb733c143ac5c2ab8148af335846969a09b0a",
+  "nativeSha256": "3839421d60af3b12276190b66f35599318285f268c243b0b67debdf5dd4c3b79",
+  "manifestSha256": "d2fc4d0eb862240379a77fef3b943ef2f31c261bab626845018b0590f0708a6b",
+  "dmgSha256": "0f1e29f9a174d0d32cfbb54404b7f5097ad457d7577e4ca7f78e43cc3f10643f",
+  "at": "2026-11-27T12:46:50.733Z",
+  "observedBy": "Root",
+  "independentRuntimeReview": false,
+  "observed": {
+    "exactSignedDmgInstalled": true,
+    "oneOwnedNativeLaunch": true,
+    "ownedNativeAndBundledWorkerObserved": true,
+    "threeDatabaseThirtyThreeTableStartupPreservation": true,
+    "sameSavedFeishuRestoreCompleted": true,
+    "boundedReadThroughBundledCliCompleted": true,
+    "newModelCalls": 0,
+    "noViteOrSourceTreeFallback": true
+  },
+  "publicCheckpoint": {
+    "path": "evidence/phase4/build20-installed-api-checkpoint.json",
+    "sha256": "09d82f00e03c986cab60a0e29900461abdfc1a4dcb2815c00b1224da0a332a7d"
+  },
+  "privateOwningEvidence": [
+    {
+      "path": ".local/phase4-acceptance/owned-build20-product-api-01/upgrade/installed.json",
+      "sha256": "f8cb9e7371e54394419399659a91c0e7692f6bb5f906e6ac188fb26158d01860"
+    },
+    {
+      "path": ".local/phase4-acceptance/owned-build20-product-api-01/normal-launch.json",
+      "sha256": "aed11818ecd3bff2e21cc104739c5b7122a82f58f73ad54689e3e9594f10d42d"
+    },
+    {
+      "path": ".local/phase4-acceptance/owned-build20-product-api-01/startup-result.json",
+      "sha256": "f0d7a77ef0928326fed7c44e588d7b17ab9dc53c297ce24acc245319aaa6bd47"
+    },
+    {
+      "path": ".local/phase4-acceptance/owned-build20-product-api-01/restore-result.json",
+      "sha256": "f0824ac9401a78ec3e13a06fa551f96c78dc9f5c66b64ca5da739175c59741d3"
+    },
+    {
+      "path": ".local/phase4-acceptance/owned-build20-product-api-01/window-result.json",
+      "sha256": "a4b3e6a9d2c1c65cfe4b2c9b971b2406304699fdf72c74f6fab2bf1403f2fa6f"
+    },
+    {
+      "path": ".local/phase4-acceptance/owned-build20-product-api-01/expired-flow-owned-processes.json",
+      "sha256": "2b06415f8f9c725cd743e2d17cebc7409af2c8b56252d9db644b3c50e37ff08b"
+    }
+  ],
+  "boundaries": {
+    "controlledExistingUserOnly": true,
+    "cleanUserInstallationProven": false,
+    "realNativeApiToolLoopProven": false,
+    "fullLifecycleOrNormalQuitProven": false,
+    "strictOneMinuteReadTimingPassed": false,
+    "strictReadStartGapMs": 61558,
+    "sourceAndStaticArtifactReviewRetainTheirOriginalAttribution": true
+  }
+}

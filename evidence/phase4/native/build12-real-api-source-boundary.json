@@ -1,0 +1,180 @@
+{
+  "schemaVersion": 1,
+  "case": "build12_real_api_source_boundary",
+  "status": "source_boundaries_recorded",
+  "baseCommit": "e050b1a6b71301e01961e3ee0739652477edb49f",
+  "author": "A native implementation author",
+  "nonAuthorAcceptance": false,
+  "contributionAttribution": {
+    "native": "A read and explained the existing Native implementation that A authored; this is not independent implementation acceptance",
+    "javascript": "B closed the exact JavaScript diagnostic mapping and normal fresh-construction startup chain; A also read the fixed mapping/source inputs",
+    "combined": "Cross-agent source analysis and Root-sanitized reports do not constitute new independent runtime acceptance"
+  },
+  "sourceClasses": [
+    "existing_tracked_source",
+    "B_source_analysis_message",
+    "Root_sanitized_observation_message"
+  ],
+  "sourceSha256": {
+    "src-tauri/src/agent_model.rs": "be0fe6a5c497319ea1b3f2a42be96384cda1ef69ecdfc837c0af9e40b6005b03",
+    "src-tauri/src/model.rs": "83a7ebffa2ff250bbfb6cce9a0da62f721ea23605fce2255b532291f38214a2c",
+    "src-tauri/src/lib.rs": "f7fd3b883ad552c821a3cba42a57b5cfe9da040edf798a0078eaddc2f9dc1526",
+    "src-tauri/src/worker.rs": "c864d4dc4aa754b33e9134c3c79ea71d4f578ad2b0c4ef699bfdc26648b21e29",
+    "src/client/native-model.mjs": "0a80fa6293b2f5f49bf53587623f87c76c6924698f8cb4dc14a940e20d84da55",
+    "src/client/service.mjs": "aa0ee4279bcd587b9da571b47aeacfe3448412225cae020b2eaf4a3a80b9e461",
+    "src/agent/runtime.mjs": "fa51ede8a16a3f5569254325f1c5c7b85577b6f0919893cf2439856cf2773711",
+    "src/agent/database.mjs": "30d9e5f9560c4659282127732cae3d2a8d90637541648935ea7d1cb74a400fcd",
+    "src/client/connection.mjs": "70a0efc14d8215db7842849659a7b7ffe769b74db0b92b71e4553289c85737f9",
+    "src/cli/adapter.js": "d6db8ed9c80e4fa61c96af1be042e2fb978df1cee38281fabff7ef404d11112d",
+    "src/cli/agent-adapter.mjs": "bbea621939496c6552d30de3665de5ca2117722d3044d850090ef0f021da2aa8"
+  },
+  "reportedApiAttempt": {
+    "provenance": "Root supplied sanitized facts; no private terminal, live profile, database, Keychain, host configuration or SDK data was read for this record",
+    "buildNumber": "12",
+    "newApiAttemptsInThisReportedInterval": 1,
+    "secondApiRound": 0,
+    "approximateCredentialWaitSeconds": 60,
+    "toolDispatches": 0,
+    "modelCallCountAfterAttempt": 3,
+    "usage": {
+      "known": false,
+      "reservedTokens": 11756,
+      "diagnosticCode": "model_auth_keychain_read"
+    },
+    "historicalUnknownFrozenTokens": 22640,
+    "unknownFrozenTokensAfterAttempt": 34396,
+    "reportedUsageEstablished": false,
+    "watcherCorrection": "A non-null usage_json object with known:false is not service-reported usage; Root retains and corrects the earlier returnedUsage display interpretation",
+    "keychainPromptReportedByOwner": true,
+    "keychainPromptProgramOrItemKnown": false,
+    "defaultKeychainMissingEstablished": false
+  },
+  "exactDiagnosticMapping": {
+    "source": "src/client/native-model.mjs:12-18,19-21,42-46; src/agent/runtime.mjs:315-316,341",
+    "requiredKind": "auth",
+    "requiredExactNativeMessage": "暂时无法访问已保存的模型密钥。请检查钥匙串授权，或在设置中重新保存密钥。",
+    "diagnosticCode": "model_auth_keychain_read",
+    "guiReason": "模型凭据读取未完成，请核对系统钥匙串授权和模型设置。任务和已用额度已保留。",
+    "externalDiagnosticFieldsTrusted": false,
+    "http401403SeparateDiagnostic": "model_auth_http_401_403",
+    "genericAuthDoesNotProduceThisSpecificCode": true
+  },
+  "httpDispatchBoundary": {
+    "derivation": "Source inference from the reported exact local diagnostic, not A-observed network telemetry",
+    "thisAttemptReturnedBeforeHttpDispatch": true,
+    "nativeSources": [
+      "src-tauri/src/agent_model.rs:77-82,263-336,390-500",
+      "src-tauri/src/model.rs:386-415"
+    ],
+    "sequence": [
+      "api_credential must return the owned Zeroizing key result",
+      "cancellation/current-context/deadline and key-encoding checks must pass",
+      "waiting_credentials is set false",
+      "endpoint/client and current fingerprint/deadline are checked",
+      "only then reqwest send may execute"
+    ],
+    "credentialStageCanInclude": [
+      "thread scheduling and bounded in-flight lease",
+      "waiting for secret_gate",
+      "model protocol, fingerprint and saved-configuration database mutex reads",
+      "Vault get",
+      "post-read cancellation/deadline/channel-delivery fences"
+    ],
+    "specificWaitingLayerProven": false,
+    "osPermissionOrDefaultKeychainRootCauseProven": false,
+    "lateResultBoundary": "Timeout/cancel closes the receiver; late Zeroizing results are dropped and do not reach HTTP. The real OS read may remain pending, with at most one tracked credential-read job per Store until it actually finishes.",
+    "notClaimed": "No claim that the OS call is forcibly cancelled or all SQLite/pipe I/O has a hard wall-clock bound"
+  },
+  "originalCleanupObservation": {
+    "provenance": "Root sanitized follow-up statement, not an A reconstruction of private GUI or request logs",
+    "originalTaskState": "waiting_owner",
+    "originalPaused": false,
+    "originalAgentEnabled": true,
+    "originalCancelEntryDisplayedConfirmationDialog": true,
+    "rootBatchedCancelEntryAndPauseWithoutObservingDialogConfirmation": true,
+    "productPersistenceDefectEstablished": false,
+    "nativeSourceBoundary": "lib.rs:219-240 cancels active inference before forwarding controls; runtime.pause/tasks.control do not acquire the Native model/connection operation gate or secret_gate. Persistence occurs only when the worker handles the forwarded request.",
+    "cmdQIsSeparatePath": "lib.rs:181-190 handles app.quit before the ordinary worker-control path; successful CmdQ does not prove earlier control requests were delivered or committed",
+    "remainingDiagnosticIfNeeded": "Only existing request status/error-kind/revision and UI confirmation/dispatch evidence could distinguish absent delivery, rejection or successful persistence; no such new inspection was performed"
+  },
+  "freshStartupSourceBoundary": {
+    "conditions": [
+      "the prior owned Native and worker really exited, as Root reported",
+      "normal new construction of the same fixed binary and dedicated data",
+      "only cleanup controls, with no restore, identity verification, task resume, policy enable or inference action"
+    ],
+    "nodeSources": [
+      "src/client/service.mjs:59-65,240",
+      "src/agent/runtime.mjs:54-55,71,209,241-258",
+      "src/agent/database.mjs:19-24",
+      "src/client/connection.mjs:55",
+      "src/cli/adapter.js:139-142",
+      "src/cli/agent-adapter.mjs:17"
+    ],
+    "nodeGuards": [
+      "ClientService persists verified to unverified before constructing AgentRuntime",
+      "AgentRuntime starts with no active job or timer and stopRequested true; constructor does not kick",
+      "local recovery may change running tasks to queued/unknown but does not queue waiting_owner",
+      "continuing, ingest and base guards require the current verified connection",
+      "tick runs queued tasks only; spent grant prevents another read",
+      "native.modelChanged stops rather than kicks; adapter constructors do not invoke runner"
+    ],
+    "nativeSources": [
+      "src-tauri/src/model.rs:131-175",
+      "src-tauri/src/lib.rs:789-833",
+      "src-tauri/src/worker.rs:683,822-835,892-930,1000-1003",
+      "src-tauri/src/agent_model.rs:269-279,453-500"
+    ],
+    "nativeGuards": [
+      "setup initializes local stores, packaged worker, model metadata and snapshot; it does not request test/login/inference",
+      "a fresh Worker model_context is Null",
+      "model_allowed requires verified identity, current policy, running task and selected permitted chat",
+      "infer checks the current-context closure before any credential or HTTP work"
+    ],
+    "startupAutomaticSdkModelToolGapFound": false,
+    "scopeLimit": "Source conclusion for fresh construction only; reopening a still-running instance does not rerun constructors and is excluded. This does not authorize arbitrary later GUI actions or supply new runtime telemetry."
+  },
+  "rootReportedCleanupAfterSourceClarification": {
+    "provenance": "Root message only; corresponding private runtime receipts were not opened by A in this task",
+    "automaticReviewAllowedBoundedCleanupReopenAfterAdditionalSourceAndStoppedProcessEvidence": true,
+    "paused": true,
+    "agentEnabled": false,
+    "allFourTasksCancelled": true,
+    "modelCallCount": 3,
+    "unknownFrozenTokens": 34396,
+    "normalCmdQ": true,
+    "ownedNativeWorkerCliRemaining": 0,
+    "readingPolicyRevokeAndGroupPauseNotPerformed": true,
+    "reason": "These remaining controls require verified identity while the current connection is unverified; Root did not silently restore it."
+  },
+  "authorizationBoundary": {
+    "ownerReportedAlwaysAllowAndNewSingleRetryIntent": true,
+    "newConcreteScopeStillBeingPreparedAtHandoff": true,
+    "secondApiRetryExecutedAtHandoff": false,
+    "thisRecordGrantsNoNewAttemptOrBudget": true,
+    "identityAllowanceAtPriorHandoff": "18/18 exhausted",
+    "priorPermissionExpiryAsReported": "19:10; no extension or independent clock check by this record",
+    "remainingIdentityDependentCleanupRequiresSpecificAuthorization": true
+  },
+  "reviewActions": {
+    "sourceReadOnly": true,
+    "sourceHashesRecorded": true,
+    "newBehavioralTests": 0,
+    "newAppOsSdkNetworkModelKeychainOrProfileOperations": 0,
+    "liveOrPrivateSavedDataRead": false,
+    "productionChanges": false,
+    "filesChanged": [
+      "docs/phase4/native/build12-real-api-source-boundary.md",
+      "evidence/phase4/native/build12-real-api-source-boundary.json"
+    ]
+  },
+  "limitations": [
+    "A authored the Native implementation; this is a source-boundary record, not an independent pass of that implementation",
+    "Root GUI/OS/ledger facts are attributed reports, not A observations",
+    "No private runtime receipt hashes or raw error values were acquired",
+    "The exact diagnostic identifies the pre-HTTP credential stage but not its precise blocked component",
+    "Source-level fresh-start guards do not establish clean-user/full lifecycle/credential round-trip/model-service acceptance",
+    "The new retry intent is not converted into permission to dispatch another model, SDK or identity request"
+  ],
+  "unresolvedProductDefectsEstablishedByThisReview": []
+}

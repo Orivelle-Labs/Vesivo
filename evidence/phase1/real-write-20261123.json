@@ -1,0 +1,97 @@
+{
+  "schemaVersion": 1,
+  "cliVersion": "1.0.100",
+  "validationType": "real_write",
+  "observedAt": "2026-11-23T05:22:39.747Z",
+  "accountAlias": "account-66ce4e8e7065",
+  "authorizationRef": "approval-owner-send-validation-20261123-7c46210a",
+  "planDigest": "7c46210a83633c11e8d34b1d0a687fc89c9c135d3c96423787a8595ea99a9f9b",
+  "identity": "user",
+  "approvedWrites": 4,
+  "actualWriteAttempts": 4,
+  "verifiedMessages": 4,
+  "distinctPlatformMessageIds": 4,
+  "distinctPersistedPlatformUuids": 4,
+  "messageGetCallsUsed": 6,
+  "messageGetCallsLimit": 10,
+  "unknownObserved": false,
+  "automaticResends": 0,
+  "operations": [
+    {
+      "operationId": "1ce2a30a-da3c-48ab-9094-e5ea9c52b400",
+      "chatAlias": "chat-4b1590946828",
+      "chatType": "p2p",
+      "mode": "send",
+      "status": "verified",
+      "messageAlias": "message-4005c7f7e227",
+      "originalMessageAlias": null,
+      "platformIdReturned": true,
+      "senderIsOwner": true,
+      "chatMatches": true,
+      "exactTextMatches": true,
+      "replyRelationVerified": null,
+      "source": "agent_echo",
+      "eligibleForReply": false
+    },
+    {
+      "operationId": "95615856-178d-4af8-a6aa-08eb3e23f814",
+      "chatAlias": "chat-4b1590946828",
+      "chatType": "p2p",
+      "mode": "reply",
+      "status": "verified",
+      "messageAlias": "message-093c796d4fa5",
+      "originalMessageAlias": "message-4005c7f7e227",
+      "platformIdReturned": true,
+      "senderIsOwner": true,
+      "chatMatches": true,
+      "exactTextMatches": true,
+      "replyRelationVerified": true,
+      "source": "agent_echo",
+      "eligibleForReply": false
+    },
+    {
+      "operationId": "bc99c08f-0cda-44cf-b791-458f591d6cd0",
+      "chatAlias": "chat-03237a11b7fc",
+      "chatType": "group",
+      "mode": "send",
+      "status": "verified",
+      "messageAlias": "message-27b7ea69464b",
+      "originalMessageAlias": null,
+      "platformIdReturned": true,
+      "senderIsOwner": true,
+      "chatMatches": true,
+      "exactTextMatches": true,
+      "replyRelationVerified": null,
+      "source": "agent_echo",
+      "eligibleForReply": false
+    },
+    {
+      "operationId": "c42c1ac9-4c05-49ea-8268-e88f9121da72",
+      "chatAlias": "chat-03237a11b7fc",
+      "chatType": "group",
+      "mode": "reply",
+      "status": "verified",
+      "messageAlias": "message-c106107e494b",
+      "originalMessageAlias": "message-27b7ea69464b",
+      "platformIdReturned": true,
+      "senderIsOwner": true,
+      "chatMatches": true,
+      "exactTextMatches": true,
+      "replyRelationVerified": true,
+      "source": "agent_echo",
+      "eligibleForReply": false
+    }
+  ],
+  "verificationLevel": "Platform accepted and exact user/chat/text/parent readback verified; additionally observed via real message-list polling.",
+  "evidence": [
+    {
+      "kind": "private_ref",
+      "path": "private://phase1/write/approved-20261123",
+      "summary": "Exact owner approval, persistent SQLite operations/UUIDs/platform IDs, serialized per-op dispatch/readback receipts and read counters."
+    }
+  ],
+  "limitations": [
+    "No independently observed recipient-delivered or read receipt; these are not claimed.",
+    "This successful run did not induce real unknown outcomes or rate limits; those faults remain offline evidence."
+  ]
+}

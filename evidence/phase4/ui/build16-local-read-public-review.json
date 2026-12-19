@@ -1,0 +1,159 @@
+{
+  "schemaVersion": 1,
+  "phase": 4,
+  "reviewKind": "non_author_root_local_read_public_mapping_review",
+  "status": "consistent_after_closed_status_correction",
+  "blockingOpen": 0,
+  "comparisonBase": "f1a3d89",
+  "reviewedRootCommit": "56295fcee7e1b4bc1703c444e52fa41236ca06ec",
+  "correctionCommit": "5654ffc095e235301bb7cf036e2a8ec2f8948ead",
+  "scope": {
+    "rootPublicFiles": 7,
+    "nonAuthorOfNewRootMapping": true,
+    "ownUiOrNativeSourceOrPriorReviewReaudited": false
+  },
+  "inputSha256": {
+    "docs/phase4/build16-local-credential-check-result.md": "d4093aa36de3ea3ec468726c93d9dec89fe6ad86f755fc3a332afd6a71fe211e",
+    "docs/phase4/build16-next-api-acceptance-plan.md": "7ccb75bb7f04f05181b1e9cce5d1d7c339dc1e121c49672a5a27cfea7d173bab",
+    "evidence/phase4/acceptance.json": "619ec1b84c8550b28305bf9f5a0bf1368f965a2439cfe6a4554a63ac2b25c84f",
+    "evidence/phase4/build16-local-credential-check-documentation.json": "2872eb6455e7864457f6f1b9aadff6033bb15d3bedfb4c146e0993a4dc6bf702",
+    "evidence/phase4/build16-local-credential-check-independent.json": "983a7e8f527a5916c00d2ec2c02faaccfd0ee521327947c80b78d8e67a3837b6",
+    "evidence/phase4/build16-local-credential-check-real.json": "58aafddabd137f38c5b830256bdf9430e19c1019ac20b120ef75b29ad04093d6",
+    "evidence/phase4/history/build16-before-local-credential-check-acceptance.json": "50694366bfd2f2cb0394693050c688612ea8abd75e64a74d36b27c6f7e1ebc6b"
+  },
+  "closedFinding": {
+    "id": "C-PUB-16-READ-01",
+    "jsonPointer": "/review/closedEngineeringFinding/currentRealReadStatus",
+    "original": "not_run",
+    "corrected": "readable",
+    "onlyThisFieldChanged": true
+  },
+  "hashReview": {
+    "directPublicRefs": 13,
+    "approvedRootMetadataRefs": 8,
+    "metadataRefs": [
+      {
+        "path": ".local/phase4-acceptance/owned-build16-credential-check-01/gui-result.json",
+        "sha256": "67f61b3d6a2e6c08b3ac6821f59fa0d48de2962861ad1567347e4a15143bd9ee"
+      },
+      {
+        "path": ".local/phase4-acceptance/owned-build16-credential-check-01/normal-quit.json",
+        "sha256": "a6fa95f00901f8b2f5456081ce6597bcfae62a030bc1700f82efa529e8002158"
+      },
+      {
+        "path": ".local/phase4-acceptance/owned-build16-credential-check-01/normal-launch.json",
+        "sha256": "7f3fc125e7e7b976a16b1ae397aa7dbe040816b2ea54ffb2c6afb64449c5b32d"
+      },
+      {
+        "path": ".local/phase4-acceptance/owned-build16-credential-check-01/comparison.json",
+        "sha256": "9436a97d1a3115bf8d504dcd9e69bc0e51651ee137e79becb54c562f24e21616"
+      },
+      {
+        "path": ".local/phase4-acceptance/owned-build16-credential-check-01/backup-result.json",
+        "sha256": "87b96957d0edb8854e7e2ce080a958e7168374d6f8c62977b527abadfd914259"
+      },
+      {
+        "path": ".local/phase4-acceptance/owned-build16-credential-check-01/post-command-results.json",
+        "sha256": "a28c3d682bbea9bc9f8940ce4b39f9062a096e41de58933cccb006365e4ba1dc"
+      },
+      {
+        "path": ".local/phase4-acceptance/owned-build16-credential-check-01/flow-started.json",
+        "sha256": "acf1a78aeb8ecc8a304a1459f79b098928031a03294257cbfc5a72f1000b9f94"
+      },
+      {
+        "path": ".local/phase4-acceptance/owned-build16-credential-check-01/auxiliary-source-archive.json",
+        "sha256": "844a9e5b02c5dde81e0c783b5b60f6b8bc0d485fcd9700499547d083244590e5"
+      }
+    ],
+    "originalMatrixSha256": "c48e369806947f11a21a68889aa850f2c7bcef49d2f5e0cf67147729677a80ae",
+    "correctedMatrixSha256": "619ec1b84c8550b28305bf9f5a0bf1368f965a2439cfe6a4554a63ac2b25c84f",
+    "historyRawSha256": "50694366bfd2f2cb0394693050c688612ea8abd75e64a74d36b27c6f7e1ebc6b",
+    "historyByteExact": true,
+    "oldEightBuild16SidecarsAndPlan21BytesRetained": true
+  },
+  "consistency": {
+    "appLaunches": 1,
+    "guiChecks": 1,
+    "targetedStopRequests": 0,
+    "waitingObserved": true,
+    "result": "readable",
+    "currentSavedApiItemReadable": true,
+    "ownerReportedPromptAndHandled": true,
+    "exactPromptProgramItemButtonsKnown": false,
+    "ownerChoicePersistenceKnown": false,
+    "rootSystemPromptInteractionOrCredentialEntry": false,
+    "apiConnectivityValidityPermissionsOrOldApiCauseProven": false,
+    "rawOsQueryCountOrTimingMeasured": false,
+    "settingsNormalExitOwnedZero": true,
+    "primaryAppExitCodeKnown": false,
+    "postQuitAx": false,
+    "startToBackupMs": 199613,
+    "wholeFlowMaximumMs": 300000,
+    "databases": 3,
+    "tables": 33,
+    "exactNonSettingsTables": 30,
+    "nativeCompletedRowsAdded": 1,
+    "workerCompleteRowsAdded": 1,
+    "newAuditIdsMatched": true,
+    "oldRowsPreserved": true,
+    "settingsOnlyRevision": true,
+    "savedRowComparisonRunsByB": 2,
+    "firstComparisonResult": "unknown_due_to_tool_truncation",
+    "necessaryRecoverySameSnapshotsCheckpointBeforeOutput": true,
+    "checkpointSha256": "20b67e3bbdad46a48bad5038eecfd215499d7ee23718a245dab87e9a4768ae09",
+    "reviewerCheckpointReadByC": false,
+    "archiveCopies": 8,
+    "archiveAfterPrepareBeforeFlowAndApp": true,
+    "backupEntries": 79,
+    "permissionTightenings": 6,
+    "linksNotFollowed": 2,
+    "cancelledTasks": 6,
+    "revokedGrants": 9,
+    "modelAttempts": 5,
+    "authorizedModelCeiling": 8,
+    "unknownFrozenTokens": 57833,
+    "logicalCredentialStagesBefore": 7,
+    "logicalCredentialStagesAfter": 8,
+    "logicalFeishuFlows": 12,
+    "logicalIdentity": 22,
+    "buildOnlyCliVersionProcesses": 16,
+    "newModelToolServiceOrBusinessWriteActions": 0,
+    "currentPermissionConsumedClosedNotReusable": true,
+    "runtimeBlockingOpen": 2,
+    "lastActualApiBuild": "13",
+    "lastActualCodexBuild": "11",
+    "current16ModelRetest": "not_run",
+    "wholeGoalComplete": false
+  },
+  "pendingProposal": {
+    "sha256": "7ccb75bb7f04f05181b1e9cce5d1d7c339dc1e121c49672a5a27cfea7d173bab",
+    "ownerApproved": false,
+    "realExecutions": 0,
+    "stage": "operator_preparation_and_review_pending_owner_approval",
+    "currentlyAuthorizedGlobalModelCeiling": 8,
+    "requestedGlobalCeiling": 9,
+    "ceilingArithmetic": "5 used + API2 + future separately-approved Codex2",
+    "additionalApiMaximum": 2,
+    "cumulativeApiModelMaximum": 7,
+    "requestedFlowCeiling": 13,
+    "requestedIdentityCeiling": 24,
+    "windowMaximum": 1,
+    "pageMaximum": 1,
+    "messagesMaximum": 1,
+    "codexActions": 0,
+    "auxiliaryImplementationAcceptedByThisReview": false
+  },
+  "attribution": {
+    "guiOwnerFeedbackOsExitAndBackup": "Root records only; not replayed by C",
+    "savedRows": "B saved-execution review6144fd2, two comparisons with first-result uncertainty preserved",
+    "implementationAndOldArtifactReviews": "prior scopes retained, not repeated here",
+    "root63RefAndNonGateCheck": "Root original562 result, not repeated after one-field correction"
+  },
+  "reviewerActions": {
+    "testsSourceGatesSignatureMountSystemAppGuiSdkKeychainOrNetworkOperations": 0,
+    "beforeAfterLedgerDbAuthInventoryOrColdDataRead": false,
+    "liveOrBackupDatabaseOpened": false,
+    "newApiAuxiliarySourceReviewed": false,
+    "newReadRetryOrModelBudgetPermissionGranted": false
+  }
+}

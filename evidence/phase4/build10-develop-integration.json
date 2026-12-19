@@ -1,0 +1,22 @@
+{
+  "schemaVersion": 1,
+  "phase": 4,
+  "scopeId": "phase4-self-signed-20261125",
+  "recordType": "bounded_develop_integration_not_full_phase_closeout",
+  "status": "develop_only_main_pending",
+  "actual": true,
+  "sourceCommit": "132f4ed2227d5adf04cdd11e36028cf77f2648ab",
+  "sourceTree": "3b99adc0e99ef2b3d974e47fca9b9c1a24b4574b",
+  "featureBranch": "fix/vesivo-auth-navigation-diagnostics",
+  "featureHead": "0efa124c4fe964d95273ea153c0323332441e4d7",
+  "developBefore": "f30cfec13b1e5bbcb716b3b01444aaa2d2bea370",
+  "developMerge": "1506d1d7e04c5bd2de021019d9ad9792a5330256",
+  "mainUnchanged": "69d0ec4a7a0497c2991d2905c489057f844a193b",
+  "productionAndGuideDiffFromFrozenSource": [],
+  "bothWorktreesCleanBeforeThisDocumentation": true,
+  "trackedLocalAcceptanceOrPrivateSigningPaths": 0,
+  "pushTagUploadRelease": false,
+  "phaseComplete": false,
+  "unapprovedNextPlanSha256": "8418c6594dc4171270a502a4c9f8961e216c80011f3e0e65f7cdbe5e49425e59",
+  "at": "2026-11-26T07:37:05.413Z"
+}

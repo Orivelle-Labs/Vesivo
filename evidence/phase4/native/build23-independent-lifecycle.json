@@ -1,0 +1,172 @@
+{
+  "schemaVersion": 1,
+  "phase": 4,
+  "scopeId": "phase4-self-signed-20261125",
+  "recordedAt": "2026-11-28T02:56:13.820Z",
+  "status": "not_run",
+  "actual": true,
+  "simulated": false,
+  "testDataSynthetic": true,
+  "version": "1.0.0",
+  "buildNumber": 23,
+  "sourceCommit": "05b75c729ecb4d08ebafef2fa5536b05d5e9f99b",
+  "sourceTree": "bfa3307539687aeb943ad6abaa94f00732e2dde5",
+  "nativeSha256": "66dca3f203f97bc1c3a50886255cfa7d392b8a5b6c5c27e09db34878035c6d29",
+  "dmgSha256": "31f4216c16975288d2f19f8eef2754440f884f3ed773df3d2c50e961bf5f85e8",
+  "sources": [
+    {
+      "path": ".local/independent-acceptance/root-result-projection.json",
+      "sha256": "570af263ef5c4acccd0b192eed2e7bab9ebe4872bb7d3187b2224f9b9f2c0068"
+    },
+    {
+      "path": ".local/independent-acceptance/root-accounting-clarification.json",
+      "sha256": "c7035c00b69c85fc8dcbe503f2022923ed14e0dba09c7ddf0aaa03be2945ff34"
+    }
+  ],
+  "plan": {
+    "path": "docs/phase4/keychain-independent-acceptance-plan.md",
+    "sha256": "a398312e227844e4b029df69c9c43e6b76718917041f0c4cc80949e356d8406a"
+  },
+  "workflowTotals": {
+    "primaryAppStarts": 3,
+    "secondaryInvocations": 1,
+    "installs": 0,
+    "builds": 0,
+    "signingOperations": 0,
+    "feishuFlows": 0,
+    "identities": 0,
+    "readWindows": 0,
+    "oauth": 0,
+    "modelAttempts": 0,
+    "businessTools": 0,
+    "credentialSaveOrCheckCommands": 0,
+    "codexDetectionsOrLogins": 0,
+    "externalBusinessWrites": 0
+  },
+  "realAccountingUnchanged": {
+    "modelAttempts": 14,
+    "modelCeiling": 18,
+    "logicalFlows": 21,
+    "logicalFlowCeiling": 28,
+    "identity": 37,
+    "identityCeiling": 40,
+    "unknownFrozen": 135166,
+    "reportedTokens": 2627,
+    "stopConsumed": 137793,
+    "stopThreshold": 163840,
+    "headroom": 26047,
+    "synthetic7080And6341Excluded": true,
+    "realApiDataOrLedgerOpenedOrModified": false
+  },
+  "osFrameworkIoInstrumented": false,
+  "keychainOsCallTelemetryCaptured": false,
+  "mainMerged": false,
+  "publiclyReleased": false,
+  "wholeReleaseComplete": false,
+  "caseId": "lifecycle",
+  "statusMeaning": "Real controlled local subitems below; complete lifecycle acceptance remains unclosed.",
+  "subitems": {
+    "singleInstance": {
+      "status": "passed",
+      "primaryStarts": 1,
+      "secondaryInvocations": 1,
+      "secondaryExitCode": 0,
+      "sentinelCreated": false,
+      "primaryAndWorkerUnchanged": true
+    },
+    "closeThenResidentProcesses": {
+      "status": "passed",
+      "commandWInvoked": true,
+      "actualCloseButtonInvoked": true,
+      "passiveInventorySaidRunning": true,
+      "primaryAndWorkerUnchanged": true,
+      "scope": "Process residency after Root close actions only; does not establish window hidden."
+    },
+    "windowHidden": {
+      "status": "not_proven",
+      "windowHiddenProven": false,
+      "windowReturnedByLaterTargetQuery": true,
+      "targetQueryMayRestoreWindow": true,
+      "checkpointFilenameIsNotVisibilityProof": true
+    },
+    "trayRestore": {
+      "status": "not_run",
+      "actualTrayClickObserved": false,
+      "trayRestorePassed": false,
+      "systemUIAlreadyRunningBeforeSelection": true,
+      "systemUISelection": "CUA timeoutReached -10005",
+      "controlF8": "no AX change",
+      "productFaultEstablished": false
+    },
+    "trayPauseSynchronization": {
+      "status": "not_run",
+      "trayPauseTogglePerformed": false
+    },
+    "emptyStatePreservation": {
+      "status": "passed",
+      "emptyAccountsModelsTasksPoliciesAndCalls": true,
+      "globalPausedThroughoutObservedCheckpoints": true,
+      "agentOff": true
+    },
+    "normalQuit": {
+      "status": "passed",
+      "actualCmdQInvoked": true,
+      "ownedProcessesAfterQuit": 0,
+      "postQuitAppAxQueried": false,
+      "appExitCode": null,
+      "appExitCodeKnown": false,
+      "elapsedToQuitRecordMs": 229845,
+      "withinTwentyMinutes": true,
+      "scope": "Root GUI Cmd-Q and recorded owned-process absence; not measured App exit code or exact OS exit instant."
+    },
+    "physicalSleepWake": {
+      "status": "not_run"
+    }
+  },
+  "wholeLifecyclePassed": false,
+  "attribution": {
+    "runtimeGuiAndOs": "Root",
+    "preparation": "A",
+    "publicProjectionWriter": "C",
+    "limitedSavedMetadataReview": {
+      "reviewer": "C",
+      "path": ".local/independent-acceptance/reviews/lifecycle-saved.json",
+      "sha256": "0007483d5f34c5a43ad52cb5c9c7dc4df1edbcd80e550659e35e42dc9b58847d",
+      "inputCount": 7,
+      "openSubstantiveInconsistencies": 0,
+      "scope": "Saved count/PID/timing metadata only; no actual GUI/OS/DB replay."
+    }
+  },
+  "owningReferences": {
+    "lifecycle/normal-launch": {
+      "path": ".local/independent-acceptance/saved/lifecycle/normal-launch.json",
+      "sha256": "7419506a5edb89860b21eab33f461d1f89fdb4f097c5c5c7e43d25eef7eff685"
+    },
+    "lifecycle/initial": {
+      "path": ".local/independent-acceptance/saved/lifecycle/initial.json",
+      "sha256": "53b8d0266149003255f19ab2e7807a12daf889b11d9ae1fae4b21eb1217f6754"
+    },
+    "lifecycle/second-instance": {
+      "path": ".local/independent-acceptance/saved/lifecycle/second-instance.json",
+      "sha256": "5a4bca15b52c94b8c086ed347dcb446002ba2cf138b78f5501b9b3226231d3dd"
+    },
+    "lifecycle/window-hidden": {
+      "path": ".local/independent-acceptance/saved/lifecycle/window-hidden.json",
+      "sha256": "2109f1b0113e077e36d91fb8235f231c86ac747a727b4c630acffcb6fbb382a0"
+    },
+    "lifecycle/normal-quit": {
+      "path": ".local/independent-acceptance/saved/lifecycle/normal-quit.json",
+      "sha256": "f7bee9ac61aadd8fa4dcee909af824fc2cff75b667fe09e8f6910ba4b369596c"
+    },
+    "lifecycle/gui-initial": {
+      "path": ".local/independent-acceptance/saved/lifecycle/gui-initial.json",
+      "sha256": "93ed455da1751f6a4d7e21052a7094ad89516e7647d30cb53a02a89cd5a9bc58"
+    },
+    "lifecycle/gui-observations": {
+      "path": ".local/independent-acceptance/saved/lifecycle/gui-observations.json",
+      "sha256": "84917f0390d3853d4169e96e354a83a52062da0524885fcd6674e3d9686f8796"
+    }
+  },
+  "referenceBoundary": "Owning references copied from Root safe projection. Seven lifecycle hashes agree with C prior limited metadata review; no owning reference reopened here.",
+  "sdkAndCredentialBoundary": "No model, account, credential or SDK action initiated by this workflow. Source/GUI scope is not OS-level framework telemetry."
+}

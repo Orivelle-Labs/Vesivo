@@ -1,0 +1,76 @@
+{
+  "schemaVersion": 1,
+  "phase": 4,
+  "evidenceType": "independent_source_and_notice_receipt_review",
+  "recordedAt": "2026-11-24T12:13:17.945Z",
+  "reviewer": "upgrade_connection_agent_B",
+  "author": "release_ux_agent_C",
+  "initialSourceCommit": "5ef91cf7a40f8b85159cbfff53794cb0294beaf8",
+  "finalSourceCommit": "86cadd53a824d7fb200bdf515b06f3fbeb54155a",
+  "blockingOpen": 0,
+  "findings": [
+    {
+      "id": "B-N-01",
+      "status": "closed",
+      "fixedBy": "86cadd53a824d7fb200bdf515b06f3fbeb54155a",
+      "scope": "Bind published Cargo author/repository/upstream to original manifest and reviewed lock",
+      "reproduction": {
+        "initialSource": "5ef91cf7a40f8b85159cbfff53794cb0294beaf8",
+        "originalNegativeResult": {
+          "unexpectedlyAccepted": true,
+          "originalArchiveStillMatches": true,
+          "changedCachedManifestAccepted": true,
+          "outputUsesReplacementAuthor": true,
+          "outputUsesReplacementRepository": true
+        },
+        "fixedSource": "86cadd53a824d7fb200bdf515b06f3fbeb54155a",
+        "fixedResult": {
+          "unchangedFixtureAccepted": true,
+          "changedCachedManifestRefused": true,
+          "originalArchiveStillMatches": true,
+          "reason": "Cached Cargo manifest differs from the locked package archive"
+        }
+      }
+    }
+  ],
+  "runs": [
+    {
+      "scope": "initial four notice regressions",
+      "passed": 4,
+      "failed": 0,
+      "sourceCommit": "5ef91cf7a40f8b85159cbfff53794cb0294beaf8",
+      "command": "TMPDIR=\"$PWD/.local/phase4-notices/tmp\" node --test test/phase4/ui/notices.test.mjs"
+    },
+    {
+      "scope": "only two added metadata regressions",
+      "passed": 2,
+      "failed": 0,
+      "sourceCommit": "86cadd53a824d7fb200bdf515b06f3fbeb54155a",
+      "command": "TMPDIR=\"$PWD/.local/phase4-notices/tmp\" node --test --test-name-pattern='cached Cargo author/repository|published Cargo author' test/phase4/ui/notices.test.mjs"
+    }
+  ],
+  "independentInputDigestMappings": 15,
+  "noticeInventory": {
+    "npmPackages": 56,
+    "cargoPackages": 307,
+    "packageNoticeReferences": 586,
+    "supplementalReferences": 44,
+    "totalReferences": 630,
+    "distinctSupplementFiles": 11
+  },
+  "generatedNotice": {
+    "bytes": 3142504,
+    "sha256": "7ee5399b8bab900093df1bb0806cd6521b15b9ba4259fa36506571313fd3d7f4",
+    "independentlyRegeneratedFullActualGraph": false,
+    "actualBytesIndependentlyHashed": true
+  },
+  "clientSourceChanged": false,
+  "realCalls": {
+    "feishu": 0,
+    "model": 0,
+    "codex": 0,
+    "keychain": 0,
+    "apple": 0
+  },
+  "boundary": "Fixed source, synthetic regressions and actual notice/input digest mapping only. No new network source downloads, legal-compliance conclusion, signed-distribution or native acceptance."
+}

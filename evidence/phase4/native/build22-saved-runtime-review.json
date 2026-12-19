@@ -1,0 +1,80 @@
+{
+  "schemaVersion": 1,
+  "phase": 4,
+  "scopeId": "phase4-self-signed-20261125",
+  "status": "limited_saved_evidence_review_complete",
+  "reviewer": "A",
+  "projectionAuthor": "Root",
+  "review": {
+    "path": ".local/build22-saved-runtime-review/review.json",
+    "sha256": "ffa79513ddec7a30aa32bf9481a34dabeaf0a9f70e5a834178e7c72c28952642"
+  },
+  "openSubstantiveCurrentPlanInconsistencies": 0,
+  "apiAcceptancePassed": false,
+  "checkedSavedRows": {
+    "databases": 3,
+    "tables": 33,
+    "finalExactTables": 21,
+    "nativeExactTables": 7,
+    "oldPrefixesPreserved": true,
+    "sameOwnerProfileAndScopes": true,
+    "explicitFutureSaveSelectedAndPaused": true,
+    "explicitUnpauseSameExpiry": true,
+    "windows": 1,
+    "pages": 1,
+    "messages": 0,
+    "startGapMs": 49952,
+    "productModelRounds": 9,
+    "conservativeTotalAttempts": 13,
+    "unknownFrozenTokens": 123585,
+    "knownTokens": 2627,
+    "remainingTokenHeadroom": 4860,
+    "sameRequestReservation": 11581,
+    "oldHoldsNotRefunded": true,
+    "savedScopeClosureChecked": true
+  },
+  "timing": {
+    "currentPlanThirtyMinuteCriterionPassed": true,
+    "currentPlanSeparateCleanupFiveMinuteClause": false,
+    "legacyFiveMinuteComparisonPassed": false,
+    "legacyComparisonOverrunMs": 50593,
+    "actualProcessExitTimeMeasured": false
+  },
+  "reviewerPreparationErrorsPreserved": [
+    {
+      "path": ".local/build22-saved-runtime-review/semantic-first.json",
+      "sha256": "352781062f34f10b80f4406c9c1d326f77d8b7e808a72625750a7b8da3964e2c"
+    },
+    {
+      "path": ".local/build22-saved-runtime-review/semantic-correction.json",
+      "sha256": "d39bccd36145c41d57f5e9b544d5c581c4f2fbb2f4292652a4c20f41272b19e1"
+    },
+    {
+      "path": ".local/build22-saved-runtime-review/finalization-first-failure.json",
+      "sha256": "f70e3bbb645a4eb4a0fcee6796118dc21f3b4838b826be1fb17e4b3707f3bca4"
+    }
+  ],
+  "corrections": {
+    "sameSessionAssumptionWasStricterThanExistingRestoreSource": true,
+    "timingSupplementShapeAssumptionCorrected": true,
+    "wholeRowMatrixNotRepeated": true,
+    "legacyLedgerProductModelRoundsRemainAlias": 8,
+    "authoritativeProductionModelRounds": 9,
+    "legacyAliasNotUsedForBudget": true,
+    "rawLedgerNotRewritten": true
+  },
+  "rootAttributionRetained": {
+    "guiActionsAndInstallation": true,
+    "oauthBrowserZero": true,
+    "ownedProcessObservationAndNormalQuit": true,
+    "coldCopyBytesAndPermissions": true,
+    "notReenactedByA": true
+  },
+  "boundaries": {
+    "reviewerNewRealActions": 0,
+    "reviewerColdTreeOrLiveDatabaseRead": false,
+    "ddlIndexTriggerEquivalenceProven": false,
+    "wholeReleaseAcceptancePassed": false,
+    "goalComplete": false
+  }
+}

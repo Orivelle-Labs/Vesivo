@@ -1,0 +1,38 @@
+{
+  "schemaVersion": 1,
+  "phase": 4,
+  "scopeId": "phase4-self-signed-20261125",
+  "sourceCommit": "b87995868f50dfcf37f683c206fab62265d7546d",
+  "sourceTree": "e0021f3e79afd5fa8c3311629e9c014f80247423",
+  "version": "1.0.0",
+  "buildNumber": "3",
+  "nativeSha256": "678ee7da1afb8c203d0b98607dfd201c8e671b20117235c6b86d2b5a67500961",
+  "manifestSha256": "e7338ea5e6b5e25c3fcae2b60fa10d38afa12773a18875dccb7575741d8cc535",
+  "dmgSha256": "4bf5352877b0b85be48b29584c6dc1360f054f3cddcc93c523a681bab0347d0b",
+  "actual": true,
+  "simulated": false,
+  "caseId": "code_signing",
+  "status": "passed",
+  "sources": [
+    "real_code_signing"
+  ],
+  "artifact": {
+    "receipt": ".local/phase4-self-signed/candidate-04/artifact.json",
+    "sha256": "53dbd5a6f71cad552ac0a3cab5f32d5ab9d1caebddb1b90175e0eee1599d85f4"
+  },
+  "signer": {
+    "kind": "self-signed",
+    "subject": "Vesivo Code Signing",
+    "certificateSha256": "52d05880a379f30004fbc4de8e263a4985175d5cbff61aadb29d9e637313687a",
+    "certificateSha1": "1792602f2178cc07189c060407dca3cfde703e79"
+  },
+  "strictAppAndNestedVerificationPassed": true,
+  "strictDmgVerificationPassed": true,
+  "temporaryKeychainCleanupVerified": true,
+  "strictVerificationAfterCleanup": true,
+  "notarization": {
+    "performed": false
+  },
+  "trustSettingsChanged": false,
+  "defaultKeychainChanged": false
+}

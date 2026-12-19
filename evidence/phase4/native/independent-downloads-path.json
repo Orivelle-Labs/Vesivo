@@ -1,0 +1,53 @@
+{
+  "schemaVersion": 1,
+  "recordedDate": "2026-11-25",
+  "reviewer": "native_agent_A",
+  "reviewType": "independent_narrow_source_review",
+  "baseCommit": "3a6196846cef83284bf34bced1c9c57183d12fd9",
+  "fixedCommit": "2684a484d4e731576418abf34f1fcb9918210eab",
+  "unresolvedBlockers": 0,
+  "findings": [],
+  "sourceDigests": {
+    "tools/phase4/self-signed-identity.mjs": "c145cdd4c96e4ae280c88576c44b15d9f2c43a13d6811116e536ac299ba0fa04",
+    "tools/phase4/self-signed-release.mjs": "b2d48065738e7e88f3e0a42760663d33feb17d8a7beffdb3dbe7a34c9e199bff",
+    "test/phase4/release/self-signed-identity.test.mjs": "99ddd41c93ea0711f9fabb8dbe7f5886a004b4bfbde39769d53c56245047d257",
+    "docs/phase4/self-signed-execution-plan.md": "f36f3cca033a0a98649f8cc4d86b9da9e92774931df7cda117d591e4b20eed21",
+    "docs/phase4/signing-materials-location.md": "6cc6112443b965990167b1b09b1d355423a7527ffa2e46d90fab549883d430da"
+  },
+  "independentlyUnchangedFromBaseline": {
+    "tools/phase4/self-signed-keychain.mjs": "71627caef7ca81c56bae995b79da7566027afdf122786f3c8d36a2e78b5b30c7",
+    "tools/phase4/integrity.mjs": "8854b95d116bcce7cc87b2846ecf98a86f0b0210378f7cdc4c98ea2e8a96d6b2",
+    "config/release.json": "849d5f692b1bf09f792cbf67fbf323046085d89eaace27cfd0df941136cff5e1",
+    "src-tauri/src/worker.rs": "cde463a849d291d035405e444e678f0b053834d8b10852856fd7b0a1da21540a"
+  },
+  "reviewedChange": "Owner-corrected Downloads root, existing fixture and text; restore already reviewed concrete probe/candidate plan after owner resumed",
+  "pathBoundaries": [
+    "OS userInfo home, independent of inherited HOME",
+    "Absolute real owner Downloads direct Vesivo-Signing child",
+    "Owner-only directory, linked and broken-linked paths rejected",
+    "No identity or public pin rotation"
+  ],
+  "executionBoundaries": [
+    "Explicit temporary-Keychain permission guard retained",
+    "Unique project Keychain may register own temporary search-list entry",
+    "No default-Keychain or trust change; delete only own chain and verify cleanup",
+    "Probe first, candidate only after success; preserve failed originals",
+    "No installation or real service expansion"
+  ],
+  "authorReportedExistingPathCase": {
+    "passed": 1,
+    "failed": 0,
+    "repeatedByReviewer": false,
+    "rawLogReadByReviewer": false
+  },
+  "materialLocationVerification": "Owner move and primary agent public record only; no independent material reads",
+  "reviewerRealActions": {
+    "privateOrDownloadsReads": 0,
+    "keychain": 0,
+    "codesign": 0,
+    "appLaunch": 0,
+    "mount": 0,
+    "network": 0
+  },
+  "actualSigningOrArtifactAcceptanceClaimed": false
+}

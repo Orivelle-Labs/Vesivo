@@ -1,0 +1,56 @@
+{
+  "schemaVersion": 1,
+  "phase": 4,
+  "scopeId": "phase4-self-signed-20261125",
+  "status": "passed",
+  "actual": false,
+  "simulated": true,
+  "sources": [
+    "offline",
+    "local_http",
+    "simulated_dependency"
+  ],
+  "codexUnavailableDetected": true,
+  "apiRestartAndSavedCredentialReferencePreserved": true,
+  "productionBridgeLocalHttpToolLoopPassed": true,
+  "realProviderCalls": 0,
+  "realKeychainCommands": 0,
+  "realSdkExecutions": 0,
+  "localHttpRounds": 2,
+  "syntheticToolExecutions": 1,
+  "syntheticUsageNotAddedToRealAccounting": 39,
+  "installedArtifactChanged": false,
+  "installedArtifactChangedMeaning": "Final distributed Native and resource bytes unchanged; test-only source additions do not require rebuilding build27.",
+  "testCommit": "1cdcde5f6409c682ab3001dba9262147eb2ee15d",
+  "targetScopeAnnotationFixCommit": "c8bab677b2fb9b69966425c2471cc05ca9bee9a6",
+  "testBinarySha256": "78ee8130f95f7d8464778eb4e0e588870b8cb23f2829738e2903ea7484cb0ee1",
+  "authorReceiptSha256": "0706b793fecd4396e61a0e6ee3bf5a6dcdc93bbeddd1c1d58f25925dedeced61",
+  "firstToolSandboxBindFailureRetained": true,
+  "boundaries": {
+    "simulatedUnavailableDependencyNotPhysicalCodexAbsentMachine": true,
+    "localControlledHttpNotRealProvider": true,
+    "syntheticToolExecutorNotProductMemoryStoreAcceptance": true,
+    "testNativeBinaryNotFinalSignedAppAcceptance": true,
+    "appStarts": 0,
+    "realSdkExecutions": 0,
+    "realKeychainAccesses": 0,
+    "hostCodexConfigOrAuthReads": 0,
+    "realProviderOrFeishuCalls": 0,
+    "hostConfigurationChanges": 0,
+    "dependencyInstalls": 0,
+    "signingOrRepackaging": 0,
+    "compileAndTestsEnvCleared": true,
+    "homeTmpCacheAndFixturesProjectOwned": true,
+    "firstFailedFixtureKeptWithinProject": true,
+    "passedFixtureRemovedByTest": true,
+    "frameworkInternalIoNotIndependentlyObserved": true
+  },
+  "realInstalledApiProof": {
+    "path": "evidence/phase4/build27-api-tool-loop-result.json",
+    "sha256": "c9d3cf0aeeb9ab2c6caea4a7130a74f971fc19b0cf44d762af31eb577240df94"
+  },
+  "ownerDecision": {
+    "path": "evidence/phase4/owner-scope-20261201.json",
+    "sha256": "69cd35b74a0ffc18095346b436c4f1861d9ca1f6bd350dfea948f54bd63b5fb5"
+  }
+}

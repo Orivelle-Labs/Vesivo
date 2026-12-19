@@ -1,0 +1,173 @@
+{
+  "schemaVersion": 1,
+  "kind": "limited_non_author_B_build17_operator_delta_source_review",
+  "status": "passed_limited_delta_review",
+  "blockingOpen": 0,
+  "reviewBaseCommit": "33fbdacc355806c2e3057e345b743a8f71bc1844",
+  "scope": {
+    "newDeltaFromAAuthored16TemplatesOnly": true,
+    "independentOfBNewOperatorImplementation": true,
+    "independentOwnOldHelpersOrNativeReview": false,
+    "sourceFilesBound": 11,
+    "v2ChangedFilesRead": 4,
+    "v2OtherFilesByteEqualToV1": 7,
+    "realExecutionReview": false
+  },
+  "metadata": {
+    "plan": {
+      "path": "docs/phase4/build17-next-real-acceptance-plan.md",
+      "sha256": "41bdeb766e4104c0ec642d4fcbc6d077c7c1e2da558e12d31d0a53521e86b5ab"
+    },
+    "reviewedBinding": {
+      "path": ".local/phase4-acceptance/build17-reviewed-artifact-binding.json",
+      "sha256": "831642c82733780d3a9effaf493e397f47948e0247047e8b37369a4808318db1"
+    },
+    "proposal": {
+      "path": ".local/phase4-acceptance/build17-proposed-scope.json",
+      "sha256": "88734a45685235bfed914f0a4ada7b51ae605190e36b575145e23b39d5a58505"
+    }
+  },
+  "v1": {
+    "manifestSha256": "10362fcf2b07b9a7bff96141b67815bed4444ab71068dff12579a58cea1da9c7",
+    "authorReceiptSha256": "239d8297151a44f2657deddb8d0842999dc53433a1aeb2534ae93843ec3ca635",
+    "privateFindingsSha256": "61028b474e3603c7ff52c9eb0a1fa39408a41a062134fa4ef4ee6671f032468e",
+    "allElevenRootAndAuthorSourcesMatched": true,
+    "elevenTemplateHashesMatched": true,
+    "elevenAuthorLogHashesMatched": true,
+    "firstModuleImportFailureBeforeBehaviorBodyRetained": true,
+    "authorUniqueTargets": 10,
+    "authorBatches": [
+      {
+        "passed": 9,
+        "newUnique": 9
+      },
+      {
+        "passed": 2,
+        "newUnique": 0
+      },
+      {
+        "passed": 1,
+        "newUnique": 0
+      },
+      {
+        "passed": 5,
+        "newUnique": 1
+      }
+    ],
+    "notOneTenOfTenRun": true
+  },
+  "v2": {
+    "manifestSha256": "d8fa691f3a10e2d61037dcd3d837859cb306567001dbe1e0d6424a1effde41c0",
+    "authorReceiptSha256": "10ffa233ddf70d05a0f8cac6d38da39a93715f48bc69961cfb6533c7cf0d3741",
+    "sourceSha256": {
+      "build17-api-contract.mjs": "33928c77c102204e03227ee8fad522efb5081fe09a5778331e5746e36f08e187",
+      "build17-api-ops.mjs": "07e4fba934543452693b1dea0a096e94f65f7d93173480654d7c94e88362259b",
+      "build17-api-contract.test.mjs": "10c2e90528774ff4e3f508f4a3af5505723b78a1ad8faa0e5a2d9389488417bc",
+      "build17-api-preflight.mjs": "c657b7480251fbf4d490fd57a041df8eee8617380649d9870fbdd6c9089a3c68",
+      "launch-build17-api.mjs": "d0cab838fb024e766f876965f81d68626a529095aa360e393e0d267ad4b9a65c",
+      "watch-build17-api.mjs": "549725c0202ab19e9ccfae9883c4e966ed58467f72f5971a2b5b408b8260637a",
+      "finalize-build17-api.mjs": "31c0f9175bdee8f90e9f9ded21bedf75e0e5d146edb4b47f3583501d0bf09aa3",
+      "observe-build17-api-quit.mjs": "33328a115eafc4d7c01e0e9cd9f71f59febc82d8af4a647054d023b0536b3dd8",
+      "backup-build17-api.mjs": "dfe7871e6b9ac6053789bf2f9cf739870c6412a1d5b4f1858609169900a0cd76",
+      "install-build17.mjs": "e36f4d4cbea29cfc0f21ce9ed91b8bbabd651585da14064e6b56758160c1ec99",
+      "owned-build17-upgrade.mjs": "a49ce8019ba8c46a94c4d3ace9f6aebf4515d31cf1ec8ffa3ccc9d60fa9243fc"
+    },
+    "changedFiles": [
+      "build17-api-contract.mjs",
+      "build17-api-contract.test.mjs",
+      "launch-build17-api.mjs",
+      "install-build17.mjs"
+    ],
+    "logSha256": {
+      "syntax-first.log": "f1df65b9a415fcdbb0fe3fa3bdadebb801769598be54557d2c7a19ffa9d2f5c8",
+      "delta-first.log": "ea28a410d9ba98ba400fe890e4f12d592716a2b77c029118ab20348eaa29aee8",
+      "delta-first-run.json": "885d7bfadbd14885d743d50fe0707de5347450680332baf60f5bc7a0f907e094",
+      "tested-delta-sources.json": "6b15fe76fdf0e158d9488bb937be6462ec3de0d2a80da432992303014ef564a1"
+    },
+    "authorSyntaxPassed": 4,
+    "authorExistingTargetsPassed": 2,
+    "newUniqueTargets": 0,
+    "reviewerTestsRerun": 0
+  },
+  "findings": [
+    {
+      "id": "A-B17-01",
+      "file": "build17-api-contract.mjs",
+      "issue": "PLAN_PATH is next-api while canonical new plan and proposal say next-real; real approval cannot bind",
+      "status": "closed_in_v2"
+    },
+    {
+      "id": "A-B17-02",
+      "file": "install-build17.mjs",
+      "issue": "Final installed-status ledger mutation is outside post-replacement rollback handling",
+      "status": "closed_in_v2"
+    },
+    {
+      "id": "A-B17-03",
+      "file": "launch-build17-api.mjs",
+      "issue": "Both launch plan and launch receipt still label buildNumber16 with build17 pins",
+      "status": "closed_in_v2"
+    }
+  ],
+  "sourceConclusions": {
+    "newExactPlanAndOwnerReferenceBeforePsAppDbOrCopy": true,
+    "reviewedArtifactBindingIsNotApproval": true,
+    "old16ScopeNotReusable": true,
+    "singleInstallationReservationAndNoRefund": true,
+    "strictStageAndSameFilesystemAtomicReplacementPreserve16": true,
+    "postReplacementReceiptDetachAndFinalLedgerErrorsShareRollback": true,
+    "firstErrorAndFailed17PreservedNoAutomaticRetry": true,
+    "uniqueMountOnlyDetachedInFinally": true,
+    "preLaunchVerifiedRetained": true,
+    "localUpgradeOnlyConstructorUnverifiedFixedReasonRevisionAndSidUnchanged": true,
+    "thirtyTwoNonSettingsTablesExactAndSeparateApiBaseline": true,
+    "followDateSavedWhilePausedThenUnpausedWithSameActualExpiryBeforeGrant": true,
+    "invalidExpiryFatalNotNarrowable": true,
+    "onlyUnusedValidAgedStartNarrowedOnceWithoutExtendingExpiry": true,
+    "totalKnownAccountingSeparateFromFullComponentAcceptance": true,
+    "allFinalCallsAndOld57833Preserved": true,
+    "watcherStopIsOnlyObservableNotSynchronousFence": true,
+    "minimumFailedCleanupPauseOffTerminalTasksAndOwnedOs0": true,
+    "residualsCountedAndForceApiAndWholePlanFalse": true,
+    "scopeClosedDoesNotClaimRevocation": true
+  },
+  "proposedLimits": {
+    "startingFlows": 13,
+    "startingIdentity": 23,
+    "startingModels": 5,
+    "startingTasks": 6,
+    "startingGrants": 10,
+    "flowCeiling": 14,
+    "identityCeiling": 25,
+    "globalModelCeiling": 14,
+    "apiRounds": 2,
+    "cumulativePolicyModelCalls": 7,
+    "taskModelCalls": 2,
+    "tools": 1,
+    "tokenThreshold": 81920,
+    "oldFrozenTokens": 57833,
+    "taskDurationMs": 120000,
+    "codexActions": 0,
+    "externalWrites": 0
+  },
+  "authorization": {
+    "normalizedProposalApproved": false,
+    "reviewedBindingOwnerApproved": false,
+    "thisReviewGrantsNewAuthority": false,
+    "actualBuild17AcceptancePassed": false
+  },
+  "privateEvidence": {
+    "review": ".local/build17-operator-delta-review/review.json",
+    "sha256": "5e87fa0bc944e3838a7b75d92d0143d6dbf21be0608d75f8cd7c30fd9a341b27",
+    "originalFindings": ".local/build17-operator-delta-review/v1-findings.json",
+    "originalFindingsSha256": "61028b474e3603c7ff52c9eb0a1fa39408a41a062134fa4ef4ee6671f032468e"
+  },
+  "reviewerActions": {
+    "operatorsOrModulesImported": false,
+    "testsSyntaxOrActualPhasesExecuted": false,
+    "liveLedgerDbAuthProfileInventoryOrColdTreeRead": false,
+    "processAppSdkKeychainNetworkOrSigningRun": false,
+    "realIdsNamesOrDataValuesPrinted": false,
+    "sourceFilesModified": false
+  }
+}

@@ -1,0 +1,59 @@
+{
+  "schemaVersion": 1,
+  "phase": 4,
+  "scopeId": "phase4-self-signed-20261125",
+  "sourceCommit": "132f4ed2227d5adf04cdd11e36028cf77f2648ab",
+  "sourceTree": "3b99adc0e99ef2b3d974e47fca9b9c1a24b4574b",
+  "version": "1.0.0",
+  "buildNumber": "10",
+  "nativeSha256": "7da7537854f4a08ee56b9fd57d9effad4d69007dc98263ea0a4d51f05f23a57a",
+  "manifestSha256": "9472c7222bdf51f59ca1c27c7d405a6906c8b31e7b0c062722a731bc011d60e5",
+  "dmgSha256": "d46cf23fb3eb577dbfa4e83d86fb8fef81cd639c71cce6d7a6da7e1bcef0efdd",
+  "actual": true,
+  "simulated": false,
+  "artifact": {
+    "receipt": ".local/phase4-self-signed/candidate-11/artifact.json",
+    "sha256": "28ea8bb916310e67f2af48633c0a40cc68e96fe02618a1fc72e83a3ec415b5ce"
+  },
+  "caseId": "engineering",
+  "status": "passed",
+  "sources": [
+    "offline"
+  ],
+  "scope": "API six unique targets in documented batches plus Native three new/one existing targets, and actual locked offline release compilation. No historical full suite or unchanged UI tests recounted.",
+  "compilation": [
+    {
+      "label": "compile-owned-runtime-plan",
+      "exitCode": 0,
+      "log": ".local/phase4-self-signed/candidate-11/16-compile-owned-runtime-plan-9215e8e5-154b-4cde-914b-bf054999b654.log",
+      "sha256": "a639dc0b4a508492144ff421c91712807ba30fbfe704ae79429c8e9a9899d75c"
+    },
+    {
+      "label": "compile-pinned-self-signed-app",
+      "exitCode": 0,
+      "log": ".local/phase4-self-signed/candidate-11/20-compile-pinned-self-signed-app-70826a31-e1eb-4b92-9a6d-9b85f1f6fac2.log",
+      "sha256": "22fa05dc9bd2144f284304efe261ef38e631d40ab93766f07de544794b3714f7"
+    }
+  ],
+  "authorReceipts": [
+    {
+      "path": "evidence/phase4/backend/api-unknown-usage-halt.json",
+      "sha256": "48c1798a34c6204daa007e892914ed9f92c5f35f4af8a3281d1cb300d4881916"
+    },
+    {
+      "path": "evidence/phase4/native/codex-startup-error-classification.json",
+      "sha256": "fd76c0e48772eba533d63443dafca058c47d64085946336363c7b3820a5f7a18"
+    }
+  ],
+  "independentSourceReviews": [
+    {
+      "path": "evidence/phase4/ui/api-unknown-halt-independent.json",
+      "sha256": "4a52943ec757063393be5ba44b3cd0a049ec2b5a2b2752d2d0c864e388b9bf7a"
+    },
+    {
+      "path": "evidence/phase4/ui/codex-startup-classification-independent.json",
+      "sha256": "e1d5d5ffe2b1f09aa821703b76178fae6d4e6e3c37e703b1828c55a1682b1efb"
+    }
+  ],
+  "codexActualStartupRootCauseFixedClaimed": false
+}

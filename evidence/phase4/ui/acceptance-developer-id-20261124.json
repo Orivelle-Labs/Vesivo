@@ -1,0 +1,186 @@
+{
+  "schemaVersion": 1,
+  "phase": 4,
+  "status": "engineering_validated_required_real_release_gaps_open",
+  "version": "1.0.0",
+  "buildNumber": "1",
+  "architecture": "arm64",
+  "minimumSystemVersion": "15.0",
+  "publiclyReleased": false,
+  "artifact": null,
+  "review": {
+    "independent": true,
+    "complete": false,
+    "blockingOpen": 0,
+    "scope": "source_and_unsigned_engineering_bundle_only",
+    "finalSignedArtifactReviewed": false
+  },
+  "actualCalls": {
+    "model": 0,
+    "feishu": 0,
+    "codex": 0,
+    "keychain": 0,
+    "appleSubmissions": 0
+  },
+  "ownerDecisions": [
+    {
+      "date": "2026-11-24",
+      "decision": "Developer ID Application certificate deferred and kept as an explicit gap; not a notarization or first-release waiver"
+    },
+    {
+      "date": "2026-11-24",
+      "decision": "Use current Mac for testing; actual host is Apple Silicon/macOS27.2.1, macOS15 evidence remains absent"
+    },
+    {
+      "date": "2026-11-24",
+      "decision": "Existing Feishu desktop account is logged in; this is not fresh Vesivo provisioning or a real-call allowance"
+    }
+  ],
+  "cases": [
+    {
+      "id": "engineering",
+      "status": "passed",
+      "sources": [
+        "offline",
+        "local_service",
+        "static"
+      ],
+      "evidence": [
+        "evidence/phase4/engineering.json"
+      ],
+      "observed": "Integrated564 passed plus later build3/notice6 targeted cases; Rust89 passed/1originalignored; production engineering build and three historical gates passed. No formal release acceptance implied."
+    },
+    {
+      "id": "resources",
+      "status": "not_run",
+      "sources": [
+        "offline",
+        "static"
+      ],
+      "evidence": [
+        "evidence/phase4/engineering.json",
+        "evidence/phase4/native/engineering.json"
+      ],
+      "observed": "Versioned protocol and tamper/extra/path/symlink/size tests passed; unsigned engineering27 resources/18sources verified. Final signed-manifest runtime remains unrun."
+    },
+    {
+      "id": "apple_signing",
+      "status": "not_run",
+      "sources": [],
+      "evidence": [],
+      "observed": "Developer ID certificate deferred by owner; no temporary signature substitutes"
+    },
+    {
+      "id": "apple_notarization",
+      "status": "not_run",
+      "sources": [],
+      "evidence": [],
+      "observed": "Requires actual Accepted logs and app/DMG staple/validate"
+    },
+    {
+      "id": "clean_install",
+      "status": "not_run",
+      "sources": [],
+      "evidence": [],
+      "observed": "No final signed DMG or clean macOS-user install evidence"
+    },
+    {
+      "id": "first_connection",
+      "status": "not_run",
+      "sources": [],
+      "evidence": [],
+      "observed": "Desktop login is not GUI first Vesivo application provisioning"
+    },
+    {
+      "id": "api_real",
+      "status": "not_run",
+      "sources": [],
+      "evidence": [],
+      "observed": "No new real API allowance or signed-production inference"
+    },
+    {
+      "id": "codex_real",
+      "status": "not_run",
+      "sources": [],
+      "evidence": [],
+      "observed": "Historical setup/model allowances remain closed"
+    },
+    {
+      "id": "upgrade",
+      "status": "not_run",
+      "sources": [
+        "offline"
+      ],
+      "evidence": [
+        "evidence/phase4/backend/engineering.json",
+        "evidence/phase4/native/engineering.json"
+      ],
+      "observed": "Synthetic0.3.0 state, repeat startup, crash/rollback, future schema, unknown/budget/UUID/tombstones and same-attempt connection passed. Actual signed installation/Keychain upgrade remains unrun."
+    },
+    {
+      "id": "macos15",
+      "status": "not_run",
+      "sources": [],
+      "evidence": [],
+      "observed": "No actual macOS15 environment; support declaration unchanged"
+    },
+    {
+      "id": "macos_newer",
+      "status": "not_run",
+      "sources": [],
+      "evidence": [],
+      "observed": "Host27.2.1 available; final signed app not run"
+    },
+    {
+      "id": "lifecycle",
+      "status": "not_run",
+      "sources": [],
+      "evidence": [],
+      "observed": "Final installed lifecycle and owned-process convergence pending"
+    },
+    {
+      "id": "sleep_wake",
+      "status": "not_run",
+      "sources": [],
+      "evidence": [],
+      "observed": "Phase3 deferral does not satisfy first-release verification"
+    },
+    {
+      "id": "documentation",
+      "status": "passed",
+      "sources": [
+        "static",
+        "offline"
+      ],
+      "evidence": [
+        "docs/phase4/user/guide.md",
+        "evidence/phase4/ui/notices.json",
+        "evidence/phase4/engineering.json"
+      ],
+      "observed": "Approved visual retained, first-connect/about/help/Retina icon and ordinary-user recovery guide implemented; original notices bundled and static engineering bytes independently matched."
+    },
+    {
+      "id": "independent_review",
+      "status": "not_run",
+      "sources": [
+        "independent_source"
+      ],
+      "evidence": [
+        "evidence/phase4/backend/independent-engineering-bundle.json",
+        "evidence/phase4/native/engineering.json"
+      ],
+      "observed": "Non-author source and unsigned engineering bundle reviews0. Final signed/notarized artifact review remains unrun."
+    },
+    {
+      "id": "integration",
+      "status": "not_run",
+      "sources": [
+        "git"
+      ],
+      "evidence": [
+        "evidence/phase4/integration.json"
+      ],
+      "observed": "Engineering increment explicitly no-ff merged to local develop as aed63f15fa69ade02b8e9d3fe1a85f61436366c6 with identical feature tree. Required formal release/main closeout remains unrun; no push/tag/Release/publication."
+    }
+  ]
+}

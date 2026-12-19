@@ -1,0 +1,47 @@
+{
+  "schemaVersion": 1,
+  "phase": 4,
+  "scopeId": "phase4-self-signed-20261125",
+  "sourceCommit": "65e52fa27849c5a41f868d0679c17e2810169f53",
+  "sourceTree": "6c9a5ec5349b805c956398011ad7483273aec087",
+  "version": "1.0.0",
+  "buildNumber": "7",
+  "nativeSha256": "bd0f812afd7b60f97ae2fe5735040d0df052853cce325ccead8e1b52574c4ea4",
+  "manifestSha256": "c3f5d8810084b5fb7e246d2ef64cc6506d8628b9a2c123a1afb59b9043c44e24",
+  "dmgSha256": "79836e33a7f1dff0aa183d3a4adc38ec2675e87957e62029ba45d091f0f182cb",
+  "actual": true,
+  "simulated": false,
+  "artifact": {
+    "receipt": ".local/phase4-self-signed/candidate-08/artifact.json",
+    "sha256": "0efb1e4946ec9b24f9861319514aa057b9146ca55d88dd34494bc816aba8b174"
+  },
+  "status": "passed",
+  "caseId": "engineering",
+  "sources": [
+    "offline"
+  ],
+  "verificationKind": "Actual locked/offline signed app build; one new native URL-policy target plus three existing targets under their author ownership; no new live service acceptance.",
+  "actualLockedOfflineBuild": {
+    "exitCode": 0,
+    "privateLog": {
+      "path": ".local/phase4-self-signed/candidate-08/20-compile-pinned-self-signed-app-15fb062d-4d4a-477a-acee-77117a520fa4.log",
+      "sha256": "0f89d18e0a758f4d7ed77cbb1b698a4af85b1da071932df7b9ea8f476416b262"
+    }
+  },
+  "targetedChecks": {
+    "nativeAuthor": "evidence/phase4/native/feishu-unified-account-navigation.json",
+    "sourceNonAuthor": "evidence/phase4/backend/independent-unified-account-review.json",
+    "newNativeTargets": 1,
+    "existingNativeTargets": 3,
+    "passed": 4,
+    "ignored": 0,
+    "filteredOut": 119,
+    "unitTestsExecuteSdkOrNetwork": false,
+    "guideAuthorCommit": "bfdc13312a0adab8f755fe0eaf0f78133d2099ab",
+    "countsNotSummedIntoHistoricalSuites": true
+  },
+  "priorUnchangedChecksRetainOwnership": [
+    "evidence/phase4/build6-engineering.json"
+  ],
+  "actualSdkOrModelAcceptanceClaimed": false
+}

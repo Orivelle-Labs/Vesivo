@@ -1,0 +1,462 @@
+{
+  "schemaVersion": 1,
+  "phase": 3,
+  "status": "complete",
+  "updatedAt": "2026-11-24T10:48:49.196Z",
+  "review": {
+    "independent": true,
+    "complete": true,
+    "blockingOpen": 0,
+    "scope": "Prior non-author final764 source/two static bundles and C eight-file review0 retained. A audited original completion requirements against public evidence/source correspondence0;C independently reviewed14-file explicit owner scope adjustment/final handoff0. Actual sleep/wake remains not_run/nonblocking by owner instruction;all other requirements and runtime guards remain. Implementation has now been explicitly integrated into develop with a two-parent no-ff merge;the handoff records the actual SHA. C independently checked the actual merge parents/tree and12-file factual completion handoff delta with0 blockers. Post-completion bounded review: 540 offline tests, three historical gates and static delivery/source checks passed; no new product code or real account/model operations."
+  },
+  "realVenues": [
+    "p2p",
+    "group"
+  ],
+  "actualCalls": {
+    "model": 26,
+    "codex": 26,
+    "feishu": 53
+  },
+  "cases": [
+    {
+      "id": "regression",
+      "status": "passed",
+      "sources": [
+        "offline"
+      ],
+      "observed": "Fresh full source Node540/540 on7640951,fail/cancel/skip0. Rust80 passed/1 original ignored,total81,oncded47e;Rust source unchanged through7640951. Fresh764 same-package worker subset3/3 is not added to543.",
+      "evidence": [
+        "evidence/phase3/engineering.json",
+        "evidence/phase3/local-codex.json",
+        "evidence/phase3/real-preparation-20261124.json"
+      ],
+      "checkedAt": "2026-11-24T10:35:03.838Z"
+    },
+    {
+      "id": "migration",
+      "status": "passed",
+      "sources": [
+        "offline"
+      ],
+      "observed": "Fresh/repeat migration and preserved binding, usage, UUID, unknown/request tombstones passed offline; native schema3 to schema4 preserves API state while adding active Codex configuration.",
+      "evidence": [
+        "evidence/phase3/engineering.json",
+        "evidence/phase3/local-codex.json"
+      ],
+      "checkedAt": "2026-11-23T13:39:49Z"
+    },
+    {
+      "id": "queue",
+      "status": "passed",
+      "sources": [
+        "offline"
+      ],
+      "observed": "Durable rescan and same-database event/task transaction recover committed messages without repeated tasks.",
+      "evidence": [
+        "evidence/phase3/engineering.json"
+      ],
+      "checkedAt": "2026-11-23T11:42:31.419Z"
+    },
+    {
+      "id": "model.fixture",
+      "status": "passed",
+      "sources": [
+        "offline",
+        "local_service"
+      ],
+      "observed": "Strict native API loopback and fixed Codex stdio fixtures passed, now including shared irreversible quarantine after simulated unconfirmed teardown, buffered-plan rejection and serialized spawn/result acceptance. Synthetic confirmation failures occur only after project children safely reap; not real service or OS-failure evidence. Static protocol classification now preserves40 exact phase/reason messages through the actual native bridge; unknown/forged text stays generic and zero-tool/write frozen failures are covered. Source tests passed; no real SDK in fixtures. C3-20 official cancellation output was reproduced as stream_shape on old code,then accepted only for the owned pending call after interrupt enqueue with complete usage and exact bindings. Two new Rust cases include11 refusal scenarios plus body/forged-metadata isolation;other limits,reap and zero SDK tool ack remain. No real SDK in tests.",
+      "evidence": [
+        "evidence/phase3/engineering.json",
+        "evidence/phase3/local-codex.json",
+        "evidence/phase3/real-preparation-20261124.json"
+      ],
+      "checkedAt": "2026-11-24T06:22:14.089Z"
+    },
+    {
+      "id": "model.real",
+      "status": "passed",
+      "sources": [
+        "native",
+        "real_model"
+      ],
+      "observed": "Actual5c0 B production path completed real tool/result/next-model and actual peer receipt task completion. C cded busy/coordination/event/result chains and A764 actual document body result to next model/send independently extend this evidence. Historical protocol failures and unknown holds remain;no fixtures substitute for these calls.",
+      "evidence": [
+        "docs/phase3/real-acceptance-plan.md",
+        "evidence/phase3/real-preparation-20261124.json"
+      ],
+      "checkedAt": "2026-11-24T10:35:03.838Z"
+    },
+    {
+      "id": "model.codex",
+      "status": "passed",
+      "sources": [
+        "offline",
+        "native",
+        "local_service",
+        "real_model"
+      ],
+      "observed": "Final764 GUI inspect29/save30 verified the same reviewed installation/model and supported low planner effort;setup30/30,fixed3/3 exhausted. C6 and A4 actual low-effort business models completed with reported usage. A final document result returned to next model before unique send;private12/12 stopped further SDK work,not a post-send completion model. Unknown63418 preserved.",
+      "evidence": [
+        "docs/phase3/adr-002-local-codex.md",
+        "docs/phase3/real-acceptance-plan.md",
+        "evidence/phase3/local-codex.json",
+        "docs/phase3/local-codex-handoff.md",
+        "evidence/phase3/codex-limited-acceptance.json",
+        "evidence/phase3/real-preparation-20261124.json"
+      ],
+      "checkedAt": "2026-11-24T10:35:03.838Z"
+    },
+    {
+      "id": "authorization",
+      "status": "passed",
+      "sources": [
+        "offline"
+      ],
+      "observed": "Offline asynchronous/source/disclosure/binding/budget guards passed. Actual unattributed-own messages stopped B pending explicit continuation. A old-parent attempt was refused before tool reservation because owner-GUI task had no trusted peer source IDs;ordinary parent-null send stayed in original approved same-chat scope without changing source IDs or guard. Owner-approved120k/private12 retained all63418 hold.",
+      "evidence": [
+        "evidence/phase3/engineering.json",
+        "evidence/phase3/real-preparation-20261124.json"
+      ],
+      "checkedAt": "2026-11-24T10:35:03.838Z"
+    },
+    {
+      "id": "recovery",
+      "status": "passed",
+      "sources": [
+        "offline"
+      ],
+      "observed": "Controlled failures, unknown no-replay, immutable operations, known unstarted invitation resume and maintenance barrier passed offline.",
+      "evidence": [
+        "evidence/phase3/engineering.json"
+      ],
+      "checkedAt": "2026-11-23T11:42:31.419Z"
+    },
+    {
+      "id": "tasks.memory.backend",
+      "status": "passed",
+      "sources": [
+        "offline"
+      ],
+      "observed": "Persistent tasks, sourced scoped memory, local CRUD/narrowing, deletion and replay tombstones passed offline.",
+      "evidence": [
+        "evidence/phase3/engineering.json"
+      ],
+      "checkedAt": "2026-11-23T11:42:31.419Z"
+    },
+    {
+      "id": "tasks.memory.gui",
+      "status": "passed",
+      "sources": [
+        "native"
+      ],
+      "observed": "Actual native task CRUD/pause/cancel/resume/owner completion,scoped memory creation/correction/narrowing,explicit irreversible expired-memory deletion and restart tombstone persistence observed. Real relevant meeting memory result returned to model. B completed by actual peer/model;A/C completed after explicit owner GUI confirmation with no new calls. Legacy B step remains interrupted after authorized context deletion removed strict recovery proof;no positive legacy recovery claim.",
+      "evidence": [
+        "docs/phase3/real-acceptance-plan.md",
+        "evidence/phase3/real-preparation-20261124.json"
+      ],
+      "checkedAt": "2026-11-24T10:35:03.838Z"
+    },
+    {
+      "id": "scenario.document.offline",
+      "status": "passed",
+      "sources": [
+        "offline"
+      ],
+      "observed": "Actual ClientService and SendService path with selected docx body/source fixture; private and ordinary group chains tested.",
+      "evidence": [
+        "evidence/phase3/engineering.json"
+      ],
+      "checkedAt": "2026-11-23T11:42:31.419Z"
+    },
+    {
+      "id": "scenario.document.real",
+      "status": "passed",
+      "sources": [
+        "native",
+        "real_model",
+        "feishu"
+      ],
+      "observed": "Actual single wiki resolves to the authorized body revision21. On764 final body result returned to next actual model,which sent one original-private-chat ordinary parent-null message with two body-grounded discussion suggestions and exact standalone original source. Strict owner/chat/body/parent/source readback verified. Earlier old-parent refusal retained;source IDs/guard unchanged. A6 models/4 tools/19602 reported,1 historical unknown. Owner explicitly confirmed GUI completion with zero extra calls.",
+      "evidence": [
+        "docs/phase3/real-acceptance-plan.md",
+        "evidence/phase3/real-preparation-20261124.json"
+      ],
+      "checkedAt": "2026-11-24T10:35:03.838Z"
+    },
+    {
+      "id": "scenario.commitment.offline",
+      "status": "passed",
+      "sources": [
+        "offline"
+      ],
+      "observed": "Actual ClientService owner task, persistent wait, one follow-up and later delivery evidence tested; reminder alone does not complete.",
+      "evidence": [
+        "evidence/phase3/engineering.json"
+      ],
+      "checkedAt": "2026-11-23T11:42:31.419Z"
+    },
+    {
+      "id": "scenario.commitment.real",
+      "status": "passed",
+      "sources": [
+        "native",
+        "real_model",
+        "feishu"
+      ],
+      "observed": "Same owner GUI commitment task actually waited,followed up once after due,and returned the strictly verified send result to next actual model/tasks_wait. One later native ClientService window matched selected stable peer/nonbaseline actual receipt;model completed the task. B6 models including2 old failures,4 tools,12817 reported. Canonical task-step fix188723f independently reviewed with33 regressions;actual legacy step now honestly interrupted after authorized context deletion,while parent completion remains.",
+      "evidence": [
+        "docs/phase3/real-acceptance-plan.md",
+        "evidence/phase3/real-preparation-20261124.json"
+      ],
+      "checkedAt": "2026-11-24T10:35:03.838Z"
+    },
+    {
+      "id": "scenario.meeting.offline",
+      "status": "passed",
+      "sources": [
+        "offline"
+      ],
+      "observed": "Actual ClientService multiround fixture, exact event/readback before invitations and no duplicate recovery tested.",
+      "evidence": [
+        "evidence/phase3/engineering.json"
+      ],
+      "checkedAt": "2026-11-23T11:42:31.419Z"
+    },
+    {
+      "id": "scenario.meeting.real",
+      "status": "passed",
+      "sources": [
+        "native",
+        "real_model",
+        "feishu"
+      ],
+      "observed": "Same group task used11 actual models/10 tools/37761 reported. Actual selected-peer evening choice preceded preflight,one owner-primary event for2026-11-25 19:00–19:30 Asia/Shanghai and one invitation batch for exactly2 approved attendees. Event/timezone/attendees and both group messages strictly readback verified;actual tool results reached subsequent models. Peer invitation still needs_action. Model completion including its own message ID was correctly refused;explicit owner GUI completion added zero calls.",
+      "evidence": [
+        "docs/phase3/real-acceptance-plan.md",
+        "evidence/phase3/real-preparation-20261124.json"
+      ],
+      "checkedAt": "2026-11-24T10:35:03.838Z"
+    },
+    {
+      "id": "frontend.build",
+      "status": "passed",
+      "sources": [
+        "static"
+      ],
+      "observed": "Final7640951 vue-tsc/Vite production build passed. C3-23 historical-result label uses4 actual Vue-SFC cases;completed result heading is preserved and directly observed in final GUI. Approved layout/CSS tokens retained.",
+      "evidence": [
+        "evidence/phase3/engineering.json",
+        "evidence/phase3/local-codex.json",
+        "evidence/phase3/real-preparation-20261124.json"
+      ],
+      "checkedAt": "2026-11-24T10:35:03.838Z"
+    },
+    {
+      "id": "native.build",
+      "status": "passed",
+      "sources": [
+        "static"
+      ],
+      "observed": "Final7640951 locked/offline unsigned arm64 minimum15 release app built successfully. Rust80 passed/1 original OS ignored,total81,retained fromcded47e with identical Rust source through764;not falsely presented as a fresh764 Rust rerun.",
+      "evidence": [
+        "evidence/phase3/engineering.json",
+        "evidence/phase3/local-codex.json",
+        "evidence/phase3/codex-limited-acceptance.json",
+        "evidence/phase3/real-preparation-20261124.json"
+      ],
+      "checkedAt": "2026-11-24T10:35:03.838Z"
+    },
+    {
+      "id": "bundle",
+      "status": "passed",
+      "sources": [
+        "static"
+      ],
+      "observed": "Final764 delivery and acceptance bundles passed root and independent B static checks with0 blockers:31 files,27 resources,18 reviewed worker sources,3 executables,arm64/min15,system dylibs/noRPATH,no extras/symlinks. Only acceptance Info environment differs;delivery has no test environment. Static review does not itself launch the app.",
+      "evidence": [
+        "evidence/phase3/bundle.json",
+        "evidence/phase3/local-codex.json",
+        "evidence/phase3/codex-limited-acceptance.json",
+        "evidence/phase3/real-preparation-20261124.json"
+      ],
+      "checkedAt": "2026-11-24T10:35:03.838Z"
+    },
+    {
+      "id": "worker.bundle",
+      "status": "passed",
+      "sources": [
+        "offline"
+      ],
+      "observed": "Final764 packaged Node/worker3/3 freshly passed with packaged worker resources and system-only PATH. This is a subset of540 source cases,not543 unique cases.",
+      "evidence": [
+        "evidence/phase3/engineering.json",
+        "evidence/phase3/local-codex.json",
+        "evidence/phase3/real-preparation-20261124.json"
+      ],
+      "checkedAt": "2026-11-24T10:35:03.838Z"
+    },
+    {
+      "id": "native.startup_visual",
+      "status": "passed",
+      "sources": [
+        "native"
+      ],
+      "observed": "Final764 real native startup,GUI inspect29/save30,same complete Feishu binding/grant restore,120k/private12 preserving all usage/hold,actual document read/send verified steps,explicit owner completion and completed result heading observed. Final global pause and agent-off directly observed. C3-23 tasks_wait repair is source/offline/SFC-reviewed;no new real764 tasks_wait execution is claimed.",
+      "evidence": [
+        "evidence/phase3/native-observations.json",
+        "evidence/phase3/local-codex.json",
+        "evidence/phase3/real-preparation-20261124.json"
+      ],
+      "checkedAt": "2026-11-24T10:35:03.838Z"
+    },
+    {
+      "id": "native.lifecycle",
+      "status": "passed",
+      "sources": [
+        "native"
+      ],
+      "observed": "Required lifecycle scope after the explicit owner adjustment is satisfied:actual window persistence/reopen,owner-assisted menu restore,normal quit/restart/ownership release and owned-SDK reclamation have direct source-specific evidence. Final764 check found0 owned SDK and6 unrelated desktop SDKs excluded/untouched. Actual sleep/wake itself remains not_run and is separately nonblocking by explicit owner instruction;no real sleep/wake pass or runtime guard removal is claimed.",
+      "evidence": [
+        "evidence/phase3/native-observations.json",
+        "evidence/phase3/local-codex.json",
+        "evidence/phase3/real-preparation-20261124.json",
+        "docs/phase3/completion-audit.md"
+      ],
+      "checkedAt": "2026-11-24T10:43:53.000Z"
+    },
+    {
+      "id": "privacy",
+      "status": "passed",
+      "sources": [
+        "static",
+        "offline"
+      ],
+      "observed": "Current public structural/privacy/counter checks passed;C independently reviewed14-file owner scope adjustment/final handoff with0 blockers. Public records retain aliases/counts/hashes/statuses and the explicit non-sensitive owner instruction;real IDs/bodies/credentials/context stay private and untracked. Unknown holds/history remain and no new real calls were made.",
+      "evidence": [
+        "evidence/phase3/engineering.json",
+        "evidence/phase3/local-codex.json",
+        "evidence/phase3/codex-limited-acceptance.json",
+        "evidence/phase3/real-preparation-20261124.json"
+      ],
+      "checkedAt": "2026-11-24T10:37:37.318Z"
+    },
+    {
+      "id": "review",
+      "status": "passed",
+      "sources": [
+        "independent_review"
+      ],
+      "observed": "Non-author source/static final-bundle reviews0,prior C8 public delta0,A original-completion-requirement audit0,and current C14 scope/final-handoff public delta0. Source/bundle/real/private checks retain separate owning evidence;no review rewrites real sleep/wake as tested. 完成后简单验收重新运行540项和三阶段gate、核对交付包及18份worker源；两位子agent有界复核无阻塞，本轮无产品代码或真实账号/模型操作。",
+      "evidence": [
+        "docs/phase3/review.md",
+        "evidence/phase3/local-codex.json",
+        "docs/phase3/local-codex-review.md",
+        "evidence/phase3/codex-limited-acceptance.json",
+        "evidence/phase3/real-preparation-20261124.json",
+        "docs/phase3/completion-audit.md",
+        "docs/phase3/post-completion-review.md",
+        "evidence/phase3/post-completion-review.json"
+      ],
+      "checkedAt": "2026-11-24T10:46:45.162Z"
+    }
+  ],
+  "gaps": [
+    {
+      "id": "native.lifecycle",
+      "subcase": "actual_sleep_wake",
+      "blocking": false,
+      "status": "not_run",
+      "description": "Actual sleep/wake remains unrun. The owner explicitly made only this real-host subcheck a nonblocking deferral for phase completion;all other lifecycle evidence and runtime guards are unchanged."
+    }
+  ],
+  "actualCallMeaning": "Models26=3 fixed+23 business;tools18=private8+group10. Feishu53 product entries=34 preparation+8 nonbaseline business read windows+11 external tools. Identity47 and message-page10 are embedded categories,not additive HTTP counts. Four actual messages comprise one commitment follow-up,one document discussion and two group messages. One calendar tool includes preflight,event and one invitation batch. Reported business tokens70180;unknown hold63418 remains separate and is not actual usage or fees.",
+  "historicalGapSnapshots": [
+    {
+      "cutoff": "2026-11-24T09:43:17.000Z",
+      "gaps": [
+        {
+          "id": "model.real",
+          "blocking": true,
+          "description": "First actual business model entry failed protocol with no tools/writes; unique cause and successful dynamic-tool/result/next-turn evidence remain mandatory."
+        },
+        {
+          "id": "tasks.memory.gui",
+          "blocking": true,
+          "description": "Mandatory actual verification remains; fixture/static evidence is not an exemption."
+        },
+        {
+          "id": "scenario.document.real",
+          "blocking": true,
+          "description": "Mandatory actual verification remains; fixture/static evidence is not an exemption."
+        },
+        {
+          "id": "scenario.commitment.real",
+          "blocking": true,
+          "description": "Native task/policy created but first business inference rejected;follow-up and genuine receipt evidence are absent,unknown usage remains frozen."
+        },
+        {
+          "id": "scenario.meeting.real",
+          "blocking": true,
+          "description": "Mandatory actual verification remains; fixture/static evidence is not an exemption."
+        },
+        {
+          "id": "native.lifecycle",
+          "blocking": true,
+          "description": "Mandatory actual verification remains; fixture/static evidence is not an exemption."
+        },
+        {
+          "id": "model.codex",
+          "blocking": true,
+          "description": "Setup20/30,10 remain;fixed3/3 exhausted. Known official cancellation-output source gap is fixed and offline/static verified. Real business compatibility still requires new guarded revalidation;current40000 threshold is fully held unknown and cannot be reused/refunded."
+        },
+        {
+          "id": "native.startup_visual",
+          "blocking": true,
+          "description": "New5c0 cancellation-fix bundle is unlaunched;prior1bf observations remain source-specific. Needed fresh-Runtime setup fits current30 cap,but actual revalidation has no available private token allowance."
+        }
+      ],
+      "actualCallMeaning": "Twenty-one preparation entries plus two GUI business read windows make23 Feishu product entries. Identity21 and message-page attempts4 are embedded categories,not additive HTTP counts. Five Codex model entries comprise3 fixed(two failures,one success) and2 business protocol failures. New approval raises setup total to30;20 setup entries consumed. Tool execution,sends,document body reads and calendar calls remain0."
+    }
+  ],
+  "completionScopeAdjustments": [
+    {
+      "id": "native.sleep_wake",
+      "source": "explicit_owner_instruction",
+      "instruction": "真实睡眠唤醒作为暂缓项不影响本阶段目标完成",
+      "recordedAt": "2026-11-24T10:43:53.000Z",
+      "status": "not_run",
+      "blocking": false,
+      "appliesOnlyTo": "actual native sleep/wake acceptance for this phase",
+      "runtimeSleepGuardsUnchanged": true,
+      "otherRequirementsUnchanged": true
+    }
+  ],
+  "previousScopeGate": {
+    "recordCommit": "be7260965877f155b852b61c79023e6b5ed16132",
+    "checkedAt": "2026-11-24T10:38:08.205Z",
+    "gatePassed": false,
+    "onlyIncompleteCase": "native.lifecycle",
+    "reason": "Before the latest owner scope adjustment,actual sleep/wake was required and unrun. This historical gate failure is preserved;it is not rewritten as a real sleep/wake success."
+  },
+  "currentScopeGate": {
+    "checkedAt": "2026-11-24T10:47:05.216Z",
+    "gatePassed": true,
+    "scope": "owner_adjusted_phase3_acceptance_with_actual_sleep_wake_not_run_and_nonblocking",
+    "validatorCodeChanged": false,
+    "allRequiredAggregateCases": 24,
+    "independentReviewBlocking": 0
+  },
+  "integration": {
+    "implementationMergeSha": "3205b1484812e51b7743d35ccb6ad70b0d56577b",
+    "mergeType": "no_ff",
+    "parents": [
+      "4300b6af0c403631126e0448bceea1e25f934e6c",
+      "aefac8f0480bb978178d7b30880167c99de19744"
+    ],
+    "treeEqualsAcceptedFeature": true,
+    "mainMerged": false,
+    "pushed": false,
+    "phaseFourStarted": false
+  }
+}

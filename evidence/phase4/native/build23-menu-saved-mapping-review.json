@@ -1,0 +1,23 @@
+{
+  "schemaVersion": 1,
+  "phase": 4,
+  "status": "passed_limited_saved_metadata_and_mapping_review",
+  "reviewer": "A",
+  "nonAuthorOfReviewedRootMetadataAndMapping": true,
+  "blockingOpen": 0,
+  "closedFindings": 1,
+  "closedFinding": "Current lifecycle tray check synchronized with passed owner/Root result; original finding retained.",
+  "underlying": {
+    "path": ".local/menu-restore-20261130/saved-mapping-independent-review.json",
+    "sha256": "53e3ceef76decec773943fe2dc60c65a96f30ccaa4aeccffb61511ead10f34f5"
+  },
+  "scope": "18 fixed inputs;8 saved receipts and exact3 empty snapshots, same Native/worker, paused/off and owned0 metadata, Root public mapping and fixed references. Excludes own old helper and Native implementation. No DB reopening or real operation replay.",
+  "fixedMenuResultSha256": "a329f589e633304805e6b7b573bafd8c909b00a272455e015fe8ad0920c395ae",
+  "fixedAcceptanceSha256": "9464fa26d76d3a0a3660533e21557875454792a3e6e2009652f11e2c62db1055",
+  "attribution": {
+    "menuAction": "Owner report",
+    "postReportGuiCmdQOs": "Root",
+    "physicalSleepWake": "not_run",
+    "wholeLifecyclePassed": false
+  }
+}

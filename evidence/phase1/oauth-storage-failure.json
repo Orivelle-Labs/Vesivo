@@ -1,0 +1,58 @@
+{
+  "schemaVersion": 1,
+  "cliVersion": "1.0.100",
+  "validationType": "real_write",
+  "operation": "internal OAuth configuration registration and credential storage",
+  "status": "partial_failure",
+  "observedAt": "2026-11-20T18:00:36.861Z",
+  "authorizationRef": "approval-owner-oauth-setup",
+  "appAlias": "app-425989c9b939",
+  "inputSummary": "Owner approved CLI-managed internal OAuth setup, with personal-account messaging unchanged. No history or send permission.",
+  "observations": {
+    "ownerReportedPortalCompleted": true,
+    "cliReportedAppCreated": true,
+    "cliExitCode": 5,
+    "errorType": "internal",
+    "errorSubtype": "sdk_error",
+    "credentialDirectoryWriteDeniedByDefaultSandbox": true,
+    "localAppConfigGenerated": false,
+    "nativeMasterKeyMetadataExists": false,
+    "masterKeyValueRequested": false
+  },
+  "recovery": {
+    "approvedCredentialDirectoryCreatedWithEscalatedExecution": true,
+    "directoryMode": "0700",
+    "existingFileMasterKey": false,
+    "approach": "Reuse existing app credentials via stdin; never repeat --new automatically",
+    "ownerPrivateSecretFileRequested": true,
+    "existingSecretReset": false,
+    "logoutOrRevoke": false,
+    "storageDowngrade": false,
+    "status": "completed",
+    "cliExitCode": 0,
+    "sameRegisteredAppVerified": true,
+    "ownerPrivateSecretFileProvided": true,
+    "temporaryPlainHandoffFileRemoved": true,
+    "accountOAuthCompletedWithMissingSendScope": true,
+    "evidence": "evidence/phase1/real-read.json",
+    "pendingOwnerSecretInput": false,
+    "ownerPrivateSecretFileRequestWasFulfilled": true
+  },
+  "evidence": [
+    {
+      "kind": "private_ref",
+      "path": "private://phase1/oauth/setup-storage-failure",
+      "summary": "CLI terminal receipt, private output and observed registered app identity retained."
+    },
+    {
+      "kind": "private_ref",
+      "path": "private://phase1/oauth/keychain-metadata",
+      "summary": "Native master-key existence metadata only; no secret value requested."
+    }
+  ],
+  "limitations": [
+    "Historical configuration storage failure remains recorded; recovery reused the same registered app.",
+    "The original failure event did not itself prove user OAuth or message access.",
+    "Native metadata lookup before recovery did not locate the queried item; this is not a universal no-write claim."
+  ]
+}

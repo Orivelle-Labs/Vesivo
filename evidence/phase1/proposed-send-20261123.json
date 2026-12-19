@@ -1,0 +1,98 @@
+{
+  "schemaVersion": 1,
+  "cliVersion": "1.0.100",
+  "validationType": "dry_run",
+  "selectionRevision": "selection-20261123",
+  "status": "approved_and_executed",
+  "planDigest": "7c46210a83633c11e8d34b1d0a687fc89c9c135d3c96423787a8595ea99a9f9b",
+  "identity": "user",
+  "maxWrites": 4,
+  "operations": [
+    {
+      "operationId": "1ce2a30a-da3c-48ab-9094-e5ea9c52b400",
+      "chatAlias": "chat-4b1590946828",
+      "chatType": "p2p",
+      "mode": "send",
+      "text": "Vesivo 第一阶段接入验证：本人账号普通发送测试（私聊）。无需回复。",
+      "parentOperationId": null
+    },
+    {
+      "operationId": "95615856-178d-4af8-a6aa-08eb3e23f814",
+      "chatAlias": "chat-4b1590946828",
+      "chatType": "p2p",
+      "mode": "reply",
+      "text": "Vesivo 第一阶段接入验证：本人账号原消息回复测试（私聊）。无需回复。",
+      "parentOperationId": "1ce2a30a-da3c-48ab-9094-e5ea9c52b400"
+    },
+    {
+      "operationId": "bc99c08f-0cda-44cf-b791-458f591d6cd0",
+      "chatAlias": "chat-03237a11b7fc",
+      "chatType": "group",
+      "mode": "send",
+      "text": "Vesivo 第一阶段接入验证：本人账号普通发送测试（群聊）。无需回复。",
+      "parentOperationId": null
+    },
+    {
+      "operationId": "c42c1ac9-4c05-49ea-8268-e88f9121da72",
+      "chatAlias": "chat-03237a11b7fc",
+      "chatType": "group",
+      "mode": "reply",
+      "text": "Vesivo 第一阶段接入验证：本人账号原消息回复测试（群聊）。无需回复。",
+      "parentOperationId": "bc99c08f-0cda-44cf-b791-458f591d6cd0"
+    }
+  ],
+  "dryRun": {
+    "executed": true,
+    "passedOperations": 4,
+    "actualMessageWrites": 0,
+    "replyParent": "Synthetic preview; real reply parent is the verified send result from the same approved plan.",
+    "platformUuid": "Generated and persisted by SendService.prepare only after exact approval; preview uses the operation ID."
+  },
+  "verificationReadProposal": {
+    "exactMessageReadback": {
+      "normalExpectedCalls": 6,
+      "maxCalls": 10,
+      "scope": "Only IDs returned by these four operations and their two approved reply parents; extra four calls reserved for reconciliation, never resends."
+    },
+    "polling": {
+      "maxWindowsPerChat": 2,
+      "minIntervalMs": 10000,
+      "pageSize": 20,
+      "maxPagesPerChatWindow": 10,
+      "maxMessagesPerChatWindow": 200,
+      "maxReadRetries": 2,
+      "starts": [
+        {
+          "chatAlias": "chat-03237a11b7fc",
+          "earliestRequestStartSec": 1795402305,
+          "savedCheckpointSec": 1795402308
+        },
+        {
+          "chatAlias": "chat-4b1590946828",
+          "earliestRequestStartSec": 1795402304,
+          "savedCheckpointSec": 1795402307
+        }
+      ],
+      "end": "Fixed upper second at each window start",
+      "includesApprovalWaitBacklog": true,
+      "attachmentDownloads": false
+    }
+  },
+  "authorizationGranted": true,
+  "platformScopeVerified": true,
+  "limitations": [
+    "New operation IDs/digest do not reuse the declined old-target plan.",
+    "Polling reads all messages in the selected interval, including approval-wait backlog; it is not restricted to the four generated messages.",
+    "The new two-window approval was explicitly obtained and is now exhausted.",
+    "Unknown result stops remaining sends; reconcile only, no unconditional resend."
+  ],
+  "actualExecution": {
+    "verifiedMessages": 4,
+    "writeAttempts": 4,
+    "messageGets": 6,
+    "newPollWindowsPerChat": 2,
+    "unknownObserved": false,
+    "resends": 0,
+    "evidence": "evidence/phase1/real-write-20261123.json"
+  }
+}

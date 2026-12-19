@@ -1,0 +1,163 @@
+{
+  "schemaVersion": 1,
+  "phase": 4,
+  "scopeId": "phase4-self-signed-20261125",
+  "caseId": "api_real",
+  "status": "not_run",
+  "statusMeaning": "Signed27 GUI preparation and bounded Feishu read completed; one local credential check timed out and owner prompt state remained unconfirmed. No API model request started; the paused run was closed before its overall deadline.",
+  "actual": true,
+  "simulated": false,
+  "sources": [
+    "signed_native",
+    "real_feishu",
+    "real_macos"
+  ],
+  "version": "1.0.0",
+  "buildNumber": "27",
+  "sourceCommit": "8dccd94ce0bcc128fede25f6bbb960d2c0fc1b9f",
+  "sourceTree": "ffc5e97f2538534055692a6c1d5cae7ebd45311e",
+  "nativeSha256": "a500fa07a468f3e6359b416e8ddd2ba6a3c6cd80fc0c297add05f0944b7aa250",
+  "manifestSha256": "fbaf3103e1e1ec3bc1dc900083f2820f83bef2b1641c7c55bb46d9dc09ef74b4",
+  "dmgSha256": "61c9d6cbc0059981056221c6d5985d2cdf8853460f659a3d9f07045075f3922a",
+  "configuration": {
+    "endpoint": "https://us-la-2.node.orivelle.powerbyte.io/v1",
+    "model": "gpt-6-luna",
+    "reasoningEffort": "service_default",
+    "savedWithEmptyKeyDraftReusingExistingSameOriginCredential": true,
+    "inactiveCredentialMetadataExact": true
+  },
+  "workflow": {
+    "installs": 0,
+    "builds": 0,
+    "primaryStarts": 1,
+    "savedFeishuRestores": 1,
+    "oauth": 0,
+    "identities": 2,
+    "windows": 1,
+    "pages": 1,
+    "messages": 0,
+    "lookbackMs": 25005,
+    "explicitLocalCredentialChecks": 1,
+    "modelRounds": 0,
+    "tools": 0,
+    "codexActions": 0,
+    "externalBusinessWrites": 0
+  },
+  "credentialCheck": {
+    "outcome": "timed_out",
+    "exactUiMessage": "本次密钥读取未在期限内完成，原因尚未确认。未发送模型请求。",
+    "readabilityProven": false,
+    "ownerPromptObservedOrHandledConfirmed": false,
+    "systemSecurityAgentProcessObserved": true,
+    "computerUseAccess": "explicitly_denied_by_tool_safety",
+    "noSecretValueReadByOperator": true,
+    "systemPromptOrOsIoTelemetryCaptured": false
+  },
+  "preparation": {
+    "currentApiFingerprintConsentAndSameIdentityChecked": true,
+    "currentAllowedGrantPermissionAndExpiryBound": true,
+    "physicalModelRoundsMax": 2,
+    "physicalMemoryToolsMax": 1,
+    "productPolicyModelCeiling": 16,
+    "productPolicyToolCeiling": 3,
+    "productTokenStop": 141851,
+    "taskMaxDurationMs": 120000,
+    "helperGuardCorrectionsBeforeDispatch": [
+      "Added current policy/grant/permission/model-consent binding after independent review.",
+      "Use authoritative SQL grant decision; grant_json has no decision property."
+    ],
+    "helperCorrectionsDoNotCountAsModelCalls": true
+  },
+  "accounting": {
+    "models": 18,
+    "modelCeiling": 26,
+    "productionModels": 14,
+    "independentRecords": 4,
+    "identity": 43,
+    "identityCeiling": 48,
+    "feishuFlows": 24,
+    "feishuCeiling": 28,
+    "knownTokens": 9859,
+    "unknownFrozenTokens": 135166,
+    "newKnownTokens": 0,
+    "newUnknownFrozenTokens": 0,
+    "tokenStopConsumed": 145025,
+    "tokenStop": 163840,
+    "tokenHeadroom": 18815,
+    "unusedModelSlots": 8,
+    "noHistoricalConsumptionOrFrozenReservationRefunded": true
+  },
+  "preservation": {
+    "old14ModelRowsExact": true,
+    "old14TaskRowsExact": true,
+    "oldContextsAndMemoriesExact": true,
+    "nativeSevenTablesExactSinceCredentialCheck": true,
+    "noProviderHttpInferenceOutcome": true
+  },
+  "cleanup": {
+    "newTaskCancelledWithNoSteps": true,
+    "globalPaused": true,
+    "agentEnabled": false,
+    "policyRevoked": true,
+    "all21ReadGrantsRevoked": true,
+    "conversationSelected": false,
+    "conversationDecision": "revoked",
+    "hiddenConversationPauseFlagPreserved": false,
+    "normalGuiQuit": true,
+    "ownNativeWorkerCliAndOriginalGroups": 0,
+    "observerSignals": 0,
+    "postQuitAppQuery": false,
+    "coldThreeDatabaseRowsExact": true,
+    "privateBackupExact": true,
+    "backupEntries": 81,
+    "withinThirtyMinutePhysicalFlow": true
+  },
+  "evidence": {
+    "owner-approval": {
+      "path": ".local/phase4-acceptance/owned-build27-api-01/owner-approval.json",
+      "sha256": "1a305e95a1b1494e0fe6e25207e259f657215e55bf416568ad63b4f807bce1f2"
+    },
+    "before-launch": {
+      "path": ".local/phase4-acceptance/owned-build27-api-01/before-launch.json",
+      "sha256": "4eab95e81557d2f3ba6cbcdadd34b5d36c5c2b2d4717c1f50f4d01b5bb009e52"
+    },
+    "after-api-save": {
+      "path": ".local/phase4-acceptance/owned-build27-api-01/after-api-save.json",
+      "sha256": "d9d910667ad759df4fff5b2f334367f22c7a54d96aa94a9512ec0f65d27ca949"
+    },
+    "after-credential-check": {
+      "path": ".local/phase4-acceptance/owned-build27-api-01/after-credential-check.json",
+      "sha256": "448055e9d340503fbf84e7b236d9bc6dc37a5d5ef08947d1c6936d847293d17a"
+    },
+    "restored-grant-ready": {
+      "path": ".local/phase4-acceptance/owned-build27-api-01/restored-grant-ready.json",
+      "sha256": "8552cb6040b51008e9f4ade7c7f6edd0bee4f03db1cc580f2fc33b728ea73a14"
+    },
+    "task-ready-paused": {
+      "path": ".local/phase4-acceptance/owned-build27-api-01/task-ready-paused.json",
+      "sha256": "0c341ce7dc3667e7252b75129942c0c8d17fbedf501a2125232cb554415d0f6f"
+    },
+    "actual-before-model": {
+      "path": ".local/phase4-acceptance/owned-build27-api-01/actual-before-model.json",
+      "sha256": "8c7f57e31341faf2b9ab891c0778f448268270da0dd8dcc67101d70e5281b03b"
+    },
+    "after-scope-cleanup": {
+      "path": ".local/phase4-acceptance/owned-build27-api-01/after-scope-cleanup.json",
+      "sha256": "50e188de4d163c51640ba0818daf2d9f26d4125162ebada93ca3b0c3a67b24bd"
+    },
+    "normal-quit": {
+      "path": ".local/phase4-acceptance/owned-build27-api-01/normal-quit.json",
+      "sha256": "4c06424bab549aa589863f77e0c1871bf40a3657469505163c2681bcf8668612"
+    },
+    "after-normal-quit": {
+      "path": ".local/phase4-acceptance/owned-build27-api-01/after-normal-quit.json",
+      "sha256": "e311a38482dfac52361fcd54efd27f8f3c709cd345b54e685a59ce2dafa3bc19"
+    },
+    "cold-backup": {
+      "path": ".local/phase4-acceptance/owned-build27-api-01/cold-backup.json",
+      "sha256": "81029e4f9d91f31e2818948634ef09351537ee66481f5482635e6e38773f6942"
+    }
+  },
+  "wholePhaseComplete": false,
+  "publiclyReleased": false
+}

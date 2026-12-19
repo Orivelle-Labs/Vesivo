@@ -1,0 +1,57 @@
+{
+  "schemaVersion": 1,
+  "phase": 4,
+  "scopeId": "phase4-self-signed-20261125",
+  "status": "passed",
+  "actual": true,
+  "simulated": false,
+  "version": "1.0.0",
+  "buildNumber": "27",
+  "sourceCommit": "8dccd94ce0bcc128fede25f6bbb960d2c0fc1b9f",
+  "sourceTree": "ffc5e97f2538534055692a6c1d5cae7ebd45311e",
+  "nativeSha256": "a500fa07a468f3e6359b416e8ddd2ba6a3c6cd80fc0c297add05f0944b7aa250",
+  "manifestSha256": "fbaf3103e1e1ec3bc1dc900083f2820f83bef2b1641c7c55bb46d9dc09ef74b4",
+  "dmgSha256": "61c9d6cbc0059981056221c6d5985d2cdf8853460f659a3d9f07045075f3922a",
+  "caseId": "independent_review",
+  "sources": [
+    "independent_source",
+    "independent_artifact"
+  ],
+  "nonAuthor": true,
+  "blockingOpen": 0,
+  "observed": "Owner-adjusted source/gate and saved runtime closure independently reviewed. No new physical sleep/menu-toggle/new-OS/no-SDK-machine success is claimed. Actual execution remains Root/owner attributed; actual local main integration is checked separately.",
+  "sourceReviewSha256": "12a826ac7f42f61d2388357bc8b753be9306668c5d7c9618ca527120ba14ce97",
+  "artifactReviewSha256": "7a8f6c77836560a1576c9ddd4266bf4492d6e4cfebe3d71ff65fb8c1cc0a3e83",
+  "savedLoopReviewSha256": "8014540f7c93d5f603265d45cc591b5a9f940ec4613bf092df194a1078c12273",
+  "closeoutReviewSha256": "a17d70ca56c918e216f582bd605be13654fb2475c8c080ea3e51402780606726",
+  "at": "2026-12-01T05:50:45.651Z",
+  "ownerAmendment": {
+    "path": "evidence/phase4/owner-scope-20261201.json",
+    "sha256": "69cd35b74a0ffc18095346b436c4f1861d9ca1f6bd350dfea948f54bd63b5fb5"
+  },
+  "reviews": [
+    {
+      "reviewer": "A",
+      "scope": "Saved software-clean reinstall matches original independently reviewed sealed build27 artifact; exact default-profile boundaries.",
+      "sha256": "e2229644c765390f80d6a9d4bfcc4211b7223a138937e328b0f17ac68664696f"
+    },
+    {
+      "reviewer": "B",
+      "scope": "Owner scope/gate and saved reinstall mappings; test-only detector simulation and restored cfg target guards.",
+      "sha256": "234f9dc0e34dd4fd9be0a520d1c2fe37ddb0dc85f56b2f972b380ce85b9e9da1"
+    },
+    {
+      "reviewer": "C",
+      "scope": "Public descriptions preserve owner acceptance and remaining untested boundaries.",
+      "sha256": "309f05fcd1a687029760b70d8e9a13442f2ba499cc3494d4c80496bd8d2b6472"
+    }
+  ],
+  "testValidation": {
+    "acceptanceTargets": 16,
+    "acceptancePassed": 16,
+    "nativeUniqueBehavioralTargets": 1,
+    "nativePassed": 1,
+    "syntheticTestTokensNotRealUsage": 39
+  },
+  "integrationExcludedFromReviewUntilActualMerge": true
+}

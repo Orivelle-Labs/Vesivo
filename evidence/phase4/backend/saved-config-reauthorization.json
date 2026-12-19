@@ -1,0 +1,104 @@
+{
+  "schemaVersion": 1,
+  "scope": "saved-configuration-local-recovery-before-explicit-owner-reauthorization",
+  "reviewKind": "author bounded implementation and synthetic verification",
+  "baseCommit": "8000904bf4e0347bd430bd9fc6d607c97171aa23",
+  "implementationCommit": "cc62d8136ef3dc2defad9d9b3b07234db3b6326f",
+  "implementationCommits": ["8dcbd42acdf4a0f2ef7c41f476e5b62e8f5be85c", "cc62d8136ef3dc2defad9d9b3b07234db3b6326f"],
+  "codeSha256": {
+    "src/client/connection.mjs": "70a0efc14d8215db7842849659a7b7ffe769b74db0b92b71e4553289c85737f9",
+    "src/client/service.mjs": "2d0a22ef00e295140e9bf854605f8b565db1ff22117836faaee3666031584ec3",
+    "test/phase4/backend/saved-config-reauthorization.test.mjs": "29f3548ea5caeb785802d8d3b8df62d49e186fa8f1e01f012d9354a0bd6cc131"
+  },
+  "priorCodeSha256At8dcbd42": {
+    "src/client/connection.mjs": "f7847dc438bbb97a31b5d3af527bc47602ae142316ea40f824f1de03fe864838",
+    "src/client/service.mjs": "03c4e00361e2cadb6e43954453700dd9777543fed3a9b583a06917e58be64c03",
+    "test/phase4/backend/saved-config-reauthorization.test.mjs": "1963659851d1b51b88bf96d8b2e721822534a063a52975099f634403334872a1"
+  },
+  "officialSource": {
+    "revision": "ac22a60a23d66c37d43a7ec6d9e99b99a4320356",
+    "provenance": "existing public-source cache and archived-tree comparison recorded in evidence/phase4/backend/owned-external-runtime.json; no fresh remote-download authentication claimed",
+    "files": [
+      "cmd/config/init.go:270-276,354-400",
+      "internal/core/config.go:22-49,78-83",
+      "internal/core/secret.go:15-19",
+      "internal/core/secret_resolve.go:44-52",
+      "internal/core/strict_mode.go:7-12",
+      "internal/core/dpop_mode.go:10-18"
+    ],
+    "reference": "ForStorage emits source=keychain and id=appsecret:<appId>; the owned Darwin file backend retains that official reference label"
+  },
+  "behavior": {
+    "eligibility": "accepted owned profile and current UUID-backed unfinished preparation; expectedRevision plus post-inspection revision/epoch/session/attempt/cancel checks",
+    "localRestore": "bounded private single-link no-follow/nonblocking regular config, singleton vesivo Feishu app, known keys/types, exact official app-secret reference; ready/needs_authorization/unverified only",
+    "noLocalExternalWork": "no CLI, secret resolution, secure-item get/set/delete, registration, OAuth or identity request during local recovery",
+    "dpop": "unset and known persisted modes can pass local shape proof; explicit owner reauthorization still sets and proves required before OAuth; failure stops without Bearer downgrade",
+    "privateMarker": "stable app/name/brand/ref SHA-256, omitted from snapshot and agent context; survives required-policy writes, cancellation, failure and restart",
+    "noFallback": "reauthorization revalidates the same stable config before and after DPoP; missing, damaged or replaced config never falls back to config init or new registration begin",
+    "archive": "any saved-configuration marker refuses archive even if config is lost and a safety item would otherwise classify as awaiting_browser",
+    "pendingOAuth": "complete checks the bound config before required DPoP, after required DPoP and after successful completion before apply; current identity response then checks bound config and matching appId before marker removal",
+    "markerRemoval": "only successful current OAuth-followed identity proof and post-await matching app/ref clears it; stale/cancelled or wrong-app identity cannot; appId metadata stays internal and is not logged",
+    "safetyItems": "local recovery retains attempt and all old secure material; no claim that failed redundant cleanup removed an item",
+    "preserved": "logical configInstance, profileInstance, active account, business/history rows, API/Codex references, usage and 11200 unknown-token hold",
+    "notProvenByLocalReady": "secret-reference resolvability, actual DPoP availability, user OAuth, connection readiness, identity or real model operation"
+  },
+  "runs": [
+    {
+      "path": ".local/feishu-isolation-research/saved-config-reauthorization-first.log",
+      "sha256": "825ffae8ec16b1a13a233e798cd12114dba1647d3f087f532e6b18c8ad3c60dd",
+      "command": "node --test test/phase4/backend/saved-config-reauthorization.test.mjs",
+      "result": { "tests": 8, "pass": 8, "fail": 0, "skip": 0 },
+      "stage": "first eight unique cases before optional-field type follow-up and archive-marker addition; original retained"
+    },
+    {
+      "path": ".local/feishu-isolation-research/saved-config-reauthorization-related.log",
+      "sha256": "a4c1721380137528c7fcd69a83309dae72b87c7c55047472806abd9a2de0e45a",
+      "command": "node --test --test-name-pattern='production first-connection path resumes|required DPoP is fixed|replaced owned configuration FIFO' test/phase4/backend/upgrade-and-onboarding.test.mjs test/phase4/backend/owned-runtime.test.mjs",
+      "result": { "tests": 3, "pass": 3, "fail": 0, "skip": 0 },
+      "stage": "minimum historical regressions after initial implementation; no full historical suite rerun"
+    },
+    {
+      "path": ".local/feishu-isolation-research/saved-config-reauthorization-optional-fields.log",
+      "sha256": "11d1211e9ad07d41ab236994ba0ea467d4b99c636738a84e519d1d08f7b259f5",
+      "command": "node --test --test-name-pattern='bad, partial|only a separate explicit reauthorization' test/phase4/backend/saved-config-reauthorization.test.mjs",
+      "result": { "tests": 2, "pass": 2, "fail": 0, "skip": 0 },
+      "stage": "narrow follow-up for known optional types and coercion rejection plus a valid optional-field configuration; overlaps first eight"
+    },
+    {
+      "path": ".local/feishu-isolation-research/saved-config-reauthorization-archive-marker.log",
+      "sha256": "ba6e41a78314fa5c998cc0e7797f97a9a6d2fa4dabfc794712ed2394baae6e9c",
+      "command": "node --test --test-name-pattern='retained saved-config marker' test/phase4/backend/saved-config-reauthorization.test.mjs",
+      "result": { "tests": 1, "pass": 1, "fail": 0, "skip": 0 },
+      "stage": "ninth unique case after archive-marker fail-closed guard"
+    },
+    {
+      "path": ".local/feishu-isolation-research/saved-config-reauthorization-pending-oauth.log",
+      "sha256": "c59341b3ab8992157ffe361888346c1c588c617f0e58d50e766fb6997eb8c684",
+      "command": "node --test --test-name-pattern='pending OAuth completion and identity' test/phase4/backend/saved-config-reauthorization.test.mjs",
+      "result": { "tests": 1, "pass": 1, "fail": 0, "skip": 0 },
+      "stage": "tenth unique case for cc62d81 follow-up; seven variants cover valid pending completion, pre-complete file loss/ref mismatch, replacement during required-policy write/completion/identity and wrong identity appId; variants are not extra unique cases"
+    }
+  ],
+  "counting": {
+    "newUniqueCases": 10,
+    "historicalTargetedCases": 3,
+    "overlappingTargetedFollowUp": 2,
+    "firstFailure": null,
+    "sameStateFullRerun": false,
+    "note": "incremental test closure; not a final all-ten-plus-three rerun, and repeated targets or seven pending-case variants are not counted as new cases"
+  },
+  "actualOperationsThisIncrement": {
+    "sdk": 0,
+    "vaultOrKeychain": 0,
+    "realAccountOrProfileReads": 0,
+    "httpOrPublicDns": 0,
+    "model": 0,
+    "appLaunchOrInstall": 0,
+    "globalConfigurationChanges": 0
+  },
+  "independentReview": { "status": "pending", "owner": "A", "note": "author does not self-approve; fixed implementation supplied separately for source review" },
+  "remaining": [
+    "actual candidate local recovery and explicit owner OAuth on the final rebuilt artifact under the coordinator's concrete authorization",
+    "actual Feishu/DPoP compatibility, identity and real model acceptance remain outside this synthetic increment"
+  ]
+}

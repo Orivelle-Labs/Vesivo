@@ -1,0 +1,40 @@
+{
+  "schemaVersion": 1,
+  "phase": 4,
+  "date": "2026-11-25",
+  "recordType": "preserved_second_build_driver_failure",
+  "sourceCommit": "881edc34b2223da2d6b8c5520560560cb5f3c7de",
+  "run": ".local/phase4-self-signed/candidate-03",
+  "status": "failed_before_app_build",
+  "failure": {
+    "step": "compile-pinned-self-signed-app",
+    "rawLog": ".local/phase4-self-signed/candidate-03/20-compile-pinned-self-signed-app-9fa044df-9e6d-4f71-b2b1-7bc51273d009.log",
+    "sha256": "b16d8184d6debcff450c7dc15f59369bc7ce5a5e2b655c4f69549ad4a7ef9a94",
+    "reason": "The copied interpreter basename node-v24.18.0 was treated as a subcommand by the pinned Tauri CLI; library loading itself succeeded."
+  },
+  "temporarySigningKeychain": {
+    "lease": ".local/phase4-self-signed/candidate-03/signing-48b5fa43-a48f-42c4-a53c-a66d73595900/lease.json",
+    "sha256": "f202c06944710bdb8668c794705a71c80033d7eae2e86edc06d6e5320ebf8334",
+    "deleted": true,
+    "cleanupVerified": true,
+    "defaultChanged": false,
+    "trustChanged": false
+  },
+  "correction": {
+    "path": ".local/phase4-build-tools/pinned-node24/bin/node",
+    "sha256": "ee6fb0e015284d83a91e8ec5213f43a157f8a392b58555301682892ba928c04a",
+    "interpreterBasename": "node",
+    "productEntitlementsChanged": false,
+    "dependenciesInstalled": false
+  },
+  "actualEffects": {
+    "fixedCliVersionProcesses": 1,
+    "nodeV8SqliteProbes": 1,
+    "feishuAuthorizationFlows": 0,
+    "codexProcesses": 0,
+    "modelRounds": 0,
+    "externalBusinessWrites": 0
+  },
+  "sealedArtifactCreated": false,
+  "installed": false
+}

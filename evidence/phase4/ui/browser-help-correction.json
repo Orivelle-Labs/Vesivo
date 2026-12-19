@@ -1,0 +1,47 @@
+{
+  "schemaVersion": 1,
+  "evidenceType": "offline_browser",
+  "scope": "help_copy_correction_only",
+  "passed": true,
+  "recordedAt": "2026-11-24T11:46:01.234Z",
+  "productVersion": "1.0.0",
+  "buildNumber": "1",
+  "architecture": "arm64",
+  "viewport": {
+    "width": 1248,
+    "height": 900
+  },
+  "layout": {
+    "sidebar": 184,
+    "toolbar": 54,
+    "navigation": 5,
+    "accent": "#375a7d"
+  },
+  "expandedHelpGeometry": {
+    "width": 423,
+    "scrollWidth": 423,
+    "height": 848,
+    "scrollHeight": 1561,
+    "overflow": "auto"
+  },
+  "helpSourceSha256": "e6ad7ba3a8a1a126dd63ebe6f185c112ba56fa4b67abaaef997e914df2ffc96e",
+  "calls": {
+    "syntheticSnapshot": 1,
+    "syntheticConnectionStart": 0,
+    "realNative": 0,
+    "realFeishu": 0,
+    "realModel": 0,
+    "keychain": 0
+  },
+  "boundary": "Production frontend bytes with in-memory synthetic IPC; existing Chrome in a project-owned isolated profile. Does not prove native WebView, signed installation, notarization, first real connection, minimum macOS or sleep/wake.",
+  "screenshots": [
+    {
+      "path": "evidence/phase4/ui/screenshots/help-light-corrected.png",
+      "sha256": "e44d6c53a3f6c4c486589f299253e7ebab56078a8dec7439fac2aa86923e73ef"
+    },
+    {
+      "path": "evidence/phase4/ui/screenshots/help-dark-corrected.png",
+      "sha256": "dec8bc737a7dc98d438f55aa58abdf560847f1c4b9b2a64e00bd569145375a49"
+    }
+  ]
+}

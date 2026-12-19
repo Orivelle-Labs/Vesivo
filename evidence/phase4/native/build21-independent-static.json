@@ -1,0 +1,76 @@
+{
+  "schemaVersion": 1,
+  "phase": 4,
+  "scopeId": "phase4-self-signed-20261125",
+  "caseId": "independent_review",
+  "status": "passed",
+  "actual": true,
+  "simulated": false,
+  "nonAuthor": true,
+  "blockingOpen": 0,
+  "sources": [
+    "independent_source",
+    "independent_artifact"
+  ],
+  "buildNumber": "21",
+  "sourceCommit": "fba892bd43ae7f09fee5f1249af45ad1e2ab1c86",
+  "sourceTree": "61179e4f3f1370dec27b0eca72d4df882ae01891",
+  "nativeSha256": "455b6dfaea93220f4cca2274c2410f070183fcb8b04ac5a109465667ed74517f",
+  "manifestSha256": "658bb5ad57bd9ef59f16d0f607b8d7c3cb49f0accc683bf3a2d508ea555da70b",
+  "dmgSha256": "a6214311291eaee959e786b288b927d5c82985dcefa09f0aaadc37b478b5baa6",
+  "scope": "Changed Backend source and Root release metadata reviewed independently; final signed package read-only review. Prior unchanged Native implementation retains its earlier C review attribution and is not freshly self-certified by A. Runtime acceptance is excluded.",
+  "sourceReviews": [
+    {
+      "path": ".local/build21-expired-permission-source/independent-review.json",
+      "sha256": "028966de9e4e7cd1c89532fd6af8d5f69090dc7dfbedc3364e0a06e3e0643194"
+    },
+    {
+      "path": ".local/build21-expired-permission-source/root-metadata-review.json",
+      "sha256": "4e94d1c791909a7eefce69449695e4d29ed78836e296f78619f344d15c4cf1ef"
+    }
+  ],
+  "artifact": {
+    "path": ".local/phase4-self-signed/candidate-22/artifact.json",
+    "sha256": "8fa062aeeae48093d92c79af85e52909b8f74fae0d694fda250bc5fc0bf9554e"
+  },
+  "rawReview": {
+    "path": ".local/build21-artifact-review/review.json",
+    "sha256": "d5028de00da557604b7761f1593dc003e13e53b3c4f551428ec824bcf13bcd1a"
+  },
+  "checked": {
+    "files": 34,
+    "directories": 16,
+    "resources": 27,
+    "workerSources": 18,
+    "workerDelta": [
+      "src/client/service.mjs"
+    ],
+    "serviceSha256": "a88155b4bce1c5d45d71746b46e5dc14d6665e7c8e5655c3bd1144884454ea2c",
+    "strictSignatures": 4,
+    "certificateDoublePinEkuPurpose": true,
+    "nodeOnlyAllowJit": true,
+    "guideSourceEqual": true,
+    "embeddedManifestAndFrozenSourceEqual": true
+  },
+  "firstReviewerFailure": {
+    "path": ".local/build21-artifact-review/checks-first.json",
+    "sha256": "061c205a5589535ff99b73ffce28dd5d075fbd4b59d6cabb1c465990166656f8",
+    "failure": "app_inspection_failed",
+    "rawVerify": "CSSMERR_TP_NOT_TRUSTED"
+  },
+  "firstFailureDisposition": "Default tool-sandbox signature failure; same sealed candidate passed all four strict checks outside that tool sandbox. No package repair or signing was performed.",
+  "attribution": "31 producer steps, signed V8/SQLite and CLI smoke, mount/container comparison/detach, temporary-keychain cleanup and postcleanup checks were read from Root saved evidence; not repeated by A.",
+  "boundaries": {
+    "independentOfRootPackagingOnly": true,
+    "oldNativeAuthor": true,
+    "ownNativeImplementationNotIndependentlyAccepted": true,
+    "previousCNativeReviewAttributionPreserved": true,
+    "newBackendSourceReviewSeparate": true,
+    "newMount": false,
+    "packageExecutablesRun": false,
+    "appGuiSdkKeychainItemDataNetworkOrModelActions": false,
+    "liveDataOrLedgerRead": false,
+    "testsRerun": false,
+    "installedGuiOrProductionApiAcceptance": false
+  }
+}

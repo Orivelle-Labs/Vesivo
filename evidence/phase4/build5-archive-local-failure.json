@@ -1,0 +1,111 @@
+{
+  "schemaVersion": 1,
+  "phase": 4,
+  "scopeId": "phase4-self-signed-20261125",
+  "recordType": "actual_local_archive_failure_before_additional_feishu_flow",
+  "actual": true,
+  "simulated": false,
+  "status": "failed_stopped",
+  "recordedAt": "2026-11-25T16:11:22.936Z",
+  "sourceCommit": "fbfdfae1e7cbea59214407cfd5b3566f7caa5e94",
+  "buildNumber": "5",
+  "nativeSha256": "eb7e180d668b4a711cb3a85f316742a5559a21fa76cb8e735b399693251b768b",
+  "manifestSha256": "91fe4692bb062207bfa61be294e0912a3705468c0594ac89aba0f925119957fe",
+  "dmgSha256": "ed0d07e44e1b5af4162d3b44fa85fe6d2b10dca2a1404d2259f400573861ef19",
+  "plan": {
+    "path": "docs/phase4/build5-next-real-acceptance-plan.md",
+    "sha256": "047ed17ed49cf69c06aa4ad72f5e922d30468cb2855bec26a34d2921e4f27fb1"
+  },
+  "ownerApprovalDate": "2026-11-26",
+  "approvedAdditionalFeishuFlows": 1,
+  "observations": {
+    "archiveChecks": 1,
+    "archiveRequestPersisted": true,
+    "requestStatus": "failed",
+    "errorKind": "storage",
+    "guiMessage": "无法安全保存本机数据，请检查存储权限。",
+    "modalDidNotDisplayError": true,
+    "errorVisibleAfterClosingModal": true,
+    "originalOwnedPreparationRetained": true,
+    "configState": "recovery_required",
+    "oauthState": "cancelled",
+    "identityState": "unverified",
+    "paused": true,
+    "agentEnabled": false,
+    "apiKeyStillConfiguredMetadataOnly": true,
+    "keyValueReadProven": false
+  },
+  "sourceFindings": [
+    {
+      "finding": "Archive settlement and credential classification both time out after 5 seconds; the actual NativeCredentials bridge allows 30 seconds",
+      "source": "src/client/service.mjs and src/client/native-credentials.mjs at frozen source",
+      "actualFailureRootCauseUniquelyProven": false
+    },
+    {
+      "finding": "ConnectionDialog does not render the safe store error; the global banner is hidden behind the modal",
+      "source": "client/components/ConnectionDialog.vue and client/stores/client.ts at frozen source",
+      "actualGuiVisibilityGapObserved": true
+    }
+  ],
+  "newFeishuFlowsStarted": 0,
+  "newLogicalIdentityChecks": 0,
+  "newModelCalls": 0,
+  "newBusinessWrites": 0,
+  "localCredentialReadOutcome": "not separately established; no raw credential query outside approved archive action",
+  "directCredentialOrSecretValueReadByOperator": false,
+  "retainedHistoricalModelCalls": 1,
+  "historicalUnknownFrozenTokens": 11200,
+  "modelCumulativeCeiling": 8,
+  "logicalIdentityCumulativeCeiling": 14,
+  "normalGuiQuit": true,
+  "remainingOwnedProcesses": 0,
+  "automaticRetry": false,
+  "attemptDeadlineStarted": false,
+  "fullAcceptanceClaimed": false,
+  "receipts": {
+    "approval": {
+      "path": ".local/phase4-acceptance/owned-build5-real-01/approval.json",
+      "sha256": "bb62e12a048947a10f047537670060603aafb17704730b3563e64d93e99e77a2"
+    },
+    "archiveCheckBefore": {
+      "path": ".local/phase4-acceptance/owned-build5-real-01/archive-check-before.json",
+      "sha256": "a1af202f9843d191ef4ea5f3cc8a7451ed6d79a9cf49bae2cc8ba8f390af7c23"
+    },
+    "failureDatabaseMetadata": {
+      "path": ".local/phase4-acceptance/owned-build5-real-01/archive-failure-db-metadata.json",
+      "sha256": "67056419660134d262141ec0d09a3e3d093571931b1c49864d738f1c9299920e"
+    },
+    "failureAndQuit": {
+      "path": ".local/phase4-acceptance/owned-build5-real-01/archive-failure-and-quit.json",
+      "sha256": "85468b97a8dcfed8cce4cdc76b53e15d8872d6cfd7373f019653eb2d95551871"
+    },
+    "failurePreservationComparison": {
+      "path": ".local/phase4-acceptance/owned-build5-real-01/failure-preservation-comparison.json",
+      "sha256": "caf0280fe1420ecba23e19ad237450e374b670de267ad37d6d3270031fedd5d8"
+    },
+    "failurePreservationOperator": {
+      "path": ".local/phase4-acceptance/owned-build5-real-01/capture-preservation.mjs",
+      "sha256": "8e8bcce1318c3765ee850b4b50cc36c811ae36f45aa3f7f728a3f9b0f62c49f9"
+    }
+  },
+  "failureDataPreservation": {
+    "actual": true,
+    "databaseCount": 3,
+    "tableCount": 33,
+    "changes": [
+      "client/requests/one_failed_local_archive",
+      "client/settings/revision"
+    ],
+    "allOtherTablesAndSettingsUnchanged": true,
+    "summary": {
+      "databaseCount": 3,
+      "tableCount": 33,
+      "paused": true,
+      "agentEnabled": false,
+      "policyUnknownFrozenTokens": 11200,
+      "taskCount": 1,
+      "modelCallCount": 1
+    },
+    "actualKeychainValueRoundTripProven": false
+  }
+}

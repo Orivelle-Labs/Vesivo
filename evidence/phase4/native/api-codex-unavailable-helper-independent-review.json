@@ -1,0 +1,59 @@
+{
+  "schemaVersion": 1,
+  "phase": 4,
+  "recordType": "independent-read-only-helper-os-receipt-review",
+  "status": "reviewed",
+  "nonAuthorOfOperation": true,
+  "reviewBlockingOpen": 0,
+  "frozenProductCommit": "fbfdfae1e7cbea59214407cfd5b3566f7caa5e94",
+  "frozenProductTree": "ddf4ec0d29a0b222ad5cbf57210df724138853b2",
+  "priorPolicySourceReviewCommit": "4577d1091ca017a350c54f6693fbaf3e11e0df45",
+  "policySha256": "eddea475dc41382e3563a0183c00e7e4e2b253a925023d732e85cf811c35aae2",
+  "privateInputs": {
+    "base": ".local/phase4-acceptance/api-codex-unavailable-probe-01",
+    "receipt.json": "ba49be0006a1a99217ea194e94cc160ca9fdd6ce5c72206da0837596a55ccf7f",
+    "classification.json": "0820a5e673ea44cfaa452aa0664b8b3e4b85e87d2cf00611d91e330db9ce8104",
+    "exact-sdk-metadata.stdout": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "exact-sdk-metadata.stderr": "9fbb58ac353efe852eb940a0d6c7dd64302ede1ca8eb88745a9ab894fd25689c"
+  },
+  "operatorObservation": {
+    "authority": "Root's already completed single serialized OS probe; reviewer did not reexecute it",
+    "actual": true,
+    "positiveHelper": "/usr/bin/true under the extra policy",
+    "positiveExitCode": 0,
+    "positiveSignal": null,
+    "outsidePolicyKnownExecutableMetadataExists": true,
+    "negativeHelper": "stat metadata for the exact known supported external Codex executable under policy",
+    "negativeExitCode": 1,
+    "negativeSignal": null,
+    "metadataDenied": true,
+    "sdkExecutions": 0,
+    "guiCodexDetections": 0,
+    "keychainOperations": 0,
+    "networkRequests": 0,
+    "nativeAppProfileApplied": false,
+    "apiInferenceProven": false,
+    "hostProgramModified": false,
+    "globalConfigurationChanged": false
+  },
+  "independentReadChecks": {
+    "classificationBindsActualReceiptSha256": true,
+    "receiptPolicyMatchesReviewedPolicy": true,
+    "stdoutActuallyEmpty": true,
+    "stdoutActualShaMatchesReceipt": true,
+    "stderrActualShaMatchesReceiptAndClassification": true,
+    "stderrContainsOnlyExactPublicSdkPathAndStaticPermissionDenial": true,
+    "privateLogsReadAreRegularSingleLinkFiles": true,
+    "classificationProgramReexecuted": false,
+    "rawErrorOrOtherPrivateDataPublished": false,
+    "observationMethod": "Direct filesystem and crypto reads only, with no child process or probe invocation"
+  },
+  "reviewerActions": {"policyOrHelperExecutions": 0, "actualSdkMetadataQueries": 0, "sdkVersionOrExecution": 0, "applicationLaunches": 0, "guiCodexDetections": 0, "modelOrIdentityCalls": 0, "networkRequests": 0, "keychainOperations": 0, "actualConfigurationReads": 0, "frozenProductOrArtifactMutations": 0},
+  "authorizationBoundary": {"identityCapCurrentlyInEffect": 14, "identityCap15": "proposal-pending-owner-concrete-plan", "modelCap": 8, "newModelCallsThisReview": 0, "allowanceApprovedSpentOrResetByReview": false},
+  "limitations": [
+    "This independently reviews Root's recorded helper metadata denial; it does not independently observe or rerun the OS operation.",
+    "The source and helper result do not prove that the signed Native process inherited the profile, that GUI detection is empty, or that API inference works without usable Codex.",
+    "Native launch, API execution and any later Codex restart remain separate operator actions and evidence.",
+    "No new identity or model allowance is inferred or approved; the still-effective identity cap is14."
+  ]
+}

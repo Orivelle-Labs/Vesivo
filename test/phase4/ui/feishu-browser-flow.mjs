@@ -1,0 +1,670 @@
+// Run after npm run build. Production Vue, ClientService, provisioning, CLI
+// parsers and SQLite, with local substitutes for Tauri and Feishu only.
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import { setTimeout as wait } from 'node:timers/promises';
+import { chromium } from '@playwright/test';
+import { legacyGrant, legacyPolicy } from '../../phase2/legacy-defaults.mjs';
+import { ClientService } from '../../../src/client/service.mjs';
+import { FeishuCli } from '../../../src/cli/adapter.js';
+import { syntheticRuntimeEnvironment } from '../backend/owned-runtime-fixture.mjs';
+import { deferred, syntheticScopes, syntheticMessage, ok } from '../../phase2/fixtures.mjs';
+
+const scratch = resolve('.local/phase4-test');
+mkdirSync(scratch, { recursive: true, mode: 0o700 });
+const work = mkdtempSync(join(scratch, 'feishu-flow-'));
+const dist = resolve('dist'), dataDir = join(work, 'data');
+const config = join(dataDir, 'external/v1/feishu/config/config.json');
+const appId = 'cli_fixtureApp', openId = 'ou_fixtureAccount';
+const storage = new Map(), setup = deferred(), commands = [], pages = [], faults = [];
+const output = (value, exitCode = 0) => ({ exitCode, stdout: JSON.stringify(value), stderr: '' });
+const envelope = data => output({ ok: true, identity: 'user', data });
+let scopes = [], login, registrations = 0, configured = 0, polls = 0;
+let groupMuted = false;
+async function runner({ args, input, signal }) {
+  const key = args.slice(0, 3).join(' ');
+  if (key === 'config init --app-id') {
+    configured++;
+    writeFileSync(config, JSON.stringify({ apps: [{ name: 'vesivo', appId, brand: 'feishu', users: [],
+      appSecret: { source: 'keychain', id: 'appsecret:' + appId } }] }), { mode: 0o600 });
+    return output({});
+  }
+  if (key === 'config set dpop') {
+    const value = JSON.parse(readFileSync(config));
+    value.apps[0].dpopMode = args[3]; writeFileSync(config, JSON.stringify(value));
+    return output({});
+  }
+  if (key === 'auth login --no-wait') {
+    login = deferred();
+    return output({ device_code: 'synthetic-only', expires_in: 600,
+      verification_url: 'https://accounts.feishu.cn/oauth/v1/authorize?user_code=synthetic' });
+  }
+  if (key === 'auth login --device-code') {
+    polls++;
+    const current = login;
+    signal.addEventListener('abort', () => current.resolve('cancel'), { once: true });
+    const action = await current.promise;
+    if (action === 'cancel') return { aborted: true };
+    if (action === 'expire') return output({ event: 'authorization_failed', error: 'Device code expired, please try again' }, 3);
+    const missing = action === 'partial' ? ['im:chat:read'] : [];
+    scopes = [...syntheticScopes,'im:message.send_as_user'].filter(scope => !missing.includes(scope));
+    return output({ event: 'authorization_complete', user_open_id: openId, granted: scopes, missing }, missing.length ? 3 : 0);
+  }
+  if (key === 'auth status --json') return output({
+    appId, brand: 'feishu', tokenType: 'DPoP', dpopKeyStatus: 'available', dpopKeyProvider: 'software-file',
+    dpopKeySecurityLevel: 'L3', identities: { user: { available: scopes.length > 0, openId, scope: scopes.join(' ') } },
+  });
+  if (key === 'api GET /open-apis/authen/v1/user_info') return envelope({ open_id: openId, tenant_key: 'fixture', name: '模拟账号' });
+  if (key === 'api GET /open-apis/im/v1/chats') {
+    const params = JSON.parse(args[args.indexOf('--params') + 1]);
+    assert.equal(service.connection.identityState, 'verified');
+    assert.equal(params.sort_type, 'ByActiveTimeDesc');
+    assert.equal(params.page_size, 50);
+    assert.equal(params.types, 'p2p,group');
+    if (params.page_token === 'second') return envelope({ has_more: false, items: [
+      { chat_id: 'oc_second', name: '李明', chat_mode: 'p2p', p2p_target_type: 'user', p2p_target_id: 'ou_second' },
+    ] });
+    return envelope({ has_more: true, page_token: 'second', items: [{ chat_id: 'oc_group', name: '产品讨论群', chat_mode: 'group' }, {
+      chat_id: 'oc_fixture', name: '林悦', chat_mode: 'p2p', p2p_target_type: 'user', p2p_target_id: 'ou_peer',
+    }] });
+  }
+  if (key === 'api POST /open-apis/im/v1/chat_user_setting/batch_get_mute_status') {
+    assert.deepEqual(JSON.parse(input),{chat_ids:['oc_group']});
+    return envelope({items:[{chat_id:'oc_group',is_muted:groupMuted}]});
+  }
+  faults.push('Unexpected CLI action: ' + key); throw Error('Unexpected CLI action');
+}
+
+const browser = await chromium.launchPersistentContext(join(work, 'profile'), {
+  executablePath: process.env.VESIVO_UI_CHROME ?? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+  headless: true, viewport: { width: 1248, height: 900 }, env: { ...process.env, TMPDIR: work },
+  args: ['--disable-background-networking', '--disable-component-update', '--disable-sync', '--disable-extensions', '--disable-breakpad'],
+});
+const page = browser.pages()[0];
+page.setDefaultTimeout(7500);
+page.setDefaultTimeout(5000);
+page.on('pageerror', error => faults.push(error.message));
+let events = Promise.resolve();
+// The native shell supplies the public model summary alongside worker state.
+const fixtureModel = { protocol: 'openai-chat-completions', ready: true, keyConfigured: true, model: 'fixture', fingerprint: 'a'.repeat(64) };
+const nativeView = snapshot => ({ ...snapshot, model: fixtureModel });
+const messages = [], sends = [], modelRequests = [];
+let clock = Date.now();
+const options = {
+  now: () => clock,
+  modelClient: {complete: async request => {
+    modelRequests.push(request);
+    const result = [
+      {role:'assistant',content:null,toolCalls:[{id:'draft-1',name:'messages_reply',arguments:{chatId:'oc_fixture',parentMessageId:null,text:'我们尽快核对。',sourceDocumentIds:[]}}]},
+      {role:'assistant',content:'已核验'},
+      {role:'assistant',content:JSON.stringify({style:'用短句，先交代判断。',experience:'先确认交付范围。'})},
+      {role:'assistant',content:null,toolCalls:[{id:'draft-2',name:'messages_reply',arguments:{chatId:'oc_fixture',parentMessageId:null,text:'我将在今天完成。',sourceDocumentIds:[]}}]},
+      {role:'assistant',content:JSON.stringify({style:'回答直接，给出下一步。',experience:'先核对依赖，再承诺时间。'})},
+      {role:'assistant',content:null,toolCalls:[{id:'draft-inbox',name:'messages_reply',arguments:{chatId:'oc_group',parentMessageId:'om_auto',text:'可以，麻烦发一下链接。',sourceDocumentIds:[]}}]},
+      {role:'assistant',content:JSON.stringify({notes:[{category:'style',text:'先给判断，再给时间。',indices:[0],conflict:false}]})},
+      {role:'assistant',content:JSON.stringify({decision:'你希望安排哪一天？'})},
+      {role:'assistant',content:'周三下午方便。'},
+      {role:'assistant',content:'周三下午我有空。'},
+    ][modelRequests.length - 1];
+    assert.ok(result);
+    return {ok:true,callId:request.callId,modelFingerprint:request.modelFingerprint,message:result,usage:{promptTokens:100,completionTokens:20,totalTokens:120}};
+  }},
+  modelMetadata: fixtureModel, dataDir, environment: syntheticRuntimeEnvironment(dataDir), cliPath: '/synthetic/cli', runner,
+  adapterFactory: args => Object.assign(new FeishuCli({ ...args, binaryPath: args.cliPath, runner }), {
+    async listMessages({chatId}) {return ok({items:messages.filter(m=>m.chatId===chatId),hasMore:false});},
+    async sendText({chatId,text}) {
+      const message=syntheticMessage({chatId,text,id:'om_checked',atMs:clock,senderId:openId});
+      sends.push(message);messages.push(message);return ok({message});
+    },
+    async getMessage({messageId}) {return ok({message:messages.find(m=>m.messageId===messageId)});}
+  }),
+  credentialStore: storage,
+  registrationRequest: async form => {
+    if (form.action === 'begin') {
+      registrations++;
+      return { device_code: 'fixture', user_code: 'fixture', expires_in: 120 };
+    }
+    assert.equal(form.action, 'poll');
+    return setup.promise;
+  },
+  onState(snapshot) {
+    events = events.then(() => page.evaluate(s => globalThis.pushState(s), nativeView(snapshot)));
+  },
+};
+let service = new ClientService(options);
+const dialog = page.getByRole('dialog');
+const button = name => page.getByRole('button', { name, exact: true });
+const click = name => button(name).click();
+const screenshot = async name => {
+  await page.screenshot({ path: join(work, name + '.png'), animations: 'disabled' });
+  assert.ok(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
+};
+async function until(condition) {
+  for (let i = 0; i < 180; ++i) { if (condition()) return; await wait(20); }
+  assert.fail(JSON.stringify({ commands, pages, polls, faults, status: service.connection.oauthState }));
+}
+async function restart() {
+  await service.shutdown(); await events;
+  service = new ClientService(options);
+  await page.goto('https://vesivo.test/');
+  await click('开始连接');
+}
+try {
+  await browser.route('**/*', route => {
+    const url = new URL(route.request().url());
+    if (url.origin !== 'https://vesivo.test' || !/^\/(assets\/[\w.-]+\.(js|css|svg))?$/.test(url.pathname)) return route.abort();
+    return route.fulfill({ path: join(dist, url.pathname === '/' ? 'index.html' : url.pathname) });
+  });
+  let conflictOnDiscovery = true, conflictOnLearning = true;
+  await page.exposeFunction('callService', async request => {
+    commands.push(request.method);
+    if (conflictOnDiscovery && request.method==='chats.discover' && request.params.chatType==='all') {
+      conflictOnDiscovery=false;
+      service.bump(); // A collector commit before the mixed page request.
+    }
+    if (conflictOnLearning && request.method==='agent.learning') {
+      conflictOnLearning=false;
+      service.bump(); // A read window completed while the consent dialog was open.
+    }
+    const reply = await service.handle(request);
+    if (reply.ok && reply.data?.effect) {
+      pages.push(new URL(reply.data.effect.openOfficialUrl).hostname);
+      reply.data = reply.data.snapshot;
+    }
+    if (reply.ok && reply.data?.chats) reply.data = nativeView(reply.data);
+    if (reply.ok && reply.data?.snapshot) reply.data.snapshot = nativeView(reply.data.snapshot);
+    await events;
+    return reply;
+  });
+  await page.addInitScript(() => {
+    const handlers = [], listeners = {};
+    globalThis.isTauri = true;
+    globalThis.pushState = payload => listeners['vesivo://state']?.({ payload });
+    globalThis.__TAURI_INTERNALS__ = {
+      transformCallback: fn => handlers.push(fn) - 1,
+      invoke: async (cmd, args) => {
+        if (cmd === 'plugin:event|listen') { listeners[args.event] = handlers[args.handler]; return args.handler; }
+        if (cmd === 'plugin:event|unlisten') return;
+        if (cmd !== 'vesivo_call') throw Error('Unexpected IPC');
+        return globalThis.callService(args.request);
+      },
+    };
+  });
+  await page.goto('https://vesivo.test/');
+  await click('开始连接');
+  await button('前往飞书授权').waitFor();
+  assert.equal(await dialog.getByRole('checkbox').count(),0);
+  assert.match(await dialog.innerText(),/继续即同意在本机独立保存飞书登录凭据/);
+  await screenshot('start');
+  await click('前往飞书授权');
+  await until(() => pages.length === 1);
+  assert.deepEqual(pages, ['open.feishu.cn']); assert.equal(polls, 0);
+  setup.resolve({ client_id: appId, client_secret: 'synthetic-only' });
+  await until(() => polls === 1);
+  assert.deepEqual(pages, ['open.feishu.cn', 'accounts.feishu.cn']);
+  await button('取消连接').waitFor();await screenshot('waiting');await click('取消连接');
+  await until(() => service.connection.oauthState === 'cancelled'); await service.settle();
+  // Reproduce the state left by the previous build's check of an absent login.
+  await service.handle({ requestId: randomUUID(), method: 'connection.start', params: { mode: 'restore' }, expectedRevision: service.revision });
+  assert.equal(service.connection.oauthState, 'needs_authorization');
+  await restart(); await dialog.waitFor(); await screenshot('saved-no-login');
+  assert.deepEqual(await dialog.locator('button.btn.primary').allTextContents(), ['前往飞书授权']);
+  assert.equal(await button('核对连接').count(), 0);
+  await click('前往飞书授权'); await until(() => polls === 2); login.resolve('expire');
+  await dialog.getByText('授权已过期', { exact: true }).waitFor();
+  await click('前往飞书授权'); await until(() => polls === 3); login.resolve('partial');
+  await button('确认并连接').waitFor(); await screenshot('confirm');
+  assert.equal(service.snapshot().connection.identityState, 'awaiting_confirmation');
+  assert.equal(await dialog.locator('.vs-dialog-step').count(),0);
+  assert.equal(await dialog.locator('.connect.confirm .portrait').count(),1);
+  assert.equal(commands.includes('chats.discover'), false);
+  await click('确认并连接'); await button('补充读取权限').waitFor();
+  assert.equal(await button('查看会话').count(), 0);
+  assert.equal(commands.includes('chats.discover'), false);
+  await click('补充读取权限'); await until(() => polls === 4); login.resolve('grant');
+  await button('查看会话').waitFor(); await screenshot('connected');
+  assert.equal(service.snapshot().connection.readReady, true);
+  const syncCount = () => commands.filter(command => command === 'chats.discover').length;
+  await until(() => syncCount() === 2 && service.snapshot().chats.length === 2);
+  await click('查看会话');
+  assert.equal(polls, 4); assert.equal(registrations, 1); assert.equal(configured, 1);
+  await page.getByRole('heading', { name: '会话', exact: true }).waitFor();
+  assert.equal(await button('选择会话').count(), 0);
+  assert.ok(service.snapshot().chats.every(c => c.selected));
+  assert.equal(await page.getByText(/未同步完整|状态已变化/).count(),0);
+  const chat = name => page.locator('.vc-rows .row').filter({ hasText: name });
+  const contact = name => dialog.locator('.vs-chat-choice').filter({ hasText: name });
+  const manage = async () => {assert.equal(await button('管理').count(),0);await click('会话设置');await dialog.getByText('会话管理',{exact:true}).waitFor();};
+  const save = async () => {await click('保存');await dialog.waitFor({state:'hidden'});};
+  const toggleExclusion = async (name, tab) => {
+    await manage(); await click(tab); await contact(name).click(); await exclude.click(); await save();
+  };
+  assert.equal(await page.getByRole('link',{name:'收件箱'}).count(),0);
+  assert.equal(await page.locator('.vs-nav-item').count(),5);
+  assert.equal(await page.locator('.vs-sidebar [role=switch],.vs-sidebar .controls,.vs-sidebar .vc-state').count(),0);
+  assert.equal(await page.locator('.vs-side-bottom a,.vs-side-bottom button').count(),2);
+  const exclude = page.getByRole('switch', { name: '排除此会话' });
+  await button('新动态').waitFor();
+  const recentLabels = page.locator('.vc-rows .section-name').filter({ hasText:'最近活跃' });
+  await chat('林悦').waitFor(); await chat('产品讨论群').waitFor();
+  assert.deepEqual(await recentLabels.allTextContents(),['最近活跃2']);
+  const displayedNames=()=>page.locator('.vc-rows .row-name').allTextContents();
+  assert.deepEqual(await displayedNames(),['产品讨论群','林悦']);
+  assert.equal(await page.locator('.vc-rows .row').count(),2);
+  assert.equal(await page.locator('.vc-rows .row small').count(),0);
+  assert.ok(service.snapshot().chats.every(c => !c.activity));
+  assert.equal(await page.locator('.vs-nav-item').filter({hasText:'会话'}).locator('.vs-nav-count').count(),0);
+  assert.equal(await chat('李明').count(),0);
+  assert.equal(commands.includes('reading.run'), false);
+  await page.screenshot({path:join(work, 'recent.png')});
+  await manage();await click('联系人 1');await click('从飞书加载更多');
+  await until(() => syncCount() === 3 && service.snapshot().chats.length === 3);
+  await click('群聊 1'); await contact('产品讨论群').waitFor(); assert.equal(await contact('林悦').count(), 0);
+  await screenshot('management');
+  await exclude.click();assert.equal(service.snapshot().chats.find(c=>c.chatId==='oc_group').selected,true);
+  await save(); assert.equal(service.snapshot().chats.find(c=>c.chatId==='oc_group').selected,false);
+  await toggleExclusion('产品讨论群','已排除 1'); assert.ok(service.snapshot().chats.every(c=>c.selected));
+  const search = page.getByRole('textbox', { name: '搜索联系人或群聊' });
+  await click('新动态'); await chat('林悦').waitFor();
+  assert.equal(await chat('李明').count(),0,'older pagination cannot replace the latest page');
+  await search.fill('林悦'); await chat('林悦').waitFor();
+  assert.equal(await chat('产品讨论群').count(), 0); await search.fill('');
+  await manage();await click('联系人 2'); await contact('李明').waitFor(); await contact('林悦').click();
+  assert.equal(await exclude.isChecked(), false);
+  await exclude.click(); await save(); await manage();await button('已排除 1').waitFor();
+  await click('刷新会话'); await until(() => syncCount() === 4);
+  await click('已排除 1'); await contact('林悦').waitFor(); assert.equal(await contact('李明').count(), 0);
+  await restart(); await click('恢复登录'); await until(() => syncCount() === 5); await dialog.waitFor({state:'hidden'});
+  await page.locator('.vs-nav-item').filter({hasText:'会话'}).click();
+  await chat('产品讨论群').waitFor();
+  assert.equal(await chat('林悦').count(),0,'exclusions also apply to the recent preview after restart');
+  assert.equal(await chat('李明').count(),0);
+  await manage();await click('已排除 1');await contact('林悦').click(); assert.equal(await exclude.isChecked(), true);
+  assert.equal(await button('设置策略').count(), 0);
+  assert.equal(await button('单独设置策略').count(), 0);
+  await page.screenshot({ path: join(work, 'excluded.png') });
+  await exclude.click();await save();await manage();await button('已排除 0').waitFor();
+  await page.screenshot({ path: join(work, 'included.png') });
+  assert.ok(service.snapshot().chats.every(c => c.selected && !c.actions.read_context));
+  assert.equal(service.snapshot().readGrants.length, 0);
+  assert.equal(service.snapshot().data.messageCount, 0);
+  assert.equal(service.snapshot().runtime.paused, true);
+  // A recorded login can disappear between launches. One failed restore must
+  // surface authorization immediately, even with an old account alias.
+  scopes = [];
+  await restart(); await click('恢复登录'); await button('前往飞书授权').waitFor();
+  assert.equal(await button('恢复登录').count(), 0); assert.equal(polls, 4);
+  await click('前往飞书授权'); await until(() => polls === 5); login.resolve('grant');
+  await button('查看会话').waitFor(); await until(() => syncCount() === 6);
+  assert.ok(service.snapshot().chats.every(c => c.selected));
+  assert.equal(registrations, 1); assert.equal(configured, 1);
+  await click('查看会话');await toggleExclusion('产品讨论群','群聊 1');
+  await manage();await button('已排除 1').waitFor();
+  assert.equal(await button('全局规则').count(),0);
+  await click('取消');await dialog.waitFor({state:'hidden'});
+  // Upgrade a saved finite grant and full policy. The new UI cannot create these.
+  const source='https://fixture.feishu.cn/docx/doc_fixture000';
+  const legacy=legacyGrant(service,{scope:'global',chatIds:[],earliestReadSec:Math.floor(clock/1000)-600,expiresAtMs:clock+3600000,
+    maxWindowsPerChat:8,maxMessagesPerWindow:100,maxRequestsPerWindow:4,minIntervalMs:1000});
+  legacyPolicy(service,{enabled:true,modelConsent:true,readGrantId:legacy.grantId,expiresAtMs:legacy.expiresAtMs,actions:['reply','search_documents'],
+    documentIds:['doc_fixture000'],documentSources:{doc_fixture000:source},disclosureDocumentIds:[],calendarId:null,attendeeIds:[]});
+  await events;
+  const reviewed = dialog.getByRole('checkbox',{name:/我已核对/});
+  assert.deepEqual(new Set(service.grants()[0].chatIds),new Set(['oc_fixture','oc_second']));
+  await manage();
+  assert.equal(service.snapshot().agent.policies.length,2);
+  assert.ok(service.snapshot().agent.policies.every(p=>p.inherited&&p.actions.includes('reply')));
+  await click('已排除 1');await contact('产品讨论群').click();await exclude.click();await save();
+  await manage();await button('已排除 0').waitFor();
+  assert.equal(service.snapshot().agent.policies.filter(p=>!p.revoked).length,3);
+  await click('联系人 2');await contact('林悦').click();await dialog.locator('summary').filter({hasText:'更多设置'}).click();
+  const access=dialog.locator('.vc-advanced').getByText('跟随全局',{exact:true});
+  assert.equal(await access.count(),2);
+  await page.screenshot({path:join(work,'defaults.png')});
+  await click('单独设置读取'); await dialog.locator('#read-windows').fill('4');
+  await dialog.getByRole('checkbox').check(); await click('保存单独读取');await dialog.locator('summary').filter({hasText:'更多设置'}).click();
+  await button('恢复全局读取').waitFor();
+  await click('单独设置策略');
+  assert.equal(await dialog.locator('#policy-documents').inputValue(),source);
+  await dialog.getByRole('checkbox',{name:'起草回复'}).uncheck();
+  await reviewed.check();await click('保存会话策略');await dialog.locator('summary').filter({hasText:'更多设置'}).click();await button('恢复全局策略').waitFor();
+  await contact('林悦').getByText('单独设置').waitFor();
+  assert.equal(service.snapshot().agent.policies.filter(p=>!p.inherited).length,1);
+  await page.screenshot({path:join(work,'custom.png')});
+  await click('禁止读取');await page.getByText('已禁止',{exact:true}).waitFor();
+  await click('恢复全局读取');await click('停用此会话策略');
+  await page.getByText('已停用',{exact:true}).waitFor();
+  await click('恢复全局策略');await contact('林悦').getByText('单独设置').waitFor({state:'hidden'});
+  assert.equal(await access.count(),2);await click('取消');
+  // Exercise the Vue controls down to the real send guard, using synthetic adapters only.
+  assert.ok(!commands.includes('reading.run')&&!commands.includes('agent.configure'));
+  assert.equal(service.snapshot().data.messageCount,0);
+  const nav = name => page.locator('.vs-nav-item').filter({hasText:name}).click();
+  const taskBadge = () => page.locator('.vs-nav-item').filter({hasText:'任务'}).locator('.vs-nav-count')
+    .evaluate(el=>{const style=getComputedStyle(el);return [style.backgroundColor,style.color,style.borderRadius,style.lineHeight]});
+  const inactive=await taskBadge();
+  assert.notEqual(inactive[0],'rgba(0, 0, 0, 0)');
+  await nav('任务');await page.getByText('暂无任务',{exact:true}).waitFor();
+  assert.deepEqual(await taskBadge(),inactive);
+  assert.equal(await page.locator('.vs-empty-tasks>.vs-panel').count(),2);
+  for(const panel of await page.locator('.vs-empty-tasks>.vs-panel').all())assert.ok((await panel.boundingBox()).height>=270);
+  await page.screenshot({path:join(work,'empty-tasks.png')});
+  await nav('概览');await click('继续活动');
+  const control = name => page.locator('.vo').getByRole('switch',{name,exact:true});
+  const collector = control('自动收集'), agent = control('自主代理');
+  assert.ok((await page.locator('.vo header h1').innerText()).replaceAll('\n','').startsWith(service.snapshot().connection.displayName+'，'));
+  const scene = page.locator('.vo .scene');
+  assert.ok(await scene.evaluate(el => getComputedStyle(el).maskImage.includes('linear-gradient')
+    && el.getBoundingClientRect().bottom <= el.parentElement.getBoundingClientRect().bottom));
+  await agent.click();
+  const tick=async()=>{service.agent.kick();await service.agent.settle();await events;};
+  await until(()=>service.snapshot().agent.enabled);
+  for(let i=0;i<3;i++)await tick();
+  assert.equal(modelRequests.length,0);
+  clock+=3000;messages.push(syntheticMessage({id:'om_new',chatId:'oc_fixture',atMs:clock-1500,text:'预计什么时候交付？'}));
+  for(let i=0;i<3;i++)await tick();
+  await nav('会话');await click('新动态');assert.equal(await page.locator('.small-dot').count(),0);await chat('林悦').click();
+  assert.equal(await recentLabels.count(),0,'confirmed activity takes precedence over the preview');
+  assert.equal(await chat('产品讨论群').count(),0);
+  assert.equal(await button('标为已看').count(),0);
+  assert.equal(service.snapshot().chats.find(c=>c.chatId==='oc_fixture').activity.kind,'message');
+  await nav('会话');await click('待处理');await click('审阅回复');
+  assert.ok(await button('确认发送').isDisabled());
+  await dialog.getByText('预计什么时候交付？',{exact:true}).waitFor();
+  await click('稍后决定');await click('审阅回复');
+  assert.equal(sends.length,0);
+  await reviewed.check();
+  const draft = dialog.getByRole('textbox',{name:'最终发送正文'});
+  await draft.fill('先定范围。');
+  assert.ok(await button('确认发送').isDisabled());
+  await reviewed.check();await screenshot('reply-confirmation');await click('确认发送');
+  await until(()=>sends.length===1);await tick();
+  assert.equal(sends[0].text,'先定范围。');
+  assert.equal(service.snapshot().data.memoryCount,0);
+  assert.equal(service.snapshot().data.proposalCount,2);
+  const proposals=page.locator('.review-row');
+  await nav('记忆');await page.getByText(/用短句，先交代判断/).waitFor();
+  await proposals.filter({hasText:'先确认交付范围'}).getByRole('button',{name:'确认写入'}).click();
+  await until(()=>service.snapshot().data.memoryCount===1&&service.snapshot().data.proposalCount===1);
+  await page.locator('.memrow').filter({hasText:'先确认交付范围'}).waitFor();
+  // A subsequent Feishu owner message must not be mistaken for a model send.
+  clock+=3000;messages.push(syntheticMessage({id:'om_next',chatId:'oc_fixture',atMs:clock-1500,text:'那具体何时能好？'}));
+  for(let i=0;i<3;i++)await tick();
+  await nav('会话');await click('待处理');await button('审阅回复').waitFor();
+  assert.equal(modelRequests.length,4);
+  assert.match(modelRequests[3].messages[1].content,/先确认交付范围/);
+  assert.doesNotMatch(modelRequests[3].messages[1].content,/用短句，先交代判断/);
+  clock+=3000;messages.push(syntheticMessage({id:'om_self',chatId:'oc_fixture',atMs:clock-1500,text:'我问下依赖方再答复。',senderId:openId}));
+  for(let i=0;i<3;i++)await tick();
+  assert.equal(sends.length,1);assert.equal(modelRequests.length,4);
+  assert.equal(await button('审阅回复').count(),0);
+  await nav('记忆');await page.getByText(/回复复盘/).first().waitFor();
+  await page.getByText('我问下依赖方再答复。',{exact:true}).waitFor();
+  await page.screenshot({path:join(work,'owner-review.png')});
+  await click('确认是我的回复并复盘');await button('继续此会话').waitFor();
+  assert.equal(modelRequests.length,4);
+  await click('继续此会话');await until(()=>service.snapshot().data.proposalCount===3);
+  await proposals.nth(2).waitFor();
+  await page.screenshot({path:join(work,'proposals.png'),animations:'disabled'});
+  await proposals.filter({hasText:'回答直接'}).getByRole('button',{name:'编辑'}).click();
+  await dialog.getByRole('combobox',{name:'记忆类型'}).click();
+  await dialog.getByRole('option',{name:'习惯'}).click();
+  await dialog.getByRole('textbox',{name:'内容'}).fill('给出下一步。');
+  await dialog.getByRole('button',{name:'确认写入'}).click();
+  await dialog.waitFor({state:'hidden'});
+  await page.locator('.memrow').filter({hasText:'给出下一步。'}).waitFor();
+  assert.ok(service.snapshot().agent.memories.some(m=>m.category==='habit'&&m.text==='给出下一步。'));
+  for(const count of [1,0]){
+    await proposals.first().getByRole('button',{name:'忽略'}).click();
+    await until(()=>service.snapshot().data.proposalCount===count);
+  }
+  assert.equal(service.snapshot().data.memoryCount,2);
+  assert.equal(sends.length,1);assert.match(modelRequests[4].messages[1].content,/我问下依赖方再答复/);
+  await nav('设置');assert.equal(await page.getByRole('switch',{name:'启用自主代理'}).count(),0);
+  assert.equal(await page.getByText('全局规则').count(),0);
+  await page.getByRole('heading',{name:'数据',exact:true}).waitFor();
+  assert.doesNotMatch(await page.locator('.vs-settings').innerText(),/默认预算|关于 Vesivo|使用与恢复|后台运行|平台连接|退出 Vesivo/);
+  await page.screenshot({path:join(work,'settings.png')});
+  await nav('概览');await agent.click();
+  await until(()=>!service.snapshot().agent.enabled);
+  assert.equal(await button('全部停止').count(),0);
+  const revokeInbox=async()=>{
+    await page.locator('.vs-side-bottom .vc-self').click();
+    await dialog.getByRole('button',{name:/收信授权/}).click();
+    await click('撤销收信');await click('确认撤销');
+    await until(()=>!service.globalRead());await dialog.getByRole('button',{name:'关闭'}).click();await dialog.waitFor({state:'hidden'});
+  };
+  await revokeInbox();
+  assert.equal(service.snapshot().agent.defaultPolicy,null);
+  assert.equal(service.snapshot().readGrants.filter(g=>g.decision==='allowed').length,0);
+  assert.equal(sends.length,1);
+  assert.equal(modelRequests.length,5);
+  // No manual kicks or read commands: the owned worker must handle an old
+  // group's first new message even with the conversations page closed.
+  groupMuted=true;
+  await collector.click();
+  assert.equal(await dialog.getByRole('checkbox').count(),0);
+  assert.equal(await dialog.getByRole('switch').count(),0);
+  await screenshot('inbox-consent');await click('开启收信');await dialog.waitFor({state:'hidden'});
+  assert.equal(service.globalRead().expiresAtMs,null);assert.ok(service.globalRead().automatic);
+  assert.equal(service.snapshot().agent.enabled,false);assert.equal(service.snapshot().agent.defaultPolicy,null);
+  const grantId=service.globalRead().grantId;
+  await agent.click();await click('开启自主代理');await dialog.waitFor({state:'hidden'});
+  assert.equal(service.snapshot().agent.defaultPolicy.draftOnly,true);
+  assert.equal(service.globalRead().grantId,grantId);
+  clock+=3000;messages.push({...syntheticMessage({id:'om_auto',chatId:'oc_group',atMs:clock-1200,text:'能帮我看一下文档吗？'}),mentionOpenIds:[openId]});
+  await page.locator('.vo .proposal').waitFor({timeout:12000});
+  assert.equal(await collector.isChecked(),true);assert.equal(await agent.isChecked(),true);
+  assert.equal(await page.locator('.vo .trigger .at').innerText(),'@我');
+  await click('近 7 天');assert.equal(await page.locator('.vo .bin').count(),7);
+  assert.equal(Number(await page.locator('.vo .totals strong').first().innerText()),service.snapshot().data.traffic.days.reduce((n,d)=>n+d.p2p+d.group,0));
+  await click('今天');
+  await page.screenshot({path:join(work,'overview.png')});
+  await click('审阅回复');await dialog.getByRole('textbox',{name:'回复草稿'}).fill('先保留修改。');
+  await dialog.getByRole('button',{name:'关闭',exact:true}).click();await dialog.waitFor({state:'hidden'});
+  assert.equal(sends.length,1);
+  await nav('会话');await click('待处理');
+  assert.equal(await page.getByRole('textbox',{name:'回复草稿'}).inputValue(),'先保留修改。');
+  await button('审阅回复').waitFor({timeout:10000});
+  assert.equal(modelRequests.length,6);assert.equal(sends.length,1);
+  assert.deepEqual(modelRequests[5].tools.map(x=>x.name),['messages_reply']);
+  const inline=page.getByRole('textbox',{name:'回复草稿'});await inline.fill('请把链接发来。');
+  await page.evaluate(s=>globalThis.pushState(s),nativeView(service.snapshot()));
+  assert.equal(await inline.inputValue(),'请把链接发来。');
+  await page.screenshot({path:join(work,'inbox.png')});
+  await chat('产品讨论群').focus();await page.keyboard.press('Enter');
+  assert.ok(await inline.evaluate(el=>el===document.activeElement));
+  await page.keyboard.press('Enter');assert.equal(sends.length,1);
+  await inline.fill('请把链接发来。');
+  await click('审阅回复');await dialog.getByText('能帮我看一下文档吗？',{exact:true}).waitFor();
+  assert.equal(await button('确认发送').isDisabled(),true);
+  await click('稍后决定');await nav('会话');
+  assert.equal(service.snapshot().chats.find(c=>c.chatId==='oc_group').muted,true);
+  await click('新动态');await chat('林悦').waitFor();
+  assert.equal(await chat('产品讨论群').count(),0);
+  await page.screenshot({path:join(work,'muted.png')});
+  groupMuted=false;
+  await click('待处理');await chat('产品讨论群').filter({hasText:'能帮我看一下文档吗？'}).click();
+  await page.locator('.history .at').waitFor();
+  assert.equal(await inline.inputValue(),'请把链接发来。');
+  await page.keyboard.press('Meta+k');assert.ok(await search.evaluate(el=>el===document.activeElement));
+  await search.fill('林悦');assert.equal(await inline.count(),0);await chat('林悦').waitFor();await search.fill('');
+  assert.equal(await inline.inputValue(),'请把链接发来。');
+  await page.setViewportSize({width:960,height:700});
+  await page.screenshot({path:join(work,'compact.png')});
+  assert.ok(await page.locator('.vc-workspace').evaluate(el=>[el,...el.querySelectorAll('.vc-list,.vc-thread,.draft,.draft-actions,.detail-title')].every(n=>n.scrollWidth<=n.clientWidth+1)));
+  await page.emulateMedia({colorScheme:'dark'});
+  await page.waitForFunction(()=>document.documentElement.dataset.vsTheme==='dark');
+  await page.screenshot({path:join(work,'compact-dark.png')});
+  await page.emulateMedia({colorScheme:'light'});
+  await page.setViewportSize({width:1248,height:900});
+  await click('审阅回复');await dialog.getByText('能帮我看一下文档吗？',{exact:true}).waitFor();
+  await click('稍后决定');
+  assert.ok(!commands.includes('reading.run'));assert.equal(sends.length,1);
+  await nav('会话');await click('待处理');await click('忽略');
+  await nav('概览');
+  const grantBefore=service.globalRead(),policyBefore=service.snapshot().agent.defaultPolicy;
+  await collector.click();await until(()=>service.globalRead().collectionPaused===true);
+  assert.equal(service.snapshot().agent.enabled,true);assert.equal(service.inbox.current(),null);
+  await collector.click();await until(()=>service.globalRead().collectionPaused===false);
+  assert.deepEqual(service.globalRead(),{...grantBefore,collectionPaused:false});
+  assert.deepEqual(service.snapshot().agent.defaultPolicy,policyBefore);
+  await agent.click();await until(()=>!service.snapshot().agent.enabled);
+  assert.equal(await collector.isChecked(),true);
+  await click('管理');await screenshot('overview-controls');
+  assert.equal(await dialog.getByRole('switch').count(),0);
+  assert.equal(await dialog.getByRole('combobox').count(),2);
+  assert.doesNotMatch(await dialog.innerText(),/全局规则|自动收集|全部停止/);
+  const scope=dialog.getByRole('combobox',{name:'回复范围'}),delivery=dialog.getByRole('combobox',{name:'发送方式'});
+  const pick=async (trigger,name)=>{
+    await trigger.click();
+    await dialog.getByRole('option',{name,exact:true}).click();
+    assert.equal(await trigger.innerText(),name);
+  };
+  assert.equal(await scope.innerText(),'私聊和群内 @我');assert.equal(await delivery.innerText(),'逐条确认');
+  await delivery.click();await screenshot('delivery');await page.keyboard.press('Escape');
+  await pick(scope,'仅私聊');await pick(delivery,'自动发送');
+  await click('保存并启用自动发送');await dialog.waitFor({state:'hidden'});
+  assert.deepEqual(service.snapshot().agent.replySettings,{scope:'direct',delivery:'auto'});
+  assert.equal(service.snapshot().agent.enabled,false);assert.ok(await collector.isChecked());
+  await click('管理');assert.equal(await scope.innerText(),'仅私聊');assert.equal(await delivery.innerText(),'自动发送');
+  await pick(scope,'私聊和群内 @我');await pick(delivery,'逐条确认');await save();
+  assert.deepEqual(service.snapshot().agent.replySettings,{scope:'both',delivery:'review'});
+  assert.equal(service.snapshot().agent.enabled,false);
+  await nav('记忆');await click('配置');
+  const learningSwitch=dialog.getByRole('switch',{name:'回复学习'});
+  const schedule=dialog.getByRole('switch',{name:'定期总结'});
+  const hour=dialog.getByRole('combobox',{name:'每日总结'});
+  assert.ok(!await learningSwitch.isChecked()&&await hour.isDisabled());
+  await learningSwitch.click();assert.ok(await schedule.isChecked());
+  await schedule.click();assert.ok(await hour.isDisabled());
+  await schedule.click();await screenshot('config');
+  assert.doesNotMatch(await dialog.innerText(),/每日学习上限|每月整理|每周合并/);
+  assert.ok(await dialog.getByRole('combobox',{name:'每周整理'}).isEnabled());
+  await hour.click();await page.keyboard.press('Escape');assert.equal(await dialog.getByRole('listbox').count(),0);
+  assert.ok(await dialog.isVisible());
+  const nextHour=(new Date(clock).getHours()+1)%24;
+  await pick(hour,String(nextHour).padStart(2,'0')+':00');
+  await click('同意并开启');await dialog.waitFor({state:'hidden'});
+  assert.ok(service.snapshot().agent.learning.enabled);
+  assert.equal(commands.filter(m=>m==='agent.learning').length,2,'a single click retries the interrupted save once');
+  assert.ok(!('limit' in service.snapshot().agent.learning)&&!('monthDay' in service.snapshot().agent.learning));
+  const stored=service.agent.journal.config(service.activeKey);
+  service.agent.storage.set('learning:'+service.activeKey,{...stored,modelFingerprint:'b'.repeat(64)});
+  service.changed();await events;
+  await click('配置');assert.match(await dialog.innerText(),/学习模型已变更/);
+  assert.equal(await button('同意并开启').count(),0);
+  await click('确认并启用');await dialog.waitFor({state:'hidden'});
+  assert.equal(service.snapshot().agent.learning.modelFingerprint,fixtureModel.fingerprint);
+  assert.equal(service.snapshot().agent.learning.hour,nextHour);
+  assert.equal(service.snapshot().agent.enabled,false);
+  await page.screenshot({path:join(work,'learning.png')});
+  clock+=33000;
+  messages.push(syntheticMessage({id:'om_report',chatId:'oc_fixture',atMs:clock-2000,text:'能给我发一份报告吗？'}),
+   syntheticMessage({id:'om_manual',chatId:'oc_fixture',atMs:clock-1200,text:'可以，我明天把报告给你。',senderId:openId}),
+   syntheticMessage({id:'om_chat',chatId:'oc_group',atMs:clock-1000,text:'普通群聊'}));
+  const cycle=async()=>{await service.inbox.run();await service.settle();await events;};
+  await cycle();await cycle();
+  assert.ok(service.store().listMessages('oc_fixture').some(m=>m.messageId==='om_manual'));
+  assert.equal(service.snapshot().data.workCount,0);assert.equal(modelRequests.length,6);
+  assert.equal(service.snapshot().agent.learning.ready,1);
+  assert.equal(service.snapshot().agent.enabled,false);
+  assert.ok(await button('立即学习').isEnabled());
+  assert.doesNotMatch(await page.locator('.memory').innerText(),/处理已暂停，回复仅保存在本机/);
+  await page.getByRole('heading',{name:'1 条消息记录待总结'}).waitFor();
+  await click('查看记录');
+  await dialog.getByText('可以，我明天把报告给你。',{exact:true}).waitFor();
+  await dialog.getByRole('button',{name:'关闭'}).click();await dialog.waitFor({state:'hidden'});
+  await click('添加记忆');
+  await dialog.getByRole('combobox',{name:'记忆类型'}).click();
+  assert.deepEqual(await dialog.getByRole('option').allInnerTexts(),['知识','经验','习惯','交流风格']);
+  await page.keyboard.press('Escape');
+  await dialog.getByRole('combobox',{name:'关联会话'}).click();
+  await dialog.getByRole('textbox',{name:'搜索会话'}).fill('林悦');
+  await dialog.getByRole('option',{name:'林悦'}).click();
+  await dialog.getByRole('button',{name:'取消'}).click();await dialog.waitFor({state:'hidden'});
+  await page.screenshot({path:join(work,'manual.png'),animations:'disabled'});
+  await click('立即学习');
+  await until(()=>service.snapshot().agent.learning.last?.count===1);
+  await page.getByText('先给判断，再给时间。',{exact:true}).waitFor();
+  assert.equal(service.snapshot().agent.enabled,false);
+  assert.equal(sends.length,1);
+  assert.equal(service.snapshot().data.proposalCount,1);
+  assert.equal(service.snapshot().data.memoryCount,2);
+  await proposals.filter({hasText:'先给判断，再给时间。'}).getByRole('button',{name:'确认写入'}).click();
+  await until(()=>service.snapshot().agent.memories.some(m=>m.source.type==='scheduled'&&m.trust==='owner'));
+  assert.equal(modelRequests.length,7);
+  assert.ok(service.snapshot().agent.tasks.some(t=>t.learning?.manual===true));
+  if(await dialog.isVisible())await dialog.getByRole('button',{name:'关闭'}).click();
+  await nav('概览');await agent.click();await until(()=>service.snapshot().agent.enabled);
+  clock+=3600000;await cycle();assert.equal(modelRequests.length,7);
+  await nav('概览');await page.locator('.vo .note').filter({hasText:'先给判断，再给时间。'}).waitFor();
+  await page.locator('.vo .jobinfo').filter({hasText:'报告'}).click();
+  await page.locator('.vs-task-choice').filter({hasText:'报告'}).click();
+  await page.getByText('可以，我明天把报告给你。',{exact:true}).waitFor();
+  assert.equal(await page.locator('.vs-task-choice').count(),1);
+  await page.screenshot({path:join(work,'commitment.png')});
+  await click('标记完成');await dialog.getByRole('button',{name:'确认完成'}).click();await dialog.waitFor({state:'hidden'});
+  await nav('会话');await click('待处理');
+  clock+=33000;messages.push(syntheticMessage({id:'om_decide',chatId:'oc_fixture',atMs:clock-1200,text:'周二上午和周三下午，哪个时间方便？'}));
+  await cycle();await cycle();
+  await page.locator('.askbox').getByText('你希望安排哪一天？',{exact:true}).waitFor();
+  await page.screenshot({path:join(work,'decision.png')});
+  await nav('概览');await click('选择回复');
+  await click('周三下午');
+  await dialog.getByRole('button',{name:'关闭',exact:true}).click();
+  await nav('会话');await click('待处理');assert.equal(await page.getByRole('textbox',{name:'补充信息'}).inputValue(),'周三下午');
+  assert.equal(sends.length,1);assert.equal(modelRequests.length,8);
+  await click('生成草稿');
+  await inline.waitFor();assert.equal(await inline.inputValue(),'周三下午方便。');
+  assert.equal(sends.length,1);assert.equal(modelRequests.length,9);
+  const oldApproval = service.snapshot().agent.approvals.find(a=>a.status==='pending');
+  assert.ok(oldApproval);
+  await click('重新起草');
+  await until(()=>modelRequests.length===10);
+  await inline.waitFor();
+  assert.equal(await inline.inputValue(),'周三下午我有空。');
+  assert.ok(modelRequests[9].messages[1].content.includes('周三下午'));
+  assert.equal(sends.length,1);
+  assert.ok(!service.snapshot().agent.approvals.some(a=>a.approvalId===oldApproval.approvalId&&a.status==='pending'));
+  await click('我来处理');await inline.waitFor({state:'hidden'});
+  await click('已处理');await chat('林悦').first().click();
+  const workBefore=service.snapshot().data.workCount;
+  await click('加入任务');await dialog.getByRole('textbox',{name:'任务名称'}).fill('安排访谈');
+  await click('加入');await dialog.waitFor({state:'hidden'});assert.equal(service.snapshot().data.workCount,workBefore+1);
+  await nav('任务');await page.locator('.vs-task-choice').filter({hasText:'安排访谈'}).waitFor();
+  await nav('会话');await click('新动态');await chat('产品讨论群').click();
+  assert.deepEqual(await displayedNames(),['林悦','产品讨论群']);
+  await click('会话设置');await click('单独设置');await click('仅收集');await save();
+  const groupPolicy = () => service.snapshot().agent.policies.find(p=>p.chatId==='oc_group');
+  assert.equal(groupPolicy().revoked,true);
+  assert.ok(service.snapshot().readGrants.some(g=>g.scope==='global' && g.decision==='allowed' && g.chatIds.includes('oc_group')));
+  clock+=33000;
+  messages.push({...syntheticMessage({id:'om_collect_only',chatId:'oc_group',atMs:clock-1200,text:'仅收集测试'}),mentionOpenIds:[openId]});
+  await cycle();await cycle();
+  assert.ok(service.store().listMessages('oc_group').some(m=>m.messageId==='om_collect_only'));
+  assert.equal(modelRequests.length,10);assert.equal(sends.length,1);
+  await chat('产品讨论群').getByText(/仅收集测试/).waitFor();
+  assert.deepEqual(await displayedNames(),['产品讨论群','林悦']);
+  await page.screenshot({path:join(work,'mixed.png')});
+  await click('会话设置');await click('跟随全局');await save();
+  assert.ok(groupPolicy().draftOnly && groupPolicy().inherited && !groupPolicy().revoked);
+  await service.agent.settle();await events;
+  assert.equal(modelRequests.length,10,'restoring defaults cannot reprocess messages from collect-only mode');
+  assert.equal(sends.length,1);
+  await nav('概览');await page.locator('.vo .todo').click();
+  await dialog.getByRole('button',{name:'标记完成'}).click();await dialog.waitFor({state:'hidden'});
+  assert.equal(service.snapshot().agent.overview.openCount,0);
+  await revokeInbox();
+  assert.equal(service.globalRead(),null);assert.deepEqual(faults, []);
+  console.log(JSON.stringify({ work, registrations, configured, pages, polls, commands, included: 3, simulatedSends: sends.length, simulatedModelCalls: modelRequests.length }));
+} catch (error) {
+  console.error({ work, commands, pages, faults, oauth: service.connection.oauthState });
+  await page.screenshot({ path: join(work, 'failure.png') });
+  throw error;
+} finally {
+  setup.resolve({ error: 'access_denied' }); login?.resolve('cancel');
+  await service.shutdown(); await events; await browser.close();
+}

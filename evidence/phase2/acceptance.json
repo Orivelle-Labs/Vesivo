@@ -1,0 +1,303 @@
+{
+  "schemaVersion": 1,
+  "phase": 2,
+  "status": "complete",
+  "updatedAt": "2026-11-23T09:49:09.891Z",
+  "review": {
+    "independent": true,
+    "blockingOpen": 0
+  },
+  "cases": [
+    {
+      "id": "phase1.regression",
+      "status": "passed",
+      "sources": [
+        "offline"
+      ],
+      "observed": "一期原有91项离线回归通过；失败和跳过均0，之后仅修改第二阶段连接分类与文案。",
+      "evidence": [
+        "evidence/phase2/engineering.json"
+      ],
+      "checkedAt": "2026-11-23T09:49:09.891Z"
+    },
+    {
+      "id": "phase1.strictGate",
+      "status": "passed",
+      "sources": [
+        "static"
+      ],
+      "observed": "一期严格证据gate通过，历史证据未改写。",
+      "evidence": [
+        "evidence/phase2/engineering.json"
+      ],
+      "checkedAt": "2026-11-23T09:49:09.891Z"
+    },
+    {
+      "id": "frontend.production",
+      "status": "passed",
+      "sources": [
+        "static"
+      ],
+      "observed": "最终3d46d4e来源构建执行vue-tsc和Vite生产构建，无mock回退或Vite服务；仅额度标签/卡片/确认说明文本澄清了消息分页调用计数，既有布局/控制流保持。",
+      "evidence": [
+        "evidence/phase2/engineering.json",
+        "evidence/phase2/bundle.json"
+      ],
+      "checkedAt": "2026-11-23T09:49:09.891Z"
+    },
+    {
+      "id": "native.build",
+      "status": "passed",
+      "sources": [
+        "static"
+      ],
+      "observed": "最终locked release .app构建成功；11项Rust相关测试通过；主与C独立包检查通过，arm64/min15/19资源，交付不含测试环境。",
+      "evidence": [
+        "evidence/phase2/engineering.json",
+        "evidence/phase2/bundle.json",
+        "evidence/phase2/independent-bundle.json"
+      ],
+      "checkedAt": "2026-11-23T09:49:09.891Z"
+    },
+    {
+      "id": "worker.integration",
+      "status": "passed",
+      "sources": [
+        "offline"
+      ],
+      "observed": "第二阶段总离线回归58/58；含实际ClientService/Provisioner替身集成、解析/数据库/验收脚本和3项真实JSONL worker子进程测试，失败/取消/跳过0。",
+      "evidence": [
+        "evidence/phase2/offline-run.json"
+      ],
+      "checkedAt": "2026-11-23T09:49:09.891Z"
+    },
+    {
+      "id": "app.standalone",
+      "status": "passed",
+      "sources": [
+        "native"
+      ],
+      "observed": "最终3d46d4e来源.app已从系统应用启动机制实际打开并退出，tauri://生产前端、随包Node/CLI校验、系统PATH及项目数据目录；交付与验收副本程序和运行资产相同。无Vite或新增账号请求。",
+      "evidence": [
+        "evidence/phase2/native-lifecycle.json",
+        "evidence/phase2/bundle.json",
+        "evidence/phase2/independent-bundle.json"
+      ],
+      "checkedAt": "2026-11-23T09:49:09.891Z"
+    },
+    {
+      "id": "connection.boundaries",
+      "status": "passed",
+      "sources": [
+        "offline"
+      ],
+      "observed": "专用OAuth解析、配置保存恢复、重复/取消/迟到、重启/账号隔离、安全/权限/DPoP分类及成功后旧提示清除，均有实际服务替身集成；R2-09/R2-10独立对应回归通过。",
+      "evidence": [
+        "evidence/phase2/offline-run.json",
+        "docs/phase2/review.md"
+      ],
+      "checkedAt": "2026-11-23T09:49:09.891Z"
+    },
+    {
+      "id": "connection.gui",
+      "status": "passed",
+      "sources": [
+        "native",
+        "feishu"
+      ],
+      "observed": "真实.app两次恢复既有本人配置并展示身份/能力，共4/4次身份核对（含发现前2次）、私聊/普通群各1页各50条且列表未完；消息读取0。最后恢复后发现旧提示，5f407da已修复并做全/部分scope回归，新包只验证启动/退出，不追加第5次请求。",
+      "evidence": [
+        "evidence/phase2/feishu-session.json"
+      ],
+      "checkedAt": "2026-11-23T09:49:09.891Z"
+    },
+    {
+      "id": "permissions.boundaries",
+      "status": "passed",
+      "sources": [
+        "offline"
+      ],
+      "observed": "实际ClientService离线替身验证后端完整绑定、可信metadata、选择/撤销/到期/暂停、累计预留/重试/重启、基线与写入关闭，不冒充真实消息观察。",
+      "evidence": [
+        "evidence/phase2/offline-run.json"
+      ],
+      "checkedAt": "2026-11-23T09:49:09.891Z"
+    },
+    {
+      "id": "reading.realBounded",
+      "status": "not_run",
+      "sources": [],
+      "observed": "本轮仅批准既有身份恢复与会话发现，没有新的消息历史或观察许可；消息 API 调用为 0，累计读取边界另以实际 ClientService 离线替身集成验证。",
+      "evidence": [
+        "docs/phase2/acceptance.md"
+      ],
+      "conditionalScope": {
+        "id": "new_message_read_permission",
+        "resolution": "not_authorized_this_round",
+        "clause": "§7.5",
+        "record": "docs/phase2/acceptance.md",
+        "anchor": "scope-message-observation",
+        "actualCalls": 0,
+        "limitation": "本轮仅批准既有身份恢复与会话发现，没有新的消息历史或观察许可；消息 API 调用为 0，累计读取边界另以实际 ClientService 离线替身集成验证。"
+      }
+    },
+    {
+      "id": "model.protocolFixture",
+      "status": "passed",
+      "sources": [
+        "offline"
+      ],
+      "observed": "原生实际loopback HTTP覆盖固定最小协议、鉴权/协议和禁止重定向；实际GUI本机替身2/2有效请求，无聊天内容或真实远程服务。",
+      "evidence": [
+        "evidence/phase2/engineering.json",
+        "evidence/phase2/model-session.json"
+      ],
+      "checkedAt": "2026-11-23T09:49:09.891Z"
+    },
+    {
+      "id": "model.guiPersistence",
+      "status": "passed",
+      "sources": [
+        "native"
+      ],
+      "observed": "真实GUI保存/改模型、退出重启后复用Keychain密钥并测试成功、删除；普通SQLite/前端不回显已存密钥，专用测试service最终无条目。",
+      "evidence": [
+        "evidence/phase2/model-session.json"
+      ],
+      "checkedAt": "2026-11-23T09:49:09.891Z"
+    },
+    {
+      "id": "model.realEndpoint",
+      "status": "not_run",
+      "sources": [],
+      "observed": "本人明确本轮保留真实远程模型验证缺口；远程计费请求为 0，原生 Keychain 和本机受控协议连接必须分别验收。",
+      "evidence": [
+        "docs/phase2/acceptance.md"
+      ],
+      "conditionalScope": {
+        "id": "remote_model_validation",
+        "resolution": "deferred_by_owner",
+        "clause": "§7.6",
+        "record": "docs/phase2/acceptance.md",
+        "anchor": "scope-model-remote",
+        "actualCalls": 0,
+        "limitation": "本人明确本轮保留真实远程模型验证缺口；远程计费请求为 0，原生 Keychain 和本机受控协议连接必须分别验收。"
+      }
+    },
+    {
+      "id": "data.boundaries",
+      "status": "passed",
+      "sources": [
+        "offline"
+      ],
+      "observed": "实际ClientService及一期StateStore替身集成验证迁移、绑定隔离、删除正文、unknown/去重/游标保留、配置清理与显式彻底删除；不调用平台logout/revoke。",
+      "evidence": [
+        "evidence/phase2/offline-run.json"
+      ],
+      "checkedAt": "2026-11-23T09:49:09.891Z"
+    },
+    {
+      "id": "data.guiPersistence",
+      "status": "passed",
+      "sources": [
+        "native"
+      ],
+      "observed": "真实GUI外观、暂停偏好、模型和既有绑定/已发现元数据在重启后保持；会话页面实际显示保存的联系人/群条目。真实消息/选择/许可为0，相关删除与配额恢复用离线服务集成；没有导入一期工作数据。",
+      "evidence": [
+        "evidence/phase2/model-session.json",
+        "evidence/phase2/native-lifecycle.json"
+      ],
+      "checkedAt": "2026-11-23T09:49:09.891Z"
+    },
+    {
+      "id": "lifecycle.windowTrayExit",
+      "status": "passed",
+      "sources": [
+        "native"
+      ],
+      "observed": "实际关闭窗口隐藏→菜单栏常驻→本人恢复，原worker保持；暂停/继续及偏好恢复准确。Finder重复打开激活原窗口，同一原生进程/worker且各1执行者。最终新构建显式退出后已知父子PID及自有进程组均不存在，owner锁移除。",
+      "evidence": [
+        "evidence/phase2/native-lifecycle.json"
+      ],
+      "checkedAt": "2026-11-23T09:49:09.891Z"
+    },
+    {
+      "id": "lifecycle.sleepWake",
+      "status": "passed",
+      "sources": [
+        "native"
+      ],
+      "observed": "本人手动睡眠并唤醒；实际NSWorkspace→worker记录sleep/wake各1，同一绑定/worker/暂停/元数据，许可/运行/窗口均0且未增加。无在途读；在途取消用实际ClientService替身集成。",
+      "evidence": [
+        "evidence/phase2/native-lifecycle.json"
+      ],
+      "checkedAt": "2026-11-23T09:49:09.891Z"
+    },
+    {
+      "id": "visual.native",
+      "status": "passed",
+      "sources": [
+        "native"
+      ],
+      "observed": "五页/连接引导浅深色及本机模型结果共13张真实原生截图；C独立检查布局/token/空态、摘要与隐私。画布2496×1800、实际内容左上1248×900，采集留边已声明，不声称2倍密度。",
+      "evidence": [
+        "evidence/phase2/screenshots/manifest.json",
+        "docs/phase2/review.md"
+      ],
+      "checkedAt": "2026-11-23T09:49:09.891Z"
+    },
+    {
+      "id": "review.independent",
+      "status": "passed",
+      "sources": [
+        "static"
+      ],
+      "observed": "C独立审A/B/主并关闭R2-01至R2-10；主复核C的测试/gate/证据。额度计数文案已独立核对；原阶段25b86f89资源清单/d55155e5原生程序与11份worker源码独立检查通过，13张截图和公开证据分别审阅。完成后R2-11由子agent修复、主独立复核，当前154项离线回归及重建补丁包检查通过；无新增真实账号/GUI验收。",
+      "evidence": [
+        "docs/phase2/review.md",
+        "evidence/phase2/independent-bundle.json",
+        "docs/phase2/post-completion-review.md",
+        "evidence/phase2/post-completion-review.json"
+      ],
+      "checkedAt": "2026-11-23T09:49:09.891Z"
+    },
+    {
+      "id": "connection.firstUse",
+      "status": "not_run",
+      "sources": [],
+      "observed": "本轮验证既有本人连接恢复，未创建新内部配置或走全新用户/组织流程；首次开通调用为 0，不能宣传所有组织可直接连接。",
+      "evidence": [
+        "docs/phase2/acceptance.md"
+      ],
+      "conditionalScope": {
+        "id": "first_user_organization_validation",
+        "resolution": "unverified_new_user_organization",
+        "clause": "§7.4",
+        "record": "docs/phase2/acceptance.md",
+        "anchor": "scope-first-user",
+        "actualCalls": 0,
+        "limitation": "本轮验证既有本人连接恢复，未创建新内部配置或走全新用户/组织流程；首次开通调用为 0，不能宣传所有组织可直接连接。"
+      }
+    }
+  ],
+  "gaps": [
+    {
+      "id": "reading.realBounded",
+      "blocking": false,
+      "conditionCase": "reading.realBounded",
+      "description": "本轮仅批准既有身份恢复与会话发现，没有新的消息历史或观察许可；消息 API 调用为 0，累计读取边界另以实际 ClientService 离线替身集成验证。"
+    },
+    {
+      "id": "model.realEndpoint",
+      "blocking": false,
+      "conditionCase": "model.realEndpoint",
+      "description": "本人明确本轮保留真实远程模型验证缺口；远程计费请求为 0，原生 Keychain 和本机受控协议连接必须分别验收。"
+    },
+    {
+      "id": "connection.firstUse",
+      "blocking": false,
+      "conditionCase": "connection.firstUse",
+      "description": "本轮验证既有本人连接恢复，未创建新内部配置或走全新用户/组织流程；首次开通调用为 0，不能宣传所有组织可直接连接。"
+    }
+  ]
+}

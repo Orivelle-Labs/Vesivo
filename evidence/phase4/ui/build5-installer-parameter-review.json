@@ -1,0 +1,126 @@
+{
+  "schemaVersion": 1,
+  "phase": 4,
+  "evidenceType": "independent_build5_installer_parameter_source_review",
+  "status": "passed_in_parameter_increment_scope",
+  "reviewer": "release_ux_agent_C",
+  "sourceAuthor": "root_agent",
+  "nonAuthor": true,
+  "actualInstallerExecution": false,
+  "reviewMethod": "Read-only source hashes and exact whitelisted transformation comparison",
+  "recordedAt": "2026-11-25T12:13:49.430Z",
+  "priorReviewCommit": "02663b2f46d4ddbe8898fb39be3bbe0227a85f27",
+  "priorOperator": {
+    "sha256": "92aac8fd0d5909b21dcf0b7971b05865af684d980fd9a301deea33c9897b12ef",
+    "bytes": 7508,
+    "lines": 83
+  },
+  "newOperator": {
+    "path": ".local/phase4-acceptance/install-build5.mjs",
+    "sha256": "54af6089ce7b5b2408d9bb8c0e37057007e651c5aa618cba9cf034c3d6dd57d6",
+    "bytes": 7596,
+    "lines": 84,
+    "unexecutedReviewerCopy": ".local/phase4-build4-installer-review/operator-build5-first.mjs"
+  },
+  "comparison": {
+    "onlyEnumeratedParametersAndCommentChanged": true,
+    "replacements": [
+      {
+        "from": "Private operator for the reviewed build4 binding only",
+        "to": "Private operator for the reviewed build5 binding only",
+        "count": 1
+      },
+      {
+        "from": "candidate-05",
+        "to": "candidate-06",
+        "count": 1
+      },
+      {
+        "from": "reviewed-build4-binding.json",
+        "to": "reviewed-build5-binding.json",
+        "count": 1
+      },
+      {
+        "from": "a.buildNumber,'4'",
+        "to": "a.buildNumber,'5'",
+        "count": 1
+      },
+      {
+        "from": "buildNumber:'4'",
+        "to": "buildNumber:'5'",
+        "count": 2
+      },
+      {
+        "from": ".Vesivo-build4-stage-",
+        "to": ".Vesivo-build5-stage-",
+        "count": 1
+      },
+      {
+        "from": "mount-final-build4-",
+        "to": "mount-final-build5-",
+        "count": 1
+      },
+      {
+        "from": "copy-final-build4-",
+        "to": "copy-final-build5-",
+        "count": 1
+      },
+      {
+        "from": "detach-final-build4-",
+        "to": "detach-final-build5-",
+        "count": 1
+      }
+    ],
+    "prependedComment": "Reuses the unchanged cold backup prepared before build4; build4 was never installed.",
+    "allOtherBytesIdentical": true
+  },
+  "preservedGuards": [
+    "Fixed-instance normal-quit and controlled no-Codex receipts; no host SDK cleanup",
+    "Old Native precise binding and installed Native/worker absence",
+    "Prepared/inventory digest binding and full cold-backup inventory check",
+    "Read-only final DMG and ditto resource/extended-attribute preservation",
+    "Strict staging signature/source/pin/complete sealed file comparison",
+    "Same-filesystem old build3 preservation and new-rename rollback",
+    "Attempted-first bounded mountpoint detach, first-error retention and delayed success output"
+  ],
+  "coldBackupRunReused": true,
+  "coldBackupRun": "owned-build4-upgrade",
+  "coldBackupDirectory": "api-codex-data-before-build4",
+  "preservedOldApplicationName": "installed-build3.app",
+  "plannedUpgrade": "3 -> 5",
+  "build4NeverInstalled": {
+    "reportedByPrimary": true,
+    "requeriedByReviewer": false
+  },
+  "primaryReportedGenerationHistory": {
+    "firstBuildNumberReplacementExpected": 4,
+    "actualOccurrenceCount": 3,
+    "firstAssertionStoppedBeforeWriting": true,
+    "firstAttemptWasNotInstallerExecution": true,
+    "noApplicationsMutationReported": true,
+    "regeneratedWithCount": 3,
+    "syntaxExitCode": 0,
+    "reviewerExecutedGeneratorOrSyntaxCheck": false
+  },
+  "conclusion": {
+    "substantiveFindings": 0,
+    "openSourceBlockers": 0,
+    "notFinalBindingOrArtifactApproval": true
+  },
+  "reviewerActions": {
+    "installerOrGeneratorExecution": 0,
+    "syntaxCheck": 0,
+    "newBindingOrCandidateReads": 0,
+    "oldCandidateReinspection": 0,
+    "hostProcessOrInstalledAppQueries": 0,
+    "backupOrDatabaseReads": 0,
+    "appOrSdkLaunch": 0,
+    "keychainOrTrustMutations": 0,
+    "productOrRootSourceChanges": 0
+  },
+  "nextPrerequisite": "Wait for sealed candidate-06 source/artifact/manifest/native/DMG and explicit build5 binding; perform a new bounded static inspection only then.",
+  "documentation": {
+    "path": "docs/phase4/user/build5-installer-parameter-review.md",
+    "sha256": "4f50b783e549d2b8298e4d4ecfb153876916a3f7e906239b2937f04a980ef77d"
+  }
+}

@@ -1,0 +1,56 @@
+{
+  "schemaVersion": 1,
+  "phase": 4,
+  "status": "source_fixed_directed_synthetic_checks_passed_not_installed",
+  "targetBuildNumber": "21",
+  "authorCommit": "6f4abed883dd0b9fc8cc2fff04345bb18bdc9b10",
+  "integratedCommit": "e4285f189d8e8056db7f6e16bc8bf4dfd05aed8e",
+  "base": "9bb102046e9ce1951a4832ca40f96baadd1de545",
+  "sources": {
+    "src/client/service.mjs": "a88155b4bce1c5d45d71746b46e5dc14d6665e7c8e5655c3bd1144884454ea2c",
+    "test/phase4/backend/expired-permission-revocation.test.mjs": "e60afb3e206f9d9089a312d4d85297149009ba9dc337194332a54ec4c37d78ff"
+  },
+  "problem": "Expired conversation pause or local withdrawal retained its saved expiry, and the prior future-only validator rejected the exact GUI request.",
+  "change": "Permit only the same stored legal expired timestamp for denied/revoked, with no increase in selected/paused/actions authority. Current account/chat, identity/CAS and supported-chat checks remain. Existing revokeAll and active pause/resume semantics are unchanged.",
+  "verification": {
+    "newUniqueTestsPassed": 3,
+    "necessaryExistingUniqueTestsPassed": 1,
+    "separateBatches": true,
+    "syntaxChecksPassed": 2,
+    "fullSuiteRerun": false,
+    "firstFixtureFailureRetained": true,
+    "trueProductRedRetained": true,
+    "independentSourceReviewOpen": 0,
+    "rootSourceReviewOpen": 0
+  },
+  "behavior": {
+    "expiredPauseThenWithdrawal": true,
+    "savedExpiryRetained": true,
+    "rawPermissionAndAssociatedGrantsRevoked": true,
+    "usageAndUnknownFrozenNotReset": true,
+    "currentProjectionMayRemainExpired": true,
+    "uiChanged": false,
+    "normalAllowedRequiresFutureExpiry": true
+  },
+  "evidence": {
+    "authorReceipt": {
+      "path": ".local/build21-expired-permission-source/author/author-receipt.json",
+      "sha256": "a9d0625637d0ac1d706bb992a08f11e20bfe6fa917022af70afd4ec2dd661284"
+    },
+    "independentReview": {
+      "path": ".local/build21-expired-permission-source/independent-review.json",
+      "sha256": "028966de9e4e7cd1c89532fd6af8d5f69090dc7dfbedc3364e0a06e3e0643194"
+    }
+  },
+  "boundaries": {
+    "onlySyntheticClientServiceAndFixturesExecuted": true,
+    "installedPackageVerified": false,
+    "actualMacGuiSequenceVerified": false,
+    "realFeishuCalls": 0,
+    "realModelCalls": 0,
+    "realCredentialCalls": 0,
+    "installedBuildRemains": "20",
+    "build20CleanupPendingMacUnlock": true,
+    "productionApiAcceptance": false
+  }
+}

@@ -1,0 +1,55 @@
+{
+  "schemaVersion": 1,
+  "phase": 4,
+  "scopeId": "phase4-self-signed-20261125",
+  "status": "passed",
+  "actual": true,
+  "simulated": false,
+  "version": "1.0.0",
+  "buildNumber": "27",
+  "sourceCommit": "8dccd94ce0bcc128fede25f6bbb960d2c0fc1b9f",
+  "sourceTree": "ffc5e97f2538534055692a6c1d5cae7ebd45311e",
+  "nativeSha256": "a500fa07a468f3e6359b416e8ddd2ba6a3c6cd80fc0c297add05f0944b7aa250",
+  "manifestSha256": "fbaf3103e1e1ec3bc1dc900083f2820f83bef2b1641c7c55bb46d9dc09ef74b4",
+  "dmgSha256": "61c9d6cbc0059981056221c6d5985d2cdf8853460f659a3d9f07045075f3922a",
+  "ownerDecision": {
+    "path": "evidence/phase4/owner-scope-20261201.json",
+    "sha256": "69cd35b74a0ffc18095346b436c4f1861d9ca1f6bd350dfea948f54bd63b5fb5"
+  },
+  "caseId": "lifecycle",
+  "sources": [
+    "real_macos"
+  ],
+  "acceptanceCriterion": "retained_close_residency_menu_restore_paused_state_quit",
+  "statusMeaning": "Passed only the owner-adjusted release criterion by reusing attributed actual subitems and independently checking unchanged lifecycle wiring; not a new physical tray action.",
+  "current27DirectEvidence": {
+    "path": "evidence/phase4/native/build27-local-lifecycle.json",
+    "sha256": "32a52f5eb18e35b5a77db6564d425a61d1c844be20c489826ee4dd35925938ca"
+  },
+  "historical23OwnerMenuEvidence": {
+    "path": "evidence/phase4/native/build23-menu-restore-result.json",
+    "sha256": "790d0e7b2b6c4c34247331bad4c1614c25ba4c5ce1d828a3292e9ce458074bb8"
+  },
+  "reusableChecks": [
+    "current27_single_instance",
+    "current27_close_request_residency",
+    "current27_normal_quit_owned_zero",
+    "historical23_owner_actual_menu_restore",
+    "historical23_paused_state_preservation"
+  ],
+  "sourceReuseIndependentReview": {
+    "reviewer": "C",
+    "sha256": "abd66058badfc617bdd795b0765acdb23bb32a5892f0c0b38f7627d8b12cd989",
+    "lifecycleSourceExact": true,
+    "workerProductionExact": true,
+    "mainWiringChange": "module_declarations_only"
+  },
+  "untested": {
+    "rootDirectWindowHidden": false,
+    "actualMenuPauseBidirectionalToggle": false,
+    "physicalSleepWake": false
+  },
+  "originalWholeLifecyclePassed": false,
+  "newActualOperations": 0,
+  "newRealCalls": 0
+}

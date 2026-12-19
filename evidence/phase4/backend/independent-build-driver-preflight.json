@@ -1,0 +1,36 @@
+{
+  "schemaVersion": 1,
+  "scope": "independent-source-review-build-driver-preflight",
+  "reviewer": "B upgrade/connection; non-author",
+  "reviewedCommit": "b87995868f50dfcf37f683c206fab62265d7546d",
+  "source": {
+    "path": "tools/phase4/self-signed-release.mjs",
+    "sha256": "97dbc64b00849d5825fa839aa5c59ca23c923064e875a3802ea0d0ab709d284f"
+  },
+  "blockingFindings": [],
+  "checks": {
+    "fixedExecutable": "current process.execPath",
+    "fixedArguments": "project node_modules/@tauri-apps/cli/tauri.js, build, --help",
+    "callerSuppliedBuildArguments": false,
+    "environmentAndCwd": "explicit project releaseBuildEnvironment and ROOT",
+    "configuredTimeoutMs": 20000,
+    "maxOutputBytes": 1048576,
+    "failure": "status must equal zero; nonzero/null including spawn/timeout/output failure stops preflight",
+    "beforeSigningRunCreation": true,
+    "beforeIdentityPrivateFileAccessOrKeychainImport": true,
+    "publicCertificatePinAndConfigChecksRemain": true,
+    "signingManifestAndFinalSealOrderUnchanged": true,
+    "noProductPermissionChange": true
+  },
+  "verificationBoundary": {
+    "sourceReadOnly": true,
+    "preflightExecutedDuringReview": false,
+    "syntaxOrBuildChecksRepeated": false,
+    "realNodeCliSdkVersionOrBusinessInvocationsDuringReview": 0,
+    "networkOperations": 0,
+    "keychainOperations": 0,
+    "identityPrivateMaterialRead": false,
+    "earlierDriverFailuresAndLeaseCleanup": "not reexecuted or replaced by this review; coordinator retains original evidence",
+    "laterCandidateBuildAcceptanceNotInferred": true
+  }
+}

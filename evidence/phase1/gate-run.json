@@ -1,0 +1,21 @@
+{
+  "schemaVersion": 1,
+  "validationType": "local_simulation",
+  "purpose": "Validate complete evidence report and strict completion gate; not additional platform traffic",
+  "cliVersion": "1.0.100",
+  "recordedAt": "2026-11-23T05:29:58.501Z",
+  "command": "node tools/acceptance.mjs --gate",
+  "exitCode": 0,
+  "result": {
+    "mode": "gate",
+    "reportStatus": "complete",
+    "ok": true,
+    "gatePassed": true,
+    "errors": []
+  },
+  "reportSha256": "09cc82c3ec6974275df330502c3469f29fa8f76d764d945b1f119ad1dbb76f0f",
+  "limitations": [
+    "Completion gate validates report invariants and links; real platform facts require the referenced real artifacts and independent review.",
+    "Goal completion additionally requires explicit develop merge."
+  ]
+}

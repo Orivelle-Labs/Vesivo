@@ -1,0 +1,113 @@
+{
+  "schemaVersion": 1,
+  "kind": "limited_non_author_root_public_mapping_review",
+  "status": "passed_limited_review",
+  "blockingOpen": 0,
+  "reviewedRootCommit": "2242e241c4e95997d506bef95acce5a3c493e2d5",
+  "parentCommit": "9fc3eb436f76beb640547007ae533ffa210f3401",
+  "scope": "Twelve Root candidate/public-plan changes only; not C UI source review, actual artifact inspection, runtime acceptance, operator review or authorization.",
+  "document": {
+    "path": "docs/phase4/ui/build17-candidate-public-review.md",
+    "sha256": "3c6d84f730a7b9e6abd25d774ae931a4fb7b2ebc3a7c216ec40fd5400c4e20b6"
+  },
+  "inputSha256": {
+    "docs/phase4/build17-candidate-status.md": "7938e3967a04ded7abf48cd42652935bf261b4ad0c785051639b86880925135b",
+    "docs/phase4/build17-next-real-acceptance-plan.md": "41bdeb766e4104c0ec642d4fcbc6d077c7c1e2da558e12d31d0a53521e86b5ab",
+    "evidence/phase4/acceptance.json": "ec2e041b31d17cb66876e35bd52fb8121f1c73b4d567e5dd28b6a21d506affca",
+    "evidence/phase4/build17-code-signing.json": "0cf81372a166d8f1b665551fc05344e15bb687e8b1810f5398bfdec2cadd41f6",
+    "evidence/phase4/build17-distribution-artifact.json": "183801481e9c2cdae03b6f4d538d5a1d6402cfe2e9a05ffea9a600988acea88a",
+    "evidence/phase4/build17-documentation.json": "a587e3f65c0dd171287cc7263710493ee1e20d25c06a0fa35113fad2ef8658b9",
+    "evidence/phase4/build17-engineering.json": "6734633bf84decf8b38232b59cff4d662555c06064973f69fa8788775dfaf0a2",
+    "evidence/phase4/build17-independent-review.json": "43274fa8c6a291334f2c48f237fe6d5d6805a234181d6f0e2e9025e4b84acd47",
+    "evidence/phase4/build17-local-lifecycle.json": "8e9f5f7bd0182a98f1aaf45aa1b564b24860cd0fe6bbb365398accfef0b25330",
+    "evidence/phase4/build17-local-upgrade.json": "a0fa411c1b7f881e3a3110fac10c61dd668c217c2ae9ac47d3e4a90474faac98",
+    "evidence/phase4/build17-resources.json": "60d97b8bbedfbfed409fd0d6a110a5d3a83588c229c98ac5a15a35851f2a9cd6",
+    "evidence/phase4/history/build16-before-build17-candidate-acceptance.json": "dae491d829596e7d53e9da38b27680779227b838350a0de79a823bfc6ed5608c"
+  },
+  "supportingPublicSha256": {
+    "evidence/phase4/follow-expiry-commit-source.json": "dafd874e07a94e7ae2a959535a15cbf6bc8f4b35316f02c040742d93ea8dac4b",
+    "evidence/phase4/upgrade/build16-follow-expiry-commit-review.json": "08a85a4221f5f94a9dca60f29e88f0e22397cd3ea6909f787940d6a5dff25041",
+    "evidence/phase4/native/build17-artifact-independent-review.json": "beed11e32cb54e31a1b4583ca2dc7c260841c959fa5aad2b3cd5bb62e3c6f48e",
+    "evidence/phase4/build16-api-real-result.json": "7b4f35776730cee435a82cc732223b1276db06f97f98a61aeb843004fbcd3137",
+    "docs/phase4/build17-next-real-acceptance-plan.md": "41bdeb766e4104c0ec642d4fcbc6d077c7c1e2da558e12d31d0a53521e86b5ab",
+    "docs/phase4/build17-candidate-status.md": "7938e3967a04ded7abf48cd42652935bf261b4ad0c785051639b86880925135b",
+    "docs/phase4/follow-expiry-commit-source-status.md": "db5a28481606a6ff80fb3c4faf2c21414090b7c592b8440e182623c95c1d2d5d",
+    "evidence/phase4/ui/local-credential-cancellation-purpose-review.json": "a3c09a2b932726cdcd962b8d40dff624643b6db575d0ca622444198c99c2fb06",
+    "evidence/phase4/upgrade/local-api-credential-check-source-review.json": "0a0f94cc832fd69183a757334cd8ceda44bf9493db536cb326971230a76f8060"
+  },
+  "allowedRootMetadataSha256": {
+    ".local/phase4-build17-preflight/public-generation.json": "d6c53e26ddfe7aa32fb039ebb359e6c4800663fb32e1f569803d477f96272f45",
+    ".local/phase4-build17-preflight/candidate-mapping-validation.json": "0f14410707752c0a80f02d696b7a145f0d518f445a54ec256df98df27b6573ab",
+    ".local/phase4-build17-preflight/candidate-non-gate-observed.json": "f7346eabb663ed1d8425f7e0fa3f420cdc81f670091c39cf86701ac07c02edb9",
+    ".local/phase4-acceptance/build17-build-completion.json": "a27d895775f2a4600a2543825639ac8f2b4bc35408a9844f0e0d757ba4f14a68",
+    ".local/phase4-acceptance/build17-proposed-scope.json": "88734a45685235bfed914f0a4ada7b51ae605190e36b575145e23b39d5a58505"
+  },
+  "checked": {
+    "historyEqualsParentMatrixBytes": true,
+    "eightSidecarsBindSameFrozenBuild17Candidate18": true,
+    "publicDirectReferencesChecked": 9,
+    "actualCallsAndInstalledArtifactAndLocalContextEqualHistory": true,
+    "installedBuildNumber": "16",
+    "candidateBuildNumber": "17",
+    "candidateInstalled": false,
+    "candidateNativeLaunched": false,
+    "current17RuntimeNotRun": [
+      "resources",
+      "upgrade",
+      "macos_newer",
+      "lifecycle",
+      "api_real",
+      "codex_real"
+    ],
+    "modelRounds": 5,
+    "authorizedGlobalModelCeiling": 14,
+    "unknownFrozenTokens": 57833,
+    "feishuFlows": 13,
+    "authorizedFlowCeiling": 13,
+    "identityUsed": 23,
+    "authorizedIdentityCeiling": 24,
+    "logicalCredentialStages": 8,
+    "buildOnlyCliCumulativeBefore": 16,
+    "buildOnlyCliCumulativeAfter": 17,
+    "newBuildOnlyCliProcesses": 1,
+    "prior16FailureAndCleanupExpiryAndClosedScopePreserved": true,
+    "priorSingleLocalReadableNotApiSuccess": true,
+    "newPlanOwnerApproved": false,
+    "newPlanRealExecutions": 0,
+    "requestedFlowCeiling": 14,
+    "requestedIdentityCeiling": 25,
+    "newGlobalModelCeilingRequested": false,
+    "fullGoalComplete": false
+  },
+  "provenance": {
+    "sourceTests": "C author11 unique synthetic component targets (5 new/6 existing); first-red target overlaps final. Actual SFC/Vue/Pinia with substituted DOM/Toggle/IPC, not WebKit.",
+    "uiSourceNonAuthor": "B fixed public08a85a review retained; C does not independently review own UI here.",
+    "artifact": "A beed11 public Root-packaging review: four strict signatures/double pins/34files16dirs27resources18worker. A excludes own Native source.",
+    "buildAndContainer": "Root recorded30 required exit0 steps, spctl3, runtime smokes, temporary-chain cleanup and mounted equality; not repeated or reattributed to C/A.",
+    "rootValidation": "Root saved8-sidecar/12-reference validation and one non-gate ok=true/complete=false; C did not rerun those tools.",
+    "operatorCutoff": "Preparation/owner approval pending; later operators and status/ref delta excluded."
+  },
+  "reviewerPreparation": {
+    "initialReadScriptError": "Used absent runtimeEvidence key",
+    "correctedKey": "actualCallCounting",
+    "onlyUnfinishedReadChecksResumed": true,
+    "productFailure": false
+  },
+  "reviewerActions": {
+    "testsOrGateRuns": 0,
+    "signatureChecksOrMounts": 0,
+    "appSdkNetworkOrSystemOperations": 0,
+    "liveLedgerDatabaseAuthProfileInventoryOrBackupReads": 0,
+    "privateReferencesFollowed": false,
+    "productionEdits": 0
+  },
+  "limits": {
+    "actualWebKitSequenceKnown": false,
+    "actualBuild16NullCauseProven": false,
+    "ownUiIndependentSourceReview": false,
+    "actualArtifactInspection": false,
+    "newPermissionGranted": false,
+    "apiOrCodexPassed": false,
+    "wholeGoalPassed": false
+  }
+}

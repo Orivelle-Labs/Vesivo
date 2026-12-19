@@ -1,0 +1,118 @@
+{
+  "schemaVersion": 1,
+  "phase": 4,
+  "at": "2026-11-30T05:14:54.035Z",
+  "status": "single_read_stable_code_identity_runtime_unverified",
+  "plan": {
+    "path": "docs/phase4/native/codex-current-code-identity-plan.md",
+    "sha256": "aef3c698e533d7b5f87aa12e8a533d44243ef550734c6f71d9166cccc73bac68"
+  },
+  "preparation": {
+    "path": "evidence/phase4/codex-code-identity-preparation.json",
+    "sha256": "ee12303704302c2ef5f19d07f2975e8f7ab40f6535129d6cbe7a6f9f6370dbb1"
+  },
+  "fixedExecutable": "/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex",
+  "codeIdentity": {
+    "sha256": "e1c3d034b7fd295d160d6ab412357f9c54241c8ed7a2a861f4730b8a4dd88ddb",
+    "bytes": 298503808,
+    "stableFdAndPathMetadata": true,
+    "snapshotAt": "2026-11-30T05:14:54.035Z",
+    "monotonicElapsedMs": 3882.662042,
+    "versionHints": {
+      "status": "ambiguous",
+      "candidates": [
+        "0.171.0-alpha.13.2",
+        "1.0.0",
+        "2.35.1",
+        "0.166.0",
+        "0.153.0",
+        "0.155.0",
+        "0.144.0",
+        "0.142.2"
+      ],
+      "truncated": true,
+      "runtimeVersionVerified": false,
+      "mayBeDependencyVersion": true
+    }
+  },
+  "execution": {
+    "oneFileCheckReserved": true,
+    "toolProcessExitCode": 0,
+    "acceptance": {
+      "outcome": "stable_code_identity",
+      "completeBoundReceipts": true,
+      "reservationSha256": "1addeb02ea296f64dd31cba604f2c896ad721921fa0c94fdb1400b5a6eab9e29",
+      "resultSha256": "9d5d9c21d279e4ae7c20e02f653e177c62b7205bf7e06b32cc26353bab7e5b62",
+      "runtimeVersionVerified": false
+    },
+    "rawCodeOrErrorsPersisted": false,
+    "sdkExecutions": 0,
+    "externalProcessesFromTool": 0,
+    "outerAuxiliaryNodeInvocations": 1,
+    "normalHomeReuse": false,
+    "hostConfigurationBodiesReadOrWritten": false,
+    "frameworkIoGloballyInstrumented": false
+  },
+  "receipts": {
+    "ownerDecision": {
+      "path": ".local/codex-code-identity/owner-decision.json",
+      "sha256": "7d119c93476367a8ba78e7739cd74422ed166db2d4a1d7da6d4b8c46b363a015"
+    },
+    "ownerApproval": {
+      "path": ".local/codex-code-identity/owner-approval.json",
+      "sha256": "4a74622a744a671d68314aa23394cecfe740b33f6aa4cb5cfd1b729141e4e86b"
+    },
+    "dispatch": {
+      "path": ".local/codex-code-identity/dispatch.json",
+      "sha256": "2bdfef2c15b513343cf7f083b979c42f4279898223aac5612602f164c95f409e"
+    },
+    "invocation": {
+      "path": ".local/codex-code-identity/invocation-result.json",
+      "sha256": "54d8c188b8a312e1beda470f716a6fa0a283056283a205f62faff0310bcca2c5"
+    },
+    "reservation": {
+      "path": ".local/codex-code-identity/check-01/reservation.json",
+      "sha256": "1addeb02ea296f64dd31cba604f2c896ad721921fa0c94fdb1400b5a6eab9e29"
+    },
+    "result": {
+      "path": ".local/codex-code-identity/check-01/result.json",
+      "sha256": "9d5d9c21d279e4ae7c20e02f653e177c62b7205bf7e06b32cc26353bab7e5b62"
+    }
+  },
+  "newCounts": {
+    "logicalCodeFileCheck": 1,
+    "sdkProcesses": 0,
+    "sdkVersionProcesses": 0,
+    "policyChecks": 0,
+    "logDataQueries": 0,
+    "models": 0,
+    "tools": 0,
+    "feishuFlows": 0,
+    "identities": 0,
+    "oauth": 0,
+    "keychainCommands": 0,
+    "externalBusinessWrites": 0
+  },
+  "accounting": {
+    "logicalCodexStagesBefore": 10,
+    "logicalCodexStagesNow": 11,
+    "modelAttempts": 16,
+    "modelCeiling": 18,
+    "knownTokens": 6310,
+    "unknownFrozen": 135166,
+    "tokenStopThreshold": 163840,
+    "tokenHeadroom": 22364,
+    "feishuFlows": 22,
+    "feishuFlowCeiling": 28,
+    "identities": 39,
+    "identityCeiling": 40,
+    "noRefundOrReset": true
+  },
+  "historicalExpectedCodeSha256": "3b6d00deea5fabc50ad34be1872b8e4ead1638d23c68fabb7837edc07f0cf1e0",
+  "historicalExpectedNotRewritten": true,
+  "supportVersionOrProductPinChanged": false,
+  "sdkStartedOrCompatible": false,
+  "wholeReleaseComplete": false,
+  "installedAppOrDmgChanged": false,
+  "scopeClosedNoRepeat": true
+}

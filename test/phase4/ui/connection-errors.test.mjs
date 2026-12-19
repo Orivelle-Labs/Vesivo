@@ -1,0 +1,142 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { registerHooks } from 'node:module';
+import { createPinia, setActivePinia } from 'pinia';
+import * as Vue from 'vue';
+import { renderToString } from 'vue/server-renderer';
+import { parse } from 'vue/compiler-sfc';
+import { mockIPC, clearMocks } from '@tauri-apps/api/mocks';
+import { componentScript } from './component-script-fixture.mjs';
+import { canCancelFeishuConnection } from '../../../client/external-state.ts';
+
+const hook = registerHooks({ resolve(specifier, context, next) {
+  try { return next(specifier, context); }
+  catch (error) { if (error.code === 'ERR_MODULE_NOT_FOUND' && specifier.startsWith('.')) return next(specifier + '.ts', context); throw error; }
+} });
+const { useClientStore } = await import('../../../client/stores/client.ts');
+hook.deregister();
+const { descriptor, errors } = parse(readFileSync(new URL('../../../client/components/ConnectionDialog.vue', import.meta.url), 'utf8'));
+assert.deepEqual(errors, []);
+const render = Vue.compile(descriptor.template.content);
+const attemptId = '11111111-1111-4111-8111-111111111111';
+const anotherId = '22222222-2222-4222-8222-222222222222';
+const storageMessage = '无法安全保存本机数据，请检查存储权限。';
+const permissionMessage = '操作受限，请检查授权范围和期限。';
+const unknownMessage = '结果暂时无法确认，请先核对现有状态。';
+const privateMessage = '/Users/synthetic-owner/private/config.json token=synthetic-secret';
+const localRefusals = [
+  '本次准备已保存过内部配置，不能归档或重新创建。当前配置与旧恢复材料均保留待核对。',
+  '当前独立配置已经存在，请恢复已有连接，不归档准备。',
+  '本次准备已取得应用凭据，请恢复同一准备；不会归档或重新创建。',
+];
+
+// Actual store and SFC script/template; the only native port is an in-memory
+// failed reply. No initialize(), native service, profile, SDK or network loads.
+function fixture(t) {
+  const previousWindow = globalThis.window, calls = [], scope = Vue.effectScope();
+  globalThis.window = { crypto: globalThis.crypto };
+  const port = { respond: async () => ({ kind: 'storage', message: privateMessage }) };
+  let client;
+  mockIPC(async (command, payload) => {
+    assert.equal(command, 'vesivo_call');
+    calls.push(payload.request);
+    const error = await port.respond(payload.request);
+    return { requestId: payload.request.requestId, revision: client.snapshot.revision, ok: false, error };
+  });
+  setActivePinia(createPinia()); client = useClientStore(); client.nativeAvailable = true;
+  client.snapshot = { schemaVersion: 2, phase: 3, revision: 7,
+    connection: { profile: 'vesivo-owned-v1', independentStorageAccepted: true, configState: 'recovery_required', identityState: 'unverified', oauthState: 'cancelled', attemptId, sessionId: '33333333-3333-4333-8333-333333333333', assetState: 'verified', scopeMissing: [], refresh: {} },
+    runtime: { paused: true, externalProfile: { profile: 'vesivo-owned-v1', state: 'ready' } },
+    model: { protocol: 'openai-chat-completions', ready: true }, preferences: {}, data: {}, chats: [],
+    agent: { enabled: false, tasks: [], memories: [], policies: [], approvals: [] }, localHistory: { used: 7080, frozen: 11200 },
+  };
+  client.connectionOpen = true;
+  const Modal = { props: ['open'], emits: ['update:open'], setup: (props, { slots }) => () => props.open ? Vue.h('div', { role: 'dialog' }, slots.default?.()) : null };
+  const Icon = { setup: () => () => Vue.h('span') };
+  const component = componentScript(descriptor, { vue: Vue, './ConnectionArt.vue':{default:()=>null}, './ConversationAvatar.vue':{default:()=>null}, 'vue-router': { useRouter: () => ({ push: async () => {} }) }, './Modal.vue': { default: Modal }, './Icon.vue': { default: Icon }, '../stores/client': { useClientStore: () => client }, '../external-state': { canCancelFeishuConnection } });
+  const ui = scope.run(() => component.setup({}, { expose() {} }));
+  const html = () => renderToString(Vue.createSSRApp({ components: { Modal, Icon, ConnectionArt:Icon, ConversationAvatar:Icon }, setup: () => ({ ...ui }), render }));
+  t.after(() => { scope.stop(); client.dispose(); clearMocks(); if (previousWindow === undefined) delete globalThis.window; else globalThis.window = previousWindow; });
+  return { client, ui, calls, port, html };
+}
+
+test('archive storage failure is visible inside the still-open modal, clears confirmation and never starts another flow', async t => {
+  const f = fixture(t), before = JSON.stringify(f.client.snapshot);
+  f.ui.archiveConsent.value = true;
+  await f.ui.archivePreparation();
+  assert.equal(f.client.connectionOpen, true); assert.equal(f.client.error, storageMessage);
+  assert.equal(f.client.busy, false); assert.equal(f.ui.archiveConsent.value, false);
+  const html = await f.html();
+  assert.match(html, /role="dialog"/);
+  assert.ok(html.includes(`<p class="vs-inline-notice" role="alert">${storageMessage}</p>`));
+  assert.match(html, /<button class="btn" type="button" disabled>归档本次本地准备<\/button>/);
+  assert.ok(!html.includes(privateMessage));
+  assert.deepEqual(f.calls.map(({ method, params, expectedRevision }) => ({ method, params, expectedRevision })), [
+    { method: 'connection.archivePreparation', params: { attemptId, confirm: true }, expectedRevision: 7 },
+  ]);
+  await f.ui.archivePreparation(); await f.html();
+  assert.equal(f.calls.length, 1, 'failure and rendering never retry archive or Start');
+  assert.equal(JSON.stringify(f.client.snapshot), before, 'failed feedback preserves configuration, history and frozen usage');
+});
+
+test('only exact archive permission refusals survive; other methods, kinds and private diagnostics stay generic', async t => {
+  const f = fixture(t);
+  for (const message of localRefusals) {
+    f.port.respond = async () => ({ kind: 'permission', message });
+    await f.client.call('connection.archivePreparation', { attemptId, confirm: true });
+    assert.equal(f.client.error, message); assert.ok((await f.html()).includes(message));
+    await f.client.call('connection.prepare', { acceptIndependentStorage: true });
+    assert.equal(f.client.error, permissionMessage, 'the same bytes are not trusted for another method');
+  }
+  for (const [kind, message, expected] of [
+    ['permission', privateMessage, permissionMessage],
+    ['permission', localRefusals[0] + ' ' + privateMessage, permissionMessage],
+    ['permission', localRefusals[1] + '\n', permissionMessage],
+    ['storage', localRefusals[2], storageMessage],
+    ['storage', privateMessage, storageMessage],
+    ['unknown', localRefusals[2], unknownMessage],
+    ['unknown', '本次准备的恢复项不完整或结果无法确认，未归档。请保留原记录并核对；不会重新发起。', unknownMessage],
+  ]) {
+    f.port.respond = async () => ({ kind, message, diagnosticCode: privateMessage });
+    await f.client.call('connection.archivePreparation', { attemptId, confirm: true });
+    assert.equal(f.client.error, expected);
+    const html = await f.html(); assert.ok(html.includes(expected));
+    assert.ok(!html.includes('synthetic-secret')); assert.ok(!html.includes('/Users/synthetic-owner'));
+  }
+});
+
+test('new interaction contexts clear old feedback while ordinary state updates and close preserve current failure', async t => {
+  const f = fixture(t);
+  f.client.error = storageMessage;
+  f.client.snapshot = { ...f.client.snapshot, revision: 8, connection: { ...f.client.snapshot.connection, oauthState: 'network_error' } };
+  assert.equal(f.client.error, storageMessage, 'ordinary progress in the same attempt must not swallow its failure');
+  for (const patch of [
+    { attemptId: anotherId }, { sessionId: anotherId }, { profile: 'reconnect-required' }, { independentStorageAccepted: false },
+  ]) {
+    f.client.error = storageMessage; f.ui.archiveConsent.value = true;
+    f.client.snapshot = { ...f.client.snapshot, connection: { ...f.client.snapshot.connection, ...patch } };
+    assert.equal(f.client.error, null); assert.equal(f.ui.archiveConsent.value, false);
+  }
+  f.client.error = storageMessage; f.client.connectionOpen = false;
+  assert.equal(f.client.error, storageMessage, 'closing retains global feedback');
+  f.client.connectionOpen = true; assert.equal(f.client.error, null, 'explicit reopening starts a new interaction');
+  f.client.snapshot = { ...f.client.snapshot, connection: { ...f.client.snapshot.connection, profile: 'vesivo-owned-v1', independentStorageAccepted: true, oauthState: 'waiting_browser' } };
+  await f.ui.close(false);
+  assert.equal(f.calls.at(-1).method, 'connection.cancel'); assert.equal(f.client.connectionOpen, false);
+  assert.equal(f.client.error, storageMessage, 'closing cannot discard a just-failed cancellation');
+});
+
+test('late archive refusal from an old attempt cannot overwrite a new context error or state', async t => {
+  const f = fixture(t); let finish;
+  f.port.respond = () => new Promise(resolve => { finish = resolve; });
+  f.ui.archiveConsent.value = true; const pending = f.ui.archivePreparation();
+  assert.equal(f.client.busy, true); assert.equal(f.ui.archiveConsent.value, false);
+  f.client.snapshot = { ...f.client.snapshot, revision: 8, connection: { ...f.client.snapshot.connection, attemptId: anotherId } };
+  f.client.error = unknownMessage;
+  finish({ kind: 'permission', message: localRefusals[2] }); await pending;
+  assert.equal(f.client.error, unknownMessage); assert.equal(f.client.snapshot.connection.attemptId, anotherId);
+  assert.equal(f.client.busy, false); assert.equal(f.ui.archiveConsent.value, false);
+  assert.equal(f.calls.length, 1); assert.equal(f.calls[0].expectedRevision, 7);
+  assert.ok((await f.html()).includes(unknownMessage));
+});

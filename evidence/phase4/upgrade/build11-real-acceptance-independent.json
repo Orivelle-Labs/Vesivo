@@ -1,0 +1,423 @@
+{
+  "schemaVersion": 1,
+  "case": "build11_real_saved_materials_independent_review",
+  "status": "passed_for_saved_material_consistency_only",
+  "reviewer": "B upgrade reviewer",
+  "nonAuthor": true,
+  "nonAuthorScope": [
+    "Root real-operation and capture records",
+    "Independent in-memory comparison of saved JSON snapshots",
+    "Saved inventory comparison and capture-source review"
+  ],
+  "actualRuntimeObservedByReviewer": false,
+  "blockingReviewFindings": 0,
+  "releaseOrModelAcceptancePassed": false,
+  "reviewBaseCommit": "f36124cd2c413041bb7613677af1e05a62f8a3fd",
+  "sourceCommit": "8457df840b5483b4ed8786fa781dbbeb0e2900c5",
+  "sourceTree": "8d3f9d5bf82756b0a5c4f6a3d912e9c505e6d2a1",
+  "version": "1.0.0",
+  "buildNumber": "11",
+  "nativeSha256": "2134fbd19df4c4ee5ff047227ef9e22773c1597d4f9fd61b100aff30982e3819",
+  "manifestSha256": "a0931a4dc65a3c002812e9ed6a000e1a9c94619a0b6942b8b1a1dd59490e54a8",
+  "dmgSha256": "9374e866447ce8c48e21b620eb388a49718d717ffb1f6b2c4b17a9d829e3a4a4",
+  "artifactBindingSource": [
+    "docs/phase4/ui/build11-artifact-independent-review.md",
+    "evidence/phase4/native/build11-installed-runtime-review.json"
+  ],
+  "artifactOrSignatureReinspection": false,
+  "databaseCount": 3,
+  "tableCount": 33,
+  "versions": {
+    "client": 2,
+    "native": 4,
+    "messages": 1
+  },
+  "checks": {
+    "snapshotSchemaAndDatabaseKeysExact": true,
+    "threeDatabasesThirtyThreeTables": true,
+    "databaseVersionsAndTableSetsExact": true,
+    "onlyExpectedClientTablesChanged": true,
+    "allHistoricalTrackedRowsExact": true,
+    "historicalCallsTasksRequestsAreExactPrefixes": true,
+    "accountMemoryTombstonesAndOperationLedgersExact": true,
+    "nativeConfigurationCredentialsAndRecoveryExact": true,
+    "nativeHistoricalReceiptsExactPrefix": true,
+    "twoNativeSetupReceiptsOnly": true,
+    "sameLogicalAccountConfigAndPolicy": true,
+    "oneNewFailedApiCallNoUsage": true,
+    "oneOwnerGuiTaskCancelledWithoutToolOrWrite": true,
+    "terminalBeforeOwnerCancellationCaptured": true,
+    "oldFreezeAndNewReservationRetained": true,
+    "approvedApiBudgetAndEmptyActions": true,
+    "allScopeStoppedAtQuit": true,
+    "connectionAndAccountBindingRetained": true,
+    "oneCompleteOnePageZeroMessageWindow": true,
+    "activationStrictlyAfterWindow": true,
+    "messageHistoryBaselineCursorAndLedgersPreserved": true,
+    "rootRestoreAndWindowRecordsAgree": true,
+    "ownerAmendmentDigestMatchesSavedApproval": true,
+    "rootQuitRecordedWithoutInventedAppExitCode": true,
+    "codexFailureNoOAuthInspectOrInference": true,
+    "firstRestoreCaptureAssumptionDidNotAddExternalCalls": true,
+    "savedInventoriesHaveExactBytesKindsAndLinks": true,
+    "backupPermissionsNeverBroadened": true,
+    "sixTighteningsOnly": true,
+    "twoPinnedLinksPreserved": true,
+    "reviewedApiSourcesMatchInstalledFrozenCommit": true
+  },
+  "changedTables": [
+    {
+      "database": "client",
+      "table": "agent_calls",
+      "beforeRows": 1,
+      "afterRows": 2
+    },
+    {
+      "database": "client",
+      "table": "agent_contexts",
+      "beforeRows": 1,
+      "afterRows": 2
+    },
+    {
+      "database": "client",
+      "table": "agent_policies",
+      "beforeRows": 1,
+      "afterRows": 1
+    },
+    {
+      "database": "client",
+      "table": "agent_tasks",
+      "beforeRows": 2,
+      "afterRows": 3
+    },
+    {
+      "database": "client",
+      "table": "grants",
+      "beforeRows": 4,
+      "afterRows": 5
+    },
+    {
+      "database": "client",
+      "table": "permissions",
+      "beforeRows": 1,
+      "afterRows": 1
+    },
+    {
+      "database": "client",
+      "table": "requests",
+      "beforeRows": 85,
+      "afterRows": 102
+    },
+    {
+      "database": "client",
+      "table": "runs",
+      "beforeRows": 2,
+      "afterRows": 3
+    },
+    {
+      "database": "client",
+      "table": "settings",
+      "beforeRows": 9,
+      "afterRows": 9
+    },
+    {
+      "database": "client",
+      "table": "usage",
+      "beforeRows": 4,
+      "afterRows": 5
+    },
+    {
+      "database": "native",
+      "table": "native_receipts",
+      "beforeRows": 7,
+      "afterRows": 9
+    },
+    {
+      "database": "messages",
+      "table": "chats",
+      "beforeRows": 1,
+      "afterRows": 1
+    },
+    {
+      "database": "messages",
+      "table": "sync_runs",
+      "beforeRows": 2,
+      "afterRows": 3
+    }
+  ],
+  "rowCounts": {
+    "modelCalls": {
+      "before": 1,
+      "after": 2
+    },
+    "tasks": {
+      "before": 2,
+      "after": 3
+    },
+    "requests": {
+      "before": 85,
+      "after": 102
+    },
+    "nativeRecovery": {
+      "before": 4,
+      "after": 4
+    },
+    "nativeReceipts": {
+      "before": 7,
+      "after": 9
+    },
+    "memories": {
+      "before": 1,
+      "after": 1
+    }
+  },
+  "oldRowsExact": {
+    "agent_calls": true,
+    "agent_contexts": true,
+    "agent_tasks": true,
+    "requests": true,
+    "runs": true,
+    "grants": true,
+    "usage": true
+  },
+  "connectionAndWindow": {
+    "bindingAndScopeRetained": true,
+    "newOAuth": 0,
+    "restoreIdentityCumulative": 15,
+    "windowIdentityCumulative": 16,
+    "windowsUsed": 1,
+    "windowsAllowed": 1,
+    "messagePageCalls": 1,
+    "messages": 0,
+    "baselineAndHistoryRetained": true,
+    "checkpointNondecreasing": true,
+    "activationAfterWindowMs": 120828,
+    "oldPolicyIdAndUsageRetained": true,
+    "oldFrozenTokens": 11200
+  },
+  "api": {
+    "newCalls": 1,
+    "newTools": 0,
+    "secondRound": 0,
+    "newWrites": 0,
+    "reportedUsage": false,
+    "oldUnknownTokens": 11200,
+    "newUnknownReservation": 11440,
+    "totalUnknownTokens": 22640,
+    "modelStepDurationMs": 61519,
+    "terminalStatus": "waiting_owner",
+    "finalStatus": "cancelled",
+    "contextRoles": [
+      "system",
+      "user"
+    ],
+    "priorModelCalls": 1,
+    "totalModelCalls": 2,
+    "modelRoundtripPassed": false,
+    "memoryToolExecuted": false,
+    "actualBranch": "failed_reply_unreported_call_then_stop",
+    "returnedSuccessWithMissingTotalBranchActuallyExercised": false,
+    "defaultReasoningEffortOwnerAmendmentSha256": "fea57a3377a282cfc6cabf09e9fe85ca499bbf8e1b0257cb4019b23b16c9d6ec",
+    "reasoningEffortSpecifiedByApiRequest": false,
+    "serviceActualEffort": "unknown",
+    "noExtraAllowanceGrantedByAmendment": true
+  },
+  "timeoutInterpretation": {
+    "runtimePerCallMs": 60000,
+    "bridgeAdditionalMs": 1500,
+    "nativeAsyncOverallMs": 60000,
+    "nativeConnectionMs": 5000,
+    "nativeRequestOverallMs": 60000,
+    "taskBudgetMs": 120000,
+    "observedModelStepMs": 61519,
+    "consistentWithBridgeDeadline": true,
+    "triggeringLayerUniquelyProven": false,
+    "httpSentOrReceivedProven": false,
+    "remoteCauseOrCostsProven": false,
+    "noNewDiagnosticOrRetry": true
+  },
+  "sourceBoundaryRole": {
+    "reviewerPreviouslyAuthoredUnknownUsageHalt": true,
+    "notANewNonAuthorReviewOfOwnImplementation": true,
+    "priorNonAuthorReviewCommit": "938e2babd10e1b4c61ce9b9fb3de8625e18d7797",
+    "reviewedSources": [
+      {
+        "path": "src/agent/runtime.mjs",
+        "sha256": "fa51ede8a16a3f5569254325f1c5c7b85577b6f0919893cf2439856cf2773711",
+        "matchesReviewBase": true
+      },
+      {
+        "path": "src/client/native-model.mjs",
+        "sha256": "0a80fa6293b2f5f49bf53587623f87c76c6924698f8cb4dc14a940e20d84da55",
+        "matchesReviewBase": true
+      },
+      {
+        "path": "src-tauri/src/agent_model.rs",
+        "sha256": "83fe3ed17cb1843d241a7b199b259601e20a71373f0f326ea287785dc2ab4170",
+        "matchesReviewBase": true
+      },
+      {
+        "path": "src-tauri/src/worker.rs",
+        "sha256": "148f35767150d21ea08abfc569f880f5f9550a77eac6609cde0d793068e1f474",
+        "matchesReviewBase": true
+      }
+    ]
+  },
+  "endState": {
+    "allTasksCancelled": true,
+    "paused": true,
+    "agentEnabled": false,
+    "policiesDisabledRevoked": true,
+    "readGrantsRevoked": true,
+    "controlledConversationPaused": true,
+    "oldUnknownTokens": 11200,
+    "newUnknownReservation": 11440,
+    "totalUnknownTokens": 22640,
+    "newTools": 0,
+    "newWrites": 0,
+    "newSecondRound": 0
+  },
+  "quit": {
+    "witness": "Root saved record; not B live observation",
+    "normalCmdQRecorded": true,
+    "osQueryExitCode": 0,
+    "appExitCode": null,
+    "ownedNativeRemaining": 0,
+    "ownedWorkerOrCliRemaining": 0,
+    "ownedSdkMarkerOrParentRemaining": 0,
+    "otherSdkProcessesTerminated": false
+  },
+  "backup": {
+    "entries": 79,
+    "tightenings": {
+      "directory": 2,
+      "file": 2,
+      "link": 2
+    },
+    "links": 2,
+    "rootCaptureReportedLogicalDatabaseEquality": true,
+    "reviewerOpenedBackupDatabase": false,
+    "independentlyComparedSavedInventories": true,
+    "fileBytesKindsAndLinkTargetsExact": true,
+    "permissionsBroadened": false,
+    "operatorSnapshotReadsLiveAndBackupDatabasesReadOnly": true,
+    "operatorMayHashAndCopyOpaqueOwnedAuthBytes": true,
+    "operatorKeychainOrDecodedCredentialQueryClaimed": false,
+    "reviewerReadBackupFileContent": false,
+    "reviewerOpenedAnySqliteDatabase": false
+  },
+  "priorLocalCaptureFailure": {
+    "restoreReadinessAssumptionFailurePreserved": true,
+    "extraExternalCalls": 0,
+    "notConflatedWithRootReportedFirstFinalColdCapturePass": true
+  },
+  "privacyScopeDeviation": {
+    "initialBroadFileListingReachedBackupSubtree": true,
+    "pathOrCacheFileNamesAppearedInInitialToolOutput": true,
+    "backupFileContentsOpened": false,
+    "stoppedListingAndUsedExplicitTopLevelWhitelist": true,
+    "noSupplementalScanOrCleanup": true,
+    "privateIdentifiersNotReproducedOrDerivedInPublicRecord": true,
+    "doesNotClaimAllToolOutputsWereIdentifierFree": true
+  },
+  "executionBoundary": {
+    "reviewerLiveDatabaseReads": 0,
+    "reviewerBackupDatabaseReads": 0,
+    "reviewerSdkOrGuiOrNetworkOrSystemQueries": 0,
+    "reviewerKeychainOperations": 0,
+    "rootCaptureOrComparatorExecutionsByReviewer": 0,
+    "testsRun": 0,
+    "independentSavedJsonMemoryComparisonRuns": 1,
+    "newRealQuotaGranted": 0
+  },
+  "openOutcomes": [
+    "API production attempt failed with unknown usage; real model/tool roundtrip incomplete",
+    "Codex second additional login stopped with managed_preferences_sync; no OAuth/inspection/inference in that attempt",
+    "No upgrade of broader release, clean-user, full credential, sleep or Gatekeeper acceptance"
+  ],
+  "operatorSourceSha256": "156c9202020ff5f481fa2cccffd0427acb6310b6d88c684e9a16d8400d457f6d",
+  "inputCount": 19,
+  "inputs": [
+    {
+      "path": ".local/phase4-acceptance/owned-build11-upgrade/after.json",
+      "sha256": "1777c05ae32032d099c9e21b3fc0d3b5b7fe4ba3cc61a67a15049f7ac4116537"
+    },
+    {
+      "path": ".local/phase4-acceptance/owned-build11-real-01/after-normal-quit.json",
+      "sha256": "2c5de1976822a51d40c9e498c371872bd6f48f7a1dd0f1d66964aea9af32138d"
+    },
+    {
+      "path": ".local/phase4-acceptance/owned-build11-real-01/api-terminal-before-cancel.json",
+      "sha256": "834ca8901e4b1264b1e86aef38c5afee38bbeb5340bacaaccd6d52a713477a12"
+    },
+    {
+      "path": ".local/phase4-acceptance/owned-build11-real-01/post-real-preservation.json",
+      "sha256": "54ec7f1e3366bef1b869bdb524fc1b645f7817476b5a3392e074b42adcaf5896"
+    },
+    {
+      "path": ".local/phase4-acceptance/owned-build11-real-01/feishu-restore-result.json",
+      "sha256": "3d8f0752916f73814d668db346dfbe3036288171e7a2bf4132dfdf41fc820814"
+    },
+    {
+      "path": ".local/phase4-acceptance/owned-build11-real-01/window-result.json",
+      "sha256": "a87325a27ba9e4bbf75a3248219693031c529a4469e8ae110cdabba4a76ff0bf"
+    },
+    {
+      "path": ".local/phase4-acceptance/owned-build11-real-01/window-binding.json",
+      "sha256": "c7d8199687e2e0ff30cb1002b3a7dd9507ccfbfd14a3bdf73c200b23a10cece9"
+    },
+    {
+      "path": ".local/phase4-acceptance/owned-build11-real-01/api-policy-preflight.json",
+      "sha256": "d968683674ed95bc4e8c4e245ef95a593aaf196beb4a989403112666c5f8ad4c"
+    },
+    {
+      "path": ".local/phase4-acceptance/owned-build11-real-01/api-policy-binding.json",
+      "sha256": "ed0e2b0b3d60678b4636316af36a0984e724f11c956f08face4e34a30981cdcf"
+    },
+    {
+      "path": ".local/phase4-acceptance/owned-build11-real-01/api-task-binding.json",
+      "sha256": "68389d76493d4702b62f7e641e43d2b8e4d87b92b2a9a9ba9bc801b9f2cc20f2"
+    },
+    {
+      "path": ".local/phase4-acceptance/owned-build11-real-01/api-effort-owner-approval.json",
+      "sha256": "4108a7999b7ed5db583bac3fd09ff27b04cea37b2ff7c422ed52974af669e1cd"
+    },
+    {
+      "path": ".local/phase4-acceptance/owned-build11-real-01/normal-quit.json",
+      "sha256": "a9953e6d413f8f165d462d497e2065b9e2bfcba3b776e8730126d07679fd9bcf"
+    },
+    {
+      "path": ".local/phase4-acceptance/owned-build11-real-01/codex-flow2-failure.json",
+      "sha256": "91533c432b3f16850196ebc35af3f1ebfca731f055aa2b77a2cf185c7d7827cd"
+    },
+    {
+      "path": ".local/phase4-acceptance/owned-build11-real-01/codex-flow2-convergence.json",
+      "sha256": "cf8af89405f315cf7d24e01fcc853e2132289546b16c5efce2a5628aac66d59c"
+    },
+    {
+      "path": ".local/phase4-acceptance/owned-build11-real-01/restore-capture-first-assumption-failure.json",
+      "sha256": "c8a38e45b602bf35c8b90bbe6b6f21d9a0139ca2a6f78735fed7dbdcd7bf898d"
+    },
+    {
+      "path": ".local/phase4-acceptance/owned-build11-real-01/cold-source-inventory.json",
+      "sha256": "064f6b4c3b593bf836bf987573b2cb7c634c8db286d7ee3075fc0832b506114b"
+    },
+    {
+      "path": ".local/phase4-acceptance/owned-build11-real-01/cold-backup-inventory.json",
+      "sha256": "70f1b7fa01405970b6855b5077e589ca496e2189c0d1df9360821d9523088277"
+    },
+    {
+      "path": ".local/phase4-acceptance/capture-build11-real-final.mjs",
+      "sha256": "156c9202020ff5f481fa2cccffd0427acb6310b6d88c684e9a16d8400d457f6d"
+    },
+    {
+      "path": "docs/phase4/build11-api-effort-amendment.md",
+      "sha256": "fea57a3377a282cfc6cabf09e9fe85ca499bbf8e1b0257cb4019b23b16c9d6ec"
+    }
+  ],
+  "report": {
+    "path": "docs/phase4/upgrade/build11-real-acceptance-independent-review.md",
+    "sha256": "8f93150f6a17d93f7639db594e4336148f8daeea9e3532e3414e13e711ddfdb9"
+  },
+  "inputScope": "Primary saved-review inputs and operator/amendment sources; existing public artifact bindings are listed separately."
+}

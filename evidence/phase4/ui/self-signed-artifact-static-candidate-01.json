@@ -1,0 +1,512 @@
+{
+  "schemaVersion": 1,
+  "phase": 4,
+  "scopeId": "phase4-self-signed-20261125",
+  "evidenceType": "non_author_actual_static_signed_artifact_review",
+  "actual": true,
+  "simulated": false,
+  "nonAuthor": true,
+  "status": "passed",
+  "blockingOpen": 0,
+  "sourceCommit": "3fa33828f3efb61310f70201c153e1253a5c94e5",
+  "sourceTree": "d6774ab414a235a0c60d5bc264acbdac49fcae17",
+  "nativeSha256": "f32f83ead113cb1d8f6cfecee327b4599a517e78fa1b3e855fcc8eb391573ed9",
+  "manifestSha256": "75c4062fa8c1745afb4693fdc39fe24e226f73b5c5bcea6db1a8d4556e7de9b4",
+  "dmgSha256": "6e7851fce76b45fe994a02c80667d043b8c24a335f4e46e10f9b7e36d7238d64",
+  "signing": {
+    "kind": "self-signed",
+    "subject": "Vesivo Code Signing",
+    "certificateSha256": "52d05880a379f30004fbc4de8e263a4985175d5cbff61aadb29d9e637313687a",
+    "certificateSha1": "1792602f2178cc07189c060407dca3cfde703e79"
+  },
+  "policy": "unchanged_strict_codesign",
+  "environment": {
+    "platform": "darwin",
+    "architecture": "arm64",
+    "macOS": "27.2.1",
+    "node": "v24.18.0",
+    "requiredExecutionPermission": "normal macOS trust-service access via require_escalated"
+  },
+  "sourceHashes": {
+    "tools/phase4/integrity.mjs": "8854b95d116bcce7cc87b2846ecf98a86f0b0210378f7cdc4c98ea2e8a96d6b2",
+    "config/release.json": "849d5f692b1bf09f792cbf67fbf323046085d89eaace27cfd0df941136cff5e1",
+    "src-tauri/entitlements/main.plist": "55a9c3dbd2e3925788619684eace456de8fcbdd4e0afb681237cdcff36d6bda9",
+    "src-tauri/entitlements/node.plist": "85d97186afc33c073b2c524f88c5f8031601c844b3e10d9c71c82f845fcc3a6f",
+    "src-tauri/entitlements/cli.plist": "55a9c3dbd2e3925788619684eace456de8fcbdd4e0afb681237cdcff36d6bda9",
+    "test/phase4/release/self-signed-artifact.test.mjs": "7437b921d1d2b0037ff94817a2f3d514231163dd7628aca785c9c16ad0b03570"
+  },
+  "ownerReceipts": [
+    {
+      "path": "artifact.json",
+      "sha256": "1661405d1b429147444ee202bd4e84453895889e53cb5f4832ddd57aff2a1e6e"
+    },
+    {
+      "path": "build-manifest.json",
+      "sha256": "75c4062fa8c1745afb4693fdc39fe24e226f73b5c5bcea6db1a8d4556e7de9b4"
+    },
+    {
+      "path": "post-cleanup-app-verification.json",
+      "sha256": "e7e8dab42d8d1f1ab9a949b646c73b7cf48daf43b6d14dda47f37fe6cca74d81"
+    },
+    {
+      "path": "post-cleanup-dmg-verification.json",
+      "sha256": "47b409aa45a4358ed0494663701fd9cede54cf1571b6cfb49d90f534ffcd9065"
+    }
+  ],
+  "ownerTemporaryKeychainCleanupConfirmed": true,
+  "appFileCount": 34,
+  "appDirectoryCount": 16,
+  "appFilesSha256": "0aa727c9d97df9c0429c30f613249ac2e1b62bc2a2914100a7f4fc53ec7dc213",
+  "samples": {
+    "adHocSha256": "c888e37338601754314597932e4b28b9787ac7a32032e7e9c40274fee0a03d66",
+    "unsignedSha256": "c22ac2c281196b988bb822adde097f37e693496f4c206bbf5d0db25c88c103e4"
+  },
+  "actions": {
+    "targetExecutions": 0,
+    "signingOperations": 0,
+    "keychainOperations": 0,
+    "trustChanges": 0,
+    "mounts": 0,
+    "installs": 0,
+    "privateMaterialReads": 0,
+    "modelOrFeishuCalls": 0
+  },
+  "cases": [
+    {
+      "name": "original App strict signature and trusted inventory",
+      "expectedAccepted": true,
+      "actualAccepted": true,
+      "outcome": "passed",
+      "targetSha256": "f32f83ead113cb1d8f6cfecee327b4599a517e78fa1b3e855fcc8eb391573ed9",
+      "result": {
+        "ok": true,
+        "errors": [],
+        "signatures": [
+          {
+            "ok": true,
+            "kind": "self-signed",
+            "identifier": "app.vesivo.client.runtime.node",
+            "subject": "Vesivo Code Signing",
+            "certificateSha256": "52d05880a379f30004fbc4de8e263a4985175d5cbff61aadb29d9e637313687a",
+            "certificateSha1": "1792602f2178cc07189c060407dca3cfde703e79",
+            "runtime": true,
+            "entitlements": {
+              "com.apple.security.cs.allow-jit": true
+            },
+            "errors": []
+          },
+          {
+            "ok": true,
+            "kind": "self-signed",
+            "identifier": "app.vesivo.client.cli.lark-cli",
+            "subject": "Vesivo Code Signing",
+            "certificateSha256": "52d05880a379f30004fbc4de8e263a4985175d5cbff61aadb29d9e637313687a",
+            "certificateSha1": "1792602f2178cc07189c060407dca3cfde703e79",
+            "runtime": true,
+            "entitlements": {},
+            "errors": []
+          },
+          {
+            "ok": true,
+            "kind": "self-signed",
+            "identifier": "app.vesivo.client",
+            "subject": "Vesivo Code Signing",
+            "certificateSha256": "52d05880a379f30004fbc4de8e263a4985175d5cbff61aadb29d9e637313687a",
+            "certificateSha1": "1792602f2178cc07189c060407dca3cfde703e79",
+            "runtime": true,
+            "entitlements": {},
+            "errors": []
+          }
+        ],
+        "resourceCount": 27,
+        "manifestSha256": "75c4062fa8c1745afb4693fdc39fe24e226f73b5c5bcea6db1a8d4556e7de9b4"
+      }
+    },
+    {
+      "name": "original native Mach-O strict signature",
+      "expectedAccepted": true,
+      "actualAccepted": true,
+      "outcome": "passed",
+      "targetSha256": "f32f83ead113cb1d8f6cfecee327b4599a517e78fa1b3e855fcc8eb391573ed9",
+      "result": {
+        "ok": true,
+        "errors": [],
+        "kind": "self-signed",
+        "identifier": "app.vesivo.client",
+        "runtime": true,
+        "entitlements": {}
+      }
+    },
+    {
+      "name": "original sealed DMG strict signature",
+      "expectedAccepted": true,
+      "actualAccepted": true,
+      "outcome": "passed",
+      "targetSha256": "6e7851fce76b45fe994a02c80667d043b8c24a335f4e46e10f9b7e36d7238d64",
+      "result": {
+        "ok": true,
+        "errors": [],
+        "kind": "self-signed",
+        "identifier": "app.vesivo.client.dmg",
+        "runtime": false,
+        "entitlements": {}
+      }
+    },
+    {
+      "name": "changed executable code page with original signature blob",
+      "expectedAccepted": false,
+      "actualAccepted": false,
+      "outcome": "passed",
+      "targetSha256": "d862b52f81ed00b1e02bcf77b3c496542e678e67d9b1bfb12eb2d0d123bde78b",
+      "mutation": {
+        "offset": 4467144,
+        "beforeSha256": "f32f83ead113cb1d8f6cfecee327b4599a517e78fa1b3e855fcc8eb391573ed9",
+        "afterSha256": "d862b52f81ed00b1e02bcf77b3c496542e678e67d9b1bfb12eb2d0d123bde78b",
+        "changedBytes": 1
+      },
+      "result": {
+        "ok": false,
+        "errors": [
+          "Code signature validation failed"
+        ],
+        "kind": "self-signed",
+        "identifier": "app.vesivo.client",
+        "runtime": true,
+        "entitlements": {}
+      }
+    },
+    {
+      "name": "changed CMS signer signature with original code directory",
+      "expectedAccepted": false,
+      "actualAccepted": false,
+      "outcome": "passed",
+      "targetSha256": "44be6182e49d9b42a061e933aabe0ce161daed5fbfbe1f4d3a36b7f2cac47e67",
+      "mutation": {
+        "offset": 16571738,
+        "beforeSha256": "f32f83ead113cb1d8f6cfecee327b4599a517e78fa1b3e855fcc8eb391573ed9",
+        "afterSha256": "44be6182e49d9b42a061e933aabe0ce161daed5fbfbe1f4d3a36b7f2cac47e67",
+        "changedBytes": 1
+      },
+      "result": {
+        "ok": false,
+        "errors": [
+          "Code signature validation failed",
+          "Embedded certificate missing"
+        ],
+        "kind": "self-signed",
+        "identifier": "app.vesivo.client",
+        "runtime": true,
+        "entitlements": {}
+      }
+    },
+    {
+      "name": "changed valid Info.plist is rejected by strict app signature",
+      "expectedAccepted": false,
+      "actualAccepted": false,
+      "outcome": "passed",
+      "targetSha256": "3293db413dec78d07af4dd6d0452eb0f283a83180578be68568a5b26aa2428cd",
+      "mutation": {
+        "changedPath": "Contents/Info.plist",
+        "validPlist": true,
+        "beforeSha256": "05da553d187fd0eab39d158517ba059364c137cd34a115d6dc90408c7b9b0463",
+        "afterSha256": "3293db413dec78d07af4dd6d0452eb0f283a83180578be68568a5b26aa2428cd"
+      },
+      "result": {
+        "ok": false,
+        "errors": [
+          "Code signature validation failed"
+        ],
+        "signatures": [
+          {
+            "ok": true,
+            "kind": "self-signed",
+            "identifier": "app.vesivo.client.runtime.node",
+            "subject": "Vesivo Code Signing",
+            "certificateSha256": "52d05880a379f30004fbc4de8e263a4985175d5cbff61aadb29d9e637313687a",
+            "certificateSha1": "1792602f2178cc07189c060407dca3cfde703e79",
+            "runtime": true,
+            "entitlements": {
+              "com.apple.security.cs.allow-jit": true
+            },
+            "errors": []
+          },
+          {
+            "ok": true,
+            "kind": "self-signed",
+            "identifier": "app.vesivo.client.cli.lark-cli",
+            "subject": "Vesivo Code Signing",
+            "certificateSha256": "52d05880a379f30004fbc4de8e263a4985175d5cbff61aadb29d9e637313687a",
+            "certificateSha1": "1792602f2178cc07189c060407dca3cfde703e79",
+            "runtime": true,
+            "entitlements": {},
+            "errors": []
+          },
+          {
+            "ok": false,
+            "kind": "self-signed",
+            "identifier": "app.vesivo.client",
+            "subject": "Vesivo Code Signing",
+            "certificateSha256": "52d05880a379f30004fbc4de8e263a4985175d5cbff61aadb29d9e637313687a",
+            "certificateSha1": "1792602f2178cc07189c060407dca3cfde703e79",
+            "runtime": true,
+            "entitlements": {},
+            "errors": [
+              "Code signature validation failed"
+            ]
+          }
+        ],
+        "resourceCount": 27,
+        "manifestSha256": "75c4062fa8c1745afb4693fdc39fe24e226f73b5c5bcea6db1a8d4556e7de9b4"
+      }
+    },
+    {
+      "name": "changed sealed guide resource is rejected by strict app signature",
+      "expectedAccepted": false,
+      "actualAccepted": false,
+      "outcome": "passed",
+      "targetSha256": "c3eed3ad27a17a2adeb1bacacaf06f01ceb4ba44b4142baa790fd8567ccd8d4f",
+      "mutation": {
+        "changedPath": "Contents/Resources/Vesivo-Guide.md",
+        "offset": 0,
+        "beforeSha256": "f61b5be10db48dd1c8f2fbbd1462b1338cdd2c5d644739ce1071cdbd1a38c536",
+        "afterSha256": "c3eed3ad27a17a2adeb1bacacaf06f01ceb4ba44b4142baa790fd8567ccd8d4f",
+        "changedBytes": 1
+      },
+      "result": {
+        "ok": false,
+        "errors": [
+          "Release guide or notices differ from reviewed source",
+          "Code signature validation failed"
+        ],
+        "signatures": [
+          {
+            "ok": true,
+            "kind": "self-signed",
+            "identifier": "app.vesivo.client.runtime.node",
+            "subject": "Vesivo Code Signing",
+            "certificateSha256": "52d05880a379f30004fbc4de8e263a4985175d5cbff61aadb29d9e637313687a",
+            "certificateSha1": "1792602f2178cc07189c060407dca3cfde703e79",
+            "runtime": true,
+            "entitlements": {
+              "com.apple.security.cs.allow-jit": true
+            },
+            "errors": []
+          },
+          {
+            "ok": true,
+            "kind": "self-signed",
+            "identifier": "app.vesivo.client.cli.lark-cli",
+            "subject": "Vesivo Code Signing",
+            "certificateSha256": "52d05880a379f30004fbc4de8e263a4985175d5cbff61aadb29d9e637313687a",
+            "certificateSha1": "1792602f2178cc07189c060407dca3cfde703e79",
+            "runtime": true,
+            "entitlements": {},
+            "errors": []
+          },
+          {
+            "ok": false,
+            "kind": "self-signed",
+            "identifier": "app.vesivo.client",
+            "subject": "Vesivo Code Signing",
+            "certificateSha256": "52d05880a379f30004fbc4de8e263a4985175d5cbff61aadb29d9e637313687a",
+            "certificateSha1": "1792602f2178cc07189c060407dca3cfde703e79",
+            "runtime": true,
+            "entitlements": {},
+            "errors": [
+              "Code signature validation failed"
+            ]
+          }
+        ],
+        "resourceCount": 27,
+        "manifestSha256": "75c4062fa8c1745afb4693fdc39fe24e226f73b5c5bcea6db1a8d4556e7de9b4"
+      }
+    },
+    {
+      "name": "changed DMG data fork is rejected by strict container signature",
+      "expectedAccepted": false,
+      "actualAccepted": false,
+      "outcome": "passed",
+      "targetSha256": "f1e9b96d469856c60f27efc3a30d75cac2344e46734a74f41f0ef53a1296a17c",
+      "mutation": {
+        "offset": 32314033,
+        "beforeSha256": "6e7851fce76b45fe994a02c80667d043b8c24a335f4e46e10f9b7e36d7238d64",
+        "afterSha256": "f1e9b96d469856c60f27efc3a30d75cac2344e46734a74f41f0ef53a1296a17c",
+        "changedBytes": 1
+      },
+      "result": {
+        "ok": false,
+        "errors": [
+          "Code signature validation failed"
+        ],
+        "kind": "self-signed",
+        "identifier": "app.vesivo.client.dmg",
+        "runtime": false,
+        "entitlements": {}
+      }
+    },
+    {
+      "name": "wrong identifier with original signed bytes and both correct pins",
+      "expectedAccepted": false,
+      "actualAccepted": false,
+      "outcome": "passed",
+      "targetSha256": "f32f83ead113cb1d8f6cfecee327b4599a517e78fa1b3e855fcc8eb391573ed9",
+      "result": {
+        "ok": false,
+        "errors": [
+          "Signature identifier binding mismatch",
+          "Code signature validation failed"
+        ],
+        "kind": "self-signed",
+        "identifier": "app.vesivo.client.wrong",
+        "runtime": true,
+        "entitlements": {}
+      }
+    },
+    {
+      "name": "wrong certificateSha256 with original signed bytes and correct identifier",
+      "expectedAccepted": false,
+      "actualAccepted": false,
+      "outcome": "passed",
+      "targetSha256": "f32f83ead113cb1d8f6cfecee327b4599a517e78fa1b3e855fcc8eb391573ed9",
+      "result": {
+        "ok": false,
+        "errors": [
+          "Embedded self-signed identity or purpose differs"
+        ],
+        "kind": "self-signed",
+        "identifier": "app.vesivo.client",
+        "runtime": true,
+        "entitlements": {}
+      }
+    },
+    {
+      "name": "wrong certificateSha1 with original signed bytes and correct identifier",
+      "expectedAccepted": false,
+      "actualAccepted": false,
+      "outcome": "passed",
+      "targetSha256": "f32f83ead113cb1d8f6cfecee327b4599a517e78fa1b3e855fcc8eb391573ed9",
+      "result": {
+        "ok": false,
+        "errors": [
+          "Code signature validation failed",
+          "Signing certificate fingerprint mismatch"
+        ],
+        "kind": "self-signed",
+        "identifier": "app.vesivo.client",
+        "runtime": true,
+        "entitlements": {}
+      }
+    },
+    {
+      "name": "real linker ad-hoc has no accepted fixed certificate",
+      "expectedAccepted": false,
+      "actualAccepted": false,
+      "outcome": "passed",
+      "targetSha256": "c888e37338601754314597932e4b28b9787ac7a32032e7e9c40274fee0a03d66",
+      "result": {
+        "ok": false,
+        "errors": [
+          "Certificate signature required; ad-hoc is not a self-signed certificate",
+          "Code signature validation failed",
+          "Embedded certificate missing"
+        ],
+        "kind": "self-signed",
+        "identifier": "vesivo-f87ab637a5c94c03",
+        "runtime": false,
+        "entitlements": {}
+      }
+    },
+    {
+      "name": "real unsigned Mach-O has no accepted fixed certificate",
+      "expectedAccepted": false,
+      "actualAccepted": false,
+      "outcome": "passed",
+      "targetSha256": "c22ac2c281196b988bb822adde097f37e693496f4c206bbf5d0db25c88c103e4",
+      "result": {
+        "ok": false,
+        "errors": [
+          "Signature identifier binding mismatch",
+          "Code signature validation failed",
+          "Embedded certificate missing",
+          "Signed entitlement set differs from reviewed policy"
+        ],
+        "kind": "self-signed",
+        "identifier": "app.vesivo.client",
+        "runtime": false,
+        "entitlements": {}
+      }
+    }
+  ],
+  "limitations": [
+    "Static read-only signature/source/tamper checks only.",
+    "No GUI or resource execution, clean installation, credential access, API/Codex, Feishu, upgrade, sleep or lifecycle acceptance.",
+    "No Apple notarization or default Gatekeeper acceptance claim.",
+    "C-authored test source requires primary/A review; this record is not independent review of its own test implementation."
+  ],
+  "originalInputsUnchanged": true,
+  "completedAt": "2026-11-25T04:10:17.220Z",
+  "execution": {
+    "actualRuns": 1,
+    "behaviorCases": 13,
+    "acceptedOriginals": 3,
+    "rejectedVariants": 10,
+    "nodeTestSummary": {
+      "tests": 14,
+      "passed": 14,
+      "failed": 0,
+      "skipped": 0,
+      "includesOneOuterContainer": true
+    },
+    "toolPermission": "require_escalated",
+    "command": "node --test --test-concurrency=1 test/phase4/release/self-signed-artifact.test.mjs",
+    "explicitInputs": [
+      "VESIVO_SELF_SIGNED_ARTIFACT",
+      "VESIVO_SELF_SIGNED_NEGATIVE_SAMPLES"
+    ],
+    "rawReceipt": {
+      "path": ".local/phase4-artifact-static/candidate-01-kc2bIH/results.json",
+      "sha256": "fdd05d52920230db8386e324550bf8e91ba5e58c9501cc23aff46c8213fd0555"
+    },
+    "log": {
+      "path": ".local/phase4-artifact-static/candidate-01-first-run.tap",
+      "sha256": "718c5e1d0156a06e0f9b75bc15c06d5e831d2b517e465dfd01e6e328192346fb"
+    }
+  },
+  "sourceReview": {
+    "reviewer": "C (non-author of original production signature helpers)",
+    "scope": "Original verifySignature/inspectApp and exact frozen source/actual final signed byte correspondence. C-authored mutation tests are not independently reviewed by this record.",
+    "frozenIntegrityFileSha256": "8854b95d116bcce7cc87b2846ecf98a86f0b0210378f7cdc4c98ea2e8a96d6b2",
+    "frozenIntegrityMatchesTestedCheckout": true,
+    "originalBaseline": "cb3487ba5d97a0159b2c6bc0b8303428c271754f",
+    "verifySignatureUnchangedFromOriginalBaseline": true,
+    "verifySignatureSha256": "c74db656e4f763617919d3c4c12169a0c0809a468a2b36dd950f19184ebf92a5",
+    "inspectAppUnchangedFromOriginalBaseline": true,
+    "inspectAppSha256": "bcb4f28f8d2271174dd6df281532a9c2c7fdd5d0b4a00e0eaa974e2a3edd7999",
+    "blockingOpen": 0,
+    "findings": []
+  },
+  "preparationDiagnostic": {
+    "path": ".local/phase4-artifact-static/cms-mutator-preparation.json",
+    "sha256": "9a37ee928ef8d3afaed4ca51d699ff5aaf2818cac892861a2de7de1e6eb6213c",
+    "kind": "test locator initially supported DER only; actual Apple CMS uses BER indefinite lengths",
+    "originalFirstExceptionRetained": true,
+    "resolvedBeforeFirstSignatureTest": true,
+    "signatureHelpersInvokedDuringPreparation": 0,
+    "sourceProductionVerifierChanged": false
+  },
+  "matrixChanged": false,
+  "notarization": {
+    "performed": false
+  },
+  "candidateStatus": "self_signed_sealed_acceptance_pending",
+  "readyForPublicDistribution": false,
+  "postRunTestSourceChange": {
+    "testedSourceCommit": "eb943a436cb536e326dfd04f4c22ba40dd0f100a",
+    "testedSha256": "7437b921d1d2b0037ff94817a2f3d514231163dd7628aca785c9c16ad0b03570",
+    "fixedSha256": "ab0dd43cea401788baa7c554ec31cd21807d4a49a2d33f0cc251bfecf9500994",
+    "operation": "Remove exactly one extra trailing LF reported by git diff --check.",
+    "exactByteRelation": "fixed source equals tested source minus its final single LF byte",
+    "functionalChange": false,
+    "behaviorTestsRerun": false
+  }
+}

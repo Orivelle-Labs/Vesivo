@@ -1,0 +1,83 @@
+{
+  "schemaVersion": 1,
+  "phase": 4,
+  "recordType": "post_cancellation_preservation",
+  "status": "passed_saved_snapshot_value_comparison",
+  "actual": true,
+  "simulated": false,
+  "sourceCommit": "65e52fa27849c5a41f868d0679c17e2810169f53",
+  "nativeSha256": "bd0f812afd7b60f97ae2fe5735040d0df052853cce325ccead8e1b52574c4ea4",
+  "baselineSha256": "a0ac8dd4d37b7439a41ea2f1ad2bbb83e3066fa4325a5a46e632025e47fbae68",
+  "afterSha256": "2008b279211896125a520175d50210f48ea4e45c36d6d5944fc3dff2ffd1478f",
+  "changes": [
+    {
+      "database": "client",
+      "table": "requests"
+    },
+    {
+      "database": "client",
+      "table": "settings"
+    },
+    {
+      "database": "native",
+      "table": "pending_credentials"
+    }
+  ],
+  "changedSettingKeys": [
+    "connection",
+    "revision",
+    "preparationArchives"
+  ],
+  "priorArchivesExactPrefixPreserved": true,
+  "archiveMetadataAdded": 1,
+  "newArchiveMatchesPreviouslyStoppedAttempt": true,
+  "archiveRecoveryStage": "awaiting_browser",
+  "oldRemoteOutcome": "unknown",
+  "priorRequestsPreserved": true,
+  "requestsAdded": 4,
+  "priorNativeRecoveryRowsExact": true,
+  "oldPendingRecoveryRows": 2,
+  "newPendingRecoveryRows": 3,
+  "allOtherTablesAndSettingsExact": true,
+  "summary": {
+    "databaseCount": 3,
+    "tableCount": 33,
+    "paused": true,
+    "agentEnabled": false,
+    "policyUnknownFrozenTokens": 11200,
+    "taskCount": 1,
+    "modelCallCount": 1
+  },
+  "comparisonCorrection": {
+    "captureFirstExecutionExitCode": 1,
+    "captureFailure": "In-process SQLite null-prototype row versus parsed plain object; persisted row values compared through saved JSON subsequently.",
+    "savedComparisonFirstExecutionExitCode": 1,
+    "savedComparisonFailure": "Initial expected-key list omitted documented preparationArchives append.",
+    "correctedSavedComparisonExitCode": 0,
+    "priorFailuresRetained": true,
+    "liveDatabaseReRead": false,
+    "oldArchivePrefixAndNewMatchingStoppedAttemptStrictlyChecked": true,
+    "privateFirstFailures": [
+      {
+        "path": ".local/phase4-acceptance/owned-build7-real-01/capture-comparison-first-failure.json",
+        "sha256": "7ccbf4ca48d618b46a319286f9406ecc43018f56f69847ba81a09f2cb20aa510"
+      },
+      {
+        "path": ".local/phase4-acceptance/owned-build7-real-01/saved-comparison-first-failure.json",
+        "sha256": "92d4bc7773ae4dee008142ee161f65ca868accf11f41a0180e70cced832a3b68"
+      }
+    ]
+  },
+  "privateComparison": {
+    "path": ".local/phase4-acceptance/owned-build7-real-01/post-cancellation-preservation.json",
+    "sha256": "7f3f521d485e1ee18c91259d18bea93f5ae0ce763469f2758bce853805565b2d"
+  },
+  "sdkOrVaultCallsForComparison": 0,
+  "operatorSecretValueRead": false,
+  "firstConnectionOrFullUpgradePassClaimed": false,
+  "independentSavedSnapshotReview": {
+    "path": "evidence/phase4/backend/build7-preservation-independent.json",
+    "sha256": "fbf1265db8650c6e8bfa8c2eeb17127b7ed51df7749fc956f7ee395e08ad51b7",
+    "observer": "B independently compared six saved JSON inputs; no new live DB/Vault/SDK/GUI/OS action"
+  }
+}

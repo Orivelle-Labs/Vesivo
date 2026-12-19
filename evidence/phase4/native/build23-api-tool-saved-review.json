@@ -1,0 +1,32 @@
+{
+  "schemaVersion": 1,
+  "phase": 4,
+  "scopeId": "phase4-self-signed-20261125",
+  "status": "passed_limited_saved_execution_review",
+  "reviewer": "A",
+  "nonAuthorOfReviewedRootAndBObservation": true,
+  "blockingOpen": 0,
+  "underlying": {
+    "path": ".local/phase4-acceptance/build23-api-tool-review/execution.json",
+    "sha256": "38761e5eabd14e95eadf61a8eb2a2194f4ee25716f7b57576db20c5686b37412"
+  },
+  "scope": "26 frozen saved inputs; direct row preservation and two complete usage calls/actual tool receipt linkage, accounting and cleanup metadata. No Native implementation self-review.",
+  "confirmed": {
+    "models": 2,
+    "memoryTools": 1,
+    "reportedTokens": 3683,
+    "cumulativeModels": 16,
+    "knownTokens": 6310,
+    "oldUnknownRetained": 135166,
+    "newUnknown": 0,
+    "headroom": 22364,
+    "priorRowsPreserved": true,
+    "taskCancelledAfterLoop": true,
+    "scopesRevoked": true
+  },
+  "attribution": {
+    "guiOsKeychainAndPhysicalColdCopy": "Root only",
+    "reviewerDidNotReplay": true,
+    "fullReleaseReviewComplete": false
+  }
+}

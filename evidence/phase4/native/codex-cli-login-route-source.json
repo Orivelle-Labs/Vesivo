@@ -1,0 +1,43 @@
+{
+  "schemaVersion": 1,
+  "phase": 4,
+  "status": "static_source_scope_clarified_no_runtime_fix_or_retry",
+  "codexSourceCommit": "581161ab41e643d942e1e1b5f561034060bf18e3",
+  "analysisBy": "Root; Native author A supplied bounded source explanation",
+  "independentRuntimeAcceptance": false,
+  "newOfficialTextCache": ".local/codex-login-route-review/581161ab41e643d942e1e1b5f561034060bf18e3",
+  "cachedSources": [
+    {
+      "path": "codex-rs/cli/src/login.rs",
+      "url": "https://raw.githubusercontent.com/openai/codex/581161ab41e643d942e1e1b5f561034060bf18e3/codex-rs/cli/src/login.rs",
+      "gitBlob": "9d4ae67b8365fc805a5e900a95fb080ef81dd4cb",
+      "sha256": "45089a3d6223eef41e6228df56bc8ddc70e5b3b58f1707a0893ef8384aa3f499",
+      "rawLineRanges": ["178-205", "212-237", "240-269", "385-433", "705-728"]
+    },
+    {
+      "path": "codex-rs/cli/src/lib.rs",
+      "url": "https://raw.githubusercontent.com/openai/codex/581161ab41e643d942e1e1b5f561034060bf18e3/codex-rs/cli/src/lib.rs",
+      "gitBlob": "48422dcb1475e70ea8e6c35d268d6e7331969876",
+      "sha256": "4697a126821c57aeae21dcc8c396ffba4466dd5395271085d586ea413d9729a0"
+    }
+  ],
+  "nativeSequence": "startup validation before initialize and account/login/start",
+  "cliSequence": "separate dispatch; shared pre-auth config load, conditional remote-config branch",
+  "managedReadAndAppServerSynchronizeEquivalenceProven": false,
+  "missingCachedModule": "codex-rs/config/src/loader/layer_io.rs",
+  "postLoginAppServerManagementStillRequired": true,
+  "existingMandatoryRefreshSourceRecord": {
+    "path": "evidence/phase4/native/codex-startup-error-subclasses.json",
+    "sourceIds": ["configManager", "applicationNetwork", "applicationRequirements", "macosPreferences"]
+  },
+  "alternativeFixProven": false,
+  "actualCliLoginFailureClaimed": false,
+  "realSdkExecuted": false,
+  "cfPreferencesExecuted": false,
+  "actualUserConfigurationsOrCredentialsRead": false,
+  "newDetectionOrLoginOrOAuth": 0,
+  "newModelRequests": 0,
+  "productCodeOrHostSettingsChanged": false,
+  "publicSourceTextReadIsNotAnAuthenticationRequest": true,
+  "runtimeAllowanceIncreased": false
+}

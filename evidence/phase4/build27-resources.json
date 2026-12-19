@@ -1,0 +1,22 @@
+{
+  "schemaVersion": 1,
+  "phase": 4,
+  "scopeId": "phase4-self-signed-20261125",
+  "status": "passed",
+  "actual": true,
+  "simulated": false,
+  "version": "1.0.0",
+  "buildNumber": "27",
+  "sourceCommit": "8dccd94ce0bcc128fede25f6bbb960d2c0fc1b9f",
+  "sourceTree": "ffc5e97f2538534055692a6c1d5cae7ebd45311e",
+  "nativeSha256": "a500fa07a468f3e6359b416e8ddd2ba6a3c6cd80fc0c297add05f0944b7aa250",
+  "manifestSha256": "fbaf3103e1e1ec3bc1dc900083f2820f83bef2b1641c7c55bb46d9dc09ef74b4",
+  "dmgSha256": "61c9d6cbc0059981056221c6d5985d2cdf8853460f659a3d9f07045075f3922a",
+  "caseId": "resources",
+  "sources": [
+    "signed_native"
+  ],
+  "observed": "Signed Node V8/SQLite and fixed CLI probes passed; installed Native/worker and real Codex path used bundled verified resources.",
+  "sealedArtifactSha256": "4091569e815a7168e0aecb77532b59cc575467676bca278c7bc40ef732c37521",
+  "runtimeEvidence": "evidence/phase4/build27-codex-tool-loop-result.json"
+}

@@ -1,0 +1,55 @@
+{
+  "schemaVersion": 1,
+  "phase": 4,
+  "scopeId": "phase4-self-signed-20261125",
+  "sourceCommit": "8457df840b5483b4ed8786fa781dbbeb0e2900c5",
+  "sourceTree": "8d3f9d5bf82756b0a5c4f6a3d912e9c505e6d2a1",
+  "version": "1.0.0",
+  "buildNumber": "11",
+  "nativeSha256": "2134fbd19df4c4ee5ff047227ef9e22773c1597d4f9fd61b100aff30982e3819",
+  "manifestSha256": "a0931a4dc65a3c002812e9ed6a000e1a9c94619a0b6942b8b1a1dd59490e54a8",
+  "dmgSha256": "9374e866447ce8c48e21b620eb388a49718d717ffb1f6b2c4b17a9d829e3a4a4",
+  "actual": true,
+  "simulated": false,
+  "artifact": {
+    "path": ".local/phase4-self-signed/candidate-12/artifact.json",
+    "sha256": "5b3ae5b65c19765102a58439a63c7b6cb99da44ba0c45b7513fb9aba1454947f"
+  },
+  "caseId": "engineering",
+  "status": "passed",
+  "sources": [
+    "offline"
+  ],
+  "scope": "New bounded Native classifier only: first4 targets (one new aggregate plus three existing regression/privacy guards), and actual cached locked release compilation. Existing API unknown-total halt remains unchanged; its older tests are historical references, not rerun.",
+  "compilation": [
+    {
+      "label": "compile-owned-runtime-plan",
+      "exitCode": 0,
+      "log": ".local/phase4-self-signed/candidate-12/16-compile-owned-runtime-plan-2fc53279-be3a-40f4-8ad0-42e68d1a53af.log",
+      "sha256": "d8ebf0b092c0cc7f70e9bace94f2897ddb17f247aa4ef9b79d431c98345147ee"
+    },
+    {
+      "label": "compile-pinned-self-signed-app",
+      "exitCode": 0,
+      "log": ".local/phase4-self-signed/candidate-12/20-compile-pinned-self-signed-app-01f05198-956b-468d-bf15-c128801f73ef.log",
+      "sha256": "0189cf84d789579d641d3c778f05e43f9e11d86439800ed4acdffa0a81acc7ad"
+    }
+  ],
+  "authorReceipts": [
+    {
+      "path": "evidence/phase4/native/codex-startup-error-subclasses.json",
+      "sha256": "c3182637f6a545a512a46b1c14e4788bb877c8acd9905d9a46520e9994477198"
+    }
+  ],
+  "independentSourceReviews": [
+    {
+      "path": "evidence/phase4/ui/codex-startup-subclasses-independent.json",
+      "sha256": "55fb65c1c63cd27aea6dda274a941236aef0018c7bd09da9e78c9e83bf840b25"
+    }
+  ],
+  "codexActualStartupRootCauseFixedClaimed": false,
+  "independentStaticReceipt": {
+    "path": "evidence/phase4/ui/candidate-12-independent-static.json",
+    "sha256": "0bff8907f63f9ed370e837bd2ad5535a6d8e35c668e227057cbe9b08fcd52998"
+  }
+}

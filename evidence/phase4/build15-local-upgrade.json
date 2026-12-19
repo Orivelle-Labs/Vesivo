@@ -1,0 +1,86 @@
+{
+  "schemaVersion": 1,
+  "phase": 4,
+  "scopeId": "phase4-self-signed-20261125",
+  "version": "1.0.0",
+  "buildNumber": "15",
+  "sourceCommit": "2e32847330581bd42d6d8e3eda9da1e0ad8ae539",
+  "sourceTree": "9ec00b5645df365e9038868ba048fe50d849e6b2",
+  "nativeSha256": "5b81e5d35a54fa6c902810086ad921200c02024e4c447f50879aa35d04bcb595",
+  "manifestSha256": "44a8415548ec8218cb5869335b08b602c746913ad1f56e6adf03a94fcbf7ff73",
+  "dmgSha256": "02e282d3b29a01137670e66d10b11fb5645a735aeaf0314023d8e289e8f95deb",
+  "actual": true,
+  "simulated": false,
+  "artifact": {
+    "path": ".local/phase4-self-signed/candidate-16/artifact.json",
+    "sha256": "86db6c629457819390a68811c1848ee7ff4d1d9df54936dde03b0cdb8168e917"
+  },
+  "caseId": "upgrade",
+  "status": "not_run",
+  "sources": [
+    "real_macos"
+  ],
+  "scope": "Actual14→15 local upgrade/data-preservation subset. Full credential roundtrip and current representative0.3 upgrade remain unproven.",
+  "comparison": {
+    "path": ".local/phase4-acceptance/owned-build15-upgrade/comparison.json",
+    "sha256": "a16e41f81fd8a5e73207c7daf83dcb42fe02cd1467c3f43e742649183723cc6d"
+  },
+  "binding": {
+    "path": ".local/phase4-acceptance/owned-build15-upgrade/reviewed-build15-binding.json",
+    "sha256": "4ca3bf8fc88253584ef9d2e4cb6b22a35dc1635cbe975608fdb5b591c68b3e34"
+  },
+  "backup": {
+    "path": ".local/phase4-acceptance/owned-build15-upgrade/backup-result.json",
+    "sha256": "8a5c6e5621f47f9f0ea73f1db7b15946e6ad4330cbbb824102d2bd19619046d5"
+  },
+  "installTechnicalPreflight": {
+    "path": ".local/phase4-acceptance/owned-build15-upgrade/independent-install-preflight.json",
+    "sha256": "76a7e68decbe23ed46553a692ff95916ad1d933b08b083626c79154e36f30a30"
+  },
+  "runtimeReview": {
+    "path": "evidence/phase4/native/build15-installed-runtime-review.json",
+    "sha256": "36d8a64fbf4f0c227f503cff7f43ee5dbd9034acaf50c8fe40dfc4ec2d256061"
+  },
+  "savedComparisonInputHashes": {
+    "before": "92578e4fd3ed105e7542685437599a652a7e5b78a5af99d6d7c3d27ed33a099f",
+    "after": "06ca9289f898ef459fb56050a87c6212a618b871eba7fff9db62cde16618d359"
+  },
+  "savedComparisonAttribution": "Root saved comparison; A independently compared saved rows in memory. C reads only approved comparison/backup metadata, no before/after/live/backup database or auth content.",
+  "databases": 3,
+  "tables": 33,
+  "exactTables": 32,
+  "allowedChanges": [
+    "client/settings/revision"
+  ],
+  "nativeSevenTablesAndAllOtherRowsExact": true,
+  "existingUnverifiedStartupStatePreserved": true,
+  "oldBuild14AppPreserved": true,
+  "backupSummary": {
+    "entries": 79,
+    "byteTypePathAndLinkTargetsEqual": true,
+    "sourceUnchangedDuringCopy": true,
+    "permissionTightenings": 6,
+    "linksPreservedWithoutFollowing": 2,
+    "backupDatabaseReopened": false,
+    "opaqueAuthBytesHashedCopiedNotKeychainRead": true
+  },
+  "models": 5,
+  "unknownFrozen": 57833,
+  "newAuthFlows": 0,
+  "newIdentity": 0,
+  "newModels": 0,
+  "newTools": 0,
+  "newBusinessWrites": 0,
+  "newCredentialChecks": 0,
+  "allSixTasksCancelled": true,
+  "policiesDisabledRevoked": true,
+  "allNineReadGrantsRevoked": true,
+  "controlledGroupPaused": true,
+  "globalPaused": true,
+  "agentEnabled": false,
+  "identityState": "unverified",
+  "oauthState": "complete",
+  "completeCredentialRoundTripProven": false,
+  "representative03UpgradeProven": false,
+  "aggregationAttribution": "C writes this source mapping as UI implementation author. Root GUI/OS/backup facts and existing A/B reviews retain their original attribution; C performs no new runtime or independent implementation acceptance."
+}

@@ -1,0 +1,35 @@
+{
+  "schemaVersion": 2,
+  "scopeId": "phase4-self-signed-20261125",
+  "ownerDecisionDate": "2026-11-25",
+  "distribution": "self-signed-dmg",
+  "signingRequired": true,
+  "notarizationRequired": false,
+  "removedRequirements": [
+    "macos15"
+  ],
+  "replacedRequirements": {
+    "apple_signing": "code_signing",
+    "apple_notarization": "distribution_artifact"
+  },
+  "priorityRequirements": [
+    "resources",
+    "code_signing",
+    "distribution_artifact",
+    "api_real",
+    "codex_real",
+    "upgrade"
+  ],
+  "minimumSystemVersionDeclaration": "15.0",
+  "macos15ActuallyTested": false,
+  "publicReleaseAuthorized": false,
+  "ownerAmendmentDate": "2026-12-01",
+  "ownerAmendmentEvidence": "evidence/phase4/owner-scope-20261201.json",
+  "acceptanceCriteria": {
+    "clean_install": "software_state_reset_same_macos_user",
+    "first_connection": "existing_cli_connection_equivalence",
+    "api_dependency": "unavailable_detection_simulation_plus_real_api",
+    "lifecycle": "retained_close_residency_menu_restore_paused_state_quit",
+    "sleep_wake": "owner_deferred_not_run"
+  }
+}

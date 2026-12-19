@@ -1,0 +1,141 @@
+{
+  "schemaVersion": 1,
+  "phase": 4,
+  "kind": "independent_saved_execution_material_review",
+  "status": "passed",
+  "blockingOpen": 0,
+  "nonAuthorForRootOperatorsAndSavedMaterial": true,
+  "nativeImplementationAuthor": true,
+  "independentNativeImplementationAcceptance": false,
+  "reviewBaseCommit": "b869bece929dd6a30164dd8e40713cfd830be938",
+  "sourceCommit": "6eb5e7452583183f9c77bd80f6f512d110cafb84",
+  "sourceTree": "358179646b69ef2a4074c97048d74f397b441f8b",
+  "buildNumber": "14",
+  "nativeSha256": "2f296556fbc57fd27d8e042daf247fb669e23d6217fbe12979b7808f0b9faa44",
+  "manifestSha256": "72833f273cf9a93c20a4822cd4708e3388ed066e577f422a802efcb9ece6ca2c",
+  "dmgSha256": "057595bd2af5c0d8b4212a70b3bdea39f2d8dc3f56be7d9949dc5fe2637031fd",
+  "artifactReceiptSha256": "f25ce43f19be5b88fa64b159e5f16d53a740fd12d1491044a4c8df7722be33c5",
+  "inputSha256": {
+    "prepared.json": "eca3398bd591fc99b8ef05c9b294b17c7f5616b3054e6954fe698425c2de8110",
+    "reviewed-build14-binding.json": "1fcd2bee9f57fd0d586fe3c0aafec1d34c0decd38feef0d6c542393bed4872db",
+    "independent-install-preflight.json": "a980ec2b1e2dde981f91c6abeafe7b5c4ee26220afa8591a545c0bc27137c028",
+    "operator-generation-first-failure.json": "54f6584077446c456f29676fb8dca1b5f36b454ceb2abc7a4162a743521fcfe8",
+    "installed.json": "4714271e593b2f452e1e519df8558cc26acf2f80e655d352703523fb98c391e3",
+    "install-mount-cleanup.json": "4ffa5c3260ef3f35d306c750f43dd5b69527ecf9ec8c2b05b6b35d64e84cea86",
+    "normal-launch.json": "636bcc0325950dcfa7fe69f230edca7e102f2c4f4e993933a99b5191e1ad8a5e",
+    "normal-quit.json": "135d9f6e87bda6c4e54236ddd5dd00727a4d9b332937673c1c1e36fea83117eb",
+    "gui-observations.json": "8a0f8270c244d21877f544e5f5a68ce1dd21ee2a8f91785cc4e4af0ac3593d10",
+    "single-instance.json": "b405fa5fc0edfcd4cb6df30c70268325085416ea85ffa59d710923aae24f2d49",
+    "closed-window-processes.json": "7c16344a297d281cf405be3e27ebc0d9b68351e93afac27deced003477ff39e9",
+    "repeat-binary-process.json": "45fae26f9cea2b78154130060227a1d39ccaafaec37f0437e222e24e9f8ef5f2",
+    "before.json": "d1a9a442dc274d6b6f492681585e16bb44dcbc438c73de749e8a126311856c3f",
+    "after.json": "92578e4fd3ed105e7542685437599a652a7e5b78a5af99d6d7c3d27ed33a099f",
+    "comparison.json": "866837e2e084fa7a2eb6375ba96dec47686e881611f169ad11d0c730ac3219d7",
+    "backup-result.json": "6cefb2a9085cee9ea914c938d39e2c6e40ba7b8ac2a69015639f7a95e8d0d645"
+  },
+  "operatorSha256": {
+    "owned-build14-upgrade.mjs": "725eeeff34e45d62d0905a84453c54814e767cbe245fff3ffbf535cf6d792d62",
+    "install-build14.mjs": "a2004f6c638cd832c13a6c9631595ccaf173b154bda6189196d89746887c48bf",
+    "launch-build14-lifecycle.mjs": "9bc762005c63a50311a697fd6d40c4ad5320e19d2a024617fb61ad0c85a9f61a",
+    "build14-second-instance.mjs": "d9613d90629a858d1e057f2aa9e9935964b980315499d8f034631ee1eebe9682",
+    "build14-repeat-binary-restore.mjs": "74200850fd152a12b1bf019bbc8d0c87eeff5701dd184f324e58d2409378c9c7",
+    "observe-build14-normal-quit.mjs": "d0741a60ec22a9fcbaca2df0f2859b2057fb6c385a8f2405590a8c3cc583538e",
+    "backup-build14-local-checks.mjs": "5e33fad2cbd2f761ca159001b9b6290cac56e90c08afab01787994bad001d711"
+  },
+  "publicPlanSha256": "b6a8383af55155ca6801e24f3d0b5f05658e815603aad51549cdea9496233fe6",
+  "priorIndependentArtifactReceipt": {
+    "path": "evidence/phase4/native/candidate-15-independent-static.json",
+    "sha256": "0b4cbdd876ca762a4996609fcfd826c43591ca916aadf075ab3baedb04e37188",
+    "usedForBindingOnlyNoSignatureRerun": true
+  },
+  "independentSavedSnapshotComparison": {
+    "databases": 3,
+    "tables": 33,
+    "wholeTablesExact": 32,
+    "nativeTablesExact": 7,
+    "userVersionsAndTableSetsExact": true,
+    "changes": [
+      "client/settings/connection.identityState",
+      "client/settings/connection.reason",
+      "client/settings/revision"
+    ],
+    "revisionNondecreasing": true,
+    "fixedIdentityResetOnly": true,
+    "allOtherConnectionAndSettingValuesExact": true,
+    "allOtherRowsExact": true,
+    "summary": {
+      "paused": true,
+      "agentEnabled": false,
+      "tasks": 6,
+      "allTasksCancelled": true,
+      "modelCalls": 5,
+      "unknownFrozen": 57833,
+      "grants": 9,
+      "allReadGrantsRevoked": true,
+      "allPoliciesDisabledRevoked": true,
+      "allControlledGroupsPaused": true
+    }
+  },
+  "rootSavedOperationReceipts": {
+    "sourceAndOperatorBindingsConsistent": true,
+    "oldBuild13AppPreserved": true,
+    "stageStrictVerificationRecordedPassed": true,
+    "readOnlyMountCleanupRecorded": true,
+    "originalNativeAndWorkerParentGroupAssociationsMatch": true,
+    "secondaryExit0": true,
+    "secondaryElapsedMs": 154,
+    "cmdWOriginalProcessesRetained": true,
+    "repeatSameBinaryExit0": true,
+    "repeatElapsedMs": 134,
+    "guiRestorationAttributedToRoot": true,
+    "normalQuitScopedRemaining": 0,
+    "primaryAppExitCode": null,
+    "noPostQuitAccessibilityQuery": true,
+    "trayOrSleepPerformed": false,
+    "correctPrepareInvocationCount": 1,
+    "prepareInvocationCountAttribution": "Root supplied history; prepared and generation-failure saved metadata checked",
+    "operatorGenerationFailure": "pre-execution obsolete build12 comment guard; retained, no host application change or real call"
+  },
+  "rootBackupResultOnly": {
+    "entries": 79,
+    "permissionTightenings": 6,
+    "linksPreservedWithoutFollowing": 2,
+    "byteExactAndSourceUnchangedRecorded": true,
+    "noBackupDatabaseReopenRecorded": true,
+    "coldTreeOrInventoriesReadByReviewer": false
+  },
+  "attribution": {
+    "reviewer": "Root operator source and saved metadata consistency; independent in-memory comparison of existing JSON only",
+    "guiProcessAndMountObservations": "Root actual operations and captures, not repeated by A",
+    "backup": "Root source/result only; no cold tree or inventory read by A",
+    "correctPrepareInvocationCount": "Root supplied execution history, not an independently observed invocation"
+  },
+  "reviewProcess": {
+    "firstOwnCheckFailure": "saved_comparison_matches_independent_result; already-passed full row checks were not rerun",
+    "resolution": "Only reviewer label-prefix normalization; separate booleans confirmed hashes and exact operator-defined labels match; no Root source/data change"
+  },
+  "privateReviewEvidence": {
+    "directory": ".local/build14-installed-runtime-review",
+    "sha256": {
+      "result.json": "af960fc40e4041893a85b829ab9160b3a5c504be5f769f47cdb2671ae68dc03f",
+      "first-reviewer-check-failure.json": "6c83b79d2def812f2b414fffdbe1f638505f5a7f57b7dbeb88775dc6714a66c9"
+    },
+    "firstFailureRecordType": "sanitized operator receipt transcribed from exec output; not a raw redirected log"
+  },
+  "reviewerActions": {
+    "rootOperatorsExecuted": false,
+    "liveDatabaseOpened": false,
+    "coldTreeOrInventoriesRead": false,
+    "authOrCredentialContentsRead": false,
+    "osOrUiOrSignatureOrSdkOrNetworkOrProductTestsRun": false
+  },
+  "limitations": [
+    "No independent acceptance of A-authored Native implementation",
+    "GUI/process/mount/backup observations remain Root attribution",
+    "AX no-windows result and process residency are not a new independent visibility measurement or tray-click test",
+    "Primary App exit code remains unknown; no post-quit accessibility query",
+    "Saved table rows do not establish DDL/index/trigger preservation or credential roundtrip",
+    "No full lifecycle, tray, sleep/wake, clean-user, real-model/authorization, minimum-system or public-distribution acceptance",
+    "No new experiment, quota request or remaining real-call permission is created"
+  ]
+}

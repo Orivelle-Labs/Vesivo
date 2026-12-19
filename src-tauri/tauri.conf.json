@@ -1,0 +1,24 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Vesivo",
+  "version": "0.0.0",
+  "identifier": "app.vesivo.client",
+  "build": {
+    "frontendDist": "../dist",
+    "devUrl": "http://localhost:1428",
+    "beforeBuildCommand": "npm run build",
+    "beforeDevCommand": "npm run dev"
+  },
+  "app": {
+    "macOSPrivateApi": true,
+    "windows": [{"label":"main","title":"Vesivo","titleBarStyle":"Overlay","hiddenTitle":true,"trafficLightPosition":{"x":18,"y":23},"width":1248,"height":900,"minWidth":960,"minHeight":700,"resizable":true,"incognito":true}],
+    "security": {"csp":"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src ipc: http://ipc.localhost; object-src 'none'; base-uri 'none'; frame-src 'none'; form-action 'none'"}
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["app"],
+    "icon": ["icons/Vesivo.icns", "icons/icon.png"],
+    "resources": {"resources/":"resources/"},
+    "macOS": {"minimumSystemVersion":"15.0","bundleVersion":"0","hardenedRuntime":true,"entitlements":"entitlements/main.plist"}
+  }
+}

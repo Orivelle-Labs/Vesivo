@@ -1,0 +1,158 @@
+{
+  "schemaVersion": 1,
+  "status": "passed_source_and_recipe_preflight",
+  "blockingFindings": 0,
+  "reviewedBaseCommit": "0d6d5983c4156c31e326f29acfe69abd52c3a18b",
+  "scope": "Non-author review of new A private helpers and the fixed plan; existing Runtime usage branch read only for compatibility, not a renewed independent Runtime implementation review",
+  "plan": {
+    "path": "docs/phase4/build16-next-api-acceptance-plan.md",
+    "sha256": "7ccb75bb7f04f05181b1e9cce5d1d7c339dc1e121c49672a5a27cfea7d173bab"
+  },
+  "privateReviews": {
+    "initialSha256": "41fba97d691e89cc62441118385eeac7b57980ae89ccf28375c84af6fb8ca8dd",
+    "finalSha256": "0e4714411e2453085f20caeca7a39d4efc3b491105ff588dc005f2fc6e8626d8",
+    "rootCopyDirectory": ".local/phase4-build16-api-plan-preflight"
+  },
+  "authorEvidence": {
+    "v1ManifestSha256": "602957642bd831cd0a4b665887e30571fcd6d0d17c43048a88b678f055cee70e",
+    "v1ReceiptSha256": "ce0b6b27376f3cbcc6e7913eddb253b722a417f6ea4d2990d35214322088d2b3",
+    "v2ManifestSha256": "db6283240479770f0ebd5861e6132f1952cb231356aa65c652304687988a4545",
+    "v2ReceiptSha256": "6e1c00deaefe52a21d17e296f69b3235d17b21897e8a4ce78d5e2ed1fa48d39d",
+    "origin": "v1 Root byte-copy metadata/logs; fixed v2 A metadata/logs and Root final helper bytes; Root subsequently copied v2 under the same relative paths",
+    "relativeMetadataDirectory": ".local/build16-api-helper-author",
+    "finalSources": {
+      "build16-api-ops.mjs": "4d9b11111246ca327dac99cc00232249a8af6e9785d9132fd0f29a5120e47c7b",
+      "launch-build16-api.mjs": "3b68aeb1b072015e8d68a5373e491ae5ea1be952516dbd2c84da6f7f8da4e619",
+      "build16-api-preflight.mjs": "93cd23cff2415c8b0a97b5ebcef690375e5241d0960eb1d1c8a1232f4174d223",
+      "watch-build16-api.mjs": "917c2b8c7f82f9fcb55a253337f99932c462efa25e52d740ea5b4fe960b1b255",
+      "finalize-build16-api.mjs": "2c6950d6e5447c4ebac503de9956cf3e130763a3d139ca67944e2012ae776d0b",
+      "observe-build16-api-quit.mjs": "d6e81fb10050c61e889460f967c97657c92df90bd46e4e3313004b3f51abf1b4",
+      "backup-build16-api.mjs": "0cf756e43e7060baf6144dacbfc2440cc4096f72e236cd87875002b11eae6b4b",
+      "build16-api-contract.mjs": "318b8cbd76b6f8b3ed3babe5e4f35d0c9e3dad379997efdf6d012d695711424a",
+      "build16-api-contract.test.mjs": "686d47ff25e76c4fc45175b73eb526715d54d281b392232c798b1dba645cb172"
+    },
+    "v1Logs": {
+      "syntax-first.log": "832415fcddad4ac324ef87b479b63615fb5bbb2a02f885ecd7bec44ef69489bf",
+      "contract-first.log": "ac60a6e978c11758dc594a7a337773ed28eda5a60be6e8a60aed0cad49207a39",
+      "contract-fixture-correction.log": "d1733984da14d025afc08975f6873542f15e6301f7b982abd44b8c5c3af2dbeb",
+      "syntax-final-delta.log": "b1dabb7d46cb930e61e4bdd93451f243736076f958f6434ebbe875cf5f2deec9",
+      "contract-final-delta.log": "12b4aa13f6b405f5b81f2436832ff97e4fddbceea19b302cbb5f3f200727728a",
+      "syntax-narrowing-final.log": "f7b5ebdf91d57cbbb58d499845b85ab52aa8b976890343218307b0959f3e1b30",
+      "contract-narrowing-first.log": "737a0cdd050d5707cfecf395aa8e388e433e0e5d856dd90cd3f0dd4169ee5911"
+    },
+    "v2Logs": {
+      "syntax-first.log": "379779e0c092bd0a54dc6c2b38b79425d006f75e14ef28e76f9e978353e140db",
+      "delta-first.log": "9368c2be142f5e992a64d450517db4befff8e0011100b82c62d5d0d0d63d48d4",
+      "tested-delta-sources.json": "2cfb24e7d1155a7195e730f7b7838cccc3881c57de880e1190b4fa63ab2b1b0b"
+    },
+    "primaryProductSources": {
+      "src/agent/schema.mjs": "46873eb8791dc999aec5cf1a981ced1fc6c15bf254d4239fdfc0abe7b5bede09",
+      "src/agent/runtime.mjs": "fa51ede8a16a3f5569254325f1c5c7b85577b6f0919893cf2439856cf2773711",
+      "src-tauri/src/model.rs": "48f2a0a1c55bb19629411c6fb270b8cc59917e8e5acb558e0c31659685a3bf40"
+    }
+  },
+  "findings": [
+    {
+      "id": "B16-API-01",
+      "status": "closed",
+      "issue": "missing requireApproval import",
+      "closure": "Explicit import; actual approved() exercised through function-only synthetic I/O; unapproved path exits before installed/data access"
+    },
+    {
+      "id": "B16-API-02",
+      "status": "closed",
+      "issue": "incorrect closed snapshot basename",
+      "closure": "Shared production prepare binding uses after.json and fixed closed hashes; synthetic only-old-alias fixture fails"
+    },
+    {
+      "id": "B16-API-03",
+      "status": "closed",
+      "issue": "full components acceptance incorrectly used as total accounting",
+      "closure": "accountedUsage follows valid total settlement; absent components remain null; strict acceptance still fails and stops observation; final stopped calls are authoritative, early terminal is a retained prefix and failed late two-call paths do not require success-only second-input evidence"
+    }
+  ],
+  "validation": {
+    "reviewerTestsRun": 0,
+    "authorV1UniquePureTargets": 9,
+    "v1FirstBatch": {
+      "targets": 8,
+      "passed": 6,
+      "fixtureFailures": 2
+    },
+    "v1FixtureCorrectionsOverlapping": 2,
+    "v1TighteningChecksOverlapping": 3,
+    "v1NewNarrowingTarget": 1,
+    "authorV2Delta": {
+      "newUniqueTargets": 3,
+      "affectedOldTargets": 2,
+      "executed": 5,
+      "passed": 5,
+      "firstFailures": 0,
+      "syntaxChangedFiles": 5
+    },
+    "uniquePureTargetsAcrossVersions": 12,
+    "notOneTwelveTestRun": true,
+    "authorPreparationFailuresRetained": [
+      "apply_patch_context_mismatch",
+      "python_shim_exit69_before_body"
+    ],
+    "preparationFailureDetailsAuthorReportedOnly": true
+  },
+  "guardReview": {
+    "ownerApprovalBeforePhases": true,
+    "exactPlanAndApprovalReference": true,
+    "installed16Pins": true,
+    "historyBeforeLedgerMutation": true,
+    "readOnlyProductDatabaseAccessOnly": true,
+    "noProductRpcOrCredentialCommand": true,
+    "noApproveCommand": true,
+    "logicalReservationsBeforeGuiActions": true,
+    "restoreOneAndOAuthZero": true,
+    "identityTwoOnly": true,
+    "sameCompleteNinetyScopeBinding": true,
+    "oneWindowOnePageAtMostOneMessage": true,
+    "oneUnusedGrantNarrowingOnlyForOtherwiseValidAgedStart": true,
+    "nullOrWrongOrExpiredDeadlineNotRecoverableByNarrowing": true,
+    "threeSavedExpiriesEqualBeforeModel": true,
+    "windowThenAtLeastOneSecondThenSamePolicy": true,
+    "oldUsageAnd57833HoldPreserved": true,
+    "apiAtMostTwoMemoryAtMostOneWritesZeroCodexZero": true,
+    "strictTwoFullKnownRoundsAndActualMemoryResultInSecondInput": true,
+    "waitingInformationNotClaimedCompleted": true,
+    "cleanupAndNormalQuitAndBackupSeparateFromProvisionalComparison": true,
+    "scopeClosesAfterBackupRecord": true,
+    "assertionErrorsDoNotDumpPrivateValues": true
+  },
+  "operatingLimits": {
+    "watcherAndGuiStopOnlyAfterObservableSignal": true,
+    "notSynchronousComponentOrToolFence": true,
+    "allFinalStartedCallsAndToolsMustRemainCounted": true,
+    "missingTotalProductionHardHaltUnchanged": true,
+    "preflightChecksArePointInTimeNotFutureGuiExecutionProof": true,
+    "backupOpaqueByteHashOrCopyNotKeychainApiRead": true,
+    "helperZeroSdkFieldsAreHelperOnlyNotWholeFutureFlow": true,
+    "readableDoesNotProveApiConnectivityOrPermission": true
+  },
+  "currentStateRootReportedNotQueried": {
+    "proposalApproved": false,
+    "actualGlobalModelCeiling": 8,
+    "proposedGlobalModelCeiling": 9,
+    "usedModelCalls": 5,
+    "unknownFrozenTokens": 57833,
+    "logicalFeishuFlows": 12,
+    "logicalIdentityCalls": 22,
+    "newApiRunCreated": false,
+    "newApiCalls": 0
+  },
+  "reviewerActions": {
+    "realPhaseExecutions": 0,
+    "tests": 0,
+    "liveDbOrLedgerReads": 0,
+    "inventoryOrColdTreeReads": 0,
+    "authOrKeychainReads": 0,
+    "systemOrAppOrSdkOrNetworkActions": 0,
+    "productChanges": 0,
+    "approvalGranted": false,
+    "apiAcceptancePassed": false
+  }
+}

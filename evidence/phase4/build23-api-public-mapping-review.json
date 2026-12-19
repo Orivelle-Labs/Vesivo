@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "phase": 4,
+  "reviewer": "B",
+  "nonAuthorOfReviewedMapping": true,
+  "status": "passed_limited_public_mapping_review",
+  "blockingOpen": 0,
+  "closedFindings": 1,
+  "closedFinding": "Current logicalFlowSlotsReserved21 corrected to22; first finding and prior input preserved.",
+  "underlying": {
+    "path": ".local/phase4-acceptance/build23-api-tool-review/public-mapping.json",
+    "sha256": "cb0fa6775dbff761a7d68f47af38b694c487f0281cb317262807d07fa9692835"
+  },
+  "fixedReviewedAcceptanceSha256": "8ccd2df5283989371953d7df98ad2e770a5dac329c88e0eba1a7b10dad2f3c44",
+  "fixedReviewedApiResultSha256": "bcac66cd2b59da3353f882dfc6f5c651cdc6d3742290da434b6ca17b273ee57a",
+  "scope": "Root API public mapping and safe comparison metadata only; no raw rows, live DB, phase, SDK, OS or GUI. Menu execution excluded."
+}

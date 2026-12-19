@@ -1,0 +1,311 @@
+{
+  "schemaVersion": 1,
+  "case": "build12_keychain_retry_saved_execution_review",
+  "status": "passed_for_saved_material_consistency_only",
+  "reviewer": "B upgrade reviewer",
+  "nonAuthor": true,
+  "nonAuthorScope": "Root actual execution/capture only; not Native implementation or own Runtime code",
+  "blockingReviewFindings": 0,
+  "actualRuntimeObservedByReviewer": false,
+  "modelRoundtripPassed": false,
+  "newRetryAuthorityGranted": 0,
+  "reviewBaseCommit": "6581af195d60ca6db2213dc43477e73a3807ddb4",
+  "sourceCommit": "033df915cd588b8ceb777f0f5059d02c2db1036a",
+  "version": "1.0.0",
+  "buildNumber": "12",
+  "nativeSha256": "89443856207bf6a006acaddb72b44b07f40f9afd5e8cc8d57e27faf9c97f4a20",
+  "manifestSha256": "922354708cbdaef9469bc2d8139353ec4d6e1fa9658562e25f2ca5f5826dd7f1",
+  "dmgSha256": "6e06b16f108cd0dd3f3a3544d1b9eb778ee93913e661a47a615ad80c1e9a47e7",
+  "artifactReinspection": false,
+  "ownerApprovalPlanSha256": "5505fb04abc4f88e54d8514a2d8c31f8b01ce8d9c350d5070bb9c3c2abd597c4",
+  "priorNativeIndependentImplementationReview": "50fcc910a005b091063ce1437a10abf017e0ee7a",
+  "databaseCount": 3,
+  "tableCount": 33,
+  "fullSnapshotsCompared": 7,
+  "versions": {
+    "client": 2,
+    "native": 4,
+    "messages": 1
+  },
+  "rowCounts": {
+    "agent_calls": {
+      "before": 3,
+      "after": 4
+    },
+    "agent_contexts": {
+      "before": 3,
+      "after": 4
+    },
+    "agent_tasks": {
+      "before": 4,
+      "after": 5
+    },
+    "requests": {
+      "before": 117,
+      "after": 133
+    },
+    "runs": {
+      "before": 4,
+      "after": 5
+    },
+    "grants": {
+      "before": 7,
+      "after": 8
+    },
+    "usage": {
+      "before": 7,
+      "after": 8
+    },
+    "agent_memories": {
+      "before": 1,
+      "after": 1
+    }
+  },
+  "oldRowsExactPrefixes": {
+    "agent_calls": true,
+    "agent_contexts": true,
+    "agent_tasks": true,
+    "requests": true,
+    "runs": true,
+    "grants": true,
+    "usage": true
+  },
+  "nativeAllSevenTablesExactThroughout": true,
+  "settingsIdentityCredentialsMemoryTombstonesAndMessageHistoryRetained": true,
+  "restoreAndWindow": {
+    "savedRestores": 1,
+    "scopeSetCount": 90,
+    "ownerOAuth": 0,
+    "totalLogicalFlows": 11,
+    "totalLogicalIdentity": 20,
+    "windows": 1,
+    "pageCalls": 1,
+    "messages": 0,
+    "policyActivationDelayMs": 80945
+  },
+  "authorizedPolicy": {
+    "maxModelCalls": 5,
+    "maxTaskModelCalls": 2,
+    "maxToolCalls": 1,
+    "maxTokens": 65536,
+    "maxDurationMs": 120000,
+    "maxWrites": 0,
+    "maxFollowUps": 0,
+    "actionsEmpty": true,
+    "priorUsageReservedTokensAndAdditionalBudgetFieldsPreserved": true
+  },
+  "api": {
+    "attempts": 1,
+    "totalAttempts": 4,
+    "durationMs": 60061,
+    "diagnosticCode": "model_auth_keychain_read",
+    "known": false,
+    "reportedUsage": false,
+    "oldFreeze": 34396,
+    "newFreeze": 11769,
+    "totalFreeze": 46165,
+    "tools": 0,
+    "secondRound": 0,
+    "writes": 0,
+    "codex": 0
+  },
+  "completeReportedUsage": false,
+  "taskTokensZeroDoesNotEstablishKnownConsumption": true,
+  "requestHttpNotStartedByFixedCredentialFailureSourceMapping": true,
+  "keychainSystemRootCauseKnown": false,
+  "events": {
+    "lines": 3,
+    "maxCalls": 1,
+    "tools": 0,
+    "completeUsageEver": false
+  },
+  "newProductMethodCounts": {
+    "connection.start": 1,
+    "chats.update": 4,
+    "runtime.pause": 2,
+    "reading.grant": 1,
+    "reading.run": 1,
+    "agent.policy.save": 1,
+    "tasks.create": 1,
+    "agent.configure": 2,
+    "tasks.control": 1,
+    "agent.policy.revoke": 1,
+    "reading.revoke": 1
+  },
+  "cleanup": {
+    "paused": true,
+    "agentEnabled": false,
+    "tasksCancelled": 5,
+    "policiesDisabledRevoked": true,
+    "readGrantsRevoked": 8,
+    "groupPaused": true,
+    "identityState": "verified",
+    "appExitCode": null,
+    "ownedRemainingRootRecord": 0
+  },
+  "quitWitness": "Root saved metadata, not B OS or UI observation",
+  "backup": {
+    "entries": 79,
+    "tightenings": {
+      "directory": 2,
+      "file": 2,
+      "link": 2
+    },
+    "links": 2,
+    "savedInventoryExact": true,
+    "backupDbReopened": false,
+    "reviewerReadPhysicalBackupTree": false,
+    "databaseAndWalByteEqualityFromSavedInventories": true,
+    "independentBackupDatabaseLogicalReopen": false,
+    "opaqueOwnedAuthBytesMayBeHashedAndCopiedByOperator": true
+  },
+  "ledgerMetadataCorrection": {
+    "initialStaleComponentsObserved": true,
+    "correctedSummaryMatchesRows": true,
+    "initialBeforeDigestIndependentlyHashed": false,
+    "priorBytesPreservationAttributedToRoot": true,
+    "newCalls": 0
+  },
+  "operatorCorrections": {
+    "revisionAndAdditionalBudgetAssertionCorrectionsRetained": true,
+    "unrelatedSettingsAndAdditionalBudgetFieldsStillChecked": true,
+    "newCalls": 0
+  },
+  "privacyBoundary": {
+    "authorReportedOverbroadAxOutputExposedCachedConversationNamesInPrivateTranscript": true,
+    "notRepublishedHere": true,
+    "notCertifiedAsFullyRedactedOriginalExecution": true,
+    "noNewDiscoverySupportedBySavedMethodCountsAndUnchangedDiscoveryTable": true,
+    "ownerReportedServicePrefix": "app.vesivo.client.[hash]",
+    "servicePrefixConsistentWithSystemVault": true,
+    "actualHashRequesterFieldRoleItemAndButtonsUnknown": true,
+    "reviewerDidNotObservePromptOrReadAdditionalOwnerReport": true
+  },
+  "executionBoundary": {
+    "exactWhitelistOnly": true,
+    "reviewerDirectoryEnumeration": false,
+    "liveDatabaseAuthDataOrPhysicalBackupTreeRead": false,
+    "actualKeychainSdkUiOsNetworkModelOrTestsRun": false,
+    "rootOperatorsOrComparatorsExecuted": false,
+    "independentSavedMemoryComparisonRuns": 1,
+    "sourceOrLedgerMutationsByReviewer": false
+  },
+  "inputCount": 23,
+  "inputs": [
+    {
+      "path": ".local/phase4-acceptance/owned-build12-real-02/owner-approval.json",
+      "sha256": "dd1f8dbc02a38d47d821ce282e19897f1220b6b6bdbf4ef54bb917d89758a254"
+    },
+    {
+      "path": ".local/phase4-acceptance/owned-build12-real-02/before-launch.json",
+      "sha256": "5b6b36180977c9250fc5d6887b48350f1c75a2586a3c0e393af238909dbb8e18"
+    },
+    {
+      "path": ".local/phase4-acceptance/owned-build12-real-02/restore-result.json",
+      "sha256": "8d08396d73233296ea2bc60a91b0c707d0be805a721cb3e8ff588229fe4a5aca"
+    },
+    {
+      "path": ".local/phase4-acceptance/owned-build12-real-02/window-result.json",
+      "sha256": "5268babf8de1cbcbb0836bf466c3bd08d9e2eb7e014562e34c6a7bf98bc20e7d"
+    },
+    {
+      "path": ".local/phase4-acceptance/owned-build12-real-02/window-summary.json",
+      "sha256": "551c049fa91bf26619407a51c96b47dfa12c632f442d0fd138730ebac8595224"
+    },
+    {
+      "path": ".local/phase4-acceptance/owned-build12-real-02/policy-ready.json",
+      "sha256": "b68231843f5bfec1475bd44226dee7b0890bc5b885ed29a99c6638d8e10ecc01"
+    },
+    {
+      "path": ".local/phase4-acceptance/owned-build12-real-02/policy-preflight.json",
+      "sha256": "f5d094923a2d4b299b21386fa9370464ca1490896597a56a631c554ad495e1e8"
+    },
+    {
+      "path": ".local/phase4-acceptance/owned-build12-real-02/task-ready.json",
+      "sha256": "fe3bac412f223a5e5dc5c3b3714467ced4717d2ae44990cbaf9486cb09390876"
+    },
+    {
+      "path": ".local/phase4-acceptance/owned-build12-real-02/task-preflight.json",
+      "sha256": "1b5bd3ca0210e2635684b0adcd7387b28184684d75272652db77fa5dafcee444"
+    },
+    {
+      "path": ".local/phase4-acceptance/owned-build12-real-02/activation-plan.json",
+      "sha256": "6440047f4e35c0fff34c2fc6ce7201b4ae744599ac5ab49d7c6c204c0c0a855a"
+    },
+    {
+      "path": ".local/phase4-acceptance/owned-build12-real-02/api-terminal-before-cancel.json",
+      "sha256": "e6d65fe80d4e6097dbefca839b228e05b3f5e102b7e8ed60b2975cf54d1e19c8"
+    },
+    {
+      "path": ".local/phase4-acceptance/owned-build12-real-02/stopped-before-quit.json",
+      "sha256": "3e0d2fe6e8d311c6597d96e4687fb0f646802260b840df960b1ae67f0c574bcc"
+    },
+    {
+      "path": ".local/phase4-acceptance/owned-build12-real-02/after-normal-quit.json",
+      "sha256": "5972be86a912a69d7acd9cd55e5549e04987a07398d0674ad7aa0bb4ddcf8a72"
+    },
+    {
+      "path": ".local/phase4-acceptance/owned-build12-real-02/normal-quit.json",
+      "sha256": "f4c242a4b8d0ffb8abdcac3b0be58e9632ed767a2e67dd2991a6453295db3580"
+    },
+    {
+      "path": ".local/phase4-acceptance/owned-build12-real-02/comparison.json",
+      "sha256": "cde56361cef0fa23f307e17957b83a1a3a3f81426d16f70d960a7f34bb272bab"
+    },
+    {
+      "path": ".local/phase4-acceptance/owned-build12-real-02/backup-result.json",
+      "sha256": "3e0c68cd4a03371ab542772814880a9fbecf20f52ac9977ad060423904b90903"
+    },
+    {
+      "path": ".local/phase4-acceptance/owned-build12-real-02/cold-source-inventory.json",
+      "sha256": "bb84e542d272946c9b88b65bcb0d7ed12c8e3b1fee8f8b2cfab29f279126a87e"
+    },
+    {
+      "path": ".local/phase4-acceptance/owned-build12-real-02/cold-backup-inventory.json",
+      "sha256": "4182245f46159b60763cddb9f043a0004328fe640415580a5a1e7f8ef0572ad2"
+    },
+    {
+      "path": ".local/phase4-acceptance/owned-build12-real-02/operator-notes.json",
+      "sha256": "9bff38c8fa891b3294b604e9179349b08019461b47ee011cfbfdd39bf071b102"
+    },
+    {
+      "path": ".local/phase4-acceptance/owned-build12-real-02/ledger-summary-correction.json",
+      "sha256": "8abb62e89394fc88abc59770773aba1711c3f4712744e14f6adbbcbda7a45ed3"
+    },
+    {
+      "path": ".local/phase4-acceptance/owned-build12-real-02/final-ledger-snapshot.json",
+      "sha256": "dd784ff7325fdb91d4d54b9275091df9c9c9dd1612f8de8b779c52f6c1e50f4c"
+    },
+    {
+      "path": ".local/phase4-acceptance/owned-build12-real-02/api-observation-events.jsonl",
+      "sha256": "fb474c406a4374856428ea6ea71ff19669a5ea2c11ecc866a1da660f502f37d7"
+    },
+    {
+      "path": ".local/phase4-acceptance/owner-approved-runtime-ledger.json",
+      "sha256": "dd784ff7325fdb91d4d54b9275091df9c9c9dd1612f8de8b779c52f6c1e50f4c"
+    }
+  ],
+  "sourceCount": 4,
+  "sources": [
+    {
+      "path": ".local/phase4-acceptance/build12-keychain-retry-ops.mjs",
+      "sha256": "f193e1a1c4dd36915b450188d49a4f616f02d72d6c918ecb79fad32131121a63"
+    },
+    {
+      "path": ".local/phase4-acceptance/watch-build12-keychain-retry.mjs",
+      "sha256": "024364a8722f34ec17252d033a24a9180970013d9961125ec2bb7d9a6d37d174"
+    },
+    {
+      "path": ".local/phase4-acceptance/finalize-build12-keychain-retry.mjs",
+      "sha256": "d1e9e02a47b6a49140e254ddeec41aee1c2f605f8a9fe4daaa4b3fc34df0a508"
+    },
+    {
+      "path": ".local/phase4-acceptance/backup-build12-keychain-retry.mjs",
+      "sha256": "f0a20913b734993e7ad704810cff74bc1ef9508d5e2d690521a08a7335c13591"
+    }
+  ],
+  "report": {
+    "path": "docs/phase4/upgrade/build12-keychain-retry-execution-review.md",
+    "sha256": "36d2b2d9da9f0a53d68c3b068d3ad41f38242be08a4a627dcff91164ed66bb02"
+  }
+}

@@ -1,0 +1,73 @@
+{
+  "schemaVersion": 1,
+  "phase": 4,
+  "recordType": "independent-cold-backup-operator-and-existing-execution-receipt-review",
+  "status": "reviewed",
+  "nonAuthorOfOperator": true,
+  "reviewBlockingOpen": 0,
+  "reviewCheckout": "67ecb1b097394639dc6806b79300f49ca925d833",
+  "operatorSha256": {
+    "firstRetained": "dcaa0df42f2e14529278c783ab79a222c764e5402c2f588985c3f8256f4086c8",
+    "initialCorrectionReviewed": "7abf49660848bba8b240afc67e89b81bb60f7375dea35a234f1df6a7c6ba8f4a",
+    "finalWithCountAssertions": "57e2c1746cd99af2dbb21983ec63aad5c874d69c019057ad0f7b50c1497b306c"
+  },
+  "privateInputSha256": {
+    "first-preparation-failure.json": "65503440cd87a3bab69622f40e4f06b92be5f7e729d1ab787bf020305b0a4416",
+    "prepared.json": "250724832db4b7cf846c6aa7997ca983fe6b51e3aaa2b823b5ffe20f7afe9b4a",
+    "finish-preparation-execution.json": "132f7c699ef74ae42386e74384f57ad28f7c2cc17bebf84705299b0be211b5f0"
+  },
+  "sourceReview": {
+    "sameRetainedBackupExpression": true,
+    "retainedBackupExpressionSha256": "fef2d230a076a4fedd93e037affc1e95eef2252c06a98c4113f5c4e875a3136a",
+    "sameRootDataRunAppAndOldNativeBindings": true,
+    "finishCopiesOrRenamesOrDeletesBackup": false,
+    "finishChangesSourceOrBackupPermissions": false,
+    "requiresStoppedOwnedProcessesAndExpectedOldNative": true,
+    "requiresFirstFailureAndNoPreparedReceipt": true,
+    "writesBothInventoriesPrivatelyBeforeComparison": true,
+    "fullEntryCountAndOrderedEqualityExceptExactModeCase": true,
+    "onlyException": {"path": "lark-config/update-state.json", "kind": "file", "sourceMode": "0644", "backupMode": "0600", "requiredCount": 1},
+    "exceptionStillRequiresAllOtherEntryFieldsEqual": true,
+    "fileSha256NeverExempted": true,
+    "databaseReadsReadOnlyAndQueryOnly": true,
+    "entireCapturedDatabasesObjectMustDeepEqual": true,
+    "prepareAndFinishBothAssertThreeDatabasesAnd33Tables": true,
+    "fixedSummaryAssertions": {"paused": true, "agentEnabled": false, "policyUnknownFrozenTokens": 11200, "modelCallCount": 1},
+    "privateJsonWritesUseMode600AndExclusiveCreate": true
+  },
+  "reviewFinding": {"id": "COLD-BK-01", "initial": "Count summary was recorded without explicit 3-database/33-table assertion.", "resolution": "Both phases now explicitly assert those counts; final operator SHA verified.", "status": "closed"},
+  "firstFailureProvenance": {
+    "operatorShaMatchesRetainedSource": true,
+    "sourceDataChangedRecorded": false,
+    "backupRetainedRecorded": true,
+    "newAuthorizationFlowsRecorded": 0,
+    "newModelCallsRecorded": 0,
+    "rawTerminalOutput": "Retained privately by operator; not read or republished here."
+  },
+  "operatorExecutedFinishReceipt": {
+    "authority": "Root execution; independently read receipt/source only",
+    "exitStatus": 0,
+    "signalAbsent": true,
+    "operatorShaMatchesFinalReviewedSource": true,
+    "privateLogSha256": "f51646005c4af40ddf02351cb84d7a1654d78f26b8d32da3984c283d8a9580e2",
+    "backupByteInventoryMatched": true,
+    "backupDatabaseContentsMatched": true,
+    "exactOneExpectedPermissionTightening": true,
+    "databaseCount": 3,
+    "tableCount": 33,
+    "paused": true,
+    "agentEnabled": false,
+    "policyUnknownFrozenTokens": 11200,
+    "modelCallCount": 1,
+    "oldNativeSha256": "678ee7da1afb8c203d0b98607dfd201c8e671b20117235c6b86d2b5a67500961",
+    "beforeSnapshotSha256FromReceipt": "80189f030a7d30ce6813eb04cffbc9ba4ae996ac9300ade760fd839a91a4260b",
+    "sourceInventorySha256FromReceipt": "ef6ce9a5971a11bea436cb55e55ac728dc461e5de119f8d56950d2eed3b2073b",
+    "backupInventorySha256FromReceipt": "729cdac0612bfaa564fb923912cdb7615b90cab166fd6dfd0a66aae96cb17fd6"
+  },
+  "reviewerActions": {"operatorExecutions": 0, "tests": 0, "databaseOpens": 0, "snapshotBodyReads": 0, "oldSdkFileBodyReads": 0, "hostConfigurationReads": 0, "keychainOperations": 0, "newAppOrSdkLaunches": 0, "authorizationOrModelCalls": 0},
+  "limitations": [
+    "Only source and existing operator receipts were reviewed; private file bytes and database contents were not independently reread.",
+    "Inventory scope is path/kind/file SHA256/0777 mode/link target; no new ACL, xattr or directory-mode mirror claim.",
+    "This is cold-backup preparation review, not App4 installation, first connection, actual credential access or overall upgrade acceptance."
+  ]
+}

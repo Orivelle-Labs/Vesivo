@@ -1,0 +1,56 @@
+{
+  "schemaVersion": 1,
+  "phase": 4,
+  "scopeId": "phase4-self-signed-20261125",
+  "version": "1.0.0",
+  "buildNumber": "16",
+  "sourceCommit": "1281fcc84f903900fdcb7d5e9a28aac83bb02dc2",
+  "sourceTree": "9c1955026ed24ffff6ce3516e6487ad87b52c581",
+  "nativeSha256": "3c49d3a3aa94db80295509a00bfe0d4056d28f2937b544abda0e006603e32ad4",
+  "manifestSha256": "1fe9616fb5cbc0e36f768917d9d7cd880ab6aa1b27a93647ff0ed3ed55585804",
+  "dmgSha256": "8bce917284f3d65fbfeac5ee7e268f9cbcc6c56d3f1239eb5087059cb29b0a0c",
+  "actual": true,
+  "simulated": false,
+  "artifact": {
+    "path": ".local/phase4-self-signed/candidate-17/artifact.json",
+    "sha256": "af5ea7db854ad1a9189adaa15405684c98ab153d9804ed33f62c6b672c406ba9"
+  },
+  "caseId": "resources",
+  "status": "passed",
+  "sources": [
+    "signed_native"
+  ],
+  "scope": "Root started installed16 Native and trusted worker on explicit owned data. About/settings/control presence and normal settings-button quit only.",
+  "gui": {
+    "path": ".local/phase4-acceptance/owned-build16-upgrade/gui-observations.json",
+    "sha256": "64d5d884bc087d3d11bc260636522f14408bdca7852c176d5fa508c8d9707e49"
+  },
+  "launch": {
+    "path": ".local/phase4-acceptance/owned-build16-upgrade/normal-launch.json",
+    "sha256": "b102519489d11b57b8aaa760fca9d96496fac16e4ceed80c4a6baab20be6dcac"
+  },
+  "quit": {
+    "path": ".local/phase4-acceptance/owned-build16-upgrade/normal-quit.json",
+    "sha256": "d17b93572c487471cdf19eb5888abbf92c55f90a0f90ece32f6ceaf5bb5a560e"
+  },
+  "runtimeReview": {
+    "path": "evidence/phase4/native/build16-installed-runtime-review.json",
+    "sha256": "bf90ea5bed50c77d98424b02d3e7ac507e78f629c986c0e006bd2cfb58e7ddfe"
+  },
+  "nativeCountAtLaunch": 1,
+  "workerCountAtLaunch": 1,
+  "explicitApprovedDataDirectory": true,
+  "additionalParentSandbox": false,
+  "manifestResourceCount": 27,
+  "workerSourceCount": 18,
+  "aboutExactText": "版本 1.0.0 · build 16",
+  "credentialControlVisible": true,
+  "credentialControlClicked": false,
+  "actualCredentialReadAcceptance": "not_run",
+  "newAuthFlows": 0,
+  "newIdentity": 0,
+  "newModels": 0,
+  "newTools": 0,
+  "newBusinessWrites": 0,
+  "aggregationAttribution": "Root aggregates actual Root build/GUI/OS/backup records. C independently reviews only A Native fix; B reviews original feature and Root operators/plans; A independently reviews Root packaging and saved execution, excluding own Native implementation. No reviewer reran tests or GUI/data/OS operations unless its record explicitly says so."
+}

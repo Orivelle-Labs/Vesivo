@@ -1,0 +1,88 @@
+<script setup lang="ts">
+import { computed, nextTick, onBeforeUnmount, onMounted, watch } from 'vue';
+import { RouterLink, RouterView, useRoute, useRouter } from 'vue-router';
+import Icon from './components/Icon.vue';
+import ConversationAvatar from './components/ConversationAvatar.vue';
+import ConversationManager from './pages/ConversationManager.vue';
+import AgentDialog from './components/AgentDialog.vue';
+import ConnectionDialog from './components/ConnectionDialog.vue';
+import { useUpdates } from './stores/updates';
+import { useClientStore } from './stores/client';
+
+const client = useClientStore();
+const route = useRoute();
+const router = useRouter();
+const updates = useUpdates();
+const conversations = computed(() => route.name === 'conversations');
+const routes = [
+  { name: 'overview', path: '/overview', label: '概览', icon: 'overview' },
+  { name: 'conversations', path: '/conversations', label: '会话', icon: 'messages' },
+  { name: 'tasks', path: '/tasks', label: '任务', icon: 'tasks' },
+  { name: 'memory', path: '/memory', label: '记忆', icon: 'brain' }];
+const displayName = computed(() => client.snapshot?.connection.displayName || '本机用户');
+const colorScheme = computed(() => client.snapshot?.preferences.appearance ?? 'system');
+const systemTheme = window.matchMedia('(prefers-color-scheme: dark)');
+async function goToUpdates() {
+  if (route.name !== 'settings') await router.push('/settings');
+  await nextTick();
+  const section = document.getElementById('software-updates');
+  section?.focus({ preventScroll: true });
+  section?.scrollIntoView({ block: 'center' });
+}
+function applyAppearance() {
+  document.documentElement.dataset.vsTheme = colorScheme.value === 'system'
+    ? (systemTheme.matches ? 'dark' : 'light') : colorScheme.value;
+}
+watch(colorScheme, applyAppearance, { immediate: true });
+systemTheme.addEventListener('change', applyAppearance);
+watch(() => route.path, () => { client.notice = null; });
+onMounted(() => { void client.initialize(); updates.start(); });
+onBeforeUnmount(() => { systemTheme.removeEventListener('change', applyAppearance); updates.dispose(); client.dispose(); });
+</script>
+
+<template>
+  <div id="vesivo-ui" lang="zh-CN" aria-label="Vesivo macOS 客户端">
+    <div class="vs-window">
+      <aside class="vs-sidebar">
+        <div class="vs-traffic" data-tauri-drag-region aria-hidden="true"></div>
+        <div class="vs-brand" data-tauri-drag-region>
+          <img class="vs-brand-symbol" src="./assets/vesivo-mark.svg" alt="" draggable="false" />
+          <span>Vesivo</span>
+        </div>
+        <nav class="vs-nav" aria-label="主导航">
+          <RouterLink v-for="item in routes" :key="item.name" :to="item.path" class="vs-nav-item" :class="{ 'is-active': route.name === item.name }" :aria-current="route.name === item.name ? 'page' : undefined"><Icon :name="item.icon" /><span>{{ item.label }}</span><span v-if="item.name === 'conversations' && client.queue.count" class="vs-nav-count">{{ client.queue.count }}</span><span v-if="item.name === 'tasks'" class="vs-nav-count">{{ client.snapshot?.agent.overview?.openCount ?? client.snapshot?.data.workCount ?? 0 }}</span></RouterLink>
+        </nav>
+        <div class="vs-side-bottom">
+          <RouterLink to="/settings" class="vs-nav-item" :class="{ 'is-active': route.name === 'settings' }" :aria-current="route.name === 'settings' ? 'page' : undefined"><Icon name="settings" /><span>设置</span></RouterLink>
+          <button class="vs-connection vc-self" type="button" @click="client.connectionOpen = true">
+            <ConversationAvatar seed="owner" :size="34"/>
+            <span><strong>{{ client.feishuReady ? displayName : '飞书' }}</strong><small>{{ client.feishuReady ? '飞书' : client.connectionLabel }}</small></span>
+            <Icon class="vs-profile-arrow" name="right"/>
+          </button>
+        </div>
+      </aside>
+      <div class="vs-main">
+        <header v-if="route.name === 'tasks'" class="vs-toolbar" data-tauri-drag-region><div class="vs-breadcrumb"><span>个人工作空间</span><Icon name="chevron" /><strong>{{ route.meta.title }}</strong></div></header>
+        <main id="vs-content" class="vs-content" :class="{'vc-content':conversations, 'vo-content':route.name==='overview','vx-content':route.name==='memory' || route.name==='settings'}">
+          <div v-if="!client.nativeAvailable" class="vs-inline-notice vs-native-notice" role="status"><Icon name="info" /><span>请在 Vesivo 客户端中连接飞书或查看本机数据。</span></div>
+          <div v-if="client.error" class="vs-error-banner" role="alert"><Icon name="info" /><span>{{ client.error }}</span><button class="vs-text-action" type="button" @click="client.error = null">关闭</button></div>
+          <div v-if="client.notice" class="vs-notice-banner" role="status"><Icon name="check" /><span>{{ client.notice }}</span><button class="vs-text-action" type="button" @click="client.notice = null">关闭</button></div>
+          <RouterView :key="client.snapshot?.connection.accountAlias ?? undefined" />
+        </main>
+        <footer class="vs-statusbar">
+          <button class="vs-version-link" type="button" aria-label="软件更新" @click="goToUpdates">
+            <span class="vs-version">{{ updates.version }}</span>
+            <strong v-if="route.name !== 'settings' && updates.offered">{{ updates.operation === 'download' ? '下载中' : updates.ready ? '可安装' : '有新版本' }}</strong>
+          </button>
+          <div class="vs-runtime-states" role="status" aria-label="运行状态">
+            <span :title="client.runtimeLabel"><i class="vs-dot" :class="{ 'is-inactive': !client.snapshot?.autonomousEnabled }"></i>自主代理 <strong>{{ client.agentState }}</strong></span>
+            <span :title="client.snapshot?.runtime.inbox?.error || undefined"><i class="vs-dot" :class="{ 'is-inactive': !client.collecting, 'is-warning': client.collectionState === '异常' }"></i>自动收集 <strong>{{ client.collectionState }}</strong></span>
+          </div>
+        </footer>
+      </div>
+      <ConversationManager v-if="client.conversationPanel?.kind === 'directory'" />
+      <AgentDialog v-else-if="client.conversationPanel" :key="client.conversationPanel.kind" />
+      <ConnectionDialog />
+    </div>
+  </div>
+</template>

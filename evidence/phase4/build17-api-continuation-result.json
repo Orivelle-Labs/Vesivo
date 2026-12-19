@@ -1,0 +1,159 @@
+{
+  "schemaVersion": 1,
+  "kind": "closed_build17_owner_directed_continuation_for_diagnostic_upgrade",
+  "buildNumber": "17",
+  "sourceCommit": "f238a07007678e2a8a749c33eb98274025daa93e",
+  "nativeSha256": "193a10bfd7824d6ed5b31c74b1a9a50649dedeec4ef4c5d04f338d2b155329d9",
+  "ownerAmendment": {
+    "path": ".local/phase4-acceptance/build17-api-continuation-owner-amendment.json",
+    "sha256": "d4d577f567152600e8b490b4190b03b1c654742b42b2a9c91dec1af57cdd3c99"
+  },
+  "status": "failed_unsupported_exact_branch_not_retained",
+  "apiAcceptancePassed": false,
+  "actual": {
+    "appLaunches": 1,
+    "savedRestores": 1,
+    "oauth": 0,
+    "identity": 2,
+    "windows": 1,
+    "pages": 1,
+    "messages": 0,
+    "apiModelAttempts": 1,
+    "memoryTools": 0,
+    "externalWrites": 0,
+    "credentialSaves": 0,
+    "standaloneCredentialChecks": 0,
+    "codexActions": 0
+  },
+  "failure": {
+    "modelStartedAt": "2026-11-27T07:43:04.112Z",
+    "modelEndedAt": "2026-11-27T07:43:05.233Z",
+    "elapsedMs": 1121,
+    "propagatedKindReportedByRoot": "unsupported",
+    "persistedUsage": null,
+    "exactHttpDispatchStatusOrRefusalBranchProven": false,
+    "serviceInferenceStartedProven": false,
+    "authenticationAcceptedProven": false,
+    "toolSupportOrNoBillingProven": false,
+    "ownerReportedNoEntryLog": true,
+    "earlierRootCredentialStageOverclaimCorrected": true
+  },
+  "accounting": {
+    "models": 7,
+    "modelCeiling": 14,
+    "oldUnknownFrozen": 69408,
+    "newUnknownFrozen": 11607,
+    "totalUnknownFrozen": 81015,
+    "tokenThreshold": 98304,
+    "reportedUsageOrCost": null,
+    "noRefundOrReset": true,
+    "logicalFeishuFlows": 16,
+    "logicalIdentity": 28,
+    "logicalCountsAreNotHttpCounts": true
+  },
+  "preservation": {
+    "databases": 3,
+    "tables": 33,
+    "exactTables": 21,
+    "nativeTablesExact": 7,
+    "historicalRowsPreserved": true,
+    "allEightTasksCancelled": true,
+    "allThirteenGrantsAndPolicyRevoked": true,
+    "groupAndGlobalPaused": true,
+    "agentEnabled": false,
+    "ownProcessesAtQuit": 0,
+    "normalQuitAt": "2026-11-27T07:55:09.499Z",
+    "primaryAppExitCodeKnown": false,
+    "signalsSent": 0,
+    "coldBackupAt": "2026-11-27T07:55:42.711Z",
+    "coldEntries": 80,
+    "permissionTightenings": 6,
+    "linksNotFollowed": 2,
+    "byteTypePathAndLinkTargetsEqual": true,
+    "sourceUnchangedDuringCopy": true,
+    "backupDatabaseReopened": false,
+    "guiOsAndColdCopyAttribution": "Root"
+  },
+  "timing": {
+    "fullFlowWithinThirtyMinutes": true,
+    "originalFiveMinuteFullCleanupPassed": false,
+    "pausedAndAgentOffBeforeDiagnosis": true,
+    "normalQuitForDiagnosticUpgradeAfterPausedInvestigation": true
+  },
+  "recovery": {
+    "ownerRemovedStopOnFirstFailure": true,
+    "scopeClosedForDiagnosticUpgrade": true,
+    "overallOwnerDirectedContinuationNotRevoked": true,
+    "automaticExternalReplay": false,
+    "oldFailuresAndBackupsRetained": true
+  },
+  "independentSavedReview": {
+    "reviewer": "C",
+    "review": {
+      "path": ".local/build17-api-continuation-saved-review/review.json",
+      "sha256": "4e89cf1cb269707c5f1138c54f4561bbdc9af31408f31409a378791eac7f2900"
+    },
+    "savedFullRowComparisons": 1,
+    "materialInconsistencies": 0,
+    "notANativeSourceOrLiveOsColdTreeReview": true
+  },
+  "refs": {
+    "api-baseline.json": {
+      "path": ".local/phase4-acceptance/owned-build17-api-continuation-01/api-baseline.json",
+      "sha256": "ace167442a5824b7e57a4114be736492ec35c6d5ab6dac1df25e7ecd3ffe9c6e"
+    },
+    "window-result.json": {
+      "path": ".local/phase4-acceptance/owned-build17-api-continuation-01/window-result.json",
+      "sha256": "035a1f6babcf33e3543d20f677cfcec7a5e2d6d58c9ccba353b14bf77878251b"
+    },
+    "api-preflight.json": {
+      "path": ".local/phase4-acceptance/owned-build17-api-continuation-01/api-preflight.json",
+      "sha256": "9691eaa7408d1f4bae8872c0e33d7df7f2ec84d7aa984f9b7ccb2d68833f70dc"
+    },
+    "api-terminal-before-cancel.json": {
+      "path": ".local/phase4-acceptance/owned-build17-api-continuation-01/api-terminal-before-cancel.json",
+      "sha256": "07002740e1ba2c8b9b3a90bc4a2d898b10cfa08c0daf4b345297ed52873f787b"
+    },
+    "paused-after-first-response.json": {
+      "path": ".local/phase4-acceptance/owned-build17-api-continuation-01/paused-after-first-response.json",
+      "sha256": "3dce7fe431083c69a32fdfa4230e19b71bff406eb81056b6e770bc08ac2f9a43"
+    },
+    "stopped-before-quit.json": {
+      "path": ".local/phase4-acceptance/owned-build17-api-continuation-01/stopped-before-quit.json",
+      "sha256": "a750038070000eb4aaaf3125fa404107488186498190c62efd18dee28b2b194c"
+    },
+    "after-normal-quit.json": {
+      "path": ".local/phase4-acceptance/owned-build17-api-continuation-01/after-normal-quit.json",
+      "sha256": "aaffde86a094bef6c2c42d907299f5e9501b0172612d1e31bec1f0be7d88ae97"
+    },
+    "comparison.json": {
+      "path": ".local/phase4-acceptance/owned-build17-api-continuation-01/comparison.json",
+      "sha256": "74d58b86d026ef74f302ec2431703ed9fecbce687c0b6ff1f46ffd34031918db"
+    },
+    "normal-quit.json": {
+      "path": ".local/phase4-acceptance/owned-build17-api-continuation-01/normal-quit.json",
+      "sha256": "aae20a30852f8b8cb72b02bda542298481ed86c938f8581ac6fec08bc72faac5"
+    },
+    "backup-result.json": {
+      "path": ".local/phase4-acceptance/owned-build17-api-continuation-01/backup-result.json",
+      "sha256": "be8848ca17274f2fdae3d49b1274ce9bc4cb49ed267920ec2b4af18ba1fad9b6"
+    },
+    "closure.json": {
+      "path": ".local/phase4-acceptance/owned-build17-api-continuation-01/closure.json",
+      "sha256": "b33aab38bc36c4b3eaa4f269a4765e16a07dd97a9eee4c8cdf8abbdff100e44f"
+    },
+    "final-ledger-snapshot.json": {
+      "path": ".local/phase4-acceptance/owned-build17-api-continuation-01/final-ledger-snapshot.json",
+      "sha256": "c658be93781d95b24351c594844e196d546e79c73784889c3ccf749aeca5232a"
+    },
+    "metadata-after-close-ledger.json": {
+      "path": ".local/phase4-acceptance/owned-build17-api-continuation-01/metadata-after-close-ledger.json",
+      "sha256": "9f3bec17d63d2eca3541f8a16018de89f10fd432c7dda4b2601b434bd0b01104"
+    },
+    "accounting-annotation.json": {
+      "path": ".local/phase4-acceptance/owned-build17-api-continuation-01/accounting-annotation.json",
+      "sha256": "abca426e0976b60de3f7e1a9a5b836bc8e83e3948d1ca9737d42fe0c416bbcc1"
+    }
+  },
+  "fullGoalComplete": false
+}

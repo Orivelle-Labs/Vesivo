@@ -1,0 +1,223 @@
+{
+  "schemaVersion": 1,
+  "phase": 4,
+  "scopeId": "phase4-self-signed-20261125",
+  "recordedAt": "2026-11-28T02:56:13.820Z",
+  "status": "not_run",
+  "actual": true,
+  "simulated": false,
+  "testDataSynthetic": true,
+  "version": "1.0.0",
+  "buildNumber": 23,
+  "sourceCommit": "05b75c729ecb4d08ebafef2fa5536b05d5e9f99b",
+  "sourceTree": "bfa3307539687aeb943ad6abaa94f00732e2dde5",
+  "nativeSha256": "66dca3f203f97bc1c3a50886255cfa7d392b8a5b6c5c27e09db34878035c6d29",
+  "dmgSha256": "31f4216c16975288d2f19f8eef2754440f884f3ed773df3d2c50e961bf5f85e8",
+  "sources": [
+    {
+      "path": ".local/independent-acceptance/root-result-projection.json",
+      "sha256": "570af263ef5c4acccd0b192eed2e7bab9ebe4872bb7d3187b2224f9b9f2c0068"
+    },
+    {
+      "path": ".local/independent-acceptance/root-accounting-clarification.json",
+      "sha256": "c7035c00b69c85fc8dcbe503f2022923ed14e0dba09c7ddf0aaa03be2945ff34"
+    }
+  ],
+  "plan": {
+    "path": "docs/phase4/keychain-independent-acceptance-plan.md",
+    "sha256": "a398312e227844e4b029df69c9c43e6b76718917041f0c4cc80949e356d8406a"
+  },
+  "workflowTotals": {
+    "primaryAppStarts": 3,
+    "secondaryInvocations": 1,
+    "installs": 0,
+    "builds": 0,
+    "signingOperations": 0,
+    "feishuFlows": 0,
+    "identities": 0,
+    "readWindows": 0,
+    "oauth": 0,
+    "modelAttempts": 0,
+    "businessTools": 0,
+    "credentialSaveOrCheckCommands": 0,
+    "codexDetectionsOrLogins": 0,
+    "externalBusinessWrites": 0
+  },
+  "realAccountingUnchanged": {
+    "modelAttempts": 14,
+    "modelCeiling": 18,
+    "logicalFlows": 21,
+    "logicalFlowCeiling": 28,
+    "identity": 37,
+    "identityCeiling": 40,
+    "unknownFrozen": 135166,
+    "reportedTokens": 2627,
+    "stopConsumed": 137793,
+    "stopThreshold": 163840,
+    "headroom": 26047,
+    "synthetic7080And6341Excluded": true,
+    "realApiDataOrLedgerOpenedOrModified": false
+  },
+  "osFrameworkIoInstrumented": false,
+  "keychainOsCallTelemetryCaptured": false,
+  "mainMerged": false,
+  "publiclyReleased": false,
+  "wholeReleaseComplete": false,
+  "caseId": "upgrade",
+  "statusMeaning": "Direct0.3-to-current23 data migration and repeat-start subitems passed; complete credential-bearing upgrade acceptance remains unclosed.",
+  "subitems": {
+    "syntheticPreimageCopy": {
+      "status": "passed",
+      "fromVersion": "0.3.0",
+      "sourceOldNativeSha256": "a1514a32829e0e0704e2dcbaa671439ad93178e9fac008c4337086bd1713ba0e",
+      "sourceIsRetainedAllSyntheticOldBaseline": true,
+      "sourceBackupNeverOpenedWithSqlite": true,
+      "sourceFileBytesAndModesExactBeforeCopy": true,
+      "clonedFiles": 8
+    },
+    "directCurrentDataUpgrade": {
+      "status": "passed",
+      "primaryStarts": 1,
+      "databases": 3,
+      "tables": 33,
+      "beforeSchemas": {
+        "client": 2,
+        "native": 4,
+        "messages": 0
+      },
+      "afterSchemas": {
+        "client": 2,
+        "native": 4,
+        "messages": 1
+      },
+      "comparison": {
+        "databases": 3,
+        "tables": 33,
+        "exactTables": 29,
+        "changedTables": [
+          "client.agent_policies",
+          "client.grants",
+          "client.permissions",
+          "client.settings"
+        ]
+      },
+      "allowedChanges": "message schema0->1, monotonic revision, legacy-profile safety withdrawal preserving old binding/config history",
+      "nativeTables": 7,
+      "nativeTablesExact": true
+    },
+    "repeatStartup": {
+      "status": "passed",
+      "primaryStarts": 1,
+      "comparison": {
+        "databases": 3,
+        "tables": 33,
+        "exactTables": 32,
+        "changedTables": [
+          "client.settings"
+        ]
+      },
+      "allowedChanges": "monotonic revision only",
+      "nativeTablesExact": true
+    },
+    "historicalDataAndUsage": {
+      "status": "passed",
+      "historicalTasks": 4,
+      "historicalModelRows": 2,
+      "historicalAgentOperations": 3,
+      "historicalMessageOperations": 3,
+      "syntheticPolicyUsageTokens": 7080,
+      "syntheticPolicyReservedTokens": 6341,
+      "policyUsageTokensMeaning": "Accumulated policy.usage.tokens; not sum of the two historical call rows, not newly incurred usage.",
+      "usageAndFrozenPreserved": true,
+      "taskAndOperationReplayRecorded": false,
+      "syntheticAmountsExcludedFromRealAccounting": true
+    },
+    "guiAndQuitSubset": {
+      "status": "passed",
+      "unknownTaskStayedUnknownInGui": true,
+      "taskCount4AndMemoryCount1InBothGuiRuns": true,
+      "legacyConversationVisibleUnselected": true,
+      "globalPausedAgentOffBothRuns": true,
+      "onlyOverviewAndConversationsVisited": true,
+      "restoreSaveCheckTestEraseNotClicked": true,
+      "actualCmdQInvokedEach": true,
+      "ownedProcessesAfterEachQuit": 0,
+      "eachWithinTenMinutes": true,
+      "postQuitAppAxQueried": false,
+      "appExitCodeKnown": false
+    },
+    "currentCredentialRoundTrip": {
+      "status": "not_run",
+      "credentialReferencesPreserved": true,
+      "relocatedPathChangesDerivedService": true,
+      "currentCredentialReadabilityProven": false,
+      "sameOriginalServiceOrAclContinuityProven": false
+    }
+  },
+  "dataUpgradeAndRepeatStartupPassed": true,
+  "wholeUpgradePassed": false,
+  "attribution": {
+    "runtimeGuiOsAndComparisons": "Root",
+    "fixturePreparationAndComparisonHelper": "B",
+    "publicProjectionWriter": "C",
+    "cRawRowsReviewed": false,
+    "independentSavedRowsReview": {
+      "status": "limited_saved_row_review_complete",
+      "reviewer": "A",
+      "path": ".local/independent-acceptance/reviews/upgrade-saved.json",
+      "sha256": "7cf813775121559a9e67157251563bf83d49df20f5110e71a28419560c603eef",
+      "openFindings": 0,
+      "scope": "Saved upgrade rows only; no independent GUI/OS observation or review of A own Native implementation.",
+      "referenceSuppliedAndCopiedBy": "Root"
+    }
+  },
+  "owningReferences": {
+    "upgrade/prepared": {
+      "path": ".local/independent-acceptance/saved/upgrade/prepared.json",
+      "sha256": "4628e99769f5954534084fb79f4291e0e0fc689637a936fda14092ad90f49f12"
+    },
+    "upgrade/comparison-first": {
+      "path": ".local/independent-acceptance/saved/upgrade/comparison-first.json",
+      "sha256": "ae94c8b84cd38194b63b451a0b4866513e1d08fadaec035c80dbc036bd544480"
+    },
+    "upgrade/comparison-second": {
+      "path": ".local/independent-acceptance/saved/upgrade/comparison-second.json",
+      "sha256": "935b03bdb608e94356546d8dd0116aaabdc3293f31c58f1377bcdc22dd65ff50"
+    },
+    "upgrade-runtime/first-launch": {
+      "path": ".local/independent-acceptance/saved/upgrade-runtime/first-launch.json",
+      "sha256": "00fdc5d69ff56cd9baac3be4adc4aa4f157e741e998de9ec1a2467153eb84f1c"
+    },
+    "upgrade-runtime/first-binding": {
+      "path": ".local/independent-acceptance/saved/upgrade-runtime/first-binding.json",
+      "sha256": "2214223ae3021b865938fa6917a1787947ec7ad14ca6093e9a35a9f850c26168"
+    },
+    "upgrade-runtime/first-quit": {
+      "path": ".local/independent-acceptance/saved/upgrade-runtime/first-quit.json",
+      "sha256": "749aa8e4406c2ec29a0ad8e5ed705348487e202568fb98d9105ec8ed0151253c"
+    },
+    "upgrade-runtime/first-gui": {
+      "path": ".local/independent-acceptance/saved/upgrade-runtime/first-gui.json",
+      "sha256": "4bba4dd41e2663f267f70099ad434cc51574ac38b948acacf9ced25a40579af2"
+    },
+    "upgrade-runtime/second-launch": {
+      "path": ".local/independent-acceptance/saved/upgrade-runtime/second-launch.json",
+      "sha256": "4a969dd755aa9e2e40d10ee66b44978640ab37ede94d9de9f16e7264469fcffe"
+    },
+    "upgrade-runtime/second-binding": {
+      "path": ".local/independent-acceptance/saved/upgrade-runtime/second-binding.json",
+      "sha256": "3f65f5f881b979e01f2486a2df70a9d517f3281e97c7ed9e2107deb5207ee168"
+    },
+    "upgrade-runtime/second-quit": {
+      "path": ".local/independent-acceptance/saved/upgrade-runtime/second-quit.json",
+      "sha256": "d554dfa70720f38628ff7184a3831ba7dadc2ee65edfb4ae8d0d0a094cf7713a"
+    },
+    "upgrade-runtime/second-gui": {
+      "path": ".local/independent-acceptance/saved/upgrade-runtime/second-gui.json",
+      "sha256": "16b1d597fa3c83a6a4d752efe0707a720afd60459386a9da371cc0ed32af942b"
+    }
+  },
+  "referenceBoundary": "Copied only from Root safe projection; C did not open referenced snapshots, source baseline rows, original data or credentials, and did not repeat A saved-row comparison.",
+  "credentialBoundary": "Copied paths derive a different service. Preserved references and historical build2 credential evidence do not prove current23 Keychain readability or original service/ACL continuity.",
+  "sdkAndCredentialBoundary": "No model, account, credential or SDK action initiated by this workflow. Source/GUI scope is not OS-level framework telemetry."
+}

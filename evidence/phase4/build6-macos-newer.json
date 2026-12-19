@@ -1,0 +1,41 @@
+{
+  "schemaVersion": 1,
+  "phase": 4,
+  "scopeId": "phase4-self-signed-20261125",
+  "sourceCommit": "7bbc3afb243ba9adabf4ee963aef86a976e62b9d",
+  "sourceTree": "83d40f4af41581557e4c130883a02c5cec54f6b1",
+  "version": "1.0.0",
+  "buildNumber": "6",
+  "nativeSha256": "9f2b6e433adf99e92192bba9ff8f526fe94d0ddb5cca25eb535c2e640e7a6d16",
+  "manifestSha256": "f4d7d681b75d258c98dd816810dac8104089498cb4d7a7e1777d9f60a1de0897",
+  "dmgSha256": "3d01c2c28fd6612143fb0c27f605660b5d6b55e7db86e452a7ecf8fe770c4844",
+  "actual": true,
+  "simulated": false,
+  "status": "observed_partial_acceptance",
+  "artifact": {
+    "receipt": ".local/phase4-self-signed/candidate-07/artifact.json",
+    "sha256": "2ef1eb6eed2e6c0fc37810185757df20f147676baecce2b3054f64c7dd024abb"
+  },
+  "caseId": "macos_newer",
+  "sources": [
+    "real_macos_newer"
+  ],
+  "architecture": "arm64",
+  "osProductVersion": "27.2.1",
+  "normalLaunch": {
+    "path": ".local/phase4-acceptance/owned-build6-upgrade/normal-launch.json",
+    "sha256": "888add43b07d965af0159c74e9cdfbb8af50d1e3a9a2768f060822eea5497fef"
+  },
+  "macos15ActuallyTested": false,
+  "wholeCasePassClaimed": false,
+  "guiObservation": {
+    "path": ".local/phase4-acceptance/owned-build6-upgrade/gui-observation.json",
+    "sha256": "ee5be3fa5c9e86df5fa4faacd3e8ee21fb695e992782a1a30be3c09fe4b5a8ee"
+  },
+  "normalQuit": {
+    "path": ".local/phase4-acceptance/owned-build6-upgrade/normal-quit.json",
+    "sha256": "5278014149f6452adbd76072310fa009d70edcc61f87f0507b51264eae9f48ec"
+  },
+  "installationStartupVersionAndDataGuiObserved": true,
+  "pending": "Real API/Codex and completed connection key paths remain unproven; failed Feishu navigation is recorded separately."
+}

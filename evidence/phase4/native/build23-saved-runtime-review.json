@@ -1,0 +1,71 @@
+{
+  "schemaVersion": 1,
+  "phase": 4,
+  "scopeId": "phase4-self-signed-20261125",
+  "status": "limited_saved_execution_review_complete",
+  "reviewer": "A",
+  "projectionAuthor": "Root",
+  "review": {
+    "path": ".local/build23-saved-runtime-review/review.json",
+    "sha256": "b0a8d04f80f21c5e1f40ea460f55f8bed72a2da3ebea64a7b745ead84a78fb5f"
+  },
+  "openFindings": 0,
+  "apiAcceptancePassed": false,
+  "checked": {
+    "databases": 3,
+    "tables": 33,
+    "exactTables": 21,
+    "nativeTablesExact": 7,
+    "oldTasks": 11,
+    "oldCalls": 9,
+    "oldGrants": 16,
+    "oldPrefixesExact": true,
+    "sameAccountProfileAnd90Scopes": true,
+    "futureSaveSelectedAndPaused": true,
+    "explicitUnpauseSameExpiry": true,
+    "windows": 1,
+    "pages": 1,
+    "messages": 0,
+    "readStartGapMs": 28360,
+    "newCalls": 1,
+    "modelStatus": "interrupted",
+    "apiLocalDiagnostic": {
+      "stage": "vault_call",
+      "termination": "stopped"
+    },
+    "newUnknownFrozen": 11581,
+    "tools": 0,
+    "externalWrites": 0,
+    "cumulativeAttempts": 14,
+    "productModelRounds": 10,
+    "unknownFrozen": 135166,
+    "knownTokens": 2627,
+    "tokenStopConsumed": 137793,
+    "tokenStopThreshold": 163840,
+    "headroom": 26047,
+    "logicalFlows": 21,
+    "logicalIdentity": 37,
+    "all12TasksCancelled": true,
+    "all17GrantsAndPolicyRevoked": true,
+    "groupUnselectedPaused": true,
+    "globalPausedAgentOff": true,
+    "wholeFlowWithinThirtyMinutes": true
+  },
+  "rootAttributionOnly": [
+    "GUI actions and Cmd+Q",
+    "Owned process and exit observation",
+    "Cold copy80 entries,6 tightenings,2 links"
+  ],
+  "reviewerPreparationNotes": [
+    "Initial dynamic messages database label exposed by schema sampler; no row data output; generic labels used thereafter",
+    "Scope text and SQL grant-decision adapter guards corrected; original guards retained; whole row matrix not repeated"
+  ],
+  "postClosureMetadataObservation": {
+    "path": ".local/phase4-acceptance/owned-build23-product-api-01/post-closure-metadata-observation.json",
+    "sha256": "b5243aa556a9193891bb6850bace954f4bb421be835d95284c11ef7df95d7559"
+  },
+  "runtimeBudgetAndSavedLedgerSnapshotNotRewrittenByMetadataCorrection": true,
+  "stageDoesNotProveOsOrHttpCause": true,
+  "reviewerActualActions": 0,
+  "wholeGoalComplete": false
+}

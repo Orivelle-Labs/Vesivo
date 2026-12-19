@@ -1,0 +1,141 @@
+{
+  "schemaVersion": 1,
+  "phase": 4,
+  "reviewKind": "limited_non_author_root_public_mapping_review",
+  "status": "consistent_after_editorial_correction",
+  "blockingOpen": 0,
+  "comparisonBase": "01987c5",
+  "reviewedRootCommit": "667caf083b1b73e3360a6f1bb1a47864d240a06d",
+  "descriptionCorrectionCommit": "6ccef0fd07927047096a67ac79c08ad3e5853ac1",
+  "scope": {
+    "publicFiles": 14,
+    "currentJson": 9,
+    "rawHistoricalJson": 1,
+    "markdown": 4,
+    "rootMappingNonAuthor": true,
+    "ownUiOrPriorNativeReviewOrAImplementationReaudited": false
+  },
+  "inputSha256": {
+    "docs/phase4/build16-installed-status.md": "fe890251bbfd23ceb6920a07bc64b196d17a3f525d1bf1b11b6ef7e2520cfbbd",
+    "docs/phase4/build16-local-upgrade-plan.md": "35fbdaae48c3b65aa0635186bf54e3498438278022afc3f27301d6140c5e51b9",
+    "docs/phase4/build16-single-local-credential-check-plan.md": "21b005bccb9f86543b1ddd02ee3aace05b07a671273128a8029328b578256b03",
+    "docs/phase4/local-credential-cancellation-purpose-status.md": "dd07f2cfa3ada4994dfdb76b5ed9464fe6319320fa4bcd013f7037311aee515d",
+    "evidence/phase4/acceptance.json": "50694366bfd2f2cb0394693050c688612ea8abd75e64a74d36b27c6f7e1ebc6b",
+    "evidence/phase4/build16-code-signing.json": "c4e6454ac4118fb68ccac3f3e08172035b12f20cb10eff8361480e8e6006cf5d",
+    "evidence/phase4/build16-distribution-artifact.json": "d80287d03dbe3f491e91444da7d3cdb3c67e970acce4ee1ca04aae9de5a0a02a",
+    "evidence/phase4/build16-documentation.json": "5aaec6fe2fcfb56cbda046172f0333eae51d18b61704f5b5326f6afefd8f260f",
+    "evidence/phase4/build16-engineering.json": "d6c6b9d55d53a816365980e4d240c4207972091c2887ae6824073c0f3ff18643",
+    "evidence/phase4/build16-independent-review.json": "c80c5a22d0f96a09ca9a1725a49777f327c33ec4336ae26ddc9f6eff4b9a4e79",
+    "evidence/phase4/build16-local-lifecycle.json": "48c0b12ad1a30136f54b8929486eef762181bc28a353cf63ac619ad4b218d9d2",
+    "evidence/phase4/build16-local-upgrade.json": "f3de4d0f2d7a7f6a892d0713008849610055fe158c9a1eb0fc3ca7bd1556206d",
+    "evidence/phase4/build16-resources.json": "996ce6b76aceb1da99da9fc2761d96027c62b0ca3fc61326732820829192efe3",
+    "evidence/phase4/history/build15-before-build16-acceptance.json": "c674a94bf44712c48b47547d93fe3d39d47b53adbcf963683f878cec185cb113"
+  },
+  "closedEditorialNote": {
+    "id": "C-PUB-16-01",
+    "location": "cases[integration].observed",
+    "original": "本轮15",
+    "corrected": "本轮16",
+    "onlyThisValueChanged": true,
+    "substantiveAcceptanceOrBudgetEffect": false
+  },
+  "binding": {
+    "buildNumber": "16",
+    "sourceCommit": "1281fcc84f903900fdcb7d5e9a28aac83bb02dc2",
+    "sourceTree": "9c1955026ed24ffff6ce3516e6487ad87b52c581",
+    "nativeSha256": "3c49d3a3aa94db80295509a00bfe0d4056d28f2937b544abda0e006603e32ad4",
+    "manifestSha256": "1fe9616fb5cbc0e36f768917d9d7cd880ab6aa1b27a93647ff0ed3ed55585804",
+    "dmgSha256": "8bce917284f3d65fbfeac5ee7e268f9cbcc6c56d3f1239eb5087059cb29b0a0c"
+  },
+  "referenceValidation": {
+    "directPublicHashRefs": 15,
+    "approvedRootMetadataHashRefs": 6,
+    "oldEightBuild15SidecarsAndPlan63Unchanged": true,
+    "historyByteExact": true,
+    "originalMatrixSha256": "0b2642321c140cc9f56fb5b8752e9dd2fbd501f2d2273ec7c8660ccad08ebb67",
+    "correctedMatrixSha256": "50694366bfd2f2cb0394693050c688612ea8abd75e64a74d36b27c6f7e1ebc6b",
+    "historical15MatrixSha256": "c674a94bf44712c48b47547d93fe3d39d47b53adbcf963683f878cec185cb113",
+    "approvedMetadataRefs": [
+      {
+        "path": ".local/phase4-acceptance/owned-build16-upgrade/gui-observations.json",
+        "sha256": "64d5d884bc087d3d11bc260636522f14408bdca7852c176d5fa508c8d9707e49"
+      },
+      {
+        "path": ".local/phase4-acceptance/owned-build16-upgrade/normal-quit.json",
+        "sha256": "d17b93572c487471cdf19eb5888abbf92c55f90a0f90ece32f6ceaf5bb5a560e"
+      },
+      {
+        "path": ".local/phase4-acceptance/owned-build16-upgrade/comparison.json",
+        "sha256": "039fd43f7a159f29f05ae245c6d2c1294fadf027bb9316aa40b3b0d4b1fc855b"
+      },
+      {
+        "path": ".local/phase4-acceptance/owned-build16-upgrade/backup-result.json",
+        "sha256": "5bcf34b0d11aa3bb50cd3dda86e5d5eb14da1d09dcfd4f6b62a50dcd6f99b3dc"
+      },
+      {
+        "path": ".local/phase4-acceptance/build16-build-completion.json",
+        "sha256": "dbd1984de62860af39a7157448cc9933ac26bde4980c33e73f750d8e1a34464a"
+      },
+      {
+        "path": ".local/phase4-acceptance/owned-build16-upgrade/normal-launch.json",
+        "sha256": "b102519489d11b57b8aaa760fca9d96496fac16e4ceed80c4a6baab20be6dcac"
+      }
+    ]
+  },
+  "conclusions": {
+    "nativeSourceArtifactAndLocalInstallBindingsConsistent": true,
+    "sourcePackagingBlockingOpen": 0,
+    "runtimeBlockingOpen": 2,
+    "wholeAcceptanceComplete": false,
+    "guiScope": "Root About/settings16, paused/off, metadata/control presence only",
+    "quitMethod": "settings app.quit -> graceful_quit",
+    "cmdQToolsAbortedBeforeDispatch": 2,
+    "cmdQOrWholeLifecycleAccepted": false,
+    "ownedRemaining": 0,
+    "primaryAppExitCodeKnown": false,
+    "postQuitAxQueried": false,
+    "systemPromptPresenceKnown": false,
+    "databases": 3,
+    "tables": 33,
+    "exactNonSettingsTables": 32,
+    "nativeExactTables": 7,
+    "onlySavedRowChange": "settings revision",
+    "savedRowsComparedByAInMemoryOnce": true,
+    "savedRowsComparedByC": false,
+    "backupEntries": 79,
+    "permissionTightenings": 6,
+    "linksNotFollowed": 2,
+    "backupDatabaseReopened": false,
+    "modelAttempts": 5,
+    "modelCeiling": 8,
+    "unknownFrozenTokens": 57833,
+    "feishuFlows": 12,
+    "identity": 22,
+    "logicalCredentialStages": 7,
+    "buildOnlyFixedCliVersionProcesses": 16,
+    "newCredentialChecksOn16": 0,
+    "newModelServiceToolOrBusinessWriteActions": 0,
+    "current16ApiAndCodexRetest": "not_run",
+    "lastActualApiBuild": "13",
+    "lastActualCodexBuild": "11",
+    "oldExpiryDeviationAndOtherGapsRetained": true,
+    "pendingPlanSha256": "21b005bccb9f86543b1ddd02ee3aace05b07a671273128a8029328b578256b03",
+    "pendingPlanApproved": false,
+    "prior15PermissionConsumedNoRefundOrReuse": true,
+    "oldPlan63AndSidecarsRemainHistorical": true
+  },
+  "attribution": {
+    "guiProcessExitAndBackup": "Root saved observations only",
+    "rowComparison": "A one in-memory saved-row review, not C",
+    "nativeSource": "prior C a3c09 review, cited only; not repeated here",
+    "artifact": "A d89a3/0899 reviews of Root packaging, own Native implementation excluded",
+    "originalFeatureAndOperatorAndPlan": "B 0a0f/2b970/ad654 separate scopes",
+    "root56RefAndNonGateCheck": "Root original667 result; not repeated after wording-only correction"
+  },
+  "reviewerActions": {
+    "testsGatesSignatureMountSystemAppGuiSdkKeychainOrNetworkOperations": 0,
+    "beforeAfterLiveLedgerDbInventoryBackupAuthRead": false,
+    "sourceOrOldReviewAcceptanceRepeated": false,
+    "newReadRetryOrBudgetPermissionGranted": false
+  }
+}

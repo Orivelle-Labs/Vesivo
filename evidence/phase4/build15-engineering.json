@@ -1,0 +1,84 @@
+{
+  "schemaVersion": 1,
+  "phase": 4,
+  "scopeId": "phase4-self-signed-20261125",
+  "version": "1.0.0",
+  "buildNumber": "15",
+  "sourceCommit": "2e32847330581bd42d6d8e3eda9da1e0ad8ae539",
+  "sourceTree": "9ec00b5645df365e9038868ba048fe50d849e6b2",
+  "nativeSha256": "5b81e5d35a54fa6c902810086ad921200c02024e4c447f50879aa35d04bcb595",
+  "manifestSha256": "44a8415548ec8218cb5869335b08b602c746913ad1f56e6adf03a94fcbf7ff73",
+  "dmgSha256": "02e282d3b29a01137670e66d10b11fb5645a735aeaf0314023d8e289e8f95deb",
+  "actual": true,
+  "simulated": false,
+  "artifact": {
+    "path": ".local/phase4-self-signed/candidate-16/artifact.json",
+    "sha256": "86db6c629457819390a68811c1848ee7ff4d1d9df54936dde03b0cdb8168e917"
+  },
+  "caseId": "engineering",
+  "status": "passed",
+  "sources": [
+    "offline"
+  ],
+  "scope": "New locked/offline signed build15 includes the reviewed local credential-check feature; author synthetic targets are retained sources, not rerun or real Keychain acceptance.",
+  "buildCompletion": {
+    "path": ".local/phase4-acceptance/build15-build-completion.json",
+    "sha256": "018715d42d7ee2716f9dbcf02fd6385a0e89aa6d987422bcaee8717b5285273b"
+  },
+  "sourceEvidence": {
+    "path": "evidence/phase4/local-api-credential-check-source.json",
+    "sha256": "18064ae6033360743c9bb1e96bbeec4bdb5e3cb2ebe28e7dbdab3de3e0170b64"
+  },
+  "sourceNonAuthorReview": {
+    "path": "evidence/phase4/upgrade/local-api-credential-check-source-review.json",
+    "sha256": "0a0f94cc832fd69183a757334cd8ceda44bf9493db536cb326971230a76f8060"
+  },
+  "relevantFrozenSourceAndTestSha256": {
+    "src-tauri/src/agent_model.rs": "d1eb69c64b4862607d22cccb2429940382e4154ef606dbda6e4833101cd60055",
+    "src-tauri/src/lib.rs": "96ef0e4acb3ffbee8f21c42fb534be75397137686d10c8b702999a860c2f025a",
+    "src-tauri/src/protocol.rs": "b6c9d819a7ed5d56bef972451b697a59c5b93faa3da28483f6b5a19a0b119fcc",
+    "shared/ipc.ts": "76c91d85a4fe28d291cf9ea43bcfb3ee3b260f32a1777bb464b54af9f1831052",
+    "client/components/ModelSettings.vue": "bcb3a5e6c39a596a7edc0cde1f72f0195f8fede73306065488bcd672dc8e4958",
+    "client/stores/client.ts": "82622de7bbe66d900424703b8d621a1c00c729206edb6e6b62ba39ab91ee0d16",
+    "test/phase4/ui/local-api-credential-check.test.mjs": "778a2b159a4e4fa978767c1a38b0248edeb4b39592d9dbc3bfabeee35acd2748"
+  },
+  "allSevenRelevantHashesMatchFrozenSource": true,
+  "nativeAuthorTargets": {
+    "newUnique": 9,
+    "existingUnique": 3,
+    "uniqueTotal": 12,
+    "batches": 4,
+    "allFirstPassed": true,
+    "notOneTwelveTestRun": true
+  },
+  "uiAuthorTargets": {
+    "newUnique": 9,
+    "existingUnique": 2,
+    "uniqueTotal": 11,
+    "firstBatchPassed": 11,
+    "contextRecheck": 1,
+    "recheckNotAdditionalUnique": true,
+    "typecheckExitCode": 0,
+    "typecheckBeforeFinalStaticWordingAndAssertionOnly": true
+  },
+  "unchangedProductionHelpersAsReviewedByB": {
+    "infer": true,
+    "inferCodex": true,
+    "apiCredential": true,
+    "inferInnerAndParsers": true
+  },
+  "wholeModelRsUnchanged": {
+    "base": "0008672db9f123061d27039960135749096e58f3",
+    "path": "src-tauri/src/model.rs",
+    "sha256": "48f2a0a1c55bb19629411c6fb270b8cc59917e8e5acb558e0c31659685a3bf40"
+  },
+  "nodeBridgeSourceUnchangedFromBuild14": true,
+  "wholeNativeSourceUnchangedFromBuild14": false,
+  "lockedOfflineReleaseBuildPassed": true,
+  "signedNodeV8SQLiteProbePassed": true,
+  "signedCliFixedVersionProbePassed": true,
+  "newBuildCliVersionProcesses": 1,
+  "actualCredentialReadAcceptance": "not_run",
+  "historicalTestSuitesRerun": false,
+  "aggregationAttribution": "C writes this source mapping as UI implementation author. Root GUI/OS/backup facts and existing A/B reviews retain their original attribution; C performs no new runtime or independent implementation acceptance."
+}

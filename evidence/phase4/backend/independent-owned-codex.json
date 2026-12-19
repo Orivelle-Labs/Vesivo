@@ -1,0 +1,80 @@
+{
+  "schemaVersion": 1,
+  "scope": "independent-owned-codex-source-review",
+  "reviewer": "B upgrade/connection; non-author of A Codex implementation",
+  "reviewedCommit": "387965d3d4b2826733563ac2f227e425f190ce47",
+  "authorReceipt": {
+    "path": "evidence/phase4/native/owned-codex-profile.json",
+    "sha256": "2bdde43f27f5b17bd1a931871a79ad3640f0a94624b463dc7498276dfeb8c5d5"
+  },
+  "reviewedSourceSha256": {
+    "shared/ipc.ts": "8214b0b4ab9420b44a60c4b2be151293e60a08d3204fe7ca0a0314ad262d3e97",
+    "src-tauri/src/protocol.rs": "5dc49b4efc91f7cac2a5be31c378f4f4734655da63701503690293277c7f635b",
+    "src-tauri/src/agent_model.rs": "83fe3ed17cb1843d241a7b199b259601e20a71373f0f326ea287785dc2ab4170",
+    "src-tauri/src/codex.rs": "0beecaa26e942c239ee3f606b4dc9a7f3aed8ea9f7b21525eb4fec511c6e42fa",
+    "src-tauri/src/codex_installation.rs": "d758e347726acf8a13ff0ad39dc7a14f46ed0e5b789165f479b504396e3e26ab",
+    "src-tauri/src/codex_login.rs": "4e0fcc829f5a507ba1e789e1af85aa31bc713e6e504642b623f832b2ca9c94c4",
+    "src-tauri/src/codex_owned.rs": "f63ab5918280001602c192f521dcfac3211a8c609f435a109010508cecad3cdf",
+    "src-tauri/src/codex_process.rs": "a056f8746fc30ab793f5d8dac13df66d8f5a42a869da2a1d250b625fdb8180c4",
+    "src-tauri/src/codex_sandbox.rs": "1bc0d5e3b41668dc38b1327be496b69eeed1e99aedc5d530c17ac34e5f5e852b",
+    "src-tauri/src/codex_tests.rs": "c30821fe3f7d88dbc56ef7710f6f0fa64ab8b1616b3864ecb075eb0533c0de50",
+    "src-tauri/src/lib.rs": "7ed5c93c5815127bcbd3555d105dab615adef5239a6df8125fd269ab26f37ae9",
+    "src-tauri/src/model.rs": "def89a62ec8186e8f2581c537954c00fe5f4eaf41e9919c3d965030c243e4527",
+    "src-tauri/instructions/vesivo-codex-v1.md": "c6fb99a2852d7fb0826a2153be5c049e9892a3e8505d4fbe2d05f6299c7f4218"
+  },
+  "sourceFilesHashMatched": 13,
+  "retainedRunLogsHashMatched": 10,
+  "retainedFailureLogsHashMatched": 8,
+  "hashVerification": "Fixed Git source files matched author hashes; all ten run and eight retained OS-failure log files matched independently at review time",
+  "sourceChecks": [
+    "fixed external executable and SDK version retained; renderer cannot provide argv/env/path/token/URL",
+    "env_clear plus only owned HOME/CFFIXED_USER_HOME/CODEX_HOME/XDG/TMP/cwd, no deriving host config/credentials/instructions",
+    "Native reads bounded owned configuration and guarded SDK-created installation_id; auth body is not read by Native",
+    "highest File auth override and effective-layer/origin validation retained; unknown managed policy fails closed",
+    "builtin singleton source and compiled text SHA bound to inspection/save and model fingerprint; old saved profile rejects before opening old paths or spawning SDK",
+    "deny-default profile limits reads and services; system config returns ENOENT, host instructions/plugins/skills/histories and fork/extra exec blocked by OS",
+    "Native model operation gate serializes login starts; pending old login cannot be replaced; late attempt cannot open or close new window",
+    "complete requires SDK completed ID, subject/config checks and process/scratch cleanup; login alone creates neither proof nor ready model",
+    "cancel and clear wait for owned job cleanup; model.delete preserves owned login while explicit all-configuration cleanup removes owned auth only",
+    "fixed low, one dynamic-tool decision, reported usage, model/config/subject fingerprints and unknown/failure handling remain guarded"
+  ],
+  "findings": [
+    {
+      "id": "B-CX-01",
+      "severity": "minor_copy",
+      "file": "src-tauri/src/codex.rs",
+      "line": 551,
+      "description": "Initialized signed-out inspection still asks the user to log into official Codex, which can point to unrelated host login; should explicitly say Vesivo independent login",
+      "state": "closed_by_independent_read_of_narrow_copy_fix",
+      "fixCommit": "205e66302bc34719418148b1cb906371ddcc9785",
+      "fixedFileSha256": "07b03e2b5851c4a7e2871f55b9540c7b02a3868ca7939be956f91f5ef464536e",
+      "verification": "git show confirmed exactly one reason string changed to Vesivo independent ChatGPT login; no behavior test repeated"
+    }
+  ],
+  "newDeterminateSafetyBlockers": 0,
+  "integrationFollowUps": [
+    {
+      "owner": "coordinator",
+      "issue": "Existing graceful quit must wait for persistent Codex login process reap and report failure before exiting",
+      "state": "outside this fixed A review; later shutdown changes are not evaluated or claimed closed here"
+    },
+    {
+      "owner": "coordinator/A",
+      "issue": "Actual public DNS and official SDK startup/login/TLS under the deny-default Codex profile were not covered by A aggregate OS case",
+      "state": "actual_sdk_not_run; DNS compatibility not established"
+    }
+  ],
+  "verificationBoundary": {
+    "sourceAndHashReviewOnly": true,
+    "authorTestsRepeated": false,
+    "realCodexInvocations": 0,
+    "realModelOrFeishuCalls": 0,
+    "keychainOperations": 0,
+    "appLaunches": 0,
+    "networkOperations": 0,
+    "hostConfigAuthGlobalAgentsSkillsOrPrivateDatabaseBodiesRead": false,
+    "authorOsReceiptDoesNotProveSdkBehavior": true
+  },
+  "counting": "Author 25, later login 3 and fingerprint 1 overlap and are not summed; initial 54 pass/2 fail/1 ignored, zero-match compile and eight retained OS failures remain explicit. B did not rerun these collections.",
+  "acceptance": "Source review is not independent final signed artifact or real GUI/model/login acceptance"
+}

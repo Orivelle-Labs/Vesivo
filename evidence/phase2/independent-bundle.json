@@ -1,0 +1,29 @@
+{
+  "schemaVersion": 1,
+  "phase": 2,
+  "evidenceType": "static",
+  "checkedAt": "2026-11-23T09:45:03.250Z",
+  "observer": "independent-acceptance-agent",
+  "artifact": "Vesivo.app",
+  "worktree": "vesivo-phase2-client",
+  "sourceRevision": "3d46d4eb42d0ef4f5219a98741dbd2c85fb9e11a",
+  "buildStartedFrom": "3d46d4eb42d0ef4f5219a98741dbd2c85fb9e11a",
+  "launched": false,
+  "ok": true,
+  "nodeVersion": "v24.18.0",
+  "cliVersion": "1.0.100",
+  "resourceCount": 19,
+  "manifestDigest": "25b86f892c5879c0b6f5a22e2c7e2342ef54917e66c95f29059f8e9080f3b2ee",
+  "nativeBinarySha256": "d55155e51649949b62662b71cb5ae6e4fb8ecd997c5a9d44125bf4cf6760e166",
+  "bundledWorkerSourcesChecked": 11,
+  "bundledWorkerSourcesMatch": true,
+  "deliveryHasTestEnvironment": false,
+  "rootDeclaredDigestsMatch": true,
+  "architecture": "arm64",
+  "minimumSystemVersion": "15.0",
+  "errors": [],
+  "limitations": [
+    "Read-only bundle inspection; no application launch by this observer.",
+    "Does not prove Keychain, actual Feishu/model connection or native lifecycle."
+  ]
+}

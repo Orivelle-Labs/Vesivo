@@ -1,0 +1,31 @@
+{
+  "schemaVersion": 1,
+  "phase": 4,
+  "status": "historical_code_identity_verified_current_installation_not_checked",
+  "historicalObservedAt": "2026-11-26T07:58:53.143Z",
+  "verifiedAt": "2026-11-30T03:20:08.739Z",
+  "fixedSdkPath": "/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex",
+  "expectedSdkSha256": "3b6d00deea5fabc50ad34be1872b8e4ead1638d23c68fabb7837edc07f0cf1e0",
+  "expectedSize": 298723264,
+  "originalFileCheckOrdinal": 2,
+  "sourceReceipt": {
+    "path": ".local/phase4-acceptance/owned-build10-real-01/program-code-metadata-check.json",
+    "sha256": "2d1d2ea01146f17805dfe9440604bc0d815a065db5f0fdd46faa5c7692cf5df2"
+  },
+  "verification": {
+    "workspaceMetadataMatchesOriginalToolOutput": true,
+    "originalCallFixedSdkAndReceiptPaths": true,
+    "rootProof": {
+      "path": ".local/codex-startup-observation/verified-historical-sdk-identity.json",
+      "sha256": "8c2f2953a6a31d661f367a2d801614824c14b6e8df9c279760c3383a73837c8a"
+    }
+  },
+  "newInstalledSdkRead": false,
+  "newSdkProcesses": 0,
+  "newHostConfigurationOrAuthRead": false,
+  "runtimeVersionProven": false,
+  "currentBytesVerified": false,
+  "changedBytesMustStopBeforeStartup": true,
+  "detectedDigestMustNotReplaceExpectedDigest": true,
+  "actualStartupAuthorized": false
+}

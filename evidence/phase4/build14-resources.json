@@ -1,0 +1,43 @@
+{
+  "schemaVersion": 1,
+  "phase": 4,
+  "scopeId": "phase4-self-signed-20261125",
+  "version": "1.0.0",
+  "buildNumber": "14",
+  "sourceCommit": "6eb5e7452583183f9c77bd80f6f512d110cafb84",
+  "sourceTree": "358179646b69ef2a4074c97048d74f397b441f8b",
+  "nativeSha256": "2f296556fbc57fd27d8e042daf247fb669e23d6217fbe12979b7808f0b9faa44",
+  "manifestSha256": "72833f273cf9a93c20a4822cd4708e3388ed066e577f422a802efcb9ece6ca2c",
+  "dmgSha256": "057595bd2af5c0d8b4212a70b3bdea39f2d8dc3f56be7d9949dc5fe2637031fd",
+  "actual": true,
+  "simulated": false,
+  "artifact": {
+    "path": ".local/phase4-self-signed/candidate-15/artifact.json",
+    "sha256": "f25ce43f19be5b88fa64b159e5f16d53a740fd12d1491044a4c8df7722be33c5"
+  },
+  "caseId": "resources",
+  "status": "passed",
+  "sources": [
+    "signed_native"
+  ],
+  "scope": "Installed14 Native and trusted worker actually started on the same owned data; About14/paused/off/6cancel and idle windows/normalQ observed. No remote or credential acceptance claimed.",
+  "gui": {
+    "path": ".local/phase4-acceptance/owned-build14-upgrade/gui-observations.json",
+    "sha256": "8a0f8270c244d21877f544e5f5a68ce1dd21ee2a8f91785cc4e4af0ac3593d10"
+  },
+  "launch": {
+    "path": ".local/phase4-acceptance/owned-build14-upgrade/normal-launch.json",
+    "sha256": "636bcc0325950dcfa7fe69f230edca7e102f2c4f4e993933a99b5191e1ad8a5e"
+  },
+  "quit": {
+    "path": ".local/phase4-acceptance/owned-build14-upgrade/normal-quit.json",
+    "sha256": "135d9f6e87bda6c4e54236ddd5dd00727a4d9b332937673c1c1e36fea83117eb"
+  },
+  "nativeCountAtLaunch": 1,
+  "workerCountAtLaunch": 1,
+  "manifestResourceCount": 27,
+  "workerSourceCount": 18,
+  "newAuthFlows": 0,
+  "newIdentity": 0,
+  "newModels": 0
+}

@@ -1,0 +1,142 @@
+{
+  "schemaVersion": 1,
+  "phase": 4,
+  "status": "passed",
+  "buildNumber": "27",
+  "sourceCommit": "8dccd94ce0bcc128fede25f6bbb960d2c0fc1b9f",
+  "sourceTree": "ffc5e97f2538534055692a6c1d5cae7ebd45311e",
+  "nativeSha256": "a500fa07a468f3e6359b416e8ddd2ba6a3c6cd80fc0c297add05f0944b7aa250",
+  "dmgSha256": "61c9d6cbc0059981056221c6d5985d2cdf8853460f659a3d9f07045075f3922a",
+  "authentication": {
+    "source": "local-codex-auth",
+    "readOnly": true,
+    "profile": "vesivo-isolated-local-auth-v1",
+    "sdkVersion": "0.171.0-alpha.13.2",
+    "hostConfigurationAndInstructionsUsed": false,
+    "hostAuthenticationWrites": 0,
+    "hostRefreshTokenUse": 0,
+    "ownerOAuth": 0,
+    "publicCaSha256": "30b7a0242d363aa77faa2b2bb71f802c7890765e3350f8a566c4fccf4b7ad4f2",
+    "originalSandboxAndNativeGuardPreserved": true
+  },
+  "realScope": {
+    "chat": "机器人测试",
+    "savedFeishuRestores": 1,
+    "identityChecks": 2,
+    "windows": 1,
+    "pages": 1,
+    "messages": 0,
+    "lookbackMs": 26139,
+    "unusedPreparationGrantsRevoked": 1,
+    "models": 2,
+    "memoryTools": 1,
+    "externalWrites": 0
+  },
+  "toolLoop": {
+    "passed": true,
+    "persistedSecondInputIncludesActualScopedToolReceipt": true,
+    "finalOutputQuotesActualMemory": true,
+    "oneMemorySearchThenSecondModelRound": true,
+    "taskTerminalStatusBeforeCleanup": "waiting_information",
+    "syntheticTaskCancelled": true
+  },
+  "usage": {
+    "rounds": [
+      {
+        "totalTokens": 1623,
+        "promptTokens": 1598,
+        "completionTokens": 25
+      },
+      {
+        "totalTokens": 1926,
+        "promptTokens": 1887,
+        "completionTokens": 39
+      }
+    ],
+    "totalTokens": 3549,
+    "promptTokens": 3485,
+    "completionTokens": 64,
+    "allUsageComplete": true,
+    "newUnknownFrozenTokens": 0
+  },
+  "cumulative": {
+    "models": 18,
+    "modelCeiling": 18,
+    "productionModels": 14,
+    "independentModels": 4,
+    "knownTokens": 9859,
+    "unknownFrozenTokens": 135166,
+    "aggregateTokenStopConsumed": 145025,
+    "globalTokenStop": 163840,
+    "feishuFlows": 23,
+    "feishuCeiling": 28,
+    "identity": 41,
+    "identityCeiling": 41
+  },
+  "dataSafety": {
+    "oldTwelveModelRowsExact": true,
+    "oldThirteenTaskRowsExact": true,
+    "nativeSevenTablesExactDuringModels": true,
+    "sameAccount": true,
+    "oldUnknownFrozenRetained": true,
+    "inactiveApiCredentialMetadataUnchangedThroughCodexSave": true,
+    "privateColdBackupVerified": true
+  },
+  "cleanup": {
+    "globalPaused": true,
+    "agentEnabled": false,
+    "policyRevoked": true,
+    "allReadGrantsRevoked": true,
+    "conversationSelected": false,
+    "conversationDecision": "revoked",
+    "ownProcessesVerified": true,
+    "normalGuiQuit": true,
+    "installedNativeWorkerCliProcesses": 0,
+    "ownCodexSdkProcesses": 0,
+    "coldThreeDatabaseRowsExact": true,
+    "ownedSdkAuthFileAbsent": true
+  },
+  "evidence": {
+    "before": {
+      "path": ".local/phase4-acceptance/owned-build27-codex/actual-before-model.json",
+      "sha256": "86a62cc954450b19e1ebc83875bf2b03bff5368b7d284eb3eca273e19254ee62"
+    },
+    "during": {
+      "path": ".local/phase4-acceptance/owned-build27-codex/model-observation-01.json",
+      "sha256": "08bd6e8153cd86389679bd56aa71cf061d5434c9479f1b4c173c5b07d6e69dc8"
+    },
+    "after": {
+      "path": ".local/phase4-acceptance/owned-build27-codex/after-scope-cleanup.json",
+      "sha256": "3a16269401c5fa6b60aa3a145b66253bd6ec280d901b67baf1cfe24841624a9c"
+    },
+    "normalQuit": {
+      "path": ".local/phase4-acceptance/owned-build27-codex/normal-quit.json",
+      "sha256": "1ed33640bee128a453d1ad3e9121736512ed1683ac0424d02316e799aab433cf"
+    },
+    "coldAfter": {
+      "path": ".local/phase4-acceptance/owned-build27-codex/after-normal-quit.json",
+      "sha256": "2ebab30131f5c5aea821cda7791037d2d6090ddc3aa548fe63e75a3f68d7f1a6"
+    },
+    "coldBackup": {
+      "path": ".local/phase4-acceptance/owned-build27-codex/cold-backup.json",
+      "sha256": "01a35c6361ad429c3818a40a572b27388cd2529147f954a8b3a1dd632bc765c0"
+    }
+  },
+  "independentSourceReviewSha256": "12a826ac7f42f61d2388357bc8b753be9306668c5d7c9618ca527120ba14ce97",
+  "independentArtifactReviewSha256": "7a8f6c77836560a1576c9ddd4266bf4492d6e4cfebe3d71ff65fb8c1cc0a3e83",
+  "publiclyReleased": false,
+  "wholePhaseComplete": false,
+  "savedEvidenceReviewSha256": "8014540f7c93d5f603265d45cc591b5a9f940ec4613bf092df194a1078c12273",
+  "scopeId": "phase4-self-signed-20261125",
+  "caseId": "codex_real",
+  "actual": true,
+  "simulated": false,
+  "sources": [
+    "real_model",
+    "signed_native"
+  ],
+  "version": "1.0.0",
+  "architecture": "arm64",
+  "manifestSha256": "fbaf3103e1e1ec3bc1dc900083f2820f83bef2b1641c7c55bb46d9dc09ef74b4",
+  "closeoutSavedReviewSha256": "a17d70ca56c918e216f582bd605be13654fb2475c8c080ea3e51402780606726"
+}

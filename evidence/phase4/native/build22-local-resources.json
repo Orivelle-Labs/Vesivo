@@ -1,0 +1,95 @@
+{
+  "schemaVersion": 1,
+  "phase": 4,
+  "scopeId": "phase4-self-signed-20261125",
+  "caseId": "resources",
+  "status": "passed",
+  "actual": true,
+  "simulated": false,
+  "sources": [
+    "signed_native"
+  ],
+  "version": "1.0.0",
+  "buildNumber": "22",
+  "sourceCommit": "26ed4d26551cd091cf8edcf0443b6e143d854fc9",
+  "sourceTree": "18198fa7c66a015c494cec95f0480822f28b86ca",
+  "nativeSha256": "b0e3e6f5af3dedbcfa48d65b5fd57d0f965db4dc32e280282bd1d5841d741453",
+  "manifestSha256": "5d35909ea582ca1d6d4e011dc6c46ee56c6cc2d4227f967a886227f5b9036e85",
+  "dmgSha256": "09aa199ca887a0d7a23f916bfa1131f5fa0bf39d1cbf229c982a7049eebd0aca",
+  "at": "2026-11-27T17:12:32.352Z",
+  "observedBy": "Root",
+  "independentRuntimeReview": false,
+  "scope": "Controlled existing-user local signed-bundle resource execution only; not API, clean-user, representative credential upgrade or whole lifecycle acceptance.",
+  "observed": {
+    "exactFrozenSignedDmgInstalled": true,
+    "strictStageAndAtomicReplacement": true,
+    "oldBuild21Preserved": true,
+    "dataByteInventoryUnchangedDuringInstall": true,
+    "containerUnmountConfirmed": true,
+    "ownedNativeObserved": 1,
+    "ownedWorkerObserved": 1,
+    "ownedParentGroupAndDataBinding": true,
+    "renderedBuild22AndSavedModel": true,
+    "existingSavedFeishuRestoreThroughBundledCli": true,
+    "boundedReadThroughBundledCliCompleted": true,
+    "readWindows": 1,
+    "readPages": 1,
+    "readMessages": 0,
+    "defaultProfileNotUsed": true,
+    "normalQuitOwnedProcesses": 0,
+    "appExitCodeUnknown": true
+  },
+  "sourceObservation": {
+    "path": ".local/phase4-acceptance/owned-build22-product-api-01/root-observation-supplement.json",
+    "sha256": "d4c4a36883d026c805a3922878feebe89fa06b011a23f2f55dc38eff68d5580f"
+  },
+  "privateOwningEvidence": [
+    {
+      "path": ".local/phase4-acceptance/owned-build22-upgrade/upgrade/installed.json",
+      "sha256": "b98e599f6ec4fa6e26104c0bba2323149c413cc302a0fb3f867e7308e18f428b"
+    },
+    {
+      "path": ".local/phase4-acceptance/owned-build22-product-api-01/normal-launch.json",
+      "sha256": "0e15b854b1cca5dea6cc8a2d3b91d0a1dd0e06d84e03132296403ffb089b95bc"
+    },
+    {
+      "path": ".local/phase4-acceptance/owned-build22-product-api-01/data-path-binding.json",
+      "sha256": "eb96f8777396f6c13060eae6e760f6e20bd0f099a6adc73e6110b57ab342934f"
+    },
+    {
+      "path": ".local/phase4-acceptance/owned-build22-product-api-01/startup.json",
+      "sha256": "e81f3bb30ea04ad8e09989125b430affe85d810342165f529574a42a33d6f45c"
+    },
+    {
+      "path": ".local/phase4-acceptance/owned-build22-product-api-01/restore.json",
+      "sha256": "79bcdd5dacc2c27fabe642d83b9e0f3cd9dd18642fa1461b5ecabb0bdbd66a38"
+    },
+    {
+      "path": ".local/phase4-acceptance/owned-build22-product-api-01/window-result.json",
+      "sha256": "6709c2cf88222a10a1e26fa14f7172374eda070a182f1352ec4541b547f07786"
+    },
+    {
+      "path": ".local/phase4-acceptance/owned-build22-product-api-01/normal-quit.json",
+      "sha256": "b3bdc03999b8f116db8729ea605f34952082f84f066e7f4ee7fe6f761dc7bac8"
+    }
+  ],
+  "publicResultPath": "evidence/phase4/build22-api-result.json",
+  "boundaries": {
+    "controlledExistingUserOnly": true,
+    "strictReadStartGapMs": 49952,
+    "strictOneMinuteReadTimingPassed": true,
+    "actualModelAttemptOccurredButInterruptedUnknown": true,
+    "completeNativeApiToolLoopPassed": false,
+    "cleanUserInstallationPassed": false,
+    "fullRepresentative03CredentialUpgradePassed": false,
+    "fullLifecycleOrSleepPassed": false,
+    "keychainOrHttpCauseProven": false,
+    "sourceAndStaticArtifactReviewsRetainOriginalAttribution": true,
+    "cDidNotExecuteResourcesOrReadProductData": true,
+    "rawOwningEvidenceNotReadByC": true
+  },
+  "timeRef": {
+    "path": ".local/phase4-acceptance/owned-build22-product-api-01/root-timing-supplement.json",
+    "sha256": "c1cb558d4ae7755d92daa02675317da38053532ab47294f1fb62c0205efc5ae2"
+  }
+}

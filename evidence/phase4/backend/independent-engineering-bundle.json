@@ -1,0 +1,53 @@
+{
+  "schemaVersion": 1,
+  "phase": 4,
+  "evidenceType": "independent_static_engineering_only",
+  "recordedAt": "2026-11-24T12:17:10.660Z",
+  "reviewer": "upgrade_connection_agent_B",
+  "sourceCommit": "4c971a71bb5a25cbbbe90b08802a84557f9dff4c",
+  "worktree": "vesivo-phase4-release",
+  "appPath": ".local/phase4-engineering/remapped/Vesivo.app",
+  "receiptPath": ".local/phase4-engineering/remapped/bundle-inspection.json",
+  "fileCount": 33,
+  "resourceCount": 27,
+  "workerSourcesCompared": 18,
+  "manifestProtocol": {
+    "schemaVersion": 2,
+    "phase": 3
+  },
+  "nativeSha256": "e266df478dc725181d63f5cb2a63b58fd801a9471b41a05d24f16430c6408c1b",
+  "manifestSha256": "ed90eeac90bea778d1effb6bb14d20f96463b1fdcef150659b6ca1f6189858ed",
+  "noticesSha256": "7ee5399b8bab900093df1bb0806cd6521b15b9ba4259fa36506571313fd3d7f4",
+  "noticesBytes": 3142504,
+  "oldNativeSha256": "fa2d17dbeabbe2a52da6c5b96095a926115047b71c07bd5311ba94ccb1ab625d",
+  "changedFromRetainedFirstPackage": [
+    "Contents/MacOS/vesivo"
+  ],
+  "otherUnchangedFiles": 32,
+  "architecture": "arm64",
+  "minimumBuildVersion": "15.0.0",
+  "minimumDeclaredSystemVersion": "15.0",
+  "systemOnlyDylibs": true,
+  "rpaths": [],
+  "cmsSignatureSlotPresent": false,
+  "privacyMarkersPresent": {
+    "currentBuildRoot": false,
+    "usersPathMarker": false,
+    "localhost1428": false,
+    "loopback1428": false
+  },
+  "blockingOpenForStaticEngineeringScope": 0,
+  "formalDeveloperIdValidated": false,
+  "appLaunched": false,
+  "bundledNodeCliSdkLaunched": false,
+  "keychainAccessed": false,
+  "actualModelOrFeishuCalled": false,
+  "realMacos15OrSleepEvidence": false,
+  "boundary": "Static unsigned engineering correspondence only; not a signed/notarized/distributable release candidate. Prior worker subset belongs to identical packaged worker/Node/CLI bytes and was not rerun by this reviewer.",
+  "retainedInitialPrivacyMarkersPresent": {
+    "currentBuildRoot": true,
+    "usersPathMarker": true,
+    "localhost1428": true,
+    "loopback1428": false
+  }
+}

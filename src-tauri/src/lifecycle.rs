@@ -1,0 +1,801 @@
+use crate::{
+    HostState, Services, graceful_quit,
+    protocol::{NativeError, NativeResult},
+};
+use serde_json::json;
+use std::sync::atomic::Ordering;
+use tauri::{
+    Manager,
+    menu::{CheckMenuItem, Menu, MenuItem},
+    tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
+};
+
+pub struct PauseMenu(CheckMenuItem<tauri::Wry>);
+pub fn set_tray_paused(app: &tauri::AppHandle, paused: bool) {
+    if let Some(menu) = app.try_state::<PauseMenu>() {
+        let _ = menu.0.set_checked(paused);
+    }
+    if let Some(tray) = app.tray_by_id("vesivo") {
+        let _ = tray.set_tooltip(Some(if paused {
+            "Vesivo · 已全部停止"
+        } else {
+            "Vesivo · 代理活动就绪"
+        }));
+    }
+}
+
+pub fn show_window(app: &tauri::AppHandle) {
+    if let Some(w) = app.get_webview_window("main") {
+        let _ = w.show();
+        let _ = w.unminimize();
+        let _ = w.set_focus();
+    }
+}
+pub fn setup_tray(app: &tauri::AppHandle) -> tauri::Result<()> {
+    let show = MenuItem::with_id(app, "show", "打开 Vesivo", true, None::<&str>)?;
+    let pause = CheckMenuItem::with_id(app, "pause", "全部停止", true, true, None::<&str>)?;
+    let quit = MenuItem::with_id(app, "quit", "退出 Vesivo", true, Some("CmdOrCtrl+Q"))?;
+    let menu = Menu::with_items(app, &[&show, &pause, &quit])?;
+    app.manage(PauseMenu(pause));
+    TrayIconBuilder::with_id("vesivo")
+        .icon(tauri::include_image!("icons/tray-template@2x.png"))
+        .icon_as_template(true)
+        .tooltip("Vesivo · 个人代理")
+        .menu(&menu)
+        .show_menu_on_left_click(false)
+        .on_menu_event(|app, event| match event.id().as_ref() {
+            "show" => show_window(app),
+            "quit" => graceful_quit(app.clone()),
+            "pause" => {
+                let state = app.state::<HostState>();
+                if let Some(s) = state.services.clone() {
+                    std::thread::spawn(move || {
+                        let paused = !s.paused.load(Ordering::SeqCst);
+                        if paused {
+                            s.model.cancel_all();
+                        }
+                        let revision = s.worker.revision.load(Ordering::SeqCst);
+                        let _ = s.worker.internal(
+                            "runtime.pause",
+                            json!({"paused":paused}),
+                            Some(revision),
+                        );
+                    });
+                }
+            }
+            _ => {}
+        })
+        .on_tray_icon_event(|tray, event| {
+            if matches!(
+                event,
+                TrayIconEvent::Click {
+                    button: MouseButton::Left,
+                    button_state: MouseButtonState::Up,
+                    ..
+                }
+            ) {
+                show_window(tray.app_handle());
+            }
+        })
+        .build(app)?;
+    if let Some(s) = &app.state::<HostState>().services {
+        set_tray_paused(app, s.paused.load(Ordering::SeqCst));
+    }
+    Ok(())
+}
+
+pub fn validate_official_url(input: &str) -> NativeResult<url::Url> {
+    let u = url::Url::parse(input)
+        .map_err(|_| NativeError::new("permission", "授权链接未通过飞书官方来源校验。"))?;
+    let allowed = match u.host_str() {
+        Some("open.feishu.cn") => u.path() == "/page/cli",
+        Some("accounts.feishu.cn") => u.path().starts_with("/oauth/"),
+        _ => false,
+    };
+    if !allowed
+        || u.scheme() != "https"
+        || !u.username().is_empty()
+        || u.password().is_some()
+        || u.port().is_some()
+        || u.fragment().is_some()
+    {
+        return Err(NativeError::new(
+            "permission",
+            "授权链接未通过飞书官方来源校验，已停止打开。",
+        ));
+    }
+    Ok(u)
+}
+// Configuration and personal OAuth share a window label and may share the
+// same preparation attempt. Only the exact session and step can reuse a page.
+#[derive(PartialEq, Eq)]
+pub(crate) enum FeishuPage {
+    Setup(String),
+    Login(String),
+}
+impl FeishuPage {
+    pub(crate) fn from_snapshot(snapshot: &serde_json::Value) -> Option<Self> {
+        let c = &snapshot["connection"];
+        let session = c["sessionId"].as_str().filter(|s| !s.is_empty())?;
+        if c["canOpenBrowser"] != true {
+            return None;
+        }
+        match (c["configState"].as_str()?, c["oauthState"].as_str()?) {
+            ("preparing", "waiting_browser") => Some(Self::Setup(session.into())),
+            ("ready", "waiting_browser" | "polling") => Some(Self::Login(session.into())),
+            _ => None,
+        }
+    }
+}
+
+// The caller owns the connection gate. Recheck the worker's newest snapshot
+// here so a delayed teardown cannot destroy a newer window with the same label.
+fn close_obsolete_feishu_page(app: &tauri::AppHandle, s: &Services) -> NativeResult<()> {
+    let current = s.worker.current_feishu_page();
+    let obsolete = {
+        let open = s.feishu_window.lock().unwrap_or_else(|e| e.into_inner());
+        open.is_some() && *open != current
+    };
+    if obsolete {
+        let visible = app
+            .get_webview_window(OfficialAuthPurpose::Feishu.label())
+            .is_some();
+        close_isolated_auth(app, OfficialAuthPurpose::Feishu)?;
+        if visible && current.is_none() {
+            show_window(app);
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn observe_feishu_page(app: &tauri::AppHandle, snapshot: &serde_json::Value) {
+    let Some(state) = app.try_state::<HostState>() else {
+        return;
+    };
+    let Some(s) = &state.services else { return };
+    {
+        let open = s.feishu_window.lock().unwrap_or_else(|e| e.into_inner());
+        if open.is_none() || *open == FeishuPage::from_snapshot(snapshot) {
+            return;
+        }
+    }
+    // Worker stdout must remain free to deliver the reply that releases gate.
+    let app = app.clone();
+    let s = s.clone();
+    tauri::async_runtime::spawn(async move {
+        let _guard = s.gate.lock().await;
+        if !app.state::<HostState>().quit.exiting() {
+            let _ = close_obsolete_feishu_page(&app, &s);
+        }
+    });
+}
+
+pub(crate) fn open_feishu_page(
+    app: &tauri::AppHandle,
+    s: &Services,
+    url: &str,
+    snapshot: &serde_json::Value,
+) -> NativeResult<()> {
+    close_obsolete_feishu_page(app, s)?;
+    let page = FeishuPage::from_snapshot(snapshot);
+    {
+        let mut open = s.feishu_window.lock().unwrap_or_else(|e| e.into_inner());
+        if page.is_none() || page != s.worker.current_feishu_page() {
+            return Err(NativeError::new(
+                "conflict",
+                "飞书授权步骤已变化，请核对当前进度。",
+            ));
+        }
+        *open = page;
+    }
+    open_isolated_official_url(app, url, OfficialAuthPurpose::Feishu)
+}
+
+#[derive(Clone, Copy)]
+pub enum OfficialAuthPurpose {
+    Feishu,
+    Codex,
+}
+impl OfficialAuthPurpose {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Feishu => "vesivo-auth-feishu",
+            Self::Codex => "vesivo-auth-codex",
+        }
+    }
+    fn title(self) -> &'static str {
+        match self {
+            Self::Feishu => "Vesivo · 飞书独立授权",
+            Self::Codex => "Vesivo · Codex 独立登录",
+        }
+    }
+}
+fn clean_https(url: &url::Url) -> bool {
+    url.scheme() == "https"
+        && url.username().is_empty()
+        && url.password().is_none()
+        && url.port().is_none()
+}
+fn codex_callback(url: &url::Url) -> bool {
+    url.scheme() == "http"
+        && url.host_str() == Some("127.0.0.1")
+        && matches!(url.port(), Some(1455 | 1457))
+        && url.username().is_empty()
+        && url.password().is_none()
+        && matches!(url.path(), "/auth/callback" | "/success")
+        && url.fragment().is_none()
+}
+fn validate_auth_start(input: &str, purpose: OfficialAuthPurpose) -> NativeResult<url::Url> {
+    if matches!(purpose, OfficialAuthPurpose::Feishu) {
+        return validate_official_url(input);
+    }
+    let denied = || NativeError::new("permission", "独立登录链接未通过官方来源校验。");
+    let url = url::Url::parse(input).map_err(|_| denied())?;
+    if !clean_https(&url)
+        || url.host_str() != Some("auth.openai.com")
+        || url.path() != "/oauth/authorize"
+        || url.fragment().is_some()
+    {
+        return Err(denied());
+    }
+    let redirects: Vec<_> = url
+        .query_pairs()
+        .filter(|(key, _)| key == "redirect_uri")
+        .collect();
+    if redirects.len() != 1
+        || !url::Url::parse(&redirects[0].1).is_ok_and(|redirect| {
+            codex_callback(&redirect)
+                && redirect.path() == "/auth/callback"
+                && redirect.query().is_none()
+        })
+    {
+        return Err(denied());
+    }
+    Ok(url)
+}
+// Feishu uses this intermediary before showing the unified account login.
+// Allow the login hop only, never the general-purpose link service.
+fn feishu_login_redirect(url: &url::Url) -> bool {
+    if url.path() != "/link/safety" || url.fragment().is_some() {
+        return false;
+    }
+    let mut targets = url
+        .query_pairs()
+        .filter(|(key, _)| key.eq_ignore_ascii_case("target"));
+    let Some((key, target)) = targets.next() else {
+        return false;
+    };
+    if key != "target" || targets.next().is_some() {
+        return false;
+    }
+    url::Url::parse(&target).is_ok_and(|destination| {
+        clean_https(&destination)
+            && destination.host_str() == Some("accounts.doubao.com")
+            && destination.path() == "/flow-account/oauth/authorize/"
+            && destination.fragment().is_none()
+    })
+}
+fn auth_navigation_allowed(
+    url: &url::Url,
+    purpose: OfficialAuthPurpose,
+    callback_port: Option<u16>,
+) -> bool {
+    if matches!(purpose, OfficialAuthPurpose::Codex)
+        && callback_port.is_some()
+        && url.port() == callback_port
+        && codex_callback(url)
+    {
+        return true;
+    }
+    if !clean_https(url) {
+        return false;
+    }
+    match purpose {
+        OfficialAuthPurpose::Feishu if url.host_str() == Some("security.feishu.cn") => {
+            feishu_login_redirect(url)
+        }
+        OfficialAuthPurpose::Feishu => matches!(
+            url.host_str(),
+            Some(
+                "open.feishu.cn"
+                    | "accounts.feishu.cn"
+                    | "passport.feishu.cn"
+                    | "login.feishu.cn"
+                    | "accounts.doubao.com"
+                    | "www.feishu.cn"
+            )
+        ),
+        OfficialAuthPurpose::Codex => url.host_str() == Some("auth.openai.com"),
+    }
+}
+/// Only call for the current native-owned authorization attempt. No URL is
+/// accepted from the renderer and the remote window has no product IPC access.
+/// Pinned Wry 0.57.3 selects a fresh nonPersistent WKWebsiteDataStore for
+/// incognito=true; no existing browser profile or shared WebView config is used.
+pub fn open_isolated_official_url(
+    app: &tauri::AppHandle,
+    input: &str,
+    purpose: OfficialAuthPurpose,
+) -> NativeResult<()> {
+    let url = validate_auth_start(input, purpose)?;
+    let callback_port = url
+        .query_pairs()
+        .find(|(key, _)| key == "redirect_uri")
+        .and_then(|(_, redirect)| url::Url::parse(&redirect).ok())
+        .and_then(|redirect| redirect.port());
+    let existing_window = app.get_webview_window(purpose.label());
+    let feishu = if matches!(purpose, OfficialAuthPurpose::Feishu) {
+        let state = app.state::<HostState>();
+        let worker = state
+            .services
+            .as_ref()
+            .map(|services| &services.worker)
+            .ok_or_else(|| NativeError::new("process", "独立授权准备无法确认，连接未继续。"))?;
+        Some((
+            std::sync::Arc::downgrade(worker),
+            worker.auth_navigation_window(existing_window.is_some())?,
+        ))
+    } else {
+        None
+    };
+    if let Some(window) = existing_window {
+        window
+            .show()
+            .and_then(|_| window.set_focus())
+            .map_err(|_| NativeError::new("process", "独立授权窗口无法显示，请取消后重试。"))?;
+        return Ok(());
+    }
+    let on_navigation = app.clone();
+    let navigation_binding = feishu.clone();
+    let built =
+        tauri::WebviewWindowBuilder::new(app, purpose.label(), tauri::WebviewUrl::External(url))
+            .title(purpose.title())
+            .inner_size(940.0, 720.0)
+            .incognito(true)
+            .browser_extensions_enabled(false)
+            .devtools(false)
+            .allow_link_preview(false)
+            .on_navigation(move |url| {
+                let allowed = auth_navigation_allowed(url, purpose, callback_port);
+                if !allowed {
+                    // Ignore late callbacks from an earlier authorization window.
+                    let current = navigation_binding
+                        .as_ref()
+                        .is_none_or(|(worker, generation)| {
+                            worker
+                                .upgrade()
+                                .is_some_and(|worker| worker.auth_navigation_current(generation))
+                        });
+                    if current
+                        && let Some(window) = on_navigation.get_webview_window(purpose.label())
+                    {
+                        let _ = window.set_title("Vesivo · 已阻止未支持的授权跳转，请取消本次连接");
+                    }
+                }
+                allowed
+            })
+            .on_new_window(|_, _| tauri::webview::NewWindowResponse::Deny)
+            .on_download(|_, _| false)
+            .on_permission_request(|_, _| tauri::webview::PermissionResponse::Deny)
+            .build();
+    let window = match built {
+        Ok(window) => window,
+        Err(_) => {
+            if let Some((worker, generation)) = &feishu
+                && let Some(worker) = worker.upgrade()
+            {
+                worker.close_auth_navigation(Some(generation));
+            }
+            return Err(NativeError::new(
+                "unsupported",
+                "独立授权窗口未能建立，连接未继续。",
+            ));
+        }
+    };
+    if let Some((worker, generation)) = feishu {
+        window.on_window_event(move |event| {
+            if matches!(
+                event,
+                tauri::WindowEvent::CloseRequested { .. } | tauri::WindowEvent::Destroyed
+            ) && let Some(worker) = worker.upgrade()
+            {
+                worker.close_auth_navigation(Some(&generation));
+            }
+        });
+    }
+    Ok(())
+}
+pub fn close_isolated_auth(
+    app: &tauri::AppHandle,
+    purpose: OfficialAuthPurpose,
+) -> NativeResult<()> {
+    if matches!(purpose, OfficialAuthPurpose::Feishu)
+        && let Some(state) = app.try_state::<HostState>()
+        && let Some(services) = &state.services
+    {
+        // Disable callbacks before the asynchronous destruction begins. The
+        // current attempt's classifications remain readable after cancellation.
+        services.worker.close_auth_navigation(None);
+    }
+    if let Some(window) = app.get_webview_window(purpose.label()) {
+        window.destroy().map_err(|_| {
+            NativeError::new("process", "独立授权窗口尚未关闭，请先关闭窗口再继续。")
+        })?;
+        // Destroy is dispatched to the UI loop. Do not acknowledge cleanup or
+        // let a later attempt reuse this label until the window is removed.
+        let until = std::time::Instant::now() + std::time::Duration::from_millis(750);
+        while app.get_webview_window(purpose.label()).is_some() {
+            if std::time::Instant::now() >= until {
+                return Err(NativeError::new(
+                    "process",
+                    "独立授权窗口关闭尚未确认，请稍后重试。",
+                ));
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+    }
+    if matches!(purpose, OfficialAuthPurpose::Feishu)
+        && let Some(state) = app.try_state::<HostState>()
+        && let Some(s) = &state.services
+    {
+        *s.feishu_window.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    }
+    Ok(())
+}
+pub fn close_all_isolated_auth(app: &tauri::AppHandle) -> NativeResult<()> {
+    // Attempt both even when the first fails; never leave the other purpose's
+    // temporary session alive merely because cleanup reported one error.
+    let feishu = close_isolated_auth(app, OfficialAuthPurpose::Feishu);
+    let codex = close_isolated_auth(app, OfficialAuthPurpose::Codex);
+    feishu.and(codex)
+}
+
+#[cfg(target_os = "macos")]
+pub fn register_power_notifications(s: &Services) {
+    use block2::RcBlock;
+    use objc2_app_kit::{
+        NSWorkspace, NSWorkspaceDidWakeNotification, NSWorkspaceWillSleepNotification,
+    };
+    use objc2_foundation::NSNotification;
+    use std::ptr::NonNull;
+    let center = NSWorkspace::sharedWorkspace().notificationCenter();
+    let (tx, rx) = std::sync::mpsc::channel();
+    let worker = std::sync::Arc::downgrade(&s.worker);
+    std::thread::spawn(move || {
+        while let Ok(sleep) = rx.recv() {
+            if let Some(worker) = worker.upgrade() {
+                let _ = worker.internal(
+                    if sleep {
+                        "runtime.sleep"
+                    } else {
+                        "runtime.wake"
+                    },
+                    json!({}),
+                    None,
+                );
+            } else {
+                break;
+            }
+        }
+    });
+    for (sleep, name) in [
+        (true, unsafe { NSWorkspaceWillSleepNotification }),
+        (false, unsafe { NSWorkspaceDidWakeNotification }),
+    ] {
+        let tx = tx.clone();
+        let sleeping = s.sleeping.clone();
+        let model = s.model.clone();
+        let block = RcBlock::new(move |_notification: NonNull<NSNotification>| {
+            sleeping.store(sleep, Ordering::SeqCst);
+            if sleep {
+                model.cancel_all();
+            }
+            let _ = tx.send(sleep);
+        });
+        // Notification center retains the block and observer for this process lifetime.
+        // It captures only a Weak worker. No daemon or launch item is registered.
+        let observer = unsafe {
+            center.addObserverForName_object_queue_usingBlock(Some(name), None, None, &block)
+        };
+        std::mem::forget(observer);
+    }
+}
+#[cfg(not(target_os = "macos"))]
+pub fn register_power_notifications(_: &Services) {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn feishu_setup_and_login_do_not_share_a_window_or_finish_on_poll_start() {
+        let page = |session: &str, config: &str, oauth: &str, available: bool| {
+            FeishuPage::from_snapshot(&json!({"connection":{
+                "sessionId":session, "configState":config, "oauthState":oauth, "canOpenBrowser":available
+            }}))
+        };
+        let setup = page("first", "preparing", "waiting_browser", true);
+        let login = page("first", "ready", "waiting_browser", true);
+        assert!(setup.is_some() && login.is_some() && setup != login);
+        assert!(page("first", "remote_created_local_pending", "polling", false).is_none());
+        assert!(page("first", "ready", "polling", false).is_none());
+        assert!(page("first", "ready", "polling", true) == login);
+        assert!(page("second", "ready", "waiting_browser", true) != login);
+        assert!(page("", "ready", "waiting_browser", true).is_none());
+        for terminal in [
+            "complete",
+            "partial",
+            "expired",
+            "declined_by_owner",
+            "cancelled",
+            "network_error",
+        ] {
+            assert!(page("first", "ready", terminal, true).is_none());
+        }
+    }
+
+    #[test]
+    fn feishu_login_redirect_only_allows_the_unified_login_hop() {
+        let mut hop = url::Url::parse("https://security.feishu.cn/link/safety").unwrap();
+        hop.query_pairs_mut()
+            .append_pair("target", "https://accounts.doubao.com/flow-account/oauth/authorize/?biz_name=feishu&prompt=none")
+            .append_pair("scene", "passport");
+        assert!(auth_navigation_allowed(
+            &hop,
+            OfficialAuthPurpose::Feishu,
+            None
+        ));
+        assert!(validate_auth_start(hop.as_str(), OfficialAuthPurpose::Feishu).is_err());
+        assert!(validate_auth_start(hop.as_str(), OfficialAuthPurpose::Codex).is_err());
+        assert!(!auth_navigation_allowed(
+            &hop,
+            OfficialAuthPurpose::Codex,
+            Some(1455)
+        ));
+
+        for base in [
+            "http://security.feishu.cn/link/safety",
+            "https://security.feishu.cn:444/link/safety",
+            "https://user@security.feishu.cn/link/safety",
+            "https://security.feishu.cn.example.org/link/safety",
+            "https://security.feishu.cn/link/safety/",
+            "https://security.feishu.cn/link/other",
+            "https://security.feishu.cn/link/safety#fragment",
+        ] {
+            let mut invalid = url::Url::parse(base).unwrap();
+            invalid.set_query(hop.query());
+            assert!(
+                !auth_navigation_allowed(&invalid, OfficialAuthPurpose::Feishu, None),
+                "{base}"
+            );
+        }
+    }
+
+    #[test]
+    fn feishu_login_redirect_requires_one_unambiguous_clean_target() {
+        let mut hop = url::Url::parse("https://security.feishu.cn/link/safety").unwrap();
+        let allowed =
+            |url: &url::Url| auth_navigation_allowed(url, OfficialAuthPurpose::Feishu, None);
+        assert!(!allowed(&hop));
+        for target in [
+            "",
+            "/flow-account/oauth/authorize/",
+            "https%3A%2F%2Faccounts.doubao.com%2Fflow-account%2Foauth%2Fauthorize%2F",
+            "http://accounts.doubao.com/flow-account/oauth/authorize/",
+            "https://accounts.doubao.com:8443/flow-account/oauth/authorize/",
+            "https://user@accounts.doubao.com/flow-account/oauth/authorize/",
+            "https://accounts.doubao.com.example.org/flow-account/oauth/authorize/",
+            "https://accounts.doubao.com/flow-account/oauth/authorize/#fragment",
+            "https://accounts.doubao.com/other",
+            "https://open.feishu.cn/page/cli",
+            "https://security.feishu.cn/link/safety",
+        ] {
+            hop.set_query(None);
+            hop.query_pairs_mut().append_pair("target", target);
+            assert!(!allowed(&hop), "{target}");
+        }
+        let login = "https://accounts.doubao.com/flow-account/oauth/authorize/";
+        for extra in ["target", "TARGET", "t%61rget"] {
+            hop.set_query(Some(&format!("target={login}&{extra}={login}")));
+            assert!(!allowed(&hop));
+        }
+    }
+
+    #[test]
+    fn feishu_www_navigation_is_exact_https_and_cannot_start_auth_or_enter_codex() {
+        for allowed in [
+            "https://www.feishu.cn/fixture",
+            "https://www.feishu.cn:443/fixture",
+        ] {
+            let url = url::Url::parse(allowed).unwrap();
+            assert!(url.port().is_none());
+            assert!(auth_navigation_allowed(
+                &url,
+                OfficialAuthPurpose::Feishu,
+                None
+            ));
+            assert!(!auth_navigation_allowed(
+                &url,
+                OfficialAuthPurpose::Codex,
+                Some(1455)
+            ));
+            assert!(validate_auth_start(allowed, OfficialAuthPurpose::Feishu).is_err());
+            assert!(validate_auth_start(allowed, OfficialAuthPurpose::Codex).is_err());
+        }
+        for denied in [
+            "http://www.feishu.cn/fixture",
+            "https://www.feishu.cn:444/fixture",
+            "https://user@www.feishu.cn/fixture",
+            "https://user:pass@www.feishu.cn/fixture",
+            "https://sub.www.feishu.cn/fixture",
+            "https://feishu.cn/fixture",
+            "https://www.feishu.cn.evil.test/fixture",
+            "https://wwwfeishu.cn/fixture",
+            "https://www.feishu.cn./fixture",
+        ] {
+            let url = url::Url::parse(denied).unwrap();
+            assert!(!auth_navigation_allowed(
+                &url,
+                OfficialAuthPurpose::Feishu,
+                None
+            ));
+            assert!(!auth_navigation_allowed(
+                &url,
+                OfficialAuthPurpose::Codex,
+                Some(1455)
+            ));
+            assert!(validate_auth_start(denied, OfficialAuthPurpose::Feishu).is_err());
+            assert!(validate_auth_start(denied, OfficialAuthPurpose::Codex).is_err());
+        }
+    }
+    #[test]
+    fn feishu_public_login_redirect_is_exact_https_and_does_not_expand_start_or_codex() {
+        let login = url::Url::parse("https://login.feishu.cn/accounts/page/login").unwrap();
+        assert!(auth_navigation_allowed(
+            &login,
+            OfficialAuthPurpose::Feishu,
+            None
+        ));
+        assert!(!auth_navigation_allowed(
+            &login,
+            OfficialAuthPurpose::Codex,
+            None
+        ));
+        assert!(validate_auth_start(login.as_str(), OfficialAuthPurpose::Feishu).is_err());
+        for denied in [
+            "http://login.feishu.cn/accounts/page/login",
+            "https://login.feishu.cn.evil.test/accounts/page/login",
+            "https://other.feishu.cn/accounts/page/login",
+            "https://user:pass@login.feishu.cn/accounts/page/login",
+            "https://login.feishu.cn:444/accounts/page/login",
+            "file:///accounts/page/login",
+            "about:blank",
+        ] {
+            assert!(!auth_navigation_allowed(
+                &url::Url::parse(denied).unwrap(),
+                OfficialAuthPurpose::Feishu,
+                None,
+            ));
+        }
+    }
+    #[test]
+    fn feishu_unified_account_navigation_is_exact_and_does_not_expand_start_or_codex() {
+        for allowed in [
+            "https://accounts.doubao.com/open-apis/authen/v1/authorize",
+            "https://accounts.doubao.com:443/open-apis/authen/v1/authorize",
+        ] {
+            let url = url::Url::parse(allowed).unwrap();
+            // The URL parser canonicalizes the default HTTPS port to None.
+            assert!(url.port().is_none());
+            assert!(auth_navigation_allowed(
+                &url,
+                OfficialAuthPurpose::Feishu,
+                None,
+            ));
+            assert!(!auth_navigation_allowed(
+                &url,
+                OfficialAuthPurpose::Codex,
+                Some(1455),
+            ));
+            assert!(validate_auth_start(allowed, OfficialAuthPurpose::Feishu).is_err());
+            assert!(validate_auth_start(allowed, OfficialAuthPurpose::Codex).is_err());
+        }
+        for denied in [
+            "http://accounts.doubao.com/open-apis/authen/v1/authorize",
+            "https://accounts.doubao.com:444/open-apis/authen/v1/authorize",
+            "https://user@accounts.doubao.com/open-apis/authen/v1/authorize",
+            "https://user:pass@accounts.doubao.com/open-apis/authen/v1/authorize",
+            "https://accounts.doubao.com.evil.test/open-apis/authen/v1/authorize",
+            "https://sub.accounts.doubao.com/open-apis/authen/v1/authorize",
+            "https://other.doubao.com/open-apis/authen/v1/authorize",
+            "https://doubao.com/open-apis/authen/v1/authorize",
+            "https://evil.test/accounts.doubao.com",
+            "about:blank",
+            "data:text/plain,fixture",
+            "javascript:void(0)",
+            "doubao://accounts.doubao.com/open-apis/authen/v1/authorize",
+            "file:///open-apis/authen/v1/authorize",
+        ] {
+            let url = url::Url::parse(denied).unwrap();
+            assert!(!auth_navigation_allowed(
+                &url,
+                OfficialAuthPurpose::Feishu,
+                None,
+            ));
+            assert!(!auth_navigation_allowed(
+                &url,
+                OfficialAuthPurpose::Codex,
+                Some(1455),
+            ));
+            assert!(validate_auth_start(denied, OfficialAuthPurpose::Feishu).is_err());
+        }
+    }
+    #[test]
+    fn browser_policy_only_opens_official_feishu_authorization_paths() {
+        for u in [
+            "https://open.feishu.cn/page/cli?user_code=fixture",
+            "https://accounts.feishu.cn/oauth/v1/verify?code=fixture",
+        ] {
+            assert!(validate_official_url(u).is_ok());
+        }
+        for u in [
+            "http://accounts.feishu.cn/oauth/v1/verify",
+            "https://accounts.feishu.cn.evil.test/oauth/v1/verify",
+            "https://user:pass@accounts.feishu.cn/oauth/v1/verify",
+            "https://open.feishu.cn/app/any",
+            "https://accounts.feishu.cn:444/oauth/v1/verify",
+            "https://accounts.feishu.cn/oauth/v1/verify#fragment",
+            "file:///bin/sh",
+        ] {
+            assert!(validate_official_url(u).is_err());
+        }
+    }
+    #[test]
+    fn independent_auth_navigation_never_opens_host_browser_or_arbitrary_loopback() {
+        let codex = OfficialAuthPurpose::Codex;
+        let valid = "https://auth.openai.com/oauth/authorize?redirect_uri=http%3A%2F%2F127.0.0.1%3A1455%2Fauth%2Fcallback&state=fixture";
+        assert!(validate_auth_start(valid, codex).is_ok());
+        assert!(validate_auth_start(&valid.replace("1455", "1457"), codex).is_ok());
+        for invalid in [
+            "https://auth.openai.com/oauth/authorize",
+            "https://auth.openai.com/oauth/authorize?redirect_uri=https%3A%2F%2Fevil.test%2Fcallback",
+            "https://auth.openai.com/oauth/authorize?redirect_uri=http%3A%2F%2Flocalhost%3A9999%2Fauth%2Fcallback",
+            "https://auth.openai.com/oauth/authorize?redirect_uri=http%3A%2F%2F127.0.0.1%3A1455%2Fauth%2Fcallback&redirect_uri=http%3A%2F%2F127.0.0.1%3A1455%2Fauth%2Fcallback",
+            "https://auth.openai.com.evil.test/oauth/authorize?redirect_uri=http%3A%2F%2F127.0.0.1%3A1455%2Fauth%2Fcallback",
+        ] {
+            assert!(validate_auth_start(invalid, codex).is_err());
+        }
+        for allowed in [
+            "https://auth.openai.com/log-in",
+            "http://127.0.0.1:1455/auth/callback?code=fixture&state=fixture",
+            "http://127.0.0.1:1455/success",
+        ] {
+            assert!(auth_navigation_allowed(
+                &url::Url::parse(allowed).unwrap(),
+                codex,
+                Some(1455)
+            ));
+        }
+        for blocked in [
+            "http://localhost:1455/other",
+            "http://localhost:1456/auth/callback",
+            "http://127.0.0.1:1457/auth/callback",
+            "http://localhost.evil.test:1455/auth/callback",
+            "file:///fixture/config.toml",
+            "codex://callback",
+            "https://evil.test/",
+            "https://user:pass@auth.openai.com/log-in",
+        ] {
+            assert!(!auth_navigation_allowed(
+                &url::Url::parse(blocked).unwrap(),
+                codex,
+                Some(1455)
+            ));
+        }
+        assert!(!auth_navigation_allowed(
+            &url::Url::parse("https://auth.openai.com/log-in").unwrap(),
+            OfficialAuthPurpose::Feishu,
+            None,
+        ));
+    }
+}

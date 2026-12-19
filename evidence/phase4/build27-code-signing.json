@@ -1,0 +1,30 @@
+{
+  "schemaVersion": 1,
+  "phase": 4,
+  "scopeId": "phase4-self-signed-20261125",
+  "status": "passed",
+  "actual": true,
+  "simulated": false,
+  "version": "1.0.0",
+  "buildNumber": "27",
+  "sourceCommit": "8dccd94ce0bcc128fede25f6bbb960d2c0fc1b9f",
+  "sourceTree": "ffc5e97f2538534055692a6c1d5cae7ebd45311e",
+  "nativeSha256": "a500fa07a468f3e6359b416e8ddd2ba6a3c6cd80fc0c297add05f0944b7aa250",
+  "manifestSha256": "fbaf3103e1e1ec3bc1dc900083f2820f83bef2b1641c7c55bb46d9dc09ef74b4",
+  "dmgSha256": "61c9d6cbc0059981056221c6d5985d2cdf8853460f659a3d9f07045075f3922a",
+  "caseId": "code_signing",
+  "sources": [
+    "real_code_signing"
+  ],
+  "observed": "Main, Node, CLI and DMG strict signatures checked with the same pinned Vesivo certificate; temporary keychain cleanup verified.",
+  "signing": {
+    "kind": "self-signed",
+    "subject": "Vesivo Code Signing",
+    "certificateSha256": "52d05880a379f30004fbc4de8e263a4985175d5cbff61aadb29d9e637313687a",
+    "certificateSha1": "1792602f2178cc07189c060407dca3cfde703e79"
+  },
+  "notarizationPerformed": false,
+  "gatekeeperAccepted": false,
+  "gatekeeperExitCode": 3,
+  "independentArtifactReviewSha256": "7a8f6c77836560a1576c9ddd4266bf4492d6e4cfebe3d71ff65fb8c1cc0a3e83"
+}

@@ -1,0 +1,57 @@
+{
+  "schemaVersion": 1,
+  "phase": 4,
+  "recordType": "independent-source-and-author-offline-receipt-review",
+  "status": "reviewed",
+  "nonAuthor": true,
+  "reviewBlockingOpen": 0,
+  "implementationCommit": "7c6f8837dfd4f4e3bdeadf99fb51f372ca15a218",
+  "baseNativeContractCommit": "95a06652a18ebc780b960aef522b52dd51d4612e",
+  "authorReceiptCommit": "e725e5389a1d35a02db5e972b59f471f282a2653",
+  "authorReceiptSha256": "4038071f936012743f370218a8b2c50aa11b5e33d1b7e000ed22bb3d1e31218b",
+  "sourceSha256": {
+    "src/client/connection.mjs": "a6f44a0ad41b284192a305b18a5d2b5201579317bb724a54b3393231425a6bfa",
+    "src/client/schema.mjs": "2772ed3d77ee5ba6e83bad7be6f5ba5f606b8eba6a66be749272eb5eceb5dc34",
+    "src/client/service.mjs": "192c3d205ff61035d69395764bedf4179c2009fdc3e4fc043d2fa420c8454fa6",
+    "test/phase4/backend/preparation-archive.test.mjs": "9969f75904fda2d802648a4b8836df48cdaba82fcaa73d349498781179d0344e"
+  },
+  "sourceConclusions": {
+    "exactAttemptConsentCasAndNoUnknownFields": true,
+    "ownedProfileAndStoppedUnverifiedRecoveryRequired": true,
+    "anySavedConfigEntryRefusedByLstat": true,
+    "newExternalMutationsBlockedDuringMaintenance": true,
+    "oldEpochCancelledBeforeWaiting": true,
+    "settleWaitBoundMs": 5000,
+    "classificationWaitBoundMs": 5000,
+    "singleGlobalFiveSecondWallClockClaim": false,
+    "remainingTasksControllersOrConnectionTaskRefuse": true,
+    "classificationUsesTrustedGetOnly": true,
+    "validCreatedCredentialsPreferRestore": true,
+    "onlyStrictAwaitingBrowserMayArchive": true,
+    "missingCorruptBeginStartedAndUnknownRefuse": true,
+    "secretPayloadNeverExportedOrLogged": true,
+    "secureRecoverySetOrDeleteAdded": false,
+    "postAwaitAndTransactionEpochRevisionSessionAttemptGuards": true,
+    "onlyNonSensitiveArchiveMetadataAndCurrentMarkersRetired": true,
+    "logicalIdentityHistoryUsageAndUnknownFreezePreserved": true,
+    "apiAndCodexConfigurationClearAdded": false,
+    "automaticNewBeginNetworkOrCliAdded": false,
+    "separateStartRequiredForNewAttempt": true,
+    "oldCallbacksCannotPublishToNewEpochSession": true,
+    "oldSuccessfulArchiveReplayConflictsWhenNewAttemptExists": true,
+    "archiveMetadataDeletionOnlyAddedToExplicitEraseAll": true
+  },
+  "authorRunsIndependentlyHashedNotReexecuted": [
+    {"path": ".local/feishu-isolation-research/preparation-archive-first.log", "sha256": "f2a5a6e28031c579ee03a9dddb5377d00120f5910b624df5fa4158b78f3c6c35", "cases": 9, "passed": 8, "failed": 1, "failure": "Test incorrectly expected null new-flow ephemeral; retained first failure."},
+    {"path": ".local/feishu-isolation-research/preparation-archive-target-correction.log", "sha256": "4e6c1e8d35b905afb12af344c9e71a516b07a3fde6a5877e1180beadfce11b4b", "cases": 2, "passed": 2, "failed": 0, "scope": "Corrected ninth case preserving new ephemeral plus new tenth erase case; product source unchanged."},
+    {"path": ".local/feishu-isolation-research/preparation-archive-related-regression.log", "sha256": "6cc4fcd79c15531f48cab23d300fcb994818e06030a964a8c3127e59845f1d88", "cases": 4, "passed": 4, "failed": 0, "scope": "Separate affected historical cases only."}
+  ],
+  "counting": {"uniqueNewCasesCovered": 10, "separateExistingCases": 4, "finalAllTenRerunClaimed": false, "overlapSummedAsNewCases": false},
+  "reviewerActions": {"testRuns": 0, "sdkRuns": 0, "realCredentialStoreReads": 0, "archiveOperations": 0, "realRegistrationOrRestoreCalls": 0, "networkRequests": 0, "modelCalls": 0, "privateDatabaseReads": 0, "hostConfigurationChanges": 0},
+  "limitations": [
+    "Static non-author review plus verification of author's synthetic logs; no newly observed behavior is claimed.",
+    "Actual signed GUI archive, Keychain recovery-item access, SDK convergence and owner connection remain separate acceptance work.",
+    "Synthetic native file/reference preservation is not proof of real API/Codex credential access.",
+    "No real allowance, unknown hold, request budget or prior preparation is reset or reauthorized by this review."
+  ]
+}

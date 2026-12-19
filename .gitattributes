@@ -1,0 +1,2 @@
+# Preserve the locked official license bytes, including its original trailing space.
+config/licenses/spdx-3.27.0-MPL-2.0.txt -whitespace

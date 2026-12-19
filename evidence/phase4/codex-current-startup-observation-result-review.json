@@ -1,0 +1,33 @@
+{
+  "schemaVersion": 1,
+  "phase": 4,
+  "at": "2026-11-30T06:22:45.379Z",
+  "status": "limited_current_startup_saved_execution_and_public_mapping_review_passed",
+  "reviewer": "B; not Root operator or public projection author",
+  "blockingOpen": 0,
+  "privateReview": {
+    "path": ".local/codex-current-startup-observation-preparation/execution-independent-review.json",
+    "sha256": "a13e760d904f3e093efba86c73be37251720426225c405d3852c76a6c4b9406f"
+  },
+  "result": {
+    "path": "evidence/phase4/codex-current-startup-observation-result.json",
+    "sha256": "a1e671f3eb7c72e606026c25de6b4381ec14c022f5b8fef7a691cb1e68f75b62"
+  },
+  "scope": "10 fixed saved execution records and public result/count mapping; no runtime reenactment, tests or installed SDK reread",
+  "logicalStages": {
+    "before": 11,
+    "after": 13
+  },
+  "modelAllowanceAndOtherActualCallsUnchanged": true,
+  "sdkCodeChecks": 1,
+  "sdkChildAttempts": 1,
+  "logDataQueryAttempts": 1,
+  "producerExitZeroNotSdkSuccess": true,
+  "sdkManagedPreferencesSynchronizationFailed": true,
+  "queryFailureNotPlatformCauseEvidence": true,
+  "runtimeVersionVerified": false,
+  "rootStaticHelpNotIndependentlyReviewed": true,
+  "resultPendingFieldWasAtPreReviewProjection": true,
+  "reviewCompletedAfterResultProjection": true,
+  "wholeReleaseAcceptance": false
+}

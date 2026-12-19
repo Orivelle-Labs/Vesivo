@@ -1,0 +1,109 @@
+{
+  "schemaVersion": 1,
+  "phase": 4,
+  "evidenceType": "offline_manual_reading_resume_regression",
+  "status": "passed",
+  "actual": false,
+  "simulated": true,
+  "author": "release_ux_agent_C",
+  "recordedAt": "2026-11-25T08:39:50.035Z",
+  "branch": "fix/vesivo-model-auth-reason",
+  "parentCommit": "b4979c4a1e569de0af9ddfd8fd1d202fea803584",
+  "sourceInputs": [
+    {
+      "path": "client/external-state.ts",
+      "sha256": "53e7392a5330bb669841585f4661d525dbae2d6ef125c459c3869ad46e5fe9c0"
+    },
+    {
+      "path": "client/App.vue",
+      "sha256": "93ae4ff79379ee1016037aa491e4c822626ed74f1df93deeb726e14bc0f49c64"
+    },
+    {
+      "path": "client/stores/client.ts",
+      "sha256": "d8b7045b5e92269fd2dbdf75221fb2476a2e567fb054fb060e7e132dd741951e"
+    },
+    {
+      "path": "test/phase4/ui/quit-feedback.test.mjs",
+      "sha256": "2852049c61b47a5aa62ac2fe0bbaf885379995ec37a55b3089d3c375680f8932"
+    },
+    {
+      "path": "docs/phase4/user/manual-reading-resume-review.md",
+      "sha256": "15c1420f9d63a59cce67d51036a4357a7d97108c3e37a3a741202128f426f150"
+    }
+  ],
+  "behavior": {
+    "unpauseRequiresOwnedVerifiedFeishu": true,
+    "modelNotRequiredForManualFiniteReading": true,
+    "agentRemainsDisabled": true,
+    "autonomousActionsStillRequireModel": true,
+    "legacySharedAndUnacceptedStillBlocked": true,
+    "uiDoesNotModifyHistoryUsageOrUnknownHolds": true,
+    "backendGrantScopeChecksUnchanged": true,
+    "toolbarUsesSameFeishuReadiness": true,
+    "manualReadActivityLabelDoesNotRequireModel": true
+  },
+  "checks": {
+    "command": "node --test --test-name-pattern='owned Feishu users can resume' test/phase4/ui/quit-feedback.test.mjs",
+    "tests": 1,
+    "passed": 1,
+    "failed": 0,
+    "skipped": 0,
+    "noOtherBehaviorTestsRerun": true,
+    "testLog": {
+      "path": ".local/phase4-owned-profile-ui-plan/manual-reading-01/test-final.log",
+      "sha256": "68c51f61f1934a1c00c34d1931cc2641c40bba475f5d6a9f6d32c7321b96b049"
+    },
+    "typecheck": {
+      "command": "node node_modules/vue-tsc/bin/vue-tsc.js --noEmit",
+      "exitCode": 0,
+      "log": {
+        "path": ".local/phase4-owned-profile-ui-plan/manual-reading-01/typecheck-final.log",
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      }
+    },
+    "finalStateFirstRun": true,
+    "uniqueCases": 1,
+    "totalCaseExecutionsAcrossChangedStates": 2,
+    "preliminaryBeforeStatusLabelIncrement": {
+      "command": "node --test --test-name-pattern='owned Feishu users can resume' test/phase4/ui/owned-profile.test.mjs",
+      "tests": 1,
+      "passed": 1,
+      "failed": 0,
+      "sameLogicalCaseBeforeStoreAndSsrAssertions": true,
+      "notAddedToUniqueCount": true,
+      "testLog": {
+        "path": ".local/phase4-owned-profile-ui-plan/manual-reading-01/test-first.log",
+        "sha256": "92aae3b1068d4c4e2661213f8f3bcd91d5cf0e76628e216272d0954d6e4c3f3a"
+      },
+      "typecheck": {
+        "exitCode": 0,
+        "log": {
+          "path": ".local/phase4-owned-profile-ui-plan/manual-reading-01/typecheck-first.log",
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        }
+      }
+    },
+    "actualStoreAndAppTemplateAssertions": true
+  },
+  "temporarySharedInput": {
+    "contractCommit": "4f3a3004aed607dfa345a8de50b89195edcc8f7f",
+    "originalSha256": "8214b0b4ab9420b44a60c4b2be151293e60a08d3204fe7ca0a0314ad262d3e97",
+    "temporarySha256": "dcb2aad8319c604ba7e627f431fafbd1d017afb6432923bd1880e43409efc282",
+    "addedOnlyTwoPublicContractLines": true,
+    "restoredSha256": "8214b0b4ab9420b44a60c4b2be151293e60a08d3204fe7ca0a0314ad262d3e97",
+    "restoredEqualsOriginal": true,
+    "committed": false
+  },
+  "actualActions": {
+    "appOrSdkLaunch": 0,
+    "keychain": 0,
+    "modelOrFeishuCalls": 0,
+    "realProfileRead": 0,
+    "buildOrInstall": 0
+  },
+  "limitations": [
+    "Author synthetic control regression; not independent review.",
+    "No Native or actual SDK/manual-reading execution; backend authorization still required.",
+    "No actual acceptance promotion."
+  ]
+}

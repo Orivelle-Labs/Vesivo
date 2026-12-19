@@ -1,0 +1,467 @@
+{
+  "schemaVersion": 1,
+  "scope": "owned-node-feishu-runtime",
+  "reviewKind": "author bounded implementation and synthetic verification; independent source review by A linked separately",
+  "implementationCommits": [
+    "4137bc6",
+    "1c26eaf",
+    "0371906",
+    "7765642",
+    "7e82287",
+    "9170d39",
+    "8383993",
+    "eeb4d58"
+  ],
+  "baseCommit": "ec7e265b221a5e3e4996d06d1ce915d53f1904f6",
+  "codeSha256": {
+    "src-tauri/src/external_runtime.rs": "195e9a7ca7eace2e7c3170ea880b6fdbb24cafe78093a38259d91a2fdcdb87f1",
+    "src-tauri/src/worker.rs": "212ca6331e157a68c1f29ccc201952c219bdb9ad11fa3ce273414ae1cbe022c4",
+    "src/cli/adapter.js": "d6db8ed9c80e4fa61c96af1be042e2fb978df1cee38281fabff7ef404d11112d",
+    "src/cli/agent-adapter.mjs": "bbea621939496c6552d30de3665de5ca2117722d3044d850090ef0f021da2aa8",
+    "src/client/connection.mjs": "ddeacc0de51162162e4d858188f10ebff738b5a7b2f482a2ae909494b87a8fdd",
+    "src/client/schema.mjs": "13368a9d1019611bda2a153c205949c25260be3dff1aacfebf56274e31f44894",
+    "src/client/service.mjs": "1d0c776b083445ec9907fd70e1d85c630d3892dbbea9700508c45a89499d02e3",
+    "test/cli/adapter.test.js": "c3cb0b6aeb276c63df1d957d72311620d67f06e9288342bc2fdf050020178b4b",
+    "test/phase2/client-service.test.mjs": "082f34b8b8ec894a65668fdbf62a5017135340ecddb49856857c78cd4d986d16",
+    "test/phase2/connection-output.test.mjs": "a850fe262ffe21cc964a28f53dc0f74c06c4533dbb31c1708a06b236903d2d96",
+    "test/phase2/fixtures.mjs": "085075a7db7aeddb712b846c0b06af49687f5ae7f10d35b0542a576ce913e68c",
+    "test/phase3/integration/agent-adapter.test.mjs": "96bc3a4f40bde02fbbeab7e37bc8342098cb0c948ecbb6563a7cab2cea852a30",
+    "test/phase3/integration/calendar-scopes.test.mjs": "b5a034d2d7b855bb464cab21b6b2ae4686570d8051dd01a766c7d66f1fac04df",
+    "test/phase3/integration/client-agent.test.mjs": "4c4ec3e0daafaf2f967ee21048fd5e0c2a12d95099bff67fd0d8fb17415e3ed4",
+    "test/phase3/integration/freebusy-empty.test.mjs": "6e1681f2a7b7d7d67e48e36d7436423c82dfbfea8c2a7b3ddcc257a349022e75",
+    "test/phase3/integration/wiki-adapter.test.mjs": "f3e384615421bdb56ff33db74ed02cd547095e61474799be8842b2c036de26a5",
+    "test/phase3/integration/wiki-product.test.mjs": "1949ed089974dfb2b8836e29dfca3b420dbc940460fa82fba257c1885ab9af2c",
+    "test/phase4/backend/owned-runtime-fixture.mjs": "312fc5d85397b25b1e26839525ef31688cdd748616cb55acdda05d14bbcdaf7a",
+    "test/phase4/backend/owned-runtime.test.mjs": "5b7574245659b14de1068bd3704620fa4c15d13c3ef69967bdadc89104445a5a",
+    "test/phase4/backend/production-local-tool-preparation.test.mjs": "4f75aa2e39954bd8571ea48fdf2d418be2585e2e79db14f45c5febb576749443",
+    "test/phase4/backend/upgrade-and-onboarding.test.mjs": "6dd6a854c003a14717cdb32b4e88bffb02d4052887bbe38ed33bb621c6b7f33a",
+    "test/phase4/backend/upgrade-fixture.mjs": "d06b7fa4c5e4f7498d7d4bc54d25f23ab78712819e3f624405d61048aad35ed9",
+    "test/phase4/backend/upgrade-fixture.test.mjs": "63803a30291b5a2e67b68a5c305b54a8a936db86ae39bbf0ba0c703805ddd803"
+  },
+  "officialSource": {
+    "revision": "ac22a60a23d66c37d43a7ec6d9e99b99a4320356",
+    "archiveSha256": "c7e764cc8d00187c79869f2098966b31cbc8f38c3fe53d40e7e2d421a54cff91",
+    "regularFilesCompared": 3356,
+    "symlinks": 0,
+    "mismatches": 0,
+    "extraFiles": 0,
+    "claim": "archive-to-cache consistency, not a newly authenticated remote download"
+  },
+  "behavior": {
+    "ownedRoots": "external/v1/node and external/v1/feishu",
+    "capability": "ready means Native policy was applied before Node starts; not connection, SDK, DNS or TLS acceptance",
+    "logicalConfigInstance": "preserved across migration and clearConfiguration; profileInstance changes independently; eraseAll alone rotates logical instance",
+    "migration": "one transaction, paused/agent-off/revoked old policies and grants; exact old connection archived without reusing old attempt/config/vault; usage, reserved/unknown and history kept",
+    "independentIdentity": "first independent login requires explicit current identity confirmation even for the same full binding; different app/tenant/user stays separated",
+    "dpop": "required fixed official local config operation followed by bounded content readback and DP0P/available/software-file/L3 identity hard gate; no Bearer downgrade",
+    "cleanup": "settle before owned Feishu profile removal; clear retains local history and legacy audit, erase also removes legacy DB archive and empties Node contents while preserving cwd skeleton; no server revoke or host cleanup",
+    "machServices": "only com.apple.trustd and com.apple.trustd.agent; dnssd.service candidate removed as unproved",
+    "dnsSocketCandidate": "final exact two socket metadata/test-existence + write-data + network-outbound rules, plus /var and /etc literal metadata/test-existence only; one final platform DNS case passed",
+    "legacyOwnedDirectoryErase": "Node stage still denies/preserves its old lark-config; coordinator 5426daa now deletes this fixed owned subtree from Native only on explicit successful erase; no body/reference/host access"
+  },
+  "runs": [
+    {
+      "path": ".local/feishu-isolation-research/source-tree-check.json",
+      "sha256": "e47b3a083b36df8e2005f7968466d009d26af3f14609229d7244a2ff260b7663",
+      "description": "3356 cached official regular files matched the archived ac22a60a tree; no symlinks or extras"
+    },
+    {
+      "path": ".local/feishu-isolation-research/probe-first-run.json",
+      "sha256": "00dfc765680f3654addae2cbeb7d25fc939be54fcb791128abe4416c3b62d2cd",
+      "description": "nested outer tool sandbox denied sandbox_apply; not product behavior"
+    },
+    {
+      "path": ".local/feishu-isolation-research/probe-main-run.json",
+      "sha256": "71d24bc1c450d4455201da59e7d200da436f19c03986962dd99a0431e286cefb",
+      "description": "coordinator normal-permission generic Mach and fixture-file probe passed; not actual CLI"
+    },
+    {
+      "path": ".local/feishu-isolation-research/backend-first-run.log",
+      "sha256": "03527918894b5895a43be8fcfb84edbb0479e04a0f9c72e303e08900759f18d8",
+      "description": "first 3-case collection retained 2 pass/1 fail: request receipt was legitimately added before snapshot; corrected test ordering"
+    },
+    {
+      "path": ".local/feishu-isolation-research/backend-corrected.log",
+      "sha256": "95c42b8ad76546989858391ce48b9034222037c97237bcf51d990070635425ee",
+      "description": "3/3 after moving request mutation after strict migration snapshot"
+    },
+    {
+      "path": ".local/feishu-isolation-research/backend-clear.log",
+      "sha256": "2e54eba385f068012815d47c4ce369713d469a26ac0553783b2dafa8d240f2aa",
+      "description": "intermediate 4/4 overlaps later collection"
+    },
+    {
+      "path": ".local/feishu-isolation-research/backend-logical-identity.log",
+      "sha256": "4d59cb648bc00425a7f430a73e04b698f2adb7025362a1ab8e6e86330bdbed77",
+      "description": "4/4 with preserved logical UUID and independent profile UUID; overlaps later collection"
+    },
+    {
+      "path": ".local/feishu-isolation-research/backend-dpop.log",
+      "sha256": "17d3ac96d0afd7f9257aa43061b93e2a3d29fc4eb445d922c25a6fefe92b2bf7",
+      "description": "6/6 author backend cases, included in affected 214 inventory"
+    },
+    {
+      "path": ".local/feishu-isolation-research/backend-fifo-correction.log",
+      "sha256": "1fe32f408958dd7922e43e65125ad64ba27e750c4099ce243626d37ce98ef5b4",
+      "description": "new FIFO bounded rejection case alone 1/1 after O_NONBLOCK fix"
+    },
+    {
+      "path": ".local/feishu-isolation-research/backend-erase-legacy-correction.log",
+      "sha256": "81e454572fd29cb322920e63b60d4b487462a904ae7357c745c16884c56fc51a",
+      "description": "new migrated clear-vs-erase history case alone 1/1 after removing archived connection rows on erase"
+    },
+    {
+      "path": ".local/feishu-isolation-research/native-first-run.log",
+      "sha256": "f7869bdc42b071cb9bbe0236b03f80854a10e6ce74b904a91f0e691bcffeffb3",
+      "description": "first Native unit collection 2 pass/1 fail due uncanonical synthetic expected path"
+    },
+    {
+      "path": ".local/feishu-isolation-research/native-corrected.log",
+      "sha256": "c03b47f640fb25a1000a4b03f68b4108883e103d46e80e48cbaad8b2e84c727b",
+      "description": "3/3 after test fixture canonicalization only"
+    },
+    {
+      "path": ".local/feishu-isolation-research/native-final-unit.log",
+      "sha256": "28fd8001e7df37d39405576e709d0b533b9a9d570e4d23f48f099c580dea633e",
+      "description": "3 pass/1 intentionally ignored aggregate OS case; prior Native profile"
+    },
+    {
+      "path": ".local/feishu-isolation-research/native-dpop-guard-final.log",
+      "sha256": "16b978bca6c2b2422e5a295894d1e49f4b6fd5c38552064001650b096c4f2534",
+      "description": "native_model_context_rejects_stale_policy_account_task_and_conversation_state alone 1/1 with new independent/DPoP negatives"
+    },
+    {
+      "path": ".local/feishu-isolation-research/native-dns-candidate-compile.log",
+      "sha256": "2b28c30070e374596022c3ebde9d3948ca4fb33ad9022cd5d158cffa4e15bb52",
+      "description": "no-run compilation only for 7765642 exact dnssd service candidate"
+    },
+    {
+      "path": ".local/feishu-isolation-research/affected-first-run.log",
+      "sha256": "220eb5cd2593622f60a0d64c6ad32a5a9279094f8557b3a4c870cfe0659bad24",
+      "description": "214 cases: 206 pass/8 fail due obsolete fixtures/expectations; includes backend six"
+    },
+    {
+      "path": ".local/feishu-isolation-research/affected-target-correction.log",
+      "sha256": "7d7416417f5806537d96e67e030fee81d81ded0fc0bf2ccdaee707471e8cf3f6",
+      "description": "retained redundant rerun after edit precondition failed; same source, not additional unique validation"
+    },
+    {
+      "path": ".local/feishu-isolation-research/affected-fixtures-corrected.log",
+      "sha256": "ac48ef0d6926be77d30250594fe48152f58e9e7cabdff4f77eb9c71ef4d198d3",
+      "description": "only eight affected cases 8/8 after matching owned environment, DPoP metadata and comparison contract"
+    },
+    {
+      "path": ".local/feishu-isolation-research/worker-os-cf4ce674-e480-4164-9986-e86a212d1059.json",
+      "sha256": "6d81fb5fdeacaddf0b6b6b5829e6b801e325acc602fb93ac560b9eacbd7e6b33",
+      "description": "actual OS aggregate at 1c26eaf failed DNS EAI_NONAME; other isolation assertions true"
+    },
+    {
+      "path": ".local/feishu-isolation-research/dns-baseline-main.json",
+      "sha256": "538b523b83e2686fd9445234d197748b25724b7e3ccbec32aa7dace1986bed2c",
+      "description": "coordinator one getaddrinfo unsandboxed baseline passed; no SDK or HTTP"
+    },
+    {
+      "path": ".local/feishu-isolation-research/worker-os-4d1c9ae9-75d1-4a0a-8634-5d4566ccdf35.json",
+      "sha256": "706d47f18b2602e01ec2a2bf0df049d7dad0b210e29c333e521474f7a177d2ec",
+      "description": "actual OS aggregate at 7765642 still failed DNS EAI_NONAME; dnssd exception not proven necessary or sufficient"
+    },
+    {
+      "path": ".local/feishu-isolation-research/dns-socket-metadata-main.json",
+      "sha256": "2bce11a976e449e3143ee143368bbd65d928ea1184cca845ce5bac34e347a40d",
+      "description": "coordinator lstat-only diagnostic: canonical/alias socket EPERM, resolv/owned controls succeed; zero DNS/connect/Mach"
+    },
+    {
+      "path": ".local/feishu-isolation-research/native-dns-socket-candidate.log",
+      "sha256": "889da894f196dac3264806526f9ff22669b3954899e2ac7f21e864aa0a180297",
+      "description": "existing owned-launch unit case with exact socket-operation assertions alone 1/1; overlaps original 3 Native cases"
+    },
+    {
+      "path": ".local/feishu-isolation-research/native-dns-socket-frozen-compile.log",
+      "sha256": "08cbddb5ecb8523681060fc0fff819d8b5f75c3d25143bd7b56c157e20dd5398",
+      "description": "rustfmt only then --no-run compilation for exact frozen 8383993 source; no repeated behavior test"
+    },
+    {
+      "path": ".local/feishu-isolation-research/uds-semantics-01/main-run.json",
+      "sha256": "e6f50b73ff08709abb23d897c22db3baaa6872f37d3c1b07b8bd4794937bf58c",
+      "description": "coordinator project-only Unix socket: baseline stat/connect EPERM; three exact allow operations restore connect while chmod/unlink/create remain denied; no public DNS"
+    },
+    {
+      "path": ".local/feishu-isolation-research/dns-deny-log-03.json",
+      "sha256": "24278128d17cf3fd0fc8153b6133b95dcd64c9cb79c39d3f2d0c340eaa4df361",
+      "description": "read-only exact third fixture and same uniquely correlated fake CLI PID kernel/sandboxd deny records in 9 seconds; no broad log query"
+    },
+    {
+      "path": ".local/feishu-isolation-research/worker-os-1c99ab0e-9692-4895-ab93-f03d3c77135c.json",
+      "sha256": "dbdbf030da94649291064ab2af3a0cc9b2f91ad850eaec4218de5866d1b777ae",
+      "description": "actual OS aggregate at 8383993 still failed DNS EAI_NONAME; exact socket rules insufficient; other isolation assertions true"
+    },
+    {
+      "path": ".local/feishu-isolation-research/dns-alias-metadata-01/main-run.json",
+      "sha256": "32e886a2b56bb152a6e1a664f24a05501c870f3c73d52c8278cb2a60e0a0ddae",
+      "description": "coordinator zero-DNS lstat-only six controls all succeed after two exact alias metadata/test-existence literals"
+    },
+    {
+      "path": ".local/feishu-isolation-research/native-dns-alias-candidate.log",
+      "sha256": "b462de6a2771d37beadaee6f350b845f1ac859b710f0f4e296373acbb6d521b6",
+      "description": "existing owned-launch test only 1/1 after alias metadata guard; overlaps original 3, no public DNS"
+    },
+    {
+      "path": ".local/feishu-isolation-research/c-stand-in-pid-static.log",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "description": "clang -Wall -Wextra -fsyntax-only of exact extracted C fixture after getpid diagnostic addition; no execution"
+    },
+    {
+      "path": ".local/feishu-isolation-research/native-dns-alias-frozen-compile.log",
+      "sha256": "2758b98b3ed00322dfc011dfcec50bf898805c8f58d0c0f26e3b9c134e71fb94",
+      "description": "no-run compilation only of frozen eeb4d58"
+    },
+    {
+      "path": ".local/feishu-isolation-research/worker-os-e8c28212-c21d-4d59-b552-15aa2116a1fd.json",
+      "sha256": "0e6e5eb60b2b7058c07fd4b503b253f16d6fff1babba333f76e690cdfca8036c",
+      "description": "coordinator final eeb4d58 normal-permission aggregate OS target 1/1 passed: same isolation assertions and getaddrinfo success; fake C only, actual SDK not_run"
+    }
+  ],
+  "counting": "Overlapping author runs are not summed. The 214-case collection already includes the six new backend cases; 206 passed there and the eight failing cases were corrected and rechecked alone. Two later non-overlapping regression cases passed one each. No final all-216 run or repeated historical broad suite is claimed.",
+  "osRuns": [
+    {
+      "sourceCommit": "1c26eaf",
+      "status": "failed",
+      "executionOwner": "coordinator",
+      "fakeCli": true,
+      "realSdkInvocations": 0,
+      "publicDnsLogicalOperations": 1,
+      "results": {
+        "nodeCwd": true,
+        "nodeOwnedHome": true,
+        "cli": {
+          "forbiddenExecDenied": true,
+          "machDenied": true,
+          "hostReadDenied": true,
+          "codexReadDenied": true,
+          "codexWriteDenied": true,
+          "legacyReadDenied": true,
+          "legacyWriteDenied": true,
+          "ownedHome": true,
+          "ownedWrite": true,
+          "privateMode": true,
+          "noNodeOpenSSL": true,
+          "dnsSuccess": false,
+          "dnsCode": 8
+        }
+      },
+      "profileSha256": "8ffb8912cae7a14c571004f3e02a881e23df81528ce2642ac0e6af909939a176",
+      "rawReceiptSha256": "6d81fb5fdeacaddf0b6b6b5829e6b801e325acc602fb93ac560b9eacbd7e6b33"
+    },
+    {
+      "sourceCommit": "7765642",
+      "status": "failed",
+      "executionOwner": "coordinator",
+      "fakeCli": true,
+      "realSdkInvocations": 0,
+      "publicDnsLogicalOperations": 1,
+      "results": {
+        "nodeCwd": true,
+        "nodeOwnedHome": true,
+        "cli": {
+          "forbiddenExecDenied": true,
+          "machDenied": true,
+          "hostReadDenied": true,
+          "codexReadDenied": true,
+          "codexWriteDenied": true,
+          "legacyReadDenied": true,
+          "legacyWriteDenied": true,
+          "ownedHome": true,
+          "ownedWrite": true,
+          "privateMode": true,
+          "noNodeOpenSSL": true,
+          "dnsSuccess": false,
+          "dnsCode": 8
+        }
+      },
+      "profileSha256": "600a06db0d6d317d2d80c672230011bcb0b777997331e48b27a94dff64e8a98d",
+      "rawReceiptSha256": "706d47f18b2602e01ec2a2bf0df049d7dad0b210e29c333e521474f7a177d2ec"
+    },
+    {
+      "sourceCommit": "8383993",
+      "status": "failed",
+      "executionOwner": "coordinator",
+      "fakeCli": true,
+      "realSdkInvocations": 0,
+      "publicDnsLogicalOperations": 1,
+      "results": {
+        "nodeCwd": true,
+        "nodeOwnedHome": true,
+        "cli": {
+          "forbiddenExecDenied": true,
+          "machDenied": true,
+          "hostReadDenied": true,
+          "codexReadDenied": true,
+          "codexWriteDenied": true,
+          "legacyReadDenied": true,
+          "legacyWriteDenied": true,
+          "ownedHome": true,
+          "ownedWrite": true,
+          "privateMode": true,
+          "noNodeOpenSSL": true,
+          "dnsSuccess": false,
+          "dnsCode": 8
+        }
+      },
+      "profileSha256": "67af5b34153937a10803aa21d398beebcc090a355e59eed5bca42bdf7a1051a7",
+      "rawReceiptSha256": "dbdbf030da94649291064ab2af3a0cc9b2f91ad850eaec4218de5866d1b777ae"
+    },
+    {
+      "sourceCommit": "eeb4d58d38b9d71e337451351f45179d84e65f34",
+      "status": "passed",
+      "executionOwner": "coordinator",
+      "fakeCli": true,
+      "fakeCliPid": 39817,
+      "realSdkInvocations": 0,
+      "publicDnsLogicalOperations": 1,
+      "results": {
+        "nodeCwd": true,
+        "nodeOwnedHome": true,
+        "cli": {
+          "pid": 39817,
+          "forbiddenExecDenied": true,
+          "machDenied": true,
+          "hostReadDenied": true,
+          "codexReadDenied": true,
+          "codexWriteDenied": true,
+          "legacyReadDenied": true,
+          "legacyWriteDenied": true,
+          "ownedHome": true,
+          "ownedWrite": true,
+          "privateMode": true,
+          "noNodeOpenSSL": true,
+          "dnsSuccess": true,
+          "dnsCode": 0
+        }
+      },
+      "profileSha256": "dc4f4c2453916691ef3d4ae0082342a194b5aadcff9b8eadb98269edc75d4a89",
+      "rawReceiptSha256": "0e6e5eb60b2b7058c07fd4b503b253f16d6fff1babba333f76e690cdfca8036c",
+      "coordinatorObservedBinaryBeforeAndAfterSha256": "50bd2674c9d29ffcc4b40cf43eb9259fabcc85f63f7fe25c8185ebd3946225c2",
+      "coordinatorObservedAdapterBeforeAndAfterSha256": "d6db8ed9c80e4fa61c96af1be042e2fb978df1cee38281fabff7ef404d11112d"
+    }
+  ],
+  "publicDns": {
+    "coordinatorLogicalOperationsSoFar": 5,
+    "breakdown": "three failed full-policy attempts, one passing unsandboxed baseline and one passing final full-policy attempt",
+    "packetCount": "unobserved; OS may send multiple packets or retry internally",
+    "actualSdkCompatibility": "not_run",
+    "dnsCompatibility": "one final getaddrinfo platform check passed under eeb4d58; actual official SDK/TLS compatibility not_run"
+  },
+  "boundaries": {
+    "realSdkInvocations": 0,
+    "realModelCalls": 0,
+    "realFeishuCalls": 0,
+    "keychainOperations": 0,
+    "appLaunches": 0,
+    "hostConfigurationCredentialOrPrivateDatabaseBodiesRead": false,
+    "hostTokensCopied": false,
+    "globalEnvironmentConfigurationOrTrustChanged": false,
+    "officialAssetsPatched": false,
+    "iokit": "deny policy only; no actual IOKit/SE operation",
+    "syntheticOsDoesNotProveOfficialSdkFallback": true
+  },
+  "remaining": [
+    "Actual locked CLI normal software DPoP/file-master creation, required mode, independent OAuth and TLS remain not_run",
+    "Actual new signed artifact, clean independent GUI connection, Codex login, controlled API/Codex model path and lifecycle require the later concrete approved plan",
+    "Old real API auth failure and 11200 unknown-token freeze remain unmodified; prior artifact acceptance does not establish this new runtime"
+  ],
+  "targetedLogDiagnostic": {
+    "classification": "only unique synthetic CLI PID 36707, receipt mtime +/-5s (rounded inward to 9 seconds)",
+    "canaryCorrelationRecords": 5,
+    "sameProcessDenyRecordsIncludingDuplicates": 34,
+    "observedNonDiagnosticDenials": [
+      "mach-lookup com.apple.system.notification_center",
+      "mach-lookup com.apple.system.opendirectoryd.libinfo",
+      "file-test-existence /etc/passwd",
+      "file-read-metadata /var",
+      "file-read-metadata /etc"
+    ],
+    "diagnosticServicesAndLoggingPlistsRemainDenied": true,
+    "noneOfTheseAreAutomaticallyApprovedExceptions": true
+  },
+  "buildEnvironment": {
+    "DEVELOPER_DIR": "/Library/Developer/CommandLineTools",
+    "CARGO_HOME": "$PWD/.local/cargo-home",
+    "CARGO_TARGET_DIR": "$PWD/.local/target",
+    "CARGO_NET_OFFLINE": "true",
+    "TMPDIR": "$PWD/.local/tmp",
+    "CLANG_MODULE_CACHE_PATH": "$PWD/.local/clang-module-cache",
+    "cargoFlags": [
+      "--offline",
+      "--locked"
+    ],
+    "nativeWiringOverlay": "B baseline temporarily adds only mod external_runtime; to lib.rs for compilation, then restores it; production declaration is owned and supplied by A integration"
+  },
+  "primaryDnsResearch": {
+    "sourceVersion": "Apple OSS main, not claimed equal to this OS binary",
+    "observedPathAndUdsProof": "local Apple system profiles, own-process deny logs, lstat-only and project Unix socket behavior",
+    "unnecessaryExceptionsNotGranted": [
+      "com.apple.dnssd.service",
+      "com.apple.system.opendirectoryd.libinfo",
+      "com.apple.system.notification_center",
+      "com.apple.logd",
+      "com.apple.diagnosticd",
+      "passwd file body",
+      "CFPreferences",
+      "securityd"
+    ],
+    "explanation": "C found ds addrinfo callbacks NULL and search skips them, numeric service 443 skips name lookup, and notify failures have explicit continuing paths; these denials do not establish a need to permit those services"
+  },
+  "finalOsProfile": {
+    "sourceCommit": "eeb4d58d38b9d71e337451351f45179d84e65f34",
+    "status": "passed",
+    "sourceSha256": "195e9a7ca7eace2e7c3170ea880b6fdbb24cafe78093a38259d91a2fdcdb87f1",
+    "binarySha256": "50bd2674c9d29ffcc4b40cf43eb9259fabcc85f63f7fe25c8185ebd3946225c2",
+    "externalScope": "at most one getaddrinfo logical operation; no HTTP/SDK/Keychain",
+    "change": "only /var and /etc literal metadata/test-existence plus fake C PID diagnostics; same assertions",
+    "scope": "one aggregate inherited Node/C-stand-in OS case, one public getaddrinfo logical operation; not official CLI, TLS handshake, independent OAuth or full connection acceptance"
+  },
+  "legacyOwnedDirectoryEvidence": {
+    "vesivoBaseCommit": "ec7e265",
+    "vesivoSources": [
+      {
+        "path": "src/client/service.mjs",
+        "lines": "32-36",
+        "fact": "old configDir is join(dataDir,lark-config), created and passed to adapter/driver"
+      },
+      {
+        "path": "src/client/provisioning.mjs",
+        "lines": "63-70",
+        "fact": "fixed official config init via secret stdin writes and checks this directory config.json"
+      }
+    ],
+    "officialRevision": "ac22a60a23d66c37d43a7ec6d9e99b99a4320356",
+    "officialSources": [
+      {
+        "path": "internal/core/config.go",
+        "lines": "34-50,79-86,259-283",
+        "fact": "config contains application and user IDs/names, secret reference, brand/language/DPoP/current app; saves config.json with mode0600"
+      },
+      {
+        "path": "internal/core/secret_resolve.go",
+        "lines": "44-52",
+        "fact": "fixed normal init stores plaintext secret through safe store then serializes a keychain reference, not the secret body"
+      },
+      {
+        "path": "internal/core/secret.go",
+        "lines": "16-29,53-75",
+        "fact": "general schema can also represent plain/file references, so no assumption that arbitrary old directory is nonsensitive"
+      }
+    ],
+    "actualLegacyProfileRead": false,
+    "requiredCleanupBoundary": "Native exact canonical dataDir/lark-config on explicit erase only; no body reads/reference resolution/CLI/SDK/host service access or symlink-target traversal; error on incomplete cleanup"
+  },
+  "followUpSourceReview": {
+    "commit": "5426daa8b2c9722dc57f86d4054a929a95dd94d0",
+    "independentReceipt": "evidence/phase4/backend/independent-owned-runtime-followup.json",
+    "legacyOwnedErase": "closed in source: explicit erase only after backend and owned model/credential cleanup success; actual SDK or real-user erase not inferred",
+    "nodeCliDnsExtraction": "same generated policy bytes as final eeb profile",
+    "codexProfile": "version7 shares exact DNS rules and canonical resolver; separate author C-stand-in OS case passed; B did not rerun it",
+    "relatedCoordinatorLogicalDnsOperations": 6,
+    "packetCount": "unknown"
+  }
+}
