@@ -1,0 +1,33 @@
+{
+  "schemaVersion": 1,
+  "recordedDate": "2026-11-25",
+  "reviewer": "backend_agent_B_non_author",
+  "targetCommit": "1a8ea33",
+  "initialCommitReviewed": "7251fe2",
+  "baselineCommit": "3b9d74b4ecfc4c937a5540c407023a112987fbc8",
+  "evidenceType": "independent_read_only_source_and_receipt_binding_review",
+  "blockingFindings": 0,
+  "substantiveFindings": [],
+  "authorSelfDetectedCorrectionReviewed": "seal.schemaVersion must equal 1; unknown schema added to existing negative group",
+  "scopeReviewed": ["tools/phase4/acceptance.mjs", "test/phase4/release/acceptance.test.mjs", "evidence/phase4/acceptance.json", "evidence/phase4/ui/acceptance-developer-id-20261124.json", "client/components/ReleaseHelpDialog.vue", "client/pages/SettingsPage.vue", "docs/phase4/user/guide.md", "docs/phase4/user/self-signed-acceptance.md", "test/phase4/ui/self-signed-help.test.mjs", "evidence/phase4/ui/self-signed-scope.json"],
+  "digestsIndependentlyVerified": {
+    "tools/phase4/acceptance.mjs": "8d8544df84d2d45cd0ccfe7d34641076c79f6f2863bc9d3d85b978d0037ae5cc",
+    "test/phase4/release/acceptance.test.mjs": "6c1e46600676380824c47dabc54cb46f81b1ba58254eafd4628a613318634ef2",
+    "evidence/phase4/acceptance.json": "dbae181b988387d2d17cf51deda4f895efa2612d19864a0df3abafa654e47217",
+    "evidence/phase4/ui/acceptance-developer-id-20261124.json": "c6df1fa1bbedf8bf7b4ca9c6579878c1d8e34bdc652ca75fb6e310e236ff54cd",
+    "client/components/ReleaseHelpDialog.vue": "ad573e2c9859203d019ceba8f32f63f877950205bf89ff180ba5b4f1ec921593",
+    "client/pages/SettingsPage.vue": "034a23938e9c0f6c4d2ace85b3f4297f27ea74943ddc53ef78a4c911cd669f24",
+    "docs/phase4/user/guide.md": "f61b5be10db48dd1c8f2fbbd1462b1338cdd2c5d644739ce1071cdbd1a38c536",
+    "dist/assets/index-Bx0mvo3f.css": "a9d895baa319918ec1ce5aa08d7a9156f0d0a16bd1a35b0a8ccd251c18477cf3",
+    "dist/assets/index-CEQEjgtK.js": "2b839509d4cb2d9ac06c0b88ecc40e8b8e82d98fd76d65f3039374993d5f207b"
+  },
+  "allTenReceiptInputDigestsMatch": true,
+  "legacySnapshotIndependentlyComparedToBaseline": true,
+  "necessaryCurrentCases": 15,
+  "allNecessaryCasesCurrentlyNotRun": true,
+  "authorReportedTestsNotRepeated": {"originalGateUnique": 13, "vueTemplate": 2, "schemaMarkerFollowUpOverlappingGroup": 1, "typecheck": "passed", "productionFrontendBuild": "passed"},
+  "integratedMainHelperDependency": "Main must provide the separately implemented self-signed inspectApp/verifySignature; C branch still contains baseline helper. Synthetic rejection is not real signature success.",
+  "publicDocumentationChecked": {"url": "https://support.apple.com/en-us/102445", "publishedDate": "2026-05-27", "retrievedDate": "2026-11-25", "meaning": "Owner may use the system-provided exception for a trusted unmodified unidentified/unnotarized app; damaged or modified code is a separate condition. No guarantee for final artifact."},
+  "finalActualSignedArtifactAccepted": false,
+  "realOperationsByReviewer": {"systemSettingsChanged": 0, "appLaunch": 0, "cliSdk": 0, "keychain": 0, "codeSigning": 0, "appleSubmission": 0, "feishu": 0, "model": 0, "codex": 0}
+}

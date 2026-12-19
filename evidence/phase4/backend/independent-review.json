@@ -1,0 +1,63 @@
+{
+  "schemaVersion": 1,
+  "phase": 4,
+  "evidenceType": "independent_source_review",
+  "recordedAt": "2026-11-24T11:50:14.383Z",
+  "reviewer": "upgrade_connection_agent_B",
+  "native": {
+    "initialSourceCommit": "928f7db370fdbb3a31eedd90a043f5fe71122602",
+    "finalSourceCommit": "f9be28aa4281246f389360be10fc4ea9fa578974",
+    "author": "native_release_agent_A",
+    "blockingOpen": 0,
+    "findings": [
+      {
+        "id": "B-A-01",
+        "status": "closed",
+        "fixedBy": "f9be28aa4281246f389360be10fc4ea9fa578974",
+        "scope": "Bounded no-follow early compiled-text reads"
+      },
+      {
+        "id": "B-A-02",
+        "status": "closed",
+        "fixedBy": "f9be28aa4281246f389360be10fc4ea9fa578974",
+        "scope": "Explicit active_model columns within atomic migration"
+      }
+    ],
+    "independentRustRun": false,
+    "realSignedRun": false
+  },
+  "ui": {
+    "initialSourceCommit": "607cbe35a9815541a76bca309143f79fbf1a832d",
+    "finalSourceCommit": "8ea407aa54606aca5af81857e235c0a22f3f17b5",
+    "author": "release_ux_agent_C",
+    "blockingOpen": 0,
+    "findings": [
+      {
+        "id": "B-C-01",
+        "status": "closed",
+        "fixedBy": "8ea407aa54606aca5af81857e235c0a22f3f17b5",
+        "scope": "Distinguish API-key form input from stored-key readback"
+      }
+    ],
+    "independentTemplateRun": {
+      "passed": 3,
+      "failed": 0,
+      "sourceCommit": "607cbe35a9815541a76bca309143f79fbf1a832d",
+      "affectedSourceUnchangedInCorrection": true
+    },
+    "independentDigestMappings": {
+      "initial": 13,
+      "correction": 11
+    },
+    "independentBrowserOrNativeRun": false
+  },
+  "boundary": "Only fixed non-author source and listed offline receipt/template checks; not final artifact, Developer ID/notary, real first user, Keychain, model, macOS15 or sleep acceptance.",
+  "realCalls": {
+    "feishu": 0,
+    "model": 0,
+    "codex": 0,
+    "keychain": 0,
+    "apple": 0
+  },
+  "ownImplementationReview": "owned by A, not this record"
+}

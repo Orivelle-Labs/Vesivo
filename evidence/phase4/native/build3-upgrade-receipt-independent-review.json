@@ -1,0 +1,159 @@
+{
+  "schemaVersion": 1,
+  "phase": 4,
+  "scopeId": "phase4-self-signed-20261125",
+  "recordType": "independent-source-and-existing-operator-receipt-review",
+  "status": "reviewed",
+  "nonAuthorOfOperation": true,
+  "reviewBlockingOpen": 0,
+  "sourceCommit": "b87995868f50dfcf37f683c206fab62265d7546d",
+  "sourceTree": "e0021f3e79afd5fa8c3311629e9c014f80247423",
+  "sourceReviewCheckout": "c4b912da4ac3d2c009ce4ea70a4d89aec02ee67b",
+  "nativeSha256": "678ee7da1afb8c203d0b98607dfd201c8e671b20117235c6b86d2b5a67500961",
+  "manifestSha256": "e7338ea5e6b5e25c3fcae2b60fa10d38afa12773a18875dccb7575741d8cc535",
+  "dmgSha256": "4bf5352877b0b85be48b29584c6dc1360f054f3cddcc93c523a681bab0347d0b",
+  "observationAuthority": "Root performed installation, launch, GUI actions, snapshot capture and comparison. Reviewer read only the listed existing receipts/source and calculated redacted structure/digests.",
+  "privateReceiptSha256": {
+    "prepared.json": "ff09e65be30d4badc5eb0dfb5cccf0329fde97532dac1f5028259e52eb9c08e3",
+    "installed.json": "5ff9db088995cf77ffe8d04e173048198833264afeb60e7905eb79a7c8e27c46",
+    "launch-processes.json": "425906f148e6ab2fb8a15f6858e75f4fe339c6eac7216b940ed43b906263cf7e",
+    "close-and-single-instance.json": "d8470b3c79eacded2b43f86a14dfc62b22c30b717a2101daba4966f4a90f0923",
+    "normal-quit.json": "dfe78aa09f5f977320392fdc7b82a2dc095b7d20d018f3cc2ad265387d3b74b5",
+    "before.json": "d451317c3eb249ef95ec52b38c1539bc0d85a74df4ecab31853a655ea97923c9",
+    "after.json": "bd44982f0ace50092161b53e5d0c5578f55497cb6c645999f1e0f7a4f4ef2637",
+    "comparison.json": "424086aa91a0444396735848b6a5512df699a56feca5ac693fc4a525f80fe8e3",
+    "first-comparison-failure.json": "52f0bd9be11ce7834a967ad08423eb8d9bcf208aec897d9ed584c7fbc770231c"
+  },
+  "operatorSourceSha256": {
+    "first": "bc8bdd696587a05140a2a356e17af0e0daf5e57e346cee72a3335fcaade1ff22",
+    "fixed": "bfdd985974909140192d3a60e56a4940401c76843f3058a65c1392797a24bf9a",
+    "strictComparator": "d06b7fa4c5e4f7498d7d4bc54d25f23ab78712819e3f624405d61048aad35ed9"
+  },
+  "frozenProductMigrationSourceSha256": "1d0c776b083445ec9907fd70e1d85c630d3892dbbea9700508c45a89499d02e3",
+  "snapshotStructure": {
+    "databasesBefore": 3,
+    "databasesAfter": 3,
+    "databaseNamesEqualWithoutDisclosure": true,
+    "schemaVersionsEqual": true,
+    "tableNamesEqual": true,
+    "tablesBefore": 33,
+    "tablesAfter": 33,
+    "unchangedTablesByCanonicalRowDigest": 29,
+    "changedTables": [
+      {
+        "database": "client",
+        "table": "agent_policies"
+      },
+      {
+        "database": "client",
+        "table": "grants"
+      },
+      {
+        "database": "client",
+        "table": "permissions"
+      },
+      {
+        "database": "client",
+        "table": "settings"
+      }
+    ],
+    "changedSetExactlyExpectedFour": true,
+    "recordedChangedTablesMatchObservedStructure": true
+  },
+  "binding": {
+    "preparedBeforeShaMatches": true,
+    "comparisonBeforeShaMatches": true,
+    "comparisonAfterShaMatches": true,
+    "firstFailureBeforeShaMatches": true,
+    "firstFailureAfterShaMatches": true,
+    "firstFailureOperatorShaMatches": true,
+    "preparedInstalledNativeAndFinalArtifactNativeMatch": true,
+    "preparedDmgMatchesFinalArtifact": true,
+    "installedStrictManifestMatchesFinalArtifact": true
+  },
+  "migration": {
+    "logicalInstancePreserved": true,
+    "activeBindingPreserved": true,
+    "legacyConnectionExact": true,
+    "legacyLogicalInstanceExact": true,
+    "requiresIndependentReconnect": true,
+    "noIndependentOrSharedConsentCarriedForward": true,
+    "notReadReadyOrVerified": true,
+    "oldAttemptNotResumed": true,
+    "paused": true,
+    "agentDisabled": true,
+    "unknownHoldPreservedAt11200": true,
+    "taskAndModelCallCountsPreserved": true
+  },
+  "operatorCorrection": {
+    "allOriginalAssertionLinesPreservedApartFromExactProfileCorrection": true,
+    "firstFailureExpectedOwnedButObservedReconnect": true,
+    "firstFailureAppOrDatabaseChanged": false,
+    "fixedCallsReviewedStrictComparator": true,
+    "strictRecordedPassed": true,
+    "sameCapturedSnapshotsRecorded": true,
+    "sourceHasCapturedComparisonBranch": true,
+    "firstFailureRetained": true,
+    "strictComparatorExecutedByReviewer": false
+  },
+  "correctionReview": {
+    "assertionsWeakened": false,
+    "onlyChangedOriginalAssertion": "Expected profile corrected from vesivo-owned-v1 to reconnect-required, as required by frozen product source and reviewed comparator.",
+    "additionalChecks": "Retained all manual assertions and added the existing strict independent-profile comparator.",
+    "snapshotReuse": "First failure and successful comparison bind the same before and after SHA256; captured-comparison branch reads existing JSON rather than restarting or recapturing.",
+    "strictComparatorSourceMethod": "Exact connection/authorization transforms normalized to before, then original union-of-databases-and-tables row equality; revision must not regress.",
+    "ordinaryManualAllowlistNote": "agent_settings was already in the original allowlist but did not change in these captured snapshots.",
+    "credentialLimit": "Snapshot adapter carries no actual Keychain-read proof; equality of configuration references is not credential access."
+  },
+  "operatorRecordedObservation": {
+    "installedStrictCheckOk": true,
+    "installedNativeCountAtLaunch": 1,
+    "workerChildCountAtLaunch": 1,
+    "launchTriggeredModelOrAuth": false,
+    "closeKeptNativeRunning": true,
+    "secondInstanceExplicitlyRequested": true,
+    "originalNativePreserved": true,
+    "postSecondInstanceNativeCount": 1,
+    "postSecondInstanceWorkerCount": 1,
+    "quitNativeCount": 0,
+    "quitBundledProcessCount": 0,
+    "operatorSignals": 0,
+    "quitTriggeredCodexLoginOrInference": false,
+    "quitModelCalls": 0,
+    "quitAuthorizationFlows": 0,
+    "globalSettingsChanged": false,
+    "quarantineAttributesRemoved": false
+  },
+  "apiCredentialBoundary": {
+    "savedReferencePreservedByUnchangedNativeTables": true,
+    "guiKeyConfiguredIsMetadataOnly": true,
+    "postUpgradeActualApiKeyRead": "not_observed",
+    "realKeychainCredentialRoundTrip": "not_run",
+    "fullUpgradeAcceptance": "not_established_by_this_review"
+  },
+  "readerProvenance": {
+    "method": "Read source and JSON only. Canonical row digests and receipt SHA256 calculated in memory; no product/root/B comparator invoked.",
+    "script": ".local/build3-upgrade-receipt-review.py",
+    "scriptSha256": "e9bff6fcdbee30a8ea5239582e0c72e4299299550ec5e99e80bf226f57a92505",
+    "firstRedactedOutput": ".local/build3-upgrade-receipt-review-first.json",
+    "firstRedactedOutputSha256": "a41827ed7894522caa65f95b0776e26320adccd67b32d7b445560c77554d5c97",
+    "newTestCases": 0,
+    "originalRecordsIdsOrConfigurationValuesPublished": false
+  },
+  "reviewerActions": {
+    "sourceAndJsonReadsOnly": true,
+    "databaseOpens": 0,
+    "comparatorExecutions": 0,
+    "newTests": 0,
+    "appOrSdkLaunches": 0,
+    "hostConfigurationReads": 0,
+    "keychainOperations": 0
+  },
+  "limitations": [
+    "No new installation, GUI, process-state, SDK, login, model or credential operation was observed by reviewer.",
+    "No database was opened; only previously captured JSON was read.",
+    "Operator first failure and fixed-source provenance remain preserved, not erased or promoted to a first-pass result.",
+    "This record is not a passed upgrade acceptance case and cannot replace the actual Keychain/credential requirement.",
+    "No active Codex cancellation, clean-user, first-connection or sleep/wake acceptance is claimed."
+  ]
+}

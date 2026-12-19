@@ -1,9 +1,12 @@
 mod agent_model;
 mod codex;
 mod codex_installation;
+mod codex_owned;
 mod codex_process;
 mod codex_sandbox;
+mod external_runtime;
 mod lifecycle;
+mod local_cleanup;
 mod model;
 mod protocol;
 mod worker;
@@ -14,7 +17,7 @@ use std::{
     path::PathBuf,
     sync::{
         Arc,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU8, Ordering},
     },
     time::Duration,
 };
@@ -22,6 +25,7 @@ use tauri::{Emitter, Manager};
 
 #[derive(Clone)]
 pub(crate) struct Services {
+    pub data_dir: PathBuf,
     pub worker: Arc<worker::Worker>,
     pub model: Arc<model::ModelStore>,
     pub gate: Arc<tokio::sync::Mutex<()>>,
@@ -31,7 +35,82 @@ pub(crate) struct Services {
 pub(crate) struct HostState {
     pub services: Option<Services>,
     pub boot_error: Option<NativeError>,
-    pub exiting: AtomicBool,
+    quit: QuitGate,
+}
+/// The shutdown gate never reopens after a failed reap. A retry only repeats
+/// owned cleanup; it cannot launch another SDK job or resume the stopped worker.
+#[derive(Default)]
+struct QuitGate(AtomicU8);
+impl QuitGate {
+    fn begin(&self) -> bool {
+        self.0
+            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |state| match state {
+                0 | 2 => Some(1),
+                _ => None,
+            })
+            .is_ok()
+    }
+    fn exiting(&self) -> bool {
+        self.0.load(Ordering::SeqCst) != 0
+    }
+    fn confirmed(&self) -> bool {
+        self.0.load(Ordering::SeqCst) == 3
+    }
+    fn finish(&self, confirmed: bool) {
+        let _ = self.0.compare_exchange(
+            1,
+            if confirmed { 3 } else { 2 },
+            Ordering::SeqCst,
+            Ordering::SeqCst,
+        );
+    }
+}
+const QUIT_UNCONFIRMED_EVENT: &str = "vesivo://quit-unconfirmed";
+
+#[cfg(test)]
+mod shutdown_tests {
+    use super::QuitGate;
+    use std::sync::{Arc, Barrier};
+
+    #[test]
+    fn competing_quits_serialize_and_failed_cleanup_never_reopens_activity() {
+        let gate = Arc::new(QuitGate::default());
+        let barrier = Arc::new(Barrier::new(9));
+        let jobs: Vec<_> = (0..8)
+            .map(|_| {
+                let gate = gate.clone();
+                let barrier = barrier.clone();
+                std::thread::spawn(move || {
+                    barrier.wait();
+                    gate.begin()
+                })
+            })
+            .collect();
+        barrier.wait();
+        assert_eq!(
+            jobs.into_iter()
+                .map(|job| job.join().unwrap())
+                .filter(|entered| *entered)
+                .count(),
+            1
+        );
+        assert!(gate.exiting());
+        assert!(!gate.confirmed());
+        gate.finish(false);
+        assert!(gate.exiting());
+        assert!(!gate.confirmed());
+        assert!(
+            gate.begin(),
+            "the owner can retry only cleanup after failure"
+        );
+        gate.finish(true);
+        assert!(gate.confirmed());
+        assert!(gate.exiting());
+        assert!(
+            !gate.begin(),
+            "a confirmed exit cannot launch cleanup again"
+        );
+    }
 }
 
 pub(crate) fn merge_snapshot(value: &mut Value, model: &model::ModelStore) -> NativeResult<()> {
@@ -61,17 +140,54 @@ pub(crate) fn emit_snapshot(app: &tauri::AppHandle, services: &Services) {
         if r["ok"] == true {
             if let Some(snapshot) = r.get_mut("data") {
                 if merge_snapshot(snapshot, &services.model).is_ok() {
-                    let _ = app.emit("vesivo://state", snapshot.clone());
+                    let _ = app.emit_to("main", "vesivo://state", snapshot.clone());
                 }
             }
         }
     }
 }
 
+fn trusted_product_origin(label: &str, url: &reqwest::Url) -> bool {
+    label == "main"
+        && url.username().is_empty()
+        && url.password().is_none()
+        && ((url.scheme() == "tauri"
+            && url.host_str() == Some("localhost")
+            && url.port().is_none())
+            || (cfg!(debug_assertions)
+                && url.scheme() == "http"
+                && url.host_str() == Some("localhost")
+                && url.port() == Some(1428)))
+}
 #[tauri::command]
-async fn vesivo_call(app: tauri::AppHandle, request: ProductRequest) -> Value {
+async fn vesivo_call(
+    app: tauri::AppHandle,
+    window: tauri::WebviewWindow,
+    request: ProductRequest,
+) -> Value {
+    if !window
+        .url()
+        .is_ok_and(|url| trusted_product_origin(window.label(), &url))
+    {
+        return error_reply(
+            &request.request_id,
+            0,
+            NativeError::new("permission", "此窗口不能访问 Vesivo 本地数据或控制接口。"),
+        );
+    }
     let id = request.request_id.clone();
     let state = app.state::<HostState>();
+    if request.method == "app.quit" {
+        let revision = state
+            .services
+            .as_ref()
+            .map_or(0, |s| s.worker.revision.load(Ordering::SeqCst));
+        if let Err(error) = validate_request(&request) {
+            return error_reply(&id, revision, error);
+        }
+        graceful_quit(app.clone());
+        return json!({"requestId":id,"revision":revision,"ok":true,"data":{"status":"quitting"}});
+    }
     let Some(s) = state.services.clone() else {
         return error_reply(
             &id,
@@ -86,16 +202,12 @@ async fn vesivo_call(app: tauri::AppHandle, request: ProductRequest) -> Value {
     if let Err(e) = validate_request(&request) {
         return error_reply(&id, revision, e);
     }
-    if state.exiting.load(Ordering::SeqCst) {
+    if state.quit.exiting() {
         return error_reply(
             &id,
             revision,
-            NativeError::new("process", "Vesivo 正在退出，活动已停止。"),
+            NativeError::new("process", "Vesivo 正在退出，新活动已关闭。"),
         );
-    }
-    if request.method == "app.quit" {
-        graceful_quit(app.clone());
-        return json!({"requestId":id,"revision":revision,"ok":true,"data":{"status":"quitting"}});
     }
     if [
         "model.save",
@@ -124,6 +236,8 @@ async fn vesivo_call(app: tauri::AppHandle, request: ProductRequest) -> Value {
             "reading.run",
             "model.test",
             "model.codex.inspect",
+            "model.codex.login.start",
+            "model.codex.login.open",
             "connection.start",
             "connection.authorizeTools",
             "connection.complete",
@@ -143,6 +257,13 @@ async fn vesivo_call(app: tauri::AppHandle, request: ProductRequest) -> Value {
     }
     if request.method.starts_with("model.") {
         let _guard = s.gate.lock().await;
+        if state.quit.exiting() {
+            return error_reply(
+                &id,
+                revision,
+                NativeError::new("process", "Vesivo 正在退出，新活动已关闭。"),
+            );
+        }
         let claimed = s.model.claim(&id, &request.method);
         if let Err(e) = claimed {
             return error_reply(&id, revision, e);
@@ -178,6 +299,14 @@ async fn vesivo_call(app: tauri::AppHandle, request: ProductRequest) -> Value {
             r["requestId"] = json!(id);
             return r;
         }
+        if state.quit.exiting() {
+            let _ = s.model.finish(&id, false);
+            return error_reply(
+                &id,
+                revision,
+                NativeError::new("process", "Vesivo 正在退出，新活动已关闭。"),
+            );
+        }
         let before_metadata = match s.model.internal_metadata() {
             Ok(m) => m,
             Err(e) => {
@@ -188,6 +317,109 @@ async fn vesivo_call(app: tauri::AppHandle, request: ProductRequest) -> Value {
         };
         let result = match request.method.as_str() {
             "model.codex.detect" => Ok(s.model.codex.detect()),
+            "model.codex.login.start" => {
+                let p = serde_json::from_value::<protocol::CodexLoginStart>(request.params);
+                match p {
+                    Ok(p) => {
+                        if let Err(error) = lifecycle::close_isolated_auth(
+                            &app,
+                            lifecycle::OfficialAuthPurpose::Codex,
+                        ) {
+                            Err(error)
+                        } else {
+                            let codex = Arc::clone(&s.model.codex);
+                            let result = tauri::async_runtime::spawn_blocking(move || {
+                                codex.login_start(&p.installation_id, p.confirm_independent_login)
+                            })
+                            .await
+                            .unwrap_or_else(|_| {
+                                Err(NativeError::new("process", "独立 Codex 连接已中断。"))
+                            });
+                            if let Ok(public) = &result {
+                                let attempt =
+                                    public["attemptId"].as_str().unwrap_or_default().to_owned();
+                                let app = app.clone();
+                                let codex = Arc::clone(&s.model.codex);
+                                tauri::async_runtime::spawn(async move {
+                                    loop {
+                                        tokio::time::sleep(Duration::from_millis(500)).await;
+                                        match codex.login_status(&attempt) {
+                                            Ok(state) if state["status"] == "waiting" => continue,
+                                            _ => {
+                                                let _ = codex.login_close(&attempt, || {
+                                                    lifecycle::close_isolated_auth(
+                                                        &app,
+                                                        lifecycle::OfficialAuthPurpose::Codex,
+                                                    )
+                                                });
+                                                break;
+                                            }
+                                        }
+                                    }
+                                });
+                            }
+                            result
+                        }
+                    }
+                    Err(_) => Err(NativeError::new("validation", "独立 Codex 连接字段无效。")),
+                }
+            }
+            "model.codex.login.status" | "model.codex.login.open" | "model.codex.login.cancel" => {
+                match serde_json::from_value::<protocol::CodexLoginAttempt>(request.params) {
+                    Ok(p) => {
+                        if request.method == "model.codex.login.open" {
+                            s.model
+                                .codex
+                                .login_open(&p.attempt_id, |url| {
+                                    lifecycle::open_isolated_official_url(
+                                        &app,
+                                        url,
+                                        lifecycle::OfficialAuthPurpose::Codex,
+                                    )
+                                })
+                                .and_then(|_| s.model.codex.login_status(&p.attempt_id))
+                        } else {
+                            let result = if request.method == "model.codex.login.cancel" {
+                                let codex = Arc::clone(&s.model.codex);
+                                let id = p.attempt_id.clone();
+                                tauri::async_runtime::spawn_blocking(move || {
+                                    codex.login_cancel(&id)
+                                })
+                                .await
+                                .unwrap_or_else(|_| {
+                                    Err(NativeError::new(
+                                        "process",
+                                        "独立 Codex 登录回收尚未确认。",
+                                    ))
+                                })
+                            } else {
+                                s.model.codex.login_status(&p.attempt_id)
+                            };
+                            if result
+                                .as_ref()
+                                .is_ok_and(|state| state["status"] != "waiting")
+                            {
+                                match s.model.codex.login_close(&p.attempt_id, || {
+                                    lifecycle::close_isolated_auth(
+                                        &app,
+                                        lifecycle::OfficialAuthPurpose::Codex,
+                                    )
+                                }) {
+                                    Ok(()) => result,
+                                    Err(error) => Err(error),
+                                }
+                            } else {
+                                result
+                            }
+                        }
+                    }
+                    Err(_) => Err(NativeError::new(
+                        "validation",
+                        "独立 Codex 连接尝试字段无效。",
+                    )),
+                }
+            }
+
             "model.codex.inspect" => {
                 let model = s.model.clone();
                 let params = serde_json::from_value::<protocol::CodexInspect>(request.params);
@@ -266,8 +498,16 @@ async fn vesivo_call(app: tauri::AppHandle, request: ProductRequest) -> Value {
         return match result {
             Err(e) => error_reply(&id, revision, e),
             Ok(data)
-                if ["model.test", "model.codex.detect", "model.codex.inspect"]
-                    .contains(&request.method.as_str()) =>
+                if [
+                    "model.test",
+                    "model.codex.detect",
+                    "model.codex.inspect",
+                    "model.codex.login.start",
+                    "model.codex.login.status",
+                    "model.codex.login.open",
+                    "model.codex.login.cancel",
+                ]
+                .contains(&request.method.as_str()) =>
             {
                 json!({"requestId":id,"revision":revision,"ok":true,"data":data})
             }
@@ -296,11 +536,23 @@ async fn vesivo_call(app: tauri::AppHandle, request: ProductRequest) -> Value {
     }
     let method = request.method.clone();
     let destructive = ["data.eraseAll", "data.clearConfiguration"].contains(&method.as_str());
+    let _connection_guard = if method.starts_with("connection.") {
+        Some(s.gate.lock().await)
+    } else {
+        None
+    };
     let _clear_guard = if destructive {
         Some(s.gate.lock().await)
     } else {
         None
     };
+    if state.quit.exiting() {
+        return error_reply(
+            &id,
+            revision,
+            NativeError::new("process", "Vesivo 正在退出，新活动已关闭。"),
+        );
+    }
     if destructive {
         if let Err(e) = s.model.claim(&id, &method) {
             return error_reply(&id, s.worker.revision.load(Ordering::SeqCst), e);
@@ -351,6 +603,23 @@ async fn vesivo_call(app: tauri::AppHandle, request: ProductRequest) -> Value {
                 let _ = s.model.finish(&id, false);
                 return error_reply(&id, s.worker.revision.load(Ordering::SeqCst), e);
             }
+            if method == "data.eraseAll" {
+                let data_dir = s.data_dir.clone();
+                let erased = tauri::async_runtime::spawn_blocking(move || {
+                    local_cleanup::erase_legacy_configuration(&data_dir)
+                })
+                .await
+                .unwrap_or_else(|_| {
+                    Err(NativeError::new(
+                        "storage",
+                        "本应用的旧配置清理尚未完成，未确认彻底清除。",
+                    ))
+                });
+                if let Err(error) = erased {
+                    let _ = s.model.finish(&id, false);
+                    return error_reply(&id, s.worker.revision.load(Ordering::SeqCst), error);
+                }
+            }
             if let Err(e) = s.model.finish(&id, true) {
                 return error_reply(&id, s.worker.revision.load(Ordering::SeqCst), e);
             }
@@ -371,7 +640,11 @@ async fn vesivo_call(app: tauri::AppHandle, request: ProductRequest) -> Value {
                 );
             }
             if let Some(url) = effect["openOfficialUrl"].as_str() {
-                if let Err(e) = lifecycle::open_official_url(url) {
+                if let Err(e) = lifecycle::open_isolated_official_url(
+                    &app,
+                    url,
+                    lifecycle::OfficialAuthPurpose::Feishu,
+                ) {
                     return error_reply(&id, s.worker.revision.load(Ordering::SeqCst), e);
                 }
             }
@@ -385,6 +658,26 @@ async fn vesivo_call(app: tauri::AppHandle, request: ProductRequest) -> Value {
         }
         if let Some(object) = reply.get_mut("data").and_then(Value::as_object_mut) {
             object.remove("effect");
+        }
+    }
+    if reply["ok"] == true
+        && [
+            "connection.cancel",
+            "connection.disconnect",
+            "connection.complete",
+            "connection.confirmIdentity",
+            "data.eraseAll",
+            "data.clearConfiguration",
+        ]
+        .contains(&method.as_str())
+    {
+        if let Err(error) =
+            lifecycle::close_isolated_auth(&app, lifecycle::OfficialAuthPurpose::Feishu)
+        {
+            return error_reply(&id, s.worker.revision.load(Ordering::SeqCst), error);
+        }
+        if destructive {
+            let _ = lifecycle::close_isolated_auth(&app, lifecycle::OfficialAuthPurpose::Codex);
         }
     }
     if let Some(object) = reply.as_object_mut() {
@@ -401,19 +694,53 @@ async fn vesivo_call(app: tauri::AppHandle, request: ProductRequest) -> Value {
     reply
 }
 
+fn stop_services_for_exit(services: &Services) -> NativeResult<()> {
+    services.model.cancel_all();
+    // A request already waiting on this gate must observe the closed quit gate
+    // before it can start work. A request already inside it must finish first.
+    let until = std::time::Instant::now() + Duration::from_secs(3);
+    loop {
+        if let Ok(_guard) = services.gate.try_lock() {
+            return services.worker.stop();
+        }
+        if std::time::Instant::now() >= until {
+            let _ = services.worker.stop();
+            return Err(NativeError::new(
+                "process",
+                "原有操作结束尚未确认，退出未完成。",
+            ));
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
 pub(crate) fn graceful_quit(app: tauri::AppHandle) {
     let state = app.state::<HostState>();
-    if state.exiting.swap(true, Ordering::SeqCst) {
+    if !state.quit.begin() {
         return;
     }
     let services = state.services.clone();
     std::thread::spawn(move || {
-        if let Some(s) = services {
-            s.model.cancel_all();
-            s.worker.stop();
+        let processes = if let Some(s) = services {
+            stop_services_for_exit(&s)
+        } else {
+            Ok(())
+        };
+        // Do this after current native operations, so an older in-flight open
+        // cannot create an authorization window after the final close check.
+        // The main event loop remains free to acknowledge destruction.
+        let windows = lifecycle::close_all_isolated_auth(&app);
+        let confirmed = windows.is_ok() && processes.is_ok();
+        app.state::<HostState>().quit.finish(confirmed);
+        if confirmed {
+            app.exit(0);
+        } else {
+            let _ = app.emit_to(
+                "main",
+                QUIT_UNCONFIRMED_EVENT,
+                json!({"message":"退出尚未确认。新活动已关闭，请稍后再次退出。"}),
+            );
+            lifecycle::show_window(&app);
         }
-        std::thread::sleep(Duration::from_millis(50));
-        app.exit(0);
     });
 }
 fn data_directory(app: &tauri::AppHandle) -> NativeResult<PathBuf> {
@@ -471,11 +798,12 @@ fn setup_services(app: &tauri::AppHandle) -> NativeResult<Services> {
             paused_event.store(paused, Ordering::SeqCst);
             lifecycle::set_tray_paused(&app_event, paused);
             if merge_snapshot(&mut snapshot, &model_event).is_ok() {
-                let _ = app_event.emit("vesivo://state", snapshot);
+                let _ = app_event.emit_to("main", "vesivo://state", snapshot);
             }
         }),
     )?;
     let s = Services {
+        data_dir,
         worker: w,
         model,
         gate: Arc::new(tokio::sync::Mutex::new(())),
@@ -512,6 +840,24 @@ fn model_metadata_changed(before: &Value, after: &Value) -> bool {
 mod codex_publication_tests {
     use super::*;
     #[test]
+    fn codex_auth_windows_and_remote_main_origins_cannot_use_product_ipc() {
+        let local = reqwest::Url::parse("tauri://localhost/index.html").unwrap();
+        assert!(trusted_product_origin("main", &local));
+        assert!(!trusted_product_origin("official-auth-codex", &local));
+        for url in [
+            "https://auth.openai.com/",
+            "https://localhost/",
+            "tauri://untrusted/",
+            "http://localhost:1429/",
+            "tauri://user@localhost/",
+        ] {
+            assert!(!trusted_product_origin(
+                "main",
+                &reqwest::Url::parse(url).unwrap()
+            ));
+        }
+    }
+    #[test]
     fn file_detection_and_inactive_inspection_do_not_revoke_an_api_model() {
         let api = json!({"fingerprint":"f".repeat(64),"ready":true,"protocol":"openai-chat-completions","hardOutputTokenLimit":true,"requiresReportedUsage":false});
         assert!(!model_metadata_changed(&api, &api));
@@ -537,19 +883,16 @@ pub fn run() {
             app.manage(HostState {
                 services,
                 boot_error,
-                exiting: AtomicBool::new(false),
+                quit: QuitGate::default(),
             });
             lifecycle::setup_tray(app.handle())?;
             Ok(())
         })
         .on_window_event(|window, event| {
-            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
-                if !window
-                    .app_handle()
-                    .state::<HostState>()
-                    .exiting
-                    .load(Ordering::SeqCst)
-                {
+            if window.label() == "main"
+                && let tauri::WindowEvent::CloseRequested { api, .. } = event
+            {
+                if !window.app_handle().state::<HostState>().quit.confirmed() {
                     api.prevent_close();
                     let _ = window.hide();
                 }
@@ -561,14 +904,14 @@ pub fn run() {
     app.run(|app, event| match event {
         tauri::RunEvent::Reopen { .. } => lifecycle::show_window(app),
         tauri::RunEvent::ExitRequested { api, .. } => {
-            if !app.state::<HostState>().exiting.load(Ordering::SeqCst) {
+            if !app.state::<HostState>().quit.confirmed() {
                 api.prevent_exit();
                 graceful_quit(app.clone());
             }
         }
         tauri::RunEvent::Exit => {
             if let Some(s) = &app.state::<HostState>().services {
-                s.worker.stop();
+                let _ = s.worker.stop();
             }
         }
         _ => {}

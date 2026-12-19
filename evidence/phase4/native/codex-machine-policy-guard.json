@@ -1,0 +1,111 @@
+{
+  "schemaVersion": 1,
+  "recordType": "author-targeted-offline-checks",
+  "date": "2026-11-25",
+  "sourceCommit": "889087b001a4f4f187686e3e39d9f20da48adcb9",
+  "baseCommit": "79b2aee503cd58f49beca3546b314947ef079519",
+  "pinnedSdkSourceCommit": "581161ab41e643d942e1e1b5f561034060bf18e3",
+  "sourceSha256": {
+    "src-tauri/src/codex.rs": "a286a9f490e0254e14ac759defdc6ee667e2fdaf6884fc65eae7c2c17dd841f0",
+    "src-tauri/src/codex_owned.rs": "948f92d6545f05d851c28f8d245f6a8a6648f3c72050b7b8f4eac3cc8ea8ec26",
+    "src-tauri/src/codex_policy.rs": "3caf8ee8c5764d11de531984d1e880cec49efc8b32f1dfd8e24a6d0e62b8d984"
+  },
+  "guard": {
+    "fixedMandatoryFiles": [
+      "/private/etc/codex/requirements.toml",
+      "/private/etc/codex/managed_config.toml",
+      "/etc/codex/requirements.toml",
+      "/etc/codex/managed_config.toml"
+    ],
+    "forcedDomain": "com.openai.codex",
+    "forcedKeys": ["config_toml_base64", "requirements_toml_base64"],
+    "hostConfigurationContents": "never-opened-parsed-hashed-or-copied",
+    "preferencesApi": "CFPreferencesAppValueIsForced-only",
+    "ordinarySystemDefaults": "excluded-from-mandatory-guard",
+    "defaultProviderInAllBuilds": "native",
+    "testProvider": "explicitly-injected-per-runtime-or-guard",
+    "diagnosticKind": "unsupported",
+    "rejectEffect": "invalidate-runtime-proofs-ready-and-cancel-owned-jobs",
+    "publicBooleanApiLimitation": "No separate transport/error return; no claim to detect all platform-service failures. Never infer absence from child CFPrefs denial."
+  },
+  "environment": {
+    "DEVELOPER_DIR": "/Library/Developer/CommandLineTools",
+    "CARGO_HOME": "$PWD/.local/cargo-home",
+    "CARGO_TARGET_DIR": "$PWD/.local/target",
+    "TMPDIR": "$PWD/.local/tmp",
+    "CLANG_MODULE_CACHE_PATH": "$PWD/.local/clang-module-cache",
+    "offline": true,
+    "locked": true,
+    "newDependenciesInstalled": false
+  },
+  "testBinary": {
+    "path": ".local/target/debug/deps/vesivo_desktop-95c49777e35a7123",
+    "sha256": "68be4a1cbb8385c48c014bd7b58c797ddf2fa387473dac07b329c958ac37e498"
+  },
+  "runs": [
+    {
+      "command": "cargo test --manifest-path src-tauri/Cargo.toml --offline --locked --lib codex_owned::policy::tests",
+      "caseKind": "new-pure-guard-fixtures",
+      "passed": 5,
+      "failed": 0,
+      "filteredOut": 112,
+      "firstRun": true,
+      "log": ".local/codex-policy-unit.log",
+      "logType": "raw-redirected-cargo-output",
+      "sha256": "b26af5d4fc45c83abf0d9db5d88cef097b98d11f04f00b653b2dda7d94ad4649"
+    },
+    {
+      "command": "cargo test --manifest-path src-tauri/Cargo.toml --offline --locked --lib mandatory_policy_guard",
+      "caseKind": "new-sensitive-entry-fixtures",
+      "passed": 2,
+      "failed": 0,
+      "filteredOut": 115,
+      "firstRun": true,
+      "sdkSpawnCountAsserted": 0,
+      "log": ".local/codex-policy-entry.log",
+      "logType": "raw-redirected-cargo-output",
+      "sha256": "a4e38d7f257015ff34e5d9a5db031616e216bc0d42a1b762621464ab98117cab"
+    },
+    {
+      "command": "cargo test --manifest-path src-tauri/Cargo.toml --offline --locked --lib codex::tests::preflight_uses_only_builtin_instructions_and_owned_configuration -- --exact",
+      "caseKind": "affected-existing-positive-fixture",
+      "passed": 1,
+      "failed": 0,
+      "filteredOut": 116,
+      "firstRunAtThisSource": true,
+      "log": ".local/codex-policy-positive-preflight.log",
+      "logType": "raw-redirected-cargo-output",
+      "sha256": "42d65f74164cf945311974081b930e13ec5c9604c45671d8513f5631df4209e0"
+    }
+  ],
+  "coverage": [
+    "missing-files-and-unforced-exact-domain-keys",
+    "regular-special-directory-and-broken-symlink-file-presence",
+    "policy-root-aliases-and-unexpected-parent-metadata",
+    "expected-system-etc-alias-only",
+    "metadata-errors-never-treated-as-missing",
+    "either-forced-key-and-injected-unknown-forced-status",
+    "bootstrap-inspect-verify-run-before-any-sdk-spawn",
+    "uninitialized-profile-guard-before-directory-creation",
+    "prior-ready-invalidated-on-policy-rejection",
+    "explicit-unmanaged-normal-preflight-remains-available"
+  ],
+  "executedScope": {
+    "newCasesPassed": 7,
+    "affectedExistingCasesPassed": 1,
+    "realHostPolicyMetadataQueries": 0,
+    "realHostForcedQueries": 0,
+    "hostConfigurationBodiesRead": 0,
+    "actualSdkProcesses": 0,
+    "networkRequests": 0,
+    "keychainOperations": 0,
+    "applicationLaunches": 0,
+    "hostSettingsChanged": 0
+  },
+  "limitations": [
+    "Author checks only; independent source review is separate.",
+    "No actual managed-machine, SDK, login, DNS, model or signed-artifact acceptance.",
+    "No claim that Boolean CFPreferences API exposes every platform failure.",
+    "No unrelated old matrix was rerun."
+  ]
+}

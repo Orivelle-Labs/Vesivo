@@ -1,0 +1,49 @@
+{
+  "schemaVersion": 1,
+  "phase": 4,
+  "status": "develop_integrated_main_pending",
+  "merge": {
+    "commit": "a1ff730255ee0aa52bd89af885a9085426cc79f4",
+    "parents": [
+      "ec7e265b221a5e3e4996d06d1ce915d53f1904f6",
+      "950e00869a9b0c87838a59f237ed2b3719a614c3"
+    ],
+    "explicitNoFastForward": true,
+    "tree": "7de59f20cedcf156c7b0efb47781ab594eaa77bd",
+    "treeEqualsReviewedFeature": true
+  },
+  "artifact": {
+    "sourceCommit": "b87995868f50dfcf37f683c206fab62265d7546d",
+    "sourceTree": "e0021f3e79afd5fa8c3311629e9c014f80247423",
+    "nativeSha256": "678ee7da1afb8c203d0b98607dfd201c8e671b20117235c6b86d2b5a67500961",
+    "manifestSha256": "e7338ea5e6b5e25c3fcae2b60fa10d38afa12773a18875dccb7575741d8cc535",
+    "dmgSha256": "4bf5352877b0b85be48b29584c6dc1360f054f3cddcc93c523a681bab0347d0b",
+    "trackedProductionInputsUnchangedSinceSeal": true,
+    "bundledGuideStillMatchesFrozenBytes": true,
+    "postSealTrackedDifferences": [
+      "docs/phase4/backend/owned-external-runtime.md",
+      "docs/phase4/build3-next-real-acceptance-plan.md",
+      "docs/phase4/closeout.md",
+      "docs/phase4/native/build3-artifact-independent-review.md",
+      "docs/phase4/native/build3-upgrade-receipt-independent-review.md",
+      "evidence/phase4/acceptance.json",
+      "evidence/phase4/backend/independent-build-driver-preflight.json",
+      "evidence/phase4/build3-code-signing.json",
+      "evidence/phase4/build3-distribution-artifact.json",
+      "evidence/phase4/build3-documentation.json",
+      "evidence/phase4/build3-engineering.json",
+      "evidence/phase4/build3-local-upgrade.json",
+      "evidence/phase4/build3-macos-newer.json",
+      "evidence/phase4/build3-resources.json",
+      "evidence/phase4/native/build3-artifact-independent-review.json",
+      "evidence/phase4/native/build3-upgrade-receipt-independent-review.json"
+    ],
+    "wholeTreeEqualityWithArtifactSourceClaimed": false
+  },
+  "main": {
+    "commit": "69d0ec4a7a0497c2991d2905c489057f844a193b",
+    "closed": false,
+    "reason": "Unwaived real service, clean/new user, credential and lifecycle acceptance remains pending"
+  },
+  "publicPushTagReleaseOrUpload": false
+}

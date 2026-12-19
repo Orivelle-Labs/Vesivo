@@ -1,0 +1,49 @@
+{
+  "schemaVersion": 1,
+  "phase": 4,
+  "scopeId": "phase4-self-signed-20261125",
+  "sourceCommit": "b87995868f50dfcf37f683c206fab62265d7546d",
+  "sourceTree": "e0021f3e79afd5fa8c3311629e9c014f80247423",
+  "version": "1.0.0",
+  "buildNumber": "3",
+  "nativeSha256": "678ee7da1afb8c203d0b98607dfd201c8e671b20117235c6b86d2b5a67500961",
+  "manifestSha256": "e7338ea5e6b5e25c3fcae2b60fa10d38afa12773a18875dccb7575741d8cc535",
+  "dmgSha256": "4bf5352877b0b85be48b29584c6dc1360f054f3cddcc93c523a681bab0347d0b",
+  "actual": true,
+  "simulated": false,
+  "caseId": "engineering",
+  "status": "passed",
+  "sources": [
+    "offline",
+    "static"
+  ],
+  "artifact": {
+    "receipt": ".local/phase4-self-signed/candidate-04/artifact.json",
+    "sha256": "53dbd5a6f71cad552ac0a3cab5f32d5ab9d1caebddb1b90175e0eee1599d85f4"
+  },
+  "scope": "affected offline source checks plus actual locked/offline release compilation",
+  "compilation": [
+    {
+      "label": "compile-owned-runtime-plan",
+      "exitCode": 0,
+      "log": ".local/phase4-self-signed/candidate-04/16-compile-owned-runtime-plan-017655ad-a0ad-4b91-ae3e-79bdc4351ce8.log",
+      "sha256": "1b8b44e5e13b70622060a431e15e6f639dafddb6c717d73d2982e10174434f03"
+    },
+    {
+      "label": "compile-pinned-self-signed-app",
+      "exitCode": 0,
+      "log": ".local/phase4-self-signed/candidate-04/20-compile-pinned-self-signed-app-ee2e1333-ea2b-443a-9595-957aab309537.log",
+      "sha256": "28ed4204d78b7ac2ba21faa33bf49734d4d5301df69118b8547603131a8e4cf2"
+    }
+  ],
+  "targetedSources": [
+    "evidence/phase4/backend/owned-external-runtime.json",
+    "evidence/phase4/native/owned-codex-profile.json",
+    "evidence/phase4/native/codex-machine-policy-guard.json",
+    "evidence/phase4/native/owned-dns-and-legacy-erase.json",
+    "evidence/phase4/native/worker-shutdown-confirmation.json",
+    "evidence/phase4/ui/owned-profile-gui.json"
+  ],
+  "counting": "Overlapping targeted runs are not added into a fictional full-suite count. Original full regressions retain their historical source.",
+  "realServiceAcceptanceClaimed": false
+}

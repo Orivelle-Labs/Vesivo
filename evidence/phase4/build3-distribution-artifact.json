@@ -1,0 +1,39 @@
+{
+  "schemaVersion": 1,
+  "phase": 4,
+  "scopeId": "phase4-self-signed-20261125",
+  "sourceCommit": "b87995868f50dfcf37f683c206fab62265d7546d",
+  "sourceTree": "e0021f3e79afd5fa8c3311629e9c014f80247423",
+  "version": "1.0.0",
+  "buildNumber": "3",
+  "nativeSha256": "678ee7da1afb8c203d0b98607dfd201c8e671b20117235c6b86d2b5a67500961",
+  "manifestSha256": "e7338ea5e6b5e25c3fcae2b60fa10d38afa12773a18875dccb7575741d8cc535",
+  "dmgSha256": "4bf5352877b0b85be48b29584c6dc1360f054f3cddcc93c523a681bab0347d0b",
+  "actual": true,
+  "simulated": false,
+  "caseId": "distribution_artifact",
+  "status": "passed",
+  "sources": [
+    "real_distribution_artifact"
+  ],
+  "artifact": {
+    "receipt": ".local/phase4-self-signed/candidate-04/artifact.json",
+    "sha256": "53dbd5a6f71cad552ac0a3cab5f32d5ab9d1caebddb1b90175e0eee1599d85f4"
+  },
+  "containerVerified": {
+    "actual": true,
+    "appFilesSha256": "83bc8e77abb88ef6ab435ceaf6e2c649ed37687a29b9486ebfc9209b9fada026"
+  },
+  "containerSource": "local build; not browser-distribution/quarantine acceptance",
+  "appFiles": 34,
+  "dmgPath": ".local/phase4-self-signed/candidate-04/Vesivo-1.0.0-build3-arm64-self-signed.dmg",
+  "readOnlyMountAndContainedAppComparisonPassed": true,
+  "mountedBy": "author sealing pipeline; independent review did not remount",
+  "gatekeeper": {
+    "assessed": true,
+    "accepted": false,
+    "exitCode": 3,
+    "notarizationClaimed": false
+  },
+  "readyForPublicDistribution": false
+}

@@ -4,7 +4,7 @@ import { join,isAbsolute } from 'node:path';
 import { randomUUID } from 'node:crypto';
 
 export class ClientDatabase {
-  constructor(dataDir) {
+  constructor(dataDir,{deferStartup=false}={}) {
     if(!isAbsolute(dataDir ?? '')) throw new TypeError('Absolute private data directory required');
     mkdirSync(dataDir,{recursive:true,mode:0o700});
     this.path=join(dataDir,'client.sqlite');this.lockPath=join(dataDir,'client.owner');this.token=randomUUID();
@@ -15,10 +15,12 @@ export class ClientDatabase {
     }
     if(!acquired)throw Error('Could not acquire client database ownership');
     try {
-      this.db=new DatabaseSync(this.path);chmodSync(this.path,0o600);
+      this.db=new DatabaseSync(this.path);
       const version=this.db.prepare('PRAGMA user_version').get().user_version;
       if(version>2)throw Error('Newer database schema is unsupported');
-      this.db.exec(`PRAGMA journal_mode=WAL;PRAGMA secure_delete=ON;PRAGMA foreign_keys=ON;PRAGMA busy_timeout=5000;
+      chmodSync(this.path,0o600);
+      this.db.exec('PRAGMA journal_mode=WAL;PRAGMA secure_delete=ON;PRAGMA foreign_keys=ON;PRAGMA busy_timeout=5000;BEGIN IMMEDIATE;');this.starting=true;
+      this.db.exec(`
       CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY,value TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS accounts(account_key TEXT PRIMARY KEY,binding_json TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS discovered(account_key TEXT NOT NULL,chat_id TEXT NOT NULL,chat_json TEXT NOT NULL,PRIMARY KEY(account_key,chat_id));
@@ -30,11 +32,15 @@ export class ClientDatabase {
       PRAGMA user_version=2;`);
       this.db.prepare("UPDATE runs SET status='interrupted',error_kind='process' WHERE status='running'").run();
       this.db.prepare("UPDATE requests SET status='interrupted',error_kind='unknown' WHERE status='started'").run();
+      if(!deferStartup)this.completeStartup();
     }catch(e){this.close();throw e;}
   }
+  // The product keeps this transaction open through its agent/tool migrations.
+  // A failure anywhere in construction must not publish a half-upgraded schema.
+  completeStartup(){if(this.starting){this.db.exec('COMMIT');this.starting=false;}}
   get(key,fallback=null){const r=this.db.prepare('SELECT value FROM settings WHERE key=?').get(key);return r?JSON.parse(r.value):fallback;}
   set(key,value){this.db.prepare('INSERT INTO settings VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value').run(key,JSON.stringify(value));}
   transaction(fn){this.db.exec('BEGIN IMMEDIATE');try{const out=fn();this.db.exec('COMMIT');return out;}catch(e){this.db.exec('ROLLBACK');throw e;}}
   checkpoint(){this.db.exec('PRAGMA wal_checkpoint(TRUNCATE)');}
-  close(){this.db?.close();this.db=null;try{if(JSON.parse(readFileSync(this.lockPath,'utf8')).token===this.token)unlinkSync(this.lockPath);}catch{}}
+  close(){try{if(this.starting){this.db.exec('ROLLBACK');this.starting=false;}this.db?.close();}finally{this.db=null;try{if(JSON.parse(readFileSync(this.lockPath,'utf8')).token===this.token)unlinkSync(this.lockPath);}catch{}}}
 }

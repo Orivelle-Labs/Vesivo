@@ -1,0 +1,106 @@
+{
+  "schemaVersion": 1,
+  "phase": 4,
+  "evidenceType": "independent_source_review",
+  "recordedAt": "2026-11-24T11:56:29.511Z",
+  "reviewer": "upgrade_connection_agent_B",
+  "author": "primary_agent",
+  "initialSourceCommit": "bb683d9f72da2a6cb4f8de6f14926d2ece6fcb21",
+  "scope": [
+    "tools/phase4/integrity.mjs",
+    "tools/phase4/release.mjs",
+    "tools/phase4/acceptance.mjs",
+    "test/phase4/release"
+  ],
+  "independentOfflineRun": {
+    "command": "node --test test/phase4/release/*.test.mjs",
+    "worktree": "vesivo-phase4-release",
+    "passed": 10,
+    "failed": 0,
+    "cancelled": 0,
+    "skipped": 0
+  },
+  "blockingOpen": 0,
+  "findings": [
+    {
+      "id": "B-R-01",
+      "status": "closed",
+      "description": "Complete build inputs must remain bound to the recorded source commit throughout the run",
+      "fixedBy": "5eab0037a109ac3a6f4b6c20271c98e7224945cf"
+    },
+    {
+      "id": "B-R-02",
+      "status": "closed",
+      "description": "Final post-staple DMG bytes, contained-app ticket and root supplements must be bound at final seal",
+      "fixedBy": "5eab0037a109ac3a6f4b6c20271c98e7224945cf"
+    },
+    {
+      "id": "B-R-03",
+      "status": "closed",
+      "initialSource": "efcdd7d3f805d11faa656b0c003531d640feece7",
+      "fixedBy": "bd16d9431164eeac626ea2e16cadbc2fda06f481",
+      "description": "Do not let inherited Cargo cache and offline values override project isolation",
+      "originalPureObjectReproduction": {
+        "CARGO_HOME": "/outside-project/cargo",
+        "CARGO_TARGET_DIR": "/outside-project/target",
+        "CARGO_NET_OFFLINE": "false",
+        "realBuildExecuted": false
+      },
+      "fixedPureObjectReproduction": {
+        "CARGO_HOME": "/project with spaces/Vesivo/.local/cargo-home",
+        "CARGO_TARGET_DIR": "/project with spaces/Vesivo/.local/target",
+        "CARGO_NET_OFFLINE": "true",
+        "realBuildExecuted": false
+      }
+    }
+  ],
+  "knownPending": "notices.mjs explicitly assigned to C, requires final integration check",
+  "nativeIconIncrement": {
+    "sourceCommit": "dc7fb7c9c68a45993df26a235ee7b16befb1cfbe",
+    "scope": "Code/icon config and PNG/ICNS headers only",
+    "blockingOpen": 0,
+    "independentlyGenerated": false
+  },
+  "realCalls": {
+    "feishu": 0,
+    "model": 0,
+    "codex": 0,
+    "keychain": 0,
+    "apple": 0
+  },
+  "boundary": "Independent static source and ten offline fixtures only; no build, signing, Apple submission, installation, GUI, or final artifact acceptance.",
+  "finalSourceCommit": "bd16d9431164eeac626ea2e16cadbc2fda06f481",
+  "followUp": {
+    "recordedAt": "2026-11-24T12:01:58.787Z",
+    "scope": "Only B-R-01/02 related differences and three added regressions",
+    "command": "node --test --test-name-pattern='complete source tree|app stapling|frozen post-staple' test/phase4/release/*.test.mjs",
+    "targetCasesPassed": 3,
+    "targetCasesFailed": 0,
+    "runnerEntries": 4,
+    "runnerWrapperExplanation": "One unmatched acceptance.test.mjs file wrapper was separately counted by Node; not a fourth target case",
+    "originalTenRerun": false,
+    "sourceBinding": "Entire tracked source tree diff plus clean current status",
+    "artifactBinding": "Retained submitted originals; independent staple attempts; frozen post-staple SHA before/after seal; source and contained app tickets; root supplement hashes",
+    "ticketRule": "Only exact Contents/CodeResources non-executable addition, every original app file unchanged",
+    "actualAppleOrNativeProof": false
+  },
+  "buildPrivacyFollowUp": {
+    "recordedAt": "2026-11-24T12:16:13.626Z",
+    "scope": "Only 9bac2b3/efcdd7d/bd16d94 build-environment, release overlay and binary privacy rejection differences",
+    "initialTargetRun": {
+      "passed": 2,
+      "failed": 0,
+      "command": "node --test --test-name-pattern='release builds remap|release configuration removes' test/phase4/release/integrity.test.mjs",
+      "sourceCommit": "efcdd7d3f805d11faa656b0c003531d640feece7"
+    },
+    "fixTargetRun": {
+      "passed": 1,
+      "failed": 0,
+      "command": "node --test --test-name-pattern='inherited Cargo paths' test/phase4/release/integrity.test.mjs",
+      "sourceCommit": "bd16d9431164eeac626ea2e16cadbc2fda06f481"
+    },
+    "productRustWorkerChanged": false,
+    "originalSuitesRerun": false,
+    "newEngineeringArtifactReview": "separate final-byte review pending"
+  }
+}

@@ -1,0 +1,139 @@
+{
+  "schemaVersion": 1,
+  "phase": 4,
+  "scopeId": "phase4-self-signed-20261125",
+  "sourceCommit": "b87995868f50dfcf37f683c206fab62265d7546d",
+  "sourceTree": "e0021f3e79afd5fa8c3311629e9c014f80247423",
+  "version": "1.0.0",
+  "buildNumber": "3",
+  "nativeSha256": "678ee7da1afb8c203d0b98607dfd201c8e671b20117235c6b86d2b5a67500961",
+  "manifestSha256": "e7338ea5e6b5e25c3fcae2b60fa10d38afa12773a18875dccb7575741d8cc535",
+  "dmgSha256": "4bf5352877b0b85be48b29584c6dc1360f054f3cddcc93c523a681bab0347d0b",
+  "actual": true,
+  "simulated": false,
+  "recordType": "actual_signed_build2_to_build3_local_upgrade",
+  "status": "local_migration_passed_final_upgrade_pending",
+  "sources": [
+    "signed_native",
+    "real_macos"
+  ],
+  "artifact": {
+    "receipt": ".local/phase4-self-signed/candidate-04/artifact.json",
+    "sha256": "53dbd5a6f71cad552ac0a3cab5f32d5ab9d1caebddb1b90175e0eee1599d85f4"
+  },
+  "captures": {
+    "prepared.json": {
+      "path": ".local/phase4-acceptance/owned-build3-upgrade/prepared.json",
+      "sha256": "ff09e65be30d4badc5eb0dfb5cccf0329fde97532dac1f5028259e52eb9c08e3"
+    },
+    "installed.json": {
+      "path": ".local/phase4-acceptance/owned-build3-upgrade/installed.json",
+      "sha256": "5ff9db088995cf77ffe8d04e173048198833264afeb60e7905eb79a7c8e27c46"
+    },
+    "launch-processes.json": {
+      "path": ".local/phase4-acceptance/owned-build3-upgrade/launch-processes.json",
+      "sha256": "425906f148e6ab2fb8a15f6858e75f4fe339c6eac7216b940ed43b906263cf7e"
+    },
+    "close-and-single-instance.json": {
+      "path": ".local/phase4-acceptance/owned-build3-upgrade/close-and-single-instance.json",
+      "sha256": "d8470b3c79eacded2b43f86a14dfc62b22c30b717a2101daba4966f4a90f0923"
+    },
+    "normal-quit.json": {
+      "path": ".local/phase4-acceptance/owned-build3-upgrade/normal-quit.json",
+      "sha256": "dfe78aa09f5f977320392fdc7b82a2dc095b7d20d018f3cc2ad265387d3b74b5"
+    },
+    "before.json": {
+      "path": ".local/phase4-acceptance/owned-build3-upgrade/before.json",
+      "sha256": "d451317c3eb249ef95ec52b38c1539bc0d85a74df4ecab31853a655ea97923c9"
+    },
+    "after.json": {
+      "path": ".local/phase4-acceptance/owned-build3-upgrade/after.json",
+      "sha256": "bd44982f0ace50092161b53e5d0c5578f55497cb6c645999f1e0f7a4f4ef2637"
+    },
+    "comparison.json": {
+      "path": ".local/phase4-acceptance/owned-build3-upgrade/comparison.json",
+      "sha256": "424086aa91a0444396735848b6a5512df699a56feca5ac693fc4a525f80fe8e3"
+    },
+    "first-comparison-failure.json": {
+      "path": ".local/phase4-acceptance/owned-build3-upgrade/first-comparison-failure.json",
+      "sha256": "52f0bd9be11ce7834a967ad08423eb8d9bcf208aec897d9ed584c7fbc770231c"
+    },
+    "first-comparator-operator.mjs": {
+      "path": ".local/phase4-acceptance/owned-build3-upgrade/first-comparator-operator.mjs",
+      "sha256": "bc8bdd696587a05140a2a356e17af0e0daf5e57e346cee72a3335fcaade1ff22"
+    }
+  },
+  "operatorSource": {
+    "path": ".local/phase4-acceptance/owned-build3-upgrade.mjs",
+    "sha256": "bfdd985974909140192d3a60e56a4940401c76843f3058a65c1392797a24bf9a"
+  },
+  "summary": {
+    "databaseCount": 3,
+    "tableCount": 33,
+    "paused": true,
+    "agentEnabled": false,
+    "policyUnknownFrozenTokens": 11200,
+    "taskCount": 1,
+    "modelCallCount": 1
+  },
+  "expectedChangedTables": [
+    {
+      "database": "client",
+      "table": "agent_policies"
+    },
+    {
+      "database": "client",
+      "table": "grants"
+    },
+    {
+      "database": "client",
+      "table": "permissions"
+    },
+    {
+      "database": "client",
+      "table": "settings"
+    }
+  ],
+  "logicalAccountAndConfigInstancePreserved": true,
+  "legacyConnectionPreservedExactly": true,
+  "strictOtherTablesPreserved": true,
+  "unknownFrozenTokensPreserved": 11200,
+  "oldAppAndColdDataBackupRetained": true,
+  "independentConnectionRequiresFreshConsent": true,
+  "ui": {
+    "origin": "Direct CUA observations; not represented as an exported raw UI log",
+    "versionVisible": "1.0.0 / build3",
+    "originUrl": "tauri://localhost#/settings",
+    "oldConnection": "requires independent reconnection",
+    "paused": true,
+    "agentEnabled": false,
+    "retainedTaskCount": 1,
+    "retainedMemoryCount": 1,
+    "apiMetadataRetained": true,
+    "apiKeyReadOrValidated": false,
+    "codexPane": "independent login/config/rules statement; no host rules picker",
+    "codexDetectClicked": false,
+    "authenticationStarted": false,
+    "modelInferenceStarted": false,
+    "closeWindow": "Cmd-W hid the window; native and worker stayed running",
+    "secondInstance": "open -n rejected the duplicate and restored the original window; same native PID, one worker",
+    "quit": "GUI Settings Quit; zero installed native/bundled processes, no operator signals",
+    "traySpecificMenuTested": false,
+    "sleepWakeTested": false
+  },
+  "firstComparisonFailure": {
+    "kind": "operator expected owned marker too early",
+    "retained": true,
+    "correction": "Matches reconnect-required source transition and existing reviewed strict comparator; same captures, no App restart or data edits"
+  },
+  "limitations": [
+    "Existing controlled user and local installation source; not a clean macOS/new Feishu user acceptance",
+    "GUI keyConfigured is saved metadata, not a successful new Keychain value read",
+    "Historical 0.3.0-to-build2 credential evidence remains historical; final build3 credential path still pending",
+    "Full tray menu and real sleep/wake remain pending"
+  ],
+  "newAuthorizationFlows": 0,
+  "newModelRounds": 0,
+  "externalBusinessWrites": 0,
+  "independentReceiptReview": "evidence/phase4/native/build3-upgrade-receipt-independent-review.json"
+}

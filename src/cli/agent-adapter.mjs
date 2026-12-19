@@ -1,4 +1,4 @@
-import { isAbsolute } from 'node:path';
+import { isAbsolute,dirname,join } from 'node:path';
 import { cliEnvironment,parseEnvelope,runProcess } from './adapter.js';
 const ok=data=>({ok:true,kind:'success',identity:'user',data});
 const fail=(kind='validation',extra={})=>({ok:false,kind,...extra});
@@ -14,11 +14,12 @@ export function validDocumentSource(id,url){try{const u=new URL(url);return toke
 
 /** Pinned raw CLI adapters only. No shortcut enrichment, auto-pagination or bot fallback. */
 export class AgentFeishuCli {
- constructor({binaryPath,configDir,runner=runProcess}){if(!isAbsolute(binaryPath??'')||!isAbsolute(configDir??''))throw TypeError('Managed paths required');Object.assign(this,{binaryPath,configDir,runner});}
+ constructor({binaryPath,configDir,runner=runProcess,environment=process.env}){if(!isAbsolute(binaryPath??'')||!isAbsolute(configDir??''))throw TypeError('Managed paths required');Object.assign(this,{binaryPath,configDir,runner,environment});}
  async #call(method,path,{params,body,write=false,signal}={}){
   if(signal?.aborted)return fail('process');
   const args=['api',method,path,'--as','user','--format','json'];if(params)args.push('--params',JSON.stringify(params));if(body)args.push('--data','-');
-  try{return parseEnvelope(await this.runner({binaryPath:this.binaryPath,args,input:body?JSON.stringify(body):undefined,env:cliEnvironment(this.configDir),cwd:this.configDir,timeoutMs:20000,maxOutputBytes:256*1024,signal}),{write});}catch{return fail(write?'unknown':'process',{resultUnknown:write});}
+  let env;try{env=cliEnvironment(this.configDir,this.environment);}catch{return fail('unsupported',{resultUnknown:false});}
+  try{return parseEnvelope(await this.runner({binaryPath:this.binaryPath,args,input:body?JSON.stringify(body):undefined,env,cwd:join(dirname(this.configDir),'cwd'),timeoutMs:20000,maxOutputBytes:256*1024,signal}),{write});}catch{return fail(write?'unknown':'process',{resultUnknown:write});}
  }
  async resolveWiki({sourceUrl,signal,assertAuthorized=()=>{}}={}){
   const nodeToken=wikiSourceNode(sourceUrl);if(!nodeToken)return fail();

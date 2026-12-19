@@ -4,10 +4,10 @@ import { canSaveCodex, codexInspectionLabel, createModelDraftGuard, modelBudgetD
 import { tokenUsageLabels } from '../../../client/agent.ts';
 
 const now = 1_800_000_000_000;
-const inspection = { installationId: 'installation-one', executablePath: '/controlled/Codex.app/Contents/Resources/codex', version: 'fixture-version', authState: 'chatgpt', compatible: true, models: [{ id: 'model-one', name: '受控模型', isDefault: true }], inspectionId: 'proof-one', expiresAtMs: now + 30_000, reason: null, instructionSources: [{ path: '/controlled/AGENTS.md', sha256: 'a'.repeat(64) }] };
+const inspection = { installationId: 'installation-one', executablePath: '/controlled/Codex.app/Contents/Resources/codex', version: 'fixture-version', profile: 'vesivo-owned-v1', authState: 'chatgpt', compatible: true, models: [{ id: 'model-one', name: '受控模型', isDefault: true }], inspectionId: 'proof-one', expiresAtMs: now + 30_000, reason: null, instructionSources: [{ path: 'builtin:vesivo-codex-instructions:v1', sha256: 'a'.repeat(64) }] };
 
 test('Codex readiness has no API-key dependency and a restored unchecked config is not ready', () => {
-  const codex = { protocol: 'codex-app-server', ready: true, model: 'model-one', authState: 'chatgpt', fingerprint: 'opaque' };
+  const codex = { protocol: 'codex-app-server', profile: 'vesivo-owned-v1', instructionSources: inspection.instructionSources, ready: true, model: 'model-one', authState: 'chatgpt', fingerprint: 'opaque' };
   assert.equal('keyConfigured' in codex, false);
   assert.equal(modelReady(codex), true);
   assert.equal(modelMode(codex), 'codex');
@@ -31,7 +31,7 @@ test('saving Codex requires the exact fresh inspection, listed model and explici
 test('login and compatibility states never imply subscription inference has passed', () => {
   assert.match(codexInspectionLabel(inspection, now), /尚未进行推理测试/);
   assert.match(codexInspectionLabel({ ...inspection, authState: 'api_key' }, now), /不能作为订阅接入/);
-  assert.match(codexInspectionLabel({ ...inspection, authState: 'signed_out' }, now), /尚未检测到/);
+  assert.match(codexInspectionLabel({ ...inspection, authState: 'signed_out' }, now), /尚未完成/);
   assert.match(codexInspectionLabel({ ...inspection, compatible: false }, now), /不满足/);
   assert.match(codexInspectionLabel(inspection, now + 30_000), /已过期/);
 });

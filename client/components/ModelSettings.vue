@@ -5,7 +5,8 @@ import Modal from './Modal.vue';
 import Icon from './Icon.vue';
 import { useClientStore } from '../stores/client';
 import { dateLabel } from '../agent';
-import { apiModelDraftIdentity, canSaveCodex, codexInspectionLabel, createModelDraftGuard, modelDraftIdentity, modelMode, modelStatusLabel, type ModelMode } from '../model-state';
+import { createCodexLoginFlow } from '../codex-login';
+import { apiModelDraftIdentity, canSaveCodex, codexInspectionLabel, createModelDraftGuard, hasVesivoCodexRules, modelDraftIdentity, modelMode, modelStatusLabel, type ModelMode } from '../model-state';
 
 const client = useClientStore();
 const saved = computed(() => client.snapshot?.model ?? null);
@@ -15,28 +16,41 @@ const mode = ref<ModelMode>(modelMode(saved.value));
 const endpoint = ref(''), apiModel = ref(''), apiKey = ref('');
 const installations = shallowRef<CodexInstallation[]>([]), inspection = shallowRef<CodexInspection | null>(null);
 const installationId = ref(''), codexModel = ref(''), detected = ref(false), inspectConsent = ref(false);
-const acceptLocalInstructions = ref(false);
+const acceptVesivoRules = ref(false);
+const loginConsent = ref(false);
+const login = createCodexLoginFlow({
+  start: id => client.call('model.codex.login.start', { installationId: id, confirmIndependentLogin: true }),
+  status: attemptId => client.call('model.codex.login.status', { attemptId }),
+  open: attemptId => client.call('model.codex.login.open', { attemptId }),
+  cancel: attemptId => client.call('model.codex.login.cancel', { attemptId }),
+}, { now: () => client.now, ready: () => client.nativeAvailable && client.externalProfileReady });
+const { attempt: loginAttempt, pending: loginPending, stopping: loginStopping, blocked: loginBlocked, error: loginError } = login;
+const loginWaiting = computed(() => loginAttempt.value?.status === 'waiting');
+const loginLabels = { waiting: '等待完成独立官方认证', complete: '独立登录已完成，请继续核对模型与规则', canceled: '本次独立登录已停止', expired: '本次独立登录已过期，请主动重新开始', failed: '独立登录未完成，请查看原因' };
 const dialog = ref<'test' | 'delete' | null>(null), testConsent = ref(false), testFingerprint = ref('');
 const guard = createModelDraftGuard();
 let inspectingRequest: number | null = null;
 const selectedInstallation = computed(() => installations.value.find(item => item.installationId === installationId.value));
 const savingModel = computed(() => client.isPending('model.save') || client.isPending('model.saveCodex') || client.isPending('model.delete'));
 const inspectionLabel = computed(() => codexInspectionLabel(inspection.value, client.now));
-const saveCodexAllowed = computed(() => mode.value === 'codex' && canSaveCodex(inspection.value, installationId.value, codexModel.value, client.now, acceptLocalInstructions.value));
+const saveCodexAllowed = computed(() => mode.value === 'codex' && client.externalProfileReady && !loginWaiting.value && !loginPending.value && !loginBlocked.value && canSaveCodex(inspection.value, installationId.value, codexModel.value, client.now, acceptVesivoRules.value));
 const testDescription = computed(() => saved.value?.protocol === 'codex-app-server'
-  ? '将通过已保存的本机 Codex 发送一次固定最小文本，可能占用订阅额度。必要内容仍发送到其连接的服务；本次不附加联系人、消息、资料或任务。'
+  ? '将通过 Vesivo 已保存的 Codex 独立接入发送一次固定最小文本，可能占用订阅额度。必要内容仍发送到其连接的服务；本次不附加联系人、消息、资料或任务。'
   : '将向已保存的 API 端点发送一次固定最小文本，可能产生费用。本次不附加联系人、消息、资料或任务。');
 
-function clearInspection() { inspection.value = null; codexModel.value = ''; inspectConsent.value = false; acceptLocalInstructions.value = false; }
+function clearInspection() { inspection.value = null; codexModel.value = ''; inspectConsent.value = false; acceptVesivoRules.value = false; }
 function selectMode(next: ModelMode) {
   if (mode.value === next) return;
+  void login.reset(); loginConsent.value = false;
   guard.invalidate(); mode.value = next; apiKey.value = ''; clearInspection();
   installations.value = []; installationId.value = ''; detected.value = false; dialog.value = null; testConsent.value = false;
 }
 function selectInstallation(event: Event) {
+  void login.reset(); loginConsent.value = false;
   guard.invalidate(); installationId.value = (event.target as HTMLSelectElement).value; clearInspection();
 }
 watch(() => modelDraftIdentity(saved.value), () => {
+  void login.reset(); loginConsent.value = false;
   guard.invalidate(); mode.value = modelMode(saved.value); apiKey.value = ''; clearInspection();
   installations.value = []; installationId.value = ''; detected.value = false; dialog.value = null; testConsent.value = false;
 }, { immediate: true });
@@ -49,11 +63,18 @@ watch(() => saved.value?.fingerprint, () => {
   // Keep that new proof for review; never save it automatically.
   if (inspectingRequest === null) clearInspection();
 });
-watch(() => client.snapshot?.connection.accountAlias, () => { guard.invalidate(); apiKey.value = ''; clearInspection(); dialog.value = null; testConsent.value = false; });
-onBeforeUnmount(() => { guard.close(); apiKey.value = ''; clearInspection(); installations.value = []; });
+watch(() => client.snapshot?.connection.accountAlias, () => { void login.reset(); loginConsent.value = false; guard.invalidate(); apiKey.value = ''; clearInspection(); dialog.value = null; testConsent.value = false; });
+watch(() => client.externalProfileReady, ready => { if (!ready) { void login.reset(); loginConsent.value = false; guard.invalidate(); clearInspection(); } });
+onBeforeUnmount(() => { void login.dispose(); guard.close(); apiKey.value = ''; clearInspection(); installations.value = []; });
+
+async function startLogin() {
+  if (!loginConsent.value || !selectedInstallation.value || !client.externalProfileReady) return;
+  guard.invalidate(); clearInspection(); loginConsent.value = false;
+  await login.start(selectedInstallation.value.installationId);
+}
 
 async function detectCodex() {
-  if (mode.value !== 'codex') return;
+  if (mode.value !== 'codex' || loginWaiting.value || loginPending.value) return;
   const request = guard.begin(); clearInspection(); detected.value = false;
   const result = await client.call('model.codex.detect', {}, { isCurrent: () => guard.accepts(request) && mode.value === 'codex' });
   if (!guard.accepts(request) || mode.value !== 'codex') return;
@@ -65,16 +86,18 @@ async function detectCodex() {
   await client.refresh();
 }
 async function inspectCodex() {
-  if (mode.value !== 'codex' || !inspectConsent.value || !selectedInstallation.value) return;
+  if (mode.value !== 'codex' || !inspectConsent.value || !selectedInstallation.value || !client.externalProfileReady || loginWaiting.value || loginPending.value || loginBlocked.value) return;
   const selected = selectedInstallation.value.installationId, request = guard.begin();
-  inspectingRequest = request; inspection.value = null; codexModel.value = ''; acceptLocalInstructions.value = false;
+  inspectingRequest = request; inspection.value = null; codexModel.value = ''; acceptVesivoRules.value = false;
   try {
     const result = await client.call('model.codex.inspect', { installationId: selected, confirmLocalAccess: true }, { isCurrent: () => guard.accepts(request) && mode.value === 'codex' && installationId.value === selected });
     if (!guard.accepts(request) || mode.value !== 'codex' || installationId.value !== selected) return;
     inspectConsent.value = false;
     if (!result || typeof result !== 'object' || !('installationId' in result) || result.installationId !== selected || !('models' in result) || !Array.isArray(result.models)) return;
     const value = result as CodexInspection;
-    if (!value.models.every(item => typeof item?.id === 'string' && typeof item?.name === 'string') || !['chatgpt', 'api_key', 'signed_out'].includes(value.authState) || typeof value.compatible !== 'boolean' || typeof value.expiresAtMs !== 'number' || !Array.isArray(value.instructionSources) || !value.instructionSources.every(source => typeof source?.path === 'string' && typeof source?.sha256 === 'string' && /^[a-f0-9]{64}$/i.test(source.sha256))) { client.error = '本机 Codex 核对结果格式无效。'; return; }
+    if (value.profile !== 'vesivo-owned-v1') { client.error = '请先为 Vesivo 独立登录，旧共享接入不能直接保存或使用。'; return; }
+    if (!value.models.every(item => typeof item?.id === 'string' && typeof item?.name === 'string') || !['chatgpt', 'api_key', 'signed_out'].includes(value.authState) || typeof value.compatible !== 'boolean' || typeof value.expiresAtMs !== 'number') { client.error = '本机 Codex 核对结果格式无效。'; return; }
+    if (!Array.isArray(value.instructionSources) || (value.instructionSources.length > 0 && !hasVesivoCodexRules(value.instructionSources))) { client.error = '本次核对未取得受支持的 Vesivo 独立规则，请重新核对后保存。'; return; }
     inspection.value = value;
     codexModel.value = value.models.find(item => item.id === codexConfig.value?.model)?.id ?? value.models.find(item => item.isDefault)?.id ?? value.models[0]?.id ?? '';
     await client.refresh();
@@ -90,21 +113,22 @@ async function saveCodex() {
   const proof = inspection.value;
   if (!saveCodexAllowed.value || !proof?.inspectionId) return;
   const result = await client.call('model.saveCodex', { inspectionId: proof.inspectionId, model: codexModel.value, acceptLocalInstructions: true });
-  if (result) { client.notify('本机 Codex 接入已保存。保存不会推理；旧策略需重新审阅。'); clearInspection(); await client.refresh(); }
+  if (result) { client.notify('Vesivo 的 Codex 独立接入与规则已保存。保存不会推理；旧策略需重新审阅。'); clearInspection(); await client.refresh(); }
 }
 function openDialog(next: 'test' | 'delete') { dialog.value = next; testConsent.value = false; testFingerprint.value = saved.value?.fingerprint ?? ''; }
 function closeDialog(open: boolean) { if (!open) { guard.invalidate(); dialog.value = null; testConsent.value = false; } }
 async function confirmDialog() {
   if (dialog.value === 'test') {
-    if (!testConsent.value || !client.modelReady || testFingerprint.value !== saved.value?.fingerprint) return;
+    if (!testConsent.value || !client.modelReady || loginWaiting.value || loginPending.value || loginBlocked.value || testFingerprint.value !== saved.value?.fingerprint) return;
     const fingerprint = testFingerprint.value, request = guard.begin();
     const result = await client.call('model.test', { confirmCost: true }, { isCurrent: () => guard.accepts(request) && fingerprint === saved.value?.fingerprint && dialog.value === 'test' });
     if (!guard.accepts(request) || fingerprint !== saved.value?.fingerprint || dialog.value !== 'test') return;
     if (result && typeof result === 'object' && 'status' in result && result.status === 'success') client.notify('固定最小请求测试通过。此结果不替代代理工具闭环或真实业务场景验收。');
     if (result) { dialog.value = null; await client.refresh(); }
   } else if (dialog.value === 'delete') {
+    await login.reset(); if (login.blocked.value) return;
     const result = await client.call('model.delete', {});
-    if (result) { guard.invalidate(); apiKey.value = ''; endpoint.value = ''; apiModel.value = ''; clearInspection(); dialog.value = null; client.notify('Vesivo 的模型设置与专用 API 密钥已删除。Codex 现有登录保留。'); await client.refresh(); }
+    if (result) { guard.invalidate(); apiKey.value = ''; endpoint.value = ''; apiModel.value = ''; clearInspection(); dialog.value = null; client.notify('Vesivo 模型设置与专用 API 密钥已删除；Vesivo 自有 Codex 登录保留，宿主登录未操作。'); await client.refresh(); }
   }
 }
 </script>
@@ -124,31 +148,37 @@ async function confirmDialog() {
         <div class="vs-form-actions"><button class="vs-button vs-primary" type="submit" :disabled="client.busy || !client.nativeAvailable || !endpoint.trim() || !apiModel.trim() || (!apiKey && !apiConfig?.keyConfigured && !codexConfig)">保存 API 配置</button></div>
       </form>
       <div v-else>
-        <div class="vs-inline-notice">本机 Codex 是接入方式，不代表离线推理。必要内容仍会发送到其连接的服务，订阅额度和可用模型由服务决定。</div>
-        <p v-if="codexConfig" class="vs-field-help vs-break-anywhere">已保存的程序：{{ codexConfig.executablePath }}<br>{{ codexConfig.version }} · {{ codexConfig.ready ? '既有登录已核对' : '需重新核对程序、配置与既有登录，再保存以恢复就绪' }}</p>
-        <div class="vs-form-actions"><button class="vs-button" type="button" :disabled="client.busy || !client.nativeAvailable" @click="detectCodex"><Icon name="search" />{{ client.isPending('model.codex.detect') ? '正在检测程序…' : '检测本机程序' }}</button></div>
-        <p class="vs-field-help">检测只检查已知安装位置的文件。启动 Codex、读取既有登录和必要续期由下面的单独核对动作批准。</p>
-        <p v-if="detected && !installations.length" class="vs-inline-notice">未找到受支持的已知安装。请先准备 Codex，再重新检测；Vesivo 不会在此安装或升级软件。</p>
+        <div class="vs-inline-notice">Vesivo 仅使用自己管理的 Codex 登录、配置与独立规则，不读取、复制或迁入宿主 ChatGPT/Codex 的登录、配置或 AGENTS 指令。必要上下文仍会发送到服务，不代表离线或免费。</div>
+        <p v-if="!client.externalProfileReady" class="vs-inline-notice">独立运行保护尚未就绪，当前不能启动 Codex 或登录。静态程序检测不会启动 SDK，也不表示接入已通过验证。</p>
+        <p v-if="codexConfig" class="vs-field-help vs-break-anywhere">曾保存的程序：{{ codexConfig.executablePath }}<br>{{ codexConfig.version }} · {{ client.modelReady ? 'Vesivo 独立登录与规则已核对' : '需核对 Vesivo 自己的独立接入后重新保存' }}</p>
+        <p v-if="codexConfig && codexConfig.profile !== 'vesivo-owned-v1'" class="vs-inline-notice">旧共享接入已停用，任务、已用额度和未知冻结仍保留。请为 Vesivo 独立登录；不会读取或迁移旧共享登录、配置和指令。</p>
+        <div class="vs-form-actions"><button class="vs-button" type="button" :disabled="client.busy || !client.nativeAvailable || loginWaiting || loginPending" @click="detectCodex"><Icon name="search" />{{ client.isPending('model.codex.detect') ? '正在检测程序…' : '检测本机程序' }}</button></div>
+        <p class="vs-field-help">检测只检查已知安装的二进制。专用登录和核对均需下面的单独同意；Vesivo 不会在此安装或升级程序。</p>
+        <p v-if="detected && !installations.length" class="vs-inline-notice">未找到受支持的已知安装。请先准备兼容程序，再重新检测。</p>
         <template v-if="installations.length">
-          <div class="vs-field"><label class="vs-label" for="codex-installation">本机 Codex 程序</label><select id="codex-installation" class="vs-input" :value="installationId" :disabled="client.busy" @change="selectInstallation"><option v-for="item in installations" :key="item.installationId" :value="item.installationId">{{ item.displayName }}</option></select><p class="vs-field-help vs-break-anywhere">{{ selectedInstallation?.executablePath }}</p></div>
-          <label class="vs-consent vs-gap-top"><input v-model="inspectConsent" type="checkbox" :disabled="client.busy"><span>允许本次启动专属 Codex 进程，读取已有登录、本机配置与全局指令，并进行必要凭据续期与模型元数据查询。本机接入的必要上下文仍会发送到其连接的服务；此次核对不发送消息、资料或任务，不发起推理。</span></label>
-          <div class="vs-form-actions"><button class="vs-button" type="button" :disabled="client.busy || !inspectConsent || !selectedInstallation" @click="inspectCodex">{{ client.isPending('model.codex.inspect') ? '正在核对既有登录…' : '核对既有登录与模型' }}</button></div>
+          <div class="vs-field"><label class="vs-label" for="codex-installation">本机 Codex 程序</label><select id="codex-installation" class="vs-input" :value="installationId" :disabled="client.busy || loginWaiting || loginPending" @change="selectInstallation"><option v-for="item in installations" :key="item.installationId" :value="item.installationId">{{ item.displayName }}</option></select><p class="vs-field-help vs-break-anywhere">{{ selectedInstallation?.executablePath }}</p></div>
+          <label class="vs-consent vs-gap-top"><input v-model="loginConsent" type="checkbox" :disabled="client.busy || !client.externalProfileReady || loginWaiting || loginBlocked"><span>允许本次为 Vesivo 启动专用登录进程，并在独立官方认证窗口中登录。该窗口不沿用普通浏览器 Cookie，不自动回退系统浏览器；不支持的认证跳转会停止。登录不会推理，也不导入宿主凭据。</span></label>
+          <div class="vs-form-actions"><button class="vs-button" type="button" :disabled="client.busy || !client.externalProfileReady || !loginConsent || !selectedInstallation || loginWaiting || loginPending || loginStopping || loginBlocked" @click="startLogin">为 Vesivo 独立登录</button></div>
+          <div v-if="loginAttempt" class="vs-field vs-gap-top"><strong>{{ loginLabels[loginAttempt.status] }}</strong><p class="vs-field-help">本次登录 {{ dateLabel(loginAttempt.expiresAtMs) }} 到期。登录完成不等于接入就绪，也不会自动保存或推理。</p><p v-if="loginAttempt.reason" class="vs-field-help">{{ loginAttempt.reason }}</p><div v-if="loginWaiting" class="vs-form-actions"><button class="vs-button" type="button" :disabled="client.busy || loginPending || !client.externalProfileReady || !loginAttempt.canOpen || loginAttempt.expiresAtMs <= client.now" @click="login.open()">打开独立认证窗口</button><button class="vs-button" type="button" :disabled="client.busy || loginPending || !client.externalProfileReady" @click="login.refresh()">核对本次登录状态</button><button class="vs-button" type="button" :disabled="loginStopping" @click="login.cancel()">取消本次独立登录</button></div></div>
+          <p v-if="loginError" class="vs-inline-notice">{{ loginError }}</p>
+          <label class="vs-consent vs-gap-top"><input v-model="inspectConsent" type="checkbox" :disabled="client.busy || !client.externalProfileReady || loginWaiting || loginPending || loginBlocked"><span>允许核对 Vesivo 自有范围内的 ChatGPT 登录、必要配置、模型元数据与随应用发布的独立规则，并进行必要续期。不读取宿主配置或全局/项目 AGENTS；本次不发送消息、资料或任务，不发起推理。</span></label>
+          <div class="vs-form-actions"><button class="vs-button" type="button" :disabled="client.busy || !client.externalProfileReady || !inspectConsent || !selectedInstallation || loginWaiting || loginPending || loginBlocked" @click="inspectCodex">{{ client.isPending('model.codex.inspect') ? '正在核对独立接入…' : '核对独立登录、模型与规则' }}</button></div>
         </template>
         <p class="vs-field-help vs-gap-top">{{ inspectionLabel }}</p>
         <p v-if="inspection?.reason" class="vs-inline-notice">{{ inspection.reason }}</p>
-        <p v-if="inspection?.authState === 'signed_out'" class="vs-field-help">请本人在 Codex 中完成 ChatGPT 登录后重新核对。</p>
-        <template v-if="inspection?.authState === 'chatgpt' && inspection.compatible && inspection.models.length">
+        <p v-if="inspection?.authState === 'signed_out'" class="vs-field-help">请使用上面的 Vesivo 独立登录，不要在宿主程序登录后尝试共享恢复。</p>
+        <template v-if="inspection?.profile === 'vesivo-owned-v1' && inspection.authState === 'chatgpt' && inspection.compatible && inspection.models.length && hasVesivoCodexRules(inspection.instructionSources)">
           <div class="vs-field"><label class="vs-label" for="codex-model">本次核对可用的模型</label><select id="codex-model" v-model="codexModel" class="vs-input" :disabled="client.busy"><option v-for="item in inspection.models" :key="item.id" :value="item.id">{{ item.name }}</option></select><p class="vs-field-help">{{ inspection.version }} · 核对结果 {{ dateLabel(inspection.expiresAtMs) }} 到期。模型只能从本次核对返回的列表选择。</p></div>
-          <div class="vs-field"><strong class="vs-label">本次核对的全局指令来源</strong><div v-for="source in inspection.instructionSources" :key="source.path" class="vs-field-help vs-break-anywhere"><span>{{ source.path }}</span><br><span>摘要 {{ source.sha256 }}</span></div><p v-if="!inspection.instructionSources.length" class="vs-field-help">本次未列出全局指令文件。</p><p class="vs-field-help">全局指令属于你明确接受的推理配置，会影响模型输出；Vesivo 的会话、工具、资料与预算权限仍由本人的客户端策略决定。</p></div>
-          <label class="vs-consent vs-gap-top"><input v-model="acceptLocalInstructions" type="checkbox" :disabled="client.busy"><span>我已核对上述来源，允许本次列出的本机全局指令影响推理，并理解它们不构成 Vesivo 动作授权。</span></label>
-          <div class="vs-form-actions"><button class="vs-button vs-primary" type="button" :disabled="client.busy || !saveCodexAllowed" @click="saveCodex">保存本机 Codex 接入</button></div>
+          <div class="vs-field"><strong class="vs-label">Vesivo 独立规则</strong><div v-for="source in inspection.instructionSources" :key="source.path" class="vs-field-help vs-break-anywhere"><span>规则版本：{{ source.path.split(':').at(-1) }}</span><br><span>来源 ID：{{ source.path }}</span><br><span>SHA-256：{{ source.sha256 }}</span></div><p class="vs-field-help">来源 ID 和摘要由原生可信来源提供。规则影响推理，但不能扩大本人批准的会话、工具、资料和预算权限。</p></div>
+          <label class="vs-consent vs-gap-top"><input v-model="acceptVesivoRules" type="checkbox" :disabled="client.busy"><span>我已核对上述独立规则的来源、版本和摘要，同意本次接入使用它们，并理解规则不构成动作授权。</span></label>
+          <div class="vs-form-actions"><button class="vs-button vs-primary" type="button" :disabled="client.busy || !saveCodexAllowed" @click="saveCodex">保存 Codex 独立接入</button></div>
         </template>
-        <p class="vs-field-help vs-gap-top">保存不推理。接入方式、模型、程序内容或登录主体改变后，旧策略需重新审阅；应用重启后需重新核对就绪状态。</p>
+        <p class="vs-field-help vs-gap-top">取消只停止本次专用登录流程，不注销宿主登录或撤销官方账号授权。登录完成后仍需核对并明确保存；重启、独立 profile、模型、程序、主体或规则改变后需重新核对，旧预算和冻结不重置。</p>
       </div>
-      <div class="vs-form-actions"><button class="vs-button" type="button" :disabled="client.busy || !client.modelReady" @click="openDialog('test')">测试已保存的接入</button><button class="vs-button vs-ghost" type="button" :disabled="client.busy || !saved" @click="openDialog('delete')">删除模型配置</button></div>
+      <div class="vs-form-actions"><button class="vs-button" type="button" :disabled="client.busy || !client.modelReady || loginWaiting || loginPending || loginBlocked" @click="openDialog('test')">测试已保存的接入</button><button class="vs-button vs-ghost" type="button" :disabled="client.busy || !saved" @click="openDialog('delete')">删除模型配置</button></div>
     </div>
   </section>
-  <Modal :open="dialog !== null" :title="dialog === 'test' ? '测试已保存的模型接入' : '删除 Vesivo 模型配置'" :description="dialog === 'test' ? testDescription : '删除 Vesivo 保存的所有模型设置及专用 API 密钥，包括非活动 API 模式的密钥。Codex 现有登录保留；已经保存的任务与操作账本保留。'" @update:open="closeDialog">
+  <Modal :open="dialog !== null" :title="dialog === 'test' ? '测试已保存的模型接入' : '删除 Vesivo 模型配置'" :description="dialog === 'test' ? testDescription : '删除 Vesivo 保存的模型设置、推理临时上下文及专用 API 密钥，包括非活动 API 模式。Vesivo 自有 Codex 登录保留，不操作宿主登录；任务与账本保留。'" @update:open="closeDialog">
     <template v-if="dialog === 'test'"><div class="vs-document-preview"><Icon name="plug" /><span><strong>{{ client.modelLabel }}</strong><small class="vs-break-anywhere">{{ saved?.protocol === 'codex-app-server' ? saved.executablePath : saved?.endpoint }}</small></span></div><label class="vs-consent vs-gap-top"><input v-model="testConsent" type="checkbox"><span>{{ saved?.protocol === 'codex-app-server' ? '允许通过上述 Codex 接入发送一次固定最小请求，并接受其可能占用的订阅额度。' : '允许向上述端点发送一次固定最小请求，并接受该服务可能收取的费用。' }}</span></label></template>
     <div class="vs-form-actions"><button class="vs-button" :class="dialog === 'test' ? 'vs-primary' : 'vs-danger'" type="button" :disabled="client.busy || (dialog === 'test' && (!testConsent || !client.modelReady || testFingerprint !== saved?.fingerprint))" @click="confirmDialog">{{ dialog === 'test' ? '发送一次最小测试' : '删除全部模型配置' }}</button><button class="vs-button" type="button" @click="closeDialog(false)">取消</button></div>
   </Modal>

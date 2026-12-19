@@ -1,0 +1,125 @@
+{
+  "schemaVersion": 1,
+  "phase": 4,
+  "evidenceType": "offline_owned_cleanup_quit_regression",
+  "status": "passed",
+  "actual": false,
+  "simulated": true,
+  "author": "release_ux_agent_C",
+  "recordedAt": "2026-11-25T08:26:33.022Z",
+  "branch": "fix/vesivo-model-auth-reason",
+  "parentCommit": "88848ee40b5302b27c35559467f7245533f4b129",
+  "sourceInputs": [
+    {
+      "path": "client/external-state.ts",
+      "sha256": "4b67e4e7d68d816b1506a5e11555beb14d83e7821019655c9c2a5529f9bd1dae"
+    },
+    {
+      "path": "client/components/ConnectionDialog.vue",
+      "sha256": "76ffdf9fd3e7d1c5a997724fe9fe29ef607c4c2cb155304fae72846cd711957b"
+    },
+    {
+      "path": "client/stores/client.ts",
+      "sha256": "a85b100eca0824abd7854c8d6ce06a7cfdc4ff2eec5f46b45b9ee81dc7bd41e5"
+    },
+    {
+      "path": "test/phase4/ui/owned-profile.test.mjs",
+      "sha256": "ae67fe0edb60b824db83900373483464fa514aa8d427039ec9d5d56d49e33400"
+    },
+    {
+      "path": "test/phase4/ui/owned-connection-script.test.mjs",
+      "sha256": "fab7d0233fa3a6e318032661d0485a82d91112039cd657f3f8c358cee74d8f22"
+    },
+    {
+      "path": "test/phase4/ui/first-connection.test.mjs",
+      "sha256": "d03ed207ece880fdaf68ef121a2b8c658024b9b1e42164bae765765826b7d190"
+    },
+    {
+      "path": "test/phase4/ui/quit-feedback.test.mjs",
+      "sha256": "7159a184fee0817313fde84f740c286aba3282fa8d2b86db14c142bb7d0ec1c3"
+    },
+    {
+      "path": "docs/phase4/user/owned-cleanup-quit-review.md",
+      "sha256": "bfc32b4c794524ad86f48e0a1240497dc1e3c76e5520038f6b3a94c90716cebb"
+    }
+  ],
+  "backendSourceReviewed": {
+    "commit": "ec7e265b221a5e3e4996d06d1ce915d53f1904f6",
+    "file": "src/client/service.mjs",
+    "functions": [
+      "connection.cancel",
+      "stop"
+    ],
+    "confirmedByBackendOwner": true,
+    "noNewSdkInvocation": true,
+    "noVaultReadOrMutation": true,
+    "stopsExistingOwnedWork": true,
+    "nativeWindowClosureNotProvenHere": true,
+    "sourceSha256": "e82aac083b9bf00e540f3788e7742688ec3b1a6eec0e5515fc5a27f82e53bf08",
+    "localReviewedCancelAndStopEqualFixedSource": true
+  },
+  "contract": {
+    "contractCommit": "4f3a3004aed607dfa345a8de50b89195edcc8f7f",
+    "contractSha256": "dcb2aad8319c604ba7e627f431fafbd1d017afb6432923bd1880e43409efc282",
+    "originalSha256": "8214b0b4ab9420b44a60c4b2be151293e60a08d3204fe7ca0a0314ad262d3e97",
+    "temporarySha256": "dcb2aad8319c604ba7e627f431fafbd1d017afb6432923bd1880e43409efc282",
+    "additionBytes": 152,
+    "temporarilyAddedOnlyTwoPublicLines": true,
+    "restoredSha256": "8214b0b4ab9420b44a60c4b2be151293e60a08d3204fe7ca0a0314ad262d3e97",
+    "restoredEqualsOriginal": true,
+    "sharedCommitted": false,
+    "requiresPrimaryContractWhenIntegrated": true
+  },
+  "checks": {
+    "testCommand": "node --test test/phase4/ui/owned-profile.test.mjs test/phase4/ui/owned-connection-script.test.mjs test/phase4/ui/first-connection.test.mjs test/phase4/ui/quit-feedback.test.mjs",
+    "tests": 18,
+    "passed": 18,
+    "failed": 0,
+    "skipped": 0,
+    "newCases": 4,
+    "firstRun": true,
+    "testLog": {
+      "path": ".local/phase4-owned-profile-ui-plan/cleanup-quit-01/tests-first.log",
+      "sha256": "86f700bb0b9d7fc28738594c59ecc56c1f46fb3c8012e8929f901500346378fe"
+    },
+    "typecheck": {
+      "command": "node node_modules/vue-tsc/bin/vue-tsc.js --noEmit",
+      "exitCode": 0,
+      "log": {
+        "path": ".local/phase4-owned-profile-ui-plan/cleanup-quit-01/typecheck-first.log",
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      }
+    }
+  },
+  "controls": {
+    "cancelRequiresOwnedAcceptedCurrentRecord": true,
+    "cancelSurvivesProtectionLoss": true,
+    "legacyCancelStillBlocked": true,
+    "externalWorkStillRequiresProtection": true,
+    "quitEvent": "vesivo://quit-unconfirmed",
+    "quitTarget": {
+      "kind": "WebviewWindow",
+      "label": "main"
+    },
+    "quitMessage": "退出尚未确认。新活动已关闭，请稍后再次退出。",
+    "strictSingleMessageKey": true,
+    "existingErrorBanner": true,
+    "disposeUnlistens": true,
+    "quitRetryRemainsPossible": true,
+    "ledgerAndSdkStateUnchanged": true
+  },
+  "actualActions": {
+    "appLaunch": 0,
+    "sdkLaunch": 0,
+    "browserLaunch": 0,
+    "keychain": 0,
+    "realProfileRead": 0,
+    "modelOrFeishuCalls": 0,
+    "nativeQuit": 0
+  },
+  "limitations": [
+    "Author synthetic regression, not an independent review of its own UI source.",
+    "Frontend target and mocked event delivery do not prove Native emit_to, gate, window closure or process convergence.",
+    "No actual login, signed runtime, install, clean-user, model or lifecycle acceptance; no matrix promotion."
+  ]
+}

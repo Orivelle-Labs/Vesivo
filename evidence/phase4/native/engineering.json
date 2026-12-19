@@ -1,0 +1,212 @@
+{
+  "schemaVersion": 1,
+  "phase": 4,
+  "recordedAt": "2026-11-24T11:58:47.702Z",
+  "author": "native_release_agent_A",
+  "baselineCommit": "6d21ad0",
+  "nativeSourceCommit": "f9be28aa4281246f389360be10fc4ea9fa578974",
+  "iconSourceCommit": "dc7fb7c",
+  "evidenceType": "offline_synthetic_and_static",
+  "release": {
+    "version": "1.0.0",
+    "buildNumber": "1",
+    "bundleIdentifier": "app.vesivo.client",
+    "architecture": "arm64",
+    "minimumSystemVersion": "15.0",
+    "resourceSchema": 3,
+    "resourcePhase": 4,
+    "clientIpcSchema": 2,
+    "clientIpcPhase": 3,
+    "nativeDatabaseSchema": 4
+  },
+  "runs": [
+    {
+      "id": "initial_restricted",
+      "result": "81 passed; 7 failed; 1 ignored",
+      "log": ".local/phase4-rust-first.log",
+      "sha256": "cc88ef6dab577f5917a1164c795edd63d0b3afb2b8995c6d0e5e05b56b887d06",
+      "scope": "Initial modified tree: six loopback EPERM plus generation-column validation defect; retained first failure"
+    },
+    {
+      "id": "full_offline_loopback",
+      "result": "88 passed; 0 failed; 1 ignored",
+      "log": ".local/phase4-rust-complete.log",
+      "sha256": "ed5b3d894ec104bf349c905b650b832302f4585f29500a8c15ff879e53ecd391",
+      "scope": "Source 928f7db; complete 89-case suite outside outer sandbox, project data and memory credentials only"
+    },
+    {
+      "id": "migration_after_explicit_generation",
+      "result": "1 passed; 0 failed",
+      "log": ".local/phase4-rust-migration.log",
+      "sha256": "fb272a4f98ecc6cffcf24b54095a4b8985c9f9831e8da6b5fbcfefa036edd9f8",
+      "scope": "Source 928f7db; affected new case only"
+    },
+    {
+      "id": "final_distribution_resources",
+      "result": "7 passed; 0 failed",
+      "log": ".local/phase4-rust-assets-final.log",
+      "sha256": "22214015a57849dec568181a5b9f82382ba903d264c31ccaf2f6332c2a5f3110",
+      "scope": "Source f9be28a; includes early text symlink/oversize refusal"
+    },
+    {
+      "id": "final_native_migration",
+      "result": "1 passed; 0 failed",
+      "log": ".local/phase4-rust-migration-final.log",
+      "sha256": "31741cde3adc2cd991126280be05668ca55bcbdb954c8d8769402085bef0755e",
+      "scope": "Source f9be28a; parameterized malformed generation/active_model plus repaired repeat startup"
+    },
+    {
+      "id": "icon_initial_failed",
+      "result": "iconutil Invalid Iconset",
+      "log": ".local/phase4-icon-generation.log",
+      "sha256": "144979a5597aaf627538083fa52f2429477aa851853d5d062c775a701cc187b6",
+      "scope": "Superseded project-only attempt retained; not counted as successful ICNS output"
+    },
+    {
+      "id": "icon_vector_final",
+      "result": "success",
+      "log": ".local/phase4-icon-generation-final.log",
+      "sha256": "5dc5cccd8ae5fcde3919a5183f226704368cdc92168489383f2c7f0f1b34ca72",
+      "scope": "Source dc7fb7c; pinned Tauri vector rasterization/native ICNS generation"
+    }
+  ],
+  "notAdditive": true,
+  "finalUniqueRustInventory": 90,
+  "finalFullSuiteRerun": false,
+  "entitlements": {
+    "node": {
+      "com.apple.security.cs.allow-jit": true
+    },
+    "cli": {},
+    "main": {}
+  },
+  "icon": {
+    "source": "src-tauri/icons/vesivo.svg",
+    "png": "src-tauri/icons/icon-1024.png",
+    "pngDimensions": [
+      1024,
+      1024
+    ],
+    "icns": "src-tauri/icons/Vesivo.icns",
+    "icnsBytes": 33862,
+    "retina1024ChunkPresent": true,
+    "original128Preserved": true,
+    "visualInspection": "Viewed original and vector-rendered1024 PNG; same five-node layout and approved colors",
+    "finalBundleNotYetRebuiltByA": true
+  },
+  "independentNativeReview": {
+    "reviewer": "upgrade_connection_agent_B",
+    "sourceCommit": "f9be28a",
+    "scope": "non-author source review only; no independent Rust execution",
+    "findings": [
+      {
+        "id": "B-A-01",
+        "description": "Early exact-text reads followed symlinks and were unbounded",
+        "status": "closed",
+        "fixedBy": "f9be28a"
+      },
+      {
+        "id": "B-A-02",
+        "description": "Implicit active_model columns could commit malformed legacy schema",
+        "status": "closed",
+        "fixedBy": "f9be28a"
+      }
+    ],
+    "blockingOpen": 0,
+    "iconIncrement": {
+      "sourceCommit": "dc7fb7c",
+      "blockingOpen": 0,
+      "regeneratedByReviewer": false
+    }
+  },
+  "independentBackendReview": {
+    "reviewer": "native_release_agent_A",
+    "sourceCommit": "2804b3f6d74d1711f545f7b283bfd8be1d1cd743",
+    "productSourceCommit": "93899d8317ad73cc1c68588147bb5e08fa6b005e",
+    "blockingOpen": 0,
+    "offlineTests": {
+      "passed": 8,
+      "failed": 0,
+      "cancelled": 0,
+      "skipped": 0,
+      "log": ".local/phase4-review/backend-2804b3f.log",
+      "sha256": "d95cf95c70ffa12f0464a3eda1973cead5872f783a15600eebb7380a7fc8ff05"
+    },
+    "finalFixtureDelta": {
+      "sourceCommit": "2282bee",
+      "description": "oauthState connected to valid complete; production five-file content unchanged",
+      "passed": 1,
+      "failed": 0,
+      "log": ".local/phase4-review/backend-2282bee-representative.log",
+      "sha256": "2927d28c4edd2e601429b29a61a43b42ce319c69af119f74c02a51c19d808946"
+    },
+    "notAdditive": true,
+    "realAccountsOrCredentialsAccessed": false
+  },
+  "temporaryDirectoryCaveat": "Initial Cargo used project CARGO_HOME/TARGET but did not explicitly pin TMPDIR/module cache; do not claim all temporary writes were verified project-local. All later Cargo/icon/review commands explicitly pin project tmp, and later Cargo pins module cache.",
+  "realOperations": {
+    "signing": 0,
+    "appleSubmission": 0,
+    "keychain": 0,
+    "codex": 0,
+    "model": 0,
+    "feishu": 0,
+    "nativeGuiLaunch": 0,
+    "installation": 0
+  },
+  "notRun": [
+    "Developer ID signing and hardened-runtime Node/V8 execution",
+    "Apple notarization and app/DMG tickets",
+    "Final signed native/API/Codex lifecycle",
+    "Real 0.3.0 installation and Keychain ACL upgrade",
+    "Clean user and first Feishu organization/user connection",
+    "macOS15 Apple Silicon",
+    "Actual sleep/wake"
+  ],
+  "productFiles": {
+    "src-tauri/src/worker.rs": "6cf54c403b16485d3a66eb8b3bb5df7ca5a84f50d7fb05fc0466db174e3f3276",
+    "src-tauri/src/model.rs": "e988f1253054f56143da6ab65bd3dcf86dc436cbce649a94e6e4ae797b2c580d",
+    "src-tauri/Cargo.toml": "e7ebea42a76c7103f28a663063ba8e3929016b779a413c5b48a5b17b3712f135",
+    "src-tauri/Cargo.lock": "bb669d87978adffc1d46e0996659045ef19b00d70c0a41e15de73ecd6b3c48fa",
+    "src-tauri/tauri.conf.json": "8b8b0c621d8f33e5d3477e1f9bc819b718b63e1eb94970ad5a1e2c34f7e39e1f",
+    "src-tauri/entitlements/node.plist": "85d97186afc33c073b2c524f88c5f8031601c844b3e10d9c71c82f845fcc3a6f",
+    "src-tauri/entitlements/cli.plist": "55a9c3dbd2e3925788619684eace456de8fcbdd4e0afb681237cdcff36d6bda9",
+    "src-tauri/entitlements/main.plist": "55a9c3dbd2e3925788619684eace456de8fcbdd4e0afb681237cdcff36d6bda9",
+    "src-tauri/icons/icon.png": "587238cce36d08afc3be87a2b238a55c11abc08065f24fe2090172976427fc22",
+    "src-tauri/icons/vesivo.svg": "e973bcd3bb3a822773903103a7b8c9a9ea02a1ed61c9743cdd5fb942bdf51517",
+    "src-tauri/icons/icon-1024.png": "a074d07dc6ebee49cb262974d2d8887b5967331c84dfa851df2d0749b857c156",
+    "src-tauri/icons/Vesivo.icns": "e9cc9a7d64d99c2f235d6f36ea6b4f78a6d1436ceb5b73f3d13f4b930204cf70",
+    "src-tauri/icons/generate.mjs": "c1920bcd93f8a795f5ad7734ebc81ef279154276ca96846a8b40f8691a41c7d0"
+  },
+  "independentReleaseReview": {
+    "reviewer": "native_release_agent_A",
+    "initialSourceCommit": "bb683d9",
+    "finalSourceCommit": "5eab003",
+    "scope": [
+      "tools/phase4/integrity.mjs",
+      "tools/phase4/release.mjs",
+      "tools/phase4/acceptance.mjs"
+    ],
+    "findings": [
+      {
+        "id": "A4-R01",
+        "priority": 1,
+        "status": "closed",
+        "description": "App ticket allowlist and pre/post staple byte binding prevented real Accepted workflow and interrupted recovery",
+        "fixedBy": "5eab003"
+      }
+    ],
+    "blockingOpen": 0,
+    "affectedSyntheticTests": {
+      "passed": 3,
+      "failed": 0,
+      "cancelled": 0,
+      "skipped": 0,
+      "log": ".local/phase4-review/release-5eab003-affected.log",
+      "sha256": "82f14ae82f2f91b383c9be414bf052b32852774712db4002e14177f2b019dc0f",
+      "command": "node --test --test-name-pattern=\"complete source tree|app stapling|frozen post-staple\" <release-worktree>/test/phase4/release/integrity.test.mjs"
+    },
+    "realSigningOrAppleExecuted": false,
+    "licenseGeneratorAndFinalIntegratedArtifactOutsideThisReview": true
+  }
+}

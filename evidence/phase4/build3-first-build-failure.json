@@ -1,0 +1,68 @@
+{
+  "schemaVersion": 1,
+  "phase": 4,
+  "date": "2026-11-25",
+  "recordType": "preserved_first_build_failure",
+  "sourceCommit": "3becbe2dfe28b9330ed934abc5d7d10f31bcca43",
+  "run": ".local/phase4-self-signed/candidate-02",
+  "status": "failed_before_app_build",
+  "failure": {
+    "step": "compile-pinned-self-signed-app",
+    "rawLog": ".local/phase4-self-signed/candidate-02/20-compile-pinned-self-signed-app-250ee0b4-fe48-4dcb-bb34-4b967184360b.log",
+    "sha256": "0d2ab9d63186eb01179197c7bf9f8efe618fc837e244d74e67d7048d9f2edf2c",
+    "reason": "Operator selected the hardened distribution Node as build driver; its library validation rejected the existing Tauri native build binding due to different Team IDs."
+  },
+  "passedBeforeFailure": [
+    {
+      "step": "compile-owned-runtime-plan",
+      "exitCode": 0,
+      "rawLog": ".local/phase4-self-signed/candidate-02/16-compile-owned-runtime-plan-80ef9cff-b632-4d72-9196-2f23c07efc4e.log",
+      "sha256": "68d72310f5719d87a14fcb1ba10f650b83dc6cf337dc32cd92fe2ce489505b44"
+    },
+    {
+      "step": "prepare-owned-runtime-plan",
+      "exitCode": 0,
+      "rawLog": ".local/phase4-self-signed/candidate-02/17-prepare-owned-runtime-plan-6e17b9e8-04da-4766-8026-88ea7308e3ef.log",
+      "sha256": "9fed84204e673c906d05a4b9ea60f00ae0d73a5f9867f9bc649b6e44ae6aa0ea"
+    },
+    {
+      "step": "signed-node-v8-sqlite",
+      "exitCode": 0,
+      "rawLog": ".local/phase4-self-signed/candidate-02/18-signed-node-v8-sqlite-3c97b87a-3651-4d6c-9042-79235cad1b0d.log",
+      "sha256": "b9415aabdd28b2df2c46d070fa2af5e6a4713b0eed3a4d7ece31033973d0fe9c"
+    },
+    {
+      "step": "signed-cli-version",
+      "exitCode": 0,
+      "rawLog": ".local/phase4-self-signed/candidate-02/19-signed-cli-version-0b2e7d16-51d1-47d7-a556-38dcd1346859.log",
+      "sha256": "b5b63e7f7c237f573200d71e216dde4f1cd33a707373934e5d43721801933e1d"
+    }
+  ],
+  "temporarySigningKeychain": {
+    "lease": ".local/phase4-self-signed/candidate-02/signing-3c958376-b696-47b0-b331-7b2f3107a7dc/lease.json",
+    "sha256": "de64fe0bfae8df9bd64f9e22579c5ccced9a8807972ed8df3bd72cae7cd9571f",
+    "deleted": true,
+    "cleanupVerified": true,
+    "defaultChanged": false,
+    "trustChanged": false,
+    "topLevelStateFlag": "not written on callback failure; cleanup proof belongs to retained lease"
+  },
+  "correction": {
+    "kind": "build_driver_selection_only",
+    "path": ".local/phase4-build-tools/node-v24.18.0",
+    "sha256": "ee6fb0e015284d83a91e8ec5213f43a157f8a392b58555301682892ba928c04a",
+    "source": "unchanged cached upstream Node binary",
+    "productEntitlementsChanged": false,
+    "dependenciesInstalled": false
+  },
+  "actualEffects": {
+    "fixedCliVersionProcesses": 1,
+    "nodeV8SqliteProbes": 1,
+    "feishuAuthorizationFlows": 0,
+    "codexProcesses": 0,
+    "modelRounds": 0,
+    "externalBusinessWrites": 0
+  },
+  "sealedArtifactCreated": false,
+  "installed": false
+}

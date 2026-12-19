@@ -1,0 +1,402 @@
+{
+  "schemaVersion": 1,
+  "phase": 4,
+  "scopeId": "phase4-self-signed-20261125",
+  "caseId": "independent_review",
+  "status": "passed",
+  "actual": true,
+  "simulated": false,
+  "sources": [
+    "independent_source",
+    "independent_artifact"
+  ],
+  "nonAuthor": true,
+  "blockingOpen": 0,
+  "recordedDate": "2026-11-25",
+  "reviewer": "native_agent_A",
+  "reviewScope": "Non-author release-source and real candidate byte/provenance/static-signature review; no application launch or real service acceptance",
+  "sourceCommit": "3fa33828f3efb61310f70201c153e1253a5c94e5",
+  "sourceTree": "d6774ab414a235a0c60d5bc264acbdac49fcae17",
+  "nativeSha256": "f32f83ead113cb1d8f6cfecee327b4599a517e78fa1b3e855fcc8eb391573ed9",
+  "manifestSha256": "75c4062fa8c1745afb4693fdc39fe24e226f73b5c5bcea6db1a8d4556e7de9b4",
+  "dmgSha256": "6e7851fce76b45fe994a02c80667d043b8c24a335f4e46e10f9b7e36d7238d64",
+  "version": "1.0.0",
+  "buildNumber": "2",
+  "architecture": "arm64",
+  "minimumSystemVersionDeclaration": "15.0",
+  "notarization": {
+    "performed": false
+  },
+  "readyForPublicDistribution": false,
+  "publiclyReleased": false,
+  "artifactInputDigests": {
+    "artifact.json": "1661405d1b429147444ee202bd4e84453895889e53cb5f4832ddd57aff2a1e6e",
+    "build-manifest.json": "75c4062fa8c1745afb4693fdc39fe24e226f73b5c5bcea6db1a8d4556e7de9b4",
+    "post-cleanup-app-verification.json": "e7e8dab42d8d1f1ab9a949b646c73b7cf48daf43b6d14dda47f37fe6cca74d81",
+    "post-cleanup-dmg-verification.json": "47b409aa45a4358ed0494663701fd9cede54cf1571b6cfb49d90f534ffcd9065"
+  },
+  "releaseSourceDigests": {
+    "tools/phase4/self-signed-release.mjs": "d8f9ad68a7184dd0b9ea52aa44af7a7e5e33dee5580f45e81ad813ae8a111efd",
+    "tools/phase4/self-signed-keychain.mjs": "71627caef7ca81c56bae995b79da7566027afdf122786f3c8d36a2e78b5b30c7",
+    "tools/phase4/integrity.mjs": "8854b95d116bcce7cc87b2846ecf98a86f0b0210378f7cdc4c98ea2e8a96d6b2",
+    "config/release.json": "849d5f692b1bf09f792cbf67fbf323046085d89eaace27cfd0df941136cff5e1",
+    "config/runtime-lock.json": "79673039afc01ac2c08713abfc4a79861f616a20326d557ef7fafb89fab7f9bc",
+    "config/cli-lock.json": "03c3962ef2c0d62c2a898eeb37f588f1140f27ec4156c2a65c9211636a3ce585",
+    "config/phase3-assets.json": "8cefd23e48fcfbdcfd9a5c7237f7a95ac47477f6e235ef0cd3c7a8d9b1cec51f"
+  },
+  "inventory": {
+    "regularUnaliasedFiles": 34,
+    "directories": [
+      "Contents",
+      "Contents/MacOS",
+      "Contents/Resources",
+      "Contents/Resources/resources",
+      "Contents/Resources/resources/cli",
+      "Contents/Resources/resources/licenses",
+      "Contents/Resources/resources/runtime",
+      "Contents/Resources/resources/worker",
+      "Contents/Resources/resources/worker/config",
+      "Contents/Resources/resources/worker/src",
+      "Contents/Resources/resources/worker/src/agent",
+      "Contents/Resources/resources/worker/src/cli",
+      "Contents/Resources/resources/worker/src/client",
+      "Contents/Resources/resources/worker/src/messages",
+      "Contents/Resources/resources/worker/src/state",
+      "Contents/_CodeSignature"
+    ],
+    "files": {
+      "Contents/Info.plist": {
+        "sha256": "05da553d187fd0eab39d158517ba059364c137cd34a115d6dc90408c7b9b0463",
+        "executable": false
+      },
+      "Contents/MacOS/vesivo": {
+        "sha256": "f32f83ead113cb1d8f6cfecee327b4599a517e78fa1b3e855fcc8eb391573ed9",
+        "executable": true
+      },
+      "Contents/Resources/THIRD-PARTY-NOTICES.txt": {
+        "sha256": "7ee5399b8bab900093df1bb0806cd6521b15b9ba4259fa36506571313fd3d7f4",
+        "executable": false
+      },
+      "Contents/Resources/Vesivo-Guide.md": {
+        "sha256": "f61b5be10db48dd1c8f2fbbd1462b1338cdd2c5d644739ce1071cdbd1a38c536",
+        "executable": false
+      },
+      "Contents/Resources/Vesivo.icns": {
+        "sha256": "e9cc9a7d64d99c2f235d6f36ea6b4f78a6d1436ceb5b73f3d13f4b930204cf70",
+        "executable": false
+      },
+      "Contents/Resources/resources/cli/lark-cli": {
+        "sha256": "d6be4f92137f5f11736e7c192e4dfa6f4e4f09a9a855027d37fc62b7410eeba1",
+        "executable": true
+      },
+      "Contents/Resources/resources/licenses/lark-cli-LICENSE": {
+        "sha256": "111c85052cefded1a24ffec64e68ee80de4b746b210a6c7dfdcd4220731c09d7",
+        "executable": false
+      },
+      "Contents/Resources/resources/licenses/lucide-LICENSE": {
+        "sha256": "b495047bd93a9b06913511076f504daba17d5bbeb3e0650f3bb53a4220329c57",
+        "executable": false
+      },
+      "Contents/Resources/resources/licenses/node-LICENSE": {
+        "sha256": "148eacf7863ef4329224a29398623077200a27194aa075569faf4a0a85566ca5",
+        "executable": false
+      },
+      "Contents/Resources/resources/manifest.json": {
+        "sha256": "75c4062fa8c1745afb4693fdc39fe24e226f73b5c5bcea6db1a8d4556e7de9b4",
+        "executable": false
+      },
+      "Contents/Resources/resources/runtime/node": {
+        "sha256": "62ae3aa922b4387e36cdec61e69845445491ec3e99a09ad45b64deae56a87ea8",
+        "executable": true
+      },
+      "Contents/Resources/resources/worker/config/cli-lock.json": {
+        "sha256": "03c3962ef2c0d62c2a898eeb37f588f1140f27ec4156c2a65c9211636a3ce585",
+        "executable": false
+      },
+      "Contents/Resources/resources/worker/config/phase3-assets.json": {
+        "sha256": "8cefd23e48fcfbdcfd9a5c7237f7a95ac47477f6e235ef0cd3c7a8d9b1cec51f",
+        "executable": false
+      },
+      "Contents/Resources/resources/worker/config/runtime-lock.json": {
+        "sha256": "79673039afc01ac2c08713abfc4a79861f616a20326d557ef7fafb89fab7f9bc",
+        "executable": false
+      },
+      "Contents/Resources/resources/worker/package.json": {
+        "sha256": "bc2acfdbdfa9df7971837f6dbd1622b9139eb45c1b5eb545738b5dd1366a06dc",
+        "executable": false
+      },
+      "Contents/Resources/resources/worker/src/agent/database.mjs": {
+        "sha256": "30d9e5f9560c4659282127732cae3d2a8d90637541648935ea7d1cb74a400fcd",
+        "executable": false
+      },
+      "Contents/Resources/resources/worker/src/agent/runtime.mjs": {
+        "sha256": "bbf2ebbd90c87792ace7245b5d681163cb2368972bfe449e5dc7eaa5a5e77094",
+        "executable": false
+      },
+      "Contents/Resources/resources/worker/src/agent/schema.mjs": {
+        "sha256": "46873eb8791dc999aec5cf1a981ced1fc6c15bf254d4239fdfc0abe7b5bede09",
+        "executable": false
+      },
+      "Contents/Resources/resources/worker/src/cli/adapter.js": {
+        "sha256": "891e17210e6a6bfdb0b193113b81a4794debd26018804bccb89daa8a9b3a014c",
+        "executable": false
+      },
+      "Contents/Resources/resources/worker/src/cli/agent-adapter.mjs": {
+        "sha256": "4d70dfa04895661d04d3e86b81906b1d934f5f7b498f69b760cabc936caac163",
+        "executable": false
+      },
+      "Contents/Resources/resources/worker/src/client/agent-tools.mjs": {
+        "sha256": "601713530aa7be92983149aff7a882a02f507a0d71412127713b5aa526b05965",
+        "executable": false
+      },
+      "Contents/Resources/resources/worker/src/client/connection.mjs": {
+        "sha256": "5b1439d6c976b84d696c1004768d3121df20810685ef6fd6ca5eb059d522083a",
+        "executable": false
+      },
+      "Contents/Resources/resources/worker/src/client/database.mjs": {
+        "sha256": "239d92c928f395b405fb4a64a2ad3130005c2eb74ccee8671a14aaf56e2dc8e8",
+        "executable": false
+      },
+      "Contents/Resources/resources/worker/src/client/native-credentials.mjs": {
+        "sha256": "4da28de5cd504ba8b6f5d5339f147ef5ca68bc8a1e783c0d635478fc6745a718",
+        "executable": false
+      },
+      "Contents/Resources/resources/worker/src/client/native-model.mjs": {
+        "sha256": "e5d21240ff03f8c84e5fa3ee36c1461fc245ca61611eb6cdefd7069ace4900af",
+        "executable": false
+      },
+      "Contents/Resources/resources/worker/src/client/provisioning.mjs": {
+        "sha256": "80e4e34c646cd32f57955e39341032858113d9e641e23834ebda674b3b889f52",
+        "executable": false
+      },
+      "Contents/Resources/resources/worker/src/client/schema.mjs": {
+        "sha256": "70c9a4849c5ea805db058b9f552bf9f33b6a5fe39a85f8367931badb2d4d17bb",
+        "executable": false
+      },
+      "Contents/Resources/resources/worker/src/client/service.mjs": {
+        "sha256": "e82aac083b9bf00e540f3788e7742688ec3b1a6eec0e5515fc5a27f82e53bf08",
+        "executable": false
+      },
+      "Contents/Resources/resources/worker/src/client/worker.mjs": {
+        "sha256": "53016a2eafed47d8e54a263b51cea49d88a1c8f2682ab696c9c71fd9843b52e2",
+        "executable": false
+      },
+      "Contents/Resources/resources/worker/src/contracts.js": {
+        "sha256": "60e9302b0d992dae67d42a61c989711086ccc9b889fe3ba4a29141bd4a5463cc",
+        "executable": false
+      },
+      "Contents/Resources/resources/worker/src/messages/poller.js": {
+        "sha256": "40b6cff5b0d1a07eb7114533731052b5afb82f83c3f3e4cceb17f88e22cdec37",
+        "executable": false
+      },
+      "Contents/Resources/resources/worker/src/messages/send-service.js": {
+        "sha256": "64d8c26b993b5b97f729a1220df9884fbdf8909bb414bca5c5623e5340f26fe5",
+        "executable": false
+      },
+      "Contents/Resources/resources/worker/src/state/store.js": {
+        "sha256": "05653e2a87cd8d0c2e02ffff08066bfac11a715cbce55c6f1b6fbe158780b759",
+        "executable": false
+      },
+      "Contents/_CodeSignature/CodeResources": {
+        "sha256": "b5fe839d5eeb521b7b39ab3225a99607d0346af52adb074cdfb78dd558f4fa94",
+        "executable": false
+      }
+    },
+    "unexpectedFilesLinksOrSpecialEntries": [],
+    "credentialFilesWorkingDatabasesOrBundledCodexFound": false
+  },
+  "runtimeResources": {
+    "schemaVersion": 4,
+    "phase": 4,
+    "protocolVersion": 2,
+    "exactFiles": 27,
+    "reviewedWorkerSourcesMatchedFrozenGit": 18,
+    "workerSourceDigests": {
+      "src/contracts.js": "60e9302b0d992dae67d42a61c989711086ccc9b889fe3ba4a29141bd4a5463cc",
+      "src/cli/adapter.js": "891e17210e6a6bfdb0b193113b81a4794debd26018804bccb89daa8a9b3a014c",
+      "src/cli/agent-adapter.mjs": "4d70dfa04895661d04d3e86b81906b1d934f5f7b498f69b760cabc936caac163",
+      "src/state/store.js": "05653e2a87cd8d0c2e02ffff08066bfac11a715cbce55c6f1b6fbe158780b759",
+      "src/messages/poller.js": "40b6cff5b0d1a07eb7114533731052b5afb82f83c3f3e4cceb17f88e22cdec37",
+      "src/messages/send-service.js": "64d8c26b993b5b97f729a1220df9884fbdf8909bb414bca5c5623e5340f26fe5",
+      "src/client/service.mjs": "e82aac083b9bf00e540f3788e7742688ec3b1a6eec0e5515fc5a27f82e53bf08",
+      "src/client/database.mjs": "239d92c928f395b405fb4a64a2ad3130005c2eb74ccee8671a14aaf56e2dc8e8",
+      "src/client/connection.mjs": "5b1439d6c976b84d696c1004768d3121df20810685ef6fd6ca5eb059d522083a",
+      "src/client/provisioning.mjs": "80e4e34c646cd32f57955e39341032858113d9e641e23834ebda674b3b889f52",
+      "src/client/schema.mjs": "70c9a4849c5ea805db058b9f552bf9f33b6a5fe39a85f8367931badb2d4d17bb",
+      "src/client/native-credentials.mjs": "4da28de5cd504ba8b6f5d5339f147ef5ca68bc8a1e783c0d635478fc6745a718",
+      "src/client/native-model.mjs": "e5d21240ff03f8c84e5fa3ee36c1461fc245ca61611eb6cdefd7069ace4900af",
+      "src/client/agent-tools.mjs": "601713530aa7be92983149aff7a882a02f507a0d71412127713b5aa526b05965",
+      "src/client/worker.mjs": "53016a2eafed47d8e54a263b51cea49d88a1c8f2682ab696c9c71fd9843b52e2",
+      "src/agent/schema.mjs": "46873eb8791dc999aec5cf1a981ced1fc6c15bf254d4239fdfc0abe7b5bede09",
+      "src/agent/database.mjs": "30d9e5f9560c4659282127732cae3d2a8d90637541648935ea7d1cb74a400fcd",
+      "src/agent/runtime.mjs": "bbf2ebbd90c87792ace7245b5d681163cb2368972bfe449e5dc7eaa5a5e77094"
+    },
+    "upstreamLocksByteEqualToPhase3Commit": "7640951",
+    "sourceLocksAndFinalSignedDigests": {
+      "runtime-lock.json": {
+        "sourceSha256": "79673039afc01ac2c08713abfc4a79861f616a20326d557ef7fafb89fab7f9bc",
+        "originalBinarySha256": "ee6fb0e015284d83a91e8ec5213f43a157f8a392b58555301682892ba928c04a",
+        "finalSignedBinarySha256": "62ae3aa922b4387e36cdec61e69845445491ec3e99a09ad45b64deae56a87ea8"
+      },
+      "cli-lock.json": {
+        "sourceSha256": "03c3962ef2c0d62c2a898eeb37f588f1140f27ec4156c2a65c9211636a3ce585",
+        "originalBinarySha256": "eb2c76160059bd76ed91946a9d2e7f93f6b6d455df0c7b084bb9d8abf6fb1c78",
+        "finalSignedBinarySha256": "d6be4f92137f5f11736e7c192e4dfa6f4e4f09a9a855027d37fc62b7410eeba1"
+      }
+    },
+    "diskManifestEqualToBuildManifest": true,
+    "manifestAndFrozenConfigurationAnchorsFoundInNative": true
+  },
+  "nativeMetadata": {
+    "CFBundleIdentifier": "app.vesivo.client",
+    "CFBundleShortVersionString": "1.0.0",
+    "CFBundleVersion": "2",
+    "LSMinimumSystemVersion": "15.0"
+  },
+  "macho": {
+    "Contents/MacOS/vesivo": {
+      "architecture": "arm64",
+      "minimumBuildVersion": "15.0.0",
+      "codeDirectoryFlags": 65536,
+      "xmlEntitlements": {}
+    },
+    "Contents/Resources/resources/runtime/node": {
+      "architecture": "arm64",
+      "minimumBuildVersion": "13.5.0",
+      "codeDirectoryFlags": 65536,
+      "xmlEntitlements": {
+        "com.apple.security.cs.allow-jit": true
+      }
+    },
+    "Contents/Resources/resources/cli/lark-cli": {
+      "architecture": "arm64",
+      "minimumBuildVersion": "12.0.0",
+      "codeDirectoryFlags": 65536,
+      "xmlEntitlements": {}
+    }
+  },
+  "forbiddenNativePathOrDevelopmentMarkersFound": [],
+  "guideAndBrandIconEqualToFrozenGit": true,
+  "supplementDigests": {
+    "Contents/Resources/THIRD-PARTY-NOTICES.txt": "7ee5399b8bab900093df1bb0806cd6521b15b9ba4259fa36506571313fd3d7f4",
+    "Contents/Resources/Vesivo-Guide.md": "f61b5be10db48dd1c8f2fbbd1462b1338cdd2c5d644739ce1071cdbd1a38c536"
+  },
+  "readOnlySignatureInspection": {
+    "normalMacosTrustServicePermissions": true,
+    "originalStrictCodesignPolicy": true,
+    "uniqueFullSignatureTargets": 2,
+    "result": {
+      "ok": true,
+      "proofs": {
+        "app": {
+          "strictVerificationSucceeded": true,
+          "identifier": "app.vesivo.client",
+          "actualEmbeddedCertificateSha256": "52d05880a379f30004fbc4de8e263a4985175d5cbff61aadb29d9e637313687a",
+          "actualEmbeddedCertificateSha1": "1792602f2178cc07189c060407dca3cfde703e79"
+        },
+        "dmg": {
+          "strictVerificationSucceeded": true,
+          "identifier": "app.vesivo.client.dmg",
+          "actualEmbeddedCertificateSha256": "52d05880a379f30004fbc4de8e263a4985175d5cbff61aadb29d9e637313687a",
+          "actualEmbeddedCertificateSha1": "1792602f2178cc07189c060407dca3cfde703e79"
+        },
+        "mainEntitlements": {},
+        "nodeEntitlements": {
+          "com.apple.security.cs.allow-jit": true
+        },
+        "cliEntitlements": {}
+      },
+      "readOnlyStrictChecks": 2,
+      "targetExecution": false,
+      "keychainOrTrustChanges": false
+    },
+    "actualExtractedPublicCertificateChecks": [
+      {
+        "kind": "app",
+        "certificateSha256": "52d05880a379f30004fbc4de8e263a4985175d5cbff61aadb29d9e637313687a",
+        "certificateSha1": "1792602f2178cc07189c060407dca3cfde703e79",
+        "subject": "CN=Vesivo Code Signing",
+        "issuer": "CN=Vesivo Code Signing",
+        "selfSignatureValid": true,
+        "ca": false,
+        "extendedKeyUsage": [
+          "1.3.6.1.5.5.7.3.3"
+        ],
+        "validNow": true
+      },
+      {
+        "kind": "dmg",
+        "certificateSha256": "52d05880a379f30004fbc4de8e263a4985175d5cbff61aadb29d9e637313687a",
+        "certificateSha1": "1792602f2178cc07189c060407dca3cfde703e79",
+        "subject": "CN=Vesivo Code Signing",
+        "issuer": "CN=Vesivo Code Signing",
+        "selfSignatureValid": true,
+        "ca": false,
+        "extendedKeyUsage": [
+          "1.3.6.1.5.5.7.3.3"
+        ],
+        "validNow": true
+      }
+    ],
+    "noNewVerifierOrTrustExceptionUsed": true
+  },
+  "postCleanupAndContainer": {
+    "primaryCleanupReceiptConfirmed": true,
+    "primaryNoDefaultOrTrustChangesReported": true,
+    "primaryPostCleanupAppAndDmgProofsMatchActualBytes": true,
+    "primaryReadonlyContainerProofAppFilesSha256": "0aa727c9d97df9c0429c30f613249ac2e1b62bc2a2914100a7f4fc53ec7dc213",
+    "reviewerRemountedDmg": false,
+    "containerComparisonSource": "Primary readonly-mount proof bound to unchanged current DMG digest and same exact app inventory"
+  },
+  "independenceBoundary": {
+    "releaseToolingAndArtifactAuthor": "primary_agent",
+    "ownNativeSourceBehaviorSelfCertified": false,
+    "nativeWorkerByteEqualToPreviouslyReviewedCommit": "6cfa468",
+    "nativeSourceNonAuthorReviewCommit": "ccf8b3bde7581baf48fb30d3d260b12c51aa0a23",
+    "independentPriorReleaseSourceReviewCommit": "1bd23e27ef0736ea1b8022e22b7531c0ea1b8599"
+  },
+  "reviewerLocalEvidenceDigests": {
+    ".local/candidate-artifact-review/static-audit.json": "aee6e2162efcfa3e5021b9d02c44f0ed83cd7606d657e9e2945b5bb6e586ae53",
+    ".local/candidate-artifact-review/normal-permission-signature-metadata.log": "109a0c51439bb1a7529d2a5020054da2520f0b214fb935210c01f310be8952af",
+    ".local/candidate-artifact-review/signature-audit.json": "c128ba50ae1f5c1769884c98738bff953cb4b63d458e3ec4586bd3c0632b3097",
+    ".local/candidate-artifact-review/public-certificate-audit.json": "b7210bc86692b22a6e71fdda4d22d3fccc9a00a1ffe8fc20af3fb5b075da7af9",
+    ".local/candidate-artifact-review/first-harness-error.json": "38ecaac87798a6776929baefe4b8c9f870cd9e8e9790e1a8667c019019654c5a",
+    ".local/candidate-artifact-review/verify-public-artifact.py": "9cf2651427ee312b254532a2db687ebdec7389fe26fc981446a49d68ba3a9bb8",
+    ".local/candidate-artifact-review/verify-public-artifact-initial.py": "ad0d95920932c5515536d7b04463fb0d4324491c2944318defa3ff177c5b90f4"
+  },
+  "reviewHarnessInitialFailure": {
+    "reason": "os.stat_result.is_file API typo after initial app verification/display/extraction",
+    "productOrSignatureFailure": false,
+    "firstEvidenceRetained": true,
+    "correction": "stat.S_ISREG and incremental logs",
+    "repeatedOverlappingOperationsNotAddedToUniqueCoverage": true
+  },
+  "cThirteenBehavioralCasesRepeated": false,
+  "nativeRebuiltByReviewer": false,
+  "reviewerRealActions": {
+    "privateMaterialOrDownloadsReads": 0,
+    "candidateRunOtherLocationsRead": 0,
+    "keychainCommandsOrChanges": 0,
+    "trustSettingsChanges": 0,
+    "dmgMount": 0,
+    "modelOrFeishuCalls": 0,
+    "candidateAppBundledNodeCliOrExternalCodexExecution": 0
+  },
+  "notProvedByThisReview": [
+    "clean installation",
+    "first GUI connection/use",
+    "signed_native GUI resource startup",
+    "actual API case6",
+    "actual Codex case7",
+    "real upgrade case8",
+    "native lifecycle or sleep/wake",
+    "public release readiness"
+  ],
+  "primaryGatekeeperObservation": {
+    "assessed": true,
+    "accepted": false,
+    "exitCode": 3,
+    "notarizationClaimed": false
+  },
+  "primaryGatekeeperObservationSource": "Primary receipt only; not repeated by A and not equivalent to signature validity"
+}

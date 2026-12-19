@@ -1,0 +1,160 @@
+{
+  "schemaVersion": 1,
+  "recordedDate": "2026-11-25",
+  "reviewer": "native_agent_A",
+  "reviewType": "independent_fixed_source_review_not_real_acceptance",
+  "mainReleaseReview": {
+    "fixedSourceCommit": "fc5e49e1181076512757c85c187fcaec1864eceb",
+    "earlierReviewedCommits": [
+      "eb0b166",
+      "7495102"
+    ],
+    "sourceDigests": {
+      "tools/phase4/integrity.mjs": "99fd8d785f7885f3e82f1273cd99d7d6818c06b5f84b9c6b6a9610af8c7d65cf",
+      "tools/phase4/self-signed-identity.mjs": "7371d9d662f3adbf6c317211545a05eb9fe515bf419d31711ec92fe262ee1ef0",
+      "tools/phase4/self-signed-keychain.mjs": "ce27c4945da2ffc49b82f437606f4db9de0c8eb29a8ccdd2b5b91dd26915b2b4",
+      "tools/phase4/self-signed-release.mjs": "a789a635595fd1d47996963a2c3ed0fd0ab14edae77bf56c17d4efc0e389d5ea",
+      "test/phase4/release/integrity.test.mjs": "beda4e151333808168f2ab58a5f5f87f414752aa808bc3339ab3aaca36497ab5",
+      "test/phase4/release/self-signed-identity.test.mjs": "c88230f20b1e0bf59a1881d9ef577721ac4c2e77c5fe820e83edd164383b875f"
+    },
+    "unresolvedBlockers": 0,
+    "findings": [
+      {
+        "id": "A-SELF-01",
+        "status": "closed",
+        "summary": "Private identity files were read before validation and without read bounds",
+        "fixCommit": "fc5e49e1181076512757c85c187fcaec1864eceb",
+        "verifiedBy": "All five inputs prevalidated before read; owner/mode/type/nlink/size; O_NOFOLLOW descriptor, fstat and bounded read"
+      },
+      {
+        "id": "A-SELF-02",
+        "status": "closed",
+        "summary": "security child temporary directory was not explicitly project-owned",
+        "fixCommit": "fc5e49e1181076512757c85c187fcaec1864eceb",
+        "verifiedBy": "TMPDIR points to checked owner-only run/tmp"
+      },
+      {
+        "id": "A-SELF-03",
+        "status": "closed",
+        "summary": "Recursive run-parent mkdir preceded ancestor symlink rejection",
+        "fixCommit": "fc5e49e1181076512757c85c187fcaec1864eceb",
+        "verifiedBy": "Existing ancestors lstat-checked before first mkdir, including dangling links; negative fixture asserts no target directory creation"
+      }
+    ],
+    "otherReviewedProperties": [
+      "Unique temporary Keychain, no default or trust-settings mutation, own-chain deletion only, concurrent search entries retained, verified cleanup required for success",
+      "Secret argv and security raw output are not logged",
+      "Pinned certificate requirement and extracted actual certificate hashes/purpose/subject/validity",
+      "Unchanged upstream locks, individually signed Node/CLI, final manifest before compilation, Tauri no-sign and outer-only app signing",
+      "Minimal entitlements, exact final app/resource inventory, final signed DMG digest before and after readonly container comparison",
+      "Artifact remains acceptance_pending with readyForPublicDistribution false and exact notarization performed false"
+    ],
+    "authorLogDigestsIndependentlyChecked": [
+      {
+        "path": ".local/self-signed-release-tests.log",
+        "sha256": "202c7b764b7221f493e32f497380272fb1422023c7300e20d1f9705eb24ee572",
+        "authorReportedPassed": 19,
+        "authorReportedFailed": 0,
+        "sourceState": "initial self-signed tools before private-boundary correction; not repeated as a full suite"
+      },
+      {
+        "path": ".local/self-signed-private-boundary-tests.log",
+        "sha256": "77f5ad48685bbb6cd7f58e24fa07b0f71bad0d9be521c28c7bc5bf91aa02449b",
+        "authorReportedPassed": 5,
+        "authorReportedFailed": 0,
+        "sourceState": "fc5e49e affected identity suite: three overlapping cases and two new negative cases"
+      }
+    ],
+    "authorTestExecutionCountsMustNotBeAdded": true,
+    "reviewerRepeatedTests": 0,
+    "privateIdentityContentsReadByReviewer": false
+  },
+  "backendPreparationReview": {
+    "fixedToolCommit": "738beec1db2ba51c06843ed727516e6f8916b83f",
+    "fixedPlanAndReceiptCommit": "6bc50f9c1c70969e67e1201e343faa30c5401b96",
+    "sourceDigests": {
+      "test/phase4/backend/upgrade-fixture.mjs": "2239baeb90e850d33c844c58cdc39236ee6503952791e68e7e3394de5e041d32",
+      "test/phase4/backend/upgrade-fixture.test.mjs": "f37e6ef08682d9bf3dc424d92759c631da03a4f461eb0c6e0854bf786cb55b09",
+      "test/phase4/backend/local-credential-probe.mjs": "d9bdcaeade6e94768e8f411122a367ed26e08241e6dc6c08457839deef769a7a",
+      "test/phase4/backend/local-credential-probe.test.mjs": "9e88cd8e33ab436999bdd2e00d66ad486c2ecb14bdb48edc63d6d7c224cb75cd",
+      "test/phase4/backend/production-local-tool-preparation.test.mjs": "938720c98a9d98ef7b26a785426635923eac3558fb0abcacb1efc81ca407d64d"
+    },
+    "planAndReceiptDigests": {
+      "docs/phase4/backend/self-signed-real-acceptance-plan.md": "f78781be7527f73feeddea5bd722e9e2026e87134a265b0344594d0281d68df9",
+      "evidence/phase4/backend/self-signed-preparation.json": "878830a0078fa5b1bb1661fff4fdd29a15a847b39c226a09e698cfb47f5b93b4"
+    },
+    "unresolvedBlockers": 0,
+    "findings": [],
+    "reviewedProperties": [
+      "Fixed project fixture root, no linked paths, marked canonical-path/account/model context, stopped snapshots and future-schema refusal",
+      "Representative synthetic used/frozen budgets, cancellation/unknown, UUIDs, tombstones, inactive credentials and native generation/receipts",
+      "Full logical table/row comparison with only messages 0-to-1 and monotonic UI revision allowed",
+      "Inactive API preparer gated by stopped synthetic fixture, matching successful local probe and old GUI completed model.test; changes only active_model.protocol",
+      "One fixed localhost credential probe, no Keychain/body/header retention, no real inference claim",
+      "Production ClientService/NativeModel/AgentRuntime memory_search continuation with explicitly synthetic platform and model replies",
+      "Actual API/Codex plan maintains cumulative budgets and finalizes API GUI task before switching mode",
+      "Paused lifecycle counter comparison explicitly does not prove system sleep"
+    ],
+    "authorLogDigestsIndependentlyChecked": [
+      {
+        "path": ".local/self-signed-preparation/initial-check.log",
+        "sha256": "dffd8d3c189ebb9555fcefbde508d0f009d1e691c69ab75befc83515a47a6286",
+        "authorReportedPassed": 4,
+        "authorReportedFailed": 0,
+        "sourceState": "initial uncommitted fixture and production-path preparation, before probe and later helpers were added"
+      },
+      {
+        "path": ".local/self-signed-preparation/credential-fixture-check.log",
+        "sha256": "214949135649c70c6fb35298f714a2cf18b0ab284b0e268514aac344ff707dd0",
+        "authorReportedPassed": 5,
+        "authorReportedFailed": 0,
+        "sourceState": "probe/context added, before inactive-baseline and lifecycle helpers"
+      },
+      {
+        "path": ".local/self-signed-preparation/inactive-baseline-check.log",
+        "sha256": "1bb7fab6f2b98611c44e43c7e28a10794f5b76dda0c3943f7bf1711d23031fc8",
+        "authorReportedPassed": 1,
+        "authorReportedFailed": 0,
+        "sourceState": "inactive baseline helper added, before lifecycle helper"
+      },
+      {
+        "path": ".local/self-signed-preparation/lifecycle-comparison-check.log",
+        "sha256": "45d12efc89439bcb71fc8b0bd8afcb9b7621a05988fa324924fdd2e73d37d141",
+        "authorReportedPassed": 0,
+        "authorReportedFailed": 1,
+        "sourceState": "first lifecycle test preparation had not opened message store before its initial snapshot"
+      },
+      {
+        "path": ".local/self-signed-preparation/lifecycle-comparison-corrected.log",
+        "sha256": "130a0606da068ce2a1662e4024579d964fb418478ec0f3208b1767e5243f2d79",
+        "authorReportedPassed": 1,
+        "authorReportedFailed": 0,
+        "sourceState": "final tool bytes at toolSourceCommit; test now establishes post-upgrade message store before the lifecycle baseline"
+      }
+    ],
+    "authorUniqueNewCasesWithPassingEvidence": 8,
+    "overlappingIncrementalExecutionsNotAdded": true,
+    "reviewerRepeatedTests": 0
+  },
+  "reviewerRealOperations": {
+    "privateIdentityFileReads": 0,
+    "keychainCommands": 0,
+    "trustSettingsChanges": 0,
+    "codesign": 0,
+    "appLaunch": 0,
+    "dmgMount": 0,
+    "loopbackListener": 0,
+    "sdkOrCodexLaunch": 0,
+    "feishuOrModelCalls": 0
+  },
+  "acceptanceBoundary": {
+    "sourceReviewClosed": true,
+    "actualSigningAndRuntimeProvedByThisReview": false,
+    "actualUpgradeAndCredentialAclProvedByThisReview": false,
+    "actualSleepWakeProvedByThisReview": false,
+    "publicDistributionReadyClaimed": false,
+    "appleNotarization": "not_performed_owner_selected_self_signed",
+    "macos15ActualTest": "removed_by_owner_not_passed",
+    "minimumSystemDeclaration": "15.0"
+  }
+}

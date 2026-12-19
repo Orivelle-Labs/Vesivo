@@ -1,8 +1,9 @@
+import { syntheticRuntimeEnvironment } from '../../phase4/backend/owned-runtime-fixture.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { AgentFeishuCli,validDocumentSource } from '../../../src/cli/agent-adapter.mjs';
 const env=data=>({exitCode:0,stdout:JSON.stringify({ok:true,identity:'user',data}),stderr:''});
-const create=runner=>new AgentFeishuCli({binaryPath:'/fixture/lark-cli',configDir:'/fixture/config',runner});
+const create=runner=>new AgentFeishuCli({binaryPath:'/fixture/lark-cli',configDir:'/project/test-data/external/v1/feishu/config',environment:syntheticRuntimeEnvironment('/project/test-data',{prepare:false}),runner});
 const source='https://fixture.feishu.cn/docx/doc_fixture000';
 test('document adapter reads actual body only through pinned user CLI endpoints and retains exact owner source',async()=>{
  const calls=[];const adapter=create(async x=>{calls.push(x);return env(calls.length===1?{document:{document_id:'doc_fixture000',title:'合成资料',revision_id:4}}:{content:'Synthetic authorized body'});});

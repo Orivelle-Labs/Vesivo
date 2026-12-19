@@ -1,3 +1,4 @@
+import { syntheticRuntimeEnvironment } from '../phase4/backend/owned-runtime-fixture.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
@@ -15,13 +16,13 @@ async function harness(t, options = {}) {
   const dataDir = isolatedDirectory(t, 'service');
   let clock = 1795400000000;
   const fixture = fixtureAdapter({ now: () => clock, ...options });
-  const serviceOptions = { dataDir, cliPath: '/synthetic-managed/lark-cli', adapterFactory: fixture.factory, now: () => clock, ...(options.connectionDriver ? { connectionDriver: options.connectionDriver } : {}) };
+  const serviceOptions = { dataDir, environment: syntheticRuntimeEnvironment(dataDir), cliPath: '/synthetic-managed/lark-cli', adapterFactory: fixture.factory, now: () => clock, connectionDriver: { async requireDpop(){return {ok:true};}, ...(options.connectionDriver??{}) } };
   let service = new ClientService(serviceOptions);
   t.after(async () => { await service.shutdown(); });
   const call = (method, params = {}, extras = {}) => service.handle({ requestId: randomUUID(), method, params, ...(!['snapshot', 'data.messages'].includes(method) ? { expectedRevision: service.revision } : {}), ...extras });
   const pass = async (method, params, extras) => { const reply = await call(method, params, extras); assert.equal(reply.ok, true, JSON.stringify(reply)); return reply; };
   const connect = async () => {
-    await pass('connection.prepare', { acceptSharedStorage: true });
+    await pass('connection.prepare', { acceptIndependentStorage: true });
     await pass('connection.start', { mode: 'restore' });
     if (service.snapshot().connection.identityState === 'awaiting_confirmation') await pass('connection.confirmIdentity');
     assert.equal(service.snapshot().connection.identityState, 'verified');
@@ -48,18 +49,18 @@ test('fresh product startup is empty and performs no auth/discovery/read; render
   assert.equal(snapshot.autonomousEnabled, false); assert.equal(snapshot.writesEnabled, false); assert.equal(snapshot.connection.sendAvailable, false);
   assert.equal(h.fixture.state.identifyCalls, 0); assert.equal(h.fixture.state.statusCalls, 0); assert.equal(h.fixture.state.reads.length, 0); assert.equal(h.fixture.state.discoveries.length, 0);
   for (const method of ['sendText', 'replyText', 'messages.send', 'shell', 'api', 'runtime.sleep']) assert.equal((await h.call(method)).ok, false);
-  assert.equal((await h.call('connection.prepare', { acceptSharedStorage: true, argv: ['auth', 'logout'] })).ok, false);
+  assert.equal((await h.call('connection.prepare', { acceptIndependentStorage: true, argv: ['auth', 'logout'] })).ok, false);
   assert.equal((await h.service.handle({ requestId: randomUUID(), method: 'runtime.pause', params: { paused: false } })).ok, false);
   assert.equal(h.fixture.state.writes, 0);
 });
 
 test('mutating requests require current revision and persistent request IDs cannot be repurposed or replay side effects', async t => {
   const h = await harness(t);
-  const request = { requestId: randomUUID(), method: 'connection.prepare', params: { acceptSharedStorage: true }, expectedRevision: h.service.revision };
+  const request = { requestId: randomUUID(), method: 'connection.prepare', params: { acceptIndependentStorage: true }, expectedRevision: h.service.revision };
   assert.equal((await h.service.handle(request)).ok, true);
   const revision = h.service.revision;
   assert.equal((await h.service.handle(request)).ok, true); assert.equal(h.service.revision, revision);
-  assert.equal((await h.service.handle({ ...request, params: { acceptSharedStorage: false } })).ok, false);
+  assert.equal((await h.service.handle({ ...request, params: { acceptIndependentStorage: false } })).ok, false);
   assert.equal((await h.call('runtime.pause', { paused: false }, { expectedRevision: 0 })).ok, false);
   await h.reopen();
   assert.equal((await h.service.handle(request)).ok, true); assert.equal(h.service.revision, revision);
@@ -323,8 +324,8 @@ test('cancelled login ignores late completion and repeated completion clicks do 
     async createConfiguration() { assert.fail('Synthetic existing config should be reused'); },
   };
   const h = await harness(t, { connectionDriver });
-  await h.pass('connection.prepare', { acceptSharedStorage: true });
-  writeFileSync(join(h.dataDir, 'lark-config/config.json'), '{}\n', { mode: 0o600 });
+  await h.pass('connection.prepare', { acceptIndependentStorage: true });
+  writeFileSync(join(h.dataDir, 'external/v1/feishu/config/config.json'), '{}\n', { mode: 0o600 });
   await h.pass('connection.start', { mode: 'create' }); await h.service.settle();
   assert.equal(h.service.snapshot().connection.oauthState, 'waiting_browser');
   const request = { requestId: randomUUID(), method: 'connection.complete', params: {}, expectedRevision: h.service.revision };
@@ -345,7 +346,7 @@ test('restart clears ephemeral device confirmation and retries only the same per
     async beginLogin() { assert.fail('Failed local save must not proceed to OAuth'); },
   };
   const h = await harness(t, { connectionDriver });
-  await h.pass('connection.prepare', { acceptSharedStorage: true });
+  await h.pass('connection.prepare', { acceptIndependentStorage: true });
   await h.pass('connection.start', { mode: 'create' }); await h.service.settle();
   assert.equal(h.service.snapshot().connection.configState, 'recovery_required');
   const persistedAttempt = h.service.snapshot().connection.attemptId;
@@ -360,7 +361,7 @@ test('restart clears ephemeral device confirmation and retries only the same per
 test('cancel during configuration preparation leaves a recoverable same-attempt state after its late result is reaped', async t => {
   const pending = deferred(); let started = false;
   const h = await harness(t, { connectionDriver: { async createConfiguration() { started = true; return pending.promise; } } });
-  await h.pass('connection.prepare', { acceptSharedStorage: true });
+  await h.pass('connection.prepare', { acceptIndependentStorage: true });
   await h.pass('connection.start', { mode: 'create' }); await waitFor(() => started);
   const attempt = h.service.snapshot().connection.attemptId;
   await h.pass('connection.cancel'); pending.resolve({ exitCode: 5 }); await h.service.settle();
@@ -378,7 +379,7 @@ test('owner denial, generic permission, scope loss and security challenge remain
   ]) {
     let attempts = 0;
     const h = await harness(t, { connectionDriver: { async createConfiguration() { attempts++; throw Object.assign(new Error('Synthetic permission rejection'), error); } } });
-    await h.pass('connection.prepare', { acceptSharedStorage: true });
+    await h.pass('connection.prepare', { acceptIndependentStorage: true });
     await h.pass('connection.start', { mode: 'create' }); await h.service.settle();
     assert.equal(h.service.snapshot().connection.oauthState, state); assert.equal(attempts, 1);
     await h.reopen(); assert.equal(h.service.snapshot().connection.oauthState, state); assert.equal(attempts, 1);
@@ -403,7 +404,7 @@ test('login failure classification preserves existing account data and does not 
     await h.ready(); const g = await h.grant(); await h.pass('reading.run', { grantId: g.grantId, chatId: CHAT });
     const key = h.service.activeKey, binding = h.service.binding();
     const usage = structuredClone(h.service.snapshot().readGrants[0].usage);
-    writeFileSync(join(h.dataDir, 'lark-config/config.json'), JSON.stringify({ apps: [{ appId: 'cli_fixture', name: 'vesivo' }] }), { mode: 0o600 });
+    writeFileSync(join(h.dataDir, 'external/v1/feishu/config/config.json'), JSON.stringify({ apps: [{ appId: 'cli_fixture', name: 'vesivo' }] }), { mode: 0o600 });
     await h.pass('connection.start', { mode: 'create' }); await h.service.settle();
     const snapshot = h.service.snapshot();
     assert.equal(snapshot.connection.oauthState, expectedState);
@@ -417,16 +418,16 @@ test('login failure classification preserves existing account data and does not 
   }
 });
 
-test('clearing local configuration revokes grants and selection while retaining message/unknown ledgers and explicitly reusable CLI references', async t => {
+test('clearing local configuration revokes grants and selection while retaining message/unknown ledgers and clearing only the owned CLI login', async t => {
   const h = await harness(t); h.fixture.state.records.push(syntheticMessage({ atMs: h.now() - 10000 }));
   await h.ready(); const g = await h.grant(); await h.pass('reading.run', { grantId: g.grantId, chatId: CHAT });
   const s = h.service.store(); const op = s.prepareOperation({ operationId: 'synthetic-retained-unknown', chatId: CHAT, text: 'synthetic retained body', parentMessageId: null, authorization: { approvalId: 'synthetic-retained-approval' } });
   s.beginSend(op.operationId); s.finishSend(op.operationId, { status: 'unknown' });
-  const configPath = join(h.dataDir, 'lark-config/config.json');
+  const configPath = join(h.dataDir, 'external/v1/feishu/config/config.json');
   writeFileSync(configPath, JSON.stringify({ apps: [{ appId: 'cli_fixture', name: 'vesivo' }] }), { mode: 0o600 });
   await h.pass('data.clearConfiguration', { confirm: 'CLEAR_LOCAL_CONFIGURATION' });
   assert.equal(h.service.snapshot().runtime.paused, true); assert.equal(h.service.snapshot().connection.sharedStorageAccepted, false);
-  assert.equal(existsSync(configPath), true); assert.deepEqual(h.service.snapshot().chats, []);
+  assert.equal(existsSync(configPath), false); assert.deepEqual(h.service.snapshot().chats, []);
   await h.connect();
   assert.equal(h.service.snapshot().data.messageCount, 1); assert.equal(h.service.snapshot().data.unknownCount, 1);
   assert.equal(h.service.store().getOperation(op.operationId).uuid, op.uuid);
@@ -439,16 +440,16 @@ test('thorough erase removes owned CLI files, messages, dedup/cursors and ledger
   const h = await harness(t); h.fixture.state.records.push(syntheticMessage({ atMs: h.now() - 10000 }));
   await h.ready(); const g = await h.grant(); await h.pass('reading.run', { grantId: g.grantId, chatId: CHAT });
   const key = h.service.activeKey; const oldMessageFile = join(h.dataDir, 'accounts', key, 'messages.sqlite');
-  writeFileSync(join(h.dataDir, 'lark-config/config.json'), JSON.stringify({ apps: [{ appId: 'cli_fixture', name: 'vesivo' }] }), { mode: 0o600 });
-  writeFileSync(join(h.dataDir, 'lark-config/auth.log'), 'SYNTHETIC_OWNED_CLI_RUNTIME_FILE', { mode: 0o600 });
+  writeFileSync(join(h.dataDir, 'external/v1/feishu/config/config.json'), JSON.stringify({ apps: [{ appId: 'cli_fixture', name: 'vesivo' }] }), { mode: 0o600 });
+  writeFileSync(join(h.dataDir, 'external/v1/feishu/config/auth.log'), 'SYNTHETIC_OWNED_CLI_RUNTIME_FILE', { mode: 0o600 });
   const request = { requestId: randomUUID(), method: 'data.eraseAll', params: { confirm: 'ERASE_ALL_LOCAL_DATA' }, expectedRevision: h.service.revision };
   assert.equal((await h.service.handle(request)).ok, true);
   const snapshot = h.service.snapshot();
   assert.equal(snapshot.runtime.paused, true); assert.equal(snapshot.data.messageCount, 0); assert.equal(snapshot.data.operationCount, 0);
   assert.deepEqual(snapshot.chats, []); assert.deepEqual(snapshot.readGrants, []); assert.equal(snapshot.connection.configState, 'missing');
-  assert.equal(existsSync(oldMessageFile), false); assert.deepEqual(readdirSync(join(h.dataDir, 'lark-config')), []);
+  assert.equal(existsSync(oldMessageFile), false); assert.deepEqual(readdirSync(join(h.dataDir, 'external/v1/feishu/config')), []);
   await h.pass('preferences.save', { appearance: 'dark', defaultMarker: false });
   assert.equal((await h.service.handle(request)).ok, true); assert.equal(h.service.snapshot().preferences.appearance, 'dark');
   assert.equal(h.fixture.state.writes, 0); assert.equal(h.fixture.state.reads.length, 1);
-  await h.pass('connection.prepare', { acceptSharedStorage: true });
+  await h.pass('connection.prepare', { acceptIndependentStorage: true });
 });

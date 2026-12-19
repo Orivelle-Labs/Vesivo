@@ -1,0 +1,66 @@
+{
+  "schemaVersion": 1,
+  "phase": 4,
+  "evidenceType": "offline_pin_only_gate_increment",
+  "recordedAt": "2026-11-25T03:14:30.614Z",
+  "baselineCommit": "cb3487ba5d97a0159b2c6bc0b8303428c271754f",
+  "branch": "fix/vesivo-download-materials-ux",
+  "scope": "Remove only acceptance reliance on a repository DER file and the fixture copy; keep exact signing pin and real embedded certificate verification through actual helpers.",
+  "signerPin": {
+    "kind": "self-signed",
+    "subject": "Vesivo Code Signing",
+    "certificateSha256": "52d05880a379f30004fbc4de8e263a4985175d5cbff61aadb29d9e637313687a",
+    "certificateSha1": "1792602f2178cc07189c060407dca3cfde703e79"
+  },
+  "checks": {
+    "passed": 7,
+    "failed": 0,
+    "skipped": 0,
+    "command": "node --test --test-name-pattern='legacy|actual receipts bind|self-signed seals refuse|sealed DMG/app mutation|otherwise coherent simulated seal' test/phase4/release/acceptance.test.mjs",
+    "scope": [
+      "legacy_developer_id_and_apple_staple",
+      "real_case_digest_and_non_author_binding",
+      "wrong_pin_ad_hoc_and_unknown_seal_refused",
+      "dmg_app_inventory_mutation_and_ticket_refused_without_source_der",
+      "unsigned_simulated_seal_refused"
+    ],
+    "originalWholeSuiteRerun": false,
+    "sourceDERCopiedByFixture": false
+  },
+  "inputs": [
+    {
+      "path": "tools/phase4/acceptance.mjs",
+      "sha256": "6b974f9a1fd07e81db9c26b056ff240be8af2e57c5c6e24bf543abe0bff4e2d7"
+    },
+    {
+      "path": "test/phase4/release/acceptance.test.mjs",
+      "sha256": "aba2d9ab6d9a1f9590ee240efdb5ccbcaa6ffff23b65e94be0aa2984ddc8895e"
+    },
+    {
+      "path": "docs/phase4/user/self-signed-acceptance.md",
+      "sha256": "a269a1fb5c46efaef2d963cd33e08095a49701c49e244dc0951c58c6317cb8d9"
+    }
+  ],
+  "pendingOwnerIntegration": [
+    "Remove root config publicCertificate and git rm current public DER",
+    "Main actual helper and native pin-only integration",
+    "Owner-only Download migration and evidence"
+  ],
+  "unchanged": {
+    "clientUI": true,
+    "actualAcceptanceCases": true,
+    "signerIdentityAndFingerprints": true,
+    "legacyDeveloperIdRules": true,
+    "realReceiptAndFinalArtifactGates": true
+  },
+  "realActions": {
+    "downloadMaterialReads": 0,
+    "privateKeyReads": 0,
+    "keychain": 0,
+    "signing": 0,
+    "appLaunch": 0,
+    "modelOrFeishu": 0
+  },
+  "boundary": "Only affected synthetic gate cases were run. Actual public material movement/Git object audit belongs to the primary agent; no real signed/native/certificate-material acceptance claimed. Earlier DER source references remain historical, and current-source DER removal is applied by the owner integration.",
+  "independentReview": "pending"
+}

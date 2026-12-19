@@ -1,0 +1,89 @@
+{
+  "schemaVersion": 1,
+  "phase": 4,
+  "scopeId": "phase4-self-signed-20261125",
+  "status": "passed",
+  "actual": true,
+  "simulated": false,
+  "nativeSha256": "f32f83ead113cb1d8f6cfecee327b4599a517e78fa1b3e855fcc8eb391573ed9",
+  "manifestSha256": "75c4062fa8c1745afb4693fdc39fe24e226f73b5c5bcea6db1a8d4556e7de9b4",
+  "dmgSha256": "6e7851fce76b45fe994a02c80667d043b8c24a335f4e46e10f9b7e36d7238d64",
+  "sourceCommit": "3fa33828f3efb61310f70201c153e1253a5c94e5",
+  "sourceTree": "d6774ab414a235a0c60d5bc264acbdac49fcae17",
+  "caseId": "code_signing",
+  "sources": [
+    "real_code_signing"
+  ],
+  "signing": {
+    "kind": "self-signed",
+    "subject": "Vesivo Code Signing",
+    "certificateSha256": "52d05880a379f30004fbc4de8e263a4985175d5cbff61aadb29d9e637313687a",
+    "certificateSha1": "1792602f2178cc07189c060407dca3cfde703e79"
+  },
+  "artifactReceipt": ".local/phase4-self-signed/candidate-01/artifact.json",
+  "artifactReceiptSha256": "1661405d1b429147444ee202bd4e84453895889e53cb5f4832ddd57aff2a1e6e",
+  "verificationAfterCleanup": {
+    "actual": true,
+    "policy": "unchanged_strict_codesign",
+    "appSignatures": [
+      {
+        "ok": true,
+        "kind": "self-signed",
+        "identifier": "app.vesivo.client.runtime.node",
+        "subject": "Vesivo Code Signing",
+        "certificateSha256": "52d05880a379f30004fbc4de8e263a4985175d5cbff61aadb29d9e637313687a",
+        "certificateSha1": "1792602f2178cc07189c060407dca3cfde703e79",
+        "runtime": true,
+        "entitlements": {
+          "com.apple.security.cs.allow-jit": true
+        },
+        "errors": []
+      },
+      {
+        "ok": true,
+        "kind": "self-signed",
+        "identifier": "app.vesivo.client.cli.lark-cli",
+        "subject": "Vesivo Code Signing",
+        "certificateSha256": "52d05880a379f30004fbc4de8e263a4985175d5cbff61aadb29d9e637313687a",
+        "certificateSha1": "1792602f2178cc07189c060407dca3cfde703e79",
+        "runtime": true,
+        "entitlements": {},
+        "errors": []
+      },
+      {
+        "ok": true,
+        "kind": "self-signed",
+        "identifier": "app.vesivo.client",
+        "subject": "Vesivo Code Signing",
+        "certificateSha256": "52d05880a379f30004fbc4de8e263a4985175d5cbff61aadb29d9e637313687a",
+        "certificateSha1": "1792602f2178cc07189c060407dca3cfde703e79",
+        "runtime": true,
+        "entitlements": {},
+        "errors": []
+      }
+    ],
+    "dmgSignature": {
+      "ok": true,
+      "kind": "self-signed",
+      "identifier": "app.vesivo.client.dmg",
+      "subject": "Vesivo Code Signing",
+      "certificateSha256": "52d05880a379f30004fbc4de8e263a4985175d5cbff61aadb29d9e637313687a",
+      "certificateSha1": "1792602f2178cc07189c060407dca3cfde703e79",
+      "runtime": false,
+      "entitlements": {},
+      "errors": []
+    }
+  },
+  "keychain": {
+    "cleanupVerified": true,
+    "defaultKeychainChanged": false,
+    "trustSettingsChanged": false,
+    "unrelatedSearchEntriesPreserved": true
+  },
+  "notarization": {
+    "performed": false
+  },
+  "nativeGuiLaunched": false,
+  "normalMacOSTrustServiceAccess": true,
+  "limitation": "Signature and exact-byte evidence only; GUI/resource runtime acceptance remains separate."
+}

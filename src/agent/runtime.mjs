@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { codexProtocolDiagnostic } from '../client/native-model.mjs';
+import { codexProtocolDiagnostic,modelAuthDiagnostic } from '../client/native-model.mjs';
 import { validDocumentSource,wikiSourceNode } from '../cli/agent-adapter.mjs';
 import { AgentDatabase } from './database.mjs';
 import { AgentError,fail,fields,id,chatId,docId,attendeeId,calendarId,text,list,integer,object,digest,budget,DEFAULT_BUDGET,ACTIONS,TOOLS,TOOL_NAMES,TOOL_ACTION,EXTERNAL_TOOLS,WRITE_TOOLS,validateTool } from './schema.mjs';
@@ -9,6 +9,7 @@ const zeroUsage=()=>({modelCalls:0,toolCalls:0,tokens:0,writes:0});
 const modelReady=model=>typeof model?.ready==='boolean'?model.ready:model?.protocol!=='codex-app-server'&&model?.keyConfigured===true;
 const safeKind=k=>['auth','permission','network','rate_limit','protocol','process','validation','unsupported','unknown','storage'].includes(k)?k:'process';
 const safeReason=k=>({auth:'本人连接需要恢复，任务和已用额度已保留。',permission:'当前授权不允许继续，请审阅具体范围。',network:'网络请求未完成，任务已保留，可在当前授权下恢复。',rate_limit:'服务请求受限，任务已停止，已用额度保留。',protocol:'模型或工具返回了不兼容的结果，未继续执行。',unsupported:'当前服务不支持所需工具调用，任务等待本人处理。',unknown:'外部动作结果待核对，不会自动重复执行。',process:'活动已停止，已用额度及外部动作账本保留。',storage:'本机保存未完成，任务已停止。',validation:'模型提出的参数不完整或无效，任务等待本人处理。'})[k]??'操作未完成，任务已保留。';
+const modelReason=k=>k==='auth'?'模型凭据或访问权限需要核对，请检查模型设置。任务和已用额度已保留。':safeReason(k);
 const sourceURLs=policy=>Object.values(policy.documentSources??{});
 const resultSummary=(name,status)=>({documents_search:'已在获准资料内完成查找。',documents_read:'已读取获准资料正文及来源。',messages_reply:status==='verified'?'已按原会话、本人身份、正文和回复关系核对消息。':'消息结果仍待核对。',calendar_free_busy:'已读取指定日历的空闲信息。',calendar_create:status==='verified'?'已核对日历事件、时间、时区和参会人；不代表参会人已接受。':'日历操作结果仍待核对。',tasks_create:'已建立本机任务。',tasks_update:'已更新本机任务及来源依据。',tasks_wait:'已保存等待原因和下次跟进时间。',memory_search:'已检索当前范围内的相关记忆。',memory_remember:'已保存带来源的第三方信息。'})[name];
 
@@ -18,7 +19,7 @@ function recoverCompletedSelfUpdates(db,now) {
  if(db.prepare("SELECT count(*) n FROM sqlite_master WHERE type='table' AND name IN ('agent_tasks','agent_contexts')").get().n!==2)return;
  const ids=value=>Array.isArray(value)&&value.length>0&&value.length<=50&&value.every(id)&&new Set(value).size===value.length;
  const sameIds=(a,b)=>ids(a)&&ids(b)&&a.length===b.length&&a.every(value=>b.includes(value));
- db.exec('BEGIN IMMEDIATE');
+ db.exec('SAVEPOINT vesivo_completed_steps');
  try {
   for(const row of db.prepare("SELECT t.task_id,t.account_key,t.chat_id,t.task_json,c.messages_json FROM agent_tasks t JOIN agent_contexts c ON c.task_id=t.task_id WHERE t.status='completed'").all()) {
    let task,messages;try{task=JSON.parse(row.task_json);messages=JSON.parse(row.messages_json);}catch{continue;}
@@ -42,8 +43,8 @@ function recoverCompletedSelfUpdates(db,now) {
    }
    if(changed)db.prepare("UPDATE agent_tasks SET task_json=? WHERE task_id=? AND status='completed'").run(JSON.stringify(task),row.task_id);
   }
-  db.exec('COMMIT');
- }catch(error){db.exec('ROLLBACK');throw error;}
+  db.exec('RELEASE vesivo_completed_steps');
+ }catch(error){db.exec('ROLLBACK TO vesivo_completed_steps;RELEASE vesivo_completed_steps;');throw error;}
 }
 
 /** One local coordinator; every platform read still goes through ClientService.readWindow. */
@@ -336,8 +337,8 @@ export class AgentRuntime {
   task.steps.push({stepId:callId,name:'model',status:'running',startedAtMs:this.now()});this.storage.saveTask(task);this.#changed();
   let reply;
   try{reply=await this.#await(this.model.complete({callId,taskId:task.taskId,accountKey:task.accountKey,chatId:task.chatId,policyId:policy.policyId,policyVersion:policy.version,modelFingerprint:policy.modelFingerprint,messages,tools:TOOLS,maxOutputTokens:2048,timeoutMs:Math.min(60000,policy.budget.maxDurationMs)},{signal}),signal);}
-  catch(error){this.#unreportedCall(task,callId,'interrupted',codex);this.#finishStep(task.taskId,callId,signal.aborted?'cancelled':'failed',safeReason(safeKind(error?.kind??'process')));throw error;}
-  if(!reply?.ok||reply.callId!==callId||reply.modelFingerprint!==policy.modelFingerprint){const diagnostic=reply?.ok===false?codexProtocolDiagnostic(reply.error):undefined;const kind=safeKind(reply?.error?.kind??'protocol'),reason=diagnostic?.message??safeReason(kind);this.#unreportedCall(task,callId,'failed',codex,undefined,diagnostic?.code);this.#finishStep(task.taskId,callId,'failed',reason);fail(kind,reason);}
+  catch(error){const kind=safeKind(error?.kind??'process'),diagnostic=modelAuthDiagnostic(error),reason=diagnostic?.reason??modelReason(kind);this.#unreportedCall(task,callId,'interrupted',codex,undefined,diagnostic?.code);this.#finishStep(task.taskId,callId,signal.aborted?'cancelled':'failed',reason);if(kind==='auth')fail(kind,reason);throw error;}
+  if(!reply?.ok||reply.callId!==callId||reply.modelFingerprint!==policy.modelFingerprint){const diagnostic=reply?.ok===false?(modelAuthDiagnostic(reply.error)??codexProtocolDiagnostic(reply.error)):undefined;const kind=safeKind(reply?.error?.kind??'protocol'),reason=diagnostic?.reason??diagnostic?.message??modelReason(kind);this.#unreportedCall(task,callId,'failed',codex,undefined,diagnostic?.code);this.#finishStep(task.taskId,callId,'failed',reason);fail(kind,reason);}
   const usage=reply.usage??{};
   // A supplied total must cover every supplied component. An absent total is
   // still unknown; neither an estimate nor contradictory numbers settle a hold.

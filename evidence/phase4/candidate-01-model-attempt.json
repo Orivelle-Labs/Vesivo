@@ -1,0 +1,71 @@
+{
+  "schemaVersion": 1,
+  "phase": 4,
+  "scopeId": "phase4-self-signed-20261125",
+  "caseId": "api_real",
+  "status": "failed",
+  "actual": true,
+  "simulated": false,
+  "sources": [
+    "signed_native",
+    "real_macos"
+  ],
+  "sourceCommit": "3fa33828f3efb61310f70201c153e1253a5c94e5",
+  "nativeSha256": "f32f83ead113cb1d8f6cfecee327b4599a517e78fa1b3e855fcc8eb391573ed9",
+  "manifestSha256": "75c4062fa8c1745afb4693fdc39fe24e226f73b5c5bcea6db1a8d4556e7de9b4",
+  "dmgSha256": "6e7851fce76b45fe994a02c80667d043b8c24a335f4e46e10f9b7e36d7238d64",
+  "api": {
+    "logicalProductionAttempts": 1,
+    "authFailure": true,
+    "subclassNotRetained": true,
+    "remoteHttpRequestProven": false,
+    "reportedUsage": null,
+    "unknownFrozenAllowance": 11200,
+    "toolsExecuted": 0,
+    "externalWrites": 0,
+    "taskCancelled": true,
+    "retries": 0
+  },
+  "feishu": {
+    "ordinaryGroupDiscoveryPages": 9,
+    "distinctDiscoveredGroups": 411,
+    "stoppedAtTarget": true,
+    "identitySlotsUsedOrReserved": 12,
+    "identityLimit": 14,
+    "baselineWindows": 1,
+    "baselinePageCalls": 1,
+    "baselineMessages": 0,
+    "unusedInitialGrantRevoked": true,
+    "replacementGrantNarrowedStartOnly": true,
+    "grantReplacementWasPlanDeviation": true,
+    "previousSharedSdkStateUsed": true,
+    "independentIsolationNotProven": true
+  },
+  "codex": {
+    "detectOperations": 1,
+    "inspectOperations": 1,
+    "legacyHostSourcesInspected": true,
+    "configurationSaved": false,
+    "configurationGeneration": 0,
+    "productionRounds": 0,
+    "toolsExecuted": 0,
+    "ownerRejectedHostInstructionsAndConfiguration": true
+  },
+  "finalState": {
+    "globalPaused": true,
+    "agentOff": true,
+    "guiQuitObserved": true,
+    "oldModelPolicyAndReadGrantNotReusable": true,
+    "installedBuildIsNotCompliantWithNewIsolationRequirement": true
+  },
+  "privateInputs": {
+    "failedAttemptSha256": "786eee7d7b9962fec5d4fa8bbb4ef552ca7e19d84550611a3c467f7a3b782570",
+    "ledgerHistorySha256": "8aa2b856100bd2bb11f754daa991b23e69e99d83e8ad2ea9be1f60a36a18ed00"
+  },
+  "limitations": [
+    "Auth did not preserve its subclass; this receipt does not establish HTTP transmission, billing, or which credential check failed.",
+    "Existing-user setup and prior shared SDK state do not prove a clean user or independent login.",
+    "GUI quit was observed; the earlier synthetic process-zero receipt is not attributed to this later session.",
+    "New isolation code and a new signed artifact still need implementation and acceptance."
+  ]
+}

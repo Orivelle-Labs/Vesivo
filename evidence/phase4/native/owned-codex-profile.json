@@ -1,0 +1,266 @@
+{
+  "schemaVersion": 1,
+  "scope": "native-codex-owned-profile",
+  "reviewKind": "author implementation and bounded synthetic verification; independent review pending",
+  "implementationCommit": "00fdbd717b9f64f243097d9cb8195cc9fec98ffa",
+  "baseCommit": "ec7e265b221a5e3e4996d06d1ce915d53f1904f6",
+  "contractCommit": "eb9d66d",
+  "dependencies": [
+    {
+      "commit": "4137bc6",
+      "ownership": "B",
+      "kind": "no-ff merged early owned_root interface; its Node/Feishu policy is not claimed complete by A"
+    },
+    {
+      "commit": "73d794f",
+      "ownership": "root",
+      "file": "src-tauri/src/lifecycle.rs",
+      "sha256": "6254c4f91d9601c059d4328183967ef408b29f68d7eea1598782484570c54349",
+      "kind": "exact read-only build overlay; excluded from A implementation commit; root must integrate its own helper"
+    }
+  ],
+  "buildEnvironment": {
+    "DEVELOPER_DIR": "/Library/Developer/CommandLineTools",
+    "CARGO_HOME": "$PWD/.local/cargo-home",
+    "CARGO_TARGET_DIR": "$PWD/.local/target",
+    "TMPDIR": "$PWD/.local/tmp",
+    "CLANG_MODULE_CACHE_PATH": "$PWD/.local/clang-module-cache",
+    "cargoFlags": [
+      "--offline",
+      "--locked"
+    ],
+    "sdkExecution": "project Node public-protocol fixtures only; no actual Codex"
+  },
+  "codeSha256": {
+    "shared/ipc.ts": "8214b0b4ab9420b44a60c4b2be151293e60a08d3204fe7ca0a0314ad262d3e97",
+    "src-tauri/src/protocol.rs": "5dc49b4efc91f7cac2a5be31c378f4f4734655da63701503690293277c7f635b",
+    "src-tauri/src/agent_model.rs": "83fe3ed17cb1843d241a7b199b259601e20a71373f0f326ea287785dc2ab4170",
+    "src-tauri/src/codex.rs": "0beecaa26e942c239ee3f606b4dc9a7f3aed8ea9f7b21525eb4fec511c6e42fa",
+    "src-tauri/src/codex_installation.rs": "d758e347726acf8a13ff0ad39dc7a14f46ed0e5b789165f479b504396e3e26ab",
+    "src-tauri/src/codex_login.rs": "4e0fcc829f5a507ba1e789e1af85aa31bc713e6e504642b623f832b2ca9c94c4",
+    "src-tauri/src/codex_owned.rs": "f63ab5918280001602c192f521dcfac3211a8c609f435a109010508cecad3cdf",
+    "src-tauri/src/codex_process.rs": "a056f8746fc30ab793f5d8dac13df66d8f5a42a869da2a1d250b625fdb8180c4",
+    "src-tauri/src/codex_sandbox.rs": "1bc0d5e3b41668dc38b1327be496b69eeed1e99aedc5d530c17ac34e5f5e852b",
+    "src-tauri/src/codex_tests.rs": "c30821fe3f7d88dbc56ef7710f6f0fa64ab8b1616b3864ecb075eb0533c0de50",
+    "src-tauri/src/lib.rs": "7ed5c93c5815127bcbd3555d105dab615adef5239a6df8125fd269ab26f37ae9",
+    "src-tauri/src/model.rs": "def89a62ec8186e8f2581c537954c00fe5f4eaf41e9919c3d965030c243e4527",
+    "src-tauri/instructions/vesivo-codex-v1.md": "c6fb99a2852d7fb0826a2153be5c049e9892a3e8505d4fbe2d05f6299c7f4218"
+  },
+  "supportedSandboxSourceSha256": "1bc0d5e3b41668dc38b1327be496b69eeed1e99aedc5d530c17ac34e5f5e852b",
+  "osReceiptSha256": "47e879bc4799566afc8b673904d0bf035a4c24c23656d8c22209648afe226514",
+  "compiledRule": {
+    "sourceId": "builtin:vesivo-codex-instructions:v1",
+    "sha256": "c6fb99a2852d7fb0826a2153be5c049e9892a3e8505d4fbe2d05f6299c7f4218",
+    "binding": "include_str in signed Native bytes; current compiled digest also salts model fingerprint; no resource-list growth"
+  },
+  "runs": [
+    {
+      "log": ".local/owned-codex-compile-first.log",
+      "sha256": "e64feeb8e9b237a70b480bbaeca850c5901de75c8f5d9d22802165233163d1e8",
+      "selector": "--lib independent_connection_and_codex_login_never_accept_shared_storage_or_external_inputs -- --exact --nocapture",
+      "result": {
+        "executed": 0,
+        "filtered": 94,
+        "countsAsBehaviorPass": false
+      },
+      "stage": "short selector with --exact matched no full test name; compilation only"
+    },
+    {
+      "log": ".local/owned-codex-rust-first.log",
+      "sha256": "ab6b950de7bcefc0f3e0361e43c24e0d50d3fdbbf1ed6a32dd00e975faff2804",
+      "selector": "--lib codex -- --test-threads=1",
+      "result": {
+        "compiled": false,
+        "executed": 0,
+        "countsAsBehaviorPass": false
+      },
+      "stage": "new tests initially had unspecified panic closure return type and a private ModelStore.db reference; repaired test code"
+    },
+    {
+      "log": ".local/owned-codex-rust-second.log",
+      "sha256": "7dbd293ea9cedfc2c4b98aebdb38acc7a2f52036f8a91e883a0a94b6e045da92",
+      "selector": "--lib codex -- --test-threads=1",
+      "result": {
+        "passed": 54,
+        "failed": 2,
+        "ignored": 1
+      },
+      "stage": "first affected historical/new Codex collection; retained failures"
+    },
+    {
+      "log": ".local/owned-codex-independent-narrow.log",
+      "sha256": "4f32e71afb3db66ad6ebb227d18ea02dbf1c53da519a51e377d7486d116618c0",
+      "selector": "--lib independent_ -- --test-threads=1",
+      "result": {
+        "passed": 7,
+        "failed": 0
+      },
+      "stage": "intermediate targeted repairs/new cases; includes unchanged root lifecycle navigation policy test; overlaps later login/credential tests"
+    },
+    {
+      "log": ".local/owned-codex-parent-fixture-repair.log",
+      "sha256": "ac3b3ebfe4be48606a4d4ebf34e072d255efea71cd824d873c48487aee51053a",
+      "selector": "--lib fixture_parent_configuration -- --nocapture",
+      "result": {
+        "passed": 1,
+        "failed": 0
+      },
+      "stage": "repair of only nested fixture directory to required 0700; production guard unchanged"
+    },
+    {
+      "log": ".local/owned-codex-final-narrow.log",
+      "sha256": "73d2788831359414e482e3de563a6c6d329fbee83aa228348bbe1b35a56270b7",
+      "selector": "--lib -- codex::process_tests::independent_login codex::tests::independent_ codex::process_tests::deleting_model codex::process_tests::startup_profile codex::tests::owned_startup codex::process_tests::actual_stdio codex::process_tests::remote_control model::tests:: --test-threads=1",
+      "result": {
+        "passed": 25,
+        "failed": 0
+      },
+      "stage": "final affected Native/owned-profile/storage/API checks; private mocked vault and project localhost HTTP only"
+    },
+    {
+      "log": ".local/owned-codex-login-final-guard.log",
+      "sha256": "d73a657b2b9500e026439d9a9c98ed51b4ed58209805e0fe9433ecac254ba0f6",
+      "selector": "--lib independent_login -- --test-threads=1",
+      "result": {
+        "passed": 3,
+        "failed": 0
+      },
+      "stage": "after final old-context reap wait and terminal/open effect serialization; mock ID creation only on normal entry, not print-startup"
+    },
+    {
+      "log": ".local/owned-codex-fingerprint-final.log",
+      "sha256": "0dfac87f9b03c45f1c3b8b89529a5e2d688a9af7dbebd10f8174957362bb7e13",
+      "selector": "--lib planner_low_effort_binds_legacy_configuration_proofs_and_model_fingerprints -- --nocapture",
+      "result": {
+        "passed": 1,
+        "failed": 0
+      },
+      "stage": "after compiled current rules SHA was explicitly included in model fingerprint"
+    },
+    {
+      "log": ".local/owned-codex-os-ninth.log",
+      "sha256": "47e879bc4799566afc8b673904d0bf035a4c24c23656d8c22209648afe226514",
+      "selector": "--lib codex_sandbox::tests::os_profile_denies_fork_exec_history_and_plugin_writes_but_allows_owned_metadata_and_auth -- --ignored --exact --nocapture",
+      "result": {
+        "passed": 1,
+        "failed": 0
+      },
+      "stage": "one complete aggregate OS behavior case under normal macOS tool permissions; not nine independent passing cases"
+    },
+    {
+      "log": ".local/owned-codex-uninitialized-inspection.log",
+      "sha256": "6483cb53722dcbaaf11dc3cfcebc0c6688ed88c3ba163344547d42c9dd44ba50",
+      "selector": "--lib uninitialized_owned_inspection -- --nocapture",
+      "result": {
+        "passed": 1,
+        "failed": 0
+      },
+      "stage": "uninitialized profile is signed_out and incompatible until actual inspection; no fixture SDK process started"
+    }
+  ],
+  "counting": "Results overlap and are not summed. First affected collection retained 54 pass/2 fail/1 ignored. Its cancellation diagnosis and nested-fixture permission failures received only affected rechecks. Final 25, later 3 and 1 cover subsequent changes. OS is one aggregate case with eight retained failures and one passing final run. Zero-test compilation is excluded.",
+  "osFailedAttempts": [
+    {
+      "log": ".local/owned-codex-os-first.log",
+      "sha256": "4488bebbcc384c86605fa3c28e7350093c7109bd7235e0d9a689262b75af053f",
+      "status": "failed_retained",
+      "reason": "SBPL rejected numeric host in remote ip filter; changed to localhost:*"
+    },
+    {
+      "log": ".local/owned-codex-os-second.log",
+      "sha256": "17c8c1bb36ecd6962e74037779d4cd72b19d635aeb54f41b308a4360f87c5e0a",
+      "status": "failed_retained",
+      "reason": "deny-default omitted dyld bootstrap root/platform paths; bundled Node aborted before body"
+    },
+    {
+      "log": ".local/owned-codex-os-third.log",
+      "sha256": "20f5641c733a086ffa48bd0e4f3a27fa6ee9ae34ff1fd4ffa72d25a1bdd76ef7",
+      "status": "failed_retained",
+      "reason": "jitless Node still aborted; pure C probe independently reproduced dyld CacheFinder abort"
+    },
+    {
+      "log": ".local/owned-codex-os-fourth.log",
+      "sha256": "a639f074b3b520d3776092f647bd3474bd33cfc9d0a2da868f2e20d5b82f5545",
+      "status": "failed_retained",
+      "reason": "after dyld paths, bundled Node attempted forbidden system openssl.cnf; fixed to owned empty configuration"
+    },
+    {
+      "log": ".local/owned-codex-os-fifth.log",
+      "sha256": "545bcfb3b16644506bbf3612910a643a9fc04dcacc700bc9cafd5d6c00bc773e",
+      "status": "failed_retained",
+      "reason": "Node realpath needed metadata of approved path ancestors; no contents or enumeration grant added"
+    },
+    {
+      "log": ".local/owned-codex-os-sixth.log",
+      "sha256": "2d20c8c8bd4a28f0155c3f6973eae152cff3c5ed4a4e79ef7c1bf65f70c643a3",
+      "status": "failed_retained",
+      "reason": "aggregate assertions passed before later fixture tried to build an alternate profile after introducing deliberately forbidden environment config; moved profile construction before that mutation"
+    },
+    {
+      "log": ".local/owned-codex-os-seventh.log",
+      "sha256": "392bbef862608e5ad250042050731d4f96f1a326bcf36393517bad3213fa5d24",
+      "status": "failed_retained",
+      "reason": "ENOENT test literal used unnormalized src-tauri/../ fixture path; all other aggregate assertions passed"
+    },
+    {
+      "log": ".local/owned-codex-os-eighth.log",
+      "sha256": "bb5e1f61d959bdef4d1bd00762c78a6c027c8d7d99f9f96ce018a1aff9a5490e",
+      "status": "failed_retained",
+      "reason": "same unnormalized fixture literal remained unmatched; canonicalized synthetic outside path for ninth run"
+    }
+  ],
+  "osAssertions": {
+    "ownedScratchAndDatabase": true,
+    "ownedFileAuthAtomicWriteAndLocks": true,
+    "installationReadWriteIntent": true,
+    "installationChmodUnlinkRenameReplaceAndMissingCreateDenied": true,
+    "forkAndAdditionalExecDenied": true,
+    "syntheticHostConfigAuthAgentsAndSkillBodiesDenied": true,
+    "symlinkAndHardlinkReadsDenied": true,
+    "creatingHardlinkFromSyntheticHostDenied": true,
+    "syntheticSystemConfigReadReturnsENOENT": true,
+    "loopbackOutboundDeniedWithEPERMOrEACCES": true,
+    "projectListenerAcceptedNoConnection": true,
+    "historiesAndOwnedGlobalInstructionsReadsDenied": true,
+    "pluginAndCacheWritesDenied": true,
+    "syntheticHostSkillBodyReadDenied": true
+  },
+  "additionalDiagnostics": [
+    {
+      "file": ".local/codex-owned-probes/errno-probe-first.json",
+      "sha256": "2ee3cd688bc10f01cc73407136e330cc57ad9f6ffd335c5f7bc4a1c8dc406e69",
+      "result": "tool sandbox could not apply nested seatbelt; not product behavior"
+    },
+    {
+      "file": ".local/codex-owned-probes/errno-probe-normal-macos.json",
+      "sha256": "c9b85983483cf7c93adf88cdb170720993f1948d72b272695ff09a2c68b89b0f",
+      "result": "pure C project synthetic exact-file denial returned errno 2"
+    },
+    {
+      "file": ".local/codex-owned-probes/c-fixed-profile-first.json",
+      "sha256": "9cffbd5edc4ebc6b40c2e9e184934d6fdcf0beecaac6a5a7c0007ef0faea28d2",
+      "result": "same early dyld abort under deny-default; only this owned probe crash stack was inspected"
+    }
+  ],
+  "boundaries": {
+    "realCodexInvocations": 0,
+    "realSdkLogins": 0,
+    "realModelOrFeishuCalls": 0,
+    "keychainOperations": 0,
+    "hostConfigAuthInstallationSkillsOrGlobalAgentsBodiesRead": false,
+    "globalEnvironmentOrTrustChanges": false,
+    "tokenCopies": false,
+    "appLaunches": 0,
+    "signingOrPackaging": false,
+    "publicSourceResearch": "fixed official SDK files and local Apple dyld-support.sb; no user SDK state",
+    "syntheticProtocolMocksDoNotProveActualSdkBehavior": true
+  },
+  "remaining": [
+    "Real pinned SDK bootstrap and independent GUI login remain not_run",
+    "Nonpersistent WebView identity-provider compatibility remains not_run",
+    "Actual account/cloud managed-policy compatibility under this OS profile remains not_run; unsupported must fail closed",
+    "Root-owned final signed candidate and actual model paths require later authorized plan",
+    "Known quit/reap follow-up: root has ownership of graceful_quit/app.quit feedback; fixed A snapshot still requires parent to wait for persistent-login SDK reap before claiming quit convergence"
+  ],
+  "initialImplementationCommit": "7c858d452c2dd9448e33de0f3d6d7d980ccbee13"
+}

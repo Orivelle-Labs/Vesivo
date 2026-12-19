@@ -1,0 +1,158 @@
+{
+  "schemaVersion": 1,
+  "phase": 4,
+  "scopeId": "phase4-self-signed-20261125",
+  "evidenceType": "non_author_readonly_actual_startup_evidence_review",
+  "reviewStatus": "complete",
+  "recordedDate": "2026-11-25",
+  "reviewer": "native_agent_A",
+  "reviewBaseCommit": "67c4be6d437e855feba58d4cdb819e4cb4d5a208",
+  "reviewBranch": "feature/vesivo-runtime-actual-review",
+  "candidateSourceCommit": "3fa33828f3efb61310f70201c153e1253a5c94e5",
+  "nativeSha256": "f32f83ead113cb1d8f6cfecee327b4599a517e78fa1b3e855fcc8eb391573ed9",
+  "manifestSha256": "75c4062fa8c1745afb4693fdc39fe24e226f73b5c5bcea6db1a8d4556e7de9b4",
+  "dmgSha256": "6e7851fce76b45fe994a02c80667d043b8c24a335f4e46e10f9b7e36d7238d64",
+  "nonAuthorOfActualExecution": true,
+  "blockingOpenForReviewedCases": 0,
+  "observationAttribution": {
+    "actualInstallLaunchGuiLsofAndQuitObserver": "primary_agent",
+    "reviewerPerformed": "Read only the four named existing JSON receipts and frozen startup/integrity source; check provenance, control flow and scope",
+    "reviewerDirectGuiOrProcessObservation": false,
+    "reviewerExecutedTargetOrRecheckedSignatures": false
+  },
+  "inputReceiptDigests": {
+    ".local/phase4-acceptance/real-profile-isolation.json": "521e86674bb87947900f3fe9b83162dbbb79b3439c821d0a8fd4ee8e0fc256b7",
+    ".local/self-signed-upgrade/upgrade-20261125/candidate-installation.json": "544fb95703610d865258000f3c5f82e0f2b196ec7636b51bd78d4d99b4b96dd8",
+    ".local/self-signed-upgrade/upgrade-20261125/launchservices-isolation.json": "ca0d9f1c5f6c37ba580a163e73c0ba7b707982ab964c2d2a8d48a5d30a06c643",
+    ".local/self-signed-upgrade/upgrade-20261125/normal-quit-convergence.json": "628b5045cb84b98ce474ca1c830d902537dc891b2edca9a741cdc07967ef10ab"
+  },
+  "frozenSourceDigests": {
+    "src-tauri/src/main.rs": "0bbd3bbb21bd200512ed933cbcb2f2c85d901b8b01dbb232b0b6cc9e5bbb9c7b",
+    "src-tauri/src/lib.rs": "f0f716a37db240a1943a4307e5d2390e013ee1a4c64b7d14b3d2cb13751e881a",
+    "src-tauri/src/worker.rs": "cde463a849d291d035405e444e678f0b053834d8b10852856fd7b0a1da21540a",
+    "src/client/worker.mjs": "53016a2eafed47d8e54a263b51cea49d88a1c8f2682ab696c9c71fd9843b52e2",
+    "src/client/service.mjs": "e82aac083b9bf00e540f3788e7742688ec3b1a6eec0e5515fc5a27f82e53bf08",
+    "config/phase3-assets.json": "8cefd23e48fcfbdcfd9a5c7237f7a95ac47477f6e235ef0cd3c7a8d9b1cec51f"
+  },
+  "artifactBinding": {
+    "installationReceiptNativeAndDmgMatchFrozenCandidate": true,
+    "runtimeReceiptNativeMatchesInstalledCandidate": true,
+    "manifestDigestSource": "Owner-provided unchanged frozen candidate binding; primary installation receipt says entire installed inventory matches frozen; no App tree or manifest reread in this review",
+    "installedInventoryMatchAndStrictSignatureSource": "Primary candidate-installation receipt only, not repeated by reviewer",
+    "priorIndependentArtifactReviewCommit": "8d83882eb9660383ec490dc67e068fe82c5aac8c"
+  },
+  "caseReviews": [
+    {
+      "caseId": "resources",
+      "requiredSourceClass": "signed_native",
+      "decision": "sufficient_to_close_for_observed_candidate_startup",
+      "scope": "Actual installed signed native started its managed worker after the compiled resource integrity gate; does not imply account/model/CLI-service use",
+      "primaryEvidence": ".local/phase4-acceptance/real-profile-isolation.json",
+      "observedAtUtc": "2026-11-25T05:51:56.899Z",
+      "nativePid": 55348,
+      "nativeInstanceCountAtObservation": 1,
+      "ownedWorkerPid": 55353,
+      "ownedWorkerParentPid": 55348,
+      "ownedWorkerCountAtObservation": 1,
+      "workerExecutable": "/Applications/Vesivo.app/Contents/Resources/resources/runtime/node",
+      "expectedProjectApiProfileConfirmedByPrimaryLsof": true,
+      "guiObservedByPrimary": {
+        "freshProfileLoaded": true,
+        "globallyPaused": true,
+        "agentEnabled": false,
+        "chatCount": 0,
+        "taskCount": 0
+      },
+      "sourceReasoning": [
+        "setup_services resolves the installed resource directory and verify_assets returns successfully before Worker::start can spawn the managed Node",
+        "verify_assets uses compiled manifest/config pins, all resource SHA256/executable checks and exact file/directory inventory before returning fixed Node/CLI/worker paths",
+        "Frozen compiled source list has 18 worker sources and nine fixed resource entries, making the exact 27-resource set",
+        "Worker starts the verified absolute Node and worker, clears inherited environment and passes fixed CLI/data paths; no system Node/CLI or Vite fallback",
+        "setup requests actual worker model metadata and initial snapshot; primary observed the loaded fresh-profile UI and one owned bundled worker"
+      ],
+      "cliBoundary": "CLI bytes are part of the mandatory native startup hash/inventory gate; actual CLI auth/service behavior was not tested by this evidence review"
+    },
+    {
+      "caseId": "macos_newer",
+      "requiredSourceClass": "real_macos_newer",
+      "decision": "sufficient_to_close_for_observed_installed_startup",
+      "scope": "The same frozen signed candidate installation starts its native/managed worker and UI on this actual newer Apple Silicon host",
+      "hostOsVersion": "27.2.1",
+      "hostArchitecture": "arm64",
+      "installedPath": "/Applications/Vesivo.app",
+      "version": "1.0.0",
+      "buildNumber": "2",
+      "minimumSystemVersionDeclaration": "15.0",
+      "primaryEvidence": [
+        ".local/self-signed-upgrade/upgrade-20261125/candidate-installation.json",
+        ".local/phase4-acceptance/real-profile-isolation.json"
+      ],
+      "minimumSystemActuallyTested": false,
+      "macos15ActualTest": "removed_by_owner_not_passed",
+      "doesNotProveAllLifecycleOrRealModelPaths": true
+    }
+  ],
+  "processAndChronologyAttribution": {
+    "priorCorrectedLaunch": {
+      "source": ".local/self-signed-upgrade/upgrade-20261125/launchservices-isolation.json",
+      "observedAtUtc": "2026-11-25T05:35:20.789Z",
+      "pid": 49688,
+      "expectedProjectSyntheticUpgradeProfile": true,
+      "defaultDatabaseOpenedFalseAppliesOnlyToThisCorrectedLaunch": true
+    },
+    "priorQuit": {
+      "source": ".local/self-signed-upgrade/upgrade-20261125/normal-quit-convergence.json",
+      "observedAtUtc": "2026-11-25T05:47:48.048Z",
+      "remainingOwnedProcesses": 0,
+      "clientOwnerExists": false,
+      "belongsTo": "Earlier isolated synthetic upgrade-profile run, before the fresh API-profile runtime observation",
+      "provesNativePid55348WasQuit": false
+    },
+    "freshApiProfileStartup": {
+      "source": ".local/phase4-acceptance/real-profile-isolation.json",
+      "observedAtUtc": "2026-11-25T05:51:56.899Z",
+      "pid": 55348,
+      "realAccountActionsNotYetStartedAtThisRecordedObservation": true
+    },
+    "singleInstanceBoundary": "One instance/worker is a point-in-time observation; this is not full single-instance/lifecycle acceptance"
+  },
+  "retainedDeviation": {
+    "source": "Primary task report, preserved alongside the named corrected-launch evidence",
+    "earlierDirectExecPlusGuiBindingProducedExtraDefaultEmptyInstance": true,
+    "extraInstanceNormallyQuitReported": true,
+    "correctedApproach": "LaunchServices open --env, then primary lsof confirms expected project data path",
+    "priorDefaultProfileWritesExcluded": false,
+    "defaultProfileImpact": "Not audited by this reviewer; do not infer that no default directory/database was created or written. Frozen data_directory has a default path creation branch, and ModelStore opens before resource verification.",
+    "laterDefaultDatabaseOpenedFalseDoesNotEraseEarlierDeviation": true
+  },
+  "unclosedBoundaries": {
+    "cleanMacosUserInstallation": "not_proved_existing_host_with_isolated_profile",
+    "firstConnectionOrFirstOrganizationAuthorization": "not_proved",
+    "realApiCase6": "not_proved",
+    "realCodexCase7": "not_proved",
+    "upgradeCase8": "not_closed_by_installation_or_this_review",
+    "fullLifecycleSingleInstanceWindowTrayPauseTakeover": "not_closed",
+    "trayRestore": "automation_timeout_not_passed_per_primary_report",
+    "normalQuit": "Earlier isolated run only; not a complete lifecycle conclusion",
+    "sleepWake": "not_run",
+    "activeConvergence": "not_proved",
+    "defaultLibraryNoWrites": "not_proved",
+    "nativeStartupOnMacos15": "removed_by_owner_not_passed",
+    "publicReleaseReadiness": "not_proved"
+  },
+  "reviewerAccessBoundary": {
+    "onlyFourNamedPrimaryReceiptsRead": true,
+    "frozenSourceOnly": true,
+    "realApiProfileDatabasesOrLogsRead": false,
+    "keychainOrSigningMaterialsRead": false,
+    "installedAppOrCandidateTreeReread": false,
+    "targetAppCliWorkerProcessesStarted": 0,
+    "processInspectionOrLsofRepeated": false,
+    "signatureChecksRepeated": false,
+    "guiAutomation": false,
+    "realServiceCalls": 0
+  },
+  "productSourceChanged": false,
+  "oldResearchOrVerifierCodeBroughtIntoBranch": false,
+  "onlyPublicOutput": "evidence/phase4/native/candidate-01-runtime-independent.json"
+}

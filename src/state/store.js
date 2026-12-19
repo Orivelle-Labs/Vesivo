@@ -38,8 +38,12 @@ export class StateStore {
     }
     try {
       this.db = new DatabaseSync(this.dbPath);
+      const version = this.db.prepare('PRAGMA user_version').get().user_version;
+      if (version > 1) throw new Error('Newer messages database schema is unsupported');
       if (this.dbPath !== ':memory:') chmodSync(this.dbPath, 0o600);
-      this.db.exec(`PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000;
+      this.db.exec('PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000;');
+      this.transaction(() => {
+      this.db.exec(`
         CREATE TABLE IF NOT EXISTS bindings (account_key TEXT PRIMARY KEY, binding_json TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS chats (
           account_key TEXT NOT NULL, chat_id TEXT NOT NULL, chat_type TEXT NOT NULL,
@@ -64,6 +68,10 @@ export class StateStore {
       // Lock ownership guarantees that these were interrupted by a previous process.
       this.db.prepare("UPDATE operations SET status='unknown',updated_at_ms=? WHERE account_key=? AND status='sending'")
         .run(this.now(), this.accountKey);
+      // Historical 0.3.0 message databases have user_version=0. Their tables,
+      // operation UUIDs and cursors stay in place; only the protocol is versioned.
+      this.db.exec('PRAGMA user_version=1;');
+      });
     } catch (error) {
       this.db?.close();
       this.#unlock();

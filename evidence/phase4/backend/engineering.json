@@ -1,0 +1,122 @@
+{
+  "schemaVersion": 1,
+  "phase": 4,
+  "recordedAt": "2026-11-24T11:43:16.989Z",
+  "author": "upgrade_connection_agent_B",
+  "sourceCommit": "93899d8317ad73cc1c68588147bb5e08fa6b005e",
+  "evidenceType": "offline_synthetic",
+  "independentReview": {
+    "status": "pending",
+    "nonAuthor": false
+  },
+  "findings": [
+    {
+      "id": "B4-01",
+      "status": "fixed",
+      "description": "Future message schema must refuse before DDL/recovery writes"
+    },
+    {
+      "id": "B4-02",
+      "status": "fixed",
+      "description": "Client startup DDL/recovery/version must roll back together"
+    },
+    {
+      "id": "B4-03",
+      "status": "fixed",
+      "description": "Agent migration/recovery must be atomic, including when nested"
+    },
+    {
+      "id": "B4-04",
+      "status": "fixed",
+      "description": "Failed ClientService startup must roll back and release its owner"
+    }
+  ],
+  "runs": [
+    {
+      "scope": "four bug reproductions on baseline implementation",
+      "passed": 0,
+      "failed": 4,
+      "expectedFailure": true,
+      "log": ".local/phase4-test/startup-before.log",
+      "sha256": "7931b65491cb1d5632e62224952dd21c11f9bee93183d23544ea4ce9f7dea46e"
+    },
+    {
+      "scope": "affected existing regression plus first seven new cases",
+      "passed": 268,
+      "failed": 0,
+      "cancelled": 0,
+      "skipped": 0,
+      "log": ".local/phase4-test/backend-regression.log",
+      "sha256": "0b640ff77e638060a6a1f0e8d13bf2e71c334d05e48e536b02fcfc6250909511",
+      "command": "node --test test/state/*.test.js test/phase2/client-database.test.mjs test/phase2/client-service.test.mjs test/phase2/provisioning.test.mjs test/phase3/agent/*.test.mjs test/phase3/integration/client-agent.test.mjs test/phase3/integration/agent-tools.test.mjs test/phase4/backend/*.test.mjs"
+    },
+    {
+      "scope": "final eight new cases, including actual owned Node SIGKILL while startup is uncommitted",
+      "passed": 8,
+      "failed": 0,
+      "cancelled": 0,
+      "skipped": 0,
+      "log": ".local/phase4-test/backend-final-93899d8.log",
+      "sha256": "2fc621459328be467211721fa1b49b6bca1918109a3eee0fa9d552daa310f924",
+      "command": "node --test test/phase4/backend/*.test.mjs"
+    }
+  ],
+  "notAdditive": true,
+  "schemas": {
+    "client": 2,
+    "messageBaseline": 0,
+    "messageCurrent": 1,
+    "native": "unchanged_by_B"
+  },
+  "realCalls": {
+    "feishu": 0,
+    "model": 0,
+    "codex": 0,
+    "keychain": 0,
+    "apple": 0
+  },
+  "representativeState": [
+    "account binding/configInstance",
+    "local connection reference",
+    "permissions and read allowance",
+    "paused/cancelled/completed/unknown task",
+    "accepted/verified/unknown message/tool operation",
+    "message cursor and UUID",
+    "reported token usage and unknown freeze",
+    "memory and source tombstones",
+    "request tombstones"
+  ],
+  "notRun": [
+    "Developer ID signed installation upgrade",
+    "real Keychain access across signing change",
+    "real new user/organization connection",
+    "macOS15",
+    "final signed application lifecycle and sleep/wake"
+  ],
+  "fixtureDebugging": [
+    {
+      "scope": "first representative fixture run",
+      "passed": 5,
+      "failed": 1,
+      "reason": "Fixture operation omitted required status; fixed test construction, not production logic"
+    }
+  ],
+  "productFiles": {
+    "src/client/database.mjs": "239d92c928f395b405fb4a64a2ad3130005c2eb74ccee8671a14aaf56e2dc8e8",
+    "src/client/service.mjs": "e82aac083b9bf00e540f3788e7742688ec3b1a6eec0e5515fc5a27f82e53bf08",
+    "src/agent/database.mjs": "30d9e5f9560c4659282127732cae3d2a8d90637541648935ea7d1cb74a400fcd",
+    "src/agent/runtime.mjs": "bbf2ebbd90c87792ace7245b5d681163cb2368972bfe449e5dc7eaa5a5e77094",
+    "src/state/store.js": "05653e2a87cd8d0c2e02ffff08066bfac11a715cbce55c6f1b6fbe158780b759"
+  },
+  "fixtureProtocolCorrection": {
+    "field": "connection.oauthState",
+    "from": "connected",
+    "to": "complete",
+    "productCodeChanged": false,
+    "passed": 1,
+    "failed": 0,
+    "command": "node --test --test-name-pattern='representative 0.3.0' test/phase4/backend/upgrade-and-onboarding.test.mjs",
+    "log": ".local/phase4-test/representative-fixture-correction.log",
+    "sha256": "88bdbb08400406fde7a7b681ecd9e57a23887d4677fa895e0ffc3a8e8e4c1231"
+  }
+}

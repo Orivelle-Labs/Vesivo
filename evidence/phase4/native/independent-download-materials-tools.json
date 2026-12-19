@@ -1,0 +1,102 @@
+{
+  "schemaVersion": 1,
+  "recordedDate": "2026-11-25",
+  "reviewer": "native_agent_A",
+  "reviewType": "independent_fixed_source_review",
+  "baseCommit": "cb3487ba5d97a0159b2c6bc0b8303428c271754f",
+  "main": {
+    "initialCommit": "5a54dc0ac112bdcb5fc979754a511d10959767d9",
+    "fixedCommit": "d96ef1ae53687de9c1a6410eb8513f125f520080",
+    "sourceDigests": {
+      "config/release.json": "849d5f692b1bf09f792cbf67fbf323046085d89eaace27cfd0df941136cff5e1",
+      "tools/phase4/integrity.mjs": "8854b95d116bcce7cc87b2846ecf98a86f0b0210378f7cdc4c98ea2e8a96d6b2",
+      "tools/phase4/self-signed-identity.mjs": "f2d75f43a9afd6e060e99f442296a664a09f408ad7d7708b6aa0936456899d84",
+      "tools/phase4/self-signed-keychain.mjs": "71627caef7ca81c56bae995b79da7566027afdf122786f3c8d36a2e78b5b30c7",
+      "tools/phase4/self-signed-release.mjs": "bc044eba53be570c7f653d8e8feef2a713997edc0da36f62264b295e4245a140",
+      "test/phase4/release/self-signed-identity.test.mjs": "5ccae797b79b89b1aadee0d9b1a6e0ed60bc8a95cedef1d69504c58e0acd825d",
+      "docs/phase4/signing-materials-location.md": "f22f79d68f32a55fdb3cdd2511dcd5af7cde4d28384d9729e383597ce8eeb138"
+    },
+    "unresolvedBlockers": 0,
+    "findings": [
+      {
+        "id": "A-DL-01",
+        "status": "closed",
+        "summary": "os.homedir() allowed inherited HOME to affect the claimed actual owner Download root",
+        "fixCommit": "d96ef1ae53687de9c1a6410eb8513f125f520080",
+        "fix": "Use OS userInfo().homedir by default; fixture override remains explicit",
+        "reviewMethod": "Narrow source diff plus local Node API declaration documentation; no HOME modification or actual materials read"
+      }
+    ],
+    "compiledPublicPins": {
+      "kind": "self-signed",
+      "subject": "Vesivo Code Signing",
+      "certificateSha256": "52d05880a379f30004fbc4de8e263a4985175d5cbff61aadb29d9e637313687a",
+      "certificateSha1": "1792602f2178cc07189c060407dca3cfde703e79"
+    },
+    "currentGitTreeContainsPublicDer": false,
+    "historyRewritten": false,
+    "actualVerifierUnchangedFromBaseline": true,
+    "verifySignatureFunctionSha256": "c74db656e4f763617919d3c4c12169a0c0809a468a2b36dd950f19184ebf92a5",
+    "inspectAppFunctionSha256": "bcb4f28f8d2271174dd6df281532a9c2c7fdd5d0b4a00e0eaa974e2a3edd7999",
+    "authorLogsIndependentlyHashed": [
+      {
+        "path": ".local/download-materials-tool-checks.log",
+        "sha256": "4aab58319cfc044c83c6aa98f7e13cf829efb0d2e6e454900968fd4bf2d9f0fa",
+        "authorPassed": 22,
+        "authorFailed": 0,
+        "sourceState": "5a54dc0 affected tools before owner-root fix"
+      },
+      {
+        "path": ".local/download-owner-root-repair.log",
+        "sha256": "a753a181226580adcc3e1bede0524780996a48ba16b75345e19143d5fce04ec7",
+        "authorPassed": 1,
+        "authorFailed": 0,
+        "sourceState": "d96ef1a existing Download case rerun after root repair"
+      }
+    ],
+    "overlappingCountsNotAdded": true
+  },
+  "gate": {
+    "fixedCommit": "dba6142bba8a848c0c1268a4c3a75711ddbc4118",
+    "sourceDigests": {
+      "tools/phase4/acceptance.mjs": "6b974f9a1fd07e81db9c26b056ff240be8af2e57c5c6e24bf543abe0bff4e2d7",
+      "test/phase4/release/acceptance.test.mjs": "aba2d9ab6d9a1f9590ee240efdb5ccbcaa6ffff23b65e94be0aa2984ddc8895e",
+      "docs/phase4/user/self-signed-acceptance.md": "a269a1fb5c46efaef2d963cd33e08095a49701c49e244dc0951c58c6317cb8d9"
+    },
+    "authorReceiptDigest": "fa1f6a5a67e410223478b8287d0230ffd26545ebe2fe9df8e06dad863eea5c18",
+    "publicInputHashesIndependentlyMatched": true,
+    "mainIntegratedGateBytesMatch": true,
+    "unresolvedBlockers": 0,
+    "findings": [],
+    "authorAffectedTestsPassed": 7,
+    "authorAffectedTestsFailed": 0,
+    "authorRawTestLogInspectedByReviewer": false,
+    "actualSignatureAndFinalByteGatesRetained": true,
+    "legacyDeveloperIdRulesRetained": true
+  },
+  "reviewerBehavioralTestsRepeated": 0,
+  "materialMigration": {
+    "source": "Primary agent public docs/phase4/signing-materials-location.md only",
+    "authorReportedOriginalFilesMoved": 11,
+    "sameIdentityAndPinsReported": true,
+    "independentlyReadOrValidatedPrivateMaterialsByReviewer": false,
+    "privateGitObjectAuditByReviewer": false
+  },
+  "reviewerRealActions": {
+    "privateMaterialReads": 0,
+    "downloadDirectoryOrMaterialReads": 0,
+    "homeEnvironmentChanges": 0,
+    "keychain": 0,
+    "codesign": 0,
+    "appLaunch": 0,
+    "dmgMount": 0,
+    "networkOrRealService": 0
+  },
+  "permissionAndAcceptance": {
+    "temporaryKeychainPermission": "suspended_by_owner",
+    "sourceReviewClosed": true,
+    "actualSigningRuntimeOrInstallProvedByThisReview": false,
+    "actual6_7_8ProvedByThisReview": false,
+    "publicDistributionReadyClaimed": false
+  }
+}

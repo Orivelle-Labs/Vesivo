@@ -1,0 +1,30 @@
+{
+  "schemaVersion": 1,
+  "version": "1.0.0",
+  "buildNumber": "3",
+  "bundleIdentifier": "app.vesivo.client",
+  "architecture": "arm64",
+  "minimumSystemVersion": "15.0",
+  "distribution": "self-signed-dmg",
+  "updateMode": "manual",
+  "resourceProtocolVersion": 4,
+  "nestedCode": [
+    {
+      "path": "runtime/node",
+      "identifier": "app.vesivo.client.runtime.node",
+      "entitlements": "src-tauri/entitlements/node.plist"
+    },
+    {
+      "path": "cli/lark-cli",
+      "identifier": "app.vesivo.client.cli.lark-cli",
+      "entitlements": "src-tauri/entitlements/cli.plist"
+    }
+  ],
+  "signing": {
+    "kind": "self-signed",
+    "subject": "Vesivo Code Signing",
+    "certificateSha256": "52d05880a379f30004fbc4de8e263a4985175d5cbff61aadb29d9e637313687a",
+    "certificateSha1": "1792602f2178cc07189c060407dca3cfde703e79",
+    "notarizationRequired": false
+  }
+}

@@ -9,9 +9,16 @@ for(const [phase,label] of [['precontext','准备上下文'],['thread_start','�
 }
 /** Only this fixed native vocabulary is safe to retain; supplied diagnostic fields are ignored. */
 export const codexProtocolDiagnostic=error=>error?.kind==='protocol'&&typeof error.message==='string'?codexProtocolDiagnostics.get(error.message):undefined;
+const modelAuthDiagnostics=new Map([
+ ['暂时无法访问已保存的模型密钥。请检查钥匙串授权，或在设置中重新保存密钥。', {code:'model_auth_keychain_read',reason:'模型凭据读取未完成，请核对系统钥匙串授权和模型设置。任务和已用额度已保留。'}],
+ ['模型密钥不可用，请重新保存。', {code:'model_auth_key_encoding',reason:'模型凭据格式不可用，请在模型设置中重新保存。任务和已用额度已保留。'}],
+ ['模型服务未接受当前凭据或权限。', {code:'model_auth_http_401_403',reason:'模型服务返回了认证或权限拒绝，请核对模型设置中的凭据与访问权限。任务和已用额度已保留。'}],
+].map(([message,diagnostic])=>[message,Object.freeze({...diagnostic,message})]));
+/** Only exact native auth vocabulary identifies a cause; supplied codes are never trusted. */
+export const modelAuthDiagnostic=error=>error?.kind==='auth'&&typeof error.message==='string'?modelAuthDiagnostics.get(error.message):undefined;
 const failure=(callId,kind,message)=>{
  const safeKind=Object.hasOwn(failures,kind)?kind:'process';
- return {callId,ok:false,error:{kind:safeKind,message:codexProtocolDiagnostic({kind,message})?.message??failures[safeKind]}};
+ return {callId,ok:false,error:{kind:safeKind,message:modelAuthDiagnostic({kind,message})?.message??codexProtocolDiagnostic({kind,message})?.message??failures[safeKind]}};
 };
 /** Current native providers use ready; keyConfigured is accepted only for older API metadata. */
 export const modelReady=model=>typeof model?.ready==='boolean'?model.ready:model?.protocol!=='codex-app-server'&&model?.keyConfigured===true;

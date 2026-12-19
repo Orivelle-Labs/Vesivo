@@ -1,0 +1,150 @@
+{
+  "schemaVersion": 1,
+  "phase": 4,
+  "scopeId": "phase4-self-signed-20261125",
+  "status": "passed",
+  "actual": true,
+  "simulated": false,
+  "sourceCommit": "3fa33828f3efb61310f70201c153e1253a5c94e5",
+  "sourceTree": "d6774ab414a235a0c60d5bc264acbdac49fcae17",
+  "nativeSha256": "f32f83ead113cb1d8f6cfecee327b4599a517e78fa1b3e855fcc8eb391573ed9",
+  "manifestSha256": "75c4062fa8c1745afb4693fdc39fe24e226f73b5c5bcea6db1a8d4556e7de9b4",
+  "dmgSha256": "6e7851fce76b45fe994a02c80667d043b8c24a335f4e46e10f9b7e36d7238d64",
+  "version": "1.0.0",
+  "buildNumber": "2",
+  "recordedAt": "2026-11-25T06:04:35.730Z",
+  "observedBy": "primary_execution_agent",
+  "caseId": "upgrade",
+  "sources": [
+    "offline",
+    "real_macos",
+    "real_keychain"
+  ],
+  "syntheticUserData": true,
+  "fixtureId": "16ea6bde-78e3-47fe-b43c-2ea1c612d395",
+  "privateInputs": [
+    {
+      "path": ".local/self-signed-upgrade/upgrade-20261125/old-installation.json",
+      "sha256": "7428fe8ed3c9444c60a0bb14c47da89cd47d67739faa8ddd771a7b1ee5b0d06b"
+    },
+    {
+      "path": ".local/self-signed-upgrade/upgrade-20261125/candidate-installation.json",
+      "sha256": "544fb95703610d865258000f3c5f82e0f2b196ec7636b51bd78d4d99b4b96dd8"
+    },
+    {
+      "path": ".local/self-signed-upgrade/upgrade-20261125/credential-created.json",
+      "sha256": "73045781d2c9fd22a16d7896ad111154acbff3dc67e14cf6ddbb36325bfa383f"
+    },
+    {
+      "path": ".local/self-signed-upgrade/upgrade-20261125/credential-probe-before.json",
+      "sha256": "d9270417797b369ff1ef12ba6bda5c4d5abe8c51dd694e7ce8455f2d14dfb70a"
+    },
+    {
+      "path": ".local/self-signed-upgrade/upgrade-20261125/credential-probe-after.json",
+      "sha256": "d8f7843b5addae8c5a0793c0343dad6fbd9d3dcd27f0f6c8dee32a0f25703d29"
+    },
+    {
+      "path": ".local/self-signed-upgrade/upgrade-20261125/prepared-inactive-api-baseline.json",
+      "sha256": "8e987d7bdfdfff4c3f8f372ebdfbd985730634486f8b10416bc2968f61175c9b"
+    },
+    {
+      "path": ".local/self-signed-upgrade/upgrade-20261125/snapshots/old-baseline.json",
+      "sha256": "371912da97ee11b691b97a039fa0d3223f2142268603cd9f01f2943fb493cff0"
+    },
+    {
+      "path": ".local/self-signed-upgrade/upgrade-20261125/snapshots/upgraded.json",
+      "sha256": "23fa9a347781e802a7be951c877609d375961a1d9cd70e2c883a48a3bc60a541"
+    },
+    {
+      "path": ".local/self-signed-upgrade/upgrade-20261125/launchservices-isolation.json",
+      "sha256": "ca0d9f1c5f6c37ba580a163e73c0ba7b707982ab964c2d2a8d48a5d30a06c643"
+    },
+    {
+      "path": ".local/self-signed-upgrade/upgrade-20261125/app-removal-reinstall.json",
+      "sha256": "e8a1cd307bdce0a0136798e5c29b71b12a65784b75f295def834ea7b949b4ec5"
+    },
+    {
+      "path": ".local/self-signed-upgrade/upgrade-20261125/gui-erasure-database-check.json",
+      "sha256": "cf0fc54bb7fc0a5ff3c1b7e56435d3b3a162d536101de3e5500cdbe3267250a0"
+    },
+    {
+      "path": ".local/self-signed-upgrade/upgrade-20261125/erased-credential-absence.json",
+      "sha256": "62bc72be000fe1be417341e24d4b631771384a50fa319d66b630e85ee4821e8a"
+    }
+  ],
+  "independentUpgradeSlice": "evidence/phase4/backend/candidate-01-upgrade-independent.json",
+  "offlineCoverageReused": [
+    "evidence/phase4/backend/engineering.json",
+    "evidence/phase4/native/engineering.json"
+  ],
+  "actualUpgrade": {
+    "fromVersion": "0.3.0",
+    "oldNativeSha256": "a1514a32829e0e0704e2dcbaa671439ad93178e9fac008c4337086bd1713ba0e",
+    "oldOriginalAndInstalledCopyPreserved": true,
+    "dataBackupPreserved": true,
+    "strictComparisonPassed": true,
+    "allLogicalTablesCompared": 33,
+    "permittedChanges": [
+      "client revision 47 to 48",
+      "messages schema0 to1"
+    ],
+    "allOtherRowsUnchanged": true,
+    "preservedSyntheticUsedTokens": 7080,
+    "preservedUnknownFrozenTokens": 6341,
+    "inactiveApiReferencePreserved": true,
+    "savedCodexWasSyntheticNeedsCheck": true,
+    "realIdentityWasNotRestored": true
+  },
+  "credentialRoundTrip": {
+    "createdSyntheticItems": 1,
+    "oldAppRequests": 1,
+    "newSignedAppRequests": 1,
+    "bothAuthenticated": true,
+    "sameServiceAndAccount": true,
+    "keyLeftBlankInBothGuiSaves": true,
+    "existingSecretExported": false,
+    "realProviderCalls": 0,
+    "accessControlWasNotPreauthorizedForApps": true,
+    "systemCredentialPromptObserved": false
+  },
+  "removeAndReinstall": {
+    "reversibleAppArchive": true,
+    "appAbsentBetweenSteps": true,
+    "allDataFileBytesAndModesPreserved": true,
+    "reinstalledFromSameFixedDmg": true,
+    "guiRetainedOneSyntheticChatAndFourTasks": true
+  },
+  "guiErase": {
+    "ownerApprovedDisposableSyntheticProfile": true,
+    "backupsPreserved": true,
+    "unknownWarningShown": true,
+    "guiConfirmedSuccess": true,
+    "paused": true,
+    "agentEnabled": false,
+    "messagesDatabaseRemoved": true,
+    "cliConfigRemoved": true,
+    "modelConfigurationRows": 0,
+    "credentialReferenceRows": 0,
+    "pendingCredentialReferenceRows": 0,
+    "codexConfigurationRows": 0,
+    "clientTaskRows": 0,
+    "clientMemoryRows": 0,
+    "retainedClientRequestMetadataRows": 6,
+    "retainedNativeReceiptMetadataRows": 6,
+    "createdTestCredentialMetadataQueryNotFound": true,
+    "createdTestCredentialMetadataQueryExit": 44,
+    "officialSharedFeishuOrCodexLoginRevoked": false
+  },
+  "limitations": [
+    "The orphan credential was a reference only, not a previously created secret claimed as erased.",
+    "A retained historical started native receipt is metadata, not evidence of an active model call.",
+    "Keychain backups are not implied by database backups.",
+    "Clean macOS user, real Feishu connection, real inference, complete menu lifecycle and sleep/wake are not covered."
+  ],
+  "executionDeviations": [
+    "The first data copy differed only in three directory modes; corrected before backup verification, original difference record retained.",
+    "An earlier direct-process/GUI binding sequence opened a blank default instance; normally quit and not erased. Later launches used LaunchServices process-only environment with PID/path confirmation.",
+    "The separate tray-control automation timed out; not promoted to passed."
+  ],
+  "additionalIndependentReview": "evidence/phase4/ui/candidate-01-erasure-independent.json"
+}

@@ -1,3 +1,4 @@
+import { syntheticRuntimeEnvironment } from '../phase4/backend/owned-runtime-fixture.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { resolve } from 'node:path';
@@ -50,11 +51,11 @@ test('browser handoff requires official HTTPS origins and excludes credentials, 
 test('connection driver requests only fixed read scopes and only the managed binary/config directory', async () => {
   const calls = [];
   const runner = async params => { calls.push(params); return calls.length === 1 ? processResult({ verification_url: 'https://accounts.feishu.cn/oauth/v1/authorize?user_code=SYNTHETIC', device_code: 'synthetic-device-only', expires_in: 600 }) : processResult(completion, 3); };
-  const driver = new ConnectionDriver({ cliPath: '/synthetic-managed/lark-cli', configDir: '/synthetic-private/config', runner });
-  await driver.beginLogin(); await driver.completeLogin('synthetic-device-only');
+  const driver = new ConnectionDriver({ cliPath: '/synthetic-managed/lark-cli', configDir: '/project/test-data/external/v1/feishu/config', environment: syntheticRuntimeEnvironment('/project/test-data',{prepare:false}), runner });
+  driver.configuredDpop=()=>'required'; await driver.beginLogin(); await driver.completeLogin('synthetic-device-only');
   assert.deepEqual(calls[0].args, ['auth', 'login', '--no-wait', '--json', '--scope', READ_SCOPES.join(' ')]);
   assert.deepEqual(calls[1].args, ['auth', 'login', '--device-code', 'synthetic-device-only', '--json']);
   assert.equal(calls[0].binaryPath, '/synthetic-managed/lark-cli');
-  assert.equal(calls[0].env.LARKSUITE_CLI_CONFIG_DIR, '/synthetic-private/config');
+  assert.equal(calls[0].env.LARKSUITE_CLI_CONFIG_DIR, '/project/test-data/external/v1/feishu/config');
   assert.equal(READ_SCOPES.includes('im:message.send_as_user'), false);
 });

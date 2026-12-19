@@ -1,0 +1,43 @@
+{
+  "schemaVersion": 1,
+  "phase": 4,
+  "scopeId": "phase4-self-signed-20261125",
+  "status": "passed",
+  "actual": true,
+  "simulated": false,
+  "sourceCommit": "3fa33828f3efb61310f70201c153e1253a5c94e5",
+  "sourceTree": "d6774ab414a235a0c60d5bc264acbdac49fcae17",
+  "nativeSha256": "f32f83ead113cb1d8f6cfecee327b4599a517e78fa1b3e855fcc8eb391573ed9",
+  "manifestSha256": "75c4062fa8c1745afb4693fdc39fe24e226f73b5c5bcea6db1a8d4556e7de9b4",
+  "dmgSha256": "6e7851fce76b45fe994a02c80667d043b8c24a335f4e46e10f9b7e36d7238d64",
+  "version": "1.0.0",
+  "buildNumber": "2",
+  "recordedAt": "2026-11-25T06:04:35.730Z",
+  "observedBy": "primary_execution_agent",
+  "caseId": "macos_newer",
+  "sources": [
+    "real_macos_newer"
+  ],
+  "privateInputs": [
+    {
+      "path": ".local/phase4-acceptance/real-profile-isolation.json",
+      "sha256": "521e86674bb87947900f3fe9b83162dbbb79b3439c821d0a8fd4ee8e0fc256b7"
+    }
+  ],
+  "environment": {
+    "architecture": "arm64",
+    "hostArm64": true,
+    "macOS": "27.2.1",
+    "minimumDeclared": "15.0",
+    "actualMacOS15Test": false
+  },
+  "sameInstalledSignedNative": true,
+  "realBundledWorkerAndGuiLoaded": true,
+  "firstObservedState": "fresh isolated profile, global pause on, autonomous agent off, no selected chats or tasks",
+  "limitations": [
+    "This closes direct startup on the actual newer host only.",
+    "Actual macOS15 acceptance was removed by owner, not passed.",
+    "Lifecycle, sleep/wake, clean-user installation and both real models remain separate."
+  ],
+  "additionalIndependentReview": "evidence/phase4/native/candidate-01-runtime-independent.json"
+}

@@ -1,4 +1,4 @@
-//! Reuse only an existing, safe installation ID. The SDK opens it read/write
+//! Lock only a safe installation ID in Vesivo's independent profile. The SDK opens it read/write
 //! even on its read-only fast path. A shared lock blocks its exclusive repair
 //! path; it does not prevent an unrelated same-UID process renaming the inode.
 //! Pinned SDK: runtime-agent-instance/src/installation_id.rs, 581161ab.
@@ -20,7 +20,7 @@ pub(crate) const FILE_NAME: &str = "installation_id";
 fn unsupported() -> NativeError {
     NativeError::new(
         "unsupported",
-        "本机 Codex 缺少可安全复用的现有安装标识，请使用 API；本应用不会创建或修复该文件。",
+        "Vesivo 独立 Codex 安装标识尚未建立或无法安全核对，请重新连接或使用 API。",
     )
 }
 fn changed() -> NativeError {
@@ -143,6 +143,9 @@ impl InstallationGuard {
     }
     pub(crate) fn fingerprint(&self) -> &str {
         &self.fingerprint
+    }
+    pub(crate) fn home(&self) -> &Path {
+        self.path.parent().expect("installation path has parent")
     }
     #[cfg(unix)]
     pub(crate) fn verify(&self) -> NativeResult<()> {

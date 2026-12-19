@@ -1,0 +1,46 @@
+{
+  "schemaVersion": 1,
+  "phase": 4,
+  "scopeId": "phase4-self-signed-20261125",
+  "status": "passed",
+  "sources": [
+    "offline",
+    "static"
+  ],
+  "sourceCommit": "3fa33828f3efb61310f70201c153e1253a5c94e5",
+  "sourceTree": "d6774ab414a235a0c60d5bc264acbdac49fcae17",
+  "nativeSha256": "f32f83ead113cb1d8f6cfecee327b4599a517e78fa1b3e855fcc8eb391573ed9",
+  "manifestSha256": "75c4062fa8c1745afb4693fdc39fe24e226f73b5c5bcea6db1a8d4556e7de9b4",
+  "dmgSha256": "6e7851fce76b45fe994a02c80667d043b8c24a335f4e46e10f9b7e36d7238d64",
+  "baselineRegression": {
+    "receipt": "evidence/phase4/engineering.json",
+    "comparisonBase": "f320cc9fd52daa2d1cb8e4f9064a5cdf0643307a",
+    "originalNodeCases": 564,
+    "originalRustPassed": 89,
+    "originalRustIgnored": 1,
+    "historicalGates": 3,
+    "unchangedJavaScriptBusinessSourceAndShared": true,
+    "onlyNativeSourceChanged": "src-tauri/src/worker.rs",
+    "sameStateFullRegressionRepeated": false
+  },
+  "currentEvidence": [
+    "evidence/phase4/self-signed-engineering.json",
+    "evidence/phase4/download-signing-materials.json",
+    "evidence/phase4/native/self-signed-engineering.json",
+    "evidence/phase4/native/download-materials-pin.json",
+    "evidence/phase4/ui/self-signed-scope.json",
+    "evidence/phase4/ui/self-signed-artifact-static-candidate-01.json",
+    "evidence/phase4/native/independent-post-cleanup-strict.json"
+  ],
+  "actualReleaseBuild": {
+    "typecheckAndVite": true,
+    "lockedOfflineRustRelease": true,
+    "step": {
+      "label": "compile-pinned-self-signed-app",
+      "exitCode": 0,
+      "log": "17-compile-pinned-self-signed-app-aac05892-9e7c-4d16-b3f4-2ca0e58d22bc.log",
+      "at": "2026-11-25T03:59:00.709Z"
+    }
+  },
+  "notARealModelOrGuiAcceptance": true
+}

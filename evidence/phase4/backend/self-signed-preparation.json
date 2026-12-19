@@ -1,0 +1,84 @@
+{
+  "schemaVersion": 1,
+  "recordedDate": "2026-11-25",
+  "author": "backend_agent_B",
+  "baselineCommit": "3b9d74b4ecfc4c937a5540c407023a112987fbc8",
+  "toolSourceCommit": "738beec1db2ba51c06843ed727516e6f8916b83f",
+  "evidenceType": "offline_synthetic_preparation_not_real_acceptance",
+  "productionCodeChanged": false,
+  "newGenericIpcOrExecutionBypass": false,
+  "toolDigests": {
+    "test/phase4/backend/upgrade-fixture.mjs": "2239baeb90e850d33c844c58cdc39236ee6503952791e68e7e3394de5e041d32",
+    "test/phase4/backend/upgrade-fixture.test.mjs": "f37e6ef08682d9bf3dc424d92759c631da03a4f461eb0c6e0854bf786cb55b09",
+    "test/phase4/backend/local-credential-probe.mjs": "d9bdcaeade6e94768e8f411122a367ed26e08241e6dc6c08457839deef769a7a",
+    "test/phase4/backend/local-credential-probe.test.mjs": "9e88cd8e33ab436999bdd2e00d66ad486c2ecb14bdb48edc63d6d7c224cb75cd",
+    "test/phase4/backend/production-local-tool-preparation.test.mjs": "938720c98a9d98ef7b26a785426635923eac3558fb0abcacb1efc81ca407d64d"
+  },
+  "incrementalExecutions": [
+    {
+      "sourceState": "initial uncommitted fixture and production-path preparation, before probe and later helpers were added",
+      "command": "node --test test/phase4/backend/production-local-tool-preparation.test.mjs test/phase4/backend/upgrade-fixture.test.mjs",
+      "passed": 4,
+      "failed": 0,
+      "log": ".local/self-signed-preparation/initial-check.log",
+      "sha256": "dffd8d3c189ebb9555fcefbde508d0f009d1e691c69ab75befc83515a47a6286"
+    },
+    {
+      "sourceState": "probe/context added, before inactive-baseline and lifecycle helpers",
+      "command": "node --test test/phase4/backend/local-credential-probe.test.mjs test/phase4/backend/upgrade-fixture.test.mjs",
+      "passed": 5,
+      "failed": 0,
+      "overlapsPriorTests": 3,
+      "log": ".local/self-signed-preparation/credential-fixture-check.log",
+      "sha256": "214949135649c70c6fb35298f714a2cf18b0ab284b0e268514aac344ff707dd0"
+    },
+    {
+      "sourceState": "inactive baseline helper added, before lifecycle helper",
+      "command": "node --test --test-name-pattern='inactive API baseline preparation' test/phase4/backend/upgrade-fixture.test.mjs",
+      "passed": 1,
+      "failed": 0,
+      "log": ".local/self-signed-preparation/inactive-baseline-check.log",
+      "sha256": "1bb7fab6f2b98611c44e43c7e28a10794f5b76dda0c3943f7bf1711d23031fc8"
+    },
+    {
+      "sourceState": "first lifecycle test preparation had not opened message store before its initial snapshot",
+      "command": "node --test --test-name-pattern='paused lifecycle comparison' test/phase4/backend/upgrade-fixture.test.mjs",
+      "passed": 0,
+      "failed": 1,
+      "failure": "Strict identical-schema lifecycle comparison correctly rejected messages 0-to-1; no product bug or relaxed assertion",
+      "log": ".local/self-signed-preparation/lifecycle-comparison-check.log",
+      "sha256": "45d12efc89439bcb71fc8b0bd8afcb9b7621a05988fa324924fdd2e73d37d141"
+    },
+    {
+      "sourceState": "final tool bytes at toolSourceCommit; test now establishes post-upgrade message store before the lifecycle baseline",
+      "command": "node --test --test-name-pattern='paused lifecycle comparison' test/phase4/backend/upgrade-fixture.test.mjs",
+      "passed": 1,
+      "failed": 0,
+      "log": ".local/self-signed-preparation/lifecycle-comparison-corrected.log",
+      "sha256": "130a0606da068ce2a1662e4024579d964fb418478ec0f3208b1767e5243f2d79"
+    }
+  ],
+  "uniqueNewCasesWithPassingEvidence": 8,
+  "executionCountsMustNotBeAddedAsUniqueCoverage": true,
+  "finalEightCaseSuiteRepeated": false,
+  "productionPathFixture": {
+    "actualComponents": ["ClientService", "NativeModel message bridge", "AgentRuntime", "memory_search storage result"],
+    "syntheticComponents": ["Feishu adapter", "native model reply transport"],
+    "logicalIdentifyCalls": 3,
+    "discoveryPages": 1,
+    "messageWindowsAndPages": 1,
+    "modelRounds": 2,
+    "localToolCalls": 1,
+    "externalWrites": 0,
+    "modelReportedTokensSynthetic": 300,
+    "exhaustedReadGrantDoesNotTriggerMoreReads": true,
+    "firstContextContainsAnswer": false,
+    "nextRoundContainsActualLocalResult": true,
+    "realModelProof": false
+  },
+  "fixtureBudgetExample": {"allValuesSynthetic": true, "usedTokens": 7080, "unknownFrozenTokensSeparate": 6341, "usedModelCalls": 5, "usedToolCalls": 3},
+  "realOperationsByAuthor": {"keychain": 0, "loopbackListenerStarted": 0, "appLaunch": 0, "cliSdkStarted": 0, "codex": 0, "feishu": 0, "model": 0},
+  "actualAcceptance": {"apiProductionRoundTrip": "not_run", "codexProductionRoundTrip": "not_run", "oldUnsignedToSelfSignedUpgrade": "not_run", "oldAndNewKeychainAccess": "not_run", "nativeLifecycle": "not_run", "systemSleepWake": "not_run", "activeConvergence": "not_run"},
+  "macos15ActualTest": "removed_by_owner_not_passed",
+  "independentReviewOfTheseTools": {"status": "pending", "reviewer": "native_agent_A"}
+}

@@ -1,0 +1,74 @@
+{
+  "schemaVersion": 1,
+  "recordedDate": "2026-11-25",
+  "author": "native_agent_A",
+  "baseCommit": "cb3487ba5d97a0159b2c6bc0b8303428c271754f",
+  "branch": "fix/vesivo-download-materials-native",
+  "scope": "native compiled signer pins only; no certificate file dependency",
+  "changedNativeFile": {
+    "path": "src-tauri/src/worker.rs",
+    "sha256": "cde463a849d291d035405e444e678f0b053834d8b10852856fd7b0a1da21540a"
+  },
+  "compiledSignerPin": {
+    "kind": "self-signed",
+    "subject": "Vesivo Code Signing",
+    "certificateSha256": "52d05880a379f30004fbc4de8e263a4985175d5cbff61aadb29d9e637313687a",
+    "certificateSha1": "1792602f2178cc07189c060407dca3cfde703e79"
+  },
+  "publicDerIncludedInNativeSource": false,
+  "actualEmbeddedCertificateVerification": "retained requirement in release tooling; not run by this agent",
+  "unchangedBoundaries": [
+    "schema1/2/3 and strict schema4/protocol2",
+    "Four signer fields exact against compiled config, including missing/extra/type rejection",
+    "Original upstream locks separate from final signed resources",
+    "27 resources, 18 sources, exact directories and executable bits",
+    "Compiled manifest anchor, exact sidecar text, bounded component-checked no-symlink reads",
+    "Version 1.0.0 build2/minimum15.0/bundle ID/data and Keychain identity/Codex boundaries"
+  ],
+  "testEnvironment": {
+    "DEVELOPER_DIR": "/Library/Developer/CommandLineTools",
+    "CARGO_HOME": "$PWD/.local/cargo-home",
+    "CARGO_TARGET_DIR": "$PWD/.local/target",
+    "TMPDIR": "$PWD/.local/tmp",
+    "CLANG_MODULE_CACHE_PATH": "$PWD/.local/clang-module-cache",
+    "offline": true,
+    "locked": true
+  },
+  "targetedExecutions": [
+    {
+      "command": "cargo test --offline --locked --manifest-path src-tauri/Cargo.toml --lib self_signed_distribution_requires_the_exact_compiled_signer_pins_and_metadata",
+      "passed": 1,
+      "failed": 0,
+      "ignored": 0,
+      "log": ".local/download-materials-rust-pin.log",
+      "sha256": "5bfbe89ae3f9d8cab196bd5a99964535c0784c250b21b752c4e13a42ad663f2e"
+    },
+    {
+      "command": "cargo test --offline --locked --manifest-path src-tauri/Cargo.toml --lib distribution_protocols_never_mix_self_signed_and_developer_id_identities",
+      "passed": 1,
+      "failed": 0,
+      "ignored": 0,
+      "log": ".local/download-materials-rust-protocol.log",
+      "sha256": "f265bcc566849df4af688f95db7364bca778b7b4e4bfec39fcbade4627a6a792"
+    }
+  ],
+  "uniqueExistingCasesExecuted": 2,
+  "fullSuiteRepeated": false,
+  "rustfmtWorkerCheck": "passed",
+  "diffWhitespaceCheck": "passed",
+  "testedConfigBoundary": "Same cb3487b public pin metadata; removal of publicCertificate and DER file is owned by main. Native source no longer references either.",
+  "realOperations": {
+    "privateMaterialReads": 0,
+    "downloadMaterialReads": 0,
+    "keychain": 0,
+    "codesign": 0,
+    "appLaunch": 0,
+    "networkOrRealService": 0
+  },
+  "temporaryKeychainPermission": "suspended_by_owner",
+  "independentReview": {
+    "reviewer": "ux_agent_C",
+    "status": "pending"
+  },
+  "releaseAcceptanceClaimed": false
+}

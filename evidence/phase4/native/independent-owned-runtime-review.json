@@ -1,0 +1,105 @@
+{
+  "schemaVersion": 1,
+  "kind": "non_author_source_review",
+  "reviewer": "A native agent",
+  "performed": {
+    "sourceReads": true,
+    "testExecution": false,
+    "sdkOrServiceCalls": false,
+    "networkCalls": false,
+    "productSourceEditsDuringReview": false
+  },
+  "reviews": [
+    {
+      "commit": "1c26eaf99c02ffcaf4660056a90d70f74657af4f",
+      "files": {
+        "src-tauri/src/external_runtime.rs": "cb31aa86825920f3fb72bf118912798bc6d25bce56dad9125de7175ef90b8d57",
+        "src-tauri/src/worker.rs": "212ca6331e157a68c1f29ccc201952c219bdb9ad11fa3ce273414ae1cbe022c4"
+      },
+      "result": "no additional definite source blocker beyond the already reported DNS compatibility gap",
+      "verifiedInSource": [
+        "private owner-only independent roots, aliases rejected",
+        "env_clear and fixed HOME/XDG/tmp/cwd, no host credential/proxy inheritance",
+        "fixed empty owned OpenSSL config and owned module/engine directories",
+        "exec limited to managed Node/CLI; exact trustd services; IOKit denied",
+        "old lark and Codex roots denied to Node/CLI",
+        "child umask 077 preserved alongside process-group hook",
+        "model current callback requires independent consent/profile and DPoP software-file L3 metadata"
+      ],
+      "conditions": [
+        "At this fixed revision the coordinator reported the actual aggregate OS case failed on DNS code 8; the other 12 true isolation fields are not a passing full case",
+        "CLI backend environment/required configuration were reviewed separately at 0371906",
+        "Actual SDK login, DPoP and TLS compatibility are not established by this source review"
+      ]
+    },
+    {
+      "commit": "0371906c16cc928985999bca1d58be5ce092672a",
+      "productionFileCount": 5,
+      "files": {
+        "src/cli/adapter.js": "d6db8ed9c80e4fa61c96af1be042e2fb978df1cee38281fabff7ef404d11112d",
+        "src/cli/agent-adapter.mjs": "bbea621939496c6552d30de3665de5ca2117722d3044d850090ef0f021da2aa8",
+        "src/client/connection.mjs": "ca018c44c2af549ac7ec986091c85d4c8cf9b3deac3a1c0553de6a6e9d9e947d",
+        "src/client/schema.mjs": "13368a9d1019611bda2a153c205949c25260be3dff1aacfebf56274e31f44894",
+        "src/client/service.mjs": "d141c3062b32de95e569edd971879abdeb5ba302ceabb2a2ee9f44aa34296c6c"
+      },
+      "verifiedInSource": [
+        "logical configInstance and existing bindings retained; separate owned profileInstance",
+        "one-time legacy marker and revocation inside the existing complete startup transaction",
+        "repeat startup does not revoke again or reset usage/unknown/operation UUID",
+        "old attempt is not resumed or copied into owned SDK/vault state",
+        "owned CLI environment/cwd and required DPoP set plus bounded FD readback",
+        "DPoP token type/software-file/L3 hard gate; no Bearer downgrade",
+        "ordinary clear removes only owned SDK state; old shared SDK references are not followed"
+      ],
+      "findings": [
+        {
+          "id": "B-source-FIFO",
+          "status": "closed_by_non_author_narrow_source_review",
+          "original": "O_RDONLY open of special FIFO could block before fstat type rejection",
+          "repairCommit": "7e82287a32118447bd63c6c0d9c3544aed36c406",
+          "repair": "only O_NONBLOCK added, existing FD/type/owner/link/length/body checks retained",
+          "authorReportedTargetedResult": "1/1 synthetic bounded FIFO case; runner/vault 0",
+          "reviewerReran": false
+        },
+        {
+          "id": "B-source-owned-legacy-erase",
+          "status": "closed_by_non_author_narrow_source_review",
+          "original": "new owned database legacy connection copies survived explicit eraseAll",
+          "repairCommit": "9170d39dbe6571646898582b2ed70215d1d78fd5",
+          "repair": "erase=true deletes only legacySharedConnection/legacySharedConfigInstance settings; ordinary migration/clear keeps history, host/global/old lark files untouched",
+          "authorReportedTargetedResult": "1/1 migration then clear/erase branch case, runner/vault 0",
+          "reviewerReran": false
+        }
+      ],
+      "fixtureReview": "explicit independent-upgrade comparator preserves strict full-table comparison for all unreviewed fields and rejects tampered freezes; existing cancellation/recovery/unknown assertions retained rather than weakened",
+      "remainingSourceBlockers": 0
+    },
+    {
+      "commit": "86718436fc67d79b127e3465f72230873de68c60",
+      "files": {
+        "src-tauri/src/lib.rs": "1d9f7fdbed81b9561c10cc4f203b8c2eb74655601b9dc037653de47f4b848bdc",
+        "src-tauri/src/lifecycle.rs": "39f0ecfbc174716476b569c8f883b8dbe7a8635a15458e16ab24887dc0e64ba3",
+        "src-tauri/src/worker.rs": "719b0f3e0c51729308312c59063895f974ab9f57486d5ca8bd9cc5560610a18e"
+      },
+      "verifiedInSource": [
+        "single Atomic quit state remains sealed after failure; only cleanup retry permitted",
+        "main trusted origin checked before quit; boot-error quit remains possible",
+        "queued model/connection operations recheck quit state after acquiring gate and after native bump",
+        "success waits for auth Manager removal; failures publish main-only fixed message",
+        "CloseRequested/ExitRequested cannot bypass unconfirmed exit"
+      ],
+      "findings": [
+        {
+          "id": "root-source-node-confirmation",
+          "original": "Node signal/wait errors were not part of returned confirmation, Child ownership was discarded, and wait was unbounded",
+          "status": "repaired_by_A_2436d5f_then_independently_reviewed_and_behavior_checked_by_root",
+          "fixCommit": "2436d5f31b25ea26a15529d09b256e2f44bacd20",
+          "independentFixAcceptance": "see worker-shutdown-confirmation.json; A does not independently endorse its own authored fix"
+        }
+      ]
+    }
+  ],
+  "notAcceptanceOfFinalDistribution": true,
+  "actualSdkSuccessNotInferred": true,
+  "dnsFutureExceptionsRequireSeparateReview": true
+}

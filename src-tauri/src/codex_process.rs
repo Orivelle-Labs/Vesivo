@@ -144,7 +144,7 @@ pub(crate) struct Process {
     terminated: bool,
     group_signalled: bool,
     termination_failed: bool,
-    installation: InstallationUse,
+    installation: Option<InstallationUse>,
     runtime: Arc<RuntimeFence>,
 }
 impl Process {
@@ -158,8 +158,58 @@ impl Process {
         installation: Arc<InstallationGuard>,
         runtime: Arc<RuntimeFence>,
     ) -> NativeResult<Self> {
+        let home = installation.home().to_path_buf();
+        Self::spawn_owned(
+            executable,
+            args,
+            cwd,
+            stop,
+            deadline,
+            sandbox_profile,
+            &home,
+            Some(installation),
+            runtime,
+        )
+    }
+    /// Only the pinned SDK's first independent startup may create its own ID.
+    /// The caller reaps it before acquiring InstallationGuard for every later use.
+    pub(crate) fn bootstrap(
+        executable: &Path,
+        args: &[String],
+        cwd: &Path,
+        stop: Arc<AtomicBool>,
+        deadline: Instant,
+        sandbox_profile: Option<&str>,
+        codex_home: &Path,
+        runtime: Arc<RuntimeFence>,
+    ) -> NativeResult<Self> {
+        Self::spawn_owned(
+            executable,
+            args,
+            cwd,
+            stop,
+            deadline,
+            sandbox_profile,
+            codex_home,
+            None,
+            runtime,
+        )
+    }
+    fn spawn_owned(
+        executable: &Path,
+        args: &[String],
+        cwd: &Path,
+        stop: Arc<AtomicBool>,
+        deadline: Instant,
+        sandbox_profile: Option<&str>,
+        codex_home: &Path,
+        installation: Option<Arc<InstallationGuard>>,
+        runtime: Arc<RuntimeFence>,
+    ) -> NativeResult<Self> {
         check_running(&runtime, &stop, deadline)?;
-        installation.verify()?;
+        if let Some(installation) = &installation {
+            installation.verify()?;
+        }
         let mut command = if let Some(profile) = sandbox_profile {
             #[cfg(not(target_os = "macos"))]
             {
@@ -192,21 +242,7 @@ impl Process {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
-        // Preserve the existing OS identity and Codex home. Do not point Codex at
-        // another user's home or copy credentials into an isolated directory.
-        for key in [
-            "HOME",
-            "USER",
-            "LOGNAME",
-            "TMPDIR",
-            "LANG",
-            "LC_ALL",
-            "CODEX_HOME",
-        ] {
-            if let Some(value) = std::env::var_os(key) {
-                command.env(key, value);
-            }
-        }
+        crate::codex_owned::environment(&mut command, codex_home, cwd)?;
         command
             .env("PATH", "/usr/bin:/bin")
             .env("RUST_LOG", "off")
@@ -217,6 +253,7 @@ impl Process {
         #[cfg(unix)]
         unsafe {
             command.pre_exec(|| {
+                libc::umask(0o022);
                 if libc::setpgid(0, 0) == -1 {
                     Err(std::io::Error::last_os_error())
                 } else {
@@ -226,7 +263,9 @@ impl Process {
         }
         let mut process = runtime.spawn(&stop, || {
             check_running(&runtime, &stop, deadline)?;
-            installation.verify()?;
+            if let Some(installation) = &installation {
+                installation.verify()?;
+            }
             let child = command
                 .spawn()
                 .map_err(|_| NativeError::new("process", "无法启动已核对的本机 Codex。"))?;
@@ -245,7 +284,7 @@ impl Process {
                 terminated: false,
                 group_signalled: false,
                 termination_failed: false,
-                installation: installation.begin_use(),
+                installation: installation.as_ref().map(|guard| guard.begin_use()),
                 runtime: Arc::clone(&runtime),
             })
         })?;
@@ -499,8 +538,16 @@ impl Process {
         if self.runtime.simulated_confirmation_failure() {
             return Err(self.unconfirmed());
         }
-        self.installation.confirm_reaped_and_drained();
+        if let Some(installation) = &mut self.installation {
+            installation.confirm_reaped_and_drained();
+        }
         Ok(())
+    }
+    pub(crate) fn begin_login_wait(&mut self) {
+        self.deadline = Instant::now() + Duration::from_secs(600);
+    }
+    pub(crate) fn shorten_deadline(&mut self, duration: Duration) {
+        self.deadline = self.deadline.min(Instant::now() + duration);
     }
 }
 impl Drop for Process {

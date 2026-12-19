@@ -1,0 +1,96 @@
+{
+  "schemaVersion": 1,
+  "phase": 4,
+  "recordedDate": "2026-11-25",
+  "status": "owner_download_materials_prepared_no_actual_signing",
+  "mainToolSourceCommit": "d96ef1a",
+  "nativeSourceCommit": "6cfa468ea72ea9cb1b67051723a09aec7e4bec3f",
+  "gateSourceCommit": "dba6142",
+  "ownerDecision": "Prepare materials under ~/Download and follow Orbit public-pin design first",
+  "gitAudit": {
+    "privateDirectoryPathHistoryFound": false,
+    "privateKeyExactBlobFound": false,
+    "p12ExactBlobFound": false,
+    "privateKeyPasswordExactBlobFound": false,
+    "p12PasswordExactBlobFound": false,
+    "privateAuditPerformedBeforeByteIdenticalRelocation": true,
+    "publicDerWasCommittedAt": "3b9d74b",
+    "publicDerRemovedFromCurrentSource": true,
+    "trackedCertificateMaterialPaths": [],
+    "historyRewritten": false,
+    "pushPerformedByThisWork": false
+  },
+  "materials": {
+    "directory": "~/Download/Vesivo-Signing-20261125",
+    "originalIdentityPreserved": true,
+    "originalFilesByteVerified": 11,
+    "certificateSha256": "52d05880a379f30004fbc4de8e263a4985175d5cbff61aadb29d9e637313687a",
+    "directoryMode": "700",
+    "fileMode": "600",
+    "sourcePrivateDirectoryExists": false,
+    "matchingPrivatePublicKeyVerified": true,
+    "inventoryPrivateAndNotInGit": true
+  },
+  "checks": [
+    {
+      "kind": "pin_identity_resource_tooling",
+      "passed": 22,
+      "log": ".local/download-materials-tool-checks.log",
+      "sha256": "4aab58319cfc044c83c6aa98f7e13cf829efb0d2e6e454900968fd4bf2d9f0fa"
+    },
+    {
+      "kind": "os_owner_default_root_repair",
+      "passed": 1,
+      "overlapsPrevious": 1,
+      "newUniqueCases": 0,
+      "log": ".local/download-owner-root-repair.log",
+      "sha256": "a753a181226580adcc3e1bede0524780996a48ba16b75345e19143d5fce04ec7"
+    },
+    {
+      "kind": "integrated_actual_gate_protections",
+      "passed": 13,
+      "log": ".local/download-materials-integrated-gate-checks.log",
+      "sha256": "b9a72502f4a2bed416c08a5716ab22a7bdac9b12b5ea9cdfa37fdebe79f3fa95"
+    }
+  ],
+  "orbitReadOnlyReference": {
+    "version": "1.0.11",
+    "architecture": "arm64",
+    "hardenedRuntimeObserved": true,
+    "teamIdentifier": "not set",
+    "certificateSha256": "feee897c91f36cafe6ae34cd4ad50f701c89d688df68dd22d09e0ffd77635feb",
+    "certificateSubject": "O=Morton Li\nCN=Morton Li",
+    "selfSigned": true,
+    "certificateAuthority": false,
+    "keyType": "ec",
+    "matchesRepositoryPin": true,
+    "standardCertificateExtractionProducedFiles": false,
+    "cmsCertificateCount": 1,
+    "standardStrictVerificationPassed": false,
+    "strictDiagnostic": "CSSMERR_TP_NOT_TRUSTED",
+    "originalAndFollowupEvidenceRetained": true,
+    "appModified": false,
+    "privateKeyRead": false
+  },
+  "previousTemporaryKeychainQuestionPaused": true,
+  "actualOperations": {
+    "keychainsCreated": 0,
+    "trustChanges": 0,
+    "codeSignaturesMade": 0,
+    "appsLaunched": 0,
+    "modelCalls": 0,
+    "codexCalls": 0,
+    "feishuCalls": 0,
+    "appleSubmissions": 0
+  },
+  "requiredActualAcceptanceChanged": false,
+  "firstReleaseComplete": false,
+  "publiclyReleased": false,
+  "independentSourceReviews": {
+    "mainAndGate": "evidence/phase4/native/independent-download-materials-tools.json",
+    "native": "evidence/phase4/ui/independent-native-pin-only.json",
+    "blockingOpen": 0,
+    "actualPrivateMaterialIndependentlyRead": false,
+    "notFinalSignedArtifactReview": true
+  }
+}
