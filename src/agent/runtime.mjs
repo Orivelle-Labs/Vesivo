@@ -100,12 +100,21 @@ export class AgentRuntime {
  #localOwnerAccount(){const c=this.#context();if(!c.accountKey||!c.binding)fail('auth','请先选择具有完整本机绑定记录的本人账号。');return c;}
  #base(task,expectedPolicy,signal,{allowNotRunning=false}={}) {
   const c=this.#context();if(this.closed||signal?.aborted)fail('process','活动已取消。');
-  if(!this.storage.get('enabled',false)||c.paused||c.sleeping)fail('permission','代理当前已暂停。');
+  const manual=task.learning?.manual===true;
+  if((!manual&&!this.storage.get('enabled',false))||c.paused||c.sleeping)fail('permission','代理当前已暂停。');
   if(!c.verified||!c.accountKey||task.accountKey!==c.accountKey)fail('auth','当前本人账号或连接已变化。');
   const chat=this.#chat(task.chatId),p=this.storage.policy(c.accountKey,task.chatId);
   if(isInbox(task)&&!includesChat(this.#replySettings(c.accountKey).scope,chat))fail('permission','来信不在当前回复范围内。');
+  if(manual){
+   const run=this.manualRun,current=this.storage.task(task.taskId);
+   const scope=this.journal.manualScope(c,task.chatId,task.learning);
+   if(!run||run.taskId!==task.taskId||!scope||scope.binding!==run.binding||!modelReady(c.model)
+    ||!current||current.bodyDeleted||current.informationVersion!==task.informationVersion
+    ||current.status!=='running'&&!(allowNotRunning&&current.status==='queued'))fail('permission','本次学习授权已变化。');
+   return run.policy;
+  }
   const learning=task.learning&&this.journal.config(c.accountKey);
-  if(learning&&(!learning.enabled||task.learning.generation!==learning.generation||learning.modelFingerprint!==p?.modelFingerprint||task.learning.grantId!==p?.readGrantId))fail('permission','学习范围已变化。');
+  if(learning&&(!learning.enabled||!learning.scheduled||task.learning.generation!==learning.generation||learning.modelFingerprint!==p?.modelFingerprint||task.learning.grantId!==p?.readGrantId))fail('permission','学习范围已变化。');
   if(!p||!p.enabled||p.readBlocked||p.revoked||p.takenOver&&!learning||policyDeadline(p)<=this.now()||p.source!=='owner_gui')fail('permission','此会话的代理授权已暂停、撤销或到期。');
   if(expectedPolicy&&(expectedPolicy.policyId!==p.policyId||expectedPolicy.version!==p.version))fail('permission','代理授权版本已变化，请重新审阅待执行计划。');
   if(p.chatRevision!==(chat.permissionRevision??0))fail('permission','会话设置已变化，需要重新保存代理策略。');
@@ -188,14 +197,15 @@ export class AgentRuntime {
   if(this.closed)fail('process','代理运行时已关闭。');
   switch(method) {
    case 'agent.learnNow':{
-    fields(params,['modelFingerprint']);
+    fields(params,['modelFingerprint','confirmation'],['modelFingerprint']);
     const c=this.#ownerAccount();
-    if(c.paused||c.sleeping||!this.storage.get('enabled',false)||!modelReady(c.model)||params.modelFingerprint!==c.model.fingerprint)fail('permission','请先核对模型并恢复处理。');
+    if(c.paused||c.sleeping||!modelReady(c.model)||params.modelFingerprint!==c.model.fingerprint)fail('permission','请核对模型与运行状态。');
     if(this.manualBatch||this.storage.tasks(c.accountKey).some(t=>t.learning&&t.status==='running'))fail('conflict','正在总结。');
     // Bind one batch now. Never carry it across a pause or a consent change.
     const batch=this.journal.next(c,true);
     if(!batch)fail('permission','暂无获准总结的样本或今日额度已用完。');
-    this.manualBatch={...batch,accountKey:c.accountKey};break;
+    if(params.confirmation!==batch.confirmation)fail('conflict','请重新核对本次学习范围。');
+    this.manualBatch={...batch,key:'learning:manual:'+randomUUID(),accountKey:c.accountKey};break;
    }
    case 'agent.learning':{
     const c=params.enabled?this.#ownerAccount():this.#localOwnerAccount();
@@ -714,16 +724,28 @@ export class AgentRuntime {
  kick() {
   if(this.closed)return;clearTimeout(this.learningTimer);this.stopRequested=false;this.requested=true;if(this.active)return;clearTimeout(this.timer);this.timer=null;
   this.active=Promise.resolve().then(()=>this.#cycle()).catch(()=>{}).finally(()=>{this.active=null;
+   if(this.manualBatch&&!this.closed&&!this.stopRequested){this.kick();return;}
    if(!this.closed&&!this.stopRequested&&this.inboxOnly&&this.storage.get('enabled',false)){
     const c=this.#context();
-    if(!c.paused&&!c.sleeping&&c.verified&&this.journal.config(c.accountKey).enabled){
+    if(!c.paused&&!c.sleeping&&c.verified&&this.journal.config(c.accountKey).enabled&&this.journal.config(c.accountKey).scheduled){
      this.learningTimer=setTimeout(()=>this.kick(),60000);this.learningTimer.unref?.();
     }
    }
    if(!this.closed&&!this.stopRequested&&(this.requested||!this.inboxOnly)&&this.storage.get('enabled',false)&&modelReady(this.#context().model)){this.timer=setTimeout(()=>this.kick(),this.requested?0:1000);this.timer.unref?.();}});
  }
  async #cycle() {
-  this.requested=false;const c=this.#context(),generation=this.generation;const continuing=()=>{const current=this.#context();return !this.closed&&!this.stopRequested&&generation===this.generation&&current.epoch===c.epoch&&this.storage.get('enabled',false)&&!current.paused&&!current.sleeping&&current.verified&&modelReady(current.model);};if(!continuing())return;
+  this.requested=false;const c=this.#context(),generation=this.generation;
+  if(this.manualBatch){
+   const manual=this.manualBatch;this.manualBatch=null;
+   if(!this.closed&&!this.stopRequested&&manual.accountKey===c.accountKey&&modelReady(c.model)
+    &&this.journal.usage(c.accountKey)<this.journal.config(c.accountKey).limit
+    &&this.journal.manualScope(c,manual.chatId,manual.learning)?.binding===manual.binding){
+    await this.#runLearning(manual);
+    this.requested=this.storage.get('enabled',false);
+   }else this.#changed();
+   return;
+  }
+  const continuing=()=>{const current=this.#context();return !this.closed&&!this.stopRequested&&generation===this.generation&&current.epoch===c.epoch&&this.storage.get('enabled',false)&&!current.paused&&!current.sleeping&&current.verified&&modelReady(current.model);};if(!continuing())return;
   this.ingest();
   this.#retireStale(c);
   // At most one finite ClientService window per tick. Cumulative quotas remain owned there.
@@ -761,18 +783,21 @@ export class AgentRuntime {
    if(!continuing())break;
   }
   if(!continuing())return;
-  const manual=this.manualBatch;
-  this.manualBatch=null;
-  const next=manual??this.journal.next(c);
-  if(manual&&(manual.accountKey!==c.accountKey||manual.learning.generation!==this.journal.config(c.accountKey).generation||this.journal.usage(c.accountKey)>=this.journal.config(c.accountKey).limit)){this.#changed();return;}
-  if(next){
-   const job=this.storage.transaction(()=>{
-    const item=this.#newTask({chatId:next.chatId,businessKey:next.key,title:manual?'手动总结':'定期总结',instruction:'',completionCriteria:'',source:{type:'message',messageIds:[]}});
-    item.learning=next.learning;return this.storage.saveTask(item);
-   });
-   await this.#run(job.taskId);
-   if(continuing())this.requested=true;
-  }
+  const next=this.journal.next(c);
+  if(next){await this.#runLearning(next);if(continuing())this.requested=true;}
+ }
+ async #runLearning(next){
+  const {manual}=next.learning;
+  const job=this.storage.transaction(()=>{
+   const item=this.#newTask({chatId:next.chatId,businessKey:next.key,title:manual?'手动总结':'定期总结',instruction:'',completionCriteria:'',source:{type:'message',messageIds:[]}});
+   item.learning=next.learning;return this.storage.saveTask(item);
+  });
+  // Only this in-memory invocation may run while autonomous processing is off.
+  // The task ledger cannot grant permission on restart or through a retry.
+  if(manual)this.manualRun={taskId:job.taskId,binding:next.binding,policy:{
+   policyId:job.taskId,version:1,usage:zeroUsage(),readGrantId:next.learning.grantId,
+   modelFingerprint:next.learning.modelFingerprint}};
+  try{await this.#run(job.taskId);}finally{if(manual)this.manualRun=null;}
  }
  async #summarize(job,p,signal){
   const items=this.journal.examples(job,p,this.#context());
@@ -876,7 +901,7 @@ export class AgentRuntime {
    const available=reported?Object.fromEntries(['promptTokens','completionTokens'].filter(field=>Object.hasOwn(reported,field)&&integer(reported[field])).map(field=>[field,reported[field]])):null;
    if(available||diagnosticCode){const previous=this.db.prepare('SELECT usage_json FROM agent_calls WHERE call_id=?').get(callId),local=savedApiLocalDiagnostic(previous.usage_json);this.db.prepare('UPDATE agent_calls SET status=?,usage_json=? WHERE call_id=?').run(status,JSON.stringify({...available,known:false,...(codex?{protocol}:{}),...(diagnosticCode?{diagnosticCode}:{}),...(httpDiagnostic?{httpDiagnostic}:{}),...(local?{apiLocalDiagnostic:local}:{})}),callId);}
    else this.db.prepare('UPDATE agent_calls SET status=? WHERE call_id=?').run(status,callId);
-   const current=this.storage.task(task.taskId),p=this.storage.policy(task.accountKey,task.chatId);
+   const current=this.storage.task(task.taskId),p=task.learning?.manual?null:this.storage.policy(task.accountKey,task.chatId);
    if(current){if(available)for(const [field,target]of[['promptTokens','reportedPromptTokens'],['completionTokens','reportedCompletionTokens']])if(Object.hasOwn(available,field))current.usage[target]=(current.usage[target]??0)+available[field];current.usage.unreportedModelCalls=Math.max(current.usage.unreportedModelCalls??0,this.#unreportedModelCalls('task',task.taskId));if(codex&&current.informationVersion===task.informationVersion&&!finalStates.has(current.status)&&!current.bodyDeleted){current.pendingCalls=[];current.result=null;}this.storage.saveTask(current);}
    if(p){p.usage.unreportedModelCalls=Math.max(p.usage.unreportedModelCalls??0,this.#unreportedModelCalls('policy',p.policyId));this.storage.savePolicy(p);}
   });
@@ -888,7 +913,8 @@ export class AgentRuntime {
   this.storage.transaction(()=>{
    const p=this.#base(task,policy,signal);
    p.usage.modelCalls++;task.usage.modelCalls++;
-   this.storage.savePolicy(p);this.storage.saveTask(task);
+   if(!task.learning?.manual)this.storage.savePolicy(p);
+   this.storage.saveTask(task);
    // Keep the old ledger column for historical rows. New calls record
    // actual reported usage without a reservation or a spending ceiling.
    this.db.prepare('INSERT INTO agent_calls VALUES (?,?,?,?,?,?,?,?)').run(callId,task.taskId,p.policyId,p.version,'running',0,codex?JSON.stringify({protocol,known:false}):null,this.now());
@@ -907,7 +933,7 @@ export class AgentRuntime {
   )){this.#unreportedCall(task,callId,'failed',protocol,object(usage)?usage:{});this.#finishStep(task.taskId,callId,'failed',safeReason('protocol'));fail('protocol',safeReason('protocol'));}
   const known=integer(usage.totalTokens);
   this.storage.transaction(()=>{
-   const p=this.storage.policy(task.accountKey,task.chatId),current=this.storage.task(task.taskId);
+   const p=task.learning?.manual?policy:this.storage.policy(task.accountKey,task.chatId),current=this.storage.task(task.taskId);
    if(known){p.usage.tokens+=usage.totalTokens;current.usage.tokens+=usage.totalTokens;}
    else{if(current.informationVersion===task.informationVersion&&!finalStates.has(current.status)&&!current.bodyDeleted){current.pendingCalls=[];current.result=null;}}
    for(const [field,target]of[['promptTokens','reportedPromptTokens'],['completionTokens','reportedCompletionTokens']])if(integer(usage[field]))current.usage[target]=(current.usage[target]??0)+usage[field];
@@ -916,7 +942,8 @@ export class AgentRuntime {
    this.db.prepare('UPDATE agent_calls SET status=?,usage_json=? WHERE call_id=?').run('completed',JSON.stringify(callUsage),callId);
    if(!known){p.usage.unreportedModelCalls=Math.max(p.usage.unreportedModelCalls??0,this.#unreportedModelCalls('policy',p.policyId));current.usage.unreportedModelCalls=Math.max(current.usage.unreportedModelCalls??0,this.#unreportedModelCalls('task',task.taskId));}
    const step=current.steps.find(s=>s.stepId===callId);if(step){step.status=known?'completed':'failed';step.completedAtMs=this.now();if(!current.bodyDeleted)step.result={summary:known?'模型推理已返回，用量已记录。':'模型未报告完整用量，未执行本轮计划。'};}
-   this.storage.savePolicy(p);this.storage.saveTask(current);
+   if(!task.learning?.manual)this.storage.savePolicy(p);
+   this.storage.saveTask(current);
   });
   // A returned model plan is not executable until its total usage is known.
   if(!known)fail('permission','模型未报告完整用量，未执行本轮计划。请核对模型服务后重试。');

@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="320" height="320" viewBox="0 0 320 320" role="img" aria-labelledby="vesivo-title vesivo-description">
+  <title id="vesivo-title">Vesivo</title>
+  <desc id="vesivo-description">墨蓝色对话气泡，留白的确认勾从右上角穿出。</desc>
+  <path fill="#0b4a80" d="M80 55H241
+    C207 93 179 126 151 162
+    C131 140 116 124 100 124
+    C81 124 72 139 84 151
+    C100 166 115 185 129 202
+    C141 217 162 217 174 199
+    C207 152 236 109 275 69
+    C288 79 296 94 296 111
+    V199C296 230 271 255 240 255
+    H105L51 293Q44 298 45 290
+    L52 247C35 237 24 219 24 199
+    V111C24 80 49 55 80 55Z"/>
+</svg>

@@ -20,7 +20,7 @@ const archiveButton = html => html.match(/<button([^>]*)>归档本次本地准�
 function fixture(t, options = {}) {
   const scope = Vue.effectScope(), calls = [];
   const connection = { profile: 'vesivo-owned-v1', independentStorageAccepted: true, configState: 'recovery_required', identityState: 'unverified', oauthState: 'cancelled', attemptId, sessionId: '33333333-3333-4333-8333-333333333333', assetState: 'verified', scopeMissing: [], refresh: {}, ...options.connection };
-  const client = Vue.reactive({ snapshot: { schemaVersion: 2, revision: 7, connection, model: { protocol: 'openai-chat-completions', ready: true }, localModels: { api: 'synthetic-api-configuration', codex: 'synthetic-codex-configuration' }, localHistory: { used: 7080, frozen: 11200 } }, externalProfileReady: options.externalReady !== false, nativeAvailable: true, connectionOpen: true, busy: false, selectedChats: [], connectionLabel: '尚未连接',
+  const client = Vue.reactive({ replies:{delivery:'review'}, snapshot: { schemaVersion: 2, revision: 7, connection, model: { protocol: 'openai-chat-completions', ready: true }, localModels: { api: 'synthetic-api-configuration', codex: 'synthetic-codex-configuration' }, localHistory: { used: 7080, frozen: 11200 } }, externalProfileReady: options.externalReady !== false, nativeAvailable: true, connectionOpen: true, busy: false, selectedChats: [], connectionLabel: '尚未连接',
     get ownedFeishuProfile() { return this.externalProfileReady && this.snapshot.connection.profile === 'vesivo-owned-v1' && this.snapshot.connection.independentStorageAccepted; },
     isPending: () => false,
     call: async (method, params) => {
@@ -33,9 +33,9 @@ function fixture(t, options = {}) {
     },
   });
   const Modal = { setup: (_props, { slots }) => () => Vue.h('div', slots.default?.()) }, Icon = { setup: () => () => Vue.h('span') };
-  const component = componentScript(descriptor, { vue: Vue, 'vue-router': { useRouter: () => ({ push: async () => {} }) }, './Modal.vue': { default: Modal }, './Icon.vue': { default: Icon }, '../stores/client': { useClientStore: () => client }, '../external-state': { canCancelFeishuConnection } });
+  const component = componentScript(descriptor, { vue: Vue, './ConnectionArt.vue':{default:()=>null}, './ConversationAvatar.vue':{default:()=>null}, 'vue-router': { useRouter: () => ({ push: async () => {} }) }, './Modal.vue': { default: Modal }, './Icon.vue': { default: Icon }, '../stores/client': { useClientStore: () => client }, '../external-state': { canCancelFeishuConnection } });
   const ui = scope.run(() => component.setup({}, { expose() {} }));
-  const html = () => renderToString(Vue.createSSRApp({ components: { Modal, Icon }, setup: () => ({ ...ui }), render }));
+  const html = () => renderToString(Vue.createSSRApp({ components: { Modal, Icon, ConnectionArt:Icon, ConversationAvatar:Icon }, setup: () => ({ ...ui }), render }));
   t.after(() => scope.stop());
   return { client, ui, calls, html };
 }
@@ -79,7 +79,7 @@ test('archive needs a checkbox and a separate explicit action, sends only the cu
   await f.ui.archivePreparation(); await Vue.nextTick();
   assert.deepEqual(f.calls, [{ method: 'connection.archivePreparation', params: { attemptId, confirm: true } }]);
   assert.equal(f.ui.archiveConsent.value, false); assert.equal(f.ui.archivablePreparation.value, false);
-  const after = await f.html(); assert.ok(!after.includes(archiveTitle)); assert.match(after, /首次连接并授权/);
+  const after = await f.html(); assert.ok(!after.includes(archiveTitle)); assert.match(after, /前往飞书授权/);
   assert.equal(JSON.stringify({ model: f.client.snapshot.model, localModels: f.client.snapshot.localModels, history: f.client.snapshot.localHistory }), before);
   assert.equal(f.calls.length, 1, 'rendering the new first-connect button does not click Start');
 });

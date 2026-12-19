@@ -35,7 +35,10 @@ onBeforeUnmount(() => { systemTheme.removeEventListener('change', applyAppearanc
     <div class="vs-window">
       <aside class="vs-sidebar">
         <div class="vs-traffic" data-tauri-drag-region aria-hidden="true"></div>
-        <div class="vs-brand" data-tauri-drag-region><span class="vs-brand-symbol"><Icon name="waypoints" /></span><span>Vesivo</span></div>
+        <div class="vs-brand" data-tauri-drag-region>
+          <img class="vs-brand-symbol" src="./assets/vesivo-mark.svg" alt="" draggable="false" />
+          <span>Vesivo</span>
+        </div>
         <nav class="vs-nav" aria-label="主导航">
           <RouterLink v-for="item in routes" :key="item.name" :to="item.path" class="vs-nav-item" :class="{ 'is-active': route.name === item.name }" :aria-current="route.name === item.name ? 'page' : undefined"><Icon :name="item.icon" /><span>{{ item.label }}</span><span v-if="item.name === 'conversations' && client.queue.count" class="vs-nav-count">{{ client.queue.count }}</span><span v-if="item.name === 'tasks'" class="vs-nav-count">{{ client.snapshot?.agent.overview?.openCount ?? client.snapshot?.data.workCount ?? 0 }}</span></RouterLink>
         </nav>
@@ -44,12 +47,13 @@ onBeforeUnmount(() => { systemTheme.removeEventListener('change', applyAppearanc
           <button class="vs-connection vc-self" type="button" @click="client.connectionOpen = true">
             <ConversationAvatar seed="owner" :size="34"/>
             <span><strong>{{ client.feishuReady ? displayName : '飞书' }}</strong><small>{{ client.feishuReady ? '飞书 · 已连接' : client.connectionLabel }}</small></span>
+            <Icon class="vs-profile-arrow" name="right"/>
           </button>
         </div>
       </aside>
       <div class="vs-main">
-        <header v-if="!conversations && route.name !== 'overview'" class="vs-toolbar" data-tauri-drag-region><div class="vs-breadcrumb"><span>个人工作空间</span><Icon name="chevron" /><strong>{{ route.meta.title }}</strong></div></header>
-        <main id="vs-content" class="vs-content" :class="{'vc-content':conversations, 'vo-content':route.name==='overview'}">
+        <header v-if="!conversations && route.name !== 'overview' && route.name !== 'memory'" class="vs-toolbar" data-tauri-drag-region><div class="vs-breadcrumb"><span>个人工作空间</span><Icon name="chevron" /><strong>{{ route.meta.title }}</strong></div></header>
+        <main id="vs-content" class="vs-content" :class="{'vc-content':conversations, 'vo-content':route.name==='overview','vx-content':route.name==='memory'}">
           <div v-if="!client.nativeAvailable" class="vs-inline-notice vs-native-notice" role="status"><Icon name="info" /><span>请在 Vesivo 客户端中连接飞书或查看本机数据。</span></div>
           <div v-if="client.error" class="vs-error-banner" role="alert"><Icon name="info" /><span>{{ client.error }}</span><button class="vs-text-action" type="button" @click="client.error = null">关闭</button></div>
           <div v-if="client.notice" class="vs-notice-banner" role="status"><Icon name="check" /><span>{{ client.notice }}</span><button class="vs-text-action" type="button" @click="client.notice = null">关闭</button></div>

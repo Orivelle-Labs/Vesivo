@@ -55,7 +55,7 @@ export interface MethodMap {
   'model.save': {protocol:'openai-chat-completions'|'openai-responses';endpoint:string;model:string;apiKey?:string;models?:ModelRoutes};
   'model.credential.check': {modelFingerprint:string;confirmLocalAccess:true};
   'model.credential.cancel': {checkRequestId:string};
-  'model.list': {endpoint:string;apiKey:string} | {endpoint?:string;modelFingerprint:string} | {attemptId:string};
+  'model.list': {endpoint:string;apiKey:string} | {endpoint?:string;modelFingerprint:string;background?:true} | {attemptId:string};
   'model.login.start': {confirmIndependentLogin:true;newAccount?:boolean};
   'model.login.status': {attemptId:string};
   'model.login.open': {attemptId:string};
@@ -63,8 +63,8 @@ export interface MethodMap {
   'model.saveChatGPT': {catalogId:string;model:string;models:ModelRoutes};
   'model.delete': Record<string,never>;
   'model.test': {confirmCost:true};
-  'agent.learnNow': {modelFingerprint:string};
-  'agent.learning': {enabled:boolean;hour:number;weekDay:number;monthDay:number;limit:number;modelFingerprint:string|null};
+  'agent.learnNow': {modelFingerprint:string;confirmation?:string};
+  'agent.learning': {enabled:boolean;scheduled?:boolean;hour:number;weekDay:number;monthDay:number;limit:number;modelFingerprint:string|null};
   'memory.samples': {sampleIds:string[];confirm:boolean};
   'memory.manage': {memoryId:string;action:'confirm'|'enable'|'disable'|'global'|'chat'};
   'agent.configure': {enabled:boolean};

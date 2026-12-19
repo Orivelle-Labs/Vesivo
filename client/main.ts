@@ -10,6 +10,7 @@ import SettingsPage from './pages/SettingsPage.vue';
 import './style.css';
 import './conversations.css';
 import './overview.css';
+import './surfaces.css';
 
 const router = createRouter({
   history: createWebHashHistory(),

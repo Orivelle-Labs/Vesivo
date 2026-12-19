@@ -54,9 +54,9 @@ function fixture(t) {
   client.connectionOpen = true;
   const Modal = { props: ['open'], emits: ['update:open'], setup: (props, { slots }) => () => props.open ? Vue.h('div', { role: 'dialog' }, slots.default?.()) : null };
   const Icon = { setup: () => () => Vue.h('span') };
-  const component = componentScript(descriptor, { vue: Vue, 'vue-router': { useRouter: () => ({ push: async () => {} }) }, './Modal.vue': { default: Modal }, './Icon.vue': { default: Icon }, '../stores/client': { useClientStore: () => client }, '../external-state': { canCancelFeishuConnection } });
+  const component = componentScript(descriptor, { vue: Vue, './ConnectionArt.vue':{default:()=>null}, './ConversationAvatar.vue':{default:()=>null}, 'vue-router': { useRouter: () => ({ push: async () => {} }) }, './Modal.vue': { default: Modal }, './Icon.vue': { default: Icon }, '../stores/client': { useClientStore: () => client }, '../external-state': { canCancelFeishuConnection } });
   const ui = scope.run(() => component.setup({}, { expose() {} }));
-  const html = () => renderToString(Vue.createSSRApp({ components: { Modal, Icon }, setup: () => ({ ...ui }), render }));
+  const html = () => renderToString(Vue.createSSRApp({ components: { Modal, Icon, ConnectionArt:Icon, ConversationAvatar:Icon }, setup: () => ({ ...ui }), render }));
   t.after(() => { scope.stop(); client.dispose(); clearMocks(); if (previousWindow === undefined) delete globalThis.window; else globalThis.window = previousWindow; });
   return { client, ui, calls, port, html };
 }
@@ -70,7 +70,7 @@ test('archive storage failure is visible inside the still-open modal, clears con
   const html = await f.html();
   assert.match(html, /role="dialog"/);
   assert.ok(html.includes(`<p class="vs-inline-notice" role="alert">${storageMessage}</p>`));
-  assert.match(html, /<button class="vs-button" type="button" disabled>归档本次本地准备<\/button>/);
+  assert.match(html, /<button class="btn" type="button" disabled>归档本次本地准备<\/button>/);
   assert.ok(!html.includes(privateMessage));
   assert.deepEqual(f.calls.map(({ method, params, expectedRevision }) => ({ method, params, expectedRevision })), [
     { method: 'connection.archivePreparation', params: { attemptId, confirm: true }, expectedRevision: 7 },

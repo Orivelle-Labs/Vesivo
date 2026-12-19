@@ -22,7 +22,7 @@ async function fixture(t, saved = false) {
     isPending: () => false, notify: () => {}, refresh: async () => {},
     call: async (method, params, options) => { assert.equal(method, 'documents.resolveWiki'); calls.push({ method, params, options }); return pending.promise; },
   });
-  const modules = { vue: Vue, './Modal.vue': {}, '../stores/client': { useClientStore: () => client }, '../agent': agent };
+  const modules = { vue: Vue, '../components/ChoiceMenu.vue':{}, './Modal.vue': {}, '../stores/client': { useClientStore: () => client }, '../agent': agent };
   const module = { exports: {} };
   new Function('require', 'module', 'exports', code)(name => { assert.ok(Object.hasOwn(modules, name), `unexpected component dependency ${name}`); return modules[name]; }, module, module.exports);
   const component = module.exports.default;

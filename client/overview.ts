@@ -20,8 +20,9 @@ export function learningStatus(s: ClientSnapshot | null, now:number) {
   const cfg = s?.agent.learning;
   if (!s || !cfg?.enabled) return '定期学习未开启';
   if (!s.model?.ready || cfg.modelFingerprint !== s.model.fingerprint) return '请核对学习模型';
-  if (s.runtime.paused || s.runtime.sleeping || !s.agent.enabled) return '处理已暂停，素材仅保存在本机';
   if (cfg.running) return '正在总结';
+  if (cfg.scheduled === false) return '仅手动学习';
+  if (s.runtime.paused || s.runtime.sleeping || !s.agent.enabled) return '定期总结已暂停';
   if (cfg.error) return '学习待核对';
   const next = new Date(now).getHours() >= cfg.hour || cfg.used >= cfg.limit ? '明天' : '今天';
   return '下次学习　'+next+' '+pad(cfg.hour)+':00';

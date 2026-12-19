@@ -14,6 +14,7 @@
     "dev": "vite --host 127.0.0.1 --port 1428 --strictPort",
     "typecheck": "vue-tsc --noEmit",
     "build": "vue-tsc --noEmit && vite build",
+    "brand:generate": "node src-tauri/icons/generate.mjs",
     "test:client": "node --test test/phase2/*.test.mjs",
     "assets:prepare": "node tools/phase3/prepare-assets.mjs",
     "tauri": "tauri",

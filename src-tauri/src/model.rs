@@ -16,6 +16,10 @@ use zeroize::Zeroizing;
 pub trait Vault: Send + Sync {
     fn set(&self, account: &str, key: &[u8]) -> NativeResult<()>;
     fn get(&self, account: &str) -> NativeResult<Vec<u8>>;
+    // Never fall back to the interactive read for a background refresh.
+    fn get_for_refresh(&self, _: &str) -> NativeResult<Vec<u8>> {
+        Err(refresh_unavailable())
+    }
     fn get_for_inference(&self, account: &str) -> NativeResult<Vec<u8>> {
         self.get(account)
     }
@@ -24,6 +28,10 @@ pub trait Vault: Send + Sync {
     }
     fn delete(&self, account: &str) -> NativeResult<()>;
 }
+fn refresh_unavailable() -> NativeError {
+    NativeError::new("auth", "已保留上次获取的模型列表。")
+}
+
 pub struct SystemVault {
     service: String,
 }
@@ -38,8 +46,25 @@ impl SystemVault {
     }
 }
 #[cfg(target_os = "macos")]
+static VAULT_UI: std::sync::RwLock<()> = std::sync::RwLock::new(());
+
+#[cfg(target_os = "macos")]
 impl Vault for SystemVault {
+    fn get_for_refresh(&self, account: &str) -> NativeResult<Vec<u8>> {
+        // This app stores generic passwords in the file-based login keychain.
+        // Scope the UI guard to one synchronous read, never across an await.
+        use security_framework::os::macos::keychain::SecKeychain;
+        let _access = VAULT_UI.try_write().map_err(|_| refresh_unavailable())?;
+        let _quiet = if SecKeychain::user_interaction_allowed().map_err(|_| refresh_unavailable())? {
+            Some(SecKeychain::disable_user_interaction().map_err(|_| refresh_unavailable())?)
+        } else {
+            None
+        };
+        security_framework::passwords::get_generic_password(&self.service, account)
+            .map_err(|_| refresh_unavailable())
+    }
     fn set(&self, account: &str, key: &[u8]) -> NativeResult<()> {
+        let _access = VAULT_UI.read().unwrap_or_else(|e| e.into_inner());
         security_framework::passwords::set_generic_password(&self.service, account, key).map_err(
             |_| {
                 NativeError::new(
@@ -50,6 +75,7 @@ impl Vault for SystemVault {
         )
     }
     fn get(&self, account: &str) -> NativeResult<Vec<u8>> {
+        let _access = VAULT_UI.read().unwrap_or_else(|e| e.into_inner());
         security_framework::passwords::get_generic_password(&self.service, account).map_err(|_| {
             NativeError::new(
                 "auth",
@@ -58,10 +84,12 @@ impl Vault for SystemVault {
         })
     }
     fn get_for_inference(&self, account: &str) -> NativeResult<Vec<u8>> {
+        let _access = VAULT_UI.read().unwrap_or_else(|e| e.into_inner());
         security_framework::passwords::get_generic_password(&self.service, account)
             .map_err(|error| crate::agent_model::credential_security_error(error.code()))
     }
     fn get_optional(&self, account: &str) -> NativeResult<Option<Vec<u8>>> {
+        let _access = VAULT_UI.read().unwrap_or_else(|e| e.into_inner());
         match security_framework::passwords::get_generic_password(&self.service, account) {
             Ok(v) => Ok(Some(v)),
             Err(e) if e.code() == -25300 => Ok(None),
@@ -72,6 +100,7 @@ impl Vault for SystemVault {
         }
     }
     fn delete(&self, account: &str) -> NativeResult<()> {
+        let _access = VAULT_UI.read().unwrap_or_else(|e| e.into_inner());
         match security_framework::passwords::delete_generic_password(&self.service, account) {
             Ok(()) => Ok(()),
             Err(e) if e.code() == -25300 => Ok(()),
@@ -1164,6 +1193,11 @@ pub(crate) mod tests {
         store.save(config(&endpoint, Some("fake-key"))).unwrap();
         let fp = store.fingerprint().unwrap().unwrap();
         let saved = json!({"endpoint":endpoint,"modelFingerprint":fp});
+        // This vault supports interactive access only. A silent refresh must
+        // stop before HTTP, leaving all four expected requests unchanged.
+        let mut quiet = saved.clone();
+        quiet["background"] = json!(true);
+        assert_eq!(list(quiet).await.unwrap_err().message, refresh_unavailable().message);
         assert!(
             list(json!({"endpoint":format!("{endpoint}/another"),"modelFingerprint":fp}))
                 .await

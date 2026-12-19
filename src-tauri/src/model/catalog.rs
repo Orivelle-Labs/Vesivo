@@ -62,6 +62,7 @@ impl ModelStore {
         self: &Arc<Self>,
         fp: &str,
         endpoint: Option<Url>,
+        background: bool,
     ) -> NativeResult<(String, Zeroizing<Vec<u8>>)> {
         let (store, fp) = (self.clone(), fp.to_owned());
         tokio::task::spawn_blocking(move || {
@@ -82,7 +83,11 @@ impl ModelStore {
             {
                 return Err(changed());
             }
-            let key = Zeroizing::new(store.vault.get(&saved.account)?);
+            let key = Zeroizing::new(if background {
+                store.vault.get_for_refresh(&saved.account)?
+            } else {
+                store.vault.get(&saved.account)?
+            });
             Ok((saved.account, key))
         })
         .await
@@ -90,6 +95,9 @@ impl ModelStore {
     }
     pub(crate) async fn list_models(self: &Arc<Self>, p: ModelList) -> NativeResult<Value> {
         let plan = p.endpoint.is_none();
+        if p.background && (plan || p.model_fingerprint.is_none()) {
+            return Err(credential());
+        }
         let url = resource(p.endpoint.as_deref().unwrap_or(RESOURCE), "models")?;
         let key = match (&p.attempt_id, &p.model_fingerprint, p.api_key) {
             (Some(id), None, None) if plan => self.login.draft_token(id)?,
@@ -103,7 +111,7 @@ impl ModelStore {
                     None
                 };
                 let endpoint = p.endpoint.as_deref().map(service_base).transpose()?;
-                let (account, bytes) = self.read_catalog_key(fp, endpoint).await?;
+                let (account, bytes) = self.read_catalog_key(fp, endpoint, p.background).await?;
                 if plan {
                     self.plan_token(fp, &account, &bytes).await?
                 } else {

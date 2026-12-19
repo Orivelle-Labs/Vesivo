@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ChoiceMenu from '../components/ChoiceMenu.vue';
 import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue';
 import type { ModelRoutes, ApiCredentialCheckReason, ApiCredentialCheckResult, ApiCredentialCancelResult, MethodMap } from '../../shared/ipc';
 import Modal from './Modal.vue';
@@ -105,7 +106,6 @@ const loginLabels = { waiting:'等待浏览器授权', complete:'已授权', can
 const listGuard = createModelDraftGuard();
 const catalog = shallowRef<ModelOption[]>([]);
 const catalogId = ref(''), loading = ref(false), catalogError = ref('');
-const opened = ref<Field|null>(null), query = ref(''), cursor = ref(0), above = ref(false);
 const base = computed(() => {
   const address = endpoint.value.trim();
   // A previously saved custom root is an exact binding, including its path.
@@ -131,48 +131,22 @@ const allowSave = computed(() => {
   if (!catalog.value.length) return false;
   return [apiModel.value, ...Object.values(selectedModels.value)].every(id => catalog.value.some(m => m.id === id));
 });
-const options = computed(() => {
-  const text = query.value.trim().toLowerCase();
-  const found = catalog.value.filter(m => (m.name+' '+m.id).toLowerCase().includes(text));
-  return opened.value !== 'name' && !text ? [{id:'',name:'沿用默认模型'}, ...found] : found;
-});
+const options = computed(() => catalog.value.map(m=>({
+  value:m.id,label:m.name,detail:m.id!==m.name?m.id:undefined,
+})));
+const overrideOptions = computed(()=>[{value:'',label:'沿用默认模型'},...options.value]);
 function selected(field: Field) { return field === 'name' ? apiModel.value : routes.value[field] ?? ''; }
-function display(field: Field) {
-  const id = selected(field);
-  return catalog.value.find(m => m.id === id)?.name ?? id;
-}
 function setModel(field: Field, id: string) {
   if (field === 'name') apiModel.value=id;
   else if (id) routes.value[field]=id;
   else delete routes.value[field];
 }
-function choose(field: Field, id: string) { setModel(field,id); opened.value=null; query.value=''; }
-function expand(field: Field, event: Event) {
-  if (opened.value === field || !source.value || !showModels.value) return;
-  opened.value=field; query.value=''; cursor.value=0;
-  const box=(event.target as HTMLInputElement).getBoundingClientRect();
-  above.value=box.bottom+230>window.innerHeight && box.top>240;
+function openedModel() {
   if (mode.value === 'chatgpt' && !catalog.value.length && !loading.value) void refreshModels();
-}
-function typeModel(field: Field, event: Event) {
-  const value=(event.target as HTMLInputElement).value;
-  expand(field,event); query.value=value; cursor.value=0;
-}
-function navigate(field: Field, event: KeyboardEvent) {
-  if (event.isComposing) return;
-  if (event.key === 'Escape') { opened.value=null; return; }
-  if (!['ArrowDown','ArrowUp','Enter'].includes(event.key)) return;
-  event.preventDefault();
-  if (opened.value !== field) { expand(field,event); return; }
-  const items=options.value;
-  if (loading.value || !items.length) return;
-  if (event.key === 'Enter') { const option=items[cursor.value]; if(option) choose(field,option.id); return; }
-  cursor.value=(cursor.value+(event.key==='ArrowDown'?1:-1)+items.length)%items.length;
-  document.getElementById('model-option-'+cursor.value)?.scrollIntoView({block:'nearest'});
 }
 function resetCatalog() {
   listGuard.invalidate();
-  catalog.value=[]; catalogId.value=''; loading.value=false; catalogError.value=''; opened.value=null;
+  catalog.value=[]; catalogId.value=''; loading.value=false; catalogError.value='';
 }
 async function refreshModels() {
   const params = source.value;
@@ -192,7 +166,7 @@ async function refreshModels() {
       catalogError.value ||= data?.manual ? '服务未提供可用模型，请检查地址或权限。' : '未获取到模型，请重试。';
       return;
     }
-    catalog.value = data.models; catalogId.value = data.catalogId; cursor.value = 0;
+    catalog.value = data.models; catalogId.value = data.catalogId;
     if (usingSavedApi.value) client.rememberApiCatalog(data.models);
   } finally { if (current()) loading.value = false; }
 }
@@ -200,7 +174,7 @@ async function refreshModels() {
 // form or overwrite the selected IDs, key or an in-progress test.
 watch(() => client.apiCatalog, value => {
   if (value?.tested && usingSavedApi.value && !loading.value && showModels.value) {
-    catalog.value = value.models; cursor.value = 0;
+    catalog.value = value.models;
   }
 });
 watch(endpoint,(value,previous) => {
@@ -289,7 +263,7 @@ async function confirmDialog() {
             <div class="vs-field"><label class="vs-label" for="model-endpoint">服务地址</label>
               <input id="model-endpoint" v-model="endpoint" class="vs-input" type="url" placeholder="https://api.example.com/v1" required spellcheck="false" :disabled="savingModel" @keydown.enter.prevent></div>
             <div class="vs-field"><label class="vs-label" for="model-protocol">接口</label>
-              <select id="model-protocol" v-model="protocol" class="vs-input" :disabled="savingModel"><option value="openai-responses">Responses</option><option value="openai-chat-completions">Chat Completions</option></select></div>
+              <ChoiceMenu id="model-protocol" v-model="protocol" label="协议" :disabled="savingModel" :options="[{value:'openai-responses',label:'Responses'},{value:'openai-chat-completions',label:'Chat Completions'}]"/></div>
           </div>
           <div class="vs-field">
             <label class="vs-label" for="model-key">API Key</label>
@@ -322,24 +296,10 @@ async function confirmDialog() {
           <div class="vs-two-columns vs-model-grid">
             <div v-for="field in fields" :key="field.key" class="vs-field">
               <label class="vs-label" :for="'model-'+field.key">{{field.label}}</label>
-              <div class="vs-picker">
-                <input :id="'model-'+field.key" class="vs-input" type="text" spellcheck="false" autocomplete="off"
-                  role="combobox" :aria-expanded="opened===field.key" :aria-controls="opened===field.key ? 'model-list' : undefined"
-                  :aria-activedescendant="opened===field.key && options[cursor] ? 'model-option-'+cursor : undefined" aria-autocomplete="list"
-                  :value="opened===field.key ? query : display(field.key)" :disabled="!source || savingModel"
-                  :placeholder="opened===field.key ? '搜索模型' : field.key!=='name' ? '沿用默认模型' : '选择模型'"
-                  @focus="expand(field.key,$event)" @click="expand(field.key,$event)" @input="typeModel(field.key,$event)" @keydown="navigate(field.key,$event)" @blur="opened=null">
-                <Icon name="chevron" />
-                <div v-if="opened===field.key" id="model-list" class="vs-model-options" role="listbox" :aria-label="field.label" :class="{above}" @mousedown.prevent>
-                  <div v-if="loading || !options.length" class="vs-model-empty">{{loading?'获取中…':'没有匹配的模型'}}</div>
-                  <template v-else>
-                    <button v-for="(option,index) in options" :id="'model-option-'+index" :key="option.id" type="button" role="option" tabindex="-1"
-                      :aria-selected="selected(field.key)===option.id" :class="{active:index===cursor}" @mouseenter="cursor=index" @click="choose(field.key,option.id)">
-                      <span>{{option.name}}</span><small v-if="option.id && option.name!==option.id">{{option.id}}</small>
-                    </button>
-                  </template>
-                </div>
-              </div>
+              <ChoiceMenu :id="'model-'+field.key" :label="field.label" icon="model" search="搜索模型"
+                :model-value="selected(field.key)" :options="field.key==='name'?options:overrideOptions"
+                :disabled="!source || savingModel" :loading="loading" placeholder="选择模型"
+                @open="openedModel" @update:model-value="setModel(field.key,$event)"/>
             </div>
           </div>
           <p v-if="catalog.length && !loading && apiModel && !allowSave && !savingModel" class="vs-field-help">所选模型不在当前列表中，请重新选择。</p>
