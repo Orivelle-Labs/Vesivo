@@ -808,11 +808,11 @@ test('only an explicit Open ID mention opens a group turn, personal replies are 
  for(const [i,mentions] of [[],[{id:'all',id_type:'open_id'}],[{id:'ou_fixture_owner',id_type:'user_id'}],[{id:'ou_other',id_type:'open_id'}]].entries()){
   h.fixture.state.records.push(normalizeMessage({...raw,message_id:'om_other_'+i,mentions,body:{content:'{"text":"@我 @所有人"}'}}));
  }
- h.put('om_ack','收到！');await h.poll();assert.equal(h.requests.length,0);
+ h.put('om_ack','收到！',g);await h.poll();assert.equal(h.requests.length,0);
  await h.pass('agent.configure',{enabled:false});
  h.fixture.state.records.push(normalizeMessage({...raw,create_time:h.now()+10,mentions:[{id:'ou_fixture_owner',id_type:'open_id'}]}));
  h.put('om_first','关于明天');h.put('om_second','什么时候开始？');await h.poll();
- assert.equal(h.service.store().listMessages(groupId).length,5);
+ assert.equal(h.service.store().listMessages(groupId).length,6);
  assert.equal(h.requests.length,0);assert.equal(h.service.snapshot().agent.tasks.length,0);
  await h.pass('agent.configure',{enabled:true});await h.service.settle();
  assert.equal(h.requests.length,2);assert.equal(h.pending().length,2);
@@ -1191,4 +1191,86 @@ test('pending counts and the learning preview exclude unavailable sources and se
  const page=(await h.pass('memory.list',{section:'samples'})).data;
  assert.equal(page.total,1);assert.equal(page.samples[0].source,'outcome');
  assert.equal(h.requests.length,0);
+});
+
+test('contextual replies let the model skip, ask or draft even for identical acknowledgements',async t=>{
+ const results=['{"skip":true}','{"decision":"方便安排在哪一天？"}','周五可以。'];
+ const h=await activeInbox(t,(_,n)=>({role:'assistant',content:results[n-1]}));
+ h.put('om_thanks','谢谢');await h.poll();
+ assert.equal(h.requests.length,1);
+ const first=h.service.snapshot().agent.tasks[0];
+ assert.equal(first.status,'completed');assert.equal(first.reason,'无需回复');assert.equal(h.pending().length,0);
+ h.put('om_invite','能把你方便的时间发给我吗？');h.put('om_thanks_again','谢谢');await h.poll();
+ assert.equal(h.requests.length,2);
+ const turn=JSON.parse(h.requests[1].messages[1].content);
+ assert.deepEqual(turn.messages.map(m=>[m.text,m.current]),[['谢谢',false],['能把你方便的时间发给我吗？',true],['谢谢',true]]);
+ assert.equal(turn.latestMessageId,'om_thanks_again');
+ const question=h.service.snapshot().agent.tasks.find(task=>task.status==='waiting_owner');
+ assert.equal(question.question,'方便安排在哪一天？');assert.equal(h.pending().length,0);
+ await h.pass('tasks.inbox',{action:'answer',taskId:question.taskId,version:question.informationVersion,note:'周五'});
+ await h.service.settle();
+ assert.equal(JSON.parse(h.requests[2].messages[1].content).ownerNote,'周五');
+ assert.equal(h.pending()[0].arguments.parentMessageId,'om_thanks_again');
+ assert.equal((await h.pass('tasks.work',{})).data.total,0);assert.equal(h.fixture.state.writes,0);
+});
+
+test('contextual replies keep the prior speaker and invalidate a stale proposal when a short follow-up closes the turn',async t=>{
+ const h=await activeInbox(t,(_,n)=>({role:'assistant',content:n===1?'这是你要的会议号。':'{"skip":true}'}));
+ h.put('om_me','确认参加后我给你会议号。',{sender:{id:'ou_fixture_owner',type:'user'}});await h.poll();
+ h.advance(1800001);
+ h.put('om_accepted','好的');await h.poll();
+ assert.equal(h.requests.length,1);
+ const input=JSON.parse(h.requests[0].messages[1].content);
+ assert.deepEqual(input.messages.map(m=>[m.speaker,m.current]),[['me',false],['peer1',true]]);
+ assert.doesNotMatch(h.requests[0].messages[1].content,/ou_fixture_/);
+ const old=h.pending()[0];assert.equal(old.arguments.parentMessageId,'om_accepted');
+ h.put('om_found','我找到邀请了');h.put('om_ack_close','收到！');await h.poll();
+ assert.equal(h.requests.length,2);assert.equal(h.pending().length,0);
+ const task=h.service.snapshot().agent.tasks.find(task=>task.taskId===old.taskId);
+ assert.equal(task.status,'completed');assert.equal(task.reason,'无需回复');
+ assert.equal((await h.call('approvals.decide',{approvalId:old.approvalId,decision:'approve'})).ok,false);
+ assert.equal(h.fixture.state.writes,0);
+});
+
+test('contextual replies retain the opening question and final conclusion within one bounded inference',async t=>{
+ const h=await activeInbox(t,()=>({role:'assistant',content:'{"skip":true}'}));
+ h.put('om_start_long','需要你确认一下接口吗？');
+ for(let n=0;n<6;n++)h.put('om_progress_'+n,'更新进度 '+n+'。'+'已检查。'.repeat(210));
+ h.put('om_conclusion','最终结果：'+'检查通过。'.repeat(340)+'已经解决，你不用再确认了。');
+ await h.poll();
+ assert.equal(h.requests.length,1);
+ const {messages,tools}=h.requests[0],turn=JSON.parse(messages[1].content);
+ assert.equal(turn.messages.length,8);assert.ok(turn.messages.every(m=>m.current));
+ assert.equal(turn.messages[0].text,'需要你确认一下接口吗？');
+ assert.match(turn.messages.at(-1).text,/^最终结果：.*….*已经解决，你不用再确认了。$/);
+ assert.ok(turn.messages.reduce((n,m)=>n+m.text.length,0)<=4800);
+ assert.ok(Buffer.byteLength(JSON.stringify({messages,tools}))<=24000);
+ assert.equal(h.service.snapshot().agent.tasks[0].reason,'无需回复');
+ assert.equal(h.pending().length,0);assert.equal(h.fixture.state.writes,0);
+});
+
+test('contextual replies consider a short group mention and distinguish the other speakers as background',async t=>{
+ const h=await activeInbox(t),g={chatId:groupId};
+ h.put('om_group_background','会议资料在群文件里。',{...g,sender:{type:'user',id:'ou_another'}});
+ h.put('om_group_short','收到',{...g,mentionOpenIds:['ou_fixture_owner']});await h.poll();
+ assert.equal(h.requests.length,1);
+ const turn=JSON.parse(h.requests[0].messages[1].content);
+ assert.equal(turn.chatType,'group');
+ assert.deepEqual(turn.messages.map(m=>[m.speaker,m.current]),[['peer1',false],['peer2',true]]);
+ assert.equal(h.pending()[0].arguments.parentMessageId,'om_group_short');assert.equal(h.fixture.state.writes,0);
+});
+
+test('contextual replies bound a burst without losing its first and last messages or splitting emoji',async t=>{
+ // Four five-message pages fit the production read window.
+ const h=await activeInbox(t,()=>({role:'assistant',content:'{"skip":true}'}),5);
+ for(let n=0;n<19;n++)h.put('om_burst_'+n,'开头'+'🌧️"\\'.repeat(190)+'结尾');
+ await h.poll();
+ assert.equal(h.requests.length,1);
+ const {messages,tools}=h.requests[0],turn=JSON.parse(messages[1].content);
+ assert.equal(turn.messages.length,16);
+ assert.equal(turn.messages[0].messageId,'om_burst_0');
+ assert.equal(turn.messages.at(-1).messageId,'om_burst_18');
+ assert.ok(turn.messages.every(m=>m.text.isWellFormed()&&m.text.startsWith('开头')&&m.text.endsWith('结尾')));
+ assert.ok(Buffer.byteLength(JSON.stringify({messages,tools}))<=24000);
+ assert.equal(h.fixture.state.writes,0);
 });
