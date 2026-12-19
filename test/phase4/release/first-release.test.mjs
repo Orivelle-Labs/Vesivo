@@ -54,6 +54,7 @@ test('first release rejects an altered source, removed updater checks and duplic
     v => v.candidate.updateMode = 'manual', v => v.publiclyReleased = true,
     v => v.cases.pop(), v => v.cases[2] = v.cases[1], v => v.cases[0].status = 'waived',
     v => v.cases.find(c => c.id === 'update_schedule').checks.pop(),
+    v => v.cases.find(c => c.id === 'update_schedule').checks.splice(2, 2),
     v => v.cases.find(c => c.id === 'feishu').checks.splice(3, 1),
     v => v.cases.find(c => c.id === 'chatgpt_loopback').id = 'codex_real',
     v => v.cases[3].receipt = '../../../evidence/phase4/acceptance.json',

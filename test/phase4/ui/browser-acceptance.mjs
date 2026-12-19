@@ -66,6 +66,7 @@ try {
         globalThis.__vesivoFixtureCalls.push(args.request);
         const {requestId, params, method} = args.request;
         const result=data=>({requestId,revision:snapshot.revision,ok:true,data});
+        if (method==='update.check') return result({status:'disabled'});
         if (method.startsWith('model.login.')) {
           const status=method==='model.login.cancel'?'canceled':method==='model.login.status'?'complete':'waiting';
           return result({attemptId:'test-signin',status,canOpen:status==='waiting',expiresAtMs:Date.now()+60_000,reason:null});
@@ -101,9 +102,12 @@ try {
     await page.mouse.move(0,0);await page.screenshot({ path,animations:'disabled' });
     screenshots.push({ path: 'evidence/phase4/ui/screenshots/' + name + '.png', sha256: createHash('sha256').update(readFileSync(path)).digest('hex') });
   };
+  const startup = [{method:'snapshot',params:{}},{method:'update.check',params:{}}];
+  const calls = () => page.evaluate(() => globalThis.__vesivoFixtureCalls.map(({method,params})=>({method,params})));
+  const methods = async () => (await calls()).map(c=>c.method);
   await page.goto(origin + '/');
   await page.getByRole('button', { name: '开始连接' }).waitFor();
-  assert.deepEqual(await page.evaluate(() => globalThis.__vesivoFixtureCalls.map(request => request.method)), ['snapshot']);
+  assert.deepEqual(await calls(), startup);
   const layout = await page.evaluate(() => ({
     sidebar: document.querySelector('.vs-sidebar').getBoundingClientRect().width,
     toolbar: document.querySelector('.vs-toolbar')?.getBoundingClientRect().height ?? 0,
@@ -159,7 +163,7 @@ try {
     await page.emulateMedia({ colorScheme: 'light' });
     await page.waitForFunction(() => document.documentElement.dataset.vsTheme === 'light');
     assert.doesNotMatch(await connection.textContent(), /存储与权限|授权窗口诊断|查看本机诊断/);
-    assert.deepEqual(await page.evaluate(() => globalThis.__vesivoFixtureCalls.map(request => request.method)), ['snapshot']);
+    assert.deepEqual(await calls(), startup);
     await asset('verified');
     assert.match(await prepare.getAttribute('class'), /primary/);
     assert.equal((await connection.boundingBox()).width,452);
@@ -169,7 +173,7 @@ try {
     assert.doesNotMatch(await connection.textContent(), /授权窗口诊断|查看本机诊断/);
     assert.equal(await connection.locator('.wait .horizon').count(),1);
     await capture('connection-light');
-    assert.deepEqual(await page.evaluate(() => globalThis.__vesivoFixtureCalls.map(({ method, params }) => ({ method, params }))), [{ method: 'snapshot', params: {} }, { method: 'connection.prepare', params: { acceptIndependentStorage: true } }, { method: 'connection.start', params: { mode: 'create' } }, {method:'connection.openBrowser',params:{}}]);
+    assert.deepEqual(await calls(), [...startup, { method: 'connection.prepare', params: { acceptIndependentStorage: true } }, { method: 'connection.start', params: { mode: 'create' } }, {method:'connection.openBrowser',params:{}}]);
     await page.getByRole('button', { name: '关闭', exact: true }).click();
     await page.getByRole('link', { name: '设置', exact: true }).click();
   }
@@ -228,18 +232,19 @@ try {
   assert.ok(!await list.isVisible());
   assert.equal(await model.innerText(),'gpt-6');
   assert.equal(await page.locator('select').count(),0);
-  assert.deepEqual(await page.evaluate(()=>globalThis.__vesivoFixtureCalls.map(x=>x.method)),['snapshot','connection.prepare','connection.start','connection.openBrowser','connection.cancel','model.list']);
+  const throughList = [...startup.map(c=>c.method),'connection.prepare','connection.start','connection.openBrowser','connection.cancel','model.list'];
+  assert.deepEqual(await methods(), throughList);
   const pick = async (scope,label,choice) => {
     await scope.getByRole('combobox',{name:label,exact:true}).click();
     await page.getByRole('option',{name:choice,exact:true}).click();
   };
-  const methods = () => page.evaluate(()=>globalThis.__vesivoFixtureCalls.map(c=>c.method));
   await pick(dialog,'默认模型','gpt-5.4');
   await pick(dialog,'回复起草','gpt-5.4-mini');
   await pick(dialog,'定期学习','gpt-5.3-codex');
   await byButton('保存连接',dialog).click();
   await dialog.waitFor({state:'hidden'});
-  assert.deepEqual((await methods()).slice(6),['model.save','snapshot']);
+  const throughSave = [...throughList,'model.save','snapshot'];
+  assert.deepEqual(await methods(),throughSave);
   await page.locator('.vs-notice-banner button').click();
   assert.equal(await page.locator('.vs-toolbar').count(),0);
   assert.equal(await settings.getByRole('combobox').count(),6);
@@ -302,9 +307,9 @@ try {
   assert.match(await settings.locator('.hero p').innerText(),/ChatGPT/);
   assert.deepEqual(await page.evaluate(()=>globalThis.__vesivoFixtureCalls.find(c=>c.method==='model.saveChatGPT').params),
     {catalogId:'fixture-catalog',model:'gpt-5.4',models:{}});
-  assert.deepEqual((await methods()).slice(8),['model.save','snapshot','model.login.start','model.login.open','model.login.status','model.list','model.saveChatGPT','model.login.cancel','snapshot']);
+  assert.deepEqual(await methods(),[...throughSave,'model.save','snapshot','model.login.start','model.login.open','model.login.status','model.list','model.saveChatGPT','model.login.cancel','snapshot']);
   assert.deepEqual(pageErrors, []);
-  const report = { schemaVersion: 1, evidenceType: 'offline_browser', scope: 'first_use_and_settings', passed: true, recordedAt: new Date().toISOString(), productVersion: release.version, buildNumber: release.buildNumber, architecture: process.arch, viewport: { width: 1248, height: 900 }, layout, settingsGeometry: geometry, settingsSourceSha256: hashFile('client/pages/SettingsPage.vue'), calls: { syntheticSnapshot: 4, syntheticConnectionPrepare: 1, syntheticConnectionStart: 1, syntheticOpenBrowser: 1, syntheticCancel: 1, syntheticModelList: 2, syntheticApiSave: 2, syntheticLogin: 1, syntheticChatGPTSave: 1, realNative: 0, realFeishu: 0, realModel: 0, keychain: 0 }, boundary: 'Production frontend bytes with in-memory synthetic IPC; existing Chrome in a project-owned isolated profile. Does not prove native WebView, signed installation, notarization, first real connection, minimum macOS or sleep/wake.', screenshots };
+  const report = { schemaVersion: 1, evidenceType: 'offline_browser', scope: 'first_use_and_settings', passed: true, recordedAt: new Date().toISOString(), productVersion: release.version, buildNumber: release.buildNumber, architecture: process.arch, viewport: { width: 1248, height: 900 }, layout, settingsGeometry: geometry, settingsSourceSha256: hashFile('client/pages/SettingsPage.vue'), calls: { syntheticSnapshot: 4, syntheticUpdateCheck: 1, syntheticConnectionPrepare: 1, syntheticConnectionStart: 1, syntheticOpenBrowser: 1, syntheticCancel: 1, syntheticModelList: 2, syntheticApiSave: 2, syntheticLogin: 1, syntheticChatGPTSave: 1, realNative: 0, realFeishu: 0, realModel: 0, keychain: 0 }, boundary: 'Production frontend bytes with in-memory synthetic IPC; existing Chrome in a project-owned isolated profile. Does not prove native WebView, signed installation, notarization, first real connection, minimum macOS or sleep/wake.', screenshots };
   writeFileSync(join(out, 'browser-acceptance.json'), JSON.stringify(report, null, 2) + '\n');
   console.log(JSON.stringify({ passed: true, layout, screenshots: screenshots.length, realCalls: 0 }));
 } catch (error) {

@@ -61,7 +61,10 @@ try {
         if(!method.startsWith('update.'))return reply(structuredClone(snapshot));
         calls.push(args.request);
         const version='2.3.4';
-        if(method==='update.check')return reply({status:'available',version});
+        if(method==='update.check'){
+          if(location.search==='?schedule' && calls.length===1)return reply({status:'current'});
+          return reply({status:'available',version});
+        }
         if(method==='update.cancel' && params.downloadId===pending?.id){
           pending.cancel();
           pending=null;
@@ -80,8 +83,19 @@ try {
   page.setDefaultTimeout(8000);
   const errors=[];
   page.on('pageerror',e=>errors.push(e.message));
-  await page.goto(origin+'/');
   const methods=()=>page.evaluate(()=>window.calls.map(c=>c.method));
+  await page.clock.install();
+  // Start with no available update. The next check must be scheduled even
+  // without user interaction, and only after the full two-hour interval.
+  await page.goto(origin+'/?schedule');
+  await page.waitForFunction(()=>window.calls.length>0);
+  await page.clock.fastForward(119*60_000);
+  assert.deepEqual(await methods(),['update.check']);
+  await page.clock.fastForward(60_000);
+  await page.locator('.vs-version-link strong',{hasText:'下载中'}).waitFor();
+  assert.deepEqual(await methods(),['update.check','update.check','update.download']);
+
+  await page.goto(origin+'/');
   await page.locator('.vs-version-link strong',{hasText:'下载中'}).waitFor();
   assert.deepEqual(await methods(),['update.check','update.download']);
   await page.locator('.vs-version-link').click();
@@ -104,11 +118,13 @@ try {
   await page.reload();
   await page.locator('.vs-version-link').waitFor();
   assert.deepEqual(await methods(),[]);
+  await page.clock.fastForward(120*60_000);
+  assert.deepEqual(await methods(),[]);
   await page.locator('.vs-version-link').click();
   await button('下载 v2.3.4').waitFor();
   assert.deepEqual(await methods(),['update.check']);
   assert.deepEqual(errors,[]);
-  console.log('Auto download, cancel, manual install, busy refusal, opt-out and manual check passed.');
+  console.log('Two-hour check, auto download, cancel, manual install, busy refusal, opt-out and manual check passed.');
 } catch (error) {
   await page?.screenshot({path:join(output,'updates.png')}).catch(()=>{});
   throw error;
