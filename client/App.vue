@@ -6,12 +6,15 @@ import ConversationAvatar from './components/ConversationAvatar.vue';
 import ConversationManager from './pages/ConversationManager.vue';
 import AgentDialog from './components/AgentDialog.vue';
 import ConnectionDialog from './components/ConnectionDialog.vue';
+import UpdateDialog from './components/UpdateDialog.vue';
+import { useUpdates } from './stores/updates';
 import { useClientStore } from './stores/client';
 
 declare const __VESIVO_VERSION__: string;
 const version = __VESIVO_VERSION__;
 const client = useClientStore();
 const route = useRoute();
+const updates = useUpdates();
 const conversations = computed(() => route.name === 'conversations');
 const routes = [
   { name: 'overview', path: '/overview', label: '概览', icon: 'overview' },
@@ -28,8 +31,8 @@ function applyAppearance() {
 watch(colorScheme, applyAppearance, { immediate: true });
 systemTheme.addEventListener('change', applyAppearance);
 watch(() => route.path, () => { client.notice = null; });
-onMounted(() => { void client.initialize(); });
-onBeforeUnmount(() => { systemTheme.removeEventListener('change', applyAppearance); client.dispose(); });
+onMounted(() => { void client.initialize(); updates.start(); });
+onBeforeUnmount(() => { systemTheme.removeEventListener('change', applyAppearance); updates.dispose(); client.dispose(); });
 </script>
 
 <template>
@@ -62,7 +65,10 @@ onBeforeUnmount(() => { systemTheme.removeEventListener('change', applyAppearanc
           <RouterView :key="client.snapshot?.connection.accountAlias ?? undefined" />
         </main>
         <footer class="vs-statusbar">
-          <span class="vs-version">{{ version }}</span>
+          <button class="vs-version-link" type="button" aria-label="软件更新" @click="updates.show()">
+            <span class="vs-version">{{ version }}</span>
+            <strong v-if="updates.offered">{{ updates.operation === 'download' ? '下载中' : updates.ready ? '可安装' : '有新版本' }}</strong>
+          </button>
           <div class="vs-runtime-states" role="status" aria-label="运行状态">
             <span :title="client.runtimeLabel"><i class="vs-dot" :class="{ 'is-inactive': !client.snapshot?.autonomousEnabled }"></i>自主代理 <strong>{{ client.agentState }}</strong></span>
             <span :title="client.snapshot?.runtime.inbox?.error || undefined"><i class="vs-dot" :class="{ 'is-inactive': !client.collecting, 'is-warning': client.collectionState === '异常' }"></i>自动收集 <strong>{{ client.collectionState }}</strong></span>
@@ -72,6 +78,7 @@ onBeforeUnmount(() => { systemTheme.removeEventListener('change', applyAppearanc
       <ConversationManager v-if="client.conversationPanel?.kind === 'directory'" />
       <AgentDialog v-else-if="client.conversationPanel" :key="client.conversationPanel.kind" />
       <ConnectionDialog />
+      <UpdateDialog :version="version" />
     </div>
   </div>
 </template>

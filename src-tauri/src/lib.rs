@@ -21,6 +21,7 @@ mod lifecycle;
 mod local_cleanup;
 mod model;
 mod protocol;
+mod updates;
 mod worker;
 
 use protocol::{NativeError, NativeResult, ProductRequest, error_reply, validate_request};
@@ -49,6 +50,8 @@ pub(crate) struct HostState {
     pub services: Option<Services>,
     pub boot_error: Option<NativeError>,
     quit: QuitGate,
+    updater: updates::Updates,
+    activity: tokio::sync::RwLock<()>,
 }
 /// The shutdown gate never reopens after a failed reap. A retry only repeats
 /// owned cleanup; it cannot launch another SDK job or resume the stopped worker.
@@ -455,6 +458,22 @@ async fn vesivo_call(
             revision,
             NativeError::new("process", "Vesivo 正在退出，新活动已关闭。"),
         );
+    }
+    if request.method.starts_with("update.") {
+        return match state.updater.call(&app, &s, &request).await {
+            Ok(data) => json!({"requestId":id,"revision":revision,"ok":true,"data":data}),
+            Err(e) => error_reply(&id, revision, e),
+        };
+    }
+    let Ok(_activity) = state.activity.try_read() else {
+        return error_reply(
+            &id,
+            revision,
+            NativeError::new("process", "正在安装更新，请稍候。"),
+        );
+    };
+    if state.quit.exiting() {
+        return error_reply(&id, revision, NativeError::new("process", "正在退出。"));
     }
     if request.method == "model.credential.cancel" {
         // A cancellation may precede registration of its check RPC. Keep it in
@@ -983,8 +1002,7 @@ fn data_directory(app: &tauri::AppHandle) -> NativeResult<PathBuf> {
     std::fs::canonicalize(dir)
         .map_err(|_| NativeError::new("storage", "无法定位 Vesivo 本机数据目录。"))
 }
-fn setup_services(app: &tauri::AppHandle) -> NativeResult<Services> {
-    let data_dir = data_directory(app)?;
+fn setup_services(app: &tauri::AppHandle, data_dir: PathBuf) -> NativeResult<Services> {
     let model = Arc::new(model::ModelStore::open(&data_dir)?);
     let resources = app
         .path()
@@ -1084,7 +1102,26 @@ pub fn run() {
         }))
         .invoke_handler(tauri::generate_handler![vesivo_call])
         .setup(|app| {
-            let result = setup_services(app.handle());
+            let mut restart = false;
+            let result = data_directory(app.handle()).and_then(|data| {
+                let Some(activation) = updates::Activation::begin(&data)? else {
+                    return setup_services(app.handle(), data);
+                };
+                match activation
+                    .validate()
+                    .and_then(|_| setup_services(app.handle(), data))
+                {
+                    Ok(services) => {
+                        activation.finish()?;
+                        Ok(services)
+                    }
+                    Err(e) => {
+                        activation.rollback()?;
+                        restart = true;
+                        Err(e)
+                    }
+                }
+            });
             let (services, boot_error) = match result {
                 Ok(s) => (Some(s), None),
                 Err(e) => (None, Some(e)),
@@ -1093,7 +1130,16 @@ pub fn run() {
                 services,
                 boot_error,
                 quit: QuitGate::default(),
+                updater: Default::default(),
+                activity: Default::default(),
             });
+            if restart {
+                let state = app.state::<HostState>();
+                state.quit.begin();
+                state.quit.finish(true);
+                app.handle().request_restart();
+                return Ok(());
+            }
             lifecycle::setup_tray(app.handle())?;
             Ok(())
         })

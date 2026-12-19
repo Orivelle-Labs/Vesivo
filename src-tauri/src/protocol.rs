@@ -610,6 +610,27 @@ fn ensure(ok: bool) -> NativeResult<()> {
 pub fn validate_request(r: &ProductRequest) -> NativeResult<()> {
     ensure(valid_id(&r.request_id))?;
     match r.method.as_str() {
+        "update.check" => {
+            decode::<Empty>(&r.params)?;
+            return Ok(());
+        }
+        "update.cancel" => {
+            fields(&r.params, &["downloadId"])?;
+            return ensure(
+                r.params["downloadId"]
+                    .as_str()
+                    .is_some_and(|id| uuid::Uuid::parse_str(id).is_ok()),
+            );
+        }
+        "update.download" | "update.install" => {
+            fields(&r.params, &["version", "confirm"])?;
+            return ensure(
+                r.params["confirm"] == true
+                    && r.params["version"].as_str().is_some_and(|s| {
+                        crate::updates::version(s).is_ok()
+                    }),
+            );
+        }
         "snapshot"
         | "connection.openBrowser"
         | "connection.complete"

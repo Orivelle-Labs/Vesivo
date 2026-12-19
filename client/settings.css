@@ -5,7 +5,7 @@
   --row:clamp(52px,6.5vh,64px);
   margin-inline:auto;max-width:1230px;padding:clamp(22px,3.3vh,36px) var(--pad) 24px
 }
-#vesivo-ui .vs-settings .head {margin-bottom:clamp(17px,2.45vh,25px)}
+#vesivo-ui .vs-settings .head {display:flex;align-items:center;justify-content:space-between;margin-bottom:clamp(17px,2.45vh,25px)}
 #vesivo-ui .vs-settings .hero {
   display:flex;align-items:center;position:relative;padding:0 var(--slot) 0 10px;
   min-height:clamp(95px,13.23vh,130px);isolation:isolate;border-bottom:var(--rule);

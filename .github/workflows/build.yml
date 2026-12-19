@@ -1,0 +1,66 @@
+name: Vesivo CI
+on:
+  pull_request:
+    branches: [main, develop]
+  push:
+    branches: [main, develop]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+concurrency:
+  group: vesivo-build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  regression:
+    name: Test macOS arm64
+    if: github.ref != 'refs/heads/main' && github.base_ref != 'main'
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            .local/cargo-home/registry
+            .local/target/debug
+          key: vesivo-macos-regression-v1-${{ hashFiles('src-tauri/Cargo.lock', 'rust-toolchain.toml') }}
+      - uses: ./.github/actions/prepare-native
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        if: failure()
+        with:
+          name: vesivo-update-ui-failure
+          path: .local/test-results/*.png
+          include-hidden-files: true
+          if-no-files-found: ignore
+          retention-days: 7
+
+  package:
+    name: Package macOS arm64
+    if: github.ref == 'refs/heads/main' || github.base_ref == 'main'
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: ./.github/actions/prepare-native
+        with:
+          validate: 'false'
+      - name: Verify unsigned candidate and ZIP contents
+        run: node tools/github/package.mjs candidate
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: vesivo-macos-arm64
+          path: |
+            .local/candidate/*.zip
+            .local/candidate/candidate-manifest.json
+          include-hidden-files: true
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7

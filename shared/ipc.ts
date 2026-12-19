@@ -25,6 +25,10 @@ export interface ClientSnapshot {schemaVersion:2;revision:number;phase:3;autonom
 export interface MessageView {senderName?:string;mentionedMe?:boolean;deleted?:boolean;messageId:string;chatId:string;createTimeMs:number;msgType:string;text?:string;baseline:boolean;source:string;eligibleForReply:boolean;bodyDeleted?:boolean}
 export interface WikiDocumentResolution {documentId:string;sourceUrl:string;sourceType:'wiki';nodeToken:string;title:string}
 export interface MethodMap {
+  'update.check': Record<string,never>;
+  'update.download': {version:string; confirm:true};
+  'update.cancel': {downloadId:string};
+  'update.install': {version:string; confirm:true};
   'snapshot': Record<string,never>;
   'connection.prepare': {acceptIndependentStorage:true};
   'connection.start': {mode:'create'|'restore'};

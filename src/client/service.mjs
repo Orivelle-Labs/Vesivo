@@ -384,6 +384,16 @@ export class ClientService {
    }
    case 'runtime.sleep':await this.sleep();break;
    case 'runtime.wake':await this.wake();break;
+   case 'runtime.prepareUpdate':
+    // Check and close admission in one worker turn. Never persist a pause for an update.
+    if(this.sleeping || this.maintenance || this.stopping || this.tasks.size || this.controllers.size ||
+       this.connectionTask || this.ephemeral || this.inbox?.running || this.agent?.active ||
+       this.agent?.pending.size || this.agent?.controllers.size ||
+       this.db.prepare("SELECT 1 FROM requests WHERE status='started' LIMIT 1").get())
+      fail('conflict','仍有活动正在进行，请稍后再安装更新。');
+    this.maintenance=true;
+    this.inbox?.cancel();
+    return {ready:true};
    case 'runtime.shutdown':this.stop();await this.settle();break;
    default:fail('unsupported','当前客户端未开放该操作。');
   }

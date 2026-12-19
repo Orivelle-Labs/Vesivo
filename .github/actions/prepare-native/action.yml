@@ -1,0 +1,59 @@
+name: Prepare Vesivo native build
+description: Set up the pinned Apple Silicon toolchain, locked resources and regression suite
+inputs:
+  validate:
+    description: Run CI regression checks
+    default: 'true'
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      with:
+        node-version-file: .node-version
+        package-manager-cache: false
+    - name: Pin the runner tools and official registries
+      shell: bash
+      run: |
+        set -euo pipefail
+        test "$(uname -m)" = arm64
+        test "$(git rev-parse --is-shallow-repository)" = false
+        test "$(node -p process.versions.node)" = "$(cat .node-version)"
+        mkdir -p .local/tmp .local/cargo-home .local/clang-module-cache
+        {
+          echo "CARGO_HOME=$PWD/.local/cargo-home"
+          echo "CARGO_TARGET_DIR=$PWD/.local/target"
+          echo "CLANG_MODULE_CACHE_PATH=$PWD/.local/clang-module-cache"
+          echo "DEVELOPER_DIR=$(xcode-select -p)"
+          echo "TMPDIR=$PWD/.local/tmp"
+          echo "NPM_CONFIG_CACHE=$PWD/.local/npm-cache"
+          echo "NPM_CONFIG_REGISTRY=https://registry.npmjs.org/"
+          echo "NPM_CONFIG_REPLACE_REGISTRY_HOST=always"
+          echo "NPM_CONFIG_UPDATE_NOTIFIER=false"
+        } >> "$GITHUB_ENV"
+        npm_version=$(node -p 'require("./package.json").packageManager.split("@")[1]')
+        if [[ "$(npm --version)" != "$npm_version" ]]; then
+          npm install --registry=https://registry.npmjs.org --prefix "$RUNNER_TEMP/npm" --no-save --ignore-scripts --no-package-lock "npm@$npm_version"
+          echo "$RUNNER_TEMP/npm/node_modules/.bin" >> "$GITHUB_PATH"
+        fi
+        channel=$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)
+        rustup toolchain install "$channel" --profile minimal --no-self-update
+        dirname "$(rustup which --toolchain "$channel" rustc)" >> "$GITHUB_PATH"
+    - name: Install locked dependencies and verify bundled runtimes
+      shell: bash
+      run: |
+        set -euo pipefail
+        test "npm@$(npm --version)" = "$(node -p 'require("./package.json").packageManager')"
+        npm ci --no-audit --no-fund
+        cargo fetch --locked --manifest-path src-tauri/Cargo.toml --target aarch64-apple-darwin
+        npm run assets:prepare
+        npm run release:preflight
+    - name: Frontend, worker, release and native regression
+      if: inputs.validate == 'true'
+      shell: bash
+      run: |
+        set -euo pipefail
+        npm run build
+        npm run test:all
+        cargo test --offline --locked --manifest-path src-tauri/Cargo.toml --lib
+        node tools/phase4/notices.mjs --out .local/notices.txt
+        node test/github/browser-updates.mjs

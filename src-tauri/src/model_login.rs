@@ -459,6 +459,12 @@ impl Login {
     pub(crate) fn clear(&self) {
         *self.lock() = State::default()
     }
+    pub(crate) fn pending(&self) -> bool {
+        self.lock()
+            .attempt
+            .as_ref()
+            .is_some_and(|a| a.status == "waiting" && a.expires > now())
+    }
     pub(crate) fn cancel_waiting(&self) {
         if let Some(a) = self
             .lock()
