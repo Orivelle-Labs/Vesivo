@@ -2,6 +2,8 @@
 import { computed, ref, watch } from 'vue';
 import type { MethodMap } from '../../shared/ipc';
 import { useRouter } from 'vue-router';
+import ConnectionArt from './ConnectionArt.vue';
+import ConversationAvatar from './ConversationAvatar.vue';
 import Modal from './Modal.vue';
 import Icon from './Icon.vue';
 import { useClientStore } from '../stores/client';
@@ -9,7 +11,8 @@ import { canCancelFeishuConnection } from '../external-state';
 
 const client = useClientStore();
 const router = useRouter();
-const consent = ref(false);
+const panel = ref<'main'|'read'|'tools'|'expiry'>('main');
+const preparing = ref(false);
 const revokeRead = ref(false);
 const disconnecting = ref(false);
 watch([() => client.connectionOpen, () => client.snapshot?.connection.accountAlias, () => client.snapshot?.connection.sessionId],
@@ -32,7 +35,7 @@ async function updateGrant(extend: boolean) {
 const toolsConsent = ref(false);
 const archiveConsent = ref(false);
 const toolCapabilities = ref<MethodMap['connection.authorizeTools']['capabilities']>([]);
-const toolChoices = [{ key: 'documents', label: '读取文档内容', effect: '只读取你选定且有权访问的文档。' }, { key: 'wiki_nodes', label: '解析知识库节点', effect: '只核对链接对应的文档 ID，读取正文需另行授权。' }, { key: 'reply', label: '以本人身份发送与回复', effect: '仅在原会话发送，对方可能收到通知。' }, { key: 'calendar_read', label: '读取日历空闲', effect: '仅查看指定日历的空闲时段。' }, { key: 'calendar_create', label: '创建日程', effect: '写入你指定的日历。' }, { key: 'calendar_invite', label: '邀请参会人并通知', effect: '指定的参会人可能收到通知。' }];
+const toolChoices: { key:typeof toolCapabilities.value[number]; label:string; effect:string }[] = [{ key: 'documents', label: '读取文档内容', effect: '只读取你选定且有权访问的文档。' }, { key: 'wiki_nodes', label: '解析知识库节点', effect: '只核对链接对应的文档 ID，读取正文需另行授权。' }, { key: 'reply', label: '以本人身份发送与回复', effect: '仅在原会话发送，对方可能收到通知。' }, { key: 'calendar_read', label: '读取日历空闲', effect: '仅查看指定日历的空闲时段。' }, { key: 'calendar_create', label: '创建日程', effect: '写入你指定的日历。' }, { key: 'calendar_invite', label: '邀请参会人并通知', effect: '指定的参会人可能收到通知。' }];
 const connection = computed(() => client.snapshot?.connection);
 const connectionContext = computed(() => JSON.stringify([connection.value?.attemptId, connection.value?.sessionId,
   connection.value?.profile, connection.value?.independentStorageAccepted]));
@@ -63,8 +66,8 @@ watch(() => JSON.stringify([connection.value?.attemptId, connection.value?.sessi
   connection.value?.independentStorageAccepted, connection.value?.configState, connection.value?.oauthState,
   connection.value?.identityState, connection.value?.assetState, client.externalProfileReady, client.nativeAvailable,
   client.connectionOpen]), () => { archiveConsent.value = false; }, { flush: 'sync' });
-watch(() => client.externalProfileReady, () => { consent.value = false; toolsConsent.value = false; });
-watch(() => [connection.value?.profile, connection.value?.independentStorageAccepted, connection.value?.sessionId], () => { consent.value = false; toolsConsent.value = false; toolCapabilities.value = []; });
+watch(() => client.externalProfileReady, () => { toolsConsent.value = false; });
+watch([() => connection.value?.profile, () => connection.value?.independentStorageAccepted, () => connection.value?.sessionId], () => { toolsConsent.value = false; toolCapabilities.value = []; });
 watch(() => toolCapabilities.value.join(','), () => { toolsConsent.value = false; });
 watch(() => client.snapshot?.connection.accountAlias, () => { toolsConsent.value = false; toolCapabilities.value = []; });
 watch(() => client.connectionOpen, open => { if (!open) { toolsConsent.value = false; toolCapabilities.value = []; } });
@@ -78,19 +81,50 @@ const oauthLabels: Record<string, string> = {
   security_confirmation_required: '请完成飞书安全确认后恢复连接',
   declined_by_owner: '已拒绝连接',
 };
-const configLabels: Record<string, string> = {
-  missing: '独立环境已就绪', preparing: '正在配置…', ready: '已配置',
-  remote_created_local_pending: '待保存配置',
-  recovery_required: '请恢复配置，应用不会自动重建或重置密钥。',
-};
+const pending = computed(()=>connection.value?.identityState==='awaiting_confirmation');
+const mismatch = computed(()=>connection.value?.identityState==='mismatch');
+const recovery = computed(()=>['remote_created_local_pending','recovery_required'].includes(connection.value?.configState??''));
+const stage = computed(()=>activeFlow.value?'wait':pending.value?'confirm':canRestoreLogin.value||recovery.value||mismatch.value?'restore':'start');
+const alias = computed(()=>connection.value?.accountAlias?.replace(/^account-/,'').slice(-6).toUpperCase());
+const heading = computed(()=>stage.value==='wait'?'等待飞书授权':stage.value==='confirm'?connection.value?.displayName||'确认飞书账号':
+ mismatch.value?'核对飞书账号':recovery.value?'恢复连接准备':stage.value==='restore'?'恢复飞书登录':'连接飞书');
+const note = computed(()=>{
+ if(connection.value?.profile==='reconnect-required')return '旧共享接入不会自动恢复，请重新连接。';
+ if(!client.externalProfileReady)return '独立环境未就绪，暂时无法连接。';
+ if(connection.value?.assetState!=='verified')return '连接组件校验失败，请重新安装。';
+ if(activeFlow.value)return '请在飞书窗口中完成授权，随后会自动返回。';
+ if(pending.value)return '飞书账号 · ID '+(alias.value||'待确认');
+ if(mismatch.value)return '账号已更换，不迁移旧会话、读取进度和授权。';
+ if(recovery.value)return '本次连接尚未完成，请恢复原配置。';
+ if(canRestoreLogin.value)return '已找到这台 Mac 上保存的登录配置。';
+ if(connection.value?.oauthState==='expired')return '授权已过期';
+ return '使用本人的飞书账号登录，连接后再开启收信。';
+});
+const primary = computed(()=>mismatch.value?'重新核对':recovery.value?'恢复本次连接':canRestoreLogin.value?'恢复登录':'前往飞书授权');
+const readLabel=computed(()=>!client.globalRead?'未开启':!client.globalRead.automatic?'按需读取':client.globalRead.expiresAtMs?'限时收信':'持续收信');
+watch([()=>client.connectionOpen,connectionContext],()=>{panel.value='main';});
+function back(){panel.value='main';revokeRead.value=false;toolsConsent.value=false;toolCapabilities.value=[];}
+function agent(){client.connectionOpen=false;client.conversationPanel={kind:'agent'};}
+function read(){client.connectionOpen=false;client.conversationPanel={kind:'inbox'};}
 async function close(open: boolean) {
   if (!open && cancellableFlow.value) await client.call('connection.cancel', {});
   client.connectionOpen = open;
 }
-async function prepare() {
-  if (!consent.value || !client.externalProfileReady || connection.value?.assetState !== 'verified') return;
-  const result = await client.call('connection.prepare', { acceptIndependentStorage: true });
-  if (result) consent.value = false;
+async function start(mode:'create'|'restore'){
+  if(preparing.value||client.busy||!client.connectionOpen||!client.nativeAvailable||!client.externalProfileReady||connection.value?.assetState!=='verified')return;
+  preparing.value=true;
+  try{
+    if(!preparationDone.value){
+      const done=await client.call('connection.prepare',{acceptIndependentStorage:true});
+      if(!done||!client.connectionOpen||!preparationDone.value||activeFlow.value)return;
+      // Do not create a second app if preparation discovered a saved login.
+      if(canRestoreLogin.value||recovery.value)return;
+    }
+    const result=await client.call('connection.start',{mode});
+    if(mode==='restore'&&result&&client.feishuReady&&client.connectionOpen){
+      client.connectionOpen=false;client.notify('飞书已连接。');
+    }
+  }finally{preparing.value=false;}
 }
 async function authorizeTools() {
   if (!identityDone.value || !toolsConsent.value || !toolCapabilities.value.length || activeFlow.value) return;
@@ -107,7 +141,9 @@ async function archivePreparation() {
 async function confirmAccount() {
   const session = connection.value?.sessionId;
   const result = await client.call('connection.confirmIdentity', {});
-  if (result && client.connectionOpen && client.feishuReady && connection.value?.sessionId === session) manageChats();
+  if (result && client.connectionOpen && client.feishuReady && connection.value?.sessionId === session) {
+    client.connectionOpen=false;client.notify('飞书已连接。');void router.push('/overview');
+  }
 }
 function manageChats() { client.connectionOpen = false; void router.push('/conversations'); }
 function formatCredentialTime(value: string | null | undefined) {
@@ -116,65 +152,116 @@ function formatCredentialTime(value: string | null | undefined) {
 }
 </script>
 
+
 <template>
-  <Modal :open="client.connectionOpen" title="连接飞书" :description="identityDone ? undefined : '请用本人的飞书账号授权。'" @update:open="close">
-    <template #beforeTitle><div class="vs-connection-hero-icon"><span class="vs-platform-symbol"><Icon name="send" /></span></div></template>
-    <div class="vs-dialog-steps">
-      <div class="vs-dialog-step" :class="{ done: preparationDone }"><span><Icon v-if="preparationDone" name="check" /><template v-else>1</template></span><span>准备连接<small>{{ !client.externalProfileReady ? '独立环境未就绪' : connection?.assetState === 'blocked' ? '组件校验失败，已停用' : !preparationDone ? '待准备' : configLabels[connection?.configState ?? 'missing'] || 'Vesivo 独立管理' }}</small></span></div>
-      <div class="vs-dialog-step" :class="{ done: identityDone }"><span><Icon v-if="identityDone" name="check" /><template v-else>2</template></span><span>确认账号<small>{{ !client.ownedFeishuProfile ? '等待准备' : connection?.displayName && identityDone ? `${connection.displayName} · 已确认` : connection?.canOpenBrowser ? oauthLabels.waiting_browser : oauthLabels[connection?.oauthState ?? 'disconnected'] || client.connectionLabel }}</small></span></div>
+  <Modal :open="client.connectionOpen" surface :title="identityDone?'飞书账号':pending?'确认飞书账号':heading" @update:open="close">
+    <div v-if="!identityDone || activeFlow" class="connect" :class="stage">
+      <ConnectionArt :state="stage"/>
+      <button type="button" class="cross" aria-label="关闭" @click="close(false)"><Icon name="x"/></button>
+      <div class="cbody">
+        <h2>{{heading}}</h2><p>{{note}}</p>
+        <p v-if="client.error" class="vs-inline-notice" role="alert">{{client.error}}</p>
+        <p v-else-if="connection?.reason && !activeFlow && !pending && !canRestoreLogin && connection.oauthState!=='expired'" class="vs-inline-notice" role="status">{{connection.reason}}</p>
+        <p v-else-if="!activeFlow&&!pending&&!canRestoreLogin&&connection&&['organization_blocked','network_error','security_confirmation_required','capability_limited'].includes(connection.oauthState)" role="status">{{oauthLabels[connection.oauthState]}}</p>
+        <template v-if="activeFlow">
+          <button class="btn primary broad" :disabled="client.busy||!connection?.canOpenBrowser" @click="client.openFeishuWindow()">重新打开授权窗口 <Icon name="external"/></button>
+          <button v-if="cancellableFlow" class="text stop" :disabled="client.isPending('connection.cancel')" @click="client.call('connection.cancel',{})">取消连接</button>
+        </template>
+        <template v-else-if="pending">
+          <button class="btn primary broad" :disabled="client.busy||!preparationDone" @click="confirmAccount">确认并连接</button>
+          <button class="text stop" :disabled="client.busy||!preparationDone" @click="start('create')">切换账号</button>
+        </template>
+        <template v-else>
+          <div v-if="canRestoreLogin&&alias&&!mismatch&&!recovery" class="identity">
+            <ConversationAvatar seed="owner" :size="42"/>
+            <span><b>{{connection?.displayName||'飞书账号'}}</b><small>飞书 · ID {{alias}}</small></span>
+            <button class="text" :disabled="client.busy" @click="start('create')">切换账号</button>
+          </div>
+          <button class="btn primary broad" :disabled="preparing||!client.nativeAvailable||!client.externalProfileReady||connection?.assetState!=='verified'||client.busy"
+            @click="start(stage==='restore'?'restore':'create')">{{primary}}<Icon v-if="stage==='start'" name="external"/></button>
+          <button v-if="canRestoreLogin&&!alias&&!recovery" class="text stop" :disabled="client.busy" @click="start('create')">重新授权</button>
+          <button v-if="cancellableFlow" class="text stop" @click="client.call('connection.cancel',{})">取消连接</button>
+          <small v-if="stage==='start'" class="private"><Icon name="lock"/>继续即同意在本机独立保存飞书登录凭据</small>
+          <details v-if="archivablePreparation" class="vs-storage-details">
+            <summary>归档这次未完成的本地准备</summary>
+            <p>远端结果尚未确认。归档保留恢复材料、模型配置，不撤销飞书授权。已有应用凭据时，请恢复原连接，系统可能拒绝归档。</p>
+            <p>归档后不会自动重连或授权。</p>
+            <label class="vs-consent"><input v-model="archiveConsent" type="checkbox" :disabled="!client.nativeAvailable || client.busy"><span>我同意仅归档本机这次未完成的准备。</span></label>
+            <button class="btn" type="button" :disabled="!archiveConsent||!client.nativeAvailable||client.busy" @click="archivePreparation">归档本次本地准备</button>
+          </details>
+        </template>
+      </div>
     </div>
-    <p v-if="client.error" class="vs-inline-notice" role="alert">{{ client.error }}</p>
-    <p v-if="!client.externalProfileReady" class="vs-inline-notice">暂时无法连接。旧共享接入不会自动恢复，任务和待核对记录保留。</p>
-    <p v-else-if="connection?.profile !== 'vesivo-owned-v1'" class="vs-inline-notice">请重新连接。旧共享登录与配置不会读取或迁入，历史记录保留。</p>
-    <template v-if="!preparationDone">
-      <label class="vs-consent"><input v-model="consent" type="checkbox" :disabled="!client.externalProfileReady || client.busy"><span>允许 Vesivo 独立保存飞书配置和凭据，不使用共享登录。</span></label>
-      <button class="vs-button vs-primary vs-dialog-wide-button vs-gap-top" type="button" :disabled="!consent || !client.nativeAvailable || !client.externalProfileReady || connection?.assetState !== 'verified' || client.busy" @click="prepare">准备独立连接环境</button>
-    </template>
-    <template v-else>
-      <div v-if="connection?.identityState === 'awaiting_confirmation' || connection?.identityState === 'mismatch'" class="vs-inline-notice"><strong>请核对本人账号</strong><p>{{ connection.displayName || '飞书本人账号' }} · {{ connection.accountAlias || '身份待核对' }}</p><p v-if="connection.identityState === 'mismatch'">账号已更换，不迁移旧会话、读取进度和授权。</p><button v-if="connection.identityState === 'awaiting_confirmation'" class="vs-button vs-primary" type="button" :disabled="client.busy" @click="confirmAccount">确认账号</button><button v-else class="vs-button vs-primary" type="button" :disabled="client.busy" @click="client.call('connection.start', { mode: 'restore' })">重新核对</button></div>
-      <template v-if="identityDone">
-        <div class="vs-capability-list"><div><span>本人登录</span><strong>已确认</strong></div><div><span>会话读取</span><strong>{{ connection?.readReady ? '按授权读取' : '权限或连接受限' }}</strong></div><div><span>发送消息</span><strong>{{ client.replies?.delivery === 'auto' ? '自动发送' : '逐条确认' }}</strong></div><div><span>续期</span><strong>{{ connection?.refresh.issued ? '可尝试续期' : '未确认' }}</strong></div></div>
-        <details class="vs-storage-details"><summary>续期与安全</summary><div class="vs-capability-list vs-credential-details"><div><span>当前授权到期</span><strong>{{ formatCredentialTime(connection?.refresh.accessExpiresAt) }}</strong></div><div><span>续期凭据到期</span><strong>{{ formatCredentialTime(connection?.refresh.expiresAt) }}</strong></div><div><span>令牌类型</span><strong>{{ connection?.refresh.tokenType || '未确认' }}</strong></div><div><span>DPoP 密钥状态</span><strong>{{ connection?.refresh.dpopKeyStatus || '未确认' }}</strong></div><div><span>本机存储方式</span><strong>{{ [connection?.refresh.dpopKeyProvider, connection?.refresh.dpopKeySecurityLevel].filter(Boolean).join(' / ') || '未确认' }}</strong></div></div><p>以上为本机记录。续期失败时可能需要重新登录。</p></details>
-        <button v-if="client.feishuReady" class="vs-button vs-primary vs-dialog-wide-button" type="button" @click="manageChats">查看会话</button>
-        <button v-else class="vs-button vs-primary vs-dialog-wide-button" type="button" :disabled="client.busy" @click="client.call('connection.start', { mode: 'create' })">补充读取权限</button>
-      </template>
-      <template v-else-if="!activeFlow && connection?.identityState !== 'awaiting_confirmation' && connection?.identityState !== 'mismatch'">
-        <button v-if="connection?.configState === 'missing'" class="vs-button vs-primary vs-dialog-wide-button" type="button" :disabled="client.busy || connection?.assetState !== 'verified'" @click="client.call('connection.start', { mode: 'create' })">首次连接并授权</button>
-        <template v-else-if="connection?.configState === 'ready'">
-          <button v-if="canRestoreLogin" class="vs-button vs-primary vs-dialog-wide-button" type="button" :disabled="client.busy" @click="client.call('connection.start', { mode: 'restore' })">恢复登录</button>
-          <button class="vs-button vs-dialog-wide-button" :class="canRestoreLogin ? 'vs-gap-top' : 'vs-primary'" type="button" :disabled="client.busy" @click="client.call('connection.start', { mode: 'create' })">{{ canRestoreLogin ? '重新授权' : '授权飞书账号' }}</button>
-        </template>
-        <button v-else-if="['remote_created_local_pending', 'recovery_required'].includes(connection?.configState ?? '')" class="vs-button vs-primary vs-dialog-wide-button" type="button" :disabled="client.busy" @click="client.call('connection.start', { mode: 'restore' })">恢复本次独立连接准备</button>
-      </template>
-      <div v-if="client.feishuReady && client.globalRead" class="vs-row-title vs-gap-top">
-        <strong>{{ revokeRead ? '撤销后停止全局收信和起草' : !client.globalRead.automatic ? '按需读取' : client.globalRead.expiresAtMs ? '限时收信' : '持续收信' }}</strong>
-        <button v-if="!revokeRead && client.globalRead.automatic && client.globalRead.expiresAtMs" class="vs-text-action" :disabled="client.busy" @click="updateGrant(true)">改为持续收信</button>
-        <button v-if="revokeRead" class="vs-text-action" @click="revokeRead=false">取消</button>
-        <button class="vs-text-action" :disabled="client.busy" @click="revokeRead ? updateGrant(false) : revokeRead=true">{{ revokeRead ? '确认撤销' : '撤销收信' }}</button>
-      </div>
-      <div v-if="identityDone && !activeFlow" class="vs-form-actions">
+    <div v-else class="account">
+      <header class="dlg-title">
+        <button v-if="panel!=='main'" class="back" aria-label="返回" @click="back"><Icon name="back"/></button>
+        <h2>{{({main:'飞书账号',read:'收信授权',tools:'扩展权限',expiry:'授权详情'})[panel]}}</h2>
+        <button class="cross" aria-label="关闭" @click="close(false)"><Icon name="x"/></button>
+      </header>
+      <p v-if="client.error" class="vs-inline-notice" role="alert">{{client.error}}</p>
+      <template v-if="panel==='main'">
+        <div class="person">
+          <ConversationAvatar seed="owner" :size="50"/>
+          <div><b>{{connection?.displayName||'飞书账号'}}</b><small><i class="status" :class="{on:client.feishuReady}"/>{{client.feishuReady?'已连接':'权限受限'}}</small></div>
+          <span v-if="alias" class="idnum" :title="connection?.accountAlias || undefined">ID {{alias}}</span>
+        </div>
+        <details v-if="connection?.scopeMissing.length" class="vs-storage-details">
+          <summary>部分权限未获批</summary><ul><li v-for="scope in connection.scopeMissing" :key="scope">{{scope}}</li></ul>
+        </details>
+        <div class="account-rows">
+          <button class="line" :disabled="!client.feishuReady" @click="panel='read'"><Icon name="inbox"/>收信授权<em>{{readLabel}}</em><Icon name="right"/></button>
+          <button class="line" :disabled="!client.feishuReady" @click="agent"><Icon name="send"/>发送方式<em>{{client.replies.delivery==='auto'?'自动发送':'逐条确认'}}</em><Icon name="right"/></button>
+          <button class="line" @click="panel='tools'"><Icon name="shieldcheck"/>扩展权限<em>文档、日历等</em><Icon name="right"/></button>
+          <button class="line" @click="panel='expiry'"><Icon name="clock"/>授权详情<em>{{connection?.refresh.issued?'可续期':'未确认'}}</em><Icon name="right"/></button>
+        </div>
         <template v-if="disconnecting">
-          <span>停止运行并撤销本机授权，保留数据和登录配置。</span>
-          <button class="vs-text-action" @click="disconnecting=false">取消</button>
-          <button class="vs-button vs-danger" :disabled="client.busy" @click="disconnect">确认断开</button>
+          <p class="pad">断开后停止运行并撤销本机授权，保留数据和登录配置。</p>
+          <div class="actions"><button class="btn" @click="disconnecting=false">取消</button><button class="btn danger" :disabled="client.busy" @click="disconnect">确认断开</button></div>
         </template>
-        <button v-else class="vs-text-action" :disabled="client.busy" @click="disconnecting=true">断开本机连接</button>
-      </div>
-      <details v-if="identityDone && connection?.configState === 'ready' && !activeFlow" class="vs-storage-details"><summary>添加资料、回复或日历权限</summary><p>仅申请勾选的权限，可能需管理员审批。授权不会自动启用代理。</p><label v-for="capability in toolChoices" :key="capability.key" class="vs-consent"><input v-model="toolCapabilities" type="checkbox" :value="capability.key" :disabled="client.busy"><span><strong>{{ capability.label }}</strong><small class="vs-field-help vs-capability-effect">{{ capability.effect }}</small></span></label><label class="vs-consent vs-gap-top"><input v-model="toolsConsent" type="checkbox" :disabled="!toolCapabilities.length || client.busy"><span>我了解上述影响，同意为当前账号申请所选权限。</span></label><button class="vs-button" type="button" :disabled="!toolsConsent || !toolCapabilities.length || client.busy" @click="authorizeTools">前往飞书授权<Icon name="external" /></button></details>
-      <div v-if="activeFlow && connection?.canOpenBrowser" class="vs-form-actions">
-        <button class="vs-button vs-primary" type="button" :disabled="client.busy" @click="client.openFeishuWindow()"><Icon name="external" />重新打开认证窗口</button>
-      </div>
-      <div v-if="connection?.scopeMissing.length" class="vs-inline-notice">部分权限未获批，登录已保留。<details><summary>查看缺失权限</summary><ul><li v-for="scope in connection.scopeMissing" :key="scope">{{ scope }}</li></ul></details></div>
-      <div v-if="!activeFlow && connection?.reason" class="vs-field-help" role="status">{{ connection.reason }}</div>
-    </template>
-    <details v-if="archivablePreparation" class="vs-storage-details">
-      <summary>归档这次未完成的本地准备</summary>
-      <p>远端结果尚未确认。归档保留恢复材料、模型配置，不撤销飞书授权。已有应用凭据时，请恢复原连接，系统可能拒绝归档。</p>
-      <p>归档后不会自动重连或授权。</p>
-      <label class="vs-consent"><input v-model="archiveConsent" type="checkbox" :disabled="!client.nativeAvailable || client.busy"><span>我同意仅归档本机这次未完成的准备。</span></label>
-      <button class="vs-button" type="button" :disabled="!archiveConsent || !client.nativeAvailable || client.busy" @click="archivePreparation">归档本次本地准备</button>
-    </details>
-    <div v-if="preparationDone || cancellableFlow" class="vs-form-actions vs-centered"><button v-if="cancellableFlow" class="vs-button" type="button" @click="client.call('connection.cancel', {})">取消本次引导</button><button class="vs-button vs-ghost" type="button" @click="close(false)">返回</button></div>
-    <p v-if="cancellableFlow" class="vs-field-help vs-connection-footnote">认证窗口不共享浏览器登录。取消仅停止引导，不会注销账号或撤销飞书授权。</p>
+        <div v-else class="actions">
+          <button class="text danger" :disabled="client.busy" @click="disconnecting=true">断开连接</button>
+          <div class="push"/>
+          <button v-if="client.feishuReady" class="btn primary" @click="manageChats">查看会话</button>
+          <button v-else class="btn primary" :disabled="client.busy" @click="start('create')">补充读取权限</button>
+        </div>
+      </template>
+      <template v-else-if="panel==='read'">
+        <div class="pad">
+          <div class="line"><Icon name="inbox"/>自动收集<em>{{client.collectionState}}</em></div>
+          <div class="line"><Icon name="messages"/>收信范围<em>{{client.globalRead?.automatic?'未排除的私聊和普通群':'按会话授权'}}</em></div>
+          <div class="line"><Icon name="clock"/>有效期<em>{{readLabel}}</em></div>
+          <p v-if="revokeRead">撤销后停止全局收信和起草，保留已收取的消息。</p>
+        </div>
+        <div class="actions">
+          <button v-if="!client.globalRead" class="btn primary" @click="read">开启收信</button>
+          <template v-else>
+            <button v-if="!revokeRead&&client.globalRead.automatic&&client.globalRead.expiresAtMs" class="btn" :disabled="client.busy" @click="updateGrant(true)">改为持续收信</button>
+            <button v-if="revokeRead" class="btn" @click="revokeRead=false">取消</button>
+            <button class="btn danger" :disabled="client.busy" @click="revokeRead?updateGrant(false):revokeRead=true">{{revokeRead?'确认撤销':'撤销收信'}}</button>
+          </template>
+        </div>
+      </template>
+      <template v-else-if="panel==='tools'">
+        <div class="pad rights">
+          <label v-for="choice in toolChoices" :key="choice.key" class="vs-consent">
+            <input v-model="toolCapabilities" type="checkbox" :value="choice.key" :disabled="client.busy"/>
+            <span>{{choice.label}}<small v-if="toolCapabilities.includes(choice.key)">{{choice.effect}}</small></span>
+          </label>
+          <p>只申请勾选的权限，不会开启自主代理。</p>
+          <label v-if="toolCapabilities.length" class="vs-consent"><input v-model="toolsConsent" type="checkbox" :disabled="client.busy"/>我同意为当前账号申请所选权限</label>
+        </div>
+        <div class="actions"><button class="btn" @click="back">返回</button><button class="btn primary" :disabled="!toolsConsent||!toolCapabilities.length||client.busy" @click="authorizeTools">前往飞书授权<Icon name="external"/></button></div>
+      </template>
+      <template v-else-if="connection">
+        <div class="pad">
+          <div class="line">当前授权到期<em>{{formatCredentialTime(connection.refresh.accessExpiresAt)}}</em></div>
+          <div class="line">续期凭据到期<em>{{formatCredentialTime(connection.refresh.expiresAt)}}</em></div>
+          <div class="line">设备密钥<em>{{connection.refresh.dpopKeyStatus||'未确认'}}</em></div>
+          <div class="line">令牌类型<em>{{connection.refresh.tokenType||'未确认'}}</em></div>
+          <div class="line">本机存储<em>{{[connection.refresh.dpopKeyProvider,connection.refresh.dpopKeySecurityLevel].filter(Boolean).join(' / ')||'未确认'}}</em></div>
+        </div>
+        <div class="actions"><button class="btn" @click="back">返回</button><button class="btn primary" :disabled="client.busy" @click="start('create')">重新授权</button></div>
+      </template>
+    </div>
   </Modal>
 </template>

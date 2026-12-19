@@ -14,12 +14,12 @@
 #vesivo-ui .vs-brand {padding-bottom:26px}
 #vesivo-ui .vs-nav-item {font-size:14px;min-height:42px;padding-inline:14px;border-radius:9px}
 #vesivo-ui .vs-nav-item svg {width:19px;height:19px}
-#vesivo-ui .vs-nav-count {font-size:12px;text-align:center;min-width:20px;background:var(--button);color:white;border-radius:7px;line-height:20px;padding:0 4px}
+#vesivo-ui .vs-nav-count {font-size:12px;text-align:center;min-width:20px;background:color-mix(in srgb,var(--blue) 10%,var(--vs-sidebar));color:var(--blue);font-weight:600;border-radius:6px;line-height:20px;padding:0 4px}
 #vesivo-ui .vs-nav-item.is-active {background:color-mix(in srgb,var(--blue) 10%,var(--vs-sidebar));color:var(--blue)}
 #vesivo-ui .vs-connection.vc-self {border:0;border-top:1px solid var(--line);border-radius:0;padding:18px 6px 20px;background:transparent;margin:12px 0 0;gap:10px}
 #vesivo-ui .vc-self strong {font-size:13px;color:var(--ink)}
 #vesivo-ui .vc-self small {font-size:11.5px;color:var(--muted)}
-#vesivo-ui .vc-self>span:last-child {min-width:0}
+#vesivo-ui .vc-self>span:nth-child(2) {min-width:0}
 #vesivo-ui .vc-self strong,#vesivo-ui .vc-self small {display:block;text-overflow:ellipsis;white-space:nowrap;overflow:hidden}
 #vesivo-ui .vc-avatar {height:var(--a);width:var(--a);flex:0 0 var(--a);border-radius:50%;overflow:hidden;display:block}
 #vesivo-ui .vc-avatar.group {border-radius:27%}

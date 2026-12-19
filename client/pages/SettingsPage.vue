@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ChoiceMenu from '../components/ChoiceMenu.vue';
 import { computed, ref, watch } from 'vue';
 import { RouterLink } from 'vue-router';
 import type { Appearance } from '../../shared/ipc';
@@ -23,8 +24,7 @@ const dialogInfo = computed(() => {
   }
 });
 
-async function saveAppearance(event: Event) {
-  const value = (event.target as HTMLSelectElement).value as Appearance;
+async function saveAppearance(value: Appearance) {
   await client.call('preferences.save', { appearance: value, defaultMarker: client.snapshot?.preferences.defaultMarker ?? false });
 }
 function openDialog(value: typeof dialog.value) { dialog.value = value; eraseAcknowledged.value = false; }
@@ -44,7 +44,7 @@ async function confirm() {
   <div class="vs-settings">
     <div class="vs-page-heading"><h1>设置</h1></div>
     <ModelSettings />
-    <section class="vs-panel vs-gap-panel"><div class="vs-detail-block"><div class="vs-row-title"><div><strong>外观</strong></div><select class="vs-input vs-appearance-select" aria-label="外观" :value="client.snapshot?.preferences.appearance ?? 'system'" :disabled="!client.snapshot || client.busy" @change="saveAppearance"><option value="system">跟随系统</option><option value="light">浅色</option><option value="dark">深色</option></select></div></div><div class="vs-detail-block"><div class="vs-row-title"><div><strong>默认显示代回复标识</strong><p>可按会话调整。</p></div><Toggle :model-value="client.snapshot?.preferences.defaultMarker ?? false" label="默认显示代回复标识" :disabled="!client.snapshot || client.busy" @update:model-value="client.call('preferences.save', { appearance: client.snapshot?.preferences.appearance ?? 'system', defaultMarker: $event })" /></div></div><div class="vs-detail-block"><div class="vs-row-title"><div><strong>人工接管</strong><p>接管后，代理停止该会话的新操作。</p></div><RouterLink to="/conversations" class="vs-button">查看会话</RouterLink></div></div></section>
+    <section class="vs-panel vs-gap-panel"><div class="vs-detail-block"><div class="vs-row-title"><div><strong>外观</strong></div><ChoiceMenu class="vs-appearance-select" label="外观" :model-value="client.snapshot?.preferences.appearance ?? 'system'" :disabled="!client.snapshot || client.busy" :options="[{value:'system',label:'跟随系统'},{value:'light',label:'浅色'},{value:'dark',label:'深色'}]" @update:model-value="saveAppearance"/></div></div><div class="vs-detail-block"><div class="vs-row-title"><div><strong>默认显示代回复标识</strong><p>可按会话调整。</p></div><Toggle :model-value="client.snapshot?.preferences.defaultMarker ?? false" label="默认显示代回复标识" :disabled="!client.snapshot || client.busy" @update:model-value="client.call('preferences.save', { appearance: client.snapshot?.preferences.appearance ?? 'system', defaultMarker: $event })" /></div></div><div class="vs-detail-block"><div class="vs-row-title"><div><strong>人工接管</strong><p>接管后，代理停止该会话的新操作。</p></div><RouterLink to="/conversations" class="vs-button">查看会话</RouterLink></div></div></section>
     <section class="vs-panel vs-gap-panel"><div class="vs-detail-head"><h2 class="vs-settings-title">数据</h2></div><div class="vs-detail-block"><div class="vs-data-counts"><div><strong>{{ client.snapshot?.data.messageCount ?? '—' }}</strong><span>消息记录</span></div><div><strong>{{ client.snapshot?.data.bodyCount ?? '—' }}</strong><span>保存正文</span></div><div><strong>{{ client.snapshot?.data.operationCount ?? '—' }}</strong><span>操作账本</span></div><div><strong>{{ client.snapshot?.data.unknownCount ?? '—' }}</strong><span>待核对结果</span></div></div><p class="vs-field-help">卸载应用会保留本机数据和凭据。清除数据不会撤回已发内容。</p><div class="vs-form-actions"><RouterLink to="/conversations" class="vs-button">查看本机消息</RouterLink><button class="vs-button" type="button" :disabled="!client.snapshot" @click="operationsOpen = true">查看操作账本</button><button class="vs-button" type="button" :disabled="client.busy || !client.snapshot" @click="openDialog('delete-bodies')"><Icon name="trash" />删除本机正文</button></div></div><div class="vs-detail-block"><div class="vs-row-title"><div><strong>清除本地配置</strong><p>暂停运行，保留消息和账本。</p></div><button class="vs-button" type="button" :disabled="client.busy || !client.snapshot" @click="openDialog('clear-config')">清除配置</button></div></div><div class="vs-detail-block"><div class="vs-row-title"><div><strong>彻底清除本机数据</strong><p>消息、配置和账本将永久删除。</p></div><button class="vs-button vs-danger" type="button" :disabled="client.busy || !client.snapshot" @click="openDialog('erase-all')">彻底清除</button></div></div></section>
   </div>
   <OperationsDialog :open="operationsOpen" @update:open="operationsOpen = $event" />

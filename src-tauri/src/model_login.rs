@@ -623,7 +623,7 @@ impl ModelStore {
                 }
                 let existing = if !p.new_account && self.active_protocol()? == "chatgpt" {
                     let fp = self.fingerprint()?.ok_or_else(expired)?;
-                    let (_, bytes) = self.read_catalog_key(&fp, None).await?;
+                    let (_, bytes) = self.read_catalog_key(&fp, None, false).await?;
                     let old: Grant = serde_json::from_slice(&bytes).map_err(|_| auth())?;
                     if !client_id(&old.client_id) {
                         return Err(auth());
@@ -803,7 +803,7 @@ mod tests {
         let fp = meta["fingerprint"].as_str().unwrap();
         assert!(
             store
-                .read_catalog_key(fp, Some(Url::parse(RESOURCE).unwrap()))
+                .read_catalog_key(fp, Some(Url::parse(RESOURCE).unwrap()), false)
                 .await
                 .is_err()
         );
@@ -818,7 +818,7 @@ mod tests {
                 })
                 .is_err()
         );
-        let (account, bytes) = store.read_catalog_key(fp, None).await.unwrap();
+        let (account, bytes) = store.read_catalog_key(fp, None, false).await.unwrap();
         let token = store.plan_token(fp, &account, &bytes).await.unwrap();
         assert_eq!(&**token, b"fixture-access");
         store.delete().unwrap();

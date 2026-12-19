@@ -41,7 +41,7 @@ function fixture(t) {
   client.snapshot = structuredClone(initial); client.connectionOpen = true;
   const Modal = { props: ['open'], emits: ['update:open'], setup: (props, { slots }) => () => props.open ? Vue.h('div', slots.default?.()) : null };
   const Icon = { setup: () => () => Vue.h('span') };
-  const component = componentScript(descriptor, { vue: Vue, 'vue-router': { useRouter: () => ({ push: async () => {} }) }, './Modal.vue': { default: Modal }, './Icon.vue': { default: Icon }, '../stores/client': { useClientStore: () => client }, '../external-state': { canCancelFeishuConnection } });
+  const component = componentScript(descriptor, { vue: Vue, './ConnectionArt.vue':{default:()=>null}, './ConversationAvatar.vue':{default:()=>null}, 'vue-router': { useRouter: () => ({ push: async () => {} }) }, './Modal.vue': { default: Modal }, './Icon.vue': { default: Icon }, '../stores/client': { useClientStore: () => client }, '../external-state': { canCancelFeishuConnection } });
   const ui = scope.run(() => component.setup({}, { expose() {} }));
   const root = node('root');
   const renderer = Vue.createRenderer({
@@ -56,7 +56,7 @@ function fixture(t) {
     remove(child) { const index = child.parent?.children.indexOf(child) ?? -1; if (index >= 0) child.parent.children.splice(index, 1); child.parent = null; },
     parentNode: target => target.parent, nextSibling: target => target.parent?.children[target.parent.children.indexOf(target) + 1] ?? null,
   });
-  const app = renderer.createApp({ components: { Modal, Icon }, setup: () => ({ ...ui }), render });
+  const app = renderer.createApp({ components: { Modal, Icon, ConnectionArt:Icon, ConversationAvatar:Icon }, setup: () => ({ ...ui }), render });
   app.config.warnHandler = message => warnings.push(message); app.mount(root);
   const button = label => descendants(root).find(target => target.kind === 'button' && text(target) === label);
   t.after(() => { app.unmount(); scope.stop(); client.dispose(); clearMocks(); if (oldWindow === undefined) delete globalThis.window; else globalThis.window = oldWindow; assert.deepEqual(warnings, []); });
@@ -76,7 +76,7 @@ test('the connection dialog never offers storage details or diagnostic reads acr
     f.client.snapshot = { ...f.initial, connection: { ...f.initial.connection, ...patch } };
     f.client.connectionOpen = true;
     await Vue.nextTick();
-    assert.match(f.text(), /准备连接/);
+    assert.match(f.text(), /飞书|恢复连接准备/);
     assert.doesNotMatch(f.text(), /存储与权限|授权窗口诊断|查看本机诊断|首次拒绝|最近拒绝/);
     assert.deepEqual(f.calls, []);
   }
@@ -86,17 +86,13 @@ test('preparation still requires explicit consent and sends only the approved re
   const f = fixture(t);
   f.client.snapshot = { ...f.initial, connection: { ...f.initial.connection, independentStorageAccepted: false, configState: 'missing' } };
   await Vue.nextTick();
-  const prepare = () => f.button('准备独立连接环境');
-  assert.match(f.text(), /允许 Vesivo 独立保存飞书配置和凭据/);
-  assert.equal(prepare().props.disabled, true);
-  await f.ui.prepare();
+  const prepare = () => f.button('前往飞书授权');
+  assert.match(f.text(), /继续即同意在本机独立保存飞书登录凭据/);
   assert.deepEqual(f.calls, []);
-  f.ui.consent.value = true;
-  await Vue.nextTick();
   assert.equal(prepare().props.disabled, false);
   f.port.respond = async () => ({ ok: true, data: { status: 'prepared' } });
   await prepare().props.onClick();
-  assert.equal(f.ui.consent.value, false);
+  assert.equal(f.ui.preparationDone.value,false,'without an owned snapshot no connection can start');
   assert.deepEqual(f.calls.map(({ method, params, expectedRevision }) => ({ method, params, expectedRevision })), [
     { method: 'connection.prepare', params: { acceptIndependentStorage: true }, expectedRevision: 7 },
   ]);

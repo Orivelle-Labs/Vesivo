@@ -3,7 +3,7 @@ import { readDeadline } from '../client/inbox.mjs';
 import { policyDeadline, digest, fail, fields, id, integer, object, text } from './schema.mjs';
 
 const categories=['style','habit','experience','knowledge'];
-const initial={enabled:false,hour:22,weekDay:0,monthDay:1,limit:5,since:0,modelFingerprint:null};
+const initial={enabled:false,scheduled:true,hour:22,weekDay:0,monthDay:1,limit:5,since:0,modelFingerprint:null};
 const terse=s=>s.trim().replace(/[。！.!，,、；;？?\s]/gu,'').toLowerCase();
 const day=at=>{const d=new Date(at);d.setHours(0,0,0,0);return d;};
 const base=(at,hour)=>{const d=day(at);d.setHours(hour);if(d.getTime()>at)d.setDate(d.getDate()-1);return d;};
@@ -21,9 +21,11 @@ export class LearningJournal {
   this.store=storage;this.db=storage.db;this.host=host;this.now=now;
   this.db.exec("CREATE TABLE IF NOT EXISTS agent_samples (sample_id TEXT PRIMARY KEY, account_key TEXT NOT NULL, chat_id TEXT NOT NULL, source TEXT NOT NULL, ref TEXT NOT NULL, related TEXT, created_ms INTEGER NOT NULL, status TEXT NOT NULL, grant_id TEXT NOT NULL, UNIQUE(account_key,chat_id,source,ref));CREATE INDEX IF NOT EXISTS sample_queue ON agent_samples(account_key,status,created_ms)");
  }
- config(account){return this.store.get('learning:'+account,initial);}
+ config(account){return {...initial,...this.store.get('learning:'+account,initial)};}
  configure(c,p){
-  fields(p,['enabled','hour','weekDay','monthDay','limit','modelFingerprint']);
+  const keys=['enabled','hour','weekDay','monthDay','limit','modelFingerprint'];
+  fields(p,[...keys,'scheduled'],keys);
+  if(Object.hasOwn(p,'scheduled')&&typeof p.scheduled!=='boolean')fail('validation','请核对定期总结设置。');
   if(typeof p.enabled!=='boolean'||!integer(p.hour,0,23)||!integer(p.weekDay,0,6)||!integer(p.monthDay,1,28)||!integer(p.limit,1,20))fail('validation','请核对周期和每日上限。');
   if(p.enabled&&(!c.verified||!c.model?.fingerprint||p.modelFingerprint!==c.model.fingerprint||!(c.model.ready??c.model.keyConfigured)))fail('permission','请先核对账号和模型。');
   if(!p.enabled&&p.modelFingerprint!==null)fail('validation','停用无需模型。');
@@ -89,7 +91,9 @@ export class LearningJournal {
    const m=this.host.listMessages(row.chat_id).find(x=>x.messageId===row.ref&&x.source==='self_unattributed'&&!x.deleted&&!x.bodyDeleted&&text(x.text));
    return m?[{sampleId:row.sample_id,chatId:row.chat_id,at:row.created_ms,text:m.text.slice(0,320)}]:[];
   });
-  return {...conf,candidates,used:this.usage(account),ready:this.db.prepare("SELECT count(*) n FROM agent_samples WHERE account_key=? AND status='ready'").get(account).n,last:this.store.get('summary:'+account)};
+  const plan=this.next(c,true);
+  return {...conf,candidates,manualCount:plan?.learning.samples.length??0,manualChatId:plan?.chatId,
+   confirmation:plan?.confirmation,used:this.usage(account),ready:this.db.prepare("SELECT count(*) n FROM agent_samples WHERE account_key=? AND status='ready'").get(account).n,last:this.store.get('summary:'+account)};
  }
  attest(account,p){
   fields(p,['sampleIds','confirm']);
@@ -144,26 +148,60 @@ export class LearningJournal {
    this.store.set('maintenance:'+account,{weekly,monthly});
   });
  }
+ // A one-time grant never changes the default or the per-chat policy. Its
+ // identity covers the exact sample references, model, grant and session.
+ manualScope(c,chatId,info){
+  const cfg=this.config(c.accountKey),chat=c.chats.find(x=>x.chatId===chatId);
+  if(!c.verified||c.paused||c.sleeping||!cfg.enabled||cfg.generation!==info.generation
+   ||cfg.modelFingerprint!==c.model?.fingerprint||cfg.modelFingerprint!==info.modelFingerprint
+   ||!chat?.selected||!chat.selectable||chat.paused||chat.readMode==='off'||chat.decision!=='allowed'
+   ||chat.expiresAtMs!=null&&chat.expiresAtMs<=this.now())return;
+  const grant=this.host.readGrants().find(g=>g.grantId===info.grantId);
+  if(!grant||grant.decision!=='allowed'||readDeadline(grant)<=this.now()||!grant.chatIds.includes(chatId))return;
+  const p=this.store.policy(c.accountKey,chatId);
+  if(p&&(!p.enabled||p.readBlocked||p.revoked||!p.modelConsent||p.source!=='owner_gui'
+   ||p.readGrantId!==info.grantId||p.chatRevision!==(chat.permissionRevision??0)))return;
+  const active=p&&this.active(p,this.now());
+  if(!active&&p&&!p.inherited)return;
+  const binding=digest({account:c.accountKey,epoch:c.epoch,chatId,rev:chat.permissionRevision??0,
+   policy:p?.policyId,version:p?.version,active:!!active,model:info.modelFingerprint,
+   generation:info.generation,grant:info.grantId,samples:info.samples});
+  return {binding,confirmation:active?undefined:binding};
+ }
  next(c,manual=false){
   const {cfg,slot:scheduled}=this.schedule(c.accountKey);
   const slot=manual?this.now():scheduled;
-  if(!cfg.enabled||cfg.modelFingerprint!==c.model?.fingerprint||slot<cfg.since)return;
+  if(!cfg.enabled||!manual&&!cfg.scheduled||cfg.modelFingerprint!==c.model?.fingerprint||slot<cfg.since)return;
   if(!manual)this.maintenance(c.accountKey);
   if(this.usage(c.accountKey)>=cfg.limit)return;
   const grants=new Map(this.host.readGrants().map(g=>[g.grantId,g]));
-  const rows=this.db.prepare("SELECT * FROM agent_samples WHERE account_key=? AND created_ms<=? AND status='ready' ORDER BY created_ms").all(c.accountKey,slot);
-  for(const chatId of new Set(rows.map(x=>x.chat_id))){
-   const p=this.store.policy(c.accountKey,chatId),g=grants.get(p?.readGrantId);
-   if(!p||!this.active(p,this.now())||g?.decision!=='allowed'||readDeadline(g)<=this.now()||!g.chatIds.includes(chatId))continue;
-   const key=manual?'learning:manual:'+randomUUID():'learning:'+digest({chatId,slot});
-   if(!manual&&this.store.tasks(c.accountKey,chatId).some(t=>t.businessKey===key))continue;
-   const batch=rows.filter(r=>r.chat_id===chatId&&r.grant_id===g.grantId&&r.created_ms>=Math.max(cfg.since,g.earliestReadSec*1000)).slice(0,10);
-   if(batch.length)return {chatId,key,learning:{manual,generation:cfg.generation,modelFingerprint:cfg.modelFingerprint,grantId:g.grantId,slot,samples:batch.map(r=>r.sample_id)}};
+  const rows=this.db.prepare("SELECT * FROM agent_samples WHERE account_key=? AND created_ms<=? AND status='ready' ORDER BY created_ms,sample_id").all(c.accountKey,slot);
+  const groups=new Map();
+  for(const row of rows){
+   const g=grants.get(row.grant_id);
+   if(g?.decision!=='allowed'||readDeadline(g)<=this.now()||!g.chatIds.includes(row.chat_id)
+    ||row.created_ms<Math.max(cfg.since,g.earliestReadSec*1000))continue;
+   const key=JSON.stringify([row.chat_id,row.grant_id]);
+   if(!groups.has(key))groups.set(key,{chatId:row.chat_id,grantId:row.grant_id,samples:[]});
+   const {samples}=groups.get(key);
+   if(samples.length<10)samples.push(row.sample_id);
+  }
+  for(const {chatId,grantId,samples} of groups.values()){
+   const learning={manual,generation:cfg.generation,modelFingerprint:cfg.modelFingerprint,grantId,slot,samples};
+   if(manual){
+    const scope=this.manualScope(c,chatId,learning);
+    if(scope)return {chatId,learning,...scope};
+    continue;
+   }
+   const p=this.store.policy(c.accountKey,chatId);
+   if(!p||grantId!==p.readGrantId||!this.active(p,this.now()))continue;
+   const key='learning:'+digest({chatId,slot});
+   if(!this.store.tasks(c.accountKey,chatId).some(t=>t.businessKey===key))return {chatId,key,learning};
   }
  }
  examples(job,p,c){
   const cfg=this.config(job.accountKey),info=job.learning;
-  if(!this.active(p,this.now())||cfg.generation!==info.generation||p.readGrantId!==info.grantId||info.modelFingerprint!==c.model?.fingerprint)fail('permission','学习范围已变更。');
+  if((info.manual?!this.manualScope(c,job.chatId,info):!this.active(p,this.now()))||cfg.generation!==info.generation||p.readGrantId!==info.grantId||info.modelFingerprint!==c.model?.fingerprint)fail('permission','学习范围已变更。');
   const known=this.host.listMessages(job.chatId).filter(m=>!m.bodyDeleted&&!m.deleted&&!m.baseline&&m.createTimeMs>=cfg.since);
   const items=[];
   for(const key of info.samples){

@@ -1,3 +1,4 @@
+import { componentScript } from './component-script-fixture.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -14,7 +15,7 @@ function node(kind, value = '') { return { kind, text: value, props: {}, childre
 function fixture(t, configState, options = {}) {
   const calls = [];
   const connection = Vue.reactive({ configState, profile: 'vesivo-owned-v1', independentStorageAccepted: true, identityState: 'unverified', assetState: 'verified', scopeMissing: [], oauthState: 'disconnected', refresh: {}, ...options.connection });
-  const client = Vue.reactive({ connectionOpen: true, selectedChats: [], nativeAvailable: true, externalProfileReady: options.externalReady !== false, get ownedFeishuProfile() { return this.externalProfileReady && connection.profile === 'vesivo-owned-v1' && connection.independentStorageAccepted; }, busy: !!options.busy, connectionLabel: '尚未连接', isPending: () => false, call: (...args) => calls.push(args) });
+  const client = Vue.reactive({ snapshot:{connection}, connectionOpen: true, selectedChats: [], nativeAvailable: true, externalProfileReady: options.externalReady !== false, get ownedFeishuProfile() { return this.externalProfileReady && connection.profile === 'vesivo-owned-v1' && connection.independentStorageAccepted; }, busy: !!options.busy, connectionLabel: '尚未连接', isPending: () => false, call: (...args) => calls.push(args) });
   const root = node('root');
   const renderer = Vue.createRenderer({
     createElement: kind => node(kind), createText: value => node('text', value), createComment: () => node('comment'),
@@ -26,17 +27,20 @@ function fixture(t, configState, options = {}) {
   });
   const Modal = { setup: (_props, { slots }) => () => Vue.h('div', slots.default?.()) };
   const Icon = { setup: () => () => Vue.h('span') };
-  const consent = Vue.ref(false);
-  const app = renderer.createApp({ components: { Modal, Icon }, setup: () => ({ client, connection, preparationDone: Vue.computed(() => client.ownedFeishuProfile && connection.assetState === 'verified'), identityDone: Vue.computed(() => client.ownedFeishuProfile && connection.identityState === 'verified'), activeFlow: false, cancellableFlow: Vue.computed(() => canCancelFeishuConnection({ connection }) && (['waiting_browser', 'polling'].includes(connection.oauthState) || connection.configState === 'preparing')), archivablePreparation: false, archiveConsent: false, archivePreparation() {}, configLabels: {}, oauthLabels: {}, toolChoices: [], toolCapabilities: [], toolsConsent: false, consent, close() {}, prepare() { if (consent.value && client.externalProfileReady) client.call('connection.prepare', { acceptIndependentStorage: true }); }, manageChats() {}, authorizeTools() {}, formatCredentialTime() {} }), render });
+  const component = componentScript(descriptor, { vue: Vue, 'vue-router': { useRouter: () => ({ push: async () => {} }) },
+    './ConnectionArt.vue': {default:Icon}, './ConversationAvatar.vue':{default:Icon}, './Modal.vue': {default:Modal}, './Icon.vue': {default:Icon},
+    '../stores/client': {useClientStore:()=>client}, '../external-state': {canCancelFeishuConnection} });
+  const app = renderer.createApp({ components: { Modal, Icon, ConnectionArt:Icon, ConversationAvatar:Icon },
+    setup: () => ({...component.setup({}, {expose(){}})}), render });
   app.mount(root); t.after(() => app.unmount());
-  return { calls, connection, client, consent, text: () => text(root), buttons: () => descendants(root).filter(target => target.kind === 'button') };
+  return { calls, connection, client, text: () => text(root), buttons: () => descendants(root).filter(target => target.kind === 'button') };
 }
 
 test('a new configuration offers first connection as the primary action and makes no automatic connection call', t => {
   const f = fixture(t, 'missing');
   assert.deepEqual(f.calls, []);
-  const first = f.buttons().find(button => text(button).startsWith('首次连接'));
-  assert.ok(first.props.class.includes('vs-primary'));
+  const first = f.buttons().find(button => text(button).startsWith('前往飞书授权'));
+  assert.ok(first.props.class.includes('primary'));
   assert.ok(!f.buttons().some(button => /恢复以前/.test(text(button))));
   first.props.onClick();
   assert.deepEqual(f.calls, [['connection.start', { mode: 'create' }]]);
@@ -46,9 +50,9 @@ test('pending local save and recovery states expose only the existing-attempt re
   for (const state of ['remote_created_local_pending', 'recovery_required']) {
     const f = fixture(t, state);
     assert.deepEqual(f.calls, []);
-    assert.ok(!f.buttons().some(button => /首次连接|重新授权/.test(text(button))));
-    const restore = f.buttons().find(button => text(button) === '恢复本次独立连接准备');
-    assert.ok(restore.props.class.includes('vs-primary'));
+    assert.ok(!f.buttons().some(button => /前往飞书授权|重新授权/.test(text(button))));
+    const restore = f.buttons().find(button => text(button) === '恢复本次连接');
+    assert.ok(restore.props.class.includes('primary'));
     restore.props.onClick();
     assert.deepEqual(f.calls, [['connection.start', { mode: 'restore' }]]);
   }
@@ -56,9 +60,9 @@ test('pending local save and recovery states expose only the existing-attempt re
 
 test('first connection retains the native asset and busy barriers across live state changes', async t => {
   const f = fixture(t, 'missing', { connection: { assetState: 'blocked' } });
-  const first = () => f.buttons().find(button => text(button).startsWith('首次连接'));
-  assert.equal(first(), undefined);
-  assert.equal(f.buttons().find(button => text(button) === '准备独立连接环境').props.disabled, true);
+  const first = () => f.buttons().find(button => text(button).startsWith('前往飞书授权'));
+  assert.equal(first().props.disabled,true);
+  first().props.onClick();assert.deepEqual(f.calls,[]);
   f.connection.assetState = 'verified'; await Vue.nextTick();
   assert.equal(first().props.disabled, false);
   f.client.busy = true; await Vue.nextTick();
@@ -71,8 +75,8 @@ test('legacy shared state has no restore action and independent preparation cann
   assert.deepEqual(f.calls, []);
   assert.match(f.text(), /旧共享接入不会自动恢复/);
   assert.ok(!f.buttons().some(button => /恢复|重新授权|首次连接/.test(text(button))));
-  f.consent.value = true; await Vue.nextTick();
-  const prepare = () => f.buttons().find(button => text(button) === '准备独立连接环境');
+  assert.match(f.text(),/继续即同意在本机独立保存飞书登录凭据/);
+  const prepare = () => f.buttons().find(button => text(button) === '前往飞书授权');
   assert.equal(prepare().props.disabled, true);
   f.client.externalProfileReady = true; await Vue.nextTick();
   assert.equal(prepare().props.disabled, false);
@@ -83,10 +87,10 @@ test('legacy shared state has no restore action and independent preparation cann
 test('blocked protection still renders local cancel for the current owned flow and hides it for legacy state', async t => {
   const f = fixture(t, 'preparing', { externalReady: false, connection: { oauthState: 'waiting_browser', sessionId: 'fixture-session' } });
   assert.deepEqual(f.calls, []);
-  const cancel = f.buttons().find(button => text(button) === '取消本次引导');
+  const cancel = f.buttons().find(button => text(button) === '取消连接');
   assert.ok(cancel); assert.ok(!f.buttons().some(button => /打开独立认证窗口|核对授权结果/.test(text(button))));
   cancel.props.onClick(); assert.deepEqual(f.calls, [['connection.cancel', {}]]);
   f.connection.profile = 'reconnect-required'; await Vue.nextTick();
-  assert.ok(!f.buttons().some(button => text(button) === '取消本次引导'));
+  assert.ok(!f.buttons().some(button => text(button) === '取消连接'));
   assert.equal(f.calls.length, 1);
 });

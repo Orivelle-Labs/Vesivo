@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ChoiceMenu from '../components/ChoiceMenu.vue';
 import { computed, reactive, watch } from 'vue';
 import type { ReplySettings } from '../../shared/agent';
 import { useClientStore } from '../stores/client';
@@ -43,19 +44,12 @@ async function start() {
 <template>
   <Modal v-if="mode==='agent'" :open="true" title="自主代理" @update:open="close">
     <form class="vo-agent" @submit.prevent="save">
-      <label>回复范围
-        <select class="vs-input" aria-label="回复范围" v-model="settings.scope">
-          <option value="both">私聊和群内 @我</option>
-          <option value="direct">仅私聊</option>
-          <option value="mentioned">仅群内 @我</option>
-        </select>
-      </label>
-      <label>发送方式
-        <select class="vs-input" aria-label="发送方式" v-model="settings.delivery">
-          <option value="review">逐条确认</option>
-          <option value="auto">自动发送</option>
-        </select>
-      </label>
+      <div class="vo-preference"><label for="reply-scope">回复范围</label>
+        <ChoiceMenu id="reply-scope" v-model="settings.scope" label="回复范围" icon="messages" :options="[{value:'both',label:'私聊和群内 @我'},{value:'direct',label:'仅私聊'},{value:'mentioned',label:'仅群内 @我'}]"/>
+      </div>
+      <div class="vo-preference"><label for="reply-delivery">发送方式</label>
+        <ChoiceMenu id="reply-delivery" v-model="settings.delivery" label="发送方式" icon="send" :options="[{value:'review',label:'逐条确认'},{value:'auto',label:'自动发送'}]"/>
+      </div>
       <p v-if="settings.delivery==='auto'" class="vs-field-help">仅自动回复范围内的新消息。已有草稿仍需确认。</p>
       <p v-if="client.error" class="vs-inline-notice" role="alert">{{ client.error }}</p>
       <div class="vs-form-actions">

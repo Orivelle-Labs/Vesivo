@@ -60,7 +60,7 @@ function fixture(t, saved = api()) {
   };
   const initial = structuredClone(client.snapshot), Icon = { setup: () => () => Vue.h('span') };
   const Modal = { props: ['open'], setup: (props, { slots }) => () => props.open ? Vue.h('div', slots.default?.()) : null };
-  const component = componentScript(descriptor, { vue: Vue, './Icon.vue': { default: Icon }, './Modal.vue': { default: Modal },
+  const component = componentScript(descriptor, { vue: Vue, '../components/ChoiceMenu.vue':{default:Icon}, './Icon.vue': { default: Icon }, './Modal.vue': { default: Modal },
     '../agent': { dateLabel: () => '合成日期' }, '../model-state': model, '../model-login': { createModelLoginFlow }, '../stores/client': { useClientStore: () => client } });
   let ui;
   const root = node('root'), renderer = Vue.createRenderer({
@@ -74,7 +74,7 @@ function fixture(t, saved = api()) {
     remove(child) { const index = child.parent?.children.indexOf(child) ?? -1; if (index >= 0) child.parent.children.splice(index, 1); child.parent = null; },
     parentNode: target => target.parent, nextSibling: target => target.parent?.children[target.parent.children.indexOf(target) + 1] ?? null,
   });
-  const app = renderer.createApp({ components: { Icon, Modal }, setup(props, context) { ui = component.setup(props, context); return { ...ui }; }, render });
+  const app = renderer.createApp({ components: { Icon, Modal, ChoiceMenu: Icon }, setup(props, context) { ui = component.setup(props, context); return { ...ui }; }, render });
   app.config.warnHandler = message => warnings.push(message); app.mount(root);
   const find = predicate => { const target = descendants(root).find(predicate); assert.ok(target, 'rendered control exists'); return target; };
   const button = label => find(target => target.kind === 'button' && text(target) === label);
@@ -222,15 +222,16 @@ test('periodic catalog refresh uses the bound saved fingerprint, never drafts or
   await advance(interval-1); assert.deepEqual(f.calls,[]);
   await advance(1); assert.equal(f.calls.length,1);
   assert.doesNotMatch(f.text(),/默认模型|测试通过/);
-  assert.deepEqual(f.calls[0].params,{endpoint:api().endpoint,modelFingerprint:fingerprint});
+  assert.deepEqual(f.calls[0].params,{endpoint:api().endpoint,modelFingerprint:fingerprint,background:true});
   await f.edit('model-key','');await f.click('测试连接');await f.settle();
   assert.match(f.text(),/测试通过 · 2 个模型/);
-  ui.choose('reply','new');models.push('another');await advance(interval);
+  ui.setModel('reply','new');models.push('another');await advance(interval);
   assert.equal(ui.routes.value.reply,'new');assert.match(f.text(),/测试通过 · 3 个模型/);
   f.port.respond=async()=>({ok:false,error:{kind:'network',message:'background error'}});
   client.error='other error';await advance(interval);
   assert.equal(client.error,'other error');assert.match(f.text(),/测试通过 · 3 个模型/);
   assert.deepEqual(f.calls.map(r=>r.method),Array(4).fill('model.list'));
+  assert.deepEqual(f.calls.map(c=>c.params.background),[true,undefined,true,true]);
   assert.ok(!JSON.stringify(f.calls).includes(secret));
   let finish;f.port.respond=()=>new Promise(resolve=>{finish=resolve});await advance(interval);
   client.snapshot={...client.snapshot,model:null};

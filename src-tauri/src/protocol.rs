@@ -219,6 +219,8 @@ pub(crate) struct ModelCredentialCancel {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ModelList {
+    #[serde(default)]
+    pub background: bool,
     pub endpoint: Option<String>,
     pub api_key: Option<String>,
     pub model_fingerprint: Option<String>,
@@ -332,7 +334,12 @@ fn wiki_source(source: &str) -> bool {
 fn validate_agent(method: &str, p: &Value) -> NativeResult<()> {
     match method {
         "agent.learnNow" => {
-            fields(p, &["modelFingerprint"])?;
+            if let Some(token) = p.get("confirmation") {
+                fields(p, &["modelFingerprint", "confirmation"])?;
+                ensure(token.as_str().is_some_and(|s| s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit())))?;
+            } else {
+                fields(p, &["modelFingerprint"])?;
+            }
             ensure(
                 p["modelFingerprint"]
                     .as_str()
@@ -340,7 +347,12 @@ fn validate_agent(method: &str, p: &Value) -> NativeResult<()> {
             )?;
         }
         "agent.learning" => {
-            fields(p, &["enabled","hour","weekDay","monthDay","limit","modelFingerprint"])?;
+            if let Some(scheduled) = p.get("scheduled") {
+                fields(p, &["enabled","scheduled","hour","weekDay","monthDay","limit","modelFingerprint"])?;
+                ensure(scheduled.is_boolean())?;
+            } else {
+                fields(p, &["enabled","hour","weekDay","monthDay","limit","modelFingerprint"])?;
+            }
             ensure(p["enabled"].is_boolean()
                 && p["hour"].as_u64().is_some_and(|n| n < 24)
                 && p["weekDay"].as_u64().is_some_and(|n| n < 7)
@@ -784,6 +796,9 @@ pub fn validate_request(r: &ProductRequest) -> NativeResult<()> {
         "model.list" => {
             ensure(r.params.is_object())?;
             let p: ModelList = decode(&r.params)?;
+            if p.background {
+                ensure(p.endpoint.is_some() && p.model_fingerprint.is_some())?;
+            }
             ensure(
                 match (&p.endpoint, &p.api_key, &p.model_fingerprint, &p.attempt_id) {
                     (Some(e), Some(k), None, None) => {
@@ -941,6 +956,12 @@ mod tests {
         }
         let good = json!({"endpoint":"https://fixture.invalid/v1","apiKey":"only-a-fixture"});
         assert!(validate_request(&request("model.list", good.clone())).is_ok());
+        let mut bg = json!({"background":true, "modelFingerprint":"a".repeat(64)});
+        assert!(validate_request(&request("model.list", bg.clone())).is_err());
+        bg["endpoint"] = good["endpoint"].clone();
+        assert!(validate_request(&request("model.list", bg.clone())).is_ok());
+        bg["apiKey"] = good["apiKey"].clone();
+        assert!(validate_request(&request("model.list", bg)).is_err());
         for extra in ["url", "modelFingerprint", "attemptId", "args", "token"] {
             let mut bad = good.clone();
             bad[extra] = json!("fake");

@@ -50,16 +50,29 @@ try {
     };
     globalThis.isTauri = true;
     globalThis.__vesivoFixtureCalls = [];
-    let callback = 0;
+    const callbacks=[], listeners={};
+    globalThis.setAsset = assetState => {
+      snapshot.connection.assetState = assetState;
+      snapshot.revision++;
+      listeners['vesivo://state']({payload: structuredClone(snapshot)});
+    };
     globalThis.__TAURI_INTERNALS__ = {
-      transformCallback: () => ++callback,
+      transformCallback: fn => callbacks.push(fn)-1,
       invoke: async (command, args) => {
-        if (command === 'plugin:event|listen') return 1;
+        if (command === 'plugin:event|listen') { listeners[args.event]=callbacks[args.handler];return args.handler; }
         if (command === 'plugin:event|unlisten') return;
         if (command !== 'vesivo_call') throw Error('Synthetic IPC command refused');
         globalThis.__vesivoFixtureCalls.push(args.request);
+        if (args.request.method==='model.list') {
+          const models=['gpt-6-luna','gpt-6','gpt-5.4','gpt-5.4-mini','gpt-5.3-codex','gpt-5.2','other'].map(id=>({id,name:id}));
+          return {requestId:args.request.requestId,revision:snapshot.revision,ok:true,data:{manual:false,models}};
+        }
         if (args.request.method === 'connection.prepare' && args.request.params.acceptIndependentStorage === true) {
           snapshot.connection.independentStorageAccepted = true;
+          snapshot.revision++;
+        }
+        if (args.request.method === 'connection.start') {
+          Object.assign(snapshot.connection, { configState:'preparing',oauthState:'waiting_browser',sessionId:'synthetic',canOpenBrowser:true });
           snapshot.revision++;
         }
         return { requestId: args.request.requestId, revision: snapshot.revision, ok: true, data: structuredClone(snapshot) };
@@ -71,7 +84,7 @@ try {
   page.on('pageerror', error => pageErrors.push(error.message));
   const capture = async name => {
     const path = join(out, 'screenshots', name + '.png');
-    await page.screenshot({ path });
+    await page.mouse.move(0,0);await page.screenshot({ path,animations:'disabled' });
     screenshots.push({ path: 'evidence/phase4/ui/screenshots/' + name + '.png', sha256: createHash('sha256').update(readFileSync(path)).digest('hex') });
   };
   await page.goto(origin + '/');
@@ -95,8 +108,13 @@ try {
     await capture('overview-light');
     await page.getByRole('button', { name: '开始连接' }).click();
     const connection = page.getByRole('dialog');
-    const consent = connection.getByRole('checkbox', { name: /允许 Vesivo 独立保存飞书配置和凭据/ });
-    const prepare = connection.getByRole('button', { name: '准备独立连接环境' });
+    const prepare = connection.getByRole('button', { name: '前往飞书授权' });
+    assert.equal(await connection.getByRole('checkbox').count(),0);
+    assert.match(await connection.innerText(),/继续即同意在本机独立保存飞书登录凭据/);
+    const asset=async state=>{
+      await page.evaluate(s => globalThis.setAsset(s),state);
+      await prepare.evaluate(async el=>{getComputedStyle(el).color;await Promise.all(el.getAnimations().map(a=>a.finished));});
+    };
     const colors = () => prepare.evaluate(button => {
       const { backgroundColor, color, opacity } = getComputedStyle(button);
       return { backgroundColor, color, opacity };
@@ -106,37 +124,37 @@ try {
       await page.emulateMedia({ colorScheme: theme });
       await page.waitForFunction(value => document.documentElement.dataset.vsTheme === value, theme);
       await page.mouse.move(0, 0);
-      assert.equal(await consent.isChecked(), false);
+      await asset('blocked');
       assert.equal(await prepare.isDisabled(), true);
       const disabled = await colors();
       assert.notEqual(disabled.backgroundColor, await connection.evaluate(dialog => getComputedStyle(dialog).backgroundColor));
       assert.notEqual(disabled.backgroundColor, 'rgba(0, 0, 0, 0)');
       await prepare.hover();
       assert.deepEqual(await colors(), disabled, theme + ' disabled button must retain its colors on hover');
-      await consent.check();
+      await page.mouse.move(0,0); await asset('verified');
       assert.equal(await prepare.isEnabled(), true);
       const enabled = await colors();
-      assert.ok(Number(enabled.opacity) > Number(disabled.opacity));
+      assert.notEqual(enabled.backgroundColor,disabled.backgroundColor); assert.equal(Number(enabled.opacity),1);
       await prepare.hover();
+      await prepare.evaluate(async el=>{await Promise.all(el.getAnimations().map(a=>a.finished));});
       assert.notEqual((await colors()).backgroundColor, enabled.backgroundColor);
-      await consent.uncheck();
+      await asset('blocked');
       assert.equal(await prepare.isDisabled(), true);
     }
     await page.emulateMedia({ colorScheme: 'light' });
     await page.waitForFunction(() => document.documentElement.dataset.vsTheme === 'light');
     assert.doesNotMatch(await connection.textContent(), /存储与权限|授权窗口诊断|查看本机诊断/);
     assert.deepEqual(await page.evaluate(() => globalThis.__vesivoFixtureCalls.map(request => request.method)), ['snapshot']);
+    await asset('verified');
+    assert.match(await prepare.getAttribute('class'), /primary/);
+    assert.equal((await connection.boundingBox()).width,452);
     await capture('connection-consent-light');
-    await consent.check();
     await prepare.click();
-    const first = page.getByRole('button', { name: '首次连接并授权' });
-    await first.waitFor();
+    await connection.getByRole('button',{name:'重新打开授权窗口'}).waitFor();
     assert.doesNotMatch(await connection.textContent(), /授权窗口诊断|查看本机诊断/);
-    assert.equal(await page.locator('.vs-dialog-step.done small').first().innerText(), '独立环境已就绪');
-    assert.match(await first.getAttribute('class'), /vs-primary/);
+    assert.equal(await connection.locator('.wait .horizon').count(),1);
     await capture('connection-light');
-    await first.click();
-    assert.deepEqual(await page.evaluate(() => globalThis.__vesivoFixtureCalls.map(({ method, params }) => ({ method, params }))), [{ method: 'snapshot', params: {} }, { method: 'connection.prepare', params: { acceptIndependentStorage: true } }, { method: 'connection.start', params: { mode: 'create' } }]);
+    assert.deepEqual(await page.evaluate(() => globalThis.__vesivoFixtureCalls.map(({ method, params }) => ({ method, params }))), [{ method: 'snapshot', params: {} }, { method: 'connection.prepare', params: { acceptIndependentStorage: true } }, { method: 'connection.start', params: { mode: 'create' } }, {method:'connection.openBrowser',params:{}}]);
     await page.getByRole('button', { name: '关闭', exact: true }).click();
     await page.getByRole('link', { name: '设置', exact: true }).click();
   }
@@ -151,8 +169,39 @@ try {
   await page.waitForFunction(() => document.documentElement.dataset.vsTheme === 'dark');
   assert.equal(await page.locator('#vesivo-ui').evaluate(element => getComputedStyle(element).getPropertyValue('--vs-accent').trim()), '#97a9bb');
   await capture('settings-dark');
+  await page.emulateMedia({colorScheme:'light'});
+  await page.locator('#model-endpoint').fill('https://fixture.invalid/v1');
+  await page.locator('#model-key').fill('synthetic');
+  const model=page.getByRole('combobox',{name:'定期学习'});
+  assert.equal(await model.count(),0);
+  await page.getByRole('button',{name:'测试连接'}).click();
+  await model.click();
+  const search=page.getByRole('textbox',{name:'搜索模型'});
+  await search.fill('gpt');
+  const options=page.getByRole('option');
+  assert.equal(await options.count(),6);
+  await search.press('Enter');
+  assert.equal(await model.innerText(),'gpt-6-luna');
+  await model.click();await search.fill('gpt');
+  const list=page.getByRole('listbox');
+  await list.getByRole('option',{selected:true}).waitFor();
+  assert.equal(await list.getByRole('option',{selected:true}).innerText(),'gpt-6-luna');
+  const popup=await page.locator('.vs-choice-popup').boundingBox();
+  assert.ok(popup.y>=0&&popup.y+popup.height<=900);
+  const icon=await page.locator('.vs-choice-popup .finder svg').boundingBox();
+  const input=await search.boundingBox();
+  assert.ok(icon.x+icon.width<input.x&&Math.abs(icon.y+icon.height/2-input.y-input.height/2)<1);
+  await capture('model-menu');
+  await search.press('ArrowDown');await search.press('Enter');
+  assert.equal(await model.innerText(),'gpt-6');
+  await model.click();await search.fill('absent');
+  assert.equal(await options.count(),0);await search.press('Escape');
+  assert.ok(!await list.isVisible());
+  assert.equal(await model.innerText(),'gpt-6');
+  assert.equal(await page.locator('select').count(),0);
+  assert.deepEqual(await page.evaluate(()=>globalThis.__vesivoFixtureCalls.map(x=>x.method)),['snapshot','connection.prepare','connection.start','connection.openBrowser','connection.cancel','model.list']);
   assert.deepEqual(pageErrors, []);
-  const report = { schemaVersion: 1, evidenceType: 'offline_browser', scope: 'first_use_and_settings', passed: true, recordedAt: new Date().toISOString(), productVersion: release.version, buildNumber: release.buildNumber, architecture: process.arch, viewport: { width: 1248, height: 900 }, layout, settingsGeometry: geometry, settingsSourceSha256: hashFile('client/pages/SettingsPage.vue'), calls: { syntheticSnapshot: 1, syntheticConnectionPrepare: 1, syntheticConnectionStart: 1, realNative: 0, realFeishu: 0, realModel: 0, keychain: 0 }, boundary: 'Production frontend bytes with in-memory synthetic IPC; existing Chrome in a project-owned isolated profile. Does not prove native WebView, signed installation, notarization, first real connection, minimum macOS or sleep/wake.', screenshots };
+  const report = { schemaVersion: 1, evidenceType: 'offline_browser', scope: 'first_use_and_settings', passed: true, recordedAt: new Date().toISOString(), productVersion: release.version, buildNumber: release.buildNumber, architecture: process.arch, viewport: { width: 1248, height: 900 }, layout, settingsGeometry: geometry, settingsSourceSha256: hashFile('client/pages/SettingsPage.vue'), calls: { syntheticSnapshot: 1, syntheticConnectionPrepare: 1, syntheticConnectionStart: 1, syntheticOpenBrowser: 1, syntheticCancel: 1, syntheticModelList: 1, realNative: 0, realFeishu: 0, realModel: 0, keychain: 0 }, boundary: 'Production frontend bytes with in-memory synthetic IPC; existing Chrome in a project-owned isolated profile. Does not prove native WebView, signed installation, notarization, first real connection, minimum macOS or sleep/wake.', screenshots };
   writeFileSync(join(out, 'browser-acceptance.json'), JSON.stringify(report, null, 2) + '\n');
   console.log(JSON.stringify({ passed: true, layout, screenshots: screenshots.length, realCalls: 0 }));
 } catch (error) {
