@@ -1,0 +1,36 @@
+name: macOS arm64 Self-Signed Package
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: vesivo-macos-self-signed
+  cancel-in-progress: false
+jobs:
+  package:
+    name: Build and self-sign macOS arm64
+    if: github.repository == 'Orivelle-Labs/Vesivo' && github.ref == 'refs/heads/main'
+    runs-on: macos-15
+    environment: codesign
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: ./.github/actions/prepare-native
+        with:
+          validate: 'false'
+      - name: Sign nested tools, verify the application and mount the final DMG
+        env:
+          CODESIGN_CERTIFICATE_P12_BASE64: ${{ secrets.CODESIGN_CERTIFICATE_P12_BASE64 }}
+          CODESIGN_CERTIFICATE_PASSWORD: ${{ secrets.CODESIGN_CERTIFICATE_PASSWORD }}
+        run: node tools/phase4/self-signed-release.mjs candidate --run ci --allow-temporary-keychain yes
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: vesivo-macos-arm64-self-signed
+          path: .local/phase4-self-signed/ci/*-arm64-self-signed.dmg
+          include-hidden-files: true
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7

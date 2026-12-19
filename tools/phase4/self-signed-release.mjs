@@ -1,5 +1,7 @@
-import { versionedMetadata, stageBuild } from '../version.mjs';
-/** Owner-selected self-signed distribution. No Apple submission, trust import or updater. */
+import { githubIdentity } from '../github/signing.mjs';
+import { updaterPublicKey } from '../github/release.mjs';
+import { resolveVersion, versionedMetadata, stageBuild } from '../version.mjs';
+/** Owner-selected self-signed distribution. No Apple submission or system trust changes. */
 import {mkdirSync,mkdtempSync,existsSync,readFileSync,writeFileSync,renameSync,cpSync,unlinkSync,symlinkSync,lstatSync,readdirSync,readlinkSync} from 'node:fs';
 import {join,resolve,relative} from 'node:path';import {pathToFileURL} from 'node:url';import {spawnSync} from 'node:child_process';import {randomUUID} from 'node:crypto';
 import {ROOT,hash,readJSON,releaseConfig,pinnedSelfSignedCertificate,readPlist,createManifest,inspectApp,verifySignature} from './integrity.mjs';
@@ -35,10 +37,17 @@ export function createSigningRun(name,root=ROOT) {
  return dir;
 }
 export async function main(args=process.argv.slice(2)) {
- const o=parse(args);if(o.command==='plan'){console.log(JSON.stringify(selfSignedPlan(),null,2));return;}
+ const o=parse(args);
+ const github=githubIdentity(process.env,o.command);
+ const updater=process.env.VESIVO_RELEASE_UPDATER_PUBLIC_KEY;
+ if (updater || process.env.VESIVO_RELEASE_TAG) {
+   must((github || (o.identity && !process.env.GITHUB_ACTIONS)) && o.command==='candidate' && process.env.VESIVO_RELEASE_TAG && resolveVersion().tag===process.env.VESIVO_RELEASE_TAG,'Update channel requires the exact release tag');
+   updaterPublicKey(updater);
+ }
+ if(o.command==='plan'){console.log(JSON.stringify(selfSignedPlan(),null,2));return;}
  if(o.command==='preflight'){console.log(JSON.stringify({ok:true,release:preflight(),keychainImported:false,notarized:false}));return;}
  must(['probe','candidate'].includes(o.command),'Use plan, probe or candidate');must(o['allow-temporary-keychain']==='yes','Permission for the concrete temporary keychain/search-list impact is required');
- must(/^[a-z0-9][a-z0-9-]{0,63}$/.test(o.run??''),'A new project run name is required');must(o.identity,'An owner Downloads signing-material reference is required');
+ must(/^[a-z0-9][a-z0-9-]{0,63}$/.test(o.run??''),'A new project run name is required');must(github?!o.identity:!!o.identity,'Expected one signing identity source');
  const c=preflight(),sourceCommit=git(['rev-parse','HEAD']);assertSourceUnchanged(sourceCommit);
  const dir=createSigningRun(o.run);
  const state={schemaVersion:1,scopeId:'phase4-self-signed-20261125',status:'preparing',command:o.command,sourceCommit,sourceTree:git(['rev-parse','HEAD^{tree}']),steps:[],signing:pinnedSelfSignedCertificate(),notarization:{required:false,performed:false},actualModelCalls:0,publiclyReleased:false},save=()=>json(join(dir,'state.json'),state);
@@ -46,7 +55,7 @@ export async function main(args=process.argv.slice(2)) {
  const execute=(label,bin,argv,{acceptNonzero=false,input,commandEnv=env,cwd=ROOT,timeout,privateUmask=false}={})=>{let result;const oldUmask=privateUmask?process.umask(0o077):null;try{result=spawnSync(bin,argv,{cwd,env:commandEnv,input,timeout,encoding:'utf8',maxBuffer:64*1024*1024});}finally{if(oldUmask!==null)process.umask(oldUmask);}const log=join(dir,`${state.steps.length+1}-${label}-${randomUUID()}.log`);writeFileSync(log,(result.stdout??'')+(result.stderr??''),{mode:0o600,flag:'wx'});state.steps.push({label,exitCode:result.status,log:relative(dir,log),at:new Date().toISOString()});save();if(!acceptNonzero)must(result.status===0,`${label} failed; first evidence retained`);return result;};
  save();let draft;
  try {
-  const transaction=await withSigningKeychain({identityDirectory:o.identity,runDirectory:dir,allowTemporaryKeychain:true,onEvent:event=>{state.steps.push({label:event.label,exitCode:event.exitCode,at:event.at});save();}},async({keychain,signing})=>{
+  const transaction=await withSigningKeychain({identityDirectory:o.identity,github,runDirectory:dir,allowTemporaryKeychain:true,onEvent:event=>{state.steps.push({label:event.label,exitCode:event.exitCode,at:event.at});save();}},async({keychain,signing})=>{
    const sign=(path,identifier,entitlements,runtime=true)=>execute('sign-'+identifier,'/usr/bin/codesign',selfSignedArguments(signing,keychain,identifier,path,{entitlements,runtime}));
    const check=(path,identifier,entitlements,runtime=true)=>{const proof=verifySignature(path,{...signing,identifier,entitlements,runtime});must(proof.ok,proof.errors.join('; '));return proof;};
    const probe=join(dir,'signer-probe'),probeSource=join(dir,'signer-probe.c');writeFileSync(probeSource,'int main(void) { return 0; }\n');execute('compile-signer-probe','/usr/bin/clang',['-arch','arm64','-mmacosx-version-min=15.0',probeSource,'-o',probe]);sign(probe,c.bundleIdentifier+'.signer-probe',join(ROOT,'src-tauri/entitlements/main.plist'));const probeProof=check(probe,c.bundleIdentifier+'.signer-probe',{});execute('run-signer-probe',probe,[]);
@@ -59,7 +68,7 @@ export async function main(args=process.argv.slice(2)) {
    const isolated=(label,runtime,argv)=>execute(label,'/usr/bin/sandbox-exec',['-p',plan.sandbox,runtime.binary,...argv],{commandEnv:runtime.environment,cwd:runtime.cwd,timeout:20000,privateUmask:true});
    isolated('signed-node-v8-sqlite',plan.node,['--input-type=module','--eval',"import {DatabaseSync} from 'node:sqlite'; const db=new DatabaseSync(':memory:'); db.exec('CREATE TABLE probe(n INTEGER)'); let n=0; const f=new Function('x','return x+1'); for(let i=0;i<100000;i++)n=f(n); if(n!==100000)process.exit(2);db.close(); console.log(JSON.stringify({node:process.version,v8:true,sqlite:true,iterations:n}));"]);
    const cli=isolated('signed-cli-version',plan.cli,['--version']);must(/1\.0\.100/.test(cli.stdout??''),'Signed CLI fixed version probe failed');
-   const source=stageBuild(ROOT,dir,{...c,sourceCommit});
+   const source=stageBuild(ROOT,dir,{...c,sourceCommit},updater);
    execute('compile-pinned-self-signed-app',process.execPath,[join(ROOT,'node_modules/@tauri-apps/cli/tauri.js'),'build','--config',join(ROOT,'config/release-build.json'),'--bundles','app','--no-sign','--ci','--','--locked','--offline'],{cwd:source});assertSourceUnchanged(sourceCommit);
    const app=join(dir,'Vesivo.app');cpSync(join(ROOT,'.local/target/release/bundle/macos/Vesivo.app'),app,{recursive:true,errorOnExist:true,force:false});execute('prepare-notices',process.execPath,[join(ROOT,'tools/phase4/notices.mjs'),'--out',join(app,'Contents/Resources/THIRD-PARTY-NOTICES.txt')]);cpSync(join(ROOT,'docs/phase4/user/guide.md'),join(app,'Contents/Resources/Vesivo-Guide.md'));
    const supplementHashes=Object.fromEntries(['Contents/Resources/THIRD-PARTY-NOTICES.txt','Contents/Resources/Vesivo-Guide.md'].map(path=>[path,hash(readFileSync(join(app,path)))]));sign(app,c.bundleIdentifier,join(ROOT,'src-tauri/entitlements/main.plist'));
@@ -74,7 +83,7 @@ export async function main(args=process.argv.slice(2)) {
    finally{if(mounted)execute('detach-final-dmg','/usr/bin/hdiutil',['detach',mount]);}
    assertFileDigest(dmg,dmgSha256);assertSourceUnchanged(sourceCommit);
    const appAssessment=execute('gatekeeper-observation','/usr/sbin/spctl',['--assess','--type','execute','--verbose=4',app],{acceptNonzero:true});
-   return{schemaVersion:1,phase:4,scopeId:'phase4-self-signed-20261125',status:'self_signed_sealed_acceptance_pending',readyForPublicDistribution:false,sourceCommit,sourceTree:state.sourceTree,version:c.version,buildNumber:c.buildNumber,bundleIdentifier:c.bundleIdentifier,architecture:'arm64',minimumSystemVersion:'15.0',signing,notarization:{performed:false},manifestSha256:hash(trusted),supplementHashes,app:{path:'Vesivo.app'},appFiles:checked.files,appDirectories:[...new Set(checked.files.flatMap(file=>file.path.split('/').slice(0,-1).map((_,i)=>file.path.split('/').slice(0,i+1).join('/'))))].sort(),dmg:{path:dmgName,sha256:dmgSha256},volumeFileHashes,dmgSignature:dmgProof,containerVerified:{actual:true,appFilesSha256:hash(JSON.stringify(checked.files))},gatekeeper:{assessed:true,accepted:appAssessment.status===0,exitCode:appAssessment.status,notarizationClaimed:false},signedRuntime:{nodeV8AndSQLite:true,cliFixedVersion:true,nativeAppLaunched:false},actualModelCalls:0,publiclyReleased:false};
+   return{schemaVersion:1,phase:4,scopeId:'phase4-self-signed-20261125',status:'self_signed_sealed_acceptance_pending',updateMode:updater?'github':'manual',readyForPublicDistribution:false,sourceCommit,sourceTree:state.sourceTree,version:c.version,buildNumber:c.buildNumber,bundleIdentifier:c.bundleIdentifier,architecture:'arm64',minimumSystemVersion:'15.0',signing,notarization:{performed:false},manifestSha256:hash(trusted),supplementHashes,app:{path:'Vesivo.app'},appFiles:checked.files,appDirectories:[...new Set(checked.files.flatMap(file=>file.path.split('/').slice(0,-1).map((_,i)=>file.path.split('/').slice(0,i+1).join('/'))))].sort(),dmg:{path:dmgName,sha256:dmgSha256},volumeFileHashes,dmgSignature:dmgProof,containerVerified:{actual:true,appFilesSha256:hash(JSON.stringify(checked.files))},gatekeeper:{assessed:true,accepted:appAssessment.status===0,exitCode:appAssessment.status,notarizationClaimed:false},signedRuntime:{nodeV8AndSQLite:true,cliFixedVersion:true,nativeAppLaunched:false},actualModelCalls:0,publiclyReleased:false};
   });
   draft=transaction.result;draft.keychain=transaction.keychainEvidence;must(transaction.keychainEvidence.cleanupVerified,'Temporary signing state not cleaned up');
   // Verify again after deleting our temporary chain. The host process must have

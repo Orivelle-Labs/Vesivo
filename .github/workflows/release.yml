@@ -1,0 +1,113 @@
+name: Release Vesivo
+on:
+  push:
+    tags: ['v*.*.*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing stable tag on main to verify without publishing
+        type: string
+        required: true
+
+permissions:
+  contents: read
+concurrency:
+  group: vesivo-release
+  cancel-in-progress: false
+
+jobs:
+  source:
+    name: Verify release source
+    if: github.repository == 'Orivelle-Labs/Vesivo' && (github.event_name == 'push' || github.ref == 'refs/heads/main')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      tag: ${{ steps.source.outputs.tag }}
+      commit: ${{ steps.source.outputs.commit }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+      - name: Resolve the unique stable tag and verify main ancestry
+        id: source
+        env:
+          RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+        run: node tools/github/release.mjs source "$RELEASE_TAG"
+
+  macos:
+    name: Test, sign and package macOS arm64
+    needs: source
+    environment: codesign
+    runs-on: macos-15
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.source.outputs.commit }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: ./.github/actions/prepare-native
+      - name: Sign and verify embedded programs, application and mounted DMG
+        env:
+          VESIVO_RELEASE_TAG: ${{ needs.source.outputs.tag }}
+          VESIVO_RELEASE_UPDATER_PUBLIC_KEY: ${{ vars.VESIVO_RELEASE_UPDATER_PUBLIC_KEY }}
+          CODESIGN_CERTIFICATE_P12_BASE64: ${{ secrets.CODESIGN_CERTIFICATE_P12_BASE64 }}
+          CODESIGN_CERTIFICATE_PASSWORD: ${{ secrets.CODESIGN_CERTIFICATE_PASSWORD }}
+        run: node tools/phase4/self-signed-release.mjs candidate --run release --allow-temporary-keychain yes
+      - name: Verify archive contents and sign with the release version
+        env:
+          VESIVO_RELEASE_TAG: ${{ needs.source.outputs.tag }}
+          VESIVO_RELEASE_UPDATER_PUBLIC_KEY: ${{ vars.VESIVO_RELEASE_UPDATER_PUBLIC_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: node tools/github/package.mjs release release
+      - name: Verify the release archive with the native updater
+        env:
+          VESIVO_RELEASE_UPDATER_PUBLIC_KEY: ${{ vars.VESIVO_RELEASE_UPDATER_PUBLIC_KEY }}
+          VESIVO_RELEASE_TAG: ${{ needs.source.outputs.tag }}
+        run: |
+          set -euo pipefail
+          cargo test --locked --offline --manifest-path src-tauri/Cargo.toml --lib updates::install::tests::release_archive -- --ignored --exact | tee .local/verify-archive.log
+          grep -q 'test result: ok. 1 passed' .local/verify-archive.log
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: vesivo-release-macos
+          path: .local/github-release/
+          include-hidden-files: true
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+
+  publish:
+    name: Verify and publish GitHub Release
+    needs: [source, macos]
+    if: github.event_name == 'push'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.source.outputs.commit }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: vesivo-release-macos
+          path: .local/release-to-publish
+      - name: Verify the tag, version, signatures and draft asset digests
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VESIVO_RELEASE_COMMIT: ${{ needs.source.outputs.commit }}
+          VESIVO_RELEASE_UPDATER_PUBLIC_KEY: ${{ vars.VESIVO_RELEASE_UPDATER_PUBLIC_KEY }}
+        run: node tools/github/release.mjs publish "$GITHUB_REF_NAME" .local/release-to-publish

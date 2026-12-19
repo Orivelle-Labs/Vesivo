@@ -132,6 +132,7 @@ struct Pause {
 struct Preferences {
     appearance: String,
     default_marker: bool,
+    automatic_updates: Option<bool>,
 }
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -677,6 +678,28 @@ fn ensure(ok: bool) -> NativeResult<()> {
 pub fn validate_request(r: &ProductRequest) -> NativeResult<()> {
     ensure(valid_id(&r.request_id))?;
     match r.method.as_str() {
+        "update.check" => {
+            decode::<Empty>(&r.params)?;
+            return Ok(());
+        }
+        "update.cancel" => {
+            fields(&r.params, &["downloadId"])?;
+            return ensure(
+                r.params["downloadId"]
+                    .as_str()
+                    .is_some_and(|id| uuid::Uuid::parse_str(id).is_ok()),
+            );
+        }
+        "update.download" | "update.install" => {
+            fields(&r.params, &["version", "confirm"])?;
+            return ensure(
+                uuid::Uuid::parse_str(&r.request_id).is_ok()
+                    && r.params["confirm"] == true
+                    && r.params["version"]
+                        .as_str()
+                        .is_some_and(|s| crate::updates::version(s).is_ok()),
+            );
+        }
         "snapshot"
         | "connection.openBrowser"
         | "connection.complete"
@@ -821,7 +844,7 @@ pub fn validate_request(r: &ProductRequest) -> NativeResult<()> {
         "preferences.save" => {
             let p: Preferences = decode(&r.params)?;
             ensure(["system", "light", "dark"].contains(&p.appearance.as_str()))?;
-            let _ = p.default_marker;
+            let _ = (p.default_marker, p.automatic_updates);
         }
         "data.messages" => {
             let p: Messages = decode(&r.params)?;

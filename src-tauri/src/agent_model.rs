@@ -734,6 +734,25 @@ impl Cancel {
     }
 }
 impl ModelStore {
+    pub(crate) fn idle_for_update(&self) -> bool {
+        !self.login.pending()
+            && !self.calls.api_credential_in_flight.load(Ordering::SeqCst)
+            && !self
+                .calls
+                .credential_check_audit_in_flight
+                .load(Ordering::SeqCst)
+            && self
+                .calls
+                .active
+                .try_lock()
+                .is_ok_and(|jobs| jobs.is_empty())
+            && self.calls.credential_checks.try_lock().is_ok_and(|checks| {
+                !checks
+                    .records
+                    .values()
+                    .any(|record| matches!(record, CredentialCheckRecord::Active(_)))
+            })
+    }
     pub(crate) fn begin_credential_check(
         self: &Arc<Self>,
         id: &str,

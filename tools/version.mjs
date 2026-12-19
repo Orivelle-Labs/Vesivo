@@ -50,11 +50,16 @@ export function versionedMetadata(cwd,identity) {
   };
 }
 
-export function stageBuild(cwd,directory,expected) {
+export function stageBuild(cwd,directory,expected,updaterPublicKey) {
   const identity=resolveVersion(cwd);
   if(identity.commit!==expected.sourceCommit||identity.version!==expected.version||identity.buildNumber!==expected.buildNumber)
     throw Error('Git identity changed before packaging');
   const files=versionedMetadata(cwd,identity);
+  if(updaterPublicKey) {
+    if (!identity.tag) throw Error('Updater requires an exact release tag');
+    const config=JSON.parse(files['config/release.json']);
+    files['config/release.json']=JSON.stringify({...config,updateMode:'github',updaterPublicKey},null,2)+'\n';
+  }
   const out=join(directory,'source');
   mkdirSync(out,{mode:0o700});
   for(const path of ['client','shared','config','index.html','vite.config.ts','tsconfig.json','tools/version.mjs','tools/version.d.mts',

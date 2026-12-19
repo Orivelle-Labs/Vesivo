@@ -13,9 +13,18 @@
 | 客户端、连接和 IPC | `npm run build` 包含类型检查，再运行 `npm run test:client`。按改动核对账号切换、取消、迟到请求和持久化。 |
 | 代理、任务和记忆 | `npm run test:agent` 重点检查会话范围、发送确认、用量、接管、学习授权和中断恢复。 |
 | 原生、凭据、升级和分发 | `npm run test:release` 以及受影响的 [Rust 测试](../development/build-and-release.md#本地开发)。系统钥匙串、实际签名、安装和物理睡眠另行实测。 |
+| GitHub Actions 与应用内更新 | `npm run test:all` 包含发布脚本、工作进程和界面回归。`npm run build` 后运行 `node test/github/browser-updates.mjs`，用隔离 Chrome 和模拟 IPC 检查下载、取消、延后和忙碌拒绝。Rust 库测试覆盖签名、缓存、解包、数据库快照和目录交换。仅正式封包后单独运行 `updates::install::tests::release_archive`。 |
 | 真实业务 | 确定本次获准的账号、会话、资料、模型、费用和停止条件。记录实际返回、工具回读与任务完成依据。保留失败、跳过和未知状态。 |
 
 脚本覆盖范围以 [package.json](../../package.json) 为准。针对真实账号或远端写入的复核应先查原收据。历史许可已结束，不能凭旧计划重发或补做付费请求。
+
+### 两个正式版本的离线升级演练
+
+在隔离的构建副本中，将前一个版本的四个发布文件放入 `.local/previous-release/`，待验版本放入 `.local/github-release/`。使用相同的更新公钥和应用证书，设置 `VESIVO_RELEASE_UPDATER_PUBLIC_KEY` 及目标版本的 `VESIVO_RELEASE_TAG` 后运行下列命令。测试只在项目内解包和交换应用目录，用合成 SQLite 数据验证启动中断、旧应用回退及重试成功。它不会安装或运行应用。
+
+```sh
+VESIVO_TEST_UPGRADE_PAIR=1 cargo test --locked --offline --manifest-path src-tauri/Cargo.toml --lib updates::install::tests::release_archive -- --ignored --exact --nocapture
+```
 
 ## 阶段记录与原始回执
 
