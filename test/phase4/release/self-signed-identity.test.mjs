@@ -1,8 +1,8 @@
 import test from 'node:test';import assert from 'node:assert/strict';
 import {mkdirSync,mkdtempSync,readFileSync,writeFileSync,rmSync,statSync,symlinkSync,existsSync,chmodSync,linkSync,unlinkSync} from 'node:fs';import {join,resolve} from 'node:path';
 import {createIdentity,verifyIdentityFiles,readPrivateIdentityFile,privateDownloadMaterialsPath} from '../../../tools/phase4/self-signed-identity.mjs';
-import {withSigningKeychain,privateProjectPath,readSearchList} from '../../../tools/phase4/self-signed-keychain.mjs';
-import {createSigningRun} from '../../../tools/phase4/self-signed-release.mjs';
+import {withSigningKeychain,privateProjectPath,readSearchList,registerRunnerKeychain} from '../../../tools/phase4/self-signed-keychain.mjs';
+import {createSigningRun,signingFailureReason} from '../../../tools/phase4/self-signed-release.mjs';
 import {pinnedSelfSignedCertificate,hash,validateSignatureDetails} from '../../../tools/phase4/integrity.mjs';
 test('project-created encrypted identity has a valid purpose/key/pin and cannot overwrite its original key',t=>{
  mkdirSync('.local/phase4-test',{recursive:true,mode:0o700});const root=mkdtempSync(resolve('.local/phase4-test/identity-'));t.after(()=>rmSync(root,{recursive:true,force:true}));
@@ -14,6 +14,32 @@ test('private signing paths and keychain creation require an explicit scoped per
  assert.throws(()=>privateProjectPath('/tmp/outside'),/this project/);assert.throws(()=>privateProjectPath('.git/private'),/this project/);
  await assert.rejects(withSigningKeychain({identityDirectory:'.local/absent',runDirectory:'.local/absent',allowTemporaryKeychain:false},()=>assert.fail('not called')),/Explicit permission/);
  assert.deepEqual(readSearchList('    "/project with spaces/a.keychain-db"\n    "/other/b.keychain-db"\n'),['/project with spaces/a.keychain-db','/other/b.keychain-db']);assert.throws(()=>readSearchList('unexpected unquoted metadata'));
+});
+test('runner signing registers only its own missing file and retains other search entries',()=>{
+ const existing=['/runner/login.keychain-db','/runner/other chain.keychain-db'];
+ const chain='/runner/tmp/vesivo.keychain-db';
+ let entries=existing, writes=0;
+ const security=(_label,args)=>{
+   assert.deepEqual(args.slice(0,3),['list-keychains','-d','user']);
+   if(args.length>3){
+     assert.deepEqual(args.slice(3),['-s',chain,...existing]);
+     entries=args.slice(4);writes++;
+   }
+   return {stdout:entries.map(s=>JSON.stringify(s)).join('\n')};
+ };
+ registerRunnerKeychain(security,chain);
+ registerRunnerKeychain(security,chain);
+ assert.equal(writes,1);
+ for(const after of [existing,[chain]]){
+   const unchanged=label=>({stdout:(label==='read-runner-search-list'?existing:after).map(s=>JSON.stringify(s)).join('\n')});
+   assert.throws(()=>registerRunnerKeychain(unchanged,chain),/did not retain/);
+ }
+});
+test('codesign failure reports a safe diagnostic without forwarding untrusted log text',()=>{
+ const noise='private-input /Users/runner/example.keychain-db';
+ assert.equal(signingFailureReason({status:1,stderr:noise+' errSecInternalComponent'}),'errSecInternalComponent');
+ assert.equal(signingFailureReason({status:1,stderr:noise+' NO IDENTITY FOUND'}),'no identity found');
+ assert.equal(signingFailureReason({status:1,stderr:noise}),'codesign exit 1');
 });
 test('all private identity files are checked before bounded reads and reject aliases, permissions and excessive lengths',t=>{
  mkdirSync('.local/phase4-test',{recursive:true,mode:0o700});const root=mkdtempSync(resolve('.local/phase4-test/private-read-'));t.after(()=>rmSync(root,{recursive:true,force:true}));
