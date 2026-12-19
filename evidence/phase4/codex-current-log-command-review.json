@@ -1,0 +1,42 @@
+{
+  "schemaVersion": 1,
+  "phase": 4,
+  "at": "2026-11-30T06:21:07.265Z",
+  "status": "static_command_contract_checked_no_confirmed_argv_defect",
+  "independentManReview": {
+    "path": ".local/codex-current-startup-observation-preparation/independent-log-command-review.json",
+    "sha256": "b3f221290b78db8ae7cad6e369d65deeca6e759defd18501697561af10bf2e43"
+  },
+  "independentReviewAttribution": "A inspected saved command and local man, no runtime; predicate support was unknown at this checkpoint",
+  "rootStaticHelp": {
+    "attribution": "Root; not a log-data query or SDK run",
+    "sandboxedHelpReceipt": {
+      "path": ".local/codex-current-startup-observation-preparation/log-help-predicates-receipt.json",
+      "sha256": "13cf94ac7a06be8a54111da0c45abb8cb8e175fa8e7d4b0d73b746b5b4beabcd"
+    },
+    "outsideToolSandboxHelpReceipt": {
+      "path": ".local/codex-current-startup-observation-preparation/log-help-predicates-02-receipt.json",
+      "sha256": "391c727f152b83f45b22523c617b3a40295dd2780f6febdb3207613cf3f86ea0"
+    },
+    "outsideToolSandboxStaticHelpText": {
+      "path": ".local/codex-current-startup-observation-preparation/log-help-predicates-02.stderr.txt",
+      "sha256": "7cdacf070f23d78621a7645b3128f9959c7245d943d74c81bcefcba807bc9be6"
+    },
+    "processIdentifierAndComposedMessageListedAsValid": true,
+    "helpExitCode64IncludesStaticHelpNotQueryEvidence": true,
+    "sandboxedHelpFailureCannotExplainEarlierQueryFailure": true
+  },
+  "result": {
+    "path": "evidence/phase4/codex-current-startup-observation-result.json",
+    "sha256": "a1e671f3eb7c72e606026c25de6b4381ec14c022f5b8fef7a691cb1e68f75b62"
+  },
+  "documentedNoPagerNdjsonTimezoneAndOffsetDateForms": true,
+  "savedQueryDigestReconstructedMatches": true,
+  "savedOuterWindowMs": 1000,
+  "actualQueryExit64ReasonNotRetained": true,
+  "platformCauseEstablished": false,
+  "newLogDataQueries": 0,
+  "newSdkProcesses": 0,
+  "newModels": 0,
+  "sourceCodeChanged": false
+}

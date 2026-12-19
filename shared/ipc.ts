@@ -12,13 +12,14 @@ export type ApiCredentialCheckReason = 'timeout'|'stopped'|'item_not_found'|'use
 export type ApiCredentialCheckResult = {status:'readable'}|{status:'unconfirmed';reason:ApiCredentialCheckReason};
 export type ApiCredentialCancelResult = {status:'stopping'|'not_active'};
 export interface CodexInstructionSource {path:string;sha256:string}
-export type CodexProfile = 'vesivo-owned-v1'|'reconnect-required';
+export type CodexProfile = 'vesivo-isolated-local-auth-v1'|'reconnect-required';
+export interface CodexAuthenticationSource {kind:'local-codex-auth';readOnly:true}
 export interface CodexLoginAttempt {attemptId:string;status:'waiting'|'complete'|'canceled'|'failed'|'expired';expiresAtMs:number;canOpen:boolean;reason:string|null}
 export interface ExternalProfileStatus {profile:'vesivo-owned-v1';state:'ready'|'blocked'}
-export interface CodexModelConfig extends ModelBase {protocol:'codex-app-server';installationId:string;executablePath:string;version:string;authState:'chatgpt'|'needs_check';profile:CodexProfile;instructionSources:CodexInstructionSource[]}
+export interface CodexModelConfig extends ModelBase {protocol:'codex-app-server';installationId:string;executablePath:string;version:string;authState:'chatgpt'|'needs_check';profile:CodexProfile;authenticationSource?:CodexAuthenticationSource;instructionSources:CodexInstructionSource[]}
 export type ModelConfig = ApiModelConfig | CodexModelConfig;
 export interface CodexInstallation {installationId:string;displayName:string;executablePath:string}
-export interface CodexInspection {installationId:string;executablePath:string;version:string;authState:'chatgpt'|'api_key'|'signed_out';compatible:boolean;profile:CodexProfile;models:{id:string;name:string;isDefault:boolean}[];inspectionId:string|null;expiresAtMs:number;reason:string|null;instructionSources:CodexInstructionSource[]}
+export interface CodexInspection {installationId:string;executablePath:string;version:string;authState:'chatgpt'|'api_key'|'signed_out';compatible:boolean;profile:CodexProfile;authenticationSource?:CodexAuthenticationSource;models:{id:string;name:string;isDefault:boolean}[];inspectionId:string|null;expiresAtMs:number;reason:string|null;instructionSources:CodexInstructionSource[]}
 export interface ClientSnapshot {schemaVersion:2;revision:number;phase:3;autonomousEnabled:boolean;writesEnabled:boolean;runtime:{status:string;paused:boolean;sleeping:boolean;activeReads:number;nodeVersion:string;cliVersion:string;externalProfile:ExternalProfileStatus};connection:Connection;chats:Chat[];readGrants:ReadGrant[];preferences:{appearance:Appearance;defaultMarker:boolean};data:{messageCount:number;bodyCount:number;operationCount:number;unknownCount:number;taskCount:number;memoryCount:number};model:ModelConfig|null;agent:AgentSnapshot}
 export interface MessageView {messageId:string;chatId:string;createTimeMs:number;msgType:string;text?:string;baseline:boolean;source:string;eligibleForReply:boolean;bodyDeleted?:boolean}
 export interface WikiDocumentResolution {documentId:string;sourceUrl:string;sourceType:'wiki';nodeToken:string;title:string}

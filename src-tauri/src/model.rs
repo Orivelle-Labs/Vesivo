@@ -200,7 +200,7 @@ impl ModelStore {
         let fingerprint = self.fingerprint()?;
         if self.active_protocol()? == "codex-app-server" {
             let ready = self.codex_ready(fingerprint.as_deref());
-            return Ok(self.saved_codex()?.map(|s|json!({"protocol":"codex-app-server","installationId":s.installation_id,"executablePath":s.executable_path,"version":s.version,"model":s.model,"profile":if crate::codex::has_current_profile(&s) {crate::codex_owned::PROFILE} else {"reconnect-required"},"instructionSources":if crate::codex::has_current_profile(&s) {s.instruction_sources.clone()} else {vec![]},"authState":if ready {"chatgpt"} else {"needs_check"},"ready":ready,"fingerprint":fingerprint,"hardOutputTokenLimit":false,"requiresReportedUsage":true})).unwrap_or(Value::Null));
+            return Ok(self.saved_codex()?.map(|s|json!({"protocol":"codex-app-server","installationId":s.installation_id,"executablePath":s.executable_path,"version":s.version,"model":s.model,"profile":if crate::codex::has_current_profile(&s) {crate::codex_owned::PROFILE} else {"reconnect-required"},"authenticationSource":if crate::codex::has_current_profile(&s) {crate::codex_auth::marker()} else {Value::Null},"instructionSources":if crate::codex::has_current_profile(&s) {s.instruction_sources.clone()} else {vec![]},"authState":if ready {"chatgpt"} else {"needs_check"},"ready":ready,"fingerprint":fingerprint,"hardOutputTokenLimit":false,"requiresReportedUsage":true})).unwrap_or(Value::Null));
         }
         Ok(self.saved()?.map(|s|json!({"protocol":"openai-chat-completions","endpoint":s.endpoint,"model":s.model,"keyConfigured":true,"keyHint":"已安全保存","ready":true,"hardOutputTokenLimit":true,"requiresReportedUsage":false,"fingerprint":fingerprint})).unwrap_or(Value::Null))
     }
@@ -301,7 +301,7 @@ impl ModelStore {
         let saved = self.codex.take_proof(&p.inspection_id, &p.model)?;
         // Saving does not infer. Recheck the existing login through Codex itself;
         // a proof cannot silently survive an account/workspace switch.
-        self.codex.verify(&saved)?;
+        self.codex.verify_setup(&saved)?;
         self.cancel_all();
         let _gate = self.secret_gate.lock().unwrap_or_else(|e| e.into_inner());
         let text = serde_json::to_string(&saved).map_err(|_| storage())?;

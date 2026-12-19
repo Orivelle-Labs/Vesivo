@@ -1,0 +1,111 @@
+{
+  "schemaVersion": 1,
+  "phase": 4,
+  "at": "2026-11-30T04:22:11.216Z",
+  "status": "owner_approved_not_dispatched_automatic_approval_rejected_parent_environment",
+  "plan": {
+    "path": "docs/phase4/native/codex-startup-observation-plan.md",
+    "sha256": "7b290c576e6980c0cc51f9aab2bcabd32e0b4bc54c322d30697e0085a9884512"
+  },
+  "ownerDecision": {
+    "path": ".local/codex-startup-observation/owner-decision.json",
+    "sha256": "dffaeda3ee9d8ca2f493e1e591503b13eee9c018185c6885846eb3d74ed96ac8"
+  },
+  "producer": {
+    "path": ".local/codex-startup-observation/root-build/debug/vesivo-codex-startup-observation",
+    "sha256": "a001b579bda16b371f7f48628e1e7d9b959eb07e66a1f2be3a0d41dae34024f1"
+  },
+  "execution": {
+    "ownerApproved": true,
+    "automaticApprovalRejections": 2,
+    "rejectedBeforeCreateProcess": true,
+    "producerLaunched": false,
+    "dispatchCreated": false,
+    "runCreated": false,
+    "notAnSdkFailure": true,
+    "actualSdkPlatformCause": "not_observed"
+  },
+  "reason": {
+    "sdkChildIsolationSourceAndPureConstructionReviewed": true,
+    "parentRetainsHostHomeInRejectedCommand": true,
+    "fullyOwnedParentManagementSemantics": "not_established",
+    "fullyOwnedParentCandidateExecuted": false,
+    "hostHomeCommandNotReissuedAfterSecondRejection": true
+  },
+  "newCounts": {
+    "sdkCodeFileChecks": 0,
+    "sdkStartupDiagnostics": 0,
+    "sdkChildAttempts": 0,
+    "managementMetadataChecks": 0,
+    "forcedPreferenceChecks": 0,
+    "systemLogDataQueries": 0,
+    "models": 0,
+    "feishu": 0,
+    "oauth": 0,
+    "externalBusinessWrites": 0
+  },
+  "retainedAccounting": {
+    "sdkLogicalStages": 9,
+    "newDiagnosticLogicalStagesUsed": 0,
+    "models": 16,
+    "modelCeiling": 18,
+    "knownTokens": 6310,
+    "unknownFrozen": 135166,
+    "tokenStopThreshold": 163840,
+    "consumedIncludingUnknown": 141476,
+    "headroom": 22364,
+    "feishuFlows": 22,
+    "feishuFlowCeiling": 28,
+    "identityChecks": 39,
+    "identityCeiling": 40,
+    "noRefundOrReset": true
+  },
+  "frozenPreparation": {
+    "path": "evidence/phase4/codex-startup-observation-preparation.json",
+    "sha256": "0567bdf9d572953819fa26cb5ff778c743bc3d6d796a3d3e8ed558c638dac80f"
+  },
+  "privateDispatchBlockResult": {
+    "path": ".local/codex-startup-observation/dispatch-block-result.json",
+    "sha256": "425076bf8895fa0439117d4cf6347badab1cf17667b873c114ff9909f019eaba"
+  },
+  "pureCommandConstruction": {
+    "path": ".local/codex-startup-observation/environment-proof/evidence.json",
+    "sha256": "391c19e88e62cb0c9d0d2b6115488f673f7474610c3b9753e80f15ad2bc422f3"
+  },
+  "independentSourceReviews": [
+    {
+      "path": ".local/codex-startup-observation/reviews/parent-child-environment-review.json",
+      "sha256": "012fad52644b5c633155fab477251c5fbedf19c5177466c8bb2d884b84c55803"
+    },
+    {
+      "path": ".local/codex-startup-observation/reviews/parent-owned-feasibility-review.json",
+      "sha256": "893e1cbf3309e2487de08c2ae1de12333625756fce723a3969913b352ef83cbc"
+    }
+  ],
+  "clarificationProposal": {
+    "path": "docs/phase4/native/codex-startup-parent-environment-clarification.md",
+    "sha256": "9baa1d97729f302f38c155ad07ed88f430563cac3b5b3d95f200e61d8fa301f8"
+  },
+  "primaryDocumentation": [
+    {
+      "url": "https://developer.apple.com/documentation/corefoundation/cfpreferencesappvalueisforced(_:_:)",
+      "supports": "API returns whether a given key is imposed on the user; does not document relocated HOME equivalence"
+    },
+    {
+      "url": "https://github.com/apple-oss-distributions/CF/blob/main/CFPlatform.c",
+      "supports": "Published home resolution code treats HOME and CFFIXED_USER_HOME separately; not proof for the installed CFPreferences forced API"
+    }
+  ],
+  "boundary": {
+    "frameworkInternalIoInstrumented": false,
+    "configurationBodiesReadByDiagnostic": false,
+    "hostConfigurationReusedBySdk": false,
+    "sdkNetworkObservation": "no SDK child created; documentation browsing separate",
+    "installedAppOrDmgChanged": false,
+    "productCodeChanged": false,
+    "wholeReleaseComplete": false,
+    "mainClosed": false,
+    "publiclyReleased": false
+  },
+  "nextAction": "Await only explicit parent-HOME condition clarification and automatic review; original one-file/one-startup/one-log scope is already approved and unspent"
+}

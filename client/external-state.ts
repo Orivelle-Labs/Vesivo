@@ -24,7 +24,7 @@ export function externalActionBlock<M extends ProductMethod>(snapshot: ClientSna
   const connection = '请先为 Vesivo 完成独立的本人连接，旧共享登录与配置不会读取或迁入。';
   if (method === 'model.codex.detect' || method === 'model.codex.login.cancel') return null;
   if (method.startsWith('model.codex.') || method === 'model.saveCodex') return externalProfileReady(snapshot) ? null : environment;
-  if (method === 'model.test' && snapshot?.model?.protocol === 'codex-app-server') return configuredModelReady(snapshot) ? null : 'Vesivo 的 Codex 独立接入尚未就绪，请先登录、核对并保存。';
+  if (method === 'model.test' && snapshot?.model?.protocol === 'codex-app-server') return configuredModelReady(snapshot) ? null : 'Codex 接入尚未就绪，请先核对本机鉴权与独立规则并保存。';
   if (method === 'connection.prepare') return externalProfileReady(snapshot) ? null : environment;
   if (method === 'connection.cancel') return canCancelFeishuConnection(snapshot) ? null : connection;
   if (['connection.start', 'connection.authorizeTools', 'connection.openBrowser', 'connection.complete', 'connection.confirmIdentity'].includes(method)) return ownedFeishuProfile(snapshot) ? null : connection;

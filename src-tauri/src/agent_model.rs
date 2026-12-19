@@ -856,7 +856,7 @@ impl ModelStore {
     /// A loss of agent/connection eligibility cancels production inference,
     /// not an explicitly approved credential-only read with its own purpose.
     pub(crate) fn cancel_production(&self) {
-        self.codex.cancel();
+        self.codex.cancel_production();
         self.calls.generation.fetch_add(1, Ordering::SeqCst);
         self.calls.freeze_api(None);
         for c in self
@@ -870,6 +870,7 @@ impl ModelStore {
         }
     }
     pub fn cancel_all(&self) {
+        self.codex.cancel();
         self.calls
             .credential_check_generation
             .fetch_add(1, Ordering::SeqCst);

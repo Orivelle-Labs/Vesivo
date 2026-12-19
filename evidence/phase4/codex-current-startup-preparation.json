@@ -1,0 +1,171 @@
+{
+  "schemaVersion": 1,
+  "phase": 4,
+  "at": "2026-11-30T06:02:48.619Z",
+  "status": "current_startup_observation_prepared_not_authorized_or_executed",
+  "plan": {
+    "path": "docs/phase4/native/codex-current-startup-observation-plan.md",
+    "sha256": "46ddb89b3410e185024ba841fcc1f24cdbdc2d102fa95298324831909e32398b"
+  },
+  "sources": [
+    {
+      "path": "tools/phase4/codex-observation-native/Cargo.toml",
+      "sha256": "8605eb03ed365f380ff494d869c82a3b3e3b2684a77a043f0e38c4094f765680"
+    },
+    {
+      "path": "tools/phase4/codex-observation-native/Cargo.lock",
+      "sha256": "435deab6dc259c5ce88b6689a54a41db83f0803b7dad92e6a92970ddad603b7d"
+    },
+    {
+      "path": "tools/phase4/codex-observation-native/build.rs",
+      "sha256": "5e7c40405691b628a42beda5e14465c1d4ebae1c22fe8c620f709237955dd0a7"
+    },
+    {
+      "path": "tools/phase4/codex-observation-native/src/main.rs",
+      "sha256": "ac6182be16e5be4b3fa79965678bd245aff6234230166b1d82cb543c5a38860e"
+    },
+    {
+      "path": "tools/phase4/codex-observation-native/src/production_support.rs",
+      "sha256": "6b43bfde012caef355368fd6c463062699dcbdfec6cc71c26a989705a13e4d2d"
+    },
+    {
+      "path": "tools/phase4/codex-observation-native/source-pins.json",
+      "sha256": "7c94e86260ff6a623921a413dac763da8d1ceac2f855cdc629d7c8d38a47afa5"
+    },
+    {
+      "path": "tools/phase4/codex-observation-native/README.md",
+      "sha256": "4c5880f88a23d3a42409205cb6798722e0bb1ce755d75c7ac0523b6d65848f6f"
+    }
+  ],
+  "producer": {
+    "path": ".local/codex-current-startup-observation-preparation/sealed-producer-v2",
+    "sha256": "07eed33b21d0c6739852eb6cd1069a96f362e5098faa28072cbafde766f12e93",
+    "bytes": 2854208,
+    "rootBaked": true,
+    "nlink": 1,
+    "executed": false
+  },
+  "rootBuild": {
+    "path": ".local/codex-current-startup-observation-preparation/root-build-result-v2.json",
+    "sha256": "50bea656cd526ab1da83cf64621eb4d2ed4b62d92ea8170ed443a7e61caa3bf2"
+  },
+  "initialRootBuildRetained": {
+    "path": ".local/codex-current-startup-observation-preparation/root-build-result.json",
+    "sha256": "715cae1d49d70441295c1700a540631ad5244c884b0f22b744471fb2d4ca6a17"
+  },
+  "initialRootSealedRetained": {
+    "path": ".local/codex-current-startup-observation-preparation/sealed-producer",
+    "sha256": "6eea30e2fb397e7908aea38acc6c867b0265c5f4d0c917e823f60fff6221d15d"
+  },
+  "launcher": {
+    "path": ".local/codex-current-startup-observation-preparation/launch-approved.mjs",
+    "sha256": "0aa2d99c9e27cede5f798c8c3530e36f9274969bf1cefd67a0f3b821bf6f5bc0"
+  },
+  "collector": {
+    "path": ".local/codex-current-startup-observation-preparation/collect-approved-logs.mjs",
+    "sha256": "9b0a8b21bacf5ef0c5b3bc9c6de119aae3437ce146da151e002b5a227ae5c3c8"
+  },
+  "oldOperatorsRetained": [
+    {
+      "path": ".local/codex-current-startup-observation-preparation/launch-approved.mjs.before-deadline-fix.source.txt",
+      "sha256": "457b8f2074a92e4839801b376b7457d746c01309a63fe02667ca3f4f7f8b762c"
+    },
+    {
+      "path": ".local/codex-current-startup-observation-preparation/collect-approved-logs.mjs.before-deadline-fix.source.txt",
+      "sha256": "1de502f1ff1f2b5eb9e63543d75f9aa2143a9b6de6572ead8f5932a7662bd8d2"
+    }
+  ],
+  "author": {
+    "initialManifest": {
+      "path": ".local/codex-current-startup-observation-preparation/a-source-manifest.json",
+      "sha256": "1cb124566982e0140941d46f040cacdc405d4be96a4ff05cdf6588ec82ddfd4d"
+    },
+    "initialReceipt": {
+      "path": ".local/codex-current-startup-observation-preparation/a-author-receipt.json",
+      "sha256": "777d8e519083194eb407dbdf48aabeae3a331622e3d67fd9421119f484fb8788"
+    },
+    "deadlineFixReceipt": {
+      "path": ".local/codex-current-startup-observation-preparation/a-deadline-fix-receipt.json",
+      "sha256": "24ce59f28bf2187bedb7eb456fe1df43a1794003848a1dac675015ae9dc0f320"
+    }
+  },
+  "sourceReview": {
+    "path": "evidence/phase4/codex-current-startup-source-review.json",
+    "sha256": "750c2b991e5d6c622af74eb4c19ca2d10e414920b419ca495a00c543c0cb72d0"
+  },
+  "checks": {
+    "currentUniquePureTargets": 3,
+    "originalAffectedTargets": 2,
+    "newMetadataTarget": 1,
+    "metadataFilterRecheck": 1,
+    "deadlineRecheck": 1,
+    "rechecksOverlapSameNewTarget": true,
+    "oldEventQueryAndProductTestsRerun": 0,
+    "rootOfflineBuildExitCode": 0,
+    "rootOperatorSyntaxOnly": true
+  },
+  "preservation": {
+    "productionSourcePinsUnchanged": 8,
+    "productionPureBlocksUnchanged": 17,
+    "extractedBlockManifest": {
+      "path": ".local/codex-current-startup-observation-preparation/extracted-blocks.json",
+      "sha256": "fe7d97174e4b94991f73e2180191d17db8a91925910bddecfa13d2edc99d6d18"
+    },
+    "policyEnvironmentArgvProfileReapAndBindingRulesPreserved": true,
+    "productionVersion": "0.171.0-alpha.13",
+    "supportVersionNotExpanded": true,
+    "initialA001ActualArtifactNotOverwritten": true
+  },
+  "finding": {
+    "id": "CURRENT-OBSERVATION-DEADLINE-01",
+    "status": "fixed_reviewed_closed",
+    "scope": "Entry monotonic clock includes all preflight. Strict preparation<20s before actual spawn, SDK30s and outer60s unchanged; normal slow-prefix path closed, no kernel/OS suspension guarantee"
+  },
+  "proposedScope": {
+    "sdkCodePrecheck": 1,
+    "sdkChildAttemptsMaximum": 1,
+    "sdkWindowMsMaximum": 30000,
+    "logQueriesMaximum": 1,
+    "logOuterWindowMsMaximum": 31000,
+    "logTimeoutMs": 5000,
+    "logOutputBytesMaximum": 1048576,
+    "logicalStagesBefore": 11,
+    "logicalStagesProposedMaximum": 13,
+    "parentNormalHomeForManagementMetadataOnlyNeedsNewApproval": true,
+    "sdkHomeAndOtherConfigDirectoriesOwned": true,
+    "models": 0,
+    "login": 0,
+    "oauth": 0,
+    "tools": 0,
+    "feishu": 0,
+    "keychain": 0,
+    "externalBusinessWrites": 0
+  },
+  "actualPreparationScope": {
+    "newInstalledSdkReads": 0,
+    "newSdkProcesses": 0,
+    "newPolicyApi": 0,
+    "newLogDataQueries": 0,
+    "newModels": 0,
+    "newFeishu": 0,
+    "newOAuth": 0,
+    "newActualOwnerRecordsCreated": false,
+    "actualStartupBaseCreated": false,
+    "productCodeOrAppOrDmgChanged": false
+  },
+  "accountingUnchanged": {
+    "logicalCodexStages": 11,
+    "modelAttempts": 16,
+    "modelCeiling": 18,
+    "knownTokens": 6310,
+    "unknownFrozen": 135166,
+    "tokenStopThreshold": 163840,
+    "tokenHeadroom": 22364,
+    "flowSlots": 22,
+    "flowCeiling": 28,
+    "identitySlots": 39,
+    "identityCeiling": 40
+  },
+  "kernelIoAndSdkInternalNetworkNotFullyInstrumented": true,
+  "wholeReleaseComplete": false
+}

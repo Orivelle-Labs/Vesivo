@@ -1,0 +1,123 @@
+{
+  "schemaVersion": 1,
+  "phase": 4,
+  "at": "2026-11-30T04:54:13.525Z",
+  "status": "offline_prepared_source_review_passed_new_code_identity_permission_pending",
+  "sourceCommit": "036d7f5ff6fba12cd49d226d5f4ca1f6a88e6f40",
+  "plan": {
+    "path": "docs/phase4/native/codex-current-code-identity-plan.md",
+    "sha256": "aef3c698e533d7b5f87aa12e8a533d44243ef550734c6f71d9166cccc73bac68"
+  },
+  "tool": {
+    "path": "tools/phase4/codex-code-identity.mjs",
+    "sha256": "ea08d51ac43ec73f378c1efe7da23dd8305fc1b8b24b1abf09451ba00387bd93"
+  },
+  "test": {
+    "path": "test/phase4/codex-code-identity.test.mjs",
+    "sha256": "46816f0af35dcc57079961343b4d1497a170a4e93de228a1012fc6809c5b75ba"
+  },
+  "launcher": {
+    "path": ".local/codex-code-identity-preparation/launch-approved.mjs",
+    "sha256": "6229ece2f372e6657540e0a1b123ae83ff6e87b2aca9bc6b9663260129af542e"
+  },
+  "launcherFirstDraftRetained": {
+    "path": ".local/codex-code-identity-preparation/launcher-before-b-review.source.txt",
+    "sha256": "428a9c62c4464e179de3ed7ef64713c375343cd021af4263677477e6370f68b8"
+  },
+  "author": {
+    "sourceManifest": {
+      "path": ".local/codex-code-identity-preparation/source-manifest.json",
+      "sha256": "9a6824519f2af4e9f15d06758bd03d9afe4af4bf9dfdadedfadbea176e5c1b9a"
+    },
+    "receipt": {
+      "path": ".local/codex-code-identity-preparation/author-receipt.json",
+      "sha256": "3e3c0693e9b5c5841ef7189983a6b5893b40f60f909676d3ab5717cc58073e38"
+    },
+    "environmentSupplement": {
+      "path": ".local/codex-code-identity-preparation/environment-supplement.json",
+      "sha256": "b0811b619d42ef7e5a880a5b99499ad7012e95bf0cd886fe473f1004bec87daf"
+    }
+  },
+  "checks": {
+    "uniquePureTargets": 4,
+    "firstPassed": 4,
+    "canonicalAffectedTargetRecheckPassed": 1,
+    "affectedRecheckOverlapsOriginal": true,
+    "sourceSyntaxChecksPassed": true,
+    "launcherSyntaxOnlyPassed": true,
+    "originalProductTestsRerun": 0,
+    "normalIdentityCliInvocations": 0
+  },
+  "reviewFindings": [
+    {
+      "id": "CODE-IDENTITY-CANONICAL-01",
+      "status": "fixed_reviewed_closed",
+      "scope": "Canonical path before lstat/open and after read; same synthetic input guard aggregate rechecked"
+    },
+    {
+      "id": "IDENTITY-LAUNCHER-BOUNDED-SOURCE-01",
+      "status": "fixed_reviewed_closed",
+      "scope": "All launcher source/approval/receipt input reads bounded, canonical, no-follow, regular, pre/post fd/path stamps"
+    },
+    {
+      "id": "IDENTITY-LAUNCHER-RECEIPT-BINDING-02",
+      "status": "fixed_reviewed_closed",
+      "scope": "Default not_confirmed; exit0 alone cannot become stable identity, exact complete receipt binding and timing required"
+    }
+  ],
+  "testEnvironmentBoundary": {
+    "authorTestEnvironmentCleared": false,
+    "syntheticSystemTemporaryRootsCreated": 2,
+    "cleanupEvidence": "Author reports awaited finally rm success in the original passing tests; not a new independent OS inspection",
+    "authorOriginalHostChangesZeroDoesNotMeanNoTemporaryWrites": true,
+    "rootConstraintMistakeDisclosedToOwner": true,
+    "newAndFutureChecksUseClearedEnvironmentAndProjectPrivateTmp": true,
+    "frameworkInternalIoInstrumented": false
+  },
+  "actualScope": {
+    "newInstalledCodeFileReadsAfterOriginalMismatch": 0,
+    "newSdkExecutions": 0,
+    "newPolicyApi": 0,
+    "newLogDataQueries": 0,
+    "newModels": 0,
+    "newFeishu": 0,
+    "newOAuth": 0,
+    "newKeychain": 0,
+    "identityCheckBaseCreated": false,
+    "ownerApprovalForNewCheckCreated": false,
+    "launcherExecuted": false,
+    "installedAppOrDmgChanged": false,
+    "productCodeChanged": false
+  },
+  "proposedNewScope": {
+    "fixedCodeFileChecks": 1,
+    "logicalStagesBefore": 10,
+    "logicalStagesProposedMaximum": 11,
+    "maxBytes": 536870912,
+    "maxDurationMs": 30000,
+    "sdkExecutions": 0,
+    "normalHomeReuse": false,
+    "configurationBodiesReadOrWritten": false,
+    "automaticVersionSupportOrPinChange": false
+  },
+  "historicalDiagnostic": {
+    "path": "evidence/phase4/codex-startup-observation-result.json",
+    "sha256": "675ac03637a71253437d0969f617467c210d68a816029e447fd76b401de991ef"
+  },
+  "modelsAndUnknownUnchanged": {
+    "attempts": 16,
+    "ceiling": 18,
+    "knownTokens": 6310,
+    "unknownFrozen": 135166,
+    "stopThreshold": 163840,
+    "headroom": 22364
+  },
+  "wholeReleaseComplete": false,
+  "authorSourceCommit": "baa8f07d633e3b2b566066cf29e40191af58cbaf",
+  "sourceReview": {
+    "path": "evidence/phase4/codex-code-identity-source-review.json",
+    "sha256": "f41f843dee3b3f3eda699ea0e81e3ddedf52ae277d0295e39c3563eb94c224a0"
+  },
+  "blockingOpen": 0,
+  "runtimeLimitBoundary": "Late/unconfirmed IO is rejected; outer launcher SIGTERM timeout30s, no promise of kernel-level hard cancellation"
+}

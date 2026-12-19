@@ -1,0 +1,41 @@
+{
+  "schemaVersion": 1,
+  "phase": 4,
+  "at": "2026-11-30T04:54:53.117Z",
+  "status": "limited_code_identity_source_review_passed",
+  "reviewer": "B; not the author of tool/test/plan/launcher",
+  "blockingOpen": 0,
+  "privateReview": {
+    "path": ".local/codex-code-identity-preparation/source-independent-review.json",
+    "sha256": "fe7ee853ec6f0a0f5c80f8a0bce2102dde4ccdd6e22240bc9953052580360591"
+  },
+  "tool": {
+    "path": "tools/phase4/codex-code-identity.mjs",
+    "sha256": "ea08d51ac43ec73f378c1efe7da23dd8305fc1b8b24b1abf09451ba00387bd93"
+  },
+  "test": {
+    "path": "test/phase4/codex-code-identity.test.mjs",
+    "sha256": "46816f0af35dcc57079961343b4d1497a170a4e93de228a1012fc6809c5b75ba"
+  },
+  "plan": {
+    "path": "docs/phase4/native/codex-current-code-identity-plan.md",
+    "sha256": "aef3c698e533d7b5f87aa12e8a533d44243ef550734c6f71d9166cccc73bac68"
+  },
+  "launcher": {
+    "path": ".local/codex-code-identity-preparation/launch-approved.mjs",
+    "sha256": "6229ece2f372e6657540e0a1b123ae83ff6e87b2aca9bc6b9663260129af542e"
+  },
+  "sourceFindingsClosed": [
+    "CODE-IDENTITY-CANONICAL-01",
+    "IDENTITY-LAUNCHER-BOUNDED-SOURCE-01",
+    "IDENTITY-LAUNCHER-RECEIPT-BINDING-02"
+  ],
+  "scope": "Frozen project sources and12 author log hashes,4 unique pure targets and overlapping one-target recheck; no independent runtime or SDK observation",
+  "authorEnvironmentBoundaryPreserved": true,
+  "outerProcessLimitDoesNotProveKernelIoCancellation": true,
+  "sourceReviewIsNotNewFileReadAuthorization": true,
+  "newActualInstalledCodeReads": 0,
+  "newSdkExecutions": 0,
+  "newModels": 0,
+  "wholeReleaseAcceptance": false
+}

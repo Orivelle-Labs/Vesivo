@@ -1,10 +1,12 @@
 mod agent_model;
 mod auth_navigation;
 mod codex;
+mod codex_auth;
 mod codex_installation;
 mod codex_owned;
 mod codex_process;
 mod codex_sandbox;
+mod codex_tls;
 mod external_runtime;
 mod http_rejection;
 mod lifecycle;

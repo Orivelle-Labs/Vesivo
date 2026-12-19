@@ -1,0 +1,29 @@
+{
+  "schemaVersion": 1,
+  "phase": 4,
+  "status": "limited_code_identity_public_mapping_review_passed",
+  "at": "2026-11-30T06:02:48.626Z",
+  "reviewer": "B; not Root public mapping author",
+  "blockingOpen": 0,
+  "privateReview": {
+    "path": ".local/codex-code-identity/public-mapping-independent-review.json",
+    "sha256": "b1f39a0f75ccc20594208f36766eb4d7eaef71d3d50804aa5638b95c09757b63"
+  },
+  "result": {
+    "path": "evidence/phase4/codex-code-identity-result.json",
+    "sha256": "b4d75be033b25a94f9ac3cfbd21ac366450a468439d93dd6b002db36729799db"
+  },
+  "sourceComparison": {
+    "path": "evidence/phase4/codex-current-source-comparison.json",
+    "sha256": "5f21a91c0592e3d9e3aa927ceb37c4c39fb1e9acd28db4b850c0f409fe0d17d3"
+  },
+  "scope": "Saved execution/public result and official selected-source comparison, doc/matrix mapping before new preparation refs; actual source HTTP/session Root-attributed",
+  "logicalStages": {
+    "before": 10,
+    "after": 11
+  },
+  "modelAllowanceAndOtherActualCallsUnchanged": true,
+  "newSdkExecutions": 0,
+  "runtimeVersionVerified": false,
+  "wholeReleaseAcceptance": false
+}
