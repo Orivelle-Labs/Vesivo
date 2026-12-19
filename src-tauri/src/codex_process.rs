@@ -234,7 +234,7 @@ impl Process {
         api_key: Option<&str>,
     ) -> NativeResult<Self> {
         check_running(&runtime, &stop, deadline)?;
-        let public_ca=crate::codex_tls::Guard::acquire(codex_home)?;
+        let public_ca = crate::codex_tls::Guard::acquire(codex_home)?;
         if let Some(installation) = &installation {
             installation.verify()?;
         }
@@ -405,7 +405,11 @@ impl Process {
                         break;
                     }
                 }
-                #[cfg(test)] {use zeroize::Zeroize;buffer.zeroize();}
+                #[cfg(test)]
+                {
+                    use zeroize::Zeroize;
+                    buffer.zeroize();
+                }
             })
             .map_err(|_| stopped())?;
         process.readers.push(err);

@@ -929,11 +929,16 @@ impl Worker {
         // exactly the read-only placeholder schema and no execution loop.
         let learning = s["agent"]["learning"]["enabled"] == true
             && s["agent"]["learning"]["modelFingerprint"] == r.model_fingerprint
-            && r.tools.len() == 1 && r.tools[0].name == "memory_search"
-            && s["agent"]["tasks"].as_array().is_some_and(|tasks| tasks.iter().any(|t|
-                t["taskId"] == r.task_id && t["learning"]["generation"] == s["agent"]["learning"]["generation"]
-                && t["learning"]["generation"].is_string()
-                && t["learning"]["modelFingerprint"] == r.model_fingerprint));
+            && r.tools.len() == 1
+            && r.tools[0].name == "memory_search"
+            && s["agent"]["tasks"].as_array().is_some_and(|tasks| {
+                tasks.iter().any(|t| {
+                    t["taskId"] == r.task_id
+                        && t["learning"]["generation"] == s["agent"]["learning"]["generation"]
+                        && t["learning"]["generation"].is_string()
+                        && t["learning"]["modelFingerprint"] == r.model_fingerprint
+                })
+            });
         independent_profile(&s)
             && secure_dpop(&s)
             && s["runtime"]["paused"] == false
@@ -1778,9 +1783,16 @@ mod tests {
             let production = worker.model.codex.job();
             snapshot["revision"] = json!(2);
             let (tx, rx) = mpsc::channel();
-            worker.pending.lock().unwrap().insert("synthetic-codex-audit".into(), tx);
+            worker
+                .pending
+                .lock()
+                .unwrap()
+                .insert("synthetic-codex-audit".into(), tx);
             if mode == 0 || mode == 2 {
-                worker.accept_snapshot_or_reply(json!({"event":"state","snapshot":snapshot}), &|_| {});
+                worker.accept_snapshot_or_reply(
+                    json!({"event":"state","snapshot":snapshot}),
+                    &|_| {},
+                );
             }
             let data = match mode {
                 0 => Value::Null,
@@ -1794,7 +1806,9 @@ mod tests {
             assert!(rx.recv_timeout(Duration::from_secs(1)).is_ok());
             assert!(production.load(Ordering::SeqCst));
             let setup_alive = !setup.load(Ordering::SeqCst);
-            println!("codex_purpose_snapshot mode={mode} setup_alive={setup_alive} production_stopped=true sdk_vault_network=0");
+            println!(
+                "codex_purpose_snapshot mode={mode} setup_alive={setup_alive} production_stopped=true sdk_vault_network=0"
+            );
             all_setup_alive &= setup_alive;
             assert!(!worker.model_allowed(&request));
             assert_eq!(reads.load(Ordering::SeqCst), 0);
@@ -1803,7 +1817,10 @@ mod tests {
             drop(worker);
             fs::remove_dir_all(dir).unwrap();
         }
-        assert!(all_setup_alive, "paused/off/unverified audit must not cancel explicit Codex setup");
+        assert!(
+            all_setup_alive,
+            "paused/off/unverified audit must not cancel explicit Codex setup"
+        );
     }
     #[test]
     fn codex_setup_and_production_both_stop_for_sleep_and_explicit_full_cancellation() {
@@ -1821,7 +1838,10 @@ mod tests {
                     {
                         thread::sleep(Duration::from_millis(1));
                     }
-                    (setup.load(Ordering::SeqCst), production.load(Ordering::SeqCst))
+                    (
+                        setup.load(Ordering::SeqCst),
+                        production.load(Ordering::SeqCst),
+                    )
                 });
                 worker.stop().unwrap();
                 assert_eq!(owner.join().unwrap(), (true, true));
@@ -1836,17 +1856,29 @@ mod tests {
                     if cause == 0 {
                         snapshot["runtime"]["sleeping"] = json!(true);
                     } else {
-                        snapshot["runtime"].as_object_mut().unwrap().remove("sleeping");
+                        snapshot["runtime"]
+                            .as_object_mut()
+                            .unwrap()
+                            .remove("sleeping");
                     }
-                    worker.accept_snapshot_or_reply(json!({"event":"state","snapshot":snapshot}), &|_| {});
+                    worker.accept_snapshot_or_reply(
+                        json!({"event":"state","snapshot":snapshot}),
+                        &|_| {},
+                    );
                 }
                 2 => unreachable!(),
                 3 => worker.reader_closed(),
                 4 => worker.model.cancel_all(),
                 _ => worker.model.codex.invalidate(),
             }
-            assert!(setup.load(Ordering::SeqCst), "setup survived full cancellation cause={cause}");
-            assert!(production.load(Ordering::SeqCst), "production survived full cancellation cause={cause}");
+            assert!(
+                setup.load(Ordering::SeqCst),
+                "setup survived full cancellation cause={cause}"
+            );
+            assert!(
+                production.load(Ordering::SeqCst),
+                "production survived full cancellation cause={cause}"
+            );
             assert_eq!(reads.load(Ordering::SeqCst), 0);
             drop(setup);
             drop(production);
@@ -2077,7 +2109,10 @@ mod tests {
         snapshot["connection"]["oauthState"] = json!("waiting_browser");
         snapshot["connection"]["canOpenBrowser"] = json!(true);
         w.update_credential_context(&snapshot);
-        assert!(matches!(w.current_feishu_page(), Some(crate::lifecycle::FeishuPage::Setup(_))));
+        assert!(matches!(
+            w.current_feishu_page(),
+            Some(crate::lifecycle::FeishuPage::Setup(_))
+        ));
         let generation = w.auth_navigation_window(false).unwrap();
         assert!(w.auth_navigation_current(&generation));
         w.close_auth_navigation(None);
@@ -2103,7 +2138,9 @@ mod tests {
         stale["connection"]["attemptId"] = json!("synthetic-attempt-a");
         stale["connection"]["oauthState"] = json!("complete");
         w.update_credential_context(&stale);
-        assert!(matches!(w.current_feishu_page(), Some(crate::lifecycle::FeishuPage::Login(id)) if id == "session-b"));
+        assert!(
+            matches!(w.current_feishu_page(), Some(crate::lifecycle::FeishuPage::Login(id)) if id == "session-b")
+        );
         assert!(!w.auth_navigation_current(&generation));
         snapshot["revision"] = json!(4);
         snapshot["connection"]["independentStorageAccepted"] = json!(false);
@@ -2196,8 +2233,10 @@ mod tests {
             description: "read only".into(),
             parameters: json!({}),
         }];
-        studying["agent"]["learning"] = json!({"generation":"study","enabled":true,"modelFingerprint":r.model_fingerprint});
-        studying["agent"]["tasks"][0]["learning"] = json!({"generation":"study","modelFingerprint":r.model_fingerprint});
+        studying["agent"]["learning"] =
+            json!({"generation":"study","enabled":true,"modelFingerprint":r.model_fingerprint});
+        studying["agent"]["tasks"][0]["learning"] =
+            json!({"generation":"study","modelFingerprint":r.model_fingerprint});
         *w.model_context.lock().unwrap() = studying.clone();
         assert!(w.model_allowed(&analysis));
         analysis.tools[0].name = "messages_reply".into();
@@ -2571,7 +2610,10 @@ createInterface({input:process.stdin}).on('line',line=>{
         impl Vault for MemoryVault {
             fn set(&self, account: &str, value: &[u8]) -> NativeResult<()> {
                 self.writes.fetch_add(1, Ordering::SeqCst);
-                self.values.lock().unwrap().insert(account.into(), value.to_vec());
+                self.values
+                    .lock()
+                    .unwrap()
+                    .insert(account.into(), value.to_vec());
                 Ok(())
             }
             fn get(&self, account: &str) -> NativeResult<Vec<u8>> {
@@ -2621,7 +2663,9 @@ createInterface({input:process.stdin}).on('line',line=>{
                         Err(_) => panic!("local HTTP accept failed"),
                     }
                 };
-                connection.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+                connection
+                    .set_read_timeout(Some(Duration::from_secs(3)))
+                    .unwrap();
                 let mut bytes = Vec::new();
                 let mut chunk = [0u8; 4096];
                 let payload = loop {
@@ -2630,16 +2674,25 @@ createInterface({input:process.stdin}).on('line',line=>{
                     bytes.extend_from_slice(&chunk[..count]);
                     if let Some(end) = bytes.windows(4).position(|p| p == b"\r\n\r\n") {
                         let headers = String::from_utf8_lossy(&bytes[..end]);
-                        let length: usize = headers.lines().find_map(|line| {
-                            line.to_ascii_lowercase().strip_prefix("content-length:")
-                                .and_then(|value| value.trim().parse().ok())
-                        }).unwrap();
+                        let length: usize = headers
+                            .lines()
+                            .find_map(|line| {
+                                line.to_ascii_lowercase()
+                                    .strip_prefix("content-length:")
+                                    .and_then(|value| value.trim().parse().ok())
+                            })
+                            .unwrap();
                         if bytes.len() >= end + 4 + length {
                             assert!(headers.starts_with("POST /v1/chat/completions "));
-                            assert!(headers.to_ascii_lowercase().contains(
-                                "authorization: bearer canary-synthetic-api-key"
-                            ));
-                            break serde_json::from_slice::<Value>(&bytes[end + 4..end + 4 + length]).unwrap();
+                            assert!(
+                                headers
+                                    .to_ascii_lowercase()
+                                    .contains("authorization: bearer canary-synthetic-api-key")
+                            );
+                            break serde_json::from_slice::<Value>(
+                                &bytes[end + 4..end + 4 + length],
+                            )
+                            .unwrap();
                         }
                     }
                 };
@@ -2649,7 +2702,8 @@ createInterface({input:process.stdin}).on('line',line=>{
         });
 
         let vault = Arc::new(MemoryVault::default());
-        let mut initial = ModelStore::open_with_vault(&data.join("native.sqlite"), vault.clone()).unwrap();
+        let mut initial =
+            ModelStore::open_with_vault(&data.join("native.sqlite"), vault.clone()).unwrap();
         inject_missing(&mut initial);
         assert!(initial.metadata().unwrap().is_null());
         initial
@@ -2668,7 +2722,8 @@ createInterface({input:process.stdin}).on('line',line=>{
         assert_eq!(initial.codex.detect(), json!({"installations": []}));
         assert_eq!(initial.metadata().unwrap(), metadata);
         drop(initial);
-        let mut restored = ModelStore::open_with_vault(&data.join("native.sqlite"), vault.clone()).unwrap();
+        let mut restored =
+            ModelStore::open_with_vault(&data.join("native.sqlite"), vault.clone()).unwrap();
         inject_missing(&mut restored);
         assert_eq!(restored.fingerprint().unwrap(), fingerprint);
         assert_eq!(restored.saved().unwrap().unwrap().account, saved.account);
@@ -2692,14 +2747,26 @@ createInterface({input:process.stdin}).on('line',line=>{
             fs::create_dir_all(resources.join(directory)).unwrap();
         }
         let node = resources.join("runtime/node");
-        fs::copy(Path::new(env!("CARGO_MANIFEST_DIR")).join("resources/runtime/node"), &node).unwrap();
+        fs::copy(
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("resources/runtime/node"),
+            &node,
+        )
+        .unwrap();
         let lock: Value = serde_json::from_str(RUNTIME_LOCK).unwrap();
-        assert_eq!(format!("{:x}", Sha256::digest(fs::read(&node).unwrap())), lock["binary"]["sha256"]);
+        assert_eq!(
+            format!("{:x}", Sha256::digest(fs::read(&node).unwrap())),
+            lock["binary"]["sha256"]
+        );
         let cli = resources.join("cli/lark-cli");
         fs::write(&cli, b"synthetic CLI placeholder; never executed").unwrap();
         for name in ["native-model.mjs", "schema.mjs"] {
-            fs::copy(Path::new(env!("CARGO_MANIFEST_DIR")).join("../src/client").join(name),
-                resources.join("worker/src/client").join(name)).unwrap();
+            fs::copy(
+                Path::new(env!("CARGO_MANIFEST_DIR"))
+                    .join("../src/client")
+                    .join(name),
+                resources.join("worker/src/client").join(name),
+            )
+            .unwrap();
         }
         let mut request = model_fixture_request();
         request.call_id = "synthetic-api-first".into();
@@ -2739,14 +2806,26 @@ createInterface({input:process.stdin}).on('line',line=>{
  process.stdout.write(JSON.stringify({requestId:value.requestId,revision:1,ok:true,data:value.method==='probe'?{...state,pending:model.pending.size}:snapshot})+'\n');
 });"#.replace("SNAPSHOT", &snapshot.to_string()).replace("REQUEST", &serde_json::to_string(&request).unwrap());
         fs::write(&fixture, script).unwrap();
-        let worker = Worker::start(Assets {node,cli,worker:fixture}, &data, store.clone(), Arc::new(|_| {})).unwrap();
+        let worker = Worker::start(
+            Assets {
+                node,
+                cli,
+                worker: fixture,
+            },
+            &data,
+            store.clone(),
+            Arc::new(|_| {}),
+        )
+        .unwrap();
         worker.sync_model_metadata().unwrap();
         worker.internal("start", json!({}), None).unwrap();
         let until = Instant::now() + Duration::from_secs(8);
         let mut result = Value::Null;
         while Instant::now() < until {
             result = worker.internal("probe", json!({}), None).unwrap()["data"].clone();
-            if result["done"] == true {break;}
+            if result["done"] == true {
+                break;
+            }
             thread::sleep(Duration::from_millis(10));
         }
         worker.stop().unwrap();
@@ -2755,13 +2834,25 @@ createInterface({input:process.stdin}).on('line',line=>{
         assert_eq!(result["pending"], 0);
         assert_eq!(result["toolExecutions"], 1);
         assert_eq!(result["results"].as_array().unwrap().len(), 2);
-        for (index, usage) in [(0,json!({"promptTokens":10,"completionTokens":4,"totalTokens":14})), (1,json!({"promptTokens":20,"completionTokens":5,"totalTokens":25}))] {
+        for (index, usage) in [
+            (
+                0,
+                json!({"promptTokens":10,"completionTokens":4,"totalTokens":14}),
+            ),
+            (
+                1,
+                json!({"promptTokens":20,"completionTokens":5,"totalTokens":25}),
+            ),
+        ] {
             assert_eq!(result["results"][index]["ok"], true);
             for key in ["promptTokens", "completionTokens", "totalTokens"] {
                 assert_eq!(result["results"][index]["usage"][key], usage[key]);
             }
         }
-        assert_eq!(result["results"][1]["message"]["content"], "Saved synthetic memory: violet-pebble result.");
+        assert_eq!(
+            result["results"][1]["message"]["content"],
+            "Saved synthetic memory: violet-pebble result."
+        );
         assert!(!result.to_string().contains("CANARY"));
         assert_eq!(vault.writes.load(Ordering::SeqCst), 1);
         assert_eq!(vault.reads.load(Ordering::SeqCst), 2);
@@ -2769,14 +2860,27 @@ createInterface({input:process.stdin}).on('line',line=>{
         let first = requests_rx.recv_timeout(Duration::from_secs(1)).unwrap();
         let second = requests_rx.recv_timeout(Duration::from_secs(1)).unwrap();
         assert_eq!(first["model"], "synthetic-api-model");
-        assert_eq!(second["messages"][1]["tool_calls"][0]["id"], "synthetic-memory-call");
+        assert_eq!(
+            second["messages"][1]["tool_calls"][0]["id"],
+            "synthetic-memory-call"
+        );
         assert_eq!(second["messages"][2]["role"], "tool");
-        assert_eq!(second["messages"][2]["tool_call_id"], "synthetic-memory-call");
-        assert!(second["messages"][2]["content"].as_str().unwrap().contains("violet-pebble result"));
+        assert_eq!(
+            second["messages"][2]["tool_call_id"],
+            "synthetic-memory-call"
+        );
+        assert!(
+            second["messages"][2]["content"]
+                .as_str()
+                .unwrap()
+                .contains("violet-pebble result")
+        );
         assert!(requests_rx.try_recv().is_err());
         server.join().unwrap();
         assert!(!missing.exists() && !missing_home.exists());
-        println!("simulated_codex_unavailable detect_empty=true api_save_restore=true blank_key_reused=true production_native_jsonl=true local_http_rounds=2 synthetic_memory_tools=1 sdk_keychain_external_provider=0");
+        println!(
+            "simulated_codex_unavailable detect_empty=true api_save_restore=true blank_key_reused=true production_native_jsonl=true local_http_rounds=2 synthetic_memory_tools=1 sdk_keychain_external_provider=0"
+        );
         drop(worker);
         drop(store);
         fs::remove_dir_all(root).unwrap();

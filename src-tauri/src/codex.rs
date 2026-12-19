@@ -431,11 +431,17 @@ impl CodexRuntime {
         let flag = Arc::new(AtomicBool::new(false));
         let mut jobs = self.jobs.lock().unwrap_or_else(|e| e.into_inner());
         jobs.retain(|entry| entry.stop.strong_count() > 0);
-        jobs.push(RuntimeJob { purpose, stop: Arc::downgrade(&flag) });
+        jobs.push(RuntimeJob {
+            purpose,
+            stop: Arc::downgrade(&flag),
+        });
         flag
     }
     fn job_purpose(&self, stop: &Arc<AtomicBool>) -> Option<JobPurpose> {
-        self.jobs.lock().unwrap_or_else(|e| e.into_inner()).iter()
+        self.jobs
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .iter()
             .find(|entry| entry.stop.ptr_eq(&Arc::downgrade(stop)))
             .map(|entry| entry.purpose)
     }
@@ -487,7 +493,10 @@ impl CodexRuntime {
             .map(|p| p.to_string_lossy().into_owned())
             .collect();
         let mut stamps = vec![
-            ("public_tls_roots".to_owned(),Some(crate::codex_tls::SHA256.to_owned())),
+            (
+                "public_tls_roots".to_owned(),
+                Some(crate::codex_tls::SHA256.to_owned()),
+            ),
             (
                 "profile".to_owned(),
                 Some(crate::codex_owned::PROFILE.to_owned()),
@@ -2527,7 +2536,11 @@ mod tests {
         let mut saved = SavedCodex {
             profile: crate::codex_owned::PROFILE.into(),
             installation_id: INSTALLATION.into(),
-            executable_path: runtime.executable(INSTALLATION).unwrap().display().to_string(),
+            executable_path: runtime
+                .executable(INSTALLATION)
+                .unwrap()
+                .display()
+                .to_string(),
             version: "unsupported-synthetic-version".into(),
             model: "gpt-fixture".into(),
             planner_effort: PLANNER_EFFORT.into(),
@@ -2547,8 +2560,11 @@ mod tests {
             "policyId":"synthetic-policy", "policyVersion":1,
             "modelFingerprint":"synthetic-fingerprint", "messages":[],
             "tools":[], "maxOutputTokens":1, "timeoutMs":1
-        })).unwrap();
-        let error = runtime.run(&saved, &request, runtime.setup_job()).unwrap_err();
+        }))
+        .unwrap();
+        let error = runtime
+            .run(&saved, &request, runtime.setup_job())
+            .unwrap_err();
         assert_eq!(error.kind, unsupported().kind);
         assert_eq!(error.message, unsupported().message);
         assert_eq!(runtime.fence.spawn_count(), 0);

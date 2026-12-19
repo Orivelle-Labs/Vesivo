@@ -304,10 +304,7 @@ mod tests {
         assert!(rules.contains("(deny user-preference-read user-preference-write)"));
         assert!(!rules.contains("(allow user-preference"));
         assert!(!rules.contains("file-write"));
-        assert_eq!(
-            crate::codex_owned::PROFILE,
-            "vesivo-cli-oauth-v1"
-        );
+        assert_eq!(crate::codex_owned::PROFILE, "vesivo-cli-oauth-v1");
         assert_eq!(
             PROFILE_VERSION,
             "codex-581161ab-seatbelt-8-owned-preference-service"

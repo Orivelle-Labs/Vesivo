@@ -46,4 +46,3 @@ strip = "symbols"
 # string pool; these build-time artifacts are not shipped in the .app.
 [profile.release.build-override]
 strip = "none"
-

@@ -332,7 +332,10 @@ fn wiki_source(source: &str) -> bool {
         })
 }
 fn memory_category(value: &Value) -> bool {
-    matches!(value.as_str(), Some("knowledge" | "experience" | "habit" | "style"))
+    matches!(
+        value.as_str(),
+        Some("knowledge" | "experience" | "habit" | "style")
+    )
 }
 
 fn validate_agent(method: &str, p: &Value) -> NativeResult<()> {
@@ -340,7 +343,11 @@ fn validate_agent(method: &str, p: &Value) -> NativeResult<()> {
         "agent.learnNow" => {
             if let Some(token) = p.get("confirmation") {
                 fields(p, &["modelFingerprint", "confirmation"])?;
-                ensure(token.as_str().is_some_and(|s| s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit())))?;
+                ensure(
+                    token
+                        .as_str()
+                        .is_some_and(|s| s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit())),
+                )?;
             } else {
                 fields(p, &["modelFingerprint"])?;
             }
@@ -352,32 +359,61 @@ fn validate_agent(method: &str, p: &Value) -> NativeResult<()> {
         }
         "agent.learning" => {
             if let Some(scheduled) = p.get("scheduled") {
-                fields(p, &["enabled","scheduled","hour","weekDay","modelFingerprint"])?;
+                fields(
+                    p,
+                    &[
+                        "enabled",
+                        "scheduled",
+                        "hour",
+                        "weekDay",
+                        "modelFingerprint",
+                    ],
+                )?;
                 ensure(scheduled.is_boolean())?;
             } else {
-                fields(p, &["enabled","hour","weekDay","modelFingerprint"])?;
+                fields(p, &["enabled", "hour", "weekDay", "modelFingerprint"])?;
             }
-            ensure(p["enabled"].is_boolean()
-                && p["hour"].as_u64().is_some_and(|n| n < 24)
-                && p["weekDay"].as_u64().is_some_and(|n| n < 7)
-                && if p["enabled"] == true {
-                    p["modelFingerprint"].as_str().is_some_and(|s| s.len()==64 && s.bytes().all(|b| b.is_ascii_hexdigit()))
-                } else { p["modelFingerprint"].is_null() })?;
+            ensure(
+                p["enabled"].is_boolean()
+                    && p["hour"].as_u64().is_some_and(|n| n < 24)
+                    && p["weekDay"].as_u64().is_some_and(|n| n < 7)
+                    && if p["enabled"] == true {
+                        p["modelFingerprint"].as_str().is_some_and(|s| {
+                            s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit())
+                        })
+                    } else {
+                        p["modelFingerprint"].is_null()
+                    },
+            )?;
         }
         "memory.samples" => {
-            fields(p, &["sampleIds","confirm"])?;
-            ensure(p["confirm"].is_boolean() && p["sampleIds"].as_array().is_some_and(|ids|
-                (1..=30).contains(&ids.len()) && ids.iter().all(|v|v.as_str().is_some_and(valid_id))))?;
+            fields(p, &["sampleIds", "confirm"])?;
+            ensure(
+                p["confirm"].is_boolean()
+                    && p["sampleIds"].as_array().is_some_and(|ids| {
+                        (1..=30).contains(&ids.len())
+                            && ids.iter().all(|v| v.as_str().is_some_and(valid_id))
+                    }),
+            )?;
         }
         "memory.manage" => {
             if p.get("category").is_some() {
                 fields(p, &["memoryId", "action", "category", "text"])?;
-                ensure(p["action"] == "confirm" && memory_category(&p["category"]) && text(&p["text"], 2000))?;
+                ensure(
+                    p["action"] == "confirm"
+                        && memory_category(&p["category"])
+                        && text(&p["text"], 2000),
+                )?;
             } else {
-                fields(p, &["memoryId","action"])?;
+                fields(p, &["memoryId", "action"])?;
             }
-            ensure(p["memoryId"].as_str().is_some_and(valid_id)
-                && matches!(p["action"].as_str(),Some("confirm" | "dismiss" | "enable" | "disable" | "global" | "chat")))?;
+            ensure(
+                p["memoryId"].as_str().is_some_and(valid_id)
+                    && matches!(
+                        p["action"].as_str(),
+                        Some("confirm" | "dismiss" | "enable" | "disable" | "global" | "chat")
+                    ),
+            )?;
         }
         "agent.configure" => {
             fields(p, &["enabled"])?;
@@ -389,15 +425,22 @@ fn validate_agent(method: &str, p: &Value) -> NativeResult<()> {
         }
         "agent.replies" => {
             fields(p, &["scope", "delivery"])?;
-            ensure(matches!(p["scope"].as_str(), Some("both" | "direct" | "mentioned"))
-                && matches!(p["delivery"].as_str(), Some("review" | "auto")))?;
+            ensure(
+                matches!(p["scope"].as_str(), Some("both" | "direct" | "mentioned"))
+                    && matches!(p["delivery"].as_str(), Some("review" | "auto")),
+            )?;
         }
         "agent.drafts" => {
             fields(p, &["grantId", "modelFingerprint", "confirm"])?;
-            ensure(p["confirm"] == true && p["grantId"].as_str().is_some_and(valid_id)
-                && p["modelFingerprint"].as_str().is_some_and(|s| {
-                    s.len() == 64 && s.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-                }))?;
+            ensure(
+                p["confirm"] == true
+                    && p["grantId"].as_str().is_some_and(valid_id)
+                    && p["modelFingerprint"].as_str().is_some_and(|s| {
+                        s.len() == 64
+                            && s.bytes()
+                                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+                    }),
+            )?;
         }
         "agent.policy.save" => {
             let a: AgentPolicy = decode(p)?;
@@ -505,28 +548,37 @@ fn validate_agent(method: &str, p: &Value) -> NativeResult<()> {
         }
         "tasks.capture" => {
             if let Some(title) = p.get("title") {
-                fields(p, &["chatId","messageId","title"])?;
+                fields(p, &["chatId", "messageId", "title"])?;
                 ensure(text(title, 240))?;
             } else {
-                fields(p, &["chatId","messageId"])?;
+                fields(p, &["chatId", "messageId"])?;
             }
-            ensure(p["chatId"].as_str().is_some_and(chat_id)
-                && p["messageId"].as_str().is_some_and(|v| v.starts_with("om_") && valid_id(v)))?;
+            ensure(
+                p["chatId"].as_str().is_some_and(chat_id)
+                    && p["messageId"]
+                        .as_str()
+                        .is_some_and(|v| v.starts_with("om_") && valid_id(v)),
+            )?;
         }
         "tasks.inbox" => {
             fields(p, &["taskId", "version", "action", "note"])?;
-            ensure(p["taskId"].as_str().is_some_and(valid_id)
-                && p["version"].is_u64()
-                && match p["action"].as_str() {
-                    Some("answer") => text(&p["note"], 1000),
-                    Some("save" | "dismiss" | "redraft") => p["note"] == "",
-                    _ => false,
-                })?;
+            ensure(
+                p["taskId"].as_str().is_some_and(valid_id)
+                    && p["version"].is_u64()
+                    && match p["action"].as_str() {
+                        Some("answer") => text(&p["note"], 1000),
+                        Some("save" | "dismiss" | "redraft") => p["note"] == "",
+                        _ => false,
+                    },
+            )?;
         }
         "tasks.work" | "tasks.list" | "memory.list" => {
             let mut page = p.clone();
             if let Some(section) = page.as_object_mut().and_then(|o| o.remove("section")) {
-                ensure(method == "memory.list" && matches!(section.as_str(), Some("proposals" | "samples")))?;
+                ensure(
+                    method == "memory.list"
+                        && matches!(section.as_str(), Some("proposals" | "samples")),
+                )?;
             }
             let p: Operations = decode(&page)?;
             ensure(
@@ -562,11 +614,26 @@ fn validate_agent(method: &str, p: &Value) -> NativeResult<()> {
                 o.remove("memoryId");
             }
             if p.get("category").is_some() {
-                fields(&q, &["chatId", "text", "category", "expiresAtMs", "allowedChatIds"])?;
+                fields(
+                    &q,
+                    &[
+                        "chatId",
+                        "text",
+                        "category",
+                        "expiresAtMs",
+                        "allowedChatIds",
+                    ],
+                )?;
                 ensure(memory_category(&p["category"]))?;
             } else {
-                fields(&q, &["chatId", "text", "kind", "expiresAtMs", "allowedChatIds"])?;
-                ensure(matches!(p["kind"].as_str(), Some("owner_preference" | "fact" | "relationship")))?;
+                fields(
+                    &q,
+                    &["chatId", "text", "kind", "expiresAtMs", "allowedChatIds"],
+                )?;
+                ensure(matches!(
+                    p["kind"].as_str(),
+                    Some("owner_preference" | "fact" | "relationship")
+                ))?;
             }
             ensure(
                 p.get("memoryId")
@@ -671,8 +738,12 @@ pub fn validate_request(r: &ProductRequest) -> NativeResult<()> {
         }
         "chats.update" => {
             let p: ChatUpdate = decode(&r.params)?;
-            ensure(r.params.get("processing").is_none()
-                || (p.selected && p.decision == "allowed" && matches!(p.processing.as_deref(), Some("inherit" | "off"))))?;
+            ensure(
+                r.params.get("processing").is_none()
+                    || (p.selected
+                        && p.decision == "allowed"
+                        && matches!(p.processing.as_deref(), Some("inherit" | "off"))),
+            )?;
             ensure(
                 r.params.get("readMode").is_none()
                     || matches!(p.read_mode.as_deref(), Some("inherit" | "off")),
@@ -690,7 +761,10 @@ pub fn validate_request(r: &ProductRequest) -> NativeResult<()> {
         "reading.inbox" => {
             let p = &r.params;
             if let Some(grant) = p.get("extendGrantId") {
-                fields(p, &["confirm", "drafts", "modelFingerprint", "extendGrantId"])?;
+                fields(
+                    p,
+                    &["confirm", "drafts", "modelFingerprint", "extendGrantId"],
+                )?;
                 ensure(grant.as_str().is_some_and(valid_id) && p["drafts"] == false)?;
             } else {
                 fields(p, &["confirm", "drafts", "modelFingerprint"])?;
@@ -698,7 +772,9 @@ pub fn validate_request(r: &ProductRequest) -> NativeResult<()> {
             ensure(p["confirm"] == true && p["drafts"].is_boolean())?;
             ensure(if p["drafts"] == true {
                 p["modelFingerprint"].as_str().is_some_and(|s| {
-                    s.len() == 64 && s.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+                    s.len() == 64
+                        && s.bytes()
+                            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
                 })
             } else {
                 p["modelFingerprint"].is_null()
@@ -724,7 +800,10 @@ pub fn validate_request(r: &ProductRequest) -> NativeResult<()> {
         }
         "reading.pause" => {
             fields(&r.params, &["grantId", "paused"])?;
-            ensure(r.params["grantId"].as_str().is_some_and(valid_id) && r.params["paused"].is_boolean())?;
+            ensure(
+                r.params["grantId"].as_str().is_some_and(valid_id)
+                    && r.params["paused"].is_boolean(),
+            )?;
         }
         "reading.revoke" => {
             let p: Revoke = decode(&r.params)?;
@@ -1039,23 +1118,69 @@ mod tests {
     }
     #[test]
     fn reply_review_and_conversation_activity_reject_forged_fields() {
-        let valid = |method: &str, params: Value| validate_request(&request(method, params)).is_ok();
-        assert!(valid("reading.inbox", json!({"confirm":true,"drafts":false,"modelFingerprint":null})));
-        assert!(valid("reading.pause", json!({"grantId":"read-1","paused":true})));
-        assert!(valid("reading.pause", json!({"grantId":"read-1","paused":false})));
+        let valid =
+            |method: &str, params: Value| validate_request(&request(method, params)).is_ok();
+        assert!(valid(
+            "reading.inbox",
+            json!({"confirm":true,"drafts":false,"modelFingerprint":null})
+        ));
+        assert!(valid(
+            "reading.pause",
+            json!({"grantId":"read-1","paused":true})
+        ));
+        assert!(valid(
+            "reading.pause",
+            json!({"grantId":"read-1","paused":false})
+        ));
         assert!(!valid("reading.pause", json!({"grantId":"","paused":true})));
-        assert!(!valid("reading.pause", json!({"grantId":"read-1","paused":"true"})));
-        assert!(!valid("reading.pause", json!({"grantId":"read-1","paused":false,"drafts":true})));
-        assert!(valid("reading.inbox", json!({"confirm":true,"drafts":false,"modelFingerprint":null,"extendGrantId":"read-1"})));
-        assert!(!valid("reading.inbox", json!({"confirm":true,"drafts":true,"modelFingerprint":"b".repeat(64),"extendGrantId":"read-1"})));
-        assert!(!valid("reading.inbox", json!({"confirm":true,"drafts":false,"modelFingerprint":null,"extendGrantId":""})));
-        assert!(valid("reading.inbox", json!({"confirm":true,"drafts":true,"modelFingerprint":"b".repeat(64)})));
-        assert!(!valid("reading.inbox", json!({"confirm":false,"drafts":true,"modelFingerprint":"a".repeat(64)})));
-        assert!(!valid("reading.inbox", json!({"confirm":true,"drafts":true,"modelFingerprint":null})));
-        assert!(!valid("reading.inbox", json!({"confirm":true,"drafts":false,"modelFingerprint":null,"earliestReadSec":1})));
-        assert!(valid("chats.discover", json!({"chatType":"group","recent":true})));
-        assert!(!valid("chats.discover", json!({"chatType":"group","recent":"yes"})));
-        assert!(!valid("chats.seen", json!({"chatId":"oc_x","activityId":"event-1"})));
+        assert!(!valid(
+            "reading.pause",
+            json!({"grantId":"read-1","paused":"true"})
+        ));
+        assert!(!valid(
+            "reading.pause",
+            json!({"grantId":"read-1","paused":false,"drafts":true})
+        ));
+        assert!(valid(
+            "reading.inbox",
+            json!({"confirm":true,"drafts":false,"modelFingerprint":null,"extendGrantId":"read-1"})
+        ));
+        assert!(!valid(
+            "reading.inbox",
+            json!({"confirm":true,"drafts":true,"modelFingerprint":"b".repeat(64),"extendGrantId":"read-1"})
+        ));
+        assert!(!valid(
+            "reading.inbox",
+            json!({"confirm":true,"drafts":false,"modelFingerprint":null,"extendGrantId":""})
+        ));
+        assert!(valid(
+            "reading.inbox",
+            json!({"confirm":true,"drafts":true,"modelFingerprint":"b".repeat(64)})
+        ));
+        assert!(!valid(
+            "reading.inbox",
+            json!({"confirm":false,"drafts":true,"modelFingerprint":"a".repeat(64)})
+        ));
+        assert!(!valid(
+            "reading.inbox",
+            json!({"confirm":true,"drafts":true,"modelFingerprint":null})
+        ));
+        assert!(!valid(
+            "reading.inbox",
+            json!({"confirm":true,"drafts":false,"modelFingerprint":null,"earliestReadSec":1})
+        ));
+        assert!(valid(
+            "chats.discover",
+            json!({"chatType":"group","recent":true})
+        ));
+        assert!(!valid(
+            "chats.discover",
+            json!({"chatType":"group","recent":"yes"})
+        ));
+        assert!(!valid(
+            "chats.seen",
+            json!({"chatId":"oc_x","activityId":"event-1"})
+        ));
         assert!(!valid("app.quit", json!({})));
         assert!(valid(
             "tasks.capture",
@@ -1089,7 +1214,8 @@ mod tests {
             "tasks.inbox",
             json!({"taskId":"work1","version":2,"action":"send","note":"草稿"})
         ));
-        let options = json!({"enabled":true,"hour":22,"weekDay":0,"modelFingerprint":"d".repeat(64)});
+        let options =
+            json!({"enabled":true,"hour":22,"weekDay":0,"modelFingerprint":"d".repeat(64)});
         assert!(valid(
             "agent.learnNow",
             json!({"modelFingerprint":"a".repeat(64)})
@@ -1101,12 +1227,27 @@ mod tests {
         assert!(!valid("agent.learnNow", json!({})));
         assert!(valid("agent.learning", options.clone()));
         for category in ["knowledge", "experience", "habit", "style"] {
-            assert!(valid("memory.save", json!({"category":category,"text":"内容","chatId":"oc_test","allowedChatIds":[],"expiresAtMs":null})));
-            assert!(valid("memory.manage", json!({"memoryId":"note1","action":"confirm","category":category,"text":"内容"})));
+            assert!(valid(
+                "memory.save",
+                json!({"category":category,"text":"内容","chatId":"oc_test","allowedChatIds":[],"expiresAtMs":null})
+            ));
+            assert!(valid(
+                "memory.manage",
+                json!({"memoryId":"note1","action":"confirm","category":category,"text":"内容"})
+            ));
         }
-        assert!(valid("memory.manage", json!({"memoryId":"note1","action":"dismiss"})));
-        assert!(!valid("memory.manage", json!({"memoryId":"note1","action":"global","category":"style","text":"内容"})));
-        assert!(!valid("memory.manage", json!({"memoryId":"note1","action":"confirm","category":"other","text":"内容"})));
+        assert!(valid(
+            "memory.manage",
+            json!({"memoryId":"note1","action":"dismiss"})
+        ));
+        assert!(!valid(
+            "memory.manage",
+            json!({"memoryId":"note1","action":"global","category":"style","text":"内容"})
+        ));
+        assert!(!valid(
+            "memory.manage",
+            json!({"memoryId":"note1","action":"confirm","category":"other","text":"内容"})
+        ));
         for section in ["samples", "proposals"] {
             assert!(valid("memory.list", json!({"section":section,"limit":20})));
             assert!(!valid("tasks.list", json!({"section":section,"limit":20})));
@@ -1123,8 +1264,12 @@ mod tests {
             assert!(!valid("agent.learning", invalid));
         }
         assert!(valid("tasks.review", json!({"taskId":"t1","confirm":true})));
-        assert!(!valid("tasks.review", json!({"taskId":"t1","confirm":true,"actual":"invented"})));
-        let approved = json!({"approvalId":"a1","decision":"approve","replyText":"修改稿","review":true});
+        assert!(!valid(
+            "tasks.review",
+            json!({"taskId":"t1","confirm":true,"actual":"invented"})
+        ));
+        let approved =
+            json!({"approvalId":"a1","decision":"approve","replyText":"修改稿","review":true});
         assert!(valid("approvals.decide", approved.clone()));
         for (key, value) in [
             ("decision", json!("reject")),
@@ -1142,15 +1287,36 @@ mod tests {
         let valid = |m: &str, p: Value| validate_request(&request(m, p)).is_ok();
         for scope in ["both", "direct", "mentioned"] {
             for delivery in ["review", "auto"] {
-                assert!(valid("agent.replies", json!({"scope":scope, "delivery":delivery})));
+                assert!(valid(
+                    "agent.replies",
+                    json!({"scope":scope, "delivery":delivery})
+                ));
             }
         }
-        assert!(!valid("agent.replies", json!({"scope":"group", "delivery":"review"})));
-        assert!(!valid("agent.replies", json!({"scope":"both", "delivery":"other"})));
-        assert!(!valid("agent.replies", json!({"scope":"both", "delivery":"auto", "enabled":true})));
-        assert!(valid("agent.drafts", json!({"grantId":"read1","modelFingerprint":"b".repeat(64),"confirm":true})));
-        assert!(!valid("agent.drafts", json!({"grantId":"read1","modelFingerprint":"b".repeat(64),"confirm":false})));
-        assert!(!valid("agent.drafts", json!({"grantId":"read1","modelFingerprint":"","confirm":true})));
+        assert!(!valid(
+            "agent.replies",
+            json!({"scope":"group", "delivery":"review"})
+        ));
+        assert!(!valid(
+            "agent.replies",
+            json!({"scope":"both", "delivery":"other"})
+        ));
+        assert!(!valid(
+            "agent.replies",
+            json!({"scope":"both", "delivery":"auto", "enabled":true})
+        ));
+        assert!(valid(
+            "agent.drafts",
+            json!({"grantId":"read1","modelFingerprint":"b".repeat(64),"confirm":true})
+        ));
+        assert!(!valid(
+            "agent.drafts",
+            json!({"grantId":"read1","modelFingerprint":"b".repeat(64),"confirm":false})
+        ));
+        assert!(!valid(
+            "agent.drafts",
+            json!({"grantId":"read1","modelFingerprint":"","confirm":true})
+        ));
     }
     #[test]
     fn global_and_individual_scopes_are_explicit_and_disjoint() {
