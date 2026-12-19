@@ -16,6 +16,21 @@ export function selfSignedArguments(signing,keychain,identifier,path,{entitlemen
  must(signing.kind==='self-signed'&&/^[a-f0-9]{40}$/.test(signing.certificateSha1)&&/^[a-zA-Z0-9._-]+$/.test(identifier),'Invalid self-signed signing references');
  return ['--force','--sign',signing.certificateSha1,'--keychain',keychain,'--timestamp=none',...(runtime?['--options','runtime']:[]),'--identifier',identifier,'--requirements',`=designated => identifier "${identifier}" and certificate leaf = H"${signing.certificateSha1}"`,...(entitlements?['--entitlements',entitlements]:[]),path];
 }
+// Only report known codesign diagnostics. Never print the process environment,
+// raw command output, or a signing keychain path in a public job log.
+export function signingFailureReason(result) {
+ const stderr=result.stderr??'';
+ const known=[
+   'no identity found','ambiguous','The specified item could not be found in the keychain',
+   'unable to build chain to self-signed root','User interaction is not allowed',
+   'errSecInternalComponent','errSecAuthFailed','errSecInteractionNotAllowed',
+   'CSSMERR_TP_NOT_TRUSTED','CSSMERR_TP_CERT_EXPIRED','CSSMERR_TP_CERT_NOT_VALID_YET',
+   'resource fork','invalid or unsupported format','invalid entitlements','invalid signature',
+   'code object is not signed at all','Operation not permitted','Permission denied',
+ ];
+ const matches=known.filter(message=>stderr.toLowerCase().includes(message.toLowerCase()));
+ return matches.join(', ')||`codesign exit ${result.status??'unavailable'}`;
+}
 function preflight(){
  const c=releaseConfig(),metadata=versionedMetadata(ROOT,c);
  const t=JSON.parse(metadata['src-tauri/tauri.conf.json']),pkg=JSON.parse(metadata['package.json']),lock=JSON.parse(metadata['package-lock.json']);
@@ -56,7 +71,11 @@ export async function main(args=process.argv.slice(2)) {
  save();let draft;
  try {
   const transaction=await withSigningKeychain({identityDirectory:o.identity,github,runDirectory:dir,allowTemporaryKeychain:true,onEvent:event=>{state.steps.push({label:event.label,exitCode:event.exitCode,at:event.at});save();}},async({keychain,signing})=>{
-   const sign=(path,identifier,entitlements,runtime=true)=>execute('sign-'+identifier,'/usr/bin/codesign',selfSignedArguments(signing,keychain,identifier,path,{entitlements,runtime}));
+   const sign=(path,identifier,entitlements,runtime=true)=>{
+     const label='sign-'+identifier;
+     const result=execute(label,'/usr/bin/codesign',selfSignedArguments(signing,keychain,identifier,path,{entitlements,runtime}),{acceptNonzero:true});
+     if(result.status!==0)throw Error(`${label} failed (${signingFailureReason(result)}), first evidence retained`);
+   };
    const check=(path,identifier,entitlements,runtime=true)=>{const proof=verifySignature(path,{...signing,identifier,entitlements,runtime});must(proof.ok,proof.errors.join('; '));return proof;};
    const probe=join(dir,'signer-probe'),probeSource=join(dir,'signer-probe.c');writeFileSync(probeSource,'int main(void) { return 0; }\n');execute('compile-signer-probe','/usr/bin/clang',['-arch','arm64','-mmacosx-version-min=15.0',probeSource,'-o',probe]);sign(probe,c.bundleIdentifier+'.signer-probe',join(ROOT,'src-tauri/entitlements/main.plist'));const probeProof=check(probe,c.bundleIdentifier+'.signer-probe',{});execute('run-signer-probe',probe,[]);
    if(o.command==='probe')return{schemaVersion:1,status:'self_signed_probe_passed',signing,probe:probeProof,realModelCalls:0,notarization:{performed:false}};
