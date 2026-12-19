@@ -1,19 +1,17 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, watch } from 'vue';
-import { RouterLink, RouterView, useRoute } from 'vue-router';
+import { computed, nextTick, onBeforeUnmount, onMounted, watch } from 'vue';
+import { RouterLink, RouterView, useRoute, useRouter } from 'vue-router';
 import Icon from './components/Icon.vue';
 import ConversationAvatar from './components/ConversationAvatar.vue';
 import ConversationManager from './pages/ConversationManager.vue';
 import AgentDialog from './components/AgentDialog.vue';
 import ConnectionDialog from './components/ConnectionDialog.vue';
-import UpdateDialog from './components/UpdateDialog.vue';
 import { useUpdates } from './stores/updates';
 import { useClientStore } from './stores/client';
 
-declare const __VESIVO_VERSION__: string;
-const version = __VESIVO_VERSION__;
 const client = useClientStore();
 const route = useRoute();
+const router = useRouter();
 const updates = useUpdates();
 const conversations = computed(() => route.name === 'conversations');
 const routes = [
@@ -24,6 +22,13 @@ const routes = [
 const displayName = computed(() => client.snapshot?.connection.displayName || '本机用户');
 const colorScheme = computed(() => client.snapshot?.preferences.appearance ?? 'system');
 const systemTheme = window.matchMedia('(prefers-color-scheme: dark)');
+async function goToUpdates() {
+  if (route.name !== 'settings') await router.push('/settings');
+  await nextTick();
+  const section = document.getElementById('software-updates');
+  section?.focus({ preventScroll: true });
+  section?.scrollIntoView({ block: 'center' });
+}
 function applyAppearance() {
   document.documentElement.dataset.vsTheme = colorScheme.value === 'system'
     ? (systemTheme.matches ? 'dark' : 'light') : colorScheme.value;
@@ -65,9 +70,9 @@ onBeforeUnmount(() => { systemTheme.removeEventListener('change', applyAppearanc
           <RouterView :key="client.snapshot?.connection.accountAlias ?? undefined" />
         </main>
         <footer class="vs-statusbar">
-          <button class="vs-version-link" type="button" aria-label="软件更新" @click="updates.show()">
-            <span class="vs-version">{{ version }}</span>
-            <strong v-if="updates.offered">{{ updates.operation === 'download' ? '下载中' : updates.ready ? '可安装' : '有新版本' }}</strong>
+          <button class="vs-version-link" type="button" aria-label="软件更新" @click="goToUpdates">
+            <span class="vs-version">{{ updates.version }}</span>
+            <strong v-if="route.name !== 'settings' && updates.offered">{{ updates.operation === 'download' ? '下载中' : updates.ready ? '可安装' : '有新版本' }}</strong>
           </button>
           <div class="vs-runtime-states" role="status" aria-label="运行状态">
             <span :title="client.runtimeLabel"><i class="vs-dot" :class="{ 'is-inactive': !client.snapshot?.autonomousEnabled }"></i>自主代理 <strong>{{ client.agentState }}</strong></span>
@@ -78,7 +83,6 @@ onBeforeUnmount(() => { systemTheme.removeEventListener('change', applyAppearanc
       <ConversationManager v-if="client.conversationPanel?.kind === 'directory'" />
       <AgentDialog v-else-if="client.conversationPanel" :key="client.conversationPanel.kind" />
       <ConnectionDialog />
-      <UpdateDialog :version="version" />
     </div>
   </div>
 </template>

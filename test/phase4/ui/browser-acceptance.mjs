@@ -180,6 +180,9 @@ try {
   await page.getByRole('heading',{name:'数据',exact:true}).waitFor();
   const settings = page.locator('.vs-settings');
   assert.doesNotMatch(await settings.innerText(),/平台连接|使用与恢复|关于 Vesivo|后台运行|退出 Vesivo|默认预算/);
+  const updates = settings.getByRole('region',{name:'软件更新'});
+  await updates.getByText('请使用 DMG 手动升级').waitFor();
+  assert.equal(await updates.locator('button').count(),0);
   assert.equal(await page.locator('.vs-content aside').count(),0);
   const geometry=await settings.evaluate(el=>({width:el.clientWidth,scrollWidth:el.scrollWidth}));
   assert.ok(geometry.scrollWidth<=geometry.width+1);
@@ -255,7 +258,7 @@ try {
   await page.emulateMedia({colorScheme:'dark'});
   await page.waitForFunction(()=>document.documentElement.dataset.vsTheme==='dark');
   await capture('settings-compact');
-  const overflow=await settings.evaluate(el=>[el,...el.querySelectorAll('.hero,.row,.pref,.number,.choose,.name')].map(node=>({
+  const overflow=await settings.evaluate(el=>[el,...el.querySelectorAll('.hero,.row,.pref,.number,.choose,.name,.vs-updates,.update-detail')].map(node=>({
     element:node.className, width:node.scrollWidth-node.clientWidth,
     bottom:node.getBoundingClientRect().bottom-document.querySelector('.vs-statusbar').getBoundingClientRect().top
   })).filter(row=>row.width>1 || row.bottom>0));

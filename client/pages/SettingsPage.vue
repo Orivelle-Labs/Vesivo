@@ -8,11 +8,9 @@ import Toggle from '../components/Toggle.vue';
 import Modal from '../components/Modal.vue';
 import OperationsDialog from '../components/OperationsDialog.vue';
 import ModelSettings from '../components/ModelSettings.vue';
+import UpdatePanel from '../components/UpdatePanel.vue';
 import { useClientStore } from '../stores/client';
 
-import { useUpdates } from '../stores/updates';
-
-const updates = useUpdates();
 const client = useClientStore();
 const eraseAcknowledged = ref(false);
 const operationsOpen = ref(false);
@@ -59,11 +57,7 @@ async function confirm() {
 
 <template>
   <div class="vs-settings vx">
-    <div class="head" data-tauri-drag-region><h1 data-tauri-drag-region>设置</h1>
-      <button type="button" class="text" @click="updates.show()">
-        {{ updates.ready ? '安装更新' : updates.offered ? '新版本 v'+updates.target : '检查更新' }}<Icon name="chevron"/>
-      </button>
-    </div>
+    <div class="head" data-tauri-drag-region><h1 data-tauri-drag-region>设置</h1></div>
     <ModelSettings />
     <div class="lowerrow">
       <section class="card lower">
@@ -102,6 +96,7 @@ async function confirm() {
         </div>
       </section>
     </div>
+    <UpdatePanel />
   </div>
   <OperationsDialog :open="operationsOpen" @update:open="operationsOpen = $event" />
   <Modal surface :open="dialog !== null" :title="dialogInfo.title" @update:open="closeDialog">
