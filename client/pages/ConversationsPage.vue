@@ -26,7 +26,7 @@ const groups = computed<ConversationGroup[]>(() => {
     const pending = [...replies, ...decisions].filter(r => match(r.chatId));
     const pendingIds = new Set(pending.map(r => r.chatId));
     const rest = client.selectedChats.filter(c => !pendingIds.has(c.chatId));
-    sections = [{title:'待处理', rows:pending, icon:'reply'}, ...activityGroups(rest,[],true)];
+    sections = [{title:'待处理', rows:pending, icon:'reply'}, ...activityGroups(rest,client.recentChats,true)];
   } else if (tab.value === '待处理') {
     sections = [{title:'待回复', rows:replies, icon:'reply'}, {title:'待决定',rows:decisions,icon:'decision'}];
   } else if (tab.value === '已处理') {
@@ -150,7 +150,7 @@ async function saveTask() {
       <div ref="list" class="vc-rows">
         <p v-if="client.chatSyncError" class="vs-inline-notice" role="alert">{{ client.chatSyncError }}</p>
         <template v-for="section of groups" :key="section.title">
-          <h3 class="section-name" :class="{ask:section.icon==='decision'}">
+          <h3 v-if="section.title" class="section-name" :class="{ask:section.icon==='decision'}">
             <Icon v-if="section.icon" :name="section.icon"/>{{section.title}}<span class="digit">{{section.rows.length}}</span>
           </h3>
           <button v-for="r in section.rows.slice(0,limit)" :key="r.key" class="row" :class="{chosen:r.key===active?.key}" :aria-pressed="r.key===active?.key" @click="chosen=r.key">

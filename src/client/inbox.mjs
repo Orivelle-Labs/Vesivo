@@ -14,8 +14,8 @@ export class InboxMonitor {
  }
  reset(grantId) {
   this.grantId=grantId;
-  this.recentIds={p2p:[],group:[]};
-  this.nextPages={};
+  this.recentIds=[];
+  this.nextPageToken=undefined;
   this.priority=new Set();
   this.lastDiscoveryMs=this.lastReadMs=this.lastChat=this.error=null;
   this.turn=0;
@@ -23,7 +23,7 @@ export class InboxMonitor {
  view(grant) {
   if(!grant?.automatic||grant.grantId!==this.grantId)return undefined;
   const {recentIds,lastReadMs,lastDiscoveryMs,error}=this;
-  return {recentIds,lastReadMs,lastDiscoveryMs,error,nextPages:this.nextPages};
+  return {recentIds,lastReadMs,lastDiscoveryMs,error,nextPageToken:this.nextPageToken};
  }
  current() {
   const s=this.service;
@@ -52,21 +52,10 @@ export class InboxMonitor {
   let delay=3000;
   try{
    if(this.lastDiscoveryMs===null||s.now()-this.lastDiscoveryMs>=30000) {
-    const pages={};
-    for(const type of ['p2p','group']){
-     if(!current())return;
-     const {page}=await s.discover({chatType:type,recent:true});
-     if(!current())return;
-     pages[type]=page;
-    }
-    // Commit both pages together. The foreground uses these cursors only
-    // to continue pagination on demand, never to start another poll.
-    const next={};
-    for(const [type,page] of Object.entries(pages)){
-     this.rank(type,page.items);
-     if(page.hasMore)next[type]=page.nextPageToken;
-    }
-    this.nextPages=next;
+    const {page}=await s.discover({chatType:'all',recent:true});
+    if(!current())return;
+    this.rank(page.items);
+    this.nextPageToken=page.hasMore?page.nextPageToken:undefined;
     this.lastDiscoveryMs=s.now();
     this.error=null;
     s.changed();
@@ -107,10 +96,10 @@ export class InboxMonitor {
    this.schedule(delay);
   }
  }
- rank(type,items) {
-  const previous=this.recentIds[type];
+ rank(items) {
+  const previous=this.recentIds;
   const ids=items.filter(c=>c.selected&&c.readMode==='inherit'&&!c.paused&&c.decision==='allowed').map(c=>c.chatId);
-  this.recentIds={...this.recentIds,[type]:ids};
+  this.recentIds=ids;
   // A repeated message can leave the first chat at position zero. Recheck
   // it too, without equating an order change with an unread message.
   const moved=ids.filter((id,i)=>i===0||previous.length&&(previous.indexOf(id)<0||previous.indexOf(id)>i));

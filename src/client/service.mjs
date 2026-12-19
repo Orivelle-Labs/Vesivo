@@ -116,6 +116,8 @@ export class ClientService {
   actions.read_context=included&&(mode==='inherit'?active:mode==='custom'&&actions.read_context===true);
   return {chatId:c.chatId,chatType:c.chatType,chatMode:c.chatMode,name:c.name?.trim()||'未命名会话',selectable,
    ...(!selectable?{unsupportedReason:'仅支持可核实的个人私聊和普通群。'}:{}),
+   ...(c.chatType==='group'&&typeof c.muted==='boolean'?{muted:c.muted}:{}),
+   ...(included&&c.lastMessageAtMs?{lastMessageAtMs:c.lastMessageAtMs}:{}),
    ...(included&&c.activity?{activity:c.activity}:{}),selected:included,paused:p?.paused??false,marker:p?.marker??this.preferences.defaultMarker,
    actions,readMode:mode,permissionRevision:p?.revision??0,
    decision:expired?'expired':included?'allowed':p?.decision==='revoked'?'revoked':'denied',expiresAtMs:p?.expiresAtMs??null};
@@ -149,18 +151,20 @@ export class ClientService {
  // Project a bounded preview directly from local storage. No copy of the body
  // is saved in discovery metadata, and deleting a body removes its preview.
  activityPreviews(store,chats){
-  const active=chats.filter(c=>c.activity?.kind==='message').sort((a,b)=>b.activity.atMs-a.activity.atMs).slice(0,40);
+  const time=c=>c.lastMessageAtMs??c.activity.atMs;
+  const active=chats.filter(c=>!c.muted&&c.activity&&(c.lastMessageAtMs||c.activity.kind==='message')).sort((a,b)=>time(b)-time(a)).slice(0,40);
   if(!active.length)return;
   const statement=store.db.prepare("SELECT message_json FROM messages WHERE account_key=? AND chat_id=? AND baseline=0 AND json_extract(message_json,'$.createTimeMs')=? ORDER BY first_seen_ms DESC LIMIT 1");
   const owner=this.binding()?.userOpenId;
   let names;
   for(const chat of active){
-   const row=statement.get(store.accountKey,chat.chatId,chat.activity.atMs);
+   const row=statement.get(store.accountKey,chat.chatId,time(chat));
    if(!row)continue;
    const m=JSON.parse(row.message_json);
-   if(m.bodyDeleted||m.deleted||!m.text||store.classifyMessage(m)!=='peer')continue;
+   if(m.bodyDeleted||m.deleted||!m.text||m.msgType==='system')continue;
    chat.activity.preview=Array.from(m.text).slice(0,90).join('');
-   if(chat.chatType==='group'){
+   if(store.classifyMessage(m)!=='peer')chat.activity.senderName='我';
+   else if(chat.chatType==='group'){
     names??=this.contactNames();
     chat.activity.messageId=m.messageId;
     chat.activity.mentionedMe=!!owner&&!!m.mentionOpenIds?.includes(owner);
@@ -488,32 +492,63 @@ export class ClientService {
    return {documentId:d.documentId,sourceUrl:d.sourceUrl,sourceType:'wiki',nodeToken:d.nodeToken,title:d.title};
   }finally{this.controllers.delete(id);this.changed();}})());
  }
+ async refreshGroupMute(items,includeOlder,signal){
+  if(!this.adapter.groupMuteStatus)return;
+  const ids=new Set(items.filter(c=>c.chatMode==='group').map(c=>c.chatId));
+  // Fill unused slots with previously discovered groups, so changing a quiet
+  // group's preference is picked up without fetching its messages or history.
+  if(includeOlder&&ids.size<100){
+   const cached=this.db.prepare("SELECT chat_id FROM discovered WHERE account_key=? AND json_extract(chat_json,'$.chatMode')='group' ORDER BY chat_id").all(this.activeKey);
+   let cursor=this.muteCursor??0;
+   for(let i=0;i<cached.length&&ids.size<100;i++)ids.add(cached[cursor++%cached.length].chat_id);
+   this.muteCursor=cached.length?cursor%cached.length:0;
+  }
+  if(!ids.size)return;
+  const result=await this.adapter.groupMuteStatus({chatIds:[...ids],signal});
+  if(result?.ok&&result.identity==='user')return result.data;
+  // Failure of this optional lookup must not stop collection or erase a mute.
+ }
  async discover(p){
-  this.requireIdentity();if(p.recent!==undefined&&p.recent!==true||!['p2p','group'].includes(p.chatType)||(p.pageToken!==undefined&&(typeof p.pageToken!=='string'||p.pageToken.length>8192)))fail('validation','会话分页参数无效。');
+  this.requireIdentity();const mixed=p.chatType==='all'&&p.recent===true;
+  if(p.recent!==undefined&&p.recent!==true||!mixed&&!['p2p','group'].includes(p.chatType)||(p.pageToken!==undefined&&(typeof p.pageToken!=='string'||p.pageToken.length>8192)))fail('validation','会话分页参数无效。');
   const c=new AbortController(),epoch=this.epoch,id='discovery:'+randomUUID();this.controllers.set(id,c);
   return this.track((async()=>{try{
    await this.assertCurrentBinding(c.signal);if(epoch!==this.epoch)fail('process','发现已取消。');
    if(!this.connection.scopeGranted.includes('im:chat:read'))fail('permission','平台尚未授予会话发现能力。');
-   const r=await this.adapter.listChats({chatType:p.chatType,pageSize:p.recent?30:50,...(p.recent?{recent:true}:{}),...(p.pageToken?{pageToken:p.pageToken}:{}),signal:c.signal});
+   const r=await this.adapter.listChats({chatType:p.chatType,pageSize:p.recent&&!mixed?30:50,...(p.recent?{recent:true}:{}),...(p.pageToken?{pageToken:p.pageToken}:{}),signal:c.signal});
    if(epoch!==this.epoch||c.signal.aborted)fail('process','发现已取消。');if(!r?.ok||r.identity!=='user')fail(r?.kind??'protocol',safeError(r?.kind??'protocol').message);
    if(!Array.isArray(r.data?.items)||typeof r.data.hasMore!=='boolean'
      ||r.data.hasMore&&(typeof r.data.nextPageToken!=='string'||!r.data.nextPageToken||r.data.nextPageToken===p.pageToken||Buffer.byteLength(r.data.nextPageToken)>4096))fail('protocol','会话分页结果无效。');
+   for(const chat of r.data.items){
+    if(!/^oc_[A-Za-z0-9_-]+$/.test(chat.chatId??'')||!['p2p','group'].includes(chat.chatType)||(!mixed&&chat.chatType!==p.chatType)||typeof chat.chatMode!=='string')fail('protocol','会话类型无法核对。');
+   }
+   const muted=await this.refreshGroupMute(r.data.items,mixed&&!p.pageToken,c.signal);
+   if(epoch!==this.epoch||c.signal.aborted)fail('process','发现已取消。');
    this.persistence.transaction(()=>{
-    // A first page establishes a baseline. Existing installs already have a
-    // directory. Older pages requested explicitly are never inbox events.
-    const key='chatBaseline:'+this.activeKey+':'+p.chatType;
-    const baseline=this.persistence.get(key,false)||!!this.db.prepare("SELECT 1 FROM discovered WHERE account_key=? AND json_extract(chat_json,'$.chatType')=? LIMIT 1").get(this.activeKey,p.chatType);
+    // A mixed baseline applies to both types, even when one had no results.
+    const key=type=>'chatBaseline:'+this.activeKey+':'+type;
+    const types=mixed?['p2p','group']:[p.chatType];
+    const exists=this.db.prepare("SELECT 1 FROM discovered WHERE account_key=? AND json_extract(chat_json,'$.chatType')=? LIMIT 1");
+    const baseline=new Set(types.filter(type=>this.persistence.get(key(type),false)||exists.get(this.activeKey,type)));
     const get=this.db.prepare('SELECT chat_json FROM discovered WHERE account_key=? AND chat_id=?');
     const save=this.db.prepare('INSERT INTO discovered VALUES (?,?,?) ON CONFLICT(account_key,chat_id) DO UPDATE SET chat_json=excluded.chat_json');
     for(const chat of r.data.items){
-     if(!/^oc_[A-Za-z0-9_-]+$/.test(chat.chatId??'')||!['p2p','group'].includes(chat.chatType)||chat.chatType!==p.chatType||typeof chat.chatMode!=='string')fail('protocol','会话类型无法核对。');
      const old=get.get(this.activeKey,chat.chatId);
-     const record={...chat};delete record.activity;
-     if(old)record.activity=JSON.parse(old.chat_json).activity;
-     else if(baseline&&!p.pageToken&&supported(chat))record.activity={kind:'discovered',id:randomUUID(),atMs:this.now()};
+     const record={...chat};
+     delete record.activity;delete record.lastMessageAtMs;delete record.muted;
+     if(old){
+      const previous=JSON.parse(old.chat_json);
+      record.activity=previous.activity;
+      record.lastMessageAtMs=previous.lastMessageAtMs;
+      if(chat.chatMode==='group')record.muted=previous.muted;
+     }else if(baseline.has(chat.chatType)&&!p.pageToken&&supported(chat))record.activity={kind:'discovered',id:randomUUID(),atMs:this.now()};
      save.run(this.activeKey,chat.chatId,JSON.stringify(record));
     }
-    if(!p.pageToken)this.persistence.set(key,true);
+    if(muted?.size){
+     const setMute=this.db.prepare("UPDATE discovered SET chat_json=json_set(chat_json,'$.muted',json(?)) WHERE account_key=? AND chat_id=? AND json_extract(chat_json,'$.chatMode')='group'");
+     for(const [chatId,value] of muted)setMute.run(JSON.stringify(value),this.activeKey,chatId);
+    }
+    if(!p.pageToken)for(const type of types)this.persistence.set(key(type),true);
     if(this.agent.defaultPolicy(this.activeKey))this.agent.syncReadPolicies();
    });
    // The directory is keyed by ID. The page must retain Feishu's activity
@@ -543,7 +578,7 @@ export class ClientService {
    this.db.prepare('INSERT INTO permissions VALUES (?,?,?) ON CONFLICT(account_key,chat_id) DO UPDATE SET permission_json=excluded.permission_json').run(this.activeKey,p.chatId,JSON.stringify(value));
    if(!value.actions.read_context)this.revokeAll(p.chatId);
    if(excluded){
-    this.db.prepare("UPDATE discovered SET chat_json=json_remove(chat_json,'$.activity') WHERE account_key=? AND chat_id=?").run(this.activeKey,p.chatId);
+    this.db.prepare("UPDATE discovered SET chat_json=json_remove(chat_json,'$.activity','$.lastMessageAtMs') WHERE account_key=? AND chat_id=?").run(this.activeKey,p.chatId);
     this.agent.excludeChat(p.chatId);
    }
    else this.agent.applyChatRules(p.chatId,processing);
@@ -681,10 +716,15 @@ export class ClientService {
      const fresh=new Set(result.data.insertedMessageIds);
      const messages=store.listMessages(p.chatId);
      if(messages.some(m=>fresh.has(m.messageId)&&m.source==='self_unattributed'))this.agent.journal.collect(p.chatId,p.grantId,messages,fresh);
-     const incoming=messages.filter(m=>fresh.has(m.messageId)&&m.source==='peer'&&!m.deleted&&!m.bodyDeleted);
-     if(incoming.length){
-      const activity={kind:'message',id:randomUUID(),atMs:Math.max(...incoming.map(m=>m.createTimeMs))};
-      this.db.prepare("UPDATE discovered SET chat_json=json_set(chat_json,'$.activity',json(?)) WHERE account_key=? AND chat_id=?").run(JSON.stringify(activity),key,p.chatId);
+     const speech=messages.filter(m=>fresh.has(m.messageId)&&m.source!=='system'&&!m.deleted&&!m.bodyDeleted);
+     if(speech.length){
+      // Owner replies move an existing conversation without creating an alert.
+      // An overlapping poll can insert an older message after a newer one.
+      const latest=Math.max(...speech.map(m=>m.createTimeMs),chat.lastMessageAtMs??0);
+      const peer=Math.max(...speech.filter(m=>m.source==='peer').map(m=>m.createTimeMs));
+      const activity=peer>(chat.activity?.kind==='message'?chat.activity.atMs:0)
+       ?{kind:'message',id:randomUUID(),atMs:peer}:chat.activity;
+      this.db.prepare("UPDATE discovered SET chat_json=json_set(chat_json,'$.lastMessageAtMs',?,'$.activity',json(?)) WHERE account_key=? AND chat_id=?").run(latest,JSON.stringify(activity??null),key,p.chatId);
      }
     }
     if(this.agent.ingest(p.chatId)&&g.automatic)this.agent.kick();
@@ -700,7 +740,8 @@ export class ClientService {
     for(const op of s.db.prepare('SELECT operation_id,operation_json FROM operations WHERE account_key=?').all(s.accountKey)){const value=JSON.parse(op.operation_json);if(typeof value.text==='string')value.contentSha256=hash(value.text);delete value.text;if(value.authorization){delete value.authorization.text;}value.bodyDeleted=true;s.db.prepare('UPDATE operations SET operation_json=?,last_result_json=NULL WHERE account_key=? AND operation_id=?').run(JSON.stringify(value),s.accountKey,op.operation_id);}
    });invalidateTraffic(s);s.db.exec('PRAGMA wal_checkpoint(TRUNCATE);VACUUM;');
   }
-  this.db.exec("UPDATE discovered SET chat_json=json_remove(chat_json,'$.activity') WHERE json_extract(chat_json,'$.activity.kind')='message'");
+  this.db.exec("UPDATE discovered SET chat_json=json_remove(chat_json,'$.activity','$.lastMessageAtMs') WHERE json_extract(chat_json,'$.activity.kind')='message'");
+  this.db.exec("UPDATE discovered SET chat_json=json_remove(chat_json,'$.lastMessageAtMs') WHERE json_extract(chat_json,'$.lastMessageAtMs') IS NOT NULL");
   this.agent.deleteBodies();this.agentTools.deleteBodies();
   this.persistence.checkpoint();
  }

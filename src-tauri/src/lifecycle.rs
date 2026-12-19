@@ -362,9 +362,9 @@ pub fn open_isolated_official_url(
                     let current = navigation_binding
                         .as_ref()
                         .is_none_or(|(worker, generation)| {
-                            worker.upgrade().is_some_and(|worker| {
-                                worker.auth_navigation_current(generation)
-                            })
+                            worker
+                                .upgrade()
+                                .is_some_and(|worker| worker.auth_navigation_current(generation))
                         });
                     if current
                         && let Some(window) = on_navigation.get_webview_window(purpose.label())

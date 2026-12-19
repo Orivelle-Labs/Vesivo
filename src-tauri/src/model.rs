@@ -55,11 +55,12 @@ impl Vault for SystemVault {
         // Scope the UI guard to one synchronous read, never across an await.
         use security_framework::os::macos::keychain::SecKeychain;
         let _access = VAULT_UI.try_write().map_err(|_| refresh_unavailable())?;
-        let _quiet = if SecKeychain::user_interaction_allowed().map_err(|_| refresh_unavailable())? {
-            Some(SecKeychain::disable_user_interaction().map_err(|_| refresh_unavailable())?)
-        } else {
-            None
-        };
+        let _quiet =
+            if SecKeychain::user_interaction_allowed().map_err(|_| refresh_unavailable())? {
+                Some(SecKeychain::disable_user_interaction().map_err(|_| refresh_unavailable())?)
+            } else {
+                None
+            };
         security_framework::passwords::get_generic_password(&self.service, account)
             .map_err(|_| refresh_unavailable())
     }
@@ -1197,7 +1198,10 @@ pub(crate) mod tests {
         // stop before HTTP, leaving all four expected requests unchanged.
         let mut quiet = saved.clone();
         quiet["background"] = json!(true);
-        assert_eq!(list(quiet).await.unwrap_err().message, refresh_unavailable().message);
+        assert_eq!(
+            list(quiet).await.unwrap_err().message,
+            refresh_unavailable().message
+        );
         assert!(
             list(json!({"endpoint":format!("{endpoint}/another"),"modelFingerprint":fp}))
                 .await

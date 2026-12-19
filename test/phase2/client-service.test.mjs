@@ -629,7 +629,13 @@ test('only newly committed peer messages resurface old chats, not history, overl
  add('om_second');await run();assert.notEqual(activity().id,previous.id);
  const latest=activity();
  add('om_own',h.service.store().binding.userOpenId);await run();assert.deepEqual(activity(),latest);
+ const chat=()=>h.service.snapshot().chats.find(c=>c.chatId===CHAT);
+ assert.equal(chat().lastMessageAtMs,h.now()-1100);assert.equal(chat().activity.senderName,'我');
+ await h.discover('p2p');assert.equal(chat().lastMessageAtMs,h.now()-1100);
+ h.fixture.state.records.push(syntheticMessage({id:'om_late',atMs:latest.atMs-100}));
+ h.fixture.state.records.push(syntheticMessage({id:'om_system',atMs:h.now()-900,msgType:'system'}));
  h.advance(2000);await run();assert.deepEqual(activity(),latest);
+ assert.equal(chat().lastMessageAtMs,h.now()-3100);
 });
 
 const inboxRead={confirm:true,drafts:false,modelFingerprint:null};
@@ -760,7 +766,7 @@ test('large cached directory rotates old conversations and a newly active one in
   const save=s.db.prepare('INSERT INTO discovered VALUES (?,?,?)');
   for(const c of items)save.run(s.activeKey,c.chatId,JSON.stringify(c));
  });
- s.adapter.listChats=async({chatType,pageSize})=>ok({items:items.filter(x=>x.chatType===chatType).slice(0,pageSize),hasMore:true,nextPageToken:'old'});
+ s.adapter.listChats=async({chatType,pageSize})=>ok({items:items.filter(x=>chatType==='all'||x.chatType===chatType).slice(0,pageSize),hasMore:true,nextPageToken:'old'});
  await h.pass('reading.inbox',{confirm:true,drafts:true,modelFingerprint:model.fingerprint});
  assert.equal(s.snapshot().agent.policies.length,704);
  assert.ok(Buffer.byteLength(JSON.stringify(s.snapshot()))<8*1024*1024);
@@ -788,6 +794,52 @@ async function activeInbox(t,answer=()=>({role:'assistant',content:'这是草稿
  const pending=()=>h.service.snapshot().agent.approvals.filter(a=>a.status==='pending');
  return Object.assign(h,{requests,put,poll,pending,model});
 }
+test('muted groups keep collecting and only direct mentions can generate pending drafts',async t=>{
+ const h=await activeInbox(t),g={chatId:groupId};
+ const group=()=>h.service.snapshot().chats.find(c=>c.chatId===groupId);
+ const grant=h.service.globalRead(),rev=group().permissionRevision;
+ let status=ok(new Map([[groupId,true]]));
+ h.service.adapter.groupMuteStatus=async({chatIds})=>{assert.deepEqual(chatIds,[groupId]);return status;};
+ h.put('om_ordinary','普通群消息',g);h.put('om_everyone','@所有人',g);
+ await h.poll();
+ assert.equal(group().muted,true);assert.equal(group().activity.preview,undefined);
+ assert.equal(group().selected,true);assert.equal(group().actions.read_context,true);
+ assert.equal(h.service.store().listMessages(groupId).length,2);
+ assert.equal(h.requests.length,0);assert.equal(h.pending().length,0);
+ status=failure('network');
+ h.put('om_mentioned','能在明早确认吗？',{...g,mentionOpenIds:['ou_fixture_owner']});
+ await h.poll();
+ assert.equal(group().muted,true);assert.equal(h.requests.length,1);
+ assert.equal(h.pending().length,1);assert.equal(h.pending()[0].arguments.parentMessageId,'om_mentioned');
+ const refresh=()=>h.pass('chats.discover',{chatType:'all',recent:true});
+ status=ok(new Map());await refresh();assert.equal(group().muted,true);
+ status=ok(new Map([[groupId,false]]));await refresh();
+ assert.equal(group().muted,false);assert.equal(group().activity.mentionedMe,true);
+ assert.equal(group().permissionRevision,rev);assert.deepEqual(h.service.globalRead(),grant);
+ assert.equal(h.pending().length,1);assert.equal(h.fixture.state.writes,0);
+ await h.select(groupId,{selected:false,decision:'denied',expiresAtMs:null});
+ status=ok(new Map([[groupId,true]]));await refresh();
+ const reads=h.fixture.state.reads.filter(r=>r.chatId===groupId).length;
+ h.put('om_excluded','排除后不读取',{...g,mentionOpenIds:['ou_fixture_owner']});await h.poll();
+ assert.equal(group().selected,false);assert.equal(group().lastMessageAtMs,undefined);
+ assert.equal(h.fixture.state.reads.filter(r=>r.chatId===groupId).length,reads);
+ assert.equal(h.requests.length,1);assert.equal(h.pending().length,0);assert.equal(h.fixture.state.writes,0);
+});
+test('cached groups outside the mixed page refresh their mute status in bounded batches',async t=>{
+ const h=await harness(t);await h.connect();await h.discover('group');
+ const s=h.service,ids=Array.from({length:104},(_,i)=>'oc_cached'+i);
+ const save=s.db.prepare('INSERT INTO discovered VALUES(?,?,?)');
+ for(const chatId of ids)save.run(s.activeKey,chatId,JSON.stringify({...syntheticChats[1],chatId}));
+ s.adapter.listChats=async()=>ok({items:[syntheticChats[0]],hasMore:false});
+ const batches=[];
+ s.adapter.groupMuteStatus=async({chatIds})=>{
+  batches.push(chatIds);return ok(new Map(chatIds.map(id=>[id,true])));
+ };
+ for(let i=0;i<2;i++)await h.pass('chats.discover',{chatType:'all',recent:true});
+ assert.deepEqual(batches.map(b=>b.length),[100,100]);
+ assert.equal(s.chats().filter(c=>c.muted).length,105);
+ assert.equal(h.fixture.state.reads.length,0);
+});
 test('a continuous inbox can still draft next day without extending a pending send approval',async t=>{
  const h=await activeInbox(t);
  h.put('om_yesterday','请问明天可以确认吗？');await h.poll();

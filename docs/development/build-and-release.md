@@ -39,6 +39,8 @@ cargo test --offline --locked --manifest-path src-tauri/Cargo.toml --lib
 
 仓库清单保留 `0.0.0` 和构建号 `0` 等占位值。[Tauri 入口](../../tools/tauri.mjs)传递计算结果，发行流程只在独立构建目录写入版本。历史产物的版本和摘要仅对相应字节有效。
 
+首次正式版为 1.0.0，验收从全新安装开始。[首发检查清单](../testing/validation.md#100-首发验收)按提交区分源码检查、实机回执、分发包和应用内更新验证。
+
 ## 自签名 DMG
 
 [分发配置](../../config/release.json)指定 Apple 芯片 Mac、专用自签名证书和手动升级。应用仍叫 Vesivo。自签名版本未经过 Apple 公证。签名方案的历史依据见[分发决策](../phase4/adr-002-self-signed-distribution.md)。

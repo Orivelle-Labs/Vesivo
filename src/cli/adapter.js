@@ -196,14 +196,15 @@ export class FeishuCli {
   }
 
   async listChats({ chatType, pageSize = 50, pageToken, recent = false, signal } = {}) {
-    if (!['p2p', 'group'].includes(chatType) || !positiveInt(pageSize, 100) || pageSize < 1 || (pageToken !== undefined && typeof pageToken !== 'string')) return fail('validation');
-    const params = { types: chatType, page_size: pageSize, sort_type: recent ? 'ByActiveTimeDesc' : 'ByCreateTimeAsc', user_id_type: 'open_id' };
+    const mixed = chatType === 'all' && recent === true;
+    if ((!mixed && !['p2p', 'group'].includes(chatType)) || !positiveInt(pageSize, 100) || pageSize < 1 || (pageToken !== undefined && typeof pageToken !== 'string')) return fail('validation');
+    const params = { types: mixed ? 'p2p,group' : chatType, page_size: pageSize, sort_type: recent ? 'ByActiveTimeDesc' : 'ByCreateTimeAsc', user_id_type: 'open_id' };
     if (pageToken) params.page_token = pageToken;
     const result = await this.#api('GET', '/open-apis/im/v1/chats', { params, signal });
     return this.#page(result, 'items', raw => {
       const chatMode = raw.chat_mode;
-      if (!id(raw.chat_id, 'oc_') || !['p2p', 'group', 'topic'].includes(chatMode) || (chatMode === 'p2p') !== (chatType === 'p2p')) throw new TypeError('Invalid chat mode');
-      const chat = { chatId: raw.chat_id, chatType, chatMode, ...(typeof raw.name === 'string' ? { name: raw.name } : {}) };
+      if (!id(raw.chat_id, 'oc_') || !['p2p', 'group', 'topic'].includes(chatMode) || (!mixed && (chatMode === 'p2p') !== (chatType === 'p2p'))) throw new TypeError('Invalid chat mode');
+      const chat = { chatId: raw.chat_id, chatType: chatMode === 'p2p' ? 'p2p' : 'group', chatMode, ...(typeof raw.name === 'string' ? { name: raw.name } : {}) };
       // The pinned CLI reference describes these peer fields as optional strings;
       // it does not define a closed peer-type enum. Preserve what was returned,
       // never infer a human user from the requested p2p type or a display name.
@@ -214,6 +215,27 @@ export class FeishuCli {
       }
       return chat;
     });
+  }
+
+  // Feishu returns notification preferences separately from the chat directory.
+  // This user-only POST reads metadata. Unknown entries must not unmute a chat.
+  async groupMuteStatus({ chatIds, signal } = {}) {
+    if (!Array.isArray(chatIds) || chatIds.length > 100 || !chatIds.every(value => id(value, 'oc_'))) return fail('validation');
+    const requested = new Set(chatIds);
+    if (!requested.size) return ok(new Map());
+    const result = await this.#api('POST', '/open-apis/im/v1/chat_user_setting/batch_get_mute_status',
+      { body: { chat_ids: [...requested] }, signal });
+    if (!result.ok) return result;
+    const { items, invalid_id_list: invalid = [] } = result.data;
+    if (!Array.isArray(items) || !Array.isArray(invalid)) return fail('protocol');
+    const muted = new Map();
+    for (const item of items) {
+      if (!requested.has(item?.chat_id)) continue;
+      if (typeof item.is_muted !== 'boolean' || muted.has(item.chat_id)) return fail('protocol');
+      muted.set(item.chat_id, item.is_muted);
+    }
+    for (const item of invalid) muted.delete(item?.id);
+    return ok(muted);
   }
 
   async listMessages({ chatId, startTimeSec, endTimeSec, pageSize = 50, pageToken, signal } = {}) {

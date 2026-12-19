@@ -328,22 +328,19 @@ export const useClientStore = defineStore('client', () => {
       ? c.accountAlias + '/' + c.sessionId : '';
   });
   const syncingChats = ref(false);
-  type ChatType = 'p2p' | 'group';
-  const nextPages = ref<Partial<Record<ChatType, string>>>({});
-  // Keep only the latest page order for this login. Resolve permissions
-  // against the current snapshot so an exclusion takes effect immediately.
-  const recentIds = ref<Record<ChatType, string[]>>({ p2p: [], group: [] });
+  const nextPageToken = ref<string>();
+  // Resolve IDs against the current snapshot. Muting hides the row without
+  // removing any read grants or active reviews.
+  const recentIds = ref<string[]>([]);
   const recentChats = computed(() => {
     const byId = new Map(selectedChats.value.map(chat => [chat.chatId, chat]));
     const inbox = snapshot.value?.runtime.inbox;
-    const pages = inbox?.lastDiscoveryMs && canSyncChats.value && (collectorSync.value || !recentIds.value.p2p.length && !recentIds.value.group.length) ? inbox.recentIds : recentIds.value;
-    return (['p2p', 'group'] as const).flatMap(type => pages[type]
-      .map(id => byId.get(id))
-      .filter((chat): chat is Chat => chat?.chatType === type)
-      .slice(0, 5));
+    const ids = inbox?.lastDiscoveryMs && canSyncChats.value && (collectorSync.value || !recentIds.value.length)
+      ? inbox.recentIds : recentIds.value;
+    return ids.map(id => byId.get(id)).filter((chat): chat is Chat => !!chat && !chat.muted);
   });
-  const hasOlderChats = computed(() => !!Object.keys(nextPages.value).length);
-  const newChats = computed(() => selectedChats.value.filter(c => !!c.activity));
+  const hasOlderChats = computed(() => !!nextPageToken.value);
+  const newChats = computed(() => selectedChats.value.filter(c => !!c.activity && !c.muted));
   let recentTimer: ReturnType<typeof setInterval> | undefined;
   const chatSyncError = ref('');
   const canSyncChats = computed(() => !!chatSyncKey.value);
@@ -354,15 +351,15 @@ export const useClientStore = defineStore('client', () => {
   let syncedKey = '';
   watch(chatSyncKey, () => {
     paginating = false;
-    nextPages.value = {};
-    recentIds.value = { p2p: [], group: [] };
+    nextPageToken.value = undefined;
+    recentIds.value = [];
     syncGeneration++;
     syncedKey = '';
     chatSyncError.value = '';
   }, { flush: 'sync' });
   watch([chatSyncKey, collectorSync, () => snapshot.value?.runtime.inbox?.lastDiscoveryMs], ([key, collecting, at]) => {
     if (!key || !collecting || !at || paginating || syncingChats.value) return;
-    nextPages.value = { ...snapshot.value?.runtime.inbox?.nextPages };
+    nextPageToken.value = snapshot.value?.runtime.inbox?.nextPageToken;
     chatSyncError.value = '';
     syncedKey = key;
   }, { flush: 'sync' });
@@ -377,32 +374,29 @@ export const useClientStore = defineStore('client', () => {
     paginating = older;
     syncingChats.value = true;
     chatSyncError.value = '';
-    const failed: string[] = [];
     try {
-      for (const chatType of ['p2p', 'group'] as const) {
-        const cursor = older ? nextPages.value[chatType] : undefined;
-        if (older && !cursor) continue;
-        const params = { chatType, recent: true as const, ...(cursor ? { pageToken: cursor } : {}) };
-        let result: unknown;
-        // A collector commit can advance the revision between contact and
-        // group pages. Only replay discovery, once, within this exact login.
-        for (let attempt = 0; attempt < 2; attempt++) {
-          let conflict = false;
-          result = await call('chats.discover', params, { isCurrent: current, onDiscoveryError: kind => { conflict = kind === 'conflict'; } });
-          if (!current()) return;
-          if (!conflict) break;
-        }
-        const page = result && typeof result === 'object' && 'page' in result
-          ? result.page as { items?: Chat[]; hasMore?: boolean; nextPageToken?: string } | null : null;
-        if (!older && Array.isArray(page?.items)) {
-          recentIds.value[chatType] = page.items.map(chat => chat.chatId);
-        }
-        const next = page?.nextPageToken;
-        if (page?.hasMore === false) delete nextPages.value[chatType];
-        else if (page?.hasMore && typeof next === 'string' && next && next !== cursor && next.length <= 4096) nextPages.value[chatType] = next;
-        else failed.push(chatType === 'p2p' ? '联系人' : '群聊');
+      const cursor = older ? nextPageToken.value : undefined;
+      if (older && !cursor) return;
+      const params = { chatType: 'all', recent: true, ...(cursor ? { pageToken: cursor } : {}) } as const;
+      let result: unknown;
+      // A collector commit can advance the revision. Replay discovery at
+      // most once, within this exact login.
+      for (let attempt = 0; attempt < 2; attempt++) {
+        let conflict = false;
+        result = await call('chats.discover', params, { isCurrent: current, onDiscoveryError: kind => { conflict = kind === 'conflict'; } });
+        if (!current()) return;
+        if (!conflict) break;
       }
-      if (current() && failed.length) chatSyncError.value = failed.join('、') + '未同步完整，请刷新重试。';
+      const page = result && typeof result === 'object' && 'page' in result
+        ? result.page as { items?: Chat[]; hasMore?: boolean; nextPageToken?: string } | null : null;
+      const next = page?.nextPageToken;
+      if (Array.isArray(page?.items) && (page.hasMore === false ||
+          (page.hasMore === true && typeof next === 'string' && next && next !== cursor && next.length <= 4096))) {
+        if (!older) recentIds.value = page.items.map(chat => chat.chatId);
+        nextPageToken.value = page.hasMore ? next : undefined;
+      } else {
+        chatSyncError.value = '会话未同步完整，请刷新重试。';
+      }
     } finally {
       syncingChats.value = false;
     }

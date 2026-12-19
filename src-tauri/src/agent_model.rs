@@ -158,7 +158,10 @@ impl ApiProgress {
 macro_rules! credential_message {
     ($stage:literal, $termination:literal) => {
         concat!(
-            "模型凭据读取未完成（", $stage, "/", $termination,
+            "模型凭据读取未完成（",
+            $stage,
+            "/",
+            $termination,
             "），模型请求未发送。"
         )
     };
@@ -2767,13 +2770,16 @@ mod tests {
             assert!(returned_before_release && lease_held && duplicate_rejected);
             let error = result.unwrap_err();
             assert_eq!(error.kind, if cancel_early { "process" } else { "auth" });
-            assert_eq!(error.message, if cancel_early {
-                cancelled().message
-            } else if block_pending {
-                credential_message!("gate_wait", "timeout")
-            } else {
-                credential_message!("vault_call", "timeout")
-            });
+            assert_eq!(
+                error.message,
+                if cancel_early {
+                    cancelled().message
+                } else if block_pending {
+                    credential_message!("gate_wait", "timeout")
+                } else {
+                    credential_message!("vault_call", "timeout")
+                }
+            );
             assert_eq!(
                 reads,
                 if block_pending { 0 } else { 1 },
@@ -3005,8 +3011,8 @@ mod tests {
             r#"{"choices":[{"finish_reason":"stop","message":{"role":"assistant","content":[]}}]}"#,
             r#"{"choices":[{"finish_reason":"stop","message":{"role":"assistant","content":"text"}}],"usage":{"prompt_tokens":3,"total_tokens":2}}"#,
         ] {
-            let error = normalize_response(&request, &serde_json::from_str(body).unwrap())
-                .unwrap_err();
+            let error =
+                normalize_response(&request, &serde_json::from_str(body).unwrap()).unwrap_err();
             assert_eq!(error.kind, "protocol");
             assert!(!format!("{error:?}").contains("CANARY"));
         }

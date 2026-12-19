@@ -66,7 +66,7 @@ const publicArtifactErrors = new Set([
   'Final application real signature or source verification failed', 'Final DMG real signature verification failed', 'Final native executable missing',
 ]);
 
-function ownedFile(root, path) {
+export function ownedFile(root, path) {
   if (!safePath(path)) throw Error('Unsafe evidence path');
   let full = root;
   const parts = path.split('/');
@@ -76,7 +76,7 @@ function ownedFile(root, path) {
   }
   return full;
 }
-function owningJSON(root, path) {
+export function owningJSON(root, path) {
   const full = ownedFile(root, path);
   if (lstatSync(full).size > 4 * 1024 * 1024) throw Error('Evidence receipt too large');
   return readJSON(full);
@@ -104,7 +104,7 @@ function owningProof(item, value, root, binding, errors) {
 }
 
 /** Read-only verification; never launch code, sign, upload, install or access private keys. */
-function selfSignedArtifact(value, c, root, errors) {
+export function selfSignedArtifact(value, c, root, errors) {
   const artifact = value?.artifact;
   if (!artifact || !safePath(artifact.receipt ?? '')) { errors.push('Final sealed self-signed artifact receipt missing'); return null; }
   try {

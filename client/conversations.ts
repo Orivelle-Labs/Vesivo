@@ -53,14 +53,16 @@ export function conversationQueue(tasks: AgentTask[], pending: AgentApproval[]) 
 }
 
 export function activityGroups(chats: Chat[], recent: Chat[], search: boolean): ConversationGroup[] {
-  const fallback = !search && !chats.length;
-  const entries = fallback ? recent : chats;
-  return (['p2p', 'group'] as const).map(type => ({
-    title: (fallback ? '最近活跃 · ' : '') + (type === 'p2p' ? '联系人' : '群聊'),
-    rows: entries.filter(c => c.chatType === type).map(c => ({
-      key: 'chat/' + c.chatId, chatId: c.chatId, time: c.activity?.atMs || 0,
-      senderName:c.activity?.senderName, mentionedMe:c.activity?.mentionedMe,
-      summary: c.activity?.preview || (c.activity?.kind === 'message' ? '新消息' : c.activity ? '新发现' : c.paused ? '已暂停' : ''),
-    })).sort((a,b) => b.time - a.time),
-  }));
+  const visible = chats.filter(c => !c.muted);
+  const fallback = !search && !visible.length;
+  const ranks = new Map(recent.map((chat, i) => [chat.chatId, i]));
+  const rank = (id: string) => ranks.get(id) ?? recent.length;
+  // Never show the time a directory entry was discovered as a message time.
+  const rows = (fallback ? recent.filter(c => !c.muted) : visible).map(c => ({
+    key: 'chat/' + c.chatId, chatId: c.chatId,
+    time: c.lastMessageAtMs ?? (c.activity?.kind === 'message' ? c.activity.atMs : 0),
+    senderName: c.activity?.senderName, mentionedMe: c.activity?.mentionedMe,
+    summary: c.activity?.preview || (c.activity?.kind === 'message' ? '新消息' : c.activity ? '新发现' : c.paused ? '已暂停' : ''),
+  })).sort((a,b) => b.time - a.time || rank(a.chatId) - rank(b.chatId));
+  return [{ title: fallback ? '最近活跃' : '', rows: fallback ? rows.slice(0, 10) : rows }];
 }

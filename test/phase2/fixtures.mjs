@@ -48,7 +48,7 @@ export function fixtureAdapter({ now = Date.now, records = [], scopes = [...synt
     async listChats({ chatType, pageToken, pageSize: requested = pageSize, signal } = {}) {
       state.discoveries.push({ chatType, pageToken });
       if (signal?.aborted) return failure('process', { stopped: true });
-      const chats = syntheticChats.filter(x => x.chatType === chatType);
+      const chats = syntheticChats.filter(x => chatType === 'all' || x.chatType === chatType);
       const start = pageToken ? Number(pageToken.slice('fixture-'.length)) : 0;
       const size = Math.min(pageSize, requested);
       const next = start + size;

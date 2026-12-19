@@ -783,15 +783,14 @@ async fn vesivo_call(
     if reply["ok"] == true {
         if method == "data.deleteBodies" {
             let model = s.model.clone();
-            if let Err(e) =
-                tauri::async_runtime::spawn_blocking(move || model.clear_contexts())
-                    .await
-                    .unwrap_or_else(|_| {
-                        Err(NativeError::new(
-                            "storage",
-                            "本机推理临时数据清理尚未确认。",
-                        ))
-                    })
+            if let Err(e) = tauri::async_runtime::spawn_blocking(move || model.clear_contexts())
+                .await
+                .unwrap_or_else(|_| {
+                    Err(NativeError::new(
+                        "storage",
+                        "本机推理临时数据清理尚未确认。",
+                    ))
+                })
             {
                 return error_reply(&id, s.worker.revision.load(Ordering::SeqCst), e);
             }
