@@ -11,6 +11,7 @@ import './style.css';
 import './conversations.css';
 import './overview.css';
 import './surfaces.css';
+import './settings.css';
 
 const router = createRouter({
   history: createWebHashHistory(),

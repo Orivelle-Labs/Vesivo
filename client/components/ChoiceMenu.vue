@@ -11,7 +11,7 @@ const props = defineProps<{
   placeholder?: string;
   search?: string;
   loading?: boolean;
-  icon?: 'model' | 'messages' | 'send';
+  icon?: 'model' | 'messages' | 'send' | 'sliders';
 }>();
 const emit = defineEmits<{ 'update:modelValue':[value:T]; open:[] }>();
 const uid = useId();
@@ -113,7 +113,7 @@ onBeforeUnmount(()=>close());
     <button ref="trigger" :id="id" type="button" class="choose" role="combobox" :aria-label="label"
       :aria-expanded="opened" aria-haspopup="listbox" :aria-controls="opened?listId:undefined"
       :aria-activedescendant="activeId" :disabled="disabled" @click="opened?close(true):open()">
-      <Icon v-if="icon" :name="icon"/><span :class="{muted:!selected&&!modelValue}">{{selected || modelValue || placeholder}}</span><Icon name="down"/>
+      <Icon v-if="icon" :name="icon==='model' && modelValue==='' && selected ? 'follow' : icon"/><span :class="{muted:!selected&&!modelValue}">{{selected || modelValue || placeholder}}</span><Icon name="down"/>
     </button>
     <div v-if="opened" ref="panel" popover="manual" class="vs-choice-popup">
       <div v-if="search" class="finder"><Icon name="search"/><input ref="searchBox" v-model="query" :placeholder="search" :aria-label="search"
@@ -124,7 +124,7 @@ onBeforeUnmount(()=>close());
           <button v-for="(option,index) in matches" :id="listId+'-'+index" :key="option.value" type="button" role="option" tabindex="-1"
             :aria-selected="modelValue===option.value" :class="{highlight:pointer===index}" :title="option.detail || option.label"
             @pointermove="pointer=index" @mousedown.prevent @click="select(index)">
-            <Icon v-if="icon==='model'||icon==='messages'" :name="icon"/><span>{{option.label}}<small v-if="option.detail"> · {{option.detail}}</small></span>
+            <Icon v-if="icon==='model'||icon==='messages'" :name="icon==='model' && option.value==='' ? 'follow' : icon"/><span>{{option.label}}<small v-if="option.detail"> · {{option.detail}}</small></span>
             <Icon v-if="option.value===modelValue" name="check" class="tick"/>
           </button>
         </template>

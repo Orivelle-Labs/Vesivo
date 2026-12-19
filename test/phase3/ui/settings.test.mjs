@@ -21,7 +21,8 @@ test('settings render appearance, model and data actions only, even with a legac
   const mod={exports:{}};
   new Function('require','module','exports',code)(name=>{assert.ok(Object.hasOwn(modules,name),name);return modules[name]},mod,mod.exports);
   const html=await renderToString(createSSRApp(mod.exports.default));
-  assert.match(html,/模型连接.*外观.*>数据<.*42.*查看操作账本.*删除本机正文.*清除配置.*彻底清除/s);
+  assert.match(html,/模型连接.*通用.*外观.*>数据<.*管理数据.*42.*操作账本/s);
+  assert.doesNotMatch(html,/删除本机正文|清除配置|彻底清除/);
   assert.doesNotMatch(html,/关于 Vesivo|使用与恢复|平台连接|退出 Vesivo|后台运行|默认预算|<aside/);
   assert.doesNotMatch(read('components/PolicyDialog.vue'),/BudgetFields|预算|budget/);
   assert.match(read('components/ConnectionDialog.vue'),/确认断开[\s\S]+断开连接/);

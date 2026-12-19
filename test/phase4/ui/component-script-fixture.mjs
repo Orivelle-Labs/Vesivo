@@ -13,3 +13,8 @@ export function componentScript(descriptor, modules) {
   }).replace('export default', 'return');
   return new Function('modules', js)(modules);
 }
+
+// Expose all popover actions to the non-DOM renderer. Browser acceptance
+// separately exercises the real Reka trigger, focus and dismissal.
+const menu = { inheritAttrs:false, setup: (_, { slots }) => () => slots.default?.() };
+export const menuStubs = { DropdownMenuRoot:menu, DropdownMenuTrigger:menu, DropdownMenuContent:menu, DropdownMenuItem:menu };
