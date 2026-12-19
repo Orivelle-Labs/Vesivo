@@ -21,9 +21,9 @@ function fixture(t,{selfSigned=false}={}) {
 }
 test('signed-resource protocol keeps upstream provenance distinct from changed final executable bytes',t=>{
   const f=fixture(t),m=JSON.parse(f.trusted);assert.notEqual(m.files.find(x=>x.path==='runtime/node').sha256,f.release.upstreamBinaries['runtime/node']);
-  const r=f.inspect();assert.equal(r.ok,true,JSON.stringify(r.errors));assert.equal(r.launched,false);assert.equal(r.evidenceType,'static');assert.equal(r.resourceCount,30);
+  const r=f.inspect();assert.equal(r.ok,true,JSON.stringify(r.errors));assert.equal(r.launched,false);assert.equal(r.evidenceType,'static');assert.equal(r.resourceCount,31);
   const sources=readJSON(join(ROOT,'config/phase3-assets.json')).reviewedSources;
-  for(const name of ['client/inbox','agent/commitments','agent/learning'])assert.ok(sources.includes('src/'+name+'.mjs'));
+  for(const name of ['client/inbox','agent/commitments','agent/learning','agent/reply'])assert.ok(sources.includes('src/'+name+'.mjs'));
   m.release.upstreamBinaries['runtime/node']=m.files.find(x=>x.path==='runtime/node').sha256;assert.match(validateManifest(m).join('|'),/Upstream source lock changed/);
 });
 test('disk manifest cannot authorize tampered code even when its local digest is updated',t=>{

@@ -328,3 +328,27 @@ test('reply rule rejects unsupported actions, mismatched models and disabled gra
  await h.call('reading.revoke',{grantId:g.grantId});await invalid('agent.drafts',bind);
  assert.equal(h.service.snapshot().agent.enabled,false);assert.equal(h.effects.sends,0);assert.equal(h.models.length,0);
 });
+
+test('auto delivery skips closed turns and never dispatches a conflicting or malformed reply decision',async t=>{
+ const {h,receive,save,chatId}=await inboxHarness(t);
+ await save('direct','auto');
+ h.queue.push(final('```json\n{"skip":true}\n```'));
+ await receive('om_skipped');
+ const inbox=()=>h.service.snapshot().agent.tasks.filter(x=>x.businessKey.startsWith('inbox:'));
+ assert.equal(inbox()[0].reason,'无需回复');
+ const reply=id=>tool('messages_reply',{chatId,text:'一条矛盾的回复',parentMessageId:id,sourceDocumentIds:[]});
+ const invalid=[
+  final('{"skip":true,"decision":"仍需确认？"}'),
+  final('{"skip":false}'),
+  final('{"skip":true'),
+  {...reply('om_bad_choice_3'),content:'{"skip":true}'},
+  tool('messages_reply',{chatId,text:'{"skip":true}',parentMessageId:'om_bad_choice_4',sourceDocumentIds:[]}),
+ ];
+ for(const [i,message] of invalid.entries()){
+  h.queue.push(message);await receive('om_bad_choice_'+i);
+  const blocked=inbox().find(task=>task.status==='waiting_owner');
+  assert.match(blocked?.reason??'',/未明确是否需要回复/);
+  assert.equal(h.effects.sends,0);
+  assert.equal(h.service.snapshot().agent.approvals.filter(a=>a.status==='pending').length,0);
+ }
+});

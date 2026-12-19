@@ -22,6 +22,7 @@
     "src/agent/database.mjs",
     "src/agent/learning.mjs",
     "src/agent/commitments.mjs",
+    "src/agent/reply.mjs",
     "src/agent/runtime.mjs"
   ],
   "externalTools": ["documents_search", "documents_read", "messages_reply", "calendar_free_busy", "calendar_create"],

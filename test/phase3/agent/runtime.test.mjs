@@ -408,3 +408,15 @@ test('upgrade preserves owner memory and moves old implicit review notes out of 
   ids=keys;
  }
 });
+
+test('a custom policy can close an incoming turn without tools, leaving owner work independent',async t=>{
+ const h=await harness(t,{script:[final('{"skip":true}'),final('{"skip":true}')]});
+ await h.savePolicy();await h.enable();
+ await h.add(h.message('om_fixture_conclusion','All checks passed. No further action needed.'));
+ const done=h.agent.snapshot().tasks[0];
+ assert.equal(done.status,'completed');assert.equal(done.reason,'无需回复');
+ assert.equal(JSON.parse(h.state.models[0].messages[1].content).messages[0].current,true);
+ await h.ownerTask();
+ assert.equal(h.agent.snapshot().tasks.find(task=>task.taskId!==done.taskId).status,'waiting_owner');
+ assert.equal(h.state.writes.length,0);
+});
