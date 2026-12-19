@@ -404,13 +404,21 @@ fn validate_agent(method: &str, p: &Value) -> NativeResult<()> {
             fields(p, &["chatId"])?;
             ensure(p["chatId"].as_str().is_some_and(chat_id))?;
         }
-        "agent.policy.save" | "agent.policy.default" => {
+        "agent.replies" => {
+            fields(p, &["scope", "delivery"])?;
+            ensure(matches!(p["scope"].as_str(), Some("both" | "direct" | "mentioned"))
+                && matches!(p["delivery"].as_str(), Some("review" | "auto")))?;
+        }
+        "agent.drafts" => {
+            fields(p, &["grantId", "modelFingerprint", "confirm"])?;
+            ensure(p["confirm"] == true && p["grantId"].as_str().is_some_and(valid_id)
+                && p["modelFingerprint"].as_str().is_some_and(|s| {
+                    s.len() == 64 && s.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+                }))?;
+        }
+        "agent.policy.save" => {
             let a: AgentPolicy = decode(p)?;
-            ensure(if method == "agent.policy.default" {
-                p.get("chatId").is_none()
-            } else {
-                a.chat_id.as_deref().is_some_and(chat_id)
-            })?;
+            ensure(a.chat_id.as_deref().is_some_and(chat_id))?;
             ensure(
                 a.expires_at_ms > 0
                     && valid_id(&a.read_grant_id)
@@ -616,11 +624,6 @@ fn ensure(ok: bool) -> NativeResult<()> {
 pub fn validate_request(r: &ProductRequest) -> NativeResult<()> {
     ensure(valid_id(&r.request_id))?;
     match r.method.as_str() {
-        "connection.authDiagnostics" => {
-            // Serde's zero-field struct also accepts an empty sequence; the
-            // public read contract is specifically an empty JSON object.
-            ensure(r.params.as_object().is_some_and(|params| params.is_empty()))?;
-        }
         "snapshot"
         | "connection.openBrowser"
         | "connection.complete"
@@ -726,7 +729,6 @@ pub fn validate_request(r: &ProductRequest) -> NativeResult<()> {
         "reading.grant" => {
             let p: Grant = decode(&r.params)?;
             ensure(match p.scope.as_deref() {
-                Some("global") => p.chat_ids.is_empty(),
                 Some("chat") => p.chat_ids.len() == 1,
                 None => r.params.get("scope").is_none() && !p.chat_ids.is_empty(),
                 _ => false,
@@ -741,6 +743,10 @@ pub fn validate_request(r: &ProductRequest) -> NativeResult<()> {
                     && (1..=100).contains(&p.max_requests_per_window)
                     && (1000..=86400000).contains(&p.min_interval_ms),
             )?;
+        }
+        "reading.pause" => {
+            fields(&r.params, &["grantId", "paused"])?;
+            ensure(r.params["grantId"].as_str().is_some_and(valid_id) && r.params["paused"].is_boolean())?;
         }
         "reading.revoke" => {
             let p: Revoke = decode(&r.params)?;
@@ -867,7 +873,6 @@ pub fn validate_request(r: &ProductRequest) -> NativeResult<()> {
     }
     if ![
         "snapshot",
-        "connection.authDiagnostics",
         "model.credential.cancel",
         "model.list",
         "model.login.start",
@@ -932,10 +937,11 @@ mod tests {
         }
     }
     #[test]
-    fn auth_diagnostics_is_an_empty_read_only_request_without_revision_or_targets() {
+    fn removed_auth_diagnostics_is_unavailable_with_or_without_revision() {
         let mut read = request("connection.authDiagnostics", json!({}));
+        assert!(validate_request(&read).is_err());
         read.expected_revision = None;
-        assert!(validate_request(&read).is_ok());
+        assert!(validate_request(&read).is_err());
         for invalid in [
             json!(null),
             json!([]),
@@ -1049,6 +1055,11 @@ mod tests {
     fn reply_review_and_conversation_activity_reject_forged_fields() {
         let valid = |method: &str, params: Value| validate_request(&request(method, params)).is_ok();
         assert!(valid("reading.inbox", json!({"confirm":true,"drafts":false,"modelFingerprint":null})));
+        assert!(valid("reading.pause", json!({"grantId":"read-1","paused":true})));
+        assert!(valid("reading.pause", json!({"grantId":"read-1","paused":false})));
+        assert!(!valid("reading.pause", json!({"grantId":"","paused":true})));
+        assert!(!valid("reading.pause", json!({"grantId":"read-1","paused":"true"})));
+        assert!(!valid("reading.pause", json!({"grantId":"read-1","paused":false,"drafts":true})));
         assert!(valid("reading.inbox", json!({"confirm":true,"drafts":false,"modelFingerprint":null,"extendGrantId":"read-1"})));
         assert!(!valid("reading.inbox", json!({"confirm":true,"drafts":true,"modelFingerprint":"b".repeat(64),"extendGrantId":"read-1"})));
         assert!(!valid("reading.inbox", json!({"confirm":true,"drafts":false,"modelFingerprint":null,"extendGrantId":""})));
@@ -1130,12 +1141,27 @@ mod tests {
         }
     }
     #[test]
+    fn reply_settings_do_not_grant_more_actions_or_start_processing() {
+        let valid = |m: &str, p: Value| validate_request(&request(m, p)).is_ok();
+        for scope in ["both", "direct", "mentioned"] {
+            for delivery in ["review", "auto"] {
+                assert!(valid("agent.replies", json!({"scope":scope, "delivery":delivery})));
+            }
+        }
+        assert!(!valid("agent.replies", json!({"scope":"group", "delivery":"review"})));
+        assert!(!valid("agent.replies", json!({"scope":"both", "delivery":"other"})));
+        assert!(!valid("agent.replies", json!({"scope":"both", "delivery":"auto", "enabled":true})));
+        assert!(valid("agent.drafts", json!({"grantId":"read1","modelFingerprint":"b".repeat(64),"confirm":true})));
+        assert!(!valid("agent.drafts", json!({"grantId":"read1","modelFingerprint":"b".repeat(64),"confirm":false})));
+        assert!(!valid("agent.drafts", json!({"grantId":"read1","modelFingerprint":"","confirm":true})));
+    }
+    #[test]
     fn global_and_individual_scopes_are_explicit_and_disjoint() {
         let mut g = json!({"chatIds":[],"earliestReadSec":1,"expiresAtMs":2,"maxWindowsPerChat":2,"maxMessagesPerWindow":1,"maxRequestsPerWindow":1,"minIntervalMs":1000});
         let valid = |p: &Value| validate_request(&request("reading.grant", p.clone())).is_ok();
         assert!(!valid(&g));
         g["scope"] = json!("global");
-        assert!(valid(&g));
+        assert!(!valid(&g));
         g["chatIds"] = json!(["oc_x"]);
         assert!(!valid(&g));
         g["scope"] = json!("chat");
@@ -1145,7 +1171,7 @@ mod tests {
         let mut p = policy_fixture();
         assert!(validate_request(&request("agent.policy.default", p.clone())).is_err());
         p.as_object_mut().unwrap().remove("chatId");
-        assert!(validate_request(&request("agent.policy.default", p.clone())).is_ok());
+        assert!(validate_request(&request("agent.policy.default", p.clone())).is_err());
         assert!(validate_request(&request("agent.policy.save", p.clone())).is_err());
         p["actions"] = json!(["admin"]);
         assert!(validate_request(&request("agent.policy.default", p)).is_err());

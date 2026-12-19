@@ -4,7 +4,7 @@ const bodyDigest = text => createHash('sha256').update(text).digest('hex');
 const present = value => typeof value === 'string' && value.trim().length > 0;
 const platformMessageId = value => typeof value === 'string' && /^om_[A-Za-z0-9_-]+$/.test(value) ? value : null;
 
-/** Exact user-approved writes only. There is deliberately no automatic write retry. */
+/** Exact, single-use authorizations only. There is deliberately no automatic write retry. */
 export class SendService {
   constructor({ adapter, store, now = Date.now, validateDelegation }) { Object.assign(this, { adapter, store, now, validateDelegation }); }
 
@@ -12,7 +12,10 @@ export class SendService {
     if (operation.bodyDeleted || typeof operation.text !== 'string') throw new TypeError('Deleted message bodies cannot authorize a write');
     const auth = operation.authorization;
     const exact = auth?.approvedBy === 'user' && auth?.source === 'user_config';
-    const delegated = auth?.approvedBy === 'policy' && auth?.source === 'policy_delegation' && auth.delegationType === 'owner_exception' && present(auth.policyId) && Number.isSafeInteger(auth.policyVersion) &&
+    const automatic = auth?.delegationType === 'automatic_reply' && present(auth.replyRuleId) &&
+      present(operation.parentMessageId) && present(auth.expiresAt);
+    const delegated = auth?.approvedBy === 'policy' && auth?.source === 'policy_delegation' &&
+      (auth.delegationType === 'owner_exception' || automatic) && present(auth.policyId) && Number.isSafeInteger(auth.policyVersion) &&
       /^[a-f0-9]{64}$/.test(auth.parametersSha256 ?? '') && typeof this.validateDelegation === 'function';
     if (!auth || !present(auth.approvalId) || (!exact && !delegated) || auth.identity !== 'user' ||
       auth.accountKey !== this.store.accountKey || auth.chatId !== operation.chatId || auth.text !== operation.text ||

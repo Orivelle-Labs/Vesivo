@@ -1,0 +1,187 @@
+<script setup lang="ts">
+import { computed, onMounted, ref, watch } from 'vue';
+import type { UpcomingTask } from '../../shared/agent';
+import { useClientStore } from '../stores/client';
+import { type ConversationItem, decisionChoices } from '../conversations';
+import { timeLabel } from '../conversation-history';
+import { dueLabel, learningStatus, noteLabel } from '../overview';
+import ConversationAvatar from '../components/ConversationAvatar.vue';
+import ConversationReview from '../components/ConversationReview.vue';
+import IncomingTrend from '../components/IncomingTrend.vue';
+import OverviewControls from '../components/OverviewControls.vue';
+import Modal from '../components/Modal.vue';
+import Icon from '../components/Icon.vue';
+
+const client = useClientStore();
+const date = computed(() => new Date(client.now));
+const greeting = computed(() => {
+  const h = date.value.getHours();
+  return h < 6 ? '夜深了' : h < 12 ? '上午好' : h < 14 ? '中午好' : h < 18 ? '下午好' : '晚上好';
+});
+const name = computed(() => client.snapshot?.connection.displayName);
+const work = computed(() => client.snapshot?.agent.overview);
+const tasks = computed(() => work.value?.upcoming ?? []);
+const notes = computed(() => work.value?.notes.filter(m => !m.expiresAtMs || m.expiresAtMs > client.now) ?? []);
+const schedule = computed(() => learningStatus(client.snapshot, client.now));
+const chats = computed(() => new Map(client.snapshot?.chats.map(c => [c.chatId,c])));
+const pending = computed(() => [...client.queue.replies,...client.queue.decisions].sort((a,b) => b.time-a.time));
+const conversations = computed(() => {
+  const unique = new Map<string,ConversationItem>();
+  for (const row of pending.value) if (!unique.has(row.chatId)) unique.set(row.chatId,row);
+  return [...unique.values()];
+});
+const digest = computed(() => {
+  if (!client.snapshot) return '正在读取本机状态…';
+  if (!client.feishuReady) return '连接飞书后查看会话和任务。';
+  const count = conversations.value.length, due = work.value?.dueToday ?? 0;
+  return ([count && count+' 个会话待处理',due && due+' 项任务今天到期'].filter(Boolean).join('，') || '暂无待处理会话，今天没有到期任务')+'。';
+});
+const selected = ref(''), reviewKey = ref(''), completeId = ref(''), noteId = ref('');
+const rows = computed(() => conversations.value.slice(0,4));
+const expanded = computed(() => rows.value.find(r=>r.key===selected.value) ?? rows.value[0]);
+const review = computed(() => pending.value.find(r=>r.key===reviewKey.value));
+const task = computed(() => tasks.value.find(t=>t.taskId===completeId.value));
+const note = computed(() => notes.value.find(n=>n.memoryId===noteId.value));
+// Never transfer an open editor or a completion action to a replacement row.
+watch(review, r => { if (!r) reviewKey.value=''; });
+watch(task, t => { if (!t) completeId.value=''; });
+watch(note, n => { if (!n) noteId.value=''; });
+watch(() => client.feishuReady, ready => { if (!ready) reviewKey.value=''; });
+function refreshDay() {
+  const start = client.snapshot?.data.traffic?.days.at(-1)?.start;
+  if (client.nativeAvailable && client.initialized && start && new Date(start).toDateString() !== date.value.toDateString())
+    void client.refresh();
+}
+onMounted(refreshDay);
+watch(() => date.value.toDateString(), refreshDay);
+
+function chatName(id:string) { return chats.value.get(id)?.name || '关联会话'; }
+function reply(row:ConversationItem) { return row.approval?.toolName === 'messages_reply'; }
+function incoming(row:ConversationItem) { return row.approval?.incoming || row.task?.incoming || row.summary; }
+function sender(row:ConversationItem) {
+  const chat = chats.value.get(row.chatId);
+  const event = chat?.activity;
+  const source = row.approval?.arguments.parentMessageId || row.task?.source.messageIds.at(-1);
+  return chat?.chatType==='group' && event?.messageId && event.messageId===source ? event.senderName : undefined;
+}
+function prompt(row:ConversationItem) {
+  if (reply(row)) return client.replyEdits[row.key]?.body ?? String(row.approval?.arguments.text ?? '').replace(/\n\n（由 Vesivo 代回复）$/u,'');
+  if (row.approval) return row.approval.reason;
+  return client.decisionNotes[row.key] || row.summary;
+}
+function showReview(row:ConversationItem) {
+  if (expanded.value?.key === row.key) reviewKey.value=row.key;
+  else selected.value=row.key;
+}
+function canComplete(t:UpcomingTask) {
+  return !['unknown','completed','cancelled'].includes(t.status);
+}
+async function complete() {
+  const t = task.value;
+  if (!t || client.busy || !canComplete(t)) return;
+  if (await client.call('tasks.control',{taskId:t.taskId,action:'complete'})) {
+    completeId.value='';
+    client.notify('任务已完成。');
+  }
+}
+</script>
+<template>
+  <div class="vo">
+    <header data-tauri-drag-region>
+      <div class="scene" aria-hidden="true"></div>
+      <div class="hello">
+        <div class="greeting" data-tauri-drag-region>
+          <h1 data-tauri-drag-region><template v-if="name"><span data-tauri-drag-region :title="name">{{name}}</span>，</template>{{greeting}}</h1>
+          <div class="date">{{date.getMonth()+1}} 月 {{date.getDate()}} 日<span>星期{{'日一二三四五六'[date.getDay()]}}</span></div>
+        </div>
+        <p class="digest">{{digest}}</p>
+        <OverviewControls/>
+      </div>
+    </header>
+    <div class="panels">
+      <section class="card inbox">
+        <div class="hd">
+          <h2>待处理会话 <span v-if="conversations.length">{{conversations.length}}</span></h2>
+          <RouterLink class="more" to="/conversations">全部会话 <Icon name="chevron"/></RouterLink>
+        </div>
+        <div class="pending">
+          <article v-for="r in rows" :key="r.key" class="con" :class="{open:expanded?.key===r.key}">
+            <button class="trigger" :aria-expanded="expanded?.key===r.key" @click="showReview(r)">
+              <ConversationAvatar :seed="r.chatId" :group="chats.get(r.chatId)?.chatType==='group'" :size="38"/>
+              <span class="copy">
+                <strong><span>{{chatName(r.chatId)}}</span>
+                  <span v-if="chats.get(r.chatId)?.chatType==='group' && r.task?.businessKey.startsWith('inbox:')" class="at">@我</span>
+                </strong>
+                <span class="summary"><template v-if="sender(r)">{{sender(r)}}：</template>{{incoming(r)}}</span>
+              </span>
+              <span class="detail">
+                <time v-if="r.time">{{timeLabel(r.time,true)}}</time>
+                <span v-if="expanded?.key!==r.key" class="tag" :class="{ask:!reply(r)}">{{reply(r)?'待回复':'待决定'}}</span>
+              </span>
+            </button>
+            <div v-if="expanded?.key===r.key" class="proposal">
+              <div>
+                <div class="cap"><Icon :name="reply(r)?'spark':'decision'"/>{{reply(r)?'回复草稿':'需要你决定'}}</div>
+                <p>{{prompt(r) || '补充回复内容'}}</p>
+              </div>
+              <button class="btn primary" @click="showReview(r)">{{reply(r)?'审阅回复':r.approval?'审阅操作':decisionChoices(r.task?.incoming).length?'选择回复':'查看详情'}}</button>
+            </div>
+          </article>
+          <div v-if="!rows.length" class="empty">
+            <Icon :name="client.feishuReady?'check':'messages'"/>{{client.feishuReady?'暂无待处理会话':'等待连接飞书'}}
+          </div>
+        </div>
+      </section>
+      <IncomingTrend/>
+      <section class="card work">
+        <div class="hd">
+          <h2>近期任务</h2><RouterLink class="more" to="/tasks">全部任务 <Icon name="chevron"/></RouterLink>
+        </div>
+        <div class="upcoming">
+          <div v-for="t in tasks" :key="t.taskId" class="job">
+            <button class="todo" :aria-label="'完成'+t.title" :disabled="client.busy || !canComplete(t)" @click="completeId=t.taskId"><i/></button>
+            <RouterLink class="jobinfo" :to="{name:'tasks',query:{task:t.taskId}}">
+              <div><strong>{{t.title}}</strong><small class="source">{{chatName(t.chatId)}}</small></div>
+              <span :class="{today:dueLabel(t,client.now).startsWith('今天')}">{{dueLabel(t,client.now) || (t.status==='unknown'?'待核对':'待跟进')}}</span>
+            </RouterLink>
+          </div>
+          <div v-if="!tasks.length" class="empty"><Icon name="tasks"/>暂无待办任务</div>
+        </div>
+      </section>
+      <section class="card study">
+        <div class="hd">
+          <h2>最近学习</h2><RouterLink class="more" to="/memory">查看记忆 <Icon name="chevron"/></RouterLink>
+        </div>
+        <div class="notes">
+          <button v-for="n in notes" :key="n.memoryId" class="note" @click="noteId=n.memoryId">
+            <span class="stamp"><Icon :name="n.category==='style'||n.category==='habit'?'messages':'book'"/></span>
+            <span><b>{{noteLabel(n)}}{{n.pending||n.conflict?' · 待核对':''}}</b><span class="summary">{{n.text}}</span></span>
+          </button>
+          <div v-if="!notes.length" class="empty"><Icon name="book"/>暂无学习记录</div>
+        </div>
+        <RouterLink class="next" to="/memory"><Icon name="clock"/>{{schedule}}</RouterLink>
+      </section>
+    </div>
+  </div>
+  <Modal v-if="review" :key="review.key" :open="true" :title="(reply(review)?'审阅回复':'待我决定')+' · '+chatName(review.chatId)"
+    wide @update:open="reviewKey=''">
+    <div class="vc vo-review">
+      <p class="vs-preserve-text"><template v-if="sender(review)">{{sender(review)}}：</template>{{incoming(review)}}</p>
+      <ConversationReview :item="review" :recipient="sender(review) || chatName(review.chatId)" @handled="reviewKey=''"/>
+      <p v-if="client.error" class="vs-inline-notice" role="alert">{{client.error}}</p>
+    </div>
+  </Modal>
+  <Modal v-if="task" :open="true" title="确认任务已完成" @update:open="completeId=''">
+    <p class="vs-preserve-text">{{task.title}}</p>
+    <small class="vs-field-help">{{chatName(task.chatId)}}　{{dueLabel(task,client.now)}}</small>
+    <p v-if="client.error" class="vs-inline-notice" role="alert">{{client.error}}</p>
+    <div class="vs-form-actions">
+      <button class="vs-button" @click="completeId=''">取消</button>
+      <button class="vs-button vs-primary" :disabled="client.busy || !canComplete(task)" @click="complete">标记完成</button>
+    </div>
+  </Modal>
+  <Modal v-if="note" :open="true" :title="noteLabel(note)" @update:open="noteId=''">
+    <p class="vs-preserve-text">{{note.text}}</p>
+    <div class="vs-form-actions"><RouterLink to="/memory" class="vs-button">查看记忆</RouterLink></div>
+  </Modal>
+</template>

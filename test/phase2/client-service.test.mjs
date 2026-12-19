@@ -1,3 +1,4 @@
+import { legacyGrant } from './legacy-defaults.mjs';
 import { syntheticRuntimeEnvironment } from '../phase4/backend/owned-runtime-fixture.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -506,7 +507,8 @@ test('one global grant follows discovery and exclusions, without implicit reads 
   for(const invalid of [{scope:undefined},{scope:'chat'},{scope:'unknown'},{chatIds:[CHAT]},{maxWindowsPerChat:0}]){
     assert.equal((await h.call('reading.grant',{...input,...invalid})).ok,false);
   }
-  await h.pass('reading.grant',input);
+  assert.equal((await h.call('reading.grant',input)).ok,false,'new arbitrary global reads are no longer accepted');
+  legacyGrant(h.service,input);
   assert.deepEqual(h.service.grants()[0].chatIds,[CHAT]);
   await h.discover('group');
   const grantId=h.service.grants()[0].grantId;
@@ -530,7 +532,7 @@ test('one global grant follows discovery and exclusions, without implicit reads 
   assert.equal(h.service.grants()[0].usage.find(u=>u.chatId===CHAT).windowsUsed,1);
   assert.equal((await read(CHAT)).ok,false,'cooldown must survive re-inclusion and restart');
   h.advance(2000);assert.equal((await read(CHAT)).ok,true);
-  await h.pass('reading.grant',{...input,expiresAtMs:h.now()+900000});
+  legacyGrant(h.service,{...input,expiresAtMs:h.now()+900000});
   const replacement=h.service.grants()[0];
   assert.notEqual(replacement.grantId,grantId);
   assert.equal(replacement.usage.find(u=>u.chatId===CHAT).windowsUsed,2);
@@ -545,7 +547,7 @@ test('one global grant follows discovery and exclusions, without implicit reads 
 test('global reads never override local refusal, expired custom scope or another account',async t=>{
   const h=await harness(t),group=syntheticChats[1].chatId;
   await h.ready();await h.discover('group');const legacy=await h.grant();
-  await h.pass('reading.grant',globalRead(h));
+  legacyGrant(h.service,globalRead(h));
   const global=h.service.grants()[0];
   assert.deepEqual(global.chatIds,[group]);
   const read=(grantId,chatId)=>h.call('reading.run',{grantId,chatId});
@@ -573,7 +575,7 @@ test('global grant covers more than 50 chats and validates every later page agai
   const h=await harness(t,{onRead:async()=>{started.resolve();await finish.promise;return ok({items:[],hasMore:true,nextPageToken:'next'});}});
   await h.connect();
   h.service.adapter.listChats=async()=>ok({items:Array.from({length:700},(_,i)=>({...syntheticChats[1],chatId:'oc_group_'+i})),hasMore:false});
-  await h.discover('group');await h.pass('runtime.pause',{paused:false});await h.pass('reading.grant',globalRead(h));
+  await h.discover('group');await h.pass('runtime.pause',{paused:false});legacyGrant(h.service,globalRead(h));
   const g=h.service.grants()[0];assert.equal(g.chatIds.length,700);
   const run=h.call('reading.run',{grantId:g.grantId,chatId:'oc_group_699'});
   await started.promise;await h.pass('reading.revoke',{grantId:g.grantId});finish.resolve();
@@ -976,5 +978,80 @@ test('a bounded batch honors the daily allowance, weekly and monthly local upkee
  const notes=h.service.snapshot().agent.memories;
  assert.ok(notes.find(m=>m.memoryId===style.memoryId&&!m.disabled));
  assert.ok(notes.filter(m=>m.trust!=='owner').every(m=>m.disabled));
+ assert.equal(h.fixture.state.writes,0);
+});
+
+test('overview collection pause keeps its authorization and independent agent through a restart', async t=>{
+ const h=await activeInbox(t);
+ const original=h.service.globalRead(), grantId=original.grantId;
+ const command=paused=>h.pass('reading.pause',{grantId,paused});
+ const policy=h.service.snapshot().agent.defaultPolicy;
+ assert.equal((await h.call('reading.pause',{grantId:'other',paused:true})).ok,false);
+ assert.equal((await h.call('reading.pause',{grantId,paused:'yes'})).ok,false);
+ await command(true);
+ assert.equal(h.service.snapshot().agent.enabled,true);
+ assert.equal(h.service.inbox.current(),null);
+ assert.equal((await h.call('reading.run',{chatId:CHAT,grantId})).ok,false);
+ h.put('om_wait','等恢复后再看。');
+ await h.poll();
+ assert.equal(h.fixture.state.reads.length,0);
+ await h.reopen();await h.connect();
+ assert.equal(h.service.globalRead().collectionPaused,true);
+ assert.deepEqual(h.service.snapshot().agent.defaultPolicy,policy);
+ await h.pass('runtime.pause',{paused:true});
+ assert.equal((await h.call('reading.pause',{grantId,paused:false})).ok,false);
+ await h.pass('runtime.pause',{paused:false});
+ assert.equal(h.service.inbox.current(),null);
+ await h.pass('agent.configure',{enabled:false});
+ await command(false);
+ assert.deepEqual(h.service.globalRead(),{...original,collectionPaused:false});
+ await h.poll();
+ assert.equal(h.service.store().listMessages(CHAT).filter(m=>m.messageId==='om_wait').length,1);
+ assert.equal(h.service.snapshot().agent.enabled,false);
+ assert.equal(h.requests.length,0);
+ assert.equal(h.fixture.state.writes,0);
+ await h.pass('reading.revoke',{grantId});
+ assert.equal((await h.call('reading.pause',{grantId,paused:false})).ok,false);
+});
+
+test('overview aggregates unique peer deliveries, excludes baselines and owners, rolls over and drops deleted bodies',async t=>{
+ const h=await harness(t);await startListening(h);
+ const {service,fixture}=h,owner=service.store().binding.userOpenId;
+ const traffic=()=>service.snapshot().data.traffic;
+ const at=h.now()+200;
+ const row=(id,fields={})=>({...syntheticMessage({id,atMs:at,text:'PRIVATE_BODY'}),...fields});
+ fixture.state.records.push(row('om_direct'),row('om_own',{sender:{id:owner,type:'user'}}),
+   row('om_mention',{chatId:groupId,mentionOpenIds:[owner,owner]}),row('om_other',{chatId:groupId,mentionOpenIds:['ou_someone']}),
+   row('om_system',{msgType:'system',sender:{id:null,type:'system'}}),row('om_withdrawn',{deleted:true}));
+ await advanceInbox(h);await advanceInbox(h);
+ const data=traffic();
+ assert.equal(data.activeToday,2);assert.equal(data.activeWeek,2);
+ assert.deepEqual(data.hours[new Date(at).getHours()],{p2p:1,group:2,mentions:1});
+ assert.equal(data.days.at(-1).group,2);
+ assert.doesNotMatch(JSON.stringify(data),/PRIVATE_BODY|ou_|oc_|om_/);
+ await advanceInbox(h,86400000);
+ assert.equal(traffic().activeToday,0);assert.equal(traffic().activeWeek,2);
+ assert.equal(traffic().days.at(-2).p2p,1);
+ await h.pass('data.deleteBodies');
+ assert.equal(traffic().activeWeek,0);
+});
+
+test('overview includes real open commitments beyond the 100-row activity window and never counts inbox or internal tasks',async t=>{
+ const h=await activeInbox(t);
+ h.put('om_request','周三能确认吗？');await h.poll();
+ const db=h.service.agent.storage,account=h.service.activeKey;
+ const task=db.tasks(account)[0];
+ assert.ok(task.businessKey.startsWith('inbox:'));
+ const save=(key,dueAtMs,extra={})=>db.saveTask({...task,businessKey:key,taskId:randomUUID(),title:key,dueAtMs,...extra});
+ save('work:due',h.now()+12000);
+ save('work:later',h.now()+48000);
+ save('work:done',h.now()+1000,{status:'completed'});
+ save('work:cancelled',h.now()+800,{status:'cancelled'});
+ save('work:gone',h.now()+1000,{bodyDeleted:true});
+ for(let i=0;i<102;i++)save('learning:'+i,null);
+ save('review:test',null);
+ const report=h.service.snapshot().agent.overview;
+ assert.equal(report.openCount,2);assert.equal(report.dueToday,2);
+ assert.deepEqual(report.upcoming.map(t=>t.title),['work:due','work:later']);
  assert.equal(h.fixture.state.writes,0);
 });

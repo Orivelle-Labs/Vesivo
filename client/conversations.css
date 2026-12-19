@@ -17,13 +17,6 @@
 #vesivo-ui .vs-nav-count {font-size:12px;text-align:center;min-width:20px}
 #vesivo-ui .vs-nav-item.is-active {background:color-mix(in srgb,var(--blue) 10%,var(--vs-sidebar));color:var(--blue)}
 #vesivo-ui .is-active .vs-nav-count {background:var(--button);color:white;border-radius:7px;line-height:20px;padding:0 4px}
-#vesivo-ui .vc-state {margin:0 1px 14px;background:var(--paper);border:1px solid var(--line);padding:10px;border-radius:11px}
-#vesivo-ui .vc-state-head {display:flex;width:100%;align-items:center;justify-content:space-between;font-weight:550;font-size:13px;padding:4px;border-radius:5px;color:var(--ink)}
-#vesivo-ui .vc-state-head svg {width:16px;height:16px;color:var(--secondary)}
-#vesivo-ui .vc-state-head:hover {background:var(--soft)}
-#vesivo-ui .vc-switch {display:flex;align-items:center;justify-content:center;gap:6px;width:100%;margin-top:9px;height:32px;background:var(--soft);color:var(--blue);font-size:12.5px;font-weight:500;border-radius:6px}
-#vesivo-ui .vc-switch svg {width:14px;height:14px}
-#vesivo-ui .vc-switch:not(:disabled):hover {background:var(--tint)}
 #vesivo-ui .vs-connection.vc-self {border:0;border-top:1px solid var(--line);border-radius:0;padding:18px 6px 20px;background:transparent;margin:12px 0 0;gap:10px}
 #vesivo-ui .vc-self strong {font-size:13px;color:var(--ink)}
 #vesivo-ui .vc-self small {font-size:11.5px;color:var(--muted)}
@@ -136,7 +129,9 @@
 #vesivo-ui .vc .askbox textarea {height:61px;font-size:14.5px}
 #vesivo-ui .vc .done {min-height:76px;border-radius:12px;padding:16px 20px;background:var(--soft);color:var(--secondary);font-size:14px;gap:10px}
 #vesivo-ui .vc .done svg {color:var(--green)}
-#vesivo-ui .vc .empty {display:flex;flex-direction:column;align-items:center;text-align:center;gap:12px;justify-content:center;color:var(--muted);padding:50px 14px;font-size:13px;flex:1}
+#vesivo-ui .vc .empty-settings {position:absolute;right:20px;top:20px}
+#vesivo-ui .vc .empty .empty-settings svg {width:18px;height:18px;color:var(--secondary)}
+#vesivo-ui .vc .empty {position:relative;display:flex;flex-direction:column;align-items:center;text-align:center;gap:12px;justify-content:center;color:var(--muted);padding:50px 14px;font-size:13px;flex:1}
 #vesivo-ui .vc .empty svg {width:26px;height:26px;stroke-width:1.4;color:#9aafc2}
 #vesivo-ui .vc .idle-note {margin:0 var(--g) 14px;font-size:13px;color:var(--gold);display:flex;align-items:center;gap:9px;justify-content:center}
 #vesivo-ui .vc .idle-note button {color:var(--blue);font-weight:500}
@@ -181,7 +176,6 @@
 #vesivo-ui .vs-manager .vs-modal-title {display:flex;align-items:center;height:64px;margin:0;border-bottom:1px solid var(--line);padding:0 25px;font-size:18px}
 #vesivo-ui .vs-manager .vs-dialog-close {right:19px;top:16px;width:32px;height:32px}
 #vesivo-ui .vs-manager .vs-dialog-close svg {width:18px;height:18px}
-#vesivo-ui .vc .vc-global {position:absolute;right:64px;top:15px}
 #vesivo-ui .vc .dir-detail {min-width:0}
 #vesivo-ui .vc .vs-tab {border:0;padding:0}
 #vesivo-ui .vc .vs-tab:after {display:none}

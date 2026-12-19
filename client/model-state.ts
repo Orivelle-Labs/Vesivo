@@ -2,8 +2,7 @@ import type { ModelConfig } from '../shared/ipc';
 
 export type ModelMode = 'api' | 'chatgpt';
 /** Watch scalar content, so a fresh snapshot object cannot reset an unchanged local draft. */
-export const modelDraftIdentity = (config: ModelConfig | null | undefined) => JSON.stringify([config?.protocol ?? null, config?.model ?? null, config?.models ?? null,
-  config?.protocol === 'codex-app-server' ? [config.profile ?? null, config.instructionSources] : null]);
+export const modelDraftIdentity = (config: ModelConfig | null | undefined) => JSON.stringify([config?.protocol ?? null, config?.model ?? null, config?.models ?? null]);
 export const apiModelDraftIdentity = (config: ModelConfig | null | undefined) => config && config.protocol !== 'codex-app-server' ? JSON.stringify([config.protocol, config.endpoint, config.model]) : null;
 export const modelMode = (config: ModelConfig | null | undefined): ModelMode => config?.protocol === 'chatgpt' || config?.protocol === 'codex-app-server' ? 'chatgpt' : 'api';
 export function apiAddress(value: string) {
@@ -38,7 +37,7 @@ export function modelBudgetDescription(protocol?: ModelConfig['protocol']) {
   if (protocol === 'openai-chat-completions' || protocol === 'openai-responses') return 'API 调用前预留额度，按服务报告累计 token。缺少报告时保留额度，不估算费用。';
   return '配置模型后可查看 token 计量规则。';
 }
-/** Local drafts own their request generation; switching mode/installation or unmounting rejects late results. */
+/** Local drafts own their request generation; switching model connections or unmounting rejects late results. */
 export function createModelDraftGuard() {
   let generation = 0, closed = false;
   return {

@@ -1,0 +1,74 @@
+<script setup lang="ts">
+import { computed, reactive, watch } from 'vue';
+import type { ReplySettings } from '../../shared/agent';
+import { useClientStore } from '../stores/client';
+import Modal from './Modal.vue';
+
+const client = useClientStore();
+const mode = client.conversationPanel?.kind;
+const settings = reactive<ReplySettings>({ ...client.replies });
+const grant = client.globalRead;
+const model = client.snapshot?.model;
+const bind = mode === 'drafts';
+const legacy = grant && !grant.automatic;
+const action = computed(() => bind ? grant ? '开启自主代理' : '开启收信和起草' : '开启收信');
+const description = computed(() => {
+  if (legacy) return '当前按需读取。请先在飞书账号中撤销原读取许可。';
+  const collect = grant ? '' : '持续收集未排除的私聊和普通群新消息。';
+  if (!bind) return collect;
+  return collect + '将必要的消息和上下文交给 ' + (model?.models?.reply || model?.model) +
+    ' 起草。' + (settings.delivery === 'auto' ? '新消息将按回复范围自动发送。' : '发送前逐条确认。');
+});
+client.error = null;
+function close() { client.conversationPanel = null; }
+watch([() => client.globalRead?.grantId, () => client.snapshot?.model?.fingerprint], () => {
+  if (mode !== 'agent') close();
+});
+async function save() {
+  if (client.busy || !client.feishuReady) return;
+  const result = await client.call('agent.replies', { ...settings });
+  if (result) { close(); client.notify('回复设置已保存。'); }
+}
+async function start() {
+  if (legacy || client.busy || !client.feishuReady || (bind && (!model || !client.canRunAgent))) return;
+  const result = grant && bind && model
+    ? await client.call('agent.drafts', { confirm:true, grantId:grant.grantId, modelFingerprint:model.fingerprint })
+    : await client.call('reading.inbox', { confirm:true, drafts:bind, modelFingerprint:bind && model ? model.fingerprint : null });
+  if (result) {
+    close();
+    client.notify(bind ? '自主代理已开启。' : '已开启持续收信。');
+  }
+}
+</script>
+<template>
+  <Modal v-if="mode==='agent'" :open="true" title="自主代理" @update:open="close">
+    <form class="vo-agent" @submit.prevent="save">
+      <label>回复范围
+        <select class="vs-input" aria-label="回复范围" v-model="settings.scope">
+          <option value="both">私聊和群内 @我</option>
+          <option value="direct">仅私聊</option>
+          <option value="mentioned">仅群内 @我</option>
+        </select>
+      </label>
+      <label>发送方式
+        <select class="vs-input" aria-label="发送方式" v-model="settings.delivery">
+          <option value="review">逐条确认</option>
+          <option value="auto">自动发送</option>
+        </select>
+      </label>
+      <p v-if="settings.delivery==='auto'" class="vs-field-help">仅自动回复范围内的新消息。已有草稿仍需确认。</p>
+      <p v-if="client.error" class="vs-inline-notice" role="alert">{{ client.error }}</p>
+      <div class="vs-form-actions">
+        <button class="vs-button" type="button" @click="close">取消</button>
+        <button class="vs-button vs-primary" type="submit" :disabled="client.busy || !client.feishuReady">{{settings.delivery==='auto' && client.replies.delivery!=='auto' ? '保存并启用自动发送' : '保存'}}</button>
+      </div>
+    </form>
+  </Modal>
+  <Modal v-else :open="true" :title="bind ? '开启自主代理' : '自动收信'" :description="description" @update:open="close">
+    <p v-if="client.error" class="vs-inline-notice" role="alert">{{ client.error }}</p>
+    <div class="vs-form-actions">
+      <button v-if="legacy" class="vs-button" @click="close(); client.connectionOpen=true">飞书账号</button>
+      <button v-else class="vs-button vs-primary" :disabled="client.busy || !client.feishuReady || (bind && !client.canRunAgent)" @click="start">{{ action }}</button>
+    </div>
+  </Modal>
+</template>

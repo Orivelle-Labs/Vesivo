@@ -23,7 +23,7 @@ const server = createServer((request, response) => {
   if (!path.startsWith(dist + sep) && path !== dist) { response.writeHead(403); response.end(); return; }
   try {
     const target = path === dist ? join(dist, 'index.html') : path;
-    response.setHeader('Content-Type', ({ '.html': 'text/html', '.js': 'application/javascript', '.css': 'text/css' })[extname(target)] ?? 'application/octet-stream');
+    response.setHeader('Content-Type', ({ '.html': 'text/html', '.js': 'application/javascript', '.css': 'text/css', '.svg':'image/svg+xml' })[extname(target)] ?? 'application/octet-stream');
     response.end(readFileSync(target));
   } catch { response.writeHead(404); response.end(); }
 });
@@ -84,10 +84,15 @@ try {
     navigation: document.querySelectorAll('.vs-sidebar a.vs-nav-item').length,
     accent: getComputedStyle(document.querySelector('#vesivo-ui')).getPropertyValue('--vs-accent').trim(),
   }));
-  assert.deepEqual(layout, { sidebar: 176, toolbar: helpOnly ? 54 : 0, navigation: 4, accent: '#375a7d' });
+  assert.deepEqual(layout, { sidebar: 176, toolbar: helpOnly ? 54 : 0, navigation: 5, accent: '#375a7d' });
   if (!helpOnly) {
     assert.equal(await page.getByText('点击「继续活动」恢复运行。').count(), 0, 'do not suggest resuming before Feishu is ready');
     assert.equal(await page.locator('.vs-empty-state p').count(), 0, 'an empty overview needs no explanatory paragraphs');
+    await page.locator('.vo .scene').evaluate(async el=>{
+      const image = new Image();
+      image.src = getComputedStyle(el).backgroundImage.split('"')[1];
+      await image.decode();
+    });
     await capture('overview-light');
     await page.getByRole('button', { name: '开始连接' }).click();
     const connection = page.getByRole('dialog');

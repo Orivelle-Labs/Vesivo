@@ -36,7 +36,7 @@ const canDecide = computed(() => current.value?.status === 'pending' && current.
 const source = computed(() => client.snapshot?.agent.tasks.find(task => task.taskId === props.approval.taskId)?.source);
 watch([() => props.approval.approvalId, () => props.approval.digest, () => props.approval.policyVersion, () => props.approval.chatId], () => { open.value = false; reviewed.value = false; body.value = ''; });
 watch(() => client.snapshot?.connection.accountAlias, () => { open.value = false; reviewed.value = false; });
-const enabled = computed(() => client.canRunAgent && client.snapshot?.agent.enabled && !client.snapshot.runtime.paused);
+const enabled = computed(() => client.canRunAgent && client.snapshot?.agent.enabled && !client.snapshot.runtime.paused && !client.snapshot.runtime.sleeping);
 const simple = computed(() => props.inline && isReply.value && !(props.approval.arguments.sourceDocumentIds as string[] | undefined)?.length && props.approval.reason === '请核对并确认这条回复。');
 async function decide(decision: 'approve' | 'reject', direct = false) {
   if (decision === 'approve' && !enabled.value) return;

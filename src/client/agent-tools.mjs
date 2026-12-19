@@ -51,7 +51,13 @@ export class AgentTools {
  }
  checkReply(args,ctx){
   this.checkDisclosure(args,ctx);
-  const approval=ctx.assertAuthorized()?.approval;
+  const {approval,automatic}=ctx.assertAuthorized()??{};
+  const auth=ctx.authorization;
+  if(auth?.delegationType==='automatic_reply'&&automatic?.id&&automatic.id===auth.replyRuleId
+     &&automatic.expiresAtMs>this.now()&&ctx.task.autoRuleId===automatic.id&&ctx.task.businessKey?.startsWith('inbox:')
+     &&ctx.task.trigger==='message'&&args.parentMessageId&&args.parentMessageId===ctx.task.source.messageIds.at(-1)
+     &&auth.policyId===ctx.policy.policyId&&auth.policyVersion===ctx.policy.version
+     &&auth.parametersSha256===digest({toolName:'messages_reply',arguments:args})&&!args.sourceDocumentIds.length)return;
   if(approval?.status!=='approved'||approval.expiresAtMs<=this.now()||approval.toolName!=='messages_reply'||approval.digest!==digest({toolName:'messages_reply',arguments:args})||ctx.authorization?.delegationType!=='owner_exception'||approval.approvalId!==ctx.authorization.approvalId||
      approval.taskId!==ctx.task.taskId||approval.chatId!==args.chatId||approval.policyId!==ctx.policy.policyId||approval.policyVersion!==ctx.policy.version)
    fail('permission','消息须由本人逐条确认。');
@@ -59,7 +65,7 @@ export class AgentTools {
  async messages_reply(args,ctx){const boundStore=this.store(ctx.task.accountKey);return this.serialize(ctx,async()=>{
   this.checkReply(args,ctx);const s=boundStore;if(s?.accountKey!==ctx.task.accountKey)return{...denied(),notDispatched:true};
   if(ctx.authorization?.parametersSha256!==digest({toolName:'messages_reply',arguments:args}))return denied();
-  const sends=new SendService({adapter:this.messages,store:s,now:this.now,validateDelegation:operation=>{this.checkReply(args,ctx);const a=operation.authorization;return a.policyId===ctx.policy.policyId&&a.policyVersion===ctx.policy.version&&a.approvalId===ctx.authorization.approvalId&&a.parametersSha256===digest({toolName:'messages_reply',arguments:args});}});
+  const sends=new SendService({adapter:this.messages,store:s,now:this.now,validateDelegation:operation=>{this.checkReply(args,ctx);const a=operation.authorization;return a.delegationType===ctx.authorization.delegationType&&a.replyRuleId===ctx.authorization.replyRuleId&&a.policyId===ctx.policy.policyId&&a.policyVersion===ctx.policy.version&&a.approvalId===ctx.authorization.approvalId&&a.parametersSha256===digest({toolName:'messages_reply',arguments:args});}});
   let op=s.getOperation(ctx.operationId);
   if(!op)op=sends.prepare({operationId:ctx.operationId,chatId:args.chatId,text:args.text,parentMessageId:args.parentMessageId??null,authorization:ctx.authorization});
   if(op.status==='prepared'){this.checkReply(args,ctx);const dispatched=await sends.dispatch(ctx.operationId,{signal:ctx.signal});op=s.getOperation(ctx.operationId);if(!dispatched.ok&&op?.status!=='accepted')return {...dispatched,status:op?.status??'rejected',...(op?.status==='prepared'?{notDispatched:true}:{})};}

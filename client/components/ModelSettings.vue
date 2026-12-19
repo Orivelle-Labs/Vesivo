@@ -6,7 +6,7 @@ import Icon from './Icon.vue';
 import { useClientStore } from '../stores/client';
 import { dateLabel } from '../agent';
 import { createModelLoginFlow } from '../model-login';
-import { apiAddress, createModelDraftGuard, decodeCatalog, modelDraftIdentity, modelMode, modelStatusLabel, type ModelMode, type ModelOption } from '../model-state';
+import { apiAddress, apiModelDraftIdentity, createModelDraftGuard, decodeCatalog, modelDraftIdentity, modelMode, modelStatusLabel, type ModelMode, type ModelOption } from '../model-state';
 
 const client = useClientStore();
 const saved = computed(() => client.snapshot?.model ?? null);
@@ -225,7 +225,7 @@ function loadDraft(next:ModelMode) {
   if (usingSavedApi.value && client.apiCatalog?.tested) catalog.value=client.apiCatalog.models;
 }
 function selectMode(next: ModelMode) { if(mode.value!==next) loadDraft(next); }
-watch([() => modelDraftIdentity(saved.value),() => apiConfig.value?.endpoint,() => saved.value?.fingerprint,() => client.snapshot?.connection.accountAlias],
+watch([() => modelDraftIdentity(saved.value),() => apiModelDraftIdentity(apiConfig.value),() => saved.value?.fingerprint,() => client.snapshot?.connection.accountAlias],
   ()=>loadDraft(modelMode(saved.value)),{immediate:true});
 onBeforeUnmount(()=>{credentialClosed=true;resetCredentialCheck();void login.dispose();guard.close();apiKey.value='';resetCatalog();listGuard.close();});
 async function startLogin(newAccount=false) {

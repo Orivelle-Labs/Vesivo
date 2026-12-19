@@ -374,14 +374,12 @@ pub fn open_isolated_official_url(
             .on_navigation(move |url| {
                 let allowed = auth_navigation_allowed(url, purpose, callback_port);
                 if !allowed {
-                    // This callback exposes only Url, never frame. Record only a
-                    // fixed classification for the still-current Feishu binding;
-                    // do not let late callbacks retitle a newer window label.
+                    // Ignore late callbacks from an earlier authorization window.
                     let current = navigation_binding
                         .as_ref()
                         .is_none_or(|(worker, generation)| {
                             worker.upgrade().is_some_and(|worker| {
-                                worker.auth_navigation_rejected(generation, url)
+                                worker.auth_navigation_current(generation)
                             })
                         });
                     if current

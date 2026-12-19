@@ -1,10 +1,10 @@
 /** Product-only IPC v2. A renderer cannot supply a command, executable path, URL to open, or API route. */
-import type { AgentSnapshot, AgentPolicyInput, AgentBudget } from './agent';
+import type { AgentSnapshot, AgentPolicyInput, AgentBudget, ReplySettings } from './agent';
 export type ErrorKind = 'validation'|'conflict'|'permission'|'auth'|'network'|'protocol'|'process'|'rate_limit'|'storage'|'unsupported'|'unknown';
 export type Appearance = 'system'|'light'|'dark';
-export interface Chat {activity?:{id:string;kind:'discovered'|'message';atMs:number;preview?:string;mentionedMe?:boolean;senderName?:string};readMode?:'inherit'|'custom'|'off';chatId:string;chatType:'p2p'|'group';chatMode:string;name:string;selectable:boolean;unsupportedReason?:string;selected:boolean;paused:boolean;takenOver?:boolean;marker:boolean;actions:Record<string,boolean>;permissionRevision:number;decision:'allowed'|'denied'|'revoked'|'expired';expiresAtMs:number|null}
+export interface Chat {activity?:{id:string;kind:'discovered'|'message';atMs:number;preview?:string;messageId?:string;mentionedMe?:boolean;senderName?:string};readMode?:'inherit'|'custom'|'off';chatId:string;chatType:'p2p'|'group';chatMode:string;name:string;selectable:boolean;unsupportedReason?:string;selected:boolean;paused:boolean;takenOver?:boolean;marker:boolean;actions:Record<string,boolean>;permissionRevision:number;decision:'allowed'|'denied'|'revoked'|'expired';expiresAtMs:number|null}
 export interface Connection {assetState:'verified'|'blocked';configState:string;oauthState:string;identityState:string;sessionId:string|null;attemptId:string|null;displayName:string|null;accountAlias:string|null;scopeGranted:string[];scopeMissing:string[];refresh:{issued:boolean;expiresAt:string|null;status:string;accessExpiresAt?:string|null;tokenType?:string|null;dpopKeyStatus?:string|null;dpopKeyProvider?:string|null;dpopKeySecurityLevel?:string|null};readReady:boolean;sendAvailable:boolean;reason:string|null;canOpenBrowser:boolean;sharedStorageAccepted:boolean;profile:'vesivo-owned-v1'|'reconnect-required';independentStorageAccepted:boolean}
-export interface ReadGrant {automatic?:boolean;scope?:'global'|'chat';grantId:string;revision:number;accountAlias:string;chatIds:string[];earliestReadSec:number;approvedAtMs:number;expiresAtMs:number|null;maxWindowsPerChat:number|null;maxMessagesPerWindow:number;maxRequestsPerWindow:number;minIntervalMs:number;decision:string;usage:{chatId:string;windowsUsed:number;requestsUsed:number;lastStartedAtMs:number|null}[]}
+export interface ReadGrant {collectionPaused?:boolean;automatic?:boolean;scope?:'global'|'chat';grantId:string;revision:number;accountAlias:string;chatIds:string[];earliestReadSec:number;approvedAtMs:number;expiresAtMs:number|null;maxWindowsPerChat:number|null;maxMessagesPerWindow:number;maxRequestsPerWindow:number;minIntervalMs:number;decision:string;usage:{chatId:string;windowsUsed:number;requestsUsed:number;lastStartedAtMs:number|null}[]}
 export type ModelRoutes = Partial<Record<'reply'|'task'|'review'|'learning',string>>;
 interface ModelBase {models?:ModelRoutes;model:string;fingerprint:string;ready:boolean;hardOutputTokenLimit:boolean;requiresReportedUsage:boolean}
 export interface ApiModelConfig extends ModelBase {protocol:'openai-chat-completions'|'openai-responses'|'chatgpt'|'codex-cli';endpoint:string;keyConfigured:boolean;keyHint:string|null}
@@ -12,32 +12,18 @@ export type ApiCredentialCheckReason = 'timeout'|'stopped'|'item_not_found'|'use
 /** Local readability only; never carries a credential or proves service authentication. */
 export type ApiCredentialCheckResult = {status:'readable'}|{status:'unconfirmed';reason:ApiCredentialCheckReason};
 export type ApiCredentialCancelResult = {status:'stopping'|'not_active'};
-export interface CodexInstructionSource {path:string;sha256:string}
-export type CodexProfile = 'vesivo-cli-oauth-v1'|'reconnect-required';
 export interface ModelLoginAttempt {attemptId:string;status:'waiting'|'complete'|'canceled'|'failed'|'expired';expiresAtMs:number;canOpen:boolean;reason:string|null}
 export interface ExternalProfileStatus {profile:'vesivo-owned-v1';state:'ready'|'blocked'}
-export interface CodexModelConfig extends ModelBase {protocol:'codex-app-server';installationId:string;executablePath:string;version:string;authState:'chatgpt'|'needs_check';profile:CodexProfile;instructionSources:CodexInstructionSource[]}
-export type ModelConfig = ApiModelConfig | CodexModelConfig;
-export interface ClientSnapshot {schemaVersion:2;revision:number;phase:3;autonomousEnabled:boolean;writesEnabled:boolean;runtime:{inbox?:{lastReadMs:number|null;lastDiscoveryMs:number|null;error:string|null;recentIds:{p2p:string[];group:string[]}};status:string;paused:boolean;sleeping:boolean;activeReads:number;nodeVersion:string;cliVersion:string;externalProfile:ExternalProfileStatus};connection:Connection;chats:Chat[];readGrants:ReadGrant[];preferences:{appearance:Appearance;defaultMarker:boolean};data:{messageCount:number;bodyCount:number;operationCount:number;unknownCount:number;taskCount:number;workCount?:number;memoryCount:number};model:ModelConfig|null;agent:AgentSnapshot}
+/** Read-only marker for retired configurations. No executable or login details cross IPC. */
+export type ModelConfig = ApiModelConfig | (ModelBase & {protocol:'codex-app-server';ready:false});
+export type TrafficBucket = {p2p:number; group:number; mentions:number};
+export type IncomingTraffic = {
+ days: (TrafficBucket & {start:number})[]; hours: TrafficBucket[];
+ activeToday:number; activeWeek:number;
+};
+export interface ClientSnapshot {schemaVersion:2;revision:number;phase:3;autonomousEnabled:boolean;writesEnabled:boolean;runtime:{inbox?:{lastReadMs:number|null;lastDiscoveryMs:number|null;error:string|null;recentIds:{p2p:string[];group:string[]}};status:string;paused:boolean;sleeping:boolean;activeReads:number;nodeVersion:string;cliVersion:string;externalProfile:ExternalProfileStatus};connection:Connection;chats:Chat[];readGrants:ReadGrant[];preferences:{appearance:Appearance;defaultMarker:boolean};data:{traffic?:IncomingTraffic;messageCount:number;bodyCount:number;operationCount:number;unknownCount:number;taskCount:number;workCount?:number;memoryCount:number};model:ModelConfig|null;agent:AgentSnapshot}
 export interface MessageView {senderName?:string;mentionedMe?:boolean;deleted?:boolean;messageId:string;chatId:string;createTimeMs:number;msgType:string;text?:string;baseline:boolean;source:string;eligibleForReply:boolean;bodyDeleted?:boolean}
 export interface WikiDocumentResolution {documentId:string;sourceUrl:string;sourceType:'wiki';nodeToken:string;title:string}
-/** Native memory only; never contains an authorization URL, path, code or attempt identifier. */
-export interface AuthNavigationRejection {
-  schemeClass:'https'|'http'|'about_blank'|'about_other'|'data'|'blob'|'file'|'other';
-  hostClass:'open_feishu'|'accounts_feishu'|'passport_feishu'|'login_feishu'|'accounts_doubao'|'other'|'none';
-  /** Only a normalized host is hashed, and only when hostClass is other. */
-  hostSha256:string|null;
-  reason:'scheme'|'credentials'|'port'|'host';
-  frame:'not_exposed';
-}
-export interface AuthNavigationDiagnostics {
-  schemaVersion:1;
-  purpose:'feishu';
-  rejectedCount:number;
-  countSaturated:boolean;
-  first:AuthNavigationRejection|null;
-  latest:AuthNavigationRejection|null;
-}
 export interface MethodMap {
   'snapshot': Record<string,never>;
   'connection.prepare': {acceptIndependentStorage:true};
@@ -47,7 +33,6 @@ export interface MethodMap {
   'connection.authorizeTools': {capabilities:('documents'|'wiki_nodes'|'reply'|'calendar_read'|'calendar_create'|'calendar_invite')[];confirm:true};
   'connection.openBrowser': Record<string,never>;
   /** Read the current Feishu attempt's native in-memory rejection classifications; no SDK or network call. */
-  'connection.authDiagnostics': Record<string,never>;
   'connection.complete': Record<string,never>;
   'connection.confirmIdentity': Record<string,never>;
   'connection.cancel': Record<string,never>;
@@ -57,7 +42,8 @@ export interface MethodMap {
   'chats.update': {processing?:'inherit'|'off';readMode?:'inherit'|'off';chatId:string;selected:boolean;paused:boolean;marker:boolean;actions:Record<string,boolean>;decision:'allowed'|'denied'|'revoked';expiresAtMs:number|null};
   'documents.resolveWiki': {sourceUrl:string;confirm:true};
   'reading.inbox': {confirm:true;drafts:boolean;modelFingerprint:string|null;extendGrantId?:string};
-  'reading.grant': {scope?:'global'|'chat';chatIds:string[];earliestReadSec:number;expiresAtMs:number;maxWindowsPerChat:number;maxMessagesPerWindow:number;maxRequestsPerWindow:number;minIntervalMs:number};
+  'reading.pause': {grantId:string;paused:boolean};
+  'reading.grant': {scope:'chat';chatIds:string[];earliestReadSec:number;expiresAtMs:number;maxWindowsPerChat:number;maxMessagesPerWindow:number;maxRequestsPerWindow:number;minIntervalMs:number};
   'reading.revoke': {grantId:string};
   'reading.run': {grantId:string;chatId:string};
   'runtime.pause': {paused:boolean};
@@ -85,7 +71,8 @@ export interface MethodMap {
   'agent.configure': {enabled:boolean};
   'agent.budget.save': {budget:AgentBudget};
   'agent.policy.save': AgentPolicyInput;
-  'agent.policy.default': Omit<AgentPolicyInput,'chatId'>;
+  'agent.replies': ReplySettings;
+  'agent.drafts': {grantId:string;modelFingerprint:string;confirm:true};
   'agent.policy.inherit': {chatId:string};
   'agent.policy.revoke': {policyId:string};
   'agent.takeover': {chatId:string;takenOver:boolean};

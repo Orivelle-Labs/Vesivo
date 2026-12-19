@@ -1,11 +1,12 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import type { MessageView } from '../../shared/ipc';
+import ConversationReview from '../components/ConversationReview.vue';
 import ApprovalCard from '../components/ApprovalCard.vue';
 import ConversationAvatar from '../components/ConversationAvatar.vue';
 import Icon from '../components/Icon.vue';
 import Modal from '../components/Modal.vue';
-import { activityGroups, decisionChoices, decisionPrompt, type ConversationGroup, type ConversationTab } from '../conversations';
+import { activityGroups, type ConversationGroup, type ConversationTab } from '../conversations';
 import { day, outgoing, sender, timeLabel, useConversationHistory } from '../conversation-history';
 import { useClientStore } from '../stores/client';
 
@@ -48,18 +49,17 @@ const source = computed(() => target.value ? history.value.find(m => m.messageId
 const incoming = computed(() => approval.value?.incoming || task.value?.incoming);
 const reviewing = computed(() => !!approval.value || !!task.value && (tab.value==='待处理' || !!keyword.value));
 const decision = computed(() => reviewing.value && !approval.value && task.value);
-const choices = computed(() => decisionChoices(task.value?.incoming));
-const running = computed(() => client.canRunAgent && client.snapshot?.agent.enabled && !client.snapshot.runtime.paused);
 const taken = computed(() => chat.value?.takenOver || policy.value?.takenOver);
 const subtitle = computed(() => {
   if (!chat.value?.selected) return '已排除';
   if (chat.value.paused) return '会话已暂停';
   if (taken.value) return policy.value?.autoUntil ? '本人已回复 · 暂缓起草' : '我来处理';
   if (!chat.value.actions.read_context) return '未开启读取';
-  if (!policy.value?.enabled || !policy.value.actions.includes('reply')) return '仅收集';
+  if (!client.inReplyScope(chat.value.chatType) || !policy.value?.enabled || !policy.value.actions.includes('reply')) return '仅收集';
+  if (client.replies.delivery === 'auto') return group.value ? '仅在 @ 我时自动回复' : '自动发送';
   return group.value ? '仅在 @ 我时起草' : '发送前逐条确认';
 });
-const collectingAllowed = computed(() => client.snapshot?.readGrants.some(g => g.decision==='allowed' && (g.expiresAtMs===null||g.expiresAtMs>client.now) && g.scope==='global'));
+const collectingAllowed = computed(() => !!client.globalRead);
 const empty = computed(() => !client.feishuReady ? '连接飞书后收取消息' : keyword.value ? '未找到会话'
   : tab.value === '待处理' ? '暂无待处理消息' : tab.value === '已处理' ? '暂无处理记录' : client.syncingChats ? '正在同步…' : '暂无新动态');
 
@@ -105,15 +105,11 @@ function shortcuts(event: KeyboardEvent) {
 onMounted(() => window.addEventListener('keydown', shortcuts));
 onBeforeUnmount(() => window.removeEventListener('keydown', shortcuts));
 
-async function act(action:'answer'|'dismiss'|'redraft'|'save') {
-  const t = task.value, key = active.value.key;
+async function saveDecision() {
+  const t = task.value;
   if (!t || client.busy) return;
-  const note = action === 'answer' ? client.decisionNotes[key]?.trim() : '';
-  if (action === 'answer' && !note) return;
-  if (await client.call('tasks.inbox',{action,taskId:t.taskId,version:t.informationVersion??0,note})) {
-    delete client.decisionNotes[key];
-    if (action === 'save') client.notify('已加入任务。');
-  }
+  if (await client.call('tasks.inbox',{action:'save',taskId:t.taskId,version:t.informationVersion??0,note:''}))
+    client.notify('已加入任务。');
 }
 const capture = ref<MessageView>(), title = ref('');
 const titleTooLong = computed(() => new TextEncoder().encode(title.value.trim()).length > 240);
@@ -144,7 +140,6 @@ function markSeen() {
     <section class="vc-list">
       <div class="list-title" data-tauri-drag-region>
         <h1 data-tauri-drag-region>会话</h1>
-        <button class="plain manage" @click="client.conversationPanel={kind:'directory'}"><Icon name="book"/>管理</button>
       </div>
       <label class="searchbar">
         <Icon name="search"/>
@@ -185,7 +180,7 @@ function markSeen() {
           </div>
           <button v-if="chat.activity && !task && !approval" class="plain" :disabled="client.busy" @click="markSeen">标为已看</button>
           <button v-if="source?.text && !source.bodyDeleted && !source.deleted && chat.selected" class="plain" :disabled="client.busy || !client.feishuReady" @click="add(source)"><Icon name="addTask"/>加入任务</button>
-          <button v-else-if="task?.businessKey.startsWith('inbox:') && task.status!=='unknown' && chat.selected" class="plain" :disabled="client.busy || !client.feishuReady" @click="act('save')"><Icon name="addTask"/>加入任务</button>
+          <button v-else-if="task?.businessKey.startsWith('inbox:') && task.status!=='unknown' && chat.selected" class="plain" :disabled="client.busy || !client.feishuReady" @click="saveDecision"><Icon name="addTask"/>加入任务</button>
           <i class="separator"></i>
           <button class="icon" title="会话设置" aria-label="会话设置" @click="client.conversationPanel={kind:'directory',chatId:chat.chatId}"><Icon name="settings"/></button>
         </header>
@@ -211,24 +206,7 @@ function markSeen() {
           <div v-if="!history.length && !incoming && !loading" class="empty"><Icon name="messages"/>暂无本机消息</div>
         </div>
         <div ref="dock" class="dock">
-          <p v-if="reviewing && !running" class="idle-note">{{client.snapshot?.runtime.paused?'全部活动已暂停':!client.snapshot?.agent.enabled?'处理已暂停':'请核对模型与授权'}}</p>
-          <ApprovalCard v-if="approval" :key="active.key" :approval="approval" inline :recipient="source?.senderName || chat.name"
-            v-model:edit="client.replyEdits[active.key]" :redraft="!!policy?.draftOnly && !!task" @redraft="act('redraft')"/>
-          <article v-else-if="decision" class="draft askbox">
-            <div class="editor-title"><strong><Icon name="decision"/>待你决定</strong></div>
-            <p class="question">{{decisionPrompt(decision)}}</p>
-            <button v-if="decision.status==='unknown'" class="btn" :disabled="client.busy || !client.feishuReady" @click="client.call('tasks.control',{taskId:decision.taskId,action:'resume'})">核对已有结果</button>
-            <template v-else>
-              <button v-for="choice in choices" :key="choice" class="choice" :aria-pressed="client.decisionNotes[active.key]===choice" @click="client.decisionNotes[active.key]=choice">{{ choice }}</button>
-              <textarea v-model="client.decisionNotes[active.key]" aria-label="补充信息" placeholder="补充你的决定或回复要点" rows="2" maxlength="320"/>
-              <div class="draft-actions">
-                <button class="plain" :disabled="client.busy" @click="client.call('agent.takeover',{chatId:chat.chatId,takenOver:true})"><Icon name="hand"/>我来处理</button>
-                <button class="plain" :disabled="client.busy" @click="act('dismiss')"><Icon name="x"/>忽略</button>
-                <span class="spacer"></span>
-                <button class="primary" :disabled="client.busy || !running || !client.decisionNotes[active.key]?.trim()" @click="act('answer')"><Icon name="spark"/>生成草稿</button>
-              </div>
-            </template>
-          </article>
+          <ConversationReview v-if="reviewing" :key="active.key" :item="active" :recipient="source?.senderName || chat.name"/>
           <div v-else-if="taken || task && !reviewing" class="done">
             <Icon name="check"/>{{ taken?'本人处理中':task?.reason || '已处理' }}
             <span class="spacer"></span>
@@ -240,6 +218,7 @@ function markSeen() {
         </div>
       </template>
       <div v-else class="empty" data-tauri-drag-region>
+        <button v-if="client.feishuReady" class="icon empty-settings" title="会话设置" aria-label="会话设置" @click="client.conversationPanel={kind:'directory'}"><Icon name="settings"/></button>
         <Icon name="messages"/>{{active?'会话不可用':empty}}
         <ApprovalCard v-if="approval" :key="active.key" :approval="approval"/>
         <button v-if="client.feishuReady && !collectingAllowed" class="primary" @click="client.conversationPanel={kind:'inbox'}">开启自动收信</button>

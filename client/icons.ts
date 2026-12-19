@@ -4,6 +4,7 @@
  * Source SHA-256: fde878a4f7aebe548b071eaaf343d898f66d275e93970abe95d8ca5fda290b51
  */
 export const iconNodes: Record<string, Array<[string, Record<string,string|number>]>> = {
+  inbox: [["path",{"d":"M3 12.5 6.2 5a2 2 0 0 1 1.9-1.2h7.8A2 2 0 0 1 17.8 5L21 12.5v5.6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2ZM3 12.5h5l1.8 3h4.4l1.8-3h5"}]],
   book: [["rect",{"x":"4","y":"3","width":"16","height":"18","rx":"2.4"}], ["path",{"d":"M2 7h4m-4 5h4m-4 5h4M9.6 16.3a3.4 3.4 0 0 1 6.8 0"}], ["circle",{"cx":"13","cy":"9","r":"2.2"}]],
   more: [["circle",{"fill":"currentColor","cx":"5","cy":"12","r":"1"}], ["circle",{"fill":"currentColor","cx":"12","cy":"12","r":"1"}], ["circle",{"fill":"currentColor","cx":"19","cy":"12","r":"1"}]],
   reply: [["path",{"d":"m9 5-7 7 7 7M3 12h10q8 0 8 8"}]],
