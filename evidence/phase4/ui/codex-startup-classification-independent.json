@@ -1,0 +1,178 @@
+{
+  "schemaVersion": 1,
+  "case": "codex_startup_classification_independent_review",
+  "reviewedAtUtc": "2026-11-26T07:02:06.517Z",
+  "reviewer": "C",
+  "nonAuthor": true,
+  "reviewType": "read_only_source_and_saved_evidence",
+  "status": "passed_bounded_review",
+  "blockingOpen": 0,
+  "findings": [],
+  "source": {
+    "baseCommit": "a1a6292665d171564a4da203a93a697479f18a5f",
+    "sourceCommit": "d20eb765ce2da83e6e1d34503fb221556ea10282",
+    "path": "src-tauri/src/codex.rs",
+    "sha256": "3a1905ae16e59601768532dba74bfd26ba7cf062e2000856d1751086d864a2d4",
+    "authorDocumentationHead": "7a5214b0b87d76c0413264d6eed47dcd93be3508",
+    "sourceIdenticalAtAuthorDocumentationHead": true,
+    "onlyChangedProductPath": "src-tauri/src/codex.rs"
+  },
+  "authorEvidence": {
+    "path": "evidence/phase4/native/codex-startup-error-classification.json",
+    "sha256": "fd76c0e48772eba533d63443dafca058c47d64085946336363c7b3820a5f7a18",
+    "documentPath": "docs/phase4/native/codex-startup-error-classification.md",
+    "documentSha256": "ad5c22706ab5646cd33b882d0e201cb3e8d107f07f10da6e7da753ec7c2f8275",
+    "reviewerReadSavedLogs": true,
+    "reviewerRepeatedTests": false
+  },
+  "officialSources": {
+    "commit": "581161ab41e643d942e1e1b5f561034060bf18e3",
+    "provenance": "A-prepared public official-source cache; C read these four files and recomputed SHA-256 and Git blob against the cached pinned tree and author receipt, with no network retrieval.",
+    "cachedTreeSha256": "081fc59ccd6ee0c093fc2efd9893f82e8824f30d05afbcc123114c79ab9b4f2c",
+    "files": [
+      {
+        "path": "codex-rs/app-server/src/startup_config.rs",
+        "url": "https://github.com/openai/codex/blob/581161ab41e643d942e1e1b5f561034060bf18e3/codex-rs/app-server/src/startup_config.rs",
+        "gitBlobSha1": "71dc648265e811e919854c3dd78f125ef7db5150",
+        "sha256": "fda9fa408bc2870ea1519f025cf37220a6e15f62767866da107da5b04385790a",
+        "pinnedTreeMatched": true,
+        "reviewerByteHashesMatched": true
+      },
+      {
+        "path": "codex-rs/app-server/src/request_processors/config_errors.rs",
+        "url": "https://github.com/openai/codex/blob/581161ab41e643d942e1e1b5f561034060bf18e3/codex-rs/app-server/src/request_processors/config_errors.rs",
+        "gitBlobSha1": "d630534724e20b04179dfcfe821691069f61c329",
+        "sha256": "687e1de6928669fa7d1fec869f1c5e24aa6918fa14d6eca74c38cec461c1e90b",
+        "pinnedTreeMatched": true,
+        "reviewerByteHashesMatched": true
+      },
+      {
+        "path": "codex-rs/app-server-protocol/schema/json/JSONRPCErrorError.json",
+        "url": "https://github.com/openai/codex/blob/581161ab41e643d942e1e1b5f561034060bf18e3/codex-rs/app-server-protocol/schema/json/JSONRPCErrorError.json",
+        "gitBlobSha1": "932ef33c9a7bd762b90d0153b791f7cbdfaf3c70",
+        "sha256": "12cc5cd5d9df9246defa609c472375020fe5250f3aeabd7d529076cecd9f541e",
+        "pinnedTreeMatched": true,
+        "reviewerByteHashesMatched": true
+      },
+      {
+        "path": "codex-rs/config/src/loader/mod.rs",
+        "url": "https://github.com/openai/codex/blob/581161ab41e643d942e1e1b5f561034060bf18e3/codex-rs/config/src/loader/mod.rs",
+        "gitBlobSha1": "ec769d6b5a0eac53ee7bc6ab452f3ca7aec9d90b",
+        "sha256": "247ac1e072577cb542894919c46c70c50786c9e0f2c8e99af6f0677829af8dee",
+        "pinnedTreeMatched": true,
+        "reviewerByteHashesMatched": true
+      }
+    ],
+    "additionalAuthorZeroOverrideResearchIndependentlyReviewed": false
+  },
+  "reviewedSemantics": {
+    "requiredErrorCode": "int64 type, not a numeric root-cause code",
+    "requiredMessage": "string with exact official configuration prefix",
+    "recognizedReasons": [
+      "configLoad",
+      "cloudConfigBundle"
+    ],
+    "fileReadSubclassification": "Only configLoad with detail beginning the exact official file-read wrapper.",
+    "classification": [
+      {
+        "class": "config_file_read",
+        "requires": "Valid error object code/message; fixed configuration message prefix; data object reason configLoad; detail begins the exact official file-read wrapper.",
+        "nativeMessage": "本机 Codex 无法读取启动配置文件，未启动会话。"
+      },
+      {
+        "class": "config_load",
+        "requires": "Valid error object and fixed configuration prefix with reason configLoad; no reliable narrower file-read marker.",
+        "nativeMessage": "本机 Codex 启动配置检查未通过，未启动会话。"
+      },
+      {
+        "class": "cloud_config",
+        "requires": "Valid error object and fixed configuration prefix with reason cloudConfigBundle.",
+        "nativeMessage": "本机 Codex 云端启动配置检查未通过，未启动会话。"
+      },
+      {
+        "class": "other",
+        "requires": "All unknown, null, malformed, missing or unrecognized structures/markers.",
+        "nativeMessage": "本机 Codex 启动探测报告错误，未启动会话。"
+      }
+    ],
+    "nullMalformedUnknownTopLevelErrorsStillFatal": true,
+    "anyTopLevelErrorCheckedBeforeVersionOrRequirements": true,
+    "failureCannotProceedIntoSession": true,
+    "noIpcFieldsAdded": true,
+    "emittedNativeErrorKind": "unsupported",
+    "onlyFixedNativeMessagesReturned": true,
+    "rawProviderFieldsOrPathsOrUrlsOrTokensOrIdsOrSlicesOrDigestsEmitted": false,
+    "newRawErrorPersistence": false,
+    "versionAndRequirementsTail": {
+      "byteIdenticalToBase": true,
+      "selection": "From the appServerVersion comparison through the function end before validate_live_requirements.",
+      "sha256": "835bbd40caf954605249b77cdf6314b4c35e36326c5c3602d1b3d0d3cba949c7"
+    },
+    "inspectVerifyRunStartupCheckOrderUnchanged": true,
+    "profileArgumentsMachinePolicySandboxIdentityBudgetLowCancelOrOtherGuardsChanged": false
+  },
+  "savedTestEvidence": {
+    "provenance": "A executions, C read-only source/log/hash review; no reviewer test execution.",
+    "newUnique": 3,
+    "existingUnique": 1,
+    "uniqueTotal": 4,
+    "separateRuns": 2,
+    "failed": 0,
+    "ignored": 0,
+    "authorReportsFirstPass": true,
+    "firstFailureInSavedLogs": null,
+    "notOneCombinedFourTestRun": true,
+    "internalMatricesOrCompilationCountedAsExtraTests": false,
+    "logs": [
+      {
+        "path": ".local/codex-startup-classification/first.log",
+        "sha256": "2825e40f221b3a4e366afbdf37b863333fc7eeaf8e008f872e6c4f6fd1965500",
+        "command": "cargo test --manifest-path src-tauri/Cargo.toml --offline --locked --lib codex::tests::startup_ -- --nocapture",
+        "exitCode": 0,
+        "passed": 3,
+        "failed": 0,
+        "ignored": 0,
+        "filteredOut": 129,
+        "scope": "3 new pure-function classification/privacy and original startup-guard regression cases",
+        "reviewerSha256AndSummaryMatched": true
+      },
+      {
+        "path": ".local/codex-startup-classification/profile-regression.log",
+        "sha256": "b9f3b311ae4da442c6b2f6000bf19197b009dc6eefac465a5bf3a1166849aea6",
+        "command": ".local/target/debug/deps/vesivo_desktop-95c49777e35a7123 --exact codex::process_tests::startup_profile_disables_all_registered_utility_authorities_and_sanitizes_model_catalog --nocapture",
+        "exitCode": 0,
+        "passed": 1,
+        "failed": 0,
+        "ignored": 0,
+        "filteredOut": 131,
+        "scope": "1 existing synthetic profile regression; fixture configuration only, no process/SDK started",
+        "reviewerSha256AndSummaryMatched": true
+      }
+    ]
+  },
+  "actualObservedFailure": {
+    "provenance": "Root reported a generic GUI startup error only; C did not read a real raw error or profile.",
+    "rawErrorRetained": false,
+    "causeKnown": false,
+    "classificationProvesCause": false,
+    "realCompatibilityOrStartupPassed": false
+  },
+  "reviewerActionCounts": {
+    "testExecutions": 0,
+    "guiOrAppLaunches": 0,
+    "cliOrSdkOrStartupProbeExecutions": 0,
+    "networkRequests": 0,
+    "keychainOperations": 0,
+    "liveDatabaseReads": 0,
+    "realProfileReads": 0,
+    "modelOrToolCalls": 0,
+    "installations": 0,
+    "signingOrTrustChanges": 0
+  },
+  "limits": [
+    "This is non-author source and saved-evidence review, not a real Codex run or final signed-artifact acceptance.",
+    "Fixed diagnostics do not establish the cause of the actual build9 failure.",
+    "No new real attempt is authorized and no usage, reservation or freeze is changed."
+  ],
+  "localReviewToolNote": "An initial read-only hashing script did not start because the platform Python stub reported an unmet Xcode license prerequisite. No license or system configuration was changed; the same file/hash metadata review completed using the existing Node runtime. Neither invocation ran product tests or an SDK."
+}

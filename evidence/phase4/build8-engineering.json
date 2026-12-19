@@ -1,0 +1,75 @@
+{
+  "schemaVersion": 1,
+  "phase": 4,
+  "scopeId": "phase4-self-signed-20261125",
+  "sourceCommit": "176ccd04bd3d0eca0bb870308a39c190fba057ce",
+  "sourceTree": "67ebf74460433312471be1945235c543838b9fad",
+  "version": "1.0.0",
+  "buildNumber": "8",
+  "nativeSha256": "9c92ecc0c264fe8686a6fd1ed806fc1e9a2f871f5fc01f3e793386097f30eb9e",
+  "manifestSha256": "2fccee91b9a15a0ef93adefcddf58607b3c94e0654dfc254f3c3b30655bde6a0",
+  "dmgSha256": "e0137f7c4fd79c0f44894be63c1966290c605dc5bd48bdd21843aa6d66154025",
+  "actual": true,
+  "simulated": false,
+  "artifact": {
+    "receipt": ".local/phase4-self-signed/candidate-09/artifact.json",
+    "sha256": "8e964c50138ab145f9c575af19e42a4117946502cf608dd1c1e5063bc2540d07"
+  },
+  "caseId": "engineering",
+  "status": "passed",
+  "sources": [
+    "offline"
+  ],
+  "scope": "Affected 5 new/5 existing Native targets, 8 new/15 existing UI targets, typecheck, and actual locked/offline release compilation; historical full suites remain at their original source",
+  "nativeAuthorReceipt": {
+    "path": "evidence/phase4/native/auth-navigation-diagnostics.json",
+    "sha256": "d9911ca9d06442cbde3eed5882cd5d63bd2ae6a6a3e05331e6736ce9f229041e"
+  },
+  "uiAuthorReceipt": {
+    "role": "C",
+    "path": ".local/phase4-auth-diagnostics-ui-01/receipt.json",
+    "sha256": "47897411b27bf0300b18e8e397752aa773e2c4f11b83f7aea28f07d667cafa70"
+  },
+  "uiTargets": {
+    "command": "node --test test/phase4/ui/auth-navigation-diagnostics.test.mjs test/phase4/ui/connection-archive.test.mjs test/phase4/ui/connection-errors.test.mjs test/phase4/ui/owned-connection-script.test.mjs test/phase4/ui/first-connection.test.mjs",
+    "exitCode": 0,
+    "firstRun": true,
+    "passed": 23,
+    "failed": 0,
+    "newCases": 8,
+    "existingAffectedCases": 15,
+    "log": {
+      "path": ".local/phase4-auth-diagnostics-ui-01/ui-first.log",
+      "sha256": "0f14435a10e2ee9bb9684a03536a236eead5e62fb29df430c53c9bbcdb3efe6f"
+    }
+  },
+  "typecheck": {
+    "command": "npm run typecheck",
+    "firstRun": true,
+    "exitCode": 0,
+    "log": {
+      "path": ".local/phase4-auth-diagnostics-ui-01/typecheck-first.log",
+      "sha256": "a92c6c501ddbf338cda1570e5f8546c19a8a484edf0892e96c4510a9eec0e10e"
+    }
+  },
+  "integratedIdentityCheck": {
+    "path": ".local/phase4-acceptance/build8-preparation/integration-source-check.json",
+    "sha256": "80ae459ef263f15e8d6d1459db0f46b0f07605a5b0e1eefdbafcb5ebf8587d55"
+  },
+  "compilation": [
+    {
+      "label": "compile-owned-runtime-plan",
+      "exitCode": 0,
+      "log": ".local/phase4-self-signed/candidate-09/16-compile-owned-runtime-plan-e437a288-975a-48cc-8143-81439b1691f8.log",
+      "sha256": "b49a45014c25baf7c40a90c811bf0c38c07b2c0990a8f31d658b3c47ded0882d"
+    },
+    {
+      "label": "compile-pinned-self-signed-app",
+      "exitCode": 0,
+      "log": ".local/phase4-self-signed/candidate-09/20-compile-pinned-self-signed-app-5e8c08c1-27ab-4091-9329-09e9c61952fa.log",
+      "sha256": "fd1ab07b2e9ea8c076d18697ebf05cbda5852ab295e44557d32359b10d3f3784"
+    }
+  ],
+  "firstProtocolFailurePreserved": true,
+  "realServiceAcceptanceClaimed": false
+}

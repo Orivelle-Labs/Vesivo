@@ -1,0 +1,69 @@
+{
+  "schemaVersion": 1,
+  "phase": 4,
+  "recordType": "independent-source-and-author-synthetic-receipt-review",
+  "status": "reviewed",
+  "nonAuthor": true,
+  "reviewBlockingOpen": 0,
+  "baseCommit": "8000904bf4e0347bd430bd9fc6d607c97171aa23",
+  "initialImplementationCommit": "8dcbd42acdf4a0f2ef7c41f476e5b62e8f5be85c",
+  "finalImplementationCommit": "cc62d8136ef3dc2defad9d9b3b07234db3b6326f",
+  "authorReceiptCommit": "0ad2c50ab7bb47a2fab745950e20db8cf04b9bae",
+  "authorReceiptSha256": "57cd219b69c1a056e33899170a1a2e2a7848cc6456714367450ba6772391ff1b",
+  "finalSourceSha256": {
+    "src/client/connection.mjs": "70a0efc14d8215db7842849659a7b7ffe769b74db0b92b71e4553289c85737f9",
+    "src/client/service.mjs": "2d0a22ef00e295140e9bf854605f8b565db1ff22117836faaee3666031584ec3",
+    "test/phase4/backend/saved-config-reauthorization.test.mjs": "29f3548ea5caeb785802d8d3b8df62d49e186fa8f1e01f012d9354a0bd6cc131"
+  },
+  "reviewFinding": {
+    "id": "SAVED-CONFIG-01",
+    "initialStatus": "blocking-in-8dcbd42",
+    "cause": "Pending OAuth completion used the original complete path without revalidating the saved-configuration marker, permitting a different valid app/ref to enter completion and later clear the old marker.",
+    "resolutionCommit": "cc62d8136ef3dc2defad9d9b3b07234db3b6326f",
+    "resolution": "Complete checks before/after required DPoP and after successful OAuth; identity then checks the bound current app/ref and actual appId before marker removal.",
+    "status": "closed",
+    "actualOwnerFlowTriggeredThisFinding": false
+  },
+  "sourceConclusions": {
+    "strictPrivateSingleLinkNoFollowNonblockingBoundedFdConfig": true,
+    "singletonVesivoFeishuAndOfficialSecretReferenceShape": true,
+    "onlyStableAppRefFingerprintAndAppIdReturnedInternally": true,
+    "localRecoveryDoesNotResolveOrDeleteSafetyItem": true,
+    "localRecoveryDoesNotInvokeCliNetworkOauthOrIdentity": true,
+    "localReadyDoesNotImplyIdentityReadSendDpopOrAgentReady": true,
+    "pendingIndependentConfirmationPreserved": true,
+    "privateMarkerPersistedAndExcludedFromSnapshotAgentContext": true,
+    "markerSurvivesCancelRestartFailureAndRequiredDpopWrite": true,
+    "explicitOwnerReauthorizationRequired": true,
+    "sameConfigCheckedBeforeAndAfterRequiredPolicy": true,
+    "missingBadOrReplacedConfigNeverFallsBackToNewBeginOrConfigInit": true,
+    "pendingCompletionAndIdentityPostAwaitBindingChecked": true,
+    "actualIdentityAppIdMustMatchCurrentBoundConfig": true,
+    "oldEpochRevisionAttemptSessionOrCancelledResultCannotCommitMarkerClear": true,
+    "anyMarkerPresenceRefusesPreparationArchive": true,
+    "apiCodexReferencesLogicalIdentityHistoryAnd11200FreezePreserved": true
+  },
+  "primarySourceChecked": {
+    "revision": "ac22a60a23d66c37d43a7ec6d9e99b99a4320356",
+    "kind": "existing-locked-public-Go-source-cache-only",
+    "files": ["cmd/config/init.go", "internal/core/config.go", "internal/core/secret.go", "internal/core/secret_resolve.go"],
+    "usersShape": "config init explicitly initializes an empty AppUser slice",
+    "referenceShape": "ForStorage returns source=keychain and id=appsecret:<appId>; label does not prove host Keychain access",
+    "dpopBoundary": "Omitted/preferred official local mode is not request authorization; explicit action must still set and read back required."
+  },
+  "authorLogsIndependentlyHashedNotRerun": [
+    {"path": ".local/feishu-isolation-research/saved-config-reauthorization-first.log", "sha256": "825ffae8ec16b1a13a233e798cd12114dba1647d3f087f532e6b18c8ad3c60dd", "pass": 8, "fail": 0, "coverage": "first eight unique cases at prior implementation stage"},
+    {"path": ".local/feishu-isolation-research/saved-config-reauthorization-related.log", "sha256": "a4c1721380137528c7fcd69a83309dae72b87c7c55047472806abd9a2de0e45a", "pass": 3, "fail": 0, "coverage": "separate minimum historical regressions"},
+    {"path": ".local/feishu-isolation-research/saved-config-reauthorization-optional-fields.log", "sha256": "11d1211e9ad07d41ab236994ba0ea467d4b99c636738a84e519d1d08f7b259f5", "pass": 2, "fail": 0, "coverage": "overlapping optional-type follow-up"},
+    {"path": ".local/feishu-isolation-research/saved-config-reauthorization-archive-marker.log", "sha256": "ba6e41a78314fa5c998cc0e7797f97a9a6d2fa4dabfc794712ed2394baae6e9c", "pass": 1, "fail": 0, "coverage": "ninth unique marker/archive combination"},
+    {"path": ".local/feishu-isolation-research/saved-config-reauthorization-pending-oauth.log", "sha256": "c59341b3ab8992157ffe361888346c1c588c617f0e58d50e766fb6997eb8c684", "pass": 1, "fail": 0, "coverage": "tenth unique aggregate at cc62d81; seven pending/identity variants"}
+  ],
+  "counting": {"uniqueNewCasesAcrossIncrementalStages": 10, "separateHistoricalCases": 3, "overlappingOptionalFollowUp": 2, "pendingVariantsInsideOneCase": 7, "finalAllTenRerunClaimed": false, "authorBehaviorTestFirstFailure": null, "sourceReviewBlockingFindingRetainedSeparately": true},
+  "reviewerActions": {"testExecutions": 0, "sdkExecutions": 0, "realVaultOrKeychainReads": 0, "actualConfigurationBodyReads": 0, "networkOrDns": 0, "modelCalls": 0, "appInstallOrLaunch": 0, "candidate04Or05StaticRechecks": 0, "productSourceChanges": 0},
+  "limitations": [
+    "This is non-author source review and verification of author synthetic logs, not independent execution of those tests.",
+    "The original save/delete and cancellation loop is source-reachable; current real Node-only preparation was not observed to enter CLI config save.",
+    "Local config readiness does not prove reference resolution, actual DPoP, owner OAuth, identity, read readiness or model compatibility.",
+    "New signed candidate, installed GUI recovery and actual credential/account acceptance remain separate."
+  ]
+}

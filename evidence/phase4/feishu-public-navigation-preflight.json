@@ -1,0 +1,136 @@
+{
+  "schemaVersion": 1,
+  "phase": 4,
+  "recordType": "anonymous_public_navigation_preflight",
+  "status": "changed_exact_host_policy_public_page_preflight_passed",
+  "actual": true,
+  "simulated": false,
+  "productPolicySourceCommit": "95a0665",
+  "fixedPublicEntry": "https://open.feishu.cn/page/cli",
+  "policyDelta": "Only add exact clean-HTTPS login.feishu.cn to Feishu navigation; initial URL and Codex policy unchanged",
+  "runs": [
+    {
+      "run": 1,
+      "privateReceipt": ".local/phase4-acceptance/build3-real-v1/public-nav-probe-01/receipt.json",
+      "privateReceiptSha256": "cf7386de188b4db04beb65a9c38d941b69555fbe4d4bc5e3f82801f38b4f2ce6",
+      "sourceSha256": "68b7825d2dd0b1d134c529a56c5cbd40831465acb57ebd21d5b7a3b3711170b8",
+      "binarySha256": "035a5b2b234263efacf7ec17129739d8db3de0e6506088b8dbd1bee834cc50f6",
+      "stdoutSha256": "8814e85433a8bc670ae9f427d4b11a475a3d3a66a0070c990a75efca8841af9d",
+      "stderrSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "exitCode": 0,
+      "elapsedMs": 30724,
+      "invalidOutputLines": 0,
+      "firstDeniedNavigation": {
+        "event": "navigation",
+        "exactAboutBlank": false,
+        "host": "login.feishu.cn",
+        "policyAllowed": false,
+        "scheme": "https",
+        "targetFrameIsMainFrame": true
+      },
+      "mainFrameNavigations": [
+        {
+          "event": "navigation",
+          "exactAboutBlank": false,
+          "host": "open.feishu.cn",
+          "policyAllowed": true,
+          "scheme": "https",
+          "targetFrameIsMainFrame": true
+        },
+        {
+          "event": "navigation",
+          "exactAboutBlank": false,
+          "host": "accounts.feishu.cn",
+          "policyAllowed": true,
+          "scheme": "https",
+          "targetFrameIsMainFrame": true
+        },
+        {
+          "event": "navigation",
+          "exactAboutBlank": false,
+          "host": "login.feishu.cn",
+          "policyAllowed": false,
+          "scheme": "https",
+          "targetFrameIsMainFrame": true
+        }
+      ],
+      "navigationFinished": false
+    },
+    {
+      "run": 2,
+      "privateReceipt": ".local/phase4-acceptance/build3-real-v1/public-nav-probe-02/receipt.json",
+      "privateReceiptSha256": "5ef2f1fd7d6bac935614d81acedf2f8138c06c72a49c9882582fb204bad28418",
+      "sourceSha256": "ae9eaecf3367c2de0be9bc3af760a7b063a10e6a4fe45aba468fab0be26743cc",
+      "binarySha256": "11ce9cef57e1acfbc4cf893d07776a2b2783c9f4832431cdfab3247e95bc2d14",
+      "stdoutSha256": "56321f5e043f352affc1a1a78ae125488d608a2a23f7d61105a1686d4d1364f9",
+      "stderrSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "exitCode": 0,
+      "elapsedMs": 30458,
+      "invalidOutputLines": 0,
+      "firstDeniedNavigation": null,
+      "mainFrameNavigations": [
+        {
+          "event": "navigation",
+          "exactAboutBlank": false,
+          "host": "open.feishu.cn",
+          "policyAllowed": true,
+          "scheme": "https",
+          "targetFrameIsMainFrame": true
+        },
+        {
+          "event": "navigation",
+          "exactAboutBlank": false,
+          "host": "accounts.feishu.cn",
+          "policyAllowed": true,
+          "scheme": "https",
+          "targetFrameIsMainFrame": true
+        },
+        {
+          "event": "navigation",
+          "exactAboutBlank": false,
+          "host": "login.feishu.cn",
+          "policyAllowed": true,
+          "scheme": "https",
+          "targetFrameIsMainFrame": true
+        },
+        {
+          "event": "navigation",
+          "exactAboutBlank": false,
+          "host": "accounts.feishu.cn",
+          "policyAllowed": true,
+          "scheme": "https",
+          "targetFrameIsMainFrame": true
+        }
+      ],
+      "navigationFinished": true
+    }
+  ],
+  "rootPolicyTests": {
+    "lifecycleTestsPassed": 3,
+    "archiveProtocolTestsPassed": 1,
+    "testEnvironment": "existing offline CLT/Cargo cache; no installed production app launched by these tests"
+  },
+  "boundaries": {
+    "nonPersistentWebDataStore": true,
+    "offscreenNoWindow": true,
+    "processPoolNotAnIsolationGuarantee": true,
+    "authParametersSupplied": false,
+    "credentialOrLoginInput": false,
+    "formSubmissionsDenied": true,
+    "registeredVesivoAttemptReused": false,
+    "newFeishuRegistrationBegins": 0,
+    "newLogicalIdentityChecks": 0,
+    "newMessagesRead": 0,
+    "newProductionModelRounds": 0,
+    "businessWrites": 0,
+    "publicResourceRequestCounts": "not observed",
+    "originalActualRejectedTargetCaptured": false,
+    "actualVisibleSignedConnectionProven": false
+  },
+  "buildToolIncident": {
+    "initialPythonShimExitCode": 69,
+    "probeOrScriptExecutedOnThatInvocation": false,
+    "correction": "Process-only DEVELOPER_DIR selects existing CLT Python/clang; no license acceptance or global setting change"
+  },
+  "remaining": "Review backend/UI recovery, freeze and sign build4, then separately authorize one concrete actual connection recovery or new attempt"
+}

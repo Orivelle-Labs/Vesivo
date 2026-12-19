@@ -1,0 +1,100 @@
+{
+  "schemaVersion": 1,
+  "phase": 4,
+  "recordType": "anonymous_public_navigation_diagnostic",
+  "status": "exact_unified_account_host_missing_in_anonymous_route",
+  "actual": true,
+  "simulated": false,
+  "fixedPublicEntry": "https://open.feishu.cn/page/cli",
+  "sourceSha256": "ae9eaecf3367c2de0be9bc3af760a7b063a10e6a4fe45aba468fab0be26743cc",
+  "binarySha256": "11ce9cef57e1acfbc4cf893d07776a2b2783c9f4832431cdfab3247e95bc2d14",
+  "privateReceipt": {
+    "path": ".local/phase4-acceptance/build6-public-nav-probe-01/receipt.json",
+    "sha256": "a3ff835003269f2844e531b7bc1acc6d7ef0dcd3a57db04b4ea415ebc1021c39"
+  },
+  "exitCode": 0,
+  "elapsedMs": 31106,
+  "invalidOutputLines": 0,
+  "stdoutSha256": "6761345e06886aac769c5fdeae23a75db0f4aba34dd64a5b9d9becd56f2c44bb",
+  "stderrSha256": "2abfe1dac6903ad93fcd84d49d72a574b6e9ed5ba54ed0be9246cd6fc7998136",
+  "mainFrameNavigations": [
+    {
+      "event": "navigation",
+      "exactAboutBlank": false,
+      "host": "open.feishu.cn",
+      "policyAllowed": true,
+      "scheme": "https",
+      "targetFrameIsMainFrame": true
+    },
+    {
+      "event": "navigation",
+      "exactAboutBlank": false,
+      "host": "accounts.feishu.cn",
+      "policyAllowed": true,
+      "scheme": "https",
+      "targetFrameIsMainFrame": true
+    },
+    {
+      "event": "navigation",
+      "exactAboutBlank": false,
+      "host": "login.feishu.cn",
+      "policyAllowed": true,
+      "scheme": "https",
+      "targetFrameIsMainFrame": true
+    },
+    {
+      "event": "navigation",
+      "exactAboutBlank": false,
+      "host": "accounts.feishu.cn",
+      "policyAllowed": true,
+      "scheme": "https",
+      "targetFrameIsMainFrame": true
+    },
+    {
+      "event": "navigation",
+      "exactAboutBlank": false,
+      "host": "accounts.doubao.com",
+      "policyAllowed": false,
+      "scheme": "https",
+      "targetFrameIsMainFrame": true
+    }
+  ],
+  "firstDeniedNavigation": {
+    "event": "navigation",
+    "exactAboutBlank": false,
+    "host": "accounts.doubao.com",
+    "policyAllowed": false,
+    "scheme": "https",
+    "targetFrameIsMainFrame": true
+  },
+  "nonPersistentStore": true,
+  "realAttemptOrAuthParameterReused": false,
+  "visibleWindow": false,
+  "credentialOrAccountInput": false,
+  "newRegisteredSetupOrOAuthFlows": 0,
+  "networkRequestCount": "Unobserved public page assets and JavaScript requests; not one HTTP request.",
+  "actualFailedAttemptTargetIdentified": false,
+  "policyEquivalenceLimits": [
+    "Probe additionally refuses all form-submitted/resubmitted actions; product navigation uses only its URL predicate.",
+    "Probe cancels targetFrame=nil in action callback; product popup is denied by a separate on_new_window callback.",
+    "Probe repeats host policy for navigation responses; Wry response callback handles MIME/download behavior.",
+    "Only a navigation event with policyAllowed=false is the same kind of predicate rejection as the product title; other denial events or success do not establish the actual failed target.",
+    "No parameters or visible window; cannot identify a past real attempt target or prove owner login."
+  ],
+  "officialSources": [
+    {
+      "title": "Feishu: overview of allowlist configuration for Doubao domains",
+      "url": "https://www.feishu.cn/hc/en-US/articles/393602061236-overview-of-allowlist-configuration-for-doubao-domains",
+      "verifiedOn": "2026-11-26",
+      "supports": "Feishu browser login may depend on Doubao domains; network wildcard guidance is not copied into product WebView policy."
+    },
+    {
+      "title": "Feishu Open Platform: Integrate via Applink",
+      "url": "https://open.feishu.cn/document/store-app-development/development-configuration/authenticate-and-authorize/integrate-via-applink",
+      "verifiedOn": "2026-11-26",
+      "supports": "Lists accounts.doubao.com as an official OAuth authorization endpoint, not the actual public navigation path."
+    }
+  ],
+  "proposedDelta": "Only exact clean-HTTPS accounts.doubao.com in subsequent Feishu navigation; initial URL, Codex, other hosts and window protections unchanged.",
+  "wholeFirstConnectionPassClaimed": false
+}

@@ -22,6 +22,13 @@ const errorMessages: Record<ErrorKind, string> = {
   unknown: '结果暂时无法确认，请先核对现有状态。',
 };
 
+// Only these exact local refusal messages may pass through for this method.
+const archivePreparationRejections = new Set([
+  '本次准备已保存过内部配置，不能归档或重新创建。当前配置与旧恢复材料均保留待核对。',
+  '当前独立配置已经存在，请恢复已有连接，不归档准备。',
+  '本次准备已取得应用凭据，请恢复同一准备；不会归档或重新创建。',
+]);
+
 function isSnapshot(value: unknown): value is ClientSnapshot {
   if (!value || typeof value !== 'object') return false;
   const v = value as Partial<ClientSnapshot>;
@@ -102,7 +109,7 @@ export const useClientStore = defineStore('client', () => {
     const blocked = external.externalActionBlock(snapshot.value, method, params);
     if (blocked) { error.value = blocked; return undefined; }
     const requestId = crypto.randomUUID();
-    const readsOnly = ['snapshot', 'data.messages', 'data.operations', 'tasks.get', 'tasks.list', 'memory.list'].includes(method);
+    const readsOnly = ['snapshot', 'connection.authDiagnostics', 'data.messages', 'data.operations', 'tasks.get', 'tasks.list', 'memory.list'].includes(method);
     const alias = snapshot.value?.connection.accountAlias;
     const accountBound = /^(agent\.|tasks\.|memory\.|approvals\.|documents\.)/.test(method);
     pending.value = [...pending.value, method];
@@ -120,15 +127,19 @@ export const useClientStore = defineStore('client', () => {
       if (readsOnly && method !== 'snapshot' && snapshot.value && reply.revision < snapshot.value.revision) return undefined;
       if (!reply.ok) {
         const codex = method.startsWith('model.codex.') || method === 'model.saveCodex' || method === 'model.test' && snapshot.value?.model?.protocol === 'codex-app-server';
-        error.value = method.startsWith('model.') && reply.error.kind === 'auth'
+        error.value = method === 'connection.archivePreparation' && reply.error.kind === 'permission' && archivePreparationRejections.has(reply.error.message)
+          ? reply.error.message
+          : method.startsWith('model.') && reply.error.kind === 'auth'
           ? codex ? 'Vesivo 的 Codex 独立登录需要重新核对，请在模型连接中操作。' : '模型凭据或访问权限需要核对，请检查模型设置。'
           // Model commands return static native messages, without provider diagnostics.
           : codex && (reply.error.kind === 'unsupported' || reply.error.kind === 'process') ? reply.error.message : errorMessages[reply.error.kind] ?? errorMessages.unknown;
-        if (reply.error.kind === 'conflict') await refresh();
+        if (reply.error.kind === 'conflict' && method !== 'connection.authDiagnostics') await refresh();
         return undefined;
       }
-      acceptSnapshot(reply.data);
-      if (reply.data && typeof reply.data === 'object' && 'snapshot' in reply.data) acceptSnapshot(reply.data.snapshot);
+      if (method !== 'connection.authDiagnostics') {
+        acceptSnapshot(reply.data);
+        if (reply.data && typeof reply.data === 'object' && 'snapshot' in reply.data) acceptSnapshot(reply.data.snapshot);
+      }
       return reply.data;
     } catch {
       if (options.isCurrent && !options.isCurrent()) return undefined;

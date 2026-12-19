@@ -1,0 +1,94 @@
+{
+  "schemaVersion": 1,
+  "scope": "independent-source-review-exact-unified-account-navigation-and-guide",
+  "reviewer": "B",
+  "nonAuthor": true,
+  "reviewBranchBase": "4722f266f066c4b5f43c1b351de2a9cf685187c8",
+  "reviewedNativeCommit": "3c8c3957186cb5af810baf8403938a347bafd12d",
+  "nativeParent": "9a4bb8f817a467e4b01073c95ece3b3a1007f011",
+  "reviewedGuideCommit": "bfdc13312a0adab8f755fe0eaf0f78133d2099ab",
+  "guideParentPrefix": "4fe3",
+  "blockingOpen": 0,
+  "findings": [],
+  "sourceSha256": {
+    "3c8c395:src-tauri/src/lifecycle.rs": "9d54b481479a3d054e4739fdaa6f462a13ccfee17d24394ac05d99279b5a5f11",
+    "3c8c395:src-tauri/Cargo.lock": "bb669d87978adffc1d46e0996659045ef19b00d70c0a41e15de73ecd6b3c48fa",
+    "bfdc133:docs/phase4/user/guide.md": "1c0385d3f025b9718e89e5509b5889886e68450bd1fb72fed259d8ccaae422ef"
+  },
+  "authorEvidenceRead": {
+    "receipt": "evidence/phase4/native/feishu-unified-account-navigation.json",
+    "receiptCommit": "3c8c3957186cb5af810baf8403938a347bafd12d",
+    "receiptSha256": "7c8811360682a4f81f63661bb5b24a6bc01b78842a8a2a14333475aeb57efe60",
+    "authorWorktree": "vesivo-self-signed-native",
+    "log": ".local/phase4-native-unified-account/lifecycle-first.log",
+    "logSha256": "901690db804780261b835fa4fcc65521ccc5344575dedf5616ecdf856f508194",
+    "command": "cargo test --manifest-path src-tauri/Cargo.toml --offline --locked --lib lifecycle::tests:: -- --nocapture",
+    "firstRun": true,
+    "passed": 4,
+    "failed": 0,
+    "ignored": 0,
+    "filteredOut": 119,
+    "newTargets": 1,
+    "existingTargets": 3,
+    "hashesIndependentlyMatched": true,
+    "testsRerunByB": 0
+  },
+  "verifiedBoundaries": [
+    "Only Feishu follow-up clean-HTTPS navigation gains exact accounts.doubao.com; no wildcard, subdomain or unrelated host",
+    "Original Feishu and Codex start URL validators and Codex navigation remain unchanged",
+    "Default :443 canonicalization is existing URL behavior; nondefault ports and username/password remain rejected",
+    "about:blank, data, javascript, file and custom schemes remain rejected",
+    "Popup/download/permission denial, incognito data store, frame dispatch, window lifetime and cancellation source unchanged",
+    "Backend current-attempt/CAS, CLI app identity, scopes, DPoP and Feishu identity/owner confirmation are not modified",
+    "Guide only adds official unified-account terminology and explicit same-subject/app plus extra-consent review and not-yet-success boundary"
+  ],
+  "evidenceOwnership": {
+    "A": "Native author change and four offline lifecycle targets; primary-source and anonymous-receipt limitations explicitly attributed",
+    "C": "one guide paragraph; no runtime change or new test run required by this review",
+    "Root": "current anonymous public diagnostic, official source provision and any later anonymous run; not B execution",
+    "B": "fixed diffs, A author receipt/log and source hash review; earlier official-only public documentation lookup, no further network in fixed-source review"
+  },
+  "officialSourceBoundary": {
+    "officialPublicWebLookupUsedByB": true,
+    "onlyOfficialSources": true,
+    "directDocumentBodiesPartlyUnreadable": true,
+    "accountPurposeSupportedByOfficialIndexedText": true,
+    "networkWildcardGuidancePromotedToNavigationWildcard": false,
+    "fullPrivacyPolicyBodyVerificationClaimed": false
+  },
+  "postChangeAnonymousReceiptRead": {
+    "executionOwner": "Root",
+    "path": ".local/phase4-acceptance/unified-account-public-nav-probe-01/receipt.json",
+    "sha256": "b90983816b255132f5c6b08ff315b539727c7092700e03fb333671f80f4cad32",
+    "hashIndependentlyMatched": true,
+    "safeSixFieldReceiptOnly": true,
+    "maximumRuns": 1,
+    "exitCode": 0,
+    "elapsedMs": 30967,
+    "allowedMainFrameHosts": ["open.feishu.cn", "accounts.feishu.cn", "login.feishu.cn", "accounts.feishu.cn"],
+    "navigationFinishedObserved": false,
+    "doubaoHostObserved": false,
+    "firstDeniedNavigation": null,
+    "result": "route_incomplete_inconclusive",
+    "anonymousRoutePassClaimed": false,
+    "actualTargetOrFlowPassClaimed": false,
+    "networkRequestCount": "unobserved public page assets and JavaScript requests",
+    "probeRerunByB": 0
+  },
+  "unresolved": [
+    "The original actual rejected scheme/host/frame remains unknown",
+    "The anonymous diagnostic has no pathname and no real nonce or account; it does not prove the actual rejected target",
+    "An official shared authentication host does not authorize arbitrary client/application/scope; any new service/terms/app/scope needs owner review",
+    "No exact path/query/client_id restriction is inferred without matching public route evidence",
+    "No complete visible signed-product login, connection, lifecycle or model acceptance is established"
+  ],
+  "reviewerOperations": {
+    "sdkOrAppOrGui": 0,
+    "anonymousOrActualAuthProbes": 0,
+    "realAccountOrProfileDatabaseReads": 0,
+    "vaultOrKeychain": 0,
+    "model": 0,
+    "authorFilesChanged": 0,
+    "futureRuntimeAuthorizationGranted": false
+  }
+}

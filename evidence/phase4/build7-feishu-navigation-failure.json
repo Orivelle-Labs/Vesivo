@@ -1,0 +1,68 @@
+{
+  "schemaVersion": 1,
+  "phase": 4,
+  "scopeId": "phase4-self-signed-20261125",
+  "caseId": "first_connection",
+  "status": "failed_cancelled_unsupported_navigation",
+  "actual": true,
+  "simulated": false,
+  "sourceCommit": "65e52fa27849c5a41f868d0679c17e2810169f53",
+  "nativeSha256": "bd0f812afd7b60f97ae2fe5735040d0df052853cce325ccead8e1b52574c4ea4",
+  "manifestSha256": "c3f5d8810084b5fb7e246d2ef64cc6506d8628b9a2c123a1afb59b9043c44e24",
+  "dmgSha256": "79836e33a7f1dff0aa183d3a4adc38ec2675e87957e62029ba45d091f0f182cb",
+  "sources": [
+    "real_feishu",
+    "real_macos"
+  ],
+  "startedAt": "2026-11-26T03:04:40.896Z",
+  "deadlineMs": 1795662880896,
+  "ownerApproval": "Explicit new1 local check and1 Feishu flow; original failed allowance not reused or reset",
+  "localArchiveCheckSucceeded": true,
+  "cumulativeLocalArchiveChecks": 3,
+  "cumulativeLogicalFeishuFlows": 5,
+  "remainingAutomaticFlows": 0,
+  "observations": {
+    "unsupportedNavigationTitle": true,
+    "lastAllowedDocumentHost": "accounts.doubao.com",
+    "rejectedTargetKnown": false,
+    "lastAllowedDocumentIsNotRejectedTarget": true,
+    "ownerAuthorizationOrCredentialEntryObserved": false,
+    "agentClickedOAuthGrant": false,
+    "closedAuthWindowThenCancelledSameAttempt": true,
+    "postCancellationConfigState": "recovery_required",
+    "postCancellationOauthState": "cancelled",
+    "sameAttemptRecoveryOffered": true,
+    "serverRevocationClaimed": false
+  },
+  "normalQuit": {
+    "method": "Normal GUI Command-Q then OS inventory only",
+    "osProcessQueryExitCode": 0,
+    "appExitCode": null,
+    "appExitCodeObservation": "not_observed",
+    "remainingOwnedProcesses": 0,
+    "postQuitAppAxRead": false
+  },
+  "newActualOperations": {
+    "identity": 0,
+    "messageWindows": 0,
+    "modelRounds": 0,
+    "localTools": 0,
+    "codexDetection": 0,
+    "codexLogin": 0,
+    "codexInspection": 0,
+    "externalBusinessWrites": 0
+  },
+  "preservedLimits": {
+    "identityPrior": 12,
+    "identityCeiling": 14,
+    "modelPrior": 1,
+    "modelCeiling": 8,
+    "unknownFrozenTokens": 11200
+  },
+  "privateFirstFailure": {
+    "path": ".local/phase4-acceptance/owned-build7-real-01/navigation-failure-and-quit.json",
+    "sha256": "11dc85575ec5279381f101a6678dbcdb6af614747cd060d979a18e4e0fe5c789"
+  },
+  "operatorSecretOrUrlValueIncluded": false,
+  "wholeCasePassClaimed": false
+}

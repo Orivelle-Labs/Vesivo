@@ -1,0 +1,76 @@
+{
+  "schemaVersion": 1,
+  "phase": 4,
+  "recordType": "anonymous_public_navigation_preflight",
+  "status": "inconclusive_route_incomplete",
+  "actual": true,
+  "simulated": false,
+  "policySourceCommit": "3c8c3957186cb5af810baf8403938a347bafd12d",
+  "nativeSourceSha256": "9d54b481479a3d054e4739fdaa6f462a13ccfee17d24394ac05d99279b5a5f11",
+  "fixedPublicEntry": "https://open.feishu.cn/page/cli",
+  "policyDelta": "Only exact clean-HTTPS accounts.doubao.com added",
+  "sourceSha256": "6ccb4930d85bee1561c15161dd4f8cb4fc2bf30b3b31630f53eb319c7c38ce6a",
+  "binarySha256": "7d7519cfba8b2628794be5828c340bb04450107c68d50cc661efbbfdb5206157",
+  "receipt": {
+    "path": ".local/phase4-acceptance/unified-account-public-nav-probe-01/receipt.json",
+    "sha256": "b90983816b255132f5c6b08ff315b539727c7092700e03fb333671f80f4cad32"
+  },
+  "exitCode": 0,
+  "elapsedMs": 30967,
+  "stdoutSha256": "c2fc816b790aa6a66293240835ae66f39f5327154a8c5a8097b7033ddd9cde5d",
+  "stderrSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+  "invalidOutputLines": 0,
+  "mainFrameNavigations": [
+    {
+      "event": "navigation",
+      "exactAboutBlank": false,
+      "host": "open.feishu.cn",
+      "policyAllowed": true,
+      "scheme": "https",
+      "targetFrameIsMainFrame": true
+    },
+    {
+      "event": "navigation",
+      "exactAboutBlank": false,
+      "host": "accounts.feishu.cn",
+      "policyAllowed": true,
+      "scheme": "https",
+      "targetFrameIsMainFrame": true
+    },
+    {
+      "event": "navigation",
+      "exactAboutBlank": false,
+      "host": "login.feishu.cn",
+      "policyAllowed": true,
+      "scheme": "https",
+      "targetFrameIsMainFrame": true
+    },
+    {
+      "event": "navigation",
+      "exactAboutBlank": false,
+      "host": "accounts.feishu.cn",
+      "policyAllowed": true,
+      "scheme": "https",
+      "targetFrameIsMainFrame": true
+    }
+  ],
+  "firstDeniedNavigation": null,
+  "navigationFinishedObserved": false,
+  "newUnifiedAccountHostObserved": false,
+  "routeCompletionOrFixSuccessProven": false,
+  "nonPersistentStore": true,
+  "realAttemptOrAuthParametersReused": false,
+  "accountOrCredentialInput": false,
+  "visibleWindow": false,
+  "newRegisteredSetupOrOAuthFlows": 0,
+  "additionalRunsUnderThisPlan": 0,
+  "networkRequestCount": "Unobserved public page assets and JavaScript requests",
+  "equivalenceLimits": [
+    "No parameters or visible window",
+    "Extra denial of forms and nil-target popup",
+    "Additional response host check"
+  ],
+  "meaning": "No denial was observed before the bounded deadline, but neither navigation-finished nor the new unified-account host occurred. This does not validate the new host in a live route or establish any real connection.",
+  "actualFailedAttemptTargetIdentified": false,
+  "realModelOrConnectionPassClaimed": false
+}

@@ -1,0 +1,60 @@
+{
+  "schemaVersion": 1,
+  "phase": 4,
+  "scopeId": "phase4-self-signed-20261125",
+  "sourceCommit": "176ccd04bd3d0eca0bb870308a39c190fba057ce",
+  "sourceTree": "67ebf74460433312471be1945235c543838b9fad",
+  "version": "1.0.0",
+  "buildNumber": "8",
+  "nativeSha256": "9c92ecc0c264fe8686a6fd1ed806fc1e9a2f871f5fc01f3e793386097f30eb9e",
+  "manifestSha256": "2fccee91b9a15a0ef93adefcddf58607b3c94e0654dfc254f3c3b30655bde6a0",
+  "dmgSha256": "e0137f7c4fd79c0f44894be63c1966290c605dc5bd48bdd21843aa6d66154025",
+  "actual": true,
+  "simulated": false,
+  "recordType": "first_owned_build8_flow_cancel_preservation",
+  "status": "passed_expected_archive_flow_cancel_saved_values",
+  "beforeSha256": "947b5055d93afb78c0dc2d2b929062daee55a578c3d95936faac58066df82dde",
+  "afterSha256": "3e57b323ada9acd3214d50dd941af3134ccb3e9c4a083e456a80b350740fbe00",
+  "changedTables": [
+    "client/requests",
+    "client/settings",
+    "native/pending_credentials"
+  ],
+  "changedSettingKeys": [
+    "connection",
+    "preparationArchives",
+    "revision"
+  ],
+  "priorRequestsPreserved": true,
+  "newRequests": 4,
+  "priorArchivePrefixPreserved": true,
+  "archivesAdded": 1,
+  "newArchiveMatchesPreviouslyStoppedAttempt": true,
+  "priorPendingRecoveryRowsPreserved": true,
+  "oldPendingRecoveryRows": 3,
+  "newPendingRecoveryRows": 4,
+  "newPendingRowMatchesNewCancelledAttempt": true,
+  "allOtherTablesAndSettingsExact": true,
+  "summary": {
+    "databaseCount": 3,
+    "tableCount": 33,
+    "paused": true,
+    "agentEnabled": false,
+    "historicalModelRounds": 1,
+    "unknownFrozenTokens": 11200,
+    "taskCount": 1
+  },
+  "liveDatabaseReRead": false,
+  "vaultOrSdkCallsForComparison": 0,
+  "ddlIndexOrTriggerComparisonClaimed": false,
+  "privateComparison": {
+    "path": ".local/phase4-acceptance/owned-build8-real-01/post-cancellation-preservation.json",
+    "sha256": "dfa4b24d4cf55fe5874cf5d3002e4376310bd26d89ec1dfc837944dea6ccac8b"
+  },
+  "captureAfter": {
+    "path": ".local/phase4-acceptance/owned-build8-real-01/pre-flow-backup/after.json",
+    "sha256": "3e57b323ada9acd3214d50dd941af3134ccb3e9c4a083e456a80b350740fbe00"
+  },
+  "nativeSecretValueReadByOperator": false,
+  "fullCredentialUpgradePassClaimed": false
+}

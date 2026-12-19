@@ -1,0 +1,50 @@
+{
+  "schemaVersion": 1,
+  "phase": 4,
+  "scopeId": "phase4-self-signed-20261125",
+  "sourceCommit": "8000904bf4e0347bd430bd9fc6d607c97171aa23",
+  "sourceTree": "25d156ada20a3ba1b9c1c6027a48534b39dfa998",
+  "version": "1.0.0",
+  "buildNumber": "4",
+  "nativeSha256": "112b52983552dcfd2545c74376d31404303284ce3025a872d17138c045e5f223",
+  "manifestSha256": "b5449eabd0ce38e7f7b57e13c970a182b0bfa97310ee6d99c1dbbdbb66c2d6f4",
+  "dmgSha256": "7a11a6d2144fa6783d00649dfcbc5acc74bddccaa69ebaadb55d239db3876cc8",
+  "actual": true,
+  "simulated": false,
+  "status": "passed",
+  "artifact": {
+    "receipt": ".local/phase4-self-signed/candidate-05/artifact.json",
+    "sha256": "0f219d521032a32fb88244f2b092f76a71286fce84f4d2921229f831e09d67e7"
+  },
+  "caseId": "engineering",
+  "sources": [
+    "offline"
+  ],
+  "verificationKind": "Actual offline compilation and targeted tests with synthetic fixture providers; no real SDK or account use",
+  "actualLockedOfflineBuild": {
+    "exitCode": 0,
+    "privateLog": ".local/phase4-self-signed/candidate-05/20-compile-pinned-self-signed-app-6800d1c8-3be0-4917-99c7-21a594d8b93d.log",
+    "sha256": "5718b06ece62c73ed5c0fa774756255c8b5dc139d96e06e2df748892bbf7ad2a"
+  },
+  "targetedChecks": {
+    "rootRust": {
+      "lifecycle": 3,
+      "archiveProtocol": 1,
+      "owningEvidence": "evidence/phase4/feishu-public-navigation-preflight.json"
+    },
+    "backend": {
+      "newUnique": 10,
+      "existingTargeted": 4,
+      "owningEvidence": "evidence/phase4/backend/preparation-archive.json",
+      "independentReview": "evidence/phase4/native/independent-preparation-archive-review.json"
+    },
+    "ui": {
+      "targeted": 11,
+      "owningIndependentReview": "evidence/phase4/backend/independent-preparation-archive-ui.json"
+    },
+    "historicalFullRegression": "Retained under its original sources; not rerun or added to these counts"
+  },
+  "realModelCallsAdded": 0,
+  "releaseReadiness": "Not complete: an existing saved-configuration recovery branch has a source-confirmed blocker outside these targeted checks; candidate not installed",
+  "additionalSourceFinding": "evidence/phase4/build4-saved-config-recovery-gap.json"
+}

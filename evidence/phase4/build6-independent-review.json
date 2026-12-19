@@ -1,0 +1,36 @@
+{
+  "schemaVersion": 1,
+  "phase": 4,
+  "scopeId": "phase4-self-signed-20261125",
+  "sourceCommit": "7bbc3afb243ba9adabf4ee963aef86a976e62b9d",
+  "sourceTree": "83d40f4af41581557e4c130883a02c5cec54f6b1",
+  "version": "1.0.0",
+  "buildNumber": "6",
+  "nativeSha256": "9f2b6e433adf99e92192bba9ff8f526fe94d0ddb5cca25eb535c2e640e7a6d16",
+  "manifestSha256": "f4d7d681b75d258c98dd816810dac8104089498cb4d7a7e1777d9f60a1de0897",
+  "dmgSha256": "3d01c2c28fd6612143fb0c27f605660b5d6b55e7db86e452a7ecf8fe770c4844",
+  "actual": true,
+  "simulated": false,
+  "status": "passed",
+  "artifact": {
+    "receipt": ".local/phase4-self-signed/candidate-07/artifact.json",
+    "sha256": "2ef1eb6eed2e6c0fc37810185757df20f147676baecce2b3054f64c7dd024abb"
+  },
+  "caseId": "independent_review",
+  "sources": [
+    "independent_source",
+    "independent_artifact"
+  ],
+  "nonAuthor": true,
+  "blockingOpen": 0,
+  "verificationActor": "A reviewed B source and Root captured data; B reviewed C source; C reviewed packaging and actual static artifact; Root aggregates their receipts",
+  "owningNonAuthorArtifactReceipt": {
+    "path": "evidence/phase4/ui/candidate-07-independent-static.json",
+    "sha256": "e3e6614d57feb7e5f7323443d8f6ad203ce9758268e4924a8ffacdc78dd062d5"
+  },
+  "sourceReviews": [
+    "evidence/phase4/native/build5-archive-native-review.json",
+    "evidence/phase4/backend/independent-connection-dialog-error.json"
+  ],
+  "scope": "Changed source and actual frozen signed artifact static review only; GUI/live services remain pending"
+}

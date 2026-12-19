@@ -1,0 +1,39 @@
+{
+  "schemaVersion": 1,
+  "phase": 4,
+  "scopeId": "phase4-self-signed-20261125",
+  "sourceCommit": "65e52fa27849c5a41f868d0679c17e2810169f53",
+  "sourceTree": "6c9a5ec5349b805c956398011ad7483273aec087",
+  "version": "1.0.0",
+  "buildNumber": "7",
+  "nativeSha256": "bd0f812afd7b60f97ae2fe5735040d0df052853cce325ccead8e1b52574c4ea4",
+  "manifestSha256": "c3f5d8810084b5fb7e246d2ef64cc6506d8628b9a2c123a1afb59b9043c44e24",
+  "dmgSha256": "79836e33a7f1dff0aa183d3a4adc38ec2675e87957e62029ba45d091f0f182cb",
+  "actual": true,
+  "simulated": false,
+  "artifact": {
+    "receipt": ".local/phase4-self-signed/candidate-08/artifact.json",
+    "sha256": "0efb1e4946ec9b24f9861319514aa057b9146ca55d88dd34494bc816aba8b174"
+  },
+  "status": "passed",
+  "caseId": "independent_review",
+  "sources": [
+    "independent_source",
+    "independent_artifact"
+  ],
+  "nonAuthor": true,
+  "blockingOpen": 0,
+  "verificationActor": "B independently reviewed A Native policy and C guide; C independently verified actual final signed artifact/installer; A independently compared Root closed installed-runtime receipts. Root aggregates ownership, not firsthand observations by others.",
+  "owningNonAuthorArtifactReceipt": {
+    "path": "evidence/phase4/ui/candidate-08-independent-static.json",
+    "sha256": "3b5a976342f00d52d6dd242042eeb785047609a4efab7d2b80272673641c5720"
+  },
+  "sourceReviews": [
+    "evidence/phase4/backend/independent-unified-account-review.json"
+  ],
+  "installedReceiptConsistencyReview": {
+    "path": "evidence/phase4/native/build7-installed-runtime-review.json",
+    "sha256": "0e0b89ef0252f0f8a8071786339c8c55323eb2456a089d82a9dc823c1c2b261e"
+  },
+  "scope": "Changed source plus actual final artifact static review and bounded closed data consistency only; no new independent live account/model/GUI proof."
+}

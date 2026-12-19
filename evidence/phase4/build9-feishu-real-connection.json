@@ -1,0 +1,119 @@
+{
+  "schemaVersion": 1,
+  "phase": 4,
+  "scopeId": "phase4-self-signed-20261125",
+  "sourceCommit": "40788b719f3e75ba85bb5f4095c6271fc309539e",
+  "sourceTree": "b09220c5dae377a54bf01c9fce5a839af1c0af92",
+  "version": "1.0.0",
+  "buildNumber": "9",
+  "nativeSha256": "6f84bafe08208ada44fcd0404166a4f0583bd505b83f695864154356a98bb1ec",
+  "dmgSha256": "f05f54a474c75277e775b154d9f4bbb1f6ca52fbbc9920625b7f2d8836883644",
+  "actual": true,
+  "simulated": false,
+  "status": "same_existing_owner_independent_connection_and_bounded_baseline_passed",
+  "observer": "Root actual CUA plus fixed-profile saved metadata",
+  "ownerApproval": {
+    "basePlan": "docs/phase4/build8-next-real-acceptance-plan.md",
+    "basePlanSha256": "308fbc2ed2a62a28b9ff9361a536e7956df93b2a57f0f7174667f96977560e63",
+    "amendedAdditionalArchives": 3,
+    "amendedAdditionalFlows": 3
+  },
+  "flowOutcomes": [
+    {
+      "ordinal": 1,
+      "buildNumber": "8",
+      "outcome": "host_rejection_cancelled"
+    },
+    {
+      "ordinal": 2,
+      "buildNumber": "9",
+      "outcome": "expired_cancelled_config_ready_retained",
+      "ownerReportedAppConfigurationConfirmation": true,
+      "fullOAuthOrIdentityNotProven": true,
+      "expiryFirstDetectedMsAfterConservativeDeadline": 2423,
+      "exactCancelTimeNotInstrumented": true
+    },
+    {
+      "ordinal": 3,
+      "buildNumber": "9",
+      "outcome": "same_saved_configuration_reauthorized_and_identity_confirmed",
+      "archiveOrAppCreation": false,
+      "authWindowRaisedImmediately": true,
+      "ownerOnlyWebAuthorization": true,
+      "completedWithinOriginalTenMinuteDeadline": true,
+      "oneCompletionCheck": true,
+      "samePlatformTenantAppUserAndConfigBinding": true,
+      "missingReadScopes": 0
+    }
+  ],
+  "baseline": {
+    "controlledConversation": "controlled-group-01",
+    "status": "complete",
+    "fixedHistoryStart": "2026-11-26T06:27:00.000Z",
+    "startedAt": "2026-11-26T06:27:41.465Z",
+    "completedAt": "2026-11-26T06:27:42.177Z",
+    "completedWithinOneMinuteOfFixedStart": true,
+    "windows": 1,
+    "messagePageCalls": 1,
+    "messagesRead": 0,
+    "maxMessages": 1,
+    "additionalDiscovery": false,
+    "windowSemantics": "Existing initial chat baseline was already completed; this was a bounded incremental context window using the existing cursor. No baseline/history/cursor reset or first-user proof."
+  },
+  "cumulative": {
+    "localArchives": 5,
+    "localArchiveCeiling": 6,
+    "feishuFlows": 8,
+    "feishuFlowCeiling": 8,
+    "logicalIdentity": 14,
+    "identityCeiling": 14,
+    "modelRounds": 1,
+    "modelCeiling": 8,
+    "unknownFrozenTokens": 11200,
+    "externalBusinessWrites": 0
+  },
+  "endState": {
+    "globalPaused": true,
+    "agentEnabled": false,
+    "controlledGroupPaused": true,
+    "readGrantsRevoked": true,
+    "testPoliciesRevoked": true,
+    "appNormallyQuit": true
+  },
+  "captures": [
+    {
+      "path": ".local/phase4-acceptance/owned-build9-real-02/expiry-and-config-preservation.json",
+      "sha256": "814ceb479f65b35eeff6974dfbd0482e866ea1fe851e1f1019be290f19fe7646"
+    },
+    {
+      "path": ".local/phase4-acceptance/owned-build9-real-03/identity-binding-check.json",
+      "sha256": "2924121fabf9745c7a782995ce9f39855115a15056fe8a5d2b544e8122fa7c64"
+    },
+    {
+      "path": ".local/phase4-acceptance/owned-build9-real-03/authorization-result.json",
+      "sha256": "37595f3192c9082d48173d5aaf670fba3fd8bf765b7e124ff6d73a7eb78bee16"
+    },
+    {
+      "path": ".local/phase4-acceptance/owned-build9-real-03/baseline-result.json",
+      "sha256": "7d2da53e7de27196232b8d02c774e928ab9bd99cb1353997be764e61898aee34"
+    },
+    {
+      "path": ".local/phase4-acceptance/owned-build9-real-03/end-gui-observation.json",
+      "sha256": "4914e9e0e3c07b6cccc18cd1bd74219637f00f2f7db23641890543dd59df0525"
+    }
+  ],
+  "notProven": [
+    "clean macOS user",
+    "previously unconfigured controlled Feishu user",
+    "default-protection first open or downloaded provenance",
+    "API/Codex production inference",
+    "full credential upgrade",
+    "sleep/wake",
+    "historical absence of production Keychain prompts"
+  ],
+  "keychainObservation": "Owner reported only a loading image and no system popup during the second flow; product-wide historical behavior remains unknown.",
+  "independentCurrentSavedRuntimeReview": {
+    "path": "evidence/phase4/backend/build9-real-saved-review.json",
+    "sha256": "70486d0d1091f0c35a784922d4cfb129569a2427d6756c5b9d67ec650a9a6240"
+  }
+}

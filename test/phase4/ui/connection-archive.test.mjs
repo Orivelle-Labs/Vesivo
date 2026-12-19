@@ -1,0 +1,129 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import * as Vue from 'vue';
+import { parse } from 'vue/compiler-sfc';
+import { renderToString } from '@vue/server-renderer';
+import { componentScript } from './component-script-fixture.mjs';
+import { canCancelFeishuConnection } from '../../../client/external-state.ts';
+import * as authNavigationDiagnostics from '../../../client/auth-navigation-diagnostics.ts';
+
+const attemptId = '11111111-1111-4111-8111-111111111111';
+const anotherId = '22222222-2222-4222-8222-222222222222';
+const { descriptor, errors } = parse(readFileSync(new URL('../../../client/components/ConnectionDialog.vue', import.meta.url), 'utf8'));
+assert.deepEqual(errors, []);
+const render = Vue.compile(descriptor.template.content);
+const archiveTitle = '归档这次未完成的本地准备';
+const archiveButton = html => html.match(/<button([^>]*)>归档本次本地准备<\/button>/)?.[1];
+
+// Actual SFC script/template, in-memory store and Node SSR only. The synthetic
+// port accepts public snapshots; no native API, SDK, credential or browser loads.
+function fixture(t, options = {}) {
+  const scope = Vue.effectScope(), calls = [];
+  const connection = { profile: 'vesivo-owned-v1', independentStorageAccepted: true, configState: 'recovery_required', identityState: 'unverified', oauthState: 'cancelled', attemptId, sessionId: '33333333-3333-4333-8333-333333333333', assetState: 'verified', scopeMissing: [], refresh: {}, ...options.connection };
+  const client = Vue.reactive({ snapshot: { schemaVersion: 2, revision: 7, connection, model: { protocol: 'openai-chat-completions', ready: true }, localModels: { api: 'synthetic-api-configuration', codex: 'synthetic-codex-configuration' }, localHistory: { used: 7080, frozen: 11200 } }, externalProfileReady: options.externalReady !== false, nativeAvailable: true, connectionOpen: true, busy: false, selectedChats: [], connectionLabel: '尚未连接',
+    get ownedFeishuProfile() { return this.externalProfileReady && this.snapshot.connection.profile === 'vesivo-owned-v1' && this.snapshot.connection.independentStorageAccepted; },
+    isPending: () => false,
+    call: async (method, params) => {
+      calls.push({ method, params }); client.busy = true;
+      try {
+        const reply = options.reply ? await options.reply(client.snapshot) : client.snapshot;
+        if (reply?.schemaVersion === 2 && reply.revision >= client.snapshot.revision) client.snapshot = reply;
+        return reply;
+      } finally { client.busy = false; }
+    },
+  });
+  const Modal = { setup: (_props, { slots }) => () => Vue.h('div', slots.default?.()) }, Icon = { setup: () => () => Vue.h('span') };
+  const component = componentScript(descriptor, { vue: Vue, 'vue-router': { useRouter: () => ({ push: async () => {} }) }, './Modal.vue': { default: Modal }, './Icon.vue': { default: Icon }, '../stores/client': { useClientStore: () => client }, '../external-state': { canCancelFeishuConnection }, '../auth-navigation-diagnostics': authNavigationDiagnostics });
+  const ui = scope.run(() => component.setup({}, { expose() {} }));
+  const html = () => renderToString(Vue.createSSRApp({ components: { Modal, Icon }, setup: () => ({ ...ui }), render }));
+  t.after(() => scope.stop());
+  return { client, ui, calls, html };
+}
+
+test('archive entry is limited to accepted owned incomplete stopped attempts and never restores a saved or active connection', async t => {
+  for (const oauthState of ['cancelled', 'expired', 'declined_by_owner', 'needs_authorization', 'network_error', 'organization_blocked', 'capability_limited', 'security_confirmation_required']) {
+    const f = fixture(t, { connection: { oauthState } });
+    assert.equal(f.ui.archivablePreparation.value, true, oauthState);
+    assert.ok((await f.html()).includes(archiveTitle)); assert.deepEqual(f.calls, []);
+  }
+  for (const patch of [
+    { profile: 'reconnect-required', sharedStorageAccepted: true }, { independentStorageAccepted: false },
+    { attemptId: null }, { attemptId: '' }, { attemptId: 'not-an-attempt-uuid' }, { configState: 'missing' }, { configState: 'ready' },
+    { configState: 'remote_created_local_pending' }, { configState: 'preparing' },
+    { identityState: 'verified' }, { identityState: 'awaiting_confirmation' }, { identityState: 'mismatch' },
+    { oauthState: 'waiting_browser' }, { oauthState: 'polling' }, { oauthState: 'complete' },
+    { oauthState: 'partial' }, { oauthState: 'disconnected' }, { oauthState: 'unknown-future-state' },
+  ]) {
+    const f = fixture(t, { connection: patch });
+    assert.equal(f.ui.archivablePreparation.value, false, JSON.stringify(patch));
+    assert.ok(!(await f.html()).includes(archiveTitle)); f.ui.archiveConsent.value = true;
+    await f.ui.archivePreparation(); assert.deepEqual(f.calls, [], JSON.stringify(patch));
+  }
+  const local = fixture(t, { externalReady: false, connection: { assetState: 'blocked' } });
+  assert.ok((await local.html()).includes(archiveTitle), 'local retirement does not require starting the SDK or restoring protection');
+  assert.deepEqual(local.calls, []);
+});
+
+test('archive needs a checkbox and a separate explicit action, sends only the current attempt and never starts new authorization', async t => {
+  const f = fixture(t, { reply: snapshot => ({ ...snapshot, revision: snapshot.revision + 1, connection: { ...snapshot.connection, configState: 'missing', oauthState: 'disconnected', attemptId: null, sessionId: null } }) });
+  const before = JSON.stringify({ model: f.client.snapshot.model, localModels: f.client.snapshot.localModels, history: f.client.snapshot.localHistory });
+  const initial = await f.html();
+  assert.match(archiveButton(initial), /\bdisabled\b/);
+  assert.match(initial, /远端结果尚未确认/); assert.match(initial, /保留旧恢复安全材料/);
+  assert.match(initial, /API 和 Codex 配置/); assert.match(initial, /若已有应用凭据，应恢复既有结果/);
+  assert.match(initial, /后端核对后可能拒绝归档/); assert.match(initial, /不会自动发起新准备或授权/);
+  await f.ui.archivePreparation(); assert.deepEqual(f.calls, []);
+  f.ui.archiveConsent.value = true; await Vue.nextTick();
+  assert.deepEqual(f.calls, [], 'checking alone has no effect');
+  assert.doesNotMatch(archiveButton(await f.html()), /\bdisabled\b/);
+  await f.ui.archivePreparation(); await Vue.nextTick();
+  assert.deepEqual(f.calls, [{ method: 'connection.archivePreparation', params: { attemptId, confirm: true } }]);
+  assert.equal(f.ui.archiveConsent.value, false); assert.equal(f.ui.archivablePreparation.value, false);
+  const after = await f.html(); assert.ok(!after.includes(archiveTitle)); assert.match(after, /首次连接：准备内部配置并授权/);
+  assert.equal(JSON.stringify({ model: f.client.snapshot.model, localModels: f.client.snapshot.localModels, history: f.client.snapshot.localHistory }), before);
+  assert.equal(f.calls.length, 1, 'rendering the new first-connect button does not click Start');
+});
+
+test('confirmation is synchronously invalidated by attempt session profile storage and connection state changes', async t => {
+  const changes = [
+    f => { f.client.snapshot.connection.attemptId = anotherId; },
+    f => { f.client.snapshot.connection.sessionId = anotherId; },
+    f => { f.client.snapshot.connection.profile = 'reconnect-required'; },
+    f => { f.client.snapshot.connection.independentStorageAccepted = false; },
+    f => { f.client.snapshot.connection.configState = 'ready'; },
+    f => { f.client.snapshot.connection.oauthState = 'expired'; },
+    f => { f.client.snapshot.connection.identityState = 'verified'; },
+    f => { f.client.snapshot.connection.assetState = 'blocked'; },
+    f => { f.client.externalProfileReady = false; }, f => { f.client.nativeAvailable = false; },
+    f => { f.client.connectionOpen = false; },
+  ];
+  for (const change of changes) {
+    const f = fixture(t); f.ui.archiveConsent.value = true; change(f);
+    assert.equal(f.ui.archiveConsent.value, false, 'old consent expires before the next Vue tick');
+    await f.ui.archivePreparation(); assert.deepEqual(f.calls, []);
+  }
+  const unchanged = fixture(t); unchanged.ui.archiveConsent.value = true;
+  unchanged.client.snapshot = { ...unchanged.client.snapshot, revision: 8 }; await Vue.nextTick();
+  assert.equal(unchanged.ui.archiveConsent.value, true, 'an unrelated revision does not repeatedly erase the same confirmation');
+  assert.deepEqual(unchanged.calls, []);
+});
+
+test('busy native-unavailable and backend refusal paths never imply archival success or issue another request', async t => {
+  const unavailable = fixture(t); unavailable.client.nativeAvailable = false; unavailable.ui.archiveConsent.value = true;
+  assert.match(archiveButton(await unavailable.html()), /\bdisabled\b/);
+  await unavailable.ui.archivePreparation(); assert.deepEqual(unavailable.calls, []);
+  const busy = fixture(t); busy.client.busy = true; busy.ui.archiveConsent.value = true;
+  assert.match(archiveButton(await busy.html()), /\bdisabled\b/);
+  await busy.ui.archivePreparation(); assert.deepEqual(busy.calls, []);
+  let finish;
+  const declined = fixture(t, { reply: () => new Promise(resolve => { finish = resolve; }) });
+  const before = JSON.stringify(declined.client.snapshot);
+  declined.ui.archiveConsent.value = true; const pending = declined.ui.archivePreparation();
+  assert.equal(declined.ui.archiveConsent.value, false); assert.equal(declined.client.busy, true);
+  await declined.ui.archivePreparation(); assert.equal(declined.calls.length, 1);
+  finish(undefined); await pending;
+  assert.equal(JSON.stringify(declined.client.snapshot), before); assert.equal(declined.ui.archivablePreparation.value, true);
+  assert.match(archiveButton(await declined.html()), /\bdisabled\b/, 'backend refusal requires fresh confirmation');
+  assert.deepEqual(declined.calls, [{ method: 'connection.archivePreparation', params: { attemptId, confirm: true } }]);
+});

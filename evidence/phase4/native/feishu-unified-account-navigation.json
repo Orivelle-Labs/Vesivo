@@ -1,0 +1,145 @@
+{
+  "schemaVersion": 1,
+  "date": "2026-11-26",
+  "scope": "Exact Feishu unified-account follow-up navigation host",
+  "reviewKind": "author minimal Native policy change and offline URL-policy tests",
+  "baseCommit": "9a4bb8f817a467e4b01073c95ece3b3a1007f011",
+  "sourceSha256": {
+    "src-tauri/src/lifecycle.rs": "9d54b481479a3d054e4739fdaa6f462a13ccfee17d24394ac05d99279b5a5f11",
+    "src-tauri/Cargo.lock": "bb669d87978adffc1d46e0996659045ef19b00d70c0a41e15de73ecd6b3c48fa"
+  },
+  "policyChange": {
+    "purpose": "Feishu navigation only",
+    "addedHost": "accounts.doubao.com",
+    "scheme": "https",
+    "hostMatch": "exact canonical host; no wildcard or subdomain expansion",
+    "port": "Existing url::Url canonical default HTTPS port only; nondefault port rejected",
+    "initialUrlPolicyChanged": false,
+    "codexPolicyChanged": false,
+    "aboutBlankAllowed": false,
+    "popupDownloadPermissionPolicyChanged": false,
+    "incognitoPolicyChanged": false,
+    "frameDispatchChanged": false,
+    "loginReadyOrIdentityAcceptanceChanged": false
+  },
+  "anonymousEvidence": {
+    "source": "Root single anonymous public-page WK diagnostic; A read only the permitted receipt",
+    "receipt": ".local/phase4-acceptance/build6-public-nav-probe-01/receipt.json",
+    "receiptSha256": "a3ff835003269f2844e531b7bc1acc6d7ef0dcd3a57db04b4ea415ebc1021c39",
+    "receiptHashIndependentlyMatched": true,
+    "sourceSha256": "ae9eaecf3367c2de0be9bc3af760a7b063a10e6a4fe45aba468fab0be26743cc",
+    "firstDeniedNavigation": {
+      "event": "navigation",
+      "scheme": "https",
+      "host": "accounts.doubao.com",
+      "targetFrameIsMainFrame": true,
+      "policyAllowed": false,
+      "exactAboutBlank": false
+    },
+    "suppliedAuthParameters": false,
+    "realAttemptReused": false,
+    "accountOrCredentialInput": false,
+    "visibleWindowCreated": false,
+    "nonPersistentStore": true,
+    "actualRejectedTargetEstablished": false,
+    "pathnameRecorded": false,
+    "probeDiffersFromProduction": [
+      "Headless and no nonce/account state; cannot map its target to the actual failed attempt.",
+      "Probe separately denies form submissions and nil-target popup actions.",
+      "Probe response policy rechecks host, while pinned Wry response policy handles MIME/attachment rather than reapplying the navigation host predicate."
+    ]
+  },
+  "primarySources": [
+    {
+      "url": "https://open.feishu.cn/document/store-app-development/development-configuration/authenticate-and-authorize/integrate-via-applink",
+      "providedBy": "Root official public-source lookup; A did not repeat network",
+      "support": "Official Feishu applink integration lists the accounts.doubao.com/open-apis/authen/v1/authorize endpoint.",
+      "limit": "This identifies an official authentication host; anonymous receipt does not establish its pathname or any actual OAuth client/scope."
+    },
+    {
+      "url": "https://www.feishu.cn/privacy?lang=zh",
+      "providedBy": "Root current public search index for sections 1.1.1 and 1.25; open body yielded zero lines",
+      "support": "Feishu privacy material describes Feishu/Doubao unified accounts.",
+      "limit": "A did not independently browse or quote the full policy body."
+    },
+    {
+      "url": "https://www.feishu.cn/hc/en-US/articles/393602061236-overview-of-allowlist-configuration-for-doubao-domains",
+      "providedBy": "Root official public-source lookup; reported publication 2026-11-13",
+      "support": "Official network guidance explains that Feishu usage may need Doubao-related network domains.",
+      "limit": "Firewall/network wildcard guidance is not WebView wildcard permission; this patch adds one exact host only."
+    },
+    {
+      "url": "https://www.feishu.cn/hc/zh-CN/articles/303520488692-%E7%99%BB%E5%BD%95%E5%92%8C%E9%80%80%E5%87%BA%E7%99%BB%E5%BD%95%E8%B4%A6%E5%8F%B7",
+      "providedBy": "Root official public-source lookup",
+      "support": "Official login help includes Doubao account login.",
+      "limit": "No account input, credential reuse, consent or extra scope is implied."
+    }
+  ],
+  "lockedCallbackSemantics": {
+    "tauri": "2.12.3",
+    "tauriRuntimeWry": "2.12.5",
+    "wry": "0.57.3",
+    "baselineLifecycleAndCargoLockMatchedRootAtRead": true,
+    "navigationPolicySource": "wry-0.57.3/src/wkwebview/navigation.rs:64",
+    "navigationCallbacksDoNotFilterMainFrame": true,
+    "tauriOnNavigationDoesNotExposeFrame": true,
+    "unsupportedTitleSetOnlyWhenAppNavigationPredicateRejects": true,
+    "allowedNavigationDoesNotClearTitleInAppCallback": true,
+    "newWindowDenyAloneDoesNotSetAppRejectionTitle": true,
+    "currentDocumentHostIsNotRejectedTarget": true
+  },
+  "testRun": {
+    "log": ".local/phase4-native-unified-account/lifecycle-first.log",
+    "sha256": "901690db804780261b835fa4fcc65521ccc5344575dedf5616ecdf856f508194",
+    "command": "cargo test --manifest-path src-tauri/Cargo.toml --offline --locked --lib lifecycle::tests:: -- --nocapture",
+    "firstRun": true,
+    "passed": 4,
+    "failed": 0,
+    "ignored": 0,
+    "filteredOut": 119,
+    "newTargets": 1,
+    "existingTargets": 3,
+    "firstFailure": null,
+    "coverage": [
+      "Exact HTTPS host and canonical explicit :443 accepted for Feishu navigation.",
+      "Same host rejected by Codex navigation and both Feishu/Codex initial URL validation.",
+      "HTTP, nondefault port, username/password, deceptive suffix, child/other Doubao host and unrelated host rejected.",
+      "about:blank, data, javascript, custom scheme and file remain rejected.",
+      "Existing Feishu initial-path and Codex loopback/navigation boundaries still pass."
+    ],
+    "developerDir": "/Library/Developer/CommandLineTools",
+    "cargoHome": "project .local/cargo-home",
+    "cargoTarget": "project .local/target",
+    "tmp": "project .local/tmp",
+    "clangModuleCache": "project .local/clang-module-cache",
+    "offline": true,
+    "locked": true,
+    "networkOrGuiInUnitTests": false
+  },
+  "operationsByA": {
+    "sdk": 0,
+    "realAppOrGui": 0,
+    "networkRequests": 0,
+    "realProfileOrDatabaseReads": 0,
+    "vaultOrKeychain": 0,
+    "realAuthorizationFlows": 0,
+    "realModelCalls": 0,
+    "actualFailedFlowRetries": 0,
+    "globalSettingsChanges": 0
+  },
+  "unchangedRequirements": [
+    "Native current-attempt and backend epoch/CAS guards.",
+    "CLI application identity, scopes, DPoP protection and verified Feishu user_info/owner subject confirmation.",
+    "An additional app, scope or terms change still requires owner review; host navigation is not login ready.",
+    "Original actual failure stays preserved; real target remains unknown and no further actual flow is authorized by this patch."
+  ],
+  "independentReview": {
+    "owner": "B/root",
+    "status": "pending"
+  },
+  "remaining": [
+    "Root must integrate and build/sign a new candidate before any installed-product behavior can be attributed to this change.",
+    "A did not run a new anonymous or real flow; post-change anonymous validation is separate Root work.",
+    "No full connection, lifecycle, clean-user or model acceptance is claimed."
+  ]
+}

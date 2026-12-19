@@ -349,15 +349,16 @@ export class AgentRuntime {
   this.storage.transaction(()=>{
    const p=this.storage.policy(task.accountKey,task.chatId),current=this.storage.task(task.taskId);
    if(known){p.reservedTokens=Math.max(0,(p.reservedTokens??0)-reserve);p.usage.tokens+=usage.totalTokens;current.usage.tokens+=usage.totalTokens;}
-   else{current.usage.unknownTokenReservations=(current.usage.unknownTokenReservations??0)+reserve;if(codex&&current.informationVersion===task.informationVersion&&!finalStates.has(current.status)&&!current.bodyDeleted){current.pendingCalls=[];current.result=null;}}
+   else{current.usage.unknownTokenReservations=(current.usage.unknownTokenReservations??0)+reserve;if(current.informationVersion===task.informationVersion&&!finalStates.has(current.status)&&!current.bodyDeleted){current.pendingCalls=[];current.result=null;}}
    for(const [field,target]of[['promptTokens','reportedPromptTokens'],['completionTokens','reportedCompletionTokens']])if(integer(usage[field]))current.usage[target]=(current.usage[target]??0)+usage[field];
    const callUsage=codex?{...usage,protocol:'codex-app-server',known,...(!known?{allowanceFrozen:true,reservedTokens:reserve}:{})}:known?usage:{...usage,known:false,reservedTokens:reserve};
    this.db.prepare('UPDATE agent_calls SET status=?,usage_json=? WHERE call_id=?').run('completed',JSON.stringify(callUsage),callId);
    if(!known){p.usage.unreportedModelCalls=Math.max(p.usage.unreportedModelCalls??0,this.#unreportedModelCalls('policy',p.policyId));current.usage.unreportedModelCalls=Math.max(current.usage.unreportedModelCalls??0,this.#unreportedModelCalls('task',task.taskId));}
-   const step=current.steps.find(s=>s.stepId===callId);if(step){step.status=codex&&!known?'failed':'completed';step.completedAtMs=this.now();if(!current.bodyDeleted)step.result={summary:known?'模型推理已返回，实际 usage 已记录。':codex?'Codex 未报告完整用量，剩余额度保持冻结，未执行本轮计划。':'模型推理已返回；服务未提供完整 usage，预算保留保守预留。'};}
+   const step=current.steps.find(s=>s.stepId===callId);if(step){step.status=known?'completed':'failed';step.completedAtMs=this.now();if(!current.bodyDeleted)step.result={summary:known?'模型推理已返回，实际 usage 已记录。':codex?'Codex 未报告完整用量，剩余额度保持冻结，未执行本轮计划。':'模型服务未报告完整用量，预算预留保持冻结，未执行本轮计划。'};}
    this.storage.savePolicy(p);this.storage.saveTask(current);
   });
-  if(codex&&!known)fail('permission','Codex 未报告完整用量，剩余额度已冻结，未执行本轮计划。只有本人提高 token 停止阈值并重新审阅策略后，才能开始新的推理回合。');
+  // A returned model plan is not executable until its total usage is known.
+  if(!known)fail('permission',codex?'Codex 未报告完整用量，剩余额度已冻结，未执行本轮计划。只有本人提高 token 停止阈值并重新审阅策略后，才能开始新的推理回合。':'模型服务未报告完整用量，本轮计划已停止，预算预留保持冻结。请先核对已用量，不会自动重试。');
   return reply;
  }
  async #execute(task,policy,call,signal) {

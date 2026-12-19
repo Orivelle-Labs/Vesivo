@@ -1,0 +1,526 @@
+{
+  "schemaVersion": 1,
+  "reviewDate": "2026-11-26",
+  "scope": "Limited Native baseline self-check, independent B timeout-repair source review, and independent actual local-failure captured-data preservation review",
+  "sourceCommit": "77d313f65b18f83ea7ff98dc6e53a094523bdfed",
+  "productSourceCommit": "fbfdfae1e7cbea59214407cfd5b3566f7caa5e94",
+  "nativeMissingEntryConfirmed": false,
+  "nativeProductionChanged": false,
+  "actualFailureCauseEstablished": false,
+  "findings": [
+    {
+      "id": "AN-01",
+      "result": "There is no Native connection method-name credential allowlist, hence no missing archivePreparation method-name entry.",
+      "references": [
+        "src-tauri/src/worker.rs:681",
+        "src-tauri/src/model.rs:108",
+        "src-tauri/src/model.rs:585"
+      ]
+    },
+    {
+      "id": "AN-02",
+      "result": "Native get/set still require the current attempt, accepted owned profile and non-stopped worker. JS cancel/stop retains owned consent; maintenance does not change external profile readiness. The changed snapshot precedes the credential request on the same stdio stream.",
+      "references": [
+        "src-tauri/src/worker.rs:32",
+        "src-tauri/src/worker.rs:690",
+        "src-tauri/src/worker.rs:801",
+        "src/client/service.mjs:132",
+        "src/client/service.mjs:278"
+      ]
+    },
+    {
+      "id": "AN-03",
+      "result": "ModelStore get requires a registered pending_credentials entry and uses the fixed application/attempt account. No general Keychain access was added.",
+      "references": [
+        "src-tauri/src/model.rs:606",
+        "src-tauri/src/model.rs:622"
+      ]
+    },
+    {
+      "id": "AN-04",
+      "result": "The backend baseline wraps both settle and classify in 5 seconds while NativeCredentials permits 30 seconds. This confirmed budget mismatch is separate from proving the actual failure cause; B owns its repair.",
+      "references": [
+        "src/client/service.mjs:273",
+        "src/client/service.mjs:288",
+        "src/client/native-credentials.mjs:8"
+      ]
+    }
+  ],
+  "sourceAndLogSha256": {
+    "src-tauri/src/worker.rs": "3a4dcad42a4c6092d39b3c255f1979512736914327159c3428a7c4dd6bcbdb30",
+    "src-tauri/src/model.rs": "def89a62ec8186e8f2581c537954c00fe5f4eaf41e9919c3d965030c243e4527",
+    "src-tauri/src/protocol.rs": "42c94af926792d02d41ee03a0928993bb786a4c594c652ed93096f47b751905e",
+    "src-tauri/src/lib.rs": "3e8dfe4ad3d5b75f2376cb5f81526f20dbcd2a230cd72e4058e7a387658080d0",
+    "src/client/service.mjs": "2d0a22ef00e295140e9bf854605f8b565db1ff22117836faaee3666031584ec3",
+    "src/client/native-credentials.mjs": "4da28de5cd504ba8b6f5d5339f147ef5ca68bc8a1e783c0d635478fc6745a718",
+    ".local/phase4-native-archive/pending-registration-first.log": "532b6e1ac879302c8778658c073b5258101d45c91da92bc4ad47b6aa4546949d",
+    ".local/phase4-native-archive/worker-context-first.log": "fd6f28d41e7423568d2f58fc0b31b52877676e2c42800f71128b149742dde508"
+  },
+  "syntheticVerification": {
+    "environment": {
+      "developerDir": "/Library/Developer/CommandLineTools",
+      "cargoHome": "project .local/cargo-home",
+      "cargoTarget": "project .local/target",
+      "tmp": "project .local/tmp",
+      "clangModuleCache": "project .local/clang-module-cache",
+      "offline": true,
+      "locked": true
+    },
+    "commandPrefix": "cargo test --manifest-path src-tauri/Cargo.toml --offline --locked --lib",
+    "commandSuffix": "-- --exact",
+    "runs": [
+      {
+        "target": "model::tests::pending_registration_is_durable_outside_sqlite_and_late_attempt_is_rejected",
+        "log": ".local/phase4-native-archive/pending-registration-first.log",
+        "firstRun": true,
+        "passed": 1,
+        "failed": 0,
+        "ignored": 0,
+        "filteredOut": 121,
+        "limits": "Existing production ModelStore with MemoryVault: reject non-current set, persist registered pending metadata across reopen, retrieve synthetic secret. Not real Keychain or archive end-to-end."
+      },
+      {
+        "target": "worker::tests::native_model_context_rejects_stale_policy_account_task_and_conversation_state",
+        "log": ".local/phase4-native-archive/worker-context-first.log",
+        "firstRun": true,
+        "passed": 1,
+        "failed": 0,
+        "ignored": 0,
+        "filteredOut": 121,
+        "limits": "Actual update_credential_context on synthetic model snapshots covers owned/model conditions and stale revision. The empty metadata store constructs SystemVault but invokes no Vault operation. Not complete credential/archive/Keychain end-to-end."
+      }
+    ],
+    "additionalTestsAdded": false,
+    "mirroredHarnessCreated": false,
+    "mirroredHarnessExecuted": false,
+    "fullMatrixRerun": false,
+    "realAppStarts": 0,
+    "realSdkExecutions": 0,
+    "realProfileReads": 0,
+    "realVaultOrKeychainOperations": 0,
+    "networkCalls": 0,
+    "actualArchiveRetries": 0
+  },
+  "remainingBoundaries": [
+    "The original actual archive action remains failed_stopped; the source mismatch is not a uniquely established actual cause.",
+    "A read only the allowed public failure evidence, operator source, comparison and existing snapshot JSON; no raw failure/quit receipt, live profile, real DB, Vault, secret value or default profile was accessed.",
+    "Current attempt, epoch/CAS, owned consent, fixed credential scope, retained safety item and failure-closed behavior remain required.",
+    "The two Native synthetic targets, B mock-clock bridge tests and captured-data equality do not prove actual repaired archive, Keychain value round trip, authorization, sleep/wake, model or full acceptance."
+  ],
+  "conclusion": "No substantive issue in the limited Native self-check, independent B timeout source review and captured-data preservation review. Keep the actual first failure and unresolved actual cause; no real retry or full acceptance is claimed.",
+  "caseId": "build5_archive_native_and_preservation_limited_review",
+  "limitedReviewBlockingOpen": 0,
+  "actualArchiveFailureResolved": false,
+  "fullAcceptanceClaimed": false,
+  "nativeReviewRole": "Native owner source self-check and two existing tests; non-author B/operator reviews are separate below",
+  "backendIndependentReview": {
+    "nonAuthor": true,
+    "reviewer": "A",
+    "status": "source_reviewed",
+    "blockingOpen": 0,
+    "baseCommit": "77d313f65b18f83ea7ff98dc6e53a094523bdfed",
+    "implementationCommit": "8976e655cee57603fa623ed53717a48f6c8dfe4a",
+    "authorEvidenceCommit": "6cbde1c20a2cbdac5d817b99532c24be1c6b2cc2",
+    "authorReceipt": {
+      "path": "evidence/phase4/backend/archive-native-credential-budget.json",
+      "sha256": "926d2e821556d39b2a0af8a0715321fc85c7fded4c1aa7e24d951546e8507e36"
+    },
+    "sourceAndLogSha256": {
+      "src/client/native-credentials.mjs": "91f78128dc7843e24c0f804f2f2023a9d2f5b75cadd03a16b77eedce4acd1c2a",
+      "src/client/service.mjs": "aa0ee4279bcd587b9da571b47aeacfe3448412225cae020b2eaf4a3a80b9e461",
+      "test/phase4/backend/archive-native-credential-budget.test.mjs": "df82b749b29a31c1443b7f0a6123fb86d3d78f26eed7966203cbddf04d38c8f2",
+      ".local/feishu-isolation-research/archive-native-credential-budget-first.log": "99db12cf1d4a58b38819d9c2687dd669b7be52b9b0b4043cadfbab3465eb8004",
+      ".local/feishu-isolation-research/archive-native-credential-budget-preservation.log": "6900d9ca25e08b7d124635e672f0796fc6475c3abc1c05a276c67d526bf463a9"
+    },
+    "allThreeSourceHashesMatchAuthorReceipt": true,
+    "allTwoLogHashesMatchAuthorReceipt": true,
+    "sourceFilesMatchFixedImplementation": true,
+    "authorReceiptMatchesFixedEvidenceCommit": true,
+    "findings": [
+      "Original Native credential request allowance stays 30000ms via one exported constant; no Native protocol, credential scope, size validation, timeout cleanup or late-reply acceptance changed.",
+      "Archive settling remains bounded at 5000ms; classification alone uses the Native 30000ms allowance plus 1000ms finite margin.",
+      "Current attempt/session, epoch/revision/CAS, saved-config refusal, strict awaiting_browser classification and atomic local archive remain unchanged.",
+      "Created, unknown and missing secure records still fail closed and remain stored; no secret deletion, new begin, SDK, network, identity, model, API/Codex reference or budget reset was added."
+    ],
+    "authorVerification": {
+      "newTopLevelGroups": 4,
+      "newLeafBehaviors": 8,
+      "nodeRunnerEntriesIncludingThreeWrappers": 11,
+      "newRunPass": 11,
+      "newRunFail": 0,
+      "historicalPreservationTargetPass": 1,
+      "historicalTargetFail": 0,
+      "firstSyntheticFailure": null,
+      "clock": "Node mock setTimeout with actual JS NativeCredentials; controlled synthetic 6s/30s, not OS/Keychain latency",
+      "authorTestsRerunByA": 0,
+      "realNativeOrKeychainBridgeExecutedByTheseJsTests": false
+    },
+    "causalBoundary": "Confirmed baseline 5s/30s contract mismatch does not prove the unique actual storage cause or actual success after repair."
+  },
+  "actualFailurePreservationIndependentReview": {
+    "nonAuthor": true,
+    "reviewer": "A",
+    "status": "captured_data_and_source_reviewed",
+    "blockingOpen": 0,
+    "rootEvidenceCommit": "18af48ae9ebcbe773294756dacb7edd463df07fb",
+    "publicReceipt": {
+      "path": "evidence/phase4/build5-archive-local-failure.json",
+      "sha256": "56648f8a6bac86dad9e3caf65282989cd6e9ca1d91cbfef42e8c784b4dc4e365",
+      "expectedHashMatches": true,
+      "bytesMatchFixedEvidenceCommit": true
+    },
+    "operator": {
+      "path": ".local/phase4-acceptance/owned-build5-real-01/capture-preservation.mjs",
+      "sha256": "8e8bcce1318c3765ee850b4b50cc36c811ae36f45aa3f7f728a3f9b0f62c49f9",
+      "declaredHashMatches": true,
+      "executedByA": false,
+      "sourceCoverage": "Read-only query_only snapshots cover all non-sqlite tables in all captured DBs with schema/table keysets; preserve every old request, permit exactly one failed archive/storage request and nondecreasing revision only; require 3 DB/33 tables/paused/off/model1/frozen11200."
+    },
+    "comparison": {
+      "path": ".local/phase4-acceptance/owned-build5-real-01/failure-preservation-comparison.json",
+      "sha256": "caf0280fe1420ecba23e19ad237450e374b670de267ad37d6d3270031fedd5d8",
+      "declaredHashMatches": true,
+      "rerunByA": false
+    },
+    "snapshots": {
+      "beforePath": ".local/phase4-acceptance/build5-owner-lifecycle-01/before.json",
+      "beforeSha256": "c84a488e6ede730fdf147bdd2a5069e5040643c35ea759ad62a8b78912e770af",
+      "afterPath": ".local/phase4-acceptance/owned-build5-real-01/after-archive-failure.json",
+      "afterSha256": "88bd2c474dcf036e3d8349de6647340e3ffac6e6d5263c8e47de68e828f33b62"
+    },
+    "independentComparison": {
+      "method": "Read existing JSON bytes only; sort object keys recursively and preserve arrays; compare schema/table sets and complete rows, match every old request by its unprinted primary key, require one added failed archive/storage row, and compare all settings except nondecreasing safe-integer revision.",
+      "beforeSha256": "c84a488e6ede730fdf147bdd2a5069e5040643c35ea759ad62a8b78912e770af",
+      "afterSha256": "88bd2c474dcf036e3d8349de6647340e3ffac6e6d5263c8e47de68e828f33b62",
+      "beforeHashMatchesDeclared": true,
+      "afterHashMatchesDeclared": true,
+      "databaseKeysetsSame": true,
+      "databaseCountBefore": 3,
+      "databaseCountAfter": 3,
+      "tableCountBefore": 33,
+      "tableCountAfter": 33,
+      "schemaVersionsSame": true,
+      "tableKeysetsSame": true,
+      "unchangedTableCount": 31,
+      "changedTables": [
+        {
+          "database": "client",
+          "table": "requests"
+        },
+        {
+          "database": "client",
+          "table": "settings"
+        }
+      ],
+      "settingsKeysetsSame": true,
+      "onlyRevisionSettingChanged": true,
+      "revisionIsSafeIntegerAndNondecreasing": true,
+      "allExistingRequestRowsUnchanged": true,
+      "existingRequestIdsUnique": true,
+      "afterRequestIdsUnique": true,
+      "requestRowCountGrewByExactlyOne": true,
+      "exactlyOneAddedFailedArchiveStorageRequest": true,
+      "connectionSettingExactlyPreserved": true,
+      "independentAfterSummary": {
+        "databaseCount": 3,
+        "tableCount": 33,
+        "paused": true,
+        "agentEnabled": false,
+        "policyUnknownFrozenTokens": 11200,
+        "taskCount": 1,
+        "modelCallCount": 1
+      },
+      "rootComparisonSummaryMatches": true,
+      "comparisonPassed": true,
+      "actualKeychainValueRoundTripProven": false,
+      "ownerSleepEventProven": false,
+      "rawRowsOrIdentifiersOrConfigurationValuesPrinted": false,
+      "sqliteOrVaultOpened": false,
+      "tableComparisons": [
+        {
+          "database": "client",
+          "table": "accounts",
+          "beforeCanonicalSha256": "18aefe2c6e8178878bd9c9fc9877f5f9b5fd99ed71e83aee6cbefb5e1c6fb512",
+          "afterCanonicalSha256": "18aefe2c6e8178878bd9c9fc9877f5f9b5fd99ed71e83aee6cbefb5e1c6fb512",
+          "equal": true
+        },
+        {
+          "database": "client",
+          "table": "agent_approvals",
+          "beforeCanonicalSha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+          "afterCanonicalSha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+          "equal": true
+        },
+        {
+          "database": "client",
+          "table": "agent_calendar_operations",
+          "beforeCanonicalSha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+          "afterCanonicalSha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+          "equal": true
+        },
+        {
+          "database": "client",
+          "table": "agent_calls",
+          "beforeCanonicalSha256": "1fdb6e3ffabe12649caa78b6889da6ddd81e203a7fd26344ca4997f5669a11f5",
+          "afterCanonicalSha256": "1fdb6e3ffabe12649caa78b6889da6ddd81e203a7fd26344ca4997f5669a11f5",
+          "equal": true
+        },
+        {
+          "database": "client",
+          "table": "agent_contexts",
+          "beforeCanonicalSha256": "d15c3ba7187d483f9c96dd3a6e1a9f8fe3b90a732cd23ec9822c8c2e85eeb31f",
+          "afterCanonicalSha256": "d15c3ba7187d483f9c96dd3a6e1a9f8fe3b90a732cd23ec9822c8c2e85eeb31f",
+          "equal": true
+        },
+        {
+          "database": "client",
+          "table": "agent_document_access",
+          "beforeCanonicalSha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+          "afterCanonicalSha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+          "equal": true
+        },
+        {
+          "database": "client",
+          "table": "agent_events",
+          "beforeCanonicalSha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+          "afterCanonicalSha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+          "equal": true
+        },
+        {
+          "database": "client",
+          "table": "agent_memories",
+          "beforeCanonicalSha256": "44b23b8f41f6bb8ef59ae1537a53346d1a8f5d0700b4fec7a8b26c668a49861f",
+          "afterCanonicalSha256": "44b23b8f41f6bb8ef59ae1537a53346d1a8f5d0700b4fec7a8b26c668a49861f",
+          "equal": true
+        },
+        {
+          "database": "client",
+          "table": "agent_memory_source_tombstones",
+          "beforeCanonicalSha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+          "afterCanonicalSha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+          "equal": true
+        },
+        {
+          "database": "client",
+          "table": "agent_memory_tombstones",
+          "beforeCanonicalSha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+          "afterCanonicalSha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+          "equal": true
+        },
+        {
+          "database": "client",
+          "table": "agent_operations",
+          "beforeCanonicalSha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+          "afterCanonicalSha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+          "equal": true
+        },
+        {
+          "database": "client",
+          "table": "agent_policies",
+          "beforeCanonicalSha256": "d16171224ad0f495815c357fde4f5d6060f73499f241b0a394b3806e81c4bf30",
+          "afterCanonicalSha256": "d16171224ad0f495815c357fde4f5d6060f73499f241b0a394b3806e81c4bf30",
+          "equal": true
+        },
+        {
+          "database": "client",
+          "table": "agent_settings",
+          "beforeCanonicalSha256": "2962bbc47255935b49ea82487f8b171303d6fbc0371f9f2a9e15b7fe22b949c4",
+          "afterCanonicalSha256": "2962bbc47255935b49ea82487f8b171303d6fbc0371f9f2a9e15b7fe22b949c4",
+          "equal": true
+        },
+        {
+          "database": "client",
+          "table": "agent_tasks",
+          "beforeCanonicalSha256": "0ba5075ac0655fd459f1d8cd3a9fc1c3a5ac3cab1b1c4b35d98c4f5441b0e516",
+          "afterCanonicalSha256": "0ba5075ac0655fd459f1d8cd3a9fc1c3a5ac3cab1b1c4b35d98c4f5441b0e516",
+          "equal": true
+        },
+        {
+          "database": "client",
+          "table": "discovered",
+          "beforeCanonicalSha256": "60e1cd619575482497407f025a84334ea91daa52b09d03eafab097a8302f02ac",
+          "afterCanonicalSha256": "60e1cd619575482497407f025a84334ea91daa52b09d03eafab097a8302f02ac",
+          "equal": true
+        },
+        {
+          "database": "client",
+          "table": "grants",
+          "beforeCanonicalSha256": "c27460ae7cf7643c2209e353e7e8824dd9cadf78ba7928df9af1b4dd033f6342",
+          "afterCanonicalSha256": "c27460ae7cf7643c2209e353e7e8824dd9cadf78ba7928df9af1b4dd033f6342",
+          "equal": true
+        },
+        {
+          "database": "client",
+          "table": "permissions",
+          "beforeCanonicalSha256": "ddba3c5fb044c39cde615f24fda2d3834d83a6809a2acea7177590ea33bdad54",
+          "afterCanonicalSha256": "ddba3c5fb044c39cde615f24fda2d3834d83a6809a2acea7177590ea33bdad54",
+          "equal": true
+        },
+        {
+          "database": "client",
+          "table": "requests",
+          "beforeCanonicalSha256": "01b4222c14bac030ddacbce2f761db36d1f41394033f5c192b75d91e0f6f574a",
+          "afterCanonicalSha256": "56ff8424c224add2b8627dd3189d346157a7c44d709ad5a90383ca223b977ee0",
+          "equal": false
+        },
+        {
+          "database": "client",
+          "table": "runs",
+          "beforeCanonicalSha256": "e3535e2f7fa9fff33280771635ed48547fafaf09fcabb570b723a830c76111ff",
+          "afterCanonicalSha256": "e3535e2f7fa9fff33280771635ed48547fafaf09fcabb570b723a830c76111ff",
+          "equal": true
+        },
+        {
+          "database": "client",
+          "table": "settings",
+          "beforeCanonicalSha256": "b3e7505d1b9cabd9d4e06858c018ae7bdf9d87523418bb34899c1660a5ddde7b",
+          "afterCanonicalSha256": "8633cb12a571dbc68b923ff484e4ec7a743330d71513b8e4be5b3f888b46e37a",
+          "equal": false
+        },
+        {
+          "database": "client",
+          "table": "usage",
+          "beforeCanonicalSha256": "4184153a706a7cb026f1c12ed5afcef2a85efd1e39bc328191947d47b419468d",
+          "afterCanonicalSha256": "4184153a706a7cb026f1c12ed5afcef2a85efd1e39bc328191947d47b419468d",
+          "equal": true
+        },
+        {
+          "database": "messages",
+          "table": "bindings",
+          "beforeCanonicalSha256": "18aefe2c6e8178878bd9c9fc9877f5f9b5fd99ed71e83aee6cbefb5e1c6fb512",
+          "afterCanonicalSha256": "18aefe2c6e8178878bd9c9fc9877f5f9b5fd99ed71e83aee6cbefb5e1c6fb512",
+          "equal": true
+        },
+        {
+          "database": "messages",
+          "table": "chats",
+          "beforeCanonicalSha256": "2bdd79945ebad244d3cc5cda66ab31917372bb28307bb42c1acb5830786c7a6d",
+          "afterCanonicalSha256": "2bdd79945ebad244d3cc5cda66ab31917372bb28307bb42c1acb5830786c7a6d",
+          "equal": true
+        },
+        {
+          "database": "messages",
+          "table": "messages",
+          "beforeCanonicalSha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+          "afterCanonicalSha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+          "equal": true
+        },
+        {
+          "database": "messages",
+          "table": "operations",
+          "beforeCanonicalSha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+          "afterCanonicalSha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+          "equal": true
+        },
+        {
+          "database": "messages",
+          "table": "sync_runs",
+          "beforeCanonicalSha256": "4d325464b56d46f820f704a07222f5ab7b26fa9e963b69b6629e5ab81f3f8c5e",
+          "afterCanonicalSha256": "4d325464b56d46f820f704a07222f5ab7b26fa9e963b69b6629e5ab81f3f8c5e",
+          "equal": true
+        },
+        {
+          "database": "native",
+          "table": "active_model",
+          "beforeCanonicalSha256": "6cbe2a07364c4c3673aff78bcd86f334500a9d0ceb04765feb24564d4adb4276",
+          "afterCanonicalSha256": "6cbe2a07364c4c3673aff78bcd86f334500a9d0ceb04765feb24564d4adb4276",
+          "equal": true
+        },
+        {
+          "database": "native",
+          "table": "codex_config",
+          "beforeCanonicalSha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+          "afterCanonicalSha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+          "equal": true
+        },
+        {
+          "database": "native",
+          "table": "model_config",
+          "beforeCanonicalSha256": "ab043d631c55c89369d2e0dddeed4aa8dc607915546bf7e8dff20a9b5a8aa465",
+          "afterCanonicalSha256": "ab043d631c55c89369d2e0dddeed4aa8dc607915546bf7e8dff20a9b5a8aa465",
+          "equal": true
+        },
+        {
+          "database": "native",
+          "table": "model_credentials",
+          "beforeCanonicalSha256": "2050944de797a5549dd80f0163c3da07f307d776966f48631ffb8c2d7c8d7d3e",
+          "afterCanonicalSha256": "2050944de797a5549dd80f0163c3da07f307d776966f48631ffb8c2d7c8d7d3e",
+          "equal": true
+        },
+        {
+          "database": "native",
+          "table": "model_generation",
+          "beforeCanonicalSha256": "9d640ff89c2bf826c54a8e144cb42bc418ebc2afd1c54a2656a05d741ba9c4fc",
+          "afterCanonicalSha256": "9d640ff89c2bf826c54a8e144cb42bc418ebc2afd1c54a2656a05d741ba9c4fc",
+          "equal": true
+        },
+        {
+          "database": "native",
+          "table": "native_receipts",
+          "beforeCanonicalSha256": "3b7d110566d5bf439b0a1e3aa59ce74b62774c4e04d801b66ef75c0a783040c8",
+          "afterCanonicalSha256": "3b7d110566d5bf439b0a1e3aa59ce74b62774c4e04d801b66ef75c0a783040c8",
+          "equal": true
+        },
+        {
+          "database": "native",
+          "table": "pending_credentials",
+          "beforeCanonicalSha256": "30116c922f36a17f4533ce070cc56af7dc17b4e91bbfd0885dc71903676b5084",
+          "afterCanonicalSha256": "30116c922f36a17f4533ce070cc56af7dc17b4e91bbfd0885dc71903676b5084",
+          "equal": true
+        }
+      ]
+    },
+    "rootObservation": {
+      "source": "Root structured actual observation in public receipt, not independently observed GUI or live processes",
+      "exactlyOneArchiveActionReported": true,
+      "archiveRequestPersisted": true,
+      "requestFailed": true,
+      "errorKindStorage": true,
+      "modalDidNotDisplayError": true,
+      "errorVisibleAfterClosingModal": true,
+      "originalOwnedPreparationRetained": true,
+      "expectedStoppedRecoveryState": true,
+      "paused": true,
+      "agentEnabled": false,
+      "apiConfiguredMetadataOnly": true,
+      "keyValueReadProven": false,
+      "normalGuiQuit": true,
+      "remainingOwnedProcesses": 0,
+      "newFeishuFlowsStarted": 0,
+      "newIdentityChecks": 0,
+      "newModelCalls": 0,
+      "newBusinessWrites": 0,
+      "automaticRetry": false,
+      "fullAcceptanceClaimed": false,
+      "localCredentialReadOutcomeEstablished": false,
+      "directCredentialOrSecretValueReadByOperator": false
+    },
+    "observationBoundary": "GUI error visibility, the single operator action and normal quit/process-zero are Root actual observations in the public record, not A live observations. Raw failure/quit receipt, actual profile, Vault and credential value were not read by A.",
+    "artifactBinding": {
+      "sourceCommit": "fbfdfae1e7cbea59214407cfd5b3566f7caa5e94",
+      "buildNumber": "5",
+      "nativeSha256": "eb7e180d668b4a711cb3a85f316742a5559a21fa76cb8e735b399693251b768b",
+      "manifestSha256": "91fe4692bb062207bfa61be294e0912a3705468c0594ac89aba0f925119957fe",
+      "dmgSha256": "ed0d07e44e1b5af4162d3b44fa85fe6d2b10dca2a1404d2259f400573861ef19"
+    },
+    "actualFailureStillFailedStopped": true,
+    "actualCredentialValueResultEstablished": false,
+    "actualArchiveRetried": false,
+    "promotesConnectionOrLifecycleAcceptance": false
+  },
+  "reviewerActions": {
+    "existingNativeSyntheticTargetsRun": 2,
+    "backendAuthorTestsRerun": 0,
+    "sourceOperatorRuns": 0,
+    "realAppStarts": 0,
+    "processInventoryCommands": 0,
+    "realSdkExecutions": 0,
+    "networkCalls": 0,
+    "realProfileDatabaseOpens": 0,
+    "realVaultOrKeychainOperations": 0,
+    "defaultProfileReads": 0,
+    "actualArchiveRetries": 0,
+    "rawRowsIdentifiersOrConfigurationValuesPrinted": false,
+    "nativeProductionChanges": 0
+  }
+}

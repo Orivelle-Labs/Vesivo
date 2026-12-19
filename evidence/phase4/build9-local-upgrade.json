@@ -1,0 +1,104 @@
+{
+  "schemaVersion": 1,
+  "phase": 4,
+  "scopeId": "phase4-self-signed-20261125",
+  "sourceCommit": "40788b719f3e75ba85bb5f4095c6271fc309539e",
+  "sourceTree": "b09220c5dae377a54bf01c9fce5a839af1c0af92",
+  "version": "1.0.0",
+  "buildNumber": "9",
+  "nativeSha256": "6f84bafe08208ada44fcd0404166a4f0583bd505b83f695864154356a98bb1ec",
+  "manifestSha256": "28da274119bc7829c39378342a2e10bdd93e0c81b2af5bda566b8c61ff9f9ec6",
+  "dmgSha256": "f05f54a474c75277e775b154d9f4bbb1f6ca52fbbc9920625b7f2d8836883644",
+  "actual": true,
+  "simulated": false,
+  "artifact": {
+    "receipt": ".local/phase4-self-signed/candidate-10/artifact.json",
+    "sha256": "4c57c59993cd720cbe8a8264c26f3b53e8ef46a8a194fe7211f053ee5b9001df"
+  },
+  "recordType": "actual_signed_build8_to_build9_local_upgrade",
+  "status": "local_consistency_passed_full_credential_upgrade_pending",
+  "sources": [
+    "signed_native",
+    "real_macos"
+  ],
+  "captures": {
+    "reviewed-build9-binding.json": {
+      "path": ".local/phase4-acceptance/owned-build9-upgrade/reviewed-build9-binding.json",
+      "sha256": "632239896c4a47fc97c8ede644174b656f5f46169dba4c668b4727bc877ac769"
+    },
+    "prepared.json": {
+      "path": ".local/phase4-acceptance/owned-build9-upgrade/prepared.json",
+      "sha256": "e087edd09c4bc8dd365e7efee4da2d80ab0fe41cd1abcb3d1ce899ef12054658"
+    },
+    "installed.json": {
+      "path": ".local/phase4-acceptance/owned-build9-upgrade/installed.json",
+      "sha256": "43944186ae9486982e512421758cb1da9eb1c47ad800b59e90bb9bea44309000"
+    },
+    "normal-launch.json": {
+      "path": ".local/phase4-acceptance/owned-build9-upgrade/normal-launch.json",
+      "sha256": "49a5a258e417703324066e53dd039be7c4f6b595158b87e4c71fc3c7b0cadcf2"
+    },
+    "gui-observation.json": {
+      "path": ".local/phase4-acceptance/owned-build9-upgrade/gui-observation.json",
+      "sha256": "f3cc936de9a23e67b0805f13919c39fd4437e0ee4e5b92a2ed954dbcecdf6c4b"
+    },
+    "normal-quit.json": {
+      "path": ".local/phase4-acceptance/owned-build9-upgrade/normal-quit.json",
+      "sha256": "e95de219b6a28f8ec284a91889c661a4caa8a5b8f28f4bab4e0ed2e8654a8f5f"
+    },
+    "before.json": {
+      "path": ".local/phase4-acceptance/owned-build9-upgrade/before.json",
+      "sha256": "1acfc55e61a71720ab2647cf05a63745cdfffcdfd0591c523875349f397cf4d4"
+    },
+    "after.json": {
+      "path": ".local/phase4-acceptance/owned-build9-upgrade/after.json",
+      "sha256": "fb51ae28ece00467006c8b737abaf2f6f3bda5355ee5aa09879603a4515c3c12"
+    },
+    "comparison.json": {
+      "path": ".local/phase4-acceptance/owned-build9-upgrade/comparison.json",
+      "sha256": "8d1c24ec249ed3a2f63eb9d85e67325812e0bbc8c950e74c71fa8327848dd167"
+    },
+    "install-mount-cleanup.json": {
+      "path": ".local/phase4-acceptance/owned-build9-upgrade/install-mount-cleanup.json",
+      "sha256": "4ffa5c3260ef3f35d306c750f43dd5b69527ecf9ec8c2b05b6b35d64e84cea86"
+    }
+  },
+  "installer": {
+    "path": ".local/phase4-acceptance/install-build9.mjs",
+    "sha256": "74fc52d4ede75deb7b576a827e1ce538f25c29901de7614ec377813019ab0ed6"
+  },
+  "backupComparisonOperator": {
+    "path": ".local/phase4-acceptance/owned-build9-upgrade.mjs",
+    "sha256": "98240127b9ed644285e3a399eb7463ace00eb56957bf6b08f7cc03566dd327ac"
+  },
+  "launcher": {
+    "path": ".local/phase4-acceptance/launch-build9-lifecycle.mjs",
+    "sha256": "d129993ce838b1ad4c8f6220f2219fb35c1f6efa6414da21bf82a7f9490d8e44"
+  },
+  "summary": {
+    "databaseCount": 3,
+    "tableCount": 33,
+    "paused": true,
+    "agentEnabled": false,
+    "policyUnknownFrozenTokens": 11200,
+    "taskCount": 1,
+    "modelCallCount": 1
+  },
+  "changes": [
+    "client/settings/revision"
+  ],
+  "allOtherTablesAndSettingsUnchanged": true,
+  "oldAppAndCompleteColdDataBackupPreserved": true,
+  "operatorReadApiKeyValue": false,
+  "apiCodexCredentialRoundTripProven": false,
+  "guiAndOsObserver": "Root actual CUA and owned-process inventory; A independently reviewed saved installation/runtime/data consistency, without new runtime execution",
+  "normalQuitAppExitCode": null,
+  "normalQuitOsQueryExitCode": 0,
+  "additionalAuthFlows": 0,
+  "additionalModelRounds": 0,
+  "wholeUpgradePassClaimed": false,
+  "installedSavedConsistencyReview": {
+    "path": "evidence/phase4/native/build9-installed-runtime-review.json",
+    "sha256": "a5ceb1028989d825394bfc5ca60ef81e27f5672a546b43c36b17ea053dc3a2ef"
+  }
+}

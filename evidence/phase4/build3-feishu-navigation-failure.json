@@ -41,5 +41,22 @@
   "priorUnknownFrozenTokens": 11200,
   "authParametersIncludedInThisReceipt": false,
   "sourceResearch": "Pinned public login route uses already-allowed accounts.feishu.cn; current Wry callback includes child frames. Exact rejected target remains unproven.",
-  "nextAction": "Public no-credential navigation classification, source fix if evidenced, then concrete reviewed signed candidate and explicit recovery/attempt scope; do not auto-restart begin or clear profile"
+  "nextAction": "Public no-credential navigation classification, source fix if evidenced, then concrete reviewed signed candidate and explicit recovery/attempt scope; do not auto-restart begin or clear profile",
+  "followupPublicPreflight": {
+    "evidence": "evidence/phase4/feishu-public-navigation-preflight.json",
+    "observedMissingExactHost": "login.feishu.cn",
+    "observedOnAnonymousPublicRoute": true,
+    "equivalenceToOriginalNonceFlowTargetEstablished": false,
+    "changedPolicyPublicPageFinished": true,
+    "signedVisibleConnectionStillPending": true
+  },
+  "postFailureNormalQuit": {
+    "actual": true,
+    "remainingOwnedProcesses": 0,
+    "privateReceipt": ".local/phase4-acceptance/build3-real-v1/normal-quit-after-navigation-failure.json",
+    "sha256": "85e2a71c98d4750550563a4a31e4bda60dc750f684df6d5668ef1817967ae403",
+    "signalsSent": 0,
+    "newAuthorizationFlows": 0,
+    "newModelCalls": 0
+  }
 }

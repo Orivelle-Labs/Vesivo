@@ -615,6 +615,7 @@ pub struct Worker {
     pub revision: AtomicU64,
     stopped: AtomicBool,
     credential_context: Mutex<(Option<String>, bool, u64)>,
+    auth_navigation: crate::auth_navigation::AuthNavigation,
     model_context: Mutex<Value>,
     model_metadata: Mutex<Value>,
     model_jobs: AtomicUsize,
@@ -670,6 +671,7 @@ impl Worker {
             revision: AtomicU64::new(0),
             stopped: AtomicBool::new(false),
             credential_context: Mutex::new((None, false, 0)),
+            auth_navigation: Default::default(),
             model_context: Mutex::new(Value::Null),
             model_metadata: Mutex::new(Value::Null),
             model_jobs: AtomicUsize::new(0),
@@ -812,6 +814,8 @@ impl Worker {
                 .lock()
                 .unwrap_or_else(|e| e.into_inner());
             if revision >= context.2 {
+                self.auth_navigation
+                    .observe_context(attempt.as_deref(), accepted);
                 *context = (attempt, accepted, revision);
             }
         }
@@ -832,6 +836,54 @@ impl Worker {
                 }
             }
         }
+    }
+    pub(crate) fn auth_navigation_diagnostics(&self) -> (u64, crate::auth_navigation::Diagnostics) {
+        let context = self
+            .credential_context
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        (
+            context.2.max(self.revision.load(Ordering::SeqCst)),
+            self.auth_navigation.read(context.0.as_deref(), context.1),
+        )
+    }
+    pub(crate) fn auth_navigation_window(
+        &self,
+        existing: bool,
+    ) -> NativeResult<crate::auth_navigation::WindowGeneration> {
+        if self.stopped.load(Ordering::SeqCst) {
+            return Err(NativeError::new(
+                "process",
+                "本机运行组件已停止，独立授权未继续。",
+            ));
+        }
+        let context = self
+            .credential_context
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        self.auth_navigation
+            .window(context.0.as_deref(), context.1, existing)
+    }
+    pub(crate) fn auth_navigation_rejected(
+        &self,
+        window: &crate::auth_navigation::WindowGeneration,
+        url: &url::Url,
+    ) -> bool {
+        if self.stopped.load(Ordering::SeqCst) {
+            return false;
+        }
+        let context = self
+            .credential_context
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        self.auth_navigation
+            .reject(window, context.0.as_deref(), context.1, url)
+    }
+    pub(crate) fn close_auth_navigation(
+        &self,
+        window: Option<&crate::auth_navigation::WindowGeneration>,
+    ) {
+        self.auth_navigation.close(window);
     }
     fn model_allowed(&self, r: &ModelRequest) -> bool {
         if self.stopped.load(Ordering::SeqCst) {
@@ -1585,6 +1637,89 @@ mod tests {
         json!({"schemaVersion":2,"phase":3,"revision":1,"runtime":{"paused":false,"sleeping":false,"externalProfile":{"profile":"vesivo-owned-v1","state":"ready"}},"connection":{"identityState":"verified","sharedStorageAccepted":false,"profile":"vesivo-owned-v1","independentStorageAccepted":true,"refresh":{"tokenType":"DPoP","dpopKeyStatus":"available","dpopKeyProvider":"software-file","dpopKeySecurityLevel":"L3"}},"chats":[{"chatId":r.chat_id,"selected":true,"paused":false,"selectable":true,"decision":"allowed","expiresAtMs":null}],"agent":{"enabled":true,"modelFingerprint":r.model_fingerprint,"policies":[{"policyId":r.policy_id,"version":r.policy_version,"accountKey":r.account_key,"chatId":r.chat_id,"enabled":true,"revoked":false,"takenOver":false,"modelConsent":true,"modelFingerprint":r.model_fingerprint,"expiresAtMs":std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64+60000}],"tasks":[{"taskId":r.task_id,"accountKey":r.account_key,"chatId":r.chat_id,"status":"running"}]}})
     }
     #[test]
+    fn auth_navigation_uses_current_cached_binding_without_worker_or_vault_requests() {
+        struct NoVault;
+        impl crate::model::Vault for NoVault {
+            fn set(&self, _: &str, _: &[u8]) -> NativeResult<()> {
+                panic!("unexpected Vault set")
+            }
+            fn get(&self, _: &str) -> NativeResult<Vec<u8>> {
+                panic!("unexpected Vault get")
+            }
+            fn delete(&self, _: &str) -> NativeResult<()> {
+                panic!("unexpected Vault delete")
+            }
+        }
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../.local/auth-navigation-unit")
+            .join(uuid::Uuid::new_v4().to_string());
+        fs::create_dir_all(&dir).unwrap();
+        let model = Arc::new(
+            ModelStore::open_with_vault(&dir.join("native.sqlite"), Arc::new(NoVault)).unwrap(),
+        );
+        let w = Worker {
+            child: Mutex::new(None),
+            stdin: Mutex::new(None),
+            pending: Mutex::new(HashMap::new()),
+            revision: AtomicU64::new(0),
+            stopped: AtomicBool::new(false),
+            credential_context: Mutex::new((None, false, 0)),
+            auth_navigation: Default::default(),
+            model_context: Mutex::new(Value::Null),
+            model_metadata: Mutex::new(Value::Null),
+            model_jobs: AtomicUsize::new(0),
+            model,
+        };
+        let read = || {
+            let (revision, diagnostics) = w.auth_navigation_diagnostics();
+            (revision, serde_json::to_value(diagnostics).unwrap())
+        };
+        let mut snapshot = model_fixture_snapshot(&model_fixture_request());
+        snapshot["connection"]["attemptId"] = json!("synthetic-attempt-a");
+        w.update_credential_context(&snapshot);
+        let generation = w.auth_navigation_window(false).unwrap();
+        let denied = url::Url::parse("about:blank").unwrap();
+        assert!(w.auth_navigation_rejected(&generation, &denied));
+        assert_eq!(read().0, 1);
+        assert_eq!(read().1["rejectedCount"], 1);
+        w.close_auth_navigation(None);
+        snapshot["revision"] = json!(2);
+        snapshot["connection"]["oauthState"] = json!("cancelled");
+        w.update_credential_context(&snapshot);
+        assert_eq!(
+            read().1["rejectedCount"],
+            1,
+            "cancel retains the same current attempt"
+        );
+        assert!(!w.auth_navigation_rejected(&generation, &denied));
+        snapshot["revision"] = json!(3);
+        snapshot["connection"]["attemptId"] = json!("synthetic-attempt-b");
+        w.update_credential_context(&snapshot);
+        assert_eq!(read().1["rejectedCount"], 0);
+        assert!(
+            w.auth_navigation_window(true).is_err(),
+            "an existing old label cannot become the new attempt"
+        );
+        let current = w.auth_navigation_window(false).unwrap();
+        assert!(w.auth_navigation_rejected(&current, &denied));
+        let mut stale = snapshot.clone();
+        stale["revision"] = json!(2);
+        stale["connection"]["attemptId"] = json!("synthetic-attempt-a");
+        w.update_credential_context(&stale);
+        assert!(!w.auth_navigation_rejected(&generation, &denied));
+        assert_eq!(read().1["rejectedCount"], 1);
+        snapshot["revision"] = json!(4);
+        snapshot["connection"]["independentStorageAccepted"] = json!(false);
+        w.update_credential_context(&snapshot);
+        assert_eq!(read().1["rejectedCount"], 0);
+        assert!(!w.auth_navigation_rejected(&current, &denied));
+        w.revision.store(8, Ordering::SeqCst);
+        assert_eq!(read().0, 8);
+        assert!(w.pending.lock().unwrap().is_empty());
+        drop(w);
+        fs::remove_dir_all(dir).unwrap();
+    }
+    #[test]
     fn native_model_context_rejects_stale_policy_account_task_and_conversation_state() {
         let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../.local/native-context-unit")
@@ -1601,6 +1736,7 @@ mod tests {
             revision: AtomicU64::new(0),
             stopped: AtomicBool::new(false),
             credential_context: Mutex::new((None, false, 0)),
+            auth_navigation: Default::default(),
             model_context: Mutex::new(Value::Null),
             model_metadata: Mutex::new(Value::Null),
             model_jobs: AtomicUsize::new(0),

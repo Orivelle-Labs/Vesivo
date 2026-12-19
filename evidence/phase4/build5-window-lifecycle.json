@@ -1,0 +1,110 @@
+{
+  "schemaVersion": 1,
+  "phase": 4,
+  "scopeId": "phase4-self-signed-20261125",
+  "recordType": "actual_window_single_instance_and_normal_quit_subset",
+  "actual": true,
+  "simulated": false,
+  "status": "observed_partial_acceptance",
+  "sourceCommit": "fbfdfae1e7cbea59214407cfd5b3566f7caa5e94",
+  "buildNumber": "5",
+  "nativeSha256": "eb7e180d668b4a711cb3a85f316742a5559a21fa76cb8e735b399693251b768b",
+  "manifestSha256": "91fe4692bb062207bfa61be294e0912a3705468c0594ac89aba0f925119957fe",
+  "dmgSha256": "ed0d07e44e1b5af4162d3b44fa85fe6d2b10dca2a1404d2259f400573861ef19",
+  "artifact": {
+    "path": ".local/phase4-self-signed/candidate-06/artifact.json",
+    "sha256": "4b0263abcefbd8b986cb2f55e0def18eedb286a22cfc6f4d05a916ee766e1a7e"
+  },
+  "recordedAt": "2026-11-25T13:26:41.100Z",
+  "sources": [
+    "real_macos",
+    "signed_native"
+  ],
+  "environment": {
+    "installedPath": "/Applications/Vesivo.app",
+    "profile": "owner-approved project-isolated acceptance data",
+    "additionalNativeParentSandbox": false,
+    "productionChildSandboxesUnchanged": true
+  },
+  "receipts": {
+    "plan": {
+      "path": ".local/phase4-acceptance/build5-lifecycle-01/plan.json",
+      "sha256": "66965d8bbdc6308fa10695dc7c8f3d6e45645d7e4ff6cd1d33481093c8b426c8"
+    },
+    "launch": {
+      "path": ".local/phase4-acceptance/build5-lifecycle-01/launch.json",
+      "sha256": "6a19b4672d0f7e4f11256cc7b8c7224c4679bf9547a2883a427a7f46eee0cd63"
+    },
+    "closed-window": {
+      "path": ".local/phase4-acceptance/build5-lifecycle-01/closed-window.json",
+      "sha256": "0ea4309e1fa1ee8cc24c3455e730c06c724019528d456d3eb196e4d8bb0d545d"
+    },
+    "second-instance": {
+      "path": ".local/phase4-acceptance/build5-lifecycle-01/second-instance.json",
+      "sha256": "1dd4c3df694e9f3d5616ce40672a389d5bcac2b048c58e5562b5b8246bdad42b"
+    },
+    "quit": {
+      "path": ".local/phase4-acceptance/build5-lifecycle-01/quit.json",
+      "sha256": "bc11d77f49133193873d91788f53e903f1c60c34292d8f8ec612979cc9745f7c"
+    },
+    "gui-observation": {
+      "path": ".local/phase4-acceptance/build5-lifecycle-01/gui-observation.json",
+      "sha256": "42be1ff03ea2780a5e76fc939ab4fa2e3a0cdcc4498f1d3ac96dac3f6e378894"
+    }
+  },
+  "checks": {
+    "windowClose": {
+      "status": "passed",
+      "guiWindowsAfterCommandW": 0,
+      "appRemainedRunning": true,
+      "originalNativeAndWorkerRetained": true
+    },
+    "singleInstance": {
+      "status": "passed",
+      "sameExplicitEnvironmentAndDataDirectory": true,
+      "secondExitCode": 0,
+      "secondSignal": null,
+      "nativeCount": 1,
+      "workerCount": 1,
+      "originalNativeAndWorkerRetained": true,
+      "originalWindowRestored": true
+    },
+    "normalQuit": {
+      "status": "passed",
+      "method": "GUI Command-Q",
+      "finalNativeCount": 0,
+      "finalWorkerCount": 0,
+      "finalOwnedWorkerGroupCount": 0,
+      "postQuitAxRead": false
+    }
+  },
+  "gui": {
+    "source": "root structured actual observation; reviewer must not claim own live GUI observation",
+    "globalPaused": true,
+    "agentEnabled": false,
+    "enabledPolicyCount": 0,
+    "oldTaskCount": 1,
+    "oldTaskIsCancelled": true,
+    "oldMemoryCount": 1
+  },
+  "newAuthFlows": 0,
+  "newIdentityChecks": 0,
+  "newModelCalls": 0,
+  "newBusinessWrites": 0,
+  "defaultProfileContentsRead": false,
+  "defaultProfileUnchangedClaimed": false,
+  "retainedHistoricalModelCalls": 1,
+  "modelCumulativeCeiling": 8,
+  "remainingBoundaries": [
+    "dedicated statusbar menu and click restoration not tested",
+    "full owner takeover not tested",
+    "actual sleep/wake not tested",
+    "no-SDK API environment not proven",
+    "real connection/API/Codex paths not started",
+    "whole lifecycle acceptance remains pending"
+  ],
+  "fullLifecycleAccepted": false,
+  "historicalUnknownFrozenTokens": 11200,
+  "currentRunDatabaseBudgetComparisonPerformed": false,
+  "historicalCountersInLedgerReset": false
+}

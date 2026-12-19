@@ -1608,10 +1608,66 @@ fn validate_startup_process(process: &mut Process) -> NativeResult<()> {
             break v;
         }
     };
-    if output.get("error").is_some() {
-        return Err(unsupported_stage(
-            "本机 Codex 启动探测报告错误，未启动会话。",
-        ));
+    validate_startup_output(&output)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum StartupFailureClass {
+    ConfigFileRead,
+    ConfigLoad,
+    CloudConfig,
+    Other,
+}
+impl StartupFailureClass {
+    fn error(self) -> NativeError {
+        unsupported_stage(match self {
+            Self::ConfigFileRead => "本机 Codex 无法读取启动配置文件，未启动会话。",
+            Self::ConfigLoad => "本机 Codex 启动配置检查未通过，未启动会话。",
+            Self::CloudConfig => "本机 Codex 云端启动配置检查未通过，未启动会话。",
+            Self::Other => "本机 Codex 启动探测报告错误，未启动会话。",
+        })
+    }
+}
+/// Pinned startup_config/config_errors use JSONRPCErrorError (integer code,
+/// string message, arbitrary data). Inspect only fixed markers; never return,
+/// retain or hash the message, detail, location, or any other provider value.
+fn classify_startup_failure(error: &Value) -> StartupFailureClass {
+    let Some(error) = error.as_object() else {
+        return StartupFailureClass::Other;
+    };
+    if error.get("code").and_then(Value::as_i64).is_none()
+        || !error
+            .get("message")
+            .and_then(Value::as_str)
+            .is_some_and(|message| message.starts_with("failed to load configuration: "))
+    {
+        return StartupFailureClass::Other;
+    }
+    let Some(data) = error.get("data").and_then(Value::as_object) else {
+        return StartupFailureClass::Other;
+    };
+    match data.get("reason").and_then(Value::as_str) {
+        Some("configLoad") => {
+            if data
+                .get("detail")
+                .and_then(Value::as_str)
+                .is_some_and(|detail| detail.starts_with("Failed to read config file "))
+            {
+                StartupFailureClass::ConfigFileRead
+            } else {
+                StartupFailureClass::ConfigLoad
+            }
+        }
+        Some("cloudConfigBundle") => StartupFailureClass::CloudConfig,
+        _ => StartupFailureClass::Other,
+    }
+}
+
+fn validate_startup_output(output: &Value) -> NativeResult<()> {
+    if let Some(error) = output.get("error") {
+        // Every top-level error remains fatal, including null and malformed
+        // errors. Classification changes only the existing static UI reason.
+        return Err(classify_startup_failure(error).error());
     }
     if output["appServerVersion"] != VERSION {
         return Err(unsupported_stage(
@@ -2008,6 +2064,157 @@ fn read_configuration(bytes: &[u8], mcps: &mut BTreeSet<String>) -> NativeResult
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn startup_failure_fixture(reason: &str, detail: &str) -> Value {
+        json!({"code":-32600,"message":format!("failed to load configuration: {detail}"),"data":{"reason":reason,"detail":detail}})
+    }
+    #[test]
+    fn startup_failure_classes_require_pinned_structure_and_exact_markers() {
+        for (error, expected) in [
+            (
+                startup_failure_fixture(
+                    "configLoad",
+                    "Failed to read config file /SYNTHETIC_PRIVATE: denied",
+                ),
+                StartupFailureClass::ConfigFileRead,
+            ),
+            (
+                startup_failure_fixture("configLoad", "TOML parse error in SYNTHETIC_PRIVATE"),
+                StartupFailureClass::ConfigLoad,
+            ),
+            (
+                startup_failure_fixture("cloudConfigBundle", "SYNTHETIC_PRIVATE"),
+                StartupFailureClass::CloudConfig,
+            ),
+            (
+                startup_failure_fixture("unknownReason", "SYNTHETIC_PRIVATE"),
+                StartupFailureClass::Other,
+            ),
+            (json!(null), StartupFailureClass::Other),
+            (json!(false), StartupFailureClass::Other),
+            (json!([]), StartupFailureClass::Other),
+            (
+                json!({"message":"failed to load configuration: fixture","data":{"reason":"configLoad"}}),
+                StartupFailureClass::Other,
+            ),
+            (
+                json!({"code":"-32600","message":"failed to load configuration: fixture","data":{"reason":"configLoad"}}),
+                StartupFailureClass::Other,
+            ),
+            (
+                json!({"code":-32600,"message":{},"data":{"reason":"configLoad"}}),
+                StartupFailureClass::Other,
+            ),
+            (
+                json!({"code":-32600,"message":"unrecognized prefix","data":{"reason":"configLoad"}}),
+                StartupFailureClass::Other,
+            ),
+            (
+                json!({"code":-32600,"message":"failed to load configuration: fixture","data":null}),
+                StartupFailureClass::Other,
+            ),
+            (
+                json!({"code":-32600,"message":"failed to load configuration: fixture","data":{"reason":["configLoad"]}}),
+                StartupFailureClass::Other,
+            ),
+        ] {
+            assert_eq!(classify_startup_failure(&error), expected);
+        }
+        // A different case or location within free-form text is not the pinned
+        // file-read wrapper; it must not imply a file-access diagnosis.
+        for detail in [
+            "failed to read config file fixture",
+            "prefix Failed to read config file fixture",
+            "Failed to read config files fixture",
+        ] {
+            assert_eq!(
+                classify_startup_failure(&startup_failure_fixture("configLoad", detail)),
+                StartupFailureClass::ConfigLoad
+            );
+        }
+    }
+    #[test]
+    fn startup_failure_canaries_never_escape_the_native_error_reply() {
+        let secret = "CANARY_SECRET_VALUE_7b12";
+        let path = "/SYNTHETIC_PRIVATE/CANARY_ACCOUNT_ID/config.toml";
+        let url = "https://synthetic.invalid/private?user_code=CANARY_CODE#CANARY_FRAGMENT";
+        for reason in ["configLoad", "cloudConfigBundle", "CANARY_UNKNOWN_REASON"] {
+            for detail in [
+                format!("Failed to read config file {path}: {secret} {url}"),
+                format!("{secret} {path} {url}"),
+            ] {
+                let mut error = startup_failure_fixture(reason, &detail);
+                error["data"]["filePath"] = json!(path);
+                error["data"]["arbitrary"] =
+                    json!({"tokens":[secret],"url":url,"id":"CANARY_ACCOUNT_ID"});
+                let native = classify_startup_failure(&error).error();
+                assert_eq!(native.kind, "unsupported");
+                let serialized =
+                    crate::protocol::error_reply("startup-fixture", 0, native).to_string();
+                for canary in [
+                    secret,
+                    path,
+                    url,
+                    "CANARY_",
+                    "SYNTHETIC_PRIVATE",
+                    "filePath",
+                    "user_code",
+                    "configLoad",
+                    "cloudConfigBundle",
+                    "failed to load configuration",
+                ] {
+                    assert!(
+                        !serialized.contains(canary),
+                        "startup error reply leaked a canary or provider field"
+                    );
+                }
+            }
+        }
+    }
+    #[test]
+    fn startup_output_preserves_error_shape_version_and_managed_requirement_guards() {
+        let valid = json!({"appServerVersion":VERSION,"configRequirements":{"supportsIndependentSpeedModes":true,"requirements":null}});
+        assert!(validate_startup_output(&valid).is_ok());
+        let mut empty = valid.clone();
+        empty["configRequirements"]["requirements"] = json!({});
+        assert!(validate_startup_output(&empty).is_ok());
+        for error in [
+            json!(null),
+            json!(false),
+            json!(123),
+            json!("SYNTHETIC_ERROR_VALUE"),
+            json!([]),
+            json!({}),
+            startup_failure_fixture("configLoad", "synthetic"),
+            startup_failure_fixture("cloudConfigBundle", "synthetic"),
+        ] {
+            let mut output = valid.clone();
+            output["error"] = error;
+            assert!(
+                validate_startup_output(&output).is_err(),
+                "every top-level error remains fatal"
+            );
+        }
+        for requirements in [
+            json!(false),
+            json!([]),
+            json!({"network":{}}),
+            json!({"allowedLoginMethods":null}),
+        ] {
+            let mut output = valid.clone();
+            output["configRequirements"]["requirements"] = requirements;
+            assert!(validate_startup_output(&output).is_err());
+        }
+        for malformed in [
+            json!(null),
+            json!([]),
+            json!({}),
+            json!({"appServerVersion":"unsupported","configRequirements":{"requirements":null}}),
+            json!({"appServerVersion":VERSION}),
+            json!({"appServerVersion":VERSION,"configRequirements":{}}),
+        ] {
+            assert!(validate_startup_output(&malformed).is_err());
+        }
+    }
     fn fixture() -> (PathBuf, CodexRuntime) {
         let root = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../.local/codex-unit")

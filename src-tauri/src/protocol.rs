@@ -46,6 +46,12 @@ struct Start {
 }
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct ArchivePreparation {
+    attempt_id: String,
+    confirm: bool,
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct Discover {
     chat_type: String,
     page_token: Option<String>,
@@ -434,6 +440,11 @@ fn ensure(ok: bool) -> NativeResult<()> {
 pub fn validate_request(r: &ProductRequest) -> NativeResult<()> {
     ensure(valid_id(&r.request_id))?;
     match r.method.as_str() {
+        "connection.authDiagnostics" => {
+            // Serde's zero-field struct also accepts an empty sequence; the
+            // public read contract is specifically an empty JSON object.
+            ensure(r.params.as_object().is_some_and(|params| params.is_empty()))?;
+        }
         "snapshot"
         | "connection.openBrowser"
         | "connection.complete"
@@ -453,6 +464,10 @@ pub fn validate_request(r: &ProductRequest) -> NativeResult<()> {
         "connection.start" => {
             let p: Start = decode(&r.params)?;
             ensure(["create", "restore"].contains(&p.mode.as_str()))?;
+        }
+        "connection.archivePreparation" => {
+            let p: ArchivePreparation = decode(&r.params)?;
+            ensure(p.confirm && uuid::Uuid::parse_str(&p.attempt_id).is_ok())?;
         }
         "connection.authorizeTools" => {
             fields(&r.params, &["capabilities", "confirm"])?;
@@ -610,6 +625,7 @@ pub fn validate_request(r: &ProductRequest) -> NativeResult<()> {
     }
     if ![
         "snapshot",
+        "connection.authDiagnostics",
         "data.messages",
         "data.operations",
         "tasks.get",
@@ -627,6 +643,44 @@ pub fn validate_request(r: &ProductRequest) -> NativeResult<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn auth_diagnostics_is_an_empty_read_only_request_without_revision_or_targets() {
+        let mut read = request("connection.authDiagnostics", json!({}));
+        read.expected_revision = None;
+        assert!(validate_request(&read).is_ok());
+        for invalid in [
+            json!(null),
+            json!([]),
+            json!({"attemptId":"fixture"}),
+            json!({"url":"https://example.test/private?code=SECRET"}),
+            json!({"path":"/private"}),
+            json!({"purpose":"codex"}),
+            json!({"clear":true}),
+            json!({"refresh":true}),
+        ] {
+            read.params = invalid;
+            assert!(validate_request(&read).is_err());
+        }
+    }
+    #[test]
+    fn preparation_archive_requires_an_exact_attempt_explicit_consent_and_revision() {
+        let params = json!({"attemptId":uuid::Uuid::new_v4().to_string(),"confirm":true});
+        assert!(
+            validate_request(&request("connection.archivePreparation", params.clone())).is_ok()
+        );
+        let mut no_revision = request("connection.archivePreparation", params.clone());
+        no_revision.expected_revision = None;
+        assert!(validate_request(&no_revision).is_err());
+        for invalid in [
+            json!({"attemptId":"not-a-uuid","confirm":true}),
+            json!({"attemptId":params["attemptId"],"confirm":false}),
+            json!({"attemptId":params["attemptId"]}),
+            json!({"attemptId":params["attemptId"],"confirm":true,"deleteCredentials":true}),
+            json!({"attemptId":params["attemptId"],"confirm":true,"startNew":true}),
+        ] {
+            assert!(validate_request(&request("connection.archivePreparation", invalid)).is_err());
+        }
+    }
     #[test]
     fn codex_methods_require_explicit_local_consent_and_never_accept_paths_or_argv() {
         assert!(validate_request(&request("model.codex.detect", json!({}))).is_ok());

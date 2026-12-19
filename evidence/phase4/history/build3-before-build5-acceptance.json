@@ -1,0 +1,293 @@
+{
+  "schemaVersion": 2,
+  "phase": 4,
+  "scopeId": "phase4-self-signed-20261125",
+  "scope": {
+    "schemaVersion": 1,
+    "scopeId": "phase4-self-signed-20261125",
+    "ownerDecisionDate": "2026-11-25",
+    "distribution": "self-signed-dmg",
+    "signingRequired": true,
+    "notarizationRequired": false,
+    "removedRequirements": [
+      "macos15"
+    ],
+    "replacedRequirements": {
+      "apple_signing": "code_signing",
+      "apple_notarization": "distribution_artifact"
+    },
+    "priorityRequirements": [
+      "resources",
+      "code_signing",
+      "distribution_artifact",
+      "api_real",
+      "codex_real",
+      "upgrade"
+    ],
+    "minimumSystemVersionDeclaration": "15.0",
+    "macos15ActuallyTested": false,
+    "publicReleaseAuthorized": false
+  },
+  "status": "build3_independent_feishu_setup_navigation_failed_source_diagnosis_in_progress",
+  "version": "1.0.0",
+  "buildNumber": "3",
+  "architecture": "arm64",
+  "minimumSystemVersion": "15.0",
+  "publiclyReleased": false,
+  "artifact": {
+    "receipt": ".local/phase4-self-signed/candidate-04/artifact.json",
+    "dmg": ".local/phase4-self-signed/candidate-04/Vesivo-1.0.0-build3-arm64-self-signed.dmg",
+    "dmgSha256": "4bf5352877b0b85be48b29584c6dc1360f054f3cddcc93c523a681bab0347d0b"
+  },
+  "review": {
+    "independent": true,
+    "complete": true,
+    "blockingOpen": 0,
+    "scope": "cross_source_reviews_and_frozen_signed_artifact_static_review_only",
+    "finalSignedArtifactReviewed": true
+  },
+  "actualCalls": {
+    "model": 1,
+    "feishu": 3,
+    "codex": 2,
+    "keychain": 6,
+    "appleSubmissions": 0
+  },
+  "ownerDecisions": [
+    {
+      "date": "2026-11-25",
+      "decision": "Developer ID/Apple notarization replaced by actual pinned self-signed code and DMG verification; current API/Codex/upgrade and all other unremoved requirements remain necessary."
+    },
+    {
+      "date": "2026-11-25",
+      "decision": "Actual macOS15 acceptance removed_by_owner; minimum system declaration15.0 unchanged, no compatibility pass claimed."
+    },
+    {
+      "date": "2026-11-25",
+      "decision": "Approved candidate-01 concrete installation, isolated upgrade and bounded real API/Codex plan; selected existing CLI app rather than creating a new application."
+    },
+    {
+      "date": "2026-11-25",
+      "decision": "After initial cancellation and failed restore, approved exactly one additional OAuth retry with same application and permissions, up to10minutes from start. API save/restart moved before this retry so identity cap remains4; inference/tool/write limits unchanged."
+    },
+    {
+      "date": "2026-11-25",
+      "decision": "Approved up to10 additional ordinary group pages and total14 logical identity slots; target found page9. Later rejected host Codex instructions and all host external-program configuration: owned profiles and independent login are required, old shared connections cannot continue."
+    }
+  ],
+  "historicalAcceptance": [
+    {
+      "scopeId": "phase4-developer-id-20261124",
+      "path": "evidence/phase4/ui/acceptance-developer-id-20261124.json",
+      "meaning": "Unmodified prior Developer ID/build1 snapshot; no prior actual allowance or pass is promoted into current signed runtime acceptance."
+    },
+    {
+      "scopeId": "phase4-self-signed-20261125",
+      "path": "evidence/phase4/history/candidate-01-build2-acceptance.json",
+      "meaning": "Exact prior build2 snapshot, including immutable artifact binding, passed upgrade and failed API round with11200 unknown hold; no result is promoted into changed build3."
+    }
+  ],
+  "cases": [
+    {
+      "id": "engineering",
+      "status": "passed",
+      "sources": [
+        "offline",
+        "static"
+      ],
+      "evidence": [
+        "evidence/phase4/build3-engineering.json"
+      ],
+      "observed": "受影响定向检查与实际离线锁定Vue/Rust/Tauri构建通过；历史完整回归不重复累加。"
+    },
+    {
+      "id": "resources",
+      "status": "passed",
+      "sources": [
+        "signed_native",
+        "real_macos"
+      ],
+      "evidence": [
+        "evidence/phase4/build3-resources.json"
+      ],
+      "observed": "同一DMG安装的native通过编译内manifest再启动随包worker并呈现真实GUI；27资源/18worker源绑定新产物。"
+    },
+    {
+      "id": "apple_signing",
+      "status": "replaced",
+      "sources": [],
+      "evidence": [
+        "docs/phase4/adr-002-self-signed-distribution.md",
+        "config/release-scope.json"
+      ],
+      "observed": "Owner replaced Developer ID with pinned real self-signed code verification; Apple trust is not claimed.",
+      "replacement": "code_signing"
+    },
+    {
+      "id": "code_signing",
+      "status": "passed",
+      "sources": [
+        "real_code_signing"
+      ],
+      "evidence": [
+        "evidence/phase4/build3-code-signing.json"
+      ],
+      "observed": "同一专用自签身份实际签App/Node/CLI/DMG，临时链清理后严格验签通过；未Apple公证。"
+    },
+    {
+      "id": "apple_notarization",
+      "status": "replaced",
+      "sources": [],
+      "evidence": [
+        "docs/phase4/adr-002-self-signed-distribution.md",
+        "config/release-scope.json"
+      ],
+      "observed": "Owner replaced Apple notarization with signed DMG and immutable-byte verification; no Apple submission/Accepted/ticket is claimed.",
+      "replacement": "distribution_artifact"
+    },
+    {
+      "id": "distribution_artifact",
+      "status": "passed",
+      "sources": [
+        "real_distribution_artifact"
+      ],
+      "evidence": [
+        "evidence/phase4/build3-distribution-artifact.json"
+      ],
+      "observed": "最终DMG校验、只读挂载及容器内App字节比较通过；本机来源，不冒充浏览器分发。"
+    },
+    {
+      "id": "clean_install",
+      "status": "not_run",
+      "sources": [],
+      "evidence": [],
+      "observed": "build3已从最终本机DMG安装并运行；真实干净macOS用户、实际浏览器分发/隔离来源及默认保护下首次打开证据仍未取得，现有用户本机安装不替代。"
+    },
+    {
+      "id": "first_connection",
+      "status": "failed",
+      "sources": [
+        "signed_native",
+        "real_macos",
+        "real_feishu_setup"
+      ],
+      "evidence": [
+        "evidence/phase4/build3-feishu-navigation-failure.json"
+      ],
+      "observed": "实际独立准备已发起注册session，但Native授权窗口拒绝未识别导航；已取消并保留同attempt恢复状态，未本人登录/OAuth/identify/读取/推理。此失败不证明缺域名；真实新用户验收仍缺。"
+    },
+    {
+      "id": "api_real",
+      "status": "not_run",
+      "sources": [],
+      "evidence": [],
+      "observed": "本人已批准累计模型上限8；当前分配API/Codex各2回合。新候选API生产路径未开始；需先修复独立连接。旧失败1回合及11200冻结保留。"
+    },
+    {
+      "id": "codex_real",
+      "status": "not_run",
+      "sources": [],
+      "evidence": [],
+      "observed": "本人已批准独立登录及当前最多2回合；当前未点击检测/登录/检查或推理，先处理飞书准备导航失败，不复用宿主状态。"
+    },
+    {
+      "id": "upgrade",
+      "status": "not_run",
+      "sources": [],
+      "evidence": [
+        "evidence/phase4/build3-local-upgrade.json",
+        "evidence/phase4/native/build3-upgrade-receipt-independent-review.json"
+      ],
+      "observed": "build2→同一DMG build3的33表迁移、旧逻辑身份/任务/记忆/用量/11200冻结保持及旧许可撤销通过；新候选真实Keychain凭据路径尚待，未借旧包实证全项通过。"
+    },
+    {
+      "id": "macos15",
+      "status": "removed_by_owner",
+      "sources": [],
+      "evidence": [
+        "docs/phase4/adr-002-self-signed-distribution.md",
+        "config/release-scope.json"
+      ],
+      "observed": "Owner explicitly removed actual macOS15 acceptance from this scope. Minimum15.0 is a declaration only, not a passed compatibility test."
+    },
+    {
+      "id": "macos_newer",
+      "status": "passed",
+      "sources": [
+        "real_macos_newer"
+      ],
+      "evidence": [
+        "evidence/phase4/build3-macos-newer.json"
+      ],
+      "observed": "同一最终签名安装包在实际arm64/macOS27.2.1启动native/worker/GUI；最低15仅声明。"
+    },
+    {
+      "id": "lifecycle",
+      "status": "not_run",
+      "sources": [],
+      "evidence": [
+        "evidence/phase4/build3-local-upgrade.json",
+        "evidence/phase4/native/build3-upgrade-receipt-independent-review.json"
+      ],
+      "observed": "新签名安装包关窗驻留、显式第二实例拒绝/原窗口恢复、GUI正常退出且自有进程0通过；菜单栏专用菜单及完整接管路径尚待。"
+    },
+    {
+      "id": "sleep_wake",
+      "status": "not_run",
+      "sources": [],
+      "evidence": [],
+      "observed": "build3已安装且暂停/代理关闭，尚未执行本人正常睡眠/唤醒的无活动检查。若需带活动收敛，须另有有界范围；第三阶段暂缓不构成首发豁免。"
+    },
+    {
+      "id": "documentation",
+      "status": "passed",
+      "sources": [
+        "static"
+      ],
+      "evidence": [
+        "evidence/phase4/build3-documentation.json"
+      ],
+      "observed": "冻结指南及完整许可证通知逐字绑定新签名产物；真实服务行为另列。"
+    },
+    {
+      "id": "independent_review",
+      "status": "passed",
+      "sources": [
+        "independent_source",
+        "independent_artifact"
+      ],
+      "evidence": [
+        "evidence/phase4/native/build3-artifact-independent-review.json"
+      ],
+      "observed": "非组装/签名作者独立读新App/DMG字节、源码与四项严格签名通过；未替代真实服务或生命周期。"
+    },
+    {
+      "id": "integration",
+      "status": "not_run",
+      "sources": [],
+      "evidence": [
+        "evidence/phase4/build3-develop-integration.json"
+      ],
+      "observed": "独立外部运行环境与build3证据已显式no-ff合本地develop a1ff730；生产输入及随包指南与冻结源一致，后续差异仅文档/证据。必要真实验收未完成，main保持69d0ec4，未公开发布。"
+    }
+  ],
+  "actualCallCounting": {
+    "asOf": "2026-11-25T11:14:23.295Z",
+    "model": "started production inference rounds; fixed localhost probes excluded",
+    "feishu": "Owner-approved setup/authorization attempts started: prior initial setup/OAuth and one retry, plus current build3 registration preparation attempt; not all HTTP requests or completed OAuth grants.",
+    "codex": "one detection and one inspection of the old shared configuration; no saved configuration or production inference; superseded by owned-profile requirement",
+    "keychain": "explicit logical credential test stages: synthetic creation, two successful App read tests, GUI erasure, metadata absence check, owner real API GUI save; NOT all native/CLI OS queries; temporary signing Keychain covered separately",
+    "logicalIdentityAllowance": 14,
+    "logicalIdentitySlotsReserved": 12,
+    "logicalIdentityCompletedOrFailedObserved": 12,
+    "feishuGroupDiscoveryPages": 9,
+    "feishuMessageWindows": 1,
+    "externalBusinessWrites": 0,
+    "feishuMessagePageCalls": 1,
+    "feishuMessagesRead": 0,
+    "modelReportedUsage": null,
+    "modelUnknownFrozenAllowance": 11200,
+    "currentCandidate": "One independent Feishu registration preparation attempt stopped at native navigation policy before owner login/OAuth. Actual Node HTTP begin/poll count unknown; identity0/messages0/model0. Owned attempt and secure recovery state retained.",
+    "buildOnlyFixedCliVersionProcesses": 3
+  }
+}
