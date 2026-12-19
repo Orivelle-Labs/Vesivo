@@ -1,4 +1,8 @@
 mod agent_model;
+mod codex;
+mod codex_installation;
+mod codex_process;
+mod codex_sandbox;
 mod lifecycle;
 mod model;
 mod protocol;
@@ -95,6 +99,7 @@ async fn vesivo_call(app: tauri::AppHandle, request: ProductRequest) -> Value {
     }
     if [
         "model.save",
+        "model.saveCodex",
         "model.delete",
         "agent.policy.save",
         "agent.policy.revoke",
@@ -118,10 +123,12 @@ async fn vesivo_call(app: tauri::AppHandle, request: ProductRequest) -> Value {
         && [
             "reading.run",
             "model.test",
+            "model.codex.inspect",
             "connection.start",
             "connection.authorizeTools",
             "connection.complete",
             "chats.discover",
+            "documents.resolveWiki",
         ]
         .contains(&request.method.as_str())
     {
@@ -171,7 +178,41 @@ async fn vesivo_call(app: tauri::AppHandle, request: ProductRequest) -> Value {
             r["requestId"] = json!(id);
             return r;
         }
+        let before_metadata = match s.model.internal_metadata() {
+            Ok(m) => m,
+            Err(e) => {
+                let _ = s.worker.sync_model_metadata();
+                let _ = s.model.finish(&id, false);
+                return error_reply(&id, s.worker.revision.load(Ordering::SeqCst), e);
+            }
+        };
         let result = match request.method.as_str() {
+            "model.codex.detect" => Ok(s.model.codex.detect()),
+            "model.codex.inspect" => {
+                let model = s.model.clone();
+                let params = serde_json::from_value::<protocol::CodexInspect>(request.params);
+                match params {
+                    Ok(p) => tauri::async_runtime::spawn_blocking(move || model.inspect_codex(p))
+                        .await
+                        .unwrap_or_else(|_| {
+                            Err(NativeError::new("process", "本机 Codex 核对已中断。"))
+                        }),
+                    Err(_) => Err(NativeError::new("validation", "本机 Codex 核对字段无效。")),
+                }
+            }
+            "model.saveCodex" => {
+                let model = s.model.clone();
+                let params = serde_json::from_value::<protocol::CodexSave>(request.params);
+                match params {
+                    Ok(p) => tauri::async_runtime::spawn_blocking(move || model.save_codex(p))
+                        .await
+                        .unwrap_or_else(|_| {
+                            Err(NativeError::new("storage", "本机 Codex 保存尚未确认。"))
+                        })
+                        .map(|_| Value::Null),
+                    Err(_) => Err(NativeError::new("validation", "本机 Codex 保存字段无效。")),
+                }
+            }
             "model.save" => {
                 let p = serde_json::from_value::<protocol::ModelSave>(request.params);
                 match p {
@@ -202,7 +243,15 @@ async fn vesivo_call(app: tauri::AppHandle, request: ProductRequest) -> Value {
             _ => Err(NativeError::new("unsupported", "当前模型能力不可用。")),
         };
         let success = result.is_ok();
-        if request.method != "model.test" {
+        let after_metadata = match s.model.internal_metadata() {
+            Ok(metadata) => metadata,
+            Err(error) => {
+                let _ = s.worker.sync_model_metadata();
+                let _ = s.model.finish(&id, false);
+                return error_reply(&id, s.worker.revision.load(Ordering::SeqCst), error);
+            }
+        };
+        if model_metadata_changed(&before_metadata, &after_metadata) {
             if let Err(e) = publish_model_metadata(&s.worker, &s.model) {
                 let _ = s.model.finish(&id, false);
                 return error_reply(&id, s.worker.revision.load(Ordering::SeqCst), e);
@@ -216,7 +265,10 @@ async fn vesivo_call(app: tauri::AppHandle, request: ProductRequest) -> Value {
         }
         return match result {
             Err(e) => error_reply(&id, revision, e),
-            Ok(data) if request.method == "model.test" => {
+            Ok(data)
+                if ["model.test", "model.codex.detect", "model.codex.inspect"]
+                    .contains(&request.method.as_str()) =>
+            {
                 json!({"requestId":id,"revision":revision,"ok":true,"data":data})
             }
             Ok(_) => {
@@ -268,6 +320,21 @@ async fn vesivo_call(app: tauri::AppHandle, request: ProductRequest) -> Value {
         }
     };
     if reply["ok"] == true {
+        if method == "data.deleteBodies" {
+            let model = s.model.clone();
+            if let Err(e) =
+                tauri::async_runtime::spawn_blocking(move || model.codex.clear_contexts())
+                    .await
+                    .unwrap_or_else(|_| {
+                        Err(NativeError::new(
+                            "storage",
+                            "本机推理临时数据清理尚未确认。",
+                        ))
+                    })
+            {
+                return error_reply(&id, s.worker.revision.load(Ordering::SeqCst), e);
+            }
+        }
         if destructive {
             let m = s.model.clone();
             if let Err(e) =
@@ -434,19 +501,25 @@ fn setup_services(app: &tauri::AppHandle) -> NativeResult<Services> {
     lifecycle::register_power_notifications(&s);
     Ok(s)
 }
-fn publish_model_metadata(worker: &worker::Worker, model: &model::ModelStore) -> NativeResult<()> {
-    let fingerprint = model.fingerprint()?;
-    let metadata = fingerprint
-        .map(|f| json!({"fingerprint":f,"keyConfigured":true}))
-        .unwrap_or(Value::Null);
-    let reply = worker.internal("native.modelChanged", json!({"model":metadata}), None)?;
-    if reply["ok"] != true {
-        return Err(NativeError::new(
-            "process",
-            "模型配置已处理，但代理状态同步尚未完成。",
-        ));
+fn publish_model_metadata(worker: &worker::Worker, _model: &model::ModelStore) -> NativeResult<()> {
+    worker.sync_model_metadata()
+}
+fn model_metadata_changed(before: &Value, after: &Value) -> bool {
+    before != after
+}
+
+#[cfg(test)]
+mod codex_publication_tests {
+    use super::*;
+    #[test]
+    fn file_detection_and_inactive_inspection_do_not_revoke_an_api_model() {
+        let api = json!({"fingerprint":"f".repeat(64),"ready":true,"protocol":"openai-chat-completions","hardOutputTokenLimit":true,"requiresReportedUsage":false});
+        assert!(!model_metadata_changed(&api, &api));
+        let mut unavailable = api.clone();
+        unavailable["ready"] = json!(false);
+        assert!(model_metadata_changed(&api, &unavailable));
+        assert!(model_metadata_changed(&api, &Value::Null));
     }
-    Ok(())
 }
 
 pub fn run() {

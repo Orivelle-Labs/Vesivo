@@ -177,6 +177,21 @@ struct Cancel {
     cancelled: AtomicBool,
     notify: Notify,
 }
+struct ActiveCall<'a> {
+    calls: &'a ModelCalls,
+    id: String,
+    cancel: Arc<Cancel>,
+}
+impl Drop for ActiveCall<'_> {
+    fn drop(&mut self) {
+        self.cancel.cancel();
+        self.calls
+            .active
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(&self.id);
+    }
+}
 impl Cancel {
     fn cancel(&self) {
         self.cancelled.store(true, Ordering::SeqCst);
@@ -210,6 +225,7 @@ impl ModelStore {
         }
     }
     pub fn cancel_all(&self) {
+        self.codex.cancel();
         self.calls.generation.fetch_add(1, Ordering::SeqCst);
         for c in self
             .calls
@@ -248,6 +264,11 @@ impl ModelStore {
             }
             calls.insert(r.call_id.clone(), cancel.clone());
         }
+        let _registration = ActiveCall {
+            calls: &self.calls,
+            id: r.call_id.clone(),
+            cancel: cancel.clone(),
+        };
         // A cancellation can arrive while this call is waiting to register.
         if self
             .calls
@@ -259,7 +280,11 @@ impl ModelStore {
         {
             cancel.cancel();
         }
-        let result = tokio::select! {biased;_ = cancel.notify.notified()=>Err(cancelled()),v = tokio::time::timeout(Duration::from_millis(r.timeout_ms),self.infer_inner(&r,&current,&cancel))=>v.unwrap_or_else(|_|Err(NativeError::new("network","模型请求超时，任务已保留，未自动重试。")))};
+        let result = if self.active_protocol()? == "codex-app-server" {
+            self.infer_codex(&r, &current, &cancel.cancelled).await
+        } else {
+            tokio::select! {biased;_ = cancel.notify.notified()=>Err(cancelled()),v = tokio::time::timeout(Duration::from_millis(r.timeout_ms),self.infer_inner(&r,&current,&cancel))=>v.unwrap_or_else(|_|Err(NativeError::new("network","模型请求超时，任务已保留，未自动重试。")))}
+        };
         self.calls
             .active
             .lock()
@@ -272,6 +297,58 @@ impl ModelStore {
             return Err(cancelled());
         }
         result
+    }
+    pub(crate) async fn infer_codex(
+        &self,
+        r: &ModelRequest,
+        current: &impl Fn() -> bool,
+        cancelled: &AtomicBool,
+    ) -> NativeResult<Value> {
+        self.codex.ensure_healthy()?;
+        if self.internal_metadata()?["ready"] != true
+            || self.fingerprint()?.as_deref() != Some(r.model_fingerprint.as_str())
+        {
+            return Err(NativeError::new(
+                "auth",
+                "本机 Codex 尚未完成本次启动的核对，请先在设置中重新核对并保存。",
+            ));
+        }
+        let saved = self.saved_codex()?.ok_or_else(invalid)?;
+        let runtime = self.codex.clone();
+        let stop = runtime.job();
+        struct StopOnDrop(Arc<AtomicBool>);
+        impl Drop for StopOnDrop {
+            fn drop(&mut self) {
+                self.0.store(true, Ordering::SeqCst);
+            }
+        }
+        let guard = StopOnDrop(stop.clone());
+        let owned = r.clone();
+        let process_stop = stop.clone();
+        let mut handle =
+            tokio::task::spawn_blocking(move || runtime.run(&saved, &owned, process_stop));
+        let mut aborted = false;
+        let result = loop {
+            tokio::select! {
+                result=&mut handle=>break result.unwrap_or_else(|_|Err(NativeError::new("process","本机 Codex 操作中断，计划未执行。"))),
+                _=tokio::time::sleep(Duration::from_millis(20))=>{
+                    if cancelled.load(Ordering::SeqCst) || !current() || self.fingerprint()?.as_deref()!=Some(r.model_fingerprint.as_str()) {aborted=true;stop.store(true,Ordering::SeqCst);}
+                }
+            }
+        };
+        drop(guard);
+        if result
+            .as_ref()
+            .is_err_and(|e| ["conflict", "auth", "unsupported"].contains(&e.kind))
+        {
+            self.invalidate_codex_configuration()?;
+        }
+        if aborted {
+            return Err(self::cancelled());
+        }
+        // This is the native result-acceptance point after the blocking job.
+        // Runtime.run may have returned before a different job was quarantined.
+        self.codex.accept(|| result)
     }
     async fn infer_inner(
         &self,
@@ -437,14 +514,53 @@ pub fn normalize_response(r: &ModelRequest, payload: &Value) -> NativeResult<Val
             }
         }
     }
+    validate_usage(&usage)?;
     Ok(
         json!({"callId":r.call_id,"ok":true,"modelFingerprint":r.model_fingerprint,"message":Message{role:"assistant".into(),content,tool_calls:normalized,tool_call_id:None},"usage":usage}),
     )
+}
+pub(crate) fn validate_usage(usage: &Value) -> NativeResult<()> {
+    if let Some(total) = usage["totalTokens"].as_u64() {
+        let prompt = usage["promptTokens"].as_u64();
+        let completion = usage["completionTokens"].as_u64();
+        if prompt.is_some_and(|n| n > total)
+            || completion.is_some_and(|n| n > total)
+            || prompt
+                .zip(completion)
+                .is_some_and(|(p, c)| p.saturating_add(c) > total)
+        {
+            return Err(invalid());
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn contradictory_usage_never_releases_a_plan_and_conservative_totals_are_valid() {
+        let (dir, store) = store("https://fixture.example/v1");
+        let request = request(&store);
+        let mut response: Value = serde_json::from_str(TOOL).unwrap();
+        for usage in [
+            json!({"prompt_tokens":10000,"completion_tokens":5000,"total_tokens":0}),
+            json!({"prompt_tokens":10,"total_tokens":9}),
+            json!({"completion_tokens":10,"total_tokens":9}),
+        ] {
+            response["usage"] = usage;
+            assert_eq!(
+                normalize_response(&request, &response).unwrap_err().kind,
+                "protocol"
+            );
+        }
+        response["usage"] = json!({"prompt_tokens":10,"completion_tokens":4,"total_tokens":20});
+        assert!(normalize_response(&request, &response).is_ok());
+        response["usage"] = json!({});
+        assert!(normalize_response(&request, &response).is_ok());
+        drop(store);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
     use crate::{model::Vault, protocol::ModelSave};
     use std::{
         io::{Read, Write},

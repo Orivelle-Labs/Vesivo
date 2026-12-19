@@ -9,7 +9,8 @@ const user=x=>typeof x==='string'&&/^ou_[A-Za-z0-9_-]+$/.test(x);
 const time=x=>typeof x==='string'&&/^\d{4}-\d\d-\d\dT\d\d:\d\d(?::\d\d(?:\.\d{1,3})?)?(?:Z|[+-]\d\d:\d\d)$/.test(x)&&Number.isFinite(Date.parse(x));
 const range=(start,end)=>time(start)&&time(end)&&Date.parse(end)>Date.parse(start)&&Date.parse(end)-Date.parse(start)<=31*86400000;
 const zone=x=>{try{return typeof x==='string'&&x.length<=80&&!!new Intl.DateTimeFormat('en',{timeZone:x});}catch{return false;}};
-export function validDocumentSource(id,url){try{const u=new URL(url);return token(id)&&u.protocol==='https:'&&(u.hostname==='feishu.cn'||u.hostname.endsWith('.feishu.cn'))&&!u.username&&!u.password&&!u.port&&!u.search&&!u.hash&&u.pathname===`/docx/${id}`;}catch{return false;}}
+export function wikiSourceNode(url){try{const u=new URL(url);const match=u.pathname.match(/^\/wiki\/([A-Za-z0-9_-]{8,128})$/);return typeof url==='string'&&u.href===url&&u.protocol==='https:'&&(u.hostname==='feishu.cn'||u.hostname.endsWith('.feishu.cn'))&&!u.username&&!u.password&&!u.port&&!u.search&&!u.hash&&match?match[1]:null;}catch{return null;}}
+export function validDocumentSource(id,url){try{const u=new URL(url);return token(id)&&u.protocol==='https:'&&(u.hostname==='feishu.cn'||u.hostname.endsWith('.feishu.cn'))&&!u.username&&!u.password&&!u.port&&!u.search&&!u.hash&&(u.pathname===`/docx/${id}`||wikiSourceNode(url)!==null);}catch{return false;}}
 
 /** Pinned raw CLI adapters only. No shortcut enrichment, auto-pagination or bot fallback. */
 export class AgentFeishuCli {
@@ -19,25 +20,45 @@ export class AgentFeishuCli {
   const args=['api',method,path,'--as','user','--format','json'];if(params)args.push('--params',JSON.stringify(params));if(body)args.push('--data','-');
   try{return parseEnvelope(await this.runner({binaryPath:this.binaryPath,args,input:body?JSON.stringify(body):undefined,env:cliEnvironment(this.configDir),cwd:this.configDir,timeoutMs:20000,maxOutputBytes:256*1024,signal}),{write});}catch{return fail(write?'unknown':'process',{resultUnknown:write});}
  }
+ async resolveWiki({sourceUrl,signal,assertAuthorized=()=>{}}={}){
+  const nodeToken=wikiSourceNode(sourceUrl);if(!nodeToken)return fail();
+  if(signal?.aborted)return fail('process');assertAuthorized();
+  const r=await this.#call('GET','/open-apis/wiki/v2/spaces/get_node',{params:{token:nodeToken},signal});
+  if(signal?.aborted)return fail('process');assertAuthorized();if(!r.ok)return r;
+  const n=r.data.node;if(!n||n.node_token!==nodeToken||!['origin','shortcut'].includes(n.node_type)||!token(n.obj_token)||typeof n.title!=='string'||n.title.length>1000||typeof n.obj_type!=='string')return fail('protocol');
+  if(n.obj_type!=='docx')return fail('unsupported');
+  return ok({documentId:n.obj_token,sourceUrl,sourceType:'wiki',nodeToken,title:n.title});
+ }
  async readDocument({documentId,sourceUrl,signal,assertAuthorized=()=>{}}={}){
   if(!validDocumentSource(documentId,sourceUrl))return fail();
+  if(wikiSourceNode(sourceUrl)!==null){const resolution=await this.resolveWiki({sourceUrl,signal,assertAuthorized});if(!resolution.ok)return resolution;if(resolution.data.documentId!==documentId)return fail('permission');}
   assertAuthorized();
   const meta=await this.#call('GET',`/open-apis/docx/v1/documents/${documentId}`,{signal});if(!meta.ok)return meta;
   if(signal?.aborted)return fail('process');
   assertAuthorized();
   const d=meta.data.document;if(d?.document_id!==documentId||typeof d.title!=='string'||d.title.length>1000)return fail('protocol');
   const r=await this.#call('GET',`/open-apis/docx/v1/documents/${documentId}/raw_content`,{signal});if(!r.ok)return r;
+  if(signal?.aborted)return fail('process');assertAuthorized();
   if(typeof r.data.content!=='string'||r.data.content.length>24000)return fail('unsupported');
   return ok({documentId,title:d.title,content:r.data.content,sourceUrl,revision:typeof d.revision_id==='number'?d.revision_id:null});
  }
  async getCalendar({calendarId,signal}={}){
   if(!calendar(calendarId))return fail();const r=await this.#call('GET',`/open-apis/calendar/v4/calendars/${encodeURIComponent(calendarId)}`,{signal});if(!r.ok)return r;
-  const c=r.data.calendar;if(c?.calendar_id!==calendarId||!['primary','shared'].includes(c.type)||!['owner','writer'].includes(c.role))return fail('permission');return ok({calendarId,type:c.type,role:c.role});
+  const c=r.data;if(c?.calendar_id!==calendarId||typeof c.type!=='string'||typeof c.role!=='string')return fail('protocol');
+  if(!['primary','shared'].includes(c.type)||!['owner','writer'].includes(c.role))return fail('permission');return ok({calendarId,type:c.type,role:c.role});
  }
- async freeBusy({userId,startTime,endTime,signal}={}){
+ async freeBusy({userId,startTime,endTime,signal,verifiedOwnerPrimary=false}={}){
   if(!user(userId)||!range(startTime,endTime))return fail();
   const r=await this.#call('POST','/open-apis/calendar/v4/freebusy/batch',{params:{user_id_type:'open_id'},body:{time_min:startTime,time_max:endTime,user_ids:[userId],need_rsvp_status:false},signal});if(!r.ok)return r;
-  const lists=r.data.freebusy_lists;if(!Array.isArray(lists)||lists.length!==1||lists[0]?.user_id!==userId||!Array.isArray(lists[0].freebusy_items))return fail('protocol');
+  const lists=r.data.freebusy_lists,keys=Object.keys(r.data);
+  // Only the host's freshly verified owner-primary path may interpret these
+  // exact empty successes. Ordinary callers still require an explicit owner row.
+  if(verifiedOwnerPrimary===true){
+   const row=Array.isArray(lists)&&lists.length===1?lists[0]:null;
+   const omittedItems=row&&typeof row==='object'&&!Array.isArray(row)&&Object.keys(row).length===1&&row.user_id===userId;
+   if(keys.length===0||keys.length===1&&keys[0]==='freebusy_lists'&&Array.isArray(lists)&&(lists.length===0||omittedItems))return ok({userId,busy:[],startTime,endTime,source:'empty_success',scope:'owner_primary_availability_only'});
+  }
+  if(!Array.isArray(lists)||lists.length!==1||lists[0]?.user_id!==userId||!Array.isArray(lists[0].freebusy_items))return fail('protocol');
   const busy=[];for(const x of lists[0].freebusy_items){if(!range(x.start_time,x.end_time))return fail('protocol');busy.push({startTime:x.start_time,endTime:x.end_time});}if(busy.length>500)return fail('unsupported');return ok({userId,busy,startTime,endTime});
  }
  async createEvent({calendarId,summary,startTime,endTime,timeZone,idempotencyKey,signal}={}){

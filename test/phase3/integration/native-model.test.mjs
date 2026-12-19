@@ -1,7 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { NativeModel } from '../../../src/client/native-model.mjs';
+import { NativeModel,modelReady } from '../../../src/client/native-model.mjs';
 const req=()=>({callId:'call-fixture',taskId:'task-fixture',accountKey:'fixture',chatId:'oc_fixture',policyId:'policy-fixture',policyVersion:1,modelFingerprint:'fixture-model',messages:[{role:'user',content:'synthetic task'}],tools:[],maxOutputTokens:100,timeoutMs:1000});
+test('provider readiness does not invent a Codex API key or ignore an explicit blocked state',()=>{
+ assert.equal(modelReady({keyConfigured:true}),true);
+ assert.equal(modelReady({protocol:'openai-chat-completions',ready:false,keyConfigured:true}),false);
+ assert.equal(modelReady({protocol:'codex-app-server',keyConfigured:true}),false);
+ assert.equal(modelReady({protocol:'codex-app-server',ready:true}),true);
+ assert.equal(modelReady({protocol:'codex-app-server',ready:false}),false);
+});
 test('private model bridge delivers only matching configured results and ignores late/foreign replies',async()=>{
  const events=[];const bridge=new NativeModel(x=>events.push(x));const r=req();const done=bridge.complete(r);
  assert.equal(events[0].event,'model');assert.equal('apiKey' in events[0].request,false);

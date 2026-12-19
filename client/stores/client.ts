@@ -5,6 +5,7 @@ import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import type { ClientSnapshot, ErrorKind, MethodMap, ProductMethod, ProductReply } from '../../shared/ipc';
 import { STATE_EVENT } from '../../shared/ipc';
 import { taskActivity } from '../agent';
+import { modelDisplayLabel, modelProviderLabel, modelReady as configuredModelReady } from '../model-state';
 
 const errorMessages: Record<ErrorKind, string> = {
   validation: '请检查填写的范围和配置。',
@@ -45,6 +46,9 @@ export const useClientStore = defineStore('client', () => {
   const selectedChats = computed(() => snapshot.value?.chats.filter(chat => chat.selected) ?? []);
   const currentTasks = computed(() => (snapshot.value?.agent.tasks ?? []).filter(task => !['completed', 'cancelled'].includes(task.status)));
   const pendingApprovals = computed(() => (snapshot.value?.agent.approvals ?? []).filter(approval => approval.status === 'pending' && approval.expiresAtMs > now.value));
+  const modelReady = computed(() => configuredModelReady(snapshot.value?.model));
+  const modelLabel = computed(() => modelDisplayLabel(snapshot.value?.model));
+  const modelProvider = computed(() => modelProviderLabel(snapshot.value?.model));
   const connectionLabel = computed(() => {
     const c = snapshot.value?.connection;
     if (!c) return nativeAvailable.value ? '正在读取本机状态' : '需要原生客户端';
@@ -79,7 +83,7 @@ export const useClientStore = defineStore('client', () => {
     if (isSnapshot(value) && (!snapshot.value || value.revision >= snapshot.value.revision)) snapshot.value = value;
   }
 
-  async function call<M extends ProductMethod>(method: M, params: MethodMap[M]): Promise<unknown | undefined> {
+  async function call<M extends ProductMethod>(method: M, params: MethodMap[M], options: { isCurrent?: () => boolean } = {}): Promise<unknown | undefined> {
     if (!nativeAvailable.value) {
       error.value = '请从 Vesivo macOS 客户端打开。浏览器中无法访问本机连接、模型密钥或数据。';
       return undefined;
@@ -87,13 +91,14 @@ export const useClientStore = defineStore('client', () => {
     const requestId = crypto.randomUUID();
     const readsOnly = ['snapshot', 'data.messages', 'data.operations', 'tasks.get', 'tasks.list', 'memory.list'].includes(method);
     const alias = snapshot.value?.connection.accountAlias;
-    const accountBound = /^(agent\.|tasks\.|memory\.|approvals\.)/.test(method);
+    const accountBound = /^(agent\.|tasks\.|memory\.|approvals\.|documents\.)/.test(method);
     pending.value = [...pending.value, method];
     error.value = null;
     try {
       const reply = await invoke<ProductReply>('vesivo_call', {
         request: { requestId, method, params, ...(!readsOnly && snapshot.value ? { expectedRevision: snapshot.value.revision } : {}) },
       });
+      if (options.isCurrent && !options.isCurrent()) return undefined;
       if (reply.requestId !== requestId) {
         error.value = errorMessages.protocol;
         return undefined;
@@ -101,7 +106,11 @@ export const useClientStore = defineStore('client', () => {
       if (accountBound && alias !== snapshot.value?.connection.accountAlias) return undefined;
       if (readsOnly && method !== 'snapshot' && snapshot.value && reply.revision < snapshot.value.revision) return undefined;
       if (!reply.ok) {
-        error.value = errorMessages[reply.error.kind] ?? errorMessages.unknown;
+        const codex = method.startsWith('model.codex.') || method === 'model.saveCodex' || method === 'model.test' && snapshot.value?.model?.protocol === 'codex-app-server';
+        error.value = method.startsWith('model.') && reply.error.kind === 'auth'
+          ? codex ? '本机 Codex 登录需要本人核对，请在 Codex 中完成后重新检查。' : '模型服务未接受当前凭据，请核对 API 设置。'
+          // Model commands return static native messages, without provider diagnostics.
+          : codex && (reply.error.kind === 'unsupported' || reply.error.kind === 'process') ? reply.error.message : errorMessages[reply.error.kind] ?? errorMessages.unknown;
         if (reply.error.kind === 'conflict') await refresh();
         return undefined;
       }
@@ -109,6 +118,7 @@ export const useClientStore = defineStore('client', () => {
       if (reply.data && typeof reply.data === 'object' && 'snapshot' in reply.data) acceptSnapshot(reply.data.snapshot);
       return reply.data;
     } catch {
+      if (options.isCurrent && !options.isCurrent()) return undefined;
       error.value = '原生服务暂时不可用，请重新读取状态或重启客户端。';
       return undefined;
     } finally {
@@ -143,5 +153,5 @@ export const useClientStore = defineStore('client', () => {
   function isPending(method: ProductMethod) { return pending.value.includes(method); }
 
   return { snapshot, nativeAvailable, initialized, pending, busy, error, notice, connectionOpen, now,
-    selectedChats, currentTasks, pendingApprovals, connectionLabel, runtimeLabel, call, refresh, initialize, dispose, notify, isPending };
+    selectedChats, currentTasks, pendingApprovals, modelReady, modelLabel, modelProvider, connectionLabel, runtimeLabel, call, refresh, initialize, dispose, notify, isPending };
 });

@@ -11,7 +11,7 @@ const router = useRouter();
 const consent = ref(false);
 const toolsConsent = ref(false);
 const toolCapabilities = ref<MethodMap['connection.authorizeTools']['capabilities']>([]);
-const toolChoices = [{ key: 'documents', label: '读取文档内容', effect: '允许读取本人可访问的文档；实际使用仍限于本人选定的资料。' }, { key: 'reply', label: '以本人身份发送与回复', effect: '获准后可在原会话发送消息，外部人员可能收到通知。' }, { key: 'calendar_read', label: '读取日历空闲', effect: '用于在指定日历内协调会议，不读取他人完整日历。' }, { key: 'calendar_create', label: '创建日程', effect: '在本人指定的日历写入事件。' }, { key: 'calendar_invite', label: '邀请参会人并通知', effect: '向明确的参会人创建邀请，可能发送通知。' }];
+const toolChoices = [{ key: 'documents', label: '读取文档内容', effect: '允许读取本人可访问的文档；实际使用仍限于本人选定的资料。' }, { key: 'wiki_nodes', label: '解析知识库节点', effect: '仅核对本人指定链接对应的文档标识，不遍历知识库或读取正文；正文读取仍需另选文档权限。' }, { key: 'reply', label: '以本人身份发送与回复', effect: '获准后可在原会话发送消息，外部人员可能收到通知。' }, { key: 'calendar_read', label: '读取日历空闲', effect: '用于在指定日历内协调会议，不读取他人完整日历。' }, { key: 'calendar_create', label: '创建日程', effect: '在本人指定的日历写入事件。' }, { key: 'calendar_invite', label: '邀请参会人并通知', effect: '向明确的参会人创建邀请，可能发送通知。' }];
 const connection = computed(() => client.snapshot?.connection);
 const preparationDone = computed(() => connection.value?.sharedStorageAccepted && connection.value.assetState === 'verified');
 const identityDone = computed(() => connection.value?.identityState === 'verified');

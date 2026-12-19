@@ -127,8 +127,23 @@ struct ModelTest {
 }
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CodexInspect {
+    pub installation_id: String,
+    pub confirm_local_access: bool,
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CodexSave {
+    pub inspection_id: String,
+    pub model: String,
+    pub accept_local_instructions: bool,
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct AgentBudget {
     max_model_calls: u32,
+    #[serde(default = "default_task_model_calls")]
+    max_task_model_calls: u32,
     max_tool_calls: u32,
     max_tokens: u64,
     max_duration_ms: u64,
@@ -154,8 +169,12 @@ struct AgentPolicy {
     attendee_ids: Vec<String>,
     budget: AgentBudget,
 }
+fn default_task_model_calls() -> u32 {
+    8
+}
 fn budget_ok(p: &AgentBudget) -> bool {
     (1..=200).contains(&p.max_model_calls)
+        && (1..=24).contains(&p.max_task_model_calls)
         && (1..=400).contains(&p.max_tool_calls)
         && (2048..=2_000_000).contains(&p.max_tokens)
         && (1000..=600000).contains(&p.max_duration_ms)
@@ -199,6 +218,24 @@ fn document_source(id: &str, source: &str) -> bool {
             && u.path() == format!("/docx/{id}")
     })
 }
+fn wiki_source(source: &str) -> bool {
+    source.len() <= 2048
+        && url::Url::parse(source).is_ok_and(|u| {
+            u.scheme() == "https"
+                && u.as_str() == source
+                && u.host_str()
+                    .is_some_and(|h| h == "feishu.cn" || h.ends_with(".feishu.cn"))
+                && u.username().is_empty()
+                && u.password().is_none()
+                && u.port().is_none()
+                && u.query().is_none()
+                && u.fragment().is_none()
+                && u.path().strip_prefix("/wiki/").is_some_and(|token| {
+                    (8..=128).contains(&token.len())
+                        && token.bytes().all(|b| b.is_ascii_alphanumeric() || b"_-".contains(&b))
+                })
+        })
+}
 fn validate_agent(method: &str, p: &Value) -> NativeResult<()> {
     match method {
         "agent.configure" => {
@@ -241,8 +278,11 @@ fn validate_agent(method: &str, p: &Value) -> NativeResult<()> {
                         .all(|s| a.document_ids.contains(s))
                     && a.document_sources.len() <= 10
                     && a.document_sources.iter().all(|(id, s)| {
-                        a.document_ids.contains(id) && s.len() <= 2048 && document_source(id, s)
+                        a.document_ids.contains(id)
+                            && s.len() <= 2048
+                            && (document_source(id, s) || wiki_source(s))
                     })
+                    && a.document_sources.values().filter(|s| wiki_source(s)).count() <= 1
                     && a.attendee_ids.len() <= 20
                     && a.attendee_ids
                         .iter()
@@ -385,6 +425,7 @@ pub fn validate_request(r: &ProductRequest) -> NativeResult<()> {
         | "connection.disconnect"
         | "data.deleteBodies"
         | "model.delete"
+        | "model.codex.detect"
         | "app.quit" => {
             decode::<Empty>(&r.params)?;
         }
@@ -400,9 +441,10 @@ pub fn validate_request(r: &ProductRequest) -> NativeResult<()> {
             fields(&r.params, &["capabilities", "confirm"])?;
             ensure(
                 r.params["confirm"] == true
-                    && ids(&r.params["capabilities"], 5, |s| {
+                    && ids(&r.params["capabilities"], 6, |s| {
                         [
                             "documents",
+                            "wiki_nodes",
                             "reply",
                             "calendar_read",
                             "calendar_create",
@@ -413,6 +455,13 @@ pub fn validate_request(r: &ProductRequest) -> NativeResult<()> {
                     && r.params["capabilities"]
                         .as_array()
                         .is_some_and(|a| !a.is_empty()),
+            )?;
+        }
+        "documents.resolveWiki" => {
+            fields(&r.params, &["sourceUrl", "confirm"])?;
+            ensure(
+                r.params["confirm"] == true
+                    && r.params["sourceUrl"].as_str().is_some_and(wiki_source),
             )?;
         }
         "chats.discover" => {
@@ -510,6 +559,18 @@ pub fn validate_request(r: &ProductRequest) -> NativeResult<()> {
             let p: ModelTest = decode(&r.params)?;
             ensure(p.confirm_cost)?;
         }
+        "model.codex.inspect" => {
+            let p: CodexInspect = decode(&r.params)?;
+            ensure(p.confirm_local_access && crate::codex::known_installation(&p.installation_id))?;
+        }
+        "model.saveCodex" => {
+            let p: CodexSave = decode(&r.params)?;
+            ensure(
+                uuid::Uuid::parse_str(&p.inspection_id).is_ok()
+                    && p.accept_local_instructions
+                    && crate::codex::valid_model(&p.model),
+            )?;
+        }
         method
             if method.starts_with("agent.")
                 || method.starts_with("tasks.")
@@ -539,6 +600,42 @@ pub fn validate_request(r: &ProductRequest) -> NativeResult<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn codex_methods_require_explicit_local_consent_and_never_accept_paths_or_argv() {
+        assert!(validate_request(&request("model.codex.detect", json!({}))).is_ok());
+        for params in [json!({"path":"/bin/sh"}), json!({"args":["--version"]})] {
+            assert!(validate_request(&request("model.codex.detect", params)).is_err());
+        }
+        assert!(
+            validate_request(&request(
+                "model.codex.inspect",
+                json!({"installationId":"chatgpt-bundled-codex","confirmLocalAccess":true})
+            ))
+            .is_ok()
+        );
+        for params in [
+            json!({"installationId":"/bin/sh","confirmLocalAccess":true}),
+            json!({"installationId":"chatgpt-bundled-codex","confirmLocalAccess":false}),
+            json!({"installationId":"chatgpt-bundled-codex","confirmLocalAccess":true,"args":[]}),
+        ] {
+            assert!(validate_request(&request("model.codex.inspect", params)).is_err());
+        }
+        let proof = uuid::Uuid::new_v4().to_string();
+        assert!(
+            validate_request(&request(
+                "model.saveCodex",
+                json!({"inspectionId":proof,"model":"gpt-model","acceptLocalInstructions":true})
+            ))
+            .is_ok()
+        );
+        assert!(
+            validate_request(&request(
+                "model.saveCodex",
+                json!({"inspectionId":proof,"model":"gpt-model","acceptLocalInstructions":false})
+            ))
+            .is_err()
+        );
+    }
     fn request(method: &str, params: Value) -> ProductRequest {
         ProductRequest {
             request_id: "test-1".into(),
@@ -546,6 +643,146 @@ mod tests {
             params,
             expected_revision: Some(1),
         }
+    }
+    fn policy_fixture() -> Value {
+        json!({"chatId":"oc_fixture","enabled":true,"expiresAtMs":1800000000000u64,"readGrantId":"grant-1","modelConsent":true,"actions":["reply","search_documents"],"documentIds":["docFixture"],"documentSources":{"docFixture":"https://fixture.feishu.cn/docx/docFixture"},"disclosureDocumentIds":["docFixture"],"calendarId":null,"attendeeIds":[],"budget":{"maxModelCalls":20,"maxToolCalls":40,"maxTokens":20000,"maxDurationMs":120000,"maxWrites":6,"maxFollowUps":2,"followUpCooldownMs":60000,"activeHoursStart":0,"activeHoursEnd":24}})
+    }
+    #[test]
+    fn task_model_budget_is_optional_bounded_and_keeps_other_fields_required() {
+        let legacy = policy_fixture()["budget"].clone();
+        assert_eq!(decode::<AgentBudget>(&legacy).unwrap().max_task_model_calls, 8);
+        let requests = |budget: Value| {
+            let mut policy = policy_fixture();
+            policy["budget"] = budget.clone();
+            [
+                request("agent.budget.save", json!({"budget":budget})),
+                request("agent.policy.save", policy),
+            ]
+        };
+        for mut r in requests(legacy.clone()) {
+            assert!(validate_request(&r).is_ok(), "legacy {}", r.method);
+            r.expected_revision = None;
+            assert!(validate_request(&r).is_err(), "CAS {}", r.method);
+        }
+        for limit in [1, 8, 24] {
+            let mut budget = legacy.clone();
+            budget["maxTaskModelCalls"] = json!(limit);
+            for r in requests(budget) {
+                assert!(validate_request(&r).is_ok(), "limit {limit}: {}", r.method);
+            }
+        }
+        for value in [
+            json!(null),
+            json!(0),
+            json!(25),
+            json!(-1),
+            json!(1.5),
+            json!("8"),
+            json!(true),
+            json!([]),
+            json!({}),
+        ] {
+            let mut budget = legacy.clone();
+            budget["maxTaskModelCalls"] = value.clone();
+            for r in requests(budget) {
+                assert!(validate_request(&r).is_err(), "invalid {value}: {}", r.method);
+            }
+        }
+        for key in legacy.as_object().unwrap().keys() {
+            let mut budget = legacy.clone();
+            budget["maxTaskModelCalls"] = json!(8);
+            budget.as_object_mut().unwrap().remove(key);
+            for r in requests(budget) {
+                assert!(validate_request(&r).is_err(), "missing {key}: {}", r.method);
+            }
+        }
+        let mut unknown = legacy;
+        unknown["maxTaskModelCallsExtra"] = json!(8);
+        for r in requests(unknown) {
+            assert!(validate_request(&r).is_err(), "unknown field: {}", r.method);
+        }
+    }
+    #[test]
+    fn wiki_resolution_requires_canonical_owner_source_consent_and_cas() {
+        for source in [
+            "https://feishu.cn/wiki/WikiNode1".to_owned(),
+            "https://fixture.feishu.cn/wiki/WikiNode1".to_owned(),
+            format!("https://fixture.feishu.cn/wiki/{}", "A".repeat(128)),
+        ] {
+            let mut r = request("documents.resolveWiki", json!({"sourceUrl":source,"confirm":true}));
+            assert!(validate_request(&r).is_ok(), "{source}");
+            r.expected_revision = None;
+            assert!(validate_request(&r).is_err());
+        }
+        for source in [
+            "http://fixture.feishu.cn/wiki/WikiNode1",
+            "https://fixture.feishu.cn.evil.test/wiki/WikiNode1",
+            "https://evilfeishu.cn/wiki/WikiNode1",
+            "https://user:pass@fixture.feishu.cn/wiki/WikiNode1",
+            "https://@fixture.feishu.cn/wiki/WikiNode1",
+            "https://fixture.feishu.cn:443/wiki/WikiNode1",
+            "https://fixture.feishu.cn:444/wiki/WikiNode1",
+            "https://fixture.feishu.cn/wiki/WikiNode1?from=other",
+            "https://fixture.feishu.cn/wiki/WikiNode1#fragment",
+            "https://fixture.feishu.cn/docx/docFixture",
+            "https://fixture.feishu.cn/wiki/short",
+            "https://fixture.feishu.cn/wiki/WikiNode1/child",
+            "https://fixture.feishu.cn/wiki/WikiNode1/",
+            "https://fixture.feishu.cn/wiki/%57ikiNode1",
+            "https://fixture.feishu.cn/other/../wiki/WikiNode1",
+            "HTTPS://fixture.feishu.cn/wiki/WikiNode1",
+            "https://FIXTURE.feishu.cn/wiki/WikiNode1",
+            " https://fixture.feishu.cn/wiki/WikiNode1",
+            "https://fixture.feishu.cn/wiki/WikiNode1\n",
+        ] {
+            assert!(validate_request(&request("documents.resolveWiki", json!({"sourceUrl":source,"confirm":true}))).is_err(), "{source}");
+        }
+        assert!(validate_request(&request("documents.resolveWiki", json!({"sourceUrl":format!("https://fixture.feishu.cn/wiki/{}", "A".repeat(129)),"confirm":true}))).is_err());
+        for params in [
+            json!({"sourceUrl":"https://fixture.feishu.cn/wiki/WikiNode1","confirm":false}),
+            json!({"sourceUrl":"https://fixture.feishu.cn/wiki/WikiNode1","confirm":"true"}),
+            json!({"sourceUrl":"https://fixture.feishu.cn/wiki/WikiNode1"}),
+            json!({"sourceUrl":null,"confirm":true}),
+            json!({"sourceUrl":"https://fixture.feishu.cn/wiki/WikiNode1","confirm":true,"token":"another"}),
+            json!({"sourceUrl":"https://fixture.feishu.cn/wiki/WikiNode1","confirm":true,"url":"https://evil.test"}),
+        ] {
+            assert!(validate_request(&request("documents.resolveWiki", params)).is_err());
+        }
+        assert!(validate_request(&request("documents.resolveAny", json!({"sourceUrl":"https://fixture.feishu.cn/wiki/WikiNode1","confirm":true}))).is_err());
+    }
+    #[test]
+    fn wiki_policy_keeps_docx_ids_and_allows_only_one_wiki_among_ten_sources() {
+        let mut policy = policy_fixture();
+        policy["documentSources"]["docFixture"] = json!("https://fixture.feishu.cn/wiki/WikiNode1");
+        assert!(validate_request(&request("agent.policy.save", policy.clone())).is_ok());
+        let mut two = policy.clone();
+        two["documentIds"].as_array_mut().unwrap().push(json!("docOther2"));
+        two["documentSources"]["docOther2"] = json!("https://fixture.feishu.cn/wiki/WikiNode2");
+        assert!(validate_request(&request("agent.policy.save", two)).is_err());
+        for source in [
+            "https://fixture.feishu.cn/wiki/WikiNode1?hidden=1",
+            "https://fixture.feishu.cn.evil.test/wiki/WikiNode1",
+            "https://fixture.feishu.cn:443/wiki/WikiNode1",
+        ] {
+            let mut bad = policy.clone();
+            bad["documentSources"]["docFixture"] = json!(source);
+            assert!(validate_request(&request("agent.policy.save", bad)).is_err());
+        }
+        let ids = (0..10).map(|n| format!("docFixture{n}")).collect::<Vec<_>>();
+        policy["documentIds"] = json!(ids);
+        policy["disclosureDocumentIds"] = json!([]);
+        policy["documentSources"] = json!({});
+        for (n, id) in ids.iter().enumerate() {
+            policy["documentSources"][id] = if n == 0 {
+                json!("https://fixture.feishu.cn/wiki/WikiNode1")
+            } else {
+                json!(format!("https://fixture.feishu.cn/docx/{id}"))
+            };
+        }
+        assert!(validate_request(&request("agent.policy.save", policy.clone())).is_ok());
+        policy["documentIds"].as_array_mut().unwrap().push(json!("docFixture10"));
+        policy["documentSources"]["docFixture10"] = json!("https://fixture.feishu.cn/docx/docFixture10");
+        assert!(validate_request(&request("agent.policy.save", policy)).is_err());
     }
     #[test]
     fn rejects_arbitrary_commands_and_internal_capabilities() {
@@ -585,7 +822,7 @@ mod tests {
     }
     #[test]
     fn phase_three_policy_requires_bounded_budget_and_exact_owner_document_sources() {
-        let policy = json!({"chatId":"oc_fixture","enabled":true,"expiresAtMs":1800000000000u64,"readGrantId":"grant-1","modelConsent":true,"actions":["reply","search_documents"],"documentIds":["docFixture"],"documentSources":{"docFixture":"https://fixture.feishu.cn/docx/docFixture"},"disclosureDocumentIds":["docFixture"],"calendarId":null,"attendeeIds":[],"budget":{"maxModelCalls":20,"maxToolCalls":40,"maxTokens":20000,"maxDurationMs":120000,"maxWrites":6,"maxFollowUps":2,"followUpCooldownMs":60000,"activeHoursStart":0,"activeHoursEnd":24}});
+        let policy = policy_fixture();
         assert!(validate_request(&request("agent.policy.save", policy.clone())).is_ok());
         for source in [
             "https://fixture.feishu.cn.evil.example/docx/docFixture",
@@ -638,12 +875,20 @@ mod tests {
             ))
             .is_ok()
         );
+        for capabilities in [
+            json!(["wiki_nodes"]),
+            json!(["documents","wiki_nodes","reply","calendar_read","calendar_create","calendar_invite"]),
+        ] {
+            assert!(validate_request(&request("connection.authorizeTools", json!({"capabilities":capabilities,"confirm":true}))).is_ok());
+        }
         for p in [
             json!({"capabilities":[],"confirm":true}),
             json!({"capabilities":["documents","documents"],"confirm":true}),
             json!({"capabilities":["documents"],"confirm":false}),
             json!({"capabilities":["admin"],"confirm":true}),
             json!({"capabilities":["documents"],"confirm":true,"scopes":["*"]}),
+            json!({"capabilities":["wiki_nodes","wiki_nodes"],"confirm":true}),
+            json!({"capabilities":["documents","wiki_nodes","reply","calendar_read","calendar_create","calendar_invite","admin"],"confirm":true}),
         ] {
             assert!(validate_request(&request("connection.authorizeTools", p)).is_err());
         }

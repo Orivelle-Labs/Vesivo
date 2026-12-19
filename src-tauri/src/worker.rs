@@ -211,6 +211,7 @@ pub struct Worker {
     stopped: AtomicBool,
     credential_context: Mutex<(Option<String>, bool, u64)>,
     model_context: Mutex<Value>,
+    model_metadata: Mutex<Value>,
     model_jobs: AtomicUsize,
     model: Arc<ModelStore>,
 }
@@ -280,6 +281,7 @@ impl Worker {
             stopped: AtomicBool::new(false),
             credential_context: Mutex::new((None, false, 0)),
             model_context: Mutex::new(Value::Null),
+            model_metadata: Mutex::new(Value::Null),
             model_jobs: AtomicUsize::new(0),
             model: credential_store.clone(),
         });
@@ -547,7 +549,7 @@ impl Worker {
             let Some(worker) = worker.upgrade() else {
                 return;
             };
-            let result = match tokio::runtime::Builder::new_current_thread()
+            let mut result = match tokio::runtime::Builder::new_current_thread()
                 .enable_all()
                 .build()
             {
@@ -557,6 +559,13 @@ impl Worker {
                 })),
                 Err(_) => Err(NativeError::new("process", "本机模型执行器不可用。")),
             };
+            // This thread is independent of the JSONL reader. Publish readiness
+            // loss before delivering any result, and compare with the last value
+            // actually injected into Node so an old call cannot republish a newer
+            // configuration and cancel its newly started work.
+            if let Err(error) = worker.sync_model_metadata() {
+                result = Err(error);
+            }
             worker.model_jobs.fetch_sub(1, Ordering::SeqCst);
             worker.model_reply(&id, result);
         });
@@ -625,7 +634,9 @@ impl Worker {
         })
     }
     pub fn stop(&self) {
+        self.stopped.store(true, Ordering::SeqCst);
         self.model.cancel_all();
+        let _ = self.model.codex.clear_contexts();
         if let Some(mut child) = self.child.lock().unwrap_or_else(|e| e.into_inner()).take() {
             self.stopped.store(true, Ordering::SeqCst);
             self.pending
@@ -659,6 +670,37 @@ impl Worker {
             }
             self.stopped.store(true, Ordering::SeqCst);
         }
+    }
+    pub fn sync_model_metadata(&self) -> NativeResult<()> {
+        let mut injected = self
+            .model_metadata
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let metadata = match self.model.internal_metadata() {
+            Ok(metadata) => metadata,
+            Err(error) => {
+                if !injected.is_null() {
+                    let reply =
+                        self.internal("native.modelChanged", json!({"model":null}), None)?;
+                    if reply["ok"] == true {
+                        *injected = Value::Null;
+                    }
+                }
+                return Err(error);
+            }
+        };
+        if *injected == metadata {
+            return Ok(());
+        }
+        let reply = self.internal("native.modelChanged", json!({"model":metadata}), None)?;
+        if reply["ok"] != true {
+            return Err(NativeError::new(
+                "process",
+                "原生模型状态同步尚未完成，代理活动已停止。",
+            ));
+        }
+        *injected = metadata;
+        Ok(())
     }
 }
 impl Drop for Worker {
@@ -749,6 +791,7 @@ mod tests {
             stopped: AtomicBool::new(false),
             credential_context: Mutex::new((None, false, 0)),
             model_context: Mutex::new(Value::Null),
+            model_metadata: Mutex::new(Value::Null),
             model_jobs: AtomicUsize::new(0),
             model,
         };

@@ -1,0 +1,54 @@
+{
+  "schemaVersion": 1,
+  "phase": 3,
+  "checkedAt": "2026-11-23T11:42:31.419Z",
+  "sourceHead": "acac6904619b2b5fd04fc811ff9216c62a45eab2",
+  "productSourceCommit": "1f7f04e",
+  "sourceTree": {
+    "tests": 258,
+    "passed": 258,
+    "failed": 0,
+    "cancelled": 0,
+    "skipped": 0,
+    "legacyTests": 154,
+    "newTests": 104,
+    "evidenceType": "offline"
+  },
+  "rust": {
+    "tests": 26,
+    "passed": 26,
+    "failed": 0,
+    "evidenceTypes": [
+      "offline",
+      "local_service"
+    ],
+    "actualKeychain": false,
+    "actualModel": false
+  },
+  "production": {
+    "frontendTypecheck": true,
+    "frontendBuild": true,
+    "lockedOfflineRelease": true,
+    "formalSigning": false,
+    "notarization": false,
+    "developmentServer": false
+  },
+  "bundledWorker": {
+    "tests": 3,
+    "passed": 3,
+    "source": "actual_bundled_node_and_worker",
+    "systemOnlyPath": true,
+    "evidenceType": "offline"
+  },
+  "historicalGates": {
+    "phase1": true,
+    "phase2": true,
+    "meaning": "Frozen historical records only; no inherited live permission"
+  },
+  "actualCalls": {
+    "feishu": 0,
+    "model": 0,
+    "modelKeychainMutations": 0
+  },
+  "logPolicy": "Raw build/test logs remain private and contain synthetic fixtures only"
+}

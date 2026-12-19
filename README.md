@@ -2,9 +2,15 @@
 
 **连接你的数字世界。**
 
-个人 AI 智能代理。首发 Apple Silicon / macOS 15+，采用 Tauri 2 原生客户端、Vue 界面及随包运行组件。第二阶段提供图形连接、会话与动作许可、有限只读、用户自配模型、本机数据管理和菜单栏常驻；自主执行、任务与长期记忆留在第三阶段。
+个人 AI 智能代理。首发 Apple Silicon / macOS 15+，采用 Tauri 2 原生客户端、Vue界面及随包运行组件。第三阶段已实现任务、记忆、受托策略、持续调度、模型工具循环、接管与恢复；第三阶段已完成并显式合并develop。三个真实业务场景通过，真实睡眠唤醒经本人明确调整为非阻塞暂缓项，仍未运行。
 
-客户端构建与使用见[开发说明](docs/phase2/development.md)，运行边界见[运行架构](docs/phase2/adr-001-runtime.md)，产物、实现与阶段边界见[第二阶段交接](docs/phase2/final-handoff.md)。实际结果与条件性缺口分别见[验收记录](docs/phase2/acceptance.md)和[验收总表](evidence/phase2/acceptance.json)；不把本机模型替身写成真实远程模型通过，也不把既有本人授权恢复写成全新用户开通。
+当前结果见[2026-11-24记录](docs/phase3/real-preparation-20261124.md)：原私聊跟进一次后依据真实回执完成；唯一授权文档正文交回模型后，原私聊有来源回复已严格回查；原群实际选时后，唯一会议、既定邀请及结果消息均已核验，A/C由本人GUI确认收尾。会议为11月25日19:00–19:30 Asia/Shanghai，邀请仍待对方回应。最终应用全局暂停、代理关闭，63418未知用量冻结保留。
+
+本机Codex接入使用兼容的既有ChatGPT登录并选择模型，无需API Key；保留原API模式，必要上下文仍会发送到所选服务。当前仅支持已审阅的固定官方安装/版本，已真实验证动态工具、平台结果回模型及三场景；兼容边界见[ADR](docs/phase3/adr-002-local-codex.md)。当前包来源7640951，Node540/540，Rust80通过/1原忽略（同源码历史来源），包内worker子集3/3不累加。
+
+构建使用见[开发说明](docs/phase3/development.md)，授权与消耗见[真实验收计划](docs/phase3/real-acceptance-plan.md)，产物及剩余项见[当前交接](docs/phase3/local-codex-handoff.md)。历史切片[前七次Codex记录](docs/phase3/codex-limited-acceptance.md)和[API历史交接](docs/phase3/handoff.md)只代表各自截点。最终完成条件及实际合并见[逐项审计](docs/phase3/completion-audit.md)；实现no-ff合并SHA为`3205b1484812e51b7743d35ccb6ad70b0d56577b`，未合main、推送或发布。
+
+第二阶段历史构建说明见[开发说明](docs/phase2/development.md)，运行边界见[运行架构](docs/phase2/adr-001-runtime.md)，产物、实现与阶段边界见[第二阶段交接](docs/phase2/final-handoff.md)。原阶段结果与条件性缺口分别见[验收记录](docs/phase2/acceptance.md)和[验收总表](evidence/phase2/acceptance.json)，保持原样；其历史许可不延续到第三阶段。
 
 第一阶段真实接入28/28、原阶段工程90/90及独立审查通过；R15修复后离线基线为91/91，详见[一期最终交接](docs/phase1/final-handoff.md)及[完成后复核](docs/phase1/post-completion-review.md)。一期许可均已结束，本轮真实动作另获许可并独立计数。
 
@@ -17,4 +23,4 @@
 - [一期对客户端阶段的交接](docs/phase1/handoff.md)
 - [设计定稿](design/approved/README.md)
 
-最终 `.app` 自带固定 Node 24.18.0、飞书 CLI 1.0.100、产品 worker 和前端资产，不依赖用户的 Node、CLI、npm、源码目录或 Vite。签名、公证与面向普通用户的分发验证属于第四阶段。
+最终 `.app` 自带固定 Node 24.18.0、飞书 CLI 1.0.100、产品 worker 和前端资产，不依赖用户的 Node、飞书CLI、npm、源码目录或 Vite。可选本机Codex模式使用已经安装且兼容的官方Codex。签名、公证与面向普通用户的分发验证属于第四阶段。

@@ -15,7 +15,7 @@ const fields = computed(() => approvalFields(props.approval, chatName, client.sn
 const current = computed(() => client.snapshot?.agent.approvals.find(a => a.approvalId === props.approval.approvalId));
 const canDecide = computed(() => current.value?.status === 'pending' && current.value.expiresAtMs > now.value && current.value.digest === props.approval.digest && current.value.policyVersion === props.approval.policyVersion);
 const source = computed(() => client.snapshot?.agent.tasks.find(task => task.taskId === props.approval.taskId)?.source);
-watch(() => [props.approval.approvalId, props.approval.digest, props.approval.policyVersion, props.approval.chatId], () => { reviewed.value = false; });
+watch([() => props.approval.approvalId, () => props.approval.digest, () => props.approval.policyVersion, () => props.approval.chatId], () => { reviewed.value = false; });
 watch(() => client.snapshot?.connection.accountAlias, () => { open.value = false; reviewed.value = false; });
 async function decide(decision: 'approve' | 'reject') {
   if (!canDecide.value || (decision === 'approve' && !reviewed.value)) return;

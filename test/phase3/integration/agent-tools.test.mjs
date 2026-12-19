@@ -77,3 +77,17 @@ test('body-deleted calendar receipts retain only digest and routing dimensions f
  const {adapter,counts}=calendarAdapter();const f=fixture(t,adapter);await f.tools.calendar_create(calendarArgs,f.ctx);f.tools.deleteBodies();
  const r=await f.tools.calendar_reconcile({operationId:f.ctx.operationId},f.ctx);assert.equal(r.status,'verified');assert.equal(r.data.summary,undefined);assert.equal(counts.create,1);assert.equal(counts.invite,1);assert.equal(f.db.prepare('SELECT params_json FROM agent_calendar_operations').get().params_json.includes(calendarArgs.summary),false);
 });
+
+test('wiki document reads require both separate grants and keep the actual docx ID with the original wiki citation',async t=>{
+ let reads=0;const f=fixture(t,{readDocument:async({documentId,sourceUrl,assertAuthorized})=>{assertAuthorized();reads++;return ok({documentId,sourceUrl,title:'Synthetic wiki source',content:'Actual selected fixture evidence'});}});
+ const url='https://fixture.feishu.cn/wiki/wikiNodeFixture01';f.p.documentSources.doc_fixture000=url;
+ await assert.rejects(f.tools.documents_read({documentId:'doc_fixture000'},f.ctx),e=>e.kind==='permission');assert.equal(reads,0);
+ f.c.scopeGranted.push('wiki:node:read');const r=await f.tools.documents_read({documentId:'doc_fixture000'},f.ctx);assert.equal(r.ok,true);assert.equal(r.evidence.documentId,'doc_fixture000');assert.equal(r.evidence.sourceUrl,url);assert.equal(reads,1);
+ assert.throws(()=>f.tools.checkDisclosure({chatId:'oc_fixture',text:'Fixture evidence without the original link',sourceDocumentIds:['doc_fixture000']},f.ctx),/来源/);
+ f.tools.checkDisclosure({chatId:'oc_fixture',text:'Fixture evidence '+url,sourceDocumentIds:['doc_fixture000']},f.ctx);
+});
+test('wiki scope revoked during a document read cannot commit content access or return the late body',async t=>{
+ let f;f=fixture(t,{readDocument:async({documentId,sourceUrl})=>{f.c.scopeGranted=f.c.scopeGranted.filter(x=>x!=='wiki:node:read');return ok({documentId,sourceUrl,title:'Synthetic',content:'Late body'});}});
+ f.p.documentSources.doc_fixture000='https://fixture.feishu.cn/wiki/wikiNodeFixture01';f.c.scopeGranted.push('wiki:node:read');
+ await assert.rejects(f.tools.documents_read({documentId:'doc_fixture000'},f.ctx),e=>e.kind==='permission');assert.equal(f.db.prepare('SELECT count(*) n FROM agent_document_access').get().n,0);
+});

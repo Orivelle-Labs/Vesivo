@@ -1,0 +1,73 @@
+{
+  "schemaVersion": 1,
+  "phase": 3,
+  "evidenceType": "bounded_post_completion_review",
+  "status": "passed",
+  "checkedOn": "2026-11-24",
+  "baseRevision": "ca2901fbda9438cf1e57f53de5d5634f734b9032",
+  "productSource": "7640951ef39d64d185ec05c67bc5937b03801a08",
+  "productSourceUnchanged": true,
+  "checks": {
+    "nodeRegression": {
+      "testFiles": 41,
+      "tests": 540,
+      "passed": 540,
+      "failed": 0,
+      "cancelled": 0,
+      "skipped": 0,
+      "todo": 0,
+      "nodeVersion": "v24.18.0"
+    },
+    "phase1Gate": { "ok": true, "gatePassed": true, "errors": [] },
+    "phase2Gate": { "ok": true, "gatePassed": true, "errors": [] },
+    "phase3Gate": { "ok": true, "gatePassed": true, "errors": [] },
+    "bundle": {
+      "evidenceType": "static",
+      "ok": true,
+      "launched": false,
+      "architecture": "arm64",
+      "minimumSystemVersionDeclared": "15.0",
+      "nodeVersion": "v24.18.0",
+      "cliVersion": "1.0.100",
+      "resourceCount": 27,
+      "manifestDigest": "56f6de17eeaa21a054eab6fb9a2f4de6d29b78489e82e56179976b6230ea0100",
+      "nativeBinarySha256": "a1514a32829e0e0704e2dcbaa671439ad93178e9fac008c4337086bd1713ba0e",
+      "nativeReceiptMatches": true,
+      "workerSourcesChecked": 18,
+      "workerSourceMatches": true,
+      "errors": []
+    },
+    "boundedReview": {
+      "publicEvidenceReviewer": "phase1_feishu_audit",
+      "sourceReviewer": "phase1_prompt_review",
+      "newBlockingFindings": 0,
+      "implementationChanges": 0,
+      "privateOriginalsRevalidated": false
+    }
+  },
+  "deferred": [
+    {
+      "id": "native.sleep_wake",
+      "status": "not_run",
+      "blockingForPhase3": false,
+      "source": "explicit_owner_phase3_scope_adjustment",
+      "doesNotWaivePhase4DistributionAcceptance": true
+    }
+  ],
+  "newRealOperations": {
+    "guiStarts": 0,
+    "codexStarts": 0,
+    "modelCalls": 0,
+    "feishuProductCalls": 0,
+    "messageWrites": 0,
+    "calendarWrites": 0,
+    "keychainOperations": 0
+  },
+  "limitations": [
+    "Existing native, model and Feishu evidence was reviewed as historical evidence, not repeated.",
+    "The delivery app remains unsigned and was not rebuilt or launched in this review.",
+    "macOS15 is a minimum declaration, not an actual observed test environment.",
+    "Prior finite account and model grants do not authorize phase-four operations.",
+    "Final signing, notarization, first-user onboarding, installation and upgrade evidence remain phase-four work."
+  ]
+}

@@ -97,6 +97,7 @@ pub struct ModelStore {
     vault: Arc<dyn Vault>,
     secret_gate: Mutex<()>,
     pub(crate) calls: crate::agent_model::ModelCalls,
+    pub(crate) codex: Arc<crate::codex::CodexRuntime>,
 }
 #[derive(serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -136,23 +137,28 @@ impl ModelStore {
         let version: u32 = db
             .pragma_query_value(None, "user_version", |r| r.get(0))
             .map_err(|_| storage())?;
-        if version > 3 {
+        if version > 4 {
             return Err(NativeError::new(
                 "storage",
                 "本机模型数据来自较新的 Vesivo，请使用对应版本打开。",
             ));
         }
-        db.execute_batch("PRAGMA secure_delete=ON; BEGIN IMMEDIATE; CREATE TABLE IF NOT EXISTS model_config(id INTEGER PRIMARY KEY CHECK(id=1), endpoint TEXT NOT NULL, model TEXT NOT NULL, key_account TEXT NOT NULL); CREATE TABLE IF NOT EXISTS model_credentials(account TEXT PRIMARY KEY, state TEXT NOT NULL CHECK(state IN ('pending','current','orphan'))); CREATE TABLE IF NOT EXISTS native_receipts(request_id TEXT PRIMARY KEY, method TEXT NOT NULL, status TEXT NOT NULL CHECK(status IN ('started','completed','failed'))); CREATE TABLE IF NOT EXISTS pending_credentials(attempt_id TEXT PRIMARY KEY); CREATE TABLE IF NOT EXISTS model_generation(id INTEGER PRIMARY KEY CHECK(id=1), generation TEXT NOT NULL); PRAGMA user_version=3; COMMIT;").map_err(|_|storage())?;
+        db.execute_batch("PRAGMA secure_delete=ON; BEGIN IMMEDIATE; CREATE TABLE IF NOT EXISTS model_config(id INTEGER PRIMARY KEY CHECK(id=1), endpoint TEXT NOT NULL, model TEXT NOT NULL, key_account TEXT NOT NULL); CREATE TABLE IF NOT EXISTS model_credentials(account TEXT PRIMARY KEY, state TEXT NOT NULL CHECK(state IN ('pending','current','orphan'))); CREATE TABLE IF NOT EXISTS native_receipts(request_id TEXT PRIMARY KEY, method TEXT NOT NULL, status TEXT NOT NULL CHECK(status IN ('started','completed','failed'))); CREATE TABLE IF NOT EXISTS pending_credentials(attempt_id TEXT PRIMARY KEY); CREATE TABLE IF NOT EXISTS model_generation(id INTEGER PRIMARY KEY CHECK(id=1), generation TEXT NOT NULL); CREATE TABLE IF NOT EXISTS active_model(id INTEGER PRIMARY KEY CHECK(id=1),protocol TEXT NOT NULL CHECK(protocol IN ('openai-chat-completions','codex-app-server'))); INSERT OR IGNORE INTO active_model VALUES(1,'openai-chat-completions'); CREATE TABLE IF NOT EXISTS codex_config(id INTEGER PRIMARY KEY CHECK(id=1),configuration TEXT NOT NULL); PRAGMA user_version=4; COMMIT;").map_err(|_|storage())?;
         db.execute(
             "INSERT OR IGNORE INTO model_generation VALUES(1,?)",
             [uuid::Uuid::new_v4().to_string()],
         )
         .map_err(|_| storage())?;
+        let codex = Arc::new(crate::codex::CodexRuntime::new(
+            db_path.parent().ok_or_else(storage)?.to_path_buf(),
+        ));
+        codex.clear_contexts()?;
         Ok(Self {
             db: Mutex::new(db),
             vault,
             secret_gate: Mutex::new(()),
             calls: Default::default(),
+            codex,
         })
     }
     pub(crate) fn saved(&self) -> NativeResult<Option<Saved>> {
@@ -175,10 +181,164 @@ impl ModelStore {
     }
     pub fn metadata(&self) -> NativeResult<Value> {
         let fingerprint = self.fingerprint()?;
-        Ok(self.saved()?.map(|s|json!({"protocol":"openai-chat-completions","endpoint":s.endpoint,"model":s.model,"keyConfigured":true,"keyHint":"已安全保存","fingerprint":fingerprint})).unwrap_or(Value::Null))
+        if self.active_protocol()? == "codex-app-server" {
+            let ready = self.codex_ready(fingerprint.as_deref());
+            return Ok(self.saved_codex()?.map(|s|json!({"protocol":"codex-app-server","installationId":s.installation_id,"executablePath":s.executable_path,"version":s.version,"model":s.model,"instructionSources":s.instruction_sources,"authState":if ready {"chatgpt"} else {"needs_check"},"ready":ready,"fingerprint":fingerprint,"hardOutputTokenLimit":false,"requiresReportedUsage":true})).unwrap_or(Value::Null));
+        }
+        Ok(self.saved()?.map(|s|json!({"protocol":"openai-chat-completions","endpoint":s.endpoint,"model":s.model,"keyConfigured":true,"keyHint":"已安全保存","ready":true,"hardOutputTokenLimit":true,"requiresReportedUsage":false,"fingerprint":fingerprint})).unwrap_or(Value::Null))
+    }
+    pub fn internal_metadata(&self) -> NativeResult<Value> {
+        let m = self.metadata()?;
+        if m.is_null() {
+            return Ok(Value::Null);
+        }
+        Ok(
+            json!({"fingerprint":m["fingerprint"],"ready":m["ready"],"protocol":m["protocol"],"hardOutputTokenLimit":m["hardOutputTokenLimit"],"requiresReportedUsage":m["requiresReportedUsage"]}),
+        )
+    }
+    pub(crate) fn active_protocol(&self) -> NativeResult<String> {
+        self.db
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .query_row("SELECT protocol FROM active_model WHERE id=1", [], |r| {
+                r.get(0)
+            })
+            .map_err(|_| storage())
+    }
+    fn codex_ready(&self, fingerprint: Option<&str>) -> bool {
+        self.codex
+            .accept(|| {
+                Ok(self.codex.healthy()
+                    && fingerprint.is_some()
+                    && self
+                        .codex
+                        .ready
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .as_deref()
+                        == fingerprint)
+            })
+            .unwrap_or(false)
+    }
+    pub(crate) fn saved_codex(&self) -> NativeResult<Option<crate::codex::SavedCodex>> {
+        let text: Option<String> = self
+            .db
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .query_row(
+                "SELECT configuration FROM codex_config WHERE id=1",
+                [],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(|_| storage())?;
+        text.map(|s| serde_json::from_str(&s).map_err(|_| storage()))
+            .transpose()
+    }
+    pub fn inspect_codex(&self, p: crate::protocol::CodexInspect) -> NativeResult<Value> {
+        if !p.confirm_local_access || !crate::codex::known_installation(&p.installation_id) {
+            return Err(NativeError::new(
+                "validation",
+                "请先明确同意核对本机 Codex。",
+            ));
+        }
+        let result = self.codex.inspect(&p.installation_id);
+        if self.active_protocol()? == "codex-app-server" {
+            let saved = self.saved_codex()?;
+            let drift = match (&saved, &result) {
+                (Some(old), Ok(public)) => {
+                    let proof = public["inspectionId"].as_str().and_then(|id| {
+                        self.codex
+                            .proofs
+                            .lock()
+                            .unwrap_or_else(|e| e.into_inner())
+                            .get(id)
+                            .cloned()
+                    });
+                    proof.is_none_or(|p| {
+                        p.saved.binary_digest != old.binary_digest
+                            || p.saved.config_digest != old.config_digest
+                            || p.saved.subject_digest != old.subject_digest
+                    })
+                }
+                (_, Err(e)) => ["conflict", "auth", "unsupported"].contains(&e.kind),
+                _ => true,
+            };
+            if drift {
+                self.invalidate_codex_configuration()?;
+            }
+        }
+        result
+    }
+    pub fn save_codex(&self, p: crate::protocol::CodexSave) -> NativeResult<()> {
+        if !p.accept_local_instructions || !crate::codex::valid_model(&p.model) {
+            return Err(NativeError::new(
+                "validation",
+                "请明确核对全局指令并选择已列出的模型。",
+            ));
+        }
+        let saved = self.codex.take_proof(&p.inspection_id, &p.model)?;
+        // Saving does not infer. Recheck the existing login through Codex itself;
+        // a proof cannot silently survive an account/workspace switch.
+        self.codex.verify(&saved)?;
+        self.cancel_all();
+        let _gate = self.secret_gate.lock().unwrap_or_else(|e| e.into_inner());
+        let text = serde_json::to_string(&saved).map_err(|_| storage())?;
+        self.codex.accept(|| {
+        {
+            let mut db = self.db.lock().unwrap_or_else(|e| e.into_inner());
+            let tx = db.transaction().map_err(|_| storage())?;
+            tx.execute("INSERT INTO codex_config VALUES(1,?) ON CONFLICT(id) DO UPDATE SET configuration=excluded.configuration",[text]).map_err(|_|storage())?;
+            tx.execute(
+                "UPDATE active_model SET protocol='codex-app-server' WHERE id=1",
+                [],
+            )
+            .map_err(|_| storage())?;
+            tx.execute(
+                "UPDATE model_generation SET generation=? WHERE id=1",
+                [uuid::Uuid::new_v4().to_string()],
+            )
+            .map_err(|_| storage())?;
+            tx.commit().map_err(|_| storage())?;
+        }
+        let fingerprint = self.fingerprint()?;
+        *self.codex.ready.lock().unwrap_or_else(|e| e.into_inner()) = fingerprint;
+        Ok(())
+        })
+    }
+    pub(crate) fn invalidate_codex_configuration(&self) -> NativeResult<()> {
+        if self.active_protocol()? == "codex-app-server"
+            && self
+                .codex
+                .ready
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .take()
+                .is_some()
+        {
+            self.cancel_all();
+            self.db
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .execute(
+                    "UPDATE model_generation SET generation=? WHERE id=1",
+                    [uuid::Uuid::new_v4().to_string()],
+                )
+                .map_err(|_| storage())?;
+        }
+        Ok(())
     }
     pub fn fingerprint(&self) -> NativeResult<Option<String>> {
-        let Some(saved) = self.saved()? else {
+        let codex = self.active_protocol()? == "codex-app-server";
+        let configuration = if codex {
+            self.saved_codex()?
+                .map(|s| serde_json::to_value(s).map_err(|_| storage()))
+                .transpose()?
+        } else {
+            self.saved()?
+                .map(|s| json!({"endpoint":s.endpoint,"model":s.model}))
+        };
+        let Some(configuration) = configuration else {
             return Ok(None);
         };
         let generation: String = self
@@ -191,19 +351,33 @@ impl ModelStore {
                 |r| r.get(0),
             )
             .map_err(|_| storage())?;
-        Ok(Some(format!(
-            "{:x}",
-            Sha256::digest(
-                serde_json::to_vec(&(saved.endpoint, saved.model, generation))
-                    .map_err(|_| storage())?
-            )
-        )))
+        let bytes = if codex {
+            serde_json::to_vec(&(
+                crate::codex_sandbox::PROFILE_VERSION,
+                configuration,
+                generation,
+            ))
+        } else {
+            serde_json::to_vec(&(
+                configuration["endpoint"].as_str().unwrap_or_default(),
+                configuration["model"].as_str().unwrap_or_default(),
+                generation,
+            ))
+        }
+        .map_err(|_| storage())?;
+        Ok(Some(format!("{:x}", Sha256::digest(bytes))))
     }
     pub(crate) fn inference_secret(
         &self,
         fingerprint: &str,
     ) -> NativeResult<(Saved, Zeroizing<Vec<u8>>)> {
         let _gate = self.secret_gate.lock().unwrap_or_else(|e| e.into_inner());
+        if self.active_protocol()? != "openai-chat-completions" {
+            return Err(NativeError::new(
+                "unsupported",
+                "当前接入模式不使用 API 密钥。",
+            ));
+        }
         if self.fingerprint()?.as_deref() != Some(fingerprint) {
             return Err(NativeError::new(
                 "conflict",
@@ -301,6 +475,11 @@ impl ModelStore {
             let mut db = self.db.lock().unwrap_or_else(|e| e.into_inner());
             let tx = db.transaction().map_err(|_| storage())?;
             tx.execute("INSERT INTO model_config(id,endpoint,model,key_account) VALUES(1,?,?,?) ON CONFLICT(id) DO UPDATE SET endpoint=excluded.endpoint,model=excluded.model,key_account=excluded.key_account",params![endpoint.as_str().trim_end_matches('/'),p.model.trim(),account]).map_err(|_|storage())?;
+            tx.execute(
+                "UPDATE active_model SET protocol='openai-chat-completions' WHERE id=1",
+                [],
+            )
+            .map_err(|_| storage())?;
             tx.execute("UPDATE model_credentials SET state=CASE WHEN account=? THEN 'current' ELSE 'orphan' END",[&account]).map_err(|_|storage())?;
             tx.execute(
                 "UPDATE model_generation SET generation=? WHERE id=1",
@@ -316,6 +495,7 @@ impl ModelStore {
             }
             return result;
         }
+        self.codex.invalidate();
         if let Some(old) = old.filter(|s| s.account != account) {
             if self.vault.delete(&old.account).is_err() {
                 return Err(NativeError::new(
@@ -345,6 +525,8 @@ impl ModelStore {
         self.delete_unlocked(true)
     }
     fn delete_unlocked(&self, include_pending: bool) -> NativeResult<()> {
+        self.codex.invalidate();
+        self.codex.clear_contexts()?;
         let accounts = {
             let db = self.db.lock().unwrap_or_else(|e| e.into_inner());
             let mut stmt = db
@@ -378,7 +560,7 @@ impl ModelStore {
                 .execute("DELETE FROM pending_credentials", [])
                 .map_err(|_| storage())?;
         }
-        self.db.lock().unwrap_or_else(|e|e.into_inner()).execute_batch("BEGIN IMMEDIATE; DELETE FROM model_config; DELETE FROM model_credentials; COMMIT; VACUUM;").map_err(|_|storage())?;
+        self.db.lock().unwrap_or_else(|e|e.into_inner()).execute_batch("BEGIN IMMEDIATE; DELETE FROM model_config; DELETE FROM model_credentials; DELETE FROM codex_config; UPDATE active_model SET protocol='openai-chat-completions' WHERE id=1; COMMIT; VACUUM;").map_err(|_|storage())?;
         Ok(())
     }
     pub fn credential(
@@ -468,6 +650,49 @@ impl ModelStore {
         }
     }
     pub async fn test(&self) -> NativeResult<Value> {
+        if self.active_protocol()? == "codex-app-server" {
+            let fingerprint = self.fingerprint()?.ok_or_else(storage)?;
+            let request = crate::agent_model::ModelRequest {
+                call_id: uuid::Uuid::new_v4().to_string(),
+                task_id: "model-test".into(),
+                account_key: "0".repeat(64),
+                chat_id: "oc_fixed_model_test".into(),
+                policy_id: "fixed-model-test".into(),
+                policy_version: 1,
+                model_fingerprint: fingerprint,
+                messages: vec![crate::agent_model::Message {
+                    role: "user".into(),
+                    content: Some("Reply OK.".into()),
+                    tool_calls: vec![],
+                    tool_call_id: None,
+                }],
+                tools: vec![],
+                max_output_tokens: 1,
+                timeout_ms: 45000,
+            };
+            let result = self
+                .infer_codex(
+                    &request,
+                    &|| true,
+                    &std::sync::atomic::AtomicBool::new(false),
+                )
+                .await?;
+            if result["message"]["content"]
+                .as_str()
+                .is_none_or(|s| s.trim().is_empty())
+                || result["message"]["toolCalls"]
+                    .as_array()
+                    .is_some_and(|a| !a.is_empty())
+            {
+                return Err(NativeError::new(
+                    "protocol",
+                    "本机 Codex 未完成固定最小测试。",
+                ));
+            }
+            return Ok(
+                json!({"status":"success","message":"本机 Codex 已完成一次固定最小请求；工具和业务场景仍需另行验证。"}),
+            );
+        }
         let saved = self
             .saved()?
             .ok_or_else(|| NativeError::new("validation", "请先保存模型地址、密钥与模型名称。"))?;
@@ -704,11 +929,11 @@ mod tests {
                 .unwrap()
                 .pragma_query_value(None, "user_version", |r| r.get::<_, u32>(0))
                 .unwrap(),
-            3
+            4
         );
         drop(s);
         let db = Connection::open(p.join("native.sqlite")).unwrap();
-        db.execute_batch("PRAGMA user_version=4").unwrap();
+        db.execute_batch("PRAGMA user_version=5").unwrap();
         drop(db);
         assert!(
             ModelStore::open_with_vault(&p.join("native.sqlite"), Arc::new(MemoryVault::default()))

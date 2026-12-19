@@ -1,0 +1,28 @@
+{
+  "schemaVersion": 1,
+  "phase": 3,
+  "evidenceType": "static",
+  "launched": false,
+  "checkedAt": "2026-11-23T11:42:31.419Z",
+  "resourceCount": 27,
+  "sourceFileCount": 18,
+  "bundledSourcesMatch": true,
+  "nativeSha256": "f50a0f0ea4d8f124ba9a8544e317d41d7d3a837450e981436ce666e437910280",
+  "manifestSha256": "748a18526805a447371adb62766e5f218c7f067cf467ef66005fb8b0a262a2f4",
+  "nodeSha256": "ee6fb0e015284d83a91e8ec5213f43a157f8a392b58555301682892ba928c04a",
+  "cliSha256": "eb2c76160059bd76ed91946a9d2e7f93f6b6d455df0c7b084bb9d8abf6fb1c78",
+  "architecture": "arm64",
+  "minimumDeclaredMacOS": "15.0",
+  "hasTestEnvironment": false,
+  "independent": {
+    "reviewer": "agent_A",
+    "readOnly": true,
+    "launched": false,
+    "allFiles": 31,
+    "sourceConfigs": 3,
+    "exactManifestAndTree": true,
+    "noSymlinks": true,
+    "noDeveloperDylibs": true,
+    "failures": []
+  }
+}

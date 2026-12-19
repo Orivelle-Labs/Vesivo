@@ -69,3 +69,25 @@ test('accepted event with definitely unstarted invitation recovers the same subs
  await h.call('runtime.pause',{paused:false});await h.service.agent.settle();await h.call('tasks.control',{taskId:task.taskId,action:'resume'});await h.service.agent.settle();
  assert.equal(h.effects.creates,1);assert.equal(h.effects.invites,1);assert.equal(h.effects.sends,1);assert.equal(h.service.snapshot().agent.tasks[0].status,'completed');assert.equal(h.service.snapshot().agent.policies[0].usage.writes,3);
 });
+test('product task, list and policy usage views mark missing and failed model usage as unknown without fabricating consumed tokens',async t=>{
+ for(const mode of ['missing_usage','failed_request'])await t.test(mode,async t=>{
+  const h=await harness(t);const original=h.service.agent.model.complete;h.service.agent.model.complete=async r=>{if(mode==='failed_request')return{callId:r.callId,ok:false,error:{kind:'network',message:'Fixture request interrupted'}};const reply=await original(r);reply.usage={};return reply;};
+  h.queue.push(tool('tasks_wait',{reason:'Waiting for more information.',dueAtMs:null}));await h.add('om_fixture_usage','Handle the fixture request.');const s=h.service.snapshot(),task=s.agent.tasks[0];assert.ok(task.usage.unknownTokenReservations>0);assert.equal(task.usage.tokens,0);assert.ok(s.agent.policies[0].usage.unknownTokenReservations>0);assert.ok((await h.call('tasks.get',{taskId:task.taskId})).usage.unknownTokenReservations>0);assert.ok((await h.call('tasks.list',{})).tasks[0].usage.unknownTokenReservations>0);
+ });
+});
+test('switching API and local Codex uses native readiness and requires renewed policy binding before the same production task path can run',async t=>{
+ const h=await harness(t),fingerprint='b'.repeat(64);
+ const native=async model=>h.service.handle({requestId:randomUUID(),method:'native.modelChanged',params:{model}},{internal:true});
+ const codex={fingerprint,protocol:'codex-app-server',ready:false,hardOutputTokenLimit:false,requiresReportedUsage:true};
+ assert.equal((await native({...codex,keyConfigured:true})).ok,false);
+ assert.equal((await native({...codex,endpoint:'https://fixture.invalid'})).ok,false);
+ assert.equal((await native(codex)).ok,true);assert.equal(h.service.snapshot().autonomousEnabled,false);assert.equal(h.service.snapshot().writesEnabled,false);
+ assert.equal((await native({...codex,ready:true})).ok,true);assert.equal(h.service.snapshot().autonomousEnabled,false);
+ const policy=h.service.snapshot().agent.policies[0],params=Object.fromEntries(['chatId','enabled','expiresAtMs','readGrantId','modelConsent','actions','documentIds','documentSources','disclosureDocumentIds','calendarId','attendeeIds','budget'].map(key=>[key,policy[key]]));
+ await h.call('agent.policy.save',params);await h.call('agent.configure',{enabled:true});assert.equal(h.service.snapshot().autonomousEnabled,true);
+ h.queue.push(tool('tasks_wait',{reason:'Waiting for the requested fixture information.',dueAtMs:null}));await h.add('om_fixture_codex_route','Please follow the permitted fixture task.');
+ assert.equal(h.models.length,1);assert.equal(h.models[0].modelFingerprint,fingerprint);assert.equal(h.service.snapshot().agent.tasks[0].status,'waiting_information');assert.equal(h.effects.sends,0);assert.equal('executablePath' in h.models[0],false);
+ const consumed=h.service.snapshot().agent.policies[0].usage.modelCalls;assert.equal(consumed,1);
+ assert.equal((await native({fingerprint:'c'.repeat(64),protocol:'openai-chat-completions',ready:true,hardOutputTokenLimit:true,requiresReportedUsage:false})).ok,true);
+ assert.equal(h.service.snapshot().autonomousEnabled,false);assert.equal(h.service.snapshot().agent.policies[0].usage.modelCalls,consumed);
+});

@@ -1,0 +1,68 @@
+{
+  "schemaVersion": 1,
+  "phase": 3,
+  "evidenceType": "native",
+  "checkedAt": "2026-11-23T11:42:31.419Z",
+  "actualOS": "27.2.1",
+  "architecture": "arm64",
+  "dataProfile": "new_project_isolated_directory",
+  "initialBundle": {
+    "manifestSha256": "ee5302394c10f8ba6113ac138881316b59b67bdd1cb59a8ceb59e488b81b786c",
+    "views": [
+      "overview",
+      "conversations",
+      "tasks",
+      "memory",
+      "settings"
+    ],
+    "appearance": [
+      "light",
+      "dark_settings"
+    ],
+    "globalPauseToggle": true,
+    "accountConfigured": false,
+    "modelConfigured": false,
+    "hiddenReopenInitiallyFailed": true
+  },
+  "finalBundle": {
+    "nativeSha256": "f50a0f0ea4d8f124ba9a8544e317d41d7d3a837450e981436ce666e437910280",
+    "manifestSha256": "748a18526805a447371adb62766e5f218c7f067cf467ef66005fb8b0a262a2f4",
+    "productionURL": "tauri://localhost",
+    "systemOnlyPath": true,
+    "startup": true,
+    "darkPreferencePersisted": true,
+    "taskViewAccurateNoAccountState": true,
+    "closeWindowHidden": true,
+    "reactivationRestoredWindow": true,
+    "exitObserved": true,
+    "recordedParentAndWorkerPidsAbsent": true,
+    "recordedOwnedWorkerGroupAbsent": true,
+    "ownerLockRemoved": true
+  },
+  "screenshots": {
+    "source": "Native CUA images in this chat",
+    "exportedFiles": false,
+    "originalUnedited": true,
+    "pixelPerfectClaim": false
+  },
+  "notRun": [
+    "configured_task_memory_approval_takeover_gui",
+    "menu_bar_restore_with_owner",
+    "actual_sleep_wake",
+    "actual_model",
+    "actual_feishu"
+  ],
+  "actualCalls": {
+    "identity": 0,
+    "discovery": 0,
+    "messages": 0,
+    "documents": 0,
+    "calendar": 0,
+    "model": 0
+  },
+  "limitations": [
+    "Initial and final bundle observations retain distinct source digests.",
+    "Process checks used only the recorded own native/worker IDs and owned worker group; no claim of a global process census.",
+    "Finder initially surfaced an unrelated Quick Look window automatically; it was closed, not used in fixtures or Vesivo model context, and no such contents were exported to project evidence."
+  ]
+}
