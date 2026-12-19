@@ -375,8 +375,11 @@ try {
   await click('继续此会话');await until(()=>service.snapshot().agent.memories.length===2);
   assert.equal(sends.length,1);assert.match(modelRequests[4].messages[1].content,/我问下依赖方再答复/);
   await nav('设置');await page.getByRole('switch',{name:'启用自主代理'}).click();
-  await until(()=>!service.snapshot().agent.enabled);await click('全部停止');
-  await nav('会话');await click('收集与处理');await click('撤销全局策略');await button('撤销全局策略').waitFor({state:'hidden'});
+  await until(()=>!service.snapshot().agent.enabled);
+  assert.equal(await button('全部停止').count(),0);
+  await nav('会话');await click('收集与处理');await click('全部停止');
+  await until(()=>service.snapshot().runtime.paused);
+  await click('撤销全局策略');await button('撤销全局策略').waitFor({state:'hidden'});
   await click('撤销全局读取');await button('撤销全局读取').waitFor({state:'hidden'});
   assert.equal(service.snapshot().agent.defaultPolicy,null);
   assert.equal(service.snapshot().readGrants.filter(g=>g.decision==='allowed').length,0);
@@ -385,10 +388,13 @@ try {
   // No manual kicks or read commands: the owned worker must handle an old
   // group's first new message even with the conversations page closed.
   await click('开启自动收信');
-  assert.equal(await button('开启 24 小时').isDisabled(),true);
-  await dialog.getByRole('checkbox',{name:'自动起草回复'}).check();
-  await dialog.getByRole('checkbox',{name:'确认自动收信范围'}).check();
-  await screenshot('inbox-consent'); await click('开启 24 小时');await dialog.waitFor({state:'hidden'});
+  assert.equal(await dialog.getByRole('checkbox').count(),0);
+  assert.equal(await dialog.getByRole('button',{name:'开启收信',exact:true}).isEnabled(),true);
+  const drafting = dialog.getByRole('switch',{name:'自动起草回复'});
+  assert.equal(await drafting.isChecked(),false);
+  await drafting.click();
+  await screenshot('inbox-consent'); await click('开启收信和起草');await dialog.waitFor({state:'hidden'});
+  assert.equal(service.globalRead().expiresAtMs,null);
   assert.ok(service.globalRead().automatic);assert.equal(service.snapshot().agent.defaultPolicy.draftOnly,true);
   assert.equal(service.snapshot().runtime.paused,true);
   clock+=3000;messages.push({...syntheticMessage({id:'om_auto',chatId:'oc_group',atMs:clock-1200,text:'能帮我看一下文档吗？'}),mentionOpenIds:[openId]});
@@ -443,11 +449,15 @@ try {
   await cycle();await cycle();
   assert.ok(service.store().listMessages('oc_fixture').some(m=>m.messageId==='om_manual'));
   assert.equal(service.snapshot().data.workCount,0);assert.equal(modelRequests.length,6);
-  clock+=3600000;await click('继续处理');
+  assert.ok(await button('立即学习').isDisabled());
+  await click('继续处理');
+  await click('立即学习');
   await until(()=>service.snapshot().agent.learning.last?.count===1);
   await page.getByText('先给判断，再给时间。',{exact:true}).waitFor();
   await click('确认采用');await until(()=>service.snapshot().agent.memories.some(m=>m.source.type==='scheduled'&&m.trust==='owner'));
   assert.equal(modelRequests.length,7);
+  assert.ok(service.snapshot().agent.tasks.some(t=>t.learning?.manual===true));
+  clock+=3600000;await cycle();assert.equal(modelRequests.length,7);
   await nav('任务');await page.locator('.vs-task-choice').filter({hasText:'报告'}).click();
   await page.getByText('可以，我明天把报告给你。',{exact:true}).waitFor();
   assert.equal(await page.locator('.vs-task-choice').count(),1);

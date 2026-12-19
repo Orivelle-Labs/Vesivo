@@ -6,7 +6,7 @@ import type { Chat, ClientSnapshot, ErrorKind, MethodMap, ProductMethod, Product
 import { STATE_EVENT, QUIT_UNCONFIRMED_EVENT } from '../../shared/ipc';
 import { conversationQueue, type ConversationPanel, type ReplyEdit } from '../conversations';
 import { taskActivity } from '../agent';
-import { modelDisplayLabel, modelProviderLabel } from '../model-state';
+import { decodeCatalog, modelDisplayLabel, modelProviderLabel, type ModelOption } from '../model-state';
 import * as external from '../external-state';
 import { decodeAuthNavigationDiagnostics } from '../auth-navigation-diagnostics';
 
@@ -76,7 +76,7 @@ export const useClientStore = defineStore('client', () => {
   });
   const collecting = computed(() => !!snapshot.value?.runtime.inbox && feishuReady.value
     && !snapshot.value.runtime.paused && !snapshot.value.runtime.sleeping && !snapshot.value.runtime.inbox.error
-    && snapshot.value.readGrants.some(g => g.automatic && g.decision === 'allowed' && g.expiresAtMs > now.value));
+    && snapshot.value.readGrants.some(g => g.automatic && g.decision === 'allowed' && (g.expiresAtMs === null || g.expiresAtMs > now.value)));
   watch(() => snapshot.value?.connection.accountAlias, () => { conversationPanel.value = null; });
   const externalProfileReady = computed(() => external.externalProfileReady(snapshot.value));
   const ownedFeishuProfile = computed(() => external.ownedFeishuProfile(snapshot.value));
@@ -103,6 +103,25 @@ export const useClientStore = defineStore('client', () => {
     if (c.oauthState === 'security_confirmation_required') return '需要本人安全确认';
     if (c.oauthState === 'declined_by_owner') return '已拒绝连接';
     return '尚未连接';
+  });
+  const agentState = computed(() => {
+    const s = snapshot.value;
+    if (!s) return '待就绪';
+    if (s.runtime.paused || s.runtime.sleeping || !s.agent.enabled) return '已暂停';
+    if (!feishuReady.value) return '待连接';
+    if (!modelReady.value) return '待配置';
+    return s.autonomousEnabled ? '运行中' : '待授权';
+  });
+  const collectionState = computed(() => {
+    const runtime = snapshot.value?.runtime;
+    if (!runtime) return '待就绪';
+    if (runtime.paused || runtime.sleeping) return '已暂停';
+    if (!feishuReady.value) return '待连接';
+    const grant = snapshot.value?.readGrants?.find(g => g.automatic && g.decision !== 'revoked');
+    if (!grant) return '未开启';
+    if (grant.decision === 'expired' || (grant.expiresAtMs !== null && grant.expiresAtMs <= now.value)) return '已到期';
+    if (runtime.inbox?.error) return '异常';
+    return collecting.value ? '运行中' : '准备中';
   });
   const runtimeLabel = computed(() => {
     const runtime = snapshot.value?.runtime;
@@ -163,7 +182,7 @@ export const useClientStore = defineStore('client', () => {
     }
   }
 
-  async function call<M extends ProductMethod>(method: M, params: MethodMap[M], options: { isCurrent?: () => boolean; onRequestId?: (id: string) => void } = {}): Promise<unknown | undefined> {
+  async function call<M extends ProductMethod>(method: M, params: MethodMap[M], options: { isCurrent?: () => boolean; onRequestId?: (id: string) => void; onListError?: (message: string) => void } = {}): Promise<unknown | undefined> {
     if (!nativeAvailable.value) {
       error.value = '请在 Vesivo 客户端中操作。';
       return undefined;
@@ -173,12 +192,17 @@ export const useClientStore = defineStore('client', () => {
     const startsConnection = method === 'connection.start' || method === 'connection.authorizeTools';
     if (startsConnection || method === 'connection.cancel' || method === 'connection.disconnect') guidedSession.value = null;
     const requestId = crypto.randomUUID();
+    const reportError = (message: string) => {
+      if (method === 'model.list' && options.onListError) options.onListError(message);
+      else error.value = message;
+    };
     const credentialCommand = method === 'model.credential.check' || method === 'model.credential.cancel';
-    const readsOnly = ['snapshot', 'connection.authDiagnostics', 'data.messages', 'data.operations', 'tasks.get', 'tasks.list', 'tasks.work', 'memory.list'].includes(method);
+    const connectionDraft = method === 'model.list' || method.startsWith('model.login.');
+    const readsOnly = connectionDraft || ['snapshot', 'connection.authDiagnostics', 'data.messages', 'data.operations', 'tasks.get', 'tasks.list', 'tasks.work', 'memory.list'].includes(method);
     const alias = snapshot.value?.connection.accountAlias;
     const accountBound = /^(reading\.|chats\.|agent\.|tasks\.|memory\.|approvals\.|documents\.)/.test(method);
     const history = method === 'data.messages';
-    if (!history) {
+    if (!history && !connectionDraft) {
       pending.value = [...pending.value, method];
       error.value = null;
     }
@@ -189,22 +213,27 @@ export const useClientStore = defineStore('client', () => {
       });
       if (options.isCurrent && !options.isCurrent()) return undefined;
       if (reply.requestId !== requestId) {
-        error.value = errorMessages.protocol;
+        reportError(errorMessages.protocol);
         return undefined;
       }
       if (accountBound && alias !== snapshot.value?.connection.accountAlias) return undefined;
-      if (readsOnly && method !== 'snapshot' && snapshot.value && reply.revision < snapshot.value.revision) return undefined;
+      if (!connectionDraft && readsOnly && method !== 'snapshot' && snapshot.value && reply.revision < snapshot.value.revision) return undefined;
       if (!reply.ok) {
-        const codex = method.startsWith('model.codex.') || method === 'model.saveCodex' || method === 'model.test' && snapshot.value?.model?.protocol === 'codex-app-server';
+        if (connectionDraft || method === 'model.saveChatGPT') {
+          // Native model setup returns only fixed local messages, never provider text.
+          reportError(reply.error.message);
+          return undefined;
+        }
         error.value = method === 'connection.archivePreparation' && reply.error.kind === 'permission' && archivePreparationRejections.has(reply.error.message)
           ? reply.error.message
           : method.startsWith('model.') && reply.error.kind === 'auth'
-          ? codex ? '请在「模型连接」中重新核对 Codex 鉴权。' : '模型凭据或访问权限需要核对，请检查模型设置。'
+          ? '模型凭据或权限需重新确认。'
           // Model commands return static native messages, without provider diagnostics.
-          : codex && (reply.error.kind === 'unsupported' || reply.error.kind === 'process') ? reply.error.message : errorMessages[reply.error.kind] ?? errorMessages.unknown;
+          : errorMessages[reply.error.kind] ?? errorMessages.unknown;
         if (reply.error.kind === 'conflict' && method !== 'connection.authDiagnostics' && !credentialCommand) await refresh();
         return undefined;
       }
+      if (connectionDraft) return reply.data;
       if (method === 'connection.authDiagnostics') return decodeAuthNavigationDiagnostics(reply.data) ?? undefined;
       if (!credentialCommand) {
         acceptSnapshot(reply.data);
@@ -216,13 +245,45 @@ export const useClientStore = defineStore('client', () => {
       return reply.data;
     } catch {
       if (options.isCurrent && !options.isCurrent()) return undefined;
-      error.value = '本机服务不可用，请刷新状态或重启客户端。';
+      reportError('本机服务不可用，请刷新状态或重启客户端。');
       return undefined;
     } finally {
       const index = pending.value.indexOf(method);
       if (index >= 0) pending.value = pending.value.filter((_, i) => i !== index);
     }
   }
+
+  // Refresh only the saved API connection. Never retain a key or send a
+  // draft, inference request or ChatGPT login attempt from a timer.
+  const catalogInterval = 30 * 60_000;
+  const apiCatalog = shallowRef<{ models: ModelOption[]; tested: boolean } | null>(null);
+  const savedApi = computed(() => {
+    const m = snapshot.value?.model;
+    if (!m?.ready || (m.protocol !== 'openai-responses' && m.protocol !== 'openai-chat-completions')
+        || !m.keyConfigured || !m.endpoint || !/^[a-f0-9]{64}$/.test(m.fingerprint)) return null;
+    return { endpoint: m.endpoint, modelFingerprint: m.fingerprint };
+  });
+  let nextCatalogAt = Infinity, catalogGeneration = 0;
+  function rememberApiCatalog(models: ModelOption[] | null) {
+    catalogGeneration++;
+    apiCatalog.value = savedApi.value && models?.length ? { models, tested: true } : null;
+    nextCatalogAt = savedApi.value ? now.value + catalogInterval : Infinity;
+  }
+  watch([() => savedApi.value?.modelFingerprint, () => savedApi.value?.endpoint, () => snapshot.value?.connection.accountAlias],
+    () => rememberApiCatalog(null), { flush: 'sync' });
+  watch(now, async time => {
+    const params = savedApi.value;
+    if (time < nextCatalogAt || !params || !initialized.value || !nativeAvailable.value
+      || busy.value || snapshot.value?.runtime.sleeping || snapshot.value?.runtime.paused) return;
+    nextCatalogAt = time + catalogInterval;
+    const generation = ++catalogGeneration;
+    const current = () => generation === catalogGeneration && initialized.value;
+    const reply = await call('model.list', params, { isCurrent: current, onListError: () => {} });
+    if (!current()) return;
+    const data = decodeCatalog(reply, false);
+    // A background outage must not erase a user's selection or unlock the form.
+    if (data?.models.length) apiCatalog.value = { models: data.models, tested: !!apiCatalog.value?.tested };
+  });
 
   async function refresh() {
     if (!refreshing) refreshing = call('snapshot', {}).finally(() => { refreshing = undefined; });
@@ -303,7 +364,7 @@ export const useClientStore = defineStore('client', () => {
     clock = setInterval(() => { now.value = Date.now(); }, 1000);
     if (!nativeAvailable.value) return;
     recentTimer = setInterval(() => {
-      if (snapshot.value?.readGrants.some(g => g.automatic && g.decision === 'allowed' && g.expiresAtMs > Date.now())) return;
+      if (snapshot.value?.readGrants.some(g => g.automatic && g.decision === 'allowed' && (g.expiresAtMs === null || g.expiresAtMs > Date.now()))) return;
       if (document.visibilityState === 'visible' && !snapshot.value?.runtime.paused && !snapshot.value?.runtime.sleeping && !chatSyncError.value && !connectionOpen.value && !document.querySelector('[role="dialog"]')) void syncChats();
     }, 60_000);
     try {
@@ -327,7 +388,7 @@ export const useClientStore = defineStore('client', () => {
     await refresh();
   }
 
-  function dispose() { clearTimeout(noticeTimer);if (recentTimer) clearInterval(recentTimer); initialized.value = false; unlisten?.(); unlisten = undefined; unlistenQuit?.(); unlistenQuit = undefined; if (clock) clearInterval(clock); }
+  function dispose() { rememberApiCatalog(null); clearTimeout(noticeTimer);if (recentTimer) clearInterval(recentTimer); initialized.value = false; unlisten?.(); unlisten = undefined; unlistenQuit?.(); unlistenQuit = undefined; if (clock) clearInterval(clock); }
   let noticeTimer: ReturnType<typeof setTimeout>|undefined;
   function notify(message: string) {
     clearTimeout(noticeTimer);notice.value = message;
@@ -337,5 +398,5 @@ export const useClientStore = defineStore('client', () => {
 
   return { snapshot, queue, replyEdits, decisionNotes, collecting, conversationPanel, nativeAvailable, initialized, pending, busy, error, notice, connectionOpen, openFeishuWindow, now,
     canSyncChats, syncChats, syncingChats, chatSyncError,
-    selectedChats, newChats, recentChats, hasOlderChats, currentTasks, pendingApprovals, externalProfileReady, ownedFeishuProfile, feishuReady, modelReady, canRunAgent, canResumeTask, modelLabel, modelProvider, connectionLabel, runtimeLabel, call, refresh, initialize, dispose, notify, isPending };
+    selectedChats, newChats, recentChats, hasOlderChats, currentTasks, pendingApprovals, externalProfileReady, ownedFeishuProfile, feishuReady, modelReady, canRunAgent, canResumeTask, modelLabel, modelProvider, connectionLabel, runtimeLabel, agentState, collectionState, apiCatalog, rememberApiCatalog, call, refresh, initialize, dispose, notify, isPending };
 });

@@ -1,6 +1,6 @@
 # 模型接入与凭据
 
-Vesivo 提供自配 API 和可选本机 Codex 两条模型路径。保存配置、核对资格和真正推理分别发生；不因连接失败自动切换服务、账号或计费方式。操作步骤见[使用指南](../phase4/user/guide.md#选择模型)。
+Vesivo 提供独立的 Codex CLI 和直接 API 两条模型路径。保存配置、核对资格和真正推理分别发生；不因连接失败自动切换服务、账号或计费方式。操作步骤见[使用指南](../phase4/user/guide.md#选择模型)。
 
 ## API
 
@@ -14,11 +14,13 @@ Vesivo 提供自配 API 和可选本机 Codex 两条模型路径。保存配置�
 
 当前产品固定目标为 ChatGPT.app 中的 Codex `0.178.0-alpha.5`，准确安装路径、版本和鉴权条件见用户指南。它不随 Vesivo 分发，不选择任意 PATH 可执行程序或包装器。
 
-原生层只读使用 `~/.codex/auth.json` 的已有 ChatGPT 访问令牌及账号标识，通过内存鉴权交给隔离 SDK；不复制整份文件，不传宿主 refresh token，不替宿主续期。`CODEX_HOME`、配置、安装标识、工作目录、缓存和临时状态由 Vesivo 独立管理，不加载宿主全局或项目 AGENTS。
+官方登录通过 CLI 的 account/login/start 发起，授权地址只交给隔离窗口。CLI 监听回环回调，原生端核对同一次登录的完成事件与账号。登录仅存在 Vesivo 自有 CODEX_HOME。自定义服务使用另一套目录、临时凭据模式和 Responses 协议，密钥由原生端经子进程环境传入，命令行和配置中只有环境变量名。
+
+原生工作进程按运行中任务识别回复、任务、复盘和学习。未设置的项目回退到默认模型。手动学习复用定期学习的路由和预算。原生数据库 v5 保存非敏感路由，升级停用旧登录槽，保留非活动 API 配置。更换模型会变更配置指纹，调用前后都要核对授权。
 
 固定内嵌规则来自 [vesivo-codex-v1.md](../../src-tauri/instructions/vesivo-codex-v1.md)，保存时核对规则 ID、版本和摘要。重启、鉴权主体、程序、模型或规则变化后重新核对及审阅委托。管理策略不明确或运行环境不兼容时停用该路径，不通过修改宿主配置继续。
 
-[codex.rs](../../src-tauri/src/codex.rs)、[自有配置](../../src-tauri/src/codex_owned.rs)、[沙箱](../../src-tauri/src/codex_sandbox.rs)与[外部运行环境](../../src-tauri/src/external_runtime.rs)共同约束启动。随包公有 CA 不代表支持组织私有 CA，也不把本机鉴权等同于离线或免费推理。
+[codex.rs](../../src-tauri/src/codex.rs)、[自有配置](../../src-tauri/src/codex_owned.rs)、[沙箱](../../src-tauri/src/codex_sandbox.rs)与[外部运行环境](../../src-tauri/src/external_runtime.rs)共同约束启动。随包公有 CA 不代表支持组织私有 CA，推理会将必要上下文交给所选服务。
 
 ## 用量与变更
 

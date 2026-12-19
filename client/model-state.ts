@@ -1,53 +1,41 @@
-import type { CodexInspection, CodexInstructionSource, ModelConfig } from '../shared/ipc';
+import type { ModelConfig } from '../shared/ipc';
 
-export type ModelMode = 'api' | 'codex';
+export type ModelMode = 'api' | 'chatgpt';
 /** Watch scalar content, so a fresh snapshot object cannot reset an unchanged local draft. */
-export const modelDraftIdentity = (config: ModelConfig | null | undefined) => JSON.stringify([config?.protocol ?? null, config?.model ?? null,
+export const modelDraftIdentity = (config: ModelConfig | null | undefined) => JSON.stringify([config?.protocol ?? null, config?.model ?? null, config?.models ?? null,
   config?.protocol === 'codex-app-server' ? [config.profile ?? null, config.instructionSources] : null]);
-export const apiModelDraftIdentity = (config: ModelConfig | null | undefined) => config?.protocol === 'openai-chat-completions' ? JSON.stringify([config.endpoint, config.model]) : null;
-export const modelMode = (config: ModelConfig | null | undefined): ModelMode => config?.protocol === 'codex-app-server' ? 'codex' : 'api';
-export function hasVesivoCodexRules(sources: unknown): sources is CodexInstructionSource[] {
-  if (!Array.isArray(sources) || sources.length !== 1) return false;
-  const source = sources[0];
-  return !!source && typeof source === 'object' && !Array.isArray(source) && Object.keys(source).sort().join('|') === 'path|sha256'
-    && source.path === 'builtin:vesivo-codex-instructions:v1' && typeof source.sha256 === 'string' && /^[a-f0-9]{64}$/.test(source.sha256);
+export const apiModelDraftIdentity = (config: ModelConfig | null | undefined) => config && config.protocol !== 'codex-app-server' ? JSON.stringify([config.protocol, config.endpoint, config.model]) : null;
+export const modelMode = (config: ModelConfig | null | undefined): ModelMode => config?.protocol === 'chatgpt' || config?.protocol === 'codex-app-server' ? 'chatgpt' : 'api';
+export function apiAddress(value: string) {
+  try {
+    const u = new URL(value.trim());
+    if (u.username || u.password || u.search || u.hash || !(u.protocol === 'https:' || (u.protocol === 'http:' && ['localhost','127.0.0.1','[::1]'].includes(u.hostname)))) return '';
+    const path = u.pathname.replace(/\/+$/, '').replace(/\/(models|responses|chat\/completions)$/, '');
+    return u.origin + (path || (u.pathname === '/' ? '/v1' : ''));
+  } catch { return ''; }
 }
-export function hasReadonlyCodexAuthentication(source: unknown): boolean {
-  if (!source || typeof source !== 'object' || Array.isArray(source)) return false;
-  const value = source as Record<string, unknown>;
-  return Object.keys(value).sort().join('|') === 'kind|readOnly'
-    && value.kind === 'local-codex-auth' && value.readOnly === true;
+export interface ModelOption { id: string; name: string }
+export function decodeCatalog(value: unknown, plan: boolean) {
+  const v = value as { models?: ModelOption[]; catalogId?: string; manual?: boolean };
+  if (!v || typeof v !== 'object' || Object.keys(v).some(k=>!['models','manual','catalogId'].includes(k)) || !Array.isArray(v.models) || v.models.length > 4096 || !v.models.every(m => typeof m?.id === 'string' && Object.keys(m).sort().join('|') === 'id|name' && /^[a-zA-Z0-9_.:/+@-]{1,256}$/.test(m.id)
+    && typeof m.name === 'string' && m.name.length > 0 && m.name.length <= 256)) return null;
+  if (plan && (!v.catalogId || typeof v.catalogId !== 'string' || !v.models.length || v.manual)) return null;
+  if (typeof v.manual !== 'boolean' || v.manual !== (v.models.length === 0) || (!plan && v.catalogId !== undefined)) return null;
+  return { models: v.models, catalogId: v.catalogId ?? '', manual: v.manual === true && !v.models.length };
 }
 export const modelReady = (config: ModelConfig | null | undefined) => config?.ready === true
-  && (config.protocol !== 'codex-app-server' || config.profile === 'vesivo-isolated-local-auth-v1' && hasReadonlyCodexAuthentication(config.authenticationSource) && hasVesivoCodexRules(config.instructionSources));
-export const modelProviderLabel = (config: ModelConfig | null | undefined) => config?.protocol === 'codex-app-server' ? '本机 Codex' : config ? 'API' : '尚未配置';
-export const modelDisplayLabel = (config: ModelConfig | null | undefined) => config ? `${modelProviderLabel(config)} · ${config.model}` : '尚未配置模型';
+  && ['openai-chat-completions','openai-responses','chatgpt'].includes(config.protocol);
+export const modelProviderLabel = (config: ModelConfig | null | undefined) => !config ? '尚未配置' : config.protocol === 'chatgpt' ? 'ChatGPT' : config.protocol === 'openai-responses' ? 'API · Responses' : config.protocol === 'openai-chat-completions' ? 'API' : '旧接入';
+export const modelDisplayLabel = (config: ModelConfig | null | undefined) => config ? `${modelProviderLabel(config)} · ${[...new Set([config.model, ...Object.values(config.models ?? {})])].join(" / ")}` : '尚未配置模型';
 export function modelStatusLabel(config: ModelConfig | null | undefined) {
   if (!config) return '尚未配置';
-  if (config.protocol === 'codex-app-server' && (config.profile !== 'vesivo-isolated-local-auth-v1' || !hasReadonlyCodexAuthentication(config.authenticationSource))) return '需核对本机鉴权';
-  if (config.protocol === 'codex-app-server' && !hasVesivoCodexRules(config.instructionSources)) return '需重新核对独立规则';
-  if (config.ready) return config.protocol === 'codex-app-server' ? '本机鉴权与独立规则已核对' : 'API 已配置';
-  return config.protocol === 'codex-app-server' ? '已保存，需重新核对' : '配置尚未就绪';
-}
-export function codexInspectionLabel(inspection: CodexInspection | null, now: number) {
-  if (!inspection) return '尚未核对本机鉴权、模型与独立规则';
-  if (inspection.profile !== 'vesivo-isolated-local-auth-v1' || !hasReadonlyCodexAuthentication(inspection.authenticationSource)) return '请重新核对本机鉴权、模型与独立规则';
-  if (inspection.authState === 'api_key') return '当前为 API Key 登录，不能作为订阅接入';
-  if (inspection.authState === 'signed_out') return '本机 ChatGPT 鉴权尚未就绪';
-  if (!inspection.compatible) return '此安装尚不满足接入要求';
-  if (!hasVesivoCodexRules(inspection.instructionSources)) return '未核对 Vesivo 独立规则，请重新核对';
-  if (!inspection.inspectionId || inspection.expiresAtMs <= now) return '核对结果已过期，请重新核对';
-  if (!inspection.models.length) return '未取得当前可用的模型列表';
-  return 'Vesivo 本机鉴权与独立规则已核对，尚未进行推理测试';
-}
-export function canSaveCodex(inspection: CodexInspection | null, installationId: string, model: string, now: number, acceptVesivoRules = false) {
-  return acceptVesivoRules && !!inspection && inspection.profile === 'vesivo-isolated-local-auth-v1' && hasReadonlyCodexAuthentication(inspection.authenticationSource) && hasVesivoCodexRules(inspection.instructionSources) && inspection.installationId === installationId && inspection.authState === 'chatgpt'
-    && inspection.compatible && !!inspection.inspectionId && inspection.expiresAtMs > now
-    && inspection.models.some(item => item.id === model);
+  if (config.protocol === 'codex-app-server') return '需为 Vesivo 独立登录';
+  if (config.protocol === 'codex-cli') return '请重新保存';
+  return config.ready ? (config.protocol === 'chatgpt' ? 'ChatGPT 已配置' : 'API 已配置') : '配置尚未就绪';
 }
 export function modelBudgetDescription(protocol?: ModelConfig['protocol']) {
-  if (protocol === 'codex-app-server') return 'Codex 按已报告用量判断是否停止下一轮，单轮可能超过阈值。每轮先冻结剩余额度，缺少用量报告时继续冻结。冻结值不代表实际用量或费用。';
-  if (protocol === 'openai-chat-completions') return 'API 调用前预留额度，按服务报告累计 token。缺少报告时保留额度，不估算费用。';
+  if (protocol === 'chatgpt' || protocol === 'codex-app-server' || protocol === 'codex-cli') return '模型按已报告用量判断是否停止下一轮，单轮可能超过阈值。每轮先冻结剩余额度，缺少用量报告时继续冻结。冻结值不代表实际用量或费用。';
+  if (protocol === 'openai-chat-completions' || protocol === 'openai-responses') return 'API 调用前预留额度，按服务报告累计 token。缺少报告时保留额度，不估算费用。';
   return '配置模型后可查看 token 计量规则。';
 }
 /** Local drafts own their request generation; switching mode/installation or unmounting rejects late results. */

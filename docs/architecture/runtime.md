@@ -17,7 +17,7 @@ IPC 不接受任意 shell、程序路径或通用网络代理。界面结果不�
 
 默认数据位于 `~/Library/Application Support/Vesivo`，包含消息、任务、记忆、模型元数据和操作账本。SQLite 的 schema 检查与迁移保留身份、游标、UUID、已用预算和 unknown；不能用删除或重新初始化数据库处理未知结果。
 
-API 密钥由原生系统钥匙串管理。飞书组件使用 Vesivo 自有目录、加密凭据文件、文件主密钥和软件 DPoP，不使用宿主 CLI 登录范围。可选 Codex 只读复用本人已有 ChatGPT 鉴权，运行目录与配置继续独立。三者的具体边界见[模型与凭据](models-and-credentials.md)及[飞书接入](feishu.md)。
+API 密钥由原生系统钥匙串管理。飞书组件使用 Vesivo 自有目录、加密凭据文件、文件主密钥和软件 DPoP，不使用宿主 CLI 登录范围。Codex CLI 的官方登录和自定义服务使用各自独立的目录和配置。三者的具体边界见[模型与凭据](models-and-credentials.md)及[飞书接入](feishu.md)。
 
 本地保存不等于端到端加密，也不等于模型服务没有收到上下文。任务传输需本人明确同意；长期记忆与外部文本不能修改许可。
 

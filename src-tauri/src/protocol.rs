@@ -151,9 +151,50 @@ struct Operations {
 struct Confirm {
     confirm: String,
 }
+#[derive(Clone, Default, PartialEq, Eq, serde::Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct ModelRoutes {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reply: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub task: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub review: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub learning: Option<String>,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ModelPurpose {
+    Default,
+    Reply,
+    Task,
+    Review,
+    Learning,
+}
+impl ModelRoutes {
+    pub fn iter(&self) -> impl Iterator<Item = &str> {
+        [&self.reply, &self.task, &self.review, &self.learning]
+            .into_iter()
+            .filter_map(|v| v.as_deref())
+    }
+    pub fn valid(&self) -> bool {
+        self.iter().all(crate::model::valid_model)
+    }
+    pub fn select(self, purpose: ModelPurpose) -> Option<String> {
+        match purpose {
+            ModelPurpose::Default => None,
+            ModelPurpose::Reply => self.reply,
+            ModelPurpose::Task => self.task,
+            ModelPurpose::Review => self.review,
+            ModelPurpose::Learning => self.learning,
+        }
+    }
+}
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ModelSave {
+    #[serde(default)]
+    pub models: ModelRoutes,
     pub protocol: String,
     pub endpoint: String,
     pub model: String,
@@ -177,24 +218,45 @@ pub(crate) struct ModelCredentialCancel {
 }
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ModelList {
+    pub endpoint: Option<String>,
+    pub api_key: Option<String>,
+    pub model_fingerprint: Option<String>,
+    pub attempt_id: Option<String>,
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PlanSave {
+    pub catalog_id: String,
+    pub model: String,
+    #[serde(default)]
+    pub models: ModelRoutes,
+}
+#[cfg(test)]
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct CodexInspect {
     pub installation_id: String,
     pub confirm_local_access: bool,
 }
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct CodexLoginStart {
-    pub installation_id: String,
+pub struct LoginStart {
+    #[serde(default)]
+    pub new_account: bool,
     pub confirm_independent_login: bool,
 }
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct CodexLoginAttempt {
+pub struct LoginAttempt {
     pub attempt_id: String,
 }
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[cfg(test)]
 pub struct CodexSave {
+    #[serde(default)]
+    pub models: ModelRoutes,
     pub inspection_id: String,
     pub model: String,
     pub accept_local_instructions: bool,
@@ -301,6 +363,14 @@ fn wiki_source(source: &str) -> bool {
 }
 fn validate_agent(method: &str, p: &Value) -> NativeResult<()> {
     match method {
+        "agent.learnNow" => {
+            fields(p, &["modelFingerprint"])?;
+            ensure(
+                p["modelFingerprint"]
+                    .as_str()
+                    .is_some_and(|s| s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit())),
+            )?;
+        }
         "agent.learning" => {
             fields(p, &["enabled","hour","weekDay","monthDay","limit","modelFingerprint"])?;
             ensure(p["enabled"].is_boolean()
@@ -559,7 +629,6 @@ pub fn validate_request(r: &ProductRequest) -> NativeResult<()> {
         | "connection.disconnect"
         | "data.deleteBodies"
         | "model.delete"
-        | "model.codex.detect"
         | "app.quit" => {
             decode::<Empty>(&r.params)?;
         }
@@ -639,7 +708,12 @@ pub fn validate_request(r: &ProductRequest) -> NativeResult<()> {
         }
         "reading.inbox" => {
             let p = &r.params;
-            fields(p, &["confirm", "drafts", "modelFingerprint"])?;
+            if let Some(grant) = p.get("extendGrantId") {
+                fields(p, &["confirm", "drafts", "modelFingerprint", "extendGrantId"])?;
+                ensure(grant.as_str().is_some_and(valid_id) && p["drafts"] == false)?;
+            } else {
+                fields(p, &["confirm", "drafts", "modelFingerprint"])?;
+            }
             ensure(p["confirm"] == true && p["drafts"].is_boolean())?;
             ensure(if p["drafts"] == true {
                 p["modelFingerprint"].as_str().is_some_and(|s| {
@@ -714,7 +788,9 @@ pub fn validate_request(r: &ProductRequest) -> NativeResult<()> {
         "model.save" => {
             let p: ModelSave = decode(&r.params)?;
             ensure(
-                p.protocol == "openai-chat-completions"
+                (p.protocol == "openai-chat-completions" || p.protocol == "openai-responses")
+                    && crate::model::valid_model(&p.model)
+                    && p.models.valid()
                     && !p.model.trim().is_empty()
                     && p.model.len() <= 256
                     && !p.model.chars().any(char::is_control)
@@ -744,26 +820,39 @@ pub fn validate_request(r: &ProductRequest) -> NativeResult<()> {
             let p: ModelCredentialCancel = decode(&r.params)?;
             ensure(valid_id(&p.check_request_id))?;
         }
-        "model.codex.login.start" => {
-            let p: CodexLoginStart = decode(&r.params)?;
+        "model.list" => {
+            ensure(r.params.is_object())?;
+            let p: ModelList = decode(&r.params)?;
             ensure(
-                p.confirm_independent_login && crate::codex::known_installation(&p.installation_id),
+                match (&p.endpoint, &p.api_key, &p.model_fingerprint, &p.attempt_id) {
+                    (Some(e), Some(k), None, None) => {
+                        e.len() <= 2048 && crate::model::valid_key(k.as_bytes())
+                    }
+                    (_, None, Some(f), None) => {
+                        f.len() == 64
+                            && f.bytes().all(|b| b.is_ascii_hexdigit())
+                            && p.endpoint.is_none_or(|e| e.len() <= 2048)
+                    }
+                    (None, None, None, Some(id)) => uuid::Uuid::parse_str(id).is_ok(),
+                    _ => false,
+                },
             )?;
         }
-        "model.codex.login.status" | "model.codex.login.open" | "model.codex.login.cancel" => {
-            let p: CodexLoginAttempt = decode(&r.params)?;
-            ensure(uuid::Uuid::parse_str(&p.attempt_id).is_ok())?;
+        "model.login.start" => {
+            let p: LoginStart = decode(&r.params)?;
+            ensure(r.params.is_object() && p.confirm_independent_login)?;
         }
-        "model.codex.inspect" => {
-            let p: CodexInspect = decode(&r.params)?;
-            ensure(p.confirm_local_access && crate::codex::known_installation(&p.installation_id))?;
+        "model.login.status" | "model.login.open" | "model.login.cancel" => {
+            let p: LoginAttempt = decode(&r.params)?;
+            ensure(r.params.is_object() && uuid::Uuid::parse_str(&p.attempt_id).is_ok())?;
         }
-        "model.saveCodex" => {
-            let p: CodexSave = decode(&r.params)?;
+        "model.saveChatGPT" => {
+            let p: PlanSave = decode(&r.params)?;
             ensure(
-                uuid::Uuid::parse_str(&p.inspection_id).is_ok()
-                    && p.accept_local_instructions
-                    && crate::codex::valid_model(&p.model),
+                r.params.is_object()
+                    && uuid::Uuid::parse_str(&p.catalog_id).is_ok()
+                    && p.models.valid()
+                    && crate::model::valid_model(&p.model),
             )?;
         }
         method
@@ -780,6 +869,11 @@ pub fn validate_request(r: &ProductRequest) -> NativeResult<()> {
         "snapshot",
         "connection.authDiagnostics",
         "model.credential.cancel",
+        "model.list",
+        "model.login.start",
+        "model.login.open",
+        "model.login.status",
+        "model.login.cancel",
         "data.messages",
         "data.operations",
         "tasks.get",
@@ -876,43 +970,32 @@ mod tests {
         }
     }
     #[test]
-    fn codex_methods_require_explicit_local_consent_and_never_accept_paths_or_argv() {
-        assert!(validate_request(&request("model.codex.detect", json!({}))).is_ok());
-        for params in [json!({"path":"/bin/sh"}), json!({"args":["--version"]})] {
-            assert!(validate_request(&request("model.codex.detect", params)).is_err());
-        }
-        assert!(
-            validate_request(&request(
-                "model.codex.inspect",
-                json!({"installationId":"chatgpt-bundled-codex","confirmLocalAccess":true})
-            ))
-            .is_ok()
-        );
-        for params in [
-            json!({"installationId":"/bin/sh","confirmLocalAccess":true}),
-            json!({"installationId":"chatgpt-bundled-codex","confirmLocalAccess":false}),
-            json!({"installationId":"chatgpt-bundled-codex","confirmLocalAccess":true,"args":[]}),
+    fn retired_cli_is_closed_and_catalog_uses_exactly_one_source() {
+        for method in [
+            "model.codex.detect",
+            "model.codex.inspect",
+            "model.saveCodex",
+            "model.codex.login.start",
         ] {
-            assert!(validate_request(&request("model.codex.inspect", params)).is_err());
+            assert!(validate_request(&request(method, json!({}))).is_err());
         }
-        let proof = uuid::Uuid::new_v4().to_string();
-        assert!(
-            validate_request(&request(
-                "model.saveCodex",
-                json!({"inspectionId":proof,"model":"gpt-model","acceptLocalInstructions":true})
-            ))
-            .is_ok()
-        );
-        assert!(
-            validate_request(&request(
-                "model.saveCodex",
-                json!({"inspectionId":proof,"model":"gpt-model","acceptLocalInstructions":false})
-            ))
-            .is_err()
-        );
+        let good = json!({"endpoint":"https://fixture.invalid/v1","apiKey":"only-a-fixture"});
+        assert!(validate_request(&request("model.list", good.clone())).is_ok());
+        for extra in ["url", "modelFingerprint", "attemptId", "args", "token"] {
+            let mut bad = good.clone();
+            bad[extra] = json!("fake");
+            assert!(validate_request(&request("model.list", bad)).is_err());
+        }
+        for bad in [
+            json!({}),
+            json!({"modelFingerprint":"incomplete"}),
+            json!({"endpoint":"https://fixture.invalid/v1"}),
+        ] {
+            assert!(validate_request(&request("model.list", bad)).is_err());
+        }
     }
     #[test]
-    fn independent_connection_and_codex_login_never_accept_shared_storage_or_external_inputs() {
+    fn independent_connection_and_browser_login_never_accept_shared_storage_or_external_inputs() {
         assert!(
             validate_request(&request(
                 "connection.prepare",
@@ -927,19 +1010,18 @@ mod tests {
         ] {
             assert!(validate_request(&request("connection.prepare", params)).is_err());
         }
-        let valid =
-            json!({"installationId":"chatgpt-bundled-codex","confirmIndependentLogin":true});
-        assert!(validate_request(&request("model.codex.login.start", valid.clone())).is_ok());
+        let valid = json!({"confirmIndependentLogin":true});
+        assert!(validate_request(&request("model.login.start", valid.clone())).is_ok());
         for extra in ["path", "url", "args", "token", "HOME", "CODEX_HOME"] {
             let mut invalid = valid.clone();
             invalid[extra] = json!("forbidden");
-            assert!(validate_request(&request("model.codex.login.start", invalid)).is_err());
+            assert!(validate_request(&request("model.login.start", invalid)).is_err());
         }
         let attempt = uuid::Uuid::new_v4().to_string();
         for method in [
-            "model.codex.login.status",
-            "model.codex.login.open",
-            "model.codex.login.cancel",
+            "model.login.status",
+            "model.login.open",
+            "model.login.cancel",
         ] {
             assert!(validate_request(&request(method, json!({"attemptId":attempt}))).is_ok());
             assert!(validate_request(&request(method, json!({"attemptId":"not-a-uuid"}))).is_err());
@@ -967,6 +1049,9 @@ mod tests {
     fn reply_review_and_conversation_activity_reject_forged_fields() {
         let valid = |method: &str, params: Value| validate_request(&request(method, params)).is_ok();
         assert!(valid("reading.inbox", json!({"confirm":true,"drafts":false,"modelFingerprint":null})));
+        assert!(valid("reading.inbox", json!({"confirm":true,"drafts":false,"modelFingerprint":null,"extendGrantId":"read-1"})));
+        assert!(!valid("reading.inbox", json!({"confirm":true,"drafts":true,"modelFingerprint":"b".repeat(64),"extendGrantId":"read-1"})));
+        assert!(!valid("reading.inbox", json!({"confirm":true,"drafts":false,"modelFingerprint":null,"extendGrantId":""})));
         assert!(valid("reading.inbox", json!({"confirm":true,"drafts":true,"modelFingerprint":"b".repeat(64)})));
         assert!(!valid("reading.inbox", json!({"confirm":false,"drafts":true,"modelFingerprint":"a".repeat(64)})));
         assert!(!valid("reading.inbox", json!({"confirm":true,"drafts":true,"modelFingerprint":null})));
@@ -975,20 +1060,59 @@ mod tests {
         assert!(!valid("chats.discover", json!({"chatType":"group","recent":"yes"})));
         assert!(valid("chats.seen", json!({"chatId":"oc_x","activityId":"event-1"})));
         assert!(!valid("chats.seen", json!({"chatId":"oc_x"})));
-        assert!(valid("tasks.capture",json!({"chatId":"oc_work","messageId":"om_incoming","title":"约时间"})));
-        assert!(!valid("tasks.capture",json!({"chatId":"oc_work","messageId":"om_incoming","title":""})));
-        assert!(valid("tasks.inbox",json!({"taskId":"work1","version":2,"action":"redraft","note":""})));
-        assert!(!valid("tasks.inbox",json!({"taskId":"work1","version":2,"action":"redraft","note":"send"})));
-        assert!(valid("tasks.capture",json!({"chatId":"oc_work","messageId":"om_incoming"})));
-        assert!(!valid("tasks.capture",json!({"chatId":"oc_work","messageId":"om_incoming","text":"forged"})));
-        assert!(valid("tasks.inbox",json!({"taskId":"work1","version":2,"action":"answer","note":"先确认"})));
-        assert!(!valid("tasks.inbox",json!({"taskId":"work1","version":2,"action":"send","note":"草稿"})));
-        let options=json!({"enabled":true,"hour":22,"weekDay":0,"monthDay":1,"limit":5,"modelFingerprint":"d".repeat(64)});
-        assert!(valid("agent.learning",options.clone()));
-        for (key,value) in [("hour",json!(24)),("weekDay",json!(-1)),("monthDay",json!(32)),("limit",json!(0)),("secret",json!(true))] {
-            let mut invalid=options.clone();
-            invalid[key]=value;
-            assert!(!valid("agent.learning",invalid));
+        assert!(valid(
+            "tasks.capture",
+            json!({"chatId":"oc_work","messageId":"om_incoming","title":"约时间"})
+        ));
+        assert!(!valid(
+            "tasks.capture",
+            json!({"chatId":"oc_work","messageId":"om_incoming","title":""})
+        ));
+        assert!(valid(
+            "tasks.inbox",
+            json!({"taskId":"work1","version":2,"action":"redraft","note":""})
+        ));
+        assert!(!valid(
+            "tasks.inbox",
+            json!({"taskId":"work1","version":2,"action":"redraft","note":"send"})
+        ));
+        assert!(valid(
+            "tasks.capture",
+            json!({"chatId":"oc_work","messageId":"om_incoming"})
+        ));
+        assert!(!valid(
+            "tasks.capture",
+            json!({"chatId":"oc_work","messageId":"om_incoming","text":"forged"})
+        ));
+        assert!(valid(
+            "tasks.inbox",
+            json!({"taskId":"work1","version":2,"action":"answer","note":"先确认"})
+        ));
+        assert!(!valid(
+            "tasks.inbox",
+            json!({"taskId":"work1","version":2,"action":"send","note":"草稿"})
+        ));
+        let options = json!({"enabled":true,"hour":22,"weekDay":0,"monthDay":1,"limit":5,"modelFingerprint":"d".repeat(64)});
+        assert!(valid(
+            "agent.learnNow",
+            json!({"modelFingerprint":"a".repeat(64)})
+        ));
+        assert!(!valid(
+            "agent.learnNow",
+            json!({"modelFingerprint":"a".repeat(64),"force":true})
+        ));
+        assert!(!valid("agent.learnNow", json!({})));
+        assert!(valid("agent.learning", options.clone()));
+        for (key, value) in [
+            ("hour", json!(24)),
+            ("weekDay", json!(-1)),
+            ("monthDay", json!(32)),
+            ("limit", json!(0)),
+            ("secret", json!(true)),
+        ] {
+            let mut invalid = options.clone();
+            invalid[key] = value;
+            assert!(!valid("agent.learning", invalid));
         }
         assert!(valid("tasks.review", json!({"taskId":"t1","confirm":true})));
         assert!(!valid("tasks.review", json!({"taskId":"t1","confirm":true,"actual":"invented"})));

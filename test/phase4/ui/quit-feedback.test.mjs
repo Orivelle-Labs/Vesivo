@@ -70,12 +70,18 @@ test('owned Feishu users can resume manual finite reading without a model while 
   const { descriptor, errors } = parse(readFileSync(new URL('../../../client/App.vue', import.meta.url), 'utf8'));
   assert.deepEqual(errors, []);
   const empty = { render: () => null };
-  const toolbarAttributes = async () => {
-    const app = Vue.createSSRApp({ components: { Icon: empty, RouterLink: empty, RouterView: empty, ConversationAvatar: empty, ConversationManager: empty, ConnectionDialog: empty }, setup: () => ({ client, conversations: false, collectionLabel: "全部暂停", routes: [], displayName: '合成本人', route: { name: 'settings', meta: { title: '设置' } } }), render: Vue.compile(descriptor.template.content) });
-    const attributes = (await renderToString(app)).match(/<button class="vs-button vs-button-small"([^>]*)>/)?.[1];
-    assert.notEqual(attributes, undefined); return attributes;
+  const shell = async (conversations = false) => {
+    const app = Vue.createSSRApp({ components: { Icon: empty, RouterLink: empty, RouterView: empty, ConversationAvatar: empty, ConversationManager: empty, ConnectionDialog: empty }, setup: () => ({ client, conversations, routes: [], displayName: '合成本人', route: { name: 'settings', meta: { title: '设置' } } }), render: Vue.compile(descriptor.template.content) });
+    return renderToString(app);
   };
-  assert.doesNotMatch(await toolbarAttributes(), /\bdisabled\b/, 'the actual toolbar permits resuming finite reads without a model');
+  for (const conversations of [false,true]) {
+    const html = await shell(conversations);
+    assert.match(html, /<button class="vc-switch">[^<]*.*继续活动<\/button>/, 'a verified owner can resume from the sidebar without a model');
+    assert.match(html, /<footer[^>]*>.*自主代理.*已暂停.*自动收集.*已暂停.*<\/footer>/);
+    assert.doesNotMatch(html,/全部停止|数据保存在本机/);
+  }
+  client.snapshot = { ...s, runtime:{...s.runtime,paused:false,inbox:{}},readGrants:[{automatic:true,decision:'allowed',expiresAtMs:null}] };
+  assert.match(await shell(true), /自主代理.*已暂停.*自动收集.*运行中/);
   client.snapshot = { ...s, runtime: { ...s.runtime, paused: false, activeReads: 1 } };
   assert.equal(client.runtimeLabel, '正在读取消息');
   client.snapshot = { ...s, runtime: { ...s.runtime, paused: false } };
@@ -85,6 +91,6 @@ test('owned Feishu users can resume manual finite reading without a model while 
   for (const connection of [{ ...s.connection, profile: 'reconnect-required', sharedStorageAccepted: true }, { ...s.connection, independentStorageAccepted: false }]) {
     assert.ok(externalActionBlock({ ...s, connection }, 'runtime.pause', { paused: false }));
     assert.ok(externalActionBlock({ ...s, connection }, 'reading.run', {}));
-    client.snapshot = { ...s, connection }; assert.match(await toolbarAttributes(), /\bdisabled\b/);
+    client.snapshot = { ...s, connection }; assert.doesNotMatch(await shell(), /继续活动/);
   }
 });

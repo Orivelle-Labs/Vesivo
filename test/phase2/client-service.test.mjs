@@ -644,7 +644,8 @@ async function advanceInbox(h,ms=3000){
 test('automatic inbox reads new messages in old chats without a model or active WebView, including the first window',async t=>{
  const h=await harness(t);h.advance(350);await startListening(h);
  const {service,fixture}=h;
- assert.equal(service.globalRead().expiresAtMs-h.now(),86400000);
+ assert.equal(service.globalRead().expiresAtMs,null);
+ assert.equal(service.globalRead().maxWindowsPerChat,null);
  assert.ok(service.inbox.timer);
  fixture.state.records.push(syntheticMessage({atMs:h.now()-1,id:'om_before'}),syntheticMessage({atMs:h.now()+1,id:'om_after'}),syntheticMessage({chatId:groupId,atMs:h.now()+30,id:'om_group'}));
  await advanceInbox(h);await advanceInbox(h);
@@ -657,8 +658,50 @@ test('automatic inbox reads new messages in old chats without a model or active 
  await h.pass('chats.seen',{chatId:CHAT,activityId:first.id});
  await advanceInbox(h,31000);await advanceInbox(h);
  assert.equal(service.chats().find(c=>c.chatId===CHAT).activity,undefined);
- await advanceInbox(h,86400000);assert.equal(fixture.state.reads.length,4);
- assert.equal(service.inbox.timer,null);
+ service.db.prepare('UPDATE usage SET windows_used=2880 WHERE grant_id=?').run(service.globalRead().grantId);
+ await advanceInbox(h,86400000);await advanceInbox(h);
+ assert.equal(fixture.state.reads.length,6);
+ assert.ok(service.inbox.timer);
+ const read=()=>h.call('reading.run',{grantId:service.globalRead().grantId,chatId:CHAT});
+ assert.equal((await read()).error.kind,'permission','the per-chat minimum interval still applies');
+ assert.equal(service.snapshot().readGrants[0].usage.find(u=>u.chatId===CHAT).windowsUsed,2881);
+ assert.equal((await h.call('reading.inbox',inboxRead)).error.kind,'conflict');
+});
+async function legacyInbox(h) {
+ await startListening(h);await advanceInbox(h);await advanceInbox(h);
+ const grant={...h.service.globalRead(),expiresAtMs:h.now()+86400000,maxWindowsPerChat:2880};
+ h.service.db.prepare('UPDATE grants SET grant_json=? WHERE grant_id=?').run(JSON.stringify(grant),grant.grantId);
+ return grant;
+}
+test('finite inbox remains finite on upgrade and an expired grant cannot be extended',async t=>{
+ const h=await harness(t),g=await legacyInbox(h);
+ await h.reopen();await h.connect();
+ assert.deepEqual(h.service.globalRead(),g);
+ await advanceInbox(h,86400000);
+ assert.equal(h.fixture.state.reads.length,2);
+ assert.equal(h.service.inbox.timer,null);
+ assert.equal(h.service.snapshot().readGrants[0].decision,'expired');
+ assert.equal((await h.call('reading.inbox',{...inboxRead,extendGrantId:g.grantId})).ok,false);
+});
+test('explicit continuation retains baseline, usage, exclusions and processing state across restart',async t=>{
+ const h=await harness(t),g=await legacyInbox(h);
+ await h.select(groupId,{selected:false,decision:'denied',expiresAtMs:null});
+ const usage=h.service.snapshot().readGrants[0].usage;
+ const extend={...inboxRead,extendGrantId:g.grantId};
+ assert.equal((await h.call('reading.inbox',{...extend,extendGrantId:'different'})).ok,false);
+ await h.pass('reading.inbox',extend);
+ assert.equal((await h.call('reading.inbox',extend)).ok,false);
+ const continued=h.service.globalRead();
+ assert.deepEqual(continued,{...g,revision:continued.revision,expiresAtMs:null,maxWindowsPerChat:null});
+ assert.deepEqual(h.service.snapshot().readGrants[0].usage,usage);
+ await h.reopen();await h.connect();
+ assert.deepEqual(h.service.globalRead(),continued);
+ await advanceInbox(h,86400001);
+ assert.equal(h.fixture.state.reads.length,3);
+ assert.equal(h.fixture.state.reads.at(-1).chatId,CHAT);
+ assert.equal(h.service.snapshot().agent.enabled,false);
+ assert.equal(h.service.snapshot().agent.defaultPolicy,null);
+ assert.equal(h.fixture.state.writes,0);
 });
 test('automatic inbox excludes blocked chats, pauses, stops and never resumes revoked reads',async t=>{
  const h=await harness(t);await startListening(h);
@@ -695,6 +738,8 @@ test('inbox model consent binds the model, proposes one draft for a new text and
  assert.match(requests[0].messages[1].content,/明天几点/);
  assert.equal(peer().length,1);const first=peer()[0];
  assert.equal(first.arguments.parentMessageId,'om_one');assert.equal(fixture.state.writes,0);
+ assert.equal(service.snapshot().agent.defaultPolicy.expiresAtMs,null);
+ assert.ok(first.expiresAtMs>h.now()&&first.expiresAtMs<=h.now()+600000);
  message('om_two','时间能改下午吗？');await advanceInbox(h,31000);await advanceInbox(h);
  assert.equal(requests.length,2);assert.equal(peer().length,1);
  assert.equal(peer()[0].arguments.parentMessageId,'om_two');
@@ -743,6 +788,19 @@ async function activeInbox(t,answer=()=>({role:'assistant',content:'这是草稿
  const pending=()=>h.service.snapshot().agent.approvals.filter(a=>a.status==='pending');
  return Object.assign(h,{requests,put,poll,pending,model});
 }
+test('a continuous inbox can still draft next day without extending a pending send approval',async t=>{
+ const h=await activeInbox(t);
+ h.put('om_yesterday','请问明天可以确认吗？');await h.poll();
+ const pending=h.pending()[0];assert.ok(pending);
+ h.advance(86400001);
+ assert.equal(h.pending().length,0);
+ assert.equal((await h.call('approvals.decide',{approvalId:pending.approvalId,decision:'approve'})).ok,false);
+ h.put('om_today','今天什么时间方便？');await h.poll();
+ assert.equal(h.requests.length,2);
+ assert.equal(h.pending().length,1);
+ assert.equal(h.pending()[0].arguments.parentMessageId,'om_today');
+ assert.equal(h.fixture.state.writes,0);
+});
 test('only an explicit Open ID mention opens a group turn, personal replies are merged, pauses keep collecting',async t=>{
  const h=await activeInbox(t),g={chatId:groupId};
  const {normalizeMessage}=await import(pathToFileURL(resolve(productRoot,'src/cli/adapter.js')));
@@ -810,6 +868,30 @@ const learningReply=(indices=[0])=>({role:'assistant',content:JSON.stringify({no
  {category:'knowledge',text:'项目需要复核。',indices,conflict:false},
  {category:'habit',text:'先确认期限。',indices,conflict:true}
 ]})});
+test('manual learning takes one approved batch before the schedule and shares its daily limit',async t=>{
+ const h=await activeInbox(t,()=>learningReply()),self={sender:{type:'user',id:'ou_fixture_owner'}};
+ const now={modelFingerprint:h.model.fingerprint},cfg=scheduleFor(h,1);
+ assert.equal((await h.call('agent.learnNow',now)).ok,false);
+ await h.pass('agent.learning',cfg);
+ await h.pass('agent.configure',{enabled:false});
+ h.put('om_1','能答复吗？');h.put('om_s1','可以，先确认下期限。',self);
+ await h.poll();await h.service.settle();
+ assert.equal((await h.call('agent.learnNow',now)).ok,false);
+ await h.pass('agent.configure',{enabled:true});await h.service.settle();
+ assert.equal(h.requests.length,0);
+ assert.equal((await h.call('agent.learnNow',{modelFingerprint:'0'.repeat(64)})).ok,false);
+ await h.pass('agent.learnNow',now);await h.service.settle();
+ const a=h.service.snapshot().agent;
+ assert.equal(h.requests.length,1);assert.deepEqual(h.requests[0].tools.map(x=>x.name),['memory_search']);
+ assert.equal(a.learning.running,false);assert.equal(a.learning.used,1);assert.equal(a.learning.hour,cfg.hour);
+ assert.equal(a.learning.ready,0);assert.equal(a.memories.length,3);
+ assert.equal(a.policies.find(p=>p.chatId===CHAT).takenOver,true);
+ assert.equal(a.tasks.find(t=>t.learning).learning.manual,true);
+ h.put('om_2','今天可以吗？');h.put('om_s2','行。先对齐时间。',self);
+ await h.poll();await h.service.settle();
+ assert.equal((await h.call('agent.learnNow',now)).ok,false);
+ assert.equal(h.requests.length,1);
+});
 test('scheduled summaries collect original replies without drafts, survive processing pause and never release a handoff',async t=>{
  const h=await activeInbox(t,()=>learningReply([0,1])),self={sender:{type:'user',id:'ou_fixture_owner'}};
  await h.pass('agent.configure',{enabled:false});await h.pass('agent.learning',scheduleFor(h));

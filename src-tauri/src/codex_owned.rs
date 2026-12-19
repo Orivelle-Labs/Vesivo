@@ -11,7 +11,7 @@ use std::{
     process::Command,
 };
 
-pub(crate) const PROFILE: &str = "vesivo-isolated-local-auth-v1";
+pub(crate) const PROFILE: &str = "vesivo-cli-oauth-v1";
 fn blocked() -> NativeError {
     NativeError::new(
         "unsupported",

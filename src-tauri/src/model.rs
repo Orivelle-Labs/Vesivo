@@ -1,3 +1,4 @@
+mod catalog;
 use crate::protocol::{ModelSave, NativeError, NativeResult};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::{Value, json};
@@ -108,6 +109,10 @@ pub struct ModelStore {
     vault: Arc<dyn Vault>,
     secret_gate: Mutex<()>,
     pub(crate) calls: crate::agent_model::ModelCalls,
+    pub(crate) login: crate::model_login::Login,
+    pub(crate) refresh_gate: tokio::sync::Mutex<()>,
+    data_dir: std::path::PathBuf,
+    #[cfg(test)]
     pub(crate) codex: Arc<crate::codex::CodexRuntime>,
 }
 #[derive(serde::Deserialize)]
@@ -145,7 +150,7 @@ impl ModelStore {
         let version: u32 = db
             .pragma_query_value(None, "user_version", |r| r.get(0))
             .map_err(|_| storage())?;
-        if version > 4 {
+        if version > 6 {
             return Err(NativeError::new(
                 "storage",
                 "本机模型数据来自较新的 Vesivo，请使用对应版本打开。",
@@ -159,23 +164,47 @@ impl ModelStore {
         let tx = db
             .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
             .map_err(|_| storage())?;
-        tx.execute_batch("CREATE TABLE IF NOT EXISTS model_config(id INTEGER PRIMARY KEY CHECK(id=1), endpoint TEXT NOT NULL, model TEXT NOT NULL, key_account TEXT NOT NULL); CREATE TABLE IF NOT EXISTS model_credentials(account TEXT PRIMARY KEY, state TEXT NOT NULL CHECK(state IN ('pending','current','orphan'))); CREATE TABLE IF NOT EXISTS native_receipts(request_id TEXT PRIMARY KEY, method TEXT NOT NULL, status TEXT NOT NULL CHECK(status IN ('started','completed','failed'))); CREATE TABLE IF NOT EXISTS pending_credentials(attempt_id TEXT PRIMARY KEY); CREATE TABLE IF NOT EXISTS model_generation(id INTEGER PRIMARY KEY CHECK(id=1), generation TEXT NOT NULL); CREATE TABLE IF NOT EXISTS active_model(id INTEGER PRIMARY KEY CHECK(id=1),protocol TEXT NOT NULL CHECK(protocol IN ('openai-chat-completions','codex-app-server'))); INSERT OR IGNORE INTO active_model(id,protocol) VALUES(1,'openai-chat-completions'); CREATE TABLE IF NOT EXISTS codex_config(id INTEGER PRIMARY KEY CHECK(id=1),configuration TEXT NOT NULL); PRAGMA user_version=4;").map_err(|_|storage())?;
+        tx.execute_batch("CREATE TABLE IF NOT EXISTS model_config(id INTEGER PRIMARY KEY CHECK(id=1), endpoint TEXT NOT NULL, model TEXT NOT NULL, key_account TEXT NOT NULL); CREATE TABLE IF NOT EXISTS model_credentials(account TEXT PRIMARY KEY, state TEXT NOT NULL CHECK(state IN ('pending','current','orphan'))); CREATE TABLE IF NOT EXISTS native_receipts(request_id TEXT PRIMARY KEY, method TEXT NOT NULL, status TEXT NOT NULL CHECK(status IN ('started','completed','failed'))); CREATE TABLE IF NOT EXISTS pending_credentials(attempt_id TEXT PRIMARY KEY); CREATE TABLE IF NOT EXISTS model_generation(id INTEGER PRIMARY KEY CHECK(id=1), generation TEXT NOT NULL); CREATE TABLE IF NOT EXISTS active_model(id INTEGER PRIMARY KEY CHECK(id=1),protocol TEXT NOT NULL CHECK(protocol IN ('openai-chat-completions','codex-app-server'))); INSERT OR IGNORE INTO active_model(id,protocol) VALUES(1,'openai-chat-completions'); CREATE TABLE IF NOT EXISTS codex_config(id INTEGER PRIMARY KEY CHECK(id=1),configuration TEXT NOT NULL);").map_err(|_|storage())?;
+        if version < 5 {
+            // Retain the active slot even when retiring an old login. Never
+            // fall back to a previously saved key or infer from an old profile.
+            tx.execute_batch("CREATE TABLE active_v5(id INTEGER PRIMARY KEY CHECK(id=1), protocol TEXT NOT NULL CHECK(protocol IN ('openai-chat-completions','codex-app-server','codex-cli')));
+                INSERT INTO active_v5 SELECT id,protocol FROM active_model;
+                DROP TABLE active_model;
+                ALTER TABLE active_v5 RENAME TO active_model;
+                CREATE TABLE IF NOT EXISTS model_routes(id INTEGER PRIMARY KEY CHECK(id=1), models TEXT NOT NULL);
+                CREATE TABLE IF NOT EXISTS key_protocol(id INTEGER PRIMARY KEY CHECK(id=1),protocol TEXT NOT NULL);
+                INSERT OR IGNORE INTO key_protocol SELECT id,'openai-chat-completions' FROM model_config;
+                DELETE FROM codex_config;
+                PRAGMA user_version=5;").map_err(|_|storage())?;
+        }
+        if version < 6 {
+            // Never reinterpret a previous CLI login or silently enable a stored API key.
+            tx.execute_batch("CREATE TABLE active_v6(id INTEGER PRIMARY KEY CHECK(id=1), protocol TEXT NOT NULL CHECK(protocol IN ('openai-chat-completions','openai-responses','chatgpt','codex-cli','codex-app-server')));
+                INSERT INTO active_v6 SELECT id,protocol FROM active_model;
+                DROP TABLE active_model;
+                ALTER TABLE active_v6 RENAME TO active_model;
+                DELETE FROM codex_config;
+                CREATE TABLE IF NOT EXISTS login_host(id INTEGER PRIMARY KEY CHECK(id=1), host_id TEXT NOT NULL);
+                PRAGMA user_version=6;").map_err(|_|storage())?;
+        }
         tx.execute(
             "INSERT OR IGNORE INTO model_generation(id,generation) VALUES(1,?)",
             [uuid::Uuid::new_v4().to_string()],
         )
         .map_err(|_| storage())?;
         tx.commit().map_err(|_| storage())?;
-        let codex = Arc::new(crate::codex::CodexRuntime::new(
-            db_path.parent().ok_or_else(storage)?.to_path_buf(),
-        ));
-        codex.clear_contexts()?;
+        let data_dir = db_path.parent().ok_or_else(storage)?.to_path_buf();
         Ok(Self {
             db: Mutex::new(db),
             vault,
             secret_gate: Mutex::new(()),
             calls: Default::default(),
-            codex,
+            #[cfg(test)]
+            codex: Arc::new(crate::codex::CodexRuntime::new(data_dir.clone())),
+            data_dir,
+            login: Default::default(),
+            refresh_gate: Default::default(),
         })
     }
     pub(crate) fn saved(&self) -> NativeResult<Option<Saved>> {
@@ -196,13 +225,72 @@ impl ModelStore {
             .optional()
             .map_err(|_| storage())
     }
+    pub(crate) fn routes(&self) -> NativeResult<crate::protocol::ModelRoutes> {
+        let raw: Option<String> = self
+            .db
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .query_row("SELECT models FROM model_routes WHERE id=1", [], |r| {
+                r.get(0)
+            })
+            .optional()
+            .map_err(|_| storage())?;
+        let routes: crate::protocol::ModelRoutes =
+            serde_json::from_str(raw.as_deref().unwrap_or("{}")).map_err(|_| storage())?;
+        if !routes.valid() {
+            return Err(storage());
+        }
+        Ok(routes)
+    }
+    fn save_routes(
+        tx: &rusqlite::Transaction<'_>,
+        models: &crate::protocol::ModelRoutes,
+    ) -> NativeResult<()> {
+        tx.execute(
+            "INSERT OR REPLACE INTO model_routes(id,models) VALUES(1,?)",
+            [serde_json::to_string(models).map_err(|_| storage())?],
+        )
+        .map_err(|_| storage())?;
+        Ok(())
+    }
+    pub(crate) fn clear_contexts(&self) -> NativeResult<()> {
+        self.login.clear();
+        #[cfg(test)]
+        self.codex.clear_contexts()?;
+        Ok(())
+    }
+    pub(crate) fn host_id(&self) -> NativeResult<String> {
+        let db = self.db.lock().unwrap_or_else(|e| e.into_inner());
+        db.execute(
+            "INSERT OR IGNORE INTO login_host VALUES (1,?)",
+            [uuid::Uuid::new_v4().urn().to_string()],
+        )
+        .map_err(|_| storage())?;
+        let host: String = db
+            .query_row("SELECT host_id FROM login_host WHERE id=1", [], |r| {
+                r.get(0)
+            })
+            .map_err(|_| storage())?;
+        if !host.starts_with("urn:uuid:") || uuid::Uuid::parse_str(&host).is_err() {
+            return Err(storage());
+        }
+        Ok(host)
+    }
     pub fn metadata(&self) -> NativeResult<Value> {
         let fingerprint = self.fingerprint()?;
-        if self.active_protocol()? == "codex-app-server" {
+        let protocol = self.active_protocol()?;
+        let models = self.routes()?;
+        if protocol == "codex-app-server" {
+            #[cfg(not(test))]
+            return Ok(Value::Null);
+            #[cfg(test)]
             let ready = self.codex_ready(fingerprint.as_deref());
-            return Ok(self.saved_codex()?.map(|s|json!({"protocol":"codex-app-server","installationId":s.installation_id,"executablePath":s.executable_path,"version":s.version,"model":s.model,"profile":if crate::codex::has_current_profile(&s) {crate::codex_owned::PROFILE} else {"reconnect-required"},"authenticationSource":if crate::codex::has_current_profile(&s) {crate::codex_auth::marker()} else {Value::Null},"instructionSources":if crate::codex::has_current_profile(&s) {s.instruction_sources.clone()} else {vec![]},"authState":if ready {"chatgpt"} else {"needs_check"},"ready":ready,"fingerprint":fingerprint,"hardOutputTokenLimit":false,"requiresReportedUsage":true})).unwrap_or(Value::Null));
+            #[cfg(test)]
+            return Ok(self.saved_codex()?.map(|s|json!({"protocol":protocol,"installationId":s.installation_id,"executablePath":s.executable_path,"version":s.version,"model":s.model,"models":models,"profile":if crate::codex::has_current_profile(&s) {crate::codex_owned::PROFILE} else {"reconnect-required"},"instructionSources":if crate::codex::has_current_profile(&s) {s.instruction_sources.clone()} else {vec![]},"authState":if ready {"chatgpt"} else {"needs_check"},"ready":ready,"fingerprint":fingerprint,"hardOutputTokenLimit":false,"requiresReportedUsage":true})).unwrap_or(Value::Null));
         }
-        Ok(self.saved()?.map(|s|json!({"protocol":"openai-chat-completions","endpoint":s.endpoint,"model":s.model,"keyConfigured":true,"keyHint":"已安全保存","ready":true,"hardOutputTokenLimit":true,"requiresReportedUsage":false,"fingerprint":fingerprint})).unwrap_or(Value::Null))
+        let plan = protocol == "chatgpt";
+        let ready = protocol != "codex-cli";
+        Ok(self.saved()?.map(|s|json!({"protocol":protocol,"endpoint":s.endpoint,"model":s.model,"models":models,"keyConfigured":!plan,"keyHint":if plan {None} else {Some("已安全保存")},"ready":ready,"hardOutputTokenLimit":!plan,"requiresReportedUsage":plan,"fingerprint":fingerprint})).unwrap_or(Value::Null))
     }
     pub fn internal_metadata(&self) -> NativeResult<Value> {
         let m = self.metadata()?;
@@ -222,6 +310,7 @@ impl ModelStore {
             })
             .map_err(|_| storage())
     }
+    #[cfg(test)]
     fn codex_ready(&self, fingerprint: Option<&str>) -> bool {
         self.codex
             .accept(|| {
@@ -241,6 +330,7 @@ impl ModelStore {
             })
             .unwrap_or(false)
     }
+    #[cfg(test)]
     pub(crate) fn saved_codex(&self) -> NativeResult<Option<crate::codex::SavedCodex>> {
         let text: Option<String> = self
             .db
@@ -256,12 +346,10 @@ impl ModelStore {
         text.map(|s| serde_json::from_str(&s).map_err(|_| storage()))
             .transpose()
     }
+    #[cfg(test)]
     pub fn inspect_codex(&self, p: crate::protocol::CodexInspect) -> NativeResult<Value> {
         if !p.confirm_local_access || !crate::codex::known_installation(&p.installation_id) {
-            return Err(NativeError::new(
-                "validation",
-                "请先明确同意核对本机 Codex。",
-            ));
+            return Err(NativeError::new("validation", "请先确认核对独立登录。"));
         }
         let result = self.codex.inspect(&p.installation_id);
         if self.active_protocol()? == "codex-app-server" {
@@ -291,14 +379,18 @@ impl ModelStore {
         }
         result
     }
+    #[cfg(test)]
     pub fn save_codex(&self, p: crate::protocol::CodexSave) -> NativeResult<()> {
-        if !p.accept_local_instructions || !crate::codex::valid_model(&p.model) {
+        if !p.accept_local_instructions || !p.models.valid() || !crate::codex::valid_model(&p.model)
+        {
             return Err(NativeError::new(
                 "validation",
                 "请明确接受 Vesivo 独立规则并选择已列出的模型。",
             ));
         }
-        let saved = self.codex.take_proof(&p.inspection_id, &p.model)?;
+        let saved = self
+            .codex
+            .take_routed_proof(&p.inspection_id, &p.model, &p.models)?;
         // Saving does not infer. Recheck the existing login through Codex itself;
         // a proof cannot silently survive an account/workspace switch.
         self.codex.verify_setup(&saved)?;
@@ -320,7 +412,9 @@ impl ModelStore {
                     |row| row.get(0),
                 )
                 .map_err(|_| storage())?;
-            if !unchanged {
+            let old_models: Option<String> = tx.query_row("SELECT models FROM model_routes WHERE id=1", [], |r|r.get(0)).optional().map_err(|_| storage())?;
+            if !unchanged || old_models.as_deref().unwrap_or("{}") != serde_json::to_string(&p.models).map_err(|_| storage())? {
+                Self::save_routes(&tx, &p.models)?;
                 tx.execute(
                     "INSERT INTO codex_config VALUES(1,?) ON CONFLICT(id) DO UPDATE SET configuration=excluded.configuration",
                     [text],
@@ -344,6 +438,7 @@ impl ModelStore {
         Ok(())
         })
     }
+    #[cfg(test)]
     pub(crate) fn invalidate_codex_configuration(&self) -> NativeResult<()> {
         if self.active_protocol()? == "codex-app-server"
             && self
@@ -369,6 +464,9 @@ impl ModelStore {
     pub fn fingerprint(&self) -> NativeResult<Option<String>> {
         let codex = self.active_protocol()? == "codex-app-server";
         let configuration = if codex {
+            #[cfg(not(test))]
+            return Ok(None);
+            #[cfg(test)]
             self.saved_codex()?
                 .map(|s| serde_json::to_value(s).map_err(|_| storage()))
                 .transpose()?
@@ -389,7 +487,10 @@ impl ModelStore {
                 |r| r.get(0),
             )
             .map_err(|_| storage())?;
-        let bytes = if codex {
+        let mut bytes = if codex {
+            #[cfg(not(test))]
+            return Ok(None);
+            #[cfg(test)]
             serde_json::to_vec(&(
                 crate::codex_sandbox::PROFILE_VERSION,
                 crate::codex::INSTRUCTION_ID,
@@ -405,7 +506,34 @@ impl ModelStore {
             ))
         }
         .map_err(|_| storage())?;
+        let routes = self.routes()?;
+        let protocol = self.active_protocol()?;
+        if protocol != "openai-chat-completions" || routes != Default::default() {
+            // Keep the original salt for existing direct Chat Completions policies.
+            let version = if protocol == "openai-chat-completions" {
+                "0.178.0-alpha.5"
+            } else {
+                "direct-v1"
+            };
+            bytes.extend(serde_json::to_vec(&(protocol, routes, version)).map_err(|_| storage())?);
+        }
         Ok(Some(format!("{:x}", Sha256::digest(bytes))))
+    }
+    pub(crate) fn update_grant(
+        &self,
+        fingerprint: &str,
+        account: &str,
+        bytes: &[u8],
+    ) -> NativeResult<()> {
+        let _gate = self.secret_gate.lock().unwrap_or_else(|e| e.into_inner());
+        if !account.starts_with("chatgpt-")
+            || self.active_protocol()? != "chatgpt"
+            || self.fingerprint()?.as_deref() != Some(fingerprint)
+            || self.saved()?.is_none_or(|s| s.account != account)
+        {
+            return Err(changed());
+        }
+        self.vault.set(account, bytes)
     }
     pub(crate) fn inference_secret(
         &self,
@@ -420,7 +548,10 @@ impl ModelStore {
         // A cancelled/expired operation may have waited behind another Vault
         // call. Recheck after acquiring the gate, before touching credentials.
         check()?;
-        if self.active_protocol()? != "openai-chat-completions" {
+        if matches!(
+            self.active_protocol()?.as_str(),
+            "codex-app-server" | "codex-cli"
+        ) {
             return Err(NativeError::new(
                 "unsupported",
                 "当前接入模式不使用 API 密钥。",
@@ -435,6 +566,9 @@ impl ModelStore {
         let saved = self
             .saved()?
             .ok_or_else(|| NativeError::new("validation", "请先保存模型配置。"))?;
+        if (self.active_protocol()? == "chatgpt") != saved.account.starts_with("chatgpt-") {
+            return Err(storage());
+        }
         check()?;
         progress.set(CredentialStage::VaultCall);
         let key = Zeroizing::new(
@@ -479,38 +613,74 @@ impl ModelStore {
             .map_err(|_| storage())?;
         Ok(())
     }
-    pub fn save(&self, p: ModelSave) -> NativeResult<()> {
+    pub fn save(&self, mut p: ModelSave) -> NativeResult<()> {
+        if !matches!(
+            p.protocol.as_str(),
+            "openai-chat-completions" | "openai-responses"
+        ) {
+            return Err(NativeError::new("validation", "请选择 API 协议。"));
+        }
+        let key = p.api_key.take().map(|v| Zeroizing::new(v.into_bytes()));
+        if key.as_ref().is_some_and(|k| !valid_key(k)) {
+            return Err(NativeError::new("validation", "请检查 API Key。"));
+        }
+        self.login.clear();
+        self.persist(p, key, None)
+    }
+    pub(crate) fn persist(
+        &self,
+        p: ModelSave,
+        key: Option<Zeroizing<Vec<u8>>>,
+        expected: Option<&str>,
+    ) -> NativeResult<()> {
         self.cancel_all();
         let _gate = self.secret_gate.lock().unwrap_or_else(|e| e.into_inner());
-        let endpoint = validate_endpoint(&p.endpoint)?;
-        if p.protocol != "openai-chat-completions" || p.model.trim().is_empty() {
-            return Err(NativeError::new(
-                "unsupported",
-                "当前仅支持 OpenAI Chat Completions 兼容接口。",
-            ));
+        let endpoint = service_base(&p.endpoint)?;
+        let plan = p.protocol == "chatgpt";
+        if (plan && endpoint.as_str() != crate::model_login::RESOURCE)
+            || !valid_model(&p.model)
+            || !p.models.valid()
+        {
+            return Err(NativeError::new("validation", "请检查服务地址和模型名称。"));
+        }
+        if expected.is_some() && self.fingerprint()?.as_deref() != expected {
+            return Err(changed());
         }
         let old = self.saved()?;
-        let key = p.api_key.map(Zeroizing::new);
-        let origin_changed = old.as_ref().is_some_and(|s| {
-            Url::parse(&s.endpoint).map(|u| u.origin()).ok() != Some(endpoint.origin())
-        });
-        if key.is_none() && (old.is_none() || origin_changed) {
-            return Err(NativeError::new(
-                "validation",
-                "首次配置或更换 API 服务地址时，请重新输入该服务的密钥。",
-            ));
+        if key.is_none() {
+            let previous: Option<String> = self
+                .db
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .query_row("SELECT protocol FROM key_protocol WHERE id=1", [], |r| {
+                    r.get(0)
+                })
+                .optional()
+                .map_err(|_| storage())?;
+            let Some(s) = old.as_ref() else {
+                return Err(changed());
+            };
+            if plan != s.account.starts_with("chatgpt-")
+                || service_base(&s.endpoint)? != endpoint
+                || !matches!(
+                    (plan, previous.as_deref()),
+                    (true, Some("chatgpt"))
+                        | (
+                            false,
+                            Some("openai-responses" | "openai-chat-completions" | "codex-cli")
+                        )
+                )
+            {
+                return Err(NativeError::new(
+                    "validation",
+                    "更换服务地址后请重新输入密钥。",
+                ));
+            }
         }
-        if key.as_ref().is_some_and(|k| {
-            k.is_empty() || k.len() > 8192 || !k.is_ascii() || k.chars().any(char::is_control)
-        }) {
-            return Err(NativeError::new(
-                "validation",
-                "模型密钥格式不正确，请检查后重新输入。",
-            ));
-        }
+        let kind = if plan { "chatgpt" } else { "api-key" };
         let new_account = key
             .as_ref()
-            .map(|_| format!("api-key-{}", uuid::Uuid::new_v4()));
+            .map(|_| format!("{kind}-{}", uuid::Uuid::new_v4()));
         let account = new_account
             .as_ref()
             .or_else(|| old.as_ref().map(|s| &s.account))
@@ -525,15 +695,21 @@ impl ModelStore {
                     [&account],
                 )
                 .map_err(|_| storage())?;
-            self.vault.set(&account, key.as_bytes())?;
+            self.vault.set(&account, key.as_slice())?;
         }
         let result = (|| -> NativeResult<()> {
             let mut db = self.db.lock().unwrap_or_else(|e| e.into_inner());
             let tx = db.transaction().map_err(|_| storage())?;
-            tx.execute("INSERT INTO model_config(id,endpoint,model,key_account) VALUES(1,?,?,?) ON CONFLICT(id) DO UPDATE SET endpoint=excluded.endpoint,model=excluded.model,key_account=excluded.key_account",params![endpoint.as_str().trim_end_matches('/'),p.model.trim(),account]).map_err(|_|storage())?;
             tx.execute(
-                "UPDATE active_model SET protocol='openai-chat-completions' WHERE id=1",
-                [],
+                "INSERT OR REPLACE INTO key_protocol VALUES(1,?)",
+                [&p.protocol],
+            )
+            .map_err(|_| storage())?;
+            tx.execute("INSERT INTO model_config(id,endpoint,model,key_account) VALUES(1,?,?,?) ON CONFLICT(id) DO UPDATE SET endpoint=excluded.endpoint,model=excluded.model,key_account=excluded.key_account",params![endpoint.as_str().trim_end_matches('/'),p.model.trim(),account]).map_err(|_|storage())?;
+            Self::save_routes(&tx, &p.models)?;
+            tx.execute(
+                "UPDATE active_model SET protocol=? WHERE id=1",
+                [&p.protocol],
             )
             .map_err(|_| storage())?;
             tx.execute("UPDATE model_credentials SET state=CASE WHEN account=? THEN 'current' ELSE 'orphan' END",[&account]).map_err(|_|storage())?;
@@ -551,6 +727,7 @@ impl ModelStore {
             }
             return result;
         }
+        #[cfg(test)]
         self.codex.invalidate();
         if let Some(old) = old.filter(|s| s.account != account) {
             if self.vault.delete(&old.account).is_err() {
@@ -581,10 +758,25 @@ impl ModelStore {
         self.delete_unlocked(true)
     }
     fn delete_unlocked(&self, include_pending: bool) -> NativeResult<()> {
+        #[cfg(test)]
         self.codex.invalidate();
-        self.codex.clear_contexts()?;
+        self.clear_contexts()?;
         if include_pending {
-            self.codex.clear_owned_profile()?;
+            #[cfg(test)]
+            if self.codex.fixture.is_some() {
+                self.codex.clear_owned_profile()?;
+            }
+            // Legacy releases stored isolated CLI files under this owned root.
+            let dir = crate::external_runtime::owned_root(
+                &self.data_dir,
+                crate::external_runtime::RuntimeKind::Codex,
+            )?;
+            std::fs::remove_dir_all(dir).map_err(|_| storage())?;
+            self.db
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .execute("DELETE FROM login_host", [])
+                .map_err(|_| storage())?;
         }
         let accounts = {
             let db = self.db.lock().unwrap_or_else(|e| e.into_inner());
@@ -619,7 +811,7 @@ impl ModelStore {
                 .execute("DELETE FROM pending_credentials", [])
                 .map_err(|_| storage())?;
         }
-        self.db.lock().unwrap_or_else(|e|e.into_inner()).execute_batch("BEGIN IMMEDIATE; DELETE FROM model_config; DELETE FROM model_credentials; DELETE FROM codex_config; UPDATE active_model SET protocol='openai-chat-completions' WHERE id=1; COMMIT; VACUUM;").map_err(|_|storage())?;
+        self.db.lock().unwrap_or_else(|e|e.into_inner()).execute_batch("BEGIN IMMEDIATE; DELETE FROM model_config; DELETE FROM model_routes; DELETE FROM key_protocol; DELETE FROM model_credentials; DELETE FROM codex_config; UPDATE active_model SET protocol='openai-chat-completions' WHERE id=1; COMMIT; VACUUM;").map_err(|_|storage())?;
         Ok(())
     }
     pub fn credential(
@@ -708,8 +900,8 @@ impl ModelStore {
             _ => Err(NativeError::new("unsupported", "连接凭据操作不受支持。")),
         }
     }
-    pub async fn test(&self) -> NativeResult<Value> {
-        if self.active_protocol()? == "codex-app-server" {
+    pub async fn test(self: &Arc<Self>) -> NativeResult<Value> {
+        if self.active_protocol()? != "openai-chat-completions" {
             let fingerprint = self.fingerprint()?.ok_or_else(storage)?;
             let request = crate::agent_model::ModelRequest {
                 call_id: uuid::Uuid::new_v4().to_string(),
@@ -726,16 +918,10 @@ impl ModelStore {
                     tool_call_id: None,
                 }],
                 tools: vec![],
-                max_output_tokens: 1,
+                max_output_tokens: 128,
                 timeout_ms: 45000,
             };
-            let result = self
-                .infer_codex(
-                    &request,
-                    &|| true,
-                    &std::sync::atomic::AtomicBool::new(false),
-                )
-                .await?;
+            let result = self.infer_fixed_test(request).await?;
             if result["message"]["content"]
                 .as_str()
                 .is_none_or(|s| s.trim().is_empty())
@@ -743,14 +929,9 @@ impl ModelStore {
                     .as_array()
                     .is_some_and(|a| !a.is_empty())
             {
-                return Err(NativeError::new(
-                    "protocol",
-                    "本机 Codex 未完成固定最小测试。",
-                ));
+                return Err(NativeError::new("protocol", "模型未完成测试。"));
             }
-            return Ok(
-                json!({"status":"success","message":"本机 Codex 已完成一次固定最小请求；工具和业务场景仍需另行验证。"}),
-            );
+            return Ok(json!({"status":"success","message":"模型测试通过。"}));
         }
         let saved = self
             .saved()?
@@ -762,6 +943,35 @@ impl ModelStore {
     }
 }
 
+fn changed() -> NativeError {
+    NativeError::new("conflict", "模型配置已变化，请刷新后重试。")
+}
+pub(crate) fn valid_key(k: &[u8]) -> bool {
+    !k.is_empty() && k.len() <= 8192 && k.iter().all(u8::is_ascii_graphic)
+}
+pub(crate) fn valid_model(v: &str) -> bool {
+    !v.is_empty()
+        && v.len() <= 256
+        && v.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"._-:/+@".contains(&b))
+}
+pub(crate) fn service_base(input: &str) -> NativeResult<Url> {
+    let mut url = validate_endpoint(input)?;
+    let path = url.path().trim_end_matches('/');
+    let path = ["/chat/completions", "/responses", "/models"]
+        .iter()
+        .find_map(|suffix| path.strip_suffix(suffix))
+        .unwrap_or(path)
+        .to_owned();
+    url.set_path(&path);
+    Ok(url)
+}
+pub(crate) fn resource(base: &str, suffix: &str) -> NativeResult<Url> {
+    let mut url = service_base(base)?;
+    let path = format!("{}/{}", url.path().trim_end_matches('/'), suffix);
+    url.set_path(&path);
+    Ok(url)
+}
 pub fn validate_endpoint(input: &str) -> NativeResult<Url> {
     let url = Url::parse(input.trim())
         .map_err(|_| NativeError::new("validation", "请输入完整的模型 API 地址。"))?;
@@ -866,7 +1076,7 @@ pub async fn test_request(endpoint: &str, model: &str, key: &str) -> NativeResul
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use std::{
         collections::HashMap,
@@ -874,7 +1084,7 @@ mod tests {
         net::TcpListener,
     };
     #[derive(Default)]
-    struct MemoryVault(Mutex<HashMap<String, Vec<u8>>>);
+    pub(crate) struct MemoryVault(Mutex<HashMap<String, Vec<u8>>>);
     impl Vault for MemoryVault {
         fn set(&self, a: &str, k: &[u8]) -> NativeResult<()> {
             self.0.lock().unwrap().insert(a.into(), k.to_vec());
@@ -908,11 +1118,159 @@ mod tests {
     }
     fn config(endpoint: &str, key: Option<&str>) -> ModelSave {
         ModelSave {
+            models: Default::default(),
             protocol: "openai-chat-completions".into(),
             endpoint: endpoint.into(),
             model: "test-model".into(),
             api_key: key.map(str::to_owned),
         }
+    }
+    #[tokio::test]
+    async fn catalog_reads_only_the_same_base_and_never_saves_a_draft() {
+        let (dir, store, vault) = store();
+        let store = Arc::new(store);
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let endpoint = format!("http://{}/v1", listener.local_addr().unwrap());
+        let job = std::thread::spawn(move || {
+            for (status, data) in [
+                ("200 OK", r#"{"data":[{"id":"vendor/a:1"},{"id":"b"}]}"#),
+                ("404 Not Found", ""),
+                ("401 Unauthorized", "synthetic-error"),
+                ("302 Found", ""),
+            ] {
+                let (mut stream, _) = listener.accept().unwrap();
+                stream
+                    .set_read_timeout(Some(Duration::from_secs(4)))
+                    .unwrap();
+                let mut buf = [0u8; 4096];
+                let n = stream.read(&mut buf).unwrap();
+                let headers = std::str::from_utf8(&buf[..n]).unwrap();
+                assert!(headers.starts_with("GET /v1/models HTTP/1.1"));
+                assert!(
+                    headers
+                        .to_ascii_lowercase()
+                        .contains("authorization: bearer fake-key")
+                );
+                write!(stream,"HTTP/1.1 {status}\r\nContent-Type: application/json\r\nLocation: /never\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{data}",data.len()).unwrap();
+            }
+        });
+        let list = |v: Value| store.list_models(serde_json::from_value(v).unwrap());
+        let data = list(json!({"endpoint":format!("{endpoint}/responses"),"apiKey":"fake-key"}))
+            .await
+            .unwrap();
+        assert_eq!(data["models"][0]["id"], "vendor/a:1");
+        assert!(store.metadata().unwrap().is_null());
+        assert!(vault.0.lock().unwrap().is_empty());
+        store.save(config(&endpoint, Some("fake-key"))).unwrap();
+        let fp = store.fingerprint().unwrap().unwrap();
+        let saved = json!({"endpoint":endpoint,"modelFingerprint":fp});
+        assert!(
+            list(json!({"endpoint":format!("{endpoint}/another"),"modelFingerprint":fp}))
+                .await
+                .is_err()
+        );
+        assert!(list(json!({"modelFingerprint":fp})).await.is_err());
+        assert_eq!(list(saved.clone()).await.unwrap()["manual"], true);
+        assert_eq!(list(saved.clone()).await.unwrap_err().kind, "auth");
+        assert!(list(saved).await.is_err());
+        assert_eq!(store.fingerprint().unwrap().as_deref(), Some(fp.as_str()));
+        job.join().unwrap();
+        drop(store);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+    #[test]
+    fn v5_key_does_not_activate_responses_until_explicit_save() {
+        let (dir, store, vault) = store();
+        let db = dir.join("native.sqlite");
+        let endpoint = "https://fixture.invalid/v1";
+        store.save(config(endpoint, Some("fake-key"))).unwrap();
+        store.db.lock().unwrap().execute_batch("UPDATE active_model SET protocol='codex-cli'; UPDATE key_protocol SET protocol='codex-cli'; DROP TABLE login_host; PRAGMA user_version=5;").unwrap();
+        drop(store);
+        let upgraded = ModelStore::open_with_vault(&db, vault.clone()).unwrap();
+        assert_eq!(upgraded.metadata().unwrap()["ready"], false);
+        let host = upgraded.host_id().unwrap();
+        let mut input = config(endpoint, None);
+        input.protocol = "openai-responses".into();
+        upgraded.save(input).unwrap();
+        assert_eq!(upgraded.metadata().unwrap()["ready"], true);
+        assert_eq!(upgraded.metadata().unwrap()["protocol"], "openai-responses");
+        let fp = upgraded.fingerprint().unwrap();
+        drop(upgraded);
+        let reopened = ModelStore::open_with_vault(&db, vault).unwrap();
+        assert_eq!(reopened.host_id().unwrap(), host);
+        assert_eq!(reopened.fingerprint().unwrap(), fp);
+        drop(reopened);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn v4_upgrade_retires_old_login_without_activating_an_inactive_api() {
+        let (p, s, v) = store();
+        s.save(config("https://fixture.invalid/v1", Some("fixture-only")))
+            .unwrap();
+        s.db.lock()
+            .unwrap()
+            .execute_batch(
+                "UPDATE active_model SET protocol='codex-app-server';
+          INSERT INTO codex_config VALUES(1,'{}'); DROP TABLE model_routes; DROP TABLE key_protocol;
+          PRAGMA user_version=4;",
+            )
+            .unwrap();
+        drop(s);
+        for _ in 0..2 {
+            let upgraded =
+                ModelStore::open_with_vault(&p.join("native.sqlite"), v.clone()).unwrap();
+            assert!(upgraded.metadata().unwrap().is_null());
+            assert!(upgraded.fingerprint().unwrap().is_none());
+            assert!(upgraded.saved().unwrap().is_some());
+            assert!(upgraded.saved_codex().unwrap().is_none());
+        }
+        std::fs::remove_dir_all(p).unwrap();
+    }
+    #[test]
+    fn direct_responses_routes_persist_without_a_secret_in_metadata_or_sqlite() {
+        use crate::protocol::ModelPurpose::*;
+        let (p, s, v) = store();
+        let endpoint = "https://fixture.invalid/v1/responses";
+        let secret = "fixture-only-cli-secret";
+        let mut cli = config(endpoint, Some(secret));
+        cli.protocol = "openai-responses".into();
+        cli.models =
+            serde_json::from_value(json!({"reply":"draft","task":"work","learning":"notes"}))
+                .unwrap();
+        s.save(cli).unwrap();
+        let before = s.metadata().unwrap();
+        assert_eq!(before["protocol"], "openai-responses");
+        assert_eq!(before["endpoint"], "https://fixture.invalid/v1");
+        assert_eq!(
+            s.internal_metadata().unwrap()["protocol"],
+            "openai-responses"
+        );
+        assert_eq!(
+            s.internal_metadata().unwrap()["requiresReportedUsage"],
+            false
+        );
+        assert!(!before.to_string().contains(secret));
+        drop(s);
+        let db = p.join("native.sqlite");
+        assert!(!String::from_utf8_lossy(&std::fs::read(&db).unwrap()).contains(secret));
+        let s = ModelStore::open_with_vault(&db, v).unwrap();
+        assert_eq!(before, s.metadata().unwrap());
+        assert_eq!(s.routes().unwrap().select(Reply).as_deref(), Some("draft"));
+        assert_eq!(s.routes().unwrap().select(Review), None);
+        assert!(
+            s.save(config("https://fixture.invalid/other", None))
+                .is_err()
+        );
+        let mut update = config(endpoint, None);
+        update.protocol = "openai-responses".into();
+        update.models.review = Some("second".into());
+        s.save(update).unwrap();
+        assert_ne!(s.metadata().unwrap()["fingerprint"], before["fingerprint"]);
+        s.delete().unwrap();
+        assert!(s.metadata().unwrap().is_null());
+        assert!(s.routes().unwrap().iter().next().is_none());
+        std::fs::remove_dir_all(p).unwrap();
     }
     #[test]
     fn metadata_and_sqlite_never_contain_key_and_receipts_prevent_repetition() {
@@ -989,11 +1347,11 @@ mod tests {
                 .unwrap()
                 .pragma_query_value(None, "user_version", |r| r.get::<_, u32>(0))
                 .unwrap(),
-            4
+            6
         );
         drop(s);
         let db = Connection::open(p.join("native.sqlite")).unwrap();
-        db.execute_batch("PRAGMA user_version=5").unwrap();
+        db.execute_batch("PRAGMA user_version=7").unwrap();
         drop(db);
         assert!(
             ModelStore::open_with_vault(&p.join("native.sqlite"), Arc::new(MemoryVault::default()))
@@ -1090,7 +1448,7 @@ mod tests {
         std::fs::create_dir_all(&p).unwrap();
         let path = p.join("native.sqlite");
         let db = Connection::open(&path).unwrap();
-        db.execute_batch("CREATE TABLE future_metadata(value TEXT); INSERT INTO future_metadata VALUES('retained'); PRAGMA user_version=5;").unwrap();
+        db.execute_batch("CREATE TABLE future_metadata(value TEXT); INSERT INTO future_metadata VALUES('retained'); PRAGMA user_version=7;").unwrap();
         drop(db);
         #[cfg(unix)]
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o640)).unwrap();

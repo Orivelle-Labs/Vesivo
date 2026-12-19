@@ -4,93 +4,6 @@ use super::*;
 #[cfg(all(test, target_os = "macos"))]
 mod real_bootstrap_regression {
     use super::*;
-    #[test]
-    #[ignore = "explicit owner-authorized read-only local auth inspection; never run by offline suites"]
-    fn real_readonly_local_auth_inspection_without_oauth_or_model() {
-        assert_eq!(std::env::var("VESIVO_REAL_CODEX_READONLY_INSPECT").as_deref(),Ok("1"));
-        readonly_inspection_trace::start();
-        readonly_inspection_trace::enable_sdk_stderr();
-        let root=Path::new(env!("CARGO_MANIFEST_DIR")).join("../.local/codex-readonly-auth-inspect").join(uuid::Uuid::new_v4().to_string());
-        fs::create_dir_all(&root).unwrap();
-        fs::set_permissions(&root,fs::Permissions::from_mode(0o700)).unwrap();
-        let root=fs::canonicalize(root).unwrap();
-        let runtime=CodexRuntime::new(root.clone()); // fixtureNone and original Native PolicyGuard
-        let started=Instant::now();
-        let outcome=(|| {
-            readonly_inspection_trace::event(readonly_inspection_trace::Stage::InitialCodePin,false);
-            if hash_binary(&runtime.executable(INSTALLATION)?)?!="3b5d27fa797887349bf144e55dfcd1529edb0aee72f073d0f0ec1afacc7a8b56" {return Err(changed());}
-            readonly_inspection_trace::event(readonly_inspection_trace::Stage::InitialCodePin,true);
-            runtime.inspect(INSTALLATION) // exactly one production inspection; no verify/run/save
-        })();
-        if outcome.is_ok() {readonly_inspection_trace::event(readonly_inspection_trace::Stage::Entry,true);}
-        readonly_inspection_trace::event(readonly_inspection_trace::Stage::Teardown,false);
-        let cleanup=runtime.clear_contexts();
-        if cleanup.is_ok() {readonly_inspection_trace::event(readonly_inspection_trace::Stage::Teardown,true);}
-        let mut result=json!({"schemaVersion":1,"purpose":"read-only local authentication inspection",
-            "status":"failed",
-            "inspectionMetadataObserved":outcome.is_ok(),
-            "elapsedMs":started.elapsed().as_millis(),"fixtureRuntime":false,"nativePolicyGuard":true,
-            "inspectionInvocationsMaximum":1,"oauth":0,"models":0,"configurationSaves":0,
-            "sdkVersionCompatible":false,"profileCompatible":false,"authenticationSourceCompatible":false,
-            "hasGpt62Sol":false,"nativeFenceHealthy":runtime.healthy(),
-            "reapedByProductionTeardown":outcome.is_ok()&&cleanup.is_ok(),"runtimeVersion":VERSION});
-        result["inspectionTrace"]=readonly_inspection_trace::take();
-        result["productionPublicCaSha256"]=json!(crate::codex_tls::SHA256);
-        result["productionPublicCaValid"]=json!(runtime.codex_home().and_then(|home|crate::codex_tls::Guard::acquire(&home)).is_ok());
-        result["failureTermination"]=json!(outcome.as_ref().err().map(|e|if is_deadline(e){"deadline"}else if e.kind=="process"{"stopped_or_transport"}else{"returned_error"}));
-        if let Ok(view)=&outcome {
-            result["sdkVersionCompatible"]=json!(view["version"]==VERSION);
-            result["profileCompatible"]=json!(view["profile"]==crate::codex_owned::PROFILE);
-            result["authenticationSourceCompatible"]=json!(view["authenticationSource"]==crate::codex_auth::marker());
-            result["compatible"]=json!(view["compatible"]==true);
-            result["hasGpt62Sol"]=json!(view["models"].as_array().is_some_and(|models|models.iter().any(|m|m["id"].as_str().is_some_and(|id|id.eq_ignore_ascii_case("gpt-6.2-sol")))));
-        } else {result["errorKind"]=json!(outcome.as_ref().err().unwrap().kind);}
-        let passed=outcome.is_ok()&&cleanup.is_ok()&&result["productionPublicCaValid"]==true&&["sdkVersionCompatible","profileCompatible","authenticationSourceCompatible","compatible","hasGpt62Sol","nativeFenceHealthy","reapedByProductionTeardown"].iter().all(|field|result[*field]==true);
-        result["status"]=json!(if passed {"passed"}else{"failed"});
-        let mut file=fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(root.join("result.json")).unwrap();
-        file.write_all(&serde_json::to_vec_pretty(&result).unwrap()).unwrap();file.sync_all().unwrap();
-        println!("{}",result);
-        assert!(passed,"read-only inspection requirements not satisfied; safe result preserved");
-    }
-
-    #[test]
-    #[ignore = "one authorized inference for a synthetic reply, no Feishu adapter or dispatch"]
-    fn real_codex_inbox_draft_only() {
-        assert_eq!(std::env::var("VESIVO_INBOX_DRAFT_PROBE").as_deref(), Ok("1"));
-        let root = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../.local/codex-inbox-probe")
-            .join(uuid::Uuid::new_v4().to_string());
-        fs::create_dir_all(&root).unwrap();
-        fs::set_permissions(&root, fs::Permissions::from_mode(0o700)).unwrap();
-        let runtime = CodexRuntime::new(fs::canonicalize(root).unwrap());
-        let info = runtime.inspect(INSTALLATION).unwrap();
-        let models = info["models"].as_array().unwrap();
-        let model = models.iter().find(|v| v["isDefault"] == true).unwrap_or(&models[0]);
-        let id = model["id"].as_str().unwrap();
-        println!("Default model {id}");
-        let saved = runtime.take_proof(info["inspectionId"].as_str().unwrap(), id).unwrap();
-        let request: ModelRequest = serde_json::from_value(json!({
-            "callId":"inbox-probe","taskId":"inbox-fixture","accountKey":"0".repeat(64),
-            "chatId":"oc_fixture","policyId":"inbox-fixture","policyVersion":1,
-            "modelFingerprint":"a".repeat(64),"maxOutputTokens":2048,"timeoutMs":60000,
-            "messages":[{"role":"system","content":"请仅调用一次 messages_reply 提交一条简短的回复草稿，不要做其他操作。chatId 为 oc_fixture，parentMessageId 为 om_fixture，sourceDocumentIds 为空数组。"},
-                        {"role":"user","content":"测试来信：你想要哪种颜色？请回复蓝色。"}],
-            "tools":[{"name":"messages_reply","description":"Propose a reply for owner review.","parameters":{
-                "type":"object","properties":{"chatId":{"type":"string"},"text":{"type":"string"},
-                    "parentMessageId":{"type":["string","null"]},"sourceDocumentIds":{"type":"array","items":{"type":"string"}}},
-                "required":["chatId","text","parentMessageId","sourceDocumentIds"],"additionalProperties":false}}]
-        })).unwrap();
-        let outcome = runtime.run(&saved, &request, runtime.job());
-        runtime.clear_contexts().unwrap();
-        let result = outcome.unwrap();
-        let calls = result["message"]["toolCalls"].as_array().unwrap();
-        assert_eq!(calls.len(), 1);
-        assert_eq!(calls[0]["name"], "messages_reply");
-        assert_eq!(calls[0]["arguments"]["chatId"], "oc_fixture");
-        assert_eq!(calls[0]["arguments"]["parentMessageId"], "om_fixture");
-        assert!(calls[0]["arguments"]["text"].as_str().unwrap().contains('蓝'));
-        assert!(result["usage"]["totalTokens"].as_u64().unwrap()>0);
-    }
 
     #[test]
     #[ignore = "real fixed SDK bootstrap only; owned files, no OAuth, model or log query"]
@@ -103,9 +16,7 @@ mod real_bootstrap_regression {
         let root = fs::canonicalize(root).unwrap();
         let runtime = CodexRuntime::new(root.clone());
         let started = Instant::now();
-        let outcome = runtime
-            .bootstrap_owned(INSTALLATION)
-            .and_then(|()| runtime.preflight(INSTALLATION));
+        let outcome = runtime.bootstrap_owned(INSTALLATION);
         let mut result = json!({
             "schemaVersion":1,"purpose":"real production owned bootstrap regression",
             "elapsedMs":started.elapsed().as_millis(),
@@ -203,27 +114,28 @@ fn valid_login_url(value: &str) -> NativeResult<()> {
     Ok(())
 }
 impl CodexRuntime {
-    fn bootstrap_owned(&self, id: &str) -> NativeResult<()> {
+    #[cfg(test)]
+    fn bootstrap_owned(&self, id: &str) -> NativeResult<Preflight> {
         self.bootstrap_owned_with_stop(id, self.setup_job())
     }
-    pub(super) fn bootstrap_owned_with_stop(&self, id: &str, stop: Arc<AtomicBool>) -> NativeResult<()> {
-        #[cfg(test)] readonly_inspection_trace::event(readonly_inspection_trace::Stage::OwnedBootstrap,false);
+    pub(super) fn bootstrap_owned_with_stop(
+        &self,
+        id: &str,
+        stop: Arc<AtomicBool>,
+    ) -> NativeResult<Preflight> {
         let home = self.prepare_home()?;
         if stop.load(Ordering::SeqCst) {
             return Err(stopped());
         }
         match fs::symlink_metadata(home.join(crate::codex_installation::FILE_NAME)) {
             Ok(_) => {
-                self.preflight(id)?;
-                return Ok(());
+                return self.preflight(id);
             }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
             Err(_) => return Err(unsupported()),
         }
         let executable = self.executable(id)?;
-        #[cfg(test)] readonly_inspection_trace::event(readonly_inspection_trace::Stage::BootstrapCodePin,false);
         let binary = hash_binary(&executable)?;
-        #[cfg(test)] readonly_inspection_trace::event(readonly_inspection_trace::Stage::BootstrapCodePin,true);
         let scratch = self.scratch()?;
         let mut mcps = BTreeSet::new();
         if let Some(bytes) = read_optional(&home.join("config.toml"), 262144)? {
@@ -281,19 +193,9 @@ impl CodexRuntime {
         if stop.load(Ordering::SeqCst) {
             return Err(stopped());
         }
-        #[cfg(test)] readonly_inspection_trace::event(readonly_inspection_trace::Stage::OwnedBootstrap,true);
-        Ok(())
+        Ok(current)
     }
     pub fn login_start(self: &Arc<Self>, id: &str, consent: bool) -> NativeResult<Value> {
-        // Legacy OAuth fixtures are retained as historical protocol regression
-        // coverage. No production or fixtureNone path may open a new login.
-        #[cfg(test)]
-        if self.fixture.is_some() {return self.fixture_login_start(id,consent);}
-        let _=(id,consent);
-        Err(crate::codex_auth::unavailable())
-    }
-    #[cfg(test)]
-    fn fixture_login_start(self: &Arc<Self>, id: &str, consent: bool) -> NativeResult<Value> {
         self.ensure_healthy()?;
         if !consent || !known_installation(id) {
             return Err(NativeError::new(
@@ -315,8 +217,7 @@ impl CodexRuntime {
         self.invalidate();
         self.clear_contexts()?;
         let stop = self.setup_job();
-        self.bootstrap_owned_with_stop(id, stop.clone())?;
-        let before = self.preflight(id)?;
+        let before = self.bootstrap_owned_with_stop(id, stop.clone())?;
         let scratch = self.scratch()?;
         let (args, overrides) = profile(&before, &scratch, None)?;
         let sandbox = self.sandbox(&before, &scratch)?;

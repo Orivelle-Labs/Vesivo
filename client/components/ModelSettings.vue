@@ -1,22 +1,34 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue';
-import type { ApiCredentialCheckReason, ApiCredentialCheckResult, ApiCredentialCancelResult, CodexInspection, CodexInstallation } from '../../shared/ipc';
+import type { ModelRoutes, ApiCredentialCheckReason, ApiCredentialCheckResult, ApiCredentialCancelResult, MethodMap } from '../../shared/ipc';
 import Modal from './Modal.vue';
 import Icon from './Icon.vue';
 import { useClientStore } from '../stores/client';
 import { dateLabel } from '../agent';
-import { apiModelDraftIdentity, canSaveCodex, codexInspectionLabel, createModelDraftGuard, hasReadonlyCodexAuthentication, hasVesivoCodexRules, modelDraftIdentity, modelMode, modelStatusLabel, type ModelMode } from '../model-state';
+import { createModelLoginFlow } from '../model-login';
+import { apiAddress, createModelDraftGuard, decodeCatalog, modelDraftIdentity, modelMode, modelStatusLabel, type ModelMode, type ModelOption } from '../model-state';
 
 const client = useClientStore();
 const saved = computed(() => client.snapshot?.model ?? null);
-const apiConfig = computed(() => saved.value?.protocol === 'openai-chat-completions' ? saved.value : null);
-const codexConfig = computed(() => saved.value?.protocol === 'codex-app-server' ? saved.value : null);
+const apiConfig = computed(() => saved.value && saved.value.protocol !== 'codex-app-server' && saved.value.protocol !== 'chatgpt' ? saved.value : null);
+const planConfig = computed(() => saved.value?.protocol === 'chatgpt' ? saved.value : null);
 const mode = ref<ModelMode>(modelMode(saved.value));
+const modes = [{key:'api',label:'API Key'},{key:'chatgpt',label:'ChatGPT'}] as const;
+const protocol = ref<'openai-responses'|'openai-chat-completions'>('openai-responses');
+const fields = [{key:'name',label:'默认模型'},{key:'reply',label:'回复起草'},{key:'task',label:'任务处理'},{key:'review',label:'回复复盘'},{key:'learning',label:'定期学习'}] as const;
+type Field = (typeof fields)[number]['key'];
 const endpoint = ref(''), apiModel = ref(''), apiKey = ref('');
+const routes = ref<ModelRoutes>({});
+const selectedModels = computed(() => Object.fromEntries(Object.entries(routes.value)
+  .filter(([,v])=>v?.trim()).map(([k,v])=>[k,v.trim()])));
+const guard = createModelDraftGuard();
+const savingModel = computed(() => client.isPending('model.save') || client.isPending('model.saveChatGPT') || client.isPending('model.delete'));
+const dialog = ref<'test' | 'delete' | null>(null), testConsent = ref(false), testFingerprint = ref('');
+const testDescription = '向默认模型发送一次固定测试文本，不附带会话或任务。';
 const credentialPending = ref(false), credentialStopping = ref(false), credentialStopRequested = ref(false);
 const credentialMessage = ref<string | null>(null);
 let credentialGeneration = 0, credentialClosed = false, credentialRequestId: string | null = null;
-const credentialAvailable = computed(() => mode.value === 'api' && client.nativeAvailable && apiConfig.value?.keyConfigured === true
+const credentialAvailable = computed(() => mode.value !== 'chatgpt' && client.nativeAvailable && apiConfig.value?.keyConfigured === true
   && /^[a-f0-9]{64}$/.test(apiConfig.value.fingerprint));
 const credentialUnconfirmed = '未确认密钥可读。未发送模型请求。';
 const credentialReasons: Record<ApiCredentialCheckReason, string> = {
@@ -80,161 +92,278 @@ async function checkCredential() {
 }
 watch([() => mode.value, () => apiConfig.value?.fingerprint, () => apiConfig.value?.endpoint, () => apiConfig.value?.model,
   () => apiConfig.value?.keyConfigured, () => client.nativeAvailable, () => client.snapshot?.connection.accountAlias], resetCredentialCheck, { flush: 'sync' });
-const installations = shallowRef<CodexInstallation[]>([]), inspection = shallowRef<CodexInspection | null>(null);
-const installationId = ref(''), codexModel = ref(''), detected = ref(false), inspectConsent = ref(false);
-const acceptVesivoRules = ref(false);
-const dialog = ref<'test' | 'delete' | null>(null), testConsent = ref(false), testFingerprint = ref('');
-const guard = createModelDraftGuard();
-let inspectingRequest: number | null = null;
-const selectedInstallation = computed(() => installations.value.find(item => item.installationId === installationId.value));
-const savingModel = computed(() => client.isPending('model.save') || client.isPending('model.saveCodex') || client.isPending('model.delete'));
-const inspectionLabel = computed(() => codexInspectionLabel(inspection.value, client.now));
-const saveCodexAllowed = computed(() => mode.value === 'codex' && client.externalProfileReady && canSaveCodex(inspection.value, installationId.value, codexModel.value, client.now, acceptVesivoRules.value));
-const testDescription = '仅向已保存的服务发送一次固定测试文本，不附带联系人、消息、资料或任务。';
 
-function clearInspection() { inspection.value = null; codexModel.value = ''; inspectConsent.value = false; acceptVesivoRules.value = false; }
-function selectMode(next: ModelMode) {
-  if (mode.value === next) return;
-
-  guard.invalidate(); mode.value = next; apiKey.value = ''; clearInspection();
-  installations.value = []; installationId.value = ''; detected.value = false; dialog.value = null; testConsent.value = false;
-}
-function selectInstallation(event: Event) {
-
-  guard.invalidate(); installationId.value = (event.target as HTMLSelectElement).value; clearInspection();
-}
-watch(() => modelDraftIdentity(saved.value), () => {
-
-  guard.invalidate(); mode.value = modelMode(saved.value); apiKey.value = ''; clearInspection();
-  installations.value = []; installationId.value = ''; detected.value = false; dialog.value = null; testConsent.value = false;
-}, { immediate: true });
-watch(() => apiModelDraftIdentity(apiConfig.value), () => {
-  if (apiConfig.value) { endpoint.value = apiConfig.value.endpoint; apiModel.value = apiConfig.value.model; }
-}, { immediate: true });
-watch(() => saved.value?.fingerprint, () => {
-  apiKey.value = ''; dialog.value = null; testConsent.value = false;
-  // An explicit inspection may invalidate the saved identity while returning a new proof.
-  // Keep that new proof for review; never save it automatically.
-  if (inspectingRequest === null) clearInspection();
+const login = createModelLoginFlow({
+  start: choice => client.call('model.login.start', { confirmIndependentLogin: true, newAccount: choice === 'new' }),
+  status: attemptId => client.call('model.login.status', { attemptId }),
+  open: attemptId => client.call('model.login.open', { attemptId }),
+  cancel: attemptId => client.call('model.login.cancel', { attemptId }),
+}, { now: () => client.now, ready: () => client.nativeAvailable });
+const { attempt: loginAttempt, pending: loginPending, stopping: loginStopping, blocked: loginBlocked, error: loginError } = login;
+const loginWaiting = computed(() => loginAttempt.value?.status === 'waiting');
+const loginLabels = { waiting:'等待浏览器授权', complete:'已授权', canceled:'已取消', expired:'登录已过期', failed:'授权未完成' };
+const listGuard = createModelDraftGuard();
+const catalog = shallowRef<ModelOption[]>([]);
+const catalogId = ref(''), loading = ref(false), catalogError = ref('');
+const opened = ref<Field|null>(null), query = ref(''), cursor = ref(0), above = ref(false);
+const base = computed(() => {
+  const address = endpoint.value.trim();
+  // A previously saved custom root is an exact binding, including its path.
+  if (apiConfig.value && address === apiConfig.value.endpoint) return address;
+  return apiAddress(address);
 });
-watch(() => client.snapshot?.connection.accountAlias, () => {  guard.invalidate(); apiKey.value = ''; clearInspection(); dialog.value = null; testConsent.value = false; });
-watch(() => client.externalProfileReady, ready => { if (!ready) {  guard.invalidate(); clearInspection(); } });
-onBeforeUnmount(() => { credentialClosed = true; resetCredentialCheck(); guard.close(); apiKey.value = ''; clearInspection(); installations.value = []; });
-
-async function detectCodex() {
-  if (mode.value !== 'codex') return;
-  const request = guard.begin(); clearInspection(); detected.value = false;
-  const result = await client.call('model.codex.detect', {}, { isCurrent: () => guard.accepts(request) && mode.value === 'codex' });
-  if (!guard.accepts(request) || mode.value !== 'codex') return;
-  if (!result || typeof result !== 'object' || !('installations' in result) || !Array.isArray(result.installations)) return;
-  const found = result.installations;
-  if (!found.every(item => item && typeof item === 'object' && typeof item.installationId === 'string' && typeof item.displayName === 'string' && typeof item.executablePath === 'string')) { client.error = '无法识别检测结果。'; return; }
-  installations.value = found as CodexInstallation[]; detected.value = true;
-  installationId.value = found.find(item => item.installationId === codexConfig.value?.installationId)?.installationId ?? found[0]?.installationId ?? '';
-  await client.refresh();
+const reuse = computed(() => !!apiConfig.value?.keyConfigured && base.value === apiConfig.value.endpoint);
+const source = computed<MethodMap['model.list']|null>(() => {
+  if (mode.value === 'chatgpt') {
+    if (loginAttempt.value?.status === 'complete') return { attemptId: loginAttempt.value.attemptId };
+    return planConfig.value && !loginWaiting.value ? {modelFingerprint:planConfig.value.fingerprint} : null;
+  }
+  if (!base.value) return null;
+  if (apiKey.value.trim()) return {endpoint:base.value,apiKey:apiKey.value.trim()};
+  return reuse.value ? {endpoint:base.value,modelFingerprint:apiConfig.value!.fingerprint} : null;
+});
+const usingSavedApi = computed(() => mode.value === 'api' && reuse.value && !apiKey.value.trim()
+  && protocol.value === apiConfig.value?.protocol);
+const showModels = computed(() => mode.value === 'api' ? catalog.value.length > 0 : !!source.value);
+const allowSave = computed(() => {
+  if (!client.nativeAvailable || savingModel.value || loading.value || !source.value || !apiModel.value.trim() || loginBlocked.value || loginWaiting.value) return false;
+  if (catalogError.value || (mode.value === 'chatgpt' && !catalogId.value)) return false;
+  if (!catalog.value.length) return false;
+  return [apiModel.value, ...Object.values(selectedModels.value)].every(id => catalog.value.some(m => m.id === id));
+});
+const options = computed(() => {
+  const text = query.value.trim().toLowerCase();
+  const found = catalog.value.filter(m => (m.name+' '+m.id).toLowerCase().includes(text));
+  return opened.value !== 'name' && !text ? [{id:'',name:'沿用默认模型'}, ...found] : found;
+});
+function selected(field: Field) { return field === 'name' ? apiModel.value : routes.value[field] ?? ''; }
+function display(field: Field) {
+  const id = selected(field);
+  return catalog.value.find(m => m.id === id)?.name ?? id;
 }
-async function inspectCodex() {
-  if (mode.value !== 'codex' || !inspectConsent.value || !selectedInstallation.value || !client.externalProfileReady) return;
-  const selected = selectedInstallation.value.installationId, request = guard.begin();
-  inspectingRequest = request; inspection.value = null; codexModel.value = ''; acceptVesivoRules.value = false;
+function setModel(field: Field, id: string) {
+  if (field === 'name') apiModel.value=id;
+  else if (id) routes.value[field]=id;
+  else delete routes.value[field];
+}
+function choose(field: Field, id: string) { setModel(field,id); opened.value=null; query.value=''; }
+function expand(field: Field, event: Event) {
+  if (opened.value === field || !source.value || !showModels.value) return;
+  opened.value=field; query.value=''; cursor.value=0;
+  const box=(event.target as HTMLInputElement).getBoundingClientRect();
+  above.value=box.bottom+230>window.innerHeight && box.top>240;
+  if (mode.value === 'chatgpt' && !catalog.value.length && !loading.value) void refreshModels();
+}
+function typeModel(field: Field, event: Event) {
+  const value=(event.target as HTMLInputElement).value;
+  expand(field,event); query.value=value; cursor.value=0;
+}
+function navigate(field: Field, event: KeyboardEvent) {
+  if (event.isComposing) return;
+  if (event.key === 'Escape') { opened.value=null; return; }
+  if (!['ArrowDown','ArrowUp','Enter'].includes(event.key)) return;
+  event.preventDefault();
+  if (opened.value !== field) { expand(field,event); return; }
+  const items=options.value;
+  if (loading.value || !items.length) return;
+  if (event.key === 'Enter') { const option=items[cursor.value]; if(option) choose(field,option.id); return; }
+  cursor.value=(cursor.value+(event.key==='ArrowDown'?1:-1)+items.length)%items.length;
+  document.getElementById('model-option-'+cursor.value)?.scrollIntoView({block:'nearest'});
+}
+function resetCatalog() {
+  listGuard.invalidate();
+  catalog.value=[]; catalogId.value=''; loading.value=false; catalogError.value=''; opened.value=null;
+}
+async function refreshModels() {
+  const params = source.value;
+  if (!params || !client.nativeAvailable || loading.value || savingModel.value) return;
+  const plan = mode.value === 'chatgpt';
+  if (usingSavedApi.value) client.rememberApiCatalog(null);
+  resetCatalog();
+  const generation = listGuard.begin(), current = () => listGuard.accepts(generation);
+  loading.value = true;
   try {
-    const result = await client.call('model.codex.inspect', { installationId: selected, confirmLocalAccess: true }, { isCurrent: () => guard.accepts(request) && mode.value === 'codex' && installationId.value === selected });
-    if (!guard.accepts(request) || mode.value !== 'codex' || installationId.value !== selected) return;
-    inspectConsent.value = false;
-    if (!result || typeof result !== 'object' || !('installationId' in result) || result.installationId !== selected || !('models' in result) || !Array.isArray(result.models)) return;
-    const value = result as CodexInspection;
-    if (value.profile !== 'vesivo-isolated-local-auth-v1' || !hasReadonlyCodexAuthentication(value.authenticationSource)) { client.error = '请重新核对本机鉴权后再保存。'; return; }
-    if (!value.models.every(item => typeof item?.id === 'string' && typeof item?.name === 'string') || !['chatgpt', 'api_key', 'signed_out'].includes(value.authState) || typeof value.compatible !== 'boolean' || typeof value.expiresAtMs !== 'number') { client.error = '本机 Codex 核对结果格式无效。'; return; }
-    if (!Array.isArray(value.instructionSources) || (value.instructionSources.length > 0 && !hasVesivoCodexRules(value.instructionSources))) { client.error = '未取得有效的独立规则，请重新核对。'; return; }
-    inspection.value = value;
-    codexModel.value = value.models.find(item => item.id === codexConfig.value?.model)?.id ?? value.models.find(item => item.isDefault)?.id ?? value.models[0]?.id ?? '';
-    await client.refresh();
-  } finally { if (inspectingRequest === request) inspectingRequest = null; }
+    const reply = await client.call('model.list', params, {
+      isCurrent: current, onListError: message => { if (current()) catalogError.value = message; },
+    });
+    if (!current()) return;
+    const data = decodeCatalog(reply, plan);
+    if (!data || !data.models.length) {
+      catalogError.value ||= data?.manual ? '服务未提供可用模型，请检查地址或权限。' : '未获取到模型，请重试。';
+      return;
+    }
+    catalog.value = data.models; catalogId.value = data.catalogId; cursor.value = 0;
+    if (usingSavedApi.value) client.rememberApiCatalog(data.models);
+  } finally { if (current()) loading.value = false; }
+}
+// Background refreshes can update a tested catalog, never open an untested
+// form or overwrite the selected IDs, key or an in-progress test.
+watch(() => client.apiCatalog, value => {
+  if (value?.tested && usingSavedApi.value && !loading.value && showModels.value) {
+    catalog.value = value.models; cursor.value = 0;
+  }
+});
+watch(endpoint,(value,previous) => {
+  resetCatalog();
+  if (previous.trim() && apiAddress(previous)!==apiAddress(value)) {
+    apiKey.value=''; apiModel.value=''; routes.value={};
+  }
+  if (value.trim().endsWith('/chat/completions')) protocol.value='openai-chat-completions';
+  if (value.trim().endsWith('/responses')) protocol.value='openai-responses';
+}, {flush:'sync'});
+watch([apiKey,protocol],resetCatalog,{flush:'sync'});
+watch(() => loginAttempt.value?.status,status => {
+  if(status==='complete' && mode.value==='chatgpt') void refreshModels();
+});
+function loadDraft(next:ModelMode) {
+  guard.invalidate(); resetCatalog(); void login.reset();
+  mode.value=next; apiKey.value=''; dialog.value=null; testConsent.value=false;
+  const original=next===modelMode(saved.value)?saved.value:null;
+  endpoint.value=next==='api'?apiConfig.value?.endpoint??'':'';
+  protocol.value=apiConfig.value?.protocol==='openai-chat-completions'?'openai-chat-completions':'openai-responses';
+  apiModel.value=original?.model??''; routes.value={...original?.models};
+  if (usingSavedApi.value && client.apiCatalog?.tested) catalog.value=client.apiCatalog.models;
+}
+function selectMode(next: ModelMode) { if(mode.value!==next) loadDraft(next); }
+watch([() => modelDraftIdentity(saved.value),() => apiConfig.value?.endpoint,() => saved.value?.fingerprint,() => client.snapshot?.connection.accountAlias],
+  ()=>loadDraft(modelMode(saved.value)),{immediate:true});
+onBeforeUnmount(()=>{credentialClosed=true;resetCredentialCheck();void login.dispose();guard.close();apiKey.value='';resetCatalog();listGuard.close();});
+async function startLogin(newAccount=false) {
+  if(mode.value!=='chatgpt'||loginWaiting.value||loginPending.value||!client.nativeAvailable) return;
+  const generation=guard.begin();
+  resetCatalog();
+  if(newAccount){apiModel.value='';routes.value={};}
+  await login.start(newAccount?'new':'current');
+  if(guard.accepts(generation)&&loginWaiting.value) await login.open();
 }
 async function saveApi() {
-  if (mode.value !== 'api') return;
+  if(!allowSave.value||client.busy) return;
   resetCredentialCheck();
-  const result = await client.call('model.save', { protocol: 'openai-chat-completions', endpoint: endpoint.value.trim(), model: apiModel.value.trim(), ...(apiKey.value ? { apiKey: apiKey.value } : {}) });
-  apiKey.value = '';
-  if (result) { client.notify('API 配置已保存，请重新审阅旧策略。'); await client.refresh(); }
-}
-async function saveCodex() {
-  const proof = inspection.value;
-  if (!saveCodexAllowed.value || !proof?.inspectionId) return;
-  const previous = codexConfig.value?.fingerprint;
-  const result = await client.call('model.saveCodex', { inspectionId: proof.inspectionId, model: codexModel.value, acceptLocalInstructions: true });
-  if (result) {
-    clearInspection();
-    await client.refresh();
-    client.notify(previous && previous === codexConfig.value?.fingerprint
-      ? 'Codex 已核对，原策略不变。'
-      : 'Codex 已保存，请重新审阅旧策略。');
+  const tested = mode.value === 'api' ? { endpoint:base.value, protocol:protocol.value, models:catalog.value,
+    model:apiModel.value.trim(), alias:client.snapshot?.connection.accountAlias } : null;
+  const result=mode.value==='api'
+    ? await client.call('model.save',{protocol:protocol.value, models:selectedModels.value, endpoint:base.value,model:apiModel.value.trim(),...(apiKey.value.trim()?{apiKey:apiKey.value.trim()}:{})})
+    : await client.call('model.saveChatGPT',{catalogId:catalogId.value,models:selectedModels.value,model:apiModel.value});
+  if (!result) return;
+  apiKey.value='';
+  if (tested && !credentialClosed && tested.alias === client.snapshot?.connection.accountAlias
+      && tested.endpoint === apiConfig.value?.endpoint && tested.protocol === apiConfig.value.protocol
+      && tested.model === apiConfig.value.model && usingSavedApi.value) {
+    client.rememberApiCatalog(tested.models);
+    catalog.value=tested.models;
   }
+  client.notify('已保存，请核对策略。');await client.refresh();
 }
 function openDialog(next: 'test' | 'delete') { if (next === 'delete') resetCredentialCheck(); dialog.value = next; testConsent.value = false; testFingerprint.value = saved.value?.fingerprint ?? ''; }
 function closeDialog(open: boolean) { if (!open) { guard.invalidate(); dialog.value = null; testConsent.value = false; } }
 async function confirmDialog() {
   if (dialog.value === 'test') {
-    if (!testConsent.value || !client.modelReady || testFingerprint.value !== saved.value?.fingerprint) return;
+    if (!testConsent.value || !client.modelReady || loginWaiting.value || loginPending.value || loginBlocked.value || testFingerprint.value !== saved.value?.fingerprint) return;
     const fingerprint = testFingerprint.value, request = guard.begin();
     const result = await client.call('model.test', { confirmCost: true }, { isCurrent: () => guard.accepts(request) && fingerprint === saved.value?.fingerprint && dialog.value === 'test' });
     if (!guard.accepts(request) || fingerprint !== saved.value?.fingerprint || dialog.value !== 'test') return;
-    if (result && typeof result === 'object' && 'status' in result && result.status === 'success') client.notify('测试请求成功，尚未验证工具调用。');
+    if (result && typeof result === 'object' && 'status' in result && result.status === 'success') client.notify('测试通过，尚未验证工具调用。');
     if (result) { dialog.value = null; await client.refresh(); }
   } else if (dialog.value === 'delete') {
     resetCredentialCheck();
-
+    await login.reset(); if (login.blocked.value) return;
     const result = await client.call('model.delete', {});
-    if (result) { guard.invalidate(); apiKey.value = ''; endpoint.value = ''; apiModel.value = ''; clearInspection(); dialog.value = null; client.notify('已删除模型配置和 API 密钥，Codex 登录不变。'); await client.refresh(); }
+    if (result) { guard.invalidate(); apiKey.value = ''; endpoint.value = ''; apiModel.value = ''; resetCatalog(); dialog.value = null; client.notify('已删除模型配置和本机凭据。'); await client.refresh(); }
   }
 }
 </script>
 
 <template>
-  <section class="vs-panel">
+  <section class="vs-panel vs-models">
     <div class="vs-detail-head"><h2 class="vs-settings-title">模型连接</h2><span class="vs-chip" :class="{ neutral: !client.modelReady }">{{ modelStatusLabel(saved) }}</span></div>
     <div class="vs-detail-block">
-      <div class="vs-tabs" aria-label="模型接入方式"><button class="vs-tab" :class="{ 'is-active': mode === 'api' }" type="button" :aria-pressed="mode === 'api'" :disabled="savingModel" @click="selectMode('api')">API</button><button class="vs-tab" :class="{ 'is-active': mode === 'codex' }" type="button" :aria-pressed="mode === 'codex'" :disabled="savingModel" @click="selectMode('codex')">本机 Codex</button></div>
-      <p v-if="saved" class="vs-field-help">已保存 {{ client.modelLabel }}。更换后需重新审阅策略。</p>
-      <form v-if="mode === 'api'" autocomplete="off" @submit.prevent="saveApi">
-        <div class="vs-field"><label class="vs-label" for="model-protocol">接口协议</label><select id="model-protocol" class="vs-input" disabled><option>OpenAI Chat Completions 兼容接口</option></select><p class="vs-field-help">模型需支持工具调用。</p></div>
-        <div class="vs-field"><label class="vs-label" for="model-endpoint">API 地址</label><input id="model-endpoint" v-model="endpoint" class="vs-input" type="url" placeholder="https://你的服务地址/v1" required spellcheck="false"></div>
-        <div class="vs-field"><label class="vs-label" for="model-key">API Key</label><input id="model-key" v-model="apiKey" class="vs-input" type="password" :placeholder="apiConfig?.keyConfigured ? '留空沿用同一地址的密钥' : '输入 API Key'" autocomplete="new-password" autocapitalize="off" spellcheck="false"><p class="vs-field-help">{{ apiConfig?.keyConfigured ? `已保存 ${apiConfig.keyHint || '••••'}，不显示完整密钥。` : '密钥保存在专用钥匙串。同一地址已有密钥时可留空。' }}</p></div>
-        <div class="vs-field"><label class="vs-label" for="model-name">模型</label><input id="model-name" v-model="apiModel" class="vs-input" required spellcheck="false" placeholder="模型 ID"></div>
-        <div class="vs-inline-notice">保存时不调用 API。执行任务时会发送必要内容，可能产生费用。</div>
-        <div class="vs-form-actions"><button class="vs-button vs-primary" type="submit" :disabled="client.busy || !client.nativeAvailable || !endpoint.trim() || !apiModel.trim() || (!apiKey && !apiConfig?.keyConfigured && !codexConfig)">保存 API 配置</button><button class="vs-button" type="button" :disabled="!credentialAvailable || client.busy || credentialPending || credentialStopping" @click="checkCredential">检查本机密钥</button><button v-if="credentialPending" class="vs-button" type="button" :disabled="credentialStopRequested || credentialStopping" @click="stopCredentialCheck()">停止等待</button></div>
-        <p v-if="credentialAvailable" class="vs-field-help">只检查已保存的密钥，不读取输入框草稿，不请求模型。系统可能提示并记住授权选择。</p>
-        <p v-if="credentialMessage || credentialPending" class="vs-inline-notice" role="status">{{ credentialMessage || (credentialStopRequested ? '已请求停止等待。系统可能仍在读取，后续结果将忽略。' : '正在读取本机密钥…') }}</p>
-      </form>
-      <div v-else>
-        <div class="vs-inline-notice">Vesivo 只读使用本机 Codex 鉴权，独立管理配置和指令。必要内容会发给服务端，可能消耗订阅额度。</div>
-        <p v-if="!client.externalProfileReady" class="vs-inline-notice">独立环境未就绪。目前只能检测程序，无法启动 Codex 或核对鉴权。</p>
-        <p v-if="codexConfig" class="vs-field-help vs-break-anywhere">已保存 {{ codexConfig.executablePath }}<br>{{ codexConfig.version }} · {{ client.modelReady ? '本机鉴权与独立规则已核对' : '请重新核对并保存' }}</p>
-        <p v-if="codexConfig && codexConfig.profile !== 'vesivo-isolated-local-auth-v1'" class="vs-inline-notice">旧 Codex 接入需重新核对。任务、已用和冻结额度保留。</p>
-        <div class="vs-form-actions"><button class="vs-button" type="button" :disabled="client.busy || !client.nativeAvailable" @click="detectCodex"><Icon name="search" />{{ client.isPending('model.codex.detect') ? '正在检测程序…' : '检测本机程序' }}</button></div>
-        <p class="vs-field-help">检测不会安装或升级程序，读取鉴权需另行同意。</p>
-        <p v-if="detected && !installations.length" class="vs-inline-notice">未找到兼容的 Codex，请安装后重试。</p>
-        <template v-if="installations.length">
-          <div class="vs-field"><label class="vs-label" for="codex-installation">本机 Codex 程序</label><select id="codex-installation" class="vs-input" :value="installationId" :disabled="client.busy" @change="selectInstallation"><option v-for="item in installations" :key="item.installationId" :value="item.installationId">{{ item.displayName }}</option></select><p class="vs-field-help vs-break-anywhere">{{ selectedInstallation?.executablePath }}</p></div>
-          <label class="vs-consent vs-gap-top"><input v-model="inspectConsent" type="checkbox" :disabled="client.busy || !client.externalProfileReady"><span>允许本次只读核对账号、模型和 Vesivo 独立规则。不修改或续期本机登录，不发送业务内容或发起推理。</span></label>
-          <div class="vs-form-actions"><button class="vs-button" type="button" :disabled="client.busy || !client.externalProfileReady || !inspectConsent || !selectedInstallation" @click="inspectCodex">{{ client.isPending('model.codex.inspect') ? '正在核对本机鉴权…' : '核对本机鉴权、模型与规则' }}</button></div>
-        </template>
-        <p v-if="inspection" class="vs-field-help vs-gap-top">{{ inspectionLabel }}</p>
-        <p v-if="inspection?.reason" class="vs-inline-notice">{{ inspection.reason }}</p>
-        <p v-if="inspection?.authState === 'signed_out'" class="vs-field-help">请先在 Codex 或 ChatGPT 登录或续期，再重新核对。</p>
-        <template v-if="inspection?.profile === 'vesivo-isolated-local-auth-v1' && inspection.authState === 'chatgpt' && hasReadonlyCodexAuthentication(inspection.authenticationSource) && inspection.compatible && inspection.models.length && hasVesivoCodexRules(inspection.instructionSources)">
-          <div class="vs-field"><label class="vs-label" for="codex-model">可用模型</label><select id="codex-model" v-model="codexModel" class="vs-input" :disabled="client.busy"><option v-for="item in inspection.models" :key="item.id" :value="item.id">{{ item.name }}</option></select><p class="vs-field-help">{{ inspection.version }} · 核对结果 {{ dateLabel(inspection.expiresAtMs) }} 到期。</p></div>
-          <div class="vs-field"><strong class="vs-label">Vesivo 独立规则</strong><div v-for="source in inspection.instructionSources" :key="source.path" class="vs-field-help vs-break-anywhere"><span>规则版本：{{ source.path.split(':').at(-1) }}</span><br><span>来源 ID：{{ source.path }}</span><br><span>SHA-256：{{ source.sha256 }}</span></div><p class="vs-field-help">规则影响推理，不能扩大授权或预算。</p></div>
-          <label class="vs-consent vs-gap-top"><input v-model="acceptVesivoRules" type="checkbox" :disabled="client.busy"><span>我已核对来源、版本和摘要，同意使用上述独立规则。</span></label>
-          <div class="vs-form-actions"><button class="vs-button vs-primary" type="button" :disabled="client.busy || !saveCodexAllowed" @click="saveCodex">保存 Codex 独立接入</button></div>
-        </template>
-        <details class="vs-storage-details"><summary>登录与重新核对</summary><p>访问令牌只在原生服务和独立 SDK 的内存中使用，不代为续期。重启或更改账号、模型、程序、配置或规则后需重新核对，已用和冻结额度保留。</p></details>
+      <div class="vs-tabs" aria-label="模型接入方式">
+        <button v-for="item in modes" :key="item.key" class="vs-tab" :class="{ 'is-active': mode === item.key }" type="button"
+          :aria-pressed="mode === item.key" :disabled="savingModel || loginStopping" @click="selectMode(item.key)">{{item.label}}</button>
       </div>
-      <div class="vs-form-actions"><button class="vs-button" type="button" :disabled="client.busy || !client.modelReady" @click="openDialog('test')">测试连接</button><button class="vs-button vs-ghost" type="button" :disabled="client.busy || !saved" @click="openDialog('delete')">删除模型配置</button></div>
+      <p v-if="saved?.protocol === 'codex-app-server' || saved?.protocol === 'codex-cli'" class="vs-inline-notice">旧接入已停用，请重新配置。</p>
+      <p v-else-if="saved" class="vs-field-help vs-break-anywhere">当前使用 {{saved.protocol==='chatgpt' ? 'ChatGPT' : 'API Key'}} · {{saved.model}}</p>
+      <form autocomplete="off" @submit.prevent="saveApi">
+        <template v-if="mode === 'api'">
+          <div class="vs-api-row">
+            <div class="vs-field"><label class="vs-label" for="model-endpoint">服务地址</label>
+              <input id="model-endpoint" v-model="endpoint" class="vs-input" type="url" placeholder="https://api.example.com/v1" required spellcheck="false" :disabled="savingModel" @keydown.enter.prevent></div>
+            <div class="vs-field"><label class="vs-label" for="model-protocol">接口</label>
+              <select id="model-protocol" v-model="protocol" class="vs-input" :disabled="savingModel"><option value="openai-responses">Responses</option><option value="openai-chat-completions">Chat Completions</option></select></div>
+          </div>
+          <div class="vs-field">
+            <label class="vs-label" for="model-key">API Key</label>
+            <div class="vs-api-test">
+              <input id="model-key" v-model="apiKey" class="vs-input" type="password" :placeholder="reuse ? '留空沿用已保存的密钥' : '输入 API Key'" autocomplete="new-password" autocapitalize="off" spellcheck="false" :disabled="savingModel" @keydown.enter.prevent>
+              <button type="button" class="vs-button" :class="{'vs-primary': !showModels}" :disabled="!source || loading || !client.nativeAvailable || savingModel" @click="refreshModels">{{ loading ? '测试中…' : showModels ? '重新测试' : '测试连接' }}</button>
+            </div>
+            <p v-if="catalogError" role="alert" class="vs-inline-notice">{{catalogError}}</p>
+          </div>
+        </template>
+        <template v-else>
+          <div class="vs-form-actions">
+            <button v-if="!loginWaiting" type="button" class="vs-button" :disabled="!client.nativeAvailable || loginPending || loginStopping || loginBlocked || savingModel" @click="startLogin()">{{planConfig || loginAttempt?.status === 'complete' ?'重新登录':'登录 ChatGPT'}}</button>
+            <button v-if="planConfig && !loginWaiting" type="button" class="vs-text-action" :disabled="loginPending || loginStopping || savingModel" @click="startLogin(true)">更换账号</button>
+            <template v-if="loginWaiting">
+              <button type="button" class="vs-button" :disabled="loginPending || !loginAttempt?.canOpen" @click="login.open()">重新打开浏览器</button>
+              <button type="button" class="vs-text-action" :disabled="loginStopping" @click="login.cancel()">取消登录</button>
+            </template>
+            <span v-if="loginAttempt" role="status">{{ loginAttempt.reason || loginLabels[loginAttempt.status] }}</span>
+          </div>
+          <p v-if="loginError" class="vs-inline-notice">{{loginError}}</p>
+          <p v-else-if="loginWaiting && loginAttempt" class="vs-field-help">请在浏览器完成授权，{{ dateLabel(loginAttempt.expiresAtMs) }} 到期。</p>
+          <p v-else-if="!planConfig && !loginAttempt" class="vs-field-help">在浏览器授权 Vesivo 使用 ChatGPT 套餐。</p>
+        </template>
+        <template v-if="showModels">
+          <div class="vs-model-bar">
+            <span role="status">{{ mode === 'api' ? '测试通过 · ' + catalog.length + ' 个模型' : loading ? '正在获取模型…' : catalogError || (catalog.length ? '可用模型 · '+catalog.length : '可用模型') }}</span>
+            <button v-if="mode === 'chatgpt'" class="vs-text-action" type="button" :disabled="!source || loading || !client.nativeAvailable || savingModel" @click="refreshModels"><Icon name="refresh" />刷新</button>
+          </div>
+          <div class="vs-two-columns vs-model-grid">
+            <div v-for="field in fields" :key="field.key" class="vs-field">
+              <label class="vs-label" :for="'model-'+field.key">{{field.label}}</label>
+              <div class="vs-picker">
+                <input :id="'model-'+field.key" class="vs-input" type="text" spellcheck="false" autocomplete="off"
+                  role="combobox" :aria-expanded="opened===field.key" :aria-controls="opened===field.key ? 'model-list' : undefined"
+                  :aria-activedescendant="opened===field.key && options[cursor] ? 'model-option-'+cursor : undefined" aria-autocomplete="list"
+                  :value="opened===field.key ? query : display(field.key)" :disabled="!source || savingModel"
+                  :placeholder="opened===field.key ? '搜索模型' : field.key!=='name' ? '沿用默认模型' : '选择模型'"
+                  @focus="expand(field.key,$event)" @click="expand(field.key,$event)" @input="typeModel(field.key,$event)" @keydown="navigate(field.key,$event)" @blur="opened=null">
+                <Icon name="chevron" />
+                <div v-if="opened===field.key" id="model-list" class="vs-model-options" role="listbox" :aria-label="field.label" :class="{above}" @mousedown.prevent>
+                  <div v-if="loading || !options.length" class="vs-model-empty">{{loading?'获取中…':'没有匹配的模型'}}</div>
+                  <template v-else>
+                    <button v-for="(option,index) in options" :id="'model-option-'+index" :key="option.id" type="button" role="option" tabindex="-1"
+                      :aria-selected="selected(field.key)===option.id" :class="{active:index===cursor}" @mouseenter="cursor=index" @click="choose(field.key,option.id)">
+                      <span>{{option.name}}</span><small v-if="option.id && option.name!==option.id">{{option.id}}</small>
+                    </button>
+                  </template>
+                </div>
+              </div>
+            </div>
+          </div>
+          <p v-if="catalog.length && !loading && apiModel && !allowSave && !savingModel" class="vs-field-help">所选模型不在当前列表中，请重新选择。</p>
+          <div class="vs-form-actions">
+            <button class="vs-button vs-primary" type="submit" :disabled="client.busy || !allowSave">{{mode==='api'?'保存 API 配置':'保存模型'}}</button>
+          </div>
+          <p class="vs-field-help">保存不调用模型。处理时会发送必要内容，可能消耗额度。</p>
+        </template>
+      </form>
+      <details v-if="saved" class="vs-model-tools">
+        <summary>管理已保存的连接</summary>
+        <div class="vs-form-actions">
+          <button v-if="mode==='api' && apiConfig" type="button" class="vs-button" :disabled="!credentialAvailable || client.busy || credentialPending || credentialStopping" @click="checkCredential">检查本机密钥</button>
+          <button v-if="credentialPending" type="button" class="vs-button" :disabled="credentialStopRequested || credentialStopping" @click="stopCredentialCheck()">停止等待</button>
+          <button type="button" class="vs-button" :disabled="client.busy || !client.modelReady || loginWaiting || loginPending || loginBlocked" @click="openDialog('test')">发送测试文本</button>
+          <button type="button" class="vs-button vs-ghost" :disabled="client.busy" @click="openDialog('delete')">删除模型配置</button>
+        </div>
+        <p v-if="credentialAvailable" class="vs-field-help">密钥检查不读取输入框草稿，不请求模型。</p>
+        <p v-if="credentialMessage || credentialPending" class="vs-inline-notice" role="status">{{ credentialMessage || (credentialStopRequested ? '已请求停止等待。系统可能仍在读取，后续结果将忽略。' : '正在读取本机密钥…') }}</p>
+      </details>
     </div>
   </section>
-  <Modal :open="dialog !== null" :title="dialog === 'test' ? '测试已保存的连接' : '删除 Vesivo 模型配置'" :description="dialog === 'test' ? testDescription : '删除所有模型配置、临时上下文和 API 密钥，包括未启用的配置。保留本机 Codex 登录、任务和账本。'" @update:open="closeDialog">
-    <template v-if="dialog === 'test'"><div class="vs-document-preview"><Icon name="plug" /><span><strong>{{ client.modelLabel }}</strong><small class="vs-break-anywhere">{{ saved?.protocol === 'codex-app-server' ? saved.executablePath : saved?.endpoint }}</small></span></div><label class="vs-consent vs-gap-top"><input v-model="testConsent" type="checkbox"><span>{{ saved?.protocol === 'codex-app-server' ? '同意测试一次，可能消耗 Codex 订阅额度。' : '同意测试一次，并承担可能产生的 API 费用。' }}</span></label></template>
+  <Modal :open="dialog !== null" :title="dialog === 'test' ? '测试已保存的连接' : '删除模型配置'" :description="dialog === 'test' ? testDescription : '删除模型配置和本机模型凭据，保留任务与账本。'" @update:open="closeDialog">
+    <template v-if="dialog === 'test'"><div class="vs-document-preview"><Icon name="plug" /><span><strong>{{ client.modelLabel }}</strong><small class="vs-break-anywhere">{{ saved?.protocol === 'codex-app-server' ? '' : saved?.endpoint }}</small></span></div><label class="vs-consent vs-gap-top"><input v-model="testConsent" type="checkbox"><span>{{ saved?.protocol === 'chatgpt' ? '同意测试一次，可能消耗套餐额度。' : '同意测试一次，并承担可能产生的 API 费用。' }}</span></label></template>
     <div class="vs-form-actions"><button class="vs-button" :class="dialog === 'test' ? 'vs-primary' : 'vs-danger'" type="button" :disabled="client.busy || (dialog === 'test' && (!testConsent || !client.modelReady || testFingerprint !== saved?.fingerprint))" @click="confirmDialog">{{ dialog === 'test' ? '发送测试' : '删除全部模型配置' }}</button><button class="vs-button" type="button" @click="closeDialog(false)">取消</button></div>
   </Modal>
 </template>

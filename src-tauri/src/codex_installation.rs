@@ -265,7 +265,10 @@ mod tests {
     }
     #[test]
     fn installation_lease_survives_owner_drop_until_process_reap_and_reader_drain() {
-        let root = fixture();
+        let profile = fixture();
+        let root = profile.join("codex-home");
+        crate::codex_owned::prepare(&root).unwrap();
+        seed(&root);
         let guard = InstallationGuard::acquire(&root).unwrap();
         let exclusive = OpenOptions::new()
             .read(true)
@@ -291,7 +294,7 @@ mod tests {
         exclusive.try_lock().unwrap();
         exclusive.unlock().unwrap();
         assert_eq!(fs::read_to_string(root.join(FILE_NAME)).unwrap(), ID);
-        fs::remove_dir_all(root).unwrap();
+        fs::remove_dir_all(profile).unwrap();
     }
     #[test]
     fn installation_guard_refuses_missing_invalid_mode_and_aliases_without_repair() {

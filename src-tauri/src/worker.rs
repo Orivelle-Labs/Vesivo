@@ -912,6 +912,21 @@ impl Worker {
     ) {
         self.auth_navigation.close(window);
     }
+    // Derive the route from the same native task snapshot as authorization.
+    // Model requests and tool arguments cannot supply a model or a provider.
+    fn model_purpose(&self, r: &ModelRequest) -> Option<crate::protocol::ModelPurpose> {
+        let snapshot = self.model_context.lock().unwrap_or_else(|e| e.into_inner());
+        snapshot["agent"]["tasks"]
+            .as_array()?
+            .iter()
+            .find(|t| {
+                t["taskId"] == r.task_id
+                    && t["accountKey"] == r.account_key
+                    && t["chatId"] == r.chat_id
+                    && t["status"] == "running"
+            })
+            .map(task_purpose)
+    }
     fn model_allowed(&self, r: &ModelRequest) -> bool {
         if self.stopped.load(Ordering::SeqCst) {
             return false;
@@ -1049,10 +1064,16 @@ impl Worker {
                 .enable_all()
                 .build()
             {
-                Ok(runtime) => runtime.block_on(worker.model.infer(request.clone(), || {
-                    worker.model.inference_generation() == generation
-                        && worker.model_allowed(&request)
-                })),
+                Ok(runtime) => match worker.model_purpose(&request) {
+                    Some(purpose) => {
+                        runtime.block_on(worker.model.infer_for(request.clone(), purpose, || {
+                            worker.model.inference_generation() == generation
+                                && worker.model_allowed(&request)
+                                && worker.model_purpose(&request) == Some(purpose)
+                        }))
+                    }
+                    None => Err(NativeError::new("permission", "任务已失效。")),
+                },
                 Err(_) => Err(NativeError::new("process", "本机模型执行器不可用。")),
             };
             // This thread is independent of the JSONL reader. Publish readiness
@@ -1134,7 +1155,7 @@ impl Worker {
     pub fn stop(&self) -> NativeResult<()> {
         self.stopped.store(true, Ordering::SeqCst);
         self.model.cancel_all();
-        let codex_stopped = self.model.codex.clear_contexts();
+        let codex_stopped = self.model.clear_contexts();
         self.pending
             .lock()
             .unwrap_or_else(|e| e.into_inner())
@@ -1718,6 +1739,7 @@ mod tests {
         );
         model
             .save(crate::protocol::ModelSave {
+                models: Default::default(),
                 protocol: "openai-chat-completions".into(),
                 endpoint: "https://synthetic.invalid/credential-only".into(),
                 model: "synthetic-model".into(),
@@ -2121,6 +2143,20 @@ mod tests {
         fs::remove_dir_all(dir).unwrap();
     }
     #[test]
+    fn native_task_snapshot_routes_replies_work_reviews_and_both_learning_triggers() {
+        use crate::protocol::ModelPurpose::*;
+        for (task, expected) in [
+            (json!({"businessKey":"inbox:ev"}), Reply),
+            (json!({"businessKey":"commitment:ev"}), Task),
+            (json!({"businessKey":"review:ev","review":{}}), Review),
+            (json!({"learning":{"manual":true}}), Learning),
+            (json!({"learning":{"manual":false}}), Learning),
+        ] {
+            assert_eq!(task_purpose(&task), expected);
+        }
+    }
+
+    #[test]
     fn native_model_context_rejects_stale_policy_account_task_and_conversation_state() {
         let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../.local/native-context-unit")
@@ -2288,6 +2324,7 @@ mod tests {
         listener.set_nonblocking(true).unwrap();
         store
             .save(ModelSave {
+                models: Default::default(),
                 protocol: "openai-chat-completions".into(),
                 endpoint: format!("http://{}/v1", listener.local_addr().unwrap()),
                 model: "fixture-model".into(),
@@ -2462,6 +2499,7 @@ createInterface({input:process.stdin}).on('line',line=>{
         listener.set_nonblocking(true).unwrap();
         store
             .save(ModelSave {
+                models: Default::default(),
                 protocol: "openai-chat-completions".into(),
                 endpoint: format!("http://{}/v1", listener.local_addr().unwrap()),
                 model: "fixture-model".into(),
@@ -2642,10 +2680,15 @@ createInterface({input:process.stdin}).on('line',line=>{
         let mut initial = ModelStore::open_with_vault(&data.join("native.sqlite"), vault.clone()).unwrap();
         inject_missing(&mut initial);
         assert!(initial.metadata().unwrap().is_null());
-        initial.save(ModelSave {
-            protocol: "openai-chat-completions".into(), endpoint: endpoint.clone(),
-            model: "synthetic-api-model".into(), api_key: Some("CANARY-synthetic-api-key".into()),
-        }).unwrap();
+        initial
+            .save(ModelSave {
+                models: Default::default(),
+                protocol: "openai-chat-completions".into(),
+                endpoint: endpoint.clone(),
+                model: "synthetic-api-model".into(),
+                api_key: Some("CANARY-synthetic-api-key".into()),
+            })
+            .unwrap();
         let saved = initial.saved().unwrap().unwrap();
         let fingerprint = initial.fingerprint().unwrap();
         let metadata = initial.metadata().unwrap();
@@ -2658,10 +2701,15 @@ createInterface({input:process.stdin}).on('line',line=>{
         assert_eq!(restored.fingerprint().unwrap(), fingerprint);
         assert_eq!(restored.saved().unwrap().unwrap().account, saved.account);
         assert_eq!(restored.metadata().unwrap(), metadata);
-        restored.save(ModelSave {
-            protocol: "openai-chat-completions".into(), endpoint,
-            model: "synthetic-api-model".into(), api_key: None,
-        }).unwrap();
+        restored
+            .save(ModelSave {
+                models: Default::default(),
+                protocol: "openai-chat-completions".into(),
+                endpoint,
+                model: "synthetic-api-model".into(),
+                api_key: None,
+            })
+            .unwrap();
         assert_eq!(restored.saved().unwrap().unwrap().account, saved.account);
         assert_eq!(vault.writes.load(Ordering::SeqCst), 1);
         assert_eq!(vault.reads.load(Ordering::SeqCst), 0);
@@ -2829,6 +2877,7 @@ createInterface({input:process.stdin}).on('line',line=>{
         );
         store
             .save(ModelSave {
+                models: Default::default(),
                 protocol: "openai-chat-completions".into(),
                 endpoint,
                 model: "native-only-model".into(),
@@ -2838,13 +2887,22 @@ createInterface({input:process.stdin}).on('line',line=>{
         let mut request = model_fixture_request();
         request.model_fingerprint = store.fingerprint().unwrap().unwrap();
         let snapshot = model_fixture_snapshot(&request);
-        let fixture = dir.join("worker-fixture.mjs");
+        // Match the production sandbox's resource layout without modifying bundled assets.
+        let resources = fs::canonicalize(&dir).unwrap().join("resources");
+        for directory in ["runtime", "cli", "worker/src/client"] {
+            fs::create_dir_all(resources.join(directory)).unwrap();
+        }
+        let node = resources.join("runtime/node");
+        let cli = resources.join("cli/lark-cli");
+        fs::copy(assets.node, &node).unwrap();
+        fs::copy(assets.cli, &cli).unwrap();
+        let fixture = resources.join("worker/src/client/worker.mjs");
         let script=r#"import{createInterface}from'node:readline';const snapshot=SNAPSHOT;const request=REQUEST;let reply=null;createInterface({input:process.stdin}).on('line',line=>{const r=JSON.parse(line);if(r.nativeModelReply){reply=r.nativeModelReply;return;}if(r.method==='start'){process.stdout.write(JSON.stringify({event:'state',snapshot})+'\n');process.stdout.write(JSON.stringify({event:'model',request})+'\n');}process.stdout.write(JSON.stringify({requestId:r.requestId,revision:1,ok:true,data:r.method==='probe'?{reply}:snapshot})+'\n');});"#.replace("SNAPSHOT",&snapshot.to_string()).replace("REQUEST",&serde_json::to_string(&request).unwrap());
         fs::write(&fixture, script).unwrap();
         let worker = Worker::start(
             Assets {
-                node: assets.node,
-                cli: assets.cli,
+                node,
+                cli,
                 worker: fixture,
             },
             &dir,
@@ -3018,5 +3076,21 @@ createInterface({input:process.stdin}).on('line',line=>{const r=JSON.parse(line)
         drop(worker);
         drop(store);
         fs::remove_dir_all(dir).unwrap();
+    }
+}
+
+fn task_purpose(task: &Value) -> crate::protocol::ModelPurpose {
+    use crate::protocol::ModelPurpose::*;
+    if task["learning"].is_object() {
+        Learning
+    } else if task["review"].is_object() {
+        Review
+    } else if task["businessKey"]
+        .as_str()
+        .is_some_and(|key| key.starts_with("inbox:"))
+    {
+        Reply
+    } else {
+        Task
     }
 }

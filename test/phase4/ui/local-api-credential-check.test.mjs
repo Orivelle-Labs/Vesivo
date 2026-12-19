@@ -8,7 +8,7 @@ import { parse } from 'vue/compiler-sfc';
 import { mockIPC, clearMocks } from '@tauri-apps/api/mocks';
 import { componentScript } from './component-script-fixture.mjs';
 import * as model from '../../../client/model-state.ts';
-import { createCodexLoginFlow } from '../../../client/codex-login.ts';
+import { createModelLoginFlow } from '../../../client/model-login.ts';
 
 const hook = registerHooks({ resolve(specifier, context, next) {
   try { return next(specifier, context); }
@@ -28,6 +28,7 @@ const api = () => ({ protocol: 'openai-chat-completions', endpoint: 'https://mod
 function node(kind, value = '') {
   const listeners = new Map();
   return { kind, tagName: kind.toUpperCase(), text: value, value: '', defaultValue: '', props: {}, children: [], parent: null,
+    get options() { return this.children.filter(item=>item.kind==="option"); },
     getRootNode() { return this.parent ? this.parent.getRootNode() : this; },
     addEventListener(event, listener) { const list = listeners.get(event) ?? []; list.push(listener); listeners.set(event, list); },
     removeEventListener(event, listener) { listeners.set(event, (listeners.get(event) ?? []).filter(item => item !== listener)); },
@@ -60,7 +61,7 @@ function fixture(t, saved = api()) {
   const initial = structuredClone(client.snapshot), Icon = { setup: () => () => Vue.h('span') };
   const Modal = { props: ['open'], setup: (props, { slots }) => () => props.open ? Vue.h('div', slots.default?.()) : null };
   const component = componentScript(descriptor, { vue: Vue, './Icon.vue': { default: Icon }, './Modal.vue': { default: Modal },
-    '../agent': { dateLabel: () => '合成日期' }, '../model-state': model, '../codex-login': { createCodexLoginFlow }, '../stores/client': { useClientStore: () => client } });
+    '../agent': { dateLabel: () => '合成日期' }, '../model-state': model, '../model-login': { createModelLoginFlow }, '../stores/client': { useClientStore: () => client } });
   let ui;
   const root = node('root'), renderer = Vue.createRenderer({
     createElement: kind => node(kind), createText: value => node('text', value), createComment: () => node('comment'),
@@ -93,7 +94,7 @@ function fixture(t, saved = api()) {
 
 test('explicit check reads only the active saved API fingerprint and never sends an unsaved key or model request', async t => {
   const f = fixture(t); assert.deepEqual(f.calls, []);
-  await f.edit('model-key', secret); await f.edit('model-endpoint', 'https://draft.invalid/v1'); await f.edit('model-name', 'draft-model');
+  await f.edit('model-key', secret); await f.edit('model-endpoint', 'https://draft.invalid/v1'); assert.doesNotMatch(f.text(), /默认模型|保存 API 配置/);
   assert.deepEqual(f.calls, []); const before = JSON.stringify(f.client.snapshot);
   await f.check(); await f.settle();
   assert.equal(f.calls.length, 1); assert.equal(f.calls[0].method, 'model.credential.check');
@@ -107,7 +108,9 @@ test('missing, inactive, malformed or unavailable saved API metadata cannot star
   for (const saved of [null, { ...api(), keyConfigured: false }, { ...api(), fingerprint: secret },
     { protocol: 'codex-app-server', fingerprint, model: 'codex-model', ready: false, profile: 'reconnect-required', instructionSources: [] }]) {
     const f = fixture(t, saved); f.ui.selectMode('api'); await Vue.nextTick();
-    assert.equal(f.button('检查本机密钥').props.disabled, true); await f.ui.checkCredential(); assert.deepEqual(f.calls, []); f.dispose();
+    if (!saved || saved.protocol === 'codex-app-server') assert.doesNotMatch(f.text(), /检查本机密钥/);
+    else assert.equal(f.button('检查本机密钥').props.disabled, true);
+    await f.ui.checkCredential(); assert.deepEqual(f.calls, []); f.dispose();
   }
   const f = fixture(t); f.client.nativeAvailable = false; await Vue.nextTick();
   assert.equal(f.button('检查本机密钥').props.disabled, true); await f.ui.checkCredential(); assert.deepEqual(f.calls, []);
@@ -128,7 +131,7 @@ test('pending check blocks duplicates but allows one targeted stop while the glo
 });
 
 test('saved configuration, account or tab changes cancel once, clear output and reject late successes and errors', async t => {
-  const changes = [f => f.ui.selectMode('codex'),
+  const changes = [f => f.ui.selectMode('chatgpt'),
     f => { f.client.snapshot = { ...f.client.snapshot, model: { ...api(), fingerprint: replacementFingerprint } }; },
     f => { f.client.snapshot = { ...f.client.snapshot, model: { ...api(), endpoint: 'https://replacement.invalid/v1' } }; },
     f => { f.client.snapshot = { ...f.client.snapshot, model: null }; },
@@ -183,13 +186,17 @@ test('invalid stop acknowledgement stays unconfirmed and cannot inject a snapsho
 });
 
 test('save and delete intents clear earlier local results without starting another check', async t => {
-  const f = fixture(t); await f.check(); await f.settle(); assert.match(f.text(), /本机密钥可读/);
+  const f = fixture(t);
+  f.port.respond = async request => request.method === 'model.list'
+    ? { ok:true, data:{manual:false,models:[{id:'fixture-model',name:'fixture-model'}]} }
+    : { ok:true, data:{status:'readable'} };
+  await f.click('测试连接'); await f.settle(); await f.check(); await f.settle(); assert.match(f.text(), /本机密钥可读/);
   f.port.respond = async request => {
     assert.ok(['model.save', 'snapshot'].includes(request.method)); return { ok: true, data: structuredClone(f.client.snapshot) };
   };
   const form = descendants(f.button('保存 API 配置').parent.parent).find(item => item.kind === 'form'); assert.ok(form);
   form.props.onSubmit({ preventDefault() {} }); assert.equal(f.ui.credentialMessage.value, null); await f.settle();
-  assert.deepEqual(f.calls.map(item => item.method), ['model.credential.check', 'model.save', 'snapshot']);
+  assert.deepEqual(f.calls.map(item => item.method), ['model.list', 'model.credential.check', 'model.save', 'snapshot']);
   f.port.respond = async () => ({ ok: true, data: { status: 'readable' } }); await f.check(); await f.settle();
   await f.click('删除模型配置'); assert.equal(f.ui.credentialMessage.value, null);
   assert.equal(f.calls.filter(item => item.method === 'model.credential.check').length, 2);
@@ -202,4 +209,32 @@ test('store announces its generated request id before dispatch and preserves ord
   assert.match(announced, /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/); assert.notEqual(announced, secret);
   f.port.respond = async () => ({ ok: true, data: { ...structuredClone(f.initial), revision: 8 } });
   await f.client.call('snapshot', {}); assert.equal(f.client.snapshot.revision, 8); assert.equal(f.calls.length, 2);
+});
+
+test('periodic catalog refresh uses the bound saved fingerprint, never drafts or inference, and keeps the last list on failure', async t => {
+  const f = fixture(t), {client,ui} = f, interval = 30*60_000;
+  client.initialized = true;
+  client.snapshot = {...client.snapshot, runtime:{...client.snapshot.runtime, paused:false}};
+  const advance = async ms => { client.now+=ms; await f.settle(); };
+  let models = ['fixture-model','new'];
+  f.port.respond = async () => ({ok:true,data:{manual:false,models:models.map(id=>({id,name:id}))}});
+  await f.edit('model-key',secret);
+  await advance(interval-1); assert.deepEqual(f.calls,[]);
+  await advance(1); assert.equal(f.calls.length,1);
+  assert.doesNotMatch(f.text(),/默认模型|测试通过/);
+  assert.deepEqual(f.calls[0].params,{endpoint:api().endpoint,modelFingerprint:fingerprint});
+  await f.edit('model-key','');await f.click('测试连接');await f.settle();
+  assert.match(f.text(),/测试通过 · 2 个模型/);
+  ui.choose('reply','new');models.push('another');await advance(interval);
+  assert.equal(ui.routes.value.reply,'new');assert.match(f.text(),/测试通过 · 3 个模型/);
+  f.port.respond=async()=>({ok:false,error:{kind:'network',message:'background error'}});
+  client.error='other error';await advance(interval);
+  assert.equal(client.error,'other error');assert.match(f.text(),/测试通过 · 3 个模型/);
+  assert.deepEqual(f.calls.map(r=>r.method),Array(4).fill('model.list'));
+  assert.ok(!JSON.stringify(f.calls).includes(secret));
+  let finish;f.port.respond=()=>new Promise(resolve=>{finish=resolve});await advance(interval);
+  client.snapshot={...client.snapshot,model:null};
+  finish({ok:true,data:{manual:false,models:[{id:'stale',name:'stale'}]}});await f.settle();
+  await advance(interval);assert.equal(f.calls.length,5);
+  assert.equal(client.apiCatalog,null);assert.doesNotMatch(f.text(),/默认模型|测试通过/);
 });

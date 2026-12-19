@@ -70,7 +70,7 @@ test('archive needs a checkbox and a separate explicit action, sends only the cu
   const initial = await f.html();
   assert.match(archiveButton(initial), /\bdisabled\b/);
   assert.match(initial, /远端结果尚未确认/); assert.match(initial, /保留恢复材料/);
-  assert.match(initial, /API 和 Codex 配置/); assert.match(initial, /已有应用凭据时，请恢复原连接/);
+  assert.match(initial, /归档保留恢复材料、模型配置，不撤销飞书授权/); assert.match(initial, /已有应用凭据时，请恢复原连接/);
   assert.match(initial, /系统可能拒绝归档/); assert.match(initial, /归档后不会自动重连或授权/);
   await f.ui.archivePreparation(); assert.deepEqual(f.calls, []);
   f.ui.archiveConsent.value = true; await Vue.nextTick();

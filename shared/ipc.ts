@@ -4,22 +4,20 @@ export type ErrorKind = 'validation'|'conflict'|'permission'|'auth'|'network'|'p
 export type Appearance = 'system'|'light'|'dark';
 export interface Chat {activity?:{id:string;kind:'discovered'|'message';atMs:number;preview?:string;mentionedMe?:boolean;senderName?:string};readMode?:'inherit'|'custom'|'off';chatId:string;chatType:'p2p'|'group';chatMode:string;name:string;selectable:boolean;unsupportedReason?:string;selected:boolean;paused:boolean;takenOver?:boolean;marker:boolean;actions:Record<string,boolean>;permissionRevision:number;decision:'allowed'|'denied'|'revoked'|'expired';expiresAtMs:number|null}
 export interface Connection {assetState:'verified'|'blocked';configState:string;oauthState:string;identityState:string;sessionId:string|null;attemptId:string|null;displayName:string|null;accountAlias:string|null;scopeGranted:string[];scopeMissing:string[];refresh:{issued:boolean;expiresAt:string|null;status:string;accessExpiresAt?:string|null;tokenType?:string|null;dpopKeyStatus?:string|null;dpopKeyProvider?:string|null;dpopKeySecurityLevel?:string|null};readReady:boolean;sendAvailable:boolean;reason:string|null;canOpenBrowser:boolean;sharedStorageAccepted:boolean;profile:'vesivo-owned-v1'|'reconnect-required';independentStorageAccepted:boolean}
-export interface ReadGrant {automatic?:boolean;scope?:'global'|'chat';grantId:string;revision:number;accountAlias:string;chatIds:string[];earliestReadSec:number;approvedAtMs:number;expiresAtMs:number;maxWindowsPerChat:number;maxMessagesPerWindow:number;maxRequestsPerWindow:number;minIntervalMs:number;decision:string;usage:{chatId:string;windowsUsed:number;requestsUsed:number;lastStartedAtMs:number|null}[]}
-interface ModelBase {model:string;fingerprint:string;ready:boolean;hardOutputTokenLimit:boolean;requiresReportedUsage:boolean}
-export interface ApiModelConfig extends ModelBase {protocol:'openai-chat-completions';endpoint:string;keyConfigured:boolean;keyHint:string|null}
+export interface ReadGrant {automatic?:boolean;scope?:'global'|'chat';grantId:string;revision:number;accountAlias:string;chatIds:string[];earliestReadSec:number;approvedAtMs:number;expiresAtMs:number|null;maxWindowsPerChat:number|null;maxMessagesPerWindow:number;maxRequestsPerWindow:number;minIntervalMs:number;decision:string;usage:{chatId:string;windowsUsed:number;requestsUsed:number;lastStartedAtMs:number|null}[]}
+export type ModelRoutes = Partial<Record<'reply'|'task'|'review'|'learning',string>>;
+interface ModelBase {models?:ModelRoutes;model:string;fingerprint:string;ready:boolean;hardOutputTokenLimit:boolean;requiresReportedUsage:boolean}
+export interface ApiModelConfig extends ModelBase {protocol:'openai-chat-completions'|'openai-responses'|'chatgpt'|'codex-cli';endpoint:string;keyConfigured:boolean;keyHint:string|null}
 export type ApiCredentialCheckReason = 'timeout'|'stopped'|'item_not_found'|'user_cancelled'|'interaction_not_allowed'|'auth_failed'|'unavailable'|'configuration_changed'|'job_failed';
 /** Local readability only; never carries a credential or proves service authentication. */
 export type ApiCredentialCheckResult = {status:'readable'}|{status:'unconfirmed';reason:ApiCredentialCheckReason};
 export type ApiCredentialCancelResult = {status:'stopping'|'not_active'};
 export interface CodexInstructionSource {path:string;sha256:string}
-export type CodexProfile = 'vesivo-isolated-local-auth-v1'|'reconnect-required';
-export interface CodexAuthenticationSource {kind:'local-codex-auth';readOnly:true}
-export interface CodexLoginAttempt {attemptId:string;status:'waiting'|'complete'|'canceled'|'failed'|'expired';expiresAtMs:number;canOpen:boolean;reason:string|null}
+export type CodexProfile = 'vesivo-cli-oauth-v1'|'reconnect-required';
+export interface ModelLoginAttempt {attemptId:string;status:'waiting'|'complete'|'canceled'|'failed'|'expired';expiresAtMs:number;canOpen:boolean;reason:string|null}
 export interface ExternalProfileStatus {profile:'vesivo-owned-v1';state:'ready'|'blocked'}
-export interface CodexModelConfig extends ModelBase {protocol:'codex-app-server';installationId:string;executablePath:string;version:string;authState:'chatgpt'|'needs_check';profile:CodexProfile;authenticationSource?:CodexAuthenticationSource;instructionSources:CodexInstructionSource[]}
+export interface CodexModelConfig extends ModelBase {protocol:'codex-app-server';installationId:string;executablePath:string;version:string;authState:'chatgpt'|'needs_check';profile:CodexProfile;instructionSources:CodexInstructionSource[]}
 export type ModelConfig = ApiModelConfig | CodexModelConfig;
-export interface CodexInstallation {installationId:string;displayName:string;executablePath:string}
-export interface CodexInspection {installationId:string;executablePath:string;version:string;authState:'chatgpt'|'api_key'|'signed_out';compatible:boolean;profile:CodexProfile;authenticationSource?:CodexAuthenticationSource;models:{id:string;name:string;isDefault:boolean}[];inspectionId:string|null;expiresAtMs:number;reason:string|null;instructionSources:CodexInstructionSource[]}
 export interface ClientSnapshot {schemaVersion:2;revision:number;phase:3;autonomousEnabled:boolean;writesEnabled:boolean;runtime:{inbox?:{lastReadMs:number|null;lastDiscoveryMs:number|null;error:string|null;recentIds:{p2p:string[];group:string[]}};status:string;paused:boolean;sleeping:boolean;activeReads:number;nodeVersion:string;cliVersion:string;externalProfile:ExternalProfileStatus};connection:Connection;chats:Chat[];readGrants:ReadGrant[];preferences:{appearance:Appearance;defaultMarker:boolean};data:{messageCount:number;bodyCount:number;operationCount:number;unknownCount:number;taskCount:number;workCount?:number;memoryCount:number};model:ModelConfig|null;agent:AgentSnapshot}
 export interface MessageView {senderName?:string;mentionedMe?:boolean;deleted?:boolean;messageId:string;chatId:string;createTimeMs:number;msgType:string;text?:string;baseline:boolean;source:string;eligibleForReply:boolean;bodyDeleted?:boolean}
 export interface WikiDocumentResolution {documentId:string;sourceUrl:string;sourceType:'wiki';nodeToken:string;title:string}
@@ -58,7 +56,7 @@ export interface MethodMap {
   'chats.seen': {chatId:string;activityId:string};
   'chats.update': {processing?:'inherit'|'off';readMode?:'inherit'|'off';chatId:string;selected:boolean;paused:boolean;marker:boolean;actions:Record<string,boolean>;decision:'allowed'|'denied'|'revoked';expiresAtMs:number|null};
   'documents.resolveWiki': {sourceUrl:string;confirm:true};
-  'reading.inbox': {confirm:true;drafts:boolean;modelFingerprint:string|null};
+  'reading.inbox': {confirm:true;drafts:boolean;modelFingerprint:string|null;extendGrantId?:string};
   'reading.grant': {scope?:'global'|'chat';chatIds:string[];earliestReadSec:number;expiresAtMs:number;maxWindowsPerChat:number;maxMessagesPerWindow:number;maxRequestsPerWindow:number;minIntervalMs:number};
   'reading.revoke': {grantId:string};
   'reading.run': {grantId:string;chatId:string};
@@ -69,18 +67,18 @@ export interface MethodMap {
   'data.deleteBodies': Record<string,never>;
   'data.clearConfiguration': {confirm:'CLEAR_LOCAL_CONFIGURATION'};
   'data.eraseAll': {confirm:'ERASE_ALL_LOCAL_DATA'};
-  'model.save': {protocol:'openai-chat-completions';endpoint:string;model:string;apiKey?:string};
+  'model.save': {protocol:'openai-chat-completions'|'openai-responses';endpoint:string;model:string;apiKey?:string;models?:ModelRoutes};
   'model.credential.check': {modelFingerprint:string;confirmLocalAccess:true};
   'model.credential.cancel': {checkRequestId:string};
-  'model.codex.detect': Record<string,never>;
-  'model.codex.login.start': {installationId:string;confirmIndependentLogin:true};
-  'model.codex.login.status': {attemptId:string};
-  'model.codex.login.open': {attemptId:string};
-  'model.codex.login.cancel': {attemptId:string};
-  'model.codex.inspect': {installationId:string;confirmLocalAccess:true};
-  'model.saveCodex': {inspectionId:string;model:string;acceptLocalInstructions:true};
+  'model.list': {endpoint:string;apiKey:string} | {endpoint?:string;modelFingerprint:string} | {attemptId:string};
+  'model.login.start': {confirmIndependentLogin:true;newAccount?:boolean};
+  'model.login.status': {attemptId:string};
+  'model.login.open': {attemptId:string};
+  'model.login.cancel': {attemptId:string};
+  'model.saveChatGPT': {catalogId:string;model:string;models:ModelRoutes};
   'model.delete': Record<string,never>;
   'model.test': {confirmCost:true};
+  'agent.learnNow': {modelFingerprint:string};
   'agent.learning': {enabled:boolean;hour:number;weekDay:number;monthDay:number;limit:number;modelFingerprint:string|null};
   'memory.samples': {sampleIds:string[];confirm:boolean};
   'memory.manage': {memoryId:string;action:'confirm'|'enable'|'disable'|'global'|'chat'};

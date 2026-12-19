@@ -1,3 +1,4 @@
+import { policyDeadline } from '../agent/schema.mjs';
 import { createHash,randomUUID } from 'node:crypto';
 import { SendService } from '../messages/send-service.js';
 import { canonical,fail } from './schema.mjs';
@@ -18,7 +19,7 @@ export class AgentTools {
  }
  check(ctx,action,scopes=[]){
   const grant=ctx.assertAuthorized();const exception=grant?.approval?.status==='approved'&&grant.approval.expiresAtMs>this.now();const c=this.context();const p=ctx.policy;
-  if(ctx.signal?.aborted||!c.verified||c.paused||c.sleeping||c.accountKey!==ctx.task.accountKey||p.accountKey!==c.accountKey||p.chatId!==ctx.task.chatId||!p.enabled||p.revoked||p.takenOver||p.expiresAtMs<=this.now()||!p.modelConsent||p.modelFingerprint!==c.model?.fingerprint)fail('permission','当前账号、代理许可或运行状态已变化。');
+  if(ctx.signal?.aborted||!c.verified||c.paused||c.sleeping||c.accountKey!==ctx.task.accountKey||p.accountKey!==c.accountKey||p.chatId!==ctx.task.chatId||!p.enabled||p.revoked||p.takenOver||policyDeadline(p)<=this.now()||!p.modelConsent||p.modelFingerprint!==c.model?.fingerprint)fail('permission','当前账号、代理许可或运行状态已变化。');
   const chat=c.chats.find(x=>x.chatId===p.chatId);
   if(!chat?.selected||!chat.selectable||chat.paused||chat.decision!=='allowed'||chat.expiresAtMs!==null&&chat.expiresAtMs<=this.now())fail('permission','此会话已停止代理动作。');
   if(action&&!p.actions.includes(action)&&!exception)fail('permission','本次动作超出当前策略。');

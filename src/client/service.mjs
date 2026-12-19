@@ -2,13 +2,13 @@ import { join,isAbsolute } from 'node:path';
 import { mkdirSync,existsSync,readdirSync,unlinkSync,writeFileSync,chmodSync,rmSync,lstatSync } from 'node:fs';
 import { createHash,randomUUID } from 'node:crypto';
 import { ClientDatabase } from './database.mjs';
-import { InboxMonitor } from './inbox.mjs';
+import { InboxMonitor,readDeadline,hasReadWindow } from './inbox.mjs';
 import { ConnectionDriver,READ_SCOPES,TOOL_SCOPES,LEGACY_TOOL_SCOPES,missingToolScopes } from './connection.mjs';
 import { FeishuCli,runProcess,externalRuntimePaths,externalRuntimeState,EXTERNAL_PROFILE } from '../cli/adapter.js';
 import { StateStore } from '../state/store.js';
 import { MessagePoller } from '../messages/poller.js';
 import { AgentRuntime } from '../agent/runtime.mjs';
-import { AgentError } from '../agent/schema.mjs';
+import { AgentError,policyDeadline } from '../agent/schema.mjs';
 import { AgentTools } from './agent-tools.mjs';
 import { AgentFeishuCli,validDocumentSource,wikiSourceNode } from '../cli/agent-adapter.mjs';
 import { modelReady } from './native-model.mjs';
@@ -103,7 +103,7 @@ export class ClientService {
   return row?JSON.parse(row.grant_json):null;
  }
  chats(){if(!this.activeKey)return[];
-  const global=this.globalRead(),active=!!global&&global.expiresAtMs>this.now();
+  const global=this.globalRead(),active=readDeadline(global)>this.now();
   return this.db.prepare(`SELECT d.chat_json,p.permission_json FROM discovered d
   LEFT JOIN permissions p ON p.account_key=d.account_key AND p.chat_id=d.chat_id
   WHERE d.account_key=? ORDER BY d.chat_id`).all(this.activeKey).map(row=>{
@@ -126,7 +126,7 @@ export class ClientService {
   const usageRows=this.db.prepare('SELECT * FROM usage WHERE grant_id=? ORDER BY chat_id');
   return this.db.prepare('SELECT * FROM grants WHERE account_key=? ORDER BY rowid DESC').all(this.activeKey).map(row=>{
    const g=JSON.parse(row.grant_json);
-   const decision=row.decision==='allowed'&&g.expiresAtMs<=this.now()?'expired':row.decision;
+   const decision=row.decision==='allowed'&&readDeadline(g)<=this.now()?'expired':row.decision;
    let usage=usageRows.all(g.grantId).map(u=>({chatId:u.chat_id,windowsUsed:u.windows_used,requestsUsed:u.requests_used,lastStartedAtMs:u.last_started_ms}));
    if(g.scope==='global'){
     // Membership is live. Removing a chat must never delete its consumed allowance.
@@ -175,16 +175,16 @@ export class ClientService {
   if(s&&this.verifiedConnection())this.activityPreviews(s,chats);
   const policyByChat=new Map(agent?.policies.map(p=>[p.chatId,p]));
   const chatIndex=new Map(chats.map(c=>[c.chatId,c]));
-  const available=new Map(grants.filter(g=>g.decision==='allowed'&&g.expiresAtMs>this.now()).map(g=>{
+  const available=new Map(grants.filter(g=>g.decision==='allowed'&&readDeadline(g)>this.now()).map(g=>{
    const members=new Set(g.chatIds);
-   return [g.grantId,new Set(g.usage.filter(u=>members.has(u.chatId)&&u.windowsUsed<g.maxWindowsPerChat).map(u=>u.chatId))];
+   return [g.grantId,new Set(g.usage.filter(u=>members.has(u.chatId)&&hasReadWindow(g,u.windowsUsed)).map(u=>u.chatId))];
   }));
   const ready=p=>{
    const c=chatIndex.get(p.chatId);
    return c?.selected&&!c.paused&&c.selectable&&c.decision==='allowed'&&(c.expiresAtMs===null||c.expiresAtMs>this.now())
     &&c.permissionRevision===p.chatRevision&&available.get(p.readGrantId)?.has(p.chatId);
   };
-  const effective=agent?.enabled&&agent.status!=='paused'&&!this.paused&&!this.maintenance&&!this.stopping&&!this.sleeping&&this.verifiedConnection()&&modelReady(this.modelMetadata)?agent.policies.filter(p=>p.enabled&&!p.readBlocked&&!p.revoked&&!p.takenOver&&p.expiresAtMs>this.now()&&p.modelConsent&&p.modelFingerprint===this.modelMetadata.fingerprint&&p.usage.modelCalls<p.budget.maxModelCalls&&p.usage.toolCalls<p.budget.maxToolCalls&&p.usage.tokens+(p.reservedTokens??0)<p.budget.maxTokens&&ready(p)):[];
+  const effective=agent?.enabled&&agent.status!=='paused'&&!this.paused&&!this.maintenance&&!this.stopping&&!this.sleeping&&this.verifiedConnection()&&modelReady(this.modelMetadata)?agent.policies.filter(p=>p.enabled&&!p.readBlocked&&!p.revoked&&!p.takenOver&&policyDeadline(p)>this.now()&&p.modelConsent&&p.modelFingerprint===this.modelMetadata.fingerprint&&p.usage.modelCalls<p.budget.maxModelCalls&&p.usage.toolCalls<p.budget.maxToolCalls&&p.usage.tokens+(p.reservedTokens??0)<p.budget.maxTokens&&ready(p)):[];
   const sendAvailable=this.connection.scopeGranted.includes('im:message.send_as_user')&&effective.some(p=>
    p.usage.writes<p.budget.maxWrites&&agent.approvals.some(a=>a.toolName==='messages_reply'&&a.policyId===p.policyId&&
     a.policyVersion===p.version&&a.status==='approved'&&a.turn&&a.callId&&a.expiresAtMs>this.now()));
@@ -364,7 +364,7 @@ export class ClientService {
    case 'data.eraseAll':if(p.confirm!=='ERASE_ALL_LOCAL_DATA')fail('permission','请明确确认彻底清除的后果。');await this.clearConfiguration(true);break;
    case 'native.bump':this.changed();break;
    case 'native.modelChanged':{
-    if(p.model!==null&&(!object(p.model)||Object.keys(p.model).some(k=>!['fingerprint','keyConfigured','ready','protocol','hardOutputTokenLimit','requiresReportedUsage'].includes(k))||!/^[a-f0-9]{64}$/.test(p.model.fingerprint??'')||!['openai-chat-completions','codex-app-server',undefined].includes(p.model.protocol)||typeof(p.model.ready??p.model.keyConfigured)!=='boolean'||['ready','keyConfigured','hardOutputTokenLimit','requiresReportedUsage'].some(k=>Object.hasOwn(p.model,k)&&typeof p.model[k]!=='boolean')||p.model.protocol==='codex-app-server'&&(typeof p.model.ready!=='boolean'||p.model.hardOutputTokenLimit!==false||p.model.requiresReportedUsage!==true||Object.hasOwn(p.model,'keyConfigured'))))fail('validation','原生模型元数据无效。');
+    if(p.model!==null&&(!object(p.model)||Object.keys(p.model).some(k=>!['fingerprint','keyConfigured','ready','protocol','hardOutputTokenLimit','requiresReportedUsage'].includes(k))||!/^[a-f0-9]{64}$/.test(p.model.fingerprint??'')||!['openai-chat-completions','openai-responses','chatgpt','codex-app-server','codex-cli',undefined].includes(p.model.protocol)||typeof(p.model.ready??p.model.keyConfigured)!=='boolean'||['ready','keyConfigured','hardOutputTokenLimit','requiresReportedUsage'].some(k=>Object.hasOwn(p.model,k)&&typeof p.model[k]!=='boolean')||p.model.protocol==='codex-cli'&&p.model.ready!==false||['chatgpt','codex-app-server'].includes(p.model.protocol)&&(typeof p.model.ready!=='boolean'||p.model.hardOutputTokenLimit!==false||p.model.requiresReportedUsage!==true||Object.hasOwn(p.model,'keyConfigured'))))fail('validation','原生模型元数据无效。');
     this.stop();this.modelMetadata=p.model;this.changed();break;
    }
    case 'runtime.sleep':await this.sleep();break;
@@ -542,9 +542,20 @@ export class ClientService {
   if(this.sleeping||READ_SCOPES.some(scope=>!this.connection.scopeGranted.includes(scope)))fail('permission','请先恢复连接并补全读取权限。');
   if(p.drafts&&(!modelReady(this.modelMetadata)||this.modelMetadata.fingerprint!==p.modelFingerprint))fail('permission','模型未连接或已更换。');
   const start=this.now(),previous=this.globalRead();
-  if(previous&&previous.expiresAtMs>start)fail('conflict','请先停止现有的全局读取。');
+  if(p.extendGrantId!==undefined){
+   if(!stableId(p.extendGrantId)||p.drafts)fail('validation','只能延长已有收信。');
+   if(!previous?.automatic||previous.grantId!==p.extendGrantId||!Number.isSafeInteger(previous.expiresAtMs)||previous.expiresAtMs<=start)
+    fail('conflict','原收信已变更，请重新开启。');
+   // Keep the activation cutoff, grant id, usage and checkpoints. Do not
+   // extend an existing model policy or change the processing switch.
+   const extended={...previous,expiresAtMs:null,maxWindowsPerChat:null,revision:this.revision};
+   this.db.prepare("UPDATE grants SET grant_json=? WHERE grant_id=? AND account_key=? AND decision='allowed'").run(JSON.stringify(extended),previous.grantId,this.activeKey);
+   this.changed();
+   return;
+  }
+  if(readDeadline(previous)>start)fail('conflict','请先停止现有的全局读取。');
   const g={scope:'global',automatic:true,grantId:randomUUID(),chatIds:[],revision:this.revision,approvedAtMs:start,source:'user_settings',
-   earliestReadSec:Math.floor(start/1000),expiresAtMs:start+86400000,maxWindowsPerChat:2880,maxMessagesPerWindow:100,maxRequestsPerWindow:4,minIntervalMs:30000};
+   earliestReadSec:Math.floor(start/1000),expiresAtMs:null,maxWindowsPerChat:null,maxMessagesPerWindow:100,maxRequestsPerWindow:4,minIntervalMs:30000};
   const key=this.activeKey;
   const global=this.agent.defaultPolicy(key);
   if(global&&!global.draftOnly&&global.expiresAtMs>start)fail('conflict','请先停用已有的全局策略。');
@@ -588,7 +599,7 @@ export class ClientService {
     this.db.prepare('INSERT INTO permissions VALUES (?,?,?) ON CONFLICT(account_key,chat_id) DO UPDATE SET permission_json=excluded.permission_json').run(this.activeKey,chat.chatId,JSON.stringify(permission));
    }
    this.db.prepare('INSERT INTO grants VALUES (?,?,?,?)').run(g.grantId,this.activeKey,JSON.stringify(g),'allowed');
-   if(previous&&previous.expiresAtMs>this.now())this.db.prepare('INSERT INTO usage SELECT ?,chat_id,windows_used,requests_used,last_started_ms FROM usage WHERE grant_id=?').run(g.grantId,previous.grantId);
+   if(readDeadline(previous)>this.now())this.db.prepare('INSERT INTO usage SELECT ?,chat_id,windows_used,requests_used,last_started_ms FROM usage WHERE grant_id=?').run(g.grantId,previous.grantId);
    for(const id of ids)this.db.prepare('INSERT OR IGNORE INTO usage(grant_id,chat_id) VALUES (?,?)').run(g.grantId,id);
    this.agent.syncReadPolicies(custom?ids[0]:undefined);
   });
@@ -616,7 +627,7 @@ export class ClientService {
   const row=this.db.prepare('SELECT * FROM grants WHERE grant_id=? AND account_key=?').get(grantId,this.activeKey);if(!row||row.decision!=='allowed')fail('permission','读取许可已撤销或不属于当前账号。');
   const g=JSON.parse(row.grant_json),chat=this.chats().find(x=>x.chatId===chatId);
   if(!chat?.selectable||!chat.selected||chat.paused||chat.decision!=='allowed'||!chat.actions.read_context)fail('permission','此会话未获当前有效的读取许可。');
-  if(g.expiresAtMs<=this.now()||(g.scope==='global'?chat.readMode!=='inherit':chat.readMode!=='custom'||!g.chatIds.includes(chatId)))fail('permission','读取许可已到期或不包含此会话。');
+  if(readDeadline(g)<=this.now()||(g.scope==='global'?chat.readMode!=='inherit':chat.readMode!=='custom'||!g.chatIds.includes(chatId)))fail('permission','读取许可已到期或不包含此会话。');
   const scope=chat.chatType==='p2p'?'im:message.p2p_msg:get_as_user':'im:message.group_msg:get_as_user';if(!this.connection.scopeGranted.includes(scope)||!this.connection.scopeGranted.includes('im:message'))fail('permission','平台尚未授予此类型的消息读取能力。');return g;
  }
  async readWindow(p){
@@ -625,7 +636,7 @@ export class ClientService {
   if([...this.controllers.keys()].some(x=>x.startsWith('read:')))fail('conflict','已有读取窗口进行中。');
   this.persistence.transaction(()=>{
    if(g.scope==='global')this.db.prepare('INSERT OR IGNORE INTO usage(grant_id,chat_id) VALUES (?,?)').run(g.grantId,p.chatId);
-   const usage=this.db.prepare('SELECT * FROM usage WHERE grant_id=? AND chat_id=?').get(g.grantId,p.chatId);if(!usage||usage.windows_used>=g.maxWindowsPerChat||usage.last_started_ms!==null&&this.now()-usage.last_started_ms<g.minIntervalMs)fail('permission','窗口额度已耗尽或尚未达到最小间隔。');this.db.prepare('UPDATE usage SET windows_used=windows_used+1,last_started_ms=? WHERE grant_id=? AND chat_id=?').run(this.now(),g.grantId,p.chatId);this.db.prepare('INSERT INTO runs(run_id,grant_id,account_key,chat_id,status,started_ms) VALUES (?,?,?,?,?,?)').run(id,g.grantId,key,p.chatId,'running',this.now());});
+   const usage=this.db.prepare('SELECT * FROM usage WHERE grant_id=? AND chat_id=?').get(g.grantId,p.chatId);if(!usage||!hasReadWindow(g,usage.windows_used)||usage.last_started_ms!==null&&this.now()-usage.last_started_ms<g.minIntervalMs)fail('permission','窗口额度已耗尽或尚未达到最小间隔。');this.db.prepare('UPDATE usage SET windows_used=windows_used+1,last_started_ms=? WHERE grant_id=? AND chat_id=?').run(this.now(),g.grantId,p.chatId);this.db.prepare('INSERT INTO runs(run_id,grant_id,account_key,chat_id,status,started_ms) VALUES (?,?,?,?,?,?)').run(id,g.grantId,key,p.chatId,'running',this.now());});
   const controller=new AbortController();this.controllers.set('read:'+id,controller);this.changed();
   const task=(async()=>{
    let messageCount=0,requests=0;
@@ -649,7 +660,7 @@ export class ClientService {
      return result;
     }};
     const poller=new MessagePoller({adapter,store:facade,now:this.now,pageSize:Math.min(50,g.maxMessagesPerWindow),maxPages:g.maxRequestsPerWindow,maxRetries:1,baseBackoffMs:100,maxBackoffMs:1000});
-    const result=await poller.syncChat(p.chatId,{endTimeSec:Math.min(Math.floor(this.now()/1000),Math.floor(g.expiresAtMs/1000)),signal:controller.signal});
+    const result=await poller.syncChat(p.chatId,{endTimeSec:Math.floor(Math.min(this.now(),readDeadline(g))/1000),signal:controller.signal});
     if(!result.ok){this.db.prepare('UPDATE runs SET status=?,error_kind=?,completed_ms=? WHERE run_id=?').run(controller.signal.aborted?'cancelled':'failed',result.kind,this.now(),id);fail(result.kind,safeError(result.kind).message);}
     this.db.prepare("UPDATE runs SET status='complete',completed_ms=? WHERE run_id=?").run(this.now(),id);
     if(!result.data.baseline&&result.data.insertedMessageIds.length){
