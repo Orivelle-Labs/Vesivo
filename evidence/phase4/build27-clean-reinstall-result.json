@@ -1,0 +1,49 @@
+{
+  "schemaVersion": 1,
+  "phase": 4,
+  "scopeId": "phase4-self-signed-20261125",
+  "version": "1.0.0",
+  "buildNumber": "27",
+  "sourceCommit": "8dccd94ce0bcc128fede25f6bbb960d2c0fc1b9f",
+  "sourceTree": "ffc5e97f2538534055692a6c1d5cae7ebd45311e",
+  "nativeSha256": "a500fa07a468f3e6359b416e8ddd2ba6a3c6cd80fc0c297add05f0944b7aa250",
+  "manifestSha256": "fbaf3103e1e1ec3bc1dc900083f2820f83bef2b1641c7c55bb46d9dc09ef74b4",
+  "dmgSha256": "61c9d6cbc0059981056221c6d5985d2cdf8853460f659a3d9f07045075f3922a",
+  "caseId": "clean_install",
+  "status": "passed",
+  "actual": true,
+  "simulated": false,
+  "sources": [
+    "real_macos",
+    "real_distribution"
+  ],
+  "acceptanceCriterion": "software_state_reset_same_macos_user",
+  "statusMeaning": "Passed the owner-adjusted same-user software-state reset and reinstall from the exact sealed local DMG; not a new macOS user or browser-download provenance claim.",
+  "installations": 1,
+  "defaultProfileStarts": 2,
+  "defaultDataAbsentBeforeFirstStart": true,
+  "registeredDefaultCredentialsBeforeReset": 0,
+  "keychainCommands": 0,
+  "oldDefaultDataEntriesBackedUp": 27,
+  "oldDataRecoverablyRetained": true,
+  "priorInstalledAppRetained": true,
+  "firstAndRestartGuiPausedAndEmpty": true,
+  "apiDefaultAndUnconfigured": true,
+  "build27VersionAndSelfSignedNoticeObserved": true,
+  "twiceNormalGuiQuitOwnedZero": true,
+  "cleanMacOSUserActuallyTested": false,
+  "browserDownloadProvenanceActuallyTested": false,
+  "systemPermissionsAndKeychainEnvironmentAndDeveloperToolsRetained": true,
+  "allAcceptanceProjectDataAndBudgetRetained": true,
+  "sharedHostConfigurationChanges": 0,
+  "newRealModelOrFeishuOrCodexCalls": 0,
+  "savedExecution": {
+    "receiptSha256": "37882fa62aa6535725f27cc554f2f46ff4da69138e13afafb3bafb202b174651",
+    "guiObservationSha256": "24ae56897840669481f7e092ee1a12c75bda46a7636a072e35a70c6eb50ea5b1",
+    "reinstallReceiptSha256": "1f92fc97f091d2139674406603d4aa8383f44bd0021e9e7e1bfc7bc9eb1c6432"
+  },
+  "ownerDecision": {
+    "path": "evidence/phase4/owner-scope-20261201.json",
+    "sha256": "69cd35b74a0ffc18095346b436c4f1861d9ca1f6bd350dfea948f54bd63b5fb5"
+  }
+}

@@ -1,0 +1,201 @@
+{
+  "schemaVersion": 1,
+  "phase": 4,
+  "scopeId": "phase4-self-signed-20261125",
+  "caseId": "api_real",
+  "status": "passed",
+  "actual": true,
+  "simulated": false,
+  "sources": [
+    "real_model",
+    "signed_native"
+  ],
+  "at": "2026-12-01T02:17:10.983Z",
+  "version": "1.0.0",
+  "buildNumber": "27",
+  "sourceCommit": "8dccd94ce0bcc128fede25f6bbb960d2c0fc1b9f",
+  "sourceTree": "ffc5e97f2538534055692a6c1d5cae7ebd45311e",
+  "nativeSha256": "a500fa07a468f3e6359b416e8ddd2ba6a3c6cd80fc0c297add05f0944b7aa250",
+  "manifestSha256": "fbaf3103e1e1ec3bc1dc900083f2820f83bef2b1641c7c55bb46d9dc09ef74b4",
+  "dmgSha256": "61c9d6cbc0059981056221c6d5985d2cdf8853460f659a3d9f07045075f3922a",
+  "service": {
+    "endpoint": "https://us-la-2.node.orivelle.powerbyte.io/v1",
+    "model": "gpt-6-luna",
+    "protocol": "openai-chat-completions",
+    "reasoningEffort": "service_default",
+    "productTlsValidationPreserved": true
+  },
+  "realScope": {
+    "chat": "机器人测试",
+    "appLaunches": 1,
+    "savedFeishuRestores": 1,
+    "ownerOAuth": 0,
+    "identityChecks": 3,
+    "windows": 2,
+    "pages": 2,
+    "messages": 0,
+    "lookbackMs": [
+      25864,
+      38830
+    ],
+    "modelAttempts": 3,
+    "failedAttemptsBeforeSuccessfulTask": 1,
+    "successfulTaskModelRounds": 2,
+    "memoryTools": 1,
+    "externalBusinessWrites": 0,
+    "followUps": 0,
+    "standaloneCredentialChecks": 0,
+    "installations": 0,
+    "codexActions": 0,
+    "hostConfigurationChanges": 0
+  },
+  "toolLoop": {
+    "passed": true,
+    "persistedSecondInputIncludesActualScopedToolReceipt": true,
+    "finalOutputQuotesActualMemory": true,
+    "oneMemorySearchThenSecondModelRound": true,
+    "taskTerminalStatusBeforeCleanup": "waiting_information",
+    "syntheticTaskCancelled": true,
+    "modelAutonomousBusinessTaskCompletionClaimed": false
+  },
+  "usage": {
+    "rounds": [
+      {
+        "totalTokens": 1709,
+        "promptTokens": 1684,
+        "completionTokens": 25
+      },
+      {
+        "totalTokens": 1948,
+        "promptTokens": 1916,
+        "completionTokens": 32
+      }
+    ],
+    "totalTokens": 3657,
+    "promptTokens": 3600,
+    "completionTokens": 57,
+    "allSuccessUsageComplete": true,
+    "successfulTaskNewUnknownFrozenTokens": 0,
+    "earlierHttp526UnknownRetained": 11561,
+    "noRefundForFailedAttempts": true
+  },
+  "priorFailure": {
+    "reference": {
+      "path": "evidence/phase4/build27-api-http526.json",
+      "sha256": "b79a5cbdfe2a8f262f7e4109f35bf113d2154d73c10374fe2dfd82de3ed328dd"
+    },
+    "providerRepairReportedByOwner": true,
+    "exactErrorLayerNotIndependentlyProven": true,
+    "retainedAsFailed": true
+  },
+  "authorization": {
+    "ownerRemovedFixedTestDeadline": true,
+    "finiteProductGrantsRetainedAndRevoked": true,
+    "taskMaxModelRounds": 2,
+    "taskDurationMs": 120000,
+    "globalTokenStop": 196608,
+    "productTokenStop": 174619,
+    "modelCeiling": 26,
+    "identityCeiling": 48,
+    "feishuFlowCeiling": 28
+  },
+  "cumulative": {
+    "models": 21,
+    "modelCeiling": 26,
+    "productionModels": 17,
+    "independentModelRecords": 4,
+    "knownTokens": 13516,
+    "unknownFrozenTokens": 146727,
+    "aggregateTokenStopConsumed": 160243,
+    "globalTokenStop": 196608,
+    "remainingTokenThreshold": 36365,
+    "feishuFlows": 25,
+    "feishuCeiling": 28,
+    "identity": 46,
+    "identityCeiling": 48
+  },
+  "dataSafety": {
+    "oldFifteenCallRowsIncludingHttp526Exact": true,
+    "oldFifteenTaskRowsExact": true,
+    "nativeSevenTablesExact": true,
+    "allPriorMessagesAndSyncRowsRetained": true,
+    "syntheticMemoryUnchanged": true,
+    "sameAccount": true,
+    "oldUnknownFrozenRetained": true,
+    "privateColdBackupVerified": true
+  },
+  "cleanup": {
+    "globalPaused": true,
+    "agentEnabled": false,
+    "allPoliciesRevoked": true,
+    "all23ReadGrantsRevoked": true,
+    "all17TasksCancelled": true,
+    "conversationSelected": false,
+    "conversationDecision": "revoked",
+    "conversationPausedStored": false,
+    "normalGuiQuit": true,
+    "installedNativeWorkerCliProcesses": 0,
+    "originalWorkerProcessGroupRemaining": 0,
+    "coldThreeDatabaseRowsExact": true,
+    "coldEntries": 82,
+    "coldLinkCount": 1,
+    "copyBytesTypesModesAndLinkTargetsEqual": true,
+    "sourceUnchangedDuringCopy": true,
+    "appRunning": false
+  },
+  "limits": {
+    "noUsableCompatibleCodexEnvironmentProven": false,
+    "cleanMacosUserOrNewFeishuUserProven": false,
+    "original03CredentialServiceOrAclContinuityProven": false,
+    "physicalSleepWakeProven": false,
+    "persistentKeychainAuthorizationOrRepeatedPromptRootCauseProven": false
+  },
+  "evidence": {
+    "owner-token-amendment": {
+      "path": ".local/phase4-acceptance/owned-build27-api-02/owner-token-amendment.json",
+      "sha256": "678d5b73c7a6730e0ae88030013bb9fa4eef120f4b90da0a8085b96fe36a899e"
+    },
+    "actual-before-retry-model": {
+      "path": ".local/phase4-acceptance/owned-build27-api-02/actual-before-retry-model.json",
+      "sha256": "dfa0198e24e98042a35bb77694d2b569c8c365415491784b6427f7fd46b0a4e9"
+    },
+    "retry-model-terminal": {
+      "path": ".local/phase4-acceptance/owned-build27-api-02/retry-model-terminal.json",
+      "sha256": "ae5f5960a6f42153039f9765e7871879d8a6bd407312f81c0b5b7d2bf58e6bc5"
+    },
+    "before-normal-quit": {
+      "path": ".local/phase4-acceptance/owned-build27-api-02/before-normal-quit.json",
+      "sha256": "fd888ab31ecdb767d189e9da5eda38ccc8125acc98da2832a74e296efe22d7c1"
+    },
+    "normal-quit": {
+      "path": ".local/phase4-acceptance/owned-build27-api-02/normal-quit.json",
+      "sha256": "096e42924584faa76159efea7f6791d9355a7adb58ebfd7af8edc9b60e28f153"
+    },
+    "after-normal-quit": {
+      "path": ".local/phase4-acceptance/owned-build27-api-02/after-normal-quit.json",
+      "sha256": "42da7eabbf02312724fc7f7c0cdc749ed95dbdee7bc73c441f6a910af4e9131a"
+    },
+    "comparison": {
+      "path": ".local/phase4-acceptance/owned-build27-api-02/comparison.json",
+      "sha256": "7f981b23652b943e5239f760f8f497c0d1595e7bc0cdbf5f59bcd336cf13bd36"
+    },
+    "backup-result": {
+      "path": ".local/phase4-acceptance/owned-build27-api-02/backup-result.json",
+      "sha256": "3fb34c1db6299be07fc9edc693f582b60b91ac96dd118a3e1cebb071702ebd13"
+    },
+    "closure": {
+      "path": ".local/phase4-acceptance/owned-build27-api-02/closure.json",
+      "sha256": "223c4eb282273bfb1f08b25d4e60f4a265b146614cfe64541aa95218e965f8ff"
+    },
+    "operator-first-closure-check": {
+      "path": ".local/phase4-acceptance/owned-build27-api-02/operator-first-closure-check.json",
+      "sha256": "f451e9cc7110b667b32a89eb4788f41190228ad1c120d5d3c89d9c9355bf6f6b"
+    },
+    "operator-first-backup-check": {
+      "path": ".local/phase4-acceptance/owned-build27-api-02/operator-first-backup-check.json",
+      "sha256": "844e72552cf7f1990d4aabd780ab763629412b55fe0cf36823cdc2487c47195e"
+    }
+  },
+  "wholePhaseComplete": false,
+  "publiclyReleased": false
+}

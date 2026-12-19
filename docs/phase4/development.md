@@ -1,5 +1,9 @@
 # 第四阶段构建、发行与证据
 
+当前交付为 **1.0.0 / build27 自签名候选**，按本人2026-12-01调整范围完成验收；Developer ID／Apple公证及macOS15实测已由本人替代或移出本轮要求，sleep/wake仍未测。当前产物、范围与最终复核见 [release-candidate.md](release-candidate.md)、[final-distribution-audit.md](final-distribution-audit.md) 和 `config/release-scope.json`。
+
+以下保留最初Developer ID工程工作流及当时的“未完成／gate必须失败”截点，不作为当前自签名候选状态。当前自签名脚本入口为 `npm run release:plan`／`npm run release:preflight`；验收需在持有原封存候选及其忽略收据的发行工作树中执行 `node tools/phase4/acceptance.mjs --gate`。普通源码checkout缺少私有产物时会报告缺失，不能据此改写历史验收或创建伪收据。
+
 默认首发身份 1.0.0 / build 1，arm64，macOS15+，bundle ID `app.vesivo.client`，人工 DMG 安装/覆盖升级。规范数据目录与专用 Keychain service 派生规则保持。版本不表示已经签名、公证或可分发。
 
 ## 本轮条件
