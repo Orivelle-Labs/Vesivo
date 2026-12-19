@@ -193,6 +193,10 @@ impl Drop for InstallationGuard {
             if let Some(file) = self.file.take() {
                 std::mem::forget(file);
             }
+        } else if let Some(file) = &self.file {
+            // A concurrent spawn can retain a copy until exec. Closing our
+            // descriptor alone would then leave the confirmed lease locked.
+            let _ = file.unlock();
         }
     }
 }
@@ -261,6 +265,33 @@ mod tests {
                 & 0o7777,
             0o644
         );
+        fs::remove_dir_all(root).unwrap();
+    }
+    #[test]
+    fn confirmed_installation_lease_releases_only_its_lock_with_a_duplicated_fd() {
+        let root = fixture();
+        let guard = InstallationGuard::acquire(&root).unwrap();
+        let other = InstallationGuard::acquire(&root).unwrap();
+        // Model an unrelated concurrent spawn, before close-on-exec runs.
+        let inherited = guard.file.as_ref().unwrap().try_clone().unwrap();
+        let mut lease = guard.begin_use();
+        let exclusive = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(root.join(FILE_NAME))
+            .unwrap();
+        drop(guard);
+        assert!(exclusive.try_lock().is_err());
+        lease.confirm_reaped_and_drained();
+        drop(lease);
+        assert!(
+            exclusive.try_lock().is_err(),
+            "another guard is still active"
+        );
+        drop(other);
+        exclusive.try_lock().unwrap();
+        exclusive.unlock().unwrap();
+        drop(inherited);
         fs::remove_dir_all(root).unwrap();
     }
     #[test]
