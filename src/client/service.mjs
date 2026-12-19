@@ -352,7 +352,11 @@ export class ClientService {
     this.changed();this.agent.kick();break;
    case 'reading.run':return this.readWindow(p);
    case 'runtime.pause':if(typeof p.paused!=='boolean')fail('validation','暂停状态无效。');if(p.paused)this.stop();this.paused=p.paused;this.persistence.set('paused',p.paused);if(!p.paused)this.agent.kick();this.changed();break;
-   case 'preferences.save':if(!['light','dark','system'].includes(p.appearance)||typeof p.defaultMarker!=='boolean')fail('validation','偏好设置无效。');this.preferences={appearance:p.appearance,defaultMarker:p.defaultMarker};this.persistence.set('preferences',this.preferences);this.changed();break;
+   case 'preferences.save':
+    if(!['light','dark','system'].includes(p.appearance)||typeof p.defaultMarker!=='boolean'||
+       (p.automaticUpdates!==undefined && typeof p.automaticUpdates!=='boolean'))fail('validation','偏好设置无效。');
+    this.preferences={...this.preferences,...p};
+    this.persistence.set('preferences',this.preferences);this.changed();break;
    case 'data.messages':{
     if(typeof p.chatId!=='string'||!integer(p.offset??0)||!integer(p.limit??50,1,100))fail('validation','消息查看范围无效。');const s=this.store();if(!s)return{messages:[],total:0};
     const rows=s.listMessages(p.chatId),group=this.chats().find(chat=>chat.chatId===p.chatId)?.chatType==='group',owner=this.binding()?.userOpenId;

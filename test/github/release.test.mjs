@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { assembleRelease, olderVersion, releaseNames, releaseVersion, sourceCommit, verifyUpdaterSignature } from '../../tools/github/release.mjs';
 import { githubIdentity } from '../../tools/github/signing.mjs';
@@ -120,4 +120,90 @@ test('workflow signing, artifact and publication scopes remain distinct',()=>{
   assert.match(publish,/if: github.event_name == 'push'/);
   assert.match(publish,/contents: write/);
   assert.doesNotMatch(publish,/secrets\.|environment: codesign/);
+});
+
+test('real worker closes admission for installation without persisting a pause',async t=>{
+  const dataDir=scratch(t);
+  const options={dataDir,cliPath:join(dataDir,'unused'),environment:{}};
+  const client=new ClientService(options);
+  try {
+    const save = (requestId,params)=>client.handle({requestId,method:'preferences.save',params,expectedRevision:client.revision});
+    assert((await save('disable',{appearance:'system',defaultMarker:false,automaticUpdates:false})).ok);
+    assert((await save('appearance',{appearance:'dark',defaultMarker:true})).ok);
+    const request={requestId:'prepare',method:'runtime.prepareUpdate',params:{}};
+    const ready=await client.handle(request,{internal:true});
+    assert(ready.ok && ready.data.ready);
+    const blocked=await client.handle({requestId:'other',method:'runtime.pause',params:{paused:false},expectedRevision:ready.revision});
+    assert.equal(blocked.error.kind,'conflict');
+  } finally { await client.shutdown(); }
+  const next=new ClientService(options);
+  try {
+    assert.equal(next.maintenance,false);
+    assert.equal(next.preferences.automaticUpdates,false);
+    assert.equal(next.preferences.appearance,'dark');
+  }
+  finally { await next.shutdown(); }
+});
+
+test('publication resumes only an identical draft and verifies remote hashes before making it latest',t=>{
+  const cwd=scratch(t);
+  const assets=join(cwd,'assets');
+  mkdirSync(assets);
+  const files=releaseNames(sample.version);
+  writeFileSync(join(assets,files.update),sample.body);
+  writeFileSync(join(assets,files.signature),sample.signature);
+  writeFileSync(join(assets,files.macos),'dmg fixture');
+  const git=(...args)=>execFileSync('git',['-c','user.name=CI fixture','-c','user.email=test@example.invalid',
+    '-c','commit.gpgsign=false','-c','tag.gpgsign=false',...args],{cwd,encoding:'utf8'}).trim();
+  const tag='v'+sample.version;
+  git('init','-b','main');
+  git('commit','--allow-empty','-m','stable');
+  const commit=git('rev-parse','HEAD');
+  git('tag',tag);
+  git('update-ref','refs/remotes/origin/main','HEAD');
+  // A local stub is the only GitHub CLI on PATH. No credentials or network.
+  const cli=join(cwd,'gh');
+  writeFileSync(cli,`#!/usr/bin/env node
+import fs from 'node:fs';
+import path from 'node:path';
+import crypto from 'node:crypto';
+const args=process.argv.slice(2),route=args[1];
+const state=JSON.parse(fs.readFileSync('draft.json'));
+const respond=data=>console.log(JSON.stringify(data));
+if (args[0]==='release' && route==='upload') {
+  const b=fs.readFileSync(args[3]);
+  state.assets.push({state:'uploaded',name:path.basename(args[3]),size:b.length,
+    digest:(process.env.CORRUPT==='1'?'invalid:':'sha256:')+crypto.createHash('sha256').update(b).digest('hex')});
+} else if (route.includes('/commits/')) respond({sha:process.env.GITHUB_SHA});
+else if (route.endsWith('/latest')) respond({tag_name:'v1.0.0'});
+else if (route==='--paginate'||route.endsWith('/releases/1')) respond(state);
+else if (args[2]==='PATCH' && args.includes('draft=false') && args.includes('make_latest=true')) state.draft=false;
+else process.exit(3);
+fs.writeFileSync('draft.json',JSON.stringify(state));
+`,{mode:0o700});
+  const bin=join(cwd,'bin');
+  mkdirSync(bin);
+  for(const [name,target] of [['node',process.execPath],['git','/usr/bin/git']]) symlinkSync(target,join(bin,name));
+  const env={GITHUB_ACTIONS:'true',GITHUB_REPOSITORY:'Orivelle-Labs/Vesivo',GITHUB_SHA:commit,GITHUB_EVENT_NAME:'push',
+    GITHUB_REF:'refs/tags/'+tag,VESIVO_RELEASE_COMMIT:commit,VESIVO_RELEASE_UPDATER_PUBLIC_KEY:sample.publicKey,
+    HOME:cwd,TMPDIR:cwd,DEVELOPER_DIR:process.env.DEVELOPER_DIR,PATH:cwd+':'+bin};
+  const publish=()=>execFileSync(process.execPath,[resolve('tools/github/release.mjs'),'publish',tag,assets],{
+    cwd,env,encoding:'utf8',stdio:'pipe'
+  });
+  const state=join(cwd,'draft.json');
+  const save=assets=>writeFileSync(state,JSON.stringify({id:1,draft:true,prerelease:false,tag_name:tag,assets}));
+  save([{state:'uploaded',name:files.update,size:1,digest:'sha256:wrong'}]);
+  assert.throws(publish,/Refusing to replace/);
+  assert.equal(JSON.parse(readFileSync(state)).draft,true);
+  save([]);
+  env.CORRUPT='1';
+  assert.throws(publish,/assets do not match/);
+  assert.equal(JSON.parse(readFileSync(state)).draft,true);
+  delete env.CORRUPT;
+  save([]);
+  assert.match(publish(),/Published verified release/);
+  const published=JSON.parse(readFileSync(state));
+  assert.equal(published.draft,false);
+  assert.equal(published.assets.length,4);
+  assert.throws(publish,/published release/);
 });

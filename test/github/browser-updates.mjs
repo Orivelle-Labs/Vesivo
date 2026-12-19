@@ -36,7 +36,7 @@ try {
       runtime:{status:'paused',paused:true,sleeping:false,activeReads:0,externalProfile:{profile:'vesivo-owned-v1',state:'ready'}},
       connection:{assetState:'verified',configState:'missing',oauthState:'disconnected',identityState:'unverified',
         scopeGranted:[],scopeMissing:[],refresh:{issued:false,status:'unconfigured'},readReady:false,sendAvailable:false},
-      chats:[],readGrants:[],preferences:{appearance:'system',defaultMarker:false},
+      chats:[],readGrants:[],preferences:{appearance:'system',defaultMarker:false,automaticUpdates:sessionStorage.automatic!=='false'},
       data:{messageCount:0,bodyCount:0,operationCount:0,unknownCount:0,taskCount:0,memoryCount:0},model:null,
       agent:{enabled:false,status:'disabled',policies:[],tasks:[],memories:[],approvals:[]},
     };
@@ -51,8 +51,13 @@ try {
         if(command==='plugin:event|unlisten')return;
         if(command!=='vesivo_call')throw Error('Unexpected command');
         const {requestId,method,params}=args.request;
-        const reply=data=>({ok:true,revision:1,requestId,data});
+        const reply=data=>({ok:true,revision:snapshot.revision,requestId,data});
         const error=message=>({ok:false,revision:1,requestId,error:{kind:'process',message}});
+        if(method==='preferences.save') {
+          sessionStorage.automatic=String(params.automaticUpdates);
+          snapshot.preferences=params;
+          snapshot.revision++;
+        }
         if(!method.startsWith('update.'))return reply(structuredClone(snapshot));
         calls.push(args.request);
         const version='2.3.4';
@@ -77,12 +82,11 @@ try {
   page.on('pageerror',e=>errors.push(e.message));
   await page.goto(origin+'/');
   const methods=()=>page.evaluate(()=>window.calls.map(c=>c.method));
-  await page.locator('.vs-version-link strong',{hasText:'有新版本'}).waitFor();
-  assert.deepEqual(await methods(),['update.check']);
+  await page.locator('.vs-version-link strong',{hasText:'下载中'}).waitFor();
+  assert.deepEqual(await methods(),['update.check','update.download']);
   await page.locator('.vs-version-link').click();
   const dialog=page.getByRole('dialog',{name:'软件更新'});
   const button=name=>dialog.getByRole('button',{name,exact:true});
-  await button('下载 v2.3.4').click();
   await dialog.getByText('正在下载 · 25%').waitFor();
   await button('取消下载').click();
   await dialog.getByText('下载已取消。').waitFor();
@@ -95,8 +99,16 @@ try {
   await button('安装并重启').click();
   await dialog.getByText('仍有活动正在进行，请稍后再试。').waitFor();
   assert.equal((await methods()).at(-1),'update.install');
+  await dialog.getByRole('switch',{name:'自动检查并下载更新'}).click();
+  await dialog.locator('[role="switch"][aria-checked="false"]').waitFor();
+  await page.reload();
+  await page.locator('.vs-version-link').waitFor();
+  assert.deepEqual(await methods(),[]);
+  await page.locator('.vs-version-link').click();
+  await button('下载 v2.3.4').waitFor();
+  assert.deepEqual(await methods(),['update.check']);
   assert.deepEqual(errors,[]);
-  console.log('Update check, progress, cancel, deferred installation and busy refusal passed.');
+  console.log('Auto download, cancel, manual install, busy refusal, opt-out and manual check passed.');
 } catch (error) {
   await page?.screenshot({path:join(output,'updates.png')}).catch(()=>{});
   throw error;

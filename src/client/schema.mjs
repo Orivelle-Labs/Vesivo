@@ -12,7 +12,7 @@ export const FIELDS={
  'reading.inbox':['confirm','drafts','modelFingerprint','extendGrantId'],
  'reading.pause':['grantId','paused'],
  'reading.grant':['scope','chatIds','earliestReadSec','expiresAtMs','maxWindowsPerChat','maxMessagesPerWindow','maxRequestsPerWindow','minIntervalMs'],'reading.revoke':['grantId'],'reading.run':['grantId','chatId'],
- 'runtime.pause':['paused'],'preferences.save':['appearance','defaultMarker'],'data.messages':['chatId','offset','limit'],'data.operations':['offset','limit'],'data.deleteBodies':empty,'data.clearConfiguration':['confirm'],'data.eraseAll':['confirm'],
+ 'runtime.pause':['paused'],'preferences.save':['appearance','defaultMarker','automaticUpdates'],'data.messages':['chatId','offset','limit'],'data.operations':['offset','limit'],'data.deleteBodies':empty,'data.clearConfiguration':['confirm'],'data.eraseAll':['confirm'],
  'runtime.prepareUpdate':empty,'runtime.sleep':empty,'runtime.wake':empty,'runtime.shutdown':empty,'native.bump':empty,
  'native.modelChanged':['model'],
  'agent.learnNow':['modelFingerprint','confirmation'],

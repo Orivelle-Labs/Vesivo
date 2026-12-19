@@ -1,5 +1,6 @@
 import { defineStore } from 'pinia';
-import { computed, ref } from 'vue';
+import { computed, ref, watch } from 'vue';
+import { useClientStore } from './client';
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import type { ProductReply, ProductRequest } from '../../shared/ipc';
@@ -10,6 +11,9 @@ type Progress = { requestId: string; downloaded: number; total: number | null };
 const interval = 2 * 60 * 60 * 1000;
 
 export const useUpdates = defineStore('updates', () => {
+  const client = useClientStore();
+  // Wait for the persisted preference before any background network request.
+  const automatic = computed(() => !!client.snapshot && client.snapshot.preferences.automaticUpdates !== false);
   const open = ref(false);
   const status = ref<Status>(isTauri() ? 'idle' : 'disabled');
   const operation = ref<Action | null>(null);
@@ -20,6 +24,7 @@ export const useUpdates = defineStore('updates', () => {
   let active = '';
   let periodic: ReturnType<typeof setInterval> | undefined;
   let stop: UnlistenFn | undefined;
+  let unwatch: (() => void) | undefined;
   const ready = computed(() => status.value === 'verified');
   const offered = computed(() => status.value === 'available' || ready.value);
   const percent = computed(() => progress.value?.total
@@ -69,10 +74,15 @@ export const useUpdates = defineStore('updates', () => {
       status.value = result.status;
     } catch {
       if (!background || open.value) error.value = '本机更新服务不可用，请稍后重试。';
+      return;
     } finally {
       active = '';
       operation.value = null;
       cancelling.value = false;
+    }
+    if (action === 'check' && background && automatic.value && periodic !== undefined &&
+        status.value === 'available') {
+      await perform('download', true);
     }
   }
   async function cancel() {
@@ -94,18 +104,22 @@ export const useUpdates = defineStore('updates', () => {
   function start() {
     if (!isTauri() || periodic !== undefined) return;
     periodic = setInterval(() => {
-      if (!open.value && !ready.value) void perform('check', true);
+      if (automatic.value && !open.value) void perform('check', true);
     }, interval);
     void listen<Progress>('vesivo://update-progress', ({payload}) => {
       if (operation.value==='download' && payload.requestId===active) progress.value=payload;
     }).then(unlisten => { if (periodic === undefined) unlisten(); else stop=unlisten; }).catch(()=>{});
-    void perform('check', true);
+    unwatch = watch(automatic, enabled => {
+      if (enabled && !open.value) void perform('check', true);
+    }, { immediate: true });
   }
   function dispose() {
+    unwatch?.();
+    unwatch = undefined;
     clearInterval(periodic);
     periodic = undefined;
     stop?.();
     stop = undefined;
   }
-  return {open,status,operation,target,error,ready,offered,cancelling,percent,message,perform,cancel,show,start,dispose};
+  return {open,status,automatic,operation,target,error,ready,offered,cancelling,percent,message,perform,cancel,show,start,dispose};
 });

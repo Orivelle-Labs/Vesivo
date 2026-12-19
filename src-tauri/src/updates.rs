@@ -241,10 +241,41 @@ async fn get(
     Ok(data)
 }
 
+// A cancel IPC can be scheduled before its download enters the native handler.
+// Keep a bounded list of those IDs, separate from other client operations.
+#[derive(Default)]
+struct Downloads {
+    active: Option<(String, watch::Sender<bool>)>,
+    cancelled: std::collections::VecDeque<String>,
+}
+impl Downloads {
+    fn register(&mut self, id: &str) -> NativeResult<watch::Receiver<bool>> {
+        if let Some(index) = self.cancelled.iter().position(|other| other == id) {
+            self.cancelled.remove(index);
+            return Err(error(CANCELLED));
+        }
+        let (tx, rx) = watch::channel(false);
+        self.active = Some((id.to_owned(), tx));
+        Ok(rx)
+    }
+    fn cancel(&mut self, id: &str) {
+        if let Some((current, sender)) = &self.active
+            && current == id
+        {
+            sender.send_replace(true);
+        } else if !self.cancelled.iter().any(|other| other == id) {
+            if self.cancelled.len() == 32 {
+                self.cancelled.pop_front();
+            }
+            self.cancelled.push_back(id.to_owned());
+        }
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct Updates {
     candidate: tokio::sync::Mutex<Option<Candidate>>,
-    cancel: Mutex<Option<(String, watch::Sender<bool>)>>,
+    downloads: Mutex<Downloads>,
 }
 fn view(status: &str, target: Option<&str>) -> Value {
     json!({"status":status,"currentVersion":CURRENT,"version":target})
@@ -262,11 +293,10 @@ impl Updates {
         };
         let params = &r.params;
         if r.method == "update.cancel" {
-            if let Some((id, sender)) = &*self.cancel.lock().map_err(|_| error(BUSY))?
-                && params["downloadId"] == *id
-            {
-                sender.send_replace(true);
-            }
+            let id = params["downloadId"]
+                .as_str()
+                .ok_or_else(|| error(INVALID))?;
+            self.downloads.lock().map_err(|_| error(BUSY))?.cancel(id);
             return Ok(view("cancelled", None));
         }
         let mut slot = self.candidate.try_lock().map_err(|_| error(BUSY))?;
@@ -299,8 +329,11 @@ impl Updates {
                 && version(&c.version)? > version(CURRENT)?,
         )?;
         if r.method == "update.download" {
-            let (tx, mut rx) = watch::channel(false);
-            *self.cancel.lock().map_err(|_| error(BUSY))? = Some((r.request_id.clone(), tx));
+            let mut rx = self
+                .downloads
+                .lock()
+                .map_err(|_| error(BUSY))?
+                .register(&r.request_id)?;
             let download = get(&c.url, LIMIT, 900, |done, total| {
                 let _ = app.emit_to(
                     "main",
@@ -313,7 +346,11 @@ impl Updates {
                 _=rx.changed()=>Err(error(CANCELLED)),
                 res=download=>res,
             };
-            self.cancel.lock().map_err(|_| error(BUSY))?.take();
+            self.downloads
+                .lock()
+                .map_err(|_| error(BUSY))?
+                .active
+                .take();
             if *rx.borrow() {
                 return Err(error(CANCELLED));
             }
@@ -419,6 +456,20 @@ mod tests {
         ] {
             assert!(!allowed_redirect(&start, &Url::parse(invalid).unwrap()));
         }
+    }
+    #[test]
+    fn cancellation_is_scoped_and_handles_reordered_requests() {
+        let mut transfers = Downloads::default();
+        transfers.cancel("early");
+        assert!(transfers.register("early").is_err());
+        let active = transfers.register("active").unwrap();
+        for n in 0..50 {
+            transfers.cancel(&n.to_string());
+        }
+        assert_eq!(transfers.cancelled.len(), 32);
+        assert!(!*active.borrow());
+        transfers.cancel("active");
+        assert!(*active.borrow());
     }
     #[test]
     fn signed_tauri_payload_and_untrusted_cache() {

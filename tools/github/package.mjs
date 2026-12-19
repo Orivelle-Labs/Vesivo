@@ -71,7 +71,8 @@ if (mode==='candidate') {
     execute('/usr/bin/tar',['-xzf',archive,'-C',unpacked]);
     const app=join(unpacked,'Vesivo.app');
     const proof=inspectApp(app,options);
-    must(proof.ok && JSON.stringify(proof.files)===JSON.stringify(receipt.appFiles),'Update archive differs from signed DMG application');
+    must(proof.ok,'Update archive failed verification: '+proof.errors.join(', '));
+    must(JSON.stringify(proof.files)===JSON.stringify(receipt.appFiles),'Update archive differs from signed DMG application');
     must(readFileSync(join(app,'Contents/MacOS/vesivo')).includes(Buffer.from(publicKey)),'Update public key missing from binary');
   } finally {rmSync(unpacked,{recursive:true,force:true});}
   execute(process.execPath,[join(ROOT,'node_modules/@tauri-apps/cli/tauri.js'),'signer','sign','--app-version',id.version,archive],{

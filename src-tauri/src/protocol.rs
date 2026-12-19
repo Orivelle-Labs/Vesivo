@@ -132,6 +132,7 @@ struct Pause {
 struct Preferences {
     appearance: String,
     default_marker: bool,
+    automatic_updates: Option<bool>,
 }
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -625,10 +626,11 @@ pub fn validate_request(r: &ProductRequest) -> NativeResult<()> {
         "update.download" | "update.install" => {
             fields(&r.params, &["version", "confirm"])?;
             return ensure(
-                r.params["confirm"] == true
-                    && r.params["version"].as_str().is_some_and(|s| {
-                        crate::updates::version(s).is_ok()
-                    }),
+                uuid::Uuid::parse_str(&r.request_id).is_ok()
+                    && r.params["confirm"] == true
+                    && r.params["version"]
+                        .as_str()
+                        .is_some_and(|s| crate::updates::version(s).is_ok()),
             );
         }
         "snapshot"
@@ -762,7 +764,7 @@ pub fn validate_request(r: &ProductRequest) -> NativeResult<()> {
         "preferences.save" => {
             let p: Preferences = decode(&r.params)?;
             ensure(["system", "light", "dark"].contains(&p.appearance.as_str()))?;
-            let _ = p.default_marker;
+            let _ = (p.default_marker, p.automatic_updates);
         }
         "data.messages" => {
             let p: Messages = decode(&r.params)?;

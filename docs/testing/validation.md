@@ -18,6 +18,14 @@
 
 脚本覆盖范围以 [package.json](../../package.json) 为准。针对真实账号或远端写入的复核应先查原收据。历史许可已结束，不能凭旧计划重发或补做付费请求。
 
+### 两个正式版本的离线升级演练
+
+在隔离的构建副本中，将前一个版本的四个发布文件放入 `.local/previous-release/`，待验版本放入 `.local/github-release/`。使用相同的更新公钥和应用证书，设置 `VESIVO_RELEASE_UPDATER_PUBLIC_KEY` 及目标版本的 `VESIVO_RELEASE_TAG` 后运行下列命令。测试只在项目内解包和交换应用目录，用合成 SQLite 数据验证启动中断、旧应用回退及重试成功。它不会安装或运行应用。
+
+```sh
+VESIVO_TEST_UPGRADE_PAIR=1 cargo test --locked --offline --manifest-path src-tauri/Cargo.toml --lib updates::install::tests::release_archive -- --ignored --exact --nocapture
+```
+
 ## 阶段记录与原始回执
 
 下表数字来自各阶段已保存的报告。它们描述各自的版本和调整后的范围。原始 JSON 在 `evidence/` 下，历史阶段页保留校验工具所用的路径。

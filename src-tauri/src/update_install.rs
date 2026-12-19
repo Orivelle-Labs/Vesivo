@@ -240,11 +240,13 @@ impl Drop for Staged {
     }
 }
 pub(super) fn stage(bytes: Vec<u8>, target: &str) -> NativeResult<Staged> {
-    let app = installed()?;
-    valid(version(target)? > version(CURRENT)?)?;
+    stage_at(installed()?, &bytes, CURRENT, target)
+}
+fn stage_at(app: PathBuf, bytes: &[u8], current: &str, target: &str) -> NativeResult<Staged> {
+    valid(version(target)? > version(current)?)?;
     let mut tx = Transaction {
         id: uuid::Uuid::new_v4(),
-        from: CURRENT.to_owned(),
+        from: current.to_owned(),
         to: target.to_owned(),
         original: io(app.metadata())?.ino(),
         replacement: 0,
@@ -252,8 +254,8 @@ pub(super) fn stage(bytes: Vec<u8>, target: &str) -> NativeResult<Staged> {
     let sibling = tx.sibling(&app);
     io(fs::DirBuilder::new().mode(0o700).create(&sibling))?;
     let result = (|| {
-        verify_bundle(&app, CURRENT, &sibling)?;
-        let bundle = extract(&bytes, &sibling)?;
+        verify_bundle(&app, current, &sibling)?;
+        let bundle = extract(bytes, &sibling)?;
         verify_bundle(&bundle, target, &sibling)?;
         tx.replacement = io(bundle.metadata())?.ino();
         Ok(Staged {
@@ -308,8 +310,10 @@ impl Activation {
         if !io(root.join(PENDING).try_exists())? {
             return Ok(None);
         }
+        Self::begin_at(root, installed()?, CURRENT)
+    }
+    fn begin_at(root: PathBuf, app: PathBuf, current: &str) -> NativeResult<Option<Self>> {
         private_dir(&root)?;
-        let app = installed()?;
         let journal = root.join(PENDING);
         let stat = io(journal.symlink_metadata())?;
         valid(stat.is_file() && stat.len() < 4096)?;
@@ -321,13 +325,13 @@ impl Activation {
         private_dir(&sibling)?;
         let other = sibling.join(NAME);
         let pair = (io(app.metadata())?.ino(), io(other.metadata())?.ino());
-        if CURRENT == tx.from && pair == (tx.original, tx.replacement) {
+        if current == tx.from && pair == (tx.original, tx.replacement) {
             // Interrupted before swap or a completed rollback. No business data is replayed.
             io(fs::remove_file(root.join(PENDING)))?;
             let _ = fs::remove_dir_all(sibling);
             return Ok(None);
         }
-        valid(CURRENT == tx.to && pair == (tx.replacement, tx.original))?;
+        valid(current == tx.to && pair == (tx.replacement, tx.original))?;
         verify_bundle(&other, &tx.from, &sibling)?;
         let activation = Self { app, root, tx };
         Ok(Some(activation))
@@ -458,5 +462,72 @@ mod tests {
         let app = extract(&bytes, &dir).unwrap();
         verify_bundle(&app, &candidate.version, &dir).unwrap();
         fs::remove_dir_all(dir).unwrap();
+        if std::env::var("VESIVO_TEST_UPGRADE_PAIR").as_deref() == Ok("1") {
+            exercise_upgrade(&key, &candidate.version, &bytes);
+        }
+    }
+
+    // Optional rehearsal with two real signed archives. The executable never runs.
+    fn exercise_upgrade(key: &PublicKey, target: &str, bytes: &[u8]) {
+        let previous = Path::new(env!("CARGO_MANIFEST_DIR")).join("../.local/previous-release");
+        let old = Candidate::parse(&fs::read(previous.join("latest.json")).unwrap(), "0.0.0")
+            .unwrap()
+            .unwrap();
+        let prior =
+            fs::read(previous.join(format!("Vesivo-v{}-macos-arm64.app.tar.gz", old.version)))
+                .unwrap();
+        old.verify(key, &prior).unwrap();
+        let dir = scratch();
+        let app = extract(&prior, &dir).unwrap();
+        let data = dir.join("data");
+        let root = data.join("updates");
+        private_dir(&data).unwrap();
+        private_dir(&root).unwrap();
+        let db = data.join("native.sqlite");
+        Connection::open(&db)
+            .unwrap()
+            .execute_batch("CREATE TABLE messages (n INTEGER); INSERT INTO messages VALUES(1);")
+            .unwrap();
+        let activate = || {
+            let next = stage_at(app.clone(), bytes, &old.version, target).unwrap();
+            next.activate(&root, &data).unwrap();
+            Activation::begin_at(root.clone(), app.clone(), target)
+                .unwrap()
+                .unwrap()
+        };
+        let pending = activate();
+        pending.validate().unwrap();
+        let snapshot = pending.tx.backup(&root).join("native.sqlite");
+        // Simulate an interruption after the first database write.
+        Connection::open(&db)
+            .unwrap()
+            .execute_batch("UPDATE messages SET n=2;")
+            .unwrap();
+        let retry = Activation::begin_at(root.clone(), app.clone(), target)
+            .unwrap()
+            .unwrap();
+        assert!(retry.validate().is_err());
+        retry.rollback().unwrap();
+        assert!(
+            Activation::begin_at(root.clone(), app.clone(), &old.version)
+                .unwrap()
+                .is_none()
+        );
+        verify_bundle(&app, &old.version, &dir).unwrap();
+        let value = |file: &Path| {
+            Connection::open(file)
+                .unwrap()
+                .query_row("SELECT n FROM messages", [], |r| r.get::<_, i64>(0))
+                .unwrap()
+        };
+        assert_eq!((value(&snapshot), value(&db)), (1, 2));
+        let success = activate();
+        success.validate().unwrap();
+        success.finish().unwrap();
+        assert!(!root.join(PENDING).exists());
+        verify_bundle(&app, target, &dir).unwrap();
+        assert!(snapshot.exists());
+        fs::remove_dir_all(dir).unwrap();
+        println!("Verified signed bundle swap, interrupted activation, rollback and retry");
     }
 }
