@@ -1,32 +1,21 @@
-# 开发、构建与发布
+# 青雀的开发、构建与发布
 
-前端为 Vue/TypeScript/Vite，原生壳为 Tauri/Rust，连接与代理 worker 使用随包 Node 和官方飞书 CLI。命令以 [package.json](../../package.json)、[Cargo 清单](../../src-tauri/Cargo.toml)、[发布配置](../../config/release.json)及源码为准。
+命令均在 Vesivo 仓库根目录执行。桌面端使用 Vue、TypeScript、Vite 和 Tauri，工作进程使用随包 Node 与飞书 CLI。依赖和脚本见 [package.json](../../package.json)及 [Cargo 清单](../../src-tauri/Cargo.toml)。
 
-## 环境与开发
+## 本地开发
 
-使用已准备的 Node 24.18.0、npm 11.16.0、锁定 Rust、macOS SDK 和项目依赖。依赖按锁文件准备，优先使用项目配置的镜像；缺少前置条件时先补齐，不修改宿主工具、系统默认环境或签名信任。
+准备 Node 24.18.0、npm 11.16.0、项目指定的 Rust 工具链和 macOS SDK。首次准备前端依赖时按锁文件执行 `npm ci`。已有匹配的依赖时，直接选择所需入口。
 
-```sh
-npm ci
-npm run dev
-npm run typecheck
-npm run build
-```
+| 目的 | 命令及结果 |
+| --- | --- |
+| 查看网页界面 | `npm run dev` 启动 Vite，固定监听 `127.0.0.1:1428`，端口占用即停止。 |
+| 检查类型或构建前端 | `npm run typecheck` 只做类型检查。`npm run build` 先检查类型，再生成前端产物。 |
+| 准备原生资源 | `npm run assets:prepare` 按 [Node 锁文件](../../config/runtime-lock.json)和 [CLI 锁文件](../../config/cli-lock.json)准备资源。 |
+| 在原生壳中开发 | 资源就绪后运行 `npm run tauri -- dev`。[Tauri 配置](../../src-tauri/tauri.conf.json)会启动前端开发服务，避免另开一个占用同端口的 Vite。 |
 
-Vite 监听 `127.0.0.1:1428`，端口占用即失败。网页开发不证明原生钥匙串、飞书、Codex 或真实托盘工作。准备资源使用 `npm run assets:prepare`，下载及二进制来源受 config 下锁文件约束，不用宿主 PATH 替换生产资源。
+网页预览只覆盖前端。原生凭据、飞书连接、菜单栏和退出行为需要各自的运行环境。测试选择见[验证指南](../testing/validation.md)。
 
-## 检查选择
-
-文档检查链接、锚点、图片、固定输入和工具引用；运行逻辑变化才扩展相应测试。现有入口：
-
-```sh
-npm test
-npm run test:client
-npm run test:agent
-npm run test:release
-```
-
-命令覆盖集合和合成/实机边界见[验证指南](../testing/validation.md)。Rust 检查使用项目缓存与临时目录：
+使用项目内已有的 Rust 缓存执行离线库测试时，可在当前终端采用以下环境。`DEVELOPER_DIR` 应指向本机已准备的开发工具。
 
 ```sh
 mkdir -p .local/tmp
@@ -38,22 +27,26 @@ export CLANG_MODULE_CACHE_PATH="$PWD/.local/clang-module-cache"
 cargo test --offline --locked --manifest-path src-tauri/Cargo.toml --lib
 ```
 
-环境路径以已准备的实际工具为准。命令本身不安装工具，不接受 Xcode 许可或切换系统默认配置。
+## 版本来源
 
-## 当前自签名分发
+[版本脚本](../../tools/version.mjs)按当前提交计算版本。构建号 `N` 为从该提交可达的 Git 提交数，构建环境需保留完整历史和标签。只检查直接指向当前提交、形如 `v1.2.3` 的稳定标签。
 
-当前选择由 [release.json](../../config/release.json)及[release-scope.json](../../config/release-scope.json)定义：Apple Silicon、自签名 DMG、手动升级；当前候选与已验收范围见[候选说明](../phase4/release-candidate.md)。不将早期 Developer ID/公证计划当成当前发布前提，也不把自签名当成 Apple 默认信任。
+| 匹配数 | 显示与打包行为 |
+| --- | --- |
+| 0 | 界面显示「开发版 · 短提交号」，包版本为 `0.0.N`。 |
+| 1 | 界面显示该标签，包版本取去掉 `v` 的版本号。 |
+| 多个 | 版本有歧义，停止构建。 |
 
-[版本脚本](../../tools/version.mjs)读取当前提交上的 `v主版本.次版本.修订号` 稳定标签。仅一个匹配时采用该版本，出现多个匹配时停止打包。无匹配标签时客户端显示「开发版 · 短提交号」，macOS 包版本使用 `0.0.N`。构建号 `N` 取当前提交可达的 Git 提交数，构建时需保留完整历史和标签。发布流程只在独立构建目录写入版本，仓库清单保留占位值。
+仓库清单保留 `0.0.0` 和构建号 `0` 等占位值。[Tauri 入口](../../tools/tauri.mjs)传递计算结果，发行流程只在独立构建目录写入版本。历史产物的版本和摘要仅对相应字节有效。
 
-`npm run release:plan` 查看[自签名工具](../../tools/phase4/self-signed-release.mjs)的串行计划，`npm run release:preflight` 核对现有前置条件。实际构建、签名、封装及安装使用当次明确范围和已准备的安全签名引用；这里不附带操作授权。
+## 自签名 DMG
 
-构建要求已提交且干净源码；验证原始 Node/CLI 来源后签嵌套代码，生成与编译内容绑定的资源 manifest，再签主应用。最终 DMG 只读挂载核对完整容器、摘要、指南及许可证。包可构建、签名有效、实机业务、升级和分发分别提供证据，不用重新签名覆盖原封存候选。
+[分发配置](../../config/release.json)指定 Apple 芯片 Mac、专用自签名证书和手动升级。应用仍叫 Vesivo。自签名版本未经过 Apple 公证。签名方案的历史依据见[分发决策](../phase4/adr-002-self-signed-distribution.md)。
 
-[使用指南](../phase4/user/guide.md)为随包资源，打包器和完整性校验直接读取其当前路径。调整其内容会改变新产物的指南摘要；不修改旧回执冒充旧包已重新验收。
+1. 用 `npm run release:plan` 查看[自签名工具](../../tools/phase4/self-signed-release.mjs)的执行计划，用 `npm run release:preflight` 核对已准备的前置条件。构建使用已提交且干净的源码、锁定的资源和当次指定的签名身份。
+2. 核对原始 Node 和 CLI 来源，签署嵌套代码，生成与编译内容绑定的资源清单，再签主应用。随包许可和第三方通知按[许可证清单](../../config/third-party-license-lock.json)核对。
+3. 封装后只读挂载最终 DMG，核对证书、容器、应用、资源、指南和许可证，记录源码提交、版本、构建号和摘要。测试、实机安装、升级和实际分发的结果分别记录。
 
-## 其他构建入口
+[离线指南](../phase4/user/guide.md)同一份内容会进入 `Vesivo.app/Contents/Resources/Vesivo-Guide.md` 和 DMG 根目录的 `使用与恢复.md`。修改指南会改变后续产物的文件摘要。[完整性工具](../../tools/phase4/integrity.mjs)核对构建所用的指南，复核旧包时使用对应版本的输入和原始收据。
 
-[engineering-bundle.mjs](../../tools/phase4/engineering-bundle.mjs)仅核对未签名工程包资源，不证明发行。保留的 [release.mjs](../../tools/phase4/release.mjs)是独立 Developer ID/Apple 公证流程；只有另行选择该分发方案并准备对应前置条件时使用。任何上传、安装、推送、标签或公开 Release 按当前明确范围执行。
-
-设计和独立 HTML 预览见[设计规范](design.md)。本地构建产物、临时日志和真实私有输入位于项目自有忽略目录，不累积成新的阶段文档。
+[工程包工具](../../tools/phase4/engineering-bundle.mjs)检查未签名工程包资源。[Developer ID 与公证工具](../../tools/phase4/release.mjs)属于另一条发行路径。历史自签名实测范围见 [Vesivo 1.0.0 build27](../phase4/release-candidate.md)。

@@ -1,7 +1,9 @@
-# 第一阶段接口与第二阶段交接
+# 一期交接记录 · 飞书消息接口
 
-本页是既有验收验证器引用的历史事实摘要，只适用于对应阶段的环境和权限。现行产品行为见[文档索引](../README.md)，最新结果见[当前候选](../phase4/release-candidate.md)。当时的次数、额度及操作许可已经结束。
+一期以官方 CLI 1.0.100 验证本人身份、会话发现、历史和增量读取、发送及回复。[验收总表](../../evidence/phase1/acceptance.json)中的 `handoff_contract` 记录了交接结果。
 
-- **handoff_contract · passed**：
+- [身份契约](../../src/contracts.js)将租户、应用、本人和配置实例绑定，防止切换账号后复用旧状态。
+- [消息存储](../../src/state/store.js)保留历史基线、游标和操作记录。匹配已知发送记录的本人消息归为 `agent_echo`，其他本人消息保留 `self_unattributed`，避免误判为新来信。
+- [发送服务](../../src/messages/send-service.js)区分普通发送与回复，按持久操作 ID 核对平台消息和父消息。结果未知时保留原操作。
 
-机器原始结果：[阶段验收报告](../../evidence/phase1/acceptance.json)。原始回执保持其真实/合成、失败及未知状态，本文不将历史通过外推到当前版本。
+当时的实测样本见[验证审查](validation-review.md)。开发命令见 [CLI 运维](runbook.md)，客户端现行规则见[飞书接入](../architecture/feishu.md)。

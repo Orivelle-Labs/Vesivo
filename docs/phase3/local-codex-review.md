@@ -1,7 +1,7 @@
-# 本机 Codex 与第三阶段独立复核（已关闭）
+# 三期独立复核 · 旧版模型运行环境
 
-本页是既有验收验证器引用的历史事实摘要，只适用于对应阶段的环境和权限。现行产品行为见[文档索引](../README.md)，最新结果见[当前候选](../phase4/release-candidate.md)。当时的次数、额度及操作许可已经结束。
+[本机 Codex 工程检查](../../evidence/phase3/local-codex.json)验证了打包资源、工作进程与原生接口。该记录形成时，真实服务验收尚未完成。
 
-- **review · passed**：Non-author source/static final-bundle reviews0,prior C8 public delta0,A original-completion-requirement audit0,and current C14 scope/final-handoff public delta0. Source/bundle/real/private checks retain separate owning evidence;no review rewrites real sleep/wake as tested. 完成后简单验收重新运行540项和三阶段gate、核对交付包及18份worker源；两位子agent有界复核无阻塞，本轮无产品代码或真实账号/模型操作。
+[后续受限检查](../../evidence/phase3/codex-limited-acceptance.json)记录了实际启动、环境隔离修复和重建。当次记录停在等待手动解锁的界面，已消耗 7 次准备机会，推理请求为 0。后续取得的业务结果单列在[最终交接](local-codex-handoff.md)。
 
-机器原始结果：[阶段验收报告](../../evidence/phase3/acceptance.json)。原始回执保持其真实/合成、失败及未知状态，本文不将历史通过外推到当前版本。
+[三期工程检查](../../evidence/phase3/engineering.json)还覆盖了模拟回收不确定时停止新调用、拒绝缓冲中计划和串行接受结果。这些故障通过受控测试复现，不能推断真实系统也发生过同类故障。

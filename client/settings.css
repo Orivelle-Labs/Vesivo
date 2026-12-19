@@ -1,0 +1,185 @@
+/* Settings use the shared .vx controls, colors and native popover listboxes. */
+#vesivo-ui .vx.vs-settings {
+  --slot:clamp(18px,2.13vw,30px);
+  --col:clamp(30px,4vw,72px);
+  --row:clamp(52px,6.5vh,64px);
+  margin-inline:auto;max-width:1230px;padding:clamp(22px,3.3vh,36px) var(--pad) 24px
+}
+#vesivo-ui .vs-settings .head {margin-bottom:clamp(17px,2.45vh,25px)}
+#vesivo-ui .vs-settings .hero {
+  display:flex;align-items:center;position:relative;padding:0 var(--slot) 0 10px;
+  min-height:clamp(95px,13.23vh,130px);isolation:isolate;border-bottom:var(--rule);
+  border-radius:var(--radius) var(--radius) 0 0;
+  background:linear-gradient(105deg,var(--l1) 1%,var(--l2) 79%,var(--paper) 127%)
+}
+#vesivo-ui .vs-settings .hero.first {border-bottom:none;min-height:156px;border-radius:var(--radius)}
+#vesivo-ui .vs-settings .hero:before {
+  content:'';position:absolute;inset:0;z-index:-1;opacity:.7;border-radius:inherit;
+  background:radial-gradient(circle at 1px 1px,color-mix(in srgb,var(--focus) 32%,transparent) .7px,transparent .9px) 1px 2px/14px 14px;
+  mask-image:linear-gradient(to right,#000 2%,transparent 19%)
+}
+#vesivo-ui .vs-settings .layers {width:clamp(120px,12.2vw,160px);height:clamp(90px,12vh,112px);object-fit:contain;flex:none}
+:root[data-vs-theme=dark] #vesivo-ui .vs-settings .layers {filter:brightness(.92)}
+#vesivo-ui .vs-settings .hero .btns {flex:none;padding-left:17px}
+#vesivo-ui .vs-settings .hero .title {min-width:0}
+#vesivo-ui .vs-settings .tline {display:flex;align-items:center;gap:13px;white-space:nowrap}
+#vesivo-ui .vs-settings .state {font-size:12px;display:inline-flex;align-items:center;gap:6px;color:var(--good);font-weight:530}
+#vesivo-ui .vs-settings .state i {width:6px;height:6px;background:var(--mint);border-radius:50%}
+#vesivo-ui .vs-settings .hero p {display:flex;align-items:center;margin-top:7px;font-size:13.5px;white-space:nowrap}
+#vesivo-ui .vs-settings .hero p span {min-width:0;overflow:hidden;text-overflow:ellipsis}
+#vesivo-ui .vs-settings :is(.sep,.catalog i,.paths i) {height:12px;display:inline-block;width:1px;background:var(--border);margin:0 12px;flex:none}
+#vesivo-ui .vs-settings .btn.square {width:36px;padding:0}
+#vesivo-ui .vs-settings .btn.square .ic {width:19px;height:19px}
+#vesivo-ui .vs-settings .btn.square[aria-expanded=true] {color:var(--blue);border-color:var(--focus)}
+#vesivo-ui .vs-settings .model-tools {padding:5px;width:186px;box-shadow:var(--cast);background:var(--paper);border:1px solid var(--border);border-radius:12px}
+#vesivo-ui .vs-settings .model-tools button {display:flex;width:100%;justify-content:flex-start;gap:9px;padding:0 10px;height:35px;font-size:13px}
+#vesivo-ui .vs-settings .model-tools button[data-highlighted] {outline:none;background:var(--highlight)}
+#vesivo-ui .vs-settings .model-tools button.danger {margin-top:5px}
+#vesivo-ui .vs-settings .diagnostic {padding:12px var(--slot);font-size:13px;color:var(--sub);border-bottom:var(--rule)}
+#vesivo-ui .vs-settings .diagnostic small {display:block;margin-top:2px}
+#vesivo-ui .vs-settings .routing {padding:0 var(--slot)}
+#vesivo-ui .vs-settings :is(.firstrow,.roles,.lowerrow) {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));column-gap:var(--col)}
+#vesivo-ui .vs-settings .firstrow {align-items:center;min-height:clamp(72px,9.2vh,94px);border-bottom:var(--rule)}
+#vesivo-ui .vs-settings :is(.name,.catalog,.pref) {display:flex;align-items:center}
+#vesivo-ui .vs-settings .row {display:grid;align-items:center;gap:14px;grid-template-columns:clamp(104px,10.5vw,155px) minmax(0,1fr)}
+#vesivo-ui .vs-settings .name {gap:11px;font-weight:520;white-space:nowrap}
+#vesivo-ui .vs-settings .role-icon {width:31px;height:31px;display:grid;place-items:center;border-radius:9px;background:color-mix(in srgb,var(--accent) 10%,var(--paper));color:var(--accent)}
+#vesivo-ui .vs-settings .c0 {--accent:var(--blue)}
+#vesivo-ui .vs-settings .c1 {--accent:light-dark(#487eb2,#90b9e6)}
+#vesivo-ui .vs-settings .c2 {--accent:light-dark(#2b927c,#73cdb2)}
+#vesivo-ui .vs-settings .c3 {--accent:light-dark(#ab7632,#ffc37f)}
+#vesivo-ui .vs-settings .c4 {--accent:light-dark(#8468ae,#b298e8)}
+#vesivo-ui .vs-settings .role-icon .ic {width:17.5px;height:17.5px}
+#vesivo-ui .vs-settings .catalog {justify-content:flex-end;color:var(--muted);font-size:13px}
+#vesivo-ui .vs-settings .catalog .text {gap:6px;margin-right:-6px}
+#vesivo-ui .vs-settings .catalog i {margin:0 9px 0 15px}
+#vesivo-ui .vs-settings .roles {padding:clamp(18px,2.57vh,25px) 0 clamp(22px,2.95vh,31px);row-gap:clamp(16px,2.21vh,22px)}
+#vesivo-ui :is(.vs-settings,.settings-dialog) .inherit .choose {color:var(--sub)}
+#vesivo-ui .vs-settings .firstrow :is(.choose,.name) {font-weight:570}
+#vesivo-ui .vs-settings .changes {border-top:var(--rule);padding:14px var(--slot)}
+#vesivo-ui .vs-settings .changes small {display:flex;align-items:center;gap:7px}
+#vesivo-ui .vs-settings .changes .ic {width:14px;height:14px}
+#vesivo-ui .vs-settings .warning {padding-bottom:14px;color:var(--red);font-size:13px}
+
+/* Preferences and local data */
+#vesivo-ui .vs-settings .lowerrow {margin-top:var(--gap);gap:var(--gap)}
+#vesivo-ui .vs-settings .lower {padding:0 var(--slot) 8px;display:flex;flex-direction:column}
+#vesivo-ui .vs-settings .lower header {display:flex;align-items:center;justify-content:space-between;min-height:clamp(53px,7vh,70px);padding-top:5px}
+#vesivo-ui .vs-settings .lower h3 {font-size:17px;letter-spacing:-.3px}
+#vesivo-ui .vs-settings .pref {justify-content:space-between;min-height:var(--row)}
+#vesivo-ui .vs-settings .pref+.pref {border-top:var(--rule)}
+#vesivo-ui .vs-settings .lower .name {font-weight:460}
+#vesivo-ui .vs-settings .pref .ic {color:var(--muted)}
+#vesivo-ui .vs-settings .pref .choose {width:139px;height:36px}
+#vesivo-ui .vs-settings a.text {display:inline-flex;align-items:center;gap:3px;color:var(--blue);font-size:13px;font-weight:500;padding:5px 6px;border-radius:8px}
+#vesivo-ui .vs-settings a.text:hover {background:var(--soft)}
+#vesivo-ui .vs-settings .lower header .text {margin-right:-6px}
+#vesivo-ui .vs-settings .lower .text .ic {color:var(--blue);width:14px;height:14px}
+#vesivo-ui .vs-settings .stats {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));margin:0 -10px;align-items:center;flex:1;min-height:calc(var(--row) * 2)}
+#vesivo-ui .vs-settings .number {display:flex;flex-direction:column;align-items:center;position:relative;gap:4px;container-type:inline-size}
+#vesivo-ui .vs-settings .number+.number:before {content:'';position:absolute;left:0;top:13%;height:74%;border-left:var(--rule)}
+#vesivo-ui .vs-settings .number strong {font-size:min(24px,23cqw);line-height:1.35;letter-spacing:-.55px;font-weight:590}
+#vesivo-ui .vs-settings .number span {color:var(--muted);font-size:12.5px;white-space:nowrap}
+#vesivo-ui .vs-settings .paths {justify-content:center;border-top:var(--rule);gap:4px}
+#vesivo-ui .vs-settings .paths i {margin:0 7%}
+#vesivo-ui .vs-settings .paths .text {gap:7px;margin:0}
+#vesivo-ui .vs-settings .paths .text .ic {width:16px;height:16px}
+
+
+/* Model connection and data dialogs */
+#vesivo-ui .vs-dialog.vx-modal:has(.settings-dialog) {
+  width:min(468px,100%);border-radius:18px;border:var(--rule);
+  box-shadow:0 20px 72px -14px #0f263e30,0 4px 20px #172d4110
+}
+#vesivo-ui .vs-dialog.vx-modal:has(.data-dialog) {width:min(490px,100%)}
+#vesivo-ui .settings-dialog .dlg-title {min-height:68px;padding:18px 24px 16px}
+#vesivo-ui .settings-dialog .inside {padding:0 24px 25px}
+#vesivo-ui .settings-dialog .tabs {height:42px;padding:4px;border-radius:11px;background:var(--rail);display:grid;grid-template-columns:1fr 1fr;gap:4px}
+#vesivo-ui .settings-dialog .tab {font-size:13.5px;font-weight:510;color:var(--sub)}
+#vesivo-ui .settings-dialog .tab .ic {width:16px;height:16px}
+#vesivo-ui .settings-dialog .tab[aria-pressed=true] {color:var(--blue);background:var(--paper);box-shadow:0 1px 3px #253c5a16,0 0 0 1px #21334509;font-weight:590}
+#vesivo-ui .settings-dialog .inputs {display:grid;gap:17px;margin-top:22px}
+#vesivo-ui .settings-dialog .field>label {display:block;color:var(--sub);font-size:13px;margin-bottom:7px;font-weight:520}
+#vesivo-ui .settings-dialog .input {display:flex;justify-content:flex-start;align-items:center;gap:9px;height:39px;border-radius:9px;border:1px solid var(--border);padding:0 12px;font-size:13.5px;width:100%;box-shadow:0 1px 2px #12325204}
+#vesivo-ui .settings-dialog .input .ic {color:var(--muted);width:16px;height:16px}
+#vesivo-ui .settings-dialog .input:hover {border-color:var(--focus)}
+#vesivo-ui .settings-dialog .actions {padding:16px 24px;justify-content:flex-end}
+#vesivo-ui .settings-dialog .actions .btn {min-width:0}
+#vesivo-ui .settings-dialog .actions .primary {min-width:98px}
+#vesivo-ui .settings-dialog .op {display:flex;align-items:center;justify-content:space-between;padding:19px 0;gap:16px}
+#vesivo-ui .settings-dialog .op+.op {border-top:var(--rule)}
+#vesivo-ui .settings-dialog .op p,
+#vesivo-ui .settings-dialog .auth p,
+#vesivo-ui .settings-dialog .agree {color:var(--muted);font-size:13px;line-height:1.6;margin-top:5px}
+#vesivo-ui .settings-dialog .agree {display:flex;align-items:center;gap:6px;margin-top:16px}
+#vesivo-ui .settings-dialog .agree input {accent-color:var(--primary)}
+#vesivo-ui .settings-dialog .risk {padding-bottom:10px}
+#vesivo-ui .settings-dialog .op .btn {min-width:88px}
+#vesivo-ui .settings-dialog .btn.danger {border-color:color-mix(in srgb,var(--red) 45%,var(--border))}
+#vesivo-ui .settings-dialog .auth {min-height:253px;display:flex;align-items:center;justify-content:center;flex-direction:column;text-align:center}
+#vesivo-ui .settings-dialog .portal {position:relative;display:grid;place-items:center;width:100%;height:117px;margin-bottom:4px}
+#vesivo-ui .settings-dialog .orbits {position:absolute;width:180px;height:74px;border-radius:100%;border:1px solid color-mix(in srgb,var(--focus) 27%,transparent);transform:rotate(-14deg);background:radial-gradient(ellipse at center, var(--l1) 14%,transparent 75%)}
+#vesivo-ui .settings-dialog .orbits:before,
+#vesivo-ui .settings-dialog .orbits:after {content:'';position:absolute;inset:-1px;border:inherit;border-radius:50%;transform:rotate(29deg)}
+#vesivo-ui .settings-dialog .orbits:after {inset:auto;left:10px;top:3px;width:6px;height:6px;background:var(--focus);box-shadow:150px 15px 0 -1px #eeb771,50px 71px 0 -1px #88b3cf}
+#vesivo-ui .settings-dialog .portal .ic {width:30px;height:30px;stroke-width:1.55}
+#vesivo-ui .settings-dialog .auth .text {margin-top:8px}
+#vesivo-ui .settings-dialog .auth h3 {font-size:16px}
+#vesivo-ui .settings-dialog .summary {display:flex;flex-direction:column;gap:3px;background:var(--tint);padding:12px 15px;color:var(--sub);border-radius:10px;font-size:13px}
+#vesivo-ui .settings-dialog .summary b {font-size:14px;color:var(--ink)}
+#vesivo-ui .settings-dialog .ok {color:var(--good);display:flex;gap:6px;align-items:center;font-size:13px}
+#vesivo-ui .settings-dialog .ok .ic {height:16px;width:16px}
+#vesivo-ui .settings-dialog .assign .between {margin:13px 0 11px}
+#vesivo-ui .settings-dialog .formgrid {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:15px}
+#vesivo-ui .settings-dialog .formgrid>.field:first-child {grid-column:1/-1}
+#vesivo-ui .settings-dialog .auth .portal .browser-window {display:block;border:var(--rule);width:83px;height:62px;border-radius:10px;position:relative;box-shadow:0 9px 17px -5px #204f8029;background:linear-gradient(158deg,var(--paper),var(--detail));border-color:color-mix(in srgb,var(--focus) 48%,var(--paper))}
+#vesivo-ui .settings-dialog .browser-window .strip {height:14px;display:flex;align-items:center;padding:0 6px;gap:3px;background:var(--top);border-bottom:var(--rule);border-radius:9px 9px 0 0}
+#vesivo-ui .settings-dialog .strip i {width:3.6px;height:3.6px;background:var(--focus);border-radius:100%}
+#vesivo-ui .settings-dialog .strip i:nth-child(2) {opacity:.65}
+#vesivo-ui .settings-dialog .strip i:nth-child(3) {opacity:.4}
+#vesivo-ui .settings-dialog .browser-window .ic {margin-top:9px;width:25px;height:25px;color:var(--blue)}
+#vesivo-ui .settings-dialog .browser-window .little {position:absolute;bottom:-6px;right:-10px;display:flex;justify-content:center;align-items:center;border-radius:50%;background:var(--primary);border:2px solid var(--paper);width:28px;height:28px;box-shadow:0 5px 8px -2px #3455772b}
+#vesivo-ui .settings-dialog .browser-window .little svg.ic {width:14px;height:14px;margin:0;color:white;stroke-width:2}
+#vesivo-ui .settings-dialog .portal .twinkle.ic {position:absolute;margin:-67px 0 0 107px;display:grid;width:15px;height:15px;color:#eeb260}
+#vesivo-ui .settings-dialog .portal svg.twinkle.ic {fill:currentColor;stroke:none}
+#vesivo-ui .settings-dialog .input input {flex:1;height:100%;min-width:0;outline:none}
+#vesivo-ui .settings-dialog .input input::placeholder {color:var(--muted)}
+#vesivo-ui .settings-dialog .input:focus-within {border-color:var(--focus);box-shadow:0 0 0 3px #628dbc23}
+#vesivo-ui .settings-dialog .warning {font-size:13px;color:var(--red);margin-top:13px;overflow-wrap:anywhere}
+#vesivo-ui .settings-dialog .summary {overflow-wrap:anywhere}
+#vesivo-ui .settings-dialog p+.summary {margin-top:14px}
+
+@media(min-height:870px) and (min-width:1020px) {
+  #vesivo-ui .vx.vs-settings {--row:clamp(62px,7.25vh,73px)}
+  #vesivo-ui .vs-settings .firstrow {min-height:clamp(84px,10.2vh,108px)}
+  #vesivo-ui .vs-settings .roles {padding:29px 0 31px;row-gap:25px}
+  #vesivo-ui .vs-settings .lower header {min-height:68px;padding-top:7px}
+}
+@media(max-width:1090px) {
+  #vesivo-ui .vx.vs-settings {--col:26px;--slot:21px}
+  #vesivo-ui .vs-settings .row {grid-template-columns:106px minmax(0,1fr);gap:8px}
+  #vesivo-ui .vs-settings .name {gap:9px}
+  #vesivo-ui .vs-settings .role-icon {width:28px;height:28px}
+  #vesivo-ui .vs-settings .layers {width:112px}
+  #vesivo-ui .vs-settings .hero .btns {gap:7px;padding-left:5px}
+  #vesivo-ui .vs-settings .hero p {font-size:12.5px}
+  #vesivo-ui .vs-settings .hero .sep {margin:0 8px}
+  #vesivo-ui .vs-settings .pref .choose {width:115px}
+  #vesivo-ui .vs-settings .stats {margin:0 -12px}
+  #vesivo-ui .vs-settings .number span {font-size:12px}
+}
+@media(max-height:790px) {
+  #vesivo-ui .vx.vs-settings {--row:52px;padding-block:20px 17px}
+  #vesivo-ui .vs-settings .head {margin-bottom:15px}
+  #vesivo-ui .vs-settings .hero {min-height:89px}
+  #vesivo-ui .vs-settings .layers {height:88px}
+  #vesivo-ui .vs-settings .roles {padding:18px 0 20px;row-gap:14px}
+  #vesivo-ui .vs-settings .firstrow {min-height:71px}
+  #vesivo-ui .vs-settings .lower header {min-height:51px;padding-top:4px}
+}
+@media(max-width:920px) {
+  #vesivo-ui .vs-settings :is(.firstrow,.roles,.lowerrow) {grid-template-columns:minmax(0,1fr)}
+  #vesivo-ui .vs-settings .firstrow {padding:17px 0 10px;gap:8px}
+  #vesivo-ui .vs-settings .hero {padding:14px}
+  #vesivo-ui .vs-settings .layers {display:none}
+}

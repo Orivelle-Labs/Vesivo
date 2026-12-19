@@ -729,5 +729,15 @@ export const iconNodes: Record<string, Array<[string, Record<string,string|numbe
         "d": "M9 8V2"
       }
     ]
-  ]
+  ],
+  // Custom strokes shared with the settings mockup.
+  key: [["circle",{"cx":"15.6","cy":"8.3","r":"5.7"}],["path",{"d":"M11 11.9 2.5 20.4v1H7v-3.2h3v-3.1h2l1.4-1.4M17 7h.2"}]],
+  sliders: [["path",{"d":"M3 7h4m5 0h9M3 17h9m5 0h4"}],["circle",{"cx":"9.5","cy":"7","r":"2.5"}],["circle",{"cx":"14.5","cy":"17","r":"2.5"}]],
+  edit: [["path",{"d":"M13 6H5a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2v-7M16 5l3 3"}],["path",{"d":"M10 14l.7-3.6 7.1-7.1a2.1 2.1 0 0 1 3 3l-7.1 7.1z"}]],
+  tag: [["path",{"d":"M3 4a1 1 0 0 1 1-1h7l10 10a1 1 0 0 1 0 1.5L14.5 21a1 1 0 0 1-1.5 0L3 11V4Z"}],["circle",{"cx":"7.5","cy":"7.5","r":"1.5"}]],
+  note: [["path",{"d":"M6 3h13a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Zm3 0v18m3-13h5m-5 4h3M2.5 8h3m-3 8h3"}]],
+  globe: [["circle",{"cx":"12","cy":"12","r":"9"}],["ellipse",{"cx":"12","cy":"12","rx":"4","ry":"9"}],["path",{"d":"M3 12h18"}]],
+  follow: [["path",{"d":"M5 4v9q0 3 3 3h11m-5-5 5 5-5 5"}]],
+  verified: [["circle",{"cx":"12","cy":"12","r":"9"}],["path",{"d":"m8 12 2.8 2.8 5.5-5.5"}]],
+  takeover: [["path",{"d":"M16.2 10.4V5.2a1.65 1.65 0 0 0-3.3 0V10m0 0V3.8a1.65 1.65 0 0 0-3.3 0V10m0-3.5a1.65 1.65 0 0 0-3.3 0l.2 7.5-1.8-1.9a1.8 1.8 0 0 0-2.6 2.4l4.6 5q1.8 2 5.2 2h1.6a6.6 6.6 0 0 0 6.5-6.6V8a1.9 1.9 0 0 0-3.8 0"}]],
 };

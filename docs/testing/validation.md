@@ -1,25 +1,35 @@
-# 验证方法与结果依据
+# 青雀验证指南
 
-先按实际变更选择最少检查。当前行为以源码为准，历史 gate 验证的是其冻结报告，不能据此跳过新候选检查。用户操作见[使用指南](../phase4/user/guide.md)，发行范围见[当前候选](../phase4/release-candidate.md)。
+按改动选择最少必要检查。源码测试、受控服务、原生实机、真实账号和分发包各自回答不同问题。报告应写明版本、环境、实际操作、通过项和仍未验证的范围。
 
-## 按变更选择检查
+## 按改动选择检查
 
-| 范围              | 必要检查                                                                                    |
-| ----------------- | ------------------------------------------------------------------------------------------- |
-| 文档              | 本地路径、标题锚点、图片、脚本引用及 `git diff --check`；随包指南和工具固定输入核对原字节   |
-| CLI/消息与状态    | `npm test`，区分官方契约、模拟服务、状态和验收验证器                                        |
-| 客户端/连接/IPC   | `npm run typecheck`、`npm run build`、`npm run test:client`，页面与原生边界按受影响路径补验 |
-| 代理/任务/记忆    | `npm run test:agent`，重点核对身份、策略、预算、未知结果、并发、接管与恢复                  |
-| 分发/凭据/升级/UI | `npm run test:release` 加对应 Rust 测试；真实系统与原生组件结果另行记录                     |
-| 真实业务          | 当次明确账户、会话、资料、模型、费用和停止条件；不沿用历史许可或重复已付费/写入操作         |
+| 改动范围 | 检查入口和重点 |
+| --- | --- |
+| README 或专题文档 | 核对本地链接、标题锚点、图片、脚本引用和 `git diff --check`。从[首页](../../README.md)检查用户、维护和历史资料能否到达。 |
+| 随包指南 | `node --test test/phase4/ui/settings-guide.test.mjs` 检查安装、签名、授权和恢复说明。指南应能单独阅读，实际打包时按[随包路径](../development/build-and-release.md#自签名-dmg)核对内容。 |
+| 阶段依据与诊断输入 | 保留验证器直接引用的路径、二期的三处条件标记和[固定诊断计划](../operations/diagnostics.md#旧版诊断工具)的原始字节。按下文运行相应的报告校验。 |
+| CLI、消息和存储 | `npm test` 覆盖 CLI 契约、消息状态和一期验证器。检查去重、身份和未知操作恢复。 |
+| 客户端、连接和 IPC | `npm run build` 包含类型检查，再运行 `npm run test:client`。按改动核对账号切换、取消、迟到请求和持久化。 |
+| 代理、任务和记忆 | `npm run test:agent` 重点检查会话范围、发送确认、用量、接管、学习授权和中断恢复。 |
+| 原生、凭据、升级和分发 | `npm run test:release` 以及受影响的 [Rust 测试](../development/build-and-release.md#本地开发)。系统钥匙串、实际签名、安装和物理睡眠另行实测。 |
+| 真实业务 | 确定本次获准的账号、会话、资料、模型、费用和停止条件。记录实际返回、工具回读与任务完成依据。保留失败、跳过和未知状态。 |
 
-脚本定义见 [package.json](../../package.json)，Rust 和构建环境见[开发指南](../development/build-and-release.md)。常规测试不能替代真实 Feishu、模型、系统 Vault、原生菜单、睡眠或正式安装包。
+脚本覆盖范围以 [package.json](../../package.json) 为准。针对真实账号或远端写入的复核应先查原收据。历史许可已结束，不能凭旧计划重发或补做付费请求。
 
-## 门禁输入与原始回执
+## 阶段记录与原始回执
 
-`evidence/` 中的原始 JSON 是既有验证器读取的输入，其路径命名和字段由历史 schema 定义。保留实际结果、失败和未知状态，不改写回执来匹配新说法；其中的源路径及摘要描述当时输入，不作为现行文档导航。已被后续状态覆盖的整份 history 快照清理，独有业务/故障收据继续保留。
+下表数字来自各阶段已保存的报告。它们描述各自的版本和调整后的范围。原始 JSON 在 `evidence/` 下，历史阶段页保留校验工具所用的路径。
 
-历史门禁入口：
+| 阶段与报告 | 当时的结果 | 按主题追溯 |
+| --- | --- | --- |
+| [一期 · 飞书 CLI](../../evidence/phase1/acceptance.json) | 28 项通过，含实测与离线模拟 | [接口交接](../phase1/handoff.md) · [消息与回读](../phase1/validation-review.md) · [到期修正](../phase1/post-completion-review.md) |
+| [二期 · 桌面端](../../evidence/phase2/acceptance.json) | 17 项通过，3 项未运行 | [三项条件](../phase2/acceptance.md) · [原生应用复核](../phase2/review.md) · [中断修正](../phase2/post-completion-review.md) |
+| [三期 · 代理与业务](../../evidence/phase3/acceptance.json) | 调整后的 24 项通过，物理睡眠另列未测 | [三类实际业务](../phase3/real-acceptance-plan.md) · [包与源码](../phase3/review.md) · [完成审计](../phase3/completion-audit.md) · [离线复核](../phase3/post-completion-review.md) |
+| 三期旧版模型 | 早期工程观测与最终调用分开记录 | [接入决策](../phase3/adr-002-local-codex.md) · [环境复核](../phase3/local-codex-review.md) · [结束状态](../phase3/local-codex-handoff.md) |
+| [四期 · 分发](../../evidence/phase4/acceptance.json) | 14 项通过、2 项替换、1 项移除、1 项未运行 | [自签名决策](../phase4/adr-002-self-signed-distribution.md) · [1.0.0 build27 产物与限制](../phase4/release-candidate.md) |
+
+以下命令在仓库根目录执行。前三项校验已保存的阶段报告及其依据，不会重新执行当年的真实操作。
 
 ```sh
 node tools/acceptance.mjs --gate
@@ -28,22 +38,10 @@ node tools/phase3/acceptance.mjs --gate
 node tools/phase4/acceptance.mjs --check
 ```
 
-前三项分别验证一期至三期冻结证据；第四项检查当前四期结构与拥有的结果。四期 `--gate` 还要访问确切封存产物并核对真实签名，不在缺少产物的普通源码工作区声称已通过，也不使用新包替换历史字节。
+## 四期版本核对
 
-旧门禁直接引用的 Markdown 保留既有路径，其历史范围在页面开头明确。保留它们是为了可执行验证器与有用的结果依据，不作为未完成计划或新的真实操作授权：
+[四期校验器](../../tools/phase4/acceptance.mjs)在 `--check` 时也会比较报告头与[当前发布配置](../../tools/phase4/integrity.mjs)。现存报告绑定 `1.0.0`、构建号 `27`。当前配置由[版本脚本](../../tools/version.mjs)根据 Git 标签和可达提交数生成。开发提交的版本通常为 `0.0.N`。
 
-| 拥有范围           | 依据                                                                                                                                                                                                   |
-| ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| 一期接口与复核     | [接口交接](../phase1/handoff.md)、[验证审查](../phase1/validation-review.md)、[完成后复核](../phase1/post-completion-review.md)                                                                        |
-| 二期条件性验收     | [范围与固定条件](../phase2/acceptance.md)、[独立审查](../phase2/review.md)、[完成后复核](../phase2/post-completion-review.md)                                                                          |
-| 三期本机模型与业务 | [Codex 决策](../phase3/adr-002-local-codex.md)、[真实计划的已结束范围](../phase3/real-acceptance-plan.md)、[当时交接](../phase3/local-codex-handoff.md)、[Codex 审查](../phase3/local-codex-review.md) |
-| 三期最终判断       | [独立审查](../phase3/review.md)、[完成后复核](../phase3/post-completion-review.md)、[完成审计](../phase3/completion-audit.md)                                                                          |
-| 四期签名与当前候选 | [自签名范围决定](../phase4/adr-002-self-signed-distribution.md)、[候选与验证范围](../phase4/release-candidate.md)                                                                                      |
+遇到 `Invalid phase-four evidence header` 时，先比较这两组版本与构建号，再核对阶段、架构、最低系统和报告结构。若版本不同，检查不能通过。保留旧报告的原始版本和结果，新版本需要自己的产物与验收记录。
 
-## 关键结果与未测范围
-
-当前 build27 的 API、Codex 工具回合、代表性数据/凭据升级、同用户软件清理重装及依赖不可用模拟，按[候选说明](../phase4/release-candidate.md)的范围区分。真实模型与飞书旧许可已结束，现有未知冻结保持；历史用量、故障和失败不因文档整理而重置。
-
-实机安装/签名、自签名单应用批准、Apple 公证和公开下载分别判断。当前自签名受控范围并不证明 Apple 默认信任；物理睡眠、菜单暂停双向切换、全新用户或组织组合及 macOS15 未经本轮实测的部分继续保留其范围。
-
-旧计划已由现行专题替代。故障描述保留能影响判断的原因、结果和组件边界，清理逐轮重复命令、临时节点、旧额度与失效“下一步”；需要新的真实验证时重新定义范围，不通过查找旧稿继续执行。
+四期 `--gate` 还要访问对应的封存产物并核验真实签名。仅有源码和公开记录无法代替原始 DMG，重新构建的文件也不能用来核对旧摘要。

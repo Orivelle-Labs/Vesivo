@@ -1,7 +1,7 @@
-# 本机 Codex 与第三阶段最终交接（已完成）
+# 三期交接 · 旧版模型的最终状态
 
-本页是既有验收验证器引用的历史事实摘要，只适用于对应阶段的环境和权限。现行产品行为见[文档索引](../README.md)，最新结果见[当前候选](../phase4/release-candidate.md)。当时的次数、额度及操作许可已经结束。
+三期最终应用对应产品源码 `7640951`。[验收报告](../../evidence/phase3/acceptance.json)的 `model.codex` 记录了在原生界面核对并保存同一安装与模型、使用较低推理强度执行实际业务的结果。
 
-- **model.codex · passed**：Final764 GUI inspect29/save30 verified the same reviewed installation/model and supported low planner effort;setup30/30,fixed3/3 exhausted. C6 and A4 actual low-effort business models completed with reported usage. A final document result returned to next model before unique send;private12/12 stopped further SDK work,not a post-send completion model. Unknown63418 preserved.
+已用完当时许可内的 30 次配置检查、3 次固定测试和 12 次私聊调用。资料场景中，文档正文已进入后续模型输入，消息发送并回读成功，最终由本人在界面确认完成。发送后没有再调用模型判断完成。63,418 的历史未知预留仍列为未知。
 
-机器原始结果：[阶段验收报告](../../evidence/phase3/acceptance.json)。原始回执保持其真实/合成、失败及未知状态，本文不将历史通过外推到当前版本。
+结束时已观察到全局暂停、自主代理关闭。三类任务的完成依据见[实际业务记录](real-acceptance-plan.md)，当前接入步骤见[选择模型](../phase4/user/guide.md#选择模型)。

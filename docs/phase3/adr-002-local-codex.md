@@ -1,7 +1,5 @@
-# ADR 004 — 本机 Codex 订阅接入
+# ADR 004 · 三期本机 Codex 接入（历史）
 
-本页是既有验收验证器引用的历史事实摘要，只适用于对应阶段的环境和权限。现行产品行为见[文档索引](../README.md)，最新结果见[当前候选](../phase4/release-candidate.md)。当时的次数、额度及操作许可已经结束。
+三期曾让 Vesivo 通过本机 Codex 使用已有订阅。原生端核验指定安装、身份和模型，代理仍在本机校验工具、会话和资料权限。该方案把外部程序版本、登录状态和进程隔离纳入了运行前提。
 
-- **model.codex · passed**：Final764 GUI inspect29/save30 verified the same reviewed installation/model and supported low planner effort;setup30/30,fixed3/3 exhausted. C6 and A4 actual low-effort business models completed with reported usage. A final document result returned to next model before unique send;private12/12 stopped further SDK work,not a post-send completion model. Unknown63418 preserved.
-
-机器原始结果：[阶段验收报告](../../evidence/phase3/acceptance.json)。原始回执保持其真实/合成、失败及未知状态，本文不将历史通过外推到当前版本。
+[早期工程记录](../../evidence/phase3/local-codex.json)在签名和真实推理前形成，后续的[受限观测](local-codex-review.md)与[真实业务验收](real-acceptance-plan.md)分别保留。当时的安装条件和调用许可已结束。当前青雀使用 [API Key 或 ChatGPT 登录](../architecture/models-and-credentials.md)。

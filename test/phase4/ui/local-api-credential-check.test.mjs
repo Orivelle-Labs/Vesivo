@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import { registerHooks } from 'node:module';
 import { createPinia, setActivePinia } from 'pinia';
 import * as Vue from 'vue';
+import { menuStubs } from './component-script-fixture.mjs';
 import { parse } from 'vue/compiler-sfc';
 import { mockIPC, clearMocks } from '@tauri-apps/api/mocks';
 import { componentScript } from './component-script-fixture.mjs';
@@ -60,7 +61,7 @@ function fixture(t, saved = api()) {
   };
   const initial = structuredClone(client.snapshot), Icon = { setup: () => () => Vue.h('span') };
   const Modal = { props: ['open'], setup: (props, { slots }) => () => props.open ? Vue.h('div', slots.default?.()) : null };
-  const component = componentScript(descriptor, { vue: Vue, '../components/ChoiceMenu.vue':{default:Icon}, './Icon.vue': { default: Icon }, './Modal.vue': { default: Modal },
+  const component = componentScript(descriptor, { vue: Vue, 'reka-ui':menuStubs, '../components/ChoiceMenu.vue':{default:Icon}, './Icon.vue': { default: Icon }, './Modal.vue': { default: Modal },
     '../agent': { dateLabel: () => '合成日期' }, '../model-state': model, '../model-login': { createModelLoginFlow }, '../stores/client': { useClientStore: () => client } });
   let ui;
   const root = node('root'), renderer = Vue.createRenderer({
@@ -74,7 +75,7 @@ function fixture(t, saved = api()) {
     remove(child) { const index = child.parent?.children.indexOf(child) ?? -1; if (index >= 0) child.parent.children.splice(index, 1); child.parent = null; },
     parentNode: target => target.parent, nextSibling: target => target.parent?.children[target.parent.children.indexOf(target) + 1] ?? null,
   });
-  const app = renderer.createApp({ components: { Icon, Modal, ChoiceMenu: Icon }, setup(props, context) { ui = component.setup(props, context); return { ...ui }; }, render });
+  const app = renderer.createApp({ components: { Icon, Modal, ChoiceMenu: Icon, ...menuStubs }, setup(props, context) { ui = component.setup(props, context); return { ...ui }; }, render });
   app.config.warnHandler = message => warnings.push(message); app.mount(root);
   const find = predicate => { const target = descendants(root).find(predicate); assert.ok(target, 'rendered control exists'); return target; };
   const button = label => find(target => target.kind === 'button' && text(target) === label);
@@ -94,7 +95,7 @@ function fixture(t, saved = api()) {
 
 test('explicit check reads only the active saved API fingerprint and never sends an unsaved key or model request', async t => {
   const f = fixture(t); assert.deepEqual(f.calls, []);
-  await f.edit('model-key', secret); await f.edit('model-endpoint', 'https://draft.invalid/v1'); assert.doesNotMatch(f.text(), /默认模型|保存 API 配置/);
+  await f.click('编辑连接'); await f.edit('model-key', secret); await f.edit('model-endpoint', 'https://draft.invalid/v1'); assert.doesNotMatch(f.text(), /测试通过|保存连接/); assert.equal(f.ui.showModels.value,false);
   assert.deepEqual(f.calls, []); const before = JSON.stringify(f.client.snapshot);
   await f.check(); await f.settle();
   assert.equal(f.calls.length, 1); assert.equal(f.calls[0].method, 'model.credential.check');
@@ -190,11 +191,11 @@ test('save and delete intents clear earlier local results without starting anoth
   f.port.respond = async request => request.method === 'model.list'
     ? { ok:true, data:{manual:false,models:[{id:'fixture-model',name:'fixture-model'}]} }
     : { ok:true, data:{status:'readable'} };
-  await f.click('测试连接'); await f.settle(); await f.check(); await f.settle(); assert.match(f.text(), /本机密钥可读/);
+  await f.click('编辑连接'); await f.click('测试连接'); await f.settle(); await f.check(); await f.settle(); assert.match(f.text(), /本机密钥可读/);
   f.port.respond = async request => {
     assert.ok(['model.save', 'snapshot'].includes(request.method)); return { ok: true, data: structuredClone(f.client.snapshot) };
   };
-  const form = descendants(f.button('保存 API 配置').parent.parent).find(item => item.kind === 'form'); assert.ok(form);
+  const form = descendants(f.button('保存连接').parent.parent).find(item => item.kind === 'form'); assert.ok(form);
   form.props.onSubmit({ preventDefault() {} }); assert.equal(f.ui.credentialMessage.value, null); await f.settle();
   assert.deepEqual(f.calls.map(item => item.method), ['model.list', 'model.credential.check', 'model.save', 'snapshot']);
   f.port.respond = async () => ({ ok: true, data: { status: 'readable' } }); await f.check(); await f.settle();
@@ -218,18 +219,18 @@ test('periodic catalog refresh uses the bound saved fingerprint, never drafts or
   const advance = async ms => { client.now+=ms; await f.settle(); };
   let models = ['fixture-model','new'];
   f.port.respond = async () => ({ok:true,data:{manual:false,models:models.map(id=>({id,name:id}))}});
-  await f.edit('model-key',secret);
+  await f.click('编辑连接'); await f.edit('model-key',secret);
   await advance(interval-1); assert.deepEqual(f.calls,[]);
   await advance(1); assert.equal(f.calls.length,1);
-  assert.doesNotMatch(f.text(),/默认模型|测试通过/);
+  assert.doesNotMatch(f.text(),/保存连接|测试通过/); assert.equal(ui.showModels.value,false);
   assert.deepEqual(f.calls[0].params,{endpoint:api().endpoint,modelFingerprint:fingerprint,background:true});
   await f.edit('model-key','');await f.click('测试连接');await f.settle();
-  assert.match(f.text(),/测试通过 · 2 个模型/);
+  assert.match(f.text(),/测试通过 · 2 个可用模型/);
   ui.setModel('reply','new');models.push('another');await advance(interval);
-  assert.equal(ui.routes.value.reply,'new');assert.match(f.text(),/测试通过 · 3 个模型/);
+  assert.equal(ui.routes.value.reply,'new');assert.match(f.text(),/测试通过 · 3 个可用模型/);
   f.port.respond=async()=>({ok:false,error:{kind:'network',message:'background error'}});
   client.error='other error';await advance(interval);
-  assert.equal(client.error,'other error');assert.match(f.text(),/测试通过 · 3 个模型/);
+  assert.equal(client.error,'other error');assert.match(f.text(),/测试通过 · 3 个可用模型/);
   assert.deepEqual(f.calls.map(r=>r.method),Array(4).fill('model.list'));
   assert.deepEqual(f.calls.map(c=>c.params.background),[true,undefined,true,true]);
   assert.ok(!JSON.stringify(f.calls).includes(secret));
@@ -237,5 +238,5 @@ test('periodic catalog refresh uses the bound saved fingerprint, never drafts or
   client.snapshot={...client.snapshot,model:null};
   finish({ok:true,data:{manual:false,models:[{id:'stale',name:'stale'}]}});await f.settle();
   await advance(interval);assert.equal(f.calls.length,5);
-  assert.equal(client.apiCatalog,null);assert.doesNotMatch(f.text(),/默认模型|测试通过/);
+  assert.equal(client.apiCatalog,null);assert.doesNotMatch(f.text(),/默认模型|保存连接|测试通过/); assert.equal(ui.showModels.value,false);
 });
