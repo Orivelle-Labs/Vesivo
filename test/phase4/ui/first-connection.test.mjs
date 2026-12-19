@@ -27,7 +27,7 @@ function fixture(t, configState, options = {}) {
   const Modal = { setup: (_props, { slots }) => () => Vue.h('div', slots.default?.()) };
   const Icon = { setup: () => () => Vue.h('span') };
   const consent = Vue.ref(false);
-  const app = renderer.createApp({ components: { Modal, Icon }, setup: () => ({ client, connection, preparationDone: Vue.computed(() => client.ownedFeishuProfile && connection.assetState === 'verified'), identityDone: Vue.computed(() => client.ownedFeishuProfile && connection.identityState === 'verified'), activeFlow: false, cancellableFlow: Vue.computed(() => canCancelFeishuConnection({ connection }) && (['waiting_browser', 'polling'].includes(connection.oauthState) || connection.configState === 'preparing')), archivablePreparation: false, archiveConsent: false, archivePreparation() {}, authDiagnostics: null, diagnosticsLoading: false, diagnosticsError: null, diagnosticEntries: [], readAuthDiagnostics() {}, onDiagnosticsToggle() {}, configLabels: {}, oauthLabels: {}, toolChoices: [], toolCapabilities: [], toolsConsent: false, consent, close() {}, prepare() { if (consent.value && client.externalProfileReady) client.call('connection.prepare', { acceptIndependentStorage: true }); }, manageChats() {}, authorizeTools() {}, formatCredentialTime() {} }), render });
+  const app = renderer.createApp({ components: { Modal, Icon }, setup: () => ({ client, connection, preparationDone: Vue.computed(() => client.ownedFeishuProfile && connection.assetState === 'verified'), identityDone: Vue.computed(() => client.ownedFeishuProfile && connection.identityState === 'verified'), activeFlow: false, cancellableFlow: Vue.computed(() => canCancelFeishuConnection({ connection }) && (['waiting_browser', 'polling'].includes(connection.oauthState) || connection.configState === 'preparing')), archivablePreparation: false, archiveConsent: false, archivePreparation() {}, configLabels: {}, oauthLabels: {}, toolChoices: [], toolCapabilities: [], toolsConsent: false, consent, close() {}, prepare() { if (consent.value && client.externalProfileReady) client.call('connection.prepare', { acceptIndependentStorage: true }); }, manageChats() {}, authorizeTools() {}, formatCredentialTime() {} }), render });
   app.mount(root); t.after(() => app.unmount());
   return { calls, connection, client, consent, text: () => text(root), buttons: () => descendants(root).filter(target => target.kind === 'button') };
 }
@@ -84,7 +84,7 @@ test('blocked protection still renders local cancel for the current owned flow a
   const f = fixture(t, 'preparing', { externalReady: false, connection: { oauthState: 'waiting_browser', sessionId: 'fixture-session' } });
   assert.deepEqual(f.calls, []);
   const cancel = f.buttons().find(button => text(button) === '取消本次引导');
-  assert.ok(cancel); assert.ok(!f.buttons().some(button => /打开独立认证窗口|我已完成/.test(text(button))));
+  assert.ok(cancel); assert.ok(!f.buttons().some(button => /打开独立认证窗口|核对授权结果/.test(text(button))));
   cancel.props.onClick(); assert.deepEqual(f.calls, [['connection.cancel', {}]]);
   f.connection.profile = 'reconnect-required'; await Vue.nextTick();
   assert.ok(!f.buttons().some(button => text(button) === '取消本次引导'));

@@ -46,9 +46,9 @@ export function canSaveCodex(inspection: CodexInspection | null, installationId:
     && inspection.models.some(item => item.id === model);
 }
 export function modelBudgetDescription(protocol?: ModelConfig['protocol']) {
-  if (protocol === 'codex-app-server') return '本机 Codex 的 token 设定值是按真实报告用量停止下一轮的阈值，单轮可能超过。每轮开始冻结剩余额度；用量缺失时保留冻结并等待你决定，冻结值不代表实际 token 或费用。模型回合不等于上游网络请求次数。';
-  if (protocol === 'openai-chat-completions') return 'API 模式按服务实际报告的 usage 累计 token，并在调用前预留预算。缺失用量会保留预留，不估算费用。';
-  return 'token 的具体预算口径取决于所选模型接入。配置模型后，可在这里查看对应的预留或停止阈值说明。';
+  if (protocol === 'codex-app-server') return 'Codex 按已报告用量判断是否停止下一轮，单轮可能超过阈值。每轮先冻结剩余额度，缺少用量报告时继续冻结。冻结值不代表实际用量或费用。';
+  if (protocol === 'openai-chat-completions') return 'API 调用前预留额度，按服务报告累计 token。缺少报告时保留额度，不估算费用。';
+  return '配置模型后可查看 token 计量规则。';
 }
 /** Local drafts own their request generation; switching mode/installation or unmounting rejects late results. */
 export function createModelDraftGuard() {

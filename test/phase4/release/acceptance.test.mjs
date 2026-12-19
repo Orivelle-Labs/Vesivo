@@ -18,6 +18,7 @@ function fixture(t, legacy = false) {
   else {
     delete c.signing.publicCertificate; // Current policy pins the embedded certificate, not a source DER file.
     // Each scenario owns its synthetic progress, never the current real ledger.
+    value.buildNumber = c.buildNumber;
     value.artifact = null;
     value.review = { independent: false, complete: false, blockingOpen: null, finalSignedArtifactReviewed: false };
     for (const item of value.cases) if (!retired(item.id)) {
@@ -85,6 +86,11 @@ test('legacy Apple Accepted and both staple requirements remain strict', t => {
   f.value.artifact = { receipt: 'run/artifact.json', dmg: 'run/Vesivo.dmg', dmgSha256: hash(bytes) };
   f.json('run/artifact.json', receipt); assert.ok(!f.check(true).errors.some(error => error.includes('real Apple receipt binding')));
   for (const kind of ['app', 'dmg']) { const changed = structuredClone(receipt); changed.notarization[kind].stapled = false; f.json('run/artifact.json', changed); assert.ok(f.check(true).errors.some(error => error.includes('real Apple receipt binding'))); }
+});
+test('acceptance rejects a ledger for a different build even when the version matches', t => {
+  const f = fixture(t);
+  f.value.buildNumber = String(Number(f.c.buildNumber) + 1);
+  assert.ok(f.check(false).errors.includes('Invalid phase-four evidence header'));
 });
 test('owner-adjusted scope retains all real gates while explicitly deferring untested physical sleep', t => {
   const f = fixture(t); assert.equal(f.check(false).ok, true);

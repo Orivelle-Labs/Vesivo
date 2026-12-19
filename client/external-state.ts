@@ -20,11 +20,11 @@ export const canResumeTask = (snapshot: ClientSnapshot | null | undefined, taskI
 /** UI guard only. Native and worker independently enforce the same boundary. */
 export function externalActionBlock<M extends ProductMethod>(snapshot: ClientSnapshot | null, method: M, params: MethodMap[M]): string | null {
   const p = params as Record<string, unknown>;
-  const environment = 'Vesivo 独立运行环境尚未就绪，旧共享接入不会恢复。本地任务、预算和待核对记录仍保留。';
-  const connection = '请先为 Vesivo 完成独立的本人连接，旧共享登录与配置不会读取或迁入。';
+  const environment = '独立环境未就绪，旧共享连接不会恢复。任务、预算和待核对记录已保留。';
+  const connection = '请重新连接本人飞书，旧共享登录和配置不会迁入。';
   if (method === 'model.codex.detect' || method === 'model.codex.login.cancel') return null;
   if (method.startsWith('model.codex.') || method === 'model.saveCodex') return externalProfileReady(snapshot) ? null : environment;
-  if (method === 'model.test' && snapshot?.model?.protocol === 'codex-app-server') return configuredModelReady(snapshot) ? null : 'Codex 接入尚未就绪，请先核对本机鉴权与独立规则并保存。';
+  if (method === 'model.test' && snapshot?.model?.protocol === 'codex-app-server') return configuredModelReady(snapshot) ? null : '请先核对并保存 Codex 本机鉴权与独立规则。';
   if (method === 'connection.prepare') return externalProfileReady(snapshot) ? null : environment;
   if (method === 'connection.cancel') return canCancelFeishuConnection(snapshot) ? null : connection;
   if (['connection.start', 'connection.authorizeTools', 'connection.openBrowser', 'connection.complete', 'connection.confirmIdentity'].includes(method)) return ownedFeishuProfile(snapshot) ? null : connection;
@@ -34,7 +34,7 @@ export function externalActionBlock<M extends ProductMethod>(snapshot: ClientSna
   const resumes = method === 'agent.configure' && p.enabled === true
     || method === 'agent.policy.save' && p.enabled === true || method === 'approvals.decide' && p.decision === 'approve'
     || method === 'agent.takeover' && p.takenOver === false;
-  if (resumes) return canRunAgent(snapshot) ? null : '独立本人连接和模型接入尚未就绪，不能恢复代理或批准执行。已用额度与未知冻结保留。';
+  if (resumes) return canRunAgent(snapshot) ? null : '请先检查飞书和模型连接。已用及冻结额度保留。';
   if (method === 'tasks.control' && p.action === 'resume') return typeof p.taskId === 'string' && canResumeTask(snapshot, p.taskId) ? null : connection;
   return null;
 }

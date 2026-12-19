@@ -28,8 +28,8 @@ test('actual help template displays the configured build and self-signed certifi
   const rendered = fixture(t, release);
   assert.ok(rendered.includes(`build ${release.buildNumber}`)); assert.ok(rendered.includes('最低声明 macOS 15.0+'));
   assert.ok(rendered.includes(release.signing.subject)); assert.ok(rendered.includes(release.signing.certificateSha256));
-  assert.ok(rendered.includes('未经过 Apple 公证')); assert.ok(rendered.includes('不代表系统默认信任')); assert.ok(rendered.includes('macOS15尚未实测'));
-  assert.ok(rendered.includes('仅对这一个 Vesivo 手动批准')); assert.ok(rendered.includes('不要移除下载隔离属性'));
+  assert.ok(rendered.includes('未经 Apple 公证')); assert.ok(rendered.includes('系统可能不信任')); assert.ok(rendered.includes('macOS 15 尚未实测'));
+  assert.ok(rendered.includes('仅批准打开 Vesivo')); assert.ok(rendered.includes('不要移除下载隔离属性'));
 });
 test('version/build and self-signed disclosure are bindings, not fixed release text', t => {
   const changed = structuredClone(release); changed.version = '1.2.3'; changed.buildNumber = '17';
@@ -40,10 +40,10 @@ test('version/build and self-signed disclosure are bindings, not fixed release t
 test('help separates SDK file credentials and API Keychain from read-only host Codex authentication', t => {
   const rendered = fixture(t, release);
   for (const phrase of [
-    'API', '专用钥匙串', '文件主密钥', '加密凭据', '软件 DPoP', '秘密文件 0600', '不使用宿主 Keychain/Secure Enclave 项',
-    'Codex 只读复用本机已有鉴权', '配置、指令、插件和运行目录独立管理', '访问令牌注入隔离 SDK 的内存鉴权',
-    '不复制整份宿主鉴权文件', '不使用宿主刷新令牌或代为续期', '不沿用普通浏览器 Cookie', '核对/保存不推理',
-    '清除本地配置', '删除 Vesivo 自有飞书登录、Codex 隔离目录和配置', '本机 Codex 鉴权均保持只读', '不操作宿主凭据',
+    'API', '专用钥匙串', '文件主密钥', '加密凭据', '软件 DPoP', '凭据文件权限 0600', '不使用宿主 Keychain/Secure Enclave 项',
+    'Codex 只读复用本机已有鉴权', '配置、指令、插件和运行目录独立管理', '隔离 SDK 仅在内存中使用访问令牌',
+    '不复制整份宿主鉴权文件', '不使用宿主刷新令牌或代为续期', '不沿用普通浏览器 Cookie', '核对和保存不会调用模型',
+    '清除本地配置', '删除 Vesivo 自有飞书登录、Codex 隔离目录和配置', '本机 Codex 鉴权始终只读', '不改动其他应用的凭据',
   ]) assert.ok(rendered.includes(phrase), phrase);
   assert.ok(!rendered.includes('官方共享登录不包含在该目录备份中'));
   assert.ok(!rendered.includes('官方 file 登录'));

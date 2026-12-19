@@ -20,7 +20,7 @@ const { descriptor, errors } = parse(readFileSync(new URL('../../../client/compo
 assert.deepEqual(errors, []);
 const render = Vue.compile(descriptor.template.content);
 const fingerprint = 'a'.repeat(64), replacementFingerprint = 'b'.repeat(64), secret = 'synthetic-private-key-path-account-service-never-render';
-const unconfirmed = '本次本机密钥读取未确认。未发送模型请求。';
+const unconfirmed = '未确认密钥可读。未发送模型请求。';
 const text = target => target.text + target.children.map(text).join('');
 const descendants = target => [target, ...target.children.flatMap(descendants)];
 const api = () => ({ protocol: 'openai-chat-completions', endpoint: 'https://model.invalid/v1', model: 'fixture-model', fingerprint,
@@ -88,7 +88,7 @@ function fixture(t, saved = api()) {
   };
   t.after(dispose);
   return { client, initial, ui, port, calls, text: () => text(root), button, click, edit, settle, unmount, dispose,
-    check: () => click('检查已保存密钥读取'), stop: () => click('停止等待') };
+    check: () => click('检查本机密钥'), stop: () => click('停止等待') };
 }
 
 test('explicit check reads only the active saved API fingerprint and never sends an unsaved key or model request', async t => {
@@ -99,7 +99,7 @@ test('explicit check reads only the active saved API fingerprint and never sends
   assert.equal(f.calls.length, 1); assert.equal(f.calls[0].method, 'model.credential.check');
   assert.deepEqual(f.calls[0].params, { modelFingerprint: fingerprint, confirmLocalAccess: true }); assert.equal(f.calls[0].expectedRevision, 7);
   assert.equal(JSON.stringify(f.calls).includes(secret), false); assert.equal(JSON.stringify(f.client.snapshot), before);
-  assert.match(f.text(), /本次已读取已保存密钥；尚未验证 API 连通、密钥有效性或模型权限/);
+  assert.match(f.text(), /本机密钥可读。尚未验证 API 连通性、密钥有效性或模型权限/);
   assert.match(f.text(), /不读取输入框草稿/); assert.doesNotMatch(f.text(), /始终允许/); assert.equal(f.client.notice, null);
 });
 
@@ -107,23 +107,23 @@ test('missing, inactive, malformed or unavailable saved API metadata cannot star
   for (const saved of [null, { ...api(), keyConfigured: false }, { ...api(), fingerprint: secret },
     { protocol: 'codex-app-server', fingerprint, model: 'codex-model', ready: false, profile: 'reconnect-required', instructionSources: [] }]) {
     const f = fixture(t, saved); f.ui.selectMode('api'); await Vue.nextTick();
-    assert.equal(f.button('检查已保存密钥读取').props.disabled, true); await f.ui.checkCredential(); assert.deepEqual(f.calls, []); f.dispose();
+    assert.equal(f.button('检查本机密钥').props.disabled, true); await f.ui.checkCredential(); assert.deepEqual(f.calls, []); f.dispose();
   }
   const f = fixture(t); f.client.nativeAvailable = false; await Vue.nextTick();
-  assert.equal(f.button('检查已保存密钥读取').props.disabled, true); await f.ui.checkCredential(); assert.deepEqual(f.calls, []);
+  assert.equal(f.button('检查本机密钥').props.disabled, true); await f.ui.checkCredential(); assert.deepEqual(f.calls, []);
 });
 
 test('pending check blocks duplicates but allows one targeted stop while the global store is busy', async t => {
   const f = fixture(t); let finish;
   f.port.respond = request => request.method === 'model.credential.check' ? new Promise(resolve => { finish = resolve; }) : Promise.resolve({ ok: true, data: { status: 'stopping' } });
-  await f.check(); assert.equal(f.client.busy, true); assert.equal(f.button('检查已保存密钥读取').props.disabled, true);
+  await f.check(); assert.equal(f.client.busy, true); assert.equal(f.button('检查本机密钥').props.disabled, true);
   await f.ui.checkCredential(); assert.equal(f.calls.length, 1); assert.equal(f.button('停止等待').props.disabled, false);
   await f.stop(); await f.settle(); await f.ui.stopCredentialCheck();
   assert.deepEqual(f.calls.map(item => item.method), ['model.credential.check', 'model.credential.cancel']);
   assert.deepEqual(f.calls[1].params, { checkRequestId: f.calls[0].requestId });
-  assert.equal(f.button('检查已保存密钥读取').props.disabled, true); assert.match(f.text(), /不表示底层系统调用已经结束/);
+  assert.equal(f.button('检查本机密钥').props.disabled, true); assert.match(f.text(), /系统可能仍在读取/);
   finish({ ok: true, data: { status: 'readable' } }); await f.settle();
-  assert.doesNotMatch(f.text(), /本次已读取已保存密钥/); assert.match(f.text(), /不再使用本次后续读取结果/); assert.equal(f.calls.length, 2);
+  assert.doesNotMatch(f.text(), /本机密钥可读/); assert.match(f.text(), /后续结果将忽略/); assert.equal(f.calls.length, 2);
   assert.deepEqual(f.client.snapshot, f.initial);
 });
 
@@ -138,7 +138,7 @@ test('saved configuration, account or tab changes cancel once, clear output and 
     f.port.respond = request => request.method === 'model.credential.check' ? new Promise(resolve => { finish = resolve; }) : Promise.resolve({ ok: true, data: { status: 'stopping' } });
     await f.check(); change(f); await f.settle();
     assert.equal(f.ui.credentialMessage.value, null); assert.equal(f.calls.length, 2); assert.equal(f.calls[1].params.checkRequestId, f.calls[0].requestId);
-    if (index === 1 || index === 2) { assert.match(f.text(), /不再使用本次后续读取结果/); assert.doesNotMatch(f.text(), /正在核对本机密钥读取/); }
+    if (index === 1 || index === 2) { assert.match(f.text(), /后续结果将忽略/); assert.doesNotMatch(f.text(), /正在读取本机密钥/); }
     finish(index % 2 ? { ok: false, error: { kind: 'auth', message: secret } } : { ok: true, data: { status: 'readable' } }); await f.settle();
     assert.equal(f.ui.credentialMessage.value, null); assert.equal(f.client.error, null); assert.equal(f.calls.length, 2); f.dispose();
   }
@@ -159,7 +159,7 @@ test('only closed check results render fixed text; extra fields, raw errors and 
   for (const reason of ['timeout', 'stopped', 'item_not_found', 'user_cancelled', 'interaction_not_allowed', 'auth_failed', 'unavailable', 'configuration_changed', 'job_failed']) {
     f.port.respond = async () => ({ ok: true, data: { status: 'unconfirmed', reason } }); await f.check(); await f.settle();
     assert.equal(typeof f.ui.credentialMessage.value, 'string'); assert.match(f.ui.credentialMessage.value, /未发送模型请求/);
-    assert.doesNotMatch(f.text(), /本次已读取已保存密钥/);
+    assert.doesNotMatch(f.text(), /本机密钥可读/);
   }
   const injected = { ...structuredClone(f.initial), revision: 999, model: { ...api(), model: secret } };
   const getter = {}; Object.defineProperty(getter, 'status', { enumerable: true, get() { throw Error(secret); } });
@@ -178,12 +178,12 @@ test('invalid stop acknowledgement stays unconfirmed and cannot inject a snapsho
   f.port.respond = request => request.method === 'model.credential.check' ? new Promise(resolve => { finish = resolve; }) : Promise.resolve({ ok: true, data: { status: 'stopping', snapshot: { ...f.initial, revision: 999 }, error: secret } });
   await f.check(); await f.stop(); await f.settle();
   assert.match(f.text(), /停止等待尚未确认/); assert.doesNotMatch(f.text(), new RegExp(secret)); assert.deepEqual(f.client.snapshot, f.initial);
-  finish({ ok: true, data: { status: 'readable' } }); await f.settle(); assert.doesNotMatch(f.text(), /本次已读取已保存密钥/);
+  finish({ ok: true, data: { status: 'readable' } }); await f.settle(); assert.doesNotMatch(f.text(), /本机密钥可读/);
   assert.equal(f.calls.length, 2);
 });
 
 test('save and delete intents clear earlier local results without starting another check', async t => {
-  const f = fixture(t); await f.check(); await f.settle(); assert.match(f.text(), /本次已读取已保存密钥/);
+  const f = fixture(t); await f.check(); await f.settle(); assert.match(f.text(), /本机密钥可读/);
   f.port.respond = async request => {
     assert.ok(['model.save', 'snapshot'].includes(request.method)); return { ok: true, data: structuredClone(f.client.snapshot) };
   };

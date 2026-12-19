@@ -40,22 +40,3 @@ export function decodeAuthNavigationDiagnostics(value: unknown): AuthNavigationD
   return { schemaVersion: 1, purpose: 'feishu', rejectedCount: value.rejectedCount,
     countSaturated: value.countSaturated, first, latest };
 }
-
-const schemeLabels: Record<AuthNavigationRejection['schemeClass'], string> = {
-  https: 'HTTPS', http: 'HTTP', about_blank: 'about:blank（仅分类，未放行）', about_other: '其他 about 类型',
-  data: 'data 类型', blob: 'blob 类型', file: '本地 file 类型', other: '其他协议类型',
-};
-const hostLabels: Record<AuthNavigationRejection['hostClass'], string> = {
-  open_feishu: '飞书开放平台（open.feishu.cn）', accounts_feishu: '飞书账号（accounts.feishu.cn）',
-  passport_feishu: '飞书通行证（passport.feishu.cn）', login_feishu: '飞书登录（login.feishu.cn）',
-  accounts_doubao: '统一账号（accounts.doubao.com）', other: '其他主机（仅摘要）', none: '未提供主机',
-};
-const reasonLabels: Record<AuthNavigationRejection['reason'], string> = {
-  scheme: '协议类型不符合当前导航规则', credentials: '地址带有用户信息部分',
-  port: '端口不符合当前导航规则', host: '主机不在当前精确导航规则范围',
-};
-
-export function describeAuthNavigationRejection(record: AuthNavigationRejection) {
-  return { scheme: schemeLabels[record.schemeClass], host: hostLabels[record.hostClass], reason: reasonLabels[record.reason],
-    hostDigestPrefix: record.hostClass === 'other' ? record.hostSha256?.slice(0, 12) : null };
-}

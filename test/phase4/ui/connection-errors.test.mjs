@@ -9,7 +9,6 @@ import { parse } from 'vue/compiler-sfc';
 import { mockIPC, clearMocks } from '@tauri-apps/api/mocks';
 import { componentScript } from './component-script-fixture.mjs';
 import { canCancelFeishuConnection } from '../../../client/external-state.ts';
-import * as authNavigationDiagnostics from '../../../client/auth-navigation-diagnostics.ts';
 
 const hook = registerHooks({ resolve(specifier, context, next) {
   try { return next(specifier, context); }
@@ -23,7 +22,7 @@ const render = Vue.compile(descriptor.template.content);
 const attemptId = '11111111-1111-4111-8111-111111111111';
 const anotherId = '22222222-2222-4222-8222-222222222222';
 const storageMessage = '无法安全保存本机数据，请检查存储权限。';
-const permissionMessage = '本次操作未获许可，或许可范围、期限、剩余额度不满足要求。';
+const permissionMessage = '操作受限，请检查授权范围、期限和余额。';
 const unknownMessage = '结果暂时无法确认，请先核对现有状态。';
 const privateMessage = '/Users/synthetic-owner/private/config.json token=synthetic-secret';
 const localRefusals = [
@@ -55,7 +54,7 @@ function fixture(t) {
   client.connectionOpen = true;
   const Modal = { props: ['open'], emits: ['update:open'], setup: (props, { slots }) => () => props.open ? Vue.h('div', { role: 'dialog' }, slots.default?.()) : null };
   const Icon = { setup: () => () => Vue.h('span') };
-  const component = componentScript(descriptor, { vue: Vue, 'vue-router': { useRouter: () => ({ push: async () => {} }) }, './Modal.vue': { default: Modal }, './Icon.vue': { default: Icon }, '../stores/client': { useClientStore: () => client }, '../external-state': { canCancelFeishuConnection }, '../auth-navigation-diagnostics': authNavigationDiagnostics });
+  const component = componentScript(descriptor, { vue: Vue, 'vue-router': { useRouter: () => ({ push: async () => {} }) }, './Modal.vue': { default: Modal }, './Icon.vue': { default: Icon }, '../stores/client': { useClientStore: () => client }, '../external-state': { canCancelFeishuConnection } });
   const ui = scope.run(() => component.setup({}, { expose() {} }));
   const html = () => renderToString(Vue.createSSRApp({ components: { Modal, Icon }, setup: () => ({ ...ui }), render }));
   t.after(() => { scope.stop(); client.dispose(); clearMocks(); if (previousWindow === undefined) delete globalThis.window; else globalThis.window = previousWindow; });

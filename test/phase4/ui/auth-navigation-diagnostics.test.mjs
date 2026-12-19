@@ -48,7 +48,7 @@ function fixture(t) {
   client.snapshot = structuredClone(initial); client.connectionOpen = true;
   const Modal = { props: ['open'], emits: ['update:open'], setup: (props, { slots }) => () => props.open ? Vue.h('div', slots.default?.()) : null };
   const Icon = { setup: () => () => Vue.h('span') };
-  const component = componentScript(descriptor, { vue: Vue, 'vue-router': { useRouter: () => ({ push: async () => {} }) }, './Modal.vue': { default: Modal }, './Icon.vue': { default: Icon }, '../stores/client': { useClientStore: () => client }, '../external-state': { canCancelFeishuConnection }, '../auth-navigation-diagnostics': diagnostics });
+  const component = componentScript(descriptor, { vue: Vue, 'vue-router': { useRouter: () => ({ push: async () => {} }) }, './Modal.vue': { default: Modal }, './Icon.vue': { default: Icon }, '../stores/client': { useClientStore: () => client }, '../external-state': { canCancelFeishuConnection } });
   const ui = scope.run(() => component.setup({}, { expose() {} }));
   const root = node('root');
   const renderer = Vue.createRenderer({
@@ -65,9 +65,9 @@ function fixture(t) {
   });
   const app = renderer.createApp({ components: { Modal, Icon }, setup: () => ({ ...ui }), render });
   app.config.warnHandler = message => warnings.push(message); app.mount(root);
-  const button = () => descendants(root).find(target => target.kind === 'button' && text(target) === '查看本机诊断');
+  const button = label => descendants(root).find(target => target.kind === 'button' && text(target) === label);
   t.after(() => { app.unmount(); scope.stop(); client.dispose(); clearMocks(); if (oldWindow === undefined) delete globalThis.window; else globalThis.window = oldWindow; assert.deepEqual(warnings, []); });
-  return { client, ui, port, calls, scope, initial, text: () => text(root), button, click: () => button().props.onClick() };
+  return { client, ui, port, calls, initial, text: () => text(root), button };
 }
 
 test('decoder accepts only bounded native records and returns fresh data with explicit frame-unavailable semantics', () => {
@@ -97,84 +97,112 @@ test('decoder rejects unknown schema, raw fields, inconsistent counts, host dige
   assert.equal(diagnostics.decodeAuthNavigationDiagnostics(getter), null, 'accessors are rejected before reading values');
 });
 
-test('actual diagnostic button alone sends one empty read without CAS, initialization, polling or connection side effects', async t => {
-  const f = fixture(t), before = JSON.stringify(f.client.snapshot);
-  assert.ok(f.text().includes('授权窗口诊断')); assert.deepEqual(f.calls, []);
-  f.ui.onDiagnosticsToggle({ currentTarget: { open: true } }); await Vue.nextTick(); assert.deepEqual(f.calls, []);
-  f.port.respond = async () => ({ ok: true, data: data() }); await f.click(); await Vue.nextTick();
-  assert.equal(f.calls.length, 1); assert.equal(f.calls[0].method, 'connection.authDiagnostics'); assert.deepEqual(f.calls[0].params, {});
-  assert.equal(Object.hasOwn(f.calls[0], 'expectedRevision'), false); assert.equal(JSON.stringify(f.client.snapshot), before);
-  assert.ok(f.text().includes('首次拒绝')); assert.ok(f.text().includes('最近拒绝')); assert.ok(f.text().includes('当前接口不提供页面层级信息'));
-  assert.ok(f.text().includes(hash.slice(0, 12))); assert.ok(!f.text().includes(hash)); assert.ok(f.text().includes('不能作为放行依据'));
-  assert.ok(f.text().includes('退出应用后记录即丢弃')); assert.equal(f.client.busy, false);
-});
-
-test('a later explicit read immediately clears prior output and supersedes an older success or error', async t => {
-  const f = fixture(t); f.port.respond = async () => ({ ok: true, data: data() }); await f.click();
-  let first, second; f.port.respond = () => new Promise(resolve => { if (!first) first = resolve; else second = resolve; });
-  const old = f.click(); assert.equal(f.ui.authDiagnostics.value, null);
-  const newer = f.click(); assert.equal(f.calls.length, 3);
-  second({ ok: true, data: empty() }); await newer;
-  first({ ok: false, error: { kind: 'auth', message: secret } }); await old; await Vue.nextTick();
-  assert.equal(f.ui.authDiagnostics.value.rejectedCount, 0); assert.equal(f.client.error, null); assert.equal(f.ui.diagnosticsError.value, null);
-  assert.equal(f.client.busy, false); assert.ok(!f.text().includes(secret));
-});
-
-test('connection context, folding, close state and scope disposal clear immediately and invalidate late replies without another read', async t => {
+test('the connection dialog never offers storage details or diagnostic reads across profile changes and reopen', async t => {
   const f = fixture(t);
-  for (const patch of [{ attemptId: anotherId }, { sessionId: attemptId }, { accountAlias: 'different-synthetic-account' },
-    { profile: 'reconnect-required' }, { independentStorageAccepted: false }, { configState: 'ready' },
-    { oauthState: 'expired' }, { identityState: 'awaiting_confirmation' }]) {
-    f.client.snapshot = structuredClone(f.initial); let finish;
-    f.port.respond = () => new Promise(resolve => { finish = resolve; }); const pending = f.click();
-    f.client.snapshot = { ...f.client.snapshot, connection: { ...f.client.snapshot.connection, ...patch } };
-    assert.equal(f.ui.authDiagnostics.value, null); assert.equal(f.ui.diagnosticsLoading.value, false);
-    finish({ ok: true, data: data() }); await pending; assert.equal(f.ui.authDiagnostics.value, null);
+  for (const patch of [
+    { independentStorageAccepted: false, configState: 'missing' },
+    { oauthState: 'cancelled' }, { oauthState: 'waiting_browser' },
+    { configState: 'ready', identityState: 'verified', oauthState: 'complete' },
+    { profile: 'reconnect-required', independentStorageAccepted: false },
+  ]) {
+    f.client.connectionOpen = false;
+    await Vue.nextTick();
+    f.client.snapshot = { ...f.initial, connection: { ...f.initial.connection, ...patch } };
+    f.client.connectionOpen = true;
+    await Vue.nextTick();
+    assert.match(f.text(), /准备连接/);
+    assert.doesNotMatch(f.text(), /存储与权限|授权窗口诊断|查看本机诊断|首次拒绝|最近拒绝/);
+    assert.deepEqual(f.calls, []);
   }
-  f.client.snapshot = structuredClone(f.initial);
-  for (const change of [() => { f.client.connectionOpen = false; }, () => { f.client.nativeAvailable = false; },
-    () => { f.client.snapshot = { ...f.client.snapshot, runtime: { ...f.client.snapshot.runtime, externalProfile: { profile: 'vesivo-owned-v1', state: 'blocked' } } }; },
-    () => f.ui.onDiagnosticsToggle({ currentTarget: { open: false } }), () => f.scope.stop()]) {
-    f.client.connectionOpen = true; f.client.nativeAvailable = true; f.client.snapshot = structuredClone(f.initial); await Vue.nextTick(); let finish;
-    f.port.respond = () => new Promise(resolve => { finish = resolve; }); const pending = f.click(); change();
-    assert.equal(f.ui.diagnosticsLoading.value, false); finish({ ok: true, data: data() }); await pending;
-    assert.equal(f.ui.authDiagnostics.value, null);
-  }
-  assert.ok(f.calls.every(call => call.method === 'connection.authDiagnostics'));
 });
 
-test('close intent invalidates diagnostics before existing local cancel completes, without changing that cancellation', async t => {
-  const f = fixture(t); f.client.snapshot = { ...f.client.snapshot, connection: { ...f.client.snapshot.connection, oauthState: 'waiting_browser' } };
-  let finishRead, finishCancel;
-  f.port.respond = request => new Promise(resolve => { if (request.method === 'connection.authDiagnostics') finishRead = resolve; else { assert.equal(request.method, 'connection.cancel'); finishCancel = resolve; } });
-  const pending = f.click(), closing = f.ui.close(false);
-  assert.equal(f.ui.diagnosticsLoading.value, false); assert.equal(f.ui.authDiagnostics.value, null);
-  finishRead({ ok: true, data: data() }); await pending; assert.equal(f.ui.authDiagnostics.value, null);
-  finishCancel({ ok: true, data: null }); await closing;
-  assert.equal(f.client.connectionOpen, false); assert.deepEqual(f.calls.map(call => call.method), ['connection.authDiagnostics', 'connection.cancel']);
-  assert.deepEqual(f.calls[1].params, {}); assert.equal(f.calls[1].expectedRevision, 7);
+test('preparation still requires explicit consent and sends only the approved request', async t => {
+  const f = fixture(t);
+  f.client.snapshot = { ...f.initial, connection: { ...f.initial.connection, independentStorageAccepted: false, configState: 'missing' } };
+  await Vue.nextTick();
+  const prepare = () => f.button('准备独立连接环境');
+  assert.match(f.text(), /允许 Vesivo 独立保存飞书配置和凭据/);
+  assert.equal(prepare().props.disabled, true);
+  await f.ui.prepare();
+  assert.deepEqual(f.calls, []);
+  f.ui.consent.value = true;
+  await Vue.nextTick();
+  assert.equal(prepare().props.disabled, false);
+  f.port.respond = async () => ({ ok: true, data: { status: 'prepared' } });
+  await prepare().props.onClick();
+  assert.equal(f.ui.consent.value, false);
+  assert.deepEqual(f.calls.map(({ method, params, expectedRevision }) => ({ method, params, expectedRevision })), [
+    { method: 'connection.prepare', params: { acceptIndependentStorage: true }, expectedRevision: 7 },
+  ]);
+});
+
+test('closing a pending authorization sends just the original local cancellation', async t => {
+  const f = fixture(t);
+  f.client.snapshot = { ...f.initial, connection: { ...f.initial.connection, oauthState: 'waiting_browser' } };
+  let finishCancel;
+  f.port.respond = () => new Promise(resolve => { finishCancel = resolve; });
+  const closing = f.ui.close(false);
+  assert.equal(f.client.connectionOpen, true);
+  finishCancel({ ok: true, data: null });
+  await closing;
+  assert.equal(f.client.connectionOpen, false);
+  assert.deepEqual(f.calls.map(call => call.method), ['connection.cancel']);
+  assert.deepEqual(f.calls[0].params, {});
+  assert.equal(f.calls[0].expectedRevision, 7);
+});
+
+test('an explicit internal diagnostic read remains read-only and its result is never rendered', async t => {
+  const f = fixture(t), before = JSON.stringify(f.client.snapshot);
+  const record = rejection({ schemeClass: 'about_blank', hostClass: 'none', hostSha256: null, reason: 'scheme' });
+  for (const value of [empty(), data(), data({ rejectedCount: 65535, countSaturated: true, first: record, latest: record })]) {
+    f.port.respond = async () => ({ ok: true, data: value });
+    assert.deepEqual(await f.client.call('connection.authDiagnostics', {}), value);
+    await Vue.nextTick();
+    assert.doesNotMatch(f.text(), /授权窗口诊断|查看本机诊断|暂无跳转拒绝记录|计数已达上限/);
+    assert.ok(!f.text().includes(hash.slice(0, 12)));
+  }
+  assert.equal(f.calls.length, 3);
+  for (const call of f.calls) {
+    assert.equal(call.method, 'connection.authDiagnostics');
+    assert.deepEqual(call.params, {});
+    assert.equal(Object.hasOwn(call, 'expectedRevision'), false);
+  }
+  assert.equal(JSON.stringify(f.client.snapshot), before);
+  assert.equal(f.client.busy, false);
+});
+
+test('outdated internal diagnostic replies cannot update an open or closed dialog', async t => {
+  const f = fixture(t);
+  for (const response of [{ ok: true, data: data() }, { ok: false, error: { kind: 'auth', message: secret } }]) {
+    let finish;
+    f.port.respond = () => new Promise(resolve => { finish = resolve; });
+    f.client.connectionOpen = true;
+    const pending = f.client.call('connection.authDiagnostics', {}, { isCurrent: () => f.client.connectionOpen });
+    await f.ui.close(false);
+    finish(response);
+    assert.equal(await pending, undefined);
+    f.client.connectionOpen = true;
+    await Vue.nextTick();
+    assert.equal(f.client.error, null);
+    assert.equal(f.client.busy, false);
+    assert.ok(!f.text().includes(secret) && !f.text().includes(hash.slice(0, 12)));
+  }
+  assert.deepEqual(f.calls.map(call => call.method), ['connection.authDiagnostics', 'connection.authDiagnostics']);
 });
 
 test('invalid or failed diagnostic replies never populate a snapshot, leak raw data or cause conflict refresh/retry', async t => {
   const f = fixture(t), before = JSON.stringify(f.client.snapshot);
   const injected = { ...structuredClone(f.initial), revision: 999, connection: { ...f.initial.connection, accountAlias: secret } };
   for (const invalid of [secret, { ...data(), error: secret }, injected, { snapshot: injected }]) {
-    f.port.respond = async () => ({ ok: true, data: invalid }); await f.click(); await Vue.nextTick();
-    assert.equal(f.ui.authDiagnostics.value, null); assert.ok(f.ui.diagnosticsError.value.includes('未取得'));
-    assert.equal(JSON.stringify(f.client.snapshot), before); assert.ok(!f.text().includes('synthetic-private-code'));
+    f.port.respond = async () => ({ ok: true, data: invalid });
+    assert.equal(await f.client.call('connection.authDiagnostics', {}), undefined);
+    assert.equal(JSON.stringify(f.client.snapshot), before);
+    assert.ok(!f.text().includes('synthetic-private-code'));
   }
-  f.port.respond = async () => ({ ok: false, error: { kind: 'conflict', message: secret } }); await f.click();
-  assert.ok(f.calls.every(call => call.method === 'connection.authDiagnostics')); assert.ok(!f.client.error.includes(secret));
+  f.port.respond = async () => ({ ok: false, error: { kind: 'conflict', message: secret } });
+  assert.equal(await f.client.call('connection.authDiagnostics', {}), undefined);
+  assert.equal(f.calls.length, 5);
+  assert.ok(f.calls.every(call => call.method === 'connection.authDiagnostics'));
+  assert.ok(!f.client.error.includes(secret));
   assert.equal(JSON.stringify(f.client.snapshot), before);
-});
-
-test('empty and saturated records stay distinct from login success; unavailable or closed UI makes no call', async t => {
-  const f = fixture(t); await f.click(); await Vue.nextTick();
-  assert.ok(f.text().includes('这不表示连接完成或登录成功')); assert.equal(f.ui.authDiagnostics.value.rejectedCount, 0);
-  const record = rejection({ schemeClass: 'about_blank', hostClass: 'none', hostSha256: null, reason: 'scheme' });
-  f.port.respond = async () => ({ ok: true, data: data({ rejectedCount: 65535, countSaturated: true, first: record, latest: record }) });
-  await f.click(); await Vue.nextTick(); assert.ok(f.text().includes('计数已达上限')); assert.ok(f.text().includes('about:blank（仅分类，未放行）'));
-  const count = f.calls.length; f.client.connectionOpen = false; await f.ui.readAuthDiagnostics();
-  f.client.connectionOpen = true; f.client.nativeAvailable = false; await Vue.nextTick();
-  assert.equal(f.button().props.disabled, true); await f.ui.readAuthDiagnostics(); assert.equal(f.calls.length, count);
 });
