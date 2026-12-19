@@ -1,0 +1,40 @@
+{
+  "schemaVersion": 1,
+  "phase": 4,
+  "scopeId": "phase4-self-signed-20261125",
+  "status": "passed",
+  "actual": true,
+  "simulated": false,
+  "version": "1.0.0",
+  "buildNumber": "23",
+  "sourceCommit": "05b75c729ecb4d08ebafef2fa5536b05d5e9f99b",
+  "sourceTree": "bfa3307539687aeb943ad6abaa94f00732e2dde5",
+  "nativeSha256": "66dca3f203f97bc1c3a50886255cfa7d392b8a5b6c5c27e09db34878035c6d29",
+  "manifestSha256": "b4e450d25e2f50d435868f7d6ea3ee4ae942b8454640ebbeff915c1a332b4d84",
+  "dmgSha256": "31f4216c16975288d2f19f8eef2754440f884f3ed773df3d2c50e961bf5f85e8",
+  "caseId": "code_signing",
+  "sources": [
+    "real_code_signing"
+  ],
+  "signing": {
+    "kind": "self-signed",
+    "subject": "Vesivo Code Signing",
+    "certificateSha256": "52d05880a379f30004fbc4de8e263a4985175d5cbff61aadb29d9e637313687a",
+    "certificateSha1": "1792602f2178cc07189c060407dca3cfde703e79"
+  },
+  "producerArtifact": {
+    "path": ".local/phase4-self-signed/candidate-24/artifact.json",
+    "sha256": "b4b1084e87df749d56de10a3def0bbd9a0c0268957977db7f4f23ddfd823930e"
+  },
+  "independentPackagingReview": {
+    "path": ".local/build23-artifact-review/review.json",
+    "sha256": "588af0a901452417643785dc82e98340d49e19f20e08eed8c49150d66478d7a1"
+  },
+  "strictAppNodeCliAndDmgPassed": true,
+  "postTemporaryKeychainCleanupVerified": true,
+  "defaultKeychainChanged": false,
+  "trustSettingsChanged": false,
+  "notarized": false,
+  "appleSubmissions": 0,
+  "scope": "Real immutable23 code signature verification only; not default trust or complete release acceptance."
+}

@@ -1,0 +1,73 @@
+{
+  "schemaVersion": 1,
+  "kind": "offline_component_source_fix_not_runtime_acceptance",
+  "status": "fixed_and_non_author_reviewed",
+  "originalSourceCommit": "5a6e2b8ff6c62c1976dcf779f5e9c724d1a1444f",
+  "authorSourceCommit": "7cfa1660c3ac9d2474fd952da332293c2edf1890",
+  "rootCherryPick": "e40fdba",
+  "sources": [
+    {
+      "path": "client/pages/ConversationsPage.vue",
+      "sha256": "fab58135271e8437daee08ad997d3096d31b1673656a4d4500f8b469c0132a4d"
+    },
+    {
+      "path": "test/phase4/ui/follow-expiry-draft.test.mjs",
+      "sha256": "f873529d80befdcf73d9fab57d512045a6010ea30e06c403f37db4117fcf6964"
+    }
+  ],
+  "document": {
+    "path": "docs/phase4/follow-expiry-commit-source-status.md",
+    "sha256": "db5a28481606a6ff80fb3c4faf2c21414090b7c592b8440e182623c95c1d2d5d"
+  },
+  "authorReceipt": {
+    "path": ".local/phase4-expiry-commit-fix/receipt.json",
+    "sha256": "3fa3bf723f52b19cbab669076629744fa74cf2b9f862422a30a63b00b0dde291"
+  },
+  "nonAuthorReview": {
+    "path": "evidence/phase4/upgrade/build16-follow-expiry-commit-review.json",
+    "sha256": "08a85a4221f5f94a9dca60f29e88f0e22397cd3ea6909f787940d6a5dff25041"
+  },
+  "privateReview": {
+    "path": ".local/phase4-build16-expiry-commit-review/review.json",
+    "sha256": "dcdffe1102d29a75a8f9f3963eac34eb658347fcbdc79a64b3b6ba79fc15aa0f"
+  },
+  "logs": [
+    {
+      "path": ".local/phase4-expiry-commit-fix/first-red.log",
+      "sha256": "e9f542f38ff3cf78147e37e5d57bc36f16598214e61fd5b96e379cb770d3ee3e"
+    },
+    {
+      "path": ".local/phase4-expiry-commit-fix/first-green.log",
+      "sha256": "f6474692d330cf7b367159e781219c6a4050d70bcbad063018a82742ed71101b"
+    },
+    {
+      "path": ".local/phase4-expiry-commit-fix/typecheck.log",
+      "sha256": "a92c6c501ddbf338cda1570e5f8546c19a8a484edf0892e96c4510a9eec0e10e"
+    }
+  ],
+  "fixture": "Actual ConversationsPage SFC setup+compiled template, Vue native v-model directive and Pinia/client IPC handling with a substituted in-memory DOM host, presentation Toggle and synthetic IPC snapshots. No WebKit/browser/Native service.",
+  "firstRed": {
+    "targets": 1,
+    "passed": 0,
+    "failed": 1,
+    "overlapsFinal": true
+  },
+  "final": {
+    "uniqueTargets": 11,
+    "newTargets": 5,
+    "existingTargets": 6,
+    "passed": 11,
+    "failed": 0,
+    "typecheckExitCode": 0
+  },
+  "reviewerOrRootTestsRerun": 0,
+  "actualWebKitEventSequenceKnown": false,
+  "actualBuild16NullCauseProven": false,
+  "pauseStillUsesStoredExpiry": true,
+  "nullableEmptyPreserved": true,
+  "badInputRefusesSave": true,
+  "backendOrScopeGuardsRelaxed": false,
+  "installedArtifactChanged": false,
+  "actualApiAcceptancePassed": false,
+  "newRealScopeAuthorizedByThisFix": false
+}

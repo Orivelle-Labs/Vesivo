@@ -1,0 +1,38 @@
+{
+  "schemaVersion": 1,
+  "phase": 4,
+  "scopeId": "phase4-self-signed-20261125",
+  "caseId": "code_signing",
+  "status": "passed",
+  "actual": true,
+  "simulated": false,
+  "sources": [
+    "real_code_signing"
+  ],
+  "version": "1.0.0",
+  "buildNumber": "21",
+  "sourceCommit": "fba892bd43ae7f09fee5f1249af45ad1e2ab1c86",
+  "sourceTree": "61179e4f3f1370dec27b0eca72d4df882ae01891",
+  "nativeSha256": "455b6dfaea93220f4cca2274c2410f070183fcb8b04ac5a109465667ed74517f",
+  "manifestSha256": "658bb5ad57bd9ef59f16d0f607b8d7c3cb49f0accc683bf3a2d508ea555da70b",
+  "dmgSha256": "a6214311291eaee959e786b288b927d5c82985dcefa09f0aaadc37b478b5baa6",
+  "signing": {
+    "kind": "self-signed",
+    "subject": "Vesivo Code Signing",
+    "certificateSha256": "52d05880a379f30004fbc4de8e263a4985175d5cbff61aadb29d9e637313687a",
+    "certificateSha1": "1792602f2178cc07189c060407dca3cfde703e79"
+  },
+  "artifact": {
+    "path": ".local/phase4-self-signed/candidate-22/artifact.json",
+    "sha256": "8fa062aeeae48093d92c79af85e52909b8f74fae0d694fda250bc5fc0bf9554e"
+  },
+  "independentPackageReview": {
+    "path": "evidence/phase4/native/build21-independent-static.json",
+    "sha256": "95b9622df4a21f792d97554a88d61f9407de1899f5a3331fdae1085f49cb2176"
+  },
+  "observed": "Producer signed App/Node/CLI/DMG; unchanged strict verification after temporary keychain cleanup passed. Independent strict four-target public certificate/purpose/entitlements verification passed outside the tool sandbox.",
+  "producerAttribution": "Root saved31-step run; A did not repeat mounting or bundle execution.",
+  "notarized": false,
+  "installed": false,
+  "publiclyReleased": false
+}

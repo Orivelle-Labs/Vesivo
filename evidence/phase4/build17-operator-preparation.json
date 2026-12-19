@@ -1,0 +1,127 @@
+{
+  "schemaVersion": 1,
+  "kind": "build17_operator_preparation_not_runtime_acceptance",
+  "status": "operator_ready_owner_approval_pending",
+  "sourceCommit": "f238a07007678e2a8a749c33eb98274025daa93e",
+  "buildNumber": "17",
+  "installedBuildNumberAtLastClosedRun": "16",
+  "references": {
+    "plan": {
+      "path": "docs/phase4/build17-next-real-acceptance-plan.md",
+      "sha256": "41bdeb766e4104c0ec642d4fcbc6d077c7c1e2da558e12d31d0a53521e86b5ab"
+    },
+    "manifest": {
+      "path": ".local/build17-api-helper-author/v2/source-manifest.json",
+      "sha256": "d8fa691f3a10e2d61037dcd3d837859cb306567001dbe1e0d6424a1effde41c0"
+    },
+    "authorReceipt": {
+      "path": ".local/build17-api-helper-author/v2/receipt.json",
+      "sha256": "10ffa233ddf70d05a0f8cac6d38da39a93715f48bc69961cfb6533c7cf0d3741"
+    },
+    "rootCopies": {
+      "path": ".local/build17-api-helper-author/v2/root-copy-verification.json",
+      "sha256": "5dc8c15e38af71d5f2813ae762e036b02150ed7144fc3af105c8286861b4eaef"
+    },
+    "privateReview": {
+      "path": ".local/build17-operator-delta-review/review.json",
+      "sha256": "5e87fa0bc944e3838a7b75d92d0143d6dbf21be0608d75f8cd7c30fd9a341b27"
+    },
+    "deltaReview": {
+      "path": "evidence/phase4/native/build17-operator-delta-review.json",
+      "sha256": "c61131a8d08d6312a1d6335a7fbff378536d8b8189ba446523fe7e1e1253ec27"
+    },
+    "artifactReview": {
+      "path": "evidence/phase4/native/build17-artifact-independent-review.json",
+      "sha256": "beed11e32cb54e31a1b4583ca2dc7c260841c959fa5aad2b3cd5bb62e3c6f48e"
+    },
+    "candidateMappingReview": {
+      "path": "evidence/phase4/ui/build17-candidate-public-review.json",
+      "sha256": "c00266f7bbb51c2df2ab3dd70053edc7a8a6bf3665b42c112ad34d983bde2049"
+    },
+    "reviewedArtifactBinding": {
+      "path": ".local/phase4-acceptance/build17-reviewed-artifact-binding.json",
+      "sha256": "831642c82733780d3a9effaf493e397f47948e0247047e8b37369a4808318db1"
+    },
+    "unapprovedProposal": {
+      "path": ".local/phase4-acceptance/build17-proposed-scope.json",
+      "sha256": "88734a45685235bfed914f0a4ada7b51ae605190e36b575145e23b39d5a58505"
+    },
+    "closedBuild16Result": {
+      "path": "evidence/phase4/build16-api-real-result.json",
+      "sha256": "7b4f35776730cee435a82cc732223b1276db06f97f98a61aeb843004fbcd3137"
+    }
+  },
+  "sourceAndValidation": {
+    "author": "B",
+    "sourceFiles": 11,
+    "changedFromV1": 4,
+    "unchangedFromV1": 7,
+    "v1UniqueSyntheticTargets": 10,
+    "v1SingleTenOfTenRun": false,
+    "firstModuleLinkFailureBeforeBehaviorBodyRetained": true,
+    "v2AffectedSyntaxPassed": 4,
+    "v2AffectedExistingTargetsPassed": 2,
+    "v2NewUniqueTargets": 0,
+    "oldSuiteRepeated": false,
+    "rootMetadataAndLogCopies": 6,
+    "rootFrozenSourceCopies": 11,
+    "rootReviewCopies": 2,
+    "rootTestsOrOperatorsRerun": 0
+  },
+  "nonAuthorReview": {
+    "reviewer": "A",
+    "scope": "B new build17 delta from A old16 templates only",
+    "originalFindings": 3,
+    "closedInV2": 3,
+    "blockingOpen": 0,
+    "ownOldHelpersOrNativeIndependentlyReviewed": false,
+    "actualExecutionReviewed": false
+  },
+  "actualScopeState": {
+    "build16ScopeConsumedAndClosed": true,
+    "build17OwnerApproved": false,
+    "build17Installations": 0,
+    "build17AppLaunches": 0,
+    "build17SavedRestores": 0,
+    "build17Identities": 0,
+    "build17MessageWindows": 0,
+    "build17ModelRounds": 0,
+    "build17Tools": 0,
+    "build17CodexActions": 0,
+    "build17ExternalWrites": 0,
+    "cumulativeModels": 5,
+    "approvedGlobalModelCeiling": 14,
+    "unknownFrozenTokens": 57833,
+    "tokenStopThreshold": 81920,
+    "usedLogicalFeishuFlows": 13,
+    "currentLogicalFeishuFlowCeiling": 13,
+    "usedLogicalIdentities": 23,
+    "currentLogicalIdentityCeiling": 24,
+    "currentSavedTasks": 6,
+    "currentSavedGrants": 10
+  },
+  "requestedIncrement": {
+    "installations": 1,
+    "appLaunches": 1,
+    "existingFeishuRestores": 1,
+    "oauth": 0,
+    "logicalFeishuFlowCeiling": 14,
+    "identities": 2,
+    "logicalIdentityCeiling": 25,
+    "messageWindows": 1,
+    "pages": 1,
+    "messagesMaximum": 1,
+    "apiRounds": 2,
+    "memorySearch": 1,
+    "globalModelCeilingIncrease": false,
+    "codexActions": 0,
+    "externalWrites": 0
+  },
+  "limitsOfEvidence": {
+    "realWebKitEventCausalityProven": false,
+    "build17InstallationOrApiProven": false,
+    "candidateMappingReviewRetainsSavedCutoff": true,
+    "completeGoalAchieved": false,
+    "mainOrPublicReleaseAuthorized": false
+  }
+}

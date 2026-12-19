@@ -1,0 +1,142 @@
+{
+  "schemaVersion": 1,
+  "kind": "closed_http_rejection_metadata_source_delta",
+  "status": "signed_build19_sealed_and_independently_reviewed_not_installed",
+  "candidateBuildNumber": "19",
+  "installedBuildNumber": "18",
+  "nativeAuthorCommit": "4f1bb6d1803b46ddfb076365472751390b93a135",
+  "nodeAuthorCommit": "b4e02f0b316fc086f18c4018661959c5797acdd4",
+  "nativeRootIntegration": "58aefc2df8479c9903e6171ccc30bdf069ad0bbd",
+  "nodeRootIntegration": "577cf64e14c7e422b0c21ce6a60b5017e661ef2c",
+  "contract": {
+    "channel": "private model_result error.httpDiagnostic",
+    "keys": [
+      "httpStatus",
+      "errorCode",
+      "parameter"
+    ],
+    "knownErrorCodes": 35,
+    "unknownCode": true,
+    "parameterCategories": 8,
+    "bodyLimitBytes": 8192,
+    "codeLimitBytes": 64,
+    "parameterLimitBytes": 96,
+    "additionalWaitLimitMs": 1000,
+    "originalAbsoluteDeadline": true,
+    "overLimitOrMalformedBodyBecomesUnknown": true,
+    "exactMessageKindAndStatusBinding": true,
+    "publicErrorReplyUnchanged": true,
+    "originalReasonAndDiagnosticCodeUnchanged": true,
+    "unknownUsageJsonOnlyAdditionalClosedMetadata": true,
+    "rawBodyMessageHeaderIdAndFreeformValuesNotPersisted": true,
+    "requestToolsPermissionBudgetCredentialReadAndRetrySemanticsUnchanged": true,
+    "cancellationAndConfigurationFencesRetained": true,
+    "nullCodeTreatedAsMissingSource": true,
+    "knownResponseCategoryDoesNotProveAuthenticationOrInference": true
+  },
+  "native": {
+    "author": "A",
+    "receipt": {
+      "path": ".local/http-rejection-detail-native/receipt.json",
+      "sha256": "ff1b4a15b6a24a1f78914926ccfcb467ffe5ce9e8b7cef0b87bf75ccca897df9"
+    },
+    "compileOnlyRuns": 2,
+    "reasonForSecondCompile": "Only final affected source/test byte changes before any behavioral target ran",
+    "newAggregateTargetsFirstPassed": 3,
+    "oldFiveTargetsRepeated": false,
+    "firstCompilerFailure": null,
+    "firstBehavioralFailure": null,
+    "preparationFailurePreserved": true,
+    "preparationFailureClass": "restore marker assertion before source write and tests",
+    "realKeychainAndRemoteCalls": 0
+  },
+  "node": {
+    "author": "B",
+    "receipt": {
+      "path": ".local/http-rejection-detail-node/author-receipt.json",
+      "sha256": "41b6f3a1fea9043f8c9e84e74a5d3d986394ae2b603a8a1f8cc4c84459740d86"
+    },
+    "newTargetsFirstPassed": 5,
+    "syntaxFilesPassed": 3,
+    "oldThirtyThreeTargetsRepeated": false,
+    "preparationFailurePreserved": true,
+    "preparationFailureClass": "metadata-only system git shim69; no license or host change",
+    "realCalls": 0
+  },
+  "independentSourceReview": {
+    "reviewer": "C",
+    "review": {
+      "path": ".local/http-rejection-detail-independent-review/review.json",
+      "sha256": "d4420bbe97a5d4be8490416b884e5e5005ac7f4b902651c8f8d450b05d0d1b51"
+    },
+    "materialIssuesOpen": 0,
+    "testsRepeatedByReviewer": 0,
+    "wholeGoalOrRealProviderAcceptance": false,
+    "nullCodeSemanticsCoveredByExistingFirstTarget": true
+  },
+  "rootRepeatedTargets": 0,
+  "signedPackagedInstalled": false,
+  "realModelAcceptance": false,
+  "previousActualFailure": {
+    "path": "evidence/phase4/build18-api-result.json",
+    "sha256": "d99607a26aceda95873518157e78db01815e76febff22fc4d638a30eedb67443"
+  },
+  "newPlan": {
+    "path": "docs/phase4/http-rejection-api-continuation-plan.md",
+    "status": "proposal_not_approved",
+    "requestedTokenThreshold": 131072,
+    "existingTokenThreshold": 98304,
+    "existingUnknownFrozen": 92642,
+    "requestedApiAllocation": 3,
+    "existingCumulativeModelCeiling": 14,
+    "requestsStarted": 0,
+    "sha256": "f2bd1d43966ad68a0bd67388f7e29ebb96bf5b35cee6c88173a21a0e0a80309d"
+  },
+  "fullGoalComplete": false,
+  "signedAndPackaged": true,
+  "installed": false,
+  "artifact": {
+    "buildNumber": "19",
+    "sourceCommit": "5ed389c41f266647860b8c0fa951c1db96844fa1",
+    "sourceTree": "95de8f43128962b4afb70d7be6ab5c7a68e72f37",
+    "nativeSha256": "9d72fb3b7b1082ad887066b593d18a2dcf939e00f91378c76712b25dfeedd4e8",
+    "manifestSha256": "e78354cc9f0796dd82d098f60acba13d3d0024b875fa56fa3ddfb6af2e944648",
+    "dmgSha256": "44830449dbbc1e1803c8a60609106dc4c99cb8938d0eb73a740d8b5bfe21e28e",
+    "receipt": {
+      "path": ".local/phase4-self-signed/candidate-20/artifact.json",
+      "sha256": "7846fe091e5a333fc14f3f3fe211b1c83c636129b07e823e344fe69ee5349d76"
+    },
+    "dmgPath": ".local/phase4-self-signed/candidate-20/Vesivo-1.0.0-build19-arm64-self-signed.dmg",
+    "strictVerificationAfterTemporaryKeychainCleanup": true,
+    "temporarySigningStateRestored": true,
+    "gatekeeperExit": 3,
+    "notarized": false,
+    "buildCompletion": {
+      "path": ".local/phase4-acceptance/build19-build-completion.json",
+      "sha256": "448f396225865a40ea86bc58e4d6bc14143a68bb27887e810c1f627ed70e2ccf"
+    },
+    "independentArtifactReview": {
+      "reviewer": "B",
+      "review": {
+        "path": ".local/build19-artifact-review/review.json",
+        "sha256": "0eef653f6fe48e444fc66d7648e471686afe9601d5eb1845602173c2dafe28f4"
+      },
+      "materialIssuesOpen": 0,
+      "rootPackagingBytesOnly": true,
+      "nodeImplementationNotSelfCertified": true,
+      "rootRuntimeMountAndKeychainCleanupAttributionRetained": true
+    }
+  },
+  "independentPlanBindingReview": {
+    "reviewer": "C",
+    "review": {
+      "path": ".local/build19-plan-binding-review/review.json",
+      "sha256": "9ffeb822dc5c3e3f347f955d1b1ac3c99a769590c7da5cd59255d8477a564aac"
+    },
+    "materialIssuesOpen": 0,
+    "planSha256": "f2bd1d43966ad68a0bd67388f7e29ebb96bf5b35cee6c88173a21a0e0a80309d",
+    "executionScopeUnchangedAfterSourceReview": true,
+    "postReviewChangesOnlyReferences": true,
+    "notAnApprovalOrRuntimeAcceptance": true
+  }
+}

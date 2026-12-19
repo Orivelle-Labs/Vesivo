@@ -1,0 +1,87 @@
+{
+  "schemaVersion": 1,
+  "status": "passed_limited_non_author_source_review",
+  "blockingFindings": 0,
+  "sourceCommit": "7cfa1660c3ac9d2474fd952da332293c2edf1890",
+  "sourceBase": "5a6e2b8ff6c62c1976dcf779f5e9c724d1a1444f",
+  "files": [
+    {
+      "path": "client/pages/ConversationsPage.vue",
+      "sha256": "fab58135271e8437daee08ad997d3096d31b1673656a4d4500f8b469c0132a4d"
+    },
+    {
+      "path": "test/phase4/ui/follow-expiry-draft.test.mjs",
+      "sha256": "f873529d80befdcf73d9fab57d512045a6010ea30e06c403f37db4117fcf6964"
+    }
+  ],
+  "originalPageSha256": "14bd0d0cb88e8b74d78a6cb763ad844a83706bbd6edb1b059e1ea01b2b45dc87",
+  "authorReceiptSha256": "3fa3bf723f52b19cbab669076629744fa74cf2b9f862422a30a63b00b0dde291",
+  "logs": {
+    "firstRed": {
+      "path": ".local/phase4-expiry-commit-fix/first-red.log",
+      "sha256": "e9f542f38ff3cf78147e37e5d57bc36f16598214e61fd5b96e379cb770d3ee3e"
+    },
+    "firstGreen": {
+      "path": ".local/phase4-expiry-commit-fix/first-green.log",
+      "sha256": "f6474692d330cf7b367159e781219c6a4050d70bcbad063018a82742ed71101b"
+    },
+    "typecheck": {
+      "path": ".local/phase4-expiry-commit-fix/typecheck.log",
+      "sha256": "a92c6c501ddbf338cda1570e5f8546c19a8a484edf0892e96c4510a9eec0e10e"
+    }
+  },
+  "scope": "Only two-file fixed delta, actual SFC fixture and three author logs; existing store contract read only to delimit unchanged reply/context handling",
+  "reviewed": {
+    "changeCapturesActualControl": true,
+    "updateAndSaveCaptureControlBoundary": true,
+    "pauseUsesStoredExpiryNotDraft": true,
+    "onlyExplicitSaveSubmitsDraft": true,
+    "badInputBlocksRequestAndClearsOldSuccess": true,
+    "validEmptyRemainsNull": true,
+    "noDefaultExpiryOrBackendRelaxation": true,
+    "saveConfirmationChecksChatAliasAndEditGeneration": true,
+    "failedSaveKeepsDraft": true,
+    "chatChangeResetsDraft": true,
+    "accountWatchClearsSelection": true,
+    "staleSnapshotGuardUnchanged": true,
+    "fixtureUsesActualSetupRenderVModelAndPinia": true,
+    "fixtureDoesNotAssignDraftRef": true,
+    "fixtureRestoresGlobalsAndMocks": true,
+    "noOtherProductionFilesChanged": true
+  },
+  "contextLimit": "chats.update is not in store accountBound alias guard; this unchanged behavior is not described as alias rejection. Component save-confirmation guards chat/alias/edit-generation, account watch clears selection, and acceptSnapshot retains its monotonic revision condition. Account-switch behavior here is source review, not a new executed test.",
+  "validation": {
+    "authorFinalUnique": 11,
+    "newUnique": 5,
+    "existingUnique": 6,
+    "firstRed": {
+      "passed": 0,
+      "failed": 1,
+      "overlapsFinal": true
+    },
+    "firstGreen": {
+      "passed": 11,
+      "failed": 0
+    },
+    "typecheckStatus": 0,
+    "reviewerTestsRun": 0,
+    "redNotAddedAsTwelfthTarget": true
+  },
+  "causality": {
+    "normalizedSavedExpiryMetadataSha256": "69952a117f7ff79fd24d238fbbfc226f51a7228c37d8aadb691856a8fbc303ab",
+    "metadataOnlyEstablishesStoredNullAndSeparateBoundedGrant": true,
+    "actualWebKitSequenceKnown": false,
+    "actualRunNullCauseProven": false,
+    "installedArtifactChangedByThisReview": false
+  },
+  "reviewerActions": {
+    "productEdits": 0,
+    "realGuiAppOrSystemActions": 0,
+    "sdkOrNetworkCalls": 0,
+    "keychainOrDatabaseReads": 0,
+    "liveProfileOrLedgerReads": 0,
+    "newRealPermissionOrRetryGranted": false
+  },
+  "reviewRole": "Non-author fixed UI delta source review; author synthetic evidence verified, not independent runtime acceptance",
+  "privateReviewSha256": "dcdffe1102d29a75a8f9f3963eac34eb658347fcbdc79a64b3b6ba79fc15aa0f"
+}

@@ -757,6 +757,9 @@ impl Worker {
                 } else if value.get("event").and_then(Value::as_str) == Some("model_cancel") {
                     if let Some(id) = value["callId"].as_str() {
                         worker.model.cancel_call(id);
+                        if let Some(diagnostic) = worker.model.api_local_diagnostic(id) {
+                            worker.model_diagnostic_reply(id, diagnostic);
+                        }
                     }
                 } else if value.get("event").and_then(Value::as_str) == Some("credential") {
                     if credentials_tx.try_send(value).is_err() {
@@ -957,9 +960,24 @@ impl Worker {
         let reply = match result {
             Ok(v) => v,
             Err(e) => {
-                json!({"callId":call_id,"ok":false,"error":{"kind":e.kind,"message":e.message}})
+                let mut reply =
+                    json!({"callId":call_id,"ok":false,"error":e.private_model_error()});
+                if let Some(diagnostic) = e.api_local_diagnostic {
+                    reply["apiLocalDiagnostic"] = json!(diagnostic);
+                }
+                reply
             }
         };
+        self.write_model_reply(reply);
+    }
+    fn model_diagnostic_reply(
+        &self,
+        call_id: &str,
+        diagnostic: crate::agent_model::ApiLocalDiagnostic,
+    ) {
+        self.write_model_reply(json!({"callId":call_id,"apiLocalDiagnostic":diagnostic}));
+    }
+    fn write_model_reply(&self, reply: Value) {
         let mut bytes = zeroize::Zeroizing::new(
             serde_json::to_vec(&json!({"nativeModelReply":reply})).unwrap_or_default(),
         );
@@ -1024,7 +1042,9 @@ impl Worker {
             // loss before delivering any result, and compare with the last value
             // actually injected into Node so an old call cannot republish a newer
             // configuration and cancel its newly started work.
-            if let Err(error) = worker.sync_model_metadata() {
+            if let Err(mut error) = worker.sync_model_metadata() {
+                error.api_local_diagnostic =
+                    result.as_ref().err().and_then(|e| e.api_local_diagnostic);
                 result = Err(error);
             }
             worker.model_jobs.fetch_sub(1, Ordering::SeqCst);
@@ -2046,6 +2066,191 @@ mod tests {
         fs::remove_dir_all(dir).unwrap();
     }
 
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn api_local_diagnostic_actual_jsonl_cancel_snapshot_arrives_before_vault_release() {
+        use crate::{
+            agent_model::{ApiLocalDiagnostic, ApiLocalStage, ApiTermination},
+            model::Vault,
+            protocol::ModelSave,
+        };
+        struct BlockingVault {
+            entered: Mutex<Option<mpsc::Sender<()>>>,
+            release: Mutex<mpsc::Receiver<()>>,
+        }
+        impl Vault for BlockingVault {
+            fn set(&self, _: &str, _: &[u8]) -> NativeResult<()> {
+                Ok(())
+            }
+            fn delete(&self, _: &str) -> NativeResult<()> {
+                Ok(())
+            }
+            fn get(&self, _: &str) -> NativeResult<Vec<u8>> {
+                if let Some(tx) = self.entered.lock().unwrap().take() {
+                    tx.send(()).unwrap();
+                }
+                self.release
+                    .lock()
+                    .unwrap()
+                    .recv_timeout(Duration::from_secs(5))
+                    .map_err(|_| NativeError::new("auth", "synthetic Vault wait ended"))?;
+                Ok(b"CANARY-valid-synthetic-key".to_vec())
+            }
+        }
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../.local/native-api-stage-jsonl")
+            .join(uuid::Uuid::new_v4().to_string());
+        fs::create_dir_all(&root).unwrap();
+        let root = fs::canonicalize(root).unwrap();
+        let resources = root.join("resources");
+        let data = root.join("data");
+        for path in [
+            resources.join("runtime"),
+            resources.join("cli"),
+            resources.join("worker/src/client"),
+            data.clone(),
+        ] {
+            fs::create_dir_all(path).unwrap();
+        }
+        fs::set_permissions(&data, fs::Permissions::from_mode(0o700)).unwrap();
+        let node = resources.join("runtime/node");
+        fs::copy(
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("resources/runtime/node"),
+            &node,
+        )
+        .unwrap();
+        let cli = resources.join("cli/lark-cli");
+        fs::write(&cli, b"synthetic CLI placeholder; never executed").unwrap();
+        for name in ["native-model.mjs", "schema.mjs"] {
+            fs::copy(
+                Path::new(env!("CARGO_MANIFEST_DIR"))
+                    .join("../src/client")
+                    .join(name),
+                resources.join("worker/src/client").join(name),
+            )
+            .unwrap();
+        }
+        let (entered_tx, entered_rx) = mpsc::channel();
+        let (release_tx, release_rx) = mpsc::channel();
+        let store = Arc::new(
+            ModelStore::open_with_vault(
+                &data.join("native.sqlite"),
+                Arc::new(BlockingVault {
+                    entered: Mutex::new(Some(entered_tx)),
+                    release: Mutex::new(release_rx),
+                }),
+            )
+            .unwrap(),
+        );
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        store
+            .save(ModelSave {
+                protocol: "openai-chat-completions".into(),
+                endpoint: format!("http://{}/v1", listener.local_addr().unwrap()),
+                model: "fixture-model".into(),
+                api_key: Some("fixture-key".into()),
+            })
+            .unwrap();
+        let mut request = model_fixture_request();
+        request.timeout_ms = 5000;
+        request.model_fingerprint = store.fingerprint().unwrap().unwrap();
+        let snapshot = model_fixture_snapshot(&request);
+        let fixture = resources.join("worker/src/client/worker.mjs");
+        let script=r#"import{createInterface}from'node:readline';
+import{NativeModel}from'./native-model.mjs';
+const snapshot=SNAPSHOT;const request=REQUEST;const replies=[],diagnostics=[],settled=[];let metadataChanges=0;
+const model=new NativeModel(event=>process.stdout.write(JSON.stringify(event)+'\n'));
+const abort=new AbortController();
+createInterface({input:process.stdin}).on('line',line=>{
+ const r=JSON.parse(line);
+ if(r.nativeModelReply){replies.push(r.nativeModelReply);model.receive(r.nativeModelReply);return;}
+ if(r.method==='native.modelChanged')metadataChanges++;
+ if(r.method==='start'){
+  process.stdout.write(JSON.stringify({event:'state',snapshot})+'\n');
+  model.complete(request,{signal:abort.signal,onLocalDiagnostic:value=>diagnostics.push(value)}).then(value=>settled.push(value));
+ }
+ if(r.method==='cancel')abort.abort();
+ if(r.method==='runtime.shutdown')model.close();
+ process.stdout.write(JSON.stringify({requestId:r.requestId,revision:1,ok:true,data:r.method==='probe'?{replies,diagnostics,settled,pending:model.pending.size,metadataChanges}:snapshot})+'\n');
+});"#.replace("SNAPSHOT",&snapshot.to_string()).replace("REQUEST",&serde_json::to_string(&request).unwrap());
+        fs::write(&fixture, script).unwrap();
+        let worker = Worker::start(
+            Assets {
+                node: node.clone(),
+                cli,
+                worker: fixture,
+            },
+            &data,
+            store.clone(),
+            Arc::new(|_| {}),
+        )
+        .unwrap();
+        worker.sync_model_metadata().unwrap();
+        let initial =
+            worker.internal("probe", json!({}), None).unwrap()["data"]["metadataChanges"].clone();
+        worker.internal("start", json!({}), None).unwrap();
+        let entered = entered_rx.recv_timeout(Duration::from_secs(2)).is_ok();
+        worker.internal("cancel", json!({}), None).unwrap();
+        let until = Instant::now() + Duration::from_secs(1);
+        let mut observed = json!({});
+        while Instant::now() < until {
+            observed = worker.internal("probe", json!({}), None).unwrap()["data"].clone();
+            if observed["replies"].as_array().is_some_and(|a| a.len() >= 2)
+                && observed["diagnostics"]
+                    .as_array()
+                    .is_some_and(|a| a.len() == 1)
+                && observed["settled"].as_array().is_some_and(|a| a.len() == 1)
+            {
+                break;
+            }
+            thread::sleep(Duration::from_millis(5));
+        }
+        let lease_held = store.api_credential_read_pending();
+        let _ = release_tx.send(());
+        let until = Instant::now() + Duration::from_secs(2);
+        while store.api_credential_read_pending() && Instant::now() < until {
+            thread::sleep(Duration::from_millis(1));
+        }
+        let lease_released = !store.api_credential_read_pending();
+        let stopped = worker.stop();
+        let expected = json!(ApiLocalDiagnostic {
+            stage: ApiLocalStage::VaultCall,
+            termination: ApiTermination::Stopped
+        });
+        let replies = observed["replies"].as_array().unwrap();
+        assert!(entered && lease_held && lease_released);
+        let diagnostic = replies
+            .iter()
+            .find(|r| r.get("ok").is_none())
+            .expect("cancel snapshot missing");
+        assert_eq!(diagnostic.as_object().unwrap().len(), 2);
+        assert_eq!(diagnostic["callId"], request.call_id);
+        assert_eq!(diagnostic["apiLocalDiagnostic"], expected);
+        let terminal = replies
+            .iter()
+            .find(|r| r["ok"] == false)
+            .expect("ordinary cancellation reply missing");
+        assert_eq!(terminal["error"]["kind"], "process");
+        assert_eq!(terminal["apiLocalDiagnostic"], expected);
+        assert_eq!(observed["diagnostics"], json!([expected]));
+        assert_eq!(observed["settled"][0]["error"]["kind"], "process");
+        assert_eq!(observed["pending"], 0);
+        assert_eq!(
+            observed["metadataChanges"], initial,
+            "diagnostic caused metadata update"
+        );
+        assert!(!observed.to_string().contains("CANARY"));
+        assert!(matches!(listener.accept(),Err(e) if e.kind()==std::io::ErrorKind::WouldBlock));
+        assert_eq!(worker.model_jobs.load(Ordering::SeqCst), 0);
+        stopped.unwrap();
+        println!(
+            "synthetic_api_local_jsonl real_native_model=true cancel_snapshot_two_keys=true before_vault_release=true callback_once=true completion_stays_process=true ordinary_reply=true no_metadata_change=true late_key_http=0 sdk_keychain=0"
+        );
+        drop(worker);
+        drop(store);
+        fs::remove_dir_all(root).unwrap();
+    }
     #[cfg(target_os = "macos")]
     #[test]
     fn actual_private_model_bridge_replies_before_blocked_vault_release() {

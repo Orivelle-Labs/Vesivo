@@ -1,0 +1,294 @@
+{
+  "schemaVersion": 1,
+  "kind": "closed_corrected_key_api_preparation_failure",
+  "status": "operator_sequence_failed_before_read_or_model",
+  "at": "2026-11-27T06:47:36.508Z",
+  "buildNumber": "17",
+  "sourceCommit": "f238a07007678e2a8a749c33eb98274025daa93e",
+  "nativeSha256": "193a10bfd7824d6ed5b31c74b1a9a50649dedeec4ef4c5d04f338d2b155329d9",
+  "plan": {
+    "path": "docs/phase4/build17-corrected-key-api-acceptance-plan.md",
+    "sha256": "ae5ba118220ff99b746bd0afc2ad27bf7eb90233b2a89b862ab7450e90aa1d70"
+  },
+  "ownerApproval": {
+    "path": ".local/phase4-acceptance/build17-corrected-key-api-owner-approval.json",
+    "sha256": "b4d4f5ed2913e77336680f9e218d8916e5ed26757e54c384820bd4697c672e3a"
+  },
+  "scopeClosed": true,
+  "noRetry": true,
+  "apiAcceptancePassed": false,
+  "correctedCredentialHttpAcceptance": "not_run",
+  "classification": "no_model_started",
+  "actual": {
+    "installations": 0,
+    "appLaunches": 1,
+    "savedRestores": 1,
+    "oauth": 0,
+    "identity": 1,
+    "readGrants": 1,
+    "windows": 0,
+    "pages": 0,
+    "messages": 0,
+    "unusedGrantNarrowings": 0,
+    "policySaves": 0,
+    "newTasks": 0,
+    "apiModelRounds": 0,
+    "memoryTools": 0,
+    "credentialSaves": 0,
+    "standaloneCredentialChecks": 0,
+    "codexActions": 0,
+    "externalWrites": 0
+  },
+  "finalTotals": {
+    "modelRounds": 6,
+    "globalModelCeiling": 14,
+    "unknownFrozen": 69408,
+    "reportedNewTokens": 0,
+    "newUnknownFrozen": 0,
+    "logicalFeishuFlows": 15,
+    "feishuFlowCeiling": 15,
+    "logicalIdentity": 26,
+    "identityCeiling": 27,
+    "logicalCredentialStages": 10,
+    "logicalCountsAreNotHttpCounts": true,
+    "unusedSlotsDoNotReopenScope": true
+  },
+  "cause": {
+    "classification": "local_operator_sequence",
+    "firstFailure": {
+      "category": "window_state",
+      "at": "2026-11-27T06:46:00.966Z"
+    },
+    "scopesSnapshotAt": "2026-11-27T06:46:00.844Z",
+    "grantEarliestAt": "2026-11-27T06:45:00.000Z",
+    "grantSavedAt": "2026-11-27T06:45:54.706Z",
+    "grantExpiresAt": "2026-11-27T07:09:00.000Z",
+    "ageAtSnapshotMs": 60844,
+    "ageAtFailureMs": 60966,
+    "oneMinuteLimitMs": 60000,
+    "expiryWasValid": true,
+    "derivedState": "needs_narrowing",
+    "attemptedPhase": "reserve-window",
+    "captureOmittedStateAndNextAction": true,
+    "rootDidNotReadBackBranchBeforeReservation": true,
+    "windowAndSecondIdentityReservationNotReached": true,
+    "notAnApiOrKeychainFailure": true,
+    "firstFailurePreserved": true
+  },
+  "preservation": {
+    "databases": 3,
+    "tables": 33,
+    "exactTables": 28,
+    "changedTables": [
+      "client/grants",
+      "client/permissions",
+      "client/requests",
+      "client/settings",
+      "client/usage"
+    ],
+    "nativeTablesExact": 7,
+    "historicalRowsPreserved": true,
+    "previousFailuresAndBackupsRetained": true,
+    "credentialAccountAndGenerationUnchanged": true,
+    "savedFutureFollowExpiryPreservedAfterUnpause": true,
+    "followExpiryAt": "2026-11-27T07:09:00.000Z",
+    "previousPolicyTokenLimit": 81920,
+    "newPolicySaved": false,
+    "approved98304ThresholdWasNotAppliedToPolicy": true
+  },
+  "closure": {
+    "globallyPaused": true,
+    "agentEnabled": false,
+    "controlledGroupPaused": true,
+    "allPoliciesAndTwelveGrantsRevoked": true,
+    "oldSevenTasksCancelled": true,
+    "normalQuitAt": "2026-11-27T06:47:07.928Z",
+    "ownProcessesAtQuit": 0,
+    "signalsSent": 0,
+    "primaryAppExitCodeKnown": false,
+    "postQuitAccessibilityQueried": false,
+    "appRunning": false,
+    "identityStateInSavedQuitSnapshot": "verified",
+    "oauthState": "complete",
+    "backupAt": "2026-11-27T06:47:36.425Z",
+    "backupEntries": 80,
+    "permissionTightenings": 6,
+    "linksPreservedWithoutFollowing": 2,
+    "byteTypePathAndLinkTargetsEqual": true,
+    "sourceUnchangedDuringCopy": true,
+    "backupDatabaseReopened": false,
+    "flowAndBackupWithinThirtyMinutes": true,
+    "osGuiAndColdCopyAttribution": "Root"
+  },
+  "independentSavedExecutionReview": {
+    "reviewer": "B",
+    "review": {
+      "path": ".local/build17-corrected-key-api-execution-review/review.json",
+      "sha256": "2c15831d7331f2ab7f85dc689d6945387504c2f6193c054ccf70219cf6786508"
+    },
+    "inputs": {
+      "path": ".local/build17-corrected-key-api-execution-review/inputs.json",
+      "sha256": "c4baf3e44391b86cf3a3ccb53b64412e9ab9dee54a34ff3716058b73250f18ce"
+    },
+    "firstCheckpoint": {
+      "path": ".local/build17-corrected-key-api-execution-review/first-review-checkpoint.json",
+      "sha256": "813d9dba5d31d9188290a3a57a930697f22e52dc8e368891e098a0f55c164610"
+    },
+    "materialInconsistencies": 0,
+    "savedRowComparisonRuns": 1,
+    "reviewerRealActions": 0,
+    "reviewerRevalidatedColdTree": false,
+    "inheritedAuthorTemplatesNotNewlyCertified": true
+  },
+  "refs": {
+    "prepared": {
+      "path": ".local/phase4-acceptance/owned-build17-corrected-key-api-real-01/prepared.json",
+      "sha256": "b48001cf4dfd542ef84871016a2b3920fd889bb0bad05f1c0718bbbe20963b8c"
+    },
+    "approval": {
+      "path": ".local/phase4-acceptance/owned-build17-corrected-key-api-real-01/owner-approval.json",
+      "sha256": "cc7675849b9dd982f8abacf0d3c1459041e4d51a49be5faac675d5175dc9a2f3"
+    },
+    "startup": {
+      "path": ".local/phase4-acceptance/owned-build17-corrected-key-api-real-01/startup-result.json",
+      "sha256": "d2289152734b726a0b7eecc1c0393c00aceb9ab58fc61d11f1446809cf3a2494"
+    },
+    "baseline": {
+      "path": ".local/phase4-acceptance/owned-build17-corrected-key-api-real-01/api-baseline.json",
+      "sha256": "dcbadf45f6a4860524bbd5a00b3a67cc57972f40fe76131c8a91cd31d627de08"
+    },
+    "restore": {
+      "path": ".local/phase4-acceptance/owned-build17-corrected-key-api-real-01/restore-result.json",
+      "sha256": "ae93ad4bd84ff4aa21778daa493f93172dd45add6c49c675fe7304f0f4c2c9b5"
+    },
+    "followDateSavedPaused": {
+      "path": ".local/phase4-acceptance/owned-build17-corrected-key-api-real-01/follow-date-saved.json",
+      "sha256": "a8841c442fcab1649bbb1203f093a26b0286a271a163650f76dcf503ce233bfc"
+    },
+    "followAfterUnpause": {
+      "path": ".local/phase4-acceptance/owned-build17-corrected-key-api-real-01/follow-result.json",
+      "sha256": "19b3ff14691c404ac1b9f1ad5fb3635109900432b6e8f4b8d1c5b477f59d87d4"
+    },
+    "scopesReady": {
+      "path": ".local/phase4-acceptance/owned-build17-corrected-key-api-real-01/scopes-ready.json",
+      "sha256": "7fc982cbd712f76a5bdeeeb2cd870b7ee2b27262a4211753d765bced94ccd879"
+    },
+    "diagnosis": {
+      "path": ".local/phase4-acceptance/owned-build17-corrected-key-api-real-01/root-window-state-diagnosis.json",
+      "sha256": "0f3867b0007783307e44ecef0514ebbe7c11abf0ef93de960351f557ee9f1a68"
+    },
+    "stopped": {
+      "path": ".local/phase4-acceptance/owned-build17-corrected-key-api-real-01/stopped-before-quit.json",
+      "sha256": "1c60b4187599c83bb8b4ef607029a8c72eef09a25a527c32350499b5a28cee52"
+    },
+    "quit": {
+      "path": ".local/phase4-acceptance/owned-build17-corrected-key-api-real-01/normal-quit.json",
+      "sha256": "d66275e0042197d06fc67bb67285018b1c16123ff72db3788ef2b82b32857bc9"
+    },
+    "afterQuit": {
+      "path": ".local/phase4-acceptance/owned-build17-corrected-key-api-real-01/after-normal-quit.json",
+      "sha256": "150c5ba68ebdc723d995cba70c7d8ef0ae193a9fedd393c639f13ddeb79b26e2"
+    },
+    "comparison": {
+      "path": ".local/phase4-acceptance/owned-build17-corrected-key-api-real-01/comparison.json",
+      "sha256": "970e27847e1656333a7929a55cb275e6bc8a49c40d208957f6910a88cb9b3988"
+    },
+    "backup": {
+      "path": ".local/phase4-acceptance/owned-build17-corrected-key-api-real-01/backup-result.json",
+      "sha256": "02b79b6310d5456826ae3dc50563ef073e0ba479f43c41dc0cbb9a11d4a92380"
+    },
+    "closure": {
+      "path": ".local/phase4-acceptance/owned-build17-corrected-key-api-real-01/closure.json",
+      "sha256": "e4fe33003a22010cb6179f29cfd98049c6ee9f34fc4a432ea40a16199f4ed42a"
+    },
+    "finalLedger": {
+      "path": ".local/phase4-acceptance/owned-build17-corrected-key-api-real-01/final-ledger-snapshot.json",
+      "sha256": "97d9bb5895653b7ecde6fd1061cc42edcdecbf928599e753f00866918b262566"
+    },
+    "frozenOps": {
+      "path": ".local/phase4-acceptance/owned-build17-corrected-key-api-real-01/build17-corrected-key-api-ops.mjs",
+      "sha256": "bb531499bb57d58c40070f27e5c3d1a29aae0398b507455796d30499fb128136"
+    },
+    "frozenContract": {
+      "path": ".local/phase4-acceptance/owned-build17-corrected-key-api-real-01/build17-corrected-key-api-contract.mjs",
+      "sha256": "a13e0510d73b670514d102fcd297e1479cf0717a68cf461de27fb3d613bb5b6e"
+    }
+  },
+  "completeGoalAchieved": false,
+  "newRealRetryProposed": false,
+  "newBuildNeededForOperatorFix": false,
+  "mainOrPublicReleaseAuthorized": false,
+  "offlineOperatorCorrection": {
+    "status": "candidate_fixed_offline_not_deployed_or_reauthorized",
+    "author": "A",
+    "sourceManifest": {
+      "path": ".local/build17-corrected-key-window-routing-fix/source-manifest.json",
+      "sha256": "21c6fcaf971725272dc3b66d019c135f60b4c5840e8e5418aad87e0d786b0234"
+    },
+    "authorReceipt": {
+      "path": ".local/build17-corrected-key-window-routing-fix/receipt.json",
+      "sha256": "d5c8a81e595566fdd7f5ab6ce4f58f3a96c5958c4a1fb45383d636165aec8eec"
+    },
+    "syntaxLog": {
+      "path": ".local/build17-corrected-key-window-routing-fix/syntax-first.log",
+      "sha256": "060ff0505856e874f88d0f9ae77f80b3e94cfb3b47e2695f31914750d749f2ca"
+    },
+    "targetLog": {
+      "path": ".local/build17-corrected-key-window-routing-fix/routing-first.log",
+      "sha256": "39779ce13808e08b5cc3d84b9716e0c7d0aad1119f6e33f4b90ca18212852456"
+    },
+    "changedSources": 3,
+    "unchangedFrozenSources": 6,
+    "oneNewAggregateTargetPassed": 1,
+    "affectedSyntaxFilesPassed": 3,
+    "previousSevenTargetsRerun": false,
+    "firstTestFailure": null,
+    "reserveWindowGuardByteUnchanged": true,
+    "existingContractOutsideNewFunctionByteUnchanged": true,
+    "sharedFunction": "scopeWindowRouting",
+    "captureStateAndOutputShareSameValidatedRoute": true,
+    "nextActions": [
+      "reserve-window",
+      "reserve-unused-grant-narrowing"
+    ],
+    "callerMustReadAndExplicitlySelectReturnedAction": true,
+    "automaticNarrowingOrReservation": false,
+    "productSourceOrInstalledAppChanged": false,
+    "liveAndFrozenClosedOperatorsChanged": false,
+    "closedScopeReopened": false,
+    "newRealCalls": 0,
+    "rootRepeatedAuthorTests": false
+  },
+  "publicMappingAndRoutingReview": {
+    "reviewer": "C",
+    "status": "passed_limited_source_delta_and_public_mapping_review",
+    "review": {
+      "path": ".local/build17-corrected-key-api-public-review/review.json",
+      "sha256": "ad347ccd97a33b6a14d48b172b4267a82b5309a1898b558eaa6a06c071a42aab"
+    },
+    "inputs": {
+      "path": ".local/build17-corrected-key-api-public-review/inputs.json",
+      "sha256": "c89656b527f81df7ee82c382d1ace23288f3c7d863f7cdbd94c0637f6a5376b6"
+    },
+    "reviewedPublicCutoff": {
+      "uncommittedStoppedWriteFiles": 3,
+      "documentSha256": "c9d898bd1f1d64ab43b7d0aba5c7b82a9e0aaf9120d875c744771b7bf0db00e0",
+      "resultSha256": "c2f965f934d34868b78783baaa22bbe8d4446567dacbd102401a486a99c7c95f",
+      "matrixSha256": "1c9cba3c7bafb990c9bd109323f2e5b2facc4bafbe9e5893e55557fb940cc5c4",
+      "notAProductOrUiSourceReview": true
+    },
+    "archivedReviewedResult": {
+      "path": ".local/build17-corrected-key-api-public-review/reviewed-result.json",
+      "sha256": "c2f965f934d34868b78783baaa22bbe8d4446567dacbd102401a486a99c7c95f"
+    },
+    "archivedReviewedMatrix": {
+      "path": ".local/build17-corrected-key-api-public-review/reviewed-matrix.json",
+      "sha256": "1c9cba3c7bafb990c9bd109323f2e5b2facc4bafbe9e5893e55557fb940cc5c4"
+    },
+    "materialIssuesOpen": 0,
+    "reviewerRealActions": 0,
+    "reviewerTestsOrOperatorsRun": 0,
+    "postReviewChanges": "Only this review reference metadata and corresponding matrix result-digest links; reviewed source and document unchanged",
+    "wholeModuleOrProductAcceptance": false
+  }
+}

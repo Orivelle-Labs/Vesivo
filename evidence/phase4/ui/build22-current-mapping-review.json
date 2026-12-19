@@ -1,0 +1,39 @@
+{
+  "schemaVersion": 1,
+  "phase": 4,
+  "scopeId": "phase4-self-signed-20261125",
+  "status": "limited_current_mapping_review_complete",
+  "reviewer": "C",
+  "projectionAuthor": "Root",
+  "reviewedCommits": [
+    "f12a2747a8faba146e878ba59408c423df48d449",
+    "041fbff401cbe58e89e4f698219161bc66011315"
+  ],
+  "review": {
+    "path": ".local/build22-root-current-mapping-review/review.json",
+    "sha256": "738b500902da44b37d456a821eb37ce5e2063d6f1e352d9f3dbf1f7e5929c7bc"
+  },
+  "reviewedMatrix": {
+    "path": "evidence/phase4/acceptance.json",
+    "sha256": "ed959c60bbfe218bec2e91ee61a659cf8e44b7f8a02aa550c398dd8bac034e95"
+  },
+  "openFindings": 0,
+  "firstFindingsPreserved": 2,
+  "closedFindings": [
+    "Prior cutoff calls and proposed approval must be deep copied from bound f47 matrix rather than overwritten by current counters",
+    "Current installed checkpoint must reference actual22 while21 remains historical"
+  ],
+  "checkedScope": [
+    "Root current and historical public mapping only",
+    "Current interrupted API and unknown accounting distinctions",
+    "A saved evidence review attribution",
+    "Fixed Codex source investigation and API local diagnostic plan remain source-only"
+  ],
+  "boundaries": {
+    "ownCOriginalResultOrTimingNotReCertified": true,
+    "nativeSourceOrRuntimeNotReCertified": true,
+    "rawSnapshotsLedgerColdTreeOrAuthNotRead": true,
+    "newTestsGateOrRealActions": 0,
+    "wholeGoalComplete": false
+  }
+}

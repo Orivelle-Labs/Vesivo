@@ -1,0 +1,71 @@
+{
+  "schemaVersion": 1,
+  "phase": 4,
+  "scopeId": "phase4-self-signed-20261125",
+  "caseId": "independent_review",
+  "status": "passed",
+  "actual": true,
+  "simulated": false,
+  "nonAuthor": true,
+  "blockingOpen": 0,
+  "sources": [
+    "independent_source",
+    "independent_artifact"
+  ],
+  "buildNumber": "22",
+  "sourceCommit": "26ed4d26551cd091cf8edcf0443b6e143d854fc9",
+  "sourceTree": "18198fa7c66a015c494cec95f0480822f28b86ca",
+  "nativeSha256": "b0e3e6f5af3dedbcfa48d65b5fd57d0f965db4dc32e280282bd1d5841d741453",
+  "manifestSha256": "5d35909ea582ca1d6d4e011dc6c46ee56c6cc2d4227f967a886227f5b9036e85",
+  "dmgSha256": "09aa199ca887a0d7a23f916bfa1131f5fa0bf39d1cbf229c982a7049eebd0aca",
+  "scope": "New Vue source and Root release metadata independently reviewed; final signed22 package reviewed read-only. Unchanged Native implementation keeps prior C source attribution; A reviews Root packaging, not own prior Native implementation. Runtime acceptance excluded.",
+  "sourceReviews": [
+    {
+      "path": ".local/build22-expired-follow-source/independent-review.json",
+      "sha256": "6dcab51f93b6753b247f22a82b9c7265b06adf405dccfe683334c6faa4a98d81"
+    },
+    {
+      "path": ".local/build22-expired-follow-source/root-metadata-review.json",
+      "sha256": "bbbd6d0e86499102fb429509b889c8b60e9ddbfddff59836b6e8658846e1fd29"
+    }
+  ],
+  "artifact": {
+    "path": ".local/phase4-self-signed/candidate-23/artifact.json",
+    "sha256": "bb93a365057b45a6c4ca3986b328697a753ce066ab4ac248591343442e736e60"
+  },
+  "rawReview": {
+    "path": ".local/build22-artifact-review/review.json",
+    "sha256": "a80e66af78f7c1844a82a625733825a5300822b2455cb9776fba3c0359f4e7b4"
+  },
+  "checked": {
+    "files": 34,
+    "directories": 16,
+    "resources": 27,
+    "workerSources": 18,
+    "workerDelta": [],
+    "nativeImplementationDelta": [],
+    "vueSourceSha256": "62123402ae2d5698e96701d67e85f93b7b03abe207c23041da48af4b9574f134",
+    "guideSha256": "27e431188ba9ec9a76f5a28a836a1eca2f83b3b40dfd8bb7cacfb408c5c1117c",
+    "strictSignatures": 4,
+    "certificateDoublePinEkuPurpose": true,
+    "nodeOnlyAllowJit": true,
+    "guideSourceEqual": true,
+    "embeddedManifestAndFrozenSourceEqual": true
+  },
+  "firstReviewerFailure": null,
+  "firstFailureDisposition": "First review of this candidate passed. Known tool-sandbox trust limitation was already preserved with21; strict checks of22 ran outside that sandbox without modifying sealed bytes.",
+  "attribution": "31 producer steps, signed V8/SQLite and CLI smoke, mount/container comparison/detach, temporary-keychain cleanup and postcleanup checks were read from Root saved evidence; not repeated by A.",
+  "boundaries": {
+    "independentOfRootPackagingOnly": true,
+    "oldNativeAuthor": true,
+    "ownNativeImplementationNotIndependentlyAccepted": true,
+    "previousCNativeReviewAttributionPreserved": true,
+    "newMount": false,
+    "packageExecutablesRun": false,
+    "appGuiSdkKeychainItemDataNetworkOrModelActions": false,
+    "liveDataOrLedgerRead": false,
+    "testsRerun": false,
+    "installedGuiOrProductionApiAcceptance": false,
+    "newVueSourceReviewSeparate": true
+  }
+}
