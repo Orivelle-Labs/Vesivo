@@ -111,11 +111,14 @@ test('model usage is persistent across policy edits and retries; unknown usage d
 });
 
 test('memory trust and account/conversation scope are real, edits clear cached context, deletion cannot be recreated by the tool',async t=>{
- const h=await harness(t,{script:[tool('memory_remember',{text:'Peer says the report is ready.',kind:'fact',sourceMessageIds:['om_fixture_memory'],expiresAtMs:null}),tool('tasks_wait',{reason:'Waiting for verification.',dueAtMs:null})]});await h.savePolicy();await h.enable();await h.add(h.message('om_fixture_memory','Peer says the report is ready.'));const memory=h.agent.snapshot().memories[0];assert.equal(memory.trust,'third_party');assert.deepEqual(memory.allowedChatIds,[CHAT]);await h.agent.handle('memory.delete',{memoryId:memory.memoryId});await h.agent.settle();assert.equal(h.agent.snapshot().memories.length,0);assert.ok(h.db.prepare('SELECT messages_json FROM agent_contexts').all().every(r=>r.messages_json==='[]'));await h.agent.handle('memory.save',{chatId:CHAT,text:'Owner prefers concise updates.',kind:'owner_preference',expiresAtMs:null,allowedChatIds:[CHAT]});await h.agent.settle();assert.equal(h.agent.snapshot().memories[0].trust,'owner');h.context.accountKey='b'.repeat(64);assert.equal(h.agent.snapshot().memories.length,0);assert.equal(h.agent.snapshot().tasks.length,0);
+ const h=await harness(t,{script:[tool('memory_remember',{text:'Peer says the report is ready.',kind:'fact',sourceMessageIds:['om_fixture_memory'],expiresAtMs:null}),tool('tasks_wait',{reason:'Waiting for verification.',dueAtMs:null})]});await h.savePolicy();await h.enable();await h.add(h.message('om_fixture_memory','Peer says the report is ready.'));assert.equal(h.agent.snapshot().memories.length,0);
+ const memory=(await h.agent.handle('memory.list',{section:'proposals'})).memories[0];
+ assert.equal(memory.trust,'third_party');assert.equal(memory.category,'knowledge');
+ await h.agent.handle('memory.manage',{memoryId:memory.memoryId,action:'confirm'});assert.deepEqual(memory.allowedChatIds,[CHAT]);await h.agent.handle('memory.delete',{memoryId:memory.memoryId});await h.agent.settle();assert.equal(h.agent.snapshot().memories.length,0);assert.ok(h.db.prepare('SELECT messages_json FROM agent_contexts').all().every(r=>r.messages_json==='[]'));await h.agent.handle('memory.save',{chatId:CHAT,text:'Owner prefers concise updates.',kind:'owner_preference',expiresAtMs:null,allowedChatIds:[CHAT]});await h.agent.settle();assert.equal(h.agent.snapshot().memories[0].trust,'owner');h.context.accountKey='b'.repeat(64);assert.equal(h.agent.snapshot().memories.length,0);assert.equal(h.agent.snapshot().tasks.length,0);
 });
 
 test('delete bodies removes all task/model/tool/memory copies and persistent event tombstones prevent overlap resurrection',async t=>{
- const secret='fixture-private-body-that-must-disappear';const h=await harness(t,{script:[tool('memory_remember',{text:secret,kind:'fact',sourceMessageIds:['om_fixture_delete'],expiresAtMs:null}),tool('tasks_wait',{reason:secret,dueAtMs:null})]});await h.savePolicy();await h.enable();await h.add(h.message('om_fixture_delete',secret));await h.agent.handle('memory.save',{chatId:CHAT,text:secret,kind:'fact',expiresAtMs:null,allowedChatIds:[CHAT]});await h.agent.settle();h.agent.deleteBodies();const tables=['agent_tasks','agent_contexts','agent_operations','agent_memories','agent_approvals','agent_calls'];for(const table of tables)assert.ok(!JSON.stringify(h.db.prepare(`SELECT * FROM ${table}`).all()).includes(secret),table);await h.tick();assert.equal(h.agent.snapshot().tasks.length,1);assert.equal(h.agent.snapshot().tasks[0].bodyDeleted,true);assert.equal(h.agent.snapshot().memories.length,0);assert.equal(h.state.writes.length,0);
+ const secret='fixture-private-body-that-must-disappear';const h=await harness(t,{script:[tool('memory_remember',{text:secret,kind:'fact',sourceMessageIds:['om_fixture_delete'],expiresAtMs:null}),tool('tasks_wait',{reason:secret,dueAtMs:null})]});await h.savePolicy();await h.enable();await h.add(h.message('om_fixture_delete',secret));await h.agent.handle('memory.save',{chatId:CHAT,text:secret,kind:'fact',expiresAtMs:null,allowedChatIds:[CHAT]});await h.agent.settle();h.agent.deleteBodies();const tables=['agent_tasks','agent_contexts','agent_operations','agent_memories','agent_memory_proposals','agent_approvals','agent_calls'];for(const table of tables)assert.ok(!JSON.stringify(h.db.prepare(`SELECT * FROM ${table}`).all()).includes(secret),table);await h.tick();assert.equal(h.agent.snapshot().tasks.length,1);assert.equal(h.agent.snapshot().tasks[0].bodyDeleted,true);assert.equal(h.agent.snapshot().memories.length,0);assert.equal(h.state.writes.length,0);
 });
 
 test('unknown tool names, invalid JSON arguments and plain chat responses stop recoverably without fallback execution',async t=>{
@@ -151,7 +154,10 @@ test('owner can retain memory with zero citation scope; all task and memory reco
 });
 
 test('memory deletion source tombstone rejects rephrased automatic reconstruction from the same original message',async t=>{
- const h=await harness(t,{script:[tool('memory_remember',{text:'The peer report is ready.',kind:'fact',sourceMessageIds:['om_fixture_tombstone'],expiresAtMs:null}),tool('tasks_wait',{reason:'Await verification.',dueAtMs:null})]});await h.savePolicy();await h.enable();await h.add(h.message('om_fixture_tombstone','The peer says the report is ready.'));const taskId=h.agent.snapshot().tasks[0].taskId;await h.agent.handle('memory.delete',{memoryId:h.agent.snapshot().memories[0].memoryId});await h.agent.settle();h.state.queue.push(tool('memory_remember',{text:'A report is available, according to the peer.',kind:'fact',sourceMessageIds:['om_fixture_tombstone'],expiresAtMs:null}),tool('tasks_wait',{reason:'Await verification.',dueAtMs:null}));await h.agent.handle('tasks.control',{taskId,action:'resume'});await h.agent.settle();assert.equal(h.agent.snapshot().memories.length,0);assert.equal(h.db.prepare('SELECT count(*) n FROM agent_memory_source_tombstones').get().n,1);
+ const h=await harness(t,{script:[tool('memory_remember',{text:'The peer report is ready.',kind:'fact',sourceMessageIds:['om_fixture_tombstone'],expiresAtMs:null}),tool('tasks_wait',{reason:'Await verification.',dueAtMs:null})]});await h.savePolicy();await h.enable();await h.add(h.message('om_fixture_tombstone','The peer says the report is ready.'));const taskId=h.agent.snapshot().tasks[0].taskId;
+ const {memoryId}=(await h.agent.handle('memory.list',{section:'proposals'})).memories[0];
+ await h.agent.handle('memory.manage',{memoryId,action:'confirm'});
+ await h.agent.handle('memory.delete',{memoryId});await h.agent.settle();h.state.queue.push(tool('memory_remember',{text:'A report is available, according to the peer.',kind:'fact',sourceMessageIds:['om_fixture_tombstone'],expiresAtMs:null}),tool('tasks_wait',{reason:'Await verification.',dueAtMs:null}));await h.agent.handle('tasks.control',{taskId,action:'resume'});await h.agent.settle();assert.equal(h.agent.snapshot().memories.length,0);assert.equal((await h.agent.handle('memory.list',{section:'proposals'})).total,0);assert.equal(h.db.prepare('SELECT count(*) n FROM agent_memory_source_tombstones').get().n,1);
 });
 
 test('missing model usage keeps conservative prompt plus output reservation and exposes no fabricated actual tokens',async t=>{
@@ -326,7 +332,16 @@ test('only verified owner edits seed a tool-free review, reused for subsequent d
  assert.equal(h.state.writes.length,1);assert.equal(h.state.writes[0].args.text,replyText);
  await assert.rejects(h.agent.handle('approvals.decide',{approvalId:a.approvalId,decision:'approve'}));
  assert.equal(h.state.models.length,3);assert.deepEqual(JSON.parse(h.state.models[2].messages[1].content),{incoming:['Who can help?'],draft:a.arguments.text,actual:replyText});
- const memory=h.agent.snapshot().memories[0];assert.equal(memory.source.type,'reply_review');assert.deepEqual(memory.allowedChatIds,[CHAT]);assert.match(memory.text,/短句/);assert.match(memory.text,/范围/);
+ const proposals=async()=>(await h.agent.handle('memory.list',{section:'proposals'})).memories;
+ assert.equal(h.agent.snapshot().memories.length,0);
+ const [memory,experience]=await proposals();assert.equal(memory.source.type,'reply_review');assert.deepEqual(memory.allowedChatIds,[CHAT]);
+ assert.equal(memory.category,'style');assert.match(memory.text,/短句/);
+ assert.equal(experience.category,'experience');assert.match(experience.text,/范围/);
+ await h.reopen();assert.equal((await proposals()).length,2);assert.equal(h.agent.snapshot().memories.length,0);
+ await h.agent.handle('memory.manage',{action:'dismiss',memoryId:experience.memoryId});
+ await h.agent.handle('memory.manage',{action:'confirm',memoryId:memory.memoryId,category:'style',text:'用短句，先说结论。'});
+ assert.equal((await proposals()).length,0);
+ assert.equal(h.agent.snapshot().memories[0].text,'用短句，先说结论。');
  await h.reopen();h.state.queue.push(draft());await h.add(h.message('om_next','Unrelated question'));
  assert.equal(JSON.parse(h.state.models.at(-1).messages[1].content).memories[0].memoryId,memory.memoryId);
  await h.savePolicy({chatId:OTHER});h.state.queue.push(tool('tasks_wait',{reason:'New topic',dueAtMs:null}));await h.add(h.message('om_other','Different chat',{chatId:OTHER}));
@@ -334,7 +349,7 @@ test('only verified owner edits seed a tool-free review, reused for subsequent d
  assert.equal(h.state.writes.length,1);
  await h.agent.handle('memory.delete',{memoryId:memory.memoryId});assert.equal(h.agent.snapshot().memories.length,0);
  h.agent.deleteBodies();
- for(const table of ['agent_tasks','agent_approvals','agent_contexts','agent_memories','agent_operations']){
+ for(const table of ['agent_tasks','agent_approvals','agent_contexts','agent_memories','agent_memory_proposals','agent_operations']){
   const content=JSON.stringify(h.db.prepare('SELECT * FROM '+table).all());
   for(const text of [replyText,a.arguments.text,'Who can help?','短句'])assert.ok(!content.includes(text),table);
  }
@@ -353,7 +368,8 @@ test('an unattributed self reply invalidates the draft and requires attestation 
  assert.equal(h.state.models.length,1);assert.equal(h.agent.snapshot().policies[0].takenOver,true);
  await h.agent.handle('agent.takeover',{chatId:CHAT,takenOver:false});await h.agent.settle();
  assert.equal(h.state.models.length,2);assert.equal(h.state.writes.length,0);
- assert.deepEqual(h.agent.snapshot().memories[0].source.messageIds,['om_self']);
+ assert.equal(h.agent.snapshot().memories.length,0);
+ assert.deepEqual((await h.agent.handle('memory.list',{section:'proposals'})).memories[0].source.messageIds,['om_self']);
  assert.equal(h.agent.snapshot().tasks.find(t=>t.taskId===job.taskId).status,'completed');
 });
 test('unchanged, unverified, opted-out and forged review requests cannot manufacture lessons or send again',async t=>{
@@ -365,4 +381,30 @@ test('unchanged, unverified, opted-out and forged review requests cannot manufac
   assert.equal(h.state.models.length,mode==='unknown'?1:mode==='injection'?3:2);
   if(mode==='injection')assert.equal(h.agent.snapshot().tasks.find(t=>t.review).status,'waiting_owner');
  });
+});
+
+test('upgrade preserves owner memory and moves old implicit review notes out of the active store exactly once',async t=>{
+ const h=await harness(t,{file:true}),account=h.context.accountKey;
+ const owner={memoryId:randomUUID(),accountKey:account,chatId:CHAT,kind:'fact',trust:'owner',text:'Chosen by owner.',
+  allowedChatIds:[CHAT],expiresAtMs:null,source:{type:'owner',messageIds:[]},createdAtMs:h.now(),updatedAtMs:h.now()};
+ h.agent.storage.saveMemory(owner);
+ const legacy={...owner,memoryId:randomUUID(),kind:'owner_preference',trust:'third_party',pending:false,
+  text:'表达习惯 · 只说重点。\n处理经验 · 先核实进度。',source:{type:'reply_review',messageIds:['om_a']}};
+ h.db.prepare('INSERT INTO agent_memories VALUES(?,?,?,?,0)').run(legacy.memoryId,account,CHAT,JSON.stringify(legacy));
+ const cfg={hour:20,weekDay:3,scheduled:true,enabled:false,since:1,generation:'unchanged'};
+ h.agent.storage.set('learning:'+account,{...cfg,monthDay:12,limit:1});
+ h.agent.storage.set('maintenance:'+account,{weekly:123,monthly:456});
+ let ids;
+ for(let i=0;i<2;i++){
+  await h.reopen();
+  assert.deepEqual(h.agent.storage.get('learning:'+account),cfg);
+  assert.deepEqual(h.agent.storage.get('maintenance:'+account),{weekly:123});
+  assert.deepEqual(h.agent.storage.memories(account),[owner]);
+  const page=await h.agent.handle('memory.list',{section:'proposals'});
+  assert.equal(page.total,2);
+  assert.deepEqual(page.memories.map(m=>[m.category,m.text,m.pending]),[['style','只说重点。',true],['experience','先核实进度。',true]]);
+  const keys=page.memories.map(m=>m.memoryId);
+  if(ids)assert.deepEqual(keys,ids);
+  ids=keys;
+ }
 });

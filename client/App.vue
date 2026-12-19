@@ -8,6 +8,8 @@ import AgentDialog from './components/AgentDialog.vue';
 import ConnectionDialog from './components/ConnectionDialog.vue';
 import { useClientStore } from './stores/client';
 
+declare const __VESIVO_VERSION__: string;
+const version = __VESIVO_VERSION__;
 const client = useClientStore();
 const route = useRoute();
 const conversations = computed(() => route.name === 'conversations');
@@ -46,7 +48,7 @@ onBeforeUnmount(() => { systemTheme.removeEventListener('change', applyAppearanc
           <RouterLink to="/settings" class="vs-nav-item" :class="{ 'is-active': route.name === 'settings' }" :aria-current="route.name === 'settings' ? 'page' : undefined"><Icon name="settings" /><span>设置</span></RouterLink>
           <button class="vs-connection vc-self" type="button" @click="client.connectionOpen = true">
             <ConversationAvatar seed="owner" :size="34"/>
-            <span><strong>{{ client.feishuReady ? displayName : '飞书' }}</strong><small>{{ client.feishuReady ? '飞书 · 已连接' : client.connectionLabel }}</small></span>
+            <span><strong>{{ client.feishuReady ? displayName : '飞书' }}</strong><small>{{ client.feishuReady ? '飞书' : client.connectionLabel }}</small></span>
             <Icon class="vs-profile-arrow" name="right"/>
           </button>
         </div>
@@ -60,7 +62,7 @@ onBeforeUnmount(() => { systemTheme.removeEventListener('change', applyAppearanc
           <RouterView :key="client.snapshot?.connection.accountAlias ?? undefined" />
         </main>
         <footer class="vs-statusbar">
-          <span>飞书 · {{ client.connectionLabel }}</span>
+          <span class="vs-version">{{ version }}</span>
           <div class="vs-runtime-states" role="status" aria-label="运行状态">
             <span :title="client.runtimeLabel"><i class="vs-dot" :class="{ 'is-inactive': !client.snapshot?.autonomousEnabled }"></i>自主代理 <strong>{{ client.agentState }}</strong></span>
             <span :title="client.snapshot?.runtime.inbox?.error || undefined"><i class="vs-dot" :class="{ 'is-inactive': !client.collecting, 'is-warning': client.collectionState === '异常' }"></i>自动收集 <strong>{{ client.collectionState }}</strong></span>

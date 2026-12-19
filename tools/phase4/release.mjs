@@ -1,3 +1,4 @@
+import { versionedMetadata, stageBuild } from '../version.mjs';
 /** Explicit, resumable Apple release steps. No signing, upload or install on import. */
 import { mkdirSync, mkdtempSync, existsSync, readFileSync, writeFileSync, renameSync, cpSync, unlinkSync, symlinkSync, lstatSync, readdirSync } from 'node:fs';
 import { join, resolve, relative, basename } from 'node:path';
@@ -57,10 +58,11 @@ function runDirectory(name, create=false) {
 }
 function toolsAndVersions() {
   releaseBuildEnvironment();
-  const c=releaseConfig(), pkg=readJSON(join(ROOT,'package.json')), lock=readJSON(join(ROOT,'package-lock.json')), tauri=readJSON(join(ROOT,'src-tauri/tauri.conf.json'));
+  const c=releaseConfig(),metadata=versionedMetadata(ROOT,c);
+  const pkg=JSON.parse(metadata['package.json']),lock=JSON.parse(metadata['package-lock.json']),tauri=JSON.parse(metadata['src-tauri/tauri.conf.json']);
   must(process.platform==='darwin'&&process.arch==='arm64'&&process.version==='v24.18.0','Release build requires the pinned Node on Apple Silicon/macOS');
   must(pkg.version===c.version&&lock.version===c.version&&lock.packages[''].version===c.version&&tauri.version===c.version,'Package/Tauri version mismatch');
-  const cargo=readFileSync(join(ROOT,'src-tauri/Cargo.toml'),'utf8'), cargoLock=readFileSync(join(ROOT,'src-tauri/Cargo.lock'),'utf8');
+  const cargo=metadata['src-tauri/Cargo.toml'], cargoLock=metadata['src-tauri/Cargo.lock'];
   must(cargo.match(/\[package\][\s\S]*?version\s*=\s*"([^"]+)"/)?.[1]===c.version&&cargoLock.includes(`name = "vesivo"\nversion = "${c.version}"`),'Cargo version mismatch');
   must(tauri.identifier===c.bundleIdentifier&&tauri.bundle.macOS.minimumSystemVersion===c.minimumSystemVersion,'Application identity or minimum system mismatch');
   for(const tool of ['/usr/bin/codesign','/usr/bin/hdiutil','/usr/bin/ditto','/usr/bin/plutil','/usr/sbin/spctl'])must(existsSync(tool),`Missing Apple tool: ${tool}`);
@@ -93,9 +95,9 @@ export async function main(argv=process.argv.slice(2)) {
   const save=()=>json(statePath,state);
   const env=releaseBuildEnvironment(); for(const key of Object.keys(env)) if(key.startsWith('APPLE_'))delete env[key];
   mkdirSync(join(dir,'tmp'),{recursive:true,mode:0o700});env.TMPDIR=join(dir,'tmp');env.CLANG_MODULE_CACHE_PATH=join(ROOT,'.local/clang-module-cache');env.npm_config_cache=join(ROOT,'.local/npm-cache');
-  const execute=(label,bin,args)=>{
+  const execute=(label,bin,args,cwd=ROOT)=>{
     const log=join(dir,`${String(state.steps.length+1).padStart(3,'0')}-${label}-${randomUUID()}.log`);
-    const result=spawnSync(bin,args,{cwd:ROOT,env,encoding:'utf8',maxBuffer:64*1024*1024});
+    const result=spawnSync(bin,args,{cwd,env,encoding:'utf8',maxBuffer:64*1024*1024});
     writeFileSync(log,(result.stdout??'')+(result.stderr??''),{mode:0o600,flag:'wx'});
     state.steps.push({label,exitCode:result.status,log:relative(dir,log),checkedAt:new Date().toISOString()});save();
     must(result.status===0,`${label} failed; retained ${relative(ROOT,log)}`);return result.stdout;
@@ -120,7 +122,7 @@ export async function main(argv=process.argv.slice(2)) {
       unlinkSync(join(resources,'manifest.json'));
       const text=createManifest(resources,{protocolVersion:1,bundleIdentifier:c.bundleIdentifier,version:c.version,buildNumber:c.buildNumber,sourceCommit:state.sourceCommit,teamIdentifier:state.teamIdentifier,signingIdentitySha1:state.signingIdentitySha1,upstreamBinaries:{'runtime/node':readJSON(join(ROOT,'config/runtime-lock.json')).binary.sha256,'cli/lark-cli':readJSON(join(ROOT,'config/cli-lock.json')).binary.sha256}});
       writeFileSync(join(resources,'manifest.json'),text);writeFileSync(join(dir,'build-manifest.json'),text,{mode:0o600});
-      execute('compile-no-recursive-signing',process.execPath,[join(ROOT,'node_modules/@tauri-apps/cli/tauri.js'),'build','--config',join(ROOT,'config/release-build.json'),'--bundles','app','--no-sign','--ci','--','--locked','--offline']);
+      execute('compile-no-recursive-signing',process.execPath,[join(ROOT,'node_modules/@tauri-apps/cli/tauri.js'),'build','--config',join(ROOT,'config/release-build.json'),'--bundles','app','--no-sign','--ci','--','--locked','--offline'],stageBuild(ROOT,dir,state));
       mkdirSync(join(dir,'signed'),{mode:0o700});const app=signedApp;
       cpSync(join(ROOT,'.local/target/release/bundle/macos/Vesivo.app'),app,{recursive:true,errorOnExist:true,force:false});
       execute('third-party-notices',process.execPath,[join(ROOT,'tools/phase4/notices.mjs'),'--out',join(app,'Contents/Resources/THIRD-PARTY-NOTICES.txt')]);

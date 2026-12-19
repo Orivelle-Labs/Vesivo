@@ -3,12 +3,20 @@ import { createHash, X509Certificate } from 'node:crypto';
 import { existsSync, lstatSync, readFileSync, readdirSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { dirname, join, resolve, relative, isAbsolute } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { resolveVersion } from '../version.mjs';
 import { spawnSync } from 'node:child_process';
 
 export const ROOT = fileURLToPath(new URL('../../', import.meta.url));
 export const hash = bytes => createHash('sha256').update(bytes).digest('hex');
 export const readJSON = path => JSON.parse(readFileSync(path, 'utf8'));
-export const releaseConfig = (root = ROOT) => readJSON(join(root, 'config/release.json'));
+export function releaseConfig(root=ROOT) {
+  const config=readJSON(join(root,'config/release.json'));
+  if(resolve(root)===resolve(ROOT)){
+    const {version,buildNumber}=resolveVersion(root);
+    return {...config,version,buildNumber};
+  }
+  return config;
+}
 export const safePath = path => typeof path === 'string' && path.length > 0 && !isAbsolute(path) && !path.includes('\\') && !path.split('/').some(x => ['', '.', '..'].includes(x));
 const exact = (object, keys) => object && typeof object === 'object' && !Array.isArray(object) && Object.keys(object).sort().join('|') === [...keys].sort().join('|');
 const arm64 = bytes => bytes.length >= 8 && bytes.readUInt32LE(0) === 0xfeedfacf && bytes.readUInt32LE(4) === 0x0100000c;

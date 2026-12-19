@@ -331,6 +331,10 @@ fn wiki_source(source: &str) -> bool {
                 })
         })
 }
+fn memory_category(value: &Value) -> bool {
+    matches!(value.as_str(), Some("knowledge" | "experience" | "habit" | "style"))
+}
+
 fn validate_agent(method: &str, p: &Value) -> NativeResult<()> {
     match method {
         "agent.learnNow" => {
@@ -348,16 +352,14 @@ fn validate_agent(method: &str, p: &Value) -> NativeResult<()> {
         }
         "agent.learning" => {
             if let Some(scheduled) = p.get("scheduled") {
-                fields(p, &["enabled","scheduled","hour","weekDay","monthDay","limit","modelFingerprint"])?;
+                fields(p, &["enabled","scheduled","hour","weekDay","modelFingerprint"])?;
                 ensure(scheduled.is_boolean())?;
             } else {
-                fields(p, &["enabled","hour","weekDay","monthDay","limit","modelFingerprint"])?;
+                fields(p, &["enabled","hour","weekDay","modelFingerprint"])?;
             }
             ensure(p["enabled"].is_boolean()
                 && p["hour"].as_u64().is_some_and(|n| n < 24)
                 && p["weekDay"].as_u64().is_some_and(|n| n < 7)
-                && p["monthDay"].as_u64().is_some_and(|n| (1..=28).contains(&n))
-                && p["limit"].as_u64().is_some_and(|n| (1..=20).contains(&n))
                 && if p["enabled"] == true {
                     p["modelFingerprint"].as_str().is_some_and(|s| s.len()==64 && s.bytes().all(|b| b.is_ascii_hexdigit()))
                 } else { p["modelFingerprint"].is_null() })?;
@@ -368,9 +370,14 @@ fn validate_agent(method: &str, p: &Value) -> NativeResult<()> {
                 (1..=30).contains(&ids.len()) && ids.iter().all(|v|v.as_str().is_some_and(valid_id))))?;
         }
         "memory.manage" => {
-            fields(p, &["memoryId","action"])?;
+            if p.get("category").is_some() {
+                fields(p, &["memoryId", "action", "category", "text"])?;
+                ensure(p["action"] == "confirm" && memory_category(&p["category"]) && text(&p["text"], 2000))?;
+            } else {
+                fields(p, &["memoryId","action"])?;
+            }
             ensure(p["memoryId"].as_str().is_some_and(valid_id)
-                && matches!(p["action"].as_str(),Some("confirm" | "enable" | "disable" | "global" | "chat")))?;
+                && matches!(p["action"].as_str(),Some("confirm" | "dismiss" | "enable" | "disable" | "global" | "chat")))?;
         }
         "agent.configure" => {
             fields(p, &["enabled"])?;
@@ -517,7 +524,11 @@ fn validate_agent(method: &str, p: &Value) -> NativeResult<()> {
                 })?;
         }
         "tasks.work" | "tasks.list" | "memory.list" => {
-            let p: Operations = decode(p)?;
+            let mut page = p.clone();
+            if let Some(section) = page.as_object_mut().and_then(|o| o.remove("section")) {
+                ensure(method == "memory.list" && matches!(section.as_str(), Some("proposals" | "samples")))?;
+            }
+            let p: Operations = decode(&page)?;
             ensure(
                 p.limit.is_none_or(|v| (1..=100).contains(&v))
                     && p.offset.is_none_or(|v| v <= 10000000),
@@ -550,18 +561,18 @@ fn validate_agent(method: &str, p: &Value) -> NativeResult<()> {
             if let Some(o) = q.as_object_mut() {
                 o.remove("memoryId");
             }
-            fields(
-                &q,
-                &["chatId", "text", "kind", "expiresAtMs", "allowedChatIds"],
-            )?;
+            if p.get("category").is_some() {
+                fields(&q, &["chatId", "text", "category", "expiresAtMs", "allowedChatIds"])?;
+                ensure(memory_category(&p["category"]))?;
+            } else {
+                fields(&q, &["chatId", "text", "kind", "expiresAtMs", "allowedChatIds"])?;
+                ensure(matches!(p["kind"].as_str(), Some("owner_preference" | "fact" | "relationship")))?;
+            }
             ensure(
                 p.get("memoryId")
                     .is_none_or(|s| s.as_str().is_some_and(valid_id))
                     && p["chatId"].as_str().is_some_and(chat_id)
                     && text(&p["text"], 2000)
-                    && p["kind"]
-                        .as_str()
-                        .is_some_and(|s| ["owner_preference", "fact", "relationship"].contains(&s))
                     && (p["expiresAtMs"].is_null() || p["expiresAtMs"].as_u64().is_some())
                     && ids(&p["allowedChatIds"], 50, chat_id),
             )?;
@@ -1078,7 +1089,7 @@ mod tests {
             "tasks.inbox",
             json!({"taskId":"work1","version":2,"action":"send","note":"草稿"})
         ));
-        let options = json!({"enabled":true,"hour":22,"weekDay":0,"monthDay":1,"limit":5,"modelFingerprint":"d".repeat(64)});
+        let options = json!({"enabled":true,"hour":22,"weekDay":0,"modelFingerprint":"d".repeat(64)});
         assert!(valid(
             "agent.learnNow",
             json!({"modelFingerprint":"a".repeat(64)})
@@ -1089,11 +1100,22 @@ mod tests {
         ));
         assert!(!valid("agent.learnNow", json!({})));
         assert!(valid("agent.learning", options.clone()));
+        for category in ["knowledge", "experience", "habit", "style"] {
+            assert!(valid("memory.save", json!({"category":category,"text":"内容","chatId":"oc_test","allowedChatIds":[],"expiresAtMs":null})));
+            assert!(valid("memory.manage", json!({"memoryId":"note1","action":"confirm","category":category,"text":"内容"})));
+        }
+        assert!(valid("memory.manage", json!({"memoryId":"note1","action":"dismiss"})));
+        assert!(!valid("memory.manage", json!({"memoryId":"note1","action":"global","category":"style","text":"内容"})));
+        assert!(!valid("memory.manage", json!({"memoryId":"note1","action":"confirm","category":"other","text":"内容"})));
+        for section in ["samples", "proposals"] {
+            assert!(valid("memory.list", json!({"section":section,"limit":20})));
+            assert!(!valid("tasks.list", json!({"section":section,"limit":20})));
+        }
         for (key, value) in [
             ("hour", json!(24)),
             ("weekDay", json!(-1)),
-            ("monthDay", json!(32)),
-            ("limit", json!(0)),
+            ("monthDay", json!(1)),
+            ("limit", json!(5)),
             ("secret", json!(true)),
         ] {
             let mut invalid = options.clone();

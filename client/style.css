@@ -1,4 +1,5 @@
 @import "tailwindcss";
+@source "./";
 
 #vesivo-ui {
   --vs-ink:#252a33;--vs-sub:#626b76;--vs-dim:#66717d;
@@ -69,6 +70,7 @@
 #vesivo-ui .vs-attention h3 {font-size:12px;font-weight:500;margin-bottom:5px}
 #vesivo-ui .vs-attention p {font-size:10px;color:var(--vs-sub);margin-bottom:12px;line-height:1.85}
 #vesivo-ui input::placeholder,#vesivo-ui textarea::placeholder {color:var(--vs-dim)}
+#vesivo-ui .vs-version {font-variant-numeric:tabular-nums;white-space:nowrap}
 #vesivo-ui .vs-statusbar {display:flex;justify-content:space-between;gap:8px;align-items:center;min-height:33px;padding:6px 24px;border-top:1px solid var(--vs-line);font-size:11px;color:var(--vs-sub);background:var(--vs-paper)}
 #vesivo-ui .vs-runtime-states,#vesivo-ui .vs-runtime-states>span {display:flex;align-items:center;gap:7px;white-space:nowrap}
 #vesivo-ui .vs-runtime-states {margin-left:auto;gap:20px}

@@ -44,6 +44,8 @@ cargo test --offline --locked --manifest-path src-tauri/Cargo.toml --lib
 
 当前选择由 [release.json](../../config/release.json)及[release-scope.json](../../config/release-scope.json)定义：Apple Silicon、自签名 DMG、手动升级；当前候选与已验收范围见[候选说明](../phase4/release-candidate.md)。不将早期 Developer ID/公证计划当成当前发布前提，也不把自签名当成 Apple 默认信任。
 
+[版本脚本](../../tools/version.mjs)读取当前提交上的 `v主版本.次版本.修订号` 稳定标签。仅一个匹配时采用该版本，出现多个匹配时停止打包。无匹配标签时客户端显示「开发版 · 短提交号」，macOS 包版本使用 `0.0.N`。构建号 `N` 取当前提交可达的 Git 提交数，构建时需保留完整历史和标签。发布流程只在独立构建目录写入版本，仓库清单保留占位值。
+
 `npm run release:plan` 查看[自签名工具](../../tools/phase4/self-signed-release.mjs)的串行计划，`npm run release:preflight` 核对现有前置条件。实际构建、签名、封装及安装使用当次明确范围和已准备的安全签名引用；这里不附带操作授权。
 
 构建要求已提交且干净源码；验证原始 Node/CLI 来源后签嵌套代码，生成与编译内容绑定的资源 manifest，再签主应用。最终 DMG 只读挂载核对完整容器、摘要、指南及许可证。包可构建、签名有效、实机业务、升级和分发分别提供证据，不用重新签名覆盖原封存候选。

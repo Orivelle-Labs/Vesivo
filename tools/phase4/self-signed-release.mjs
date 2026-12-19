@@ -1,3 +1,4 @@
+import { versionedMetadata, stageBuild } from '../version.mjs';
 /** Owner-selected self-signed distribution. No Apple submission, trust import or updater. */
 import {mkdirSync,mkdtempSync,existsSync,readFileSync,writeFileSync,renameSync,cpSync,unlinkSync,symlinkSync,lstatSync,readdirSync,readlinkSync} from 'node:fs';
 import {join,resolve,relative} from 'node:path';import {pathToFileURL} from 'node:url';import {spawnSync} from 'node:child_process';import {randomUUID} from 'node:crypto';
@@ -14,7 +15,8 @@ export function selfSignedArguments(signing,keychain,identifier,path,{entitlemen
  return ['--force','--sign',signing.certificateSha1,'--keychain',keychain,'--timestamp=none',...(runtime?['--options','runtime']:[]),'--identifier',identifier,'--requirements',`=designated => identifier "${identifier}" and certificate leaf = H"${signing.certificateSha1}"`,...(entitlements?['--entitlements',entitlements]:[]),path];
 }
 function preflight(){
- const c=releaseConfig(),t=readJSON(join(ROOT,'src-tauri/tauri.conf.json')),pkg=readJSON(join(ROOT,'package.json')),lock=readJSON(join(ROOT,'package-lock.json'));
+ const c=releaseConfig(),metadata=versionedMetadata(ROOT,c);
+ const t=JSON.parse(metadata['src-tauri/tauri.conf.json']),pkg=JSON.parse(metadata['package.json']),lock=JSON.parse(metadata['package-lock.json']);
  must(process.platform==='darwin'&&process.arch==='arm64'&&process.version==='v24.18.0','Pinned Apple Silicon/macOS Node required');
  must(c.distribution==='self-signed-dmg'&&c.resourceProtocolVersion===4&&c.signing?.notarizationRequired===false&&t.version===c.version&&t.bundle.macOS.bundleVersion===c.buildNumber&&t.identifier===c.bundleIdentifier&&t.bundle.macOS.minimumSystemVersion==='15.0'&&pkg.version===c.version&&lock.version===c.version&&lock.packages[''].version===c.version,'Self-signed release metadata mismatch');
  pinnedSelfSignedCertificate();releaseBuildEnvironment();
@@ -57,7 +59,8 @@ export async function main(args=process.argv.slice(2)) {
    const isolated=(label,runtime,argv)=>execute(label,'/usr/bin/sandbox-exec',['-p',plan.sandbox,runtime.binary,...argv],{commandEnv:runtime.environment,cwd:runtime.cwd,timeout:20000,privateUmask:true});
    isolated('signed-node-v8-sqlite',plan.node,['--input-type=module','--eval',"import {DatabaseSync} from 'node:sqlite'; const db=new DatabaseSync(':memory:'); db.exec('CREATE TABLE probe(n INTEGER)'); let n=0; const f=new Function('x','return x+1'); for(let i=0;i<100000;i++)n=f(n); if(n!==100000)process.exit(2);db.close(); console.log(JSON.stringify({node:process.version,v8:true,sqlite:true,iterations:n}));"]);
    const cli=isolated('signed-cli-version',plan.cli,['--version']);must(/1\.0\.100/.test(cli.stdout??''),'Signed CLI fixed version probe failed');
-   execute('compile-pinned-self-signed-app',process.execPath,[join(ROOT,'node_modules/@tauri-apps/cli/tauri.js'),'build','--config',join(ROOT,'config/release-build.json'),'--bundles','app','--no-sign','--ci','--','--locked','--offline']);assertSourceUnchanged(sourceCommit);
+   const source=stageBuild(ROOT,dir,{...c,sourceCommit});
+   execute('compile-pinned-self-signed-app',process.execPath,[join(ROOT,'node_modules/@tauri-apps/cli/tauri.js'),'build','--config',join(ROOT,'config/release-build.json'),'--bundles','app','--no-sign','--ci','--','--locked','--offline'],{cwd:source});assertSourceUnchanged(sourceCommit);
    const app=join(dir,'Vesivo.app');cpSync(join(ROOT,'.local/target/release/bundle/macos/Vesivo.app'),app,{recursive:true,errorOnExist:true,force:false});execute('prepare-notices',process.execPath,[join(ROOT,'tools/phase4/notices.mjs'),'--out',join(app,'Contents/Resources/THIRD-PARTY-NOTICES.txt')]);cpSync(join(ROOT,'docs/phase4/user/guide.md'),join(app,'Contents/Resources/Vesivo-Guide.md'));
    const supplementHashes=Object.fromEntries(['Contents/Resources/THIRD-PARTY-NOTICES.txt','Contents/Resources/Vesivo-Guide.md'].map(path=>[path,hash(readFileSync(join(app,path)))]));sign(app,c.bundleIdentifier,join(ROOT,'src-tauri/entitlements/main.plist'));
    const inspectOptions={trustedManifest:trusted,expectedSourceCommit:sourceCommit,supplementHashes},checked=inspectApp(app,inspectOptions);must(checked.ok,checked.errors.join('; '));json(join(dir,'signed-app.json'),checked);

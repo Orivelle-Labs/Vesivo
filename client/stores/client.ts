@@ -275,7 +275,7 @@ export const useClientStore = defineStore('client', () => {
       if (!s?.connection.accountAlias || !s.connection.sessionId || !cfg) return null;
       return JSON.stringify([s.connection.accountAlias, s.connection.sessionId, s.connection.identityState,
         s.model?.fingerprint, s.model?.ready, cfg.generation, cfg.enabled, cfg.scheduled, cfg.modelFingerprint,
-        cfg.hour, cfg.weekDay, cfg.monthDay, cfg.limit, s.agent.enabled, s.runtime.paused, s.runtime.sleeping]);
+        cfg.hour, cfg.weekDay, s.agent.enabled, s.runtime.paused, s.runtime.sleeping]);
     };
     const before = binding();
     let conflict = false;

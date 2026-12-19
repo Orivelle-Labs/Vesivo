@@ -16,8 +16,8 @@ export const FIELDS={
  'runtime.sleep':empty,'runtime.wake':empty,'runtime.shutdown':empty,'native.bump':empty,
  'native.modelChanged':['model'],
  'agent.learnNow':['modelFingerprint','confirmation'],
- 'agent.learning':['enabled','scheduled','hour','weekDay','monthDay','limit','modelFingerprint'],
- 'memory.samples':['sampleIds','confirm'],'memory.manage':['memoryId','action'],
+ 'agent.learning':['enabled','scheduled','hour','weekDay','modelFingerprint'],
+ 'memory.samples':['sampleIds','confirm'],'memory.manage':['memoryId','action','category','text'],
  'agent.configure':['enabled'],
  'agent.policy.save':['chatId','enabled','expiresAtMs','readGrantId','modelConsent','actions','documentIds','documentSources','disclosureDocumentIds','calendarId','attendeeIds'],
  'agent.replies':['scope','delivery'],'agent.drafts':['grantId','modelFingerprint','confirm'],
@@ -27,8 +27,8 @@ export const FIELDS={
  'tasks.inbox':['taskId','version','action','note'],'tasks.work':['offset','limit'],
  'tasks.create':['chatId','title','instruction','dueAtMs','completionCriteria'],'tasks.update':['taskId','title','dueAtMs','completionCriteria'],
  'tasks.control':['taskId','action'],'tasks.get':['taskId'],'approvals.decide':['approvalId','decision','replyText','review'],'tasks.review':['taskId','confirm'],
- 'tasks.list':['offset','limit'],'memory.list':['offset','limit'],
- 'memory.save':['memoryId','chatId','text','kind','expiresAtMs','allowedChatIds'],'memory.delete':['memoryId'],
+ 'tasks.list':['offset','limit'],'memory.list':['offset','limit','section'],
+ 'memory.save':['memoryId','chatId','text','kind','category','expiresAtMs','allowedChatIds'],'memory.delete':['memoryId'],
 };
 export const READ_ONLY=new Set(['snapshot','data.messages','data.operations','tasks.get','tasks.work','tasks.list','memory.list']);
 export const object=x=>!!x&&typeof x==='object'&&!Array.isArray(x);

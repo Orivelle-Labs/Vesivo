@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { canonical } from './schema.mjs';
 
 export function migrate(db,now) {
@@ -11,11 +12,33 @@ export function migrate(db,now) {
  CREATE TABLE IF NOT EXISTS agent_calls(call_id TEXT PRIMARY KEY,task_id TEXT NOT NULL,policy_id TEXT NOT NULL,policy_version INTEGER NOT NULL,status TEXT NOT NULL,reserved_tokens INTEGER NOT NULL,usage_json TEXT,created_ms INTEGER NOT NULL);
  CREATE TABLE IF NOT EXISTS agent_operations(operation_id TEXT PRIMARY KEY,task_id TEXT NOT NULL,account_key TEXT NOT NULL,chat_id TEXT NOT NULL,business_key TEXT NOT NULL,tool_name TEXT NOT NULL,argument_digest TEXT NOT NULL,arguments_json TEXT NOT NULL,status TEXT NOT NULL,result_json TEXT,policy_id TEXT NOT NULL,policy_version INTEGER NOT NULL,created_ms INTEGER NOT NULL,updated_ms INTEGER NOT NULL,UNIQUE(account_key,chat_id,business_key));
  CREATE TABLE IF NOT EXISTS agent_memories(memory_id TEXT PRIMARY KEY,account_key TEXT NOT NULL,chat_id TEXT NOT NULL,memory_json TEXT NOT NULL,deleted INTEGER NOT NULL DEFAULT 0);
+ CREATE TABLE IF NOT EXISTS agent_memory_proposals(memory_id TEXT PRIMARY KEY,account_key TEXT NOT NULL,chat_id TEXT NOT NULL,memory_json TEXT NOT NULL);
+ CREATE INDEX IF NOT EXISTS agent_memory_review ON agent_memory_proposals(account_key,chat_id);
  CREATE TABLE IF NOT EXISTS agent_memory_tombstones(account_key TEXT NOT NULL,content_digest TEXT NOT NULL,created_ms INTEGER NOT NULL,PRIMARY KEY(account_key,content_digest));
  CREATE TABLE IF NOT EXISTS agent_memory_source_tombstones(account_key TEXT NOT NULL,chat_id TEXT NOT NULL,message_id TEXT NOT NULL,PRIMARY KEY(account_key,chat_id,message_id));
  CREATE TABLE IF NOT EXISTS agent_approvals(approval_id TEXT PRIMARY KEY,task_id TEXT NOT NULL,account_key TEXT NOT NULL,approval_json TEXT NOT NULL);
  CREATE INDEX IF NOT EXISTS agent_task_status ON agent_tasks(account_key,status);
  CREATE INDEX IF NOT EXISTS agent_event_chat ON agent_events(account_key,chat_id);`);
+ // Keep ownership, consent and sample references. Retire only old scheduler fields.
+ db.exec(`UPDATE agent_settings SET value=json_remove(value,'$.monthDay','$.limit')
+   WHERE key LIKE 'learning:%' AND (json_type(value,'$.monthDay') IS NOT NULL OR json_type(value,'$.limit') IS NOT NULL);
+   UPDATE agent_settings SET value=json_remove(value,'$.monthly')
+   WHERE key LIKE 'maintenance:%' AND json_type(value,'$.monthly') IS NOT NULL;`);
+ // Older builds auto-promoted repeated notes and combined two review topics.
+ // Move any unconfirmed material out of the searchable store exactly once.
+ for(const row of db.prepare("SELECT memory_json FROM agent_memories WHERE deleted=0 AND (json_extract(memory_json,'$.trust')='third_party' OR json_extract(memory_json,'$.pending')=1)").all()){
+  const m=JSON.parse(row.memory_json);
+  const parts=m.source.type==='reply_review'?m.text.match(/^表达习惯 · ([\s\S]+?)\n处理经验 · ([\s\S]+)$/u):null;
+  const notes=parts?[{...m,category:'style',text:parts[1]},{...m,memoryId:randomUUID(),category:'experience',text:parts[2]}]:[m];
+  for(const note of notes){
+   note.pending=true;
+   note.trust='third_party';
+   note.category??=note.source.type==='reply_review'?note.text.startsWith('表达习惯 · ')?'style':'experience':note.kind==='owner_preference'?'habit':'knowledge';
+   db.prepare('INSERT INTO agent_memory_proposals VALUES (?,?,?,?)').run(note.memoryId,note.accountKey,note.chatId,JSON.stringify(note));
+  }
+  db.prepare('DELETE FROM agent_memories WHERE memory_id=?').run(m.memoryId);
+  db.prepare('DELETE FROM agent_contexts WHERE task_id IN (SELECT task_id FROM agent_tasks WHERE account_key=?)').run(m.accountKey);
+ }
  db.prepare("UPDATE agent_calls SET status='interrupted' WHERE status='running'").run();
  db.prepare("UPDATE agent_operations SET status='unknown',updated_ms=? WHERE status='executing'").run(now());
  for(const row of db.prepare('SELECT task_id,task_json FROM agent_tasks').all()) {
@@ -76,5 +99,16 @@ export class AgentDatabase {
  approvals(account){return account?this.db.prepare('SELECT approval_json FROM agent_approvals WHERE account_key=? ORDER BY rowid').all(account).map(r=>JSON.parse(r.approval_json)):[];}
  saveApproval(a,account){this.db.prepare('INSERT INTO agent_approvals VALUES (?,?,?,?) ON CONFLICT(approval_id) DO UPDATE SET approval_json=excluded.approval_json').run(a.approvalId,a.taskId,account,JSON.stringify(a));return a;}
  memories(account){return account?this.db.prepare('SELECT memory_json FROM agent_memories WHERE account_key=? AND deleted=0 ORDER BY rowid DESC').all(account).map(r=>JSON.parse(r.memory_json)):[];}
- saveMemory(m){this.db.prepare('INSERT INTO agent_memories VALUES (?,?,?,?,0) ON CONFLICT(memory_id) DO UPDATE SET memory_json=excluded.memory_json,deleted=0').run(m.memoryId,m.accountKey,m.chatId,JSON.stringify(m));return m;}
+ proposals(account,chat){
+  if(!account)return [];
+  const sql='SELECT memory_json FROM agent_memory_proposals WHERE account_key=?'+(chat?' AND chat_id=?':'')+' ORDER BY rowid';
+  return this.db.prepare(sql).all(...(chat?[account,chat]:[account])).map(r=>JSON.parse(r.memory_json));
+ }
+ saveProposal(m){
+  this.db.prepare('INSERT INTO agent_memory_proposals VALUES (?,?,?,?) ON CONFLICT(memory_id) DO UPDATE SET memory_json=excluded.memory_json').run(m.memoryId,m.accountKey,m.chatId,JSON.stringify(m));
+ }
+ removeProposal(account,id){this.db.prepare('DELETE FROM agent_memory_proposals WHERE account_key=? AND memory_id=?').run(account,id);}
+ saveMemory(m){
+  if(m.pending||m.trust!=='owner')throw Error('Only owner-confirmed memories can be saved');
+  this.db.prepare('INSERT INTO agent_memories VALUES (?,?,?,?,0) ON CONFLICT(memory_id) DO UPDATE SET memory_json=excluded.memory_json,deleted=0').run(m.memoryId,m.accountKey,m.chatId,JSON.stringify(m));return m;}
 }

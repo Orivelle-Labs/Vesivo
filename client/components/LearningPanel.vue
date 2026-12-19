@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
+import LearningRecords from './LearningRecords.vue';
 import ChoiceMenu from './ChoiceMenu.vue';
 import Icon from './Icon.vue';
 import Toggle from './Toggle.vue';
@@ -13,22 +14,27 @@ const current=computed(()=>client.snapshot?.agent.learning);
 const model=computed(()=>client.snapshot?.model);
 const modelName=computed(()=>model.value?.models?.learning || model.value?.model);
 const open=ref(false),enabled=ref(false),scheduled=ref(true);
-const hour=ref(22),weekDay=ref(0),monthDay=ref(1),limit=ref(5);
+const hour=ref(22),weekDay=ref(0),records=ref(false);
 const samples=ref<string[]>([]);
 const once=ref('');
 let formVersion=0;
-watch([open,enabled,scheduled,hour,weekDay,monthDay,limit],()=>{formVersion++;},{flush:'sync'});
+watch([open,enabled,scheduled,hour,weekDay],()=>{formVersion++;},{flush:'sync'});
 onBeforeUnmount(()=>{formVersion++;});
 const timeLabel=(n:number)=>String(n).padStart(2,'0')+':00';
 const hours=Array.from({length:24},(_,value)=>({value,label:timeLabel(value)}));
 const weekdays=['周一','周二','周三','周四','周五','周六','周日'].map((label,i)=>({label,value:(i+1)%7}));
-const dates=Array.from({length:28},(_,i)=>({value:i+1,label:(i+1)+' 日'}));
+const weekLabel=computed(()=>weekdays.find(w=>w.value===current.value?.weekDay)?.label);
+const summary=computed(()=>{
+ const c=current.value;
+ if(!c?.ready||c.running)return unavailable.value;
+ return [c.messages&&c.messages+' 条消息记录',c.outcomes&&c.outcomes+' 个任务结果'].filter(Boolean).join('、')+'待总结';
+});
 const legacy=computed(()=>client.snapshot?.agent.tasks.filter(t=>t.review&&!t.bodyDeleted&&(t.status==='waiting_owner'||t.status==='paused'))??[]);
 const name=(id:string)=>client.snapshot?.chats.find(c=>c.chatId===id)?.name||'会话';
 const mismatch=computed(()=>current.value?.enabled&&current.value.modelFingerprint!==model.value?.fingerprint);
 const disabledCycle=computed(()=>!enabled.value||!scheduled.value);
 watch([()=>client.snapshot?.connection.accountAlias,()=>client.snapshot?.connection.sessionId,()=>model.value?.fingerprint],()=>{
- open.value=false;once.value='';samples.value=[];
+ open.value=false;records.value=false;once.value='';samples.value=[];
 });
 watch(()=>current.value?.confirmation,value=>{if(once.value&&value!==once.value)once.value='';});
 const unavailable=computed(()=>{
@@ -37,9 +43,8 @@ const unavailable=computed(()=>{
  if(mismatch.value||!client.canRunAgent)return '请核对账号和学习模型';
  if(client.snapshot?.runtime.paused||client.snapshot?.runtime.sleeping)return '全部活动已暂停';
  if(c.running)return '学习中…';
- if(c.used>=c.limit)return '已达今日学习上限';
  if(!c.ready)return '暂无待总结内容';
- if(c.manualCount===0)return '暂无获准学习的样本';
+ if(c.manualCount===0)return '暂无可学习的记录';
  return '';
 });
 async function learnNow(confirmed=false){
@@ -54,7 +59,7 @@ async function learnNow(confirmed=false){
 }
 function edit(){
  const cfg=current.value;if(!cfg)return;
- hour.value=cfg.hour;weekDay.value=cfg.weekDay;monthDay.value=cfg.monthDay;limit.value=cfg.limit;
+ hour.value=cfg.hour;weekDay.value=cfg.weekDay;
  enabled.value=cfg.enabled;scheduled.value=cfg.scheduled!==false;client.error=null;open.value=true;
 }
 async function save(){
@@ -62,7 +67,7 @@ async function save(){
  if(!cfg||client.busy||enabled.value&&(!client.canRunAgent||!model.value?.fingerprint))return;
  const result=await client.saveLearning({
   enabled:enabled.value,scheduled:scheduled.value,hour:hour.value,weekDay:weekDay.value,
-  monthDay:monthDay.value,limit:limit.value,modelFingerprint:enabled.value?model.value!.fingerprint:null,
+  modelFingerprint:enabled.value?model.value!.fingerprint:null,
  },()=>version===formVersion);
  if(result){open.value=false;samples.value=[];}
 }
@@ -79,12 +84,13 @@ async function attest(confirm:boolean){
     <section class="study">
       <div class="bookbox"><img :src="book" class="journal" alt=""/></div>
       <div class="learning" aria-live="polite">
-        <h2>{{unavailable || current.ready+' 条待总结'}}</h2>
-        <p v-if="current.enabled" :title="current.last?'上次总结 '+dateLabel(current.last.at):''">{{current.scheduled===false?'仅手动学习':'定期学习 · 每天 '+timeLabel(current.hour)}}<i/>今日 {{current.used}} / {{current.limit}} 次</p>
+        <h2>{{summary}}</h2>
+        <p v-if="current.enabled" :title="current.last?'上次总结 '+dateLabel(current.last.at):''">{{current.scheduled===false?'仅手动学习':'每天 '+timeLabel(current.hour)+' 总结 · 每'+weekLabel+'整理'}}</p>
         <p v-else>可在配置中开启</p>
       </div>
       <div class="push"/>
-      <button class="btn primary" :disabled="client.busy||!!unavailable" :title="unavailable||'总结当前一批样本，计入今日上限'" @click="learnNow()">
+      <button v-if="current.ready" class="text" @click="records=true">查看记录</button>
+      <button class="btn primary" :disabled="client.busy||!!unavailable" :title="unavailable||'总结当前一批记录'" @click="learnNow()">
         <Icon name="wand"/>{{current.running?'学习中…':'立即学习'}}
       </button>
     </section>
@@ -109,6 +115,9 @@ async function attest(confirm:boolean){
       <button v-else class="vs-button" :disabled="client.busy || !client.canRunAgent" @click="client.call('agent.takeover',{chatId:t.chatId,takenOver:false})">继续此会话</button>
     </article>
   </template>
+  <Modal :open="records" title="待总结记录" @update:open="records=$event">
+    <LearningRecords v-if="records"/>
+  </Modal>
   <Modal :open="open" surface title="学习配置" @update:open="open=$event">
     <div class="dialog-config">
       <header class="dlg-title"><h2>学习配置</h2><button aria-label="关闭" class="cross" @click="open=false"><Icon name="x"/></button></header>
@@ -127,13 +136,7 @@ async function attest(confirm:boolean){
         </div>
         <div class="cfgrows">
           <div class="setting"><Icon name="clock"/><label for="daily">每日总结</label><ChoiceMenu id="daily" v-model="hour" label="每日总结" :options="hours" :disabled="disabledCycle"/></div>
-          <div class="setting"><Icon name="calendar"/><label for="weekly">每周合并</label><ChoiceMenu id="weekly" v-model="weekDay" label="每周合并" :options="weekdays" :disabled="disabledCycle"/></div>
-          <div class="setting"><Icon name="calendar"/><label for="monthly">每月整理</label><ChoiceMenu id="monthly" v-model="monthDay" label="每月整理" :options="dates" :disabled="disabledCycle"/></div>
-          <div class="setting"><Icon name="wand"/><label>每日学习上限</label><div class="stepper">
-            <button :disabled="!enabled||limit<=1" aria-label="减少上限" @click="limit--"><Icon name="mini"/></button>
-            <span aria-live="polite">{{limit}} 次</span>
-            <button :disabled="!enabled||limit>=20" aria-label="增加上限" @click="limit++"><Icon name="plus"/></button>
-          </div></div>
+          <div class="setting"><Icon name="calendar"/><label for="weekly">每周整理</label><ChoiceMenu id="weekly" v-model="weekDay" label="每周整理" :options="weekdays" :disabled="disabledCycle"/></div>
         </div>
         <p v-if="enabled&&mismatch" class="vs-inline-notice">学习模型已变更，仅总结确认后的新样本。</p>
         <p v-if="!enabled&&current?.enabled" class="vs-inline-notice">关闭后停止积累，清除待总结样本，保留已有记忆。</p>
@@ -146,7 +149,7 @@ async function attest(confirm:boolean){
     </div>
   </Modal>
   <Modal :open="!!once" title="确认本次学习" @update:open="once=''">
-    <p>仅将「{{name(current?.manualChatId||'')}}」的 {{current?.manualCount}} 条样本及必要上下文交给 {{modelName}} 总结，不会开启自主代理或发送消息。</p>
+    <p>仅将「{{name(current?.manualChatId||'')}}」的 {{current?.manualCount}} 条记录及必要上下文交给 {{modelName}} 总结，不会开启自主代理或发送消息。</p>
     <p v-if="client.error" class="vs-inline-notice" role="alert">{{client.error}}</p>
     <div class="vs-form-actions"><button class="vs-button" @click="once=''">取消</button>
       <button class="vs-button vs-primary" :disabled="client.busy||!!unavailable" @click="learnNow(true)">确认本次学习</button>

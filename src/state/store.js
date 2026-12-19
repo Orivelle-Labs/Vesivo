@@ -170,8 +170,10 @@ export class StateStore {
     return message.sender.id === this.binding.userOpenId && message.sender.type === 'user' ? 'self_unattributed' : 'peer';
   }
 
-  listMessages(chatId) {
-    return this.db.prepare('SELECT * FROM messages WHERE account_key=? AND chat_id=? ORDER BY first_seen_ms,message_id').all(this.accountKey, chatId).map(row => {
+  listMessages(chatId, messageIds) {
+    const filter = messageIds ? ' AND message_id IN (SELECT value FROM json_each(?))' : '';
+    const args = messageIds ? [this.accountKey, chatId, JSON.stringify(messageIds)] : [this.accountKey, chatId];
+    return this.db.prepare('SELECT * FROM messages WHERE account_key=? AND chat_id=?' + filter + ' ORDER BY first_seen_ms,message_id').all(...args).map(row => {
       const message = JSON.parse(row.message_json);
       const source = this.classifyMessage(message);
       // Source attribution may change after a late send receipt is reconciled.
