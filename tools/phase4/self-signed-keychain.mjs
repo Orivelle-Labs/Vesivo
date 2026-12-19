@@ -16,6 +16,17 @@ export function privateProjectPath(path,root=ROOT,{mustExist=true}={}) {
 export function readSearchList(text) {
   return text.split(/\r?\n/).map(x=>x.trim()).filter(Boolean).map(line=>{if(!/^"(?:[^"\\]|\\.)*"$/.test(line))throw Error('Unrecognized keychain search-list metadata');return JSON.parse(line);});
 }
+// Hosted runners can create a keychain without registering it. Keep their
+// current entries and the default keychain intact, including on cleanup.
+export function registerRunnerKeychain(security,keychain) {
+  const list=label=>readSearchList(security(label,['list-keychains','-d','user']).stdout);
+  const current=list('read-runner-search-list');
+  if(current.includes(keychain))return;
+  security('register-project-keychain',['list-keychains','-d','user','-s',keychain,...current]);
+  const updated=list('verify-runner-search-list');
+  if(!updated.includes(keychain)||!current.every(path=>updated.includes(path)))
+    throw Error('Runner keychain search list did not retain the required entries');
+}
 export async function withSigningKeychain({identityDirectory,github=null,runDirectory,allowTemporaryKeychain=false,root=ROOT,onEvent=()=>{}},operation) {
   if(!allowTemporaryKeychain)throw Error('Explicit permission for the project temporary keychain and its temporary search-list entry is required');
   const run=privateProjectPath(runDirectory,root),pin=pinnedSelfSignedCertificate(root);
@@ -40,6 +51,7 @@ export async function withSigningKeychain({identityDirectory,github=null,runDire
   let result,operationError,cleanupError;
   try {
     security('create-project-keychain',['create-keychain','-p',password,keychain]);state.created=true;save();
+    if(github)registerRunnerKeychain(security,keychain);
     security('set-project-keychain-timeout',['set-keychain-settings','-lut','900',keychain]);
     security('unlock-project-keychain',['unlock-keychain','-p',password,keychain]);
     const p12 = join(identity ?? work,'identity.p12');
@@ -51,10 +63,12 @@ export async function withSigningKeychain({identityDirectory,github=null,runDire
       if (github) { github.p12.fill(0); github.password=''; unlinkSync(p12); }
     }
     security('set-owned-key-partition',['set-key-partition-list','-S','apple-tool:,apple:,codesign:','-s','-k',password,keychain]);
+    if(github)security('unlock-imported-identity',['unlock-keychain','-p',password,keychain]);
     const identities=security('check-pinned-identity',['find-identity','-p','codesigning',keychain]).stdout;
     if(!identities.toLowerCase().includes(pin.certificateSha1))throw Error('Temporary keychain has no matching private signing identity');
     const during=readSearchList(security('read-search-list-during',['list-keychains','-d','user']).stdout);
     state.temporarySearchEntryObserved=during.some(path=>resolve(path)===resolve(keychain));
+    if(github&&!state.temporarySearchEntryObserved)throw Error('Runner cannot locate the temporary signing keychain');
     state.unrelatedSearchEntriesPreserved=before.every(path=>during.includes(path));save();
     if(!state.unrelatedSearchEntriesPreserved)throw Error('Unrelated keychain search entries changed during creation');
     result=await operation({keychain,signing:pin,leasePath:statePath});
