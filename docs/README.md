@@ -1,23 +1,28 @@
-# Vesivo 文档
+# 青雀（Vesivo）文档
 
-[项目首页](../README.md)介绍产品，下面按使用和维护任务查阅现行说明。
+[项目首页](../README.md)介绍青雀能做什么。软件界面、安装文件和本机目录沿用 Vesivo，下面的步骤与应用内名称一致。
 
-| 任务                                 | 入口                                                 |
-| ------------------------------------ | ---------------------------------------------------- |
-| 安装、连接飞书、选择模型、委托与恢复 | [使用与恢复](phase4/user/guide.md)                   |
-| 理解进程、本地数据和安全职责         | [运行架构](architecture/runtime.md)                  |
-| 维护飞书连接、权限和资料接口         | [飞书接入](architecture/feishu.md)                   |
-| 理解任务、记忆、预算和结果核对       | [代理与任务](architecture/agent.md)                  |
-| 配置 API、Codex 与凭据生命周期       | [模型与凭据](architecture/models-and-credentials.md) |
-| 开发、构建、签名和封装               | [开发与发布](development/build-and-release.md)       |
-| 查看设计约束与独立预览               | [设计规范](development/design.md)                    |
-| 选择必要检查、区分合成与实机结果     | [验证指南](testing/validation.md)                    |
-| 核对当前候选和分发状态               | [候选与已验证范围](phase4/release-candidate.md)      |
-| 排查本机认证、模型和运行错误         | [诊断方法](operations/diagnostics.md)                |
-| 使用低层 CLI 开发工具                | [CLI 运维](phase1/runbook.md)                        |
+## 使用青雀
 
-## 维护原则
+[使用与恢复](phase4/user/guide.md)也是安装包内的离线指南。可以按当前要办的事直接查阅。
 
-README 面向产品展示，短小且有助于使用的步骤可直接保留；详细说明按主题维护。有用内容留下并修正，重复内容合并，失效内容清理，不用旧稿归档或 Git 查询替代整理。软件内嵌指令与许可证属于运行资源；原始验收数据保留实际来源和结果，不改写为当前版本通过。
+| 我想做什么 | 从这里开始 |
+| --- | --- |
+| 第一次安装和授权 | [核对安装包](phase4/user/guide.md#安装) · [连接飞书](phase4/user/guide.md#第一次连接飞书) · [选择模型](phase4/user/guide.md#选择模型) |
+| 决定读哪些消息、谁来发送 | [收信和排除会话](phase4/user/guide.md#收信与会话范围) · [起草和发送](phase4/user/guide.md#起草与发送) · [接管和暂停](phase4/user/guide.md#接管与暂停) |
+| 跟进承诺或安排会议 | [资料、任务和日历](phase4/user/guide.md#资料任务与日历) · [核对已有结果](phase4/user/guide.md#用量与结果核对) |
+| 让回复更符合自己的习惯 | [记忆与学习](phase4/user/guide.md#记忆与学习) |
+| 换版本或清理本机数据 | [升级与备份](phase4/user/guide.md#手动升级与备份) · [恢复旧版](phase4/user/guide.md#升级失败与恢复) · [清除与卸载](phase4/user/guide.md#数据卸载与清除) |
+| 登录中断或运行异常 | [恢复飞书连接](phase4/user/guide.md#恢复飞书连接) · [收集诊断信息](phase4/user/guide.md#组件与诊断) |
 
-随包指南保留打包器所用路径和原字节；历史门禁所需的少量阶段依据、固定诊断输入及机器回执见[验证指南](testing/validation.md#门禁输入与原始回执)。这些输入不延续当时的真实操作授权。
+## 开发与维护
+
+- [运行架构](architecture/runtime.md)介绍桌面端、原生壳与本地工作进程的职责，以及数据和凭据存放位置。
+- [飞书接入](architecture/feishu.md)解释身份、动态、增量收信和工具权限。[模型与凭据](architecture/models-and-credentials.md)说明 API Key、ChatGPT 登录和按功能选模。
+- [代理、任务与记忆](architecture/agent.md)说明回复如何获准、任务怎样恢复、学习记录何时能用于起草。
+- [品牌与界面](development/design.md)收录中文名、标志和预览。[开发与发布](development/build-and-release.md)说明本地运行、版本、构建和分发。
+- [诊断方法](operations/diagnostics.md)按症状定位问题。[飞书 CLI 运维](phase1/runbook.md)列出低层检查会访问的资源。
+
+## 验证与历史依据
+
+先按[验证指南](testing/validation.md)选择与变更相关的检查。需要追溯旧结果时，查阅[阶段记录与原始回执](testing/validation.md#阶段记录与原始回执)或 [1.0.0 build27 的分发范围](phase4/release-candidate.md)。各项结论只适用于记录中的版本、环境和操作。

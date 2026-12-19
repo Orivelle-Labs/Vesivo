@@ -1,19 +1,28 @@
-# 设计规范与预览
+# 青雀的名字与界面
 
-当前定稿为灰白、石墨与墨蓝。导航、卡片、字体、间距、尺寸、头像、选中态和布局沿用已确认源文件，不因文档整理重新设计。
+<img src="../../client/assets/vesivo-mark.svg" width="64" alt="青雀 Vesivo 标志">
 
-- [源预览](../../design/approved/ink-blue/vesivo-ink-blue-preview.html)：设计实现参考。
-- [独立预览](../../design/approved/ink-blue/vesivo-ink-blue-standalone.html)：本地直接打开查看。
-- [原始校验清单](../../design/approved/ink-blue/manifest.json)：设计输入的文件摘要。
+## 名字的来历
 
-浅色强调色 `#375A7D`，正文 `#252A33`，底色 `#F8F9FB`，侧栏 `#F1F2F4`；深色强调色 `#97A9BB`，底色 `#1B1E22`，侧栏 `#171A1E`。完整颜色和尺寸以源文件及当前样式为准。
+**青雀（Vesivo）**　万事纷至，一苇从容。
 
-预览中的人物、会话、消息、模型配置、数字和成功状态为示例；设计检查不代替当前原生应用、飞书权限或真实业务验收。现行页面位于 [client/pages](../../client/pages/)。
+李商隐[《汉宫词》](https://m.gushiwen.cn/mingju/juv_7e3ad10b3a4a.aspx)里的青雀是传信的使者。古人也曾把青雀刻在船头，后来便用[「青雀」借指船](https://dict.revised.moe.edu.tw/dictView.jsp?ID=102029&la=0&powerMode=0)。信使与轻舟，正好呼应青雀做的两件事。它替你留心来往的消息，也帮你把答应的事一件件办妥。
 
-## Vesivo 标志
+对外介绍首次写「青雀（Vesivo）」，正文简称「青雀」。操作步骤沿用界面原文，例如「退出 Vesivo」。应用名 `Vesivo.app`、标识 `app.vesivo.client` 和数据目录均沿用[客户端配置](../../src-tauri/tauri.conf.json)与[运行架构](../architecture/runtime.md)中的英文名称。
 
-[标志母版](../../client/assets/vesivo-mark.svg)采用墨蓝色 `#0B4A80`，确认勾和右上方开口透明。侧栏、连接页和网页图标共用母版。深色侧栏显示白色标志。上方存档预览保留当时的图形。
+## 标志
 
-修改母版后运行 `npm run brand:generate`。macOS 构建只需提交 [图标目录](../../src-tauri/icons/) 下的 `Vesivo.icns`、窗口图标 `icon.png` 和菜单栏模板 `tray-template@2x.png`。
+[标志母版](../../client/assets/vesivo-mark.svg)为墨蓝色对话气泡，确认勾和右上方开口留白。主色为 `#0B4A80`。侧栏、连接页和网页图标共用母版，深色侧栏使用白色标志。
 
-需要完整交付包时，运行 `npm run brand:generate -- --export .local/Vesivo-Logo`，指定尚未创建的目录。五款图形各导出 16 至 2048 像素的 24 个尺寸，另附矢量文件、平台图标及校验清单。完整交付包不纳入 Git。
+修改母版后运行 `npm run brand:generate`。macOS 构建使用[图标目录](../../src-tauri/icons/)中的 `Vesivo.icns`、`icon.png` 和 `tray-template@2x.png`。需要完整交付包时，可用 `npm run brand:generate -- --export .local/Vesivo-Logo` 导出到尚未创建的目录。导出包含五款图形、16 至 2048 像素的 24 种尺寸、矢量文件、平台图标及校验清单，保留在本地。
+
+## 界面参考
+
+| 主题 | 强调色 | 底色 | 侧栏 |
+| --- | --- | --- | --- |
+| 浅色 | `#375A7D` | `#F8F9FB` | `#F1F2F4` |
+| 深色 | `#97A9BB` | `#1B1E22` | `#171A1E` |
+
+浅色正文使用石墨色 `#252A33`。布局、间距和选中态可对照[设计源预览](../../design/approved/ink-blue/vesivo-ink-blue-preview.html)与[原始清单](../../design/approved/ink-blue/manifest.json)。下载仓库后可直接打开[独立 HTML 预览](../../design/approved/ink-blue/vesivo-ink-blue-standalone.html)。
+
+预览保留定稿时的标志和示例数据。当前页面、按钮和状态请查看[页面实现](../../client/pages/)与[使用指南](../phase4/user/guide.md)。

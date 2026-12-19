@@ -1,7 +1,5 @@
-# 第三阶段完成后的简单验收
+# 三期补充复核 · 离线回归与构建物
 
-本页是既有验收验证器引用的历史事实摘要，只适用于对应阶段的环境和权限。现行产品行为见[文档索引](../README.md)，最新结果见[当前候选](../phase4/release-candidate.md)。当时的次数、额度及操作许可已经结束。
+[补充复核记录](../../evidence/phase3/post-completion-review.json)对应产品源码 `7640951`。Node 24.18.0 下 41 个测试文件的 540 项检查全部通过，一至三期验收报告校验通过。交付包静态检查核对了 27 项资源与 18 份工作进程源码，未启动应用。
 
-- **review · passed**：Non-author source/static final-bundle reviews0,prior C8 public delta0,A original-completion-requirement audit0,and current C14 scope/final-handoff public delta0. Source/bundle/real/private checks retain separate owning evidence;no review rewrites real sleep/wake as tested. 完成后简单验收重新运行540项和三阶段gate、核对交付包及18份worker源；两位子agent有界复核无阻塞，本轮无产品代码或真实账号/模型操作。
-
-机器原始结果：[阶段验收报告](../../evidence/phase3/acceptance.json)。原始回执保持其真实/合成、失败及未知状态，本文不将历史通过外推到当前版本。
+[工程记录](../../evidence/phase3/engineering.json)中使用随包 Node 重跑的 3 项工作进程检查属于原有 540 项的子集。此次复查未修改产品源码，未新增真实账号、飞书消息或模型调用。

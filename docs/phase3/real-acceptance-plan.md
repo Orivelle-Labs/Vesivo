@@ -1,12 +1,19 @@
-# 第三阶段真实验收计划与当前边界
+# 三期真实业务验收记录
 
-本页是既有验收验证器引用的历史事实摘要，只适用于对应阶段的环境和权限。现行产品行为见[文档索引](../README.md)，最新结果见[当前候选](../phase4/release-candidate.md)。当时的次数、额度及操作许可已经结束。
+[三期验收总表](../../evidence/phase3/acceptance.json)和[实际调用记录](../../evidence/phase3/real-preparation-20261124.json)覆盖当时获准的资料回复、承诺跟进和会议协调。下表分别列出平台操作的核验结果和任务完成的依据。原操作许可已结束。
 
-- **model.real · passed**：Actual5c0 B production path completed real tool/result/next-model and actual peer receipt task completion. C cded busy/coordination/event/result chains and A764 actual document body result to next model/send independently extend this evidence. Historical protocol failures and unknown holds remain;no fixtures substitute for these calls.
-- **model.codex · passed**：Final764 GUI inspect29/save30 verified the same reviewed installation/model and supported low planner effort;setup30/30,fixed3/3 exhausted. C6 and A4 actual low-effort business models completed with reported usage. A final document result returned to next model before unique send;private12/12 stopped further SDK work,not a post-send completion model. Unknown63418 preserved.
-- **tasks.memory.gui · passed**：Actual native task CRUD/pause/cancel/resume/owner completion,scoped memory creation/correction/narrowing,explicit irreversible expired-memory deletion and restart tombstone persistence observed. Real relevant meeting memory result returned to model. B completed by actual peer/model;A/C completed after explicit owner GUI confirmation with no new calls. Legacy B step remains interrupted after authorized context deletion removed strict recovery proof;no positive legacy recovery claim.
-- **scenario.document.real · passed**：Actual single wiki resolves to the authorized body revision21. On764 final body result returned to next actual model,which sent one original-private-chat ordinary parent-null message with two body-grounded discussion suggestions and exact standalone original source. Strict owner/chat/body/parent/source readback verified. Earlier old-parent refusal retained;source IDs/guard unchanged. A6 models/4 tools/19602 reported,1 historical unknown. Owner explicitly confirmed GUI completion with zero extra calls.
-- **scenario.commitment.real · passed**：Same owner GUI commitment task actually waited,followed up once after due,and returned the strictly verified send result to next actual model/tasks_wait. One later native ClientService window matched selected stable peer/nonbaseline actual receipt;model completed the task. B6 models including2 old failures,4 tools,12817 reported. Canonical task-step fix188723f independently reviewed with33 regressions;actual legacy step now honestly interrupted after authorized context deletion,while parent completion remains.
-- **scenario.meeting.real · passed**：Same group task used11 actual models/10 tools/37761 reported. Actual selected-peer evening choice preceded preflight,one owner-primary event for2026-11-25 19:00–19:30 Asia/Shanghai and one invitation batch for exactly2 approved attendees. Event/timezone/attendees and both group messages strictly readback verified;actual tool results reached subsequent models. Peer invitation still needs_action. Model completion including its own message ID was correctly refused;explicit owner GUI completion added zero calls.
+| 场景 | 已核验的事实 | 谁确认了完成 |
+| --- | --- | --- |
+| A · 资料回复 | 解析一个知识库节点，读取获准的第 21 版正文。工具结果交给下一轮模型后，在原私聊发送一条带原始来源的普通消息。发送人、会话、正文、来源和无父消息关系均已回读。之前因父消息缺少可信依据被拒的尝试保留。 | 本人在界面确认。 |
+| B · 承诺跟进 | 到期后跟进一次，核验发送结果后交给下一轮模型。随后在新读取窗口内收到指定对方的真实回执。 | 模型依据对方回执完成。旧步骤因上下文清除而缺少恢复证据，仍标为中断。 |
+| C · 会议协调 | 根据指定成员选择，在本人主日历创建 2026-11-25 19:00–19:30（上海时间）的事件，向两位指定参会人发出一批邀请。事件、时区、名单和两条群消息均已回读。 | 模型以自己的消息作为完成依据时被拒，由本人确认完成。对方的邀请状态仍为 `needs_action`。 |
 
-机器原始结果：[阶段验收报告](../../evidence/phase3/acceptance.json)。原始回执保持其真实/合成、失败及未知状态，本文不将历史通过外推到当前版本。
+## 记录的调用与用量
+
+| 场景 | 模型调用 | 工具调用 | 已报告 Token | 结果备注 |
+| --- | ---: | ---: | ---: | --- |
+| 资料回复 | 6 | 4 | 19,602 | 含一条历史未知记录 |
+| 承诺跟进 | 6 | 4 | 12,817 | 模型次数含两次早期失败 |
+| 会议协调 | 11 | 10 | 37,761 | 对方尚未确认参会 |
+
+原生界面还验证了任务创建、修改、暂停、取消、恢复与本人确认完成，以及记忆创建、修正、缩小范围和删除过期记忆。重启后删除记录保留。会议中检索出的相关记忆实际进入了后续模型输入。
