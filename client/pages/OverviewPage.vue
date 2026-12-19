@@ -155,7 +155,7 @@ async function complete() {
         <div class="notes">
           <button v-for="n in notes" :key="n.memoryId" class="note" @click="noteId=n.memoryId">
             <span class="stamp"><Icon :name="n.category==='style'||n.category==='habit'?'messages':'book'"/></span>
-            <span><b>{{noteLabel(n)}}{{n.pending||n.conflict?' · 待核对':''}}</b><span class="summary">{{n.text}}</span></span>
+            <span><b>{{noteLabel(n)}}</b><span class="summary">{{n.text}}</span></span>
           </button>
           <div v-if="!notes.length" class="empty"><Icon name="book"/>暂无学习记录</div>
         </div>

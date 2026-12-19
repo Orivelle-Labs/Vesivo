@@ -777,9 +777,9 @@ test('large cached directory rotates old conversations and a newly active one in
  assert.equal(h.fixture.state.writes,0);
 });
 
-async function activeInbox(t,answer=()=>({role:'assistant',content:'这是草稿'})){
+async function activeInbox(t,answer=()=>({role:'assistant',content:'这是草稿'}),pageSize){
  const requests=[],model={fingerprint:'d'.repeat(64),ready:true,protocol:'codex-app-server'};
- const h=await harness(t,{modelMetadata:model,modelClient:{complete:async r=>{
+ const h=await harness(t,{pageSize,modelMetadata:model,modelClient:{complete:async r=>{
   requests.push(r);return {ok:true,callId:r.callId,modelFingerprint:r.modelFingerprint,message:answer(r,requests.length),usage:{totalTokens:20}};
  }}});
  await startListening(h,{confirm:true,drafts:true,modelFingerprint:model.fingerprint});
@@ -862,15 +862,16 @@ test('local commitments and progress come from the owner, never from an unaccept
  assert.equal((await work()).find(x=>x.taskId===items[0].taskId).status,'completed');
 });
 
-const scheduleFor=(h,limit=5)=>({hour:(new Date(h.now()).getHours()+1)%24,weekDay:0,monthDay:1,limit,modelFingerprint:h.model.fingerprint,enabled:true});
+const proposals=async h=>(await h.pass('memory.list',{section:'proposals'})).data.memories;
+const scheduleFor=h=>({hour:(new Date(h.now()).getHours()+1)%24,weekDay:0,modelFingerprint:h.model.fingerprint,enabled:true});
 const learningReply=(indices=[0])=>({role:'assistant',content:JSON.stringify({notes:[
  {category:'style',text:'先给结论。',indices,conflict:false},
  {category:'knowledge',text:'项目需要复核。',indices,conflict:false},
  {category:'habit',text:'先确认期限。',indices,conflict:true}
 ]})});
-test('manual learning takes one approved batch before the schedule and shares its daily limit',async t=>{
+test('manual learning takes one approved batch before the schedule without a daily ceiling',async t=>{
  const h=await activeInbox(t,()=>learningReply()),self={sender:{type:'user',id:'ou_fixture_owner'}};
- const now={modelFingerprint:h.model.fingerprint},cfg=scheduleFor(h,1);
+ const now={modelFingerprint:h.model.fingerprint},cfg=scheduleFor(h);
  assert.equal((await h.call('agent.learnNow',now)).ok,false);
  await h.pass('agent.learning',cfg);
  await h.pass('agent.configure',{enabled:false});
@@ -884,14 +885,19 @@ test('manual learning takes one approved batch before the schedule and shares it
  await h.pass('agent.learnNow',now);await h.service.settle();
  const a=h.service.snapshot().agent;
  assert.equal(h.requests.length,1);assert.deepEqual(h.requests[0].tools.map(x=>x.name),['memory_search']);
- assert.equal(a.learning.running,false);assert.equal(a.learning.used,1);assert.equal(a.learning.hour,cfg.hour);
- assert.equal(a.learning.ready,0);assert.equal(a.memories.length,3);
+ assert.equal(a.learning.running,false);assert.ok(!('used' in a.learning)&&!('limit' in a.learning));assert.equal(a.learning.hour,cfg.hour);
+ assert.equal(a.learning.ready,0);assert.equal(a.memories.length,0);assert.equal((await proposals(h)).length,3);
  assert.equal(a.policies.find(p=>p.chatId===CHAT).takenOver,true);
  assert.equal(a.tasks.find(t=>t.learning).learning.manual,true);
- h.put('om_2','今天可以吗？');h.put('om_s2','行。先对齐时间。',self);
- await h.poll();await h.service.settle();
- assert.equal((await h.call('agent.learnNow',now)).ok,false);
- assert.equal(h.requests.length,1);
+ for(let i=2;i<=7;i++){
+  h.put('om_'+i,'今天可以吗？');h.put('om_s'+i,'行。先对齐时间。'+i,self);
+  await h.poll();await h.service.settle();
+  assert.equal(h.service.snapshot().agent.learning.messages,1);
+  await h.pass('agent.learnNow',now);await h.service.settle();
+  assert.equal(h.requests.length,i);
+ }
+ assert.equal(h.service.snapshot().agent.memories.length,0);
+ assert.equal((await proposals(h)).length,3);
 });
 test('reconfirming a new learning model collects only new local samples while processing is paused and the old default is expired', async t=>{
  const h=await activeInbox(t,()=>learningReply());
@@ -925,17 +931,28 @@ test('scheduled summaries collect original replies without drafts, survive proce
  await h.poll();h.advance(3600000);await h.service.agent.kick();await h.service.settle();
  assert.equal(h.service.store().listMessages(CHAT).length,4);assert.equal(h.requests.length,0);
  assert.equal(h.service.snapshot().agent.learning.ready,2);
+ assert.equal(h.service.snapshot().agent.learning.messages,2);
+ assert.equal(h.service.snapshot().agent.learning.outcomes,0);
+ const samplePage=(await h.pass('memory.list',{section:'samples',offset:0,limit:1})).data;
+ assert.equal(samplePage.total,2);assert.equal(samplePage.samples[0].text,'可以，先确认下期限。');
  await h.pass('agent.configure',{enabled:true});await h.service.settle();
  const a=h.service.snapshot().agent;
  assert.equal(h.requests.length,1);assert.deepEqual(h.requests[0].tools.map(t=>t.name),['memory_search']);
  assert.equal(JSON.parse(h.requests[0].messages[1].content).length,2);
  assert.equal(a.policies.find(p=>p.chatId===CHAT).takenOver,true);
- assert.equal(a.memories.length,3);assert.equal(a.learning.used,1);assert.equal(a.learning.ready,0);
- assert.ok(a.memories.filter(m=>m.category!=='style').every(m=>m.pending));
- const style=a.memories.find(m=>m.category==='style');assert.equal(style.observations,2);assert.equal(style.pending,false);
+ assert.equal(a.memories.length,0);assert.equal((await proposals(h)).length,3);assert.ok(!('used' in a.learning)&&!('limit' in a.learning));assert.equal(a.learning.ready,0);
+ const queued=await proposals(h);
+ assert.ok(queued.every(m=>m.pending));
+ const style=queued.find(m=>m.category==='style');assert.equal(style.observations,2);
  assert.deepEqual(style.allowedChatIds,[CHAT]);
+ assert.equal(h.service.snapshot().data.memoryCount,0);
+ assert.equal(h.service.snapshot().data.proposalCount,3);
+ assert.equal((await h.call('memory.manage',{memoryId:style.memoryId,action:'global'})).ok,false);
+ await h.pass('memory.manage',{memoryId:style.memoryId,action:'confirm'});
+ assert.equal((await h.call('memory.manage',{memoryId:style.memoryId,action:'confirm'})).ok,false);
+ assert.equal(h.service.snapshot().data.memoryCount,1);
  await h.pass('memory.manage',{memoryId:style.memoryId,action:'global'});
- assert.equal((await h.call('memory.manage',{memoryId:a.memories.find(m=>m.category==='knowledge').memoryId,action:'global'})).ok,false);
+ assert.equal((await h.call('memory.manage',{memoryId:queued.find(m=>m.category==='knowledge').memoryId,action:'global'})).ok,false);
  await h.pass('memory.manage',{memoryId:style.memoryId,action:'disable'});
  assert.equal(h.service.snapshot().agent.memories.find(m=>m.memoryId===style.memoryId).disabled,true);
  assert.equal((await h.pass('tasks.work',{})).data.total,0);
@@ -946,7 +963,7 @@ test('scheduled summaries collect original replies without drafts, survive proce
 });
 test('uncertain owner messages require attestation and model output cannot cause an action',async t=>{
  const h=await activeInbox(t,()=>({role:'assistant',content:null,toolCalls:[{id:'x',name:'messages_reply',arguments:{text:'x'}}]}));
- const settings=scheduleFor(h,1);await h.pass('agent.learning',settings);
+ const settings=scheduleFor(h);await h.pass('agent.learning',settings);
  h.put('om_solo','主动发起的新话题。',{sender:{type:'user',id:'ou_fixture_owner'}});
  await h.poll();h.advance(3600000);h.service.agent.kick();await h.service.settle();
  const [candidate]=h.service.snapshot().agent.learning.candidates;assert.ok(candidate);assert.equal(h.requests.length,0);
@@ -955,7 +972,7 @@ test('uncertain owner messages require attestation and model output cannot cause
  assert.equal(h.fixture.state.writes,0);
  await h.pass('agent.learning',{...settings,enabled:false,modelFingerprint:null});
  await h.pass('agent.learning',settings);await h.service.settle();
- assert.equal(h.service.snapshot().agent.learning.used,1);assert.equal(h.requests.length,1);
+ assert.ok(!('used' in h.service.snapshot().agent.learning));assert.equal(h.requests.length,1);
 });
 test('unmodified proposals are not training examples, revoked or expired reads cannot power summaries',async t=>{
  const h=await activeInbox(t),self={sender:{id:'ou_fixture_owner',type:'user'}};
@@ -986,22 +1003,31 @@ test('legacy unmentioned group proposals retire while processing is paused, capt
  assert.equal(rows.length,1);assert.equal(rows[0].title,'关于明天的安排');
  assert.equal(h.requests.length,1);assert.equal(h.fixture.state.writes,0);
 });
-test('a bounded batch honors the daily allowance, weekly and monthly local upkeep leave owner corrections alone',async t=>{
+test('weekly upkeep merges suggestions, retires stale notes and preserves confirmed memories',async t=>{
  const h=await activeInbox(t,()=>learningReply());
- const cfg=scheduleFor(h,1);await h.pass('agent.learning',cfg);
+ const cfg=scheduleFor(h);await h.pass('agent.learning',cfg);
  for(const chatId of [groupId,CHAT]){
   h.put('om_in_'+chatId,'确认范围？',{chatId});
   h.put('om_me_'+chatId,'先看一下清单。',{chatId,sender:{type:'user',id:'ou_fixture_owner'}});
  }
  await h.poll();h.advance(3600000);h.service.agent.kick();await h.service.settle();
  const a=h.service.snapshot().agent;
- assert.equal(h.requests.length,1);assert.equal(a.learning.ready,1);assert.equal(a.learning.used,1);
- const style=a.memories.find(m=>m.category==='style');
+ await h.service.agent.kick();await h.service.settle();
+ assert.equal(h.requests.length,2);assert.equal(h.service.snapshot().agent.learning.ready,0);
+ const style=(await proposals(h)).find(m=>m.category==='style');
+ const journal=h.service.agent.journal,account=h.service.activeKey,storage=h.service.agent.storage;
  await h.pass('memory.manage',{memoryId:style.memoryId,action:'confirm'});
- h.advance(130*86400000);h.service.agent.journal.maintenance(h.service.activeKey);
- const notes=h.service.snapshot().agent.memories;
- assert.ok(notes.find(m=>m.memoryId===style.memoryId&&!m.disabled));
- assert.ok(notes.filter(m=>m.trust!=='owner').every(m=>m.disabled));
+ const dup=(await proposals(h))[0];
+ storage.saveProposal({...dup,memoryId:randomUUID(),source:{...dup.source,messageIds:['om_dup']}});
+ assert.equal((await proposals(h)).length,6);
+ h.advance(8*86400000);journal.maintenance(account);
+ assert.equal((await proposals(h)).length,5);
+ assert.ok((await proposals(h)).find(m=>m.memoryId===dup.memoryId).source.messageIds.includes('om_dup'));
+ assert.deepEqual(Object.keys(storage.get('maintenance:'+account)),['weekly']);
+ h.advance(130*86400000);journal.maintenance(account);
+ assert.ok(h.service.snapshot().agent.memories.find(m=>m.memoryId===style.memoryId&&!m.disabled));
+ assert.equal((await proposals(h)).length,0);
+ assert.ok(storage.proposals(account).every(m=>m.disabled));
  assert.equal(h.fixture.state.writes,0);
 });
 
@@ -1094,9 +1120,9 @@ test('one manual batch runs while processing and scheduled summaries are off, wi
  await h.pass('runtime.pause',{paused:false});
  await h.pass('agent.learnNow',{modelFingerprint:h.model.fingerprint});await s.settle();
  const a=s.snapshot().agent;
- assert.equal(a.enabled,false);assert.equal(a.learning.ready,0);assert.equal(a.learning.used,1);
+ assert.equal(a.enabled,false);assert.equal(a.learning.ready,0);assert.ok(!('used' in a.learning)&&!('limit' in a.learning));
  assert.deepEqual(a.policies,before.policies);
- assert.equal(a.memories.length,3);assert.equal(h.requests.length,1);assert.equal(h.fixture.state.writes,0);
+ assert.equal(a.memories.length,0);assert.equal((await proposals(h)).length,3);assert.equal(h.requests.length,1);assert.equal(h.fixture.state.writes,0);
  h.put('om_3','怎么办？');h.put('om_4','开会再说。',{sender:{type:'user',id:'ou_fixture_owner'}});
  await h.poll();h.advance(3600000);await h.pass('agent.configure',{enabled:true});await s.settle();
  assert.equal(h.requests.length,1);assert.equal(s.snapshot().agent.learning.ready,1);
@@ -1125,4 +1151,44 @@ test('expired inherited processing needs a single scoped confirmation and cannot
  assert.deepEqual(s.agent.storage.policy(account,CHAT),old);
  assert.equal((await h.call('agent.learnNow',{...now,confirmation})).ok,false);
  assert.equal(h.fixture.state.writes,0);
+});
+
+test('one scheduled slot drains multiple batches for a chat and does not replay their messages', async t=>{
+ const h=await activeInbox(t,()=>learningReply(),50),self={sender:{type:'user',id:'ou_fixture_owner'}};
+ await h.pass('agent.configure',{enabled:false});
+ await h.pass('agent.learning',scheduleFor(h));
+ for(let i=0;i<12;i++){
+  h.put('om_ask'+i,'可以吗？');
+  h.put('om_me'+i,'答复 '+i,self);
+ }
+ await h.poll();
+ const summary=h.service.snapshot().agent.learning;
+ assert.equal(summary.messages,12);assert.equal(summary.manualCount,10);
+ const page=(await h.pass('memory.list',{section:'samples',offset:10,limit:10})).data;
+ assert.equal(page.total,12);
+ assert.deepEqual(page.samples.map(m=>m.text),['答复 10','答复 11']);
+ h.advance(3600000);await h.pass('agent.configure',{enabled:true});await h.service.settle();
+ await h.service.agent.kick();await h.service.settle();
+ assert.deepEqual(h.requests.map(r=>JSON.parse(r.messages[1].content).length),[10,2]);
+ assert.equal(h.service.snapshot().agent.learning.ready,0);
+ assert.equal(h.service.snapshot().data.memoryCount,0);
+ assert.equal(h.service.snapshot().data.proposalCount,3);
+});
+test('pending counts and the learning preview exclude unavailable sources and separate completed work',async t=>{
+ const h=await activeInbox(t,()=>learningReply());
+ await h.pass('agent.configure',{enabled:false});
+ await h.pass('agent.learning',scheduleFor(h));
+ h.put('om_scope','周五提交报告可以吗？');
+ h.put('om_promise','我明天把报告给你',{sender:{type:'user',id:'ou_fixture_owner'}});
+ await h.poll();
+ await h.pass('tasks.capture',{chatId:CHAT,messageId:'om_scope'});
+ const task=(await h.pass('tasks.work',{})).data.tasks[0];
+ await h.pass('tasks.control',{taskId:task.taskId,action:'complete'});
+ const counts=()=>{const c=h.service.snapshot().agent.learning;return [c.messages,c.outcomes,c.ready];};
+ assert.deepEqual(counts(),[1,1,2]);
+ h.service.store().db.prepare("UPDATE messages SET message_json=json_set(message_json,'$.bodyDeleted',1) WHERE message_id='om_promise'").run();
+ assert.deepEqual(counts(),[0,1,1]);
+ const page=(await h.pass('memory.list',{section:'samples'})).data;
+ assert.equal(page.total,1);assert.equal(page.samples[0].source,'outcome');
+ assert.equal(h.requests.length,0);
 });

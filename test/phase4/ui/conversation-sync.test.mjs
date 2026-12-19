@@ -56,7 +56,7 @@ test('collector refresh cannot block a learning save or silently override a chan
   const client=useClientStore();
   t.after(()=>{client.dispose();clearMocks();if(previousWindow===undefined)delete globalThis.window;else globalThis.window=previousWindow;});
   client.nativeAvailable=true;
-  const params={enabled:true,modelFingerprint:'a'.repeat(64),hour:22,limit:5,monthDay:1,weekDay:0};
+  const params={enabled:true,modelFingerprint:'a'.repeat(64),hour:22,weekDay:0};
   const initial={schemaVersion:2,phase:3,revision:1,connection:{accountAlias:'owner',sessionId:'session',identityState:'verified'},
     runtime:{paused:false,sleeping:false},preferences:{},data:{},chats:[],readGrants:[],model:{fingerprint:params.modelFingerprint,ready:true},
     agent:{tasks:[],policies:[],approvals:[],memories:[],enabled:false,learning:{...params,generation:'first'}}};

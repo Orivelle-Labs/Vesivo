@@ -71,6 +71,18 @@
 #vesivo-ui .vx .learning p i {width:1px;height:12px;background:var(--border)}
 #vesivo-ui .vx .study .btn {height:36px;padding:0 15px}
 #vesivo-ui .vx .study .ic {width:18px;height:18px}
+#vesivo-ui .vx .review-list {margin-top:16px;padding:15px 20px 0}
+#vesivo-ui .vx .review-list h3 small {margin-left:5px;font-weight:500}
+#vesivo-ui .vx .review-row {padding:14px 0}
+#vesivo-ui .vx .review-row+.review-row {border-top:var(--rule)}
+#vesivo-ui .vx .review-row .btn {height:31px;padding:0 12px;color:var(--blue)}
+#vesivo-ui .vx .review-note {min-width:0;overflow-wrap:anywhere}
+#vesivo-ui .vx .review-note small b {border-radius:5px;padding:2px 6px;color:var(--blue);background:var(--tint);margin-right:8px}
+#vesivo-ui .vx .review-note small span {color:var(--red)}
+#vesivo-ui .vx .review-note p {color:var(--ink);margin-top:6px}
+#vesivo-ui .vs-learning-record {padding:12px 0;overflow-wrap:anywhere}
+#vesivo-ui .vs-learning-record+.vs-learning-record {border-top:1px solid var(--vs-line)}
+#vesivo-ui .vs-learning-record p {margin:5px 0 0}
 #vesivo-ui .vx .sbar {display:flex;margin:20px 0 16px}
 #vesivo-ui .vx .sbar label,
 #vesivo-ui .vs-choice .finder {display:flex;align-items:center;gap:8px;color:var(--muted);padding:0 12px}
@@ -233,17 +245,11 @@
 #vesivo-ui .vx .setting {display:flex;align-items:center;justify-content:space-between;gap:10px;font-size:13.5px}
 #vesivo-ui .vx .setting>label {margin-right:auto;color:var(--sub)}
 #vesivo-ui .vx .setting>.ic {color:var(--muted);width:16px;height:16px}
-#vesivo-ui .vx .setting .vs-choice,
-#vesivo-ui .vx .stepper {width:147px}
+#vesivo-ui .vx .setting .vs-choice {width:147px}
 
 /* Shared menu. The panel is in the native popover top layer. */
 
-#vesivo-ui :is(.vx,.vs-choice) .stepper,
 #vesivo-ui :is(.vx,.vs-choice) .choose {display:flex;align-items:center;gap:8px;background:var(--paper);border:1px solid var(--border);box-shadow:0 1px 2px #12325204;border-radius:9px;height:36px;font-size:13px}
-#vesivo-ui :is(.vx,.vs-choice) .stepper {padding:0 3px;justify-content:space-between}
-#vesivo-ui :is(.vx,.vs-choice) .stepper button {width:28px;height:28px;border-radius:6px;color:var(--sub)}
-#vesivo-ui :is(.vx,.vs-choice) .stepper button:enabled:hover {background:var(--tint)}
-#vesivo-ui :is(.vx,.vs-choice) .stepper .ic {width:15px;height:15px}
 #vesivo-ui :is(.vx,.vs-choice) .choose {width:100%;padding:0 11px;justify-content:flex-start;gap:8px;font-size:13.5px}
 #vesivo-ui :is(.vx,.vs-choice) .choose:hover:enabled {border-color:color-mix(in srgb,var(--blue) 52%,var(--border))}
 #vesivo-ui :is(.vx,.vs-choice) .choose[aria-expanded=true],

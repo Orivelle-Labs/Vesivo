@@ -14,10 +14,11 @@ function fixture(t, legacy = false) {
   const json = (path, value) => put(path, JSON.stringify(value));
   const value = readJSON(join(ROOT, legacy ? 'evidence/phase4/ui/acceptance-developer-id-20261124.json' : 'evidence/phase4/acceptance.json'));
   const c = releaseConfig();
-  if (legacy) { c.buildNumber = value.buildNumber; c.distribution = 'developer-id-notarized-dmg'; c.resourceProtocolVersion = 3; delete c.signing; }
+  if (legacy) { c.version = value.version; c.buildNumber = value.buildNumber; c.distribution = 'developer-id-notarized-dmg'; c.resourceProtocolVersion = 3; delete c.signing; }
   else {
     delete c.signing.publicCertificate; // Current policy pins the embedded certificate, not a source DER file.
     // Each scenario owns its synthetic progress, never the current real ledger.
+    value.version = c.version;
     value.buildNumber = c.buildNumber;
     value.artifact = null;
     value.review = { independent: false, complete: false, blockingOpen: null, finalSignedArtifactReviewed: false };

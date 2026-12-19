@@ -1,4 +1,5 @@
 /** Production frontend with synthetic IPC only; never a native/signing/account acceptance. */
+import {resolveVersion} from '../../../tools/version.mjs';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { createServer } from 'node:http';
@@ -15,7 +16,7 @@ mkdirSync(scratch, { recursive: true, mode: 0o700 });
 mkdirSync(join(out, 'screenshots'), { recursive: true });
 const profile = mkdtempSync(join(scratch, 'browser-'));
 mkdirSync(join(profile, 'tmp'), { mode: 0o700 });
-const release = JSON.parse(readFileSync(join(root, 'config/release.json')));
+const release = resolveVersion(root);
 const hashFile = path => createHash('sha256').update(readFileSync(join(root, path))).digest('hex');
 const server = createServer((request, response) => {
   const path = resolve(dist, '.' + new URL(request.url, 'http://localhost').pathname);
@@ -96,6 +97,7 @@ try {
     navigation: document.querySelectorAll('.vs-sidebar a.vs-nav-item').length,
     accent: getComputedStyle(document.querySelector('#vesivo-ui')).getPropertyValue('--vs-accent').trim(),
   }));
+  assert.equal(await page.locator('.vs-version').innerText(),release.label);
   assert.deepEqual(layout, { sidebar: 176, toolbar: 0, navigation: 5, accent: '#375a7d' });
   {
     assert.equal(await page.getByText('点击「继续活动」恢复运行。').count(), 0, 'do not suggest resuming before Feishu is ready');

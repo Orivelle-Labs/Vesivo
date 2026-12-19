@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { apiLocalDiagnostic,codexProtocolDiagnostic,modelAuthDiagnostic,modelResponseDiagnostic } from '../client/native-model.mjs';
 import { validDocumentSource,wikiSourceNode } from '../cli/agent-adapter.mjs';
-import { LearningJournal,applicable } from './learning.mjs';
+import { LearningJournal,applicable,memoryKind,validCategory } from './learning.mjs';
 import { commitment,matchWork } from './commitments.mjs';
 import { AgentDatabase } from './database.mjs';
 import { continuousInbox,readDeadline } from '../client/inbox.mjs';
@@ -44,7 +44,7 @@ function overviewWork(tasks, now) {
 const mentioned=(message,owner)=>!!owner&&Array.isArray(message?.mentionOpenIds)&&message.mentionOpenIds.includes(owner);
 const handoffMs=30*60*1000;
 const sourceURLs=policy=>Object.values(policy.documentSources??{});
-const resultSummary=(name,status)=>({documents_search:'已在获准资料内完成查找。',documents_read:'已读取获准资料正文及来源。',messages_reply:status==='verified'?'已按原会话、本人身份、正文和回复关系核对消息。':'消息结果仍待核对。',calendar_free_busy:'已读取指定日历的空闲信息。',calendar_create:status==='verified'?'已核对日历事件、时间、时区和参会人；不代表参会人已接受。':'日历操作结果仍待核对。',tasks_create:'已建立本机任务。',tasks_update:'已更新本机任务及来源依据。',tasks_wait:'已保存等待原因和下次跟进时间。',memory_search:'已检索当前范围内的相关记忆。',memory_remember:'已保存带来源的第三方信息。'})[name];
+const resultSummary=(name,status)=>({documents_search:'已在获准资料内完成查找。',documents_read:'已读取获准资料正文及来源。',messages_reply:status==='verified'?'已按原会话、本人身份、正文和回复关系核对消息。':'消息结果仍待核对。',calendar_free_busy:'已读取指定日历的空闲信息。',calendar_create:status==='verified'?'已核对日历事件、时间、时区和参会人；不代表参会人已接受。':'日历操作结果仍待核对。',tasks_create:'已建立本机任务。',tasks_update:'已更新本机任务及来源依据。',tasks_wait:'已保存等待原因和下次跟进时间。',memory_search:'已检索当前范围内的相关记忆。',memory_remember:'已核对记忆建议，写入需本人确认。'})[name];
 
 // Recover only this proved local completion before the general crash migration
 // changes old running steps to interrupted. Never infer an execution timestamp.
@@ -188,7 +188,7 @@ export class AgentRuntime {
   const work=all.filter(isWork), memories=this.storage.memories(account);
   const notes=memories.filter(m=>['scheduled','reply_review'].includes(m.source?.type)&&!m.disabled
     &&(!m.expiresAtMs||m.expiresAtMs>this.now())).sort((a,b)=>b.updatedAtMs-a.updatedAtMs).slice(0,2)
-    .map(({memoryId,category,text,pending,conflict,expiresAtMs})=>({memoryId,category,text,pending,conflict,expiresAtMs}));
+    .map(({memoryId,category,text,expiresAtMs})=>({memoryId,category,text,expiresAtMs}));
   const overview={...overviewWork(work,this.now()),notes};
   const {scope,delivery}=this.#replySettings(account);
   const enabled=this.storage.get('enabled',false);return {replySettings:{scope,delivery},learning,overview,workCount:work.length,defaultPolicy:this.defaultPolicy(account),enabled,status:this.closed?'stopped':c.sleeping?'sleeping':c.paused||!enabled||this.stopRequested||!modelReady(c.model)?'paused':this.active?'running':'idle',modelFingerprint:c.model?.fingerprint??null,policies,tasks,memories:memories.slice(0,100),approvals};
@@ -203,7 +203,7 @@ export class AgentRuntime {
     if(this.manualBatch||this.storage.tasks(c.accountKey).some(t=>t.learning&&t.status==='running'))fail('conflict','正在总结。');
     // Bind one batch now. Never carry it across a pause or a consent change.
     const batch=this.journal.next(c,true);
-    if(!batch)fail('permission','暂无获准总结的样本或今日额度已用完。');
+    if(!batch)fail('permission','暂无获准总结的记录。');
     if(params.confirmation!==batch.confirmation)fail('conflict','请重新核对本次学习范围。');
     this.manualBatch={...batch,key:'learning:manual:'+randomUUID(),accountKey:c.accountKey};break;
    }
@@ -219,7 +219,9 @@ export class AgentRuntime {
    case 'memory.samples':this.storage.transaction(()=>this.journal.attest(this.#localOwnerAccount().accountKey,params));break;
    case 'memory.manage':{
     const {accountKey}=this.#localOwnerAccount();
-    this.journal.manage(accountKey,params);this.#clearMemoryReferences(accountKey);break;
+    this.storage.transaction(()=>this.journal.manage(accountKey,params));
+    if(!['dismiss','confirm'].includes(params.action))this.#clearMemoryReferences(accountKey);
+    break;
    }
    case 'agent.configure':fields(params,['enabled']);if(typeof params.enabled!=='boolean')fail('validation','代理开关无效。');if(params.enabled){const c=this.#ownerAccount();if(!modelReady(c.model))fail('permission','请先配置并核对模型，再审阅并启用代理。');}else {
     this.stop();
@@ -308,7 +310,14 @@ export class AgentRuntime {
    }
    case 'tasks.inbox':this.storage.transaction(()=>this.#inboxAction(params));break;
    case 'tasks.work':case 'tasks.list':case 'memory.list':{
-    fields(params,['offset','limit'],[]);if(!integer(params.offset??0,0,10000000)||!integer(params.limit??50,1,100))fail('validation','本机记录的分页范围无效。');const rows=method!=='memory.list'?this.storage.tasks(this.#context().accountKey).filter(t=>method!=='tasks.work'||isWork(t)).reverse().map(t=>this.#taskView(t)):this.storage.memories(this.#context().accountKey);return{[method!=='memory.list'?'tasks':'memories']:rows.slice(params.offset??0,(params.offset??0)+(params.limit??50)),total:rows.length};
+    const memory=method==='memory.list';
+    fields(params,memory?['offset','limit','section']:['offset','limit'],[]);
+    const {offset=0,limit=50,section}=params,c=this.#context();
+    if(!integer(offset,0,10000000)||!integer(limit,1,100)||section!==undefined&&!['proposals','samples'].includes(section))fail('validation','本机记录的分页范围无效。');
+    if(memory&&section==='samples')return this.journal.samplePage(c,offset,limit);
+    const rows=!memory?this.storage.tasks(c.accountKey).filter(t=>method!=='tasks.work'||isWork(t)).reverse().map(t=>this.#taskView(t)):
+     section==='proposals'?this.storage.proposals(c.accountKey).filter(m=>!m.disabled):this.storage.memories(c.accountKey);
+    return {[memory?'memories':'tasks']:rows.slice(offset,offset+limit),total:rows.length};
    }
    case 'approvals.decide':this.storage.transaction(()=>this.#decideApproval(params));break;
    case 'tasks.review':this.storage.transaction(()=>this.#confirmReview(params));break;
@@ -500,14 +509,17 @@ export class AgentRuntime {
  #abortChat(chat){for(const [taskId,c] of this.controllers)if(this.storage.task(taskId)?.chatId===chat)c.abort();}
  #invalidateApprovals(chat,taskId,account=this.#context().accountKey){for(const a of this.storage.approvals(account))if(a.chatId===chat&&(!taskId||a.taskId===taskId)&&['pending','approved'].includes(a.status)){a.status='expired';this.storage.saveApproval(a,account);}}
  #saveOwnerMemory(p) {
-  fields(p,['memoryId','chatId','text','kind','expiresAtMs','allowedChatIds'],['chatId','text','kind','expiresAtMs','allowedChatIds']);const c=this.#localOwnerAccount();
-  if(p.memoryId!==undefined&&!id(p.memoryId)||!chatId(p.chatId)||!text(p.text,2000)||!['owner_preference','fact','relationship'].includes(p.kind)||!list(p.allowedChatIds,chatId)||!(p.expiresAtMs===null||integer(p.expiresAtMs,this.now()+1)))fail('validation','记忆正文、适用会话或时间无效。');
+  fields(p,['memoryId','chatId','text','kind','category','expiresAtMs','allowedChatIds'],['chatId','text','expiresAtMs','allowedChatIds']);const c=this.#localOwnerAccount();
+  if(p.category!==undefined&&(!validCategory(p.category)||p.kind!==undefined))fail('validation','记忆类型无效。');
+  const kind=p.category?memoryKind(p.category):p.kind;
+  if(p.memoryId!==undefined&&!id(p.memoryId)||!chatId(p.chatId)||!text(p.text,2000)||!['owner_preference','fact','relationship'].includes(kind)||!list(p.allowedChatIds,chatId)||!(p.expiresAtMs===null||integer(p.expiresAtMs,this.now()+1)))fail('validation','记忆正文、适用会话或时间无效。');
   const old=p.memoryId&&this.storage.memories(c.accountKey).find(x=>x.memoryId===p.memoryId);if(p.memoryId&&!old)fail('permission','记忆不属于当前账号或已被删除。');
   // Local correction and narrowing remain owner-controlled when a connection or
   // conversation is paused. New source/reference scopes still require live selection.
   if(!old||p.chatId!==old.chatId){this.#ownerAccount();this.#chat(p.chatId);}
   for(const id of p.allowedChatIds)if(!old?.allowedChatIds.includes(id)){this.#ownerAccount();this.#chat(id);}
-  const m={...p,...(old?.category?{category:old.category}:{}),memoryId:old?.memoryId??randomUUID(),accountKey:c.accountKey,trust:'owner',source:{type:'owner_gui',messageIds:[]},createdAtMs:old?.createdAtMs??this.now(),updatedAtMs:this.now()};this.storage.saveMemory(m);this.#clearMemoryReferences(c.accountKey);
+  const category=p.category??old?.category??(kind==='owner_preference'?'habit':'knowledge');
+  const m={...p,kind,category,scope:old?.scope==='global'&&['habit','style'].includes(category)?'global':'chat',memoryId:old?.memoryId??randomUUID(),accountKey:c.accountKey,trust:'owner',source:{type:'owner_gui',messageIds:[]},createdAtMs:old?.createdAtMs??this.now(),updatedAtMs:this.now()};this.storage.saveMemory(m);this.#clearMemoryReferences(c.accountKey);
  }
  #clearMemoryReferences(account){for(const t of this.storage.tasks(account)){this.storage.saveContext(t.taskId,[]);if(!finalStates.has(t.status)&&t.status!=='unknown'){this.#abortTask(t.taskId);this.#invalidateApprovals(t.chatId,t.taskId,account);t.pendingCalls=[];t.informationVersion=(t.informationVersion??0)+1;if(t.status==='running')t.status='queued';this.storage.saveTask(t);}}}
  // Only an owner edit verified by platform readback, or a separately
@@ -518,7 +530,7 @@ export class AgentRuntime {
   const draft=withoutMarker(a.draft??a.arguments.text);
   if(!text(draft)||!text(actual)||!messageId&&draft===actual)return;
   const candidate=!!messageId;
-  const job=this.#newTask({chatId:t.chatId,businessKey,title:'回复复盘',instruction:'对照草稿与本人回复，提炼表达习惯和处理经验。',completionCriteria:'生成仅供本会话参考的记忆。',source:{type:'message',messageIds:messageId?[messageId]:[]}});
+  const job=this.#newTask({chatId:t.chatId,businessKey,title:'回复复盘',instruction:'对照草稿与本人回复，提炼表达习惯和处理经验。',completionCriteria:'生成待确认的记忆建议。',source:{type:'message',messageIds:messageId?[messageId]:[]}});
   job.review={candidate,draft,actual,incoming:a.incoming,atMs,operationId,messageId,origin:t.taskId,modelFingerprint:policy.modelFingerprint,
    grantId:policy.readGrantId,policyId:policy.policyId,activatedAtMs:policy.activatedAtMs,sourceIds:t.source.messageIds.slice(-2)};
   if(candidate){job.status='waiting_owner';job.reason='请核对这条飞书消息是否由你回复。';}
@@ -594,15 +606,14 @@ export class AgentRuntime {
    try{notes=JSON.parse(result.message.content);}catch{}
   }
   if(!object(notes)||!['style','experience'].every(k=>notes[k]===''||text(notes[k],600)))fail('protocol','复盘结果格式无效，未保存记忆。');
-  const value=[notes.style&&'表达习惯 · '+notes.style.trim(),notes.experience&&'处理经验 · '+notes.experience.trim()].filter(Boolean).join('\n');
   const ids=r.messageId?[r.messageId]:[];
-  const blocked=this.db.prepare('SELECT 1 FROM agent_memory_tombstones WHERE account_key=? AND content_digest=?').get(job.accountKey,digest({chatId:job.chatId,text:value}))||
-    ids.some(id=>this.db.prepare('SELECT 1 FROM agent_memory_source_tombstones WHERE account_key=? AND chat_id=? AND message_id=?').get(job.accountKey,job.chatId,id));
-  const saved=value&&!blocked&&!this.storage.memories(job.accountKey).some(m=>m.chatId===job.chatId&&m.text===value);
   this.storage.transaction(()=>{
-   if(saved)this.storage.saveMemory({memoryId:randomUUID(),accountKey:job.accountKey,chatId:job.chatId,text:value,kind:'owner_preference',trust:'third_party',
-    source:{type:'reply_review',messageIds:ids,taskId:job.taskId},allowedChatIds:[job.chatId],createdAtMs:this.now(),updatedAtMs:this.now(),expiresAtMs:null});
-   job.status='completed';job.updatedAtMs=this.now();job.result={summary:saved?'已将复盘写入本会话的「记忆」，可修改或删除。':'没有新增可复用的经验。'};this.storage.saveTask(job);
+   let proposed=false;
+   for(const category of ['style','experience']){
+    if(notes[category]&&this.journal.propose({accountKey:job.accountKey,chatId:job.chatId,category,text:notes[category],
+      source:{type:'reply_review',messageIds:ids,taskId:job.taskId}}))proposed=true;
+   }
+   job.status='completed';job.updatedAtMs=this.now();job.result={summary:proposed?'复盘完成，请在记忆页逐条确认。':'没有新增建议。'};this.storage.saveTask(job);
   });this.#changed();
  }
  #decideApproval(p) {
@@ -738,7 +749,6 @@ export class AgentRuntime {
   if(this.manualBatch){
    const manual=this.manualBatch;this.manualBatch=null;
    if(!this.closed&&!this.stopRequested&&manual.accountKey===c.accountKey&&modelReady(c.model)
-    &&this.journal.usage(c.accountKey)<this.journal.config(c.accountKey).limit
     &&this.journal.manualScope(c,manual.chatId,manual.learning)?.binding===manual.binding){
     await this.#runLearning(manual);
     this.requested=this.storage.get('enabled',false);
@@ -1038,7 +1048,9 @@ export class AgentRuntime {
    case 'memory_search':return{ok:true,data:{memories:this.#memories(task,args.query)}};
    case 'memory_remember':{
     const known=this.host.listMessages(task.chatId);if(args.sourceMessageIds.some(x=>!task.source.messageIds.includes(x)||!known.some(m=>m.messageId===x&&!m.bodyDeleted)))fail('permission','记忆只能引用当前任务实际可读的来源。');const contentDigest=digest({chatId:task.chatId,text:args.text});if(this.db.prepare('SELECT 1 FROM agent_memory_tombstones WHERE account_key=? AND content_digest=?').get(task.accountKey,contentDigest)||args.sourceMessageIds.some(source=>this.db.prepare('SELECT 1 FROM agent_memory_source_tombstones WHERE account_key=? AND chat_id=? AND message_id=?').get(task.accountKey,task.chatId,source)))return{ok:true,data:{saved:false,reason:'deleted_by_owner'}};
-    const old=this.storage.memories(task.accountKey).find(m=>m.chatId===task.chatId&&m.text===args.text);const m=old??{memoryId:randomUUID(),accountKey:task.accountKey,chatId:task.chatId,text:args.text,kind:args.kind,trust:'third_party',source:{type:'message',messageIds:args.sourceMessageIds,taskId:task.taskId},allowedChatIds:[task.chatId],createdAtMs:this.now(),updatedAtMs:this.now(),expiresAtMs:args.expiresAtMs};this.storage.saveMemory(m);return{ok:true,data:{memoryId:m.memoryId,trust:m.trust}};
+    const note=this.journal.propose({accountKey:task.accountKey,chatId:task.chatId,text:args.text,category:'knowledge',
+     source:{type:'message',messageIds:args.sourceMessageIds,taskId:task.taskId},expiresAtMs:args.expiresAtMs});
+    return {ok:true,data:{saved:false,pending:!!note}};
    }
   }
   fail('unsupported','未支持的本机工具。');
@@ -1081,15 +1093,15 @@ export class AgentRuntime {
   this.stop();this.storage.transaction(()=>{
    for(const row of this.db.prepare('SELECT task_json FROM agent_tasks').all()){const t=JSON.parse(row.task_json);t.usage=this.#taskView(t).usage;delete t.review;delete t.incoming;delete t.ownerNote;delete t.question;delete t.lastProgress;delete t.topic;delete t.verb;delete t.dueDay;t.instruction='';t.title='正文已删除';t.completionCriteria='';t.bodyDeleted=true;t.pendingCalls=[];t.documentEvidence={};t.steps=t.steps.map(s=>({stepId:s.stepId,name:s.name,status:s.status,startedAtMs:s.startedAtMs,completedAtMs:s.completedAtMs}));t.result=null;t.status=finalStates.has(t.status)?t.status:this.storage.operations(t.taskId).some(o=>['unknown','accepted','executing'].includes(o.status))?'unknown':'cancelled';t.reason='本机正文已删除；外部已发送内容无法由此撤回。';t.informationVersion=(t.informationVersion??0)+1;this.storage.saveTask(t);}
    for(const row of this.db.prepare('SELECT policy_json FROM agent_policies').all()){const p=JSON.parse(row.policy_json);p.usage=this.#policyView(p).usage;this.storage.savePolicy(p);}
-   for(const m of this.db.prepare('SELECT memory_json FROM agent_memories WHERE deleted=0').all()){const v=JSON.parse(m.memory_json);this.db.prepare('INSERT OR IGNORE INTO agent_memory_tombstones VALUES (?,?,?)').run(v.accountKey,digest({chatId:v.chatId,text:v.text}),this.now());}
-   this.db.exec("DELETE FROM agent_samples; DELETE FROM agent_contexts; UPDATE agent_memories SET memory_json='{}',deleted=1; UPDATE agent_approvals SET approval_json=json_set(json_remove(approval_json,'$.draft','$.incoming'),'$.arguments',json('{}'),'$.status','expired'); UPDATE agent_operations SET arguments_json='{}',result_json=NULL; UPDATE agent_calls SET usage_json=NULL;");
+   for(const m of this.db.prepare('SELECT memory_json FROM agent_memories WHERE deleted=0 UNION ALL SELECT memory_json FROM agent_memory_proposals').all()){const v=JSON.parse(m.memory_json);this.db.prepare('INSERT OR IGNORE INTO agent_memory_tombstones VALUES (?,?,?)').run(v.accountKey,digest({chatId:v.chatId,text:v.text}),this.now());}
+   this.db.exec("DELETE FROM agent_samples; DELETE FROM agent_memory_proposals; DELETE FROM agent_contexts; UPDATE agent_memories SET memory_json='{}',deleted=1; UPDATE agent_approvals SET approval_json=json_set(json_remove(approval_json,'$.draft','$.incoming'),'$.arguments',json('{}'),'$.status','expired'); UPDATE agent_operations SET arguments_json='{}',result_json=NULL; UPDATE agent_calls SET usage_json=NULL;");
   });this.#changed();
  }
  clearConfiguration(erase=false) {
   this.stop();this.storage.set('enabled',false);
   this.db.exec("DELETE FROM agent_samples; DELETE FROM agent_settings WHERE key LIKE 'defaultPolicy:%' OR key LIKE 'replySettings:%' OR key LIKE 'learning:%'");
   for(const row of this.db.prepare('SELECT policy_json FROM agent_policies').all()){const p=JSON.parse(row.policy_json);p.enabled=false;p.revoked=true;p.version++;this.storage.savePolicy(p);}
-  if(erase){this.db.exec('DELETE FROM agent_contexts; DELETE FROM agent_calls; DELETE FROM agent_operations; DELETE FROM agent_events; DELETE FROM agent_tasks; DELETE FROM agent_memories; DELETE FROM agent_memory_tombstones; DELETE FROM agent_memory_source_tombstones; DELETE FROM agent_approvals; DELETE FROM agent_policies; DELETE FROM agent_settings;');}
+  if(erase){this.db.exec('DELETE FROM agent_contexts; DELETE FROM agent_calls; DELETE FROM agent_operations; DELETE FROM agent_events; DELETE FROM agent_tasks; DELETE FROM agent_memories; DELETE FROM agent_memory_proposals; DELETE FROM agent_memory_tombstones; DELETE FROM agent_memory_source_tombstones; DELETE FROM agent_approvals; DELETE FROM agent_policies; DELETE FROM agent_settings;');}
   this.#changed();
  }
  async close(){this.closed=true;this.stop();await this.settle();}

@@ -23,7 +23,8 @@ test('overview dates retain day precision and reflect the processing switch and 
  assert.equal(dueLabel({dueAtMs:now},now),'今天 14:00');
  const s={model:{fingerprint:'m',ready:true},runtime:{paused:false},agent:{enabled:true,learning:{enabled:true,modelFingerprint:'m',hour:19,used:1,limit:3}}};
  assert.match(learningStatus(s,now),/今天 19:00/);
- s.agent.learning.used=3;assert.match(learningStatus(s,now),/明天/);
+ s.agent.learning.used=3;assert.match(learningStatus(s,now),/今天 19:00/);
+ assert.match(learningStatus(s,now+6*3600000),/明天 19:00/);
  s.agent.enabled=false;assert.match(learningStatus(s,now),/已暂停/);
  s.agent.enabled=true;s.runtime.paused=true;assert.match(learningStatus(s,now),/已暂停/);
 });
