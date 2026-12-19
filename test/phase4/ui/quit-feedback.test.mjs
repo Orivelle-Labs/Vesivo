@@ -18,7 +18,7 @@ const { useClientStore } = await import('../../../client/stores/client.ts');
 hook.deregister();
 const message = '退出尚未确认。新活动已关闭，请稍后再次退出。';
 
-test('actual store accepts only static quit feedback for main, renders the existing banner, releases listeners and permits another quit request', async t => {
+test('actual store accepts only static quit feedback for main, renders the existing banner, releases listeners and handles repeated menu quit feedback', async t => {
   const previousWindow = globalThis.window, registrations = new Map(), calls = [], unlistened = [];
   let sequence = 0, client;
   globalThis.window = { crypto: globalThis.crypto };
@@ -28,8 +28,8 @@ test('actual store accepts only static quit feedback for main, renders the exist
     if (command === 'plugin:event|listen') { const id = ++sequence; registrations.set(payload.event, { ...payload, id }); return id; }
     if (command === 'plugin:event|unlisten') { unlistened.push(payload.event); return; }
     assert.equal(command, 'vesivo_call'); calls.push(payload.request);
-    assert.ok(['snapshot', 'app.quit'].includes(payload.request.method));
-    return { requestId: payload.request.requestId, revision: 1, ok: true, data: payload.request.method === 'snapshot' ? snapshot : null };
+    assert.equal(payload.request.method, 'snapshot');
+    return { requestId: payload.request.requestId, revision: 1, ok: true, data: snapshot };
   });
   setActivePinia(createPinia()); client = useClientStore(); client.nativeAvailable = true;
   await client.initialize();
@@ -51,8 +51,8 @@ test('actual store accepts only static quit feedback for main, renders the exist
   const app = Vue.createSSRApp({ components: { Icon: empty, RouterLink: empty, RouterView: empty, ConversationAvatar: empty, ConversationManager: empty, AgentDialog: empty, ConnectionDialog: empty }, setup: () => ({ client, conversations: false, collectionLabel: "全部暂停", routes: [], displayName: '合成本人', route: { name: 'settings', meta: { title: '设置' } } }), render: Vue.compile(descriptor.template.content) });
   const html = await renderToString(app);
   assert.match(html, /class="vs-error-banner" role="alert"/); assert.ok(html.includes(message));
-  await client.call('app.quit', {}); emitTo('main', { message }); await client.call('app.quit', {});
-  assert.equal(calls.filter(call => call.method === 'app.quit').length, 2);
+  client.error = null; emitTo('main', { message }); assert.equal(client.error, message);
+  assert.deepEqual(calls.map(call => call.method), ['snapshot']);
   assert.equal(JSON.stringify(client.snapshot), before); assert.equal(client.busy, false);
   client.dispose(); await new Promise(resolve => setImmediate(resolve));
   assert.deepEqual(unlistened.sort(), [QUIT_UNCONFIRMED_EVENT, STATE_EVENT].sort());

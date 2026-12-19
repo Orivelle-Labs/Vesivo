@@ -7,7 +7,6 @@ import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { ClientService } from '../../../src/client/service.mjs';
 import { NativeModel } from '../../../src/client/native-model.mjs';
-import { DEFAULT_BUDGET } from '../../../src/agent/schema.mjs';
 import { fixtureAdapter, syntheticChats } from '../../phase2/fixtures.mjs';
 
 test('the production GUI service can return a local memory result to its next native model round after one exhausted baseline window', async t => {
@@ -27,7 +26,7 @@ test('the production GUI service can return a local memory result to its next na
   await call('reading.grant', { chatIds: [chatId], earliestReadSec: now / 1000 - 1, expiresAtMs: now + 600000, maxWindowsPerChat: 1, maxMessagesPerWindow: 1, maxRequestsPerWindow: 1, minIntervalMs: 60000 });
   await call('runtime.pause', { paused: false }); const grantId = service.grants()[0].grantId; await call('reading.run', { grantId, chatId }); await call('runtime.pause', { paused: true });
   await call('memory.save', { chatId, text: needle + ': ' + answer, kind: 'fact', allowedChatIds: [chatId], expiresAtMs: null });
-  await call('agent.policy.save', { chatId, enabled: true, expiresAtMs: now + 590000, readGrantId: grantId, modelConsent: true, actions: [], documentIds: [], documentSources: {}, disclosureDocumentIds: [], calendarId: null, attendeeIds: [], budget: { ...DEFAULT_BUDGET, maxModelCalls: 2, maxTaskModelCalls: 2, maxToolCalls: 1, maxTokens: 32768, maxWrites: 0, maxFollowUps: 0 } });
+  await call('agent.policy.save', { chatId, enabled: true, expiresAtMs: now + 590000, readGrantId: grantId, modelConsent: true, actions: [], documentIds: [], documentSources: {}, disclosureDocumentIds: [], calendarId: null, attendeeIds: [] });
   await call('tasks.create', { chatId, title: '签名候选本机记忆往返', instruction: 'For this owner requested acceptance check use exactly one local readonly memory_search tool before answering. Search for the token ' + needle + '. Do not send messages or use external tools. Return the actual local result.', completionCriteria: 'Actual memory_search result returned to the next model round; owner confirms.', dueAtMs: null });
   await call('agent.configure', { enabled: true }); await call('runtime.pause', { paused: false }); await service.agent.settle();
   assert.equal(requests.length, 2); assert.deepEqual(JSON.parse(requests[0].messages.find(x => x.role === 'user').content).memories, []);

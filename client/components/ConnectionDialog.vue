@@ -11,6 +11,15 @@ const client = useClientStore();
 const router = useRouter();
 const consent = ref(false);
 const revokeRead = ref(false);
+const disconnecting = ref(false);
+watch([() => client.connectionOpen, () => client.snapshot?.connection.accountAlias, () => client.snapshot?.connection.sessionId],
+  () => { disconnecting.value = false; });
+async function disconnect() {
+  if (await client.call('connection.disconnect', {})) {
+    client.connectionOpen = false;
+    client.notify('已断开连接，数据已保留。');
+  }
+}
 watch([() => client.connectionOpen, () => client.globalRead?.grantId], () => { revokeRead.value = false; });
 async function updateGrant(extend: boolean) {
   const grant = client.globalRead;
@@ -115,7 +124,7 @@ function formatCredentialTime(value: string | null | undefined) {
       <div class="vs-dialog-step" :class="{ done: identityDone }"><span><Icon v-if="identityDone" name="check" /><template v-else>2</template></span><span>确认账号<small>{{ !client.ownedFeishuProfile ? '等待准备' : connection?.displayName && identityDone ? `${connection.displayName} · 已确认` : connection?.canOpenBrowser ? oauthLabels.waiting_browser : oauthLabels[connection?.oauthState ?? 'disconnected'] || client.connectionLabel }}</small></span></div>
     </div>
     <p v-if="client.error" class="vs-inline-notice" role="alert">{{ client.error }}</p>
-    <p v-if="!client.externalProfileReady" class="vs-inline-notice">暂时无法连接。旧共享接入不会自动恢复，任务、预算和待核对记录保留。</p>
+    <p v-if="!client.externalProfileReady" class="vs-inline-notice">暂时无法连接。旧共享接入不会自动恢复，任务和待核对记录保留。</p>
     <p v-else-if="connection?.profile !== 'vesivo-owned-v1'" class="vs-inline-notice">请重新连接。旧共享登录与配置不会读取或迁入，历史记录保留。</p>
     <template v-if="!preparationDone">
       <label class="vs-consent"><input v-model="consent" type="checkbox" :disabled="!client.externalProfileReady || client.busy"><span>允许 Vesivo 独立保存飞书配置和凭据，不使用共享登录。</span></label>
@@ -142,6 +151,14 @@ function formatCredentialTime(value: string | null | undefined) {
         <button v-if="!revokeRead && client.globalRead.automatic && client.globalRead.expiresAtMs" class="vs-text-action" :disabled="client.busy" @click="updateGrant(true)">改为持续收信</button>
         <button v-if="revokeRead" class="vs-text-action" @click="revokeRead=false">取消</button>
         <button class="vs-text-action" :disabled="client.busy" @click="revokeRead ? updateGrant(false) : revokeRead=true">{{ revokeRead ? '确认撤销' : '撤销收信' }}</button>
+      </div>
+      <div v-if="identityDone && !activeFlow" class="vs-form-actions">
+        <template v-if="disconnecting">
+          <span>停止运行并撤销本机授权，保留数据和登录配置。</span>
+          <button class="vs-text-action" @click="disconnecting=false">取消</button>
+          <button class="vs-button vs-danger" :disabled="client.busy" @click="disconnect">确认断开</button>
+        </template>
+        <button v-else class="vs-text-action" :disabled="client.busy" @click="disconnecting=true">断开本机连接</button>
       </div>
       <details v-if="identityDone && connection?.configState === 'ready' && !activeFlow" class="vs-storage-details"><summary>添加资料、回复或日历权限</summary><p>仅申请勾选的权限，可能需管理员审批。授权不会自动启用代理。</p><label v-for="capability in toolChoices" :key="capability.key" class="vs-consent"><input v-model="toolCapabilities" type="checkbox" :value="capability.key" :disabled="client.busy"><span><strong>{{ capability.label }}</strong><small class="vs-field-help vs-capability-effect">{{ capability.effect }}</small></span></label><label class="vs-consent vs-gap-top"><input v-model="toolsConsent" type="checkbox" :disabled="!toolCapabilities.length || client.busy"><span>我了解上述影响，同意为当前账号申请所选权限。</span></label><button class="vs-button" type="button" :disabled="!toolsConsent || !toolCapabilities.length || client.busy" @click="authorizeTools">前往飞书授权<Icon name="external" /></button></details>
       <div v-if="activeFlow && connection?.canOpenBrowser" class="vs-form-actions">

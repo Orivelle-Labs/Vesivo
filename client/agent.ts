@@ -11,14 +11,13 @@ export const dateLabel = (value: number | null | undefined) => typeof value === 
 export const localDateInput = (value: number) => new Date(value - new Date(value).getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
 export function parseIds(text: string) { return [...new Set(text.split(/[\s,，;；]+/u).map(s => s.trim()).filter(Boolean))]; }
 export const withinTextLimit = (text: string, maxBytes: number) => new TextEncoder().encode(text).byteLength <= maxBytes;
-export function tokenUsageLabels(usage: AgentUsage, maxTokens?: number) {
+export function tokenUsageLabels(usage: AgentUsage) {
   const incomplete = (usage.unknownTokenReservations ?? 0) > 0 || (usage.unreportedModelCalls ?? 0) > 0;
-  const labels = incomplete ? ['用量未完整报告'] : [`已报告 token ${usage.tokens}${maxTokens === undefined ? '' : ` / ${maxTokens}`}`];
+  const labels = incomplete ? ['用量未完整报告'] : [`已报告 token ${usage.tokens}`];
   if ((usage.unreportedModelCalls ?? 0) > 0) labels.push(`有 ${usage.unreportedModelCalls} 轮用量未报告`);
   if (incomplete && usage.tokens > 0) labels.push(`已报告 token ${usage.tokens}`);
   if (usage.reportedPromptTokens !== undefined) labels.push(`服务已报告输入 ${usage.reportedPromptTokens} token`);
   if (usage.reportedCompletionTokens !== undefined) labels.push(`服务已报告输出 ${usage.reportedCompletionTokens} token`);
-  if (incomplete) labels.push(`未报告用量保留预算，不代表实耗${maxTokens === undefined ? '' : ` · token 设定值 ${maxTokens}`}`);
   return labels;
 }
 export function memoryReferenceOptions(selected: {chatId:string;name:string}[], existingIds: string[], discovered: {chatId:string;name:string}[]) {

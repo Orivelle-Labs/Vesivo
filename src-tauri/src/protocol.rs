@@ -263,21 +263,6 @@ pub struct CodexSave {
 }
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct AgentBudget {
-    max_model_calls: u32,
-    #[serde(default = "default_task_model_calls")]
-    max_task_model_calls: u32,
-    max_tool_calls: u32,
-    max_tokens: u64,
-    max_duration_ms: u64,
-    max_writes: u32,
-    max_follow_ups: u32,
-    follow_up_cooldown_ms: u64,
-    active_hours_start: u8,
-    active_hours_end: u8,
-}
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct AgentPolicy {
     chat_id: Option<String>,
     enabled: bool,
@@ -290,23 +275,6 @@ struct AgentPolicy {
     disclosure_document_ids: Vec<String>,
     calendar_id: Option<String>,
     attendee_ids: Vec<String>,
-    budget: AgentBudget,
-}
-fn default_task_model_calls() -> u32 {
-    8
-}
-fn budget_ok(p: &AgentBudget) -> bool {
-    (1..=200).contains(&p.max_model_calls)
-        && (1..=24).contains(&p.max_task_model_calls)
-        && (1..=400).contains(&p.max_tool_calls)
-        && (2048..=2_000_000).contains(&p.max_tokens)
-        && (1000..=600000).contains(&p.max_duration_ms)
-        && p.max_writes <= 100
-        && p.max_follow_ups <= 20
-        && (60000..=2_592_000_000).contains(&p.follow_up_cooldown_ms)
-        && p.active_hours_start <= 23
-        && (1..=24).contains(&p.active_hours_end)
-        && p.active_hours_start < p.active_hours_end
 }
 fn text(v: &Value, max: usize) -> bool {
     v.as_str()
@@ -396,10 +364,6 @@ fn validate_agent(method: &str, p: &Value) -> NativeResult<()> {
             fields(p, &["enabled"])?;
             ensure(p["enabled"].is_boolean())?;
         }
-        "agent.budget.save" => {
-            fields(p, &["budget"])?;
-            ensure(budget_ok(&decode::<AgentBudget>(&p["budget"])?))?;
-        }
         "agent.policy.inherit" => {
             fields(p, &["chatId"])?;
             ensure(p["chatId"].as_str().is_some_and(chat_id))?;
@@ -467,8 +431,7 @@ fn validate_agent(method: &str, p: &Value) -> NativeResult<()> {
                             && s != "primary"
                             && s.bytes()
                                 .all(|b| b.is_ascii_alphanumeric() || b"_-.@".contains(&b))
-                    })
-                    && budget_ok(&a.budget),
+                    }),
             )?;
             let _ = (a.enabled, a.model_consent);
         }
@@ -631,8 +594,7 @@ pub fn validate_request(r: &ProductRequest) -> NativeResult<()> {
         | "connection.cancel"
         | "connection.disconnect"
         | "data.deleteBodies"
-        | "model.delete"
-        | "app.quit" => {
+        | "model.delete" => {
             decode::<Empty>(&r.params)?;
         }
         "connection.prepare" => {
@@ -672,13 +634,6 @@ pub fn validate_request(r: &ProductRequest) -> NativeResult<()> {
             ensure(
                 r.params["confirm"] == true
                     && r.params["sourceUrl"].as_str().is_some_and(wiki_source),
-            )?;
-        }
-        "chats.seen" => {
-            fields(&r.params, &["chatId", "activityId"])?;
-            ensure(
-                r.params["chatId"].as_str().is_some_and(chat_id)
-                    && r.params["activityId"].as_str().is_some_and(valid_id),
             )?;
         }
         "chats.discover" => {
@@ -885,7 +840,6 @@ pub fn validate_request(r: &ProductRequest) -> NativeResult<()> {
         "tasks.list",
         "tasks.work",
         "memory.list",
-        "app.quit",
     ]
     .contains(&r.method.as_str())
     {
@@ -1049,7 +1003,7 @@ mod tests {
         }
     }
     fn policy_fixture() -> Value {
-        json!({"chatId":"oc_fixture","enabled":true,"expiresAtMs":1800000000000u64,"readGrantId":"grant-1","modelConsent":true,"actions":["reply","search_documents"],"documentIds":["docFixture"],"documentSources":{"docFixture":"https://fixture.feishu.cn/docx/docFixture"},"disclosureDocumentIds":["docFixture"],"calendarId":null,"attendeeIds":[],"budget":{"maxModelCalls":20,"maxToolCalls":40,"maxTokens":20000,"maxDurationMs":120000,"maxWrites":6,"maxFollowUps":2,"followUpCooldownMs":60000,"activeHoursStart":0,"activeHoursEnd":24}})
+        json!({"chatId":"oc_fixture","enabled":true,"expiresAtMs":1800000000000u64,"readGrantId":"grant-1","modelConsent":true,"actions":["reply","search_documents"],"documentIds":["docFixture"],"documentSources":{"docFixture":"https://fixture.feishu.cn/docx/docFixture"},"disclosureDocumentIds":["docFixture"],"calendarId":null,"attendeeIds":[]})
     }
     #[test]
     fn reply_review_and_conversation_activity_reject_forged_fields() {
@@ -1069,8 +1023,8 @@ mod tests {
         assert!(!valid("reading.inbox", json!({"confirm":true,"drafts":false,"modelFingerprint":null,"earliestReadSec":1})));
         assert!(valid("chats.discover", json!({"chatType":"group","recent":true})));
         assert!(!valid("chats.discover", json!({"chatType":"group","recent":"yes"})));
-        assert!(valid("chats.seen", json!({"chatId":"oc_x","activityId":"event-1"})));
-        assert!(!valid("chats.seen", json!({"chatId":"oc_x"})));
+        assert!(!valid("chats.seen", json!({"chatId":"oc_x","activityId":"event-1"})));
+        assert!(!valid("app.quit", json!({})));
         assert!(valid(
             "tasks.capture",
             json!({"chatId":"oc_work","messageId":"om_incoming","title":"约时间"})
@@ -1181,66 +1135,13 @@ mod tests {
         assert!(validate_request(&request("agent.policy.inherit", json!({"chatId":"*"}))).is_err());
     }
     #[test]
-    fn task_model_budget_is_optional_bounded_and_keeps_other_fields_required() {
-        let legacy = policy_fixture()["budget"].clone();
-        assert_eq!(
-            decode::<AgentBudget>(&legacy).unwrap().max_task_model_calls,
-            8
-        );
-        let requests = |budget: Value| {
-            let mut policy = policy_fixture();
-            policy["budget"] = budget.clone();
-            [
-                request("agent.budget.save", json!({"budget":budget})),
-                request("agent.policy.save", policy),
-            ]
-        };
-        for mut r in requests(legacy.clone()) {
-            assert!(validate_request(&r).is_ok(), "legacy {}", r.method);
-            r.expected_revision = None;
-            assert!(validate_request(&r).is_err(), "CAS {}", r.method);
-        }
-        for limit in [1, 8, 24] {
-            let mut budget = legacy.clone();
-            budget["maxTaskModelCalls"] = json!(limit);
-            for r in requests(budget) {
-                assert!(validate_request(&r).is_ok(), "limit {limit}: {}", r.method);
-            }
-        }
-        for value in [
-            json!(null),
-            json!(0),
-            json!(25),
-            json!(-1),
-            json!(1.5),
-            json!("8"),
-            json!(true),
-            json!([]),
-            json!({}),
-        ] {
-            let mut budget = legacy.clone();
-            budget["maxTaskModelCalls"] = value.clone();
-            for r in requests(budget) {
-                assert!(
-                    validate_request(&r).is_err(),
-                    "invalid {value}: {}",
-                    r.method
-                );
-            }
-        }
-        for key in legacy.as_object().unwrap().keys() {
-            let mut budget = legacy.clone();
-            budget["maxTaskModelCalls"] = json!(8);
-            budget.as_object_mut().unwrap().remove(key);
-            for r in requests(budget) {
-                assert!(validate_request(&r).is_err(), "missing {key}: {}", r.method);
-            }
-        }
-        let mut unknown = legacy;
-        unknown["maxTaskModelCallsExtra"] = json!(8);
-        for r in requests(unknown) {
-            assert!(validate_request(&r).is_err(), "unknown field: {}", r.method);
-        }
+    fn retired_policy_limits_cannot_be_set_or_sent_to_the_worker() {
+        let mut policy = policy_fixture();
+        assert!(validate_request(&request("agent.policy.save", policy.clone())).is_ok());
+        let limits = json!({"maxTaskModelCalls": 1, "maxTokens": 2048});
+        policy["budget"] = limits.clone();
+        assert!(validate_request(&request("agent.policy.save", policy)).is_err());
+        assert!(validate_request(&request("agent.budget.save", json!({"budget":limits}))).is_err());
     }
     #[test]
     fn wiki_resolution_requires_canonical_owner_source_consent_and_cas() {
@@ -1386,7 +1287,7 @@ mod tests {
         assert!(validate_request(&request("reading.grant",json!({"chatIds":["oc_x"],"earliestReadSec":1,"expiresAtMs":2,"maxWindowsPerChat":999999,"maxMessagesPerWindow":1,"maxRequestsPerWindow":1,"minIntervalMs":1000}))).is_err());
     }
     #[test]
-    fn phase_three_policy_requires_bounded_budget_and_exact_owner_document_sources() {
+    fn phase_three_policy_requires_exact_owner_document_sources_and_no_unknown_fields() {
         let policy = policy_fixture();
         assert!(validate_request(&request("agent.policy.save", policy.clone())).is_ok());
         for source in [

@@ -32,11 +32,6 @@ export function modelStatusLabel(config: ModelConfig | null | undefined) {
   if (config.protocol === 'codex-cli') return '请重新保存';
   return config.ready ? (config.protocol === 'chatgpt' ? 'ChatGPT 已配置' : 'API 已配置') : '配置尚未就绪';
 }
-export function modelBudgetDescription(protocol?: ModelConfig['protocol']) {
-  if (protocol === 'chatgpt' || protocol === 'codex-app-server' || protocol === 'codex-cli') return '模型按已报告用量判断是否停止下一轮，单轮可能超过阈值。每轮先冻结剩余额度，缺少用量报告时继续冻结。冻结值不代表实际用量或费用。';
-  if (protocol === 'openai-chat-completions' || protocol === 'openai-responses') return 'API 调用前预留额度，按服务报告累计 token。缺少报告时保留额度，不估算费用。';
-  return '配置模型后可查看 token 计量规则。';
-}
 /** Local drafts own their request generation; switching model connections or unmounting rejects late results. */
 export function createModelDraftGuard() {
   let generation = 0, closed = false;

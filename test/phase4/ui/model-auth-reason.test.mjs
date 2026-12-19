@@ -2,7 +2,6 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import { AgentRuntime } from '../../../src/agent/runtime.mjs';
-import { DEFAULT_BUDGET } from '../../../src/agent/schema.mjs';
 import { NativeModel, modelAuthDiagnostic } from '../../../src/client/native-model.mjs';
 import { ClientService } from '../../../src/client/service.mjs';
 
@@ -35,7 +34,6 @@ function fixture(t, complete) {
     await agent.handle('agent.policy.save', {
       chatId: CHAT, enabled: true, expiresAtMs: now + 3500000, readGrantId: grant.grantId, modelConsent: true,
       actions: ['search_documents'], documentIds: ['fixture_doc'], documentSources: { fixture_doc: 'https://fixture.feishu.cn/docx/fixture_doc' }, disclosureDocumentIds: ['fixture_doc'], calendarId: 'fixture_calendar', attendeeIds: [],
-      budget: { ...DEFAULT_BUDGET, maxTokens: 200000, maxWrites: 0, maxFollowUps: 0, activeHoursStart: 0, activeHoursEnd: 24 },
     });
     await agent.settle();
     await agent.handle('tasks.create', { chatId: CHAT, title: 'Synthetic model authentication check', instruction: 'Use only the approved fixture context.', completionCriteria: 'Owner confirms.', dueAtMs: null });
@@ -72,10 +70,10 @@ function assertModelAuth(h, callStatus, { reason = MODEL_REASON, diagnosticCode 
   assert.equal(policy.usage.unreportedModelCalls, 1);
   assert.equal(calls.length, 1);
   assert.equal(calls[0].status, callStatus);
-  assert.ok(calls[0].reserved_tokens > 2048);
+  assert.equal(calls[0].reserved_tokens, 0);
   assert.equal(policy.reservedTokens, calls[0].reserved_tokens);
   assert.equal(taskUsage(h, task).unknownTokenReservations, calls[0].reserved_tokens);
-  if (diagnosticCode) assert.deepEqual(JSON.parse(calls[0].usage_json), { known: false, reservedTokens: calls[0].reserved_tokens, diagnosticCode });
+  if (diagnosticCode) assert.deepEqual(JSON.parse(calls[0].usage_json), { known: false, diagnosticCode });
   else assert.equal(calls[0].usage_json, null);
   assert.equal(h.db.prepare('SELECT count(*) n FROM agent_operations').get().n, 0);
   return { taskId: task.taskId, freeze: policy.reservedTokens };

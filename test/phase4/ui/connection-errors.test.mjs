@@ -22,7 +22,7 @@ const render = Vue.compile(descriptor.template.content);
 const attemptId = '11111111-1111-4111-8111-111111111111';
 const anotherId = '22222222-2222-4222-8222-222222222222';
 const storageMessage = '无法安全保存本机数据，请检查存储权限。';
-const permissionMessage = '操作受限，请检查授权范围、期限和余额。';
+const permissionMessage = '操作受限，请检查授权范围和期限。';
 const unknownMessage = '结果暂时无法确认，请先核对现有状态。';
 const privateMessage = '/Users/synthetic-owner/private/config.json token=synthetic-secret';
 const localRefusals = [

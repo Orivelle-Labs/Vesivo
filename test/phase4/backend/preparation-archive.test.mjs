@@ -32,7 +32,7 @@ function noExternal(h){assert.deepEqual(h.calls.remote,[]);assert.deepEqual(h.ca
 
 test('local preparation archive preserves secure material, all business rows and API/Codex references including 11200 frozen tokens',async t=>{
  const run='archive-'+randomUUID();await seedUpgradeFixture(run,{now:NOW});const {dir,data}=upgradeFixtureContext(run);t.after(()=>rmSync(dir,{recursive:true,force:true}));const h=harness(t,{dataDir:data}),s=h.service;
- for(const p of s.agent.storage.policies(s.activeKey)){p.reservedTokens=11200;p.usage.modelCalls=1;p.budget.maxModelCalls=8;s.agent.storage.savePolicy(p);}
+ for(const p of s.agent.storage.policies(s.activeKey)){p.reservedTokens=11200;p.usage.modelCalls=1;p.budget={maxModelCalls:8};s.agent.storage.savePolicy(p);}
  s.db.prepare('UPDATE agent_calls SET reserved_tokens=?,usage_json=?').run(11200,JSON.stringify({known:false,reservedTokens:11200}));s.agent.storage.set('enabled',true);s.paused=false;s.persistence.set('paused',false);
  const before=businessRows(s),native=digest(readFileSync(join(data,'native.sqlite'))),key=s.activeKey,logical=s.configInstance,profile=s.profileInstance,budget=s.agent.storage.get('budget'),secure=h.secure.get(h.attemptId);
  const request=h.request('connection.archivePreparation',{attemptId:h.attemptId,confirm:true}),reply=await s.handle(request);assert.equal(reply.ok,true,JSON.stringify(reply));

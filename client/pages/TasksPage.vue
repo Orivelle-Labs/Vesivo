@@ -46,7 +46,7 @@ async function confirmReview() {
 async function control(action: 'pause' | 'resume' | 'cancel' | 'complete') {
   if (!selected.value) return;
   const result = await client.call('tasks.control', { taskId: selected.value.taskId, action });
-  if (result) { confirmAction.value = null; client.notify(({ pause: '任务已暂停，已发出的操作仍可能完成。', resume: '已申请恢复，待核对策略和预算。', cancel: '任务已取消，已发消息和日程保留。', complete: '已确认完成。' })[action]); await client.refresh(); }
+  if (result) { confirmAction.value = null; client.notify(({ pause: '任务已暂停，已发出的操作仍可能完成。', resume: '已申请恢复，待核对会话策略。', cancel: '任务已取消，已发消息和日程保留。', complete: '已确认完成。' })[action]); await client.refresh(); }
 }
 function stepTitle(step: AgentTask['steps'][number]) { return toolLabels[step.name] ?? (['model', 'model_call', 'model.complete', 'model_inference'].includes(step.name) ? '模型推理' : '任务步骤'); }
 </script>

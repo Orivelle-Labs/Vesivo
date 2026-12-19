@@ -4,7 +4,6 @@ import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import { randomUUID } from 'node:crypto';
 import { AgentRuntime } from '../../../src/agent/runtime.mjs';
-import { DEFAULT_BUDGET } from '../../../src/agent/schema.mjs';
 
 const CHAT = 'oc_wait_fixture', QUESTION = 'om_wait_question', ACK = 'om_wait_ack';
 const OLD = '上一轮请求不兼容，未发送协调消息。';
@@ -23,9 +22,8 @@ async function fixture(t) {
     usage: [{ chatId: CHAT, windowsUsed: 1, requestsUsed: 1, lastStartedAtMs: clock }] };
   const messages = [], state = { queue: [], requests: [], writes: 0, bindings: 0, reads: 0, beforeWait: null };
   let agent;
-  const policy = maxTokens => ({ chatId: CHAT, enabled: true, expiresAtMs: clock + 3500000, readGrantId: grant.grantId,
-    modelConsent: true, actions: ['reply', 'create_tasks', 'follow_up'], documentIds: [], documentSources: {}, disclosureDocumentIds: [], calendarId: null, attendeeIds: [],
-    budget: { ...DEFAULT_BUDGET, maxTokens, maxWrites: 1, activeHoursStart: 0, activeHoursEnd: 24 } });
+  const policy = () => ({ chatId: CHAT, enabled: true, expiresAtMs: clock + 3500000, readGrantId: grant.grantId,
+    modelConsent: true, actions: ['reply', 'create_tasks', 'follow_up'], documentIds: [], documentSources: {}, disclosureDocumentIds: [], calendarId: null, attendeeIds: [] });
   const task = () => agent.storage.tasks(context.accountKey, CHAT)[0];
   const operations = () => db.prepare('SELECT * FROM agent_operations ORDER BY operation_id').all();
   const host = { context: () => context, listMessages: () => structuredClone(messages), readGrants: () => [grant],
@@ -61,12 +59,12 @@ async function fixture(t) {
       source: 'peer', eligibleForReply: true, baseline: false, sender: { id: 'ou_wait_peer', type: 'user' } });
     agent.kick(); await agent.settle();
   };
-  await agent.handle('agent.policy.save', policy(20000)); await agent.settle();
+  await agent.handle('agent.policy.save', policy()); await agent.settle();
   await agent.handle('agent.configure', { enabled: true }); await agent.settle();
   return { db, state, context, task, operations, get agent() { return agent; }, now: () => clock,
     resume: async () => { await agent.handle('tasks.control', { taskId: task().taskId, action: 'resume' }); await agent.settle(); },
     begin: async (response = final(OLD)) => { state.queue.push(response); await peer(QUESTION, 'Please coordinate a permitted meeting after checking the facts.'); },
-    allowAfterFailure: async () => { context.paused = true; await agent.handle('agent.policy.save', policy(80000)); await agent.settle(); context.paused = false; },
+    recheckPolicy: async () => { context.paused = true; await agent.handle('agent.policy.save', policy()); await agent.settle(); context.paused = false; },
     peerAck: async () => { clock += 1000; await peer(ACK, 'The agreed meeting arrangement has actually been received and confirmed.'); },
     reopen: async () => { await agent.close(); agent = open(); },
   };
@@ -80,9 +78,10 @@ async function verifiedSendThenWait(f, dueAtMs) {
   assert.equal(f.task().result, null);
   assert.equal(f.task().steps.at(-1).status, 'failed');
   const failedStep = structuredClone(f.task().steps.at(-1));
-  const frozen = f.agent.storage.policy(f.context.accountKey, CHAT).reservedTokens;
-  assert.ok(frozen > 0);
-  await f.allowAfterFailure();
+  const reserved = f.agent.storage.policy(f.context.accountKey, CHAT).reservedTokens;
+  assert.equal(reserved, 0);
+  assert.equal(f.task().usage.unreportedModelCalls, 1);
+  await f.recheckPolicy();
   f.state.queue.push(final(OLD)); await f.resume();
   assert.equal(f.task().result.summary, OLD);
   assert.equal(f.task().status, 'waiting_owner');
@@ -96,13 +95,13 @@ async function verifiedSendThenWait(f, dueAtMs) {
   );
   await f.resume();
   await confirmReply(f.agent);
-  return { failedStep, frozen };
+  return { failedStep, reserved };
 }
 
 test('successful wait replaces an obsolete failure summary after a verified send and persists without changing history', async t => {
   for (const due of ['no timer', 'future timer']) await t.test(due, async t => {
     const f = await fixture(t), dueAtMs = due === 'no timer' ? null : f.now() + 300000;
-    const { failedStep, frozen } = await verifiedSendThenWait(f, dueAtMs);
+    const { failedStep, reserved } = await verifiedSendThenWait(f, dueAtMs);
     const current = f.task(), before = f.state.beforeWait;
     assert.equal(current.status, 'waiting_information');
     assert.equal(current.reason, WAIT);
@@ -115,7 +114,7 @@ test('successful wait replaces an obsolete failure summary after a verified send
     assert.deepEqual(current.steps.find(step => step.stepId === failedStep.stepId), failedStep);
     assert.deepEqual(f.operations(), before.operations);
     assert.deepEqual(f.db.prepare('SELECT * FROM agent_calls ORDER BY created_ms,call_id').all(), before.calls);
-    assert.equal(f.agent.storage.policy(f.context.accountKey, CHAT).reservedTokens, frozen);
+    assert.equal(f.agent.storage.policy(f.context.accountKey, CHAT).reservedTokens, reserved);
     assert.deepEqual(f.agent.storage.policy(f.context.accountKey, CHAT).usage, before.policy.usage);
     assert.equal(current.steps.at(-1).status, 'completed');
     assert.equal(current.steps.find(step => step.stepId === 'fixture_verified_send').status, 'completed');

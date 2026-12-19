@@ -2,7 +2,6 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import { AgentRuntime } from '../../../src/agent/runtime.mjs';
-import { DEFAULT_BUDGET } from '../../../src/agent/schema.mjs';
 
 const CHAT='oc_step_fixture',PEER='om_step_delivery',OTHER_PEER='om_step_checked';
 const NOW=1795400000000,UPDATE='fixture_self_update';
@@ -17,7 +16,7 @@ async function harness(t) {
  const model={complete:async request=>{state.requests.push(structuredClone(request));const next=state.queue.shift();assert.ok(next,'A synthetic model response must be supplied');return{callId:request.callId,ok:true,modelFingerprint:request.modelFingerprint,message:typeof next==='function'?next(request):next,usage:{promptTokens:120,completionTokens:30,totalTokens:150}};}};
  let agent=new AgentRuntime({db,host,model,now:()=>clock});
  t.after(async()=>{await agent.close();db.close();});
- const policy={chatId:CHAT,enabled:true,expiresAtMs:NOW+3500000,readGrantId:grant.grantId,modelConsent:true,actions:['create_tasks','follow_up','reply'],documentIds:[],documentSources:{},disclosureDocumentIds:[],calendarId:null,attendeeIds:[],budget:{...DEFAULT_BUDGET,maxTokens:20000}};
+ const policy={chatId:CHAT,enabled:true,expiresAtMs:NOW+3500000,readGrantId:grant.grantId,modelConsent:true,actions:['create_tasks','follow_up','reply'],documentIds:[],documentSources:{},disclosureDocumentIds:[],calendarId:null,attendeeIds:[]};
  await agent.handle('agent.policy.save',policy);await agent.settle();
  return{db,state,messages,context,get agent(){return agent;},now:()=>clock,advance:ms=>{clock+=ms;},
   create:async()=>{await agent.handle('tasks.create',{chatId:CHAT,title:'Synthetic delivery',instruction:'Wait for an actual peer acknowledgement.',dueAtMs:null,completionCriteria:'Actual peer acknowledgement.'});await agent.settle();return agent.snapshot().tasks[0];},

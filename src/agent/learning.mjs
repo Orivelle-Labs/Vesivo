@@ -37,21 +37,46 @@ export class LearningJournal {
  }
  add(p,source,ref,at,related=null,uncertain=false){
   if(!id(ref)||!this.active(p,at))return;
+  this.#save(p,source,ref,at,related,uncertain);
+ }
+ #save(p,source,ref,at,related,uncertain){
   this.db.prepare('INSERT OR IGNORE INTO agent_samples VALUES (?,?,?,?,?,?,?,?,?)').run(randomUUID(),p.accountKey,p.chatId,source,ref,related,at,uncertain?'candidate':'ready',p.readGrantId);
  }
+ // Pausing processing must not lose replies when the previous processing
+ // policy has expired. Only store local references under the active read
+ // grant. next(), examples() and the runtime recheck the model permission.
+ collect(chatId,grantId,messages,fresh){
+  const c=this.host.context(),cfg=c.accountKey&&this.config(c.accountKey);
+  if(!cfg?.enabled||!c.verified||c.paused||c.sleeping||cfg.modelFingerprint!==c.model?.fingerprint)return;
+  const grant=this.host.readGrants().find(g=>g.grantId===grantId);
+  if(!grant||grant.decision!=='allowed'||readDeadline(grant)<=this.now()||!grant.chatIds.includes(chatId))return;
+  const chat=c.chats.find(x=>x.chatId===chatId),p=this.store.policy(c.accountKey,chatId);
+  if(!chat?.selected||!chat.selectable||chat.paused||chat.decision!=='allowed'||chat.readMode==='off'
+   ||p&&(!p.enabled||p.revoked||p.readBlocked||!p.modelConsent||p.readGrantId!==grant.grantId
+    ||!p.inherited&&!this.active(p,this.now())))return;
+  const binding={accountKey:c.accountKey,chatId,readGrantId:grant.grantId};
+  for(const m of messages){
+   if(!fresh.has(m.messageId)||m.source!=='self_unattributed'||m.chatId!==chatId
+    ||m.createTimeMs<Math.max(cfg.since,grant.earliestReadSec*1000)||m.createTimeMs>this.now()
+    ||grant.automatic&&m.createTimeMs<=grant.approvedAtMs)continue;
+   this.#manual(binding,m,messages,c.binding?.userOpenId);
+  }
+ }
  manual(p,m,messages,owner){
-  if(!this.active(p,m.createTimeMs))return false;
-  if(m.deleted||m.bodyDeleted||m.baseline)return true;
-  if(!owner||m.sender?.id!==owner||m.sender?.type!=='user'||!text(m.text)||m.msgType!=='text')return true;
+  if(this.active(p,m.createTimeMs))this.#manual(p,m,messages,owner);
+ }
+ #manual(p,m,messages,owner){
+  if(!id(m.messageId))return;
+  if(m.deleted||m.bodyDeleted||m.baseline)return;
+  if(!owner||m.sender?.id!==owner||m.sender?.type!=='user'||!text(m.text)||m.msgType!=='text')return;
   const since=this.config(p.accountKey).since;
   const prior=messages.filter(x=>x.createTimeMs>=since&&x.createTimeMs<=m.createTimeMs&&!x.baseline&&!x.deleted&&!x.bodyDeleted&&x.source==='peer'&&text(x.text));
   const parent=m.parentId?prior.find(x=>x.messageId===m.parentId):prior.at(-1);
   const drafts=this.store.approvals(p.accountKey).filter(a=>a.chatId===p.chatId&&a.toolName==='messages_reply'&&a.createdAtMs<=m.createTimeMs&&a.createdAtMs>=since);
-  if(drafts.some(a=>[a.draft,a.arguments?.text].some(body=>body?.trim()===m.text.trim())))return true;
+  if(drafts.some(a=>[a.draft,a.arguments?.text].some(body=>body?.trim()===m.text.trim())))return;
   const ambiguous=this.db.prepare("SELECT 1 FROM agent_operations WHERE account_key=? AND chat_id=? AND tool_name='messages_reply' AND status IN ('unknown','accepted','executing')").get(p.accountKey,p.chatId);
   const unsure=!!ambiguous||!parent||(!m.parentId&&m.createTimeMs-parent.createTimeMs>1800000);
-  this.add(p,'manual',m.messageId,m.createTimeMs,parent?.messageId??null,unsure);
-  return true;
+  this.#save(p,'manual',m.messageId,m.createTimeMs,parent?.messageId??null,unsure);
  }
  usage(account){
   const start=day(this.now()).getTime();
@@ -129,7 +154,7 @@ export class LearningJournal {
   const rows=this.db.prepare("SELECT * FROM agent_samples WHERE account_key=? AND created_ms<=? AND status='ready' ORDER BY created_ms").all(c.accountKey,slot);
   for(const chatId of new Set(rows.map(x=>x.chat_id))){
    const p=this.store.policy(c.accountKey,chatId),g=grants.get(p?.readGrantId);
-   if(!p||!this.active(p,this.now())||g?.decision!=='allowed'||readDeadline(g)<=this.now()||!g.chatIds.includes(chatId)||p.usage.modelCalls>=p.budget.maxModelCalls||p.usage.tokens+(p.reservedTokens??0)>=p.budget.maxTokens)continue;
+   if(!p||!this.active(p,this.now())||g?.decision!=='allowed'||readDeadline(g)<=this.now()||!g.chatIds.includes(chatId))continue;
    const key=manual?'learning:manual:'+randomUUID():'learning:'+digest({chatId,slot});
    if(!manual&&this.store.tasks(c.accountKey,chatId).some(t=>t.businessKey===key))continue;
    const batch=rows.filter(r=>r.chat_id===chatId&&r.grant_id===g.grantId&&r.created_ms>=Math.max(cfg.since,g.earliestReadSec*1000)).slice(0,10);

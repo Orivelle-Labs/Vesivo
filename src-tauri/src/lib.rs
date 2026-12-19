@@ -435,17 +435,6 @@ async fn vesivo_call(
     }
     let id = request.request_id.clone();
     let state = app.state::<HostState>();
-    if request.method == "app.quit" {
-        let revision = state
-            .services
-            .as_ref()
-            .map_or(0, |s| s.worker.revision.load(Ordering::SeqCst));
-        if let Err(error) = validate_request(&request) {
-            return error_reply(&id, revision, error);
-        }
-        graceful_quit(app.clone());
-        return json!({"requestId":id,"revision":revision,"ok":true,"data":{"status":"quitting"}});
-    }
     let Some(s) = state.services.clone() else {
         return error_reply(
             &id,

@@ -2,12 +2,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import { AgentRuntime } from '../../../src/agent/runtime.mjs';
-import { DEFAULT_BUDGET } from '../../../src/agent/schema.mjs';
 import { NativeModel } from '../../../src/client/native-model.mjs';
 
 const CHAT = 'oc_bridge_fixture';
 const NOW = 1795400000000;
-const ALLOWANCE = 20000;
 const USAGE = { promptTokens: 120, completionTokens: 30, totalTokens: 150 };
 const UNSENT = 'Synthetic cross-bridge plan that must remain unexecuted.';
 const RAW_ERROR = 'Synthetic raw native diagnostic must not escape.';
@@ -27,7 +25,7 @@ const success = (request, message, usage = USAGE) => ({
 
 async function fixture(t, replyFor) {
   const db = new DatabaseSync(':memory:');
-  const state = { requests: [], received: [], freezes: [], writes: [], reads: 0, bindings: 0 };
+  const state = { requests: [], received: [], reservations: [], writes: [], reads: 0, bindings: 0 };
   const context = {
     accountKey: 'a'.repeat(64), verified: true, paused: false, sleeping: false, epoch: 0,
     binding: { platform: 'feishu', tenantId: 'fixture_tenant', appId: 'fixture_app',
@@ -49,7 +47,7 @@ async function fixture(t, replyFor) {
   const bridge = new NativeModel(event => {
     if (event.event !== 'model') return;
     state.requests.push(structuredClone(event.request));
-    state.freezes.push(agent.snapshot().policies[0].reservedTokens);
+    state.reservations.push(agent.snapshot().policies[0].reservedTokens);
     // Exercise the actual reply envelope after a JSON wire round trip. No worker or SDK runs.
     const wire = JSON.stringify(replyFor(event.request));
     queueMicrotask(() => state.received.push(bridge.receive(JSON.parse(wire))));
@@ -68,8 +66,7 @@ async function fixture(t, replyFor) {
     chatId: CHAT, enabled: true, expiresAtMs: NOW + 600000, readGrantId: grant.grantId,
     modelConsent: true, actions: ['reply', 'create_tasks', 'follow_up'],
     documentIds: [], documentSources: {}, disclosureDocumentIds: [], calendarId: null,
-    attendeeIds: [], budget: { ...DEFAULT_BUDGET, maxModelCalls: 9, maxToolCalls: 12,
-      maxTokens: ALLOWANCE, maxWrites: 1, maxFollowUps: 1 },
+    attendeeIds: [],
   });
   await agent.settle();
   await agent.handle('tasks.create', {
@@ -88,7 +85,7 @@ async function fixture(t, replyFor) {
 function assertOneBridgedRequest(h) {
   assert.equal(h.state.requests.length, 1);
   assert.deepEqual(h.state.received, [true]);
-  assert.deepEqual(h.state.freezes, [ALLOWANCE]);
+  assert.deepEqual(h.state.reservations, [0]);
   assert.equal(h.bridge.pending.size, 0);
   assert.equal(h.state.reads, 0);
   assert.equal(h.state.bindings, 0);
@@ -119,7 +116,7 @@ test('native bridge delivers a normalized dynamic wait plan and settles its actu
     message.role === 'tool' && message.toolCallId === 'fixture_wait_call'));
 });
 
-function assertFrozenFailure(h, scenario = {}) {
+function assertReportedFailure(h, scenario = {}) {
   assertOneBridgedRequest(h);
   assert.equal(h.task.status, 'waiting_owner');
   const summary = h.task.steps.find(step => step.name === 'model').result.summary;
@@ -136,7 +133,7 @@ function assertFrozenFailure(h, scenario = {}) {
   assert.equal(h.policy.usage.writes, 0);
   assert.equal(h.task.usage.tokens, 0);
   assert.equal(h.policy.usage.tokens, 0);
-  assert.equal(h.policy.reservedTokens, ALLOWANCE);
+  assert.equal(h.policy.reservedTokens, 0);
   assert.equal(h.task.usage.unreportedModelCalls, 1);
   assert.equal(h.policy.usage.unreportedModelCalls, 1);
   assert.equal(h.task.steps.find(step => step.name === 'model').status, 'failed');
@@ -146,8 +143,8 @@ function assertFrozenFailure(h, scenario = {}) {
   const usage = JSON.parse(call.usage_json);
   assert.equal(call.status, 'failed');
   assert.equal(usage.known, false);
-  assert.equal(usage.allowanceFrozen, true);
-  assert.equal(usage.reservedTokens, ALLOWANCE);
+  assert.equal('allowanceFrozen' in usage, false);
+  assert.equal('reservedTokens' in usage, false);
   if (scenario.diagnostic) assert.equal(usage.diagnosticCode, scenario.diagnostic.code);
   else assert.equal(Object.hasOwn(usage, 'diagnosticCode'), false);
   // Only the third case passes the bridge and reaches the runtime's usage validator.
@@ -172,7 +169,7 @@ for (const diagnostic of diagnostics) test(`native bridge persists only the fixe
     error: { kind: 'protocol', message: diagnostic.message,
       code: FORGED_DIAGNOSTIC, diagnosticCode: FORGED_DIAGNOSTIC,
       diagnostic: { message: FORGED_DIAGNOSTIC } } }));
-  assertFrozenFailure(h, { diagnostic });
+  assertReportedFailure(h, { diagnostic });
 });
 
 const failures = [
@@ -193,7 +190,7 @@ const failures = [
     reply: request => ({ callId: request.callId, ok: false,
       error: { kind: 'network', message: diagnostics[1].message, code: diagnostics[1].code } }) },
 ];
-for (const scenario of failures) test(`native bridge ${scenario.name} retains the freeze before any tool`, async t => {
+for (const scenario of failures) test(`native bridge ${scenario.name} records failure without executing tools`, async t => {
   const h = await fixture(t, scenario.reply);
-  assertFrozenFailure(h, scenario);
+  assertReportedFailure(h, scenario);
 });

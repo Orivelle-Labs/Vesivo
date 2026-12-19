@@ -12,7 +12,7 @@ import * as external from '../external-state';
 const errorMessages: Record<ErrorKind, string> = {
   validation: '请检查输入和配置。',
   conflict: '状态已变化，请核对后重试。',
-  permission: '操作受限，请检查授权范围、期限和余额。',
+  permission: '操作受限，请检查授权范围和期限。',
   auth: '请在「管理连接」中核对账号。',
   network: '无法连接服务，数据和配置已保留。',
   protocol: '暂不支持此响应格式。',
@@ -139,7 +139,7 @@ export const useClientStore = defineStore('client', () => {
     if (task) return taskActivity(task);
     if (snapshot.value.agent.tasks.some(task => task.status === 'unknown')) return '有操作结果待核对';
     if (pendingApprovals.value.length) return '等待你决定';
-    if (!snapshot.value.autonomousEnabled) return '等待会话授权或额度';
+    if (!snapshot.value.autonomousEnabled) return '等待会话授权';
     return '正在处理会话';
   });
 
@@ -185,18 +185,20 @@ export const useClientStore = defineStore('client', () => {
     }
   }
 
-  async function call<M extends ProductMethod>(method: M, params: MethodMap[M], options: { isCurrent?: () => boolean; onRequestId?: (id: string) => void; onListError?: (message: string) => void } = {}): Promise<unknown | undefined> {
+  async function call<M extends ProductMethod>(method: M, params: MethodMap[M], options: { isCurrent?: () => boolean; onRequestId?: (id: string) => void; onListError?: (message: string) => void; onDiscoveryError?: (kind: ErrorKind) => void } = {}): Promise<unknown | undefined> {
     if (!nativeAvailable.value) {
       error.value = '请在 Vesivo 客户端中操作。';
       return undefined;
     }
     const blocked = external.externalActionBlock(snapshot.value, method, params);
     if (blocked) { error.value = blocked; return undefined; }
+    const discovery = method === 'chats.discover' && options.onDiscoveryError;
     const startsConnection = method === 'connection.start' || method === 'connection.authorizeTools';
     if (startsConnection || method === 'connection.cancel' || method === 'connection.disconnect') guidedSession.value = null;
     const requestId = crypto.randomUUID();
     const reportError = (message: string) => {
-      if (method === 'model.list' && options.onListError) options.onListError(message);
+      if (discovery) discovery('protocol');
+      else if (method === 'model.list' && options.onListError) options.onListError(message);
       else error.value = message;
     };
     const credentialCommand = method === 'model.credential.check' || method === 'model.credential.cancel';
@@ -207,7 +209,7 @@ export const useClientStore = defineStore('client', () => {
     const history = method === 'data.messages';
     if (!history && !connectionDraft) {
       pending.value = [...pending.value, method];
-      error.value = null;
+      if (!discovery) error.value = null;
     }
     try {
       options.onRequestId?.(requestId);
@@ -222,6 +224,11 @@ export const useClientStore = defineStore('client', () => {
       if (accountBound && alias !== snapshot.value?.connection.accountAlias) return undefined;
       if (!connectionDraft && readsOnly && method !== 'snapshot' && snapshot.value && reply.revision < snapshot.value.revision) return undefined;
       if (!reply.ok) {
+        if (discovery) {
+          discovery(reply.error.kind);
+          if (reply.error.kind === 'conflict') await refresh();
+          return undefined;
+        }
         if (connectionDraft || method === 'model.saveChatGPT') {
           // Native model setup returns only fixed local messages, never provider text.
           reportError(reply.error.message);
@@ -307,7 +314,7 @@ export const useClientStore = defineStore('client', () => {
   const recentChats = computed(() => {
     const byId = new Map(selectedChats.value.map(chat => [chat.chatId, chat]));
     const inbox = snapshot.value?.runtime.inbox;
-    const pages = inbox?.lastDiscoveryMs && canSyncChats.value ? inbox.recentIds : recentIds.value;
+    const pages = inbox?.lastDiscoveryMs && canSyncChats.value && (collectorSync.value || !recentIds.value.p2p.length && !recentIds.value.group.length) ? inbox.recentIds : recentIds.value;
     return (['p2p', 'group'] as const).flatMap(type => pages[type]
       .map(id => byId.get(id))
       .filter((chat): chat is Chat => chat?.chatType === type)
@@ -318,23 +325,34 @@ export const useClientStore = defineStore('client', () => {
   let recentTimer: ReturnType<typeof setInterval> | undefined;
   const chatSyncError = ref('');
   const canSyncChats = computed(() => !!chatSyncKey.value);
+  const collectorSync = computed(() => !!globalRead.value?.automatic && !globalRead.value.collectionPaused
+    && !snapshot.value?.runtime.paused && !snapshot.value?.runtime.sleeping);
+  let paginating = false;
   let syncGeneration = 0;
   let syncedKey = '';
   watch(chatSyncKey, () => {
+    paginating = false;
     nextPages.value = {};
     recentIds.value = { p2p: [], group: [] };
     syncGeneration++;
     syncedKey = '';
     chatSyncError.value = '';
   }, { flush: 'sync' });
-  watch([chatSyncKey, busy, syncingChats], ([key, pending, running]) => {
-    if (key && key !== syncedKey && !pending && !running) void syncChats();
+  watch([chatSyncKey, collectorSync, () => snapshot.value?.runtime.inbox?.lastDiscoveryMs], ([key, collecting, at]) => {
+    if (!key || !collecting || !at || paginating || syncingChats.value) return;
+    nextPages.value = { ...snapshot.value?.runtime.inbox?.nextPages };
+    chatSyncError.value = '';
+    syncedKey = key;
+  }, { flush: 'sync' });
+  watch([chatSyncKey, busy, syncingChats, collectorSync], ([key, pending, running, collecting]) => {
+    if (key && !collecting && key !== syncedKey && !pending && !running) void syncChats();
   });
   async function syncChats(older = false) {
     const key = chatSyncKey.value, generation = syncGeneration;
     if (!key || syncingChats.value || busy.value) return;
     const current = () => key === chatSyncKey.value && generation === syncGeneration;
     syncedKey = key;
+    paginating = older;
     syncingChats.value = true;
     chatSyncError.value = '';
     const failed: string[] = [];
@@ -342,8 +360,16 @@ export const useClientStore = defineStore('client', () => {
       for (const chatType of ['p2p', 'group'] as const) {
         const cursor = older ? nextPages.value[chatType] : undefined;
         if (older && !cursor) continue;
-        const result = await call('chats.discover', { chatType, recent: true, ...(cursor ? { pageToken: cursor } : {}) }, { isCurrent: current });
-        if (!current()) return;
+        const params = { chatType, recent: true as const, ...(cursor ? { pageToken: cursor } : {}) };
+        let result: unknown;
+        // A collector commit can advance the revision between contact and
+        // group pages. Only replay discovery, once, within this exact login.
+        for (let attempt = 0; attempt < 2; attempt++) {
+          let conflict = false;
+          result = await call('chats.discover', params, { isCurrent: current, onDiscoveryError: kind => { conflict = kind === 'conflict'; } });
+          if (!current()) return;
+          if (!conflict) break;
+        }
         const page = result && typeof result === 'object' && 'page' in result
           ? result.page as { items?: Chat[]; hasMore?: boolean; nextPageToken?: string } | null : null;
         if (!older && Array.isArray(page?.items)) {
@@ -366,8 +392,8 @@ export const useClientStore = defineStore('client', () => {
     clock = setInterval(() => { now.value = Date.now(); }, 1000);
     if (!nativeAvailable.value) return;
     recentTimer = setInterval(() => {
-      if (snapshot.value?.readGrants.some(g => g.automatic && g.decision === 'allowed' && (g.expiresAtMs === null || g.expiresAtMs > Date.now()))) return;
-      if (document.visibilityState === 'visible' && !snapshot.value?.runtime.paused && !snapshot.value?.runtime.sleeping && !chatSyncError.value && !connectionOpen.value && !document.querySelector('[role="dialog"]')) void syncChats();
+      if (collectorSync.value) return;
+      if (document.visibilityState === 'visible' && !snapshot.value?.runtime.paused && !snapshot.value?.runtime.sleeping && !connectionOpen.value && !document.querySelector('[role="dialog"]')) void syncChats();
     }, 60_000);
     try {
       unlisten = await listen<unknown>(STATE_EVENT, event => {

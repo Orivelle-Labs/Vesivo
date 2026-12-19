@@ -5,7 +5,6 @@ import * as Vue from 'vue';
 import { parse, compileScript } from 'vue/compiler-sfc';
 import ts from 'typescript';
 import * as agent from '../../../client/agent.ts';
-import { DEFAULT_AGENT_BUDGET } from '../../../shared/agent.ts';
 
 const WIKI = 'https://fixture.feishu.cn/wiki/node_fixture';
 const resolution = { documentId: 'doc_actual_token', sourceUrl: WIKI, sourceType: 'wiki', nodeToken: 'node_fixture', title: 'Synthetic document' };
@@ -19,11 +18,11 @@ async function fixture(t, saved = false) {
   const pending = deferred(), calls = [];
   const client = Vue.reactive({
     busy: false, now: 1, modelReady: true, modelLabel: 'Synthetic model', error: null,
-    snapshot: { connection: { accountAlias: 'account_fixture' }, chats: [{ chatId: 'oc_fixture', name: 'Synthetic chat', selected: true }], readGrants: [], model: { fingerprint: 'model_fixture' }, agent: { budget: { ...DEFAULT_AGENT_BUDGET }, policies: saved ? [{ chatId: 'oc_fixture', revoked: false, actions: ['search_documents'], documentSources: { doc_actual_token: WIKI }, disclosureDocumentIds: ['doc_actual_token'], attendeeIds: [], budget: { ...DEFAULT_AGENT_BUDGET } }] : [] } },
+    snapshot: { connection: { accountAlias: 'account_fixture' }, chats: [{ chatId: 'oc_fixture', name: 'Synthetic chat', selected: true }], readGrants: [], model: { fingerprint: 'model_fixture' }, agent: { policies: saved ? [{ chatId: 'oc_fixture', revoked: false, actions: ['search_documents'], documentSources: { doc_actual_token: WIKI }, disclosureDocumentIds: ['doc_actual_token'], attendeeIds: [] }] : [] } },
     isPending: () => false, notify: () => {}, refresh: async () => {},
     call: async (method, params, options) => { assert.equal(method, 'documents.resolveWiki'); calls.push({ method, params, options }); return pending.promise; },
   });
-  const modules = { vue: Vue, '../../shared/agent': { DEFAULT_AGENT_BUDGET }, './Modal.vue': {}, './BudgetFields.vue': {}, '../stores/client': { useClientStore: () => client }, '../agent': agent };
+  const modules = { vue: Vue, './Modal.vue': {}, '../stores/client': { useClientStore: () => client }, '../agent': agent };
   const module = { exports: {} };
   new Function('require', 'module', 'exports', code)(name => { assert.ok(Object.hasOwn(modules, name), `unexpected component dependency ${name}`); return modules[name]; }, module, module.exports);
   const component = module.exports.default;

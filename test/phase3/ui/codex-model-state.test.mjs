@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { decodeCatalog, apiAddress, createModelDraftGuard, modelBudgetDescription, modelDisplayLabel, modelMode, modelReady, modelStatusLabel } from '../../../client/model-state.ts';
+import { decodeCatalog, apiAddress, createModelDraftGuard, modelDisplayLabel, modelMode, modelReady, modelStatusLabel } from '../../../client/model-state.ts';
 import { tokenUsageLabels } from '../../../client/agent.ts';
 
 const now = 1_800_000_000_000;
@@ -65,14 +65,10 @@ test('a mode change invalidates pending work and never carries forward instructi
   assert.equal(decodeCatalog(inspection,true), null);
 });
 
-test('Codex budget explains a next-round threshold and unreported rounds without inventing usage', () => {
-  const copy = modelBudgetDescription('codex-app-server');
-  assert.match(copy, /停止下一轮/); assert.match(copy, /单轮可能超过/); assert.match(copy, /冻结值不代表实际/);
-  const labels = tokenUsageLabels({ modelCalls: 2, toolCalls: 0, tokens: 0, writes: 0, unreportedModelCalls: 2 }, 20_000);
-  assert.ok(labels.includes('有 2 轮用量未报告'));
-  assert.ok(!labels.some(label => label.includes('token 0')));
-  assert.ok(labels.some(label => label.includes('不代表实耗')));
-  assert.doesNotMatch(modelBudgetDescription('openai-chat-completions'), /订阅额度/);
+test('usage labels distinguish missing counts from zero without displaying a retired ceiling', () => {
+  const labels = tokenUsageLabels({ modelCalls: 2, toolCalls: 0, tokens: 0, writes: 0, unreportedModelCalls: 2 });
+  assert.deepEqual(labels,['用量未完整报告','有 2 轮用量未报告']);
+  assert.deepEqual(tokenUsageLabels({ modelCalls: 1, tokens: 320 }), ['已报告 token 320']);
 });
 
 test('prior Codex profile cannot become ready or be saved under the new isolation contract', () => {

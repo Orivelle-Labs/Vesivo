@@ -17,13 +17,6 @@ export const text=(x,max=4000)=>typeof x==='string'&&!!x.trim()&&Buffer.byteLeng
 export const list=(x,test,max=50)=>Array.isArray(x)&&x.length<=max&&new Set(x).size===x.length&&x.every(test);
 export function fields(value,allowed,required=allowed) {if(!object(value)||Object.keys(value).some(k=>!allowed.includes(k))||required.some(k=>!Object.hasOwn(value,k)))fail('validation','操作参数不完整或包含未支持的字段。');}
 export const ACTIONS=['reply','search_documents','create_tasks','follow_up','calendar_read','calendar_create','calendar_invite'];
-export const DEFAULT_BUDGET={maxModelCalls:20,maxToolCalls:40,maxTokens:20000,maxDurationMs:120000,maxWrites:6,maxFollowUps:2,followUpCooldownMs:60000,activeHoursStart:8,activeHoursEnd:22};
-export function budget(value) {
- const required=Object.keys(DEFAULT_BUDGET);fields(value,[...required,'maxTaskModelCalls'],required);
- const bounds={maxModelCalls:[1,200],maxToolCalls:[1,400],maxTokens:[2048,2000000],maxDurationMs:[1000,600000],maxWrites:[0,100],maxFollowUps:[0,20],followUpCooldownMs:[60000,2592000000],activeHoursStart:[0,23],activeHoursEnd:[1,24]};
- if(Object.entries(bounds).some(([k,[lo,hi]])=>!integer(value[k],lo,hi))||Object.hasOwn(value,'maxTaskModelCalls')&&!integer(value.maxTaskModelCalls,1,24)||value.activeHoursStart>=value.activeHoursEnd)fail('validation','代理预算必须为有限范围，执行时段不能为空。');
- return {...value};
-}
 const shape=(properties,required=Object.keys(properties))=>({type:'object',properties,required,additionalProperties:false});
 const str=(description,maxLength=4000)=>({type:'string',description,maxLength});
 const arr=description=>({type:'array',items:{type:'string'},description,maxItems:50});

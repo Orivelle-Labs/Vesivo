@@ -20,7 +20,13 @@ export function migrate(db,now) {
  db.prepare("UPDATE agent_operations SET status='unknown',updated_ms=? WHERE status='executing'").run(now());
  for(const row of db.prepare('SELECT task_id,task_json FROM agent_tasks').all()) {
   const task=JSON.parse(row.task_json);const unknown=db.prepare("SELECT 1 FROM agent_operations WHERE task_id=? AND status IN ('unknown','accepted') LIMIT 1").get(task.taskId);
-  let changed=false;if(task.status==='running'){task.status=unknown?'unknown':'queued';task.reason=unknown?'上次外部动作结果待核对，不会重复执行。':'上次计算已中断，将按当前授权有界恢复。';task.updatedAtMs=now();changed=true;}
+  let changed=false;
+  if(task.status==='running'){
+   const interrupted=task.steps?.some(step=>step.name==='model'&&step.status==='running');
+   task.status=unknown?'unknown':interrupted?'waiting_owner':'queued';
+   task.reason=unknown?'上次外部动作结果待核对，不会重复执行。':interrupted?'上次推理中断，请确认后继续。':'上次计算已中断，将按当前授权恢复。';
+   task.updatedAtMs=now();changed=true;
+  }
   for(const step of task.steps??[])if(step.status==='running'){step.status=unknown&&step.name!=='model'?'unknown':'interrupted';step.completedAtMs=now();if(!task.bodyDeleted)step.result={summary:'上次步骤已中断；当前未在运行。'};changed=true;}
   if(!changed)continue;
   db.prepare('UPDATE agent_tasks SET status=?,task_json=? WHERE task_id=?').run(task.status,JSON.stringify(task),task.taskId);
@@ -28,18 +34,25 @@ export function migrate(db,now) {
  db.exec('RELEASE vesivo_agent_startup');
  }catch(error){db.exec('ROLLBACK TO vesivo_agent_startup;RELEASE vesivo_agent_startup;');throw error;}
 }
+// Read pre-upgrade policies without reviving retired limits. Historical
+// usage and in-flight records remain intact, including on rollback.
+function readPolicy(json){
+ const policy=JSON.parse(json);
+ if(policy)delete policy.budget;
+ return policy;
+}
 export class AgentDatabase {
  constructor(db,now){this.db=db;this.now=now;migrate(db,now);}
  transaction(fn){this.db.exec('BEGIN IMMEDIATE');try{const out=fn();this.db.exec('COMMIT');return out;}catch(e){this.db.exec('ROLLBACK');throw e;}}
- get(key,fallback=null){const row=this.db.prepare('SELECT value FROM agent_settings WHERE key=?').get(key);return row?JSON.parse(row.value):fallback;}
+ get(key,fallback=null){const row=this.db.prepare('SELECT value FROM agent_settings WHERE key=?').get(key);return row?(key.startsWith('defaultPolicy:')?readPolicy(row.value):JSON.parse(row.value)):fallback;}
  set(key,value){this.db.prepare('INSERT INTO agent_settings VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value').run(key,JSON.stringify(value));}
- policies(account){return account?this.db.prepare('SELECT policy_json FROM agent_policies WHERE account_key=? ORDER BY chat_id').all(account).map(r=>JSON.parse(r.policy_json)):[];}
+ policies(account){return account?this.db.prepare('SELECT policy_json FROM agent_policies WHERE account_key=? ORDER BY chat_id').all(account).map(r=>readPolicy(r.policy_json)):[];}
  // Bulk lists carry only per-chat state. Resolve the reviewed resource list
  // from the matching account and template version when executing one policy.
  policy(account,chat){
   const r=this.db.prepare('SELECT policy_json FROM agent_policies WHERE account_key=? AND chat_id=?').get(account,chat);
   if(!r)return null;
-  const p=JSON.parse(r.policy_json);
+  const p=readPolicy(r.policy_json);
   if(!p.inherited||p.revoked)return p;
   const source=this.get('defaultPolicy:'+account);
   if(!source||source.accountKey!==account||source.policyId!==p.templateId||source.version!==p.templateVersion)return {...p,enabled:false,revoked:true};
