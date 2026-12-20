@@ -174,7 +174,7 @@ impl Store {
                     message.to_string(),
                     now,
                     baseline,
-                    !baseline && message["msgType"] != "system"
+                    !baseline && message["msgType"] != "system" && !yes(&message["deleted"])
                 ])?;
                 inserted.insert(mid.to_owned());
                 if !baseline {
@@ -234,8 +234,12 @@ impl Store {
             let source = self.classify(&m)?;
             m["source"] = json!(source);
             m["baseline"] = json!(r.get::<_, bool>(1)?);
-            m["eligibleForReply"] =
-                json!(source == "peer" && !yes(&m["bodyDeleted"]) && r.get::<_, bool>(2)?);
+            m["eligibleForReply"] = json!(
+                source == "peer"
+                    && !yes(&m["deleted"])
+                    && !yes(&m["bodyDeleted"])
+                    && r.get::<_, bool>(2)?
+            );
             m["firstSeenMs"] = json!(r.get::<_, i64>(3)?);
             messages.push(m);
         }

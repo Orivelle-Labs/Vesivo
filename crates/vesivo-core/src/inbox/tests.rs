@@ -410,6 +410,43 @@ fn bounded_windows_fail_closed_without_committing_partial_pages() {
 }
 
 #[test]
+fn automatic_collection_advances_past_recalled_text_without_unread_or_reply_eligibility() {
+    let root = Scratch::new();
+    let h = Mock::fixture();
+    let mut service = connected(&root, &h);
+    *h.directory.lock().unwrap() = page(json!([oracle()["directory"][1]]));
+    call(
+        &mut service,
+        "reading.inbox",
+        json!({"confirm":true,"drafts":false,"modelFingerprint":null}),
+    );
+    service.inbox_tick().unwrap();
+    h.advance(2000);
+    let mut recalled = peer("om_gone", 500);
+    recalled["deleted"] = json!(true);
+    recalled.as_object_mut().unwrap().remove("text");
+    h.push(ok(
+        json!({"items":[recalled],"hasMore":true,"nextPageToken":"next"}),
+    ));
+    h.push(page(json!([peer("om_live", 1000)])));
+    service.inbox_tick().unwrap();
+    let snap = service.snapshot().unwrap();
+    assert!(snap["runtime"]["inbox"]["error"].is_null());
+    assert_eq!(snap["runtime"]["inbox"]["lastReadMs"], BASE + 2000);
+    assert_eq!(snap["chats"][0]["activity"]["unreadCount"], 1);
+    let store = service.current_store().unwrap();
+    assert_eq!(
+        store.chat(CHAT).unwrap().unwrap()["checkpointSec"],
+        BASE / 1000 + 2
+    );
+    let rows = service.list_messages(CHAT, None).unwrap();
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0]["messageId"], "om_gone");
+    assert_eq!(rows[0]["eligibleForReply"], false);
+    assert_eq!(rows[1]["eligibleForReply"], true);
+}
+
+#[test]
 fn automatic_grant_survives_startup_and_rotates_without_a_webview() {
     let root = Scratch::new();
     let h = Mock::fixture();
