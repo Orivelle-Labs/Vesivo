@@ -4,6 +4,7 @@ import { strict as assert } from 'node:assert';
 import { execFileSync } from 'node:child_process';
 import { appendFileSync, copyFileSync, cpSync, mkdirSync, realpathSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
+import { versionedMetadata } from '../version.mjs';
 import { stableFixture } from './stable-fixture.mjs';
 import { ROOT, readJSON, inventory } from '../phase4/integrity.mjs';
 
@@ -15,16 +16,33 @@ const kind = phase.endsWith('R') ? 'R' : 'T';
 const root = join(ROOT, '.local', run);
 const name = join(root, kind);
 assert.equal(realpathSync(name), name);
-const proof = readJSON(join(name, 'engineering.json'));
+const proof = readJSON(join(name, kind === 'T' ? 'published.json' : 'engineering.json'));
 assert.equal(proof.version, kind === 'T' ? '1.1.0' : '1.2.0');
-assert.equal(proof.distribution, 'engineering-only');
-assert.equal(proof.releaseReady, false);
-assert.equal(proof.provisional, false);
+const previous = readJSON(join(ROOT, 'tools/github/transition-receipt.json'));
+if (kind === 'T') {
+  assert.equal(proof.distribution, 'published');
+  assert.equal(proof.commit, previous.sourceCommit);
+  assert.equal(proof.archiveSha256, previous.assets.find(a => a.name.endsWith('.app.tar.gz')).sha256);
+} else {
+  assert.equal(proof.distribution, 'engineering-only');
+  assert.equal(proof.releaseReady, false);
+  assert.equal(proof.previousCommit, previous.sourceCommit);
+}
 assert.deepEqual(Object.fromEntries(inventory(join(name, 'Vesivo.app')).files), proof.files);
-if (kind === 'R') assert.equal(readJSON(join(root, 'T/engineering.json')).commit, proof.commit);
 const stage = join(root, 'acceptance-' + phase);
 mkdirSync(stage, { mode: 0o700 });
-cpSync(join(name, 'source'), stage, { recursive: true, errorOnExist: true, force: false });
+if (kind === 'T') {
+  // Rebuild the actual 1.1 host verifier, never a v4 variant of current code.
+  const source = execFileSync('git', ['archive', previous.sourceCommit, 'crates', 'src-tauri',
+    'config', 'Cargo.toml', 'Cargo.lock', 'package.json', 'package-lock.json'],
+    { cwd: ROOT, maxBuffer: 32 * 1024 * 1024 });
+  execFileSync('/usr/bin/tar', ['-xf', '-', '-C', stage], { input: source });
+  const meta = versionedMetadata(stage, { version: proof.version, buildNumber: proof.build });
+  for (const [file, text] of Object.entries(meta)) writeFileSync(join(stage, file), text);
+  cpSync(join(name, 'Vesivo.app/Contents/Resources/resources'), join(stage, 'src-tauri/resources'), { recursive: true });
+} else {
+  cpSync(join(name, 'source'), stage, { recursive: true, errorOnExist: true, force: false });
+}
 mkdirSync(join(stage, 'test/github'), { recursive: true });
 copyFileSync(join(ROOT, 'test/github/updater-wire.json'), join(stage, 'test/github/updater-wire.json'));
 const src = join(stage, 'src-tauri/src');
@@ -59,6 +77,11 @@ if (phase === 'legacy') {
     appendFileSync(join(src, 'worker.rs'), '\n#[cfg(test)]\nconst FIXTURE: (&str, &str) = ("synthetic", "3b4cdc0d879fe6f2a3e242bcd30fa84b4d14094209f89d0c823629f1f76016de");\n');
   }
   copyFileSync(new URL('acceptance-start.rs', import.meta.url), join(src, 'admission.rs'));
+  if (kind === 'R') {
+    appendFileSync(join(src, 'worker.rs'), '\n#[cfg(test)]\nfn admitted_worker(root: &Path) -> NativeResult<(Assets, PathBuf)> { verify_assets(root) }\n');
+  } else {
+    appendFileSync(join(src, 'worker.rs'), '\n#[cfg(test)]\nfn admitted_worker(root: &Path) -> NativeResult<(Assets, PathBuf)> { let a = verify_assets(root)?; let helper = transition::helper(&a.cli)?; Ok((a,helper)) }\n');
+  }
   appendFileSync(join(src, 'worker.rs'), '\n#[cfg(test)]\n#[path="admission.rs"]\nmod admission;\n');
   filter = 'admission::candidate_opens_legacy_store';
 }

@@ -82,8 +82,7 @@ fn candidate_opens_legacy_store_without_credentials_or_external_login() {
         lock.try_lock().unwrap();
         let guard = takeover::Takeover::begin(&data, version, None).unwrap();
         let prepared = file_bytes(&data);
-        let assets = verify_assets(&resources).unwrap();
-        let helper = transition::helper(&assets.cli).unwrap();
+        let (assets, helper) = admitted_worker(&resources).unwrap();
         assert_eq!(helper, app.join(transition::HELPER));
         let model = Arc::new(
             model::ModelStore::open_with_vault(&data.join("native.sqlite"), Arc::new(Reject))
