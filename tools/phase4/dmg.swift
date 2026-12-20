@@ -3,81 +3,117 @@
 import AppKit
 
 let args = CommandLine.arguments
-guard args.count == 4, ["self-signed", "developer-id"].contains(args[3]) else {
-    fatalError("Expected a mounted image, Vesivo SVG or --verify, and distribution.")
+guard args.count == 3, ["--render", "--verify"].contains(args[2]) else {
+    fatalError("Expected a mounted image and --render or --verify.")
 }
 let root = URL(fileURLWithPath: args[1], isDirectory: true)
-let selfSigned = args[3] == "self-signed"
-// WindowBounds includes Finder's title bar. Reserve 32 pt above the artwork.
-let width = 660, height = 572, iconSize = 92
-let appX = 182, folderX = width - appX, dragY = 172, docsY = 392
-let items = [
-    ("Vesivo.app", appX, dragY), ("Applications", folderX, dragY),
-    ("安装 Vesivo.txt", selfSigned ? 142 : appX, docsY),
-    ("使用与恢复.md", selfSigned ? 518 : folderX, docsY)
-] + (selfSigned ? [("签名信息.txt", width / 2, docsY)] : [])
+// The design is in window points. Finder's icon positions and PNG start below its title bar.
+let width = 640, height = 374, titleBar = 32, iconSize = 104
+let appX = 175, folderX = width - appX, arrowY = 143
+let items = [("Vesivo.app", appX, arrowY - titleBar), ("Applications", folderX, arrowY - titleBar)]
 
-func ink(_ hex: Int) -> NSColor {
+func ink(_ hex: Int, _ alpha: CGFloat = 1) -> NSColor {
     NSColor(srgbRed: CGFloat(hex >> 16) / 255, green: CGFloat((hex >> 8) & 255) / 255,
-            blue: CGFloat(hex & 255) / 255, alpha: 1)
-}
-
-func text(_ value: String, _ x: Int, _ top: Int, _ size: CGFloat, _ weight: NSFont.Weight,
-          _ color: Int, centered: Bool = false) {
-    let style: [NSAttributedString.Key: Any] = [
-        .font: NSFont.systemFont(ofSize: size, weight: weight), .foregroundColor: ink(color)
-    ]
-    let bounds = (value as NSString).size(withAttributes: style)
-    let origin = NSPoint(x: CGFloat(x) - (centered ? bounds.width / 2 : 0), y: CGFloat(height - top) - bounds.height)
-    (value as NSString).draw(at: origin, withAttributes: style)
+            blue: CGFloat(hex & 255) / 255, alpha: alpha)
 }
 
 func background() -> Data {
-    let bitmap = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: width * 2, pixelsHigh: height * 2,
+    let bitmap = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: width * 2, pixelsHigh: (height - titleBar) * 2,
         bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
         colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
-    bitmap.size = NSSize(width: width, height: height)
+    bitmap.size = NSSize(width: width, height: height - titleBar)
     NSGraphicsContext.saveGraphicsState()
     defer { NSGraphicsContext.restoreGraphicsState() }
     NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: bitmap)!
-    NSGradient(starting: ink(0xf9fbfe), ending: ink(0xe5eff9))!
-        .draw(in: NSRect(origin: .zero, size: bitmap.size), angle: -45)
 
-    text("Vesivo", 46, 23, 27, .bold, 0x103e69)
-    text("万事纷至，一苇从容。", 47, 61, 13, .regular, 0x486684)
-    guard let logo = NSImage(contentsOfFile: args[2]) else { fatalError("Cannot load Vesivo mark") }
-    logo.draw(in: NSRect(x: width - 105, y: height - 80, width: 64, height: 64))
-    for y in [94, 324] {
-        ink(0xcfdeed).setFill()
-        NSRect(x: 46, y: height - y, width: width - 92, height: 1).fill()
+    typealias Point = (CGFloat, CGFloat)
+    let w = CGFloat(width), h = CGFloat(height)
+    func point(_ x: CGFloat, _ y: CGFloat) -> NSPoint { NSPoint(x: x, y: h - y) }
+    func path(_ points: [Point], _ color: NSColor, stroke: CGFloat = 0) {
+        let line = NSBezierPath()
+        line.move(to: point(points[0].0, points[0].1))
+        for (x, y) in points.dropFirst() { line.line(to: point(x, y)) }
+        color.set()
+        if stroke == 0 {
+            line.close()
+            line.fill()
+        } else {
+            line.lineWidth = stroke
+            line.lineCapStyle = .round
+            line.lineJoinStyle = .round
+            line.stroke()
+        }
     }
 
-    // Leave room for Finder's real filenames under both icons.
-    for x in [appX, folderX] {
-        let rect = NSRect(x: x - 92, y: height - dragY - 89, width: 184, height: 155)
-        let tile = NSBezierPath(roundedRect: rect, xRadius: 23, yRadius: 23)
-        NSColor.white.withAlphaComponent(0.85).setFill()
-        tile.fill()
-        ink(0xd1dfed).setStroke()
-        tile.stroke()
+    // A fixed seed gives the hills and ripples the same contours on every build.
+    var seed: UInt64 = 71
+    func sample() -> CGFloat {
+        seed = seed &* 6364136223846793005 &+ 1
+        return CGFloat(seed >> 32) / 4294967296
     }
-    let arrow = NSBezierPath(), mid = width / 2, y = height - dragY
-    arrow.move(to: NSPoint(x: mid - 24, y: y))
-    arrow.line(to: NSPoint(x: mid + 24, y: y))
-    arrow.move(to: NSPoint(x: mid + 14, y: y + 10))
-    arrow.line(to: NSPoint(x: mid + 24, y: y))
-    arrow.line(to: NSPoint(x: mid + 14, y: y - 10))
-    arrow.lineWidth = 3
-    arrow.lineCapStyle = .round
-    arrow.lineJoinStyle = .round
-    ink(0x3975ab).setStroke()
-    arrow.stroke()
+    func ridge(_ anchors: [Point], _ tone: Int, _ opacity: CGFloat, _ base: CGFloat) {
+        let shape = NSBezierPath()
+        shape.move(to: point(-1, base))
+        var phase: CGFloat = 0
+        for ((x0, y0), (x1, y1)) in zip(anchors, anchors.dropFirst()) {
+            for x in stride(from: x0, to: x1, by: 1) {
+                let t = (x - x0) / (x1 - x0)
+                phase = phase * 0.88 + (sample() - 0.5) * 1.9
+                let y = y0 + (y1 - y0) * t + phase + sin(x * 0.15) * 0.7
+                shape.line(to: point(x, min(base, y)))
+            }
+        }
+        shape.line(to: point(w + 1, base))
+        shape.close()
+        NSGraphicsContext.saveGraphicsState()
+        shape.addClip()
+        NSGradient(starting: ink(tone, opacity), ending: ink(tone, opacity * 0.20))!
+            .draw(from: point(0, anchors.map { $0.1 }.min()!), to: point(0, base), options: [])
+        NSGraphicsContext.restoreGraphicsState()
+    }
 
-    text("将 Vesivo 拖到右侧的「应用程序」文件夹", mid, 274, 15, .semibold, 0x123f6b, centered: true)
-    text("Drag Vesivo to Applications", mid, 298, 11, .medium, 0x506e8c, centered: true)
-    let notice = selfSigned ? "自签名版本，未经过 Apple 公证。安装前请核对签名信息。" : "安装完成后，请从「应用程序」打开 Vesivo。"
-    text(notice, mid, 475, 12, .medium, 0x365675, centered: true)
-    text("Apple 芯片 Mac   ·   macOS 15 或更高版本", mid, 497, 11, .regular, 0x546e88, centered: true)
+    NSGradient(colors: [ink(0xe5f2f6), ink(0xf7fbfa), ink(0xfffcf4), ink(0xd8ebec)])!
+        .draw(in: NSRect(x: 0, y: 0, width: w, height: h), angle: -90)
+    let horizon: CGFloat = 300
+    ridge([(-1,230),(58,258),(118,246),(162,261),(203,270),(253,263),(304,282),(360,277),
+           (406,257),(439,267),(517,239),(541,252),(582,226),(641,207)], 0x84b6c0, 0.36, horizon)
+    ridge([(-1,210),(33,226),(73,252),(91,256),(133,280),(180,272),(208,278),(254,285),
+           (279,299),(346,291),(413,285),(454,276),(495,271),(564,256),(641,221)], 0x5493aa, 0.40, horizon + 2)
+    ridge([(-1,252),(60,274),(88,268),(153,289),(190,293),(235,307),(381,312),(468,279),
+           (496,282),(548,262),(585,253),(641,228)], 0x2c7994, 0.46, horizon + 6)
+    ridge([(-1,263),(32,277),(71,292),(119,300),(162,313),(430,315),(464,304),(523,288),
+           (573,285),(641,254)], 0x155471, 0.63, horizon + 12)
+    NSGradient(colors: [ink(0xe1eff0, 0.27), ink(0xecf6f6, 0.54), ink(0xc2dfe5, 0.93)])!
+        .draw(in: NSRect(x: 0, y: 0, width: w, height: h - horizon), angle: -90)
+    for _ in 0..<485 {
+        let x = sample() * w, y = horizon + sample() * (h - horizon)
+        let line = [(x, y), (x + sample() * 50 + 2, y)]
+        let color = sample() < 0.57 ? ink(0xffffff, sample() * 0.64) : ink(0x448dad, sample() * 0.14 * abs(x - w/2) / (w/2))
+        path(line, color, stroke: 0.35 + sample() * 0.65)
+    }
+    ridge([(-1,275),(24,288),(43,290),(97,307),(141,315),(162,326),(461,340),
+           (512,317),(561,304),(597,302),(641,288)], 0x155471, 0.77, horizon + 23)
+
+    // Sailboat and its reflection.
+    let boat: CGFloat = 354
+    path([(boat-18,326),(boat-5,328),(boat+12,327),(boat+19,325),(boat+12,330),(boat-11,330)], ink(0x154564, 0.85))
+    path([(boat,297),(boat,327)], ink(0x154564, 0.85), stroke: 0.9)
+    path([(boat-1,298),(boat-4,313),(boat-12,324),(boat-1,323)], ink(0x286386, 0.85))
+    path([(boat+2,304),(boat+3,325),(boat+12,324)], ink(0x397e95, 0.60))
+    for j in 0..<16 {
+        let y = 332 + CGFloat(j) * 1.1, length = (18 - CGFloat(j)) * sample()
+        path([(boat - length - sample() * 5, y), (boat + length + sample() * 5, y)],
+             ink(0x0a446a, 0.21 - 0.011 * CGFloat(j)), stroke: 0.7)
+    }
+
+    // Leave the two draggable icons and their filenames to Finder.
+    let y = CGFloat(arrowY)
+    path([(287,y),(350,y)], ink(0x1e5778), stroke: 3)
+    path([(337,y-13),(350,y),(337,y+13)], ink(0x1e5778), stroke: 3)
+    let hint = "拖到右侧即可安装" as NSString
+    let style: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 14), .foregroundColor: ink(0x355568)]
+    let bounds = hint.size(withAttributes: style)
+    hint.draw(at: point((w - bounds.width) / 2, 249 + bounds.height / 2), withAttributes: style)
     return bitmap.representation(using: .png, properties: [:])!
 }
 
@@ -148,7 +184,7 @@ func finderStore(_ picture: URL) throws -> Data {
     // of the background colour or scroll fields are omitted, even for a PNG.
     let view = try plist([
         "viewOptionsVersion": 1, "arrangeBy": "none", "iconSize": Double(iconSize),
-        "textSize": 12.0, "labelOnBottom": true, "showIconPreview": true, "showItemInfo": false,
+        "textSize": 13.0, "labelOnBottom": true, "showIconPreview": true, "showItemInfo": false,
         "gridSpacing": 54.0, "gridOffsetX": 0.0, "gridOffsetY": 0.0,
         "scrollPositionX": 0.0, "scrollPositionY": 0.0,
         "backgroundColorRed": 1.0, "backgroundColorGreen": 1.0, "backgroundColorBlue": 1.0,
