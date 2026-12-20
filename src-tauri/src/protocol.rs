@@ -469,16 +469,6 @@ fn validate_agent(method: &str, p: &Value) -> NativeResult<()> {
                     },
             )?;
         }
-        "memory.samples" => {
-            fields(p, &["sampleIds", "confirm"])?;
-            ensure(
-                p["confirm"].is_boolean()
-                    && p["sampleIds"].as_array().is_some_and(|ids| {
-                        (1..=30).contains(&ids.len())
-                            && ids.iter().all(|v| v.as_str().is_some_and(valid_id))
-                    }),
-            )?;
-        }
         "memory.manage" => {
             if p.get("category").is_some() {
                 fields(p, &["memoryId", "action", "category", "text"])?;
@@ -668,10 +658,6 @@ fn validate_agent(method: &str, p: &Value) -> NativeResult<()> {
                 p.limit.is_none_or(|v| (1..=100).contains(&v))
                     && p.offset.is_none_or(|v| v <= 10000000),
             )?;
-        }
-        "tasks.review" => {
-            fields(p, &["taskId", "confirm"])?;
-            ensure(p["taskId"].as_str().is_some_and(valid_id) && p["confirm"] == true)?;
         }
         "approvals.decide" => {
             let mut base = p.clone();
@@ -1416,7 +1402,11 @@ mod tests {
             invalid[key] = value;
             assert!(!valid("agent.learning", invalid));
         }
-        assert!(valid("tasks.review", json!({"taskId":"t1","confirm":true})));
+        assert!(!valid("tasks.review", json!({"taskId":"t1","confirm":true})));
+        assert!(!valid(
+            "memory.samples",
+            json!({"sampleIds":["s1"],"confirm":true})
+        ));
         assert!(!valid(
             "tasks.review",
             json!({"taskId":"t1","confirm":true,"actual":"invented"})

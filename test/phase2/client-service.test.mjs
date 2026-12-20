@@ -1134,18 +1134,44 @@ test('scheduled summaries collect original replies without drafts, survive proce
  assert.equal(h.service.db.prepare('select count(*) n from agent_samples').get().n,0);
  assert.equal(h.service.snapshot().agent.memories.length,0);
 });
-test('uncertain owner messages require attestation and model output cannot cause an action',async t=>{
+test('standalone owner messages enter scheduled learning directly and model output cannot cause an action',async t=>{
  const h=await activeInbox(t,()=>({role:'assistant',content:null,toolCalls:[{id:'x',name:'messages_reply',arguments:{text:'x'}}]}));
  const settings=scheduleFor(h);await h.pass('agent.learning',settings);
  h.put('om_solo','主动发起的新话题。',{sender:{type:'user',id:'ou_fixture_owner'}});
- await h.poll();h.advance(3600000);h.service.agent.kick();await h.service.settle();
- const [candidate]=h.service.snapshot().agent.learning.candidates;assert.ok(candidate);assert.equal(h.requests.length,0);
- await h.pass('memory.samples',{sampleIds:[candidate.sampleId],confirm:true});await h.service.settle();
+ await h.poll();
+ const learning=h.service.snapshot().agent.learning;
+ assert.equal(learning.ready,1);assert.ok(!('candidates' in learning));assert.equal(h.requests.length,0);
+ const [sample]=(await h.pass('memory.list',{section:'samples'})).data.samples;
+ assert.equal(sample.text,'主动发起的新话题。');
+ assert.equal((await h.call('memory.samples',{sampleIds:[sample.sampleId],confirm:true})).ok,false);
+ assert.equal((await h.call('tasks.review',{taskId:'retired',confirm:true})).ok,false);
+ h.advance(3600000);h.service.agent.kick();await h.service.settle();
  assert.equal(h.requests.length,1);assert.equal(h.pending().length,0);assert.equal(h.service.snapshot().agent.memories.length,0);
+ assert.deepEqual(JSON.parse(h.requests[0].messages[1].content),[{actual:sample.text,styleOnly:true}]);
+ assert.equal((await proposals(h)).length,0);
  assert.equal(h.fixture.state.writes,0);
  await h.pass('agent.learning',{...settings,enabled:false,modelFingerprint:null});
  await h.pass('agent.learning',settings);await h.service.settle();
  assert.ok(!('used' in h.service.snapshot().agent.learning));assert.equal(h.requests.length,1);
+});
+test('unquoted late replies only support style and an explicit older parent still supplies context',async t=>{
+ const h=await activeInbox(t,()=>learningReply()),self={sender:{type:'user',id:'ou_fixture_owner'}};
+ await h.pass('agent.configure',{enabled:false});
+ await h.pass('agent.learning',{...scheduleFor(h),scheduled:false});
+ h.put('om_old','上午的会几点？');await h.poll();h.advance(1800001);
+ h.put('om_topic','下午有个新议题。',self);
+ h.put('om_quote','十点开始。',{...self,parentId:'om_old'});await h.poll();
+ assert.equal(h.service.snapshot().agent.learning.ready,2);
+ await h.pass('agent.learnNow',{modelFingerprint:h.model.fingerprint});await h.service.settle();
+ assert.equal(h.requests.length,1);
+ assert.deepEqual(JSON.parse(h.requests[0].messages[1].content),[
+  {actual:'下午有个新议题。',styleOnly:true},{actual:'十点开始。',incoming:'上午的会几点？'}
+ ]);
+ const pending=await proposals(h);
+ assert.deepEqual(pending.map(x=>x.category),['style']);assert.equal(pending[0].pending,true);
+ assert.equal(h.service.snapshot().data.memoryCount,0);
+ await h.pass('memory.manage',{memoryId:pending[0].memoryId,action:'confirm'});
+ assert.equal(h.service.snapshot().data.memoryCount,1);assert.equal(h.fixture.state.writes,0);
 });
 test('unmodified proposals are not training examples, revoked or expired reads cannot power summaries',async t=>{
  const h=await activeInbox(t),self={sender:{id:'ou_fixture_owner',type:'user'}};
@@ -1157,6 +1183,18 @@ test('unmodified proposals are not training examples, revoked or expired reads c
  assert.equal(h.service.snapshot().agent.learning.ready,1);
  await h.pass('reading.revoke',{grantId:h.service.globalRead().grantId});h.advance(3600000);
  h.service.agent.kick();await h.service.settle();
+ assert.equal(h.requests.length,1);assert.equal(h.fixture.state.writes,0);
+});
+
+test('the same short text in a later turn is not suppressed by an old model draft',async t=>{
+ const h=await activeInbox(t,()=>({role:'assistant',content:'收到。'})),self={sender:{id:'ou_fixture_owner',type:'user'}};
+ await h.pass('agent.learning',{...scheduleFor(h),scheduled:false});
+ h.put('om_first','请看第一版。');await h.poll();
+ assert.equal(h.pending()[0].arguments.text,'收到。');
+ h.put('om_match','收到。',self);await h.poll();
+ assert.equal(h.service.snapshot().agent.learning.ready,0);
+ h.put('om_second','再看下第二版。');h.put('om_me','收到。',self);await h.poll();
+ assert.equal(h.service.snapshot().agent.learning.ready,1);
  assert.equal(h.requests.length,1);assert.equal(h.fixture.state.writes,0);
 });
 

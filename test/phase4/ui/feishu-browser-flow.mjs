@@ -104,7 +104,10 @@ const options = {
       {role:'assistant',content:'已核验'},
       {role:'assistant',content:JSON.stringify({style:'用短句，先交代判断。',experience:'先确认交付范围。'})},
       {role:'assistant',content:null,toolCalls:[{id:'draft-2',name:'messages_reply',arguments:{chatId:'oc_fixture',parentMessageId:null,text:'我将在今天完成。',sourceDocumentIds:[]}}]},
-      {role:'assistant',content:JSON.stringify({style:'回答直接，给出下一步。',experience:'先核对依赖，再承诺时间。'})},
+      {role:'assistant',content:JSON.stringify({notes:[
+       {category:'style',text:'回答直接，给出下一步。',indices:[0],conflict:false},
+       {category:'experience',text:'先核对依赖，再承诺时间。',indices:[0],conflict:false}
+      ]})},
       {role:'assistant',content:null,toolCalls:[{id:'draft-inbox',name:'messages_reply',arguments:{chatId:'oc_group',parentMessageId:'om_auto',text:'可以，麻烦发一下链接。',sourceDocumentIds:[]}}]},
       {role:'assistant',content:JSON.stringify({notes:[{category:'style',text:'先给判断，再给时间。',indices:[0],conflict:false}]})},
       {role:'assistant',content:JSON.stringify({decision:'你希望安排哪一天？'})},
@@ -413,7 +416,12 @@ try {
   await proposals.filter({hasText:'先确认交付范围'}).getByRole('button',{name:'确认写入'}).click();
   await until(()=>service.snapshot().data.memoryCount===1&&service.snapshot().data.proposalCount===1);
   await page.locator('.memrow').filter({hasText:'先确认交付范围'}).waitFor();
-  // A subsequent Feishu owner message must not be mistaken for a model send.
+  // Direct Feishu replies enter the journal without attributing them by hand.
+  await click('配置');
+  await dialog.getByRole('switch',{name:'回复学习'}).click();
+  await dialog.getByRole('switch',{name:'定期总结'}).click();
+  await click('同意并开启');await dialog.waitFor({state:'hidden'});
+  assert.equal(commands.filter(m=>m==='agent.learning').length,2,'a single click retries the interrupted save once');
   clock+=3000;messages.push(syntheticMessage({id:'om_next',chatId:'oc_fixture',atMs:clock-1500,text:'那具体何时能好？'}));
   for(let i=0;i<3;i++)await tick();
   await nav('会话');await click('待处理');await button('审阅回复').waitFor();
@@ -424,12 +432,13 @@ try {
   for(let i=0;i<3;i++)await tick();
   assert.equal(sends.length,1);assert.equal(modelRequests.length,4);
   assert.equal(await button('审阅回复').count(),0);
-  await nav('记忆');await page.getByText(/回复复盘/).first().waitFor();
-  await page.getByText('我问下依赖方再答复。',{exact:true}).waitFor();
-  await page.screenshot({path:join(work,'owner-review.png')});
-  await click('确认是我的回复并复盘');await button('继续此会话').waitFor();
+  await nav('记忆');await page.getByRole('heading',{name:'1 条消息记录待总结'}).waitFor();
+  assert.doesNotMatch(await page.locator('.memory').innerText(),/核对本人回复|确认是我|跳过复盘/);
+  assert.ok(!commands.includes('tasks.review')&&!commands.includes('memory.samples'));
   assert.equal(modelRequests.length,4);
-  await click('继续此会话');await until(()=>service.snapshot().data.proposalCount===3);
+  await click('立即学习');await until(()=>service.snapshot().data.proposalCount===3);
+  assert.equal(service.snapshot().agent.policies.find(p=>p.chatId==='oc_fixture').takenOver,true);
+  assert.equal(service.snapshot().data.memoryCount,1);
   await proposals.nth(2).waitFor();
   await page.screenshot({path:join(work,'proposals.png'),animations:'disabled'});
   await proposals.filter({hasText:'回答直接'}).getByRole('button',{name:'编辑'}).click();
@@ -446,6 +455,14 @@ try {
   }
   assert.equal(service.snapshot().data.memoryCount,2);
   assert.equal(sends.length,1);assert.match(modelRequests[4].messages[1].content,/我问下依赖方再答复/);
+  await click('配置');
+  await dialog.getByRole('switch',{name:'定期总结'}).click();
+  await dialog.getByRole('switch',{name:'回复学习'}).click();
+  await dialog.getByRole('button',{name:'保存',exact:true}).click();await dialog.waitFor({state:'hidden'});
+  assert.equal(service.snapshot().agent.learning.enabled,false);
+  await nav('会话');await click('新动态');await chat('林悦').click();
+  await click('继续此会话');await until(()=>!service.snapshot().agent.policies.find(p=>p.chatId==='oc_fixture').takenOver);
+  assert.equal(modelRequests.length,5);assert.equal(sends.length,1);
   await nav('设置');assert.equal(await page.getByRole('switch',{name:'启用自主代理'}).count(),0);
   assert.equal(await page.getByText('全局规则').count(),0);
   await page.getByRole('heading',{name:'数据',exact:true}).waitFor();
@@ -558,6 +575,8 @@ try {
   assert.deepEqual(service.snapshot().agent.replySettings,{scope:'both',delivery:'review'});
   assert.equal(service.snapshot().agent.enabled,false);
   await nav('记忆');await click('配置');
+  const previousSaves=commands.filter(m=>m==='agent.learning').length;
+  conflictOnLearning=true;
   const learningSwitch=dialog.getByRole('switch',{name:'回复学习'});
   const schedule=dialog.getByRole('switch',{name:'定期总结'});
   const hour=dialog.getByRole('combobox',{name:'每日总结'});
@@ -573,7 +592,7 @@ try {
   await pick(hour,String(nextHour).padStart(2,'0')+':00');
   await click('同意并开启');await dialog.waitFor({state:'hidden'});
   assert.ok(service.snapshot().agent.learning.enabled);
-  assert.equal(commands.filter(m=>m==='agent.learning').length,2,'a single click retries the interrupted save once');
+  assert.equal(commands.filter(m=>m==='agent.learning').length,previousSaves+2,'a single click retries the interrupted save once');
   assert.ok(!('limit' in service.snapshot().agent.learning)&&!('monthDay' in service.snapshot().agent.learning));
   const stored=service.agent.journal.config(service.activeKey);
   service.agent.storage.set('learning:'+service.activeKey,{...stored,modelFingerprint:'b'.repeat(64)});
@@ -610,8 +629,19 @@ try {
   await dialog.getByRole('option',{name:'林悦'}).click();
   await dialog.getByRole('button',{name:'取消'}).click();await dialog.waitFor({state:'hidden'});
   await page.screenshot({path:join(work,'manual.png'),animations:'disabled'});
-  await click('立即学习');
-  await until(()=>service.snapshot().agent.learning.last?.count===1);
+  // If the standing delegation expires, show the exact one-time scope inline.
+  // The same click must authorize only this batch, without a second dialog.
+  const existingPolicy=service.agent.storage.policy(service.activeKey,'oc_fixture');
+  service.agent.storage.savePolicy({...existingPolicy,expiresAtMs:clock-1});
+  service.changed();await events;
+  await button('授权本次学习').waitFor();
+  assert.match(await page.locator('#learning-scope').innerText(),/fixture.*林悦.*1 条记录/);
+  assert.equal(modelRequests.length,6);
+  await click('授权本次学习');
+  await until(()=>modelRequests.length===7&&service.snapshot().agent.learning.ready===0);
+  assert.equal(await dialog.isVisible(),false);
+  assert.equal(service.agent.storage.policy(service.activeKey,'oc_fixture').expiresAtMs,clock-1);
+  service.agent.storage.savePolicy(existingPolicy);service.changed();await events;
   await page.getByText('先给判断，再给时间。',{exact:true}).waitFor();
   assert.equal(service.snapshot().agent.enabled,false);
   assert.equal(sends.length,1);

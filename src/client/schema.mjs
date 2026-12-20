@@ -20,7 +20,7 @@ export const FIELDS={
  'agent.focusList':['day','offset','chatId'],'agent.focusSource':['itemId','day'],
  'agent.learnNow':['modelFingerprint','confirmation'],
  'agent.learning':['enabled','scheduled','hour','weekDay','modelFingerprint'],
- 'memory.samples':['sampleIds','confirm'],'memory.manage':['memoryId','action','category','text'],
+ 'memory.manage':['memoryId','action','category','text'],
  'agent.configure':['enabled'],
  'agent.policy.save':['chatId','enabled','expiresAtMs','readGrantId','modelConsent','actions','documentIds','documentSources','disclosureDocumentIds','calendarId','attendeeIds'],
  'agent.replies':['scope','delivery'],'agent.drafts':['grantId','modelFingerprint','confirm'],
@@ -29,7 +29,7 @@ export const FIELDS={
  'tasks.capture':['chatId','messageId','title'],
  'tasks.inbox':['taskId','version','action','note'],'tasks.work':['offset','limit'],
  'tasks.create':['chatId','title','instruction','dueAtMs','completionCriteria'],'tasks.update':['taskId','title','dueAtMs','completionCriteria'],
- 'tasks.control':['taskId','action'],'tasks.get':['taskId'],'approvals.decide':['approvalId','decision','replyText','review'],'tasks.review':['taskId','confirm'],
+ 'tasks.control':['taskId','action'],'tasks.get':['taskId'],'approvals.decide':['approvalId','decision','replyText','review'],
  'tasks.list':['offset','limit'],'memory.list':['offset','limit','section'],
  'memory.save':['memoryId','chatId','text','kind','category','expiresAtMs','allowedChatIds'],'memory.delete':['memoryId'],
 };
