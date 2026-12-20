@@ -18,7 +18,12 @@
     "active": true,
     "targets": ["app"],
     "icon": ["icons/Vesivo.icns", "icons/icon.png"],
-    "resources": {"resources/":"resources/"},
+    "resources": {
+      "resources/manifest.json": "resources/manifest.json",
+      "resources/cli/lark-cli": "resources/cli/lark-cli",
+      "resources/licenses/lark-cli-LICENSE": "resources/licenses/lark-cli-LICENSE",
+      "resources/licenses/lucide-LICENSE": "resources/licenses/lucide-LICENSE"
+    },
     "macOS": {"minimumSystemVersion":"15.0","bundleVersion":"0","hardenedRuntime":true,"entitlements":"entitlements/main.plist"}
   }
 }

@@ -164,7 +164,7 @@ function validatedFiles(item, locked, root) {
 }
 
 /** Injection is for offline fixtures; the CLI always obtains actual locked Cargo metadata. */
-export function generateNotices({ root = ROOT, metadata = cargoMetadata(root), licenseLock = json(join(root, 'config/third-party-license-lock.json')), bundledNode = true } = {}) {
+export function generateNotices({ root = ROOT, metadata = cargoMetadata(root), licenseLock = json(join(root, 'config/third-party-license-lock.json')), bundledNode = false } = {}) {
   if (licenseLock.schemaVersion !== 1 || licenseLock.target !== 'aarch64-apple-darwin' || !Array.isArray(licenseLock.npm) || !Array.isArray(licenseLock.cargo)) throw Error('Unsupported third-party license lock');
   const npm = npmGraph(root), cargo = cargoGraph(root, metadata);
   const npmLocks = new Map(licenseLock.npm.map(item => [item.path, item])), cargoLocks = new Map(licenseLock.cargo.map(item => [packageKey(item), item]));
@@ -226,9 +226,9 @@ export function writeNotices(out, options = {}) {
     const stat = lstatSync(parent); if (!stat.isDirectory() || stat.isSymbolicLink()) throw Error('Unsafe notice output directory');
   }
   if (existsSync(target)) regularFile(root, path);
-  // The same source tree builds the v4 bridge and the Node-free v5 sample.
+  // Historical archives retain their own notices when explicitly inspected.
   // Bind the statement to this app's payload, not to the build toolchain.
-  let bundledNode = true;
+  let bundledNode = false;
   if (parent.endsWith('/Contents/Resources')) {
     const resources = join(parent, 'resources');
     const manifest = json(regularFile(resources, 'manifest.json'));
@@ -238,6 +238,8 @@ export function writeNotices(out, options = {}) {
       if (bundledNode) regularFile(resources, file);
       else if (existsSync(join(resources, file))) throw Error('Unexpected Node.js resource in v5');
     }
+    if (!bundledNode && ['runtime', 'worker'].some(name => existsSync(join(resources, name))))
+      throw Error('Unexpected legacy runtime or JavaScript worker resource in v5');
     for (const file of ['licenses/lark-cli-LICENSE', 'licenses/lucide-LICENSE']) regularFile(resources, file);
   }
   const result = generateNotices({ ...options, root, bundledNode });

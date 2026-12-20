@@ -7,13 +7,8 @@
   "minimumSystemVersion": "15.0",
   "distribution": "self-signed-dmg",
   "updateMode": "manual",
-  "resourceProtocolVersion": 4,
+  "resourceProtocolVersion": 5,
   "nestedCode": [
-    {
-      "path": "runtime/node",
-      "identifier": "app.vesivo.client.runtime.node",
-      "entitlements": "src-tauri/entitlements/node.plist"
-    },
     {
       "path": "cli/lark-cli",
       "identifier": "app.vesivo.client.cli.lark-cli",

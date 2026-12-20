@@ -77,7 +77,7 @@ function signArgs(state,entitlements,identifier,path,runtime=true) {
 }
 export function releasePlan() {
   const c=releaseConfig();
-  return {status:'prepared_only',version:c.version,buildNumber:c.buildNumber,architecture:c.architecture,minimumSystemVersion:c.minimumSystemVersion,bundleIdentifier:c.bundleIdentifier,updateMode:c.updateMode,
+  return {status:'prepared_only',supported:c.distribution==='developer-id-notarized-dmg'&&c.resourceProtocolVersion===3,version:c.version,buildNumber:c.buildNumber,architecture:c.architecture,minimumSystemVersion:c.minimumSystemVersion,bundleIdentifier:c.bundleIdentifier,updateMode:c.updateMode,
     projectOutput:'.local/phase4/<run>/',
     commands:['preflight','build --run <run> --identity-sha1 <certificate-SHA1> --team <Team-ID> [--keychain <existing-path>]','submit-app --run <run> --notary-profile <existing-profile>','poll-app --run <run>','package --run <run>','submit-dmg --run <run> --notary-profile <existing-profile>','poll-dmg --run <run>','seal --run <run>'],
     effects:{build:'Project-only build outputs; reads selected signing key and contacts Apple timestamp service; no Keychain imports or defaults',submit:'Uploads only the reviewed signed application archive or signed DMG to Apple, once per artifact; records submission before waiting',poll:'Reads the recorded Apple submission; after Accepted and issue-free log, staples only the project artifact',package:'Creates a project-local branded DMG with Applications link; no installation',seal:'Read-only mounts final DMG at a project path, checks contained app, detaches, records final digests; no Applications or user-data writes'},
@@ -88,6 +88,9 @@ export function releasePlan() {
 export async function main(argv=process.argv.slice(2)) {
   const options=parseArgs(argv), command=options.command;
   if(command==='plan'){console.log(JSON.stringify(releasePlan(),null,2));return;}
+  const config=releaseConfig();
+  must(config.distribution==='developer-id-notarized-dmg'&&config.resourceProtocolVersion===3,
+    'Legacy Developer ID tooling is disabled for the v5 self-signed release line');
   if(command==='preflight'){console.log(JSON.stringify({ok:true,evidenceType:'static',appleCredentialsAccessed:false,release:toolsAndVersions()},null,2));return;}
   must(['build','submit-app','poll-app','package','submit-dmg','poll-dmg','seal'].includes(command),'Usage: release.mjs plan | preflight | build | submit-app | poll-app | package | submit-dmg | poll-dmg | seal');
   if(command==='build') {validateSigningReferences(options);toolsAndVersions();must(!git(['status','--porcelain']),'Commit/review source changes before release build');}
