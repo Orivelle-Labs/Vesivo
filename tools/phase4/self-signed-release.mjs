@@ -1,18 +1,18 @@
-import {prepareWorker,installWorker} from './rust-worker.mjs';
+import {prepareWorker,installWorker,sealWorkerManifest} from './rust-worker.mjs';
 import { createDmg, stageDmgVolume, verifyDmgVolume } from './dmg.mjs';
 import { githubIdentity } from '../github/signing.mjs';
-import { updaterPublicKey } from '../github/release.mjs';
+import { assertReleaseChannel, updaterPublicKey, verifiedTransition } from '../github/release.mjs';
 import { resolveVersion, versionedMetadata, stageBuild } from '../version.mjs';
 /** Owner-selected self-signed distribution. No Apple submission or system trust changes. */
-import {mkdirSync,existsSync,readFileSync,writeFileSync,renameSync,cpSync,unlinkSync} from 'node:fs';
+import {mkdirSync,existsSync,readFileSync,writeFileSync,renameSync,cpSync} from 'node:fs';
 import {join,resolve,relative} from 'node:path';import {pathToFileURL} from 'node:url';import {spawnSync} from 'node:child_process';import {randomUUID} from 'node:crypto';
-import {ROOT,hash,readJSON,releaseConfig,pinnedSelfSignedCertificate,readPlist,createManifest,inspectApp,verifySignature} from './integrity.mjs';
+import {ROOT,hash,readJSON,releaseConfig,pinnedSelfSignedCertificate,readPlist,assertRustResources,inspectApp,verifySignature} from './integrity.mjs';
 import {releaseBuildEnvironment,assertSourceUnchanged,assertFileDigest} from './release.mjs';
 import {withSigningKeychain,privateProjectPath} from './self-signed-keychain.mjs';
 const must=(x,msg)=>{if(!x)throw Error(msg);};
 const json=(path,value)=>{const pending=path+'.pending-'+randomUUID();writeFileSync(pending,JSON.stringify(value,null,2)+'\n',{mode:0o600,flag:'wx'});renameSync(pending,path);};
 const git=args=>{const r=spawnSync('git',args,{cwd:ROOT,encoding:'utf8'});must(r.status===0,'Git metadata unavailable');return r.stdout.trim();};
-export function selfSignedPlan(){const c=releaseConfig(),s=pinnedSelfSignedCertificate();return{schemaVersion:1,scopeId:'phase4-self-signed-20261125',status:'prepared_only',version:c.version,buildNumber:c.buildNumber,signing:s,notarization:{required:false,performed:false},minimumSystemVersionDeclaration:'15.0',macos15ActuallyTested:false,projectOutput:'.local/phase4-self-signed/<run>/',identityStorage:'Owner-selected ~/Downloads/Vesivo-Signing-<name>; only public pins are kept in Git',keychainEffect:'Unique project keychain may be temporarily registered in the user search list; only that chain is deleted afterwards. Default keychain and trust settings are not changed.',commands:['probe --run <new-run> --identity <absolute-Downloads/Vesivo-Signing-directory> --allow-temporary-keychain yes','candidate --run <new-run> --identity <absolute-Downloads/Vesivo-Signing-directory> --allow-temporary-keychain yes'],realModelCalls:0,applicationsInstalled:false,publiclyReleased:false};}
+export function selfSignedPlan(){const c=releaseConfig(),s=pinnedSelfSignedCertificate();return{schemaVersion:1,scopeId:'phase4-self-signed-20261125',status:'prepared_only',resourceProtocolVersion:c.resourceProtocolVersion,nestedCode:c.nestedCode,version:c.version,buildNumber:c.buildNumber,signing:s,notarization:{required:false,performed:false},minimumSystemVersionDeclaration:'15.0',macos15ActuallyTested:false,projectOutput:'.local/phase4-self-signed/<run>/',identityStorage:'Owner-selected ~/Downloads/Vesivo-Signing-<name>; only public pins are kept in Git',keychainEffect:'Unique project keychain may be temporarily registered in the user search list; only that chain is deleted afterwards. Default keychain and trust settings are not changed.',commands:['probe --run <new-run> --identity <absolute-Downloads/Vesivo-Signing-directory> --allow-temporary-keychain yes','candidate --run <new-run> --identity <absolute-Downloads/Vesivo-Signing-directory> --allow-temporary-keychain yes'],realModelCalls:0,applicationsInstalled:false,publiclyReleased:false};}
 function parse(args){const o={command:args[0]??'plan'};for(let i=1;i<args.length;i+=2){must(/^--[a-z-]+$/.test(args[i])&&args[i+1]!==undefined&&!args[i+1].startsWith('--')&&!Object.hasOwn(o,args[i].slice(2)),'Expected unique --name value options');o[args[i].slice(2)]=args[i+1];}must(Object.keys(o).every(k=>['command','run','identity','allow-temporary-keychain'].includes(k)),'Unsupported signing option; no secrets are command arguments');return o;}
 export function selfSignedArguments(signing,keychain,identifier,path,{entitlements,runtime=true}={}){
  must(signing.kind==='self-signed'&&/^[a-f0-9]{40}$/.test(signing.certificateSha1)&&/^[a-zA-Z0-9._-]+$/.test(identifier),'Invalid self-signed signing references');
@@ -37,14 +37,16 @@ function preflight(){
  const c=releaseConfig(),metadata=versionedMetadata(ROOT,c);
  const t=JSON.parse(metadata['src-tauri/tauri.conf.json']),pkg=JSON.parse(metadata['package.json']),lock=JSON.parse(metadata['package-lock.json']);
  must(process.platform==='darwin'&&process.arch==='arm64'&&process.version==='v24.18.0','Pinned Apple Silicon/macOS Node required');
- must(c.distribution==='self-signed-dmg'&&c.resourceProtocolVersion===4&&c.signing?.notarizationRequired===false&&t.version===c.version&&t.bundle.macOS.bundleVersion===c.buildNumber&&t.identifier===c.bundleIdentifier&&t.bundle.macOS.minimumSystemVersion==='15.0'&&pkg.version===c.version&&lock.version===c.version&&lock.packages[''].version===c.version,'Self-signed release metadata mismatch');
+ must(c.distribution==='self-signed-dmg'&&c.resourceProtocolVersion===5&&c.signing?.notarizationRequired===false&&t.version===c.version&&t.bundle.macOS.bundleVersion===c.buildNumber&&t.identifier===c.bundleIdentifier&&t.bundle.macOS.minimumSystemVersion==='15.0'&&pkg.version===c.version&&lock.version===c.version&&lock.packages[''].version===c.version,'Self-signed release metadata mismatch');
+ assertRustResources(c);
+ const {tag}=resolveVersion();
+ if(tag)assertReleaseChannel(tag);
  pinnedSelfSignedCertificate();releaseBuildEnvironment();
  // Check the actual interpreter/library-loader/argv combination before any
- // signing identity is imported. Distribution Node has strict library validation;
- // the pinned Tauri wrapper also depends on a normal interpreter basename.
+ // signing identity is imported. Node is used by the build tools only.
  const buildTool=spawnSync(process.execPath,[join(ROOT,'node_modules/@tauri-apps/cli/tauri.js'),'build','--help'],{cwd:ROOT,env:releaseBuildEnvironment(),encoding:'utf8',timeout:20000,maxBuffer:1024*1024});
  must(buildTool.status===0,'Build Node cannot load or invoke Tauri; use the original locked project build Node at a stable path ending /bin/node');
- for(const [file,lockName] of [['node.tar.gz','runtime-lock.json'],['lark-cli.tar.gz','cli-lock.json']])must(hash(readFileSync(join(ROOT,'.local/assets',file)))===readJSON(join(ROOT,'config',lockName)).artifact.sha256,'Pinned upstream archive missing or changed');
+ must(hash(readFileSync(join(ROOT,'.local/assets/lark-cli.tar.gz')))===readJSON(join(ROOT,'config/cli-lock.json')).artifact.sha256,'Pinned upstream archive missing or changed');
  return c;
 }
 export function createSigningRun(name,root=ROOT) {
@@ -60,6 +62,8 @@ export async function main(args=process.argv.slice(2)) {
  if (updater || process.env.VESIVO_RELEASE_TAG) {
    must((github || (o.identity && !process.env.GITHUB_ACTIONS)) && o.command==='candidate' && process.env.VESIVO_RELEASE_TAG && resolveVersion().tag===process.env.VESIVO_RELEASE_TAG,'Update channel requires the exact release tag');
    updaterPublicKey(updater);
+   assertReleaseChannel(process.env.VESIVO_RELEASE_TAG);
+   await verifiedTransition(join(ROOT,'.local/previous-release'),updater);
  }
  if(o.command==='plan'){console.log(JSON.stringify(selfSignedPlan(),null,2));return;}
  if(o.command==='preflight'){console.log(JSON.stringify({ok:true,release:preflight(),keychainImported:false,notarized:false}));return;}
@@ -81,13 +85,21 @@ export async function main(args=process.argv.slice(2)) {
    const check=(path,identifier,entitlements,runtime=true)=>{const proof=verifySignature(path,{...signing,identifier,entitlements,runtime});must(proof.ok,proof.errors.join('; '));return proof;};
    const probe=join(dir,'signer-probe'),probeSource=join(dir,'signer-probe.c');writeFileSync(probeSource,'int main(void) { return 0; }\n');execute('compile-signer-probe','/usr/bin/clang',['-arch','arm64','-mmacosx-version-min=15.0',probeSource,'-o',probe]);sign(probe,c.bundleIdentifier+'.signer-probe',join(ROOT,'src-tauri/entitlements/main.plist'));const probeProof=check(probe,c.bundleIdentifier+'.signer-probe',{});execute('run-signer-probe',probe,[]);
    if(o.command==='probe')return{schemaVersion:1,status:'self_signed_probe_passed',signing,probe:probeProof,realModelCalls:0,notarization:{performed:false}};
-   execute('prepare-upstream',process.execPath,[join(ROOT,'tools/phase3/prepare-assets.mjs')]);const resources=join(ROOT,'src-tauri/resources');
-   for(const item of c.nestedCode){const lock=readJSON(join(ROOT,'config',item.path==='runtime/node'?'runtime-lock.json':'cli-lock.json'));must(hash(readFileSync(join(resources,item.path)))===lock.binary.sha256,'Original binary does not match the unchanged upstream lock');sign(join(resources,item.path),item.identifier,join(ROOT,item.entitlements));check(join(resources,item.path),item.identifier,readPlist(join(ROOT,item.entitlements)));}
-   unlinkSync(join(resources,'manifest.json'));const trusted=createManifest(resources,{protocolVersion:2,bundleIdentifier:c.bundleIdentifier,version:c.version,buildNumber:c.buildNumber,sourceCommit,signer:signing,upstreamBinaries:{'runtime/node':readJSON(join(ROOT,'config/runtime-lock.json')).binary.sha256,'cli/lark-cli':readJSON(join(ROOT,'config/cli-lock.json')).binary.sha256}});writeFileSync(join(resources,'manifest.json'),trusted);writeFileSync(join(dir,'build-manifest.json'),trusted,{mode:0o600});
+   execute('prepare-upstream',process.execPath,[join(ROOT,'tools/phase3/prepare-assets.mjs')]);
    const source=stageBuild(ROOT,dir,{...c,sourceCommit},updater);
+   // Sign in the private staging tree. Root resources remain suitable for development.
+   const resources=join(source,'src-tauri/resources');
+   for(const item of c.nestedCode){
+     const lock=readJSON(join(ROOT,'config/cli-lock.json'));
+     must(hash(readFileSync(join(resources,item.path)))===lock.binary.sha256,'Original binary does not match the unchanged upstream lock');
+     sign(join(resources,item.path),item.identifier,join(ROOT,item.entitlements));
+     check(join(resources,item.path),item.identifier,readPlist(join(ROOT,item.entitlements)));
+   }
    const helper=prepareWorker(source,env,(bin,args)=>execute('build-worker',bin,args),(out,id)=>{
      sign(out,id,join(ROOT,'src-tauri/entitlements/cli.plist'));check(out,id,{});
    });
+   const trusted=sealWorkerManifest(source,helper,sourceCommit);
+   writeFileSync(join(dir,'build-manifest.json'),trusted,{mode:0o600,flag:'wx'});
    execute('compile-owned-runtime-plan','cargo',['build','--manifest-path',join(ROOT,'src-tauri/Cargo.toml'),'--example','owned_runtime_plan','--release','--locked','--offline']);
    const plan=JSON.parse(execute('prepare-owned-runtime-plan',join(ROOT,'.local/target/release/examples/owned_runtime_plan'),[resources,join(dir,'isolated-smoke'),helper]).stdout);must(plan.schemaVersion===1&&typeof plan.sandbox==='string','Owned runtime smoke plan unavailable');
    const isolated=(label,runtime,argv)=>execute(label,'/usr/bin/sandbox-exec',['-p',plan.sandbox,runtime.binary,...argv],{commandEnv:runtime.environment,cwd:runtime.cwd,timeout:20000,privateUmask:true});
@@ -111,7 +123,7 @@ export async function main(args=process.argv.slice(2)) {
    finally{if(mounted)execute('detach-final-dmg','/usr/bin/hdiutil',['detach',mount]);}
    assertFileDigest(dmg,dmgSha256);assertSourceUnchanged(sourceCommit);
    const appAssessment=execute('gatekeeper-observation','/usr/sbin/spctl',['--assess','--type','execute','--verbose=4',app],{acceptNonzero:true});
-   return{schemaVersion:1,phase:4,scopeId:'phase4-self-signed-20261125',status:'self_signed_sealed_acceptance_pending',updateMode:updater?'github':'manual',readyForPublicDistribution:false,sourceCommit,sourceTree:state.sourceTree,version:c.version,buildNumber:c.buildNumber,bundleIdentifier:c.bundleIdentifier,architecture:'arm64',minimumSystemVersion:'15.0',signing,notarization:{performed:false},manifestSha256:hash(trusted),supplementHashes,app:{path:'Vesivo.app'},appFiles:checked.files,appDirectories:[...new Set(checked.files.flatMap(file=>file.path.split('/').slice(0,-1).map((_,i)=>file.path.split('/').slice(0,i+1).join('/'))))].sort(),dmg:{path:dmgName,sha256:dmgSha256},volumeFileHashes,dmgSignature:dmgProof,containerVerified:{actual:true,appFilesSha256:hash(JSON.stringify(checked.files))},gatekeeper:{assessed:true,accepted:appAssessment.status===0,exitCode:appAssessment.status,notarizationClaimed:false},signedRuntime:{rustWorkerAndSQLite:true,nodeExecution:false,workerSha256:env.VESIVO_WORKER_SHA256,cliFixedVersion:true,nativeAppLaunched:false},actualModelCalls:0,publiclyReleased:false};
+   return{schemaVersion:1,phase:4,scopeId:'phase4-self-signed-20261125',status:'self_signed_sealed_acceptance_pending',updateMode:updater?'github':'manual',readyForPublicDistribution:false,sourceCommit,sourceTree:state.sourceTree,version:c.version,buildNumber:c.buildNumber,bundleIdentifier:c.bundleIdentifier,architecture:'arm64',minimumSystemVersion:'15.0',signing,notarization:{performed:false},manifestSha256:hash(trusted),supplementHashes,app:{path:'Vesivo.app'},appFiles:checked.files,appDirectories:[...new Set(checked.files.flatMap(file=>file.path.split('/').slice(0,-1).map((_,i)=>file.path.split('/').slice(0,i+1).join('/'))))].sort(),dmg:{path:dmgName,sha256:dmgSha256},volumeFileHashes,dmgSignature:dmgProof,containerVerified:{actual:true,appFilesSha256:hash(JSON.stringify(checked.files))},gatekeeper:{assessed:true,accepted:appAssessment.status===0,exitCode:appAssessment.status,notarizationClaimed:false},signedRuntime:{rustWorkerAndSQLite:true,nodeBundled:false,nodeExecution:false,workerSha256:env.VESIVO_WORKER_SHA256,cliFixedVersion:true,nativeAppLaunched:false},actualModelCalls:0,publiclyReleased:false};
   });
   draft=transaction.result;draft.keychain=transaction.keychainEvidence;must(transaction.keychainEvidence.cleanupVerified,'Temporary signing state not cleaned up');
   // Verify again after deleting our temporary chain. The host process must have

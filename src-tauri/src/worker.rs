@@ -6,8 +6,10 @@ use crate::{
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
+#[cfg(test)]
+use std::os::unix::fs::PermissionsExt;
 #[cfg(unix)]
-use std::os::unix::{fs::PermissionsExt, process::CommandExt};
+use std::os::unix::process::CommandExt;
 use std::{
     collections::HashMap,
     fs,
@@ -63,11 +65,13 @@ struct Manifest {
 #[derive(Deserialize)]
 #[serde(untagged)]
 enum ReleaseManifest {
+    #[cfg(test)]
     DeveloperId(DeveloperIdRelease),
     SelfSigned(SelfSignedRelease),
 }
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[cfg(test)]
 struct DeveloperIdRelease {
     protocol_version: u32,
     bundle_identifier: String,
@@ -134,6 +138,7 @@ fn resource_failure() -> NativeError {
         "连接组件校验未通过，已停止运行。请从原分发来源重新安装 Vesivo；本机数据会保留。",
     )
 }
+#[cfg(test)]
 fn manifest_phase(version: u32, phase: Option<u32>) -> NativeResult<bool> {
     match (version, phase) {
         (1, None) => Ok(false),
@@ -308,6 +313,7 @@ fn distribution_files() -> NativeResult<std::collections::HashSet<String>> {
     }
     Ok(expected)
 }
+#[cfg(test)]
 fn verify_release_metadata(schema_version: u32, release: &ReleaseManifest) -> NativeResult<()> {
     let config: Value = serde_json::from_str(RELEASE_CONFIG).map_err(|_| resource_failure())?;
     let runtime: Value = serde_json::from_str(RUNTIME_LOCK).map_err(|_| resource_failure())?;
@@ -372,13 +378,19 @@ fn verify_release_metadata(schema_version: u32, release: &ReleaseManifest) -> Na
     }
     Ok(())
 }
-pub fn verify_assets(root: &Path) -> NativeResult<Assets> {
-    let config: Value = serde_json::from_str(RELEASE_CONFIG).map_err(|_| resource_failure())?;
-    if config["resourceProtocolVersion"] == 5 {
-        return transition::v5_assets(root, MANIFEST);
-    }
-    verify_assets_with_manifest(root, MANIFEST)
+// Product startup has exactly one resource protocol and one executable.
+// v4 parsing remains available to the signed installer for rollback only.
+pub fn verify_assets(root: &Path) -> NativeResult<(Assets, PathBuf)> {
+    transition::v5_assets(root, MANIFEST)
 }
+
+#[cfg(test)]
+fn legacy_fixture(root: &Path) -> NativeResult<Assets> {
+    let text = fs::read_to_string(root.join("manifest.json")).map_err(|_| resource_failure())?;
+    verify_assets_with_manifest(root, &text)
+}
+
+#[cfg(test)]
 fn verify_assets_with_manifest(root: &Path, manifest: &str) -> NativeResult<Assets> {
     if fs::symlink_metadata(root)
         .map_err(|_| resource_failure())?
@@ -1712,7 +1724,11 @@ mod tests {
         for (version, phase) in [(1, Some(3)), (2, None), (2, Some(2)), (3, Some(3))] {
             assert!(manifest_phase(version, phase).is_err());
         }
-        let mut m: Value = serde_json::from_str(MANIFEST).unwrap();
+        let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("../.local/test-v4");
+        let mut m: Value =
+            serde_json::from_slice(&fs::read(fixture.join("manifest.json")).unwrap()).unwrap();
+        assert!(legacy_fixture(&fixture).is_ok());
+        assert!(verify_assets(&fixture).is_err());
         m["schemaVersion"] = json!(2);
         m["phase"] = json!(3);
         m["files"]
@@ -1721,7 +1737,7 @@ mod tests {
             .retain(|f| f["path"] != "worker/src/messages/send-service.js");
         assert!(
             verify_assets_with_manifest(
-                &Path::new(env!("CARGO_MANIFEST_DIR")).join("resources"),
+                &Path::new(env!("CARGO_MANIFEST_DIR")).join("../.local/test-v4"),
                 &m.to_string()
             )
             .is_err()
@@ -2842,7 +2858,7 @@ mod tests {
         fs::set_permissions(&data, fs::Permissions::from_mode(0o700)).unwrap();
         let node = resources.join("runtime/node");
         fs::copy(
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("resources/runtime/node"),
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../.local/test-v4/runtime/node"),
             &node,
         )
         .unwrap();
@@ -3026,7 +3042,7 @@ createInterface({input:process.stdin}).on('line',line=>{
         // Only the existing project Node cache is copied; no installed SDK or
         // real CLI is executed. Keep ExternalRuntime's exact resource layout.
         fs::copy(
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("resources/runtime/node"),
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../.local/test-v4/runtime/node"),
             &node,
         )
         .unwrap();
@@ -3231,7 +3247,7 @@ createInterface({input:process.stdin}).on('line',line=>{
         }
         let node = resources.join("runtime/node");
         fs::copy(
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("resources/runtime/node"),
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../.local/test-v4/runtime/node"),
             &node,
         )
         .unwrap();
@@ -3448,7 +3464,8 @@ createInterface({input:process.stdin}).on('line',line=>{
             }
         }
         let assets =
-            verify_assets(&Path::new(env!("CARGO_MANIFEST_DIR")).join("resources")).unwrap();
+            legacy_fixture(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../.local/test-v4"))
+                .unwrap();
         let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../.local/native-bridge-unit")
             .join(uuid::Uuid::new_v4().to_string());
@@ -3565,9 +3582,8 @@ createInterface({input:process.stdin}).on('line',line=>{
                 panic!("shutdown fixture must not access Keychain")
             }
         }
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("resources");
-        let assets =
-            verify_assets(&root).expect("prepare pinned runtime assets before native tests");
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../.local/test-v4");
+        let assets = legacy_fixture(&root).expect("run npm run test:fixtures before native tests");
         let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../.local/native-process-test")
             .join(uuid::Uuid::new_v4().to_string());

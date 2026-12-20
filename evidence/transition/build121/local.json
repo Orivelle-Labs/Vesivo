@@ -1,0 +1,185 @@
+{
+  "schemaVersion": 1,
+  "observedAt": "2026-12-20T09:35:18.481Z",
+  "sourceCommit": "61a6371d5863ee9a1d3a03c00ae612334148a111",
+  "build": 121,
+  "releaseReady": false,
+  "published": false,
+  "distribution": "engineering-only",
+  "testCommit": "5c77261cdeb7e6166bb2c88034d367e43a36567c",
+  "platform": {
+    "macOS": "27.2.1",
+    "arch": "arm64",
+    "rustc": "rustc 1.97.1 (8bab26f4f 2026-07-14)",
+    "developerNode": "v24.18.0"
+  },
+  "predecessor": {
+    "sourceCommit": "a96ba426822f7ba575210b92d5b2ab796bcb4494",
+    "tag": "v1.1.0",
+    "transitionReceiptSha256": "80fe608cc050a0aebec7265f31147389d191135acf939bc4467b2247d6fca40f",
+    "publicAssetCount": 4,
+    "publishedArchiveSha256": "815ce2e52bad6cead34c892a6dffc29dd39e77d07ae02b7e0e3f225e35263d34",
+    "workerSha256": "3dc97b6dcb5df629423f6d2c71474227595b26668ec476ebe35c89623c6a42e2"
+  },
+  "media": {
+    "commit": "61a6371d5863ee9a1d3a03c00ae612334148a111",
+    "build": "121",
+    "version": "1.2.0",
+    "releaseReady": false,
+    "signing": "adhoc host + worker",
+    "archiveSha256": "dee7d0f9cbb792132b38dc3f3a15bc011504b59e3b43ccc89c1b406b9160dfd8",
+    "dmgSha256": "bdf60b1d3841eb394c5c882dbf6eb42b8ac5caef4c24215104ec46186d2fd711",
+    "layout": {
+      ".DS_Store": "222bcee6ee2b7d0e8d45adab39a780181f5296bdb9669bd4e24aa130b56a3147",
+      ".background/background.png": "d355362e23f6442def72865994f71be57082a046baa5e95203ab7c382b525d00"
+    },
+    "readOnlyMount": true,
+    "appFileCount": 11
+  },
+  "ciCandidate": {
+    "version": "0.0.121",
+    "artifact": "unsigned_engineering_only",
+    "zipBytes": 25312341,
+    "zipSha256": "77f83e670eb9ce424ac9d28b937ac78292588a85baf3ef75a62b482838a9e114",
+    "manifestSha256": "fa42cb9745d8c8420aff5f8442f24b111507e597a094c90f83e02b37bbaebe3a"
+  },
+  "probes": {
+    "T": {
+      "version": "1.1.0",
+      "network": "denied",
+      "cli": "lark-cli version 1.0.100",
+      "engine": "rust",
+      "paused": true,
+      "writesEnabled": false,
+      "executables": [
+        "Contents/Helpers/vesivo-worker",
+        "Contents/MacOS/vesivo",
+        "Contents/Resources/resources/cli/lark-cli",
+        "Contents/Resources/resources/runtime/node"
+      ]
+    },
+    "R": {
+      "version": "1.2.0",
+      "network": "denied",
+      "cli": "lark-cli version 1.0.100",
+      "engine": "rust",
+      "paused": true,
+      "writesEnabled": false,
+      "executables": [
+        "Contents/Helpers/vesivo-worker",
+        "Contents/MacOS/vesivo",
+        "Contents/Resources/resources/cli/lark-cli"
+      ]
+    }
+  },
+  "comparison": {
+    "published": {
+      "app": 198992801,
+      "archive": 64423939,
+      "files": 40,
+      "dmg": 71353629
+    },
+    "engineering": {
+      "app": 77281808,
+      "archive": 25220078,
+      "files": 11,
+      "executables": [
+        "Contents/Helpers/vesivo-worker",
+        "Contents/MacOS/vesivo",
+        "Contents/Resources/resources/cli/lark-cli"
+      ],
+      "dmg": 28242270
+    }
+  },
+  "reductions": {
+    "app": "61.16%",
+    "archive": "60.85%",
+    "dmg": "60.42%"
+  },
+  "tests": {
+    "rust": {
+      "workspacePassed": 331,
+      "originallyIgnored": 10,
+      "additionalPassed": [
+        "updates::install::transition_tests::original_signed_app_verifies_for_recovery",
+        "updates::install::transition_tests::pair_idle_lifetime_fork_events",
+        "updates::install::transition_tests::engineering_archives_real_workers_swap_recover_and_retry"
+      ],
+      "remainingIgnored": [
+        "codex::login::real_bootstrap_regression::real_owned_bootstrap_initializes_current_sdk_without_login",
+        "codex::process_tests::real_cli_initializes_private_callback_without_opening_a_browser",
+        "codex_sandbox::tests::os_owned_codex_profile_resolves_dns_without_host_files_or_loopback",
+        "codex_sandbox::tests::os_preferences_service_permissions_deny_values_and_preserve_outside_file",
+        "codex_sandbox::tests::os_profile_denies_fork_exec_history_and_plugin_writes_but_allows_owned_metadata_and_auth",
+        "external_runtime::tests::owned_worker_os_exec_and_file_boundary",
+        "updates::install::tests::release_archive"
+      ],
+      "initialSandboxFailures": 19,
+      "afterLocalPermissionsFailures": 0,
+      "losAngelesCorePassed": 81
+    },
+    "npm": {
+      "passedBySuite": {
+        "test": 94,
+        "client": 109,
+        "agent": 407,
+        "release": 246,
+        "workflow": 11
+      },
+      "passed": 867,
+      "failed": 0,
+      "skipped": 1
+    },
+    "frontendBuild": true,
+    "isolatedBrowser": "mocked IPC",
+    "admissionChecksPassed": 6,
+    "restore": [
+      "T owner verified CLI calls 2",
+      "T owner-restart verified CLI calls 2",
+      "T missing-dpop unverified CLI calls 0",
+      "T changed awaiting_confirmation CLI calls 2",
+      "R owner verified CLI calls 2",
+      "R owner-restart verified CLI calls 2",
+      "R missing-dpop unverified CLI calls 0",
+      "R changed awaiting_confirmation CLI calls 2"
+    ],
+    "idle": [
+      "R events: snapshot/sleep/wake/rejection/shutdown, 60s, fork=0, exit=1",
+      "T events: snapshot/sleep/wake/rejection/shutdown, 60s, fork=0, exit=1"
+    ],
+    "originalInstaller": "signed 1.0.0 to signed 1.1.0 swap, interruption, rollback and retry passed",
+    "bridgeInstaller": "recognized v5 layout, rejected ad-hoc signature, wrong version and extra runtime",
+    "engineering": "production verification rejected candidate; isolated transaction with packaged workers, fresh start, restart, rollback and retry passed",
+    "releaseWorkflow": "stopped at missing signed v1.2.0 release assets; no publishing"
+  },
+  "notExercised": [
+    "signed v1.2.0 update",
+    "full native GUI and system keychain",
+    "real accounts and external services",
+    "macOS logout or system restart",
+    "remote CI or live channel"
+  ],
+  "logSha256": {
+    "channel-baseline-final.json": "8d57dd88669242d92f2bcf1565fe67cd6ae8c88b4ef426766162f9da9ba8be3c",
+    "verify-original.log": "08a4ede82c5d3bb21014bf635d3d2fe1c9d3ba682a3ba9ceee3b5d94a2424e40",
+    "rust-initial.log": "1a5b1ff49f52d43d5d917e3efc444f34221888280310733be220265e5ae2b840",
+    "rust-workspace.log": "e1fbf72a21c2ff5fd68a0336113e8cdad9ecebbeea29833fc6b9b92783c4510b",
+    "timezone.log": "6fd87668d5683c8f53692994c44a200d0dd8df42027d660b72098aaad13e46ea",
+    "frontend-all.log": "2be9702228cf37d7a17a644f19527113104935b50599569389cd3c35bf736b52",
+    "browser-updates.log": "7009c3308b0a3093d00fe985722e497482269a372fad92b13c6ea88cde8e6494",
+    "candidate-121.log": "38594ca04ed34558cf7edf898cc16c1362222d1978d37392c3ca5afab2032b10",
+    "ci-zip-121.log": "17ca1d8003748dfa0faff006bcf7844ff023e69dfcdafaa2e36c85ec7e71a7f3",
+    "dmg-121.log": "5af399516bb6123ce5e6604dba17b56098d43a63a933623f11302893810ed845",
+    "pair-121.log": "7292f33f1751508dde410a42e9f4407afee35d0f6179657138d66ec8ffce456f",
+    "probe-121.log": "c3f7dbd846db22f7aac7fd23e19f88feb670369d3ad3ed295cd1fb21b7f7d0d4",
+    "restore-121.log": "851ecd68e754b99e7190d7d08978413269daeed73503e336005090eb8ec72e1d",
+    "preflight-121.log": "ac908b6ec626b9b1e701ede3da1bb59be9a5706e72f9d7f858c83c40860a129b",
+    "guide.log": "47058a6eac0f4f4ca72c3021a0be8b2b00c4c14746a58804313b4c4e53bbde92",
+    "admission-121-T.log": "a2e85bee80f8d84b6688ec6852ba2b550783bb82b798d31bd4356c0c021b7f40",
+    "admission-121-R.log": "f20dd0ffb31c1495dc989649f482f6264211d3acac502aaa17298928dbebc19f",
+    "admission-121-stable-T.log": "b5c936dce4ecdd344981c66f3dfbc76205eb01194c5ad0310470ebc4b4784ab8",
+    "admission-121-stable-R.log": "845ffb0e37056cca5903bdbcda2b8756b49c24c925abff5ef6689aba75d7e0fa",
+    "admission-121-legacy.log": "9f5e973155c2ded08e27851a87e801158397a320792d7498e111909b5ac42871",
+    "admission-121-upgrade.log": "0b2acb630b443415c8f46c85d797c1be39052162878a86b11dbbe524bae7fc34"
+  }
+}

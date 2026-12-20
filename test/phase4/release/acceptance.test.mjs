@@ -52,9 +52,9 @@ function claimCases(f, proof = false, binding = { nativeSha256: 'a'.repeat(64), 
   }
   f.value.review = { independent: true, complete: true, blockingOpen: 0, finalSignedArtifactReviewed: true };
 }
-function fakeSeal(f) {
+function fakeSeal(f, schemaVersion = 5) {
   const signing = { kind: f.c.signing.kind, subject: f.c.signing.subject, certificateSha256: f.c.signing.certificateSha256, certificateSha1: f.c.signing.certificateSha1 };
-  const manifest = JSON.stringify({ schemaVersion: 4, phase: 4, release: { protocolVersion: 2, sourceCommit: 'a'.repeat(40), signer: signing } });
+  const manifest = JSON.stringify({ schemaVersion, phase: 4, release: { protocolVersion: schemaVersion - 2, sourceCommit: 'a'.repeat(40), signer: signing } });
   const app = 'run/Vesivo.app';
   f.put(app + '/Contents/MacOS/vesivo', 'Synthetic bytes; this is not executable native code.', true);
   f.put(app + '/Contents/Resources/resources/manifest.json', manifest);
@@ -185,4 +185,21 @@ test('invalid receipt diagnostics never echo file contents or local paths', t =>
   const result = f.check(true); assert.equal(result.ok, false);
   assert.ok(result.errors.includes('Final self-signed artifact cannot be verified'));
   assert.ok(!JSON.stringify(result).includes(marker)); assert.ok(!JSON.stringify(result).includes(f.root));
+});
+
+
+test('v4 seals remain scoped to the old release and cannot be used with v5', t => {
+  const f = fixture(t);
+  fakeSeal(f, 4);
+  assert.ok(f.check(true).errors.includes('Final signed resource protocol or manifest binding missing'));
+  const g = fixture(t);
+  g.c.resourceProtocolVersion = 4;
+  g.c.version = g.value.version = '1.1.0';
+  g.json('config/release.json', g.c);
+  fakeSeal(g, 4);
+  assert.ok(g.check(false).ok);
+  assert.ok(!g.check(true).errors.includes('Final signed resource protocol or manifest binding missing'));
+  g.c.version = g.value.version = '1.2.0';
+  g.json('config/release.json', g.c);
+  assert.ok(g.check(false).errors.includes('Self-signed scope does not match pinned release configuration'));
 });

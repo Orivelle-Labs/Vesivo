@@ -34,9 +34,14 @@ function openFixture(path, file) {
   return db;
 }
 for (const kind of ['T', 'R']) {
-  const proof = readJSON(join(root, kind, 'engineering.json'));
-  assert.equal(proof.releaseReady, false);
-  assert.equal(proof.distribution, 'engineering-only');
+  const proof = readJSON(join(root, kind, kind === 'T' ? 'published.json' : 'engineering.json'));
+  if (kind === 'T') {
+    assert.equal(proof.distribution, 'published');
+    assert.equal(proof.commit, readJSON(join(ROOT, 'tools/github/transition-receipt.json')).sourceCommit);
+  } else {
+    assert.equal(proof.releaseReady, false);
+    assert.equal(proof.distribution, 'engineering-only');
+  }
   const worker = join(root, kind, 'Vesivo.app/Contents/Helpers/vesivo-worker');
   assert.equal(hash(readFileSync(worker)), proof.workerSha256);
   const base = join(dir, kind);

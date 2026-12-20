@@ -492,8 +492,8 @@ mod tests {
             resources.join("worker/src/client/worker.mjs"),
         );
         let value = ExternalRuntime::prepare(&data, &node, &cli, &worker).unwrap();
-        // Use the shipped resource layout as a separate positive witness.
-        let shipped = Path::new(env!("CARGO_MANIFEST_DIR")).join("resources");
+        // Use the separately prepared historical fixture as a positive witness.
+        let shipped = Path::new(env!("CARGO_MANIFEST_DIR")).join("../.local/test-v4");
         let shipped_worker = shipped.join("worker/src/client/worker.mjs");
         assert!(shipped_worker.is_file());
         assert!(
@@ -589,7 +589,7 @@ mod tests {
         let cli = resources.join("cli/lark-cli");
         let worker = resources.join("worker/src/client/worker.mjs");
         fs::copy(
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("resources/runtime/node"),
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../.local/test-v4/runtime/node"),
             &node,
         )
         .unwrap();

@@ -103,6 +103,14 @@ function owningProof(item, value, root, binding, errors) {
   if (!proof) errors.push(`Passed case lacks an actual owning receipt bound to the final artifact: ${item.id}`);
 }
 
+// Older receipts are checked only against their original protocol and version.
+// A v4 manifest cannot authorize a v5 application or substitute for its seal.
+function selfSignedProtocol(c) {
+  if (c.resourceProtocolVersion === 5) return 3;
+  if (c.resourceProtocolVersion === 4 && /^1\.[01]\.0$/.test(c.version)) return 2;
+  return null;
+}
+
 /** Read-only verification; never launch code, sign, upload, install or access private keys. */
 export function selfSignedArtifact(value, c, root, errors) {
   const artifact = value?.artifact;
@@ -119,7 +127,7 @@ export function selfSignedArtifact(value, c, root, errors) {
     const appStat = lstatSync(app);
     if (!appStat.isDirectory() || appStat.isSymbolicLink()) throw Error('Final application must be a real directory');
     const manifestText = readFileSync(ownedFile(root, `${appPath}/Contents/Resources/resources/manifest.json`), 'utf8'), manifest = JSON.parse(manifestText);
-    if (hash(manifestText) !== receipt.manifestSha256 || manifest.schemaVersion !== 4 || manifest.phase !== 4 || manifest.release?.protocolVersion !== 2 || manifest.release?.sourceCommit !== receipt.sourceCommit || !equal(manifest.release?.signer, signer)) throw Error('Final signed resource protocol or manifest binding missing');
+    if (hash(manifestText) !== receipt.manifestSha256 || !selfSignedProtocol(c) || manifest.schemaVersion !== c.resourceProtocolVersion || manifest.phase !== 4 || manifest.release?.protocolVersion !== selfSignedProtocol(c) || manifest.release?.sourceCommit !== receipt.sourceCommit || !equal(manifest.release?.signer, signer)) throw Error('Final signed resource protocol or manifest binding missing');
     const actual = inventory(app), expected = new Map();
     if (!Array.isArray(receipt.appFiles) || !receipt.appFiles.length) throw Error('Final application inventory missing');
     for (const file of receipt.appFiles) {
@@ -167,7 +175,7 @@ export function checkAcceptance(value, { gate = false, root = ROOT } = {}) {
         || decision.publicReleaseAuthorized !== false || decision.hostSharedConfigurationChangesAuthorized !== false) throw Error('owner amendment');
     } catch { errors.push('Explicit owner amendment evidence missing or inconsistent'); }
   }
-  if (c.distribution !== 'self-signed-dmg' || c.resourceProtocolVersion !== 4 || c.signing?.kind !== 'self-signed' || c.signing?.notarizationRequired !== false) errors.push('Self-signed scope does not match pinned release configuration');
+  if (c.distribution !== 'self-signed-dmg' || !selfSignedProtocol(c) || c.signing?.kind !== 'self-signed' || c.signing?.notarizationRequired !== false) errors.push('Self-signed scope does not match pinned release configuration');
   if (value?.phase !== 4 || value?.version !== c.version || value?.buildNumber !== c.buildNumber || value?.architecture !== 'arm64' || value?.minimumSystemVersion !== '15.0' || typeof value?.publiclyReleased !== 'boolean' || !Array.isArray(value?.cases)) errors.push('Invalid phase-four evidence header');
   if (value?.publiclyReleased === true) errors.push('Public release is not authorized by this owner scope');
   const expectedIds = new Set([...Object.keys(selfSignedRequired), ...Object.keys(replacements), 'macos15']);

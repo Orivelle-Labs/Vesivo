@@ -1,0 +1,72 @@
+{
+  "kind": "R",
+  "version": "1.2.0",
+  "build": "121",
+  "commit": "61a6371d5863ee9a1d3a03c00ae612334148a111",
+  "previousCommit": "a96ba426822f7ba575210b92d5b2ab796bcb4494",
+  "resourceProtocol": 5,
+  "releaseReady": false,
+  "distribution": "engineering-only",
+  "signing": "adhoc host + worker",
+  "pinnedResources": [
+    "cli/lark-cli"
+  ],
+  "modelRuntime": {
+    "native": [
+      "model_login.rs",
+      "model.rs",
+      "agent_model.rs",
+      "responses.rs"
+    ],
+    "legacyCli": false
+  },
+  "updater": "manual",
+  "workerSha256": "433df1f3e1dacb67ccb1bbced1cc8a1b6dbe2a591b1fab442011e918ae4acc45",
+  "archiveSha256": "dee7d0f9cbb792132b38dc3f3a15bc011504b59e3b43ccc89c1b406b9160dfd8",
+  "files": {
+    "Contents/Helpers/vesivo-worker": {
+      "sha256": "433df1f3e1dacb67ccb1bbced1cc8a1b6dbe2a591b1fab442011e918ae4acc45",
+      "executable": true
+    },
+    "Contents/Info.plist": {
+      "sha256": "bf17e35c0e9968363692012f1dcf9ac8cf9e7057db798e5539934699baf91577",
+      "executable": false
+    },
+    "Contents/MacOS/vesivo": {
+      "sha256": "31d7973e5f35a8b830b6ee7777733465251c1f3c81918bc2a72149526e544585",
+      "executable": true
+    },
+    "Contents/Resources/THIRD-PARTY-NOTICES.txt": {
+      "sha256": "920a9bb3d0964f9708070645641807c10b75c160b13678d2026136ac9f9dc1ca",
+      "executable": false
+    },
+    "Contents/Resources/Vesivo-Guide.md": {
+      "sha256": "720ee89150d18aad40a937c6eaf6196a70783b13de87d74a542d8ebbbf26ccb4",
+      "executable": false
+    },
+    "Contents/Resources/Vesivo.icns": {
+      "sha256": "b2778bf759d78b09f4429b060888dc350ed365d22c5f9f14ffdfe818eeef9985",
+      "executable": false
+    },
+    "Contents/Resources/resources/cli/lark-cli": {
+      "sha256": "c200b139e497af882bdd675c7ac29d03ce6726fafd49b5c64786ba7c06cb95fa",
+      "executable": true
+    },
+    "Contents/Resources/resources/licenses/lark-cli-LICENSE": {
+      "sha256": "c969fc7e3af68e6bf40b0d8dd9c3dcc377eb685a2139535b203b39fdcad739ee",
+      "executable": false
+    },
+    "Contents/Resources/resources/licenses/lucide-LICENSE": {
+      "sha256": "b495047bd93a9b06913511076f504daba17d5bbeb3e0650f3bb53a4220329c57",
+      "executable": false
+    },
+    "Contents/Resources/resources/manifest.json": {
+      "sha256": "d7fd33aedd54a7c0ae49f0e99f403f067648d86266ee2b1703b55fd22ae9f9a3",
+      "executable": false
+    },
+    "Contents/_CodeSignature/CodeResources": {
+      "sha256": "40f2fbb8f37296dc715b0a15286301de927207f42e2b8c541c1e86c30f14f711",
+      "executable": false
+    }
+  }
+}

@@ -16,15 +16,25 @@ function fixture(t,{selfSigned=false}={}) {
   for(const name of ['node-LICENSE','lark-cli-LICENSE','lucide-LICENSE'])put('licenses/'+name,'Synthetic license fixture\n');
   for(const path of ['runtime/node','cli/lark-cli']){const bytes=Buffer.alloc(40,0x72);bytes.writeUInt32LE(0xfeedfacf);bytes.writeUInt32LE(0x0100000c,4);put(path,bytes,true);}
   const c=releaseConfig(), release={protocolVersion:selfSigned?2:1,bundleIdentifier:c.bundleIdentifier,version:c.version,buildNumber:c.buildNumber,sourceCommit:'a'.repeat(40),...(selfSigned?{signer:pinnedSelfSignedCertificate()}:{teamIdentifier:'ABCDEFGHIJ',signingIdentitySha1:'b'.repeat(40)}),upstreamBinaries:{'runtime/node':readJSON(join(ROOT,'config/runtime-lock.json')).binary.sha256,'cli/lark-cli':readJSON(join(ROOT,'config/cli-lock.json')).binary.sha256}};
-  const trusted=createManifest(dir,release);put('manifest.json',trusted);
-  return {dir,trusted,release,put,inspect:()=>inspectResources(dir,{trustedManifest:trusted})};
+  // Keep the v3/v4 positive and negative tests with their own release policy.
+  // The current v5 checkout must reject these same files, even with a valid pin.
+  const root=mkdtempSync(join(ROOT,'.local/phase4-test/legacy-source-'));
+  t.after(()=>rmSync(root,{recursive:true,force:true}));
+  for (const path of ['config/phase3-assets.json','config/cli-lock.json','config/runtime-lock.json',
+      ...readJSON(join(ROOT,'config/phase3-assets.json')).reviewedSources]) {
+    mkdirSync(dirname(join(root,path)),{recursive:true});copyFileSync(join(ROOT,path),join(root,path));
+  }
+  writeFileSync(join(root,'config/release.json'),JSON.stringify({...c,resourceProtocolVersion:selfSigned?4:3}));
+  const trusted=createManifest(dir,release,root);put('manifest.json',trusted);
+  assert.ok(validateManifest(JSON.parse(trusted)).length);
+  return {dir,trusted,release,put,root,inspect:()=>inspectResources(dir,{trustedManifest:trusted,root})};
 }
 test('signed-resource protocol keeps upstream provenance distinct from changed final executable bytes',t=>{
   const f=fixture(t),m=JSON.parse(f.trusted);assert.notEqual(m.files.find(x=>x.path==='runtime/node').sha256,f.release.upstreamBinaries['runtime/node']);
   const r=f.inspect();assert.equal(r.ok,true,JSON.stringify(r.errors));assert.equal(r.launched,false);assert.equal(r.evidenceType,'static');assert.equal(r.resourceCount,32);
   const sources=readJSON(join(ROOT,'config/phase3-assets.json')).reviewedSources;
   for(const name of ['client/inbox','agent/commitments','agent/learning','agent/reply','agent/focus'])assert.ok(sources.includes('src/'+name+'.mjs'));
-  m.release.upstreamBinaries['runtime/node']=m.files.find(x=>x.path==='runtime/node').sha256;assert.match(validateManifest(m).join('|'),/Upstream source lock changed/);
+  m.release.upstreamBinaries['runtime/node']=m.files.find(x=>x.path==='runtime/node').sha256;assert.match(validateManifest(m,f.root).join('|'),/Upstream source lock changed/);
 });
 test('disk manifest cannot authorize tampered code even when its local digest is updated',t=>{
   const f=fixture(t),m=JSON.parse(f.trusted);f.put('worker/src/client/worker.mjs','unreviewed replacement');m.files.find(x=>x.path==='worker/src/client/worker.mjs').sha256=hash('unreviewed replacement');f.put('manifest.json',JSON.stringify(m));
@@ -39,7 +49,7 @@ test('symlink resources and executable privilege changes are refused',t=>{
 });
 test('unsafe paths, duplicate entries, unknown fields and missing reviewed code are refused',t=>{
   const f=fixture(t),original=JSON.parse(f.trusted);
-  for(const mutate of [m=>m.files[0].path='../escape',m=>m.files.push(m.files[0]),m=>m.release.ignoreHash=true,m=>m.files.pop(),m=>m.files[0].optional=true,m=>m.release.version='0.3.0']){const m=structuredClone(original);mutate(m);assert.ok(validateManifest(m).length);}
+  for(const mutate of [m=>m.files[0].path='../escape',m=>m.files.push(m.files[0]),m=>m.release.ignoreHash=true,m=>m.files.pop(),m=>m.files[0].optional=true,m=>m.release.version='0.3.0']){const m=structuredClone(original);mutate(m);assert.ok(validateManifest(m,f.root).length);}
 });
 test('Developer ID, exact subject, Hardened Runtime and secure timestamp are independent requirements',()=>{
   const good='Identifier=app.vesivo.client\nAuthority=Developer ID Application: Test (ABCDEFGHIJ)\nTeamIdentifier=ABCDEFGHIJ\nCodeDirectory v=20500 flags=0x10000(runtime) hashes=1\nTimestamp=Nov 24, 2026 at 1:00:00 PM\n';
@@ -59,7 +69,7 @@ test('release tooling has explicit safe-reference options and does not mistake a
 });
 test('the complete source tree rejects build-input drift and untracked additions',t=>{
   mkdirSync(join(ROOT,'.local/phase4-test'),{recursive:true,mode:0o700});const dir=mkdtempSync(join(ROOT,'.local/phase4-test/source-'));t.after(()=>rmSync(dir,{recursive:true,force:true}));
-  const files=['vite.config.ts','index.html','tsconfig.json','tools/phase2/prepare-assets.mjs','tools/phase3/prepare-assets.mjs'];
+  const files=['vite.config.ts','index.html','tsconfig.json','tools/phase2/prepare-assets.mjs','tools/phase3/prepare-assets.mjs','tools/phase3/locked-archive.mjs','tools/phase4/rust-worker.mjs'];
   for(const path of files){mkdirSync(dirname(join(dir,path)),{recursive:true});writeFileSync(join(dir,path),'reviewed input\n');}
   const git=args=>execFileSync('git',args,{cwd:dir,encoding:'utf8',stdio:['ignore','pipe','pipe']});
   git(['init','--initial-branch=feature/release-fixture']);git(['add','.']);git(['-c','user.name=Release fixture','-c','user.email=release-fixture@example.invalid','commit','-m','Synthetic reviewed inputs']);
@@ -92,7 +102,7 @@ test('inherited Cargo paths and network flags cannot replace project-owned offli
 });
 test('self-signed resource protocol binds the real source certificate without an invented Apple Team',t=>{
  const f=fixture(t,{selfSigned:true}),m=JSON.parse(f.trusted);assert.equal(m.schemaVersion,4);assert.equal(m.release.protocolVersion,2);assert.equal(f.inspect().ok,true);assert.equal(m.release.teamIdentifier,undefined);
- for(const mutate of [m=>m.release.signer.certificateSha256='f'.repeat(64),m=>m.release.signer.subject='Other Publisher',m=>m.release.teamIdentifier='ABCDEFGHIJ',m=>m.schemaVersion=3,m=>m.release.protocolVersion=1,m=>m.release.signer.kind='adhoc',m=>delete m.release.signer]){const copy=structuredClone(m);mutate(copy);assert.ok(validateManifest(copy).length);}
+ for(const mutate of [m=>m.release.signer.certificateSha256='f'.repeat(64),m=>m.release.signer.subject='Other Publisher',m=>m.release.teamIdentifier='ABCDEFGHIJ',m=>m.schemaVersion=3,m=>m.release.protocolVersion=1,m=>m.release.signer.kind='adhoc',m=>delete m.release.signer]){const copy=structuredClone(m);mutate(copy);assert.ok(validateManifest(copy,f.root).length);}
 });
 test('self-signed resources preserve tamper, extra-directory, disk-manifest and source-lock refusal',t=>{
  const f=fixture(t,{selfSigned:true});mkdirSync(join(f.dir,'worker/extra-empty'));assert.equal(f.inspect().ok,false);rmSync(join(f.dir,'worker/extra-empty'),{recursive:true});const m=JSON.parse(f.trusted);m.release.upstreamBinaries['runtime/node']='0'.repeat(64);f.put('manifest.json',JSON.stringify(m));assert.equal(f.inspect().ok,false);f.put('manifest.json',f.trusted);f.put('cli/lark-cli','changed final code',true);assert.equal(f.inspect().ok,false);

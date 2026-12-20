@@ -38,7 +38,7 @@ runs:
         channel=$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)
         rustup toolchain install "$channel" --profile minimal --no-self-update
         dirname "$(rustup which --toolchain "$channel" rustc)" >> "$GITHUB_PATH"
-    - name: Install locked dependencies and verify bundled runtimes
+    - name: Install locked dependencies and verify the bundled CLI
       shell: bash
       run: |
         set -euo pipefail
@@ -52,6 +52,7 @@ runs:
       shell: bash
       run: |
         set -euo pipefail
+        npm run test:fixtures
         npm run build
         npm run test:all
         cargo test --offline --locked --workspace

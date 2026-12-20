@@ -1,3 +1,4 @@
+import { getArchive } from '../phase3/locked-archive.mjs';
 import { createHash } from 'node:crypto';
 import { readFile, writeFile, mkdir, copyFile, chmod, rm, readdir, lstat } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
@@ -6,7 +7,9 @@ import { spawnSync } from 'node:child_process';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const cache = join(root, '.local/assets');
-const resources = join(root, 'src-tauri/resources');
+// The historical JavaScript runtime is strictly a test fixture. Never point
+// these files at Tauri's resource directory, even on a development machine.
+const resources = join(root, '.local/test-v4');
 const phase3 = process.argv.includes('--phase3');
 const digest = data => createHash('sha256').update(data).digest('hex');
 const readJSON = async p => JSON.parse(await readFile(p, 'utf8'));
@@ -14,25 +17,8 @@ const runtime = await readJSON(join(root, 'config/runtime-lock.json'));
 const cli = await readJSON(join(root, 'config/cli-lock.json'));
 await mkdir(cache, {recursive:true,mode:0o700});
 
-async function getArchive(name, lock) {
-  const path = join(cache, name);
-  let data;
-  try { data = await readFile(path); } catch {}
-  if (!data || digest(data) !== lock.sha256) {
-    const url = new URL(lock.url);
-    if (url.protocol !== 'https:' || !['nodejs.org','github.com'].includes(url.hostname)) throw Error('Unapproved asset source');
-    const result = spawnSync('/usr/bin/curl', ['--fail','--location','--proto','=https','--silent','--show-error','--max-time','180',lock.url,'--output',path+'.pending'], {stdio:'inherit'});
-    if (result.status !== 0) throw Error('Asset download failed');
-    data = await readFile(path+'.pending');
-    if (digest(data) !== lock.sha256) { await rm(path+'.pending', {force:true}); throw Error('Archive checksum mismatch'); }
-    await writeFile(path, data, {mode:0o600});
-    await rm(path+'.pending', {force:true});
-  }
-  if (digest(data) !== lock.sha256) throw Error('Archive checksum mismatch');
-  return path;
-}
-const nodeArchive = await getArchive('node.tar.gz', runtime.artifact);
-const cliArchive = await getArchive('lark-cli.tar.gz', cli.artifact);
+const nodeArchive = await getArchive(cache, 'node.tar.gz', runtime.artifact);
+const cliArchive = await getArchive(cache, 'lark-cli.tar.gz', cli.artifact);
 const extract = join(cache, 'extracted');
 await mkdir(extract, {recursive:true});
 for (const archive of [nodeArchive, cliArchive]) {
