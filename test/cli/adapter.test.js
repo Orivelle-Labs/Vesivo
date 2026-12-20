@@ -239,6 +239,29 @@ test('auth status bare contract and user_info bind actual user/app/tenant withou
   assert.doesNotMatch(JSON.stringify(result), /SECRET/);
 });
 
+test('a refreshable login uses one user API call and returns only renewed metadata from the same binding', async () => {
+  const status = (state, appId = 'cli_app', openId = 'ou_self') => ({
+    exitCode: 0, stderr: '', stdout: JSON.stringify({ appId, brand: 'feishu', tokenType: 'DPoP',
+      identities: { user: { available: true, openId, status: state, scope: state === 'ready' ? 'im:chat:read' : 'offline_access',
+        expiresAt: state === 'ready' ? 'new' : 'old', refreshExpiresAt: state + '-refresh', accessToken: 'SECRET' } } }),
+  });
+  for (const [renewed, expected] of [
+    [status('ready'), 'success'], [status('needs_refresh'), 'auth'],
+    [status('ready', 'cli_other'), 'protocol'], [status('ready', 'cli_app', 'ou_other'), 'protocol'],
+  ]) {
+    const calls = [], responses = [status('needs_refresh'), proc({ open_id: 'ou_self', tenant_key: 'tenant_test' }), renewed];
+    const result = await adapter(async ({ args }) => { calls.push(args); return responses.shift(); }).identify();
+    assert.deepEqual(calls, [['auth', 'status', '--json'], ['api', 'GET', '/open-apis/authen/v1/user_info', '--as', 'user', '--format', 'json'], ['auth', 'status', '--json']]);
+    assert.equal(result.kind, expected);
+    if (expected === 'success') {
+      assert.equal(result.data.accessExpiresAt, 'new');
+      assert.equal(result.data.refreshExpiresAt, 'ready-refresh');
+      assert.deepEqual(result.data.scopes, ['im:chat:read']);
+    }
+    assert.doesNotMatch(JSON.stringify(result), /SECRET/);
+  }
+});
+
 test('identity mismatch cannot bind another user or omit a tenant', async () => {
   const status = { stdout: JSON.stringify({ appId: 'cli_app', brand: 'feishu', identities: { user: { available: true, status: 'ready', openId: 'ou_self' } } }), stderr: '', exitCode: 0 };
   for (const payload of [{ open_id: 'ou_other', tenant_key: 'tenant_test' }, { open_id: 'ou_self' }]) {

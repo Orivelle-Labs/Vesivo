@@ -184,11 +184,20 @@ export class FeishuCli {
   authStatus({ signal } = {}) { return this.#invoke(['auth', 'status', '--json'], undefined, { status: true, signal }); }
 
   async identify({ signal } = {}) {
-    const status = await this.authStatus({ signal });
+    let status = await this.authStatus({ signal });
     if (!status.ok) return status;
     const info = await this.#api('GET', '/open-apis/authen/v1/user_info', { signal });
     if (!info.ok) return info;
     if (info.data.open_id !== status.data.userOpenId || typeof info.data.tenant_key !== 'string' || !info.data.tenant_key) return fail('protocol');
+    // The pinned CLI renews a refreshable token on the user_info call. Bind
+    // the resulting scopes, key and deadlines to the same app and user.
+    if (status.data.status === 'needs_refresh') {
+      const renewed = await this.authStatus({ signal });
+      if (!renewed.ok) return renewed;
+      if (renewed.data.appId !== status.data.appId || renewed.data.userOpenId !== status.data.userOpenId) return fail('protocol');
+      if (renewed.data.status !== 'ready') return fail('auth');
+      status = renewed;
+    }
     return ok({ userOpenId: info.data.open_id, tenantId: info.data.tenant_key, appId: status.data.appId, configInstance: this.configInstance, brand: 'feishu', refreshTokenPresent: status.data.refreshTokenPresent, refreshExpiresAt: status.data.refreshExpiresAt, scopes: status.data.scopes,
       ...(typeof info.data.name === 'string' ? { displayName: info.data.name.slice(0, 100) } : {}),
       accessExpiresAt: status.data.expiresAt, tokenType: status.data.tokenType,

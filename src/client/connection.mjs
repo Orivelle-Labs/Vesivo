@@ -74,9 +74,10 @@ export class ConnectionDriver {
     return{ok:true,fingerprint,appId:app.appId};
    }catch{return{ok:false};}
   }
-  async requireDpop(signal){
+  async requireDpop(signal,{checkOnly=false}={}){
    cliEnvironment(this.configDir,this.environment);
    try{if(this.configuredDpop()==='required')return{ok:true};}catch{return{ok:false,kind:'auth',subtype:'dpop_required'};}
+   if(checkOnly)return{ok:false,kind:'auth',subtype:'dpop_required'};
    const result=await this.invoke(['config','set','dpop','required'],signal);
    if(result.exitCode!==0||result.spawnError||result.timedOut||result.outputLimit||result.signal||result.aborted)return{ok:false,kind:'auth',subtype:'dpop_required'};
    try{return this.configuredDpop()==='required'?{ok:true}:{ok:false,kind:'auth',subtype:'dpop_required'};}catch{return{ok:false,kind:'auth',subtype:'dpop_required'};}

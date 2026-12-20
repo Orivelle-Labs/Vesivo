@@ -1,7 +1,7 @@
 export class ClientError extends Error {constructor(kind,message){super(message);this.kind=kind;}}
 export const fail=(kind,message)=>{throw new ClientError(kind,message);};
 export const ACTIONS=['read_context','search_documents','reply','create_tasks'];
-export const INTERNAL=new Set(['runtime.prepareUpdate','runtime.sleep','runtime.wake','runtime.shutdown','native.bump','native.modelChanged']);
+export const INTERNAL=new Set(['runtime.startup','runtime.prepareUpdate','runtime.sleep','runtime.wake','runtime.shutdown','native.bump','native.modelChanged']);
 const empty=[];
 export const FIELDS={
  snapshot:empty,'connection.prepare':['acceptIndependentStorage'],'connection.start':['mode'],'connection.openBrowser':empty,'connection.complete':empty,'connection.confirmIdentity':empty,'connection.cancel':empty,'connection.disconnect':empty,
@@ -13,7 +13,7 @@ export const FIELDS={
  'reading.pause':['grantId','paused'],
  'reading.grant':['scope','chatIds','earliestReadSec','expiresAtMs','maxWindowsPerChat','maxMessagesPerWindow','maxRequestsPerWindow','minIntervalMs'],'reading.revoke':['grantId'],'reading.run':['grantId','chatId'],
  'runtime.pause':['paused'],'preferences.save':['appearance','defaultMarker','automaticUpdates'],'data.messages':['chatId','offset','limit'],'data.operations':['offset','limit'],'data.deleteBodies':empty,'data.clearConfiguration':['confirm'],'data.eraseAll':['confirm'],
- 'runtime.prepareUpdate':empty,'runtime.sleep':empty,'runtime.wake':empty,'runtime.shutdown':empty,'native.bump':empty,
+ 'runtime.startup':empty,'runtime.prepareUpdate':empty,'runtime.sleep':empty,'runtime.wake':empty,'runtime.shutdown':empty,'native.bump':empty,
  'native.modelChanged':['model'],
  'agent.learnNow':['modelFingerprint','confirmation'],
  'agent.learning':['enabled','scheduled','hour','weekDay','modelFingerprint'],

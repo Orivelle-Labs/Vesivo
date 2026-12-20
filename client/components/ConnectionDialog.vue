@@ -44,6 +44,7 @@ watch([() => client.connectionOpen, connectionContext], ([open]) => {
 }, { flush: 'sync' });
 const preparationDone = computed(() => client.ownedFeishuProfile && connection.value?.assetState === 'verified');
 const identityDone = computed(() => preparationDone.value && connection.value?.identityState === 'verified');
+const restoring = computed(() => connection.value?.identityState === 'restoring');
 // A saved CLI configuration alone cannot restore a user login. In particular,
 // an unsuccessful restore must lead to authorization, never another identical check.
 const canRestoreLogin = computed(() => {
@@ -84,23 +85,26 @@ const oauthLabels: Record<string, string> = {
 const pending = computed(()=>connection.value?.identityState==='awaiting_confirmation');
 const mismatch = computed(()=>connection.value?.identityState==='mismatch');
 const recovery = computed(()=>['remote_created_local_pending','recovery_required'].includes(connection.value?.configState??''));
-const stage = computed(()=>activeFlow.value?'wait':pending.value?'confirm':canRestoreLogin.value||recovery.value||mismatch.value?'restore':'start');
+const stage = computed(()=>restoring.value||activeFlow.value?'wait':pending.value?'confirm':canRestoreLogin.value||recovery.value||mismatch.value?'restore':'start');
 const alias = computed(()=>connection.value?.accountAlias?.replace(/^account-/,'').slice(-6).toUpperCase());
-const heading = computed(()=>stage.value==='wait'?'等待飞书授权':stage.value==='confirm'?connection.value?.displayName||'确认飞书账号':
- mismatch.value?'核对飞书账号':recovery.value?'恢复连接准备':stage.value==='restore'?'恢复飞书登录':'连接飞书');
+const heading = computed(()=>restoring.value?'正在登录飞书':stage.value==='wait'?'等待飞书授权':stage.value==='confirm'?connection.value?.displayName||'确认飞书账号':
+ mismatch.value?'核对飞书账号':recovery.value?'恢复连接准备':stage.value==='restore'?'重新连接飞书':'连接飞书');
 const note = computed(()=>{
  if(connection.value?.profile==='reconnect-required')return '旧共享接入不会自动恢复，请重新连接。';
  if(!client.externalProfileReady)return '独立环境未就绪，暂时无法连接。';
  if(connection.value?.assetState!=='verified')return '连接组件校验失败，请重新安装。';
+ if(restoring.value)return '正在核对已保存的飞书账号。';
  if(activeFlow.value)return '请在飞书窗口中完成授权，随后会自动返回。';
- if(pending.value)return '飞书账号 · ID '+(alias.value||'待确认');
+ if(pending.value)return (connection.value?.reason?'检测到不同账号，请核对':'飞书账号')+' · ID '+(alias.value||'待确认');
  if(mismatch.value)return '账号已更换，不迁移旧会话、读取进度和授权。';
  if(recovery.value)return '本次连接尚未完成，请恢复原配置。';
+ if(canRestoreLogin.value&&connection.value?.oauthState==='security_confirmation_required')return '请先在飞书完成安全确认，再重新连接。';
+ if(canRestoreLogin.value&&connection.value?.oauthState==='network_error')return '网络暂时不可用，请检查网络后重试。';
  if(canRestoreLogin.value)return '已找到这台 Mac 上保存的登录配置。';
  if(connection.value?.oauthState==='expired')return '授权已过期';
  return '使用本人的飞书账号登录，连接后再开启收信。';
 });
-const primary = computed(()=>mismatch.value?'重新核对':recovery.value?'恢复本次连接':canRestoreLogin.value?'恢复登录':'前往飞书授权');
+const primary = computed(()=>mismatch.value?'重新核对':recovery.value?'恢复本次连接':canRestoreLogin.value?'重新连接':'前往飞书授权');
 const readLabel=computed(()=>!client.globalRead?'未开启':!client.globalRead.automatic?'按需读取':client.globalRead.expiresAtMs?'限时收信':'持续收信');
 watch([()=>client.connectionOpen,connectionContext],()=>{panel.value='main';});
 function back(){panel.value='main';revokeRead.value=false;toolsConsent.value=false;toolCapabilities.value=[];}
@@ -163,7 +167,10 @@ function formatCredentialTime(value: string | null | undefined) {
         <p v-if="client.error" class="vs-inline-notice" role="alert">{{client.error}}</p>
         <p v-else-if="connection?.reason && !activeFlow && !pending && !canRestoreLogin && connection.oauthState!=='expired'" class="vs-inline-notice" role="status">{{connection.reason}}</p>
         <p v-else-if="!activeFlow&&!pending&&!canRestoreLogin&&connection&&['organization_blocked','network_error','security_confirmation_required','capability_limited'].includes(connection.oauthState)" role="status">{{oauthLabels[connection.oauthState]}}</p>
-        <template v-if="activeFlow">
+        <template v-if="restoring">
+          <button class="text stop" :disabled="client.isPending('connection.cancel')" @click="client.call('connection.cancel',{})">取消登录</button>
+        </template>
+        <template v-else-if="activeFlow">
           <button class="btn primary broad" :disabled="client.busy||!connection?.canOpenBrowser" @click="client.openFeishuWindow()">重新打开授权窗口 <Icon name="external"/></button>
           <button v-if="cancellableFlow" class="text stop" :disabled="client.isPending('connection.cancel')" @click="client.call('connection.cancel',{})">取消连接</button>
         </template>

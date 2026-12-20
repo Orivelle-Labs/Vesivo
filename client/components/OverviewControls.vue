@@ -40,8 +40,8 @@ async function switchAgent() {
 </script>
 <template>
   <div class="controls" role="group" aria-label="收集与处理">
-    <button v-if="!client.feishuReady" :disabled="!client.snapshot || client.busy" @click="client.connectionOpen=true">
-      <Icon name="plug"/>开始连接
+    <button v-if="!client.feishuReady" :disabled="!client.snapshot || client.snapshot.connection.identityState==='restoring' || client.busy" @click="client.connectionOpen=true">
+      <Icon name="plug"/>{{client.connectionPrompt.action}}
     </button>
     <button v-else-if="client.snapshot?.runtime.paused" :disabled="locked" @click="client.call('runtime.pause',{paused:false})">
       <Icon name="play"/>继续活动

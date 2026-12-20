@@ -87,15 +87,28 @@ export const useClientStore = defineStore('client', () => {
   const canRunAgent = computed(() => external.canRunAgent(snapshot.value));
   const canResumeTask = (taskId: string) => external.canResumeTask(snapshot.value, taskId);
   const modelLabel = computed(() => modelDisplayLabel(snapshot.value?.model));
+  const connectionPrompt = computed(() => {
+    const c = snapshot.value?.connection;
+    if (c?.identityState === 'restoring') return { action: '正在自动登录…', note: '正在核对飞书账号…' };
+    if (c?.identityState === 'awaiting_confirmation' || c?.identityState === 'mismatch')
+      return { action: '核对账号', note: '请核对飞书账号后继续。' };
+    if (c?.oauthState === 'security_confirmation_required') return { action: '安全确认', note: '请先在飞书完成安全确认。' };
+    if (c?.oauthState === 'network_error') return { action: '重试连接', note: '暂时无法连接飞书，请检查网络。' };
+    if (c?.accountAlias && ['expired', 'needs_authorization'].includes(c.oauthState))
+      return { action: '重新授权', note: '请重新授权飞书账号。' };
+    return { action: '开始连接', note: '连接飞书后查看会话和任务。' };
+  });
   const connectionLabel = computed(() => {
     const c = snapshot.value?.connection;
     if (!c) return nativeAvailable.value ? '正在读取本机状态' : '需要原生客户端';
     if (!externalProfileReady.value) return '独立连接环境未就绪';
     if (!ownedFeishuProfile.value) return '请重新连接飞书';
+    if (c.identityState === 'restoring') return '正在自动登录…';
     if (c.identityState === 'mismatch') return '账号已变更，待核对';
     if (c.identityState === 'awaiting_confirmation') return '请确认本人账号';
     if (feishuReady.value) return '已连接';
-    if (c.identityState === 'unverified' && ['complete', 'partial'].includes(c.oauthState)) return '待恢复登录';
+    if (c.identityState === 'unverified' && ['complete', 'partial'].includes(c.oauthState)) return '待重新连接';
+    if (c.oauthState === 'network_error') return '网络不可用，待重试';
     if (c.oauthState === 'needs_authorization') return '待授权';
     if (c.oauthState === 'partial') return '已连接，部分能力受限';
     if (['waiting_browser', 'polling'].includes(c.oauthState)) return '等待本人授权';
@@ -442,5 +455,5 @@ export const useClientStore = defineStore('client', () => {
 
   return { snapshot, queue, replyEdits, decisionNotes, replies, inReplyScope, globalRead, collecting, conversationPanel, nativeAvailable, initialized, pending, busy, error, notice, connectionOpen, openFeishuWindow, now,
     canSyncChats, syncChats, syncingChats, chatSyncError,
-    selectedChats, newChats, recentChats, hasOlderChats, pendingApprovals, externalProfileReady, ownedFeishuProfile, feishuReady, modelReady, canRunAgent, canResumeTask, modelLabel, connectionLabel, runtimeLabel, agentState, collectionState, apiCatalog, rememberApiCatalog, call, saveLearning, refresh, initialize, dispose, notify, isPending };
+    selectedChats, newChats, recentChats, hasOlderChats, pendingApprovals, externalProfileReady, ownedFeishuProfile, feishuReady, modelReady, canRunAgent, canResumeTask, modelLabel, connectionPrompt, connectionLabel, runtimeLabel, agentState, collectionState, apiCatalog, rememberApiCatalog, call, saveLearning, refresh, initialize, dispose, notify, isPending };
 });
