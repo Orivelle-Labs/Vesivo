@@ -22,7 +22,7 @@ const storage = new Map(), setup = deferred(), commands = [], pages = [], faults
 const output = (value, exitCode = 0) => ({ exitCode, stdout: JSON.stringify(value), stderr: '' });
 const envelope = data => output({ ok: true, identity: 'user', data });
 let scopes = [], login, registrations = 0, configured = 0, polls = 0;
-let groupMuted = false;
+let groupMuted = false, identityCheck, viewAttached = true;
 async function runner({ args, input, signal }) {
   const key = args.slice(0, 3).join(' ');
   if (key === 'config init --app-id') {
@@ -56,7 +56,10 @@ async function runner({ args, input, signal }) {
     appId, brand: 'feishu', tokenType: 'DPoP', dpopKeyStatus: 'available', dpopKeyProvider: 'software-file',
     dpopKeySecurityLevel: 'L3', identities: { user: { available: scopes.length > 0, openId, scope: scopes.join(' ') } },
   });
-  if (key === 'api GET /open-apis/authen/v1/user_info') return envelope({ open_id: openId, tenant_key: 'fixture', name: '模拟账号' });
+  if (key === 'api GET /open-apis/authen/v1/user_info') {
+    if (identityCheck) await identityCheck.promise;
+    return envelope({ open_id: openId, tenant_key: 'fixture', name: '模拟账号' });
+  }
   if (key === 'api GET /open-apis/im/v1/chats') {
     const params = JSON.parse(args[args.indexOf('--params') + 1]);
     assert.equal(service.connection.identityState, 'verified');
@@ -130,6 +133,7 @@ const options = {
     return setup.promise;
   },
   onState(snapshot) {
+    if (!viewAttached) return;
     events = events.then(() => page.evaluate(s => globalThis.pushState(s), nativeView(snapshot)));
   },
 };
@@ -147,9 +151,12 @@ async function until(condition) {
 }
 async function restart() {
   await service.shutdown(); await events;
+  viewAttached = false;
   service = new ClientService(options);
+  const boot = await service.handle({ requestId: randomUUID(), method: 'runtime.startup', params: {} }, { internal: true });
+  assert.equal(boot.ok, true);
   await page.goto('https://vesivo.test/');
-  await click('开始连接');
+  viewAttached = true;
 }
 try {
   await browser.route('**/*', route => {
@@ -209,7 +216,7 @@ try {
   // Reproduce the state left by the previous build's check of an absent login.
   await service.handle({ requestId: randomUUID(), method: 'connection.start', params: { mode: 'restore' }, expectedRevision: service.revision });
   assert.equal(service.connection.oauthState, 'needs_authorization');
-  await restart(); await dialog.waitFor(); await screenshot('saved-no-login');
+  await restart(); await click('开始连接'); await dialog.waitFor(); await screenshot('saved-no-login');
   assert.deepEqual(await dialog.locator('button.btn.primary').allTextContents(), ['前往飞书授权']);
   assert.equal(await button('核对连接').count(), 0);
   await click('前往飞书授权'); await until(() => polls === 2); login.resolve('expire');
@@ -276,7 +283,18 @@ try {
   await exclude.click(); await save(); await manage();await button('已排除 1').waitFor();
   await click('刷新会话'); await until(() => syncCount() === 4);
   await click('已排除 1'); await contact('林悦').waitFor(); assert.equal(await contact('李明').count(), 0);
-  await restart(); await click('恢复登录'); await until(() => syncCount() === 5); await dialog.waitFor({state:'hidden'});
+  const starts = () => commands.filter(command => command === 'connection.start').length;
+  const beforeRestart = { starts: starts(), windows: pages.length };
+  identityCheck = deferred();
+  await restart();
+  await button('正在自动登录…').waitFor();
+  assert.ok(await button('正在自动登录…').isDisabled());
+  assert.equal(await dialog.count(), 0);
+  assert.equal(syncCount(), 4);
+  identityCheck.resolve(); identityCheck = null;
+  await until(() => syncCount() === 5); await dialog.waitFor({state:'hidden'});
+  assert.deepEqual({ starts: starts(), windows: pages.length }, beforeRestart);
+  assert.equal(service.snapshot().connection.identityState, 'verified');
   await page.locator('.vs-nav-item').filter({hasText:'会话'}).click();
   await chat('产品讨论群').waitFor();
   assert.equal(await chat('林悦').count(),0,'exclusions also apply to the recent preview after restart');
@@ -294,8 +312,11 @@ try {
   // A recorded login can disappear between launches. One failed restore must
   // surface authorization immediately, even with an old account alias.
   scopes = [];
-  await restart(); await click('恢复登录'); await button('前往飞书授权').waitFor();
-  assert.equal(await button('恢复登录').count(), 0); assert.equal(polls, 4);
+  await restart(); await button('重新授权').waitFor();
+  assert.deepEqual({ starts: starts(), windows: pages.length }, beforeRestart);
+  assert.equal(await dialog.count(), 0);
+  await click('重新授权'); await button('前往飞书授权').waitFor();
+  assert.equal(await button('恢复登录').count(), 0); assert.equal(await button('重新连接').count(), 0); assert.equal(polls, 4);
   await click('前往飞书授权'); await until(() => polls === 5); login.resolve('grant');
   await button('查看会话').waitFor(); await until(() => syncCount() === 6);
   assert.ok(service.snapshot().chats.every(c => c.selected));
@@ -665,6 +686,6 @@ try {
   await page.screenshot({ path: join(work, 'failure.png') });
   throw error;
 } finally {
-  setup.resolve({ error: 'access_denied' }); login?.resolve('cancel');
+  setup.resolve({ error: 'access_denied' }); login?.resolve('cancel'); identityCheck?.resolve();
   await service.shutdown(); await events; await browser.close();
 }

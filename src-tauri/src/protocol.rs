@@ -1494,6 +1494,7 @@ mod tests {
             "shell",
             "api",
             "sendText",
+            "runtime.startup",
             "runtime.shutdown",
             "native.bump",
             "runtime.sleep",

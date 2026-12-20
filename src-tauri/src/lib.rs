@@ -1140,6 +1140,15 @@ pub fn run() {
                 return Ok(());
             }
             lifecycle::setup_tray(app.handle())?;
+            // Only a completed launch may use a saved Feishu login. In particular,
+            // model publication and update activation must both finish first.
+            if let Some(s) = &app.state::<HostState>().services {
+                // State events update the tray on the main thread before the reply.
+                let worker = s.worker.clone();
+                tauri::async_runtime::spawn_blocking(move || {
+                    let _ = worker.internal("runtime.startup", json!({}), None);
+                });
+            }
             Ok(())
         })
         .on_window_event(|window, event| {

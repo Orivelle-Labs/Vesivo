@@ -32,7 +32,7 @@ const conversations = computed(() => {
 });
 const digest = computed(() => {
   if (!client.snapshot) return '正在读取本机状态…';
-  if (!client.feishuReady) return '连接飞书后查看会话和任务。';
+  if (!client.feishuReady) return client.connectionPrompt.note;
   const count = conversations.value.length, due = work.value?.dueToday ?? 0;
   return ([count && count+' 个会话待处理',due && due+' 项任务今天到期'].filter(Boolean).join('，') || '暂无待处理会话，今天没有到期任务')+'。';
 });
