@@ -43,7 +43,10 @@ export function migrate(db,now) {
  db.prepare("UPDATE agent_operations SET status='unknown',updated_ms=? WHERE status='executing'").run(now());
  // Legacy one-off reviews of direct replies had no learning consent. Retire
  // those prompts without releasing takeover or replaying a superseded draft.
- for(const row of db.prepare("SELECT task_json FROM agent_tasks WHERE json_extract(task_json,'$.review.candidate') IS NOT NULL").all()){
+ // Let JSON.parse reject corrupt rows with the same SyntaxError as task recovery.
+ for(const row of db.prepare(`SELECT task_json FROM agent_tasks WHERE CASE
+   WHEN json_valid(task_json) THEN json_extract(task_json,'$.review.candidate') IS NOT NULL
+   ELSE 1 END`).all()){
   const job=JSON.parse(row.task_json);
   if(job.review.candidate&&!['cancelled','completed','failed'].includes(job.status)){
    job.status='cancelled';job.reason='单条回复核对已停用。';job.updatedAtMs=now();
