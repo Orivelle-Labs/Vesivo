@@ -1,85 +1,67 @@
-# 青雀的开发、构建与发布
+# 开发与发布
 
-命令均在 Vesivo 仓库根目录执行。桌面端使用 Vue、TypeScript、Vite 和 Tauri，工作进程与业务核心使用 Rust，飞书接入保留随包 CLI。依赖和脚本见 [package.json](../../package.json)及 [Cargo 清单](../../Cargo.toml)。
+从 Vesivo 仓库根目录执行命令。桌面端由 Vue、Tauri 和 Rust 工作进程组成。组件职责见[运行架构](../architecture/runtime.md)，跨版本验收见[过渡版演练](../testing/rust-transition.md)。
 
 ## 本地开发
 
-准备 Node 24.18.0、npm 11.16.0、项目指定的 Rust 工具链和 macOS SDK。首次准备前端依赖时按锁文件执行 `npm ci`。已有匹配的依赖时，直接选择所需入口。
+使用 [.node-version](../../.node-version)、[package.json](../../package.json) 和 [Rust 工具链](../../rust-toolchain.toml)指定的版本，准备 macOS SDK。首次构建使用 `npm ci`，已有依赖时按需选择下列入口。
 
-| 目的 | 命令及结果 |
+| 目标 | 命令 |
 | --- | --- |
-| 查看网页界面 | `npm run dev` 启动 Vite，固定监听 `127.0.0.1:1428`，端口占用即停止。 |
-| 检查类型或构建前端 | `npm run typecheck` 只做类型检查。`npm run build` 先检查类型，再生成前端产物。 |
-| 准备原生资源 | `npm run assets:prepare` 按 [Node 锁文件](../../config/runtime-lock.json)和 [CLI 锁文件](../../config/cli-lock.json)准备资源。 |
-| 在原生壳中开发 | 资源就绪后运行 `npm run tauri -- dev`。[Tauri 配置](../../src-tauri/tauri.conf.json)会启动前端开发服务，避免另开一个占用同端口的 Vite。 |
+| 预览界面 | `npm run dev`，访问 `http://127.0.0.1:1428`。网页预览不提供原生凭据或菜单栏 |
+| 检查前端 | `npm run typecheck` 只做类型检查，`npm run build` 还会生成前端产物 |
+| 准备原生资源 | `npm run assets:prepare` 核对 [v4 封存清单](../../config/transition-v4.json)，按锁文件准备兼容资源和飞书 CLI |
+| 启动原生客户端 | 先指定下方的独立数据目录，再执行 `npm run tauri -- dev`。命令会启动前端服务 |
+| 验证变更 | 按[验证指南](../testing/validation.md)选择 Rust、界面、兼容性或安装测试 |
 
-网页预览只覆盖前端。原生凭据、飞书连接、菜单栏和退出行为需要各自的运行环境。测试选择见[验证指南](../testing/validation.md)。
-
-使用项目内已有的 Rust 缓存执行离线库测试时，可在当前终端采用以下环境。`DEVELOPER_DIR` 应指向本机已准备的开发工具。
+**隔离开发数据。** [宿主](../../src-tauri/src/lib.rs)默认使用正式数据目录。[接管逻辑](../../src-tauri/src/takeover.rs)会将 `0.0.N` 工程版按 1.1.0 处理。启动前为每次演练指定独立的绝对路径，避免改变日常使用的数据库和升级登记。该变量只改变数据目录，涉及系统钥匙串或真实账号时另行隔离。
 
 ```sh
 mkdir -p .local/tmp
-export DEVELOPER_DIR=/Library/Developer/CommandLineTools
+export VESIVO_DATA_DIR="$(mktemp -d "$PWD/.local/tmp/vesivo-data.XXXXXXXX")"
+export TMPDIR="$PWD/.local/tmp"
 export CARGO_HOME="$PWD/.local/cargo-home"
 export CARGO_TARGET_DIR="$PWD/.local/target"
-export TMPDIR="$PWD/.local/tmp"
 export CLANG_MODULE_CACHE_PATH="$PWD/.local/clang-module-cache"
-cargo test --offline --locked --workspace
 ```
 
-[构建入口](../../tools/phase4/rust-worker.mjs)先编译并签署私有程序，再把最终摘要编入宿主。开发和内部工程包使用临时签名。正式包要求固定证书和标识。资源校验失败立即停止，不能从 PATH 选择执行器。见[过渡版演练](../testing/rust-transition.md)。
+[工作区](../../Cargo.toml)使用根目录的 `Cargo.lock`。首次在这个缓存中构建时，先用 `cargo fetch --locked --target aarch64-apple-darwin` 准备依赖。已有缓存时可直接用 `cargo test --locked --offline --workspace`。如需指定开发工具，将 `DEVELOPER_DIR` 指向可用的 Xcode 或 Command Line Tools。
 
-## 版本来源
+## 界面与图标
 
-[版本脚本](../../tools/version.mjs)按当前提交计算版本。构建号 `N` 为从该提交可达的 Git 提交数，构建环境需保留完整历史和标签。只检查直接指向当前提交、形如 `v1.2.3` 的稳定标签。
+[首页预览](../../README.md)取自 1.1.0 工程候选的概览页，使用模拟账号、消息、任务和学习记录。更新时同步检查[浅色](../assets/showcase/overview-light.png)与[深色](../assets/showcase/overview-dark.png)，避免展示真实会话。[设计稿](../../design/approved/ink-blue/vesivo-ink-blue-standalone.html)用于核对初始布局和配色，现行文案以[客户端](../../client/pages/)为准。
 
-| 匹配数 | 显示与打包行为 |
-| --- | --- |
-| 0 | 界面显示「开发版 · 短提交号」，包版本为 `0.0.N`。 |
-| 1 | 界面显示该标签，包版本取去掉 `v` 的版本号。 |
-| 多个 | 版本有歧义，停止构建。 |
+[标志母版](../../client/assets/vesivo-mark.svg)由墨蓝色对话气泡和留白的确认勾组成，主色 `#0B4A80`。修改母版后运行 `npm run brand:generate` 更新[应用和菜单栏图标](../../src-tauri/icons/)。需要独立素材包时，用 `npm run brand:generate -- --export .local/Vesivo-Logo` 导出到尚未创建的目录。
 
-仓库清单保留 `0.0.0` 和构建号 `0` 等占位值。[Tauri 入口](../../tools/tauri.mjs)传递计算结果，发行流程只在独立构建目录写入版本。历史产物的版本和摘要仅对相应字节有效。
+## 版本与构建
 
-首次正式版为 1.0.0，验收从全新安装开始。[首发检查清单](../testing/validation.md#100-首发验收)按提交区分源码检查、实机回执、分发包和应用内更新验证。
+[版本脚本](../../tools/version.mjs)依赖完整历史与标签。构建号是当前提交可达的提交数 N。仅识别直接指向当前提交的稳定标签 `vX.Y.Z`。没有标签时生成 `0.0.N` 并在界面显示短提交号，同一提交有多个稳定标签时停止。仓库清单保留占位值，发行流程在暂存目录写入版本。
+
+[工作进程构建工具](../../tools/phase4/rust-worker.mjs)先生成并签署 `Contents/Helpers/vesivo-worker`，再把签名后的摘要编入宿主。1.1.0 封存 Node 和旧 JS 资源供旧版验包，实际业务由 Rust 执行。开发工具仍使用 Node。资源校验失败时停止，不从系统路径查找替代程序。
 
 ## 自签名 DMG
 
-[分发配置](../../config/release.json)指定 Apple 芯片 Mac、专用自签名证书，默认手动升级，只有正式标签构建会嵌入更新公钥。应用仍叫 Vesivo。自签名版本未经过 Apple 公证。签名方案的历史依据见[分发决策](../phase4/adr-002-self-signed-distribution.md)。
+[分发配置](../../config/release.json)指定 macOS arm64、应用标识和专用证书。自签名包未经过 Apple 公证。[工程包](../../tools/phase4/engineering-bundle.mjs)、自签名包与 [Developer ID 分发流程](../../tools/phase4/release.mjs)的验证结果分别记录。
 
-1. 用 `npm run release:plan` 查看[自签名工具](../../tools/phase4/self-signed-release.mjs)的执行计划，用 `npm run release:preflight` 核对已准备的前置条件。构建使用已提交且干净的源码、锁定的资源和当次指定的签名身份。
-2. 核对封存的 v4 文件和 CLI 来源，签署嵌套代码及 Rust 工作进程，生成与编译内容绑定的资源清单，再签主应用。随包许可和第三方通知按[许可证清单](../../config/third-party-license-lock.json)核对。
-3. [打包脚本](../../tools/phase4/dmg.mjs)在项目内挂载临时 HFS+ 映像，用 [Swift 脚本](../../tools/phase4/dmg.swift)绘制山水、帆船和拖拽提示并写入 Finder 布局，再卸载、压缩和签名。打包不需要控制 Finder。
-4. 只读挂载最终 DMG，核对证书、容器、应用、资源、指南和许可证。背景图和 Finder 布局也计入文件摘要，并检查背景引用是否指向当前卷。测试、实机安装、升级和实际分发的结果分别记录。
+1. 在干净的已提交源码上执行 `npm run release:plan` 和 `npm run release:preflight`，核对锁定资源、依赖与签名条件。
+2. [签名工具](../../tools/phase4/self-signed-release.mjs)核验封存资源、飞书 CLI 和嵌套程序，生成资源清单并签署主应用。第三方通知按[许可清单](../../config/third-party-license-lock.json)核对。
+3. [打包工具](../../tools/phase4/dmg.mjs)生成 Finder 布局与背景。卷根目录只展示 Vesivo 和指向 `/Applications` 的链接。通过 `node --test test/phase4/release/dmg.test.mjs` 核对合成应用的布局、转换与只读回挂。
+4. 实际 DMG 需只读回挂，检查证书、文件摘要、应用、背景和布局。更新归档中的应用应与 DMG 内逐文件一致。
 
-在 macOS 上运行 `node --test test/phase4/release/dmg.test.mjs`，用合成应用检查两种签名方式共用的布局、实际挂载和文件替换。调整视觉时另用 Finder 打开测试包，检查左边的 Vesivo、右边的 Applications、箭头和「拖到右侧即可安装」。卷根目录只放应用、指向 `/Applications` 的链接，以及隐藏的背景和 Finder 布局。
-
-[离线指南](../phase4/user/guide.md)随应用保存在 `Vesivo.app/Contents/Resources/Vesivo-Guide.md`。签名证书信息保存在分发清单中。修改指南会改变后续产物的文件摘要。[完整性工具](../../tools/phase4/integrity.mjs)核对构建所用的指南，复核旧包时使用对应版本的输入和原始收据。
-
-[工程包工具](../../tools/phase4/engineering-bundle.mjs)检查未签名工程包资源。[Developer ID 与公证工具](../../tools/phase4/release.mjs)属于另一条发行路径。历史自签名实测范围见 [Vesivo 1.0.0 build27](../phase4/release-candidate.md)。
+[离线指南](../phase4/user/guide.md)随包写入 `Contents/Resources/Vesivo-Guide.md`。修改指南会改变产物摘要。复核历史包时，[完整性检查](../../tools/phase4/integrity.mjs)需要对应版本的输入和原始回执。
 
 ## GitHub Actions 与应用内更新
 
-三条工作流只构建 macOS arm64。GitHub 托管构建使用官方源，按仓库锁文件和固定工具链安装。工作流产物可能被下载，上传范围限于指定文件。
-
-| 入口 | 触发条件和输出 |
+| 工作流 | 触发和输出 |
 | --- | --- |
-| [Vesivo CI](../../.github/workflows/build.yml) | 推送或 PR 到 develop 做回归，目标为 main 时构建并解压核对工程 ZIP 和清单。也可手动运行。无签名权限。 |
-| [自签名测试包](../../.github/workflows/macos-self-signed.yml) | 仅在 main 手动运行。生成自签名 DMG，保留手动升级。 |
-| [正式版](../../.github/workflows/release.yml) | 在 main 手动选择已有稳定标签可演练签名与验包。推送稳定标签才会创建或续传草稿并发布。 |
+| [CI](../../.github/workflows/build.yml) | 推送或 PR 到 develop 运行回归，目标为 main 时还会构建并核验工程 ZIP。支持手动运行，无签名权限 |
+| [自签名测试包](../../.github/workflows/macos-self-signed.yml) | 仅在 main 手动运行，生成手动升级的 DMG |
+| [正式版](../../.github/workflows/release.yml) | 在 main 手动选择已有稳定标签可演练签名与验包。推送稳定标签会进入发布流程 |
 
-GitHub 的 `codesign` 环境只允许分支 `main` 和标签 `v*.*.*`，仅 macOS 签名作业使用。以下四项按环境 Secret 保存。公钥放在仓库 Actions 变量中。
+签名作业在 `codesign` 环境使用四项 Secret。`CODESIGN_CERTIFICATE_P12_BASE64`、`CODESIGN_CERTIFICATE_PASSWORD` 用于应用签名，`TAURI_SIGNING_PRIVATE_KEY`、`TAURI_SIGNING_PRIVATE_KEY_PASSWORD` 用于更新归档。对应更新公钥保存在仓库变量 `VESIVO_RELEASE_UPDATER_PUBLIC_KEY`。旧客户端依赖固定证书与更新公钥。私钥分别保管，只有发布作业需要仓库内容写权限。
 
-| 名称 | 内容 |
-| --- | --- |
-| `CODESIGN_CERTIFICATE_P12_BASE64` | Vesivo 自签名证书及私钥的 P12 文件做单行 Base64 编码，证书须匹配仓库公开指纹。 |
-| `CODESIGN_CERTIFICATE_PASSWORD` | P12 导出密码。 |
-| `TAURI_SIGNING_PRIVATE_KEY` | 独立的 Tauri 更新签名私钥文件原文。 |
-| `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` | 更新私钥的独立密码。 |
-| `VESIVO_RELEASE_UPDATER_PUBLIC_KEY` | 对应的 `.key.pub` 文件原文，仅去掉结尾换行。 |
+[发布脚本](../../tools/github/release.mjs)检查稳定标签、main 历史、递增版本、归档签名和资产摘要。仅正式构建嵌入更新公钥。同名冲突草稿保留供核查，不覆盖正式发布。
 
-两套私钥均须保留独立安全备份。现有客户端只接受内嵌的更新公钥和应用证书，直接更换会中断旧版本的更新路径。发布作业使用工作流自带的 GitHub 令牌，只有该作业申请仓库内容写权限。
+1.1.0 的四项资产为 DMG、`.app.tar.gz`、`.app.tar.gz.sig` 和 [latest.json](https://github.com/Orivelle-Labs/Vesivo/releases/latest/download/latest.json)。过渡版上线后，旧客户端通过该清单获取 1.1.0。内部 v5 演练保留原清单，用 `release.json` 指向新归档。当前流程禁止正式发布 v5。
 
-正式标签须是 main 历史中某个提交唯一的稳定标签，且版本高于已有正式版。封包后核对 DMG 内的应用与更新归档，使用 Tauri 签名绑定目标版本，再用客户端原生校验器验证实际更新包。发布时复核标签指向、文件大小和 SHA-256，保留同名冲突草稿供人工核对，不覆盖正式版。
-
-1.1.0 的发布协议要求提供 `Vesivo-vX.Y.Z-macos-arm64.dmg`、同名前缀的 `.app.tar.gz` 及 `.app.tar.gz.sig`，还有 [latest.json](https://github.com/Orivelle-Labs/Vesivo/releases/latest/download/latest.json)。旧版始终从这个地址取得 1.1.0。后续 v5 预演复制原始清单，并以单独的 `release.json` 指向 v5。接管登记成功的客户端从固定仓库分页选版。本分支禁止正式打包或发布 v5。后续检查频率、安装确认与备份见[随包指南](../phase4/user/guide.md#应用内更新)。签名验包通过后仍需区分实际安装、跨版本重启和数据迁移的实测结果。
+有关用户侧操作，见[应用内更新](../phase4/user/guide.md#应用内更新)。首次发行的独立证据见[1.0.0 首发验收](../testing/validation.md#100-首发验收)。

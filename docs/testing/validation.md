@@ -4,6 +4,8 @@
 
 过渡版先查阅[行为基线与测试映射](rust-baseline.md)、[接管演练](rust-transition.md)和[本地实测记录](rust-acceptance.md)。执行 `cargo test --workspace --locked --offline` 检查 Rust 服务、工作进程和原生壳。历史 JavaScript 套件继续用于对照。
 
+首次启动原生开发版前，按[本地开发](../development/build-and-release.md#本地开发)指定项目内独立数据目录。不要让开发版接管日常账号的数据。
+
 ## 按改动选择检查
 
 | 改动范围 | 检查入口和重点 |
@@ -51,13 +53,7 @@ node tools/phase4/acceptance.mjs --check
 
 ## 1.0.0 首发验收
 
-首发按 Apple 芯片 Mac 全新安装验收，预发布版迁移不在范围内。应用内更新从已具备更新能力的正式版开始验证，覆盖取消、失败恢复和重启。保留历史报告，当前候选使用[独立检查工具](../../tools/phase4/first-release.mjs)。
-
-1. 在完整历史的候选提交执行 `node tools/phase4/first-release.mjs --init`。清单写入 `.local/first-release/1.0.0/<提交号>/acceptance.json`，重复执行不会覆盖。切换提交需重新生成。
-2. 运行 `node tools/phase4/first-release.mjs --check` 检查清单及已有回执。查看 `pending` 了解未完成项。真实飞书验证要包含群免打扰、明确 @ 本人和排除会话三种情况。
-3. 在同一签名环境保留 `.local/phase4-self-signed/<run>/` 下的应用、DMG 与 `artifact.json`，以及 `.local/github-release/` 中的四个发布文件。把清单的 `run` 设为签名目录名，重新检查，取得 `binding` 中的六个摘要。
-4. 在清单旁为通过的每项保存同名 JSON 回执，再将该行 `status` 改为 `passed`。回执复制清单的 `schemaVersion`、`scopeId`、`candidate` 和对应行的 `checks`，以 `caseId` 记录行 ID。写明 `status: "passed"`、`actual: true`、`simulated: false` 和实测结果 `observed`。除源码工程检查外，还需完整 `binding`。独立复核须记录 `nonAuthor: true` 和 `blockingOpen: 0`。
-5. 在唯一正式标签 `v1.0.0` 对应的干净提交，使用构建时的 `VESIVO_RELEASE_UPDATER_PUBLIC_KEY` 运行 `node tools/phase4/first-release.mjs --gate`。只有 `complete: true` 表示本地验收完成。该命令不会签名、推送或发布，也不能阻止其他工作流发布。
+[首发工具](../../tools/phase4/first-release.mjs)只核对 1.0.0 的全新安装及当时的更新能力。旧版证据按候选提交、版本、构建号和实际签名产物绑定。`--check` 检查已有清单和待完成项，`--gate` 还要求正式标签、更新公钥、原签名目录及完整发行文件。不要用首发报告判定后续版本是否可发布。
 
 ## 四期版本核对
 
