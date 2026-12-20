@@ -45,6 +45,8 @@ jobs:
     environment: codesign
     runs-on: macos-15
     timeout-minutes: 90
+    outputs:
+      digest: ${{ steps.checked.outputs.digest }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -52,6 +54,11 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - uses: ./.github/actions/prepare-native
+      - name: Verify the published 1.1.0 transition before signing
+        env:
+          VESIVO_RELEASE_UPDATER_PUBLIC_KEY: ${{ vars.VESIVO_RELEASE_UPDATER_PUBLIC_KEY }}
+          RELEASE_TAG: ${{ needs.source.outputs.tag }}
+        run: node tools/github/release.mjs transition "$RELEASE_TAG"
       - name: Sign and verify embedded programs, application and mounted DMG
         env:
           VESIVO_RELEASE_TAG: ${{ needs.source.outputs.tag }}
@@ -60,14 +67,14 @@ jobs:
           CODESIGN_CERTIFICATE_PASSWORD: ${{ secrets.CODESIGN_CERTIFICATE_PASSWORD }}
         run: node tools/phase4/self-signed-release.mjs candidate --run release --allow-temporary-keychain yes
       - name: Verify archive contents and sign with the release version
+        id: archive
         env:
           VESIVO_RELEASE_TAG: ${{ needs.source.outputs.tag }}
           VESIVO_RELEASE_UPDATER_PUBLIC_KEY: ${{ vars.VESIVO_RELEASE_UPDATER_PUBLIC_KEY }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: node tools/github/package.mjs release release
-      - name: Check the signed transition with the original 1.0.0 updater
-        if: needs.source.outputs.tag == 'v1.1.0'
+      - name: Check both signed upgrades with their shipped installers
         env:
           VESIVO_RELEASE_UPDATER_PUBLIC_KEY: ${{ vars.VESIVO_RELEASE_UPDATER_PUBLIC_KEY }}
           VESIVO_RELEASE_TAG: ${{ needs.source.outputs.tag }}
@@ -76,22 +83,27 @@ jobs:
         env:
           VESIVO_RELEASE_UPDATER_PUBLIC_KEY: ${{ vars.VESIVO_RELEASE_UPDATER_PUBLIC_KEY }}
           VESIVO_RELEASE_TAG: ${{ needs.source.outputs.tag }}
-          VESIVO_TEST_UPGRADE_PAIR: ${{ needs.source.outputs.tag == 'v1.1.0' && '1' || '0' }}
+          VESIVO_TEST_UPGRADE_PAIR: '1'
         run: |
           set -euo pipefail
           cargo test --locked --offline --manifest-path src-tauri/Cargo.toml --lib updates::install::tests::release_archive -- --ignored --exact --nocapture | tee .local/verify-archive.log
           grep -q 'test result: ok. 1 passed' .local/verify-archive.log
-          if [[ "$VESIVO_TEST_UPGRADE_PAIR" == 1 ]]; then
-            grep -q 'Verified signed bundle swap, interrupted activation, rollback and retry' .local/verify-archive.log
-          fi
-      - name: Start the signed original, upgrade and restart in a clean profile
-        if: needs.source.outputs.tag == 'v1.1.0'
+          grep -q 'Verified signed bundle swap, interrupted activation, rollback and retry' .local/verify-archive.log
+      - name: Verify clean install, signed upgrades and restarts in fresh profiles
         env:
           VESIVO_RUNNER_ENVIRONMENT: ${{ runner.environment }}
         run: |
           node tools/transition/signed-startup.mjs \
-            "$PWD/.local/previous-release/Vesivo-v1.0.0-macos-arm64.app.tar.gz" \
-            "$PWD/.local/github-release/Vesivo-v1.1.0-macos-arm64.app.tar.gz"
+            "$PWD/.local/original-release/Vesivo-v1.0.0-macos-arm64.app.tar.gz" \
+            "$PWD/.local/previous-release/Vesivo-v1.1.0-macos-arm64.app.tar.gz" \
+            "$PWD/.local/github-release/Vesivo-v1.2.0-macos-arm64.app.tar.gz"
+      - name: Bind the five checked assets to this commit and transition
+        id: checked
+        env:
+          VESIVO_SIGNED_DIGEST: ${{ steps.archive.outputs.digest }}
+          VESIVO_RELEASE_UPDATER_PUBLIC_KEY: ${{ vars.VESIVO_RELEASE_UPDATER_PUBLIC_KEY }}
+          RELEASE_TAG: ${{ needs.source.outputs.tag }}
+        run: node tools/github/release.mjs checked "$RELEASE_TAG" .local/github-release
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
           name: vesivo-release-macos
@@ -123,9 +135,14 @@ jobs:
         with:
           name: vesivo-release-macos
           path: .local/release-to-publish
+      - name: Independently recheck the public predecessor and pinned channel
+        env:
+          VESIVO_RELEASE_UPDATER_PUBLIC_KEY: ${{ vars.VESIVO_RELEASE_UPDATER_PUBLIC_KEY }}
+        run: node tools/github/release.mjs transition "$GITHUB_REF_NAME"
       - name: Verify the tag, version, signatures and draft asset digests
         env:
           GH_TOKEN: ${{ github.token }}
           VESIVO_RELEASE_COMMIT: ${{ needs.source.outputs.commit }}
+          VESIVO_RELEASE_DIGEST: ${{ needs.macos.outputs.digest }}
           VESIVO_RELEASE_UPDATER_PUBLIC_KEY: ${{ vars.VESIVO_RELEASE_UPDATER_PUBLIC_KEY }}
         run: node tools/github/release.mjs publish "$GITHUB_REF_NAME" .local/release-to-publish

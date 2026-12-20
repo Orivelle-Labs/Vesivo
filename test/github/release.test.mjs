@@ -2,9 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { createHash, generateKeyPairSync, randomBytes, sign } from 'node:crypto';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { assembleRelease, assertReleaseChannel, olderVersion, releaseNames, releaseVersion, sourceCommit, transitionReceipt, verifyPublishedRelease, verifyUpdaterSignature } from '../../tools/github/release.mjs';
+import { assembleRelease, assertReleaseChannel, olderVersion, releaseDigest, releaseNames, releaseVersion, sourceCommit, transitionReceipt, verifiedTransition, verifyPublishedRelease, verifyUpdaterSignature } from '../../tools/github/release.mjs';
 import { githubIdentity } from '../../tools/github/signing.mjs';
 import { ClientService } from '../../src/client/service.mjs';
 import { validateRequest } from '../../src/client/schema.mjs';
@@ -150,11 +150,22 @@ test('workflow signing, artifact and publication scopes remain distinct',()=>{
   const verify = build.indexOf('updates::install::tests::release_archive');
   const launch = build.indexOf('node tools/transition/signed-startup.mjs');
   assert(original > 0 && original < verify && verify < launch && launch < build.indexOf('uses: actions/upload-artifact@'));
-  assert.match(build, /VESIVO_TEST_UPGRADE_PAIR: .*needs\.source\.outputs\.tag == 'v1\.1\.0' && '1' \|\| '0'/);
+  assert.match(build, /VESIVO_TEST_UPGRADE_PAIR: '1'/);
+  assert.doesNotMatch(build.slice(original,launch),/\bif:/);
+  const baseline = build.indexOf('node tools/github/release.mjs transition');
+  assert(baseline>0 && baseline<build.indexOf('CODESIGN_CERTIFICATE_P12_BASE64'));
+  for (const version of ['1.0.0','1.1.0','1.2.0'])
+    assert(build.slice(launch).includes('Vesivo-v'+version+'-macos-arm64.app.tar.gz'));
+  const checked = build.indexOf('node tools/github/release.mjs checked');
+  assert(launch<checked && checked<build.indexOf('uses: actions/upload-artifact@'));
+  assert.match(build,/digest: \$\{\{ steps\.checked\.outputs\.digest \}\}/);
+  assert.match(build,/VESIVO_SIGNED_DIGEST: \$\{\{ steps\.archive\.outputs\.digest \}\}/);
   assert.match(build, /Verified signed bundle swap, interrupted activation, rollback and retry/);
   assert.doesNotMatch(build,/contents: write/);
   assert.match(publish,/if: github.event_name == 'push'/);
   assert.match(publish,/contents: write/);
+  assert.match(publish,/VESIVO_RELEASE_DIGEST: \$\{\{ needs\.macos\.outputs\.digest \}\}/);
+  assert.match(publish,/node tools\/github\/release\.mjs transition[\s\S]+GH_TOKEN:/);
   assert.doesNotMatch(publish,/secrets\.|environment: codesign/);
 });
 
@@ -181,11 +192,11 @@ test('real worker closes admission for installation without persisting a pause',
   finally { await next.shutdown(); }
 });
 
-test('publication resumes only an identical draft and verifies remote hashes before making it latest',t=>{
+test('publication resumes only an identical draft and verifies remote hashes before making it latest',async t=>{
   const cwd=scratch(t);
   const assets=join(cwd,'assets');
   mkdirSync(assets);
-  const sample=issuer()('1.1.0');
+  const issue=issuer(),sample=issue('1.2.0'), T=issue('1.1.0');
   const files=releaseNames(sample.version);
   writeFileSync(join(assets,files.update),sample.body);
   writeFileSync(join(assets,files.signature),sample.signature);
@@ -194,11 +205,45 @@ test('publication resumes only an identical draft and verifies remote hashes bef
     '-c','commit.gpgsign=false','-c','tag.gpgsign=false',...args],{cwd,encoding:'utf8'}).trim();
   const tag='v'+sample.version;
   git('init','-b','main');
+  git('commit','--allow-empty','-m','transition');
+  git('tag','v1.1.0');
+  const previousCommit=git('rev-parse','HEAD');
   git('commit','--allow-empty','-m','stable');
   const commit=git('rev-parse','HEAD');
   git('tag',tag);
   git('update-ref','refs/remotes/origin/main','HEAD');
-  // A local stub is the only GitHub CLI on PATH. No credentials or network.
+  // The test copy pins its own predecessor. Production has no override for
+  // the checked-in receipt. No real signing inputs, network or GH CLI.
+  const script=join(cwd,'release.mjs');
+  copyFileSync('tools/github/release.mjs',script);
+  const directory=join(cwd,'transition');
+  mkdirSync(directory);
+  const names=releaseNames(T.version);
+  writeFileSync(join(directory,names.update),T.body);
+  writeFileSync(join(directory,names.signature),T.signature);
+  writeFileSync(join(directory,names.macos),'transition dmg fixture');
+  await assembleRelease(directory,'v1.1.0',T.publicKey);
+  const bridge={directory,commit:previousCommit,receipt:await transitionReceipt(directory,previousCommit,T.publicKey)};
+  writeFileSync(join(cwd,'transition-receipt.json'),JSON.stringify(bridge.receipt));
+  await assert.rejects(verifiedTransition(directory,T.publicKey),/frozen T/);
+  const assembled=await assembleRelease(assets,tag,sample.publicKey,bridge);
+  const transition={id:10,tag_name:'v1.1.0',draft:false,prerelease:false,
+    assets:bridge.receipt.assets.map(a=>({state:'uploaded',name:a.name,size:a.bytes,digest:'sha256:'+a.sha256}))};
+  writeFileSync(join(cwd,'previous.json'),JSON.stringify(transition));
+  writeFileSync(join(cwd,'curl'),`#!/usr/bin/env node
+import fs from 'node:fs';
+import path from 'node:path';
+const args=process.argv.slice(2);
+if(process.env.GH_TOKEN || !args.includes('--fail') || !args.includes('--max-filesize'))process.exit(2);
+const url=args.at(-1), base='https://github.com/Orivelle-Labs/Vesivo/releases/';
+if (url===base+'latest/download/latest.json') {
+  process.stdout.write(fs.existsSync('bad-global')?'{}':fs.readFileSync('transition/latest.json'));
+} else if (url===base+'download/v1.2.0/release.json') {
+  process.stdout.write(fs.readFileSync('assets/release.json'));
+} else if (url.startsWith(base+'download/v1.1.0/') && args.includes('--output')) {
+  fs.copyFileSync('transition/'+path.basename(url),args[args.indexOf('--output')+1]);
+} else process.exit(3);
+`,{mode:0o700});
   const cli=join(cwd,'gh');
   writeFileSync(cli,`#!/usr/bin/env node
 import fs from 'node:fs';
@@ -206,18 +251,21 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 const args=process.argv.slice(2),route=args[1];
 const state=JSON.parse(fs.readFileSync('draft.json'));
+const transition=JSON.parse(fs.readFileSync('previous.json'));
 const respond=data=>console.log(JSON.stringify(data));
 if (args[0]==='release' && route==='upload') {
   const b=fs.readFileSync(args[3]);
   state.assets.push({id:state.assets.length+1,state:'uploaded',name:path.basename(args[3]),size:b.length,
     digest:(process.env.CORRUPT==='1'?'invalid:':'sha256:')+crypto.createHash('sha256').update(b).digest('hex')});
-} else if (route.includes('/commits/')) respond({sha:process.env.GITHUB_SHA});
-else if (route.endsWith('/latest')) respond(state.draft ? {tag_name:'v1.0.0'} : state);
+} else if (route.endsWith('/commits/v1.1.0')) respond({sha:process.env.PREVIOUS_COMMIT});
+else if (route.includes('/commits/')) respond({sha:process.env.GITHUB_SHA});
+else if (route.endsWith('/latest')) respond(state.draft ? transition : state);
+else if (route.endsWith('/releases/tags/v1.1.0')) respond(transition);
 else if (route.includes('/releases/tags/')) respond(state);
 else if (route.includes('/releases/assets/')) {
   const asset=state.assets.find(a=>a.id===Number(route.split('/').at(-1)));
-  if(!asset || asset.name!=='latest.json' || !args.includes('Accept: application/octet-stream'))process.exit(4);
-  process.stdout.write(process.env.BAD_CHANNEL==='1'?'{}':fs.readFileSync('assets/latest.json'));
+  if(!asset || !['latest.json','release.json'].includes(asset.name) || !args.includes('Accept: application/octet-stream'))process.exit(4);
+  process.stdout.write(process.env.BAD_CHANNEL===asset.name?'{}':fs.readFileSync('assets/'+asset.name));
 }
 else if (route==='--paginate'||route.endsWith('/releases/1')) respond(state);
 else if (args[2]==='PATCH' && args.includes('draft=false') && args.includes('make_latest=true')) state.draft=false;
@@ -229,12 +277,39 @@ fs.writeFileSync('draft.json',JSON.stringify(state));
   for(const [name,target] of [['node',process.execPath],['git','/usr/bin/git']]) symlinkSync(target,join(bin,name));
   const env={GITHUB_ACTIONS:'true',GITHUB_REPOSITORY:'Orivelle-Labs/Vesivo',GITHUB_SHA:commit,GITHUB_EVENT_NAME:'push',
     GITHUB_REF:'refs/tags/'+tag,VESIVO_RELEASE_COMMIT:commit,VESIVO_RELEASE_UPDATER_PUBLIC_KEY:sample.publicKey,
+    GH_TOKEN:'fixture',PREVIOUS_COMMIT:previousCommit,GITHUB_OUTPUT:join(cwd,'output'),
     HOME:cwd,TMPDIR:cwd,DEVELOPER_DIR:process.env.DEVELOPER_DIR,PATH:cwd+':'+bin};
-  const publish=()=>execFileSync(process.execPath,[resolve('tools/github/release.mjs'),'publish',tag,assets],{
+  const execute=command=>execFileSync(process.execPath,[script,command,tag,assets],{
     cwd,env,encoding:'utf8',stdio:'pipe'
   });
+  const publish=()=>execute('publish');
   const state=join(cwd,'draft.json');
   const save=assets=>writeFileSync(state,JSON.stringify({id:1,draft:true,prerelease:false,tag_name:tag,assets}));
+  save([]);
+  assert.throws(publish,/previous-release/);
+  env.VESIVO_RELEASE_UPDATER_PUBLIC_KEY=issuer()('1.2.0').publicKey;
+  assert.throws(()=>execute('transition'),/configured updater key differs/);
+  env.VESIVO_RELEASE_UPDATER_PUBLIC_KEY=sample.publicKey;
+  execute('transition');
+  assert.throws(()=>execute('checked'),/Missing signing evidence/);
+  env.VESIVO_SIGNED_DIGEST=releaseDigest(tag,commit,bridge.receipt,assembled);
+  execute('checked');
+  assert.throws(publish,/macOS release evidence/);
+  env.VESIVO_RELEASE_DIGEST=readFileSync(env.GITHUB_OUTPUT,'utf8').match(/^digest=([a-f0-9]{64})\n$/)[1];
+  writeFileSync(join(assets,files.macos),'replacement');
+  assert.throws(publish,/macOS release evidence/);
+  writeFileSync(join(assets,files.macos),'dmg fixture');
+  rmSync(join(assets,'latest.json'));
+  assert.throws(publish,/Missing/);
+  assert.throws(()=>readFileSync(join(assets,'latest.json')),/ENOENT/);
+  copyFileSync(join(directory,'latest.json'),join(assets,'latest.json'));
+  env.PREVIOUS_COMMIT=commit;
+  assert.throws(publish,/original signed/);
+  env.PREVIOUS_COMMIT=previousCommit;
+  writeFileSync(join(cwd,'bad-global'),'');
+  assert.throws(publish,/Public latest.json/);
+  rmSync(join(cwd,'bad-global'));
+  assert.deepEqual(JSON.parse(readFileSync(state)).assets,[]);
   save([{state:'uploaded',name:files.update,size:1,digest:'sha256:wrong'}]);
   assert.throws(publish,/Refusing to replace/);
   assert.equal(JSON.parse(readFileSync(state)).draft,true);
@@ -243,20 +318,24 @@ fs.writeFileSync('draft.json',JSON.stringify(state));
   assert.throws(publish,/assets do not match/);
   assert.equal(JSON.parse(readFileSync(state)).draft,true);
   delete env.CORRUPT;
-  save([]);
-  env.BAD_CHANNEL='1';
-  assert.throws(publish,/channel bytes differ/);
+  for (const name of ['latest.json','release.json']) {
+    save([]);
+    env.BAD_CHANNEL=name;
+    assert.throws(publish,/channel bytes differ/);
+  }
   delete env.BAD_CHANNEL;
   save([]);
   const report=publish();
   assert.match(report,/Published verified release/);
   const receipt=JSON.parse(report.trim().split('\n').at(-1));
-  assert.equal(receipt.tag,'v1.1.0');
+  assert.equal(receipt.tag,'v1.2.0');
   assert.equal(receipt.sourceCommit,commit);
-  assert.deepEqual(Buffer.from(receipt.latestBase64,'base64'),readFileSync(join(assets,'latest.json')));
+  assert.equal(receipt.fingerprint,env.VESIVO_RELEASE_DIGEST);
+  assert.deepEqual(receipt.transition,bridge.receipt);
+  assert.deepEqual(Buffer.from(receipt.transition.latestBase64,'base64'),readFileSync(join(assets,'latest.json')));
   const published=JSON.parse(readFileSync(state));
   assert.equal(published.draft,false);
-  assert.equal(published.assets.length,4);
+  assert.equal(published.assets.length,5);
   assert.throws(publish,/published release/);
 });
 
@@ -277,10 +356,9 @@ test('v5 rehearsal retains the exact T receipt on both channels and fails closed
   const commit='a'.repeat(40);
   const tag='v1.1.0';
   const {publicKey}=T;
-  assertReleaseChannel(tag);
-  assertReleaseChannel('v1.1.9');
-  for(const target of ['v1.0.0','v1.2.0','v1.2.1','v2.0.0'])
-    assert.throws(()=>assertReleaseChannel(target),/v5 requires the published T receipt/);
+  assertReleaseChannel('v1.2.0');
+  for(const target of ['v1.0.0','v1.1.0','v1.1.9','v1.2.1','v2.0.0','v1.2.0-rc1'])
+    assert.throws(()=>assertReleaseChannel(target),/Only v1.2.0/);
   await assert.rejects(transitionReceipt(directory,commit,publicKey),/Missing/);
   const tAssets=await assembleRelease(directory,tag,publicKey);
   const manifest=readFileSync(join(directory,'latest.json'));
