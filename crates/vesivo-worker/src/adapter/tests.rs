@@ -260,6 +260,45 @@ fn messages_preserve_milliseconds_parent_and_real_mentions_only() {
     }
 }
 #[test]
+fn recalled_text_is_metadata_only_and_does_not_block_the_message_page() {
+    let mut query = history();
+    query["pageSize"] = json!(2);
+    let page = |msg: &V| {
+        envelope(
+            "listMessages",
+            &query,
+            json!({"items":[msg,raw()],"has_more":true,"page_token":"next"}),
+        )
+    };
+    let mut recalled = raw();
+    recalled["message_id"] = json!("om_recalled");
+    recalled["deleted"] = json!(true);
+    for content in [
+        json!("recalled"),
+        json!(""),
+        json!(r#"{"text":"old text"}"#),
+    ] {
+        recalled["body"]["content"] = content;
+        let result = page(&recalled);
+        assert_eq!(result["ok"], true);
+        assert_eq!(result["data"]["nextPageToken"], "next");
+        let items = &result["data"]["items"];
+        assert_eq!(items[0]["messageId"], "om_recalled");
+        assert_eq!(items[0]["deleted"], true);
+        assert!(items[0].get("text").is_none());
+        assert_eq!(items[1]["text"], "中文🙂");
+    }
+    recalled["body"]["content"] = json!("invalid");
+    for deleted in [json!(false), json!("true"), V::Null] {
+        recalled["deleted"] = deleted;
+        assert_eq!(page(&recalled)["kind"], "protocol");
+    }
+    recalled["deleted"] = json!(true);
+    recalled["chat_id"] = json!("oc_elsewhere");
+    assert_eq!(page(&recalled)["kind"], "protocol");
+}
+
+#[test]
 fn writes_are_fixed_user_commands_with_unmodified_stdin_and_verified_receipts() {
     for name in ["sendText", "replyText"] {
         let p = send();

@@ -286,7 +286,9 @@ fn message(raw: &V, fallback: &V) -> Option<V> {
             result[to] = raw[key].clone();
         }
     }
-    if typ == "text" && raw["body"]["content"].is_string() {
+    // Feishu may replace recalled text with a non-JSON placeholder. Keep the
+    // validated message metadata, never the old body or its replacement.
+    if typ == "text" && raw["deleted"] != true && raw["body"]["content"].is_string() {
         let content: V = serde_json::from_str(s(&raw["body"]["content"])).ok()?;
         result["text"] = json!(content["text"].as_str()?);
     }
