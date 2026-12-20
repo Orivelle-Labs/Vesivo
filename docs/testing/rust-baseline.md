@@ -95,7 +95,21 @@
 | `memory.save` | 写入需版本 | 学习 | `memoryId`、`chatId`、`text`、`kind`、`category`、`expiresAtMs`、`allowedChatIds` |
 | `memory.delete` | 写入需版本 | 学习 | `memoryId` |
 
+本地任务和记忆工具为 `tasks_create`、`tasks_update`、`tasks_wait`、`memory_search`、`memory_remember`。
 外部工具为 `documents_search`、`documents_read`、`messages_reply`、`calendar_free_busy`、`calendar_create`。调用前复核身份、权限、额度和操作记录。
+
+## 宿主请求与窗口
+
+以下 15 个请求由原生入口处理，另计于工作进程方法之外。来源为 [IPC 校验](../../src-tauri/src/protocol.rs)和[宿主分派](../../src-tauri/src/lib.rs)。
+
+| 范围 | 原生请求 | 回归入口 |
+| --- | --- | --- |
+| API 与路由 | `model.save`、`model.saveChatGPT`、`model.delete`、`model.test`、`model.list` | `model::tests`、`agent_model::tests`、`worker::model_tests` |
+| 本机凭据核对 | `model.credential.check`、`model.credential.cancel` | `agent_model::local_credential_check_tests`、`worker::tests` |
+| 登录 | `model.login.start`、`model.login.status`、`model.login.open`、`model.login.cancel` | `model_login::tests`、`codex::`、`lifecycle::tests` |
+| 更新 | `update.check`、`update.download`、`update.cancel`、`update.install` | `updates::tests`、`updates::install::`、`takeover::tests` |
+
+跳版拦截发生在业务启动前。单独的 `vesivo_transition` 只允许打开固定过渡版说明或退出。窗口、状态栏、电源和群关注通知分别由 `lifecycle::tests` 和 `focus_notification::tests` 检查。手动覆盖与界面检查见[工程演练](rust-transition.md)。
 
 ## 数据与重启
 

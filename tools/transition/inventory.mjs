@@ -51,7 +51,11 @@ const code=readdirSync(join(ROOT,core),{recursive:true}).filter(p=>/\.(rs|sql)$/
 assert.deepEqual(tableNames(code),b.tables);
 for(const m of b.methods)assert(code.includes('"'+m+'"'),m);
 for(const m of minus(a.methods,b.methods))assert(!code.includes('"'+m+'"'),m);
-for(const p of b.externalTools)assert(code.includes('"'+p+'"'),p);
+const legacyAgent=await import('data:text/javascript;base64,'+Buffer.from(show(baseline,'src/agent/schema.mjs')).toString('base64'));
+assert.deepEqual(JSON.parse(read(core+'agent/tools.json')),legacyAgent.TOOLS);
+assert.deepEqual([...legacyAgent.EXTERNAL_TOOLS],b.externalTools);
+const localTools=minus(legacyAgent.TOOL_NAMES,b.externalTools);
+for(const p of legacyAgent.TOOL_NAMES)assert(code.includes('"'+p+'"'),p);
 const archive=JSON.parse(read('config/transition-v4.json'));
 assert.equal(archive.source,baseline);
 for(const p of [...b.modules,'config/phase3-assets.json','config/cli-lock.json','config/runtime-lock.json'])assert.equal(archive.files[p],hash(readFileSync(join(ROOT,p))),p);
@@ -89,7 +93,28 @@ line('| 方法 | 范围 | 业务入口 | 允许参数 |');
 line('| --- | --- | --- | --- |');
 for(const m of b.methods)line('| '+[label(m),b.contract.internal.includes(m)?'仅宿主':b.contract.readOnly.includes(m)?'只读':'写入需版本',groups[area(m)].name,b.contract.fields[m].map(label).join('、')||'无'].join(' | ')+' |');
 line('');
+line('本地任务和记忆工具为 '+localTools.map(label).join('、')+'。');
 line('外部工具为 '+b.externalTools.map(label).join('、')+'。调用前复核身份、权限、额度和操作记录。');
+line('');
+line('## 宿主请求与窗口');
+line('');
+line('以下 15 个请求由原生入口处理，另计于工作进程方法之外。来源为 [IPC 校验](../../src-tauri/src/protocol.rs)和[宿主分派](../../src-tauri/src/lib.rs)。');
+line('');
+const nativeGroups=[
+  ['API 与路由','model.save model.saveChatGPT model.delete model.test model.list','model::tests、agent_model::tests、worker::model_tests'],
+  ['本机凭据核对','model.credential.check model.credential.cancel','agent_model::local_credential_check_tests、worker::tests'],
+  ['登录','model.login.start model.login.status model.login.open model.login.cancel','model_login::tests、codex::、lifecycle::tests'],
+  ['更新','update.check update.download update.cancel update.install','updates::tests、updates::install::、takeover::tests'],
+];
+const native=read('src-tauri/src/protocol.rs').split('pub fn validate_request(')[1].split('#[cfg(test)]')[0];
+const methods=[...new Set([...native.matchAll(/"((?:model|update)\.[\w.]+)"/g)].map(x=>x[1]))].sort();
+assert.deepEqual(methods,nativeGroups.flatMap(([,m])=>m.split(' ')).sort());
+assert(!methods.some(m=>b.methods.includes(m)));
+line('| 范围 | 原生请求 | 回归入口 |');
+line('| --- | --- | --- |');
+for(const [name,m,checks] of nativeGroups)line('| '+[name,m.split(' ').map(label).join('、'),checks.split('、').map(label).join('、')].join(' | ')+' |');
+line('');
+line('跳版拦截发生在业务启动前。单独的 '+label('vesivo_transition')+' 只允许打开固定过渡版说明或退出。窗口、状态栏、电源和群关注通知分别由 '+label('lifecycle::tests')+' 和 '+label('focus_notification::tests')+' 检查。手动覆盖与界面检查见[工程演练](rust-transition.md)。');
 line('');
 line('## 数据与重启');
 line('');

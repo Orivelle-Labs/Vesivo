@@ -2,6 +2,8 @@
 
 1.1.0 使用 Rust 处理所有桌面业务，继续调用固定版本的飞书 CLI。过渡包保留旧安装器识别的 v4 资源。内部 1.2.0 样包使用 v5 验证下一跳，两者都禁止回退到旧工作进程。这里的工程包只用于隔离测试。
 
+[构建 100 验收记录](rust-acceptance.md)列出了候选包摘要、实测范围、失败记录和未验证项目。
+
 ## 入口与故障边界
 
 - [业务基线](rust-baseline.md)区分 v1.0.0 和开发分支。封存文件由[摘要清单](../../config/transition-v4.json)锁定。Vue 和构建工具仍使用 npm。
@@ -36,9 +38,19 @@ export VESIVO_TEST_PAIR=transition
 node tools/transition/candidate.mjs "$VESIVO_TEST_PAIR" "$VESIVO_TEST_ORIGINAL"
 cargo test --locked --offline -p vesivo --lib updates::install::transition_tests -- --ignored --nocapture
 node tools/transition/dmg.mjs "$VESIVO_TEST_PAIR"
+for phase in T R stable-T stable-R legacy
+do
+  node tools/transition/check-admission.mjs "$VESIVO_TEST_PAIR" "$phase" || exit 1
+done
+cargo build --offline --locked -p vesivo --example owned_runtime_plan
+node tools/transition/check-restore.mjs "$VESIVO_TEST_PAIR"
 ```
 
 两份 engineering.json 分别保存提交、版本、构建号、工作进程和归档摘要。T/media/verified.json 记录 DMG 只读回挂、布局和逐文件比对。工程演练会实际解包、交换目录、回退、重试并在原生监督下启动两个工作进程。网络关闭的驻留观察使用 kqueue 记录所测子进程从监听建立至退出的派生事件，覆盖快照、拒绝请求、休眠与唤醒信号。未覆盖登录过的 CLI 子树、完整 GUI 或物理睡眠。
+
+[接管工具](../../tools/transition/check-admission.mjs)只向候选源码的测试副本加入断言。T 和 R 依次打开开发基线的合成数据。stable-T 和 stable-R 按相同顺序打开由 [v1.0.0 原始源码生成的旧库](../../tools/transition/stable-fixture.mjs)。每条路径使用单独的数据目录。legacy 从固定的 v1.0.0 Git 对象提取解包和验签函数，对照已签名原版和临时签名的 T。
+
+[静默恢复测试](../../tools/transition/check-restore.mjs)另行使用两个包内原始 worker 和[限定命令的模拟 CLI](../../tools/transition/fixture-cli.rs)，禁用网络。它直接验证 worker 与子进程之间的调用，不通过宿主验签入口。只允许读取登录状态和本人身份。模拟 CLI 还会检查宿主、原生库、更新目录、其他凭据及旧缓存隔离。夹具不进入应用，历史 JS 只在开发阶段生成对照数据。
 
 ## 正式验证仍需独立取证
 

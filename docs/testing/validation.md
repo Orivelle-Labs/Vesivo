@@ -2,7 +2,7 @@
 
 按改动选择最少必要检查。源码测试、受控服务、原生实机、真实账号和分发包各自回答不同问题。报告应写明版本、环境、实际操作、通过项和仍未验证的范围。
 
-过渡版先查阅[行为基线与测试映射](rust-baseline.md)和[接管演练](rust-transition.md)。执行 `cargo test --workspace --locked --offline` 检查 Rust 服务、工作进程和原生壳。历史 JavaScript 套件继续用于对照。
+过渡版先查阅[行为基线与测试映射](rust-baseline.md)、[接管演练](rust-transition.md)和[本地实测记录](rust-acceptance.md)。执行 `cargo test --workspace --locked --offline` 检查 Rust 服务、工作进程和原生壳。历史 JavaScript 套件继续用于对照。
 
 ## 按改动选择检查
 

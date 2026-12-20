@@ -1,0 +1,63 @@
+{
+  "kind": "R",
+  "version": "1.2.0",
+  "build": "100",
+  "commit": "bec7c4311df5175749ca7f0250e41dbf1f4b1e07",
+  "provisional": false,
+  "resourceProtocol": 5,
+  "releaseReady": false,
+  "distribution": "engineering-only",
+  "signing": "adhoc host + worker",
+  "pinnedResources": [
+    "cli/lark-cli"
+  ],
+  "updater": "manual",
+  "workerSha256": "15dc91e76ce98e53fa4f8312ca9c0932fdf62ba88dc9ff3fde158d7017f74904",
+  "archiveSha256": "3a0d6d1f0b9d749f35191f717ae0214729fc292bbad65081e27e5856b8d4eb5d",
+  "files": {
+    "Contents/Helpers/vesivo-worker": {
+      "sha256": "15dc91e76ce98e53fa4f8312ca9c0932fdf62ba88dc9ff3fde158d7017f74904",
+      "executable": true
+    },
+    "Contents/Info.plist": {
+      "sha256": "5b8804f7b6e3ec48d282dcf51452b9c7b874780665a1946e2c999a3ecc76d544",
+      "executable": false
+    },
+    "Contents/MacOS/vesivo": {
+      "sha256": "a9b03f7aec9cf5945e2fecd78511c287bf25e0ae224754624bcd56b7fd690955",
+      "executable": true
+    },
+    "Contents/Resources/THIRD-PARTY-NOTICES.txt": {
+      "sha256": "682adfea70e7adf7340980da0630f8c14cf9b2d19c05ace061572e58c61272a3",
+      "executable": false
+    },
+    "Contents/Resources/Vesivo-Guide.md": {
+      "sha256": "1df151968dd5307a1db1fada152595a2b6edfbf455daf81c5cb58b7f021b2d7f",
+      "executable": false
+    },
+    "Contents/Resources/Vesivo.icns": {
+      "sha256": "b2778bf759d78b09f4429b060888dc350ed365d22c5f9f14ffdfe818eeef9985",
+      "executable": false
+    },
+    "Contents/Resources/resources/cli/lark-cli": {
+      "sha256": "f53841807c4a4ca757870a4f6ff830e6eadc4c9889f89e85f950bba562988bd9",
+      "executable": true
+    },
+    "Contents/Resources/resources/licenses/lark-cli-LICENSE": {
+      "sha256": "111c85052cefded1a24ffec64e68ee80de4b746b210a6c7dfdcd4220731c09d7",
+      "executable": false
+    },
+    "Contents/Resources/resources/licenses/lucide-LICENSE": {
+      "sha256": "b495047bd93a9b06913511076f504daba17d5bbeb3e0650f3bb53a4220329c57",
+      "executable": false
+    },
+    "Contents/Resources/resources/manifest.json": {
+      "sha256": "aa807359c8fea835fbec13e98fe088f07f350f011a7dc4cdde4eb1010bc42b2d",
+      "executable": false
+    },
+    "Contents/_CodeSignature/CodeResources": {
+      "sha256": "f1ec0aa565ec769faaf9f72c1a2258e9e73923a0d0143a5f4efc9b0298be94dc",
+      "executable": false
+    }
+  }
+}
