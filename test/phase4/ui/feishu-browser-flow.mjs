@@ -452,10 +452,10 @@ try {
   assert.equal(service.snapshot().data.memoryCount,0);
   assert.equal(service.snapshot().data.proposalCount,2);
   await nav('设置');assert.doesNotMatch(await page.locator('.vs-settings').innerText(),/人工接管|操作账本/);
-  await click('消息发送记录');await dialog.getByText('已核对发送成功',{exact:true}).waitFor();
-  assert.match(await dialog.innerText(),/结果未知时不会自动重发.*林悦/s);
-  await screenshot('send-results');
-  await dialog.getByRole('button',{name:'关闭'}).click();await dialog.waitFor({state:'hidden'});
+  assert.doesNotMatch(await page.locator('.vs-settings').innerText(),/消息发送记录|查看消息|默认显示代回复标识/);
+  await page.getByRole('switch',{name:'显示代回复标识',exact:true}).waitFor();
+  const ledger=await service.handle({requestId:randomUUID(),method:'data.operations',params:{offset:0,limit:20}});
+  assert.equal(ledger.data.operations[0].status,'verified');
   const proposals=page.locator('.review-row');
   await nav('记忆');await page.getByText(/用短句，先交代判断/).waitFor();
   await proposals.filter({hasText:'先确认交付范围'}).getByRole('button',{name:'确认写入'}).click();

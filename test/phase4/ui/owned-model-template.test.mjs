@@ -123,10 +123,13 @@ test('a service switch discards the key, route choices and any late listing', as
 });
 
 test('restored API models are visible without a request and cancel rejects a late test of another service',async t=>{
-  const f=fixture(t,{protocol:'openai-responses',model:'base',models:{learning:'long'},ready:true,
+  const f=fixture(t,{protocol:'openai-responses',model:'base',models:{learning:'long'},displayNames:{base:'常用模型',long:'学习模型'},ready:true,
     endpoint:'https://api.invalid/v1',fingerprint:'a'.repeat(64),keyConfigured:true});
   assert.match(await f.html(),/已配置.*编辑连接.*默认模型.*定期学习/s);
   assert.deepEqual(f.calls,[]);
+  assert.equal(f.ui.picker(f.ui.fields[0],true).displayLabel,'常用模型');
+  assert.equal(f.ui.picker(f.ui.fields[4],true).displayLabel,'学习模型');
+  assert.equal(f.ui.allowSave.value,false);
   f.ui.openedModel();
   await Vue.nextTick();
   assert.deepEqual(f.calls,[{method:'model.list',params:{endpoint:'https://api.invalid/v1',modelFingerprint:'a'.repeat(64)}}]);

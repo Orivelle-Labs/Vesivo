@@ -138,6 +138,7 @@ pub struct ModelStore {
     db: Mutex<Connection>,
     vault: Arc<dyn Vault>,
     secret_gate: Mutex<()>,
+    catalog_names: Mutex<catalog::NameCache>,
     pub(crate) calls: crate::agent_model::ModelCalls,
     pub(crate) login: crate::model_login::Login,
     pub(crate) refresh_gate: tokio::sync::Mutex<()>,
@@ -218,6 +219,8 @@ impl ModelStore {
                 CREATE TABLE IF NOT EXISTS login_host(id INTEGER PRIMARY KEY CHECK(id=1), host_id TEXT NOT NULL);
                 PRAGMA user_version=6;").map_err(|_|storage())?;
         }
+        tx.execute_batch("CREATE TABLE IF NOT EXISTS model_display_names(model TEXT PRIMARY KEY, name TEXT NOT NULL);")
+            .map_err(|_| storage())?;
         tx.execute(
             "INSERT OR IGNORE INTO model_generation(id,generation) VALUES(1,?)",
             [uuid::Uuid::new_v4().to_string()],
@@ -229,6 +232,7 @@ impl ModelStore {
             db: Mutex::new(db),
             vault,
             secret_gate: Mutex::new(()),
+            catalog_names: Default::default(),
             calls: Default::default(),
             #[cfg(test)]
             codex: Arc::new(crate::codex::CodexRuntime::new(data_dir.clone())),
@@ -320,7 +324,8 @@ impl ModelStore {
         }
         let plan = protocol == "chatgpt";
         let ready = protocol != "codex-cli";
-        Ok(self.saved()?.map(|s|json!({"protocol":protocol,"endpoint":s.endpoint,"model":s.model,"models":models,"keyConfigured":!plan,"keyHint":if plan {None} else {Some("已安全保存")},"ready":ready,"hardOutputTokenLimit":!plan,"requiresReportedUsage":plan,"fingerprint":fingerprint})).unwrap_or(Value::Null))
+        let names = self.display_names()?;
+        Ok(self.saved()?.map(|s|json!({"protocol":protocol,"endpoint":s.endpoint,"model":s.model,"models":models,"displayNames":names,"keyConfigured":!plan,"keyHint":if plan {None} else {Some("已安全保存")},"ready":ready,"hardOutputTokenLimit":!plan,"requiresReportedUsage":plan,"fingerprint":fingerprint})).unwrap_or(Value::Null))
     }
     pub fn internal_metadata(&self) -> NativeResult<Value> {
         let m = self.metadata()?;
@@ -655,13 +660,14 @@ impl ModelStore {
             return Err(NativeError::new("validation", "请检查 API Key。"));
         }
         self.login.clear();
-        self.persist(p, key, None)
+        self.persist(p, key, None, None)
     }
     pub(crate) fn persist(
         &self,
         p: ModelSave,
         key: Option<Zeroizing<Vec<u8>>>,
         expected: Option<&str>,
+        plan_names: Option<catalog::Names>,
     ) -> NativeResult<()> {
         self.cancel_all();
         let _gate = self.secret_gate.lock().unwrap_or_else(|e| e.into_inner());
@@ -716,6 +722,13 @@ impl ModelStore {
             .or_else(|| old.as_ref().map(|s| &s.account))
             .ok_or_else(storage)?
             .clone();
+        let (names, catalog) = self.selected_names(
+            &p,
+            &endpoint,
+            &account,
+            key.as_deref().map(Vec::as_slice),
+            plan_names,
+        )?;
         if let Some(key) = key.as_ref() {
             self.db
                 .lock()
@@ -737,6 +750,7 @@ impl ModelStore {
             .map_err(|_| storage())?;
             tx.execute("INSERT INTO model_config(id,endpoint,model,key_account) VALUES(1,?,?,?) ON CONFLICT(id) DO UPDATE SET endpoint=excluded.endpoint,model=excluded.model,key_account=excluded.key_account",params![endpoint.as_str().trim_end_matches('/'),p.model.trim(),account]).map_err(|_|storage())?;
             Self::save_routes(&tx, &p.models)?;
+            Self::write_names(&tx, &names)?;
             tx.execute(
                 "UPDATE active_model SET protocol=? WHERE id=1",
                 [&p.protocol],
@@ -751,6 +765,11 @@ impl ModelStore {
             tx.commit().map_err(|_| storage())?;
             Ok(())
         })();
+        if result.is_ok() {
+            let mut cache = self.catalog_names.lock().unwrap_or_else(|e| e.into_inner());
+            cache.saved = Some((account.clone(), catalog));
+            cache.draft = None;
+        }
         if result.is_err() {
             if new_account.is_some() {
                 let _ = self.vault.delete(&account);
@@ -788,6 +807,7 @@ impl ModelStore {
         self.delete_unlocked(true)
     }
     fn delete_unlocked(&self, include_pending: bool) -> NativeResult<()> {
+        *self.catalog_names.lock().unwrap_or_else(|e| e.into_inner()) = Default::default();
         #[cfg(test)]
         self.codex.invalidate();
         self.clear_contexts()?;
@@ -841,7 +861,7 @@ impl ModelStore {
                 .execute("DELETE FROM pending_credentials", [])
                 .map_err(|_| storage())?;
         }
-        self.db.lock().unwrap_or_else(|e|e.into_inner()).execute_batch("BEGIN IMMEDIATE; DELETE FROM model_config; DELETE FROM model_routes; DELETE FROM key_protocol; DELETE FROM model_credentials; DELETE FROM codex_config; UPDATE active_model SET protocol='openai-chat-completions' WHERE id=1; COMMIT; VACUUM;").map_err(|_|storage())?;
+        self.db.lock().unwrap_or_else(|e|e.into_inner()).execute_batch("BEGIN IMMEDIATE; DELETE FROM model_config; DELETE FROM model_routes; DELETE FROM model_display_names; DELETE FROM key_protocol; DELETE FROM model_credentials; DELETE FROM codex_config; UPDATE active_model SET protocol='openai-chat-completions' WHERE id=1; COMMIT; VACUUM;").map_err(|_|storage())?;
         Ok(())
     }
     pub fn credential(
@@ -1163,7 +1183,10 @@ pub(crate) mod tests {
         let endpoint = format!("http://{}/v1", listener.local_addr().unwrap());
         let job = std::thread::spawn(move || {
             for (status, data) in [
-                ("200 OK", r#"{"data":[{"id":"vendor/a:1"},{"id":"b"}]}"#),
+                (
+                    "200 OK",
+                    r#"{"data":[{"id":"vendor/a:1","name":"乙"},{"id":"test-model","display_name":"甲"}]}"#,
+                ),
                 ("404 Not Found", ""),
                 ("401 Unauthorized", "synthetic-error"),
                 ("302 Found", ""),
@@ -1194,6 +1217,18 @@ pub(crate) mod tests {
         store.save(config(&endpoint, Some("fake-key"))).unwrap();
         let fp = store.fingerprint().unwrap().unwrap();
         let saved = json!({"endpoint":endpoint,"modelFingerprint":fp});
+        assert_eq!(
+            store.metadata().unwrap()["displayNames"],
+            json!({"test-model":"甲"})
+        );
+        let reopened =
+            ModelStore::open_with_vault(&dir.join("native.sqlite"), vault.clone()).unwrap();
+        assert_eq!(
+            reopened.metadata().unwrap()["displayNames"],
+            json!({"test-model":"甲"})
+        );
+        assert_eq!(reopened.fingerprint().unwrap().as_ref(), Some(&fp));
+        drop(reopened);
         // This vault supports interactive access only. A silent refresh must
         // stop before HTTP, leaving all four expected requests unchanged.
         let mut quiet = saved.clone();
@@ -1213,6 +1248,28 @@ pub(crate) mod tests {
         assert!(list(saved).await.is_err());
         assert_eq!(store.fingerprint().unwrap().as_deref(), Some(fp.as_str()));
         job.join().unwrap();
+        let mut next = config(&endpoint, None);
+        next.model = "vendor/a:1".into();
+        store.save(next).unwrap();
+        assert_eq!(
+            store.metadata().unwrap()["displayNames"],
+            json!({"vendor/a:1":"乙"})
+        );
+        assert!(store.remember_saved_names(&fp, Default::default()).is_err());
+        store.save(config(&endpoint, Some("new-fake-key"))).unwrap();
+        assert_eq!(store.metadata().unwrap()["displayNames"], json!({}));
+        let before = store.fingerprint().unwrap().unwrap();
+        let fresh = [("test-model".to_owned(), "新名称".to_owned())].into();
+        store
+            .remember_saved_names(&before, Arc::new(fresh))
+            .unwrap();
+        assert_eq!(
+            store.metadata().unwrap()["displayNames"],
+            json!({"test-model":"新名称"})
+        );
+        assert_eq!(store.fingerprint().unwrap(), Some(before));
+        store.delete().unwrap();
+        assert!(store.display_names().unwrap().is_empty());
         drop(store);
         std::fs::remove_dir_all(dir).unwrap();
     }

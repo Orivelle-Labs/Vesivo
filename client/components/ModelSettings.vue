@@ -8,7 +8,7 @@ import Icon from './Icon.vue';
 import { useClientStore } from '../stores/client';
 import { dateLabel } from '../agent';
 import { createModelLoginFlow } from '../model-login';
-import { apiAddress, apiModelDraftIdentity, createModelDraftGuard, decodeCatalog, modelDraftIdentity, modelMode, modelStatusLabel, type ModelMode, type ModelOption } from '../model-state';
+import { apiAddress, apiModelDraftIdentity, createModelDraftGuard, decodeCatalog, modelName, savedModelName, modelDraftIdentity, modelMode, modelStatusLabel, type ModelMode, type ModelOption } from '../model-state';
 
 const client = useClientStore();
 const saved = computed(() => client.snapshot?.model ?? null);
@@ -145,9 +145,17 @@ const allowSave = computed(() => {
   if (!client.nativeAvailable || savingModel.value || loading.value || !source.value || !apiModel.value.trim() || loginBlocked.value || loginWaiting.value) return false;
   return showModels.value && !catalogError.value && !needsSelection.value;
 });
-const options = computed(() => catalog.value.map(m=>({
-  value:m.id,label:m.name,detail:m.id!==m.name?m.id:undefined,
-})));
+const lastOptions = shallowRef<{value:string;label:string}[]>([]);
+const options = computed(() => {
+  const names = new Map<string,number>();
+  return catalog.value.map(({id,name})=>{
+    const cached = source.value && 'modelFingerprint' in source.value ? saved.value?.displayNames?.[id] : undefined;
+    const label = modelName(id, name === id ? cached : name);
+    const count = (names.get(label) ?? 0) + 1;
+    names.set(label,count);
+    return {value:id,label:count>1 ? label+'（'+count+'）' : label};
+  });
+});
 const overrideOptions = computed(()=>[{value:'',label:'沿用默认模型'},...options.value]);
 const savedModel = (field: Field) => field === 'name' ? saved.value?.model ?? '' : saved.value?.models?.[field] ?? '';
 const changed = computed(() => !editing.value && fields.some(field => selected(field.key) !== savedModel(field.key)));
@@ -156,6 +164,8 @@ function picker(field: typeof fields[number], home = false) {
   const value = behindDialog ? savedModel(field.key) : selected(field.key);
   return {
     id: (home ? 'saved-' : 'model-') + field.key, label: field.label, modelValue: value,
+    displayLabel: behindDialog ? savedModelName(saved.value,value)
+      : lastOptions.value.find(item=>item.value===value)?.label ?? savedModelName(saved.value,value),
     options: behindDialog || !catalog.value.length
       ? (field.key !== 'name' && !value ? [{value:'',label:'沿用默认模型'}] : [])
       : field.key === 'name' ? options.value : overrideOptions.value,
@@ -176,6 +186,7 @@ function openedModel() {
 }
 function resetCatalog() {
   listGuard.invalidate();
+  lastOptions.value=[];
   catalog.value=[]; catalogId.value=''; loading.value=false; catalogError.value=''; saveError.value='';
 }
 async function refreshModels() {
@@ -183,7 +194,9 @@ async function refreshModels() {
   if (!params || !client.nativeAvailable || loading.value || savingModel.value) return;
   const plan = mode.value === 'chatgpt';
   if (usingSavedApi.value && !editing.value) client.rememberApiCatalog(null);
+  const previousOptions = options.value.length ? options.value : lastOptions.value;
   resetCatalog();
+  lastOptions.value = previousOptions;
   const generation = listGuard.begin(), current = () => listGuard.accepts(generation);
   loading.value = true;
   try {
@@ -475,7 +488,7 @@ async function confirmDialog() {
       <div class="inside">
         <p>{{ dialog === 'test' ? testDescription : '删除模型配置和本机模型凭据，保留任务与操作记录。' }}</p>
         <template v-if="dialog === 'test'">
-          <div class="summary"><b>{{ saved?.model }}</b><span>{{ apiConfig?.endpoint ?? 'ChatGPT' }}</span></div>
+          <div class="summary"><b>{{ savedModelName(saved) }}</b><span>{{ apiConfig?.endpoint ?? 'ChatGPT' }}</span></div>
           <label class="agree"><input v-model="testConsent" type="checkbox">{{ planConfig ? '同意测试一次，可能消耗套餐额度。' : '同意测试一次，并承担可能产生的 API 费用。' }}</label>
         </template>
       </div>

@@ -27,7 +27,7 @@
 #vesivo-ui .vs-settings .state i {width:6px;height:6px;background:var(--mint);border-radius:50%}
 #vesivo-ui .vs-settings .hero p {display:flex;align-items:center;margin-top:7px;font-size:13.5px;white-space:nowrap}
 #vesivo-ui .vs-settings .hero p span {min-width:0;overflow:hidden;text-overflow:ellipsis}
-#vesivo-ui .vs-settings :is(.sep,.catalog i,.paths i) {height:12px;display:inline-block;width:1px;background:var(--border);margin:0 12px;flex:none}
+#vesivo-ui .vs-settings :is(.sep,.catalog i) {height:12px;display:inline-block;width:1px;background:var(--border);margin:0 12px;flex:none}
 #vesivo-ui .vs-settings .btn.square {width:36px;padding:0}
 #vesivo-ui .vs-settings .btn.square .ic {width:19px;height:19px}
 #vesivo-ui .vs-settings .btn.square[aria-expanded=true] {color:var(--blue);border-color:var(--focus)}
@@ -80,10 +80,6 @@
 #vesivo-ui .vs-settings .number+.number:before {content:'';position:absolute;left:0;top:13%;height:74%;border-left:var(--rule)}
 #vesivo-ui .vs-settings .number strong {font-size:min(24px,23cqw);line-height:1.35;letter-spacing:-.55px;font-weight:590}
 #vesivo-ui .vs-settings .number span {color:var(--muted);font-size:12.5px;white-space:nowrap}
-#vesivo-ui .vs-settings .paths {justify-content:center;border-top:var(--rule);gap:4px}
-#vesivo-ui .vs-settings .paths i {margin:0 7%}
-#vesivo-ui .vs-settings .paths .text {gap:7px;margin:0}
-#vesivo-ui .vs-settings .paths .text .ic {width:16px;height:16px}
 
 /* Software updates */
 #vesivo-ui .vs-updates {margin-top:var(--gap);padding:0 var(--slot);scroll-margin-block:22px}

@@ -1,19 +1,16 @@
 <script setup lang="ts">
 import ChoiceMenu from '../components/ChoiceMenu.vue';
 import { computed, ref, watch } from 'vue';
-import { RouterLink } from 'vue-router';
 import type { Appearance } from '../../shared/ipc';
 import Icon from '../components/Icon.vue';
 import Toggle from '../components/Toggle.vue';
 import Modal from '../components/Modal.vue';
-import OperationsDialog from '../components/OperationsDialog.vue';
 import ModelSettings from '../components/ModelSettings.vue';
 import UpdatePanel from '../components/UpdatePanel.vue';
 import { useClientStore } from '../stores/client';
 
 const client = useClientStore();
 const eraseAcknowledged = ref(false);
-const operationsOpen = ref(false);
 const dialog = ref<'manage' | 'delete-bodies' | 'clear-config' | 'erase-all' | null>(null);
 watch(() => client.snapshot?.connection.accountAlias, () => { dialog.value = null; });
 const counts = [
@@ -70,8 +67,8 @@ async function confirm() {
             @update:model-value="saveAppearance" />
         </div>
         <div class="pref">
-          <span class="name"><Icon name="tag"/>默认显示代回复标识</span>
-          <Toggle :model-value="client.snapshot?.preferences.defaultMarker ?? false" label="默认显示代回复标识"
+          <span class="name"><Icon name="tag"/>显示代回复标识</span>
+          <Toggle :model-value="client.snapshot?.preferences.defaultMarker ?? false" label="显示代回复标识"
             :disabled="!client.snapshot || client.busy"
             @update:model-value="client.call('preferences.save', { appearance: client.snapshot?.preferences.appearance ?? 'system', defaultMarker: $event })"/>
         </div>
@@ -86,15 +83,10 @@ async function confirm() {
             <strong :title="client.snapshot?.data[key]?.toLocaleString('zh-CN')">{{ countLabel(client.snapshot?.data[key]) }}</strong><span>{{ label }}</span>
           </div>
         </div>
-        <div class="pref paths">
-          <RouterLink to="/conversations" class="text"><Icon name="messages"/>查看消息</RouterLink><i/>
-          <button class="text" :disabled="!client.snapshot" @click="operationsOpen = true"><Icon name="note"/>消息发送记录</button>
-        </div>
       </section>
     </div>
     <UpdatePanel />
   </div>
-  <OperationsDialog :open="operationsOpen" @update:open="operationsOpen = $event" />
   <Modal surface :open="dialog !== null" :title="dialogInfo.title" @update:open="closeDialog">
     <div class="settings-dialog data-dialog">
       <header class="dlg-title">
