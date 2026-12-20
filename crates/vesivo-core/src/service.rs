@@ -1,0 +1,184 @@
+use super::*;
+use std::collections::{HashMap, HashSet};
+impl Service {
+    pub(crate) fn now(&self) -> i64 {
+        self.host.now()
+    }
+    pub(crate) fn id(&self) -> String {
+        self.host.id()
+    }
+    pub(crate) fn cancelled(&self) -> bool {
+        self.stopping || self.host.cancelled()
+    }
+    pub(crate) fn stop(&mut self) {
+        self.inbox_cancel();
+        self.epoch = self.epoch.wrapping_add(1);
+        self.agent_stop();
+        self.interrupt_connection();
+        self.ephemeral = V::Null;
+    }
+    pub(crate) fn changed(&self) -> Result<()> {
+        self.atomic(|| {
+            self.set("connection", &self.connection)?;
+            self.bump()
+        })?;
+        if !self.initializing {
+            self.host
+                .emit(json!({"event":"state","snapshot":self.snapshot()?}));
+        }
+        Ok(())
+    }
+    pub(crate) fn task_usage(&self, task: &mut V) -> Result<()> {
+        let count:i64=self.db.query_row("SELECT COALESCE(SUM(reserved_tokens),0) FROM agent_calls WHERE task_id=? AND (status<>'completed' OR (usage_json IS NOT NULL AND json_extract(usage_json,'$.known')=0))",[s(&task["taskId"])],|r|r.get(0))?;
+        task["usage"]["unknownTokenReservations"] =
+            json!(count.max(n(&task["usage"]["unknownTokenReservations"])));
+        Ok(())
+    }
+    pub fn snapshot(&self) -> Result<V> {
+        let account = self.active_key()?;
+        let mut agent = self.agent_snapshot()?;
+        if let Some(policies) = agent["policies"].as_array_mut() {
+            for p in policies {
+                p["usage"]["unknownTokenReservations"] = json!(n(&p["reservedTokens"]))
+            }
+        }
+        if let Some(tasks) = agent["tasks"].as_array_mut() {
+            for t in tasks {
+                self.task_usage(t)?
+            }
+        }
+        let mut chats = self.chats()?;
+        let grants = self.grants()?;
+        let verified = self.verified_connection();
+        if verified && !account.is_empty() {
+            self.activity_previews(&mut chats)?;
+        }
+        let policies: HashMap<_, _> = items(&agent["policies"])
+            .iter()
+            .map(|p| (s(&p["chatId"]), p))
+            .collect();
+        for c in &mut chats {
+            c["takenOver"] = json!(
+                policies
+                    .get(s(&c["chatId"]))
+                    .is_some_and(|p| yes(&p["takenOver"]))
+            )
+        }
+        let now = self.now();
+        let mut available = HashSet::new();
+        for g in &grants {
+            if g["decision"] != "allowed" || inbox::read_deadline(g) <= now {
+                continue;
+            }
+            let members: HashSet<_> = items(&g["chatIds"]).iter().map(s).collect();
+            for u in items(&g["usage"]) {
+                if members.contains(s(&u["chatId"]))
+                    && inbox::has_read_window(g, n(&u["windowsUsed"]))
+                {
+                    available.insert((s(&g["grantId"]), s(&u["chatId"])));
+                }
+            }
+        }
+        let scopes = items(&self.connection["scopeGranted"]);
+        let mut autonomous = false;
+        let mut send = false;
+        let mut calendar = false;
+        if yes(&agent["enabled"])
+            && agent["status"] != "paused"
+            && !self.paused
+            && !self.maintenance
+            && !self.stopping
+            && !self.sleeping
+            && verified
+            && model_ready(&self.model)
+        {
+            for c in &chats {
+                let Some(p) = policies.get(s(&c["chatId"])) else {
+                    continue;
+                };
+                if !yes(&p["enabled"])
+                    || yes(&p["readBlocked"])
+                    || yes(&p["revoked"])
+                    || yes(&p["takenOver"])
+                    || deadline(p) <= now
+                    || !yes(&p["modelConsent"])
+                    || p["modelFingerprint"] != self.model["fingerprint"]
+                    || !yes(&c["selected"])
+                    || yes(&c["paused"])
+                    || !yes(&c["selectable"])
+                    || c["decision"] != "allowed"
+                    || (!c["expiresAtMs"].is_null() && n(&c["expiresAtMs"]) <= now)
+                    || c["permissionRevision"] != p["chatRevision"]
+                    || !available.contains(&(s(&p["readGrantId"]), s(&c["chatId"])))
+                {
+                    continue;
+                }
+                autonomous = true;
+                calendar |= items(&p["actions"]).iter().any(|a| a == "calendar_create")
+                    && scopes.iter().any(|v| {
+                        matches!(s(v), "calendar:calendar.event:create" | "calendar:calendar")
+                    });
+                let automatic = agent["replySettings"]["delivery"] == "auto"
+                    && items(&p["actions"]).iter().any(|a| a == "reply")
+                    && agent::includes_chat(s(&agent["replySettings"]["scope"]), c);
+                send |= scopes.iter().any(|v| v == "im:message.send_as_user")
+                    && (automatic
+                        || items(&agent["approvals"]).iter().any(|a| {
+                            a["toolName"] == "messages_reply"
+                                && a["policyId"] == p["policyId"]
+                                && a["policyVersion"] == p["version"]
+                                && a["status"] == "approved"
+                                && !s(&a["turn"]).is_empty()
+                                && !s(&a["callId"]).is_empty()
+                                && n(&a["expiresAtMs"]) > now
+                        }));
+            }
+        }
+        let mut runtime = json!({"status":if self.sleeping{"sleeping"}else if self.paused{"paused"}else if agent["status"]=="running"{"running"}else if self.reading(){"reading"}else{"idle"},
+            "paused":self.paused,"sleeping":self.sleeping,"activeReads":usize::from(self.reading()),"engine":"rust","cliVersion":"1.0.100","externalProfile":self.external_profile});
+        let view = self.inbox_view(&grants)?;
+        if !view.is_null() {
+            runtime["inbox"] = view;
+        }
+        let mut data = self.data_counts()?;
+        for (name, sql) in [
+            (
+                "taskCount",
+                "SELECT count(*) FROM agent_tasks WHERE account_key=?",
+            ),
+            (
+                "memoryCount",
+                "SELECT count(*) FROM agent_memories WHERE account_key=? AND deleted=0",
+            ),
+            (
+                "proposalCount",
+                "SELECT count(*) FROM agent_memory_proposals WHERE account_key=? AND coalesce(json_extract(memory_json,'$.disabled'),0)=0",
+            ),
+        ] {
+            data[name] = json!(if account.is_empty() {
+                0
+            } else {
+                self.db.query_row(sql, [&account], |r| r.get::<_, i64>(0))?
+            });
+        }
+        data["workCount"] = json!(n(&agent["workCount"]));
+        Ok(
+            json!({"schemaVersion":2,"revision":self.revision()?,"phase":3,"autonomousEnabled":autonomous,"writesEnabled":send||calendar,
+            "runtime":runtime,"connection":self.connection_view(send),"chats":chats,"readGrants":grants,"preferences":self.preferences,"data":data,"model":null,"agent":agent}),
+        )
+    }
+    pub fn tick(&mut self) -> Result<()> {
+        if self.sleeping || self.maintenance || self.cancelled() || !self.startup_handled {
+            return Ok(());
+        }
+        self.connection_tick()?;
+        if self.paused || !self.verified_connection() || self.cancelled() {
+            return Ok(());
+        }
+        self.inbox_tick()?;
+        if !self.cancelled() {
+            self.agent_tick()?;
+        }
+        Ok(())
+    }
+}

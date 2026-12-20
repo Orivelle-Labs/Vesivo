@@ -25,7 +25,7 @@ function fixture(t) {
   const tar = spawnSync('/usr/bin/tar', ['-czf', archive, '-C', dirname(directory), crateName]); assert.equal(tar.status, 0);
   const checksum = sha256(readFileSync(archive));
   put('src-tauri/Cargo.toml', '[package]\nname="fixture-client"\nversion="1.0.0"\n');
-  put('src-tauri/Cargo.lock', `version = 4\n\n[[package]]\nname = "fixture-crate"\nversion = "1.0.0"\nsource = "${source}"\nchecksum = "${checksum}"\n`);
+  put('Cargo.lock', `version = 4\n\n[[package]]\nname = "fixture-crate"\nversion = "1.0.0"\nsource = "${source}"\nchecksum = "${checksum}"\n`);
   const ownId = 'fixture-owned-root', crateId = source + '#fixture-crate@1.0.0';
   const metadata = { packages: [{ id: ownId, manifest_path: join(root, 'src-tauri/Cargo.toml'), source: null }, { id: crateId, name: 'fixture-crate', version: '1.0.0', source, license: 'MIT', authors: [], repository: null, manifest_path: join(directory, 'Cargo.toml') }], workspace_members: [ownId], resolve: { nodes: [{ id: ownId, deps: [{ pkg: crateId }] }, { id: crateId, deps: [] }] } };
   const cargo = { name: 'fixture-crate', version: '1.0.0', source, checksum, declaredLicense: 'MIT', authors: [], repository: null, upstream: null, files: [{ origin: 'package', path: 'LICENSE', sha256: sha256(cargoLicense) }] };

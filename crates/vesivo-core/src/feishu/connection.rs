@@ -1,0 +1,707 @@
+use super::*;
+fn initial(profile: &str) -> V {
+    json!({"profile":PROFILE,"profileInstance":profile,"independentStorageAccepted":false,"pendingIndependentConfirmation":true,"assetState":"verified","configState":"missing","oauthState":"disconnected","identityState":"unverified","sessionId":null,"attemptId":null,"displayName":null,"accountAlias":null,"scopeGranted":[],"scopeMissing":[],"refresh":{"issued":false,"expiresAt":null,"status":"not_verified"},"readReady":false,"sendAvailable":false,"reason":null,"canOpenBrowser":false,"sharedStorageAccepted":false})
+}
+fn problem(r: &V) -> (&'static str, String) {
+    let subtype = s(&r["subtype"]);
+    let k = r["kind"].as_str().unwrap_or("auth");
+    if r["reason"] == "owner_declined" {
+        return (
+            "declined_by_owner",
+            "本人未批准本次连接，不会自动重新发起。".into(),
+        );
+    }
+    if subtype.starts_with("dpop_") {
+        return ("needs_authorization","Vesivo 独立连接的 DPoP 软件密钥或请求绑定未就绪，已停止。请本人核对当前独立连接；不会改用 Bearer 或自动重新生成、重试。".into());
+    }
+    if subtype == "challenge_required" {
+        return ("security_confirmation_required","飞书要求本人完成安全确认。请在官方客户端或授权页面完成后恢复连接；已有配置和数据仍保留。".into());
+    }
+    let state = match k {
+        "network" => "network_error",
+        "expired" => "expired",
+        "permission" => "capability_limited",
+        _ => "needs_authorization",
+    };
+    let reason = if matches!(
+        subtype,
+        "missing_scope" | "token_scope_insufficient" | "app_scope_not_applied"
+    ) {
+        "此项访问能力尚未获准，请核对平台授权范围；已获准能力和本机数据仍保留。".to_owned()
+    } else if subtype == "token_expired" || k == "expired" {
+        "本人登录或本次授权已失效，请重新授权。已保存数据和原范围仍保留。".to_owned()
+    } else if k == "permission" {
+        "当前访问能力受限，请核对平台授权或安全要求；已有配置和数据仍保留。".to_owned()
+    } else {
+        safe_error(k).message
+    };
+    (state, reason)
+}
+fn binding(data: &V, instance: &str) -> V {
+    json!({"platform":"feishu","tenantId":data["tenantId"],"appId":data["appId"],"userOpenId":data["userOpenId"],"configInstance":instance})
+}
+fn tool_permissions(granted: &V) -> V {
+    json!(
+        READ_SCOPES
+            .iter()
+            .filter(|scope| !contains(granted, scope))
+            .collect::<Vec<_>>()
+    )
+}
+
+impl Service {
+    pub(crate) fn connection_init(&mut self) -> Result<()> {
+        if self.connection.is_null() {
+            self.connection = initial(&self.profile_instance);
+        }
+        if !self.connection.is_object() {
+            return Err(safe_error("storage"));
+        }
+        if self.connection.get("profile").is_none() {
+            self.set("legacySharedConnection", &self.connection)?;
+            self.set("legacySharedConfigInstance", &json!(self.config_instance))?;
+            self.migrating_profile = true;
+            self.set("paused", &json!(true))?;
+            self.connection = initial(&self.profile_instance);
+            self.connection["profile"] = json!("reconnect-required");
+            self.connection["reason"] = json!(
+                "原共享连接仅作为历史保留。请为 Vesivo 重新本人连接；不会读取或迁入旧配置、凭据，也不会重试旧准备。"
+            );
+        } else if !matches!(
+            s(&self.connection["profile"]),
+            PROFILE | "reconnect-required"
+        ) {
+            return fail("unsupported", "该连接来自不支持的独立运行版本。");
+        }
+        let c = &mut self.connection;
+        c["profileInstance"] = json!(self.profile_instance);
+        c["sharedStorageAccepted"] = json!(false);
+        c["canOpenBrowser"] = json!(false);
+        if matches!(s(&c["oauthState"]), "waiting_browser" | "polling") {
+            c["oauthState"] = json!("needs_authorization");
+            c["reason"] = json!("上次确认已中断。请先恢复已有登录，核对结果后再决定是否重新授权。");
+        }
+        if c["configState"] == "preparing" {
+            c["configState"] = json!("recovery_required");
+            c["reason"] = json!("上次连接准备结果未知，请先恢复现有结果，不能重复创建。");
+        }
+        if matches!(s(&c["identityState"]), "verified" | "restoring") {
+            c["identityState"] = json!("unverified");
+            c["reason"] = json!("已有连接记录，恢复后核对本人身份。");
+        }
+        Ok(())
+    }
+    pub(crate) fn connection_view(&self, send_available: bool) -> V {
+        // Keep extensions in the record, never expose private attempts, tokens
+        // or unrecognized fields to the UI.
+        let mut c = json!({});
+        for k in [
+            "profile",
+            "independentStorageAccepted",
+            "assetState",
+            "configState",
+            "oauthState",
+            "identityState",
+            "sessionId",
+            "attemptId",
+            "displayName",
+            "accountAlias",
+            "scopeGranted",
+            "scopeMissing",
+            "reason",
+            "sharedStorageAccepted",
+        ] {
+            c[k] = self.connection[k].clone();
+        }
+        let mut r = json!({});
+        for k in [
+            "issued",
+            "expiresAt",
+            "status",
+            "accessExpiresAt",
+            "tokenType",
+            "dpopKeyStatus",
+            "dpopKeyProvider",
+            "dpopKeySecurityLevel",
+        ] {
+            if let Some(x) = self.connection["refresh"].get(k) {
+                r[k] = x.clone();
+            }
+        }
+        c["refresh"] = r;
+        c["canOpenBrowser"] = json!(self.can_open());
+        c["sendAvailable"] = json!(send_available);
+        if c["configState"] == "ready"
+            && c["oauthState"] == "needs_authorization"
+            && c["reason"] == safe_error("auth").message
+        {
+            c["reason"] = json!("未找到有效登录，请授权飞书账号。");
+        }
+        let granted = &c["scopeGranted"];
+        c["readReady"] = json!(
+            self.verified_connection()
+                && contains(granted, READ_SCOPES[0])
+                && contains(granted, READ_SCOPES[1])
+                && READ_SCOPES[2..]
+                    .iter()
+                    .any(|scope| contains(granted, scope))
+        );
+        c
+    }
+    fn can_open(&self) -> bool {
+        n(&self.ephemeral["expiresAtMs"]) > self.now()
+            && official_url(s(&self.ephemeral["url"])).is_some()
+    }
+    pub(crate) fn interrupt_connection(&mut self) {
+        self.feishu.job = None;
+        self.ephemeral = V::Null;
+        let c = &mut self.connection;
+        if c["identityState"] == "restoring" {
+            c["identityState"] = json!("unverified");
+        }
+        if matches!(
+            s(&c["configState"]),
+            "preparing" | "remote_created_local_pending"
+        ) {
+            c["configState"] = json!("recovery_required");
+        }
+        if matches!(s(&c["oauthState"]), "waiting_browser" | "polling") {
+            c["oauthState"] = json!("cancelled");
+        }
+    }
+    pub(crate) fn connection_busy(&self) -> bool {
+        self.feishu.job.is_some() || !self.ephemeral.is_null()
+    }
+    pub(super) fn schedule_connection(&mut self, due: i64, action: Action) {
+        self.feishu.job = Some(Job {
+            epoch: self.epoch,
+            session: s(&self.connection["sessionId"]).to_owned(),
+            due,
+            action,
+        });
+    }
+    pub(super) fn start_session(&mut self) -> Result<()> {
+        self.stop();
+        self.connection["sessionId"] = json!(self.id());
+        self.connection["identityState"] = json!("unverified");
+        self.connection["oauthState"] = json!("polling");
+        self.changed()
+    }
+    fn restore_startup(&mut self) -> Result<()> {
+        if self.startup_handled {
+            return Ok(());
+        }
+        self.startup_handled = true;
+        let c = &self.connection;
+        if self.connection_busy()
+            || self.sleeping
+            || !self.independent_ready()
+            || c["assetState"] != "verified"
+            || c["configState"] != "ready"
+            || c["identityState"] != "unverified"
+            || !matches!(
+                s(&c["oauthState"]),
+                "complete" | "partial" | "network_error"
+            )
+            || self.active_key()?.is_empty()
+            || self.binding()?.is_null()
+            || !c["pendingBinding"].is_null()
+            || yes(&c["pendingIndependentConfirmation"])
+            || c.get("savedConfigurationAuthorization").is_some()
+            || !secure_dpop(&c["refresh"])
+        {
+            return Ok(());
+        }
+        if !self.has_config()? {
+            self.connection["oauthState"] = json!("needs_authorization");
+            self.connection["reason"] = json!("本机飞书配置缺失，请重新连接。");
+            return self.changed();
+        }
+        self.connection["sessionId"] = json!(self.id());
+        self.connection["identityState"] = json!("restoring");
+        self.connection["reason"] = V::Null;
+        self.changed()?;
+        self.schedule_connection(self.now(), Action::Restore);
+        Ok(())
+    }
+    fn start_connection(&mut self, mode: &str) -> Result<()> {
+        if !matches!(mode, "create" | "restore") {
+            return fail("validation", "请选择新连接或恢复。");
+        }
+        self.require_owned()?;
+        if !self.independent_ready() {
+            return fail("permission", "请先阅读并同意 Vesivo 独立存储说明。");
+        }
+        if self.feishu.job.is_some() {
+            return fail("conflict", "当前连接仍在进行。");
+        }
+        let recovery = matches!(
+            s(&self.connection["configState"]),
+            "preparing" | "remote_created_local_pending" | "recovery_required"
+        );
+        let saved = self.saved_auth();
+        if (saved || recovery)
+            && (self.connection["creationStarted"] != true || !uuid(&self.connection["attemptId"]))
+        {
+            return fail(
+                "unknown",
+                "当前准备记录无法确认，已有配置与恢复材料保留，不开始新的准备或授权。",
+            );
+        }
+        if mode == "create" && recovery && !saved {
+            return fail(
+                "permission",
+                "本次准备尚未恢复，请先核对已有结果，不重新创建或重置配置。",
+            );
+        }
+        let config = self.has_config()?;
+        self.start_session()?;
+        if mode == "restore" && (saved || recovery && config) {
+            return self.inspect_preparation(true, None);
+        }
+        if mode == "restore" && (self.connection["attemptId"].is_null() || config) {
+            // A user-initiated restore returns the verified identity in its
+            // reply. Only startup and browser flows report a pending job.
+            return self.restore_identity(false);
+        } else if !saved && !config {
+            let recovering = self.connection["creationStarted"] == true
+                && !self.connection["attemptId"].is_null();
+            self.connection["configState"] = json!("preparing");
+            if self.connection["attemptId"].is_null() {
+                self.connection["attemptId"] = json!(self.id());
+            }
+            self.connection["creationStarted"] = json!(true);
+            self.changed()?;
+            self.schedule_connection(self.now(), Action::Provision { recovering });
+        } else {
+            self.schedule_connection(
+                self.now(),
+                Action::Begin {
+                    scopes: READ_SCOPES.iter().map(|x| x.to_string()).collect(),
+                },
+            );
+        }
+        Ok(())
+    }
+    pub(crate) fn connection_handle(&mut self, method: &str, p: &V) -> Result<V> {
+        match method {
+            "runtime.startup" => self.restore_startup()?,
+            "connection.prepare" => {
+                self.require_owned()?;
+                if p["acceptIndependentStorage"] != true {
+                    return fail("permission", "连接需要本人同意 Vesivo 独立保存配置与登录。");
+                }
+                let probe = self
+                    .feishu_root()
+                    .join("config")
+                    .join(format!(".write-probe-{}", self.id()));
+                fs::OpenOptions::new()
+                    .mode(0o600)
+                    .write(true)
+                    .create_new(true)
+                    .open(&probe)?;
+                fs::remove_file(&probe)?;
+                self.connection["profile"] = json!(PROFILE);
+                self.connection["independentStorageAccepted"] = json!(true);
+                self.connection["sharedStorageAccepted"] = json!(false);
+                if self.has_config()?
+                    && !matches!(
+                        s(&self.connection["configState"]),
+                        "preparing" | "remote_created_local_pending" | "recovery_required"
+                    )
+                {
+                    self.connection["configState"] = json!("ready");
+                }
+                self.connection["reason"] = V::Null;
+                self.changed()?;
+            }
+            "connection.start" => self.start_connection(s(&p["mode"]))?,
+            "connection.openBrowser" => {
+                if !self.can_open() {
+                    return fail("auth", "当前浏览器确认已过期，请先恢复已有结果。");
+                }
+                let snapshot = self.snapshot()?;
+                self.host.emit(json!({"event":"state","snapshot":snapshot}));
+                return Ok(
+                    json!({"snapshot":snapshot,"effect":{"openOfficialUrl":self.ephemeral["url"]}}),
+                );
+            }
+            "connection.authorizeTools" => {
+                self.require_identity()?;
+                let scopes = tool_scopes(&self.connection["scopeGranted"], &p["capabilities"]);
+                if p["confirm"] != true || scopes.is_err() {
+                    return fail("validation", "请选择明确的工具能力并确认申请范围。");
+                }
+                if self.feishu.job.is_some() {
+                    return fail("conflict", "当前连接确认仍在进行。");
+                }
+                self.start_session()?;
+                self.schedule_connection(self.now(), Action::Begin { scopes: scopes? });
+            }
+            "connection.complete" => {
+                if self.feishu.job.is_some() {
+                    return fail("conflict", "正在等待当前连接结果。");
+                }
+                if self.connection["configState"] != "ready"
+                    || self.connection["oauthState"] != "waiting_browser"
+                {
+                    return fail("conflict", "当前没有待核对的飞书授权。");
+                }
+                if s(&self.ephemeral["deviceCode"]).is_empty()
+                    || n(&self.ephemeral["expiresAtMs"]) <= self.now()
+                {
+                    self.connection["oauthState"] = json!("expired");
+                    self.ephemeral = V::Null;
+                    self.changed()?;
+                    return fail("auth", "当前授权已过期，请先恢复已保存的登录。");
+                }
+                self.connection["oauthState"] = json!("polling");
+                self.changed()?;
+                self.schedule_connection(self.now(), Action::Complete);
+            }
+            "connection.confirmIdentity" => {
+                let b = self.connection["pendingBinding"].clone();
+                if b.is_null()
+                    || self.connection["identityState"] != "awaiting_confirmation"
+                    || !self.independent_ready()
+                    || !secure_dpop(&self.connection["refresh"])
+                    || b["configInstance"] != self.config_instance
+                {
+                    return fail("auth", "没有待确认的本人身份。");
+                }
+                let key = binding_key(&b)?;
+                self.stop();
+                self.db.execute(
+                    "INSERT OR IGNORE INTO accounts VALUES (?,?)",
+                    params![&key, b.to_string()],
+                )?;
+                self.ensure_store(&key)?;
+                self.set("activeKey", &json!(key))?;
+                remove(&mut self.connection, "pendingBinding");
+                remove(&mut self.connection, "pendingIndependentConfirmation");
+                self.connection["identityState"] = json!("verified");
+                self.connection["accountAlias"] = json!(format!("account-{}", &key[..12]));
+                self.connection["reason"] = V::Null;
+                self.changed()?;
+            }
+            "connection.cancel" => {
+                self.stop();
+                self.connection["oauthState"] = json!("cancelled");
+                self.connection["canOpenBrowser"] = json!(false);
+                self.connection["identityState"] = json!("unverified");
+                remove(&mut self.connection, "pendingBinding");
+                self.connection["reason"] = json!("已停止本次引导。取消不会撤销飞书服务端授权。");
+                self.changed()?;
+            }
+            "connection.disconnect" => {
+                self.stop();
+                self.revoke_all(None)?;
+                self.agent_clear(false)?;
+                self.paused = true;
+                self.set("paused", &json!(true))?;
+                self.connection["identityState"] = json!("unverified");
+                self.connection["oauthState"] = json!("disconnected");
+                remove(&mut self.connection, "pendingBinding");
+                self.connection["reason"] =
+                    json!("本地连接已暂停，数据保留；未执行平台退出或撤权。");
+                self.changed()?;
+            }
+            "connection.archivePreparation" => self.archive_preparation(p)?,
+            "documents.resolveWiki" => return self.resolve_wiki(p),
+            _ => return Err(safe_error("unsupported")),
+        }
+        Ok(V::Null)
+    }
+
+    pub(crate) fn connection_tick(&mut self) -> Result<()> {
+        if self.feishu.job.as_ref().is_none_or(|j| j.due > self.now())
+            || self.sleeping
+            || self.cancelled()
+            || self.maintenance
+        {
+            return Ok(());
+        }
+        let job = self.feishu.job.take().unwrap();
+        if self.epoch != job.epoch || self.connection["sessionId"] != job.session {
+            return Ok(());
+        }
+        let result = match job.action {
+            Action::Restore => self.restore_identity(true),
+            Action::Provision { recovering } => self.provision(recovering),
+            Action::Poll(p) => self.poll_registration(p),
+            Action::Begin { scopes } => self.begin_authorization(scopes),
+            Action::Complete => self.complete_authorization(),
+            Action::Waiting { saved, poll } => self.await_authorization(saved, poll),
+        };
+        if let Err(e) = result {
+            if self.epoch != job.epoch || self.connection["sessionId"] != job.session {
+                return Ok(());
+            }
+            if self.cancelled() {
+                self.interrupt_connection();
+                return self.changed();
+            }
+            if self.saved_auth() && self.connection["configState"] == "recovery_required" {
+                return Ok(());
+            }
+            self.login_failure(&denied(&e.kind))?;
+        }
+        Ok(())
+    }
+    pub(super) fn login_failure(&mut self, r: &V) -> Result<()> {
+        self.ephemeral = V::Null;
+        self.feishu.job = None;
+        let (state, mut reason) = problem(r);
+        let c = &mut self.connection;
+        if c["identityState"] == "restoring" {
+            c["identityState"] = json!("unverified");
+        }
+        if c["configState"] != "ready" && yes(&c["creationStarted"]) {
+            c["configState"] = json!("recovery_required");
+            reason.push_str(" 已保留同一准备记录，请先恢复已有结果。");
+        }
+        c["oauthState"] = json!(state);
+        c["reason"] = json!(reason);
+        if r["missingScopes"].is_array() {
+            c["scopeMissing"] = r["missingScopes"].clone();
+        }
+        self.changed()
+    }
+    fn restore_identity(&mut self, startup: bool) -> Result<()> {
+        if self.require_dpop(startup)? {
+            self.bind_identity(startup, None)?;
+        }
+        Ok(())
+    }
+    pub(super) fn begin_authorization(&mut self, scopes: Vec<String>) -> Result<()> {
+        let saved = self.saved_auth();
+        if saved {
+            self.inspect_preparation(false, None)?
+        }
+        if !self.require_dpop(false)? {
+            return Ok(());
+        }
+        if saved {
+            self.inspect_preparation(false, None)?
+        }
+        self.connection["configState"] = json!("ready");
+        let login = self.cli("beginLogin", &json!({"scopes":scopes}))?;
+        self.running_connection()?;
+        if login["ok"] != true {
+            return self.login_failure(&login);
+        }
+        if login["type"] == "pending" {
+            if official_url(s(&login["url"])).is_none()
+                || !(1..=3600).contains(&n(&login["expiresIn"]))
+                || s(&login["deviceCode"]).is_empty()
+            {
+                return self.login_failure(&denied("protocol"));
+            }
+            self.ephemeral = json!({"deviceCode":login["deviceCode"],"url":login["url"],"expiresAtMs":self.now()+n(&login["expiresIn"])*1000});
+            self.connection["oauthState"] = json!("waiting_browser");
+            self.connection["reason"] = V::Null;
+            self.changed()
+        } else {
+            self.apply_login(&login)
+        }
+    }
+    fn complete_authorization(&mut self) -> Result<()> {
+        let saved = self.saved_auth();
+        if saved {
+            self.inspect_preparation(false, None)?
+        }
+        if !self.require_dpop(false)? {
+            return Ok(());
+        }
+        if saved {
+            self.inspect_preparation(false, None)?
+        }
+        self.running_connection()?;
+        let poll = self.host.wait_login(s(&self.ephemeral["deviceCode"]))?;
+        self.await_authorization(saved, poll)
+    }
+    pub(super) fn await_authorization(&mut self, saved: bool, mut poll: LoginWait) -> Result<()> {
+        self.running_connection()?;
+        let Some(r) = poll()? else {
+            self.schedule_connection(self.now() + 200, Action::Waiting { saved, poll });
+            return Ok(());
+        };
+        self.running_connection()?;
+        if r["ok"] != true {
+            return self.login_failure(&r);
+        }
+        if saved {
+            self.inspect_preparation(false, None)?
+        }
+        self.apply_login(&r)
+    }
+    fn apply_login(&mut self, r: &V) -> Result<()> {
+        if r["type"] != "complete"
+            || !valid_id(&r["userOpenId"], "ou_")
+            || !r["missing"].is_array()
+            || !r["granted"].is_array()
+        {
+            return self.login_failure(&denied("protocol"));
+        }
+        self.ephemeral = V::Null;
+        let c = &mut self.connection;
+        c["oauthState"] = json!(if items(&r["missing"]).is_empty() {
+            "complete"
+        } else {
+            "partial"
+        });
+        c["displayName"] = r["displayName"].clone();
+        c["scopeGranted"] = r["granted"].clone();
+        c["scopeMissing"] = r["missing"].clone();
+        c["refresh"] =
+            json!({"issued":r["refreshIssued"],"expiresAt":r["expiresAt"],"status":"reported"});
+        self.changed()?;
+        self.bind_identity(false, r["userOpenId"].as_str())
+    }
+    fn bind_identity(&mut self, startup: bool, expected: Option<&str>) -> Result<()> {
+        let r = self.identify()?;
+        self.running_connection()?;
+        if r["ok"] != true {
+            self.connection["identityState"] = json!("unverified");
+            return self.login_failure(&r);
+        }
+        let data = &r["data"];
+        if self.saved_auth() {
+            self.inspect_preparation(false, Some(s(&data["appId"])))?;
+        }
+        if !secure_dpop(data) {
+            self.connection["identityState"] = json!("unverified");
+            return self.login_failure(&json!({"kind":"auth","subtype":"dpop_required"}));
+        }
+        let b = binding(data, &self.config_instance);
+        let key = binding_key(&b)?;
+        if expected.is_some_and(|v| v != b["userOpenId"]) {
+            self.stop();
+            self.connection["identityState"] = json!("mismatch");
+            self.connection["reason"] = json!("网页确认与当前本人身份不一致，请重新核对。");
+            return self.changed();
+        }
+        let old = self.active_key()?;
+        {
+            let c = &mut self.connection;
+            c["configState"] = json!("ready");
+            remove(c, "savedConfigurationAuthorization");
+            c["scopeGranted"] = data["scopes"].clone();
+            c["scopeMissing"] = tool_permissions(&c["scopeGranted"]);
+            c["refresh"] = json!({"issued":yes(&data["refreshTokenPresent"]),"expiresAt":data["refreshExpiresAt"],"status":"local_metadata","accessExpiresAt":data["accessExpiresAt"],"tokenType":data["tokenType"],"dpopKeyStatus":data["dpopKeyStatus"],"dpopKeyProvider":data["dpopKeyProvider"],"dpopKeySecurityLevel":data["dpopKeySecurityLevel"]});
+            if data["displayName"].is_string() {
+                c["displayName"] = data["displayName"].clone();
+            } else if old != key && expected.is_none() {
+                c["displayName"] = V::Null;
+            }
+            c["oauthState"] = json!(if items(&c["scopeMissing"]).is_empty() {
+                "complete"
+            } else {
+                "partial"
+            });
+            c["reason"] = V::Null;
+        }
+        if !old.is_empty() && old != key {
+            self.stop();
+            self.revoke_all(None)?;
+            self.paused = true;
+            self.set("paused", &json!(true))?;
+            self.connection["reason"] =
+                json!("检测到不同账号，旧选择和许可已停止。确认后为此账号建立独立范围。");
+        }
+        self.connection["accountAlias"] = json!(format!("account-{}", &key[..12]));
+        if old == key && !yes(&self.connection["pendingIndependentConfirmation"]) {
+            self.connection["identityState"] = json!("verified");
+            remove(&mut self.connection, "pendingBinding");
+        } else {
+            self.connection["identityState"] = json!("awaiting_confirmation");
+            self.connection["pendingBinding"] = b;
+        }
+        self.changed()?;
+        if !startup {
+            let _ = self.finalize_config(s(&data["appId"]));
+        }
+        if self.verified_connection() && !self.cancelled() {
+            self.recheck_inbox()?;
+            self.agent_kick();
+        }
+        Ok(())
+    }
+    pub(crate) fn assert_current_binding(&mut self) -> Result<()> {
+        self.require_identity()?;
+        let expected = self.active_key()?;
+        let r = self.identify()?;
+        self.running_connection()?;
+        if r["ok"] != true {
+            let reason = problem(&r).1;
+            self.connection["reason"] = json!(reason);
+            if kind(&r) == "auth" {
+                self.connection["identityState"] = json!("unverified");
+            }
+            self.changed()?;
+            return fail(kind(&r), reason);
+        }
+        if !secure_dpop(&r["data"]) {
+            self.connection["identityState"] = json!("unverified");
+            self.login_failure(&json!({"kind":"auth","subtype":"dpop_required"}))?;
+            return fail("auth", s(&self.connection["reason"]));
+        }
+        if binding_key(&binding(&r["data"], &self.config_instance))? != expected {
+            self.stop();
+            self.revoke_all(None)?;
+            self.connection["identityState"] = json!("mismatch");
+            self.connection["reason"] = json!("当前账号绑定已改变，旧范围已停止。");
+            self.changed()?;
+            return fail("auth", "账号绑定已改变，请恢复连接并确认本人身份。");
+        }
+        if r["data"]["scopes"] != self.connection["scopeGranted"] {
+            let c = &mut self.connection;
+            c["scopeGranted"] = r["data"]["scopes"].clone();
+            c["scopeMissing"] = tool_permissions(&c["scopeGranted"]);
+            c["oauthState"] = json!(if items(&c["scopeMissing"]).is_empty() {
+                "complete"
+            } else {
+                "partial"
+            });
+            self.changed()?;
+        }
+        Ok(())
+    }
+    pub(crate) fn reset_feishu(&mut self, erase: bool) -> Result<()> {
+        let root = self.feishu_root();
+        for path in [
+            self.root.join("external"),
+            self.root.join("external/v1"),
+            root.clone(),
+        ] {
+            match fs::symlink_metadata(path) {
+                Ok(m) if m.is_dir() && m.uid() == unsafe { libc::geteuid() } => (),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => break,
+                _ => return Err(safe_error("storage")),
+            }
+        }
+        if root.try_exists()? {
+            fs::remove_dir_all(&root)?;
+        }
+        if self.external_profile["state"] == "ready" {
+            for dir in [
+                "home", "cwd", "tmp", "config", "cache", "data", "state", "logs",
+            ] {
+                fs::DirBuilder::new()
+                    .mode(0o700)
+                    .recursive(true)
+                    .create(root.join(dir))?;
+            }
+        }
+        self.profile_instance = self.id();
+        self.set("externalProfileInstance", &json!(self.profile_instance))?;
+        if erase {
+            self.config_instance = self.id();
+            self.set("configInstance", &json!(self.config_instance))?;
+        }
+        self.connection = initial(&self.profile_instance);
+        self.connection["reason"] =
+            json!("Vesivo 自己的飞书登录、配置和本地许可已清除；平台授权未撤销。");
+        Ok(())
+    }
+}

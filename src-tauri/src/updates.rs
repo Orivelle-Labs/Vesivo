@@ -24,8 +24,10 @@ use tokio::sync::watch;
 mod install;
 pub(crate) use install::Activation;
 
-const CHANNEL: &str =
-    "https://github.com/Orivelle-Labs/Vesivo/releases/latest/download/latest.json";
+pub(crate) const BRIDGE_REQUIRED: &str =
+    "请先安装并打开 Vesivo 1.1.0，完成数据接管后再安装当前版本。";
+const BRIDGE_PAGE: &str = "https://github.com/Orivelle-Labs/Vesivo/releases/tag/v1.1.0";
+const RELEASES: &str = "https://api.github.com/repos/Orivelle-Labs/Vesivo/releases";
 const ASSETS: &str = "/Orivelle-Labs/Vesivo/releases/download/";
 const TARGET: &str = "darwin-aarch64";
 const CURRENT: &str = env!("CARGO_PKG_VERSION");
@@ -36,6 +38,49 @@ const BUSY: &str = "仍有活动或配置操作正在进行，请稍后再试。
 const NETWORK: &str = "无法连接更新服务，请稍后重试。";
 const STORAGE: &str = "无法安全保存更新，请检查磁盘空间和应用目录权限。";
 const CANCELLED: &str = "下载已取消。";
+
+// A blocked migration has no worker and cannot use the ordinary update IPC.
+// The renderer can only open the pinned transition release or quit locally.
+#[tauri::command]
+pub(crate) async fn vesivo_transition(
+    app: tauri::AppHandle,
+    window: tauri::WebviewWindow,
+    action: String,
+) -> Result<(), ()> {
+    let state = app.state::<HostState>();
+    if !window
+        .url()
+        .is_ok_and(|url| crate::trusted_product_origin(window.label(), &url))
+        || state.services.is_some()
+        || state.quit.exiting()
+        || !state
+            .boot_error
+            .as_ref()
+            .is_some_and(|err| err.kind == "unsupported" && err.message == BRIDGE_REQUIRED)
+    {
+        return Err(());
+    }
+    match action.as_str() {
+        "open" => tauri::async_runtime::spawn_blocking(|| {
+            std::process::Command::new("/usr/bin/open")
+                .arg(BRIDGE_PAGE)
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .status()
+                .is_ok_and(|s| s.success())
+                .then_some(())
+                .ok_or(())
+        })
+        .await
+        .map_err(|_| ())?,
+        "quit" => {
+            crate::graceful_quit(app.clone());
+            Ok(())
+        }
+        _ => Err(()),
+    }
+}
 
 fn error(message: &'static str) -> NativeError {
     NativeError::new("process", message)
@@ -95,6 +140,7 @@ struct Candidate {
     version: String,
     url: String,
     sig: Signature,
+    advertised: Option<Fingerprint>,
     digest: Option<[u8; 32]>,
 }
 impl Candidate {
@@ -107,12 +153,15 @@ impl Candidate {
         let platform = &doc["platforms"][TARGET];
         let url =
             format!("https://github.com{ASSETS}v{target}/Vesivo-v{target}-macos-arm64.app.tar.gz");
-        valid(platform["url"] == url)?;
+        valid(
+            doc["platforms"].as_object().is_some_and(|p| p.len() == 1) && platform["url"] == url,
+        )?;
         let sig = signature(platform["signature"].as_str().unwrap_or(""), target)?;
         Ok(Some(Self {
             version: target.into(),
             url,
             sig,
+            advertised: None,
             digest: None,
         }))
     }
@@ -121,7 +170,13 @@ impl Candidate {
         key.verify(bytes, &self.sig, false)
             .map_err(|_| error(INVALID))?;
         let digest: [u8; 32] = Sha256::digest(bytes).into();
-        valid(self.digest.is_none_or(|d| d == digest))?;
+        valid(
+            self.digest.is_none_or(|d| d == digest)
+                && self
+                    .advertised
+                    .as_ref()
+                    .is_none_or(|a| a.matches(bytes.len(), digest)),
+        )?;
         Ok(digest)
     }
     fn cached(&self, dir: &Path, key: &PublicKey) -> NativeResult<Vec<u8>> {
@@ -170,38 +225,193 @@ fn private_dir(path: &Path) -> NativeResult<()> {
     )
 }
 
-fn allowed_redirect(from: &Url, to: &Url) -> bool {
-    if from.host_str() != Some("github.com")
-        || to.scheme() != "https"
-        || to.port().is_some()
-        || !to.username().is_empty()
-        || to.password().is_some()
-        || to.fragment().is_some()
-    {
-        return false;
-    }
-    match to.host_str() {
-        Some("github.com") if from.as_str() == CHANNEL && to.query().is_none() => to
-            .path()
-            .strip_prefix(ASSETS)
-            .and_then(|p| p.strip_prefix('v'))
-            .and_then(|p| p.strip_suffix("/latest.json"))
-            .is_some_and(|v| version(v).is_ok()),
-        Some("release-assets.githubusercontent.com" | "objects.githubusercontent.com") => {
-            to.path().starts_with("/github-production-release-asset/")
-                || to
-                    .path()
-                    .starts_with("/github-production-release-asset-2e65be/")
-        }
-        _ => false,
+const PAGE_SIZE: usize = 100;
+const MAX_PAGES: usize = 100;
+const PAGE_LIMIT: u64 = 16 * 1024 * 1024;
+const MANIFEST_LIMIT: u64 = 65536;
+type Version = [u64; 3];
+
+#[derive(serde::Deserialize)]
+struct Release {
+    tag_name: String,
+    draft: bool,
+    prerelease: bool,
+    #[serde(default)]
+    assets: Vec<PublishedAsset>,
+}
+
+#[derive(serde::Deserialize)]
+struct PublishedAsset {
+    name: String,
+    state: String,
+    size: u64,
+    digest: Option<String>,
+    browser_download_url: String,
+}
+
+struct Fingerprint {
+    bytes: u64,
+    sha256: [u8; 32],
+}
+
+impl Fingerprint {
+    fn matches(&self, len: usize, digest: [u8; 32]) -> bool {
+        self.bytes == len as u64 && self.sha256 == digest
     }
 }
+
+impl Release {
+    fn fingerprint(&self, name: &str, max: u64) -> NativeResult<Fingerprint> {
+        let mut matches = self.assets.iter().filter(|a| a.name == name);
+        let hit = matches.next().ok_or_else(|| error(INVALID))?;
+        valid(
+            matches.next().is_none()
+                && hit.state == "uploaded"
+                && hit.browser_download_url
+                    == format!("https://github.com{ASSETS}{}/{name}", self.tag_name)
+                && (1..=max).contains(&hit.size),
+        )?;
+        let hex = hit
+            .digest
+            .as_deref()
+            .and_then(|s| s.strip_prefix("sha256:"))
+            .ok_or_else(|| error(INVALID))?;
+        valid(hex.len() == 64 && hex.bytes().all(|b| b.is_ascii_hexdigit()))?;
+        let mut sha256 = [0; 32];
+        for (i, byte) in sha256.iter_mut().enumerate() {
+            *byte = u8::from_str_radix(&hex[2 * i..2 * i + 2], 16).map_err(|_| error(INVALID))?;
+        }
+        Ok(Fingerprint {
+            bytes: hit.size,
+            sha256,
+        })
+    }
+}
+
+struct Fetched {
+    bytes: Vec<u8>,
+    more: bool,
+}
+
+fn manifest_name(target: Version) -> &'static str {
+    if target >= [1, 2, 0] {
+        "release.json"
+    } else {
+        "latest.json"
+    }
+}
+
+// Never trust pagination links, release redirects or asset names as destinations.
+// A short page with a next link, an interrupted traversal or a missing hop is a
+// failed check, not evidence that the local installation is up to date.
+async fn discover<F, Fut>(current: &str, mut fetch: F) -> NativeResult<Option<Candidate>>
+where
+    F: FnMut(String, u64) -> Fut,
+    Fut: std::future::Future<Output = NativeResult<Fetched>>,
+{
+    let here = version(current)?;
+    let mut releases = std::collections::BTreeMap::new();
+    let mut expected_next = false;
+    for page in 1..=MAX_PAGES {
+        let url = format!("{RELEASES}?per_page={PAGE_SIZE}&page={page}");
+        let result = fetch(url, PAGE_LIMIT).await?;
+        let entries: Vec<Release> =
+            serde_json::from_slice(&result.bytes).map_err(|_| error(NETWORK))?;
+        let count = entries.len();
+        if count > PAGE_SIZE
+            || (expected_next && count == 0)
+            || (count < PAGE_SIZE && result.more)
+            || (count == PAGE_SIZE && page == MAX_PAGES)
+        {
+            return Err(error(NETWORK));
+        }
+        for release in entries {
+            if release.draft || release.prerelease {
+                continue;
+            }
+            let Some(target) = release
+                .tag_name
+                .strip_prefix('v')
+                .and_then(|v| version(v).ok())
+            else {
+                continue;
+            };
+            if releases.insert(target, release).is_some() {
+                return Err(error(NETWORK));
+            }
+        }
+        if count < PAGE_SIZE {
+            break;
+        }
+        expected_next = result.more;
+    }
+    if !releases.contains_key(&here) {
+        return Err(error(NETWORK));
+    }
+    let selected = [here[1], here[1] + 1].into_iter().find_map(|minor| {
+        releases
+            .iter()
+            .rev()
+            .find(|&(&v, _)| v > here && v[0] == here[0] && v[1] == minor)
+    });
+    let Some((&target, release)) = selected else {
+        if releases.keys().any(|&v| v > here) {
+            return Err(error(NETWORK));
+        }
+        return Ok(None);
+    };
+    let name = manifest_name(target);
+    let tag = &release.tag_name;
+    let manifest = release.fingerprint(name, MANIFEST_LIMIT)?;
+    let archive = release.fingerprint(&format!("Vesivo-{tag}-macos-arm64.app.tar.gz"), LIMIT)?;
+    let result = fetch(
+        format!("https://github.com{ASSETS}{tag}/{name}"),
+        MANIFEST_LIMIT,
+    )
+    .await?;
+    valid(
+        !result.more && manifest.matches(result.bytes.len(), Sha256::digest(&result.bytes).into()),
+    )?;
+    let mut candidate = Candidate::parse(&result.bytes, current)?.ok_or_else(|| error(INVALID))?;
+    valid(candidate.version == tag[1..])?;
+    candidate.advertised = Some(archive);
+    Ok(Some(candidate))
+}
+
+fn allowed_redirect(from: &Url, to: &Url) -> bool {
+    let Some((tag, name)) = from
+        .as_str()
+        .strip_prefix("https://github.com")
+        .and_then(|s| s.strip_prefix(ASSETS))
+        .and_then(|s| s.split_once('/'))
+    else {
+        return false;
+    };
+    let Some(target) = tag.strip_prefix('v').and_then(|v| version(v).ok()) else {
+        return false;
+    };
+    (name == manifest_name(target) || name == format!("Vesivo-{tag}-macos-arm64.app.tar.gz"))
+        && to.scheme() == "https"
+        && to.port().is_none()
+        && to.username().is_empty()
+        && to.password().is_none()
+        && to.fragment().is_none()
+        && matches!(
+            to.host_str(),
+            Some("release-assets.githubusercontent.com" | "objects.githubusercontent.com")
+        )
+        && (to.path().starts_with("/github-production-release-asset/")
+            || to
+                .path()
+                .starts_with("/github-production-release-asset-2e65be/"))
+}
+
 async fn get(
     url: &str,
     limit: u64,
     seconds: u64,
     mut progress: impl FnMut(u64, Option<u64>),
-) -> NativeResult<Vec<u8>> {
+) -> NativeResult<Fetched> {
     let client = Client::builder()
         .https_only(true)
         .user_agent(concat!("Vesivo/", env!("CARGO_PKG_VERSION")))
@@ -224,6 +434,15 @@ async fn get(
     if response.status() != 200 {
         return Err(error(NETWORK));
     }
+    let more = response
+        .headers()
+        .get_all(reqwest::header::LINK)
+        .iter()
+        .any(|v| {
+            v.to_str().map_or(true, |s| {
+                s.contains("rel=\"next\"") || s.contains("rel=next")
+            })
+        });
     let total = response.content_length();
     valid(total.is_none_or(|n| n <= limit))?;
     let mut data = Vec::new();
@@ -238,7 +457,7 @@ async fn get(
     }
     valid(!data.is_empty() && total.is_none_or(|n| n == data.len() as u64))?;
     progress(data.len() as u64, total);
-    Ok(data)
+    Ok(Fetched { bytes: data, more })
 }
 
 // A cancel IPC can be scheduled before its download enters the native handler.
@@ -300,12 +519,18 @@ impl Updates {
             return Ok(view("cancelled", None));
         }
         let mut slot = self.candidate.try_lock().map_err(|_| error(BUSY))?;
+        crate::takeover::registered(&services.data_dir, CURRENT)?;
         let root = services.data_dir.join("updates");
         private_dir(&root)?;
         if r.method == "update.check" {
-            let manifest = get(CHANNEL, 65536, 20, |_, _| {}).await?;
-            let Some(mut candidate) = Candidate::parse(&manifest, CURRENT)? else {
-                *slot = None;
+            *slot = None;
+            let lookup = discover(CURRENT, |url, limit| async move {
+                get(&url, limit, 20, |_, _| {}).await
+            });
+            let Some(mut candidate) = tokio::time::timeout(Duration::from_secs(40), lookup)
+                .await
+                .map_err(|_| error(NETWORK))??
+            else {
                 return Ok(view("current", None));
             };
             if let Ok(bytes) = candidate.cached(&root, &key) {
@@ -354,7 +579,7 @@ impl Updates {
             if *rx.borrow() {
                 return Err(error(CANCELLED));
             }
-            c.save(&root, &key, &result?)?;
+            c.save(&root, &key, &result?.bytes)?;
             return Ok(view("verified", Some(&c.version)));
         }
         valid(r.method == "update.install" && c.digest.is_some())?;
@@ -377,6 +602,7 @@ impl Updates {
         {
             return Err(error(BUSY));
         }
+        crate::takeover::registered(&services.data_dir, CURRENT)?;
         let reply = services
             .worker
             .internal("runtime.prepareUpdate", json!({}), None)?;
@@ -444,10 +670,20 @@ mod tests {
         doc["version"] = "2.3.4".into();
         doc["platforms"][TARGET]["url"] = url.replace("Vesivo/", "Other/").into();
         assert!(parse(&doc, "2.3.0").is_err());
-        let start = Url::parse(CHANNEL).unwrap();
+        let start = Url::parse(RELEASES).unwrap();
+        let global = Url::parse(
+            "https://github.com/Orivelle-Labs/Vesivo/releases/latest/download/latest.json",
+        )
+        .unwrap();
         let json = Url::parse(&format!("https://github.com{ASSETS}v2.3.4/latest.json")).unwrap();
         let asset = Url::parse("https://release-assets.githubusercontent.com/github-production-release-asset/123/456?test=1").unwrap();
-        assert!(allowed_redirect(&start, &json) && allowed_redirect(&json, &asset));
+        let bridge = Url::parse(&format!("https://github.com{ASSETS}v1.1.5/latest.json")).unwrap();
+        let next = Url::parse(&format!("https://github.com{ASSETS}v2.3.4/release.json")).unwrap();
+        let archive = Url::parse(&url).unwrap();
+        assert!(!allowed_redirect(&start, &json) && !allowed_redirect(&global, &json));
+        assert!(!allowed_redirect(&json, &asset) && !allowed_redirect(&start, &asset));
+        assert!(allowed_redirect(&next, &asset) && allowed_redirect(&bridge, &asset));
+        assert!(allowed_redirect(&archive, &asset) && !allowed_redirect(&archive, &bridge));
         for invalid in [
             "http://github.com/Orivelle-Labs/Vesivo/releases/download/v2.3.4/latest.json",
             "https://github.com/Other/Vesivo/releases/download/v2.3.4/latest.json",
@@ -455,8 +691,197 @@ mod tests {
             "https://objects.githubusercontent.com/other/1",
         ] {
             assert!(!allowed_redirect(&start, &Url::parse(invalid).unwrap()));
+            assert!(!allowed_redirect(&next, &Url::parse(invalid).unwrap()));
         }
     }
+    fn published(tag: &str) -> Value {
+        let (sample, doc) = fixture();
+        let manifest = serde_json::to_vec(&doc).unwrap();
+        let body = sample["body"].as_str().unwrap().as_bytes();
+        let asset = |name: &str, bytes: &[u8]| {
+            json!({
+                "name": name, "state":"uploaded", "size":bytes.len(),
+                "digest":format!("sha256:{:x}",Sha256::digest(bytes)),
+                "browser_download_url":format!("https://github.com{ASSETS}{tag}/{name}")
+            })
+        };
+        let name = if tag.starts_with("v1.1.") {
+            "latest.json"
+        } else {
+            "release.json"
+        };
+        json!({"tag_name":tag,"draft":false,"prerelease":false,"assets":[
+            asset(name,&manifest),asset(&format!("Vesivo-{tag}-macos-arm64.app.tar.gz"),body)
+        ]})
+    }
+    fn page(entries: Value, more: bool) -> NativeResult<Fetched> {
+        Ok(Fetched {
+            bytes: serde_json::to_vec(&entries).unwrap(),
+            more,
+        })
+    }
+    async fn simulate(
+        current: &str,
+        pages: Vec<NativeResult<Fetched>>,
+    ) -> (NativeResult<Option<Candidate>>, Vec<String>) {
+        let mut requests = Vec::new();
+        let mut entries = pages.into_iter();
+        let result = discover(current, |url, limit| {
+            if url.starts_with(RELEASES) {
+                assert_eq!(
+                    url,
+                    format!("{RELEASES}?per_page=100&page={}", requests.len() + 1)
+                );
+                assert_eq!(limit, PAGE_LIMIT);
+            } else {
+                assert!(url.starts_with(&format!("https://github.com{ASSETS}v")));
+                assert_eq!(limit, MANIFEST_LIMIT);
+            }
+            requests.push(url);
+            std::future::ready(entries.next().expect("unexpected network attempt"))
+        })
+        .await;
+        (result, requests)
+    }
+    #[tokio::test]
+    async fn complete_stable_history_precedes_manifest_and_archive_digest_checks() {
+        let (sample, doc) = fixture();
+        let mut pages = vec![
+            json!({"tag_name":"v2.4.0","draft":false,"prerelease":false}),
+            published("v2.3.1"),
+            published("v2.3.3"),
+            json!({"tag_name":"v2.3.5","draft":true,"prerelease":false}),
+            json!({"tag_name":"v2.3.6","draft":false,"prerelease":true}),
+        ];
+        pages.resize(
+            PAGE_SIZE,
+            json!({"tag_name":"v2.03.7","draft":false,"prerelease":false}),
+        );
+        let (result, calls) = simulate(
+            "2.3.1",
+            vec![
+                page(json!(pages), true),
+                page(json!([published("v2.3.4")]), false),
+                page(doc.clone(), false),
+            ],
+        )
+        .await;
+        let c = result.unwrap().unwrap();
+        assert_eq!(c.version, "2.3.4");
+        assert_eq!(calls.len(), 3);
+        assert_eq!(
+            calls[2],
+            format!("https://github.com{ASSETS}v2.3.4/release.json")
+        );
+        c.verify(
+            &public_key(sample["publicKey"].as_str().unwrap()).unwrap(),
+            sample["body"].as_str().unwrap().as_bytes(),
+        )
+        .unwrap();
+        // A larger numeric patch wins even if listed first. It must not be
+        // replaced by the older signed fixture served from that tag.
+        for (current, tags, want) in [
+            (
+                "1.1.0",
+                vec!["v1.2.0", "v1.1.9", "v1.1.11"],
+                "v1.1.11/latest.json",
+            ),
+            (
+                "1.1.1",
+                vec!["v1.3.0", "v1.2.4", "v1.2.0"],
+                "v1.2.4/release.json",
+            ),
+            ("1.9.4", vec!["v1.10.0", "v1.9.3"], "v1.10.0/release.json"),
+        ] {
+            let mut tags = tags.into_iter().map(published).collect::<Vec<_>>();
+            tags.push(published(&format!("v{current}")));
+            let (result, calls) = simulate(
+                current,
+                vec![page(json!(tags), false), page(doc.clone(), false)],
+            )
+            .await;
+            assert!(result.is_err());
+            assert_eq!(calls[1], format!("https://github.com{ASSETS}{want}"));
+        }
+    }
+
+    #[tokio::test]
+    async fn discovery_rejects_unavailable_incomplete_or_unverified_releases() {
+        let target = published("v2.3.4");
+        let current = published("v2.2.0");
+        let (sample, doc) = fixture();
+        let (result, calls) = simulate("2.3.4", vec![page(json!([current, target]), false)]).await;
+        assert!(result.unwrap().is_none());
+        assert_eq!(calls.len(), 1);
+        for entries in [
+            vec![Err(error(NETWORK))],
+            vec![page(json!({"message":"API rate limit exceeded"}), false)],
+            vec![page(json!([current]), true)],
+            vec![page(json!([target]), false)],
+            vec![page(json!([current, current, target]), false)],
+            vec![page(json!([current, published("v2.4.0")]), false)],
+            vec![
+                page(json!([current, target]), false),
+                page(json!({"changed":true}), false),
+            ],
+            vec![
+                page(
+                    json!(vec![
+                        json!({"draft":true,"tag_name":"test","prerelease":false});
+                        PAGE_SIZE
+                    ]),
+                    true,
+                ),
+                Err(error(NETWORK)),
+            ],
+            vec![
+                page(
+                    json!(vec![
+                        json!({"draft":true,"tag_name":"test","prerelease":false});
+                        PAGE_SIZE
+                    ]),
+                    true,
+                ),
+                page(json!([]), false),
+            ],
+        ] {
+            assert!(simulate("2.2.0", entries).await.0.is_err());
+        }
+        for (field, bad) in [
+            ("state", json!("failed")),
+            ("digest", json!(null)),
+            ("size", json!(LIMIT + 1)),
+            (
+                "browser_download_url",
+                json!("https://github.com/untrusted/archive"),
+            ),
+        ] {
+            let mut bad_target = target.clone();
+            bad_target["assets"][1][field] = bad;
+            let (result, calls) =
+                simulate("2.2.0", vec![page(json!([current, bad_target]), false)]).await;
+            assert!(result.is_err());
+            assert_eq!(calls.len(), 1);
+        }
+        let mut changed = target;
+        changed["assets"][1]["digest"] = json!(format!("sha256:{}", "00".repeat(32)));
+        let c = simulate(
+            "2.2.0",
+            vec![page(json!([current, changed]), false), page(doc, false)],
+        )
+        .await
+        .0
+        .unwrap()
+        .unwrap();
+        assert!(
+            c.verify(
+                &public_key(sample["publicKey"].as_str().unwrap()).unwrap(),
+                sample["body"].as_str().unwrap().as_bytes()
+            )
+            .is_err()
+        );
+    }
+
     #[test]
     fn cancellation_is_scoped_and_handles_reordered_requests() {
         let mut transfers = Downloads::default();
@@ -504,7 +929,7 @@ mod tests {
             .is_ok()
         };
         assert!(valid("update.check", json!({})));
-        assert!(!valid("update.check", json!({"url":CHANNEL})));
+        assert!(!valid("update.check", json!({"url":RELEASES})));
         for m in ["update.download", "update.install"] {
             assert!(valid(m, json!({"version":"1.0.1","confirm":true})));
             assert!(!valid(m, json!({"version":"1.0.1","confirm":false})));

@@ -1,0 +1,190 @@
+use super::*;
+use std::{fs, sync::Mutex};
+const NOW: i64 = 1710000000000;
+#[derive(Default)]
+struct Local(Mutex<Vec<i64>>);
+impl Host for Local {
+    fn emit(&self, event: V) {
+        assert_eq!(event["event"], "state");
+        self.0
+            .lock()
+            .unwrap()
+            .push(n(&event["snapshot"]["revision"]));
+    }
+    fn call(&self, kind: &str, _: V) -> Result<V> {
+        panic!("unexpected external call: {kind}")
+    }
+    fn now(&self) -> i64 {
+        NOW
+    }
+    fn id(&self) -> String {
+        "fixture-id".to_owned()
+    }
+}
+struct Dir(PathBuf);
+impl Dir {
+    fn new() -> Self {
+        let p = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../.local/regression")
+            .join(uuid::Uuid::new_v4().to_string());
+        fs::create_dir_all(&p).unwrap();
+        Self(p.canonicalize().unwrap())
+    }
+    fn open(&self, host: &Arc<Local>) -> Service {
+        Service::open(&self.0, host.clone()).unwrap()
+    }
+}
+impl Drop for Dir {
+    fn drop(&mut self) {
+        fs::remove_dir_all(&self.0).unwrap();
+    }
+}
+fn oracle() -> V {
+    parse(include_str!("oracle.json")).unwrap()
+}
+fn observation(service: &mut Service, host: &Local, r: &V) -> V {
+    let v = service.handle(r, internal_method(s(&r["method"])));
+    let events = std::mem::take(&mut *host.0.lock().unwrap());
+    json!([
+        v["ok"],
+        v["revision"],
+        v["error"]["kind"],
+        yes(&v["duplicate"]),
+        events
+    ])
+}
+#[test]
+fn fresh_snapshot_and_hashes_match_javascript_except_engine() {
+    let dir = Dir::new();
+    let host = Arc::new(Local::default());
+    let mut service = dir.open(&host);
+    let o = oracle();
+    assert_eq!(o["now"], NOW);
+    assert_eq!(binding_key(&o["binding"]).unwrap(), o["key"]);
+    assert_eq!(digest(&o["value"]), o["sha"]);
+    let mut expected = o["snapshot"].clone();
+    assert_eq!(
+        expected["runtime"]
+            .as_object_mut()
+            .unwrap()
+            .remove("nodeVersion"),
+        Some(json!("v24.18.0"))
+    );
+    expected["runtime"]["engine"] = json!("rust");
+    assert_eq!(service.snapshot().unwrap(), expected);
+    for _ in 0..3 {
+        service.tick().unwrap();
+    }
+    assert_eq!(service.snapshot().unwrap(), expected);
+}
+#[test]
+fn every_method_on_empty_storage_matches_js_admission_and_revision() {
+    let o = oracle();
+    let results = o["admission"].as_object().unwrap();
+    let fields: V = parse(include_str!("contract.json")).unwrap();
+    assert_eq!(results.len(), 59);
+    assert_eq!(fields["fields"].as_object().unwrap().len(), results.len());
+    let mut failures = vec![];
+    for (method, expected) in results {
+        assert!(fields["fields"][method].is_array());
+        let dir = Dir::new();
+        let host = Arc::new(Local::default());
+        let mut sv = dir.open(&host);
+        let r = json!({"requestId":method,"method":method,"params":{},"expectedRevision":0});
+        let actual = observation(&mut sv, &host, &r);
+        if actual != *expected {
+            failures.push(format!("{method} expected {expected} got {actual}"))
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+#[test]
+fn lifecycle_events_duplicates_and_update_barrier_match_js() {
+    let dir = Dir::new();
+    let host = Arc::new(Local::default());
+    let mut sv = dir.open(&host);
+    for row in items(&oracle()["sequence"]) {
+        assert_eq!(
+            observation(&mut sv, &host, &row["request"]),
+            row["expected"],
+            "{}",
+            row["request"]
+        );
+    }
+    drop(sv);
+    let sv = dir.open(&host);
+    let value = sv.snapshot().unwrap();
+    assert_eq!(
+        value["preferences"],
+        json!({"appearance":"dark","defaultMarker":true,"automaticUpdates":false})
+    );
+    assert_eq!(value["runtime"]["paused"], true);
+    assert!(!sv.maintenance && !sv.startup_handled && !sv.sleeping);
+}
+#[test]
+fn removed_methods_internal_commands_and_extra_fields_cannot_claim_receipts() {
+    let dir = Dir::new();
+    let host = Arc::new(Local::default());
+    let mut sv = dir.open(&host);
+    let contract = parse(include_str!("contract.json")).unwrap();
+    for method in items(&contract["internal"])
+        .iter()
+        .cloned()
+        .chain([json!("tasks.review"), json!("memory.samples")])
+    {
+        let r = json!({"method":method,"params":{},"expectedRevision":0,"requestId":"native-fake"});
+        assert_eq!(sv.handle(&r, false)["error"]["kind"], "validation");
+    }
+    for (m, _) in contract["fields"].as_object().unwrap() {
+        let r =
+            json!({"method":m,"params":{"extra":true},"expectedRevision":0,"requestId":"invalid"});
+        assert_eq!(sv.handle(&r, true)["error"]["kind"], "validation");
+    }
+    assert_eq!(sv.revision().unwrap(), 0);
+    assert!(!sv.db.exists("SELECT 1 FROM requests", []).unwrap());
+}
+#[test]
+fn malformed_legacy_task_rolls_back_all_boot_repairs_and_releases_owner() {
+    let dir = Dir::new();
+    let host = Arc::new(Local::default());
+    let sv = dir.open(&host);
+    assert!(Service::open(&dir.0, host.clone()).is_err());
+    sv.db.execute_batch("INSERT INTO requests VALUES('crash','preferences.save','d','started',NULL,0);
+        INSERT INTO runs(run_id,grant_id,account_key,chat_id,status,started_ms) VALUES('one','g','a','c','running',0);
+        INSERT INTO agent_tasks VALUES('t','a','c','b','running','broken');").unwrap();
+    drop(sv);
+    assert!(Service::open(&dir.0, host.clone()).is_err());
+    assert!(!dir.0.join("client.owner").exists());
+    let db = Connection::open(dir.0.join("client.sqlite")).unwrap();
+    assert!(
+        db.exists(
+            "SELECT 1 FROM requests WHERE status='started' AND error_kind IS NULL",
+            []
+        )
+        .unwrap()
+    );
+    assert!(
+        db.exists("SELECT 1 FROM runs WHERE status='running'", [])
+            .unwrap()
+    );
+    db.execute("DELETE FROM agent_tasks WHERE task_id='t'", [])
+        .unwrap();
+    drop(db);
+    let sv = dir.open(&host);
+    assert!(
+        sv.db
+            .exists(
+                "SELECT 1 FROM requests WHERE status='interrupted' AND error_kind='unknown'",
+                []
+            )
+            .unwrap()
+    );
+    assert!(
+        sv.db
+            .exists(
+                "SELECT 1 FROM runs WHERE status='interrupted' AND error_kind='process'",
+                []
+            )
+            .unwrap()
+    );
+}

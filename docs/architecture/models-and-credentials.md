@@ -21,7 +21,7 @@ API 远程服务要求 HTTPS，本机回环可用 HTTP。根据选择使用 `/re
 
 同一接入下可以分别指定回复起草、任务处理、回复复盘和定期学习的模型。未覆盖的功能使用默认模型，手动学习沿用定期学习的选择。依据[客户端模型状态](../../client/model-state.ts)和[原生模型请求](../../src-tauri/src/agent_model.rs)核对实际路由。
 
-工作进程经[原生桥接](../../src/client/native-model.mjs)请求推理。原生层按任务类型和配置指纹校验请求，处理凭据、协议、取消和响应归一化。Responses 的事件处理见 [responses.rs](../../src-tauri/src/responses.rs)。调用结果还要通过[代理运行时](agent.md)的工具校验和用量检查。
+工作进程经[原生桥接](../../src-tauri/src/worker.rs)请求推理。原生层按任务类型和配置指纹校验请求，处理凭据、协议、取消和响应归一化。Responses 的事件处理见 [responses.rs](../../src-tauri/src/responses.rs)。调用结果还要通过[代理运行时](agent.md)的工具校验和用量检查。
 
 ## 凭据和配置变更
 

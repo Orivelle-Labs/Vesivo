@@ -1,0 +1,610 @@
+use super::*;
+use crate::learning::{memory_kind, valid_category};
+
+impl Service {
+    pub(super) fn current_task(&self, id: &str) -> Result<V> {
+        let mut t = self.agent_task(id)?;
+        allow(
+            !t.is_null() && t["accountKey"] == self.active_key()?,
+            "任务不属于当前本人账号。",
+        )?;
+        self.count_missing(&mut t, "task")?;
+        Ok(t)
+    }
+    pub(super) fn new_task(&self, p: &V) -> Result<V> {
+        let now = self.now();
+        let t = json!({"taskId":self.id(),"accountKey":self.active_key()?,"chatId":p["chatId"],"businessKey":p["businessKey"],"title":p["title"],"instruction":p["instruction"],"completionCriteria":p["completionCriteria"],"source":p["source"],"status":"queued","reason":null,"dueAtMs":p["dueAtMs"],"createdAtMs":now,"updatedAtMs":now,"steps":[],"result":null,"usage":zero_usage(),"informationVersion":0,"messageGeneration":0,"followUpGeneration":0,"pendingCalls":[],"contextMessageIds":[],"documentEvidence":{}});
+        self.save_task(&t)?;
+        Ok(t)
+    }
+    pub(crate) fn agent_handle(&mut self, m: &str, p: &V) -> Result<V> {
+        if m.starts_with("agent.focus") {
+            return self.focus_request(m, p);
+        }
+        let account = self.active_key()?;
+        match m {
+            "agent.learnNow" => {
+                fields(p, &["modelFingerprint"], &["confirmation"])?;
+                self.agent_owner()?;
+                allow(
+                    !self.paused
+                        && !self.sleeping
+                        && model_ready(&self.model)
+                        && p["modelFingerprint"] == self.model["fingerprint"],
+                    "请核对模型与运行状态。",
+                )?;
+                check(
+                    self.agent.manual_batch.is_null()
+                        && !self
+                            .agent_tasks(&account, None)?
+                            .iter()
+                            .any(|t| !t["learning"].is_null() && t["status"] == "running"),
+                    "conflict",
+                    "正在总结。",
+                )?;
+                let mut batch = self.learning_next(true)?;
+                allow(!batch.is_null(), "暂无获准总结的记录。")?;
+                check(
+                    p.get("confirmation") == batch.get("confirmation"),
+                    "conflict",
+                    "请重新核对本次学习范围。",
+                )?;
+                extend(
+                    &mut batch,
+                    json!({"key":format!("learning:manual:{}",self.id()),"accountKey":account}),
+                );
+                self.agent.manual_batch = batch;
+            }
+            "agent.learning" => {
+                if yes(&p["enabled"]) {
+                    self.agent_owner()?;
+                } else {
+                    self.local_owner()?;
+                }
+                self.agent_tx(|| {
+                    self.learning_configure(p)?;
+                    for mut t in self.agent_tasks(&account, None)? {
+                        if !t["learning"].is_null() && !final_state(&t) {
+                            t["status"] = json!("cancelled");
+                            self.save_task(&t)?;
+                        }
+                    }
+                    Ok(())
+                })?;
+                self.agent.manual_batch = V::Null;
+            }
+            "memory.manage" => {
+                self.local_owner()?;
+                self.agent_tx(|| {
+                    self.learning_manage(&account, p)?;
+                    if !one_of(&p["action"], &["dismiss", "confirm"]) {
+                        self.clear_memory_refs(&account)?;
+                    }
+                    Ok(())
+                })?;
+            }
+            "agent.configure" => {
+                fields(p, &["enabled"], &[])?;
+                valid(p["enabled"].is_boolean(), "代理开关无效。")?;
+                if yes(&p["enabled"]) {
+                    self.agent_owner()?;
+                    allow(
+                        model_ready(&self.model),
+                        "请先配置并核对模型，再审阅并启用代理。",
+                    )?;
+                } else {
+                    self.agent_stop();
+                    for mut a in self.approvals(&account)? {
+                        if a["status"] == "approved" {
+                            a["status"] = json!("expired");
+                            self.save_approval(&a, &account)?
+                        }
+                    }
+                }
+                self.aset("enabled", &p["enabled"])?;
+            }
+            "agent.replies" => {
+                fields(p, &["scope", "delivery"], &[])?;
+                self.agent_owner()?;
+                valid(
+                    one_of(&p["scope"], &["both", "direct", "mentioned"])
+                        && one_of(&p["delivery"], &["review", "auto"]),
+                    "回复设置无效。",
+                )?;
+                let old = self.reply_settings(&account)?;
+                if p["scope"] != old["scope"] || p["delivery"] != old["delivery"] {
+                    allow(
+                        p["delivery"] != "auto"
+                            || contains(
+                                &self.connection["scopeGranted"],
+                                "im:message.send_as_user",
+                            ),
+                        "请在飞书账号中添加回复权限。",
+                    )?;
+                    self.agent_tx(|| {
+                        self.aset(
+                            &format!("replySettings:{account}"),
+                            &json!({"scope":p["scope"],"delivery":p["delivery"],"id":self.id(),"afterMs":self.now()}),
+                        )?;
+                        if p["scope"] != old["scope"] {
+                            self.retire_stale(false)?
+                        }
+                        Ok(())
+                    })?;
+                }
+            }
+            "agent.drafts" => {
+                fields(p, &["grantId", "modelFingerprint", "confirm"], &[])?;
+                self.agent_owner()?;
+                let g = self
+                    .grants()?
+                    .into_iter()
+                    .find(|g| g["grantId"] == p["grantId"])
+                    .unwrap_or_default();
+                allow(
+                    yes(&p["confirm"])
+                        && stable_id(&p["grantId"])
+                        && yes(&g["automatic"])
+                        && g["scope"] == "global"
+                        && g["decision"] == "allowed"
+                        && read_deadline(&g) > self.now(),
+                    "收信授权已变化，请重新核对。",
+                )?;
+                allow(
+                    model_ready(&self.model)
+                        && !s(&self.model["fingerprint"]).is_empty()
+                        && self.model["fingerprint"] == p["modelFingerprint"],
+                    "模型已变更，请重新核对。",
+                )?;
+                self.agent_tx(|| self.agent_enable_inbox_drafts(&g))?;
+            }
+            "agent.policy.save" => self.agent_tx(|| self.set_policy(p, false))?,
+            "agent.policy.inherit" => {
+                fields(p, &["chatId"], &[])?;
+                self.agent_owner()?;
+                allow(
+                    chat_id(&p["chatId"])
+                        && self.chats()?.iter().any(|c| {
+                            c["chatId"] == p["chatId"]
+                                && yes(&c["selected"])
+                                && yes(&c["selectable"])
+                        }),
+                    "不能修改已排除的会话。",
+                )?;
+                self.agent_tx(|| self.agent_sync_read_policies(Some(s(&p["chatId"])), true))?;
+            }
+            "agent.policy.revoke" => {
+                fields(p, &["policyId"], &[])?;
+                valid(stable_id(&p["policyId"]), "策略标识无效。")?;
+                self.agent_owner()?;
+                self.agent_tx(|| {
+                    if self.default_policy(&account)?["policyId"] == p["policyId"] {
+                        self.aset(&format!("defaultPolicy:{account}"), &V::Null)?;
+                        self.agent_sync_read_policies(None, false)
+                    } else {
+                        let mut old = self
+                            .policies(&account)?
+                            .into_iter()
+                            .find(|o| o["policyId"] == p["policyId"])
+                            .ok_or_else(|| Error::new("permission", "策略不属于当前账号。"))?;
+                        extend(
+                            &mut old,
+                            json!({"revoked":true,"enabled":false,"inherited":false}),
+                        );
+                        inc(&mut old, "version", 1);
+                        self.replace_policy(&old)
+                    }
+                })?;
+            }
+            "agent.takeover" => {
+                fields(p, &["chatId", "takenOver"], &[])?;
+                valid(
+                    chat_id(&p["chatId"]) && p["takenOver"].is_boolean(),
+                    "接管范围无效。",
+                )?;
+                self.agent_owner()?;
+                let mut pol = self.policy(&account, s(&p["chatId"]))?;
+                allow(!pol.is_null(), "此会话没有代理策略。")?;
+                self.agent_tx(|| {
+                    self.takeover(&mut pol, yes(&p["takenOver"]), "本人已接管此会话。", None)
+                })?;
+            }
+            "tasks.create" => {
+                fields(
+                    p,
+                    &[
+                        "chatId",
+                        "title",
+                        "instruction",
+                        "dueAtMs",
+                        "completionCriteria",
+                    ],
+                    &[],
+                )?;
+                self.agent_owner()?;
+                let chat = s(&p["chatId"]);
+                self.agent_chat(chat)?;
+                valid(
+                    chat_id(&p["chatId"])
+                        && text(&p["title"], 240)
+                        && text(&p["instruction"], 4000)
+                        && text(&p["completionCriteria"], 4000)
+                        && future(&p["dueAtMs"], self.now()),
+                    "任务需要明确会话、事项、时间和完成条件。",
+                )?;
+                let key = format!("owner:{}", digest(p));
+                if self
+                    .agent_tasks(&account, Some(chat))?
+                    .iter()
+                    .any(|t| t["businessKey"] == key)
+                {
+                    return Ok(V::Null);
+                }
+                self.new_task(&merged(
+                    p.clone(),
+                    &json!({"businessKey":key,"source":{"type":"owner_gui","messageIds":[]}}),
+                ))?;
+            }
+            "tasks.update" => {
+                fields(
+                    p,
+                    &["taskId", "title", "dueAtMs", "completionCriteria"],
+                    &[],
+                )?;
+                let id = s(&p["taskId"]);
+                let mut t = self.current_task(id)?;
+                allow(
+                    is_work(&t) && t["learning"].is_null(),
+                    "请从任务列表选择待办。",
+                )?;
+                valid(
+                    text(&p["title"], 240)
+                        && text(&p["completionCriteria"], 4000)
+                        && future(&p["dueAtMs"], self.now()),
+                    "任务标题、时间或完成条件无效。",
+                )?;
+                allow(!yes(&t["bodyDeleted"]), "已删除正文的任务不能恢复旧内容。")?;
+                self.agent_tx(|| {
+                    self.invalidate(&account, s(&t["chatId"]), Some(id))?;
+                    extend(&mut t, p.clone());
+                    extend(&mut t, json!({"updatedAtMs":self.now(),"pendingCalls":[]}));
+                    inc(&mut t, "informationVersion", 1);
+                    if t["status"] == "running" {
+                        t["status"] = json!("queued")
+                    }
+                    if yes(&t["localOnly"]) {
+                        remove(&mut t, &["dueDay"])
+                    }
+                    self.save_context(id, &json!([]))?;
+                    self.save_task(&t)
+                })?;
+            }
+            "tasks.control" => self.control_task(p)?,
+            "tasks.get" => {
+                fields(p, &["taskId"], &[])?;
+                valid(stable_id(&p["taskId"]), "任务标识无效。")?;
+                return self.current_task(s(&p["taskId"]));
+            }
+            "tasks.capture" => {
+                fields(p, &["chatId", "messageId"], &["title"])?;
+                self.agent_owner()?;
+                valid(
+                    p.get("title").is_none_or(|v| text(v, 240)),
+                    "任务名称无效。",
+                )?;
+                valid(
+                    chat_id(&p["chatId"])
+                        && stable_id(&p["messageId"])
+                        && s(&p["messageId"]).starts_with("om_"),
+                    "消息无效。",
+                )?;
+                let chat = s(&p["chatId"]);
+                self.agent_chat(chat)?;
+                let msg = self
+                    .list_messages(chat, None)?
+                    .into_iter()
+                    .find(|x| x["messageId"] == p["messageId"] && x["chatId"] == chat)
+                    .unwrap_or_default();
+                allow(
+                    !yes(&msg["bodyDeleted"]) && !yes(&msg["deleted"]) && text(&msg["text"], 4000),
+                    "无法读取消息。",
+                )?;
+                self.agent_tx(||self.save_commitment(&json!({"accountKey":account,"chatId":chat,"taskId":msg["messageId"],"incoming":msg["text"],"source":{"messageIds":[msg["messageId"]]}}),s(&p["title"]).trim()))?;
+            }
+            "tasks.inbox" => self.agent_tx(|| self.inbox_action(p))?,
+            "tasks.work" | "tasks.list" | "memory.list" => return self.agent_page(m, p, &account),
+            "approvals.decide" => self.agent_tx(|| self.decide_approval(p))?,
+            "memory.save" => self.agent_tx(|| self.save_owner_memory(p))?,
+            "memory.delete" => {
+                fields(p, &["memoryId"], &[])?;
+                valid(stable_id(&p["memoryId"]), "记忆标识无效。")?;
+                self.local_owner()?;
+                let m = self
+                    .memories(&account)?
+                    .into_iter()
+                    .find(|x| x["memoryId"] == p["memoryId"])
+                    .ok_or_else(|| Error::new("permission", "记忆不属于当前账号。"))?;
+                self.agent_tx(|| {
+                    self.db.execute(
+                        "INSERT OR IGNORE INTO agent_memory_tombstones VALUES (?,?,?)",
+                        params![
+                            account,
+                            digest(&selected(&m, &["chatId", "text"])),
+                            self.now()
+                        ],
+                    )?;
+                    for source in items(&m["source"]["messageIds"]) {
+                        self.db.execute(
+                            "INSERT OR IGNORE INTO agent_memory_source_tombstones VALUES (?,?,?)",
+                            params![account, s(&m["chatId"]), s(source)],
+                        )?;
+                    }
+                    self.db.execute(
+                        "UPDATE agent_memories SET memory_json='{}',deleted=1 WHERE memory_id=?",
+                        [s(&m["memoryId"])],
+                    )?;
+                    self.clear_memory_refs(&account)
+                })?;
+            }
+            _ => return fail("unsupported", "未支持的代理操作。"),
+        }
+        self.changed()?;
+        self.agent_kick();
+        Ok(V::Null)
+    }
+    fn agent_page(&self, m: &str, p: &V, account: &str) -> Result<V> {
+        let memory = m == "memory.list";
+        fields(
+            p,
+            &[],
+            if memory {
+                &["offset", "limit", "section"]
+            } else {
+                &["offset", "limit"]
+            },
+        )?;
+        valid(
+            p.get("offset").is_none_or(|x| integer(x, 0, 10000000))
+                && p.get("limit").is_none_or(|x| integer(x, 1, 100))
+                && p.get("section")
+                    .is_none_or(|x| one_of(x, &["proposals", "samples"])),
+            "本机记录的分页范围无效。",
+        )?;
+        let offset = n(&p["offset"]) as usize;
+        let limit = p["limit"].as_u64().unwrap_or(50) as usize;
+        let mut rows = if memory {
+            match s(&p["section"]) {
+                "samples" => return self.learning_sample_page(offset, limit),
+                "proposals" => self
+                    .proposals(account, None)?
+                    .into_iter()
+                    .filter(|v| !yes(&v["disabled"]))
+                    .collect(),
+                _ => self.memories(account)?,
+            }
+        } else {
+            self.agent_tasks(account, None)?
+                .into_iter()
+                .rev()
+                .filter(|t| m != "tasks.work" || is_work(t))
+                .collect()
+        };
+        let total = rows.len();
+        let end = total.min(offset + limit);
+        let page = &mut rows[offset.min(end)..end];
+        if !memory {
+            for t in page.iter_mut() {
+                self.count_missing(t, "task")?
+            }
+        }
+        let mut result = json!({"total":total});
+        result[if memory { "memories" } else { "tasks" }] = json!(page);
+        Ok(result)
+    }
+    fn control_task(&mut self, p: &V) -> Result<()> {
+        fields(p, &["taskId", "action"], &[])?;
+        valid(
+            one_of(&p["action"], &["pause", "resume", "cancel", "complete"]),
+            "任务操作无效。",
+        )?;
+        let id = s(&p["taskId"]);
+        let mut t = self.current_task(id)?;
+        allow(
+            t["focusAnalysis"].is_null()
+                && (t["focusDraft"].is_null()
+                    || p["action"] == "cancel"
+                    || t["status"] == "unknown"),
+            "请在会话中管理关注。",
+        )?;
+        allow(t["learning"].is_null(), "请在记忆中管理学习。")?;
+        allow(
+            t["review"].is_null() || t["status"] != "cancelled",
+            "已取消的复盘不能继续。",
+        )?;
+        if p["action"] == "resume" && self.uncertain(id)? {
+            return self.reconcile_task(t);
+        }
+        self.agent_tx(|| {
+            if p["action"] == "resume" {
+                allow(
+                    !yes(&t["bodyDeleted"]) && !one_of(&t["status"], &["cancelled", "completed"]),
+                    "此任务不能继续执行。",
+                )?;
+                if yes(&t["localOnly"]) {
+                    extend(
+                        &mut t,
+                        json!({"status":"waiting_information","reason":"待跟进"}),
+                    )
+                } else {
+                    extend(&mut t, json!({"status":"queued","reason":null}))
+                }
+                remove(&mut t, &["pauseSource"]);
+            } else {
+                let (state, reason) = match s(&p["action"]) {
+                    "complete" => ("completed", "本人已确认业务完成。"),
+                    "cancel" => ("cancelled", "本人已取消任务。"),
+                    _ => ("paused", "本人已暂停任务。"),
+                };
+                extend(
+                    &mut t,
+                    json!({"status":state,"reason":reason,"pauseSource":"owner"}),
+                );
+                if state == "completed" {
+                    t["result"] = json!({"summary":reason,"evidence":{"confirmedBy":"owner_gui","confirmedAtMs":self.now()}})
+                }
+                self.invalidate(s(&t["accountKey"]), s(&t["chatId"]), Some(id))?;
+            }
+            t["updatedAtMs"] = json!(self.now());
+            self.save_task(&t)?;
+            if p["action"] == "complete" && is_work(&t) {
+                let pol = self.policy(s(&t["accountKey"]), s(&t["chatId"]))?;
+                if !pol.is_null() {
+                    self.learning_add(&pol, "outcome", id, self.now(), None)?
+                }
+            }
+            Ok(())
+        })
+    }
+    fn inbox_action(&self, p: &V) -> Result<()> {
+        fields(p, &["taskId", "version", "action", "note"], &[])?;
+        let action = s(&p["action"]);
+        let id = s(&p["taskId"]);
+        valid(
+            stable_id(&p["taskId"])
+                && integer(&p["version"], 0, MAX_INT)
+                && one_of(&p["action"], &["answer", "redraft", "save", "dismiss"])
+                && (if action == "answer" {
+                    text(&p["note"], 1000)
+                } else {
+                    p["note"] == ""
+                }),
+            "操作无效。",
+        )?;
+        let mut t = self.current_task(id)?;
+        check(
+            (is_inbox(&t) || !t["focusDraft"].is_null())
+                && !yes(&t["bodyDeleted"])
+                && p["version"] == t["informationVersion"]
+                && t["status"] != "unknown"
+                && !self.uncertain(id)?,
+            "conflict",
+            "来信已更新，请重新查看。",
+        )?;
+        if action == "save" {
+            return self.save_commitment(&t, "");
+        }
+        check(
+            one_of(
+                &t["status"],
+                &["waiting_owner", "waiting_information", "failed", "paused"],
+            ),
+            "conflict",
+            "这条消息已处理。",
+        )?;
+        if action == "answer" || action == "redraft" {
+            let pol = self.agent_base(&t, None, true)?;
+            check(
+                action != "redraft"
+                    || (yes(&pol["draftOnly"]) || !t["focusDraft"].is_null())
+                        && t["status"] == "waiting_owner"
+                        && !items(&t["pendingCalls"]).is_empty(),
+                "conflict",
+                "没有可更新的草稿。",
+            )?;
+            if action == "answer" {
+                t["ownerNote"] = json!(s(&p["note"]).trim())
+            }
+            extend(&mut t, json!({"status":"queued","reason":null}));
+            remove(&mut t, &["pauseSource"]);
+        } else {
+            extend(&mut t, json!({"status":"cancelled","reason":"已忽略"}))
+        }
+        extend(&mut t, json!({"updatedAtMs":self.now(),"pendingCalls":[]}));
+        inc(&mut t, "informationVersion", 1);
+        remove(&mut t, &["question", "autoRuleId"]);
+        self.invalidate(s(&t["accountKey"]), s(&t["chatId"]), Some(id))?;
+        self.save_context(id, &json!([]))?;
+        self.save_task(&t)
+    }
+    fn save_owner_memory(&self, p: &V) -> Result<()> {
+        fields(
+            p,
+            &["chatId", "text", "expiresAtMs", "allowedChatIds"],
+            &["memoryId", "kind", "category"],
+        )?;
+        let account = self.local_owner()?;
+        valid(
+            p.get("category")
+                .is_none_or(|v| valid_category(s(v)) && p.get("kind").is_none()),
+            "记忆类型无效。",
+        )?;
+        let kind = if p.get("category").is_some() {
+            memory_kind(s(&p["category"]))
+        } else {
+            s(&p["kind"])
+        };
+        valid(
+            p.get("memoryId").is_none_or(stable_id)
+                && chat_id(&p["chatId"])
+                && text(&p["text"], 2000)
+                && ["owner_preference", "fact", "relationship"].contains(&kind)
+                && list(&p["allowedChatIds"], chat_id, 50)
+                && future(&p["expiresAtMs"], self.now()),
+            "记忆正文、适用会话或时间无效。",
+        )?;
+        let old = self
+            .memories(&account)?
+            .into_iter()
+            .find(|x| x["memoryId"] == p["memoryId"])
+            .unwrap_or_default();
+        allow(
+            p.get("memoryId").is_none() || !old.is_null(),
+            "记忆不属于当前账号或已被删除。",
+        )?;
+        if old.is_null() || p["chatId"] != old["chatId"] {
+            self.agent_owner()?;
+            self.agent_chat(s(&p["chatId"]))?;
+        }
+        for id in items(&p["allowedChatIds"]) {
+            if !has(&old["allowedChatIds"], id) {
+                self.agent_owner()?;
+                self.agent_chat(s(id))?;
+            }
+        }
+        let category = p["category"]
+            .as_str()
+            .or_else(|| old["category"].as_str())
+            .unwrap_or(if kind == "owner_preference" {
+                "habit"
+            } else {
+                "knowledge"
+            });
+        let scope = if old["scope"] == "global" && matches!(category, "habit" | "style") {
+            "global"
+        } else {
+            "chat"
+        };
+        let mut mem = p.clone();
+        extend(
+            &mut mem,
+            json!({"kind":kind,"category":category,"scope":scope,"memoryId":old["memoryId"].as_str().map(str::to_owned).unwrap_or_else(||self.id()),"accountKey":account,"trust":"owner","source":{"type":"owner_gui","messageIds":[]},"createdAtMs":old["createdAtMs"].as_i64().unwrap_or_else(||self.now()),"updatedAtMs":self.now()}),
+        );
+        self.save_memory(&mem)?;
+        self.clear_memory_refs(&account)
+    }
+    fn clear_memory_refs(&self, account: &str) -> Result<()> {
+        for mut t in self.agent_tasks(account, None)? {
+            self.save_context(s(&t["taskId"]), &json!([]))?;
+            if !final_state(&t) && t["status"] != "unknown" {
+                self.invalidate(account, s(&t["chatId"]), Some(s(&t["taskId"])))?;
+                t["pendingCalls"] = json!([]);
+                inc(&mut t, "informationVersion", 1);
+                if t["status"] == "running" {
+                    t["status"] = json!("queued")
+                }
+                self.save_task(&t)?;
+            }
+        }
+        Ok(())
+    }
+}

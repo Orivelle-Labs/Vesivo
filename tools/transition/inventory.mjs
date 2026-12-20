@@ -1,0 +1,112 @@
+// The compatibility archive stays byte-for-byte tied to the adopted baseline.
+// Run in a full checkout. No API, release, network or account access.
+import { strict as assert } from 'node:assert';
+import { execFileSync } from 'node:child_process';
+import { readFileSync, readdirSync } from 'node:fs';
+import { join } from 'node:path';
+import { ROOT, hash } from '../phase4/integrity.mjs';
+
+const git=(...args)=>execFileSync('git',args,{cwd:ROOT,encoding:'utf8'}).trimEnd();
+const read=name=>readFileSync(join(ROOT,name),'utf8');
+const show=(ref,name)=>git('show',ref+':'+name);
+const stable='15aeb373d7bb4ab39020ae0725fcdb89425a4500';
+const baseline='6841d0f36b2f970dd368edea84c5d41e227f8573';
+const tableNames=text=>[...new Set([...text.matchAll(/CREATE TABLE (?:IF NOT EXISTS )?(\w+)/gi)].map(m=>m[1]))].sort();
+const minus=(a,b)=>a.filter(v=>!b.includes(v));
+const core='crates/vesivo-core/src/',worker='crates/vesivo-worker/src/';
+const groups=[
+  ['协议','contracts.js client/schema.mjs','lib.rs request.rs contract.json','regression::'],
+  ['进程','client/worker.mjs client/native-credentials.mjs client/native-model.mjs','@main.rs ^worker.rs ^external_runtime.rs','worker::tests, transition_tests'],
+  ['存储','client/database.mjs state/store.js agent/database.mjs','storage.rs inbox/store.rs agent/storage.rs ^takeover.rs','takeover::tests, regression::'],
+  ['CLI','cli/adapter.js cli/agent-adapter.mjs','@adapter.rs @adapter/build.rs @adapter/parse.rs','adapter::tests'],
+  ['连接','client/connection.mjs client/provisioning.mjs','feishu/connection.rs feishu/preparation.rs','feishu::tests'],
+  ['客户端','client/service.mjs','service.rs request.rs inbox/chats.rs inbox/grants.rs inbox/data.rs','regression::, inbox::tests'],
+  ['收信','client/inbox.mjs messages/poller.js','inbox/monitor.rs inbox/poll.rs','inbox::tests'],
+  ['动作','messages/send-service.js client/agent-tools.mjs','inbox/send.rs feishu/tools.rs feishu/calendar.rs','feishu::tests, inbox::tests, agent::tests'],
+  ['任务','agent/schema.mjs agent/runtime.mjs','agent/schema.rs agent/requests.rs agent/scheduler.rs agent/execution.rs agent/approvals.rs agent/inference.rs','agent::tests'],
+  ['回复','agent/commitments.mjs agent/reply.mjs','agent/reply.rs agent/inbox_queue.rs','agent::tests'],
+  ['学习','agent/learning.mjs','learning.rs agent/learning_jobs.rs','agent::tests::learning_tests, agent::tests'],
+  ['群关注','agent/focus.mjs','focus.rs ^focus_notification.rs','agent::tests::focus_tests, agent::tests'],
+].map(([name,old,implementation,tests])=>({name,old:old.split(' ').map(n=>'src/'+n),
+  implementation:implementation.split(' ').map(x=>x.startsWith('@')?worker+x.slice(1):x.startsWith('^')?'src-tauri/src/'+x.slice(1):core+x),tests}));
+async function inventory(commit){
+  const {reviewedSources:modules,externalTools}=JSON.parse(show(commit,'config/phase3-assets.json'));
+  const schema=await import('data:text/javascript;base64,'+Buffer.from(show(commit,'src/client/schema.mjs')).toString('base64'));
+  const {FIELDS,INTERNAL,READ_ONLY}=schema;
+  const tables=tableNames(modules.map(m=>show(commit,m)).join('\n'));
+  const contract={fields:FIELDS,internal:[...INTERNAL],readOnly:[...READ_ONLY]};
+  return {commit,modules,externalTools,tables,contract,methods:Object.keys(FIELDS),publicCount:Object.keys(FIELDS).length-INTERNAL.size};
+}
+const a=await inventory(stable),b=await inventory(baseline);
+assert.equal(git('rev-parse','v1.0.0^{commit}'),stable);
+assert.deepEqual([b.modules.length,b.publicCount,b.contract.internal.length,b.tables.length],[23,52,7,32]);
+assert.deepEqual(groups.flatMap(x=>x.old).sort(),[...b.modules].sort());
+assert.deepEqual(b.contract,JSON.parse(read(core+'contract.json')));
+for(const path of [...b.modules,'config/phase3-assets.json']) {
+  const bytes=execFileSync('git',['show',baseline+':'+path],{cwd:ROOT});
+  assert.equal(hash(readFileSync(join(ROOT,path))),hash(bytes),path);
+}
+for(const g of groups)for(const path of g.implementation)assert(read(path).length>0);
+const code=readdirSync(join(ROOT,core),{recursive:true}).filter(p=>/\.(rs|sql)$/.test(p)&&!p.includes('tests')&&!p.includes('regression')).map(p=>read(core+p)).join('\n');
+assert.deepEqual(tableNames(code),b.tables);
+for(const m of b.methods)assert(code.includes('"'+m+'"'),m);
+for(const m of minus(a.methods,b.methods))assert(!code.includes('"'+m+'"'),m);
+for(const p of b.externalTools)assert(code.includes('"'+p+'"'),p);
+const archive=JSON.parse(read('config/transition-v4.json'));
+assert.equal(archive.source,baseline);
+for(const p of [...b.modules,'config/phase3-assets.json','config/cli-lock.json','config/runtime-lock.json'])assert.equal(archive.files[p],hash(readFileSync(join(ROOT,p))),p);
+const rows=[];
+const line=x=>rows.push(x);
+const label=x=>'\x60'+x+'\x60';
+line('# Vesivo 过渡版行为基线');
+line('');
+line('由 '+label('node tools/transition/inventory.mjs')+' 从两份 Git 对象、Rust 契约、源码与旧测试目录生成。方法检查覆盖空库准入、错误种类、版本和事件。业务测试按下表分组，映射本身不证明所有分支已等价。');
+line('');
+line('| 来源 | 提交 | 随包 JS | 普通方法 | 内部方法 | 业务表 |');
+line('| --- | --- | ---: | ---: | ---: | ---: |');
+for(const [name,v] of [['v1.0.0',a],['接管基线',b]])line('| '+[name,label(v.commit),v.modules.length,v.publicCount,v.contract.internal.length,v.tables.length].join(' | ')+' |');
+line('');
+for(const [field,desc] of [['modules','随包模块'],['methods','方法'],['tables','表']]) {
+  for(const [l,r,what] of [[b,a,'增加'],[a,b,'移除']]) {
+    const changed=minus(l[field],r[field]); if(changed.length)line('- '+what+desc+' '+changed.map(label).join('、'));
+  }
+}
+const changes=a.methods.filter(m=>b.methods.includes(m)&&JSON.stringify(a.contract.fields[m])!==JSON.stringify(b.contract.fields[m]));
+for(const key of changes)line('- '+label(key)+' 参数由 '+label(a.contract.fields[key].join(', '))+' 变更为 '+label(b.contract.fields[key].join(', ')));
+line('');
+line('## 模块与测试');
+line('');
+line('旧源码以 '+label('src/')+' 为根。Rust 路径以仓库为根。最后一列可用作 Cargo 测试过滤条件。');
+line('');
+line('| 业务 | 封存基线 | Rust 入口 | 测试 |');
+line('| --- | --- | --- | --- |');
+for(const g of groups)line('| '+[g.name,g.old.map(x=>label(x.slice(4))).join('<br>'),g.implementation.map(label).join('<br>'),g.tests.split(', ').map(label).join('<br>')].join(' | ')+' |');
+const area=m=>/^connection\.|^documents\./.test(m)?4:/^reading\./.test(m)?6:/^agent\.focus/.test(m)?11:/^agent\.learn|^memory\./.test(m)?10:/^agent\.|^tasks\.|^approvals\./.test(m)?8:/^runtime\.|^native\./.test(m)?2:5;
+line('');
+line('## 请求、授权与契约');
+line('');
+line('| 方法 | 范围 | 业务入口 | 允许参数 |');
+line('| --- | --- | --- | --- |');
+for(const m of b.methods)line('| '+[label(m),b.contract.internal.includes(m)?'仅宿主':b.contract.readOnly.includes(m)?'只读':'写入需版本',groups[area(m)].name,b.contract.fields[m].map(label).join('、')||'无'].join(' | ')+' |');
+line('');
+line('外部工具为 '+b.externalTools.map(label).join('、')+'。调用前复核身份、权限、额度和操作记录。');
+line('');
+line('## 数据与重启');
+line('');
+const msg=tableNames(read(core+'inbox/messages.sql'));
+line('- '+label('messages.sqlite')+' 的 '+msg.length+' 张业务表为 '+msg.map(label).join('、'));
+line('- '+label('client.sqlite')+' 的 '+(b.tables.length-msg.length)+' 张业务表为 '+minus(b.tables,msg).map(label).join('、'));
+line('- '+label('native.sqlite')+' 由原生层持有，模型凭据仅记录引用。接管标记存放于 '+label('client.sqlite.settings.takeover.v1')+'。');
+line('- 只读操作重启后可重新取数。中断写请求保留旧操作标识并进入核验，禁止自动重发。审批和权限重新检查后才能放行。');
+line('');
+line('## 旧用例到回归入口');
+line('');
+line('保留各文件的原 JavaScript 断言。下表标明相应的 Rust 套件或原有界面、封包检查。逐个 JS 参数组合仍以原套件结果为准。');
+line('');
+line('| 原测试文件 | 对应检查 |');
+line('| --- | --- |');
+for (const p of git('ls-tree','-r','--name-only',baseline,'test').split('\n').filter(p=>/\.test\.m?js$/.test(p))){
+ const g=/\/ui\//.test(p)?'保留 Vue 回归':/github/.test(p)?'updates::tests + 保留发布预演':/release|acceptance|bundle|asset-manifest/.test(p)?'保留封包与验收检查':/upgrade|startup|database/.test(p)?groups[2].tests:/focus/.test(p)?groups[11].tests:/native-model|credential|worker|owned-runtime/.test(p)?groups[1].tests:/agent-tools|calendar|wiki|send|freebusy/.test(p)?groups[7].tests:/adapter|cli\//.test(p)?groups[3].tests:/preparation|onboarding|connection|reauthorization|provisioning/.test(p)?groups[4].tests:/poller|state\/|permission/.test(p)?groups[6].tests:/client-service|main-boundaries/.test(p)?groups[5].tests:/codex|diagnostic|http-rejection/.test(p)?'原生模型与原有诊断套件':groups[8].tests;
+ line('| '+label(p)+' | '+g+' |');
+}
+console.log(rows.join('\n'));

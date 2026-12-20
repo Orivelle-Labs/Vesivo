@@ -1,14 +1,29 @@
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { join, resolve } from 'node:path';
 import { resolveVersion } from './version.mjs';
+import { prepareWorker, installWorker } from './phase4/rust-worker.mjs';
 
-const args=process.argv.slice(2);
-if(['dev','build'].includes(args[0])){
-  const {version,buildNumber}=resolveVersion();
-  const separator=args.indexOf('--');
-  args.splice(separator<0?args.length:separator,0,'--config',JSON.stringify({version,bundle:{macOS:{bundleVersion:buildNumber}}}));
+const root = fileURLToPath(new URL('../', import.meta.url));
+const args = process.argv.slice(2);
+const env = { ...process.env, CARGO_TARGET_DIR: resolve(process.env.CARGO_TARGET_DIR || join(root, 'target')) };
+function run(bin, argv) {
+  const result = spawnSync(bin, argv, { env, stdio: 'inherit', cwd: root });
+  if (result.error) throw result.error;
+  if (result.status !== 0) process.exit(result.status ?? 1);
 }
-const cli=fileURLToPath(new URL('../node_modules/@tauri-apps/cli/tauri.js',import.meta.url));
-const result=spawnSync(process.execPath,[cli,...args],{stdio:'inherit'});
-if(result.error)throw result.error;
-process.exitCode=result.status??1;
+const profile = args[0] === 'dev' || args.includes('--debug') ? 'debug' : 'release';
+let helper;
+if (['dev', 'build'].includes(args[0])) {
+  const { version, buildNumber } = resolveVersion();
+  const separator = args.indexOf('--');
+  args.splice(separator < 0 ? args.length : separator, 0, '--config',
+    JSON.stringify({ version, bundle: { macOS: { bundleVersion: buildNumber } } }));
+  helper = prepareWorker(root, env, run, undefined, profile);
+}
+run(process.execPath, [join(root, 'node_modules/@tauri-apps/cli/tauri.js'), ...args]);
+if (args[0] === 'build' && !args.includes('--no-bundle')) {
+  const app = join(env.CARGO_TARGET_DIR, profile, 'bundle/macos/Vesivo.app');
+  installWorker(app, helper, env);
+  run('/usr/bin/codesign', ['--force', '-s', '-', '--timestamp=none', app]);
+}

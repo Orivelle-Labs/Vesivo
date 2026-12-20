@@ -4,6 +4,7 @@ import { createReadStream } from "node:fs";
 import { lstat, readFile, readdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
+import { isDeepStrictEqual } from "node:util";
 const versionPattern =
   /^(0|[1-9][0-9]{0,9})\.(0|[1-9][0-9]{0,9})\.(0|[1-9][0-9]{0,9})$/;
 
@@ -26,7 +27,7 @@ export function releaseNames(version) {
 
 async function digest(file) {
   const stat = await lstat(file);
-  if (!stat.isFile() || !stat.size) throw Error('Expected a nonempty release file');
+  if (!stat.isFile() || stat.nlink !== 1 || !stat.size) throw Error('Expected a nonempty release file');
   const hash = createHash('sha256');
   for await (const chunk of createReadStream(file)) hash.update(chunk);
   return {bytes: stat.size, sha256: hash.digest('hex')};
@@ -117,28 +118,117 @@ export async function verifyUpdaterSignature(
   }
 }
 
-export async function assembleRelease(directory, tag, publicKey) {
+const transitionTag = 'v1.1.0';
+const legacyChannel = 'latest.json';
+const currentChannel = 'release.json';
+
+function channelFor(tag) {
+  return olderVersion(tag, 'v1.2.0') ? legacyChannel : currentChannel;
+}
+
+// This branch ships the transition only. A rehearsal receipt is deliberately
+// insufficient to authorize an actual v5 build, tag workflow or publication.
+export function assertReleaseChannel(tag) {
+  if (olderVersion(tag, transitionTag) || channelFor(tag) !== legacyChannel)
+    throw Error('Only the verified v1.1 transition may ship. v5 requires the published T receipt and is rehearsal-only.');
+}
+
+function checkedCommit(commit) {
+  if (typeof commit !== 'string' || !/^[0-9a-f]{40}$/.test(commit))
+    throw Error('Expected the exact release source commit.');
+  return commit;
+}
+
+async function checkedFile(filename, max) {
+  const info = await lstat(filename);
+  if (!info.isFile() || info.nlink !== 1 || !info.size || info.size > max)
+    throw Error('Invalid release signature or manifest file');
+  return readFile(filename);
+}
+
+async function transitionBytes(bridge, publicKey) {
+  if (!bridge?.directory || !bridge.receipt || !bridge.commit)
+    throw Error('Missing verified T receipt and transition release files');
+  const verified = await transitionReceipt(bridge.directory, bridge.commit, publicKey);
+  if (!isDeepStrictEqual(verified, bridge.receipt))
+    throw Error('Published transition assets differ from the frozen T receipt');
+  return decodeBase64(verified.latestBase64);
+}
+
+async function releaseSet(directory, tag, publicKey, bridge, readOnly) {
   const version = releaseVersion(tag);
   const files = releaseNames(version);
   const required = Object.values(files);
-  const permitted = new Set([...required,'latest.json']);
+  const channel = channelFor(tag);
+  const permitted = new Set([...required,legacyChannel,channel]);
   const entries = await readdir(directory);
-  if (entries.some(file=>!permitted.has(file)) || required.some(file=>!entries.includes(file)))
+  if (entries.some(file=>!permitted.has(file)) || required.some(file=>!entries.includes(file))
+      || (readOnly && entries.length !== permitted.size))
     throw Error('Missing or unexpected release file');
-  const sigPath = path.join(directory, files.signature);
-  const info = await lstat(sigPath);
-  if (!info.isFile() || info.size > 16384) throw Error('Invalid signature file');
-  const signature = (await readFile(sigPath,'utf8')).trim();
+  const signature = (await checkedFile(path.join(directory,files.signature),16384)).toString('utf8').trim();
   await verifyUpdaterSignature(path.join(directory, files.update), signature, version, publicKey);
   const url = 'https://github.com/' + repository + '/releases/download/' + tag + '/' + files.update;
   const manifest = {version, platforms: {'darwin-aarch64': {url,signature}}};
-  const manifestPath = path.join(directory,'latest.json');
-  const data = JSON.stringify(manifest,null,2)+'\n';
-  if (entries.includes('latest.json')) {
-    if (!(await lstat(manifestPath)).isFile() || await readFile(manifestPath,'utf8') !== data)
-      throw Error('Manifest differs from the verified release');
-  } else await writeFile(manifestPath, data, {flag:'wx'});
-  return Promise.all([...permitted].sort().map(async name => ({name,...await digest(path.join(directory,name))})));
+  const bytes = Buffer.from(JSON.stringify(manifest,null,2)+'\n');
+  const channels = new Map([[channel,bytes]]);
+  if (channel === currentChannel)
+    channels.set(legacyChannel, await transitionBytes(bridge, publicKey));
+
+  // Inspect every existing entry before writing either manifest. A draft can
+  // resume, but a changed or missing published T file must never be rebuilt.
+  for (const [name,expected] of channels) {
+    if (entries.includes(name)) {
+      const actual = await checkedFile(path.join(directory,name),65536);
+      if (!actual.equals(expected)) throw Error('Manifest differs from the verified release');
+    }
+  }
+  for (const [name,expected] of channels) {
+    if (!entries.includes(name)) await writeFile(path.join(directory,name),expected,{flag:'wx'});
+  }
+  const assets = await Promise.all([...permitted].sort().map(async name => ({
+    name,...await digest(path.join(directory,name))
+  })));
+  return {assets, channels};
+}
+
+export async function assembleRelease(directory, tag, publicKey, bridge) {
+  return (await releaseSet(directory, tag, publicKey, bridge, false)).assets;
+}
+
+export async function transitionReceipt(directory, commit, publicKey) {
+  const {assets,channels} = await releaseSet(directory, transitionTag, publicKey, undefined, true);
+  return {
+    schemaVersion: 1, repository, tag: transitionTag, sourceCommit: checkedCommit(commit),
+    updaterKeySha256: createHash('sha256').update(updaterPublicKey(publicKey)).digest('hex'),
+    assets, latestBase64:channels.get(legacyChannel).toString('base64')
+  };
+}
+
+function matchesPublished(release, tag, assets) {
+  return release?.tag_name === tag && release.draft === false && release.prerelease === false
+    && Array.isArray(release.assets) && release.assets.length === assets.length
+    && assets.every(local => release.assets.some(remote =>
+      remote.name === local.name && assetMatches(remote,local)));
+}
+
+// Also used offline with independent snapshots of the tagged release, global
+// latest release, both manifest downloads, and the preserved T release.
+export async function verifyPublishedRelease({directory,tag,commit,publicKey,bridge}, observed) {
+  const {assets,channels} = await releaseSet(directory,tag,publicKey,bridge,true);
+  if (observed.commit !== checkedCommit(commit)
+      || !matchesPublished(observed.tagged,tag,assets)
+      || !matchesPublished(observed.latest,tag,assets)
+      || observed.latest.id !== observed.tagged.id)
+    throw Error('Published tag or assets do not match the verified release.');
+  for (const [name,actual] of [[legacyChannel, observed.globalManifest],[channelFor(tag), observed.taggedManifest]]) {
+    if (!Buffer.isBuffer(actual) || !channels.get(name).equals(actual))
+      throw Error('Published channel bytes differ from the verified manifest.');
+  }
+  if (channelFor(tag) === currentChannel
+      && (observed.transitionCommit !== bridge.commit
+          || !matchesPublished(observed.transition,transitionTag,bridge.receipt.assets)))
+    throw Error('The original T tag, archive and manifests must remain available.');
+  return tag === transitionTag ? transitionReceipt(directory,commit,publicKey) : {tag, assets};
 }
 
 function gh(args) {
@@ -182,12 +272,15 @@ function assetMatches(remote, local) {
 }
 
 async function publishRelease(directory, tag, repository, commit, publicKey) {
+  assertReleaseChannel(tag);
   const assets = await assembleRelease(directory, tag, publicKey);
   const repo = "repos/" + repository;
   if (api(repo + "/commits/" + tag).sha !== commit) {
     throw new Error("The release tag changed after the build.");
   }
   const latest = api(repo + "/releases/latest", true);
+  if (latest?.tag_name === tag)
+    throw Error('A published release already exists for this tag.');
   if (latest && !olderVersion(latest.tag_name, tag)) {
     throw new Error(
       "The release tag must be newer than the current stable release.",
@@ -239,6 +332,7 @@ async function publishRelease(directory, tag, repository, commit, publicKey) {
         );
   if (
     !isDraft(draft, tag) ||
+    new Set(draft.assets.map(asset => asset.name)).size !== draft.assets.length ||
     draft.assets.some(
       (remote) => !assets.some((local) => local.name === remote.name),
     )
@@ -246,6 +340,10 @@ async function publishRelease(directory, tag, repository, commit, publicKey) {
     throw new Error(
       "The release draft contains unexpected assets or has already been published.",
     );
+  }
+  for (const remote of draft.assets) {
+    if (!assets.some(local => local.name === remote.name && assetMatches(remote,local)))
+      throw Error("Refusing to replace an existing draft asset.");
   }
   for (const asset of assets) {
     const remote = draft.assets.find((item) => item.name === asset.name);
@@ -289,7 +387,20 @@ async function publishRelease(directory, tag, repository, commit, publicKey) {
     "-f",
     "make_latest=true",
   ]);
+  const tagged = api(repo + "/releases/tags/" + tag);
+  const published = api(repo + "/releases/latest");
+  const download = release => {
+    const asset = release.assets.find(a=>a.name===legacyChannel);
+    if (!Number.isSafeInteger(asset?.id) || asset.id <= 0 || asset.size > 65536)
+      throw Error('Missing published channel asset');
+    return Buffer.from(gh(['api', repo + '/releases/assets/' + asset.id, '-H', 'Accept: application/octet-stream']));
+  };
+  const receipt = await verifyPublishedRelease({directory,tag,commit,publicKey}, {
+    tagged, latest:published, commit:api(repo + '/commits/' + tag).sha,
+    taggedManifest:download(tagged), globalManifest:download(published),
+  });
   console.log("Published verified release " + tag);
+  console.log(JSON.stringify(receipt));
 }
 export function sourceCommit(tag, cwd = process.cwd()) {
   releaseVersion(tag);
@@ -309,6 +420,7 @@ if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === imp
   const env = process.env;
   if (env.GITHUB_ACTIONS !== 'true' || env.GITHUB_REPOSITORY !== repository)
     throw Error('Unexpected release repository');
+  assertReleaseChannel(tag);
   const commit = sourceCommit(tag);
   if (env.GITHUB_EVENT_NAME==='push') {
     if (env.GITHUB_REF !== 'refs/tags/'+tag || env.GITHUB_SHA!==commit) throw Error('Tag no longer matches push');

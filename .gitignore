@@ -1,4 +1,5 @@
 .local/
+.worktrees/
 node_modules/
 *.sqlite-wal
 *.sqlite-shm

@@ -1,0 +1,847 @@
+{
+  "baseline": "6841d0f36b2f970dd368edea84c5d41e227f8573",
+  "now": 1710000000000,
+  "binding": {
+    "platform": "feishu",
+    "tenantId": "组织",
+    "appId": "cli_🧭",
+    "userOpenId": "ou_a",
+    "configInstance": "line\n\" "
+  },
+  "key": "f2dc05ec856ab6807db9716957676157aaf97dee0b35af1d02163ed568c37d43",
+  "value": {
+    "params": {
+      "2": "two",
+      "10": "ten",
+      "𐀀": 1,
+      "Ｘ": "Ａ",
+      "a": [
+        null,
+        false,
+        0,
+        "é",
+        "中\n\""
+      ]
+    },
+    "method": "test"
+  },
+  "sha": "5a93fc9d925169cc019f8c5c98a258d552817aa9ff1d09b125831eb15813420e",
+  "admission": {
+    "snapshot": [
+      true,
+      0,
+      null,
+      false,
+      []
+    ],
+    "connection.prepare": [
+      false,
+      1,
+      "unsupported",
+      false,
+      []
+    ],
+    "connection.start": [
+      false,
+      1,
+      "validation",
+      false,
+      []
+    ],
+    "connection.openBrowser": [
+      false,
+      1,
+      "auth",
+      false,
+      []
+    ],
+    "connection.complete": [
+      false,
+      1,
+      "conflict",
+      false,
+      []
+    ],
+    "connection.confirmIdentity": [
+      false,
+      1,
+      "auth",
+      false,
+      []
+    ],
+    "connection.cancel": [
+      true,
+      2,
+      null,
+      false,
+      [
+        2
+      ]
+    ],
+    "connection.disconnect": [
+      true,
+      3,
+      null,
+      false,
+      [
+        2,
+        3
+      ]
+    ],
+    "connection.archivePreparation": [
+      false,
+      0,
+      "validation",
+      false,
+      []
+    ],
+    "connection.authorizeTools": [
+      false,
+      1,
+      "unsupported",
+      false,
+      []
+    ],
+    "chats.discover": [
+      false,
+      1,
+      "unsupported",
+      false,
+      []
+    ],
+    "chats.update": [
+      false,
+      1,
+      "unsupported",
+      false,
+      []
+    ],
+    "documents.resolveWiki": [
+      false,
+      1,
+      "unsupported",
+      false,
+      []
+    ],
+    "reading.inbox": [
+      false,
+      1,
+      "unsupported",
+      false,
+      []
+    ],
+    "reading.pause": [
+      false,
+      1,
+      "validation",
+      false,
+      []
+    ],
+    "reading.grant": [
+      false,
+      1,
+      "unsupported",
+      false,
+      []
+    ],
+    "reading.revoke": [
+      false,
+      1,
+      "validation",
+      false,
+      []
+    ],
+    "reading.run": [
+      false,
+      1,
+      "validation",
+      false,
+      []
+    ],
+    "runtime.pause": [
+      false,
+      1,
+      "validation",
+      false,
+      []
+    ],
+    "preferences.save": [
+      false,
+      1,
+      "validation",
+      false,
+      []
+    ],
+    "data.messages": [
+      false,
+      0,
+      "validation",
+      false,
+      []
+    ],
+    "data.operations": [
+      true,
+      0,
+      null,
+      false,
+      []
+    ],
+    "data.deleteBodies": [
+      true,
+      4,
+      null,
+      false,
+      [
+        2,
+        3,
+        4
+      ]
+    ],
+    "data.clearConfiguration": [
+      false,
+      1,
+      "permission",
+      false,
+      []
+    ],
+    "data.eraseAll": [
+      false,
+      1,
+      "permission",
+      false,
+      []
+    ],
+    "runtime.startup": [
+      true,
+      0,
+      null,
+      false,
+      []
+    ],
+    "runtime.prepareUpdate": [
+      true,
+      0,
+      null,
+      false,
+      []
+    ],
+    "runtime.sleep": [
+      true,
+      1,
+      null,
+      false,
+      [
+        1
+      ]
+    ],
+    "runtime.wake": [
+      true,
+      1,
+      null,
+      false,
+      [
+        1
+      ]
+    ],
+    "runtime.shutdown": [
+      true,
+      0,
+      null,
+      false,
+      []
+    ],
+    "native.bump": [
+      true,
+      2,
+      null,
+      false,
+      [
+        2
+      ]
+    ],
+    "native.modelChanged": [
+      false,
+      0,
+      "validation",
+      false,
+      []
+    ],
+    "agent.focusSave": [
+      false,
+      1,
+      "auth",
+      false,
+      []
+    ],
+    "agent.focusManage": [
+      false,
+      1,
+      "auth",
+      false,
+      []
+    ],
+    "agent.focusAction": [
+      false,
+      1,
+      "auth",
+      false,
+      []
+    ],
+    "agent.focusList": [
+      false,
+      0,
+      "auth",
+      false,
+      []
+    ],
+    "agent.focusSource": [
+      false,
+      0,
+      "auth",
+      false,
+      []
+    ],
+    "agent.learnNow": [
+      false,
+      1,
+      "validation",
+      false,
+      []
+    ],
+    "agent.learning": [
+      false,
+      1,
+      "auth",
+      false,
+      []
+    ],
+    "memory.manage": [
+      false,
+      1,
+      "auth",
+      false,
+      []
+    ],
+    "agent.configure": [
+      false,
+      1,
+      "validation",
+      false,
+      []
+    ],
+    "agent.policy.save": [
+      false,
+      1,
+      "validation",
+      false,
+      []
+    ],
+    "agent.replies": [
+      false,
+      1,
+      "validation",
+      false,
+      []
+    ],
+    "agent.drafts": [
+      false,
+      1,
+      "validation",
+      false,
+      []
+    ],
+    "agent.policy.inherit": [
+      false,
+      1,
+      "validation",
+      false,
+      []
+    ],
+    "agent.policy.revoke": [
+      false,
+      1,
+      "validation",
+      false,
+      []
+    ],
+    "agent.takeover": [
+      false,
+      1,
+      "validation",
+      false,
+      []
+    ],
+    "tasks.capture": [
+      false,
+      1,
+      "validation",
+      false,
+      []
+    ],
+    "tasks.inbox": [
+      false,
+      1,
+      "validation",
+      false,
+      []
+    ],
+    "tasks.work": [
+      true,
+      0,
+      null,
+      false,
+      []
+    ],
+    "tasks.create": [
+      false,
+      1,
+      "validation",
+      false,
+      []
+    ],
+    "tasks.update": [
+      false,
+      1,
+      "validation",
+      false,
+      []
+    ],
+    "tasks.control": [
+      false,
+      1,
+      "validation",
+      false,
+      []
+    ],
+    "tasks.get": [
+      false,
+      0,
+      "validation",
+      false,
+      []
+    ],
+    "approvals.decide": [
+      false,
+      1,
+      "validation",
+      false,
+      []
+    ],
+    "tasks.list": [
+      true,
+      0,
+      null,
+      false,
+      []
+    ],
+    "memory.list": [
+      true,
+      0,
+      null,
+      false,
+      []
+    ],
+    "memory.save": [
+      false,
+      1,
+      "validation",
+      false,
+      []
+    ],
+    "memory.delete": [
+      false,
+      1,
+      "validation",
+      false,
+      []
+    ]
+  },
+  "sequence": [
+    {
+      "request": {
+        "method": "snapshot",
+        "params": {},
+        "requestId": "snapshot",
+        "expectedRevision": 0
+      },
+      "expected": [
+        true,
+        0,
+        null,
+        false,
+        []
+      ]
+    },
+    {
+      "request": {
+        "method": "runtime.startup",
+        "params": {},
+        "requestId": "runtime.startup",
+        "expectedRevision": 0
+      },
+      "expected": [
+        true,
+        0,
+        null,
+        false,
+        []
+      ]
+    },
+    {
+      "request": {
+        "method": "runtime.startup",
+        "params": {},
+        "requestId": "runtime.startup",
+        "expectedRevision": 0
+      },
+      "expected": [
+        true,
+        0,
+        null,
+        false,
+        []
+      ]
+    },
+    {
+      "request": {
+        "method": "native.modelChanged",
+        "params": {
+          "model": null
+        },
+        "requestId": "native.modelChanged",
+        "expectedRevision": 0
+      },
+      "expected": [
+        true,
+        1,
+        null,
+        false,
+        [
+          1
+        ]
+      ]
+    },
+    {
+      "request": {
+        "method": "preferences.save",
+        "params": {
+          "appearance": "dark",
+          "defaultMarker": true,
+          "automaticUpdates": false
+        },
+        "requestId": "pref",
+        "expectedRevision": 1
+      },
+      "expected": [
+        true,
+        3,
+        null,
+        false,
+        [
+          3
+        ]
+      ]
+    },
+    {
+      "request": {
+        "method": "preferences.save",
+        "params": {
+          "automaticUpdates": false,
+          "defaultMarker": true,
+          "appearance": "dark"
+        },
+        "requestId": "pref",
+        "expectedRevision": 0
+      },
+      "expected": [
+        true,
+        3,
+        null,
+        true,
+        []
+      ]
+    },
+    {
+      "request": {
+        "method": "preferences.save",
+        "params": {
+          "defaultMarker": true,
+          "appearance": "light"
+        },
+        "requestId": "pref",
+        "expectedRevision": 3
+      },
+      "expected": [
+        false,
+        3,
+        "conflict",
+        false,
+        []
+      ]
+    },
+    {
+      "request": {
+        "method": "runtime.pause",
+        "params": {
+          "paused": false
+        },
+        "requestId": "old",
+        "expectedRevision": 0
+      },
+      "expected": [
+        false,
+        3,
+        "conflict",
+        false,
+        []
+      ]
+    },
+    {
+      "request": {
+        "method": "runtime.pause",
+        "params": {
+          "paused": false
+        },
+        "requestId": "resume",
+        "expectedRevision": 3
+      },
+      "expected": [
+        true,
+        5,
+        null,
+        false,
+        [
+          5
+        ]
+      ]
+    },
+    {
+      "request": {
+        "method": "runtime.sleep",
+        "params": {},
+        "requestId": "runtime.sleep",
+        "expectedRevision": 5
+      },
+      "expected": [
+        true,
+        6,
+        null,
+        false,
+        [
+          6
+        ]
+      ]
+    },
+    {
+      "request": {
+        "method": "runtime.prepareUpdate",
+        "params": {},
+        "requestId": "busy",
+        "expectedRevision": 6
+      },
+      "expected": [
+        false,
+        6,
+        "conflict",
+        false,
+        []
+      ]
+    },
+    {
+      "request": {
+        "method": "runtime.wake",
+        "params": {},
+        "requestId": "runtime.wake",
+        "expectedRevision": 6
+      },
+      "expected": [
+        true,
+        7,
+        null,
+        false,
+        [
+          7
+        ]
+      ]
+    },
+    {
+      "request": {
+        "method": "runtime.pause",
+        "params": {
+          "paused": true
+        },
+        "requestId": "runtime.pause",
+        "expectedRevision": 7
+      },
+      "expected": [
+        true,
+        9,
+        null,
+        false,
+        [
+          9
+        ]
+      ]
+    },
+    {
+      "request": {
+        "method": "runtime.prepareUpdate",
+        "params": {},
+        "requestId": "runtime.prepareUpdate",
+        "expectedRevision": 9
+      },
+      "expected": [
+        true,
+        9,
+        null,
+        false,
+        []
+      ]
+    },
+    {
+      "request": {
+        "method": "runtime.pause",
+        "params": {
+          "paused": false
+        },
+        "requestId": "race",
+        "expectedRevision": 9
+      },
+      "expected": [
+        false,
+        9,
+        "conflict",
+        false,
+        []
+      ]
+    },
+    {
+      "request": {
+        "method": "snapshot",
+        "params": {},
+        "requestId": "after",
+        "expectedRevision": 9
+      },
+      "expected": [
+        true,
+        9,
+        null,
+        false,
+        []
+      ]
+    },
+    {
+      "request": {
+        "method": "runtime.shutdown",
+        "params": {},
+        "requestId": "runtime.shutdown",
+        "expectedRevision": 9
+      },
+      "expected": [
+        true,
+        9,
+        null,
+        false,
+        []
+      ]
+    }
+  ],
+  "snapshot": {
+    "schemaVersion": 2,
+    "revision": 0,
+    "phase": 3,
+    "autonomousEnabled": false,
+    "writesEnabled": false,
+    "runtime": {
+      "status": "paused",
+      "paused": true,
+      "sleeping": false,
+      "activeReads": 0,
+      "nodeVersion": "v24.18.0",
+      "cliVersion": "1.0.100",
+      "externalProfile": {
+        "profile": "vesivo-owned-v1",
+        "state": "blocked"
+      }
+    },
+    "connection": {
+      "profile": "vesivo-owned-v1",
+      "independentStorageAccepted": false,
+      "assetState": "verified",
+      "configState": "missing",
+      "oauthState": "disconnected",
+      "identityState": "unverified",
+      "sessionId": null,
+      "attemptId": null,
+      "displayName": null,
+      "accountAlias": null,
+      "scopeGranted": [],
+      "scopeMissing": [],
+      "refresh": {
+        "issued": false,
+        "expiresAt": null,
+        "status": "not_verified"
+      },
+      "readReady": false,
+      "sendAvailable": false,
+      "reason": null,
+      "canOpenBrowser": false,
+      "sharedStorageAccepted": false
+    },
+    "chats": [],
+    "readGrants": [],
+    "preferences": {
+      "appearance": "system",
+      "defaultMarker": false
+    },
+    "data": {
+      "messageCount": 0,
+      "bodyCount": 0,
+      "operationCount": 0,
+      "unknownCount": 0,
+      "taskCount": 0,
+      "workCount": 0,
+      "memoryCount": 0,
+      "proposalCount": 0
+    },
+    "model": null,
+    "agent": {
+      "focus": {
+        "version": "fixture-id",
+        "rules": [],
+        "count": 0
+      },
+      "replySettings": {
+        "scope": "both",
+        "delivery": "review"
+      },
+      "learning": {
+        "enabled": false,
+        "scheduled": true,
+        "hour": 22,
+        "weekDay": 0,
+        "since": 0,
+        "modelFingerprint": null,
+        "ready": 0,
+        "messages": 0,
+        "outcomes": 0,
+        "running": false
+      },
+      "overview": {
+        "openCount": 0,
+        "dueToday": 0,
+        "upcoming": [],
+        "notes": []
+      },
+      "workCount": 0,
+      "defaultPolicy": null,
+      "enabled": false,
+      "status": "paused",
+      "modelFingerprint": null,
+      "policies": [],
+      "tasks": [],
+      "memories": [],
+      "approvals": []
+    }
+  }
+}

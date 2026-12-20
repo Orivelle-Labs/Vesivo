@@ -41,6 +41,17 @@ function isSnapshot(value: unknown): value is ClientSnapshot {
 
 export const useClientStore = defineStore('client', () => {
   const snapshot = shallowRef<ClientSnapshot | null>(null);
+  const transitionRequired = ref(false);
+  async function transitionAction(action: 'open' | 'quit') {
+    if (!transitionRequired.value || snapshot.value) return;
+    error.value = null;
+    try { await invoke('vesivo_transition', { action }); }
+    catch {
+      error.value = action === 'open'
+        ? '无法打开发行页。请检查网络，或使用已下载的 Vesivo 1.1.0 安装包。'
+        : '退出尚未确认，请稍后再次退出。';
+    }
+  }
   const nativeAvailable = ref(isTauri());
   const initialized = ref(false);
   const pending = ref<ProductMethod[]>([]);
@@ -239,6 +250,12 @@ export const useClientStore = defineStore('client', () => {
       if (accountBound && alias !== snapshot.value?.connection.accountAlias) return undefined;
       if (!connectionDraft && readsOnly && method !== 'snapshot' && snapshot.value && reply.revision < snapshot.value.revision) return undefined;
       if (!reply.ok) {
+        if (method === 'snapshot' && !snapshot.value && reply.revision === 0
+          && reply.error.kind === 'unsupported'
+          && reply.error.message === '请先安装并打开 Vesivo 1.1.0，完成数据接管后再安装当前版本。') {
+          transitionRequired.value = true;
+          return undefined;
+        }
         if (discovery) {
           discovery(reply.error.kind);
           if (reply.error.kind === 'conflict') await refresh();
@@ -453,7 +470,7 @@ export const useClientStore = defineStore('client', () => {
   }
   function isPending(method: ProductMethod) { return pending.value.includes(method); }
 
-  return { snapshot, queue, replyEdits, decisionNotes, replies, inReplyScope, globalRead, collecting, conversationPanel, nativeAvailable, initialized, pending, busy, error, notice, connectionOpen, openFeishuWindow, now,
+  return { snapshot, transitionRequired, transitionAction, queue, replyEdits, decisionNotes, replies, inReplyScope, globalRead, collecting, conversationPanel, nativeAvailable, initialized, pending, busy, error, notice, connectionOpen, openFeishuWindow, now,
     canSyncChats, syncChats, syncingChats, chatSyncError,
     selectedChats, newChats, recentChats, hasOlderChats, pendingApprovals, externalProfileReady, ownedFeishuProfile, feishuReady, modelReady, canRunAgent, canResumeTask, modelLabel, connectionPrompt, connectionLabel, runtimeLabel, agentState, collectionState, apiCatalog, rememberApiCatalog, call, saveLearning, refresh, initialize, dispose, notify, isPending };
 });

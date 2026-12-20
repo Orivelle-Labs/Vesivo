@@ -54,6 +54,6 @@ runs:
         set -euo pipefail
         npm run build
         npm run test:all
-        cargo test --offline --locked --manifest-path src-tauri/Cargo.toml --lib
+        cargo test --offline --locked --workspace
         node tools/phase4/notices.mjs --out .local/notices.txt
         node test/github/browser-updates.mjs

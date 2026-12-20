@@ -1,6 +1,6 @@
 # 青雀的开发、构建与发布
 
-命令均在 Vesivo 仓库根目录执行。桌面端使用 Vue、TypeScript、Vite 和 Tauri，工作进程使用随包 Node 与飞书 CLI。依赖和脚本见 [package.json](../../package.json)及 [Cargo 清单](../../src-tauri/Cargo.toml)。
+命令均在 Vesivo 仓库根目录执行。桌面端使用 Vue、TypeScript、Vite 和 Tauri，工作进程与业务核心使用 Rust，飞书接入保留随包 CLI。依赖和脚本见 [package.json](../../package.json)及 [Cargo 清单](../../Cargo.toml)。
 
 ## 本地开发
 
@@ -24,8 +24,10 @@ export CARGO_HOME="$PWD/.local/cargo-home"
 export CARGO_TARGET_DIR="$PWD/.local/target"
 export TMPDIR="$PWD/.local/tmp"
 export CLANG_MODULE_CACHE_PATH="$PWD/.local/clang-module-cache"
-cargo test --offline --locked --manifest-path src-tauri/Cargo.toml --lib
+cargo test --offline --locked --workspace
 ```
+
+[构建入口](../../tools/phase4/rust-worker.mjs)先编译并签署私有程序，再把最终摘要编入宿主。开发和内部工程包使用临时签名。正式包要求固定证书和标识。资源校验失败立即停止，不能从 PATH 选择执行器。见[过渡版演练](../testing/rust-transition.md)。
 
 ## 版本来源
 
@@ -46,7 +48,7 @@ cargo test --offline --locked --manifest-path src-tauri/Cargo.toml --lib
 [分发配置](../../config/release.json)指定 Apple 芯片 Mac、专用自签名证书，默认手动升级，只有正式标签构建会嵌入更新公钥。应用仍叫 Vesivo。自签名版本未经过 Apple 公证。签名方案的历史依据见[分发决策](../phase4/adr-002-self-signed-distribution.md)。
 
 1. 用 `npm run release:plan` 查看[自签名工具](../../tools/phase4/self-signed-release.mjs)的执行计划，用 `npm run release:preflight` 核对已准备的前置条件。构建使用已提交且干净的源码、锁定的资源和当次指定的签名身份。
-2. 核对原始 Node 和 CLI 来源，签署嵌套代码，生成与编译内容绑定的资源清单，再签主应用。随包许可和第三方通知按[许可证清单](../../config/third-party-license-lock.json)核对。
+2. 核对封存的 v4 文件和 CLI 来源，签署嵌套代码及 Rust 工作进程，生成与编译内容绑定的资源清单，再签主应用。随包许可和第三方通知按[许可证清单](../../config/third-party-license-lock.json)核对。
 3. [打包脚本](../../tools/phase4/dmg.mjs)在项目内挂载临时 HFS+ 映像，用 [Swift 脚本](../../tools/phase4/dmg.swift)绘制山水、帆船和拖拽提示并写入 Finder 布局，再卸载、压缩和签名。打包不需要控制 Finder。
 4. 只读挂载最终 DMG，核对证书、容器、应用、资源、指南和许可证。背景图和 Finder 布局也计入文件摘要，并检查背景引用是否指向当前卷。测试、实机安装、升级和实际分发的结果分别记录。
 
@@ -80,4 +82,4 @@ GitHub 的 `codesign` 环境只允许分支 `main` 和标签 `v*.*.*`，仅 macO
 
 正式标签须是 main 历史中某个提交唯一的稳定标签，且版本高于已有正式版。封包后核对 DMG 内的应用与更新归档，使用 Tauri 签名绑定目标版本，再用客户端原生校验器验证实际更新包。发布时复核标签指向、文件大小和 SHA-256，保留同名冲突草稿供人工核对，不覆盖正式版。
 
-每次发布提供 `Vesivo-vX.Y.Z-macos-arm64.dmg`、同名前缀的 `.app.tar.gz` 及 `.app.tar.gz.sig`，还有 [latest.json](https://github.com/Orivelle-Labs/Vesivo/releases/latest/download/latest.json)。首次安装与旧版升级沿用 DMG。后续检查频率、安装确认与备份见[随包指南](../phase4/user/guide.md#应用内更新)。签名验包通过后仍需区分实际安装、跨版本重启和数据迁移的实测结果。
+1.1.0 的发布协议要求提供 `Vesivo-vX.Y.Z-macos-arm64.dmg`、同名前缀的 `.app.tar.gz` 及 `.app.tar.gz.sig`，还有 [latest.json](https://github.com/Orivelle-Labs/Vesivo/releases/latest/download/latest.json)。旧版始终从这个地址取得 1.1.0。后续 v5 预演复制原始清单，并以单独的 `release.json` 指向 v5。接管登记成功的客户端从固定仓库分页选版。本分支禁止正式打包或发布 v5。后续检查频率、安装确认与备份见[随包指南](../phase4/user/guide.md#应用内更新)。签名验包通过后仍需区分实际安装、跨版本重启和数据迁移的实测结果。

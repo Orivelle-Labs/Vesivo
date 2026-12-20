@@ -1,0 +1,435 @@
+// The only non-production inputs are the CLI results and model completion.
+// The request pipe, worker parser, core service, SQLite ledgers, policy
+// snapshot, native consent checks and core result consumer are exercised.
+use super::*;
+use std::os::unix::{fs::DirBuilderExt, io::OwnedFd, net::UnixStream};
+use vesivo_core::{Host, Service};
+
+const CHAT: &str = "oc_test_chat";
+const OWNER: &str = "ou_test_owner";
+struct DeniedVault;
+impl crate::model::Vault for DeniedVault {
+    fn set(&self, _: &str, _: &[u8]) -> NativeResult<()> {
+        panic!("no actual credential writes")
+    }
+    fn get(&self, _: &str) -> NativeResult<Vec<u8>> {
+        panic!("no actual credential reads")
+    }
+    fn delete(&self, _: &str) -> NativeResult<()> {
+        panic!("no actual credential deletion")
+    }
+}
+struct Local(PathBuf);
+impl Drop for Local {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+struct Mock {
+    worker: Arc<Worker>,
+    now: AtomicU64,
+    calls: AtomicUsize,
+    messages: Mutex<Vec<Value>>,
+    observed: Mutex<Option<(Value, ModelRequest)>>,
+}
+impl Host for Mock {
+    fn now(&self) -> i64 {
+        self.now.load(Ordering::SeqCst) as i64
+    }
+    fn profile_ready(&self) -> bool {
+        true
+    }
+    fn emit(&self, value: Value) {
+        self.worker.accept_snapshot_or_reply(value, &|outward| {
+            assert!(outward.pointer("/agent/learning/manualRequest").is_none())
+        })
+    }
+    fn call(&self, kind: &str, arg: Value) -> vesivo_core::Result<Value> {
+        if kind == "model" {
+            self.calls.fetch_add(1, Ordering::SeqCst);
+            let event = json!({"event":"model","request":arg});
+            let encoded = serde_json::to_vec(&event).unwrap();
+            let decoded: Value = serde_json::from_slice(&encoded).unwrap();
+            let request: ModelRequest = serde_json::from_value(decoded["request"].clone()).unwrap();
+            request.validate().unwrap();
+            let context = self.worker.model_context.lock().unwrap().clone();
+            assert_eq!(
+                self.worker.model_purpose(&request),
+                Some(crate::protocol::ModelPurpose::Learning)
+            );
+            assert!(!self.worker.model_allowed(&request));
+            let mut tampered = request.clone();
+            tampered.tools[0].name = "messages_reply".into();
+            assert!(!self.worker.claim_summary_if_manual(&tampered));
+            assert!(self.worker.claim_summary_if_manual(&request));
+            assert!(self.worker.model_allowed(&request));
+            assert!(!self.worker.claim_summary_if_manual(&request));
+            assert!(!self.worker.model_allowed(&tampered));
+            tampered = request.clone();
+            tampered.messages[1].content = Some("[{}]".into());
+            assert!(!self.worker.model_allowed(&tampered));
+            let before = self.worker.model.inference_generation();
+            self.worker.update_credential_context(&context);
+            assert_eq!(self.worker.model.inference_generation(), before);
+            assert!(self.worker.model_allowed(&request));
+            self.worker.end_manual_summary(Some(&request.call_id));
+            assert!(!self.worker.model_allowed(&request));
+            assert!(!self.worker.claim_summary_if_manual(&request));
+            *self.observed.lock().unwrap() = Some((context, request));
+            return Ok(
+                json!({"callId":arg["callId"],"modelFingerprint":arg["modelFingerprint"],"ok":true,
+                "message":{"role":"assistant","content":"{\"notes\":[]}"},"usage":{"promptTokens":19,"completionTokens":5,"totalTokens":24}}),
+            );
+        }
+        assert_eq!(kind, "cli");
+        let data = match arg["name"].as_str().unwrap() {
+            "authStatus" => {
+                json!({"tokenType":"DPoP","dpopKeyStatus":"available","dpopKeyProvider":"software-file",
+                "dpopKeySecurityLevel":"L3","userOpenId":OWNER,"appId":"cli_fixture","status":"ready","brand":"feishu",
+                "scopes":["im:chat:read","im:message","im:message.p2p_msg:get_as_user","im:message.group_msg:get_as_user"]})
+            }
+            "userInfo" => json!({"userOpenId":OWNER,"tenantId":"tenant_fixture"}),
+            "listChats" => {
+                json!({"items":[{"chatId":CHAT,"chatType":"p2p","chatMode":"p2p","name":"本地测试",
+                "p2pTargetType":"user","p2pTargetId":"ou_peer"}],"hasMore":false,"nextPageToken":null})
+            }
+            "listMessages" => {
+                json!({"items":self.messages.lock().unwrap().clone(),"hasMore":false,"nextPageToken":null})
+            }
+            "groupMuteStatus" => json!({}),
+            _ => panic!("unexpected operation {}", arg["name"]),
+        };
+        Ok(json!({"ok":true,"kind":"success","identity":"user","data":data}))
+    }
+}
+
+struct Harness {
+    core: Service,
+    host: Arc<Mock>,
+    pipe: BufReader<UnixStream>,
+    _root: Local,
+}
+impl Harness {
+    fn new() -> Self {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../.local/native-summary")
+            .join(uuid::Uuid::new_v4().to_string());
+        fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(path.join("external/v1/feishu/config"))
+            .unwrap();
+        let root = Local(path.canonicalize().unwrap());
+        let file = root.0.join("external/v1/feishu/config/config.json");
+        fs::write(
+            &file,
+            json!({"apps":[{"name":"vesivo","appId":"cli_fixture","dpopMode":"required"}]})
+                .to_string(),
+        )
+        .unwrap();
+        fs::set_permissions(file, fs::Permissions::from_mode(0o600)).unwrap();
+        let model = Arc::new(
+            ModelStore::open_with_vault(&root.0.join("native.sqlite"), Arc::new(DeniedVault))
+                .unwrap(),
+        );
+        let (sender, rx) = UnixStream::pair().unwrap();
+        rx.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        let worker = Arc::new(Worker {
+            child: Mutex::new(None),
+            stdin: Mutex::new(Some(ChildStdin::from(OwnedFd::from(sender)))),
+            pending: Default::default(),
+            revision: 0.into(),
+            stopped: false.into(),
+            credential_context: Default::default(),
+            auth_navigation: Default::default(),
+            model_context: Default::default(),
+            manual_summary: Default::default(),
+            model_metadata: Default::default(),
+            model_jobs: 0.into(),
+            model,
+        });
+        let host = Arc::new(Mock {
+            worker,
+            now: (now_ms() / 1000 * 1000).into(),
+            calls: 0.into(),
+            messages: Default::default(),
+            observed: Default::default(),
+        });
+        let core = Service::open(&root.0, host.clone()).unwrap();
+        Self {
+            core,
+            host,
+            pipe: BufReader::new(rx),
+            _root: root,
+        }
+    }
+    fn req(&self, m: &str, p: Value) -> ProductRequest {
+        ProductRequest {
+            request_id: uuid::Uuid::new_v4().to_string(),
+            method: m.into(),
+            params: p,
+            expected_revision: self.core.snapshot().unwrap()["revision"].as_u64(),
+        }
+    }
+    fn send(&mut self, m: &str, p: Value) -> Value {
+        let r = self.req(m, p);
+        let internal = vesivo_core::internal_method(m);
+        if !internal {
+            crate::protocol::validate_request(&r).unwrap();
+        }
+        let worker = self.host.worker.clone();
+        let joining = thread::spawn(move || worker.call(r));
+        let mut line = String::new();
+        self.pipe.read_line(&mut line).unwrap();
+        let req = serde_json::from_str::<Value>(&line).unwrap();
+        let reply = self.core.handle(&req, internal);
+        self.host.worker.accept_snapshot_or_reply(reply, &|_| {});
+        let reply = joining.join().unwrap().unwrap();
+        assert_eq!(reply["ok"], true, "{m}: {}", reply["error"]);
+        reply["data"].clone()
+    }
+    fn prepare(&mut self, active: bool) -> Value {
+        let fp = "f".repeat(64);
+        self.send("runtime.startup", json!({}));
+        self.send(
+            "connection.prepare",
+            json!({"acceptIndependentStorage":true}),
+        );
+        let c = self.send("connection.start", json!({"mode":"restore"}));
+        assert_eq!(c["connection"]["identityState"], "awaiting_confirmation");
+        self.send("connection.confirmIdentity", json!({}));
+        self.send(
+            "native.modelChanged",
+            json!({"model":{"fingerprint":fp,"ready":true,"protocol":"openai-responses"}}),
+        );
+        self.send("runtime.pause", json!({"paused":false}));
+        self.send("chats.discover", json!({"chatType":"all","recent":true}));
+        let s = self.send(
+            "reading.inbox",
+            json!({"confirm":true,"drafts":active,"modelFingerprint":active.then_some(&fp)}),
+        );
+        let grant = &s["readGrants"][0]["grantId"];
+        self.core.tick().unwrap();
+        self.send(
+            "agent.learning",
+            json!({"enabled":true,"scheduled":false,"hour":22,"weekDay":0,"modelFingerprint":fp}),
+        );
+        if !active {
+            self.send("agent.configure", json!({"enabled":false}));
+        }
+        self.host.now.fetch_add(31000, Ordering::SeqCst);
+        self.host.messages.lock().unwrap().push(
+            json!({"messageId":"om_test","chatId":CHAT,"msgType":"text","text":"仅用于合成学习测试",
+            "sender":{"type":"user","id":OWNER},"createTimeMs":self.host.now()-100}),
+        );
+        self.send("reading.run", json!({"grantId":grant,"chatId":CHAT}));
+        self.core.tick().unwrap();
+        let view = self.core.snapshot().unwrap();
+        assert_eq!(view["agent"]["enabled"], active);
+        let learning = &view["agent"]["learning"];
+        assert_eq!(learning["manualCount"], 1, "{learning}");
+        let mut params = json!({"modelFingerprint":fp});
+        if !active {
+            assert!(view["agent"]["policies"].as_array().unwrap().is_empty());
+            assert!(learning["confirmation"].is_string());
+            assert!(
+                self.host
+                    .worker
+                    .request_manual_summary(&self.req("agent.learnNow", params.clone()))
+                    .is_err()
+            );
+            params["confirmation"] = learning["confirmation"].clone();
+        }
+        params
+    }
+}
+#[test]
+fn one_time_manual_summary_routes_with_or_without_an_existing_draft_policy() {
+    for active in [false, true] {
+        let mut h = Harness::new();
+        let params = h.prepare(active);
+        let receipt = h.send("agent.learnNow", params);
+        assert_eq!(receipt["agent"]["learning"]["running"], true);
+        assert!(
+            h.host
+                .worker
+                .manual_summary
+                .lock()
+                .unwrap()
+                .as_ref()
+                .is_some_and(|m| m.batch.is_object())
+        );
+        h.core.tick().unwrap();
+        assert_eq!(h.host.calls.load(Ordering::SeqCst), 1);
+        let s = h.core.snapshot().unwrap();
+        assert_eq!(s["agent"]["learning"]["ready"], 0);
+        assert_eq!(s["agent"]["learning"]["last"]["count"], 1);
+        assert_eq!(s["agent"]["enabled"], active);
+        assert!(h.host.worker.manual_summary.lock().unwrap().is_none());
+    }
+}
+
+#[test]
+fn changed_scope_failed_or_replayed_receipt_and_timeout_do_not_grant_inference() {
+    let mut h = Harness::new();
+    let params = h.prepare(false);
+    let request = h.req("agent.learnNow", params.clone());
+    let worker = &h.host.worker;
+    let mut bad = request.clone();
+    bad.params["confirmation"] = json!("f".repeat(64));
+    assert!(worker.request_manual_summary(&bad).is_err());
+    bad = request.clone();
+    bad.expected_revision = Some(0);
+    assert!(worker.request_manual_summary(&bad).is_err());
+    bad = request.clone();
+    bad.params["ignorePolicy"] = json!(true);
+    assert!(worker.request_manual_summary(&bad).is_err());
+    worker.request_manual_summary(&request).unwrap();
+    let initial = worker.model_context.lock().unwrap().clone();
+    worker.acknowledge_summary(
+        &request.request_id,
+        &json!({"ok":false,"requestId":request.request_id}),
+    );
+    assert!(worker.manual_summary.lock().unwrap().is_none());
+    worker.request_manual_summary(&request).unwrap();
+    let mut duplicate =
+        json!({"ok":true,"requestId":request.request_id,"duplicate":true,"data":initial});
+    worker.acknowledge_summary(&request.request_id, &duplicate);
+    assert!(worker.manual_summary.lock().unwrap().is_none());
+    duplicate["duplicate"] = json!(false);
+    worker.request_manual_summary(&request).unwrap();
+    worker.acknowledge_summary(&request.request_id, &duplicate);
+    assert!(worker.manual_summary.lock().unwrap().is_none());
+    worker.request_manual_summary(&request).unwrap();
+    assert!(worker.request_manual_summary(&request).is_err());
+    worker
+        .manual_summary
+        .lock()
+        .unwrap()
+        .as_mut()
+        .unwrap()
+        .expires = Instant::now();
+    worker.update_credential_context(&initial);
+    assert!(worker.manual_summary.lock().unwrap().is_none());
+    let receipt = h.send("agent.learnNow", params);
+    assert!(receipt.pointer("/agent/learning/manualRequest").is_none());
+    let accepted = h.host.worker.model_context.lock().unwrap().clone();
+    assert!(accepted["agent"]["learning"]["manualRequest"].is_object());
+    let mut proof = json!({"requestId":request.request_id,"ok":true,"revision":receipt["revision"],"data":accepted});
+    assert!(
+        ManualSummary::request(&request, &initial)
+            .unwrap()
+            .accept(&proof)
+    );
+    let mut changed = proof.clone();
+    changed["data"]["agent"]["learning"]["manualRequest"]["binding"] = json!("0".repeat(64));
+    assert!(
+        !ManualSummary::request(&request, &initial)
+            .unwrap()
+            .accept(&changed)
+    );
+    let worker = &h.host.worker;
+    assert!(worker.manual_summary.lock().unwrap().is_some());
+    for (path, bad) in [
+        ("/runtime/paused", json!(true)),
+        ("/runtime/sleeping", json!(true)),
+        ("/connection/identityState", json!("unverified")),
+        ("/connection/refresh/tokenType", json!("Bearer")),
+        ("/connection/sessionId", json!("another-session")),
+        ("/connection/accountAlias", json!("account-other")),
+        ("/agent/modelFingerprint", json!("a".repeat(64))),
+        ("/agent/learning/generation", json!("other")),
+        ("/agent/learning/enabled", json!(false)),
+        ("/agent/learning/running", json!(false)),
+        ("/chats/0/permissionRevision", json!(789)),
+        ("/chats/0/paused", json!(true)),
+        ("/chats/0/selected", json!(false)),
+        ("/chats/0/readMode", json!("off")),
+        ("/readGrants/0/decision", json!("revoked")),
+        ("/readGrants/0/chatIds", json!([])),
+        ("/readGrants/0/expiresAtMs", json!(1)),
+        ("/readGrants/0/maxWindowsPerChat", json!(1)),
+    ] {
+        let mut state = accepted.clone();
+        *state.pointer_mut(path).unwrap() = bad;
+        let ticket = worker.manual_summary.lock().unwrap();
+        assert!(!ticket.as_ref().unwrap().scope(&state), "accepted {path}");
+    }
+    proof["duplicate"] = json!(true);
+    assert!(
+        !ManualSummary::request(&request, &initial)
+            .unwrap()
+            .accept(&proof)
+    );
+    worker.reader_closed();
+    assert!(worker.manual_summary.lock().unwrap().is_none());
+    assert_eq!(h.host.calls.load(Ordering::SeqCst), 0);
+}
+
+#[test]
+fn scheduled_learning_and_focus_never_inherit_a_manual_exception() {
+    let mut h = Harness::new();
+    let params = h.prepare(true);
+    h.send("agent.learnNow", params);
+    h.core.tick().unwrap();
+    let (mut s, mut r) = h.host.observed.lock().unwrap().take().unwrap();
+    let worker = &h.host.worker;
+    let policy = &s["agent"]["policies"][0];
+    r.policy_id = policy["policyId"].as_str().unwrap().into();
+    r.policy_version = policy["version"].as_u64().unwrap();
+    let candidates = s["agent"]["tasks"].as_array_mut().unwrap();
+    let i = candidates
+        .iter()
+        .position(|t| t["taskId"] == r.task_id)
+        .unwrap();
+    candidates[i]["businessKey"] = json!("learning:synthetic");
+    candidates[i]["learning"]["manual"] = json!(false);
+    s["agent"]["learning"]["scheduled"] = json!(true);
+    let allowed = |state: &Value, request: &ModelRequest| {
+        *worker.model_context.lock().unwrap() = state.clone();
+        worker.model_allowed(request)
+    };
+    assert!(allowed(&s, &r));
+    for (pointer, value) in [
+        ("/agent/enabled", json!(false)),
+        ("/agent/learning/scheduled", json!(false)),
+        ("/agent/learning/generation", json!("other")),
+        ("/readGrants/0/decision", json!("revoked")),
+        ("/agent/policies/0/takenOver", json!(true)),
+        ("/agent/policies/0/readGrantId", json!("other")),
+    ] {
+        let mut other = s.clone();
+        *other.pointer_mut(pointer).unwrap() = value;
+        if pointer.ends_with("takenOver") {
+            // Read-only learning remains allowed during a handoff.
+            assert!(allowed(&other, &r));
+        } else {
+            assert!(!allowed(&other, &r), "{pointer}");
+        }
+    }
+    let mut write = r.clone();
+    write.tools[0].name = "messages_reply".into();
+    assert!(!allowed(&s, &write));
+    s["agent"]["tasks"][i]["learning"] = Value::Null;
+    s["agent"]["tasks"][i]["businessKey"] = json!("focus-analysis:synthetic");
+    s["agent"]["tasks"][i]["focusAnalysis"] = json!("rule-1");
+    s["agent"]["policies"][0]["takenOver"] = json!(false);
+    s["chats"][0]["takenOver"] = json!(false);
+    s["chats"][0]["chatType"] = json!("group");
+    s["agent"]["focus"]["rules"] = json!([{"chatId":CHAT,"ruleId":"rule-1","confirm":true,"active":true,
+        "modelFingerprint":r.model_fingerprint,"until":null}]);
+    assert!(allowed(&s, &r));
+    assert!(!allowed(&s, &write));
+    for (pointer, value) in [
+        ("/agent/focus/rules/0/confirm", json!(false)),
+        ("/agent/focus/rules/0/active", json!(false)),
+        ("/agent/focus/rules/0/until", json!(1)),
+        ("/agent/focus/rules/0/ruleId", json!("other")),
+        ("/readGrants/0/chatIds", json!([])),
+        ("/readGrants/0/decision", json!("revoked")),
+    ] {
+        let mut other = s.clone();
+        *other.pointer_mut(pointer).unwrap() = value;
+        assert!(!allowed(&other, &r), "{pointer}");
+    }
+}

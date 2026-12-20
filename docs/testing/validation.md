@@ -2,6 +2,8 @@
 
 按改动选择最少必要检查。源码测试、受控服务、原生实机、真实账号和分发包各自回答不同问题。报告应写明版本、环境、实际操作、通过项和仍未验证的范围。
 
+过渡版先查阅[行为基线与测试映射](rust-baseline.md)和[接管演练](rust-transition.md)。执行 `cargo test --workspace --locked --offline` 检查 Rust 服务、工作进程和原生壳。历史 JavaScript 套件继续用于对照。
+
 ## 按改动选择检查
 
 | 改动范围 | 检查入口和重点 |
@@ -20,7 +22,7 @@
 
 ### 两个正式版本的离线升级演练
 
-在隔离的构建副本中，将前一个版本的四个发布文件放入 `.local/previous-release/`，待验版本放入 `.local/github-release/`。使用相同的更新公钥和应用证书，设置 `VESIVO_RELEASE_UPDATER_PUBLIC_KEY` 及目标版本的 `VESIVO_RELEASE_TAG` 后运行下列命令。测试只在项目内解包和交换应用目录，用合成 SQLite 数据验证启动中断、旧应用回退及重试成功。它不会安装或运行应用。
+在隔离的构建副本中，将前一个版本的完整发布文件放入 `.local/previous-release/`，待验版本放入 `.local/github-release/`。验证 v5 时从对应版本目录读取 `release.json`，保留指向 1.1.0 的 `latest.json`。使用相同的更新公钥和应用证书，设置 `VESIVO_RELEASE_UPDATER_PUBLIC_KEY` 及目标版本的 `VESIVO_RELEASE_TAG` 后运行下列命令。测试只在项目内解包和交换应用目录，用合成 SQLite 数据验证启动中断、旧应用回退及重试成功。它不会安装或运行应用。
 
 ```sh
 VESIVO_TEST_UPGRADE_PAIR=1 cargo test --locked --offline --manifest-path src-tauri/Cargo.toml --lib updates::install::tests::release_archive -- --ignored --exact --nocapture

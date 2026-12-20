@@ -1402,7 +1402,10 @@ mod tests {
             invalid[key] = value;
             assert!(!valid("agent.learning", invalid));
         }
-        assert!(!valid("tasks.review", json!({"taskId":"t1","confirm":true})));
+        assert!(!valid(
+            "tasks.review",
+            json!({"taskId":"t1","confirm":true})
+        ));
         assert!(!valid(
             "memory.samples",
             json!({"sampleIds":["s1"],"confirm":true})

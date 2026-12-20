@@ -1,3 +1,4 @@
+import {prepareWorker,installWorker} from '../phase4/rust-worker.mjs';
 import { spawnSync } from 'node:child_process';
 import { copyFileSync, mkdirSync, readFileSync, writeFileSync, mkdtempSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
@@ -6,7 +7,7 @@ import { ROOT, hash, inspectApp, readJSON } from '../phase4/integrity.mjs';
 import { inspectEngineeringApp } from '../phase4/engineering-bundle.mjs';
 import { assertSourceUnchanged, releaseBuildEnvironment } from '../phase4/release.mjs';
 import { writeNotices } from '../phase4/notices.mjs';
-import { assembleRelease, releaseNames, updaterPublicKey } from './release.mjs';
+import { assembleRelease, assertReleaseChannel, releaseNames, updaterPublicKey } from './release.mjs';
 
 const [mode, run] = process.argv.slice(2);
 const privateKey = process.env.TAURI_SIGNING_PRIVATE_KEY;
@@ -31,9 +32,13 @@ if (mode==='candidate') {
   const out = join(ROOT,'.local/candidate');
   mkdirSync(out,{mode:0o700});
   const stage = stageBuild(ROOT,out,{...id,sourceCommit:id.commit});
+  const configPath=join(stage,'config/release.json');
+  writeFileSync(configPath,JSON.stringify({...readJSON(configPath),distribution:'engineering-only'},null,2)+'\n');
+  const helper=prepareWorker(stage,env,execute);
   execute(process.execPath,[join(ROOT,'node_modules/@tauri-apps/cli/tauri.js'),'build',
     '--config',join(ROOT,'config/release-build.json'),'--bundles','app','--no-sign','--ci','--','--locked','--offline'],{cwd:stage});
   const app = join(ROOT,'.local/target/release/bundle/macos/Vesivo.app');
+  installWorker(app,helper,env);
   writeNotices(join(app,'Contents/Resources/THIRD-PARTY-NOTICES.txt'));
   copyFileSync(join(ROOT,'docs/phase4/user/guide.md'),join(app,'Contents/Resources/Vesivo-Guide.md'));
   const proof = inspectEngineeringApp(app);
@@ -47,6 +52,7 @@ if (mode==='candidate') {
   writeFileSync(join(out,'candidate-manifest.json'), JSON.stringify({...proof,sha256:digest(zip)},null,2)+'\n');
 } else if (mode==='release') {
   must(id.tag && id.tag===process.env.VESIVO_RELEASE_TAG && /^[a-z0-9-]+$/.test(run??''),'Release tag or run mismatch');
+  assertReleaseChannel(id.tag);
   must(privateKey && password,'Missing updater signing inputs');
   updaterPublicKey(publicKey);
   const dir=join(ROOT,'.local/phase4-self-signed',run);

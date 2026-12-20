@@ -29,7 +29,25 @@ fn installed() -> NativeResult<PathBuf> {
     Ok(app.to_owned())
 }
 
+// The downloaded archive and installed app are already on disk. Reserve
+// room on the actual destination volume for the new app before writing it.
+fn expanded_size(bytes: &[u8]) -> NativeResult<u64> {
+    let gz = flate2::read::GzDecoder::new(bytes).take(MAX_EXPANDED + 1);
+    let mut archive = tar::Archive::new(gz);
+    let mut total = 0u64;
+    for (i, item) in io(archive.entries())?.enumerate() {
+        let entry = io(item)?;
+        let kind = entry.header().entry_type();
+        valid(i < 20000 && (kind.is_file() || kind.is_dir()) && entry.size() <= LIMIT)?;
+        total = total
+            .checked_add(entry.size())
+            .ok_or_else(|| error(INVALID))?;
+        valid(total <= MAX_EXPANDED)?;
+    }
+    Ok(total)
+}
 fn extract(bytes: &[u8], base: &Path) -> NativeResult<PathBuf> {
+    crate::takeover::require_space(base, expanded_size(bytes)?)?;
     let decoder = flate2::read::GzDecoder::new(bytes).take(MAX_EXPANDED + 1);
     let mut archive = tar::Archive::new(decoder);
     let mut total = 0u64;
@@ -75,12 +93,8 @@ fn extract(bytes: &[u8], base: &Path) -> NativeResult<PathBuf> {
     Ok(base.join(NAME))
 }
 
-fn verify_bundle(app: &Path, expected: &str, scratch: &Path) -> NativeResult<()> {
+fn read_bundle(app: &Path, expected: &str) -> NativeResult<Vec<(PathBuf, &'static str)>> {
     valid(io(app.canonicalize())? == app && io(app.symlink_metadata())?.is_dir())?;
-    let config: Value = serde_json::from_str(CONFIG).map_err(|_| error(INVALID))?;
-    let sha1 = config["signing"]["certificateSha1"]
-        .as_str()
-        .ok_or_else(|| error(INVALID))?;
     let plist = io(Command::new("/usr/bin/plutil")
         .args(["-convert", "json", "-o", "-"])
         .arg(app.join("Contents/Info.plist"))
@@ -93,28 +107,41 @@ fn verify_bundle(app: &Path, expected: &str, scratch: &Path) -> NativeResult<()>
             && info["CFBundleExecutable"] == "vesivo"
             && info.get("LSEnvironment").is_none(),
     )?;
+    let stat = io(app
+        .join("Contents/Resources/resources/manifest.json")
+        .symlink_metadata())?;
+    valid(stat.is_file() && stat.nlink() == 1 && stat.len() <= 1024 * 1024)?;
     let manifest: Value = serde_json::from_slice(&io(fs::read(
         app.join("Contents/Resources/resources/manifest.json"),
     ))?)
     .map_err(|_| error(INVALID))?;
-    valid(
-        manifest["schemaVersion"] == 4
-            && manifest["release"]["version"] == expected
-            && manifest["release"]["buildNumber"] == info["CFBundleVersion"]
-            && manifest["release"]["signer"]["certificateSha256"]
-                == config["signing"]["certificateSha256"],
-    )?;
-    for (path, id) in [
+    use crate::worker::transition::{HELPER, HELPER_ID, bundle_layout};
+    bundle_layout(app, expected, &info["CFBundleVersion"], &manifest)?;
+    let line = version(expected)?;
+    let mut programs = vec![
         (app.to_owned(), "app.vesivo.client"),
-        (
-            app.join("Contents/Resources/resources/runtime/node"),
-            "app.vesivo.client.runtime.node",
-        ),
         (
             app.join("Contents/Resources/resources/cli/lark-cli"),
             "app.vesivo.client.cli.lark-cli",
         ),
-    ] {
+    ];
+    if line < [1, 2, 0] {
+        programs.push((
+            app.join("Contents/Resources/resources/runtime/node"),
+            "app.vesivo.client.runtime.node",
+        ))
+    }
+    if line >= [1, 1, 0] {
+        programs.push((app.join(HELPER), HELPER_ID))
+    }
+    Ok(programs)
+}
+fn verify_bundle(app: &Path, expected: &str, scratch: &Path) -> NativeResult<()> {
+    let config: Value = serde_json::from_str(CONFIG).map_err(|_| error(INVALID))?;
+    let sha1 = config["signing"]["certificateSha1"]
+        .as_str()
+        .ok_or_else(|| error(INVALID))?;
+    for (path, id) in read_bundle(app, expected)? {
         let requirement = format!("=identifier \"{id}\" and certificate leaf = H\"{sha1}\"");
         valid(
             io(Command::new("/usr/bin/codesign")
@@ -242,8 +269,20 @@ impl Drop for Staged {
 pub(super) fn stage(bytes: Vec<u8>, target: &str) -> NativeResult<Staged> {
     stage_at(installed()?, &bytes, CURRENT, target)
 }
+fn permitted_hop(current: &str, target: &str) -> NativeResult<()> {
+    let from = version(current)?;
+    let to = version(target)?;
+    valid(
+        to > from
+            && (if from == [1, 0, 0] {
+                to == [1, 1, 0]
+            } else {
+                from >= [1, 1, 0]
+            }),
+    )
+}
 fn stage_at(app: PathBuf, bytes: &[u8], current: &str, target: &str) -> NativeResult<Staged> {
-    valid(version(target)? > version(current)?)?;
+    permitted_hop(current, target)?;
     let mut tx = Transaction {
         id: uuid::Uuid::new_v4(),
         from: current.to_owned(),
@@ -270,7 +309,7 @@ fn stage_at(app: PathBuf, bytes: &[u8], current: &str, target: &str) -> NativeRe
     result
 }
 impl Staged {
-    pub(super) fn activate(mut self, root: &Path, data: &Path) -> NativeResult<()> {
+    pub(super) fn activate(self, root: &Path, data: &Path) -> NativeResult<()> {
         let backup_dir = self.tx.backup(root);
         io(fs::DirBuilder::new().mode(0o700).create(&backup_dir))?;
         backup(data, &backup_dir)?;
@@ -281,6 +320,11 @@ impl Staged {
                 && io(bundle.metadata())?.ino() == self.tx.replacement,
         )?;
         verify_bundle(&bundle, &self.tx.to, &sibling)?;
+        self.record_and_swap(root)
+    }
+    fn record_and_swap(mut self, root: &Path) -> NativeResult<()> {
+        let backup_dir = self.tx.backup(root);
+        let bundle = self.tx.sibling(&self.app).join(NAME);
         let tmp = backup_dir.join(PENDING);
         let mut journal = io(fs::OpenOptions::new()
             .write(true)
@@ -319,7 +363,7 @@ impl Activation {
         valid(stat.is_file() && stat.len() < 4096)?;
         let tx: Transaction =
             serde_json::from_slice(&io(fs::read(journal))?).map_err(|_| error(RECOVERY))?;
-        valid(version(&tx.to)? > version(&tx.from)?)?;
+        permitted_hop(&tx.from, &tx.to)?;
         let sibling = tx.sibling(&app);
         valid(io(sibling.try_exists())?)?;
         private_dir(&sibling)?;
@@ -336,8 +380,50 @@ impl Activation {
         let activation = Self { app, root, tx };
         Ok(Some(activation))
     }
+    pub(crate) fn id(&self) -> uuid::Uuid {
+        self.tx.id
+    }
+    pub(crate) fn confirmed(&self) -> NativeResult<bool> {
+        let path = self.tx.backup(&self.root).join("confirmed");
+        if !io(path.try_exists())? {
+            return Ok(false);
+        }
+        let meta = io(path.symlink_metadata())?;
+        valid(
+            meta.is_file()
+                && meta.len() < 4096
+                && io(fs::read(path))?
+                    == serde_json::to_vec(&self.tx).map_err(|_| error(RECOVERY))?,
+        )?;
+        Ok(true)
+    }
+    pub(crate) fn confirm(&self) -> NativeResult<()> {
+        if self.confirmed()? {
+            return Ok(());
+        }
+        let dir = self.tx.backup(&self.root);
+        private_dir(&dir)?;
+        valid(io(dir.join("starting").try_exists())?)?;
+        valid(
+            io(self.app.metadata())?.ino() == self.tx.replacement
+                && io(self.tx.sibling(&self.app).join(NAME).metadata())?.ino() == self.tx.original,
+        )?;
+        let tmp = dir.join(format!("confirm-{}", uuid::Uuid::new_v4()));
+        let mut file = io(fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&tmp))?;
+        serde_json::to_writer(&mut file, &self.tx).map_err(|_| error(STORAGE))?;
+        io(file.sync_all())?;
+        io(fs::rename(tmp, dir.join("confirmed")))?;
+        io(io(fs::File::open(dir))?.sync_all())
+    }
     pub(crate) fn validate(&self) -> NativeResult<()> {
-        // If startup is interrupted before finish(), the next launch rolls back.
+        // A confirmed exchange is resumed even if persistence was interrupted.
+        if self.confirmed()? {
+            return verify_bundle(&self.app, &self.tx.to, &self.tx.sibling(&self.app));
+        }
         let backup = self.tx.backup(&self.root);
         valid(io(backup.try_exists())?)?;
         private_dir(&backup)?;
@@ -352,6 +438,7 @@ impl Activation {
         verify_bundle(&self.app, &self.tx.to, &self.tx.sibling(&self.app))
     }
     pub(crate) fn rollback(&self) -> NativeResult<()> {
+        valid(!self.confirmed()?)?;
         let sibling = self.tx.sibling(&self.app);
         let prior = sibling.join(NAME);
         valid(
@@ -362,7 +449,9 @@ impl Activation {
         swap(&self.app, &prior)
     }
     pub(crate) fn finish(self) -> NativeResult<()> {
+        valid(self.confirmed()?)?;
         io(fs::remove_file(self.root.join(PENDING)))?;
+        io(io(fs::File::open(&self.root))?.sync_all())?;
         let _ = fs::remove_dir_all(self.tx.sibling(&self.app));
         let _ = fs::remove_dir_all(self.tx.backup(&self.root));
         let _ = fs::remove_file(self.root.join("update.tar.gz"));
@@ -374,6 +463,22 @@ impl Activation {
 mod tests {
     use super::super::tests::scratch;
     use super::*;
+
+    #[test]
+    fn only_the_bridge_can_take_over_the_original_version() {
+        for (source, target) in [("1.0.0", "1.1.0"), ("1.1.0", "1.2.0"), ("1.2.0", "1.2.1")] {
+            permitted_hop(source, target).unwrap();
+        }
+        for (source, target) in [
+            ("1.0.0", "1.2.0"),
+            ("1.0.0", "1.1.1"),
+            ("1.1.0", "1.1.0"),
+            ("1.2.0", "1.1.0"),
+            ("0.0.99", "1.2.0"),
+        ] {
+            assert!(permitted_hop(source, target).is_err());
+        }
+    }
 
     fn archive(path: &str, kind: tar::EntryType) -> Vec<u8> {
         let mut builder = tar::Builder::new(flate2::write::GzEncoder::new(
@@ -452,7 +557,12 @@ mod tests {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../.local/github-release");
         let key = public_key(&std::env::var("VESIVO_RELEASE_UPDATER_PUBLIC_KEY").unwrap()).unwrap();
         let tag = std::env::var("VESIVO_RELEASE_TAG").unwrap();
-        let candidate = Candidate::parse(&fs::read(root.join("latest.json")).unwrap(), "0.0.0")
+        let manifest = if version(tag.strip_prefix('v').unwrap()).unwrap() >= [1, 2, 0] {
+            "release.json"
+        } else {
+            "latest.json"
+        };
+        let candidate = Candidate::parse(&fs::read(root.join(manifest)).unwrap(), "0.0.0")
             .unwrap()
             .unwrap();
         assert_eq!(tag, format!("v{}", candidate.version));
@@ -470,7 +580,12 @@ mod tests {
     // Optional rehearsal with two real signed archives. The executable never runs.
     fn exercise_upgrade(key: &PublicKey, target: &str, bytes: &[u8]) {
         let previous = Path::new(env!("CARGO_MANIFEST_DIR")).join("../.local/previous-release");
-        let old = Candidate::parse(&fs::read(previous.join("latest.json")).unwrap(), "0.0.0")
+        let manifest = if previous.join("release.json").exists() {
+            "release.json"
+        } else {
+            "latest.json"
+        };
+        let old = Candidate::parse(&fs::read(previous.join(manifest)).unwrap(), "0.0.0")
             .unwrap()
             .unwrap();
         let prior =
@@ -523,6 +638,9 @@ mod tests {
         assert_eq!((value(&snapshot), value(&db)), (1, 2));
         let success = activate();
         success.validate().unwrap();
+        success.confirm().unwrap();
+        success.confirm().unwrap();
+        assert!(success.rollback().is_err());
         success.finish().unwrap();
         assert!(!root.join(PENDING).exists());
         verify_bundle(&app, target, &dir).unwrap();
@@ -531,3 +649,7 @@ mod tests {
         println!("Verified signed bundle swap, interrupted activation, rollback and retry");
     }
 }
+
+#[cfg(test)]
+#[path = "transition_tests.rs"]
+mod transition_tests;

@@ -1,5 +1,5 @@
 //! Build-only plan for the two fixed signed-runtime smoke checks. Reuse the
-//! production OS policy; this helper never starts Node, CLI or an SDK itself.
+//! production OS policy; this helper never starts the worker, CLI or an SDK itself.
 #[allow(dead_code)]
 #[path = "../src/external_runtime.rs"]
 mod external_runtime;
@@ -30,8 +30,8 @@ fn main() {
 fn plan() -> Result<(), String> {
     use std::os::unix::fs::DirBuilderExt;
     let args: Vec<_> = std::env::args_os().skip(1).collect();
-    if args.len() != 2 {
-        return Err("expected resource root and new private data directory".into());
+    if args.len() != 3 {
+        return Err("expected resource root, new private data directory and sealed helper".into());
     }
     let resources = fs::canonicalize(&args[0]).map_err(|_| "resource root unavailable")?;
     let data = PathBuf::from(&args[1]);
@@ -43,10 +43,10 @@ fn plan() -> Result<(), String> {
         .create(&data)
         .map_err(|_| "private probe directory must be new")?;
     let data = fs::canonicalize(data).map_err(|_| "private directory unavailable")?;
-    let node = resources.join("runtime/node");
+
     let cli = resources.join("cli/lark-cli");
-    let worker = resources.join("worker/src/client/worker.mjs");
-    let runtime = external_runtime::ExternalRuntime::prepare(&data, &node, &cli, &worker)
+    let worker = fs::canonicalize(&args[2]).map_err(|_| "worker missing")?;
+    let runtime = external_runtime::ExternalRuntime::rust(&data, &worker, &cli)
         .map_err(|_| "production isolation unavailable")?;
     let root = external_runtime::owned_root(&data, external_runtime::RuntimeKind::Feishu)
         .map_err(|_| "private CLI root unavailable")?;
@@ -72,14 +72,14 @@ fn plan() -> Result<(), String> {
     ] {
         cli_env.insert(key.into(), value.into());
     }
-    // These version/V8/SQLite checks have no reason to access the network.
+    // These version/SQLite checks have no reason to access the network.
     let sandbox = runtime.sandbox + "(deny network*)\n";
     println!(
         "{}",
         serde_json::json!({
             "schemaVersion":1,
             "sandbox":sandbox,
-            "node":{"binary":node,"cwd":runtime.node.cwd,"environment":runtime.environment},
+            "worker":{"binary":worker,"cwd":runtime.paths.cwd,"environment":runtime.environment},
             "cli":{"binary":cli,"cwd":root.join("cwd"),"environment":cli_env}
         })
     );

@@ -36,9 +36,9 @@ export function versionedMetadata(cwd,identity) {
     throw Error('Version inputs must be unchanged templates');
   for(const t of targets)t.version=version;
   config.buildNumber=tauri.bundle.macOS.bundleVersion=buildNumber;
-  const cargo = (file,pattern) => {
+  const cargo = (file,pattern,count=1) => {
     const text=read(file);
-    if(text.match(pattern)?.length!==1)throw Error('Expected one Vesivo package version in '+file);
+    if(text.match(pattern)?.length!==count)throw Error('Unexpected Vesivo version count in '+file);
     return text.replace(pattern,(_,prefix)=>prefix+'"'+version+'"');
   };
   const output=x=>JSON.stringify(x,null,2)+'\n';
@@ -46,7 +46,8 @@ export function versionedMetadata(cwd,identity) {
     'package.json':output(pkg),'package-lock.json':output(lock),
     'src-tauri/tauri.conf.json':output(tauri),'config/release.json':output(config),
     'src-tauri/Cargo.toml':cargo('src-tauri/Cargo.toml',/^(\[package\]\r?\nname = "vesivo"\r?\nversion = )"0\.0\.0"(?=\r?$)/gm),
-    'src-tauri/Cargo.lock':cargo('src-tauri/Cargo.lock',/^(\[\[package\]\]\r?\nname = "vesivo"\r?\nversion = )"0\.0\.0"(?=\r?$)/gm),
+    'Cargo.toml':cargo('Cargo.toml',/^(\[workspace\.package\]\r?\nversion = )"0\.0\.0"(?=\r?$)/gm),
+    'Cargo.lock':cargo('Cargo.lock',/^(\[\[package\]\]\r?\nname = "vesivo(?:-core|-worker)?"\r?\nversion = )"0\.0\.0"(?=\r?$)/gm,3),
   };
 }
 
@@ -62,7 +63,7 @@ export function stageBuild(cwd,directory,expected,updaterPublicKey) {
   }
   const out=join(directory,'source');
   mkdirSync(out,{mode:0o700});
-  for(const path of ['client','shared','config','index.html','vite.config.ts','tsconfig.json','tools/version.mjs','tools/version.d.mts',
+  for(const path of ['crates','rust-toolchain.toml','client','shared','config','index.html','vite.config.ts','tsconfig.json','tools/version.mjs','tools/version.d.mts',
     'src-tauri/src','src-tauri/build.rs','src-tauri/examples','src-tauri/icons','src-tauri/instructions',
     'src-tauri/certificates','src-tauri/capabilities','src-tauri/entitlements','src-tauri/resources']){
     cpSync(join(cwd,path),join(out,path),{recursive:true,force:false,errorOnExist:true});
