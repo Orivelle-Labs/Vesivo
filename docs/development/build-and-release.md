@@ -47,7 +47,10 @@ cargo test --offline --locked --manifest-path src-tauri/Cargo.toml --lib
 
 1. 用 `npm run release:plan` 查看[自签名工具](../../tools/phase4/self-signed-release.mjs)的执行计划，用 `npm run release:preflight` 核对已准备的前置条件。构建使用已提交且干净的源码、锁定的资源和当次指定的签名身份。
 2. 核对原始 Node 和 CLI 来源，签署嵌套代码，生成与编译内容绑定的资源清单，再签主应用。随包许可和第三方通知按[许可证清单](../../config/third-party-license-lock.json)核对。
-3. 封装后只读挂载最终 DMG，核对证书、容器、应用、资源、指南和许可证，记录源码提交、版本、构建号和摘要。测试、实机安装、升级和实际分发的结果分别记录。
+3. [打包脚本](../../tools/phase4/dmg.mjs)在项目内挂载临时 HFS+ 映像，用 [Swift 脚本](../../tools/phase4/dmg.swift)从标志母版绘制背景并写入 Finder 布局，再卸载、压缩和签名。打包不需要控制 Finder。
+4. 只读挂载最终 DMG，核对证书、容器、应用、资源、指南和许可证。背景图和 Finder 布局也计入文件摘要，并检查背景引用是否指向当前卷。测试、实机安装、升级和实际分发的结果分别记录。
+
+在 macOS 上运行 `node --test test/phase4/release/dmg.test.mjs`，用合成应用检查两种布局、实际挂载和文件替换。调整视觉时另用 Finder 打开测试包，检查左边的 Vesivo、右边的 Applications、下方文档和系统要求均完整可见。自签名包还应显示签名信息和未公证提示。
 
 [离线指南](../phase4/user/guide.md)同一份内容会进入 `Vesivo.app/Contents/Resources/Vesivo-Guide.md` 和 DMG 根目录的 `使用与恢复.md`。修改指南会改变后续产物的文件摘要。[完整性工具](../../tools/phase4/integrity.mjs)核对构建所用的指南，复核旧包时使用对应版本的输入和原始收据。
 

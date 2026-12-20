@@ -1,8 +1,9 @@
+import { createDmg, stageDmgVolume, verifyDmgVolume } from './dmg.mjs';
 import { githubIdentity } from '../github/signing.mjs';
 import { updaterPublicKey } from '../github/release.mjs';
 import { resolveVersion, versionedMetadata, stageBuild } from '../version.mjs';
 /** Owner-selected self-signed distribution. No Apple submission or system trust changes. */
-import {mkdirSync,mkdtempSync,existsSync,readFileSync,writeFileSync,renameSync,cpSync,unlinkSync,symlinkSync,lstatSync,readdirSync,readlinkSync} from 'node:fs';
+import {mkdirSync,existsSync,readFileSync,writeFileSync,renameSync,cpSync,unlinkSync} from 'node:fs';
 import {join,resolve,relative} from 'node:path';import {pathToFileURL} from 'node:url';import {spawnSync} from 'node:child_process';import {randomUUID} from 'node:crypto';
 import {ROOT,hash,readJSON,releaseConfig,pinnedSelfSignedCertificate,readPlist,createManifest,inspectApp,verifySignature} from './integrity.mjs';
 import {releaseBuildEnvironment,assertSourceUnchanged,assertFileDigest} from './release.mjs';
@@ -92,13 +93,16 @@ export async function main(args=process.argv.slice(2)) {
    const app=join(dir,'Vesivo.app');cpSync(join(ROOT,'.local/target/release/bundle/macos/Vesivo.app'),app,{recursive:true,errorOnExist:true,force:false});execute('prepare-notices',process.execPath,[join(ROOT,'tools/phase4/notices.mjs'),'--out',join(app,'Contents/Resources/THIRD-PARTY-NOTICES.txt')]);cpSync(join(ROOT,'docs/phase4/user/guide.md'),join(app,'Contents/Resources/Vesivo-Guide.md'));
    const supplementHashes=Object.fromEntries(['Contents/Resources/THIRD-PARTY-NOTICES.txt','Contents/Resources/Vesivo-Guide.md'].map(path=>[path,hash(readFileSync(join(app,path)))]));sign(app,c.bundleIdentifier,join(ROOT,'src-tauri/entitlements/main.plist'));
    const inspectOptions={trustedManifest:trusted,expectedSourceCommit:sourceCommit,supplementHashes},checked=inspectApp(app,inspectOptions);must(checked.ok,checked.errors.join('; '));json(join(dir,'signed-app.json'),checked);
-   const volume=join(dir,'volume');mkdirSync(volume,{mode:0o700});cpSync(app,join(volume,'Vesivo.app'),{recursive:true});symlinkSync('/Applications',join(volume,'Applications'));cpSync(join(ROOT,'docs/phase4/user/guide.md'),join(volume,'使用与恢复.md'));
-   writeFileSync(join(volume,'安装 Vesivo.txt'),'Vesivo · 连接你的数字世界。\n\n将 Vesivo.app 拖到 Applications。升级前请先暂停、备份并完全退出旧版。\n本包使用 Vesivo 自签名证书，未经过 Apple 公证。系统可能要求你本人核对来源后批准此应用。\n保留系统保护，不删除隔离属性或安装全局信任证书。详见“使用与恢复.md”。\n');
-   writeFileSync(join(volume,'签名信息.txt'),`Vesivo ${c.version} build ${c.buildNumber}\nSelf-signed; not Apple-notarized.\nCertificate subject: ${signing.subject}\nCertificate SHA-256: ${signing.certificateSha256}\nSource commit: ${sourceCommit}\n`);
-   const volumeFileHashes=Object.fromEntries(['使用与恢复.md','安装 Vesivo.txt','签名信息.txt'].map(path=>[path,hash(readFileSync(join(volume,path)))]));const dmgName=`Vesivo-${c.version}-build${c.buildNumber}-arm64-self-signed.dmg`,dmg=join(dir,dmgName);
-   execute('create-self-signed-dmg','/usr/bin/hdiutil',['create','-srcfolder',volume,'-volname','Vesivo','-format','UDZO','-fs','HFS+',dmg]);sign(dmg,c.bundleIdentifier+'.dmg',null,false);const dmgProof=check(dmg,c.bundleIdentifier+'.dmg',{},false),dmgSha256=hash(readFileSync(dmg));execute('verify-dmg-container','/usr/bin/hdiutil',['verify',dmg]);
+   const volume=join(dir,'volume');
+   const signatureText=`Vesivo ${c.version} build ${c.buildNumber}\nSelf-signed; not Apple-notarized.\nCertificate subject: ${signing.subject}\nCertificate SHA-256: ${signing.certificateSha256}\nSource commit: ${sourceCommit}\n`;
+   stageDmgVolume(volume,app,'self-signed',signatureText);
+   const dmgName=`Vesivo-${c.version}-build${c.buildNumber}-arm64-self-signed.dmg`,dmg=join(dir,dmgName);
+   const volumeFileHashes=createDmg(volume,dmg,'self-signed',execute);
+   sign(dmg,c.bundleIdentifier+'.dmg',null,false);const dmgProof=check(dmg,c.bundleIdentifier+'.dmg',{},false),dmgSha256=hash(readFileSync(dmg));execute('verify-dmg-container','/usr/bin/hdiutil',['verify',dmg]);
    const mount=join(dir,'verify-volume');mkdirSync(mount,{mode:0o700});let mounted=false;
-   try{execute('mount-final-dmg','/usr/bin/hdiutil',['attach','-readonly','-nobrowse','-noautoopen','-mountpoint',mount,dmg]);mounted=true;must(readdirSync(mount).sort().join('|')===['Vesivo.app','Applications','使用与恢复.md','安装 Vesivo.txt','签名信息.txt'].sort().join('|'),'Unexpected final DMG contents');must(lstatSync(join(mount,'Applications')).isSymbolicLink()&&readlinkSync(join(mount,'Applications'))==='/Applications','Invalid Applications link');for(const [path,digest]of Object.entries(volumeFileHashes))assertFileDigest(join(mount,path),digest);const inside=inspectApp(join(mount,'Vesivo.app'),inspectOptions);must(inside.ok&&JSON.stringify(inside.files)===JSON.stringify(checked.files),'Contained app differs from signed source app');}
+   try{execute('mount-final-dmg','/usr/bin/hdiutil',['attach','-readonly','-nobrowse','-noautoopen','-mountpoint',mount,dmg]);mounted=true;
+     verifyDmgVolume(mount,'self-signed',volumeFileHashes,execute);
+     const inside=inspectApp(join(mount,'Vesivo.app'),inspectOptions);must(inside.ok&&JSON.stringify(inside.files)===JSON.stringify(checked.files),'Contained app differs from signed source app');}
    finally{if(mounted)execute('detach-final-dmg','/usr/bin/hdiutil',['detach',mount]);}
    assertFileDigest(dmg,dmgSha256);assertSourceUnchanged(sourceCommit);
    const appAssessment=execute('gatekeeper-observation','/usr/sbin/spctl',['--assess','--type','execute','--verbose=4',app],{acceptNonzero:true});
