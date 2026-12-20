@@ -828,6 +828,15 @@ pub fn validate_request(r: &ProductRequest) -> NativeResult<()> {
                         .is_none_or(|v| !v.is_empty() && v.len() <= 4096),
             )?;
         }
+        "chats.markRead" => {
+            fields(&r.params, &["chatId", "activityId"])?;
+            ensure(
+                r.params["chatId"].as_str().is_some_and(chat_id)
+                    && r.params["activityId"]
+                        .as_str()
+                        .is_some_and(|id| uuid::Uuid::parse_str(id).is_ok()),
+            )?;
+        }
         "chats.update" => {
             let p: ChatUpdate = decode(&r.params)?;
             ensure(
@@ -1320,6 +1329,19 @@ mod tests {
             "chats.seen",
             json!({"chatId":"oc_x","activityId":"event-1"})
         ));
+        let activity = uuid::Uuid::new_v4().to_string();
+        assert!(valid(
+            "chats.markRead",
+            json!({"chatId":"oc_x","activityId":activity})
+        ));
+        for params in [
+            json!({"chatId":"oc_x"}),
+            json!({"chatId":"another","activityId":activity}),
+            json!({"chatId":"oc_x","activityId":"fake"}),
+            json!({"chatId":"oc_x","activityId":activity,"unreadCount":0}),
+        ] {
+            assert!(!valid("chats.markRead", params));
+        }
         assert!(!valid("app.quit", json!({})));
         assert!(valid(
             "tasks.capture",

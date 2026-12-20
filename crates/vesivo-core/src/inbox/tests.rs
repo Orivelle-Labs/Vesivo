@@ -237,6 +237,14 @@ fn frozen_js_and_rust_match_directory_paging_messages_ledger_and_deletion() {
         .clone();
     assert!(uuid::Uuid::parse_str(s(&chat["activity"]["id"])).is_ok());
     chat["activity"].as_object_mut().unwrap().remove("id");
+    // The frozen JS baseline predates the local unread counter.
+    assert_eq!(
+        chat["activity"]
+            .as_object_mut()
+            .unwrap()
+            .remove("unreadCount"),
+        Some(json!(2))
+    );
     assert_eq!(chat, trace["chat"]);
     assert_eq!(snapshot["readGrants"][0]["usage"], trace["usage"]);
     assert_eq!(snapshot["data"]["traffic"]["activeWeek"], 1);
@@ -264,6 +272,74 @@ fn frozen_js_and_rust_match_directory_paging_messages_ledger_and_deletion() {
     assert_eq!(data["bodyCount"], 0);
     assert_eq!(data["traffic"]["activeWeek"], 0);
     assert!(service.paused);
+}
+
+#[test]
+fn unread_counts_only_fresh_peers_and_acknowledges_exact_activity_across_restarts() {
+    let root = Scratch::new();
+    let h = Mock::fixture();
+    let mut service = connected(&root, &h);
+    let id = manual(&mut service);
+    let activity = |v: &Service| {
+        v.chats()
+            .unwrap()
+            .into_iter()
+            .find(|c| c["chatId"] == CHAT)
+            .unwrap()["activity"]
+            .clone()
+    };
+    h.push(page(json!([peer("om_history", -1000)])));
+    assert_eq!(run(&mut service, &id)["ok"], true);
+    assert!(activity(&service).is_null());
+
+    h.advance(1000);
+    h.push(page(json!([
+        peer("om_first", 500),
+        peer("om_first", 500),
+        merged(
+            peer("om_self", 800),
+            &json!({"sender":{"id":"ou_fixture_owner","type":"user"}})
+        ),
+        merged(peer("om_system", 700), &json!({"msgType":"system"})),
+        merged(peer("om_gone", 600), &json!({"deleted":true})),
+        merged(peer("om_erased", 400), &json!({"bodyDeleted":true}))
+    ])));
+    assert_eq!(run(&mut service, &id)["ok"], true);
+    let first = activity(&service);
+    assert_eq!(first["unreadCount"], 1);
+    discover(&mut service);
+    call(&mut service, "data.messages", json!({"chatId":CHAT}));
+    assert_eq!(activity(&service), first);
+
+    h.advance(1000);
+    h.push(page(json!([
+        peer("om_first", 500),
+        peer("om_second", 500),
+        peer("om_late", 300)
+    ])));
+    assert_eq!(run(&mut service, &id)["ok"], true);
+    let latest = activity(&service);
+    assert_ne!(latest["id"], first["id"]);
+    assert_eq!(latest["unreadCount"], 3);
+    assert_eq!(latest["atMs"], BASE + 500);
+    let ack = |a: &V| json!({"chatId":CHAT,"activityId":a["id"]});
+    call(&mut service, "chats.markRead", ack(&first));
+    assert_eq!(activity(&service), latest);
+    drop(service);
+    let mut service = Service::open(&root.0, h.clone()).unwrap();
+    call(&mut service, "runtime.startup", json!({}));
+    service.connection_tick().unwrap();
+    assert!(service.verified_connection());
+    assert_eq!(activity(&service), latest);
+    let before = h.methods.lock().unwrap().len();
+    call(&mut service, "chats.markRead", ack(&latest));
+    call(&mut service, "chats.markRead", ack(&latest));
+    assert_eq!(h.methods.lock().unwrap().len(), before);
+    let read = merged(latest, &json!({"unreadCount":0}));
+    assert_eq!(activity(&service), read);
+    drop(service);
+    let service = Service::open(&root.0, h).unwrap();
+    assert_eq!(activity(&service), read);
 }
 
 #[test]

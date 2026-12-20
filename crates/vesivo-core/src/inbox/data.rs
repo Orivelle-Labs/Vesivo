@@ -254,7 +254,7 @@ impl Service {
             [&store.key],
             |r| r.get(0),
         )?;
-        let mut q=store.db.prepare("SELECT operation_id,operation_json,uuid,status,platform_message_id,created_at_ms,updated_at_ms FROM operations WHERE account_key=? ORDER BY created_at_ms,operation_id LIMIT ? OFFSET ?")?;
+        let mut q=store.db.prepare("SELECT operation_id,operation_json,uuid,status,platform_message_id,created_at_ms,updated_at_ms FROM operations WHERE account_key=? ORDER BY created_at_ms DESC,operation_id LIMIT ? OFFSET ?")?;
         let mut rows = q.query(params![store.key, limit, offset])?;
         let mut out = Vec::new();
         while let Some(r) = rows.next()? {
