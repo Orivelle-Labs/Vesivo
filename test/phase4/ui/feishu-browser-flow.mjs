@@ -475,8 +475,15 @@ try {
   await page.getByRole('switch',{name:'显示代回复标识',exact:true}).waitFor();
   const ledger=await service.handle({requestId:randomUUID(),method:'data.operations',params:{offset:0,limit:20}});
   assert.equal(ledger.data.operations[0].status,'verified');
-  const proposals=page.locator('.review-row');
-  await nav('记忆');await page.getByText(/用短句，先交代判断/).waitFor();
+  const proposals=page.locator('.proposed');
+  const memoryCard=label=>page.getByRole('region',{name:label,exact:true});
+  const badge=label=>memoryCard(label).locator('.review-toggle');
+  const dimensions=()=>page.locator('.memory .group').evaluateAll(cards=>cards.map(c=>[c.offsetTop,c.offsetHeight]));
+  await nav('记忆');
+  await badge('交流风格').click();await page.getByText(/用短句，先交代判断/).waitFor();
+  assert.equal(await badge('经验').locator('b').innerText(),'1');
+  assert.equal(await badge('习惯').count(),0);
+  await badge('经验').click();
   await proposals.filter({hasText:'先确认交付范围'}).getByRole('button',{name:'确认写入'}).click();
   await until(()=>service.snapshot().data.memoryCount===1&&service.snapshot().data.proposalCount===1);
   await page.locator('.memrow').filter({hasText:'先确认交付范围'}).waitFor();
@@ -497,13 +504,19 @@ try {
   assert.equal(sends.length,1);assert.equal(modelRequests.length,4);
   assert.equal(await button('审阅回复').count(),0);
   await nav('记忆');await page.getByRole('heading',{name:'1 条消息记录待总结'}).waitFor();
+  assert.match(await page.locator('.learning').innerText(),/本次学习 1 条.*林悦/);
   assert.doesNotMatch(await page.locator('.memory').innerText(),/核对本人回复|确认是我|跳过复盘/);
   assert.ok(!commands.includes('tasks.review')&&!commands.includes('memory.samples'));
   assert.equal(modelRequests.length,4);
   await click('立即学习');await until(()=>service.snapshot().data.proposalCount===3);
   assert.equal(service.snapshot().agent.policies.find(p=>p.chatId==='oc_fixture').takenOver,true);
   assert.equal(service.snapshot().data.memoryCount,1);
-  await proposals.nth(2).waitFor();
+  await page.getByRole('button',{name:'交流风格待确认 2'}).waitFor();
+  const baselineCards=await dimensions();
+  assert.equal(new Set(baselineCards.map(c=>c[1])).size,1);
+  await badge('交流风格').click();await click('下一条');
+  assert.deepEqual(await dimensions(),baselineCards);
+  assert.ok(await proposals.evaluate(el=>el.getBoundingClientRect().bottom<=document.querySelector('.vs-statusbar').getBoundingClientRect().top));
   await page.screenshot({path:join(work,'proposals.png'),animations:'disabled'});
   await proposals.filter({hasText:'回答直接'}).getByRole('button',{name:'编辑'}).click();
   await dialog.getByRole('combobox',{name:'记忆类型'}).click();
@@ -514,7 +527,10 @@ try {
   await page.locator('.memrow').filter({hasText:'给出下一步。'}).waitFor();
   assert.ok(service.snapshot().agent.memories.some(m=>m.category==='habit'&&m.text==='给出下一步。'));
   for(const count of [1,0]){
-    await proposals.first().getByRole('button',{name:'忽略'}).click();
+    const kind=count===1?'交流风格':'经验';
+    if(await badge(kind).getAttribute('aria-expanded')!=='true')await badge(kind).click();
+    await memoryCard(kind).getByRole('button',{name:'忽略'}).click();
+    await badge(kind).waitFor({state:'hidden'});
     await until(()=>service.snapshot().data.proposalCount===count);
   }
   assert.equal(service.snapshot().data.memoryCount,2);
@@ -710,6 +726,7 @@ try {
   assert.equal(await dialog.isVisible(),false);
   assert.equal(service.agent.storage.policy(service.activeKey,'oc_fixture').expiresAtMs,clock-1);
   service.agent.storage.savePolicy(existingPolicy);service.changed();await events;
+  await badge('交流风格').click();
   await page.getByText('先给判断，再给时间。',{exact:true}).waitFor();
   assert.equal(service.snapshot().agent.enabled,false);
   assert.equal(sends.length,1);
@@ -869,6 +886,37 @@ try {
   await click('撤销');await chat('林悦').waitFor();
   assert.equal(await chat('林悦').count(),1);
   assert.equal(sends.length,1);
+  // Uneven data, long content, and a category on the second IPC page.
+  const sample=service.agent.storage.memories(service.activeKey)[0];
+  for(let i=0;i<103;i++){
+    service.agent.storage.saveMemory({...sample,category:'knowledge',memoryId:'m-'+i,text:i===102?'测试非常长的条目'.repeat(55):'知识记录 '+i});
+    service.agent.storage.saveProposal({...sample,pending:true,category:i===102?'habit':'experience',memoryId:'p-'+i,text:'建议 '+i});
+  }
+  service.changed();await events;await nav('记忆');
+  await page.getByRole('button',{name:'经验待确认 102'}).waitFor();
+  assert.equal(await badge('习惯').locator('b').innerText(),'1');
+  const knowledge=memoryCard('知识');
+  await knowledge.locator('.memrow').nth(102).waitFor({state:'attached'});
+  assert.equal(await knowledge.locator('header small').innerText(),'103');
+  const geometry=await dimensions();
+  assert.equal(new Set(geometry.map(c=>c[1])).size,1);
+  assert.ok(await knowledge.locator('.saved-notes').evaluate(el=>{el.scrollTop=300;return el.scrollTop>0}));
+  await badge('经验').click();
+  await click('下一条');await click('返回记忆');
+  assert.ok(await knowledge.locator('.saved-notes').evaluate(el=>el.scrollTop>0));
+  assert.deepEqual(await dimensions(),geometry);
+  await knowledge.locator('.saved-notes').evaluate(el=>{el.scrollTop=0});
+  await page.screenshot({path:join(work,'grouped.png'),animations:'disabled'});
+  await knowledge.getByRole('button',{name:'展开'}).click();
+  assert.equal(await page.locator('.memory .group:visible').count(),1);
+  await page.screenshot({path:join(work,'expanded.png')});
+  await click('收起');assert.deepEqual(await dimensions(),geometry);
+  await page.getByRole('searchbox',{name:'搜索记忆'}).fill('知识记录 0');
+  assert.equal(await knowledge.locator('.memrow').count(),1);
+  await page.setViewportSize({width:960,height:700});await page.emulateMedia({colorScheme:'dark'});
+  await badge('习惯').click();await proposals.getByText('建议 102').waitFor();
+  assert.ok(await page.locator('.memory .group').evaluateAll(els=>els.every(el=>el.scrollWidth<=el.clientWidth+1&&el.scrollHeight<=el.clientHeight+1)));
+  await page.screenshot({path:join(work,'memory-compact.png'),animations:'disabled'});
   assert.deepEqual(faults, []);
   console.log(JSON.stringify({ work, registrations, configured, pages, polls, commands, included: 3, simulatedSends: sends.length, simulatedModelCalls: modelRequests.length }));
 } catch (error) {

@@ -440,34 +440,42 @@ impl Service {
             }
             return Ok(json!({"tasks":tasks,"total":total}));
         }
-        let mut rows = if memory {
-            match s(&p["section"]) {
+        if memory {
+            // The grouped view walks every page. Decode each row only once.
+            let (filter, order) = match s(&p["section"]) {
                 "samples" => return self.learning_sample_page(offset, limit),
-                "proposals" => self
-                    .proposals(account, None)?
-                    .into_iter()
-                    .filter(|v| !yes(&v["disabled"]))
-                    .collect(),
-                _ => self.memories(account)?,
-            }
-        } else {
-            self.agent_tasks(account, None)?
-                .into_iter()
-                .rev()
-                .filter(is_work)
-                .collect()
-        };
+                "proposals" => (
+                    "agent_memory_proposals WHERE account_key=? AND coalesce(json_extract(memory_json,'$.disabled'),0)=0",
+                    "ASC",
+                ),
+                _ => ("agent_memories WHERE account_key=? AND deleted=0", "DESC"),
+            };
+            let total: i64 =
+                self.db
+                    .query_row(&format!("SELECT count(*) FROM {filter}"), [account], |r| {
+                        r.get(0)
+                    })?;
+            let memories = self.a_rows(
+                &format!(
+                    "SELECT memory_json FROM {filter} ORDER BY rowid {order} LIMIT ? OFFSET ?"
+                ),
+                params![account, limit, offset],
+            )?;
+            return Ok(json!({"memories":memories,"total":total}));
+        }
+        let mut rows: Vec<_> = self
+            .agent_tasks(account, None)?
+            .into_iter()
+            .rev()
+            .filter(is_work)
+            .collect();
         let total = rows.len();
         let end = total.min(offset + limit);
         let page = &mut rows[offset.min(end)..end];
-        if !memory {
-            for t in page.iter_mut() {
-                self.count_missing(t, "task")?
-            }
+        for t in page.iter_mut() {
+            self.count_missing(t, "task")?
         }
-        let mut result = json!({"total":total});
-        result[if memory { "memories" } else { "tasks" }] = json!(page);
-        Ok(result)
+        Ok(json!({"tasks":page,"total":total}))
     }
     fn control_task(&mut self, p: &V) -> Result<()> {
         fields(p, &["taskId", "action"], &[])?;

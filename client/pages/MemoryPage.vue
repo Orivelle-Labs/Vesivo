@@ -15,11 +15,27 @@ const query = ref(''), editorOpen = ref(false), editingId = ref(''), text = ref(
 const expires = ref(''), allowedChatIds = ref<string[]>([]), deleteId = ref(''), now = ref(Date.now());
 const existingAllowedChatIds = ref<string[]>([]);
 const clock = setInterval(() => { now.value = Date.now(); }, 30000); onBeforeUnmount(() => clearInterval(clock));
-const { items, offset, total, loaded, loading, limit, load } = useLocalPage<AgentMemory>('memory.list', 'memories', 'memoryCount');
-const memories = computed(() => items.value.filter(memory => memory.text.toLocaleLowerCase().includes(query.value.toLocaleLowerCase())));
+const { items, loaded, loading } = useLocalPage<AgentMemory>('memory.list','memories','memoryCount',100);
+const { items: proposals, loaded: reviewsLoaded, loading: reviewsLoading } = useLocalPage<AgentMemory>('memory.list','memories','proposalCount',100,'proposals');
+const expanded = ref<MemoryCategory>(), reviewing = ref<MemoryCategory>();
+const chatNames = computed(()=>new Map(client.snapshot?.chats.map(c=>[c.chatId,c.name])));
+const sections = computed(()=>{
+  const term=query.value.trim().toLocaleLowerCase();
+  const matches=items.value.filter(m=>!term||m.text.toLocaleLowerCase().includes(term)||chatNames.value.get(m.chatId)?.toLocaleLowerCase().includes(term));
+  return groups.map(group=>({...group, saved:matches.filter(m=>category(m)===group.kind),
+    pending:proposals.value.filter(m=>category(m)===group.kind)}));
+});
+watch([sections,reviewsLoaded],()=>{
+  if(reviewsLoaded.value&&!sections.value.some(g=>g.kind===reviewing.value&&g.pending.length)) reviewing.value=undefined;
+});
+watch(query,()=>{reviewing.value=undefined;});
+function expand(kind:MemoryCategory) {
+  expanded.value=expanded.value===kind?undefined:kind;
+  if(reviewing.value!==kind) reviewing.value=undefined;
+}
 const refQuery=ref(''),detailId=ref('');
 const detail=computed(()=>items.value.find(m=>m.memoryId===detailId.value));
-const shortDate=(ms:number)=>new Intl.DateTimeFormat('zh-CN',{month:'long',day:'numeric'}).format(ms);
+const shortDate=new Intl.DateTimeFormat('zh-CN',{month:'long',day:'numeric'}).format;
 const allowedChoices=computed(()=>referenceChats.value.filter(c=>allowedChatIds.value.includes(c.chatId)||refQuery.value.trim()&&c.name.includes(refQuery.value.trim())).slice(0,50));
 function manage(m:AgentMemory,action:'disable'|'enable'|'global'|'chat'){
   return client.call('memory.manage',{memoryId:m.memoryId,action});
@@ -27,8 +43,7 @@ function manage(m:AgentMemory,action:'disable'|'enable'|'global'|'chat'){
 const deleting = computed(() => items.value.find(memory => memory.memoryId === deleteId.value));
 const referenceChats = computed(() => memoryReferenceOptions(client.selectedChats, existingAllowedChatIds.value, client.snapshot?.chats ?? []));
 const sourceChats = computed(() => memoryReferenceOptions(client.selectedChats, editingId.value && chatId.value ? [chatId.value] : [], client.snapshot?.chats ?? []));
-function chatName(id: string) { return client.snapshot?.chats.find(chat => chat.chatId === id)?.name || `未选会话 · ${id}`; }
-function groupMemories(group: string) { return memories.value.filter(memory => category(memory)===group); }
+function chatName(id: string) { return chatNames.value.get(id) || `未选会话 · ${id}`; }
 function edit(memory?: AgentMemory) {
   refQuery.value='';editingId.value = memory?.memoryId ?? ''; text.value = memory?.text ?? ''; chatId.value = memory?.chatId ?? client.selectedChats[0]?.chatId ?? '';
   editCategory.value = memory ? category(memory) : 'knowledge'; allowedChatIds.value = [...(memory?.allowedChatIds ?? (chatId.value ? [chatId.value] : []))];
@@ -36,7 +51,9 @@ function edit(memory?: AgentMemory) {
   expires.value = memory?.expiresAtMs ? localDateInput(memory.expiresAtMs) : ''; editorOpen.value = true;
 }
 function clearEditor() { editorOpen.value = false; editingId.value = ''; text.value = ''; allowedChatIds.value = []; existingAllowedChatIds.value = []; expires.value = ''; deleteId.value = ''; }
-watch(() => client.snapshot?.connection.accountAlias, clearEditor);
+watch(() => client.snapshot?.connection.accountAlias, ()=>{
+  clearEditor(); detailId.value=query.value=''; expanded.value=reviewing.value=undefined;
+});
 watch(() => client.snapshot?.data.bodyCount, (count, previous) => { if (typeof count === 'number' && typeof previous === 'number' && count < previous) clearEditor(); });
 async function save() {
   if (!chatId.value || !text.value.trim()) return;
@@ -57,19 +74,30 @@ async function remove() {
     <LearningPanel>
       <button class="btn primary" :disabled="!client.selectedChats.length || !client.snapshot" @click="edit()"><Icon name="plus"/>添加记忆</button>
     </LearningPanel>
-    <MemoryReview v-if="client.snapshot?.data.proposalCount"/>
-    <div class="sbar"><label><Icon name="search"/><input v-model="query" type="search" aria-label="搜索记忆" :placeholder="total>limit?'搜索当前页记忆':'搜索记忆'"/></label></div>
-    <div class="grid">
-      <section v-for="(group,i) in groups" :key="group.kind" class="card group" :class="'color'+i">
-        <header><i><Icon :name="group.icon"/></i><h3>{{group.label}}</h3><small>{{groupMemories(group.kind).length}}</small></header>
-        <article v-for="m in groupMemories(group.kind)" :key="m.memoryId" class="memrow">
-          <div>
-            <p class="vs-preserve-text">{{m.text}}</p>
-            <small>{{chatName(m.chatId)}}<b>·</b>{{shortDate(m.updatedAtMs)}}<template v-if="m.disabled||m.scope==='global'||(m.expiresAtMs&&m.expiresAtMs<=now)"><b>·</b>{{m.disabled?'已禁用':m.expiresAtMs&&m.expiresAtMs<=now?'已过期':'全局'}}</template></small>
-          </div>
-          <button class="quietBtn" :aria-label="'查看'+group.label+'记忆'" @click="detailId=m.memoryId"><Icon name="moreh"/></button>
-        </article>
-        <div v-if="loaded&&!groupMemories(group.kind).length" class="quiet"><Icon :name="group.icon"/>{{query?'无匹配记忆':'暂无记忆'}}</div>
+    <div class="sbar"><label><Icon name="search"/><input v-model="query" type="search" aria-label="搜索记忆" placeholder="搜索记忆"/></label></div>
+    <p v-if="!loaded || !reviewsLoaded" class="vs-field-help" role="status">{{ loading||reviewsLoading ? '正在加载…' : !client.nativeAvailable ? '请在客户端查看记忆。' : !client.snapshot?.connection.accountAlias ? '请先连接飞书。' : '加载失败，请刷新本机状态。' }}</p>
+    <div class="grid" :class="{single:expanded}">
+      <section v-for="(group,i) in sections" v-show="!expanded||expanded===group.kind" :key="group.kind"
+        class="card group" :class="['color'+i,{expanded:expanded===group.kind}]" :aria-label="group.label">
+        <header>
+          <i><Icon :name="group.icon"/></i><h3>{{group.label}}</h3><small>{{group.saved.length}}</small>
+          <button v-if="group.saved.length>2||expanded===group.kind" class="text expand" :aria-expanded="expanded===group.kind" @click="expand(group.kind)">{{expanded===group.kind?'收起':'展开'}}</button>
+          <button v-if="group.pending.length" class="review-toggle" :aria-expanded="reviewing===group.kind"
+            :aria-label="group.label+'待确认 '+group.pending.length" @click="reviewing=reviewing===group.kind?undefined:group.kind">
+            <Icon name="clock"/>待确认<b>{{group.pending.length}}</b>
+          </button>
+        </header>
+        <MemoryReview v-if="reviewing===group.kind&&group.pending.length" :items="group.pending" @close="reviewing=undefined"/>
+        <div v-show="reviewing!==group.kind" :key="query" class="saved-notes" tabindex="0" :aria-label="group.label+'记忆'">
+          <article v-for="m in group.saved" :key="m.memoryId" class="memrow">
+            <div>
+              <p class="vs-preserve-text">{{m.text}}</p>
+              <small>{{chatName(m.chatId)}}<b>·</b>{{shortDate(m.updatedAtMs)}}<template v-if="m.disabled||m.scope==='global'||(m.expiresAtMs&&m.expiresAtMs<=now)"><b>·</b>{{m.disabled?'已禁用':m.expiresAtMs&&m.expiresAtMs<=now?'已过期':'全局'}}</template></small>
+            </div>
+            <button class="quietBtn" :aria-label="'查看'+group.label+'记忆'" @click="detailId=m.memoryId"><Icon name="moreh"/></button>
+          </article>
+          <div v-if="loaded&&!group.saved.length" class="quiet"><Icon :name="group.icon"/>{{query?'无匹配记忆':'暂无记忆'}}</div>
+        </div>
       </section>
     </div>
   </div>
@@ -92,7 +120,6 @@ async function remove() {
         </div>
     </div>
   </Modal>
-  <div v-if="total > limit" class="vs-form-actions"><button class="vs-button vs-button-small" type="button" :disabled="!offset || loading" @click="load(Math.max(0, offset - limit))">上一页</button><span class="vs-field-help">{{ offset + 1 }}–{{ Math.min(offset + limit, total) }} / {{ total }}</span><button class="vs-button vs-button-small" type="button" :disabled="offset + limit >= total || loading" @click="load(offset + limit)">下一页</button></div><p v-if="!loaded" class="vs-field-help">{{ loading ? '正在加载…' : !client.nativeAvailable ? '请在客户端查看记忆。' : !client.snapshot?.connection.accountAlias ? '请先连接飞书。' : '加载失败，请刷新本机状态。' }}</p>
   <Modal :open="editorOpen" :title="editingId ? '编辑记忆' : '添加记忆'" @update:open="value => { if (!value) clearEditor() }"><form @submit.prevent="save"><div class="vs-field"><label class="vs-label" for="memory-chat">关联会话</label><ChoiceMenu id="memory-chat" v-model="chatId" :disabled="!!editingId" label="关联会话" placeholder="选择关联会话" icon="messages" search="搜索会话" :options="sourceChats.map(c=>({value:c.chatId,label:c.name+(c.selected?'':'（当前未选择）')}))"/></div><div class="vs-field"><label class="vs-label" for="memory-kind">记忆类型</label><ChoiceMenu id="memory-kind" v-model="editCategory" label="记忆类型" :options="memoryOptions"/></div><div class="vs-field"><label class="vs-label" for="memory-text">内容</label><textarea id="memory-text" v-model="text" class="vs-input" rows="4" maxlength="2000" required></textarea></div><div class="vs-field"><span class="vs-label">项目范围 · 允许引用的会话</span><input v-model="refQuery" type="search" class="vs-input" placeholder="查找同项目会话" aria-label="查找同项目会话"><label v-for="chat in allowedChoices" :key="chat.chatId" class="vs-consent"><input v-model="allowedChatIds" type="checkbox" :value="chat.chatId"><span>{{ chat.name }}{{ chat.selected ? '' : '（已排除或不可用，可取消引用）' }}</span></label><p class="vs-field-help">只能新增未排除的会话。对外分享仍需授权。</p></div><div class="vs-field"><label class="vs-label" for="memory-expiry">到期时间（选填）</label><input id="memory-expiry" v-model="expires" class="vs-input" type="datetime-local"></div><div class="vs-form-actions"><button class="vs-button vs-primary" type="submit" :disabled="client.busy || !chatId || !text.trim()">保存记忆</button><button class="vs-button" type="button" @click="clearEditor">取消</button></div></form></Modal>
   <Modal :open="!!deleteId" title="删除这条记忆" description="删除本机正文和索引，仅保留防止恢复的记录。已发送的内容不会撤回。" @update:open="value => { if (!value) deleteId = '' }"><p class="vs-preserve-text">{{ deleting?.text }}</p><div class="vs-form-actions"><button class="vs-button vs-danger" type="button" :disabled="client.busy || !deleting" @click="remove">删除记忆</button><button class="vs-button" type="button" @click="deleteId = ''">取消</button></div></Modal>
 </template>

@@ -11,6 +11,7 @@ import { dateLabel } from '../agent';
 
 const client=useClientStore();
 const current=computed(()=>client.snapshot?.agent.learning);
+const batchName=computed(()=>client.snapshot?.chats.find(c=>c.chatId===current.value?.manualChatId)?.name);
 const model=computed(()=>client.snapshot?.model);
 const modelName=computed(()=>savedModelName(model.value,model.value?.models?.learning));
 const open=ref(false),enabled=ref(false),scheduled=ref(true);
@@ -75,7 +76,12 @@ async function save(){
       <div class="bookbox"><img :src="book" class="journal" alt=""/></div>
       <div class="learning" aria-live="polite">
         <h2>{{summary}}</h2>
-        <p v-if="current.enabled" :title="current.last?'上次总结 '+dateLabel(current.last.at):''">{{current.scheduled===false?'仅手动学习':'每天 '+timeLabel(current.hour)+' 总结 · 每'+weekLabel+'整理'}}</p>
+        <p v-if="current.enabled" :title="current.last?'上次总结 '+dateLabel(current.last.at):''">
+          <template v-if="!unavailable && current.manualCount">
+            <span>本次学习 {{current.manualCount}} 条{{batchName?' · '+batchName:''}}</span><i/>
+          </template>
+          {{current.scheduled===false?'仅手动学习':'每天 '+timeLabel(current.hour)+' 总结 · 每'+weekLabel+'整理'}}
+        </p>
         <p v-else>可在配置中开启</p>
       </div>
       <div class="push"/>

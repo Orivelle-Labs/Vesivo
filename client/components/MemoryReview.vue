@@ -1,24 +1,30 @@
 <script setup lang="ts">
-import { ref, watch } from 'vue';
+import { computed, ref, watch } from 'vue';
 import type { AgentMemory, MemoryCategory } from '../../shared/agent';
 import { dateLabel, withinTextLimit } from '../agent';
 import { memoryOptions, category } from '../memory';
 import { useClientStore } from '../stores/client';
-import { useLocalPage } from '../composables/useLocalPage';
+import Icon from './Icon.vue';
 import ChoiceMenu from './ChoiceMenu.vue';
 import Modal from './Modal.vue';
 
 const client = useClientStore();
-const {items,offset,total,loading,limit,load} = useLocalPage<AgentMemory>('memory.list','memories','proposalCount',4,'proposals');
+const props=defineProps<{items:AgentMemory[]}>();
+const emit=defineEmits<{close:[]}>();
+const index=ref(0);
+const current=computed(()=>props.items[index.value]);
 const editId = ref(''), text = ref(''), editCategory = ref<MemoryCategory>('knowledge');
 const chatName = (id:string) => client.snapshot?.chats.find(c=>c.chatId===id)?.name||'会话';
-const typeLabel = (m:AgentMemory) => memoryOptions.find(o=>o.value===category(m))?.label;
 function edit(m?:AgentMemory) {
   editId.value=m?.memoryId??'';
   text.value=m?.text??'';
   editCategory.value=m?category(m):'knowledge';
 }
-watch(items,rows=>{if(editId.value&&!rows.some(m=>m.memoryId===editId.value))edit();});
+watch(()=>props.items,(rows,previous)=>{
+  const same=rows.findIndex(m=>m.memoryId===previous[index.value]?.memoryId);
+  index.value=same>=0?same:Math.max(0,Math.min(index.value,rows.length-1));
+  if(editId.value&&!rows.some(m=>m.memoryId===editId.value))edit();
+});
 async function decide(memoryId:string,action:'confirm'|'dismiss') {
   if(client.busy||!memoryId)return;
   const changes=editId.value===memoryId?{category:editCategory.value,text:text.value.trim()}:{};
@@ -26,27 +32,24 @@ async function decide(memoryId:string,action:'confirm'|'dismiss') {
 }
 </script>
 <template>
-  <section class="card review-list" aria-label="待确认记忆">
-    <header class="between">
-      <h3>待确认 <small>{{client.snapshot?.data.proposalCount}}</small></h3>
-      <div v-if="total>limit" class="btns">
-        <button class="text" :disabled="!offset||loading" @click="load(offset-limit)">上一页</button>
-        <small>{{offset+1}}–{{Math.min(offset+limit,total)}} / {{total}}</small>
-        <button class="text" :disabled="offset+limit>=total||loading" @click="load(offset+limit)">下一页</button>
+  <article v-if="current" class="proposed" aria-label="待确认记忆">
+    <div class="between">
+      <small>{{chatName(current.chatId)}} · {{dateLabel(current.updatedAtMs)}}</small>
+      <strong v-if="current.conflict">有冲突</strong>
+      <div v-if="items.length>1" class="pages">
+        <button aria-label="上一条" :disabled="index===0||client.busy" @click="index--"><Icon name="back"/></button>
+        {{index+1}} / {{items.length}}
+        <button aria-label="下一条" :disabled="index+1===items.length||client.busy" @click="index++"><Icon name="right"/></button>
       </div>
-    </header>
-    <article v-for="m in items" :key="m.memoryId" class="review-row between">
-      <div class="review-note">
-        <small><b>{{typeLabel(m)}}</b>{{chatName(m.chatId)}} · {{dateLabel(m.updatedAtMs)}}<span v-if="m.conflict"> · 有冲突</span></small>
-        <p class="vs-preserve-text">{{m.text}}</p>
-      </div>
-      <div class="btns">
-        <button class="text" :disabled="client.busy" @click="decide(m.memoryId,'dismiss')">忽略</button>
-        <button class="text" :disabled="client.busy" @click="edit(m)">编辑</button>
-        <button class="btn" :disabled="client.busy" @click="decide(m.memoryId,'confirm')">确认写入</button>
-      </div>
-    </article>
-  </section>
+    </div>
+    <p :key="current.memoryId" class="vs-preserve-text" aria-live="polite">{{current.text}}</p>
+    <div class="btns">
+      <button class="text return-list" @click="emit('close')"><Icon name="back"/>返回记忆</button>
+      <button class="text" :disabled="client.busy" @click="decide(current.memoryId,'dismiss')">忽略</button>
+      <button class="text" :disabled="client.busy" @click="edit(current)">编辑</button>
+      <button class="btn primary" :disabled="client.busy" @click="decide(current.memoryId,'confirm')">确认写入</button>
+    </div>
+  </article>
   <Modal :open="!!editId" title="编辑建议" @update:open="edit()">
     <form @submit.prevent="decide(editId,'confirm')">
       <div class="vs-field">
