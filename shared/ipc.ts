@@ -88,6 +88,7 @@ export interface MethodMap {
   'tasks.control': {taskId:string;action:'pause'|'resume'|'cancel'|'complete'};
   'tasks.get': {taskId:string};
   'tasks.capture': {title?:string;chatId:string;messageId:string};
+  'tasks.handled': {action:'close';chatId:string} | {action:'clear'} | {action:'undo';changeId:string};
   'tasks.inbox': {taskId:string;version:number;action:'answer'|'redraft'|'dismiss'|'save';note:string};
   'tasks.work': {offset?:number;limit?:number};
   'tasks.list': {offset?:number;limit?:number};

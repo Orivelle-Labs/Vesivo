@@ -34,7 +34,8 @@ export function handledTurn(task: ConversationTask): ConversationTask | undefine
   if (!conversationTask(task) || !(['completed', 'cancelled'].includes(task.status)
       || task.status === 'paused' && ['reply_declined', 'takeover'].includes(task.pauseSource ?? ''))) return;
   const {taskId,chatId,businessKey,source,updatedAtMs,informationVersion,status,incoming} = task;
-  return {taskId,chatId,businessKey,source,updatedAtMs,informationVersion,status,incoming,reason:handledReason(task)};
+  return {taskId,chatId,businessKey,source,updatedAtMs,informationVersion,status,incoming,
+    ...(task.handledClosed ? {handledClosed:task.handledClosed} : {}),reason:handledReason(task)};
 }
 
 // Only completed turns collapse. Every outstanding approval keeps its own
@@ -48,6 +49,8 @@ export function handledConversations(tasks: ConversationTask[]) {
   }
   const rows: ConversationItem[] = [];
   for (const [chatId, records] of byChat) {
+    // A new turn brings the chat back with all its earlier records.
+    if (records.every(t=>t.handledClosed)) continue;
     records.sort((a,b) => b.updatedAtMs - a.updatedAtMs);
     const task = records[0];
     rows.push({

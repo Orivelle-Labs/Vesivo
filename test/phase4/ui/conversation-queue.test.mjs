@@ -51,6 +51,16 @@ test('one handled row per chat retains all turns, even alongside a pending reply
   assert.equal(next.done[0].key,done[0].key);
 });
 
+test('closed chats keep pending work and regain earlier records when a new result arrives',()=>{
+  const archived=job('past','completed',{handledClosed:'batch'});
+  const waiting=job('pending','waiting_owner');
+  const pending=conversationQueue([archived,waiting],[approval('pending')]);
+  assert.deepEqual(pending.done,[]);
+  assert.equal(pending.replies.length,1);
+  const next=conversationQueue([archived,job('new','completed',{updatedAtMs:15})],[]);
+  assert.deepEqual(next.done[0].records.map(t=>t.taskId),['new','past']);
+});
+
 test('activity badges use local incoming counts, not a new contact, preview or last speech timestamp',()=>{
   const chats=[
     {chatId:'new',activity:{kind:'discovered',atMs:1}},

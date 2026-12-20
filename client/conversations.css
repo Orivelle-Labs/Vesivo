@@ -67,6 +67,8 @@
 #vesivo-ui .vc .vc-rows,#vesivo-ui .vc .history,#vesivo-ui .vc .directory,#vesivo-ui .vc .conf-body {overflow:auto;scrollbar-width:thin;scrollbar-color:#d2dae380 transparent;min-height:0}
 #vesivo-ui .vc .vc-rows {flex:1;padding:1px 11px 10px}
 #vesivo-ui .vc .section-name {display:flex;align-items:center;gap:7px;color:var(--muted);font-size:12px;font-weight:500;padding:20px 12px 9px}
+#vesivo-ui .vc .section-name.handled {padding:13px 12px 5px;min-height:48px}
+#vesivo-ui .vc .section-name .clear {font-size:12.5px;margin-left:auto;margin-right:-7px;padding:5px 7px}
 #vesivo-ui .vc .section-name .digit {font-size:11.5px;font-weight:500;margin-left:1px}
 #vesivo-ui .vc .section-name svg {width:14px;height:14px;stroke-width:1.9;color:var(--blue)}
 #vesivo-ui .vc .section-name.ask svg {color:var(--gold)}
@@ -136,6 +138,16 @@
 #vesivo-ui .vc .askbox textarea {height:61px;font-size:14.5px}
 #vesivo-ui .vc .done {min-height:76px;border-radius:12px;padding:16px 20px;background:var(--soft);color:var(--secondary);font-size:14px;gap:10px}
 #vesivo-ui .vc .done svg {color:var(--green)}
+#vesivo-ui .vc .done:has(.close-one) {flex-wrap:wrap}
+#vesivo-ui .vc .close-one {gap:5px;margin-left:6px}
+#vesivo-ui .vc .done .close-one svg {height:14px;width:14px;color:var(--secondary)}
+#vesivo-ui .vx-modal .vc-clear-info {padding:0 25px 22px}
+#vesivo-ui .vx-modal .vc-clear-info p {line-height:1.7}
+#vesivo-ui .vx-modal .vc-clear-info p+p {font-size:13px;color:var(--muted);margin-top:10px}
+#vesivo-ui .vc-undo {position:fixed;z-index:45;bottom:54px;left:50%;transform:translateX(-50%);display:flex;align-items:center;gap:8px;padding:10px 16px;background:var(--paper);color:var(--ink);border:1px solid var(--line);border-radius:10px;box-shadow:0 5px 22px #1f37521f}
+#vesivo-ui .vc-undo svg {color:var(--green);width:17px;height:17px;flex:none}
+#vesivo-ui .vc-undo span {white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#vesivo-ui .vc-undo button {flex:none;margin-left:10px;color:var(--blue);font-weight:600;cursor:pointer}
 #vesivo-ui .vc .done .result {overflow-wrap:anywhere;max-height:5.8em;overflow:auto}
 #vesivo-ui .vc .empty-detail {max-width:34em;line-height:1.75;text-wrap:pretty}
 #vesivo-ui .vc .empty-detail p {margin:0}

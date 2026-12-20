@@ -190,6 +190,11 @@
       "messageId",
       "title"
     ],
+    "tasks.handled": [
+      "action",
+      "chatId",
+      "changeId"
+    ],
     "tasks.inbox": [
       "taskId",
       "version",

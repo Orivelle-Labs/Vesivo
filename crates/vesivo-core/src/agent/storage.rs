@@ -397,6 +397,15 @@ impl Service {
         self.a_one("SELECT task_json FROM agent_tasks WHERE task_id=?", [id])
     }
     pub(crate) fn save_task(&self, t: &V) -> Result<()> {
+        // A subsequent result on a previously paused turn is new work.
+        let mut updated;
+        let t = if t.get("handledClosed").is_some() {
+            updated = t.clone();
+            updated.as_object_mut().unwrap().remove("handledClosed");
+            &updated
+        } else {
+            t
+        };
         self.db.execute("INSERT INTO agent_tasks VALUES (?,?,?,?,?,?) ON CONFLICT(task_id) DO UPDATE SET status=excluded.status,task_json=excluded.task_json",params![s(&t["taskId"]),s(&t["accountKey"]),s(&t["chatId"]),s(&t["businessKey"]),s(&t["status"]),t.to_string()])?;
         Ok(())
     }

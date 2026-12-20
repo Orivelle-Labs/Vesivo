@@ -16,7 +16,8 @@ export function useHandledHistory(active: ComputedRef<boolean>) {
     const current = new Set(client.snapshot?.agent.tasks.map(t => t.taskId));
     for (const t of client.snapshot?.agent.extraDecisions ?? []) current.add(t.taskId);
     for (const a of client.pendingApprovals) current.add(a.taskId);
-    const recent = client.queue.done.flatMap(r => r.records ?? []);
+    const pending = new Set(client.pendingApprovals.map(a=>a.taskId));
+    const recent = (client.snapshot?.agent.tasks ?? []).flatMap(t=>pending.has(t.taskId) ? [] : handledTurn(t) ?? []);
     return handledConversations([...recent, ...archived.value.filter(t => !current.has(t.taskId))]);
   });
   let generation = 0;
@@ -43,9 +44,9 @@ export function useHandledHistory(active: ComputedRef<boolean>) {
     if (!failed.value) archived.value = [...records.values()];
     loading.value = false;
   }
-  watch([active, () => client.snapshot?.connection.accountAlias, total, () => client.snapshot?.data.bodyCount],
-    ([show,account,count,bodies], [wasVisible,previous,oldCount,oldBodies]) => {
-      if (show === wasVisible && previous === account && count === oldCount && (bodies ?? 0) >= (oldBodies ?? 0)) return;
+  watch([active, () => client.snapshot?.connection.accountAlias, total, () => client.snapshot?.data.bodyCount, () => client.snapshot?.agent.handledRevision],
+    ([show,account,count,bodies,change], [wasVisible,previous,oldCount,oldBodies,oldChange]) => {
+      if (change === oldChange && show === wasVisible && previous === account && count === oldCount && (bodies ?? 0) >= (oldBodies ?? 0)) return;
       generation++;
       archived.value = [];
       loading.value = failed.value = false;
