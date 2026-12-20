@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { savedModelName } from '../model-state';
 import { computed, ref, watch } from 'vue';
 import Modal from './Modal.vue';
 import { useClientStore } from '../stores/client';
@@ -86,7 +87,7 @@ async function remove(){
       <label class="vs-consent"><input v-model="link" type="checkbox">在本机关联同一事件编号，仅限同样开启此选项的群</label>
       <p v-if="blocked" class="vs-field-help">{{blocked}}</p>
       <label v-else class="vs-consent"><input v-model="consent" type="checkbox" required>
-        <span>允许将该群新消息、必要上下文、职责、关注反馈和适用的已确认记忆交给任务模型「{{model?.models?.task || model?.model}}」分析，可能消耗额度。仅在代理运行时生效。{{rule?'保存会重置待分析批次并使原主动草稿失效。':''}}</span>
+        <span>允许将该群新消息、必要上下文、职责、关注反馈和适用的已确认记忆交给任务模型「{{savedModelName(model,model?.models?.task)}}」分析，可能消耗额度。仅在代理运行时生效。{{rule?'保存会重置待分析批次并使原主动草稿失效。':''}}</span>
       </label>
       <p v-if="client.error" role="alert" class="vs-inline-notice">{{client.error}}</p>
       <div class="focus-buttons">

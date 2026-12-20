@@ -6,7 +6,7 @@ export interface Chat {muted?:boolean;lastMessageAtMs?:number;activity?:{id:stri
 export interface Connection {assetState:'verified'|'blocked';configState:string;oauthState:string;identityState:string;sessionId:string|null;attemptId:string|null;displayName:string|null;accountAlias:string|null;scopeGranted:string[];scopeMissing:string[];refresh:{issued:boolean;expiresAt:string|null;status:string;accessExpiresAt?:string|null;tokenType?:string|null;dpopKeyStatus?:string|null;dpopKeyProvider?:string|null;dpopKeySecurityLevel?:string|null};readReady:boolean;sendAvailable:boolean;reason:string|null;canOpenBrowser:boolean;sharedStorageAccepted:boolean;profile:'vesivo-owned-v1'|'reconnect-required';independentStorageAccepted:boolean}
 export interface ReadGrant {collectionPaused?:boolean;automatic?:boolean;scope?:'global'|'chat';grantId:string;revision:number;accountAlias:string;chatIds:string[];earliestReadSec:number;approvedAtMs:number;expiresAtMs:number|null;maxWindowsPerChat:number|null;maxMessagesPerWindow:number;maxRequestsPerWindow:number;minIntervalMs:number;decision:string;usage:{chatId:string;windowsUsed:number;requestsUsed:number;lastStartedAtMs:number|null}[]}
 export type ModelRoutes = Partial<Record<'reply'|'task'|'review'|'learning',string>>;
-interface ModelBase {models?:ModelRoutes;model:string;fingerprint:string;ready:boolean;hardOutputTokenLimit:boolean;requiresReportedUsage:boolean}
+interface ModelBase {displayNames?:Record<string,string>;models?:ModelRoutes;model:string;fingerprint:string;ready:boolean;hardOutputTokenLimit:boolean;requiresReportedUsage:boolean}
 export interface ApiModelConfig extends ModelBase {protocol:'openai-chat-completions'|'openai-responses'|'chatgpt'|'codex-cli';endpoint:string;keyConfigured:boolean;keyHint:string|null}
 export type ApiCredentialCheckReason = 'timeout'|'stopped'|'item_not_found'|'user_cancelled'|'interaction_not_allowed'|'auth_failed'|'unavailable'|'configuration_changed'|'job_failed';
 /** Local readability only; never carries a credential or proves service authentication. */
@@ -88,6 +88,7 @@ export interface MethodMap {
   'tasks.control': {taskId:string;action:'pause'|'resume'|'cancel'|'complete'};
   'tasks.get': {taskId:string};
   'tasks.capture': {title?:string;chatId:string;messageId:string};
+  'tasks.handled': {action:'close';chatId:string} | {action:'clear'} | {action:'undo';changeId:string};
   'tasks.inbox': {taskId:string;version:number;action:'answer'|'redraft'|'dismiss'|'save';note:string};
   'tasks.work': {offset?:number;limit?:number};
   'tasks.list': {offset?:number;limit?:number};

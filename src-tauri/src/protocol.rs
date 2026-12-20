@@ -633,6 +633,18 @@ fn validate_agent(method: &str, p: &Value) -> NativeResult<()> {
                         .is_some_and(|v| v.starts_with("om_") && valid_id(v)),
             )?;
         }
+        "tasks.handled" => match p["action"].as_str() {
+            Some("close") => {
+                fields(p, &["action", "chatId"])?;
+                ensure(p["chatId"].as_str().is_some_and(chat_id))?;
+            }
+            Some("clear") => fields(p, &["action"])?,
+            Some("undo") => {
+                fields(p, &["action", "changeId"])?;
+                ensure(p["changeId"].as_str().is_some_and(valid_id))?;
+            }
+            _ => return ensure(false),
+        },
         "tasks.inbox" => {
             fields(p, &["taskId", "version", "action", "note"])?;
             ensure(
@@ -1341,6 +1353,24 @@ mod tests {
             json!({"chatId":"oc_x","activityId":activity,"unreadCount":0}),
         ] {
             assert!(!valid("chats.markRead", params));
+        }
+        assert!(valid(
+            "tasks.handled",
+            json!({"action":"close","chatId":"oc_x"})
+        ));
+        assert!(valid("tasks.handled", json!({"action":"clear"})));
+        assert!(valid(
+            "tasks.handled",
+            json!({"action":"undo","changeId":activity})
+        ));
+        for params in [
+            json!({"action":"close"}),
+            json!({"action":"close","chatId":"x"}),
+            json!({"action":"clear","chatId":"oc_x"}),
+            json!({"action":"undo"}),
+            json!({"action":"delete"}),
+        ] {
+            assert!(!valid("tasks.handled", params));
         }
         assert!(!valid("app.quit", json!({})));
         assert!(valid(

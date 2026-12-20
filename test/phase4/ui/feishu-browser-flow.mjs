@@ -92,10 +92,14 @@ page.on('pageerror', error => faults.push(error.message));
 let events = Promise.resolve();
 // The native shell supplies the public model summary alongside worker state.
 const fixtureModel = { protocol: 'openai-chat-completions', ready: true, keyConfigured: true, model: 'fixture', fingerprint: 'a'.repeat(64) };
-// The historical JS service is sealed. Simulate only the Rust unread fields
-// and acknowledgement here. Rust store tests exercise counting and persistence.
+// The historical JS service is sealed. Simulate the Rust list markers only.
+// Rust store tests cover persistence, account binding and pagination.
+let handledRevision;
+const closedTurns=new Map();
+const withMarker=t=>closedTurns.has(t.taskId)?{...t,handledClosed:closedTurns.get(t.taskId)}:t;
 const unread = new Map();
-const nativeView = snapshot => ({ ...snapshot, model: fixtureModel, chats:snapshot.chats.map(c=>
+const nativeView = snapshot => ({ ...snapshot, model: fixtureModel,
+  agent:{...snapshot.agent,handledRevision,tasks:snapshot.agent.tasks.map(withMarker)},chats:snapshot.chats.map(c=>
   unread.has(c.activity?.id) ? {...c,activity:{...c.activity,unreadCount:unread.get(c.activity.id)}} : c) });
 const messages = [], sends = [], modelRequests = [];
 let clock = Date.now();
@@ -177,6 +181,20 @@ try {
   let conflictOnDiscovery = true, conflictOnLearning = true;
   await page.exposeFunction('callService', async request => {
     commands.push(request.method);
+    if (request.method==='tasks.handled') {
+      const {action,changeId,chatId}=request.params;
+      assert.equal(request.expectedRevision,service.revision);
+      if(action==='undo') assert.equal(changeId,handledRevision);
+      handledRevision=randomUUID();
+      for(const t of service.agent.storage.tasks(service.activeKey)) {
+        if(action==='undo') {
+          if(closedTurns.get(t.taskId)===changeId) closedTurns.delete(t.taskId);
+        } else if((!chatId||chatId===t.chatId)&&!closedTurns.has(t.taskId)&&!t.bodyDeleted&&/^(inbox|focus-reply):/.test(t.businessKey)
+            &&(['completed','cancelled'].includes(t.status)||t.status==='paused'&&['reply_declined','takeover'].includes(t.pauseSource))) closedTurns.set(t.taskId,handledRevision);
+      }
+      service.bump();
+      return {requestId:request.requestId,ok:true,revision:service.revision,data:nativeView(service.snapshot())};
+    }
     if (request.method==='chats.markRead') {
       const {chatId,activityId}=request.params;
       const current=service.snapshot().chats.find(c=>c.chatId===chatId);
@@ -199,6 +217,7 @@ try {
       pages.push(new URL(reply.data.effect.openOfficialUrl).hostname);
       reply.data = reply.data.snapshot;
     }
+    if (request.method==='tasks.list'&&reply.ok) reply.data.tasks=reply.data.tasks.map(withMarker);
     if (reply.ok && reply.data?.chats) reply.data = nativeView(reply.data);
     if (reply.ok && reply.data?.snapshot) reply.data.snapshot = nativeView(reply.data.snapshot);
     await events;
@@ -452,10 +471,10 @@ try {
   assert.equal(service.snapshot().data.memoryCount,0);
   assert.equal(service.snapshot().data.proposalCount,2);
   await nav('设置');assert.doesNotMatch(await page.locator('.vs-settings').innerText(),/人工接管|操作账本/);
-  await click('消息发送记录');await dialog.getByText('已核对发送成功',{exact:true}).waitFor();
-  assert.match(await dialog.innerText(),/结果未知时不会自动重发.*林悦/s);
-  await screenshot('send-results');
-  await dialog.getByRole('button',{name:'关闭'}).click();await dialog.waitFor({state:'hidden'});
+  assert.doesNotMatch(await page.locator('.vs-settings').innerText(),/消息发送记录|查看消息|默认显示代回复标识/);
+  await page.getByRole('switch',{name:'显示代回复标识',exact:true}).waitFor();
+  const ledger=await service.handle({requestId:randomUUID(),method:'data.operations',params:{offset:0,limit:20}});
+  assert.equal(ledger.data.operations[0].status,'verified');
   const proposals=page.locator('.review-row');
   await nav('记忆');await page.getByText(/用短句，先交代判断/).waitFor();
   await proposals.filter({hasText:'先确认交付范围'}).getByRole('button',{name:'确认写入'}).click();
@@ -742,6 +761,7 @@ try {
   assert.equal(await chat('林悦').count(),1);
   assert.equal(await inline.count(),0);
   assert.equal(await page.locator('.askbox').count(),0);
+  assert.equal(await button('清理全部').count(),0);
   await click(turns.length+' 条处理记录');
   assert.equal(await dialog.locator('.vc-records button').count(),turns.length);
   await screenshot('handled-history');
@@ -750,6 +770,12 @@ try {
   await page.locator('.history .msg.current').getByText('预计什么时候交付？',{exact:true}).waitFor();
   await search.fill('');
   await page.screenshot({path:join(work,'handled.png')});
+  const beforeClose=service.snapshot().data;
+  await click('关闭会话');
+  await page.locator('.vc-undo').waitFor();
+  assert.equal(await chat('林悦').count(),0);
+  await click('撤销');await chat('林悦').waitFor();await chat('林悦').click();
+  assert.deepEqual(service.snapshot().data,beforeClose);
   const workBefore=service.snapshot().data.workCount;
   await click('加入任务');await dialog.getByRole('textbox',{name:'任务名称'}).fill('安排访谈');
   await click('加入');await dialog.waitFor({state:'hidden'});assert.equal(service.snapshot().data.workCount,workBefore+1);
@@ -830,6 +856,19 @@ try {
   assert.equal(await dialog.locator('.vc-records button').count(),turns.length);
   await dialog.getByRole('button',{name:'关闭'}).click();await dialog.waitFor({state:'hidden'});
   assert.equal(commands.filter(m=>m==='tasks.list').length,2);
+  await click('清理全部');
+  await dialog.getByText(/聊天消息、处理记录和待处理事项都会保留/).waitFor();
+  await screenshot('clear-handled');
+  await dialog.getByRole('button',{name:'取消'}).click();await dialog.waitFor({state:'hidden'});
+  assert.equal(await chat('林悦').count(),1);
+  await click('清理全部');
+  await dialog.getByRole('button',{name:'清理全部'}).click();await dialog.waitFor({state:'hidden'});
+  await page.locator('.vc-undo').waitFor();
+  await page.getByText('暂无处理记录',{exact:true}).first().waitFor();
+  assert.equal(await chat('林悦').count(),0);
+  await click('撤销');await chat('林悦').waitFor();
+  assert.equal(await chat('林悦').count(),1);
+  assert.equal(sends.length,1);
   assert.deepEqual(faults, []);
   console.log(JSON.stringify({ work, registrations, configured, pages, polls, commands, included: 3, simulatedSends: sends.length, simulatedModelCalls: modelRequests.length }));
 } catch (error) {

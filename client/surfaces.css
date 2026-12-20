@@ -264,6 +264,9 @@
 #vesivo-ui :is(.vx,.vs-choice) .choices button.highlight {background:var(--highlight)}
 #vesivo-ui :is(.vx,.vs-choice) .finder {height:39px;border-bottom:var(--rule);margin-bottom:5px;flex-shrink:0;padding:0 9px 4px}
 #vesivo-ui :is(.vx,.vs-choice) .finder .ic {height:15px;width:15px}
+#vesivo-ui .vs-choice .wait {display:flex;align-items:center;justify-content:center;gap:9px;min-height:64px;font-size:13px;color:var(--sub)}
+#vesivo-ui .vs-choice .wait .ic {height:15px;width:15px;animation:vs-loading 1.25s linear infinite}
+@keyframes vs-loading {to{transform:rotate(360deg)}}
 #vesivo-ui :is(.vx,.vs-choice) .none {font-size:13px;color:var(--muted);padding:20px;text-align:center}
 
 #vesivo-ui .vs-choice>.choose {height:39px}

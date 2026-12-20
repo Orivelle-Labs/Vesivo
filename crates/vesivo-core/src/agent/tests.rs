@@ -315,6 +315,81 @@ fn policy(v: &Service) -> V {
     json!({"chatId":PERSON,"enabled":true,"expiresAtMs":v.now()+3_000_000,"readGrantId":v.grants().unwrap()[0]["grantId"],"modelConsent":true,"actions":["create_tasks","follow_up","reply","search_documents"],"documentIds":[],"documentSources":{},"disclosureDocumentIds":[],"calendarId":null,"attendeeIds":[]})
 }
 #[test]
+fn handled_close_clear_and_undo_keep_history_and_do_not_touch_pending_work() {
+    let (dir, host, mut v) = setup();
+    let make = |chat: &str, key: &str, status: &str, source: &str| {
+        let mut t = v
+            .new_task(&json!({"businessKey":key,"chatId":chat}))
+            .unwrap();
+        extend(
+            &mut t,
+            json!({"status":status,"pauseSource":source,"incoming":"保留这条消息"}),
+        );
+        v.save_task(&t).unwrap();
+        t
+    };
+    let completed = make(PERSON, "inbox:one", "completed", "");
+    let paused = make(PERSON, "inbox:two", "paused", "takeover");
+    let another = make(GROUP, "focus-reply:third", "cancelled", "");
+    let pending = make(PERSON, "inbox:next", "waiting_owner", "");
+    let unrelated = make(GROUP, "local:work", "completed", "");
+    for i in 0..101 {
+        make(GROUP, &format!("inbox:old-{i}"), "completed", "");
+    }
+    let get = |v: &Service, t: &V| v.agent_task(s(&t["taskId"])).unwrap();
+    for params in [
+        json!({"action":"close"}),
+        json!({"action":"clear","chatId":PERSON}),
+        json!({"action":"undo"}),
+    ] {
+        assert_eq!(request(&mut v, "tasks.handled", params)["ok"], false);
+    }
+    let close = call(
+        &mut v,
+        "tasks.handled",
+        json!({"action":"close","chatId":PERSON}),
+    )["agent"]["handledRevision"]
+        .clone();
+    assert!(close.is_string());
+    assert_eq!(get(&v, &completed)["handledClosed"], close);
+    assert_eq!(get(&v, &paused)["handledClosed"], close);
+    assert_eq!(get(&v, &another), another);
+    drop(v);
+    let mut v = restore(&dir, &host);
+    assert_eq!(get(&v, &completed)["handledClosed"], close);
+    let clear =
+        call(&mut v, "tasks.handled", json!({"action":"clear"}))["agent"]["handledRevision"]
+            .clone();
+    assert_ne!(clear, close);
+    assert_eq!(get(&v, &another)["handledClosed"], clear);
+    assert_eq!(get(&v, &pending), pending);
+    assert_eq!(get(&v, &unrelated), unrelated);
+    assert_eq!(
+        request(
+            &mut v,
+            "tasks.handled",
+            json!({"action":"undo","changeId":close})
+        )["ok"],
+        false
+    );
+    call(
+        &mut v,
+        "tasks.handled",
+        json!({"action":"undo","changeId":clear}),
+    );
+    assert_eq!(get(&v, &another), another);
+    assert_eq!(get(&v, &completed)["handledClosed"], close);
+    let mut next = get(&v, &paused);
+    next["status"] = json!("completed");
+    v.save_task(&next).unwrap();
+    assert!(get(&v, &paused).get("handledClosed").is_none());
+    assert_eq!(get(&v, &paused)["incoming"], paused["incoming"]);
+    assert_eq!(
+        v.agent_tasks(&v.active_key().unwrap(), None).unwrap().len(),
+        106
+    );
+}
+#[test]
 fn pending_conversations_beyond_the_snapshot_keep_their_decision_context() {
     let (_root, _host, v) = setup();
     for i in 0..101 {

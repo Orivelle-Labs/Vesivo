@@ -441,7 +441,7 @@ impl Drop for Attempt {
 struct Catalog {
     id: String,
     expires: u64,
-    models: Vec<String>,
+    models: std::collections::BTreeMap<String, String>,
     attempt: Option<String>,
     fingerprint: Option<String>,
 }
@@ -591,7 +591,7 @@ impl Login {
         &self,
         attempt: Option<String>,
         fingerprint: Option<String>,
-        models: Vec<String>,
+        models: std::collections::BTreeMap<String, String>,
     ) -> NativeResult<String> {
         let mut state = self.lock();
         if let Some(id) = &attempt
@@ -653,7 +653,7 @@ impl ModelStore {
         }
     }
     pub(crate) fn save_chatgpt(&self, p: PlanSave) -> NativeResult<()> {
-        let (bytes, fp) = {
+        let (bytes, fp, names) = {
             let mut state = self.login.lock();
             let catalog = state
                 .catalog
@@ -662,7 +662,7 @@ impl ModelStore {
                 .ok_or_else(expired)?;
             if !std::iter::once(p.model.as_str())
                 .chain(p.models.iter())
-                .all(|m| catalog.models.iter().any(|v| v == m))
+                .all(|m| catalog.models.contains_key(m))
             {
                 return Err(invalid());
             }
@@ -681,8 +681,8 @@ impl ModelStore {
                 return Err(expired());
             };
             let fp = catalog.fingerprint.clone();
-            state.catalog = None;
-            (bytes, fp)
+            let names = state.catalog.take().unwrap().models;
+            (bytes, fp, names)
         };
         self.persist(
             ModelSave {
@@ -694,6 +694,7 @@ impl ModelStore {
             },
             bytes,
             fp.as_deref(),
+            Some(names),
         )?;
         self.login.clear();
         Ok(())
@@ -785,7 +786,11 @@ mod tests {
             .proof(
                 Some(attempt.clone()),
                 None,
-                vec!["base".into(), "learning".into()],
+                [
+                    ("base".into(), "主模型".into()),
+                    ("learning".into(), "学习模型".into()),
+                ]
+                .into(),
             )
             .unwrap();
         let plan = |model: &str| PlanSave {
@@ -799,6 +804,10 @@ mod tests {
         assert!(store.save_chatgpt(plan("learning")).is_err());
         let meta = store.metadata().unwrap();
         assert_eq!(meta["protocol"], "chatgpt");
+        assert_eq!(
+            meta["displayNames"],
+            json!({"base":"主模型","learning":"学习模型"})
+        );
         assert_eq!(meta["keyConfigured"], false);
         assert_eq!(meta["hardOutputTokenLimit"], false);
         assert!(!meta.to_string().contains("fixture-"));

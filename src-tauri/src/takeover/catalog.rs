@@ -162,6 +162,7 @@ const NATIVE: &[(&str, &str, &str, &[&str])] = &[
     ("active_model", "id,protocol", "id", &[]),
     ("codex_config", "id,configuration", "id", &[]),
     ("model_routes", "id,models", "id", &[]),
+    ("model_display_names", "model,name", "model", &[]),
     ("key_protocol", "id,protocol", "id", &[]),
     ("login_host", "id,host_id", "id", &[]),
 ];
@@ -239,6 +240,11 @@ pub(super) fn schema(db: &Connection, id: &str, current: bool) -> NativeResult<(
     let focus = tables.iter().any(|v| v.starts_with("focus_"));
     for &(name, fields, primary, unique) in expected {
         if !tables.contains(name) {
+            // Early v6 databases of the same app version have no name
+            // cache. ModelStore adds it after this read-only startup check.
+            if id == "native" && name == "model_display_names" {
+                continue;
+            }
             let optional = match id {
                 "client" if name.starts_with("focus_") => !focus,
                 "client" if name.starts_with("agent_") => {

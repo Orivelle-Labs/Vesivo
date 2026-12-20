@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { savedModelName } from '../model-state';
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import ChoiceMenu from './ChoiceMenu.vue';
 import Icon from './Icon.vue';
@@ -11,7 +12,7 @@ import { dateLabel } from '../agent';
 const client=useClientStore();
 const current=computed(()=>client.snapshot?.agent.learning);
 const model=computed(()=>client.snapshot?.model);
-const modelName=computed(()=>model.value?.models?.learning || model.value?.model);
+const modelName=computed(()=>savedModelName(model.value,model.value?.models?.learning));
 const open=ref(false),enabled=ref(false),scheduled=ref(true);
 const hour=ref(22),weekDay=ref(0);
 let formVersion=0;

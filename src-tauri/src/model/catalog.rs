@@ -57,7 +57,116 @@ fn models(value: &Value, plan: bool, key: &str) -> NativeResult<Vec<Value>> {
     Ok(models)
 }
 
+// Only the names of configured models go to disk. The list used to choose a
+// different model is transient, and never counts as a valid login proof.
+pub(crate) type Names = std::collections::BTreeMap<String, String>;
+
+#[derive(Default)]
+pub(super) struct NameCache {
+    pub(super) saved: Option<(String, Arc<Names>)>,
+    pub(super) draft: Option<((Url, [u8; 32]), Arc<Names>)>,
+}
+
+fn selected(
+    model: &str,
+    routes: &crate::protocol::ModelRoutes,
+    catalog: &Names,
+    previous: &Names,
+) -> Names {
+    std::iter::once(model)
+        .chain(routes.iter())
+        .filter_map(|id| {
+            let name = catalog
+                .get(id)
+                .filter(|v| v.as_str() != id)
+                .or_else(|| previous.get(id))?;
+            Some((id.to_owned(), name.clone()))
+        })
+        .collect()
+}
+
 impl ModelStore {
+    pub(super) fn display_names(&self) -> NativeResult<Names> {
+        let db = self.db.lock().unwrap_or_else(|e| e.into_inner());
+        let mut stmt = db
+            .prepare("SELECT model,name FROM model_display_names")
+            .map_err(|_| storage())?;
+        stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+            .map_err(|_| storage())?
+            .collect::<rusqlite::Result<Names>>()
+            .map_err(|_| storage())
+    }
+
+    pub(super) fn write_names(tx: &rusqlite::Transaction<'_>, names: &Names) -> NativeResult<()> {
+        tx.execute("DELETE FROM model_display_names", [])
+            .map_err(|_| storage())?;
+        for (id, name) in names {
+            tx.execute(
+                "INSERT INTO model_display_names VALUES(?,?)",
+                params![id, name],
+            )
+            .map_err(|_| storage())?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn selected_names(
+        &self,
+        p: &ModelSave,
+        endpoint: &Url,
+        account: &str,
+        key: Option<&[u8]>,
+        plan: Option<Names>,
+    ) -> NativeResult<(Names, Arc<Names>)> {
+        let previous = if key.is_none() {
+            self.display_names()?
+        } else {
+            Names::new()
+        };
+        let cache = self.catalog_names.lock().unwrap_or_else(|e| e.into_inner());
+        let catalog = if let Some(names) = plan {
+            Some(Arc::new(names))
+        } else if let Some(key) = key {
+            let binding = (endpoint.clone(), Sha256::digest(key).into());
+            cache
+                .draft
+                .as_ref()
+                .filter(|(source, _)| *source == binding)
+                .map(|(_, names)| Arc::clone(names))
+        } else {
+            cache
+                .saved
+                .as_ref()
+                .filter(|(source, _)| source == account)
+                .map(|(_, names)| Arc::clone(names))
+        }
+        .unwrap_or_default();
+        Ok((selected(&p.model, &p.models, &catalog, &previous), catalog))
+    }
+
+    // Re-check under the same gate as saves so a late response from a
+    // different account can never rename the current selection.
+    pub(super) fn remember_saved_names(&self, fp: &str, catalog: Arc<Names>) -> NativeResult<()> {
+        let _gate = self.secret_gate.lock().unwrap_or_else(|e| e.into_inner());
+        if self.fingerprint()?.as_deref() != Some(fp) {
+            return Err(changed());
+        }
+        let saved = self.saved()?.ok_or_else(changed)?;
+        let previous = self.display_names()?;
+        let names = selected(&saved.model, &self.routes()?, &catalog, &previous);
+        if names != previous {
+            let mut db = self.db.lock().unwrap_or_else(|e| e.into_inner());
+            let tx = db.transaction().map_err(|_| storage())?;
+            Self::write_names(&tx, &names)?;
+            tx.commit().map_err(|_| storage())?;
+        }
+        self.catalog_names
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .saved = Some((saved.account, catalog));
+        Ok(())
+    }
+
     pub(crate) async fn read_catalog_key(
         self: &Arc<Self>,
         fp: &str,
@@ -158,14 +267,35 @@ impl ModelStore {
         if p.model_fingerprint.is_some() && self.fingerprint()? != p.model_fingerprint {
             return Err(changed());
         }
+        let names: Names = rows
+            .iter()
+            .filter_map(|m| {
+                Some((
+                    m["id"].as_str()?.to_owned(),
+                    m["name"].as_str()?.trim().to_owned(),
+                ))
+            })
+            .collect();
         let mut result = json!({"models":rows,"manual":false});
+        if let Some(fp) = p.model_fingerprint.clone() {
+            let store = self.clone();
+            let saved = Arc::new(names.clone());
+            tokio::task::spawn_blocking(move || store.remember_saved_names(&fp, saved))
+                .await
+                .map_err(|_| storage())??;
+        } else if let Some(endpoint) = p.endpoint.as_deref() {
+            let binding = (
+                service_base(endpoint)?,
+                Sha256::digest(key.as_bytes()).into(),
+            );
+            self.catalog_names
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .draft = Some((binding, Arc::new(names.clone())));
+        }
         if plan {
-            let ids = rows
-                .iter()
-                .filter_map(|m| m["id"].as_str().map(str::to_owned))
-                .collect();
             result["catalogId"] =
-                json!(self.login.proof(p.attempt_id, p.model_fingerprint, ids)?);
+                json!(self.login.proof(p.attempt_id, p.model_fingerprint, names)?);
         }
         Ok(result)
     }
