@@ -16,6 +16,7 @@ mod codex_sandbox;
 #[cfg(test)]
 mod codex_tls;
 mod external_runtime;
+mod focus_notification;
 mod http_rejection;
 mod lifecycle;
 mod local_cleanup;
@@ -1022,6 +1023,7 @@ fn setup_services(app: &tauri::AppHandle, data_dir: PathBuf) -> NativeResult<Ser
             paused_event.store(paused, Ordering::SeqCst);
             lifecycle::set_tray_paused(&app_event, paused);
             lifecycle::observe_feishu_page(&app_event, &snapshot);
+            focus_notification::observe(&snapshot);
             if merge_snapshot(&mut snapshot, &model_event).is_ok() {
                 let _ = app_event.emit_to("main", "vesivo://state", snapshot);
             }

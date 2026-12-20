@@ -28,7 +28,7 @@ async function act(action:'answer'|'dismiss'|'redraft') {
 <template>
   <p v-if="!running" class="idle-note">{{client.snapshot?.runtime.paused?'全部活动已暂停':!client.snapshot?.agent.enabled?'处理已暂停':'请核对模型与授权'}}</p>
   <ApprovalCard v-if="approval" :key="item.key" :approval="approval" inline :recipient="recipient"
-    v-model:edit="client.replyEdits[item.key]" :redraft="!!policy?.draftOnly && !!task" @redraft="act('redraft')"/>
+    v-model:edit="client.replyEdits[item.key]" :redraft="!!task && (!!policy?.draftOnly || task.businessKey.startsWith('focus-reply:'))" @redraft="act('redraft')"/>
   <article v-else-if="decision" class="draft askbox">
     <div class="editor-title"><strong><Icon name="decision"/>待你决定</strong></div>
     <p class="question">{{decisionPrompt(decision)}}</p>

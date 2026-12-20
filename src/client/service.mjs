@@ -67,7 +67,7 @@ export class ClientService {
   this.paused=this.persistence.get('paused',true);this.sleeping=false;this.epoch=0;this.controllers=new Map();this.tasks=new Set();this.stores=new Map();this.closed=false;this.maintenance=false;this.stopping=false;this.connectionTask=null;this.ephemeral=null;
   this.modelMetadata=modelMetadata;this.modelClient=modelClient;
   this.agentTools=new AgentTools({db:this.db,adapter:agentAdapterFactory?agentAdapterFactory({cliPath,configDir:this.configDir,environment}):new AgentFeishuCli({binaryPath:cliPath,configDir:this.configDir,runner,environment}),messages:this.adapter,store:key=>this.store(key),context:()=>this.agentContext(),now});
-  this.agent=new AgentRuntime({db:this.db,now,onChange:()=>this.changed(),model:modelClient,host:{context:()=>this.agentContext(),listMessages:(chatId,ids)=>this.store()?.listMessages(chatId,ids)??[],readGrants:()=>this.grants(),readWindow:p=>this.readWindow(p),assertBinding:signal=>this.assertCurrentBinding(signal),tools:this.agentTools.tools}});
+  this.agent=new AgentRuntime({db:this.db,now,onChange:()=>this.changed(),model:modelClient,host:{context:()=>this.agentContext(),contactNames:()=>this.contactNames(),listMessages:(chatId,ids)=>this.store()?.listMessages(chatId,ids)??[],readGrants:()=>this.grants(),readWindow:p=>this.readWindow(p),assertBinding:signal=>this.assertCurrentBinding(signal),tools:this.agentTools.tools}});
   if(this.migratingIndependentProfile){
    this.revokeAll();this.agent.clearConfiguration(false);
    for(const row of this.db.prepare('SELECT account_key,chat_id,permission_json FROM permissions').all()){
@@ -791,7 +791,9 @@ export class ClientService {
       this.db.prepare("UPDATE discovered SET chat_json=json_set(chat_json,'$.lastMessageAtMs',?,'$.activity',json(?)) WHERE account_key=? AND chat_id=?").run(latest,JSON.stringify(activity??null),key,p.chatId);
      }
     }
-    if(this.agent.ingest(p.chatId)&&g.automatic)this.agent.kick();
+    // A no-change poll has no events to schedule. Startup and policy changes
+    // independently rescan committed rows, including after a process interruption.
+    if(result.data.insertedMessageIds.length&&this.agent.ingest(p.chatId)&&g.automatic)this.agent.kick();
    }catch(e){this.db.prepare("UPDATE runs SET status=?,completed_ms=?,error_kind=? WHERE run_id=? AND status='running'").run(controller.signal.aborted?'cancelled':'failed',this.now(),e.kind??'process',id);throw e;}
    finally{this.controllers.delete('read:'+id);this.changed();}
   })();await this.track(task);return this.snapshot();

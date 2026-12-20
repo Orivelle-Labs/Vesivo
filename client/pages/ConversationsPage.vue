@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import type { MessageView } from '../../shared/ipc';
+import FocusDialog from '../components/FocusDialog.vue';
+import FocusFeed from '../components/FocusFeed.vue';
 import ConversationReview from '../components/ConversationReview.vue';
 import ApprovalCard from '../components/ApprovalCard.vue';
 import ConversationAvatar from '../components/ConversationAvatar.vue';
@@ -11,13 +13,20 @@ import { day, outgoing, sender, timeLabel, useConversationHistory } from '../con
 import { useClientStore } from '../stores/client';
 
 const client = useClientStore();
-const tabs: ConversationTab[] = ['待处理', '新动态', '已处理'];
+const tabs: ConversationTab[] = ['待处理', '关注', '新动态', '已处理'];
 const tab = ref<ConversationTab>(client.queue.count ? '待处理' : '新动态');
 const query = ref(''), chosen = ref(''), limit = ref(40);
 const search = ref<HTMLInputElement>(), list = ref<HTMLElement>(), dock = ref<HTMLElement>();
 const names = computed(() => new Map(client.snapshot?.chats.map(c => [c.chatId,c])));
 const keyword = computed(() => query.value.trim().toLocaleLowerCase());
+const focusGroup = ref(''), configure = ref<string>();
+const focus = computed(() => client.snapshot?.agent.focus);
+const watched = computed(() => (focus.value?.rules ?? []).filter(r => names.value.get(r.chatId)?.name.toLocaleLowerCase().includes(keyword.value))
+  .sort((a,b) => b.count-a.count || b.since-a.since));
+watch(() => client.snapshot?.connection.accountAlias, () => {focusGroup.value=''; configure.value=undefined;});
+watch(focus, value => { if(!value?.rules.some(r => r.chatId===focusGroup.value))focusGroup.value=''; });
 const groups = computed<ConversationGroup[]>(() => {
+  if(tab.value==='关注')return [];
   const {replies,decisions,done} = client.queue;
   const term = keyword.value;
   const match = (id:string) => !term || names.value.get(id)?.name.toLocaleLowerCase().includes(term);
@@ -144,10 +153,23 @@ async function saveTask() {
       </label>
       <div class="tabs" aria-label="会话筛选">
         <button v-for="name in tabs" :key="name" :aria-label="name" :class="{selected:tab===name}" :aria-pressed="tab===name" @click="changeTab(name)">
-          {{ name }}
+          {{ name }}<span v-if="name==='关注'&&focus?.count" class="vs-nav-count">{{focus.count>99?'99+':focus.count}}</span>
         </button>
       </div>
-      <div ref="list" class="vc-rows">
+      <div v-if="tab==='关注'" class="vc-rows">
+        <button class="row" :class="{chosen:!focusGroup}" @click="focusGroup=''">
+          <Icon name="messages"/><span class="row-name">全部关注</span>
+        </button>
+        <button v-for="r in watched" :key="r.chatId" class="row" :class="{chosen:r.chatId===focusGroup}" @click="focusGroup=r.chatId">
+          <ConversationAvatar :seed="r.chatId" group :size="40"/>
+          <span class="row-main">
+            <span class="row-top"><span class="row-name ellipsis">{{names.get(r.chatId)?.name}}</span><b v-if="r.count" class="vs-nav-count">{{r.count}}</b></span>
+            <span class="row-summary ellipsis">{{r.until && r.until<=client.now?'已到期':!r.active?'待核对授权':r.failed?'分析中断 · 查看详情':r.pending?'有 '+r.pending+' 条待分析':r.instruction || '综合关注'}}{{names.get(r.chatId)?.muted?' · 免打扰':''}}</span>
+          </span>
+        </button>
+        <p v-if="keyword&&!watched.length" class="idle-note">没有匹配的关注群</p>
+      </div>
+      <div v-else ref="list" class="vc-rows">
         <p v-if="client.chatSyncError" class="vs-inline-notice" role="alert">{{ client.chatSyncError }}</p>
         <template v-for="section of groups" :key="section.title">
           <h3 v-if="section.title" class="section-name" :class="{ask:section.icon==='decision'}">
@@ -164,9 +186,11 @@ async function saveTask() {
         </template>
         <div v-if="!groups.length" class="empty">{{ empty }}</div>
       </div>
-      <div class="list-foot"><kbd>↑</kbd><kbd>↓</kbd>切换会话<template v-if="reviewing"><i class="divider"></i><kbd>↵</kbd>{{decision?'补充决定':'编辑草稿'}}</template></div>
+      <div v-if="tab==='关注'" class="list-foot"><button class="plain" :disabled="!client.feishuReady" @click="configure=''">添加关注群</button></div>
+      <div v-else class="list-foot"><kbd>↑</kbd><kbd>↓</kbd>切换会话<template v-if="reviewing"><i class="divider"></i><kbd>↵</kbd>{{decision?'补充决定':'编辑草稿'}}</template></div>
     </section>
-    <section class="vc-thread">
+    <FocusFeed v-if="tab==='关注'" :chat-id="focusGroup" @configure="configure=$event" @pending="changeTab('待处理')" />
+    <section v-else class="vc-thread">
       <template v-if="active && chat">
         <header class="detail-title" data-tauri-drag-region>
           <ConversationAvatar :seed="chat.chatId" :group="group" :size="41"/>
@@ -174,6 +198,7 @@ async function saveTask() {
             <div class="name" data-tauri-drag-region><h2 class="ellipsis">{{chat.name}}</h2><span class="tag">{{ group?'群聊':'私聊' }}</span></div>
             <small class="ellipsis">{{subtitle}}</small>
           </div>
+          <button v-if="group && chat.selected" class="plain" @click="configure=chat.chatId">{{focus?.rules.some(r=>r.chatId===chat?.chatId)?'已关注':'关注群'}}</button>
           <button v-if="source?.text && !source.bodyDeleted && !source.deleted && chat.selected" class="plain" :disabled="client.busy || !client.feishuReady" @click="add(source)"><Icon name="addTask"/>加入任务</button>
           <button v-else-if="task?.businessKey.startsWith('inbox:') && task.status!=='unknown' && chat.selected" class="plain" :disabled="client.busy || !client.feishuReady" @click="saveDecision"><Icon name="addTask"/>加入任务</button>
           <i class="separator"></i>
@@ -221,6 +246,7 @@ async function saveTask() {
       </div>
     </section>
   </div>
+  <FocusDialog v-if="configure!==undefined" :chat-id="configure" @close="configure=undefined" @saved="focusGroup=$event"/>
   <Modal :open="!!capture" title="加入任务" @update:open="capture=undefined">
     <form @submit.prevent="saveTask">
       <p class="vs-field-help">{{ chat?.name }}</p>

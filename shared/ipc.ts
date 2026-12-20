@@ -1,5 +1,5 @@
 /** Product-only IPC v2. A renderer cannot supply a command, executable path, URL to open, or API route. */
-import type { AgentSnapshot, AgentPolicyInput, MemoryCategory, ReplySettings } from './agent';
+import type { AgentSnapshot, AgentPolicyInput, MemoryCategory, ReplySettings, FocusAction, FocusSettings } from './agent';
 export type ErrorKind = 'validation'|'conflict'|'permission'|'auth'|'network'|'protocol'|'process'|'rate_limit'|'storage'|'unsupported'|'unknown';
 export type Appearance = 'system'|'light'|'dark';
 export interface Chat {muted?:boolean;lastMessageAtMs?:number;activity?:{id:string;kind:'discovered'|'message';atMs:number;preview?:string;messageId?:string;mentionedMe?:boolean;senderName?:string};readMode?:'inherit'|'custom'|'off';chatId:string;chatType:'p2p'|'group';chatMode:string;name:string;selectable:boolean;unsupportedReason?:string;selected:boolean;paused:boolean;takenOver?:boolean;marker:boolean;actions:Record<string,boolean>;permissionRevision:number;decision:'allowed'|'denied'|'revoked'|'expired';expiresAtMs:number|null}
@@ -67,6 +67,11 @@ export interface MethodMap {
   'model.saveChatGPT': {catalogId:string;model:string;models:ModelRoutes};
   'model.delete': Record<string,never>;
   'model.test': {confirmCost:true};
+  'agent.focusSave': FocusSettings;
+  'agent.focusManage': {chatId:string;action:'remove'|'retry'};
+  'agent.focusAction': {itemId:string;version:number;action:FocusAction};
+  'agent.focusList': {day:string;offset:number;chatId?:string};
+  'agent.focusSource': {itemId:string;day:string};
   'agent.learnNow': {modelFingerprint:string;confirmation?:string};
   'agent.learning': {enabled:boolean;scheduled?:boolean;hour:number;weekDay:number;modelFingerprint:string|null};
   'memory.manage': {memoryId:string;action:'confirm'|'dismiss'|'enable'|'disable'|'global'|'chat';text?:string;category?:MemoryCategory};

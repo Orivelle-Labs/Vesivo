@@ -14,7 +14,17 @@ export type UpcomingTask = Pick<AgentTask,'taskId'|'chatId'|'title'|'dueAtMs'|'d
 export type LearnedNote = Pick<AgentMemory,'memoryId'|'category'|'text'|'expiresAtMs'>;
 export type AgentOverview = {openCount:number; dueToday:number; upcoming:UpcomingTask[]; notes:LearnedNote[]};
 export type ReplySettings = { scope: 'both' | 'direct' | 'mentioned'; delivery: 'review' | 'auto' };
-export interface AgentSnapshot {replySettings:ReplySettings;overview?:AgentOverview;learning?:LearningConfig;defaultPolicy?:Omit<AgentPolicy,'chatId'|'takenOver'|'usage'>|null;enabled:boolean;status:string;modelFingerprint:string|null;policies:AgentPolicy[];tasks:AgentTask[];memories:AgentMemory[];approvals:AgentApproval[]}
+export type FocusSettings = {chatId:string;instruction:string;role:string;keywords:string[];notify:boolean;link:boolean;until:number|null;modelFingerprint:string;confirm:true};
+export type FocusRule = FocusSettings & {ruleId:string;since:number;active:boolean;count:number;pending:number;failed:number};
+export type FocusItem = {
+  itemId:string;chatId:string;version:number;title:string;at:number;level:'urgent'|'important'|'info';status:'open'|'resolved';
+  reason:string;summary:string;suggestion:string;sources:string[];tracking:boolean;ignored:boolean;seen:boolean;feedback:'useful'|'irrelevant'|null;
+  related?:Pick<FocusItem,'chatId'|'itemId'|'title'|'status'>[];
+};
+export type FocusAction = 'seen'|'track'|'ignore'|'restore'|'useful'|'irrelevant'|'draft';
+export type FocusPage = { items:FocusItem[];more:boolean;days:string[] };
+export type FocusSource = {item:FocusItem;messages:{messageId:string;createTimeMs:number;sender:string;text:string;truncated:boolean}[]};
+export interface AgentSnapshot {focus?:{rules:FocusRule[];version:string;count:number};replySettings:ReplySettings;overview?:AgentOverview;learning?:LearningConfig;defaultPolicy?:Omit<AgentPolicy,'chatId'|'takenOver'|'usage'>|null;enabled:boolean;status:string;modelFingerprint:string|null;policies:AgentPolicy[];tasks:AgentTask[];memories:AgentMemory[];approvals:AgentApproval[]}
 export interface ModelToolCall {id:string;name:string;arguments:Record<string,unknown>}
 export interface ModelMessage {role:'system'|'user'|'assistant'|'tool';content:string|null;toolCalls?:ModelToolCall[];toolCallId?:string}
 export interface ModelTool {name:string;description:string;parameters:Record<string,unknown>}

@@ -341,6 +341,88 @@ fn memory_category(value: &Value) -> bool {
 
 fn validate_agent(method: &str, p: &Value) -> NativeResult<()> {
     match method {
+        "agent.focusSave" => {
+            fields(
+                p,
+                &[
+                    "chatId",
+                    "instruction",
+                    "role",
+                    "keywords",
+                    "notify",
+                    "link",
+                    "until",
+                    "modelFingerprint",
+                    "confirm",
+                ],
+            )?;
+            ensure(
+                p["chatId"].as_str().is_some_and(chat_id)
+                    && (p["instruction"] == "" || text(&p["instruction"], 1600))
+                    && (p["role"] == "" || text(&p["role"], 600))
+                    && ids(&p["keywords"], 12, |s| {
+                        !s.trim().is_empty() && s.len() <= 80 && !s.contains('\0')
+                    })
+                    && p["notify"].is_boolean()
+                    && p["link"].is_boolean()
+                    && (p["until"].is_null() || p["until"].is_u64())
+                    && p["modelFingerprint"]
+                        .as_str()
+                        .is_some_and(|s| s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit()))
+                    && p["confirm"] == true,
+            )?;
+        }
+        "agent.focusManage" => {
+            fields(p, &["chatId", "action"])?;
+            ensure(
+                p["chatId"].as_str().is_some_and(chat_id)
+                    && matches!(p["action"].as_str(), Some("remove" | "retry")),
+            )?;
+        }
+        "agent.focusAction" => {
+            fields(p, &["itemId", "version", "action"])?;
+            ensure(
+                p["itemId"].as_str().is_some_and(valid_id)
+                    && p["version"].as_u64().is_some_and(|n| n > 0)
+                    && matches!(
+                        p["action"].as_str(),
+                        Some(
+                            "seen"
+                                | "track"
+                                | "ignore"
+                                | "restore"
+                                | "useful"
+                                | "irrelevant"
+                                | "draft"
+                        )
+                    ),
+            )?;
+        }
+        "agent.focusList" | "agent.focusSource" => {
+            if method == "agent.focusList" {
+                if let Some(chat) = p.get("chatId") {
+                    fields(p, &["day", "offset", "chatId"])?;
+                    ensure(chat.as_str().is_some_and(chat_id))?;
+                } else {
+                    fields(p, &["day", "offset"])?;
+                }
+                ensure(p["offset"].as_u64().is_some_and(|n| n <= 10_000_000))?;
+            } else {
+                fields(p, &["day", "itemId"])?;
+                ensure(p["itemId"].as_str().is_some_and(valid_id))?;
+            }
+            ensure(p["day"].as_str().is_some_and(|s| {
+                s.is_empty()
+                    || s.len() == 10
+                        && s.bytes().enumerate().all(|(i, b)| {
+                            if i == 4 || i == 7 {
+                                b == b'-'
+                            } else {
+                                b.is_ascii_digit()
+                            }
+                        })
+            }))?;
+        }
         "agent.learnNow" => {
             if let Some(token) = p.get("confirmation") {
                 fields(p, &["modelFingerprint", "confirmation"])?;
@@ -951,6 +1033,8 @@ pub fn validate_request(r: &ProductRequest) -> NativeResult<()> {
         "model.login.cancel",
         "data.messages",
         "data.operations",
+        "agent.focusList",
+        "agent.focusSource",
         "tasks.get",
         "tasks.list",
         "tasks.work",
@@ -1121,6 +1205,46 @@ mod tests {
             method: method.into(),
             params,
             expected_revision: Some(1),
+        }
+    }
+    #[test]
+    fn focus_commands_require_consent_and_reject_send_parameters() {
+        let mut rule = json!({"chatId":"oc_project","instruction":"延期","role":"","keywords":["故障"],"until":null,"notify":false,"link":true,"confirm":true,"modelFingerprint":"a".repeat(64)});
+        assert!(validate_request(&request("agent.focusSave", rule.clone())).is_ok());
+        rule["confirm"] = json!(false);
+        assert!(validate_request(&request("agent.focusSave", rule)).is_err());
+        assert!(
+            validate_request(&request(
+                "agent.focusAction",
+                json!({"action":"draft","version":1,"itemId":"abc"})
+            ))
+            .is_ok()
+        );
+        assert!(
+            validate_request(&request(
+                "agent.focusAction",
+                json!({"action":"send","version":1,"itemId":"abc"})
+            ))
+            .is_err()
+        );
+        assert!(
+            validate_request(&request(
+                "agent.focusAction",
+                json!({"action":"draft","version":1,"itemId":"abc","chatId":"oc_new"})
+            ))
+            .is_err()
+        );
+        for (name, params) in [
+            ("agent.focusList", json!({"day":"","offset":0})),
+            (
+                "agent.focusList",
+                json!({"day":"2026-12-01","offset":0,"chatId":"oc_project"}),
+            ),
+            ("agent.focusSource", json!({"day":"","itemId":"abc"})),
+        ] {
+            let mut r = request(name, params);
+            r.expected_revision = None;
+            assert!(validate_request(&r).is_ok());
         }
     }
     fn policy_fixture() -> Value {
