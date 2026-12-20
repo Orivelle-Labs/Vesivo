@@ -20,4 +20,4 @@
 | 组件职责与本机数据 | [运行架构](architecture/runtime.md) · [飞书接入与权限](architecture/feishu.md) · [模型与凭据](architecture/models-and-credentials.md) |
 | 回复、任务执行和学习 | [代理、任务与记忆](architecture/agent.md) |
 | 本地运行与维护 | [开发与发布](development/build-and-release.md) · [故障诊断](operations/diagnostics.md) · [验证指南](testing/validation.md) |
-| 1.1.0 过渡版 | [迁移与升级演练](testing/rust-transition.md) · [业务对应表](testing/rust-baseline.md) · [独立验收结果](testing/rust-acceptance.md#独立复核) |
+| 1.1.0 过渡版 | [迁移与升级演练](testing/rust-transition.md) · [业务对应表](testing/rust-baseline.md) · [独立验收结果](testing/rust-acceptance.md#第二轮独立复核) |

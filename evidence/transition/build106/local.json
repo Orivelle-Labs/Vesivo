@@ -1,0 +1,208 @@
+{
+  "schemaVersion": 1,
+  "observedAt": "2026-12-20T07:48:46.945Z",
+  "sourceCommit": "95d5fdaa6896a3a027e1ea632c52d1a8f19cc9c2",
+  "build": 106,
+  "releaseReady": false,
+  "platform": {
+    "macOS": "27.2.1",
+    "arch": "arm64",
+    "rustc": "rustc 1.97.1 (8bab26f4f 2026-07-14)",
+    "developerNode": "v24.18.0"
+  },
+  "artifacts": {
+    "T": {
+      "version": "1.1.0",
+      "appBytes": 198787019,
+      "fileCount": 40,
+      "archiveBytes": 64283303,
+      "archiveSha256": "4403ba0c89c1ebb1cc6c85b06f7c1f2bbd1745f53db92a7fe726f7faa671a2ba",
+      "workerSha256": "4c000a81fa2ce0975f2d269254f6eceab95b902d4f8355bd58653709ecf0fa62"
+    },
+    "R": {
+      "version": "1.2.0",
+      "appBytes": 77248689,
+      "fileCount": 11,
+      "archiveBytes": 25213034,
+      "archiveSha256": "b6aeda060d8d438d9cbe6a7a0d61fa3db85e098c0294ccbd95d88f19d18691be",
+      "workerSha256": "26d25e3672d574b65d97df40281679882aa8178c212ff3155cb8b8dc531ebfa9"
+    }
+  },
+  "media": {
+    "commit": "95d5fdaa6896a3a027e1ea632c52d1a8f19cc9c2",
+    "build": "106",
+    "version": "1.1.0",
+    "releaseReady": false,
+    "signing": "adhoc host + worker",
+    "archiveSha256": "4403ba0c89c1ebb1cc6c85b06f7c1f2bbd1745f53db92a7fe726f7faa671a2ba",
+    "dmgSha256": "eff4e830963d01330ed5442e69301a1e0a7c4aaae04a55666263fa8200fca36f",
+    "layout": {
+      ".DS_Store": "20cfcc2a469de493ab7b2a6d4e4743a719dd4de8d6053a009534b90b9de5e65f",
+      ".background/background.png": "d355362e23f6442def72865994f71be57082a046baa5e95203ab7c382b525d00"
+    },
+    "readOnlyMount": true,
+    "appFileCount": 40,
+    "dmgBytes": 71203103
+  },
+  "tests": {
+    "rust": {
+      "passed": 329,
+      "failed": 0,
+      "ignored": 10,
+      "subsequentlyPassed": [
+        "updates::install::transition_tests::original_signed_app_verifies_for_recovery",
+        "updates::install::transition_tests::pair_idle_lifetime_fork_events",
+        "updates::install::transition_tests::engineering_archives_real_workers_swap_recover_and_retry"
+      ],
+      "notRun": [
+        "codex::login::real_bootstrap_regression::real_owned_bootstrap_initializes_current_sdk_without_login",
+        "codex::process_tests::real_cli_initializes_private_callback_without_opening_a_browser",
+        "codex_sandbox::tests::os_owned_codex_profile_resolves_dns_without_host_files_or_loopback",
+        "codex_sandbox::tests::os_preferences_service_permissions_deny_values_and_preserve_outside_file",
+        "codex_sandbox::tests::os_profile_denies_fork_exec_history_and_plugin_writes_but_allows_owned_metadata_and_auth",
+        "external_runtime::tests::owned_worker_os_exec_and_file_boundary",
+        "updates::install::tests::release_archive"
+      ]
+    },
+    "npm": {
+      "test": {
+        "passed": 94,
+        "failed": 0,
+        "skipped": 0
+      },
+      "test:client": {
+        "passed": 109,
+        "failed": 0,
+        "skipped": 0
+      },
+      "test:agent": {
+        "passed": 407,
+        "failed": 0,
+        "skipped": 0
+      },
+      "test:release": {
+        "passed": 241,
+        "failed": 0,
+        "skipped": 1
+      },
+      "test:workflow": {
+        "passed": 11,
+        "failed": 0,
+        "skipped": 0
+      }
+    },
+    "admission": [
+      "T",
+      "R",
+      "stable-T",
+      "stable-R",
+      "legacy"
+    ],
+    "silentRestore": [
+      "T owner verified CLI calls 2",
+      "T owner-restart verified CLI calls 2",
+      "T missing-dpop unverified CLI calls 0",
+      "T changed awaiting_confirmation CLI calls 2",
+      "R owner verified CLI calls 2",
+      "R owner-restart verified CLI calls 2",
+      "R missing-dpop unverified CLI calls 0",
+      "R changed awaiting_confirmation CLI calls 2"
+    ],
+    "ui": "local browser, simulated IPC"
+  },
+  "logs": {
+    "pair-build.log": "8fba1b686741f7430194354bdd31f727672d22c3f25f32b5fba2f52a608c2431",
+    "client-build.log": "cb95a810c742c6f2e3dd65eb7eaefa8bd7bf49042393515698fe5f0d2748a2eb",
+    "feedback-ui.log": "af2ba61aa60f20f4f58b91a1b31c9bbd81aa03b155d7fdeef07dbd7b5b191592",
+    "dmg.log": "80714f924ed6d029b89e08d7fa1f94d44b3e87154f41870e7358f32fa9ab1f92",
+    "rust-test.log": "64e0ebec4458a4a1c53696fa103f8ddb299a9fdebccb93b394097b6355ddc55a",
+    "pair-tests.log": "e9cb3dee5ce1562ac862334becfe7ebae151e0c7e8e44b7587964255360b27e1",
+    "restore.log": "851ecd68e754b99e7190d7d08978413269daeed73503e336005090eb8ec72e1d",
+    "test.log": "8b83c138819dee189ed073028be1f6ea33aa2c14b1780475bbeec3e472bd7360",
+    "test:client.log": "564aa78b0681f0b49ece6a0f10545c0538feb67e2525664223d76bff54a79b6f",
+    "test:agent.log": "c53d31401f3c60c394baa0d4cc2229662956aabdd45f0211aac4eee0b9f85186",
+    "test:release.log": "c599d75027bed97cb8660fdb38b1b139b94118894f4e6c4ddc3696b395d66587",
+    "test:workflow.log": "53d3ad09d23d544ec26e5d64b7d1bceb19621a08bcfd012e2c25fba3df6d2907",
+    "admission-T.log": "22e33332a00c35426f78b2f84e0ff7af4a65938b828f1106c6d77d0ec0e62e65",
+    "admission-R.log": "d4abb1a5773ae0350a03f36dada37abb94b4c07f85765686dea8838ad9c7bcc9",
+    "admission-stable-T.log": "6870d422a56eff74a7fbeb991978f8aebdb27aba23c144a206c1e3a801cf3a38",
+    "admission-stable-R.log": "e568872f60d436571189c2d5e564c8b9d664be932c97b2c3209f23863dbbd69d",
+    "admission-legacy.log": "d8762f75f0b022a5d523f8245a4f546c86e86b974871586c1dcf27ad8608aa92"
+  },
+  "independentReviews": {
+    "controls": {
+      "reportSha256": "c5bf8b1d929ba9335327a78c9c0d516471cc8827b310ddd005a8ea5b65b4e595",
+      "beforeDispatch": [
+        {
+          "method": "runtime.pause",
+          "latencyMs": 23,
+          "waitMs": 37009,
+          "ingested": 0,
+          "extraModels": 0,
+          "sends": 0
+        },
+        {
+          "method": "reading.revoke",
+          "latencyMs": 21,
+          "waitMs": 37008,
+          "ingested": 0,
+          "extraModels": 0,
+          "sends": 0
+        },
+        {
+          "method": "agent.configure",
+          "latencyMs": 18,
+          "waitMs": 37004,
+          "ingested": 1,
+          "extraModels": 0,
+          "sends": 0
+        },
+        {
+          "method": "reading.pause",
+          "latencyMs": 23,
+          "waitMs": 37008,
+          "ingested": 0,
+          "extraModels": 0,
+          "sends": 0
+        },
+        {
+          "method": "agent.takeover",
+          "latencyMs": 22,
+          "waitMs": 37008,
+          "ingested": 1,
+          "extraModels": 0,
+          "sends": 0
+        }
+      ]
+    },
+    "recovery": {
+      "reportSha256": "0c9e90c71f25ae7c83f2680a927fc2237cbb0c8db6056a4a00aa3e2da0f8eb3d",
+      "takeoverExits": 15,
+      "accountExits": 4,
+      "restartsPerCase": 2
+    },
+    "runtime": {
+      "reportSha256": "02690b21bc48a3dfb2bc85ed331e9c5110a603988df49ca51aa28172183d3f50",
+      "updateCleanupExits": 22,
+      "restartsPerCase": 2,
+      "backups": {
+        "oldFixtures": {
+          "testDirectories": 2,
+          "pending": 0,
+          "cleanup": 0,
+          "readableTestCopies": 2,
+          "orphanSqliteCopies": 2,
+          "allUpdateSqlites": 2
+        },
+        "newFixtures": {
+          "testDirectories": 22,
+          "pending": 0,
+          "cleanup": 0,
+          "readableTestCopies": 0,
+          "orphanSqliteCopies": 0,
+          "allUpdateSqlites": 0
+        }
+      }
+    }
+  }
+}
