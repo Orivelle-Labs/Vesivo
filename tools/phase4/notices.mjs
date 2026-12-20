@@ -164,7 +164,7 @@ function validatedFiles(item, locked, root) {
 }
 
 /** Injection is for offline fixtures; the CLI always obtains actual locked Cargo metadata. */
-export function generateNotices({ root = ROOT, metadata = cargoMetadata(root), licenseLock = json(join(root, 'config/third-party-license-lock.json')) } = {}) {
+export function generateNotices({ root = ROOT, metadata = cargoMetadata(root), licenseLock = json(join(root, 'config/third-party-license-lock.json')), bundledNode = true } = {}) {
   if (licenseLock.schemaVersion !== 1 || licenseLock.target !== 'aarch64-apple-darwin' || !Array.isArray(licenseLock.npm) || !Array.isArray(licenseLock.cargo)) throw Error('Unsupported third-party license lock');
   const npm = npmGraph(root), cargo = cargoGraph(root, metadata);
   const npmLocks = new Map(licenseLock.npm.map(item => [item.path, item])), cargoLocks = new Map(licenseLock.cargo.map(item => [packageKey(item), item]));
@@ -184,7 +184,9 @@ export function generateNotices({ root = ROOT, metadata = cargoMetadata(root), l
     'including build dependencies. It is a provenance record, not a legal conclusion.',
     'Canonical license terms are labelled separately from upstream copyright notices;',
     'template copyright placeholders are not an attribution to the dependency.',
-    'Node.js, the Lark CLI, and Lucide notices are also retained separately under',
+    bundledNode
+      ? 'Node.js, the Lark CLI, and Lucide notices are also retained separately under'
+      : 'The Lark CLI and Lucide notices are also retained separately under',
     'Contents/Resources/resources/licenses/ in the application bundle.',
     '',
     `Packages: npm ${npm.length}; Cargo ${cargo.length}.`,
@@ -217,7 +219,6 @@ export function generateNotices({ root = ROOT, metadata = cargoMetadata(root), l
 export function writeNotices(out, options = {}) {
   const root = realpathSync(options.root ?? ROOT), target = resolve(root, out), path = relative(root, target);
   if (!safePath(path) || path.split('/').some(part => ['.git', '.agents', '.codex', '.aws'].includes(part))) throw Error('Notice output must be a project-owned file');
-  const result = generateNotices({ ...options, root });
   let parent = root;
   for (const part of path.split('/').slice(0, -1)) {
     parent = join(parent, part);
@@ -225,6 +226,21 @@ export function writeNotices(out, options = {}) {
     const stat = lstatSync(parent); if (!stat.isDirectory() || stat.isSymbolicLink()) throw Error('Unsafe notice output directory');
   }
   if (existsSync(target)) regularFile(root, path);
+  // The same source tree builds the v4 bridge and the Node-free v5 sample.
+  // Bind the statement to this app's payload, not to the build toolchain.
+  let bundledNode = true;
+  if (parent.endsWith('/Contents/Resources')) {
+    const resources = join(parent, 'resources');
+    const manifest = json(regularFile(resources, 'manifest.json'));
+    if (![2, 3, 4, 5].includes(manifest.schemaVersion)) throw Error('Unknown runtime manifest');
+    bundledNode = manifest.schemaVersion !== 5;
+    for (const file of ['runtime/node', 'licenses/node-LICENSE']) {
+      if (bundledNode) regularFile(resources, file);
+      else if (existsSync(join(resources, file))) throw Error('Unexpected Node.js resource in v5');
+    }
+    for (const file of ['licenses/lark-cli-LICENSE', 'licenses/lucide-LICENSE']) regularFile(resources, file);
+  }
+  const result = generateNotices({ ...options, root, bundledNode });
   const pending = join(dirname(target), `.notices-${randomUUID()}.pending`);
   try { writeFileSync(pending, result.text, { flag: 'wx', mode: 0o644 }); renameSync(pending, target); }
   finally { rmSync(pending, { force: true }); }

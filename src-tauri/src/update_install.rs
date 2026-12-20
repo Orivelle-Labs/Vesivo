@@ -10,6 +10,9 @@ use std::{
 const NAME: &str = "Vesivo.app";
 const MAX_EXPANDED: u64 = 1024 * 1024 * 1024;
 const PENDING: &str = "pending.json";
+const CLEANUP: &str = "cleanup.json";
+#[path = "update_cleanup.rs"]
+mod cleanup;
 const UNAVAILABLE: &str = "请先将 Vesivo.app 安装到应用程序目录，再从那里打开并更新。";
 const RECOVERY: &str = "上次更新没有正常完成。请保留更新备份，使用原版本恢复。";
 
@@ -182,10 +185,14 @@ fn swap(app: &Path, other: &Path) -> NativeResult<()> {
             && io(app.canonicalize())? == app
             && io(other.canonicalize())? == other,
     )?;
-    let a = CString::new(app.as_os_str().as_bytes()).map_err(|_| error(INVALID))?;
-    let b = CString::new(other.as_os_str().as_bytes()).map_err(|_| error(INVALID))?;
+    rename_with(app, other, libc::RENAME_SWAP)
+}
+
+fn rename_with(from: &Path, to: &Path, flags: libc::c_uint) -> NativeResult<()> {
+    let a = CString::new(from.as_os_str().as_bytes()).map_err(|_| error(INVALID))?;
+    let b = CString::new(to.as_os_str().as_bytes()).map_err(|_| error(INVALID))?;
     // SAFETY: both arguments are NUL-terminated and live for the duration of the call.
-    if unsafe { libc::renamex_np(a.as_ptr(), b.as_ptr(), libc::RENAME_SWAP) } != 0 {
+    if unsafe { libc::renamex_np(a.as_ptr(), b.as_ptr(), flags) } != 0 {
         return Err(error(STORAGE));
     }
     Ok(())
@@ -237,7 +244,7 @@ fn backup(data: &Path, dir: &Path) -> NativeResult<()> {
     io(io(fs::File::open(dir))?.sync_all())
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize, Deserialize, Clone, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 struct Transaction {
     id: uuid::Uuid,
@@ -255,19 +262,20 @@ impl Transaction {
     }
 }
 pub(super) struct Staged {
-    app: PathBuf,
-    tx: Transaction,
+    activation: Activation,
     armed: bool,
 }
 impl Drop for Staged {
     fn drop(&mut self) {
         if !self.armed {
-            let _ = fs::remove_dir_all(self.tx.sibling(&self.app));
+            // A busy refusal or a failed extraction can occur before activation.
+            // A failed cleanup leaves its receipt for another attempt on startup.
+            let _ = self.activation.retire(false);
         }
     }
 }
-pub(super) fn stage(bytes: Vec<u8>, target: &str) -> NativeResult<Staged> {
-    stage_at(installed()?, &bytes, CURRENT, target)
+pub(super) fn stage(root: PathBuf, bytes: Vec<u8>, target: &str) -> NativeResult<Staged> {
+    stage_at(root, installed()?, &bytes, CURRENT, target)
 }
 fn permitted_hop(current: &str, target: &str) -> NativeResult<()> {
     let from = version(current)?;
@@ -281,65 +289,86 @@ fn permitted_hop(current: &str, target: &str) -> NativeResult<()> {
             }),
     )
 }
-fn stage_at(app: PathBuf, bytes: &[u8], current: &str, target: &str) -> NativeResult<Staged> {
-    permitted_hop(current, target)?;
-    let mut tx = Transaction {
-        id: uuid::Uuid::new_v4(),
-        from: current.to_owned(),
-        to: target.to_owned(),
-        original: io(app.metadata())?.ino(),
-        replacement: 0,
-    };
-    let sibling = tx.sibling(&app);
-    io(fs::DirBuilder::new().mode(0o700).create(&sibling))?;
-    let result = (|| {
-        verify_bundle(&app, current, &sibling)?;
-        let bundle = extract(bytes, &sibling)?;
-        verify_bundle(&bundle, target, &sibling)?;
-        tx.replacement = io(bundle.metadata())?.ino();
-        Ok(Staged {
-            app,
-            tx,
-            armed: false,
-        })
-    })();
-    if result.is_err() {
-        let _ = fs::remove_dir_all(sibling);
-    }
-    result
+fn stage_at(
+    root: PathBuf,
+    app: PathBuf,
+    bytes: &[u8],
+    current: &str,
+    target: &str,
+) -> NativeResult<Staged> {
+    let staged = Staged::reserve(root, app, current, target)?;
+    let a = &staged.activation;
+    let sibling = a.tx.sibling(&a.app);
+    verify_bundle(&a.app, current, &sibling)?;
+    let bundle = extract(bytes, &sibling)?;
+    verify_bundle(&bundle, target, &sibling)?;
+    Ok(staged)
 }
 impl Staged {
-    pub(super) fn activate(self, root: &Path, data: &Path) -> NativeResult<()> {
-        let backup_dir = self.tx.backup(root);
-        io(fs::DirBuilder::new().mode(0o700).create(&backup_dir))?;
-        backup(data, &backup_dir)?;
-        let sibling = self.tx.sibling(&self.app);
+    // Publish the original installer's two linked receipts *before* the
+    // first extraction or SQLite snapshot. Until the exchange, both a kill
+    // and a normal cancellation leave the original app as the live inode.
+    fn reserve(root: PathBuf, app: PathBuf, current: &str, target: &str) -> NativeResult<Self> {
+        permitted_hop(current, target)?;
+        private_dir(&root)?;
+        valid(!cleanup::exists(&root.join(PENDING))? && !cleanup::exists(&root.join(CLEANUP))?)?;
+        let mut tx = Transaction {
+            id: uuid::Uuid::new_v4(),
+            from: current.to_owned(),
+            to: target.to_owned(),
+            original: io(app.metadata())?.ino(),
+            replacement: 0,
+        };
+        let sibling = tx.sibling(&app);
+        let backup = tx.backup(&root);
         let bundle = sibling.join(NAME);
-        valid(
-            io(self.app.metadata())?.ino() == self.tx.original
-                && io(bundle.metadata())?.ino() == self.tx.replacement,
-        )?;
-        verify_bundle(&bundle, &self.tx.to, &sibling)?;
-        self.record_and_swap(root)
+        let receipt = backup.join(PENDING);
+        io(fs::DirBuilder::new().mode(0o700).create(&sibling))?;
+        if let Err(e) = fs::DirBuilder::new().mode(0o700).create(&backup) {
+            let _ = fs::remove_dir(&sibling);
+            return io(Err(e));
+        }
+        let result = (|| {
+            io(fs::create_dir(&bundle))?;
+            tx.replacement = io(bundle.metadata())?.ino();
+            cleanup::write(&receipt, &tx)?;
+            cleanup::sync(&backup)?;
+            cleanup::sync(&sibling)?;
+            cleanup::sync(sibling.parent().ok_or_else(|| error(STORAGE))?)?;
+            io(fs::hard_link(&receipt, root.join(PENDING)))
+        })();
+        if let Err(e) = result {
+            // Nothing has been copied yet. Do not remove a pre-existing journal.
+            let _ = fs::remove_file(receipt);
+            let _ = fs::remove_dir(backup);
+            let _ = fs::remove_dir(bundle);
+            let _ = fs::remove_dir(sibling);
+            return Err(e);
+        }
+        let staged = Self {
+            activation: Activation { app, root, tx },
+            armed: false,
+        };
+        cleanup::sync(&staged.activation.root)?;
+        Ok(staged)
     }
-    fn record_and_swap(mut self, root: &Path) -> NativeResult<()> {
-        let backup_dir = self.tx.backup(root);
-        let bundle = self.tx.sibling(&self.app).join(NAME);
-        let tmp = backup_dir.join(PENDING);
-        let mut journal = io(fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .open(&tmp))?;
-        serde_json::to_writer(&mut journal, &self.tx).map_err(|_| error(STORAGE))?;
-        io(journal.sync_all())?;
-        io(fs::hard_link(&tmp, root.join(PENDING)))?;
+    pub(super) fn activate(self, data: &Path) -> NativeResult<()> {
+        let a = &self.activation;
+        valid(a.root == data.join("updates"))?;
+        a.check_pair(false)?;
+        let sibling = a.tx.sibling(&a.app);
+        backup(data, &a.tx.backup(&a.root))?;
+        verify_bundle(&sibling.join(NAME), &a.tx.to, &sibling)?;
+        self.exchange()
+    }
+    fn exchange(mut self) -> NativeResult<()> {
+        let a = &self.activation;
+        a.check_pair(false)?;
         self.armed = true;
-        io(io(fs::File::open(root))?.sync_all())?;
-        swap(&self.app, &bundle)?;
-        // If killed on either side of the swap, inode pairs identify the two trees on startup.
-        let _ = fs::File::open(self.app.parent().unwrap()).and_then(|f| f.sync_all());
-        Ok(())
+        swap(&a.app, &a.tx.sibling(&a.app).join(NAME))?;
+        // An interrupted exchange is identified by its two directory inodes.
+        cleanup::sync(a.app.parent().ok_or_else(|| error(STORAGE))?)?;
+        cleanup::sync(&a.tx.sibling(&a.app))
     }
 }
 
@@ -351,33 +380,32 @@ pub(crate) struct Activation {
 impl Activation {
     pub(crate) fn begin(data: &Path) -> NativeResult<Option<Self>> {
         let root = data.join("updates");
-        if !io(root.join(PENDING).try_exists())? {
+        if !cleanup::exists(&root.join(PENDING))? && !cleanup::exists(&root.join(CLEANUP))? {
             return Ok(None);
         }
         Self::begin_at(root, installed()?, CURRENT)
     }
     fn begin_at(root: PathBuf, app: PathBuf, current: &str) -> NativeResult<Option<Self>> {
         private_dir(&root)?;
-        let journal = root.join(PENDING);
-        let stat = io(journal.symlink_metadata())?;
-        valid(stat.is_file() && stat.len() < 4096)?;
-        let tx: Transaction =
-            serde_json::from_slice(&io(fs::read(journal))?).map_err(|_| error(RECOVERY))?;
-        permitted_hop(&tx.from, &tx.to)?;
-        let sibling = tx.sibling(&app);
-        valid(io(sibling.try_exists())?)?;
-        private_dir(&sibling)?;
-        let other = sibling.join(NAME);
-        let pair = (io(app.metadata())?.ino(), io(other.metadata())?.ino());
-        if current == tx.from && pair == (tx.original, tx.replacement) {
-            // Interrupted before swap or a completed rollback. No business data is replayed.
-            io(fs::remove_file(root.join(PENDING)))?;
-            let _ = fs::remove_dir_all(sibling);
+        if cleanup::exists(&root.join(CLEANUP))? {
+            cleanup::resume(&root, &app, current)?;
             return Ok(None);
         }
-        valid(current == tx.to && pair == (tx.replacement, tx.original))?;
-        verify_bundle(&other, &tx.from, &sibling)?;
+        if !cleanup::exists(&root.join(PENDING))? {
+            return Ok(None);
+        }
+        let tx: Transaction = cleanup::read(&root.join(PENDING), 2)?;
+        permitted_hop(&tx.from, &tx.to)?;
         let activation = Self { app, root, tx };
+        if current == activation.tx.from {
+            // Interrupted before swap or a completed rollback. No business data is replayed.
+            activation.retire(false)?;
+            return Ok(None);
+        }
+        valid(current == activation.tx.to)?;
+        activation.check_pair(true)?;
+        let sibling = activation.tx.sibling(&activation.app);
+        verify_bundle(&sibling.join(NAME), &activation.tx.from, &sibling)?;
         Ok(Some(activation))
     }
     pub(crate) fn id(&self) -> uuid::Uuid {
@@ -385,39 +413,24 @@ impl Activation {
     }
     pub(crate) fn confirmed(&self) -> NativeResult<bool> {
         let path = self.tx.backup(&self.root).join("confirmed");
-        if !io(path.try_exists())? {
+        if !cleanup::exists(&path)? {
             return Ok(false);
         }
-        let meta = io(path.symlink_metadata())?;
-        valid(
-            meta.is_file()
-                && meta.len() < 4096
-                && io(fs::read(path))?
-                    == serde_json::to_vec(&self.tx).map_err(|_| error(RECOVERY))?,
-        )?;
+        valid(cleanup::read::<Transaction>(&path, 1)? == self.tx)?;
         Ok(true)
     }
     pub(crate) fn confirm(&self) -> NativeResult<()> {
+        self.check_pair(true)?;
         if self.confirmed()? {
             return Ok(());
         }
         let dir = self.tx.backup(&self.root);
-        private_dir(&dir)?;
-        valid(io(dir.join("starting").try_exists())?)?;
-        valid(
-            io(self.app.metadata())?.ino() == self.tx.replacement
-                && io(self.tx.sibling(&self.app).join(NAME).metadata())?.ino() == self.tx.original,
-        )?;
+        let marker = io(dir.join("starting").symlink_metadata())?;
+        valid(marker.is_file() && marker.len() == 0 && marker.nlink() == 1)?;
         let tmp = dir.join(format!("confirm-{}", uuid::Uuid::new_v4()));
-        let mut file = io(fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .open(&tmp))?;
-        serde_json::to_writer(&mut file, &self.tx).map_err(|_| error(STORAGE))?;
-        io(file.sync_all())?;
-        io(fs::rename(tmp, dir.join("confirmed")))?;
-        io(io(fs::File::open(dir))?.sync_all())
+        cleanup::write(&tmp, &self.tx)?;
+        rename_with(&tmp, &dir.join("confirmed"), libc::RENAME_EXCL)?;
+        cleanup::sync(&dir)
     }
     pub(crate) fn validate(&self) -> NativeResult<()> {
         // A confirmed exchange is resumed even if persistence was interrupted.
@@ -438,24 +451,23 @@ impl Activation {
         verify_bundle(&self.app, &self.tx.to, &self.tx.sibling(&self.app))
     }
     pub(crate) fn rollback(&self) -> NativeResult<()> {
+        self.check_pair(true)?;
         valid(!self.confirmed()?)?;
         let sibling = self.tx.sibling(&self.app);
         let prior = sibling.join(NAME);
-        valid(
-            io(prior.metadata())?.ino() == self.tx.original
-                && io(self.app.metadata())?.ino() == self.tx.replacement,
-        )?;
         verify_bundle(&prior, &self.tx.from, &sibling)?;
-        swap(&self.app, &prior)
+        // The host has restored the data before requesting an app rollback.
+        // The original 1.0.0 binary will only remove the sibling and pending
+        // link. Remove snapshots first so it cannot strand message copies.
+        if self.tx.from == "1.0.0" {
+            self.clear_legacy_snapshots()?;
+        }
+        swap(&self.app, &prior)?;
+        cleanup::sync(&sibling)?;
+        cleanup::sync(self.app.parent().ok_or_else(|| error(STORAGE))?)
     }
     pub(crate) fn finish(self) -> NativeResult<()> {
-        valid(self.confirmed()?)?;
-        io(fs::remove_file(self.root.join(PENDING)))?;
-        io(io(fs::File::open(&self.root))?.sync_all())?;
-        let _ = fs::remove_dir_all(self.tx.sibling(&self.app));
-        let _ = fs::remove_dir_all(self.tx.backup(&self.root));
-        let _ = fs::remove_file(self.root.join("update.tar.gz"));
-        Ok(())
+        self.retire(true)
     }
 }
 
@@ -604,8 +616,8 @@ mod tests {
             .execute_batch("CREATE TABLE messages (n INTEGER); INSERT INTO messages VALUES(1);")
             .unwrap();
         let activate = || {
-            let next = stage_at(app.clone(), bytes, &old.version, target).unwrap();
-            next.activate(&root, &data).unwrap();
+            let next = stage_at(root.clone(), app.clone(), bytes, &old.version, target).unwrap();
+            next.activate(&data).unwrap();
             Activation::begin_at(root.clone(), app.clone(), target)
                 .unwrap()
                 .unwrap()
@@ -622,13 +634,6 @@ mod tests {
             .unwrap()
             .unwrap();
         assert!(retry.validate().is_err());
-        retry.rollback().unwrap();
-        assert!(
-            Activation::begin_at(root.clone(), app.clone(), &old.version)
-                .unwrap()
-                .is_none()
-        );
-        verify_bundle(&app, &old.version, &dir).unwrap();
         let value = |file: &Path| {
             Connection::open(file)
                 .unwrap()
@@ -636,6 +641,15 @@ mod tests {
                 .unwrap()
         };
         assert_eq!((value(&snapshot), value(&db)), (1, 2));
+        retry.rollback().unwrap();
+        assert!(
+            Activation::begin_at(root.clone(), app.clone(), &old.version)
+                .unwrap()
+                .is_none()
+        );
+        verify_bundle(&app, &old.version, &dir).unwrap();
+        assert_eq!(value(&db), 2);
+        assert!(!snapshot.exists());
         let success = activate();
         success.validate().unwrap();
         success.confirm().unwrap();
@@ -644,7 +658,7 @@ mod tests {
         success.finish().unwrap();
         assert!(!root.join(PENDING).exists());
         verify_bundle(&app, target, &dir).unwrap();
-        assert!(snapshot.exists());
+        assert!(!snapshot.exists());
         fs::remove_dir_all(dir).unwrap();
         println!("Verified signed bundle swap, interrupted activation, rollback and retry");
     }

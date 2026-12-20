@@ -299,7 +299,7 @@ impl Service {
             self.db.execute("UPDATE runs SET status=?,completed_ms=?,error_kind=? WHERE run_id=? AND status='running'",
                 params![if self.cancelled() || self.epoch!=window.epoch {"cancelled"}else{"failed"},self.now(),error.kind,window.id])?;
         }
-        self.changed()?;
+        self.progress()?;
         result
     }
 }

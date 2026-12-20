@@ -404,7 +404,7 @@ impl Service {
             }
             current["updatedAtMs"] = json!(self.now());
             self.save_task(&current)?;
-            self.changed()?;
+            self.progress()?;
         }
         Ok(())
     }

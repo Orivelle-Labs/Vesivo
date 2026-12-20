@@ -28,6 +28,19 @@ impl Service {
         }
         Ok(())
     }
+    /// Use only for task and read-window bookkeeping when external work ends.
+    /// A stop request can interrupt that work before it reaches the queue.
+    /// Keep publishing the actual state and revision, including unknown sends.
+    pub(crate) fn progress(&self) -> Result<()> {
+        let previous = (self.cancelled() && self.verified_connection())
+            .then(|| self.revision())
+            .transpose()?;
+        self.changed()?;
+        if let Some(revision) = previous {
+            self.host.interrupted_progress(revision as u64);
+        }
+        Ok(())
+    }
     pub(crate) fn task_usage(&self, task: &mut V) -> Result<()> {
         let count:i64=self.db.query_row("SELECT COALESCE(SUM(reserved_tokens),0) FROM agent_calls WHERE task_id=? AND (status<>'completed' OR (usage_json IS NOT NULL AND json_extract(usage_json,'$.known')=0))",[s(&task["taskId"])],|r|r.get(0))?;
         task["usage"]["unknownTokenReservations"] =

@@ -42,6 +42,4 @@
 
 ## 关于「青雀」
 
-李商隐[《汉宫词》](https://m.gushiwen.cn/mingju/juv_7e3ad10b3a4a.aspx)中的青雀是传递音讯的信使。古人也在船头刻上青雀，后来便以[青雀借指船](https://dict.revised.moe.edu.tw/dictView.jsp?ID=102029&la=0&powerMode=0)。取名「青雀」，既有信使传书之意，也有轻舟渡水之意。
-
-**万事纷至，一苇从容。**
+「青雀」取自李商隐[《汉宫词》](https://m.gushiwen.cn/mingju/juv_7e3ad10b3a4a.aspx)中传递音讯的信使。我们希望青雀也能帮你从纷繁的消息中找到重要的事，及时回应。

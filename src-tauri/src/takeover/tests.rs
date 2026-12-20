@@ -1,6 +1,7 @@
 use super::*;
 use serde_json::json;
 use std::os::unix::fs::{DirBuilderExt, symlink};
+mod accounts;
 
 fn scratch() -> files::Work {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../.local");
@@ -102,10 +103,33 @@ fn backup(data: &Path, tx: Uuid) -> PathBuf {
     target
 }
 #[test]
-fn fresh_dev_bridge_to_v5_and_repeat() {
+fn development_cannot_claim_release_data_or_authorize_v5() {
+    let dev = scratch();
+    let registration = complete(&dev.0, "0.0.7");
+    assert_eq!(registration.from, "fresh");
+    assert_eq!(registration.target, DEVELOPMENT);
+    assert_eq!(complete(&dev.0, "0.0.105"), registration);
+    for release in [BRIDGE, "1.2.0"] {
+        assert!(registered(&dev.0, release).is_err());
+        assert!(local_begin(&dev.0, release, None).is_err());
+        assert!(!Journal::path(&dev.0).exists());
+    }
+    let old = scratch();
+    legacy(&old.0);
+    let before = fs::read(old.0.join("client.sqlite")).unwrap();
+    assert!(local_begin(&old.0, "0.0.101", None).is_err());
+    assert_eq!(fs::read(old.0.join("client.sqlite")).unwrap(), before);
+    assert_eq!(read_registration(&old.0), None);
+    assert!(!Journal::path(&old.0).exists());
+    let bridge = complete(&old.0, BRIDGE);
+    assert!(local_begin(&old.0, "0.0.101", None).is_err());
+    assert_eq!(read_registration(&old.0), Some(bridge));
+}
+#[test]
+fn fresh_bridge_to_v5_and_repeat() {
     let dir = scratch();
     let data = &dir.0;
-    let t = complete(data, "0.0.7");
+    let t = complete(data, BRIDGE);
     assert_eq!(t.from, "fresh");
     assert_eq!(t.target, "1.1.0");
     assert_eq!(complete(data, "1.1.0"), t);
@@ -118,6 +142,60 @@ fn fresh_dev_bridge_to_v5_and_repeat() {
     assert!(local_begin(data, "1.1.0", None).is_err());
     let other = scratch();
     assert_eq!(complete(&other.0, "1.2.0").from, "fresh");
+}
+#[test]
+fn interrupted_bridge_prompts_for_the_same_version_before_v5() {
+    for committed in [false, true] {
+        let dir = scratch();
+        let data = &dir.0;
+        legacy(data);
+        let boot = local_begin(data, BRIDGE, None).unwrap();
+        if committed {
+            catalog::trial(data).unwrap();
+            boot.checked().unwrap();
+            boot.commit().unwrap();
+        }
+        let journal = fs::read(Journal::path(data)).unwrap();
+        let err = local_begin(data, "1.2.0", None).err().unwrap();
+        assert_eq!(
+            (err.kind, err.message),
+            ("unsupported", updates::BRIDGE_REQUIRED)
+        );
+        assert_eq!(fs::read(Journal::path(data)).unwrap(), journal);
+        assert_eq!(complete(data, BRIDGE).target, BRIDGE);
+        assert_eq!(complete(data, "1.2.0").from, BRIDGE);
+    }
+}
+
+#[test]
+fn interrupted_scratch_publication_does_not_block_recovery_or_delete_unknown_data() {
+    let dir = scratch();
+    let data = &dir.0;
+    fs::write(
+        data.join("client.owner"),
+        br#"{"pid":2147483646,"token":"obsolete"}"#,
+    )
+    .unwrap();
+    let original = complete(data, BRIDGE);
+    let updates = data.join("updates");
+    let abandoned = updates.join(format!(".takeover-check-{}", Uuid::new_v4()));
+    files::directory(&abandoned, true).unwrap();
+    let pending = abandoned.join(format!(".takeover-write-{}", Uuid::new_v4()));
+    files::create(&pending).unwrap();
+    for _ in 0..2 {
+        assert_eq!(complete(data, BRIDGE), original);
+    }
+    let marker = abandoned.join("scratch-owner.json");
+    fs::rename(pending, &marker).unwrap();
+    for partial in ["", "[{"] {
+        fs::write(&marker, partial).unwrap();
+        assert_eq!(complete(data, BRIDGE), original);
+        assert_eq!(fs::read_to_string(&marker).unwrap(), partial);
+    }
+    let unknown = abandoned.join("unknown");
+    fs::write(&unknown, "keep").unwrap();
+    assert!(local_begin(data, BRIDGE, None).is_err());
+    assert_eq!(fs::read_to_string(unknown).unwrap(), "keep");
 }
 #[test]
 fn legacy_skip_refused_and_v0_account_migrates_in_place() {

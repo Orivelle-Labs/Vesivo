@@ -371,11 +371,7 @@ impl Service {
                 }
                 let key = binding_key(&b)?;
                 self.stop();
-                self.db.execute(
-                    "INSERT OR IGNORE INTO accounts VALUES (?,?)",
-                    params![&key, b.to_string()],
-                )?;
-                self.ensure_store(&key)?;
+                self.confirm_store(&key, &b)?;
                 self.set("activeKey", &json!(key))?;
                 remove(&mut self.connection, "pendingBinding");
                 remove(&mut self.connection, "pendingIndependentConfirmation");

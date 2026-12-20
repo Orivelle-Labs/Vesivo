@@ -17,7 +17,7 @@ const core='crates/vesivo-core/src/',worker='crates/vesivo-worker/src/';
 const groups=[
   ['协议','contracts.js client/schema.mjs','lib.rs request.rs contract.json','regression::'],
   ['进程','client/worker.mjs client/native-credentials.mjs client/native-model.mjs','@main.rs ^worker.rs ^external_runtime.rs','worker::tests, transition_tests'],
-  ['存储','client/database.mjs state/store.js agent/database.mjs','storage.rs inbox/store.rs agent/storage.rs ^takeover.rs','takeover::tests, regression::'],
+  ['存储','client/database.mjs state/store.js agent/database.mjs','storage.rs inbox/store.rs inbox/accounts.rs agent/storage.rs ^data_directory.rs ^takeover.rs ^update_cleanup.rs','takeover::tests, regression::, storage::owner_tests, inbox::tests::accounts, updates::install::cleanup::tests'],
   ['CLI','cli/adapter.js cli/agent-adapter.mjs','@adapter.rs @adapter/build.rs @adapter/parse.rs','adapter::tests'],
   ['连接','client/connection.mjs client/provisioning.mjs','feishu/connection.rs feishu/preparation.rs','feishu::tests'],
   ['客户端','client/service.mjs','service.rs request.rs inbox/chats.rs inbox/grants.rs inbox/data.rs','regression::, inbox::tests'],
@@ -103,7 +103,7 @@ line('');
 const nativeGroups=[
   ['API 与路由','model.save model.saveChatGPT model.delete model.test model.list','model::tests、agent_model::tests、worker::model_tests'],
   ['本机凭据核对','model.credential.check model.credential.cancel','agent_model::local_credential_check_tests、worker::tests'],
-  ['登录','model.login.start model.login.status model.login.open model.login.cancel','model_login::tests、codex::、lifecycle::tests'],
+  ['登录','model.login.start model.login.status model.login.open model.login.cancel','model_login::tests、lifecycle::tests'],
   ['更新','update.check update.download update.cancel update.install','updates::tests、updates::install::、takeover::tests'],
 ];
 const native=read('src-tauri/src/protocol.rs').split('pub fn validate_request(')[1].split('#[cfg(test)]')[0];

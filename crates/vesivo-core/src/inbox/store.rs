@@ -4,9 +4,9 @@ use rusqlite::{OpenFlags, TransactionBehavior};
 use std::cell::RefCell;
 use std::io::ErrorKind;
 
-const SCHEMA: &str = include_str!("messages.sql");
+pub(super) const SCHEMA: &str = include_str!("messages.sql");
 
-fn invalid_store() -> Error {
+pub(super) fn invalid_store() -> Error {
     Error::new("storage", "消息库或账号绑定不完整，已保留本地数据。")
 }
 
@@ -19,8 +19,10 @@ pub(super) fn account_directory(root: &Path, key: &str, new: bool) -> Result<Pat
         dir.push(name);
         if new && !dir.try_exists()? {
             fs::DirBuilder::new().mode(0o700).create(&dir)?;
+            fs::File::open(dir.parent().ok_or_else(invalid_store)?)?.sync_all()?;
         }
-        if !fs::symlink_metadata(&dir)?.is_dir() {
+        let meta = fs::symlink_metadata(&dir)?;
+        if !meta.is_dir() || meta.uid() != unsafe { libc::geteuid() } {
             return Err(invalid_store());
         }
     }
@@ -32,21 +34,19 @@ pub(super) struct Store {
     pub(super) key: String,
     pub(super) owner: String,
     pub(super) traffic: RefCell<Option<Traffic>>,
+    pub(super) file_id: (u64, u64),
     // Drop after the SQLite handle, never release the lock while it is open.
     _lock: Owner,
 }
 impl Store {
-    pub(super) fn open(root: &Path, key: &str, binding: &V, new: bool, now: i64) -> Result<Self> {
+    pub(super) fn open(root: &Path, key: &str, binding: &V, now: i64) -> Result<Self> {
         if key != binding_key(binding)? {
             return Err(invalid_store());
         }
-        let dir = account_directory(root, key, new)?;
+        let dir = account_directory(root, key, false)?;
         let lock = Owner::acquire(dir.join("messages.sqlite.lock"))?;
         let path = dir.join("messages.sqlite");
-        let existed = path.try_exists()?;
-        if !existed && !new {
-            return Err(invalid_store());
-        }
+        let main = fs::symlink_metadata(&path)?;
         for name in [
             "messages.sqlite",
             "messages.sqlite-wal",
@@ -55,8 +55,8 @@ impl Store {
         ] {
             match fs::symlink_metadata(dir.join(name)) {
                 Ok(info)
-                    if !existed
-                        || !info.is_file()
+                    if !info.is_file()
+                        || info.uid() != unsafe { libc::geteuid() }
                         || info.nlink() != 1
                         || (name == "messages.sqlite" && info.len() == 0) =>
                 {
@@ -66,13 +66,6 @@ impl Store {
                 _ => {}
             }
         }
-        if !existed {
-            fs::OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .mode(0o600)
-                .open(&path)?;
-        }
         let mut db = Connection::open_with_flags(
             &path,
             OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NOFOLLOW,
@@ -81,34 +74,26 @@ impl Store {
         if !(0..=1).contains(&version) {
             return fail("unsupported", "消息库版本不兼容，未执行迁移。");
         }
-        if existed {
-            for table in ["bindings", "chats", "messages", "operations", "sync_runs"] {
-                let mut q = db.prepare(&format!(
-                    "SELECT 1 FROM {table} WHERE account_key<>? LIMIT 1"
-                ))?;
-                if q.exists([key])? {
-                    return Err(invalid_store());
-                }
-            }
-            let saved: String = db.query_row(
-                "SELECT binding_json FROM bindings WHERE account_key=?",
-                [key],
-                |r| r.get(0),
-            )?;
-            if binding_key(&parse(&saved)?)? != key {
+        for table in ["bindings", "chats", "messages", "operations", "sync_runs"] {
+            let mut q = db.prepare(&format!(
+                "SELECT 1 FROM {table} WHERE account_key<>? LIMIT 1"
+            ))?;
+            if q.exists([key])? {
                 return Err(invalid_store());
             }
+        }
+        let saved: String = db.query_row(
+            "SELECT binding_json FROM bindings WHERE account_key=?",
+            [key],
+            |r| r.get(0),
+        )?;
+        if binding_key(&parse(&saved)?)? != key {
+            return Err(invalid_store());
         }
         fs::set_permissions(path, fs::Permissions::from_mode(0o600))?;
         db.execute_batch("PRAGMA secure_delete=ON; PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000;")?;
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         tx.execute_batch(SCHEMA)?;
-        if !existed {
-            tx.execute(
-                "INSERT INTO bindings VALUES (?,?)",
-                params![key, binding.to_string()],
-            )?;
-        }
         tx.execute("UPDATE operations SET status='unknown',updated_at_ms=? WHERE account_key=? AND status='sending'",params![now,key])?;
         // Old 0.3.0 stores have a complete schema and user_version 0.
         // No data or approval JSON is regenerated here.
@@ -121,6 +106,7 @@ impl Store {
             key: key.into(),
             owner: s(&binding["userOpenId"]).into(),
             traffic: RefCell::default(),
+            file_id: (main.dev(), main.ino()),
             _lock: lock,
         })
     }
@@ -290,7 +276,8 @@ pub(super) fn validate_message(m: &V, chat: &str) -> Result<()> {
     Ok(())
 }
 impl Service {
-    pub(crate) fn inbox_init(&mut self) -> Result<()> {
+    pub(crate) fn inbox_init(&mut self, source: &Path) -> Result<()> {
+        self.recover_account_change(source)?;
         let mut q = self
             .db
             .prepare("SELECT account_key,binding_json FROM accounts ORDER BY account_key")?;
@@ -298,24 +285,12 @@ impl Service {
         while let Some(row) = rows.next()? {
             let key: String = row.get(0)?;
             let binding = parse(&row.get::<_, String>(1)?)?;
-            let store = Store::open(&self.root, &key, &binding, false, self.now())?;
+            let store = Store::open(&self.root, &key, &binding, self.now())?;
             self.inbox.stores.insert(key, store);
         }
         let key = self.active_key()?;
         if !key.is_empty() && !self.inbox.stores.contains_key(&key) {
             return Err(invalid_store());
-        }
-        Ok(())
-    }
-    pub(crate) fn ensure_store(&mut self, key: &str) -> Result<()> {
-        if !self.inbox.stores.contains_key(key) {
-            let raw: String = self.db.query_row(
-                "SELECT binding_json FROM accounts WHERE account_key=?",
-                [key],
-                |r| r.get(0),
-            )?;
-            let store = Store::open(&self.root, key, &parse(&raw)?, true, self.now())?;
-            self.inbox.stores.insert(key.to_owned(), store);
         }
         Ok(())
     }

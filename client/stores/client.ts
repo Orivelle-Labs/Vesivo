@@ -3,7 +3,7 @@ import { defineStore } from 'pinia';
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import type { Chat, ClientSnapshot, ErrorKind, MethodMap, ProductMethod, ProductReply } from '../../shared/ipc';
-import { STATE_EVENT, QUIT_UNCONFIRMED_EVENT } from '../../shared/ipc';
+import { STATE_EVENT, QUIT_UNCONFIRMED_EVENT, PAUSE_UNCONFIRMED_EVENT } from '../../shared/ipc';
 import { conversationQueue, type ConversationPanel, type ReplyEdit } from '../conversations';
 import { taskActivity } from '../agent';
 import { decodeCatalog, modelDisplayLabel, type ModelOption } from '../model-state';
@@ -63,6 +63,7 @@ export const useClientStore = defineStore('client', () => {
   let clock: ReturnType<typeof setInterval> | undefined;
   let unlisten: UnlistenFn | undefined;
   let unlistenQuit: UnlistenFn | undefined;
+  let unlistenPause: UnlistenFn | undefined;
   let refreshing: Promise<unknown> | undefined;
   const busy = computed(() => pending.value.length > 0);
   const selectedChats = computed(() => snapshot.value?.chats.filter(chat => chat.selectable && chat.selected) ?? []);
@@ -459,10 +460,30 @@ export const useClientStore = defineStore('client', () => {
     } catch {
       error.value = '无法接收本机退出反馈。';
     }
+    try {
+      unlistenPause = await listen<unknown>(PAUSE_UNCONFIRMED_EVENT, ({ payload }) => {
+        if (!payload || typeof payload !== 'object' || Array.isArray(payload) || Object.keys(payload).length !== 1
+          || !Object.hasOwn(payload, 'paused') || !('paused' in payload) || typeof payload.paused !== 'boolean') return;
+        error.value = payload.paused
+          ? '尚未确认全部停止，青雀可能仍在处理来信。请在概览中核对后重试。'
+          : '尚未确认继续活动。请在概览中核对后重试。';
+      }, { target: { kind: 'WebviewWindow', label: 'main' } });
+    } catch {
+      error.value = '无法接收菜单栏暂停反馈。';
+    }
     await refresh();
   }
 
-  function dispose() { rememberApiCatalog(null); clearTimeout(noticeTimer);if (recentTimer) clearInterval(recentTimer); initialized.value = false; unlisten?.(); unlisten = undefined; unlistenQuit?.(); unlistenQuit = undefined; if (clock) clearInterval(clock); }
+  function dispose() {
+    rememberApiCatalog(null);
+    clearTimeout(noticeTimer);
+    if (recentTimer) clearInterval(recentTimer);
+    initialized.value = false;
+    unlisten?.(); unlisten = undefined;
+    unlistenQuit?.(); unlistenQuit = undefined;
+    unlistenPause?.(); unlistenPause = undefined;
+    if (clock) clearInterval(clock);
+  }
   let noticeTimer: ReturnType<typeof setTimeout>|undefined;
   function notify(message: string) {
     clearTimeout(noticeTimer);notice.value = message;

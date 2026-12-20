@@ -367,7 +367,7 @@ impl Service {
         if result.is_err() && self.focus_rule(a, chat)?["ruleId"] == rule["ruleId"] {
             self.focus_transition(batch, "failed")?
         }
-        let changed = self.changed();
+        let changed = self.progress();
         self.focus_alert.set(None);
         changed
     }

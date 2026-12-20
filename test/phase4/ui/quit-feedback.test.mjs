@@ -7,7 +7,7 @@ import * as Vue from 'vue';
 import { renderToString } from 'vue/server-renderer';
 import { parse } from 'vue/compiler-sfc';
 import { mockIPC, clearMocks } from '@tauri-apps/api/mocks';
-import { QUIT_UNCONFIRMED_EVENT, STATE_EVENT } from '../../../shared/ipc.ts';
+import { QUIT_UNCONFIRMED_EVENT, STATE_EVENT, PAUSE_UNCONFIRMED_EVENT } from '../../../shared/ipc.ts';
 import { externalActionBlock, feishuReady, canRunAgent } from '../../../client/external-state.ts';
 
 const hook = registerHooks({ resolve(specifier, context, next) {
@@ -18,7 +18,7 @@ const { useClientStore } = await import('../../../client/stores/client.ts');
 hook.deregister();
 const message = '退出尚未确认。新活动已关闭，请稍后再次退出。';
 
-test('actual store accepts only static quit feedback for main, renders the existing banner, releases listeners and handles repeated menu quit feedback', async t => {
+test('actual store accepts only static pause and quit feedback for main, renders the existing banner, releases listeners and handles repeated menu quit feedback', async t => {
   const previousWindow = globalThis.window, registrations = new Map(), calls = [], unlistened = [];
   let sequence = 0, client;
   globalThis.window = { crypto: globalThis.crypto };
@@ -48,14 +48,28 @@ test('actual store accepts only static quit feedback for main, renders the exist
   const { descriptor, errors } = parse(readFileSync(new URL('../../../client/App.vue', import.meta.url), 'utf8'));
   assert.deepEqual(errors, []);
   const empty = { render: () => null };
-  const app = Vue.createSSRApp({ components: { Icon: empty, RouterLink: empty, RouterView: empty, ConversationAvatar: empty, ConversationManager: empty, AgentDialog: empty, ConnectionDialog: empty }, setup: () => ({ client, updates: { offered: false, version: 'test' }, goToUpdates: () => {}, conversations: false, collectionLabel: "全部暂停", routes: [], displayName: '合成本人', route: { name: 'settings', meta: { title: '设置' } } }), render: Vue.compile(descriptor.template.content) });
-  const html = await renderToString(app);
+  const app = () => Vue.createSSRApp({ components: { Icon: empty, RouterLink: empty, RouterView: empty, ConversationAvatar: empty, ConversationManager: empty, AgentDialog: empty, ConnectionDialog: empty }, setup: () => ({ client, updates: { offered: false, version: 'test' }, goToUpdates: () => {}, conversations: false, collectionLabel: "全部暂停", routes: [], displayName: '合成本人', route: { name: 'settings', meta: { title: '设置' } } }), render: Vue.compile(descriptor.template.content) });
+  const html = await renderToString(app());
   assert.match(html, /class="vs-error-banner" role="alert"/); assert.ok(html.includes(message));
   client.error = null; emitTo('main', { message }); assert.equal(client.error, message);
+  const pause = registrations.get(PAUSE_UNCONFIRMED_EVENT);
+  assert.deepEqual(pause.target, { kind: 'WebviewWindow', label: 'main' });
+  const pauseFeedback = payload => window.__TAURI_INTERNALS__.runCallback(pause.handler, {
+    event: PAUSE_UNCONFIRMED_EVENT, id: pause.id, payload
+  });
+  client.error = null;
+  for (const payload of [null, false, [], { message }, { paused: 1 }, { paused: true, detail: 'not public' }]) {
+    pauseFeedback(payload); assert.equal(client.error, null);
+  }
+  pauseFeedback({ paused: true });
+  assert.match(client.error, /尚未确认全部停止.*可能仍在处理来信/);
+  assert.ok((await renderToString(app())).includes(client.error));
+  pauseFeedback({ paused: false });
+  assert.match(client.error, /尚未确认继续活动/);
   assert.deepEqual(calls.map(call => call.method), ['snapshot']);
   assert.equal(JSON.stringify(client.snapshot), before); assert.equal(client.busy, false);
   client.dispose(); await new Promise(resolve => setImmediate(resolve));
-  assert.deepEqual(unlistened.sort(), [QUIT_UNCONFIRMED_EVENT, STATE_EVENT].sort());
+  assert.deepEqual(unlistened.sort(), [QUIT_UNCONFIRMED_EVENT, STATE_EVENT, PAUSE_UNCONFIRMED_EVENT].sort());
 });
 
 test('owned Feishu users can resume manual finite reading without a model while autonomous actions stay blocked', async t => {

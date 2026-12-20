@@ -159,10 +159,12 @@ impl Work {
             Node::from(&io(root.metadata())?),
             Node::from(&io(work.0.metadata())?),
         );
-        let mut owner = create(&work.0.join("scratch-owner.json"))?;
-        io(owner.write_all(&serde_json::to_vec(&stamp).map_err(|_| storage())?))?;
-        io(owner.sync_all())?;
-        sync(&work.0)?;
+        // Publish the stamp before creating any scratch copies. A crash
+        // during the write leaves an unclaimed directory with no database.
+        publish(
+            &work.0.join("scratch-owner.json"),
+            &serde_json::to_vec(&stamp).map_err(|_| storage())?,
+        )?;
         Ok(work)
     }
     // A kill before publishing the backup can leave private copies. Remove
@@ -182,8 +184,19 @@ impl Work {
         if db_file(&marker)?.is_none() {
             return Ok(());
         }
-        let stamp: (Node, Node) =
-            serde_json::from_slice(&read(&marker, 1024)?).map_err(|_| invalid())?;
+        let stamp: (Node, Node) = match serde_json::from_slice(&read(&marker, 1024)?) {
+            Ok(stamp) => stamp,
+            // Earlier builds could die halfway through this first write.
+            // Leave a lone incomplete stamp untouched. Never infer ownership
+            // of a directory containing other files from malformed metadata.
+            Err(e) if e.is_eof() => {
+                for child in io(fs::read_dir(path))? {
+                    valid(io(child)?.path() == marker)?;
+                }
+                return Ok(());
+            }
+            Err(_) => return Err(invalid()),
+        };
         valid(
             stamp
                 == (
@@ -241,8 +254,11 @@ impl Inputs {
     pub(super) fn inspect(data: &Path) -> NativeResult<Self> {
         directory(data, false)?;
         let owner = data.join("client.owner");
-        let mut traces = db_file(&owner)?.is_some();
+        db_file(&owner)?;
         let mut locks = vec![vesivo_core::Owner::reserve(owner).map_err(|_| busy())?];
+        // A successfully reclaimed reservation can be the sole remnant of
+        // a first launch interrupted before the journal was created.
+        let mut traces = false;
         let mut accounts = BTreeSet::new();
         let account_dir = data.join("accounts");
         if metadata(&account_dir)?.is_some() {
@@ -256,21 +272,36 @@ impl Inputs {
                 }
                 valid(account_id(&id))?;
                 directory(&entry.path(), false)?;
+                let lock = entry.path().join("messages.sqlite.lock");
                 let mut empty = true;
                 for child in io(fs::read_dir(entry.path()))? {
                     let child = io(child)?;
-                    if child.file_name() != ".DS_Store" {
-                        empty = false;
-                        break;
+                    let path = child.path();
+                    if child.file_name() == ".DS_Store" || path == lock {
+                        db_file(&path)?;
+                        continue;
                     }
-                    db_file(&child.path())?;
+                    let name = child.file_name();
+                    if let Some(id) = name.to_str().and_then(|s| s.strip_prefix(".vesivo-lock-"))
+                        && Uuid::parse_str(id).is_ok_and(|u| u.to_string() == id)
+                    {
+                        valid(
+                            db_file(&path)?
+                                .is_some_and(|m| m.mode() & 0o077 == 0 && m.len() <= 4096),
+                        )?;
+                        continue;
+                    }
+                    empty = false;
+                    break;
                 }
                 if empty {
-                    // Older thorough erases retained an empty account folder.
-                    traces = true;
+                    // Only reclaim a verifiably stale lock. The client
+                    // catalog still has to account for any missing database.
+                    if db_file(&lock)?.is_some() {
+                        drop(vesivo_core::Owner::reserve(lock).map_err(|_| busy())?);
+                    }
                     continue;
                 }
-                let lock = entry.path().join("messages.sqlite.lock");
                 db_file(&lock)?;
                 locks.push(vesivo_core::Owner::reserve(lock).map_err(|_| busy())?);
                 accounts.insert(id);

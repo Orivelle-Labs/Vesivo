@@ -7,6 +7,18 @@ static CONTRACT: LazyLock<V> = LazyLock::new(|| {
 pub fn internal_method(method: &str) -> bool {
     items(&CONTRACT["internal"]).iter().any(|m| m == method)
 }
+/// Only these directions restrict existing activity. Resuming, enabling or
+/// replacing a policy always requires an exact, fresh client revision.
+pub fn protective_control(method: &str, params: &V) -> bool {
+    match method {
+        "runtime.pause" | "reading.pause" => params["paused"] == true,
+        "agent.configure" => params["enabled"] == false,
+        "agent.takeover" => params["takenOver"] == true,
+        "tasks.control" => matches!(s(&params["action"]), "pause" | "cancel"),
+        "reading.revoke" | "agent.policy.revoke" => true,
+        _ => false,
+    }
+}
 fn read_only(method: &str) -> bool {
     items(&CONTRACT["readOnly"]).iter().any(|m| m == method)
 }

@@ -22,6 +22,9 @@ mod files;
 mod tests;
 
 const BRIDGE: &str = "1.1.0";
+// Development builds share an isolated profile across build numbers. This
+// sentinel is never a completed transition to the release channel.
+const DEVELOPMENT: &str = "0.0.0";
 const V5: [u64; 3] = [1, 2, 0];
 const KEY: &str = "takeover.v1";
 const JOURNAL: &str = "takeover.json";
@@ -50,6 +53,12 @@ fn busy() -> NativeError {
         "本机数据仍被占用，或无法确认锁的所有者。请完全退出其他 Vesivo 实例后重试。",
     )
 }
+fn separate_profiles() -> NativeError {
+    NativeError::new(
+        "unsupported",
+        "开发版和正式版不能共用本机数据。请使用各自的数据目录。",
+    )
+}
 fn valid(ok: bool) -> NativeResult<()> {
     if ok { Ok(()) } else { Err(invalid()) }
 }
@@ -70,7 +79,7 @@ fn sql<T>(v: rusqlite::Result<T>) -> NativeResult<T> {
 fn release(version: &str) -> NativeResult<&str> {
     let v = updates::version(version).map_err(|_| invalid())?;
     if v[0] == 0 && v[1] == 0 {
-        return Ok(BRIDGE);
+        return Ok(DEVELOPMENT);
     }
     valid(v >= [1, 1, 0])?;
     Ok(version)
@@ -117,13 +126,16 @@ impl Registration {
                 && !self.migration_id.is_nil()
                 && self.last_completed_version == self.target
                 && release(&self.target)? == self.target
+                && (self.target != DEVELOPMENT || self.from == "fresh")
                 && self.manifest_version == manifest(&self.target)?,
         )?;
         match self.from.as_str() {
             "fresh" => Ok(()),
             "legacy" => valid(self.manifest_version == 4),
             from => valid(
-                release(from)? == from && updates::version(from)? < updates::version(&self.target)?,
+                from != DEVELOPMENT
+                    && release(from)? == from
+                    && updates::version(from)? < updates::version(&self.target)?,
             ),
         }
     }
@@ -407,7 +419,7 @@ fn create_journal(
         files::copy_database(&saved, &files::database(&trial, key)?)?;
         before.insert(key.clone(), seal);
     }
-    catalog::trial(&trial)?;
+    catalog::trial_copy(&trial, data)?;
     let mut records = BTreeMap::new();
     for key in ["client", "native"]
         .into_iter()
@@ -455,8 +467,21 @@ pub(crate) struct Takeover {
 impl Takeover {
     pub(crate) fn begin(data: &Path, version: &str, tx: Option<Uuid>) -> NativeResult<Self> {
         let version = release(version)?;
+        if version == DEVELOPMENT && tx.is_some() {
+            return Err(separate_profiles());
+        }
         let mut inputs = files::Inputs::inspect(data)?;
         let mut log = Journal::read(data)?;
+        if let Some(j) = &log {
+            if (j.expected.target == DEVELOPMENT) != (version == DEVELOPMENT) {
+                return Err(separate_profiles());
+            }
+            // The bridge must finish or roll back its own journal. A later
+            // manually copied app cannot safely decide which step to resume.
+            if tx.is_none() && manifest(version)? == 5 && j.expected.target == BRIDGE {
+                return Err(NativeError::new("unsupported", updates::BRIDGE_REQUIRED));
+            }
+        }
         if tx.is_none()
             && log.as_ref().is_some_and(|j| {
                 j.tx.is_none() && j.phase == Phase::Restoring && j.expected.target == version
@@ -487,7 +512,7 @@ impl Takeover {
                 None
             } else {
                 let reg = Registration::read(&client)?;
-                catalog::verify_accounts(&client, &inputs.accounts)?;
+                catalog::verify_accounts(&client, &inputs.accounts, data)?;
                 reg
             }
         } else {
@@ -528,6 +553,14 @@ impl Takeover {
             }
         }
         let fresh = inputs.files.is_empty() && !inputs.traces && tx.is_none();
+        if !fresh
+            && (version == DEVELOPMENT)
+                != registration
+                    .as_ref()
+                    .is_some_and(|r| r.target == DEVELOPMENT)
+        {
+            return Err(separate_profiles());
+        }
         if !fresh && (!inputs.files.contains_key("client") || !inputs.files.contains_key("native"))
         {
             return Err(missing());
