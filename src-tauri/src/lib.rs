@@ -270,21 +270,15 @@ mod local_credential_check_tests {
             let rt = runtime();
             let gate = tokio::sync::Mutex::new(());
             let held = rt.block_on(gate.lock());
-            let check = store
-                .credential_check_fixture("queued", &fp, Duration::from_millis(120))
-                .unwrap();
+            let check = if cancel {
+                store.begin_credential_check("queued", &fp)
+            } else {
+                store.credential_check_fixture("queued", &fp, Duration::from_millis(120))
+            }
+            .unwrap();
             let audits = Arc::new(AtomicUsize::new(0));
             let called = audits.clone();
-            let canceller = if cancel {
-                let s = store.clone();
-                Some(std::thread::spawn(move || {
-                    std::thread::sleep(Duration::from_millis(20));
-                    s.cancel_credential_check("queued");
-                }))
-            } else {
-                None
-            };
-            let result = rt.block_on(run_local_credential_check(
+            let waiting = run_local_credential_check(
                 &check,
                 &gate,
                 || true,
@@ -292,7 +286,21 @@ mod local_credential_check_tests {
                     called.fetch_add(1, Ordering::SeqCst);
                     Ok(json!({"ok":true}))
                 },
-            ));
+            );
+            let result = rt.block_on(async {
+                if !cancel {
+                    return waiting.await;
+                }
+                // Poll the check against the held gate before cancelling it on
+                // the same task. A sleeping thread can lose the race to timeout.
+                let (reply, cancellation) = tokio::join!(
+                    biased;
+                    waiting,
+                    async { store.cancel_credential_check("queued") }
+                );
+                assert_eq!(cancellation["status"], "stopping");
+                reply
+            });
             assert_eq!(
                 result,
                 if cancel {
@@ -302,9 +310,6 @@ mod local_credential_check_tests {
                 }
             );
             drop(held);
-            if let Some(c) = canceller {
-                c.join().unwrap();
-            }
             assert_eq!(audits.load(Ordering::SeqCst), 0);
             assert_eq!(vault.0.load(Ordering::SeqCst), 0);
             drop(check);
