@@ -1,7 +1,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch, type ComputedRef } from 'vue';
-import type { AgentTask } from '../shared/agent';
+import type { AgentTask, ConversationTask } from '../shared/agent';
 import type { Chat, MessageView } from '../shared/ipc';
-import { handledConversations, handledTurn, type ConversationTask } from './conversations';
+import { handledConversations, handledTurn } from './conversations';
 import { useClientStore } from './stores/client';
 
 // Snapshot tasks prioritise live work and decisions. The paged list is in
@@ -14,6 +14,7 @@ export function useHandledHistory(active: ComputedRef<boolean>) {
   const rows = computed(() => {
     if (!archived.value.length) return client.queue.done;
     const current = new Set(client.snapshot?.agent.tasks.map(t => t.taskId));
+    for (const t of client.snapshot?.agent.extraDecisions ?? []) current.add(t.taskId);
     for (const a of client.pendingApprovals) current.add(a.taskId);
     const recent = client.queue.done.flatMap(r => r.records ?? []);
     return handledConversations([...recent, ...archived.value.filter(t => !current.has(t.taskId))]);

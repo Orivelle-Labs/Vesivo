@@ -1,5 +1,14 @@
 use super::*;
 
+fn pending_conversation(t: &V) -> bool {
+    (is_inbox(t) || s(&t["businessKey"]).starts_with("focus-reply:"))
+        && !yes(&t["bodyDeleted"])
+        && one_of(
+            &t["status"],
+            &["waiting_owner", "waiting_information", "failed", "unknown"],
+        )
+}
+
 fn due_time(t: &V) -> i64 {
     t["dueAtMs"]
         .as_i64()
@@ -107,19 +116,39 @@ impl Service {
             visible.sort_by_key(|t| {
                 if t["status"] == "running" {
                     0
-                } else if (is_inbox(t) || !t["focusDraft"].is_null())
-                    && !yes(&t["bodyDeleted"])
-                    && one_of(
-                        &t["status"],
-                        &["waiting_owner", "waiting_information", "failed", "unknown"],
-                    )
-                {
+                } else if pending_conversation(t) {
                     1
                 } else {
                     2
                 }
             });
         }
+        // Keep the cap on full tasks. Decisions beyond it need only the
+        // conversation context and edit version, never a tool payload.
+        let extra_decisions: Vec<_> = visible
+            .iter()
+            .skip(100)
+            .filter(|t| pending_conversation(t))
+            .map(|t| {
+                let mut row = selected(
+                    t,
+                    &[
+                        "taskId",
+                        "chatId",
+                        "businessKey",
+                        "source",
+                        "updatedAtMs",
+                        "informationVersion",
+                        "status",
+                        "reason",
+                        "incoming",
+                        "question",
+                    ],
+                );
+                row["hasPendingCalls"] = json!(!items(&t["pendingCalls"]).is_empty());
+                row
+            })
+            .collect();
         let mut tasks = visible.into_iter().take(100).cloned().collect::<Vec<_>>();
         for t in &mut tasks {
             self.count_missing(t, "task")?
@@ -183,11 +212,13 @@ impl Service {
         } else {
             "idle"
         };
-        Ok(
-            json!({"focus":self.focus_view(&policies)?,"replySettings":selected(&self.reply_settings(&account)?,&["scope","delivery"]),"learning":learning,"overview":overview,
+        let mut snapshot = json!({"focus":self.focus_view(&policies)?,"replySettings":selected(&self.reply_settings(&account)?,&["scope","delivery"]),"learning":learning,"overview":overview,
             "workCount":work.len(),"defaultPolicy":self.default_policy(&account)?,"enabled":enabled,"status":status,"modelFingerprint":self.model["fingerprint"],
-            "policies":policies,"tasks":tasks,"memories":memories,"approvals":approvals}),
-        )
+            "policies":policies,"tasks":tasks,"memories":memories,"approvals":approvals});
+        if !extra_decisions.is_empty() {
+            snapshot["extraDecisions"] = V::Array(extra_decisions);
+        }
+        Ok(snapshot)
     }
     pub(crate) fn agent_stop(&mut self) {
         self.agent.focus_due.set(None);

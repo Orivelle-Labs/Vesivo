@@ -69,7 +69,11 @@ export const useClientStore = defineStore('client', () => {
   const selectedChats = computed(() => snapshot.value?.chats.filter(chat => chat.selectable && chat.selected) ?? []);
   const pendingApprovals = computed(() => (snapshot.value?.agent?.approvals ?? []).filter(approval => approval.status === 'pending' && approval.expiresAtMs > now.value));
   const feishuReady = computed(() => external.feishuReady(snapshot.value));
-  const queue = computed(() => conversationQueue(snapshot.value?.agent?.tasks ?? [], pendingApprovals.value));
+  const queue = computed(() => {
+    const agent = snapshot.value?.agent;
+    const tasks = agent?.tasks ?? [];
+    return conversationQueue(agent?.extraDecisions ? [...tasks, ...agent.extraDecisions] : tasks, pendingApprovals.value);
+  });
   // Keep unsent edits in this session only, bound to an exact approval or decision.
   const replyEdits = ref<Record<string, ReplyEdit>>({});
   const decisionNotes = ref<Record<string, string>>({});

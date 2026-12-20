@@ -24,7 +24,10 @@ export type FocusItem = {
 export type FocusAction = 'seen'|'track'|'ignore'|'restore'|'useful'|'irrelevant'|'draft';
 export type FocusPage = { items:FocusItem[];more:boolean;days:string[] };
 export type FocusSource = {item:FocusItem;messages:{messageId:string;createTimeMs:number;sender:string;text:string;truncated:boolean}[]};
-export interface AgentSnapshot {focus?:{rules:FocusRule[];version:string;count:number};replySettings:ReplySettings;overview?:AgentOverview;learning?:LearningConfig;defaultPolicy?:Omit<AgentPolicy,'chatId'|'takenOver'|'usage'>|null;enabled:boolean;status:string;modelFingerprint:string|null;policies:AgentPolicy[];tasks:AgentTask[];memories:AgentMemory[];approvals:AgentApproval[]}
+export type ConversationTask = Pick<AgentTask, 'taskId' | 'chatId' | 'businessKey' | 'source' | 'updatedAtMs'
+  | 'informationVersion' | 'status' | 'reason' | 'incoming' | 'question' | 'pendingCalls' | 'pauseSource' | 'bodyDeleted'>
+  & {hasPendingCalls?:boolean; title?:string; steps?:TaskStep[]};
+export interface AgentSnapshot {focus?:{rules:FocusRule[];version:string;count:number};replySettings:ReplySettings;overview?:AgentOverview;learning?:LearningConfig;defaultPolicy?:Omit<AgentPolicy,'chatId'|'takenOver'|'usage'>|null;enabled:boolean;status:string;modelFingerprint:string|null;policies:AgentPolicy[];tasks:AgentTask[];extraDecisions?:ConversationTask[];memories:AgentMemory[];approvals:AgentApproval[]}
 export interface ModelToolCall {id:string;name:string;arguments:Record<string,unknown>}
 export interface ModelMessage {role:'system'|'user'|'assistant'|'tool';content:string|null;toolCalls?:ModelToolCall[];toolCallId?:string}
 export interface ModelTool {name:string;description:string;parameters:Record<string,unknown>}
