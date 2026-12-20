@@ -94,8 +94,7 @@ export async function main(args=process.argv.slice(2)) {
    const supplementHashes=Object.fromEntries(['Contents/Resources/THIRD-PARTY-NOTICES.txt','Contents/Resources/Vesivo-Guide.md'].map(path=>[path,hash(readFileSync(join(app,path)))]));sign(app,c.bundleIdentifier,join(ROOT,'src-tauri/entitlements/main.plist'));
    const inspectOptions={trustedManifest:trusted,expectedSourceCommit:sourceCommit,supplementHashes},checked=inspectApp(app,inspectOptions);must(checked.ok,checked.errors.join('; '));json(join(dir,'signed-app.json'),checked);
    const volume=join(dir,'volume');
-   const signatureText=`Vesivo ${c.version} build ${c.buildNumber}\nSelf-signed; not Apple-notarized.\nCertificate subject: ${signing.subject}\nCertificate SHA-256: ${signing.certificateSha256}\nSource commit: ${sourceCommit}\n`;
-   stageDmgVolume(volume,app,'self-signed',signatureText);
+   stageDmgVolume(volume,app);
    const dmgName=`Vesivo-${c.version}-build${c.buildNumber}-arm64-self-signed.dmg`,dmg=join(dir,dmgName);
    const volumeFileHashes=createDmg(volume,dmg,'self-signed',execute);
    sign(dmg,c.bundleIdentifier+'.dmg',null,false);const dmgProof=check(dmg,c.bundleIdentifier+'.dmg',{},false),dmgSha256=hash(readFileSync(dmg));execute('verify-dmg-container','/usr/bin/hdiutil',['verify',dmg]);

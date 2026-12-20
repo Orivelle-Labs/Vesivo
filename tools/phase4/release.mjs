@@ -166,7 +166,7 @@ export async function main(argv=process.argv.slice(2)) {
     } else if(command==='package') {
       must(state.status==='app_notarized_stapled'&&state.appSubmission?.stapled,'Stapled notarized app required before DMG packaging');appCheck();
       const volume=join(dir,'volume');
-      stageDmgVolume(volume,appPath(),'developer-id');
+      stageDmgVolume(volume,appPath());
       execute('validate-staged-app-ticket','/usr/bin/xcrun',['stapler','validate',join(volume,'Vesivo.app')]);
       const name=`Vesivo-${state.version}-build${state.buildNumber}-arm64.dmg`, dmg=join(dir,name);
       state.volumeFileHashes=createDmg(volume,dmg,'developer-id',execute);save();
