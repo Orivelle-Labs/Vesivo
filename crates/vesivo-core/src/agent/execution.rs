@@ -303,7 +303,7 @@ impl Service {
                     _ => safe_reason("unknown"),
                 });
                 self.save_task(t)?;
-                self.changed()?;
+                self.progress()?;
                 return Ok(true);
             }
         }

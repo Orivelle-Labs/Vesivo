@@ -14,7 +14,7 @@
 | 启动原生客户端 | 先指定下方的独立数据目录，再执行 `npm run tauri -- dev`。命令会启动前端服务 |
 | 验证变更 | 按[验证指南](../testing/validation.md)选择 Rust、界面、兼容性或安装测试 |
 
-**隔离开发数据。** [宿主](../../src-tauri/src/lib.rs)默认使用正式数据目录。[接管逻辑](../../src-tauri/src/takeover.rs)会将 `0.0.N` 工程版按 1.1.0 处理。启动前为每次演练指定独立的绝对路径，避免改变日常使用的数据库和升级登记。该变量只改变数据目录，涉及系统钥匙串或真实账号时另行隔离。
+**隔离开发数据。** [宿主](../../src-tauri/src/data_directory.rs)在 `~/Library/Application Support` 下分别使用 `Vesivo`、`Vesivo-Development` 和 `Vesivo-Engineering` 存放正式版、`0.0.N` 开发版和带版本号的工程样包数据。[接管逻辑](../../src-tauri/src/takeover.rs)拒绝开发版接管旧库，开发登记也不能用于正式升级。演练时用下列命令创建项目内临时目录，避免接触日常账号。真实登录和系统钥匙串另行验证。
 
 ```sh
 mkdir -p .local/tmp

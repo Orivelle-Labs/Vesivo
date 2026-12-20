@@ -296,16 +296,18 @@ impl Service {
             return fail("validation", "读取许可标识无效。");
         }
         self.require_identity()?;
-        self.stop();
         let id = s(&p["grantId"]);
         self.inbox_atomic(|service| {
-            service.agent_remove_inbox_policy(id)?;
-            service.db.execute(
-                "UPDATE grants SET decision='revoked' WHERE grant_id=? AND account_key=?",
+            if service.db.execute(
+                "UPDATE grants SET decision='revoked' WHERE grant_id=? AND account_key=? AND decision='allowed'",
                 params![id, service.active_key()?],
-            )?;
+            )? != 1 {
+                return fail("conflict", "收信授权已变化。");
+            }
+            service.agent_remove_inbox_policy(id)?;
             service.agent_sync_read_policies(None, false)
         })?;
+        self.stop();
         self.changed()?;
         self.agent_kick();
         Ok(())

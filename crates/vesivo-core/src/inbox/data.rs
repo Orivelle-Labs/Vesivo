@@ -294,11 +294,13 @@ impl Service {
             }
             self.changed()
         })();
-        self.maintenance = false;
+        // Keep writes blocked if an interrupted account operation still owns
+        // a recovery record. Its key and request must never be overwritten.
+        self.maintenance = result.is_err() && self.account_change_pending().unwrap_or(true);
         if result.is_err() && configuration {
             self.connection["identityState"] = json!("unverified");
             self.connection["independentStorageAccepted"] = json!(false);
-            let msg = "Vesivo 本地清理未完成，活动已暂停。请检查本地目录访问权限后再处理；不会重新生成密钥或自动登录。";
+            let msg = "Vesivo 本地清理未完成，活动已暂停。请检查本地目录访问权限并重新打开应用，再确认是否继续清理。不会重新生成密钥或自动登录。";
             self.connection["reason"] = json!(msg);
             self.changed()?;
             return fail("storage", msg);
@@ -321,33 +323,13 @@ impl Service {
             self.erase_owned_caches()?;
             // A request receipt and the migration registration survive a
             // thorough erase. A duplicate request cannot erase new data.
-            let stores = std::mem::take(&mut self.inbox.stores);
-            for (key, store) in stores {
-                let dir = store::account_directory(&self.root, &key, false)?;
-                drop(store);
-                for name in [
-                    "messages.sqlite",
-                    "messages.sqlite-wal",
-                    "messages.sqlite-shm",
-                ] {
-                    if let Err(e) = fs::remove_file(dir.join(name))
-                        && e.kind() != std::io::ErrorKind::NotFound
-                    {
-                        return Err(e.into());
-                    }
-                }
-                if let Err(e) = fs::remove_dir(&dir)
-                    && !matches!(
-                        e.kind(),
-                        std::io::ErrorKind::NotFound | std::io::ErrorKind::DirectoryNotEmpty
-                    )
-                {
-                    return Err(e.into());
-                }
-            }
-            self.db.execute_batch("DELETE FROM accounts;DELETE FROM grants;DELETE FROM usage;DELETE FROM runs;DELETE FROM discovered;DELETE FROM permissions;
-                DELETE FROM settings WHERE key IN ('powerEvents','legacySharedConnection','legacySharedConfigInstance','preparationArchives');
-                PRAGMA wal_checkpoint(TRUNCATE);VACUUM;PRAGMA wal_checkpoint(TRUNCATE);")?;
+            self.set("connection", &self.connection)?;
+            self.db.execute_batch("DELETE FROM grants;DELETE FROM usage;DELETE FROM runs;DELETE FROM discovered;DELETE FROM permissions;
+                DELETE FROM settings WHERE key IN ('powerEvents','legacySharedConnection','legacySharedConfigInstance','preparationArchives');")?;
+            self.erase_accounts()?;
+            self.db.execute_batch(
+                "PRAGMA wal_checkpoint(TRUNCATE);VACUUM;PRAGMA wal_checkpoint(TRUNCATE);",
+            )?;
             self.connection["reason"] = json!(
                 "本机消息、去重与执行账本已彻底清除。未来重新批准读取可能重新取得历史；未执行平台退出或撤权。"
             );

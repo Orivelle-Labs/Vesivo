@@ -44,6 +44,26 @@ test('notices are deterministic, retain source/checksum references, and write on
   assert.throws(() => writeNotices('../notices-outside-project.txt', f.options), /project-owned/);
 });
 
+test('application notices describe only the runtimes in the bundled resources', t => {
+  const f = fixture(t), base = '.local/Vesivo.app/Contents/Resources';
+  const out = base + '/THIRD-PARTY-NOTICES.txt';
+  const resource = (name, value = 'fixture') => f.put(base + '/resources/' + name, value);
+  for (const id of ['lark-cli', 'lucide']) resource('licenses/' + id + '-LICENSE');
+  resource('manifest.json', JSON.stringify({ schemaVersion: 5 }));
+  const v5 = writeNotices(out, f.options);
+  assert.match(v5.text, /The Lark CLI and Lucide notices/);
+  assert.doesNotMatch(v5.text, /Node\.js/);
+  resource('runtime/node');
+  assert.throws(() => writeNotices(out, f.options), /Unexpected Node/);
+  resource('manifest.json', JSON.stringify({ schemaVersion: 4 }));
+  assert.throws(() => writeNotices(out, f.options), /node-LICENSE/);
+  assert.equal(readFileSync(join(f.root, out), 'utf8'), v5.text);
+  resource('licenses/node-LICENSE');
+  const v4 = writeNotices(out, f.options);
+  assert.match(v4.text, /Node\.js, the Lark CLI, and Lucide/);
+  assert.equal(v4.licenseFiles, v5.licenseFiles);
+});
+
 test('a missing required license fails before replacing an existing output', t => {
   const f = fixture(t), output = '.local/THIRD-PARTY-NOTICES.txt';
   f.put(output, 'previous validated output'); rmSync(join(f.root, 'node_modules/fixture-package/LICENSE'));

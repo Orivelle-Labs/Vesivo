@@ -17,7 +17,8 @@ mod learning;
 mod request;
 mod service;
 mod storage;
-pub use request::internal_method;
+pub use inbox::reconcile_account_set;
+pub use request::{internal_method, protective_control};
 pub use storage::Owner;
 
 /// A login may wait for a browser for minutes. Dropping this single-use
@@ -33,6 +34,9 @@ pub trait Host: Send + Sync {
     }
     fn call(&self, kind: &str, params: V) -> Result<V>;
     fn emit(&self, event: V);
+    // A single revision published solely to record interrupted work. Never
+    // called for a permission, identity or configuration change.
+    fn interrupted_progress(&self, _previous_revision: u64) {}
     fn cancelled(&self) -> bool {
         false
     }

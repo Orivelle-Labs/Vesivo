@@ -20,7 +20,11 @@
 
 公开诊断只保留必要的静态错误类别和去标识信息。不要附上聊天、文档或模型正文、登录链接、验证码、密钥、数据库和私有回执。飞书低层工具的实际影响见 [CLI 运维](../phase1/runbook.md)。
 
+更新成功或完成回滚后，应用会清理与本次更新记录匹配的临时副本。若清理中断，再次打开同一版本可继续清理。没有对应记录的历史备份可能仍含消息正文，请妥善保管。不要仅凭文件名删除锁、数据库或备份。
+
 ## 旧版诊断工具
+
+当前工程包构建时，[模型运行时检查](../../tools/transition/model-runtime.mjs)核对实际编译输入和宿主程序，将结果写入工程回执的 `modelRuntime`。检查登录回调、授权范围、取消及保存时，使用 `cargo test --locked --offline -p vesivo --lib model_login::`。这些检查不需要启动 Codex CLI。
 
 [代码身份核对](../../tools/phase4/codex-code-identity.mjs)和[原生启动观测](../../tools/phase4/codex-observation-native/)服务于旧版 Codex 接入。这些历史工具不适用于当前工作区。诊断 API Key 和 ChatGPT 登录请使用上表。
 

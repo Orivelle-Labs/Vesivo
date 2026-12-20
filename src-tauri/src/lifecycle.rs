@@ -2,15 +2,20 @@ use crate::{
     HostState, Services, graceful_quit,
     protocol::{NativeError, NativeResult},
 };
-use serde_json::json;
+use serde_json::{Value, json};
 use std::sync::atomic::Ordering;
 use tauri::{
-    Manager,
+    Emitter, Manager,
     menu::{CheckMenuItem, Menu, MenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
 };
 
 pub struct PauseMenu(CheckMenuItem<tauri::Wry>);
+fn pause_confirmed(reply: &NativeResult<Value>, requested: bool) -> bool {
+    reply
+        .as_ref()
+        .is_ok_and(|r| r["ok"] == true && r["data"]["runtime"]["paused"] == requested)
+}
 pub fn set_tray_paused(app: &tauri::AppHandle, paused: bool) {
     if let Some(menu) = app.try_state::<PauseMenu>() {
         let _ = menu.0.set_checked(paused);
@@ -49,17 +54,27 @@ pub fn setup_tray(app: &tauri::AppHandle) -> tauri::Result<()> {
             "pause" => {
                 let state = app.state::<HostState>();
                 if let Some(s) = state.services.clone() {
+                    let app = app.clone();
+                    let paused = !s.paused.load(Ordering::SeqCst);
+                    let revision = s.worker.revision.load(Ordering::SeqCst);
+                    // A native check item toggles optimistically. Only show the
+                    // worker's last confirmed value while the request is pending.
+                    set_tray_paused(&app, !paused);
                     std::thread::spawn(move || {
-                        let paused = !s.paused.load(Ordering::SeqCst);
-                        if paused {
-                            s.model.cancel_all();
-                        }
-                        let revision = s.worker.revision.load(Ordering::SeqCst);
-                        let _ = s.worker.internal(
+                        let reply = s.worker.internal(
                             "runtime.pause",
                             json!({"paused":paused}),
                             Some(revision),
                         );
+                        if !pause_confirmed(&reply, paused) {
+                            set_tray_paused(&app, s.paused.load(Ordering::SeqCst));
+                            let _ = app.emit_to(
+                                "main",
+                                "vesivo://pause-unconfirmed",
+                                json!({"paused":paused}),
+                            );
+                            show_window(&app);
+                        }
                     });
                 }
             }
@@ -506,6 +521,24 @@ pub fn register_power_notifications(_: &Services) {}
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pause_requires_success_and_the_requested_state() {
+        for paused in [true, false] {
+            let good = Ok(json!({"ok":true,"data":{"runtime":{"paused":paused}}}));
+            assert!(pause_confirmed(&good, paused));
+            assert!(!pause_confirmed(&good, !paused));
+            assert!(!pause_confirmed(&Ok(json!({"ok":true})), paused));
+            assert!(!pause_confirmed(
+                &Ok(json!({"ok":false,"error":{"kind":"conflict"}})),
+                paused
+            ));
+            assert!(!pause_confirmed(
+                &Err(NativeError::new("process", "测试进程已退出。")),
+                paused
+            ));
+        }
+    }
 
     #[test]
     fn feishu_setup_and_login_do_not_share_a_window_or_finish_on_poll_start() {

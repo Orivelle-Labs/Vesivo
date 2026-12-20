@@ -585,9 +585,10 @@ impl Updates {
         valid(r.method == "update.install" && c.digest.is_some())?;
         let bytes = c.cached(&root, &key)?;
         let target = c.version.clone();
-        let staged = tauri::async_runtime::spawn_blocking(move || install::stage(bytes, &target))
-            .await
-            .map_err(|_| error(STORAGE))??;
+        let staged =
+            tauri::async_runtime::spawn_blocking(move || install::stage(root, bytes, &target))
+                .await
+                .map_err(|_| error(STORAGE))??;
         let state = app.state::<HostState>();
         let _activity = state.activity.try_write().map_err(|_| error(BUSY))?;
         let _gate = services.gate.try_lock().map_err(|_| error(BUSY))?;
@@ -616,7 +617,7 @@ impl Updates {
             .worker
             .stop()
             .and_then(|_| crate::lifecycle::close_all_isolated_auth(app))
-            .and_then(|_| staged.activate(&root, &services.data_dir));
+            .and_then(|_| staged.activate(&services.data_dir));
         if result.is_err() {
             state.quit.finish(false);
             return Err(error(

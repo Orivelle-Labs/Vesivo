@@ -9,6 +9,7 @@ import { ROOT, createManifest, hash, inventory, pinnedSelfSignedCertificate, rea
 import { assertSourceUnchanged, releaseBuildEnvironment } from '../phase4/release.mjs';
 import { installWorker, prepareWorker, workerPath } from '../phase4/rust-worker.mjs';
 import { writeNotices } from '../phase4/notices.mjs';
+import { checkModelRuntime } from './model-runtime.mjs';
 
 const [run, oldBundle] = process.argv.slice(2);
 assert.match(run, /^[a-z0-9-]{1,48}$/);
@@ -86,6 +87,7 @@ for (const [kind,version,schema] of [['T','1.1.0',4],['R','1.2.0',5]]) {
   assert.equal(plist.CFBundleShortVersionString,version);
   assert.equal(plist.CFBundleVersion,identity.buildNumber);
   const binary=readFileSync(join(app,'Contents/MacOS/vesivo'));
+  const modelRuntime=checkModelRuntime(readFileSync(join(env.CARGO_TARGET_DIR,'release/vesivo.d'),'utf8'),stage,binary);
   assert(binary.includes(readFileSync(manifest)) && binary.includes(Buffer.from(digest(helper))));
   assert(!binary.includes(Buffer.from(resolve(ROOT)))&&!binary.includes(Buffer.from('localhost:1428')));
   const tree=inventory(app);
@@ -94,7 +96,7 @@ for (const [kind,version,schema] of [['T','1.1.0',4],['R','1.2.0',5]]) {
   const archive=join(dir,'Vesivo.app.tar.gz');
   exec('/usr/bin/tar',['-czf',archive,'-C',dir,'Vesivo.app']);
   json(join(dir,'engineering.json'),{kind,version,build:identity.buildNumber,commit:identity.commit,provisional,resourceProtocol:schema,
-    releaseReady:false,distribution:'engineering-only',signing:'adhoc host + worker',pinnedResources:cfg.nestedCode.map(n=>n.path),
+    releaseReady:false,distribution:'engineering-only',signing:'adhoc host + worker',pinnedResources:cfg.nestedCode.map(n=>n.path),modelRuntime,
     updater:'manual',workerSha256:digest(join(app,workerPath)),archiveSha256:digest(archive),files:Object.fromEntries(tree.files)});
   console.log(kind,version,digest(archive));
 }

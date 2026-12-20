@@ -164,29 +164,17 @@ fn engineering_archives_real_workers_swap_recover_and_retry() {
     let restart_t = boot(&app, &data, "1.1.0", None, true);
     private_dir(&root).unwrap();
     for interrupted in [true, false] {
-        let mut tx = Transaction {
-            id: uuid::Uuid::new_v4(),
-            from: "1.1.0".into(),
-            to: "1.2.0".into(),
-            original: app.metadata().unwrap().ino(),
-            replacement: 0,
-        };
+        let staged = Staged::reserve(root.clone(), app.clone(), "1.1.0", "1.2.0").unwrap();
+        let tx = &staged.activation.tx;
         let sibling = tx.sibling(&app);
-        private_dir(&sibling).unwrap();
         let other = extract(&r, &sibling).unwrap();
         inspect(&other, &r_proof);
-        tx.replacement = other.metadata().unwrap().ino();
+        assert_eq!(tx.replacement, other.metadata().unwrap().ino());
         let backup_dir = tx.backup(&root);
-        private_dir(&backup_dir).unwrap();
         backup(&data, &backup_dir).unwrap();
-        let staged = Staged {
-            app: app.clone(),
-            tx,
-            armed: false,
-        };
         // Test the filesystem cutover directly, having asserted that both
         // archives are refused by the production signer above.
-        staged.record_and_swap(&root).unwrap();
+        staged.exchange().unwrap();
         let tx: Transaction =
             serde_json::from_slice(&fs::read(root.join(PENDING)).unwrap()).unwrap();
         let a = Activation {
@@ -224,6 +212,9 @@ fn engineering_archives_real_workers_swap_recover_and_retry() {
             fs::remove_dir(extra).unwrap();
             fs::write(app.join(worker::transition::HELPER), b"substituted").unwrap();
             assert!(read_bundle(&app, "1.2.0").is_err());
+        }
+        for path in [backup_dir, sibling, root.join(PENDING), root.join(CLEANUP)] {
+            assert!(!path.exists(), "unexpected residue: {path:?}");
         }
     }
     fs::remove_dir_all(dir).unwrap();

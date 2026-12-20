@@ -60,6 +60,9 @@ struct Mock {
     stale: AtomicBool,
     cancelled: AtomicBool,
     expire_parent: AtomicBool,
+    interrupt_parent: AtomicBool,
+    interrupted: Mutex<Vec<u64>>,
+    published: AtomicU64,
 }
 impl Host for Mock {
     fn now(&self) -> i64 {
@@ -79,10 +82,16 @@ impl Host for Mock {
     }
     fn emit(&self, event: V) {
         assert_eq!(event["event"], "state");
+        self.published
+            .store(event["snapshot"]["revision"].as_u64().unwrap(), SeqCst);
         self.events
             .lock()
             .unwrap()
             .push(event["snapshot"]["agent"]["focus"]["alert"].clone());
+    }
+    fn interrupted_progress(&self, before: u64) {
+        assert_eq!(self.published.load(SeqCst), before + 1);
+        self.interrupted.lock().unwrap().push(before);
     }
     fn call(&self, kind: &str, params: V) -> Result<V> {
         if kind == "model" {
@@ -137,6 +146,10 @@ impl Host for Mock {
                 json!({"items":self.incoming.lock().unwrap().iter().filter(|m|m["chatId"]==p["chatId"]).cloned().collect::<Vec<_>>(),"hasMore":false,"nextPageToken":null}),
             ),
             "getMessage" => {
+                if self.interrupt_parent.swap(false, SeqCst) {
+                    self.cancelled.store(true, SeqCst);
+                    return Err(safe_error("process"));
+                }
                 if let Some(parent) = self
                     .incoming
                     .lock()
@@ -407,6 +420,71 @@ fn no_automatic_send_before_explicit_rule_or_for_old_draft() {
         incoming(GROUP, "om_group", "not directly mentioned"),
     );
     assert_eq!(h.count(), 2);
+}
+#[test]
+fn revocation_checks_the_current_account_and_replays_only_the_same_receipt() {
+    let (_root, _h, mut v) = setup();
+    let grant = v.grants().unwrap()[0]["grantId"].clone();
+    v.db.execute(
+        "INSERT INTO grants SELECT 'other-grant',?,json_set(grant_json,'$.grantId','other-grant'),decision FROM grants WHERE grant_id=?",
+        params!["1".repeat(64), s(&grant)],
+    ).unwrap();
+    for id in ["other-grant", "missing"] {
+        let r = request(&mut v, "reading.revoke", json!({"grantId":id}));
+        assert_eq!(r["error"]["kind"], "conflict");
+        assert_eq!(v.grants().unwrap()[0]["decision"], "allowed");
+    }
+    let mut r = json!({"requestId":"revoke","method":"reading.revoke","params":{"grantId":grant},"expectedRevision":v.revision().unwrap()});
+    assert_eq!(v.handle(&r, false)["ok"], true);
+    assert_eq!(v.grants().unwrap()[0]["decision"], "revoked");
+    assert_eq!(v.handle(&r, false)["duplicate"], true);
+    r["params"]["grantId"] = json!("other-grant");
+    assert_eq!(v.handle(&r, false)["error"]["kind"], "conflict");
+    assert!(
+        v.db.exists(
+            "SELECT 1 FROM grants WHERE grant_id='other-grant' AND decision='allowed'",
+            []
+        )
+        .unwrap()
+    );
+}
+#[test]
+fn interrupted_parent_lookup_records_only_progress_and_keeps_the_real_revision_guard() {
+    let (_root, h, mut v) = setup();
+    call(&mut v, "runtime.startup", json!({}));
+    call(
+        &mut v,
+        "agent.replies",
+        json!({"scope":"direct","delivery":"auto"}),
+    );
+    h.interrupt_parent.store(true, SeqCst);
+    h.push(answer("请稍等。"));
+    h.feed(&mut v, incoming(PERSON, "om_auto", "请核对"));
+    assert_eq!(h.writes(), 0);
+    assert_eq!(first(&v)["status"], "waiting_owner");
+    let revision = v.revision().unwrap() as u64;
+    assert_eq!(*h.interrupted.lock().unwrap(), [revision - 1]);
+    h.cancelled.store(false, SeqCst);
+
+    // The core does not grant this exception to any incoming client command.
+    let mut r = json!({"method":"runtime.pause","params":{"paused":true},"requestId":"test-pause","expectedRevision":revision-1});
+    assert_eq!(v.handle(&r, false)["error"]["kind"], "conflict");
+    assert!(!v.paused);
+    r["expectedRevision"] = json!(revision);
+    assert_eq!(v.handle(&r, false)["data"]["runtime"]["paused"], true);
+    assert_eq!(v.handle(&r, false)["duplicate"], true);
+    r["params"]["paused"] = json!(false);
+    assert_eq!(v.handle(&r, false)["error"]["kind"], "conflict");
+    let mut next = incoming(PERSON, "om_next", "请再帮我看一下");
+    next["createTimeMs"] = json!(h.now() + 1);
+    h.incoming.lock().unwrap().push(next);
+    for _ in 0..4 {
+        h.advance(10_000);
+        v.tick().unwrap();
+    }
+    assert!(v.paused);
+    assert_eq!(h.count(), 1);
+    assert_eq!(h.writes(), 0);
 }
 #[test]
 fn unknown_or_accepted_write_restarts_without_second_dispatch() {
@@ -972,6 +1050,10 @@ fn cancelled_model_accepts_one_closed_local_diagnostic_and_never_resumes_executi
         let (_dir, h, mut v) = setup();
         h.push(json!({"cancel":true}));
         h.feed(&mut v, incoming(PERSON, "om_cancel", "核验调用状态。"));
+        assert_eq!(
+            *h.interrupted.lock().unwrap(),
+            [v.revision().unwrap() as u64 - 1]
+        );
         h.cancelled.store(false, SeqCst);
         let before = first(&v);
         assert_eq!(before["status"], "paused");

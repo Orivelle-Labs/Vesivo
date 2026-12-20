@@ -20,7 +20,7 @@
 | --- | --- | --- | --- |
 | 协议 | `contracts.js`<br>`client/schema.mjs` | `crates/vesivo-core/src/lib.rs`<br>`crates/vesivo-core/src/request.rs`<br>`crates/vesivo-core/src/contract.json` | `regression::` |
 | 进程 | `client/worker.mjs`<br>`client/native-credentials.mjs`<br>`client/native-model.mjs` | `crates/vesivo-worker/src/main.rs`<br>`src-tauri/src/worker.rs`<br>`src-tauri/src/external_runtime.rs` | `worker::tests`<br>`transition_tests` |
-| 存储 | `client/database.mjs`<br>`state/store.js`<br>`agent/database.mjs` | `crates/vesivo-core/src/storage.rs`<br>`crates/vesivo-core/src/inbox/store.rs`<br>`crates/vesivo-core/src/agent/storage.rs`<br>`src-tauri/src/takeover.rs` | `takeover::tests`<br>`regression::` |
+| 存储 | `client/database.mjs`<br>`state/store.js`<br>`agent/database.mjs` | `crates/vesivo-core/src/storage.rs`<br>`crates/vesivo-core/src/inbox/store.rs`<br>`crates/vesivo-core/src/inbox/accounts.rs`<br>`crates/vesivo-core/src/agent/storage.rs`<br>`src-tauri/src/data_directory.rs`<br>`src-tauri/src/takeover.rs`<br>`src-tauri/src/update_cleanup.rs` | `takeover::tests`<br>`regression::`<br>`storage::owner_tests`<br>`inbox::tests::accounts`<br>`updates::install::cleanup::tests` |
 | CLI | `cli/adapter.js`<br>`cli/agent-adapter.mjs` | `crates/vesivo-worker/src/adapter.rs`<br>`crates/vesivo-worker/src/adapter/build.rs`<br>`crates/vesivo-worker/src/adapter/parse.rs` | `adapter::tests` |
 | 连接 | `client/connection.mjs`<br>`client/provisioning.mjs` | `crates/vesivo-core/src/feishu/connection.rs`<br>`crates/vesivo-core/src/feishu/preparation.rs` | `feishu::tests` |
 | 客户端 | `client/service.mjs` | `crates/vesivo-core/src/service.rs`<br>`crates/vesivo-core/src/request.rs`<br>`crates/vesivo-core/src/inbox/chats.rs`<br>`crates/vesivo-core/src/inbox/grants.rs`<br>`crates/vesivo-core/src/inbox/data.rs` | `regression::`<br>`inbox::tests` |
@@ -106,7 +106,7 @@
 | --- | --- | --- |
 | API 与路由 | `model.save`、`model.saveChatGPT`、`model.delete`、`model.test`、`model.list` | `model::tests`、`agent_model::tests`、`worker::model_tests` |
 | 本机凭据核对 | `model.credential.check`、`model.credential.cancel` | `agent_model::local_credential_check_tests`、`worker::tests` |
-| 登录 | `model.login.start`、`model.login.status`、`model.login.open`、`model.login.cancel` | `model_login::tests`、`codex::`、`lifecycle::tests` |
+| 登录 | `model.login.start`、`model.login.status`、`model.login.open`、`model.login.cancel` | `model_login::tests`、`lifecycle::tests` |
 | 更新 | `update.check`、`update.download`、`update.cancel`、`update.install` | `updates::tests`、`updates::install::`、`takeover::tests` |
 
 跳版拦截发生在业务启动前。单独的 `vesivo_transition` 只允许打开固定过渡版说明或退出。窗口、状态栏、电源和群关注通知分别由 `lifecycle::tests` 和 `focus_notification::tests` 检查。手动覆盖与界面检查见[工程演练](rust-transition.md)。
@@ -128,7 +128,7 @@
 | `test/github/release.test.mjs` | updates::tests + 保留发布预演 |
 | `test/phase2/acceptance-report.test.mjs` | 保留封包与验收检查 |
 | `test/phase2/bundle-integrity.test.mjs` | 保留封包与验收检查 |
-| `test/phase2/client-database.test.mjs` | takeover::tests, regression:: |
+| `test/phase2/client-database.test.mjs` | takeover::tests, regression::, storage::owner_tests, inbox::tests::accounts, updates::install::cleanup::tests |
 | `test/phase2/client-service.test.mjs` | regression::, inbox::tests |
 | `test/phase2/connection-output.test.mjs` | feishu::tests |
 | `test/phase2/provisioning.test.mjs` | feishu::tests |
@@ -171,9 +171,9 @@
 | `test/phase4/backend/preparation-archive.test.mjs` | feishu::tests |
 | `test/phase4/backend/production-local-tool-preparation.test.mjs` | feishu::tests |
 | `test/phase4/backend/saved-config-reauthorization.test.mjs` | feishu::tests |
-| `test/phase4/backend/startup-integrity.test.mjs` | takeover::tests, regression:: |
-| `test/phase4/backend/upgrade-and-onboarding.test.mjs` | takeover::tests, regression:: |
-| `test/phase4/backend/upgrade-fixture.test.mjs` | takeover::tests, regression:: |
+| `test/phase4/backend/startup-integrity.test.mjs` | takeover::tests, regression::, storage::owner_tests, inbox::tests::accounts, updates::install::cleanup::tests |
+| `test/phase4/backend/upgrade-and-onboarding.test.mjs` | takeover::tests, regression::, storage::owner_tests, inbox::tests::accounts, updates::install::cleanup::tests |
+| `test/phase4/backend/upgrade-fixture.test.mjs` | takeover::tests, regression::, storage::owner_tests, inbox::tests::accounts, updates::install::cleanup::tests |
 | `test/phase4/codex-code-identity.test.mjs` | 原生模型与原有诊断套件 |
 | `test/phase4/codex-observation-events.test.mjs` | 原生模型与原有诊断套件 |
 | `test/phase4/codex-observation-query.test.mjs` | 原生模型与原有诊断套件 |

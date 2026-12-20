@@ -141,6 +141,7 @@ fn call(service: &mut Service, method: &str, p: V) -> V {
     assert_eq!(r["ok"], true, "{method}: {}", r["error"]);
     r["data"].clone()
 }
+mod accounts;
 fn connected(root: &Scratch, host: &Arc<Mock>) -> Service {
     let path = root.0.join("external/v1/feishu/config");
     fs::DirBuilder::new()

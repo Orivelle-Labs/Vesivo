@@ -1566,6 +1566,11 @@ impl Worker {
             return Err(e);
         }
         bytes.push(b'\n');
+        // Queue protective controls before cancelling inference. A resulting
+        // model callback uses the same stdin lock and must arrive after the
+        // command that cancelled it, including requests from the menu bar.
+        let cancel_model = vesivo_core::protective_control(&request.method, &request.params)
+            && request.expected_revision == Some(self.revision.load(Ordering::SeqCst));
         let write = self
             .stdin
             .lock()
@@ -1581,6 +1586,15 @@ impl Worker {
                 .unwrap_or_else(|e| e.into_inner())
                 .remove(&id);
             return Err(NativeError::new("process", "无法向本机运行组件提交操作。"));
+        }
+        if cancel_model {
+            if request.method == "reading.pause" {
+                // Pausing collection leaves independent login and credential
+                // checks alone, just like a worker-side model_cancel.
+                self.model.cancel_production();
+            } else {
+                self.model.cancel_all();
+            }
         }
         let result = rx.recv_timeout(Duration::from_secs(125)).map_err(|_| {
             NativeError::new(

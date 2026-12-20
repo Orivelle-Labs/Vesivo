@@ -1,5 +1,6 @@
 mod agent_model;
 mod auth_navigation;
+mod data_directory;
 mod model_login;
 mod responses;
 // The old CLI implementation is kept solely for offline regression fixtures.
@@ -503,11 +504,7 @@ async fn vesivo_call(
         "agent.policy.inherit",
         "reading.inbox",
         "reading.grant",
-        "reading.revoke",
         "chats.update",
-        "agent.policy.revoke",
-        "agent.takeover",
-        "tasks.control",
         "connection.disconnect",
         "connection.cancel",
         "connection.confirmIdentity",
@@ -517,8 +514,6 @@ async fn vesivo_call(
         "data.eraseAll",
     ]
     .contains(&request.method.as_str())
-        || request.method == "runtime.pause" && request.params["paused"] == true
-        || request.method == "agent.configure" && request.params["enabled"] == false
     {
         s.model.cancel_all();
     }
@@ -971,37 +966,18 @@ pub(crate) fn graceful_quit(app: tauri::AppHandle) {
     });
 }
 fn data_directory(app: &tauri::AppHandle) -> NativeResult<PathBuf> {
-    let dir = if let Some(v) = std::env::var_os("VESIVO_DATA_DIR") {
-        let p = PathBuf::from(v);
-        if !p.is_absolute() {
-            return Err(NativeError::new(
-                "validation",
-                "本机数据目录必须是绝对路径。",
-            ));
-        }
-        p
-    } else {
-        app.path()
-            .home_dir()
-            .map_err(|_| NativeError::new("storage", "无法定位本机用户目录。"))?
-            .join("Library/Application Support/Vesivo")
-    };
-    if std::fs::symlink_metadata(&dir).is_ok_and(|m| m.file_type().is_symlink()) {
-        return Err(NativeError::new(
-            "storage",
-            "本机数据目录不能使用符号链接。",
-        ));
-    }
-    std::fs::create_dir_all(&dir)
-        .map_err(|_| NativeError::new("storage", "无法创建 Vesivo 本机数据目录。"))?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700))
-            .map_err(|_| NativeError::new("storage", "无法保护本机数据目录。"))?;
-    }
-    std::fs::canonicalize(dir)
-        .map_err(|_| NativeError::new("storage", "无法定位 Vesivo 本机数据目录。"))
+    let home = app
+        .path()
+        .home_dir()
+        .map_err(|_| NativeError::new("storage", "无法定位本机用户目录。"))?;
+    let config: Value = serde_json::from_str(include_str!("../../config/release.json"))
+        .map_err(|_| NativeError::new("validation", "无法核对当前构建类型。"))?;
+    data_directory::open(
+        &home,
+        std::env::var_os("VESIVO_DATA_DIR").map(PathBuf::from),
+        env!("CARGO_PKG_VERSION"),
+        config["distribution"] == "engineering-only",
+    )
 }
 fn setup_services(app: &tauri::AppHandle, data_dir: PathBuf) -> NativeResult<Services> {
     let resources = app

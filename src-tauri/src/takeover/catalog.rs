@@ -369,7 +369,11 @@ fn bound(raw: &str) -> NativeResult<String> {
     let b: Value = serde_json::from_str(raw).map_err(|_| invalid())?;
     vesivo_core::binding_key(&b).map_err(|_| invalid())
 }
-pub(super) fn verify_accounts(db: &Connection, accounts: &BTreeSet<String>) -> NativeResult<()> {
+pub(super) fn verify_accounts(
+    db: &Connection,
+    accounts: &BTreeSet<String>,
+    data: &Path,
+) -> NativeResult<()> {
     let mut stmt = sql(db.prepare("SELECT account_key,binding_json FROM accounts"))?;
     let mut rows = sql(stmt.query([]))?;
     let mut known = BTreeSet::new();
@@ -377,6 +381,9 @@ pub(super) fn verify_accounts(db: &Connection, accounts: &BTreeSet<String>) -> N
         let key: String = sql(row.get(0))?;
         valid(bound(&sql(row.get::<_, String>(1))?)? == key && known.insert(key))?;
     }
+    // Only the exact, receipted account operation may explain a difference.
+    // The preflight compares paths and keys without opening any live database.
+    vesivo_core::reconcile_account_set(db, data, &mut known).map_err(|_| invalid())?;
     if !known.is_subset(accounts) {
         return Err(missing());
     }
@@ -571,11 +578,20 @@ impl vesivo_core::Host for Offline {
         Err(vesivo_core::safe_error("permission"))
     }
 }
+#[cfg(test)]
 pub(super) fn trial(root: &Path) -> NativeResult<()> {
+    trial_copy(root, root)
+}
+pub(super) fn trial_copy(root: &Path, source: &Path) -> NativeResult<()> {
     let model =
         crate::model::ModelStore::open_with_vault(&root.join("native.sqlite"), Arc::new(Offline))?;
     let metadata = model.internal_metadata()?;
-    let mut service = vesivo_core::Service::open(root, Arc::new(Offline)).map_err(|_| invalid())?;
+    let mut service = if root == source {
+        vesivo_core::Service::open(root, Arc::new(Offline))
+    } else {
+        vesivo_core::Service::open_migration_trial(root, source, Arc::new(Offline))
+    }
+    .map_err(|_| invalid())?;
     // Match Worker::sync_model_metadata. The host cache starts as null.
     // Publishing a configured model bumps the local revision while external
     // work is still gated. Never execute runtime.startup on a trial copy.

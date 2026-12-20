@@ -102,3 +102,5 @@ export type ProductReply = {requestId:string;revision:number;ok:true;data:unknow
 export const STATE_EVENT = 'vesivo://state';
 /** Static native-only exit feedback; no task, URL, credential or provider error. */
 export const QUIT_UNCONFIRMED_EVENT = 'vesivo://quit-unconfirmed';
+/** Main window only. The boolean denotes the requested state, never success. */
+export const PAUSE_UNCONFIRMED_EVENT = 'vesivo://pause-unconfirmed';

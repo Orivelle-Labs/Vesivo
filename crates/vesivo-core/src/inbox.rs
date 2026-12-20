@@ -6,6 +6,7 @@ use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
 
+mod accounts;
 mod chats;
 mod data;
 mod grants;
@@ -14,6 +15,7 @@ mod poll;
 mod send;
 mod store;
 
+pub use accounts::reconcile_account_set;
 pub(crate) use grants::{continuous_inbox, has_read_window, read_deadline};
 use monitor::Monitor;
 use store::Store;

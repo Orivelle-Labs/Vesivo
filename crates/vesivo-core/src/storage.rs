@@ -23,6 +23,33 @@ fn conflict() -> Error {
 fn node(m: &fs::Metadata) -> (u64, u64) {
     (m.dev(), m.ino())
 }
+
+/// Publish a fully written inode with the same exclusion guarantee as O_EXCL.
+/// A hard link followed by unlink would leave two links after a crash, which
+/// must be rejected by the lock validator.
+pub(crate) fn publish_new(from: &Path, to: &Path) -> std::io::Result<()> {
+    use std::{ffi::CString, io, os::unix::ffi::OsStrExt};
+    let from = CString::new(from.as_os_str().as_bytes())?;
+    let to = CString::new(to.as_os_str().as_bytes())?;
+    // SAFETY: both paths are NUL-terminated and live until the call returns.
+    #[cfg(target_vendor = "apple")]
+    let result = unsafe { libc::renamex_np(from.as_ptr(), to.as_ptr(), libc::RENAME_EXCL) };
+    #[cfg(target_os = "linux")]
+    let result = unsafe {
+        libc::renameat2(
+            libc::AT_FDCWD,
+            from.as_ptr(),
+            libc::AT_FDCWD,
+            to.as_ptr(),
+            libc::RENAME_NOREPLACE,
+        )
+    };
+    if result == 0 {
+        Ok(())
+    } else {
+        Err(io::Error::last_os_error())
+    }
+}
 impl Owner {
     pub fn acquire(path: PathBuf) -> Result<Self> {
         Self::claim(path, false)
@@ -52,12 +79,13 @@ impl Owner {
         }
         Ok((file, serde_json::from_slice(&raw)?))
     }
-    fn write(
-        path: PathBuf,
-        mut f: fs::File,
-        reserve: bool,
-        previous: Option<&str>,
-    ) -> Result<Self> {
+    fn stage(destination: &Path, reserve: bool, previous: Option<&str>) -> Result<Self> {
+        let path = destination.with_file_name(format!(".vesivo-lock-{}", uuid::Uuid::new_v4()));
+        let mut f = fs::OpenOptions::new()
+            .create_new(true)
+            .write(true)
+            .mode(0o600)
+            .open(&path)?;
         let token = uuid::Uuid::new_v4().to_string();
         let node = node(&f.metadata()?);
         let mut body = json!({"pid":std::process::id(),"token":token});
@@ -79,17 +107,17 @@ impl Owner {
         Ok(Self { path, token, node })
     }
     fn claim(path: PathBuf, reserve: bool) -> Result<Self> {
-        let create = |p: &Path| {
-            fs::OpenOptions::new()
-                .create_new(true)
-                .write(true)
-                .mode(0o600)
-                .open(p)
-        };
-        match create(&path) {
-            Ok(file) => return Self::write(path, file, reserve, None),
-            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
-            Err(e) => return Err(e.into()),
+        if matches!(fs::symlink_metadata(&path), Err(e) if e.kind() == std::io::ErrorKind::NotFound)
+        {
+            let mut new = Self::stage(&path, reserve, None)?;
+            match publish_new(&new.path, &path) {
+                Ok(()) => {
+                    new.path = path;
+                    return Ok(new);
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => return Err(conflict()),
+                Err(e) => return Err(e.into()),
+            }
         }
         let (old, body) = Self::existing(&path)?;
         let pid = i32::try_from(n(&body["pid"]))
@@ -113,9 +141,7 @@ impl Owner {
         {
             return Err(conflict());
         }
-        let tmp = path.with_file_name(format!(".vesivo-lock-{}", uuid::Uuid::new_v4()));
-        let file = create(&tmp)?;
-        let mut new = Self::write(tmp, file, reserve, transfer.then_some(token))?;
+        let mut new = Self::stage(&path, reserve, transfer.then_some(token))?;
         // Other claimants lock the old inode too. Never replace a new
         // claimant or follow a link after a stale-owner check.
         if node(&meta) != node(&fs::symlink_metadata(&path)?)
@@ -158,8 +184,70 @@ impl Drop for Owner {
         }
     }
 }
+
+#[cfg(test)]
+mod owner_tests {
+    use super::*;
+
+    #[test]
+    fn both_lock_names_are_published_complete_and_never_replace_a_racing_writer() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../.local/owner-tests")
+            .join(uuid::Uuid::new_v4().to_string());
+        fs::create_dir_all(&root).unwrap();
+        for name in ["client.owner", "messages.sqlite.lock"] {
+            let path = root.join(name);
+            let candidate = Owner::stage(&path, true, None).unwrap();
+            let staging = candidate.path.clone();
+            assert!(!path.exists());
+            let (_, record) = Owner::existing(&staging).unwrap();
+            assert_eq!(record["handoff"], json!(candidate.node));
+            assert_eq!(record["token"], candidate.token);
+            let winner = Owner::reserve(path.clone()).unwrap();
+            assert_eq!(
+                publish_new(&staging, &path).unwrap_err().kind(),
+                std::io::ErrorKind::AlreadyExists
+            );
+            drop(candidate);
+            assert!(!staging.exists());
+            assert_eq!(Owner::existing(&path).unwrap().1["token"], winner.token);
+            drop(winner);
+            assert!(!path.exists());
+            // An orphaned, incomplete private write cannot be mistaken for
+            // a final lock, even when two claimants race on the next boot.
+            fs::write(&staging, b"{").unwrap();
+            let live = Owner::acquire(path.clone()).unwrap();
+            assert!(Owner::reserve(path.clone()).is_err());
+            drop(live);
+            assert_eq!(fs::read(&staging).unwrap(), b"{");
+        }
+        fs::remove_dir_all(root).unwrap();
+    }
+}
 impl Service {
     pub fn open(root: &Path, host: Arc<dyn Host>) -> Result<Self> {
+        Self::open_at(root, root, host)
+    }
+    /// Native preflight alone constructs this private SQLite copy. Account
+    /// journal inode checks must still use the original, locked data path.
+    pub fn open_migration_trial(root: &Path, source: &Path, host: Arc<dyn Host>) -> Result<Self> {
+        let scratch = root.parent().ok_or_else(|| safe_error("storage"))?;
+        if scratch.parent() != Some(source.join("updates").as_path())
+            || !scratch
+                .file_name()
+                .and_then(|s| s.to_str())
+                .and_then(|s| s.strip_prefix(".takeover-check-"))
+                .is_some_and(|s| uuid::Uuid::parse_str(s).is_ok_and(|id| id.to_string() == s))
+            || root != scratch.join("trial")
+            || root.canonicalize()? != root
+            || fs::symlink_metadata(root)?.mode() & 0o077 != 0
+            || fs::symlink_metadata(scratch)?.mode() & 0o077 != 0
+        {
+            return Err(safe_error("storage"));
+        }
+        Self::open_at(root, source, host)
+    }
+    fn open_at(root: &Path, source: &Path, host: Arc<dyn Host>) -> Result<Self> {
         if !root.is_absolute() {
             return Err(safe_error("storage"));
         }
@@ -227,7 +315,7 @@ impl Service {
         x.agent_init()?;
         x.learning_init()?;
         x.focus_init()?;
-        x.inbox_init()?;
+        x.inbox_init(source)?;
         if x.migrating_profile {
             x.revoke_all(None)?;
             x.agent_clear(false)?;

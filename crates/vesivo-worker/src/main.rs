@@ -98,6 +98,14 @@ struct Channel {
     active: AtomicU64,
     busy: AtomicBool,
     revision: AtomicU64,
+    interruption: Mutex<Option<Interruption>>,
+}
+// Owned by the first stop request that actually interrupts the active work.
+// Later commands have no claim on its progress, even with the same revision.
+struct Interruption {
+    generation: u64,
+    request_id: String,
+    revision: u64,
 }
 fn owned(root: &Path, cli: &Path) -> bool {
     let base = root.join("external/v1/worker");
@@ -174,6 +182,16 @@ impl Host for Channel {
             self.revision.fetch_max(r, Ordering::AcqRel);
         }
         send(&event)
+    }
+    fn interrupted_progress(&self, previous_revision: u64) {
+        let mut slot = self.interruption.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(ticket) = slot.as_mut()
+            && ticket.generation == self.active.load(Ordering::Acquire) + 1
+            && ticket.revision == previous_revision
+            && self.revision.load(Ordering::Acquire) == previous_revision + 1
+        {
+            ticket.revision += 1;
+        }
     }
     fn profile_ready(&self) -> bool {
         owned(&self.root, &self.cli)
@@ -264,6 +282,54 @@ impl Host for Channel {
     }
 }
 impl Channel {
+    fn new(root: PathBuf, cli: PathBuf) -> Self {
+        Self {
+            root,
+            cli,
+            callbacks: Default::default(),
+            generation: 0.into(),
+            active: 0.into(),
+            busy: false.into(),
+            revision: 0.into(),
+            interruption: Default::default(),
+        }
+    }
+    fn enqueue_generation(&self, request: &V) -> u64 {
+        let current = self.generation.load(Ordering::Acquire);
+        if !cancels(request) {
+            return current;
+        }
+        if protective(request) {
+            let mut slot = self.interruption.lock().unwrap_or_else(|e| e.into_inner());
+            let revision = self.revision.load(Ordering::Acquire);
+            if request["expectedRevision"] != revision || !stable_id(&request["requestId"]) {
+                // The coordinator still owns validation and duplicate receipts.
+                // An already outdated stop must not interrupt unrelated work.
+                return current;
+            }
+            if self.active.load(Ordering::Acquire) == current && self.busy.load(Ordering::Acquire) {
+                *slot = Some(Interruption {
+                    generation: current + 1,
+                    request_id: s(&request["requestId"]).to_owned(),
+                    revision,
+                });
+            }
+        }
+        self.generation.fetch_add(1, Ordering::AcqRel) + 1
+    }
+    fn activate(&self, request: &mut V, generation: u64) {
+        let mut slot = self.interruption.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(ticket) = slot.take_if(|t| t.generation == generation)
+            && ticket.request_id == s(&request["requestId"])
+            && protective(request)
+        {
+            // The reader enqueues exactly one cancelling command per generation.
+            // Only contiguous, explicitly marked progress can advance its CAS.
+            // A real change anywhere in the chain still fails in Service::handle.
+            request["expectedRevision"] = json!(ticket.revision);
+        }
+        self.active.store(generation, Ordering::Release);
+    }
     fn wait_for(
         &self,
         envelope: &'static str,
@@ -313,21 +379,24 @@ impl Channel {
         )
     }
 }
+fn protective(v: &V) -> bool {
+    vesivo_core::protective_control(s(&v["method"]), &v["params"])
+}
 fn cancels(v: &V) -> bool {
-    match s(&v["method"]) {
-        "runtime.pause" | "reading.pause" => v["params"]["paused"] == true,
-        "agent.configure" => v["params"]["enabled"] == false,
-        "tasks.control" => matches!(s(&v["params"]["action"]), "pause" | "cancel"),
-        m => matches!(
-            m,
+    if v["method"] == "agent.takeover" {
+        // Giving work back does not interrupt another conversation. Keep the
+        // barrier on an ambiguous direction without granting a revision handoff.
+        return v["params"]["takenOver"] != false;
+    }
+    protective(v)
+        || matches!(
+            s(&v["method"]),
             "runtime.shutdown"
                 | "runtime.sleep"
                 | "native.modelChanged"
                 | "connection.cancel"
                 | "connection.disconnect"
                 | "connection.archivePreparation"
-                | "agent.takeover"
-                | "agent.policy.revoke"
                 | "agent.policy.save"
                 | "agent.policy.inherit"
                 | "agent.replies"
@@ -336,12 +405,10 @@ fn cancels(v: &V) -> bool {
                 | "agent.focusManage"
                 | "agent.focusSave"
                 | "chats.update"
-                | "reading.revoke"
                 | "data.eraseAll"
                 | "data.clearConfiguration"
                 | "data.deleteBodies"
-        ),
-    }
+        )
 }
 enum Event {
     Request(V, u64),
@@ -383,11 +450,7 @@ fn reader(host: Arc<Channel>, tx: SyncSender<Event>) {
             host.reject(&v["requestId"], "conflict");
             continue;
         }
-        let generation = if cancels(&v) {
-            host.generation.fetch_add(1, Ordering::AcqRel) + 1
-        } else {
-            host.generation.load(Ordering::Acquire)
-        };
+        let generation = host.enqueue_generation(&v);
         if tx.try_send(Event::Request(v, generation)).is_err() {
             break;
         }
@@ -405,15 +468,10 @@ fn run() -> Result<()> {
         return Err(safe_error("validation"));
     }
     let (tx, rx) = mpsc::sync_channel(64);
-    let host = Arc::new(Channel {
-        root: var("VESIVO_DATA_DIR")?,
-        cli: var("VESIVO_CLI_PATH")?,
-        callbacks: Default::default(),
-        generation: 0.into(),
-        active: 0.into(),
-        busy: false.into(),
-        revision: 0.into(),
-    });
+    let host = Arc::new(Channel::new(
+        var("VESIVO_DATA_DIR")?,
+        var("VESIVO_CLI_PATH")?,
+    ));
     if !host.profile_ready() {
         return Err(safe_error("unsupported"));
     }
@@ -425,11 +483,11 @@ fn run() -> Result<()> {
         let event = rx.recv_timeout(next.saturating_duration_since(Instant::now()));
         host.busy.store(true, Ordering::Release);
         match event {
-            Ok(Event::Request(r, generation)) => {
+            Ok(Event::Request(mut r, generation)) => {
                 if STOP.load(Ordering::Acquire) && r["method"] != "snapshot" {
                     break;
                 }
-                host.active.store(generation, Ordering::Release);
+                host.activate(&mut r, generation);
                 let internal =
                     internal_method(s(&r["method"])) && s(&r["requestId"]).starts_with("native-");
                 let reply = service.handle(&r, internal);
@@ -442,8 +500,8 @@ fn run() -> Result<()> {
             }
             Err(mpsc::RecvTimeoutError::Disconnected) => break,
             Err(mpsc::RecvTimeoutError::Timeout) => {
-                host.active
-                    .store(host.generation.load(Ordering::Acquire), Ordering::Release);
+                // A timeout can race the reader. Only activate a new generation
+                // when its queued command is dequeued, never on a timer.
                 if let Err(err) = service.tick()
                     && err.kind == "storage"
                 {
@@ -482,6 +540,83 @@ fn main() {
 #[cfg(test)]
 mod worker_tests {
     use super::*;
+    fn busy_channel() -> Channel {
+        let host = Channel::new(PathBuf::new(), PathBuf::new());
+        host.busy.store(true, Ordering::Release);
+        host.revision.store(35, Ordering::Release);
+        host
+    }
+    #[test]
+    fn only_the_interrupting_control_follows_its_own_progress() {
+        for (method, params) in [
+            ("runtime.pause", json!({"paused":true})),
+            ("agent.configure", json!({"enabled":false})),
+            ("reading.pause", json!({"grantId":"test","paused":true})),
+            ("reading.revoke", json!({"grantId":"test"})),
+            (
+                "agent.takeover",
+                json!({"chatId":"oc_test","takenOver":true}),
+            ),
+            ("agent.policy.revoke", json!({"policyId":"test"})),
+            ("tasks.control", json!({"taskId":"test","action":"pause"})),
+        ] {
+            let host = busy_channel();
+            let mut first =
+                json!({"requestId":"first","method":method,"expectedRevision":35,"params":params});
+            let mut second = first.clone();
+            second["requestId"] = json!("second");
+            let a = host.enqueue_generation(&first);
+            assert!(host.cancelled());
+            let b = host.enqueue_generation(&second);
+            for before in 35..37 {
+                host.revision.store(before + 1, Ordering::Release);
+                host.interrupted_progress(before);
+            }
+            host.activate(&mut first, a);
+            assert_eq!(first["expectedRevision"], 37, "{method}");
+            host.activate(&mut second, b);
+            assert_eq!(second["expectedRevision"], 35);
+            assert!(!host.cancelled());
+        }
+    }
+    #[test]
+    fn stale_requests_unrelated_writes_and_resumption_never_inherit_a_revision() {
+        let mut r = json!({"method":"runtime.pause","params":{"paused":true},"expectedRevision":34,"requestId":"pause"});
+        let host = busy_channel();
+        let generation = host.enqueue_generation(&r);
+        assert!(!host.cancelled());
+        host.activate(&mut r, generation);
+        assert_eq!(r["expectedRevision"], 34);
+
+        r["expectedRevision"] = json!(35);
+        let generation = host.enqueue_generation(&r);
+        // 35 -> 36 was an ordinary change, e.g. an identity mismatch.
+        host.revision.store(37, Ordering::Release);
+        host.interrupted_progress(36);
+        host.activate(&mut r, generation);
+        assert_eq!(r["expectedRevision"], 35);
+
+        for (method, params) in [
+            ("runtime.pause", json!({"paused":false})),
+            ("reading.pause", json!({"grantId":"g","paused":false})),
+            (
+                "agent.takeover",
+                json!({"chatId":"oc_test","takenOver":false}),
+            ),
+            ("agent.configure", json!({"enabled":true})),
+            ("agent.replies", json!({"scope":"direct","delivery":"auto"})),
+            ("data.eraseAll", json!({"confirm":"ERASE_ALL_LOCAL_DATA"})),
+        ] {
+            let host = busy_channel();
+            let mut v =
+                json!({"requestId":"other","method":method,"expectedRevision":35,"params":params});
+            let generation = host.enqueue_generation(&v);
+            host.revision.store(36, Ordering::Release);
+            host.interrupted_progress(35);
+            host.activate(&mut v, generation);
+            assert_eq!(v["expectedRevision"], 35, "{method}");
+        }
+    }
     #[test]
     fn late_private_replies_never_enter_a_new_request() {
         let replies = Replies::default();
@@ -534,6 +669,9 @@ mod worker_tests {
             assert!(cancels(&json!({"method":m})));
         }
         assert!(!cancels(&json!({"method":"snapshot"})));
+        assert!(!cancels(
+            &json!({"method":"agent.takeover","params":{"takenOver":false}})
+        ));
     }
 }
 
