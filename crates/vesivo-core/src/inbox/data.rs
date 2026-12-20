@@ -176,7 +176,7 @@ impl Service {
         }
         let store = self.current_store()?;
         let (messages,bodies)=store.db.query_row("SELECT count(*),count(*) FILTER(WHERE json_type(message_json,'$.text')='text') FROM messages WHERE account_key=?",[&store.key],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,i64>(1)?)))?;
-        let (ops,unknown)=store.db.query_row("SELECT count(*),count(*) FILTER(WHERE status IN ('sending','unknown')) FROM operations WHERE account_key=?",[&store.key],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,i64>(1)?)))?;
+        let (ops,unknown)=store.db.query_row("SELECT count(*),count(*) FILTER(WHERE status IN ('sending','accepted','unknown')) FROM operations WHERE account_key=?",[&store.key],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,i64>(1)?)))?;
         let mut value = json!({"messageCount":messages,"bodyCount":bodies,"operationCount":ops,"unknownCount":unknown});
         if self.verified_connection() {
             value["traffic"] = store.traffic_counts(self.now(), messages, bodies)?;

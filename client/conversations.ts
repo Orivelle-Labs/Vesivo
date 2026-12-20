@@ -1,10 +1,8 @@
-import type { AgentApproval, AgentTask } from '../shared/agent';
+import type { AgentApproval, ConversationTask } from '../shared/agent';
 import type { Chat } from '../shared/ipc';
 
 export type ConversationTab = '待处理' | '关注' | '新动态' | '已处理';
 export type ConversationPanel = { kind: 'directory' | 'agent' | 'inbox' | 'drafts'; chatId?: string };
-export type ConversationTask = Pick<AgentTask, 'taskId' | 'chatId' | 'businessKey' | 'source' | 'updatedAtMs'
-  | 'informationVersion' | 'status' | 'reason' | 'incoming' | 'question' | 'pendingCalls'>;
 export type ConversationItem = {
   key: string; chatId: string; time: number; summary: string;
   task?: ConversationTask; approval?: AgentApproval; senderName?: string; mentionedMe?: boolean;
@@ -18,7 +16,7 @@ export function unreadCount(chat: Chat) {
   return chat.activity.unreadCount ?? 0;
 }
 
-function handledReason(task: AgentTask) {
+function handledReason(task: ConversationTask) {
   if (task.reason) return task.reason;
   if (task.pauseSource === 'takeover') return '已接管';
   if (task.pauseSource === 'reply_declined') return '已选择不发送';
@@ -27,12 +25,12 @@ function handledReason(task: AgentTask) {
   return task.status === 'cancelled' ? '已取消' : '已完成';
 }
 
-function conversationTask(task: AgentTask) {
+function conversationTask(task: ConversationTask) {
   return !task.bodyDeleted && (task.businessKey?.startsWith('inbox:') || task.businessKey?.startsWith('focus-reply:'));
 }
 
 // Do not retain tool calls, unrelated tasks or full results from older pages.
-export function handledTurn(task: AgentTask): ConversationTask | undefined {
+export function handledTurn(task: ConversationTask): ConversationTask | undefined {
   if (!conversationTask(task) || !(['completed', 'cancelled'].includes(task.status)
       || task.status === 'paused' && ['reply_declined', 'takeover'].includes(task.pauseSource ?? ''))) return;
   const {taskId,chatId,businessKey,source,updatedAtMs,informationVersion,status,incoming} = task;
@@ -62,7 +60,7 @@ export function handledConversations(tasks: ConversationTask[]) {
 
 export function decisionPrompt(t: ConversationTask) {
   if (t.status === 'unknown') return '结果待核对';
-  return t.question || (t.pendingCalls?.length && t.status === 'waiting_owner' ? '草稿已过期' : t.reason) || '补充回复要点';
+  return t.question || ((t.hasPendingCalls || t.pendingCalls?.length) && t.status === 'waiting_owner' ? '草稿已过期' : t.reason) || '补充回复要点';
 }
 
 // Only use choices quoted in the conversation. A choice fills the editor, never submits.
@@ -74,7 +72,7 @@ export function decisionChoices(message = '') {
   return choices.length === 2 && choices.every(Boolean) ? choices : [];
 }
 
-export function conversationQueue(tasks: AgentTask[], pending: AgentApproval[]) {
+export function conversationQueue(tasks: ConversationTask[], pending: AgentApproval[]) {
   const replies: ConversationItem[] = [], decisions: ConversationItem[] = [], finished: ConversationTask[] = [];
   const byId = new Map(tasks.map(t => [t.taskId, t]));
   const reviewing = new Set(pending.map(a => a.taskId));
