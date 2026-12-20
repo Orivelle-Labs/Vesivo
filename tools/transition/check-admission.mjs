@@ -1,5 +1,5 @@
 // Exercise staged host checks only in private test copies. Production trust,
-// resources and the original app stay untouched. Run T, R and legacy in order.
+// resources and the original app stay untouched. Run T before R for each data fixture.
 import { strict as assert } from 'node:assert';
 import { execFileSync } from 'node:child_process';
 import { appendFileSync, copyFileSync, cpSync, mkdirSync, realpathSync, writeFileSync } from 'node:fs';
@@ -10,7 +10,7 @@ import { ROOT, readJSON, inventory } from '../phase4/integrity.mjs';
 
 const [run, phase] = process.argv.slice(2);
 assert.match(run, /^[a-z0-9-]{1,48}$/);
-assert(['T', 'R', 'legacy', 'stable-T', 'stable-R'].includes(phase));
+assert(['T', 'R', 'legacy', 'upgrade', 'stable-T', 'stable-R'].includes(phase));
 const stable = phase.startsWith('stable-');
 const kind = phase.endsWith('R') ? 'R' : 'T';
 const root = join(ROOT, '.local', run);
@@ -48,7 +48,11 @@ copyFileSync(join(ROOT, 'test/github/updater-wire.json'), join(stage, 'test/gith
 const src = join(stage, 'src-tauri/src');
 const env = { ...process.env, VESIVO_WORKER_SHA256: proof.workerSha256 };
 let filter;
-if (phase === 'legacy') {
+if (phase === 'upgrade') {
+  copyFileSync(new URL('acceptance-upgrade.rs', import.meta.url), join(src, 'acceptance-upgrade.rs'));
+  appendFileSync(join(src, 'update_install.rs'), '\n#[cfg(test)]\ninclude!("acceptance-upgrade.rs");\n');
+  filter = 'install::published_bridge_reads_v5_but_rejects_engineering_signature';
+} else if (phase === 'legacy') {
   // Compile the exact original extractor, certificate checks and trust config.
   // A signed 1.0.0 app must pass. The ad-hoc host must fail the same verifier.
   env.VESIVO_TEST_ORIGINAL = realpathSync(resolve(process.env.VESIVO_TEST_ORIGINAL));
