@@ -315,6 +315,33 @@ fn policy(v: &Service) -> V {
     json!({"chatId":PERSON,"enabled":true,"expiresAtMs":v.now()+3_000_000,"readGrantId":v.grants().unwrap()[0]["grantId"],"modelConsent":true,"actions":["create_tasks","follow_up","reply","search_documents"],"documentIds":[],"documentSources":{},"disclosureDocumentIds":[],"calendarId":null,"attendeeIds":[]})
 }
 #[test]
+fn recent_background_jobs_do_not_hide_a_pending_conversation() {
+    let (_root, _host, mut v) = setup();
+    let mut task = v
+        .new_task(&json!({"businessKey":"inbox:decision","chatId":PERSON}))
+        .unwrap();
+    task["status"] = json!("waiting_owner");
+    task["question"] = json!("哪天方便？");
+    v.save_task(&task).unwrap();
+    for i in 0..105 {
+        let mut other = v
+            .new_task(&json!({"businessKey":format!("local:{i}"),"chatId":GROUP}))
+            .unwrap();
+        other["status"] = json!("completed");
+        v.save_task(&other).unwrap();
+    }
+    let snapshot = v.agent_snapshot().unwrap();
+    let tasks = items(&snapshot["tasks"]);
+    assert_eq!(tasks.len(), 100);
+    assert_eq!(tasks[0]["taskId"], task["taskId"]);
+    assert_eq!(tasks[1]["businessKey"], "local:104");
+    let page = call(&mut v, "tasks.list", json!({"offset":100,"limit":100}));
+    assert_eq!(page["total"], 106);
+    assert_eq!(items(&page["tasks"]).len(), 6);
+    assert_eq!(page["tasks"][0]["businessKey"], "local:4");
+    assert_eq!(page["tasks"][5]["taskId"], task["taskId"]);
+}
+#[test]
 fn reply_requires_turn_bound_approval_and_verified_readback() {
     let (_root, h, mut v) = setup();
     h.push(answer("我会核对。"));

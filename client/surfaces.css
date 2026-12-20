@@ -80,9 +80,6 @@
 #vesivo-ui .vx .review-note small b {border-radius:5px;padding:2px 6px;color:var(--blue);background:var(--tint);margin-right:8px}
 #vesivo-ui .vx .review-note small span {color:var(--red)}
 #vesivo-ui .vx .review-note p {color:var(--ink);margin-top:6px}
-#vesivo-ui .vs-learning-record {padding:12px 0;overflow-wrap:anywhere}
-#vesivo-ui .vs-learning-record+.vs-learning-record {border-top:1px solid var(--vs-line)}
-#vesivo-ui .vs-learning-record p {margin:5px 0 0}
 #vesivo-ui .vx .sbar {display:flex;margin:20px 0 16px}
 #vesivo-ui .vx .sbar label,
 #vesivo-ui .vs-choice .finder {display:flex;align-items:center;gap:8px;color:var(--muted);padding:0 12px}

@@ -41,7 +41,9 @@ const a=await inventory(stable),b=await inventory(baseline);
 assert.equal(git('rev-parse','v1.0.0^{commit}'),stable);
 assert.deepEqual([b.modules.length,b.publicCount,b.contract.internal.length,b.tables.length],[23,52,7,32]);
 assert.deepEqual(groups.flatMap(x=>x.old).sort(),[...b.modules].sort());
-assert.deepEqual(b.contract,JSON.parse(read(core+'contract.json')));
+// Keep the sealed JS contract exact and enumerate Rust-only additions separately.
+const rustFields={...b.contract.fields,'chats.markRead':['chatId','activityId']};
+assert.deepEqual({...b.contract,fields:rustFields},JSON.parse(read(core+'contract.json')));
 for(const path of [...b.modules,'config/phase3-assets.json']) {
   const bytes=execFileSync('git',['show',baseline+':'+path],{cwd:ROOT});
   assert.equal(hash(readFileSync(join(ROOT,path))),hash(bytes),path);
@@ -49,7 +51,7 @@ for(const path of [...b.modules,'config/phase3-assets.json']) {
 for(const g of groups)for(const path of g.implementation)assert(read(path).length>0);
 const code=readdirSync(join(ROOT,core),{recursive:true}).filter(p=>/\.(rs|sql)$/.test(p)&&!p.includes('tests')&&!p.includes('regression')).map(p=>read(core+p)).join('\n');
 assert.deepEqual(tableNames(code),b.tables);
-for(const m of b.methods)assert(code.includes('"'+m+'"'),m);
+for(const m of Object.keys(rustFields))assert(code.includes('"'+m+'"'),m);
 for(const m of minus(a.methods,b.methods))assert(!code.includes('"'+m+'"'),m);
 const legacyAgent=await import('data:text/javascript;base64,'+Buffer.from(show(baseline,'src/agent/schema.mjs')).toString('base64'));
 assert.deepEqual(JSON.parse(read(core+'agent/tools.json')),legacyAgent.TOOLS);

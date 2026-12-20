@@ -9,39 +9,55 @@ import ConversationAvatar from '../components/ConversationAvatar.vue';
 import Icon from '../components/Icon.vue';
 import Modal from '../components/Modal.vue';
 import { activityGroups, type ConversationGroup, type ConversationTab } from '../conversations';
-import { day, outgoing, sender, timeLabel, useConversationHistory } from '../conversation-history';
+import { dateLabel } from '../agent';
+import { day, outgoing, sender, timeLabel, useConversationHistory, useHandledHistory } from '../conversation-history';
 import { useClientStore } from '../stores/client';
 
 const client = useClientStore();
 const tabs: ConversationTab[] = ['待处理', '关注', '新动态', '已处理'];
 const tab = ref<ConversationTab>(client.queue.count ? '待处理' : '新动态');
 const query = ref(''), chosen = ref(''), limit = ref(40);
+const opened = ref(''), recordId = ref(''), showRecords = ref(false);
 const search = ref<HTMLInputElement>(), list = ref<HTMLElement>(), dock = ref<HTMLElement>();
 const names = computed(() => new Map(client.snapshot?.chats.map(c => [c.chatId,c])));
 const keyword = computed(() => query.value.trim().toLocaleLowerCase());
 const focusGroup = ref(''), configure = ref<string>();
 const focus = computed(() => client.snapshot?.agent.focus);
+const {rows:done,loading:loadingRecords,failed:recordsFailed,load:reloadRecords} = useHandledHistory(computed(() => tab.value==='已处理'));
+const counts = computed<Record<ConversationTab,number>>(() => ({
+  '待处理':client.queue.count, '关注':focus.value?.count ?? 0, '新动态':client.unread, '已处理':0,
+}));
+const badge = (count:number) => count > 99 ? '99+' : count;
+const tabHint = computed<Record<ConversationTab,string>>(() => ({
+  '待处理':'需要你确认发送、补充信息或核对结果的事项',
+  '关注':'你关注的群聊进展',
+  '新动态':client.unread+' 条本机未读消息',
+  '已处理':'已回复、无需回复、已忽略、已取消或已接管的记录，按会话汇总',
+}));
 const watched = computed(() => (focus.value?.rules ?? []).filter(r => names.value.get(r.chatId)?.name.toLocaleLowerCase().includes(keyword.value))
   .sort((a,b) => b.count-a.count || b.since-a.since));
-watch(() => client.snapshot?.connection.accountAlias, () => {focusGroup.value=''; configure.value=undefined;});
+watch(() => client.snapshot?.connection.accountAlias, () => {
+  focusGroup.value=''; configure.value=undefined;
+  opened.value=chosen.value=recordId.value=''; showRecords.value=false;
+});
 watch(focus, value => { if(!value?.rules.some(r => r.chatId===focusGroup.value))focusGroup.value=''; });
 const groups = computed<ConversationGroup[]>(() => {
   if(tab.value==='关注')return [];
-  const {replies,decisions,done} = client.queue;
+  const {replies,decisions} = client.queue;
   const term = keyword.value;
   const match = (id:string) => !term || names.value.get(id)?.name.toLocaleLowerCase().includes(term);
   let sections: ConversationGroup[];
-  if (term) {
+  if (tab.value === '已处理') {
+    sections = [{title:'已处理会话',rows:done.value,icon:'check'}];
+  } else if (term && tab.value === '待处理') {
     const pending = [...replies, ...decisions].filter(r => match(r.chatId));
     const pendingIds = new Set(pending.map(r => r.chatId));
     const rest = client.selectedChats.filter(c => !pendingIds.has(c.chatId));
-    sections = [{title:'待处理', rows:pending, icon:'reply'}, ...activityGroups(rest,client.recentChats,true)];
+    sections = [{title:'待处理', rows:pending, icon:'reply'}, ...activityGroups(rest,client.recentChats,true).map(s => ({...s,title:'其他会话'}))];
   } else if (tab.value === '待处理') {
     sections = [{title:'待回复', rows:replies, icon:'reply'}, {title:'待决定',rows:decisions,icon:'decision'}];
-  } else if (tab.value === '已处理') {
-    sections = [{title:'已处理',rows:done,icon:'check'}];
   } else {
-    sections = activityGroups(client.newChats,client.recentChats,false);
+    sections = activityGroups(term ? client.selectedChats : client.newChats, client.recentChats, !!term);
   }
   return sections.map(section => ({...section, rows:section.rows.filter(row => match(row.chatId))})).filter(section => section.rows.length);
 });
@@ -50,13 +66,15 @@ const active = computed(() => rows.value.find(r => r.key === chosen.value) ?? ro
 const chat = computed(() => names.value.get(active.value?.chatId));
 const policy = computed(() => client.snapshot?.agent.policies.find(p => p.chatId === active.value?.chatId && !p.revoked));
 const group = computed(() => chat.value?.chatType === 'group');
-const task = computed(() => active.value?.task);
+const records = computed(() => active.value?.records ?? []);
+const task = computed(() => records.value.find(t => t.taskId === recordId.value) ?? active.value?.task);
 const approval = computed(() => active.value?.approval);
 const target = computed(() => String(approval.value?.arguments.parentMessageId ?? task.value?.source.messageIds.at(-1) ?? ''));
-const {scroller, history, more, loading, failed, load} = useConversationHistory(chat, target);
+const readingActivity = computed(() => !!opened.value && opened.value === active.value?.key && !active.value?.approval && !active.value?.task);
+const {scroller, history, more, loading, failed, load, markRead} = useConversationHistory(chat, target, readingActivity);
 const source = computed(() => target.value ? history.value.find(m => m.messageId === target.value) : history.value.at(-1));
 const incoming = computed(() => approval.value?.incoming || task.value?.incoming);
-const reviewing = computed(() => !!approval.value || !!task.value && (tab.value==='待处理' || !!keyword.value));
+const reviewing = computed(() => !!approval.value || !!task.value && tab.value==='待处理');
 const decision = computed(() => reviewing.value && !approval.value && task.value);
 const taken = computed(() => chat.value?.takenOver || policy.value?.takenOver);
 const subtitle = computed(() => {
@@ -64,29 +82,56 @@ const subtitle = computed(() => {
   if (chat.value.paused) return '会话已暂停';
   if (taken.value) return policy.value?.autoUntil ? '本人已回复 · 暂缓起草' : '我来处理';
   if (!chat.value.actions.read_context) return '未开启读取';
+  if (client.snapshot?.runtime.paused || client.snapshot?.runtime.sleeping) return '全部活动已暂停';
+  if (!client.snapshot?.agent.enabled) return '自主代理已关闭';
   if (!client.inReplyScope(chat.value.chatType) || !policy.value?.enabled || !policy.value.actions.includes('reply')) return '仅收集';
   if (client.replies.delivery === 'auto') return group.value ? '仅在 @ 我时自动回复' : '自动发送';
   return group.value ? '仅在 @ 我时起草' : '发送前逐条确认';
 });
 const collectingAllowed = computed(() => !!client.globalRead);
-const empty = computed(() => !client.feishuReady ? '连接飞书后收取消息' : keyword.value ? '未找到会话'
+const empty = computed(() => !client.feishuReady ? '连接飞书后收取消息' : loadingRecords.value ? '正在加载处理记录…' : recordsFailed.value ? '处理记录未加载完整' : keyword.value ? '未找到会话'
   : tab.value === '待处理' ? '暂无待处理消息' : tab.value === '已处理' ? '暂无处理记录' : client.syncingChats ? '正在同步…' : '暂无新动态');
+const pendingHint = computed(() => {
+  const state = client.snapshot;
+  if (!state || !client.feishuReady || keyword.value || tab.value !== '待处理') return '';
+  if (state.runtime.paused || state.runtime.sleeping) return '全部活动已暂停，暂时不会生成新草稿。';
+  if (!state.agent.enabled) return '自主代理已关闭。要生成回复草稿，请在「概览」开启自主代理。';
+  if (!client.modelReady) return '模型尚未就绪，请在「设置」检查模型连接。';
+  if (client.globalRead?.collectionPaused) return '自动收集已暂停，请在「概览」检查收信状态。';
+  if (!state.autonomousEnabled) return '暂无可处理的会话，请检查收信授权和会话设置。';
+  if (client.replies.delivery === 'auto') return '已开启自动发送，仍需你决定的事项会留在这里。';
+  const scope = {direct:'私聊', mentioned:'群里 @ 你的消息', both:'私聊和群里 @ 你的消息'}[client.replies.scope];
+  return '当前处理' + scope + '。无需回复的消息会直接归入「已处理」。';
+});
 
 let manualTab = false;
 function changeTab(value: ConversationTab) {
   manualTab = true;
+  opened.value = '';
   tab.value = value;
   query.value = '';
   chosen.value = '';
+}
+function openRow(key:string) {
+  opened.value = chosen.value = key;
+  nextTick(() => {
+    if (!readingActivity.value || !active.value?.unread || !scroller.value) return;
+    scroller.value.scrollTop = scroller.value.scrollHeight;
+    void markRead();
+  });
 }
 watch(() => client.queue.count, (count, old) => {
   if (count && !old && !manualTab && !keyword.value) tab.value = '待处理';
 });
 watch([tab, keyword], () => {
+  opened.value = '';
   limit.value = 40;
   if (list.value) list.value.scrollTop = 0;
 });
 watch(() => active.value?.key, key => {
+  recordId.value = '';
+  showRecords.value = false;
+  if (key !== opened.value) opened.value = '';
   chosen.value = key || '';
   nextTick(() => list.value?.querySelector('.chosen')?.scrollIntoView({block:'nearest'}));
 }, {immediate:true});
@@ -103,11 +148,12 @@ function shortcuts(event: KeyboardEvent) {
   if (el.closest('textarea, input, select, [contenteditable], a, button:not(.row)')) return;
   if (event.key === 'Enter') {
     event.preventDefault();
-    dock.value?.querySelector('textarea')?.focus();
+    if (reviewing.value) dock.value?.querySelector('textarea')?.focus();
+    else openRow(active.value.key);
   } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
     event.preventDefault();
     const index = rows.value.indexOf(active.value) + (event.key === 'ArrowDown' ? 1 : -1);
-    if (rows.value[index]) chosen.value = rows.value[index].key;
+    if (rows.value[index]) openRow(rows.value[index].key);
     nextTick(() => list.value?.querySelector<HTMLElement>('.chosen')?.focus());
   }
 }
@@ -152,8 +198,8 @@ async function saveTask() {
         <button v-if="query" class="icon" aria-label="清空搜索" @click="query=''"><Icon name="x"/></button><kbd v-else>⌘ K</kbd>
       </label>
       <div class="tabs" aria-label="会话筛选">
-        <button v-for="name in tabs" :key="name" :aria-label="name" :class="{selected:tab===name}" :aria-pressed="tab===name" @click="changeTab(name)">
-          {{ name }}<span v-if="name==='关注'&&focus?.count" class="vs-nav-count">{{focus.count>99?'99+':focus.count}}</span>
+        <button v-for="name in tabs" :key="name" :aria-label="name" :title="tabHint[name]" :aria-description="tabHint[name]" :class="{selected:tab===name}" :aria-pressed="tab===name" @click="changeTab(name)">
+          {{ name }}<span v-if="counts[name]" class="vs-nav-count" :class="{'unread-badge':name==='新动态'}">{{badge(counts[name])}}</span>
         </button>
       </div>
       <div v-if="tab==='关注'" class="vc-rows">
@@ -175,16 +221,25 @@ async function saveTask() {
           <h3 v-if="section.title" class="section-name" :class="{ask:section.icon==='decision'}">
             <Icon v-if="section.icon" :name="section.icon"/>{{section.title}}<span class="digit">{{section.rows.length}}</span>
           </h3>
-          <button v-for="r in section.rows.slice(0,limit)" :key="r.key" class="row" :class="{chosen:r.key===active?.key}" :aria-pressed="r.key===active?.key" @click="chosen=r.key">
-            <ConversationAvatar :seed="r.chatId" :group="names.get(r.chatId)?.chatType==='group'" :size="42"/>
+          <button v-for="r in section.rows.slice(0,limit)" :key="r.key" class="row" :class="{chosen:r.key===active?.key}" :aria-pressed="r.key===active?.key" @click="openRow(r.key)">
+            <span class="avatar-wrap">
+              <ConversationAvatar :seed="r.chatId" :group="names.get(r.chatId)?.chatType==='group'" :size="42"/>
+              <span v-if="r.unread" class="unread-badge" :title="r.unread+' 条本机未读消息'" :aria-label="r.unread+' 条未读'">{{badge(r.unread)}}</span>
+            </span>
             <span class="row-main">
-              <span class="row-top"><span class="row-name ellipsis">{{ names.get(r.chatId)?.name || '未识别会话' }}</span><time v-if="r.time">{{timeLabel(r.time,true)}}</time></span>
+              <span class="row-top">
+                <span class="row-name ellipsis">{{ names.get(r.chatId)?.name || '未识别会话' }}</span>
+                <span v-if="r.records && r.records.length>1" class="tag">{{r.records.length}} 条</span>
+                <time v-if="r.time">{{timeLabel(r.time,true)}}</time>
+              </span>
               <span v-if="r.summary" class="row-summary ellipsis"><template v-if="r.senderName">{{r.senderName}}：</template><b v-if="r.mentionedMe || (r.approval?.toolName==='messages_reply' && names.get(r.chatId)?.chatType==='group' && r.task?.businessKey.startsWith('inbox:'))">@我 </b>{{r.summary}}</span>
             </span>
           </button>
           <button v-if="section.rows.length>limit" class="plain" @click="limit+=40">显示更多</button>
         </template>
-        <div v-if="!groups.length" class="empty">{{ empty }}</div>
+        <button v-if="recordsFailed" class="plain" @click="reloadRecords">重新加载处理记录</button>
+        <div v-else-if="!groups.length" class="empty">{{ empty }}</div>
+        <div v-else-if="loadingRecords" class="empty">正在加载更早的记录…</div>
       </div>
       <div v-if="tab==='关注'" class="list-foot"><button class="plain" :disabled="!client.feishuReady" @click="configure=''">添加关注群</button></div>
       <div v-else class="list-foot"><kbd>↑</kbd><kbd>↓</kbd>切换会话<template v-if="reviewing"><i class="divider"></i><kbd>↵</kbd>{{decision?'补充决定':'编辑草稿'}}</template></div>
@@ -204,11 +259,11 @@ async function saveTask() {
           <i class="separator"></i>
           <button class="icon" title="会话设置" aria-label="会话设置" @click="client.conversationPanel={kind:'directory',chatId:chat.chatId}"><Icon name="settings"/></button>
         </header>
-        <div class="history" ref="scroller">
+        <div class="history" ref="scroller" @scroll.passive="markRead" @pointerdown="opened=active.key; markRead()">
           <button v-if="more || failed" class="plain" :disabled="loading" @click="load(more)">{{ failed?'重新加载':'查看更早消息' }}</button>
           <template v-for="(m,index) of history" :key="m.messageId">
             <div v-if="!index || day(m.createTimeMs)!==day(history[index-1].createTimeMs)" class="date">{{day(m.createTimeMs)}}</div>
-            <div v-if="m.messageId===target && reviewing" class="unread"><i class="quote"></i>新消息<i class="quote"></i></div>
+            <div v-if="m.messageId===target && (reviewing || records.length)" class="unread"><i class="quote"></i>{{reviewing?'待处理消息':'本次处理的消息'}}<i class="quote"></i></div>
             <article class="msg" :class="{mine:outgoing(m),current:m.messageId===target}">
               <ConversationAvatar :seed="outgoing(m)?'owner':group?sender(m,chat):chat.chatId" :size="35"/>
               <div class="content">
@@ -227,9 +282,10 @@ async function saveTask() {
         </div>
         <div ref="dock" class="dock">
           <ConversationReview v-if="reviewing" :key="active.key" :item="active" :recipient="source?.senderName || chat.name"/>
-          <div v-else-if="taken || task && !reviewing" class="done">
-            <Icon name="check"/>{{ taken?'本人处理中':task?.reason || '已处理' }}
+          <div v-else-if="taken || task" class="done">
+            <Icon name="check"/><span class="result">{{ task?.reason || '本人处理中' }}</span>
             <span class="spacer"></span>
+            <button v-if="records.length>1" class="plain manage" @click="showRecords=true">{{records.length}} 条处理记录<Icon name="chevron"/></button>
             <button v-if="taken" class="btn" :disabled="client.busy || !client.canRunAgent" @click="client.call('agent.takeover',{chatId:chat.chatId,takenOver:false})">继续此会话</button>
           </div>
           <div v-else-if="!collectingAllowed && client.feishuReady" class="idle-note">
@@ -240,12 +296,25 @@ async function saveTask() {
       <div v-else class="empty" data-tauri-drag-region>
         <button v-if="client.feishuReady" class="icon empty-settings" title="会话设置" aria-label="会话设置" @click="client.conversationPanel={kind:'directory'}"><Icon name="settings"/></button>
         <Icon name="messages"/>{{active?'会话不可用':empty}}
+        <div v-if="!active && !keyword && client.feishuReady && (tab==='待处理'||tab==='已处理')" class="empty-detail">
+          <p>{{tab==='待处理'?'需要你确认发送、补充信息或核对结果时，会在这里提醒你。':tabHint['已处理']+'。'}}</p>
+          <p v-if="pendingHint">{{pendingHint}}</p>
+        </div>
         <ApprovalCard v-if="approval" :key="active.key" :approval="approval"/>
         <button v-if="client.feishuReady && !collectingAllowed" class="primary" @click="client.conversationPanel={kind:'inbox'}">开启自动收信</button>
         <button v-else-if="client.feishuReady && tab!=='新动态'" class="plain manage" @click="changeTab('新动态')">查看新动态</button>
       </div>
     </section>
   </div>
+  <Modal :open="showRecords" :title="(chat?.name || '会话')+'的处理记录'" @update:open="showRecords=$event">
+    <div class="vc-records">
+      <button v-for="record in records" :key="record.taskId" type="button" :aria-pressed="task?.taskId===record.taskId" @click="recordId=record.taskId; showRecords=false">
+        <time>{{dateLabel(record.updatedAtMs)}}</time>
+        <strong>{{record.reason}}</strong>
+        <span v-if="record.incoming">{{record.incoming}}</span>
+      </button>
+    </div>
+  </Modal>
   <FocusDialog v-if="configure!==undefined" :chat-id="configure" @close="configure=undefined" @saved="focusGroup=$event"/>
   <Modal :open="!!capture" title="加入任务" @update:open="capture=undefined">
     <form @submit.prevent="saveTask">

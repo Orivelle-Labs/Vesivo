@@ -372,6 +372,23 @@ impl Service {
         )?;
         let offset = n(&p["offset"]) as usize;
         let limit = p["limit"].as_u64().unwrap_or(50) as usize;
+        // History can span multiple pages. Decode only the requested page,
+        // preserving the same reverse insertion order as the snapshot.
+        if m == "tasks.list" {
+            let total: i64 = self.db.query_row(
+                "SELECT count(*) FROM agent_tasks WHERE account_key=?",
+                [account],
+                |r| r.get(0),
+            )?;
+            let mut tasks = self.a_rows(
+                "SELECT task_json FROM agent_tasks WHERE account_key=? ORDER BY rowid DESC LIMIT ? OFFSET ?",
+                params![account, limit, offset],
+            )?;
+            for t in &mut tasks {
+                self.count_missing(t, "task")?;
+            }
+            return Ok(json!({"tasks":tasks,"total":total}));
+        }
         let mut rows = if memory {
             match s(&p["section"]) {
                 "samples" => return self.learning_sample_page(offset, limit),
@@ -386,7 +403,7 @@ impl Service {
             self.agent_tasks(account, None)?
                 .into_iter()
                 .rev()
-                .filter(|t| m != "tasks.work" || is_work(t))
+                .filter(is_work)
                 .collect()
         };
         let total = rows.len();

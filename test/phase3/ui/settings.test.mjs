@@ -27,9 +27,10 @@ test('settings render updates, appearance, model and data actions, even with a l
     '../components/ModelSettings.vue':{default:()=>h('span','模型连接')}};
   for (const name of ['ChoiceMenu','Icon','Toggle','Modal','OperationsDialog']) modules['../components/'+name+'.vue']={default:Stub};
   const html=await renderToString(createSSRApp(compile('pages/SettingsPage.vue',modules)));
-  assert.match(html,/操作账本.*软件更新.*当前版本 v1\.0\.0.*自动检查并下载.*已是最新版本.*检查更新/s);
+  assert.match(html,/消息发送记录.*软件更新.*当前版本 v1\.0\.0.*自动检查并下载.*已是最新版本.*检查更新/s);
+  assert.doesNotMatch(html,/人工接管|操作账本/);
   assert.doesNotMatch(html,/GitHub|验签|稍后再说|安装前请|备份本机/);
-  assert.match(html,/模型连接.*通用.*外观.*>数据<.*管理数据.*42.*操作账本/s);
+  assert.match(html,/模型连接.*通用.*外观.*>数据<.*管理数据.*42.*发送记录.*待核对结果/s);
   assert.doesNotMatch(html,/删除本机正文|清除配置|彻底清除/);
   assert.doesNotMatch(html,/关于 Vesivo|使用与恢复|平台连接|退出 Vesivo|后台运行|默认预算|<aside/);
   assert.doesNotMatch(read('components/PolicyDialog.vue'),/BudgetFields|预算|budget/);

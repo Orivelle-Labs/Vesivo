@@ -25,6 +25,10 @@
       "pageToken",
       "recent"
     ],
+    "chats.markRead": [
+      "chatId",
+      "activityId"
+    ],
     "chats.update": [
       "processing",
       "readMode",

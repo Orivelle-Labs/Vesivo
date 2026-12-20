@@ -96,13 +96,31 @@ impl Service {
                 json!(count.max(n(&p["usage"]["unreportedModelCalls"])));
         }
         let all = self.agent_tasks(&account, None)?;
-        let mut tasks = all
+        let mut visible = all
             .iter()
             .filter(|t| t["status"] == "running")
             .chain(all.iter().rev().filter(|t| t["status"] != "running"))
-            .take(100)
-            .cloned()
             .collect::<Vec<_>>();
+        if visible.len() > 100 {
+            // Background jobs and finished turns must not push an older owner
+            // decision out of the bounded snapshot. Keep running jobs first.
+            visible.sort_by_key(|t| {
+                if t["status"] == "running" {
+                    0
+                } else if (is_inbox(t) || !t["focusDraft"].is_null())
+                    && !yes(&t["bodyDeleted"])
+                    && one_of(
+                        &t["status"],
+                        &["waiting_owner", "waiting_information", "failed", "unknown"],
+                    )
+                {
+                    1
+                } else {
+                    2
+                }
+            });
+        }
+        let mut tasks = visible.into_iter().take(100).cloned().collect::<Vec<_>>();
         for t in &mut tasks {
             self.count_missing(t, "task")?
         }
