@@ -990,8 +990,7 @@ fn setup_services(app: &tauri::AppHandle, data_dir: PathBuf) -> NativeResult<Ser
         .resource_dir()
         .map_err(|_| NativeError::new("storage", "无法定位随包运行资产。"))?
         .join("resources");
-    let assets = worker::verify_assets(&resources)?;
-    let helper = worker::transition::helper(&assets.cli)?;
+    let (assets, helper) = worker::verify_assets(&resources)?;
     let model = Arc::new(model::ModelStore::open(&data_dir)?);
     let app_event = app.clone();
     let model_event = model.clone();

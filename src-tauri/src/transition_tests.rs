@@ -1,4 +1,4 @@
-// These exercises use project-local engineering artifacts only. They cannot
+// These exercises use the published 1.1.0 and a local engineering build. They cannot
 // approve an artifact for installation, alter updater trust or open a real vault.
 use super::super::tests::scratch;
 use super::*;
@@ -24,12 +24,29 @@ fn candidate(name: &str) -> (Vec<u8>, Value) {
         .join("../.local")
         .join(run)
         .join(name);
-    let proof: Value =
-        serde_json::from_slice(&fs::read(path.join("engineering.json")).unwrap()).unwrap();
+    let baseline = name == "T";
+    let file = if baseline {
+        "published.json"
+    } else {
+        "engineering.json"
+    };
+    let proof: Value = serde_json::from_slice(&fs::read(path.join(file)).unwrap()).unwrap();
     let bytes = fs::read(path.join("Vesivo.app.tar.gz")).unwrap();
-    assert_eq!(proof["distribution"], "engineering-only");
-    assert_eq!(proof["releaseReady"], false);
-    assert_eq!(proof["updater"], "manual");
+    if baseline {
+        assert_eq!(proof["distribution"], "published");
+        assert_eq!(proof["version"], "1.1.0");
+        assert_eq!(proof["commit"], "a96ba426822f7ba575210b92d5b2ab796bcb4494");
+        assert_eq!(
+            proof["archiveSha256"],
+            "815ce2e52bad6cead34c892a6dffc29dd39e77d07ae02b7e0e3f225e35263d34"
+        );
+    } else {
+        assert_eq!(name, "R");
+        assert_eq!(proof["version"], "1.2.0");
+        assert_eq!(proof["distribution"], "engineering-only");
+        assert_eq!(proof["releaseReady"], false);
+        assert_eq!(proof["updater"], "manual");
+    }
     assert_eq!(
         proof["archiveSha256"],
         format!("{:x}", Sha256::digest(&bytes))
@@ -57,8 +74,14 @@ fn inspect(app: &Path, proof: &Value) {
     assert_eq!(proof["workerSha256"], hash);
     let host = fs::read(app.join("Contents/MacOS/vesivo")).unwrap();
     assert!(host.windows(hash.len()).any(|w| w == hash.as_bytes()));
-    // Ad-hoc test artifacts must never pass the release gate.
-    assert!(verify_bundle(app, version, app.parent().unwrap()).is_err());
+    // The existing installation must be valid for rollback. The engineering
+    // target must be rejected by the exact same production verifier.
+    let result = verify_bundle(app, version, app.parent().unwrap());
+    if version == "1.1.0" {
+        result.unwrap();
+    } else {
+        assert!(result.is_err());
+    }
 }
 
 fn boot(
@@ -157,7 +180,7 @@ fn engineering_archives_real_workers_swap_recover_and_retry() {
     private_dir(&data).unwrap();
     let (t, t_proof) = candidate("T");
     let (r, r_proof) = candidate("R");
-    assert_eq!(t_proof["commit"], r_proof["commit"]);
+    assert_eq!(t_proof["commit"], r_proof["previousCommit"]);
     let app = extract(&t, &dir).unwrap();
     inspect(&app, &t_proof);
     let fresh_t = boot(&app, &data, "1.1.0", None, false);
@@ -172,8 +195,8 @@ fn engineering_archives_real_workers_swap_recover_and_retry() {
         assert_eq!(tx.replacement, other.metadata().unwrap().ino());
         let backup_dir = tx.backup(&root);
         backup(&data, &backup_dir).unwrap();
-        // Test the filesystem cutover directly, having asserted that both
-        // archives are refused by the production signer above.
+        // Test the filesystem cutover directly after the real installer
+        // has refused the ad-hoc target and accepted the signed source.
         staged.exchange().unwrap();
         let tx: Transaction =
             serde_json::from_slice(&fs::read(root.join(PENDING)).unwrap()).unwrap();
@@ -205,6 +228,7 @@ fn engineering_archives_real_workers_swap_recover_and_retry() {
             let clean = dir.join("fresh-r");
             private_dir(&clean).unwrap();
             assert_eq!(fresh_t, boot(&app, &clean, "1.2.0", None, false));
+            assert_eq!(restart_t, boot(&app, &clean, "1.2.0", None, true));
             assert!(takeover::Takeover::begin(&data, "1.1.0", None).is_err());
             let extra = app.join("Contents/Resources/resources/runtime");
             fs::create_dir(&extra).unwrap();
@@ -369,7 +393,7 @@ fn observe_idle_helper(app: &Path, dir: &Path) {
 
 #[test]
 #[cfg(target_os = "macos")]
-#[ignore = "requires the two local engineering bundles, macOS sandbox and kqueue"]
+#[ignore = "requires the signed bridge and local engineering bundle, macOS sandbox and kqueue"]
 fn pair_idle_lifetime_fork_events() {
     std::thread::scope(|scope| {
         for name in ["T", "R"] {

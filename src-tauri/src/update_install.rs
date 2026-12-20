@@ -569,11 +569,7 @@ mod tests {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../.local/github-release");
         let key = public_key(&std::env::var("VESIVO_RELEASE_UPDATER_PUBLIC_KEY").unwrap()).unwrap();
         let tag = std::env::var("VESIVO_RELEASE_TAG").unwrap();
-        let manifest = if version(tag.strip_prefix('v').unwrap()).unwrap() >= [1, 2, 0] {
-            "release.json"
-        } else {
-            "latest.json"
-        };
+        let manifest = manifest_name(version(tag.strip_prefix('v').unwrap()).unwrap());
         let candidate = Candidate::parse(&fs::read(root.join(manifest)).unwrap(), "0.0.0")
             .unwrap()
             .unwrap();
@@ -584,6 +580,17 @@ mod tests {
         let app = extract(&bytes, &dir).unwrap();
         verify_bundle(&app, &candidate.version, &dir).unwrap();
         fs::remove_dir_all(dir).unwrap();
+        if tag == "v1.2.0" {
+            assert_eq!(
+                std::env::var("VESIVO_TEST_UPGRADE_PAIR").as_deref(),
+                Ok("1")
+            );
+            let previous = root.with_file_name("previous-release");
+            assert_eq!(
+                fs::read(root.join("latest.json")).unwrap(),
+                fs::read(previous.join("latest.json")).unwrap()
+            );
+        }
         if std::env::var("VESIVO_TEST_UPGRADE_PAIR").as_deref() == Ok("1") {
             exercise_upgrade(&key, &candidate.version, &bytes);
         }
@@ -600,6 +607,10 @@ mod tests {
         let old = Candidate::parse(&fs::read(previous.join(manifest)).unwrap(), "0.0.0")
             .unwrap()
             .unwrap();
+        if target == "1.2.0" {
+            assert_eq!(old.version, "1.1.0");
+            assert_eq!(manifest, "latest.json");
+        }
         let prior =
             fs::read(previous.join(format!("Vesivo-v{}-macos-arm64.app.tar.gz", old.version)))
                 .unwrap();

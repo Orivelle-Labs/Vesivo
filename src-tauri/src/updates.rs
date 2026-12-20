@@ -120,7 +120,12 @@ fn trust() -> NativeResult<Option<PublicKey>> {
     if config["updateMode"] != "github" {
         return Ok(None);
     }
-    valid(config["version"] == CURRENT && config["distribution"] == "self-signed-dmg")?;
+    valid(
+        config["version"] == CURRENT
+            && config["distribution"] == "self-signed-dmg"
+            && config["resourceProtocolVersion"] == 5
+            && version(CURRENT)? >= [1, 2, 0],
+    )?;
     public_key(config["updaterPublicKey"].as_str().unwrap_or("")).map(Some)
 }
 fn signature(encoded: &str, expected: &str) -> NativeResult<Signature> {
@@ -792,6 +797,8 @@ mod tests {
                 vec!["v1.3.0", "v1.2.4", "v1.2.0"],
                 "v1.2.4/release.json",
             ),
+            ("1.1.0", vec!["v1.0.0", "v1.2.0"], "v1.2.0/release.json"),
+            ("1.2.0", vec!["v1.1.0", "v1.2.1"], "v1.2.1/release.json"),
             ("1.9.4", vec!["v1.10.0", "v1.9.3"], "v1.10.0/release.json"),
         ] {
             let mut tags = tags.into_iter().map(published).collect::<Vec<_>>();

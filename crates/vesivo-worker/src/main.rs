@@ -107,11 +107,22 @@ struct Interruption {
     request_id: String,
     revision: u64,
 }
+// The host clears the environment before entering the private worker profile.
+// A runtime inherited from a shell or a legacy supervisor is not admissible.
+fn isolated_environment(path: Option<&std::ffi::OsStr>, inherited: bool) -> bool {
+    path == Some(std::ffi::OsStr::new("/usr/bin:/bin")) && !inherited
+}
 fn owned(root: &Path, cli: &Path) -> bool {
     let base = root.join("external/v1/worker");
     root.is_absolute()
         && cli.is_absolute()
         && cli.ends_with("cli/lark-cli")
+        && isolated_environment(
+            env::var_os("PATH").as_deref(),
+            ["NODE_OPTIONS", "NODE_PATH", "NODE_EXTRA_CA_CERTS"]
+                .iter()
+                .any(|key| env::var_os(key).is_some()),
+        )
         && env::var("VESIVO_EXTERNAL_PROFILE").as_deref() == Ok("owned-seatbelt-v1")
         && env::current_dir().is_ok_and(|d| d == base.join("cwd"))
         && [
@@ -546,6 +557,18 @@ mod worker_tests {
         host.revision.store(35, Ordering::Release);
         host
     }
+    #[test]
+    fn worker_requires_the_clean_host_environment() {
+        let path = Some(std::ffi::OsStr::new("/usr/bin:/bin"));
+        assert!(isolated_environment(path, false));
+        assert!(!isolated_environment(path, true));
+        assert!(!isolated_environment(None, false));
+        assert!(!isolated_environment(
+            Some(std::ffi::OsStr::new("/opt/bin:/usr/bin:/bin")),
+            false
+        ));
+    }
+
     #[test]
     fn only_the_interrupting_control_follows_its_own_progress() {
         for (method, params) in [
