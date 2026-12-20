@@ -71,8 +71,6 @@
 #vesivo-ui .vs-settings .lower .name {font-weight:460}
 #vesivo-ui .vs-settings .pref .ic {color:var(--muted)}
 #vesivo-ui .vs-settings .pref .choose {width:139px;height:36px}
-#vesivo-ui .vs-settings a.text {display:inline-flex;align-items:center;gap:3px;color:var(--blue);font-size:13px;font-weight:500;padding:5px 6px;border-radius:8px}
-#vesivo-ui .vs-settings a.text:hover {background:var(--soft)}
 #vesivo-ui .vs-settings .lower header .text {margin-right:-6px}
 #vesivo-ui .vs-settings .lower .text .ic {color:var(--blue);width:14px;height:14px}
 #vesivo-ui .vs-settings .stats {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));margin:0 -10px;align-items:center;flex:1;min-height:calc(var(--row) * 2)}
