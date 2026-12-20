@@ -328,7 +328,7 @@ async function readWindow(grant: ReadGrant, chatId: string) {
           </div>
         </div>
         </template>
-      <div v-if="selectedChat.selected && selectedPolicy" class="vs-detail-footer"><span class="vs-field-help"><Icon name="hand" />本人消息来源不明时，代理会暂停。</span><button class="vs-button" type="button" :disabled="!selectedChat.selected || client.isPending('agent.takeover') || ((selectedChat.takenOver || selectedPolicy?.takenOver) && !client.canRunAgent)" @click="client.call('agent.takeover', { chatId: selectedChat.chatId, takenOver: !(selectedChat.takenOver || selectedPolicy?.takenOver) })"><Icon :name="selectedChat.takenOver || selectedPolicy?.takenOver ? 'play' : 'hand'" />{{ selectedChat.takenOver || selectedPolicy?.takenOver ? '继续交给代理' : '我来处理' }}</button></div>
+      <div v-if="selectedChat.selected && selectedPolicy" class="vs-detail-footer"><span class="vs-field-help"><Icon name="hand" />你在飞书直接回复后，代理会暂停起草。</span><button class="vs-button" type="button" :disabled="!selectedChat.selected || client.isPending('agent.takeover') || ((selectedChat.takenOver || selectedPolicy?.takenOver) && !client.canRunAgent)" @click="client.call('agent.takeover', { chatId: selectedChat.chatId, takenOver: !(selectedChat.takenOver || selectedPolicy?.takenOver) })"><Icon :name="selectedChat.takenOver || selectedPolicy?.takenOver ? 'play' : 'hand'" />{{ selectedChat.takenOver || selectedPolicy?.takenOver ? '继续交给代理' : '我来处理' }}</button></div>
             </details>
           </div>
           <footer class="actions">

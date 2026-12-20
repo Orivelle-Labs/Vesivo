@@ -188,7 +188,7 @@ async function saveTask() {
               <ConversationAvatar :seed="outgoing(m)?'owner':group?sender(m,chat):chat.chatId" :size="35"/>
               <div class="content">
                 <div class="sender">
-                  <span class="ellipsis" :title="m.source==='self_unattributed'?'本人消息 · 来源待核对':m.source==='agent_echo'?'代理发送 · 已核对':''">{{sender(m,chat)}}</span>
+                  <span class="ellipsis" :title="m.source==='self_unattributed'?'本人消息':m.source==='agent_echo'?'代理发送 · 已核对':''">{{sender(m,chat)}}</span>
                   <time class="time">{{timeLabel(m.createTimeMs)}}</time>
                   <span v-if="m.baseline" class="tag">历史消息</span>
                   <button v-if="m.text && !m.bodyDeleted && !m.deleted && chat.selected" class="vc-bookmark" title="加入任务" aria-label="从此消息加入任务" :disabled="client.busy || !client.feishuReady" @click="add(m)"><Icon name="addTask"/></button>

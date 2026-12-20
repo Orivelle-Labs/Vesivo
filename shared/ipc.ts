@@ -69,7 +69,6 @@ export interface MethodMap {
   'model.test': {confirmCost:true};
   'agent.learnNow': {modelFingerprint:string;confirmation?:string};
   'agent.learning': {enabled:boolean;scheduled?:boolean;hour:number;weekDay:number;modelFingerprint:string|null};
-  'memory.samples': {sampleIds:string[];confirm:boolean};
   'memory.manage': {memoryId:string;action:'confirm'|'dismiss'|'enable'|'disable'|'global'|'chat';text?:string;category?:MemoryCategory};
   'agent.configure': {enabled:boolean};
   'agent.policy.save': AgentPolicyInput;
@@ -88,7 +87,6 @@ export interface MethodMap {
   'tasks.list': {offset?:number;limit?:number};
   'memory.list': {offset?:number;limit?:number;section?:'proposals'|'samples'};
   'approvals.decide': {approvalId:string;decision:'approve'|'reject';replyText?:string;review?:boolean};
-  'tasks.review': {taskId:string;confirm:true};
   'memory.save': {memoryId?:string;chatId:string;text:string;category:MemoryCategory;expiresAtMs:number|null;allowedChatIds:string[]};
   'memory.delete': {memoryId:string};
 }

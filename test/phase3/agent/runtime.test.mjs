@@ -93,8 +93,8 @@ test('revocation during asynchronous identity preflight prevents write; model an
  const pending=deferred();let entered=false;const h=await harness(t,{script:[tool('messages_reply',{chatId:CHAT,text:'Must not send.',parentMessageId:null,sourceDocumentIds:[]})]});h.host.assertBinding=async()=>{entered=true;await pending.promise;};await h.savePolicy();await h.enable();h.messages[CHAT].push(h.message('om_fixture_race','Try replying.'));await h.tick();const send=confirmReply(h.agent);await waitFor(()=>entered);const policy=h.agent.snapshot().policies[0];await h.agent.handle('agent.policy.revoke',{policyId:policy.policyId});pending.resolve();await send;await h.agent.settle();assert.equal(h.state.writes.length,0);assert.equal(h.agent.snapshot().policies[0].usage.modelCalls,1);assert.equal(h.agent.snapshot().policies[0].usage.toolCalls,1);
 });
 
-test('takeover cancels model work and conservative self attribution never claims manual owner speech',async t=>{
- const pending=deferred();let signal;const h=await harness(t,{script:[async(req,s)=>{signal=s;return pending.promise;}]});await h.savePolicy();await h.enable();h.messages[CHAT].push(h.message('om_fixture_peer','Pending task.'));h.agent.kick();await waitFor(()=>signal);await h.agent.handle('agent.takeover',{chatId:CHAT,takenOver:true});pending.resolve(tool('messages_reply',{chatId:CHAT,text:'Late callback.',parentMessageId:null,sourceDocumentIds:[]}));await h.agent.settle();assert.equal(signal.aborted,true);assert.equal(h.state.writes.length,0);assert.equal(h.agent.snapshot().tasks[0].status,'paused');await h.agent.handle('agent.takeover',{chatId:CHAT,takenOver:false});await h.agent.settle();await h.add(h.message('om_fixture_self','Unattributed self content.',{source:'self_unattributed',eligibleForReply:false,sender:{id:'ou_fixture_owner',type:'user'}}));assert.equal(h.agent.snapshot().policies[0].takenOver,true);assert.match(h.agent.snapshot().tasks[0].reason,/不证明/);
+test('takeover cancels model work and a direct reply pauses the conversation',async t=>{
+ const pending=deferred();let signal;const h=await harness(t,{script:[async(req,s)=>{signal=s;return pending.promise;}]});await h.savePolicy();await h.enable();h.messages[CHAT].push(h.message('om_fixture_peer','Pending task.'));h.agent.kick();await waitFor(()=>signal);await h.agent.handle('agent.takeover',{chatId:CHAT,takenOver:true});pending.resolve(tool('messages_reply',{chatId:CHAT,text:'Late callback.',parentMessageId:null,sourceDocumentIds:[]}));await h.agent.settle();assert.equal(signal.aborted,true);assert.equal(h.state.writes.length,0);assert.equal(h.agent.snapshot().tasks[0].status,'paused');await h.agent.handle('agent.takeover',{chatId:CHAT,takenOver:false});await h.agent.settle();await h.add(h.message('om_fixture_self','Unattributed self content.',{source:'self_unattributed',eligibleForReply:false,sender:{id:'ou_fixture_owner',type:'user'}}));assert.equal(h.agent.snapshot().policies[0].takenOver,true);assert.match(h.agent.snapshot().tasks[0].reason,/本人发言.*暂停/);
 });
 
 test('wrong account, model fingerprint change, unselected chat, expiry and forged data scope stop backend execution',async t=>{
@@ -354,23 +354,104 @@ test('only verified owner edits seed a tool-free review, reused for subsequent d
   for(const text of [replyText,a.arguments.text,'Who can help?','短句'])assert.ok(!content.includes(text),table);
  }
 });
-test('an unattributed self reply invalidates the draft and requires attestation and release before review',async t=>{
- const h=await harness(t,{script:[draft(),notes]});
+test('direct replies retire stale drafts without an attribution task or a model call when learning is off',async t=>{
+ const h=await harness(t,{script:[draft()]});
  await h.savePolicy();await h.enable();await h.add(h.message('om_peer','When?'));const a=h.agent.snapshot().approvals[0];
  h.advance(1000);
  await h.add(h.message('om_self','范围确认后定。',{source:'self_unattributed',eligibleForReply:false,sender:{type:'user',id:'ou_fixture_owner'}}));
- const job=h.agent.snapshot().tasks.find(t=>t.review);
- assert.ok(job.review.candidate);assert.equal(h.agent.snapshot().policies[0].takenOver,true);
+ assert.equal(h.agent.snapshot().tasks.some(t=>t.review),false);
+ assert.equal(h.agent.snapshot().policies[0].takenOver,true);
+ assert.equal(h.agent.storage.task(a.taskId).status,'cancelled');
  await assert.rejects(h.agent.handle('approvals.decide',{approvalId:a.approvalId,decision:'approve'}));
- await assert.rejects(h.agent.handle('tasks.control',{taskId:job.taskId,action:'resume'}));
+ await assert.rejects(h.agent.handle('tasks.review',{taskId:a.taskId,confirm:true}));
+ await assert.rejects(h.agent.handle('memory.samples',{sampleIds:['old'],confirm:true}));
  assert.equal(h.state.models.length,1);assert.equal(h.state.writes.length,0);
- await h.agent.handle('tasks.review',{taskId:job.taskId,confirm:true});await h.tick();
- assert.equal(h.state.models.length,1);assert.equal(h.agent.snapshot().policies[0].takenOver,true);
+ assert.equal(h.db.prepare('SELECT count(*) n FROM agent_samples').get().n,0);
  await h.agent.handle('agent.takeover',{chatId:CHAT,takenOver:false});await h.agent.settle();
- assert.equal(h.state.models.length,2);assert.equal(h.state.writes.length,0);
+ assert.equal(h.state.models.length,1);assert.equal(h.state.writes.length,0);
  assert.equal(h.agent.snapshot().memories.length,0);
- assert.deepEqual((await h.agent.handle('memory.list',{section:'proposals'})).memories[0].source.messageIds,['om_self']);
- assert.equal(h.agent.snapshot().tasks.find(t=>t.taskId===job.taskId).status,'completed');
+ assert.equal((await h.agent.handle('memory.list',{section:'proposals'})).total,0);
+});
+test('upgrading pending single-reply reviews does not grant learning or resume the old draft',async t=>{
+ const h=await harness(t,{file:true,script:[draft()]});
+ await h.savePolicy();await h.enable();await h.add(h.message('om_peer','When?'));
+ const a=h.agent.snapshot().approvals[0];
+ await h.agent.handle('agent.takeover',{chatId:CHAT,takenOver:true});await h.agent.settle();
+ const old=h.agent.storage.task(a.taskId);
+ assert.equal(old.pauseSource,'takeover');
+ h.agent.storage.saveTask({...old,taskId:'old-review',status:'waiting_owner',businessKey:'review:'+a.approvalId,
+  review:{candidate:true,origin:a.taskId,messageId:'om_old'},pendingCalls:[]});
+ for(let i=0;i<2;i++){
+  await h.reopen();
+  const retired=h.agent.storage.task('old-review');
+  assert.equal(retired.status,'cancelled');assert.ok(!('candidate' in retired.review));
+  assert.equal(h.agent.storage.task(a.taskId).status,'cancelled');
+  assert.equal(h.agent.snapshot().policies[0].takenOver,true);
+  assert.deepEqual(h.agent.storage.context(a.taskId),[]);
+  for(const action of ['pause','resume'])await assert.rejects(h.agent.handle('tasks.control',{taskId:'old-review',action}));
+ }
+ await h.agent.handle('agent.takeover',{chatId:CHAT,takenOver:false});await h.tick();
+ assert.equal(h.state.models.length,1);assert.equal(h.state.writes.length,0);
+});
+
+const enableLearning=h=>h.agent.handle('agent.learning',{enabled:true,scheduled:false,hour:22,weekDay:0,modelFingerprint:h.context.model.fingerprint});
+const ownerMessage=(h,id,body,extra={})=>h.message(id,body,{source:'self_unattributed',eligibleForReply:false,sender:{type:'user',id:'ou_fixture_owner'},...extra});
+test('legacy sample references are rescreened on upgrade and only the confirmed summary becomes usable',async t=>{
+ const result=final(JSON.stringify({notes:[{category:'style',text:'先说目的。',indices:[0],conflict:false}]}));
+ const h=await harness(t,{file:true,script:[result]});
+ await h.savePolicy();await enableLearning(h);await h.enable();
+ for(const key of ['old','skipped','used','echo'])await h.add(ownerMessage(h,'om_'+key,key));
+ h.db.exec("UPDATE agent_samples SET status=CASE ref WHEN 'om_used' THEN 'processed' WHEN 'om_skipped' THEN 'discarded' ELSE 'candidate' END");
+ h.messages[CHAT].find(m=>m.messageId==='om_echo').source='agent_echo';
+ for(let i=0;i<2;i++){
+  await h.reopen();
+  const page=await h.agent.handle('memory.list',{section:'samples'});
+  assert.deepEqual(page.samples.map(x=>x.text),['old']);
+  assert.equal(h.agent.snapshot().learning.ready,1);
+  assert.equal(h.db.prepare("SELECT count(*) n FROM agent_samples WHERE status='candidate'").get().n,0);
+  assert.equal(h.state.models.length,0);
+ }
+ await h.agent.handle('agent.learnNow',{modelFingerprint:h.context.model.fingerprint});await h.agent.settle();
+ assert.equal(h.state.models.length,1);assert.equal(h.state.writes.length,0);
+ assert.deepEqual(JSON.parse(h.state.models[0].messages[1].content),[{actual:'old',styleOnly:true}]);
+ assert.equal(h.agent.snapshot().memories.length,0);
+ const [proposal]=(await h.agent.handle('memory.list',{section:'proposals'})).memories;
+ await h.agent.handle('memory.manage',{memoryId:proposal.memoryId,action:'confirm'});
+ assert.equal(h.agent.snapshot().memories.length,1);assert.equal(h.agent.snapshot().policies[0].takenOver,true);
+});
+test('possible auto-send echoes wait for receipts while unrelated direct messages are ready immediately',async t=>{
+ const h=await harness(t);
+ await h.savePolicy();await enableLearning(h);await h.enable();
+ const store=h.agent.storage,p=h.agent.snapshot().policies[0];
+ const operationId='fixture-send';
+ store.saveOperation({operationId,taskId:'t1',accountKey:p.accountKey,chatId:CHAT,businessKey:'auto:1',toolName:'messages_reply',
+  arguments:{text:'待核验。',chatId:CHAT},digest:'fixture',status:'executing',policyId:p.policyId,policyVersion:p.version});
+ await h.add(ownerMessage(h,'om_maybe','待核验。'));
+ h.advance(10);await h.add(ownerMessage(h,'om_real','我直接回复。'));
+ const page=async()=>(await h.agent.handle('memory.list',{section:'samples'})).samples.map(x=>x.text);
+ for(const status of ['executing','unknown','accepted']){
+  store.finishOperation(operationId,status);
+  assert.deepEqual(await page(),['我直接回复。']);assert.equal(h.agent.snapshot().learning.ready,1);
+ }
+ store.finishOperation(operationId,'verified',{data:{platformMessageId:'om_maybe'}});
+ assert.deepEqual(await page(),['我直接回复。']);
+ store.finishOperation(operationId,'verified',{data:{platformMessageId:'om_different'}});
+ assert.deepEqual(await page(),['待核验。','我直接回复。']);
+ assert.equal(h.state.models.length,0);assert.equal(h.state.writes.length,0);
+});
+test('a verified edit enters the summary once with the original draft and no send marker',async t=>{
+ const h=await harness(t,{script:[draft('今天完成。'),final('Delivered.'),final('{"notes":[]}')]});
+ h.context.chats[0].marker=true;
+ await h.savePolicy();await enableLearning(h);await h.enable();
+ await h.add(h.message('om_ask','何时完成？'));
+ const replyText='先核实范围。\n\n（由 Vesivo 代回复）';
+ await confirmReply(h.agent,{replyText,review:true});await h.tick();
+ assert.equal(h.state.writes.length,1);assert.equal(h.agent.snapshot().learning.ready,1);
+ await h.add(ownerMessage(h,'om_fixture_1',replyText,{source:'agent_echo'}));
+ assert.equal(h.agent.snapshot().learning.ready,1);
+ await h.agent.handle('agent.learnNow',{modelFingerprint:h.context.model.fingerprint});await h.agent.settle();
+ assert.deepEqual(JSON.parse(h.state.models.at(-1).messages[1].content),[{actual:'先核实范围。',draft:'今天完成。',incoming:'何时完成？'}]);
+ assert.equal(h.agent.snapshot().learning.ready,0);assert.equal(h.agent.snapshot().memories.length,0);
 });
 test('unchanged, unverified, opted-out and forged review requests cannot manufacture lessons or send again',async t=>{
  for(const mode of ['unchanged','unknown','off','injection'])await t.test(mode,async t=>{
