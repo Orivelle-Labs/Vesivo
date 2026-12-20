@@ -1,6 +1,7 @@
+import { createDmg, stageDmgVolume, verifyDmgVolume } from './dmg.mjs';
 import { versionedMetadata, stageBuild } from '../version.mjs';
 /** Explicit, resumable Apple release steps. No signing, upload or install on import. */
-import { mkdirSync, mkdtempSync, existsSync, readFileSync, writeFileSync, renameSync, cpSync, unlinkSync, symlinkSync, lstatSync, readdirSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, existsSync, readFileSync, writeFileSync, renameSync, cpSync, unlinkSync, lstatSync } from 'node:fs';
 import { join, resolve, relative, basename } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { spawnSync } from 'node:child_process';
@@ -48,7 +49,6 @@ export function releaseBuildEnvironment(root=ROOT,source=process.env) {
   env.CARGO_ENCODED_RUSTFLAGS=`--remap-path-prefix=${resolve(root)}=.`;
   return env;
 }
-const INSTALL_GUIDE='Vesivo · 连接你的数字世界。\n\n将 Vesivo.app 拖入 Applications。升级前请从菜单栏完全退出旧版。\n然后从“应用程序”打开 Vesivo。首次连接、授权、模型及恢复说明见“使用与恢复.md”。\n请保留系统默认安全保护。\n';
 function runDirectory(name, create=false) {
   must(/^[a-z0-9][a-z0-9-]{0,63}$/.test(name??''),'A project-local --run name is required');
   for(const p of [join(ROOT,'.local'),join(ROOT,'.local/phase4')]){if(!existsSync(p))mkdirSync(p,{mode:0o700});must(lstatSync(p).isDirectory()&&!lstatSync(p).isSymbolicLink(),'Unsafe project output directory');}
@@ -165,14 +165,11 @@ export async function main(argv=process.argv.slice(2)) {
       state.staplingAttempts.at(-1).status='completed';s.stapled=true;state.status=kind==='app'?'app_notarized_stapled':'dmg_notarized_stapled';save();appCheck();
     } else if(command==='package') {
       must(state.status==='app_notarized_stapled'&&state.appSubmission?.stapled,'Stapled notarized app required before DMG packaging');appCheck();
-      const volume=join(dir,'volume');must(!existsSync(volume),'Volume staging already exists; inspect evidence instead of overwriting');mkdirSync(volume,{mode:0o700});
-      cpSync(appPath(),join(volume,'Vesivo.app'),{recursive:true});symlinkSync('/Applications',join(volume,'Applications'));
+      const volume=join(dir,'volume');
+      stageDmgVolume(volume,appPath(),'developer-id');
       execute('validate-staged-app-ticket','/usr/bin/xcrun',['stapler','validate',join(volume,'Vesivo.app')]);
-      writeFileSync(join(volume,'安装 Vesivo.txt'),INSTALL_GUIDE);
-      cpSync(join(ROOT,'docs/phase4/user/guide.md'),join(volume,'使用与恢复.md'));
-      state.volumeFileHashes=Object.fromEntries(['安装 Vesivo.txt','使用与恢复.md'].map(path=>[path,hash(readFileSync(join(volume,path)))]));save();
       const name=`Vesivo-${state.version}-build${state.buildNumber}-arm64.dmg`, dmg=join(dir,name);
-      execute('create-dmg','/usr/bin/hdiutil',['create','-srcfolder',volume,'-volname','Vesivo','-format','UDZO','-fs','HFS+',dmg]);
+      state.volumeFileHashes=createDmg(volume,dmg,'developer-id',execute);save();
       execute('sign-dmg','/usr/bin/codesign',signArgs(state,null,releaseConfig().bundleIdentifier+'.dmg',dmg,false));
       const signature=verifySignature(dmg,{...state,identifier:releaseConfig().bundleIdentifier+'.dmg',runtime:false,entitlements:{}});must(signature.ok,signature.errors.join('; '));
       state.dmg=name;state.dmgBeforeNotarizationSha256=hash(readFileSync(dmg));state.status='dmg_signed_not_notarized';save();
@@ -184,10 +181,8 @@ export async function main(argv=process.argv.slice(2)) {
       execute('verify-dmg','/usr/bin/hdiutil',['verify',dmg]);execute('assess-app','/usr/sbin/spctl',['--assess','--type','execute','--verbose=4',app]);execute('assess-dmg','/usr/sbin/spctl',['--assess','--type','open','--context','context:primary-signature','--verbose=4',dmg]);
       execute('validate-final-dmg-ticket','/usr/bin/xcrun',['stapler','validate',dmg]);execute('validate-final-app-ticket','/usr/bin/xcrun',['stapler','validate',app]);let mounted=false;
       try {
-        execute('mount-final-dmg','/usr/bin/hdiutil',['attach','-readonly','-nobrowse','-mountpoint',mount,dmg]);mounted=true;
-        must(readdirSync(mount).sort().join('|')===['Applications','Vesivo.app','使用与恢复.md','安装 Vesivo.txt'].sort().join('|'),'Unexpected DMG root contents');
-        const link=spawnSync('/usr/bin/readlink',[join(mount,'Applications')],{encoding:'utf8'});must(lstatSync(join(mount,'Applications')).isSymbolicLink()&&link.stdout.trim()==='/Applications','Invalid Applications installation link');
-        for(const path of ['安装 Vesivo.txt','使用与恢复.md'])bindingUnchanged(join(mount,path),state.volumeFileHashes?.[path]);
+        execute('mount-final-dmg','/usr/bin/hdiutil',['attach','-readonly','-nobrowse','-noautoopen','-mountpoint',mount,dmg]);mounted=true;
+        verifyDmgVolume(mount,'developer-id',state.volumeFileHashes,execute);
         const inside=inspectApp(join(mount,'Vesivo.app'),inspectOptions());must(inside.ok&&JSON.stringify(inside.files)===JSON.stringify(checked.files),'Final DMG app differs from verified candidate');
         execute('validate-packaged-app-ticket','/usr/bin/xcrun',['stapler','validate',join(mount,'Vesivo.app')]);
       } finally {if(mounted)execute('detach-final-dmg','/usr/bin/hdiutil',['detach',mount]);}
