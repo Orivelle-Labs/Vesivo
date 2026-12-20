@@ -22,6 +22,7 @@ mod lifecycle;
 mod local_cleanup;
 mod model;
 mod protocol;
+mod takeover;
 mod updates;
 mod worker;
 
@@ -549,7 +550,7 @@ async fn vesivo_call(
         );
     }
     // Catalog reads and polling are scoped to the draft. They must not bump the
-    // worker revision, block inbox processing or carry a credential to Node.
+    // worker revision, block inbox processing or carry a credential to the worker.
     if request.method == "model.list" || request.method.starts_with("model.login.") {
         let result = s
             .model
@@ -1003,24 +1004,31 @@ fn data_directory(app: &tauri::AppHandle) -> NativeResult<PathBuf> {
         .map_err(|_| NativeError::new("storage", "无法定位 Vesivo 本机数据目录。"))
 }
 fn setup_services(app: &tauri::AppHandle, data_dir: PathBuf) -> NativeResult<Services> {
-    let model = Arc::new(model::ModelStore::open(&data_dir)?);
     let resources = app
         .path()
         .resource_dir()
         .map_err(|_| NativeError::new("storage", "无法定位随包运行资产。"))?
         .join("resources");
     let assets = worker::verify_assets(&resources)?;
+    let helper = worker::transition::helper(&assets.cli)?;
+    let model = Arc::new(model::ModelStore::open(&data_dir)?);
     let app_event = app.clone();
     let model_event = model.clone();
     let paused = Arc::new(AtomicBool::new(true));
     let paused_event = paused.clone();
     let w = worker::Worker::start(
         assets,
+        helper,
         &data_dir,
         model.clone(),
         Arc::new(move |mut snapshot| {
             let paused = snapshot["runtime"]["paused"].as_bool().unwrap_or(true);
             paused_event.store(paused, Ordering::SeqCst);
+            // Before commit this snapshot is private to the boot checks.
+            // Neither a notification nor an IPC event may precede admission.
+            if app_event.try_state::<HostState>().is_none() {
+                return;
+            }
             lifecycle::set_tray_paused(&app_event, paused);
             lifecycle::observe_feishu_page(&app_event, &snapshot);
             focus_notification::observe(&snapshot);
@@ -1054,7 +1062,6 @@ fn setup_services(app: &tauri::AppHandle, data_dir: PathBuf) -> NativeResult<Ser
             .unwrap_or(true),
         Ordering::SeqCst,
     );
-    lifecycle::register_power_notifications(&s);
     Ok(s)
 }
 fn publish_model_metadata(worker: &worker::Worker, _model: &model::ModelStore) -> NativeResult<()> {
@@ -1101,24 +1108,59 @@ pub fn run() {
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
             lifecycle::show_window(app);
         }))
-        .invoke_handler(tauri::generate_handler![vesivo_call])
+        .invoke_handler(tauri::generate_handler![
+            vesivo_call,
+            updates::vesivo_transition
+        ])
         .setup(|app| {
             let mut restart = false;
             let result = data_directory(app.handle()).and_then(|data| {
-                let Some(activation) = updates::Activation::begin(&data)? else {
-                    return setup_services(app.handle(), data);
-                };
-                match activation
-                    .validate()
-                    .and_then(|_| setup_services(app.handle(), data))
-                {
-                    Ok(services) => {
-                        activation.finish()?;
+                // Hold the directory lock across the handoff from legacy
+                // file locks to the worker's lifetime client.owner.
+                let lock = std::fs::File::open(&data)
+                    .map_err(|_| NativeError::new("storage", "无法打开本机数据目录。"))?;
+                lock.try_lock()
+                    .map_err(|_| NativeError::new("conflict", "另一实例正在接管本机数据。"))?;
+                let activation = updates::Activation::begin(&data)?;
+                let version = env!("CARGO_PKG_VERSION");
+                let tx = activation.as_ref().map(updates::Activation::id);
+                let result = (|| {
+                    if let Some(a) = &activation {
+                        a.validate()?;
+                    }
+                    let takeover = takeover::Takeover::begin(&data, version, tx)?;
+                    let services = setup_services(app.handle(), data.clone())?;
+                    let check = (|| {
+                        takeover.checked()?;
+                        if let Some(a) = &activation {
+                            a.confirm()?;
+                        }
+                        takeover.commit()
+                    })();
+                    if let Err(e) = check {
+                        stop_services_for_exit(&services)?;
+                        return Err(e);
+                    }
+                    Ok((services, takeover))
+                })();
+                match result {
+                    Ok((services, takeover)) => {
+                        if let Some(a) = activation {
+                            a.finish()?;
+                        }
+                        takeover.cleanup()?;
                         Ok(services)
                     }
                     Err(e) => {
-                        activation.rollback()?;
-                        restart = true;
+                        match activation {
+                            Some(a) if !a.confirmed()? => {
+                                takeover::rollback(&data, version, tx)?;
+                                a.rollback()?;
+                                restart = true;
+                            }
+                            None => takeover::rollback_manual(&data, version)?,
+                            Some(_) => {} // A confirmed exchange can only roll forward.
+                        }
                         Err(e)
                     }
                 }
@@ -1145,6 +1187,7 @@ pub fn run() {
             // Only a completed launch may use a saved Feishu login. In particular,
             // model publication and update activation must both finish first.
             if let Some(s) = &app.state::<HostState>().services {
+                lifecycle::register_power_notifications(s);
                 // State events update the tray on the main thread before the reply.
                 let worker = s.worker.clone();
                 tauri::async_runtime::spawn_blocking(move || {

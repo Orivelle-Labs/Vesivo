@@ -13,6 +13,7 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 tauri-build = { version = "=2.7.2", features = [] }
 
 [dependencies]
+vesivo-core = { path = "../crates/vesivo-core" }
 base64 = "=0.22.1"
 flate2 = "=1.1.11"
 minisign-verify = "=0.3.0"
@@ -38,14 +39,3 @@ block2 = "=0.6.2"
 objc2 = "=0.6.4"
 objc2-foundation = { version = "=0.3.2", default-features = false, features = ["std", "NSNotification", "NSOperation", "NSString", "NSObject", "NSURL", "block2"] }
 objc2-app-kit = { version = "=0.3.2", default-features = false, features = ["std", "NSWorkspace"] }
-
-[profile.release]
-lto = "thin"
-codegen-units = 16
-strip = "symbols"
-
-# Host proc-macro dylibs must retain their linker string table. On current macOS
-# the stripped dylib can pass codesign yet fail dlopen with a mis-aligned LINKEDIT
-# string pool; these build-time artifacts are not shipped in the .app.
-[profile.release.build-override]
-strip = "none"

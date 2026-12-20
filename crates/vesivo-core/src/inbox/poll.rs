@@ -1,0 +1,305 @@
+use super::*;
+use std::time::{Duration, Instant};
+
+struct Window<'a> {
+    grant: V,
+    account: String,
+    epoch: u64,
+    id: String,
+    chat: &'a str,
+    requests: i64,
+    received: i64,
+}
+impl Window<'_> {
+    fn grant_id(&self) -> &str {
+        s(&self.grant["grantId"])
+    }
+    fn allowed(&self, service: &Service) -> Result<()> {
+        if service.cancelled()
+            || service.epoch != self.epoch
+            || service.active_key()? != self.account
+        {
+            return fail("process", "读取已取消。");
+        }
+        if service.grant_for(self.grant_id(), self.chat)? != self.grant {
+            return fail("permission", "读取许可已变化。");
+        }
+        Ok(())
+    }
+    fn reserve(&self, service: &mut Service) -> Result<()> {
+        let id = self.grant_id();
+        let now = service.now();
+        service.inbox_atomic(|s|{
+            if self.grant["scope"]=="global"{
+                s.db.execute("INSERT OR IGNORE INTO usage(grant_id,chat_id) VALUES (?,?)",params![id,self.chat])?;
+            }
+            let usage=s.db.query_row("SELECT windows_used,last_started_ms FROM usage WHERE grant_id=? AND chat_id=?",params![id,self.chat],
+                |r| Ok((r.get::<_,i64>(0)?,r.get::<_,Option<i64>>(1)?))).optional()?;
+            if !usage.is_some_and(|(used,last)|has_read_window(&self.grant,used) &&
+                last.is_none_or(|at|now.saturating_sub(at)>=n(&self.grant["minIntervalMs"]))) {
+                return fail("permission","窗口额度已耗尽或尚未达到最小间隔。");
+            }
+            s.db.execute("UPDATE usage SET windows_used=windows_used+1,last_started_ms=? WHERE grant_id=? AND chat_id=?",params![now,id,self.chat])?;
+            s.db.execute("INSERT INTO runs(run_id,grant_id,account_key,chat_id,status,started_ms) VALUES (?,?,?,?,'running',?)",
+                params![self.id,id,self.account,self.chat,now])?;
+            Ok(())
+        })
+    }
+    fn fetch(&mut self, service: &mut Service, start: i64, end: i64, token: &V) -> Result<V> {
+        self.allowed(service)?;
+        let max_messages = n(&self.grant["maxMessagesPerWindow"]);
+        let size = (max_messages - self.received).min(50);
+        if self.requests >= n(&self.grant["maxRequestsPerWindow"]) || size <= 0 {
+            return Err(safe_error("permission"));
+        }
+        service.inbox_atomic(|service| {
+            if service.db.execute(
+                "UPDATE usage SET requests_used=requests_used+1 WHERE grant_id=? AND chat_id=?",
+                params![self.grant_id(), self.chat],
+            )? != 1
+                || service.db.execute(
+                    "UPDATE runs SET requests=requests+1 WHERE run_id=? AND status='running'",
+                    [&self.id],
+                )? != 1
+            {
+                return Err(safe_error("storage"));
+            }
+            Ok(())
+        })?;
+        self.requests += 1;
+        let mut args =
+            json!({"chatId":self.chat,"startTimeSec":start,"endTimeSec":end,"pageSize":size});
+        if !token.is_null() {
+            args["pageToken"] = token.clone();
+        }
+        let r = service.feishu("listMessages", &args)?;
+        if yes(&r["ok"]) {
+            let page = &r["data"];
+            let Some(rows) = page["items"].as_array() else {
+                return Err(safe_error("protocol"));
+            };
+            self.received += rows.len() as i64;
+            service.db.execute(
+                "UPDATE runs SET messages=? WHERE run_id=?",
+                params![self.received, self.id],
+            )?;
+            if self.received > max_messages
+                || yes(&page["hasMore"]) && self.received >= max_messages
+            {
+                return Err(safe_error("permission"));
+            }
+        }
+        self.allowed(service)?;
+        Ok(r)
+    }
+    fn poll(&mut self, service: &mut Service) -> Result<()> {
+        let chat = self.chat;
+        let automatic = yes(&self.grant["automatic"]);
+        self.allowed(service)?;
+        service.assert_current_binding()?;
+        self.allowed(service)?;
+        let view = service
+            .chats()?
+            .into_iter()
+            .find(|item| item["chatId"] == chat)
+            .ok_or_else(|| safe_error("permission"))?;
+        let approved = n(&self.grant["earliestReadSec"]);
+        let store = service.current_store()?;
+        let original = match store.chat(chat)? {
+            Some(chat) => chat,
+            None => store.select_chat(chat, s(&view["chatType"]), approved)?,
+        };
+        if original["chatType"] != view["chatType"] {
+            return Err(safe_error("permission"));
+        }
+        let history = n(&original["historyStartSec"]);
+        if self.grant["scope"].is_null() && approved < history {
+            return fail(
+                "permission",
+                "已有基线不能自动扩展到更早历史，请另行规划明确的数据范围。",
+            );
+        }
+        let history = history.max(approved);
+        if automatic && !yes(&original["baselineDone"]) {
+            // An automatic grant's baseline is the instant of consent, not
+            // the (possibly much later) first successful network read.
+            store.commit_window(
+                chat,
+                &[],
+                history,
+                true,
+                &mut json!({"baseline":true,"requestCount":0,"endTimeSec":history}),
+                service.now(),
+            )?;
+        }
+        let c = store.chat(chat)?.ok_or_else(|| safe_error("storage"))?;
+        let checkpoint = c["checkpointSec"].as_i64().unwrap_or(history);
+        let baseline = !yes(&c["baselineDone"]);
+        let start = if baseline {
+            history
+        } else {
+            history.max(checkpoint.saturating_sub(2))
+        };
+        let end = service.now().min(read_deadline(&self.grant)) / 1000;
+        if end < checkpoint || start > end {
+            return fail("validation", "读取时间范围无效。");
+        }
+        let mut summary = json!({"baseline":baseline,"startTimeSec":start,"endTimeSec":end,"requestCount":0,"pageCount":0,"retryCount":0,
+            "duplicateCount":0,"insertedCount":0,"observedLatencyMs":[],"startedAtMs":service.now(),"completedAtMs":null});
+        let mut seen_tokens = HashSet::new();
+        let mut by_id = HashMap::new();
+        let mut token = V::Null;
+        let mut retries = 0;
+        for index in 0..n(&self.grant["maxRequestsPerWindow"]) {
+            let mut result = self.fetch(service, start, end, &token)?;
+            let delay = result["retryAfterMs"].as_f64().unwrap_or(0.);
+            if !yes(&result["ok"])
+                && matches!(s(&result["kind"]), "network" | "rate_limit")
+                && delay <= 1_000.
+            {
+                retries += 1;
+                let wait = Duration::from_millis(delay.ceil().max(100.) as u64);
+                let until = Instant::now() + wait;
+                while Instant::now() < until {
+                    if service.cancelled() {
+                        return Err(safe_error("process"));
+                    }
+                    std::thread::sleep(
+                        until
+                            .saturating_duration_since(Instant::now())
+                            .min(Duration::from_millis(20)),
+                    );
+                }
+                result = self.fetch(service, start, end, &token)?;
+            }
+            if !yes(&result["ok"]) {
+                return Err(safe_error(result["kind"].as_str().unwrap_or("protocol")));
+            }
+            let page = &result["data"];
+            if result["identity"] != "user" || !page["hasMore"].is_boolean() {
+                return Err(safe_error("protocol"));
+            }
+            for message in items(&page["items"]) {
+                store::validate_message(message, chat)?;
+                let time = n(&message["createTimeMs"]);
+                if time < history.saturating_mul(1000)
+                    || time > end.saturating_mul(1000)
+                    || automatic && time <= n(&self.grant["approvedAtMs"])
+                {
+                    continue;
+                }
+                if let std::collections::hash_map::Entry::Vacant(slot) =
+                    by_id.entry(s(&message["messageId"]).to_owned())
+                {
+                    slot.insert(message.clone());
+                } else {
+                    summary["duplicateCount"] = json!(n(&summary["duplicateCount"]) + 1);
+                }
+            }
+            if !yes(&page["hasMore"]) {
+                let mut messages: Vec<_> = by_id.into_values().collect();
+                messages.sort_by(|a, b| {
+                    n(&a["createTimeMs"])
+                        .cmp(&n(&b["createTimeMs"]))
+                        .then_with(|| s(&a["messageId"]).cmp(s(&b["messageId"])))
+                });
+                summary["requestCount"] = json!(self.requests);
+                summary["pageCount"] = json!(index + 1);
+                summary["retryCount"] = json!(retries);
+                self.allowed(service)?;
+                let fresh = service.current_store()?.commit_window(
+                    chat,
+                    &messages,
+                    end,
+                    baseline,
+                    &mut summary,
+                    service.now(),
+                )?;
+                service.db.execute(
+                    "UPDATE runs SET status='complete',completed_ms=? WHERE run_id=?",
+                    params![service.now(), self.id],
+                )?;
+                if !fresh.is_empty() {
+                    if !baseline {
+                        self.new_activity(service, &view, &fresh)?;
+                    }
+                    if service.agent_ingest(chat)? && automatic {
+                        service.agent_kick();
+                    }
+                }
+                return Ok(());
+            }
+            token = page["nextPageToken"].clone();
+            if s(&token).is_empty() || !seen_tokens.insert(s(&token).to_owned()) {
+                return Err(safe_error("protocol"));
+            }
+        }
+        Err(safe_error("protocol"))
+    }
+
+    fn new_activity(&self, service: &mut Service, view: &V, fresh: &HashSet<String>) -> Result<()> {
+        let messages = service.list_messages(self.chat, None)?;
+        if messages
+            .iter()
+            .any(|m| fresh.contains(s(&m["messageId"])) && m["source"] == "self_unattributed")
+        {
+            service.learning_collect(self.chat, self.grant_id(), &messages, fresh)?;
+        }
+        let mut latest = None;
+        let mut peer = 0;
+        for m in messages.iter().filter(|m| {
+            fresh.contains(s(&m["messageId"]))
+                && m["source"] != "system"
+                && !yes(&m["deleted"])
+                && !yes(&m["bodyDeleted"])
+        }) {
+            let at = n(&m["createTimeMs"]);
+            latest = Some(at.max(latest.unwrap_or_else(|| n(&view["lastMessageAtMs"]))));
+            if m["source"] == "peer" {
+                peer = peer.max(at);
+            }
+        }
+        if let Some(latest) = latest {
+            let previous = &view["activity"];
+            let activity =
+                if peer > 0 && (previous["kind"] != "message" || peer > n(&previous["atMs"])) {
+                    json!({"kind":"message","id":service.id(),"atMs":peer})
+                } else {
+                    previous.clone()
+                };
+            service.db.execute("UPDATE discovered SET chat_json=json_set(chat_json,'$.lastMessageAtMs',?,'$.activity',json(?)) WHERE account_key=? AND chat_id=?",
+                params![latest,activity.to_string(),self.account,self.chat])?;
+        }
+        Ok(())
+    }
+}
+
+impl Service {
+    pub(crate) fn read_window(&mut self, grant: &str, chat: &str) -> Result<()> {
+        if !stable_id(&json!(grant)) || !platform_id(&json!(chat), "oc_") {
+            return fail("validation", "读取目标无效。");
+        }
+        if self.inbox.reading {
+            return fail("conflict", "已有读取窗口进行中。");
+        }
+        let mut window = Window {
+            grant: self.grant_for(grant, chat)?,
+            account: self.active_key()?,
+            epoch: self.epoch,
+            id: self.id(),
+            chat,
+            requests: 0,
+            received: 0,
+        };
+        window.reserve(self)?;
+        self.inbox.reading = true;
+        let result = self.changed().and_then(|_| window.poll(self));
+        self.inbox.reading = false;
+        if let Err(ref error) = result {
+            self.db.execute("UPDATE runs SET status=?,completed_ms=?,error_kind=? WHERE run_id=? AND status='running'",
+                params![if self.cancelled() || self.epoch!=window.epoch {"cancelled"}else{"failed"},self.now(),error.kind,window.id])?;
+        }
+        self.changed()?;
+        result
+    }
+}

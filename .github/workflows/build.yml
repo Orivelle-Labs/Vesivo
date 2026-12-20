@@ -28,7 +28,7 @@ jobs:
           path: |
             .local/cargo-home/registry
             .local/target/debug
-          key: vesivo-macos-regression-v1-${{ hashFiles('src-tauri/Cargo.lock', 'rust-toolchain.toml') }}
+          key: vesivo-macos-regression-v1-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
       - uses: ./.github/actions/prepare-native
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         if: failure()

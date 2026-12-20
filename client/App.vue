@@ -42,7 +42,20 @@ onBeforeUnmount(() => { systemTheme.removeEventListener('change', applyAppearanc
 
 <template>
   <div id="vesivo-ui" lang="zh-CN" aria-label="Vesivo macOS 客户端">
-    <div class="vs-window">
+    <main v-if="client.transitionRequired" class="vs-transition" aria-labelledby="transition-title" data-tauri-drag-region>
+      <section>
+        <img class="vs-brand-symbol" src="./assets/vesivo-mark.svg" alt="" draggable="false" />
+        <h1 id="transition-title">请先安装并打开 Vesivo 1.1.0</h1>
+        <p>检测到旧版数据。完成数据接管后，再安装当前版本 Vesivo {{ updates.version }}。</p>
+        <p>下载 1.1.0 安装包后退出当前应用。如已下载，可直接离线安装。打开 1.1.0，等到能正常查看本机数据后再升级。</p>
+        <p v-if="client.error" role="alert">{{ client.error }}</p>
+        <div>
+          <button type="button" class="vs-button vs-primary" @click="client.transitionAction('open')">打开 1.1.0 发行页</button>
+          <button type="button" class="vs-button" @click="client.transitionAction('quit')">退出 Vesivo</button>
+        </div>
+      </section>
+    </main>
+    <div v-else class="vs-window">
       <aside class="vs-sidebar">
         <div class="vs-traffic" data-tauri-drag-region aria-hidden="true"></div>
         <div class="vs-brand" data-tauri-drag-region>
@@ -86,3 +99,12 @@ onBeforeUnmount(() => { systemTheme.removeEventListener('change', applyAppearanc
     </div>
   </div>
 </template>
+
+<style scoped>
+.vs-transition {height:100%;display:grid;place-items:center;background:var(--vs-canvas);overflow:auto}
+.vs-transition section {max-width:480px;padding:32px;display:grid;gap:16px}
+.vs-transition h1 {font-size:22px;font-weight:600}
+.vs-transition p {font-size:14px;color:var(--vs-sub)}
+.vs-transition p[role="alert"] {color:var(--vs-amber)}
+.vs-transition section div {display:flex;gap:12px;flex-wrap:wrap}
+</style>

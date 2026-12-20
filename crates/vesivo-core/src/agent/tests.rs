@@ -1,0 +1,1074 @@
+//! Isolated client → queue → model → Policy → platform → readback fixtures.
+//! No CLI, login, network, Keychain or paid provider is invoked.
+use super::*;
+use std::{
+    collections::VecDeque,
+    fs,
+    os::unix::fs::{DirBuilderExt, PermissionsExt},
+    sync::{
+        Mutex,
+        atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering::SeqCst},
+    },
+};
+const NOW: i64 = 1_795_400_000_000;
+const PERSON: &str = "oc_fixture_person";
+const GROUP: &str = "oc_fixture_group";
+const OTHER_GROUP: &str = "oc_fixture_second_group";
+const OWNER: &str = "ou_fixture_owner";
+const PEER: &str = "ou_fixture_peer";
+fn fp() -> String {
+    "f".repeat(64)
+}
+fn ok(data: V) -> V {
+    json!({"ok":true,"identity":"user","kind":"success","data":data})
+}
+fn answer(body: &str) -> V {
+    json!({"role":"assistant","content":body})
+}
+fn tool(name: &str, args: V) -> V {
+    json!({"role":"assistant","content":null,"toolCalls":[{"id":format!("call_{name}"),"name":name,"arguments":args}]})
+}
+fn incoming(chat: &str, id: &str, body: &str) -> V {
+    json!({"messageId":id,"chatId":chat,"msgType":"text","text":body,"sender":{"type":"user","id":PEER}})
+}
+fn request(service: &mut Service, m: &str, p: V) -> V {
+    let r = json!({"requestId":service.id(),"method":m,"params":p,"expectedRevision":service.revision().unwrap()});
+    service.handle(&r, m.starts_with("native.") || m.starts_with("runtime."))
+}
+fn call(service: &mut Service, m: &str, p: V) -> V {
+    let reply = request(service, m, p);
+    assert_eq!(reply["ok"], true, "{m} failed: {}", reply["error"]);
+    reply["data"].clone()
+}
+struct Dir(PathBuf);
+impl Drop for Dir {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+#[derive(Default)]
+struct Mock {
+    second_group: bool,
+    time: AtomicI64,
+    seq: AtomicU64,
+    queue: Mutex<VecDeque<V>>,
+    requests: Mutex<Vec<V>>,
+    events: Mutex<Vec<V>>,
+    incoming: Mutex<Vec<V>>,
+    sent: Mutex<Vec<V>>,
+    lose_reply: AtomicBool,
+    stale: AtomicBool,
+    cancelled: AtomicBool,
+    expire_parent: AtomicBool,
+}
+impl Host for Mock {
+    fn now(&self) -> i64 {
+        self.time.load(SeqCst)
+    }
+    fn id(&self) -> String {
+        format!(
+            "00000000-0000-4000-8000-{:012x}",
+            self.seq.fetch_add(1, SeqCst)
+        )
+    }
+    fn profile_ready(&self) -> bool {
+        true
+    }
+    fn cancelled(&self) -> bool {
+        self.cancelled.load(SeqCst)
+    }
+    fn emit(&self, event: V) {
+        assert_eq!(event["event"], "state");
+        self.events
+            .lock()
+            .unwrap()
+            .push(event["snapshot"]["agent"]["focus"]["alert"].clone());
+    }
+    fn call(&self, kind: &str, params: V) -> Result<V> {
+        if kind == "model" {
+            self.requests.lock().unwrap().push(params.clone());
+            let mut reply = self
+                .queue
+                .lock()
+                .unwrap()
+                .pop_front()
+                .expect("model response required");
+            if reply["cancel"] == true {
+                self.cancelled.store(true, SeqCst);
+                return Err(safe_error("process"));
+            }
+            if reply["role"] == "assistant" {
+                reply = json!({"message":reply,"usage":{"promptTokens":120,"completionTokens":30,"totalTokens":150},"ok":true})
+            }
+            reply["callId"] = params["callId"].clone();
+            reply["modelFingerprint"] = params["modelFingerprint"].clone();
+            return Ok(reply);
+        }
+        assert_eq!(kind, "cli");
+        let p = &params["params"];
+        Ok(match s(&params["name"]) {
+            "authStatus" => {
+                let mut scopes = json!(feishu::READ_SCOPES);
+                scopes.as_array_mut().unwrap().extend(
+                    [
+                        "im:message.send_as_user",
+                        "calendar:calendar",
+                        "docx:document:readonly",
+                    ]
+                    .map(|v| json!(v)),
+                );
+                ok(
+                    json!({"tokenType":"DPoP","dpopKeyStatus":"available","dpopKeyProvider":"software-file","dpopKeySecurityLevel":"L3","userOpenId":OWNER,"appId":"cli_fixture","status":"ready","brand":"feishu","scopes":scopes}),
+                )
+            }
+            "userInfo" => ok(json!({"userOpenId":OWNER,"tenantId":"tenant_fixture"})),
+            "listChats" => {
+                let mut page = json!({"items":[{"chatId":PERSON,"chatType":"p2p","chatMode":"p2p","name":"合成联系人","p2pTargetType":"user","p2pTargetId":PEER},{"chatId":GROUP,"chatType":"group","chatMode":"group","name":"合成普通群"}],"hasMore":false,"nextPageToken":null});
+                if self.second_group {
+                    push(
+                        &mut page["items"],
+                        json!({"chatId":OTHER_GROUP,"chatType":"group","chatMode":"group","name":"隔离项目群"}),
+                    )?;
+                }
+                ok(page)
+            }
+            "groupMuteStatus" => ok(json!({})),
+            "listMessages" => ok(
+                json!({"items":self.incoming.lock().unwrap().iter().filter(|m|m["chatId"]==p["chatId"]).cloned().collect::<Vec<_>>(),"hasMore":false,"nextPageToken":null}),
+            ),
+            "getMessage" => {
+                if let Some(parent) = self
+                    .incoming
+                    .lock()
+                    .unwrap()
+                    .iter()
+                    .find(|m| m["messageId"] == p["messageId"])
+                {
+                    if self.expire_parent.swap(false, SeqCst) {
+                        self.advance(601000)
+                    }
+                    ok(json!({"message":parent}))
+                } else {
+                    let sent = self.sent.lock().unwrap();
+                    let msg = sent
+                        .iter()
+                        .find(|m| m["messageId"] == p["messageId"])
+                        .unwrap();
+                    if self.stale.load(SeqCst) {
+                        json!({"ok":false,"kind":"network"})
+                    } else {
+                        ok(json!({"message":msg}))
+                    }
+                }
+            }
+            "replyText" | "sendText" => {
+                let mut sent = self.sent.lock().unwrap();
+                let prior = self.incoming.lock().unwrap();
+                let chat = prior
+                    .iter()
+                    .find(|m| m["messageId"] == p["messageId"])
+                    .map(|m| s(&m["chatId"]))
+                    .unwrap_or_else(|| s(&p["chatId"]));
+                let mid = format!("om_sent_{}", sent.len());
+                let m = json!({"messageId":mid,"chatId":chat,"parentId":p["messageId"],"sender":{"id":OWNER,"type":"user"},"msgType":"text","text":p["text"],"uuid":p["uuid"],"createTimeMs":self.now()});
+                sent.push(m.clone());
+                if self.lose_reply.load(SeqCst) {
+                    json!({"ok":false,"kind":"network","resultUnknown":true})
+                } else {
+                    ok(json!({"message":m}))
+                }
+            }
+            _ => panic!("unexpected CLI intent {params}"),
+        })
+    }
+}
+impl Mock {
+    fn push(&self, v: V) {
+        self.queue.lock().unwrap().push_back(v)
+    }
+    fn advance(&self, ms: i64) {
+        self.time.fetch_add(ms, SeqCst);
+    }
+    fn count(&self) -> usize {
+        self.requests.lock().unwrap().len()
+    }
+    fn writes(&self) -> usize {
+        self.sent.lock().unwrap().len()
+    }
+    fn feed(&self, v: &mut Service, mut m: V) {
+        self.advance(31000);
+        m["createTimeMs"] = json!(self.now() - 100);
+        let chat = s(&m["chatId"]).to_owned();
+        self.incoming.lock().unwrap().push(m);
+        let grant = v.grants().unwrap()[0]["grantId"].clone();
+        v.read_window(s(&grant), &chat).unwrap();
+        v.agent_tick().unwrap();
+    }
+}
+fn setup() -> (Dir, Arc<Mock>, Service) {
+    setup_with_second_group(false)
+}
+fn setup_with_second_group(second_group: bool) -> (Dir, Arc<Mock>, Service) {
+    let host = Arc::new(Mock {
+        second_group,
+        ..Mock::default()
+    });
+    host.time.store(NOW, SeqCst);
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../.local")
+        .join(format!("agent-fixture-{}", uuid::Uuid::new_v4()));
+    let path = root.join("external/v1/feishu/config");
+    fs::DirBuilder::new()
+        .mode(0o700)
+        .recursive(true)
+        .create(&path)
+        .unwrap();
+    let root = Dir(root.canonicalize().unwrap());
+    let file = path.join("config.json");
+    fs::write(
+        &file,
+        json!({"apps":[{"name":"vesivo","appId":"cli_fixture","dpopMode":"required"}]}).to_string(),
+    )
+    .unwrap();
+    fs::set_permissions(file, fs::Permissions::from_mode(0o600)).unwrap();
+    let mut service = Service::open(&root.0, host.clone()).unwrap();
+    call(
+        &mut service,
+        "connection.prepare",
+        json!({"acceptIndependentStorage":true}),
+    );
+    call(&mut service, "connection.start", json!({"mode":"restore"}));
+    service.connection_tick().unwrap();
+    call(&mut service, "connection.confirmIdentity", json!({}));
+    call(
+        &mut service,
+        "native.modelChanged",
+        json!({"model":{"fingerprint":fp(),"ready":true,"protocol":"openai-responses"}}),
+    );
+    call(&mut service, "runtime.pause", json!({"paused":false}));
+    call(
+        &mut service,
+        "chats.discover",
+        json!({"chatType":"all","recent":true}),
+    );
+    call(
+        &mut service,
+        "reading.inbox",
+        json!({"confirm":true,"drafts":true,"modelFingerprint":fp()}),
+    );
+    service.agent_tick().unwrap();
+    assert_eq!(
+        service.agent_snapshot().unwrap()["policies"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2 + usize::from(second_group)
+    );
+    (root, host, service)
+}
+fn restore(root: &Dir, h: &Arc<Mock>) -> Service {
+    let mut service = Service::open(&root.0, h.clone()).unwrap();
+    call(
+        &mut service,
+        "native.modelChanged",
+        json!({"model":{"fingerprint":fp(),"ready":true,"protocol":"openai-responses"}}),
+    );
+    call(&mut service, "runtime.startup", json!({}));
+    service.connection_tick().unwrap();
+    assert!(service.verified_connection());
+    service
+}
+fn approval(v: &Service) -> V {
+    let a = v.agent_snapshot().unwrap();
+    let x = &a["approvals"][0];
+    assert_eq!(x["status"], "pending", "{a}");
+    x.clone()
+}
+fn approve(v: &mut Service, id: &V) {
+    call(
+        v,
+        "approvals.decide",
+        json!({"approvalId":id,"decision":"approve"}),
+    );
+    v.agent_tick().unwrap();
+}
+fn first(v: &Service) -> V {
+    v.agent_snapshot().unwrap()["tasks"][0].clone()
+}
+fn owner_task() -> V {
+    json!({"chatId":PERSON,"title":"Prepare report","instruction":"Prepare report by tomorrow","dueAtMs":null,"completionCriteria":"Delivery confirmed."})
+}
+fn policy(v: &Service) -> V {
+    json!({"chatId":PERSON,"enabled":true,"expiresAtMs":v.now()+3_000_000,"readGrantId":v.grants().unwrap()[0]["grantId"],"modelConsent":true,"actions":["create_tasks","follow_up","reply","search_documents"],"documentIds":[],"documentSources":{},"disclosureDocumentIds":[],"calendarId":null,"attendeeIds":[]})
+}
+#[test]
+fn reply_requires_turn_bound_approval_and_verified_readback() {
+    let (_root, h, mut v) = setup();
+    h.push(answer("我会核对。"));
+    h.feed(&mut v, incoming(PERSON, "om_1", "请核对"));
+    assert_eq!(h.writes(), 0);
+    let a = approval(&v);
+    assert_eq!(a["turn"], "message:1");
+    assert_eq!(a["digest"], call_digest("messages_reply", &a["arguments"]));
+    assert_eq!(a["incoming"], "请核对");
+    assert_eq!(a["arguments"]["parentMessageId"], "om_1");
+    approve(&mut v, &a["approvalId"]);
+    let t = first(&v);
+    assert_eq!(t["status"], "completed", "{t}");
+    assert_eq!(t["usage"]["writes"], 1);
+    assert_eq!(h.writes(), 1);
+    assert_eq!(
+        request(
+            &mut v,
+            "approvals.decide",
+            json!({"approvalId":a["approvalId"],"decision":"approve"})
+        )["ok"],
+        false
+    );
+    assert_eq!(
+        v.known_ops(s(&t["taskId"])).unwrap()[0]["status"],
+        "verified"
+    );
+    v.agent_kick();
+    v.agent_tick().unwrap();
+    assert_eq!(h.writes(), 1);
+}
+#[test]
+fn later_incoming_invalidates_prior_approval_and_owner_reply_stops_draft() {
+    let (_root, h, mut v) = setup();
+    h.push(answer("第一稿"));
+    h.feed(&mut v, incoming(PERSON, "om_1", "今天？"));
+    let a = approval(&v);
+    h.push(answer("第二稿"));
+    h.feed(&mut v, incoming(PERSON, "om_2", "明天？"));
+    let b = approval(&v);
+    assert_eq!(b["turn"], "message:2");
+    assert_eq!(a["taskId"], b["taskId"]);
+    assert_eq!(
+        request(
+            &mut v,
+            "approvals.decide",
+            json!({"approvalId":a["approvalId"],"decision":"approve"})
+        )["ok"],
+        false
+    );
+    let mut mine = incoming(PERSON, "om_3", "我明天整理日报");
+    mine["sender"]["id"] = json!(OWNER);
+    h.feed(&mut v, mine);
+    assert_eq!(
+        request(
+            &mut v,
+            "approvals.decide",
+            json!({"approvalId":b["approvalId"],"decision":"approve"})
+        )["ok"],
+        false
+    );
+    let t = v.agent_task(s(&b["taskId"])).unwrap();
+    assert_eq!(t["status"], "cancelled");
+    assert_eq!(t["pendingCalls"], json!([]));
+    let work = call(&mut v, "tasks.work", json!({}));
+    assert_eq!(work["tasks"][0]["title"], "整理日报");
+    assert_eq!(work["tasks"][0]["localOnly"], true);
+    assert_eq!(v.agent_snapshot().unwrap()["learning"]["manualCount"], 0);
+    call(
+        &mut v,
+        "agent.takeover",
+        json!({"chatId":PERSON,"takenOver":false}),
+    );
+    v.agent_tick().unwrap();
+    assert_eq!(h.count(), 2);
+    assert_eq!(h.writes(), 0);
+}
+#[test]
+fn no_automatic_send_before_explicit_rule_or_for_old_draft() {
+    let (_root, h, mut v) = setup();
+    h.push(answer("old"));
+    h.feed(&mut v, incoming(PERSON, "om_before", "old question"));
+    let a = approval(&v);
+    call(
+        &mut v,
+        "agent.replies",
+        json!({"scope":"direct","delivery":"auto"}),
+    );
+    v.agent_tick().unwrap();
+    assert_eq!(h.writes(), 0);
+    call(
+        &mut v,
+        "approvals.decide",
+        json!({"approvalId":a["approvalId"],"decision":"reject"}),
+    );
+    h.push(answer("new"));
+    h.feed(&mut v, incoming(PERSON, "om_after", "new question"));
+    assert_eq!(h.writes(), 1);
+    assert_eq!(h.sent.lock().unwrap()[0]["text"], "new");
+    assert_eq!(first(&v)["result"]["summary"], "已自动发送并核验。");
+    h.feed(
+        &mut v,
+        incoming(GROUP, "om_group", "not directly mentioned"),
+    );
+    assert_eq!(h.count(), 2);
+}
+#[test]
+fn unknown_or_accepted_write_restarts_without_second_dispatch() {
+    for lost in [true, false] {
+        let (dir, h, mut v) = setup();
+        h.lose_reply.store(lost, SeqCst);
+        h.stale.store(!lost, SeqCst);
+        h.push(answer("single reply"));
+        h.feed(&mut v, incoming(PERSON, "om_once", "reply once"));
+        let a = approval(&v);
+        approve(&mut v, &a["approvalId"]);
+        let id = s(&a["taskId"]);
+        assert_eq!(first(&v)["status"], "unknown");
+        let op = v.known_ops(id).unwrap()[0].clone();
+        assert_eq!(op["status"], if lost { "unknown" } else { "accepted" });
+        drop(v);
+        let mut v = restore(&dir, &h);
+        v.agent_tick().unwrap();
+        for _ in 0..2 {
+            call(
+                &mut v,
+                "tasks.control",
+                json!({"taskId":id,"action":"resume"}),
+            );
+            v.agent_tick().unwrap();
+            assert_eq!(first(&v)["status"], "unknown");
+            assert_eq!(h.writes(), 1);
+            assert_eq!(
+                v.known_ops(id).unwrap()[0]["operationId"],
+                op["operationId"]
+            );
+        }
+        assert_eq!(h.count(), 1);
+    }
+}
+#[test]
+fn stale_parent_lookup_can_only_consume_a_live_approval() {
+    let (_root, h, mut v) = setup();
+    h.push(answer("check expiry"));
+    h.feed(&mut v, incoming(PERSON, "om_parent", "hi"));
+    let a = approval(&v);
+    h.expire_parent.store(true, SeqCst);
+    approve(&mut v, &a["approvalId"]);
+    assert_eq!(h.writes(), 0);
+    assert_eq!(first(&v)["status"], "waiting_owner");
+    assert_eq!(
+        v.db.query_row("SELECT status FROM agent_operations", [], |r| r
+            .get::<_, String>(0))
+            .unwrap(),
+        "prepared"
+    );
+}
+#[test]
+fn unknown_usage_blocks_draft_and_cannot_be_fabricated_by_restart_or_deletion() {
+    let (dir, h, mut v) = setup();
+    h.push(json!({"ok":true,"message":answer("discard"),"usage":{"promptTokens":7}}));
+    h.feed(&mut v, incoming(PERSON, "om_u", "hi"));
+    let task = first(&v);
+    assert_eq!(task["status"], "waiting_owner");
+    assert_eq!(task["usage"]["unreportedModelCalls"], 1);
+    assert_eq!(task["usage"]["reportedPromptTokens"], 7);
+    assert_eq!(task["usage"]["tokens"], 0);
+    assert_eq!(task["pendingCalls"], json!([]));
+    drop(v);
+    let mut v = restore(&dir, &h);
+    call(&mut v, "data.deleteBodies", json!({}));
+    let t = first(&v);
+    assert_eq!(t["usage"]["unreportedModelCalls"], 1);
+    assert!(yes(&t["bodyDeleted"]));
+    assert_eq!(h.writes(), 0);
+    assert_eq!(h.count(), 1);
+}
+#[test]
+fn owner_task_self_update_needs_real_peer_evidence_and_persists_through_restart() {
+    let (dir, h, mut v) = setup();
+    let p = policy(&v);
+    call(&mut v, "agent.policy.save", p);
+    h.push(tool(
+        "tasks_wait",
+        json!({"reason":"Waiting for delivery.","dueAtMs":null}),
+    ));
+    call(&mut v, "tasks.create", owner_task());
+    v.agent_tick().unwrap();
+    let job = first(&v);
+    assert_eq!(job["status"], "waiting_information", "{job}");
+    assert_eq!(job["result"]["summary"], "Waiting for delivery.");
+    drop(v);
+    let mut v = restore(&dir, &h);
+    h.push(tool("tasks_update",json!({"taskId":job["taskId"],"title":"Report","completionCriteria":"Received","dueAtMs":null,"status":"completed","completionMessageIds":["om_1"]})));
+    h.feed(&mut v, incoming(PERSON, "om_1", "Report delivered"));
+    let t = first(&v);
+    assert_eq!(t["taskId"], job["taskId"]);
+    assert_eq!(t["status"], "completed", "{t}");
+    assert_eq!(t["steps"][3]["status"], "completed");
+    assert_eq!(t["usage"]["tokens"], 300);
+    drop(v);
+    let v = restore(&dir, &h);
+    assert_eq!(
+        first(&v)["result"]["evidence"]["messageIds"],
+        json!(["om_1"])
+    );
+    assert_eq!(h.count(), 2);
+}
+#[test]
+fn group_focus_notifies_once_and_owner_draft_never_uses_auto_rule() {
+    let (_root, h, mut v) = setup();
+    call(
+        &mut v,
+        "agent.replies",
+        json!({"scope":"both","delivery":"auto"}),
+    );
+    call(
+        &mut v,
+        "agent.focusSave",
+        json!({"chatId":GROUP,"until":null,"modelFingerprint":fp(),"confirm":true,"notify":true,"link":true,"role":"发布审核","instruction":"留意延期","keywords":["检查未通过"]}),
+    );
+    let item = json!({"topic":"INC-426 发布风险","key":"INC-426","title":"发布需要复核","summary":"发布检查未通过","reason":"本人负责发布审核","suggestion":"核对发布检查项","status":"open","level":"urgent","sources":["om_group"]});
+    h.push(answer(&json!({"items":[item]}).to_string()));
+    h.feed(
+        &mut v,
+        incoming(GROUP, "om_group", "紧急 INC-426 检查未通过"),
+    );
+    assert_eq!(h.writes(), 0);
+    assert_eq!(h.count(), 1);
+    let events = h.events.lock().unwrap().clone();
+    assert_eq!(events.iter().filter(|e| *e == "request").count(), 1);
+    assert_eq!(events.iter().filter(|e| *e == "urgent").count(), 1);
+    let feed = call(&mut v, "agent.focusList", json!({"day":"","offset":0}));
+    let x = &feed["items"][0];
+    assert_eq!(x["level"], "urgent");
+    h.push(answer("我来核对。"));
+    call(
+        &mut v,
+        "agent.focusAction",
+        json!({"itemId":x["itemId"],"version":x["version"],"action":"draft"}),
+    );
+    v.agent_tick().unwrap();
+    assert_eq!(h.writes(), 0);
+    let a = approval(&v);
+    assert_eq!(a["arguments"]["parentMessageId"], "om_group");
+    approve(&mut v, &a["approvalId"]);
+    assert_eq!(h.writes(), 1);
+    assert_eq!(h.count(), 2);
+}
+
+// Snapshot captured from the archived AgentRuntime at 6841d0f using the
+// same time, message, model response, owner edit, usage and platform receipt.
+// UUIDs and environment-specific binding fields are deliberately not projected.
+#[test]
+fn archived_js_matches_rust_draft_prompt_digest_usage_and_edited_intent() {
+    let trace = parse(include_str!("oracle.json")).unwrap();
+    assert_eq!(trace["toolsHash"], digest(&json!(&*TOOLS)));
+    let (_root, h, mut v) = setup();
+    h.push(answer("收到，正在看。"));
+    h.feed(
+        &mut v,
+        incoming(PERSON, "om_oracle", "方案 👩‍💻 é 评审进度？"),
+    );
+    assert_eq!(trace["now"], h.now());
+    let requests = h
+        .requests
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|v| selected(v, &["tools", "messages"]))
+        .collect::<Vec<_>>();
+    assert_eq!(V::Array(requests), trace["requests"]);
+    let keys = [
+        "chatId",
+        "status",
+        "reason",
+        "informationVersion",
+        "messageGeneration",
+        "trigger",
+        "usage",
+        "incoming",
+        "source",
+        "contextMessageIds",
+    ];
+    assert_eq!(selected(&first(&v), &keys), trace["before"]);
+    let a = approval(&v);
+    assert_eq!(
+        selected(
+            &a,
+            &[
+                "chatId",
+                "toolName",
+                "digest",
+                "turn",
+                "arguments",
+                "incoming",
+                "reason",
+                "createdAtMs",
+                "expiresAtMs"
+            ]
+        ),
+        trace["approval"]
+    );
+    call(
+        &mut v,
+        "approvals.decide",
+        json!({"approvalId":a["approvalId"],"decision":"approve","replyText":"正在评审，下午同步。","review":false}),
+    );
+    v.agent_tick().unwrap();
+    assert_eq!(selected(&first(&v), &keys), trace["after"]);
+    let ops = v.known_ops(s(&a["taskId"])).unwrap();
+    assert_eq!(
+        V::Array(ops.iter().map(|o| o["arguments"].clone()).collect()),
+        trace["writes"]
+    );
+    assert_eq!(h.sent.lock().unwrap()[0]["text"], "正在评审，下午同步。");
+}
+
+#[test]
+fn edited_reply_requires_verified_receipt_before_private_review_and_memory_confirmation() {
+    for lost in [false, true] {
+        let (_root, h, mut v) = setup();
+        h.push(answer("初稿。"));
+        h.feed(&mut v, incoming(PERSON, "om_1", "何时？"));
+        let a = approval(&v);
+        h.lose_reply.store(lost, SeqCst);
+        h.push(answer(r#"{"style":"简洁","experience":"先核对范围"}"#));
+        call(
+            &mut v,
+            "approvals.decide",
+            json!({"approvalId":a["approvalId"],"decision":"approve","replyText":"先明确范围。","review":true}),
+        );
+        v.agent_tick().unwrap();
+        v.agent_tick().unwrap();
+        assert_eq!(h.writes(), 1);
+        assert_eq!(h.count(), if lost { 1 } else { 2 });
+        assert!(items(&v.agent_snapshot().unwrap()["memories"]).is_empty());
+        let page = call(&mut v, "memory.list", json!({"section":"proposals"}));
+        if lost {
+            assert_eq!(page["total"], 0);
+            continue;
+        }
+        let model = h.requests.lock().unwrap()[1].clone();
+        assert_eq!(
+            parse(s(&model["messages"][1]["content"])).unwrap(),
+            json!({"incoming":["何时？"],"draft":"初稿。","actual":"先明确范围。"})
+        );
+        assert_eq!(page["total"], 2);
+        let notes = &page["memories"];
+        call(
+            &mut v,
+            "memory.manage",
+            json!({"memoryId":notes[0]["memoryId"],"action":"confirm"}),
+        );
+        call(
+            &mut v,
+            "memory.manage",
+            json!({"memoryId":notes[1]["memoryId"],"action":"dismiss"}),
+        );
+        let memory = v.agent_snapshot().unwrap()["memories"][0].clone();
+        assert_eq!(memory["trust"], "owner");
+        call(
+            &mut v,
+            "memory.delete",
+            json!({"memoryId":memory["memoryId"]}),
+        );
+        assert_eq!(v.agent_snapshot().unwrap()["memories"], json!([]));
+        call(&mut v, "data.deleteBodies", json!({}));
+        for (table, column) in [
+            ("agent_tasks", "task_json"),
+            ("agent_approvals", "approval_json"),
+            ("agent_operations", "arguments_json"),
+            ("agent_contexts", "messages_json"),
+            ("agent_memories", "memory_json"),
+        ] {
+            let records = v
+                .a_rows(&format!("SELECT {column} FROM {table}"), [])
+                .unwrap();
+            for private in ["初稿。", "先明确范围。", "何时？", "简洁"] {
+                assert!(
+                    !json!(records).to_string().contains(private),
+                    "{table} retained {private}"
+                )
+            }
+        }
+    }
+}
+
+#[test]
+fn explicit_learning_uses_real_owner_reply_and_never_a_draft() {
+    let (_root, h, mut v) = setup();
+    call(
+        &mut v,
+        "agent.learning",
+        json!({"enabled":true,"scheduled":false,"hour":22,"weekDay":0,"modelFingerprint":fp()}),
+    );
+    h.push(answer("草稿，未发送"));
+    h.feed(&mut v, incoming(PERSON, "om_1", "进展如何？"));
+    assert_eq!(v.agent_snapshot().unwrap()["learning"]["ready"], 0);
+    let mut mine = incoming(PERSON, "om_2", "还在复核，稍后同步。");
+    mine["sender"]["id"] = json!(OWNER);
+    h.feed(&mut v, mine);
+    let page = call(&mut v, "memory.list", json!({"section":"samples"}));
+    assert_eq!(page["samples"][0]["text"], "还在复核，稍后同步。", "{page}");
+    assert_eq!(v.agent_snapshot().unwrap()["learning"]["ready"], 1);
+    assert_eq!(
+        request(
+            &mut v,
+            "agent.learnNow",
+            json!({"modelFingerprint":"b".repeat(64)})
+        )["ok"],
+        false
+    );
+    h.push(answer(
+        r#"{"notes":[{"category":"style","text":"先说进展","indices":[0],"conflict":false}]}"#,
+    ));
+    call(&mut v, "agent.learnNow", json!({"modelFingerprint":fp()}));
+    v.agent_tick().unwrap();
+    let model = h.requests.lock().unwrap()[1].clone();
+    let content = parse(s(&model["messages"][1]["content"])).unwrap();
+    assert_eq!(content[0]["actual"], "还在复核，稍后同步。");
+    assert_eq!(h.writes(), 0);
+    assert_eq!(h.count(), 2);
+    assert_eq!(v.agent_snapshot().unwrap()["learning"]["ready"], 0);
+    assert_eq!(
+        call(&mut v, "memory.list", json!({"section":"proposals"}))["total"],
+        1
+    );
+    assert_eq!(v.agent_snapshot().unwrap()["memories"], json!([]));
+}
+
+#[test]
+fn malformed_legacy_task_rolls_back_startup_through_call_and_effect_ledgers() {
+    let (root, h, v) = setup();
+    let account = v.active_key().unwrap();
+    v.db.execute(
+        "INSERT INTO agent_calls VALUES ('old','t','p',1,'running',0,NULL,?)",
+        [NOW],
+    )
+    .unwrap();
+    v.db.execute("INSERT INTO agent_operations VALUES ('op','t',?,?,'biz','messages_reply','digest','{}','executing',NULL,'p',1,?,?)",params![account,PERSON,NOW,NOW]).unwrap();
+    v.db.execute(
+        "INSERT INTO agent_tasks VALUES ('t',?,?,'biz','running','{bad')",
+        [&account, PERSON],
+    )
+    .unwrap();
+    drop(v);
+    assert!(Service::open(&root.0, h.clone()).is_err());
+    assert!(!root.0.join("client.owner").exists());
+    let db = Connection::open(root.0.join("client.sqlite")).unwrap();
+    assert_eq!(
+        db.query_row("SELECT status FROM agent_calls", [], |r| r
+            .get::<_, String>(0))
+            .unwrap(),
+        "running"
+    );
+    assert_eq!(
+        db.query_row("SELECT status FROM agent_operations", [], |r| r
+            .get::<_, String>(0))
+            .unwrap(),
+        "executing"
+    );
+    let t = json!({"taskId":"t","businessKey":"biz","accountKey":account,"chatId":PERSON,"status":"running","steps":[{"name":"messages_reply","status":"running"}],"extra":{"keep":true}});
+    db.execute("UPDATE agent_tasks SET task_json=?", [t.to_string()])
+        .unwrap();
+    drop(db);
+    for _ in 0..2 {
+        let opened = Service::open(&root.0, h.clone()).unwrap();
+        let job = opened.agent_task("t").unwrap();
+        assert_eq!(job["status"], "unknown");
+        assert_eq!(job["steps"][0]["status"], "unknown");
+        assert_eq!(job["extra"]["keep"], true);
+        assert_eq!(opened.agent_operation("op").unwrap()["status"], "unknown");
+        assert_eq!(
+            opened
+                .db
+                .query_row("SELECT status FROM agent_calls", [], |r| r
+                    .get::<_, String>(0))
+                .unwrap(),
+            "interrupted"
+        );
+    }
+    assert_eq!(h.count(), 0);
+    assert_eq!(h.writes(), 0);
+}
+
+#[test]
+fn persisted_self_update_recovery_requires_unambiguous_matching_proof() {
+    let (dir, h, v) = setup();
+    let a = v.active_key().unwrap();
+    for case in [
+        "exact",
+        "no_receipt",
+        "duplicate_receipt",
+        "different_args",
+        "wrong_role",
+        "missing_id",
+        "conflicting_step",
+        "bad_json",
+    ] {
+        let mut t = json!({"taskId":case,"accountKey":a,"chatId":PERSON,"businessKey":case,"title":"Report","instruction":"Deliver report","completionCriteria":"Complete","source":{"type":"owner_gui","messageIds":["om_a","om_b"]},"status":"completed","dueAtMs":null,"result":{"evidence":{"messageIds":["om_b","om_a"]}},"steps":[{"stepId":"call_tasks_update","name":"tasks_update","status":"running"}],"usage":{"modelCalls":3,"toolCalls":2,"tokens":12,"writes":1}});
+        let args = json!({"taskId":case,"title":"Report","completionCriteria":"Complete","dueAtMs":null,"completionMessageIds":["om_a","om_b"],"status":"completed"});
+        let receipt = json!({"ok":true,"data":{"taskId":case,"status":"completed"},"evidence":{"messageIds":["om_b","om_a"]}});
+        let mut messages = json!([tool("tasks_update",args),{"role":"tool","toolCallId":"call_tasks_update","content":receipt.to_string()}]);
+        match case {
+            "no_receipt" => {
+                messages.as_array_mut().unwrap().pop();
+            }
+            "duplicate_receipt" => {
+                let r = messages[1].clone();
+                push(&mut messages, r).unwrap();
+            }
+            "different_args" => {
+                messages[0]["toolCalls"][0]["arguments"]["title"] = json!("changed")
+            }
+            "wrong_role" => messages[1]["role"] = json!("user"),
+            "missing_id" => {
+                messages[0]["toolCalls"][0]["arguments"]["completionMessageIds"] = json!(["om_a"])
+            }
+            "conflicting_step" => {
+                let copy = t["steps"][0].clone();
+                push(&mut t["steps"], copy).unwrap();
+            }
+            "bad_json" => messages[1]["content"] = json!("{not json"),
+            _ => {}
+        }
+        v.save_task(&t).unwrap();
+        v.save_context(case, &messages).unwrap();
+    }
+    drop(v);
+    let mut expected = None;
+    for _ in 0..2 {
+        let opened = Service::open(&dir.0, h.clone()).unwrap();
+        let all = opened.agent_tasks(&a, None).unwrap();
+        for t in &all {
+            let step = &t["steps"][0];
+            if t["taskId"] == "exact" {
+                assert_eq!(step["status"], "completed");
+                assert!(step.get("completedAtMs").is_none());
+                assert_eq!(step["result"]["recoveredAtMs"], NOW)
+            } else {
+                assert_eq!(step["status"], "interrupted");
+                assert!(step["result"].get("recoveredAtMs").is_none())
+            }
+            assert_eq!(t["usage"]["tokens"], 12);
+            assert_eq!(t["status"], "completed");
+        }
+        if let Some(previous) = expected.take() {
+            assert_eq!(all, previous)
+        }
+        expected = Some(all);
+        h.advance(1000);
+    }
+    assert_eq!(h.count(), 0);
+    assert_eq!(h.writes(), 0);
+}
+
+#[path = "learning_tests.rs"]
+mod learning_tests;
+
+#[path = "focus_tests.rs"]
+mod focus_tests;
+
+#[test]
+fn archived_js_matches_direct_learning_and_group_watch_prompts_and_results() {
+    let trace = parse(include_str!("oracle.json")).unwrap();
+    let (_dir, h, mut v) = setup();
+    let learn = &trace["learning"];
+    h.advance(31000);
+    call(
+        &mut v,
+        "agent.learning",
+        json!({"enabled":true,"scheduled":false,"hour":22,"weekDay":0,"modelFingerprint":fp()}),
+    );
+    let mut m = incoming(PERSON, "om_owner", "按计划推进。");
+    m["sender"]["id"] = json!(OWNER);
+    h.feed(&mut v, m);
+    let view = |v: &Service| {
+        selected(
+            &v.agent_snapshot().unwrap()["learning"],
+            &[
+                "enabled",
+                "scheduled",
+                "hour",
+                "weekDay",
+                "since",
+                "modelFingerprint",
+                "manualCount",
+                "manualChatId",
+                "messages",
+                "outcomes",
+                "ready",
+                "last",
+                "running",
+            ],
+        )
+    };
+    assert_eq!(view(&v), learn["before"]);
+    h.push(answer(&json!({"notes":learn["notes"]}).to_string()));
+    call(&mut v, "agent.learnNow", json!({"modelFingerprint":fp()}));
+    v.agent_tick().unwrap();
+    assert_eq!(
+        selected(&h.requests.lock().unwrap()[0], &["tools", "messages"]),
+        learn["request"]
+    );
+    assert_eq!(view(&v), learn["after"]);
+    let notes = v.proposals(&v.active_key().unwrap(), None).unwrap();
+    assert_eq!(notes.len(), 1);
+    assert_eq!(
+        selected(
+            &notes[0],
+            &[
+                "category",
+                "kind",
+                "trust",
+                "scope",
+                "pending",
+                "text",
+                "source",
+                "allowedChatIds",
+                "observations",
+                "conflict"
+            ]
+        ),
+        learn["proposal"]
+    );
+
+    let focus = &trace["focus"];
+    call(&mut v, "agent.focusSave", focus["rule"].clone());
+    h.push(answer(&json!({"items":[focus["row"]]}).to_string()));
+    h.feed(
+        &mut v,
+        incoming(GROUP, "om_watch", "紧急 ＩＮＣ－４２６ 检查未通过"),
+    );
+    assert_eq!(h.requests.lock().unwrap()[1]["messages"], focus["messages"]);
+    let page = call(&mut v, "agent.focusList", json!({"day":"","offset":0}));
+    assert_eq!(items(&page["items"]).len(), 1);
+    let mut item = page["items"][0].clone();
+    remove(&mut item, &["itemId", "ruleId"]);
+    assert_eq!(item, focus["item"]);
+    assert_eq!(
+        h.events.lock().unwrap().iter().any(|e| e == "urgent"),
+        yes(&focus["notify"])
+    );
+    assert_eq!((h.count(), h.writes()), (2, 0));
+}
+
+fn model_call_row(v: &Service) -> V {
+    v.a_rows(
+        "SELECT json_object('status',status,'usage',json(usage_json),'reserved',reserved_tokens)
+         FROM agent_calls ORDER BY rowid DESC LIMIT 1",
+        [],
+    )
+    .unwrap()
+    .remove(0)
+}
+
+#[test]
+fn cancelled_model_accepts_one_closed_local_diagnostic_and_never_resumes_execution() {
+    for mode in [
+        "standalone",
+        "failure",
+        "expired",
+        "deleted",
+        "rebound",
+        "completed",
+    ] {
+        let (_dir, h, mut v) = setup();
+        h.push(json!({"cancel":true}));
+        h.feed(&mut v, incoming(PERSON, "om_cancel", "核验调用状态。"));
+        h.cancelled.store(false, SeqCst);
+        let before = first(&v);
+        assert_eq!(before["status"], "paused");
+        assert_eq!(before["steps"][0]["status"], "cancelled");
+        let id = h.requests.lock().unwrap()[0]["callId"].clone();
+        let local = json!({"stage":"http_wait_entered","termination":"stopped"});
+        let reply = json!({"callId":id,"apiLocalDiagnostic":local});
+        for bad in [
+            json!({"unknown":true}),
+            json!({"ok":true}),
+            json!({"ok":false,"modelFingerprint":"different"}),
+            json!({"callId":"not-known"}),
+            json!({"apiLocalDiagnostic":{"stage":"http_wait_entered","termination":"stopped","secret":"do not log"}}),
+        ] {
+            v.agent_local_diagnostic(&merged(reply.clone(), &bad))
+                .unwrap();
+            assert_eq!(
+                model_call_row(&v),
+                json!({"status":"interrupted","usage":null,"reserved":0})
+            );
+        }
+        match mode {
+            "failure" => v.agent_local_diagnostic(&merged(reply.clone(),&json!({"ok":false,"modelFingerprint":fp(),"error":{"kind":"process","message":"do not log"}}))).unwrap(),
+            "standalone" => h.advance(4999),
+            "expired" => h.advance(5000),
+            "deleted" => {call(&mut v,"data.deleteBodies",json!({}));}
+            "rebound" => {v.db.execute("UPDATE agent_calls SET policy_version=policy_version+1",[]).unwrap();}
+            "completed" => {v.db.execute("UPDATE agent_calls SET status='completed',usage_json='{\"totalTokens\":16}'",[]).unwrap();}
+            _=>unreachable!(),
+        }
+        v.agent_local_diagnostic(&reply).unwrap();
+        v.agent_local_diagnostic(&json!({"callId":id,"apiLocalDiagnostic":{"stage":"vault_call","termination":"deadline"}})).unwrap();
+        let row = model_call_row(&v);
+        if matches!(mode, "standalone" | "failure") {
+            assert_eq!(
+                row,
+                json!({"status":"interrupted","usage":{"apiLocalDiagnostic":local},"reserved":0})
+            );
+            assert_eq!(first(&v), before);
+        } else if mode == "completed" {
+            assert_eq!(
+                row,
+                json!({"status":"completed","usage":{"totalTokens":16},"reserved":0})
+            );
+        } else {
+            assert!(row["usage"].is_null(), "{mode}: {row}");
+        }
+        assert_eq!((h.count(), h.writes()), (1, 0));
+    }
+}
+
+#[test]
+fn incompatible_usage_or_model_failures_never_enable_a_tool_or_store_raw_provider_fields() {
+    for (reply, code) in [
+        (
+            json!({"ok":true,"message":answer("拒绝执行"),"usage":{"promptTokens":9,"completionTokens":4,"totalTokens":10}}),
+            "",
+        ),
+        (
+            json!({"ok":false,"error":{"kind":"unsupported","message":"模型服务返回 HTTP 422，本轮请求未完成。","httpDiagnostic":{"httpStatus":422,"errorCode":"model_unavailable","parameter":"model"}}}),
+            "model_http_422",
+        ),
+        (
+            json!({"ok":false,"error":{"kind":"auth","message":"模型凭据读取未完成（vault_call/returned_item_not_found），模型请求未发送。"}}),
+            "model_auth_credential_vault_call_returned_item_not_found",
+        ),
+        (
+            json!({"ok":false,"error":{"kind":"protocol","message":"本机 Codex 在等待事件阶段收到第二个动态工具调用，计划未执行。"}}),
+            "model_codex_protocol_stream_dynamic_second_call",
+        ),
+        (
+            json!({"ok":false,"error":{"kind":"auth","message":"secret-raw-value","httpDiagnostic":{"errorCode":"secret-raw-value"}}}),
+            "",
+        ),
+    ] {
+        let (_dir, h, mut v) = setup();
+        h.push(reply.clone());
+        h.feed(&mut v, incoming(PERSON, "om_failure", "请求异常"));
+        let t = first(&v);
+        assert_eq!(t["status"], "waiting_owner");
+        assert_eq!(t["steps"][0]["status"], "failed");
+        assert_eq!(t["usage"]["unreportedModelCalls"], 1);
+        assert_eq!(t["usage"]["tokens"], 0);
+        assert_eq!(t["pendingCalls"], json!([]));
+        let row = model_call_row(&v);
+        assert_eq!(row["status"], "failed");
+        assert_eq!(s(&row["usage"]["diagnosticCode"]), code);
+        assert!(!row.to_string().contains("secret-raw-value"));
+        assert!(!t.to_string().contains("secret-raw-value"));
+        if reply["ok"] == true {
+            assert_eq!(
+                row["usage"],
+                json!({"promptTokens":9,"completionTokens":4,"known":false})
+            );
+            assert_eq!(t["usage"]["reportedPromptTokens"], 9);
+            assert_eq!(t["usage"]["reportedCompletionTokens"], 4);
+        }
+        assert_eq!((h.count(), h.writes()), (1, 0));
+    }
+}

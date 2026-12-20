@@ -1,9 +1,11 @@
 //! Vesivo-owned external-process storage and inherited macOS isolation.
 //! This capability describes enforced OS policy, not a successful Feishu login.
 use crate::protocol::{NativeError, NativeResult};
+#[cfg(test)]
+use std::os::unix::fs::OpenOptionsExt;
 #[cfg(unix)]
 use std::os::unix::{
-    fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt},
+    fs::{DirBuilderExt, MetadataExt, PermissionsExt},
     process::CommandExt,
 };
 use std::{
@@ -21,6 +23,8 @@ const DNS_SOCKETS: &[&str] = &["/private/var/run/mDNSResponder", "/var/run/mDNSR
 
 #[derive(Clone, Copy)]
 pub(crate) enum RuntimeKind {
+    Worker,
+    #[cfg(test)]
     Node,
     Feishu,
     Codex,
@@ -28,6 +32,8 @@ pub(crate) enum RuntimeKind {
 impl RuntimeKind {
     fn name(self) -> &'static str {
         match self {
+            Self::Worker => "worker",
+            #[cfg(test)]
             Self::Node => "node",
             Self::Feishu => "feishu",
             Self::Codex => "codex",
@@ -102,6 +108,7 @@ impl OwnedPaths {
             root,
         };
         validate_tree(&value.root, &mut 0)?;
+        #[cfg(test)]
         if matches!(kind, RuntimeKind::Node) {
             for name in ["openssl-modules", "openssl-engines"] {
                 directory(&value.config.join(name))?;
@@ -139,17 +146,21 @@ impl OwnedPaths {
         ] {
             result.insert(key.into(), value.into());
         }
-        for (key, path) in [
-            ("OPENSSL_CONF", self.config.join("openssl.cnf")),
-            ("OPENSSL_CONF_INCLUDE", self.config.clone()),
-            ("OPENSSL_MODULES", self.config.join("openssl-modules")),
-            ("OPENSSL_ENGINES", self.config.join("openssl-engines")),
-        ] {
-            result.insert(key.into(), text(&path)?);
+        #[cfg(test)]
+        if self.root.ends_with("node") {
+            for (key, path) in [
+                ("OPENSSL_CONF", self.config.join("openssl.cnf")),
+                ("OPENSSL_CONF_INCLUDE", self.config.clone()),
+                ("OPENSSL_MODULES", self.config.join("openssl-modules")),
+                ("OPENSSL_ENGINES", self.config.join("openssl-engines")),
+            ] {
+                result.insert(key.into(), text(&path)?);
+            }
         }
         Ok(result)
     }
 }
+#[cfg(test)]
 fn empty_openssl_configuration(path: &Path) -> NativeResult<()> {
     let mut options = fs::OpenOptions::new();
     options.write(true).create_new(true);
@@ -174,7 +185,7 @@ fn empty_openssl_configuration(path: &Path) -> NativeResult<()> {
     }
     Ok(())
 }
-fn validate_tree(path: &Path, count: &mut usize) -> NativeResult<()> {
+pub(crate) fn validate_tree(path: &Path, count: &mut usize) -> NativeResult<()> {
     *count += 1;
     if *count > 16384 {
         return Err(unavailable());
@@ -205,16 +216,16 @@ fn quoted(path: &Path) -> NativeResult<String> {
     serde_json::to_string(text).map_err(|_| unavailable())
 }
 pub(crate) struct ExternalRuntime {
-    pub node: OwnedPaths,
+    pub paths: OwnedPaths,
     pub environment: BTreeMap<String, String>,
     pub sandbox: String,
 }
 impl ExternalRuntime {
-    pub fn command(&self, node: &Path) -> NativeResult<Command> {
+    pub fn command(&self, executable: &Path) -> NativeResult<Command> {
         #[cfg(target_os = "macos")]
         {
             let mut command = Command::new("/usr/bin/sandbox-exec");
-            command.args(["-p", &self.sandbox]).arg(node);
+            command.args(["-p", &self.sandbox]).arg(executable);
             unsafe {
                 command.pre_exec(|| {
                     libc::umask(0o077);
@@ -225,10 +236,39 @@ impl ExternalRuntime {
         }
         #[cfg(not(target_os = "macos"))]
         {
-            let _ = node;
+            let _ = executable;
             Err(unavailable())
         }
     }
+    pub fn rust(data_dir: &Path, helper: &Path, cli: &Path) -> NativeResult<Self> {
+        let data_dir = fs::canonicalize(data_dir).map_err(|_| unavailable())?;
+        let resources = cli
+            .parent()
+            .and_then(Path::parent)
+            .ok_or_else(unavailable)?;
+        if cli != resources.join("cli/lark-cli")
+            || !helper.ends_with("Helpers/vesivo-worker")
+            || !helper.is_absolute()
+        {
+            return Err(unavailable());
+        }
+        let paths = OwnedPaths::prepare(&data_dir, RuntimeKind::Worker)?;
+        OwnedPaths::prepare(&data_dir, RuntimeKind::Feishu)?;
+        let mut environment = paths.environment()?;
+        for (key, path) in [
+            ("VESIVO_DATA_DIR", data_dir.as_path()),
+            ("VESIVO_CLI_PATH", cli),
+        ] {
+            environment.insert(key.into(), path.to_str().ok_or_else(unavailable)?.into());
+        }
+        let sandbox = profile(&data_dir, helper, cli, resources)?;
+        Ok(Self {
+            paths,
+            environment,
+            sandbox,
+        })
+    }
+    #[cfg(test)]
     pub fn prepare(data_dir: &Path, node: &Path, cli: &Path, worker: &Path) -> NativeResult<Self> {
         let data_dir = fs::canonicalize(data_dir).map_err(|_| unavailable())?;
         let node_paths = OwnedPaths::prepare(&data_dir, RuntimeKind::Node)?;
@@ -242,9 +282,19 @@ impl ExternalRuntime {
             "VESIVO_CLI_PATH".into(),
             cli.to_str().ok_or_else(unavailable)?.into(),
         );
-        let sandbox = profile(&data_dir, node, cli, worker)?;
+        let resources = node
+            .parent()
+            .and_then(Path::parent)
+            .ok_or_else(unavailable)?;
+        if node != resources.join("runtime/node")
+            || cli != resources.join("cli/lark-cli")
+            || worker != resources.join("worker/src/client/worker.mjs")
+        {
+            return Err(unavailable());
+        }
+        let sandbox = profile(&data_dir, node, cli, resources)?;
         Ok(Self {
-            node: node_paths,
+            paths: node_paths,
             environment,
             sandbox,
         })
@@ -263,24 +313,22 @@ pub(crate) fn platform_dns_rules() -> NativeResult<String> {
     );
     Ok(rules)
 }
-fn profile(data_dir: &Path, node: &Path, cli: &Path, worker: &Path) -> NativeResult<String> {
-    // These fixed relative paths are already covered by the bundle manifest.
-    // Do not infer a broad read root from an arbitrary caller-supplied executable.
-    let resources = node
-        .parent()
-        .and_then(Path::parent)
-        .ok_or_else(unavailable)?;
-    if node != resources.join("runtime/node")
-        || cli != resources.join("cli/lark-cli")
-        || worker != resources.join("worker/src/client/worker.mjs")
-    {
-        return Err(unavailable());
-    }
+fn profile(
+    data_dir: &Path,
+    executable: &Path,
+    cli: &Path,
+    resources: &Path,
+) -> NativeResult<String> {
     let mut reads = format!(
-        "  (subpath {})\n  (subpath {})\n",
+        "  (subpath {})\n  (literal {})\n  (literal {})\n",
         quoted(data_dir)?,
-        quoted(resources)?
+        quoted(executable)?,
+        quoted(cli)?
     );
+    #[cfg(test)]
+    if executable.ends_with("runtime/node") {
+        reads.push_str(&format!("  (subpath {})\n", quoted(resources)?));
+    }
     for path in [
         "/System/Library",
         "/usr/lib",
@@ -320,7 +368,7 @@ fn profile(data_dir: &Path, node: &Path, cli: &Path, worker: &Path) -> NativeRes
     for path in [
         data_dir,
         resources,
-        node,
+        executable,
         cli,
         Path::new("/System/Cryptexes/OS"),
         Path::new("/System/Volumes/Preboot/Cryptexes/OS"),
@@ -346,9 +394,26 @@ fn profile(data_dir: &Path, node: &Path, cli: &Path, worker: &Path) -> NativeRes
     // The coordinator's project UDS probe proved these exact operation rules
     // leave chmod, unlink and adjacent creation denied by the aggregate rule.
     let dns_sockets = platform_dns_rules()?;
+    let mut protected = [
+        "native.sqlite",
+        "native.sqlite-wal",
+        "native.sqlite-shm",
+        "native.sqlite-journal",
+        "updates",
+    ]
+    .iter()
+    .map(|file| quoted(&data_dir.join(file)).map(|path| format!("(subpath {path})")))
+    .collect::<NativeResult<Vec<_>>>()?
+    .join(" ");
+    if executable.ends_with("Helpers/vesivo-worker") {
+        protected.push_str(&format!(
+            " (subpath {})",
+            quoted(&data_dir.join("external/v1/node"))?
+        ));
+    }
     Ok(format!(
-        "(version 1)\n(allow default)\n{mach}(deny iokit-open)\n(deny process-exec (require-not (require-any (literal {}) (literal {}))))\n(deny file-read* file-test-existence (require-not (require-any\n{metadata})))\n(deny file-read-data (require-not (require-any\n{reads})))\n(deny file-read* (require-any (subpath \"/System/Library/OpenSSL\") (literal \"/etc/ssl/openssl.cnf\") (literal \"/private/etc/ssl/openssl.cnf\")))\n(deny file-read* file-write* (require-any (subpath {}) (subpath {})))\n(deny file-write* (require-not (require-any (subpath {}) (literal \"/dev/null\"))))\n{dns_sockets}",
-        quoted(node)?,
+        "(version 1)\n(allow default)\n{mach}(deny iokit-open)\n(deny process-exec (require-not (require-any (literal {}) (literal {}))))\n(deny file-read* file-test-existence (require-not (require-any\n{metadata})))\n(deny file-read-data (require-not (require-any\n{reads})))\n(deny file-read* (require-any (subpath \"/System/Library/OpenSSL\") (literal \"/etc/ssl/openssl.cnf\") (literal \"/private/etc/ssl/openssl.cnf\")))\n(deny file-read* file-write* (require-any (subpath {}) (subpath {}) {protected}))\n(deny file-write* (require-not (require-any (subpath {}) (literal \"/dev/null\"))))\n{dns_sockets}",
+        quoted(executable)?,
         quoted(cli)?,
         quoted(&data_dir.join("lark-config"))?,
         quoted(&data_dir.join("external/v1/codex"))?,
@@ -442,7 +507,7 @@ mod tests {
         );
         assert_eq!(
             value.environment.get("HOME"),
-            value.node.home.to_str().map(|s| s.to_owned()).as_ref()
+            value.paths.home.to_str().map(|s| s.to_owned()).as_ref()
         );
         assert_eq!(
             value
@@ -498,7 +563,7 @@ mod tests {
         assert!(value.sandbox.contains(
             "(allow file-read-metadata file-test-existence (literal \"/var\") (literal \"/etc\"))"
         ));
-        let config = value.node.config.join("openssl.cnf");
+        let config = value.paths.config.join("openssl.cnf");
         assert_eq!(fs::metadata(&config).unwrap().len(), 0);
         fs::write(&config, b"SYNTHETIC_UNAPPROVED_CONFIG").unwrap();
         assert!(ExternalRuntime::prepare(&data, &node, &cli, &worker).is_err());
@@ -586,7 +651,7 @@ int main(void){
             .env_clear()
             .envs(&runtime.environment)
             .env("DEVELOPER_DIR", "/Library/Developer/CommandLineTools")
-            .env("CLANG_MODULE_CACHE_PATH", runtime.node.cache.join("clang"))
+            .env("CLANG_MODULE_CACHE_PATH", runtime.paths.cache.join("clang"))
             .args([
                 "-isysroot",
                 "/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk",
@@ -610,7 +675,7 @@ const cli={},config={};
 const result=spawnSync(cli,[],{{env:cliEnvironment(config),cwd:{},encoding:'utf8',timeout:5000}});
 if(result.status!==0){{process.stderr.write(JSON.stringify({{code:result.error?.code,status:result.status,stderr:result.stderr}}));process.exit(1)}}
 process.stdout.write(JSON.stringify({{nodeCwd:process.cwd()==={},nodeOwnedHome:process.env.HOME==={},cli:JSON.parse(result.stdout)}})+'\n');
-"#,quoted(&cli).unwrap(),quoted(&data.join("external/v1/feishu/config")).unwrap(),quoted(&data.join("external/v1/feishu/cwd")).unwrap(),quoted(&runtime.node.cwd).unwrap(),quoted(&runtime.node.home).unwrap())).unwrap();
+"#,quoted(&cli).unwrap(),quoted(&data.join("external/v1/feishu/config")).unwrap(),quoted(&data.join("external/v1/feishu/cwd")).unwrap(),quoted(&runtime.paths.cwd).unwrap(),quoted(&runtime.paths.home).unwrap())).unwrap();
         let mut command = runtime.command(&node).unwrap();
         command
             .env("OPENSSL_CONF", &host)
@@ -619,7 +684,7 @@ process.stdout.write(JSON.stringify({{nodeCwd:process.cwd()==={},nodeOwnedHome:p
             .arg(&worker)
             .env_clear()
             .envs(&runtime.environment)
-            .current_dir(&runtime.node.cwd)
+            .current_dir(&runtime.paths.cwd)
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
         let mut child = command.spawn().unwrap();

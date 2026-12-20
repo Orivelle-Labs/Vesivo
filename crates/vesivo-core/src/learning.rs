@@ -1,0 +1,920 @@
+//! Keep references only. Every display and inference rechecks the live owner,
+//! grant, model, attribution, deletion markers and applicable time window.
+use super::*;
+use chrono::{DateTime, Datelike, Local, NaiveDateTime, TimeDelta, TimeZone};
+use std::collections::{HashMap, HashSet};
+
+pub(crate) fn memory_kind(category: &str) -> &'static str {
+    if category == "knowledge" {
+        "fact"
+    } else {
+        "owner_preference"
+    }
+}
+pub(crate) fn valid_category(category: &str) -> bool {
+    matches!(category, "style" | "habit" | "experience" | "knowledge")
+}
+pub(crate) fn applicable(mut memories: Vec<V>, chat: &str, at: i64) -> Vec<V> {
+    memories.retain(|m| {
+        m["trust"] == "owner"
+            && !yes(&m["disabled"])
+            && !yes(&m["pending"])
+            && (m.get("expiresAtMs") == Some(&V::Null) || n(&m["expiresAtMs"]) > at)
+            && (items(&m["allowedChatIds"]).iter().any(|v| v == chat)
+                || m["scope"] == "global" && m["kind"] == "owner_preference")
+    });
+    memories.sort_by_key(|m| {
+        (
+            if m["scope"] == "global" {
+                2
+            } else {
+                usize::from(items(&m["allowedChatIds"]).len() > 1)
+            },
+            std::cmp::Reverse(n(&m["updatedAtMs"])),
+        )
+    });
+    memories
+}
+fn terse(v: &V) -> String {
+    s(v).chars()
+        .filter(|c| !c.is_whitespace() && !"。！.!，,、；;？?".contains(*c))
+        .collect::<String>()
+        .to_lowercase()
+}
+fn body(v: &V) -> &str {
+    let t = s(v).trim();
+    t.strip_suffix("（由 Vesivo 代回复）").unwrap_or(t).trim()
+}
+fn context(m: &V, peer: &V) -> bool {
+    let dt = n(&m["createTimeMs"]) - n(&peer["createTimeMs"]);
+    peer["source"] == "peer"
+        && nonempty_text(&peer["text"], 4000)
+        && dt >= 0
+        && if !s(&m["parentId"]).is_empty() {
+            m["parentId"] == peer["messageId"]
+        } else {
+            dt <= 1_800_000
+        }
+}
+fn current(a: &V, m: &V, peer: &V) -> bool {
+    let at = n(&m["createTimeMs"]);
+    if a["toolName"] != "messages_reply" || n(&a["createdAtMs"]) > at || n(&a["expiresAtMs"]) < at {
+        return false;
+    }
+    let parent = if m["parentId"].is_null() {
+        &peer["messageId"]
+    } else {
+        &m["parentId"]
+    };
+    if !s(&a["arguments"]["parentMessageId"]).is_empty() && !s(parent).is_empty() {
+        return a["arguments"]["parentMessageId"] == *parent;
+    }
+    peer.is_null() || n(&a["createdAtMs"]) >= n(&peer["createTimeMs"])
+}
+fn usable(v: &V, since: i64) -> bool {
+    n(&v["createTimeMs"]) >= since
+        && !yes(&v["baseline"])
+        && !yes(&v["bodyDeleted"])
+        && !yes(&v["deleted"])
+}
+fn distinct(a: &V, b: &V) -> Vec<V> {
+    let mut ids = Vec::new();
+    for id in items(a).iter().chain(items(b)) {
+        if !ids.contains(id) {
+            ids.push(id.clone())
+        }
+    }
+    ids.drain(..ids.len().saturating_sub(50));
+    ids
+}
+fn clip(text: &str, max: usize) -> String {
+    let mut left = max;
+    text.chars()
+        .take_while(|c| {
+            if c.len_utf16() > left {
+                return false;
+            }
+            left -= c.len_utf16();
+            true
+        })
+        .collect()
+}
+// JavaScript Date setters select the earlier instant of a repeated wall time.
+// For a skipped time, use the offset before the gap, preserving minutes even
+// in zones whose daylight transition is not a whole hour.
+fn civil(local: NaiveDateTime) -> Result<DateTime<Local>> {
+    // Read both neighboring offsets by absolute time. Some zone backends
+    // return only one candidate at the very start of a gap or fold.
+    let utc = local.and_utc().timestamp_millis();
+    let instant = |at| Local.timestamp_millis_opt(at).single();
+    [-36, 0, 36]
+        .into_iter()
+        .filter_map(|h| instant(utc + h * 3_600_000))
+        .filter_map(|t| instant(utc - i64::from(t.offset().local_minus_utc()) * 1000))
+        .filter(|t| t.naive_local() >= local)
+        .min_by_key(|t| (t.naive_local(), t.timestamp_millis()))
+        .ok_or_else(|| safe_error("storage"))
+}
+
+pub(crate) fn slots(at: i64, hour: u32, dow: u32) -> Result<(i64, i64)> {
+    if dow > 6 {
+        return Err(safe_error("storage"));
+    }
+    let day = Local
+        .timestamp_millis_opt(at)
+        .single()
+        .ok_or_else(|| safe_error("storage"))?
+        .date_naive();
+    let mut slot = civil(
+        day.and_hms_opt(hour, 0, 0)
+            .ok_or_else(|| safe_error("storage"))?,
+    )?;
+    // Date.setDate carries the normalized wall time forward. In Los Angeles
+    // 02:00 on the spring transition normalizes to 03:00 before rolling back.
+    if slot.timestamp_millis() > at {
+        slot = civil(slot.naive_local() - TimeDelta::days(1))?;
+    }
+    let diff = (slot.weekday().num_days_from_sunday() + 7 - dow) % 7;
+    let weekly = civil(slot.naive_local() - TimeDelta::days(diff.into()))?;
+    Ok((slot.timestamp_millis(), weekly.timestamp_millis()))
+}
+fn row(r: &rusqlite::Row<'_>) -> rusqlite::Result<V> {
+    Ok(
+        json!({"id":r.get::<_,String>("sample_id")?,"chatId":r.get::<_,String>("chat_id")?,"grantId":r.get::<_,String>("grant_id")?,"source":r.get::<_,String>("source")?,"ref":r.get::<_,String>("ref")?,"related":r.get::<_,Option<String>>("related")?,"at":r.get::<_,i64>("created_ms")?}),
+    )
+}
+impl Service {
+    pub(crate) fn learning_init(&self) -> Result<()> {
+        self.db.execute_batch("CREATE TABLE IF NOT EXISTS agent_samples(sample_id TEXT PRIMARY KEY,account_key TEXT NOT NULL,chat_id TEXT NOT NULL,source TEXT NOT NULL,ref TEXT NOT NULL,related TEXT,created_ms INTEGER NOT NULL,status TEXT NOT NULL,grant_id TEXT NOT NULL,UNIQUE(account_key,chat_id,source,ref));
+          CREATE INDEX IF NOT EXISTS sample_queue ON agent_samples(account_key,status,created_ms);
+          UPDATE agent_samples SET status='ready' WHERE source='manual' AND status='candidate';")?;
+        Ok(())
+    }
+    pub(crate) fn learning_config(&self, a: &str) -> Result<V> {
+        Ok(merged(
+            json!({"enabled":false,"scheduled":true,"hour":22,"weekDay":0,"since":0,"modelFingerprint":null}),
+            &self.aget(&format!("learning:{a}"), V::Null)?,
+        ))
+    }
+    pub(crate) fn learning_configure(&self, p: &V) -> Result<()> {
+        if p.get("scheduled").is_some_and(|x| !x.is_boolean()) {
+            return fail("validation", "请核对定期总结设置。");
+        }
+        if !p["enabled"].is_boolean()
+            || !matches!(p["hour"].as_u64(), Some(0..=23))
+            || !matches!(p["weekDay"].as_u64(), Some(0..=6))
+            || p.get("modelFingerprint").is_none()
+        {
+            return fail("validation", "请核对学习周期。");
+        }
+        if yes(&p["enabled"])
+            && (!self.verified_connection()
+                || !model_ready(&self.model)
+                || s(&self.model["fingerprint"]).is_empty()
+                || self.model["fingerprint"] != p["modelFingerprint"])
+        {
+            return fail("permission", "请先核对账号和模型。");
+        }
+        if p["enabled"] == false && !p["modelFingerprint"].is_null() {
+            return fail("validation", "停用无需模型。");
+        }
+        let a = self.active_key()?;
+        let prev = self.learning_config(&a)?;
+        let same = yes(&prev["enabled"])
+            && yes(&p["enabled"])
+            && prev["modelFingerprint"] == p["modelFingerprint"];
+        self.atomic(|| {
+            if !same {
+                self.db.execute(
+                    "UPDATE agent_samples SET status='discarded' WHERE account_key=? AND status='ready'",
+                    [&a],
+                )?;
+            }
+            self.aset(
+                &format!("learning:{a}"),
+                &merged(
+                    p.clone(),
+                    &json!({"since":if same{n(&prev["since"])}else{self.now()},"generation":self.id()}),
+                ),
+            )
+        })
+    }
+    pub(crate) fn learning_active(&self, p: &V, at: i64) -> Result<bool> {
+        let cfg = self.learning_config(s(&p["accountKey"]))?;
+        Ok(yes(&cfg["enabled"])
+            && at >= n(&cfg["since"])
+            && yes(&p["modelConsent"])
+            && p["modelFingerprint"] == cfg["modelFingerprint"]
+            && yes(&p["enabled"])
+            && !yes(&p["readBlocked"])
+            && !yes(&p["revoked"])
+            && deadline(p) > self.now())
+    }
+    fn sample(
+        &self,
+        p: &V,
+        source: &str,
+        reference: &str,
+        at: i64,
+        related: Option<&str>,
+    ) -> Result<()> {
+        self.db.execute(
+            "INSERT OR IGNORE INTO agent_samples VALUES(?,?,?,?,?,?,?,'ready',?)",
+            params![
+                self.id(),
+                s(&p["accountKey"]),
+                s(&p["chatId"]),
+                source,
+                reference,
+                related,
+                at,
+                s(&p["readGrantId"])
+            ],
+        )?;
+        Ok(())
+    }
+    pub(crate) fn learning_add(
+        &self,
+        p: &V,
+        source: &str,
+        reference: &str,
+        at: i64,
+        related: Option<&str>,
+    ) -> Result<()> {
+        if stable_id(&json!(reference)) && self.learning_active(p, at)? {
+            self.sample(p, source, reference, at, related)?
+        }
+        Ok(())
+    }
+    pub(crate) fn learning_collect(
+        &self,
+        chat: &str,
+        grant: &str,
+        messages: &[V],
+        fresh: &HashSet<String>,
+    ) -> Result<()> {
+        let a = self.active_key()?;
+        let cfg = self.learning_config(&a)?;
+        if !yes(&cfg["enabled"])
+            || !self.verified_connection()
+            || self.paused
+            || self.sleeping
+            || cfg["modelFingerprint"] != self.model["fingerprint"]
+        {
+            return Ok(());
+        }
+        let Some(g) = self
+            .grants()?
+            .into_iter()
+            .find(|g| g["grantId"] == grant && self.learning_grant(g, chat))
+        else {
+            return Ok(());
+        };
+        if !self
+            .chats()?
+            .iter()
+            .any(|c| c["chatId"] == chat && chat_ok(c))
+        {
+            return Ok(());
+        }
+        let p = self.policy(&a, chat)?;
+        if !p.is_null()
+            && (!policy_ok(&p, grant)
+                || !yes(&p["inherited"]) && !self.learning_active(&p, self.now())?)
+        {
+            return Ok(());
+        }
+        let binding = json!({"accountKey":a,"chatId":chat,"readGrantId":grant});
+        let owner = self.binding()?;
+        for m in messages {
+            let at = n(&m["createTimeMs"]);
+            if fresh.contains(s(&m["messageId"]))
+                && at >= n(&cfg["since"]).max(n(&g["earliestReadSec"]).saturating_mul(1000))
+                && at <= self.now()
+                && (!yes(&g["automatic"]) || at > n(&g["approvedAtMs"]))
+            {
+                self.manual_sample(&binding, m, messages, s(&owner["userOpenId"]))?;
+            }
+        }
+        Ok(())
+    }
+    pub(crate) fn learning_manual(&self, p: &V, m: &V, messages: &[V], owner: &str) -> Result<()> {
+        if self.learning_active(p, n(&m["createTimeMs"]))? {
+            self.manual_sample(p, m, messages, owner)?
+        }
+        Ok(())
+    }
+    fn manual_sample(&self, p: &V, m: &V, messages: &[V], owner: &str) -> Result<()> {
+        let a = s(&p["accountKey"]);
+        let since = n(&self.learning_config(a)?["since"]);
+        if !stable_id(&m["messageId"])
+            || m["chatId"] != p["chatId"]
+            || !usable(m, since)
+            || !manual_message(m, owner)
+        {
+            return Ok(());
+        }
+        let peer = messages
+            .iter()
+            .filter(|x| x["chatId"] == p["chatId"] && usable(x, since) && context(m, x))
+            .max_by_key(|x| n(&x["createTimeMs"]))
+            .unwrap_or(&V::Null);
+        let actual = body(&m["text"]);
+        if actual.is_empty()
+            || self.approvals(a)?.iter().any(|x| {
+                x["chatId"] == p["chatId"]
+                    && n(&x["createdAtMs"]) >= since
+                    && current(x, m, peer)
+                    && [&x["draft"], &x["arguments"]["text"]]
+                        .iter()
+                        .any(|t| body(t) == actual)
+            })
+        {
+            return Ok(());
+        }
+        self.sample(
+            p,
+            "manual",
+            s(&m["messageId"]),
+            n(&m["createTimeMs"]),
+            peer["messageId"].as_str(),
+        )
+    }
+    pub(crate) fn learning_propose(&self, arg: &V) -> Result<bool> {
+        let a = s(&arg["accountKey"]);
+        let c = s(&arg["chatId"]);
+        let category = s(&arg["category"]);
+        let value = s(&arg["text"]).trim();
+        let refs = &arg["source"]["messageIds"];
+        if value.is_empty() || !valid_category(category) || !refs.is_array() {
+            return Ok(false);
+        }
+        if self.db.exists("SELECT 1 FROM agent_memory_tombstones WHERE account_key=? AND content_digest=?",params![a,digest(&json!({"chatId":c,"text":value}))])?||
+           self.db.exists("SELECT 1 FROM agent_memory_source_tombstones WHERE account_key=? AND chat_id=? AND message_id IN (SELECT value FROM json_each(?))",params![a,c,refs.to_string()])?{return Ok(false)}
+        let same = |m: &V| {
+            m["chatId"] == c
+                && m["category"] == category
+                && terse(&m["text"]) == terse(&arg["text"])
+        };
+        if self.memories(a)?.iter().any(same) {
+            return Ok(false);
+        }
+        let mut note=self.proposals(a,Some(c))?.into_iter().find(same).unwrap_or_else(||json!({"memoryId":self.id(),"accountKey":a,"chatId":c,"category":category,"kind":memory_kind(category),"trust":"third_party","scope":"chat","pending":true,"text":value,"source":arg["source"],"allowedChatIds":[c],"createdAtMs":self.now(),"expiresAtMs":arg["expiresAtMs"]}));
+        if yes(&note["disabled"]) {
+            return Ok(false);
+        }
+        let ids = distinct(&note["source"]["messageIds"], refs);
+        note["conflict"] = json!(yes(&arg["conflict"]) || yes(&note["conflict"]));
+        note["observations"] = json!(ids.len().max(1));
+        note["source"]["messageIds"] = json!(ids);
+        note["updatedAtMs"] = json!(self.now());
+        self.save_proposal(&note)?;
+        Ok(true)
+    }
+    pub(crate) fn learning_manage(&self, a: &str, p: &V) -> Result<()> {
+        let action = s(&p["action"]);
+        let id = s(&p["memoryId"]);
+        let edit = p.get("text").is_some() || p.get("category").is_some();
+        if !stable_id(&p["memoryId"])
+            || !matches!(
+                action,
+                "confirm" | "dismiss" | "disable" | "enable" | "global" | "chat"
+            )
+        {
+            return fail("validation", "记忆不可用。");
+        }
+        if edit
+            && (action != "confirm"
+                || !nonempty_text(&p["text"], 2000)
+                || !valid_category(s(&p["category"])))
+        {
+            return fail("validation", "请核对记忆内容和类型。");
+        }
+        if matches!(action, "confirm" | "dismiss") {
+            let mut m = self
+                .proposals(a, None)?
+                .into_iter()
+                .find(|x| x["memoryId"] == id && !yes(&x["disabled"]))
+                .ok_or_else(|| Error::new("conflict", "这条建议已处理。"))?;
+            if action == "dismiss" || edit && m["text"] != s(&p["text"]).trim() {
+                self.db.execute(
+                    "INSERT OR IGNORE INTO agent_memory_tombstones VALUES(?,?,?)",
+                    params![
+                        a,
+                        digest(&json!({"chatId":m["chatId"],"text":m["text"]})),
+                        self.now()
+                    ],
+                )?;
+            }
+            if action == "confirm" {
+                if !m["expiresAtMs"].is_null() && n(&m["expiresAtMs"]) <= self.now() {
+                    return fail("permission", "这条建议已过期。");
+                }
+                if edit {
+                    m["text"] = json!(s(&p["text"]).trim());
+                    m["category"] = p["category"].clone();
+                    m["kind"] = json!(memory_kind(s(&p["category"])))
+                }
+                if self.memories(a)?.iter().any(|x| {
+                    x["chatId"] == m["chatId"]
+                        && x["category"] == m["category"]
+                        && terse(&x["text"]) == terse(&m["text"])
+                }) {
+                    return fail("conflict", "已有相同记忆。");
+                }
+                let patch = json!({"trust":"owner","pending":false,"conflict":false,"scope":"chat","allowedChatIds":[m["chatId"]],"updatedAtMs":self.now()});
+                self.save_memory(&merged(m, &patch))?;
+            }
+            return self.remove_proposal(a, id);
+        }
+        let mut m = self
+            .memories(a)?
+            .into_iter()
+            .find(|x| x["memoryId"] == id && x["trust"] == "owner" && !yes(&x["pending"]))
+            .ok_or_else(|| Error::new("permission", "请先逐条确认记忆。"))?;
+        match action {
+            "global"
+                if m["kind"] != "owner_preference"
+                    || !matches!(s(&m["category"]), "style" | "habit") =>
+            {
+                return fail("permission", "只有已核对的习惯和风格可全局引用。");
+            }
+            "global" => m["scope"] = json!("global"),
+            "chat" => {
+                m["scope"] = json!("chat");
+                m["allowedChatIds"] = json!([m["chatId"]])
+            }
+            _ => m["disabled"] = json!(action == "disable"),
+        }
+        m["updatedAtMs"] = json!(self.now());
+        self.save_memory(&m)
+    }
+    fn weekly_maintenance(&self, a: &str, cfg: &V, week: i64) -> Result<()> {
+        let key = format!("maintenance:{a}");
+        if week < n(&cfg["since"]) || week <= n(&self.aget(&key, V::Null)?["weekly"]) {
+            return Ok(());
+        }
+        self.atomic(|| {
+            let mut seen = HashMap::<String, V>::new();
+            for mut m in self.proposals(a, None)? {
+                if yes(&m["disabled"]) {
+                    continue;
+                }
+                if !m["expiresAtMs"].is_null() && n(&m["expiresAtMs"]) <= self.now()
+                    || self.now() - n(&m["updatedAtMs"]) > 90 * 86_400_000
+                {
+                    m["disabled"] = json!(true);
+                    self.save_proposal(&m)?;
+                    continue;
+                }
+                let index = json!([m["chatId"], m["category"], terse(&m["text"])]).to_string();
+                if let Some(prev) = seen.get_mut(&index) {
+                    let ids = distinct(&prev["source"]["messageIds"], &m["source"]["messageIds"]);
+                    prev["observations"] =
+                        json!(n(&prev["observations"]).max(1).max(ids.len() as i64));
+                    prev["source"]["messageIds"] = json!(ids);
+                    prev["conflict"] = json!(yes(&prev["conflict"]) || yes(&m["conflict"]));
+                    prev["updatedAtMs"] = json!(n(&prev["updatedAtMs"]).max(n(&m["updatedAtMs"])));
+                    self.save_proposal(prev)?;
+                    self.remove_proposal(a, s(&m["memoryId"]))?;
+                } else {
+                    seen.insert(index, m);
+                }
+            }
+            self.aset(&key, &json!({"weekly":week}))
+        })
+    }
+    fn learning_grant(&self, g: &V, c: &str) -> bool {
+        g["decision"] == "allowed"
+            && inbox::read_deadline(g) > self.now()
+            && items(&g["chatIds"]).iter().any(|x| x == c)
+    }
+    pub(crate) fn learning_manual_scope(&self, c: &str, info: &V) -> Result<V> {
+        let a = self.active_key()?;
+        let cfg = self.learning_config(&a)?;
+        if !self.verified_connection()
+            || self.paused
+            || self.maintenance
+            || self.sleeping
+            || self.stopping
+            || !yes(&cfg["enabled"])
+            || cfg["generation"] != info["generation"]
+            || cfg["modelFingerprint"] != self.model["fingerprint"]
+            || cfg["modelFingerprint"] != info["modelFingerprint"]
+        {
+            return Ok(V::Null);
+        }
+        let Some(chat) = self.chats()?.into_iter().find(|x| {
+            x["chatId"] == c
+                && chat_ok(x)
+                && (x["expiresAtMs"].is_null() || n(&x["expiresAtMs"]) > self.now())
+        }) else {
+            return Ok(V::Null);
+        };
+        if !self
+            .grants()?
+            .iter()
+            .any(|g| g["grantId"] == info["grantId"] && self.learning_grant(g, c))
+        {
+            return Ok(V::Null);
+        }
+        let p = self.policy(&a, c)?;
+        let rev = n(&chat["permissionRevision"]);
+        let active = !p.is_null() && self.learning_active(&p, self.now())?;
+        if !p.is_null()
+            && (!policy_ok(&p, s(&info["grantId"]))
+                || p["source"] != "owner_gui"
+                || p["chatRevision"] != rev
+                || !active && !yes(&p["inherited"]))
+        {
+            return Ok(V::Null);
+        }
+        let mut payload = json!({"account":a,"epoch":self.epoch,"chatId":c,"rev":rev,"active":active,"model":info["modelFingerprint"],"generation":info["generation"],"grant":info["grantId"],"samples":info["samples"]});
+        if !p.is_null() {
+            payload["policy"] = p["policyId"].clone();
+            payload["version"] = p["version"].clone()
+        }
+        let binding = digest(&payload);
+        Ok(if active {
+            json!({"binding":binding})
+        } else {
+            json!({"binding":binding,"confirmation":binding})
+        })
+    }
+    fn learning_groups(&self, a: &str, cfg: &V, slot: i64, manual: bool) -> Result<Vec<V>> {
+        if !yes(&cfg["enabled"])
+            || !self.verified_connection()
+            || cfg["modelFingerprint"] != self.model["fingerprint"]
+            || slot < n(&cfg["since"])
+        {
+            return Ok(vec![]);
+        }
+        let grants = self.grants()?;
+        let mut groups: Vec<(String, String, Vec<V>)> = vec![];
+        let mut q=self.db.prepare("SELECT * FROM agent_samples WHERE account_key=? AND created_ms<=? AND status='ready' ORDER BY created_ms,sample_id")?;
+        for row in q.query_map(params![a, slot], row)? {
+            let v = row?;
+            let c = s(&v["chatId"]);
+            let id = s(&v["grantId"]);
+            let Some(g) = grants
+                .iter()
+                .find(|g| g["grantId"] == id && self.learning_grant(g, c))
+            else {
+                continue;
+            };
+            if n(&v["at"]) < n(&cfg["since"]).max(n(&g["earliestReadSec"]).saturating_mul(1000)) {
+                continue;
+            }
+            if let Some((_, _, rows)) = groups
+                .iter_mut()
+                .find(|(chat, grant, _)| chat == c && grant == id)
+            {
+                rows.push(v)
+            } else {
+                groups.push((c.to_owned(), id.to_owned(), vec![v]))
+            }
+        }
+        let mut eligible = vec![];
+        for (c, id, rows) in groups {
+            if manual {
+                let info = json!({"generation":cfg["generation"],"modelFingerprint":cfg["modelFingerprint"],"grantId":id,"samples":rows.iter().map(|r|&r["id"]).collect::<Vec<_>>()});
+                if self.learning_manual_scope(&c, &info)?.is_null() {
+                    continue;
+                }
+            } else {
+                let p = self.policy(a, &c)?;
+                if p["readGrantId"] != id || !self.learning_active(&p, self.now())? {
+                    continue;
+                }
+            }
+            let samples = self.sample_items(&c, cfg, &rows)?;
+            if !samples.is_empty() {
+                eligible.push(json!({"chatId":c,"grantId":id,"items":samples}))
+            }
+        }
+        Ok(eligible)
+    }
+    fn next_group(&self, a: &str, cfg: &V, slot: i64, manual: bool, groups: &[V]) -> Result<V> {
+        for g in groups {
+            let c = s(&g["chatId"]);
+            let samples: Vec<_> = items(&g["items"])
+                .iter()
+                .take(10)
+                .map(|i| &i["id"])
+                .collect();
+            let info = json!({"manual":manual,"generation":cfg["generation"],"modelFingerprint":cfg["modelFingerprint"],"grantId":g["grantId"],"slot":slot,"samples":samples});
+            if manual {
+                let scope = self.learning_manual_scope(c, &info)?;
+                if !scope.is_null() {
+                    return Ok(merged(json!({"chatId":c,"learning":info}), &scope));
+                }
+            } else {
+                let key = format!(
+                    "learning:{}",
+                    digest(&json!({"chatId":c,"slot":slot,"first":samples[0]}))
+                );
+                if !self.db.exists("SELECT 1 FROM agent_tasks WHERE account_key=? AND chat_id=? AND business_key=?",params![a,c,key])?{return Ok(json!({"chatId":c,"key":key,"learning":info}))}
+            }
+        }
+        Ok(V::Null)
+    }
+    pub(crate) fn learning_next(&self, manual: bool) -> Result<V> {
+        let a = self.active_key()?;
+        let cfg = self.learning_config(&a)?;
+        if !yes(&cfg["enabled"])
+            || !manual && !yes(&cfg["scheduled"])
+            || cfg["modelFingerprint"] != self.model["fingerprint"]
+        {
+            return Ok(V::Null);
+        }
+        let (scheduled, week) = slots(
+            self.now(),
+            n(&cfg["hour"]) as u32,
+            n(&cfg["weekDay"]) as u32,
+        )?;
+        let slot = if manual { self.now() } else { scheduled };
+        if slot < n(&cfg["since"]) {
+            return Ok(V::Null);
+        }
+        if !manual {
+            self.weekly_maintenance(&a, &cfg, week)?
+        }
+        self.next_group(
+            &a,
+            &cfg,
+            slot,
+            manual,
+            &self.learning_groups(&a, &cfg, slot, manual)?,
+        )
+    }
+    pub(crate) fn learning_view(&self) -> Result<V> {
+        let a = self.active_key()?;
+        let mut cfg = self.learning_config(&a)?;
+        let groups = self.learning_groups(&a, &cfg, self.now(), true)?;
+        let mut messages = 0;
+        let mut outcomes = 0;
+        for item in groups.iter().flat_map(|g| items(&g["items"])) {
+            if item["source"] == "outcome" {
+                outcomes += 1
+            } else {
+                messages += 1
+            }
+        }
+        if !a.is_empty() {
+            let plan = self.next_group(&a, &cfg, self.now(), true, &groups)?;
+            cfg["manualCount"] = json!(items(&plan["learning"]["samples"]).len());
+            if !plan.is_null() {
+                cfg["manualChatId"] = plan["chatId"].clone()
+            }
+            if let Some(confirm) = plan.get("confirmation") {
+                cfg["confirmation"] = confirm.clone()
+            }
+            cfg["last"] = self.aget(&format!("summary:{a}"), V::Null)?;
+        }
+        Ok(merged(
+            cfg,
+            &json!({"messages":messages,"outcomes":outcomes,"ready":messages+outcomes}),
+        ))
+    }
+    pub(crate) fn learning_sample_page(&self, offset: usize, limit: usize) -> Result<V> {
+        let a = self.active_key()?;
+        let mut entries = vec![];
+        for g in self.learning_groups(&a, &self.learning_config(&a)?, self.now(), true)? {
+            for item in items(&g["items"]) {
+                let v = &item["sample"];
+                let text = ["actual", "outcome", "task"]
+                    .iter()
+                    .find_map(|k| v.get(k).filter(|x| !x.is_null()));
+                entries.push(json!({"sampleId":item["id"],"chatId":g["chatId"],"at":item["at"],"source":item["source"],"text":text}));
+            }
+        }
+        entries.sort_by(|x, y| {
+            n(&x["at"])
+                .cmp(&n(&y["at"]))
+                .then_with(|| s(&x["sampleId"]).cmp(s(&y["sampleId"])))
+        });
+        Ok(
+            json!({"samples":entries.iter().skip(offset).take(limit).collect::<Vec<_>>(),"total":entries.len()}),
+        )
+    }
+    pub(crate) fn learning_examples(&self, job: &V, p: &V) -> Result<V> {
+        let a = s(&job["accountKey"]);
+        let c = s(&job["chatId"]);
+        let info = &job["learning"];
+        let cfg = self.learning_config(a)?;
+        let active = if yes(&info["manual"]) {
+            !self.learning_manual_scope(c, info)?.is_null()
+        } else {
+            self.learning_active(p, self.now())?
+        };
+        if self.active_key()? != a
+            || !active
+            || cfg["generation"] != info["generation"]
+            || p["readGrantId"] != info["grantId"]
+            || info["modelFingerprint"] != self.model["fingerprint"]
+        {
+            return fail("permission", "学习范围已变更。");
+        }
+        let rows=self.db.prepare("SELECT s.* FROM json_each(?) ids JOIN agent_samples s ON s.sample_id=ids.value WHERE s.account_key=? AND s.chat_id=? AND s.status='ready' AND s.grant_id=? AND s.created_ms>=? ORDER BY ids.key")?
+            .query_map(params![info["samples"].to_string(),a,c,s(&p["readGrantId"]),n(&cfg["since"])],row)?.collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(V::Array(self.sample_items(c, &cfg, &rows)?))
+    }
+    fn sample_items(&self, c: &str, cfg: &V, rows: &[V]) -> Result<Vec<V>> {
+        let a = self.active_key()?;
+        let since = n(&cfg["since"]);
+        let binding = self.binding()?;
+        let refs: Vec<_> = rows
+            .iter()
+            .filter(|r| r["source"] == "manual")
+            .flat_map(|r| [&r["ref"], &r["related"]])
+            .filter(|r| !r.is_null())
+            .collect();
+        let mut known = HashMap::new();
+        let mut sends = vec![];
+        if !refs.is_empty() {
+            for m in self.list_messages(c, Some(&json!(refs)))? {
+                if m["chatId"] == c && usable(&m, since) {
+                    known.insert(s(&m["messageId"]).to_owned(), m);
+                }
+            }
+            sends=self.db.prepare("SELECT created_ms,json_extract(arguments_json,'$.text'),coalesce(json_extract(result_json,'$.data.platformMessageId'),json_extract(result_json,'$.evidence.platformMessageId'),json_extract(result_json,'$.platformMessageId')) AS messageId FROM agent_operations WHERE account_key=? AND chat_id=? AND tool_name='messages_reply' AND (status IN ('executing','unknown','accepted') OR (status='verified' AND messageId IN (SELECT value FROM json_each(?))))")?
+                .query_map(params![a,c,json!(refs).to_string()],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,Option<String>>(1)?,r.get::<_,Option<String>>(2)?)))?.collect::<rusqlite::Result<Vec<_>>>()?;
+        }
+        let approvals: Vec<_> = self
+            .approvals(&a)?
+            .into_iter()
+            .filter(|x| x["chatId"] == c && n(&x["createdAtMs"]) >= since)
+            .collect();
+        let mut result = vec![];
+        for r in rows {
+            let reference = s(&r["ref"]);
+            let sample = match s(&r["source"]) {
+                "manual" => {
+                    let Some(m) = known
+                        .get(reference)
+                        .filter(|m| manual_message(m, s(&binding["userOpenId"])))
+                    else {
+                        continue;
+                    };
+                    let actual = body(&m["text"]);
+                    if actual.is_empty()
+                        || sends.iter().any(|(at, t, id)| match id {
+                            Some(id) if !id.is_empty() => id == reference,
+                            _ => {
+                                *at <= m["firstSeenMs"].as_i64().unwrap_or(n(&m["createTimeMs"]))
+                                    && t.as_ref()
+                                        .is_none_or(|b| b.is_empty() || body(&json!(b)) == actual)
+                            }
+                        })
+                    {
+                        continue;
+                    }
+                    let mut sample = json!({"actual":clip(actual,400)});
+                    if let Some(peer) = known.get(s(&r["related"])).filter(|x| context(m, x)) {
+                        sample["incoming"] = json!(clip(s(&peer["text"]), 300));
+                        if let Some(x) = approvals
+                            .iter()
+                            .rev()
+                            .find(|x| current(x, m, peer) && x["incoming"] == peer["text"])
+                            && x["arguments"]["text"].is_string()
+                        {
+                            sample["draft"] = json!(clip(body(&x["arguments"]["text"]), 300))
+                        }
+                    } else {
+                        sample["styleOnly"] = json!(true)
+                    }
+                    sample
+                }
+                "edit" => {
+                    let op = self.agent_operation(reference)?;
+                    let Some(x) = approvals.iter().find(|x| x["approvalId"] == r["related"]) else {
+                        continue;
+                    };
+                    if op["accountKey"] != a
+                        || op["chatId"] != c
+                        || op["status"] != "verified"
+                        || op["taskId"] != x["taskId"]
+                        || op["digest"] != x["digest"]
+                        || s(&x["draft"]).is_empty()
+                    {
+                        continue;
+                    }
+                    let mut sample = json!({"actual":clip(body(&op["arguments"]["text"]),400),"draft":clip(body(&x["draft"]),300)});
+                    if let Some(text) = x["incoming"].as_str() {
+                        sample["incoming"] = json!(clip(text, 300))
+                    }
+                    sample
+                }
+                "outcome" => {
+                    let t = self.agent_task(reference)?;
+                    if t["accountKey"] != a
+                        || t["chatId"] != c
+                        || yes(&t["bodyDeleted"])
+                        || t["status"] != "completed"
+                        || n(&t["createdAtMs"]) < since
+                    {
+                        continue;
+                    }
+                    let mut sample = json!({"task":t["title"]});
+                    if let Some(progress) = t.get("lastProgress") {
+                        sample["progress"] = progress.clone()
+                    }
+                    if let Some(summary) = t["result"]["summary"].as_str() {
+                        sample["outcome"] = json!(clip(summary, 300))
+                    }
+                    sample
+                }
+                _ => continue,
+            };
+            result.push(json!({"id":r["id"],"ref":reference,"at":r["at"],"source":r["source"],"sample":sample}));
+        }
+        Ok(result)
+    }
+    pub(crate) fn learning_prompt(&self, v: &V) -> Result<V> {
+        Ok(
+            json!([{"role":"system","content":include_str!("learning.txt")},{"role":"user","content":serde_json::to_string(&items(v).iter().map(|x|&x["sample"]).collect::<Vec<_>>())?}]),
+        )
+    }
+    pub(crate) fn learning_finish(&self, job: &V, examples: &V, message: &V) -> Result<()> {
+        let invalid = || Error::new("protocol", "本轮总结无效，样本已保留。");
+        if message["role"] != "assistant"
+            || message
+                .get("toolCalls")
+                .is_some_and(|v| !v.is_array() || !items(v).is_empty())
+            || !nonempty_text(&message["content"], 5000)
+        {
+            return Err(invalid());
+        }
+        let answer = parse(s(&message["content"])).map_err(|_| invalid())?;
+        let notes = answer["notes"]
+            .as_array()
+            .filter(|v| v.len() <= 6)
+            .ok_or_else(invalid)?;
+        let a = s(&job["accountKey"]);
+        let now = self.now();
+        self.atomic(|| {
+            for note in notes {
+                let category = s(&note["category"]);
+                let indices = items(&note["indices"]);
+                if !valid_category(category)
+                    || !nonempty_text(&note["text"], 500)
+                    || indices.is_empty()
+                    || !note["conflict"].is_boolean()
+                {
+                    return Err(invalid());
+                }
+                let mut refs = vec![];
+                let mut skip = false;
+                for index in indices {
+                    let item = index
+                        .as_u64()
+                        .and_then(|x| items(examples).get(x as usize))
+                        .ok_or_else(invalid)?;
+                    skip |= category != "style" && yes(&item["sample"]["styleOnly"]);
+                    if !refs.contains(&item["ref"]) {
+                        refs.push(item["ref"].clone())
+                    }
+                }
+                if !skip {
+                    self.learning_propose(&json!({"accountKey":a,"chatId":job["chatId"],"category":category,"text":note["text"],"conflict":note["conflict"],"source":{"type":"scheduled","messageIds":refs}}))?;
+                }
+            }
+            for x in items(examples) {
+                self.db.execute(
+                    "UPDATE agent_samples SET status='processed' WHERE account_key=? AND sample_id=?",
+                    params![a, s(&x["id"])],
+                )?;
+            }
+            self.save_task(&merged(
+                job.clone(),
+                &json!({"status":"completed","updatedAtMs":now}),
+            ))?;
+            self.aset(
+                &format!("summary:{a}"),
+                &json!({"at":now,"count":items(examples).len()}),
+            )
+        })
+    }
+}
+fn policy_ok(p: &V, grant: &str) -> bool {
+    yes(&p["enabled"])
+        && !yes(&p["revoked"])
+        && !yes(&p["readBlocked"])
+        && yes(&p["modelConsent"])
+        && p["readGrantId"] == grant
+}
+fn chat_ok(c: &V) -> bool {
+    yes(&c["selected"])
+        && yes(&c["selectable"])
+        && !yes(&c["paused"])
+        && c["decision"] == "allowed"
+        && c["readMode"] != "off"
+}
+fn manual_message(m: &V, owner: &str) -> bool {
+    !owner.is_empty()
+        && m["source"] == "self_unattributed"
+        && m["sender"]["id"] == owner
+        && m["sender"]["type"] == "user"
+        && m["msgType"] == "text"
+        && nonempty_text(&m["text"], 4000)
+}

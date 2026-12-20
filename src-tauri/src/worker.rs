@@ -23,6 +23,9 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[cfg(test)]
+mod model_tests;
+pub(crate) mod transition;
 const MAX_LINE: usize = 8 * 1024 * 1024;
 const MANIFEST: &str = include_str!("../resources/manifest.json");
 const RUNTIME_LOCK: &str = include_str!("../../config/runtime-lock.json");
@@ -118,8 +121,10 @@ struct Asset {
     executable: bool,
 }
 pub struct Assets {
+    #[cfg(test)]
     pub node: PathBuf,
     pub cli: PathBuf,
+    #[cfg(test)]
     pub worker: PathBuf,
 }
 
@@ -368,6 +373,10 @@ fn verify_release_metadata(schema_version: u32, release: &ReleaseManifest) -> Na
     Ok(())
 }
 pub fn verify_assets(root: &Path) -> NativeResult<Assets> {
+    let config: Value = serde_json::from_str(RELEASE_CONFIG).map_err(|_| resource_failure())?;
+    if config["resourceProtocolVersion"] == 5 {
+        return transition::v5_assets(root, MANIFEST);
+    }
     verify_assets_with_manifest(root, MANIFEST)
 }
 fn verify_assets_with_manifest(root: &Path, manifest: &str) -> NativeResult<Assets> {
@@ -489,8 +498,10 @@ fn verify_assets_with_manifest(root: &Path, manifest: &str) -> NativeResult<Asse
     }
     verify_inventory(root, &seen)?;
     Ok(Assets {
+        #[cfg(test)]
         node: root.join("runtime/node"),
         cli: root.join("cli/lark-cli"),
+        #[cfg(test)]
         worker: root.join("worker/src/client/worker.mjs"),
     })
 }
@@ -608,6 +619,259 @@ impl WorkerChild {
     }
 }
 
+// A learnNow action is permitted with autonomous work disabled, including a
+// selected chat without a persistent agent policy. Bind the native exception
+// to one accepted GUI request, its exact batch, one in-memory task and one
+// inference. A task restored from SQLite can never recreate the exception.
+struct ManualSummary {
+    request_id: String,
+    revision: u64,
+    session: String,
+    alias: String,
+    model: String,
+    generation: String,
+    chat: String,
+    chat_revision: u64,
+    count: usize,
+    confirmation: Option<String>,
+    expires: Instant,
+    batch: Value,
+    claimed: Option<(String, String)>,
+}
+fn now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as u64
+}
+fn manual_task(t: &Value) -> bool {
+    t["learning"]["manual"] == true
+        || t["businessKey"]
+            .as_str()
+            .is_some_and(|key| key.starts_with("learning:manual:"))
+}
+fn explicit_grant(s: &Value, grant: &Value, chat: &str, now: u64) -> bool {
+    grant.is_string()
+        && s["readGrants"].as_array().is_some_and(|gs| {
+            gs.iter().any(|g| {
+                g["grantId"] == *grant
+                    && g["decision"] == "allowed"
+                    && (g["expiresAtMs"].as_u64().is_some_and(|end| end > now)
+                        || g["scope"] == "global"
+                            && g["automatic"] == true
+                            && g.get("expiresAtMs") == Some(&Value::Null)
+                            && g.get("maxWindowsPerChat") == Some(&Value::Null))
+                    && g["chatIds"]
+                        .as_array()
+                        .is_some_and(|ids| ids.iter().any(|id| id == chat))
+            })
+        })
+}
+impl ManualSummary {
+    fn request(r: &ProductRequest, s: &Value) -> Option<Self> {
+        let learning = &s["agent"]["learning"];
+        let chat = learning["manualChatId"].as_str()?;
+        let selected = s["chats"]
+            .as_array()?
+            .iter()
+            .find(|c| c["chatId"] == chat)?;
+        let count = usize::try_from(learning["manualCount"].as_u64()?).ok()?;
+        if r.method != "agent.learnNow"
+            || crate::protocol::validate_request(r).is_err()
+            || r.expected_revision != s["revision"].as_u64()
+            || !(1..=10).contains(&count)
+            || learning["running"] != false
+            || learning.get("confirmation") != r.params.get("confirmation")
+        {
+            return None;
+        }
+        let ticket = Self {
+            request_id: r.request_id.clone(),
+            revision: r.expected_revision?,
+            session: s["connection"]["sessionId"].as_str()?.to_owned(),
+            alias: s["connection"]["accountAlias"].as_str()?.to_owned(),
+            model: r.params["modelFingerprint"].as_str()?.to_owned(),
+            generation: learning["generation"].as_str()?.to_owned(),
+            chat: chat.to_owned(),
+            chat_revision: selected["permissionRevision"].as_u64()?,
+            count,
+            confirmation: r.params["confirmation"].as_str().map(str::to_owned),
+            expires: Instant::now() + Duration::from_secs(125),
+            batch: Value::Null,
+            claimed: None,
+        };
+        ticket.scope(s).then_some(ticket)
+    }
+    fn scope(&self, s: &Value) -> bool {
+        let learning = &s["agent"]["learning"];
+        let now = now_ms();
+        if Instant::now() >= self.expires
+            || !independent_profile(s)
+            || !secure_dpop(s)
+            || s["connection"]["identityState"] != "verified"
+            || s["connection"]["accountAlias"] != self.alias
+            || s["connection"]["sessionId"] != self.session
+            || s["runtime"]["paused"] != false
+            || s["runtime"]["sleeping"] != false
+            || learning["enabled"] != true
+            || learning["generation"] != self.generation
+            || learning["modelFingerprint"] != self.model
+            || s["agent"]["modelFingerprint"] != self.model
+            || !s["chats"].as_array().is_some_and(|cs| {
+                cs.iter().any(|c| {
+                    c["chatId"] == self.chat
+                        && c["permissionRevision"] == self.chat_revision
+                        && c["selected"] == true
+                        && c["selectable"] == true
+                        && c["paused"] == false
+                        && c["decision"] == "allowed"
+                        && c["readMode"] != "off"
+                        && (c.get("expiresAtMs") == Some(&Value::Null)
+                            || c["expiresAtMs"].as_u64().is_some_and(|end| end > now))
+                })
+            })
+        {
+            return false;
+        }
+        if self.batch.is_null() {
+            return true;
+        }
+        let grant = &self.batch["grantId"];
+        if learning["running"] != true || !explicit_grant(s, grant, &self.chat, now) {
+            return false;
+        }
+        let Some(policies) = s["agent"]["policies"].as_array() else {
+            return false;
+        };
+        match policies.iter().find(|p| p["chatId"] == self.chat) {
+            None => self.confirmation.is_some(),
+            Some(p) => {
+                p["accountKey"] == self.batch["accountKey"]
+                    && p["source"] == "owner_gui"
+                    && p["chatRevision"] == self.chat_revision
+                    && p["readGrantId"] == *grant
+                    && p["enabled"] == true
+                    && p["readBlocked"] != true
+                    && p["revoked"] != true
+                    && p["modelConsent"] == true
+                    && (self.confirmation.is_some() && p["inherited"] == true
+                        || p["modelFingerprint"] == self.model
+                            && (p["expiresAtMs"].as_u64().is_some_and(|end| end > now)
+                                || continuous_draft_policy(s, p, &self.chat)))
+            }
+        }
+    }
+    fn accept(&mut self, v: &Value) -> bool {
+        let s = &v["data"];
+        let batch = &s["agent"]["learning"]["manualRequest"];
+        if v["requestId"] != self.request_id
+            || v["ok"] != true
+            || v["duplicate"] == true
+            || !self.batch.is_null()
+            || !v["revision"]
+                .as_u64()
+                .is_some_and(|rev| rev > self.revision)
+            || v["revision"] != s["revision"]
+            || s["schemaVersion"] != 2
+            || s["phase"] != 3
+            || batch["chatId"] != self.chat
+            || !batch["key"].as_str().is_some_and(|k| {
+                k.strip_prefix("learning:manual:")
+                    .is_some_and(|id| uuid::Uuid::parse_str(id).is_ok())
+            })
+            || !batch["accountKey"]
+                .as_str()
+                .is_some_and(|k| valid_hex(k, 64) && self.alias == format!("account-{}", &k[..12]))
+            || !batch["samplesSha256"]
+                .as_str()
+                .is_some_and(|v| valid_hex(v, 64))
+            || !batch["binding"].as_str().is_some_and(|v| valid_hex(v, 64))
+            || self
+                .confirmation
+                .as_ref()
+                .is_some_and(|v| batch["binding"] != *v)
+        {
+            return false;
+        }
+        self.batch = batch.clone();
+        self.scope(s)
+    }
+    fn task_matches(&self, t: &Value) -> bool {
+        let info = &t["learning"];
+        t["businessKey"] == self.batch["key"]
+            && t["status"] == "running"
+            && t["accountKey"] == self.batch["accountKey"]
+            && t["chatId"] == self.chat
+            && t["bodyDeleted"] != true
+            && info["manual"] == true
+            && info["generation"] == self.generation
+            && info["modelFingerprint"] == self.model
+            && info["grantId"] == self.batch["grantId"]
+            && info["samples"]
+                .as_array()
+                .is_some_and(|a| a.len() == self.count)
+            && vesivo_core::digest(&info["samples"]) == self.batch["samplesSha256"]
+    }
+    fn can_run(&self, s: &Value, r: &ModelRequest) -> bool {
+        self.scope(s)
+            && !self.batch.is_null()
+            && r.task_id == r.policy_id
+            && r.policy_version == 1
+            && r.account_key == self.batch["accountKey"]
+            && r.chat_id == self.chat
+            && r.model_fingerprint == self.model
+            && s["agent"]["tasks"].as_array().is_some_and(|tasks| {
+                tasks.iter().any(|t| {
+                    t["taskId"] == r.task_id
+                        && self.task_matches(t)
+                        && t["steps"]
+                            .as_array()
+                            .and_then(|steps| steps.last())
+                            .is_some_and(|step| {
+                                step["name"] == "model"
+                                    && step["status"] == "running"
+                                    && step["stepId"] == r.call_id
+                            })
+                })
+            })
+    }
+    fn claim(&mut self, s: &Value, r: &ModelRequest) -> bool {
+        static TOOL: std::sync::LazyLock<Value> = std::sync::LazyLock::new(|| {
+            serde_json::from_str::<Vec<Value>>(include_str!(
+                "../../crates/vesivo-core/src/agent/tools.json"
+            ))
+            .expect("embedded tools")
+            .into_iter()
+            .find(|t| t["name"] == "memory_search")
+            .expect("learning tool")
+        });
+        if self.claimed.is_some()
+            || !self.can_run(s, r)
+            || r.validate().is_err()
+            || r.tools.len() != 1
+            || json!(r.tools[0]) != *TOOL
+            || r.messages.len() != 2
+            || r.messages[0].role != "system"
+            || r.messages[1].role != "user"
+            || r.messages[0].content.as_deref()
+                != Some(include_str!("../../crates/vesivo-core/src/learning.txt"))
+            || !r.messages[1]
+                .content
+                .as_deref()
+                .and_then(|s| serde_json::from_str::<Vec<Value>>(s).ok())
+                .is_some_and(|rows| {
+                    !rows.is_empty()
+                        && rows.len() <= self.count
+                        && rows.iter().all(Value::is_object)
+                })
+        {
+            return false;
+        }
+        self.claimed = Some((r.call_id.clone(), vesivo_core::digest(&json!(r))));
+        true
+    }
+}
+
 pub struct Worker {
     child: Mutex<Option<WorkerChild>>,
     stdin: Mutex<Option<ChildStdin>>,
@@ -617,12 +881,31 @@ pub struct Worker {
     credential_context: Mutex<(Option<String>, bool, u64)>,
     auth_navigation: crate::auth_navigation::AuthNavigation,
     model_context: Mutex<Value>,
+    manual_summary: Arc<Mutex<Option<ManualSummary>>>,
     model_metadata: Mutex<Value>,
     model_jobs: AtomicUsize,
     model: Arc<ModelStore>,
 }
 impl Worker {
     pub fn start(
+        assets: Assets,
+        helper: PathBuf,
+        data_dir: &Path,
+        credential_store: Arc<ModelStore>,
+        on_snapshot: Arc<dyn Fn(Value) + Send + Sync>,
+    ) -> NativeResult<Arc<Self>> {
+        let external =
+            crate::external_runtime::ExternalRuntime::rust(data_dir, &helper, &assets.cli)?;
+        let mut cmd = external.command(&helper)?;
+        cmd.current_dir(&external.paths.cwd)
+            .env_clear()
+            .envs(&external.environment);
+        Self::spawn(cmd, credential_store, on_snapshot)
+    }
+    // Only the original supervisor regression fixtures can use the historical
+    // interpreter. They exercise cancellation and process-group failure modes.
+    #[cfg(test)]
+    fn start_legacy_fixture(
         assets: Assets,
         data_dir: &Path,
         credential_store: Arc<ModelStore>,
@@ -637,9 +920,16 @@ impl Worker {
         let mut cmd = external.command(&assets.node)?;
         cmd.args(["--no-warnings"])
             .arg(&assets.worker)
-            .current_dir(&external.node.cwd)
+            .current_dir(&external.paths.cwd)
             .env_clear();
         cmd.envs(&external.environment);
+        Self::spawn(cmd, credential_store, on_snapshot)
+    }
+    fn spawn(
+        mut cmd: std::process::Command,
+        credential_store: Arc<ModelStore>,
+        on_snapshot: Arc<dyn Fn(Value) + Send + Sync>,
+    ) -> NativeResult<Arc<Self>> {
         cmd.stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
@@ -673,6 +963,7 @@ impl Worker {
             credential_context: Mutex::new((None, false, 0)),
             auth_navigation: Default::default(),
             model_context: Mutex::new(Value::Null),
+            manual_summary: Default::default(),
             model_metadata: Mutex::new(Value::Null),
             model_jobs: AtomicUsize::new(0),
             model: credential_store.clone(),
@@ -756,6 +1047,7 @@ impl Worker {
                     worker.begin_model(value);
                 } else if value.get("event").and_then(Value::as_str) == Some("model_cancel") {
                     if let Some(id) = value["callId"].as_str() {
+                        worker.end_manual_summary(Some(id));
                         worker.model.cancel_call(id);
                         if let Some(diagnostic) = worker.model.api_local_diagnostic(id) {
                             worker.model_diagnostic_reply(id, diagnostic);
@@ -777,14 +1069,26 @@ impl Worker {
     }
     /// Shared by the actual JSONL reader and synthetic frame tests. Context
     /// ingestion must remain before callback / pending-reply delivery.
-    fn accept_snapshot_or_reply(&self, value: Value, on_snapshot: &dyn Fn(Value)) {
+    fn accept_snapshot_or_reply(&self, mut value: Value, on_snapshot: &dyn Fn(Value)) {
+        // The one-use receipt is private to the native supervisor. The renderer
+        // gets the usual confirmation and running status, never a batch handle.
+        fn public_snapshot(snapshot: &mut Value) {
+            if let Some(fields) = snapshot
+                .pointer_mut("/agent/learning")
+                .and_then(Value::as_object_mut)
+            {
+                fields.remove("manualRequest");
+            }
+        }
         if value.get("event").and_then(Value::as_str) == Some("state") {
             if let Some(snapshot) = value.get("snapshot") {
                 self.update_credential_context(snapshot);
                 if let Some(revision) = snapshot["revision"].as_u64() {
                     self.revision.fetch_max(revision, Ordering::SeqCst);
                 }
-                on_snapshot(snapshot.clone());
+                let mut outward = snapshot.clone();
+                public_snapshot(&mut outward);
+                on_snapshot(outward);
             }
         } else if let Some(id) = value["requestId"].as_str() {
             if let Some(data) = value.get("data") {
@@ -796,17 +1100,25 @@ impl Worker {
             if let Some(revision) = value["revision"].as_u64() {
                 self.revision.fetch_max(revision, Ordering::SeqCst);
             }
+            self.acknowledge_summary(id, &value);
             if let Some(tx) = self
                 .pending
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
                 .remove(id)
             {
+                if let Some(data) = value.get_mut("data") {
+                    public_snapshot(data);
+                    if let Some(snapshot) = data.get_mut("snapshot") {
+                        public_snapshot(snapshot)
+                    }
+                }
                 let _ = tx.send(value);
             }
         }
     }
     fn reader_closed(&self) {
+        self.end_manual_summary(None);
         self.stopped.store(true, Ordering::SeqCst);
         self.model.cancel_all();
         self.pending
@@ -814,6 +1126,105 @@ impl Worker {
             .unwrap_or_else(|e| e.into_inner())
             .clear();
     }
+    fn request_manual_summary(&self, request: &ProductRequest) -> NativeResult<()> {
+        if request.method != "agent.learnNow" {
+            return Ok(());
+        }
+        let context = self.model_context.lock().unwrap_or_else(|e| e.into_inner());
+        let mut slot = self
+            .manual_summary
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if slot.as_ref().is_some_and(|m| Instant::now() < m.expires) {
+            return Err(NativeError::new("conflict", "正在总结。"));
+        }
+        let Some(ticket) = ManualSummary::request(request, &context) else {
+            return Err(NativeError::new("conflict", "请重新核对本次学习范围。"));
+        };
+        let until = ticket.expires;
+        *slot = Some(ticket);
+        let pending = Arc::downgrade(&self.manual_summary);
+        let model = Arc::downgrade(&self.model);
+        tauri::async_runtime::spawn(async move {
+            tokio::time::sleep_until(until.into()).await;
+            let expired = pending.upgrade().and_then(|slot| {
+                let mut slot = slot.lock().unwrap_or_else(|e| e.into_inner());
+                slot.take_if(|m| m.expires == until)
+            });
+            if let Some((id, _)) = expired.and_then(|m| m.claimed)
+                && let Some(model) = model.upgrade()
+            {
+                model.cancel_call(&id);
+            }
+        });
+        Ok(())
+    }
+    fn end_manual_summary(&self, id: Option<&str>) {
+        let mut slot = self
+            .manual_summary
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if id.is_none_or(|id| {
+            slot.as_ref().is_some_and(|m| {
+                m.request_id == id || m.claimed.as_ref().is_some_and(|(call, _)| call == id)
+            })
+        }) {
+            *slot = None
+        }
+    }
+    fn acknowledge_summary(&self, id: &str, value: &Value) {
+        let mut slot = self
+            .manual_summary
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if let Some(ticket) = slot.as_mut()
+            && ticket.request_id == id
+            && !ticket.accept(value)
+        {
+            *slot = None
+        }
+    }
+    fn maintain_summary(&self, snapshot: &Value) -> bool {
+        let mut slot = self
+            .manual_summary
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let Some(m) = slot.as_ref() else { return false };
+        let active = m.claimed.is_some();
+        let waiting = !active && snapshot["agent"]["learning"]["manualRequest"] == m.batch;
+        let current = m.batch.is_null()
+            || waiting
+            || snapshot["agent"]["tasks"]
+                .as_array()
+                .is_some_and(|tasks| tasks.iter().any(|t| m.task_matches(t)));
+        if !m.scope(snapshot) || !current {
+            if let Some((id, _)) = &m.claimed {
+                self.model.cancel_call(id);
+            }
+            *slot = None;
+            return false;
+        }
+        active
+    }
+    fn route_manual(s: &Value, r: &ModelRequest) -> bool {
+        r.task_id == r.policy_id
+            || s["agent"]["tasks"].as_array().is_some_and(|tasks| {
+                tasks
+                    .iter()
+                    .any(|t| t["taskId"] == r.task_id && manual_task(t))
+            })
+    }
+    fn claim_summary_if_manual(&self, r: &ModelRequest) -> bool {
+        let snapshot = self.model_context.lock().unwrap_or_else(|e| e.into_inner());
+        !Self::route_manual(&snapshot, r)
+            || self
+                .manual_summary
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .as_mut()
+                .is_some_and(|ticket| ticket.claim(&snapshot, r))
+    }
+
     fn update_credential_context(&self, snapshot: &Value) {
         if snapshot["schemaVersion"] == 1 && snapshot["phase"] == 2
             || snapshot["schemaVersion"] == 2 && snapshot["phase"] == 3
@@ -839,9 +1250,10 @@ impl Worker {
                 >= context["revision"].as_u64().unwrap_or(0)
             {
                 *context = snapshot.clone();
+                let manual = self.maintain_summary(snapshot);
                 if snapshot["runtime"]["paused"] != false
                     || snapshot["runtime"]["sleeping"] != false
-                    || snapshot["agent"]["enabled"] != true
+                    || snapshot["agent"]["enabled"] != true && !manual
                     || snapshot["connection"]["identityState"] != "verified"
                     || !independent_profile(snapshot)
                     || !secure_dpop(snapshot)
@@ -925,6 +1337,19 @@ impl Worker {
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap_or_default()
             .as_millis() as u64;
+        if Self::route_manual(&s, r) {
+            return self
+                .manual_summary
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .as_ref()
+                .is_some_and(|ticket| {
+                    ticket.can_run(&s, r)
+                        && ticket.claimed.as_ref().is_some_and(|(id, hash)| {
+                            id == &r.call_id && *hash == vesivo_core::digest(&json!(r))
+                        })
+                });
+        }
         // A scheduled summary may run during a per-chat handoff. It has
         // exactly the read-only placeholder schema and no execution loop.
         let learning = s["agent"]["learning"]["enabled"] == true
@@ -968,6 +1393,24 @@ impl Worker {
                         && t["accountKey"] == r.account_key
                         && t["chatId"] == r.chat_id
                         && t["status"] == "running"
+                        && (t["learning"].is_null()
+                            || learning
+                                && (t["learning"].get("manual").is_none()
+                                    || t["learning"]["manual"] == false
+                                        && s["agent"]["learning"]["scheduled"] == true
+                                        && s["agent"]["policies"].as_array().is_some_and(|ps| {
+                                            ps.iter().any(|p| {
+                                                p["policyId"] == r.policy_id
+                                                    && p["version"] == r.policy_version
+                                                    && p["readGrantId"] == t["learning"]["grantId"]
+                                            })
+                                        })
+                                        && explicit_grant(
+                                            &s,
+                                            &t["learning"]["grantId"],
+                                            &r.chat_id,
+                                            now,
+                                        )))
                         && current_focus_task(&s, t, r, now)
                 })
             })
@@ -1050,6 +1493,14 @@ impl Worker {
             );
             return;
         }
+        if !self.claim_summary_if_manual(&request) {
+            self.model_jobs.fetch_sub(1, Ordering::SeqCst);
+            self.model_reply(
+                &id,
+                Err(NativeError::new("permission", "本次学习授权已变化。")),
+            );
+            return;
+        }
         let generation = self.model.inference_generation();
         let worker = Arc::downgrade(self);
         thread::spawn(move || {
@@ -1074,13 +1525,14 @@ impl Worker {
             };
             // This thread is independent of the JSONL reader. Publish readiness
             // loss before delivering any result, and compare with the last value
-            // actually injected into Node so an old call cannot republish a newer
+            // actually injected into the coordinator so an old call cannot republish a newer
             // configuration and cancel its newly started work.
             if let Err(mut error) = worker.sync_model_metadata() {
                 error.api_local_diagnostic =
                     result.as_ref().err().and_then(|e| e.api_local_diagnostic);
                 result = Err(error);
             }
+            worker.end_manual_summary(Some(&id));
             worker.model_jobs.fetch_sub(1, Ordering::SeqCst);
             worker.model_reply(&id, result);
         });
@@ -1106,15 +1558,24 @@ impl Worker {
         }
         let mut bytes = serde_json::to_vec(&request)
             .map_err(|_| NativeError::new("validation", "无法编码请求。"))?;
+        if let Err(e) = self.request_manual_summary(&request) {
+            self.pending
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .remove(&id);
+            return Err(e);
+        }
         bytes.push(b'\n');
         let write = self
             .stdin
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .as_mut()
-            .ok_or_else(|| NativeError::new("process", "运行组件已关闭。"))?
-            .write_all(&bytes);
-        if write.is_err() {
+            .is_some_and(|input| input.write_all(&bytes).is_ok());
+        if !write {
+            if request.method == "agent.learnNow" {
+                self.end_manual_summary(Some(&id));
+            }
             self.pending
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
@@ -1128,6 +1589,9 @@ impl Worker {
             )
         });
         if result.is_err() {
+            if request.method == "agent.learnNow" {
+                self.end_manual_summary(Some(&id));
+            }
             self.pending
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
@@ -1149,6 +1613,7 @@ impl Worker {
         })
     }
     pub fn stop(&self) -> NativeResult<()> {
+        self.end_manual_summary(None);
         self.stopped.store(true, Ordering::SeqCst);
         self.model.cancel_all();
         let codex_stopped = self.model.clear_contexts();
@@ -1156,7 +1621,7 @@ impl Worker {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .clear();
-        let node_stopped = {
+        let helper_stopped = {
             let mut slot = self.child.lock().unwrap_or_else(|e| e.into_inner());
             match slot.as_mut() {
                 Some(child) => match child.stop() {
@@ -1173,7 +1638,7 @@ impl Worker {
         if let Ok(mut stdin) = self.stdin.try_lock() {
             stdin.take();
         }
-        codex_stopped.and(node_stopped)
+        codex_stopped.and(helper_stopped)
     }
     pub fn sync_model_metadata(&self) -> NativeResult<()> {
         let mut injected = self
@@ -1805,6 +2270,7 @@ mod tests {
             credential_context: Mutex::new((None, false, 0)),
             auth_navigation: Default::default(),
             model_context: Mutex::new(Value::Null),
+            manual_summary: Default::default(),
             model_metadata: Mutex::new(Value::Null),
             model_jobs: AtomicUsize::new(0),
             model,
@@ -2154,6 +2620,7 @@ mod tests {
             credential_context: Mutex::new((None, false, 0)),
             auth_navigation: Default::default(),
             model_context: Mutex::new(Value::Null),
+            manual_summary: Default::default(),
             model_metadata: Mutex::new(Value::Null),
             model_jobs: AtomicUsize::new(0),
             model,
@@ -2240,6 +2707,7 @@ mod tests {
             credential_context: Mutex::new((None, false, 0)),
             auth_navigation: Default::default(),
             model_context: Mutex::new(Value::Null),
+            manual_summary: Default::default(),
             model_metadata: Mutex::new(Value::Null),
             model_jobs: AtomicUsize::new(0),
             model,
@@ -2421,7 +2889,7 @@ createInterface({input:process.stdin}).on('line',line=>{
  process.stdout.write(JSON.stringify({requestId:r.requestId,revision:1,ok:true,data:r.method==='probe'?{replies,diagnostics,settled,pending:model.pending.size,metadataChanges}:snapshot})+'\n');
 });"#.replace("SNAPSHOT",&snapshot.to_string()).replace("REQUEST",&serde_json::to_string(&request).unwrap());
         fs::write(&fixture, script).unwrap();
-        let worker = Worker::start(
+        let worker = Worker::start_legacy_fixture(
             Assets {
                 node: node.clone(),
                 cli,
@@ -2580,7 +3048,7 @@ createInterface({input:process.stdin}).on('line',line=>{
         let fixture = resources.join("worker/src/client/worker.mjs");
         let script=r#"import{createInterface}from'node:readline';const snapshot=SNAPSHOT;const request=REQUEST;let reply=null;createInterface({input:process.stdin}).on('line',line=>{const r=JSON.parse(line);if(r.nativeModelReply){reply=r.nativeModelReply;return;}if(r.method==='start'){process.stdout.write(JSON.stringify({event:'state',snapshot})+'\n');process.stdout.write(JSON.stringify({event:'model',request})+'\n');}process.stdout.write(JSON.stringify({requestId:r.requestId,revision:1,ok:true,data:r.method==='probe'?{reply}:snapshot})+'\n');});"#.replace("SNAPSHOT",&snapshot.to_string()).replace("REQUEST",&serde_json::to_string(&request).unwrap());
         fs::write(&fixture, script).unwrap();
-        let worker = Worker::start(
+        let worker = Worker::start_legacy_fixture(
             Assets {
                 node: node.clone(),
                 cli,
@@ -2807,7 +3275,7 @@ createInterface({input:process.stdin}).on('line',line=>{
  process.stdout.write(JSON.stringify({requestId:value.requestId,revision:1,ok:true,data:value.method==='probe'?{...state,pending:model.pending.size}:snapshot})+'\n');
 });"#.replace("SNAPSHOT", &snapshot.to_string()).replace("REQUEST", &serde_json::to_string(&request).unwrap());
         fs::write(&fixture, script).unwrap();
-        let worker = Worker::start(
+        let worker = Worker::start_legacy_fixture(
             Assets {
                 node,
                 cli,
@@ -3034,7 +3502,7 @@ createInterface({input:process.stdin}).on('line',line=>{
         let fixture = resources.join("worker/src/client/worker.mjs");
         let script=r#"import{createInterface}from'node:readline';const snapshot=SNAPSHOT;const request=REQUEST;let reply=null;createInterface({input:process.stdin}).on('line',line=>{const r=JSON.parse(line);if(r.nativeModelReply){reply=r.nativeModelReply;return;}if(r.method==='start'){process.stdout.write(JSON.stringify({event:'state',snapshot})+'\n');process.stdout.write(JSON.stringify({event:'model',request})+'\n');}process.stdout.write(JSON.stringify({requestId:r.requestId,revision:1,ok:true,data:r.method==='probe'?{reply}:snapshot})+'\n');});"#.replace("SNAPSHOT",&snapshot.to_string()).replace("REQUEST",&serde_json::to_string(&request).unwrap());
         fs::write(&fixture, script).unwrap();
-        let worker = Worker::start(
+        let worker = Worker::start_legacy_fixture(
             Assets {
                 node,
                 cli,
@@ -3113,7 +3581,7 @@ createInterface({input:process.stdin}).on('line',line=>{
         let store = Arc::new(
             ModelStore::open_with_vault(&data.join("native.sqlite"), Arc::new(NoVault)).unwrap(),
         );
-        let worker = Worker::start(
+        let worker = Worker::start_legacy_fixture(
             Assets {
                 node,
                 cli,

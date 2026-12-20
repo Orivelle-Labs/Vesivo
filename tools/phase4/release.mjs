@@ -1,3 +1,4 @@
+import {prepareWorker,installWorker} from './rust-worker.mjs';
 import { createDmg, stageDmgVolume, verifyDmgVolume } from './dmg.mjs';
 import { versionedMetadata, stageBuild } from '../version.mjs';
 /** Explicit, resumable Apple release steps. No signing, upload or install on import. */
@@ -62,7 +63,7 @@ function toolsAndVersions() {
   const pkg=JSON.parse(metadata['package.json']),lock=JSON.parse(metadata['package-lock.json']),tauri=JSON.parse(metadata['src-tauri/tauri.conf.json']);
   must(process.platform==='darwin'&&process.arch==='arm64'&&process.version==='v24.18.0','Release build requires the pinned Node on Apple Silicon/macOS');
   must(pkg.version===c.version&&lock.version===c.version&&lock.packages[''].version===c.version&&tauri.version===c.version,'Package/Tauri version mismatch');
-  const cargo=metadata['src-tauri/Cargo.toml'], cargoLock=metadata['src-tauri/Cargo.lock'];
+  const cargo=metadata['src-tauri/Cargo.toml'], cargoLock=metadata['Cargo.lock'];
   must(cargo.match(/\[package\][\s\S]*?version\s*=\s*"([^"]+)"/)?.[1]===c.version&&cargoLock.includes(`name = "vesivo"\nversion = "${c.version}"`),'Cargo version mismatch');
   must(tauri.identifier===c.bundleIdentifier&&tauri.bundle.macOS.minimumSystemVersion===c.minimumSystemVersion,'Application identity or minimum system mismatch');
   for(const tool of ['/usr/bin/codesign','/usr/bin/hdiutil','/usr/bin/ditto','/usr/bin/plutil','/usr/sbin/spctl'])must(existsSync(tool),`Missing Apple tool: ${tool}`);
@@ -122,9 +123,12 @@ export async function main(argv=process.argv.slice(2)) {
       unlinkSync(join(resources,'manifest.json'));
       const text=createManifest(resources,{protocolVersion:1,bundleIdentifier:c.bundleIdentifier,version:c.version,buildNumber:c.buildNumber,sourceCommit:state.sourceCommit,teamIdentifier:state.teamIdentifier,signingIdentitySha1:state.signingIdentitySha1,upstreamBinaries:{'runtime/node':readJSON(join(ROOT,'config/runtime-lock.json')).binary.sha256,'cli/lark-cli':readJSON(join(ROOT,'config/cli-lock.json')).binary.sha256}});
       writeFileSync(join(resources,'manifest.json'),text);writeFileSync(join(dir,'build-manifest.json'),text,{mode:0o600});
-      execute('compile-no-recursive-signing',process.execPath,[join(ROOT,'node_modules/@tauri-apps/cli/tauri.js'),'build','--config',join(ROOT,'config/release-build.json'),'--bundles','app','--no-sign','--ci','--','--locked','--offline'],stageBuild(ROOT,dir,state));
+      const source=stageBuild(ROOT,dir,state);
+      const helper=prepareWorker(source,env,(bin,args)=>execute('build-worker',bin,args),(out,id)=>execute('sign-worker','/usr/bin/codesign',signArgs(state,join(ROOT,'src-tauri/entitlements/cli.plist'),id,out)));
+      execute('compile-no-recursive-signing',process.execPath,[join(ROOT,'node_modules/@tauri-apps/cli/tauri.js'),'build','--config',join(ROOT,'config/release-build.json'),'--bundles','app','--no-sign','--ci','--','--locked','--offline'],source);
       mkdirSync(join(dir,'signed'),{mode:0o700});const app=signedApp;
       cpSync(join(ROOT,'.local/target/release/bundle/macos/Vesivo.app'),app,{recursive:true,errorOnExist:true,force:false});
+      installWorker(app,helper,env);
       execute('third-party-notices',process.execPath,[join(ROOT,'tools/phase4/notices.mjs'),'--out',join(app,'Contents/Resources/THIRD-PARTY-NOTICES.txt')]);
       cpSync(join(ROOT,'docs/phase4/user/guide.md'),join(app,'Contents/Resources/Vesivo-Guide.md'));
       state.supplementHashes=Object.fromEntries(['Contents/Resources/Vesivo-Guide.md','Contents/Resources/THIRD-PARTY-NOTICES.txt'].map(path=>[path,hash(readFileSync(join(app,path)))]));save();

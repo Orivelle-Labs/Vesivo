@@ -1,0 +1,668 @@
+use super::*;
+
+fn due_time(t: &V) -> i64 {
+    t["dueAtMs"]
+        .as_i64()
+        .or_else(|| {
+            let day = NaiveDate::parse_from_str(s(&t["dueDay"]), "%Y-%m-%d").ok()?;
+            day.and_hms_milli_opt(23, 59, 59, 999)?
+                .and_local_timezone(Local)
+                .latest()
+                .map(|x| x.timestamp_millis())
+        })
+        .unwrap_or(i64::MAX)
+}
+fn overview(work: &[&V], memories: &[V], now: i64) -> V {
+    let mut open = work
+        .iter()
+        .copied()
+        .filter(|t| !yes(&t["bodyDeleted"]) && !one_of(&t["status"], &["completed", "cancelled"]))
+        .collect::<Vec<_>>();
+    open.sort_by_key(|t| (due_time(t), std::cmp::Reverse(n(&t["updatedAtMs"]))));
+    let day =
+        |at| DateTime::from_timestamp_millis(at).map(|dt| dt.with_timezone(&Local).date_naive());
+    let today = day(now);
+    let due_today = open.iter().filter(|t| day(due_time(t)) == today).count();
+    let upcoming = open
+        .iter()
+        .take(3)
+        .map(|t| {
+            selected(
+                t,
+                &[
+                    "taskId",
+                    "chatId",
+                    "title",
+                    "dueAtMs",
+                    "dueDay",
+                    "status",
+                    "updatedAtMs",
+                ],
+            )
+        })
+        .collect::<Vec<_>>();
+    let mut notes = memories
+        .iter()
+        .filter(|m| {
+            one_of(&m["source"]["type"], &["scheduled", "reply_review"])
+                && !yes(&m["disabled"])
+                && (m["expiresAtMs"].is_null() || n(&m["expiresAtMs"]) > now)
+        })
+        .collect::<Vec<_>>();
+    notes.sort_by_key(|m| std::cmp::Reverse(n(&m["updatedAtMs"])));
+    let notes = notes
+        .into_iter()
+        .take(2)
+        .map(|m| selected(m, &["memoryId", "category", "text", "expiresAtMs"]))
+        .collect::<Vec<_>>();
+    json!({"openCount":open.len(),"dueToday":due_today,"upcoming":upcoming,"notes":notes})
+}
+
+impl Service {
+    pub(super) fn count_missing(&self, v: &mut V, kind: &str) -> Result<()> {
+        let (sql, id) = if kind == "task" {
+            (
+                "SELECT count(*) FROM agent_calls WHERE task_id=? AND (status<>'completed' OR json_extract(usage_json,'$.known')=0)",
+                s(&v["taskId"]),
+            )
+        } else {
+            (
+                "SELECT count(*) FROM agent_calls WHERE policy_id=? AND (status<>'completed' OR json_extract(usage_json,'$.known')=0)",
+                s(&v["policyId"]),
+            )
+        };
+        let count: i64 = self.db.query_row(sql, [id], |r| r.get(0))?;
+        check(
+            v["usage"].is_null() || v["usage"].is_object(),
+            "storage",
+            "无法读取任务用量。",
+        )?;
+        v["usage"]["unreportedModelCalls"] =
+            json!(count.max(n(&v["usage"]["unreportedModelCalls"])));
+        Ok(())
+    }
+    pub(crate) fn agent_snapshot(&self) -> Result<V> {
+        let account = self.active_key()?;
+        let mut policies = self.policies(&account)?;
+        let missing=self.db.prepare("SELECT policy_id,count(*) FROM agent_calls WHERE status<>'completed' OR json_extract(usage_json,'$.known')=0 GROUP BY policy_id")?.query_map([],|r|Ok((r.get::<_,String>(0)?,r.get::<_,i64>(1)?)))?.collect::<rusqlite::Result<HashMap<_,_>>>()?;
+        for p in &mut policies {
+            check(
+                p.is_object() && (p["usage"].is_null() || p["usage"].is_object()),
+                "storage",
+                "无法读取策略用量。",
+            )?;
+            let count = missing.get(s(&p["policyId"])).copied().unwrap_or_default();
+            p["usage"]["unreportedModelCalls"] =
+                json!(count.max(n(&p["usage"]["unreportedModelCalls"])));
+        }
+        let all = self.agent_tasks(&account, None)?;
+        let mut tasks = all
+            .iter()
+            .filter(|t| t["status"] == "running")
+            .chain(all.iter().rev().filter(|t| t["status"] != "running"))
+            .take(100)
+            .cloned()
+            .collect::<Vec<_>>();
+        for t in &mut tasks {
+            self.count_missing(t, "task")?
+        }
+        let mut approvals = self.approvals(&account)?;
+        approvals.retain(|a| one_of(&a["status"], &["pending", "approved"]));
+        for a in &mut approvals {
+            if n(&a["expiresAtMs"]) <= self.now() {
+                a["status"] = json!("expired")
+            }
+        }
+        let mut learning = self.learning_view()?;
+        // This short-lived receipt lets the native supervisor bind a learnNow
+        // confirmation to exactly one task. It never carries message bodies or
+        // creates an executable policy, and disappears on cancellation/restart.
+        let batch = &self.agent.manual_batch;
+        if !batch.is_null() && batch["accountKey"] == account {
+            learning["manualRequest"] = json!({
+                "key": batch["key"],
+                "accountKey": batch["accountKey"],
+                "chatId": batch["chatId"],
+                "grantId": batch["learning"]["grantId"],
+                "samplesSha256": digest(&batch["learning"]["samples"]),
+                "binding": batch["binding"],
+            });
+        }
+        learning["running"] = json!(
+            !self.agent.manual_batch.is_null()
+                || all
+                    .iter()
+                    .any(|t| !t["learning"].is_null() && t["status"] == "running")
+        );
+        if let Some(t) = all
+            .iter()
+            .filter(|t| {
+                !t["learning"].is_null() && t["learning"]["generation"] == learning["generation"]
+            })
+            .max_by_key(|t| n(&t["updatedAtMs"]))
+            && t["status"] == "waiting_owner"
+        {
+            learning["error"] = t["reason"].clone()
+        }
+        let work = all.iter().rev().filter(|t| is_work(t)).collect::<Vec<_>>();
+        let mut memories = self.memories(&account)?;
+        let overview = overview(&work, &memories, self.now());
+        memories.truncate(100);
+        let enabled = yes(&self.aget("enabled", json!(false))?);
+        let status = if self.stopping {
+            "stopped"
+        } else if self.sleeping {
+            "sleeping"
+        } else if self.paused
+            || self.maintenance
+            || !enabled
+            || self.agent.stopped
+            || !model_ready(&self.model)
+        {
+            "paused"
+        } else if self.agent.active {
+            "running"
+        } else {
+            "idle"
+        };
+        Ok(
+            json!({"focus":self.focus_view(&policies)?,"replySettings":selected(&self.reply_settings(&account)?,&["scope","delivery"]),"learning":learning,"overview":overview,
+            "workCount":work.len(),"defaultPolicy":self.default_policy(&account)?,"enabled":enabled,"status":status,"modelFingerprint":self.model["fingerprint"],
+            "policies":policies,"tasks":tasks,"memories":memories,"approvals":approvals}),
+        )
+    }
+    pub(crate) fn agent_stop(&mut self) {
+        self.agent.focus_due.set(None);
+        self.agent.stopped = true;
+        self.agent.requested = false;
+        self.agent.manual_batch = V::Null;
+        self.agent.next = None;
+    }
+    pub(crate) fn agent_kick(&mut self) {
+        self.agent.focus_due.set(None);
+        self.agent.stopped = false;
+        self.agent.requested = true;
+        self.agent.next = None;
+    }
+    fn continuing(&self, epoch: u64) -> Result<bool> {
+        Ok(!self.agent.stopped
+            && !self.cancelled()
+            && self.epoch == epoch
+            && !self.paused
+            && !self.sleeping
+            && !self.maintenance
+            && self.verified_connection()
+            && model_ready(&self.model)
+            && yes(&self.aget("enabled", json!(false))?))
+    }
+    pub(crate) fn agent_tick(&mut self) -> Result<()> {
+        if self.agent.stopped || self.agent.active || self.cancelled() {
+            return Ok(());
+        }
+        let due = self.agent.requested || self.agent.next.is_some_and(|d| d <= self.now());
+        let batch = if self.agent.manual_batch.is_null() {
+            self.focus_take()?
+        } else {
+            V::Null
+        };
+        if self.agent.focus_dirty.replace(false) {
+            self.changed()?;
+        }
+        if !due && batch.is_null() {
+            return Ok(());
+        }
+        self.agent.active = true;
+        let result = if !batch.is_null() {
+            self.analyze_focus(&batch)
+        } else {
+            self.agent_cycle()
+        };
+        self.agent.active = false;
+        if result.is_err() && !self.agent.stopped && !self.agent.requested {
+            self.agent.next = Some(self.now() + 1000)
+        }
+        result
+    }
+    fn agent_cycle(&mut self) -> Result<()> {
+        self.agent.requested = false;
+        self.agent.next = None;
+        let epoch = self.epoch;
+        let account = self.active_key()?;
+        if !self.agent.manual_batch.is_null() {
+            let manual = self.agent.manual_batch.take();
+            if manual["accountKey"] == account
+                && model_ready(&self.model)
+                && self.learning_manual_scope(s(&manual["chatId"]), &manual["learning"])?["binding"]
+                    == manual["binding"]
+            {
+                self.run_learning(&manual)?;
+                self.agent.requested = yes(&self.aget("enabled", json!(false))?);
+            } else {
+                self.changed()?
+            }
+            return Ok(());
+        }
+        if !self.continuing(epoch)? {
+            return Ok(());
+        }
+        self.ingest(None)?;
+        self.retire_stale(true)?;
+        let chats = self.chats()?;
+        let grants = self.grants()?;
+        let policies = self.policies(&account)?;
+        let chats: HashMap<_, _> = chats.iter().map(|x| (s(&x["chatId"]), x)).collect();
+        let grants: HashMap<_, _> = grants.iter().map(|x| (s(&x["grantId"]), x)).collect();
+        let inbox_only = yes(&self.default_policy(&account)?["draftOnly"])
+            && policies.iter().all(|p| {
+                yes(&p["draftOnly"])
+                    || !yes(&p["enabled"])
+                    || yes(&p["revoked"])
+                    || grants
+                        .get(s(&p["readGrantId"]))
+                        .is_some_and(|g| yes(&g["automatic"]))
+                        && !contains(&p["actions"], "follow_up")
+            });
+        if !inbox_only {
+            self.agent.next = Some(self.now() + 1000)
+        } else {
+            let c = self.learning_config(&account)?;
+            if yes(&c["enabled"]) && yes(&c["scheduled"]) {
+                self.agent.next = Some(self.now() + 60000)
+            }
+        }
+        // At most one finite read per cycle, including failures.
+        let start = policies
+            .iter()
+            .position(|p| p["chatId"] == self.agent.last_read)
+            .map_or(0, |i| i + 1);
+        for i in 0..policies.len() {
+            let p = &policies[(start + i) % policies.len()];
+            let chat = s(&p["chatId"]);
+            let grant = s(&p["readGrantId"]);
+            let (Some(c), Some(g)) = (chats.get(chat), grants.get(grant)) else {
+                continue;
+            };
+            if p["chatRevision"] != n(&c["permissionRevision"])
+                || !yes(&p["enabled"])
+                || yes(&p["readBlocked"])
+                || yes(&p["revoked"])
+                || yes(&p["takenOver"])
+                || !yes(&p["modelConsent"])
+                || p["modelFingerprint"] != self.model["fingerprint"]
+                || policy_deadline(p) <= self.now()
+            {
+                continue;
+            }
+            let Some(u) = items(&g["usage"]).iter().find(|u| u["chatId"] == chat) else {
+                continue;
+            };
+            if yes(&g["automatic"])
+                || !contains(&g["chatIds"], chat)
+                || g["decision"] != "allowed"
+                || read_deadline(g) <= self.now()
+                || n(&u["windowsUsed"]) >= n(&g["maxWindowsPerChat"])
+                || !u["lastStartedAtMs"].is_null()
+                    && self.now() - n(&u["lastStartedAtMs"]) < n(&g["minIntervalMs"])
+                || !self.chat_allowed(c)
+            {
+                continue;
+            }
+            if !self.continuing(epoch)? {
+                return Ok(());
+            }
+            self.agent.last_read = chat.to_owned();
+            let _ = self.read_window(grant, chat);
+            if !self.continuing(epoch)? {
+                return Ok(());
+            }
+            self.agent_ingest(chat)?;
+            break;
+        }
+        for t in self.agent_tasks(&account, None)? {
+            if !self.continuing(epoch)? {
+                return Ok(());
+            }
+            if yes(&t["localOnly"]) || !t["learning"].is_null() || !t["focusAnalysis"].is_null() {
+                continue;
+            }
+            let mut t = self.agent_task(s(&t["taskId"]))?;
+            if t["status"] == "paused" && t["pauseSource"] == "runtime" {
+                t["status"] = json!("queued");
+                remove(&mut t, &["pauseSource"]);
+                self.save_task(&t)?;
+            }
+            if t["status"] == "waiting_information"
+                && !t["dueAtMs"].is_null()
+                && n(&t["dueAtMs"]) <= self.now()
+            {
+                let p = self.policy(&account, s(&t["chatId"]))?;
+                if !contains(&p["actions"], "follow_up")
+                    || yes(&p["takenOver"])
+                    || t["trigger"] == "due" && t["dueAtMs"] == t["lastDueAtMs"]
+                {
+                    continue;
+                }
+                t["lastDueAtMs"] = t["dueAtMs"].clone();
+                extend(
+                    &mut t,
+                    json!({"dueAtMs":null,"status":"queued","trigger":"due","reason":null,"pendingCalls":[]}),
+                );
+                inc(&mut t, "followUpGeneration", 1);
+                self.agent_tx(|| {
+                    self.save_context(s(&t["taskId"]), &json!([]))?;
+                    self.save_task(&t)
+                })?;
+            }
+            if t["status"] == "queued" {
+                self.run_task(t)?
+            }
+        }
+        if self.continuing(epoch)? {
+            let next = self.learning_next(false)?;
+            if !next.is_null() {
+                self.run_learning(&next)?;
+                if self.continuing(epoch)? {
+                    self.agent.requested = true
+                }
+            }
+        }
+        Ok(())
+    }
+    pub(super) fn run_task(&mut self, t: V) -> Result<()> {
+        self.agent.deadline = Some(self.now() + 120000);
+        let result = self.run_steps(&t);
+        let timed_out = self.agent.deadline.take().is_some_and(|d| self.now() >= d);
+        if let Err(error) = result {
+            let mut current = self.agent_task(s(&t["taskId"]))?;
+            if current.is_null()
+                || current["informationVersion"] != n(&t["informationVersion"])
+                || final_state(&current)
+                || current["status"] == "paused" && current["pauseSource"] != "runtime"
+            {
+                return Ok(());
+            }
+            if self.uncertain(s(&t["taskId"]))? {
+                extend(
+                    &mut current,
+                    json!({"status":"unknown","reason":safe_reason("unknown")}),
+                )
+            } else if timed_out {
+                extend(
+                    &mut current,
+                    json!({"status":"waiting_owner","reason":"本轮执行超时，进度已保留。"}),
+                )
+            } else if self.cancelled() || self.paused || self.sleeping {
+                extend(
+                    &mut current,
+                    json!({"status":"paused","pauseSource":"runtime","reason":"当前活动已暂停，外部动作不会据此被视为未执行。"}),
+                );
+            } else {
+                extend(
+                    &mut current,
+                    json!({"status":"waiting_owner","reason":error.message}),
+                )
+            }
+            current["updatedAtMs"] = json!(self.now());
+            self.save_task(&current)?;
+            self.changed()?;
+        }
+        Ok(())
+    }
+    fn run_steps(&mut self, initial: &V) -> Result<()> {
+        let mut t = initial.clone();
+        let id = s(&initial["taskId"]);
+        let p = self.agent_base(&t, None, true)?;
+        extend(
+            &mut t,
+            json!({"status":"running","reason":null,"updatedAtMs":self.now()}),
+        );
+        self.save_task(&t)?;
+        self.changed()?;
+        if !t["learning"].is_null() {
+            return self.summarize(t, &p);
+        }
+        if !t["review"].is_null() {
+            return self.run_review(t, &p);
+        }
+        let mut messages = self.a_context(id)?;
+        if items(&messages).is_empty() {
+            messages = self.initial_context(&mut t, &p)?;
+            self.agent_tx(|| {
+                self.save_context(id, &messages)?;
+                self.save_task(&t)
+            })?;
+        }
+        let mut tool_count = 0;
+        for _ in 0..8 {
+            if tool_count >= 16 {
+                break;
+            }
+            self.agent_base(&t, Some(&p), false)?;
+            let pending = t["pendingCalls"].clone();
+            for call in items(&pending) {
+                allow(tool_count < 16, "本次任务的工具次数已达上限。")?;
+                if self.execute_tool(&mut t, &p, call)? {
+                    return Ok(());
+                }
+                tool_count += 1;
+                t = self.agent_task(id)?;
+                messages = self.a_context(id)?;
+            }
+            if t["status"] != "running" {
+                return Ok(());
+            }
+            let draft = (yes(&p["draftOnly"]) || !t["focusDraft"].is_null())
+                && t["source"]["type"] == "message";
+            let mut message = self.infer(&t, &p, &messages, draft.then_some("messages_reply"))?;
+            t = self.agent_task(id)?;
+            self.agent_base(&t, Some(&p), false)?;
+            check(
+                message["role"] == "assistant"
+                    && message
+                        .get("content")
+                        .is_some_and(|v| v.is_null() || v.is_string())
+                    && message.to_string().len() <= 32768
+                    && message
+                        .get("toolCalls")
+                        .is_none_or(|v| v.is_array() && items(v).len() <= 4),
+                "protocol",
+                "模型响应不符合工具调用协议。",
+            )?;
+            if draft || is_inbox(&t) && t["trigger"] == "message" && items(&messages).len() == 2 {
+                let choice = reply_choice(&message)?;
+                if !choice.is_null() {
+                    if yes(&choice["skip"]) {
+                        extend(&mut t, json!({"status":"completed","reason":"无需回复"}))
+                    } else {
+                        extend(
+                            &mut t,
+                            json!({"status":"waiting_owner","question":choice["decision"],"reason":choice["decision"]}),
+                        )
+                    }
+                    t["updatedAtMs"] = json!(self.now());
+                    self.save_task(&t)?;
+                    return self.changed();
+                }
+            }
+            if draft {
+                if items(&message["toolCalls"]).is_empty() && text(&message["content"], 4000) {
+                    message["toolCalls"] = json!([{"id":self.id(),"name":"messages_reply","arguments":{"chatId":t["chatId"],"text":message["content"],"parentMessageId":latest(&t),"sourceDocumentIds":[]}}]);
+                }
+                check(
+                    items(&message["toolCalls"]).len() == 1
+                        && message["toolCalls"][0]["name"] == "messages_reply",
+                    "protocol",
+                    "自动起草只接受一条回复。",
+                )?;
+            }
+            if !items(&message["toolCalls"]).is_empty() {
+                let calls = message["toolCalls"]
+                    .as_array_mut()
+                    .ok_or_else(|| safe_error("protocol"))?;
+                let mut seen = std::collections::HashSet::new();
+                for call in calls.iter_mut() {
+                    check(
+                        stable_id(&call["id"])
+                            && seen.insert(s(&call["id"]).to_owned())
+                            && TOOLS.iter().any(|x| x["name"] == call["name"])
+                            && call["arguments"].is_object(),
+                        "protocol",
+                        "模型工具调用缺少稳定标识或合法参数。",
+                    )?;
+                    validate_tool(s(&call["name"]), &call["arguments"], self.now())?;
+                    if call["name"] == "messages_reply"
+                        && yes(&self.agent_chat(s(&t["chatId"]))?["marker"])
+                        && !s(&call["arguments"]["text"]).ends_with(MARKER)
+                    {
+                        call["arguments"]["text"] =
+                            json!(format!("{}{MARKER}", s(&call["arguments"]["text"])));
+                        validate_tool("messages_reply", &call["arguments"], self.now())?;
+                    }
+                }
+                t["pendingCalls"] = message["toolCalls"].clone();
+                push(&mut messages, message)?;
+                self.agent_tx(|| {
+                    self.save_task(&t)?;
+                    self.save_context(id, &messages)
+                })?;
+                continue;
+            }
+            let verified = self
+                .known_ops(id)?
+                .into_iter()
+                .filter(|op| op["status"] == "verified")
+                .collect::<Vec<_>>();
+            t["result"] = json!({"summary":s(&message["content"])});
+            if !items(&t["steps"])
+                .iter()
+                .any(|x| x["name"] != "model" && x["status"] == "completed")
+            {
+                extend(
+                    &mut t,
+                    json!({"status":"waiting_owner","reason":"模型未提出可执行的工具步骤，请检查模型的工具调用能力。"}),
+                )
+            } else if t["source"]["type"] == "owner_gui"
+                || !verified.iter().any(|op| op["toolName"] == "messages_reply")
+            {
+                t["status"] = json!("waiting_information");
+                t["reason"] = json!(if t["source"]["type"] == "message" {
+                    "已处理当前信息，尚未完成原会话回复；等待补充或本人处理。"
+                } else {
+                    "事项仍待实际交付或本人确认，已发送的提醒、模型说明和时间到期均不作为完成依据。"
+                });
+            } else {
+                extend(
+                    &mut t,
+                    json!({"status":"completed","reason":null,"result":{"summary":message["content"].as_str().unwrap_or("任务动作已执行并核对。"),"evidence":{"operationIds":verified.iter().map(|o|&o["operationId"]).collect::<Vec<_>>()}}}),
+                );
+            }
+            t["updatedAtMs"] = json!(self.now());
+            self.save_task(&t)?;
+            return self.changed();
+        }
+        fail("permission", "本轮执行已达安全上限，请核对进度。")
+    }
+    pub(crate) fn agent_delete_bodies(&mut self) -> Result<()> {
+        self.agent_stop();
+        self.agent_tx(|| {
+            self.focus_clear(true)?;
+            for mut t in self.a_rows("SELECT task_json FROM agent_tasks", [])? {
+                self.count_missing(&mut t, "task")?;
+                remove(
+                    &mut t,
+                    &[
+                        "review",
+                        "focusDraft",
+                        "incoming",
+                        "ownerNote",
+                        "question",
+                        "lastProgress",
+                        "topic",
+                        "verb",
+                        "dueDay",
+                    ],
+                );
+                let steps = items(&t["steps"])
+                    .iter()
+                    .map(|s| {
+                        selected(
+                            s,
+                            &["stepId", "name", "status", "startedAtMs", "completedAtMs"],
+                        )
+                    })
+                    .collect::<Vec<_>>();
+                if !final_state(&t) {
+                    t["status"] = json!(if self.uncertain(s(&t["taskId"]))? {
+                        "unknown"
+                    } else {
+                        "cancelled"
+                    })
+                }
+                extend(
+                    &mut t,
+                    json!({"instruction":"","title":"正文已删除","completionCriteria":"","bodyDeleted":true,"pendingCalls":[],"documentEvidence":{},"steps":steps,"result":null,"reason":"本机正文已删除；外部已发送内容无法由此撤回。"}),
+                );
+                inc(&mut t, "informationVersion", 1);
+                self.save_task(&t)?;
+            }
+            for mut p in self.a_rows("SELECT policy_json FROM agent_policies", [])? {
+                self.count_missing(&mut p, "policy")?;
+                self.save_policy(&p)?
+            }
+            let notes=self.a_rows(
+                "SELECT memory_json FROM agent_memories WHERE deleted=0
+                 UNION ALL SELECT memory_json FROM agent_memory_proposals",
+                [],
+            )?;
+            for note in notes {
+                self.db.execute(
+                    "INSERT OR IGNORE INTO agent_memory_tombstones VALUES (?,?,?)",
+                    params![s(&note["accountKey"]),digest(&selected(&note,&["chatId","text"])),self.now()],
+                )?;
+            }
+            self.db.execute_batch(
+                "DELETE FROM agent_samples;
+                 DELETE FROM agent_memory_proposals;
+                 DELETE FROM agent_contexts;
+                 UPDATE agent_memories SET memory_json='{}',deleted=1;
+                 UPDATE agent_approvals SET approval_json=json_set(
+                   json_remove(approval_json,'$.draft','$.incoming'),'$.arguments',json('{}'),'$.status','expired');
+                 UPDATE agent_operations SET arguments_json='{}',result_json=NULL;
+                 UPDATE agent_calls SET usage_json=NULL;"
+            )?;
+            Ok(())
+        })?;
+        self.changed()
+    }
+    pub(crate) fn agent_clear(&mut self, erase: bool) -> Result<()> {
+        self.agent_stop();
+        self.agent_tx(|| {
+            self.focus_clear(erase)?;
+            self.aset("enabled", &json!(false))?;
+            self.db.execute_batch("DELETE FROM agent_samples; DELETE FROM agent_settings WHERE key LIKE 'defaultPolicy:%' OR key LIKE 'replySettings:%' OR key LIKE 'learning:%'")?;
+            for mut p in self.a_rows("SELECT policy_json FROM agent_policies", [])? {
+                extend(&mut p, json!({"enabled":false,"revoked":true}));
+                inc(&mut p, "version", 1);
+                self.save_policy(&p)?;
+            }
+            if erase {
+                self.db.execute_batch(
+                    "DELETE FROM agent_contexts;
+                     DELETE FROM agent_calls;
+                     DELETE FROM agent_operations;
+                     DELETE FROM agent_events;
+                     DELETE FROM agent_tasks;
+                     DELETE FROM agent_memories;
+                     DELETE FROM agent_memory_proposals;
+                     DELETE FROM agent_memory_tombstones;
+                     DELETE FROM agent_memory_source_tombstones;
+                     DELETE FROM agent_approvals;
+                     DELETE FROM agent_policies;
+                     DELETE FROM agent_settings;"
+                )?;
+            }
+            Ok(())
+        })?;
+        self.changed()
+    }
+}

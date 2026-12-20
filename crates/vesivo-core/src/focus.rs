@@ -1,0 +1,814 @@
+//! Group watches use committed message references. Re-read the original batch
+//! after inference. Cross-group association is a local display operation only.
+use super::*;
+use chrono::{Local, TimeZone};
+use regex::Regex;
+use std::{
+    collections::{HashMap, HashSet},
+    sync::LazyLock,
+};
+static URGENT: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"紧急|重大故障|生产事故|数据泄露|全站不可用|立即处理|(?i-u:\b(?:p0|sev[- ]?1)\b)")
+        .unwrap()
+});
+static WORDS: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"[a-z0-9_-]{3,}|[\x{3400}-\x{9fff}]{2}").unwrap());
+static CHAT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^oc_[A-Za-z0-9_-]{1,156}$").unwrap());
+static DATE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$").unwrap());
+fn excerpt(t: &V, len: usize) -> String {
+    s(t).chars().take(len).collect()
+}
+fn nfkc(t: &V) -> String {
+    icu_normalizer::ComposingNormalizer::new_nfkc()
+        .normalize(s(t))
+        .to_lowercase()
+}
+fn normalize(t: &V) -> String {
+    nfkc(t).chars().filter(|x| !x.is_whitespace()).collect()
+}
+fn token_char(c: char) -> bool {
+    c.is_ascii_lowercase() || c.is_ascii_digit() || "_.-".contains(c)
+}
+fn proved(token: &str, cited: &[&V]) -> bool {
+    (4..=64).contains(&token.len())
+        && token.chars().all(token_char)
+        && token.bytes().any(|c| c.is_ascii_lowercase())
+        && token.bytes().any(|c| c.is_ascii_digit())
+        && cited.iter().any(|m| {
+            nfkc(&m["text"])
+                .split(|c| !token_char(c))
+                .any(|t| t == token)
+        })
+}
+fn by_time(a: &V, b: &V) -> std::cmp::Ordering {
+    n(&a["createTimeMs"])
+        .cmp(&n(&b["createTimeMs"]))
+        .then_with(|| s(&a["messageId"]).cmp(s(&b["messageId"])))
+}
+fn peer(m: &V, r: &V, now: i64) -> bool {
+    let at = n(&m["createTimeMs"]);
+    m["chatId"] == r["chatId"]
+        && m["source"] == "peer"
+        && m["sender"]["type"] == "user"
+        && m["msgType"] == "text"
+        && !yes(&m["baseline"])
+        && !yes(&m["deleted"])
+        && !yes(&m["bodyDeleted"])
+        && !s(&m["text"]).trim().is_empty()
+        && stable_id(&m["messageId"])
+        && at > n(&r["since"])
+        && at <= now
+        && m["firstSeenMs"].as_i64().unwrap_or(at) > n(&r["since"])
+}
+fn unique(v: &V, max: usize, pred: impl Fn(&V) -> bool) -> bool {
+    let mut seen = HashSet::new();
+    v.is_array() && items(v).len() <= max && items(v).iter().all(|x| pred(x) && seen.insert(s(x)))
+}
+fn parse_focus(m: &V, allowed: &[V]) -> Result<Vec<V>> {
+    if m["role"] != "assistant"
+        || !m["content"].is_string()
+        || s(&m["content"]).len() > 32768
+        || m.get("toolCalls")
+            .is_some_and(|x| !x.is_array() || !items(x).is_empty())
+    {
+        return fail("protocol", "关注分析只能返回摘要。");
+    }
+    let mut text = s(&m["content"]).trim();
+    let fence = "\x60\x60\x60";
+    if let Some(t) = text.strip_prefix(fence).and_then(|t| t.strip_suffix(fence)) {
+        text = if t.get(..4).is_some_and(|v| v.eq_ignore_ascii_case("json")) {
+            &t[4..]
+        } else {
+            t
+        };
+    }
+    let v = parse(text).map_err(|_| Error::new("protocol", "关注分析未返回有效 JSON。"))?;
+    if v.as_object().is_none_or(|o| o.len() != 1)
+        || !v["items"].is_array()
+        || items(&v["items"]).len() > 6
+    {
+        return fail("protocol", "关注事项数量无效。");
+    }
+    let mut seen = HashSet::new();
+    for x in items(&v["items"]) {
+        if x.as_object().is_none_or(|o| o.len() != 9)
+            || !matches!(s(&x["level"]), "urgent" | "important" | "info" | "ordinary")
+            || !matches!(s(&x["status"]), "open" | "resolved")
+            || !nonempty_text(&x["topic"], 256)
+            || ["title", "summary", "reason", "suggestion"]
+                .iter()
+                .any(|k| !nonempty_text(&x[k], 600))
+            || !(x["key"] == "" || nonempty_text(&x["key"], 128))
+            || items(&x["sources"]).is_empty()
+            || !unique(&x["sources"], 24, |id| {
+                stable_id(id) && allowed.contains(id)
+            })
+            || !seen.insert(normalize(&x["topic"]))
+        {
+            return fail("protocol", "关注结果缺少可核实的原文，或包含重复事项。");
+        }
+    }
+    Ok(items(&v["items"]).to_vec())
+}
+fn messages(data: &V) -> V {
+    json!([{"role":"system","content":include_str!("focus.txt")},{"role":"user","content":data.to_string()}])
+}
+fn add(data: &mut V, field: &str, x: V) {
+    data[field].as_array_mut().unwrap().push(x);
+    if messages(data).to_string().len() > 22600 {
+        data[field].as_array_mut().unwrap().pop();
+    }
+}
+impl Service {
+    pub(crate) fn focus_init(&self) -> Result<()> {
+        self.db.execute_batch("CREATE TABLE IF NOT EXISTS focus_rules(account TEXT,chat TEXT,data TEXT NOT NULL,PRIMARY KEY(account,chat));
+        CREATE TABLE IF NOT EXISTS focus_pending(account TEXT,chat TEXT,mid TEXT,due INTEGER,created INTEGER,state TEXT NOT NULL,PRIMARY KEY(account,chat,mid));
+        CREATE INDEX IF NOT EXISTS focus_due ON focus_pending(account,state,due);
+        CREATE TABLE IF NOT EXISTS focus_items(account TEXT,chat TEXT,item TEXT,at INTEGER,data TEXT NOT NULL,PRIMARY KEY(account,item));
+        CREATE INDEX IF NOT EXISTS focus_recent ON focus_items(account,chat,at);
+        CREATE TABLE IF NOT EXISTS focus_daily(account TEXT,chat TEXT,day TEXT,item TEXT,data TEXT NOT NULL,PRIMARY KEY(account,day,item));
+        UPDATE focus_pending SET state='failed' WHERE state='running';
+        DELETE FROM agent_tasks WHERE business_key LIKE 'focus-analysis:%';")?;
+        Ok(())
+    }
+    fn focus_one(&self, sql: &str, params: impl rusqlite::Params) -> Result<V> {
+        self.db
+            .query_row(sql, params, |r| r.get::<_, String>(0))
+            .optional()?
+            .as_deref()
+            .map(parse)
+            .unwrap_or(Ok(V::Null))
+    }
+    fn focus_rows(&self, sql: &str, params: impl rusqlite::Params) -> Result<Vec<V>> {
+        self.db
+            .prepare(sql)?
+            .query_map(params, |r| r.get::<_, String>(0))?
+            .map(|v| parse(&v?))
+            .collect()
+    }
+    pub(crate) fn focus_rule(&self, a: &str, c: &str) -> Result<V> {
+        self.focus_one(
+            "SELECT data FROM focus_rules WHERE account=? AND chat=?",
+            [a, c],
+        )
+    }
+    pub(crate) fn focus_item(&self, a: &str, id: &str) -> Result<V> {
+        self.focus_one(
+            "SELECT data FROM focus_items WHERE account=? AND item=?",
+            [a, id],
+        )
+    }
+    fn focus_scope(&self, a: &str, r: &V, p: &V, c: &V) -> bool {
+        let now = self.now();
+        !r.is_null()
+            && self.verified_connection()
+            && r["accountKey"] == a
+            && r["modelFingerprint"] == self.model["fingerprint"]
+            && (r.get("until") == Some(&V::Null) || n(&r["until"]) > now)
+            && yes(&c["selected"])
+            && yes(&c["selectable"])
+            && c["chatType"] == "group"
+            && c["decision"] == "allowed"
+            && yes(&c["actions"]["read_context"])
+            && !yes(&c["paused"])
+            && (c["expiresAtMs"].is_null() || n(&c["expiresAtMs"]) > now)
+            && yes(&p["enabled"])
+            && !yes(&p["revoked"])
+            && !yes(&p["readBlocked"])
+            && !yes(&p["takenOver"])
+            && yes(&p["modelConsent"])
+            && p["modelFingerprint"] == r["modelFingerprint"]
+            && p["policyId"] == r["policyId"]
+            && p["readGrantId"] == r["grantId"]
+            && deadline(p) > now
+    }
+    fn focus_available(&self, r: &V) -> Result<bool> {
+        let a = self.active_key()?;
+        let p = self.policy(&a, s(&r["chatId"]))?;
+        Ok(self
+            .chats()?
+            .iter()
+            .any(|c| c["chatId"] == r["chatId"] && self.focus_scope(&a, r, &p, c))
+            && self.grants()?.iter().any(|g| {
+                g["grantId"] == r["grantId"]
+                    && g["decision"] == "allowed"
+                    && !yes(&g["collectionPaused"])
+                    && inbox::read_deadline(g) > self.now()
+                    && items(&g["chatIds"]).contains(&r["chatId"])
+            }))
+    }
+    pub(crate) fn focus_check(&self, r: &V) -> Result<()> {
+        if r.is_null()
+            || self.paused
+            || self.sleeping
+            || self.maintenance
+            || self.stopping
+            || !yes(&self.aget("enabled", json!(false))?)
+            || !self.focus_available(r)?
+        {
+            return fail("permission", "关注已暂停、到期或授权已变化，请重新核对。");
+        }
+        Ok(())
+    }
+    pub(crate) fn focus_view(&self, policies: &[V]) -> Result<V> {
+        let a = self.active_key()?;
+        let mut view = json!({"version":*self.focus_version.borrow(),"rules":[],"count":0});
+        if a.is_empty() || !self.verified_connection() {
+            return Ok(view);
+        }
+        let mut count = 0;
+        let mut rules = vec![];
+        let chats = self.chats()?;
+        for mut r in self.focus_rows("SELECT data FROM focus_rules WHERE account=?", [&a])? {
+            let c = s(&r["chatId"]);
+            let Some(chat) = chats
+                .iter()
+                .find(|x| x["chatId"] == c && yes(&x["selected"]))
+            else {
+                continue;
+            };
+            let (pending,failed):(i64,i64)=self.db.query_row("SELECT count(*),count(*) FILTER(WHERE state='failed') FROM focus_pending WHERE account=? AND chat=?",params![a,c],|row|Ok((row.get(0)?,row.get(1)?)))?;
+            let unseen:i64=self.db.query_row("SELECT count(*) FROM focus_items WHERE account=? AND chat=? AND json_extract(data,'$.seen')=0 AND json_extract(data,'$.ignored')=0 AND json_extract(data,'$.level') IN ('urgent','important')",params![a,c],|row|row.get(0))?;
+            let active = policies
+                .iter()
+                .any(|p| p["chatId"] == c && self.focus_scope(&a, &r, p, chat));
+            if let Some(obj) = r.as_object_mut() {
+                for key in ["accountKey", "policyId", "grantId"] {
+                    obj.remove(key);
+                }
+            }
+            count += unseen;
+            rules.push(merged(
+                r,
+                &json!({"pending":pending,"failed":failed,"count":unseen,"active":active}),
+            ));
+        }
+        view["count"] = json!(count);
+        view["rules"] = json!(rules);
+        if let Some(alert) = self.focus_alert.get() {
+            view["alert"] = json!(alert)
+        }
+        Ok(view)
+    }
+    pub(crate) fn focus_configure(&self, v: &V) -> Result<()> {
+        if !CHAT.is_match(s(&v["chatId"]))
+            || !yes(&v["confirm"])
+            || !(v.get("until") == Some(&V::Null)
+                || n(&v["until"]) > self.now() && n(&v["until"]) <= 8_640_000_000_000_000)
+            || !(v["instruction"] == "" || nonempty_text(&v["instruction"], 1600))
+            || !(v["role"] == "" || nonempty_text(&v["role"], 600))
+            || !unique(&v["keywords"], 12, |k| nonempty_text(k, 80))
+            || !v["notify"].is_boolean()
+            || !v["link"].is_boolean()
+            || !stable_id(&v["modelFingerprint"])
+        {
+            return fail("validation", "请检查关注期限、职责和关键词。");
+        }
+        let a = self.active_key()?;
+        let c = s(&v["chatId"]);
+        let p = self.policy(&a, c)?;
+        let r = merged(
+            v.clone(),
+            &json!({"accountKey":a,"policyId":p["policyId"],"grantId":p["readGrantId"],"ruleId":self.id(),"since":self.now()}),
+        );
+        if !self.focus_available(&r)? {
+            return fail(
+                "permission",
+                "请核对该普通群的收信许可、会话代理策略和模型，或先结束接管。",
+            );
+        }
+        self.atomic(|| {
+            self.db.execute(
+                "DELETE FROM focus_pending WHERE account=? AND chat=?",
+                params![a, c],
+            )?;
+            self.db.execute(
+                "INSERT OR REPLACE INTO focus_rules VALUES(?,?,?)",
+                params![a, c, r.to_string()],
+            )?;
+            self.agent.focus_due.set(None);
+            self.focus_version.replace(self.id());
+            Ok(())
+        })
+    }
+    pub(crate) fn focus_remove(&self, a: &str, c: &str, erase: bool) -> Result<()> {
+        for table in ["focus_rules", "focus_pending", "focus_items", "focus_daily"]
+            .iter()
+            .take(if erase { 4 } else { 2 })
+        {
+            self.db.execute(
+                &format!("DELETE FROM {table} WHERE account=? AND chat=?"),
+                [a, c],
+            )?;
+        }
+        self.agent.focus_due.set(None);
+        self.focus_version.replace(self.id());
+        Ok(())
+    }
+    pub(crate) fn focus_clear(&self, erase: bool) -> Result<()> {
+        self.db
+            .execute_batch("DELETE FROM focus_rules;DELETE FROM focus_pending;")?;
+        if erase {
+            self.db
+                .execute_batch("DELETE FROM focus_items;DELETE FROM focus_daily;")?
+        }
+        self.agent.focus_due.set(None);
+        self.focus_version.replace(self.id());
+        Ok(())
+    }
+    pub(crate) fn focus_enqueue(&self, c: &V, p: &V, m: &V, g: &V) -> Result<bool> {
+        let a = self.active_key()?;
+        let id = s(&c["chatId"]);
+        let r = self.focus_rule(&a, id)?;
+        let now = self.now();
+        if !self.focus_scope(&a, &r, p, c) || yes(&g["collectionPaused"]) || !peer(m, &r, now) {
+            return Ok(false);
+        }
+        let fast = URGENT.is_match(s(&m["text"]))
+            || items(&r["keywords"])
+                .iter()
+                .any(|k| normalize(&m["text"]).contains(&normalize(k)));
+        let end = r["until"]
+            .as_i64()
+            .unwrap_or(i64::MAX)
+            .min(inbox::read_deadline(g))
+            .min(deadline(p))
+            .min(c["expiresAtMs"].as_i64().unwrap_or(i64::MAX));
+        let due = if fast {
+            now
+        } else {
+            now.max((now + 300000).min(end.saturating_sub(65000)))
+        };
+        self.db.execute(
+            "INSERT OR IGNORE INTO focus_pending VALUES(?,?,?,?,?,'pending')",
+            params![a, id, s(&m["messageId"]), due, n(&m["createTimeMs"])],
+        )?;
+        self.agent.focus_due.set(None);
+        Ok(true)
+    }
+    pub(crate) fn focus_retry(&self, c: &str) -> Result<()> {
+        let a = self.active_key()?;
+        self.focus_check(&self.focus_rule(&a, c)?)?;
+        self.db.execute("UPDATE focus_pending SET state='pending',due=? WHERE account=? AND chat=? AND state='failed'",params![self.now(),a,c])?;
+        self.agent.focus_due.set(None);
+        Ok(())
+    }
+    pub(crate) fn focus_take(&self) -> Result<V> {
+        let now = self.now();
+        if self.agent.focus_due.get().is_some_and(|due| due > now) {
+            return Ok(V::Null);
+        }
+        // A broken queue must not drive a busy loop. If SQLite itself fails,
+        // wait for another lifecycle, inbox or owner event before rearming.
+        self.agent.focus_due.set(Some(i64::MAX));
+        if self.paused
+            || self.sleeping
+            || !self.verified_connection()
+            || !yes(&self.aget("enabled", json!(false))?)
+        {
+            return Ok(V::Null);
+        }
+        let a = self.active_key()?;
+        let next = self
+            .db
+            .query_row(
+                "SELECT chat,due FROM focus_pending WHERE account=? AND state='pending'
+             ORDER BY due,created LIMIT 1",
+                [&a],
+                |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)),
+            )
+            .optional()?;
+        let Some((chat, due)) = next else {
+            return Ok(V::Null);
+        };
+        if due > now {
+            self.agent.focus_due.set(Some(due));
+            return Ok(V::Null);
+        }
+        let batch = match self.focus_prepare(&a, &chat) {
+            Ok(batch) => batch,
+            Err(_) => {
+                self.db.execute(
+                    "UPDATE focus_pending SET state='failed'
+                     WHERE account=? AND chat=? AND state='pending'",
+                    [&a, &chat],
+                )?;
+                V::Null
+            }
+        };
+        self.agent.focus_due.set(None);
+        if batch.is_null() {
+            // A stale reference was removed or a local read was parked.
+            // Publish this change from the scheduler. A corrupt source may
+            // also prevent rendering, but the batch still stays parked.
+            self.agent.focus_dirty.set(true);
+        }
+        Ok(batch)
+    }
+    fn focus_prepare(&self, a: &str, c: &str) -> Result<V> {
+        let r = self.focus_rule(a, c)?;
+        self.focus_check(&r)?;
+        let ids=self.db.prepare("SELECT mid FROM focus_pending WHERE account=? AND chat=? AND state='pending' ORDER BY due,created,mid LIMIT 24")?.query_map([a,c],|row|row.get::<_,String>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
+        let mut all: Vec<_> = self
+            .list_messages(c, None)?
+            .into_iter()
+            .filter(|m| peer(m, &r, self.now()))
+            .collect();
+        all.sort_by(by_time);
+        let mut bytes = 0;
+        let mut fresh = vec![];
+        for id in ids {
+            let Some(m) = all.iter().find(|m| m["messageId"] == id) else {
+                self.db.execute(
+                    "DELETE FROM focus_pending WHERE account=? AND chat=? AND mid=?",
+                    params![a, c, id],
+                )?;
+                continue;
+            };
+            let size = json!(excerpt(&m["text"], 1100)).to_string().len() + id.len() + 90;
+            if !fresh.is_empty() && bytes + size > 11000 {
+                break;
+            }
+            bytes += size;
+            fresh.push(m.clone());
+        }
+        if fresh.is_empty() {
+            return Ok(V::Null);
+        }
+        fresh.sort_by(by_time);
+        let mut senders = HashMap::new();
+        let mut line = |m: &V, len| {
+            let next = senders.len() + 1;
+            let from = senders
+                .entry(s(&m["sender"]["id"]).to_owned())
+                .or_insert(next);
+            json!({"id":m["messageId"],"from":from,"at":m["createTimeMs"],"text":excerpt(&m["text"],len)})
+        };
+        let mut data = json!({"instruction":r["instruction"],"role":r["role"],"at":self.now(),"incoming":fresh.iter().map(|m|line(m,1100)).collect::<Vec<_>>(),"prior":[],"feedback":[],"memories":[],"context":[]});
+        let prior=self.focus_rows("SELECT data FROM focus_items WHERE account=? AND chat=? AND json_extract(data,'$.ruleId')=? ORDER BY json_extract(data,'$.tracking') DESC,at DESC LIMIT 18",[a,c,s(&r["ruleId"])])?;
+        for x in prior
+            .iter()
+            .filter(|x| yes(&x["ignored"]) || !x["feedback"].is_null())
+            .take(6)
+        {
+            add(
+                &mut data,
+                "feedback",
+                json!({"topic":x["topic"],"reason":excerpt(&x["reason"],60),"result":if yes(&x["ignored"]){"ignore"}else{s(&x["feedback"])}}),
+            )
+        }
+        let input = [&r["role"], &r["instruction"]]
+            .into_iter()
+            .chain(items(&r["keywords"]))
+            .chain(fresh.iter().map(|m| &m["text"]))
+            .map(s)
+            .collect::<Vec<_>>()
+            .join(" ")
+            .to_lowercase();
+        let mut dedup = HashSet::new();
+        let words = WORDS
+            .find_iter(&input)
+            .map(|m| m.as_str())
+            .filter(|w| dedup.insert(*w))
+            .take(80)
+            .collect::<Vec<_>>();
+        let mut memories = learning::applicable(self.memories(a)?, c, self.now());
+        memories.retain(|m| m["category"] != "style");
+        memories.sort_by_cached_key(|m| {
+            let t = s(&m["text"]).to_lowercase();
+            std::cmp::Reverse(words.iter().filter(|w| t.contains(**w)).count())
+        });
+        for m in memories.iter().take(4) {
+            add(&mut data, "memories", json!(excerpt(&m["text"], 140)))
+        }
+        for x in prior.iter().filter(|x| !yes(&x["ignored"])).take(10) {
+            add(
+                &mut data,
+                "prior",
+                json!({"topic":x["topic"],"status":x["status"],"summary":excerpt(&x["summary"],96),"tracking":x["tracking"]}),
+            )
+        }
+        let prior = all.partition_point(|x| by_time(x, &fresh[0]).is_lt());
+        for m in &all[prior.saturating_sub(5)..prior] {
+            add(&mut data, "context", line(m, 200))
+        }
+        let batch = json!({"rule":r,"fresh":fresh,"messages":messages(&data)});
+        self.focus_transition(&batch, "running")?;
+        Ok(batch)
+    }
+    pub(crate) fn focus_transition(&self, batch: &V, state: &str) -> Result<()> {
+        let ids = json!(
+            items(&batch["fresh"])
+                .iter()
+                .map(|m| &m["messageId"])
+                .collect::<Vec<_>>()
+        )
+        .to_string();
+        let r = &batch["rule"];
+        let a = s(&r["accountKey"]);
+        let c = s(&r["chatId"]);
+        if state.is_empty() {
+            self.db.execute("DELETE FROM focus_pending WHERE account=? AND chat=? AND mid IN (SELECT value FROM json_each(?))",params![a,c,ids])?;
+        } else {
+            self.db.execute("UPDATE focus_pending SET state=? WHERE account=? AND chat=? AND mid IN (SELECT value FROM json_each(?))",params![state,a,c,ids])?;
+        }
+        Ok(())
+    }
+    fn focus_save_item(&self, a: &str, x: &V) -> Result<()> {
+        self.db.execute(
+            "INSERT OR REPLACE INTO focus_items VALUES(?,?,?,?,?)",
+            params![
+                a,
+                s(&x["chatId"]),
+                s(&x["itemId"]),
+                n(&x["at"]),
+                x.to_string()
+            ],
+        )?;
+        self.agent.focus_due.set(None);
+        self.focus_version.replace(self.id());
+        Ok(())
+    }
+    pub(crate) fn focus_finish(&self, batch: &V, message: &V) -> Result<V> {
+        let r = &batch["rule"];
+        let a = self.active_key()?;
+        let c = s(&r["chatId"]);
+        let current = self.focus_rule(&a, c)?;
+        self.focus_check(&current)?;
+        if current["ruleId"] != r["ruleId"] || r["accountKey"] != a {
+            return fail("conflict", "关注规则已更新。");
+        }
+        let ids = items(&batch["fresh"])
+            .iter()
+            .map(|m| m["messageId"].clone())
+            .collect::<Vec<_>>();
+        let mut valid = self.list_messages(c, Some(&json!(ids)))?;
+        valid.retain(|m| ids.contains(&m["messageId"]) && peer(m, r, self.now()));
+        valid.sort_by(by_time);
+        if digest(&json!(valid)) != digest(&batch["fresh"]) {
+            return fail("conflict", "原文已变更。");
+        }
+        let parsed = parse_focus(message, &ids)?;
+        self.atomic(|| {
+            let mut notify = false;
+            let mut updates = vec![];
+            for mut x in parsed {
+                if x["level"] == "ordinary" {
+                    continue;
+                }
+                let at = self.now();
+                let topic = normalize(&x["topic"]);
+                let token = normalize(&x["key"]);
+                let cited = valid
+                    .iter()
+                    .filter(|m| items(&x["sources"]).contains(&m["messageId"]))
+                    .collect::<Vec<_>>();
+                let proof = proved(&token, &cited);
+                let same = if proof {
+                    self.focus_one("SELECT data FROM focus_items WHERE account=? AND chat=? AND json_extract(data,'$.key')=? AND json_extract(data,'$.ruleId')=? ORDER BY at DESC LIMIT 1",params![a,c,token,s(&r["ruleId"])])?
+                } else {
+                    V::Null
+                };
+                let id = same["itemId"]
+                    .as_str()
+                    .map(str::to_owned)
+                    .unwrap_or_else(|| digest(&json!([a, c, topic])));
+                let prev = self.focus_item(&a, &id)?;
+                let old = if prev["ruleId"] == r["ruleId"] {
+                    &prev
+                } else {
+                    &V::Null
+                };
+                if yes(&old["ignored"]) {
+                    continue;
+                }
+                x["key"] = json!(if proof { &token } else { s(&old["key"]) });
+                if x["status"] == "resolved" {
+                    x["level"] = json!("info")
+                } else if yes(&old["tracking"]) && x["level"] == "info" {
+                    x["level"] = json!("important")
+                }
+                let mut sources = items(&old["sources"]).to_vec();
+                for m in cited {
+                    if !sources.contains(&m["messageId"]) {
+                        sources.push(m["messageId"].clone())
+                    }
+                }
+                sources.drain(..sources.len().saturating_sub(24));
+                if !old.is_null()
+                    && [
+                        "level",
+                        "summary",
+                        "status",
+                        "reason",
+                        "suggestion",
+                        "title",
+                    ]
+                    .iter()
+                    .all(|k| old[k] == x[k])
+                {
+                    continue;
+                }
+                let tracking = yes(&old["tracking"]) && x["status"] != "resolved";
+                let update = merged(
+                    x,
+                    &json!({"sources":sources,"itemId":id,"chatId":c,"at":at,"ruleId":r["ruleId"],"version":n(&prev["version"])+1,"seen":false,"tracking":tracking,"ignored":false,"feedback":old["feedback"]}),
+                );
+                self.focus_save_item(&a, &update)?;
+                let day = Local
+                    .timestamp_millis_opt(at)
+                    .single()
+                    .ok_or_else(|| safe_error("storage"))?
+                    .format("%Y-%m-%d")
+                    .to_string();
+                self.db.execute(
+                    "INSERT OR REPLACE INTO focus_daily VALUES(?,?,?,?,?)",
+                    params![a, c, day, id, update.to_string()],
+                )?;
+                updates.push(id);
+                notify |= yes(&r["notify"]) && update["level"] == "urgent" && old["level"] != "urgent";
+            }
+            self.focus_transition(batch, "")?;
+            Ok(json!({"updates":updates,"notify":notify}))
+        })
+    }
+    fn focus_visible(&self, a: &str) -> Result<Vec<V>> {
+        if !self.verified_connection() {
+            return Ok(vec![]);
+        }
+        let grants = self.grants()?;
+        let chats = self.chats()?;
+        let mut rules = self.focus_rows("SELECT data FROM focus_rules WHERE account=?", [a])?;
+        rules.retain(|r| {
+            chats.iter().any(|c| {
+                c["chatId"] == r["chatId"]
+                    && yes(&c["selected"])
+                    && c["decision"] == "allowed"
+                    && yes(&c["actions"]["read_context"])
+            }) && grants.iter().any(|g| {
+                g["decision"] == "allowed"
+                    && inbox::read_deadline(g) > self.now()
+                    && g["grantId"] == r["grantId"]
+                    && items(&g["chatIds"]).contains(&r["chatId"])
+            })
+        });
+        Ok(rules)
+    }
+    pub(crate) fn focus_list(&self, p: &V) -> Result<V> {
+        if p.get("chatId").is_some_and(|c| !CHAT.is_match(s(c))) {
+            return fail("validation", "群标识无效。");
+        }
+        if !(p["day"] == "" || DATE.is_match(s(&p["day"])))
+            || !matches!(p["offset"].as_u64(), Some(0..=10_000_000))
+        {
+            return fail("validation", "简报日期或分页范围无效。");
+        }
+        let a = self.active_key()?;
+        let rules = self.focus_visible(&a)?;
+        let chats = json!(
+            rules
+                .iter()
+                .filter(|r| p.get("chatId").is_none() || p["chatId"] == r["chatId"])
+                .map(|r| &r["chatId"])
+                .collect::<Vec<_>>()
+        )
+        .to_string();
+        let filter = "WHERE account=?1 AND chat IN (SELECT value FROM json_each(?2))";
+        let days = self
+            .db
+            .prepare(&format!(
+                "SELECT DISTINCT day FROM focus_daily {filter} ORDER BY day DESC LIMIT 90"
+            ))?
+            .query_map(params![a, chats], |r| r.get::<_, String>(0))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        let (table, day) = if p["day"] == "" {
+            ("focus_items", "")
+        } else {
+            ("focus_daily", "AND day=?4")
+        };
+        let sql = format!(
+            "SELECT data FROM {table} {filter} {day} ORDER BY json_extract(data,'$.ignored'),json_extract(data,'$.seen'),CASE json_extract(data,'$.level') WHEN 'urgent' THEN 0 WHEN 'important' THEN 1 ELSE 2 END,json_extract(data,'$.at') DESC,item LIMIT 41 OFFSET ?3"
+        );
+        let offset = n(&p["offset"]);
+        let mut rows = if day.is_empty() {
+            self.focus_rows(&sql, params![a, chats, offset])?
+        } else {
+            self.focus_rows(&sql, params![a, chats, offset, s(&p["day"])])?
+        };
+        let more = rows.len() > 40;
+        rows.truncate(40);
+        let linked = rules
+            .iter()
+            .filter(|x| yes(&x["link"]))
+            .map(|x| x["chatId"].clone())
+            .collect::<Vec<_>>();
+        for x in &mut rows {
+            x["related"] = json!([]);
+            if !s(&x["key"]).is_empty() && linked.contains(&x["chatId"]) {
+                let sql = format!(
+                    "SELECT json_object('chatId',chat,'itemId',item,'title',json_extract(data,'$.title'),'status',json_extract(data,'$.status')) FROM focus_items {filter} AND chat<>?3 AND json_extract(data,'$.key')=?4 AND json_extract(data,'$.ignored')=0 ORDER BY at DESC LIMIT 5"
+                );
+                x["related"] = V::Array(self.focus_rows(
+                    &sql,
+                    params![a, json!(linked).to_string(), s(&x["chatId"]), s(&x["key"])],
+                )?);
+            }
+        }
+        Ok(json!({"items":rows,"more":more,"days":days}))
+    }
+    pub(crate) fn focus_source(&self, p: &V) -> Result<V> {
+        if !stable_id(&p["itemId"]) || !(p["day"] == "" || DATE.is_match(s(&p["day"]))) {
+            return fail("validation", "原文参数无效。");
+        }
+        let a = self.active_key()?;
+        let id = s(&p["itemId"]);
+        let x = if p["day"] == "" {
+            self.focus_item(&a, id)?
+        } else {
+            self.focus_one(
+                "SELECT data FROM focus_daily WHERE account=? AND day=? AND item=?",
+                params![a, s(&p["day"]), id],
+            )?
+        };
+        if x.is_null()
+            || !self
+                .focus_visible(&a)?
+                .iter()
+                .any(|r| r["chatId"] == x["chatId"])
+        {
+            return fail("permission", "无法读取该群动态。");
+        }
+        let names = self.contact_names()?;
+        let mut messages = self.list_messages(s(&x["chatId"]), Some(&x["sources"]))?;
+        messages.retain(|m| {
+            items(&x["sources"]).contains(&m["messageId"])
+                && m["chatId"] == x["chatId"]
+                && m["source"] == "peer"
+                && !yes(&m["deleted"])
+                && !yes(&m["baseline"])
+                && !yes(&m["bodyDeleted"])
+                && !s(&m["text"]).is_empty()
+        });
+        messages.sort_by(by_time);
+        for m in &mut messages {
+            *m = json!({"messageId":m["messageId"],"createTimeMs":m["createTimeMs"],"sender":names.get(s(&m["sender"]["id"])).map(String::as_str).unwrap_or("群成员"),"text":excerpt(&m["text"],2400),"truncated":s(&m["text"]).chars().count()>2400});
+        }
+        Ok(json!({"item":x,"messages":messages}))
+    }
+    pub(crate) fn focus_action(&self, p: &V) -> Result<V> {
+        let action = s(&p["action"]);
+        if !stable_id(&p["itemId"])
+            || !matches!(p["version"].as_u64(), Some(1..=9_007_199_254_740_991))
+            || !matches!(
+                action,
+                "seen" | "track" | "ignore" | "useful" | "irrelevant" | "restore" | "draft"
+            )
+        {
+            return fail("validation", "请选择有效的关注操作。");
+        }
+        let a = self.active_key()?;
+        let mut x = self.focus_item(&a, s(&p["itemId"]))?;
+        if x.is_null()
+            || x["version"] != p["version"]
+            || !self
+                .focus_visible(&a)?
+                .iter()
+                .any(|r| r["chatId"] == x["chatId"])
+        {
+            return fail("conflict", "关注事项已变化，请重新核对。");
+        }
+        match action {
+            "draft" => {
+                let rule = self.focus_rule(&a, s(&x["chatId"]))?;
+                self.focus_check(&rule)?;
+                if rule["ruleId"] != x["ruleId"] {
+                    return fail("permission", "请从本次关注的新动态起草。");
+                }
+                if yes(&x["ignored"]) {
+                    return fail("permission", "请先恢复此事项。");
+                }
+                return Ok(x);
+            }
+            "seen" => x["seen"] = json!(true),
+            "track" => {
+                x["tracking"] = json!(!yes(&x["tracking"]));
+                x["seen"] = json!(true)
+            }
+            "ignore" | "restore" => {
+                x["ignored"] = json!(action == "ignore");
+                x["seen"] = x["ignored"].clone();
+                x["tracking"] = json!(false)
+            }
+            _ => {
+                x["feedback"] = json!(action);
+                if action == "irrelevant" {
+                    x["seen"] = json!(true)
+                }
+            }
+        }
+        x["version"] = json!(n(&x["version"]) + 1);
+        self.focus_save_item(&a, &x)?;
+        Ok(x)
+    }
+}

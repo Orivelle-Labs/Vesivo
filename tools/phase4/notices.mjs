@@ -82,7 +82,7 @@ export function npmGraph(root = ROOT) {
 
 function cargoChecksums(root) {
   const entries = new Map();
-  for (const block of readFileSync(join(root, 'src-tauri/Cargo.lock'), 'utf8').split(/^\[\[package\]\]\s*$/m).slice(1)) {
+  for (const block of readFileSync(join(root, 'Cargo.lock'), 'utf8').split(/^\[\[package\]\]\s*$/m).slice(1)) {
     const field = key => { const values = [...block.matchAll(new RegExp(`^${key} = "([^"\\\\]+)"\\s*$`, 'gm'))]; if (values.length > 1) throw Error('Duplicate Cargo.lock identity field'); return values[0]?.[1]; };
     const source = field('source'); if (!source) continue;
     const name = field('name'), version = field('version'), checksum = field('checksum');

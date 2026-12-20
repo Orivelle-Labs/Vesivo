@@ -1,0 +1,599 @@
+{
+  "base": 1795400000000,
+  "chatId": "oc_fixture_group",
+  "grant": {
+    "scope": "chat",
+    "chatIds": [
+      "oc_fixture_group"
+    ],
+    "earliestReadSec": 1795399940,
+    "expiresAtMs": 1795400600000,
+    "maxWindowsPerChat": 3,
+    "maxMessagesPerWindow": 20,
+    "maxRequestsPerWindow": 4,
+    "minIntervalMs": 1000
+  },
+  "directory": [
+    {
+      "chatId": "oc_fixture_person",
+      "chatType": "p2p",
+      "chatMode": "p2p",
+      "name": "合成联系人",
+      "p2pTargetType": "user",
+      "p2pTargetId": "ou_fixture_peer"
+    },
+    {
+      "chatId": "oc_fixture_group",
+      "chatType": "group",
+      "chatMode": "group",
+      "name": "合成普通群"
+    }
+  ],
+  "page": {
+    "items": [
+      {
+        "chatId": "oc_fixture_person",
+        "chatType": "p2p",
+        "chatMode": "p2p",
+        "name": "合成联系人",
+        "selectable": true,
+        "selected": true,
+        "paused": false,
+        "marker": false,
+        "actions": {
+          "read_context": false,
+          "search_documents": false,
+          "reply": false,
+          "create_tasks": false
+        },
+        "readMode": "inherit",
+        "permissionRevision": 0,
+        "decision": "allowed",
+        "expiresAtMs": null,
+        "takenOver": false
+      },
+      {
+        "chatId": "oc_fixture_group",
+        "chatType": "group",
+        "chatMode": "group",
+        "name": "合成普通群",
+        "selectable": true,
+        "selected": true,
+        "paused": false,
+        "marker": false,
+        "actions": {
+          "read_context": false,
+          "search_documents": false,
+          "reply": false,
+          "create_tasks": false
+        },
+        "readMode": "inherit",
+        "permissionRevision": 0,
+        "decision": "allowed",
+        "expiresAtMs": null,
+        "takenOver": false
+      }
+    ],
+    "hasMore": true,
+    "nextPageToken": "fixture-2"
+  },
+  "pages": [
+    {
+      "request": {
+        "chatId": "oc_fixture_group",
+        "startTimeSec": 1795399940,
+        "endTimeSec": 1795400000,
+        "pageSize": 20
+      },
+      "result": {
+        "ok": true,
+        "kind": "success",
+        "identity": "user",
+        "data": {
+          "items": [
+            {
+              "messageId": "om_history",
+              "chatId": "oc_fixture_group",
+              "createTimeMs": 1795399980000,
+              "msgType": "text",
+              "sender": {
+                "id": "ou_fixture_peer",
+                "type": "user"
+              },
+              "text": "离线 🚀 history"
+            }
+          ],
+          "hasMore": false,
+          "nextPageToken": null
+        }
+      }
+    },
+    {
+      "request": {
+        "chatId": "oc_fixture_group",
+        "startTimeSec": 1795399998,
+        "endTimeSec": 1795400002,
+        "pageSize": 20
+      },
+      "result": {
+        "ok": true,
+        "kind": "success",
+        "identity": "user",
+        "data": {
+          "items": [
+            {
+              "messageId": "om_system",
+              "chatId": "oc_fixture_group",
+              "createTimeMs": 1795400000120,
+              "msgType": "system",
+              "sender": {
+                "type": "system",
+                "id": null
+              },
+              "text": "离线 🚀 system"
+            },
+            {
+              "messageId": "om_self",
+              "chatId": "oc_fixture_group",
+              "createTimeMs": 1795400000440,
+              "msgType": "text",
+              "sender": {
+                "type": "user",
+                "id": "ou_fixture_owner"
+              },
+              "text": "离线 🚀 self"
+            }
+          ],
+          "hasMore": true,
+          "nextPageToken": "fixture-2"
+        }
+      }
+    },
+    {
+      "request": {
+        "chatId": "oc_fixture_group",
+        "startTimeSec": 1795399998,
+        "endTimeSec": 1795400002,
+        "pageSize": 18,
+        "pageToken": "fixture-2"
+      },
+      "result": {
+        "ok": true,
+        "kind": "success",
+        "identity": "user",
+        "data": {
+          "items": [
+            {
+              "messageId": "om_member",
+              "chatId": "oc_fixture_group",
+              "createTimeMs": 1795400000700,
+              "msgType": "text",
+              "sender": {
+                "type": "user",
+                "id": "ou_unknown"
+              },
+              "text": "离线 🚀 member"
+            },
+            {
+              "messageId": "om_mention",
+              "chatId": "oc_fixture_group",
+              "createTimeMs": 1795400000880,
+              "msgType": "text",
+              "sender": {
+                "id": "ou_fixture_peer",
+                "type": "user"
+              },
+              "text": "离线 🚀 mention",
+              "mentionOpenIds": [
+                "ou_fixture_owner"
+              ]
+            }
+          ],
+          "hasMore": false,
+          "nextPageToken": null
+        }
+      }
+    },
+    {
+      "request": {
+        "chatId": "oc_fixture_group",
+        "startTimeSec": 1795400000,
+        "endTimeSec": 1795400003,
+        "pageSize": 20
+      },
+      "result": {
+        "ok": true,
+        "kind": "success",
+        "identity": "user",
+        "data": {
+          "items": [
+            {
+              "messageId": "om_system",
+              "chatId": "oc_fixture_group",
+              "createTimeMs": 1795400000120,
+              "msgType": "system",
+              "sender": {
+                "type": "system",
+                "id": null
+              },
+              "text": "离线 🚀 system"
+            },
+            {
+              "messageId": "om_self",
+              "chatId": "oc_fixture_group",
+              "createTimeMs": 1795400000440,
+              "msgType": "text",
+              "sender": {
+                "type": "user",
+                "id": "ou_fixture_owner"
+              },
+              "text": "离线 🚀 self"
+            }
+          ],
+          "hasMore": true,
+          "nextPageToken": "fixture-2"
+        }
+      }
+    },
+    {
+      "request": {
+        "chatId": "oc_fixture_group",
+        "startTimeSec": 1795400000,
+        "endTimeSec": 1795400003,
+        "pageSize": 18,
+        "pageToken": "fixture-2"
+      },
+      "result": {
+        "ok": true,
+        "kind": "success",
+        "identity": "user",
+        "data": {
+          "items": [
+            {
+              "messageId": "om_member",
+              "chatId": "oc_fixture_group",
+              "createTimeMs": 1795400000700,
+              "msgType": "text",
+              "sender": {
+                "type": "user",
+                "id": "ou_unknown"
+              },
+              "text": "离线 🚀 member"
+            },
+            {
+              "messageId": "om_mention",
+              "chatId": "oc_fixture_group",
+              "createTimeMs": 1795400000880,
+              "msgType": "text",
+              "sender": {
+                "id": "ou_fixture_peer",
+                "type": "user"
+              },
+              "text": "离线 🚀 mention",
+              "mentionOpenIds": [
+                "ou_fixture_owner"
+              ]
+            }
+          ],
+          "hasMore": false,
+          "nextPageToken": null
+        }
+      }
+    }
+  ],
+  "initial": {
+    "messages": [
+      {
+        "messageId": "om_history",
+        "chatId": "oc_fixture_group",
+        "createTimeMs": 1795399980000,
+        "msgType": "text",
+        "text": "离线 🚀 history",
+        "baseline": true,
+        "eligibleForReply": false,
+        "source": "peer",
+        "senderName": "合成联系人",
+        "mentionedMe": false
+      }
+    ],
+    "total": 1
+  },
+  "chat": {
+    "chatId": "oc_fixture_group",
+    "chatType": "group",
+    "chatMode": "group",
+    "name": "合成普通群",
+    "selectable": true,
+    "lastMessageAtMs": 1795400000880,
+    "activity": {
+      "kind": "message",
+      "atMs": 1795400000880,
+      "preview": "离线 🚀 mention",
+      "messageId": "om_mention",
+      "mentionedMe": true,
+      "senderName": "合成联系人"
+    },
+    "selected": true,
+    "paused": false,
+    "marker": false,
+    "actions": {
+      "read_context": true,
+      "search_documents": false,
+      "reply": false,
+      "create_tasks": false
+    },
+    "readMode": "custom",
+    "permissionRevision": 12,
+    "decision": "allowed",
+    "expiresAtMs": null,
+    "takenOver": false
+  },
+  "messages": {
+    "messages": [
+      {
+        "messageId": "om_mention",
+        "chatId": "oc_fixture_group",
+        "createTimeMs": 1795400000880,
+        "msgType": "text",
+        "text": "离线 🚀 mention",
+        "baseline": false,
+        "eligibleForReply": true,
+        "source": "peer",
+        "senderName": "合成联系人",
+        "mentionedMe": true
+      },
+      {
+        "messageId": "om_member",
+        "chatId": "oc_fixture_group",
+        "createTimeMs": 1795400000700,
+        "msgType": "text",
+        "text": "离线 🚀 member",
+        "baseline": false,
+        "eligibleForReply": false,
+        "source": "peer",
+        "senderName": "群成员 1",
+        "mentionedMe": false
+      },
+      {
+        "messageId": "om_self",
+        "chatId": "oc_fixture_group",
+        "createTimeMs": 1795400000440,
+        "msgType": "text",
+        "text": "离线 🚀 self",
+        "baseline": false,
+        "eligibleForReply": false,
+        "source": "self_unattributed"
+      },
+      {
+        "messageId": "om_system",
+        "chatId": "oc_fixture_group",
+        "createTimeMs": 1795400000120,
+        "msgType": "system",
+        "text": "离线 🚀 system",
+        "baseline": false,
+        "eligibleForReply": false,
+        "source": "system"
+      },
+      {
+        "messageId": "om_history",
+        "chatId": "oc_fixture_group",
+        "createTimeMs": 1795399980000,
+        "msgType": "text",
+        "text": "离线 🚀 history",
+        "baseline": true,
+        "eligibleForReply": false,
+        "source": "peer",
+        "senderName": "合成联系人",
+        "mentionedMe": false
+      }
+    ],
+    "total": 5
+  },
+  "raw": [
+    {
+      "messageId": "om_history",
+      "chatId": "oc_fixture_group",
+      "createTimeMs": 1795399980000,
+      "msgType": "text",
+      "sender": {
+        "id": "ou_fixture_peer",
+        "type": "user"
+      },
+      "text": "离线 🚀 history",
+      "baseline": true,
+      "eligibleForReply": false,
+      "firstSeenMs": 1795400000000,
+      "source": "peer"
+    },
+    {
+      "messageId": "om_member",
+      "chatId": "oc_fixture_group",
+      "createTimeMs": 1795400000700,
+      "msgType": "text",
+      "sender": {
+        "type": "user",
+        "id": "ou_unknown"
+      },
+      "text": "离线 🚀 member",
+      "baseline": false,
+      "eligibleForReply": true,
+      "firstSeenMs": 1795400002000,
+      "source": "peer"
+    },
+    {
+      "messageId": "om_mention",
+      "chatId": "oc_fixture_group",
+      "createTimeMs": 1795400000880,
+      "msgType": "text",
+      "sender": {
+        "id": "ou_fixture_peer",
+        "type": "user"
+      },
+      "text": "离线 🚀 mention",
+      "mentionOpenIds": [
+        "ou_fixture_owner"
+      ],
+      "baseline": false,
+      "eligibleForReply": true,
+      "firstSeenMs": 1795400002000,
+      "source": "peer"
+    },
+    {
+      "messageId": "om_self",
+      "chatId": "oc_fixture_group",
+      "createTimeMs": 1795400000440,
+      "msgType": "text",
+      "sender": {
+        "type": "user",
+        "id": "ou_fixture_owner"
+      },
+      "text": "离线 🚀 self",
+      "baseline": false,
+      "eligibleForReply": false,
+      "firstSeenMs": 1795400002000,
+      "source": "self_unattributed"
+    },
+    {
+      "messageId": "om_system",
+      "chatId": "oc_fixture_group",
+      "createTimeMs": 1795400000120,
+      "msgType": "system",
+      "sender": {
+        "type": "system",
+        "id": null
+      },
+      "text": "离线 🚀 system",
+      "baseline": false,
+      "eligibleForReply": false,
+      "firstSeenMs": 1795400002000,
+      "source": "system"
+    }
+  ],
+  "runs": [
+    {
+      "baseline": true,
+      "startTimeSec": 1795399940,
+      "endTimeSec": 1795400000,
+      "requestCount": 1,
+      "pageCount": 1,
+      "retryCount": 0,
+      "duplicateCount": 0,
+      "insertedCount": 1,
+      "observedLatencyMs": [],
+      "startedAtMs": 1795400000000,
+      "completedAtMs": 1795400000000
+    },
+    {
+      "baseline": false,
+      "startTimeSec": 1795399998,
+      "endTimeSec": 1795400002,
+      "requestCount": 2,
+      "pageCount": 2,
+      "retryCount": 0,
+      "duplicateCount": 0,
+      "insertedCount": 4,
+      "observedLatencyMs": [
+        1880,
+        1560,
+        1300,
+        1120
+      ],
+      "startedAtMs": 1795400002000,
+      "completedAtMs": 1795400002000
+    },
+    {
+      "baseline": false,
+      "startTimeSec": 1795400000,
+      "endTimeSec": 1795400003,
+      "requestCount": 2,
+      "pageCount": 2,
+      "retryCount": 0,
+      "duplicateCount": 4,
+      "insertedCount": 0,
+      "observedLatencyMs": [],
+      "startedAtMs": 1795400003000,
+      "completedAtMs": 1795400003000
+    }
+  ],
+  "cursor": {
+    "chatId": "oc_fixture_group",
+    "chatType": "group",
+    "historyStartSec": 1795399940,
+    "checkpointSec": 1795400003,
+    "baselineDone": true
+  },
+  "usage": [
+    {
+      "chatId": "oc_fixture_group",
+      "windowsUsed": 3,
+      "requestsUsed": 5,
+      "lastStartedAtMs": 1795400003000
+    }
+  ],
+  "deleted": {
+    "messages": [
+      {
+        "messageId": "om_mention",
+        "chatId": "oc_fixture_group",
+        "createTimeMs": 1795400000880,
+        "msgType": "text",
+        "contentSha256": "6df9abc7e186a7776641af511dba263c20ce02004e4b0e76c6e5fa0af291663f",
+        "bodyDeleted": true,
+        "baseline": false,
+        "eligibleForReply": false,
+        "source": "peer",
+        "senderName": "合成联系人",
+        "mentionedMe": true
+      },
+      {
+        "messageId": "om_member",
+        "chatId": "oc_fixture_group",
+        "createTimeMs": 1795400000700,
+        "msgType": "text",
+        "contentSha256": "cee215846422f3686d956057a568f991d8fcc1e5f816adebe6a5ba126ff224c8",
+        "bodyDeleted": true,
+        "baseline": false,
+        "eligibleForReply": false,
+        "source": "peer",
+        "senderName": "群成员 1",
+        "mentionedMe": false
+      },
+      {
+        "messageId": "om_self",
+        "chatId": "oc_fixture_group",
+        "createTimeMs": 1795400000440,
+        "msgType": "text",
+        "contentSha256": "ffcafb36b5a176458340187250f0ad5389368b47a996c13d5c21a54c9f212eb5",
+        "bodyDeleted": true,
+        "baseline": false,
+        "eligibleForReply": false,
+        "source": "self_unattributed"
+      },
+      {
+        "messageId": "om_system",
+        "chatId": "oc_fixture_group",
+        "createTimeMs": 1795400000120,
+        "msgType": "system",
+        "contentSha256": "297a67a16852bbd53c449b83149a618a1c84b9d75b85c312f9966c11be7863d2",
+        "bodyDeleted": true,
+        "baseline": false,
+        "eligibleForReply": false,
+        "source": "system"
+      },
+      {
+        "messageId": "om_history",
+        "chatId": "oc_fixture_group",
+        "createTimeMs": 1795399980000,
+        "msgType": "text",
+        "contentSha256": "beab68b2aa4b7ba56995f34605233192dd339fe3dcb111eb599d0bdeba4933a5",
+        "bodyDeleted": true,
+        "baseline": true,
+        "eligibleForReply": false,
+        "source": "peer",
+        "senderName": "合成联系人",
+        "mentionedMe": false
+      }
+    ],
+    "total": 5
+  }
+}

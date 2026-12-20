@@ -25,7 +25,9 @@ test('tagged and development metadata stamp only Vesivo and preserve the depende
     const lock=JSON.parse(files['package-lock.json']);
     assert.equal(lock.version,pkg.version);assert.equal(lock.packages[''].version,pkg.version);
     lock.version=lock.packages[''].version='0.0.0';assert.deepEqual(lock,before);
-    for(const path of ['src-tauri/Cargo.lock','src-tauri/Cargo.toml']){
+    for(const name of ['vesivo-core','vesivo-worker'])assert.ok(files['Cargo.lock'].includes('name = "'+name+'"\nversion = "'+pkg.version+'"'));
+    assert.ok(files['Cargo.toml'].includes('[workspace.package]\nversion = "'+pkg.version+'"'));
+    for(const path of ['Cargo.lock','src-tauri/Cargo.toml']){
       assert.ok(files[path].includes('name = "vesivo"\nversion = "'+pkg.version+'"'));
     }
   }

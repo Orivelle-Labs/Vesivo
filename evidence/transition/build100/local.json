@@ -1,0 +1,204 @@
+{
+  "schemaVersion": 1,
+  "observedAt": "2026-12-20T06:52:03.001Z",
+  "sourceCommit": "bec7c4311df5175749ca7f0250e41dbf1f4b1e07",
+  "build": 100,
+  "releaseReady": false,
+  "platform": {
+    "macOS": "27.2.1",
+    "arch": "arm64",
+    "rustc": "rustc 1.97.1 (8bab26f4f 2026-07-14)",
+    "developerNode": "v24.18.0"
+  },
+  "original": {
+    "version": "1.0.0",
+    "appBytes": 186010175
+  },
+  "artifacts": {
+    "T": {
+      "version": "1.1.0",
+      "appBytes": 198555150,
+      "fileCount": 40,
+      "archiveBytes": 64190998,
+      "archiveSha256": "172784f78d8c48b9ec42c5ca5ec6fbbadb7cc744dea8415bbd3ef0fcbec77f94",
+      "workerSha256": "22365356532e7313b2c1949992b64120538d87c8758a1c40ab4e64f39b65462b"
+    },
+    "R": {
+      "version": "1.2.0",
+      "appBytes": 77000510,
+      "fileCount": 11,
+      "archiveBytes": 25112731,
+      "archiveSha256": "3a0d6d1f0b9d749f35191f717ae0214729fc292bbad65081e27e5856b8d4eb5d",
+      "workerSha256": "15dc91e76ce98e53fa4f8312ca9c0932fdf62ba88dc9ff3fde158d7017f74904"
+    }
+  },
+  "tests": {
+    "rust": {
+      "passed": 308,
+      "failed": 0,
+      "ignored": 10,
+      "subsequentlyPassed": [
+        "updates::install::transition_tests::engineering_archives_real_workers_swap_recover_and_retry",
+        "updates::install::transition_tests::original_signed_app_verifies_for_recovery",
+        "updates::install::transition_tests::pair_idle_lifetime_fork_events"
+      ],
+      "notRun": [
+        "codex::login::real_bootstrap_regression::real_owned_bootstrap_initializes_current_sdk_without_login",
+        "codex::process_tests::real_cli_initializes_private_callback_without_opening_a_browser",
+        "codex_sandbox::tests::os_owned_codex_profile_resolves_dns_without_host_files_or_loopback",
+        "codex_sandbox::tests::os_preferences_service_permissions_deny_values_and_preserve_outside_file",
+        "codex_sandbox::tests::os_profile_denies_fork_exec_history_and_plugin_writes_but_allows_owned_metadata_and_auth",
+        "external_runtime::tests::owned_worker_os_exec_and_file_boundary",
+        "updates::install::tests::release_archive"
+      ],
+      "coreLARepeat": 75
+    },
+    "node": {
+      "passed": 860,
+      "failed": 0,
+      "skipped": 1,
+      "skipReason": "Requires sealed production app"
+    },
+    "stagedHostTests": {
+      "originalVerifier": 1,
+      "T": 1,
+      "R": 1,
+      "stableT": 1,
+      "stableR": 1
+    },
+    "restoreScenarios": [
+      "T owner verified CLI calls 2",
+      "T owner-restart verified CLI calls 2",
+      "T missing-dpop unverified CLI calls 0",
+      "T changed awaiting_confirmation CLI calls 2",
+      "R owner verified CLI calls 2",
+      "R owner-restart verified CLI calls 2",
+      "R missing-dpop unverified CLI calls 0",
+      "R changed awaiting_confirmation CLI calls 2"
+    ],
+    "cliVersions": [
+      "T 0  lark-cli version 1.0.100",
+      "R 0  lark-cli version 1.0.100"
+    ]
+  },
+  "admission": {
+    "T": {
+      "dataLogicalBytesAtCheckpoints": [
+        {
+          "before": 364544,
+          "prepared": 732951,
+          "checked": 852465,
+          "committed": 860705,
+          "stopped": 405504
+        },
+        {
+          "before": 405504,
+          "prepared": 405686,
+          "checked": 479542,
+          "committed": 479542,
+          "stopped": 405504
+        }
+      ],
+      "kqueueWorkerIdle": "T events: snapshot/sleep/wake/rejection/shutdown, 60s, fork=0, exit=1",
+      "stableDataLogicalBytesAtCheckpoints": [
+        {
+          "before": 319488,
+          "prepared": 642773,
+          "checked": 815847,
+          "committed": 824087,
+          "stopped": 405504
+        },
+        {
+          "before": 405504,
+          "prepared": 405686,
+          "checked": 479542,
+          "committed": 479542,
+          "stopped": 405504
+        }
+      ]
+    },
+    "R": {
+      "dataLogicalBytesAtCheckpoints": [
+        {
+          "before": 405504,
+          "prepared": 880556,
+          "checked": 954990,
+          "committed": 959110,
+          "stopped": 405504
+        },
+        {
+          "before": 405504,
+          "prepared": 405686,
+          "checked": 479542,
+          "committed": 479542,
+          "stopped": 405504
+        }
+      ],
+      "kqueueWorkerIdle": "R events: snapshot/sleep/wake/rejection/shutdown, 60s, fork=0, exit=1",
+      "stableDataLogicalBytesAtCheckpoints": [
+        {
+          "before": 405504,
+          "prepared": 880556,
+          "checked": 954990,
+          "committed": 959110,
+          "stopped": 405504
+        },
+        {
+          "before": 405504,
+          "prepared": 405686,
+          "checked": 479542,
+          "committed": 479542,
+          "stopped": 405504
+        }
+      ]
+    }
+  },
+  "external": {
+    "realFeishu": false,
+    "realModel": false,
+    "actualKeychain": false,
+    "appInstalled": false,
+    "guiLaunched": false,
+    "releaseSignature": false,
+    "publicChannel": false,
+    "updaterPrivateKey": false
+  },
+  "logSha256": {
+    "rust-final.log": "2ca91da0a04128816500ac625aeab2d4cfc92768ea13ddba68e7318365085e9c",
+    "npm-final.log": "c715ab63f1c86eb62b8d39162a64b7f816ea9c986385d813d4db9afab22cd624",
+    "timezone-final.log": "c58dbc64cde6f7ac02e009ae2f7f3d24ecfe0b560498c920dec720a8f1e6c918",
+    "ui-build-final.log": "aab4b6791038edb947ff5481bee1064df5e17fdd3329a041f5cc89eabc82849e",
+    "transition-build.log": "223123089a8c5bd2133528e3d35ac0aff1170feb7599f03dd607054829e1b3c5",
+    "dmg-final.log": "3f9483485abd9544068e358f0e807e50e4809f8c4d128db53fb4b677da5f8768",
+    "pair-final.log": "ea50f214cec03b26d0d90368d9ac4232bbc414c580f358e6f3f998c26d98c96f",
+    "admission-final-T.log": "801363ebe500bc866637c94febdb1ef8cc7d90857a35fafbf3cca62a0b8d088a",
+    "admission-final-R.log": "6b5bf2af2480c61bd19d39f4269871b0535c45f0eae25236fc31fda3261ce827",
+    "legacy-gate.log": "12ea256ced453ab69916e007f1a4e8a7e7cebd1beacba8dce371beeb34dabf2c",
+    "restore-probe2.log": "851ecd68e754b99e7190d7d08978413269daeed73503e336005090eb8ec72e1d",
+    "cli-final.log": "f94bfcdc74001eb91bec029389602ad6cfa2fcefe58e361aeac94c9cea80bcd3",
+    "admission-final-stable-T.log": "11be242b8708a88232c6ef58521552bd5613ebc4a3b6f79cb5f7c9b051c12d47",
+    "admission-final-stable-R.log": "0e811f19132d856a4b49c82af507e0cdffe8a803d1f6a72f8d43f17ece515886"
+  },
+  "media": {
+    "commit": "bec7c4311df5175749ca7f0250e41dbf1f4b1e07",
+    "build": "100",
+    "version": "1.1.0",
+    "releaseReady": false,
+    "signing": "adhoc host + worker",
+    "archiveSha256": "172784f78d8c48b9ec42c5ca5ec6fbbadb7cc744dea8415bbd3ef0fcbec77f94",
+    "dmgSha256": "df98f64bbb7a574ddd13ef471db852ccd4f50553b29e73c505b166d2c8dc08fe",
+    "layout": {
+      ".DS_Store": "93ae8aedfd9954a67a3f64303416c39d4ef7ddd4df182f53c5b12396a05e7911",
+      ".background/background.png": "d355362e23f6442def72865994f71be57082a046baa5e95203ab7c382b525d00"
+    },
+    "readOnlyMount": true,
+    "appFileCount": 40,
+    "bytes": 71109144
+  },
+  "stableFixture": {
+    "commit": "15aeb373d7bb4ab39020ae0725fcdb89425a4500",
+    "clientTables": 23,
+    "accountTables": 5,
+    "focusTables": 0
+  }
+}

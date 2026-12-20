@@ -1,0 +1,386 @@
+use super::*;
+
+impl Service {
+    pub(super) fn record_work(&self, p: &V, m: &V, owner: bool) -> Result<()> {
+        if !text(&m["text"], 4000) || !stable_id(&m["messageId"]) {
+            return Ok(());
+        }
+        let all = self.agent_tasks(s(&p["accountKey"]), Some(s(&p["chatId"])))?;
+        let work = all
+            .iter()
+            .filter(|t| yes(&t["localOnly"]) && !yes(&t["bodyDeleted"]) && !final_state(t))
+            .collect::<Vec<_>>();
+        let plan = if owner {
+            commitment(s(&m["text"]), n(&m["createTimeMs"]))
+        } else {
+            V::Null
+        };
+        let mut item = if let Some(job) = match_work(&work, m, &plan) {
+            job.clone()
+        } else {
+            if plan.is_null() {
+                return Ok(());
+            }
+            let key = format!(
+                "local:{}",
+                digest(&json!({"chatId":p["chatId"],"messageId":m["messageId"]}))
+            );
+            if all.iter().any(|t| t["businessKey"] == key) {
+                return Ok(());
+            }
+            let mut t=self.new_task(&json!({"chatId":p["chatId"],"businessKey":key,"title":plan["title"],"instruction":m["text"],"completionCriteria":"本人确认完成","source":{"type":"owner_gui","messageIds":[]}}))?;
+            extend(
+                &mut t,
+                json!({"localOnly":true,"owner":"我","status":"waiting_information","reason":"待跟进"}),
+            );
+            extend(&mut t, plan.clone());
+            t
+        };
+        if has(&item["source"]["messageIds"], &m["messageId"]) {
+            return Ok(());
+        }
+        if !plan["dueDay"].is_null() && item["dueAtMs"].is_null() {
+            item["dueDay"] = plan["dueDay"].clone()
+        }
+        let ids = item["source"]["messageIds"]
+            .as_array_mut()
+            .ok_or_else(|| safe_error("storage"))?;
+        ids.push(m["messageId"].clone());
+        if ids.len() > 50 {
+            ids.remove(1);
+        }
+        extend(
+            &mut item,
+            json!({"lastProgress":head(s(&m["text"]),320),"updatedAtMs":self.now()}),
+        );
+        self.save_task(&item)
+    }
+    pub(super) fn save_commitment(&self, t: &V, custom: &str) -> Result<()> {
+        let account = self.agent_owner()?;
+        let chat = s(&t["chatId"]);
+        self.agent_chat(chat)?;
+        let ids = items(&t["source"]["messageIds"]);
+        let key = format!("saved:{}", s(ids.last().unwrap_or(&t["taskId"])));
+        if self.agent_tasks(&account, Some(chat))?.iter().any(|job| {
+            job["businessKey"] == key
+                || yes(&job["localOnly"])
+                    && items(&job["source"]["messageIds"])
+                        .iter()
+                        .any(|mid| ids.contains(mid))
+        }) {
+            return Ok(());
+        }
+        let incoming = t["incoming"].as_str().filter(|x| !x.is_empty());
+        let title = if custom.is_empty() {
+            incoming
+                .unwrap_or_else(|| s(&t["title"]))
+                .chars()
+                .take(56)
+                .collect::<String>()
+        } else {
+            custom.to_owned()
+        };
+        let mut job=self.new_task(&json!({"chatId":chat,"businessKey":key,"title":title,"instruction":incoming.unwrap_or(&title),"completionCriteria":"本人确认完成","source":{"type":"owner_gui","messageIds":&ids[ids.len().saturating_sub(8)..]}}))?;
+        extend(
+            &mut job,
+            json!({"localOnly":true,"owner":"我","status":"waiting_information","reason":"待跟进"}),
+        );
+        self.save_task(&job)
+    }
+
+    // Commit the event and every task transition together. The unique key is
+    // retained after deleting messages, so a rescan cannot resurrect a turn.
+    pub(crate) fn agent_ingest(&self, chat: &str) -> Result<bool> {
+        self.ingest(Some(chat))
+    }
+    pub(super) fn ingest(&self, only: Option<&str>) -> Result<bool> {
+        let account = self.active_key()?;
+        if account.is_empty()
+            || !self.verified_connection()
+            || self.paused
+            || self.sleeping
+            || self.stopping
+            || self.maintenance
+            || !yes(&self.aget("enabled", json!(false))?)
+        {
+            return Ok(false);
+        }
+        let chats = self.chats()?;
+        let chats: HashMap<_, _> = chats.iter().map(|c| (s(&c["chatId"]), c)).collect();
+        let grants = self.grants()?;
+        let grants: HashMap<_, _> = grants.iter().map(|g| (s(&g["grantId"]), g)).collect();
+        let owner = self.binding()?["userOpenId"].clone();
+        let rule = self.reply_settings(&account)?;
+        let policies = if let Some(chat) = only {
+            vec![self.policy(&account, chat)?]
+        } else {
+            self.policies(&account)?
+        };
+        let mut queued = false;
+        let mut focused = false;
+        for mut p in policies {
+            if !yes(&p["enabled"])
+                || yes(&p["revoked"])
+                || yes(&p["readBlocked"])
+                || policy_deadline(&p) <= self.now()
+            {
+                continue;
+            }
+            let id = s(&p["chatId"]).to_owned();
+            let Some(&chat) = chats.get(id.as_str()) else {
+                continue;
+            };
+            let Some(&g) = grants.get(s(&p["readGrantId"])) else {
+                continue;
+            };
+            if p["chatRevision"] != n(&chat["permissionRevision"])
+                || g["decision"] != "allowed"
+                || read_deadline(g) <= self.now()
+                || !contains(&g["chatIds"], &id)
+                || !self.chat_allowed(chat)
+            {
+                continue;
+            }
+            let mut messages = self.list_messages(&id, None)?;
+            messages.sort_by_key(|m| n(&m["createTimeMs"]));
+            let group = chat["chatType"] == "group";
+            let watch = group && !self.focus_rule(&account, &id)?.is_null();
+            let mut check_draft = true;
+            for m in &messages {
+                if !stable_id(&m["messageId"]) || m["chatId"] != id {
+                    continue;
+                }
+                let event =
+                    digest(&json!({"accountKey":account,"chatId":id,"messageId":m["messageId"]}));
+                if self.db.exists("SELECT 1 FROM agent_events WHERE event_id=? OR (account_key=? AND message_id=?)",params![event,account,s(&m["messageId"])])?{continue}
+                self.agent_tx(|| {
+                    let mut disposition = "ignored";
+                    let mut task_id = None;
+                    let at = n(&m["createTimeMs"]);
+                    let fresh = (!yes(&g["automatic"]) || at > n(&g["approvedAtMs"]))
+                        && m["firstSeenMs"].as_i64().unwrap_or(at) >= n(&p["activatedAtMs"])
+                        && g["earliestReadSec"]
+                            .as_i64()
+                            .is_some_and(|sec| at >= sec.saturating_mul(1000))
+                        && at <= self.now()
+                        && !yes(&m["baseline"])
+                        && !yes(&m["bodyDeleted"])
+                        && !yes(&m["deleted"]);
+                    let addressed =
+                        includes_chat(s(&rule["scope"]), chat) && (!group || mentioned(m, &owner));
+                    let peer = fresh
+                        && addressed
+                        && (!yes(&p["draftOnly"]) || m["sender"]["type"] == "user")
+                        && m["source"] == "peer"
+                        && yes(&m["eligibleForReply"])
+                        && !s(&m["text"]).trim().is_empty()
+                        && m["msgType"] == "text";
+                    if fresh && watch && m["source"] == "peer" {
+                        if !mentioned(m, &owner) && self.focus_enqueue(chat, &p, m, g)? {
+                            focused = true;
+                        }
+                        if check_draft && m["msgType"] == "text" && m["sender"]["type"] == "user" {
+                            self.cancel_focus(&account, &id, "群内已有新消息，请重新核对", None)?;
+                            check_draft = false;
+                        }
+                    }
+                    if fresh
+                        && yes(&p["draftOnly"])
+                        && m["msgType"] == "text"
+                        && m["sender"]["type"] == "user"
+                    {
+                        let mine = m["source"] == "self_unattributed" && m["sender"]["id"] == owner;
+                        if mine || m["source"] == "peer" {
+                            self.record_work(&p, m, mine)?
+                        }
+                    }
+                    if fresh && m["source"] == "self_unattributed" {
+                        disposition = "self_unattributed";
+                        self.learning_manual(&p, m, &messages, s(&owner))?;
+                        self.takeover(
+                            &mut p,
+                            true,
+                            "检测到本人发言，已暂停此会话的代理任务。",
+                            Some(m),
+                        )?;
+                    } else if peer {
+                        if !p["autoUntil"].is_null() && (group || at >= n(&p["autoUntil"])) {
+                            self.takeover(&mut p, false, "", None)?
+                        }
+                        if yes(&p["takenOver"]) {
+                            disposition = "handled";
+                            if !p["autoUntil"].is_null() {
+                                p["autoUntil"] = json!(n(&p["autoUntil"]).max(at + 30 * 60000));
+                                self.save_policy(&p)?;
+                            }
+                        } else if yes(&p["draftOnly"]) && self.now() - at > 6 * HOUR {
+                            disposition = "no_reply"
+                        } else {
+                            task_id = Some(self.queue_incoming(&p, m, &event, &rule)?);
+                            queued = true;
+                            disposition = "queued";
+                        }
+                    }
+                    self.db.execute(
+                        "INSERT INTO agent_events VALUES (?,?,?,?,?,?,?)",
+                        params![
+                            event,
+                            account,
+                            id,
+                            s(&m["messageId"]),
+                            task_id,
+                            disposition,
+                            self.now()
+                        ],
+                    )?;
+                    Ok(())
+                })?;
+            }
+        }
+        if queued || focused {
+            self.changed()?
+        }
+        Ok(queued)
+    }
+    fn queue_incoming(&self, p: &V, m: &V, event: &str, rule: &V) -> Result<String> {
+        let account = s(&p["accountKey"]);
+        let chat = s(&p["chatId"]);
+        let jobs = self
+            .agent_tasks(account, Some(chat))?
+            .into_iter()
+            .filter(|t| !final_state(t) && !yes(&t["bodyDeleted"]))
+            .collect::<Vec<_>>();
+        let open = jobs.iter().filter(|t| is_inbox(t)).collect::<Vec<_>>();
+        let waiting = jobs
+            .iter()
+            .filter(|t| {
+                !yes(&p["draftOnly"])
+                    && is_work(t)
+                    && !yes(&t["localOnly"])
+                    && t["status"] == "waiting_information"
+            })
+            .collect::<Vec<_>>();
+        let current = open
+            .iter()
+            .copied()
+            .find(|t| {
+                one_of(
+                    &t["status"],
+                    &["running", "queued", "waiting_information", "waiting_owner"],
+                )
+            })
+            .or_else(|| open.iter().copied().find(|t| t["status"] == "unknown"))
+            .or_else(|| open.iter().copied().find(|t| t["status"] == "paused"))
+            .or_else(|| {
+                if waiting.len() == 1 {
+                    Some(waiting[0])
+                } else {
+                    None
+                }
+            });
+        let mut t=match current{Some(t)=>t.clone(),None=>self.new_task(&json!({"chatId":chat,"businessKey":format!("inbox:{event}"),"title":"会话回复","instruction":"结合整轮对话判断是否需要回复，必要时请本人补充。","completionCriteria":"无需回复、回复已核对或本人已处理。","source":{"type":"message","messageIds":[]}}))?};
+        if !has(&t["source"]["messageIds"], &m["messageId"]) {
+            push(&mut t["source"]["messageIds"], m["messageId"].clone())?
+        }
+        inc(&mut t, "informationVersion", 1);
+        inc(&mut t, "messageGeneration", 1);
+        if is_inbox(&t) {
+            t["dueAtMs"] = V::Null
+        }
+        remove(&mut t, &["ownerNote", "question", "autoRuleId"]);
+        if is_inbox(&t) && rule["delivery"] == "auto" && n(&m["createTimeMs"]) > n(&rule["afterMs"])
+        {
+            t["autoRuleId"] = rule["id"].clone();
+        }
+        extend(
+            &mut t,
+            json!({"trigger":"message","pendingCalls":[],"documentEvidence":{},"incoming":head(s(&m["text"]),600),"lastMessageMs":m["createTimeMs"],"updatedAtMs":self.now()}),
+        );
+        if !one_of(&t["status"], &["paused", "unknown"]) || t["pauseSource"] == "reply_declined" {
+            extend(&mut t, json!({"status":"queued","reason":null}));
+            remove(&mut t, &["pauseSource"]);
+        }
+        let id = s(&t["taskId"]);
+        self.save_task(&t)?;
+        self.save_context(id, &json!([]))?;
+        self.invalidate(account, chat, Some(id))?;
+        Ok(id.to_owned())
+    }
+    pub(crate) fn recheck_inbox(&self) -> Result<()> {
+        if self.verified_connection() && !self.active_key()?.is_empty() {
+            self.retire_stale(true)?
+        }
+        Ok(())
+    }
+    pub(super) fn retire_stale(&self, notify: bool) -> Result<()> {
+        let a = self.active_key()?;
+        let rule = self.reply_settings(&a)?;
+        let owner = self.binding()?["userOpenId"].clone();
+        let chats = self.chats()?;
+        for mut t in self.agent_tasks(&a, None)? {
+            if (!is_inbox(&t) && t["focusDraft"].is_null())
+                || final_state(&t)
+                || t["status"] == "unknown"
+                || yes(&t["bodyDeleted"])
+            {
+                continue;
+            }
+            let Some(chat) = chats
+                .iter()
+                .find(|c| c["chatId"] == t["chatId"] && yes(&c["selected"]))
+            else {
+                continue;
+            };
+            let out = !includes_chat(s(&rule["scope"]), chat);
+            if t["status"] == "running" && !out {
+                continue;
+            }
+            let id = s(&chat["chatId"]);
+            let target = self
+                .list_messages(id, None)?
+                .into_iter()
+                .find(|m| m["messageId"] == *latest(&t))
+                .unwrap_or_default();
+            let old = !target.is_null()
+                && self.now() - n(&target["createTimeMs"]) > 6 * HOUR
+                && yes(&self.policy(&a, id)?["draftOnly"]);
+            let focus = !t["focusDraft"].is_null();
+            if focus {
+                let r = self.focus_rule(&a, id)?;
+                if !out
+                    && r["ruleId"] == t["focusDraft"]["ruleId"]
+                    && (r["until"].is_null() || n(&r["until"]) > self.now())
+                    && yes(&target["eligibleForReply"])
+                    && !yes(&target["deleted"])
+                    && !yes(&target["bodyDeleted"])
+                {
+                    continue;
+                }
+            } else if !out && (chat["chatType"] != "group" || mentioned(&target, &owner)) && !old {
+                continue;
+            }
+            if t.get("incoming").is_none()
+                && !yes(&target["bodyDeleted"])
+                && !yes(&target["deleted"])
+                && target["text"].is_string()
+            {
+                t["incoming"] = json!(head(s(&target["text"]), 600));
+            }
+            if self.uncertain(s(&t["taskId"]))? {
+                continue;
+            }
+            self.invalidate(&a, id, Some(s(&t["taskId"])))?;
+            extend(
+                &mut t,
+                json!({"pendingCalls":[],"status":"cancelled","reason":if out{"不在回复范围内"}else if focus{"关注或原文已失效"}else if old{"来信已过时"}else{"未明确 @ 我"}}),
+            );
+            inc(&mut t, "informationVersion", 1);
+            self.save_context(s(&t["taskId"]), &json!([]))?;
+            self.save_task(&t)?;
+            if notify {
+                self.changed()?
+            }
+        }
+        Ok(())
+    }
+}

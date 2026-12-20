@@ -1,0 +1,201 @@
+//! Single writer for all agent tasks, grants, approvals and operation receipts.
+//! No persisted task by itself can grant permission to invoke a model or tool.
+use crate::*;
+use crate::{
+    feishu::{valid_document_source, wiki_source_node},
+    inbox::{continuous_inbox, read_deadline},
+};
+use chrono::{DateTime, Datelike, Local, NaiveDate, TimeDelta, Utc};
+use regex::Regex;
+use std::{collections::HashMap, sync::LazyLock};
+
+mod schema;
+use schema::*;
+mod policy;
+mod reply;
+mod requests;
+mod storage;
+use reply::*;
+mod approvals;
+mod execution;
+mod inbox_queue;
+mod inference;
+mod learning_jobs;
+mod scheduler;
+
+#[derive(Default)]
+pub(crate) struct Agent {
+    stopped: bool,
+    requested: bool,
+    next: Option<i64>,
+    // None means the owner/scheduler changed the queue. MAX means idle until
+    // another event. Empty watches do not poll SQLite on each worker tick.
+    pub(crate) focus_due: Cell<Option<i64>>,
+    pub(crate) focus_dirty: Cell<bool>,
+    manual_batch: V,
+    manual_run: V,
+    active: bool,
+    last_read: String,
+    deadline: Option<i64>,
+    retired: RefCell<std::collections::VecDeque<(i64, V)>>,
+}
+
+const HOUR: i64 = 3_600_000;
+const DAY: i64 = 24 * HOUR;
+const MARKER: &str = "\n\n（由 Vesivo 代回复）";
+fn no_marker(value: &V) -> &str {
+    s(value).strip_suffix(MARKER).unwrap_or(s(value))
+}
+fn zero_usage() -> V {
+    json!({"modelCalls":0,"toolCalls":0,"tokens":0,"writes":0})
+}
+fn one_of(v: &V, choices: &[&str]) -> bool {
+    choices.contains(&s(v))
+}
+fn has(v: &V, e: &V) -> bool {
+    items(v).contains(e)
+}
+fn contains(v: &V, e: &str) -> bool {
+    items(v).iter().any(|i| i == e)
+}
+fn remove(v: &mut V, keys: &[&str]) {
+    if let Some(map) = v.as_object_mut() {
+        for key in keys {
+            map.remove(*key);
+        }
+    }
+}
+fn selected(v: &V, keys: &[&str]) -> V {
+    V::Object(
+        keys.iter()
+            .filter_map(|&k| v.get(k).map(|x| (k.to_string(), x.clone())))
+            .collect(),
+    )
+}
+fn extend(v: &mut V, values: V) {
+    if let (V::Object(o), V::Object(fields)) = (v, values) {
+        o.extend(fields)
+    }
+}
+fn inc(v: &mut V, key: &str, delta: i64) {
+    v[key] = json!(n(&v[key]).saturating_add(delta));
+}
+fn push(v: &mut V, x: V) -> Result<()> {
+    v.as_array_mut()
+        .ok_or_else(|| safe_error("storage"))?
+        .push(x);
+    Ok(())
+}
+fn final_state(t: &V) -> bool {
+    one_of(&t["status"], &["completed", "failed", "cancelled"])
+}
+fn is_inbox(t: &V) -> bool {
+    s(&t["businessKey"]).starts_with("inbox:")
+}
+fn is_work(t: &V) -> bool {
+    t["focusAnalysis"].is_null()
+        && t["focusDraft"].is_null()
+        && t["review"].is_null()
+        && !is_inbox(t)
+        && !["review:", "learning:"]
+            .iter()
+            .any(|key| s(&t["businessKey"]).starts_with(key))
+}
+fn latest(t: &V) -> &V {
+    items(&t["source"]["messageIds"]).last().unwrap_or(&V::Null)
+}
+fn mentioned(m: &V, owner: &V) -> bool {
+    !s(owner).is_empty() && has(&m["mentionOpenIds"], owner)
+}
+fn reply_turn(t: &V) -> String {
+    if t["trigger"] == "due" {
+        format!("due:{}", n(&t["followUpGeneration"]))
+    } else {
+        format!(
+            "message:{}",
+            t["messageGeneration"]
+                .as_i64()
+                .unwrap_or(items(&t["source"]["messageIds"]).len() as i64)
+        )
+    }
+}
+fn call_digest(name: &str, args: &V) -> String {
+    digest(&json!({"toolName":name,"arguments":args}))
+}
+fn text_hash(value: &V) -> String {
+    sha256(s(value))
+}
+pub(crate) fn includes_chat(scope: &str, chat: &V) -> bool {
+    scope == "both"
+        || scope == "direct" && chat["chatType"] == "p2p"
+        || scope == "mentioned" && chat["chatType"] == "group"
+}
+pub(crate) fn policy_deadline(p: &V) -> i64 {
+    if yes(&p["draftOnly"])
+        && p.get("expiresAtMs") == Some(&V::Null)
+        && p["actions"] == json!(["reply"])
+    {
+        i64::MAX
+    } else if integer(&p["expiresAtMs"], 0, MAX_INT) {
+        n(&p["expiresAtMs"])
+    } else {
+        0
+    }
+}
+fn check(condition: bool, kind: &str, message: &str) -> Result<()> {
+    if condition {
+        Ok(())
+    } else {
+        fail(kind, message)
+    }
+}
+fn allow(condition: bool, message: &str) -> Result<()> {
+    check(condition, "permission", message)
+}
+fn valid(condition: bool, message: &str) -> Result<()> {
+    check(condition, "validation", message)
+}
+fn safe_reason(kind: &str) -> &'static str {
+    match kind {
+        "auth" => "本人连接需要恢复，任务和已用额度已保留。",
+        "permission" => "当前授权不允许继续，请审阅具体范围。",
+        "network" => "网络请求未完成，任务已保留，可在当前授权下恢复。",
+        "rate_limit" => "服务请求受限，任务已停止，已用额度保留。",
+        "protocol" => "模型或工具返回了不兼容的结果，未继续执行。",
+        "unsupported" => "当前服务不支持所需工具调用，任务等待本人处理。",
+        "unknown" => "外部动作结果待核对，不会自动重复执行。",
+        "storage" => "本机保存未完成，任务已停止。",
+        "validation" => "模型提出的参数不完整或无效，任务等待本人处理。",
+        _ => "活动已停止，已用额度及外部动作账本保留。",
+    }
+}
+fn safe_kind(k: &str) -> &str {
+    match k {
+        "auth" | "permission" | "network" | "rate_limit" | "protocol" | "process"
+        | "validation" | "unsupported" | "unknown" | "storage" => k,
+        _ => "process",
+    }
+}
+fn summary(name: &str, status: &str) -> &'static str {
+    match name {
+        "documents_search" => "已在获准资料内完成查找。",
+        "documents_read" => "已读取获准资料正文及来源。",
+        "messages_reply" if status == "verified" => {
+            "已按原会话、本人身份、正文和回复关系核对消息。"
+        }
+        "messages_reply" => "消息结果仍待核对。",
+        "calendar_free_busy" => "已读取指定日历的空闲信息。",
+        "calendar_create" if status == "verified" => {
+            "已核对日历事件、时间、时区和参会人；不代表参会人已接受。"
+        }
+        "calendar_create" => "日历操作结果仍待核对。",
+        "tasks_create" => "已建立本机任务。",
+        "tasks_update" => "已更新本机任务及来源依据。",
+        "tasks_wait" => "已保存等待原因和下次跟进时间。",
+        "memory_search" => "已检索当前范围内的相关记忆。",
+        "memory_remember" => "已核对记忆建议，写入需本人确认。",
+        _ => "未支持的本机工具。",
+    }
+}
+#[cfg(test)]
+mod tests;

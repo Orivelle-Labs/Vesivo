@@ -171,7 +171,9 @@ export function inspectApp(app, { trustedManifest, expectedSourceCommit, supplem
     if(!arm64(binary)||!binary.includes(Buffer.from(trustedManifest??''))) errors.push('Native architecture or embedded manifest mismatch');
     if(binary.includes(Buffer.from(resolve(root)))||binary.includes(Buffer.from('localhost:1428'))||binary.includes(Buffer.from('127.0.0.1:1428')))errors.push('Native binary contains local build paths or development configuration');
     tree=inventory(app);
-    const allowed=new Set(['Contents/Info.plist','Contents/MacOS/vesivo','Contents/Resources/Vesivo.icns','Contents/Resources/THIRD-PARTY-NOTICES.txt','Contents/Resources/Vesivo-Guide.md',...expectedResourcePaths(root).map(x=>'Contents/Resources/resources/'+x),'Contents/Resources/resources/manifest.json',...(requireSignature?['Contents/_CodeSignature/CodeResources']:[]),...(ticketSha256?['Contents/CodeResources']:[])]);
+    const allowed=new Set(['Contents/Info.plist','Contents/Helpers/vesivo-worker','Contents/MacOS/vesivo','Contents/Resources/Vesivo.icns','Contents/Resources/THIRD-PARTY-NOTICES.txt','Contents/Resources/Vesivo-Guide.md',...expectedResourcePaths(root).map(x=>'Contents/Resources/resources/'+x),'Contents/Resources/resources/manifest.json',...(requireSignature?['Contents/_CodeSignature/CodeResources']:[]),...(ticketSha256?['Contents/CodeResources']:[])]);
+    const helper=tree.files.get('Contents/Helpers/vesivo-worker');
+    if(!helper?.executable||!binary.includes(Buffer.from(helper.sha256))||!arm64(readFileSync(join(app,'Contents/Helpers/vesivo-worker'))))errors.push('Missing or substituted arm64 Rust worker');
     if(!sameSet(new Set(tree.files.keys()),allowed)||!sameSet(tree.directories,expectedDirectories(allowed)))errors.push('Unexpected app file or directory');
     if(ticketSha256&&(!/^[a-f0-9]{64}$/.test(ticketSha256)||tree.files.get('Contents/CodeResources')?.sha256!==ticketSha256||tree.files.get('Contents/CodeResources')?.executable!==false))errors.push('Stapled application ticket differs from its verified snapshot');
     for(const [path,owning] of [['Contents/Resources/Vesivo-Guide.md','docs/phase4/user/guide.md'],['Contents/Resources/THIRD-PARTY-NOTICES.txt',null]]) {
@@ -185,6 +187,7 @@ export function inspectApp(app, { trustedManifest, expectedSourceCommit, supplem
   if(requireSignature && result.release) {
     const common={...(result.release.protocolVersion===2?result.release.signer:result.release),root};
     for(const item of c.nestedCode) signatures.push(verifySignature(join(resources,item.path),{...common,identifier:item.identifier,entitlements:readPlist(join(root,item.entitlements))}));
+    signatures.push(verifySignature(join(app,'Contents/Helpers/vesivo-worker'),{...common,identifier:'app.vesivo.client.worker',entitlements:{}}));
     signatures.push(verifySignature(app,{...common,identifier:c.bundleIdentifier,entitlements:readPlist(join(root,'src-tauri/entitlements/main.plist'))}));
     for(const s of signatures)errors.push(...s.errors);
   }
