@@ -41,6 +41,26 @@ export function migrate(db,now) {
  }
  db.prepare("UPDATE agent_calls SET status='interrupted' WHERE status='running'").run();
  db.prepare("UPDATE agent_operations SET status='unknown',updated_ms=? WHERE status='executing'").run(now());
+ // Legacy one-off reviews of direct replies had no learning consent. Retire
+ // those prompts without releasing takeover or replaying a superseded draft.
+ for(const row of db.prepare("SELECT task_json FROM agent_tasks WHERE json_extract(task_json,'$.review.candidate') IS NOT NULL").all()){
+  const job=JSON.parse(row.task_json);
+  if(job.review.candidate&&!['cancelled','completed','failed'].includes(job.status)){
+   job.status='cancelled';job.reason='单条回复核对已停用。';job.updatedAtMs=now();
+   const origin=db.prepare("SELECT task_json FROM agent_tasks WHERE task_id=? AND account_key=? AND chat_id=? AND status='paused'").get(job.review.origin,job.accountKey,job.chatId);
+   if(origin){
+    const source=JSON.parse(origin.task_json);
+    if(source.pauseSource==='takeover'&&source.pendingCalls?.[0]?.name==='messages_reply'){
+     if(source.source.type==='message')source.status='cancelled';
+     source.pauseSource='owner';source.reason='本人已回复，旧草稿已作废。';source.pendingCalls=[];source.updatedAtMs=now();
+     db.prepare('DELETE FROM agent_contexts WHERE task_id=?').run(source.taskId);
+     db.prepare('UPDATE agent_tasks SET status=?,task_json=? WHERE task_id=?').run(source.status,JSON.stringify(source),source.taskId);
+    }
+   }
+  }
+  delete job.review.candidate;
+  db.prepare('UPDATE agent_tasks SET status=?,task_json=? WHERE task_id=?').run(job.status,JSON.stringify(job),job.taskId);
+ }
  for(const row of db.prepare('SELECT task_id,task_json FROM agent_tasks').all()) {
   const task=JSON.parse(row.task_json);const unknown=db.prepare("SELECT 1 FROM agent_operations WHERE task_id=? AND status IN ('unknown','accepted') LIMIT 1").get(task.taskId);
   let changed=false;
