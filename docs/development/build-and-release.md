@@ -1,6 +1,6 @@
 # 开发与发布
 
-从 Vesivo 仓库根目录执行命令。桌面端由 Vue、Tauri 和 Rust 工作进程组成。组件职责见[运行架构](../architecture/runtime.md)，跨版本验收见[过渡版演练](../testing/rust-transition.md)。
+从 Vesivo 仓库根目录执行命令。桌面端由 Vue、Tauri 和 Rust 工作进程组成。组件职责见[运行架构](../architecture/runtime.md)，跨版本验收见[Rust 版升级演练](../testing/rust-transition.md)。
 
 ## 本地开发
 
@@ -10,7 +10,8 @@
 | --- | --- |
 | 预览界面 | `npm run dev`，访问 `http://127.0.0.1:1428`。网页预览不提供原生凭据或菜单栏 |
 | 检查前端 | `npm run typecheck` 只做类型检查，`npm run build` 还会生成前端产物 |
-| 准备原生资源 | `npm run assets:prepare` 核对 [v4 封存清单](../../config/transition-v4.json)，按锁文件准备兼容资源和飞书 CLI |
+| 准备原生资源 | `npm run assets:prepare` 按[锁文件](../../config/cli-lock.json)准备飞书 CLI、许可和 v5 资源清单 |
+| 准备历史回归 | `npm run test:fixtures` 核对 [v4 封存清单](../../config/transition-v4.json)，将 Node 和旧 JS 单独放在 `.local/test-v4/`。运行完整 Rust 测试前执行一次 |
 | 启动原生客户端 | 先指定下方的独立数据目录，再执行 `npm run tauri -- dev`。命令会启动前端服务 |
 | 验证变更 | 按[验证指南](../testing/validation.md)选择 Rust、界面、兼容性或安装测试 |
 
@@ -37,14 +38,14 @@ export CLANG_MODULE_CACHE_PATH="$PWD/.local/clang-module-cache"
 
 [版本脚本](../../tools/version.mjs)依赖完整历史与标签。构建号是当前提交可达的提交数 N。仅识别直接指向当前提交的稳定标签 `vX.Y.Z`。没有标签时生成 `0.0.N` 并在界面显示短提交号，同一提交有多个稳定标签时停止。仓库清单保留占位值，发行流程在暂存目录写入版本。
 
-[工作进程构建工具](../../tools/phase4/rust-worker.mjs)先生成并签署 `Contents/Helpers/vesivo-worker`，再把签名后的摘要编入宿主。1.1.0 封存 Node 和旧 JS 资源供旧版验包，实际业务由 Rust 执行。开发工具仍使用 Node。资源校验失败时停止，不从系统路径查找替代程序。
+[工作进程构建工具](../../tools/phase4/rust-worker.mjs)先生成并签署 `Contents/Helpers/vesivo-worker`，再把签名后的摘要编入宿主。从 1.2.0 起，所有构建都使用 v5。暂存构建将工作进程摘要、CLI 与许可摘要、上游锁、版本、构建号、提交和证书标识写入清单。原生开发入口以未版本化的模板编译，要求原始 CLI 和编译时绑定的工作进程。Node 仅供开发、构建和历史测试使用。资源校验失败时停止，不从系统路径查找替代程序。
 
 ## 自签名 DMG
 
-[分发配置](../../config/release.json)指定 macOS arm64、应用标识和专用证书。自签名包未经过 Apple 公证。[工程包](../../tools/phase4/engineering-bundle.mjs)、自签名包与 [Developer ID 分发流程](../../tools/phase4/release.mjs)的验证结果分别记录。
+[分发配置](../../config/release.json)指定 macOS arm64、应用标识和专用证书。自签名包未经过 Apple 公证。[工程包](../../tools/phase4/engineering-bundle.mjs)和自签名包分开验收。旧 [Developer ID 分发流程](../../tools/phase4/release.mjs)不支持 v5，已关闭该构建入口。
 
 1. 在干净的已提交源码上执行 `npm run release:plan` 和 `npm run release:preflight`，核对锁定资源、依赖与签名条件。
-2. [签名工具](../../tools/phase4/self-signed-release.mjs)核验封存资源、飞书 CLI 和嵌套程序，生成资源清单并签署主应用。第三方通知按[许可清单](../../config/third-party-license-lock.json)核对。
+2. [签名工具](../../tools/phase4/self-signed-release.mjs)在暂存副本签署并复核飞书 CLI 和 Rust 工作进程，生成 v5 清单，再编译并签署主应用。第三方通知按[许可清单](../../config/third-party-license-lock.json)核对。
 3. [打包工具](../../tools/phase4/dmg.mjs)生成 Finder 布局与背景。卷根目录只展示 Vesivo 和指向 `/Applications` 的链接。通过 `node --test test/phase4/release/dmg.test.mjs` 核对合成应用的布局、转换与只读回挂。
 4. 实际 DMG 需只读回挂，检查证书、文件摘要、应用、背景和布局。更新归档中的应用应与 DMG 内逐文件一致。
 
@@ -56,12 +57,14 @@ export CLANG_MODULE_CACHE_PATH="$PWD/.local/clang-module-cache"
 | --- | --- |
 | [CI](../../.github/workflows/build.yml) | 推送或 PR 到 develop 运行回归，目标为 main 时还会构建并核验工程 ZIP。支持手动运行，无签名权限 |
 | [自签名测试包](../../.github/workflows/macos-self-signed.yml) | 仅在 main 手动运行，生成手动升级的 DMG |
-| [正式版](../../.github/workflows/release.yml) | 在 main 手动选择已有稳定标签可演练签名与验包。推送稳定标签会进入发布流程 |
+| [正式版](../../.github/workflows/release.yml) | 只接受已有且位于 main 历史中的 v1.2.0。手动执行仅演练，推送该稳定标签才能进入发布作业 |
 
 签名作业在 `codesign` 环境使用四项 Secret。`CODESIGN_CERTIFICATE_P12_BASE64`、`CODESIGN_CERTIFICATE_PASSWORD` 用于应用签名，`TAURI_SIGNING_PRIVATE_KEY`、`TAURI_SIGNING_PRIVATE_KEY_PASSWORD` 用于更新归档。对应更新公钥保存在仓库变量 `VESIVO_RELEASE_UPDATER_PUBLIC_KEY`。旧客户端依赖固定证书与更新公钥。私钥分别保管，只有发布作业需要仓库内容写权限。
 
 [发布脚本](../../tools/github/release.mjs)检查稳定标签、main 历史、递增版本、归档签名和资产摘要。仅正式构建嵌入更新公钥。同名冲突草稿保留供核查，不覆盖正式发布。
 
-1.1.0 的四项资产为 DMG、`.app.tar.gz`、`.app.tar.gz.sig` 和 [latest.json](https://github.com/Orivelle-Labs/Vesivo/releases/latest/download/latest.json)。过渡版上线后，旧客户端通过该清单获取 1.1.0。内部 v5 演练保留原清单，用 `release.json` 指向新归档。当前流程禁止正式发布 v5。
+1.2.0 的发布集合包含 DMG、`.app.tar.gz`、`.app.tar.gz.sig` 及两份清单。旧入口 [latest.json](https://github.com/Orivelle-Labs/Vesivo/releases/latest/download/latest.json) 必须与 [1.1.0 正式回执](../../tools/github/transition-receipt.json)逐字节一致。1.1.0 通过发布列表选版，再从目标标签的 `release.json` 获取 v5 归档与签名。1.0.0 用户先完成 1.1.0 的数据接管。
+
+签名前和发布前，两个作业各自下载并复核 1.1.0 全部四项公开资产及更新公钥。打包作业将签名时的五项摘要和来源提交绑定，在旧安装器、回滚和启动测试后重新计算。发布作业必须收到同一摘要，并在创建草稿和正式公开前确认 1.1.0 仍为 Latest。任何缺失、不一致或验签失败都会停止流程。工程包无法用作正式更新。
 
 有关用户侧操作，见[应用内更新](../phase4/user/guide.md#应用内更新)。首次发行的独立证据见[1.0.0 首发验收](../testing/validation.md#100-首发验收)。
