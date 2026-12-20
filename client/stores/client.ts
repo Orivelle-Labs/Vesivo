@@ -216,12 +216,12 @@ export const useClientStore = defineStore('client', () => {
     };
     const credentialCommand = method === 'model.credential.check' || method === 'model.credential.cancel';
     const connectionDraft = method === 'model.list' || method.startsWith('model.login.');
-    const readsOnly = connectionDraft || ['snapshot', 'data.messages', 'data.operations', 'tasks.get', 'tasks.list', 'tasks.work', 'memory.list'].includes(method);
+    const readsOnly = connectionDraft || ['snapshot', 'agent.focusList', 'agent.focusSource', 'data.messages', 'data.operations', 'tasks.get', 'tasks.list', 'tasks.work', 'memory.list'].includes(method);
     const alias = snapshot.value?.connection.accountAlias;
     const accountBound = /^(reading\.|chats\.|agent\.|tasks\.|memory\.|approvals\.|documents\.)/.test(method);
     // These queries rerun on every collector revision. They have their own
     // loading state and must not disable a dialog or clear a save error.
-    const background = method === 'data.messages' || method === 'memory.list' || method === 'tasks.work';
+    const background = method === 'agent.focusSource' || method === 'agent.focusList' || method === 'data.messages' || method === 'memory.list' || method === 'tasks.work';
     if (!background && !connectionDraft) {
       pending.value = [...pending.value, method];
       if (!discovery) error.value = null;

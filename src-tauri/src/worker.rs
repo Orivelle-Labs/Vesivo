@@ -958,7 +958,8 @@ impl Worker {
                         && (p["takenOver"] == false || learning)
                         && p["modelConsent"] == true
                         && p["modelFingerprint"] == r.model_fingerprint
-                        && p["expiresAtMs"].as_u64().is_some_and(|x| x > now)
+                        && (p["expiresAtMs"].as_u64().is_some_and(|x| x > now)
+                            || continuous_draft_policy(&s, p, &r.chat_id))
                 })
             })
             && s["agent"]["tasks"].as_array().is_some_and(|t| {
@@ -967,6 +968,7 @@ impl Worker {
                         && t["accountKey"] == r.account_key
                         && t["chatId"] == r.chat_id
                         && t["status"] == "running"
+                        && current_focus_task(&s, t, r, now)
                 })
             })
             && s["chats"].as_array().is_some_and(|c| {
@@ -1698,6 +1700,60 @@ mod tests {
         assert!(developer.verify().is_ok());
         self_signed.save(&self_signed.manifest);
         assert!(self_signed.verify().is_ok());
+    }
+    #[test]
+    fn focus_continuous_inbox_is_bound_to_the_matching_permission() {
+        let s = json!({"readGrants":[{"grantId":"global","scope":"global","decision":"allowed","automatic":true,"expiresAtMs":null,"maxWindowsPerChat":null,"chatIds":["oc_group"]}]});
+        let p = json!({"inherited":true,"draftOnly":true,"expiresAtMs":null,"readGrantId":"global","actions":["reply"]});
+        assert!(continuous_draft_policy(&s, &p, "oc_group"));
+        assert!(!continuous_draft_policy(&s, &p, "oc_elsewhere"));
+        for (key, val) in [
+            ("inherited", json!(false)),
+            ("actions", json!(["reply", "create_tasks"])),
+            ("readGrantId", json!("another")),
+            ("expiresAtMs", json!(1)),
+        ] {
+            let mut changed = p.clone();
+            changed[key] = val;
+            assert!(!continuous_draft_policy(&s, &changed, "oc_group"));
+        }
+        let mut expired = s.clone();
+        expired["readGrants"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("expiresAtMs");
+        assert!(!continuous_draft_policy(&expired, &p, "oc_group"));
+        assert!(matches!(
+            task_purpose(&json!({"businessKey":"focus-reply:x"})),
+            crate::protocol::ModelPurpose::Reply
+        ));
+        assert!(matches!(
+            task_purpose(&json!({"businessKey":"focus-analysis:x"})),
+            crate::protocol::ModelPurpose::Task
+        ));
+    }
+    #[test]
+    fn focus_rule_must_still_authorize_the_exact_inference_and_route() {
+        let mut r = model_fixture_request();
+        let mut s = model_fixture_snapshot(&r);
+        let mut t = json!({"businessKey":"focus-analysis:run","focusAnalysis":"rule1"});
+        s["agent"]["focus"] = json!({"rules":[{"ruleId":"rule1","chatId":r.chat_id,"confirm":true,"active":true,"until":51,"modelFingerprint":r.model_fingerprint}]});
+        s["agent"]["policies"][0]["readGrantId"] = json!("g");
+        s["readGrants"] =
+            json!([{"grantId":"g","decision":"allowed","expiresAtMs":null,"chatIds":[r.chat_id]}]);
+        assert!(!current_focus_task(&s, &t, &r, 50));
+        r.tools[0].name = "memory_search".into();
+        assert!(current_focus_task(&s, &t, &r, 50));
+        assert!(!current_focus_task(&s, &t, &r, 51));
+        t = json!({"businessKey":"focus-reply:run","focusDraft":{"ruleId":"rule1"}});
+        assert!(!current_focus_task(&s, &t, &r, 50));
+        r.tools[0].name = "messages_reply".into();
+        assert!(current_focus_task(&s, &t, &r, 50));
+        s["readGrants"][0]["collectionPaused"] = json!(true);
+        assert!(!current_focus_task(&s, &t, &r, 50));
+        s["readGrants"][0]["collectionPaused"] = json!(false);
+        s["agent"]["focus"]["rules"][0]["ruleId"] = json!("rule2");
+        assert!(!current_focus_task(&s, &t, &r, 50));
     }
     fn model_fixture_request() -> ModelRequest {
         serde_json::from_value(json!({"callId":"model-fixture","taskId":"task-1","accountKey":"a".repeat(64),"chatId":"oc_fixture","policyId":"policy-1","policyVersion":1,"modelFingerprint":"b".repeat(64),"messages":[{"role":"user","content":"Read selected document"}],"tools":[{"name":"documents_search","description":"Search selected documents","parameters":{"type":"object","properties":{}}}],"maxOutputTokens":64,"timeoutMs":5000})).unwrap()
@@ -3158,6 +3214,76 @@ createInterface({input:process.stdin}).on('line',line=>{const r=JSON.parse(line)
     }
 }
 
+// The focus rule is an additional constraint. A model plan cannot opt into a
+// different route or acquire the action set of a delegated conversation.
+fn current_focus_task(s: &Value, t: &Value, r: &ModelRequest, now: u64) -> bool {
+    let key = t["businessKey"].as_str().unwrap_or_default();
+    let (rule, tool) = if key.starts_with("focus-analysis:") {
+        (&t["focusAnalysis"], "memory_search")
+    } else if key.starts_with("focus-reply:") {
+        (&t["focusDraft"]["ruleId"], "messages_reply")
+    } else {
+        return true;
+    };
+    rule.is_string()
+        && r.tools.len() == 1
+        && r.tools[0].name == tool
+        && s["agent"]["focus"]["rules"]
+            .as_array()
+            .is_some_and(|rules| {
+                rules.iter().any(|f| {
+                    f["ruleId"] == *rule
+                        && f["chatId"] == r.chat_id
+                        && f["confirm"] == true
+                        && f["active"] == true
+                        && f["modelFingerprint"] == r.model_fingerprint
+                        && (f.get("until") == Some(&Value::Null)
+                            || f["until"].as_u64().is_some_and(|end| end > now))
+                })
+            })
+        && s["agent"]["policies"].as_array().is_some_and(|policies| {
+            policies.iter().any(|p| {
+                p["policyId"] == r.policy_id
+                    && p["readGrantId"].is_string()
+                    && s["readGrants"].as_array().is_some_and(|grants| {
+                        grants.iter().any(|g| {
+                            g["grantId"] == p["readGrantId"]
+                                && g["decision"] == "allowed"
+                                && g["collectionPaused"] != true
+                                && (g.get("expiresAtMs") == Some(&Value::Null)
+                                    || g["expiresAtMs"].as_u64().is_some_and(|end| end > now))
+                                && g["chatIds"]
+                                    .as_array()
+                                    .is_some_and(|ids| ids.iter().any(|id| id == &r.chat_id))
+                        })
+                    })
+            })
+        })
+}
+
+// An unbounded deadline exists only for the inherited, reply-only policy
+// paired with an explicitly continuous and currently authorized inbox.
+fn continuous_draft_policy(s: &Value, p: &Value, chat: &str) -> bool {
+    p.get("expiresAtMs") == Some(&Value::Null)
+        && p["draftOnly"] == true
+        && p["inherited"] == true
+        && p["actions"] == json!(["reply"])
+        && p["readGrantId"].is_string()
+        && s["readGrants"].as_array().is_some_and(|grants| {
+            grants.iter().any(|g| {
+                g["grantId"] == p["readGrantId"]
+                    && g["decision"] == "allowed"
+                    && g["scope"] == "global"
+                    && g["automatic"] == true
+                    && g.get("expiresAtMs") == Some(&Value::Null)
+                    && g.get("maxWindowsPerChat") == Some(&Value::Null)
+                    && g["chatIds"]
+                        .as_array()
+                        .is_some_and(|ids| ids.iter().any(|id| id == chat))
+            })
+        })
+}
+
 fn task_purpose(task: &Value) -> crate::protocol::ModelPurpose {
     use crate::protocol::ModelPurpose::*;
     if task["learning"].is_object() {
@@ -3166,7 +3292,7 @@ fn task_purpose(task: &Value) -> crate::protocol::ModelPurpose {
         Review
     } else if task["businessKey"]
         .as_str()
-        .is_some_and(|key| key.starts_with("inbox:"))
+        .is_some_and(|key| key.starts_with("inbox:") || key.starts_with("focus-reply:"))
     {
         Reply
     } else {

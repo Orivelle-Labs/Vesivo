@@ -110,6 +110,9 @@ const options = {
       {role:'assistant',content:JSON.stringify({decision:'你希望安排哪一天？'})},
       {role:'assistant',content:'周三下午方便。'},
       {role:'assistant',content:'周三下午我有空。'},
+      {role:'assistant',content:JSON.stringify({items:[{level:'urgent',status:'open',key:'INC-120',topic:'上线延期',title:'上线窗口待重新确认',
+        summary:'验收未通过，发布时间可能调整。',reason:'需要发布负责人评估影响。',suggestion:'确认新的上线时间。',sources:['om_focus']}]})},
+      {role:'assistant',content:'我先核实影响范围。'},
     ][modelRequests.length - 1];
     assert.ok(result);
     return {ok:true,callId:request.callId,modelFingerprint:request.modelFingerprint,message:result,usage:{promptTokens:100,completionTokens:20,totalTokens:120}};
@@ -678,6 +681,44 @@ try {
   await nav('概览');await page.locator('.vo .todo').click();
   await dialog.getByRole('button',{name:'标记完成'}).click();await dialog.waitFor({state:'hidden'});
   assert.equal(service.snapshot().agent.overview.openCount,0);
+  // A muted group can be explicitly observed without becoming a reply trigger.
+  groupMuted=true;
+  await nav('会话');await click('关注');await click('添加关注群');
+  await dialog.getByLabel('关注群',{exact:true}).selectOption('oc_group');
+  await dialog.getByLabel('关注期限',{exact:true}).selectOption('7');
+  await dialog.getByLabel('关注要求',{exact:true}).fill('关注上线延期和重大风险');
+  await dialog.getByLabel('我的职责',{exact:true}).fill('发布负责人');
+  await dialog.getByLabel('提前分析的关键词').fill('窗口变化');
+  await dialog.getByRole('checkbox',{name:/允许将该群新消息/}).check();
+  await screenshot('focus-setup');await click('保存关注');await dialog.waitFor({state:'hidden'});
+  assert.equal(service.snapshot().agent.focus.rules.length,1);
+  assert.equal(modelRequests.length,10);
+  clock+=33000;
+  messages.push(syntheticMessage({id:'om_focus',chatId:'oc_group',atMs:clock-1200,text:'INC-120 窗口变化，验收未通过，发布可能延期。'}));
+  await cycle();await cycle();await cycle();
+  await page.getByText('上线窗口待重新确认',{exact:true}).waitFor();
+  assert.equal(service.snapshot().chats.find(c=>c.chatId==='oc_group').muted,true);
+  assert.equal(service.snapshot().agent.focus.count,1);
+  assert.equal(modelRequests.length,11);assert.equal(sends.length,1);
+  await page.getByText('关注原因与建议').click();
+  await page.screenshot({path:join(work,'focus-feed.png')});
+  await page.getByRole('button',{name:/查看原文 · 1/}).click();
+  await dialog.getByText(/INC-120 窗口变化/).waitFor();
+  await dialog.getByRole('button',{name:'关闭'}).click();await dialog.waitFor({state:'hidden'});
+  await click('有用');await click('继续关注');
+  await page.getByText('跟踪中',{exact:true}).waitFor();
+  await page.getByLabel('查看每日简报').selectOption({index:1});
+  await page.getByText('每日简报 · 当天各事项的最新进展').waitFor();
+  await page.getByLabel('查看每日简报').selectOption('');
+  await click('起草回复');await inline.waitFor();
+  assert.equal(await inline.inputValue(),'我先核实影响范围。');
+  assert.equal(sends.length,1);
+  await click('关注');await click('关注设置');await click('取消关注');await click('确认取消关注');
+  await dialog.waitFor({state:'hidden'});
+  assert.equal(service.snapshot().agent.focus.rules.length,0);
+  assert.equal(service.agent.focus.timer,null);
+  assert.equal(service.snapshot().agent.approvals.filter(a=>a.status==='pending').length,0);
+  await nav('概览');
   await revokeInbox();
   assert.equal(service.globalRead(),null);assert.deepEqual(faults, []);
   console.log(JSON.stringify({ work, registrations, configured, pages, polls, commands, included: 3, simulatedSends: sends.length, simulatedModelCalls: modelRequests.length }));

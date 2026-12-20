@@ -32,7 +32,8 @@ export function externalActionBlock<M extends ProductMethod>(snapshot: ClientSna
   if (['reading.inbox', 'reading.pause', 'reading.grant', 'reading.run', 'documents.resolveWiki', 'agent.policy.inherit', 'agent.replies'].includes(method)) return feishuReady(snapshot) ? null : connection;
   if (method === 'chats.update' && !(p.selected === false || p.paused === true || ['denied', 'revoked'].includes(String(p.decision)))) return feishuReady(snapshot) ? null : connection;
   if (method === 'runtime.pause' && p.paused === false) return feishuReady(snapshot) ? null : connection;
-  const resumes = method === 'agent.learnNow' || method === 'agent.configure' && p.enabled === true
+  const resumes = method === 'agent.focusSave' || method === 'agent.focusAction' && p.action === 'draft'
+    || method === 'agent.focusManage' && p.action === 'retry' || method === 'agent.learnNow' || method === 'agent.configure' && p.enabled === true
     || method === 'agent.drafts' || method === 'agent.policy.save' && p.enabled === true || method === 'approvals.decide' && p.decision === 'approve'
     || method === 'agent.takeover' && p.takenOver === false;
   if (resumes) return canRunAgent(snapshot) ? null : '请先检查飞书和模型连接。';
