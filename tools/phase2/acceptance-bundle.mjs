@@ -102,7 +102,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
     try {
       const cli = JSON.parse(readFileSync(join(repoRoot, 'config/cli-lock.json')));
       const runtime = JSON.parse(readFileSync(join(repoRoot, 'config/runtime-lock.json')));
-      const reviewedManifest = readFileSync(join(repoRoot, 'src-tauri/resources/manifest.json'));
+      const reviewedManifest = readFileSync(join(repoRoot, '.local/test-v4/manifest.json'));
       const result = inspectBundle(resolve(process.argv[2]), { cliDigest: cli.binary.sha256, nodeDigest: runtime.binary.sha256, expectedManifestDigest: hash(reviewedManifest) });
       process.stdout.write(`${JSON.stringify(result, null, 2)}\n`); process.exitCode = result.ok ? 0 : 1;
     } catch { process.stdout.write('{"ok":false,"evidenceType":"static","launched":false,"errors":["Bundle inspection prerequisites missing"]}\n'); process.exitCode = 1; }

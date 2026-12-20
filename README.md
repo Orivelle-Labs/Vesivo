@@ -14,7 +14,7 @@
   </picture>
 </p>
 
-<p align="center"><sub>macOS 开发版预览 · 使用示例数据</sub></p>
+<p align="center"><sub>macOS 版预览 · 示例数据</sub></p>
 
 ## ✨ 消息、回复与跟进
 

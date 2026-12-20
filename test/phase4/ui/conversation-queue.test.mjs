@@ -25,8 +25,41 @@ test('group pending drafts and owner decisions without counting work, removed bo
   assert.deepEqual(queue.decisions.map(r=>r.task.taskId), ['action','question','expired','unknown','failed']);
   assert.equal(queue.decisions[1].summary, '哪天？');
   assert.equal(queue.decisions[2].summary, '草稿已过期');
-  assert.deepEqual(queue.done.map(r=>r.task.taskId),['done','skipped','manual','declined']);
+  assert.equal(queue.done.length,1);
+  assert.deepEqual(queue.done[0].records.map(t=>t.taskId),['done','skipped','manual','declined']);
   assert.equal(new Set([...queue.replies,...queue.decisions].map(r=>r.key)).size,queue.count);
+});
+
+test('one handled row per chat retains all turns, even alongside a pending reply',()=>{
+  const tasks=[
+    job('a1','completed',{updatedAtMs:5}),
+    job('b1','completed',{chatId:'other',updatedAtMs:15,steps:[{name:'messages_reply',result:{status:'verified'}}]}),
+    job('a3','cancelled',{updatedAtMs:20,reason:'已忽略',incoming:'第三条'}),
+    job('a2','completed',{updatedAtMs:10,businessKey:'focus-reply:2'}),
+    job('a4','waiting_owner',{updatedAtMs:25}),
+    job('deleted','completed',{bodyDeleted:true,updatedAtMs:30}),
+  ];
+  const {done,replies,count}=conversationQueue(tasks,[approval('a4')]);
+  assert.deepEqual(done.map(r=>[r.chatId,r.time]),[['oc_shared',20],['other',15]]);
+  assert.deepEqual(done[0].records.map(t=>t.taskId),['a3','a2','a1']);
+  assert.equal(done[0].task.taskId,'a3');
+  assert.equal(done[0].summary,'已忽略 · 第三条');
+  assert.equal(done[1].summary,'已回复 · 合成消息');
+  assert.equal(count,1);
+  assert.equal(replies[0].task.taskId,'a4');
+  const next=conversationQueue([...tasks,job('a5','completed',{updatedAtMs:35})],[]);
+  assert.equal(next.done[0].key,done[0].key);
+});
+
+test('activity badges use local incoming counts, not a new contact, preview or last speech timestamp',()=>{
+  const chats=[
+    {chatId:'new',activity:{kind:'discovered',atMs:1}},
+    {chatId:'legacy',activity:{kind:'message',atMs:2,preview:'old'}},
+    {chatId:'group',activity:{kind:'message',atMs:3,unreadCount:104},lastMessageAtMs:6},
+    {chatId:'muted',muted:true,activity:{kind:'message',atMs:4,unreadCount:12}},
+  ];
+  const rows=activityGroups(chats,[],false)[0].rows;
+  assert.deepEqual(rows.map(r=>[r.chatId,r.unread]),[['group',104],['legacy',0],['new',0]]);
 });
 
 test('a change in approval digest, policy or information version discards the old edit identity', () => {

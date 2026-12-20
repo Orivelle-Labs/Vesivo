@@ -1,18 +1,66 @@
-import type { AgentApproval, AgentTask } from '../shared/agent';
+import type { AgentApproval, ConversationTask } from '../shared/agent';
 import type { Chat } from '../shared/ipc';
 
 export type ConversationTab = '待处理' | '关注' | '新动态' | '已处理';
 export type ConversationPanel = { kind: 'directory' | 'agent' | 'inbox' | 'drafts'; chatId?: string };
 export type ConversationItem = {
   key: string; chatId: string; time: number; summary: string;
-  task?: AgentTask; approval?: AgentApproval; senderName?: string; mentionedMe?: boolean;
+  task?: ConversationTask; approval?: AgentApproval; senderName?: string; mentionedMe?: boolean;
+  unread?: number; records?: ConversationTask[];
 };
 export type ConversationGroup = { title: string; rows: ConversationItem[]; icon?: string };
 export type ReplyEdit = { body: string; learn: boolean };
 
-export function decisionPrompt(t: AgentTask) {
+export function unreadCount(chat: Chat) {
+  if (chat.muted || chat.activity?.kind !== 'message') return 0;
+  return chat.activity.unreadCount ?? 0;
+}
+
+function handledReason(task: ConversationTask) {
+  if (task.reason) return task.reason;
+  if (task.pauseSource === 'takeover') return '已接管';
+  if (task.pauseSource === 'reply_declined') return '已选择不发送';
+  if (task.status === 'completed' && task.steps?.some(step => step.name === 'messages_reply'
+      && (step.result as {status?:string} | undefined)?.status === 'verified')) return '已回复';
+  return task.status === 'cancelled' ? '已取消' : '已完成';
+}
+
+function conversationTask(task: ConversationTask) {
+  return !task.bodyDeleted && (task.businessKey?.startsWith('inbox:') || task.businessKey?.startsWith('focus-reply:'));
+}
+
+// Do not retain tool calls, unrelated tasks or full results from older pages.
+export function handledTurn(task: ConversationTask): ConversationTask | undefined {
+  if (!conversationTask(task) || !(['completed', 'cancelled'].includes(task.status)
+      || task.status === 'paused' && ['reply_declined', 'takeover'].includes(task.pauseSource ?? ''))) return;
+  const {taskId,chatId,businessKey,source,updatedAtMs,informationVersion,status,incoming} = task;
+  return {taskId,chatId,businessKey,source,updatedAtMs,informationVersion,status,incoming,reason:handledReason(task)};
+}
+
+// Only completed turns collapse. Every outstanding approval keeps its own
+// edit key, even if the same chat also has a history of handled turns.
+export function handledConversations(tasks: ConversationTask[]) {
+  const byChat = new Map<string, ConversationTask[]>();
+  for (const task of tasks) {
+    const records = byChat.get(task.chatId);
+    if (records) records.push(task);
+    else byChat.set(task.chatId, [task]);
+  }
+  const rows: ConversationItem[] = [];
+  for (const [chatId, records] of byChat) {
+    records.sort((a,b) => b.updatedAtMs - a.updatedAtMs);
+    const task = records[0];
+    rows.push({
+      key: 'done/' + chatId, chatId, task, records, time: task.updatedAtMs,
+      summary: [task.reason, task.incoming].filter(Boolean).join(' · '),
+    });
+  }
+  return rows.sort((a,b) => b.time - a.time);
+}
+
+export function decisionPrompt(t: ConversationTask) {
   if (t.status === 'unknown') return '结果待核对';
-  return t.question || (t.pendingCalls?.length && t.status === 'waiting_owner' ? '草稿已过期' : t.reason) || '补充回复要点';
+  return t.question || ((t.hasPendingCalls || t.pendingCalls?.length) && t.status === 'waiting_owner' ? '草稿已过期' : t.reason) || '补充回复要点';
 }
 
 // Only use choices quoted in the conversation. A choice fills the editor, never submits.
@@ -24,8 +72,8 @@ export function decisionChoices(message = '') {
   return choices.length === 2 && choices.every(Boolean) ? choices : [];
 }
 
-export function conversationQueue(tasks: AgentTask[], pending: AgentApproval[]) {
-  const replies: ConversationItem[] = [], decisions: ConversationItem[] = [], done: ConversationItem[] = [];
+export function conversationQueue(tasks: ConversationTask[], pending: AgentApproval[]) {
+  const replies: ConversationItem[] = [], decisions: ConversationItem[] = [], finished: ConversationTask[] = [];
   const byId = new Map(tasks.map(t => [t.taskId, t]));
   const reviewing = new Set(pending.map(a => a.taskId));
   for (const approval of pending) {
@@ -39,17 +87,20 @@ export function conversationQueue(tasks: AgentTask[], pending: AgentApproval[]) 
     });
   }
   for (const task of tasks) {
-    if (task.bodyDeleted || !(task.businessKey?.startsWith('inbox:') || task.businessKey?.startsWith('focus-reply:')) || reviewing.has(task.taskId)) continue;
-    const finished = ['completed', 'cancelled'].includes(task.status)
-      || task.status === 'paused' && ['reply_declined', 'takeover'].includes(task.pauseSource ?? '');
-    if (!finished && !['waiting_owner','waiting_information','unknown','failed'].includes(task.status)) continue;
-    (finished ? done : decisions).push({
+    if (reviewing.has(task.taskId)) continue;
+    const record = handledTurn(task);
+    if (record) {
+      finished.push(record);
+      continue;
+    }
+    if (!conversationTask(task) || !['waiting_owner','waiting_information','unknown','failed'].includes(task.status)) continue;
+    decisions.push({
       key: task.taskId + '/' + (task.informationVersion ?? 0), chatId: task.chatId, task, time: task.updatedAtMs,
-      summary: finished ? [task.reason || '已处理', task.incoming].filter(Boolean).join(' · ') : decisionPrompt(task),
+      summary: decisionPrompt(task),
     });
   }
-  for (const rows of [replies, decisions, done]) rows.sort((a,b) => b.time - a.time);
-  return { replies, decisions, done, count: replies.length + decisions.length };
+  for (const rows of [replies, decisions]) rows.sort((a,b) => b.time - a.time);
+  return { replies, decisions, done: handledConversations(finished), count: replies.length + decisions.length };
 }
 
 export function activityGroups(chats: Chat[], recent: Chat[], search: boolean): ConversationGroup[] {
@@ -59,7 +110,7 @@ export function activityGroups(chats: Chat[], recent: Chat[], search: boolean): 
   const rank = (id: string) => ranks.get(id) ?? recent.length;
   // Never show the time a directory entry was discovered as a message time.
   const rows = (fallback ? recent.filter(c => !c.muted) : visible).map(c => ({
-    key: 'chat/' + c.chatId, chatId: c.chatId,
+    key: 'chat/' + c.chatId, chatId: c.chatId, unread: unreadCount(c),
     time: c.lastMessageAtMs ?? (c.activity?.kind === 'message' ? c.activity.atMs : 0),
     senderName: c.activity?.senderName, mentionedMe: c.activity?.mentionedMe,
     summary: c.activity?.preview || (c.activity?.kind === 'message' ? '新消息' : c.activity ? '新发现' : c.paused ? '已暂停' : ''),

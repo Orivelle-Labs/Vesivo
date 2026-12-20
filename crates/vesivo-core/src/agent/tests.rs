@@ -315,6 +315,63 @@ fn policy(v: &Service) -> V {
     json!({"chatId":PERSON,"enabled":true,"expiresAtMs":v.now()+3_000_000,"readGrantId":v.grants().unwrap()[0]["grantId"],"modelConsent":true,"actions":["create_tasks","follow_up","reply","search_documents"],"documentIds":[],"documentSources":{},"disclosureDocumentIds":[],"calendarId":null,"attendeeIds":[]})
 }
 #[test]
+fn pending_conversations_beyond_the_snapshot_keep_their_decision_context() {
+    let (_root, _host, v) = setup();
+    for i in 0..101 {
+        let mut task = v
+            .new_task(&json!({
+                "businessKey":format!("inbox:pending{i}"), "chatId":format!("oc_pending{i}"),
+                "source":{"type":"message","messageIds":[format!("om_{i}")]},
+            }))
+            .unwrap();
+        task["status"] = json!("waiting_information");
+        task["question"] = json!("哪天方便？");
+        task["informationVersion"] = json!(2);
+        task["pendingCalls"] = json!([{"arguments":"private"}]);
+        v.save_task(&task).unwrap();
+    }
+    let snapshot = v.agent_snapshot().unwrap();
+    assert_eq!(items(&snapshot["tasks"]).len(), 100);
+    let extra = items(&snapshot["extraDecisions"]);
+    assert_eq!(extra.len(), 1);
+    assert_eq!(extra[0]["chatId"], "oc_pending0");
+    assert_eq!(extra[0]["source"]["messageIds"][0], "om_0");
+    assert_eq!(extra[0]["question"], "哪天方便？");
+    assert_eq!(extra[0]["informationVersion"], 2);
+    assert_eq!(extra[0]["hasPendingCalls"], true);
+    for key in ["pendingCalls", "steps", "result", "usage", "instruction"] {
+        assert!(extra[0].get(key).is_none());
+    }
+}
+#[test]
+fn recent_background_jobs_do_not_hide_a_pending_conversation() {
+    let (_root, _host, mut v) = setup();
+    let mut task = v
+        .new_task(&json!({"businessKey":"inbox:decision","chatId":PERSON}))
+        .unwrap();
+    task["status"] = json!("waiting_owner");
+    task["question"] = json!("哪天方便？");
+    v.save_task(&task).unwrap();
+    for i in 0..105 {
+        let mut other = v
+            .new_task(&json!({"businessKey":format!("local:{i}"),"chatId":GROUP}))
+            .unwrap();
+        other["status"] = json!("completed");
+        v.save_task(&other).unwrap();
+    }
+    let snapshot = v.agent_snapshot().unwrap();
+    let tasks = items(&snapshot["tasks"]);
+    assert_eq!(tasks.len(), 100);
+    assert!(items(&snapshot["extraDecisions"]).is_empty());
+    assert_eq!(tasks[0]["taskId"], task["taskId"]);
+    assert_eq!(tasks[1]["businessKey"], "local:104");
+    let page = call(&mut v, "tasks.list", json!({"offset":100,"limit":100}));
+    assert_eq!(page["total"], 106);
+    assert_eq!(items(&page["tasks"]).len(), 6);
+    assert_eq!(page["tasks"][0]["businessKey"], "local:4");
+    assert_eq!(page["tasks"][5]["taskId"], task["taskId"]);
+}
+#[test]
 fn reply_requires_turn_bound_approval_and_verified_readback() {
     let (_root, h, mut v) = setup();
     h.push(answer("我会核对。"));
@@ -500,8 +557,10 @@ fn unknown_or_accepted_write_restarts_without_second_dispatch() {
         assert_eq!(first(&v)["status"], "unknown");
         let op = v.known_ops(id).unwrap()[0].clone();
         assert_eq!(op["status"], if lost { "unknown" } else { "accepted" });
+        assert_eq!(v.data_counts().unwrap()["unknownCount"], 1);
         drop(v);
         let mut v = restore(&dir, &h);
+        assert_eq!(v.data_counts().unwrap()["unknownCount"], 1);
         v.agent_tick().unwrap();
         for _ in 0..2 {
             call(
@@ -518,6 +577,17 @@ fn unknown_or_accepted_write_restarts_without_second_dispatch() {
             );
         }
         assert_eq!(h.count(), 1);
+        if !lost {
+            h.stale.store(false, SeqCst);
+            call(
+                &mut v,
+                "tasks.control",
+                json!({"taskId":id,"action":"resume"}),
+            );
+            assert_eq!(v.known_ops(id).unwrap()[0]["status"], "verified");
+            assert_eq!(v.data_counts().unwrap()["unknownCount"], 0);
+            assert_eq!(h.writes(), 1);
+        }
     }
 }
 #[test]

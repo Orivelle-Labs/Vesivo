@@ -1,8 +1,8 @@
 // Sign the private executable before compiling the host. The final bytes,
 // including its signature, are bound by a digest in the signed host.
-import {copyFileSync,mkdirSync,readFileSync,chmodSync} from 'node:fs';
+import {copyFileSync,mkdirSync,readFileSync,chmodSync,writeFileSync,lstatSync} from 'node:fs';
 import {join,dirname} from 'node:path';
-import {hash} from './integrity.mjs';
+import { assertRustResources, createManifest, hash, inspectResources, pinnedSelfSignedCertificate, readJSON, readPlist, verifySignature } from './integrity.mjs';
 export const workerIdentifier='app.vesivo.client.worker';
 export const workerPath='Contents/Helpers/vesivo-worker';
 export function prepareWorker(stage,env,execute,sign,profile='release'){
@@ -19,6 +19,40 @@ export function prepareWorker(stage,env,execute,sign,profile='release'){
   env.VESIVO_WORKER_SHA256=hash(readFileSync(out));
   return out;
 }
+
+// All staged builds embed a manifest for the final signed executable bytes.
+// Development uses the upstream CLI. A substituted CLI must have Vesivo's
+// pinned signature, including in offline engineering upgrade rehearsals.
+export function sealWorkerManifest(stage, helper, sourceCommit) {
+  const config = readJSON(join(stage, 'config/release.json'));
+  assertRustResources(config);
+  const resources = join(stage, 'src-tauri/resources');
+  const stat = lstatSync(helper);
+  if (!stat.isFile() || stat.nlink !== 1 || !(stat.mode & 0o111) || !stat.size)
+    throw Error('Expected a regular signed Rust worker');
+  const [cli] = config.nestedCode;
+  const cliLock = readJSON(join(stage, 'config/cli-lock.json'));
+  const signer = pinnedSelfSignedCertificate(stage);
+  const manifest = createManifest(resources, {
+    protocolVersion: 3, bundleIdentifier: config.bundleIdentifier,
+    version: config.version, buildNumber: config.buildNumber, sourceCommit,
+    signer, upstreamBinaries: { [cli.path]: cliLock.binary.sha256 },
+    workerSha256: hash(readFileSync(helper)),
+  }, stage);
+  const engineering = config.distribution === 'engineering-only';
+  const cliBinary = join(resources, cli.path);
+  if (!engineering || hash(readFileSync(cliBinary)) !== cliLock.binary.sha256) {
+    const proof = verifySignature(cliBinary, {
+      ...signer, identifier: cli.identifier, entitlements: readPlist(join(stage, cli.entitlements)),
+    });
+    if (!proof.ok) throw Error(proof.errors.join('; '));
+  }
+  writeFileSync(join(resources, 'manifest.json'), manifest);
+  const result = inspectResources(resources, { trustedManifest: manifest, root: stage });
+  if (!result.ok) throw Error(result.errors.join('; '));
+  return manifest;
+}
+
 export function installWorker(app,helper,env){
   const dest=join(app,workerPath);
   mkdirSync(dirname(dest),{recursive:true});

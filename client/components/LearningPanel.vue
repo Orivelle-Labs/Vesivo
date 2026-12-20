@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
-import LearningRecords from './LearningRecords.vue';
 import ChoiceMenu from './ChoiceMenu.vue';
 import Icon from './Icon.vue';
 import Toggle from './Toggle.vue';
@@ -14,7 +13,7 @@ const current=computed(()=>client.snapshot?.agent.learning);
 const model=computed(()=>client.snapshot?.model);
 const modelName=computed(()=>model.value?.models?.learning || model.value?.model);
 const open=ref(false),enabled=ref(false),scheduled=ref(true);
-const hour=ref(22),weekDay=ref(0),records=ref(false);
+const hour=ref(22),weekDay=ref(0);
 let formVersion=0;
 watch([open,enabled,scheduled,hour,weekDay],()=>{formVersion++;},{flush:'sync'});
 onBeforeUnmount(()=>{formVersion++;});
@@ -27,11 +26,10 @@ const summary=computed(()=>{
  if(!c?.ready||c.running)return unavailable.value;
  return [c.messages&&c.messages+' 条消息记录',c.outcomes&&c.outcomes+' 个任务结果'].filter(Boolean).join('、')+'待总结';
 });
-const name=(id:string)=>client.snapshot?.chats.find(c=>c.chatId===id)?.name||'会话';
 const mismatch=computed(()=>current.value?.enabled&&current.value.modelFingerprint!==model.value?.fingerprint);
 const disabledCycle=computed(()=>!enabled.value||!scheduled.value);
 watch([()=>client.snapshot?.connection.accountAlias,()=>client.snapshot?.connection.sessionId,()=>model.value?.fingerprint],()=>{
- open.value=false;records.value=false;
+ open.value=false;
 });
 const unavailable=computed(()=>{
  const c=current.value;
@@ -80,20 +78,13 @@ async function save(){
         <p v-else>可在配置中开启</p>
       </div>
       <div class="push"/>
-      <button v-if="current.ready" class="text" @click="records=true">查看记录</button>
       <button :key="current.confirmation" class="btn primary" :disabled="client.busy||!!unavailable"
-        :aria-describedby="current.confirmation?'learning-scope':undefined" :title="unavailable||'总结当前一批记录'" @click="learnNow(current.confirmation)">
-        <Icon name="wand"/>{{current.running?'学习中…':current.confirmation?'授权本次学习':'立即学习'}}
+        :title="unavailable||'总结当前一批记录'" @click="learnNow(current.confirmation)">
+        <Icon name="wand"/>{{current.running?'学习中…':'立即学习'}}
       </button>
     </section>
-    <p v-if="current.confirmation" id="learning-scope" class="vs-field-help">
-      本次授权仅允许 {{modelName}} 总结「{{name(current.manualChatId||'')}}」的 {{current.manualCount}} 条记录和必要上下文，不会开启自主代理或发送消息。
-    </p>
     <p v-if="current.error&&!current.running&&current.enabled" class="vs-field-help" role="alert">{{current.error}}</p>
   </template>
-  <Modal :open="records" title="待总结记录" @update:open="records=$event">
-    <LearningRecords v-if="records"/>
-  </Modal>
   <Modal :open="open" surface title="学习配置" @update:open="open=$event">
     <div class="dialog-config">
       <header class="dlg-title"><h2>学习配置</h2><button aria-label="关闭" class="cross" @click="open=false"><Icon name="x"/></button></header>

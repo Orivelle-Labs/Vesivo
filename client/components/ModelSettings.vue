@@ -473,7 +473,7 @@ async function confirmDialog() {
         <button class="cross" aria-label="关闭" @click="closeDialog(false)"><Icon name="x"/></button>
       </header>
       <div class="inside">
-        <p>{{ dialog === 'test' ? testDescription : '删除模型配置和本机模型凭据，保留任务与账本。' }}</p>
+        <p>{{ dialog === 'test' ? testDescription : '删除模型配置和本机模型凭据，保留任务与操作记录。' }}</p>
         <template v-if="dialog === 'test'">
           <div class="summary"><b>{{ saved?.model }}</b><span>{{ apiConfig?.endpoint ?? 'ChatGPT' }}</span></div>
           <label class="agree"><input v-model="testConsent" type="checkbox">{{ planConfig ? '同意测试一次，可能消耗套餐额度。' : '同意测试一次，并承担可能产生的 API 费用。' }}</label>

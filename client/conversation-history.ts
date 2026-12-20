@@ -1,8 +1,61 @@
-import { computed, nextTick, ref, watch, type ComputedRef } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch, type ComputedRef } from 'vue';
+import type { AgentTask, ConversationTask } from '../shared/agent';
 import type { Chat, MessageView } from '../shared/ipc';
+import { handledConversations, handledTurn } from './conversations';
 import { useClientStore } from './stores/client';
 
-export function useConversationHistory(chat: ComputedRef<Chat | undefined>, target: ComputedRef<string>) {
+// Snapshot tasks prioritise live work and decisions. The paged list is in
+// creation order, so the first page can also contain omitted handled turns.
+export function useHandledHistory(active: ComputedRef<boolean>) {
+  const client = useClientStore();
+  const archived = shallowRef<ConversationTask[]>([]);
+  const loading = ref(false), failed = ref(false);
+  const total = computed(() => client.snapshot?.data.taskCount ?? 0);
+  const rows = computed(() => {
+    if (!archived.value.length) return client.queue.done;
+    const current = new Set(client.snapshot?.agent.tasks.map(t => t.taskId));
+    for (const t of client.snapshot?.agent.extraDecisions ?? []) current.add(t.taskId);
+    for (const a of client.pendingApprovals) current.add(a.taskId);
+    const recent = client.queue.done.flatMap(r => r.records ?? []);
+    return handledConversations([...recent, ...archived.value.filter(t => !current.has(t.taskId))]);
+  });
+  let generation = 0;
+  async function load() {
+    const token = ++generation;
+    const current = () => generation === token && active.value;
+    const records = new Map<string, ConversationTask>();
+    failed.value = false;
+    loading.value = true;
+    for (let offset = 0; offset < total.value;) {
+      const result = await client.call('tasks.list', {offset,limit:100}, {isCurrent:current});
+      if (!current()) return;
+      if (!result || typeof result !== 'object' || !('tasks' in result) || !Array.isArray(result.tasks) || !result.tasks.length) {
+        failed.value = true;
+        break;
+      }
+      const page = result.tasks as AgentTask[];
+      for (const t of page) {
+        const record = handledTurn(t);
+        if (record) records.set(t.taskId,record);
+      }
+      offset += page.length;
+    }
+    if (!failed.value) archived.value = [...records.values()];
+    loading.value = false;
+  }
+  watch([active, () => client.snapshot?.connection.accountAlias, total, () => client.snapshot?.data.bodyCount],
+    ([show,account,count,bodies], [wasVisible,previous,oldCount,oldBodies]) => {
+      if (show === wasVisible && previous === account && count === oldCount && (bodies ?? 0) >= (oldBodies ?? 0)) return;
+      generation++;
+      archived.value = [];
+      loading.value = failed.value = false;
+      if (show && account && count > (client.snapshot?.agent.tasks.length ?? 0)) void load();
+    }, {immediate:true});
+  onBeforeUnmount(() => { generation++; });
+  return { rows, loading, failed, load };
+}
+
+export function useConversationHistory(chat: ComputedRef<Chat | undefined>, target: ComputedRef<string>, opened: ComputedRef<boolean>) {
   const client = useClientStore();
   const scroller = ref<HTMLElement>();
   const history = ref<MessageView[]>([]);
@@ -10,6 +63,29 @@ export function useConversationHistory(chat: ComputedRef<Chat | undefined>, targ
   const identity = computed(() => client.feishuReady && chat.value?.selected
     ? [client.snapshot?.connection.accountAlias, chat.value.chatId].join('/') : '');
   let generation = 0;
+  let renderedActivity = '', marking = '';
+
+  // The first row is an automatic preview. Only a deliberately opened,
+  // visible thread at its newest page can acknowledge a batch of arrivals.
+  async function markRead() {
+    const view = scroller.value, selected = chat.value, activity = selected?.activity;
+    if (!view || !selected || !opened.value || !identity.value || !activity?.unreadCount || activity.id !== renderedActivity
+      || loading.value || failed.value || marking === activity.id || document.hidden || !document.hasFocus()
+      || document.querySelector('[role="dialog"]') || view.scrollHeight - view.scrollTop - view.clientHeight > 24) return;
+    const key = identity.value;
+    const params = {chatId:selected.chatId, activityId:activity.id};
+    marking = activity.id;
+    try {
+      let conflict = false;
+      await client.call('chats.markRead', params, {onRevisionConflict: () => { conflict = true; }});
+      if (conflict && identity.value === key && chat.value?.activity?.id === activity.id && chat.value.activity.unreadCount)
+        await client.call('chats.markRead', params);
+    } finally {
+      if (marking === activity.id) marking = '';
+    }
+  }
+  onMounted(() => window.addEventListener('focus', markRead));
+  onBeforeUnmount(() => { generation++; window.removeEventListener('focus', markRead); });
 
   async function load(older = false) {
     const chatId = chat.value?.chatId;
@@ -45,6 +121,8 @@ export function useConversationHistory(chat: ComputedRef<Chat | undefined>, targ
       if (focus && focus !== view.lastElementChild) focus.scrollIntoView({block:'nearest'});
       else view.scrollTop = view.scrollHeight;
     }
+    if (!older && page.length) renderedActivity = chat.value?.activity?.id ?? '';
+    void markRead();
   }
 
   watch([identity, target, () => chat.value?.activity?.id,
@@ -53,12 +131,13 @@ export function useConversationHistory(chat: ComputedRef<Chat | undefined>, targ
   ([key, message, , count, bodies], [previous, oldMessage, , oldCount, oldBodies]) => {
     generation++;
     if (key !== previous || message !== oldMessage || (bodies ?? 0) < (oldBodies ?? 0) || (count ?? 0) < (oldCount ?? 0)) {
+      renderedActivity = '';
       history.value = [];
       more.value = failed.value = loading.value = false;
     }
     if (key) void load();
   }, {immediate:true});
-  return { scroller, history, loading, failed, more, load };
+  return { scroller, history, loading, failed, more, load, markRead };
 }
 
 export const outgoing = (message: MessageView) => ['agent_echo','self_unattributed'].includes(message.source);

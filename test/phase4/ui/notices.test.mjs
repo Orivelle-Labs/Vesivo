@@ -36,6 +36,7 @@ function fixture(t) {
 test('notices are deterministic, retain source/checksum references, and write only a project-owned destination', t => {
   const f = fixture(t), first = generateNotices(f.options), second = generateNotices(f.options);
   assert.equal(first.text, second.text); assert.equal(first.sha256, second.sha256);
+  assert.doesNotMatch(first.text, /Node\.js/);
   assert.equal(first.npmPackages, 1); assert.equal(first.cargoPackages, 1); assert.equal(first.licenseFiles, 2);
   assert.ok(first.text.includes(f.licenseLock.npm[0].source)); assert.ok(first.text.includes(f.licenseLock.cargo[0].checksum));
   assert.ok(!first.text.includes(f.root)); assert.ok(!/\/Users\/|file:\/\/|PRIVATE KEY/.test(first.text));
@@ -53,6 +54,9 @@ test('application notices describe only the runtimes in the bundled resources', 
   const v5 = writeNotices(out, f.options);
   assert.match(v5.text, /The Lark CLI and Lucide notices/);
   assert.doesNotMatch(v5.text, /Node\.js/);
+  resource('worker/src/client/worker.mjs', 'unexpected legacy worker');
+  assert.throws(() => writeNotices(out, f.options), /legacy runtime/);
+  rmSync(join(f.root, base, 'resources/worker'), { recursive: true });
   resource('runtime/node');
   assert.throws(() => writeNotices(out, f.options), /Unexpected Node/);
   resource('manifest.json', JSON.stringify({ schemaVersion: 4 }));

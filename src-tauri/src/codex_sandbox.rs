@@ -701,7 +701,7 @@ int main(int argc, char **argv) {
             fs::write(home.join(name), b"synthetic authorized metadata").unwrap();
         }
         fs::write(scratch.join("state_5.sqlite"), b"synthetic owned state").unwrap();
-        let node = Path::new(env!("CARGO_MANIFEST_DIR")).join("resources/runtime/node");
+        let node = Path::new(env!("CARGO_MANIFEST_DIR")).join("../.local/test-v4/runtime/node");
         let outside = root.join("synthetic-host");
         fs::create_dir(&outside).unwrap();
         let outside = fs::canonicalize(outside).unwrap();

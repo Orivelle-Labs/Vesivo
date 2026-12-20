@@ -17,7 +17,7 @@ const operationsOpen = ref(false);
 const dialog = ref<'manage' | 'delete-bodies' | 'clear-config' | 'erase-all' | null>(null);
 watch(() => client.snapshot?.connection.accountAlias, () => { dialog.value = null; });
 const counts = [
-  ['messageCount','消息记录'], ['bodyCount','保存正文'], ['operationCount','操作账本'], ['unknownCount','待核对结果'],
+  ['messageCount','消息记录'], ['bodyCount','保存正文'], ['operationCount','发送记录'], ['unknownCount','待核对结果'],
 ] as const;
 const compact = new Intl.NumberFormat('zh-CN',{notation:'compact',maximumFractionDigits:1});
 function countLabel(count?: number) {
@@ -26,15 +26,15 @@ function countLabel(count?: number) {
 }
 const dataActions = [
   { id: 'delete-bodies', title: '删除本机正文', detail: '保留去重和核对记录。', label: '删除正文' },
-  { id: 'clear-config', title: '清除本地配置', detail: '暂停运行，保留消息和账本。', label: '清除配置' },
-  { id: 'erase-all', title: '彻底清除本机数据', detail: '永久删除消息、配置和账本。', label: '彻底清除' },
+  { id: 'clear-config', title: '清除本地配置', detail: '暂停运行，保留消息和操作记录。', label: '清除配置' },
+  { id: 'erase-all', title: '彻底清除本机数据', detail: '永久删除消息、配置和操作记录。', label: '彻底清除' },
 ] as const;
 const dialogInfo = computed(() => {
   switch (dialog.value) {
     case 'manage': return { title: '管理数据', description: '' };
     case 'delete-bodies': return { title: '删除本机正文', description: '删除消息及其在任务、草稿、模型缓存、工具结果、记忆和索引中的副本与引用。保留去重和核对记录。飞书及模型服务中的数据不受影响。' };
-    case 'clear-config': return { title: '清除本地配置', description: '暂停运行，清除 Vesivo 的飞书登录、模型凭据、旧版隔离目录和本机授权。保留消息、账本、用量记录。不影响其他应用登录或服务端授权。' };
-    case 'erase-all': return { title: '彻底清除 Vesivo 本机数据', description: '停止运行并永久删除 Vesivo 的登录凭据、配置、消息、授权和账本，包括待核对记录。仅保留必要的去重记录。不影响其他应用登录或服务端授权。' };
+    case 'clear-config': return { title: '清除本地配置', description: '暂停运行，清除 Vesivo 的飞书登录、模型凭据、旧版隔离目录和本机授权。保留消息、操作记录和用量记录。不影响其他应用登录或服务端授权。' };
+    case 'erase-all': return { title: '彻底清除 Vesivo 本机数据', description: '停止运行并永久删除 Vesivo 的登录凭据、配置、消息、授权和操作记录，包括待核对记录。仅保留必要的去重记录。不影响其他应用登录或服务端授权。' };
     default: return { title: '', description: '' };
   }
 });
@@ -75,10 +75,6 @@ async function confirm() {
             :disabled="!client.snapshot || client.busy"
             @update:model-value="client.call('preferences.save', { appearance: client.snapshot?.preferences.appearance ?? 'system', defaultMarker: $event })"/>
         </div>
-        <div class="pref">
-          <span class="name"><Icon name="takeover"/>人工接管</span>
-          <RouterLink to="/conversations" class="text">查看会话<Icon name="chevron"/></RouterLink>
-        </div>
       </section>
       <section class="card lower">
         <header>
@@ -92,7 +88,7 @@ async function confirm() {
         </div>
         <div class="pref paths">
           <RouterLink to="/conversations" class="text"><Icon name="messages"/>查看消息</RouterLink><i/>
-          <button class="text" :disabled="!client.snapshot" @click="operationsOpen = true"><Icon name="note"/>操作账本</button>
+          <button class="text" :disabled="!client.snapshot" @click="operationsOpen = true"><Icon name="note"/>消息发送记录</button>
         </div>
       </section>
     </div>
@@ -117,7 +113,7 @@ async function confirm() {
           <p>{{ dialogInfo.description }}</p>
           <template v-if="dialog === 'erase-all'">
             <p v-if="client.snapshot?.data.unknownCount" class="warning">{{ client.snapshot.data.unknownCount }} 条待核对结果将失去本机记录，远端操作不会撤销。</p>
-            <label class="agree"><input v-model="eraseAcknowledged" type="checkbox">我了解本机数据和账本无法恢复。</label>
+            <label class="agree"><input v-model="eraseAcknowledged" type="checkbox">我了解本机数据和操作记录无法恢复。</label>
           </template>
         </div>
         <div class="actions">

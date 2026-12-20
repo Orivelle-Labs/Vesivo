@@ -66,6 +66,26 @@ fn chat_view(
 }
 
 impl Service {
+    pub(super) fn mark_read(&self, p: &V) -> Result<()> {
+        let id = s(&p["activityId"]);
+        if !platform_id(&p["chatId"], "oc_") || uuid::Uuid::parse_str(id).is_err() {
+            return fail("validation", "会话或来信标识无效。");
+        }
+        self.require_identity()?;
+        // Only acknowledge the exact local activity the reader displayed.
+        // Keep its preview, position and any pending reply intact.
+        let changed = self.db.execute(
+            "UPDATE discovered SET chat_json=json_set(chat_json,'$.activity.unreadCount',0)
+             WHERE account_key=? AND chat_id=? AND json_extract(chat_json,'$.activity.kind')='message'
+             AND json_extract(chat_json,'$.activity.id')=? AND json_extract(chat_json,'$.activity.unreadCount')>0",
+            params![self.active_key()?, s(&p["chatId"]), id],
+        )?;
+        if changed > 0 {
+            self.changed()?;
+        }
+        Ok(())
+    }
+
     pub(crate) fn chats(&self) -> Result<Vec<V>> {
         let key = self.active_key()?;
         if key.is_empty() {

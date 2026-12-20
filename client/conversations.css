@@ -57,6 +57,13 @@
 #vesivo-ui .vc .tabs button:hover {background:transparent;color:var(--blue)}
 #vesivo-ui .vc .tabs .selected {color:var(--blue);font-weight:600}
 #vesivo-ui .vc .tabs .selected:after {content:"";position:absolute;bottom:-1px;left:12%;right:12%;height:2.5px;background:var(--blue);border-radius:3px}
+#vesivo-ui .vc .vc-list>.tabs {gap:4px}
+#vesivo-ui .vc .vc-list>.tabs button {flex:1 0 auto;gap:3px}
+#vesivo-ui .vc .vc-list>.tabs .vs-nav-count,#vesivo-ui .vc .unread-badge {display:inline-block;margin:0;text-align:center;min-width:17px;line-height:17px;border-radius:10px;padding:0 4px;font-size:11px;font-weight:600;font-variant-numeric:tabular-nums}
+#vesivo-ui .vc .unread-badge {color:#fff;background:#c94543}
+#vesivo-ui .vc .avatar-wrap {display:block;position:relative;flex:none}
+#vesivo-ui .vc .avatar-wrap .unread-badge {position:absolute;top:-6px;right:-6px;box-shadow:0 0 0 2px var(--paper)}
+#vesivo-ui .vc .chosen .avatar-wrap .unread-badge {box-shadow:0 0 0 2px var(--tint)}
 #vesivo-ui .vc .vc-rows,#vesivo-ui .vc .history,#vesivo-ui .vc .directory,#vesivo-ui .vc .conf-body {overflow:auto;scrollbar-width:thin;scrollbar-color:#d2dae380 transparent;min-height:0}
 #vesivo-ui .vc .vc-rows {flex:1;padding:1px 11px 10px}
 #vesivo-ui .vc .section-name {display:flex;align-items:center;gap:7px;color:var(--muted);font-size:12px;font-weight:500;padding:20px 12px 9px}
@@ -68,6 +75,8 @@
 #vesivo-ui .vc .row.chosen,#vesivo-ui .vc .row.chosen:not(:disabled):hover {background:var(--tint)}
 #vesivo-ui .vc .row-main {min-width:0;flex:1;overflow:hidden}
 #vesivo-ui .vc .row-top {display:flex;align-items:baseline;gap:8px;justify-content:space-between}
+#vesivo-ui .vc .row-top .tag {margin-right:auto}
+#vesivo-ui .vc .row-top :is(.tag,time) {flex:none}
 #vesivo-ui .vc .row-name {color:var(--ink);font-size:14.5px;font-weight:580;letter-spacing:0}
 #vesivo-ui .vc .row time,#vesivo-ui .vc .time {font-size:11.5px;font-weight:400;color:var(--dust);font-variant-numeric:tabular-nums}
 #vesivo-ui .vc .row-summary {display:block;font-size:13px;color:var(--muted);line-height:1.5;margin-top:5px;font-weight:400}
@@ -127,6 +136,14 @@
 #vesivo-ui .vc .askbox textarea {height:61px;font-size:14.5px}
 #vesivo-ui .vc .done {min-height:76px;border-radius:12px;padding:16px 20px;background:var(--soft);color:var(--secondary);font-size:14px;gap:10px}
 #vesivo-ui .vc .done svg {color:var(--green)}
+#vesivo-ui .vc .done .result {overflow-wrap:anywhere;max-height:5.8em;overflow:auto}
+#vesivo-ui .vc .empty-detail {max-width:34em;line-height:1.75;text-wrap:pretty}
+#vesivo-ui .vc .empty-detail p {margin:0}
+#vesivo-ui .vc-records button {width:100%;display:grid;gap:5px;padding:12px;border-radius:9px;background:transparent;text-align:left;color:var(--ink);font-size:14px;overflow-wrap:anywhere}
+#vesivo-ui .vc-records button:hover {background:var(--soft)}
+#vesivo-ui .vc-records button[aria-pressed=true] {background:var(--tint)}
+#vesivo-ui .vc-records button time {font-size:12px;color:var(--muted)}
+#vesivo-ui .vc-records button span {font-size:13px;color:var(--secondary);white-space:pre-wrap}
 #vesivo-ui .vc .empty-settings {position:absolute;right:20px;top:20px}
 #vesivo-ui .vc .empty .empty-settings svg {width:18px;height:18px;color:var(--secondary)}
 #vesivo-ui .vc .empty {position:relative;display:flex;flex-direction:column;align-items:center;text-align:center;gap:12px;justify-content:center;color:var(--muted);padding:50px 14px;font-size:13px;flex:1}
@@ -189,6 +206,9 @@
 @media(max-width:1100px) {
   #vesivo-ui .vs-window {grid-template-columns:160px minmax(0,1fr)}
   #vesivo-ui {--list:280px;--g:18px}
+  #vesivo-ui .vc .vc-list>.tabs {margin-inline:12px;gap:2px}
+  #vesivo-ui .vc .vc-list>.tabs button {font-size:13px}
+  #vesivo-ui .vc .done {padding-inline:12px;flex-wrap:wrap}
   #vesivo-ui .vc .row {padding-inline:9px;gap:9px}
   #vesivo-ui .vc .detail-title {gap:8px}
   #vesivo-ui .vc .plain {padding-inline:6px}

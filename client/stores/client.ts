@@ -4,7 +4,7 @@ import { invoke, isTauri } from '@tauri-apps/api/core';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import type { Chat, ClientSnapshot, ErrorKind, MethodMap, ProductMethod, ProductReply } from '../../shared/ipc';
 import { STATE_EVENT, QUIT_UNCONFIRMED_EVENT, PAUSE_UNCONFIRMED_EVENT } from '../../shared/ipc';
-import { conversationQueue, type ConversationPanel, type ReplyEdit } from '../conversations';
+import { conversationQueue, unreadCount, type ConversationPanel, type ReplyEdit } from '../conversations';
 import { taskActivity } from '../agent';
 import { decodeCatalog, modelDisplayLabel, type ModelOption } from '../model-state';
 import * as external from '../external-state';
@@ -69,7 +69,11 @@ export const useClientStore = defineStore('client', () => {
   const selectedChats = computed(() => snapshot.value?.chats.filter(chat => chat.selectable && chat.selected) ?? []);
   const pendingApprovals = computed(() => (snapshot.value?.agent?.approvals ?? []).filter(approval => approval.status === 'pending' && approval.expiresAtMs > now.value));
   const feishuReady = computed(() => external.feishuReady(snapshot.value));
-  const queue = computed(() => conversationQueue(snapshot.value?.agent?.tasks ?? [], pendingApprovals.value));
+  const queue = computed(() => {
+    const agent = snapshot.value?.agent;
+    const tasks = agent?.tasks ?? [];
+    return conversationQueue(agent?.extraDecisions ? [...tasks, ...agent.extraDecisions] : tasks, pendingApprovals.value);
+  });
   // Keep unsent edits in this session only, bound to an exact approval or decision.
   const replyEdits = ref<Record<string, ReplyEdit>>({});
   const decisionNotes = ref<Record<string, string>>({});
@@ -210,7 +214,7 @@ export const useClientStore = defineStore('client', () => {
     }
   }
 
-  async function call<M extends ProductMethod>(method: M, params: MethodMap[M], options: { isCurrent?: () => boolean; onRequestId?: (id: string) => void; onListError?: (message: string) => void; onDiscoveryError?: (kind: ErrorKind) => void; onLearningConflict?: () => void } = {}): Promise<unknown | undefined> {
+  async function call<M extends ProductMethod>(method: M, params: MethodMap[M], options: { isCurrent?: () => boolean; onRequestId?: (id: string) => void; onListError?: (message: string) => void; onDiscoveryError?: (kind: ErrorKind) => void; onRevisionConflict?: () => void } = {}): Promise<unknown | undefined> {
     if (!nativeAvailable.value) {
       error.value = '请在 Vesivo 客户端中操作。';
       return undefined;
@@ -233,7 +237,7 @@ export const useClientStore = defineStore('client', () => {
     const accountBound = /^(reading\.|chats\.|agent\.|tasks\.|memory\.|approvals\.|documents\.)/.test(method);
     // These queries rerun on every collector revision. They have their own
     // loading state and must not disable a dialog or clear a save error.
-    const background = method === 'agent.focusSource' || method === 'agent.focusList' || method === 'data.messages' || method === 'memory.list' || method === 'tasks.work';
+    const background = method === 'agent.focusSource' || method === 'agent.focusList' || method === 'data.messages' || method === 'memory.list' || method === 'tasks.work' || method === 'tasks.list' || method === 'chats.markRead';
     if (!background && !connectionDraft) {
       pending.value = [...pending.value, method];
       if (!discovery) error.value = null;
@@ -269,7 +273,8 @@ export const useClientStore = defineStore('client', () => {
         }
         if (reply.error.kind === 'conflict' && !credentialCommand) {
           const refreshed = await refresh();
-          if (method === 'agent.learning' && refreshed && options.onLearningConflict) options.onLearningConflict();
+          if (refreshed) options.onRevisionConflict?.();
+          if (method === 'chats.markRead') return undefined;
         }
         error.value = method === 'connection.archivePreparation' && reply.error.kind === 'permission' && archivePreparationRejections.has(reply.error.message)
           ? reply.error.message
@@ -310,7 +315,7 @@ export const useClientStore = defineStore('client', () => {
     };
     const before = binding();
     let conflict = false;
-    const result = await call('agent.learning', params, { onLearningConflict: () => { conflict = true; } });
+    const result = await call('agent.learning', params, { onRevisionConflict: () => { conflict = true; } });
     if (result || !conflict || !before || binding() !== before || !stillEditing()) return result;
     return call('agent.learning', params);
   }
@@ -372,6 +377,7 @@ export const useClientStore = defineStore('client', () => {
   });
   const hasOlderChats = computed(() => !!nextPageToken.value);
   const newChats = computed(() => selectedChats.value.filter(c => !!c.activity && !c.muted));
+  const unread = computed(() => newChats.value.reduce((count, chat) => count + unreadCount(chat), 0));
   let recentTimer: ReturnType<typeof setInterval> | undefined;
   const chatSyncError = ref('');
   const canSyncChats = computed(() => !!chatSyncKey.value);
@@ -493,5 +499,5 @@ export const useClientStore = defineStore('client', () => {
 
   return { snapshot, transitionRequired, transitionAction, queue, replyEdits, decisionNotes, replies, inReplyScope, globalRead, collecting, conversationPanel, nativeAvailable, initialized, pending, busy, error, notice, connectionOpen, openFeishuWindow, now,
     canSyncChats, syncChats, syncingChats, chatSyncError,
-    selectedChats, newChats, recentChats, hasOlderChats, pendingApprovals, externalProfileReady, ownedFeishuProfile, feishuReady, modelReady, canRunAgent, canResumeTask, modelLabel, connectionPrompt, connectionLabel, runtimeLabel, agentState, collectionState, apiCatalog, rememberApiCatalog, call, saveLearning, refresh, initialize, dispose, notify, isPending };
+    selectedChats, newChats, unread, recentChats, hasOlderChats, pendingApprovals, externalProfileReady, ownedFeishuProfile, feishuReady, modelReady, canRunAgent, canResumeTask, modelLabel, connectionPrompt, connectionLabel, runtimeLabel, agentState, collectionState, apiCatalog, rememberApiCatalog, call, saveLearning, refresh, initialize, dispose, notify, isPending };
 });

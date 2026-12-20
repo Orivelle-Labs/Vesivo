@@ -161,7 +161,7 @@ impl Fixture {
             fs::Permissions::from_mode(0o644),
         )
         .unwrap();
-        let node = Path::new(env!("CARGO_MANIFEST_DIR")).join("resources/runtime/node");
+        let node = Path::new(env!("CARGO_MANIFEST_DIR")).join("../.local/test-v4/runtime/node");
         assert!(node.is_file(), "bundled fixture Node missing");
         let module = root.join("mock.mjs");
         let executable = root.join("mock-codex");

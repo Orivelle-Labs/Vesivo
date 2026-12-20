@@ -49,6 +49,43 @@ test('an active inbox supplies recent pages without duplicate discovery, preserv
   assert.equal(calls.at(-1).pageToken,'third');
 });
 
+test('decisions beyond the task snapshot retain their version and count each approval only once',async t=>{
+  const previousWindow=globalThis.window;
+  globalThis.window={crypto:globalThis.crypto};
+  setActivePinia(createPinia());
+  const client=useClientStore();
+  t.after(()=>{client.dispose();if(previousWindow===undefined)delete globalThis.window;else globalThis.window=previousWindow;});
+  const pending=i=>({taskId:'id'+i,chatId:'oc_'+i,businessKey:'inbox:'+i,informationVersion:3,status:'waiting_owner',updatedAtMs:i});
+  const tasks=Array.from({length:100},(_,i)=>pending(i+2));
+  const extraDecisions=[{...pending(1),hasPendingCalls:true}, pending(0)];
+  const approval={taskId:'id0',chatId:'oc_0',approvalId:'a',status:'pending',toolName:'messages_reply',expiresAtMs:Date.now()+60000};
+  client.snapshot={connection:{accountAlias:'one'},runtime:{},agent:{tasks,extraDecisions,approvals:[approval]}};
+  assert.equal(client.queue.count,102);
+  assert.equal(client.queue.replies[0].task.taskId,'id0');
+  assert.equal(client.queue.decisions.at(-1).key,'id1/3');
+  assert.equal(client.queue.decisions.at(-1).summary,'草稿已过期');
+  client.snapshot={connection:{accountAlias:'two'},runtime:{},agent:{tasks:[],approvals:[]}};
+  assert.equal(client.queue.count,0);
+});
+
+test('unread totals include every visible conversation independently of pending decisions and pagination',async t=>{
+  const previousWindow=globalThis.window;
+  globalThis.window={crypto:globalThis.crypto};
+  setActivePinia(createPinia());
+  const client=useClientStore();
+  t.after(()=>{client.dispose();if(previousWindow===undefined)delete globalThis.window;else globalThis.window=previousWindow;});
+  const chat=(chatId,unreadCount,props={})=>({chatId,selected:true,selectable:true,activity:{kind:'message',unreadCount},...props});
+  const makeSnapshot=(accountAlias,chats)=>({connection:{accountAlias},runtime:{},chats,agent:{tasks:[],approvals:[]}});
+  client.snapshot=makeSnapshot('first',[
+    ...Array.from({length:42},(_,i)=>chat('chat-'+i,1)),chat('last',4),
+    chat('excluded',8,{selected:false}),chat('unsupported',9,{selectable:false}),chat('silent',12,{muted:true}),
+  ]);
+  assert.equal(client.unread,46);
+  assert.equal(client.queue.count,0);
+  client.snapshot=makeSnapshot('second',[chat('last',0)]);
+  assert.equal(client.unread,0);
+});
+
 test('collector refresh cannot block a learning save or silently override a changed consent',async t=>{
   const previousWindow=globalThis.window;
   globalThis.window={crypto:globalThis.crypto};

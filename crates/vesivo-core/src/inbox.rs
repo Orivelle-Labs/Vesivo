@@ -59,6 +59,7 @@ impl Service {
     pub(crate) fn inbox_handle(&mut self, method: &str, p: &V) -> Result<V> {
         match method {
             "chats.discover" => return self.discover(p),
+            "chats.markRead" => self.mark_read(p)?,
             "chats.update" => self.update_chat(p)?,
             "reading.inbox" => self.start_inbox(p)?,
             "reading.pause" => self.pause_inbox(p)?,

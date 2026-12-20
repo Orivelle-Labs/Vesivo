@@ -8,9 +8,9 @@ import { stageDmgVolume, createDmg, verifyDmgVolume } from '../phase4/dmg.mjs';
 
 const run=process.argv[2];
 assert.match(run,/^[a-z0-9-]{1,48}$/);
-const t=join(ROOT,'.local',run,'T');
+const t=join(ROOT,'.local',run,'R');
 const proof=readJSON(join(t,'engineering.json'));
-assert.equal(proof.version,'1.1.0');
+assert.equal(proof.version,'1.2.0');
 assert.equal(proof.releaseReady,false);
 assert.equal(proof.distribution,'engineering-only');
 const app=join(t,'Vesivo.app');
@@ -23,7 +23,7 @@ const execute=(step,program,args)=>{
   console.log(step);
   execFileSync(program,args,{cwd:ROOT,env,stdio:'inherit',timeout:240000});
 };
-const volume=join(dir,'volume'),dmg=join(dir,'Vesivo-1.1.0-engineering-arm64.dmg');
+const volume=join(dir,'volume'),dmg=join(dir,'Vesivo-1.2.0-engineering-arm64.dmg');
 stageDmgVolume(volume,app);
 const layout=createDmg(volume,dmg,'self-signed',execute);
 const mount=mkdtempSync(join(dir,'readonly-'));

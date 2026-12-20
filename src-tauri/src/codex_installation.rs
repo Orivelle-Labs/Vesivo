@@ -306,7 +306,7 @@ mod tests {
             .write(true)
             .open(root.join(FILE_NAME))
             .unwrap();
-        let node = Path::new(env!("CARGO_MANIFEST_DIR")).join("resources/runtime/node");
+        let node = Path::new(env!("CARGO_MANIFEST_DIR")).join("../.local/test-v4/runtime/node");
         let mut process = crate::codex_process::Process::spawn(
             &node,
             &["-e".into(), "setInterval(()=>{},1000)".into()],

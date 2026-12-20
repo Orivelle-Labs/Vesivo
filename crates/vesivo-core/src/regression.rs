@@ -83,7 +83,14 @@ fn every_method_on_empty_storage_matches_js_admission_and_revision() {
     let results = o["admission"].as_object().unwrap();
     let fields: V = parse(include_str!("contract.json")).unwrap();
     assert_eq!(results.len(), 59);
-    assert_eq!(fields["fields"].as_object().unwrap().len(), results.len());
+    assert_eq!(
+        fields["fields"]["chats.markRead"],
+        json!(["chatId", "activityId"])
+    );
+    assert_eq!(
+        fields["fields"].as_object().unwrap().len(),
+        results.len() + 1
+    );
     let mut failures = vec![];
     for (method, expected) in results {
         assert!(fields["fields"][method].is_array());
