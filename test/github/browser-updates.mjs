@@ -27,7 +27,7 @@ try {
     executablePath:process.env.VESIVO_UI_CHROME ?? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
     headless:true,viewport:{width:1152,height:780}, downloadsPath:profile,
     env:{...process.env,HOME:profile,TMPDIR:profile},
-    args:['--disable-background-networking','--disable-component-update','--disable-sync','--disable-extensions','--disable-breakpad','--no-default-browser-check'],
+    args:['--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1','--disable-background-networking','--disable-component-update','--disable-sync','--disable-extensions','--disable-breakpad','--no-default-browser-check'],
   });
   await context.route('**/*', route=>route.request().url().startsWith(origin+'/') ? route.continue() : route.abort());
   await context.addInitScript(()=>{
@@ -49,8 +49,18 @@ try {
       invoke:async(command,args)=>{
         if(command==='plugin:event|listen'){listeners[args.event]=callbacks[args.handler];return args.handler;}
         if(command==='plugin:event|unlisten')return;
+        if (command==='vesivo_transition') {
+          calls.push({method:command,args});
+          if (args.action==='open') throw Error('offline');
+          return;
+        }
         if(command!=='vesivo_call')throw Error('Unexpected command');
         const {requestId,method,params}=args.request;
+        if (location.search==='?transition'||location.search==='?ambiguous') {
+          calls.push(args.request);
+          return {ok:false,revision:0,requestId,error:{kind:'unsupported',
+            message:location.search==='?transition' ? '请先安装并打开 Vesivo 1.1.0，完成数据接管后再安装当前版本。' : 'Untrusted error'}};
+        }
         const reply=data=>({ok:true,revision:snapshot.revision,requestId,data});
         const error=message=>({ok:false,revision:1,requestId,error:{kind:'process',message}});
         if(method==='preferences.save') {
@@ -159,8 +169,27 @@ try {
   await button('检查更新').click();
   await button('下载更新').waitFor();
   assert.deepEqual(await methods(),['update.check']);
+  await page.goto(origin+'/?ambiguous');
+  await page.getByRole('alert').getByText('暂不支持此操作。').waitFor();
+  assert.equal(await page.locator('.vs-transition').count(),0);
+  await page.goto(origin+'/?transition');
+  await page.getByRole('heading',{name:'请先安装并打开 Vesivo 1.1.0'}).waitFor();
+  const transition=page.locator('.vs-transition');
+  assert.match(await transition.innerText(),/再安装当前版本 Vesivo .+。/);
+  assert.match(await transition.innerText(),/离线安装/);
+  assert.equal(await page.getByRole('navigation').count(),0);
+  assert.equal(await page.getByRole('button').count(),2);
+  await page.clock.fastForward(120*60_000);
+  assert.deepEqual(await methods(),['snapshot']);
+  await page.getByRole('button',{name:'打开 1.1.0 发行页'}).click();
+  await page.getByRole('alert').getByText(/已下载的 Vesivo 1.1.0 安装包/).waitFor();
+  await page.getByRole('button',{name:'退出 Vesivo'}).click();
+  assert.deepEqual(await page.evaluate(()=>window.calls.slice(1)),[
+    {method:'vesivo_transition',args:{action:'open'}},
+    {method:'vesivo_transition',args:{action:'quit'}}
+  ]);
   assert.deepEqual(errors,[]);
-  console.log('Settings navigation, two-hour check, download progress, cancel, manual install, busy refusal, opt-out and manual check passed.');
+  console.log('Settings navigation, two-hour check, download progress, cancel, manual install, busy refusal, opt-out manual check and offline transition prompt passed.');
 } catch (error) {
   await page?.screenshot({path:join(output,'updates.png')}).catch(()=>{});
   throw error;

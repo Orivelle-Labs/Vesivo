@@ -1,7 +1,7 @@
 import type { AgentApproval, AgentTask } from '../shared/agent';
 import type { Chat } from '../shared/ipc';
 
-export type ConversationTab = '待处理' | '新动态' | '已处理';
+export type ConversationTab = '待处理' | '关注' | '新动态' | '已处理';
 export type ConversationPanel = { kind: 'directory' | 'agent' | 'inbox' | 'drafts'; chatId?: string };
 export type ConversationItem = {
   key: string; chatId: string; time: number; summary: string;
@@ -39,7 +39,7 @@ export function conversationQueue(tasks: AgentTask[], pending: AgentApproval[]) 
     });
   }
   for (const task of tasks) {
-    if (task.bodyDeleted || !task.businessKey?.startsWith('inbox:') || reviewing.has(task.taskId)) continue;
+    if (task.bodyDeleted || !(task.businessKey?.startsWith('inbox:') || task.businessKey?.startsWith('focus-reply:')) || reviewing.has(task.taskId)) continue;
     const finished = ['completed', 'cancelled'].includes(task.status)
       || task.status === 'paused' && ['reply_declined', 'takeover'].includes(task.pauseSource ?? '');
     if (!finished && !['waiting_owner','waiting_information','unknown','failed'].includes(task.status)) continue;

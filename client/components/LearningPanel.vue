@@ -15,8 +15,6 @@ const model=computed(()=>client.snapshot?.model);
 const modelName=computed(()=>model.value?.models?.learning || model.value?.model);
 const open=ref(false),enabled=ref(false),scheduled=ref(true);
 const hour=ref(22),weekDay=ref(0),records=ref(false);
-const samples=ref<string[]>([]);
-const once=ref('');
 let formVersion=0;
 watch([open,enabled,scheduled,hour,weekDay],()=>{formVersion++;},{flush:'sync'});
 onBeforeUnmount(()=>{formVersion++;});
@@ -29,14 +27,12 @@ const summary=computed(()=>{
  if(!c?.ready||c.running)return unavailable.value;
  return [c.messages&&c.messages+' 条消息记录',c.outcomes&&c.outcomes+' 个任务结果'].filter(Boolean).join('、')+'待总结';
 });
-const legacy=computed(()=>client.snapshot?.agent.tasks.filter(t=>t.review&&!t.bodyDeleted&&(t.status==='waiting_owner'||t.status==='paused'))??[]);
 const name=(id:string)=>client.snapshot?.chats.find(c=>c.chatId===id)?.name||'会话';
 const mismatch=computed(()=>current.value?.enabled&&current.value.modelFingerprint!==model.value?.fingerprint);
 const disabledCycle=computed(()=>!enabled.value||!scheduled.value);
 watch([()=>client.snapshot?.connection.accountAlias,()=>client.snapshot?.connection.sessionId,()=>model.value?.fingerprint],()=>{
- open.value=false;records.value=false;once.value='';samples.value=[];
+ open.value=false;records.value=false;
 });
-watch(()=>current.value?.confirmation,value=>{if(once.value&&value!==once.value)once.value='';});
 const unavailable=computed(()=>{
  const c=current.value;
  if(!c?.enabled)return '学习未开启';
@@ -47,14 +43,12 @@ const unavailable=computed(()=>{
  if(c.manualCount===0)return '暂无可学习的记录';
  return '';
 });
-async function learnNow(confirmed=false){
+async function learnNow(confirmation?:string){
  const fingerprint=model.value?.fingerprint;
  if(unavailable.value||!fingerprint||client.busy)return;
- const confirmation=current.value?.confirmation;
- if(confirmation&&!confirmed){once.value=confirmation;return;}
- if(confirmed&&(!once.value||once.value!==confirmation))return;
+ if(confirmation!==current.value?.confirmation)return;
  if(await client.call('agent.learnNow',{modelFingerprint:fingerprint,...(confirmation?{confirmation}:{})})){
-  once.value='';client.notify('已安排本次学习。');
+  client.notify('已安排本次学习。');
  }
 }
 function edit(){
@@ -69,10 +63,7 @@ async function save(){
   enabled:enabled.value,scheduled:scheduled.value,hour:hour.value,weekDay:weekDay.value,
   modelFingerprint:enabled.value?model.value!.fingerprint:null,
  },()=>version===formVersion);
- if(result){open.value=false;samples.value=[];}
-}
-async function attest(confirm:boolean){
- if(await client.call('memory.samples',{sampleIds:[...samples.value],confirm}))samples.value=[];
+ if(result)open.value=false;
 }
 </script>
 <template>
@@ -90,30 +81,15 @@ async function attest(confirm:boolean){
       </div>
       <div class="push"/>
       <button v-if="current.ready" class="text" @click="records=true">查看记录</button>
-      <button class="btn primary" :disabled="client.busy||!!unavailable" :title="unavailable||'总结当前一批记录'" @click="learnNow()">
-        <Icon name="wand"/>{{current.running?'学习中…':'立即学习'}}
+      <button :key="current.confirmation" class="btn primary" :disabled="client.busy||!!unavailable"
+        :aria-describedby="current.confirmation?'learning-scope':undefined" :title="unavailable||'总结当前一批记录'" @click="learnNow(current.confirmation)">
+        <Icon name="wand"/>{{current.running?'学习中…':current.confirmation?'授权本次学习':'立即学习'}}
       </button>
     </section>
+    <p v-if="current.confirmation" id="learning-scope" class="vs-field-help">
+      本次授权仅允许 {{modelName}} 总结「{{name(current.manualChatId||'')}}」的 {{current.manualCount}} 条记录和必要上下文，不会开启自主代理或发送消息。
+    </p>
     <p v-if="current.error&&!current.running&&current.enabled" class="vs-field-help" role="alert">{{current.error}}</p>
-
-    <details v-if="current.candidates.length" class="vs-detail-block">
-      <summary>核对本人回复 · {{current.candidates.length}}</summary>
-      <label v-for="row in current.candidates" :key="row.sampleId" class="vs-consent">
-        <input v-model="samples" type="checkbox" :value="row.sampleId" /><span>{{name(row.chatId)}} · {{dateLabel(row.at)}}<br>{{row.text}}</span>
-      </label>
-      <div class="vs-form-actions"><button class="vs-button" :disabled="!samples.length || client.busy" @click="attest(false)">跳过</button>
-        <button class="vs-button vs-primary" :disabled="!samples.length || client.busy" @click="attest(true)">确认是我回复的</button>
-      </div>
-    </details>
-    <article v-for="t in legacy" :key="t.taskId" class="vs-detail-block">
-      <strong>{{name(t.chatId)}} · 回复复盘</strong>
-      <p class="vs-preserve-text">{{t.review?.actual}}</p>
-      <div class="vs-default-actions" v-if="t.review?.candidate">
-        <button class="vs-button" :disabled="client.busy || !client.canRunAgent" @click="client.call('tasks.review',{taskId:t.taskId,confirm:true})">确认是我的回复并复盘</button>
-        <button class="vs-text-action" :disabled="client.busy" @click="client.call('tasks.control',{taskId:t.taskId,action:'cancel'})">跳过复盘</button>
-      </div>
-      <button v-else class="vs-button" :disabled="client.busy || !client.canRunAgent" @click="client.call('agent.takeover',{chatId:t.chatId,takenOver:false})">继续此会话</button>
-    </article>
   </template>
   <Modal :open="records" title="待总结记录" @update:open="records=$event">
     <LearningRecords v-if="records"/>
@@ -146,13 +122,6 @@ async function attest(confirm:boolean){
         <button class="btn" @click="open=false">取消</button>
         <button class="btn primary" :disabled="client.busy||(enabled&&!client.canRunAgent)" @click="save">{{enabled&&mismatch?'确认并启用':enabled&&!current?.enabled?'同意并开启':'保存'}}</button>
       </div>
-    </div>
-  </Modal>
-  <Modal :open="!!once" title="确认本次学习" @update:open="once=''">
-    <p>仅将「{{name(current?.manualChatId||'')}}」的 {{current?.manualCount}} 条记录及必要上下文交给 {{modelName}} 总结，不会开启自主代理或发送消息。</p>
-    <p v-if="client.error" class="vs-inline-notice" role="alert">{{client.error}}</p>
-    <div class="vs-form-actions"><button class="vs-button" @click="once=''">取消</button>
-      <button class="vs-button vs-primary" :disabled="client.busy||!!unavailable" @click="learnNow(true)">确认本次学习</button>
     </div>
   </Modal>
 </template>

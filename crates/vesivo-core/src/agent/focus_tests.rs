@@ -1,0 +1,721 @@
+//! Group observations are read-only. Every assertion uses a local SQLite
+//! fixture and a deterministic host with no CLI or provider access.
+use super::*;
+
+fn rule(c: &str) -> V {
+    json!({"chatId":c,"until":null,"modelFingerprint":fp(),"confirm":true,"notify":true,"link":true,"role":"发布审核","instruction":"留意延期","keywords":["检查未通过","AB-20"]})
+}
+fn watch(v: &mut Service, c: &str) {
+    call(v, "agent.focusSave", rule(c));
+}
+fn report(id: &str) -> V {
+    json!({"topic":"INC-426 发布风险","key":"INC-426","title":"发布需要复核","summary":"发布检查未通过","reason":"本人负责发布审核","suggestion":"核对发布检查项","status":"open","level":"important","sources":[id]})
+}
+fn reports(items: &[V]) -> V {
+    answer(&json!({"items":items}).to_string())
+}
+fn send_report(v: &mut Service, h: &Mock, c: &str, id: &str, body: &str, patch: V) {
+    h.push(reports(&[merged(report(id), &patch)]));
+    h.feed(v, incoming(c, id, body));
+}
+fn list(v: &mut Service, day: &str) -> V {
+    call(v, "agent.focusList", json!({"day":day,"offset":0}))
+}
+fn active(v: &mut Service, chat: &str) -> V {
+    let data = call(
+        v,
+        "agent.focusList",
+        json!({"chatId":chat,"day":"","offset":0}),
+    );
+    assert_eq!(items(&data["items"]).len(), 1, "{data}");
+    data["items"][0].clone()
+}
+fn act(v: &mut Service, x: &V, action: &str) {
+    call(
+        v,
+        "agent.focusAction",
+        json!({"itemId":x["itemId"],"version":x["version"],"action":action}),
+    );
+}
+fn denied(v: &mut Service, x: &V, action: &str) {
+    let r = request(
+        v,
+        "agent.focusAction",
+        json!({"itemId":x["itemId"],"version":x["version"],"action":action}),
+    );
+    assert_eq!(r["ok"], false, "{r}");
+}
+fn stats(v: &Service) -> V {
+    v.agent_snapshot().unwrap()["focus"].clone()
+}
+fn input(h: &Mock, i: usize) -> V {
+    let payload = &h.requests.lock().unwrap()[i];
+    assert_eq!(items(&payload["tools"]).len(), 1);
+    assert_eq!(payload["tools"][0]["name"], "memory_search");
+    parse(s(&payload["messages"][1]["content"])).unwrap()
+}
+fn alerts(h: &Mock, kind: &str) -> usize {
+    h.events
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|e| *e == kind)
+        .count()
+}
+fn message_db(dir: &Dir, v: &Service) -> Connection {
+    let path = dir
+        .0
+        .join("accounts")
+        .join(v.active_key().unwrap())
+        .join("messages.sqlite");
+    assert!(path.is_file());
+    Connection::open(path).unwrap()
+}
+
+#[test]
+fn group_watch_validates_consent_window_keywords_and_message_eligibility() {
+    let (_dir, h, mut v) = setup_with_second_group(true);
+    for patch in [
+        json!({"confirm":false}),
+        json!({"chatId":PERSON}),
+        json!({"until":NOW}),
+        json!({"until":-1}),
+        json!({"modelFingerprint":"stale"}),
+        json!({"keywords":["same","same"]}),
+        json!({"role":"  "}),
+        json!({"instruction":"\u{1}"}),
+        json!({"link":1}),
+        json!({"notify":null}),
+        json!({"unchecked":true}),
+    ] {
+        assert_eq!(
+            request(&mut v, "agent.focusSave", merged(rule(GROUP), &patch))["ok"],
+            false
+        );
+    }
+    assert!(items(&stats(&v)["rules"]).is_empty());
+    watch(&mut v, GROUP);
+    let before = stats(&v);
+    for key in ["accountKey", "policyId", "grantId"] {
+        assert!(before["rules"][0].get(key).is_none());
+    }
+    let a = v.active_key().unwrap();
+    let p = v.policy(&a, GROUP).unwrap();
+    let c = v.agent_chat(GROUP).unwrap();
+    let g = v.grants().unwrap()[0].clone();
+    h.advance(100);
+    let m = merged(
+        incoming(GROUP, "om_no", "P0"),
+        &json!({"createTimeMs":h.now(),"source":"peer"}),
+    );
+    for patch in [
+        json!({"baseline":true}),
+        json!({"deleted":true}),
+        json!({"bodyDeleted":true}),
+        json!({"source":"agent_echo"}),
+        json!({"source":"self_unattributed"}),
+        json!({"sender":{"type":"app"}}),
+        json!({"createTimeMs":NOW}),
+        json!({"firstSeenMs":NOW}),
+        json!({"createTimeMs":h.now()+1}),
+        json!({"chatId":OTHER_GROUP}),
+        json!({"msgType":"system"}),
+        json!({"text":" "}),
+    ] {
+        assert!(
+            !v.focus_enqueue(&c, &p, &merged(m.clone(), &patch), &g)
+                .unwrap()
+        );
+    }
+    assert!(
+        !v.focus_enqueue(&c, &p, &m, &merged(g, &json!({"collectionPaused":true})))
+            .unwrap()
+    );
+    h.feed(&mut v, incoming(OTHER_GROUP, "om_unwatched", "P0"));
+    h.advance(7 * DAY);
+    v.agent_tick().unwrap();
+    assert_eq!(stats(&v), before);
+    assert_eq!(list(&mut v, ""), json!({"days":[],"items":[],"more":false}));
+    assert_eq!((h.count(), h.writes()), (0, 0));
+}
+
+#[test]
+fn first_arrival_keeps_its_deadline_across_restarts_and_ordinary_messages_do_not_recur() {
+    let (dir, h, mut v) = setup();
+    watch(&mut v, GROUP);
+    h.feed(&mut v, incoming(GROUP, "om_1", "第一条"));
+    let first_due = h.now() + 300000;
+    h.advance(119000);
+    h.feed(&mut v, incoming(GROUP, "om_2", "第二条"));
+    assert_eq!(stats(&v)["rules"][0]["pending"], 2);
+    drop(v);
+    let mut v = restore(&dir, &h);
+    h.advance(first_due - h.now() - 1);
+    v.agent_tick().unwrap();
+    assert_eq!(h.count(), 0);
+    h.push(reports(&[merged(
+        report("om_1"),
+        &json!({"level":"ordinary"}),
+    )]));
+    h.advance(1);
+    v.agent_tick().unwrap();
+    assert_eq!(h.count(), 1);
+    assert_eq!(
+        input(&h, 0)["incoming"],
+        json!([
+            {"from":1,"at":first_due-300100,"id":"om_1","text":"第一条"},
+            {"from":1,"at":first_due-150100,"id":"om_2","text":"第二条"}
+        ])
+    );
+    assert_eq!(stats(&v)["rules"][0]["pending"], 0);
+    drop(v);
+    let mut v = restore(&dir, &h);
+    h.advance(DAY);
+    v.agent_tick().unwrap();
+    assert_eq!(h.count(), 1);
+    assert_eq!(v.agent_snapshot().unwrap()["workCount"], 0);
+    assert!(
+        v.agent_tasks(&v.active_key().unwrap(), None)
+            .unwrap()
+            .is_empty()
+    );
+    assert!(items(&list(&mut v, "")["days"]).is_empty());
+}
+
+#[test]
+fn cross_group_association_never_leaks_to_models_and_daily_history_is_immutable() {
+    let (_dir, h, mut v) = setup_with_second_group(true);
+    watch(&mut v, GROUP);
+    watch(&mut v, OTHER_GROUP);
+    for (text, category) in [("负责审核上线时间", "experience"), ("语言风格", "style")]
+    {
+        call(
+            &mut v,
+            "memory.save",
+            json!({"chatId":GROUP,"text":text,"category":category,"allowedChatIds":[GROUP],"expiresAtMs":null}),
+        );
+    }
+    send_report(
+        &mut v,
+        &h,
+        GROUP,
+        "om_1",
+        "紧急 ＩＮＣ－４２６ 检查未通过",
+        json!({"level":"urgent"}),
+    );
+    let x = active(&mut v, GROUP);
+    assert_eq!(x["level"], "urgent");
+    assert_eq!(x["key"], "inc-426");
+    assert_eq!(stats(&v)["count"], 1);
+    assert_eq!(alerts(&h, "urgent"), 1);
+    assert_eq!(input(&h, 0)["memories"], json!(["负责审核上线时间"]));
+    let src = call(
+        &mut v,
+        "agent.focusSource",
+        json!({"day":"","itemId":x["itemId"]}),
+    );
+    assert_eq!(src["messages"][0]["messageId"], "om_1");
+    assert_eq!(src["messages"][0]["truncated"], false);
+    assert!(!src.to_string().contains(PEER));
+    act(&mut v, &x, "track");
+    let tracked = active(&mut v, GROUP);
+    act(&mut v, &tracked, "useful");
+    denied(&mut v, &x, "seen");
+    send_report(
+        &mut v,
+        &h,
+        OTHER_GROUP,
+        "om_b",
+        "P0 INC-426",
+        json!({"summary":"隔离群独有信息"}),
+    );
+    let remote = active(&mut v, OTHER_GROUP);
+    assert_eq!(
+        remote["related"],
+        json!([{"chatId":GROUP,"itemId":x["itemId"],"title":x["title"],"status":"open"}])
+    );
+    for private in ["负责审核上线时间", "发布检查未通过", "om_1", GROUP] {
+        assert!(!input(&h, 1).to_string().contains(private));
+    }
+    h.advance(DAY + HOUR);
+    send_report(
+        &mut v,
+        &h,
+        GROUP,
+        "om_2",
+        "INC-426 紧急故障已恢复",
+        json!({"level":"urgent","status":"resolved","topic":"新话题","summary":"已经解决"}),
+    );
+    let payload = input(&h, 2);
+    assert_eq!(payload["feedback"][0]["result"], "useful");
+    assert_eq!(payload["prior"][0]["tracking"], true);
+    assert!(!payload.to_string().contains("隔离群独有信息"));
+    let updated = active(&mut v, GROUP);
+    assert_eq!(updated["itemId"], x["itemId"]);
+    assert_eq!(updated["status"], "resolved");
+    assert_eq!(updated["level"], "info");
+    assert_eq!(updated["tracking"], false);
+    assert_eq!(updated["sources"], json!(["om_1", "om_2"]));
+    let days = call(
+        &mut v,
+        "agent.focusList",
+        json!({"day":"","chatId":GROUP,"offset":0}),
+    )["days"]
+        .clone();
+    assert_eq!(items(&days).len(), 2);
+    let old = call(
+        &mut v,
+        "agent.focusSource",
+        json!({"day":days[1],"itemId":x["itemId"]}),
+    );
+    assert_eq!(old["item"]["status"], "open");
+    assert_eq!(old["messages"], src["messages"]);
+    assert_eq!(alerts(&h, "urgent"), 1);
+    act(&mut v, &updated, "ignore");
+    assert_eq!(active(&mut v, OTHER_GROUP)["related"], json!([]));
+    assert_eq!(h.writes(), 0);
+    assert!(items(&v.agent_snapshot().unwrap()["approvals"]).is_empty());
+}
+
+#[test]
+fn bilateral_linking_requires_matching_literal_in_cited_source_and_reply_scope_is_independent() {
+    let (_dir, h, mut v) = setup_with_second_group(true);
+    watch(&mut v, GROUP);
+    call(
+        &mut v,
+        "agent.focusSave",
+        merged(rule(OTHER_GROUP), &json!({"link":false})),
+    );
+    call(
+        &mut v,
+        "agent.replies",
+        json!({"scope":"direct","delivery":"review"}),
+    );
+    for (c, id) in [(GROUP, "om_a"), (OTHER_GROUP, "om_b")] {
+        send_report(&mut v, &h, c, id, "重大故障 INC-426", json!({}));
+    }
+    let x = active(&mut v, GROUP);
+    assert!(items(&x["related"]).is_empty());
+    assert_eq!(active(&mut v, OTHER_GROUP)["related"], json!([]));
+    denied(&mut v, &x, "draft");
+    watch(&mut v, OTHER_GROUP);
+    send_report(
+        &mut v,
+        &h,
+        OTHER_GROUP,
+        "om_c",
+        "生产事故 INC-426-other",
+        json!({"topic":"编号未核实"}),
+    );
+    let y = items(&list(&mut v, "")["items"])
+        .iter()
+        .find(|x| x["topic"] == "编号未核实")
+        .unwrap()
+        .clone();
+    assert_eq!(y["key"], "");
+    assert_eq!(y["related"], json!([]));
+    assert_eq!(h.writes(), 0);
+}
+
+#[test]
+fn unchanged_findings_deduplicate_and_only_a_new_urgent_transition_alerts() {
+    let (_dir, h, mut v) = setup();
+    watch(&mut v, GROUP);
+    for id in ["om_1", "om_2"] {
+        send_report(
+            &mut v,
+            &h,
+            GROUP,
+            id,
+            "SEV-1 INC-426",
+            json!({"level":"urgent"}),
+        );
+    }
+    let x = active(&mut v, GROUP);
+    assert_eq!(x["version"], 1);
+    assert_eq!(x["sources"], json!(["om_1"]));
+    assert_eq!(alerts(&h, "urgent"), 1);
+    act(&mut v, &x, "track");
+    send_report(
+        &mut v,
+        &h,
+        GROUP,
+        "om_3",
+        "ＡＢ－２０ INC-426",
+        json!({"level":"info","summary":"跟踪中"}),
+    );
+    let tracked = active(&mut v, GROUP);
+    assert_eq!(tracked["level"], "important");
+    assert_eq!(stats(&v)["count"], 1);
+    act(&mut v, &tracked, "irrelevant");
+    assert_eq!(stats(&v)["count"], 0);
+    let last = active(&mut v, GROUP);
+    act(&mut v, &last, "ignore");
+    let ignored = active(&mut v, GROUP);
+    denied(&mut v, &ignored, "draft");
+    send_report(
+        &mut v,
+        &h,
+        GROUP,
+        "om_4",
+        "P0 INC-426",
+        json!({"level":"urgent","summary":"忽略期间"}),
+    );
+    assert_eq!(input(&h, 3)["feedback"][0]["result"], "ignore");
+    assert_eq!(active(&mut v, GROUP), ignored);
+    assert_eq!(alerts(&h, "urgent"), 1);
+    act(&mut v, &ignored, "restore");
+    send_report(
+        &mut v,
+        &h,
+        GROUP,
+        "om_5",
+        "P0 INC-426",
+        json!({"level":"urgent","summary":"恢复后"}),
+    );
+    assert_eq!(alerts(&h, "urgent"), 2);
+    assert_eq!(active(&mut v, GROUP)["ignored"], false);
+    let x = active(&mut v, GROUP);
+    act(&mut v, &x, "seen");
+    assert_eq!(stats(&v)["count"], 0);
+}
+
+#[test]
+fn invalid_answers_are_parked_no_tool_can_execute_and_owner_retry_reuses_verified_input() {
+    let (_dir, h, mut v) = setup();
+    watch(&mut v, GROUP);
+    let x = report("om_yes");
+    let wrong = merged(x.clone(), &json!({"topic":"ｉＮＣ-４２６ 发布风险"}));
+    let mut bad_tool = reports(std::slice::from_ref(&x));
+    bad_tool["toolCalls"] =
+        json!([{"id":"injected","name":"messages_reply","arguments":{"text":"不允许"}}]);
+    let invalid = [
+        reports(&[report("om_forged")]),
+        bad_tool,
+        reports(&[x.clone(), wrong]),
+        reports(&[merged(x.clone(), &json!({"sources":["om_yes","om_yes"]}))]),
+        reports(&[merged(x.clone(), &json!({"level":"elevated"}))]),
+        reports(&[merged(x.clone(), &json!({"extra":true}))]),
+        answer(r#"{"items":[],"extra":0}"#),
+        answer("{bad json"),
+    ];
+    for (i, reply) in invalid.into_iter().enumerate() {
+        h.push(reply);
+        if i == 0 {
+            h.feed(&mut v, incoming(GROUP, "om_yes", "P0 INC-426"));
+        } else {
+            call(
+                &mut v,
+                "agent.focusManage",
+                json!({"action":"retry","chatId":GROUP}),
+            );
+            v.agent_tick().unwrap();
+        }
+        let st = stats(&v);
+        assert_eq!(st["rules"][0]["failed"], 1);
+        assert_eq!(st["rules"][0]["pending"], 1);
+        h.advance(900000);
+        v.agent_tick().unwrap();
+        assert_eq!(h.count(), i + 1);
+        assert_eq!(h.writes(), 0);
+        assert_eq!(list(&mut v, "")["items"], json!([]));
+    }
+    let wrapped = format!("\x60\x60\x60JSON\n{}\n\x60\x60\x60", json!({"items":[x]}));
+    h.push(answer(&wrapped));
+    call(
+        &mut v,
+        "agent.focusManage",
+        json!({"action":"retry","chatId":GROUP}),
+    );
+    v.agent_tick().unwrap();
+    assert_eq!(active(&mut v, GROUP)["sources"], json!(["om_yes"]));
+    assert_eq!(stats(&v)["rules"][0]["pending"], 0);
+    call(&mut v, "data.deleteBodies", json!({}));
+    for table in ["focus_rules", "focus_pending", "focus_items", "focus_daily"] {
+        assert!(!v.db.exists(&format!("SELECT 1 FROM {table}"), []).unwrap());
+    }
+    assert_eq!(list(&mut v, "")["items"], json!([]));
+}
+
+#[test]
+fn temporary_watch_deadline_leaves_model_time_and_mentions_follow_reply_route() {
+    let (_dir, h, mut v) = setup();
+    call(
+        &mut v,
+        "agent.focusSave",
+        merged(rule(GROUP), &json!({"until":NOW+100000})),
+    );
+    h.feed(&mut v, incoming(GROUP, "om_temp", "短暂关注"));
+    assert_eq!(
+        v.db.query_row("SELECT due FROM focus_pending", [], |r| r.get::<_, i64>(0))
+            .unwrap(),
+        NOW + 35000
+    );
+    h.advance(70000);
+    v.agent_tick().unwrap();
+    assert_eq!(h.count(), 0);
+    assert_eq!(stats(&v)["rules"][0]["active"], false);
+    assert_eq!(
+        request(
+            &mut v,
+            "agent.focusManage",
+            json!({"chatId":GROUP,"action":"retry"})
+        )["ok"],
+        false
+    );
+    watch(&mut v, GROUP);
+    let mut mention = incoming(GROUP, "om_me", "P0 @本人");
+    mention["mentionOpenIds"] = json!([OWNER]);
+    h.push(answer(r#"{"skip":true}"#));
+    h.feed(&mut v, mention);
+    v.agent_tick().unwrap();
+    assert_eq!(h.count(), 1);
+    assert_eq!(
+        h.requests.lock().unwrap()[0]["tools"][0]["name"],
+        "messages_reply"
+    );
+    assert_eq!(first(&v)["reason"], "无需回复");
+    assert_eq!(stats(&v)["rules"][0]["pending"], 0);
+    assert_eq!(h.writes(), 0);
+}
+
+#[test]
+fn stale_or_removed_group_item_cannot_release_an_old_draft() {
+    for cause in ["new_message", "change", "ignore", "remove", "revoke"] {
+        let (_dir, h, mut v) = setup();
+        watch(&mut v, GROUP);
+        send_report(&mut v, &h, GROUP, "om_1", "P0 INC-426", json!({}));
+        let x = active(&mut v, GROUP);
+        act(&mut v, &x, "draft");
+        denied(&mut v, &x, "draft");
+        h.push(answer("我来核对。"));
+        v.agent_tick().unwrap();
+        let a = approval(&v);
+        match cause {
+            "new_message" => h.feed(&mut v, incoming(GROUP, "om_2", "已有其他人接手。")),
+            "change" => {
+                watch(&mut v, GROUP);
+                denied(&mut v, &x, "draft");
+                assert_eq!(alerts(&h, "request"), 1);
+            }
+            "ignore" => act(&mut v, &x, "ignore"),
+            "remove" => {
+                call(
+                    &mut v,
+                    "agent.focusManage",
+                    json!({"chatId":GROUP,"action":"remove"}),
+                );
+                assert_eq!(list(&mut v, "")["days"], json!([]));
+            }
+            "revoke" => {
+                let id = v.grants().unwrap()[0]["grantId"].clone();
+                call(&mut v, "reading.revoke", json!({"grantId":id}));
+                assert_eq!(list(&mut v, "")["items"], json!([]));
+                assert_eq!(
+                    request(
+                        &mut v,
+                        "agent.focusSource",
+                        json!({"day":"","itemId":x["itemId"]})
+                    )["ok"],
+                    false
+                );
+            }
+            _ => unreachable!(),
+        }
+        assert_eq!(
+            request(
+                &mut v,
+                "approvals.decide",
+                json!({"decision":"approve","approvalId":a["approvalId"]})
+            )["ok"],
+            false,
+            "{cause}"
+        );
+        v.agent_tick().unwrap();
+        assert_eq!((h.count(), h.writes()), (2, 0));
+    }
+}
+
+#[test]
+fn consent_change_prevents_backfill_and_tool_cannot_target_another_chat() {
+    let (_dir, h, mut v) = setup_with_second_group(true);
+    watch(&mut v, GROUP);
+    h.feed(&mut v, incoming(GROUP, "om_old", "历史内容"));
+    assert_eq!(stats(&v)["rules"][0]["pending"], 1);
+    call(
+        &mut v,
+        "agent.focusSave",
+        merged(rule(GROUP), &json!({"instruction":"只关注发布"})),
+    );
+    assert_eq!(stats(&v)["rules"][0]["pending"], 0);
+    send_report(&mut v, &h, GROUP, "om_fresh", "P0 INC-426", json!({}));
+    assert!(!input(&h, 0).to_string().contains("om_old"));
+    let x = active(&mut v, GROUP);
+    h.push(tool("messages_reply",json!({"chatId":OTHER_GROUP,"text":"越界","parentMessageId":"om_fresh","sourceDocumentIds":[]})));
+    act(&mut v, &x, "draft");
+    v.agent_tick().unwrap();
+    assert_eq!(v.agent_snapshot().unwrap()["approvals"], json!([]));
+    assert_eq!(first(&v)["status"], "waiting_owner");
+    assert_eq!((h.count(), h.writes()), (2, 0));
+}
+
+#[test]
+fn failed_local_read_stays_parked_until_retry_and_deleted_sources_disappear() {
+    let (dir, h, mut v) = setup();
+    watch(&mut v, GROUP);
+    h.feed(&mut v, incoming(GROUP, "om_bad", "普通新消息"));
+    v.agent_tick().unwrap();
+    let db = message_db(&dir, &v);
+    let original: String = db
+        .query_row(
+            "SELECT message_json FROM messages WHERE message_id='om_bad'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    db.execute("UPDATE messages SET message_json='{bad'", [])
+        .unwrap();
+    h.advance(300000);
+    assert!(v.focus_take().unwrap().is_null());
+    assert_eq!(stats(&v)["rules"][0]["failed"], 1);
+    db.execute("UPDATE messages SET message_json=?", [original])
+        .unwrap();
+    h.advance(7 * DAY);
+    v.agent_tick().unwrap();
+    assert_eq!(h.count(), 0);
+    h.push(reports(&[report("om_bad")]));
+    call(
+        &mut v,
+        "agent.focusManage",
+        json!({"chatId":GROUP,"action":"retry"}),
+    );
+    v.agent_tick().unwrap();
+    assert_eq!(h.count(), 1);
+    let x = active(&mut v, GROUP);
+    let src = json!({"day":"","itemId":x["itemId"]});
+    assert_eq!(
+        items(&call(&mut v, "agent.focusSource", src.clone())["messages"]).len(),
+        1
+    );
+    db.execute(
+        "UPDATE messages SET message_json=json_set(message_json,'$.bodyDeleted',json('true'))",
+        [],
+    )
+    .unwrap();
+    assert!(items(&call(&mut v, "agent.focusSource", src)["messages"]).is_empty());
+    denied(&mut v, &x, "draft");
+    assert_eq!(h.writes(), 0);
+}
+
+#[test]
+fn model_result_rechecks_originals_and_authority_and_only_consumes_its_own_batch() {
+    for cause in ["edit", "remove", "replace", "revoke", "expire", "new"] {
+        let (dir, h, mut v) = setup();
+        call(
+            &mut v,
+            "agent.focusSave",
+            merged(rule(GROUP), &json!({"until":NOW+HOUR})),
+        );
+        h.feed(&mut v, incoming(GROUP, "om_a", "更新 INC-426"));
+        h.advance(300000);
+        let batch = v.focus_take().unwrap();
+        assert_eq!(batch["fresh"][0]["messageId"], "om_a");
+        match cause {
+            "edit" => {
+                let db = message_db(&dir, &v);
+                db.execute(
+                    "UPDATE messages SET message_json=json_set(message_json,'$.text','新原文')",
+                    [],
+                )
+                .unwrap();
+            }
+            "remove" => {
+                call(
+                    &mut v,
+                    "agent.focusManage",
+                    json!({"chatId":GROUP,"action":"remove"}),
+                );
+            }
+            "replace" => watch(&mut v, GROUP),
+            "revoke" => {
+                let id = v.grants().unwrap()[0]["grantId"].clone();
+                call(&mut v, "reading.revoke", json!({"grantId":id}));
+            }
+            "expire" => h.advance(HOUR),
+            "new" => h.feed(&mut v, incoming(GROUP, "om_b", "随后到达")),
+            _ => unreachable!(),
+        }
+        let result = v.focus_finish(
+            &batch,
+            &reports(&[merged(report("om_a"), &json!({"level":"urgent"}))]),
+        );
+        if cause == "new" {
+            assert_eq!(result.unwrap()["notify"], true);
+            assert_eq!(stats(&v)["rules"][0]["pending"], 1);
+            assert_eq!(active(&mut v, GROUP)["sources"], json!(["om_a"]));
+            assert_eq!(
+                v.db.query_row("SELECT mid FROM focus_pending", [], |r| r
+                    .get::<_, String>(0))
+                    .unwrap(),
+                "om_b"
+            );
+        } else {
+            assert!(result.is_err(), "{cause}");
+            assert_eq!(list(&mut v, "")["items"], json!([]));
+            assert_eq!(alerts(&h, "urgent"), 0);
+        }
+        assert_eq!((h.count(), h.writes()), (0, 0));
+    }
+}
+
+#[test]
+fn pause_and_restart_keep_pending_work_and_crashes_do_not_restart_running_batches() {
+    let (dir, h, mut v) = setup();
+    watch(&mut v, GROUP);
+    h.feed(&mut v, incoming(GROUP, "om_pending", "新进度"));
+    call(&mut v, "agent.configure", json!({"enabled":false}));
+    h.advance(500000);
+    v.agent_tick().unwrap();
+    assert_eq!(stats(&v)["rules"][0]["pending"], 1);
+    assert_eq!(h.count(), 0);
+    call(&mut v, "agent.configure", json!({"enabled":true}));
+    let batch = v.focus_take().unwrap();
+    assert_eq!(batch["fresh"][0]["messageId"], "om_pending");
+    let mut t=v.new_task(&json!({"chatId":GROUP,"businessKey":"focus-analysis:interrupted","source":{"type":"message","messageIds":[]}})).unwrap();
+    t["focusAnalysis"] = batch["rule"]["ruleId"].clone();
+    t["status"] = json!("running");
+    v.save_task(&t).unwrap();
+    drop(v);
+    let mut v = restore(&dir, &h);
+    v.agent_tick().unwrap();
+    assert_eq!(stats(&v)["rules"][0]["failed"], 1);
+    assert!(v.agent_task(s(&t["taskId"])).unwrap().is_null());
+    assert_eq!(h.count(), 0);
+    call(
+        &mut v,
+        "agent.focusManage",
+        json!({"action":"retry","chatId":GROUP}),
+    );
+    h.push(reports(&[report("om_pending")]));
+    v.agent_tick().unwrap();
+    assert_eq!(h.count(), 1);
+    h.feed(&mut v, incoming(GROUP, "om_next", "普通进展"));
+    v.agent_clear(false).unwrap();
+    assert_eq!(list(&mut v, "")["items"], json!([]));
+    for table in ["focus_rules", "focus_pending"] {
+        assert!(!v.db.exists(&format!("SELECT 1 FROM {table}"), []).unwrap());
+    }
+    for table in ["focus_items", "focus_daily"] {
+        assert_eq!(
+            v.db.query_row(&format!("SELECT count(*) FROM {table}"), [], |r| r
+                .get::<_, i64>(0))
+                .unwrap(),
+            1
+        )
+    }
+    v.agent_clear(true).unwrap();
+    for table in ["focus_items", "focus_daily"] {
+        assert!(!v.db.exists(&format!("SELECT 1 FROM {table}"), []).unwrap());
+    }
+    assert_eq!(h.writes(), 0);
+}

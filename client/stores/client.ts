@@ -3,7 +3,7 @@ import { defineStore } from 'pinia';
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import type { Chat, ClientSnapshot, ErrorKind, MethodMap, ProductMethod, ProductReply } from '../../shared/ipc';
-import { STATE_EVENT, QUIT_UNCONFIRMED_EVENT } from '../../shared/ipc';
+import { STATE_EVENT, QUIT_UNCONFIRMED_EVENT, PAUSE_UNCONFIRMED_EVENT } from '../../shared/ipc';
 import { conversationQueue, type ConversationPanel, type ReplyEdit } from '../conversations';
 import { taskActivity } from '../agent';
 import { decodeCatalog, modelDisplayLabel, type ModelOption } from '../model-state';
@@ -41,6 +41,17 @@ function isSnapshot(value: unknown): value is ClientSnapshot {
 
 export const useClientStore = defineStore('client', () => {
   const snapshot = shallowRef<ClientSnapshot | null>(null);
+  const transitionRequired = ref(false);
+  async function transitionAction(action: 'open' | 'quit') {
+    if (!transitionRequired.value || snapshot.value) return;
+    error.value = null;
+    try { await invoke('vesivo_transition', { action }); }
+    catch {
+      error.value = action === 'open'
+        ? '无法打开发行页。请检查网络，或使用已下载的 Vesivo 1.1.0 安装包。'
+        : '退出尚未确认，请稍后再次退出。';
+    }
+  }
   const nativeAvailable = ref(isTauri());
   const initialized = ref(false);
   const pending = ref<ProductMethod[]>([]);
@@ -52,6 +63,7 @@ export const useClientStore = defineStore('client', () => {
   let clock: ReturnType<typeof setInterval> | undefined;
   let unlisten: UnlistenFn | undefined;
   let unlistenQuit: UnlistenFn | undefined;
+  let unlistenPause: UnlistenFn | undefined;
   let refreshing: Promise<unknown> | undefined;
   const busy = computed(() => pending.value.length > 0);
   const selectedChats = computed(() => snapshot.value?.chats.filter(chat => chat.selectable && chat.selected) ?? []);
@@ -87,15 +99,28 @@ export const useClientStore = defineStore('client', () => {
   const canRunAgent = computed(() => external.canRunAgent(snapshot.value));
   const canResumeTask = (taskId: string) => external.canResumeTask(snapshot.value, taskId);
   const modelLabel = computed(() => modelDisplayLabel(snapshot.value?.model));
+  const connectionPrompt = computed(() => {
+    const c = snapshot.value?.connection;
+    if (c?.identityState === 'restoring') return { action: '正在自动登录…', note: '正在核对飞书账号…' };
+    if (c?.identityState === 'awaiting_confirmation' || c?.identityState === 'mismatch')
+      return { action: '核对账号', note: '请核对飞书账号后继续。' };
+    if (c?.oauthState === 'security_confirmation_required') return { action: '安全确认', note: '请先在飞书完成安全确认。' };
+    if (c?.oauthState === 'network_error') return { action: '重试连接', note: '暂时无法连接飞书，请检查网络。' };
+    if (c?.accountAlias && ['expired', 'needs_authorization'].includes(c.oauthState))
+      return { action: '重新授权', note: '请重新授权飞书账号。' };
+    return { action: '开始连接', note: '连接飞书后查看会话和任务。' };
+  });
   const connectionLabel = computed(() => {
     const c = snapshot.value?.connection;
     if (!c) return nativeAvailable.value ? '正在读取本机状态' : '需要原生客户端';
     if (!externalProfileReady.value) return '独立连接环境未就绪';
     if (!ownedFeishuProfile.value) return '请重新连接飞书';
+    if (c.identityState === 'restoring') return '正在自动登录…';
     if (c.identityState === 'mismatch') return '账号已变更，待核对';
     if (c.identityState === 'awaiting_confirmation') return '请确认本人账号';
     if (feishuReady.value) return '已连接';
-    if (c.identityState === 'unverified' && ['complete', 'partial'].includes(c.oauthState)) return '待恢复登录';
+    if (c.identityState === 'unverified' && ['complete', 'partial'].includes(c.oauthState)) return '待重新连接';
+    if (c.oauthState === 'network_error') return '网络不可用，待重试';
     if (c.oauthState === 'needs_authorization') return '待授权';
     if (c.oauthState === 'partial') return '已连接，部分能力受限';
     if (['waiting_browser', 'polling'].includes(c.oauthState)) return '等待本人授权';
@@ -203,12 +228,12 @@ export const useClientStore = defineStore('client', () => {
     };
     const credentialCommand = method === 'model.credential.check' || method === 'model.credential.cancel';
     const connectionDraft = method === 'model.list' || method.startsWith('model.login.');
-    const readsOnly = connectionDraft || ['snapshot', 'data.messages', 'data.operations', 'tasks.get', 'tasks.list', 'tasks.work', 'memory.list'].includes(method);
+    const readsOnly = connectionDraft || ['snapshot', 'agent.focusList', 'agent.focusSource', 'data.messages', 'data.operations', 'tasks.get', 'tasks.list', 'tasks.work', 'memory.list'].includes(method);
     const alias = snapshot.value?.connection.accountAlias;
     const accountBound = /^(reading\.|chats\.|agent\.|tasks\.|memory\.|approvals\.|documents\.)/.test(method);
     // These queries rerun on every collector revision. They have their own
     // loading state and must not disable a dialog or clear a save error.
-    const background = method === 'data.messages' || method === 'memory.list' || method === 'tasks.work';
+    const background = method === 'agent.focusSource' || method === 'agent.focusList' || method === 'data.messages' || method === 'memory.list' || method === 'tasks.work';
     if (!background && !connectionDraft) {
       pending.value = [...pending.value, method];
       if (!discovery) error.value = null;
@@ -226,6 +251,12 @@ export const useClientStore = defineStore('client', () => {
       if (accountBound && alias !== snapshot.value?.connection.accountAlias) return undefined;
       if (!connectionDraft && readsOnly && method !== 'snapshot' && snapshot.value && reply.revision < snapshot.value.revision) return undefined;
       if (!reply.ok) {
+        if (method === 'snapshot' && !snapshot.value && reply.revision === 0
+          && reply.error.kind === 'unsupported'
+          && reply.error.message === '请先安装并打开 Vesivo 1.1.0，完成数据接管后再安装当前版本。') {
+          transitionRequired.value = true;
+          return undefined;
+        }
         if (discovery) {
           discovery(reply.error.kind);
           if (reply.error.kind === 'conflict') await refresh();
@@ -429,10 +460,30 @@ export const useClientStore = defineStore('client', () => {
     } catch {
       error.value = '无法接收本机退出反馈。';
     }
+    try {
+      unlistenPause = await listen<unknown>(PAUSE_UNCONFIRMED_EVENT, ({ payload }) => {
+        if (!payload || typeof payload !== 'object' || Array.isArray(payload) || Object.keys(payload).length !== 1
+          || !Object.hasOwn(payload, 'paused') || !('paused' in payload) || typeof payload.paused !== 'boolean') return;
+        error.value = payload.paused
+          ? '尚未确认全部停止，青雀可能仍在处理来信。请在概览中核对后重试。'
+          : '尚未确认继续活动。请在概览中核对后重试。';
+      }, { target: { kind: 'WebviewWindow', label: 'main' } });
+    } catch {
+      error.value = '无法接收菜单栏暂停反馈。';
+    }
     await refresh();
   }
 
-  function dispose() { rememberApiCatalog(null); clearTimeout(noticeTimer);if (recentTimer) clearInterval(recentTimer); initialized.value = false; unlisten?.(); unlisten = undefined; unlistenQuit?.(); unlistenQuit = undefined; if (clock) clearInterval(clock); }
+  function dispose() {
+    rememberApiCatalog(null);
+    clearTimeout(noticeTimer);
+    if (recentTimer) clearInterval(recentTimer);
+    initialized.value = false;
+    unlisten?.(); unlisten = undefined;
+    unlistenQuit?.(); unlistenQuit = undefined;
+    unlistenPause?.(); unlistenPause = undefined;
+    if (clock) clearInterval(clock);
+  }
   let noticeTimer: ReturnType<typeof setTimeout>|undefined;
   function notify(message: string) {
     clearTimeout(noticeTimer);notice.value = message;
@@ -440,7 +491,7 @@ export const useClientStore = defineStore('client', () => {
   }
   function isPending(method: ProductMethod) { return pending.value.includes(method); }
 
-  return { snapshot, queue, replyEdits, decisionNotes, replies, inReplyScope, globalRead, collecting, conversationPanel, nativeAvailable, initialized, pending, busy, error, notice, connectionOpen, openFeishuWindow, now,
+  return { snapshot, transitionRequired, transitionAction, queue, replyEdits, decisionNotes, replies, inReplyScope, globalRead, collecting, conversationPanel, nativeAvailable, initialized, pending, busy, error, notice, connectionOpen, openFeishuWindow, now,
     canSyncChats, syncChats, syncingChats, chatSyncError,
-    selectedChats, newChats, recentChats, hasOlderChats, pendingApprovals, externalProfileReady, ownedFeishuProfile, feishuReady, modelReady, canRunAgent, canResumeTask, modelLabel, connectionLabel, runtimeLabel, agentState, collectionState, apiCatalog, rememberApiCatalog, call, saveLearning, refresh, initialize, dispose, notify, isPending };
+    selectedChats, newChats, recentChats, hasOlderChats, pendingApprovals, externalProfileReady, ownedFeishuProfile, feishuReady, modelReady, canRunAgent, canResumeTask, modelLabel, connectionPrompt, connectionLabel, runtimeLabel, agentState, collectionState, apiCatalog, rememberApiCatalog, call, saveLearning, refresh, initialize, dispose, notify, isPending };
 });

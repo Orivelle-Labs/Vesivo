@@ -1,0 +1,580 @@
+//! Offline parity for test/cli/adapter, phase2/connection-output and
+//! phase3/integration/{wiki-adapter,agent-adapter}. No test runs lark-cli.
+use super::*;
+fn cli(name: &str, p: &V) -> Plan {
+    build::plan(name, p).unwrap()
+}
+fn parse(name: &str, p: &V, raw: V, err: &str, exit: i32) -> V {
+    parse::handle(
+        name,
+        p,
+        &cli(name, p),
+        Ok(Output {
+            stdout: Zeroizing::new(serde_json::to_vec(&raw).unwrap()),
+            stderr: Zeroizing::new(err.as_bytes().to_vec()),
+            exit: Some(exit),
+        }),
+    )
+}
+fn envelope(name: &str, p: &V, d: V) -> V {
+    parse(
+        name,
+        p,
+        json!({"ok":true,"identity":"user","data":d}),
+        "",
+        0,
+    )
+}
+fn query(plan: &Plan) -> V {
+    let i = plan.args.iter().position(|x| x == "--params").unwrap();
+    serde_json::from_str(&plan.args[i + 1]).unwrap()
+}
+fn body(plan: &Plan) -> V {
+    serde_json::from_slice(&plan.input).unwrap()
+}
+fn history() -> V {
+    json!({"chatId":"oc_fixture","startTimeSec":1700000000,"endTimeSec":1700000010,"pageSize":1})
+}
+fn raw() -> V {
+    json!({"message_id":"om_test","chat_id":"oc_fixture","msg_type":"text","create_time":"1700000000123","update_time":1700000000456u64,"sender":{"id":"ou_peer","sender_type":"user","id_type":"open_id"},"body":{"content":json!({"text":"中文🙂"}).to_string()},"parent_id":"om_parent","root_id":"om_root","thread_id":"omt_test"})
+}
+fn send() -> V {
+    json!({"chatId":"oc_fixture","messageId":"om_parent","text":"@/untrusted\n$() --as bot\n中文🙂","uuid":"operation_1"})
+}
+fn event() -> V {
+    json!({"calendarId":"fixture@group.calendar.feishu.cn","summary":"合成会议","startTime":"2026-11-24T10:00:00+08:00","endTime":"2026-11-24T10:30:00+08:00","timeZone":"Asia/Shanghai","idempotencyKey":"00000000-0000-4000-8000-000000000000","eventId":"fixture_event_1","attendeeIds":["ou_peer"],"userId":"ou_owner"})
+}
+
+#[test]
+fn envelope_rejects_raw_openapi_bot_malformed_and_nonzero_exit() {
+    for (value, exit) in [
+        (json!({"code":0,"data":{}}), 0),
+        (json!({"ok":true,"identity":"bot","data":{}}), 0),
+        (json!({"ok":true,"identity":"user","data":[]}), 0),
+        (ok(raw()), 3),
+    ] {
+        let r = parse("sendText", &send(), value, "", exit);
+        assert_eq!(r, stopped("protocol", true));
+    }
+    for (typ, sub, kind, uncertain) in [
+        ("authentication", "expired_token", "auth", false),
+        ("authorization", "missing_scope", "permission", false),
+        ("api", "rate_limit", "rate_limit", false),
+        ("api", "server_error", "business", true),
+        ("api", "timeout", "business", true),
+        ("api", "quota_exceeded", "business", false),
+        ("network", "timeout", "network", true),
+        ("internal", "storage", "process", true),
+        ("validation", "invalid_argument", "validation", false),
+        ("policy", "access_denied", "permission", true),
+    ] {
+        let err=json!({"ok":false,"error":{"type":typ,"subtype":sub,"retry_after_seconds":3,"missing_scopes":["im:chat:read","SECRET lower only"],"code":42,"message":"SECRET","hint":"SECRET"},"data":{"message_id":"om_untrusted"}}).to_string();
+        let r = parse("sendText", &send(), V::Null, &err, 3);
+        assert_eq!(
+            r,
+            json!({"ok":false,"kind":kind,"subtype":sub,"code":42,"retryAfterMs":3000,"missingScopes":["im:chat:read"],"resultUnknown":uncertain})
+        );
+        assert_eq!(
+            parse("listMessages", &history(), V::Null, &err, 3)["resultUnknown"],
+            false
+        );
+        let mut dry = send();
+        dry["dryRun"] = json!(true);
+        assert_eq!(
+            parse("sendText", &dry, V::Null, &err, 3)["resultUnknown"],
+            false
+        );
+    }
+    let plan = cli("sendText", &send());
+    assert_eq!(
+        parse::handle("sendText", &send(), &plan, Err(Fault::Spawn)),
+        stopped("process", false)
+    );
+    assert_eq!(
+        parse::handle("sendText", &send(), &plan, Err(Fault::Interrupted)),
+        stopped("unknown", true)
+    );
+}
+#[test]
+fn groups_users_and_mute_metadata_remain_distinct() {
+    let p = json!({"chatType":"all","recent":true,"pageToken":"more"});
+    let plan = cli("listChats", &p);
+    assert_eq!(
+        &plan.args[..7],
+        [
+            "api",
+            "GET",
+            "/open-apis/im/v1/chats",
+            "--as",
+            "user",
+            "--format",
+            "json"
+        ]
+    );
+    assert_eq!(
+        query(&plan),
+        json!({"types":"p2p,group","page_size":50,"page_token":"more","sort_type":"ByActiveTimeDesc","user_id_type":"open_id"})
+    );
+    assert!(build::plan("listChats", &json!({"chatType":"all"})).is_none());
+    let page = |p: &V, rows: V| {
+        envelope(
+            "listChats",
+            p,
+            json!({"items":rows,"has_more":true,"page_token":"next"}),
+        )
+    };
+    let rows = json!([{"chat_id":"oc_group","chat_mode":"group"},{"chat_id":"oc_t","chat_mode":"topic"},{"chat_id":"oc_peer","chat_mode":"p2p","p2p_target_id":"ou_member","p2p_target_type":"user"}]);
+    assert_eq!(
+        page(&p, rows)["data"],
+        json!({"items":[{"chatId":"oc_group","chatType":"group","chatMode":"group"},{"chatId":"oc_t","chatType":"group","chatMode":"topic"},{"chatId":"oc_peer","chatType":"p2p","chatMode":"p2p","p2pTargetId":"ou_member","p2pTargetType":"user"}],"hasMore":true,"nextPageToken":"next"})
+    );
+    assert_eq!(
+        envelope("listChats", &p, json!({"items":[],"has_more":true}))["kind"],
+        "protocol"
+    );
+    let direct = json!({"chatType":"p2p"});
+    for mode in [
+        json!(""),
+        V::Null,
+        json!("group"),
+        json!("topic"),
+        json!("bot"),
+        json!(1),
+    ] {
+        assert_eq!(
+            page(&direct, json!([{"chat_id":"oc_test","chat_mode":mode}]))["kind"],
+            "protocol"
+        );
+    }
+    let rows = json!([{"chat_id":"oc_a","chat_mode":"p2p"},{"chat_id":"oc_b","chat_mode":"p2p","p2p_target_type":"bot","p2p_target_id":"cli_other"},{"chat_id":"oc_c","chat_mode":"p2p","p2p_target_type":"future","p2p_target_id":"opaque"}]);
+    let r = page(&direct, rows);
+    assert!(r["data"]["items"][0].get("p2pTargetId").is_none());
+    assert_eq!(r["data"]["items"][1]["p2pTargetType"], "bot");
+    assert_eq!(r["data"]["items"][2]["p2pTargetType"], "future");
+    let p = json!({"chatIds":["oc_a","oc_a","oc_b","oc_unknown","oc_bad"]});
+    let plan = cli("groupMuteStatus", &p);
+    assert_eq!(
+        plan.args,
+        [
+            "api",
+            "POST",
+            "/open-apis/im/v1/chat_user_setting/batch_get_mute_status",
+            "--as",
+            "user",
+            "--format",
+            "json",
+            "--data",
+            "-"
+        ]
+    );
+    assert_eq!(
+        body(&plan),
+        json!({"chat_ids":["oc_a","oc_b","oc_unknown","oc_bad"]})
+    );
+    let result = envelope(
+        "groupMuteStatus",
+        &p,
+        json!({"items":[{"chat_id":"oc_a","is_muted":true},{"chat_id":"oc_b","is_muted":false},{"chat_id":"oc_bad","is_muted":false},{"chat_id":"oc_extra","is_muted":true}],"invalid_id_list":[{"id":"oc_bad"}]}),
+    );
+    assert_eq!(result["data"], json!({"oc_a":true,"oc_b":false}));
+    assert_eq!(
+        envelope(
+            "groupMuteStatus",
+            &p,
+            json!({"items":[{"chat_id":"oc_b","is_muted":"false"}]})
+        )["kind"],
+        "protocol"
+    );
+    for ids in [json!(["ou_x"]), json!(vec!["oc_x"; 101])] {
+        assert!(build::plan("groupMuteStatus", &json!({"chatIds":ids})).is_none());
+    }
+}
+#[test]
+fn messages_preserve_milliseconds_parent_and_real_mentions_only() {
+    let plan = cli("listMessages", &history());
+    assert_eq!(
+        &plan.args[..7],
+        [
+            "api",
+            "GET",
+            "/open-apis/im/v1/messages",
+            "--as",
+            "user",
+            "--format",
+            "json"
+        ]
+    );
+    assert_eq!(
+        query(&plan),
+        json!({"container_id_type":"chat","container_id":"oc_fixture","start_time":"1700000000","end_time":"1700000010","sort_type":"ByCreateTimeAsc","page_size":1})
+    );
+    let page = |v: &V| {
+        envelope(
+            "listMessages",
+            &history(),
+            json!({"items":[v],"has_more":false}),
+        )
+    };
+    let mut msg = raw();
+    msg["mentions"] = json!([{"id_type":"open_id","id":"ou_self"},{"id_type":"open_id","id":"ou_self"},{"id_type":"user_id","id":"ou_other"},{"id_type":"open_id","id":"all"}]);
+    assert_eq!(
+        page(&msg)["data"]["items"][0],
+        json!({"messageId":"om_test","chatId":"oc_fixture","msgType":"text","createTimeMs":1700000000123u64,"updateTimeMs":1700000000456u64,"sender":{"id":"ou_peer","type":"user","idType":"open_id"},"text":"中文🙂","parentId":"om_parent","rootId":"om_root","threadId":"omt_test","mentionOpenIds":["ou_self"]})
+    );
+    for (key, v) in [
+        ("chat_id", json!("oc_elsewhere")),
+        ("create_time", json!("timestamp")),
+        ("create_time", V::Null),
+        ("create_time", json!("9007199254740992")),
+        ("body", json!({"content":"{"})),
+    ] {
+        let mut invalid = raw();
+        invalid[key] = v;
+        assert_eq!(page(&invalid)["kind"], "protocol");
+    }
+    for typ in ["text", "image", "system"] {
+        msg["msg_type"] = json!(typ);
+        for invalid in [
+            json!(42),
+            json!("system"),
+            json!([]),
+            json!({"id":42,"sender_type":"system"}),
+            json!({"id":"ou_x","sender_type":false}),
+            json!({"id":null,"sender_type":"system"}),
+            json!({"id":"","sender_type":null}),
+        ] {
+            msg["sender"] = invalid;
+            assert_eq!(page(&msg)["kind"], "protocol");
+        }
+        for sender in [V::Null, json!({}), json!({"id":" ","sender_type":""})] {
+            msg["sender"] = sender;
+            if typ == "system" {
+                assert_eq!(
+                    page(&msg)["data"]["items"][0]["sender"],
+                    json!({"id":null,"type":"system"})
+                );
+            } else {
+                assert_eq!(page(&msg)["kind"], "protocol");
+            }
+        }
+    }
+}
+#[test]
+fn writes_are_fixed_user_commands_with_unmodified_stdin_and_verified_receipts() {
+    for name in ["sendText", "replyText"] {
+        let p = send();
+        let plan = cli(name, &p);
+        assert_eq!(&plan.args[3..7], ["--as", "user", "--format", "json"]);
+        assert_eq!(&plan.args[plan.args.len() - 2..], ["--data", "-"]);
+        assert!(!plan.args.iter().any(|s| s == &p["text"]));
+        assert_eq!(
+            serde_json::from_str::<V>(s(&body(&plan)["content"])).unwrap()["text"],
+            p["text"]
+        );
+        if name == "replyText" {
+            assert_eq!(body(&plan)["reply_in_thread"], false);
+        }
+        assert_eq!(envelope(name, &p, raw())["ok"], true);
+        let receipt = envelope(name, &p, json!({"message_id":"om_receipt"}));
+        assert_eq!(
+            receipt,
+            json!({"ok":false,"kind":"protocol","resultUnknown":true,"platformMessageId":"om_receipt"})
+        );
+        assert!(
+            envelope(name, &p, json!({"message_id":"om_a/../../bad"}))
+                .get("platformMessageId")
+                .is_none()
+        );
+    }
+    let mut p = send();
+    p["dryRun"] = json!(true);
+    assert_eq!(envelope("sendText", &p, raw())["kind"], "protocol");
+    assert_eq!(
+        parse(
+            "sendText",
+            &p,
+            json!({"ok":true,"identity":"user","dry_run":true,"data":{"preview":true}}),
+            "",
+            0
+        )["meta"]["dryRun"],
+        true
+    );
+    for (name, key, bad) in [
+        ("sendText", "chatId", json!("oc_a/../x")),
+        ("sendText", "uuid", json!("x".repeat(51))),
+        ("replyText", "replyInThread", json!(true)),
+        ("getMessage", "messageId", json!("../x")),
+    ] {
+        let mut unsafe_p = send();
+        unsafe_p[key] = bad;
+        assert!(build::plan(name, &unsafe_p).is_none());
+    }
+    assert!(build::plan("api", &json!({"path":"/untrusted","method":"POST"})).is_none());
+}
+
+#[test]
+fn oauth_parsing_is_separate_from_api_and_never_passes_through_diagnostics() {
+    let scopes = json!([
+        "im:chat:read",
+        "im:message",
+        "im:message.p2p_msg:get_as_user",
+        "im:message.group_msg:get_as_user"
+    ]);
+    let p = json!({"scopes":scopes});
+    assert_eq!(
+        cli("beginLogin", &p).args,
+        [
+            "auth",
+            "login",
+            "--no-wait",
+            "--json",
+            "--scope",
+            "im:chat:read im:message im:message.p2p_msg:get_as_user im:message.group_msg:get_as_user"
+        ]
+    );
+    assert!(build::plan("beginLogin", &json!({"scopes":["im:message --as bot"]})).is_none());
+    let mut raw = json!({"device_code":"synthetic","expires_in":600,"verification_url":"https://accounts.feishu.cn/oauth/v1/authorize?user_code=test","hint":"arbitrary SECRET command"});
+    let pending = parse("beginLogin", &p, raw.clone(), "", 0);
+    assert_eq!(pending["type"], "pending");
+    assert!(!pending.to_string().contains("SECRET"));
+    assert_eq!(
+        parse("listMessages", &history(), raw.clone(), "", 0)["kind"],
+        "protocol"
+    );
+    for bad in [
+        "http://open.feishu.cn/page/cli",
+        "https://open.feishu.cn.evil.invalid/page/cli",
+        "https://user:pass@open.feishu.cn/page/cli",
+        "https://open.feishu.cn/page/cli#redirect",
+        "https://open.feishu.cn:8443/page/cli",
+        "https://open.feishu.cn/unrelated",
+        "file:///tmp/config",
+        "javascript:alert(1)",
+    ] {
+        raw["verification_url"] = json!(bad);
+        assert_eq!(
+            parse("beginLogin", &p, raw.clone(), "", 0)["kind"],
+            "permission"
+        );
+    }
+    let p = json!({"deviceCode":"synthetic"});
+    assert_eq!(
+        cli("completeLogin", &p).args,
+        ["auth", "login", "--device-code", "synthetic", "--json"]
+    );
+    let complete = json!({"event":"authorization_complete","user_open_id":"ou_owner","user_name":"本人","granted":scopes,"missing":["wiki:node:read"],"refresh_token_issued":true});
+    let r = parse("completeLogin", &p, complete.clone(), "", 3);
+    assert_eq!(r["type"], "complete");
+    assert_eq!(r["granted"], scopes);
+    assert_eq!(r["missing"], json!(["wiki:node:read"]));
+    assert_eq!(r["refreshIssued"], true);
+    assert_eq!(
+        parse("completeLogin", &p, complete.clone(), "", 1)["ok"],
+        false
+    );
+    for (key, v) in [
+        ("user_open_id", json!("bot")),
+        ("granted", json!("im:chat:read")),
+        ("granted", json!(["bad scope"])),
+        ("missing", json!([null])),
+    ] {
+        let mut bad = complete.clone();
+        bad[key] = v;
+        assert_eq!(parse("completeLogin", &p, bad, "", 3)["ok"], false);
+    }
+    for (typ, sub, kind) in [
+        ("network", "network_timeout", "network"),
+        ("authentication", "token_expired", "expired"),
+        ("policy", "access_denied", "permission"),
+        ("internal", "storage", "storage"),
+        ("authentication", "dpop_key_missing", "auth"),
+    ] {
+        let stderr = format!(
+            "progress\n{}\n",
+            json!({"ok":false,"error":{"type":typ,"subtype":sub,"message":"SECRET"}})
+        );
+        let r = parse("completeLogin", &p, V::Null, &stderr, 3);
+        assert_eq!(r["kind"], kind);
+        assert_eq!(r["subtype"], sub);
+        assert!(!r.to_string().contains("SECRET"));
+    }
+}
+#[test]
+fn status_and_identity_discard_tokens_and_unrequested_profile_data() {
+    let raw = json!({"appId":"cli_app","brand":"feishu","identities":{"user":{"available":true,"status":"ready","openId":"ou_self","scope":"im:chat:read im:message","refreshExpiresAt":"2026-12-01T00:00:00Z","accessToken":"SECRET"}},"tokenType":"DPoP","dpopKeyStatus":"available","dpopKeyProvider":"software-file","dpopKeySecurityLevel":"L3"});
+    let status = parse("authStatus", &json!({}), raw, "", 0);
+    assert_eq!(status["data"]["userOpenId"], "ou_self");
+    assert_eq!(status["data"]["refreshTokenPresent"], true);
+    assert_eq!(
+        status["data"]["scopes"],
+        json!(["im:chat:read", "im:message"])
+    );
+    assert!(!status.to_string().contains("SECRET"));
+    let user = envelope(
+        "userInfo",
+        &json!({}),
+        json!({"open_id":"ou_self","tenant_key":"test","name":"本人","email":"SECRET"}),
+    );
+    assert_eq!(
+        user,
+        ok(json!({"userOpenId":"ou_self","tenantId":"test","displayName":"本人"}))
+    );
+    assert_eq!(
+        envelope("userInfo", &json!({}), json!({"open_id":"ou_self"}))["kind"],
+        "protocol"
+    );
+    let config = cli(
+        "configInit",
+        &json!({"appId":"cli_test","appSecret":"SECRET"}),
+    );
+    assert!(!config.args.join(" ").contains("SECRET"));
+    assert_eq!(&*config.input, b"SECRET\n");
+}
+#[test]
+fn fixed_docx_wiki_and_calendar_commands_have_no_shortcut_enrichment() {
+    let p = json!({"documentId":"doc_fixture000","nodeToken":"wikiNodeFixture01","sourceUrl":"https://fixture.feishu.cn/wiki/wikiNodeFixture01"});
+    assert!(build::plan("documentMeta", &json!({"documentId":"../secret"})).is_none());
+    assert!(cli("documentBody", &p).args[2].ends_with("/doc_fixture000/raw_content"));
+    assert_eq!(
+        query(&cli("resolveWiki", &p)),
+        json!({"token":p["nodeToken"]})
+    );
+    let node = json!({"node_token":"wikiNodeFixture01","obj_token":"doc_fixture000","obj_type":"docx","node_type":"shortcut","title":"Doc"});
+    for (key, x, kind) in [
+        ("node_token", "differentWikiNode01", "protocol"),
+        ("obj_type", "sheet", "unsupported"),
+        ("obj_token", "../escape", "protocol"),
+        ("node_type", "other", "protocol"),
+    ] {
+        let mut bad = node.clone();
+        bad[key] = json!(x);
+        assert_eq!(
+            envelope("resolveWiki", &p, json!({"node":bad}))["kind"],
+            kind
+        );
+    }
+    assert_eq!(
+        envelope("resolveWiki", &p, json!({"node":node}))["data"]["sourceUrl"],
+        p["sourceUrl"]
+    );
+    assert_eq!(
+        envelope("documentBody", &p, json!({"content":"x".repeat(24001)}))["kind"],
+        "unsupported"
+    );
+    let p = event();
+    assert_eq!(
+        cli("getCalendar", &p).args,
+        [
+            "api",
+            "GET",
+            "/open-apis/calendar/v4/calendars/fixture%40group.calendar.feishu.cn",
+            "--as",
+            "user",
+            "--format",
+            "json"
+        ]
+    );
+    let flat = json!({"calendar_id":p["calendarId"],"type":"primary","role":"owner","description":"SECRET"});
+    assert_eq!(
+        envelope("getCalendar", &p, flat.clone()),
+        ok(json!({"calendarId":p["calendarId"],"type":"primary","role":"owner"}))
+    );
+    assert_eq!(
+        envelope("getCalendar", &p, json!({"calendar":flat}))["kind"],
+        "protocol"
+    );
+    let create = cli("createEvent", &p);
+    assert_eq!(query(&create)["idempotency_key"], p["idempotencyKey"]);
+    assert_eq!(body(&create)["need_notification"], false);
+    assert_eq!(body(&create)["attendee_ability"], "none");
+    let invite = cli("inviteAttendees", &p);
+    assert_eq!(
+        body(&invite),
+        json!({"attendees":[{"type":"user","user_id":"ou_peer"}],"need_notification":true})
+    );
+    assert_eq!(
+        envelope("createEvent", &p, json!({})),
+        stopped("protocol", true)
+    );
+    let mut bad = p;
+    bad["attendeeIds"] = json!(["oc_group"]);
+    assert!(build::plan("inviteAttendees", &bad).is_none());
+}
+#[test]
+fn empty_availability_requires_exact_shape_and_verified_owner_primary() {
+    let mut p = event();
+    let shapes = [
+        json!({}),
+        json!({"freebusy_lists":[]}),
+        json!({"freebusy_lists":[{"user_id":"ou_owner"}]}),
+    ];
+    for data in &shapes {
+        assert_eq!(envelope("freeBusy", &p, data.clone())["kind"], "protocol");
+    }
+    p["verifiedOwnerPrimary"] = json!(true);
+    for data in &shapes {
+        let r = envelope("freeBusy", &p, data.clone());
+        assert_eq!(r["data"]["busy"], json!([]));
+        assert_eq!(r["data"]["source"], "empty_success");
+    }
+    for data in [
+        json!({"freebusy_lists":null}),
+        json!({"freebusy_lists":[],"extra":true}),
+        json!({"freebusy_lists":[{"user_id":"ou_else"}]}),
+        json!({"freebusy_lists":[{"user_id":"ou_owner","extra":true}]}),
+    ] {
+        assert_eq!(envelope("freeBusy", &p, data)["kind"], "protocol");
+    }
+}
+#[test]
+fn child_isolation_input_bounds_and_cancellation() {
+    let env = environment(
+        Path::new("/synthetic/root"),
+        Path::new("/synthetic/lark-cli"),
+    );
+    let keys: std::collections::HashMap<_, _> = env
+        .get_envs()
+        .map(|(k, v)| (k.to_str().unwrap(), v.unwrap().to_str().unwrap()))
+        .collect();
+    assert_eq!(keys["HOME"], "/synthetic/root/external/v1/feishu/home");
+    assert_eq!(keys["PATH"], "/usr/bin:/bin");
+    assert_eq!(
+        keys["LARKSUITE_CLI_CONFIG_DIR"],
+        "/synthetic/root/external/v1/feishu/config"
+    );
+    assert!(
+        !keys.contains_key("LARKSUITE_CLI_PROFILE")
+            && !keys.contains_key("FEISHU_APP_ID")
+            && !keys.contains_key("OPENCLAW_HOME")
+    );
+    // These test-only commands take no file operands and no user-supplied
+    // input. The production entrypoint accepts only a signed managed CLI.
+    let mut p = cli("authStatus", &json!({}));
+    p.args.clear();
+    p.input = Zeroizing::new("中文🙂\n$() --as bot".repeat(5000).into_bytes());
+    let out = run(Command::new("/bin/cat"), &p, &|| false).ok().unwrap();
+    assert_eq!(out.exit, Some(0));
+    assert_eq!(out.stdout, p.input);
+    p.cap = 1024;
+    assert!(matches!(
+        run(Command::new("/bin/cat"), &p, &|| false),
+        Err(Fault::Interrupted)
+    ));
+    p.input.clear();
+    p.args.push("5".into());
+    p.timeout = Duration::from_millis(40);
+    let t = Instant::now();
+    assert!(matches!(
+        run(Command::new("/bin/sleep"), &p, &|| false),
+        Err(Fault::Interrupted)
+    ));
+    assert!(t.elapsed() < Duration::from_secs(2));
+    p.timeout = Duration::from_secs(8);
+    let started = Instant::now();
+    assert!(matches!(
+        run(Command::new("/bin/sleep"), &p, &|| started.elapsed()
+            > Duration::from_millis(30)),
+        Err(Fault::Interrupted)
+    ));
+    assert!(started.elapsed() < Duration::from_secs(2));
+}

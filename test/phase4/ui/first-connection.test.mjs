@@ -46,6 +46,22 @@ test('a new configuration offers first connection as the primary action and make
   assert.deepEqual(f.calls, [['connection.start', { mode: 'create' }]]);
 });
 
+test('a background login offers cancellation without browser controls, and explains retryable failures', async t => {
+  const f = fixture(t, 'ready', { connection: { identityState: 'restoring', oauthState: 'complete', accountAlias: 'account-owner', sessionId: 'session' } });
+  assert.match(f.text(), /正在登录飞书/);
+  assert.doesNotMatch(f.text(), /恢复登录|前往飞书授权|打开授权窗口|切换账号/);
+  assert.deepEqual(f.calls, []);
+  const cancel = f.buttons().find(b => text(b) === '取消登录');
+  cancel.props.onClick();
+  assert.deepEqual(f.calls, [['connection.cancel', {}]]);
+  for (const [oauthState, message] of [['network_error', /检查网络/], ['security_confirmation_required', /完成安全确认/]]) {
+    const retry = fixture(t, 'ready', { connection: { oauthState, accountAlias: 'account-owner' } });
+    assert.match(retry.text(), message);
+    retry.buttons().find(b => text(b) === '重新连接').props.onClick();
+    assert.deepEqual(retry.calls, [['connection.start', { mode: 'restore' }]]);
+  }
+});
+
 test('pending local save and recovery states expose only the existing-attempt recovery action', t => {
   for (const state of ['remote_created_local_pending', 'recovery_required']) {
     const f = fixture(t, state);

@@ -10,6 +10,9 @@ use std::{
 const NAME: &str = "Vesivo.app";
 const MAX_EXPANDED: u64 = 1024 * 1024 * 1024;
 const PENDING: &str = "pending.json";
+const CLEANUP: &str = "cleanup.json";
+#[path = "update_cleanup.rs"]
+mod cleanup;
 const UNAVAILABLE: &str = "请先将 Vesivo.app 安装到应用程序目录，再从那里打开并更新。";
 const RECOVERY: &str = "上次更新没有正常完成。请保留更新备份，使用原版本恢复。";
 
@@ -29,7 +32,25 @@ fn installed() -> NativeResult<PathBuf> {
     Ok(app.to_owned())
 }
 
+// The downloaded archive and installed app are already on disk. Reserve
+// room on the actual destination volume for the new app before writing it.
+fn expanded_size(bytes: &[u8]) -> NativeResult<u64> {
+    let gz = flate2::read::GzDecoder::new(bytes).take(MAX_EXPANDED + 1);
+    let mut archive = tar::Archive::new(gz);
+    let mut total = 0u64;
+    for (i, item) in io(archive.entries())?.enumerate() {
+        let entry = io(item)?;
+        let kind = entry.header().entry_type();
+        valid(i < 20000 && (kind.is_file() || kind.is_dir()) && entry.size() <= LIMIT)?;
+        total = total
+            .checked_add(entry.size())
+            .ok_or_else(|| error(INVALID))?;
+        valid(total <= MAX_EXPANDED)?;
+    }
+    Ok(total)
+}
 fn extract(bytes: &[u8], base: &Path) -> NativeResult<PathBuf> {
+    crate::takeover::require_space(base, expanded_size(bytes)?)?;
     let decoder = flate2::read::GzDecoder::new(bytes).take(MAX_EXPANDED + 1);
     let mut archive = tar::Archive::new(decoder);
     let mut total = 0u64;
@@ -75,12 +96,8 @@ fn extract(bytes: &[u8], base: &Path) -> NativeResult<PathBuf> {
     Ok(base.join(NAME))
 }
 
-fn verify_bundle(app: &Path, expected: &str, scratch: &Path) -> NativeResult<()> {
+fn read_bundle(app: &Path, expected: &str) -> NativeResult<Vec<(PathBuf, &'static str)>> {
     valid(io(app.canonicalize())? == app && io(app.symlink_metadata())?.is_dir())?;
-    let config: Value = serde_json::from_str(CONFIG).map_err(|_| error(INVALID))?;
-    let sha1 = config["signing"]["certificateSha1"]
-        .as_str()
-        .ok_or_else(|| error(INVALID))?;
     let plist = io(Command::new("/usr/bin/plutil")
         .args(["-convert", "json", "-o", "-"])
         .arg(app.join("Contents/Info.plist"))
@@ -93,28 +110,41 @@ fn verify_bundle(app: &Path, expected: &str, scratch: &Path) -> NativeResult<()>
             && info["CFBundleExecutable"] == "vesivo"
             && info.get("LSEnvironment").is_none(),
     )?;
+    let stat = io(app
+        .join("Contents/Resources/resources/manifest.json")
+        .symlink_metadata())?;
+    valid(stat.is_file() && stat.nlink() == 1 && stat.len() <= 1024 * 1024)?;
     let manifest: Value = serde_json::from_slice(&io(fs::read(
         app.join("Contents/Resources/resources/manifest.json"),
     ))?)
     .map_err(|_| error(INVALID))?;
-    valid(
-        manifest["schemaVersion"] == 4
-            && manifest["release"]["version"] == expected
-            && manifest["release"]["buildNumber"] == info["CFBundleVersion"]
-            && manifest["release"]["signer"]["certificateSha256"]
-                == config["signing"]["certificateSha256"],
-    )?;
-    for (path, id) in [
+    use crate::worker::transition::{HELPER, HELPER_ID, bundle_layout};
+    bundle_layout(app, expected, &info["CFBundleVersion"], &manifest)?;
+    let line = version(expected)?;
+    let mut programs = vec![
         (app.to_owned(), "app.vesivo.client"),
-        (
-            app.join("Contents/Resources/resources/runtime/node"),
-            "app.vesivo.client.runtime.node",
-        ),
         (
             app.join("Contents/Resources/resources/cli/lark-cli"),
             "app.vesivo.client.cli.lark-cli",
         ),
-    ] {
+    ];
+    if line < [1, 2, 0] {
+        programs.push((
+            app.join("Contents/Resources/resources/runtime/node"),
+            "app.vesivo.client.runtime.node",
+        ))
+    }
+    if line >= [1, 1, 0] {
+        programs.push((app.join(HELPER), HELPER_ID))
+    }
+    Ok(programs)
+}
+fn verify_bundle(app: &Path, expected: &str, scratch: &Path) -> NativeResult<()> {
+    let config: Value = serde_json::from_str(CONFIG).map_err(|_| error(INVALID))?;
+    let sha1 = config["signing"]["certificateSha1"]
+        .as_str()
+        .ok_or_else(|| error(INVALID))?;
+    for (path, id) in read_bundle(app, expected)? {
         let requirement = format!("=identifier \"{id}\" and certificate leaf = H\"{sha1}\"");
         valid(
             io(Command::new("/usr/bin/codesign")
@@ -155,10 +185,14 @@ fn swap(app: &Path, other: &Path) -> NativeResult<()> {
             && io(app.canonicalize())? == app
             && io(other.canonicalize())? == other,
     )?;
-    let a = CString::new(app.as_os_str().as_bytes()).map_err(|_| error(INVALID))?;
-    let b = CString::new(other.as_os_str().as_bytes()).map_err(|_| error(INVALID))?;
+    rename_with(app, other, libc::RENAME_SWAP)
+}
+
+fn rename_with(from: &Path, to: &Path, flags: libc::c_uint) -> NativeResult<()> {
+    let a = CString::new(from.as_os_str().as_bytes()).map_err(|_| error(INVALID))?;
+    let b = CString::new(to.as_os_str().as_bytes()).map_err(|_| error(INVALID))?;
     // SAFETY: both arguments are NUL-terminated and live for the duration of the call.
-    if unsafe { libc::renamex_np(a.as_ptr(), b.as_ptr(), libc::RENAME_SWAP) } != 0 {
+    if unsafe { libc::renamex_np(a.as_ptr(), b.as_ptr(), flags) } != 0 {
         return Err(error(STORAGE));
     }
     Ok(())
@@ -210,7 +244,7 @@ fn backup(data: &Path, dir: &Path) -> NativeResult<()> {
     io(io(fs::File::open(dir))?.sync_all())
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize, Deserialize, Clone, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 struct Transaction {
     id: uuid::Uuid,
@@ -228,74 +262,113 @@ impl Transaction {
     }
 }
 pub(super) struct Staged {
-    app: PathBuf,
-    tx: Transaction,
+    activation: Activation,
     armed: bool,
 }
 impl Drop for Staged {
     fn drop(&mut self) {
         if !self.armed {
-            let _ = fs::remove_dir_all(self.tx.sibling(&self.app));
+            // A busy refusal or a failed extraction can occur before activation.
+            // A failed cleanup leaves its receipt for another attempt on startup.
+            let _ = self.activation.retire(false);
         }
     }
 }
-pub(super) fn stage(bytes: Vec<u8>, target: &str) -> NativeResult<Staged> {
-    stage_at(installed()?, &bytes, CURRENT, target)
+pub(super) fn stage(root: PathBuf, bytes: Vec<u8>, target: &str) -> NativeResult<Staged> {
+    stage_at(root, installed()?, &bytes, CURRENT, target)
 }
-fn stage_at(app: PathBuf, bytes: &[u8], current: &str, target: &str) -> NativeResult<Staged> {
-    valid(version(target)? > version(current)?)?;
-    let mut tx = Transaction {
-        id: uuid::Uuid::new_v4(),
-        from: current.to_owned(),
-        to: target.to_owned(),
-        original: io(app.metadata())?.ino(),
-        replacement: 0,
-    };
-    let sibling = tx.sibling(&app);
-    io(fs::DirBuilder::new().mode(0o700).create(&sibling))?;
-    let result = (|| {
-        verify_bundle(&app, current, &sibling)?;
-        let bundle = extract(bytes, &sibling)?;
-        verify_bundle(&bundle, target, &sibling)?;
-        tx.replacement = io(bundle.metadata())?.ino();
-        Ok(Staged {
-            app,
-            tx,
-            armed: false,
-        })
-    })();
-    if result.is_err() {
-        let _ = fs::remove_dir_all(sibling);
-    }
-    result
+fn permitted_hop(current: &str, target: &str) -> NativeResult<()> {
+    let from = version(current)?;
+    let to = version(target)?;
+    valid(
+        to > from
+            && (if from == [1, 0, 0] {
+                to == [1, 1, 0]
+            } else {
+                from >= [1, 1, 0]
+            }),
+    )
+}
+fn stage_at(
+    root: PathBuf,
+    app: PathBuf,
+    bytes: &[u8],
+    current: &str,
+    target: &str,
+) -> NativeResult<Staged> {
+    let staged = Staged::reserve(root, app, current, target)?;
+    let a = &staged.activation;
+    let sibling = a.tx.sibling(&a.app);
+    verify_bundle(&a.app, current, &sibling)?;
+    let bundle = extract(bytes, &sibling)?;
+    verify_bundle(&bundle, target, &sibling)?;
+    Ok(staged)
 }
 impl Staged {
-    pub(super) fn activate(mut self, root: &Path, data: &Path) -> NativeResult<()> {
-        let backup_dir = self.tx.backup(root);
-        io(fs::DirBuilder::new().mode(0o700).create(&backup_dir))?;
-        backup(data, &backup_dir)?;
-        let sibling = self.tx.sibling(&self.app);
+    // Publish the original installer's two linked receipts *before* the
+    // first extraction or SQLite snapshot. Until the exchange, both a kill
+    // and a normal cancellation leave the original app as the live inode.
+    fn reserve(root: PathBuf, app: PathBuf, current: &str, target: &str) -> NativeResult<Self> {
+        permitted_hop(current, target)?;
+        private_dir(&root)?;
+        valid(!cleanup::exists(&root.join(PENDING))? && !cleanup::exists(&root.join(CLEANUP))?)?;
+        let mut tx = Transaction {
+            id: uuid::Uuid::new_v4(),
+            from: current.to_owned(),
+            to: target.to_owned(),
+            original: io(app.metadata())?.ino(),
+            replacement: 0,
+        };
+        let sibling = tx.sibling(&app);
+        let backup = tx.backup(&root);
         let bundle = sibling.join(NAME);
-        valid(
-            io(self.app.metadata())?.ino() == self.tx.original
-                && io(bundle.metadata())?.ino() == self.tx.replacement,
-        )?;
-        verify_bundle(&bundle, &self.tx.to, &sibling)?;
-        let tmp = backup_dir.join(PENDING);
-        let mut journal = io(fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .open(&tmp))?;
-        serde_json::to_writer(&mut journal, &self.tx).map_err(|_| error(STORAGE))?;
-        io(journal.sync_all())?;
-        io(fs::hard_link(&tmp, root.join(PENDING)))?;
+        let receipt = backup.join(PENDING);
+        io(fs::DirBuilder::new().mode(0o700).create(&sibling))?;
+        if let Err(e) = fs::DirBuilder::new().mode(0o700).create(&backup) {
+            let _ = fs::remove_dir(&sibling);
+            return io(Err(e));
+        }
+        let result = (|| {
+            io(fs::create_dir(&bundle))?;
+            tx.replacement = io(bundle.metadata())?.ino();
+            cleanup::write(&receipt, &tx)?;
+            cleanup::sync(&backup)?;
+            cleanup::sync(&sibling)?;
+            cleanup::sync(sibling.parent().ok_or_else(|| error(STORAGE))?)?;
+            io(fs::hard_link(&receipt, root.join(PENDING)))
+        })();
+        if let Err(e) = result {
+            // Nothing has been copied yet. Do not remove a pre-existing journal.
+            let _ = fs::remove_file(receipt);
+            let _ = fs::remove_dir(backup);
+            let _ = fs::remove_dir(bundle);
+            let _ = fs::remove_dir(sibling);
+            return Err(e);
+        }
+        let staged = Self {
+            activation: Activation { app, root, tx },
+            armed: false,
+        };
+        cleanup::sync(&staged.activation.root)?;
+        Ok(staged)
+    }
+    pub(super) fn activate(self, data: &Path) -> NativeResult<()> {
+        let a = &self.activation;
+        valid(a.root == data.join("updates"))?;
+        a.check_pair(false)?;
+        let sibling = a.tx.sibling(&a.app);
+        backup(data, &a.tx.backup(&a.root))?;
+        verify_bundle(&sibling.join(NAME), &a.tx.to, &sibling)?;
+        self.exchange()
+    }
+    fn exchange(mut self) -> NativeResult<()> {
+        let a = &self.activation;
+        a.check_pair(false)?;
         self.armed = true;
-        io(io(fs::File::open(root))?.sync_all())?;
-        swap(&self.app, &bundle)?;
-        // If killed on either side of the swap, inode pairs identify the two trees on startup.
-        let _ = fs::File::open(self.app.parent().unwrap()).and_then(|f| f.sync_all());
-        Ok(())
+        swap(&a.app, &a.tx.sibling(&a.app).join(NAME))?;
+        // An interrupted exchange is identified by its two directory inodes.
+        cleanup::sync(a.app.parent().ok_or_else(|| error(STORAGE))?)?;
+        cleanup::sync(&a.tx.sibling(&a.app))
     }
 }
 
@@ -307,37 +380,63 @@ pub(crate) struct Activation {
 impl Activation {
     pub(crate) fn begin(data: &Path) -> NativeResult<Option<Self>> {
         let root = data.join("updates");
-        if !io(root.join(PENDING).try_exists())? {
+        if !cleanup::exists(&root.join(PENDING))? && !cleanup::exists(&root.join(CLEANUP))? {
             return Ok(None);
         }
         Self::begin_at(root, installed()?, CURRENT)
     }
     fn begin_at(root: PathBuf, app: PathBuf, current: &str) -> NativeResult<Option<Self>> {
         private_dir(&root)?;
-        let journal = root.join(PENDING);
-        let stat = io(journal.symlink_metadata())?;
-        valid(stat.is_file() && stat.len() < 4096)?;
-        let tx: Transaction =
-            serde_json::from_slice(&io(fs::read(journal))?).map_err(|_| error(RECOVERY))?;
-        valid(version(&tx.to)? > version(&tx.from)?)?;
-        let sibling = tx.sibling(&app);
-        valid(io(sibling.try_exists())?)?;
-        private_dir(&sibling)?;
-        let other = sibling.join(NAME);
-        let pair = (io(app.metadata())?.ino(), io(other.metadata())?.ino());
-        if current == tx.from && pair == (tx.original, tx.replacement) {
-            // Interrupted before swap or a completed rollback. No business data is replayed.
-            io(fs::remove_file(root.join(PENDING)))?;
-            let _ = fs::remove_dir_all(sibling);
+        if cleanup::exists(&root.join(CLEANUP))? {
+            cleanup::resume(&root, &app, current)?;
             return Ok(None);
         }
-        valid(current == tx.to && pair == (tx.replacement, tx.original))?;
-        verify_bundle(&other, &tx.from, &sibling)?;
+        if !cleanup::exists(&root.join(PENDING))? {
+            return Ok(None);
+        }
+        let tx: Transaction = cleanup::read(&root.join(PENDING), 2)?;
+        permitted_hop(&tx.from, &tx.to)?;
         let activation = Self { app, root, tx };
+        if current == activation.tx.from {
+            // Interrupted before swap or a completed rollback. No business data is replayed.
+            activation.retire(false)?;
+            return Ok(None);
+        }
+        valid(current == activation.tx.to)?;
+        activation.check_pair(true)?;
+        let sibling = activation.tx.sibling(&activation.app);
+        verify_bundle(&sibling.join(NAME), &activation.tx.from, &sibling)?;
         Ok(Some(activation))
     }
+    pub(crate) fn id(&self) -> uuid::Uuid {
+        self.tx.id
+    }
+    pub(crate) fn confirmed(&self) -> NativeResult<bool> {
+        let path = self.tx.backup(&self.root).join("confirmed");
+        if !cleanup::exists(&path)? {
+            return Ok(false);
+        }
+        valid(cleanup::read::<Transaction>(&path, 1)? == self.tx)?;
+        Ok(true)
+    }
+    pub(crate) fn confirm(&self) -> NativeResult<()> {
+        self.check_pair(true)?;
+        if self.confirmed()? {
+            return Ok(());
+        }
+        let dir = self.tx.backup(&self.root);
+        let marker = io(dir.join("starting").symlink_metadata())?;
+        valid(marker.is_file() && marker.len() == 0 && marker.nlink() == 1)?;
+        let tmp = dir.join(format!("confirm-{}", uuid::Uuid::new_v4()));
+        cleanup::write(&tmp, &self.tx)?;
+        rename_with(&tmp, &dir.join("confirmed"), libc::RENAME_EXCL)?;
+        cleanup::sync(&dir)
+    }
     pub(crate) fn validate(&self) -> NativeResult<()> {
-        // If startup is interrupted before finish(), the next launch rolls back.
+        // A confirmed exchange is resumed even if persistence was interrupted.
+        if self.confirmed()? {
+            return verify_bundle(&self.app, &self.tx.to, &self.tx.sibling(&self.app));
+        }
         let backup = self.tx.backup(&self.root);
         valid(io(backup.try_exists())?)?;
         private_dir(&backup)?;
@@ -352,21 +451,23 @@ impl Activation {
         verify_bundle(&self.app, &self.tx.to, &self.tx.sibling(&self.app))
     }
     pub(crate) fn rollback(&self) -> NativeResult<()> {
+        self.check_pair(true)?;
+        valid(!self.confirmed()?)?;
         let sibling = self.tx.sibling(&self.app);
         let prior = sibling.join(NAME);
-        valid(
-            io(prior.metadata())?.ino() == self.tx.original
-                && io(self.app.metadata())?.ino() == self.tx.replacement,
-        )?;
         verify_bundle(&prior, &self.tx.from, &sibling)?;
-        swap(&self.app, &prior)
+        // The host has restored the data before requesting an app rollback.
+        // The original 1.0.0 binary will only remove the sibling and pending
+        // link. Remove snapshots first so it cannot strand message copies.
+        if self.tx.from == "1.0.0" {
+            self.clear_legacy_snapshots()?;
+        }
+        swap(&self.app, &prior)?;
+        cleanup::sync(&sibling)?;
+        cleanup::sync(self.app.parent().ok_or_else(|| error(STORAGE))?)
     }
     pub(crate) fn finish(self) -> NativeResult<()> {
-        io(fs::remove_file(self.root.join(PENDING)))?;
-        let _ = fs::remove_dir_all(self.tx.sibling(&self.app));
-        let _ = fs::remove_dir_all(self.tx.backup(&self.root));
-        let _ = fs::remove_file(self.root.join("update.tar.gz"));
-        Ok(())
+        self.retire(true)
     }
 }
 
@@ -374,6 +475,22 @@ impl Activation {
 mod tests {
     use super::super::tests::scratch;
     use super::*;
+
+    #[test]
+    fn only_the_bridge_can_take_over_the_original_version() {
+        for (source, target) in [("1.0.0", "1.1.0"), ("1.1.0", "1.2.0"), ("1.2.0", "1.2.1")] {
+            permitted_hop(source, target).unwrap();
+        }
+        for (source, target) in [
+            ("1.0.0", "1.2.0"),
+            ("1.0.0", "1.1.1"),
+            ("1.1.0", "1.1.0"),
+            ("1.2.0", "1.1.0"),
+            ("0.0.99", "1.2.0"),
+        ] {
+            assert!(permitted_hop(source, target).is_err());
+        }
+    }
 
     fn archive(path: &str, kind: tar::EntryType) -> Vec<u8> {
         let mut builder = tar::Builder::new(flate2::write::GzEncoder::new(
@@ -452,7 +569,12 @@ mod tests {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../.local/github-release");
         let key = public_key(&std::env::var("VESIVO_RELEASE_UPDATER_PUBLIC_KEY").unwrap()).unwrap();
         let tag = std::env::var("VESIVO_RELEASE_TAG").unwrap();
-        let candidate = Candidate::parse(&fs::read(root.join("latest.json")).unwrap(), "0.0.0")
+        let manifest = if version(tag.strip_prefix('v').unwrap()).unwrap() >= [1, 2, 0] {
+            "release.json"
+        } else {
+            "latest.json"
+        };
+        let candidate = Candidate::parse(&fs::read(root.join(manifest)).unwrap(), "0.0.0")
             .unwrap()
             .unwrap();
         assert_eq!(tag, format!("v{}", candidate.version));
@@ -470,7 +592,12 @@ mod tests {
     // Optional rehearsal with two real signed archives. The executable never runs.
     fn exercise_upgrade(key: &PublicKey, target: &str, bytes: &[u8]) {
         let previous = Path::new(env!("CARGO_MANIFEST_DIR")).join("../.local/previous-release");
-        let old = Candidate::parse(&fs::read(previous.join("latest.json")).unwrap(), "0.0.0")
+        let manifest = if previous.join("release.json").exists() {
+            "release.json"
+        } else {
+            "latest.json"
+        };
+        let old = Candidate::parse(&fs::read(previous.join(manifest)).unwrap(), "0.0.0")
             .unwrap()
             .unwrap();
         let prior =
@@ -489,8 +616,8 @@ mod tests {
             .execute_batch("CREATE TABLE messages (n INTEGER); INSERT INTO messages VALUES(1);")
             .unwrap();
         let activate = || {
-            let next = stage_at(app.clone(), bytes, &old.version, target).unwrap();
-            next.activate(&root, &data).unwrap();
+            let next = stage_at(root.clone(), app.clone(), bytes, &old.version, target).unwrap();
+            next.activate(&data).unwrap();
             Activation::begin_at(root.clone(), app.clone(), target)
                 .unwrap()
                 .unwrap()
@@ -507,13 +634,6 @@ mod tests {
             .unwrap()
             .unwrap();
         assert!(retry.validate().is_err());
-        retry.rollback().unwrap();
-        assert!(
-            Activation::begin_at(root.clone(), app.clone(), &old.version)
-                .unwrap()
-                .is_none()
-        );
-        verify_bundle(&app, &old.version, &dir).unwrap();
         let value = |file: &Path| {
             Connection::open(file)
                 .unwrap()
@@ -521,13 +641,29 @@ mod tests {
                 .unwrap()
         };
         assert_eq!((value(&snapshot), value(&db)), (1, 2));
+        retry.rollback().unwrap();
+        assert!(
+            Activation::begin_at(root.clone(), app.clone(), &old.version)
+                .unwrap()
+                .is_none()
+        );
+        verify_bundle(&app, &old.version, &dir).unwrap();
+        assert_eq!(value(&db), 2);
+        assert!(!snapshot.exists());
         let success = activate();
         success.validate().unwrap();
+        success.confirm().unwrap();
+        success.confirm().unwrap();
+        assert!(success.rollback().is_err());
         success.finish().unwrap();
         assert!(!root.join(PENDING).exists());
         verify_bundle(&app, target, &dir).unwrap();
-        assert!(snapshot.exists());
+        assert!(!snapshot.exists());
         fs::remove_dir_all(dir).unwrap();
         println!("Verified signed bundle swap, interrupted activation, rollback and retry");
     }
 }
+
+#[cfg(test)]
+#[path = "transition_tests.rs"]
+mod transition_tests;

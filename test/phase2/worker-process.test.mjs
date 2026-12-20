@@ -34,6 +34,9 @@ function launch(t, dataDir) {
 
 test('the actual worker JSONL path starts under a system-only PATH, stays offline, and cleanly releases its ownership on EOF', { timeout: 5000 }, async t => {
   const dataDir = isolatedDirectory(t, 'worker'); const worker = launch(t, dataDir);
+  const boot = await worker.call('runtime.startup');
+  assert.equal(boot.ok, true); assert.equal(boot.data.connection.oauthState, 'disconnected');
+  assert.equal(worker.events.length, 0);
   const snapshot = await worker.call('snapshot');
   assert.equal(snapshot.ok, true); assert.equal(snapshot.data.data.messageCount, 0); assert.equal(snapshot.data.connection.identityState, 'unverified');
   assert.equal(snapshot.data.writesEnabled, false); assert.equal(snapshot.data.autonomousEnabled, false);

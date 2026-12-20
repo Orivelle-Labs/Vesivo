@@ -1,5 +1,5 @@
 /** Product-only IPC v2. A renderer cannot supply a command, executable path, URL to open, or API route. */
-import type { AgentSnapshot, AgentPolicyInput, MemoryCategory, ReplySettings } from './agent';
+import type { AgentSnapshot, AgentPolicyInput, MemoryCategory, ReplySettings, FocusAction, FocusSettings } from './agent';
 export type ErrorKind = 'validation'|'conflict'|'permission'|'auth'|'network'|'protocol'|'process'|'rate_limit'|'storage'|'unsupported'|'unknown';
 export type Appearance = 'system'|'light'|'dark';
 export interface Chat {muted?:boolean;lastMessageAtMs?:number;activity?:{id:string;kind:'discovered'|'message';atMs:number;preview?:string;messageId?:string;mentionedMe?:boolean;senderName?:string};readMode?:'inherit'|'custom'|'off';chatId:string;chatType:'p2p'|'group';chatMode:string;name:string;selectable:boolean;unsupportedReason?:string;selected:boolean;paused:boolean;takenOver?:boolean;marker:boolean;actions:Record<string,boolean>;permissionRevision:number;decision:'allowed'|'denied'|'revoked'|'expired';expiresAtMs:number|null}
@@ -21,7 +21,7 @@ export type IncomingTraffic = {
  days: (TrafficBucket & {start:number})[]; hours: TrafficBucket[];
  activeToday:number; activeWeek:number;
 };
-export interface ClientSnapshot {schemaVersion:2;revision:number;phase:3;autonomousEnabled:boolean;writesEnabled:boolean;runtime:{inbox?:{nextPageToken?:string;lastReadMs:number|null;lastDiscoveryMs:number|null;error:string|null;recentIds:string[]};status:string;paused:boolean;sleeping:boolean;activeReads:number;nodeVersion:string;cliVersion:string;externalProfile:ExternalProfileStatus};connection:Connection;chats:Chat[];readGrants:ReadGrant[];preferences:{appearance:Appearance;defaultMarker:boolean;automaticUpdates?:boolean};data:{traffic?:IncomingTraffic;messageCount:number;bodyCount:number;operationCount:number;unknownCount:number;taskCount:number;workCount?:number;memoryCount:number;proposalCount?:number};model:ModelConfig|null;agent:AgentSnapshot}
+export interface ClientSnapshot {schemaVersion:2;revision:number;phase:3;autonomousEnabled:boolean;writesEnabled:boolean;runtime:{inbox?:{nextPageToken?:string;lastReadMs:number|null;lastDiscoveryMs:number|null;error:string|null;recentIds:string[]};status:string;paused:boolean;sleeping:boolean;activeReads:number;engine:"rust";cliVersion:string;externalProfile:ExternalProfileStatus};connection:Connection;chats:Chat[];readGrants:ReadGrant[];preferences:{appearance:Appearance;defaultMarker:boolean;automaticUpdates?:boolean};data:{traffic?:IncomingTraffic;messageCount:number;bodyCount:number;operationCount:number;unknownCount:number;taskCount:number;workCount?:number;memoryCount:number;proposalCount?:number};model:ModelConfig|null;agent:AgentSnapshot}
 export interface MessageView {senderName?:string;mentionedMe?:boolean;deleted?:boolean;messageId:string;chatId:string;createTimeMs:number;msgType:string;text?:string;baseline:boolean;source:string;eligibleForReply:boolean;bodyDeleted?:boolean}
 export interface WikiDocumentResolution {documentId:string;sourceUrl:string;sourceType:'wiki';nodeToken:string;title:string}
 export interface MethodMap {
@@ -67,9 +67,13 @@ export interface MethodMap {
   'model.saveChatGPT': {catalogId:string;model:string;models:ModelRoutes};
   'model.delete': Record<string,never>;
   'model.test': {confirmCost:true};
+  'agent.focusSave': FocusSettings;
+  'agent.focusManage': {chatId:string;action:'remove'|'retry'};
+  'agent.focusAction': {itemId:string;version:number;action:FocusAction};
+  'agent.focusList': {day:string;offset:number;chatId?:string};
+  'agent.focusSource': {itemId:string;day:string};
   'agent.learnNow': {modelFingerprint:string;confirmation?:string};
   'agent.learning': {enabled:boolean;scheduled?:boolean;hour:number;weekDay:number;modelFingerprint:string|null};
-  'memory.samples': {sampleIds:string[];confirm:boolean};
   'memory.manage': {memoryId:string;action:'confirm'|'dismiss'|'enable'|'disable'|'global'|'chat';text?:string;category?:MemoryCategory};
   'agent.configure': {enabled:boolean};
   'agent.policy.save': AgentPolicyInput;
@@ -88,7 +92,6 @@ export interface MethodMap {
   'tasks.list': {offset?:number;limit?:number};
   'memory.list': {offset?:number;limit?:number;section?:'proposals'|'samples'};
   'approvals.decide': {approvalId:string;decision:'approve'|'reject';replyText?:string;review?:boolean};
-  'tasks.review': {taskId:string;confirm:true};
   'memory.save': {memoryId?:string;chatId:string;text:string;category:MemoryCategory;expiresAtMs:number|null;allowedChatIds:string[]};
   'memory.delete': {memoryId:string};
 }
@@ -99,3 +102,5 @@ export type ProductReply = {requestId:string;revision:number;ok:true;data:unknow
 export const STATE_EVENT = 'vesivo://state';
 /** Static native-only exit feedback; no task, URL, credential or provider error. */
 export const QUIT_UNCONFIRMED_EVENT = 'vesivo://quit-unconfirmed';
+/** Main window only. The boolean denotes the requested state, never success. */
+export const PAUSE_UNCONFIRMED_EVENT = 'vesivo://pause-unconfirmed';

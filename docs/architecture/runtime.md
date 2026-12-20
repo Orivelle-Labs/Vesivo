@@ -8,16 +8,16 @@
 | --- | --- |
 | Vue 客户端 | [页面](../../client/pages/)展示会话、草稿、任务和记忆。[客户端状态](../../client/stores/client.ts)提交用户选择，按当前账号和连接更新界面。 |
 | Tauri 原生壳 | [Rust 入口](../../src-tauri/src/lib.rs)管理窗口、菜单栏、资源校验、进程和受限 IPC。原生层读取模型凭据并向所选服务发起请求。 |
-| Node 工作进程 | [连接服务](../../src/client/service.mjs)通过[飞书适配器](../../src/cli/)核对身份。[收信调度](../../src/client/inbox.mjs)选择可读取的会话，按授权窗口收取消息并去重。 |
-| 代理与平台工具 | [运行时](../../src/agent/runtime.mjs)从已入库的事件建立任务，借助[原生模型桥接](../../src/client/native-model.mjs)生成计划。[平台工具](../../src/client/agent-tools.mjs)核对动作参数和许可，记录操作与核验结果。 |
+| Rust 工作进程 | [业务核心](../../crates/vesivo-core/src/service.rs)通过[飞书适配器](../../crates/vesivo-worker/src/adapter.rs)核对身份。[收信调度](../../crates/vesivo-core/src/inbox/monitor.rs)选择可读取的会话，按授权窗口收取消息并去重。 |
+| 代理与平台工具 | [运行时](../../crates/vesivo-core/src/agent/scheduler.rs)从已入库的事件建立任务，借助[原生模型桥接](../../src-tauri/src/worker.rs)生成计划。[平台工具](../../crates/vesivo-core/src/feishu/tools.rs)核对动作参数和许可，记录操作与核验结果。 |
 
 工作进程的回复草稿回到客户端供本人审阅，只有符合[自动发送规则](agent.md#起草与发送)的来信可以跳过逐条确认。界面和模型都没有任意 shell、程序路径或通用网络代理入口。身份、会话或模型配置发生变化时，迟到结果不能覆盖新状态。
 
 ## 数据和凭据
 
-默认数据目录为 `~/Library/Application Support/Vesivo`。macOS 应用标识为 `app.vesivo.client`。
+正式版默认数据目录为 `~/Library/Application Support/Vesivo`。macOS 应用标识为 `app.vesivo.client`。开发版和工程样包使用[各自的数据目录](../development/build-and-release.md#本地开发)。
 
-- 消息、任务、记忆、操作账本和非敏感模型设置在本机保存。[代理数据库](../../src/agent/database.mjs)和[表结构](../../src/agent/schema.mjs)维护事件、步骤与操作的关系。迁移时保留身份、游标、操作 UUID、用量和待核对结果。
+- 消息、任务、记忆、操作账本和非敏感模型设置在本机保存。[代理数据库](../../crates/vesivo-core/src/agent/storage.rs)和[表结构](../../crates/vesivo-core/src/agent/schema.sql)维护事件、步骤与操作的关系。迁移时保留身份、游标、操作 UUID、用量和待核对结果。
 - 飞书连接使用应用专属目录中的密钥和加密凭据文件，见[飞书接入](feishu.md#账号和凭据)。API Key 和 ChatGPT 授权凭据由[原生模型存储](models-and-credentials.md#凭据和配置变更)通过系统钥匙串管理。普通目录备份无法一并备份钥匙串。
 - 业务数据默认不做云同步。模型请求可能携带获准的来信、任务、资料片段和记忆。发送消息或创建日历事件还需要相应的飞书和会话权限。
 
@@ -25,7 +25,9 @@
 
 ## 从启动到退出
 
-发行包携带锁定的 Node、飞书 CLI、工作进程源码、许可证和资源清单。[资源完整性检查](../../tools/phase4/integrity.mjs)覆盖随包文件。资源缺失或被替换时停止使用该包，禁止回退到宿主 PATH。
+原生壳只启动固定路径的 Rust 工作进程，工作进程只能调用随包飞书 CLI。1.1.0 为兼容旧版验包而封存 Node、旧源码及许可。工作进程启动、健康检查和故障恢复均不执行封存内容。[资源完整性检查](../../tools/phase4/integrity.mjs)覆盖随包文件。资源缺失或被替换时停止使用该包，禁止回退到宿主 PATH。
+
+[数据接管](../../src-tauri/src/takeover.rs)先检查原库、副本和已有事务。原生壳收到首份本地快照、确认应用交换并登记成功后，才发送一次启动信号。只有此前已确认、配置完整且身份与 DPoP 核验合格的登录才静默恢复。
 
 关闭主窗口后应用驻留菜单栏。自动收集与自主代理分别控制收信和执行。全局暂停、会话暂停和人工接管各有作用范围，见[接管与暂停](../phase4/user/guide.md#接管与暂停)。
 

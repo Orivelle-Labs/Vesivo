@@ -1,5 +1,6 @@
 mod agent_model;
 mod auth_navigation;
+mod data_directory;
 mod model_login;
 mod responses;
 // The old CLI implementation is kept solely for offline regression fixtures.
@@ -16,11 +17,13 @@ mod codex_sandbox;
 #[cfg(test)]
 mod codex_tls;
 mod external_runtime;
+mod focus_notification;
 mod http_rejection;
 mod lifecycle;
 mod local_cleanup;
 mod model;
 mod protocol;
+mod takeover;
 mod updates;
 mod worker;
 
@@ -267,21 +270,15 @@ mod local_credential_check_tests {
             let rt = runtime();
             let gate = tokio::sync::Mutex::new(());
             let held = rt.block_on(gate.lock());
-            let check = store
-                .credential_check_fixture("queued", &fp, Duration::from_millis(120))
-                .unwrap();
+            let check = if cancel {
+                store.begin_credential_check("queued", &fp)
+            } else {
+                store.credential_check_fixture("queued", &fp, Duration::from_millis(120))
+            }
+            .unwrap();
             let audits = Arc::new(AtomicUsize::new(0));
             let called = audits.clone();
-            let canceller = if cancel {
-                let s = store.clone();
-                Some(std::thread::spawn(move || {
-                    std::thread::sleep(Duration::from_millis(20));
-                    s.cancel_credential_check("queued");
-                }))
-            } else {
-                None
-            };
-            let result = rt.block_on(run_local_credential_check(
+            let waiting = run_local_credential_check(
                 &check,
                 &gate,
                 || true,
@@ -289,7 +286,21 @@ mod local_credential_check_tests {
                     called.fetch_add(1, Ordering::SeqCst);
                     Ok(json!({"ok":true}))
                 },
-            ));
+            );
+            let result = rt.block_on(async {
+                if !cancel {
+                    return waiting.await;
+                }
+                // Poll the check against the held gate before cancelling it on
+                // the same task. A sleeping thread can lose the race to timeout.
+                let (reply, cancellation) = tokio::join!(
+                    biased;
+                    waiting,
+                    async { store.cancel_credential_check("queued") }
+                );
+                assert_eq!(cancellation["status"], "stopping");
+                reply
+            });
             assert_eq!(
                 result,
                 if cancel {
@@ -299,9 +310,6 @@ mod local_credential_check_tests {
                 }
             );
             drop(held);
-            if let Some(c) = canceller {
-                c.join().unwrap();
-            }
             assert_eq!(audits.load(Ordering::SeqCst), 0);
             assert_eq!(vault.0.load(Ordering::SeqCst), 0);
             drop(check);
@@ -501,11 +509,7 @@ async fn vesivo_call(
         "agent.policy.inherit",
         "reading.inbox",
         "reading.grant",
-        "reading.revoke",
         "chats.update",
-        "agent.policy.revoke",
-        "agent.takeover",
-        "tasks.control",
         "connection.disconnect",
         "connection.cancel",
         "connection.confirmIdentity",
@@ -515,8 +519,6 @@ async fn vesivo_call(
         "data.eraseAll",
     ]
     .contains(&request.method.as_str())
-        || request.method == "runtime.pause" && request.params["paused"] == true
-        || request.method == "agent.configure" && request.params["enabled"] == false
     {
         s.model.cancel_all();
     }
@@ -548,7 +550,7 @@ async fn vesivo_call(
         );
     }
     // Catalog reads and polling are scoped to the draft. They must not bump the
-    // worker revision, block inbox processing or carry a credential to Node.
+    // worker revision, block inbox processing or carry a credential to the worker.
     if request.method == "model.list" || request.method.starts_with("model.login.") {
         let result = s
             .model
@@ -969,59 +971,48 @@ pub(crate) fn graceful_quit(app: tauri::AppHandle) {
     });
 }
 fn data_directory(app: &tauri::AppHandle) -> NativeResult<PathBuf> {
-    let dir = if let Some(v) = std::env::var_os("VESIVO_DATA_DIR") {
-        let p = PathBuf::from(v);
-        if !p.is_absolute() {
-            return Err(NativeError::new(
-                "validation",
-                "本机数据目录必须是绝对路径。",
-            ));
-        }
-        p
-    } else {
-        app.path()
-            .home_dir()
-            .map_err(|_| NativeError::new("storage", "无法定位本机用户目录。"))?
-            .join("Library/Application Support/Vesivo")
-    };
-    if std::fs::symlink_metadata(&dir).is_ok_and(|m| m.file_type().is_symlink()) {
-        return Err(NativeError::new(
-            "storage",
-            "本机数据目录不能使用符号链接。",
-        ));
-    }
-    std::fs::create_dir_all(&dir)
-        .map_err(|_| NativeError::new("storage", "无法创建 Vesivo 本机数据目录。"))?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700))
-            .map_err(|_| NativeError::new("storage", "无法保护本机数据目录。"))?;
-    }
-    std::fs::canonicalize(dir)
-        .map_err(|_| NativeError::new("storage", "无法定位 Vesivo 本机数据目录。"))
+    let home = app
+        .path()
+        .home_dir()
+        .map_err(|_| NativeError::new("storage", "无法定位本机用户目录。"))?;
+    let config: Value = serde_json::from_str(include_str!("../../config/release.json"))
+        .map_err(|_| NativeError::new("validation", "无法核对当前构建类型。"))?;
+    data_directory::open(
+        &home,
+        std::env::var_os("VESIVO_DATA_DIR").map(PathBuf::from),
+        env!("CARGO_PKG_VERSION"),
+        config["distribution"] == "engineering-only",
+    )
 }
 fn setup_services(app: &tauri::AppHandle, data_dir: PathBuf) -> NativeResult<Services> {
-    let model = Arc::new(model::ModelStore::open(&data_dir)?);
     let resources = app
         .path()
         .resource_dir()
         .map_err(|_| NativeError::new("storage", "无法定位随包运行资产。"))?
         .join("resources");
     let assets = worker::verify_assets(&resources)?;
+    let helper = worker::transition::helper(&assets.cli)?;
+    let model = Arc::new(model::ModelStore::open(&data_dir)?);
     let app_event = app.clone();
     let model_event = model.clone();
     let paused = Arc::new(AtomicBool::new(true));
     let paused_event = paused.clone();
     let w = worker::Worker::start(
         assets,
+        helper,
         &data_dir,
         model.clone(),
         Arc::new(move |mut snapshot| {
             let paused = snapshot["runtime"]["paused"].as_bool().unwrap_or(true);
             paused_event.store(paused, Ordering::SeqCst);
+            // Before commit this snapshot is private to the boot checks.
+            // Neither a notification nor an IPC event may precede admission.
+            if app_event.try_state::<HostState>().is_none() {
+                return;
+            }
             lifecycle::set_tray_paused(&app_event, paused);
             lifecycle::observe_feishu_page(&app_event, &snapshot);
+            focus_notification::observe(&snapshot);
             if merge_snapshot(&mut snapshot, &model_event).is_ok() {
                 let _ = app_event.emit_to("main", "vesivo://state", snapshot);
             }
@@ -1052,7 +1043,6 @@ fn setup_services(app: &tauri::AppHandle, data_dir: PathBuf) -> NativeResult<Ser
             .unwrap_or(true),
         Ordering::SeqCst,
     );
-    lifecycle::register_power_notifications(&s);
     Ok(s)
 }
 fn publish_model_metadata(worker: &worker::Worker, _model: &model::ModelStore) -> NativeResult<()> {
@@ -1099,24 +1089,59 @@ pub fn run() {
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
             lifecycle::show_window(app);
         }))
-        .invoke_handler(tauri::generate_handler![vesivo_call])
+        .invoke_handler(tauri::generate_handler![
+            vesivo_call,
+            updates::vesivo_transition
+        ])
         .setup(|app| {
             let mut restart = false;
             let result = data_directory(app.handle()).and_then(|data| {
-                let Some(activation) = updates::Activation::begin(&data)? else {
-                    return setup_services(app.handle(), data);
-                };
-                match activation
-                    .validate()
-                    .and_then(|_| setup_services(app.handle(), data))
-                {
-                    Ok(services) => {
-                        activation.finish()?;
+                // Hold the directory lock across the handoff from legacy
+                // file locks to the worker's lifetime client.owner.
+                let lock = std::fs::File::open(&data)
+                    .map_err(|_| NativeError::new("storage", "无法打开本机数据目录。"))?;
+                lock.try_lock()
+                    .map_err(|_| NativeError::new("conflict", "另一实例正在接管本机数据。"))?;
+                let activation = updates::Activation::begin(&data)?;
+                let version = env!("CARGO_PKG_VERSION");
+                let tx = activation.as_ref().map(updates::Activation::id);
+                let result = (|| {
+                    if let Some(a) = &activation {
+                        a.validate()?;
+                    }
+                    let takeover = takeover::Takeover::begin(&data, version, tx)?;
+                    let services = setup_services(app.handle(), data.clone())?;
+                    let check = (|| {
+                        takeover.checked()?;
+                        if let Some(a) = &activation {
+                            a.confirm()?;
+                        }
+                        takeover.commit()
+                    })();
+                    if let Err(e) = check {
+                        stop_services_for_exit(&services)?;
+                        return Err(e);
+                    }
+                    Ok((services, takeover))
+                })();
+                match result {
+                    Ok((services, takeover)) => {
+                        if let Some(a) = activation {
+                            a.finish()?;
+                        }
+                        takeover.cleanup()?;
                         Ok(services)
                     }
                     Err(e) => {
-                        activation.rollback()?;
-                        restart = true;
+                        match activation {
+                            Some(a) if !a.confirmed()? => {
+                                takeover::rollback(&data, version, tx)?;
+                                a.rollback()?;
+                                restart = true;
+                            }
+                            None => takeover::rollback_manual(&data, version)?,
+                            Some(_) => {} // A confirmed exchange can only roll forward.
+                        }
                         Err(e)
                     }
                 }
@@ -1140,6 +1165,16 @@ pub fn run() {
                 return Ok(());
             }
             lifecycle::setup_tray(app.handle())?;
+            // Only a completed launch may use a saved Feishu login. In particular,
+            // model publication and update activation must both finish first.
+            if let Some(s) = &app.state::<HostState>().services {
+                lifecycle::register_power_notifications(s);
+                // State events update the tray on the main thread before the reply.
+                let worker = s.worker.clone();
+                tauri::async_runtime::spawn_blocking(move || {
+                    let _ = worker.internal("runtime.startup", json!({}), None);
+                });
+            }
             Ok(())
         })
         .on_window_event(|window, event| {

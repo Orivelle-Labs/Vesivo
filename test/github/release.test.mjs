@@ -1,14 +1,35 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
+import { createHash, generateKeyPairSync, randomBytes, sign } from 'node:crypto';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { assembleRelease, olderVersion, releaseNames, releaseVersion, sourceCommit, verifyUpdaterSignature } from '../../tools/github/release.mjs';
+import { assembleRelease, assertReleaseChannel, olderVersion, releaseNames, releaseVersion, sourceCommit, transitionReceipt, verifyPublishedRelease, verifyUpdaterSignature } from '../../tools/github/release.mjs';
 import { githubIdentity } from '../../tools/github/signing.mjs';
 import { ClientService } from '../../src/client/service.mjs';
 import { validateRequest } from '../../src/client/schema.mjs';
 
 const sample = JSON.parse(readFileSync(new URL('updater-wire.json', import.meta.url)));
+// Use a fresh in-memory test key for each rehearsal. Neither private material
+// nor a trusted release configuration is loaded or persisted.
+function issuer() {
+  const {publicKey, privateKey}=generateKeyPairSync('ed25519');
+  const id=randomBytes(8);
+  const encode=data=>Buffer.from(data).toString('base64');
+  const key=Buffer.concat([Buffer.from('Ed'),id,publicKey.export({format:'der',type:'spki'}).subarray(-32)]);
+  const wireKey=encode('untrusted comment: Vesivo isolated test key\n'+encode(key)+'\n');
+  return version=>{
+    const body='isolated updater payload '+version;
+    const comment='timestamp:1700000000\tversion:'+version;
+    const signed=sign(null,createHash('blake2b512').update(body).digest(),privateKey);
+    const packet=Buffer.concat([Buffer.from('ED'),id,signed]);
+    const global=sign(null,Buffer.concat([signed,Buffer.from(comment)]),privateKey);
+    const signature=encode(['untrusted comment: rehearsal only', encode(packet),
+      'trusted comment: '+comment,encode(global),''].join('\n'));
+    return {version,body,signature,publicKey:wireKey};
+  };
+}
+
 function scratch(t) {
   mkdirSync('.local', {recursive:true});
   const dir = mkdtempSync(resolve('.local/workflow-'));
@@ -40,9 +61,18 @@ test('only a unique, exact stable tag on main can be selected', t => {
   assert(!olderVersion('v2.0.0','v1.0.0'));
 });
 
+test('existing updater wire fixture still requires the exact signed version',async t=>{
+  const archive=join(scratch(t),releaseNames(sample.version).update);
+  writeFileSync(archive,sample.body);
+  await verifyUpdaterSignature(archive,sample.signature,sample.version,sample.publicKey);
+  await assert.rejects(verifyUpdaterSignature(archive,sample.signature,'2.3.5',sample.publicKey),/version/);
+  writeFileSync(archive,sample.body+'changed');
+  await assert.rejects(verifyUpdaterSignature(archive,sample.signature,sample.version,sample.publicKey),/invalid/);
+});
+
 test('the release manifest can only describe the four verified macOS files',async t=>{
   const dir=scratch(t);
-  const {version,body,signature,publicKey}=sample;
+  const {version,body,signature,publicKey}=issuer()('1.1.0');
   const names=releaseNames(version);
   const write=(name,data)=>writeFileSync(join(dir,name),data);
   const assemble=()=>assembleRelease(dir,'v'+version,publicKey);
@@ -56,7 +86,7 @@ test('the release manifest can only describe the four verified macOS files',asyn
   assert.deepEqual(await assemble(),proof);
   assert.deepEqual(JSON.parse(readFileSync(join(dir,'latest.json'))),{
     version,platforms:{'darwin-aarch64':{signature,
-      url:'https://github.com/Orivelle-Labs/Vesivo/releases/download/v2.3.4/Vesivo-v2.3.4-macos-arm64.app.tar.gz'}}
+      url:'https://github.com/Orivelle-Labs/Vesivo/releases/download/v1.1.0/Vesivo-v1.1.0-macos-arm64.app.tar.gz'}}
   });
   await assert.rejects(verifyUpdaterSignature(join(dir,names.update),signature,'2.3.5',publicKey),/version/);
   write('latest.json','{}');
@@ -116,6 +146,12 @@ test('workflow signing, artifact and publication scopes remain distinct',()=>{
   const [build,publish]=release.split('\n  publish:');
   assert.match(build,/environment: codesign/);
   assert.match(build,/updates::install::tests::release_archive/);
+  const original = build.indexOf('bash tools/transition/verify-original.sh');
+  const verify = build.indexOf('updates::install::tests::release_archive');
+  const launch = build.indexOf('node tools/transition/signed-startup.mjs');
+  assert(original > 0 && original < verify && verify < launch && launch < build.indexOf('uses: actions/upload-artifact@'));
+  assert.match(build, /VESIVO_TEST_UPGRADE_PAIR: .*needs\.source\.outputs\.tag == 'v1\.1\.0' && '1' \|\| '0'/);
+  assert.match(build, /Verified signed bundle swap, interrupted activation, rollback and retry/);
   assert.doesNotMatch(build,/contents: write/);
   assert.match(publish,/if: github.event_name == 'push'/);
   assert.match(publish,/contents: write/);
@@ -149,6 +185,7 @@ test('publication resumes only an identical draft and verifies remote hashes bef
   const cwd=scratch(t);
   const assets=join(cwd,'assets');
   mkdirSync(assets);
+  const sample=issuer()('1.1.0');
   const files=releaseNames(sample.version);
   writeFileSync(join(assets,files.update),sample.body);
   writeFileSync(join(assets,files.signature),sample.signature);
@@ -172,10 +209,16 @@ const state=JSON.parse(fs.readFileSync('draft.json'));
 const respond=data=>console.log(JSON.stringify(data));
 if (args[0]==='release' && route==='upload') {
   const b=fs.readFileSync(args[3]);
-  state.assets.push({state:'uploaded',name:path.basename(args[3]),size:b.length,
+  state.assets.push({id:state.assets.length+1,state:'uploaded',name:path.basename(args[3]),size:b.length,
     digest:(process.env.CORRUPT==='1'?'invalid:':'sha256:')+crypto.createHash('sha256').update(b).digest('hex')});
 } else if (route.includes('/commits/')) respond({sha:process.env.GITHUB_SHA});
-else if (route.endsWith('/latest')) respond({tag_name:'v1.0.0'});
+else if (route.endsWith('/latest')) respond(state.draft ? {tag_name:'v1.0.0'} : state);
+else if (route.includes('/releases/tags/')) respond(state);
+else if (route.includes('/releases/assets/')) {
+  const asset=state.assets.find(a=>a.id===Number(route.split('/').at(-1)));
+  if(!asset || asset.name!=='latest.json' || !args.includes('Accept: application/octet-stream'))process.exit(4);
+  process.stdout.write(process.env.BAD_CHANNEL==='1'?'{}':fs.readFileSync('assets/latest.json'));
+}
 else if (route==='--paginate'||route.endsWith('/releases/1')) respond(state);
 else if (args[2]==='PATCH' && args.includes('draft=false') && args.includes('make_latest=true')) state.draft=false;
 else process.exit(3);
@@ -201,9 +244,114 @@ fs.writeFileSync('draft.json',JSON.stringify(state));
   assert.equal(JSON.parse(readFileSync(state)).draft,true);
   delete env.CORRUPT;
   save([]);
-  assert.match(publish(),/Published verified release/);
+  env.BAD_CHANNEL='1';
+  assert.throws(publish,/channel bytes differ/);
+  delete env.BAD_CHANNEL;
+  save([]);
+  const report=publish();
+  assert.match(report,/Published verified release/);
+  const receipt=JSON.parse(report.trim().split('\n').at(-1));
+  assert.equal(receipt.tag,'v1.1.0');
+  assert.equal(receipt.sourceCommit,commit);
+  assert.deepEqual(Buffer.from(receipt.latestBase64,'base64'),readFileSync(join(assets,'latest.json')));
   const published=JSON.parse(readFileSync(state));
   assert.equal(published.draft,false);
   assert.equal(published.assets.length,4);
   assert.throws(publish,/published release/);
+});
+
+test('v5 rehearsal retains the exact T receipt on both channels and fails closed on drift',async t=>{
+  const issue=issuer(), T=issue('1.1.0'), R=issue('1.2.0');
+  const seed=sample=>{
+    const directory=scratch(t);
+    const names=releaseNames(sample.version);
+    writeFileSync(join(directory,names.macos),'synthetic dmg '+sample.version);
+    writeFileSync(join(directory,names.signature),sample.signature+'\n');
+    writeFileSync(join(directory,names.update),sample.body);
+    return directory;
+  };
+  const remote=(tag,assets,id)=>({id,tag_name:tag,draft:false,prerelease:false,assets:assets.map(asset=>({
+    state:'uploaded',name:asset.name,size:asset.bytes,digest:'sha256:'+asset.sha256
+  }))});
+  const directory=seed(T);
+  const commit='a'.repeat(40);
+  const tag='v1.1.0';
+  const {publicKey}=T;
+  assertReleaseChannel(tag);
+  assertReleaseChannel('v1.1.9');
+  for(const target of ['v1.0.0','v1.2.0','v1.2.1','v2.0.0'])
+    assert.throws(()=>assertReleaseChannel(target),/v5 requires the published T receipt/);
+  await assert.rejects(transitionReceipt(directory,commit,publicKey),/Missing/);
+  const tAssets=await assembleRelease(directory,tag,publicKey);
+  const manifest=readFileSync(join(directory,'latest.json'));
+  const transition=remote(tag,tAssets,10);
+  const receipt=await verifyPublishedRelease({directory,tag,commit,publicKey},{
+    commit,tagged:transition,latest:transition,globalManifest:manifest,taggedManifest:manifest
+  });
+  assert.deepEqual(receipt,await transitionReceipt(directory,commit,publicKey));
+  assert.equal(receipt.assets.length,4);
+  assert.equal(receipt.latestBase64,manifest.toString('base64'));
+  const bridge={directory,receipt,commit};
+  const second=seed(R);
+  const assemble=proof=>assembleRelease(second,'v1.2.0',publicKey,proof);
+  await assert.rejects(assemble(),/Missing verified T/);
+  await assert.rejects(assemble({...bridge,commit:'f'.repeat(40)}),/frozen T/);
+  await assert.rejects(assemble({...bridge,receipt:{...receipt,latestBase64:'e30='}}),/frozen T/);
+  const assets=await assemble(bridge);
+  const legacy=readFileSync(join(second,'latest.json'));
+  const modern=readFileSync(join(second,'release.json'));
+  assert.equal(assets.length,5);
+  assert.deepEqual(assets.map(a=>a.name),[...Object.values(releaseNames('1.2.0')),'latest.json','release.json'].sort());
+  assert.deepEqual(await assemble(bridge),assets);
+  assert.deepEqual(legacy,manifest);
+  assert.deepEqual(JSON.parse(modern),{
+    version:'1.2.0',platforms:{'darwin-aarch64':{signature:R.signature,
+      url:'https://github.com/Orivelle-Labs/Vesivo/releases/download/v1.2.0/Vesivo-v1.2.0-macos-arm64.app.tar.gz'}}
+  });
+  const request={directory:second,tag:'v1.2.0',commit:'b'.repeat(40),publicKey,bridge};
+  const tagged=remote(request.tag,assets,11);
+  const observed={commit:request.commit,tagged,latest:tagged,globalManifest:legacy,taggedManifest:modern,
+    transition,transitionCommit:commit};
+  const verify=changes=>verifyPublishedRelease(request,{...observed,...changes});
+  assert.deepEqual(await verify({}),{tag:'v1.2.0',assets});
+  for(const changes of [
+    {commit}, {latest:transition}, {latest:{...tagged,draft:true}}, {tagged:{...tagged,prerelease:true}},
+    {tagged:{...tagged,assets:[...tagged.assets,...tagged.assets]}},
+    {globalManifest:modern}, {taggedManifest:legacy}, {transitionCommit:'c'.repeat(40)},
+    {transition:{...transition,assets:transition.assets.slice(1)}},
+    {transition:{...transition,assets:transition.assets.map(a=>({...a,digest:'sha256:bad'}))}}
+  ]) await assert.rejects(verify(changes));
+  writeFileSync(join(second,'latest.json'),modern);
+  await assert.rejects(assemble(bridge),/Manifest differs/);
+  assert.deepEqual(readFileSync(join(second,'latest.json')),modern);
+  writeFileSync(join(second,'latest.json'),legacy);
+  writeFileSync(join(directory,'latest.json'),Buffer.concat([manifest,Buffer.from('\n')]));
+  await assert.rejects(assemble(bridge),/Manifest differs/);
+  writeFileSync(join(directory,'latest.json'),manifest);
+  const tFiles=releaseNames(T.version);
+  writeFileSync(join(directory,tFiles.macos),'changed');
+  await assert.rejects(assemble(bridge),/frozen T/);
+  writeFileSync(join(directory,tFiles.macos),'synthetic dmg '+T.version);
+  writeFileSync(join(directory,tFiles.update),'ad hoc engineering archive');
+  await assert.rejects(assemble(bridge),/invalid/);
+  writeFileSync(join(directory,tFiles.update),T.body);
+  rmSync(join(directory,'latest.json'));
+  await assert.rejects(assemble(bridge),/Missing/);
+  assert.throws(()=>readFileSync(join(directory,'latest.json')),/ENOENT/);
+});
+
+test('an ad hoc engineering package cannot substitute for a sealed release',async t=>{
+  const directory=scratch(t);
+  const sample=issuer()('1.1.0');
+  const names=releaseNames(sample.version);
+  mkdirSync(join(directory,'Vesivo.app'));
+  writeFileSync(join(directory,'Vesivo.app.tar.gz'),'engineering archive');
+  const assemble=()=>assembleRelease(directory,'v1.1.0',sample.publicKey);
+  await assert.rejects(assemble,/Missing or unexpected/);
+  const renamed=scratch(t);
+  writeFileSync(join(renamed,names.update),'engineering archive');
+  writeFileSync(join(renamed,names.signature),sample.signature);
+  writeFileSync(join(renamed,names.macos),'engineering dmg');
+  await assert.rejects(assembleRelease(renamed,'v1.1.0',sample.publicKey),/invalid/);
+  await assert.rejects(assembleRelease(renamed,'v1.1.0',issuer()('1.1.0').publicKey),/configured key/);
 });

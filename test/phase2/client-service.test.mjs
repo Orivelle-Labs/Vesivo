@@ -39,12 +39,21 @@ async function harness(t, options = {}) {
   };
   const ready = async () => { await connect(); await discover('p2p'); await select(); await pass('runtime.pause', { paused: false }); };
   const reopen = async () => { await service.shutdown(); service = new ClientService(serviceOptions); };
-  return { get service() { return service; }, dataDir, fixture, call, pass, connect, discover, select, grant, ready, reopen, advance: ms => { clock += ms; }, now: () => clock };
+  const startup = async () => {
+    const result = await service.handle({ requestId: randomUUID(), method: 'runtime.startup', params: {} }, { internal: true });
+    assert.equal(result.ok, true, JSON.stringify(result.error));
+    return result.data;
+  };
+  const saveConfig = () => writeFileSync(join(service.configDir, 'config.json'),
+    JSON.stringify({ apps: [{ name: 'vesivo', appId: 'cli_fixture', dpopMode: 'required' }] }), { mode: 0o600 });
+  return { get service() { return service; }, dataDir, fixture, call, pass, connect, discover, select, grant, ready, reopen, startup, saveConfig, advance: ms => { clock += ms; }, now: () => clock };
 }
 const waitFor = async predicate => { for (let i = 0; i < 30; i++) { if (predicate()) return; await new Promise(resolve => setImmediate(resolve)); } assert.fail('Synthetic pending operation did not enter expected state'); };
 
 test('fresh product startup is empty and performs no auth/discovery/read; renderer bypass cannot invoke real writes or generic execution', async t => {
   const h = await harness(t);
+  assert.equal((await h.call('runtime.startup')).ok, false);
+  await h.startup();
   const snapshot = (await h.pass('snapshot')).data;
   assert.equal(snapshot.data.messageCount, 0); assert.equal(snapshot.data.taskCount, 0); assert.equal(snapshot.data.memoryCount, 0);
   assert.equal(snapshot.autonomousEnabled, false); assert.equal(snapshot.writesEnabled, false); assert.equal(snapshot.connection.sendAvailable, false);
@@ -183,7 +192,7 @@ test('baseline stays nonactionable and cumulative windows/minimum interval survi
 });
 
 test('same-account restore after restart clears the stale identity prompt without resetting data, selection, consumed quota or partial scopes', async t => {
-  for (const missingScope of [null, 'im:message.group_msg:get_as_user']) {
+  for (const automatic of [false, true]) for (const missingScope of [null, 'im:message.group_msg:get_as_user']) {
     const h = await harness(t);
     h.fixture.state.records.push(syntheticMessage({ atMs: h.now() - 10000 }));
     await h.ready(); const g = await h.grant(); await h.pass('reading.run', { grantId: g.grantId, chatId: CHAT });
@@ -192,12 +201,15 @@ test('same-account restore after restart clears the stale identity prompt withou
     const messages = (await h.pass('data.messages', { chatId: CHAT })).data.messages;
     const calls = { identities: h.fixture.state.identifyCalls, discoveries: h.fixture.state.discoveries.length, reads: h.fixture.state.reads.length };
     if (missingScope) h.fixture.state.scopes = h.fixture.state.scopes.filter(scope => scope !== missingScope);
+    if (automatic) h.saveConfig();
     await h.reopen();
     assert.equal(h.service.snapshot().connection.identityState, 'unverified');
     assert.match(h.service.snapshot().connection.reason, /已有连接记录.*核对本人身份/);
     assert.equal(h.fixture.state.identifyCalls, calls.identities);
     // Do not call connection.prepare: it clears the reason independently and would hide this regression.
-    await h.pass('connection.start', { mode: 'restore' });
+    if (automatic) {
+      await h.startup(); await h.service.settle(); await h.startup();
+    } else await h.pass('connection.start', { mode: 'restore' });
     const restored = h.service.snapshot();
     assert.equal(restored.connection.identityState, 'verified');
     assert.equal(restored.connection.reason, null);
@@ -213,6 +225,115 @@ test('same-account restore after restart clears the stale identity prompt withou
     assert.equal(restored.readGrants[0].usage[0].windowsUsed, 1); assert.equal(restored.readGrants[0].usage[0].requestsUsed, 1);
     assert.equal(h.fixture.state.identifyCalls, calls.identities + 1);
     assert.equal(h.fixture.state.discoveries.length, calls.discoveries); assert.equal(h.fixture.state.reads.length, calls.reads); assert.equal(h.fixture.state.writes, 0);
+  }
+});
+
+test('startup checks a confirmed login once, never opens OAuth and respects pause and explicit disconnection', async t => {
+  const modes = [];
+  const h = await harness(t, { connectionDriver: {
+    async requireDpop(signal, { checkOnly }) { modes.push(checkOnly); return { ok: true }; },
+  } });
+  await h.connect(); h.saveConfig(); await h.reopen();
+  const waiting = deferred(), started = deferred();
+  const identify = h.service.adapter.identify;
+  h.service.adapter.identify = async args => {
+    const result = await identify(args);
+    started.resolve(args.signal); await waiting.promise; return result;
+  };
+  t.after(() => waiting.resolve());
+  const view = await h.startup();
+  assert.equal(view.connection.identityState, 'restoring');
+  assert.equal(view.connection.canOpenBrowser, false);
+  assert.equal(view.connection.readReady, false);
+  assert.equal(view.runtime.paused, true);
+  const signal = await started.promise;
+  await h.startup();
+  assert.equal((await h.call('connection.start', { mode: 'create' })).error.kind, 'conflict');
+  assert.equal((await h.call('chats.discover', { chatType: 'p2p' })).error.kind, 'auth');
+  assert.equal(h.fixture.state.identifyCalls, 2);
+  assert.deepEqual(modes, [false, true]);
+  await h.pass('connection.disconnect');
+  assert.equal(signal.aborted, true);
+  waiting.resolve(); await h.service.settle();
+  await h.reopen(); await h.startup(); await h.service.settle();
+  assert.equal(h.service.snapshot().connection.oauthState, 'disconnected');
+  assert.equal(h.service.snapshot().connection.identityState, 'unverified');
+  assert.equal(h.fixture.state.identifyCalls, 2);
+  assert.deepEqual(modes, [false, true]);
+  assert.equal(h.fixture.state.discoveries.length + h.fixture.state.reads.length + h.fixture.state.writes, 0);
+});
+
+test('startup requires an existing configuration and never runs setup, resumes a cancelled flow or confirms a pending account', async t => {
+  for (const state of ['missing', 'cancelled', 'pending', 'preparation']) {
+    const attempted = [];
+    const h = await harness(t, { connectionDriver: {
+      async createConfiguration() { attempted.push('create'); return { exitCode: 1 }; },
+      async beginLogin() { attempted.push('login'); return failure('auth'); },
+    } });
+    await h.pass('connection.prepare', { acceptIndependentStorage: true });
+    await h.pass('connection.start', { mode: 'restore' });
+    if (state !== 'pending') await h.pass('connection.confirmIdentity');
+    if (state !== 'missing') h.saveConfig();
+    if (state === 'cancelled') await h.pass('connection.cancel');
+    if (state === 'preparation') {
+      Object.assign(h.service.connection, {configState:'preparing', attemptId:randomUUID(), creationStarted:true});
+      h.service.changed();
+    }
+    await h.reopen(); await h.startup(); await h.service.settle();
+    const c = h.service.snapshot().connection;
+    assert.equal(c.readReady, false);
+    if (state === 'missing') assert.equal(c.oauthState, 'needs_authorization');
+    if (state === 'cancelled') assert.equal(c.oauthState, 'cancelled');
+    if (state === 'pending') assert.equal(c.identityState, 'awaiting_confirmation');
+    if (state === 'preparation') assert.equal(c.configState, 'recovery_required');
+    assert.equal(h.fixture.state.identifyCalls, 1);
+    assert.deepEqual(attempted, []);
+  }
+});
+
+test('startup failure distinguishes retryable network, revoked login, security challenge and key loss without prompting OAuth', async t => {
+  for (const [result, state] of [
+    [failure('network'), 'network_error'],
+    [failure('auth', { subtype: 'token_expired' }), 'needs_authorization'],
+    [failure('permission', { subtype: 'challenge_required' }), 'security_confirmation_required'],
+    [failure('auth', { subtype: 'dpop_key_missing' }), 'needs_authorization'],
+  ]) {
+    const h = await harness(t);
+    await h.connect(); h.saveConfig(); await h.reopen();
+    h.fixture.state.identifyFailure = result;
+    await h.startup(); await h.service.settle(); await h.startup();
+    const c = h.service.snapshot().connection;
+    assert.equal(c.oauthState, state);
+    assert.equal(c.identityState, 'unverified'); assert.equal(c.canOpenBrowser, false);
+    assert.equal(c.readReady, false); assert.equal(h.fixture.state.identifyCalls, 2);
+    h.fixture.state.identifyFailure = null;
+    await h.reopen(); await h.startup(); await h.service.settle();
+    const retry = state === 'network_error';
+    assert.equal(h.fixture.state.identifyCalls, retry ? 3 : 2);
+    assert.equal(h.service.snapshot().connection.readReady, retry);
+    assert.equal(h.service.snapshot().runtime.paused, true);
+  }
+});
+
+test('startup never transfers the old account permissions when user, tenant or app changes', async t => {
+  for (const field of ['userOpenId', 'tenantId', 'appId']) {
+    const h = await harness(t, { identity: { displayName: '上次登录的账号' } });
+    await h.ready(); h.saveConfig(); await h.grant();
+    const owner = h.service.activeKey;
+    delete h.fixture.state.identity.displayName;
+    h.fixture.state.identity[field] += '_other';
+    await h.reopen(); await h.startup(); await h.service.settle();
+    const s = h.service.snapshot();
+    assert.equal(s.connection.identityState, 'awaiting_confirmation');
+    assert.equal(s.connection.displayName, null);
+    assert.equal(s.connection.readReady, false);
+    assert.equal(s.runtime.paused, true); assert.equal(h.service.activeKey, owner);
+    assert.equal(s.readGrants[0].decision, 'revoked');
+    const calls = h.fixture.state.identifyCalls;
+    await h.reopen(); await h.startup(); await h.service.settle();
+    assert.equal(h.fixture.state.identifyCalls, calls);
+    assert.equal(h.service.snapshot().connection.identityState, 'awaiting_confirmation');
+    assert.equal(h.fixture.state.reads.length + h.fixture.state.writes, 0);
   }
 });
 
@@ -1013,18 +1134,44 @@ test('scheduled summaries collect original replies without drafts, survive proce
  assert.equal(h.service.db.prepare('select count(*) n from agent_samples').get().n,0);
  assert.equal(h.service.snapshot().agent.memories.length,0);
 });
-test('uncertain owner messages require attestation and model output cannot cause an action',async t=>{
+test('standalone owner messages enter scheduled learning directly and model output cannot cause an action',async t=>{
  const h=await activeInbox(t,()=>({role:'assistant',content:null,toolCalls:[{id:'x',name:'messages_reply',arguments:{text:'x'}}]}));
  const settings=scheduleFor(h);await h.pass('agent.learning',settings);
  h.put('om_solo','主动发起的新话题。',{sender:{type:'user',id:'ou_fixture_owner'}});
- await h.poll();h.advance(3600000);h.service.agent.kick();await h.service.settle();
- const [candidate]=h.service.snapshot().agent.learning.candidates;assert.ok(candidate);assert.equal(h.requests.length,0);
- await h.pass('memory.samples',{sampleIds:[candidate.sampleId],confirm:true});await h.service.settle();
+ await h.poll();
+ const learning=h.service.snapshot().agent.learning;
+ assert.equal(learning.ready,1);assert.ok(!('candidates' in learning));assert.equal(h.requests.length,0);
+ const [sample]=(await h.pass('memory.list',{section:'samples'})).data.samples;
+ assert.equal(sample.text,'主动发起的新话题。');
+ assert.equal((await h.call('memory.samples',{sampleIds:[sample.sampleId],confirm:true})).ok,false);
+ assert.equal((await h.call('tasks.review',{taskId:'retired',confirm:true})).ok,false);
+ h.advance(3600000);h.service.agent.kick();await h.service.settle();
  assert.equal(h.requests.length,1);assert.equal(h.pending().length,0);assert.equal(h.service.snapshot().agent.memories.length,0);
+ assert.deepEqual(JSON.parse(h.requests[0].messages[1].content),[{actual:sample.text,styleOnly:true}]);
+ assert.equal((await proposals(h)).length,0);
  assert.equal(h.fixture.state.writes,0);
  await h.pass('agent.learning',{...settings,enabled:false,modelFingerprint:null});
  await h.pass('agent.learning',settings);await h.service.settle();
  assert.ok(!('used' in h.service.snapshot().agent.learning));assert.equal(h.requests.length,1);
+});
+test('unquoted late replies only support style and an explicit older parent still supplies context',async t=>{
+ const h=await activeInbox(t,()=>learningReply()),self={sender:{type:'user',id:'ou_fixture_owner'}};
+ await h.pass('agent.configure',{enabled:false});
+ await h.pass('agent.learning',{...scheduleFor(h),scheduled:false});
+ h.put('om_old','上午的会几点？');await h.poll();h.advance(1800001);
+ h.put('om_topic','下午有个新议题。',self);
+ h.put('om_quote','十点开始。',{...self,parentId:'om_old'});await h.poll();
+ assert.equal(h.service.snapshot().agent.learning.ready,2);
+ await h.pass('agent.learnNow',{modelFingerprint:h.model.fingerprint});await h.service.settle();
+ assert.equal(h.requests.length,1);
+ assert.deepEqual(JSON.parse(h.requests[0].messages[1].content),[
+  {actual:'下午有个新议题。',styleOnly:true},{actual:'十点开始。',incoming:'上午的会几点？'}
+ ]);
+ const pending=await proposals(h);
+ assert.deepEqual(pending.map(x=>x.category),['style']);assert.equal(pending[0].pending,true);
+ assert.equal(h.service.snapshot().data.memoryCount,0);
+ await h.pass('memory.manage',{memoryId:pending[0].memoryId,action:'confirm'});
+ assert.equal(h.service.snapshot().data.memoryCount,1);assert.equal(h.fixture.state.writes,0);
 });
 test('unmodified proposals are not training examples, revoked or expired reads cannot power summaries',async t=>{
  const h=await activeInbox(t),self={sender:{id:'ou_fixture_owner',type:'user'}};
@@ -1036,6 +1183,18 @@ test('unmodified proposals are not training examples, revoked or expired reads c
  assert.equal(h.service.snapshot().agent.learning.ready,1);
  await h.pass('reading.revoke',{grantId:h.service.globalRead().grantId});h.advance(3600000);
  h.service.agent.kick();await h.service.settle();
+ assert.equal(h.requests.length,1);assert.equal(h.fixture.state.writes,0);
+});
+
+test('the same short text in a later turn is not suppressed by an old model draft',async t=>{
+ const h=await activeInbox(t,()=>({role:'assistant',content:'收到。'})),self={sender:{id:'ou_fixture_owner',type:'user'}};
+ await h.pass('agent.learning',{...scheduleFor(h),scheduled:false});
+ h.put('om_first','请看第一版。');await h.poll();
+ assert.equal(h.pending()[0].arguments.text,'收到。');
+ h.put('om_match','收到。',self);await h.poll();
+ assert.equal(h.service.snapshot().agent.learning.ready,0);
+ h.put('om_second','再看下第二版。');h.put('om_me','收到。',self);await h.poll();
+ assert.equal(h.service.snapshot().agent.learning.ready,1);
  assert.equal(h.requests.length,1);assert.equal(h.fixture.state.writes,0);
 });
 

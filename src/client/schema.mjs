@@ -1,7 +1,7 @@
 export class ClientError extends Error {constructor(kind,message){super(message);this.kind=kind;}}
 export const fail=(kind,message)=>{throw new ClientError(kind,message);};
 export const ACTIONS=['read_context','search_documents','reply','create_tasks'];
-export const INTERNAL=new Set(['runtime.prepareUpdate','runtime.sleep','runtime.wake','runtime.shutdown','native.bump','native.modelChanged']);
+export const INTERNAL=new Set(['runtime.startup','runtime.prepareUpdate','runtime.sleep','runtime.wake','runtime.shutdown','native.bump','native.modelChanged']);
 const empty=[];
 export const FIELDS={
  snapshot:empty,'connection.prepare':['acceptIndependentStorage'],'connection.start':['mode'],'connection.openBrowser':empty,'connection.complete':empty,'connection.confirmIdentity':empty,'connection.cancel':empty,'connection.disconnect':empty,
@@ -13,11 +13,14 @@ export const FIELDS={
  'reading.pause':['grantId','paused'],
  'reading.grant':['scope','chatIds','earliestReadSec','expiresAtMs','maxWindowsPerChat','maxMessagesPerWindow','maxRequestsPerWindow','minIntervalMs'],'reading.revoke':['grantId'],'reading.run':['grantId','chatId'],
  'runtime.pause':['paused'],'preferences.save':['appearance','defaultMarker','automaticUpdates'],'data.messages':['chatId','offset','limit'],'data.operations':['offset','limit'],'data.deleteBodies':empty,'data.clearConfiguration':['confirm'],'data.eraseAll':['confirm'],
- 'runtime.prepareUpdate':empty,'runtime.sleep':empty,'runtime.wake':empty,'runtime.shutdown':empty,'native.bump':empty,
+ 'runtime.startup':empty,'runtime.prepareUpdate':empty,'runtime.sleep':empty,'runtime.wake':empty,'runtime.shutdown':empty,'native.bump':empty,
  'native.modelChanged':['model'],
+ 'agent.focusSave':['chatId','until','instruction','role','keywords','notify','link','modelFingerprint','confirm'],
+ 'agent.focusManage':['chatId','action'],'agent.focusAction':['itemId','version','action'],
+ 'agent.focusList':['day','offset','chatId'],'agent.focusSource':['itemId','day'],
  'agent.learnNow':['modelFingerprint','confirmation'],
  'agent.learning':['enabled','scheduled','hour','weekDay','modelFingerprint'],
- 'memory.samples':['sampleIds','confirm'],'memory.manage':['memoryId','action','category','text'],
+ 'memory.manage':['memoryId','action','category','text'],
  'agent.configure':['enabled'],
  'agent.policy.save':['chatId','enabled','expiresAtMs','readGrantId','modelConsent','actions','documentIds','documentSources','disclosureDocumentIds','calendarId','attendeeIds'],
  'agent.replies':['scope','delivery'],'agent.drafts':['grantId','modelFingerprint','confirm'],
@@ -26,11 +29,11 @@ export const FIELDS={
  'tasks.capture':['chatId','messageId','title'],
  'tasks.inbox':['taskId','version','action','note'],'tasks.work':['offset','limit'],
  'tasks.create':['chatId','title','instruction','dueAtMs','completionCriteria'],'tasks.update':['taskId','title','dueAtMs','completionCriteria'],
- 'tasks.control':['taskId','action'],'tasks.get':['taskId'],'approvals.decide':['approvalId','decision','replyText','review'],'tasks.review':['taskId','confirm'],
+ 'tasks.control':['taskId','action'],'tasks.get':['taskId'],'approvals.decide':['approvalId','decision','replyText','review'],
  'tasks.list':['offset','limit'],'memory.list':['offset','limit','section'],
  'memory.save':['memoryId','chatId','text','kind','category','expiresAtMs','allowedChatIds'],'memory.delete':['memoryId'],
 };
-export const READ_ONLY=new Set(['snapshot','data.messages','data.operations','tasks.get','tasks.work','tasks.list','memory.list']);
+export const READ_ONLY=new Set(['snapshot','agent.focusList','agent.focusSource','data.messages','data.operations','tasks.get','tasks.work','tasks.list','memory.list']);
 export const object=x=>!!x&&typeof x==='object'&&!Array.isArray(x);
 export const integer=(x,min=0,max=Number.MAX_SAFE_INTEGER)=>Number.isSafeInteger(x)&&x>=min&&x<=max;
 export const stableId=x=>typeof x==='string'&&/^[A-Za-z0-9_.:-]{1,160}$/.test(x);

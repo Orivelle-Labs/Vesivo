@@ -5,6 +5,7 @@ import Icon from '../components/Icon.vue';
 import Toggle from '../components/Toggle.vue';
 import Modal from '../components/Modal.vue';
 import EmptyState from '../components/EmptyState.vue';
+import FocusDialog from '../components/FocusDialog.vue';
 import PolicyDialog from '../components/PolicyDialog.vue';
 import ConversationAvatar from '../components/ConversationAvatar.vue';
 import { actionLabels, tokenUsageLabels } from '../agent';
@@ -12,6 +13,7 @@ import { useClientStore } from '../stores/client';
 
 const client = useClientStore();
 const query = ref('');
+const focusOpen = ref(false);
 const activeId = ref(client.conversationPanel?.chatId ?? '');
 function close() { client.conversationPanel = null; }
 const selectedChat = computed(() => client.snapshot?.chats.find(chat => chat.chatId === activeId.value) ?? null);
@@ -261,6 +263,10 @@ async function readWindow(grant: ReadGrant, chatId: string) {
                 <div v-if="configured" class="line"><span>发送</span><b>{{ client.replies.delivery === 'auto' ? '自动发送' : '逐条确认' }}</b></div>
               </template>
             </template>
+            <div v-if="selectedChat.chatType==='group' && selectedChat.selected && !blocked" class="line">
+              <span>重点关注<small>分析未 @ 我的新消息，不改变回复范围。</small></span>
+              <button type="button" class="plain" @click="focusOpen=true">{{client.snapshot?.agent.focus?.rules.some(r=>r.chatId===activeId)?'关注设置':'关注群'}}</button>
+            </div>
             <div class="line"><span>排除此会话<small>{{blocked?'解除后跟随全局设置':'停止收集和处理'}}</small></span>
               <Toggle v-model="blocked" label="排除此会话" :disabled="client.busy || expiredUnselected"/>
             </div>
@@ -328,7 +334,7 @@ async function readWindow(grant: ReadGrant, chatId: string) {
           </div>
         </div>
         </template>
-      <div v-if="selectedChat.selected && selectedPolicy" class="vs-detail-footer"><span class="vs-field-help"><Icon name="hand" />本人消息来源不明时，代理会暂停。</span><button class="vs-button" type="button" :disabled="!selectedChat.selected || client.isPending('agent.takeover') || ((selectedChat.takenOver || selectedPolicy?.takenOver) && !client.canRunAgent)" @click="client.call('agent.takeover', { chatId: selectedChat.chatId, takenOver: !(selectedChat.takenOver || selectedPolicy?.takenOver) })"><Icon :name="selectedChat.takenOver || selectedPolicy?.takenOver ? 'play' : 'hand'" />{{ selectedChat.takenOver || selectedPolicy?.takenOver ? '继续交给代理' : '我来处理' }}</button></div>
+      <div v-if="selectedChat.selected && selectedPolicy" class="vs-detail-footer"><span class="vs-field-help"><Icon name="hand" />你在飞书直接回复后，代理会暂停起草。</span><button class="vs-button" type="button" :disabled="!selectedChat.selected || client.isPending('agent.takeover') || ((selectedChat.takenOver || selectedPolicy?.takenOver) && !client.canRunAgent)" @click="client.call('agent.takeover', { chatId: selectedChat.chatId, takenOver: !(selectedChat.takenOver || selectedPolicy?.takenOver) })"><Icon :name="selectedChat.takenOver || selectedPolicy?.takenOver ? 'play' : 'hand'" />{{ selectedChat.takenOver || selectedPolicy?.takenOver ? '继续交给代理' : '我来处理' }}</button></div>
             </details>
           </div>
           <footer class="actions">
@@ -340,6 +346,7 @@ async function readWindow(grant: ReadGrant, chatId: string) {
       </div>
     </div>
   </Modal>
+  <FocusDialog v-if="focusOpen" :chat-id="activeId" @close="focusOpen=false" />
   <PolicyDialog :open="policyOpen" :chat-id="activeId" @update:open="policyOpen = $event" />
   <Modal :open="grantOpen" :title="grantTitle" wide @update:open="grantOpen = $event" description="仅替换此会话的读取权限。">
     <form @submit.prevent="grant">

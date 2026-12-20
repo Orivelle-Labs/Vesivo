@@ -66,14 +66,32 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: node tools/github/package.mjs release release
+      - name: Check the signed transition with the original 1.0.0 updater
+        if: needs.source.outputs.tag == 'v1.1.0'
+        env:
+          VESIVO_RELEASE_UPDATER_PUBLIC_KEY: ${{ vars.VESIVO_RELEASE_UPDATER_PUBLIC_KEY }}
+          VESIVO_RELEASE_TAG: ${{ needs.source.outputs.tag }}
+        run: bash tools/transition/verify-original.sh
       - name: Verify the release archive with the native updater
         env:
           VESIVO_RELEASE_UPDATER_PUBLIC_KEY: ${{ vars.VESIVO_RELEASE_UPDATER_PUBLIC_KEY }}
           VESIVO_RELEASE_TAG: ${{ needs.source.outputs.tag }}
+          VESIVO_TEST_UPGRADE_PAIR: ${{ needs.source.outputs.tag == 'v1.1.0' && '1' || '0' }}
         run: |
           set -euo pipefail
-          cargo test --locked --offline --manifest-path src-tauri/Cargo.toml --lib updates::install::tests::release_archive -- --ignored --exact | tee .local/verify-archive.log
+          cargo test --locked --offline --manifest-path src-tauri/Cargo.toml --lib updates::install::tests::release_archive -- --ignored --exact --nocapture | tee .local/verify-archive.log
           grep -q 'test result: ok. 1 passed' .local/verify-archive.log
+          if [[ "$VESIVO_TEST_UPGRADE_PAIR" == 1 ]]; then
+            grep -q 'Verified signed bundle swap, interrupted activation, rollback and retry' .local/verify-archive.log
+          fi
+      - name: Start the signed original, upgrade and restart in a clean profile
+        if: needs.source.outputs.tag == 'v1.1.0'
+        env:
+          VESIVO_RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: |
+          node tools/transition/signed-startup.mjs \
+            "$PWD/.local/previous-release/Vesivo-v1.0.0-macos-arm64.app.tar.gz" \
+            "$PWD/.local/github-release/Vesivo-v1.1.0-macos-arm64.app.tar.gz"
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
           name: vesivo-release-macos

@@ -22,7 +22,7 @@ const storage = new Map(), setup = deferred(), commands = [], pages = [], faults
 const output = (value, exitCode = 0) => ({ exitCode, stdout: JSON.stringify(value), stderr: '' });
 const envelope = data => output({ ok: true, identity: 'user', data });
 let scopes = [], login, registrations = 0, configured = 0, polls = 0;
-let groupMuted = false;
+let groupMuted = false, identityCheck, viewAttached = true;
 async function runner({ args, input, signal }) {
   const key = args.slice(0, 3).join(' ');
   if (key === 'config init --app-id') {
@@ -56,7 +56,10 @@ async function runner({ args, input, signal }) {
     appId, brand: 'feishu', tokenType: 'DPoP', dpopKeyStatus: 'available', dpopKeyProvider: 'software-file',
     dpopKeySecurityLevel: 'L3', identities: { user: { available: scopes.length > 0, openId, scope: scopes.join(' ') } },
   });
-  if (key === 'api GET /open-apis/authen/v1/user_info') return envelope({ open_id: openId, tenant_key: 'fixture', name: '模拟账号' });
+  if (key === 'api GET /open-apis/authen/v1/user_info') {
+    if (identityCheck) await identityCheck.promise;
+    return envelope({ open_id: openId, tenant_key: 'fixture', name: '模拟账号' });
+  }
   if (key === 'api GET /open-apis/im/v1/chats') {
     const params = JSON.parse(args[args.indexOf('--params') + 1]);
     assert.equal(service.connection.identityState, 'verified');
@@ -101,12 +104,18 @@ const options = {
       {role:'assistant',content:'已核验'},
       {role:'assistant',content:JSON.stringify({style:'用短句，先交代判断。',experience:'先确认交付范围。'})},
       {role:'assistant',content:null,toolCalls:[{id:'draft-2',name:'messages_reply',arguments:{chatId:'oc_fixture',parentMessageId:null,text:'我将在今天完成。',sourceDocumentIds:[]}}]},
-      {role:'assistant',content:JSON.stringify({style:'回答直接，给出下一步。',experience:'先核对依赖，再承诺时间。'})},
+      {role:'assistant',content:JSON.stringify({notes:[
+       {category:'style',text:'回答直接，给出下一步。',indices:[0],conflict:false},
+       {category:'experience',text:'先核对依赖，再承诺时间。',indices:[0],conflict:false}
+      ]})},
       {role:'assistant',content:null,toolCalls:[{id:'draft-inbox',name:'messages_reply',arguments:{chatId:'oc_group',parentMessageId:'om_auto',text:'可以，麻烦发一下链接。',sourceDocumentIds:[]}}]},
       {role:'assistant',content:JSON.stringify({notes:[{category:'style',text:'先给判断，再给时间。',indices:[0],conflict:false}]})},
       {role:'assistant',content:JSON.stringify({decision:'你希望安排哪一天？'})},
       {role:'assistant',content:'周三下午方便。'},
       {role:'assistant',content:'周三下午我有空。'},
+      {role:'assistant',content:JSON.stringify({items:[{level:'urgent',status:'open',key:'INC-120',topic:'上线延期',title:'上线窗口待重新确认',
+        summary:'验收未通过，发布时间可能调整。',reason:'需要发布负责人评估影响。',suggestion:'确认新的上线时间。',sources:['om_focus']}]})},
+      {role:'assistant',content:'我先核实影响范围。'},
     ][modelRequests.length - 1];
     assert.ok(result);
     return {ok:true,callId:request.callId,modelFingerprint:request.modelFingerprint,message:result,usage:{promptTokens:100,completionTokens:20,totalTokens:120}};
@@ -130,6 +139,7 @@ const options = {
     return setup.promise;
   },
   onState(snapshot) {
+    if (!viewAttached) return;
     events = events.then(() => page.evaluate(s => globalThis.pushState(s), nativeView(snapshot)));
   },
 };
@@ -147,9 +157,12 @@ async function until(condition) {
 }
 async function restart() {
   await service.shutdown(); await events;
+  viewAttached = false;
   service = new ClientService(options);
+  const boot = await service.handle({ requestId: randomUUID(), method: 'runtime.startup', params: {} }, { internal: true });
+  assert.equal(boot.ok, true);
   await page.goto('https://vesivo.test/');
-  await click('开始连接');
+  viewAttached = true;
 }
 try {
   await browser.route('**/*', route => {
@@ -209,7 +222,7 @@ try {
   // Reproduce the state left by the previous build's check of an absent login.
   await service.handle({ requestId: randomUUID(), method: 'connection.start', params: { mode: 'restore' }, expectedRevision: service.revision });
   assert.equal(service.connection.oauthState, 'needs_authorization');
-  await restart(); await dialog.waitFor(); await screenshot('saved-no-login');
+  await restart(); await click('开始连接'); await dialog.waitFor(); await screenshot('saved-no-login');
   assert.deepEqual(await dialog.locator('button.btn.primary').allTextContents(), ['前往飞书授权']);
   assert.equal(await button('核对连接').count(), 0);
   await click('前往飞书授权'); await until(() => polls === 2); login.resolve('expire');
@@ -276,7 +289,18 @@ try {
   await exclude.click(); await save(); await manage();await button('已排除 1').waitFor();
   await click('刷新会话'); await until(() => syncCount() === 4);
   await click('已排除 1'); await contact('林悦').waitFor(); assert.equal(await contact('李明').count(), 0);
-  await restart(); await click('恢复登录'); await until(() => syncCount() === 5); await dialog.waitFor({state:'hidden'});
+  const starts = () => commands.filter(command => command === 'connection.start').length;
+  const beforeRestart = { starts: starts(), windows: pages.length };
+  identityCheck = deferred();
+  await restart();
+  await button('正在自动登录…').waitFor();
+  assert.ok(await button('正在自动登录…').isDisabled());
+  assert.equal(await dialog.count(), 0);
+  assert.equal(syncCount(), 4);
+  identityCheck.resolve(); identityCheck = null;
+  await until(() => syncCount() === 5); await dialog.waitFor({state:'hidden'});
+  assert.deepEqual({ starts: starts(), windows: pages.length }, beforeRestart);
+  assert.equal(service.snapshot().connection.identityState, 'verified');
   await page.locator('.vs-nav-item').filter({hasText:'会话'}).click();
   await chat('产品讨论群').waitFor();
   assert.equal(await chat('林悦').count(),0,'exclusions also apply to the recent preview after restart');
@@ -294,8 +318,11 @@ try {
   // A recorded login can disappear between launches. One failed restore must
   // surface authorization immediately, even with an old account alias.
   scopes = [];
-  await restart(); await click('恢复登录'); await button('前往飞书授权').waitFor();
-  assert.equal(await button('恢复登录').count(), 0); assert.equal(polls, 4);
+  await restart(); await button('重新授权').waitFor();
+  assert.deepEqual({ starts: starts(), windows: pages.length }, beforeRestart);
+  assert.equal(await dialog.count(), 0);
+  await click('重新授权'); await button('前往飞书授权').waitFor();
+  assert.equal(await button('恢复登录').count(), 0); assert.equal(await button('重新连接').count(), 0); assert.equal(polls, 4);
   await click('前往飞书授权'); await until(() => polls === 5); login.resolve('grant');
   await button('查看会话').waitFor(); await until(() => syncCount() === 6);
   assert.ok(service.snapshot().chats.every(c => c.selected));
@@ -389,7 +416,12 @@ try {
   await proposals.filter({hasText:'先确认交付范围'}).getByRole('button',{name:'确认写入'}).click();
   await until(()=>service.snapshot().data.memoryCount===1&&service.snapshot().data.proposalCount===1);
   await page.locator('.memrow').filter({hasText:'先确认交付范围'}).waitFor();
-  // A subsequent Feishu owner message must not be mistaken for a model send.
+  // Direct Feishu replies enter the journal without attributing them by hand.
+  await click('配置');
+  await dialog.getByRole('switch',{name:'回复学习'}).click();
+  await dialog.getByRole('switch',{name:'定期总结'}).click();
+  await click('同意并开启');await dialog.waitFor({state:'hidden'});
+  assert.equal(commands.filter(m=>m==='agent.learning').length,2,'a single click retries the interrupted save once');
   clock+=3000;messages.push(syntheticMessage({id:'om_next',chatId:'oc_fixture',atMs:clock-1500,text:'那具体何时能好？'}));
   for(let i=0;i<3;i++)await tick();
   await nav('会话');await click('待处理');await button('审阅回复').waitFor();
@@ -400,12 +432,13 @@ try {
   for(let i=0;i<3;i++)await tick();
   assert.equal(sends.length,1);assert.equal(modelRequests.length,4);
   assert.equal(await button('审阅回复').count(),0);
-  await nav('记忆');await page.getByText(/回复复盘/).first().waitFor();
-  await page.getByText('我问下依赖方再答复。',{exact:true}).waitFor();
-  await page.screenshot({path:join(work,'owner-review.png')});
-  await click('确认是我的回复并复盘');await button('继续此会话').waitFor();
+  await nav('记忆');await page.getByRole('heading',{name:'1 条消息记录待总结'}).waitFor();
+  assert.doesNotMatch(await page.locator('.memory').innerText(),/核对本人回复|确认是我|跳过复盘/);
+  assert.ok(!commands.includes('tasks.review')&&!commands.includes('memory.samples'));
   assert.equal(modelRequests.length,4);
-  await click('继续此会话');await until(()=>service.snapshot().data.proposalCount===3);
+  await click('立即学习');await until(()=>service.snapshot().data.proposalCount===3);
+  assert.equal(service.snapshot().agent.policies.find(p=>p.chatId==='oc_fixture').takenOver,true);
+  assert.equal(service.snapshot().data.memoryCount,1);
   await proposals.nth(2).waitFor();
   await page.screenshot({path:join(work,'proposals.png'),animations:'disabled'});
   await proposals.filter({hasText:'回答直接'}).getByRole('button',{name:'编辑'}).click();
@@ -422,6 +455,14 @@ try {
   }
   assert.equal(service.snapshot().data.memoryCount,2);
   assert.equal(sends.length,1);assert.match(modelRequests[4].messages[1].content,/我问下依赖方再答复/);
+  await click('配置');
+  await dialog.getByRole('switch',{name:'定期总结'}).click();
+  await dialog.getByRole('switch',{name:'回复学习'}).click();
+  await dialog.getByRole('button',{name:'保存',exact:true}).click();await dialog.waitFor({state:'hidden'});
+  assert.equal(service.snapshot().agent.learning.enabled,false);
+  await nav('会话');await click('新动态');await chat('林悦').click();
+  await click('继续此会话');await until(()=>!service.snapshot().agent.policies.find(p=>p.chatId==='oc_fixture').takenOver);
+  assert.equal(modelRequests.length,5);assert.equal(sends.length,1);
   await nav('设置');assert.equal(await page.getByRole('switch',{name:'启用自主代理'}).count(),0);
   assert.equal(await page.getByText('全局规则').count(),0);
   await page.getByRole('heading',{name:'数据',exact:true}).waitFor();
@@ -534,6 +575,8 @@ try {
   assert.deepEqual(service.snapshot().agent.replySettings,{scope:'both',delivery:'review'});
   assert.equal(service.snapshot().agent.enabled,false);
   await nav('记忆');await click('配置');
+  const previousSaves=commands.filter(m=>m==='agent.learning').length;
+  conflictOnLearning=true;
   const learningSwitch=dialog.getByRole('switch',{name:'回复学习'});
   const schedule=dialog.getByRole('switch',{name:'定期总结'});
   const hour=dialog.getByRole('combobox',{name:'每日总结'});
@@ -549,7 +592,7 @@ try {
   await pick(hour,String(nextHour).padStart(2,'0')+':00');
   await click('同意并开启');await dialog.waitFor({state:'hidden'});
   assert.ok(service.snapshot().agent.learning.enabled);
-  assert.equal(commands.filter(m=>m==='agent.learning').length,2,'a single click retries the interrupted save once');
+  assert.equal(commands.filter(m=>m==='agent.learning').length,previousSaves+2,'a single click retries the interrupted save once');
   assert.ok(!('limit' in service.snapshot().agent.learning)&&!('monthDay' in service.snapshot().agent.learning));
   const stored=service.agent.journal.config(service.activeKey);
   service.agent.storage.set('learning:'+service.activeKey,{...stored,modelFingerprint:'b'.repeat(64)});
@@ -586,8 +629,19 @@ try {
   await dialog.getByRole('option',{name:'林悦'}).click();
   await dialog.getByRole('button',{name:'取消'}).click();await dialog.waitFor({state:'hidden'});
   await page.screenshot({path:join(work,'manual.png'),animations:'disabled'});
-  await click('立即学习');
-  await until(()=>service.snapshot().agent.learning.last?.count===1);
+  // If the standing delegation expires, show the exact one-time scope inline.
+  // The same click must authorize only this batch, without a second dialog.
+  const existingPolicy=service.agent.storage.policy(service.activeKey,'oc_fixture');
+  service.agent.storage.savePolicy({...existingPolicy,expiresAtMs:clock-1});
+  service.changed();await events;
+  await button('授权本次学习').waitFor();
+  assert.match(await page.locator('#learning-scope').innerText(),/fixture.*林悦.*1 条记录/);
+  assert.equal(modelRequests.length,6);
+  await click('授权本次学习');
+  await until(()=>modelRequests.length===7&&service.snapshot().agent.learning.ready===0);
+  assert.equal(await dialog.isVisible(),false);
+  assert.equal(service.agent.storage.policy(service.activeKey,'oc_fixture').expiresAtMs,clock-1);
+  service.agent.storage.savePolicy(existingPolicy);service.changed();await events;
   await page.getByText('先给判断，再给时间。',{exact:true}).waitFor();
   assert.equal(service.snapshot().agent.enabled,false);
   assert.equal(sends.length,1);
@@ -657,6 +711,44 @@ try {
   await nav('概览');await page.locator('.vo .todo').click();
   await dialog.getByRole('button',{name:'标记完成'}).click();await dialog.waitFor({state:'hidden'});
   assert.equal(service.snapshot().agent.overview.openCount,0);
+  // A muted group can be explicitly observed without becoming a reply trigger.
+  groupMuted=true;
+  await nav('会话');await click('关注');await click('添加关注群');
+  await dialog.getByLabel('关注群',{exact:true}).selectOption('oc_group');
+  await dialog.getByLabel('关注期限',{exact:true}).selectOption('7');
+  await dialog.getByLabel('关注要求',{exact:true}).fill('关注上线延期和重大风险');
+  await dialog.getByLabel('我的职责',{exact:true}).fill('发布负责人');
+  await dialog.getByLabel('提前分析的关键词').fill('窗口变化');
+  await dialog.getByRole('checkbox',{name:/允许将该群新消息/}).check();
+  await screenshot('focus-setup');await click('保存关注');await dialog.waitFor({state:'hidden'});
+  assert.equal(service.snapshot().agent.focus.rules.length,1);
+  assert.equal(modelRequests.length,10);
+  clock+=33000;
+  messages.push(syntheticMessage({id:'om_focus',chatId:'oc_group',atMs:clock-1200,text:'INC-120 窗口变化，验收未通过，发布可能延期。'}));
+  await cycle();await cycle();await cycle();
+  await page.getByText('上线窗口待重新确认',{exact:true}).waitFor();
+  assert.equal(service.snapshot().chats.find(c=>c.chatId==='oc_group').muted,true);
+  assert.equal(service.snapshot().agent.focus.count,1);
+  assert.equal(modelRequests.length,11);assert.equal(sends.length,1);
+  await page.getByText('关注原因与建议').click();
+  await page.screenshot({path:join(work,'focus-feed.png')});
+  await page.getByRole('button',{name:/查看原文 · 1/}).click();
+  await dialog.getByText(/INC-120 窗口变化/).waitFor();
+  await dialog.getByRole('button',{name:'关闭'}).click();await dialog.waitFor({state:'hidden'});
+  await click('有用');await click('继续关注');
+  await page.getByText('跟踪中',{exact:true}).waitFor();
+  await page.getByLabel('查看每日简报').selectOption({index:1});
+  await page.getByText('每日简报 · 当天各事项的最新进展').waitFor();
+  await page.getByLabel('查看每日简报').selectOption('');
+  await click('起草回复');await inline.waitFor();
+  assert.equal(await inline.inputValue(),'我先核实影响范围。');
+  assert.equal(sends.length,1);
+  await click('关注');await click('关注设置');await click('取消关注');await click('确认取消关注');
+  await dialog.waitFor({state:'hidden'});
+  assert.equal(service.snapshot().agent.focus.rules.length,0);
+  assert.equal(service.agent.focus.timer,null);
+  assert.equal(service.snapshot().agent.approvals.filter(a=>a.status==='pending').length,0);
+  await nav('概览');
   await revokeInbox();
   assert.equal(service.globalRead(),null);assert.deepEqual(faults, []);
   console.log(JSON.stringify({ work, registrations, configured, pages, polls, commands, included: 3, simulatedSends: sends.length, simulatedModelCalls: modelRequests.length }));
@@ -665,6 +757,6 @@ try {
   await page.screenshot({ path: join(work, 'failure.png') });
   throw error;
 } finally {
-  setup.resolve({ error: 'access_denied' }); login?.resolve('cancel');
+  setup.resolve({ error: 'access_denied' }); login?.resolve('cancel'); identityCheck?.resolve();
   await service.shutdown(); await events; await browser.close();
 }

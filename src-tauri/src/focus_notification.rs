@@ -1,0 +1,98 @@
+//! One-shot events from the owned worker. Never put group names, authors,
+//! message text or model output in lock-screen notifications.
+use serde_json::Value;
+
+pub(crate) fn observe(snapshot: &Value) {
+    #[cfg(target_os = "macos")]
+    if let Some(kind) = event(snapshot) {
+        macos::deliver(kind);
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = snapshot;
+}
+
+#[derive(PartialEq, Debug)]
+enum Event {
+    Request,
+    Urgent,
+}
+
+fn event(s: &Value) -> Option<Event> {
+    if s["connection"]["identityState"] != "verified" {
+        return None;
+    }
+    match s["agent"]["focus"]["alert"].as_str()? {
+        "request" => Some(Event::Request),
+        "urgent"
+            if s["runtime"]["paused"] == false
+                && s["runtime"]["sleeping"] == false
+                && s["agent"]["enabled"] == true =>
+        {
+            Some(Event::Urgent)
+        }
+        _ => None,
+    }
+}
+
+#[cfg(target_os = "macos")]
+mod macos {
+    use super::Event;
+    use block2::RcBlock;
+    use objc2::{
+        class, msg_send,
+        rc::{Retained, autoreleasepool},
+        runtime::{AnyObject, Bool},
+    };
+    use objc2_foundation::NSString;
+
+    #[link(name = "UserNotifications", kind = "framework")]
+    unsafe extern "C" {}
+
+    pub(super) fn deliver(kind: Event) {
+        // UNUserNotificationCenter requires a bundled application. Headless
+        // workers and unbundled development executables still have the feed.
+        if !std::env::current_exe().is_ok_and(|p| {
+            p.ancestors()
+                .any(|a| a.extension().is_some_and(|e| e == "app"))
+        }) {
+            return;
+        }
+        // SAFETY: selectors use the public UserNotifications ABI. Completion
+        // blocks capture nothing. The center copies them before returning.
+        autoreleasepool(|_| unsafe {
+            let center: Retained<AnyObject> =
+                msg_send![class!(UNUserNotificationCenter), currentNotificationCenter];
+            if kind == Event::Request {
+                let done = RcBlock::new(|_: Bool, _: *mut AnyObject| {});
+                let _: () = msg_send![&*center, requestAuthorizationWithOptions: 6usize, completionHandler: &*done];
+                return;
+            }
+            let content: Retained<AnyObject> = msg_send![class!(UNMutableNotificationContent), new];
+            let _: () = msg_send![&*content, setTitle: &*NSString::from_str("Vesivo · 重点关注")];
+            let _: () = msg_send![&*content, setBody: &*NSString::from_str("关注的群有紧急进展，请打开会话查看。")];
+            let sound: Retained<AnyObject> = msg_send![class!(UNNotificationSound), defaultSound];
+            let _: () = msg_send![&*content, setSound: &*sound];
+            let identifier = NSString::from_str(&uuid::Uuid::new_v4().to_string());
+            let request: Retained<AnyObject> = msg_send![class!(UNNotificationRequest), requestWithIdentifier: &*identifier, content: &*content, trigger: std::ptr::null::<AnyObject>()];
+            let done = RcBlock::new(|_: *mut AnyObject| {});
+            let _: () = msg_send![&*center, addNotificationRequest: &*request, withCompletionHandler: &*done];
+        });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+    #[test]
+    fn focus_signals_are_closed_and_pause_aware() {
+        let mut s = json!({"connection":{"identityState":"verified"},"runtime":{"paused":false,"sleeping":false},"agent":{"enabled":true,"focus":{"alert":"request"}}});
+        assert_eq!(event(&s), Some(Event::Request));
+        s["agent"]["focus"]["alert"] = json!("urgent");
+        assert_eq!(event(&s), Some(Event::Urgent));
+        s["runtime"]["paused"] = json!(true);
+        assert_eq!(event(&s), None);
+        s["agent"]["focus"]["alert"] = json!("untrusted text");
+        assert_eq!(event(&s), None);
+    }
+}

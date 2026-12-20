@@ -1,0 +1,580 @@
+use super::*;
+
+impl Service {
+    pub(super) fn agent_base(&self, t: &V, expected: Option<&V>, allow_waiting: bool) -> Result<V> {
+        check(
+            !self.cancelled() && self.agent.deadline.is_none_or(|d| self.now() < d),
+            "process",
+            "活动已取消。",
+        )?;
+        let manual = yes(&t["learning"]["manual"]);
+        allow(
+            (manual || yes(&self.aget("enabled", json!(false))?))
+                && !self.paused
+                && !self.maintenance
+                && !self.sleeping,
+            "代理当前已暂停。",
+        )?;
+        let a = self.active_key()?;
+        check(
+            self.verified_connection() && !a.is_empty() && t["accountKey"] == a,
+            "auth",
+            "当前本人账号或连接已变化。",
+        )?;
+        let chat = s(&t["chatId"]);
+        let c = self.agent_chat(chat)?;
+        let p = self.policy(&a, chat)?;
+        if !t["focusDraft"].is_null() {
+            let d = &t["focusDraft"];
+            let r = self.focus_rule(&a, chat)?;
+            let item = self.focus_item(&a, s(&d["itemId"]))?;
+            self.focus_check(&r)?;
+            let m = self
+                .list_messages(chat, Some(&json!([d["target"]])))?
+                .into_iter()
+                .find(|m| m["messageId"] == d["target"])
+                .unwrap_or_default();
+            allow(
+                r["ruleId"] == d["ruleId"]
+                    && contains(&p["actions"], "reply")
+                    && !item.is_null()
+                    && !yes(&item["ignored"])
+                    && item["at"] == d["at"]
+                    && items(&item["sources"]).last() == Some(&d["target"])
+                    && yes(&m["eligibleForReply"])
+                    && !yes(&m["deleted"])
+                    && !yes(&m["bodyDeleted"])
+                    && !yes(&m["baseline"])
+                    && m["source"] == "peer"
+                    && text_hash(&m["text"]) == d["body"],
+                "关注动态或原文已变化，请重新核对。",
+            )?;
+        }
+        if is_inbox(t) || !t["focusDraft"].is_null() {
+            allow(
+                includes_chat(s(&self.reply_settings(&a)?["scope"]), &c),
+                "来信不在当前回复范围内。",
+            )?
+        }
+        let current = self.agent_task(s(&t["taskId"]))?;
+        if manual {
+            let scope = self.learning_manual_scope(chat, &t["learning"])?;
+            let run = &self.agent.manual_run;
+            allow(
+                !run.is_null()
+                    && run["taskId"] == t["taskId"]
+                    && !scope.is_null()
+                    && scope["binding"] == run["binding"]
+                    && model_ready(&self.model)
+                    && !current.is_null()
+                    && !yes(&current["bodyDeleted"])
+                    && current["informationVersion"] == t["informationVersion"]
+                    && (current["status"] == "running"
+                        || allow_waiting && current["status"] == "queued"),
+                "本次学习授权已变化。",
+            )?;
+            return Ok(run["policy"].clone());
+        }
+        let learning = !t["learning"].is_null();
+        if learning {
+            let config = self.learning_config(&a)?;
+            allow(
+                yes(&config["enabled"])
+                    && yes(&config["scheduled"])
+                    && t["learning"]["generation"] == config["generation"]
+                    && config["modelFingerprint"] == p["modelFingerprint"]
+                    && t["learning"]["grantId"] == p["readGrantId"],
+                "学习范围已变化。",
+            )?;
+        }
+        allow(
+            yes(&p["enabled"])
+                && !yes(&p["readBlocked"])
+                && !yes(&p["revoked"])
+                && (!yes(&p["takenOver"]) || learning)
+                && policy_deadline(&p) > self.now()
+                && p["source"] == "owner_gui"
+                && p["accountKey"] == a
+                && p["chatId"] == chat,
+            "此会话的代理授权已暂停、撤销或到期。",
+        )?;
+        allow(
+            expected.is_none_or(|x| x["policyId"] == p["policyId"] && x["version"] == p["version"]),
+            "代理授权版本已变化，请重新审阅待执行计划。",
+        )?;
+        allow(
+            p["chatRevision"] == n(&c["permissionRevision"]),
+            "会话设置已变化，需要重新保存代理策略。",
+        )?;
+        allow(
+            yes(&p["modelConsent"])
+                && model_ready(&self.model)
+                && p["modelFingerprint"] == self.model["fingerprint"],
+            "模型传输许可或模型配置已变化，请重新审阅策略。",
+        )?;
+        allow(
+            self.grants()?.iter().any(|g| {
+                g["grantId"] == p["readGrantId"]
+                    && g["decision"] == "allowed"
+                    && read_deadline(g) > self.now()
+                    && contains(&g["chatIds"], chat)
+            }),
+            "依赖的读取许可已撤销、到期或不属于此会话。",
+        )?;
+        allow(
+            !current.is_null()
+                && (allow_waiting || current["status"] == "running")
+                && current["informationVersion"] == n(&t["informationVersion"])
+                && current["accountKey"] == a
+                && current["chatId"] == chat,
+            "任务已暂停、取消或收到新信息，旧计划已停止。",
+        )?;
+        Ok(p)
+    }
+    fn matching_approval(&self, t: &V, name: &str, args: &V, p: &V, status: &str) -> Result<V> {
+        let d = call_digest(name, args);
+        Ok(self
+            .approvals(s(&t["accountKey"]))?
+            .into_iter()
+            .find(|a| {
+                a["taskId"] == t["taskId"]
+                    && a["chatId"] == t["chatId"]
+                    && a["toolName"] == name
+                    && a["digest"] == d
+                    && call_digest(name, &a["arguments"]) == d
+                    && a["policyId"] == p["policyId"]
+                    && a["policyVersion"] == p["version"]
+                    && a["status"] == status
+                    && (name != "messages_reply"
+                        || a["turn"] == reply_turn(t) && a["callId"] == t["pendingCalls"][0]["id"])
+                    && n(&a["expiresAtMs"]) > self.now()
+                    && a["informationVersion"] == n(&t["informationVersion"])
+            })
+            .unwrap_or_default())
+    }
+    pub(super) fn authorize_tool(&self, t: &V, name: &str, args: &V, expected: &V) -> Result<V> {
+        let p = self.agent_base(t, Some(expected), false)?;
+        let a = self.matching_approval(t, name, args, &p, "approved")?;
+        let mut automatic = V::Null;
+        // Only a bounded exception may be requested. Other failures cannot be
+        // overridden by merely adding an approval.
+        macro_rules! need {($ok:expr,$msg:expr)=>{if !($ok)&&a.is_null(){return Ok(json!({"needsApproval":$msg}))}}}
+        allow(
+            t["focusDraft"].is_null()
+                || name == "messages_reply"
+                    && args["parentMessageId"] == t["focusDraft"]["target"]
+                    && items(&args["sourceDocumentIds"]).is_empty(),
+            "主动起草只能回复已选原消息。",
+        )?;
+        allow(
+            !yes(&p["draftOnly"]) || name == "messages_reply",
+            "自动起草仅可提交回复草稿。",
+        )?;
+        if let Some(action) = tool_action(name)
+            && name != "messages_reply"
+        {
+            need!(
+                contains(&p["actions"], action),
+                "此动作尚未包含在长期策略内，请本人审阅一次。"
+            );
+        }
+        match name {
+            "documents_search" => allow(
+                items(&args["documentIds"])
+                    .iter()
+                    .all(|d| has(&p["documentIds"], d)),
+                "资料不在本人明确选择的读取范围内。",
+            )?,
+            "documents_read" => allow(
+                has(&p["documentIds"], &args["documentId"]),
+                "资料不在本人明确选择的读取范围内。",
+            )?,
+            "messages_reply" => {
+                allow(
+                    args["chatId"] == t["chatId"],
+                    "回复不能发送到任务原会话之外。",
+                )?;
+                let chat = s(&t["chatId"]);
+                let messages = self.list_messages(chat, None)?;
+                let parent = &args["parentMessageId"];
+                if is_inbox(t) && self.agent_chat(chat)?["chatType"] == "group" {
+                    let target = if parent.is_null() { latest(t) } else { parent };
+                    let owner = self.binding()?;
+                    allow(
+                        messages.iter().any(|m| {
+                            m["messageId"] == *target && mentioned(m, &owner["userOpenId"])
+                        }),
+                        "仅回复明确 @ 我的群消息。",
+                    )?;
+                }
+                let target = messages.iter().find(|m| m["messageId"] == *parent);
+                allow(
+                    parent.is_null()
+                        || target.is_some_and(|m| {
+                            has(&t["source"]["messageIds"], parent)
+                                && m["chatId"] == chat
+                                && !yes(&m["baseline"])
+                                && m["source"] == "peer"
+                                && yes(&m["eligibleForReply"])
+                                && !yes(&m["deleted"])
+                                && !yes(&m["bodyDeleted"])
+                        }),
+                    "自动回复只能关联本任务真实新收到的对方消息，历史基线或本人回流不能作为回复目标。",
+                )?;
+                let docs = &t["documentEvidence"];
+                let sources = &args["sourceDocumentIds"];
+                let read = docs
+                    .as_object()
+                    .map(|o| o.keys().collect::<Vec<_>>())
+                    .unwrap_or_default();
+                allow(
+                    items(sources).iter().all(|id| docs.get(s(id)).is_some()),
+                    "回复引用了本任务未实际读取的资料。",
+                )?;
+                need!(
+                    read.iter()
+                        .all(|id| contains(&p["disclosureDocumentIds"], id))
+                        && items(sources)
+                            .iter()
+                            .all(|d| has(&p["disclosureDocumentIds"], d)),
+                    "资料可读不代表可向此会话披露，请本人审阅具体正文与来源。"
+                );
+                let body = s(&args["text"]);
+                allow(
+                    read.iter().all(|id| contains(sources, id))
+                        && items(sources).iter().all(|d| {
+                            docs[s(d)]["sourceUrl"]
+                                .as_str()
+                                .is_some_and(|url| !url.is_empty() && body.contains(url))
+                        }),
+                    "资料回复必须包含实际读取且一致的来源链接。",
+                )?;
+                static URL: LazyLock<Regex> =
+                    LazyLock::new(|| Regex::new(r"https://[^\s<>）)]+").unwrap());
+                for hit in URL.find_iter(body) {
+                    let url = hit.as_str();
+                    allow(
+                        !(url.contains("/docx/") || url.contains("/wiki/"))
+                            || p["documentSources"]
+                                .as_object()
+                                .is_some_and(|o| o.values().any(|v| v == url)),
+                        "回复中包含无法核对的文档来源链接。",
+                    )?;
+                }
+                if t["trigger"] == "due" {
+                    need!(
+                        contains(&p["actions"], "follow_up"),
+                        "此策略未涵盖主动跟进，请本人审阅。"
+                    );
+                }
+                let rule = self.reply_settings(s(&t["accountKey"]))?;
+                let can_reply = contains(&p["actions"], "reply");
+                if a.is_null()
+                    && is_inbox(t)
+                    && t["trigger"] == "message"
+                    && rule["delivery"] == "auto"
+                    && stable_id(&rule["id"])
+                    && t["autoRuleId"] == rule["id"]
+                    && can_reply
+                    && t["ownerNote"].is_null()
+                    && read.is_empty()
+                    && parent == latest(t)
+                    && let Some(m) = target
+                    && m["sender"]["type"] == "user"
+                    && m["msgType"] == "text"
+                    && n(&m["createTimeMs"]) > n(&rule["afterMs"])
+                    && n(&m["createTimeMs"]) + 6 * HOUR > self.now()
+                    && contains(&self.connection["scopeGranted"], "im:message.send_as_user")
+                {
+                    automatic = json!({"id":rule["id"],"expiresAtMs":n(&m["createTimeMs"])+6*HOUR});
+                }
+                need!(
+                    !automatic.is_null(),
+                    if can_reply {
+                        "请核对并确认这条回复。"
+                    } else {
+                        "此回复超出策略范围，请逐条核对。"
+                    }
+                );
+            }
+            "calendar_free_busy" | "calendar_create" => {
+                allow(
+                    !p["calendarId"].is_null() && args["calendarId"] == p["calendarId"],
+                    "日历不在本人指定的范围内。",
+                )?;
+                if name == "calendar_create" {
+                    need!(
+                        contains(&p["actions"], "calendar_read"),
+                        "创建会议前需要检查指定日历的忙闲信息，请审阅此次读取与创建。"
+                    );
+                    allow(
+                        items(&args["attendeeIds"])
+                            .iter()
+                            .all(|id| has(&p["attendeeIds"], id)),
+                        "参会人不在本人明确核对的稳定标识范围内。",
+                    )?;
+                    if !items(&args["attendeeIds"]).is_empty() {
+                        need!(
+                            contains(&p["actions"], "calendar_invite"),
+                            "创建日程与邀请参会人的影响不同，请审阅具体邀请。"
+                        );
+                    }
+                }
+            }
+            "tasks_create" => {
+                need!(
+                    t["source"]["type"] == "owner_gui",
+                    "对方的愿望不能直接视为本人的承诺，请本人确认具体任务。"
+                );
+            }
+            _ => {}
+        }
+        Ok(json!({"policy":p,"approval":a,"automatic":automatic}))
+    }
+    pub(crate) fn agent_recheck(&self, ctx: &V) -> Result<V> {
+        let t = &ctx["task"];
+        let p = &ctx["policy"];
+        let name = s(&ctx["toolName"]);
+        let args = &ctx["arguments"];
+        if matches!(name, "messages_reconcile" | "calendar_reconcile") {
+            let pol = self.agent_base(t, Some(p), true)?;
+            return Ok(json!({"policy":pol}));
+        }
+        let grant = self.authorize_tool(t, name, args, p)?;
+        allow(
+            grant["needsApproval"].is_null(),
+            "代理授权版本已变化，请重新审阅待执行计划。",
+        )?;
+        if WRITE.contains(&name) {
+            let op = self.agent_operation(s(&ctx["operationId"]))?;
+            allow(
+                op["taskId"] == t["taskId"]
+                    && op["accountKey"] == t["accountKey"]
+                    && op["chatId"] == t["chatId"]
+                    && op["digest"] == call_digest(name, args)
+                    && one_of(&op["status"], &["prepared", "executing"]),
+                "外部操作账本已变化。",
+            )?;
+        }
+        Ok(grant)
+    }
+    pub(super) fn request_approval(
+        &self,
+        t: &mut V,
+        p: &V,
+        name: &str,
+        args: &V,
+        reason: &str,
+    ) -> Result<V> {
+        let mut a = self.matching_approval(t, name, args, p, "pending")?;
+        if a.is_null() {
+            a = json!({"approvalId":self.id(),"taskId":t["taskId"],"chatId":t["chatId"],"toolName":name,"arguments":args,"digest":call_digest(name,args),"createdAtMs":self.now(),
+                "policyId":p["policyId"],"policyVersion":p["version"],"expiresAtMs":policy_deadline(p).min(self.now()+600000),"status":"pending","reason":reason,"informationVersion":t["informationVersion"]});
+            if name == "messages_reply" {
+                a["turn"] = json!(reply_turn(t));
+                a["callId"] = t["pendingCalls"][0]["id"].clone();
+                if !t["focusDraft"].is_null()
+                    && let Some(until) =
+                        self.focus_rule(s(&t["accountKey"]), s(&t["chatId"]))?["until"].as_i64()
+                {
+                    a["expiresAtMs"] = json!(until.min(n(&a["expiresAtMs"])))
+                }
+                let mid = if args["parentMessageId"].is_null() {
+                    latest(t)
+                } else {
+                    &args["parentMessageId"]
+                };
+                if let Some(m) = self.list_messages(s(&t["chatId"]), None)?.iter().find(|m| {
+                    m["chatId"] == t["chatId"]
+                        && m["messageId"] == *mid
+                        && m["source"] == "peer"
+                        && !yes(&m["baseline"])
+                        && !yes(&m["bodyDeleted"])
+                        && !yes(&m["deleted"])
+                }) && let Some(body) = m["text"].as_str()
+                {
+                    a["incoming"] = json!(if body.encode_utf16().count() > 420 {
+                        head(body, 420) + "…"
+                    } else {
+                        body.to_owned()
+                    });
+                }
+            }
+            self.save_approval(&a, s(&t["accountKey"]))?;
+        }
+        remove(t, &["autoRuleId"]);
+        extend(
+            t,
+            json!({"status":"waiting_owner","reason":reason,"updatedAtMs":self.now()}),
+        );
+        self.save_task(t)?;
+        Ok(a)
+    }
+    pub(super) fn decide_approval(&self, params: &V) -> Result<()> {
+        fields(
+            params,
+            &["approvalId", "decision"],
+            &["replyText", "review"],
+        )?;
+        valid(
+            stable_id(&params["approvalId"]) && one_of(&params["decision"], &["approve", "reject"]),
+            "审批决定无效。",
+        )?;
+        let account = self.agent_owner()?;
+        let mut a = self
+            .approvals(&account)?
+            .into_iter()
+            .find(|a| a["approvalId"] == params["approvalId"])
+            .unwrap_or_default();
+        allow(
+            a["status"] == "pending" && n(&a["expiresAtMs"]) > self.now(),
+            "此项审批已失效或不属于当前账号。",
+        )?;
+        let mut t = self.current_task(s(&a["taskId"]))?;
+        let p = self.policy(&account, s(&a["chatId"]))?;
+        allow(
+            !yes(&p["readBlocked"])
+                && !yes(&p["revoked"])
+                && yes(&p["enabled"])
+                && !yes(&p["takenOver"])
+                && p["version"] == a["policyVersion"]
+                && p["policyId"] == a["policyId"]
+                && policy_deadline(&p) > self.now()
+                && t["informationVersion"] == a["informationVersion"]
+                && t["status"] == "waiting_owner"
+                && t["chatId"] == a["chatId"]
+                && a["digest"] == call_digest(s(&a["toolName"]), &a["arguments"]),
+            "任务或授权范围已变化，旧审批不能继续使用。",
+        )?;
+        let approved = params["decision"] == "approve";
+        let send = approved && a["toolName"] == "messages_reply";
+        valid(
+            send || params.get("replyText").is_none() && params.get("review").is_none(),
+            "仅确认回复时可修改正文。",
+        )?;
+        if send {
+            self.agent_base(&t, Some(&p), true)?;
+            let call = &t["pendingCalls"][0];
+            allow(
+                call["name"] == a["toolName"]
+                    && stable_id(&call["id"])
+                    && call_digest("messages_reply", &call["arguments"]) == a["digest"]
+                    && (a.get("callId").is_none()
+                        || a["callId"] == call["id"] && a["turn"] == reply_turn(&t)),
+                "草稿已变化，请重新核对。",
+            )?;
+            a["callId"] = call["id"].clone();
+            a["turn"] = json!(reply_turn(&t));
+            valid(
+                params.get("review").is_none()
+                    || params["review"].is_boolean() && params.get("replyText").is_some(),
+                "复盘选择无效。",
+            )?;
+            if let Some(body) = params.get("replyText")
+                && *body != a["arguments"]["text"]
+            {
+                valid(
+                    text(body, 4000)
+                        && !no_marker(body).trim().is_empty()
+                        && (!yes(&self.agent_chat(s(&t["chatId"]))?["marker"])
+                            || s(body).ends_with(MARKER)),
+                    "请保留有效正文及已启用的代回复标识。",
+                )?;
+                let mut args = a["arguments"].clone();
+                args["text"] = body.clone();
+                validate_tool("messages_reply", &args, self.now())?;
+                let mut context = self.a_context(s(&t["taskId"]))?;
+                let plan = context
+                    .as_array_mut()
+                    .and_then(|messages| {
+                        messages.iter_mut().rev().find(|m| m["role"] == "assistant")
+                    })
+                    .and_then(|m| m.get_mut("toolCalls"))
+                    .and_then(V::as_array_mut)
+                    .and_then(|calls| calls.iter_mut().find(|x| x["id"] == call["id"]))
+                    .ok_or_else(|| Error::new("permission", "草稿已失效。"))?;
+                allow(
+                    plan["name"] == call["name"]
+                        && call_digest("messages_reply", &plan["arguments"]) == a["digest"],
+                    "草稿已失效。",
+                )?;
+                for source in items(&args["sourceDocumentIds"]) {
+                    let id = s(source);
+                    let url = t["documentEvidence"][id]["sourceUrl"]
+                        .as_str()
+                        .or_else(|| p["documentSources"][id].as_str());
+                    allow(
+                        url.is_some_and(|u| !u.is_empty() && s(body).contains(u)),
+                        "请保留已引用的资料链接。",
+                    )?;
+                }
+                if yes(&params["review"]) && no_marker(body) != no_marker(&a["arguments"]["text"]) {
+                    a["draft"] = a["arguments"]["text"].clone()
+                }
+                t["pendingCalls"][0]["arguments"] = args.clone();
+                plan["arguments"] = args.clone();
+                a["digest"] = json!(call_digest("messages_reply", &args));
+                a["arguments"] = args;
+                self.save_context(s(&t["taskId"]), &context)?;
+            }
+            a["approvedAtMs"] = json!(self.now());
+        }
+        a["status"] = json!(if approved { "approved" } else { "rejected" });
+        self.save_approval(&a, &account)?;
+        if approved {
+            extend(&mut t, json!({"status":"queued","reason":null}))
+        } else {
+            extend(
+                &mut t,
+                json!({"status":"paused","reason":"本人未批准此动作，任务已暂停。","pauseSource":"owner"}),
+            );
+            if a["toolName"] == "messages_reply" && t["source"]["type"] == "message" {
+                extend(
+                    &mut t,
+                    json!({"pauseSource":"reply_declined","reason":"本次不发送，等待新消息。"}),
+                )
+            }
+            if !t["focusDraft"].is_null() {
+                extend(
+                    &mut t,
+                    json!({"status":"cancelled","reason":"本人已选择不发送","pendingCalls":[]}),
+                );
+                self.save_context(s(&t["taskId"]), &json!([]))?
+            }
+        }
+        if approved && !a["resumeOperationId"].is_null() {
+            let op = self.agent_operation(s(&a["resumeOperationId"]))?;
+            allow(
+                op["taskId"] == t["taskId"]
+                    && op["toolName"] == "calendar_create"
+                    && op["digest"] == a["digest"]
+                    && !yes(&t["bodyDeleted"]),
+                "待恢复的日程操作已变化。",
+            )?;
+            self.finish_operation(
+                s(&op["operationId"]),
+                "prepared",
+                &json!({"resumeApprovedBy":a["approvalId"]}),
+            )?;
+            if !items(&t["pendingCalls"]).iter().any(|c| {
+                c["name"] == op["toolName"]
+                    && call_digest(s(&c["name"]), &c["arguments"]) == op["digest"]
+            }) {
+                let call =
+                    json!({"id":self.id(),"name":op["toolName"],"arguments":op["arguments"]});
+                let mut messages = self.a_context(s(&t["taskId"]))?;
+                if items(&messages).is_empty() {
+                    messages = self.initial_context(&mut t, &p)?;
+                }
+                push(
+                    &mut messages,
+                    json!({"role":"assistant","content":null,"toolCalls":[call]}),
+                )?;
+                t["pendingCalls"] = json!([call]);
+                self.save_context(s(&t["taskId"]), &messages)?;
+            }
+        }
+        t["updatedAtMs"] = json!(self.now());
+        self.save_task(&t)
+    }
+}
