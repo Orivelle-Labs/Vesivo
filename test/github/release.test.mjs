@@ -146,6 +146,12 @@ test('workflow signing, artifact and publication scopes remain distinct',()=>{
   const [build,publish]=release.split('\n  publish:');
   assert.match(build,/environment: codesign/);
   assert.match(build,/updates::install::tests::release_archive/);
+  const original = build.indexOf('bash tools/transition/verify-original.sh');
+  const verify = build.indexOf('updates::install::tests::release_archive');
+  const launch = build.indexOf('node tools/transition/signed-startup.mjs');
+  assert(original > 0 && original < verify && verify < launch && launch < build.indexOf('uses: actions/upload-artifact@'));
+  assert.match(build, /VESIVO_TEST_UPGRADE_PAIR: .*needs\.source\.outputs\.tag == 'v1\.1\.0' && '1' \|\| '0'/);
+  assert.match(build, /Verified signed bundle swap, interrupted activation, rollback and retry/);
   assert.doesNotMatch(build,/contents: write/);
   assert.match(publish,/if: github.event_name == 'push'/);
   assert.match(publish,/contents: write/);

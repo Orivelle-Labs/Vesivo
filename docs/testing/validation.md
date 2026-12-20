@@ -24,6 +24,8 @@
 
 ### 两个正式版本的离线升级演练
 
+发布 1.1.0 时，[正式工作流](../../.github/workflows/release.yml)先[核对 1.0.0 原始归档和源码](../../tools/transition/verify-original.sh)，用原版验包器验证新包。新版验包器再核对两份签名归档，演练交换、中断、回滚与重试。随后在 GitHub 的 macOS 运行机上[隔离启动](../../tools/transition/signed-startup.mjs)原版，退出后替换为新版并启动两次。检查窗口、工作进程、数据库和接管登记。使用空账号，不登录飞书，不注销或重启操作系统。通过后才上传正式发布资产。
+
 在隔离的构建副本中，将前一个版本的完整发布文件放入 `.local/previous-release/`，待验版本放入 `.local/github-release/`。验证 v5 时从对应版本目录读取 `release.json`，保留指向 1.1.0 的 `latest.json`。使用相同的更新公钥和应用证书，设置 `VESIVO_RELEASE_UPDATER_PUBLIC_KEY` 及目标版本的 `VESIVO_RELEASE_TAG` 后运行下列命令。测试只在项目内解包和交换应用目录，用合成 SQLite 数据验证启动中断、旧应用回退及重试成功。它不会安装或运行应用。
 
 ```sh
