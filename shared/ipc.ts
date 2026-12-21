@@ -2,6 +2,8 @@
 import type { AgentSnapshot, AgentPolicyInput, MemoryCategory, ReplySettings, FocusAction, FocusSettings } from './agent';
 export type ErrorKind = 'validation'|'conflict'|'permission'|'auth'|'network'|'protocol'|'process'|'rate_limit'|'storage'|'unsupported'|'unknown';
 export type Appearance = 'system'|'light'|'dark';
+export type CloseBehavior = 'keep_running'|'quit';
+export interface Preferences {appearance:Appearance;defaultMarker:boolean;automaticUpdates?:boolean;closeBehavior?:CloseBehavior}
 export interface Chat {muted?:boolean;lastMessageAtMs?:number;activity?:{id:string;kind:'discovered'|'message';atMs:number;unreadCount?:number;preview?:string;messageId?:string;mentionedMe?:boolean;senderName?:string};readMode?:'inherit'|'custom'|'off';chatId:string;chatType:'p2p'|'group';chatMode:string;name:string;selectable:boolean;unsupportedReason?:string;selected:boolean;paused:boolean;takenOver?:boolean;marker:boolean;actions:Record<string,boolean>;permissionRevision:number;decision:'allowed'|'denied'|'revoked'|'expired';expiresAtMs:number|null}
 export interface Connection {assetState:'verified'|'blocked';configState:string;oauthState:string;identityState:string;sessionId:string|null;attemptId:string|null;displayName:string|null;accountAlias:string|null;scopeGranted:string[];scopeMissing:string[];refresh:{issued:boolean;expiresAt:string|null;status:string;accessExpiresAt?:string|null;tokenType?:string|null;dpopKeyStatus?:string|null;dpopKeyProvider?:string|null;dpopKeySecurityLevel?:string|null};readReady:boolean;sendAvailable:boolean;reason:string|null;canOpenBrowser:boolean;sharedStorageAccepted:boolean;profile:'vesivo-owned-v1'|'reconnect-required';independentStorageAccepted:boolean}
 export interface ReadGrant {collectionPaused?:boolean;automatic?:boolean;scope?:'global'|'chat';grantId:string;revision:number;accountAlias:string;chatIds:string[];earliestReadSec:number;approvedAtMs:number;expiresAtMs:number|null;maxWindowsPerChat:number|null;maxMessagesPerWindow:number;maxRequestsPerWindow:number;minIntervalMs:number;decision:string;usage:{chatId:string;windowsUsed:number;requestsUsed:number;lastStartedAtMs:number|null}[]}
@@ -21,7 +23,7 @@ export type IncomingTraffic = {
  days: (TrafficBucket & {start:number})[]; hours: TrafficBucket[];
  activeToday:number; activeWeek:number;
 };
-export interface ClientSnapshot {schemaVersion:2;revision:number;phase:3;autonomousEnabled:boolean;writesEnabled:boolean;runtime:{inbox?:{nextPageToken?:string;lastReadMs:number|null;lastDiscoveryMs:number|null;error:string|null;recentIds:string[]};status:string;paused:boolean;sleeping:boolean;activeReads:number;engine:"rust";cliVersion:string;externalProfile:ExternalProfileStatus};connection:Connection;chats:Chat[];readGrants:ReadGrant[];preferences:{appearance:Appearance;defaultMarker:boolean;automaticUpdates?:boolean};data:{traffic?:IncomingTraffic;messageCount:number;bodyCount:number;operationCount:number;unknownCount:number;taskCount:number;workCount?:number;memoryCount:number;proposalCount?:number};model:ModelConfig|null;agent:AgentSnapshot}
+export interface ClientSnapshot {schemaVersion:2;revision:number;phase:3;autonomousEnabled:boolean;writesEnabled:boolean;runtime:{inbox?:{nextPageToken?:string;lastReadMs:number|null;lastDiscoveryMs:number|null;error:string|null;recentIds:string[]};status:string;paused:boolean;sleeping:boolean;activeReads:number;engine:"rust";cliVersion:string;externalProfile:ExternalProfileStatus};connection:Connection;chats:Chat[];readGrants:ReadGrant[];preferences:Preferences;data:{traffic?:IncomingTraffic;messageCount:number;bodyCount:number;operationCount:number;unknownCount:number;taskCount:number;workCount?:number;memoryCount:number;proposalCount?:number};model:ModelConfig|null;agent:AgentSnapshot}
 export interface MessageView {senderName?:string;mentionedMe?:boolean;deleted?:boolean;messageId:string;chatId:string;createTimeMs:number;msgType:string;text?:string;richText?:string;canRestore?:boolean;baseline:boolean;source:string;eligibleForReply:boolean;bodyDeleted?:boolean}
 export interface WikiDocumentResolution {documentId:string;sourceUrl:string;sourceType:'wiki';nodeToken:string;title:string}
 export interface MethodMap {
@@ -51,7 +53,7 @@ export interface MethodMap {
   'reading.revoke': {grantId:string};
   'reading.run': {grantId:string;chatId:string;restoreMessageId?:string};
   'runtime.pause': {paused:boolean};
-  'preferences.save': {appearance:Appearance;defaultMarker:boolean;automaticUpdates?:boolean};
+  'preferences.save': Preferences;
   'data.messages': {chatId:string;offset?:number;limit?:number};
   'data.operations': {offset?:number;limit?:number};
   'data.deleteBodies': Record<string,never>;

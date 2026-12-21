@@ -78,7 +78,8 @@
     "preferences.save": [
       "appearance",
       "defaultMarker",
-      "automaticUpdates"
+      "automaticUpdates",
+      "closeBehavior"
     ],
     "data.messages": [
       "chatId",

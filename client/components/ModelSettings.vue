@@ -16,7 +16,9 @@ const apiConfig = computed(() => saved.value && (saved.value.protocol === 'opena
 const planConfig = computed(() => saved.value?.protocol === 'chatgpt' ? saved.value : null);
 const mode = ref<ModelMode>(modelMode(saved.value));
 const editing = ref(false);
-const saveError = ref('');
+const saveFailed = ref(false);
+const saveError = computed(() => saveFailed.value ? client.error : null);
+watch(() => client.error, () => { saveFailed.value = false; }, { flush: 'sync' });
 const connectionTitle = computed(() => saved.value ? '编辑连接' : '连接模型');
 const legacy = computed(() => saved.value?.protocol === 'codex-app-server' || saved.value?.protocol === 'codex-cli');
 const addressLabel = (address: string) => address.replace(/^https:\/\//, '');
@@ -182,7 +184,8 @@ function openedModel() {
 function resetCatalog() {
   listGuard.invalidate();
   lastOptions.value=[];
-  catalog.value=[]; catalogId.value=''; loading.value=false; catalogError.value=''; saveError.value='';
+  catalog.value=[]; catalogId.value=''; loading.value=false; catalogError.value='';
+  if (saveFailed.value) client.error = null;
 }
 async function refreshModels() {
   const params = source.value;
@@ -284,7 +287,10 @@ async function saveApi() {
     : await client.call('model.saveChatGPT',{catalogId:catalogId.value,models:selectedModels.value,model:apiModel.value});
   if (credentialClosed) return;
   if (!result) {
-    if (editing.value) saveError.value = client.error || '保存失败，请重试。';
+    if (editing.value) {
+      client.error ||= '保存失败，请重试。';
+      saveFailed.value = true;
+    }
     return;
   }
   leaveEditor();

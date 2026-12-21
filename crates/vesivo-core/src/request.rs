@@ -250,6 +250,8 @@ impl Service {
                 if !matches!(s(&p["appearance"]), "light" | "dark" | "system")
                     || !p["defaultMarker"].is_boolean()
                     || p.get("automaticUpdates").is_some_and(|v| !v.is_boolean())
+                    || p.get("closeBehavior")
+                        .is_some_and(|v| !matches!(s(v), "keep_running" | "quit"))
                 {
                     return fail("validation", "偏好设置无效。");
                 }

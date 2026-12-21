@@ -21,6 +21,7 @@ mod focus_notification;
 mod http_rejection;
 mod lifecycle;
 mod local_cleanup;
+mod menubar;
 mod model;
 mod protocol;
 mod takeover;
@@ -47,6 +48,7 @@ pub(crate) struct Services {
     pub gate: Arc<tokio::sync::Mutex<()>>,
     pub feishu_window: Arc<std::sync::Mutex<Option<lifecycle::FeishuPage>>>,
     pub paused: Arc<AtomicBool>,
+    pub quit_on_close: Arc<AtomicBool>,
     pub sleeping: Arc<AtomicBool>,
 }
 pub(crate) struct HostState {
@@ -167,8 +169,10 @@ pub(crate) fn emit_snapshot(app: &tauri::AppHandle, services: &Services) {
 }
 
 fn trusted_product_origin(label: &str, url: &reqwest::Url) -> bool {
-    label == "main"
-        && url.username().is_empty()
+    label == "main" && local_origin(url)
+}
+fn local_origin(url: &reqwest::Url) -> bool {
+    url.username().is_empty()
         && url.password().is_none()
         && ((url.scheme() == "tauri"
             && url.host_str() == Some("localhost")
@@ -1000,6 +1004,8 @@ fn setup_services(app: &tauri::AppHandle, data_dir: PathBuf) -> NativeResult<Ser
     let model_event = model.clone();
     let paused = Arc::new(AtomicBool::new(true));
     let paused_event = paused.clone();
+    let quit_on_close = Arc::new(AtomicBool::new(false));
+    let close_event = quit_on_close.clone();
     let w = worker::Worker::start(
         assets,
         helper,
@@ -1008,6 +1014,7 @@ fn setup_services(app: &tauri::AppHandle, data_dir: PathBuf) -> NativeResult<Ser
         Arc::new(move |mut snapshot| {
             let paused = snapshot["runtime"]["paused"].as_bool().unwrap_or(true);
             paused_event.store(paused, Ordering::SeqCst);
+            close_event.store(lifecycle::quit_on_close(&snapshot), Ordering::SeqCst);
             // Before commit this snapshot is private to the boot checks.
             // Neither a notification nor an IPC event may precede admission.
             if app_event.try_state::<HostState>().is_none() {
@@ -1028,6 +1035,7 @@ fn setup_services(app: &tauri::AppHandle, data_dir: PathBuf) -> NativeResult<Ser
         gate: Arc::new(tokio::sync::Mutex::new(())),
         feishu_window: Default::default(),
         paused,
+        quit_on_close,
         sleeping: Arc::new(AtomicBool::new(false)),
     };
     publish_model_metadata(&s.worker, &s.model)?;
@@ -1046,6 +1054,8 @@ fn setup_services(app: &tauri::AppHandle, data_dir: PathBuf) -> NativeResult<Ser
             .unwrap_or(true),
         Ordering::SeqCst,
     );
+    s.quit_on_close
+        .store(lifecycle::quit_on_close(&initial["data"]), Ordering::SeqCst);
     Ok(s)
 }
 fn publish_model_metadata(worker: &worker::Worker, _model: &model::ModelStore) -> NativeResult<()> {
@@ -1094,7 +1104,9 @@ pub fn run() {
         }))
         .invoke_handler(tauri::generate_handler![
             vesivo_call,
-            updates::vesivo_transition
+            updates::vesivo_transition,
+            menubar::menubar_action,
+            menubar::menubar_publish
         ])
         .setup(|app| {
             let mut restart = false;
@@ -1167,7 +1179,10 @@ pub fn run() {
                 app.handle().request_restart();
                 return Ok(());
             }
-            lifecycle::setup_tray(app.handle())?;
+            // A missing status item must leave the app reachable from the Dock.
+            if lifecycle::setup_tray(app.handle()).is_ok() {
+                let _ = menubar::setup(app.handle());
+            }
             // Only a completed launch may use a saved Feishu login. In particular,
             // model publication and update activation must both finish first.
             if let Some(s) = &app.state::<HostState>().services {
@@ -1186,7 +1201,7 @@ pub fn run() {
             {
                 if !window.app_handle().state::<HostState>().quit.confirmed() {
                     api.prevent_close();
-                    let _ = window.hide();
+                    lifecycle::close_main(window);
                 }
             }
         });
