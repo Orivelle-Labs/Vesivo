@@ -19,6 +19,12 @@ const CLIENT: &[(&str, &str, &str, &[&str])] = &[
         &[],
     ),
     (
+        "inbox_unread",
+        "account_key,chat_id,message_id,created_ms",
+        "account_key,chat_id,message_id",
+        &[],
+    ),
+    (
         "permissions",
         "account_key,chat_id,permission_json",
         "account_key,chat_id",
@@ -240,9 +246,11 @@ pub(super) fn schema(db: &Connection, id: &str, current: bool) -> NativeResult<(
     let focus = tables.iter().any(|v| v.starts_with("focus_"));
     for &(name, fields, primary, unique) in expected {
         if !tables.contains(name) {
-            // Early v6 databases of the same app version have no name
-            // cache. ModelStore adds it after this read-only startup check.
-            if id == "native" && name == "model_display_names" {
+            // Older builds of the same app version can predate these two
+            // indexes. Their owners create them after this read-only check.
+            if id == "native" && name == "model_display_names"
+                || id == "client" && name == "inbox_unread"
+            {
                 continue;
             }
             let optional = match id {

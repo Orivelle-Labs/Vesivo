@@ -190,6 +190,64 @@ fn groups_users_and_mute_metadata_remain_distinct() {
     }
 }
 #[test]
+fn read_status_is_user_only_bounded_and_keeps_unknown_ids_unknown() {
+    let name = "messageReadStatus";
+    let p = json!({"messageIds":["om_a","om_b","om_c","om_d"]});
+    let plan = cli(name, &p);
+    assert_eq!(
+        plan.args,
+        [
+            "api",
+            "POST",
+            "/open-apis/im/v1/messages/read_status",
+            "--as",
+            "user",
+            "--format",
+            "json",
+            "--data",
+            "-"
+        ]
+    );
+    assert_eq!(body(&plan), json!({"message_ids":p["messageIds"]}));
+    assert!(!plan.write);
+    let ids: Vec<_> = (0..51).map(|v| format!("om_{v}")).collect();
+    assert!(build::plan(name, &json!({"messageIds":ids[..50]})).is_some());
+    for ids in [
+        json!([]),
+        json!(["oc_x"]),
+        json!(["om_x", "om_x"]),
+        json!(ids),
+    ] {
+        assert!(build::plan(name, &json!({"messageIds":ids})).is_none());
+    }
+    let d = json!({"items":[{"message_id":"om_b","is_read":false},
+        {"message_id":"om_a","is_read":true},{"message_id":"om_c","is_read":true},
+        {"message_id":"om_extra","is_read":true}],"invalid_message_ids":["om_c"]});
+    assert_eq!(
+        envelope(name, &p, d)["data"],
+        json!({"om_a":true,"om_b":false})
+    );
+    for items in [
+        json!([{"message_id":"om_a","is_read":"true"}]),
+        json!([{"message_id":"om_a","is_read":true},{"message_id":"om_a","is_read":false}]),
+    ] {
+        assert_eq!(
+            envelope(name, &p, json!({"items":items}))["kind"],
+            "protocol"
+        );
+    }
+    assert_eq!(
+        parse(
+            name,
+            &p,
+            json!({"ok":true,"identity":"bot","data":{"items":[]}}),
+            "",
+            0
+        )["kind"],
+        "protocol"
+    );
+}
+#[test]
 fn messages_preserve_milliseconds_parent_and_real_mentions_only() {
     let plan = cli("listMessages", &history());
     assert_eq!(

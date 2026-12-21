@@ -15,6 +15,7 @@ mod monitor;
 mod poll;
 mod send;
 mod store;
+mod unread;
 
 pub use accounts::reconcile_account_set;
 pub(crate) use display::resolve as display_mentions;

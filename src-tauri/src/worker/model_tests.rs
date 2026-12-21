@@ -102,6 +102,7 @@ impl Host for Mock {
                 json!({"items":self.messages.lock().unwrap().clone(),"hasMore":false,"nextPageToken":null})
             }
             "groupMuteStatus" => json!({}),
+            "messageReadStatus" => json!({}),
             _ => panic!("unexpected operation {}", arg["name"]),
         };
         Ok(json!({"ok":true,"kind":"success","identity":"user","data":data}))

@@ -59,7 +59,7 @@ const badge = (count:number) => count > 99 ? '99+' : count;
 const tabHint = computed<Record<ConversationTab,string>>(() => ({
   '待处理':'需要你确认发送、补充信息或核对结果的事项',
   '关注':'你关注的群聊进展',
-  '新动态':client.unread+' 条本机未读消息',
+  '新动态':client.unread+' 条未读消息。持续收信时会同步飞书已读状态，查不到状态的消息会保留提醒。',
   '已处理':'已回复、无需回复、已忽略、已取消或已接管的记录，按会话汇总',
 }));
 const watched = computed(() => (focus.value?.rules ?? []).filter(r => names.value.get(r.chatId)?.name.toLocaleLowerCase().includes(keyword.value))
@@ -264,7 +264,7 @@ async function saveTask() {
           <button v-for="r in section.rows.slice(0,limit)" :key="r.key" class="row" :class="{chosen:r.key===active?.key}" :aria-pressed="r.key===active?.key" @click="openRow(r.key)">
             <span class="avatar-wrap">
               <ConversationAvatar :seed="r.chatId" :group="names.get(r.chatId)?.chatType==='group'" :size="42"/>
-              <span v-if="r.unread" class="unread-badge" :title="r.unread+' 条本机未读消息'" :aria-label="r.unread+' 条未读'">{{badge(r.unread)}}</span>
+              <span v-if="r.unread" class="unread-badge" :title="r.unread+' 条未读消息'" :aria-label="r.unread+' 条未读'">{{badge(r.unread)}}</span>
             </span>
             <span class="row-main">
               <span class="row-top">

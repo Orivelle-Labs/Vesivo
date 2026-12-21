@@ -197,6 +197,27 @@ pub(super) fn plan(name: &str, p: &V) -> Option<Plan> {
                 false,
             )
         }
+        "messageReadStatus" => {
+            let ids = p["messageIds"].as_array()?;
+            let mut seen = HashSet::new();
+            if !(1..=50).contains(&ids.len())
+                || ids.iter().any(|v| !id(v, "om_") || !seen.insert(s(v)))
+            {
+                return None;
+            }
+            // A user-only lookup. Keep this optional call short so a slow
+            // status endpoint cannot stall normal message collection.
+            let mut plan = Plan::api(
+                "POST",
+                "/open-apis/im/v1/messages/read_status",
+                none,
+                json!({"message_ids":ids}),
+                false,
+            );
+            plan.timeout = Duration::from_secs(5);
+            plan.cap = 256 * 1024;
+            plan
+        }
         "listMessages" => {
             let (a, b) = (uint(&p["startTimeSec"])?, uint(&p["endTimeSec"])?);
             if !id(&p["chatId"], "oc_") || b <= a {
