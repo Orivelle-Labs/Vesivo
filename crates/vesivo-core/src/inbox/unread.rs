@@ -92,14 +92,14 @@ impl Service {
         {
             return Ok(());
         }
-        let eligible: Vec<_> = chats
+        let eligible: HashMap<_, _> = chats
             .iter()
             .filter(|c| {
                 !yes(&c["muted"])
                     && n(&c["activity"]["unreadCount"]) > 0
                     && self.has_message_scope(c)
             })
-            .map(|c| s(&c["chatId"]))
+            .map(|c| (s(&c["chatId"]), c))
             .collect();
         if eligible.is_empty() {
             return Ok(());
@@ -119,7 +119,7 @@ impl Service {
             .query_map(
                 params![
                     account,
-                    json!(eligible).to_string(),
+                    json!(eligible.keys().collect::<Vec<_>>()).to_string(),
                     n(&grant["approvedAtMs"]),
                     n(&grant["earliestReadSec"]).saturating_mul(1000),
                     cursor,
@@ -140,7 +140,7 @@ impl Service {
         self.inbox.monitor.unread_cursor = Some(last.0);
         let pairs: Vec<_> = batch
             .iter()
-            .map(|(_, chat, id)| (chat.as_str(), id.as_str()))
+            .filter_map(|(_, chat, id)| Some((*eligible.get(chat.as_str())?, id.as_str())))
             .collect();
         self.reconcile_unread(grant, &account, &pairs)
     }
@@ -151,7 +151,7 @@ impl Service {
         &mut self,
         grant: &V,
         account: &str,
-        batch: &[(&str, &str)],
+        batch: &[(&V, &str)],
     ) -> Result<()> {
         let epoch = self.epoch;
         let current = |svc: &Self| -> Result<bool> {
@@ -162,7 +162,17 @@ impl Service {
         if self.now() < self.inbox.monitor.status_retry_at || !current(self)? {
             return Ok(());
         }
-        let ids: Vec<_> = batch.iter().map(|&(_, id)| id).collect();
+        // A permission change advances the epoch, but an inherited chat
+        // permission can expire while Feishu is answering a previous page.
+        let started = self.now();
+        let live = |chat: &V, now| chat["expiresAtMs"].is_null() || n(&chat["expiresAtMs"]) > now;
+        let ids: Vec<_> = batch
+            .iter()
+            .filter_map(|&(chat, id)| live(chat, started).then_some(id))
+            .collect();
+        if ids.is_empty() {
+            return Ok(());
+        }
         let response = match self.feishu("messageReadStatus", &json!({"messageIds":ids})) {
             Ok(r) if r["ok"] == true && r["identity"] == "user" && r["data"].is_object() => r,
             result => {
@@ -177,7 +187,12 @@ impl Service {
         if !current(self)? {
             return Ok(());
         }
-        self.apply_read_status(account, batch, &response["data"])
+        let finished = self.now().max(started);
+        let confirmed: Vec<_> = batch
+            .iter()
+            .filter_map(|&(chat, id)| live(chat, finished).then(|| (s(&chat["chatId"]), id)))
+            .collect();
+        self.apply_read_status(account, &confirmed, &response["data"])
     }
 
     pub(super) fn apply_read_status(

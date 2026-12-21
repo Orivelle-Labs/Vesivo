@@ -289,6 +289,56 @@ fn cancelled_lookup_cannot_acknowledge_committed_messages() {
 }
 
 #[test]
+fn lookup_expiry_drops_the_response_and_stops_the_next_page() {
+    let root = Scratch::new();
+    let h = Mock::fixture();
+    let (mut service, grant) = automatic(&root, &h);
+    let deadline = h.now() + 1000;
+    call(
+        &mut service,
+        "chats.update",
+        json!({
+            "chatId":CHAT,"selected":true,"paused":false,"marker":false,
+            "actions":{},"readMode":"inherit","decision":"allowed","expiresAtMs":deadline
+        }),
+    );
+    let rows: Vec<_> = (0..51)
+        .map(|i| peer(&format!("om_{i:02}"), 500 + i))
+        .collect();
+    h.push(ok(
+        json!({"items":rows[..50],"hasMore":true,"nextPageToken":"next"}),
+    ));
+    h.push(page(json!(rows[50..])));
+    h.advance_on_status.store(1000, SeqCst);
+    *h.read_status.lock().unwrap() = ok(json!({"om_00":true,"om_50":true}));
+    service.read_window(&grant, CHAT).unwrap();
+    assert_eq!(h.calls("messageReadStatus").len(), 1);
+    assert_eq!(pending(&service).len(), 51);
+    assert_eq!(activity(&service)["unreadCount"], 51);
+}
+
+#[test]
+fn lookup_cancellation_keeps_the_stop_request_current() {
+    let root = Scratch::new();
+    let h = Mock::fixture();
+    let (mut service, _) = automatic(&root, &h);
+    h.push(page(json!([peer("om_pending", 500)])));
+    service.inbox_tick().unwrap();
+    h.advance(31_000);
+    *h.read_status.lock().unwrap() = ok(json!({"om_pending":true}));
+    h.cancel_on_status.store(true, SeqCst);
+    service.inbox_tick().unwrap();
+    assert!(h.cancelled.swap(false, SeqCst));
+    let stop = json!({"requestId":service.id(),"method":"runtime.pause","params":{"paused":true},
+        "expectedRevision":h.cancelled_revision.load(SeqCst)});
+    let reply = service.handle(&stop, true);
+    assert_eq!(reply["ok"], true, "{}", reply["error"]);
+    assert!(service.paused);
+    assert_eq!(pending(&service), ["om_pending"]);
+    assert_eq!(h.calls("listMessages").len(), 1);
+}
+
+#[test]
 fn both_new_and_existing_reminders_are_batched_and_rotate_past_unknowns() {
     let root = Scratch::new();
     let h = Mock::fixture();

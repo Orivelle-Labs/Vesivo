@@ -52,6 +52,9 @@ struct Mock {
     reads: Mutex<VecDeque<V>>,
     cancel_on_page: AtomicBool,
     cancel_on_status: AtomicBool,
+    advance_on_status: AtomicI64,
+    published_revision: AtomicI64,
+    cancelled_revision: AtomicI64,
     advance_on_page: AtomicI64,
 }
 impl Mock {
@@ -102,6 +105,8 @@ impl Host for Mock {
     }
     fn emit(&self, event: V) {
         assert_eq!(event["event"], "state");
+        self.published_revision
+            .store(n(&event["snapshot"]["revision"]), SeqCst);
     }
     fn call(&self, kind: &str, params: V) -> Result<V> {
         assert_eq!(
@@ -115,7 +120,10 @@ impl Host for Mock {
             "listChats" => self.directory.lock().unwrap().clone(),
             "groupMuteStatus" => self.mute.lock().unwrap().clone(),
             "messageReadStatus" => {
+                self.advance(self.advance_on_status.load(SeqCst));
                 if self.cancel_on_status.load(SeqCst) {
+                    self.cancelled_revision
+                        .store(self.published_revision.load(SeqCst), SeqCst);
                     self.cancelled.store(true, SeqCst);
                 }
                 self.read_status.lock().unwrap().clone()

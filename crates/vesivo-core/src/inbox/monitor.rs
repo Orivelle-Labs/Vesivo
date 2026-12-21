@@ -204,6 +204,11 @@ impl Service {
             // Discovery has just verified the user binding. Reconcile even
             // when no individual chat is due for a new history window.
             self.refresh_unread(g, &chats)?;
+            // A queued stop owns the revision visible when it interrupted
+            // the lookup. Discard the cancelled cycle without advancing it.
+            if self.current_inbox()?.as_ref() != Some(g) {
+                return Ok(3000);
+            }
             self.changed()?;
         }
         if self.now() < n(&g["approvedAtMs"]).saturating_add(1000) {
