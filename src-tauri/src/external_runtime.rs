@@ -17,6 +17,8 @@ use std::{
 
 pub(crate) const PROFILE_ID: &str = "vesivo-owned-v1";
 pub(crate) const MARKER: &str = "owned-seatbelt-v1";
+// The standalone signed-runtime probe compiles this policy without the model stack.
+pub(crate) const MODEL_KEYS_DIRECTORY: &str = "model-keys";
 // Any exception requires fixed primary-source evidence and a separate probe.
 const MACH_SERVICES: &[&str] = &["com.apple.trustd", "com.apple.trustd.agent"];
 const DNS_SOCKETS: &[&str] = &["/private/var/run/mDNSResponder", "/var/run/mDNSResponder"];
@@ -395,6 +397,7 @@ fn profile(
     // leave chmod, unlink and adjacent creation denied by the aggregate rule.
     let dns_sockets = platform_dns_rules()?;
     let mut protected = [
+        MODEL_KEYS_DIRECTORY,
         "native.sqlite",
         "native.sqlite-wal",
         "native.sqlite-shm",
@@ -496,14 +499,19 @@ mod tests {
         let shipped = Path::new(env!("CARGO_MANIFEST_DIR")).join("../.local/test-v4");
         let shipped_worker = shipped.join("worker/src/client/worker.mjs");
         assert!(shipped_worker.is_file());
+        let sandbox = profile(
+            &data,
+            &shipped.join("runtime/node"),
+            &shipped.join("cli/lark-cli"),
+            &shipped_worker,
+        )
+        .unwrap();
+        let keys = quoted(&data.join(MODEL_KEYS_DIRECTORY)).unwrap();
         assert!(
-            profile(
-                &data,
-                &shipped.join("runtime/node"),
-                &shipped.join("cli/lark-cli"),
-                &shipped_worker
-            )
-            .is_ok()
+            sandbox
+                .lines()
+                .any(|line| line.starts_with("(deny file-read* file-write*")
+                    && line.contains(&format!("(subpath {keys})")))
         );
         assert_eq!(
             value.environment.get("HOME"),

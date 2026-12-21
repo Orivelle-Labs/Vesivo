@@ -2,6 +2,7 @@
 //! objects are never accepted as evidence for a write, and CLI diagnostics,
 //! credentials, hints and unrelated personal information are not forwarded.
 use super::*;
+mod rich;
 fn scope(v: &V) -> bool {
     let t = s(v);
     (1..=120).contains(&t.len())
@@ -286,9 +287,39 @@ fn message(raw: &V, fallback: &V) -> Option<V> {
             result[to] = raw[key].clone();
         }
     }
-    if typ == "text" && raw["body"]["content"].is_string() {
-        let content: V = serde_json::from_str(s(&raw["body"]["content"])).ok()?;
-        result["text"] = json!(content["text"].as_str()?);
+    // Feishu may replace recalled text with a non-JSON placeholder. Keep the
+    // validated message metadata, never the old body or its replacement.
+    if raw["deleted"] != true
+        && let Some(body) = raw["body"]["content"].as_str()
+    {
+        if typ == "text" {
+            let content: V = serde_json::from_str(body).ok()?;
+            result["text"] = json!(content["text"].as_str()?);
+        } else if matches!(typ, "post" | "interactive")
+            && let Ok(content) = serde_json::from_str::<V>(body)
+            && let Some(text) = rich::extract(&content)
+        {
+            // Keep display-only bodies out of reply verification and model context.
+            result["richText"] = json!(text);
+        }
+        if result["text"].is_string() || result["richText"].is_string() {
+            let refs: Vec<_> = vesivo_core::items(&raw["mentions"])
+                .iter()
+                .filter(|m| rich::mention_key(s(&m["key"])))
+                .map(|m| {
+                    let mut entry = json!({"key":m["key"],"name":short_name(&m["name"])});
+                    if m["id"] == "all" {
+                        entry["name"] = json!("所有人");
+                    } else if m["id_type"] == "open_id" && id(&m["id"], "ou_") {
+                        entry["openId"] = m["id"].clone();
+                    }
+                    entry
+                })
+                .collect();
+            if !refs.is_empty() {
+                result["mentionRefs"] = V::Array(refs);
+            }
+        }
     }
     Some(result)
 }

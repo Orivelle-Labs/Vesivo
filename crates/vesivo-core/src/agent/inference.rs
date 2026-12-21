@@ -113,6 +113,10 @@ fn diagnostic(error: &V) -> V {
                 "模型凭据读取未完成，请核对系统钥匙串授权和模型设置。任务和已用额度已保留。",
             )
         }
+        "无法读取本机密钥，请重新输入 API Key 并保存。" => (
+            "model_auth_local_key_read",
+            "无法读取本机密钥，请重新输入 API Key 并保存。任务和已用额度已保留。",
+        ),
         "模型密钥不可用，请重新保存。" => (
             "model_auth_key_encoding",
             "模型凭据格式不可用，请在模型设置中重新保存。任务和已用额度已保留。",
@@ -136,7 +140,7 @@ fn diagnostic(error: &V) -> V {
                 return V::Null;
             }
             let why = match term {
-                "timeout" => "等待模型凭据超时，请核对钥匙串授权。",
+                "timeout" => "等待模型凭据超时，请检查模型设置。",
                 "job_failure" => "模型凭据暂时无法读取。",
                 _ if stage != "vault_call" => return V::Null,
                 "returned_item_not_found" => "未找到已保存的模型密钥，请在模型设置中重新保存。",

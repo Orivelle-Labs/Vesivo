@@ -91,12 +91,18 @@ page.setDefaultTimeout(5000);
 page.on('pageerror', error => faults.push(error.message));
 let events = Promise.resolve();
 // The native shell supplies the public model summary alongside worker state.
-const fixtureModel = { protocol: 'openai-chat-completions', ready: true, keyConfigured: true, model: 'fixture', fingerprint: 'a'.repeat(64) };
-// The historical JS service is sealed. Simulate only the Rust unread fields
-// and acknowledgement here. Rust store tests exercise counting and persistence.
+const fixtureModel = { protocol: 'openai-responses', ready: true, keyConfigured: true, model: 'fixture', fingerprint: 'a'.repeat(64) };
+// The historical JS service is sealed. Simulate the native display projection.
+// Rust store tests cover persistence, account binding and pagination.
+let handledRevision;
+const closedTurns=new Map();
+const withMarker=t=>closedTurns.has(t.taskId)?{...t,handledClosed:closedTurns.get(t.taskId)}:t;
 const unread = new Map();
-const nativeView = snapshot => ({ ...snapshot, model: fixtureModel, chats:snapshot.chats.map(c=>
-  unread.has(c.activity?.id) ? {...c,activity:{...c.activity,unreadCount:unread.get(c.activity.id)}} : c) });
+let showRichMessages = false, restoredCard = false;
+const nativeView = snapshot => ({ ...snapshot, model: fixtureModel,
+  data:{...snapshot.data,bodyCount:snapshot.data.bodyCount+Number(showRichMessages && restoredCard)},
+  agent:{...snapshot.agent,handledRevision,tasks:snapshot.agent.tasks.map(withMarker)},chats:snapshot.chats.map(c=>
+  c.activity?.kind==='message' ? {...c,activity:{...c.activity,unreadCount:unread.get(c.activity.id)??1}} : c) });
 const messages = [], sends = [], modelRequests = [];
 let clock = Date.now();
 const options = {
@@ -177,12 +183,34 @@ try {
   let conflictOnDiscovery = true, conflictOnLearning = true;
   await page.exposeFunction('callService', async request => {
     commands.push(request.method);
+    if (request.method==='tasks.handled') {
+      const {action,changeId,chatId}=request.params;
+      assert.equal(request.expectedRevision,service.revision);
+      if(action==='undo') assert.equal(changeId,handledRevision);
+      handledRevision=randomUUID();
+      for(const t of service.agent.storage.tasks(service.activeKey)) {
+        if(action==='undo') {
+          if(closedTurns.get(t.taskId)===changeId) closedTurns.delete(t.taskId);
+        } else if((!chatId||chatId===t.chatId)&&!closedTurns.has(t.taskId)&&!t.bodyDeleted&&/^(inbox|focus-reply):/.test(t.businessKey)
+            &&(['completed','cancelled'].includes(t.status)||t.status==='paused'&&['reply_declined','takeover'].includes(t.pauseSource))) closedTurns.set(t.taskId,handledRevision);
+      }
+      service.bump();
+      return {requestId:request.requestId,ok:true,revision:service.revision,data:nativeView(service.snapshot())};
+    }
     if (request.method==='chats.markRead') {
       const {chatId,activityId}=request.params;
       const current=service.snapshot().chats.find(c=>c.chatId===chatId);
       assert.equal(current.activity.id,activityId);
       assert.equal(request.expectedRevision,service.revision);
       unread.set(activityId,0);
+      service.bump();
+      return {requestId:request.requestId,ok:true,revision:service.revision,data:nativeView(service.snapshot())};
+    }
+    if (showRichMessages && request.method==='reading.run') {
+      assert.equal(restoredCard,false);
+      assert.deepEqual(request.params,{chatId:'oc_fixture',grantId:service.globalRead().grantId,restoreMessageId:'om_old_card'});
+      assert.equal(request.expectedRevision,service.revision);
+      restoredCard=true;
       service.bump();
       return {requestId:request.requestId,ok:true,revision:service.revision,data:nativeView(service.snapshot())};
     }
@@ -195,10 +223,23 @@ try {
       service.bump(); // A read window completed while the consent dialog was open.
     }
     const reply = await service.handle(request);
+    if (showRichMessages && request.method==='data.messages' && reply.ok && request.params.chatId==='oc_fixture') {
+      const first = reply.data.messages[0];
+      reply.data.messages.push(
+        {...first,messageId:'om_card',msgType:'interactive',text:undefined,
+          richText:'<b>项目通知</b>\n@小宋 @我 **周五** 前确认\n【查看】',mentionedMe:true},
+        {...first,messageId:'om_post',msgType:'post',text:undefined,richText:'<b>阶段<i>进展</i></b> 正常'},
+        {...first,messageId:'om_markup',text:'__请核对__ <img src=x onerror="alert(1)">'},
+        {...first,messageId:'om_old_card',msgType:'interactive',text:undefined,
+          richText:restoredCard?'<b>补读成功</b>\n@林悦':undefined,canRestore:!restoredCard},
+      );
+      reply.data.total=reply.data.messages.length;
+    }
     if (reply.ok && reply.data?.effect) {
       pages.push(new URL(reply.data.effect.openOfficialUrl).hostname);
       reply.data = reply.data.snapshot;
     }
+    if (request.method==='tasks.list'&&reply.ok) reply.data.tasks=reply.data.tasks.map(withMarker);
     if (reply.ok && reply.data?.chats) reply.data = nativeView(reply.data);
     if (reply.ok && reply.data?.snapshot) reply.data.snapshot = nativeView(reply.data.snapshot);
     await events;
@@ -406,6 +447,7 @@ try {
   clock+=3000;messages.push(syntheticMessage({id:'om_new',chatId:'oc_fixture',atMs:clock-1500,text:'预计什么时候交付？'}));
   for(let i=0;i<3;i++)await tick();
   unread.set(service.snapshot().chats.find(c=>c.chatId==='oc_fixture').activity.id,1);
+  showRichMessages = true;
   service.changed();await events;
   await nav('会话');
   const activityBadge=button('新动态').locator('.unread-badge');
@@ -416,6 +458,21 @@ try {
   await page.locator('.history').getByText('预计什么时候交付？',{exact:true}).waitFor();
   assert.equal(await chat('林悦').locator('.unread-badge').innerText(),'1');
   assert.equal(commands.includes('chats.markRead'),false,'automatic preview must not consume unread messages');
+  const bubbles=page.locator('.history .bubble');
+  const card=bubbles.filter({hasText:'项目通知'});
+  assert.equal(await card.innerText(),'项目通知\n@小宋 @我 周五 前确认\n【查看】');
+  assert.deepEqual(await card.locator('.at').allTextContents(),['@小宋','@我']);
+  assert.deepEqual(await card.locator('strong').allTextContents(),['项目通知','周五']);
+  assert.ok(await card.locator('strong').first().evaluate(el=>Number(getComputedStyle(el).fontWeight)>=700));
+  assert.equal(await bubbles.locator('strong.italic').innerText(),'进展');
+  assert.equal(await bubbles.locator('img').count(),0);
+  assert.equal(await bubbles.filter({hasText:'请核对'}).locator('strong').innerText(),'请核对');
+  assert.equal(commands.includes('reading.run'),false,'no implicit history backfill');
+  await button('从飞书补读正文').click();
+  await bubbles.locator('strong').filter({hasText:'补读成功'}).waitFor();
+  assert.equal(await page.locator('.restore-message').count(),0);
+  assert.equal(await activityBadge.innerText(),'1','repair cannot consume the automatic preview');
+  assert.equal(commands.filter(m=>m==='reading.run').length,1);
   await page.screenshot({path:join(work,'unread.png')});
   await page.setViewportSize({width:960,height:700});
   const crowded=nativeView(service.snapshot());
@@ -431,6 +488,12 @@ try {
   await chat('林悦').click();
   await activityBadge.waitFor({state:'hidden'});
   assert.equal(await chat('林悦').locator('.unread-badge').count(),0);
+  assert.deepEqual(await displayedNames(),[],'the last read message must not reappear as recent');
+  await card.waitFor();
+  await search.fill('林悦');await chat('林悦').waitFor();
+  assert.equal(await chat('林悦').locator('.unread-badge').count(),0);
+  await search.fill('');await chat('林悦').waitFor({state:'hidden'});
+  showRichMessages = false;
   assert.equal(commands.filter(m=>m==='chats.markRead').length,1);
   assert.equal(await pendingBadge.innerText(),'1','reading must not resolve an approval');
   assert.equal(await recentLabels.count(),0,'confirmed activity takes precedence over the preview');
@@ -452,12 +515,19 @@ try {
   assert.equal(service.snapshot().data.memoryCount,0);
   assert.equal(service.snapshot().data.proposalCount,2);
   await nav('设置');assert.doesNotMatch(await page.locator('.vs-settings').innerText(),/人工接管|操作账本/);
-  await click('消息发送记录');await dialog.getByText('已核对发送成功',{exact:true}).waitFor();
-  assert.match(await dialog.innerText(),/结果未知时不会自动重发.*林悦/s);
-  await screenshot('send-results');
-  await dialog.getByRole('button',{name:'关闭'}).click();await dialog.waitFor({state:'hidden'});
-  const proposals=page.locator('.review-row');
-  await nav('记忆');await page.getByText(/用短句，先交代判断/).waitFor();
+  assert.doesNotMatch(await page.locator('.vs-settings').innerText(),/消息发送记录|查看消息|默认显示代回复标识/);
+  await page.getByRole('switch',{name:'显示代回复标识',exact:true}).waitFor();
+  const ledger=await service.handle({requestId:randomUUID(),method:'data.operations',params:{offset:0,limit:20}});
+  assert.equal(ledger.data.operations[0].status,'verified');
+  const proposals=page.locator('.proposed');
+  const memoryCard=label=>page.getByRole('region',{name:label,exact:true});
+  const badge=label=>memoryCard(label).locator('.review-toggle');
+  const dimensions=()=>page.locator('.memory .group').evaluateAll(cards=>cards.map(c=>[c.offsetTop,c.offsetHeight]));
+  await nav('记忆');
+  await badge('交流风格').click();await page.getByText(/用短句，先交代判断/).waitFor();
+  assert.equal(await badge('经验').locator('b').innerText(),'1');
+  assert.equal(await badge('习惯').count(),0);
+  await badge('经验').click();
   await proposals.filter({hasText:'先确认交付范围'}).getByRole('button',{name:'确认写入'}).click();
   await until(()=>service.snapshot().data.memoryCount===1&&service.snapshot().data.proposalCount===1);
   await page.locator('.memrow').filter({hasText:'先确认交付范围'}).waitFor();
@@ -478,13 +548,19 @@ try {
   assert.equal(sends.length,1);assert.equal(modelRequests.length,4);
   assert.equal(await button('审阅回复').count(),0);
   await nav('记忆');await page.getByRole('heading',{name:'1 条消息记录待总结'}).waitFor();
+  assert.match(await page.locator('.learning').innerText(),/本次学习 1 条.*林悦/);
   assert.doesNotMatch(await page.locator('.memory').innerText(),/核对本人回复|确认是我|跳过复盘/);
   assert.ok(!commands.includes('tasks.review')&&!commands.includes('memory.samples'));
   assert.equal(modelRequests.length,4);
   await click('立即学习');await until(()=>service.snapshot().data.proposalCount===3);
   assert.equal(service.snapshot().agent.policies.find(p=>p.chatId==='oc_fixture').takenOver,true);
   assert.equal(service.snapshot().data.memoryCount,1);
-  await proposals.nth(2).waitFor();
+  await page.getByRole('button',{name:'交流风格待确认 2'}).waitFor();
+  const baselineCards=await dimensions();
+  assert.equal(new Set(baselineCards.map(c=>c[1])).size,1);
+  await badge('交流风格').click();await click('下一条');
+  assert.deepEqual(await dimensions(),baselineCards);
+  assert.ok(await proposals.evaluate(el=>el.getBoundingClientRect().bottom<=document.querySelector('.vs-statusbar').getBoundingClientRect().top));
   await page.screenshot({path:join(work,'proposals.png'),animations:'disabled'});
   await proposals.filter({hasText:'回答直接'}).getByRole('button',{name:'编辑'}).click();
   await dialog.getByRole('combobox',{name:'记忆类型'}).click();
@@ -495,7 +571,10 @@ try {
   await page.locator('.memrow').filter({hasText:'给出下一步。'}).waitFor();
   assert.ok(service.snapshot().agent.memories.some(m=>m.category==='habit'&&m.text==='给出下一步。'));
   for(const count of [1,0]){
-    await proposals.first().getByRole('button',{name:'忽略'}).click();
+    const kind=count===1?'交流风格':'经验';
+    if(await badge(kind).getAttribute('aria-expanded')!=='true')await badge(kind).click();
+    await memoryCard(kind).getByRole('button',{name:'忽略'}).click();
+    await badge(kind).waitFor({state:'hidden'});
     await until(()=>service.snapshot().data.proposalCount===count);
   }
   assert.equal(service.snapshot().data.memoryCount,2);
@@ -568,7 +647,8 @@ try {
   assert.equal(await button('确认发送').isDisabled(),true);
   await click('稍后决定');await nav('会话');
   assert.equal(service.snapshot().chats.find(c=>c.chatId==='oc_group').muted,true);
-  await click('新动态');await chat('林悦').waitFor();
+  await click('新动态');await search.fill('林悦');await chat('林悦').waitFor();await search.fill('');
+  assert.equal(await chat('林悦').count(),0);
   assert.equal(await chat('产品讨论群').count(),0);
   await page.screenshot({path:join(work,'muted.png')});
   groupMuted=false;
@@ -588,7 +668,8 @@ try {
   await page.setViewportSize({width:1248,height:900});
   await click('审阅回复');await dialog.getByText('能帮我看一下文档吗？',{exact:true}).waitFor();
   await click('稍后决定');
-  assert.ok(!commands.includes('reading.run'));assert.equal(sends.length,1);
+  assert.equal(commands.filter(m=>m==='reading.run').length,1,'only the explicit single-message repair');
+  assert.equal(sends.length,1);
   await nav('会话');await click('待处理');await click('忽略');
   await nav('概览');
   const grantBefore=service.globalRead(),policyBefore=service.snapshot().agent.defaultPolicy;
@@ -691,6 +772,7 @@ try {
   assert.equal(await dialog.isVisible(),false);
   assert.equal(service.agent.storage.policy(service.activeKey,'oc_fixture').expiresAtMs,clock-1);
   service.agent.storage.savePolicy(existingPolicy);service.changed();await events;
+  await badge('交流风格').click();
   await page.getByText('先给判断，再给时间。',{exact:true}).waitFor();
   assert.equal(service.snapshot().agent.enabled,false);
   assert.equal(sends.length,1);
@@ -733,6 +815,8 @@ try {
   assert.equal(sends.length,1);
   assert.ok(!service.snapshot().agent.approvals.some(a=>a.approvalId===oldApproval.approvalId&&a.status==='pending'));
   await click('我来处理');await inline.waitFor({state:'hidden'});
+  await click('新动态');
+  assert.deepEqual(await displayedNames(),['林悦','产品讨论群']);
   await click('已处理');
   assert.equal(await chat('林悦').count(),1);
   await chat('林悦').click();
@@ -742,6 +826,7 @@ try {
   assert.equal(await chat('林悦').count(),1);
   assert.equal(await inline.count(),0);
   assert.equal(await page.locator('.askbox').count(),0);
+  assert.equal(await button('清理全部').count(),0);
   await click(turns.length+' 条处理记录');
   assert.equal(await dialog.locator('.vc-records button').count(),turns.length);
   await screenshot('handled-history');
@@ -750,24 +835,35 @@ try {
   await page.locator('.history .msg.current').getByText('预计什么时候交付？',{exact:true}).waitFor();
   await search.fill('');
   await page.screenshot({path:join(work,'handled.png')});
+  const beforeClose=service.snapshot().data;
+  await click('关闭会话');
+  await page.locator('.vc-undo').waitFor();
+  assert.equal(await chat('林悦').count(),0);
+  await click('撤销');await chat('林悦').waitFor();await chat('林悦').click();
+  assert.deepEqual(service.snapshot().data,beforeClose);
   const workBefore=service.snapshot().data.workCount;
   await click('加入任务');await dialog.getByRole('textbox',{name:'任务名称'}).fill('安排访谈');
   await click('加入');await dialog.waitFor({state:'hidden'});assert.equal(service.snapshot().data.workCount,workBefore+1);
   await nav('任务');await page.locator('.vs-task-choice').filter({hasText:'安排访谈'}).waitFor();
-  await nav('会话');await click('新动态');await chat('产品讨论群').click();
-  assert.deepEqual(await displayedNames(),['林悦','产品讨论群']);
+  await nav('会话');await click('新动态');
+  assert.deepEqual(await displayedNames(),['产品讨论群'],'explicitly reading the latest handled turn also dismisses the message');
+  await chat('产品讨论群').click();await chat('产品讨论群').waitFor({state:'hidden'});
+  assert.deepEqual(await displayedNames(),[]);
+  assert.equal(await page.locator('.vc-thread h2').innerText(),'产品讨论群');
   await click('会话设置');await click('单独设置');await click('仅收集');await save();
   const groupPolicy = () => service.snapshot().agent.policies.find(p=>p.chatId==='oc_group');
   assert.equal(groupPolicy().revoked,true);
   assert.ok(service.snapshot().readGrants.some(g=>g.scope==='global' && g.decision==='allowed' && g.chatIds.includes('oc_group')));
+  await click('新动态'); // Leave the reader so the next group message stays unread.
   clock+=33000;
   messages.push({...syntheticMessage({id:'om_collect_only',chatId:'oc_group',atMs:clock-1200,text:'仅收集测试'}),mentionOpenIds:[openId]});
   await cycle();await cycle();
   assert.ok(service.store().listMessages('oc_group').some(m=>m.messageId==='om_collect_only'));
   assert.equal(modelRequests.length,10);assert.equal(sends.length,1);
   await chat('产品讨论群').getByText(/仅收集测试/).waitFor();
-  assert.deepEqual(await displayedNames(),['产品讨论群','林悦']);
+  assert.deepEqual(await displayedNames(),['产品讨论群']);
   await page.screenshot({path:join(work,'mixed.png')});
+  await chat('产品讨论群').click();await chat('产品讨论群').waitFor({state:'hidden'});
   await click('会话设置');await click('跟随全局');await save();
   assert.ok(groupPolicy().draftOnly && groupPolicy().inherited && !groupPolicy().revoked);
   await service.agent.settle();await events;
@@ -830,6 +926,50 @@ try {
   assert.equal(await dialog.locator('.vc-records button').count(),turns.length);
   await dialog.getByRole('button',{name:'关闭'}).click();await dialog.waitFor({state:'hidden'});
   assert.equal(commands.filter(m=>m==='tasks.list').length,2);
+  await click('清理全部');
+  await dialog.getByText(/聊天消息、处理记录和待处理事项都会保留/).waitFor();
+  await screenshot('clear-handled');
+  await dialog.getByRole('button',{name:'取消'}).click();await dialog.waitFor({state:'hidden'});
+  assert.equal(await chat('林悦').count(),1);
+  await click('清理全部');
+  await dialog.getByRole('button',{name:'清理全部'}).click();await dialog.waitFor({state:'hidden'});
+  await page.locator('.vc-undo').waitFor();
+  await page.getByText('暂无处理记录',{exact:true}).first().waitFor();
+  assert.equal(await chat('林悦').count(),0);
+  await click('撤销');await chat('林悦').waitFor();
+  assert.equal(await chat('林悦').count(),1);
+  assert.equal(sends.length,1);
+  // Uneven data, long content, and a category on the second IPC page.
+  const sample=service.agent.storage.memories(service.activeKey)[0];
+  for(let i=0;i<103;i++){
+    service.agent.storage.saveMemory({...sample,category:'knowledge',memoryId:'m-'+i,text:i===102?'测试非常长的条目'.repeat(55):'知识记录 '+i});
+    service.agent.storage.saveProposal({...sample,pending:true,category:i===102?'habit':'experience',memoryId:'p-'+i,text:'建议 '+i});
+  }
+  service.changed();await events;await nav('记忆');
+  await page.getByRole('button',{name:'经验待确认 102'}).waitFor();
+  assert.equal(await badge('习惯').locator('b').innerText(),'1');
+  const knowledge=memoryCard('知识');
+  await knowledge.locator('.memrow').nth(102).waitFor({state:'attached'});
+  assert.equal(await knowledge.locator('header small').innerText(),'103');
+  const geometry=await dimensions();
+  assert.equal(new Set(geometry.map(c=>c[1])).size,1);
+  assert.ok(await knowledge.locator('.saved-notes').evaluate(el=>{el.scrollTop=300;return el.scrollTop>0}));
+  await badge('经验').click();
+  await click('下一条');await click('返回记忆');
+  assert.ok(await knowledge.locator('.saved-notes').evaluate(el=>el.scrollTop>0));
+  assert.deepEqual(await dimensions(),geometry);
+  await knowledge.locator('.saved-notes').evaluate(el=>{el.scrollTop=0});
+  await page.screenshot({path:join(work,'grouped.png'),animations:'disabled'});
+  await knowledge.getByRole('button',{name:'展开'}).click();
+  assert.equal(await page.locator('.memory .group:visible').count(),1);
+  await page.screenshot({path:join(work,'expanded.png')});
+  await click('收起');assert.deepEqual(await dimensions(),geometry);
+  await page.getByRole('searchbox',{name:'搜索记忆'}).fill('知识记录 0');
+  assert.equal(await knowledge.locator('.memrow').count(),1);
+  await page.setViewportSize({width:960,height:700});await page.emulateMedia({colorScheme:'dark'});
+  await badge('习惯').click();await proposals.getByText('建议 102').waitFor();
+  assert.ok(await page.locator('.memory .group').evaluateAll(els=>els.every(el=>el.scrollWidth<=el.clientWidth+1&&el.scrollHeight<=el.clientHeight+1)));
+  await page.screenshot({path:join(work,'memory-compact.png'),animations:'disabled'});
   assert.deepEqual(faults, []);
   console.log(JSON.stringify({ work, registrations, configured, pages, polls, commands, included: 3, simulatedSends: sends.length, simulatedModelCalls: modelRequests.length }));
 } catch (error) {

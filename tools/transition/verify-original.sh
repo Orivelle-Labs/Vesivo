@@ -1,15 +1,25 @@
 #!/bin/bash
 # Build each historical installer's unmodified test entry point from its tag.
-# Both upgrade paths have to pass before the v5 asset set can leave this job.
+# All supported upgrade paths must pass before publication.
 set -euo pipefail
 umask 077
-test "$VESIVO_RELEASE_TAG" = v1.2.0
 original=15aeb373d7bb4ab39020ae0725fcdb89425a4500
 bridge=a96ba426822f7ba575210b92d5b2ab796bcb4494
+v5=$(node --input-type=module -e '
+  import assert from "node:assert/strict";
+  import {validatePredecessor} from "./tools/github/release.mjs";
+  const env = process.env;
+  const prior = validatePredecessor(env.VESIVO_RELEASE_TAG, JSON.parse(env.VESIVO_PREDECESSOR));
+  assert.equal(prior.tag, env.VESIVO_PREVIOUS_TAG);
+  console.log(prior.sourceCommit);
+')
 test "$(git rev-parse 'refs/tags/v1.0.0^{commit}')" = "$original"
 test "$(git rev-parse 'refs/tags/v1.1.0^{commit}')" = "$bridge"
+test "$(git rev-parse "refs/tags/$VESIVO_PREVIOUS_TAG^{commit}")" = "$v5"
+git merge-base --is-ancestor "$v5" HEAD
 prior="$PWD/.local/original-release"
-previous="$PWD/.local/previous-release"
+previous="$PWD/.local/transition-release"
+stable="$PWD/.local/previous-release"
 current="$PWD/.local/github-release"
 
 # A local rehearsal can supply these two exact public files offline.
@@ -29,23 +39,27 @@ ef73cdab80b0c9792099f03b258a852385d17cb09c989b7ffbaed3593a16a0db  Vesivo-v1.0.0-
 HASHES
 )
 node --input-type=module -e '
-  import {verifiedTransition} from "./tools/github/release.mjs";
-  await verifiedTransition(".local/previous-release", process.env.VESIVO_RELEASE_UPDATER_PUBLIC_KEY);
+  import {verifiedPredecessor, verifiedTransition} from "./tools/github/release.mjs";
+  const key = process.env.VESIVO_RELEASE_UPDATER_PUBLIC_KEY;
+  const bridge = await verifiedTransition(".local/transition-release", key);
+  await verifiedPredecessor(".local/previous-release", key, bridge, JSON.parse(process.env.VESIVO_PREDECESSOR));
 '
 
 legacy="$PWD/.local/original-verifier"
 transition="$PWD/.local/transition-verifier"
-mkdir "$legacy" "$transition"
+predecessor="$PWD/.local/v5-verifier"
+mkdir "$legacy" "$transition" "$predecessor"
 git archive "$original" src-tauri config test/github/updater-wire.json | tar -xf - -C "$legacy"
 printf '[workspace]\nmembers = ["src-tauri"]\nresolver = "2"\n' > "$legacy/Cargo.toml"
 cp "$legacy/src-tauri/Cargo.lock" "$legacy/Cargo.lock"
 git archive "$bridge" src-tauri config crates Cargo.toml Cargo.lock test/github/updater-wire.json | tar -xf - -C "$transition"
+git archive "$v5" src-tauri config crates Cargo.toml Cargo.lock test/github/updater-wire.json | tar -xf - -C "$predecessor"
 
 verify_pair() {
   local src="$1" from="$2" to="$3" tag="$4"
-  # Both verifier test targets include the development resource manifest at
+  # The verifier test targets include the development resource manifest at
   # compile time. Only the independently signed archives below are installed.
-  cp -R .local/test-v4 "$src/src-tauri/resources"
+  cp -R "$5" "$src/src-tauri/resources"
   mkdir "$src/.local"
   cp -R "$from" "$src/.local/previous-release"
   cp -R "$to" "$src/.local/github-release"
@@ -55,6 +69,7 @@ verify_pair() {
   grep -q 'test result: ok. 1 passed' "$src/verification.log"
   grep -q 'Verified signed bundle swap, interrupted activation, rollback and retry' "$src/verification.log"
 }
-verify_pair "$legacy" "$prior" "$previous" v1.1.0
+verify_pair "$legacy" "$prior" "$previous" v1.1.0 .local/test-v4
 cmp "$previous/latest.json" "$current/latest.json"
-verify_pair "$transition" "$previous" "$current" v1.2.0
+verify_pair "$transition" "$previous" "$current" "$VESIVO_RELEASE_TAG" .local/test-v4
+verify_pair "$predecessor" "$stable" "$current" "$VESIVO_RELEASE_TAG" src-tauri/resources

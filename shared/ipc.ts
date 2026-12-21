@@ -6,7 +6,7 @@ export interface Chat {muted?:boolean;lastMessageAtMs?:number;activity?:{id:stri
 export interface Connection {assetState:'verified'|'blocked';configState:string;oauthState:string;identityState:string;sessionId:string|null;attemptId:string|null;displayName:string|null;accountAlias:string|null;scopeGranted:string[];scopeMissing:string[];refresh:{issued:boolean;expiresAt:string|null;status:string;accessExpiresAt?:string|null;tokenType?:string|null;dpopKeyStatus?:string|null;dpopKeyProvider?:string|null;dpopKeySecurityLevel?:string|null};readReady:boolean;sendAvailable:boolean;reason:string|null;canOpenBrowser:boolean;sharedStorageAccepted:boolean;profile:'vesivo-owned-v1'|'reconnect-required';independentStorageAccepted:boolean}
 export interface ReadGrant {collectionPaused?:boolean;automatic?:boolean;scope?:'global'|'chat';grantId:string;revision:number;accountAlias:string;chatIds:string[];earliestReadSec:number;approvedAtMs:number;expiresAtMs:number|null;maxWindowsPerChat:number|null;maxMessagesPerWindow:number;maxRequestsPerWindow:number;minIntervalMs:number;decision:string;usage:{chatId:string;windowsUsed:number;requestsUsed:number;lastStartedAtMs:number|null}[]}
 export type ModelRoutes = Partial<Record<'reply'|'task'|'review'|'learning',string>>;
-interface ModelBase {models?:ModelRoutes;model:string;fingerprint:string;ready:boolean;hardOutputTokenLimit:boolean;requiresReportedUsage:boolean}
+interface ModelBase {displayNames?:Record<string,string>;models?:ModelRoutes;model:string;fingerprint:string;ready:boolean;hardOutputTokenLimit:boolean;requiresReportedUsage:boolean}
 export interface ApiModelConfig extends ModelBase {protocol:'openai-chat-completions'|'openai-responses'|'chatgpt'|'codex-cli';endpoint:string;keyConfigured:boolean;keyHint:string|null}
 export type ApiCredentialCheckReason = 'timeout'|'stopped'|'item_not_found'|'user_cancelled'|'interaction_not_allowed'|'auth_failed'|'unavailable'|'configuration_changed'|'job_failed';
 /** Local readability only; never carries a credential or proves service authentication. */
@@ -22,7 +22,7 @@ export type IncomingTraffic = {
  activeToday:number; activeWeek:number;
 };
 export interface ClientSnapshot {schemaVersion:2;revision:number;phase:3;autonomousEnabled:boolean;writesEnabled:boolean;runtime:{inbox?:{nextPageToken?:string;lastReadMs:number|null;lastDiscoveryMs:number|null;error:string|null;recentIds:string[]};status:string;paused:boolean;sleeping:boolean;activeReads:number;engine:"rust";cliVersion:string;externalProfile:ExternalProfileStatus};connection:Connection;chats:Chat[];readGrants:ReadGrant[];preferences:{appearance:Appearance;defaultMarker:boolean;automaticUpdates?:boolean};data:{traffic?:IncomingTraffic;messageCount:number;bodyCount:number;operationCount:number;unknownCount:number;taskCount:number;workCount?:number;memoryCount:number;proposalCount?:number};model:ModelConfig|null;agent:AgentSnapshot}
-export interface MessageView {senderName?:string;mentionedMe?:boolean;deleted?:boolean;messageId:string;chatId:string;createTimeMs:number;msgType:string;text?:string;baseline:boolean;source:string;eligibleForReply:boolean;bodyDeleted?:boolean}
+export interface MessageView {senderName?:string;mentionedMe?:boolean;deleted?:boolean;messageId:string;chatId:string;createTimeMs:number;msgType:string;text?:string;richText?:string;canRestore?:boolean;baseline:boolean;source:string;eligibleForReply:boolean;bodyDeleted?:boolean}
 export interface WikiDocumentResolution {documentId:string;sourceUrl:string;sourceType:'wiki';nodeToken:string;title:string}
 export interface MethodMap {
   'update.check': Record<string,never>;
@@ -49,7 +49,7 @@ export interface MethodMap {
   'reading.pause': {grantId:string;paused:boolean};
   'reading.grant': {scope:'chat';chatIds:string[];earliestReadSec:number;expiresAtMs:number;maxWindowsPerChat:number;maxMessagesPerWindow:number;maxRequestsPerWindow:number;minIntervalMs:number};
   'reading.revoke': {grantId:string};
-  'reading.run': {grantId:string;chatId:string};
+  'reading.run': {grantId:string;chatId:string;restoreMessageId?:string};
   'runtime.pause': {paused:boolean};
   'preferences.save': {appearance:Appearance;defaultMarker:boolean;automaticUpdates?:boolean};
   'data.messages': {chatId:string;offset?:number;limit?:number};
@@ -57,7 +57,7 @@ export interface MethodMap {
   'data.deleteBodies': Record<string,never>;
   'data.clearConfiguration': {confirm:'CLEAR_LOCAL_CONFIGURATION'};
   'data.eraseAll': {confirm:'ERASE_ALL_LOCAL_DATA'};
-  'model.save': {protocol:'openai-chat-completions'|'openai-responses';endpoint:string;model:string;apiKey?:string;models?:ModelRoutes};
+  'model.save': {protocol:'openai-responses';endpoint:string;model:string;apiKey?:string;models?:ModelRoutes};
   'model.credential.check': {modelFingerprint:string;confirmLocalAccess:true};
   'model.credential.cancel': {checkRequestId:string};
   'model.list': {endpoint:string;apiKey:string} | {endpoint?:string;modelFingerprint:string;background?:true} | {attemptId:string};
@@ -88,6 +88,7 @@ export interface MethodMap {
   'tasks.control': {taskId:string;action:'pause'|'resume'|'cancel'|'complete'};
   'tasks.get': {taskId:string};
   'tasks.capture': {title?:string;chatId:string;messageId:string};
+  'tasks.handled': {action:'close';chatId:string} | {action:'clear'} | {action:'undo';changeId:string};
   'tasks.inbox': {taskId:string;version:number;action:'answer'|'redraft'|'dismiss'|'save';note:string};
   'tasks.work': {offset?:number;limit?:number};
   'tasks.list': {offset?:number;limit?:number};

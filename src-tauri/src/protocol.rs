@@ -121,6 +121,7 @@ struct Revoke {
 struct ReadRun {
     grant_id: String,
     chat_id: String,
+    restore_message_id: Option<String>,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -633,6 +634,18 @@ fn validate_agent(method: &str, p: &Value) -> NativeResult<()> {
                         .is_some_and(|v| v.starts_with("om_") && valid_id(v)),
             )?;
         }
+        "tasks.handled" => match p["action"].as_str() {
+            Some("close") => {
+                fields(p, &["action", "chatId"])?;
+                ensure(p["chatId"].as_str().is_some_and(chat_id))?;
+            }
+            Some("clear") => fields(p, &["action"])?,
+            Some("undo") => {
+                fields(p, &["action", "changeId"])?;
+                ensure(p["changeId"].as_str().is_some_and(valid_id))?;
+            }
+            _ => return ensure(false),
+        },
         "tasks.inbox" => {
             fields(p, &["taskId", "version", "action", "note"])?;
             ensure(
@@ -912,7 +925,14 @@ pub fn validate_request(r: &ProductRequest) -> NativeResult<()> {
         }
         "reading.run" => {
             let p: ReadRun = decode(&r.params)?;
-            ensure(valid_id(&p.grant_id) && chat_id(&p.chat_id))?;
+            ensure(
+                valid_id(&p.grant_id)
+                    && chat_id(&p.chat_id)
+                    && (r.params.get("restoreMessageId").is_none()
+                        || p.restore_message_id.as_deref().is_some_and(|id| {
+                            id.starts_with("om_") && id.len() > 3 && valid_id(id)
+                        })),
+            )?;
         }
         "runtime.pause" => {
             let p: Pause = decode(&r.params)?;
@@ -952,7 +972,7 @@ pub fn validate_request(r: &ProductRequest) -> NativeResult<()> {
         "model.save" => {
             let p: ModelSave = decode(&r.params)?;
             ensure(
-                (p.protocol == "openai-chat-completions" || p.protocol == "openai-responses")
+                p.protocol == "openai-responses"
                     && crate::model::valid_model(&p.model)
                     && p.models.valid()
                     && !p.model.trim().is_empty()
@@ -1059,6 +1079,15 @@ pub fn validate_request(r: &ProductRequest) -> NativeResult<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn only_responses_can_be_saved_as_api() {
+        let mut params = json!({"protocol":"openai-responses","endpoint":"https://example.invalid/v1","model":"fixture","apiKey":"synthetic"});
+        assert!(validate_request(&request("model.save", params.clone())).is_ok());
+        for protocol in ["openai-chat-completions", "chatgpt", "codex-cli", "unknown"] {
+            params["protocol"] = json!(protocol);
+            assert!(validate_request(&request("model.save", params.clone())).is_err());
+        }
+    }
     #[test]
     fn local_credential_check_requires_exact_consent_binding_and_scoped_cancel() {
         let fingerprint = "a".repeat(64);
@@ -1329,6 +1358,16 @@ mod tests {
             "chats.seen",
             json!({"chatId":"oc_x","activityId":"event-1"})
         ));
+        assert!(valid(
+            "reading.run",
+            json!({"grantId":"g","chatId":"oc_x","restoreMessageId":"om_x"})
+        ));
+        for id in [json!("other"), json!("om_"), json!("om_../x"), Value::Null] {
+            assert!(!valid(
+                "reading.run",
+                json!({"grantId":"g","chatId":"oc_x","restoreMessageId":id})
+            ));
+        }
         let activity = uuid::Uuid::new_v4().to_string();
         assert!(valid(
             "chats.markRead",
@@ -1341,6 +1380,24 @@ mod tests {
             json!({"chatId":"oc_x","activityId":activity,"unreadCount":0}),
         ] {
             assert!(!valid("chats.markRead", params));
+        }
+        assert!(valid(
+            "tasks.handled",
+            json!({"action":"close","chatId":"oc_x"})
+        ));
+        assert!(valid("tasks.handled", json!({"action":"clear"})));
+        assert!(valid(
+            "tasks.handled",
+            json!({"action":"undo","changeId":activity})
+        ));
+        for params in [
+            json!({"action":"close"}),
+            json!({"action":"close","chatId":"x"}),
+            json!({"action":"clear","chatId":"oc_x"}),
+            json!({"action":"undo"}),
+            json!({"action":"delete"}),
+        ] {
+            assert!(!valid("tasks.handled", params));
         }
         assert!(!valid("app.quit", json!({})));
         assert!(valid(

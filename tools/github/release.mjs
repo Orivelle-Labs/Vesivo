@@ -6,6 +6,7 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { isDeepStrictEqual } from "node:util";
 import frozenTransition from './transition-receipt.json' with {type: 'json'};
+import firstV5 from './first-v5-receipt.json' with {type: 'json'};
 const versionPattern =
   /^(0|[1-9][0-9]{0,9})\.(0|[1-9][0-9]{0,9})\.(0|[1-9][0-9]{0,9})$/;
 
@@ -127,11 +128,10 @@ function channelFor(tag) {
   return olderVersion(tag, 'v1.2.0') ? legacyChannel : currentChannel;
 }
 
-// Only this upgrade pair has a pinned predecessor and signed startup checks.
-// Neither old v4 tags nor future versions can reuse this workflow by accident.
+// The first v5 release is the floor for the installed v5 upgrade path.
 export function assertReleaseChannel(tag) {
-  if (tag !== 'v1.2.0')
-    throw Error('Only v1.2.0 with the published v1.1.0 transition is supported');
+  if (!olderVersion(firstV5.tag,tag))
+    throw Error('Expected a stable version newer than the first v5 release');
 }
 
 function checkedCommit(commit) {
@@ -218,18 +218,25 @@ export async function verifiedTransition(directory, publicKey) {
   return bridge;
 }
 
-export function releaseDigest(tag, commit, transition, assets) {
-  const proof = {tag, commit:checkedCommit(commit), transition, assets};
+export async function verifiedPredecessor(directory, publicKey, bridge, predecessor) {
+  const {assets} = await releaseSet(directory,predecessor.tag,publicKey,bridge,true);
+  if (!isDeepStrictEqual(assets,predecessor.assets))
+    throw Error('Published installer assets differ from the verified release receipt');
+}
+
+export function releaseDigest(tag, commit, transition, assets, predecessor) {
+  const proof = {tag, commit:checkedCommit(commit), transition, assets, predecessor};
   return createHash('sha256').update(JSON.stringify(proof)).digest('hex');
 }
 
 // Bind the signing step, native checks and final upload to the same bytes.
 // After assembly the jobs only verify. Missing manifests are never repaired.
-async function checkedRelease(directory, tag, commit, publicKey) {
+async function checkedRelease(directory, tag, commit, publicKey, predecessor) {
   assertReleaseChannel(tag);
-  const bridge = pinnedTransition('.local/previous-release');
+  const bridge = pinnedTransition('.local/transition-release');
   const {assets} = await releaseSet(directory,tag,publicKey,bridge,true);
-  const fingerprint = releaseDigest(tag,commit,bridge.receipt,assets);
+  await verifiedPredecessor('.local/previous-release',publicKey,bridge,predecessor);
+  const fingerprint = releaseDigest(tag,commit,bridge.receipt,assets,predecessor);
   return {assets, bridge, fingerprint};
 }
 
@@ -282,22 +289,29 @@ function download(url, limit, file) {
   ], {maxBuffer:65536, timeout:300000, env:{PATH:process.env.PATH}});
 }
 
-async function fetchTransition(publicKey) {
+async function fetchPinned(directory, receipt) {
+  await mkdir(directory,{mode:0o700});
+  const names = new Set([...Object.values(releaseNames(releaseVersion(receipt.tag))),legacyChannel,channelFor(receipt.tag)]);
+  for (const name of names) {
+    const size = receipt.assets.find(asset=>asset.name===name)?.bytes;
+    if (!Number.isSafeInteger(size) || size<1) throw Error('Invalid release receipt');
+    download('https://github.com/'+repository+'/releases/download/'+receipt.tag+'/'+name,
+      size,path.join(directory,name));
+  }
+}
+
+async function fetchTransition(publicKey, predecessor) {
   const fingerprint = createHash('sha256').update(updaterPublicKey(publicKey)).digest('hex');
   if (fingerprint!==frozenTransition.updaterKeySha256)
     throw Error('The configured updater key differs from the v1.1.0 receipt');
-  const directory = '.local/previous-release';
+  const directory = '.local/transition-release';
   await mkdir('.local',{recursive:true,mode:0o700});
-  await mkdir(directory,{mode:0o700});
-  for (const name of [...Object.values(releaseNames('1.1.0')),legacyChannel]) {
-    const size = frozenTransition.assets.find(asset=>asset.name===name)?.bytes;
-    if (!Number.isSafeInteger(size) || size<1) throw Error('Invalid transition receipt');
-    download('https://github.com/'+repository+'/releases/download/'+transitionTag+'/'+name,
-      size,path.join(directory,name));
-  }
+  await fetchPinned(directory,frozenTransition);
   const bridge = await verifiedTransition(directory,publicKey);
+  await fetchPinned('.local/previous-release',predecessor);
+  await verifiedPredecessor('.local/previous-release',publicKey,bridge,predecessor);
   assertLegacyEndpoint(bridge);
-  console.log('Verified signed v1.1.0 predecessor and public latest.json');
+  console.log('Verified signed',transitionTag,'and',predecessor.tag,'releases and public latest.json');
 }
 
 function assertLegacyEndpoint(bridge) {
@@ -312,16 +326,24 @@ function observeTransition(repo) {
   };
 }
 
-function checkPredecessor(repo, tag, bridge) {
+function checkPinnedRelease(repo, predecessor) {
+  const published = api(repo+'/releases/tags/'+predecessor.tag);
+  if (api(repo+'/commits/'+predecessor.tag).sha !== predecessor.sourceCommit
+      || !matchesPublished(published,predecessor.tag,predecessor.assets))
+    throw Error('Expected the original signed '+predecessor.tag+' release');
+  return published;
+}
+
+function checkPredecessor(repo, tag, bridge, predecessor) {
   const latest = api(repo+'/releases/latest');
   if (latest?.tag_name===tag) throw Error('A published release already exists for this tag.');
   if (!olderVersion(latest.tag_name,tag))
     throw Error('The release tag must be newer than the current stable release.');
   const {transitionCommit,transition} = observeTransition(repo);
-  if (transitionCommit!==bridge.commit || latest.id!==transition.id
-      || !matchesPublished(transition,transitionTag,bridge.receipt.assets)
-      || !matchesPublished(latest,transitionTag,bridge.receipt.assets))
-    throw Error('Expected the original signed v1.1.0 release as Latest');
+  if (transitionCommit!==bridge.commit || !matchesPublished(transition,transitionTag,bridge.receipt.assets))
+    throw Error('Expected the original signed v1.1.0 release');
+  if (latest.id!==checkPinnedRelease(repo,predecessor).id || !matchesPublished(latest,predecessor.tag,predecessor.assets))
+    throw Error('Expected the original signed '+predecessor.tag+' release as Latest');
   assertLegacyEndpoint(bridge);
 }
 
@@ -348,15 +370,15 @@ function assetMatches(remote, local) {
   );
 }
 
-async function publishRelease(directory, tag, commit, publicKey, expectedDigest) {
-  const {assets,bridge,fingerprint} = await checkedRelease(directory,tag,commit,publicKey);
+async function publishRelease(directory, tag, commit, publicKey, expectedDigest, predecessor) {
+  const {assets,bridge,fingerprint} = await checkedRelease(directory,tag,commit,publicKey,predecessor);
   if (fingerprint !== expectedDigest)
     throw Error('Missing or mismatched macOS release evidence');
   const repo = "repos/" + repository;
   if (api(repo + "/commits/" + tag).sha !== commit) {
     throw new Error("The release tag changed after the build.");
   }
-  checkPredecessor(repo,tag,bridge);
+  checkPredecessor(repo,tag,bridge,predecessor);
 
   const releases = gh([
     "api",
@@ -448,7 +470,7 @@ async function publishRelease(directory, tag, commit, publicKey, expectedDigest)
   if (api(repo + "/commits/" + tag).sha !== commit) {
     throw new Error("The release tag changed before publication.");
   }
-  checkPredecessor(repo,tag,bridge);
+  checkPredecessor(repo,tag,bridge,predecessor);
   gh([
     "api",
     "--method",
@@ -461,6 +483,7 @@ async function publishRelease(directory, tag, commit, publicKey, expectedDigest)
   ]);
   const tagged = api(repo + "/releases/tags/" + tag);
   const published = api(repo + "/releases/latest");
+  checkPinnedRelease(repo,predecessor);
   const readChannel = (release,name) => {
     const asset = release.assets.find(a=>a.name===name);
     if (!Number.isSafeInteger(asset?.id) || asset.id <= 0 || asset.size > 65536)
@@ -477,7 +500,7 @@ async function publishRelease(directory, tag, commit, publicKey, expectedDigest)
   if (!download(url,65536).equals(await checkedFile(path.join(directory,currentChannel),65536)))
     throw Error('Public release.json differs from the verified manifest');
   console.log("Published verified release " + tag);
-  console.log(JSON.stringify({...receipt,sourceCommit:commit,transition:bridge.receipt,fingerprint}));
+  console.log(JSON.stringify({...receipt,sourceCommit:commit,transition:bridge.receipt,predecessor,fingerprint}));
 }
 export function sourceCommit(tag, cwd = process.cwd()) {
   releaseVersion(tag);
@@ -492,6 +515,45 @@ export function sourceCommit(tag, cwd = process.cwd()) {
   return sha;
 }
 
+// Freeze the published installer once, before any signing inputs are available.
+// Manual replays of an already published tag use its nearest earlier release.
+function publishedPredecessor(tag, manual) {
+  const repo = 'repos/'+repository;
+  let release = api(repo+'/releases/latest');
+  if (manual && !olderVersion(release.tag_name,tag)) {
+    const tags = gh(['api','--paginate',repo+'/releases?per_page=100','--jq',
+      '.[] | select(.draft == false and .prerelease == false) | .tag_name']).trim().split('\n');
+    const earlier = tags.filter(t=>t.startsWith('v') && versionPattern.test(t.slice(1)) && olderVersion(t,tag));
+    if (!earlier.length) throw Error('Missing earlier stable release');
+    const latest = earlier.reduce((a,b)=>olderVersion(a,b)?b:a);
+    release = api(repo+'/releases/tags/'+latest);
+  }
+  const prior = release.tag_name;
+  const assets = release.assets.map(a=>({name:a.name,bytes:a.size,sha256:a.digest?.slice(7)}))
+    .sort((a,b)=>a.name<b.name?-1:a.name>b.name?1:0);
+  if (!matchesPublished(release,prior,assets)) throw Error('Expected an intact published release');
+  const receipt = {tag:prior,sourceCommit:sourceCommit(prior),assets};
+  if (checkPinnedRelease(repo,receipt).id!==release.id) throw Error('Published release changed');
+  return receipt;
+}
+
+export function validatePredecessor(tag, receipt) {
+  assertReleaseChannel(tag);
+  const prior = receipt.tag;
+  checkedCommit(receipt.sourceCommit);
+  if (olderVersion(prior,firstV5.tag) || !olderVersion(prior,tag))
+    throw Error('Expected a stable v5 predecessor older than the target');
+  const files = releaseNames(releaseVersion(prior));
+  const names = [...Object.values(files),legacyChannel,currentChannel].sort();
+  if (!Array.isArray(receipt.assets) || receipt.assets.length!==names.length ||
+      receipt.assets.some(({name,bytes,sha256},i)=>name!==names[i] ||
+        !Number.isSafeInteger(bytes) || bytes<1 || bytes>512*1024*1024 || !/^[a-f0-9]{64}$/.test(sha256)))
+    throw Error('Invalid predecessor asset set');
+  if (prior===firstV5.tag && !isDeepStrictEqual(receipt,firstV5))
+    throw Error('The first v5 release differs from its frozen receipt');
+  return receipt;
+}
+
 if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === import.meta.url) {
   const [command,tag,dir] = process.argv.slice(2);
   const env = process.env;
@@ -501,22 +563,32 @@ if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === imp
   const commit = sourceCommit(tag);
   if (sourceCommit(transitionTag)!==frozenTransition.sourceCommit)
     throw Error('The v1.1.0 tag no longer matches its frozen receipt');
-  execFileSync('git',['merge-base','--is-ancestor',frozenTransition.sourceCommit,commit]);
+  if (sourceCommit(firstV5.tag)!==firstV5.sourceCommit)
+    throw Error('The first v5 tag no longer matches its frozen receipt');
   if (env.GITHUB_EVENT_NAME==='push') {
     if (env.GITHUB_REF !== 'refs/tags/'+tag || env.GITHUB_SHA!==commit) throw Error('Tag no longer matches push');
   } else if (env.GITHUB_EVENT_NAME !== 'workflow_dispatch' || env.GITHUB_REF!=='refs/heads/main') {
     throw Error('Manual verification must run from main');
   }
+  const predecessor = validatePredecessor(tag,command==='source'
+    ? publishedPredecessor(tag,env.GITHUB_EVENT_NAME==='workflow_dispatch')
+    : JSON.parse(env.VESIVO_PREDECESSOR));
+  if (sourceCommit(predecessor.tag)!==predecessor.sourceCommit)
+    throw Error('The predecessor tag no longer matches the release source');
+  const chain = [frozenTransition.sourceCommit,firstV5.sourceCommit,predecessor.sourceCommit,commit];
+  for (let i=1;i<chain.length;i++)
+    execFileSync('git',['merge-base','--is-ancestor',chain[i-1],chain[i]]);
   if (command==='source') {
-    await writeFile(env.GITHUB_OUTPUT, 'commit='+commit+'\ntag='+tag+'\n', {flag:'a'});
+    const output = 'commit='+commit+'\ntag='+tag+'\npredecessor='+JSON.stringify(predecessor)+'\n';
+    await writeFile(env.GITHUB_OUTPUT, output, {flag:'a'});
   } else if (command==='transition') {
-    await fetchTransition(env.VESIVO_RELEASE_UPDATER_PUBLIC_KEY);
+    await fetchTransition(env.VESIVO_RELEASE_UPDATER_PUBLIC_KEY,predecessor);
   } else if (command==='checked') {
-    const checked = await checkedRelease(dir,tag,commit,env.VESIVO_RELEASE_UPDATER_PUBLIC_KEY);
+    const checked = await checkedRelease(dir,tag,commit,env.VESIVO_RELEASE_UPDATER_PUBLIC_KEY,predecessor);
     if (checked.fingerprint !== env.VESIVO_SIGNED_DIGEST)
       throw Error('Missing signing evidence or release files changed during native verification');
     await writeFile(env.GITHUB_OUTPUT,'digest='+checked.fingerprint+'\n',{flag:'a'});
   } else if (command==='publish' && env.GITHUB_EVENT_NAME==='push' && commit===env.VESIVO_RELEASE_COMMIT) {
-    await publishRelease(dir,tag,commit,env.VESIVO_RELEASE_UPDATER_PUBLIC_KEY,env.VESIVO_RELEASE_DIGEST);
+    await publishRelease(dir,tag,commit,env.VESIVO_RELEASE_UPDATER_PUBLIC_KEY,env.VESIVO_RELEASE_DIGEST,predecessor);
   } else throw Error('Publishing requires a verified stable tag push');
 }

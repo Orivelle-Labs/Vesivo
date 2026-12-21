@@ -20,7 +20,7 @@ const archiveButton = html => html.match(/<button([^>]*)>归档本次本地准�
 function fixture(t, options = {}) {
   const scope = Vue.effectScope(), calls = [];
   const connection = { profile: 'vesivo-owned-v1', independentStorageAccepted: true, configState: 'recovery_required', identityState: 'unverified', oauthState: 'cancelled', attemptId, sessionId: '33333333-3333-4333-8333-333333333333', assetState: 'verified', scopeMissing: [], refresh: {}, ...options.connection };
-  const client = Vue.reactive({ replies:{delivery:'review'}, snapshot: { schemaVersion: 2, revision: 7, connection, model: { protocol: 'openai-chat-completions', ready: true }, localModels: { api: 'synthetic-api-configuration', codex: 'synthetic-codex-configuration' }, localHistory: { used: 7080, frozen: 11200 } }, externalProfileReady: options.externalReady !== false, nativeAvailable: true, connectionOpen: true, busy: false, selectedChats: [], connectionLabel: '尚未连接',
+  const client = Vue.reactive({ replies:{delivery:'review'}, snapshot: { schemaVersion: 2, revision: 7, connection, model: { protocol: 'openai-responses', ready: true }, localModels: { api: 'synthetic-api-configuration', codex: 'synthetic-codex-configuration' }, localHistory: { used: 7080, frozen: 11200 } }, externalProfileReady: options.externalReady !== false, nativeAvailable: true, connectionOpen: true, busy: false, selectedChats: [], connectionLabel: '尚未连接',
     get ownedFeishuProfile() { return this.externalProfileReady && this.snapshot.connection.profile === 'vesivo-owned-v1' && this.snapshot.connection.independentStorageAccepted; },
     isPending: () => false,
     call: async (method, params) => {
@@ -39,6 +39,16 @@ function fixture(t, options = {}) {
   t.after(() => scope.stop());
   return { client, ui, calls, html };
 }
+
+test('authorization details keep expiry and token fields without storage metadata', async t => {
+  const f = fixture(t, { connection: { identityState: 'verified', configState: 'ready', oauthState: 'complete',
+    refresh: { dpopKeyStatus: 'available', tokenType: 'DPoP', dpopKeyProvider: 'software-file', dpopKeySecurityLevel: 'L3' } } });
+  f.ui.panel.value = 'expiry';
+  const html = await f.html();
+  assert.match(html, /授权详情.*当前授权到期.*续期凭据到期.*设备密钥.*available.*令牌类型.*DPoP/s);
+  assert.doesNotMatch(html, /本机存储|software-file|L3/);
+  assert.deepEqual(f.calls, []);
+});
 
 test('archive entry is limited to accepted owned incomplete stopped attempts and never restores a saved or active connection', async t => {
   for (const oauthState of ['cancelled', 'expired', 'declined_by_owner', 'needs_authorization', 'network_error', 'organization_blocked', 'capability_limited', 'security_confirmation_required']) {

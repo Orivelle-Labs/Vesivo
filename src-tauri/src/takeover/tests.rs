@@ -38,6 +38,12 @@ fn complete(data: &Path, v: &str) -> Registration {
 }
 fn legacy(data: &Path) -> String {
     catalog::trial(data).unwrap();
+    rw(data, "native")
+        .execute(
+            "UPDATE active_model SET protocol='openai-chat-completions'",
+            [],
+        )
+        .unwrap();
     let client = rw(data, "client");
     let bound = json!({"platform":"feishu","tenantId":"tenant1","appId":"cli_fixture","userOpenId":"ou_fixture","configInstance":"v1:🫖Ée\u{301}测试"});
     let key = vesivo_core::binding_key(&bound).unwrap();
@@ -484,6 +490,19 @@ fn fail_closed_on_missing_or_forged_databases_locks_and_space() {
 }
 
 #[test]
+fn same_version_upgrades_without_a_model_name_cache() {
+    let dir = scratch();
+    let data = &dir.0;
+    complete(data, BRIDGE);
+    rw(data, "native")
+        .execute_batch("DROP TABLE model_display_names")
+        .unwrap();
+    complete(data, BRIDGE);
+    let db = rw(data, "native");
+    assert!(db.table_exists(None, "model_display_names").unwrap());
+}
+
+#[test]
 fn model_metadata_published_offline_with_existing_key_reference_and_interrupted_jobs() {
     let dir = scratch();
     let data = &dir.0;
@@ -492,7 +511,7 @@ fn model_metadata_published_offline_with_existing_key_reference_and_interrupted_
         INSERT INTO model_config VALUES (1,'https://example.invalid/v1','offline-fixture','key-reference');
         INSERT INTO model_credentials VALUES ('key-reference','current');
         INSERT INTO native_receipts VALUES ('recover-me','model.save','started');
-        DROP TABLE model_routes; DROP TABLE key_protocol; DROP TABLE login_host; PRAGMA user_version=4;
+        DROP TABLE model_routes; DROP TABLE model_display_names; DROP TABLE key_protocol; DROP TABLE login_host; PRAGMA user_version=4;
     ").unwrap();
     let client = rw(data, "client");
     let task = json!({"accountKey":account,"chatId":"oc_test","taskId":"job","status":"running",

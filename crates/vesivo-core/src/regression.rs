@@ -88,8 +88,12 @@ fn every_method_on_empty_storage_matches_js_admission_and_revision() {
         json!(["chatId", "activityId"])
     );
     assert_eq!(
+        fields["fields"]["tasks.handled"],
+        json!(["action", "chatId", "changeId"])
+    );
+    assert_eq!(
         fields["fields"].as_object().unwrap().len(),
-        results.len() + 1
+        results.len() + 2
     );
     let mut failures = vec![];
     for (method, expected) in results {

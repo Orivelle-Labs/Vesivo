@@ -154,8 +154,14 @@ test('workflow signing, artifact and publication scopes remain distinct',()=>{
   assert.doesNotMatch(build.slice(original,launch),/\bif:/);
   const baseline = build.indexOf('node tools/github/release.mjs transition');
   assert(baseline>0 && baseline<build.indexOf('CODESIGN_CERTIFICATE_P12_BASE64'));
-  for (const version of ['1.0.0','1.1.0','1.2.0'])
-    assert(build.slice(launch).includes('Vesivo-v'+version+'-macos-arm64.app.tar.gz'));
+  for (const tag of ['v1.0.0','v1.1.0','$VESIVO_PREVIOUS_TAG','$VESIVO_RELEASE_TAG'])
+    assert(build.slice(launch).includes('Vesivo-'+tag+'-macos-arm64.app.tar.gz'));
+  assert.match(build,/VESIVO_PREVIOUS_TAG: \$\{\{ fromJSON\(needs.source.outputs.predecessor\).tag \}\}/);
+  for(const job of [build,publish])
+    assert.match(job,/VESIVO_PREDECESSOR: \$\{\{ needs.source.outputs.predecessor \}\}/);
+  const originalChecks=readFileSync('tools/transition/verify-original.sh','utf8');
+  assert.match(originalChecks,/verify_pair "\$transition" "\$previous" "\$current" "\$VESIVO_RELEASE_TAG"/);
+  assert.match(originalChecks,/verify_pair "\$predecessor" "\$stable" "\$current" "\$VESIVO_RELEASE_TAG"/);
   const checked = build.indexOf('node tools/github/release.mjs checked');
   assert(launch<checked && checked<build.indexOf('uses: actions/upload-artifact@'));
   assert.match(build,/digest: \$\{\{ steps\.checked\.outputs\.digest \}\}/);
@@ -196,7 +202,7 @@ test('publication resumes only an identical draft and verifies remote hashes bef
   const cwd=scratch(t);
   const assets=join(cwd,'assets');
   mkdirSync(assets);
-  const issue=issuer(),sample=issue('1.2.0'), T=issue('1.1.0');
+  const issue=issuer(),sample=issue('1.2.1'), T=issue('1.1.0'), prior=issue('1.2.0');
   const files=releaseNames(sample.version);
   writeFileSync(join(assets,files.update),sample.body);
   writeFileSync(join(assets,files.signature),sample.signature);
@@ -208,6 +214,9 @@ test('publication resumes only an identical draft and verifies remote hashes bef
   git('commit','--allow-empty','-m','transition');
   git('tag','v1.1.0');
   const previousCommit=git('rev-parse','HEAD');
+  git('commit','--allow-empty','-m','first v5');
+  git('tag','v1.2.0');
+  const priorCommit=git('rev-parse','HEAD');
   git('commit','--allow-empty','-m','stable');
   const commit=git('rev-parse','HEAD');
   git('tag',tag);
@@ -230,6 +239,18 @@ test('publication resumes only an identical draft and verifies remote hashes bef
   const transition={id:10,tag_name:'v1.1.0',draft:false,prerelease:false,
     assets:bridge.receipt.assets.map(a=>({state:'uploaded',name:a.name,size:a.bytes,digest:'sha256:'+a.sha256}))};
   writeFileSync(join(cwd,'previous.json'),JSON.stringify(transition));
+  const v5=join(cwd,'v5');
+  mkdirSync(v5);
+  const priorNames=releaseNames(prior.version);
+  writeFileSync(join(v5,priorNames.update),prior.body);
+  writeFileSync(join(v5,priorNames.signature),prior.signature);
+  writeFileSync(join(v5,priorNames.macos),'v5 dmg fixture');
+  const priorAssets=await assembleRelease(v5,'v1.2.0',prior.publicKey,bridge);
+  const predecessor={tag:'v1.2.0',sourceCommit:priorCommit,assets:priorAssets};
+  writeFileSync(join(cwd,'first-v5-receipt.json'),JSON.stringify(predecessor));
+  const stable={id:11,tag_name:'v1.2.0',draft:false,prerelease:false,
+    assets:priorAssets.map(a=>({state:'uploaded',name:a.name,size:a.bytes,digest:'sha256:'+a.sha256}))};
+  writeFileSync(join(cwd,'v5.json'),JSON.stringify(stable));
   writeFileSync(join(cwd,'curl'),`#!/usr/bin/env node
 import fs from 'node:fs';
 import path from 'node:path';
@@ -238,8 +259,10 @@ if(process.env.GH_TOKEN || !args.includes('--fail') || !args.includes('--max-fil
 const url=args.at(-1), base='https://github.com/Orivelle-Labs/Vesivo/releases/';
 if (url===base+'latest/download/latest.json') {
   process.stdout.write(fs.existsSync('bad-global')?'{}':fs.readFileSync('transition/latest.json'));
-} else if (url===base+'download/v1.2.0/release.json') {
+} else if (url===base+'download/v1.2.1/release.json') {
   process.stdout.write(fs.readFileSync('assets/release.json'));
+} else if (url.startsWith(base+'download/v1.2.0/') && args.includes('--output')) {
+  fs.copyFileSync('v5/'+path.basename(url),args[args.indexOf('--output')+1]);
 } else if (url.startsWith(base+'download/v1.1.0/') && args.includes('--output')) {
   fs.copyFileSync('transition/'+path.basename(url),args[args.indexOf('--output')+1]);
 } else process.exit(3);
@@ -252,21 +275,26 @@ import crypto from 'node:crypto';
 const args=process.argv.slice(2),route=args[1];
 const state=JSON.parse(fs.readFileSync('draft.json'));
 const transition=JSON.parse(fs.readFileSync('previous.json'));
+const stable=JSON.parse(fs.readFileSync('v5.json'));
 const respond=data=>console.log(JSON.stringify(data));
 if (args[0]==='release' && route==='upload') {
   const b=fs.readFileSync(args[3]);
   state.assets.push({id:state.assets.length+1,state:'uploaded',name:path.basename(args[3]),size:b.length,
     digest:(process.env.CORRUPT==='1'?'invalid:':'sha256:')+crypto.createHash('sha256').update(b).digest('hex')});
 } else if (route.endsWith('/commits/v1.1.0')) respond({sha:process.env.PREVIOUS_COMMIT});
+else if (route.endsWith('/commits/v1.2.0')) respond({sha:process.env.V5_COMMIT});
+else if (route.endsWith('/commits/v1.2.1')) respond({sha:process.env.VESIVO_RELEASE_COMMIT});
 else if (route.includes('/commits/')) respond({sha:process.env.GITHUB_SHA});
-else if (route.endsWith('/latest')) respond(state.draft ? transition : state);
+else if (route.endsWith('/latest')) respond(state.draft ? (process.env.STALE ? transition : stable) : state);
 else if (route.endsWith('/releases/tags/v1.1.0')) respond(transition);
+else if (route.endsWith('/releases/tags/v1.2.0')) respond(stable);
 else if (route.includes('/releases/tags/')) respond(state);
 else if (route.includes('/releases/assets/')) {
   const asset=state.assets.find(a=>a.id===Number(route.split('/').at(-1)));
   if(!asset || !['latest.json','release.json'].includes(asset.name) || !args.includes('Accept: application/octet-stream'))process.exit(4);
   process.stdout.write(process.env.BAD_CHANNEL===asset.name?'{}':fs.readFileSync('assets/'+asset.name));
 }
+else if (route==='--paginate' && args.at(-1).includes('select(')) console.log('v1.1.0\\nv1.2.0\\nv1.2.1');
 else if (route==='--paginate'||route.endsWith('/releases/1')) respond(state);
 else if (args[2]==='PATCH' && args.includes('draft=false') && args.includes('make_latest=true')) state.draft=false;
 else process.exit(3);
@@ -277,22 +305,36 @@ fs.writeFileSync('draft.json',JSON.stringify(state));
   for(const [name,target] of [['node',process.execPath],['git','/usr/bin/git']]) symlinkSync(target,join(bin,name));
   const env={GITHUB_ACTIONS:'true',GITHUB_REPOSITORY:'Orivelle-Labs/Vesivo',GITHUB_SHA:commit,GITHUB_EVENT_NAME:'push',
     GITHUB_REF:'refs/tags/'+tag,VESIVO_RELEASE_COMMIT:commit,VESIVO_RELEASE_UPDATER_PUBLIC_KEY:sample.publicKey,
-    GH_TOKEN:'fixture',PREVIOUS_COMMIT:previousCommit,GITHUB_OUTPUT:join(cwd,'output'),
+    GH_TOKEN:'fixture',PREVIOUS_COMMIT:previousCommit,V5_COMMIT:priorCommit,GITHUB_OUTPUT:join(cwd,'output'),
     HOME:cwd,TMPDIR:cwd,DEVELOPER_DIR:process.env.DEVELOPER_DIR,PATH:cwd+':'+bin};
-  const execute=command=>execFileSync(process.execPath,[script,command,tag,assets],{
+  const execute=(command,ref=tag)=>execFileSync(process.execPath,[script,command,ref,assets],{
     cwd,env,encoding:'utf8',stdio:'pipe'
   });
   const publish=()=>execute('publish');
   const state=join(cwd,'draft.json');
   const save=assets=>writeFileSync(state,JSON.stringify({id:1,draft:true,prerelease:false,tag_name:tag,assets}));
   save([]);
-  assert.throws(publish,/previous-release/);
-  env.VESIVO_RELEASE_UPDATER_PUBLIC_KEY=issuer()('1.2.0').publicKey;
+  const source=ref=>{
+    env.GITHUB_OUTPUT=join(cwd,'source');
+    writeFileSync(env.GITHUB_OUTPUT,'');
+    execute('source',ref);
+    const result=JSON.parse(readFileSync(env.GITHUB_OUTPUT,'utf8').match(/^predecessor=(.+)$/m)[1]);
+    env.GITHUB_OUTPUT=join(cwd,'output');
+    return result;
+  };
+  assert.deepEqual(source(tag),predecessor);
+  env.VESIVO_PREDECESSOR=JSON.stringify(predecessor);
+  assert.throws(publish,/transition-release/);
+  env.VESIVO_RELEASE_UPDATER_PUBLIC_KEY=issuer()('1.2.1').publicKey;
   assert.throws(()=>execute('transition'),/configured updater key differs/);
   env.VESIVO_RELEASE_UPDATER_PUBLIC_KEY=sample.publicKey;
   execute('transition');
   assert.throws(()=>execute('checked'),/Missing signing evidence/);
-  env.VESIVO_SIGNED_DIGEST=releaseDigest(tag,commit,bridge.receipt,assembled);
+  env.VESIVO_SIGNED_DIGEST=releaseDigest(tag,commit,bridge.receipt,assembled,predecessor);
+  const priorDmg=join(cwd,'.local/previous-release',priorNames.macos);
+  writeFileSync(priorDmg,'changed');
+  assert.throws(()=>execute('checked'),/assets differ/);
+  writeFileSync(priorDmg,'v5 dmg fixture');
   execute('checked');
   assert.throws(publish,/macOS release evidence/);
   env.VESIVO_RELEASE_DIGEST=readFileSync(env.GITHUB_OUTPUT,'utf8').match(/^digest=([a-f0-9]{64})\n$/)[1];
@@ -306,6 +348,15 @@ fs.writeFileSync('draft.json',JSON.stringify(state));
   env.PREVIOUS_COMMIT=commit;
   assert.throws(publish,/original signed/);
   env.PREVIOUS_COMMIT=previousCommit;
+  env.V5_COMMIT=commit;
+  assert.throws(publish,/original signed v1\.2\.0/);
+  env.V5_COMMIT=priorCommit;
+  env.STALE='1';
+  assert.throws(publish,/v1\.2\.0 release as Latest/);
+  delete env.STALE;
+  writeFileSync(join(cwd,'v5.json'),JSON.stringify({...stable,assets:stable.assets.slice(1)}));
+  assert.throws(publish,/original signed v1\.2\.0/);
+  writeFileSync(join(cwd,'v5.json'),JSON.stringify(stable));
   writeFileSync(join(cwd,'bad-global'),'');
   assert.throws(publish,/Public latest.json/);
   rmSync(join(cwd,'bad-global'));
@@ -328,15 +379,29 @@ fs.writeFileSync('draft.json',JSON.stringify(state));
   const report=publish();
   assert.match(report,/Published verified release/);
   const receipt=JSON.parse(report.trim().split('\n').at(-1));
-  assert.equal(receipt.tag,'v1.2.0');
+  assert.equal(receipt.tag,'v1.2.1');
   assert.equal(receipt.sourceCommit,commit);
   assert.equal(receipt.fingerprint,env.VESIVO_RELEASE_DIGEST);
   assert.deepEqual(receipt.transition,bridge.receipt);
+  assert.deepEqual(receipt.predecessor,predecessor);
   assert.deepEqual(Buffer.from(receipt.transition.latestBase64,'base64'),readFileSync(join(assets,'latest.json')));
   const published=JSON.parse(readFileSync(state));
   assert.equal(published.draft,false);
   assert.equal(published.assets.length,5);
   assert.throws(publish,/published release/);
+  assert.throws(()=>source(tag),/older than the target/);
+  env.GITHUB_EVENT_NAME='workflow_dispatch';
+  env.GITHUB_REF='refs/heads/main';
+  assert.deepEqual(source(tag),predecessor);
+  assert.throws(publish,/requires a verified stable tag push/);
+  // The next release must use the newly published installer without editing the workflow.
+  git('commit','--allow-empty','-m','next patch');
+  git('tag','v1.2.2');
+  git('update-ref','refs/remotes/origin/main','HEAD');
+  env.GITHUB_EVENT_NAME='push';
+  env.GITHUB_REF='refs/tags/v1.2.2';
+  env.GITHUB_SHA=git('rev-parse','HEAD');
+  assert.deepEqual(source('v1.2.2'),{tag,sourceCommit:commit,assets:assembled});
 });
 
 test('v5 rehearsal retains the exact T receipt on both channels and fails closed on drift',async t=>{
@@ -356,9 +421,11 @@ test('v5 rehearsal retains the exact T receipt on both channels and fails closed
   const commit='a'.repeat(40);
   const tag='v1.1.0';
   const {publicKey}=T;
-  assertReleaseChannel('v1.2.0');
-  for(const target of ['v1.0.0','v1.1.0','v1.1.9','v1.2.1','v2.0.0','v1.2.0-rc1'])
-    assert.throws(()=>assertReleaseChannel(target),/Only v1.2.0/);
+  for(const target of ['v1.2.1','v1.2.2','v1.3.0','v2.0.0']) assertReleaseChannel(target);
+  for(const target of ['v1.0.0','v1.1.0','v1.1.9','v1.2.0'])
+    assert.throws(()=>assertReleaseChannel(target),/newer than the first v5/);
+  for(const target of ['v1.2.1-rc1','v1.2.01','v1.2','1.2.1'])
+    assert.throws(()=>assertReleaseChannel(target),/Expected a release tag/);
   await assert.rejects(transitionReceipt(directory,commit,publicKey),/Missing/);
   const tAssets=await assembleRelease(directory,tag,publicKey);
   const manifest=readFileSync(join(directory,'latest.json'));

@@ -1,8 +1,8 @@
-//! Adapt Responses to the same validated message/usage contract as Chat Completions.
 //! Only a completed response is actionable. Streaming deltas never execute tools.
-use crate::agent_model::{ModelRequest, normalize_response};
+use crate::agent_model::{Message, ModelRequest, ToolCall, id, object, validate_usage};
 use crate::protocol::{NativeError, NativeResult};
 use serde_json::{Value, json};
+use std::collections::HashSet;
 const NS: &str = "vesivo";
 fn invalid() -> NativeError {
     NativeError::new("protocol", "Responses 返回不完整，未执行本轮计划。")
@@ -49,12 +49,13 @@ pub(crate) fn wire(r: &ModelRequest, model: &str, plan: bool) -> Value {
     }
     body
 }
-fn normalize(r: &ModelRequest, p: &Value, plan: bool) -> NativeResult<Value> {
+pub(crate) fn normalize(r: &ModelRequest, p: &Value, plan: bool) -> NativeResult<Value> {
     if p["status"] != "completed" || !p["error"].is_null() || !p["incomplete_details"].is_null() {
         return Err(invalid());
     }
     let mut text = String::new();
-    let mut calls = vec![];
+    let mut calls = Vec::new();
+    let mut ids = HashSet::new();
     for item in p["output"].as_array().ok_or_else(invalid)? {
         if item
             .get("status")
@@ -64,49 +65,87 @@ fn normalize(r: &ModelRequest, p: &Value, plan: bool) -> NativeResult<Value> {
         }
         match item["type"].as_str() {
             Some("reasoning") => continue,
-            Some("message") if item["role"] == "assistant" => {
+            Some("message") => {
+                if item["role"] != "assistant" {
+                    return Err(NativeError::new(
+                        "unsupported",
+                        "模型响应角色不符合当前协议。",
+                    ));
+                }
                 for part in item["content"].as_array().ok_or_else(invalid)? {
+                    if part["type"] == "refusal" {
+                        return Err(NativeError::new(
+                            "unsupported",
+                            "模型响应包含拒绝标记，计划未执行。",
+                        ));
+                    }
                     if part["type"] != "output_text" {
                         return Err(invalid());
                     }
                     text.push_str(part["text"].as_str().ok_or_else(invalid)?);
+                    if text.len() > 16384 {
+                        return Err(invalid());
+                    }
                 }
             }
             Some("function_call") => {
-                if !item["namespace"].is_null() && (!plan || item["namespace"] != NS) {
+                let name = item["name"].as_str().ok_or_else(invalid)?;
+                let call_id = item["call_id"].as_str().ok_or_else(invalid)?;
+                if calls.len() >= 8
+                    || (!item["namespace"].is_null() && (!plan || item["namespace"] != NS))
+                    || !r.tools.iter().any(|tool| tool.name == name)
+                    || !id(call_id)
+                    || !ids.insert(call_id)
+                {
                     return Err(invalid());
                 }
-                calls.push(json!({"id":item["call_id"],"type":"function","function":{"name":item["name"],"arguments":item["arguments"]}}));
+                let raw = item["arguments"]
+                    .as_str()
+                    .filter(|s| s.len() <= 8192)
+                    .ok_or_else(invalid)?;
+                let arguments: Value = serde_json::from_str(raw).map_err(|_| invalid())?;
+                if !object(&arguments, 8192) {
+                    return Err(invalid());
+                }
+                calls.push(ToolCall {
+                    id: call_id.to_owned(),
+                    name: name.to_owned(),
+                    arguments,
+                });
             }
             _ => return Err(invalid()),
         }
     }
-    let mut message =
-        json!({"role":"assistant","content":if text.is_empty(){None}else{Some(text)}});
-    let finish = if calls.is_empty() {
-        "stop"
-    } else {
-        message["tool_calls"] = json!(calls);
-        "tool_calls"
-    };
+    if calls.is_empty() && text.trim().is_empty() {
+        return Err(invalid());
+    }
     let mut usage = json!({});
     if !p["usage"].is_null() {
-        if !p["usage"].is_object() {
-            return Err(invalid());
-        }
+        let counts = p["usage"].as_object().ok_or_else(invalid)?;
         for (from, to) in [
-            ("input_tokens", "prompt_tokens"),
-            ("output_tokens", "completion_tokens"),
-            ("total_tokens", "total_tokens"),
+            ("input_tokens", "promptTokens"),
+            ("output_tokens", "completionTokens"),
+            ("total_tokens", "totalTokens"),
         ] {
-            if let Some(value) = p["usage"].get(from) {
-                usage[to] = value.clone();
+            if let Some(value) = counts.get(from) {
+                usage[to] = json!(
+                    value
+                        .as_u64()
+                        .filter(|n| *n <= 1_000_000_000)
+                        .ok_or_else(invalid)?
+                );
             }
         }
     }
-    normalize_response(
-        r,
-        &json!({"choices":[{"finish_reason":finish,"message":message}],"usage":usage}),
+    validate_usage(&usage)?;
+    let message = Message {
+        role: "assistant".into(),
+        content: (!text.is_empty()).then_some(text),
+        tool_calls: calls,
+        tool_call_id: None,
+    };
+    Ok(
+        json!({"callId":r.call_id,"ok":true,"modelFingerprint":r.model_fingerprint,"message":message,"usage":usage}),
     )
 }
 
@@ -130,6 +169,7 @@ pub(crate) async fn read(
     r: &ModelRequest,
     mut response: reqwest::Response,
     plan: bool,
+    deadline_observed: &std::sync::atomic::AtomicBool,
 ) -> NativeResult<Value> {
     let kind = response
         .headers()
@@ -145,11 +185,12 @@ pub(crate) async fn read(
     let mut total = 0;
     let mut buffer = Vec::new();
     let mut data = String::new();
-    while let Some(chunk) = response
-        .chunk()
-        .await
-        .map_err(|_| NativeError::new("network", "模型返回中断。"))?
-    {
+    while let Some(chunk) = response.chunk().await.map_err(|error| {
+        if error.is_timeout() {
+            deadline_observed.store(true, std::sync::atomic::Ordering::SeqCst);
+        }
+        NativeError::new("network", "模型返回中断。")
+    })? {
         total += chunk.len();
         if total > 2 * 1024 * 1024 {
             return Err(invalid());

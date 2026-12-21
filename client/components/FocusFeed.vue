@@ -4,6 +4,7 @@ import type { FocusAction, FocusItem, FocusPage, FocusSource } from '../../share
 import { useClientStore } from '../stores/client';
 import { timeLabel } from '../conversation-history';
 import Modal from './Modal.vue';
+import MessageText from './MessageText.vue';
 import Icon from './Icon.vue';
 
 const props=defineProps<{chatId:string}>();
@@ -118,7 +119,7 @@ const timestamp=(at:number)=>new Date(at).toLocaleString('zh-CN',{month:'numeric
       <div class="focus-sources">
         <p v-if="source.messages.length<source.item.sources.length">部分原文已撤回或删除。</p>
         <article v-for="m in source.messages" :key="m.messageId">
-          <time>{{m.sender}} · {{timestamp(m.createTimeMs)}}</time><p>{{m.text}}{{m.truncated?"…（原文较长，仅展示前 2400 字）":""}}</p>
+          <time>{{m.sender}} · {{timestamp(m.createTimeMs)}}</time><p><MessageText :text="m.text"/>{{m.truncated?"…（原文较长，仅展示前 2400 字）":""}}</p>
         </article>
       </div>
     </Modal>

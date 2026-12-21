@@ -652,7 +652,7 @@ fn quarantine_does_not_follow_confirmed_success_cancel_or_partial_setup_or_revok
     store
         .save(ModelSave {
             models: Default::default(),
-            protocol: "openai-chat-completions".into(),
+            protocol: "openai-responses".into(),
             endpoint: "https://fixture.example/v1".into(),
             model: "api-fixture".into(),
             api_key: Some("memory-only-private-api-key".into()),
@@ -1820,7 +1820,7 @@ fn codex_switch_preserves_inactive_api_secret_and_restart_requires_fresh_inspect
     store.codex = f.runtime.clone();
     let api = |key: Option<&str>| ModelSave {
         models: Default::default(),
-        protocol: "openai-chat-completions".into(),
+        protocol: "openai-responses".into(),
         endpoint: "https://fixture.example/v1".into(),
         model: "api-fixture".into(),
         api_key: key.map(str::to_owned),
@@ -1861,10 +1861,7 @@ fn codex_switch_preserves_inactive_api_secret_and_restart_requires_fresh_inspect
     assert_eq!(reopened.metadata().unwrap()["ready"], false);
     assert_eq!(reopened.metadata().unwrap()["authState"], "needs_check");
     reopened.save(api(None)).unwrap();
-    assert_eq!(
-        reopened.metadata().unwrap()["protocol"],
-        "openai-chat-completions"
-    );
+    assert_eq!(reopened.metadata().unwrap()["protocol"], "openai-responses");
     assert_eq!(reopened.metadata().unwrap()["ready"], true);
     assert_eq!(
         vault.0.lock().unwrap().values().next().unwrap(),

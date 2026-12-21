@@ -48,6 +48,31 @@ test('legacy shared saved state renders as reconnect-required without SDK calls 
   assert.equal(f.client.modelReady, false); assert.deepEqual(f.calls, []);
 });
 
+test('a retired API connection keeps its draft but requires an explicit Responses save',async t=>{
+ const f=fixture(t,{protocol:'openai-chat-completions',model:'base',models:{reply:'fast'},ready:false,
+   endpoint:'https://fixture.invalid/v1',fingerprint:'a'.repeat(64),keyConfigured:true});
+ assert.equal(f.client.modelReady,false);
+ assert.match(await f.html(),/请编辑连接，确认服务支持 Responses 后重新保存/);
+ assert.deepEqual(f.calls,[]);
+ f.ui.editConnection();
+ assert.equal(f.ui.endpoint.value,'https://fixture.invalid/v1');
+ assert.equal(f.ui.allowSave.value,false);
+ await f.ui.refreshModels();
+ assert.deepEqual(f.calls,[{method:'model.list',params:{endpoint:'https://fixture.invalid/v1',modelFingerprint:'a'.repeat(64)}}]);
+ await f.ui.saveApi();
+ assert.deepEqual(f.calls.at(-1),{method:'model.save',params:{protocol:'openai-responses',endpoint:'https://fixture.invalid/v1',model:'base',models:{reply:'fast'}}});
+});
+
+test('a retained legacy item is reported separately from deleting the current model', async t=>{
+  const f=fixture(t,{protocol:'openai-responses',model:'base',endpoint:'https://fixture.invalid/v1',keyConfigured:true,ready:true,fingerprint:'a'.repeat(64)});
+  const notices=[];
+  f.client.notify=value=>notices.push(value);
+  f.client.call=async method=>{assert.equal(method,'model.delete');return {legacyKeyRetained:true,snapshot:{model:null}}};
+  f.ui.openDialog('delete');
+  await f.ui.confirmDialog();
+  assert.deepEqual(notices,['模型配置已删除，旧钥匙串条目未能清理。']);
+});
+
 test('browser login gets its own models and requires explicit save of listed choices', async t=>{
  const f=fixture(t);f.ui.editConnection();f.ui.selectMode('chatgpt');
  assert.deepEqual(f.calls,[]);
@@ -75,7 +100,10 @@ test('API entry stays local until an explicit test, then exposes only listed mod
  assert.doesNotMatch(home,/测试连接|model-key|默认模型|回复起草/);
  f.ui.editConnection();
  const html=await f.html();
- for(const label of ['API Key','ChatGPT','测试连接'])assert.ok(html.includes(label),label);
+ assert.match(home,/使用 API 或 ChatGPT/);
+ assert.doesNotMatch(html,/接口协议|model-protocol|服务地址/);
+ assert.match(html,/for="model-key">API Key</);
+ for(const label of ['API 地址','输入 API Key','ChatGPT','测试连接'])assert.ok(html.includes(label),label);
  assert.doesNotMatch(html,/默认模型|回复起草|任务处理|回复复盘|定期学习|保存连接|刷新/);
  assert.doesNotMatch(html,/CLI ·|查找 Codex/);assert.equal(f.calls.length,0);
  f.ui.endpoint.value='https://fixture.invalid/v1';f.ui.apiKey.value='synthetic';
@@ -84,6 +112,8 @@ test('API entry stays local until an explicit test, then exposes only listed mod
  f.ui.setModel('name','base');await f.ui.saveApi();assert.equal(f.calls.length,0);
  await f.ui.refreshModels();
  const ready=await f.html();
+ assert.match(ready,/<b>API<\/b>/);
+ assert.doesNotMatch(ready,/API Key|Responses|Chat Completions/);
  for(const label of ['测试通过','默认模型','回复起草','任务处理','回复复盘','定期学习'])assert.ok(ready.includes(label),label);
  assert.deepEqual(f.calls,[{method:'model.list',params:{endpoint:'https://fixture.invalid/v1',apiKey:'synthetic'}}]);
  f.ui.setModel('name','base');f.ui.routes.value={reply:'fast',task:'deep',review:'',learning:'long'};
@@ -103,7 +133,7 @@ test('API test rejects failed, unsupported and empty catalogs, and edits invalid
   assert.doesNotMatch(await f.html(),/默认模型|保存连接|测试通过/);
  }
  f.client.call=success;
- for (const change of [()=>{f.ui.apiKey.value='next'},()=>{f.ui.protocol.value='openai-chat-completions'},()=>{f.ui.selectMode('chatgpt')}]){
+ for (const change of [()=>{f.ui.apiKey.value='next'},()=>{f.ui.endpoint.value='https://fixture.invalid/v1/responses'},()=>{f.ui.selectMode('chatgpt')}]){
   await f.ui.refreshModels();f.ui.setModel('name','base');assert.equal(f.ui.allowSave.value,true);
   change();assert.equal(f.ui.showModels.value,false);assert.equal(f.ui.allowSave.value,false);
  }
@@ -123,10 +153,13 @@ test('a service switch discards the key, route choices and any late listing', as
 });
 
 test('restored API models are visible without a request and cancel rejects a late test of another service',async t=>{
-  const f=fixture(t,{protocol:'openai-responses',model:'base',models:{learning:'long'},ready:true,
+  const f=fixture(t,{protocol:'openai-responses',model:'base',models:{learning:'long'},displayNames:{base:'常用模型',long:'学习模型'},ready:true,
     endpoint:'https://api.invalid/v1',fingerprint:'a'.repeat(64),keyConfigured:true});
   assert.match(await f.html(),/已配置.*编辑连接.*默认模型.*定期学习/s);
   assert.deepEqual(f.calls,[]);
+  assert.equal(f.ui.picker(f.ui.fields[0],true).displayLabel,'常用模型');
+  assert.equal(f.ui.picker(f.ui.fields[4],true).displayLabel,'学习模型');
+  assert.equal(f.ui.allowSave.value,false);
   f.ui.openedModel();
   await Vue.nextTick();
   assert.deepEqual(f.calls,[{method:'model.list',params:{endpoint:'https://api.invalid/v1',modelFingerprint:'a'.repeat(64)}}]);

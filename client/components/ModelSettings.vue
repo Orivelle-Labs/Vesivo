@@ -8,7 +8,7 @@ import Icon from './Icon.vue';
 import { useClientStore } from '../stores/client';
 import { dateLabel } from '../agent';
 import { createModelLoginFlow } from '../model-login';
-import { apiAddress, apiModelDraftIdentity, createModelDraftGuard, decodeCatalog, modelDraftIdentity, modelMode, modelStatusLabel, type ModelMode, type ModelOption } from '../model-state';
+import { apiAddress, apiModelDraftIdentity, createModelDraftGuard, decodeCatalog, modelName, savedModelName, modelDraftIdentity, modelMode, modelStatusLabel, type ModelMode, type ModelOption } from '../model-state';
 
 const client = useClientStore();
 const saved = computed(() => client.snapshot?.model ?? null);
@@ -19,13 +19,8 @@ const editing = ref(false);
 const saveError = ref('');
 const connectionTitle = computed(() => saved.value ? '编辑连接' : '连接模型');
 const legacy = computed(() => saved.value?.protocol === 'codex-app-server' || saved.value?.protocol === 'codex-cli');
-const protocols = [
-  { value: 'openai-responses', label: 'Responses' }, { value: 'openai-chat-completions', label: 'Chat Completions' },
-] as const;
-const protocolLabel = (value: string) => protocols.find(p => p.value === value)?.label;
 const addressLabel = (address: string) => address.replace(/^https:\/\//, '');
-const modes = [{key:'api',label:'API Key'},{key:'chatgpt',label:'ChatGPT'}] as const;
-const protocol = ref<'openai-responses'|'openai-chat-completions'>('openai-responses');
+const modes = [{key:'api',label:'API'},{key:'chatgpt',label:'ChatGPT'}] as const;
 const fields = [
   {key:'name',label:'默认模型',icon:'model'}, {key:'reply',label:'回复起草',icon:'reply'},
   {key:'task',label:'任务处理',icon:'tasks'}, {key:'review',label:'回复复盘',icon:'repeat'},
@@ -43,17 +38,17 @@ const testDescription = '向默认模型发送一次固定测试文本，不附�
 const credentialPending = ref(false), credentialStopping = ref(false), credentialStopRequested = ref(false);
 const credentialMessage = ref<string | null>(null);
 let credentialGeneration = 0, credentialClosed = false, credentialRequestId: string | null = null;
-const credentialAvailable = computed(() => mode.value !== 'chatgpt' && client.nativeAvailable && apiConfig.value?.keyConfigured === true
+const credentialAvailable = computed(() => mode.value !== 'chatgpt' && client.nativeAvailable && apiConfig.value?.protocol === 'openai-responses' && apiConfig.value.keyConfigured === true
   && /^[a-f0-9]{64}$/.test(apiConfig.value.fingerprint));
 const credentialUnconfirmed = '未确认密钥可读。未发送模型请求。';
 const credentialReasons: Record<ApiCredentialCheckReason, string> = {
   timeout: '密钥读取超时。未发送模型请求。',
   stopped: '已停止等待，系统可能仍在读取。未发送模型请求。',
-  item_not_found: '未找到密钥，请检查模型设置。未发送模型请求。',
+  item_not_found: '未找到密钥，请重新输入 API Key 并保存。未发送模型请求。',
   user_cancelled: '已取消密钥访问。未发送模型请求。',
   interaction_not_allowed: '系统不允许访问密钥。未发送模型请求。',
   auth_failed: '系统授权失败。未发送模型请求。',
-  unavailable: credentialUnconfirmed,
+  unavailable: '无法读取本机密钥，请重新输入 API Key 并保存。未发送模型请求。',
   configuration_changed: '模型配置已更改，请重新检查密钥。未发送模型请求。',
   job_failed: credentialUnconfirmed,
 };
@@ -137,7 +132,7 @@ const source = computed<MethodMap['model.list']|null>(() => {
   return reuse.value ? {endpoint:base.value,modelFingerprint:apiConfig.value!.fingerprint} : null;
 });
 const usingSavedApi = computed(() => mode.value === 'api' && reuse.value && !apiKey.value.trim()
-  && protocol.value === apiConfig.value?.protocol);
+  && apiConfig.value?.protocol === 'openai-responses');
 const showModels = computed(() => catalog.value.length > 0 && (mode.value === 'api' || !!catalogId.value));
 const needsSelection = computed(() => showModels.value && [apiModel.value, ...Object.values(selectedModels.value)]
   .some(id => !!id && !catalog.value.some(m => m.id === id)));
@@ -145,9 +140,17 @@ const allowSave = computed(() => {
   if (!client.nativeAvailable || savingModel.value || loading.value || !source.value || !apiModel.value.trim() || loginBlocked.value || loginWaiting.value) return false;
   return showModels.value && !catalogError.value && !needsSelection.value;
 });
-const options = computed(() => catalog.value.map(m=>({
-  value:m.id,label:m.name,detail:m.id!==m.name?m.id:undefined,
-})));
+const lastOptions = shallowRef<{value:string;label:string}[]>([]);
+const options = computed(() => {
+  const names = new Map<string,number>();
+  return catalog.value.map(({id,name})=>{
+    const cached = source.value && 'modelFingerprint' in source.value ? saved.value?.displayNames?.[id] : undefined;
+    const label = modelName(id, name === id ? cached : name);
+    const count = (names.get(label) ?? 0) + 1;
+    names.set(label,count);
+    return {value:id,label:count>1 ? label+'（'+count+'）' : label};
+  });
+});
 const overrideOptions = computed(()=>[{value:'',label:'沿用默认模型'},...options.value]);
 const savedModel = (field: Field) => field === 'name' ? saved.value?.model ?? '' : saved.value?.models?.[field] ?? '';
 const changed = computed(() => !editing.value && fields.some(field => selected(field.key) !== savedModel(field.key)));
@@ -156,6 +159,8 @@ function picker(field: typeof fields[number], home = false) {
   const value = behindDialog ? savedModel(field.key) : selected(field.key);
   return {
     id: (home ? 'saved-' : 'model-') + field.key, label: field.label, modelValue: value,
+    displayLabel: behindDialog ? savedModelName(saved.value,value)
+      : lastOptions.value.find(item=>item.value===value)?.label ?? savedModelName(saved.value,value),
     options: behindDialog || !catalog.value.length
       ? (field.key !== 'name' && !value ? [{value:'',label:'沿用默认模型'}] : [])
       : field.key === 'name' ? options.value : overrideOptions.value,
@@ -176,6 +181,7 @@ function openedModel() {
 }
 function resetCatalog() {
   listGuard.invalidate();
+  lastOptions.value=[];
   catalog.value=[]; catalogId.value=''; loading.value=false; catalogError.value=''; saveError.value='';
 }
 async function refreshModels() {
@@ -183,7 +189,9 @@ async function refreshModels() {
   if (!params || !client.nativeAvailable || loading.value || savingModel.value) return;
   const plan = mode.value === 'chatgpt';
   if (usingSavedApi.value && !editing.value) client.rememberApiCatalog(null);
+  const previousOptions = options.value.length ? options.value : lastOptions.value;
   resetCatalog();
+  lastOptions.value = previousOptions;
   const generation = listGuard.begin(), current = () => listGuard.accepts(generation);
   loading.value = true;
   try {
@@ -212,10 +220,8 @@ watch(endpoint,(value,previous) => {
   if (previous.trim() && apiAddress(previous)!==apiAddress(value)) {
     apiKey.value=''; apiModel.value=''; routes.value={};
   }
-  if (value.trim().endsWith('/chat/completions')) protocol.value='openai-chat-completions';
-  if (value.trim().endsWith('/responses')) protocol.value='openai-responses';
 }, {flush:'sync'});
-watch([apiKey,protocol],resetCatalog,{flush:'sync'});
+watch(apiKey,resetCatalog,{flush:'sync'});
 watch(() => loginAttempt.value?.status,status => {
   if(status==='complete' && editing.value && mode.value==='chatgpt') void refreshModels();
 });
@@ -224,7 +230,6 @@ function loadDraft(next:ModelMode) {
   mode.value=next; apiKey.value=''; dialog.value=null; testConsent.value=false;
   const original=next==='api'?apiConfig.value:planConfig.value;
   endpoint.value=next==='api'?apiConfig.value?.endpoint??'':'';
-  protocol.value=apiConfig.value?.protocol==='openai-chat-completions'?'openai-chat-completions':'openai-responses';
   apiModel.value=original?.model??''; routes.value={...original?.models};
   if (!editing.value && usingSavedApi.value && client.apiCatalog) catalog.value=client.apiCatalog.models;
 }
@@ -272,10 +277,10 @@ async function startLogin(newAccount=false) {
 async function saveApi() {
   if(!allowSave.value||client.busy) return;
   resetCredentialCheck();
-  const tested = mode.value === 'api' ? { endpoint:base.value, protocol:protocol.value, models:catalog.value,
+  const tested = mode.value === 'api' ? { endpoint:base.value, models:catalog.value,
     model:apiModel.value.trim(), alias:client.snapshot?.connection.accountAlias } : null;
   const result=mode.value==='api'
-    ? await client.call('model.save',{protocol:protocol.value, models:selectedModels.value, endpoint:base.value,model:apiModel.value.trim(),...(apiKey.value.trim()?{apiKey:apiKey.value.trim()}:{})})
+    ? await client.call('model.save',{protocol:'openai-responses', models:selectedModels.value, endpoint:base.value,model:apiModel.value.trim(),...(apiKey.value.trim()?{apiKey:apiKey.value.trim()}:{})})
     : await client.call('model.saveChatGPT',{catalogId:catalogId.value,models:selectedModels.value,model:apiModel.value});
   if (credentialClosed) return;
   if (!result) {
@@ -284,7 +289,7 @@ async function saveApi() {
   }
   leaveEditor();
   if (tested && tested.alias === client.snapshot?.connection.accountAlias
-      && tested.endpoint === apiConfig.value?.endpoint && tested.protocol === apiConfig.value.protocol
+      && tested.endpoint === apiConfig.value?.endpoint
       && tested.model === apiConfig.value.model && usingSavedApi.value) {
     client.rememberApiCatalog(tested.models);
     catalog.value=tested.models;
@@ -305,7 +310,12 @@ async function confirmDialog() {
     resetCredentialCheck();
     await login.reset(); if (login.blocked.value) return;
     const result = await client.call('model.delete', {});
-    if (result) { guard.invalidate(); apiKey.value = ''; endpoint.value = ''; apiModel.value = ''; resetCatalog(); dialog.value = null; client.notify('已删除模型配置和本机凭据。'); await client.refresh(); }
+    if (result) {
+      guard.invalidate(); apiKey.value = ''; endpoint.value = ''; apiModel.value = ''; resetCatalog(); dialog.value = null;
+      const retained = typeof result === 'object' && 'legacyKeyRetained' in result && result.legacyKeyRetained === true;
+      client.notify(retained ? '模型配置已删除，旧钥匙串条目未能清理。' : '已删除模型配置和本机凭据。');
+      await client.refresh();
+    }
   }
 }
 </script>
@@ -321,9 +331,10 @@ async function confirmDialog() {
           <small v-else-if="saved">{{ modelStatusLabel(saved) }}</small>
         </div>
         <p v-if="legacy">旧接入已停用，请重新配置。</p>
-        <p v-else-if="apiConfig">API Key<i class="sep"/><span :title="apiConfig.endpoint">{{ addressLabel(apiConfig.endpoint) }}</span><i class="sep"/>{{ protocolLabel(apiConfig.protocol) }}</p>
+        <p v-else-if="apiConfig?.protocol==='openai-chat-completions'">请编辑连接，确认服务支持 Responses 后重新保存。</p>
+        <p v-else-if="apiConfig">API<i class="sep"/><span :title="apiConfig.endpoint">{{ addressLabel(apiConfig.endpoint) }}</span></p>
         <p v-else-if="planConfig">ChatGPT<i class="sep"/>浏览器授权</p>
-        <p v-else>使用 API Key 或 ChatGPT 连接模型。</p>
+        <p v-else>使用 API 或 ChatGPT 连接模型。</p>
       </div>
       <div class="push"/>
       <div class="btns">
@@ -391,8 +402,8 @@ async function confirmDialog() {
       <div class="inside">
         <div v-if="showModels" class="assign">
           <div class="summary">
-            <b>{{ mode==='api' ? 'API Key' : 'ChatGPT' }}</b>
-            <span>{{ mode==='api' ? addressLabel(base)+' · '+protocolLabel(protocol) : 'ChatGPT 账号已授权' }}</span>
+            <b>{{ mode==='api' ? 'API' : 'ChatGPT' }}</b>
+            <span>{{ mode==='api' ? addressLabel(base) : 'ChatGPT 账号已授权' }}</span>
           </div>
           <div class="between">
             <p class="ok" role="status"><Icon name="verified"/>{{ mode==='api' ? '测试通过' : '授权成功' }} · {{ catalog.length }} 个可用模型</p>
@@ -416,15 +427,11 @@ async function confirmDialog() {
           </div>
           <div v-if="mode==='api'" class="inputs">
             <div class="field">
-              <label for="model-endpoint">服务地址</label>
+              <label for="model-endpoint">API 地址</label>
               <div class="input"><Icon name="globe"/>
                 <input id="model-endpoint" v-model="endpoint" type="url" placeholder="https://api.example.com/v1"
                   required spellcheck="false" :disabled="savingModel" @keydown.enter.prevent>
               </div>
-            </div>
-            <div class="field">
-              <label for="model-protocol">接口协议</label>
-              <ChoiceMenu id="model-protocol" v-model="protocol" label="接口协议" icon="sliders" :disabled="savingModel" :options="protocols"/>
             </div>
             <div class="field">
               <label for="model-key">API Key</label>
@@ -475,7 +482,7 @@ async function confirmDialog() {
       <div class="inside">
         <p>{{ dialog === 'test' ? testDescription : '删除模型配置和本机模型凭据，保留任务与操作记录。' }}</p>
         <template v-if="dialog === 'test'">
-          <div class="summary"><b>{{ saved?.model }}</b><span>{{ apiConfig?.endpoint ?? 'ChatGPT' }}</span></div>
+          <div class="summary"><b>{{ savedModelName(saved) }}</b><span>{{ apiConfig?.endpoint ?? 'ChatGPT' }}</span></div>
           <label class="agree"><input v-model="testConsent" type="checkbox">{{ planConfig ? '同意测试一次，可能消耗套餐额度。' : '同意测试一次，并承担可能产生的 API 费用。' }}</label>
         </template>
       </div>

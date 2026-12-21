@@ -16,6 +16,11 @@ export function unreadCount(chat: Chat) {
   return chat.activity.unreadCount ?? 0;
 }
 
+export function hasNewActivity(chat: Chat) {
+  if (chat.muted || !chat.activity) return false;
+  return chat.activity.kind === 'discovered' ? chat.activity.unreadCount === undefined : unreadCount(chat) > 0;
+}
+
 function handledReason(task: ConversationTask) {
   if (task.reason) return task.reason;
   if (task.pauseSource === 'takeover') return '已接管';
@@ -34,7 +39,8 @@ export function handledTurn(task: ConversationTask): ConversationTask | undefine
   if (!conversationTask(task) || !(['completed', 'cancelled'].includes(task.status)
       || task.status === 'paused' && ['reply_declined', 'takeover'].includes(task.pauseSource ?? ''))) return;
   const {taskId,chatId,businessKey,source,updatedAtMs,informationVersion,status,incoming} = task;
-  return {taskId,chatId,businessKey,source,updatedAtMs,informationVersion,status,incoming,reason:handledReason(task)};
+  return {taskId,chatId,businessKey,source,updatedAtMs,informationVersion,status,incoming,
+    ...(task.handledClosed ? {handledClosed:task.handledClosed} : {}),reason:handledReason(task)};
 }
 
 // Only completed turns collapse. Every outstanding approval keeps its own
@@ -48,6 +54,8 @@ export function handledConversations(tasks: ConversationTask[]) {
   }
   const rows: ConversationItem[] = [];
   for (const [chatId, records] of byChat) {
+    // A new turn brings the chat back with all its earlier records.
+    if (records.every(t=>t.handledClosed)) continue;
     records.sort((a,b) => b.updatedAtMs - a.updatedAtMs);
     const task = records[0];
     rows.push({
@@ -103,17 +111,23 @@ export function conversationQueue(tasks: ConversationTask[], pending: AgentAppro
   return { replies, decisions, done: handledConversations(finished), count: replies.length + decisions.length };
 }
 
-export function activityGroups(chats: Chat[], recent: Chat[], search: boolean): ConversationGroup[] {
-  const visible = chats.filter(c => !c.muted);
-  const fallback = !search && !visible.length;
-  const ranks = new Map(recent.map((chat, i) => [chat.chatId, i]));
-  const rank = (id: string) => ranks.get(id) ?? recent.length;
-  // Never show the time a directory entry was discovered as a message time.
-  const rows = (fallback ? recent.filter(c => !c.muted) : visible).map(c => ({
+export function activityRow(c: Chat): ConversationItem {
+  return {
     key: 'chat/' + c.chatId, chatId: c.chatId, unread: unreadCount(c),
     time: c.lastMessageAtMs ?? (c.activity?.kind === 'message' ? c.activity.atMs : 0),
     senderName: c.activity?.senderName, mentionedMe: c.activity?.mentionedMe,
-    summary: c.activity?.preview || (c.activity?.kind === 'message' ? '新消息' : c.activity ? '新发现' : c.paused ? '已暂停' : ''),
-  })).sort((a,b) => b.time - a.time || rank(a.chatId) - rank(b.chatId));
+    summary: c.activity?.preview || (c.activity?.kind === 'message' ? '消息' : c.activity ? '新发现' : c.paused ? '已暂停' : ''),
+  };
+}
+
+export function activityGroups(chats: Chat[], recent: Chat[], search: boolean): ConversationGroup[] {
+  // Only preview the directory before the first activity. An empty unread
+  // list must not bring the last acknowledged conversation back.
+  const fallback = !search && !chats.some(c => !c.muted && c.activity);
+  const visible = fallback ? recent.filter(c => !c.muted && !c.activity)
+    : chats.filter(c => search ? !c.muted : hasNewActivity(c));
+  const ranks = new Map(recent.map((chat, i) => [chat.chatId, i]));
+  const rank = (id: string) => ranks.get(id) ?? recent.length;
+  const rows = visible.map(activityRow).sort((a,b) => b.time - a.time || rank(a.chatId) - rank(b.chatId));
   return [{ title: fallback ? '最近活跃' : '', rows: fallback ? rows.slice(0, 10) : rows }];
 }

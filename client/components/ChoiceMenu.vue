@@ -9,6 +9,7 @@ const props = defineProps<{
   options: ReadonlyArray<{ value:T; label:string; detail?:string }>;
   disabled?: boolean;
   placeholder?: string;
+  displayLabel?: string;
   search?: string;
   loading?: boolean;
   icon?: 'model' | 'messages' | 'send' | 'sliders';
@@ -36,9 +37,10 @@ function place() {
   const below = window.innerHeight-b.bottom-17, above = b.top-17;
   const inset = props.search ? 56 : 12;
   const rows = Math.max(1,Math.min(props.options.length,props.search?6:7));
-  const up = below < rows*35+inset && above>below;
+  const desired = props.loading ? 76 : props.options.length ? inset+rows*35 : inset+60;
+  const up = below < desired && above>below;
   const room = up ? above : below;
-  const height = Math.min(room,inset+35*Math.min(rows,Math.floor((room-inset)/35)));
+  const height = Math.min(room, desired);
   const width = Math.min(innerWidth-24,Math.max(b.width,props.search ? 260 : 142));
   Object.assign(popup.style, {
     width:width+'px', maxHeight:height+'px',
@@ -103,6 +105,9 @@ function keys(e:KeyboardEvent){
   const n=matches.value.length;
   if(n){pointer.value=(pointer.value+(e.key==='ArrowDown'?1:n-1))%n;void nextTick(reveal);}
 }
+watch(()=>props.loading, loading=>{
+  if(opened.value&&!loading) searchBox.value?.focus({preventScroll:true});
+},{flush:'post'});
 watch(query,reset,{flush:'post'});
 watch([()=>props.loading,()=>props.options.length,()=>props.modelValue],()=>{if(opened.value)reset();},{flush:'post'});
 watch(()=>props.disabled,value=>{if(value)close();});
@@ -113,13 +118,14 @@ onBeforeUnmount(()=>close());
     <button ref="trigger" :id="id" type="button" class="choose" role="combobox" :aria-label="label"
       :aria-expanded="opened" aria-haspopup="listbox" :aria-controls="opened?listId:undefined"
       :aria-activedescendant="activeId" :disabled="disabled" @click="opened?close(true):open()">
-      <Icon v-if="icon" :name="icon==='model' && modelValue==='' && selected ? 'follow' : icon"/><span :class="{muted:!selected&&!modelValue}">{{selected || modelValue || placeholder}}</span><Icon name="down"/>
+      <Icon v-if="icon" :name="icon==='model' && modelValue==='' && selected ? 'follow' : icon"/><span :class="{muted:!selected&&!modelValue}">{{selected || displayLabel || (icon==='model' ? placeholder : modelValue || placeholder)}}</span><Icon name="down"/>
     </button>
     <div v-if="opened" ref="panel" popover="manual" class="vs-choice-popup">
-      <div v-if="search" class="finder"><Icon name="search"/><input ref="searchBox" v-model="query" :placeholder="search" :aria-label="search"
+      <div v-if="search&&!loading" class="finder"><Icon name="search"/><input ref="searchBox" v-model="query" :placeholder="search" :aria-label="search"
         autocomplete="off" :aria-controls="listId" :aria-activedescendant="activeId"/></div>
       <div :id="listId" class="choices" role="listbox" :aria-label="label">
-        <div v-if="loading||!matches.length" class="none">{{loading?'获取中…':'没有匹配结果'}}</div>
+        <div v-if="loading" class="wait" role="status"><Icon name="refresh"/>正在获取模型…</div>
+        <div v-else-if="!matches.length" class="none">没有匹配结果</div>
         <template v-else>
           <button v-for="(option,index) in matches" :id="listId+'-'+index" :key="option.value" type="button" role="option" tabindex="-1"
             :aria-selected="modelValue===option.value" :class="{highlight:pointer===index}" :title="option.detail || option.label"

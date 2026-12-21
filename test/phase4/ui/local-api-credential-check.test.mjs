@@ -24,7 +24,7 @@ const fingerprint = 'a'.repeat(64), replacementFingerprint = 'b'.repeat(64), sec
 const unconfirmed = '未确认密钥可读。未发送模型请求。';
 const text = target => target.text + target.children.map(text).join('');
 const descendants = target => [target, ...target.children.flatMap(descendants)];
-const api = () => ({ protocol: 'openai-chat-completions', endpoint: 'https://model.invalid/v1', model: 'fixture-model', fingerprint,
+const api = () => ({ protocol: 'openai-responses', endpoint: 'https://model.invalid/v1', model: 'fixture-model', fingerprint,
   keyConfigured: true, keyHint: '••••', ready: true, hardOutputTokenLimit: true, requiresReportedUsage: true });
 function node(kind, value = '') {
   const listeners = new Map();

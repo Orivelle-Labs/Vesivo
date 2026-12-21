@@ -9,6 +9,7 @@ use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsE
 mod accounts;
 mod chats;
 mod data;
+mod display;
 mod grants;
 mod monitor;
 mod poll;
@@ -16,6 +17,7 @@ mod send;
 mod store;
 
 pub use accounts::reconcile_account_set;
+pub(crate) use display::resolve as display_mentions;
 pub(crate) use grants::{continuous_inbox, has_read_window, read_deadline};
 use monitor::Monitor;
 use store::Store;
@@ -65,7 +67,9 @@ impl Service {
             "reading.pause" => self.pause_inbox(p)?,
             "reading.grant" => self.create_grant(p)?,
             "reading.revoke" => self.revoke_grant(p)?,
-            "reading.run" => self.read_window(s(&p["grantId"]), s(&p["chatId"]))?,
+            "reading.run" => {
+                self.run_window(s(&p["grantId"]), s(&p["chatId"]), p.get("restoreMessageId"))?
+            }
             "data.messages" => return self.message_page(p),
             "data.operations" => return self.operation_page(p),
             "data.deleteBodies" => self.cleanup_data(false, false)?,

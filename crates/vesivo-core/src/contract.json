@@ -69,7 +69,8 @@
     ],
     "reading.run": [
       "grantId",
-      "chatId"
+      "chatId",
+      "restoreMessageId"
     ],
     "runtime.pause": [
       "paused"
@@ -189,6 +190,11 @@
       "chatId",
       "messageId",
       "title"
+    ],
+    "tasks.handled": [
+      "action",
+      "chatId",
+      "changeId"
     ],
     "tasks.inbox": [
       "taskId",

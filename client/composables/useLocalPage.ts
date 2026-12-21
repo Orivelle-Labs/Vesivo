@@ -12,18 +12,40 @@ export function useLocalPage<T>(method: 'tasks.work' | 'tasks.list' | 'memory.li
     if (nextOffset !== offset.value) { items.value = []; loaded.value = false; }
     offset.value = nextOffset; loading.value = true;
     try {
-      const result = await client.call(method, { offset: nextOffset, limit, ...(section ? {section} : {}) });
-      if (stopped || current !== generation || alias !== client.snapshot?.connection.accountAlias) return;
-      if (result && typeof result === 'object' && key in result && 'total' in result) {
-        const page = result as Record<string, unknown>;
-        if (Array.isArray(page[key]) && typeof page.total === 'number') { items.value = page[key] as T[]; total.value = page.total; loaded.value = true; }
+      // Memory is grouped and searched across pages. Only publish a complete
+      // set for the current revision, so a later category cannot lose its badge.
+      const combined: T[] = [];
+      if (method==='memory.list') {
+        // The snapshot already includes the newest confirmed records in
+        // memory.list order. Only fetch any missing tail and pending items.
+        const expected=client.snapshot.data[count];
+        if (!section && nextOffset===0) combined.push(...(client.snapshot.agent.memories ?? []) as T[]);
+        if (combined.length===expected) {
+          items.value=combined; total.value=expected; loaded.value=true;
+          return;
+        }
+      }
+      for (;;) {
+        const result = await client.call(method, { offset: nextOffset+combined.length, limit, ...(section ? {section} : {}) });
+        if (stopped || current !== generation || alias !== client.snapshot?.connection.accountAlias) return;
+        const page = result as Record<string,unknown> | undefined;
+        if (!page || !Array.isArray(page[key]) || typeof page.total !== 'number') {
+          loaded.value=false;
+          return;
+        }
+        combined.push(...page[key] as T[]);
+        if (method!=='memory.list' || combined.length>=page.total) {
+          items.value=combined; total.value=page.total; loaded.value=true;
+          return;
+        }
+        if (!page[key].length) { loaded.value=false; return; }
       }
     } finally { if (current === generation) loading.value = false; }
   }
   watch([() => client.snapshot?.connection.accountAlias, () => client.snapshot?.revision, () => client.snapshot?.data.bodyCount, () => client.snapshot?.data[count]], (current, previous) => {
     const changedAccount = current[0] !== previous?.[0];
     const deleted = (typeof current[2] === 'number' && typeof previous?.[2] === 'number' && current[2] < previous[2]) || (typeof current[3] === 'number' && typeof previous?.[3] === 'number' && current[3] < previous[3]);
-    if (changedAccount || deleted) { generation++; items.value = []; offset.value = 0; total.value = current[3] ?? 0; loaded.value = false; }
+    if (changedAccount || deleted) { generation++; loading.value=false; items.value = []; offset.value = 0; total.value = current[3] ?? 0; loaded.value = false; }
     if (client.snapshot?.connection.accountAlias) void load();
   }, { immediate: true });
   onBeforeUnmount(() => { stopped = true; generation++; items.value = []; });

@@ -4,7 +4,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { existsSync, lstatSync, readFileSync, readdirSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { dirname, join, resolve, relative, isAbsolute } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { resolveVersion } from '../version.mjs';
+import { isV5Version, resolveVersion } from '../version.mjs';
 import { spawnSync } from 'node:child_process';
 
 export const ROOT = fileURLToPath(new URL('../../', import.meta.url));
@@ -113,7 +113,7 @@ export function validateManifest(manifest, root = ROOT) {
   if (!exact(r, fields) || r.protocolVersion !== schema - 2 || r.bundleIdentifier !== c.bundleIdentifier
       || r.version !== c.version || r.buildNumber !== c.buildNumber || !hex(r.sourceCommit, 40)
       || (rust && (!hex(r.workerSha256, 64) || !/^[1-9]\d*$/.test(r.buildNumber)
-        || !(r.version === '1.2.0' || r.version === '0.0.' + r.buildNumber))))
+        || !(isV5Version(r.version) || r.version === '0.0.' + r.buildNumber))))
     errors.push('Invalid release identity');
   if (selfSigned) {
     try {

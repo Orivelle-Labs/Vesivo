@@ -1,4 +1,4 @@
-/** Deterministic notices from locked installed dependencies; no network or signing. */
+/** Deterministic project and dependency notices. No network or signing. */
 import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
@@ -163,6 +163,16 @@ function validatedFiles(item, locked, root) {
   });
 }
 
+// The 1.2.0 updater checks the exact bundle inventory. Keep both project files
+// in the existing notices document so older installations can accept updates.
+function projectNotices(root) {
+  return ['NOTICE', 'LICENSE'].map(path => {
+    const text = new TextDecoder('utf-8', { fatal: true }).decode(readFileSync(regularFile(root, path)));
+    if (!text.trim() || text.includes('\0')) throw Error(`Empty or nontext project notice: ${path}`);
+    return text;
+  });
+}
+
 /** Injection is for offline fixtures; the CLI always obtains actual locked Cargo metadata. */
 export function generateNotices({ root = ROOT, metadata = cargoMetadata(root), licenseLock = json(join(root, 'config/third-party-license-lock.json')), bundledNode = false } = {}) {
   if (licenseLock.schemaVersion !== 1 || licenseLock.target !== 'aarch64-apple-darwin' || !Array.isArray(licenseLock.npm) || !Array.isArray(licenseLock.cargo)) throw Error('Unsupported third-party license lock');
@@ -177,6 +187,7 @@ export function generateNotices({ root = ROOT, metadata = cargoMetadata(root), l
     records.push({ ecosystem, ...item, files: validatedFiles(item, locked, root) });
   }
   const lines = [
+    ...(bundledNode ? [] : [...projectNotices(root), '='.repeat(78)]),
     'Vesivo — Third-party licenses and notices',
     '',
     'This file retains the declared licenses, original notices, and source references',

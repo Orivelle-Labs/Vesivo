@@ -260,6 +260,125 @@ fn messages_preserve_milliseconds_parent_and_real_mentions_only() {
     }
 }
 #[test]
+fn history_keeps_display_text_and_mention_keys_without_copying_card_actions() {
+    let parse = |kind: &str, body: V, deleted: bool| {
+        let mut m = raw();
+        m["msg_type"] = json!(kind);
+        m["body"]["content"] = json!(body.to_string());
+        m["deleted"] = json!(deleted);
+        m["mentions"] = json!([
+            {"key":"@_user_2","id_type":"open_id","id":"ou_second","name":"小李","tenant_key":"secret"},
+            {"key":"@_user_1","id_type":"user_id","id":"ou_fake","name":"小宋"},
+            {"key":"@_user_3","id_type":"open_id","id":"ou_second","name":"小李"}
+        ]);
+        envelope(
+            "listMessages",
+            &history(),
+            json!({"items":[m],"has_more":false}),
+        )["data"]["items"][0]
+            .clone()
+    };
+    let text = parse(
+        "text",
+        json!({"text":"@_user_1 **请确认** @_user_2"}),
+        false,
+    );
+    assert_eq!(text["text"], "@_user_1 **请确认** @_user_2");
+    assert_eq!(text["mentionOpenIds"], json!(["ou_second"]));
+    assert_eq!(
+        text["mentionRefs"][0],
+        json!({"key":"@_user_2","openId":"ou_second","name":"小李"})
+    );
+    assert!(text["mentionRefs"][1]["openId"].is_null());
+    assert_eq!(text["mentionRefs"][2]["key"], "@_user_3");
+    let card = json!({"title":"审批","elements":[
+        [{"tag":"text","text":"请"},{"tag":"at","user_id":"@_user_2","user_name":""},
+        {"tag":"a","text":"确认","style":["bold"],"href":"secret"}],
+        [{"tag":"button","text":"查看","value":"secret","url":"secret"}],
+        [{"tag":"note","elements":[{"tag":"text","text":"附注"}]}]
+    ]});
+    let m = parse("interactive", card.clone(), false);
+    assert_eq!(
+        m["richText"],
+        "<b>审批</b>\n请@_user_2<b>确认</b>\n【查看】\n附注"
+    );
+    assert!(m["text"].is_null() && !m.to_string().contains("secret"));
+    let post = parse(
+        "post",
+        json!({"zh_cn":{"title":"日报","content":[
+            [{"tag":"text","text":"进展","style":["italic","bold"]},{"tag":"at","user_id":"all"}],
+            [{"tag":"md","text":"**明天**"}]
+        ]}}),
+        false,
+    );
+    assert_eq!(post["richText"], "<b>日报</b>\n<b>进展</b>@_all\n**明天**");
+    let blocks = parse(
+        "interactive",
+        json!({"header":{"title":{"tag":"plain_text","content":"提醒"}},
+        "body":{"elements":[{"tag":"div","text":{"tag":"lark_md","content":"**今天**"}},
+            {"tag":"column_set","columns":[{"tag":"column","elements":[{"tag":"markdown","content":"备注"}]}]},
+            {"tag":"input","value":"secret"}]}}),
+        false,
+    );
+    assert_eq!(blocks["richText"], "<b>提醒</b>\n**今天**\n备注");
+    for empty in [
+        parse("interactive", card, true),
+        parse("post", json!({"unknown":"secret"}), false),
+    ] {
+        assert!(empty["richText"].is_null() && empty["mentionRefs"].is_null());
+        assert_eq!(empty["messageId"], "om_test");
+    }
+    let mut broken = raw();
+    broken["msg_type"] = json!("interactive");
+    broken["body"]["content"] = json!("{");
+    let page = envelope(
+        "listMessages",
+        &history(),
+        json!({"items":[broken],"has_more":false}),
+    );
+    assert_eq!(page["data"]["items"][0]["messageId"], "om_test");
+}
+
+#[test]
+fn recalled_text_is_metadata_only_and_does_not_block_the_message_page() {
+    let mut query = history();
+    query["pageSize"] = json!(2);
+    let page = |msg: &V| {
+        envelope(
+            "listMessages",
+            &query,
+            json!({"items":[msg,raw()],"has_more":true,"page_token":"next"}),
+        )
+    };
+    let mut recalled = raw();
+    recalled["message_id"] = json!("om_recalled");
+    recalled["deleted"] = json!(true);
+    for content in [
+        json!("recalled"),
+        json!(""),
+        json!(r#"{"text":"old text"}"#),
+    ] {
+        recalled["body"]["content"] = content;
+        let result = page(&recalled);
+        assert_eq!(result["ok"], true);
+        assert_eq!(result["data"]["nextPageToken"], "next");
+        let items = &result["data"]["items"];
+        assert_eq!(items[0]["messageId"], "om_recalled");
+        assert_eq!(items[0]["deleted"], true);
+        assert!(items[0].get("text").is_none());
+        assert_eq!(items[1]["text"], "中文🙂");
+    }
+    recalled["body"]["content"] = json!("invalid");
+    for deleted in [json!(false), json!("true"), V::Null] {
+        recalled["deleted"] = deleted;
+        assert_eq!(page(&recalled)["kind"], "protocol");
+    }
+    recalled["deleted"] = json!(true);
+    recalled["chat_id"] = json!("oc_elsewhere");
+    assert_eq!(page(&recalled)["kind"], "protocol");
+}
+
+#[test]
 fn writes_are_fixed_user_commands_with_unmodified_stdin_and_verified_receipts() {
     for name in ["sendText", "replyText"] {
         let p = send();

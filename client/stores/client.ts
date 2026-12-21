@@ -4,7 +4,7 @@ import { invoke, isTauri } from '@tauri-apps/api/core';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import type { Chat, ClientSnapshot, ErrorKind, MethodMap, ProductMethod, ProductReply } from '../../shared/ipc';
 import { STATE_EVENT, QUIT_UNCONFIRMED_EVENT, PAUSE_UNCONFIRMED_EVENT } from '../../shared/ipc';
-import { conversationQueue, unreadCount, type ConversationPanel, type ReplyEdit } from '../conversations';
+import { conversationQueue, hasNewActivity, unreadCount, type ConversationPanel, type ReplyEdit } from '../conversations';
 import { taskActivity } from '../agent';
 import { decodeCatalog, modelDisplayLabel, type ModelOption } from '../model-state';
 import * as external from '../external-state';
@@ -326,7 +326,7 @@ export const useClientStore = defineStore('client', () => {
   const apiCatalog = shallowRef<{ models: ModelOption[]; tested: boolean } | null>(null);
   const savedApi = computed(() => {
     const m = snapshot.value?.model;
-    if (!m?.ready || (m.protocol !== 'openai-responses' && m.protocol !== 'openai-chat-completions')
+    if (!m?.ready || m.protocol !== 'openai-responses'
         || !m.keyConfigured || !m.endpoint || !/^[a-f0-9]{64}$/.test(m.fingerprint)) return null;
     return { endpoint: m.endpoint, modelFingerprint: m.fingerprint };
   });
@@ -376,7 +376,7 @@ export const useClientStore = defineStore('client', () => {
     return ids.map(id => byId.get(id)).filter((chat): chat is Chat => !!chat && !chat.muted);
   });
   const hasOlderChats = computed(() => !!nextPageToken.value);
-  const newChats = computed(() => selectedChats.value.filter(c => !!c.activity && !c.muted));
+  const newChats = computed(() => selectedChats.value.filter(hasNewActivity));
   const unread = computed(() => newChats.value.reduce((count, chat) => count + unreadCount(chat), 0));
   let recentTimer: ReturnType<typeof setInterval> | undefined;
   const chatSyncError = ref('');

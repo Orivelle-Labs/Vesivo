@@ -311,6 +311,13 @@ impl Service {
                 )?;
                 self.agent_tx(||self.save_commitment(&json!({"accountKey":account,"chatId":chat,"taskId":msg["messageId"],"incoming":msg["text"],"source":{"messageIds":[msg["messageId"]]}}),s(&p["title"]).trim()))?;
             }
+            "tasks.handled" => {
+                self.local_owner()?;
+                self.agent_tx(|| self.update_handled(&account, p))?;
+                self.changed()?;
+                // This changes the local list only. Do not start the scheduler.
+                return Ok(V::Null);
+            }
             "tasks.inbox" => self.agent_tx(|| self.inbox_action(p))?,
             "tasks.work" | "tasks.list" | "memory.list" => return self.agent_page(m, p, &account),
             "approvals.decide" => self.agent_tx(|| self.decide_approval(p))?,
@@ -352,6 +359,50 @@ impl Service {
         self.agent_kick();
         Ok(V::Null)
     }
+    fn update_handled(&self, account: &str, p: &V) -> Result<()> {
+        let key = format!("handled:{account}");
+        let change = self.id();
+        let count = match s(&p["action"]) {
+            "undo" => {
+                fields(p, &["action", "changeId"], &[])?;
+                check(
+                    stable_id(&p["changeId"]) && self.aget(&key, V::Null)? == p["changeId"],
+                    "conflict",
+                    "已处理列表已更改。",
+                )?;
+                self.db.execute(
+                    "UPDATE agent_tasks SET task_json=json_remove(task_json,'$.handledClosed')
+                     WHERE account_key=? AND json_extract(task_json,'$.handledClosed')=?",
+                    params![account, s(&p["changeId"])],
+                )?
+            }
+            "close" | "clear" => {
+                let chat = if p["action"] == "close" {
+                    fields(p, &["action", "chatId"], &[])?;
+                    valid(chat_id(&p["chatId"]), "请选择要关闭的会话。")?;
+                    Some(s(&p["chatId"]))
+                } else {
+                    fields(p, &["action"], &[])?;
+                    None
+                };
+                // Match handledTurn. Stamp only visible, finished conversation
+                // turns. Earlier close batches must stay closed after undo.
+                self.db.execute(
+                    "UPDATE agent_tasks SET task_json=json_set(task_json,'$.handledClosed',?1)
+                     WHERE account_key=?2 AND (?3 IS NULL OR chat_id=?3)
+                       AND (business_key GLOB 'inbox:*' OR business_key GLOB 'focus-reply:*')
+                       AND (status IN ('completed','cancelled') OR
+                         (status='paused' AND json_extract(task_json,'$.pauseSource') IN ('takeover','reply_declined')))
+                       AND coalesce(json_extract(task_json,'$.bodyDeleted'),0)=0
+                       AND json_extract(task_json,'$.handledClosed') IS NULL",
+                    params![change,account,chat])?
+            }
+            _ => return fail("validation", "不支持的已处理会话操作。"),
+        };
+        check(count > 0, "conflict", "已处理列表已更改。")?;
+        self.aset(&key, &json!(change))
+    }
+
     fn agent_page(&self, m: &str, p: &V, account: &str) -> Result<V> {
         let memory = m == "memory.list";
         fields(
@@ -387,36 +438,45 @@ impl Service {
             for t in &mut tasks {
                 self.count_missing(t, "task")?;
             }
+            self.present_incoming(tasks.iter_mut())?;
             return Ok(json!({"tasks":tasks,"total":total}));
         }
-        let mut rows = if memory {
-            match s(&p["section"]) {
+        if memory {
+            // The grouped view walks every page. Decode each row only once.
+            let (filter, order) = match s(&p["section"]) {
                 "samples" => return self.learning_sample_page(offset, limit),
-                "proposals" => self
-                    .proposals(account, None)?
-                    .into_iter()
-                    .filter(|v| !yes(&v["disabled"]))
-                    .collect(),
-                _ => self.memories(account)?,
-            }
-        } else {
-            self.agent_tasks(account, None)?
-                .into_iter()
-                .rev()
-                .filter(is_work)
-                .collect()
-        };
+                "proposals" => (
+                    "agent_memory_proposals WHERE account_key=? AND coalesce(json_extract(memory_json,'$.disabled'),0)=0",
+                    "ASC",
+                ),
+                _ => ("agent_memories WHERE account_key=? AND deleted=0", "DESC"),
+            };
+            let total: i64 =
+                self.db
+                    .query_row(&format!("SELECT count(*) FROM {filter}"), [account], |r| {
+                        r.get(0)
+                    })?;
+            let memories = self.a_rows(
+                &format!(
+                    "SELECT memory_json FROM {filter} ORDER BY rowid {order} LIMIT ? OFFSET ?"
+                ),
+                params![account, limit, offset],
+            )?;
+            return Ok(json!({"memories":memories,"total":total}));
+        }
+        let mut rows: Vec<_> = self
+            .agent_tasks(account, None)?
+            .into_iter()
+            .rev()
+            .filter(is_work)
+            .collect();
         let total = rows.len();
         let end = total.min(offset + limit);
         let page = &mut rows[offset.min(end)..end];
-        if !memory {
-            for t in page.iter_mut() {
-                self.count_missing(t, "task")?
-            }
+        for t in page.iter_mut() {
+            self.count_missing(t, "task")?
         }
-        let mut result = json!({"total":total});
-        result[if memory { "memories" } else { "tasks" }] = json!(page);
-        Ok(result)
+        Ok(json!({"tasks":page,"total":total}))
     }
     fn control_task(&mut self, p: &V) -> Result<()> {
         fields(p, &["taskId", "action"], &[])?;

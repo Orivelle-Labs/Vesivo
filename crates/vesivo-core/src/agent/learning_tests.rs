@@ -30,6 +30,36 @@ fn note(v: &Service, text: &str, category: &str, ids: &[&str]) -> V {
 }
 
 #[test]
+fn memory_pages_use_snapshot_order_and_exclude_disabled_proposals_before_paging() {
+    let (_dir, _host, mut v) = setup();
+    for i in 0..103 {
+        let mut item = note(&v, "测试记忆", "knowledge", &[]);
+        extend(
+            &mut item,
+            json!({"memoryId":format!("m{i}"),"trust":"owner"}),
+        );
+        v.save_memory(&item).unwrap();
+        extend(
+            &mut item,
+            json!({"memoryId":format!("p{i}"),"pending":true,"disabled":i==1}),
+        );
+        v.save_proposal(&item).unwrap();
+    }
+    let saved = call(&mut v, "memory.list", json!({"offset":100,"limit":100}));
+    assert_eq!(saved["total"], 103);
+    assert_eq!(items(&saved["memories"]).len(), 3);
+    assert_eq!(saved["memories"][2]["memoryId"], "m0");
+    let pending = call(
+        &mut v,
+        "memory.list",
+        json!({"section":"proposals","offset":100,"limit":100}),
+    );
+    assert_eq!(pending["total"], 102);
+    assert_eq!(items(&pending["memories"]).len(), 2);
+    assert_eq!(pending["memories"][0]["memoryId"], "p101");
+}
+
+#[test]
 fn migration_rescreens_legacy_candidates_and_splits_previously_implicit_reviews_once() {
     let (dir, h, mut v) = setup();
     enable(&mut v);

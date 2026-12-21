@@ -71,14 +71,17 @@ try {
           const status=method==='model.login.cancel'?'canceled':method==='model.login.status'?'complete':'waiting';
           return result({attemptId:'test-signin',status,canOpen:status==='waiting',expiresAtMs:Date.now()+60_000,reason:null});
         }
+        const names={"gpt-6-luna":"GPT-6 Luna","gpt-6":"GPT-6","gpt-5.4":"GPT-5.4","gpt-5.4-mini":"GPT-5.4 Mini","gpt-5.3-codex":"GPT-5.3 Codex","gpt-5.2":"GPT-5.2","other":"Other"};
         if (method==='model.save' || method==='model.saveChatGPT') {
           const plan=method==='model.saveChatGPT';
           snapshot.model={protocol:plan?'chatgpt':params.protocol,endpoint:params.endpoint??'',ready:true,model:params.model,models:params.models,
+            displayNames:Object.fromEntries([params.model,...Object.values(params.models)].map(id=>[id,names[id]])),
             fingerprint:'a'.repeat(63)+(snapshot.revision%10),keyConfigured:true,keyHint:null};
           snapshot.revision++;
         }
         if (method==='model.list') {
-          const models=['gpt-6-luna','gpt-6','gpt-5.4','gpt-5.4-mini','gpt-5.3-codex','gpt-5.2','other'].map(id=>({id,name:id}));
+          if (params.modelFingerprint) await new Promise(resolve=>{globalThis.__finishList=resolve});
+          const models=Object.entries(names).map(([id,name])=>({id,name}));
           return result({manual:false,models,...(params.attemptId || !params.endpoint ? {catalogId:'fixture-catalog'} : {})});
         }
         if (args.request.method === 'connection.prepare' && args.request.params.acceptIndependentStorage === true) {
@@ -200,7 +203,11 @@ try {
   await byButton('登录 ChatGPT',dialog).waitFor();
   assert.equal(await dialog.getByRole('combobox').count(),0);
   await capture('settings-chatgpt');
-  await byButton('API Key',dialog).click();
+  await byButton('API',dialog).click();
+  assert.equal(await dialog.getByLabel('API 地址', { exact:true }).count(),1);
+  assert.equal(await dialog.getByLabel('API Key', { exact:true }).count(),1);
+  assert.equal(await dialog.getByRole('combobox').count(),0);
+  assert.doesNotMatch(await dialog.innerText(),/接口协议|服务地址/);
   await page.locator('#model-endpoint').fill('https://fixture.invalid/v1');
   await page.locator('#model-key').fill('synthetic');
   const model=page.getByRole('combobox',{name:'定期学习'});
@@ -217,23 +224,25 @@ try {
   const options=page.getByRole('option');
   assert.equal(await options.count(),6);
   await search.press('Enter');
-  assert.equal(await model.innerText(),'gpt-6-luna');
+  assert.equal(await model.innerText(),'GPT-6 Luna');
   await model.click();await search.fill('gpt');
   const list=page.getByRole('listbox');
   await list.getByRole('option',{selected:true}).waitFor();
-  assert.equal(await list.getByRole('option',{selected:true}).innerText(),'gpt-6-luna');
+  assert.equal(await list.getByRole('option',{selected:true}).innerText(),'GPT-6 Luna');
   const popup=await page.locator('.vs-choice-popup').boundingBox();
   assert.ok(popup.y>=0&&popup.y+popup.height<=900);
   const icon=await page.locator('.vs-choice-popup .finder svg').boundingBox();
   const input=await search.boundingBox();
   assert.ok(icon.x+icon.width<input.x&&Math.abs(icon.y+icon.height/2-input.y-input.height/2)<1);
+  assert.doesNotMatch(await list.innerText(),/gpt-/);
+  assert.equal(await list.getByRole('option').first().getAttribute('title'),'GPT-6 Luna');
   await capture('model-menu');
   await search.press('ArrowDown');await search.press('Enter');
-  assert.equal(await model.innerText(),'gpt-6');
+  assert.equal(await model.innerText(),'GPT-6');
   await model.click();await search.fill('absent');
   assert.equal(await options.count(),0);await search.press('Escape');
   assert.ok(!await list.isVisible());
-  assert.equal(await model.innerText(),'gpt-6');
+  assert.equal(await model.innerText(),'GPT-6');
   assert.equal(await page.locator('select').count(),0);
   const throughList = [...startup.map(c=>c.method),'connection.prepare','connection.start','connection.openBrowser','connection.cancel','model.list'];
   assert.deepEqual(await methods(), throughList);
@@ -241,9 +250,9 @@ try {
     await scope.getByRole('combobox',{name:label,exact:true}).click();
     await page.getByRole('option',{name:choice,exact:true}).click();
   };
-  await pick(dialog,'默认模型','gpt-5.4');
-  await pick(dialog,'回复起草','gpt-5.4-mini');
-  await pick(dialog,'定期学习','gpt-5.3-codex');
+  await pick(dialog,'默认模型','GPT-5.4');
+  await pick(dialog,'回复起草','GPT-5.4 Mini');
+  await pick(dialog,'定期学习','GPT-5.3 Codex');
   await byButton('保存连接',dialog).click();
   await dialog.waitFor({state:'hidden'});
   const throughSave = [...throughList,'model.save','snapshot'];
@@ -267,14 +276,14 @@ try {
   await page.emulateMedia({colorScheme:'light'});
   await pick(settings,'回复起草','沿用默认模型');
   await byButton('取消',settings).click();
-  assert.equal(await settings.locator('#saved-reply').innerText(),'gpt-5.4-mini');
-  await pick(settings,'任务处理','gpt-5.2');
+  assert.equal(await settings.locator('#saved-reply').innerText(),'GPT-5.4 Mini');
+  await pick(settings,'任务处理','GPT-5.2');
   await byButton('编辑连接').click();
   assert.equal(await dialog.locator('#model-key').inputValue(),'');
   assert.equal(await dialog.getByRole('combobox',{name:'默认模型'}).count(),0);
   await dialog.locator('#model-key').fill('unsaved');
   await byButton('取消',dialog).click();
-  assert.equal(await settings.locator('#saved-task').innerText(),'gpt-5.2');
+  assert.equal(await settings.locator('#saved-task').innerText(),'GPT-5.2');
   await byButton('保存修改').click();
   await byButton('保存修改').waitFor({state:'hidden'});
   const saved=await page.evaluate(()=>globalThis.__vesivoFixtureCalls.filter(c=>c.method==='model.save').map(c=>c.params));
@@ -304,15 +313,27 @@ try {
   await byButton('登录 ChatGPT',dialog).click();
   await byButton('重新打开浏览器',dialog).waitFor();
   await byButton('保存连接',dialog).waitFor();
-  await pick(dialog,'默认模型','gpt-5.4');
+  await pick(dialog,'默认模型','GPT-5.4');
   await byButton('保存连接',dialog).click();
   await dialog.waitFor({state:'hidden'});
   assert.match(await settings.locator('.hero p').innerText(),/ChatGPT/);
   assert.deepEqual(await page.evaluate(()=>globalThis.__vesivoFixtureCalls.find(c=>c.method==='model.saveChatGPT').params),
     {catalogId:'fixture-catalog',model:'gpt-5.4',models:{}});
   assert.deepEqual(await methods(),[...throughSave,'model.save','snapshot','model.login.start','model.login.open','model.login.status','model.list','model.saveChatGPT','model.login.cancel','snapshot']);
+  const defaultModel=settings.locator('#saved-name');
+  assert.equal(await defaultModel.innerText(),'GPT-5.4');
+  await defaultModel.click();
+  await page.locator('.vs-choice .wait').waitFor();
+  assert.equal(await defaultModel.innerText(),'GPT-5.4');
+  assert.equal(await search.count(),0);
+  assert.ok(await page.locator('.choices').evaluate(e=>e.clientHeight>=64&&e.scrollHeight===e.clientHeight));
+  await capture('model-loading');
+  await page.evaluate(()=>globalThis.__finishList());
+  await search.waitFor();
+  assert.equal(await list.getByRole('option',{selected:true}).innerText(),'GPT-5.4');
+  await search.press('Escape');
   assert.deepEqual(pageErrors, []);
-  const report = { schemaVersion: 1, evidenceType: 'offline_browser', scope: 'first_use_and_settings', passed: true, recordedAt: new Date().toISOString(), productVersion: release.version, buildNumber: release.buildNumber, architecture: process.arch, viewport: { width: 1248, height: 900 }, layout, settingsGeometry: geometry, settingsSourceSha256: hashFile('client/pages/SettingsPage.vue'), calls: { syntheticSnapshot: 4, syntheticUpdateCheck: 1, syntheticConnectionPrepare: 1, syntheticConnectionStart: 1, syntheticOpenBrowser: 1, syntheticCancel: 1, syntheticModelList: 2, syntheticApiSave: 2, syntheticLogin: 1, syntheticChatGPTSave: 1, realNative: 0, realFeishu: 0, realModel: 0, keychain: 0 }, boundary: 'Production frontend bytes with in-memory synthetic IPC; existing Chrome in a project-owned isolated profile. Does not prove native WebView, signed installation, notarization, first real connection, minimum macOS or sleep/wake.', screenshots };
+  const report = { schemaVersion: 1, evidenceType: 'offline_browser', scope: 'first_use_and_settings', passed: true, recordedAt: new Date().toISOString(), productVersion: release.version, buildNumber: release.buildNumber, architecture: process.arch, viewport: { width: 1248, height: 900 }, layout, settingsGeometry: geometry, settingsSourceSha256: hashFile('client/pages/SettingsPage.vue'), calls: { syntheticSnapshot: 4, syntheticUpdateCheck: 1, syntheticConnectionPrepare: 1, syntheticConnectionStart: 1, syntheticOpenBrowser: 1, syntheticCancel: 1, syntheticModelList: 3, syntheticApiSave: 2, syntheticLogin: 1, syntheticChatGPTSave: 1, realNative: 0, realFeishu: 0, realModel: 0, keychain: 0 }, boundary: 'Production frontend bytes with in-memory synthetic IPC; existing Chrome in a project-owned isolated profile. Does not prove native WebView, signed installation, notarization, first real connection, minimum macOS or sleep/wake.', screenshots };
   writeFileSync(join(out, 'browser-acceptance.json'), JSON.stringify(report, null, 2) + '\n');
   console.log(JSON.stringify({ passed: true, layout, screenshots: screenshots.length, realCalls: 0 }));
 } catch (error) {

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { savedModelName } from '../model-state';
 import ChoiceMenu from '../components/ChoiceMenu.vue';
 import { computed, reactive, watch } from 'vue';
 import type { ReplySettings } from '../../shared/agent';
@@ -17,7 +18,7 @@ const description = computed(() => {
   if (legacy) return '当前按需读取。请先在飞书账号中撤销原读取许可。';
   const collect = grant ? '' : '持续收集未排除的私聊和普通群新消息。';
   if (!bind) return collect;
-  return collect + '将必要的消息和上下文交给 ' + (model?.models?.reply || model?.model) +
+  return collect + '将必要的消息和上下文交给 ' + savedModelName(model,model?.models?.reply) +
     ' 起草。' + (settings.delivery === 'auto' ? '新消息将按回复范围自动发送。' : '发送前逐条确认。');
 });
 client.error = null;
