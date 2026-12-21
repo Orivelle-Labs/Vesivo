@@ -57,7 +57,7 @@ export interface MethodMap {
   'data.deleteBodies': Record<string,never>;
   'data.clearConfiguration': {confirm:'CLEAR_LOCAL_CONFIGURATION'};
   'data.eraseAll': {confirm:'ERASE_ALL_LOCAL_DATA'};
-  'model.save': {protocol:'openai-chat-completions'|'openai-responses';endpoint:string;model:string;apiKey?:string;models?:ModelRoutes};
+  'model.save': {protocol:'openai-responses';endpoint:string;model:string;apiKey?:string;models?:ModelRoutes};
   'model.credential.check': {modelFingerprint:string;confirmLocalAccess:true};
   'model.credential.cancel': {checkRequestId:string};
   'model.list': {endpoint:string;apiKey:string} | {endpoint?:string;modelFingerprint:string;background?:true} | {attemptId:string};

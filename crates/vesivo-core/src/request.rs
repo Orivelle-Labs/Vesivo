@@ -96,7 +96,8 @@ fn validate_model(v: &V) -> bool {
             ]
             .iter()
             .all(|k| v.get(k).is_none_or(V::is_boolean))
-            && (v["protocol"] != "codex-cli" || v["ready"] == false)
+            && (!matches!(s(&v["protocol"]), "codex-cli" | "openai-chat-completions")
+                || v["ready"] == false)
             && (!matches!(s(&v["protocol"]), "chatgpt" | "codex-app-server")
                 || v["ready"].is_boolean()
                     && v["hardOutputTokenLimit"] == false

@@ -325,7 +325,7 @@ impl Inputs {
                 }
             }
         }
-        for name in ["lark-config", "codex"] {
+        for name in ["lark-config", "codex", crate::model::api_vault::DIRECTORY] {
             traces |= metadata(&data.join(name))?.is_some();
         }
         // A killed process must never leave the native model database under

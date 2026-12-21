@@ -203,7 +203,11 @@ try {
   await byButton('登录 ChatGPT',dialog).waitFor();
   assert.equal(await dialog.getByRole('combobox').count(),0);
   await capture('settings-chatgpt');
-  await byButton('API Key',dialog).click();
+  await byButton('API',dialog).click();
+  assert.equal(await dialog.getByLabel('API 地址', { exact:true }).count(),1);
+  assert.equal(await dialog.getByLabel('API Key', { exact:true }).count(),1);
+  assert.equal(await dialog.getByRole('combobox').count(),0);
+  assert.doesNotMatch(await dialog.innerText(),/接口协议|服务地址/);
   await page.locator('#model-endpoint').fill('https://fixture.invalid/v1');
   await page.locator('#model-key').fill('synthetic');
   const model=page.getByRole('combobox',{name:'定期学习'});

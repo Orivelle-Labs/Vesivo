@@ -14,13 +14,15 @@ test('only direct providers can become ready, never historical CLI credentials',
   assert.equal(modelName('openai/gpt-5.4-mini'),'GPT-5.4 Mini');
   assert.equal(modelName('ep-202604010201-xyz'),'未命名模型');
   assert.equal(modelMode(plan),'chatgpt');
-  for (const protocol of ['codex-cli','codex-app-server']) {
+  for (const protocol of ['codex-cli','codex-app-server','openai-chat-completions']) {
     const old={...inspection,protocol,ready:true,model:'model-one'};
     assert.equal(modelReady(old),false);
     assert.equal(modelReady({...old,profile:undefined}),false);
     assert.match(modelStatusLabel(old),/登录|重新保存/);
   }
-  for (const protocol of ['openai-responses','openai-chat-completions']) {
+  {
+    const protocol = 'openai-responses';
+    assert.equal(modelDisplayLabel({protocol,model:'model-one'}),'API · Model One');
     assert.equal(modelMode({protocol}),'api');
     assert.equal(modelReady({protocol,ready:true}),true);
     assert.equal(modelReady({protocol,ready:false}),false);

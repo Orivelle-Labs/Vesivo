@@ -1266,6 +1266,10 @@ fn incompatible_usage_or_model_failures_never_enable_a_tool_or_store_raw_provide
             "model_auth_credential_vault_call_returned_item_not_found",
         ),
         (
+            json!({"ok":false,"error":{"kind":"auth","message":"无法读取本机密钥，请重新输入 API Key 并保存。"}}),
+            "model_auth_local_key_read",
+        ),
+        (
             json!({"ok":false,"error":{"kind":"protocol","message":"本机 Codex 在等待事件阶段收到第二个动态工具调用，计划未执行。"}}),
             "model_codex_protocol_stream_dynamic_second_call",
         ),

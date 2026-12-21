@@ -37,13 +37,13 @@ export function decodeCatalog(value: unknown, plan: boolean) {
   return { models: v.models, catalogId: v.catalogId ?? '', manual: v.manual === true && !v.models.length };
 }
 export const modelReady = (config: ModelConfig | null | undefined) => config?.ready === true
-  && ['openai-chat-completions','openai-responses','chatgpt'].includes(config.protocol);
-export const modelProviderLabel = (config: ModelConfig | null | undefined) => !config ? '尚未配置' : config.protocol === 'chatgpt' ? 'ChatGPT' : config.protocol === 'openai-responses' ? 'API · Responses' : config.protocol === 'openai-chat-completions' ? 'API' : '旧接入';
+  && ['openai-responses','chatgpt'].includes(config.protocol);
+export const modelProviderLabel = (config: ModelConfig | null | undefined) => !config ? '尚未配置' : config.protocol === 'chatgpt' ? 'ChatGPT' : config.protocol === 'openai-responses' ? 'API' : '旧接入';
 export const modelDisplayLabel = (config: ModelConfig | null | undefined) => config ? `${modelProviderLabel(config)} · ${[...new Set([config.model, ...Object.values(config.models ?? {})])].map(id=>savedModelName(config,id)).join(" / ")}` : '尚未配置模型';
 export function modelStatusLabel(config: ModelConfig | null | undefined) {
   if (!config) return '尚未配置';
   if (config.protocol === 'codex-app-server') return '需为 Vesivo 独立登录';
-  if (config.protocol === 'codex-cli') return '请重新保存';
+  if (config.protocol === 'codex-cli' || config.protocol === 'openai-chat-completions') return '请重新保存';
   return config.ready ? (config.protocol === 'chatgpt' ? 'ChatGPT 已配置' : 'API 已配置') : '配置尚未就绪';
 }
 /** Local drafts own their request generation; switching model connections or unmounting rejects late results. */

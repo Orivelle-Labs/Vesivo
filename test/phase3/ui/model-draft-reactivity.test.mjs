@@ -3,14 +3,14 @@ import assert from 'node:assert/strict';
 import { computed, effectScope, nextTick, ref, shallowRef, watch } from 'vue';
 import { apiModelDraftIdentity, createModelDraftGuard, modelDraftIdentity, modelMode } from '../../../client/model-state.ts';
 
-const api = { protocol: 'openai-chat-completions', model: 'fixture-model', endpoint: 'https://fixture.invalid/v1', fingerprint: 'api-one', ready: true, keyConfigured: true, keyHint: 'fixture', hardOutputTokenLimit: true, requiresReportedUsage: false };
+const api = { protocol: 'openai-responses', model: 'fixture-model', endpoint: 'https://fixture.invalid/v1', fingerprint: 'api-one', ready: true, keyConfigured: true, keyHint: 'fixture', hardOutputTokenLimit: true, requiresReportedUsage: false };
 const codex = { protocol: 'codex-app-server', model: 'fixture-codex', fingerprint: 'codex-one', ready: true, installationId: 'fixture-installation', executablePath: '/controlled/codex', version: 'fixture', authState: 'chatgpt', instructionSources: [], hardOutputTokenLimit: false, requiresReportedUsage: true };
 function draftHarness(t) {
   const scope = effectScope();
   const state = scope.run(() => {
     const snapshot = shallowRef({ revision: 1, model: { ...api } });
     const saved = computed(() => snapshot.value.model);
-    const apiConfig = computed(() => saved.value?.protocol === 'openai-chat-completions' ? saved.value : null);
+    const apiConfig = computed(() => saved.value?.protocol === 'openai-responses' ? saved.value : null);
     const mode = ref('api'), endpoint = ref(''), apiModel = ref(''), apiKey = ref(''), proof = ref(null), inspecting = ref(false);
     const guard = createModelDraftGuard(), counts = { selection: 0, api: 0, fingerprint: 0 };
     watch(() => modelDraftIdentity(saved.value), () => { counts.selection++; guard.invalidate(); mode.value = modelMode(saved.value); apiKey.value = ''; proof.value = null; }, { immediate: true });

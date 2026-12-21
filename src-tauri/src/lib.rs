@@ -239,7 +239,7 @@ mod local_credential_check_tests {
         store
             .save(protocol::ModelSave {
                 models: Default::default(),
-                protocol: "openai-chat-completions".into(),
+                protocol: "openai-responses".into(),
                 endpoint: "https://synthetic.invalid/credential-only".into(),
                 model: "synthetic-model".into(),
                 api_key: Some("synthetic-key".into()),
@@ -705,7 +705,7 @@ async fn vesivo_call(
             "model.delete" => {
                 let m = s.model.clone();
                 match tauri::async_runtime::spawn_blocking(move || m.delete()).await {
-                    Ok(r) => r.map(|_| Value::Null),
+                    Ok(r) => r.map(|retained| json!({"legacyKeyRetained":retained})),
                     Err(_) => Err(NativeError::new(
                         "storage",
                         "模型删除尚未确认，请刷新状态。",
@@ -741,7 +741,7 @@ async fn vesivo_call(
             Ok(data) if request.method == "model.test" => {
                 json!({"requestId":id,"revision":revision,"ok":true,"data":data})
             }
-            Ok(_) => {
+            Ok(outcome) => {
                 let w = s.worker.clone();
                 match tauri::async_runtime::spawn_blocking(move || {
                     w.internal("snapshot", json!({}), None)
@@ -752,6 +752,10 @@ async fn vesivo_call(
                         r["requestId"] = json!(id);
                         if let Err(e) = merge_reply(&mut r, &s.model) {
                             return error_reply(&id, revision, e);
+                        }
+                        if r["ok"] == true && outcome["legacyKeyRetained"] == true {
+                            let snapshot = r["data"].take();
+                            r["data"] = json!({"snapshot":snapshot, "legacyKeyRetained":true});
                         }
                         r
                     }
@@ -1074,7 +1078,7 @@ mod codex_publication_tests {
     }
     #[test]
     fn file_detection_and_inactive_inspection_do_not_revoke_an_api_model() {
-        let api = json!({"fingerprint":"f".repeat(64),"ready":true,"protocol":"openai-chat-completions","hardOutputTokenLimit":true,"requiresReportedUsage":false});
+        let api = json!({"fingerprint":"f".repeat(64),"ready":true,"protocol":"openai-responses","hardOutputTokenLimit":true,"requiresReportedUsage":false});
         assert!(!model_metadata_changed(&api, &api));
         let mut unavailable = api.clone();
         unavailable["ready"] = json!(false);

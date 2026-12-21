@@ -1,3 +1,4 @@
+pub(crate) mod api_vault;
 mod catalog;
 use crate::protocol::{ModelSave, NativeError, NativeResult};
 use rusqlite::{Connection, OptionalExtension, params};
@@ -49,10 +50,10 @@ impl SystemVault {
 static VAULT_UI: std::sync::RwLock<()> = std::sync::RwLock::new(());
 
 #[cfg(target_os = "macos")]
-impl Vault for SystemVault {
-    fn get_for_refresh(&self, account: &str) -> NativeResult<Vec<u8>> {
-        // This app stores generic passwords in the file-based login keychain.
-        // Scope the UI guard to one synchronous read, never across an await.
+impl SystemVault {
+    fn quiet<T>(&self, operation: impl FnOnce() -> NativeResult<T>) -> NativeResult<T> {
+        // Legacy API reads and cleanup must never show a password prompt.
+        // Scope the UI guard to one synchronous call, never across an await.
         use security_framework::os::macos::keychain::SecKeychain;
         let _access = VAULT_UI.try_write().map_err(|_| refresh_unavailable())?;
         let _quiet =
@@ -61,8 +62,26 @@ impl Vault for SystemVault {
             } else {
                 None
             };
-        security_framework::passwords::get_generic_password(&self.service, account)
-            .map_err(|_| refresh_unavailable())
+        operation()
+    }
+    fn remove(&self, account: &str) -> NativeResult<()> {
+        match security_framework::passwords::delete_generic_password(&self.service, account) {
+            Ok(()) => Ok(()),
+            Err(e) if e.code() == -25300 => Ok(()),
+            Err(_) => Err(NativeError::new(
+                "storage",
+                "钥匙串未允许删除本应用凭据，相关模型或恢复记录已保留。请检查系统授权后重试。",
+            )),
+        }
+    }
+}
+#[cfg(target_os = "macos")]
+impl Vault for SystemVault {
+    fn get_for_refresh(&self, account: &str) -> NativeResult<Vec<u8>> {
+        self.quiet(|| {
+            security_framework::passwords::get_generic_password(&self.service, account)
+                .map_err(|_| refresh_unavailable())
+        })
     }
     fn set(&self, account: &str, key: &[u8]) -> NativeResult<()> {
         let _access = VAULT_UI.read().unwrap_or_else(|e| e.into_inner());
@@ -101,15 +120,11 @@ impl Vault for SystemVault {
         }
     }
     fn delete(&self, account: &str) -> NativeResult<()> {
-        let _access = VAULT_UI.read().unwrap_or_else(|e| e.into_inner());
-        match security_framework::passwords::delete_generic_password(&self.service, account) {
-            Ok(()) => Ok(()),
-            Err(e) if e.code() == -25300 => Ok(()),
-            Err(_) => Err(NativeError::new(
-                "storage",
-                "钥匙串未允许删除本应用凭据，相关模型或恢复记录已保留。请检查系统授权后重试。",
-            )),
+        if account.starts_with("api-key-") {
+            return self.quiet(|| self.remove(account));
         }
+        let _access = VAULT_UI.read().unwrap_or_else(|e| e.into_inner());
+        self.remove(account)
     }
 }
 #[cfg(not(target_os = "macos"))]
@@ -137,6 +152,7 @@ impl Vault for SystemVault {
 pub struct ModelStore {
     db: Mutex<Connection>,
     vault: Arc<dyn Vault>,
+    api_vault: Arc<dyn Vault>,
     secret_gate: Mutex<()>,
     catalog_names: Mutex<catalog::NameCache>,
     pub(crate) calls: crate::agent_model::ModelCalls,
@@ -166,12 +182,20 @@ fn storage() -> NativeError {
 }
 impl ModelStore {
     pub fn open(data_dir: &Path) -> NativeResult<Self> {
-        Self::open_with_vault(
+        Self::open_with_vaults(
             &data_dir.join("native.sqlite"),
             Arc::new(SystemVault::for_directory(data_dir)),
+            Arc::new(api_vault::ApiVault(data_dir.join(api_vault::DIRECTORY))),
         )
     }
     pub(crate) fn open_with_vault(db_path: &Path, vault: Arc<dyn Vault>) -> NativeResult<Self> {
+        Self::open_with_vaults(db_path, vault.clone(), vault)
+    }
+    fn open_with_vaults(
+        db_path: &Path,
+        vault: Arc<dyn Vault>,
+        api_vault: Arc<dyn Vault>,
+    ) -> NativeResult<Self> {
         if std::fs::symlink_metadata(db_path).is_ok_and(|m| m.file_type().is_symlink()) {
             return Err(storage());
         }
@@ -195,7 +219,7 @@ impl ModelStore {
         let tx = db
             .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
             .map_err(|_| storage())?;
-        tx.execute_batch("CREATE TABLE IF NOT EXISTS model_config(id INTEGER PRIMARY KEY CHECK(id=1), endpoint TEXT NOT NULL, model TEXT NOT NULL, key_account TEXT NOT NULL); CREATE TABLE IF NOT EXISTS model_credentials(account TEXT PRIMARY KEY, state TEXT NOT NULL CHECK(state IN ('pending','current','orphan'))); CREATE TABLE IF NOT EXISTS native_receipts(request_id TEXT PRIMARY KEY, method TEXT NOT NULL, status TEXT NOT NULL CHECK(status IN ('started','completed','failed'))); CREATE TABLE IF NOT EXISTS pending_credentials(attempt_id TEXT PRIMARY KEY); CREATE TABLE IF NOT EXISTS model_generation(id INTEGER PRIMARY KEY CHECK(id=1), generation TEXT NOT NULL); CREATE TABLE IF NOT EXISTS active_model(id INTEGER PRIMARY KEY CHECK(id=1),protocol TEXT NOT NULL CHECK(protocol IN ('openai-chat-completions','codex-app-server'))); INSERT OR IGNORE INTO active_model(id,protocol) VALUES(1,'openai-chat-completions'); CREATE TABLE IF NOT EXISTS codex_config(id INTEGER PRIMARY KEY CHECK(id=1),configuration TEXT NOT NULL);").map_err(|_|storage())?;
+        tx.execute_batch("CREATE TABLE IF NOT EXISTS model_config(id INTEGER PRIMARY KEY CHECK(id=1), endpoint TEXT NOT NULL, model TEXT NOT NULL, key_account TEXT NOT NULL); CREATE TABLE IF NOT EXISTS model_credentials(account TEXT PRIMARY KEY, state TEXT NOT NULL CHECK(state IN ('pending','current','orphan'))); CREATE TABLE IF NOT EXISTS native_receipts(request_id TEXT PRIMARY KEY, method TEXT NOT NULL, status TEXT NOT NULL CHECK(status IN ('started','completed','failed'))); CREATE TABLE IF NOT EXISTS pending_credentials(attempt_id TEXT PRIMARY KEY); CREATE TABLE IF NOT EXISTS model_generation(id INTEGER PRIMARY KEY CHECK(id=1), generation TEXT NOT NULL); CREATE TABLE IF NOT EXISTS active_model(id INTEGER PRIMARY KEY CHECK(id=1),protocol TEXT NOT NULL CHECK(protocol IN ('openai-chat-completions','codex-app-server'))); INSERT OR IGNORE INTO active_model(id,protocol) SELECT 1,'openai-chat-completions' WHERE EXISTS(SELECT 1 FROM model_config); CREATE TABLE IF NOT EXISTS codex_config(id INTEGER PRIMARY KEY CHECK(id=1),configuration TEXT NOT NULL);").map_err(|_|storage())?;
         if version < 5 {
             // Retain the active slot even when retiring an old login. Never
             // fall back to a previously saved key or infer from an old profile.
@@ -219,7 +243,8 @@ impl ModelStore {
                 CREATE TABLE IF NOT EXISTS login_host(id INTEGER PRIMARY KEY CHECK(id=1), host_id TEXT NOT NULL);
                 PRAGMA user_version=6;").map_err(|_|storage())?;
         }
-        tx.execute_batch("CREATE TABLE IF NOT EXISTS model_display_names(model TEXT PRIMARY KEY, name TEXT NOT NULL);")
+        tx.execute_batch("INSERT OR IGNORE INTO active_model(id,protocol) VALUES(1,'openai-responses');
+            CREATE TABLE IF NOT EXISTS model_display_names(model TEXT PRIMARY KEY, name TEXT NOT NULL);")
             .map_err(|_| storage())?;
         tx.execute(
             "INSERT OR IGNORE INTO model_generation(id,generation) VALUES(1,?)",
@@ -231,6 +256,7 @@ impl ModelStore {
         Ok(Self {
             db: Mutex::new(db),
             vault,
+            api_vault,
             secret_gate: Mutex::new(()),
             catalog_names: Default::default(),
             calls: Default::default(),
@@ -323,7 +349,7 @@ impl ModelStore {
             return Ok(self.saved_codex()?.map(|s|json!({"protocol":protocol,"installationId":s.installation_id,"executablePath":s.executable_path,"version":s.version,"model":s.model,"models":models,"profile":if crate::codex::has_current_profile(&s) {crate::codex_owned::PROFILE} else {"reconnect-required"},"instructionSources":if crate::codex::has_current_profile(&s) {s.instruction_sources.clone()} else {vec![]},"authState":if ready {"chatgpt"} else {"needs_check"},"ready":ready,"fingerprint":fingerprint,"hardOutputTokenLimit":false,"requiresReportedUsage":true})).unwrap_or(Value::Null));
         }
         let plan = protocol == "chatgpt";
-        let ready = protocol != "codex-cli";
+        let ready = matches!(protocol.as_str(), "openai-responses" | "chatgpt");
         let names = self.display_names()?;
         Ok(self.saved()?.map(|s|json!({"protocol":protocol,"endpoint":s.endpoint,"model":s.model,"models":models,"displayNames":names,"keyConfigured":!plan,"keyHint":if plan {None} else {Some("已安全保存")},"ready":ready,"hardOutputTokenLimit":!plan,"requiresReportedUsage":plan,"fingerprint":fingerprint})).unwrap_or(Value::Null))
     }
@@ -543,17 +569,99 @@ impl ModelStore {
         .map_err(|_| storage())?;
         let routes = self.routes()?;
         let protocol = self.active_protocol()?;
-        if protocol != "openai-chat-completions" || routes != Default::default() {
-            // Keep the original salt for existing direct Chat Completions policies.
-            let version = if protocol == "openai-chat-completions" {
-                "0.178.0-alpha.5"
-            } else {
-                "direct-v1"
-            };
-            bytes.extend(serde_json::to_vec(&(protocol, routes, version)).map_err(|_| storage())?);
-        }
+        bytes.extend(serde_json::to_vec(&(protocol, routes, "direct-v1")).map_err(|_| storage())?);
         Ok(Some(format!("{:x}", Sha256::digest(bytes))))
     }
+    fn model_vault(&self, account: &str) -> &dyn Vault {
+        if account.starts_with(api_vault::PREFIX) {
+            self.api_vault.as_ref()
+        } else {
+            self.vault.as_ref()
+        }
+    }
+
+    // All callers hold secret_gate. A crash before commit leaves a pending
+    // reference for cleanup, never a partially written active credential.
+    fn stage_credential(&self, account: &str, key: &[u8]) -> NativeResult<()> {
+        self.db
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .execute(
+                "INSERT INTO model_credentials(account,state) VALUES(?,'pending')",
+                [account],
+            )
+            .map_err(|_| storage())?;
+        if let Err(error) = self.model_vault(account).set(account, key) {
+            let _ = self.remove_inactive(account);
+            return Err(error);
+        }
+        Ok(())
+    }
+
+    fn remove_inactive(&self, account: &str) -> NativeResult<()> {
+        self.model_vault(account).delete(account)?;
+        self.db
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .execute(
+                "DELETE FROM model_credentials WHERE account=? AND state!='current'",
+                [account],
+            )
+            .map_err(|_| storage())?;
+        Ok(())
+    }
+
+    // Migrate a pre-v1 API key only after verifying the endpoint / fingerprint.
+    // Never prompt, never rotate policy consent, and never fall back to Keychain
+    // for a missing or damaged local record. No credential access on open.
+    fn ensure_local_api(&self, saved: &mut Saved) -> NativeResult<()> {
+        if saved.account.starts_with(api_vault::PREFIX) {
+            return Ok(());
+        }
+        if !saved.account.starts_with("api-key-") {
+            return Err(api_vault::unavailable());
+        }
+        let bytes = Zeroizing::new(
+            self.vault
+                .get_for_refresh(&saved.account)
+                .map_err(|_| api_vault::unavailable())?,
+        );
+        if !valid_key(&bytes) {
+            return Err(api_vault::unavailable());
+        }
+        let account = format!("{}{}", api_vault::PREFIX, uuid::Uuid::new_v4());
+        self.stage_credential(&account, &bytes)?;
+        let result = (|| -> NativeResult<()> {
+            let mut db = self.db.lock().unwrap_or_else(|e| e.into_inner());
+            let tx = db.transaction().map_err(|_| storage())?;
+            if tx.execute(
+                "UPDATE model_config SET key_account=? WHERE id=1 AND key_account=? AND endpoint=?",
+                params![account, saved.account, saved.endpoint],
+            ).map_err(|_| storage())? != 1 {
+                return Err(changed());
+            }
+            tx.execute(
+                "UPDATE model_credentials SET state='orphan' WHERE account=?",
+                [&saved.account],
+            )
+            .map_err(|_| storage())?;
+            tx.execute(
+                "UPDATE model_credentials SET state='current' WHERE account=?",
+                [&account],
+            )
+            .map_err(|_| storage())?;
+            tx.commit().map_err(|_| storage())
+        })();
+        if let Err(error) = result {
+            let _ = self.remove_inactive(&account);
+            return Err(error);
+        }
+        // A denied silent cleanup leaves an orphan for explicit deletion.
+        let _ = self.remove_inactive(&saved.account);
+        saved.account = account;
+        Ok(())
+    }
+
     pub(crate) fn update_grant(
         &self,
         fingerprint: &str,
@@ -583,10 +691,8 @@ impl ModelStore {
         // A cancelled/expired operation may have waited behind another Vault
         // call. Recheck after acquiring the gate, before touching credentials.
         check()?;
-        if matches!(
-            self.active_protocol()?.as_str(),
-            "codex-app-server" | "codex-cli"
-        ) {
+        let protocol = self.active_protocol()?;
+        if !matches!(protocol.as_str(), "openai-responses" | "chatgpt") {
             return Err(NativeError::new(
                 "unsupported",
                 "当前接入模式不使用 API 密钥。",
@@ -598,16 +704,20 @@ impl ModelStore {
                 "模型配置已改变，请重新审阅当前策略。",
             ));
         }
-        let saved = self
+        let mut saved = self
             .saved()?
             .ok_or_else(|| NativeError::new("validation", "请先保存模型配置。"))?;
-        if (self.active_protocol()? == "chatgpt") != saved.account.starts_with("chatgpt-") {
+        if (protocol == "chatgpt") != saved.account.starts_with("chatgpt-") {
             return Err(storage());
         }
         check()?;
         progress.set(CredentialStage::VaultCall);
+        if protocol == "openai-responses" {
+            self.ensure_local_api(&mut saved)?;
+            check()?;
+        }
         let key = Zeroizing::new(
-            self.vault
+            self.model_vault(&saved.account)
                 .get_for_inference(&saved.account)
                 .map_err(crate::agent_model::credential_vault_error)?,
         );
@@ -649,11 +759,8 @@ impl ModelStore {
         Ok(())
     }
     pub fn save(&self, mut p: ModelSave) -> NativeResult<()> {
-        if !matches!(
-            p.protocol.as_str(),
-            "openai-chat-completions" | "openai-responses"
-        ) {
-            return Err(NativeError::new("validation", "请选择 API 协议。"));
+        if p.protocol != "openai-responses" {
+            return Err(NativeError::new("validation", "请重新配置 API 连接。"));
         }
         let key = p.api_key.take().map(|v| Zeroizing::new(v.into_bytes()));
         if key.as_ref().is_some_and(|k| !valid_key(k)) {
@@ -673,16 +780,20 @@ impl ModelStore {
         let _gate = self.secret_gate.lock().unwrap_or_else(|e| e.into_inner());
         let endpoint = service_base(&p.endpoint)?;
         let plan = p.protocol == "chatgpt";
-        if (plan && endpoint.as_str() != crate::model_login::RESOURCE)
+        if (!plan && p.protocol != "openai-responses")
+            || (plan && endpoint.as_str() != crate::model_login::RESOURCE)
             || !valid_model(&p.model)
             || !p.models.valid()
         {
-            return Err(NativeError::new("validation", "请检查服务地址和模型名称。"));
+            return Err(NativeError::new(
+                "validation",
+                "请检查 API 地址和模型名称。",
+            ));
         }
         if expected.is_some() && self.fingerprint()?.as_deref() != expected {
             return Err(changed());
         }
-        let old = self.saved()?;
+        let mut old = self.saved()?;
         if key.is_none() {
             let previous: Option<String> = self
                 .db
@@ -693,7 +804,7 @@ impl ModelStore {
                 })
                 .optional()
                 .map_err(|_| storage())?;
-            let Some(s) = old.as_ref() else {
+            let Some(s) = old.as_mut() else {
                 return Err(changed());
             };
             if plan != s.account.starts_with("chatgpt-")
@@ -709,14 +820,17 @@ impl ModelStore {
             {
                 return Err(NativeError::new(
                     "validation",
-                    "更换服务地址后请重新输入密钥。",
+                    "更换 API 地址后请重新输入密钥。",
                 ));
             }
+            if !plan {
+                self.ensure_local_api(s)?;
+            }
         }
-        let kind = if plan { "chatgpt" } else { "api-key" };
+        let prefix = if plan { "chatgpt-" } else { api_vault::PREFIX };
         let new_account = key
             .as_ref()
-            .map(|_| format!("{kind}-{}", uuid::Uuid::new_v4()));
+            .map(|_| format!("{prefix}{}", uuid::Uuid::new_v4()));
         let account = new_account
             .as_ref()
             .or_else(|| old.as_ref().map(|s| &s.account))
@@ -730,15 +844,7 @@ impl ModelStore {
             plan_names,
         )?;
         if let Some(key) = key.as_ref() {
-            self.db
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .execute(
-                    "INSERT INTO model_credentials(account,state) VALUES(?,'pending')",
-                    [&account],
-                )
-                .map_err(|_| storage())?;
-            self.vault.set(&account, key.as_slice())?;
+            self.stage_credential(&account, key)?;
         }
         let result = (|| -> NativeResult<()> {
             let mut db = self.db.lock().unwrap_or_else(|e| e.into_inner());
@@ -772,31 +878,24 @@ impl ModelStore {
         }
         if result.is_err() {
             if new_account.is_some() {
-                let _ = self.vault.delete(&account);
+                let _ = self.remove_inactive(&account);
             }
             return result;
         }
         #[cfg(test)]
         self.codex.invalidate();
         if let Some(old) = old.filter(|s| s.account != account) {
-            if self.vault.delete(&old.account).is_err() {
+            if self.remove_inactive(&old.account).is_err() && !old.account.starts_with("api-key-") {
                 return Err(NativeError::new(
                     "storage",
-                    "模型已保存，但旧密钥尚未从钥匙串删除。你可以在删除模型配置时再次清理。",
+                    "模型已保存，但旧凭据清理未完成。你可以在删除模型配置时再次清理。",
                 ));
             }
-            self.db
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .execute(
-                    "DELETE FROM model_credentials WHERE account=?",
-                    [old.account],
-                )
-                .map_err(|_| storage())?;
         }
         Ok(())
     }
-    pub fn delete(&self) -> NativeResult<()> {
+    /// True means an old system credential could not be removed silently.
+    pub fn delete(&self) -> NativeResult<bool> {
         self.cancel_all();
         let _gate = self.secret_gate.lock().unwrap_or_else(|e| e.into_inner());
         self.delete_unlocked(false)
@@ -804,9 +903,9 @@ impl ModelStore {
     pub fn delete_all_local_secrets(&self) -> NativeResult<()> {
         self.cancel_all();
         let _gate = self.secret_gate.lock().unwrap_or_else(|e| e.into_inner());
-        self.delete_unlocked(true)
+        self.delete_unlocked(true).map(|_| ())
     }
-    fn delete_unlocked(&self, include_pending: bool) -> NativeResult<()> {
+    fn delete_unlocked(&self, include_pending: bool) -> NativeResult<bool> {
         *self.catalog_names.lock().unwrap_or_else(|e| e.into_inner()) = Default::default();
         #[cfg(test)]
         self.codex.invalidate();
@@ -838,8 +937,17 @@ impl ModelStore {
                 .collect::<Result<Vec<_>, _>>()
                 .map_err(|_| storage())?
         };
+        let mut retained = Vec::new();
         for account in accounts {
-            self.vault.delete(&account)?;
+            if let Err(error) = self.model_vault(&account).delete(&account) {
+                // A locked legacy item must not block removal of local API files.
+                // Full data erasure still requires every credential to be gone.
+                if !include_pending && account.starts_with("api-key-") {
+                    retained.push(account);
+                } else {
+                    return Err(error);
+                }
+            }
         }
         if include_pending {
             let attempts = {
@@ -861,8 +969,27 @@ impl ModelStore {
                 .execute("DELETE FROM pending_credentials", [])
                 .map_err(|_| storage())?;
         }
-        self.db.lock().unwrap_or_else(|e|e.into_inner()).execute_batch("BEGIN IMMEDIATE; DELETE FROM model_config; DELETE FROM model_routes; DELETE FROM model_display_names; DELETE FROM key_protocol; DELETE FROM model_credentials; DELETE FROM codex_config; UPDATE active_model SET protocol='openai-chat-completions' WHERE id=1; COMMIT; VACUUM;").map_err(|_|storage())?;
-        Ok(())
+        let mut db = self.db.lock().unwrap_or_else(|e| e.into_inner());
+        let tx = db
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+            .map_err(|_| storage())?;
+        tx.execute_batch(
+            "DELETE FROM model_config; DELETE FROM model_routes;
+            DELETE FROM model_display_names; DELETE FROM key_protocol;
+            DELETE FROM model_credentials; DELETE FROM codex_config;
+            UPDATE active_model SET protocol='openai-responses' WHERE id=1;",
+        )
+        .map_err(|_| storage())?;
+        for account in &retained {
+            tx.execute(
+                "INSERT INTO model_credentials VALUES(?,'orphan')",
+                [account],
+            )
+            .map_err(|_| storage())?;
+        }
+        tx.commit().map_err(|_| storage())?;
+        db.execute_batch("VACUUM").map_err(|_| storage())?;
+        Ok(!retained.is_empty())
     }
     pub fn credential(
         &self,
@@ -951,45 +1078,36 @@ impl ModelStore {
         }
     }
     pub async fn test(self: &Arc<Self>) -> NativeResult<Value> {
-        if self.active_protocol()? != "openai-chat-completions" {
-            let fingerprint = self.fingerprint()?.ok_or_else(storage)?;
-            let request = crate::agent_model::ModelRequest {
-                call_id: uuid::Uuid::new_v4().to_string(),
-                task_id: "model-test".into(),
-                account_key: "0".repeat(64),
-                chat_id: "oc_fixed_model_test".into(),
-                policy_id: "fixed-model-test".into(),
-                policy_version: 1,
-                model_fingerprint: fingerprint,
-                messages: vec![crate::agent_model::Message {
-                    role: "user".into(),
-                    content: Some("Reply OK.".into()),
-                    tool_calls: vec![],
-                    tool_call_id: None,
-                }],
-                tools: vec![],
-                max_output_tokens: 128,
-                timeout_ms: 45000,
-            };
-            let result = self.infer_fixed_test(request).await?;
-            if result["message"]["content"]
-                .as_str()
-                .is_none_or(|s| s.trim().is_empty())
-                || result["message"]["toolCalls"]
-                    .as_array()
-                    .is_some_and(|a| !a.is_empty())
-            {
-                return Err(NativeError::new("protocol", "模型未完成测试。"));
-            }
-            return Ok(json!({"status":"success","message":"模型测试通过。"}));
+        let fingerprint = self.fingerprint()?.ok_or_else(storage)?;
+        let request = crate::agent_model::ModelRequest {
+            call_id: uuid::Uuid::new_v4().to_string(),
+            task_id: "model-test".into(),
+            account_key: "0".repeat(64),
+            chat_id: "oc_fixed_model_test".into(),
+            policy_id: "fixed-model-test".into(),
+            policy_version: 1,
+            model_fingerprint: fingerprint,
+            messages: vec![crate::agent_model::Message {
+                role: "user".into(),
+                content: Some("Reply OK.".into()),
+                tool_calls: vec![],
+                tool_call_id: None,
+            }],
+            tools: vec![],
+            max_output_tokens: 128,
+            timeout_ms: 45000,
+        };
+        let result = self.infer_fixed_test(request).await?;
+        if result["message"]["content"]
+            .as_str()
+            .is_none_or(|s| s.trim().is_empty())
+            || result["message"]["toolCalls"]
+                .as_array()
+                .is_some_and(|a| !a.is_empty())
+        {
+            return Err(NativeError::new("protocol", "模型未完成测试。"));
         }
-        let saved = self
-            .saved()?
-            .ok_or_else(|| NativeError::new("validation", "请先保存模型地址、密钥与模型名称。"))?;
-        let key = Zeroizing::new(self.vault.get(&saved.account)?);
-        let key = std::str::from_utf8(&key)
-            .map_err(|_| NativeError::new("auth", "模型密钥不可用，请重新保存。"))?;
-        test_request(&saved.endpoint, &saved.model, key).await
+        Ok(json!({"status":"success","message":"模型测试通过。"}))
     }
 }
 
@@ -997,7 +1115,7 @@ fn changed() -> NativeError {
     NativeError::new("conflict", "模型配置已变化，请刷新后重试。")
 }
 pub(crate) fn valid_key(k: &[u8]) -> bool {
-    !k.is_empty() && k.len() <= 8192 && k.iter().all(u8::is_ascii_graphic)
+    !k.is_empty() && k.len() <= api_vault::MAX_KEY_BYTES && k.iter().all(u8::is_ascii_graphic)
 }
 pub(crate) fn valid_model(v: &str) -> bool {
     !v.is_empty()
@@ -1008,6 +1126,7 @@ pub(crate) fn valid_model(v: &str) -> bool {
 pub(crate) fn service_base(input: &str) -> NativeResult<Url> {
     let mut url = validate_endpoint(input)?;
     let path = url.path().trim_end_matches('/');
+    // Accept pasted resource URLs as base addresses only. Inference always uses Responses.
     let path = ["/chat/completions", "/responses", "/models"]
         .iter()
         .find_map(|suffix| path.strip_suffix(suffix))
@@ -1043,88 +1162,6 @@ pub fn validate_endpoint(input: &str) -> NativeResult<Url> {
     }
     Ok(url)
 }
-pub async fn test_request(endpoint: &str, model: &str, key: &str) -> NativeResult<Value> {
-    let mut url = validate_endpoint(endpoint)?;
-    let path = url.path().trim_end_matches('/');
-    let path = if path.ends_with("/chat/completions") {
-        path.to_owned()
-    } else {
-        format!("{path}/chat/completions")
-    };
-    url.set_path(&path);
-    let client = reqwest::Client::builder()
-        .no_proxy()
-        .redirect(reqwest::redirect::Policy::none())
-        .connect_timeout(Duration::from_secs(5))
-        .timeout(Duration::from_secs(15))
-        .build()
-        .map_err(|_| NativeError::new("network", "无法准备模型连接。"))?;
-    let mut response=client.post(url).bearer_auth(key).json(&json!({"model":model,"messages":[{"role":"user","content":"Reply OK."}],"max_tokens":1,"stream":false})).send().await.map_err(|_|NativeError::new("network","无法连接模型服务。请检查 API 地址、网络和服务状态。"))?;
-    let status = response.status();
-    if status.as_u16() == 401 || status.as_u16() == 403 {
-        return Err(NativeError::new(
-            "auth",
-            "模型鉴权失败，请检查该服务的 API 密钥与模型权限。",
-        ));
-    }
-    if status.as_u16() == 429 {
-        return Err(NativeError::new(
-            "rate_limit",
-            "模型服务暂时限制请求，请稍后主动重试。",
-        ));
-    }
-    if !status.is_success() {
-        return Err(NativeError::new(
-            "protocol",
-            "服务未接受固定的 OpenAI Chat Completions 测试请求。请检查兼容协议和模型名称。",
-        ));
-    }
-    if !response
-        .headers()
-        .get(reqwest::header::CONTENT_TYPE)
-        .and_then(|v| v.to_str().ok())
-        .is_some_and(|v| {
-            v.split(';')
-                .next()
-                .is_some_and(|v| v.trim() == "application/json")
-        })
-    {
-        return Err(NativeError::new(
-            "protocol",
-            "模型服务返回了不支持的响应格式。",
-        ));
-    }
-    let mut body = Vec::new();
-    while let Some(chunk) = response
-        .chunk()
-        .await
-        .map_err(|_| NativeError::new("network", "读取模型测试结果时连接中断。"))?
-    {
-        if body.len() + chunk.len() > 65536 {
-            return Err(NativeError::new("protocol", "模型测试响应超过允许大小。"));
-        }
-        body.extend_from_slice(&chunk);
-    }
-    let payload: Value = serde_json::from_slice(&body)
-        .map_err(|_| NativeError::new("protocol", "模型服务未返回有效的 JSON 响应。"))?;
-    let message = payload["choices"]
-        .as_array()
-        .and_then(|v| v.first())
-        .and_then(|v| v.get("message"));
-    if !message.is_some_and(|m| {
-        m["role"] == "assistant"
-            && (m["content"].is_string() || m["content"].is_null() && m["refusal"].is_string())
-    }) {
-        return Err(NativeError::new(
-            "protocol",
-            "响应不符合已声明的 OpenAI Chat Completions 协议。",
-        ));
-    }
-    Ok(
-        json!({"status":"success","protocol":"openai-chat-completions","requestContent":"固定最小测试内容；未附加会话消息","maxOutputTokens":1}),
-    )
-}
-
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
@@ -1169,7 +1206,7 @@ pub(crate) mod tests {
     fn config(endpoint: &str, key: Option<&str>) -> ModelSave {
         ModelSave {
             models: Default::default(),
-            protocol: "openai-chat-completions".into(),
+            protocol: "openai-responses".into(),
             endpoint: endpoint.into(),
             model: "test-model".into(),
             api_key: key.map(str::to_owned),
@@ -1423,11 +1460,13 @@ pub(crate) mod tests {
         s.claim("previous-started-operation", "model.save").unwrap();
         drop(s);
         let db = Connection::open(p.join("native.sqlite")).unwrap();
-        db.execute_batch("DROP TABLE model_generation; PRAGMA user_version=2;")
+        // Version 2 predates Responses. Preserve the old selection as inactive.
+        db.execute_batch("UPDATE active_model SET protocol='openai-chat-completions'; DROP TABLE key_protocol; DROP TABLE model_generation; PRAGMA user_version=2;")
             .unwrap();
         drop(db);
         let s = ModelStore::open_with_vault(&p.join("native.sqlite"), v.clone()).unwrap();
         assert_eq!(s.metadata().unwrap()["model"], "test-model");
+        assert_eq!(s.metadata().unwrap()["ready"], false);
         assert!(s.claim("previous-started-operation", "model.save").is_err());
         assert_eq!(v.0.lock().unwrap().len(), 1);
         let fingerprint = s.fingerprint().unwrap().unwrap();
@@ -1627,23 +1666,29 @@ pub(crate) mod tests {
             write!(c,"HTTP/1.1 {}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n{}Connection: close\r\n\r\n{}",status,body.len(),extra,body).unwrap();
             String::from_utf8(data).unwrap()
         });
-        let r = test_request(&endpoint, "fixture-model", "fixture-key").await;
+        let (dir, store, _) = store();
+        store.save(config(&endpoint, Some("fixture-key"))).unwrap();
+        let r = Arc::new(store).test().await;
+        std::fs::remove_dir_all(dir).unwrap();
         (r, thread.join().unwrap())
     }
     #[tokio::test]
     async fn actual_http_fixed_minimum_protocol_no_chat_and_no_redirect_follow() {
         let (r, request) = fixture(
             "200 OK",
-            r#"{"choices":[{"message":{"role":"assistant","content":"OK"}}]}"#,
+            r#"{"status":"completed","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"OK"}]}]}"#,
             "",
         )
         .await;
         assert!(r.is_ok());
-        assert!(request.starts_with("POST /v1/chat/completions "));
-        assert!(request.contains("\"max_tokens\":1"));
-        assert!(request.contains("Reply OK."));
+        assert!(request.starts_with("POST /v1/responses "));
+        let body: Value = serde_json::from_str(request.split_once("\r\n\r\n").unwrap().1).unwrap();
+        assert_eq!(
+            body,
+            json!({"model":"test-model","input":[{"role":"user","content":"Reply OK."}],"max_output_tokens":128,"stream":true,"store":false})
+        );
         let (r, _) = fixture("302 Found", "{}", "Location: http://127.0.0.1:1/steal\r\n").await;
-        assert_eq!(r.unwrap_err().kind, "protocol");
+        assert_eq!(r.unwrap_err().kind, "unsupported");
         let (r, _) = fixture("401 Unauthorized", "{}", "").await;
         assert_eq!(r.unwrap_err().kind, "auth");
     }

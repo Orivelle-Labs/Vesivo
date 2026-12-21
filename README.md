@@ -36,7 +36,7 @@
 
 从 [GitHub Releases](https://github.com/Orivelle-Labs/Vesivo/releases/latest) 下载 DMG，适用于 macOS 15 及以上的 Apple 芯片 Mac。正式版的功能以发行说明为准。安装包采用自签名，安装前请[核对来源和签名](docs/phase4/user/guide.md#安装)。
 
-打开 Vesivo，在「概览」连接飞书，选好会话范围后开启「自动收集」。只收信无需模型。使用起草、群聊分析或任务代理时，在「设置 → 模型连接」登录 ChatGPT 或配置 API Key，再开启「自主代理」。
+打开 Vesivo，在「概览」连接飞书，选好会话范围后开启「自动收集」。只收信无需模型。使用起草、群聊分析或任务代理时，在「设置 → 模型连接」登录 ChatGPT 或选择 API 并填写密钥，再开启「自主代理」。
 
 消息、任务和记忆保存在本机。推理时，所需上下文会发给你选择的模型服务。关闭窗口后青雀驻留菜单栏，Mac 休眠或应用退出时暂停工作。更多设置见[项目文档](docs/README.md)。
 
