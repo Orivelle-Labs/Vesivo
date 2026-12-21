@@ -1,0 +1,11 @@
+Vesivo
+Copyright 2026 Powerbyte
+
+Licensed under the Apache License, Version 2.0.
+
+Vesivo includes the Lark CLI and icons from Lucide and Feather. Their
+licenses and copyright notices are included in the application bundle under
+Contents/Resources/resources/licenses/.
+
+Notices for npm and Rust dependencies are included in
+Contents/Resources/THIRD-PARTY-NOTICES.txt.

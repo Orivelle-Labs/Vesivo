@@ -197,4 +197,6 @@ Mac 睡眠、关机或应用退出期间没有云端代跑。唤醒后仍受原�
 
 遇到问题，请记录 Vesivo 版本和构建号、macOS 版本、发生时间、最后一个操作和不含个人信息的错误类别。请勿分享认证链接、验证码、令牌、密钥、真实会话、备份或数据库。
 
-1.2.0 由 Rust 处理桌面业务，保留随包的飞书 CLI。无需自行安装 Node.js 或飞书 CLI。应用包内，官方飞书 CLI 和图标的许可位于 `Contents/Resources/resources/licenses/`。npm 和 Rust 依赖的通知位于 `Contents/Resources/THIRD-PARTY-NOTICES.txt`。
+1.2.0 由 Rust 处理桌面业务，保留随包的飞书 CLI。无需自行安装 Node.js 或飞书 CLI。
+
+Vesivo 采用 Apache-2.0 许可证。应用包内的 `Contents/Resources/THIRD-PARTY-NOTICES.txt` 开头是 Vesivo 的版权声明和完整许可条款，后面列出 npm 和 Rust 依赖的声明。飞书 CLI 和图标的许可位于 `Contents/Resources/resources/licenses/`。
