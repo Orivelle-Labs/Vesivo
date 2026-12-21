@@ -8,7 +8,7 @@ const now = 1_800_000_000_000;
 const rules = [{ path: 'builtin:vesivo-codex-instructions:v1', sha256: 'a'.repeat(64) }];
 const codex = { protocol: 'codex-app-server', profile: 'vesivo-cli-oauth-v1', instructionSources: rules, ready: true, model: 'fixture-model' };
 const inspection = { ...codex, installationId: 'fixture-installation', authState: 'chatgpt', compatible: true, inspectionId: 'fixture-proof', expiresAtMs: now + 30000, models: [{ id: 'fixture-model' }] };
-const snapshot = () => ({ runtime: { externalProfile: { profile: 'vesivo-owned-v1', state: 'ready' } }, connection: { profile: 'vesivo-owned-v1', independentStorageAccepted: true, identityState: 'verified', readReady: true }, model: { protocol: 'openai-chat-completions', ready: true }, agent: { tasks: [{ taskId: 'fixture-task', status: 'unknown' }] }, localHistory: { used: 7080, frozen: 6341 } });
+const snapshot = () => ({ runtime: { externalProfile: { profile: 'vesivo-owned-v1', state: 'ready' } }, connection: { profile: 'vesivo-owned-v1', independentStorageAccepted: true, identityState: 'verified', readReady: true }, model: { protocol: 'openai-responses', ready: true }, agent: { tasks: [{ taskId: 'fixture-task', status: 'unknown' }] }, localHistory: { used: 7080, frozen: 6341 } });
 const waiting = (attemptId = 'fixture-attempt') => ({ attemptId, status: 'waiting', expiresAtMs: now + 30000, canOpen: true, reason: null });
 const finished = (status, attemptId = 'fixture-attempt') => ({ ...waiting(attemptId), status, canOpen: false });
 

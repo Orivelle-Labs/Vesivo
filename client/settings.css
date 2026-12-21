@@ -143,11 +143,11 @@
 #vesivo-ui .settings-dialog .op .btn {min-width:88px}
 #vesivo-ui .settings-dialog .btn.danger {border-color:color-mix(in srgb,var(--red) 45%,var(--border))}
 #vesivo-ui .settings-dialog .auth {min-height:253px;display:flex;align-items:center;justify-content:center;flex-direction:column;text-align:center}
-#vesivo-ui .settings-dialog .portal {position:relative;display:grid;place-items:center;width:100%;height:117px;margin-bottom:4px}
+#vesivo-ui .settings-dialog .portal {position:relative;display:grid;place-items:center;width:100%;height:117px;margin-bottom:4px;overflow:hidden}
 #vesivo-ui .settings-dialog .orbits {position:absolute;width:180px;height:74px;border-radius:100%;border:1px solid color-mix(in srgb,var(--focus) 27%,transparent);transform:rotate(-14deg);background:radial-gradient(ellipse at center, var(--l1) 14%,transparent 75%)}
 #vesivo-ui .settings-dialog .orbits:before,
 #vesivo-ui .settings-dialog .orbits:after {content:'';position:absolute;inset:-1px;border:inherit;border-radius:50%;transform:rotate(29deg)}
-#vesivo-ui .settings-dialog .orbits:after {inset:auto;left:10px;top:3px;width:6px;height:6px;background:var(--focus);box-shadow:150px 15px 0 -1px #eeb771,50px 71px 0 -1px #88b3cf}
+#vesivo-ui .settings-dialog .orbits:after {inset:auto;left:10px;top:3px;width:6px;height:6px;background:var(--focus);box-shadow:150px 15px 0 -1px #eeb771}
 #vesivo-ui .settings-dialog .portal .ic {width:30px;height:30px;stroke-width:1.55}
 #vesivo-ui .settings-dialog .auth .text {margin-top:8px}
 #vesivo-ui .settings-dialog .auth h3 {font-size:16px}

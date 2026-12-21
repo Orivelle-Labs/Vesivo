@@ -18,7 +18,7 @@
 正式版默认数据目录为 `~/Library/Application Support/Vesivo`。macOS 应用标识为 `app.vesivo.client`。开发版和工程样包使用[各自的数据目录](../development/build-and-release.md#本地开发)。
 
 - 消息、任务、记忆、操作账本和非敏感模型设置在本机保存。[代理数据库](../../crates/vesivo-core/src/agent/storage.rs)和[表结构](../../crates/vesivo-core/src/agent/schema.sql)维护事件、步骤与操作的关系。迁移时保留身份、游标、操作 UUID、用量和待核对结果。
-- 飞书连接使用应用专属目录中的密钥和加密凭据文件，见[飞书接入](feishu.md#账号和凭据)。API Key 和 ChatGPT 授权凭据由[原生模型存储](models-and-credentials.md#凭据和配置变更)通过系统钥匙串管理。普通目录备份无法一并备份钥匙串。
+- 飞书连接使用应用专属目录中的密钥和加密凭据文件，见[飞书接入](feishu.md#账号和凭据)。[原生模型存储](models-and-credentials.md#凭据和配置变更)在应用数据目录内加密保存 API Key。完整目录备份含密文和解密密钥，需妥善保管。ChatGPT 授权凭据仍在系统钥匙串中，目录备份不含这些凭据。
 - 业务数据默认不做云同步。模型请求可能携带获准的来信、任务、资料片段和记忆。发送消息或创建日历事件还需要相应的飞书和会话权限。
 
 删除正文时仍要能识别已处理的消息，并核对结果未知的写入。不同清除操作的影响见[数据、卸载与清除](../phase4/user/guide.md#数据卸载与清除)。遇到迁移或存储错误时应保留现场，按[升级失败与恢复](../phase4/user/guide.md#升级失败与恢复)处理。

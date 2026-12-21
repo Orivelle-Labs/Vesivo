@@ -28,7 +28,6 @@ pub const TOOL_NAMES: &[&str] = &[
     "calendar_free_busy",
     "calendar_create",
 ];
-const MAX_RESPONSE: usize = 262144;
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ToolCall {
@@ -232,7 +231,10 @@ pub(crate) fn credential_security_error(status: i32) -> NativeError {
 pub(crate) fn credential_vault_error(mut error: NativeError) -> NativeError {
     // Only failures returned by Vault.get_for_inference enter this normalization.
     // Metadata, binding and cancellation errors keep their existing semantics.
-    if error.kind == "auth" && !RETURNED_CREDENTIAL_MESSAGES.contains(&error.message) {
+    if error.kind == "auth"
+        && error.message != crate::model::api_vault::READ_ERROR
+        && !RETURNED_CREDENTIAL_MESSAGES.contains(&error.message)
+    {
         error.message = RETURNED_CREDENTIAL_MESSAGES[4];
     }
     error
@@ -283,13 +285,13 @@ fn http_status_error(status: reqwest::StatusCode) -> NativeError {
     )
     .with_http_diagnostic(crate::http_rejection::HttpDiagnostic::unknown(code))
 }
-fn id(v: &str) -> bool {
+pub(crate) fn id(v: &str) -> bool {
     !v.is_empty()
         && v.len() <= 160
         && v.bytes()
             .all(|b| b.is_ascii_alphanumeric() || b"_-.:".contains(&b))
 }
-fn object(v: &Value, max: usize) -> bool {
+pub(crate) fn object(v: &Value, max: usize) -> bool {
     v.is_object() && v.to_string().len() <= max
 }
 impl ModelRequest {
@@ -369,10 +371,6 @@ impl ModelRequest {
             return Err(invalid());
         }
         Ok(())
-    }
-    fn wire(&self, model: &str) -> Value {
-        let messages:Vec<Value>=self.messages.iter().map(|m|{let mut v=json!({"role":m.role,"content":m.content});if !m.tool_calls.is_empty(){v["tool_calls"]=json!(m.tool_calls.iter().map(|c|json!({"id":c.id,"type":"function","function":{"name":c.name,"arguments":c.arguments.to_string()}})).collect::<Vec<_>>())}if let Some(id)=&m.tool_call_id{v["tool_call_id"]=json!(id)}v}).collect();
-        json!({"model":model,"messages":messages,"tools":self.tools.iter().map(|t|json!({"type":"function","function":{"name":t.name,"description":t.description,"parameters":t.parameters}})).collect::<Vec<_>>(),"tool_choice":"auto","parallel_tool_calls":false,"max_tokens":self.max_output_tokens,"stream":false})
     }
 }
 #[derive(Default)]
@@ -1262,8 +1260,7 @@ impl ModelStore {
     ) -> NativeResult<Value> {
         let protocol = self.active_protocol()?;
         let plan = protocol == "chatgpt";
-        let responses = matches!(protocol.as_str(), "openai-responses" | "chatgpt");
-        if !responses && protocol != "openai-chat-completions" {
+        if !matches!(protocol.as_str(), "openai-responses" | "chatgpt") {
             return Err(NativeError::new("auth", "请重新连接模型。"));
         }
         let lock = if plan {
@@ -1302,14 +1299,7 @@ impl ModelStore {
         let key =
             std::str::from_utf8(&key).map_err(|_| NativeError::new("auth", "请重新连接模型。"))?;
         api_progress.advance_http(1);
-        let url = resource(
-            &saved.endpoint,
-            if responses {
-                "responses"
-            } else {
-                "chat/completions"
-            },
-        )?;
+        let url = resource(&saved.endpoint, "responses")?;
         let remaining = deadline.saturating_duration_since(Instant::now());
         if remaining.is_zero() {
             api_progress.deadline_observed.store(true, Ordering::SeqCst);
@@ -1332,11 +1322,7 @@ impl ModelStore {
             api_progress.deadline_observed.store(true, Ordering::SeqCst);
             return Err(api_timeout());
         }
-        let body = if responses {
-            crate::responses::wire(r, &saved.model, plan)
-        } else {
-            r.wire(&saved.model)
-        };
+        let body = crate::responses::wire(r, &saved.model, plan);
         let request = client.post(url).bearer_auth(key).json(&body);
         // A Rust await-entry marker is not proof that the OS sent bytes.
         api_progress.advance_http(2);
@@ -1356,125 +1342,8 @@ impl ModelStore {
             let diagnostic = crate::http_rejection::read(&mut response, deadline).await;
             return Err(http_status_error(status).with_http_diagnostic(diagnostic));
         }
-        if responses {
-            return crate::responses::read(r, response, plan).await;
-        }
-        if response
-            .content_length()
-            .is_some_and(|n| n > MAX_RESPONSE as u64)
-            || !response
-                .headers()
-                .get(reqwest::header::CONTENT_TYPE)
-                .and_then(|h| h.to_str().ok())
-                .is_some_and(|s| {
-                    s.split(';')
-                        .next()
-                        .is_some_and(|t| t.trim().eq_ignore_ascii_case("application/json"))
-                })
-        {
-            return Err(invalid());
-        }
-        let mut body = Vec::new();
-        while let Some(chunk) = response.chunk().await.map_err(|error| {
-            if error.is_timeout() {
-                api_progress.deadline_observed.store(true, Ordering::SeqCst);
-            }
-            NativeError::new("network", "读取模型结果时连接中断。")
-        })? {
-            if body.len() + chunk.len() > MAX_RESPONSE {
-                return Err(invalid());
-            }
-            body.extend_from_slice(&chunk)
-        }
-        let payload: Value = serde_json::from_slice(&body).map_err(|_| invalid())?;
-        normalize_response(r, &payload)
+        crate::responses::read(r, response, plan, &api_progress.deadline_observed).await
     }
-}
-pub fn normalize_response(r: &ModelRequest, payload: &Value) -> NativeResult<Value> {
-    let choices = payload["choices"].as_array().ok_or_else(invalid)?;
-    if choices.len() != 1 {
-        return Err(invalid());
-    }
-    let choice = &choices[0];
-    let m = &choice["message"];
-    if m["role"] != "assistant" {
-        return Err(NativeError::new(
-            "unsupported",
-            "模型响应角色不符合当前协议。",
-        ));
-    }
-    if m["refusal"].is_string() {
-        return Err(NativeError::new(
-            "unsupported",
-            "模型响应包含拒绝标记，计划未执行。",
-        ));
-    }
-    let content = match m.get("content") {
-        Some(Value::String(s)) if s.len() <= 16384 => Some(s.clone()),
-        Some(Value::Null) => None,
-        _ => return Err(invalid()),
-    };
-    let calls = match m.get("tool_calls") {
-        None | Some(Value::Null) => vec![],
-        Some(Value::Array(c)) if !c.is_empty() && c.len() <= 8 => c.clone(),
-        _ => return Err(invalid()),
-    };
-    let allowed: HashSet<_> = r.tools.iter().map(|t| t.name.as_str()).collect();
-    let mut ids = HashSet::new();
-    let mut normalized = Vec::new();
-    for c in calls {
-        let name = c["function"]["name"].as_str().ok_or_else(invalid)?;
-        let call_id = c["id"].as_str().ok_or_else(invalid)?;
-        let args = c["function"]["arguments"]
-            .as_str()
-            .filter(|a| a.len() <= 8192)
-            .ok_or_else(invalid)?;
-        let args: Value = serde_json::from_str(args).map_err(|_| invalid())?;
-        if c["type"] != "function"
-            || !allowed.contains(name)
-            || !id(call_id)
-            || !ids.insert(call_id.to_owned())
-            || !object(&args, 8192)
-        {
-            return Err(invalid());
-        }
-        normalized.push(ToolCall {
-            id: call_id.to_owned(),
-            name: name.to_owned(),
-            arguments: args,
-        });
-    }
-    if normalized.is_empty() {
-        if choice["finish_reason"] != "stop" || content.as_ref().is_none_or(|s| s.trim().is_empty())
-        {
-            return Err(invalid());
-        }
-    } else if choice["finish_reason"] != "tool_calls" {
-        return Err(invalid());
-    }
-    let mut usage = json!({});
-    if let Some(u) = payload.get("usage").filter(|v| !v.is_null()) {
-        if !u.is_object() {
-            return Err(invalid());
-        }
-        for (wire, name) in [
-            ("prompt_tokens", "promptTokens"),
-            ("completion_tokens", "completionTokens"),
-            ("total_tokens", "totalTokens"),
-        ] {
-            if let Some(v) = u.get(wire) {
-                let n = v
-                    .as_u64()
-                    .filter(|n| *n <= 1_000_000_000)
-                    .ok_or_else(invalid)?;
-                usage[name] = json!(n)
-            }
-        }
-    }
-    validate_usage(&usage)?;
-    Ok(
-        json!({"callId":r.call_id,"ok":true,"modelFingerprint":r.model_fingerprint,"message":Message{role:"assistant".into(),content,tool_calls:normalized,tool_call_id:None},"usage":usage}),
-    )
 }
 pub(crate) fn validate_usage(usage: &Value) -> NativeResult<()> {
     if let Some(total) = usage["totalTokens"].as_u64() {
@@ -1539,7 +1408,7 @@ mod local_credential_check_tests {
         store
             .save(ModelSave {
                 models: Default::default(),
-                protocol: "openai-chat-completions".into(),
+                protocol: "openai-responses".into(),
                 endpoint: "https://synthetic.invalid/credential-only".into(),
                 model: "synthetic-model".into(),
                 api_key: Some("synthetic-saved-key".into()),
@@ -1835,20 +1704,22 @@ mod tests {
         let request = request(&store);
         let mut response: Value = serde_json::from_str(TOOL).unwrap();
         for usage in [
-            json!({"prompt_tokens":10000,"completion_tokens":5000,"total_tokens":0}),
-            json!({"prompt_tokens":10,"total_tokens":9}),
-            json!({"completion_tokens":10,"total_tokens":9}),
+            json!({"input_tokens":10000,"output_tokens":5000,"total_tokens":0}),
+            json!({"input_tokens":10,"total_tokens":9}),
+            json!({"output_tokens":10,"total_tokens":9}),
         ] {
             response["usage"] = usage;
             assert_eq!(
-                normalize_response(&request, &response).unwrap_err().kind,
+                crate::responses::normalize(&request, &response, false)
+                    .unwrap_err()
+                    .kind,
                 "protocol"
             );
         }
-        response["usage"] = json!({"prompt_tokens":10,"completion_tokens":4,"total_tokens":20});
-        assert!(normalize_response(&request, &response).is_ok());
+        response["usage"] = json!({"input_tokens":10,"output_tokens":4,"total_tokens":20});
+        assert!(crate::responses::normalize(&request, &response, false).is_ok());
         response["usage"] = json!({});
-        assert!(normalize_response(&request, &response).is_ok());
+        assert!(crate::responses::normalize(&request, &response, false).is_ok());
         drop(store);
         std::fs::remove_dir_all(dir).unwrap();
     }
@@ -1889,7 +1760,7 @@ mod tests {
         );
         s.save(ModelSave {
             models: Default::default(),
-            protocol: "openai-chat-completions".into(),
+            protocol: "openai-responses".into(),
             endpoint: endpoint.into(),
             model: "fixture-model".into(),
             api_key: Some("fixture-private-key".into()),
@@ -2092,7 +1963,7 @@ mod tests {
             store
                 .save(ModelSave {
                     models: Default::default(),
-                    protocol: "openai-chat-completions".into(),
+                    protocol: "openai-responses".into(),
                     endpoint: format!("http://{}/v1", listener.local_addr().unwrap()),
                     model: "fixture-model".into(),
                     api_key: Some("fixture-key".into()),
@@ -2430,7 +2301,7 @@ mod tests {
             store
                 .save(ModelSave {
                     models: Default::default(),
-                    protocol: "openai-chat-completions".into(),
+                    protocol: "openai-responses".into(),
                     endpoint: "https://synthetic.invalid/v1".into(),
                     model: "fixture-model".into(),
                     api_key: Some("synthetic-private-api-key".into()),
@@ -2537,7 +2408,7 @@ mod tests {
             store
                 .save(ModelSave {
                     models: Default::default(),
-                    protocol: "openai-chat-completions".into(),
+                    protocol: "openai-responses".into(),
                     endpoint: "https://synthetic.invalid/v1".into(),
                     model: "fixture-model".into(),
                     api_key: Some("fixture-private-key".into()),
@@ -2677,7 +2548,7 @@ mod tests {
             store
                 .save(ModelSave {
                     models: Default::default(),
-                    protocol: "openai-chat-completions".into(),
+                    protocol: "openai-responses".into(),
                     endpoint: format!("http://{}/v1", listener.local_addr().unwrap()),
                     model: "fixture-model".into(),
                     api_key: Some("fixture-private-key".into()),
@@ -2863,8 +2734,8 @@ mod tests {
         });
         (endpoint, rx, thread)
     }
-    const TOOL: &str = r#"{"choices":[{"finish_reason":"tool_calls","message":{"role":"assistant","content":null,"tool_calls":[{"id":"call_fixture","type":"function","function":{"name":"documents_search","arguments":"{\"query\":\"release\"}"}}]}}],"usage":{"prompt_tokens":10,"completion_tokens":4,"total_tokens":14}}"#;
-    const TEXT: &str = r#"{"choices":[{"finish_reason":"stop","message":{"role":"assistant","content":"The selected document was found."}}],"usage":{"total_tokens":9}}"#;
+    const TOOL: &str = r#"{"status":"completed","output":[{"type":"function_call","call_id":"call_fixture","name":"documents_search","arguments":"{\"query\":\"release\"}"}],"usage":{"input_tokens":10,"output_tokens":4,"total_tokens":14}}"#;
+    const TEXT: &str = r#"{"status":"completed","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"The selected document was found."}]}],"usage":{"total_tokens":9}}"#;
     #[tokio::test]
     async fn http_rejection_detail_keeps_received_status_at_deadline_and_honors_cancel_fences() {
         for variant in ["deadline", "cancel", "configuration"] {
@@ -2940,7 +2811,7 @@ mod tests {
                 store
                     .save(crate::protocol::ModelSave {
                         models: Default::default(),
-                        protocol: "openai-chat-completions".into(),
+                        protocol: "openai-responses".into(),
                         endpoint: endpoint.clone(),
                         model: "changed-synthetic-model".into(),
                         api_key: None,
@@ -2995,21 +2866,24 @@ mod tests {
         let request = request(&store);
         for role in [None, Some(json!(null)), Some(json!("user")), Some(json!(1))] {
             let mut payload: Value = serde_json::from_str(TEXT).unwrap();
-            let message = payload["choices"][0]["message"].as_object_mut().unwrap();
+            let message = payload["output"][0].as_object_mut().unwrap();
             message.remove("role");
             if let Some(role) = role {
                 message.insert("role".into(), role);
             }
-            message.insert("refusal".into(), json!("CANARY-provider-private-text"));
-            let error = normalize_response(&request, &payload).unwrap_err();
+            message.insert(
+                "content".into(),
+                json!([{"type":"refusal","refusal":"CANARY-provider-private-text"}]),
+            );
+            let error = crate::responses::normalize(&request, &payload, false).unwrap_err();
             assert_eq!(error.kind, "unsupported");
             assert_eq!(error.message, "模型响应角色不符合当前协议。");
             assert!(!format!("{error:?}").contains("CANARY"));
         }
         for refusal in ["", "CANARY-provider-private-text"] {
             let mut payload: Value = serde_json::from_str(TEXT).unwrap();
-            payload["choices"][0]["message"]["refusal"] = json!(refusal);
-            let error = normalize_response(&request, &payload).unwrap_err();
+            payload["output"][0]["content"] = json!([{"type":"refusal","refusal":refusal}]);
+            let error = crate::responses::normalize(&request, &payload, false).unwrap_err();
             assert_eq!(error.kind, "unsupported");
             assert_eq!(error.message, "模型响应包含拒绝标记，计划未执行。");
             assert!(!format!("{error:?}").contains("CANARY"));
@@ -3017,21 +2891,20 @@ mod tests {
         for refusal in [None, Some(Value::Null)] {
             let mut payload: Value = serde_json::from_str(TEXT).unwrap();
             if let Some(refusal) = refusal {
-                payload["choices"][0]["message"]["refusal"] = refusal;
+                payload["output"][0]["content"][0]["refusal"] = refusal;
             }
-            let result = normalize_response(&request, &payload).unwrap();
+            let result = crate::responses::normalize(&request, &payload, false).unwrap();
             assert_eq!(result["message"]["role"], "assistant");
             assert_eq!(result["usage"]["totalTokens"], 9);
         }
         for body in [
-            r#"{"choices":[]}"#,
-            r#"{"choices":[{"finish_reason":"length","message":{"role":"assistant","content":"CANARY-provider-private-text"}}]}"#,
-            r#"{"choices":[{"finish_reason":"tool_calls","message":{"role":"assistant","content":null}}]}"#,
-            r#"{"choices":[{"finish_reason":"stop","message":{"role":"assistant","content":[]}}]}"#,
-            r#"{"choices":[{"finish_reason":"stop","message":{"role":"assistant","content":"text"}}],"usage":{"prompt_tokens":3,"total_tokens":2}}"#,
+            json!({"choices":[]}),
+            json!({"status":"incomplete","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"CANARY-provider-private-text"}]}]}),
+            json!({"status":"completed","output":[{"type":"function_call"}]}),
+            json!({"status":"completed","output":[{"type":"message","role":"assistant","content":[]}]}),
+            json!({"status":"completed","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"text"}]}],"usage":{"input_tokens":3,"total_tokens":2}}),
         ] {
-            let error =
-                normalize_response(&request, &serde_json::from_str(body).unwrap()).unwrap_err();
+            let error = crate::responses::normalize(&request, &body, false).unwrap_err();
             assert_eq!(error.kind, "protocol");
             assert!(!format!("{error:?}").contains("CANARY"));
         }
@@ -3060,12 +2933,14 @@ mod tests {
             tool_call_id: Some("unpaired".into()),
         };
         assert!(bad.validate().is_err());
+        let call = json!({"type":"function_call","call_id":"c","name":"documents_search","arguments":"{}"});
         for body in [
-            r#"{"choices":[{"finish_reason":"length","message":{"role":"assistant","content":"truncated"}}]}"#,
-            r#"{"choices":[{"finish_reason":"tool_calls","message":{"role":"assistant","content":null}}]}"#,
-            r#"{"choices":[{"finish_reason":"tool_calls","message":{"role":"assistant","content":null,"tool_calls":[{"id":"c","type":"function","function":{"name":"shell","arguments":"{}"}}]}}]}"#,
+            json!({"status":"incomplete","output":[call]}),
+            json!({"status":"completed","output":[call,call]}),
+            json!({"status":"completed","output":[{"type":"function_call","call_id":"c","name":"shell","arguments":"{}"}]}),
+            json!({"status":"completed","output":[{"type":"function_call","call_id":"c","name":"documents_search","arguments":"[]"}]}),
         ] {
-            assert!(normalize_response(&r, &serde_json::from_str(body).unwrap()).is_err());
+            assert!(crate::responses::normalize(&r, &body, false).is_err());
         }
         drop(s);
         std::fs::remove_dir_all(dir).unwrap();
@@ -3099,10 +2974,13 @@ mod tests {
         let second = s.infer(r, || true).await.unwrap();
         let a = rx.recv().unwrap();
         let b = rx.recv().unwrap();
-        assert!(a.starts_with("POST /v1/chat/completions "));
+        assert!(a.starts_with("POST /v1/responses "));
         assert!(a.contains("Bearer fixture-private-key"));
         assert!(a.contains("\"model\":\"fixture-model\""));
-        assert!(b.contains("\"tool_call_id\":\"call_fixture\""));
+        assert!(
+            b.contains("\"call_id\":\"call_fixture\"")
+                && b.contains("\"type\":\"function_call_output\"")
+        );
         assert!(b.contains("release facts"));
         assert!(!first.to_string().contains("fixture-private-key"));
         assert!(!second.to_string().contains("fixture-private-key"));
@@ -3187,7 +3065,7 @@ mod tests {
             .unwrap();
         s.save(ModelSave {
             models: Default::default(),
-            protocol: "openai-chat-completions".into(),
+            protocol: "openai-responses".into(),
             endpoint,
             model: "different-model".into(),
             api_key: None,

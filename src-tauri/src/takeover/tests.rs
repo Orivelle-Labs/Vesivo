@@ -38,6 +38,12 @@ fn complete(data: &Path, v: &str) -> Registration {
 }
 fn legacy(data: &Path) -> String {
     catalog::trial(data).unwrap();
+    rw(data, "native")
+        .execute(
+            "UPDATE active_model SET protocol='openai-chat-completions'",
+            [],
+        )
+        .unwrap();
     let client = rw(data, "client");
     let bound = json!({"platform":"feishu","tenantId":"tenant1","appId":"cli_fixture","userOpenId":"ou_fixture","configInstance":"v1:🫖Ée\u{301}测试"});
     let key = vesivo_core::binding_key(&bound).unwrap();

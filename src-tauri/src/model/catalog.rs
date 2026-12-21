@@ -9,7 +9,7 @@ fn invalid() -> NativeError {
     NativeError::new("protocol", "未获取到可用模型。")
 }
 fn credential() -> NativeError {
-    NativeError::new("auth", "请检查服务地址和密钥。")
+    NativeError::new("auth", "请检查 API 地址和密钥。")
 }
 
 fn models(value: &Value, plan: bool, key: &str) -> NativeResult<Vec<Value>> {
@@ -179,23 +179,29 @@ impl ModelStore {
             if store.fingerprint()?.as_deref() != Some(&fp) {
                 return Err(changed());
             }
-            let saved = store.saved()?.ok_or_else(changed)?;
+            let mut saved = store.saved()?.ok_or_else(changed)?;
             let protocol = store.active_protocol()?;
             let plan = endpoint.is_none();
-            if plan != saved.account.starts_with("chatgpt-")
+            // An inactive legacy connection may only be retested explicitly.
+            if (background && protocol != "openai-responses")
+                || plan != saved.account.starts_with("chatgpt-")
                 || (plan && (protocol != "chatgpt" || saved.endpoint != RESOURCE))
                 || (!plan
                     && (!matches!(
                         protocol.as_str(),
-                        "openai-chat-completions" | "openai-responses" | "codex-cli"
+                        "openai-chat-completions" | "openai-responses"
                     ) || endpoint.as_ref() != Some(&service_base(&saved.endpoint)?)))
             {
                 return Err(changed());
             }
+            if !plan {
+                store.ensure_local_api(&mut saved)?;
+            }
+            let vault = store.model_vault(&saved.account);
             let key = Zeroizing::new(if background {
-                store.vault.get_for_refresh(&saved.account)?
+                vault.get_for_refresh(&saved.account)?
             } else {
-                store.vault.get(&saved.account)?
+                vault.get(&saved.account)?
             });
             Ok((saved.account, key))
         })

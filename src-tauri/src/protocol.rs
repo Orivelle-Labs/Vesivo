@@ -964,7 +964,7 @@ pub fn validate_request(r: &ProductRequest) -> NativeResult<()> {
         "model.save" => {
             let p: ModelSave = decode(&r.params)?;
             ensure(
-                (p.protocol == "openai-chat-completions" || p.protocol == "openai-responses")
+                p.protocol == "openai-responses"
                     && crate::model::valid_model(&p.model)
                     && p.models.valid()
                     && !p.model.trim().is_empty()
@@ -1071,6 +1071,15 @@ pub fn validate_request(r: &ProductRequest) -> NativeResult<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn only_responses_can_be_saved_as_api() {
+        let mut params = json!({"protocol":"openai-responses","endpoint":"https://example.invalid/v1","model":"fixture","apiKey":"synthetic"});
+        assert!(validate_request(&request("model.save", params.clone())).is_ok());
+        for protocol in ["openai-chat-completions", "chatgpt", "codex-cli", "unknown"] {
+            params["protocol"] = json!(protocol);
+            assert!(validate_request(&request("model.save", params.clone())).is_err());
+        }
+    }
     #[test]
     fn local_credential_check_requires_exact_consent_binding_and_scoped_cancel() {
         let fingerprint = "a".repeat(64);

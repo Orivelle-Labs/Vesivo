@@ -326,7 +326,7 @@ export const useClientStore = defineStore('client', () => {
   const apiCatalog = shallowRef<{ models: ModelOption[]; tested: boolean } | null>(null);
   const savedApi = computed(() => {
     const m = snapshot.value?.model;
-    if (!m?.ready || (m.protocol !== 'openai-responses' && m.protocol !== 'openai-chat-completions')
+    if (!m?.ready || m.protocol !== 'openai-responses'
         || !m.keyConfigured || !m.endpoint || !/^[a-f0-9]{64}$/.test(m.fingerprint)) return null;
     return { endpoint: m.endpoint, modelFingerprint: m.fingerprint };
   });

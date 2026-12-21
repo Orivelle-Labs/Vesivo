@@ -91,7 +91,7 @@ page.setDefaultTimeout(5000);
 page.on('pageerror', error => faults.push(error.message));
 let events = Promise.resolve();
 // The native shell supplies the public model summary alongside worker state.
-const fixtureModel = { protocol: 'openai-chat-completions', ready: true, keyConfigured: true, model: 'fixture', fingerprint: 'a'.repeat(64) };
+const fixtureModel = { protocol: 'openai-responses', ready: true, keyConfigured: true, model: 'fixture', fingerprint: 'a'.repeat(64) };
 // The historical JS service is sealed. Simulate the Rust list markers only.
 // Rust store tests cover persistence, account binding and pagination.
 let handledRevision;

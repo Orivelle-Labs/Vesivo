@@ -2285,7 +2285,7 @@ mod tests {
         model
             .save(crate::protocol::ModelSave {
                 models: Default::default(),
-                protocol: "openai-chat-completions".into(),
+                protocol: "openai-responses".into(),
                 endpoint: "https://synthetic.invalid/credential-only".into(),
                 model: "synthetic-model".into(),
                 api_key: Some("synthetic-key".into()),
@@ -2890,7 +2890,7 @@ mod tests {
         store
             .save(ModelSave {
                 models: Default::default(),
-                protocol: "openai-chat-completions".into(),
+                protocol: "openai-responses".into(),
                 endpoint: format!("http://{}/v1", listener.local_addr().unwrap()),
                 model: "fixture-model".into(),
                 api_key: Some("fixture-key".into()),
@@ -3065,7 +3065,7 @@ createInterface({input:process.stdin}).on('line',line=>{
         store
             .save(ModelSave {
                 models: Default::default(),
-                protocol: "openai-chat-completions".into(),
+                protocol: "openai-responses".into(),
                 endpoint: format!("http://{}/v1", listener.local_addr().unwrap()),
                 model: "fixture-model".into(),
                 api_key: Some("fixture-private-key".into()),
@@ -3208,7 +3208,7 @@ createInterface({input:process.stdin}).on('line',line=>{
         initial
             .save(ModelSave {
                 models: Default::default(),
-                protocol: "openai-chat-completions".into(),
+                protocol: "openai-responses".into(),
                 endpoint: endpoint.clone(),
                 model: "synthetic-api-model".into(),
                 api_key: Some("CANARY-synthetic-api-key".into()),
@@ -3230,7 +3230,7 @@ createInterface({input:process.stdin}).on('line',line=>{
         restored
             .save(ModelSave {
                 models: Default::default(),
-                protocol: "openai-chat-completions".into(),
+                protocol: "openai-responses".into(),
                 endpoint,
                 model: "synthetic-api-model".into(),
                 api_key: None,
@@ -3320,8 +3320,8 @@ createInterface({input:process.stdin}).on('line',line=>{
         // Start the request deadline after preparing and verifying the runtime.
         let server = thread::spawn(move || {
             let bodies = [
-                r#"{"choices":[{"finish_reason":"tool_calls","message":{"role":"assistant","content":null,"tool_calls":[{"id":"synthetic-memory-call","type":"function","function":{"name":"memory_search","arguments":"{\"query\":\"violet-pebble\"}"}}]}}],"usage":{"prompt_tokens":10,"completion_tokens":4,"total_tokens":14}}"#,
-                r#"{"choices":[{"finish_reason":"stop","message":{"role":"assistant","content":"Saved synthetic memory: violet-pebble result."}}],"usage":{"prompt_tokens":20,"completion_tokens":5,"total_tokens":25}}"#,
+                r#"{"status":"completed","output":[{"type":"function_call","call_id":"synthetic-memory-call","name":"memory_search","arguments":"{\"query\":\"violet-pebble\"}"}],"usage":{"input_tokens":10,"output_tokens":4,"total_tokens":14}}"#,
+                r#"{"status":"completed","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"Saved synthetic memory: violet-pebble result."}]}],"usage":{"input_tokens":20,"output_tokens":5,"total_tokens":25}}"#,
             ];
             let until = Instant::now() + Duration::from_secs(15);
             for body in bodies {
@@ -3358,7 +3358,7 @@ createInterface({input:process.stdin}).on('line',line=>{
                             })
                             .unwrap();
                         if bytes.len() >= end + 4 + length {
-                            assert!(headers.starts_with("POST /v1/chat/completions "));
+                            assert!(headers.starts_with("POST /v1/responses "));
                             assert!(
                                 headers
                                     .to_ascii_lowercase()
@@ -3417,17 +3417,11 @@ createInterface({input:process.stdin}).on('line',line=>{
         let first = requests_rx.recv_timeout(Duration::from_secs(1)).unwrap();
         let second = requests_rx.recv_timeout(Duration::from_secs(1)).unwrap();
         assert_eq!(first["model"], "synthetic-api-model");
-        assert_eq!(
-            second["messages"][1]["tool_calls"][0]["id"],
-            "synthetic-memory-call"
-        );
-        assert_eq!(second["messages"][2]["role"], "tool");
-        assert_eq!(
-            second["messages"][2]["tool_call_id"],
-            "synthetic-memory-call"
-        );
+        assert_eq!(second["input"][1]["call_id"], "synthetic-memory-call");
+        assert_eq!(second["input"][2]["type"], "function_call_output");
+        assert_eq!(second["input"][2]["call_id"], "synthetic-memory-call");
         assert!(
-            second["messages"][2]["content"]
+            second["input"][2]["output"]
                 .as_str()
                 .unwrap()
                 .contains("violet-pebble result")
@@ -3499,7 +3493,7 @@ createInterface({input:process.stdin}).on('line',line=>{
             }
             seen_tx.send(()).unwrap();
             thread::sleep(Duration::from_millis(400));
-            let body = r#"{"choices":[{"finish_reason":"stop","message":{"role":"assistant","content":"Selected document result."}}],"usage":{"total_tokens":5}}"#;
+            let body = r#"{"status":"completed","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"Selected document result."}]}],"usage":{"total_tokens":5}}"#;
             write!(c,"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",body.len()).unwrap();
         });
         let store = Arc::new(
@@ -3512,7 +3506,7 @@ createInterface({input:process.stdin}).on('line',line=>{
         store
             .save(ModelSave {
                 models: Default::default(),
-                protocol: "openai-chat-completions".into(),
+                protocol: "openai-responses".into(),
                 endpoint,
                 model: "native-only-model".into(),
                 api_key: Some("native-only-key".into()),

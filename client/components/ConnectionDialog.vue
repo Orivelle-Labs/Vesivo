@@ -265,7 +265,6 @@ function formatCredentialTime(value: string | null | undefined) {
           <div class="line">续期凭据到期<em>{{formatCredentialTime(connection.refresh.expiresAt)}}</em></div>
           <div class="line">设备密钥<em>{{connection.refresh.dpopKeyStatus||'未确认'}}</em></div>
           <div class="line">令牌类型<em>{{connection.refresh.tokenType||'未确认'}}</em></div>
-          <div class="line">本机存储<em>{{[connection.refresh.dpopKeyProvider,connection.refresh.dpopKeySecurityLevel].filter(Boolean).join(' / ')||'未确认'}}</em></div>
         </div>
         <div class="actions"><button class="btn" @click="back">返回</button><button class="btn primary" :disabled="client.busy" @click="start('create')">重新授权</button></div>
       </template>

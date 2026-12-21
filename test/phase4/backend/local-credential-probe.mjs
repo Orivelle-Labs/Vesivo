@@ -9,9 +9,9 @@ import { upgradeFixtureContext } from './upgrade-fixture.mjs';
 const canonical = value => Array.isArray(value) ? value.map(canonical) : value && typeof value === 'object' ? Object.fromEntries(Object.keys(value).sort().map(key => [key, canonical(value[key])])) : value;
 const digest = value => createHash('sha256').update(value).digest();
 export function validateCredentialProbe({ method, path, authorization, body }, { key, model }) {
-  const expected = { model, messages: [{ role: 'user', content: 'Reply OK.' }], max_tokens: 1, stream: false };
+  const expected = { model, input: [{ role: 'user', content: 'Reply OK.' }], max_output_tokens: 128, stream: true, store: false };
   const authenticated = typeof authorization === 'string' && timingSafeEqual(digest(authorization), digest('Bearer ' + key));
-  return { ok: method === 'POST' && path === '/v1/chat/completions' && authenticated && JSON.stringify(canonical(body)) === JSON.stringify(canonical(expected)), authenticated };
+  return { ok: method === 'POST' && path === '/v1/responses' && authenticated && JSON.stringify(canonical(body)) === JSON.stringify(canonical(expected)), authenticated };
 }
 
 export async function serveCredentialProbe(run, label) {
@@ -41,7 +41,7 @@ export async function serveCredentialProbe(run, label) {
         for await (const chunk of request) { bytes += chunk.length; if (bytes > 4096) throw Error('Fixed probe request limit exceeded'); text += chunk; }
         result = validateCredentialProbe({ method: request.method, path: request.url, authorization: request.headers.authorization, body: JSON.parse(text) }, { key, model: marker.model.name });
       } catch { /* Never retain unexpected body text, headers or network errors. */ }
-      response.writeHead(result.ok ? 200 : 400, { 'content-type': 'application/json' }); response.end(JSON.stringify(result.ok ? { choices: [{ message: { role: 'assistant', content: 'OK' } }], usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 } } : { error: 'Fixed synthetic credential probe refused' }));
+      response.writeHead(result.ok ? 200 : 400, { 'content-type': 'application/json' }); response.end(JSON.stringify(result.ok ? { status: 'completed', output: [{ type: 'message', role: 'assistant', content: [{ type: 'output_text', text: 'OK' }] }], usage: { input_tokens: 1, output_tokens: 1, total_tokens: 2 } } : { error: 'Fixed synthetic credential probe refused' }));
       finish({ ...result, status: result.ok ? 'fixed_synthetic_probe_passed' : 'refused' });
     });
     server.on('error', () => finish({ ok: false, status: 'listener_unavailable' }, Error('Project loopback probe unavailable; no external service used')));
