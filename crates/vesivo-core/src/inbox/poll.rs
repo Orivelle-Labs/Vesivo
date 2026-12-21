@@ -322,7 +322,7 @@ impl Window<'_> {
         }
         let mut latest = None;
         let mut peer = 0;
-        let mut incoming = 0;
+        let mut incoming = Vec::new();
         for m in messages.iter().filter(|m| {
             fresh.contains(s(&m["messageId"]))
                 && m["source"] != "system"
@@ -333,24 +333,39 @@ impl Window<'_> {
             latest = Some(at.max(latest.unwrap_or_else(|| n(&view["lastMessageAtMs"]))));
             if m["source"] == "peer" {
                 peer = peer.max(at);
-                incoming += 1;
+                incoming.push((s(&m["messageId"]).to_owned(), at));
             }
         }
         if let Some(latest) = latest {
             let previous = &view["activity"];
             // A late or same-millisecond arrival also invalidates an in-flight
             // read acknowledgement. Older installations have no unread counter.
-            let activity = if incoming > 0 {
+            let activity = if !incoming.is_empty() {
                 if previous["kind"] == "message" {
                     peer = peer.max(n(&previous["atMs"]));
                 }
                 json!({"kind":"message","id":service.id(),"atMs":peer,
-                    "unreadCount":n(&previous["unreadCount"]).saturating_add(incoming)})
+                    "unreadCount":n(&previous["unreadCount"]).saturating_add(incoming.len() as i64)})
             } else {
                 previous.clone()
             };
-            service.db.execute("UPDATE discovered SET chat_json=json_set(chat_json,'$.lastMessageAtMs',?,'$.activity',json(?)) WHERE account_key=? AND chat_id=?",
-                params![latest,activity.to_string(),self.account,self.chat])?;
+            service.atomic(|| {
+                service.track_unread(&self.account, self.chat, &incoming)?;
+                service.db.execute(
+                    "UPDATE discovered SET chat_json=json_set(chat_json,'$.lastMessageAtMs',?,'$.activity',json(?))
+                     WHERE account_key=? AND chat_id=?",
+                    params![latest, activity.to_string(), self.account, self.chat],
+                )?;
+                Ok(())
+            })?;
+            // Persist reminders before waiting on the network. Reconcile
+            // before publishing the window, without filtering agent inputs.
+            if continuous_inbox(&self.grant) && !yes(&view["muted"]) {
+                for page in incoming.chunks(unread::BATCH) {
+                    let batch: Vec<_> = page.iter().map(|(id, _)| (view, id.as_str())).collect();
+                    service.reconcile_unread(&self.grant, &self.account, &batch)?;
+                }
+            }
         }
         Ok(())
     }

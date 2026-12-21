@@ -393,6 +393,14 @@ impl Channel {
 fn protective(v: &V) -> bool {
     vesivo_core::protective_control(s(&v["method"]), &v["params"])
 }
+fn internal_request(r: &V) -> bool {
+    let method = s(&r["method"]);
+    // Only the trusted desktop host writes this pipe. Its model operations
+    // reserve the original UI request ID in the shared receipt ledger. The
+    // public IPC validator rejects native.bump itself.
+    internal_method(method)
+        && (method == "native.bump" || s(&r["requestId"]).starts_with("native-"))
+}
 fn cancels(v: &V) -> bool {
     if v["method"] == "agent.takeover" {
         // Giving work back does not interrupt another conversation. Keep the
@@ -499,9 +507,7 @@ fn run() -> Result<()> {
                     break;
                 }
                 host.activate(&mut r, generation);
-                let internal =
-                    internal_method(s(&r["method"])) && s(&r["requestId"]).starts_with("native-");
-                let reply = service.handle(&r, internal);
+                let reply = service.handle(&r, internal_request(&r));
                 host.revision
                     .fetch_max(n(&reply["revision"]) as u64, Ordering::AcqRel);
                 send(&reply);
@@ -557,6 +563,21 @@ mod worker_tests {
         host.revision.store(35, Ordering::Release);
         host
     }
+    #[test]
+    fn only_the_model_receipt_reservation_can_reuse_a_product_id() {
+        let id = uuid::Uuid::new_v4().to_string();
+        let request = |method: &str, id: &str| json!({"method":method,"requestId":id,"params":{},"expectedRevision":1});
+        assert!(internal_request(&request("native.bump", &id)));
+        for method in ["native.modelChanged", "runtime.startup", "runtime.shutdown"] {
+            assert!(!internal_request(&request(method, &id)));
+            assert!(internal_request(&request(method, &format!("native-{id}"))));
+        }
+        assert!(!internal_request(&request(
+            "agent.learnNow",
+            &format!("native-{id}")
+        )));
+    }
+
     #[test]
     fn worker_requires_the_clean_host_environment() {
         let path = Some(std::ffi::OsStr::new("/usr/bin:/bin"));

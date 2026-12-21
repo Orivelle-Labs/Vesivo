@@ -134,6 +134,7 @@ struct Preferences {
     appearance: String,
     default_marker: bool,
     automatic_updates: Option<bool>,
+    close_behavior: Option<String>,
 }
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -941,6 +942,10 @@ pub fn validate_request(r: &ProductRequest) -> NativeResult<()> {
         "preferences.save" => {
             let p: Preferences = decode(&r.params)?;
             ensure(["system", "light", "dark"].contains(&p.appearance.as_str()))?;
+            ensure(
+                r.params.get("closeBehavior").is_none()
+                    || matches!(p.close_behavior.as_deref(), Some("keep_running" | "quit")),
+            )?;
             let _ = (p.default_marker, p.automatic_updates);
         }
         "data.messages" => {
@@ -1243,6 +1248,20 @@ mod tests {
             method: method.into(),
             params,
             expected_revision: Some(1),
+        }
+    }
+    #[test]
+    fn close_behavior_is_optional_and_closed() {
+        let validate = |p| validate_request(&request("preferences.save", p)).is_ok();
+        let mut prefs = json!({"appearance":"system","defaultMarker":false});
+        assert!(validate(prefs.clone()));
+        for value in ["keep_running", "quit"] {
+            prefs["closeBehavior"] = json!(value);
+            assert!(validate(prefs.clone()));
+        }
+        for value in [Value::Null, json!("hide"), json!(false)] {
+            prefs["closeBehavior"] = value;
+            assert!(!validate(prefs.clone()));
         }
     }
     #[test]

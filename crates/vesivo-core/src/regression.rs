@@ -110,6 +110,47 @@ fn every_method_on_empty_storage_matches_js_admission_and_revision() {
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 #[test]
+fn close_preference_survives_other_edits_and_restart() {
+    let dir = Dir::new();
+    let host = Arc::new(Local::default());
+    let mut sv = dir.open(&host);
+    for (id, params, expected) in [
+        (
+            "quit",
+            json!({"appearance":"light","defaultMarker":false,"closeBehavior":"quit"}),
+            true,
+        ),
+        (
+            "old",
+            json!({"appearance":"dark","defaultMarker":true}),
+            true,
+        ),
+        (
+            "bad",
+            json!({"appearance":"light","defaultMarker":false,"closeBehavior":"hide"}),
+            false,
+        ),
+        (
+            "null",
+            json!({"appearance":"light","defaultMarker":false,"closeBehavior":null}),
+            false,
+        ),
+    ] {
+        let r = json!({"method":"preferences.save","params":params,"requestId":id,
+            "expectedRevision":sv.snapshot().unwrap()["revision"]});
+        let result = sv.handle(&r, false);
+        assert_eq!(result["ok"], expected, "{result}");
+        if !expected {
+            assert_eq!(result["error"]["kind"], "validation");
+        }
+    }
+    drop(sv);
+    let prefs = dir.open(&host).snapshot().unwrap()["preferences"].clone();
+    assert_eq!(prefs["appearance"], "dark");
+    assert_eq!(prefs["defaultMarker"], true);
+    assert_eq!(prefs["closeBehavior"], "quit");
+}
+#[test]
 fn lifecycle_events_duplicates_and_update_barrier_match_js() {
     let dir = Dir::new();
     let host = Arc::new(Local::default());

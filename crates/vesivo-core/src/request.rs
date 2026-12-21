@@ -174,7 +174,17 @@ impl Service {
                     return Ok((self.snapshot()?, true));
                 }
                 self.atomic(|| {
-                    if r["expectedRevision"] != self.revision()? {
+                    let expected = n(&r["expectedRevision"]);
+                    let current = self.revision()?;
+                    let same_preview = m == "agent.learnNow"
+                        && expected < current
+                        && self
+                            .agent
+                            .manual_preview
+                            .borrow()
+                            .as_ref()
+                            .is_some_and(|p| expected >= p.since);
+                    if expected != current && !same_preview {
                         return fail("conflict", "状态已变化，请刷新后再确认。");
                     }
                     self.db.execute(
@@ -184,6 +194,10 @@ impl Service {
                     self.bump()
                 })?;
                 claimed = true;
+                // Never carry a preview across another explicit mutation.
+                if m != "agent.learnNow" {
+                    self.agent.manual_preview.take();
+                }
             }
             let mut data = self.dispatch(m, p)?;
             if data.is_null() {
@@ -236,6 +250,8 @@ impl Service {
                 if !matches!(s(&p["appearance"]), "light" | "dark" | "system")
                     || !p["defaultMarker"].is_boolean()
                     || p.get("automaticUpdates").is_some_and(|v| !v.is_boolean())
+                    || p.get("closeBehavior")
+                        .is_some_and(|v| !matches!(s(v), "keep_running" | "quit"))
                 {
                     return fail("validation", "偏好设置无效。");
                 }

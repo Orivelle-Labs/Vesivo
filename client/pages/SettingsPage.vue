@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import ChoiceMenu from '../components/ChoiceMenu.vue';
 import { computed, ref, watch } from 'vue';
-import type { Appearance } from '../../shared/ipc';
+import type { Appearance, CloseBehavior } from '../../shared/ipc';
 import Icon from '../components/Icon.vue';
 import Toggle from '../components/Toggle.vue';
 import Modal from '../components/Modal.vue';
@@ -39,6 +39,10 @@ const dialogInfo = computed(() => {
 async function saveAppearance(value: Appearance) {
   await client.call('preferences.save', { appearance: value, defaultMarker: client.snapshot?.preferences.defaultMarker ?? false });
 }
+async function saveCloseBehavior(closeBehavior: CloseBehavior) {
+  const prefs = client.snapshot?.preferences;
+  if (prefs) await client.call('preferences.save', { appearance: prefs.appearance, defaultMarker: prefs.defaultMarker, closeBehavior });
+}
 function openDialog(value: typeof dialog.value) { dialog.value = value; eraseAcknowledged.value = false; }
 function closeDialog(open: boolean) { if (!open) dialog.value = null; }
 async function confirm() {
@@ -65,6 +69,13 @@ async function confirm() {
             :disabled="!client.snapshot || client.busy"
             :options="[{value:'system',label:'跟随系统'},{value:'light',label:'浅色'},{value:'dark',label:'深色'}]"
             @update:model-value="saveAppearance" />
+        </div>
+        <div class="pref">
+          <span class="name"><Icon name="mini"/>关闭窗口时</span>
+          <ChoiceMenu label="关闭窗口时" :model-value="client.snapshot?.preferences.closeBehavior ?? 'keep_running'"
+            :disabled="!client.snapshot || client.busy"
+            :options="[{value:'keep_running',label:'收起到菜单栏'},{value:'quit',label:'退出 Vesivo'}]"
+            @update:model-value="saveCloseBehavior" />
         </div>
         <div class="pref">
           <span class="name"><Icon name="tag"/>显示代回复标识</span>

@@ -55,6 +55,7 @@ struct Mock {
     requests: Mutex<Vec<V>>,
     events: Mutex<Vec<V>>,
     incoming: Mutex<Vec<V>>,
+    read_status: Mutex<V>,
     sent: Mutex<Vec<V>>,
     lose_reply: AtomicBool,
     stale: AtomicBool,
@@ -142,6 +143,7 @@ impl Host for Mock {
                 ok(page)
             }
             "groupMuteStatus" => ok(json!({})),
+            "messageReadStatus" => ok(self.read_status.lock().unwrap().clone()),
             "listMessages" => ok(
                 json!({"items":self.incoming.lock().unwrap().iter().filter(|m|m["chatId"]==p["chatId"]).cloned().collect::<Vec<_>>(),"hasMore":false,"nextPageToken":null}),
             ),
@@ -224,6 +226,7 @@ fn setup() -> (Dir, Arc<Mock>, Service) {
 fn setup_with_second_group(second_group: bool) -> (Dir, Arc<Mock>, Service) {
     let host = Arc::new(Mock {
         second_group,
+        read_status: Mutex::new(json!({})),
         ..Mock::default()
     });
     host.time.store(NOW, SeqCst);
@@ -446,6 +449,23 @@ fn recent_background_jobs_do_not_hide_a_pending_conversation() {
     assert_eq!(page["tasks"][0]["businessKey"], "local:4");
     assert_eq!(page["tasks"][5]["taskId"], task["taskId"]);
 }
+#[test]
+fn feishu_read_direct_message_keeps_draft_pending_for_approval() {
+    let (_root, h, mut v) = setup();
+    *h.read_status.lock().unwrap() = json!({"om_seen":true});
+    h.push(answer("我会核对。"));
+    h.feed(&mut v, incoming(PERSON, "om_seen", "请核对"));
+    let snap = v.snapshot().unwrap();
+    let chat = items(&snap["chats"])
+        .iter()
+        .find(|c| c["chatId"] == PERSON)
+        .unwrap();
+    assert_eq!(chat["activity"]["unreadCount"], 0);
+    assert_eq!(chat["activity"]["preview"], "请核对");
+    assert_eq!(approval(&v)["turn"], "message:1");
+    assert_eq!(h.writes(), 0);
+}
+
 #[test]
 fn reply_requires_turn_bound_approval_and_verified_readback() {
     let (_root, h, mut v) = setup();

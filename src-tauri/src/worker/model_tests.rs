@@ -41,7 +41,12 @@ impl Host for Mock {
     }
     fn emit(&self, value: Value) {
         self.worker.accept_snapshot_or_reply(value, &|outward| {
-            assert!(outward.pointer("/agent/learning/manualRequest").is_none())
+            assert!(outward.pointer("/agent/learning/manualRequest").is_none());
+            assert!(
+                outward
+                    .pointer("/agent/learning/manualSinceRevision")
+                    .is_none()
+            );
         })
     }
     fn call(&self, kind: &str, arg: Value) -> vesivo_core::Result<Value> {
@@ -97,6 +102,7 @@ impl Host for Mock {
                 json!({"items":self.messages.lock().unwrap().clone(),"hasMore":false,"nextPageToken":null})
             }
             "groupMuteStatus" => json!({}),
+            "messageReadStatus" => json!({}),
             _ => panic!("unexpected operation {}", arg["name"]),
         };
         Ok(json!({"ok":true,"kind":"success","identity":"user","data":data}))
@@ -173,7 +179,11 @@ impl Harness {
     }
     fn send(&mut self, m: &str, p: Value) -> Value {
         let r = self.req(m, p);
-        let internal = vesivo_core::internal_method(m);
+        self.send_request(r)
+    }
+    fn send_request(&mut self, r: ProductRequest) -> Value {
+        let m = r.method.clone();
+        let internal = vesivo_core::internal_method(&m);
         if !internal {
             crate::protocol::validate_request(&r).unwrap();
         }
@@ -186,6 +196,11 @@ impl Harness {
         self.host.worker.accept_snapshot_or_reply(reply, &|_| {});
         let reply = joining.join().unwrap().unwrap();
         assert_eq!(reply["ok"], true, "{m}: {}", reply["error"]);
+        assert!(
+            reply
+                .pointer("/data/agent/learning/manualSinceRevision")
+                .is_none()
+        );
         reply["data"].clone()
     }
     fn prepare(&mut self, active: bool) -> Value {
@@ -243,6 +258,40 @@ impl Harness {
         params
     }
 }
+#[test]
+fn manual_summary_survives_an_unrelated_inbox_refresh_before_the_click_arrives() {
+    for active in [false, true] {
+        let mut h = Harness::new();
+        let params = h.prepare(active);
+        if active {
+            h.send("agent.configure", json!({"enabled":false}));
+        }
+        let click = h.req("agent.learnNow", params);
+        h.host.now.fetch_add(31_000, Ordering::SeqCst);
+        h.core.tick().unwrap();
+        let latest = h.core.snapshot().unwrap();
+        assert!(latest["revision"].as_u64() > click.expected_revision);
+        assert_eq!(latest["agent"]["learning"]["manualCount"], 1);
+        let mut missing = latest.clone();
+        missing["agent"]["learning"]
+            .as_object_mut()
+            .unwrap()
+            .remove("manualSinceRevision");
+        assert!(ManualSummary::request(&click, &missing).is_none());
+        let mut future = click.clone();
+        future.expected_revision = Some(latest["revision"].as_u64().unwrap() + 1);
+        assert!(ManualSummary::request(&future, &latest).is_none());
+        assert!(ManualSummary::request(&click, &latest).is_some());
+        let receipt = h.send_request(click);
+        assert_eq!(receipt["agent"]["learning"]["running"], true);
+        h.core.tick().unwrap();
+        assert_eq!(h.host.calls.load(Ordering::SeqCst), 1);
+        let done = h.core.snapshot().unwrap();
+        assert_eq!(done["agent"]["enabled"], false);
+        assert_eq!(done["agent"]["learning"]["ready"], 0);
+    }
+}
+
 #[test]
 fn one_time_manual_summary_routes_with_or_without_an_existing_draft_policy() {
     for active in [false, true] {

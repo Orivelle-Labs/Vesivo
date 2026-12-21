@@ -23,6 +23,13 @@ mod inference;
 mod learning_jobs;
 mod scheduler;
 
+// The first revision of the continuously displayed, identical manual batch.
+// This is never persisted or restored from a task.
+pub(crate) struct ManualPreview {
+    pub(crate) since: i64,
+    binding: String,
+}
+
 #[derive(Default)]
 pub(crate) struct Agent {
     stopped: bool,
@@ -32,6 +39,7 @@ pub(crate) struct Agent {
     // another event. Empty watches do not poll SQLite on each worker tick.
     pub(crate) focus_due: Cell<Option<i64>>,
     pub(crate) focus_dirty: Cell<bool>,
+    pub(crate) manual_preview: RefCell<Option<ManualPreview>>,
     manual_batch: V,
     manual_run: V,
     active: bool,

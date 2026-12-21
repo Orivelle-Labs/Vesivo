@@ -9,6 +9,8 @@ pub(super) struct Monitor {
     last_discovery: Option<i64>,
     last_read: Option<i64>,
     last_chat: Option<String>,
+    pub(super) unread_cursor: Option<i64>,
+    pub(super) status_retry_at: i64,
     error: Option<&'static str>,
     turn: u8,
     due: Option<i64>,
@@ -108,7 +110,7 @@ impl Service {
     pub(crate) fn inbox_cancel(&mut self) {
         self.inbox.monitor.due = None;
     }
-    fn current_inbox(&self) -> Result<Option<V>> {
+    pub(super) fn current_inbox(&self) -> Result<Option<V>> {
         if self.cancelled()
             || self.initializing
             || self.maintenance
@@ -167,12 +169,12 @@ impl Service {
     }
     fn inbox_cycle(&mut self, g: &V) -> Result<i64> {
         let id = s(&g["grantId"]);
-        if self
+        let refresh = self
             .inbox
             .monitor
             .last_discovery
-            .is_none_or(|at| self.now() - at >= 30_000)
-        {
+            .is_none_or(|at| self.now() - at >= 30_000);
+        if refresh {
             let value = self.discover(&json!({"chatType":"all","recent":true}))?;
             if self.current_inbox()?.is_none_or(|v| v["grantId"] != id) {
                 return Ok(3000);
@@ -186,10 +188,6 @@ impl Service {
             };
             self.inbox.monitor.last_discovery = Some(self.now());
             self.inbox.monitor.error = None;
-            self.changed()?;
-        }
-        if self.now() < n(&g["approvedAtMs"]).saturating_add(1000) {
-            return Ok(3000);
         }
         let chats: Vec<_> = self
             .chats()?
@@ -202,6 +200,20 @@ impl Service {
                     && yes(&c["actions"]["read_context"])
             })
             .collect();
+        if refresh {
+            // Discovery has just verified the user binding. Reconcile even
+            // when no individual chat is due for a new history window.
+            self.refresh_unread(g, &chats)?;
+            // A queued stop owns the revision visible when it interrupted
+            // the lookup. Discard the cancelled cycle without advancing it.
+            if self.current_inbox()?.as_ref() != Some(g) {
+                return Ok(3000);
+            }
+            self.changed()?;
+        }
+        if self.now() < n(&g["approvedAtMs"]).saturating_add(1000) {
+            return Ok(3000);
+        }
         let usage = self
             .db
             .prepare("SELECT chat_id,windows_used,last_started_ms FROM usage WHERE grant_id=?")?

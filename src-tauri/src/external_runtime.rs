@@ -340,6 +340,9 @@ fn profile(
         "/usr/share/locale",
         "/usr/share/zoneinfo",
         "/usr/share/icu",
+        // macOS resolves /etc/localtime through /var/db/timezone symlinks.
+        // Seatbelt checks both spellings before chrono can read the zone.
+        "/var/db/timezone",
         "/private/var/db/timezone",
         "/System/Cryptexes/OS",
         "/System/Volumes/Preboot/Cryptexes/OS",
@@ -577,6 +580,28 @@ mod tests {
         assert!(ExternalRuntime::prepare(&data, &node, &cli, &worker).is_err());
         assert_eq!(fs::read(&config).unwrap(), b"SYNTHETIC_UNAPPROVED_CONFIG");
         fs::remove_dir_all(root).unwrap();
+    }
+    #[test]
+    #[cfg(target_os = "macos")]
+    #[ignore = "Requires macOS sandbox-exec outside the outer tool sandbox"]
+    fn worker_profile_reads_the_system_timezone() {
+        let root = fixture();
+        let sandbox = profile(
+            &root,
+            &root.join("Helpers/vesivo-worker"),
+            Path::new("/bin/cat"),
+            &root,
+        )
+        .unwrap();
+        let output = Command::new("/usr/bin/sandbox-exec")
+            .env_clear()
+            .current_dir(&root)
+            .args(["-p", &sandbox, "/bin/cat", "/etc/localtime"])
+            .output()
+            .unwrap();
+        fs::remove_dir_all(root).unwrap();
+        assert!(output.status.success(), "{output:?}");
+        assert_eq!(output.stdout, fs::read("/etc/localtime").unwrap());
     }
     #[test]
     #[ignore = "Run once by the coordinator outside the outer tool sandbox; synthetic Node and C stand-in only"]

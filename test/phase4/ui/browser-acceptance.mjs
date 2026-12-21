@@ -52,6 +52,8 @@ try {
     globalThis.isTauri = true;
     globalThis.__vesivoFixtureCalls = [];
     const callbacks=[], listeners={};
+    globalThis.__menuActions=[];
+    globalThis.__dispatch=(event,payload)=>listeners[event]({payload});
     globalThis.setAsset = assetState => {
       snapshot.connection.assetState = assetState;
       snapshot.revision++;
@@ -62,11 +64,18 @@ try {
       invoke: async (command, args) => {
         if (command === 'plugin:event|listen') { listeners[args.event]=callbacks[args.handler];return args.handler; }
         if (command === 'plugin:event|unlisten') return;
+        if (command === 'menubar_publish') { globalThis.__summary=args.summary; return; }
+        if (command === 'menubar_action') { globalThis.__menuActions.push(args.action); return; }
         if (command !== 'vesivo_call') throw Error('Synthetic IPC command refused');
         globalThis.__vesivoFixtureCalls.push(args.request);
         const {requestId, params, method} = args.request;
         const result=data=>({requestId,revision:snapshot.revision,ok:true,data});
         if (method==='update.check') return result({status:'disabled'});
+        if (method==='preferences.save') {
+          if (globalThis.__rejectPreferences) return {requestId, revision:snapshot.revision, ok:false, error:{kind:'validation',message:'synthetic'}};
+          Object.assign(snapshot.preferences,params);
+          snapshot.revision++;
+        }
         if (method.startsWith('model.login.')) {
           const status=method==='model.login.cancel'?'canceled':method==='model.login.status'?'complete':'waiting';
           return result({attemptId:'test-signin',status,canOpen:status==='waiting',expiresAtMs:Date.now()+60_000,reason:null});
@@ -259,7 +268,9 @@ try {
   assert.deepEqual(await methods(),throughSave);
   await page.locator('.vs-notice-banner button').click();
   assert.equal(await page.locator('.vs-toolbar').count(),0);
-  assert.equal(await settings.getByRole('combobox').count(),6);
+  assert.equal(await settings.getByRole('combobox').count(),7);
+  const closeChoice=settings.getByRole('combobox',{name:'关闭窗口时',exact:true});
+  assert.equal(await closeChoice.innerText(),'收起到菜单栏');
   assert.equal(await settings.getByText('7 个可用模型').count(),1);
   assert.equal(await settings.locator('.layers').evaluate(el=>el.naturalWidth>0),true);
   await capture('settings-configured');
@@ -267,6 +278,7 @@ try {
   await page.emulateMedia({colorScheme:'dark'});
   await page.waitForFunction(()=>document.documentElement.dataset.vsTheme==='dark');
   await capture('settings-compact');
+  assert.ok(await closeChoice.locator('span').evaluate(e=>e.scrollWidth<=e.clientWidth), 'close preference must be fully visible');
   const overflow=await settings.evaluate(el=>[el,...el.querySelectorAll('.hero,.row,.pref,.number,.choose,.name,.vs-updates,.update-detail')].map(node=>({
     element:node.className, width:node.scrollWidth-node.clientWidth,
     bottom:node.getBoundingClientRect().bottom-document.querySelector('.vs-statusbar').getBoundingClientRect().top
@@ -332,6 +344,20 @@ try {
   await search.waitFor();
   assert.equal(await list.getByRole('option',{selected:true}).innerText(),'GPT-5.4');
   await search.press('Escape');
+  if (process.argv.includes('--local')) {
+    await pick(settings,'关闭窗口时','退出 Vesivo');
+    assert.equal(await closeChoice.innerText(),'退出 Vesivo');
+    assert.deepEqual((await calls()).at(-1),{method:'preferences.save',params:{appearance:'system',defaultMarker:false,closeBehavior:'quit'}});
+    await pick(settings,'关闭窗口时','收起到菜单栏');
+    assert.equal((await calls()).at(-1).params.closeBehavior,'keep_running');
+    await page.evaluate(()=>{globalThis.__rejectPreferences=true;});
+    await pick(settings,'关闭窗口时','退出 Vesivo');
+    await page.getByText('请检查输入和配置。',{exact:true}).waitFor();
+    await page.getByRole('link',{name:'概览'}).click();
+    await page.waitForURL('**/#/overview');
+    assert.equal(await page.locator('.vs-error-banner').count(),0);
+    await checkMenubar(browser, page, origin, out, pageErrors);
+  }
   assert.deepEqual(pageErrors, []);
   const report = { schemaVersion: 1, evidenceType: 'offline_browser', scope: 'first_use_and_settings', passed: true, recordedAt: new Date().toISOString(), productVersion: release.version, buildNumber: release.buildNumber, architecture: process.arch, viewport: { width: 1248, height: 900 }, layout, settingsGeometry: geometry, settingsSourceSha256: hashFile('client/pages/SettingsPage.vue'), calls: { syntheticSnapshot: 4, syntheticUpdateCheck: 1, syntheticConnectionPrepare: 1, syntheticConnectionStart: 1, syntheticOpenBrowser: 1, syntheticCancel: 1, syntheticModelList: 3, syntheticApiSave: 2, syntheticLogin: 1, syntheticChatGPTSave: 1, realNative: 0, realFeishu: 0, realModel: 0, keychain: 0 }, boundary: 'Production frontend bytes with in-memory synthetic IPC; existing Chrome in a project-owned isolated profile. Does not prove native WebView, signed installation, notarization, first real connection, minimum macOS or sleep/wake.', screenshots };
   writeFileSync(join(out, 'browser-acceptance.json'), JSON.stringify(report, null, 2) + '\n');
@@ -342,4 +368,58 @@ try {
 } finally {
   await browser?.close();
   await new Promise(done => server.close(done));
+}
+
+async function checkMenubar(browser, main, origin, out, errors) {
+  const menu = await browser.newPage();
+  menu.on('pageerror', error => errors.push(error.message));
+  menu.setDefaultTimeout(5000);
+  await menu.setViewportSize({width:366,height:438});
+  await menu.goto(origin+'/menubar.html');
+  await menu.waitForFunction(()=>globalThis.__menuActions[0]==='ready');
+  const update = summary => menu.evaluate(data=>globalThis.__dispatch('vesivo://menubar-summary',data),summary);
+  const press = async (name, action) => {
+    const before=await menu.evaluate(()=>globalThis.__menuActions.length);
+    await menu.getByRole('button',{name}).click();
+    assert.deepEqual(await menu.evaluate(n=>globalThis.__menuActions.slice(n),before),[action]);
+    if (['settings','tasks','pending','inbox'].includes(action)) {
+      await main.evaluate(value=>globalThis.__dispatch('vesivo://menubar',value),action);
+      await main.waitForURL('**/#/'+(['pending','inbox'].includes(action)?'conversations':action));
+    }
+  };
+  const actual = await main.evaluate(()=>globalThis.__summary);
+  assert.deepEqual(actual,{dark:false,paused:true,sleeping:false,replies:0,decisions:0,unread:0,due:0,collection:'已暂停',agent:'已暂停'});
+  await update(actual);
+  await menu.getByText('已全部停止').waitFor();
+  await press('继续活动','resume');
+  const demo={...actual,paused:false,replies:2,decisions:1,unread:12,due:2,collection:'收信中',agent:'发送前逐条确认'};
+  for (const theme of ['light','dark']) {
+    await update({...demo,dark:theme==='dark'});
+    await menu.getByText('12 条未读').waitFor();
+    await menu.getByText('今天到期 2 项').waitFor();
+    assert.equal(await menu.locator('.total strong').innerText(),'3');
+    assert.equal(await menu.locator('main').evaluate(e=>e.classList.contains('dark')),theme==='dark');
+    assert.equal(await menu.locator('main').evaluate(e=>e.scrollHeight<=e.clientHeight+1 && e.scrollWidth===e.clientWidth),true);
+    await menu.mouse.move(0,0);
+    await menu.screenshot({path:join(out,'screenshots','menubar-'+theme+'.png'),omitBackground:true});
+  }
+  await press('全部停止','pause');
+  await press(/新动态/,'inbox');
+  await main.getByRole('button',{name:'新动态',pressed:true}).waitFor();
+  await press(/项待处理/,'pending');
+  await main.getByRole('button',{name:'待处理',pressed:true}).waitFor();
+  await press(/新动态/,'inbox');
+  await main.getByRole('button',{name:'新动态',pressed:true}).waitFor();
+  await press(/今天到期/,'tasks');
+  await press('设置','settings');
+  await press('打开 Vesivo','open');
+  await menu.getByRole('button',{name:'更多操作'}).click();
+  await menu.keyboard.press('Escape');
+  assert.equal(await menu.getByRole('button',{name:/退出 Vesivo/}).count(),0);
+  await menu.getByRole('button',{name:'更多操作'}).click();
+  await press(/退出 Vesivo/,'quit');
+  await menu.keyboard.press('Escape');
+  assert.equal(await menu.evaluate(()=>globalThis.__menuActions.at(-1)),'hide');
+  assert.deepEqual(await menu.evaluate(()=>globalThis.__vesivoFixtureCalls),[]);
+  await menu.close();
 }
