@@ -688,9 +688,11 @@ impl ManualSummary {
             .iter()
             .find(|c| c["chatId"] == chat)?;
         let count = usize::try_from(learning["manualCount"].as_u64()?).ok()?;
+        let revision = s["revision"].as_u64()?;
+        let since = learning["manualSinceRevision"].as_u64().unwrap_or(revision);
         if r.method != "agent.learnNow"
             || crate::protocol::validate_request(r).is_err()
-            || r.expected_revision != s["revision"].as_u64()
+            || !(since..=revision).contains(&r.expected_revision?)
             || !(1..=10).contains(&count)
             || learning["running"] != false
             || learning.get("confirmation") != r.params.get("confirmation")
@@ -699,7 +701,7 @@ impl ManualSummary {
         }
         let ticket = Self {
             request_id: r.request_id.clone(),
-            revision: r.expected_revision?,
+            revision,
             session: s["connection"]["sessionId"].as_str()?.to_owned(),
             alias: s["connection"]["accountAlias"].as_str()?.to_owned(),
             model: r.params["modelFingerprint"].as_str()?.to_owned(),
@@ -1082,14 +1084,14 @@ impl Worker {
     /// Shared by the actual JSONL reader and synthetic frame tests. Context
     /// ingestion must remain before callback / pending-reply delivery.
     fn accept_snapshot_or_reply(&self, mut value: Value, on_snapshot: &dyn Fn(Value)) {
-        // The one-use receipt is private to the native supervisor. The renderer
-        // gets the usual confirmation and running status, never a batch handle.
+        // Keep the preview revision and one-use receipt private to the supervisor.
         fn public_snapshot(snapshot: &mut Value) {
             if let Some(fields) = snapshot
                 .pointer_mut("/agent/learning")
                 .and_then(Value::as_object_mut)
             {
                 fields.remove("manualRequest");
+                fields.remove("manualSinceRevision");
             }
         }
         if value.get("event").and_then(Value::as_str) == Some("state") {

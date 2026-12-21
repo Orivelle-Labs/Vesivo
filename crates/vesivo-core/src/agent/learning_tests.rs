@@ -225,6 +225,55 @@ fn owner_reusing_the_same_short_text_in_a_later_turn_is_not_the_earlier_draft() 
 }
 
 #[test]
+fn queued_manual_learning_survives_only_the_same_visible_batch_during_collection() {
+    for change in ["none", "added", "replaced", "permission", "setting"] {
+        let (_dir, h, mut v) = setup();
+        enable(&mut v);
+        h.feed(&mut v, mine("om_one", "本人回复"));
+        let view = v.snapshot().unwrap();
+        let r = json!({"requestId":v.id(),"method":"agent.learnNow",
+            "params":{"modelFingerprint":fp()},"expectedRevision":view["revision"]});
+        let grant = v.grants().unwrap()[0]["grantId"].clone();
+        match change {
+            "none" => {
+                h.advance(31_000);
+                v.read_window(s(&grant), PERSON).unwrap();
+            }
+            "added" => h.feed(&mut v, mine("om_two", "新增回复")),
+            "replaced" => {
+                v.db.execute(
+                    "UPDATE agent_samples SET status='discarded' WHERE ref='om_one'",
+                    [],
+                )
+                .unwrap();
+                h.feed(&mut v, mine("om_two", "不同的一条回复"));
+                assert_eq!(v.learning_view().unwrap()["manualCount"], 1);
+            }
+            "permission" => {
+                call(&mut v, "reading.revoke", json!({"grantId":grant}));
+            }
+            "setting" => {
+                call(&mut v, "agent.learning", config(true, true));
+            }
+            _ => unreachable!(),
+        }
+        assert!(v.revision().unwrap() > n(&view["revision"]));
+        let reply = v.handle(&r, false);
+        if change != "none" {
+            assert_eq!(reply["error"]["kind"], "conflict", "{change}");
+            assert!(v.agent.manual_batch.is_null());
+        } else {
+            assert_eq!(reply["ok"], true, "{reply}");
+            assert_eq!(v.handle(&r, false)["duplicate"], true);
+            h.push(answer(r#"{"notes":[]}"#));
+            v.agent_tick().unwrap();
+        }
+        assert_eq!(h.count(), usize::from(change == "none"));
+        assert_eq!(h.writes(), 0);
+    }
+}
+
+#[test]
 fn one_time_consent_is_bound_to_samples_and_epoch_and_never_enables_processing() {
     let (_dir, h, mut v) = setup();
     enable(&mut v);
