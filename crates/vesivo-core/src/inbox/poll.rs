@@ -362,10 +362,7 @@ impl Window<'_> {
             // before publishing the window, without filtering agent inputs.
             if continuous_inbox(&self.grant) && !yes(&view["muted"]) {
                 for page in incoming.chunks(unread::BATCH) {
-                    let batch: Vec<_> = page
-                        .iter()
-                        .map(|(id, _)| (self.chat, id.as_str()))
-                        .collect();
+                    let batch: Vec<_> = page.iter().map(|(id, _)| (view, id.as_str())).collect();
                     service.reconcile_unread(&self.grant, &self.account, &batch)?;
                 }
             }
