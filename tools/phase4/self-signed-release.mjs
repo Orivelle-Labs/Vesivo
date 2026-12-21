@@ -7,7 +7,7 @@ import { resolveVersion, versionedMetadata, stageBuild } from '../version.mjs';
 import {mkdirSync,existsSync,readFileSync,writeFileSync,renameSync,cpSync} from 'node:fs';
 import {join,resolve,relative} from 'node:path';import {pathToFileURL} from 'node:url';import {spawnSync} from 'node:child_process';import {randomUUID} from 'node:crypto';
 import {ROOT,hash,readJSON,releaseConfig,pinnedSelfSignedCertificate,readPlist,assertRustResources,inspectApp,verifySignature} from './integrity.mjs';
-import {releaseBuildEnvironment,assertSourceUnchanged,assertFileDigest} from './release.mjs';
+import {releaseBuildEnvironment,assertSourceUnchanged,assertFileDigest,assertReleaseCommand} from './release.mjs';
 import {withSigningKeychain,privateProjectPath} from './self-signed-keychain.mjs';
 const must=(x,msg)=>{if(!x)throw Error(msg);};
 const json=(path,value)=>{const pending=path+'.pending-'+randomUUID();writeFileSync(pending,JSON.stringify(value,null,2)+'\n',{mode:0o600,flag:'wx'});renameSync(pending,path);};
@@ -74,7 +74,7 @@ export async function main(args=process.argv.slice(2)) {
  const dir=createSigningRun(o.run);
  const state={schemaVersion:1,scopeId:'phase4-self-signed-20261125',status:'preparing',command:o.command,sourceCommit,sourceTree:git(['rev-parse','HEAD^{tree}']),steps:[],signing:pinnedSelfSignedCertificate(),notarization:{required:false,performed:false},actualModelCalls:0,publiclyReleased:false},save=()=>json(join(dir,'state.json'),state);
  const env=releaseBuildEnvironment();for(const key of Object.keys(env))if(key.startsWith('APPLE_'))delete env[key];mkdirSync(join(dir,'tmp'),{mode:0o700});env.TMPDIR=join(dir,'tmp');env.CLANG_MODULE_CACHE_PATH=join(ROOT,'.local/clang-module-cache');env.npm_config_cache=join(ROOT,'.local/npm-cache');
- const execute=(label,bin,argv,{acceptNonzero=false,input,commandEnv=env,cwd=ROOT,timeout,privateUmask=false}={})=>{let result;const oldUmask=privateUmask?process.umask(0o077):null;try{result=spawnSync(bin,argv,{cwd,env:commandEnv,input,timeout,encoding:'utf8',maxBuffer:64*1024*1024});}finally{if(oldUmask!==null)process.umask(oldUmask);}const log=join(dir,`${state.steps.length+1}-${label}-${randomUUID()}.log`);writeFileSync(log,(result.stdout??'')+(result.stderr??''),{mode:0o600,flag:'wx'});state.steps.push({label,exitCode:result.status,log:relative(dir,log),at:new Date().toISOString()});save();if(!acceptNonzero)must(result.status===0,`${label} failed; first evidence retained`);return result;};
+ const execute=(label,bin,argv,{acceptNonzero=false,input,commandEnv=env,cwd=ROOT,timeout,privateUmask=false}={})=>{let result;const oldUmask=privateUmask?process.umask(0o077):null;try{result=spawnSync(bin,argv,{cwd,env:commandEnv,input,timeout,encoding:'utf8',maxBuffer:64*1024*1024});}finally{if(oldUmask!==null)process.umask(oldUmask);}const log=join(dir,`${state.steps.length+1}-${label}-${randomUUID()}.log`);writeFileSync(log,(result.stdout??'')+(result.stderr??''),{mode:0o600,flag:'wx'});state.steps.push({label,exitCode:result.status,log:relative(dir,log),at:new Date().toISOString()});save();if(!acceptNonzero)assertReleaseCommand(bin,result,`${label} failed; first evidence retained`);return result;};
  save();let draft;
  try {
   const transaction=await withSigningKeychain({identityDirectory:o.identity,github,runDirectory:dir,allowTemporaryKeychain:true,onEvent:event=>{state.steps.push({label:event.label,exitCode:event.exitCode,at:event.at});save();}},async({keychain,signing})=>{

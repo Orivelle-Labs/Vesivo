@@ -5,6 +5,7 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, rmSync
 import { join } from 'node:path';
 import { createDmg, stageDmgVolume, verifyDmgVolume } from '../../../tools/phase4/dmg.mjs';
 import { ROOT, developerEnv, hash } from '../../../tools/phase4/integrity.mjs';
+import { assertReleaseCommand } from '../../../tools/phase4/release.mjs';
 
 function fixture() {
   const base = join(ROOT, '.local/phase4-test');
@@ -44,6 +45,65 @@ test('DMG rejects unlisted files, layout substitutions and a redirected Applicat
   unlinkSync(path('.DS_Store'));
   symlinkSync(path('.background/background.png'), path('.DS_Store'));
   assert.throws(() => check(hashes), /Invalid DMG file/);
+});
+
+function busyError() {
+  return Object.assign(new Error('hdiutil failed'), {
+    status: 1, stderr: Buffer.from('hdiutil: create failed - Resource busy\n'),
+  });
+}
+
+test('a busy DMG create retries with a fresh image and mounts only the successful attempt', t => {
+  const { dir, volume } = fixture();
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const images = [], mounted = new Error('mount reached');
+  const execute = (label, bin, args) => {
+    assert.equal(bin, '/usr/bin/hdiutil');
+    if (label === 'create-layout-image') {
+      assert.deepEqual(args.slice(0, -1), ['create', '-srcfolder', volume, '-volname', 'Vesivo', '-format', 'UDRW', '-fs', 'HFS+']);
+      images.push(args.at(-1));
+      writeFileSync(args.at(-1), 'image', { flag: 'wx' });
+      if (images.length === 1) throw busyError();
+      return;
+    }
+    assert.equal(label, 'mount-layout-image');
+    assert.equal(args.at(-1), images[1]);
+    throw mounted;
+  };
+  assert.throws(() => createDmg(volume, join(dir, 'Vesivo.dmg'), 'self-signed', execute), e => e === mounted);
+  assert.equal(images.length, 2);
+  assert.notEqual(images[0], images[1]);
+});
+
+test('release packaging stops after three busy creates and retains the last failure', t => {
+  const { dir, volume } = fixture();
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const images = new Set();
+  const execute = (label, bin, args) => {
+    assert.equal(label, 'create-layout-image');
+    images.add(args.at(-1));
+    assertReleaseCommand(bin, { status: 1, stderr: busyError().stderr.toString() }, 'create failed ' + images.size);
+  };
+  assert.throws(() => createDmg(volume, join(dir, 'Vesivo.dmg'), 'self-signed', execute), /create failed 3/);
+  assert.equal(images.size, 3);
+  assert.throws(() => assertReleaseCommand('/usr/bin/codesign', { status: 1, stderr: 'private' }, 'signing failed'),
+    e => e.message === 'signing failed' && !('stderr' in e));
+});
+
+test('DMG creation stops on a permanent failure or a busy mount', t => {
+  const { dir, volume } = fixture();
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  for (const [failure, stderr] of [['create-layout-image', 'hdiutil: create failed - Permission denied'],
+    ['mount-layout-image', 'hdiutil: attach failed - Resource busy']]) {
+    const error = Object.assign(new Error('failed'), { status: 1, stderr });
+    const steps = [];
+    const execute = label => {
+      steps.push(label);
+      if (label === failure) throw error;
+    };
+    assert.throws(() => createDmg(volume, join(dir, 'Vesivo.dmg'), 'developer-id', execute), e => e === error);
+    assert.deepEqual(steps, failure === 'create-layout-image' ? [failure] : ['create-layout-image', failure]);
+  }
 });
 
 // Parse Finder's actual binary records independently of the Swift generator.

@@ -21,7 +21,8 @@ mkdirSync(dir,{mode:0o700});
 const env={...process.env,TMPDIR:join(ROOT,'.local/tmp'),COPYFILE_DISABLE:'1',CLANG_MODULE_CACHE_PATH:join(ROOT,'.local/clang-module-cache')};
 const execute=(step,program,args)=>{
   console.log(step);
-  execFileSync(program,args,{cwd:ROOT,env,stdio:'inherit',timeout:240000});
+  const stdio=step==='create-layout-image'?['inherit','inherit','pipe']:'inherit';
+  execFileSync(program,args,{cwd:ROOT,env,stdio,timeout:240000});
 };
 const volume=join(dir,'volume'),dmg=join(dir,'Vesivo-1.2.0-engineering-arm64.dmg');
 stageDmgVolume(volume,app);
