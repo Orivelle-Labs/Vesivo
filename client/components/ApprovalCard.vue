@@ -4,6 +4,7 @@ import type { ReplyEdit } from '../conversations';
 import type { AgentApproval } from '../../shared/agent';
 import Icon from './Icon.vue';
 import Modal from './Modal.vue';
+import MessageText from './MessageText.vue';
 import { useClientStore } from '../stores/client';
 import { approvalFields, dateLabel, toolLabels } from '../agent';
 const props = defineProps<{ approval: AgentApproval; inline?: boolean; edit?: ReplyEdit; recipient?: string; redraft?: boolean }>();
@@ -79,7 +80,7 @@ async function decide(decision: 'approve' | 'reject', direct = false) {
     <dl class="vs-review-fields">
       <template v-for="field in fields" :key="field.label">
         <template v-if="field.label === '最终发送正文' && approval.incoming">
-          <dt>对方消息</dt><dd class="vs-preserve-text">{{ approval.incoming }}</dd>
+          <dt>对方消息</dt><dd class="vs-preserve-text"><MessageText :text="approval.incoming"/></dd>
         </template>
         <dt>{{ field.label }}</dt>
         <dd v-if="isReply && field.label === '最终发送正文'">

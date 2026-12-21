@@ -84,6 +84,9 @@ test('unread totals include every visible conversation independently of pending 
   assert.equal(client.queue.count,0);
   client.snapshot=makeSnapshot('second',[chat('last',0)]);
   assert.equal(client.unread,0);
+  assert.deepEqual(client.newChats,[]);
+  client.snapshot=makeSnapshot('second',[chat('last',1)]);
+  assert.deepEqual(client.newChats.map(c=>c.chatId),['last']);
 });
 
 test('collector refresh cannot block a learning save or silently override a changed consent',async t=>{

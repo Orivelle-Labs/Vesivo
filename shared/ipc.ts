@@ -22,7 +22,7 @@ export type IncomingTraffic = {
  activeToday:number; activeWeek:number;
 };
 export interface ClientSnapshot {schemaVersion:2;revision:number;phase:3;autonomousEnabled:boolean;writesEnabled:boolean;runtime:{inbox?:{nextPageToken?:string;lastReadMs:number|null;lastDiscoveryMs:number|null;error:string|null;recentIds:string[]};status:string;paused:boolean;sleeping:boolean;activeReads:number;engine:"rust";cliVersion:string;externalProfile:ExternalProfileStatus};connection:Connection;chats:Chat[];readGrants:ReadGrant[];preferences:{appearance:Appearance;defaultMarker:boolean;automaticUpdates?:boolean};data:{traffic?:IncomingTraffic;messageCount:number;bodyCount:number;operationCount:number;unknownCount:number;taskCount:number;workCount?:number;memoryCount:number;proposalCount?:number};model:ModelConfig|null;agent:AgentSnapshot}
-export interface MessageView {senderName?:string;mentionedMe?:boolean;deleted?:boolean;messageId:string;chatId:string;createTimeMs:number;msgType:string;text?:string;baseline:boolean;source:string;eligibleForReply:boolean;bodyDeleted?:boolean}
+export interface MessageView {senderName?:string;mentionedMe?:boolean;deleted?:boolean;messageId:string;chatId:string;createTimeMs:number;msgType:string;text?:string;richText?:string;canRestore?:boolean;baseline:boolean;source:string;eligibleForReply:boolean;bodyDeleted?:boolean}
 export interface WikiDocumentResolution {documentId:string;sourceUrl:string;sourceType:'wiki';nodeToken:string;title:string}
 export interface MethodMap {
   'update.check': Record<string,never>;
@@ -49,7 +49,7 @@ export interface MethodMap {
   'reading.pause': {grantId:string;paused:boolean};
   'reading.grant': {scope:'chat';chatIds:string[];earliestReadSec:number;expiresAtMs:number;maxWindowsPerChat:number;maxMessagesPerWindow:number;maxRequestsPerWindow:number;minIntervalMs:number};
   'reading.revoke': {grantId:string};
-  'reading.run': {grantId:string;chatId:string};
+  'reading.run': {grantId:string;chatId:string;restoreMessageId?:string};
   'runtime.pause': {paused:boolean};
   'preferences.save': {appearance:Appearance;defaultMarker:boolean;automaticUpdates?:boolean};
   'data.messages': {chatId:string;offset?:number;limit?:number};

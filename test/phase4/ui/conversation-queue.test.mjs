@@ -69,7 +69,10 @@ test('activity badges use local incoming counts, not a new contact, preview or l
     {chatId:'muted',muted:true,activity:{kind:'message',atMs:4,unreadCount:12}},
   ];
   const rows=activityGroups(chats,[],false)[0].rows;
-  assert.deepEqual(rows.map(r=>[r.chatId,r.unread]),[['group',104],['legacy',0],['new',0]]);
+  assert.deepEqual(rows.map(r=>[r.chatId,r.unread]),[['group',104],['new',0]]);
+  const read=chats.slice(0,3).map(c=>({...c,activity:{...c.activity,unreadCount:0}}));
+  assert.deepEqual(activityGroups(read,[...read,{chatId:'old'}],false)[0].rows,[]);
+  assert.deepEqual(activityGroups(read,[],true)[0].rows.map(r=>r.chatId),['group','legacy','new']);
 });
 
 test('a change in approval digest, policy or information version discards the old edit identity', () => {
@@ -81,7 +84,7 @@ test('a change in approval digest, policy or information version discards the ol
 });
 
 test('activity mixes groups and contacts in last speech order, without showing muted groups', () => {
-  const item = (chatId,chatType,atMs) => ({chatId,chatType,activity:atMs?{kind:'message',atMs,preview:'合成摘要'}:undefined});
+  const item = (chatId,chatType,atMs) => ({chatId,chatType,activity:atMs?{kind:'message',atMs,unreadCount:1,preview:'合成摘要'}:undefined});
   const recent = [item('old','p2p')];
   const groups = activityGroups([item('a','group',5),item('b','group',10),item('c','p2p',7)], recent, false);
   assert.deepEqual(groups.map(g=>g.rows.map(r=>r.chatId)),[['b','c','a']]);

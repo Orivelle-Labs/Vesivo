@@ -45,11 +45,11 @@ impl Window<'_> {
             Ok(())
         })
     }
-    fn fetch(&mut self, service: &mut Service, start: i64, end: i64, token: &V) -> Result<V> {
+    fn charge(&mut self, service: &mut Service) -> Result<()> {
         self.allowed(service)?;
-        let max_messages = n(&self.grant["maxMessagesPerWindow"]);
-        let size = (max_messages - self.received).min(50);
-        if self.requests >= n(&self.grant["maxRequestsPerWindow"]) || size <= 0 {
+        if self.requests >= n(&self.grant["maxRequestsPerWindow"])
+            || self.received >= n(&self.grant["maxMessagesPerWindow"])
+        {
             return Err(safe_error("permission"));
         }
         service.inbox_atomic(|service| {
@@ -67,6 +67,12 @@ impl Window<'_> {
             Ok(())
         })?;
         self.requests += 1;
+        Ok(())
+    }
+    fn fetch(&mut self, service: &mut Service, start: i64, end: i64, token: &V) -> Result<V> {
+        self.charge(service)?;
+        let max_messages = n(&self.grant["maxMessagesPerWindow"]);
+        let size = (max_messages - self.received).min(50);
         let mut args =
             json!({"chatId":self.chat,"startTimeSec":start,"endTimeSec":end,"pageSize":size});
         if !token.is_null() {
@@ -91,6 +97,75 @@ impl Window<'_> {
         }
         self.allowed(service)?;
         Ok(r)
+    }
+    // A user-requested repair is one charged read of an already known
+    // message. Never move a checkpoint, insert a message, or replay ingestion.
+    fn restore_target(&self, service: &Service, mid: &V) -> Result<V> {
+        if !platform_id(mid, "om_") || !stable_id(mid) {
+            return Err(safe_error("validation"));
+        }
+        let store = service.current_store()?;
+        let chat = store
+            .chat(self.chat)?
+            .ok_or_else(|| safe_error("permission"))?;
+        let old = store
+            .stored_message(self.chat, s(mid))?
+            .ok_or_else(|| safe_error("permission"))?;
+        let time = n(&old["createTimeMs"]);
+        let start = n(&chat["historyStartSec"]).max(n(&self.grant["earliestReadSec"]));
+        if old["chatId"] != self.chat
+            || old["messageId"] != *mid
+            || !display::missing_details(&old)
+            || time < start.saturating_mul(1000)
+            || time > service.now()
+            || yes(&self.grant["automatic"]) && time <= n(&self.grant["approvedAtMs"])
+        {
+            return Err(safe_error("permission"));
+        }
+        Ok(old)
+    }
+    fn restore(&mut self, service: &mut Service, mut old: V) -> Result<()> {
+        self.allowed(service)?;
+        service.assert_current_binding()?;
+        self.charge(service)?;
+        let r = service.feishu("getMessage", &json!({"messageId":old["messageId"]}))?;
+        self.allowed(service)?;
+        if !yes(&r["ok"]) {
+            return Err(safe_error(s(&r["kind"])));
+        }
+        let m = &r["data"]["message"];
+        store::validate_message(m, self.chat)?;
+        if r["identity"] != "user"
+            || m["messageId"] != old["messageId"]
+            || m["msgType"] != old["msgType"]
+            || m["createTimeMs"] != old["createTimeMs"]
+            || m["sender"]["id"] != old["sender"]["id"]
+            || m["sender"]["type"] != old["sender"]["type"]
+            || m["text"] != old["text"]
+            || yes(&m["deleted"])
+            || yes(&m["bodyDeleted"])
+        {
+            return Err(safe_error("protocol"));
+        }
+        if display::missing_details(m) {
+            return fail("unsupported", "飞书未返回可展示的消息内容。");
+        }
+        for field in ["richText", "mentionRefs"] {
+            if let Some(value) = m.get(field) {
+                old[field] = value.clone();
+            }
+        }
+        let store = service.current_store()?;
+        if store.db.execute("UPDATE messages SET message_json=? WHERE account_key=? AND chat_id=? AND message_id=?
+            AND NOT coalesce(json_extract(message_json,'$.bodyDeleted'),0) AND NOT coalesce(json_extract(message_json,'$.deleted'),0)",
+            params![old.to_string(),self.account,self.chat,s(&old["messageId"])])? != 1 {
+            return Err(safe_error("storage"));
+        }
+        service.db.execute(
+            "UPDATE runs SET status='complete',messages=1,completed_ms=? WHERE run_id=?",
+            params![service.now(), self.id],
+        )?;
+        Ok(())
     }
     fn poll(&mut self, service: &mut Service) -> Result<()> {
         let chat = self.chat;
@@ -283,6 +358,14 @@ impl Window<'_> {
 
 impl Service {
     pub(crate) fn read_window(&mut self, grant: &str, chat: &str) -> Result<()> {
+        self.run_window(grant, chat, None)
+    }
+    pub(super) fn run_window(
+        &mut self,
+        grant: &str,
+        chat: &str,
+        restore: Option<&V>,
+    ) -> Result<()> {
         if !stable_id(&json!(grant)) || !platform_id(&json!(chat), "oc_") {
             return fail("validation", "读取目标无效。");
         }
@@ -298,9 +381,15 @@ impl Service {
             requests: 0,
             received: 0,
         };
+        let target = restore
+            .map(|mid| window.restore_target(self, mid))
+            .transpose()?;
         window.reserve(self)?;
         self.inbox.reading = true;
-        let result = self.changed().and_then(|_| window.poll(self));
+        let result = self.changed().and_then(|_| match target {
+            Some(old) => window.restore(self, old),
+            None => window.poll(self),
+        });
         self.inbox.reading = false;
         if let Err(ref error) = result {
             self.db.execute("UPDATE runs SET status=?,completed_ms=?,error_kind=? WHERE run_id=? AND status='running'",

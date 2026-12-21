@@ -76,8 +76,9 @@ impl Service {
         // Keep its preview, position and any pending reply intact.
         let changed = self.db.execute(
             "UPDATE discovered SET chat_json=json_set(chat_json,'$.activity.unreadCount',0)
-             WHERE account_key=? AND chat_id=? AND json_extract(chat_json,'$.activity.kind')='message'
-             AND json_extract(chat_json,'$.activity.id')=? AND json_extract(chat_json,'$.activity.unreadCount')>0",
+             WHERE account_key=? AND chat_id=? AND json_extract(chat_json,'$.activity.id')=?
+             AND ((json_extract(chat_json,'$.activity.kind')='message' AND json_extract(chat_json,'$.activity.unreadCount')>0)
+               OR (json_extract(chat_json,'$.activity.kind')='discovered' AND json_type(chat_json,'$.activity.unreadCount') IS NULL))",
             params![self.active_key()?, s(&p["chatId"]), id],
         )?;
         if changed > 0 {
@@ -157,9 +158,12 @@ impl Service {
                     && (n(&c["lastMessageAtMs"]) > 0 || c["activity"]["kind"] == "message")
             })
             .collect();
-        active.sort_by_key(|v| std::cmp::Reverse(time(v)));
+        active.sort_by_key(|v| std::cmp::Reverse((n(&v["activity"]["unreadCount"]) > 0, time(v))));
+        if active.is_empty() {
+            return Ok(());
+        }
         let mut q=store.db.prepare("SELECT message_json FROM messages WHERE account_key=? AND chat_id=? AND baseline=0 AND json_extract(message_json,'$.createTimeMs')=? ORDER BY first_seen_ms DESC LIMIT 1")?;
-        let mut names = None;
+        let names = self.contact_names()?;
         for c in active.into_iter().take(40) {
             let Some(raw) = q
                 .query_row(params![store.key, s(&c["chatId"]), time(c)], |r| {
@@ -170,30 +174,26 @@ impl Service {
                 continue;
             };
             let m = parse(&raw)?;
+            let text = m["text"].as_str().unwrap_or_else(|| s(&m["richText"]));
             if yes(&m["bodyDeleted"])
                 || yes(&m["deleted"])
-                || s(&m["text"]).is_empty()
+                || text.is_empty()
                 || m["msgType"] == "system"
             {
                 continue;
             }
-            c["activity"]["preview"] = json!(s(&m["text"]).chars().take(90).collect::<String>());
+            let preview = display::resolve(text, &m, &store.owner, &names);
+            c["activity"]["preview"] = json!(preview.chars().take(90).collect::<String>());
             if store.classify(&m)? != "peer" {
                 c["activity"]["senderName"] = json!("我");
             } else if c["chatType"] == "group" {
-                if names.is_none() {
-                    names = Some(self.contact_names()?);
-                }
                 c["activity"]["messageId"] = m["messageId"].clone();
                 c["activity"]["mentionedMe"] = json!(
                     items(&m["mentionOpenIds"])
                         .iter()
                         .any(|v| v == &store.owner)
                 );
-                if let Some(name) = names
-                    .as_ref()
-                    .and_then(|map| map.get(s(&m["sender"]["id"])))
-                {
+                if let Some(name) = names.get(s(&m["sender"]["id"])) {
                     c["activity"]["senderName"] = json!(name);
                 }
             }

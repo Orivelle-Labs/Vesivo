@@ -8,7 +8,9 @@ import ApprovalCard from '../components/ApprovalCard.vue';
 import ConversationAvatar from '../components/ConversationAvatar.vue';
 import Icon from '../components/Icon.vue';
 import Modal from '../components/Modal.vue';
-import { activityGroups, type ConversationGroup, type ConversationTab } from '../conversations';
+import MessageText from '../components/MessageText.vue';
+import { messageBody } from '../message-text';
+import { activityGroups, activityRow, type ConversationGroup, type ConversationTab } from '../conversations';
 import { dateLabel } from '../agent';
 import { day, outgoing, sender, timeLabel, useConversationHistory, useHandledHistory } from '../conversation-history';
 import { useClientStore } from '../stores/client';
@@ -84,12 +86,22 @@ const groups = computed<ConversationGroup[]>(() => {
   } else if (tab.value === '待处理') {
     sections = [{title:'待回复', rows:replies, icon:'reply'}, {title:'待决定',rows:decisions,icon:'decision'}];
   } else {
-    sections = activityGroups(term ? client.selectedChats : client.newChats, client.recentChats, !!term);
+    sections = activityGroups(client.selectedChats, client.recentChats, !!term);
   }
   return sections.map(section => ({...section, rows:section.rows.filter(row => match(row.chatId))})).filter(section => section.rows.length);
 });
 const rows = computed(() => groups.value.flatMap(group => group.rows.slice(0,limit.value)));
-const active = computed(() => rows.value.find(r => r.key === chosen.value) ?? rows.value[0]);
+const active = computed(() => {
+  const row = rows.value.find(r => r.key === chosen.value);
+  if (row) return row;
+  // Acknowledging a row removes it on the left. Keep the opened thread on
+  // the right without selecting or reading the next one.
+  if (tab.value === '新动态' && !keyword.value && opened.value.startsWith('chat/') && opened.value === chosen.value) {
+    const current = names.value.get(opened.value.slice(5));
+    if (current?.selected && !current.muted && current.activity?.unreadCount === 0) return activityRow(current);
+  }
+  return rows.value[0];
+});
 const chat = computed(() => names.value.get(active.value?.chatId));
 const policy = computed(() => client.snapshot?.agent.policies.find(p => p.chatId === active.value?.chatId && !p.revoked));
 const group = computed(() => chat.value?.chatType === 'group');
@@ -97,8 +109,8 @@ const records = computed(() => active.value?.records ?? []);
 const task = computed(() => records.value.find(t => t.taskId === recordId.value) ?? active.value?.task);
 const approval = computed(() => active.value?.approval);
 const target = computed(() => String(approval.value?.arguments.parentMessageId ?? task.value?.source.messageIds.at(-1) ?? ''));
-const readingActivity = computed(() => !!opened.value && opened.value === active.value?.key && !active.value?.approval && !active.value?.task);
-const {scroller, history, more, loading, failed, load, markRead} = useConversationHistory(chat, target, readingActivity);
+const readingActivity = computed(() => !!opened.value && opened.value === active.value?.key);
+const {scroller, history, more, loading, failed, load, markRead, restore, restoreOption} = useConversationHistory(chat, target, readingActivity);
 const source = computed(() => target.value ? history.value.find(m => m.messageId === target.value) : history.value.at(-1));
 const incoming = computed(() => approval.value?.incoming || task.value?.incoming);
 const reviewing = computed(() => !!approval.value || !!task.value && tab.value==='待处理');
@@ -142,8 +154,8 @@ function changeTab(value: ConversationTab) {
 function openRow(key:string) {
   opened.value = chosen.value = key;
   nextTick(() => {
-    if (!readingActivity.value || !active.value?.unread || !scroller.value) return;
-    scroller.value.scrollTop = scroller.value.scrollHeight;
+    if (!readingActivity.value || !scroller.value) return;
+    if (active.value?.unread) scroller.value.scrollTop = scroller.value.scrollHeight;
     void markRead();
   });
 }
@@ -260,7 +272,7 @@ async function saveTask() {
                 <span v-if="r.records && r.records.length>1" class="tag">{{r.records.length}} 条</span>
                 <time v-if="r.time">{{timeLabel(r.time,true)}}</time>
               </span>
-              <span v-if="r.summary" class="row-summary ellipsis"><template v-if="r.senderName">{{r.senderName}}：</template><b v-if="r.mentionedMe || (r.approval?.toolName==='messages_reply' && names.get(r.chatId)?.chatType==='group' && r.task?.businessKey.startsWith('inbox:'))">@我 </b>{{r.summary}}</span>
+              <span v-if="r.summary" class="row-summary ellipsis"><template v-if="r.senderName">{{r.senderName}}：</template><MessageText :text="r.summary" :mentioned-me="r.mentionedMe || (r.approval?.toolName==='messages_reply' && names.get(r.chatId)?.chatType==='group' && r.task?.businessKey.startsWith('inbox:'))"/></span>
             </span>
           </button>
           <button v-if="section.rows.length>limit" class="plain" @click="limit+=40">显示更多</button>
@@ -301,11 +313,15 @@ async function saveTask() {
                   <span v-if="m.baseline" class="tag">历史消息</span>
                   <button v-if="m.text && !m.bodyDeleted && !m.deleted && chat.selected" class="vc-bookmark" title="加入任务" aria-label="从此消息加入任务" :disabled="client.busy || !client.feishuReady" @click="add(m)"><Icon name="addTask"/></button>
                 </div>
-                <div class="bubble"><b v-if="m.mentionedMe" class="at">@我 </b>{{ m.bodyDeleted?'正文已删除':m.deleted?'消息已撤回':m.text || '仅保存 '+m.msgType+' 元数据' }}</div>
+                <div class="bubble"><MessageText :text="messageBody(m)" :mentioned-me="m.mentionedMe && !m.deleted && !m.bodyDeleted"/></div>
+                <button v-if="m.canRestore && restoreOption(m)" class="plain restore-message"
+                  title="仅从飞书补读这条消息，占用一次当前会话的读取额度"
+                  :disabled="client.busy || loading || !!restoreOption(m)?.wait"
+                  @pointerdown.stop @click="restore(m)">{{m.msgType==='text'?'从飞书补全提及':'从飞书补读正文'}}{{restoreOption(m)?.wait || ''}}</button>
               </div>
             </article>
           </template>
-          <div v-if="incoming && !source && !loading" class="msg"><div class="content"><span class="sender">消息原文</span><div class="bubble">{{ incoming }}</div></div></div>
+          <div v-if="incoming && !source && !loading" class="msg"><div class="content"><span class="sender">消息原文</span><div class="bubble"><MessageText :text="incoming"/></div></div></div>
           <div v-if="!history.length && !incoming && !loading" class="empty"><Icon name="messages"/>暂无本机消息</div>
         </div>
         <div ref="dock" class="dock">
@@ -358,7 +374,7 @@ async function saveTask() {
       <button v-for="record in records" :key="record.taskId" type="button" :aria-pressed="task?.taskId===record.taskId" @click="recordId=record.taskId; showRecords=false">
         <time>{{dateLabel(record.updatedAtMs)}}</time>
         <strong>{{record.reason}}</strong>
-        <span v-if="record.incoming">{{record.incoming}}</span>
+        <span v-if="record.incoming"><MessageText :text="record.incoming"/></span>
       </button>
     </div>
   </Modal>
