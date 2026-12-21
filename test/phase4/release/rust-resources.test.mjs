@@ -54,6 +54,18 @@ function fixture(t) {
   return { root, manifest };
 }
 
+test('v5 accepts subsequent stable releases and rejects older or malformed versions', t => {
+  const { manifest, root } = fixture(t);
+  const path = join(root, 'config/release.json');
+  const config = readJSON(path);
+  const valid = ['1.2.1', '1.2.2', '1.3.0', '2.0.0'];
+  for (const version of [...valid, '1.1.99', '0.0.117', '1.2.01', '1.2.1-rc.1']) {
+    manifest.release.version = version;
+    writeFileSync(path, JSON.stringify({ ...config, version }));
+    assert.deepEqual(validateManifest(manifest, root), valid.includes(version) ? [] : ['Invalid release identity']);
+  }
+});
+
 test('v5 requires the signed Rust worker, immutable provenance and both reviewed license texts', t => {
   const { manifest, root } = fixture(t);
   for (const change of [

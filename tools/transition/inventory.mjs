@@ -42,7 +42,9 @@ assert.equal(git('rev-parse','v1.0.0^{commit}'),stable);
 assert.deepEqual([b.modules.length,b.publicCount,b.contract.internal.length,b.tables.length],[23,52,7,32]);
 assert.deepEqual(groups.flatMap(x=>x.old).sort(),[...b.modules].sort());
 // Keep the sealed JS contract exact and enumerate Rust-only additions separately.
-const rustFields={...b.contract.fields,'chats.markRead':['chatId','activityId'],'tasks.handled':['action','chatId','changeId']};
+const rustFields={...b.contract.fields,
+  'reading.run':[...b.contract.fields['reading.run'],'restoreMessageId'],
+  'chats.markRead':['chatId','activityId'],'tasks.handled':['action','chatId','changeId']};
 assert.deepEqual({...b.contract,fields:rustFields},JSON.parse(read(core+'contract.json')));
 for(const path of [...b.modules,'config/phase3-assets.json']) {
   const bytes=execFileSync('git',['show',baseline+':'+path],{cwd:ROOT});

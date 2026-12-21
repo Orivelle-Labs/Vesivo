@@ -17,7 +17,7 @@ use std::{
 };
 use zeroize::Zeroizing;
 
-pub(crate) const DIRECTORY: &str = "model-keys";
+pub(crate) use crate::external_runtime::MODEL_KEYS_DIRECTORY as DIRECTORY;
 pub(super) const PREFIX: &str = "api-v1-";
 const KEY_LEN: usize = 32;
 pub(super) const MAX_KEY_BYTES: usize = 8192;

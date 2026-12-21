@@ -1,0 +1,31 @@
+{
+  "tag": "v1.2.0",
+  "sourceCommit": "7197a862cbef54dc443fd7f500823697341acd89",
+  "assets": [
+    {
+      "name": "Vesivo-v1.2.0-macos-arm64.app.tar.gz",
+      "bytes": 25380091,
+      "sha256": "71b20f394ea719de2e3db9c9938689a371a5bcde3633f6ec6010ea99ee9edf54"
+    },
+    {
+      "name": "Vesivo-v1.2.0-macos-arm64.app.tar.gz.sig",
+      "bytes": 448,
+      "sha256": "d9f0fc6e2602a652dc4e48dc9637b708dbc988a84a3045ed872748dda05512fd"
+    },
+    {
+      "name": "Vesivo-v1.2.0-macos-arm64.dmg",
+      "bytes": 28401073,
+      "sha256": "2a2de40b09321b782993afcdfdc5981c0e25ef7e0095d10b0ac940951cc0d761"
+    },
+    {
+      "name": "latest.json",
+      "bytes": 665,
+      "sha256": "492fd8ad0c4775acd2a6bcbd9bef189c74973fd22f235bfcfd698ff3c3b07a5f"
+    },
+    {
+      "name": "release.json",
+      "bytes": 665,
+      "sha256": "376a35762f3634b6ced3ea9971e3c2a328d087c36b1dbcd9b95c89028db7e799"
+    }
+  ]
+}

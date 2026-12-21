@@ -13,6 +13,12 @@ export function resolveVersion(cwd=root) {
   return versionIdentity(commit,git('rev-list','--count',commit),git('tag','--points-at',commit).split('\n'));
 }
 
+export function isV5Version(version) {
+  if (typeof version !== 'string' || !stable.test('v'+version)) return false;
+  const [major,minor] = version.split('.').map(Number);
+  return major > 1 || (major === 1 && minor >= 2);
+}
+
 export function versionIdentity(commit,buildNumber,refs) {
   const tags = refs.filter(t=>stable.test(t));
   if(tags.length>1)throw Error('Ambiguous release tags at HEAD: '+tags.join(', '));

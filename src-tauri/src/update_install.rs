@@ -580,7 +580,7 @@ mod tests {
         let app = extract(&bytes, &dir).unwrap();
         verify_bundle(&app, &candidate.version, &dir).unwrap();
         fs::remove_dir_all(dir).unwrap();
-        if tag == "v1.2.0" {
+        if manifest == "release.json" {
             assert_eq!(
                 std::env::var("VESIVO_TEST_UPGRADE_PAIR").as_deref(),
                 Ok("1")
@@ -610,6 +610,13 @@ mod tests {
         if target == "1.2.0" {
             assert_eq!(old.version, "1.1.0");
             assert_eq!(manifest, "latest.json");
+        } else if version(target).unwrap() > [1, 2, 0] {
+            assert_eq!(
+                std::env::var("VESIVO_PREVIOUS_TAG").unwrap(),
+                format!("v{}", old.version)
+            );
+            assert!(version(&old.version).unwrap() >= [1, 2, 0]);
+            assert_eq!(manifest, "release.json");
         }
         let prior =
             fs::read(previous.join(format!("Vesivo-v{}-macos-arm64.app.tar.gz", old.version)))
