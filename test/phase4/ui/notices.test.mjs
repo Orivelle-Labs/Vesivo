@@ -9,6 +9,7 @@ function fixture(t) {
   const parent = resolve('.local/phase4-test'); mkdirSync(parent, { recursive: true, mode: 0o700 });
   const root = mkdtempSync(join(parent, 'notices-')); t.after(() => rmSync(root, { recursive: true, force: true }));
   function put(path, content) { const full = join(root, path); mkdirSync(dirname(full), { recursive: true }); writeFileSync(full, content); return full; }
+  for (const name of ['NOTICE', 'LICENSE']) put(name, readFileSync(name));
   const npmPath = 'node_modules/fixture-package', source = 'registry+https://github.com/rust-lang/crates.io-index';
   const npmLicense = 'Synthetic fixture license text; never a production notice.\n';
   const cargoLicense = 'Synthetic crate license text; never a production notice.\n';
@@ -52,6 +53,12 @@ test('application notices describe only the runtimes in the bundled resources', 
   for (const id of ['lark-cli', 'lucide']) resource('licenses/' + id + '-LICENSE');
   resource('manifest.json', JSON.stringify({ schemaVersion: 5 }));
   const v5 = writeNotices(out, f.options);
+  const notice = readFileSync('NOTICE', 'utf8'), license = readFileSync('LICENSE', 'utf8');
+  const { bundle } = JSON.parse(readFileSync('src-tauri/tauri.conf.json', 'utf8'));
+  assert.equal(bundle.copyright, 'Copyright 2026 Powerbyte');
+  assert.ok(notice.startsWith(`Vesivo\n${bundle.copyright}\n`));
+  assert.ok(v5.text.startsWith(notice + '\n' + license));
+  assert.ok(v5.text.indexOf('Vesivo — Third-party licenses and notices') > notice.length + license.length);
   assert.match(v5.text, /The Lark CLI and Lucide notices/);
   assert.doesNotMatch(v5.text, /Node\.js/);
   resource('worker/src/client/worker.mjs', 'unexpected legacy worker');
@@ -64,8 +71,20 @@ test('application notices describe only the runtimes in the bundled resources', 
   assert.equal(readFileSync(join(f.root, out), 'utf8'), v5.text);
   resource('licenses/node-LICENSE');
   const v4 = writeNotices(out, f.options);
+  assert.ok(v4.text.startsWith('Vesivo — Third-party licenses and notices'));
+  assert.ok(!v4.text.includes(notice));
   assert.match(v4.text, /Node\.js, the Lark CLI, and Lucide/);
   assert.equal(v4.licenseFiles, v5.licenseFiles);
+});
+
+test('missing or empty project notices cannot replace a validated output', t => {
+  const f = fixture(t), out = '.local/THIRD-PARTY-NOTICES.txt';
+  f.put(out, 'previous validated output');
+  f.put('LICENSE', '  \n');
+  assert.throws(() => writeNotices(out, f.options), /Empty or nontext project notice: LICENSE/);
+  rmSync(join(f.root, 'NOTICE'));
+  assert.throws(() => writeNotices(out, f.options), /ENOENT.*NOTICE/);
+  assert.equal(readFileSync(join(f.root, out), 'utf8'), 'previous validated output');
 });
 
 test('a missing required license fails before replacing an existing output', t => {
