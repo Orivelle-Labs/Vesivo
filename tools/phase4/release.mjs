@@ -11,6 +11,14 @@ import { ROOT, hash, readJSON, releaseConfig, developerEnv, inventory, createMan
 
 const json = (path, value) => {const pending=path+'.pending-'+randomUUID();writeFileSync(pending,JSON.stringify(value,null,2)+'\n',{mode:0o600,flag:'wx'});renameSync(pending,path);};
 const must = (condition, message) => { if(!condition)throw Error(message); };
+// Retain hdiutil diagnostics for the shared image creator. Other commands
+// can handle private signing material and keep their output in the run log.
+export function assertReleaseCommand(bin, result, message) {
+  if (result.status === 0) return;
+  const error = new Error(message);
+  if (bin === '/usr/bin/hdiutil') Object.assign(error, { status: result.status, stderr: result.stderr });
+  throw error;
+}
 const git = args => {const r=spawnSync('git',args,{cwd:ROOT,encoding:'utf8'});must(r.status===0,'Git source check failed');return r.stdout.trim();};
 export function parseArgs(args) {
   const result={command:args[0]};
@@ -104,7 +112,7 @@ export async function main(argv=process.argv.slice(2)) {
     const result=spawnSync(bin,args,{cwd,env,encoding:'utf8',maxBuffer:64*1024*1024});
     writeFileSync(log,(result.stdout??'')+(result.stderr??''),{mode:0o600,flag:'wx'});
     state.steps.push({label,exitCode:result.status,log:relative(dir,log),checkedAt:new Date().toISOString()});save();
-    must(result.status===0,`${label} failed; retained ${relative(ROOT,log)}`);return result.stdout;
+    assertReleaseCommand(bin,result,`${label} failed; retained ${relative(ROOT,log)}`);return result.stdout;
   };
   const trusted=()=>readFileSync(join(dir,'build-manifest.json'),'utf8'), signedApp=join(dir,'signed/Vesivo.app');
   const appPath=()=>state.appSubmission?.stapled?join(dir,state.stapledAppPath):signedApp;

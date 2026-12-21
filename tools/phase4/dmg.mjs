@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { cpSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, rmSync, symlinkSync, unlinkSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { ROOT, hash } from './integrity.mjs';
@@ -44,13 +45,29 @@ function runLayout(execute, mount, verify) {
   ]);
 }
 
+function createLayoutImage(volume, dir, kind, execute) {
+  for (let attempt = 1; ; attempt++) {
+    volumeInventory(volume, kind, false);
+    // A failed create can leave a partial image. Never overwrite or mount it.
+    const writable = join(dir, `layout-${randomUUID()}.dmg`);
+    try {
+      execute('create-layout-image', '/usr/bin/hdiutil', [
+        'create', '-srcfolder', volume, '-volname', 'Vesivo', '-format', 'UDRW', '-fs', 'HFS+', writable,
+      ]);
+      return writable;
+    } catch (error) {
+      const lastLine = String(error.stderr ?? '').trim().split('\n').at(-1);
+      if (attempt >= 3 || error.status !== 1 || lastLine !== 'hdiutil: create failed - Resource busy') throw error;
+      console.warn(`hdiutil create reported Resource busy. Retrying in ${attempt}s (attempt ${attempt + 1}/3).`);
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, attempt * 1000);
+    }
+  }
+}
+
 export function createDmg(volume, dmg, kind, execute) {
-  volumeInventory(volume, kind, false);
-  const dir = dirname(dmg), mount = mkdtempSync(join(dir, 'layout-volume-'));
-  const writable = join(dir, 'layout.dmg');
-  execute('create-layout-image', '/usr/bin/hdiutil', [
-    'create', '-srcfolder', volume, '-volname', 'Vesivo', '-format', 'UDRW', '-fs', 'HFS+', writable,
-  ]);
+  const dir = dirname(dmg);
+  const writable = createLayoutImage(volume, dir, kind, execute);
+  const mount = mkdtempSync(join(dir, 'layout-volume-'));
   execute('mount-layout-image', '/usr/bin/hdiutil', [
     'attach', '-readwrite', '-nobrowse', '-noautoopen', '-mountpoint', mount, writable,
   ]);
