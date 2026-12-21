@@ -1,0 +1,6 @@
+{
+  "identifier": "menubar",
+  "description": "The isolated status window only listens for the local display summary.",
+  "windows": ["menubar"],
+  "permissions": ["core:event:allow-listen", "core:event:allow-unlisten"]
+}

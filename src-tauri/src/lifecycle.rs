@@ -4,21 +4,30 @@ use crate::{
 };
 use serde_json::{Value, json};
 use std::sync::atomic::Ordering;
+#[cfg(target_os = "macos")]
+use std::{
+    sync::Mutex,
+    time::{Duration, Instant},
+};
 use tauri::{
     Emitter, Manager,
     menu::{CheckMenuItem, Menu, MenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
 };
 
-pub struct PauseMenu(CheckMenuItem<tauri::Wry>);
+struct TrayState {
+    pause: CheckMenuItem<tauri::Wry>,
+    #[cfg(target_os = "macos")]
+    last_restore: Mutex<Option<Instant>>,
+}
 fn pause_confirmed(reply: &NativeResult<Value>, requested: bool) -> bool {
     reply
         .as_ref()
         .is_ok_and(|r| r["ok"] == true && r["data"]["runtime"]["paused"] == requested)
 }
 pub fn set_tray_paused(app: &tauri::AppHandle, paused: bool) {
-    if let Some(menu) = app.try_state::<PauseMenu>() {
-        let _ = menu.0.set_checked(paused);
+    if let Some(menu) = app.try_state::<TrayState>() {
+        let _ = menu.pause.set_checked(paused);
     }
     if let Some(tray) = app.tray_by_id("vesivo") {
         let _ = tray.set_tooltip(Some(if paused {
@@ -29,67 +38,158 @@ pub fn set_tray_paused(app: &tauri::AppHandle, paused: bool) {
     }
 }
 
+pub fn quit_on_close(snapshot: &Value) -> bool {
+    snapshot["preferences"]["closeBehavior"] == "quit"
+}
+
+pub fn close_main(window: &tauri::Window) {
+    let app = window.app_handle();
+    let state = app.state::<HostState>();
+    if state.quit.exiting()
+        || state
+            .services
+            .as_ref()
+            .is_some_and(|s| s.quit_on_close.load(Ordering::SeqCst))
+    {
+        graceful_quit(app.clone());
+        return;
+    }
+    crate::menubar::hide(app);
+    if app.tray_by_id("vesivo").is_none() {
+        let _ = window.minimize();
+        return;
+    }
+    if window.hide().is_err() {
+        return;
+    }
+    #[cfg(target_os = "macos")]
+    hide_dock(app);
+}
+
+#[cfg(target_os = "macos")]
+fn hide_dock(app: &tauri::AppHandle) {
+    // Tao ignores Dock hides for one second after a show to avoid duplicate
+    // icons. Defer only rapid re-closes and invalidate them on every restore.
+    let state = app.state::<TrayState>();
+    let restored = *state.last_restore.lock().unwrap_or_else(|e| e.into_inner());
+    let delay = restored.and_then(|t| Duration::from_millis(1050).checked_sub(t.elapsed()));
+    if let Some(delay) = delay {
+        let handle = app.clone();
+        tauri::async_runtime::spawn(async move {
+            tokio::time::sleep(delay).await;
+            let app = handle.clone();
+            let _ = handle.run_on_main_thread(move || {
+                let state = app.state::<TrayState>();
+                let latest = *state.last_restore.lock().unwrap_or_else(|e| e.into_inner());
+                if latest == restored
+                    && app
+                        .get_webview_window("main")
+                        .is_some_and(|w| matches!(w.is_visible(), Ok(false)))
+                {
+                    hide_dock(&app);
+                }
+            });
+        });
+    } else if app.set_dock_visibility(false).is_err() {
+        show_window(app);
+    }
+}
+
 pub fn show_window(app: &tauri::AppHandle) {
+    crate::menubar::hide(app);
     if let Some(w) = app.get_webview_window("main") {
+        #[cfg(target_os = "macos")]
+        if !w.is_visible().unwrap_or(false) {
+            let _ = app.set_dock_visibility(true);
+            if let Some(state) = app.try_state::<TrayState>() {
+                *state.last_restore.lock().unwrap_or_else(|e| e.into_inner()) =
+                    Some(Instant::now());
+            }
+        }
         let _ = w.show();
         let _ = w.unminimize();
         let _ = w.set_focus();
     }
 }
+
+// Both menu surfaces use the worker's revision and wait for its acknowledgement.
+// A stale "pause" click must never be interpreted as "resume".
+pub fn request_pause(app: &tauri::AppHandle, paused: bool) {
+    let state = app.state::<HostState>();
+    let Some(s) = state.services.clone() else {
+        show_window(app);
+        return;
+    };
+    let revision = s.worker.revision.load(Ordering::SeqCst);
+    let current = s.paused.load(Ordering::SeqCst);
+    set_tray_paused(app, current);
+    if current == paused || state.quit.exiting() {
+        return;
+    }
+    let app = app.clone();
+    std::thread::spawn(move || {
+        let reply = s
+            .worker
+            .internal("runtime.pause", json!({"paused":paused}), Some(revision));
+        if !pause_confirmed(&reply, paused) {
+            set_tray_paused(&app, s.paused.load(Ordering::SeqCst));
+            let _ = app.emit_to(
+                "main",
+                "vesivo://pause-unconfirmed",
+                json!({"paused":paused}),
+            );
+            show_window(&app);
+        }
+    });
+}
+
 pub fn setup_tray(app: &tauri::AppHandle) -> tauri::Result<()> {
     let show = MenuItem::with_id(app, "show", "打开 Vesivo", true, None::<&str>)?;
     let pause = CheckMenuItem::with_id(app, "pause", "全部停止", true, true, None::<&str>)?;
     let quit = MenuItem::with_id(app, "quit", "退出 Vesivo", true, Some("CmdOrCtrl+Q"))?;
+    app.on_menu_event(|app, event| match event.id().as_ref() {
+        "show" => show_window(app),
+        "quit" => graceful_quit(app.clone()),
+        "pause" => {
+            if let Some(s) = &app.state::<HostState>().services {
+                request_pause(app, !s.paused.load(Ordering::SeqCst));
+            }
+        }
+        _ => {}
+    });
+    #[cfg(target_os = "macos")]
+    {
+        // The predefined macOS Quit terminates directly, bypassing owned cleanup.
+        let menu = Menu::default(app)?;
+        if let Some(tauri::menu::MenuItemKind::Submenu(application)) = menu.items()?.first() {
+            let count = application.items()?.len();
+            application.remove_at(count - 1)?;
+            application.append(&quit)?;
+            application.insert(&show, 2)?;
+        }
+        app.set_menu(menu)?;
+    }
     let menu = Menu::with_items(app, &[&show, &pause, &quit])?;
-    app.manage(PauseMenu(pause));
+    app.manage(TrayState {
+        pause,
+        #[cfg(target_os = "macos")]
+        last_restore: Mutex::default(),
+    });
     TrayIconBuilder::with_id("vesivo")
         .icon(tauri::include_image!("icons/tray-template@2x.png"))
         .icon_as_template(true)
         .tooltip("Vesivo · 个人代理")
         .menu(&menu)
         .show_menu_on_left_click(false)
-        .on_menu_event(|app, event| match event.id().as_ref() {
-            "show" => show_window(app),
-            "quit" => graceful_quit(app.clone()),
-            "pause" => {
-                let state = app.state::<HostState>();
-                if let Some(s) = state.services.clone() {
-                    let app = app.clone();
-                    let paused = !s.paused.load(Ordering::SeqCst);
-                    let revision = s.worker.revision.load(Ordering::SeqCst);
-                    // A native check item toggles optimistically. Only show the
-                    // worker's last confirmed value while the request is pending.
-                    set_tray_paused(&app, !paused);
-                    std::thread::spawn(move || {
-                        let reply = s.worker.internal(
-                            "runtime.pause",
-                            json!({"paused":paused}),
-                            Some(revision),
-                        );
-                        if !pause_confirmed(&reply, paused) {
-                            set_tray_paused(&app, s.paused.load(Ordering::SeqCst));
-                            let _ = app.emit_to(
-                                "main",
-                                "vesivo://pause-unconfirmed",
-                                json!({"paused":paused}),
-                            );
-                            show_window(&app);
-                        }
-                    });
-                }
-            }
-            _ => {}
-        })
         .on_tray_icon_event(|tray, event| {
-            if matches!(
-                event,
-                TrayIconEvent::Click {
-                    button: MouseButton::Left,
-                    button_state: MouseButtonState::Up,
-                    ..
-                }
-            ) {
-                show_window(tray.app_handle());
+            if let TrayIconEvent::Click {
+                button: MouseButton::Left,
+                button_state: MouseButtonState::Up,
+                rect,
+                ..
+            } = event
+            {
+                crate::menubar::toggle(tray.app_handle(), rect);
             }
         })
         .build(app)?;
@@ -522,6 +622,18 @@ pub fn register_power_notifications(_: &Services) {}
 mod tests {
     use super::*;
 
+    #[test]
+    fn only_an_explicit_exit_preference_requests_shutdown() {
+        for value in [Value::Null, json!("keep_running"), json!("unknown")] {
+            assert!(!quit_on_close(
+                &json!({"preferences":{"closeBehavior":value}})
+            ));
+        }
+        assert!(!quit_on_close(&json!({"preferences":{}})));
+        assert!(quit_on_close(
+            &json!({"preferences":{"closeBehavior":"quit"}})
+        ));
+    }
     #[test]
     fn pause_requires_success_and_the_requested_state() {
         for paused in [true, false] {

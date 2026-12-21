@@ -11,7 +11,7 @@
   },
   "app": {
     "macOSPrivateApi": true,
-    "windows": [{"label":"main","title":"Vesivo","titleBarStyle":"Overlay","hiddenTitle":true,"trafficLightPosition":{"x":18,"y":23},"width":1248,"height":900,"minWidth":960,"minHeight":700,"resizable":true,"incognito":true}],
+    "windows": [{"label":"main","title":"Vesivo","titleBarStyle":"Overlay","hiddenTitle":true,"trafficLightPosition":{"x":18,"y":23},"width":1248,"height":900,"minWidth":960,"minHeight":700,"resizable":true,"incognito":true,"backgroundThrottling":"throttle"}],
     "security": {"csp":"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src ipc: http://ipc.localhost; object-src 'none'; base-uri 'none'; frame-src 'none'; form-action 'none'"}
   },
   "bundle": {

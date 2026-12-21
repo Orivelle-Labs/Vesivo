@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { RouterLink, RouterView, useRoute, useRouter } from 'vue-router';
 import Icon from './components/Icon.vue';
 import ConversationAvatar from './components/ConversationAvatar.vue';
@@ -8,6 +8,7 @@ import AgentDialog from './components/AgentDialog.vue';
 import ConnectionDialog from './components/ConnectionDialog.vue';
 import { useUpdates } from './stores/updates';
 import { useClientStore } from './stores/client';
+import { useMenubar } from './menubar';
 
 const client = useClientStore();
 const route = useRoute();
@@ -22,6 +23,7 @@ const routes = [
 const displayName = computed(() => client.snapshot?.connection.displayName || '本机用户');
 const colorScheme = computed(() => client.snapshot?.preferences.appearance ?? 'system');
 const systemTheme = window.matchMedia('(prefers-color-scheme: dark)');
+const dark = ref(false);
 async function goToUpdates() {
   if (route.name !== 'settings') await router.push('/settings');
   await nextTick();
@@ -30,12 +32,13 @@ async function goToUpdates() {
   section?.scrollIntoView({ block: 'center' });
 }
 function applyAppearance() {
-  document.documentElement.dataset.vsTheme = colorScheme.value === 'system'
-    ? (systemTheme.matches ? 'dark' : 'light') : colorScheme.value;
+  dark.value = colorScheme.value === 'system' ? systemTheme.matches : colorScheme.value === 'dark';
+  document.documentElement.dataset.vsTheme = dark.value ? 'dark' : 'light';
 }
 watch(colorScheme, applyAppearance, { immediate: true });
+useMenubar(client, router, dark);
 systemTheme.addEventListener('change', applyAppearance);
-watch(() => route.path, () => { client.notice = null; });
+watch(() => route.path, client.clearPageFeedback, { flush: 'sync' });
 onMounted(() => { void client.initialize(); updates.start(); });
 onBeforeUnmount(() => { systemTheme.removeEventListener('change', applyAppearance); updates.dispose(); client.dispose(); });
 </script>

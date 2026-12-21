@@ -22,6 +22,7 @@ const errorMessages: Record<ErrorKind, string> = {
   unsupported: '暂不支持此操作。',
   unknown: '结果暂时无法确认，请先核对现有状态。',
 };
+const feedbackDuration = 4000;
 
 // Only these exact local refusal messages may pass through for this method.
 const archivePreparationRejections = new Set([
@@ -57,8 +58,24 @@ export const useClientStore = defineStore('client', () => {
   const pending = ref<ProductMethod[]>([]);
   const error = ref<string | null>(null);
   const notice = ref<string | null>(null);
+  let feedbackPage = 0;
+  let noticeTimer: ReturnType<typeof setTimeout> | undefined;
+  let validationTimer: ReturnType<typeof setTimeout> | undefined;
+  // Replacing a validation hint must never time out a subsequent warning
+  // (for example an unconfirmed quit or pause).
+  watch(error, () => {
+    clearTimeout(validationTimer);
+    validationTimer = undefined;
+  }, { flush: 'sync' });
+  function clearPageFeedback() {
+    feedbackPage++;
+    clearTimeout(noticeTimer);
+    notice.value = null;
+    if (validationTimer !== undefined) error.value = null;
+  }
   const connectionOpen = ref(false);
   const conversationPanel = ref<ConversationPanel | null>(null);
+  const conversationTarget = ref<'待处理' | '新动态' | null>(null);
   const now = ref(Date.now());
   let clock: ReturnType<typeof setInterval> | undefined;
   let unlisten: UnlistenFn | undefined;
@@ -225,10 +242,17 @@ export const useClientStore = defineStore('client', () => {
     const startsConnection = method === 'connection.start' || method === 'connection.authorizeTools';
     if (startsConnection || method === 'connection.cancel' || method === 'connection.disconnect') guidedSession.value = null;
     const requestId = crypto.randomUUID();
-    const reportError = (message: string) => {
+    const page = feedbackPage;
+    const reportError = (message: string, kind?: ErrorKind) => {
       if (discovery) discovery('protocol');
       else if (method === 'model.list' && options.onListError) options.onListError(message);
-      else error.value = message;
+      else if (kind !== 'validation' || page === feedbackPage) {
+        error.value = message;
+        if (kind === 'validation') {
+          clearTimeout(validationTimer);
+          validationTimer = setTimeout(() => { error.value = null; }, feedbackDuration);
+        }
+      }
     };
     const credentialCommand = method === 'model.credential.check' || method === 'model.credential.cancel';
     const connectionDraft = method === 'model.list' || method.startsWith('model.login.');
@@ -268,7 +292,7 @@ export const useClientStore = defineStore('client', () => {
         }
         if (connectionDraft || method === 'model.saveChatGPT') {
           // Native model setup returns only fixed local messages, never provider text.
-          reportError(reply.error.message);
+          reportError(reply.error.message, reply.error.kind);
           return undefined;
         }
         if (reply.error.kind === 'conflict' && !credentialCommand) {
@@ -276,12 +300,13 @@ export const useClientStore = defineStore('client', () => {
           if (refreshed) options.onRevisionConflict?.();
           if (method === 'chats.markRead') return undefined;
         }
-        error.value = method === 'connection.archivePreparation' && reply.error.kind === 'permission' && archivePreparationRejections.has(reply.error.message)
+        const message = method === 'connection.archivePreparation' && reply.error.kind === 'permission' && archivePreparationRejections.has(reply.error.message)
           ? reply.error.message
           : method.startsWith('model.') && reply.error.kind === 'auth'
           ? '模型凭据或权限需重新确认。'
           // Model commands return static native messages, without provider diagnostics.
           : errorMessages[reply.error.kind] ?? errorMessages.unknown;
+        reportError(message, reply.error.kind);
         return undefined;
       }
       if (connectionDraft) return reply.data;
@@ -482,7 +507,7 @@ export const useClientStore = defineStore('client', () => {
 
   function dispose() {
     rememberApiCatalog(null);
-    clearTimeout(noticeTimer);
+    clearPageFeedback();
     if (recentTimer) clearInterval(recentTimer);
     initialized.value = false;
     unlisten?.(); unlisten = undefined;
@@ -490,14 +515,13 @@ export const useClientStore = defineStore('client', () => {
     unlistenPause?.(); unlistenPause = undefined;
     if (clock) clearInterval(clock);
   }
-  let noticeTimer: ReturnType<typeof setTimeout>|undefined;
   function notify(message: string) {
     clearTimeout(noticeTimer);notice.value = message;
-    noticeTimer=setTimeout(()=>{notice.value=null;},4000);
+    noticeTimer=setTimeout(()=>{notice.value=null;},feedbackDuration);
   }
   function isPending(method: ProductMethod) { return pending.value.includes(method); }
 
-  return { snapshot, transitionRequired, transitionAction, queue, replyEdits, decisionNotes, replies, inReplyScope, globalRead, collecting, conversationPanel, nativeAvailable, initialized, pending, busy, error, notice, connectionOpen, openFeishuWindow, now,
-    canSyncChats, syncChats, syncingChats, chatSyncError,
+  return { snapshot, transitionRequired, transitionAction, queue, replyEdits, decisionNotes, replies, inReplyScope, globalRead, collecting, conversationPanel, nativeAvailable, initialized, pending, busy, error, notice, clearPageFeedback, connectionOpen, openFeishuWindow, now,
+    canSyncChats, syncChats, syncingChats, chatSyncError, conversationTarget,
     selectedChats, newChats, unread, recentChats, hasOlderChats, pendingApprovals, externalProfileReady, ownedFeishuProfile, feishuReady, modelReady, canRunAgent, canResumeTask, modelLabel, connectionPrompt, connectionLabel, runtimeLabel, agentState, collectionState, apiCatalog, rememberApiCatalog, call, saveLearning, refresh, initialize, dispose, notify, isPending };
 });

@@ -151,6 +151,12 @@ function changeTab(value: ConversationTab) {
   query.value = '';
   chosen.value = '';
 }
+watch(() => client.conversationTarget, target => {
+  if (target) {
+    changeTab(target);
+    client.conversationTarget = null;
+  }
+}, { immediate: true });
 function openRow(key:string) {
   opened.value = chosen.value = key;
   nextTick(() => {

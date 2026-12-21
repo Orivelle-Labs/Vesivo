@@ -186,6 +186,49 @@ test('invalid stop acknowledgement stays unconfirmed and cannot inject a snapsho
   assert.equal(f.calls.length, 2);
 });
 
+test('validation feedback expires in the editor and banner, with a fresh timeout on retry', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const f = fixture(t);
+  f.port.respond = async request => request.method === 'model.list'
+    ? { ok:true, data:{manual:false,models:[{id:'fixture-model',name:'fixture-model'}]} }
+    : { ok:false, error:{kind:'validation',message:'synthetic details'} };
+  await f.click('编辑连接'); await f.click('测试连接'); await f.settle();
+  const save = async () => {
+    await f.ui.saveApi(); await Vue.nextTick();
+    assert.equal(f.client.error, '请检查输入和配置。');
+    assert.match(f.text(), /请检查输入和配置。/);
+    assert.doesNotMatch(f.text(), /synthetic details/);
+  };
+  await save(); t.mock.timers.tick(3900);
+  await save(); t.mock.timers.tick(3999);
+  assert.equal(f.client.error, '请检查输入和配置。');
+  t.mock.timers.tick(1); await Vue.nextTick();
+  assert.equal(f.client.error, null);
+  assert.doesNotMatch(f.text(), /请检查输入和配置。/);
+  await save(); f.client.error = '退出尚未确认。';
+  f.client.clearPageFeedback();
+  t.mock.timers.tick(4000); await Vue.nextTick();
+  assert.equal(f.client.error, '退出尚未确认。');
+  assert.doesNotMatch(f.text(), /退出尚未确认/);
+});
+
+test('a page change clears visible hints and ignores delayed validation from the old page', async t => {
+  const f = fixture(t);
+  const failure = { ok:false, error:{kind:'validation',message:'synthetic details'} };
+  const save = () => f.client.call('preferences.save', {appearance:'dark',defaultMarker:false});
+  f.port.respond = async () => failure;
+  await save();
+  assert.equal(f.client.error, '请检查输入和配置。');
+  f.client.clearPageFeedback();
+  assert.equal(f.client.error, null);
+  let finish;
+  f.port.respond = () => new Promise(resolve => { finish = resolve; });
+  const old = save();
+  f.client.clearPageFeedback();
+  finish(failure); await old;
+  assert.equal(f.client.error, null);
+});
+
 test('save and delete intents clear earlier local results without starting another check', async t => {
   const f = fixture(t);
   f.port.respond = async request => request.method === 'model.list'
