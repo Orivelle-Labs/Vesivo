@@ -166,7 +166,7 @@ impl Service {
                 a["status"] = json!("expired")
             }
         }
-        let mut learning = self.learning_view()?;
+        let (mut learning, binding) = self.learning_preview()?;
         // This short-lived receipt lets the native supervisor bind a learnNow
         // confirmation to exactly one task. It never carries message bodies or
         // creates an executable policy, and disappears on cancellation/restart.
@@ -187,6 +187,20 @@ impl Service {
                     .iter()
                     .any(|t| !t["learning"].is_null() && t["status"] == "running")
         );
+        // Inbox progress publishes multiple revisions per window. A click may
+        // cross those updates only while the exact scope and sample IDs stay
+        // unchanged, including when a standing policy needs no confirmation.
+        if let Some(binding) = binding.filter(|_| learning["running"] == false) {
+            let mut preview = self.agent.manual_preview.borrow_mut();
+            let since = match preview.as_ref() {
+                Some(p) if p.binding == binding => p.since,
+                _ => self.revision()?,
+            };
+            *preview = Some(ManualPreview { since, binding });
+            learning["manualSinceRevision"] = json!(since);
+        } else {
+            self.agent.manual_preview.take();
+        }
         if let Some(t) = all
             .iter()
             .filter(|t| {
@@ -234,6 +248,7 @@ impl Service {
         self.agent.focus_due.set(None);
         self.agent.stopped = true;
         self.agent.requested = false;
+        self.agent.manual_preview.take();
         self.agent.manual_batch = V::Null;
         self.agent.next = None;
     }

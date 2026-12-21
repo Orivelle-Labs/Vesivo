@@ -529,7 +529,7 @@ impl Service {
         {
             return Ok(V::Null);
         }
-        let mut payload = json!({"account":a,"epoch":self.epoch,"chatId":c,"rev":rev,"active":active,"model":info["modelFingerprint"],"generation":info["generation"],"grant":info["grantId"],"samples":info["samples"]});
+        let mut payload = json!({"account":a,"session":self.connection["sessionId"],"epoch":self.epoch,"chatId":c,"rev":rev,"active":active,"model":info["modelFingerprint"],"generation":info["generation"],"grant":info["grantId"],"samples":info["samples"]});
         if !p.is_null() {
             payload["policy"] = p["policyId"].clone();
             payload["version"] = p["version"].clone()
@@ -647,7 +647,11 @@ impl Service {
             &self.learning_groups(&a, &cfg, slot, manual)?,
         )
     }
+    #[cfg(test)]
     pub(crate) fn learning_view(&self) -> Result<V> {
+        self.learning_preview().map(|(view, _)| view)
+    }
+    pub(crate) fn learning_preview(&self) -> Result<(V, Option<String>)> {
         let a = self.active_key()?;
         let mut cfg = self.learning_config(&a)?;
         let groups = self.learning_groups(&a, &cfg, self.now(), true)?;
@@ -660,10 +664,12 @@ impl Service {
                 messages += 1
             }
         }
+        let mut binding = None;
         if !a.is_empty() {
             let plan = self.next_group(&a, &cfg, self.now(), true, &groups)?;
             cfg["manualCount"] = json!(items(&plan["learning"]["samples"]).len());
             if !plan.is_null() {
+                binding = plan["binding"].as_str().map(str::to_owned);
                 cfg["manualChatId"] = plan["chatId"].clone()
             }
             if let Some(confirm) = plan.get("confirmation") {
@@ -671,9 +677,12 @@ impl Service {
             }
             cfg["last"] = self.aget(&format!("summary:{a}"), V::Null)?;
         }
-        Ok(merged(
-            cfg,
-            &json!({"messages":messages,"outcomes":outcomes,"ready":messages+outcomes}),
+        Ok((
+            merged(
+                cfg,
+                &json!({"messages":messages,"outcomes":outcomes,"ready":messages+outcomes}),
+            ),
+            binding,
         ))
     }
     pub(crate) fn learning_sample_page(&self, offset: usize, limit: usize) -> Result<V> {

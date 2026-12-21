@@ -45,7 +45,13 @@ impl Service {
                 let mut batch = self.learning_next(true)?;
                 allow(!batch.is_null(), "暂无获准总结的记录。")?;
                 check(
-                    p.get("confirmation") == batch.get("confirmation"),
+                    p.get("confirmation") == batch.get("confirmation")
+                        && self
+                            .agent
+                            .manual_preview
+                            .borrow()
+                            .as_ref()
+                            .is_none_or(|preview| batch["binding"] == preview.binding),
                     "conflict",
                     "请重新核对本次学习范围。",
                 )?;
