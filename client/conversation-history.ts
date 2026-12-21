@@ -1,7 +1,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch, type ComputedRef } from 'vue';
 import type { AgentTask, ConversationTask } from '../shared/agent';
 import type { Chat, MessageView } from '../shared/ipc';
-import { handledConversations, handledTurn } from './conversations';
+import { handledConversations, handledTurn, hasNewActivity } from './conversations';
 import { useClientStore } from './stores/client';
 
 // Snapshot tasks prioritise live work and decisions. The paged list is in
@@ -66,11 +66,48 @@ export function useConversationHistory(chat: ComputedRef<Chat | undefined>, targ
   let generation = 0;
   let renderedActivity = '', marking = '';
 
+  const restoreWindow = computed(() => {
+    const c = chat.value, state = client.snapshot;
+    if (!identity.value || !c || !state || !c.actions.read_context || c.paused || c.decision !== 'allowed'
+      || state.runtime.sleeping || state.runtime.paused) return;
+    const grant = state.readGrants.find(g => g.decision === 'allowed' && !g.collectionPaused
+      && (g.expiresAtMs === null || g.expiresAtMs > client.now) && g.chatIds.includes(c.chatId));
+    if (!grant) return;
+    const usage = grant.usage.find(u => u.chatId === c.chatId);
+    if (!usage || grant.maxWindowsPerChat !== null && usage.windowsUsed >= grant.maxWindowsPerChat) return;
+    const remaining = (usage.lastStartedAtMs ?? 0) + grant.minIntervalMs - client.now;
+    return {grant,wait:remaining>0 ? '（'+Math.ceil(remaining/1000)+' 秒后）' : ''};
+  });
+  function restoreOption(m: MessageView) {
+    const option = restoreWindow.value;
+    if (!option || !m.canRestore || m.deleted || m.bodyDeleted || m.chatId !== chat.value?.chatId) return;
+    const {grant} = option;
+    if (m.createTimeMs >= grant.earliestReadSec * 1000 && (!grant.automatic || m.createTimeMs > grant.approvedAtMs)) return option;
+  }
+  async function restore(m: MessageView) {
+    const option = restoreOption(m), key = identity.value;
+    if (!option || option.wait || loading.value || client.busy) return;
+    const {chatId,messageId} = m;
+    const result = await client.call('reading.run', {grantId:option.grant.grantId,chatId,restoreMessageId:messageId});
+    if (!result || key !== identity.value) return;
+    // An increased body count already refreshes the newest page. Older
+    // pages and name-only repairs need the exact local row refreshed.
+    const index = history.value.findIndex(row => row.messageId === messageId);
+    const offset = history.value.length - index - 1;
+    if (index < 0 || offset < 30 && m.msgType !== 'text') return;
+    const token = generation;
+    const current = () => generation === token && key === identity.value;
+    const page = await client.call('data.messages',{chatId,offset,limit:1},{isCurrent:current});
+    if (!current() || !page || typeof page !== 'object' || !('messages' in page) || !Array.isArray(page.messages)) return;
+    const row = page.messages[0] as MessageView | undefined;
+    if (row?.messageId === messageId && row.chatId === chatId) history.value[index] = row;
+  }
+
   // The first row is an automatic preview. Only a deliberately opened,
   // visible thread at its newest page can acknowledge a batch of arrivals.
   async function markRead() {
     const view = scroller.value, selected = chat.value, activity = selected?.activity;
-    if (!view || !selected || !opened.value || !identity.value || !activity?.unreadCount || activity.id !== renderedActivity
+    if (!view || !selected || !opened.value || !identity.value || !activity || !hasNewActivity(selected) || activity.id !== renderedActivity
       || loading.value || failed.value || marking === activity.id || document.hidden || !document.hasFocus()
       || document.querySelector('[role="dialog"]') || view.scrollHeight - view.scrollTop - view.clientHeight > 24) return;
     const key = identity.value;
@@ -79,7 +116,7 @@ export function useConversationHistory(chat: ComputedRef<Chat | undefined>, targ
     try {
       let conflict = false;
       await client.call('chats.markRead', params, {onRevisionConflict: () => { conflict = true; }});
-      if (conflict && identity.value === key && chat.value?.activity?.id === activity.id && chat.value.activity.unreadCount)
+      if (conflict && opened.value && identity.value === key && chat.value?.activity?.id === activity.id && hasNewActivity(chat.value))
         await client.call('chats.markRead', params);
     } finally {
       if (marking === activity.id) marking = '';
@@ -122,7 +159,7 @@ export function useConversationHistory(chat: ComputedRef<Chat | undefined>, targ
       if (focus && focus !== view.lastElementChild) focus.scrollIntoView({block:'nearest'});
       else view.scrollTop = view.scrollHeight;
     }
-    if (!older && page.length) renderedActivity = chat.value?.activity?.id ?? '';
+    if (!older && (page.length || chat.value?.activity?.kind === 'discovered')) renderedActivity = chat.value?.activity?.id ?? '';
     void markRead();
   }
 
@@ -138,7 +175,7 @@ export function useConversationHistory(chat: ComputedRef<Chat | undefined>, targ
     }
     if (key) void load();
   }, {immediate:true});
-  return { scroller, history, loading, failed, more, load, markRead };
+  return { scroller, history, loading, failed, more, load, markRead, restore, restoreOption };
 }
 
 export const outgoing = (message: MessageView) => ['agent_echo','self_unattributed'].includes(message.source);

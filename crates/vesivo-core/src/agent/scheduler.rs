@@ -125,7 +125,7 @@ impl Service {
         }
         // Keep the cap on full tasks. Decisions beyond it need only the
         // conversation context and edit version, never a tool payload.
-        let extra_decisions: Vec<_> = visible
+        let mut extra_decisions: Vec<_> = visible
             .iter()
             .skip(100)
             .filter(|t| pending_conversation(t))
@@ -155,6 +155,12 @@ impl Service {
         }
         let mut approvals = self.approvals(&account)?;
         approvals.retain(|a| one_of(&a["status"], &["pending", "approved"]));
+        self.present_incoming(
+            tasks
+                .iter_mut()
+                .chain(&mut extra_decisions)
+                .chain(&mut approvals),
+        )?;
         for a in &mut approvals {
             if n(&a["expiresAtMs"]) <= self.now() {
                 a["status"] = json!("expired")

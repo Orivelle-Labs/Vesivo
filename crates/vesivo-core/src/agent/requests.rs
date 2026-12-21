@@ -438,6 +438,7 @@ impl Service {
             for t in &mut tasks {
                 self.count_missing(t, "task")?;
             }
+            self.present_incoming(tasks.iter_mut())?;
             return Ok(json!({"tasks":tasks,"total":total}));
         }
         if memory {

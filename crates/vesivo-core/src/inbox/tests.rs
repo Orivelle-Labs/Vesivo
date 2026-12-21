@@ -343,6 +343,265 @@ fn unread_counts_only_fresh_peers_and_acknowledges_exact_activity_across_restart
 }
 
 #[test]
+fn opening_a_discovery_dismisses_it_without_acknowledging_a_later_message() {
+    let root = Scratch::new();
+    let h = Mock::fixture();
+    let mut service = connected(&root, &h);
+    *h.directory.lock().unwrap() = page(json!([oracle()["directory"][0]]));
+    discover(&mut service);
+    *h.directory.lock().unwrap() = page(json!([oracle()["directory"][1]]));
+    let first = discover(&mut service)["items"][0]["activity"].clone();
+    assert_eq!(first["kind"], "discovered");
+    let ack = json!({"chatId":CHAT,"activityId":first["id"]});
+    call(&mut service, "chats.markRead", ack.clone());
+    assert_eq!(
+        discover(&mut service)["items"][0]["activity"]["unreadCount"],
+        0
+    );
+    let grant = manual(&mut service);
+    h.push(page(json!([])));
+    assert_eq!(run(&mut service, &grant)["ok"], true);
+    h.advance(1000);
+    h.push(page(json!([peer("om_new", 500)])));
+    assert_eq!(run(&mut service, &grant)["ok"], true);
+    call(&mut service, "chats.markRead", ack);
+    assert_eq!(
+        discover(&mut service)["items"][0]["activity"]["unreadCount"],
+        1
+    );
+}
+
+fn card(id: &str, delta: i64) -> V {
+    let mut m = peer(id, delta);
+    m.as_object_mut().unwrap().remove("text");
+    m["msgType"] = json!("interactive");
+    m
+}
+
+#[test]
+fn display_names_are_local_and_rich_content_is_erasable_without_changing_agent_inputs() {
+    let root = Scratch::new();
+    let h = Mock::fixture();
+    let mut service = connected(&root, &h);
+    let grant = manual(&mut service);
+    h.push(page(json!([])));
+    assert_eq!(run(&mut service, &grant)["ok"], true);
+    h.advance(1000);
+    let refs = json!([
+        {"key":"@_user_10","openId":"ou_fixture_owner","name":"本人名字"},
+        {"key":"@_user_1","openId":"ou_other","name":"小许"},
+        {"key":"@_user_2","openId":"ou_fixture_peer"}
+    ]);
+    let original = "@_user_1 @_user_10 @_user_2 @_user_1 @_all";
+    let msg = merged(
+        peer("om_text", 200),
+        &json!({"text":original,"mentionRefs":refs,"mentionOpenIds":["ou_fixture_owner","ou_other","ou_fixture_peer"]}),
+    );
+    let legacy = merged(
+        peer("om_legacy", 100),
+        &json!({"text":"@_user_1 和 @_user_2","mentionOpenIds":["ou_fixture_peer","ou_fixture_owner"]}),
+    );
+    let c = merged(
+        card("om_card", 300),
+        &json!({"richText":"<b>审批</b>\n@_user_1 <at id=ou_fixture_peer></at>","mentionRefs":refs}),
+    );
+    h.push(page(json!([msg, legacy, c])));
+    assert_eq!(run(&mut service, &grant)["ok"], true);
+    let snap = service.snapshot().unwrap();
+    let activity = &items(&snap["chats"])
+        .iter()
+        .find(|c| c["chatId"] == CHAT)
+        .unwrap()["activity"];
+    assert_eq!(activity["preview"], "<b>审批</b>\n@小许 @合成联系人");
+    assert_eq!(activity["mentionedMe"], false);
+    assert_eq!(snap["data"]["bodyCount"], 3);
+    let rows = call(&mut service, "data.messages", json!({"chatId":CHAT}));
+    assert!(!rows.to_string().contains("ou_") && !rows.to_string().contains("mentionRefs"));
+    assert_eq!(rows["messages"][0]["richText"], activity["preview"]);
+    assert!(rows["messages"][0]["text"].is_null());
+    assert_eq!(
+        rows["messages"][1]["text"],
+        "@小许 @我 @合成联系人 @小许 @所有人"
+    );
+    assert_eq!(rows["messages"][1]["mentionedMe"], true);
+    assert_eq!(rows["messages"][2]["text"], "@合成联系人 和 @我");
+    let mut quotes = [
+        json!({"chatId":CHAT,"incoming":original,"arguments":{"parentMessageId":"om_text"}}),
+        json!({"chatId":CHAT,"incoming":original,"source":{"messageIds":["om_text"]}}),
+    ];
+    service.present_incoming(quotes.iter_mut()).unwrap();
+    for q in quotes {
+        assert_eq!(q["incoming"], rows["messages"][1]["text"]);
+    }
+    let raw = service
+        .list_messages(CHAT, Some(&json!(["om_text"])))
+        .unwrap();
+    assert_eq!(raw[0]["text"], original);
+    call(&mut service, "data.deleteBodies", json!({}));
+    let raw = service.list_messages(CHAT, None).unwrap();
+    assert!(raw.iter().all(|m| m["bodyDeleted"] == true
+        && m["text"].is_null()
+        && m["richText"].is_null()
+        && m["mentionRefs"].is_null()));
+    assert_eq!(service.snapshot().unwrap()["data"]["bodyCount"], 0);
+}
+
+#[test]
+fn restore_requires_a_live_grant_and_exact_existing_message_and_never_replays_activity() {
+    let root = Scratch::new();
+    let h = Mock::fixture();
+    let mut service = connected(&root, &h);
+    let grant = manual(&mut service);
+    let old = card("om_card", -1500);
+    h.push(page(json!([
+        old,
+        peer("om_text", -1200),
+        merged(card("om_gone", -1000), &json!({"deleted":true}))
+    ])));
+    assert_eq!(run(&mut service, &grant)["ok"], true);
+    let target = |id: &str| json!({"grantId":grant,"chatId":CHAT,"restoreMessageId":id});
+    let before = service.current_store().unwrap().chat(CHAT).unwrap();
+    assert_eq!(
+        request(&mut service, "reading.run", target("om_card"))["error"]["kind"],
+        "permission"
+    );
+    h.advance(1000);
+    for id in ["om_unknown", "om_text", "om_gone"] {
+        assert_eq!(
+            request(&mut service, "reading.run", target(id))["error"]["kind"],
+            "permission"
+        );
+    }
+    assert!(h.calls("getMessage").is_empty());
+    let updated = merged(
+        old,
+        &json!({"richText":"**补读** @_user_1","mentionRefs":[{"key":"@_user_1","name":"小陈"}]}),
+    );
+    h.reads.lock().unwrap().push_back(ok(
+        json!({"message":merged(updated.clone(),&json!({"chatId":"oc_wrong"}))}),
+    ));
+    assert_eq!(
+        request(&mut service, "reading.run", target("om_card"))["error"]["kind"],
+        "protocol"
+    );
+    h.advance(1000);
+    h.reads
+        .lock()
+        .unwrap()
+        .push_back(ok(json!({"message":updated})));
+    let snap = call(&mut service, "reading.run", target("om_card"));
+    assert_eq!(snap["readGrants"][0]["usage"][0]["requestsUsed"], 3);
+    assert_eq!(snap["data"]["messageCount"], 3);
+    assert_eq!(snap["data"]["bodyCount"], 2);
+    assert_eq!(snap["data"]["taskCount"], 0);
+    assert!(
+        items(&snap["chats"])
+            .iter()
+            .all(|c| c["activity"].is_null())
+    );
+    assert_eq!(service.current_store().unwrap().chat(CHAT).unwrap(), before);
+    let rows = call(&mut service, "data.messages", json!({"chatId":CHAT}));
+    assert_eq!(rows["messages"][2]["richText"], "**补读** @小陈");
+    assert!(rows["messages"][2]["canRestore"].is_null());
+    assert_eq!(
+        h.calls("getMessage"),
+        vec![json!({"messageId":"om_card"}); 2]
+    );
+    assert_eq!(h.calls("listMessages").len(), 1);
+}
+
+#[test]
+fn restoring_legacy_names_does_not_change_the_text_or_who_can_trigger_a_reply() {
+    let root = Scratch::new();
+    let h = Mock::fixture();
+    let mut service = connected(&root, &h);
+    let grant = manual(&mut service);
+    let old = merged(
+        peer("om_old", -1500),
+        &json!({"text":"@_user_1 有空吗？","mentionOpenIds":["ou_missing"]}),
+    );
+    h.push(page(json!([old])));
+    assert_eq!(run(&mut service, &grant)["ok"], true);
+    let history =
+        |s: &mut Service| call(s, "data.messages", json!({"chatId":CHAT}))["messages"][0].clone();
+    let row = history(&mut service);
+    assert_eq!(row["text"], "@群成员 有空吗？");
+    assert_eq!(row["canRestore"], true);
+    h.advance(1000);
+    let new = merged(
+        old.clone(),
+        &json!({
+            "mentionRefs":[{"key":"@_user_1","openId":"ou_missing","name":"小蓝"}],
+            "mentionOpenIds":["ou_fixture_owner"]
+        }),
+    );
+    h.reads
+        .lock()
+        .unwrap()
+        .push_back(ok(json!({"message":new})));
+    call(
+        &mut service,
+        "reading.run",
+        json!({"grantId":grant,"chatId":CHAT,"restoreMessageId":"om_old"}),
+    );
+    let row = history(&mut service);
+    assert_eq!(row["text"], "@小蓝 有空吗？");
+    assert_eq!(row["mentionedMe"], false);
+    assert!(row["canRestore"].is_null());
+    let store = service.current_store().unwrap();
+    let stored = store.stored_message(CHAT, "om_old").unwrap().unwrap();
+    assert_eq!(stored["text"], old["text"]);
+    assert_eq!(stored["mentionOpenIds"], old["mentionOpenIds"]);
+    assert_eq!(
+        display::resolve(
+            "<at ids=ou_missing,ou_fixture_owner></at> <at id=all></at>",
+            &stored,
+            &store.owner,
+            &HashMap::new()
+        ),
+        "@小蓝 @我 @所有人"
+    );
+}
+
+#[test]
+fn a_new_automatic_grant_and_body_deletion_cannot_restore_historical_content() {
+    let root = Scratch::new();
+    let h = Mock::fixture();
+    let mut service = connected(&root, &h);
+    discover(&mut service);
+    let start = |s: &mut Service| {
+        call(
+            s,
+            "reading.inbox",
+            json!({"confirm":true,"drafts":false,"modelFingerprint":null}),
+        )["readGrants"][0]["grantId"]
+            .clone()
+    };
+    let grant = start(&mut service);
+    h.advance(2000);
+    h.push(page(json!([card("om_old", 1000)])));
+    assert_eq!(run(&mut service, s(&grant))["ok"], true);
+    call(&mut service, "reading.revoke", json!({"grantId":grant}));
+    let next = start(&mut service);
+    let restore = |id: &str| json!({"grantId":next,"chatId":CHAT,"restoreMessageId":id});
+    assert_eq!(
+        request(&mut service, "reading.run", restore("om_old"))["error"]["kind"],
+        "permission"
+    );
+    h.advance(3000);
+    h.push(page(json!([card("om_new", 3500)])));
+    assert_eq!(run(&mut service, s(&next))["ok"], true);
+    h.advance(31000);
+    call(&mut service, "data.deleteBodies", json!({}));
+    call(&mut service, "runtime.pause", json!({"paused":false}));
+    assert_eq!(
+        request(&mut service, "reading.run", restore("om_new"))["error"]["kind"],
+        "permission"
+    );
+    assert!(h.calls("getMessage").is_empty());
+}
+
+#[test]
 fn bounded_windows_fail_closed_without_committing_partial_pages() {
     for variant in [
         "permission",

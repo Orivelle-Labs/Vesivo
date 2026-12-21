@@ -222,6 +222,16 @@ impl Store {
         }
         Ok("self_unattributed")
     }
+    pub(super) fn stored_message(&self, chat: &str, id: &str) -> Result<Option<V>> {
+        let mut q = self.db.prepare_cached(
+            "SELECT message_json FROM messages WHERE account_key=? AND chat_id=? AND message_id=?",
+        )?;
+        let raw: Option<String> = q
+            .query_row(params![self.key, chat, id], |r| r.get(0))
+            .optional()?;
+        raw.as_deref().map(parse).transpose()
+    }
+
     pub(super) fn messages(&self, chat: &str, ids: Option<&V>) -> Result<Vec<V>> {
         let mut query=self.db.prepare("SELECT message_json,baseline,eligible_for_reply,first_seen_ms FROM messages WHERE account_key=? AND chat_id=? AND (? IS NULL OR message_id IN (SELECT value FROM json_each(?3))) ORDER BY first_seen_ms,message_id")?;
         let mut rows = query.query(params![self.key, chat, ids.map(V::to_string)])?;

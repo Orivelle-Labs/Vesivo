@@ -121,6 +121,7 @@ struct Revoke {
 struct ReadRun {
     grant_id: String,
     chat_id: String,
+    restore_message_id: Option<String>,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -924,7 +925,14 @@ pub fn validate_request(r: &ProductRequest) -> NativeResult<()> {
         }
         "reading.run" => {
             let p: ReadRun = decode(&r.params)?;
-            ensure(valid_id(&p.grant_id) && chat_id(&p.chat_id))?;
+            ensure(
+                valid_id(&p.grant_id)
+                    && chat_id(&p.chat_id)
+                    && (r.params.get("restoreMessageId").is_none()
+                        || p.restore_message_id.as_deref().is_some_and(|id| {
+                            id.starts_with("om_") && id.len() > 3 && valid_id(id)
+                        })),
+            )?;
         }
         "runtime.pause" => {
             let p: Pause = decode(&r.params)?;
@@ -1350,6 +1358,16 @@ mod tests {
             "chats.seen",
             json!({"chatId":"oc_x","activityId":"event-1"})
         ));
+        assert!(valid(
+            "reading.run",
+            json!({"grantId":"g","chatId":"oc_x","restoreMessageId":"om_x"})
+        ));
+        for id in [json!("other"), json!("om_"), json!("om_../x"), Value::Null] {
+            assert!(!valid(
+                "reading.run",
+                json!({"grantId":"g","chatId":"oc_x","restoreMessageId":id})
+            ));
+        }
         let activity = uuid::Uuid::new_v4().to_string();
         assert!(valid(
             "chats.markRead",

@@ -69,7 +69,8 @@
     ],
     "reading.run": [
       "grantId",
-      "chatId"
+      "chatId",
+      "restoreMessageId"
     ],
     "runtime.pause": [
       "paused"

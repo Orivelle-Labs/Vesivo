@@ -92,15 +92,17 @@ page.on('pageerror', error => faults.push(error.message));
 let events = Promise.resolve();
 // The native shell supplies the public model summary alongside worker state.
 const fixtureModel = { protocol: 'openai-responses', ready: true, keyConfigured: true, model: 'fixture', fingerprint: 'a'.repeat(64) };
-// The historical JS service is sealed. Simulate the Rust list markers only.
+// The historical JS service is sealed. Simulate the native display projection.
 // Rust store tests cover persistence, account binding and pagination.
 let handledRevision;
 const closedTurns=new Map();
 const withMarker=t=>closedTurns.has(t.taskId)?{...t,handledClosed:closedTurns.get(t.taskId)}:t;
 const unread = new Map();
+let showRichMessages = false, restoredCard = false;
 const nativeView = snapshot => ({ ...snapshot, model: fixtureModel,
+  data:{...snapshot.data,bodyCount:snapshot.data.bodyCount+Number(showRichMessages && restoredCard)},
   agent:{...snapshot.agent,handledRevision,tasks:snapshot.agent.tasks.map(withMarker)},chats:snapshot.chats.map(c=>
-  unread.has(c.activity?.id) ? {...c,activity:{...c.activity,unreadCount:unread.get(c.activity.id)}} : c) });
+  c.activity?.kind==='message' ? {...c,activity:{...c.activity,unreadCount:unread.get(c.activity.id)??1}} : c) });
 const messages = [], sends = [], modelRequests = [];
 let clock = Date.now();
 const options = {
@@ -204,6 +206,14 @@ try {
       service.bump();
       return {requestId:request.requestId,ok:true,revision:service.revision,data:nativeView(service.snapshot())};
     }
+    if (showRichMessages && request.method==='reading.run') {
+      assert.equal(restoredCard,false);
+      assert.deepEqual(request.params,{chatId:'oc_fixture',grantId:service.globalRead().grantId,restoreMessageId:'om_old_card'});
+      assert.equal(request.expectedRevision,service.revision);
+      restoredCard=true;
+      service.bump();
+      return {requestId:request.requestId,ok:true,revision:service.revision,data:nativeView(service.snapshot())};
+    }
     if (conflictOnDiscovery && request.method==='chats.discover' && request.params.chatType==='all') {
       conflictOnDiscovery=false;
       service.bump(); // A collector commit before the mixed page request.
@@ -213,6 +223,18 @@ try {
       service.bump(); // A read window completed while the consent dialog was open.
     }
     const reply = await service.handle(request);
+    if (showRichMessages && request.method==='data.messages' && reply.ok && request.params.chatId==='oc_fixture') {
+      const first = reply.data.messages[0];
+      reply.data.messages.push(
+        {...first,messageId:'om_card',msgType:'interactive',text:undefined,
+          richText:'<b>项目通知</b>\n@小宋 @我 **周五** 前确认\n【查看】',mentionedMe:true},
+        {...first,messageId:'om_post',msgType:'post',text:undefined,richText:'<b>阶段<i>进展</i></b> 正常'},
+        {...first,messageId:'om_markup',text:'__请核对__ <img src=x onerror="alert(1)">'},
+        {...first,messageId:'om_old_card',msgType:'interactive',text:undefined,
+          richText:restoredCard?'<b>补读成功</b>\n@林悦':undefined,canRestore:!restoredCard},
+      );
+      reply.data.total=reply.data.messages.length;
+    }
     if (reply.ok && reply.data?.effect) {
       pages.push(new URL(reply.data.effect.openOfficialUrl).hostname);
       reply.data = reply.data.snapshot;
@@ -425,6 +447,7 @@ try {
   clock+=3000;messages.push(syntheticMessage({id:'om_new',chatId:'oc_fixture',atMs:clock-1500,text:'预计什么时候交付？'}));
   for(let i=0;i<3;i++)await tick();
   unread.set(service.snapshot().chats.find(c=>c.chatId==='oc_fixture').activity.id,1);
+  showRichMessages = true;
   service.changed();await events;
   await nav('会话');
   const activityBadge=button('新动态').locator('.unread-badge');
@@ -435,6 +458,21 @@ try {
   await page.locator('.history').getByText('预计什么时候交付？',{exact:true}).waitFor();
   assert.equal(await chat('林悦').locator('.unread-badge').innerText(),'1');
   assert.equal(commands.includes('chats.markRead'),false,'automatic preview must not consume unread messages');
+  const bubbles=page.locator('.history .bubble');
+  const card=bubbles.filter({hasText:'项目通知'});
+  assert.equal(await card.innerText(),'项目通知\n@小宋 @我 周五 前确认\n【查看】');
+  assert.deepEqual(await card.locator('.at').allTextContents(),['@小宋','@我']);
+  assert.deepEqual(await card.locator('strong').allTextContents(),['项目通知','周五']);
+  assert.ok(await card.locator('strong').first().evaluate(el=>Number(getComputedStyle(el).fontWeight)>=700));
+  assert.equal(await bubbles.locator('strong.italic').innerText(),'进展');
+  assert.equal(await bubbles.locator('img').count(),0);
+  assert.equal(await bubbles.filter({hasText:'请核对'}).locator('strong').innerText(),'请核对');
+  assert.equal(commands.includes('reading.run'),false,'no implicit history backfill');
+  await button('从飞书补读正文').click();
+  await bubbles.locator('strong').filter({hasText:'补读成功'}).waitFor();
+  assert.equal(await page.locator('.restore-message').count(),0);
+  assert.equal(await activityBadge.innerText(),'1','repair cannot consume the automatic preview');
+  assert.equal(commands.filter(m=>m==='reading.run').length,1);
   await page.screenshot({path:join(work,'unread.png')});
   await page.setViewportSize({width:960,height:700});
   const crowded=nativeView(service.snapshot());
@@ -450,6 +488,12 @@ try {
   await chat('林悦').click();
   await activityBadge.waitFor({state:'hidden'});
   assert.equal(await chat('林悦').locator('.unread-badge').count(),0);
+  assert.deepEqual(await displayedNames(),[],'the last read message must not reappear as recent');
+  await card.waitFor();
+  await search.fill('林悦');await chat('林悦').waitFor();
+  assert.equal(await chat('林悦').locator('.unread-badge').count(),0);
+  await search.fill('');await chat('林悦').waitFor({state:'hidden'});
+  showRichMessages = false;
   assert.equal(commands.filter(m=>m==='chats.markRead').length,1);
   assert.equal(await pendingBadge.innerText(),'1','reading must not resolve an approval');
   assert.equal(await recentLabels.count(),0,'confirmed activity takes precedence over the preview');
@@ -603,7 +647,8 @@ try {
   assert.equal(await button('确认发送').isDisabled(),true);
   await click('稍后决定');await nav('会话');
   assert.equal(service.snapshot().chats.find(c=>c.chatId==='oc_group').muted,true);
-  await click('新动态');await chat('林悦').waitFor();
+  await click('新动态');await search.fill('林悦');await chat('林悦').waitFor();await search.fill('');
+  assert.equal(await chat('林悦').count(),0);
   assert.equal(await chat('产品讨论群').count(),0);
   await page.screenshot({path:join(work,'muted.png')});
   groupMuted=false;
@@ -623,7 +668,8 @@ try {
   await page.setViewportSize({width:1248,height:900});
   await click('审阅回复');await dialog.getByText('能帮我看一下文档吗？',{exact:true}).waitFor();
   await click('稍后决定');
-  assert.ok(!commands.includes('reading.run'));assert.equal(sends.length,1);
+  assert.equal(commands.filter(m=>m==='reading.run').length,1,'only the explicit single-message repair');
+  assert.equal(sends.length,1);
   await nav('会话');await click('待处理');await click('忽略');
   await nav('概览');
   const grantBefore=service.globalRead(),policyBefore=service.snapshot().agent.defaultPolicy;
@@ -769,6 +815,8 @@ try {
   assert.equal(sends.length,1);
   assert.ok(!service.snapshot().agent.approvals.some(a=>a.approvalId===oldApproval.approvalId&&a.status==='pending'));
   await click('我来处理');await inline.waitFor({state:'hidden'});
+  await click('新动态');
+  assert.deepEqual(await displayedNames(),['林悦','产品讨论群']);
   await click('已处理');
   assert.equal(await chat('林悦').count(),1);
   await chat('林悦').click();
@@ -797,20 +845,25 @@ try {
   await click('加入任务');await dialog.getByRole('textbox',{name:'任务名称'}).fill('安排访谈');
   await click('加入');await dialog.waitFor({state:'hidden'});assert.equal(service.snapshot().data.workCount,workBefore+1);
   await nav('任务');await page.locator('.vs-task-choice').filter({hasText:'安排访谈'}).waitFor();
-  await nav('会话');await click('新动态');await chat('产品讨论群').click();
-  assert.deepEqual(await displayedNames(),['林悦','产品讨论群']);
+  await nav('会话');await click('新动态');
+  assert.deepEqual(await displayedNames(),['产品讨论群'],'explicitly reading the latest handled turn also dismisses the message');
+  await chat('产品讨论群').click();await chat('产品讨论群').waitFor({state:'hidden'});
+  assert.deepEqual(await displayedNames(),[]);
+  assert.equal(await page.locator('.vc-thread h2').innerText(),'产品讨论群');
   await click('会话设置');await click('单独设置');await click('仅收集');await save();
   const groupPolicy = () => service.snapshot().agent.policies.find(p=>p.chatId==='oc_group');
   assert.equal(groupPolicy().revoked,true);
   assert.ok(service.snapshot().readGrants.some(g=>g.scope==='global' && g.decision==='allowed' && g.chatIds.includes('oc_group')));
+  await click('新动态'); // Leave the reader so the next group message stays unread.
   clock+=33000;
   messages.push({...syntheticMessage({id:'om_collect_only',chatId:'oc_group',atMs:clock-1200,text:'仅收集测试'}),mentionOpenIds:[openId]});
   await cycle();await cycle();
   assert.ok(service.store().listMessages('oc_group').some(m=>m.messageId==='om_collect_only'));
   assert.equal(modelRequests.length,10);assert.equal(sends.length,1);
   await chat('产品讨论群').getByText(/仅收集测试/).waitFor();
-  assert.deepEqual(await displayedNames(),['产品讨论群','林悦']);
+  assert.deepEqual(await displayedNames(),['产品讨论群']);
   await page.screenshot({path:join(work,'mixed.png')});
+  await chat('产品讨论群').click();await chat('产品讨论群').waitFor({state:'hidden'});
   await click('会话设置');await click('跟随全局');await save();
   assert.ok(groupPolicy().draftOnly && groupPolicy().inherited && !groupPolicy().revoked);
   await service.agent.settle();await events;

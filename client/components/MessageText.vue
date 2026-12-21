@@ -1,0 +1,22 @@
+<script setup lang="ts">
+import { computed } from 'vue';
+import { messageRuns } from '../message-text';
+
+const props = defineProps<{text:string; mentionedMe?:boolean}>();
+const runs = computed(() => messageRuns(props.text));
+</script>
+
+<template>
+  <b v-if="mentionedMe && !text.includes('@我')" class="at">@我 </b><component
+    v-for="(run, index) in runs" :key="index" :is="run.bold ? 'strong' : 'span'"
+    class="message-run" :class="{at:run.mention,italic:run.italic,underline:run.underline,strike:run.strike}"
+  >{{run.text}}</component>
+</template>
+
+<style scoped>
+strong.message-run {font-weight:700}
+.message-run.italic {font-style:italic}
+.message-run.underline {text-decoration:underline}
+.message-run.strike {text-decoration:line-through}
+.message-run.underline.strike {text-decoration:underline line-through}
+</style>

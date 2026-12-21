@@ -751,8 +751,10 @@ impl Service {
                 && !s(&m["text"]).is_empty()
         });
         messages.sort_by(by_time);
+        let owner = self.binding()?;
         for m in &mut messages {
-            *m = json!({"messageId":m["messageId"],"createTimeMs":m["createTimeMs"],"sender":names.get(s(&m["sender"]["id"])).map(String::as_str).unwrap_or("群成员"),"text":excerpt(&m["text"],2400),"truncated":s(&m["text"]).chars().count()>2400});
+            let text = inbox::display_mentions(s(&m["text"]), m, s(&owner["userOpenId"]), &names);
+            *m = json!({"messageId":m["messageId"],"createTimeMs":m["createTimeMs"],"sender":names.get(s(&m["sender"]["id"])).map(String::as_str).unwrap_or("群成员"),"text":text.chars().take(2400).collect::<String>(),"truncated":text.chars().count()>2400});
         }
         Ok(json!({"item":x,"messages":messages}))
     }
