@@ -69,7 +69,7 @@ test('release tooling has explicit safe-reference options and does not mistake a
 });
 test('the complete source tree rejects build-input drift and untracked additions',t=>{
   mkdirSync(join(ROOT,'.local/phase4-test'),{recursive:true,mode:0o700});const dir=mkdtempSync(join(ROOT,'.local/phase4-test/source-'));t.after(()=>rmSync(dir,{recursive:true,force:true}));
-  const files=['vite.config.ts','index.html','tsconfig.json','tools/phase2/prepare-assets.mjs','tools/phase3/prepare-assets.mjs','tools/phase3/locked-archive.mjs','tools/phase4/rust-worker.mjs'];
+  const files=['vite.config.ts','index.html','menubar.html','tsconfig.json','tools/phase2/prepare-assets.mjs','tools/phase3/prepare-assets.mjs','tools/phase3/locked-archive.mjs','tools/phase4/rust-worker.mjs'];
   for(const path of files){mkdirSync(dirname(join(dir,path)),{recursive:true});writeFileSync(join(dir,path),'reviewed input\n');}
   const git=args=>execFileSync('git',args,{cwd:dir,encoding:'utf8',stdio:['ignore','pipe','pipe']});
   git(['init','--initial-branch=feature/release-fixture']);git(['add','.']);git(['-c','user.name=Release fixture','-c','user.email=release-fixture@example.invalid','commit','-m','Synthetic reviewed inputs']);

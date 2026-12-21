@@ -4,6 +4,8 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
+// Vite and the isolated packaging tree must use the same window entries.
+export const frontendEntries = ['index.html', 'menubar.html'];
 const stable = /^v(0|[1-9]\d{0,9})\.(0|[1-9]\d{0,9})\.(0|[1-9]\d{0,9})$/;
 
 // Like Orbit, only stable release tags qualify. Never label a descendant as a release.
@@ -69,7 +71,7 @@ export function stageBuild(cwd,directory,expected,updaterPublicKey) {
   }
   const out=join(directory,'source');
   mkdirSync(out,{mode:0o700});
-  for(const path of ['crates','rust-toolchain.toml','client','shared','config','index.html','vite.config.ts','tsconfig.json','tools/version.mjs','tools/version.d.mts',
+  for(const path of ['crates','rust-toolchain.toml','client','shared','config',...frontendEntries,'vite.config.ts','tsconfig.json','tools/version.mjs','tools/version.d.mts',
     'src-tauri/src','src-tauri/build.rs','src-tauri/examples','src-tauri/icons','src-tauri/instructions',
     'src-tauri/certificates','src-tauri/capabilities','src-tauri/entitlements','src-tauri/resources']){
     cpSync(join(cwd,path),join(out,path),{recursive:true,force:false,errorOnExist:true});

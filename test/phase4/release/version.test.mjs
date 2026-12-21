@@ -1,10 +1,26 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { versionIdentity,versionedMetadata,resolveVersion } from '../../../tools/version.mjs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { join } from 'node:path';
+import { stageBuild,versionIdentity,versionedMetadata,resolveVersion } from '../../../tools/version.mjs';
 import { ROOT,releaseConfig } from '../../../tools/phase4/integrity.mjs';
 
 const commit='abc0123'+'0'.repeat(33);
+test('the packaged source includes both the main window and menu bar entry points', t => {
+  const root = join(ROOT, '.local/phase4-test');
+  mkdirSync(root, {recursive:true, mode:0o700});
+  const dir = mkdtempSync(join(root, 'window-entries-'));
+  t.after(() => rmSync(dir, {recursive:true, force:true}));
+  const id = resolveVersion();
+  const stage = stageBuild(ROOT, dir, {...id, sourceCommit:id.commit});
+  for (const entry of ['index.html', 'menubar.html']) {
+    const html = readFileSync(join(stage, entry), 'utf8');
+    assert.equal(html, readFileSync(join(ROOT, entry), 'utf8'));
+    const source = html.match(/<script type="module" src="\/(client\/[^"]+\.ts)"/)?.[1];
+    assert.ok(source, entry);
+    assert.equal(readFileSync(join(stage, source), 'utf8'), readFileSync(join(ROOT, source), 'utf8'));
+  }
+});
 test('only one stable tag on the packaged commit can name a release',()=>{
   const dev=versionIdentity(commit,'54',['v2.5.0-rc.1','v01.3.5','v3','1.2.3','docs/v4.2.1']);
   assert.deepEqual(dev,{commit,buildNumber:'54',version:'0.0.54',tag:null,label:'开发版 · abc0123'});
