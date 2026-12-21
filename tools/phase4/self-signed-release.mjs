@@ -1,7 +1,7 @@
 import {prepareWorker,installWorker,sealWorkerManifest} from './rust-worker.mjs';
 import { createDmg, stageDmgVolume, verifyDmgVolume } from './dmg.mjs';
 import { githubIdentity } from '../github/signing.mjs';
-import { assertReleaseChannel, updaterPublicKey, verifiedTransition } from '../github/release.mjs';
+import { assertReleaseChannel, updaterPublicKey, validatePredecessor, verifiedPredecessor, verifiedTransition } from '../github/release.mjs';
 import { resolveVersion, versionedMetadata, stageBuild } from '../version.mjs';
 /** Owner-selected self-signed distribution. No Apple submission or system trust changes. */
 import {mkdirSync,existsSync,readFileSync,writeFileSync,renameSync,cpSync} from 'node:fs';
@@ -62,8 +62,9 @@ export async function main(args=process.argv.slice(2)) {
  if (updater || process.env.VESIVO_RELEASE_TAG) {
    must((github || (o.identity && !process.env.GITHUB_ACTIONS)) && o.command==='candidate' && process.env.VESIVO_RELEASE_TAG && resolveVersion().tag===process.env.VESIVO_RELEASE_TAG,'Update channel requires the exact release tag');
    updaterPublicKey(updater);
-   assertReleaseChannel(process.env.VESIVO_RELEASE_TAG);
-   await verifiedTransition(join(ROOT,'.local/previous-release'),updater);
+   const prior=validatePredecessor(process.env.VESIVO_RELEASE_TAG,JSON.parse(process.env.VESIVO_PREDECESSOR));
+   const bridge=await verifiedTransition(join(ROOT,'.local/transition-release'),updater);
+   await verifiedPredecessor(join(ROOT,'.local/previous-release'),updater,bridge,prior);
  }
  if(o.command==='plan'){console.log(JSON.stringify(selfSignedPlan(),null,2));return;}
  if(o.command==='preflight'){console.log(JSON.stringify({ok:true,release:preflight(),keychainImported:false,notarized:false}));return;}

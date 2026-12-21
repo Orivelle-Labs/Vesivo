@@ -57,14 +57,16 @@ export CLANG_MODULE_CACHE_PATH="$PWD/.local/clang-module-cache"
 | --- | --- |
 | [CI](../../.github/workflows/build.yml) | 推送或 PR 到 develop 运行回归，目标为 main 时还会构建并核验工程 ZIP。支持手动运行，无签名权限 |
 | [自签名测试包](../../.github/workflows/macos-self-signed.yml) | 仅在 main 手动运行，生成手动升级的 DMG |
-| [正式版](../../.github/workflows/release.yml) | 只接受已有且位于 main 历史中的 v1.2.0。手动执行仅演练，推送该稳定标签才能进入发布作业 |
+| [正式版](../../.github/workflows/release.yml) | 推送 `v主版本.次版本.修订号` 稳定标签触发发布。提交必须位于 main 历史中，版本必须高于当前正式版。手动执行只演练 |
 
 签名作业在 `codesign` 环境使用四项 Secret。`CODESIGN_CERTIFICATE_P12_BASE64`、`CODESIGN_CERTIFICATE_PASSWORD` 用于应用签名，`TAURI_SIGNING_PRIVATE_KEY`、`TAURI_SIGNING_PRIVATE_KEY_PASSWORD` 用于更新归档。对应更新公钥保存在仓库变量 `VESIVO_RELEASE_UPDATER_PUBLIC_KEY`。旧客户端依赖固定证书与更新公钥。私钥分别保管，只有发布作业需要仓库内容写权限。
 
 [发布脚本](../../tools/github/release.mjs)检查稳定标签、main 历史、递增版本、归档签名和资产摘要。仅正式构建嵌入更新公钥。同名冲突草稿保留供核查，不覆盖正式发布。
 
-1.2.0 的发布集合包含 DMG、`.app.tar.gz`、`.app.tar.gz.sig` 及两份清单。旧入口 [latest.json](https://github.com/Orivelle-Labs/Vesivo/releases/latest/download/latest.json) 必须与 [1.1.0 正式回执](../../tools/github/transition-receipt.json)逐字节一致。1.1.0 通过发布列表选版，再从目标标签的 `release.json` 获取 v5 归档与签名。1.0.0 用户先完成 1.1.0 的数据接管。
+v5 正式版包含 DMG、`.app.tar.gz`、`.app.tar.gz.sig` 及两份清单。旧入口 [latest.json](https://github.com/Orivelle-Labs/Vesivo/releases/latest/download/latest.json) 必须与 [1.1.0 正式回执](../../tools/github/transition-receipt.json)逐字节一致。从 1.1.0 起，客户端通过发布列表选版，再从目标标签的 `release.json` 获取 v5 归档与签名。1.0.0 用户先完成 1.1.0 的数据接管。
 
-签名前和发布前，两个作业各自下载并复核 1.1.0 全部四项公开资产及更新公钥。打包作业将签名时的五项摘要和来源提交绑定，在旧安装器、回滚和启动测试后重新计算。发布作业必须收到同一摘要，并在创建草稿和正式公开前确认 1.1.0 仍为 Latest。任何缺失、不一致或验签失败都会停止流程。工程包无法用作正式更新。
+发布前，来源检查从 GitHub Latest 读取上一正式版的标签、提交与五项文件摘要，核对标签和 main 历史。首次 v5 升级还会核对 [1.2.0 正式回执](../../tools/github/first-v5-receipt.json)。后续发版沿用相同的 v5 安装协议时无需改写版本号。手动演练已发布标签时选取它之前的最近正式版。
+
+签名和发布作业分别验证 1.1.0 及上一正式版的全部文件和更新签名。打包作业将两份历史回执、目标提交和新文件摘要绑定，使用各自随包的安装器验证升级、中断恢复和回滚，并在全新安装和升级后验证重启。发布作业须收到同一摘要，在创建草稿和正式公开前确认 Latest 未发生变化。任何缺失、不一致或验签失败都会停止流程。工程包无法用作正式更新。
 
 有关用户侧操作，见[应用内更新](../phase4/user/guide.md#应用内更新)。首次发行的独立证据见[1.0.0 首发验收](../testing/validation.md#100-首发验收)。

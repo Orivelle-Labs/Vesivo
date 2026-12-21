@@ -1,4 +1,4 @@
-// Run only after all three signed archives have passed the native installer checks.
+// Run only after all four signed archives have passed the native installer checks.
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import { once } from 'node:events';
@@ -6,18 +6,23 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpath
 import { isAbsolute, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { releaseVersion, validatePredecessor } from '../github/release.mjs';
 
 const ci = process.env;
 assert(process.platform === 'darwin' && process.arch === 'arm64' && ci.GITHUB_ACTIONS === 'true' &&
   ci.VESIVO_RUNNER_ENVIRONMENT === 'github-hosted' && ci.GITHUB_REPOSITORY === 'Orivelle-Labs/Vesivo' &&
   realpathSync(ci.GITHUB_WORKSPACE) === process.cwd(), 'Requires the hosted Vesivo macOS release runner');
 const archives = process.argv.slice(2);
-assert(archives.length === 3 && archives.every(file => isAbsolute(file) && file.endsWith('.app.tar.gz')));
+assert(archives.length === 4 && archives.every(file => isAbsolute(file) && file.endsWith('.app.tar.gz')));
+const prior = validatePredecessor(ci.VESIVO_RELEASE_TAG, JSON.parse(ci.VESIVO_PREDECESSOR));
+assert.equal(prior.tag, ci.VESIVO_PREVIOUS_TAG);
+const target = releaseVersion(ci.VESIVO_RELEASE_TAG);
+const stable = releaseVersion(prior.tag);
 const local = join(process.cwd(), '.local');
 assert.equal(realpathSync(local), local);
 // The upgrade and clean-install scenarios must not share a profile.
-for (const fresh of [false, true]) {
-  const home = mkdtempSync(join(local, fresh ? 'gui-fresh-' : 'gui-upgrade-'));
+for (const from of ['1.1.0', stable, 'fresh']) {
+  const home = mkdtempSync(join(local, 'gui-' + from + '-'));
   const apps = join(home, 'Applications'), app = join(apps, 'Vesivo.app');
   const binary = join(app, 'Contents/MacOS/vesivo'), data = join(home, 'Library/Application Support/Vesivo');
   const lock = join(data, 'client.owner'), updates = join(data, 'updates');
@@ -106,22 +111,26 @@ for (const fresh of [false, true]) {
     assert.equal(exec('/usr/bin/plutil', '-extract', 'CFBundleShortVersionString', 'raw', '-o', '-',
       join(app, 'Contents/Info.plist')), version);
   }
-  let bridge;
-  if (!fresh) {
+  let previous;
+  if (from === '1.1.0') {
     install(archives[0], '1.0.0');
     await launch('1.0.0');
     console.log('Signed 1.0.0 launched and quit cleanly');
     renameSync(app, join(home, 'original.app'));
     install(archives[1], '1.1.0');
-    bridge = await launch('1.1.0', 'legacy');
-    assert.deepEqual(await launch('1.1.0', 'legacy'), bridge, 'Restart changed the completed migration');
+    previous = await launch('1.1.0', 'legacy');
+    assert.deepEqual(await launch('1.1.0', 'legacy'), previous, 'Restart changed the completed migration');
     console.log('Signed 1.1.0 launched and quit twice with the same completed legacy migration');
     renameSync(app, join(home, 'transition.app'));
+  } else if (from === stable) {
+    install(archives[2], from);
+    previous = await launch(from, 'fresh');
+    assert.deepEqual(await launch(from, 'fresh'), previous, 'Restart changed the completed v5 registration');
+    renameSync(app, join(home, 'previous.app'));
   }
-  install(archives[2], '1.2.0');
-  const from = fresh ? 'fresh' : '1.1.0';
-  const first = await launch('1.2.0', from);
-  if (bridge) assert.notEqual(first.migrationId, bridge.migrationId);
-  assert.deepEqual(await launch('1.2.0', from), first, 'Restart changed the completed v5 migration');
-  console.log('Signed 1.2.0 launched and quit twice with a stable registration from', from);
+  install(archives[3], target);
+  const first = await launch(target, from);
+  if (previous) assert.notEqual(first.migrationId, previous.migrationId);
+  assert.deepEqual(await launch(target, from), first, 'Restart changed the completed v5 migration');
+  console.log('Signed', target, 'launched and quit twice with a stable registration from', from);
 }

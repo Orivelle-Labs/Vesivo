@@ -17,6 +17,8 @@ use std::{
 
 pub(crate) const PROFILE_ID: &str = "vesivo-owned-v1";
 pub(crate) const MARKER: &str = "owned-seatbelt-v1";
+// The standalone signed-runtime probe compiles this policy without the model stack.
+pub(crate) const MODEL_KEYS_DIRECTORY: &str = "model-keys";
 // Any exception requires fixed primary-source evidence and a separate probe.
 const MACH_SERVICES: &[&str] = &["com.apple.trustd", "com.apple.trustd.agent"];
 const DNS_SOCKETS: &[&str] = &["/private/var/run/mDNSResponder", "/var/run/mDNSResponder"];
@@ -395,7 +397,7 @@ fn profile(
     // leave chmod, unlink and adjacent creation denied by the aggregate rule.
     let dns_sockets = platform_dns_rules()?;
     let mut protected = [
-        crate::model::api_vault::DIRECTORY,
+        MODEL_KEYS_DIRECTORY,
         "native.sqlite",
         "native.sqlite-wal",
         "native.sqlite-shm",
@@ -504,7 +506,7 @@ mod tests {
             &shipped_worker,
         )
         .unwrap();
-        let keys = quoted(&data.join(crate::model::api_vault::DIRECTORY)).unwrap();
+        let keys = quoted(&data.join(MODEL_KEYS_DIRECTORY)).unwrap();
         assert!(
             sandbox
                 .lines()

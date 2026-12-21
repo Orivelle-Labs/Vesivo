@@ -7,7 +7,7 @@ import { ROOT, hash, inspectApp, readJSON } from '../phase4/integrity.mjs';
 import { inspectEngineeringApp } from '../phase4/engineering-bundle.mjs';
 import { assertSourceUnchanged, releaseBuildEnvironment } from '../phase4/release.mjs';
 import { writeNotices } from '../phase4/notices.mjs';
-import { assembleRelease, assertReleaseChannel, releaseDigest, releaseNames, verifiedTransition } from './release.mjs';
+import { assembleRelease, assertReleaseChannel, releaseDigest, releaseNames, validatePredecessor, verifiedTransition } from './release.mjs';
 import { checkModelRuntime } from '../transition/model-runtime.mjs';
 
 const [mode, run] = process.argv.slice(2);
@@ -60,7 +60,8 @@ if (mode==='candidate') {
   must(id.tag && id.tag===process.env.VESIVO_RELEASE_TAG && /^[a-z0-9-]+$/.test(run??''),'Release tag or run mismatch');
   assertReleaseChannel(id.tag);
   must(privateKey && password,'Missing updater signing inputs');
-  const bridge=await verifiedTransition(join(ROOT,'.local/previous-release'),publicKey);
+  const predecessor=validatePredecessor(id.tag,JSON.parse(process.env.VESIVO_PREDECESSOR));
+  const bridge=await verifiedTransition(join(ROOT,'.local/transition-release'),publicKey);
   const dir=join(ROOT,'.local/phase4-self-signed',run);
   const receipt=readJSON(join(dir,'artifact.json'));
   must(receipt.sourceCommit===id.commit && receipt.version===id.version && receipt.buildNumber===id.buildNumber &&
@@ -100,7 +101,7 @@ if (mode==='candidate') {
     env:{...env,TAURI_SIGNING_PRIVATE_KEY:privateKey,TAURI_SIGNING_PRIVATE_KEY_PASSWORD:password},stdio:'ignore',timeout:90000});
   const assets=await assembleRelease(out,id.tag,publicKey,bridge);
   if (process.env.GITHUB_ACTIONS==='true') {
-    const digest=releaseDigest(id.tag,id.commit,bridge.receipt,assets);
+    const digest=releaseDigest(id.tag,id.commit,bridge.receipt,assets,predecessor);
     writeFileSync(process.env.GITHUB_OUTPUT,'digest='+digest+'\n',{flag:'a'});
   }
   console.log(JSON.stringify(assets));
