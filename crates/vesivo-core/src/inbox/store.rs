@@ -306,6 +306,7 @@ impl Service {
         if !key.is_empty() && !self.inbox.stores.contains_key(&key) {
             return Err(invalid_store());
         }
+        self.init_unread()?;
         Ok(())
     }
     pub(super) fn current_store(&self) -> Result<&Store> {

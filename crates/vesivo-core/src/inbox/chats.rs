@@ -74,13 +74,21 @@ impl Service {
         self.require_identity()?;
         // Only acknowledge the exact local activity the reader displayed.
         // Keep its preview, position and any pending reply intact.
-        let changed = self.db.execute(
-            "UPDATE discovered SET chat_json=json_set(chat_json,'$.activity.unreadCount',0)
-             WHERE account_key=? AND chat_id=? AND json_extract(chat_json,'$.activity.id')=?
-             AND ((json_extract(chat_json,'$.activity.kind')='message' AND json_extract(chat_json,'$.activity.unreadCount')>0)
-               OR (json_extract(chat_json,'$.activity.kind')='discovered' AND json_type(chat_json,'$.activity.unreadCount') IS NULL))",
-            params![self.active_key()?, s(&p["chatId"]), id],
-        )?;
+        let key = self.active_key()?;
+        let chat = s(&p["chatId"]);
+        let changed = self.atomic(|| {
+            let changed = self.db.execute(
+                "UPDATE discovered SET chat_json=json_set(chat_json,'$.activity.unreadCount',0)
+                 WHERE account_key=? AND chat_id=? AND json_extract(chat_json,'$.activity.id')=?
+                 AND ((json_extract(chat_json,'$.activity.kind')='message' AND json_extract(chat_json,'$.activity.unreadCount')>0)
+                   OR (json_extract(chat_json,'$.activity.kind')='discovered' AND json_type(chat_json,'$.activity.unreadCount') IS NULL))",
+                params![key, chat, id],
+            )?;
+            if changed > 0 {
+                self.clear_unread(&key, chat)?;
+            }
+            Ok(changed)
+        })?;
         if changed > 0 {
             self.changed()?;
         }
@@ -465,6 +473,7 @@ impl Service {
             service.save_permission(id,&permission)?;
             if !yes(&permission["actions"]["read_context"]){service.revoke_all(Some(id))?;}
             if excluded {
+                service.clear_unread(&key,id)?;
                 service.db.execute("UPDATE discovered SET chat_json=json_remove(chat_json,'$.activity','$.lastMessageAtMs') WHERE account_key=? AND chat_id=?",params![key,id])?;
                 service.agent_exclude_chat(id)?;
             } else {

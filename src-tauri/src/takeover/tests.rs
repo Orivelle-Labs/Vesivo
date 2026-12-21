@@ -490,6 +490,18 @@ fn fail_closed_on_missing_or_forged_databases_locks_and_space() {
 }
 
 #[test]
+fn same_version_rebuilds_a_missing_unread_index() {
+    let dir = scratch();
+    complete(&dir.0, BRIDGE);
+    rw(&dir.0, "client")
+        .execute_batch("DROP TABLE inbox_unread")
+        .unwrap();
+    complete(&dir.0, BRIDGE);
+    let db = rw(&dir.0, "client");
+    assert!(db.table_exists(None, "inbox_unread").unwrap());
+}
+
+#[test]
 fn same_version_upgrades_without_a_model_name_cache() {
     let dir = scratch();
     let data = &dir.0;

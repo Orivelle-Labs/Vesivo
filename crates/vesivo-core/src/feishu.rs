@@ -272,8 +272,8 @@ impl Service {
         match name {
             "identify" => self.identify(),
             "groupMuteStatus" if p["chatIds"] == json!([]) => Ok(success(json!({}))),
-            "listChats" | "listMessages" | "groupMuteStatus" | "getMessage" | "sendText"
-            | "replyText" | "authStatus" => self.cli(name, p),
+            "listChats" | "listMessages" | "groupMuteStatus" | "messageReadStatus"
+            | "getMessage" | "sendText" | "replyText" | "authStatus" => self.cli(name, p),
             _ => Err(safe_error("unsupported")),
         }
     }

@@ -395,14 +395,18 @@ impl Service {
         {
             return fail("permission", "读取许可记录不完整。");
         }
-        let scope = if c["chatType"] == "p2p" {
-            "im:message.p2p_msg:get_as_user"
-        } else {
-            "im:message.group_msg:get_as_user"
-        };
-        if !self.has_scope(scope) || !self.has_scope("im:message") {
+        if !self.has_message_scope(&c) {
             return fail("permission", "平台尚未授予此类型的消息读取能力。");
         }
         Ok(g)
+    }
+
+    pub(super) fn has_message_scope(&self, chat: &V) -> bool {
+        self.has_scope("im:message")
+            && match s(&chat["chatType"]) {
+                "p2p" => self.has_scope("im:message.p2p_msg:get_as_user"),
+                "group" => self.has_scope("im:message.group_msg:get_as_user"),
+                _ => false,
+            }
     }
 }

@@ -441,6 +441,26 @@ fn normalize(name: &str, p: &V, d: &V) -> Option<V> {
             }
             out
         }
+        "messageReadStatus" => {
+            let requested = p["messageIds"].as_array()?;
+            let mut status = json!({});
+            for item in d["items"].as_array()? {
+                let mid = &item["message_id"];
+                if !requested.contains(mid) {
+                    continue;
+                }
+                if status.get(s(mid)).is_some() {
+                    return None;
+                }
+                status[s(mid)] = json!(item["is_read"].as_bool()?);
+            }
+            if !d["invalid_message_ids"].is_null() {
+                for mid in d["invalid_message_ids"].as_array()? {
+                    status.as_object_mut()?.remove(mid.as_str()?);
+                }
+            }
+            status
+        }
         "getMessage" => {
             let raw = d["items"]
                 .as_array()?

@@ -303,8 +303,12 @@ impl Service {
                 for store in self.inbox.stores.values() {
                     store.delete_bodies()?;
                 }
-                self.db.execute_batch("UPDATE discovered SET chat_json=json_remove(chat_json,'$.activity','$.lastMessageAtMs') WHERE json_extract(chat_json,'$.activity.kind')='message';
-                    UPDATE discovered SET chat_json=json_remove(chat_json,'$.lastMessageAtMs') WHERE json_extract(chat_json,'$.lastMessageAtMs') IS NOT NULL;")?;
+                self.atomic(|| {
+                    self.db.execute_batch("DELETE FROM inbox_unread;
+                        UPDATE discovered SET chat_json=json_remove(chat_json,'$.activity','$.lastMessageAtMs') WHERE json_extract(chat_json,'$.activity.kind')='message';
+                        UPDATE discovered SET chat_json=json_remove(chat_json,'$.lastMessageAtMs') WHERE json_extract(chat_json,'$.lastMessageAtMs') IS NOT NULL;")?;
+                    Ok(())
+                })?;
                 self.agent_delete_bodies()?;
                 self.cleanup_tools(false)?;
                 self.db.execute_batch("PRAGMA wal_checkpoint(TRUNCATE)")?;

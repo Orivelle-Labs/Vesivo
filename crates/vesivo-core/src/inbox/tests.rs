@@ -47,9 +47,11 @@ struct Mock {
     pages: Mutex<VecDeque<V>>,
     directory: Mutex<V>,
     mute: Mutex<V>,
+    read_status: Mutex<V>,
     status: Mutex<V>,
     reads: Mutex<VecDeque<V>>,
     cancel_on_page: AtomicBool,
+    cancel_on_status: AtomicBool,
     advance_on_page: AtomicI64,
 }
 impl Mock {
@@ -59,6 +61,7 @@ impl Mock {
         *host.directory.lock().unwrap() =
             ok(json!({"items":oracle()["directory"],"hasMore":true,"nextPageToken":"fixture-2"}));
         *host.mute.lock().unwrap() = ok(json!({}));
+        *host.read_status.lock().unwrap() = ok(json!({}));
         *host.status.lock().unwrap() = ok(
             json!({"tokenType":"DPoP","dpopKeyStatus":"available","dpopKeyProvider":"software-file","dpopKeySecurityLevel":"L3",
             "userOpenId":"ou_fixture_owner","appId":"cli_fixture","status":"ready","brand":"feishu","scopes":feishu::READ_SCOPES}),
@@ -111,6 +114,12 @@ impl Host for Mock {
             "userInfo" => ok(json!({"userOpenId":"ou_fixture_owner","tenantId":"tenant_fixture"})),
             "listChats" => self.directory.lock().unwrap().clone(),
             "groupMuteStatus" => self.mute.lock().unwrap().clone(),
+            "messageReadStatus" => {
+                if self.cancel_on_status.load(SeqCst) {
+                    self.cancelled.store(true, SeqCst);
+                }
+                self.read_status.lock().unwrap().clone()
+            }
             "listMessages" => {
                 if self.cancel_on_page.load(SeqCst) {
                     self.cancelled.store(true, SeqCst);
@@ -142,6 +151,7 @@ fn call(service: &mut Service, method: &str, p: V) -> V {
     r["data"].clone()
 }
 mod accounts;
+mod read_status;
 fn connected(root: &Scratch, host: &Arc<Mock>) -> Service {
     let path = root.0.join("external/v1/feishu/config");
     fs::DirBuilder::new()
