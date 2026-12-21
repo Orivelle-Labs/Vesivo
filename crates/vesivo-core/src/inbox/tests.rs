@@ -190,6 +190,46 @@ fn peer(id: &str, delta: i64) -> V {
 }
 
 #[test]
+fn traffic_uses_local_message_hours_across_midnight_even_for_a_delayed_read() {
+    use chrono::{Local, TimeZone};
+    let root = Scratch::new();
+    let host = Mock::fixture();
+    let service = connected(&root, &host);
+    let midnight = Local
+        .with_ymd_and_hms(2026, 12, 21, 0, 0, 0)
+        .unwrap()
+        .timestamp_millis();
+    let now = midnight + 90 * 60_000;
+    host.at.store(now, SeqCst);
+    let store = service.current_store().unwrap();
+    store
+        .select_chat(CHAT, "group", midnight / 1000 - 60)
+        .unwrap();
+    for (id, at) in [
+        ("om_old", midnight - 1),
+        ("om_today", midnight),
+        ("om_next", now),
+    ] {
+        let message = peer(id, at - BASE);
+        store
+            .db
+            .execute(
+                "INSERT INTO messages VALUES (?,?,?,?,?,0,1)",
+                params![store.key, id, CHAT, message.to_string(), now],
+            )
+            .unwrap();
+    }
+    let traffic = &service.data_counts().unwrap()["traffic"];
+    assert_eq!(traffic["days"][6]["start"], midnight);
+    assert_eq!(traffic["days"][5]["group"], 1);
+    assert_eq!(traffic["days"][6]["group"], 2);
+    assert_eq!(traffic["hours"][0]["group"], 1);
+    assert_eq!(traffic["hours"][1]["group"], 1);
+    assert_eq!(traffic["hours"][23]["group"], 0);
+    assert_eq!(traffic["activeToday"], 1);
+}
+
+#[test]
 fn frozen_js_and_rust_match_directory_paging_messages_ledger_and_deletion() {
     let root = Scratch::new();
     let h = Mock::fixture();
