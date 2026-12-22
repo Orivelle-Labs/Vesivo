@@ -1,14 +1,14 @@
 import type { AgentApproval, ConversationTask } from '../shared/agent';
 import type { Chat } from '../shared/ipc';
 
-export type ConversationTab = '待处理' | '关注' | '新动态' | '已处理';
+export type ConversationTab = '待处理' | '关注' | '已处理';
 export type ConversationPanel = { kind: 'directory' | 'agent' | 'inbox' | 'drafts'; chatId?: string };
 export type ConversationItem = {
   key: string; chatId: string; time: number; summary: string;
   task?: ConversationTask; approval?: AgentApproval; senderName?: string; mentionedMe?: boolean;
-  unread?: number; records?: ConversationTask[];
+  unread?: number; records?: ConversationTask[]; issues?: ConversationItem[];
 };
-export type ConversationGroup = { title: string; rows: ConversationItem[]; icon?: string };
+export type ConversationGroup = { title: string; rows: ConversationItem[]; icon?: string; collapsible?:boolean };
 export type ReplyEdit = { body: string; learn: boolean };
 
 export function unreadCount(chat: Chat) {
@@ -24,7 +24,6 @@ export function hasNewActivity(chat: Chat) {
 function handledReason(task: ConversationTask) {
   if (task.reason) return task.reason;
   if (task.pauseSource === 'takeover') return '已接管';
-  if (task.pauseSource === 'reply_declined') return '已选择不发送';
   if (task.status === 'completed' && task.steps?.some(step => step.name === 'messages_reply'
       && (step.result as {status?:string} | undefined)?.status === 'verified')) return '已回复';
   return task.status === 'cancelled' ? '已取消' : '已完成';
@@ -37,7 +36,7 @@ function conversationTask(task: ConversationTask) {
 // Do not retain tool calls, unrelated tasks or full results from older pages.
 export function handledTurn(task: ConversationTask): ConversationTask | undefined {
   if (!conversationTask(task) || !(['completed', 'cancelled'].includes(task.status)
-      || task.status === 'paused' && ['reply_declined', 'takeover'].includes(task.pauseSource ?? ''))) return;
+      || task.status === 'paused' && task.pauseSource === 'takeover')) return;
   const {taskId,chatId,businessKey,source,updatedAtMs,informationVersion,status,incoming} = task;
   return {taskId,chatId,businessKey,source,updatedAtMs,informationVersion,status,incoming,
     ...(task.handledClosed ? {handledClosed:task.handledClosed} : {}),reason:handledReason(task)};
@@ -68,6 +67,8 @@ export function handledConversations(tasks: ConversationTask[]) {
 
 export function decisionPrompt(t: ConversationTask) {
   if (t.status === 'unknown') return '结果待核对';
+  if (t.status === 'queued' || t.status === 'running') return '正在处理';
+  if (t.pauseSource === 'reply_declined') return '已放弃这份草稿，来信仍待处理。';
   return t.question || ((t.hasPendingCalls || t.pendingCalls?.length) && t.status === 'waiting_owner' ? '草稿已过期' : t.reason) || '补充回复要点';
 }
 
@@ -80,7 +81,7 @@ export function decisionChoices(message = '') {
   return choices.length === 2 && choices.every(Boolean) ? choices : [];
 }
 
-export function conversationQueue(tasks: ConversationTask[], pending: AgentApproval[]) {
+export function conversationQueue(tasks: ConversationTask[], pending: AgentApproval[], chats: Chat[] = []) {
   const replies: ConversationItem[] = [], decisions: ConversationItem[] = [], finished: ConversationTask[] = [];
   const byId = new Map(tasks.map(t => [t.taskId, t]));
   const reviewing = new Set(pending.map(a => a.taskId));
@@ -101,14 +102,36 @@ export function conversationQueue(tasks: ConversationTask[], pending: AgentAppro
       finished.push(record);
       continue;
     }
-    if (!conversationTask(task) || !['waiting_owner','waiting_information','unknown','failed'].includes(task.status)) continue;
+    if (!conversationTask(task) || task.handledClosed) continue;
     decisions.push({
       key: task.taskId + '/' + (task.informationVersion ?? 0), chatId: task.chatId, task, time: task.updatedAtMs,
       summary: decisionPrompt(task),
     });
   }
   for (const rows of [replies, decisions]) rows.sort((a,b) => b.time - a.time);
-  return { replies, decisions, done: handledConversations(finished), count: replies.length + decisions.length };
+  const all = [...replies, ...decisions].sort((a,b)=>b.time-a.time);
+  const byChat = new Map<string,ConversationItem[]>();
+  for (const item of all) {
+    const issues = byChat.get(item.chatId);
+    if (issues) issues.push(item);
+    else byChat.set(item.chatId,[item]);
+  }
+  const unread = new Map(chats.map(c=>[c.chatId,unreadCount(c)]));
+  const conversations = [...byChat].map(([chatId,issues])=>({
+    ...issues[0], key:'chat/'+chatId, unread:unread.get(chatId), issues,
+    summary:issues[0].approval ? issues[0].summary : issues[0].task?.incoming || issues[0].summary,
+  }));
+  return { replies, decisions, all, conversations, done: handledConversations(finished), count: byChat.size };
+}
+
+export function inboxSections(queue:ReturnType<typeof conversationQueue>, chats:Chat[], recent:Chat[], search:boolean, openedKey=''):ConversationGroup[] {
+  const pending = new Set(queue.conversations.map(r=>r.chatId));
+  const activity = activityGroups(chats,recent,search,openedKey)[0];
+  const others = activity.rows.filter(r=>!pending.has(r.chatId));
+  return [
+    {title:'待处理会话',icon:'reply',rows:queue.conversations},
+    {title:search?'其他会话':activity.title || '其他未读与新会话',icon:'messages',rows:others,collapsible:!search},
+  ];
 }
 
 export function activityRow(c: Chat): ConversationItem {

@@ -660,7 +660,7 @@ fn validate_agent(method: &str, p: &Value) -> NativeResult<()> {
                     && p["version"].is_u64()
                     && match p["action"].as_str() {
                         Some("answer") => text(&p["note"], 1000),
-                        Some("save" | "dismiss" | "redraft") => p["note"] == "",
+                        Some("save" | "dismiss" | "redraft" | "takeover") => p["note"] == "",
                         _ => false,
                     },
             )?;

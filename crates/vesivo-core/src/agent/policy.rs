@@ -304,11 +304,11 @@ impl Service {
                 json!({"pendingCalls":[],"documentEvidence":{},"updatedAtMs":self.now()}),
             );
             inc(&mut t, "informationVersion", 1);
-            if !t["focusDraft"].is_null() {
-                extend(
-                    &mut t,
-                    json!({"status":"cancelled","reason":"会话策略已更新，请重新核对。"}),
-                )
+            if !t["ownerReview"].is_null() {
+                // Replacing a grant must not revive a discarded suggestion.
+                t["status"] = json!("waiting_owner");
+            } else if !t["focusDraft"].is_null() {
+                hold_for_owner(&mut t, "scope", "会话策略已更新，请重新核对。", self.now());
             } else if t["status"] != "paused" {
                 if yes(&p["revoked"])
                     || !yes(&p["enabled"])
@@ -354,22 +354,59 @@ impl Service {
         let account = s(&p["accountKey"]);
         let chat = s(&p["chatId"]);
         self.invalidate(account, chat, None)?;
-        for mut t in self.agent_tasks(account, Some(chat))? {
-            if final_state(&t) || t["status"] == "unknown" || yes(&t["localOnly"]) {
+        let tasks = self.agent_tasks(account, Some(chat))?;
+        let single_direct = owner.is_some()
+            && self.agent_chat(chat)?["chatType"] == "p2p"
+            && tasks
+                .iter()
+                .filter(|t| {
+                    is_inbox(t)
+                        && !yes(&t["bodyDeleted"])
+                        && !one_of(&t["status"], &["completed", "cancelled"])
+                })
+                .count()
+                == 1;
+        for mut t in tasks {
+            let conversation = is_inbox(&t) || !t["focusDraft"].is_null();
+            if (final_state(&t) && !(conversation && t["status"] == "failed"))
+                || t["status"] == "unknown"
+                || yes(&t["localOnly"])
+                || yes(&t["bodyDeleted"])
+            {
                 continue;
             }
             if taken {
-                if !t["focusDraft"].is_null()
-                    || is_inbox(&t)
-                        && (yes(&p["draftOnly"])
-                            || owner.is_some() && t["pendingCalls"][0]["name"] == "messages_reply")
+                if conversation
+                    && (owner.is_some() || !t["focusDraft"].is_null() || yes(&p["draftOnly"]))
                 {
                     let uncertain = self.uncertain(s(&t["taskId"]))?;
-                    extend(
-                        &mut t,
-                        json!({"status":if uncertain{"unknown"}else{"cancelled"},"pendingCalls":[],"reason":if uncertain{safe_reason("unknown")}else{"已接管"}}),
-                    );
-                    inc(&mut t, "informationVersion", 1);
+                    let matched = owner.is_none_or(|m| {
+                        let quoted = stable_id(&m["parentId"]);
+                        let plain =
+                            !quoted && s(&m["rootId"]).is_empty() && s(&m["threadId"]).is_empty();
+                        n(&m["createTimeMs"]) >= n(&t["lastMessageMs"])
+                            && (quoted && m["parentId"] == *latest(&t)
+                                || plain
+                                    && single_direct
+                                    && m["msgType"] == "text"
+                                    && !s(&m["text"]).trim().is_empty()
+                                    && t["ownerReview"].is_null())
+                    });
+                    if uncertain || matched {
+                        extend(
+                            &mut t,
+                            json!({"status":if uncertain{"unknown"}else{"cancelled"},
+                            "pendingCalls":[],"reason":if uncertain{safe_reason("unknown")}else if owner.is_some(){"本人已回复"}else{"已接管"}}),
+                        );
+                        inc(&mut t, "informationVersion", 1);
+                    } else {
+                        hold_for_owner(
+                            &mut t,
+                            "owner_speaking",
+                            "检测到本人发言，尚未确认已回复此事项。",
+                            self.now(),
+                        );
+                    }
                     self.save_context(s(&t["taskId"]), &json!([]))?;
                 } else if t["status"] != "paused" || t["pauseSource"] == "takeover" {
                     extend(

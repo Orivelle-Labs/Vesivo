@@ -3,10 +3,17 @@ use super::*;
 fn pending_conversation(t: &V) -> bool {
     (is_inbox(t) || s(&t["businessKey"]).starts_with("focus-reply:"))
         && !yes(&t["bodyDeleted"])
-        && one_of(
+        && (one_of(
             &t["status"],
-            &["waiting_owner", "waiting_information", "failed", "unknown"],
-        )
+            &[
+                "waiting_owner",
+                "waiting_information",
+                "failed",
+                "unknown",
+                "queued",
+                "running",
+            ],
+        ) || t["status"] == "paused" && t["pauseSource"] != "takeover")
 }
 
 fn due_time(t: &V) -> i64 {
@@ -140,6 +147,7 @@ impl Service {
                         "updatedAtMs",
                         "informationVersion",
                         "status",
+                        "pauseSource",
                         "reason",
                         "incoming",
                         "question",
@@ -557,7 +565,13 @@ impl Service {
                 let choice = reply_choice(&message)?;
                 if !choice.is_null() {
                     if yes(&choice["skip"]) {
-                        extend(&mut t, json!({"status":"completed","reason":"无需回复"}))
+                        hold_for_owner(
+                            &mut t,
+                            "skip",
+                            "模型建议无需回复，请确认是否结束此事项。",
+                            self.now(),
+                        );
+                        self.save_context(id, &json!([]))?;
                     } else {
                         extend(
                             &mut t,

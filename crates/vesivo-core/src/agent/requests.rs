@@ -415,10 +415,11 @@ impl Service {
                      WHERE account_key=?2 AND (?3 IS NULL OR chat_id=?3)
                        AND (business_key GLOB 'inbox:*' OR business_key GLOB 'focus-reply:*')
                        AND (status IN ('completed','cancelled') OR
-                         (status='paused' AND json_extract(task_json,'$.pauseSource') IN ('takeover','reply_declined')))
+                         (status='paused' AND json_extract(task_json,'$.pauseSource')='takeover'))
                        AND coalesce(json_extract(task_json,'$.bodyDeleted'),0)=0
                        AND json_extract(task_json,'$.handledClosed') IS NULL",
-                    params![change,account,chat])?
+                    params![change, account, chat],
+                )?
             }
             _ => return fail("validation", "不支持的已处理会话操作。"),
         };
@@ -577,7 +578,10 @@ impl Service {
         valid(
             stable_id(&p["taskId"])
                 && integer(&p["version"], 0, MAX_INT)
-                && one_of(&p["action"], &["answer", "redraft", "save", "dismiss"])
+                && one_of(
+                    &p["action"],
+                    &["answer", "redraft", "save", "dismiss", "takeover"],
+                )
                 && (if action == "answer" {
                     text(&p["note"], 1000)
                 } else {
@@ -585,12 +589,14 @@ impl Service {
                 }),
             "操作无效。",
         )?;
+        self.local_owner()?;
         let mut t = self.current_task(id)?;
         check(
             (is_inbox(&t) || !t["focusDraft"].is_null())
                 && !yes(&t["bodyDeleted"])
                 && p["version"] == t["informationVersion"]
                 && t["status"] != "unknown"
+                && t["pauseSource"] != "takeover"
                 && !self.uncertain(id)?,
             "conflict",
             "来信已更新，请重新查看。",
@@ -611,8 +617,7 @@ impl Service {
             check(
                 action != "redraft"
                     || (yes(&pol["draftOnly"]) || !t["focusDraft"].is_null())
-                        && t["status"] == "waiting_owner"
-                        && !items(&t["pendingCalls"]).is_empty(),
+                        && (t["status"] == "waiting_owner" || t["pauseSource"] == "reply_declined"),
                 "conflict",
                 "没有可更新的草稿。",
             )?;
@@ -620,9 +625,13 @@ impl Service {
                 t["ownerNote"] = json!(s(&p["note"]).trim())
             }
             extend(&mut t, json!({"status":"queued","reason":null}));
-            remove(&mut t, &["pauseSource"]);
+            remove(&mut t, &["pauseSource", "ownerReview"]);
+            t["renewedAtMs"] = json!(self.now());
         } else {
-            extend(&mut t, json!({"status":"cancelled","reason":"已忽略"}))
+            extend(
+                &mut t,
+                json!({"status":"cancelled","reason":if action=="takeover"{"已接管"}else{"本人确认无需处理"}}),
+            )
         }
         extend(&mut t, json!({"updatedAtMs":self.now(),"pendingCalls":[]}));
         inc(&mut t, "informationVersion", 1);

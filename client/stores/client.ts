@@ -81,7 +81,7 @@ export const useClientStore = defineStore('client', () => {
   }
   const connectionOpen = ref(false);
   const conversationPanel = ref<ConversationPanel | null>(null);
-  const conversationTarget = ref<'待处理' | '新动态' | null>(null);
+  const conversationTarget = ref<'待处理' | '未读' | null>(null);
   const now = ref(Date.now());
   let clock: ReturnType<typeof setInterval> | undefined;
   let unlisten: UnlistenFn | undefined;
@@ -95,7 +95,7 @@ export const useClientStore = defineStore('client', () => {
   const queue = computed(() => {
     const agent = snapshot.value?.agent;
     const tasks = agent?.tasks ?? [];
-    return conversationQueue(agent?.extraDecisions ? [...tasks, ...agent.extraDecisions] : tasks, pendingApprovals.value);
+    return conversationQueue(agent?.extraDecisions ? [...tasks, ...agent.extraDecisions] : tasks, pendingApprovals.value, snapshot.value?.chats);
   });
   // Keep unsent edits in this session only, bound to an exact approval or decision.
   const replyEdits = ref<Record<string, ReplyEdit>>({});

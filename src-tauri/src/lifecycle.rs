@@ -19,6 +19,67 @@ struct TrayState {
     pause: CheckMenuItem<tauri::Wry>,
     #[cfg(target_os = "macos")]
     last_restore: Mutex<Option<Instant>>,
+    #[cfg(target_os = "macos")]
+    pending: Mutex<Option<u32>>,
+}
+
+#[cfg(target_os = "macos")]
+fn badge(count: u32) -> Option<String> {
+    match count {
+        0 => None,
+        1..=99 => Some(count.to_string()),
+        _ => Some("99+".into()),
+    }
+}
+
+// Keep the status icon a macOS template so the mark follows the actual
+// menu bar appearance, which can differ from the app theme. Cut a clear
+// halo around the top-right indicator, leaving the app mark intact below.
+#[cfg(target_os = "macos")]
+fn tray_icon(active: bool) -> tauri::image::Image<'static> {
+    let icon = tauri::include_image!("icons/tray-template@2x.png");
+    if !active {
+        return icon;
+    }
+    let (w, h) = (icon.width(), icon.height());
+    let mut rgba = icon.rgba().to_vec();
+    for (i, pixel) in rgba.chunks_exact_mut(4).enumerate() {
+        let x = i as u32 % w;
+        let y = i as u32 / w;
+        let distance = (x as f32 + 0.5 - w as f32 + 8.).hypot(y as f32 + 0.5 - 8.);
+        if distance < 10. {
+            let dot = (7.0 - distance).clamp(0., 1.);
+            let edge = (distance - 9.).clamp(0., 1.);
+            pixel[3] = (255. * dot + f32::from(pixel[3]) * edge).round() as u8;
+        }
+    }
+    tauri::image::Image::new_owned(rgba, w, h)
+}
+
+#[cfg(target_os = "macos")]
+pub fn show_pending(app: &tauri::AppHandle, count: u32) {
+    let Some(state) = app.try_state::<TrayState>() else {
+        return;
+    };
+    let previous = *state.pending.lock().unwrap_or_else(|e| e.into_inner());
+    if previous == Some(count) {
+        return;
+    }
+    let label = badge(count);
+    let mut applied = app
+        .get_webview_window("main")
+        .is_some_and(|window| window.set_badge_label(label.clone()).is_ok());
+    if let Some(tray) = app.tray_by_id("vesivo") {
+        if previous.is_none_or(|old| (old > 0) != (count > 0)) {
+            applied &= tray
+                .set_icon_with_as_template(Some(tray_icon(count > 0)), true)
+                .is_ok();
+        }
+        applied &= tray.set_title(label).is_ok();
+    } else {
+        applied = false;
+    }
+    *state.pending.lock().unwrap_or_else(|e| e.into_inner()) = applied.then_some(count);
 }
 fn pause_confirmed(reply: &NativeResult<Value>, requested: bool) -> bool {
     reply
@@ -104,6 +165,10 @@ pub fn show_window(app: &tauri::AppHandle) {
             if let Some(state) = app.try_state::<TrayState>() {
                 *state.last_restore.lock().unwrap_or_else(|e| e.into_inner()) =
                     Some(Instant::now());
+                let pending = *state.pending.lock().unwrap_or_else(|e| e.into_inner());
+                if let Some(count) = pending {
+                    let _ = w.set_badge_label(badge(count));
+                }
             }
         }
         let _ = w.show();
@@ -174,6 +239,8 @@ pub fn setup_tray(app: &tauri::AppHandle) -> tauri::Result<()> {
         pause,
         #[cfg(target_os = "macos")]
         last_restore: Mutex::default(),
+        #[cfg(target_os = "macos")]
+        pending: Mutex::default(),
     });
     TrayIconBuilder::with_id("vesivo")
         .icon(tauri::include_image!("icons/tray-template@2x.png"))
@@ -621,6 +688,25 @@ pub fn register_power_notifications(_: &Services) {}
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn pending_badge_follows_chat_count_and_restores_the_template_when_cleared() {
+        assert_eq!(badge(0), None);
+        assert_eq!(badge(1).as_deref(), Some("1"));
+        assert_eq!(badge(99).as_deref(), Some("99"));
+        assert_eq!(badge(100).as_deref(), Some("99+"));
+        let base = tray_icon(false);
+        let active = tray_icon(true);
+        assert_eq!((active.width(), active.height()), (48, 48));
+        let alpha =
+            |icon: &tauri::image::Image<'_>, x: usize, y: usize| icon.rgba()[(y * 48 + x) * 4 + 3];
+        assert_eq!(alpha(&active, 40, 8), 255);
+        assert_eq!(alpha(&active, 40, 16), 0);
+        assert_ne!(base.rgba(), active.rgba());
+        assert_eq!(&base.rgba()[48 * 20 * 4..], &active.rgba()[48 * 20 * 4..]);
+        assert_eq!(base.rgba(), tray_icon(false).rgba());
+    }
 
     #[test]
     fn only_an_explicit_exit_preference_requests_shutdown() {

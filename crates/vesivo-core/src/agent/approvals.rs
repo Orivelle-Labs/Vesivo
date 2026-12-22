@@ -191,6 +191,13 @@ impl Service {
             )?,
             "messages_reply" => {
                 allow(
+                    !yes(&p["draftOnly"])
+                        || !is_inbox(t)
+                        || self.now() - n(&t["lastMessageMs"]).max(n(&t["renewedAtMs"]))
+                            <= 6 * HOUR,
+                    "来信已超过 6 小时，请核对后重新起草。",
+                )?;
+                allow(
                     args["chatId"] == t["chatId"],
                     "回复不能发送到任务原会话之外。",
                 )?;
@@ -373,6 +380,10 @@ impl Service {
             if name == "messages_reply" {
                 a["turn"] = json!(reply_turn(t));
                 a["callId"] = t["pendingCalls"][0]["id"].clone();
+                if is_inbox(t) && yes(&p["draftOnly"]) {
+                    let limit = n(&t["lastMessageMs"]).max(n(&t["renewedAtMs"])) + 6 * HOUR;
+                    a["expiresAtMs"] = json!(limit.min(n(&a["expiresAtMs"])));
+                }
                 if !t["focusDraft"].is_null()
                     && let Some(until) =
                         self.focus_rule(s(&t["accountKey"]), s(&t["chatId"]))?["until"].as_i64()
@@ -453,6 +464,12 @@ impl Service {
             "仅确认回复时可修改正文。",
         )?;
         if send {
+            allow(
+                !yes(&p["draftOnly"])
+                    || !is_inbox(&t)
+                    || self.now() - n(&t["lastMessageMs"]).max(n(&t["renewedAtMs"])) <= 6 * HOUR,
+                "来信已超过 6 小时，请核对后重新起草。",
+            )?;
             self.agent_base(&t, Some(&p), true)?;
             let call = &t["pendingCalls"][0];
             allow(
@@ -528,16 +545,12 @@ impl Service {
                 &mut t,
                 json!({"status":"paused","reason":"本人未批准此动作，任务已暂停。","pauseSource":"owner"}),
             );
-            if a["toolName"] == "messages_reply" && t["source"]["type"] == "message" {
-                extend(
+            if a["toolName"] == "messages_reply" && (is_inbox(&t) || !t["focusDraft"].is_null()) {
+                hold_for_owner(
                     &mut t,
-                    json!({"pauseSource":"reply_declined","reason":"本次不发送，等待新消息。"}),
-                )
-            }
-            if !t["focusDraft"].is_null() {
-                extend(
-                    &mut t,
-                    json!({"status":"cancelled","reason":"本人已选择不发送","pendingCalls":[]}),
+                    "declined",
+                    "已放弃这份草稿，来信仍待处理。",
+                    self.now(),
                 );
                 self.save_context(s(&t["taskId"]), &json!([]))?
             }
