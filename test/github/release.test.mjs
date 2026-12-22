@@ -162,6 +162,9 @@ test('workflow signing, artifact and publication scopes remain distinct',()=>{
   const originalChecks=readFileSync('tools/transition/verify-original.sh','utf8');
   assert.match(originalChecks,/verify_pair "\$transition" "\$previous" "\$current" "\$VESIVO_RELEASE_TAG"/);
   assert.match(originalChecks,/verify_pair "\$predecessor" "\$stable" "\$current" "\$VESIVO_RELEASE_TAG"/);
+  // Every archived workspace declares the same version. Its verifier cannot
+  // share Cargo artifacts with the other installers or the current app.
+  assert.match(originalChecks, /cargo test --offline --locked --target-dir "\$src\/\.local\/target"/);
   const checked = build.indexOf('node tools/github/release.mjs checked');
   assert(launch<checked && checked<build.indexOf('uses: actions/upload-artifact@'));
   assert.match(build,/digest: \$\{\{ steps\.checked\.outputs\.digest \}\}/);
