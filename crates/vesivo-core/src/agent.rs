@@ -23,7 +23,7 @@ mod inference;
 mod learning_jobs;
 mod scheduler;
 
-// The first revision of the continuously displayed, identical manual batch.
+// The first revision of the continuously displayed, identical learning plan.
 // This is never persisted or restored from a task.
 pub(crate) struct ManualPreview {
     pub(crate) since: i64,
@@ -40,7 +40,7 @@ pub(crate) struct Agent {
     pub(crate) focus_due: Cell<Option<i64>>,
     pub(crate) focus_dirty: Cell<bool>,
     pub(crate) manual_preview: RefCell<Option<ManualPreview>>,
-    manual_batch: V,
+    manual_batches: std::collections::VecDeque<V>,
     manual_run: V,
     active: bool,
     last_read: String,

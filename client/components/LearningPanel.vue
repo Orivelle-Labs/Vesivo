@@ -11,7 +11,12 @@ import { dateLabel } from '../agent';
 
 const client=useClientStore();
 const current=computed(()=>client.snapshot?.agent.learning);
-const batchName=computed(()=>client.snapshot?.chats.find(c=>c.chatId===current.value?.manualChatId)?.name);
+const batchChats=computed(()=>{
+ const ids=current.value?.manualChatIds??(current.value?.manualChatId?[current.value.manualChatId]:[]);
+ const names=new Map(client.snapshot?.chats.map(c=>[c.chatId,c.name]));
+ return ids.map(id=>names.get(id)??'未命名会话');
+});
+const batchName=computed(()=>batchChats.value.length>1?batchChats.value.length+' 个会话':batchChats.value[0]);
 const model=computed(()=>client.snapshot?.model);
 const modelName=computed(()=>savedModelName(model.value,model.value?.models?.learning));
 const open=ref(false),enabled=ref(false),scheduled=ref(true);
@@ -78,7 +83,7 @@ async function save(){
         <h2>{{summary}}</h2>
         <p v-if="current.enabled" :title="current.last?'上次总结 '+dateLabel(current.last.at):''">
           <template v-if="!unavailable && current.manualCount">
-            <span>本次学习 {{current.manualCount}} 条{{batchName?' · '+batchName:''}}</span><i/>
+            <span :title="batchChats.join('、')">本次学习 {{current.manualCount}} 条{{batchName?' · '+batchName:''}}</span><i/>
           </template>
           {{current.scheduled===false?'仅手动学习':'每天 '+timeLabel(current.hour)+' 总结 · 每'+weekLabel+'整理'}}
         </p>
@@ -86,7 +91,7 @@ async function save(){
       </div>
       <div class="push"/>
       <button :key="current.confirmation" class="btn primary" :disabled="client.busy||!!unavailable"
-        :title="unavailable||'总结当前一批记录'" @click="learnNow(current.confirmation)">
+        :title="unavailable||'分会话学习当前全部可用记录'" @click="learnNow(current.confirmation)">
         <Icon name="wand"/>{{current.running?'学习中…':'立即学习'}}
       </button>
     </section>
@@ -100,7 +105,7 @@ async function save(){
           <div><h3>回复学习</h3>
             <p v-if="!client.feishuReady"><button class="text" @click="open=false;client.connectionOpen=true">连接飞书</button></p>
             <p v-else-if="!client.modelReady"><RouterLink to="/settings">连接模型</RouterLink></p>
-            <p v-else>使用 {{modelName}} 总结我的回复、必要上下文和任务结果。</p>
+            <p v-else>使用 {{modelName}} 总结我的回复、必要上下文和任务结果，参考适用的已确认记忆去重。</p>
           </div>
           <Toggle v-model="enabled" label="回复学习" :disabled="!enabled&&!client.canRunAgent"/>
         </div>

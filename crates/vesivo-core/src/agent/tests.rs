@@ -1166,9 +1166,16 @@ fn archived_js_matches_direct_learning_and_group_watch_prompts_and_results() {
     h.push(answer(&json!({"notes":learn["notes"]}).to_string()));
     call(&mut v, "agent.learnNow", json!({"modelFingerprint":fp()}));
     v.agent_tick().unwrap();
+    // Keep the archived request intact, with only the explicit new filtering instructions appended.
+    let mut expected = learn["request"].clone();
+    expected["messages"][0]["content"] = json!(format!(
+        "{}{}",
+        s(&learn["request"]["messages"][0]["content"]),
+        r#"输入为样本数组，或包含 samples 样本数组和 existing 已确认记忆的对象。existing 仅用于排重，不能作为证据。只提炼有明确依据、今后可复用的新内容，不必凑数。略过寒暄、简单确认、一次性安排、已有或同义的记忆，批内相近内容合并。确有新事实与旧记忆相冲突时单独标记。没有新增时只返回 {"notes":[]}。"#
+    ));
     assert_eq!(
         selected(&h.requests.lock().unwrap()[0], &["tools", "messages"]),
-        learn["request"]
+        expected
     );
     assert_eq!(view(&v), learn["after"]);
     let notes = v.proposals(&v.active_key().unwrap(), None).unwrap();

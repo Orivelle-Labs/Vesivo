@@ -18,6 +18,7 @@ mod request;
 mod service;
 mod storage;
 pub use inbox::reconcile_account_set;
+pub use learning::{LEARNING_BATCH_LIMIT, learning_hints, plan_binding as learning_plan_binding};
 pub use request::{internal_method, protective_control};
 pub use storage::Owner;
 
