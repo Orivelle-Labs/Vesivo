@@ -159,6 +159,10 @@ impl Service {
             .collect();
         let mut tasks = visible.into_iter().take(100).cloned().collect::<Vec<_>>();
         for t in &mut tasks {
+            let stage = self.agent.image_request.borrow();
+            if t["status"] == "running" && stage["taskId"] == t["taskId"] && !stage.is_null() {
+                t["imageRequest"] = stage.clone();
+            }
             self.count_missing(t, "task")?
         }
         let mut approvals = self.approvals(&account)?;
@@ -264,6 +268,8 @@ impl Service {
         Ok(snapshot)
     }
     pub(crate) fn agent_stop(&mut self) {
+        self.agent.images.get_mut().clear();
+        self.agent.image_request.take();
         self.agent.focus_due.set(None);
         self.agent.stopped = true;
         self.agent.requested = false;
@@ -399,6 +405,12 @@ impl Service {
                 continue;
             };
             if yes(&g["automatic"])
+                || self
+                    .agent
+                    .images
+                    .borrow()
+                    .values()
+                    .any(|job| job.matches_chat(chat))
                 || !contains(&g["chatIds"], chat)
                 || g["decision"] != "allowed"
                 || read_deadline(g) <= self.now()
@@ -456,6 +468,10 @@ impl Service {
                 })?;
             }
             if t["status"] == "queued" {
+                if let Some(at) = self.image_due(&t).filter(|at| *at > self.now()) {
+                    self.agent.next = Some(self.agent.next.unwrap_or(i64::MAX).min(at));
+                    continue;
+                }
                 self.run_task(t)?
             }
         }
@@ -534,9 +550,8 @@ impl Service {
                 self.save_task(&t)
             })?;
         }
-        // Never serialize image bytes into the persisted transcript. A tool
-        // round reuses the current run's images, then drops them with the run.
-        let mut images = None;
+        // Partial images and observations live only in this task's memory.
+        let mut images = self.image_job(&t, &p);
         let mut tool_count = 0;
         for _ in 0..8 {
             if tool_count >= 16 {
@@ -558,16 +573,32 @@ impl Service {
             }
             let draft = (yes(&p["draftOnly"]) || !t["focusDraft"].is_null())
                 && t["source"]["type"] == "message";
-            if images.is_none() {
-                images = Some(self.model_images(&t, &p)?);
-            }
-            let mut message = self.infer_parts(
+            let mut message = match self.infer_images(
                 &t,
                 &p,
                 &messages,
                 draft.then_some("messages_reply"),
-                images.as_deref().unwrap_or_default(),
-            )?;
+                &mut images,
+            )? {
+                ImageStep::Ready(message) => message,
+                ImageStep::Wait(at) => {
+                    self.agent_base(&t, Some(&p), false)?;
+                    let mut current = self.agent_task(id)?;
+                    let reason = format!(
+                        "已读取 {}/{} 张图片，稍后自动继续。",
+                        images.loaded(),
+                        items(&t["imageSources"]).len()
+                    );
+                    extend(
+                        &mut current,
+                        json!({"status":"queued","reason":reason,"updatedAtMs":self.now()}),
+                    );
+                    self.save_task(&current)?;
+                    self.defer_images(images, at);
+                    self.agent.next = Some(self.agent.next.unwrap_or(i64::MAX).min(at));
+                    return self.progress();
+                }
+            };
             t = self.agent_task(id)?;
             self.agent_base(&t, Some(&p), false)?;
             check(

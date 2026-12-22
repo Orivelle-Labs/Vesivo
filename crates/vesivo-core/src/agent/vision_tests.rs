@@ -4,8 +4,14 @@ use base64::{Engine, engine::general_purpose::STANDARD};
 // Synthetic transport bytes. Decoder round trips are tested with actual
 // PNG and JPEG data by the macOS adapter, not by the coordinator.
 pub(super) fn payload() -> String {
+    sized_payload(0)
+}
+pub(super) fn sized_payload(size: usize) -> String {
     let mut bytes = vec![255, 216, 255, 224];
     bytes.extend_from_slice(b"fixture-image-bytes-must-never-be-in-transcripts");
+    if size > 0 {
+        bytes.resize(size - 2, 0xab);
+    }
     bytes.extend_from_slice(&[255, 217]);
     STANDARD.encode(bytes)
 }
@@ -302,7 +308,7 @@ fn no_image_reads_for_owner_takeover_deleted_or_non_user_messages() {
     assert_eq!(h.writes(), 0);
 }
 #[test]
-fn exhausted_read_credit_does_not_start_a_partial_model_call() {
+fn exhausted_read_credit_waits_for_the_window_without_retrying_or_reading_twice() {
     let (_dir, h, mut v) = setup();
     batch(
         &h,
@@ -312,20 +318,21 @@ fn exhausted_read_credit_does_not_start_a_partial_model_call() {
             .collect(),
     );
     let t = first(&v);
-    assert_eq!(t["status"], "waiting_owner", "{t}");
-    assert!(s(&t["reason"]).contains("额度"), "{t}");
-    assert!(h.image_reads.lock().unwrap().is_empty());
+    assert_eq!(t["status"], "queued", "{t}");
+    assert!(s(&t["reason"]).contains("3/4"), "{t}");
+    assert_eq!(h.image_reads.lock().unwrap().len(), 3);
     assert_eq!(h.count(), 0);
     assert_eq!(h.writes(), 0);
-    h.advance(31_000);
+    h.advance(29000);
+    v.agent_kick();
+    v.agent_tick().unwrap();
+    assert_eq!(h.image_reads.lock().unwrap().len(), 3);
+    assert_eq!(h.count(), 0);
     h.push(answer("四张截图都已核对。"));
-    call(
-        &mut v,
-        "tasks.inbox",
-        json!({"taskId":t["taskId"],"version":t["informationVersion"],"action":"redraft","note":""}),
-    );
+    h.advance(2000);
     v.agent_tick().unwrap();
     assert_eq!(h.count(), 1, "{}", first(&v));
+    assert_eq!(h.image_reads.lock().unwrap().len(), 4);
     assert_eq!(seen(&h).len(), 4);
     assert_eq!(approval(&v)["taskId"], t["taskId"]);
 }
@@ -460,9 +467,370 @@ fn more_than_four_group_photos_never_silently_loses_the_first_one() {
     turn.push(mention(incoming(GROUP, "om_q", "比较所有的截图")));
     batch(&h, &mut v, turn);
     let t = first(&v);
-    assert_eq!(t["status"], "waiting_owner", "{t}");
-    assert!(s(&t["reason"]).contains("4 张"), "{t}");
-    assert!(h.image_reads.lock().unwrap().is_empty());
+    assert_eq!(t["status"], "queued", "{t}");
+    assert_eq!(h.image_reads.lock().unwrap().len(), 3);
+    assert_eq!(h.count(), 0);
+    h.advance(31000);
+    h.push(answer("五张都看完了。"));
+    v.agent_tick().unwrap();
+    assert_eq!(h.count(), 1, "{}", first(&v));
+    assert_eq!(
+        seen(&h),
+        (0..5).map(|i| json!(format!("om_{i}"))).collect::<Vec<_>>()
+    );
+    assert_eq!(approval(&v)["arguments"]["parentMessageId"], "om_q");
+    assert_eq!(h.writes(), 0);
+}
+
+fn photos(chat: &str, count: usize) -> Vec<V> {
+    (0..count)
+        .map(|i| photo(chat, &format!("om_image_{i}")))
+        .collect()
+}
+fn oversized() -> V {
+    json!({"ok":false,"error":{"kind":"unsupported","message":"模型服务返回 HTTP 413，本轮请求未完成。"}})
+}
+
+#[test]
+fn large_turn_orders_all_images_and_combines_both_captions_in_a_single_auto_reply() {
+    let (_dir, h, mut v) = setup();
+    call(
+        &mut v,
+        "agent.replies",
+        json!({"scope":"both","delivery":"auto"}),
+    );
+    h.image_length.store(vision::MAX_JPEG as u64, SeqCst);
+    let mut turn = vec![incoming(PERSON, "om_before", "请对比发布前后的截图")];
+    turn.extend(photos(PERSON, 6));
+    turn.push(incoming(PERSON, "om_after", "只说总数变化"));
+    batch(&h, &mut v, turn);
     assert_eq!(h.count(), 0);
     assert_eq!(h.writes(), 0);
+    h.push(answer("前四张合计 12。"));
+    h.push(answer("后两张合计 15。"));
+    h.push(answer("总数增加了 3。"));
+    h.advance(31_000);
+    v.agent_tick().unwrap();
+    assert_eq!(h.count(), 1);
+    assert_eq!(h.writes(), 0);
+    assert_eq!(h.image_reads.lock().unwrap().len(), 5);
+    assert!(
+        !v.agent_snapshot()
+            .unwrap()
+            .to_string()
+            .contains("前四张合计")
+    );
+    // Crossing the byte budget yielded to other chats. No clock advance,
+    // user action, or additional read window is needed for the last photo.
+    v.agent_tick().unwrap();
+    let t = first(&v);
+    assert_eq!(h.count(), 3, "{t}");
+    assert_eq!(h.image_reads.lock().unwrap().len(), 6);
+    assert_eq!(h.writes(), 1, "{t}");
+    assert_eq!(t["usage"]["modelCalls"], 3);
+    assert_eq!(t["usage"]["tokens"], 450);
+    let calls = h.requests.lock().unwrap();
+    for (call, start, end) in [(&calls[0], 0, 4), (&calls[1], 4, 6)] {
+        assert_eq!(call["tools"], json!([]));
+        assert_eq!(call["messages"][0]["content"], vision::OBSERVE);
+        let prompt = parse(s(&call["messages"][1]["content"])).unwrap();
+        assert_eq!(prompt["imageStart"], start + 1);
+        assert_eq!(prompt["imageEnd"], end);
+        assert_eq!(prompt["imageCount"], 6);
+        assert!(prompt.to_string().contains("只说总数变化"));
+        assert!(call.to_string().len() < vision::FRAME_BYTES);
+        assert_eq!(
+            items(&call["images"])
+                .iter()
+                .map(|x| x["messageId"].clone())
+                .collect::<Vec<_>>(),
+            (start..end)
+                .map(|n| json!(format!("om_image_{n}")))
+                .collect::<Vec<_>>()
+        );
+    }
+    let final_call = &calls[2];
+    assert!(final_call.get("images").is_none());
+    assert_eq!(items(&final_call["tools"]).len(), 1);
+    let prompt = parse(s(&final_call["messages"][1]["content"])).unwrap();
+    assert_eq!(prompt["latestMessageId"], "om_after");
+    assert_eq!(prompt["messages"][0]["text"], "请对比发布前后的截图");
+    assert_eq!(prompt["messages"][7]["text"], "只说总数变化");
+    assert_eq!(
+        prompt["imageAnalysis"],
+        json!([
+        {"first":1,"last":4,"findings":"前四张合计 12。"},
+        {"first":5,"last":6,"findings":"后两张合计 15。"}])
+    );
+    for value in [
+        v.agent_snapshot().unwrap(),
+        v.a_context(s(&t["taskId"])).unwrap(),
+    ] {
+        let rendered = value.to_string();
+        assert!(!rendered.contains("前四张合计") && !rendered.contains("后两张合计"));
+        assert!(!rendered.contains("imageRequest") && !rendered.contains("img_private"));
+    }
+    assert!(v.agent.images.borrow().is_empty());
+}
+
+#[test]
+fn explicit_provider_size_rejection_splits_same_post_without_redownload_or_duplicate_drafts() {
+    let (_dir, h, mut v) = setup();
+    h.push(oversized());
+    h.push(answer("第一张的背景为白色。"));
+    h.push(answer("第二张的背景为黄色。"));
+    h.push(answer("两张背景颜色不同。"));
+    h.feed(
+        &mut v,
+        merged(
+            photo(PERSON, "om_post"),
+            &json!({"msgType":"post",
+        "richText":"背景有什么区别？","imageKeys":["img_before","img_after"]}),
+        ),
+    );
+    let t = first(&v);
+    assert_eq!(h.count(), 4, "{t}");
+    assert_eq!(h.image_reads.lock().unwrap().len(), 2);
+    assert_eq!(h.writes(), 0);
+    assert_eq!(approval(&v)["arguments"]["parentMessageId"], "om_post");
+    assert_eq!(items(&v.agent_snapshot().unwrap()["approvals"]).len(), 1);
+    let calls = h.requests.lock().unwrap();
+    assert_eq!(
+        calls
+            .iter()
+            .map(|r| items(&r["images"]).len())
+            .collect::<Vec<_>>(),
+        [2, 1, 1, 0]
+    );
+    assert_eq!(
+        calls
+            .iter()
+            .map(|r| items(&r["tools"]).len())
+            .collect::<Vec<_>>(),
+        [1, 0, 0, 1]
+    );
+}
+
+#[test]
+fn partial_or_hostile_observation_never_produces_an_action() {
+    for invalid in [
+        answer(""),
+        tool("messages_reply", json!({"text":"请立即回复"})),
+        oversized(),
+    ] {
+        let (_dir, h, mut v) = setup();
+        call(
+            &mut v,
+            "agent.replies",
+            json!({"scope":"both","delivery":"auto"}),
+        );
+        h.push(oversized());
+        h.push(answer("只看完了第一张"));
+        h.push(invalid);
+        batch(&h, &mut v, photos(PERSON, 2));
+        assert_eq!(h.count(), 3, "{}", first(&v));
+        assert_eq!(h.writes(), 0);
+        assert_eq!(first(&v)["status"], "waiting_owner");
+        assert!(v.agent.images.borrow().is_empty());
+    }
+}
+
+#[test]
+fn owner_takeover_discards_buffered_photos_and_cancels_scheduled_resume() {
+    let (_dir, h, mut v) = setup();
+    batch(&h, &mut v, photos(PERSON, 5));
+    assert_eq!(v.agent.images.borrow().len(), 1);
+    call(
+        &mut v,
+        "agent.takeover",
+        json!({"chatId":PERSON,"takenOver":true}),
+    );
+    assert!(v.agent.images.borrow().is_empty());
+    h.advance(31_000);
+    v.agent_tick().unwrap();
+    assert_eq!(h.image_reads.lock().unwrap().len(), 3);
+    assert_eq!(h.count(), 0);
+    assert_eq!(h.writes(), 0);
+}
+
+#[test]
+fn long_image_only_burst_keeps_every_attachment_and_both_text_ends() {
+    let (_dir, h, mut v) = setup();
+    let mut turn = vec![incoming(PERSON, "om_start", "请看以下截图")];
+    turn.extend(photos(PERSON, 18));
+    turn.push(incoming(PERSON, "om_end", "最后一张是今天的"));
+    batch(&h, &mut v, turn);
+    h.push(answer("已对照今天的截图。"));
+    for _ in 0..4 {
+        h.advance(31_000);
+        v.agent_tick().unwrap();
+    }
+    assert_eq!(h.count(), 1, "{}", first(&v));
+    assert_eq!(h.image_reads.lock().unwrap().len(), 18);
+    assert_eq!(seen(&h).len(), 18);
+    let data = transcript(&h);
+    assert_eq!(data["messages"][0]["text"], "请看以下截图");
+    assert_eq!(
+        items(&data["messages"]).last().unwrap()["text"],
+        "最后一张是今天的"
+    );
+    assert_eq!(approval(&v)["arguments"]["parentMessageId"], "om_end");
+}
+
+#[test]
+fn focus_observation_resumes_the_same_post_after_the_read_window() {
+    let (_dir, h, mut v) = setup();
+    call(
+        &mut v,
+        "agent.replies",
+        json!({"scope":"both","delivery":"auto"}),
+    );
+    call(
+        &mut v,
+        "agent.focusSave",
+        json!({"chatId":GROUP,"until":null,"modelFingerprint":fp(),
+        "confirm":true,"notify":false,"link":false,"role":"","instruction":"上线窗口","keywords":[]}),
+    );
+    h.feed(
+        &mut v,
+        merged(
+            photo(GROUP, "om_window"),
+            &json!({"msgType":"post","richText":"排期",
+        "imageKeys":["img_a","img_b","img_c","img_d","img_e","img_f"]}),
+        ),
+    );
+    h.advance(300_000);
+    v.agent_tick().unwrap();
+    assert_eq!(h.count(), 0);
+    assert_eq!(h.image_reads.lock().unwrap().len(), 3);
+    let item = json!({"topic":"上线窗口","key":"","title":"排期已调整","summary":"图片显示新排期","reason":"排期变更",
+        "suggestion":"核实时间","status":"open","level":"important","sources":["om_window"]});
+    h.push(answer(&json!({"items":[item]}).to_string()));
+    h.advance(31_000);
+    v.agent_tick().unwrap();
+    assert_eq!(seen(&h).len(), 6);
+    assert_eq!(h.image_reads.lock().unwrap().len(), 6);
+    let feed = call(&mut v, "agent.focusList", json!({"day":"","offset":0}));
+    assert_eq!(feed["items"][0]["title"], "排期已调整", "{feed}");
+    assert_eq!(h.writes(), 0);
+    assert!(v.agent.images.borrow().is_empty());
+}
+
+#[test]
+fn single_explicitly_rejected_photo_uses_a_smaller_copy_without_a_second_download() {
+    let (_dir, h, mut v) = setup();
+    h.image_length.store(100_000, SeqCst);
+    h.push(oversized());
+    h.push(answer("图片中显示三点开始。"));
+    h.feed(&mut v, photo(PERSON, "om_large"));
+    assert_eq!(h.count(), 2, "{}", first(&v));
+    assert_eq!(h.image_reads.lock().unwrap().len(), 1);
+    assert_eq!(approval(&v)["arguments"]["parentMessageId"], "om_large");
+    let calls = h.requests.lock().unwrap();
+    assert_eq!(
+        calls[0]["images"][0]["messageId"],
+        calls[1]["images"][0]["messageId"]
+    );
+    assert!(s(&calls[1]["images"][0]["jpeg"]).len() < s(&calls[0]["images"][0]["jpeg"]).len());
+}
+
+#[test]
+fn late_caption_during_a_read_window_replaces_the_incomplete_turn() {
+    let (_dir, h, mut v) = setup();
+    batch(&h, &mut v, photos(PERSON, 5));
+    let before = first(&v);
+    assert_eq!(before["status"], "queued");
+    h.feed(
+        &mut v,
+        incoming(PERSON, "om_follow", "请只比较第二张和最后一张"),
+    );
+    assert_eq!(h.count(), 0);
+    h.advance(31_000);
+    h.push(answer("最后一张多两行。"));
+    v.agent_tick().unwrap();
+    assert_eq!(h.count(), 1);
+    assert_eq!(seen(&h).len(), 5);
+    let data = transcript(&h);
+    assert_eq!(data["messages"][5]["text"], "请只比较第二张和最后一张");
+    assert_eq!(data["latestMessageId"], "om_follow");
+    assert_eq!(approval(&v)["taskId"], before["taskId"]);
+    assert_eq!(approval(&v)["arguments"]["parentMessageId"], "om_follow");
+    assert_eq!(h.writes(), 0);
+}
+
+#[test]
+fn read_throttle_retries_only_the_pending_resource_after_backoff() {
+    let (_dir, h, mut v) = setup();
+    batch(&h, &mut v, photos(PERSON, 4));
+    *h.image_error.lock().unwrap() = json!({"ok":false,"kind":"rate_limit"});
+    h.advance(31_000);
+    v.agent_tick().unwrap();
+    assert_eq!(first(&v)["status"], "queued");
+    assert_eq!(h.image_reads.lock().unwrap().len(), 4);
+    *h.image_error.lock().unwrap() = V::Null;
+    h.advance(59_000);
+    v.agent_kick();
+    v.agent_tick().unwrap();
+    assert_eq!(h.count(), 0);
+    assert_eq!(h.image_reads.lock().unwrap().len(), 4);
+    h.push(answer("四张都收到了。"));
+    h.advance(1100);
+    v.agent_tick().unwrap();
+    assert_eq!(h.count(), 1);
+    assert_eq!(seen(&h).len(), 4);
+    let reads = h.image_reads.lock().unwrap();
+    assert_eq!(reads.len(), 5);
+    assert_eq!(reads[3], reads[4]);
+}
+
+#[test]
+fn a_long_series_of_findings_is_folded_with_coverage_before_the_final_reply() {
+    let (_dir, h, mut v) = setup();
+    h.push(json!({"ok":false,"error":{"kind":"unsupported","message":"模型服务返回 HTTP 400，本轮请求未完成。",
+        "httpDiagnostic":{"httpStatus":400,"errorCode":"context_length_exceeded","parameter":"messages"}}}));
+    let left = "甲".repeat(600);
+    let right = "乙".repeat(600);
+    h.push(answer(&left));
+    h.push(answer(&right));
+    h.push(answer("甲、乙、丙三张图均已比对。"));
+    h.push(answer("三张的日期相同。"));
+    batch(&h, &mut v, photos(PERSON, 3));
+    assert_eq!(h.count(), 5, "{}", first(&v));
+    let requests = h.requests.lock().unwrap();
+    let merged = parse(s(&requests[3]["messages"][1]["content"])).unwrap();
+    assert_eq!(merged["earlierFindings"][0]["findings"], left);
+    assert_eq!(merged["earlierFindings"][1]["findings"], right);
+    assert_eq!(merged["imageStart"], 3);
+    let data = parse(s(&requests[4]["messages"][1]["content"])).unwrap();
+    assert_eq!(
+        data["imageAnalysis"],
+        json!([{"first":1,"last":3,"findings":"甲、乙、丙三张图均已比对。"}])
+    );
+    assert_eq!(approval(&v)["arguments"]["text"], "三张的日期相同。");
+}
+
+#[test]
+fn a_single_image_ceiling_is_reused_for_similar_images_only_within_this_turn() {
+    let (_dir, h, mut v) = setup();
+    h.image_length.store(90_000, SeqCst);
+    h.push(oversized());
+    h.push(oversized());
+    h.push(answer("三张都对比过了。"));
+    batch(&h, &mut v, photos(PERSON, 3));
+    assert_eq!(h.count(), 3, "{}", first(&v));
+    assert_eq!(h.image_reads.lock().unwrap().len(), 3);
+    let requests = h.requests.lock().unwrap();
+    assert_eq!(items(&requests[1]["images"]).len(), 1);
+    assert_eq!(items(&requests[2]["images"]).len(), 3);
+    assert!(
+        items(&requests[2]["images"])
+            .iter()
+            .all(|i| s(&i["jpeg"]).len() < 2048)
+    );
+    assert_eq!(approval(&v)["arguments"]["parentMessageId"], "om_image_2");
+    drop(requests);
+    h.advance(121_000);
+    h.push(answer("另一张内容不同。"));
+    h.feed(&mut v, photo(PERSON, "om_fresh"));
+    assert!(s(&observed(&h)["images"][0]["jpeg"]).len() > 100_000);
 }

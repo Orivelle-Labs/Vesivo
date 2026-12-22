@@ -310,16 +310,24 @@ pub(crate) fn object(v: &Value, max: usize) -> bool {
 impl ModelRequest {
     pub fn validate(&self) -> NativeResult<()> {
         use vesivo_core::vision;
-        if self.images.len() > vision::MAX_IMAGES
-            || (!self.images.is_empty()
-                && self.messages.iter().filter(|m| m.role == "user").count() != 1)
+        if !vision::fits(
+            self.images
+                .iter()
+                .map(|p| (p.message_id.as_str(), p.jpeg.as_str())),
+        ) || (!self.images.is_empty()
+            && self.messages.iter().filter(|m| m.role == "user").count() != 1)
             || self.images.iter().any(|i| {
                 !i.message_id.starts_with("om_") || !id(&i.message_id) || !vision::jpeg(&i.jpeg)
             })
         {
             return Err(invalid());
         }
-        let image_bytes: usize = self.images.iter().map(|i| i.jpeg.len()).sum();
+        let image_bytes: usize = self
+            .images
+            .iter()
+            // JPEG base64 and validated message IDs need no JSON escaping.
+            .map(|i| i.jpeg.len() + i.message_id.len() + r#"{"messageId":"","jpeg":""},"#.len())
+            .sum();
         if ![&self.call_id, &self.task_id, &self.policy_id]
             .iter()
             .all(|v| id(v))
@@ -337,7 +345,7 @@ impl ModelRequest {
             || !(1000..=60000).contains(&self.timeout_ms)
             || self.messages.is_empty()
             || self.messages.len() > 64
-            || self.tools.is_empty()
+            || self.tools.is_empty() && !self.is_image_observation()
             || self.tools.len() > TOOL_NAMES.len()
         {
             return Err(invalid());
@@ -390,11 +398,20 @@ impl ModelRequest {
         }
         if !pending.is_empty()
             || chars > 24000
-            || serde_json::to_vec(self).map_err(|_| invalid())?.len() > 131072 + image_bytes
+            || serde_json::to_vec(self).map_err(|_| invalid())?.len()
+                > (131072 + image_bytes).min(vision::FRAME_BYTES)
         {
             return Err(invalid());
         }
         Ok(())
+    }
+    pub(crate) fn is_image_observation(&self) -> bool {
+        !self.images.is_empty()
+            && self.tools.is_empty()
+            && self.messages.len() == 2
+            && self.messages[0].role == "system"
+            && self.messages[0].content.as_deref() == Some(vesivo_core::vision::OBSERVE)
+            && self.messages[1].role == "user"
     }
 }
 #[derive(Default)]
@@ -617,7 +634,7 @@ impl ModelStore {
         }
         self.infer_registered(r, purpose, current).await
     }
-    // Only the fixed native smoke test can have an empty tool list.
+    // The fixed native smoke test is the only text-only request with no tools.
     pub(crate) async fn infer_fixed_test(self: &Arc<Self>, r: ModelRequest) -> NativeResult<Value> {
         if r.task_id != "model-test"
             || !r.images.is_empty()

@@ -20,7 +20,9 @@ mod approvals;
 mod execution;
 mod inbox_queue;
 use inbox_queue::hold_for_owner;
+mod image_batches;
 mod inference;
+use image_batches::{ImageJob, ImageStep};
 mod learning_jobs;
 mod scheduler;
 
@@ -43,6 +45,9 @@ pub(crate) struct Agent {
     pub(crate) manual_preview: RefCell<Option<ManualPreview>>,
     manual_batches: std::collections::VecDeque<V>,
     manual_run: V,
+    // Pixel buffers and intermediate observations must never reach SQLite.
+    images: RefCell<HashMap<String, ImageJob>>,
+    image_request: RefCell<V>,
     active: bool,
     last_read: String,
     deadline: Option<i64>,

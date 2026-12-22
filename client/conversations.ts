@@ -65,9 +65,15 @@ export function handledConversations(tasks: ConversationTask[]) {
   return rows.sort((a,b) => b.time - a.time);
 }
 
+export function imageProgress(t?: ConversationTask) {
+  if (!t?.imageSources?.length) return '';
+  if (t.status === 'queued') return t.reason || '';
+  return t.status === 'running' ? `正在处理 ${t.imageSources.length} 张图片` : '';
+}
+
 export function decisionPrompt(t: ConversationTask) {
   if (t.status === 'unknown') return '结果待核对';
-  if (t.status === 'queued' || t.status === 'running') return '正在处理';
+  if (t.status === 'queued' || t.status === 'running') return imageProgress(t) || '正在处理';
   if (t.pauseSource === 'reply_declined') return '已放弃这份草稿，来信仍待处理。';
   return t.question || ((t.hasPendingCalls || t.pendingCalls?.length) && t.status === 'waiting_owner' ? '草稿已过期' : t.reason) || '补充回复要点';
 }
@@ -119,7 +125,7 @@ export function conversationQueue(tasks: ConversationTask[], pending: AgentAppro
   const unread = new Map(chats.map(c=>[c.chatId,unreadCount(c)]));
   const conversations = [...byChat].map(([chatId,issues])=>({
     ...issues[0], key:'chat/'+chatId, unread:unread.get(chatId), issues,
-    summary:issues[0].approval ? issues[0].summary : issues[0].task?.incoming || issues[0].summary,
+    summary:issues[0].approval ? issues[0].summary : imageProgress(issues[0].task) || issues[0].task?.incoming || issues[0].summary,
   }));
   return { replies, decisions, all, conversations, done: handledConversations(finished), count: byChat.size };
 }

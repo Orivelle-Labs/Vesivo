@@ -1,6 +1,13 @@
 use super::*;
 include!("http.rs");
 
+/// Only the ordinary request and the final synthesis may propose tools.
+pub(super) enum ImageInput<'a> {
+    Complete(&'a [V]),
+    Observe { start: usize, parts: &'a [V] },
+    Synthesize { covered: usize },
+}
+
 fn local_stage(v: &V) -> bool {
     v.as_object().is_some_and(|o| o.len() == 2)
         && one_of(
@@ -236,7 +243,7 @@ impl Service {
         Ok(())
     }
     pub(super) fn infer(&self, t: &V, expected: &V, messages: &V, only: Option<&str>) -> Result<V> {
-        self.infer_parts(t, expected, messages, only, &[])
+        self.infer_parts(t, expected, messages, only, ImageInput::Complete(&[]))
     }
     pub(super) fn infer_parts(
         &self,
@@ -244,16 +251,41 @@ impl Service {
         expected: &V,
         messages: &V,
         only: Option<&str>,
-        images: &[V],
+        input: ImageInput,
     ) -> Result<V> {
         let p = self.agent_base(t, Some(expected), false)?;
+        let sources = items(&t["imageSources"]);
+        let (start, images, tools, staged) = match input {
+            ImageInput::Complete(parts) => {
+                allow(sources.len() == parts.len(), "图片不完整，已停止生成回复。")?;
+                (0, parts, tools(only), false)
+            }
+            ImageInput::Observe { start, parts } => {
+                allow(
+                    !parts.is_empty() && messages[0]["content"] == vision::OBSERVE,
+                    "图片分析范围无效。",
+                )?;
+                (start, parts, vec![], true)
+            }
+            ImageInput::Synthesize { covered } => {
+                allow(
+                    covered > 0 && covered == sources.len(),
+                    "图片分析尚未全部完成。",
+                )?;
+                (covered, &[][..], tools(only), true)
+            }
+        };
         allow(
-            items(&t["imageSources"])
-                .iter()
-                .eq(images.iter().map(|part| &part["messageId"])),
-            "图片与当前消息不一致，请重新起草。",
+            sources
+                .get(start..start.saturating_add(images.len()))
+                .is_some_and(|ids| ids.iter().eq(images.iter().map(|part| &part["messageId"])))
+                && vision::fits(
+                    images
+                        .iter()
+                        .map(|part| (s(&part["messageId"]), s(&part["jpeg"]))),
+                ),
+            "图片与当前消息不一致，已停止处理。",
         )?;
-        let tools = tools(only);
         allow(
             json!({"messages":messages,"tools":tools}).to_string().len() <= MODEL_BYTES,
             "必要上下文已达到本次模型传输上限，请缩小任务范围。",
@@ -292,7 +324,15 @@ impl Service {
         })?;
         // The native model router independently checks this snapshot before
         // retrieving any credentials or starting a provider invocation.
-        self.changed()?;
+        if staged {
+            self.agent.image_request.replace(
+                json!({"taskId":task_id,"callId":id,"start":start,"count":images.len(),
+                "inputHash":sha256(s(&messages[1]["content"]))}),
+            );
+        }
+        let published = self.changed();
+        self.agent.image_request.take();
+        published?;
         let remaining = self.agent.deadline.map(|d| d - self.now()).unwrap_or(60000);
         let mut request = merged(
             base.clone(),
@@ -380,7 +420,21 @@ impl Service {
                     safe_reason(kind)
                 }
             });
-            let reason = if !images.is_empty()
+            // Only an explicit rejection for size is safe to repartition.
+            // No replay on network/DPoP failures or ambiguous model output.
+            let oversized = !images.is_empty()
+                && diagnostic_envelope(&reply)
+                && reply
+                    .get("modelFingerprint")
+                    .is_none_or(|f| *f == p["modelFingerprint"])
+                && (diag["diagnosticCode"] == "model_http_413"
+                    || matches!(
+                        s(&diag["diagnosticCode"]),
+                        "model_http_400" | "model_http_422"
+                    ) && diag["httpDiagnostic"]["errorCode"] == "context_length_exceeded");
+            let reason = if oversized && images.len() > 1 {
+                "本批图片超出模型请求容量，将拆分处理。".to_owned()
+            } else if !images.is_empty()
                 && (matches!(
                     s(&diag["diagnosticCode"]),
                     "model_http_400" | "model_http_413" | "model_http_415" | "model_http_422"
@@ -391,7 +445,10 @@ impl Service {
             } else {
                 reason.to_owned()
             };
-            error = Some(Error::new(kind, reason));
+            error = Some(Error::new(
+                if oversized { "image_size" } else { kind },
+                reason,
+            ));
         } else if !coherent {
             error = Some(Error::new("protocol", safe_reason("protocol")))
         } else if !known {

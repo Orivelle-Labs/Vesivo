@@ -96,6 +96,28 @@ unsafe fn dimension(meta: Ref, key: Ref) -> Option<i64> {
     (1..=32768).contains(&n).then_some(n)
 }
 pub(super) fn jpeg(bytes: &[u8]) -> Option<Vec<u8>> {
+    encode(
+        bytes,
+        super::vision::MAX_JPEG,
+        &[(2048, 0.89), (1600, 0.80), (1200, 0.74)],
+    )
+}
+
+pub(super) fn smaller(bytes: &[u8]) -> Option<Vec<u8>> {
+    encode(
+        bytes,
+        bytes.len() / 2,
+        &[
+            (1600, 0.8),
+            (1200, 0.74),
+            (1024, 0.72),
+            (800, 0.69),
+            (640, 0.67),
+        ],
+    )
+}
+
+fn encode(bytes: &[u8], limit: usize, scales: &[(i64, f64)]) -> Option<Vec<u8>> {
     // Do not ask ImageIO to open a document, vector file or arbitrary
     // container just because it was returned by a resource endpoint.
     if !(bytes.starts_with(&[255, 216, 255])
@@ -129,7 +151,7 @@ pub(super) fn jpeg(bytes: &[u8]) -> Option<Vec<u8>> {
             c"public.jpeg".as_ptr(),
             0x08000100,
         ))?;
-        for (max, quality) in [(2048_i64, 0.89_f64), (1600, 0.80), (1200, 0.74)] {
+        for &(max, quality) in scales {
             let side = max.min(w.max(h));
             let bound = Owned::take(CFNumberCreate(null(), LONG_LONG, (&raw const side).cast()))?;
             let read = options(
@@ -165,7 +187,7 @@ pub(super) fn jpeg(bytes: &[u8]) -> Option<Vec<u8>> {
                 return None;
             }
             let size = usize::try_from(CFDataGetLength(buffer.0)).ok()?;
-            if (1..=super::vision::MAX_JPEG).contains(&size) {
+            if (1..=limit).contains(&size) {
                 let ptr = CFDataGetBytePtr(buffer.0);
                 if ptr.is_null() {
                     return None;

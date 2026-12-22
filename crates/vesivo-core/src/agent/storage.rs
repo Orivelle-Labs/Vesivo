@@ -407,6 +407,7 @@ impl Service {
             t
         };
         self.db.execute("INSERT INTO agent_tasks VALUES (?,?,?,?,?,?) ON CONFLICT(task_id) DO UPDATE SET status=excluded.status,task_json=excluded.task_json",params![s(&t["taskId"]),s(&t["accountKey"]),s(&t["chatId"]),s(&t["businessKey"]),s(&t["status"]),t.to_string()])?;
+        self.discard_stale_images(t);
         Ok(())
     }
     pub(super) fn a_context(&self, id: &str) -> Result<V> {

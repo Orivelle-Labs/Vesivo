@@ -156,3 +156,13 @@ pub(super) fn download(root: &Path, cli: &Path, p: &V, cancelled: &dyn Fn() -> b
     }
     ok(json!({"messageId":p["messageId"],"jpeg":STANDARD.encode(Zeroizing::new(bytes).as_slice())}))
 }
+
+#[cfg(target_os = "macos")]
+pub(crate) fn smaller_jpeg(encoded: &str) -> Option<String> {
+    if encoded.len() > vision::MAX_ENCODED {
+        return None;
+    }
+    let bytes = Zeroizing::new(STANDARD.decode(encoded).ok()?);
+    let smaller = Zeroizing::new(image_io::smaller(&bytes)?);
+    Some(STANDARD.encode(smaller.as_slice()))
+}

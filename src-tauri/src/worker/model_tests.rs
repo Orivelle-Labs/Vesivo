@@ -43,6 +43,7 @@ impl Host for Mock {
         self.worker.accept_snapshot_or_reply(value, &|outward| {
             assert!(!outward.to_string().contains("img_private_fixture"));
             assert!(!outward.to_string().contains("fixture_jpeg"));
+            assert!(!outward.to_string().contains("imageRequest"));
             assert!(outward.pointer("/agent/learning/manualRequest").is_none());
             assert!(outward.pointer("/agent/learning/manualPlan").is_none());
             assert!(
@@ -61,6 +62,61 @@ impl Host for Mock {
             let request: ModelRequest = serde_json::from_value(decoded["request"].clone()).unwrap();
             request.validate().unwrap();
             let context = self.worker.model_context.lock().unwrap().clone();
+            if context["agent"]["tasks"][0]["imageSources"] == json!(["om_stack", "om_stack"]) {
+                assert!(self.worker.model_allowed(&request));
+                assert_eq!(
+                    self.worker.model_purpose(&request),
+                    Some(crate::protocol::ModelPurpose::Reply)
+                );
+                let index = self.calls.load(Ordering::SeqCst);
+                if index == 1 {
+                    assert_eq!(request.images.len(), 2);
+                    assert_eq!(request.tools[0].name, "messages_reply");
+                    return Ok(
+                        json!({"ok":false,"callId":request.call_id,"modelFingerprint":request.model_fingerprint,
+                        "error":{"kind":"unsupported","message":"模型服务返回 HTTP 413，本轮请求未完成。"}}),
+                    );
+                }
+                let mut altered = request.clone();
+                altered.messages[1].content = Some("different conversation".into());
+                assert!(!self.worker.model_allowed(&altered));
+                let mut earlier = request.clone();
+                earlier.call_id = "different".into();
+                assert!(!self.worker.model_allowed(&earlier));
+                let input: Value =
+                    serde_json::from_str(request.messages[1].content.as_deref().unwrap()).unwrap();
+                let answer = if index == 4 {
+                    assert!(request.images.is_empty());
+                    assert_eq!(request.tools[0].name, "messages_reply");
+                    assert_eq!(input["imageAnalysis"][0]["findings"], "第一张为 12。");
+                    assert_eq!(input["imageAnalysis"][1]["findings"], "第二张为 15。");
+                    "总量增加 3。"
+                } else {
+                    assert!(request.is_image_observation());
+                    assert_eq!(request.images.len(), 1);
+                    assert_eq!(input["imageStart"], index - 1);
+                    let mut missing = request.clone();
+                    missing.images.clear();
+                    assert!(!self.worker.model_allowed(&missing));
+                    for plan in [false, true] {
+                        let body = crate::responses::wire(&request, "fixture", plan);
+                        assert!(body.get("tools").is_none());
+                        assert_eq!(
+                            body["input"][1]["content"][1]["text"],
+                            format!("图片 {} · 消息 om_stack", index - 1)
+                        );
+                    }
+                    if index == 2 {
+                        "第一张为 12。"
+                    } else {
+                        "第二张为 15。"
+                    }
+                };
+                return Ok(
+                    json!({"ok":true,"callId":request.call_id,"modelFingerprint":request.model_fingerprint,
+                    "message":{"role":"assistant","content":answer},"usage":{"promptTokens":15,"completionTokens":6,"totalTokens":21}}),
+                );
+            }
             if !request.images.is_empty() {
                 assert_eq!(
                     self.worker.model_purpose(&request),
@@ -164,12 +220,19 @@ impl Host for Mock {
             }
             "messageImage" => {
                 use base64::Engine;
-                assert_eq!(
-                    arg["params"],
-                    json!({"messageId":"om_photo","imageKey":"img_private_fixture"})
-                );
+                if arg["params"]["messageId"] == "om_stack" {
+                    assert!(matches!(
+                        arg["params"]["imageKey"].as_str(),
+                        Some("img_first" | "img_second")
+                    ));
+                } else {
+                    assert_eq!(
+                        arg["params"],
+                        json!({"messageId":"om_photo","imageKey":"img_private_fixture"})
+                    );
+                }
                 let bytes = b"\xff\xd8\xff\xe0fixture_jpeg_synthetic_payload_only\xff\xd9";
-                json!({"messageId":"om_photo","jpeg":base64::engine::general_purpose::STANDARD.encode(bytes)})
+                json!({"messageId":arg["params"]["messageId"],"jpeg":base64::engine::general_purpose::STANDARD.encode(bytes)})
             }
             "groupMuteStatus" => json!({}),
             "messageReadStatus" => json!({}),
@@ -331,6 +394,31 @@ impl Harness {
         }
         params
     }
+}
+#[test]
+fn vision_real_core_allows_only_scoped_observations_before_one_synthesis() {
+    let mut h = Harness::new();
+    let grant = h.prepare_inbox(true);
+    h.host.now.fetch_add(31000, Ordering::SeqCst);
+    *h.host.messages.lock().unwrap() = vec![
+        json!({"messageId":"om_stack","chatId":CHAT,"msgType":"post",
+        "richText":"对比一下[图片]和[图片]","imageKeys":["img_first","img_second"],
+        "sender":{"type":"user","id":"ou_peer"},"createTimeMs":h.host.now()-200}),
+    ];
+    h.send("reading.run", json!({"grantId":grant,"chatId":CHAT}));
+    h.core.tick().unwrap();
+    let snapshot = h.core.snapshot().unwrap();
+    assert_eq!(
+        h.host.calls.load(Ordering::SeqCst),
+        4,
+        "{}",
+        snapshot["agent"]["tasks"]
+    );
+    assert_eq!(snapshot["agent"]["approvals"].as_array().unwrap().len(), 1);
+    let approval = &snapshot["agent"]["approvals"][0];
+    assert_eq!(approval["arguments"]["parentMessageId"], "om_stack");
+    assert_eq!(approval["arguments"]["text"], "总量增加 3。");
+    assert!(!snapshot.to_string().contains("第一张为 12"));
 }
 #[test]
 fn vision_real_core_snapshot_authorizes_only_the_bound_image_and_returns_a_review() {

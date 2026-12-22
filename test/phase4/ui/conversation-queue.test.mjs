@@ -151,3 +151,19 @@ test('quick choices are present in the incoming message and never invented for o
   assert.deepEqual(decisionChoices('下周什么时候方便？'),[]);
   assert.deepEqual(decisionChoices('明天还是明天？'),[]);
 });
+
+test('image read progress stays visible in pending until the one draft arrives', () => {
+  const reason = '已读取 3/6 张图片，稍后自动继续。';
+  const t = job('photos', 'queued', {reason, incoming:'[图片]', imageSources:Array(6).fill('om_one')});
+  const pending = conversationQueue([t], []);
+  assert.equal(pending.count, 1);
+  assert.equal(pending.decisions[0].summary, reason);
+  assert.equal(pending.conversations[0].summary, reason);
+  const running = conversationQueue([{...t, status:'running', reason:null}], []);
+  assert.equal(running.conversations[0].summary, '正在处理 6 张图片');
+  const review = conversationQueue([{...t, status:'waiting_owner'}], [approval('photos')]);
+  assert.equal(review.count, 1);
+  assert.equal(review.decisions.length, 0);
+  assert.equal(review.replies.length, 1);
+  assert.equal(review.conversations[0].summary, '[图片]');
+});

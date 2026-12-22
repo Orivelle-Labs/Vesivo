@@ -381,10 +381,23 @@ impl Service {
                 Ok(j)
             })?;
             let p = self.agent_base(&job, None, false)?;
-            let images = self.model_images(&job, &p)?;
             self.focus_check(rule)?;
-            let msg =
-                self.infer_parts(&job, &p, &batch["messages"], Some("memory_search"), &images)?;
+            let mut images = self.image_job(&job, &p);
+            let msg = match self.infer_images(
+                &job,
+                &p,
+                &batch["messages"],
+                Some("memory_search"),
+                &mut images,
+            )? {
+                ImageStep::Ready(message) => message,
+                ImageStep::Wait(at) => {
+                    self.focus_check(rule)?;
+                    self.focus_defer(batch, at)?;
+                    self.defer_images(images, at);
+                    return Ok(());
+                }
+            };
             self.agent_base(&job, Some(&p), false)?;
             let result = self.focus_finish(batch, &msg)?;
             for item in items(&result["updates"]) {
