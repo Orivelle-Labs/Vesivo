@@ -74,6 +74,9 @@ impl Service {
             view["expiresAtMs"] = json!(deadline)
         }
         let mut after = n(&g["earliestReadSec"]).saturating_mul(1000);
+        if src["type"] == "conversation_summary" {
+            after = self.local_read_start_ms(&c, &g)?;
+        }
         let conversation = match origin {
             Origin::Sample(sample) => {
                 let cfg = self.learning_config(account)?;
@@ -259,7 +262,11 @@ impl Service {
                 .filter(|reply| reply.id == m["messageId"]);
             // Even a removed or changed local message supersedes a send receipt.
             seen_sent |= sent.is_some();
-            if !usable(m, after) || n(&m["createTimeMs"]) <= 0 || s(&m["text"]).trim().is_empty() {
+            if !usable(m, after)
+                || n(&m["createTimeMs"]) <= 0
+                || conversation.selected && n(&m["createTimeMs"]) > self.now()
+                || s(&m["text"]).trim().is_empty()
+            {
                 continue;
             }
             let (sender, text) = if let Some(reply) = sent {

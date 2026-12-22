@@ -122,6 +122,104 @@ fn conversation_summary_is_scoped_editable_and_leaves_other_work_untouched() {
     assert_eq!(h.writes(), 0);
 }
 #[test]
+fn conversation_summary_respects_a_chat_opt_out_even_after_regrant() {
+    let (_root, h, mut v) = setup();
+    let grant = v.grants().unwrap()[0]["grantId"].clone();
+    call(
+        &mut v,
+        "chats.update",
+        json!({"chatId":GROUP,"selected":true,"paused":false,"marker":false,
+        "decision":"allowed","actions":{},"expiresAtMs":null,"readMode":"inherit","processing":"off"}),
+    );
+    call(&mut v, "reading.revoke", json!({"grantId":grant}));
+    call(
+        &mut v,
+        "reading.inbox",
+        json!({"confirm":true,"drafts":false,"modelFingerprint":null}),
+    );
+    h.feed(&mut v, incoming(GROUP, "om_blocked", "不应发往模型的内容"));
+    let response = request(
+        &mut v,
+        "data.messages",
+        json!({"chatId":GROUP,"summary":{"mode":"topic"}}),
+    );
+    assert_eq!(response["error"]["kind"], "permission");
+    assert_eq!(h.count(), 0);
+    assert_eq!(h.writes(), 0);
+}
+#[test]
+fn conversation_summary_read_only_regrant_does_not_require_old_drafts() {
+    let (_root, h, mut v) = setup();
+    let grant = v.grants().unwrap()[0]["grantId"].clone();
+    call(&mut v, "agent.configure", json!({"enabled":false}));
+    call(&mut v, "reading.revoke", json!({"grantId":grant}));
+    call(
+        &mut v,
+        "reading.inbox",
+        json!({"confirm":true,"drafts":false,"modelFingerprint":null}),
+    );
+    h.feed(
+        &mut v,
+        incoming(GROUP, "om_rule", "设备入库前需要登记，借用设备除外。"),
+    );
+    let page = call(
+        &mut v,
+        "data.messages",
+        json!({"chatId":GROUP,"summary":{"mode":"topic"}}),
+    );
+    assert_eq!(page["total"], 1);
+    let mut choice = chosen(&page, &[0]);
+    choice["selection"]["category"] = json!("knowledge");
+    h.push(answer(&json!({"rule":"设备入库需要登记","conditions":"入库前","exceptions":"借用设备","evidence":"群内说明"}).to_string()));
+    call(&mut v, "agent.learnNow", choice);
+    v.agent_tick().unwrap();
+    let snapshot = v.agent_snapshot().unwrap();
+    assert_eq!(snapshot["enabled"], false);
+    assert_eq!(snapshot["learning"]["enabled"], false);
+    let result = &snapshot["learning"]["conversation"];
+    assert_eq!(result["status"], "completed");
+    let note = call(
+        &mut v,
+        "memory.list",
+        json!({"section":"proposal","memoryId":result["memoryId"]}),
+    );
+    assert_eq!(note["category"], "knowledge");
+    assert!(s(&note["text"]).contains("借用设备"));
+    assert_eq!(note["pending"], true);
+    assert_eq!(h.count(), 1);
+    assert_eq!(h.writes(), 0);
+}
+#[test]
+fn conversation_summary_excludes_the_previous_grant_even_in_the_same_second() {
+    let (_root, h, mut v) = setup();
+    h.advance(100);
+    h.feed(&mut v, incoming(GROUP, "om_before", "旧授权期间的消息"));
+    let summary = json!({"chatId":GROUP,"summary":{"mode":"topic"}});
+    let page = call(&mut v, "data.messages", summary.clone());
+    assert_eq!(page["total"], 1);
+    assert_eq!(
+        n(&page["messages"][0]["createTimeMs"]) / 1000,
+        h.now() / 1000
+    );
+    call(&mut v, "reading.revoke", json!({"grantId":page["grantId"]}));
+    call(
+        &mut v,
+        "reading.inbox",
+        json!({"confirm":true,"drafts":true,"modelFingerprint":fp()}),
+    );
+    v.agent_tick().unwrap();
+    h.advance(900);
+    h.feed(&mut v, incoming(GROUP, "om_after", "新授权期间的消息"));
+    let current = call(&mut v, "data.messages", summary);
+    assert_ne!(current["grantId"], page["grantId"]);
+    assert_eq!(current["total"], 1);
+    assert_eq!(current["messages"][0]["messageId"], "om_after");
+    let mut changed = chosen(&current, &[0]);
+    changed["selection"]["samples"] = chosen(&page, &[0])["selection"]["samples"].clone();
+    assert_eq!(request(&mut v, "agent.learnNow", changed)["ok"], false);
+    assert_eq!(h.count(), 0);
+}
+#[test]
 fn conversation_summary_rechecks_sources_privacy_and_revocation_before_inference() {
     for revoke in [false, true] {
         let (root, h, mut v) = setup();

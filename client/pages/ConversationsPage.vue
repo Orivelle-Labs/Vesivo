@@ -222,8 +222,21 @@ async function saveDecision() {
 }
 const capture = ref<MessageView>(), title = ref('');
 const summary = ref<{chatId:string;anchorId?:string;at?:number;context:boolean}>();
-const canSummarize = computed(()=>!!chat.value?.selected && !chat.value.paused && chat.value.readMode!=='off'
-  && client.canRunAgent && !client.snapshot?.runtime.paused && !client.snapshot?.runtime.sleeping);
+const summaryBlock = computed(() => {
+  const c = chat.value, state = client.snapshot;
+  if (!state || !client.feishuReady) return '请先核对飞书连接';
+  if (!client.modelReady) return '请先连接总结使用的模型';
+  if (state.runtime.paused || state.runtime.sleeping) return '请先恢复活动';
+  if (c?.paused) return '请先恢复此会话';
+  if (!c?.selected || c.decision !== 'allowed' || c.readMode === 'off' || !c.actions.read_context
+      || !state.readGrants.some(g => g.decision === 'allowed' && g.chatIds.includes(c.chatId)
+        && (g.expiresAtMs === null || g.expiresAtMs > client.now))) return '此会话没有有效的读取授权';
+  const rule = state.agent.policies.find(p => p.chatId === c.chatId);
+  if (rule && !rule.inherited && (rule.revoked || !rule.enabled || !rule.modelConsent || rule.readBlocked))
+    return '此会话已单独停用处理，请先在会话设置中核对';
+  return '';
+});
+const canSummarize = computed(() => !summaryBlock.value);
 function summaryText(m?:MessageView) {
   return m?.text && !m.deleted && !m.bodyDeleted && !m.baseline && m.msgType==='text';
 }
@@ -233,7 +246,7 @@ function summarize(m?:MessageView,event?:MouseEvent) {
   const anchor=m ?? (summaryText(source.value) ? source.value : undefined);
   summary.value={chatId:chat.value.chatId,anchorId:anchor?.messageId,at:anchor?.createTimeMs,context:!!m};
 }
-watch(()=>chat.value?.chatId,()=>{summary.value=undefined;});
+watch([()=>chat.value?.chatId, summaryBlock],()=>{summary.value=undefined;});
 const titleTooLong = computed(() => new TextEncoder().encode(title.value.trim()).length > 240);
 function add(message?:MessageView) {
   if (!message?.text || message.deleted || message.bodyDeleted) return;
@@ -330,7 +343,7 @@ async function saveTask() {
             <small class="ellipsis">{{subtitle}}</small>
           </div>
           <button v-if="chat.selected" class="plain vc-summary-action" :disabled="!canSummarize"
-            :title="canSummarize?'从本机消息生成案例或知识':'请先检查飞书、模型和会话读取权限'" aria-label="总结会话" @click="summarize()"><Icon name="wand"/><span>总结</span></button>
+            :title="summaryBlock || '从本机消息生成案例或知识'" aria-label="总结会话" @click="summarize()"><Icon name="wand"/><span>总结</span></button>
           <button v-if="group && chat.selected" class="plain" @click="configure=chat.chatId">{{focus?.rules.some(r=>r.chatId===chat?.chatId)?'已关注':'关注群'}}</button>
           <button v-if="source?.text && !source.bodyDeleted && !source.deleted && chat.selected" class="plain" :disabled="client.busy || !client.feishuReady" @click="add(source)"><Icon name="addTask"/>加入任务</button>
           <button v-else-if="task?.businessKey.startsWith('inbox:') && task.status!=='unknown' && chat.selected" class="plain" :disabled="client.busy || !client.feishuReady" @click="saveDecision"><Icon name="addTask"/>加入任务</button>

@@ -4,6 +4,22 @@ use super::*;
 
 pub const SUMMARY_PROMPT: &str = include_str!("conversation.txt");
 
+// After replacing global auto-drafting with read-only collection, an inactive
+// inherited row remains for audit. It grants no authority for the new request.
+// A per-chat opt-out is never inherited and must continue to block model use.
+pub fn retired_summary_policy(p: &V, new_grant: &V) -> bool {
+    p["source"] == "owner_gui"
+        && p["inherited"] == true
+        && p["draftOnly"] == true
+        && p["revoked"] == true
+        && p["enabled"] == false
+        && p["readBlocked"] == true
+        && p["modelConsent"] == true
+        && stable_id(&p["readGrantId"])
+        && stable_id(new_grant)
+        && p["readGrantId"] != *new_grant
+}
+
 fn exact(v: &V, fields: &[&str]) -> bool {
     v.as_object()
         .is_some_and(|o| o.len() == fields.len() && fields.iter().all(|k| o.contains_key(*k)))
@@ -67,13 +83,16 @@ pub fn matches_summary_prompt(selection: &V, data: &V) -> bool {
 
 struct Scope {
     stamp: String,
+    since: i64,
+    now: i64,
     chat: V,
     grant: V,
     owner: String,
 }
 impl Scope {
     fn eligible(&self, m: &V) -> bool {
-        usable(m, n(&self.grant["earliestReadSec"]).saturating_mul(1000))
+        usable(m, self.since)
+            && time(m) <= self.now
             && m["msgType"] == "text"
             && nonempty_text(&m["text"], 16_000)
             && message_id(&m["messageId"])
@@ -199,11 +218,15 @@ impl Service {
             .grants()?
             .into_iter()
             .filter(|g| {
-                self.learning_grant(g, chat) && (p.is_null() || p["readGrantId"] == g["grantId"])
+                self.learning_grant(g, chat)
+                    && (p.is_null()
+                        || p["readGrantId"] == g["grantId"]
+                        || retired_summary_policy(&p, &g["grantId"]))
             })
             .max_by_key(|g| n(&g["approvedAtMs"]))
             .ok_or_else(|| Error::new("permission", "未找到此会话的有效读取授权。"))?;
         if !p.is_null()
+            && !retired_summary_policy(&p, &g["grantId"])
             && (!policy_ok(&p, s(&g["grantId"]))
                 || p["source"] != "owner_gui"
                 || p["chatRevision"] != c["permissionRevision"]
@@ -213,6 +236,7 @@ impl Service {
         {
             return fail("permission", "请先核对此会话的模型使用授权。");
         }
+        let since = self.local_read_start_ms(&c, &g)?;
         let stamp = digest(&json!([
             account,
             self.connection["sessionId"],
@@ -221,7 +245,7 @@ impl Service {
             c["permissionRevision"],
             g["grantId"],
             g["revision"],
-            g["earliestReadSec"],
+            since,
             p["policyId"],
             p["version"],
             self.model["fingerprint"],
@@ -229,6 +253,8 @@ impl Service {
         ]));
         Ok(Scope {
             stamp,
+            since,
+            now: self.now(),
             chat: c,
             grant: g,
             owner: s(&self.binding()?["userOpenId"]).to_owned(),

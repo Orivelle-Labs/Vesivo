@@ -811,6 +811,11 @@ impl ManualSummary {
             .find(|p| p["chatId"] == self.current.chat_id)
         {
             None => self.current.confirmation,
+            Some(p)
+                if self.selection.is_some() && vesivo_core::retired_summary_policy(p, grant) =>
+            {
+                self.current.confirmation && p["accountKey"] == self.batch["accountKey"]
+            }
             Some(p) => {
                 p["accountKey"] == self.batch["accountKey"]
                     && p["source"] == "owner_gui"
