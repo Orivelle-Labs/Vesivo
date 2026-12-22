@@ -3,6 +3,8 @@
 //! credentials, hints and unrelated personal information are not forwarded.
 use super::*;
 mod rich;
+#[cfg(test)]
+mod web_trial;
 fn scope(v: &V) -> bool {
     let t = s(v);
     (1..=120).contains(&t.len())
