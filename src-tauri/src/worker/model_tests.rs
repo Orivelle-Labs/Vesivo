@@ -287,9 +287,28 @@ impl Harness {
 }
 #[test]
 fn conversation_summary_binds_one_use_to_exact_selection_even_with_learning_off() {
-    for active in [false, true] {
+    for (active, read_only_again) in [(false, false), (true, false), (true, true)] {
         let mut h = Harness::new();
         h.prepare(active);
+        let selected = if read_only_again {
+            let old = h.core.snapshot().unwrap()["readGrants"][0]["grantId"].clone();
+            h.send("agent.configure", json!({"enabled":false}));
+            h.send("reading.revoke", json!({"grantId":old}));
+            let snapshot = h.send(
+                "reading.inbox",
+                json!({"confirm":true,"drafts":false,"modelFingerprint":null}),
+            );
+            let grant = &snapshot["readGrants"][0]["grantId"];
+            h.host.now.fetch_add(31000, Ordering::SeqCst);
+            h.host.messages.lock().unwrap().push(
+                json!({"messageId":"om_new","chatId":CHAT,"msgType":"text","text":"仅用于合成学习测试",
+                "sender":{"type":"user","id":OWNER},"createTimeMs":h.host.now()-100}));
+            h.send("reading.run", json!({"grantId":grant,"chatId":CHAT}));
+            h.core.tick().unwrap();
+            "om_new"
+        } else {
+            "om_test"
+        };
         h.send(
             "agent.learning",
             json!({"enabled":false,"hour":22,"weekDay":0,"modelFingerprint":null}),
@@ -299,6 +318,8 @@ fn conversation_summary_binds_one_use_to_exact_selection_even_with_learning_off(
             json!({"chatId":CHAT,"summary":{"mode":"topic"}}),
         );
         let m = &page["messages"][0];
+        assert_eq!(page["total"], 1);
+        assert_eq!(m["messageId"], selected);
         let params = json!({"modelFingerprint":page["modelFingerprint"],"selection":{"id":"local-selection","chatId":CHAT,"scope":page["scope"],"grantId":page["grantId"],"category":"knowledge","samples":[{"id":m["messageId"],"hash":m["hash"]}]}});
         let mut bad = params.clone();
         bad["selection"]["extra"] = json!("unreviewed");
@@ -321,7 +342,7 @@ fn conversation_summary_binds_one_use_to_exact_selection_even_with_learning_off(
             "memory.list",
             json!({"section":"proposal","memoryId":cfg["conversation"]["memoryId"]}),
         );
-        assert_eq!(note["source"]["messageIds"], json!(["om_test"]));
+        assert_eq!(note["source"]["messageIds"], json!([selected]));
         assert_eq!(note["allowedChatIds"], json!([CHAT]));
     }
 }

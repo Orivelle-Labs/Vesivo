@@ -850,6 +850,17 @@ try {
   await dialog.getByLabel('开始时间').waitFor();
   await dialog.getByRole('button',{name:'取消',exact:true}).click();
   await dialog.waitFor({state:'hidden'});
+  // A per-chat opt-out must also take effect while previewing a selection.
+  await click('总结会话');
+  await dialog.getByText('已选 3 条').waitFor();
+  const restricted=structuredClone(nativeView(service.snapshot()));
+  Object.assign(restricted.agent.policies.find(p=>p.chatId==='oc_group'),{enabled:false,revoked:true,inherited:false});
+  await page.evaluate(s=>globalThis.pushState(s),restricted);
+  await dialog.waitFor({state:'hidden'});
+  assert.ok(await button('总结会话').isDisabled());
+  assert.match(await button('总结会话').getAttribute('title'),/已单独停用处理/);
+  assert.equal(recap,undefined);
+  await page.evaluate(s=>globalThis.pushState(s),nativeView(service.snapshot()));
   await page.locator('.history .bubble').filter({hasText:'能帮我看一下文档吗？'}).last().click({button:'right'});
   assert.equal(await button('前后消息').getAttribute('aria-pressed'),'true');
   await dialog.getByRole('button',{name:/知识规则/}).click();
