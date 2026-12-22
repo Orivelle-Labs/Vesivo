@@ -105,6 +105,45 @@
 #vesivo-ui .vc .tag {background:var(--soft);color:var(--secondary);border-radius:5px;font-size:11px;line-height:19px;padding:0 6px;flex-shrink:0;font-weight:500}
 #vesivo-ui .vc .detail-title .plain {font-weight:450}
 #vesivo-ui .vc .detail-title .separator {border-left:1px solid var(--line);height:17px}
+#vesivo-ui .vc .detail-title .vc-summary-action {color:var(--blue)}
+#vesivo-ui .vc-thread {container:thread/inline-size}
+@container thread (width < 570px) {
+  #vesivo-ui .vc .detail-title .vc-summary-action span {display:none}
+  #vesivo-ui .vc .detail-title {gap:6px}
+}
+
+/* Owner-selected conversation summary, kept outside the scrolling thread. */
+#vesivo-ui .vs-dialog:has(.summary-panel) {width:min(600px,calc(100% - 32px));padding:23px 26px}
+#vesivo-ui .summary-panel {display:grid;gap:14px;margin-top:18px;font-size:13px}
+#vesivo-ui .summary-panel .summary-types {display:grid;grid-template-columns:1fr 1fr;gap:10px}
+#vesivo-ui .summary-types button {display:flex;align-items:center;text-align:left;gap:12px;padding:13px 15px;background:var(--paper);border-radius:11px;border:1px solid var(--line);font-size:14px;font-weight:550}
+#vesivo-ui .summary-types button[aria-pressed=true] {background:var(--vs-blue-tint);border-color:color-mix(in srgb,var(--blue) 48%,transparent);color:var(--strong)}
+#vesivo-ui .summary-types .ic {width:21px;height:21px}
+#vesivo-ui .summary-panel small {display:block;font-weight:400;color:var(--secondary);font-size:11.5px;line-height:1.7}
+#vesivo-ui .summary-panel :is(.summary-tools,.summary-dates,.summary-caption,footer) {display:flex;gap:8px;align-items:center}
+#vesivo-ui .summary-panel .summary-tools button {padding:5px 9px;color:var(--secondary);font-size:12.5px;border-radius:7px}
+#vesivo-ui .summary-panel .summary-tools button:hover {background:var(--soft)}
+#vesivo-ui .summary-panel .summary-tools button[aria-pressed=true] {color:var(--strong);background:var(--tint);font-weight:550}
+#vesivo-ui .summary-panel .push {margin-left:auto}
+#vesivo-ui .summary-panel .summary-dates input {min-width:0;flex:1;font-size:12px}
+#vesivo-ui .summary-panel .summary-rows {max-height:clamp(128px,31dvh,310px);overflow:auto;border:1px solid var(--line);border-radius:11px;overscroll-behavior:contain;user-select:text}
+#vesivo-ui .summary-rows :is(label,div) {display:flex;gap:11px;align-items:flex-start;padding:10px 14px 12px;line-height:1.7;border-bottom:1px solid var(--line)}
+#vesivo-ui .summary-rows label {cursor:pointer}
+#vesivo-ui .summary-rows label:hover {background:var(--vs-canvas)}
+#vesivo-ui .summary-rows :is(label,div):last-child {border-bottom:0}
+#vesivo-ui .summary-rows span {white-space:pre-wrap;overflow-wrap:anywhere;min-width:0}
+#vesivo-ui .summary-rows small {margin-bottom:2px}
+#vesivo-ui .summary-rows b {margin-left:6px;font-weight:500;color:var(--blue)}
+#vesivo-ui .summary-panel p {font-size:12px;line-height:1.65}
+#vesivo-ui .summary-panel .warning {color:var(--vs-amber)}
+#vesivo-ui .summary-panel .summary-caption {font-size:14px;font-weight:550;justify-content:space-between}
+#vesivo-ui .summary-panel textarea {min-height:180px;height:28dvh;padding:14px 16px;resize:vertical;font-size:14px;line-height:1.85}
+#vesivo-ui .summary-panel summary {color:var(--blue)}
+#vesivo-ui .summary-panel details[open] summary {margin-bottom:8px}
+#vesivo-ui .summary-panel .summary-wait {display:grid;justify-items:center;gap:10px;padding:38px 0}
+#vesivo-ui .summary-wait .ic {color:var(--blue);width:30px;height:30px}
+#vesivo-ui .summary-panel footer {border-top:1px solid var(--line);padding-top:16px;color:var(--secondary)}
+#vesivo-ui .summary-panel footer button {width:auto;height:35px;font-size:13px;padding-inline:14px;border-radius:8px}
 
 #vesivo-ui .vc .history {flex:1;padding:0 var(--g) 20px;display:flex;flex-direction:column;gap:22px}
 #vesivo-ui .vc .date {text-align:center;font-size:12px;color:var(--muted);font-weight:400;display:flex;align-items:center;justify-content:center;gap:12px;margin-top:23px}

@@ -24,7 +24,12 @@ impl Service {
         let account = self.active_key()?;
         match m {
             "agent.learnNow" => {
-                fields(p, &["modelFingerprint"], &["confirmation"])?;
+                if let Some(selection) = p.get("selection") {
+                    fields(p, &["modelFingerprint", "selection"], &[])?;
+                    valid(valid_summary_selection(selection), "总结选择无效。")?;
+                } else {
+                    fields(p, &["modelFingerprint"], &["confirmation"])?;
+                }
                 self.agent_owner()?;
                 allow(
                     !self.paused
@@ -42,24 +47,29 @@ impl Service {
                     "conflict",
                     "正在总结。",
                 )?;
-                let mut plan = self.learning_plan(true)?;
-                let binding = crate::learning::plan_binding(&plan)
-                    .ok_or_else(|| Error::new("permission", "暂无获准总结的记录。"))?;
-                let confirmation = plan
-                    .iter()
-                    .any(|b| b.get("confirmation").is_some())
-                    .then(|| json!(binding));
-                check(
-                    p.get("confirmation") == confirmation.as_ref()
-                        && self
-                            .agent
-                            .manual_preview
-                            .borrow()
-                            .as_ref()
-                            .is_none_or(|preview| binding == preview.binding),
-                    "conflict",
-                    "请重新核对本次学习范围。",
-                )?;
+                let mut plan = if let Some(selection) = p.get("selection") {
+                    vec![self.conversation_batch(selection)?]
+                } else {
+                    let plan = self.learning_plan(true)?;
+                    let binding = crate::learning::plan_binding(&plan)
+                        .ok_or_else(|| Error::new("permission", "暂无获准总结的记录。"))?;
+                    let confirmation = plan
+                        .iter()
+                        .any(|b| b.get("confirmation").is_some())
+                        .then(|| json!(binding));
+                    check(
+                        p.get("confirmation") == confirmation.as_ref()
+                            && self
+                                .agent
+                                .manual_preview
+                                .borrow()
+                                .as_ref()
+                                .is_none_or(|preview| binding == preview.binding),
+                        "conflict",
+                        "请重新核对本次学习范围。",
+                    )?;
+                    plan
+                };
                 let mut processed = 0;
                 for batch in &mut plan {
                     batch["learning"]["processed"] = json!(processed);
@@ -335,6 +345,23 @@ impl Service {
                 return Ok(V::Null);
             }
             "tasks.inbox" => self.agent_tx(|| self.inbox_action(p))?,
+            "memory.list" if p["section"] == "proposal" => {
+                fields(p, &["section", "memoryId"], &[])?;
+                valid(stable_id(&p["memoryId"]), "记忆建议标识无效。")?;
+                self.local_owner()?;
+                let raw:Option<String>=self.db.query_row("SELECT memory_json FROM agent_memory_proposals WHERE account_key=? AND memory_id=?",params![account,s(&p["memoryId"])],|r| r.get(0)).optional()?;
+                let note = raw.as_deref().map(parse).transpose()?.unwrap_or_default();
+                return Ok(
+                    if yes(&note["pending"])
+                        && !yes(&note["disabled"])
+                        && note["accountKey"] == account
+                    {
+                        merged(note, &json!({"version":*self.proposal_version.borrow()}))
+                    } else {
+                        json!({})
+                    },
+                );
+            }
             "memory.list" if p["section"] == "source" => {
                 fields(p, &["section", "memoryId"], &[])?;
                 valid(stable_id(&p["memoryId"]), "记忆来源参数无效。")?;

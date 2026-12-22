@@ -189,8 +189,46 @@ try {
   const summaryTime = reviewTime + (6*60+18)*60000;
   const sourceReads = [];
   const slowSource = deferred(), sourceReturned = deferred();
+  let recap, recapSaved;
+  const transcript = ['先核对文档的适用范围。','中午一起吃饭吗？','能帮我看一下文档吗？'].map((text,i)=>({
+    text,messageId:['om_scope','om_unrelated','om_auto'][i],senderName:['周航','林悦','周航'][i],
+    createTimeMs:reviewTime+60_000*i,bytes:120,hash:String(i).repeat(64)
+  }));
   await page.exposeFunction('callService', async request => {
     commands.push(request.method);
+    // Synthetic display only. The native pipe tests bind the actual selected
+    // texts, check the single-use model call, and persist the proposal.
+    const local=data=>({requestId:request.requestId,ok:true,revision:service.revision,data});
+    if(request.method==='data.messages' && request.params.summary){
+      assert.equal(request.params.chatId,'oc_group');
+      assert.equal(request.expectedRevision,undefined);
+      return local({chatId:'oc_group',modelFingerprint:fixtureModel.fingerprint,scope:'d'.repeat(64),
+        grantId:service.globalRead().grantId,messages:transcript,total:3,maxBytes:18500});
+    }
+    if(request.method==='agent.learnNow' && request.params.selection){
+      const p=request.params.selection;
+      assert.equal(p.category,'knowledge');
+      assert.equal(p.chatId,'oc_group');
+      assert.equal(request.params.modelFingerprint,fixtureModel.fingerprint);
+      assert.deepEqual(p.samples,[0,2].map(i=>({id:transcript[i].messageId,hash:transcript[i].hash})));
+      assert.ok(!JSON.stringify(p).includes('文档'));
+      assert.equal(recap,undefined);
+      recap={memoryId:'tmp-summary',category:p.category,pending:true,text:'分享文档前核对适用范围。',chatId:p.chatId,
+        source:{type:'conversation_summary',messageIds:p.samples.map(r=>r.id)}};
+      service.bump();
+      const view=nativeView(service.snapshot());
+      view.agent.learning={...view.agent.learning,running:false,conversation:{id:p.id,chatId:p.chatId,status:'completed',memoryId:recap.memoryId}};
+      return local(view);
+    }
+    if(request.method==='memory.list' && request.params.section==='proposal'){
+      assert.equal(request.params.memoryId,recap.memoryId);
+      return local(recap);
+    }
+    if(request.method==='memory.manage' && request.params.memoryId==='tmp-summary'){
+      recapSaved=request.params;
+      service.bump();
+      return local(nativeView(service.snapshot()));
+    }
     // The historical JS service predates the native, read-only source view.
     // Rust tests cover resolution from real sample / operation records.
     if (request.method==='memory.list' && request.params.section==='source') {
@@ -806,6 +844,30 @@ try {
   await page.evaluate(s=>globalThis.pushState(s),nativeView(service.snapshot()));
   assert.equal(await inline.inputValue(),'请把链接发来。');
   await page.screenshot({path:join(work,'inbox.png')});
+  await click('总结会话');
+  await dialog.getByText('已选 3 条').waitFor();
+  await click('自选时间');
+  await dialog.getByLabel('开始时间').waitFor();
+  await dialog.getByRole('button',{name:'取消',exact:true}).click();
+  await dialog.waitFor({state:'hidden'});
+  await page.locator('.history .bubble').filter({hasText:'能帮我看一下文档吗？'}).last().click({button:'right'});
+  assert.equal(await button('前后消息').getAttribute('aria-pressed'),'true');
+  await dialog.getByRole('button',{name:/知识规则/}).click();
+  await dialog.getByRole('checkbox').nth(1).uncheck();
+  await dialog.getByText('已选 2 条').waitFor();
+  await screenshot('conversation-summary');
+  await click('生成总结');
+  const editRecap=dialog.getByRole('textbox',{name:'记忆内容'});
+  assert.equal(await editRecap.inputValue(),'分享文档前核对适用范围。');
+  await editRecap.fill('分享文档前先核对适用范围和接收方。');
+  await dialog.getByText('查看选中的 2 条原文').click();
+  assert.doesNotMatch(await dialog.innerText(),/中午一起吃饭/);
+  await screenshot('conversation-summary-review');
+  await click('确认写入');
+  await dialog.waitFor({state:'hidden'});
+  assert.deepEqual(recapSaved,{memoryId:'tmp-summary',action:'confirm',category:'knowledge',text:'分享文档前先核对适用范围和接收方。',scope:'chat',allowedChatIds:['oc_group']});
+  assert.equal(await inline.inputValue(),'请把链接发来。');
+  assert.equal(modelRequests.length,6);assert.equal(sends.length,1);
   await chat('产品讨论群').focus();await page.keyboard.press('Enter');
   assert.ok(await inline.evaluate(el=>el===document.activeElement));
   await page.keyboard.press('Enter');assert.equal(sends.length,1);

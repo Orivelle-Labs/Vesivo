@@ -651,7 +651,8 @@ struct ManualSummary {
     session: String,
     alias: String,
     model: String,
-    generation: String,
+    generation: Value,
+    selection: Option<Value>,
     current: PlannedBatch,
     pending: VecDeque<PlannedBatch>,
     expires: Instant,
@@ -691,7 +692,25 @@ fn explicit_grant(s: &Value, grant: &Value, chat: &str, now: u64) -> bool {
 impl ManualSummary {
     fn request(r: &ProductRequest, s: &Value) -> Option<Self> {
         let learning = &s["agent"]["learning"];
-        let plan = learning["manualPlan"].as_array()?;
+        if r.method != "agent.learnNow"
+            || crate::protocol::validate_request(r).is_err()
+            || learning["running"] != false
+        {
+            return None;
+        }
+        let selection = r.params.get("selection");
+        // A conversation click never inherits the automatic learning queue.
+        // Its receipt covers one chat, ordered identifiers and payload hashes.
+        let selected;
+        let plan = if let Some(v) = selection {
+            selected = vec![
+                json!({"chatId":v["chatId"],"grantId":v["grantId"],"count":v["samples"].as_array()?.len(),
+                "samplesSha256":vesivo_core::digest(&v["samples"]),"binding":vesivo_core::digest(v),"confirmation":true}),
+            ];
+            &selected
+        } else {
+            learning["manualPlan"].as_array()?
+        };
         let mut pending = VecDeque::new();
         let mut total = 0usize;
         let mut needs_confirmation = false;
@@ -713,18 +732,20 @@ impl ManualSummary {
             total = total.checked_add(item.count)?;
             pending.push_back(item);
         }
-        let binding = vesivo_core::learning_plan_binding(plan)?;
-        let confirmation = needs_confirmation.then(|| json!(binding));
         let revision = s["revision"].as_u64()?;
-        let since = learning["manualSinceRevision"].as_u64().unwrap_or(revision);
-        if r.method != "agent.learnNow"
-            || crate::protocol::validate_request(r).is_err()
-            || !(since..=revision).contains(&r.expected_revision?)
-            || learning["manualCount"].as_u64()? != total as u64
-            || learning.get("confirmation") != confirmation.as_ref()
-            || learning["running"] != false
-            || learning.get("confirmation") != r.params.get("confirmation")
-        {
+        if selection.is_none() {
+            let binding = vesivo_core::learning_plan_binding(plan)?;
+            let confirmation = needs_confirmation.then(|| json!(binding));
+            let since = learning["manualSinceRevision"].as_u64().unwrap_or(revision);
+            if !(since..=revision).contains(&r.expected_revision?)
+                || !learning["generation"].is_string()
+                || learning["manualCount"].as_u64()? != total as u64
+                || learning.get("confirmation") != confirmation.as_ref()
+                || learning.get("confirmation") != r.params.get("confirmation")
+            {
+                return None;
+            }
+        } else if r.expected_revision? > revision {
             return None;
         }
         let ticket = Self {
@@ -733,7 +754,8 @@ impl ManualSummary {
             session: s["connection"]["sessionId"].as_str()?.to_owned(),
             alias: s["connection"]["accountAlias"].as_str()?.to_owned(),
             model: r.params["modelFingerprint"].as_str()?.to_owned(),
-            generation: learning["generation"].as_str()?.to_owned(),
+            generation: learning["generation"].clone(),
+            selection: selection.cloned(),
             current: pending.pop_front()?,
             pending,
             delivered: false,
@@ -754,9 +776,9 @@ impl ManualSummary {
             || s["connection"]["sessionId"] != self.session
             || s["runtime"]["paused"] != false
             || s["runtime"]["sleeping"] != false
-            || learning["enabled"] != true
+            || self.selection.is_none()
+                && (learning["enabled"] != true || learning["modelFingerprint"] != self.model)
             || learning["generation"] != self.generation
-            || learning["modelFingerprint"] != self.model
             || s["agent"]["modelFingerprint"] != self.model
             || !s["chats"].as_array().is_some_and(|cs| {
                 cs.iter().any(|c| {
@@ -849,6 +871,7 @@ impl ManualSummary {
             && t["chatId"] == self.current.chat_id
             && t["bodyDeleted"] != true
             && info["manual"] == true
+            && info.get("selection") == self.selection.as_ref()
             && info["generation"] == self.generation
             && info["modelFingerprint"] == self.model
             && info["grantId"] == self.batch["grantId"]
@@ -900,12 +923,19 @@ impl ManualSummary {
             || r.messages[0].role != "system"
             || r.messages[1].role != "user"
             || r.messages[0].content.as_deref()
-                != Some(include_str!("../../crates/vesivo-core/src/learning.txt"))
+                != Some(if self.selection.is_some() {
+                    vesivo_core::SUMMARY_PROMPT
+                } else {
+                    include_str!("../../crates/vesivo-core/src/learning.txt")
+                })
             || !r.messages[1]
                 .content
                 .as_deref()
                 .and_then(|data| serde_json::from_str::<Value>(data).ok())
                 .is_some_and(|data| {
+                    if let Some(selection) = &self.selection {
+                        return vesivo_core::matches_summary_prompt(selection, &data);
+                    }
                     let rows = if data.is_array() {
                         &data
                     } else {

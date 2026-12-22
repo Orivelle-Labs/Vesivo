@@ -4,6 +4,7 @@ import type { MessageView, MethodMap } from '../../shared/ipc';
 import FocusDialog from '../components/FocusDialog.vue';
 import FocusFeed from '../components/FocusFeed.vue';
 import ConversationReview from '../components/ConversationReview.vue';
+import ConversationSummary from '../components/ConversationSummary.vue';
 import ApprovalCard from '../components/ApprovalCard.vue';
 import ConversationAvatar from '../components/ConversationAvatar.vue';
 import Icon from '../components/Icon.vue';
@@ -220,6 +221,19 @@ async function saveDecision() {
     client.notify('已加入任务。');
 }
 const capture = ref<MessageView>(), title = ref('');
+const summary = ref<{chatId:string;anchorId?:string;at?:number;context:boolean}>();
+const canSummarize = computed(()=>!!chat.value?.selected && !chat.value.paused && chat.value.readMode!=='off'
+  && client.canRunAgent && !client.snapshot?.runtime.paused && !client.snapshot?.runtime.sleeping);
+function summaryText(m?:MessageView) {
+  return m?.text && !m.deleted && !m.bodyDeleted && !m.baseline && m.msgType==='text';
+}
+function summarize(m?:MessageView,event?:MouseEvent) {
+  if(!canSummarize.value || !chat.value || (m && !summaryText(m)) || event && window.getSelection()?.toString())return;
+  event?.preventDefault();
+  const anchor=m ?? (summaryText(source.value) ? source.value : undefined);
+  summary.value={chatId:chat.value.chatId,anchorId:anchor?.messageId,at:anchor?.createTimeMs,context:!!m};
+}
+watch(()=>chat.value?.chatId,()=>{summary.value=undefined;});
 const titleTooLong = computed(() => new TextEncoder().encode(title.value.trim()).length > 240);
 function add(message?:MessageView) {
   if (!message?.text || message.deleted || message.bodyDeleted) return;
@@ -315,6 +329,8 @@ async function saveTask() {
             <div class="name" data-tauri-drag-region><h2 class="ellipsis">{{chat.name}}</h2><span class="tag">{{ group?'群聊':'私聊' }}</span></div>
             <small class="ellipsis">{{subtitle}}</small>
           </div>
+          <button v-if="chat.selected" class="plain vc-summary-action" :disabled="!canSummarize"
+            :title="canSummarize?'从本机消息生成案例或知识':'请先检查飞书、模型和会话读取权限'" aria-label="总结会话" @click="summarize()"><Icon name="wand"/><span>总结</span></button>
           <button v-if="group && chat.selected" class="plain" @click="configure=chat.chatId">{{focus?.rules.some(r=>r.chatId===chat?.chatId)?'已关注':'关注群'}}</button>
           <button v-if="source?.text && !source.bodyDeleted && !source.deleted && chat.selected" class="plain" :disabled="client.busy || !client.feishuReady" @click="add(source)"><Icon name="addTask"/>加入任务</button>
           <button v-else-if="task?.businessKey.startsWith('inbox:') && task.status!=='unknown' && chat.selected" class="plain" :disabled="client.busy || !client.feishuReady" @click="saveDecision"><Icon name="addTask"/>加入任务</button>
@@ -332,13 +348,14 @@ async function saveTask() {
           <template v-for="(m,index) of history" :key="m.messageId">
             <div v-if="!index || day(m.createTimeMs)!==day(history[index-1].createTimeMs)" class="date">{{day(m.createTimeMs)}}</div>
             <div v-if="m.messageId===target && (reviewing || records.length)" class="unread"><i class="quote"></i>{{reviewing?'待处理消息':'本次处理的消息'}}<i class="quote"></i></div>
-            <article class="msg" :class="{mine:outgoing(m),current:m.messageId===target}">
+            <article class="msg" :class="{mine:outgoing(m),current:m.messageId===target}" @contextmenu="summarize(m,$event)">
               <ConversationAvatar :seed="outgoing(m)?'owner':group?sender(m,chat):chat.chatId" :size="35"/>
               <div class="content">
                 <div class="sender">
                   <span class="ellipsis" :title="m.source==='self_unattributed'?'本人消息':m.source==='agent_echo'?'代理发送 · 已核对':''">{{sender(m,chat)}}</span>
                   <time class="time">{{timeLabel(m.createTimeMs)}}</time>
                   <span v-if="m.baseline" class="tag">历史消息</span>
+                  <button v-if="canSummarize && summaryText(m)" class="vc-bookmark" title="总结这条消息和上下文" aria-label="从此消息总结" @click="summarize(m)"><Icon name="wand"/></button>
                   <button v-if="m.text && !m.bodyDeleted && !m.deleted && chat.selected" class="vc-bookmark" title="加入任务" aria-label="从此消息加入任务" :disabled="client.busy || !client.feishuReady" @click="add(m)"><Icon name="addTask"/></button>
                 </div>
                 <div class="bubble"><MessageText :text="messageBody(m)" :mentioned-me="m.mentionedMe && !m.deleted && !m.bodyDeleted"/></div>
@@ -407,6 +424,7 @@ async function saveTask() {
     </div>
   </Modal>
   <FocusDialog v-if="configure!==undefined" :chat-id="configure" @close="configure=undefined" @saved="focusGroup=$event"/>
+  <ConversationSummary v-if="summary && chat && chat.chatId===summary.chatId" :chat="chat" :anchor-id="summary.anchorId" :at="summary.at" :context="summary.context" @close="summary=undefined"/>
   <Modal :open="!!capture" title="加入任务" @update:open="capture=undefined">
     <form @submit.prevent="saveTask">
       <p class="vs-field-help">{{ chat?.name }}</p>

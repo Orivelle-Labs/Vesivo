@@ -20,6 +20,154 @@ fn sample_texts(v: &mut Service) -> Vec<V> {
         .map(|m| m["text"].clone())
         .collect()
 }
+fn chosen(preview: &V, indices: &[usize]) -> V {
+    let samples: Vec<_> = indices
+        .iter()
+        .map(|i| {
+            let m = &preview["messages"][*i];
+            json!({"id":m["messageId"],"hash":m["hash"]})
+        })
+        .collect();
+    json!({"modelFingerprint":preview["modelFingerprint"],"selection":{"id":"selected-turn","chatId":preview["chatId"],"grantId":preview["grantId"],"scope":preview["scope"],"category":"experience","samples":samples}})
+}
+#[test]
+fn conversation_summary_is_scoped_editable_and_leaves_other_work_untouched() {
+    let (_root, h, mut v) = setup();
+    h.push(answer("待审核的回复"));
+    h.feed(&mut v, incoming(PERSON, "om_pending", "能处理一下吗？"));
+    let original = approval(&v);
+    let direct = call(
+        &mut v,
+        "data.messages",
+        json!({"chatId":PERSON,"summary":{"mode":"topic"}}),
+    );
+    assert_eq!(direct["total"], 1);
+    h.feed(&mut v, incoming(GROUP, "om_one", "重启后任务队列卡住"));
+    let start = h.now();
+    h.feed(&mut v, incoming(GROUP, "om_private", "跳过的无关消息"));
+    h.feed(&mut v, incoming(GROUP, "om_two", "修复了重复锁，已恢复。"));
+    let range = call(
+        &mut v,
+        "data.messages",
+        json!({"chatId":GROUP,"summary":{"mode":"range","fromMs":start,"toMs":h.now()}}),
+    );
+    assert_eq!(range["total"], 2);
+    let page = call(
+        &mut v,
+        "data.messages",
+        json!({"chatId":GROUP,"summary":{"mode":"context","anchorId":"om_one"}}),
+    );
+    assert_eq!(page["total"], 3);
+    let choice = chosen(&page, &[0, 2]);
+    h.feed(&mut v, incoming(GROUP, "om_late", "后来才到的消息"));
+    h.push(answer(
+        &json!({"problem":"任务卡住","cause":"重复锁","action":"修复锁","result":"恢复"})
+            .to_string(),
+    ));
+    call(&mut v, "agent.learnNow", choice);
+    v.agent_tick().unwrap();
+    assert_eq!(h.count(), 2);
+    let query = h.requests.lock().unwrap().last().unwrap()["messages"][1]["content"].clone();
+    assert!(s(&query).contains("卡住") && s(&query).contains("重复锁"));
+    for forbidden in [
+        PEER,
+        PERSON,
+        GROUP,
+        "om_one",
+        "无关消息",
+        "后来才到",
+        "能处理",
+        "待审核",
+    ] {
+        assert!(!s(&query).contains(forbidden));
+    }
+    let snapshot = v.snapshot().unwrap();
+    let cfg = &snapshot["agent"]["learning"];
+    assert_eq!(cfg["conversation"]["status"], "completed", "{cfg}");
+    assert_eq!(cfg["enabled"], false);
+    assert_eq!(cfg["ready"], 0);
+    assert_eq!(snapshot["data"]["memoryCount"], 0);
+    let id = &cfg["conversation"]["memoryId"];
+    let proposal = call(
+        &mut v,
+        "memory.list",
+        json!({"section":"proposal","memoryId":id}),
+    );
+    assert_eq!(proposal["category"], "experience");
+    assert_eq!(
+        proposal["source"]["messageIds"],
+        json!(["om_one", "om_two"])
+    );
+    assert_eq!(proposal["allowedChatIds"], json!([GROUP]));
+    let source = call(
+        &mut v,
+        "memory.list",
+        json!({"section":"source","memoryId":id}),
+    );
+    assert_eq!(items(&source["messages"]).len(), 2, "{source}");
+    let saved = call(
+        &mut v,
+        "memory.manage",
+        json!({"action":"confirm","memoryId":id,"text":"队列卡住时先核对重复锁","category":"experience","scope":"chat","allowedChatIds":[GROUP]}),
+    );
+    assert_eq!(
+        saved["agent"]["memories"][0]["text"],
+        "队列卡住时先核对重复锁"
+    );
+    assert_eq!(
+        saved["agent"]["memories"][0]["allowedChatIds"],
+        json!([GROUP])
+    );
+    assert_eq!(approval(&v)["approvalId"], original["approvalId"]);
+    assert_eq!(h.writes(), 0);
+}
+#[test]
+fn conversation_summary_rechecks_sources_privacy_and_revocation_before_inference() {
+    for revoke in [false, true] {
+        let (root, h, mut v) = setup();
+        h.feed(&mut v, incoming(GROUP, "om_letter", "要总结的内容"));
+        let mut image = incoming(GROUP, "om_picture", "[图片]");
+        image["msgType"] = json!("image");
+        h.feed(&mut v, image);
+        let page = call(
+            &mut v,
+            "data.messages",
+            json!({"chatId":GROUP,"summary":{"mode":"topic"}}),
+        );
+        assert_eq!(page["total"], 1);
+        let valid = chosen(&page, &[0]);
+        for key in ["chatId", "category", "grantId", "scope"] {
+            let mut bad = valid.clone();
+            bad["selection"][key] = match key {
+                "chatId" => json!(PERSON),
+                "scope" => json!(fp()),
+                _ => json!("style"),
+            };
+            assert_eq!(request(&mut v, "agent.learnNow", bad)["ok"], false);
+        }
+        for bad in [
+            chosen(&page, &[]),
+            chosen(&page, &[0, 0]),
+            merged(valid.clone(), &json!({"confirmation":fp()})),
+        ] {
+            assert_eq!(request(&mut v, "agent.learnNow", bad)["ok"], false);
+        }
+        let mut changed = valid.clone();
+        changed["selection"]["samples"][0]["hash"] = json!(fp());
+        assert_eq!(request(&mut v, "agent.learnNow", changed)["ok"], false);
+        call(&mut v, "agent.learnNow", valid);
+        if revoke {
+            call(&mut v, "reading.revoke", json!({"grantId":page["grantId"]}));
+        } else {
+            let db = message_db(&root, &v);
+            assert_eq!(db.execute("UPDATE messages SET message_json=json_set(message_json,'$.deleted',json('true')) WHERE message_id='om_letter'",[]).unwrap(),1);
+        }
+        let _ = v.agent_tick();
+        assert_eq!(h.count(), 0);
+        assert_eq!(v.snapshot().unwrap()["data"]["proposalCount"], 0);
+        assert_eq!(h.writes(), 0);
+    }
+}
 fn next(v: &mut Service, h: &Mock, body: &str) {
     h.push(answer(body));
     call(v, "agent.learnNow", json!({"modelFingerprint":fp()}));

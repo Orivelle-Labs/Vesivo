@@ -18,6 +18,7 @@ struct SentReply {
 #[derive(Default)]
 struct Conversation {
     ids: Vec<V>,
+    selected: bool,
     sent: Option<SentReply>,
     // For an edited reply only the approved incoming turn belongs in the quote.
     incoming: Option<String>,
@@ -92,6 +93,7 @@ impl Service {
             Origin::Review(review) => self.review_conversation(account, chat, src, &review)?,
             Origin::Messages(_) => Some(Conversation {
                 ids: items(&src["messageIds"]).to_vec(),
+                selected: src["type"] == "conversation_summary",
                 ..Default::default()
             }),
         };
@@ -125,6 +127,16 @@ impl Service {
                     && task["status"] == "completed"
                     && review["modelFingerprint"] == self.model["fingerprint"])
                     .then(|| Origin::Review(review.clone()))
+            }
+            "conversation_summary" => {
+                let t = self.agent_task(s(&src["taskId"]))?;
+                (t["accountKey"] == account
+                    && t["chatId"] == chat
+                    && t["status"] == "completed"
+                    && !yes(&t["bodyDeleted"])
+                    && t["learning"]["selection"].is_object()
+                    && t["source"]["messageIds"] == src["messageIds"])
+                    .then(|| Origin::Messages(json!({"readGrantId":t["learning"]["grantId"]})))
             }
             "message" => Some(Origin::Messages(self.policy(account, chat)?)),
             _ => None,
@@ -275,6 +287,10 @@ impl Service {
                     chat["name"].as_str().unwrap_or("对方")
                 };
                 (sender, s(&m["text"]))
+            } else if conversation.selected && m["source"] == "agent_echo" {
+                ("代理代发", s(&m["text"]))
+            } else if conversation.selected && m["source"] == "self_unattributed" {
+                ("我", s(&m["text"]))
             } else if conversation.sent.is_none() && manual_message(m, owner) {
                 ("我", body(&m["text"]))
             } else {
@@ -287,7 +303,13 @@ impl Service {
             // A send receipt proves the text, not the platform timestamp.
             lines.push(line("我", &reply.text, &V::Null));
         }
-        lines.drain(..lines.len().saturating_sub(2));
+        lines.drain(
+            ..lines.len().saturating_sub(if conversation.selected {
+                LEARNING_BATCH_LIMIT
+            } else {
+                2
+            }),
+        );
         if !lines.is_empty() {
             view["messages"] = V::Array(lines);
             view["reason"] = V::Null;
