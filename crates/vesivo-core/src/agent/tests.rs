@@ -223,6 +223,15 @@ impl Mock {
 fn setup() -> (Dir, Arc<Mock>, Service) {
     setup_with_second_group(false)
 }
+fn message_db(dir: &Dir, v: &Service) -> Connection {
+    let path = dir
+        .0
+        .join("accounts")
+        .join(v.active_key().unwrap())
+        .join("messages.sqlite");
+    assert!(path.is_file());
+    Connection::open(path).unwrap()
+}
 fn setup_with_second_group(second_group: bool) -> (Dir, Arc<Mock>, Service) {
     let host = Arc::new(Mock {
         second_group,
@@ -894,6 +903,15 @@ fn edited_reply_requires_verified_receipt_before_private_review_and_memory_confi
         );
         assert_eq!(page["total"], 2);
         let notes = &page["memories"];
+        let query = json!({"section":"source","memoryId":notes[0]["memoryId"]});
+        let revision = v.revision().unwrap();
+        let source = call(&mut v, "memory.list", query.clone());
+        assert_eq!(v.revision().unwrap(), revision);
+        assert_eq!(h.count(), 2);
+        assert_eq!(source["messages"][0]["text"], "何时？");
+        assert_eq!(source["messages"][1]["text"], "先明确范围。");
+        assert!(source["messages"][1]["createTimeMs"].is_null());
+        assert!(!source.to_string().contains("初稿"));
         call(
             &mut v,
             "memory.manage",
@@ -906,6 +924,8 @@ fn edited_reply_requires_verified_receipt_before_private_review_and_memory_confi
         );
         let memory = v.agent_snapshot().unwrap()["memories"][0].clone();
         assert_eq!(memory["trust"], "owner");
+        assert_eq!(call(&mut v, "memory.list", query), json!({}));
+        assert!(!memory.to_string().contains("先明确范围"));
         call(
             &mut v,
             "memory.delete",
@@ -1146,9 +1166,16 @@ fn archived_js_matches_direct_learning_and_group_watch_prompts_and_results() {
     h.push(answer(&json!({"notes":learn["notes"]}).to_string()));
     call(&mut v, "agent.learnNow", json!({"modelFingerprint":fp()}));
     v.agent_tick().unwrap();
+    // Keep the archived request intact, with only the explicit new filtering instructions appended.
+    let mut expected = learn["request"].clone();
+    expected["messages"][0]["content"] = json!(format!(
+        "{}{}",
+        s(&learn["request"]["messages"][0]["content"]),
+        r#"输入为样本数组，或包含 samples 样本数组和 existing 已确认记忆的对象。existing 仅用于排重，不能作为证据。只提炼有明确依据、今后可复用的新内容，不必凑数。略过寒暄、简单确认、一次性安排、已有或同义的记忆，批内相近内容合并。确有新事实与旧记忆相冲突时单独标记。没有新增时只返回 {"notes":[]}。"#
+    ));
     assert_eq!(
         selected(&h.requests.lock().unwrap()[0], &["tools", "messages"]),
-        learn["request"]
+        expected
     );
     assert_eq!(view(&v), learn["after"]);
     let notes = v.proposals(&v.active_key().unwrap(), None).unwrap();

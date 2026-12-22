@@ -124,3 +124,38 @@ test('collector refresh cannot block a learning save or silently override a chan
     assert.equal(client.error,'状态已变化，请核对后重试。');
   }
 });
+
+test('only a stale dismissal for the same login and proposal can retry once',async t=>{
+  const previousWindow=globalThis.window;
+  globalThis.window={crypto:globalThis.crypto};
+  setActivePinia(createPinia());
+  const client=useClientStore();
+  t.after(()=>{client.dispose();clearMocks();if(previousWindow===undefined)delete globalThis.window;else globalThis.window=previousWindow;});
+  client.nativeAvailable=true;
+  const initial={schemaVersion:2,phase:3,revision:1,connection:{accountAlias:'owner',sessionId:'first',identityState:'verified'},
+    runtime:{},preferences:{},data:{proposalCount:1},chats:[],agent:{tasks:[],policies:[],approvals:[],memories:[]}};
+  for(const mode of ['same','account','session','identity','closed','advanced','processed','unknown','confirm']){
+    client.snapshot=initial;
+    const next=structuredClone(initial), attempts=[];
+    next.revision=2;
+    if(mode==='account')next.connection.accountAlias='another';
+    if(mode==='session')next.connection.sessionId='second';
+    if(mode==='identity')next.connection.identityState='unverified';
+    mockIPC((_command,{request})=>{
+      const answer={requestId:request.requestId,revision:2};
+      if(request.method==='snapshot')return {...answer,ok:true,data:next};
+      attempts.push(request);
+      return {...answer,ok:false,error:{kind:mode==='unknown'?'unknown':'conflict',
+        message:mode==='processed'?'这条建议已处理。':'状态已变化，请刷新后再确认。'}};
+    });
+    await client.call('memory.manage',{memoryId:'p1',action:mode==='confirm'?'confirm':'dismiss'},{
+      canRetryDismiss:async()=>{
+        if(mode==='advanced')client.snapshot={...next,revision:3};
+        return mode!=='closed';
+      },
+    });
+    assert.deepEqual(attempts.map(r=>r.expectedRevision),mode==='same'?[1,2]:[1],mode);
+    assert.equal(client.busy,false);
+    assert.ok(client.error,mode);
+  }
+});

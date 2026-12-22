@@ -75,6 +75,25 @@ test('activity badges use local incoming counts, not a new contact, preview or l
   assert.deepEqual(activityGroups(read,[],true)[0].rows.map(r=>r.chatId),['group','legacy','new']);
 });
 
+test('only the open activity survives acknowledgement and it stays in speech order', () => {
+  const chats = ['first','reading','last'].map((chatId,i) => ({
+    chatId,activity:{kind:'message',atMs:3-i,unreadCount:1},
+  }));
+  const visible = key => activityGroups(chats,[],false,key)[0].rows.map(row=>[row.chatId,row.unread]);
+  chats[1].activity.unreadCount=0;
+  assert.deepEqual(visible('chat/reading'),[['first',1],['reading',0],['last',1]]);
+  assert.deepEqual(visible('chat/last'),[['first',1],['last',1]]);
+  assert.deepEqual(visible(),visible('chat/last'));
+  chats[1].activity.unreadCount=2;
+  assert.deepEqual(visible('chat/reading'),[['first',1],['reading',2],['last',1]]);
+  chats[1].muted=true;
+  assert.deepEqual(visible('chat/reading'),[['first',1],['last',1]]);
+  const discovered={chatId:'new',activity:{kind:'discovered',atMs:1,unreadCount:0}};
+  assert.deepEqual(activityGroups([discovered],[],false,'chat/new')[0].rows.map(r=>r.key),['chat/new']);
+  assert.deepEqual(activityGroups([discovered],[],false)[0].rows,[]);
+  assert.deepEqual(activityGroups([],[],false,'chat/new')[0].rows,[]);
+});
+
 test('a change in approval digest, policy or information version discards the old edit identity', () => {
   const a = approval('same');
   const key = item => conversationQueue([], [item]).replies[0].key;

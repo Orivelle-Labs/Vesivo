@@ -34,7 +34,7 @@ impl Service {
                     "请核对模型与运行状态。",
                 )?;
                 check(
-                    self.agent.manual_batch.is_null()
+                    self.agent.manual_batches.is_empty()
                         && !self
                             .agent_tasks(&account, None)?
                             .iter()
@@ -42,24 +42,34 @@ impl Service {
                     "conflict",
                     "正在总结。",
                 )?;
-                let mut batch = self.learning_next(true)?;
-                allow(!batch.is_null(), "暂无获准总结的记录。")?;
+                let mut plan = self.learning_plan(true)?;
+                let binding = crate::learning::plan_binding(&plan)
+                    .ok_or_else(|| Error::new("permission", "暂无获准总结的记录。"))?;
+                let confirmation = plan
+                    .iter()
+                    .any(|b| b.get("confirmation").is_some())
+                    .then(|| json!(binding));
                 check(
-                    p.get("confirmation") == batch.get("confirmation")
+                    p.get("confirmation") == confirmation.as_ref()
                         && self
                             .agent
                             .manual_preview
                             .borrow()
                             .as_ref()
-                            .is_none_or(|preview| batch["binding"] == preview.binding),
+                            .is_none_or(|preview| binding == preview.binding),
                     "conflict",
                     "请重新核对本次学习范围。",
                 )?;
-                extend(
-                    &mut batch,
-                    json!({"key":format!("learning:manual:{}",self.id()),"accountKey":account}),
-                );
-                self.agent.manual_batch = batch;
+                let mut processed = 0;
+                for batch in &mut plan {
+                    batch["learning"]["processed"] = json!(processed);
+                    processed += items(&batch["learning"]["samples"]).len();
+                    extend(
+                        batch,
+                        json!({"key":format!("learning:manual:{}",self.id()),"accountKey":account}),
+                    );
+                }
+                self.agent.manual_batches = plan.into();
             }
             "agent.learning" => {
                 if yes(&p["enabled"]) {
@@ -77,7 +87,7 @@ impl Service {
                     }
                     Ok(())
                 })?;
-                self.agent.manual_batch = V::Null;
+                self.agent.manual_batches.clear();
             }
             "memory.manage" => {
                 self.local_owner()?;
@@ -325,6 +335,12 @@ impl Service {
                 return Ok(V::Null);
             }
             "tasks.inbox" => self.agent_tx(|| self.inbox_action(p))?,
+            "memory.list" if p["section"] == "source" => {
+                fields(p, &["section", "memoryId"], &[])?;
+                valid(stable_id(&p["memoryId"]), "记忆来源参数无效。")?;
+                self.local_owner()?;
+                return self.proposal_source(&account, s(&p["memoryId"]));
+            }
             "tasks.work" | "tasks.list" | "memory.list" => return self.agent_page(m, p, &account),
             "approvals.decide" => self.agent_tx(|| self.decide_approval(p))?,
             "memory.save" => self.agent_tx(|| self.save_owner_memory(p))?,
@@ -609,16 +625,48 @@ impl Service {
         self.save_context(id, &json!([]))?;
         self.save_task(&t)
     }
+    // Confirmation and direct creation share one validation path. New
+    // references require current permissions, including when editing a note.
+    pub(crate) fn memory_scope(&self, p: &V, category: &str, old: &V) -> Result<V> {
+        let ids = &p["allowedChatIds"];
+        valid(list(ids, chat_id, 50), "请核对记忆的适用会话。")?;
+        let can_use_global = matches!(category, "habit" | "style");
+        let scope = match p.get("scope") {
+            None if old["scope"] == "global" && can_use_global => "global",
+            None => "chat",
+            Some(v) if v == "chat" => "chat",
+            Some(v) if v == "global" && items(ids).is_empty() && can_use_global => {
+                self.agent_owner()?;
+                "global"
+            }
+            _ => return fail("validation", "请核对记忆类型和应用范围。"),
+        };
+        for id in items(ids) {
+            if !has(&old["allowedChatIds"], id) {
+                self.agent_owner()?;
+                self.agent_chat(s(id))?;
+            }
+        }
+        // A global edit carries no new IDs. Keep the previous selection
+        // so that narrowing the scope later restores exactly those chats.
+        let saved_ids = if scope == "global" && old["allowedChatIds"].is_array() {
+            &old["allowedChatIds"]
+        } else {
+            ids
+        };
+        Ok(json!({"scope":scope, "allowedChatIds":saved_ids}))
+    }
     fn save_owner_memory(&self, p: &V) -> Result<()> {
         fields(
             p,
             &["chatId", "text", "expiresAtMs", "allowedChatIds"],
-            &["memoryId", "kind", "category"],
+            &["memoryId", "kind", "category", "scope"],
         )?;
         let account = self.local_owner()?;
         valid(
-            p.get("category")
-                .is_none_or(|v| valid_category(s(v)) && p.get("kind").is_none()),
+            (p.get("scope").is_none() || p.get("category").is_some())
+                && p.get("category")
+                    .is_none_or(|v| valid_category(s(v)) && p.get("kind").is_none()),
             "记忆类型无效。",
         )?;
         let kind = if p.get("category").is_some() {
@@ -631,7 +679,6 @@ impl Service {
                 && chat_id(&p["chatId"])
                 && text(&p["text"], 2000)
                 && ["owner_preference", "fact", "relationship"].contains(&kind)
-                && list(&p["allowedChatIds"], chat_id, 50)
                 && future(&p["expiresAtMs"], self.now()),
             "记忆正文、适用会话或时间无效。",
         )?;
@@ -648,12 +695,6 @@ impl Service {
             self.agent_owner()?;
             self.agent_chat(s(&p["chatId"]))?;
         }
-        for id in items(&p["allowedChatIds"]) {
-            if !has(&old["allowedChatIds"], id) {
-                self.agent_owner()?;
-                self.agent_chat(s(id))?;
-            }
-        }
         let category = p["category"]
             .as_str()
             .or_else(|| old["category"].as_str())
@@ -662,16 +703,15 @@ impl Service {
             } else {
                 "knowledge"
             });
-        let scope = if old["scope"] == "global" && matches!(category, "habit" | "style") {
-            "global"
-        } else {
-            "chat"
-        };
-        let mut mem = p.clone();
+        let mut mem = merged(p.clone(), &self.memory_scope(p, category, &old)?);
         extend(
             &mut mem,
-            json!({"kind":kind,"category":category,"scope":scope,"memoryId":old["memoryId"].as_str().map(str::to_owned).unwrap_or_else(||self.id()),"accountKey":account,"trust":"owner","source":{"type":"owner_gui","messageIds":[]},"createdAtMs":old["createdAtMs"].as_i64().unwrap_or_else(||self.now()),"updatedAtMs":self.now()}),
+            json!({"kind":kind,"category":category,"memoryId":old["memoryId"].as_str().map(str::to_owned).unwrap_or_else(||self.id()),"accountKey":account,"trust":"owner","source":{"type":"owner_gui","messageIds":[]},"createdAtMs":old["createdAtMs"].as_i64().unwrap_or_else(||self.now()),"updatedAtMs":self.now()}),
         );
+        // Only an explicit enable action may reactivate a disabled memory.
+        if yes(&old["disabled"]) {
+            mem["disabled"] = json!(true);
+        }
         self.save_memory(&mem)?;
         self.clear_memory_refs(&account)
     }

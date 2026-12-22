@@ -11,7 +11,7 @@ use std::os::unix::fs::PermissionsExt;
 #[cfg(unix)]
 use std::os::unix::process::CommandExt;
 use std::{
-    collections::HashMap,
+    collections::{HashMap, VecDeque},
     fs,
     io::{BufRead, BufReader, Read, Write},
     path::{Component, Path, PathBuf},
@@ -631,10 +631,20 @@ impl WorkerChild {
     }
 }
 
-// A learnNow action is permitted with autonomous work disabled, including a
-// selected chat without a persistent agent policy. Bind the native exception
-// to one accepted GUI request, its exact batch, one in-memory task and one
-// inference. A task restored from SQLite can never recreate the exception.
+// Bind a GUI click to a finite ordered list. One task and one inference
+// per receipt, with no way to reconstruct the exception from SQLite.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct PlannedBatch {
+    chat_id: String,
+    grant_id: String,
+    count: usize,
+    binding: String,
+    samples_sha256: String,
+    confirmation: bool,
+    #[serde(skip)]
+    chat_revision: u64,
+}
 struct ManualSummary {
     request_id: String,
     revision: u64,
@@ -642,13 +652,12 @@ struct ManualSummary {
     alias: String,
     model: String,
     generation: String,
-    chat: String,
-    chat_revision: u64,
-    count: usize,
-    confirmation: Option<String>,
+    current: PlannedBatch,
+    pending: VecDeque<PlannedBatch>,
     expires: Instant,
     batch: Value,
     claimed: Option<(String, String)>,
+    delivered: bool,
 }
 fn now_ms() -> u64 {
     std::time::SystemTime::now()
@@ -682,18 +691,37 @@ fn explicit_grant(s: &Value, grant: &Value, chat: &str, now: u64) -> bool {
 impl ManualSummary {
     fn request(r: &ProductRequest, s: &Value) -> Option<Self> {
         let learning = &s["agent"]["learning"];
-        let chat = learning["manualChatId"].as_str()?;
-        let selected = s["chats"]
-            .as_array()?
-            .iter()
-            .find(|c| c["chatId"] == chat)?;
-        let count = usize::try_from(learning["manualCount"].as_u64()?).ok()?;
+        let plan = learning["manualPlan"].as_array()?;
+        let mut pending = VecDeque::new();
+        let mut total = 0usize;
+        let mut needs_confirmation = false;
+        for entry in plan {
+            let mut item: PlannedBatch = serde_json::from_value(entry.clone()).ok()?;
+            if !(1..=vesivo_core::LEARNING_BATCH_LIMIT).contains(&item.count)
+                || !valid_hex(&item.binding, 64)
+                || !valid_hex(&item.samples_sha256, 64)
+                || !explicit_grant(s, &entry["grantId"], &item.chat_id, now_ms())
+            {
+                return None;
+            }
+            let chat = s["chats"]
+                .as_array()?
+                .iter()
+                .find(|c| c["chatId"] == item.chat_id)?;
+            item.chat_revision = chat["permissionRevision"].as_u64()?;
+            needs_confirmation |= item.confirmation;
+            total = total.checked_add(item.count)?;
+            pending.push_back(item);
+        }
+        let binding = vesivo_core::learning_plan_binding(plan)?;
+        let confirmation = needs_confirmation.then(|| json!(binding));
         let revision = s["revision"].as_u64()?;
         let since = learning["manualSinceRevision"].as_u64().unwrap_or(revision);
         if r.method != "agent.learnNow"
             || crate::protocol::validate_request(r).is_err()
             || !(since..=revision).contains(&r.expected_revision?)
-            || !(1..=10).contains(&count)
+            || learning["manualCount"].as_u64()? != total as u64
+            || learning.get("confirmation") != confirmation.as_ref()
             || learning["running"] != false
             || learning.get("confirmation") != r.params.get("confirmation")
         {
@@ -706,11 +734,10 @@ impl ManualSummary {
             alias: s["connection"]["accountAlias"].as_str()?.to_owned(),
             model: r.params["modelFingerprint"].as_str()?.to_owned(),
             generation: learning["generation"].as_str()?.to_owned(),
-            chat: chat.to_owned(),
-            chat_revision: selected["permissionRevision"].as_u64()?,
-            count,
-            confirmation: r.params["confirmation"].as_str().map(str::to_owned),
-            expires: Instant::now() + Duration::from_secs(125),
+            current: pending.pop_front()?,
+            pending,
+            delivered: false,
+            expires: Instant::now().checked_add(Duration::from_secs(125 * plan.len() as u64))?,
             batch: Value::Null,
             claimed: None,
         };
@@ -733,8 +760,8 @@ impl ManualSummary {
             || s["agent"]["modelFingerprint"] != self.model
             || !s["chats"].as_array().is_some_and(|cs| {
                 cs.iter().any(|c| {
-                    c["chatId"] == self.chat
-                        && c["permissionRevision"] == self.chat_revision
+                    c["chatId"] == self.current.chat_id
+                        && c["permissionRevision"] == self.current.chat_revision
                         && c["selected"] == true
                         && c["selectable"] == true
                         && c["paused"] == false
@@ -751,33 +778,35 @@ impl ManualSummary {
             return true;
         }
         let grant = &self.batch["grantId"];
-        if learning["running"] != true || !explicit_grant(s, grant, &self.chat, now) {
+        if learning["running"] != true || !explicit_grant(s, grant, &self.current.chat_id, now) {
             return false;
         }
         let Some(policies) = s["agent"]["policies"].as_array() else {
             return false;
         };
-        match policies.iter().find(|p| p["chatId"] == self.chat) {
-            None => self.confirmation.is_some(),
+        match policies
+            .iter()
+            .find(|p| p["chatId"] == self.current.chat_id)
+        {
+            None => self.current.confirmation,
             Some(p) => {
                 p["accountKey"] == self.batch["accountKey"]
                     && p["source"] == "owner_gui"
-                    && p["chatRevision"] == self.chat_revision
+                    && p["chatRevision"] == self.current.chat_revision
                     && p["readGrantId"] == *grant
                     && p["enabled"] == true
                     && p["readBlocked"] != true
                     && p["revoked"] != true
                     && p["modelConsent"] == true
-                    && (self.confirmation.is_some() && p["inherited"] == true
+                    && (self.current.confirmation && p["inherited"] == true
                         || p["modelFingerprint"] == self.model
                             && (p["expiresAtMs"].as_u64().is_some_and(|end| end > now)
-                                || continuous_draft_policy(s, p, &self.chat)))
+                                || continuous_draft_policy(s, p, &self.current.chat_id)))
             }
         }
     }
     fn accept(&mut self, v: &Value) -> bool {
         let s = &v["data"];
-        let batch = &s["agent"]["learning"]["manualRequest"];
         if v["requestId"] != self.request_id
             || v["ok"] != true
             || v["duplicate"] == true
@@ -788,7 +817,17 @@ impl ManualSummary {
             || v["revision"] != s["revision"]
             || s["schemaVersion"] != 2
             || s["phase"] != 3
-            || batch["chatId"] != self.chat
+        {
+            return false;
+        }
+        self.accept_batch(s)
+    }
+    fn accept_batch(&mut self, s: &Value) -> bool {
+        let batch = &s["agent"]["learning"]["manualRequest"];
+        if batch["chatId"] != self.current.chat_id
+            || batch["grantId"] != self.current.grant_id
+            || batch["binding"] != self.current.binding
+            || batch["samplesSha256"] != self.current.samples_sha256
             || !batch["key"].as_str().is_some_and(|k| {
                 k.strip_prefix("learning:manual:")
                     .is_some_and(|id| uuid::Uuid::parse_str(id).is_ok())
@@ -796,14 +835,6 @@ impl ManualSummary {
             || !batch["accountKey"]
                 .as_str()
                 .is_some_and(|k| valid_hex(k, 64) && self.alias == format!("account-{}", &k[..12]))
-            || !batch["samplesSha256"]
-                .as_str()
-                .is_some_and(|v| valid_hex(v, 64))
-            || !batch["binding"].as_str().is_some_and(|v| valid_hex(v, 64))
-            || self
-                .confirmation
-                .as_ref()
-                .is_some_and(|v| batch["binding"] != *v)
         {
             return false;
         }
@@ -815,7 +846,7 @@ impl ManualSummary {
         t["businessKey"] == self.batch["key"]
             && t["status"] == "running"
             && t["accountKey"] == self.batch["accountKey"]
-            && t["chatId"] == self.chat
+            && t["chatId"] == self.current.chat_id
             && t["bodyDeleted"] != true
             && info["manual"] == true
             && info["generation"] == self.generation
@@ -823,16 +854,17 @@ impl ManualSummary {
             && info["grantId"] == self.batch["grantId"]
             && info["samples"]
                 .as_array()
-                .is_some_and(|a| a.len() == self.count)
+                .is_some_and(|a| a.len() == self.current.count)
             && vesivo_core::digest(&info["samples"]) == self.batch["samplesSha256"]
     }
     fn can_run(&self, s: &Value, r: &ModelRequest) -> bool {
-        self.scope(s)
+        !self.delivered
+            && self.scope(s)
             && !self.batch.is_null()
             && r.task_id == r.policy_id
             && r.policy_version == 1
             && r.account_key == self.batch["accountKey"]
-            && r.chat_id == self.chat
+            && r.chat_id == self.current.chat_id
             && r.model_fingerprint == self.model
             && s["agent"]["tasks"].as_array().is_some_and(|tasks| {
                 tasks.iter().any(|t| {
@@ -872,11 +904,30 @@ impl ManualSummary {
             || !r.messages[1]
                 .content
                 .as_deref()
-                .and_then(|s| serde_json::from_str::<Vec<Value>>(s).ok())
-                .is_some_and(|rows| {
-                    !rows.is_empty()
-                        && rows.len() <= self.count
-                        && rows.iter().all(Value::is_object)
+                .and_then(|data| serde_json::from_str::<Value>(data).ok())
+                .is_some_and(|data| {
+                    let rows = if data.is_array() {
+                        &data
+                    } else {
+                        let Some(memories) = s["agent"]["memories"].as_array() else {
+                            return false;
+                        };
+                        let hints = vesivo_core::learning_hints(
+                            memories,
+                            &self.current.chat_id,
+                            now_ms() as i64,
+                        );
+                        if !data.as_object().is_some_and(|fields| fields.len() == 2)
+                            || hints.is_empty()
+                            || data["existing"] != json!(hints)
+                        {
+                            return false;
+                        }
+                        &data["samples"]
+                    };
+                    rows.as_array().is_some_and(|rows| {
+                        rows.len() == self.current.count && rows.iter().all(Value::is_object)
+                    })
                 })
         {
             return false;
@@ -1091,6 +1142,7 @@ impl Worker {
                 .and_then(Value::as_object_mut)
             {
                 fields.remove("manualRequest");
+                fields.remove("manualPlan");
                 fields.remove("manualSinceRevision");
             }
         }
@@ -1186,6 +1238,24 @@ impl Worker {
             *slot = None
         }
     }
+    fn finish_manual_call(&self, id: &str, success: bool) {
+        let mut slot = self
+            .manual_summary
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if let Some(m) = slot.as_mut()
+            && m.claimed.as_ref().is_some_and(|(call, _)| call == id)
+        {
+            if success && !m.pending.is_empty() {
+                // Wait for the core to persist this batch before permitting the
+                // next one. A malformed response ends the run without advancing.
+                m.claimed = None;
+                m.delivered = true;
+            } else {
+                *slot = None;
+            }
+        }
+    }
     fn acknowledge_summary(&self, id: &str, value: &Value) {
         let mut slot = self
             .manual_summary
@@ -1203,7 +1273,19 @@ impl Worker {
             .manual_summary
             .lock()
             .unwrap_or_else(|e| e.into_inner());
-        let Some(m) = slot.as_ref() else { return false };
+        let Some(m) = slot.as_mut() else { return false };
+        if m.delivered && snapshot["agent"]["learning"]["manualRequest"] != m.batch {
+            let Some(next) = m.pending.pop_front() else {
+                *slot = None;
+                return false;
+            };
+            m.current = next;
+            if !m.accept_batch(snapshot) {
+                *slot = None;
+                return false;
+            }
+            m.delivered = false;
+        }
         let active = m.claimed.is_some();
         let waiting = !active && snapshot["agent"]["learning"]["manualRequest"] == m.batch;
         let current = m.batch.is_null()
@@ -1546,7 +1628,7 @@ impl Worker {
                     result.as_ref().err().and_then(|e| e.api_local_diagnostic);
                 result = Err(error);
             }
-            worker.end_manual_summary(Some(&id));
+            worker.finish_manual_call(&id, result.is_ok());
             worker.model_jobs.fetch_sub(1, Ordering::SeqCst);
             worker.model_reply(&id, result);
         });

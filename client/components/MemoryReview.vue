@@ -1,21 +1,38 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue';
+import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import type { AgentMemory, MemoryCategory } from '../../shared/agent';
-import { dateLabel, withinTextLimit } from '../agent';
-import { memoryOptions, category } from '../memory';
+import { withinTextLimit } from '../agent';
+import { memoryOptions, category, chatScope, copyScope, scopeParams } from '../memory';
+import MemoryScopePicker from './MemoryScopePicker.vue';
 import { useClientStore } from '../stores/client';
+import { sourceDate, useMemorySource } from '../composables/useMemorySource';
+import ConversationAvatar from './ConversationAvatar.vue';
+import MemoryExchange from './MemoryExchange.vue';
 import Icon from './Icon.vue';
 import ChoiceMenu from './ChoiceMenu.vue';
 import Modal from './Modal.vue';
 
 const client = useClientStore();
-const props=defineProps<{items:AgentMemory[]}>();
+const props=defineProps<{
+  items: AgentMemory[];
+  ready: boolean;
+  latestProposals: () => Promise<AgentMemory[] | undefined>;
+}>();
 const emit=defineEmits<{close:[]}>();
 const index=ref(0);
 const current=computed(()=>props.items[index.value]);
+let closed=false;
+onBeforeUnmount(()=>{closed=true;});
 const editId = ref(''), text = ref(''), editCategory = ref<MemoryCategory>('knowledge');
-const chatName = (id:string) => client.snapshot?.chats.find(c=>c.chatId===id)?.name||'会话';
+const original = ref('');
+const editChanged = computed(() => !!editId.value && original.value !== JSON.stringify(current.value));
+const canDecide = computed(() => props.ready && !client.busy && !editChanged.value);
+const scope = ref(chatScope('')), editScope = ref(chatScope(''));
+const { chat, title, messages, time, missing, sourceOpen } = useMemorySource(current);
+const labels = {knowledge:'知识要点',experience:'经验总结',habit:'个人习惯',style:'交流风格'};
 function edit(m?:AgentMemory) {
+  editScope.value = copyScope(scope.value);
+  original.value=m ? JSON.stringify(m) : '';
   editId.value=m?.memoryId??'';
   text.value=m?.text??'';
   editCategory.value=m?category(m):'knowledge';
@@ -23,18 +40,39 @@ function edit(m?:AgentMemory) {
 watch(()=>props.items,(rows,previous)=>{
   const same=rows.findIndex(m=>m.memoryId===previous[index.value]?.memoryId);
   index.value=same>=0?same:Math.max(0,Math.min(index.value,rows.length-1));
-  if(editId.value&&!rows.some(m=>m.memoryId===editId.value))edit();
 });
+watch(() => current.value?.memoryId, () => {
+  scope.value = chatScope(current.value?.chatId ?? '');
+  edit();
+}, { immediate:true });
 async function decide(memoryId:string,action:'confirm'|'dismiss') {
-  if(client.busy||!memoryId)return;
-  const changes=editId.value===memoryId?{category:editCategory.value,text:text.value.trim()}:{};
+  if(!canDecide.value || !memoryId || current.value?.memoryId !== memoryId) return;
+  if (action === 'dismiss') {
+    // New observations can change the sources without changing the ID or text.
+    const shown = JSON.stringify(current.value);
+    const canRetryDismiss = async () => {
+      const rows = await props.latestProposals();
+      const fresh = rows?.find(m => m.memoryId === memoryId);
+      return !closed && current.value?.memoryId === memoryId && fresh?.pending === true
+        && !fresh.disabled && JSON.stringify(fresh) === shown;
+    };
+    await client.call('memory.manage', { memoryId, action }, { canRetryDismiss });
+    return;
+  }
+  const changes = editId.value===memoryId
+    ? {category:editCategory.value, text:text.value.trim(), ...scopeParams(editScope.value)}
+    : scopeParams(scope.value);
   if(await client.call('memory.manage',{memoryId,action,...changes}))edit();
 }
 </script>
 <template>
   <article v-if="current" class="proposed" aria-label="待确认记忆">
-    <div class="between">
-      <small>{{chatName(current.chatId)}} · {{dateLabel(current.updatedAtMs)}}</small>
+    <div class="between context">
+      <button class="source" :aria-disabled="!messages.length || undefined" :title="messages.length?'查看对话片段':undefined"
+        @click="sourceOpen=!!messages.length">
+        <ConversationAvatar :seed="current.chatId" :group="chat?.chatType==='group'" :size="25"/>
+        <b>{{title}}</b><i>·</i><time>{{time ? sourceDate(time) : sourceDate(current.updatedAtMs)+' 总结'}}</time>
+      </button>
       <strong v-if="current.conflict">有冲突</strong>
       <div v-if="items.length>1" class="pages">
         <button aria-label="上一条" :disabled="index===0||client.busy" @click="index--"><Icon name="back"/></button>
@@ -42,15 +80,40 @@ async function decide(memoryId:string,action:'confirm'|'dismiss') {
         <button aria-label="下一条" :disabled="index+1===items.length||client.busy" @click="index++"><Icon name="right"/></button>
       </div>
     </div>
-    <p :key="current.memoryId" class="vs-preserve-text" aria-live="polite">{{current.text}}</p>
+    <div :key="current.memoryId" class="content" aria-live="polite">
+      <button v-if="messages.length" class="excerpt" aria-label="查看对话片段" @click="sourceOpen=true">
+        <MemoryExchange :messages="messages"/>
+      </button>
+      <div v-else class="missing">{{missing}}</div>
+      <div class="summarytitle">
+        <b>{{labels[category(current)]}}</b>
+        <button v-if="messages.length" class="peek" @click="sourceOpen=true">查看对话<Icon name="right"/></button>
+      </div>
+      <p class="learning-note vs-preserve-text">{{current.text}}</p>
+    </div>
     <div class="btns">
-      <button class="text return-list" @click="emit('close')"><Icon name="back"/>返回记忆</button>
-      <button class="text" :disabled="client.busy" @click="decide(current.memoryId,'dismiss')">忽略</button>
-      <button class="text" :disabled="client.busy" @click="edit(current)">编辑</button>
-      <button class="btn primary" :disabled="client.busy" @click="decide(current.memoryId,'confirm')">确认写入</button>
+      <button class="text return-list" aria-label="返回记忆" title="返回记忆" @click="emit('close')"><Icon name="back"/></button>
+      <MemoryScopePicker :key="current.memoryId" v-model="scope" compact :chat-id="current.chatId" :category="category(current)"/>
+      <button class="text" :disabled="!canDecide" @click="decide(current.memoryId,'dismiss')">忽略</button>
+      <button class="text" :disabled="!canDecide" @click="edit(current)">编辑</button>
+      <button class="btn primary" :disabled="!canDecide" @click="decide(current.memoryId,'confirm')">确认写入</button>
     </div>
   </article>
-  <Modal :open="!!editId" title="编辑建议" @update:open="edit()">
+  <Modal v-if="current && messages.length" v-model:open="sourceOpen" title="对话片段" surface>
+    <header class="dlg-title">
+      <h2 aria-hidden="true">对话片段</h2>
+      <button class="cross" aria-label="关闭" @click="sourceOpen=false"><Icon name="x"/></button>
+    </header>
+    <div class="memory-source-dialog">
+      <div class="who">
+        <ConversationAvatar :seed="current.chatId" :group="chat?.chatType==='group'" :size="30"/>
+        <b>{{title}}</b><time v-if="time">{{sourceDate(time,true)}}</time>
+      </div>
+      <MemoryExchange :messages="messages"/>
+      <small>总结于 {{sourceDate(current.updatedAtMs,true)}}</small>
+    </div>
+  </Modal>
+  <Modal v-if="current" :open="!!editId" title="编辑建议" @update:open="edit()">
     <form @submit.prevent="decide(editId,'confirm')">
       <div class="vs-field">
         <label for="review-kind" class="vs-label">记忆类型</label>
@@ -60,11 +123,16 @@ async function decide(memoryId:string,action:'confirm'|'dismiss') {
         <label for="review-text" class="vs-label">内容</label>
         <textarea id="review-text" v-model="text" class="vs-input" rows="4" required maxlength="2000"/>
       </div>
-      <p v-if="!withinTextLimit(text.trim(),2000)" class="vs-inline-notice">内容过长，请精简。</p>
+      <div class="vs-field">
+        <span class="vs-label">应用范围</span>
+        <MemoryScopePicker v-model="editScope" :chat-id="current.chatId" :category="editCategory"/>
+      </div>
+      <p v-if="editChanged" class="vs-inline-notice" role="alert">这条建议已更新，请取消编辑并重新核对。</p>
+      <p v-else-if="!withinTextLimit(text.trim(),2000)" class="vs-inline-notice">内容过长，请精简。</p>
       <p v-else-if="client.error" class="vs-inline-notice" role="alert">{{client.error}}</p>
       <div class="vs-form-actions">
         <button type="button" class="vs-button" @click="edit()">取消</button>
-        <button type="submit" class="vs-button vs-primary" :disabled="client.busy||!text.trim()||!withinTextLimit(text.trim(),2000)">确认写入</button>
+        <button type="submit" class="vs-button vs-primary" :disabled="!canDecide||!text.trim()||!withinTextLimit(text.trim(),2000)">确认写入</button>
       </div>
     </form>
   </Modal>

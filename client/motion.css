@@ -1,0 +1,106 @@
+/* Position each indicator against the same box that supplies the item offsets. */
+#vesivo-ui :is(.vs-sidebar, .vc-list>.tabs, .vs-chat-tabs) {
+  position:relative;
+  isolation:isolate;
+}
+
+@media (prefers-reduced-motion:no-preference) {
+  #vesivo-ui {
+    --ease-out:cubic-bezier(.2,.75,.25,1);
+    --control-motion:color 150ms, background-color 150ms, border-color 150ms, box-shadow 150ms, scale 100ms var(--ease-out);
+  }
+
+  /* The highlight travels behind the controls. Labels and hit targets stay still. */
+  #vesivo-ui [data-indicator]::before {
+    content:"";
+    position:absolute;
+    z-index:-1;
+    pointer-events:none;
+    left:0;
+    top:0;
+    width:var(--item-width);
+    height:var(--item-height);
+    transform:translate(var(--item-x),var(--item-y));
+    transition:transform 200ms cubic-bezier(.32,0,.2,1),width 200ms var(--ease-out),height 200ms var(--ease-out);
+  }
+  #vesivo-ui .vs-sidebar[data-indicator]::before {
+    background:color-mix(in srgb,var(--blue) 10%,var(--vs-sidebar));
+    border-radius:9px;
+  }
+  #vesivo-ui .vs-sidebar[data-indicator] .vs-nav-item.is-active {background:transparent}
+  #vesivo-ui .vc-list>.tabs[data-indicator]::before {
+    top:auto;
+    bottom:-1px;
+    height:2.5px;
+    width:calc(var(--item-width) * .76);
+    transform:translateX(calc(var(--item-x) + var(--item-width) * .12));
+    background:var(--blue);
+    border-radius:3px;
+  }
+  #vesivo-ui .vc .vc-list>.tabs[data-indicator] .selected::after {display:none}
+  #vesivo-ui .vs-chat-tabs[data-indicator]::before {
+    background:var(--vs-paper);
+    border:1px solid var(--vs-line);
+    box-sizing:border-box;
+    border-radius:6px;
+    box-shadow:0 1px 3px #00000004;
+  }
+  #vesivo-ui .vs-chat-tabs[data-indicator] .is-active {background:transparent;border-color:transparent;box-shadow:none}
+
+  /* Mount the new view immediately. Keep fixed dialogs and banners out of page transforms. */
+  #vesivo-ui .vs-content>:is(.vo,.vc-workspace,.vs-page-heading,.vs-chat-tabs,.vs-split,.memory,.vs-settings) {
+    animation:vs-arrive 200ms var(--ease-out);
+  }
+  #vesivo-ui :is(.vc-thread .identity,.vc-rows,.vs-task-heading,.memory .proposed,.memory .proposed .content,.memory .saved-notes,.vc-rows .empty) {
+    animation:vs-reveal 165ms var(--ease-out);
+  }
+  #vesivo-ui :is(.vs-notice-banner,.vs-error-banner,.vc-undo) {
+    animation:vs-arrive 190ms var(--ease-out);
+  }
+  #vesivo-ui :is(.vs-nav-item,.vs-connection,.vs-task-choice,.vc .row,.vc .searchbar,.vx .sbar label,.vs-input,.vo a,button) {
+    transition:var(--control-motion);
+  }
+  #vesivo-ui button:enabled:is(.btn,.vs-button,.text,.plain,.icon,.cross,.primary,.quietBtn,.review-toggle,.vs-text-action,.vs-dialog-close,.vs-tab,.tabs button,.pages button):active {
+    scale:.97;
+  }
+  #vesivo-ui :is(.vs-profile-arrow,.vs-settings .text .ic,.vo a.more .ic) {transition:translate 160ms var(--ease-out)}
+  #vesivo-ui .vs-connection:hover .vs-profile-arrow,
+  #vesivo-ui .vo a.more:hover>.ic,
+  #vesivo-ui .vs-settings button.text:enabled:hover>.ic:last-child {translate:3px 0}
+  #vesivo-ui .vs-reka-thumb {transition:transform 175ms var(--ease-out)}
+  #vesivo-ui .vs-reka-overlay[data-state=open] {animation:vs-reveal 165ms ease-out}
+  #vesivo-ui .vs-reka-overlay[data-state=closed] {animation:vs-dim 125ms ease-in forwards;pointer-events:none}
+  #vesivo-ui .vs-reka-dialog[data-state=open] {animation:vs-dialog-in 205ms var(--ease-out)}
+  #vesivo-ui .vs-reka-dialog[data-state=closed] {animation:vs-dialog-out 125ms ease-in forwards;pointer-events:none}
+  #vesivo-ui .vs-choice-popup:popover-open {transform-origin:top;animation:vs-pop 150ms var(--ease-out)}
+
+  /* Vue measures the keyed rows before/after each change and moves only displaced rows. */
+  #vesivo-ui .vc .vc-items .vc-activity-move {
+    transition:transform 220ms var(--ease-out) 40ms,var(--control-motion);
+  }
+  #vesivo-ui .vc .vc-items .vc-activity-enter-active {animation:vs-arrive 190ms var(--ease-out)}
+  #vesivo-ui .vc .vc-items .vc-activity-leave-active {
+    position:absolute;
+    top:var(--row-top);
+    left:0;
+    margin:0;
+    pointer-events:none;
+    transition:none;
+    animation:vc-row-out 155ms ease-out forwards;
+  }
+  #vesivo-ui .vc-badge-enter-active {animation:vs-pop 160ms var(--ease-out)}
+  #vesivo-ui .vc-badge-leave-active {animation:vc-badge-out 126ms ease-in forwards}
+
+  @keyframes vs-reveal {from {opacity:0}}
+  @keyframes vs-dim {to {opacity:0}}
+  @keyframes vs-arrive {from {opacity:.15;translate:0 5px}}
+  @keyframes vs-pop {from {opacity:0;scale:.96}}
+  @keyframes vs-dialog-in {from {opacity:0;transform:translate(-50%,calc(-50% + 7px)) scale(.975)}}
+  @keyframes vs-dialog-out {to {opacity:0;transform:translate(-50%,calc(-50% + 4px)) scale(.985)}}
+  @keyframes vc-row-out {to {opacity:0;translate:-10px 0}}
+  @keyframes vc-badge-out {to {opacity:0;scale:.55}}
+}
+@media (prefers-reduced-motion:reduce) {
+  #vesivo-ui .vc .vc-activity-leave-active,
+  #vesivo-ui .vc .vc-badge-leave-active {display:none}
+}

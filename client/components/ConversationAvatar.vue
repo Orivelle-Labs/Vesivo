@@ -23,7 +23,7 @@ const face = computed(() => {
 });
 </script>
 <template>
-  <span class="vc-avatar" :class="{group}" :style="{ '--a': (size || 40) + 'px' }" aria-hidden="true">
+  <span class="vc-avatar" :class="{ 'is-group':group }" :style="{ '--a': (size || 40) + 'px' }" aria-hidden="true">
     <svg viewBox="0 0 64 64">
       <template v-if="group">
         <g v-if="variant % 5 === 0"><rect width="64" height="64" fill="#355d82"/><rect x="13" y="12" width="18" height="19" rx="9" fill="#ffcd91"/><path d="M34 12h9a9.5 9.5 0 1 1-9 9.5Z" fill="#f3f6f9"/><path d="M13 34h18v18h-2a16 16 0 0 1-16-16Z" fill="#98c6e9"/><rect x="34" y="34" width="18" height="18" rx="4" fill="#8bcebd"/></g>
