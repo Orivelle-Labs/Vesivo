@@ -20,11 +20,13 @@ export function availableMemoryChats(selected: Chat[], now: number) {
 export const canUseGlobal = (kind: AgentMemory['category']) => kind === 'style' || kind === 'habit';
 export const chatScope = (chatId: string): MemoryScope => ({scope:'chat', allowedChatIds:chatId ? [chatId] : []});
 
-// Keep form state separate from the snapshot and pass plain arrays to IPC.
+// A global draft retains the previous chat selection so it can be restored.
+// Global writes must never carry chat IDs across IPC.
 export function copyScope(value: Pick<AgentMemory,'scope'|'allowedChatIds'>): MemoryScope {
-  return value.scope === 'global'
-    ? {scope:'global',allowedChatIds:[]}
-    : {scope:'chat',allowedChatIds:[...value.allowedChatIds]};
+  return {scope:value.scope ?? 'chat', allowedChatIds:[...value.allowedChatIds]};
+}
+export function scopeParams(value: MemoryScope): MemoryScope {
+  return value.scope === 'global' ? {scope:'global',allowedChatIds:[]} : copyScope(value);
 }
 export function scopeLabel(value: Pick<AgentMemory,'scope'|'allowedChatIds'>, chatId?: string) {
   if (value.scope === 'global') return '全部会话';

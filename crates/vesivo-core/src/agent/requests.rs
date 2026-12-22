@@ -708,6 +708,10 @@ impl Service {
             &mut mem,
             json!({"kind":kind,"category":category,"memoryId":old["memoryId"].as_str().map(str::to_owned).unwrap_or_else(||self.id()),"accountKey":account,"trust":"owner","source":{"type":"owner_gui","messageIds":[]},"createdAtMs":old["createdAtMs"].as_i64().unwrap_or_else(||self.now()),"updatedAtMs":self.now()}),
         );
+        // Only an explicit enable action may reactivate a disabled memory.
+        if yes(&old["disabled"]) {
+            mem["disabled"] = json!(true);
+        }
         self.save_memory(&mem)?;
         self.clear_memory_refs(&account)
     }

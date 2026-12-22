@@ -1,8 +1,6 @@
 //! Match repetitions locally as well as asking the learning model to skip
 //! paraphrases. Pending suggestions and out-of-scope text stay on device.
 use super::*;
-use regex::Regex;
-use std::sync::LazyLock;
 
 pub fn learning_hints(memories: &[V], chat: &str, now: i64) -> Vec<String> {
     // Use only the owner-approved portion of the same snapshot the native
@@ -61,26 +59,13 @@ fn same(left: &V, right: &V) -> bool {
     if yes(&left["conflict"]) || yes(&right["conflict"]) {
         return false;
     }
-    static ANCHOR: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(
-            r"[a-z0-9_.+-]+|[一二三四五六七八九十百千万两零周日年月天早晚前后上下左右不没无别未勿非禁拒取消增减高低开关是否需仅只]"
-    ).unwrap()
-    });
-    let anchors = |t: &str| {
-        ANCHOR
-            .find_iter(t)
-            .map(|m| m.as_str().to_owned())
-            .collect::<Vec<_>>()
-    };
-    if anchors(&a) != anchors(&b) {
-        return false;
-    }
-    // Character bigrams work without a language-specific word segmenter.
-    fn grams(t: &str) -> HashSet<(char, char)> {
-        t.chars().zip(t.chars().skip(1)).collect()
-    }
-    let (x, y) = (grams(&a), grams(&b));
-    x.len().min(y.len()) >= 7 && 2 * x.intersection(&y).count() * 100 >= 86 * (x.len() + y.len())
+    // A high overlap can hide a changed recipient or channel. Beyond the
+    // known paraphrases above, tolerate only an optional possessive particle.
+    let without_particle = |c: &char| *c != '的';
+    a.chars().filter(without_particle).count() >= 8
+        && a.chars()
+            .filter(without_particle)
+            .eq(b.chars().filter(without_particle))
 }
 
 pub(super) fn saved_duplicate(memories: Vec<V>, candidate: &V, now: i64) -> bool {
@@ -110,6 +95,7 @@ mod tests {
             "项目进度有变化时先同步当前的进度再提供预计完成时间"
         ));
         for (a, b) in [
+            ("邮件", "电话"),
             ("12.5", "125"),
             ("周一", "周二"),
             ("需要", "不需要"),

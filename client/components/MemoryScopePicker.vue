@@ -2,7 +2,7 @@
 import { computed, ref, watch } from 'vue';
 import type { MemoryCategory } from '../../shared/agent';
 import { memoryReferenceOptions } from '../agent';
-import { availableMemoryChats, canUseGlobal, chatScope, scopeLabel, type MemoryScope } from '../memory';
+import { availableMemoryChats, canUseGlobal, copyScope, scopeLabel, type MemoryScope } from '../memory';
 import { useClientStore } from '../stores/client';
 import ConversationAvatar from './ConversationAvatar.vue';
 import Modal from './Modal.vue';
@@ -40,14 +40,14 @@ const choices = computed(() => {
 watch(query, () => { shown.value = limit; });
 watch(() => props.chatId, () => { open.value = false; });
 watch(canShare, allowed => {
-  if (!allowed && props.modelValue.scope === 'global') emit('update:modelValue', chatScope(props.chatId));
+  if (!allowed && props.modelValue.scope === 'global') emit('update:modelValue', {...copyScope(props.modelValue), scope:'chat'});
 });
 
 function pick() {
   const saved = props.modelValue.allowedChatIds;
   mode.value = props.modelValue.scope === 'global' ? 'global'
     : !saved.length ? 'none' : saved.length === 1 && saved[0] === props.chatId ? 'one' : 'some';
-  ids.value = saved.length ? [...saved] : [props.chatId];
+  ids.value = [...saved];
   query.value = '';
   shown.value = limit;
   open.value = true;
@@ -56,7 +56,8 @@ function apply() {
   if ((mode.value === 'some' && !ids.value.length) || (mode.value === 'global' && !canShare.value)) return;
   emit('update:modelValue', {
     scope:mode.value === 'global' ? 'global' : 'chat',
-    allowedChatIds:mode.value === 'some' ? [...ids.value] : mode.value === 'one' ? [props.chatId] : [],
+    allowedChatIds:mode.value === 'global' ? [...props.modelValue.allowedChatIds]
+      : mode.value === 'some' ? [...ids.value] : mode.value === 'one' ? [props.chatId] : [],
   });
   open.value = false;
 }
