@@ -577,6 +577,27 @@ fn oauth_parsing_is_separate_from_api_and_never_passes_through_diagnostics() {
     }
 }
 #[test]
+fn status_extracts_missing_dpop_from_unavailable_identity_without_forwarding_diagnostics() {
+    let mut raw = json!({"appId":"cli_app","brand":"feishu","tokenType":"DPoP","dpopKeyStatus":"missing",
+        "identities":{"user":{"available":false,"status":"missing","message":"SECRET","hint":"SECRET"}}});
+    let status = parse("authStatus", &json!({}), raw.clone(), "", 0);
+    assert_eq!(
+        status,
+        json!({"ok":false,"kind":"auth","subtype":"dpop_key_unavailable"})
+    );
+    raw["identities"]["user"]["error"] =
+        json!({"type":"authentication","subtype":"dpop_binding_mismatch","message":"SECRET"});
+    let status = parse("authStatus", &json!({}), raw.clone(), "", 0);
+    assert_eq!(status["subtype"], "dpop_binding_mismatch");
+    assert!(!status.to_string().contains("SECRET"));
+    raw["identities"]["user"] = json!({"available":true,"openId":"ou_self","status":"ready"});
+    raw["dpopMode"] = json!("preferred");
+    assert_eq!(
+        parse("authStatus", &json!({}), raw, "", 0)["subtype"],
+        "dpop_mode"
+    );
+}
+#[test]
 fn status_and_identity_discard_tokens_and_unrequested_profile_data() {
     let raw = json!({"appId":"cli_app","brand":"feishu","identities":{"user":{"available":true,"status":"ready","openId":"ou_self","scope":"im:chat:read im:message","refreshExpiresAt":"2026-12-01T00:00:00Z","accessToken":"SECRET"}},"tokenType":"DPoP","dpopKeyStatus":"available","dpopKeyProvider":"software-file","dpopKeySecurityLevel":"L3"});
     let status = parse("authStatus", &json!({}), raw, "", 0);

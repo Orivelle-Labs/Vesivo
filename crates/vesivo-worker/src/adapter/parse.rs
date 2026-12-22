@@ -200,10 +200,18 @@ fn status(raw: &V) -> V {
         if u["error"].is_object() {
             return failure(&u["error"], false);
         }
+        // CLI 1.0.100 reports a failed local key lookup at the top level,
+        // sometimes without a structured identities.user.error.
+        if raw["dpopKeyStatus"] == "missing" && s(&raw["tokenType"]).eq_ignore_ascii_case("dpop") {
+            return json!({"ok":false,"kind":"auth","subtype":"dpop_key_unavailable"});
+        }
         return json!({"ok":false,"kind":"auth","status":u["status"].as_str().unwrap_or("missing")});
     }
     if !id(&u["openId"], "ou_") || raw["brand"] != "feishu" {
         return fail("auth");
+    }
+    if raw.get("dpopMode").is_some_and(|mode| mode != "required") {
+        return json!({"ok":false,"kind":"auth","subtype":"dpop_mode"});
     }
     let scopes: Vec<_> = s(&u["scope"]).split_whitespace().collect();
     let mut out = json!({"appId":raw["appId"],"brand":"feishu","userOpenId":u["openId"],"status":u["status"].as_str(),"scopes":scopes,"expiresAt":u["expiresAt"].as_str(),"refreshExpiresAt":u["refreshExpiresAt"].as_str(),"refreshTokenPresent":!s(&u["refreshExpiresAt"]).is_empty(),"tokenType":raw["tokenType"].as_str()});
