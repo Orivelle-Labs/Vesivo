@@ -63,8 +63,12 @@ verify_pair() {
   mkdir "$src/.local"
   cp -R "$from" "$src/.local/previous-release"
   cp -R "$to" "$src/.local/github-release"
+  # Archived workspaces reuse the same package names and 0.0.0 versions.
+  # Isolate their path dependencies and keep each single-use build small.
+  CARGO_INCREMENTAL=0 CARGO_PROFILE_TEST_DEBUG=0 \
   VESIVO_RELEASE_TAG="$tag" VESIVO_TEST_UPGRADE_PAIR=1 \
-    cargo test --offline --locked --manifest-path "$src/src-tauri/Cargo.toml" --lib \
+    cargo test --offline --locked --target-dir "$src/.local/target" \
+      --manifest-path "$src/src-tauri/Cargo.toml" --lib \
       updates::install::tests::release_archive -- --ignored --exact --nocapture | tee "$src/verification.log"
   grep -q 'test result: ok. 1 passed' "$src/verification.log"
   grep -q 'Verified signed bundle swap, interrupted activation, rollback and retry' "$src/verification.log"
