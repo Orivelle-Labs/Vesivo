@@ -20,8 +20,7 @@ hook.deregister();
 const { descriptor, errors } = parse(readFileSync(new URL('../../../client/components/ModelSettings.vue', import.meta.url), 'utf8'));
 assert.deepEqual(errors, []);
 const render = Vue.compile(descriptor.template.content);
-const fingerprint = 'a'.repeat(64), replacementFingerprint = 'b'.repeat(64), secret = 'synthetic-private-key-path-account-service-never-render';
-const unconfirmed = '未确认密钥可读。未发送模型请求。';
+const fingerprint = 'a'.repeat(64), secret = 'synthetic-private-key-path-account-service-never-render';
 const text = target => target.text + target.children.map(text).join('');
 const descendants = target => [target, ...target.children.flatMap(descendants)];
 const api = () => ({ protocol: 'openai-responses', endpoint: 'https://model.invalid/v1', model: 'fixture-model', fingerprint,
@@ -45,8 +44,6 @@ function fixture(t, saved = api()) {
   globalThis.window = { crypto: globalThis.crypto }; globalThis.Document = class {}; globalThis.ShadowRoot = class {};
   const calls = [], warnings = []; let client, mounted = true, disposed = false;
   const port = { respond: async request => {
-    if (request.method === 'model.credential.check') return { ok: true, data: { status: 'readable' } };
-    if (request.method === 'model.credential.cancel') return { ok: true, data: { status: 'stopping' } };
     throw Error('unexpected IPC method: ' + request.method);
   } };
   mockIPC(async (command, payload) => {
@@ -89,101 +86,24 @@ function fixture(t, saved = api()) {
     assert.deepEqual(warnings, []);
   };
   t.after(dispose);
-  return { client, initial, ui, port, calls, text: () => text(root), button, click, edit, settle, unmount, dispose,
-    check: () => click('检查本机密钥'), stop: () => click('停止等待') };
+  return { client, initial, ui, port, calls, text: () => text(root), button, click, edit, settle, unmount, dispose };
 }
 
-test('explicit check reads only the active saved API fingerprint and never sends an unsaved key or model request', async t => {
-  const f = fixture(t); assert.deepEqual(f.calls, []);
-  await f.click('编辑连接'); await f.edit('model-key', secret); await f.edit('model-endpoint', 'https://draft.invalid/v1'); assert.doesNotMatch(f.text(), /测试通过|保存连接/); assert.equal(f.ui.showModels.value,false);
-  assert.deepEqual(f.calls, []); const before = JSON.stringify(f.client.snapshot);
-  await f.check(); await f.settle();
-  assert.equal(f.calls.length, 1); assert.equal(f.calls[0].method, 'model.credential.check');
-  assert.deepEqual(f.calls[0].params, { modelFingerprint: fingerprint, confirmLocalAccess: true }); assert.equal(f.calls[0].expectedRevision, 7);
-  assert.equal(JSON.stringify(f.calls).includes(secret), false); assert.equal(JSON.stringify(f.client.snapshot), before);
-  assert.match(f.text(), /本机密钥可读。尚未验证 API 连通性、密钥有效性或模型权限/);
-  assert.match(f.text(), /不读取输入框草稿/); assert.doesNotMatch(f.text(), /始终允许/); assert.equal(f.client.notice, null);
-});
-
-test('missing, inactive, malformed or unavailable saved API metadata cannot start a check', async t => {
-  for (const saved of [null, { ...api(), keyConfigured: false }, { ...api(), fingerprint: secret },
-    { protocol: 'codex-app-server', fingerprint, model: 'codex-model', ready: false, profile: 'reconnect-required', instructionSources: [] }]) {
-    const f = fixture(t, saved); f.ui.selectMode('api'); await Vue.nextTick();
-    if (!saved || saved.protocol === 'codex-app-server') assert.doesNotMatch(f.text(), /检查本机密钥/);
-    else assert.equal(f.button('检查本机密钥').props.disabled, true);
-    await f.ui.checkCredential(); assert.deepEqual(f.calls, []); f.dispose();
+test('model settings retain only the cost-confirmed test and delete actions, without a local credential probe', async t => {
+  for (const saved of [api(), {...api(),keyConfigured:false,ready:false}, {...api(),protocol:'chatgpt'}]) {
+    const f = fixture(t, saved);
+    assert.doesNotMatch(f.text(), /检查本机密钥|停止等待|密钥可读/);
+    assert.equal(f.button('发送测试文本').props.disabled, !saved.ready);
+    f.button('删除模型配置');
+    if (saved.ready) {
+      await f.click('发送测试文本');
+      assert.equal(f.ui.dialog.value, 'test');
+      assert.equal(f.ui.testConsent.value, false);
+      await f.ui.confirmDialog();
+    }
+    f.dispose();
+    assert.deepEqual(f.calls, []);
   }
-  const f = fixture(t); f.client.nativeAvailable = false; await Vue.nextTick();
-  assert.equal(f.button('检查本机密钥').props.disabled, true); await f.ui.checkCredential(); assert.deepEqual(f.calls, []);
-});
-
-test('pending check blocks duplicates but allows one targeted stop while the global store is busy', async t => {
-  const f = fixture(t); let finish;
-  f.port.respond = request => request.method === 'model.credential.check' ? new Promise(resolve => { finish = resolve; }) : Promise.resolve({ ok: true, data: { status: 'stopping' } });
-  await f.check(); assert.equal(f.client.busy, true); assert.equal(f.button('检查本机密钥').props.disabled, true);
-  await f.ui.checkCredential(); assert.equal(f.calls.length, 1); assert.equal(f.button('停止等待').props.disabled, false);
-  await f.stop(); await f.settle(); await f.ui.stopCredentialCheck();
-  assert.deepEqual(f.calls.map(item => item.method), ['model.credential.check', 'model.credential.cancel']);
-  assert.deepEqual(f.calls[1].params, { checkRequestId: f.calls[0].requestId });
-  assert.equal(f.button('检查本机密钥').props.disabled, true); assert.match(f.text(), /系统可能仍在读取/);
-  finish({ ok: true, data: { status: 'readable' } }); await f.settle();
-  assert.doesNotMatch(f.text(), /本机密钥可读/); assert.match(f.text(), /后续结果将忽略/); assert.equal(f.calls.length, 2);
-  assert.deepEqual(f.client.snapshot, f.initial);
-});
-
-test('saved configuration, account or tab changes cancel once, clear output and reject late successes and errors', async t => {
-  const changes = [f => f.ui.selectMode('chatgpt'),
-    f => { f.client.snapshot = { ...f.client.snapshot, model: { ...api(), fingerprint: replacementFingerprint } }; },
-    f => { f.client.snapshot = { ...f.client.snapshot, model: { ...api(), endpoint: 'https://replacement.invalid/v1' } }; },
-    f => { f.client.snapshot = { ...f.client.snapshot, model: null }; },
-    f => { f.client.snapshot = { ...f.client.snapshot, connection: { ...f.client.snapshot.connection, accountAlias: 'replacement-account' } }; }];
-  for (const [index, change] of changes.entries()) {
-    const f = fixture(t); let finish;
-    f.port.respond = request => request.method === 'model.credential.check' ? new Promise(resolve => { finish = resolve; }) : Promise.resolve({ ok: true, data: { status: 'stopping' } });
-    await f.check(); change(f); await f.settle();
-    assert.equal(f.ui.credentialMessage.value, null); assert.equal(f.calls.length, 2); assert.equal(f.calls[1].params.checkRequestId, f.calls[0].requestId);
-    if (index === 1 || index === 2) { assert.match(f.text(), /后续结果将忽略/); assert.doesNotMatch(f.text(), /正在读取本机密钥/); }
-    finish(index % 2 ? { ok: false, error: { kind: 'auth', message: secret } } : { ok: true, data: { status: 'readable' } }); await f.settle();
-    assert.equal(f.ui.credentialMessage.value, null); assert.equal(f.client.error, null); assert.equal(f.calls.length, 2); f.dispose();
-  }
-});
-
-test('unmounting sends only the matching stop and ignores a late error without initializing native services', async t => {
-  const f = fixture(t); let finish;
-  f.port.respond = request => request.method === 'model.credential.check' ? new Promise(resolve => { finish = resolve; }) : Promise.resolve({ ok: true, data: { status: 'not_active' } });
-  await f.check(); f.unmount(); await f.settle();
-  assert.deepEqual(f.calls.map(item => item.method), ['model.credential.check', 'model.credential.cancel']);
-  assert.equal(f.calls[1].params.checkRequestId, f.calls[0].requestId);
-  finish({ ok: false, error: { kind: 'auth', message: secret } }); await f.settle(); assert.equal(f.client.error, null);
-  assert.equal(f.ui.credentialMessage.value, null); assert.equal(f.client.initialized, false);
-});
-
-test('only closed check results render fixed text; extra fields, raw errors and snapshot-shaped payloads are rejected', async t => {
-  const f = fixture(t), before = JSON.stringify(f.client.snapshot);
-  for (const reason of ['timeout', 'stopped', 'item_not_found', 'user_cancelled', 'interaction_not_allowed', 'auth_failed', 'unavailable', 'configuration_changed', 'job_failed']) {
-    f.port.respond = async () => ({ ok: true, data: { status: 'unconfirmed', reason } }); await f.check(); await f.settle();
-    assert.equal(typeof f.ui.credentialMessage.value, 'string'); assert.match(f.ui.credentialMessage.value, /未发送模型请求/);
-    assert.doesNotMatch(f.text(), /本机密钥可读/);
-  }
-  const injected = { ...structuredClone(f.initial), revision: 999, model: { ...api(), model: secret } };
-  const getter = {}; Object.defineProperty(getter, 'status', { enumerable: true, get() { throw Error(secret); } });
-  for (const data of [secret, null, {}, [], { status: 'readable', key: secret }, { status: 'unconfirmed', reason: 'timeout', error: secret },
-    { status: secret }, { status: 'unconfirmed', reason: secret }, injected, { snapshot: injected }, getter]) {
-    f.port.respond = async () => ({ ok: true, data }); await f.check(); await f.settle();
-    assert.equal(f.ui.credentialMessage.value, unconfirmed); assert.doesNotMatch(f.text(), new RegExp(secret)); assert.equal(JSON.stringify(f.client.snapshot), before);
-  }
-  f.port.respond = async () => ({ ok: false, error: { kind: 'conflict', message: secret } }); await f.check(); await f.settle();
-  assert.equal(f.ui.credentialMessage.value, unconfirmed); assert.equal(f.client.error.includes(secret), false);
-  assert.ok(f.calls.every(item => item.method === 'model.credential.check')); assert.equal(JSON.stringify(f.client.snapshot), before);
-});
-
-test('invalid stop acknowledgement stays unconfirmed and cannot inject a snapshot or resurrect a late result', async t => {
-  const f = fixture(t); let finish;
-  f.port.respond = request => request.method === 'model.credential.check' ? new Promise(resolve => { finish = resolve; }) : Promise.resolve({ ok: true, data: { status: 'stopping', snapshot: { ...f.initial, revision: 999 }, error: secret } });
-  await f.check(); await f.stop(); await f.settle();
-  assert.match(f.text(), /停止等待尚未确认/); assert.doesNotMatch(f.text(), new RegExp(secret)); assert.deepEqual(f.client.snapshot, f.initial);
-  finish({ ok: true, data: { status: 'readable' } }); await f.settle(); assert.doesNotMatch(f.text(), /本机密钥可读/);
-  assert.equal(f.calls.length, 2);
 });
 
 test('validation feedback expires in the editor and banner, with a fresh timeout on retry', async t => {
@@ -229,30 +149,27 @@ test('a page change clears visible hints and ignores delayed validation from the
   assert.equal(f.client.error, null);
 });
 
-test('save and delete intents clear earlier local results without starting another check', async t => {
+test('saving and opening delete confirmation make only the intended IPC requests', async t => {
   const f = fixture(t);
   f.port.respond = async request => request.method === 'model.list'
     ? { ok:true, data:{manual:false,models:[{id:'fixture-model',name:'fixture-model'}]} }
-    : { ok:true, data:{status:'readable'} };
-  await f.click('编辑连接'); await f.click('测试连接'); await f.settle(); await f.check(); await f.settle(); assert.match(f.text(), /本机密钥可读/);
-  f.port.respond = async request => {
-    assert.ok(['model.save', 'snapshot'].includes(request.method)); return { ok: true, data: structuredClone(f.client.snapshot) };
-  };
+    : { ok:true, data:structuredClone(f.client.snapshot) };
+  await f.click('编辑连接'); await f.click('测试连接'); await f.settle();
   const form = descendants(f.button('保存连接').parent.parent).find(item => item.kind === 'form'); assert.ok(form);
-  form.props.onSubmit({ preventDefault() {} }); assert.equal(f.ui.credentialMessage.value, null); await f.settle();
-  assert.deepEqual(f.calls.map(item => item.method), ['model.list', 'model.credential.check', 'model.save', 'snapshot']);
-  f.port.respond = async () => ({ ok: true, data: { status: 'readable' } }); await f.check(); await f.settle();
-  await f.click('删除模型配置'); assert.equal(f.ui.credentialMessage.value, null);
-  assert.equal(f.calls.filter(item => item.method === 'model.credential.check').length, 2);
+  form.props.onSubmit({ preventDefault() {} }); await f.settle();
+  await f.click('删除模型配置');
+  assert.equal(f.ui.dialog.value, 'delete');
+  assert.deepEqual(f.calls.map(item => item.method), ['model.list', 'model.save', 'snapshot']);
 });
 
-test('store announces its generated request id before dispatch and preserves ordinary snapshot acceptance', async t => {
-  const f = fixture(t); let announced;
-  f.port.respond = async request => { assert.equal(announced, request.requestId); return { ok: true, data: { status: 'readable' } }; };
-  await f.client.call('model.credential.check', { modelFingerprint: fingerprint, confirmLocalAccess: true }, { requestId: secret, onRequestId: id => { announced = id; } });
-  assert.match(announced, /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/); assert.notEqual(announced, secret);
+test('ordinary snapshot acceptance preserves client-generated request IDs', async t => {
+  const f = fixture(t);
   f.port.respond = async () => ({ ok: true, data: { ...structuredClone(f.initial), revision: 8 } });
-  await f.client.call('snapshot', {}); assert.equal(f.client.snapshot.revision, 8); assert.equal(f.calls.length, 2);
+  await f.client.call('snapshot', {}, {requestId: secret});
+  assert.equal(f.client.snapshot.revision, 8);
+  assert.equal(f.calls.length, 1);
+  assert.match(f.calls[0].requestId, /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/);
+  assert.notEqual(f.calls[0].requestId, secret);
 });
 
 test('periodic catalog refresh uses the bound saved fingerprint, never drafts or inference, and keeps the last list on failure', async t => {

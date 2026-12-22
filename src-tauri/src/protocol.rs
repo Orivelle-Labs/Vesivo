@@ -210,17 +210,6 @@ struct ModelTest {
 }
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub(crate) struct ModelCredentialCheck {
-    pub model_fingerprint: String,
-    pub confirm_local_access: bool,
-}
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub(crate) struct ModelCredentialCancel {
-    pub check_request_id: String,
-}
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ModelList {
     #[serde(default)]
     pub background: bool,
@@ -1017,22 +1006,6 @@ pub fn validate_request(r: &ProductRequest) -> NativeResult<()> {
             let p: ModelTest = decode(&r.params)?;
             ensure(p.confirm_cost)?;
         }
-        "model.credential.check" => {
-            ensure(r.params.is_object())?;
-            let p: ModelCredentialCheck = decode(&r.params)?;
-            ensure(
-                p.confirm_local_access
-                    && p.model_fingerprint.len() == 64
-                    && p.model_fingerprint
-                        .bytes()
-                        .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)),
-            )?;
-        }
-        "model.credential.cancel" => {
-            ensure(r.params.is_object())?;
-            let p: ModelCredentialCancel = decode(&r.params)?;
-            ensure(valid_id(&p.check_request_id))?;
-        }
         "model.list" => {
             ensure(r.params.is_object())?;
             let p: ModelList = decode(&r.params)?;
@@ -1083,7 +1056,6 @@ pub fn validate_request(r: &ProductRequest) -> NativeResult<()> {
     }
     if ![
         "snapshot",
-        "model.credential.cancel",
         "model.list",
         "model.login.start",
         "model.login.open",
@@ -1118,42 +1090,21 @@ mod tests {
         }
     }
     #[test]
-    fn local_credential_check_requires_exact_consent_binding_and_scoped_cancel() {
-        let fingerprint = "a".repeat(64);
-        let good = json!({"modelFingerprint":fingerprint,"confirmLocalAccess":true});
-        assert!(validate_request(&request("model.credential.check", good.clone())).is_ok());
-        let mut no_revision = request("model.credential.check", good.clone());
-        no_revision.expected_revision = None;
-        assert!(validate_request(&no_revision).is_err());
-        for bad in [
-            json!(null),
-            json!([]),
-            json!([fingerprint, true]),
-            json!({"modelFingerprint":fingerprint,"confirmLocalAccess":false}),
-            json!({"modelFingerprint":"not-a-fingerprint","confirmLocalAccess":true}),
-            json!({"modelFingerprint":"A".repeat(64),"confirmLocalAccess":true}),
-            json!({"modelFingerprint":fingerprint,"confirmLocalAccess":true,"apiKey":"CANARY"}),
-            json!({"modelFingerprint":fingerprint,"confirmLocalAccess":true,"timeoutMs":1}),
-            json!({"modelFingerprint":fingerprint,"confirmLocalAccess":true,"service":"CANARY"}),
+    fn removed_credential_actions_are_unavailable_even_with_previous_valid_parameters() {
+        for (method, params) in [
+            (
+                "model.credential.check",
+                json!({"modelFingerprint":"a".repeat(64),"confirmLocalAccess":true}),
+            ),
+            (
+                "model.credential.cancel",
+                json!({"checkRequestId":"synthetic-check"}),
+            ),
         ] {
-            assert!(validate_request(&request("model.credential.check", bad)).is_err());
-        }
-        let mut cancel = request(
-            "model.credential.cancel",
-            json!({"checkRequestId":"synthetic-check"}),
-        );
-        cancel.expected_revision = None;
-        assert!(validate_request(&cancel).is_ok());
-        for bad in [
-            json!([]),
-            json!(["synthetic-check"]),
-            json!({}),
-            json!({"checkRequestId":""}),
-            json!({"checkRequestId":"synthetic-check","callId":"production-call"}),
-            json!({"checkRequestId":"synthetic-check","all":true}),
-        ] {
-            cancel.params = bad;
-            assert!(validate_request(&cancel).is_err());
+            let mut r = request(method, params);
+            assert_eq!(validate_request(&r).unwrap_err().kind, "unsupported");
+            r.expected_revision = None;
+            assert_eq!(validate_request(&r).unwrap_err().kind, "unsupported");
         }
     }
     #[test]

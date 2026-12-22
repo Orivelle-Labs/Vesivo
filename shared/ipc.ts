@@ -10,10 +10,6 @@ export interface ReadGrant {collectionPaused?:boolean;automatic?:boolean;scope?:
 export type ModelRoutes = Partial<Record<'reply'|'task'|'review'|'learning',string>>;
 interface ModelBase {displayNames?:Record<string,string>;models?:ModelRoutes;model:string;fingerprint:string;ready:boolean;hardOutputTokenLimit:boolean;requiresReportedUsage:boolean}
 export interface ApiModelConfig extends ModelBase {protocol:'openai-chat-completions'|'openai-responses'|'chatgpt'|'codex-cli';endpoint:string;keyConfigured:boolean;keyHint:string|null}
-export type ApiCredentialCheckReason = 'timeout'|'stopped'|'item_not_found'|'user_cancelled'|'interaction_not_allowed'|'auth_failed'|'unavailable'|'configuration_changed'|'job_failed';
-/** Local readability only; never carries a credential or proves service authentication. */
-export type ApiCredentialCheckResult = {status:'readable'}|{status:'unconfirmed';reason:ApiCredentialCheckReason};
-export type ApiCredentialCancelResult = {status:'stopping'|'not_active'};
 export interface ModelLoginAttempt {attemptId:string;status:'waiting'|'complete'|'canceled'|'failed'|'expired';expiresAtMs:number;canOpen:boolean;reason:string|null}
 export interface ExternalProfileStatus {profile:'vesivo-owned-v1';state:'ready'|'blocked'}
 /** Read-only marker for retired configurations. No executable or login details cross IPC. */
@@ -60,8 +56,6 @@ export interface MethodMap {
   'data.clearConfiguration': {confirm:'CLEAR_LOCAL_CONFIGURATION'};
   'data.eraseAll': {confirm:'ERASE_ALL_LOCAL_DATA'};
   'model.save': {protocol:'openai-responses';endpoint:string;model:string;apiKey?:string;models?:ModelRoutes};
-  'model.credential.check': {modelFingerprint:string;confirmLocalAccess:true};
-  'model.credential.cancel': {checkRequestId:string};
   'model.list': {endpoint:string;apiKey:string} | {endpoint?:string;modelFingerprint:string;background?:true} | {attemptId:string};
   'model.login.start': {confirmIndependentLogin:true;newAccount?:boolean};
   'model.login.status': {attemptId:string};
