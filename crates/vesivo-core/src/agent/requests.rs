@@ -331,11 +331,29 @@ impl Service {
                     .into_iter()
                     .find(|x| x["messageId"] == p["messageId"] && x["chatId"] == chat)
                     .unwrap_or_default();
+                let title = s(&p["title"]).trim();
+                // A focus item can cite an image with no text. Its explicit
+                // title is sufficient for a local task. Do not read pixels.
+                let captioned_image = !title.is_empty()
+                    && vision::visual(&msg)
+                    && msg["sender"]["type"] == "user"
+                    && msg["source"] == "peer"
+                    && yes(&msg["eligibleForReply"])
+                    && !yes(&msg["baseline"])
+                    && !items(&msg["imageKeys"]).is_empty()
+                    && items(&msg["imageKeys"]).iter().all(|k| vision::key(s(k)));
                 allow(
-                    !yes(&msg["bodyDeleted"]) && !yes(&msg["deleted"]) && text(&msg["text"], 4000),
+                    !yes(&msg["bodyDeleted"])
+                        && !yes(&msg["deleted"])
+                        && (text(&msg["text"], 4000) || captioned_image),
                     "无法读取消息。",
                 )?;
-                self.agent_tx(||self.save_commitment(&json!({"accountKey":account,"chatId":chat,"taskId":msg["messageId"],"incoming":msg["text"],"source":{"messageIds":[msg["messageId"]]}}),s(&p["title"]).trim()))?;
+                let body = if text(&msg["text"], 4000) {
+                    s(&msg["text"])
+                } else {
+                    "[图片]"
+                };
+                self.agent_tx(||self.save_commitment(&json!({"accountKey":account,"chatId":chat,"taskId":msg["messageId"],"incoming":body,"source":{"messageIds":[msg["messageId"]]}}),title))?;
             }
             "tasks.handled" => {
                 self.local_owner()?;
@@ -598,7 +616,7 @@ impl Service {
             Ok(())
         })
     }
-    fn inbox_action(&self, p: &V) -> Result<()> {
+    pub(super) fn inbox_action(&self, p: &V) -> Result<()> {
         fields(p, &["taskId", "version", "action", "note"], &[])?;
         let action = s(&p["action"]);
         let id = s(&p["taskId"]);

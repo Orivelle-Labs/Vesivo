@@ -297,6 +297,11 @@ impl Service {
                     } else if peer {
                         if !p["autoUntil"].is_null() && (group || at >= n(&p["autoUntil"])) {
                             self.takeover(&mut p, false, "", None)?
+                        } else if yes(&p["takenOver"]) && !p["autoUntil"].is_null() {
+                            // A private chat must be quiet for the full interval.
+                            // Keep the new turn pending without starting a draft.
+                            p["autoUntil"] = json!(n(&p["autoUntil"]).max(at + 30 * 60_000));
+                            self.save_policy(&p)?;
                         }
                         if yes(&p["takenOver"]) && p["autoUntil"].is_null() {
                             disposition = "handled";

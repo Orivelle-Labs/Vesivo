@@ -691,6 +691,40 @@ fn later_incoming_invalidates_prior_approval_and_owner_reply_stops_draft() {
     assert_eq!(h.writes(), 0);
 }
 #[test]
+fn release_quiet_period_follows_the_last_private_message_without_losing_pending_turns() {
+    let (_dir, h, mut v) = setup();
+    call(
+        &mut v,
+        "agent.replies",
+        json!({"scope":"both","delivery":"auto"}),
+    );
+    let mut mine = incoming(PERSON, "om_owner_here", "我在线，先聊一下。");
+    mine["sender"]["id"] = json!(OWNER);
+    h.feed(&mut v, mine);
+    h.advance(29 * 60_000 - 31_000);
+    h.feed(&mut v, incoming(PERSON, "om_29", "有空吗？"));
+    assert_eq!(first(&v)["status"], "waiting_owner");
+    h.push(answer("我们明天沟通。"));
+    h.advance(2 * 60_000 - 31_000);
+    h.feed(&mut v, incoming(PERSON, "om_31", "明天时间如何？"));
+    assert_eq!((h.count(), h.writes()), (0, 0));
+    let pending = first(&v);
+    assert_eq!(pending["status"], "waiting_owner");
+    assert_eq!(latest(&pending), "om_31");
+    h.advance(30 * 60_000 - 31_000);
+    h.feed(&mut v, incoming(PERSON, "om_61", "请再看看。"));
+    assert_eq!((h.count(), h.writes()), (1, 1));
+    call(
+        &mut v,
+        "agent.takeover",
+        json!({"chatId":PERSON,"takenOver":true}),
+    );
+    h.advance(31 * 60_000);
+    h.feed(&mut v, incoming(PERSON, "om_later", "还在吗？"));
+    assert_eq!((h.count(), h.writes()), (1, 1));
+}
+
+#[test]
 fn no_automatic_send_before_explicit_rule_or_for_old_draft() {
     let (_root, h, mut v) = setup();
     h.push(answer("old"));

@@ -13,6 +13,7 @@ pub(super) struct ImageJob {
     binding: String,
     version: i64,
     ready: i64,
+    focus_ids: Option<String>,
     buffer: vision::ImageBuffer,
     limit: usize,
     rejected_jpeg: Option<usize>,
@@ -219,6 +220,8 @@ impl Service {
                 binding,
                 version: n(&t["informationVersion"]),
                 ready: 0,
+                focus_ids: (!t["focusAnalysis"].is_null())
+                    .then(|| t["contextMessageIds"].to_string()),
                 buffer: vision::ImageBuffer::default(),
                 limit: vision::IMAGE_BUDGET,
                 rejected_jpeg: None,
@@ -248,6 +251,11 @@ impl Service {
         }) {
             jobs.remove(id);
         }
+    }
+    pub(crate) fn focus_image_batch(&self, chat: &str) -> Option<(i64, String)> {
+        let jobs = self.agent.images.borrow();
+        let job = jobs.get(&format!("focus:{chat}"))?;
+        Some((job.ready, job.focus_ids.clone()?))
     }
     pub(crate) fn forget_focus_images(&self, chat: Option<&str>) {
         self.agent.images.borrow_mut().retain(|key, job| {
