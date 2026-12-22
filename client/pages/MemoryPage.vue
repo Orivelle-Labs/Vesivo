@@ -5,7 +5,7 @@ import LearningPanel from '../components/LearningPanel.vue';
 import MemoryReview from '../components/MemoryReview.vue';
 import MemoryDetail from '../components/MemoryDetail.vue';
 import MemoryScopePicker from '../components/MemoryScopePicker.vue';
-import { availableMemoryChats, groups, memoryOptions, category, chatScope, copyScope, scopeLabel } from '../memory';
+import { availableMemoryChats, groups, memoryOptions, category, chatScope, copyScope, scopeParams, scopeLabel } from '../memory';
 import type { AgentMemory, MemoryCategory } from '../../shared/agent';
 import Icon from '../components/Icon.vue';
 import Modal from '../components/Modal.vue';
@@ -70,7 +70,7 @@ async function save() {
   if (!withinTextLimit(text.value.trim(), 2000)) { client.error = '内容过长，请精简后保存。'; return; }
   const expiresAtMs = expires.value ? new Date(expires.value).getTime() : null;
   if (expiresAtMs !== null && (!Number.isFinite(expiresAtMs) || expiresAtMs <= Date.now())) { client.error = '请选择未来的时间，或留空。'; return; }
-  const result = await client.call('memory.save', { ...(editingId.value ? { memoryId: editingId.value } : {}), chatId: chatId.value, text: text.value.trim(), category: editCategory.value, expiresAtMs, ...copyScope(scope.value) });
+  const result = await client.call('memory.save', { ...(editingId.value ? { memoryId: editingId.value } : {}), chatId: chatId.value, text: text.value.trim(), category: editCategory.value, expiresAtMs, ...scopeParams(scope.value) });
   if (result) { clearEditor(); client.notify('记忆已保存。'); await client.refresh(); }
 }
 async function remove() {
@@ -97,7 +97,8 @@ async function remove() {
             <Icon name="clock"/>待确认<b>{{group.pending.length}}</b>
           </button>
         </header>
-        <MemoryReview v-if="reviewing===group.kind&&group.pending.length" :items="group.pending" :latest-proposals="latestProposals" @close="reviewing=undefined"/>
+        <MemoryReview v-if="reviewing===group.kind&&group.pending.length" :items="group.pending"
+          :ready="reviewsLoaded && !reviewsLoading" :latest-proposals="latestProposals" @close="reviewing=undefined"/>
         <div v-show="reviewing!==group.kind" :key="query" class="saved-notes" tabindex="0" :aria-label="group.label+'记忆'">
           <article v-for="m in group.saved" :key="m.memoryId" class="memrow" @click="detailId=m.memoryId">
             <div>

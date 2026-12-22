@@ -935,6 +935,30 @@ fn failed_middle_batch_stops_and_retry_does_not_repeat_finished_work() {
 }
 
 #[test]
+fn changed_notification_channel_keeps_separate_proposal_sources() {
+    let (_dir, _host, mut v) = setup();
+    enable(&mut v);
+    let account = v.active_key().unwrap();
+    for (channel, source) in [("邮件", "om_1"), ("电话", "om_2")] {
+        let text =
+            format!("项目进度有变化时先同步当前进度再通过{channel}通知项目组成员核对预计完成时间");
+        assert!(
+            v.learning_propose(&note(&v, &text, "habit", &[source]))
+                .unwrap()
+        );
+    }
+    let rows = v.proposals(&account, None).unwrap();
+    assert_eq!(rows.len(), 2);
+    for (channel, source) in [("邮件", "om_1"), ("电话", "om_2")] {
+        let row = rows
+            .iter()
+            .find(|row| s(&row["text"]).contains(channel))
+            .unwrap();
+        assert_eq!(row["source"]["messageIds"], json!([source]));
+    }
+}
+
+#[test]
 fn only_scoped_saved_memory_is_hinted_and_rephrased_notes_are_suppressed_or_merged() {
     let (_dir, h, mut v) = setup();
     enable(&mut v);
@@ -1069,6 +1093,41 @@ fn add_memory_saves_the_chosen_scope_without_an_edit_round_trip() {
     assert_eq!(
         learning::applicable(v.memories(&a).unwrap(), PERSON, v.now()).len(),
         1
+    );
+}
+
+#[test]
+fn editing_a_disabled_memory_keeps_it_disabled_until_explicitly_enabled() {
+    let (_dir, _host, mut v) = setup();
+    let a = v.active_key().unwrap();
+    let save = json!({"chatId":PERSON,"category":"habit","text":"简洁答复","scope":"chat","allowedChatIds":[PERSON],"expiresAtMs":null});
+    call(&mut v, "memory.save", save.clone());
+    let id = v.memories(&a).unwrap()[0]["memoryId"].clone();
+    call(
+        &mut v,
+        "memory.manage",
+        json!({"memoryId":id,"action":"disable"}),
+    );
+    call(
+        &mut v,
+        "memory.save",
+        merged(
+            save,
+            &json!({"memoryId":id,"text":"先给结论","scope":"global","allowedChatIds":[]}),
+        ),
+    );
+    let rows = v.memories(&a).unwrap();
+    assert_eq!(rows[0]["scope"], "global");
+    assert_eq!(rows[0]["disabled"], true);
+    assert!(learning::applicable(rows, GROUP, v.now()).is_empty());
+    call(
+        &mut v,
+        "memory.manage",
+        json!({"memoryId":id,"action":"enable"}),
+    );
+    assert_eq!(
+        learning::applicable(v.memories(&a).unwrap(), GROUP, v.now())[0]["text"],
+        "先给结论"
     );
 }
 
