@@ -450,10 +450,9 @@ impl Service {
                 return fail("permission", "只有已核对的习惯和风格可全局引用。");
             }
             "global" => m["scope"] = json!("global"),
-            "chat" => {
-                m["scope"] = json!("chat");
-                m["allowedChatIds"] = json!([m["chatId"]])
-            }
+            // The owner may have selected several chats or excluded the
+            // original one. Returning from global must preserve that choice.
+            "chat" => m["scope"] = json!("chat"),
             _ => m["disabled"] = json!(action == "disable"),
         }
         m["updatedAtMs"] = json!(self.now());

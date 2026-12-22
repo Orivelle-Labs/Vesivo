@@ -249,6 +249,20 @@ try {
       conflictOnLearning=false;
       service.bump(); // A read window completed while the consent dialog was open.
     }
+    // The sealed JS fixture can confirm only the original chat. Assert
+    // the exact native scope before handing that equivalent action to it.
+    if (request.method==='memory.manage' && request.params.action==='confirm') {
+      const {scope,allowedChatIds,...params}=request.params;
+      const note=service.agent.storage.proposals(service.activeKey).find(m=>m.memoryId===params.memoryId);
+      assert.equal(scope,'chat');
+      assert.deepEqual(allowedChatIds,[note.chatId]);
+      request={...request,params};
+    }
+    if (request.method==='memory.save') {
+      const {scope,...params}=request.params;
+      assert.equal(scope,'chat');
+      request={...request,params};
+    }
     if (request.method==='memory.manage' && request.params.action==='dismiss') {
       dismissals.push(request);
       if (dismissals.length===1) service.bump(); // Collection advanced, the suggestion did not.
@@ -595,7 +609,20 @@ try {
   await badge('经验').click();
   await proposals.filter({hasText:'先确认交付范围'}).getByRole('button',{name:'确认写入'}).click();
   await until(()=>service.snapshot().data.memoryCount===1&&service.snapshot().data.proposalCount===1);
-  await page.locator('.memrow').filter({hasText:'先确认交付范围'}).waitFor();
+  const savedExperience=page.locator('.memrow').filter({hasText:'先确认交付范围'});
+  await savedExperience.waitFor();
+  assert.doesNotMatch(await savedExperience.innerText(),/林悦|om_fixture/);
+  assert.match(await savedExperience.innerText(),/1 个会话.*更新/);
+  const sourceCount=sourceReads.length;
+  await savedExperience.click();
+  await dialog.getByRole('switch',{name:'启用记忆'}).waitFor();
+  assert.doesNotMatch(await dialog.innerText(),/查看来源|林悦|om_fixture|回复复盘|总结于/);
+  await dialog.getByRole('button',{name:'1 个会话'}).click();
+  await dialog.getByText('林悦',{exact:true}).waitFor();
+  assert.equal(sourceReads.length,sourceCount);
+  await screenshot('memory-detail');
+  await dialog.getByRole('button',{name:'关闭'}).click();
+  await dialog.waitFor({state:'hidden'});
   // Direct Feishu replies enter the journal without attributing them by hand.
   await click('配置');
   await dialog.getByRole('switch',{name:'回复学习'}).click();
@@ -623,13 +650,28 @@ try {
   await page.getByRole('button',{name:'交流风格待确认 2'}).waitFor();
   const baselineCards=await dimensions();
   assert.equal(new Set(baselineCards.map(c=>c[1])).size,1);
-  await badge('交流风格').click();await click('下一条');
+  const scopeDialog=page.getByRole('dialog',{name:'应用范围'});
+  const picker=locator=>locator.getByRole('button',{name:/^应用范围，/});
+  await badge('交流风格').click();
+  await picker(proposals).click();
+  await scopeDialog.getByText('全部会话',{exact:true}).click();
+  await scopeDialog.getByText('确定',{exact:true}).click();
+  assert.equal(await picker(proposals).innerText(),'全部会话');
+  await click('下一条');
+  assert.equal(await picker(proposals).innerText(),'仅此会话');
   assert.deepEqual(await dimensions(),baselineCards);
   assert.ok(await proposals.evaluate(el=>el.getBoundingClientRect().bottom<=document.querySelector('.vs-statusbar').getBoundingClientRect().top));
   await page.screenshot({path:join(work,'proposals.png'),animations:'disabled'});
   await proposals.filter({hasText:'回答直接'}).getByRole('button',{name:'编辑'}).click();
   await dialog.getByRole('combobox',{name:'记忆类型'}).click();
   await dialog.getByRole('option',{name:'习惯'}).click();
+  await picker(dialog).click();
+  await scopeDialog.getByText('指定会话',{exact:true}).click();
+  await scopeDialog.getByRole('textbox',{name:'搜索会话'}).waitFor();
+  assert.equal(await scopeDialog.evaluate(el=>el.parentElement.closest('.vs-dialog')===null),true);
+  await scopeDialog.getByText('仅保存',{exact:true}).click();
+  await scopeDialog.getByText('取消',{exact:true}).click();
+  assert.equal(await picker(dialog).innerText(),'仅此会话');
   await dialog.getByRole('textbox',{name:'内容'}).fill('给出下一步。');
   await dialog.getByRole('button',{name:'确认写入'}).click();
   await dialog.waitFor({state:'hidden'});
@@ -1101,6 +1143,26 @@ try {
   await page.getByText('状态已变化，请核对后重试。').waitFor();
   assert.equal(dismissals.length,4);
   assert.equal(service.snapshot().data.proposalCount,103);
+  await page.getByRole('searchbox',{name:'搜索记忆'}).clear();
+  await click('添加记忆');
+  await dialog.getByRole('combobox',{name:'关联会话'}).click();
+  await dialog.getByRole('option',{name:'林悦'}).click();
+  await dialog.getByRole('textbox',{name:'内容'}).fill('仅在两个会话使用这条知识。');
+  await picker(dialog).click();
+  assert.equal(await scopeDialog.getByText('全部会话',{exact:true}).count(),0);
+  await scopeDialog.getByText('指定会话',{exact:true}).click();
+  await scopeDialog.getByRole('checkbox',{name:'林悦'}).uncheck();
+  assert.ok(await scopeDialog.getByRole('button',{name:'确定'}).isDisabled());
+  await scopeDialog.getByRole('checkbox',{name:'林悦'}).check();
+  await scopeDialog.getByRole('textbox',{name:'搜索会话'}).fill('产品');
+  await scopeDialog.getByRole('checkbox',{name:'产品讨论群'}).check();
+  await scopeDialog.getByText('确定',{exact:true}).click();
+  assert.equal(await picker(dialog).innerText(),'2 个会话');
+  await dialog.getByRole('button',{name:'保存记忆'}).click();
+  await dialog.waitFor({state:'hidden'});
+  const saved=service.snapshot().agent.memories.find(m=>m.text==='仅在两个会话使用这条知识。');
+  assert.deepEqual(saved.allowedChatIds,['oc_fixture','oc_group']);
+  assert.equal(commands.filter(m=>m==='memory.save').length,1);
   assert.deepEqual(faults, []);
   console.log(JSON.stringify({ work, registrations, configured, pages, polls, commands, included: 3, simulatedSends: sends.length, simulatedModelCalls: modelRequests.length }));
 } catch (error) {
