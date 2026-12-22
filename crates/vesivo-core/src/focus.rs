@@ -112,7 +112,7 @@ fn parse_focus(m: &V, allowed: &[V]) -> Result<Vec<V>> {
 }
 fn messages(data: &V) -> V {
     let mut prompt = include_str!("focus.txt").to_owned();
-    if data.get("imageSources").is_some() {
+    if data.get("imageCount").is_some() {
         prompt.push_str(vision::INSTRUCTIONS);
     }
     json!([{"role":"system","content":prompt},{"role":"user","content":data.to_string()}])
@@ -296,6 +296,7 @@ impl Service {
         })
     }
     pub(crate) fn focus_remove(&self, a: &str, c: &str, erase: bool) -> Result<()> {
+        self.forget_focus_images(Some(c));
         for table in ["focus_rules", "focus_pending", "focus_items", "focus_daily"]
             .iter()
             .take(if erase { 4 } else { 2 })
@@ -310,6 +311,7 @@ impl Service {
         Ok(())
     }
     pub(crate) fn focus_clear(&self, erase: bool) -> Result<()> {
+        self.forget_focus_images(None);
         self.db
             .execute_batch("DELETE FROM focus_rules;DELETE FROM focus_pending;")?;
         if erase {
@@ -422,7 +424,6 @@ impl Service {
         all.sort_by(by_time);
         let mut bytes = 0;
         let mut fresh = vec![];
-        let mut image_count = 0;
         for id in ids {
             let Some(m) = all.iter().find(|m| m["messageId"] == id) else {
                 self.db.execute(
@@ -436,8 +437,7 @@ impl Service {
                 .len()
                 + id.len()
                 + 90;
-            image_count += vision::count(m);
-            if !fresh.is_empty() && (bytes + size > 11000 || image_count > vision::MAX_IMAGES) {
+            if !fresh.is_empty() && bytes + size > 11000 {
                 break;
             }
             bytes += size;
@@ -456,9 +456,9 @@ impl Service {
             json!({"id":m["messageId"],"from":from,"at":m["createTimeMs"],"text":excerpt(&json!(vision::content(m)),len)})
         };
         let mut data = json!({"instruction":r["instruction"],"role":r["role"],"at":self.now(),"incoming":fresh.iter().map(|m|line(m,1100)).collect::<Vec<_>>(),"prior":[],"feedback":[],"memories":[],"context":[]});
-        let images = vision::sources(&fresh);
-        if !items(&images).is_empty() {
-            data["imageSources"] = images;
+        let image_count: usize = fresh.iter().map(vision::count).sum();
+        if image_count > 0 {
+            data["imageCount"] = json!(image_count);
         }
         let prior=self.focus_rows("SELECT data FROM focus_items WHERE account=? AND chat=? AND json_extract(data,'$.ruleId')=? ORDER BY json_extract(data,'$.tracking') DESC,at DESC LIMIT 18",[a,c,s(&r["ruleId"])])?;
         for x in prior
@@ -510,6 +510,17 @@ impl Service {
         let batch = json!({"rule":r,"fresh":fresh,"messages":messages(&data)});
         self.focus_transition(&batch, "running")?;
         Ok(batch)
+    }
+    pub(crate) fn focus_defer(&self, batch: &V, at: i64) -> Result<()> {
+        let ids = items(&batch["fresh"])
+            .iter()
+            .map(|m| &m["messageId"])
+            .collect::<Vec<_>>();
+        let r = &batch["rule"];
+        self.db.execute("UPDATE focus_pending SET state='pending',due=? WHERE account=? AND chat=? AND state='running' AND mid IN (SELECT value FROM json_each(?))",
+            params![at,s(&r["accountKey"]),s(&r["chatId"]),json!(ids).to_string()])?;
+        self.agent.focus_due.set(None);
+        Ok(())
     }
     pub(crate) fn focus_transition(&self, batch: &V, state: &str) -> Result<()> {
         let ids = json!(

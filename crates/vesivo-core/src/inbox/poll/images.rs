@@ -2,22 +2,21 @@
 //! authorized read, or a new, normally metered window. Never advance cursors.
 use super::*;
 
-const READ_FAILED: &str = "未能读取这轮消息的图片。请核对原图和飞书读取权限后重新起草。";
-const LIMITED: &str = "图片读取额度不足，请稍后重新起草或在飞书查看原图。";
+const READ_FAILED: &str = "未能读取这轮消息的图片。请核对原图和飞书读取权限。";
 const NO_CONTENT: &str = "图片已失效、过大或格式不支持。请在飞书查看原图，本轮未生成回复。";
 
 impl Service {
-    pub(crate) fn model_images(&mut self, task: &V, policy: &V) -> Result<Vec<V>> {
+    // A temporary limit yields a wake time, never a partial model request.
+    // Rebuild the ordered resource list on every resume before reusing bytes.
+    pub(crate) fn load_image_window(
+        &mut self,
+        task: &V,
+        policy: &V,
+        buffer: &mut vision::ImageBuffer,
+        limit: usize,
+    ) -> Result<Option<i64>> {
+        let slice_start = self.now();
         let sources = items(&task["imageSources"]);
-        if sources.is_empty() {
-            return Ok(vec![]);
-        }
-        if sources.len() > vision::MAX_IMAGES {
-            return fail(
-                "unsupported",
-                "一轮最多分析 4 张图片，请分开发送或由本人核对。",
-            );
-        }
         if !task["learning"].is_null() || !task["review"].is_null() || self.inbox.reading {
             return Err(safe_error("permission"));
         }
@@ -71,10 +70,29 @@ impl Service {
         if !keys.iter().map(|(id, _)| *id).eq(sources.iter()) {
             return fail("permission", READ_FAILED);
         }
-        if keys.len() as i64 > n(&grant["maxRequestsPerWindow"]) {
-            return fail("permission", LIMITED);
+        let binding = digest(&json!([
+            task["accountKey"],
+            chat,
+            grant["grantId"],
+            policy["policyId"],
+            policy["version"],
+            policy["modelFingerprint"],
+            keys
+        ]));
+        if buffer.binding.get_or_insert_with(|| binding.clone()) != &binding
+            || buffer.loaded() > keys.len()
+        {
+            return fail("permission", READ_FAILED);
         }
-        self.assert_current_binding()?;
+        if buffer.loaded() == keys.len() {
+            return Ok(None);
+        }
+        let mut bytes = buffer.bytes();
+        if bytes >= limit {
+            return Ok(Some(self.now()));
+        }
+        let cap = n(&grant["maxRequestsPerWindow"]);
+        let interval = n(&grant["minIntervalMs"]);
         let mut window = Window {
             grant,
             account: self.active_key()?,
@@ -87,30 +105,56 @@ impl Service {
         };
         window.allowed(self)?;
         let last=self.db.query_row(
-            "SELECT run_id,requests,status FROM runs WHERE grant_id=? AND chat_id=? AND account_key=? ORDER BY started_ms DESC,rowid DESC LIMIT 1",
-            params![window.grant_id(),chat,window.account],|r|Ok((r.get::<_,String>(0)?,r.get::<_,i64>(1)?,r.get::<_,String>(2)?))
+            "SELECT run_id,requests,status,started_ms FROM runs WHERE grant_id=? AND chat_id=? AND account_key=? ORDER BY started_ms DESC,rowid DESC LIMIT 1",
+            params![window.grant_id(),chat,window.account],|r|Ok((r.get::<_,String>(0)?,r.get::<_,i64>(1)?,r.get::<_,String>(2)?,r.get::<_,i64>(3)?))
         ).optional()?;
-        let reuse = if let Some((id, requests, status)) = last
+        let mut started = self.now();
+        let reuse = if let Some((id, requests, status, at)) = last
             && status == "complete"
             && requests >= 0
-            && requests + keys.len() as i64 <= n(&window.grant["maxRequestsPerWindow"])
+            && requests < cap
         {
             window.id = id;
             window.requests = requests;
+            started = at;
             true
         } else {
-            window.reserve(self).map_err(|e| {
-                if e.kind == "permission" {
-                    Error::new("permission", LIMITED)
-                } else {
-                    e
+            if let Some((used, last)) = self
+                .db
+                .query_row(
+                    "SELECT windows_used,last_started_ms FROM usage WHERE grant_id=? AND chat_id=?",
+                    params![window.grant_id(), chat],
+                    |r| Ok((r.get::<_, i64>(0)?, r.get::<_, Option<i64>>(1)?)),
+                )
+                .optional()?
+            {
+                if !has_read_window(&window.grant, used) {
+                    return fail(
+                        "permission",
+                        "此会话的读取许可总额度已用完，本轮未生成回复。",
+                    );
                 }
-            })?;
+                if let Some(at) = last
+                    && at.saturating_add(interval) > self.now()
+                {
+                    return Ok(Some(at.saturating_add(interval)));
+                }
+            }
             false
         };
+        self.assert_current_binding()?;
+        window.allowed(self)?;
+        if !reuse {
+            started = self.now();
+            window.reserve(self)?;
+        }
         let result = (|| {
-            let mut images = Vec::with_capacity(keys.len());
-            for (mid, key) in keys {
+            for (mid, key) in keys.into_iter().skip(buffer.loaded()) {
+                // Each download can take 15 seconds. Yield before the next
+                // one would use up a focus job's 65-second time slice.
+                if window.requests >= cap || bytes >= limit || self.now() - slice_start >= 30_000 {
+                    break;
+                }
                 // A previous resource may have taken long enough for the
                 // task deadline, cancellation or policy expiry to kick in.
                 self.agent_base(task, Some(policy), false)?;
@@ -136,14 +180,26 @@ impl Service {
                 if data["messageId"] != *mid || !vision::jpeg(s(&data["jpeg"])) {
                     return fail("protocol", NO_CONTENT);
                 }
-                images.push(json!({"messageId":mid,"jpeg":data["jpeg"].take()}));
+                bytes += vision::part_cost(data);
+                buffer.parts.push(data.take());
             }
-            Ok(images)
+            Ok(if buffer.loaded() == sources.len() {
+                None
+            } else if window.requests >= cap {
+                Some(started.saturating_add(interval))
+            } else {
+                Some(self.now())
+            })
         })();
         if !reuse {
             self.db.execute("UPDATE runs SET status=?,completed_ms=?,error_kind=? WHERE run_id=? AND status='running'",
                 params![if result.is_ok(){"complete"}else{"failed"},self.now(),result.as_ref().err().map(|e|&e.kind),window.id])?;
         }
-        result
+        match result {
+            // A throttled request was charged but did not return an image.
+            // Resume from that image, respecting the normal read grant.
+            Err(e) if e.kind == "rate_limit" => Ok(Some(self.now().saturating_add(60_000))),
+            result => result,
+        }
     }
 }

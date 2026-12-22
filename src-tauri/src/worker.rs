@@ -28,7 +28,7 @@ use std::{
 #[cfg(test)]
 mod model_tests;
 pub(crate) mod transition;
-const MAX_LINE: usize = 8 * 1024 * 1024;
+const MAX_LINE: usize = vesivo_core::vision::FRAME_BYTES;
 const MANIFEST: &str = include_str!("../resources/manifest.json");
 const RUNTIME_LOCK: &str = include_str!("../../config/runtime-lock.json");
 const CLI_LOCK: &str = include_str!("../../config/cli-lock.json");
@@ -1172,6 +1172,14 @@ impl Worker {
     fn accept_snapshot_or_reply(&self, mut value: Value, on_snapshot: &dyn Fn(Value)) {
         // Keep the preview revision and one-use receipt private to the supervisor.
         fn public_snapshot(snapshot: &mut Value) {
+            if let Some(tasks) = snapshot
+                .pointer_mut("/agent/tasks")
+                .and_then(Value::as_array_mut)
+            {
+                for task in tasks.iter_mut().filter_map(Value::as_object_mut) {
+                    task.remove("imageRequest");
+                }
+            }
             if let Some(fields) = snapshot
                 .pointer_mut("/agent/learning")
                 .and_then(Value::as_object_mut)
@@ -1497,6 +1505,10 @@ impl Worker {
                         && t["learning"]["modelFingerprint"] == r.model_fingerprint
                 })
             });
+        let uses_images = !r.images.is_empty()
+            || vesivo_core::items(&s["agent"]["tasks"]).iter().any(|task| {
+                task["taskId"] == r.task_id && !vesivo_core::items(&task["imageSources"]).is_empty()
+            });
         independent_profile(&s)
             && secure_dpop(&s)
             && s["runtime"]["paused"] == false
@@ -1515,7 +1527,7 @@ impl Worker {
                         && p["readBlocked"] != true
                         && (p["takenOver"] == false || learning)
                         && p["modelConsent"] == true
-                        && (r.images.is_empty()
+                        && (!uses_images
                             || explicit_grant(&s, &p["readGrantId"], &r.chat_id, now)
                                 && s["readGrants"].as_array().is_some_and(|gs| {
                                     gs.iter().any(|g| {
@@ -3750,19 +3762,63 @@ createInterface({input:process.stdin}).on('line',line=>{const r=JSON.parse(line)
 
 // The focus rule is an additional constraint. A model plan cannot opt into a
 // different route or acquire the action set of a delegated conversation.
-fn image_context_matches(task: &Value, request: &ModelRequest) -> bool {
+fn image_context_matches(task: &Value, r: &ModelRequest) -> bool {
     let sources = vesivo_core::items(&task["imageSources"]);
+    let stage = &task["imageRequest"];
     if sources.is_empty() {
-        return request.images.is_empty();
+        return r.images.is_empty() && stage.is_null();
     }
-    task["learning"].is_null()
-        && task["review"].is_null()
-        && task["bodyDeleted"] != true
-        && sources.len() <= vesivo_core::vision::MAX_IMAGES
-        && sources.len() == request.images.len()
-        && sources.iter().zip(&request.images).all(|(id, image)| {
-            id == &image.message_id && vesivo_core::items(&task["contextMessageIds"]).contains(id)
-        })
+    if !task["learning"].is_null()
+        || !task["review"].is_null()
+        || task["bodyDeleted"] == true
+        || !sources
+            .iter()
+            .all(|mid| vesivo_core::items(&task["contextMessageIds"]).contains(mid))
+    {
+        return false;
+    }
+    let expected = if stage.is_null() {
+        if r.tools.is_empty() {
+            return false;
+        }
+        sources
+    } else {
+        // An extraction may read only this exact slice and cannot call tools.
+        // A text-only synthesis must cover the entire ordered image sequence.
+        let (Some(start), Some(count), Some(text)) = (
+            stage["start"].as_u64(),
+            stage["count"].as_u64(),
+            r.messages
+                .get(1)
+                .filter(|m| m.role == "user")
+                .and_then(|m| m.content.as_deref()),
+        ) else {
+            return false;
+        };
+        if stage["callId"] != r.call_id
+            || stage["taskId"] != r.task_id
+            || stage["inputHash"] != vesivo_core::sha256(text)
+            || count != r.images.len() as u64
+            || start > sources.len() as u64
+        {
+            return false;
+        }
+        if count == 0 {
+            return start == sources.len() as u64 && !r.tools.is_empty();
+        }
+        if !r.is_image_observation() {
+            return false;
+        }
+        let Some(slice) = sources.get(start as usize..(start + count) as usize) else {
+            return false;
+        };
+        slice
+    };
+    expected.len() == r.images.len()
+        && expected
+            .iter()
+            .zip(&r.images)
+            .all(|(mid, p)| mid == &p.message_id)
 }
 fn current_focus_task(s: &Value, t: &Value, r: &ModelRequest, now: u64) -> bool {
     let key = t["businessKey"].as_str().unwrap_or_default();
@@ -3774,8 +3830,7 @@ fn current_focus_task(s: &Value, t: &Value, r: &ModelRequest, now: u64) -> bool 
         return true;
     };
     rule.is_string()
-        && r.tools.len() == 1
-        && r.tools[0].name == tool
+        && (r.is_image_observation() || r.tools.len() == 1 && r.tools[0].name == tool)
         && s["agent"]["focus"]["rules"]
             .as_array()
             .is_some_and(|rules| {

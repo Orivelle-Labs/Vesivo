@@ -24,7 +24,7 @@ pub(super) fn post_images(content: &V) -> Option<V> {
             continue;
         }
         let key = &node["image_key"];
-        if !vesivo_core::vision::key(s(key)) || keys.len() == vesivo_core::vision::MAX_IMAGES {
+        if !vesivo_core::vision::key(s(key)) {
             // Keep an explicit unavailable marker. Never send a partial post.
             return Some(json!([]));
         }

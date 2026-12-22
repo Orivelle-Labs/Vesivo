@@ -24,9 +24,17 @@ pub(crate) fn wire(r: &ModelRequest, model: &str, plan: bool) -> Value {
                 m.role.as_str()
             };
             if role == "user" && !r.images.is_empty() {
+                let first = if r.is_image_observation() {
+                    serde_json::from_str::<Value>(content)
+                        .ok()
+                        .and_then(|data| data["imageStart"].as_u64())
+                        .unwrap_or(1)
+                } else {
+                    1
+                };
                 let mut parts = vec![json!({"type":"input_text","text":content})];
                 for (index, image) in r.images.iter().enumerate() {
-                    parts.push(json!({"type":"input_text","text":format!("图片 {} · 消息 {}",index+1,image.message_id)}));
+                    parts.push(json!({"type":"input_text","text":format!("图片 {} · 消息 {}",first.saturating_add(index as u64),image.message_id)}));
                     parts.push(json!({"type":"input_image","image_url":format!("data:image/jpeg;base64,{}",image.jpeg),"detail":"auto"}));
                 }
                 input.push(json!({"role":role,"content":parts}));
@@ -336,7 +344,15 @@ mod tests {
         assert!(r.validate().is_err());
         r.messages.pop();
         r.images.resize(5, r.images[0].clone());
+        r.validate().unwrap();
+        data.resize(vesivo_core::vision::MAX_JPEG - 2, 1);
+        data.extend([0xff, 0xd9]);
+        for image in &mut r.images {
+            image.jpeg = STANDARD.encode(&data);
+        }
         assert!(r.validate().is_err());
+        r.images.pop();
+        r.validate().unwrap();
     }
     #[test]
     fn plan_and_api_round_trip_tools_usage_and_history_without_service_state() {

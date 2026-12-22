@@ -53,6 +53,12 @@ fn vision_converts_local_png_into_a_valid_jpeg_and_rejects_bad_inputs() {
     let png = include_bytes!("../../../../../src-tauri/icons/icon.png");
     let bytes = image_io::jpeg(png).expect("real PNG");
     assert!(vision::jpeg(&STANDARD.encode(&bytes)));
+    let sample = include_bytes!("../../../../../evidence/phase2/screenshots/overview-light.jpg");
+    let large = image_io::jpeg(sample).unwrap();
+    let compact = smaller_jpeg(&STANDARD.encode(&large)).expect("smaller in-memory JPEG");
+    assert!(vision::jpeg(&compact));
+    assert!(STANDARD.decode(compact).unwrap().len() <= large.len() / 2);
+    assert!(smaller_jpeg("not a JPEG").is_none());
     let mut tagged = bytes;
     let private = b"private-camera-comment";
     let len = (private.len() + 2) as u8;

@@ -63,6 +63,19 @@ fn vision_handles_only_images_bound_to_the_visible_original_message() {
     assert_eq!(m["imageKeys"], json!(["img_first", "img_second"]));
     assert_eq!(m["richText"], "请看[图片]\n[图片]");
     assert!(parsed("interactive", post, false)["imageKeys"].is_null());
+    let mut nodes = (0..9)
+        .map(|n| json!({"tag":"img","image_key":format!("img_{n}")}))
+        .collect::<Vec<_>>();
+    let many = parsed("post", json!({"content":[nodes]}), false);
+    assert_eq!(
+        many["imageKeys"],
+        json!((0..9).map(|n| format!("img_{n}")).collect::<Vec<_>>())
+    );
+    nodes.push(json!({"tag":"img","image_key":"invalid"}));
+    assert_eq!(
+        parsed("post", json!({"content":[nodes]}), false)["imageKeys"],
+        json!([])
+    );
 }
 fn raw() -> V {
     json!({"message_id":"om_test","chat_id":"oc_fixture","msg_type":"text","create_time":"1700000000123","update_time":1700000000456u64,"sender":{"id":"ou_peer","sender_type":"user","id_type":"open_id"},"body":{"content":json!({"text":"中文🙂"}).to_string()},"parent_id":"om_parent","root_id":"om_root","thread_id":"omt_test"})

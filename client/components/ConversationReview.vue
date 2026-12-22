@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import { useClientStore } from '../stores/client';
-import { decisionChoices, decisionPrompt, type ConversationItem } from '../conversations';
+import { decisionChoices, decisionPrompt, imageProgress, type ConversationItem } from '../conversations';
 import ApprovalCard from './ApprovalCard.vue';
 import Icon from './Icon.vue';
 
@@ -34,7 +34,7 @@ async function act(action:'answer'|'dismiss'|'redraft'|'takeover') {
   <ApprovalCard v-if="approval" :key="item.key" :approval="approval" inline :recipient="recipient"
     v-model:edit="client.replyEdits[item.key]" :redraft="canRedraft" :can-close="canClose"
     @redraft="act('redraft')" @dismiss="act('dismiss')" @takeover="act('takeover')"/>
-  <div v-else-if="processing" class="done" role="status"><Icon name="spark"/>正在处理，来信会保留到处理完成。</div>
+  <div v-else-if="processing" class="done" role="status"><Icon name="spark"/>{{imageProgress(task) || '正在处理，来信会保留到处理完成。'}}</div>
   <article v-else-if="decision" class="draft askbox">
     <div class="editor-title"><strong><Icon name="decision"/>待你决定</strong></div>
     <p class="question">{{decisionPrompt(decision)}}</p>

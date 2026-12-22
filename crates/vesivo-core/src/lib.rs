@@ -39,6 +39,11 @@ pub trait Host: Send + Sync {
         Ok(Box::new(move || Ok(result.take())))
     }
     fn call(&self, kind: &str, params: V) -> Result<V>;
+    /// Re-encode one already-authorized local JPEG after an explicit size
+    /// rejection. Never fetch the original again or write it to disk.
+    fn smaller_jpeg(&self, _encoded: &str) -> Option<String> {
+        None
+    }
     fn emit(&self, event: V);
     // A single revision published solely to record interrupted work. Never
     // called for a permission, identity or configuration change.

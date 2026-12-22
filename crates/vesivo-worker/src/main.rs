@@ -18,7 +18,7 @@ use vesivo_core::{Host, Result, Service, V, internal_method, json, n, s, safe_er
 use zeroize::Zeroizing;
 const FRAME: usize = 262144;
 const REQUEST: usize = 65536;
-const OUTPUT: usize = 8 * 1024 * 1024;
+const OUTPUT: usize = vesivo_core::vision::FRAME_BYTES;
 static STOP: AtomicBool = AtomicBool::new(false);
 extern "C" fn interrupt(_: libc::c_int) {
     STOP.store(true, Ordering::Release)
@@ -175,6 +175,13 @@ impl Drop for LoginProcess {
     }
 }
 impl Host for Channel {
+    #[cfg(target_os = "macos")]
+    fn smaller_jpeg(&self, encoded: &str) -> Option<String> {
+        if self.cancelled() {
+            return None;
+        }
+        adapter::smaller_jpeg(encoded)
+    }
     fn wait_login(&self, code: &str) -> Result<vesivo_core::LoginWait> {
         if self.cancelled() || !self.profile_ready() {
             return Err(safe_error("process"));
@@ -564,7 +571,8 @@ fn run() -> Result<()> {
 fn valid_images(value: &V) -> bool {
     use vesivo_core::vision;
     value.as_array().is_some_and(|parts| {
-        (1..=vision::MAX_IMAGES).contains(&parts.len())
+        !parts.is_empty()
+            && vision::fits(parts.iter().map(|p| (s(&p["messageId"]), s(&p["jpeg"]))))
             && parts.iter().all(|p| {
                 p.as_object().is_some_and(|m| m.len() == 2)
                     && stable_id(&p["messageId"])

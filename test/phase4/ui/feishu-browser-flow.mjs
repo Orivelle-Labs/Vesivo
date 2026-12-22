@@ -589,6 +589,20 @@ try {
   await page.screenshot({path:join(work,'unread-compact.png')});
   const visualReview=structuredClone(nativeView(service.snapshot()));
   const replyTask=visualReview.agent.approvals.find(a=>a.status==='pending' && a.toolName==='messages_reply').taskId;
+  const waitingImages=structuredClone(visualReview);
+  waitingImages.agent.approvals=waitingImages.agent.approvals.filter(a=>a.taskId!==replyTask);
+  const imageTask=waitingImages.agent.tasks.find(t=>t.taskId===replyTask);
+  Object.assign(imageTask,{status:'queued',imageSources:Array.from({length:6},(_,n)=>'om_picture_'+n),
+    reason:'已读取 3/6 张图片，稍后自动继续。'});
+  await page.evaluate(s=>globalThis.pushState(s),waitingImages);
+  await page.locator('[role="status"]').filter({hasText:'已读取 3/6 张图片，稍后自动继续。'}).waitFor();
+  assert.equal(await page.getByRole('button',{name:'重新起草'}).count(),0);
+  assert.equal(sends.length,0);
+  const allImages=structuredClone(visualReview);
+  allImages.agent.tasks.find(t=>t.taskId===replyTask).imageSources=imageTask.imageSources;
+  await page.evaluate(s=>globalThis.pushState(s),allImages);
+  await page.getByText(/起草参考 6 张图片/).waitFor();
+  assert.equal(await page.getByText(/已读取 3\/6 张图片/).count(),0);
   visualReview.agent.tasks.find(t=>t.taskId===replyTask).imageSources=['om_picture'];
   await page.evaluate(s=>globalThis.pushState(s),visualReview);
   await page.getByText(/起草参考 1 张图片/).waitFor();

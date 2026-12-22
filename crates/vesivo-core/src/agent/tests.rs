@@ -59,6 +59,7 @@ struct Mock {
     sent: Mutex<Vec<V>>,
     image_reads: Mutex<Vec<V>>,
     image_error: Mutex<V>,
+    image_length: AtomicU64,
     lose_reply: AtomicBool,
     stale: AtomicBool,
     cancelled: AtomicBool,
@@ -68,6 +69,9 @@ struct Mock {
     published: AtomicU64,
 }
 impl Host for Mock {
+    fn smaller_jpeg(&self, encoded: &str) -> Option<String> {
+        (encoded.len() > 4096).then(|| vision_tests::sized_payload(1024))
+    }
     fn now(&self) -> i64 {
         self.time.load(SeqCst)
     }
@@ -159,7 +163,9 @@ impl Host for Mock {
                         .any(|m| m["messageId"] == p["messageId"]
                             && has(&m["imageKeys"], &p["imageKey"]))
                 );
-                ok(json!({"messageId":p["messageId"],"jpeg":vision_tests::payload()}))
+                ok(
+                    json!({"messageId":p["messageId"],"jpeg":vision_tests::sized_payload(self.image_length.load(SeqCst) as usize)}),
+                )
             }
             "messageReadStatus" => ok(self.read_status.lock().unwrap().clone()),
             "listMessages" => ok(
