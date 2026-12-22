@@ -240,7 +240,8 @@
     "memory.list": [
       "offset",
       "limit",
-      "section"
+      "section",
+      "memoryId"
     ],
     "memory.save": [
       "memoryId",

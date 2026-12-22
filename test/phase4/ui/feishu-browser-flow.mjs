@@ -182,8 +182,34 @@ try {
   });
   let conflictOnDiscovery = true, conflictOnLearning = true;
   const dismissals = [];
+  const reviewTime = new Date(new Date().getFullYear(), 11, 21, 15, 42).getTime();
+  const summaryTime = reviewTime + (6*60+18)*60000;
+  const sourceReads = [];
+  const slowSource = deferred(), sourceReturned = deferred();
   await page.exposeFunction('callService', async request => {
     commands.push(request.method);
+    // The historical JS service predates the native, read-only source view.
+    // Rust tests cover resolution from real sample / operation records.
+    if (request.method==='memory.list' && request.params.section==='source') {
+      const {memoryId} = request.params;
+      assert.deepEqual(request.params,{section:'source',memoryId});
+      assert.equal(request.expectedRevision,undefined);
+      sourceReads.push(memoryId);
+      const note=service.agent.storage.proposals(service.activeKey).find(m=>m.memoryId===memoryId);
+      const group=note?.chatId==='oc_group';
+      const lines=[
+        {sender:group?'周航':'林悦',text:group?'登录页白屏，大家能复现吗？':'今天能把测试包发给客户吗？',createTimeMs:reviewTime,truncated:false},
+        {sender:'我',text:group?'发下机型、系统版本和操作录屏，我按相同环境试。':'支付回归还没跑完，我问下测试，下午四点前答复你。',createTimeMs:reviewTime+30000,truncated:false},
+      ];
+      if(memoryId==='p-3') {
+        await slowSource.promise;
+        sourceReturned.resolve();
+      }
+      const quoted=['p-0','p-1','p-3','p-102'].includes(memoryId);
+      const data=note?{memoryId,chatId:note.chatId,updatedAtMs:note.updatedAtMs,
+        messages:quoted?lines:[],reason:quoted?null:memoryId==='p-2'?'cleared':memoryId==='p-4'?'outcome':'unavailable'}:{};
+      return {requestId:request.requestId,ok:true,revision:service.revision,data};
+    }
     if (request.method==='tasks.handled') {
       const {action,changeId,chatId}=request.params;
       assert.equal(request.expectedRevision,service.revision);
@@ -951,9 +977,12 @@ try {
   assert.equal(sends.length,1);
   // Uneven data, long content, and a category on the second IPC page.
   const sample=service.agent.storage.memories(service.activeKey)[0];
+  const examples=['测试还没结束时，先说明进度，约好几点给答复。等测试通过后，再承诺交付时间。',
+    '遇到偶发的白屏问题，先收集机型、系统版本和操作录屏，尽量在相同环境下复现。'];
   for(let i=0;i<103;i++){
     service.agent.storage.saveMemory({...sample,category:'knowledge',memoryId:'m-'+i,text:i===102?'测试非常长的条目'.repeat(55):'知识记录 '+i});
-    service.agent.storage.saveProposal({...sample,pending:true,category:i===102?'habit':'experience',memoryId:'p-'+i,text:'建议 '+i});
+    service.agent.storage.saveProposal({...sample,pending:true,category:i===102?'habit':'experience',memoryId:'p-'+i,
+      chatId:i===1?'oc_group':'oc_fixture',updatedAtMs:summaryTime,text:examples[i]??'建议 '+i});
   }
   service.changed();await events;await nav('记忆');
   await page.getByRole('button',{name:'经验待确认 102'}).waitFor();
@@ -964,8 +993,40 @@ try {
   const geometry=await dimensions();
   assert.equal(new Set(geometry.map(c=>c[1])).size,1);
   assert.ok(await knowledge.locator('.saved-notes').evaluate(el=>{el.scrollTop=300;return el.scrollTop>0}));
+  assert.ok(!sourceReads.some(id=>id.startsWith('p-')),'listing proposals must not fetch every excerpt');
   await badge('经验').click();
-  await click('下一条');await click('返回记忆');
+  const excerpt=proposals.locator('.excerpt');
+  await excerpt.getByText('今天能把测试包发给客户吗？').waitFor();
+  assert.equal(sourceReads.at(-1),'p-0');
+  assert.equal(await proposals.locator('.source b').innerText(),'与林悦的对话');
+  assert.equal(await proposals.locator('time').innerText(),'12 月 21 日 15:42');
+  assert.equal(await proposals.locator('.summarytitle b').innerText(),'经验总结');
+  assert.equal(await proposals.locator('.learning-note').innerText(),examples[0]);
+  await memoryCard('经验').screenshot({path:join(work,'review-card.png'),animations:'disabled'});
+  await excerpt.click();
+  await dialog.getByText(/总结于 .*12 月 21 日 22:00/).waitFor();
+  await dialog.getByText(/支付回归还没跑完/).waitFor();
+  await dialog.screenshot({path:join(work,'review-source.png'),animations:'disabled'});
+  await dialog.getByRole('button',{name:'关闭'}).click();
+  await click('下一条');
+  await excerpt.getByText('周航').waitFor();
+  await proposals.locator('.source .vc-avatar.is-group').waitFor();
+  assert.equal(await proposals.locator('.source b').innerText(),'产品讨论群');
+  assert.deepEqual(await dimensions(),geometry);
+  await memoryCard('经验').screenshot({path:join(work,'review-group.png'),animations:'disabled'});
+  await click('下一条');
+  await proposals.getByText('原消息已清理，无法核对对话时间。').waitFor();
+  assert.equal(await proposals.locator('time').innerText(),'12 月 21 日 22:00 总结');
+  assert.equal(await proposals.locator('.memory-exchange').count(),0);
+  await click('下一条');
+  await until(()=>sourceReads.at(-1)==='p-3');
+  await click('下一条');
+  await proposals.getByText('来自任务结果，没有对应的对话片段。').waitFor();
+  slowSource.resolve();await sourceReturned.promise;
+  await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+  assert.equal(await proposals.locator('.learning-note').innerText(),'建议 4');
+  assert.equal(await proposals.locator('.memory-exchange').count(),0);
+  await click('返回记忆');
   assert.ok(await knowledge.locator('.saved-notes').evaluate(el=>el.scrollTop>0));
   assert.deepEqual(await dimensions(),geometry);
   await knowledge.locator('.saved-notes').evaluate(el=>{el.scrollTop=0});
@@ -978,6 +1039,10 @@ try {
   assert.equal(await knowledge.locator('.memrow').count(),1);
   await page.setViewportSize({width:960,height:700});await page.emulateMedia({colorScheme:'dark'});
   await badge('习惯').click();await proposals.getByText('建议 102').waitFor();
+  await proposals.getByRole('button',{name:'查看对话',exact:true}).waitFor();
+  assert.ok(!await excerpt.isVisible());
+  await click('查看对话');await dialog.getByText('今天能把测试包发给客户吗？').waitFor();
+  await page.keyboard.press('Escape');await dialog.waitFor({state:'hidden'});
   assert.ok(await page.locator('.memory .group').evaluateAll(els=>els.every(el=>el.scrollWidth<=el.clientWidth+1&&el.scrollHeight<=el.clientHeight+1)));
   await page.screenshot({path:join(work,'memory-compact.png'),animations:'disabled'});
   // A new observation can update the same ID on a later page. The old click

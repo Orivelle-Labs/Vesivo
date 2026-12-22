@@ -223,6 +223,15 @@ impl Mock {
 fn setup() -> (Dir, Arc<Mock>, Service) {
     setup_with_second_group(false)
 }
+fn message_db(dir: &Dir, v: &Service) -> Connection {
+    let path = dir
+        .0
+        .join("accounts")
+        .join(v.active_key().unwrap())
+        .join("messages.sqlite");
+    assert!(path.is_file());
+    Connection::open(path).unwrap()
+}
 fn setup_with_second_group(second_group: bool) -> (Dir, Arc<Mock>, Service) {
     let host = Arc::new(Mock {
         second_group,
@@ -894,6 +903,15 @@ fn edited_reply_requires_verified_receipt_before_private_review_and_memory_confi
         );
         assert_eq!(page["total"], 2);
         let notes = &page["memories"];
+        let query = json!({"section":"source","memoryId":notes[0]["memoryId"]});
+        let revision = v.revision().unwrap();
+        let source = call(&mut v, "memory.list", query.clone());
+        assert_eq!(v.revision().unwrap(), revision);
+        assert_eq!(h.count(), 2);
+        assert_eq!(source["messages"][0]["text"], "何时？");
+        assert_eq!(source["messages"][1]["text"], "先明确范围。");
+        assert!(source["messages"][1]["createTimeMs"].is_null());
+        assert!(!source.to_string().contains("初稿"));
         call(
             &mut v,
             "memory.manage",
@@ -906,6 +924,8 @@ fn edited_reply_requires_verified_receipt_before_private_review_and_memory_confi
         );
         let memory = v.agent_snapshot().unwrap()["memories"][0].clone();
         assert_eq!(memory["trust"], "owner");
+        assert_eq!(call(&mut v, "memory.list", query), json!({}));
+        assert!(!memory.to_string().contains("先明确范围"));
         call(
             &mut v,
             "memory.delete",

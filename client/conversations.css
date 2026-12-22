@@ -22,7 +22,7 @@
 #vesivo-ui .vc-self>span:nth-child(2) {min-width:0}
 #vesivo-ui .vc-self strong,#vesivo-ui .vc-self small {display:block;text-overflow:ellipsis;white-space:nowrap;overflow:hidden}
 #vesivo-ui .vc-avatar {height:var(--a);width:var(--a);flex:0 0 var(--a);border-radius:50%;overflow:hidden;display:block}
-#vesivo-ui .vc-avatar.group {border-radius:27%}
+#vesivo-ui .vc-avatar.is-group {border-radius:27%}
 #vesivo-ui .vc-avatar svg {width:100%;height:100%}
 #vesivo-ui .vc-content {padding:0;overflow:hidden;display:flex;flex-direction:column;background:var(--paper)}
 #vesivo-ui .vc-content>.vs-notice-banner {position:fixed;left:50%;top:12px;transform:translateX(-50%);z-index:5;margin:0;box-shadow:0 3px 12px #132c4c18}

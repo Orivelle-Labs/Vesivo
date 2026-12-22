@@ -1,9 +1,12 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import type { AgentMemory, MemoryCategory } from '../../shared/agent';
-import { dateLabel, withinTextLimit } from '../agent';
+import { withinTextLimit } from '../agent';
 import { memoryOptions, category } from '../memory';
 import { useClientStore } from '../stores/client';
+import { sourceDate, useMemorySource } from '../composables/useMemorySource';
+import ConversationAvatar from './ConversationAvatar.vue';
+import MemoryExchange from './MemoryExchange.vue';
 import Icon from './Icon.vue';
 import ChoiceMenu from './ChoiceMenu.vue';
 import Modal from './Modal.vue';
@@ -19,7 +22,8 @@ const current=computed(()=>props.items[index.value]);
 let closed=false;
 onBeforeUnmount(()=>{closed=true;});
 const editId = ref(''), text = ref(''), editCategory = ref<MemoryCategory>('knowledge');
-const chatName = (id:string) => client.snapshot?.chats.find(c=>c.chatId===id)?.name||'会话';
+const { chat, title, messages, time, missing, sourceOpen } = useMemorySource(current);
+const labels = {knowledge:'知识要点',experience:'经验总结',habit:'个人习惯',style:'交流风格'};
 function edit(m?:AgentMemory) {
   editId.value=m?.memoryId??'';
   text.value=m?.text??'';
@@ -51,8 +55,12 @@ async function decide(memoryId:string,action:'confirm'|'dismiss') {
 </script>
 <template>
   <article v-if="current" class="proposed" aria-label="待确认记忆">
-    <div class="between">
-      <small>{{chatName(current.chatId)}} · {{dateLabel(current.updatedAtMs)}}</small>
+    <div class="between context">
+      <button class="source" :aria-disabled="!messages.length || undefined" :title="messages.length?'查看对话片段':undefined"
+        @click="sourceOpen=!!messages.length">
+        <ConversationAvatar :seed="current.chatId" :group="chat?.chatType==='group'" :size="25"/>
+        <b>{{title}}</b><i>·</i><time>{{time ? sourceDate(time) : sourceDate(current.updatedAtMs)+' 总结'}}</time>
+      </button>
       <strong v-if="current.conflict">有冲突</strong>
       <div v-if="items.length>1" class="pages">
         <button aria-label="上一条" :disabled="index===0||client.busy" @click="index--"><Icon name="back"/></button>
@@ -60,7 +68,17 @@ async function decide(memoryId:string,action:'confirm'|'dismiss') {
         <button aria-label="下一条" :disabled="index+1===items.length||client.busy" @click="index++"><Icon name="right"/></button>
       </div>
     </div>
-    <p :key="current.memoryId" class="vs-preserve-text" aria-live="polite">{{current.text}}</p>
+    <div :key="current.memoryId" class="content" aria-live="polite">
+      <button v-if="messages.length" class="excerpt" aria-label="查看对话片段" @click="sourceOpen=true">
+        <MemoryExchange :messages="messages"/>
+      </button>
+      <div v-else class="missing">{{missing}}</div>
+      <div class="summarytitle">
+        <b>{{labels[category(current)]}}</b>
+        <button v-if="messages.length" class="peek" @click="sourceOpen=true">查看对话<Icon name="right"/></button>
+      </div>
+      <p class="learning-note vs-preserve-text">{{current.text}}</p>
+    </div>
     <div class="btns">
       <button class="text return-list" @click="emit('close')"><Icon name="back"/>返回记忆</button>
       <button class="text" :disabled="client.busy" @click="decide(current.memoryId,'dismiss')">忽略</button>
@@ -68,6 +86,20 @@ async function decide(memoryId:string,action:'confirm'|'dismiss') {
       <button class="btn primary" :disabled="client.busy" @click="decide(current.memoryId,'confirm')">确认写入</button>
     </div>
   </article>
+  <Modal v-if="current && messages.length" v-model:open="sourceOpen" title="对话片段" surface>
+    <header class="dlg-title">
+      <h2 aria-hidden="true">对话片段</h2>
+      <button class="cross" aria-label="关闭" @click="sourceOpen=false"><Icon name="x"/></button>
+    </header>
+    <div class="memory-source-dialog">
+      <div class="who">
+        <ConversationAvatar :seed="current.chatId" :group="chat?.chatType==='group'" :size="30"/>
+        <b>{{title}}</b><time v-if="time">{{sourceDate(time,true)}}</time>
+      </div>
+      <MemoryExchange :messages="messages"/>
+      <small>总结于 {{sourceDate(current.updatedAtMs,true)}}</small>
+    </div>
+  </Modal>
   <Modal :open="!!editId" title="编辑建议" @update:open="edit()">
     <form @submit.prevent="decide(editId,'confirm')">
       <div class="vs-field">
