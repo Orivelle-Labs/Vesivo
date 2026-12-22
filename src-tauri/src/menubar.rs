@@ -46,6 +46,7 @@ pub(crate) struct Summary {
     dark: bool,
     paused: bool,
     sleeping: bool,
+    pending: u32,
     replies: u32,
     decisions: u32,
     unread: u32,
@@ -55,13 +56,22 @@ pub(crate) struct Summary {
 }
 impl Summary {
     fn valid(&self) -> bool {
-        matches!(
-            self.collection.as_str(),
-            "待就绪" | "已暂停" | "待连接" | "未开启" | "已到期" | "异常" | "收信中" | "准备中"
-        ) && matches!(
-            self.agent.as_str(),
-            "待就绪" | "已暂停" | "待连接" | "待配置" | "待授权" | "自动发送" | "发送前逐条确认"
-        )
+        self.pending <= self.replies.saturating_add(self.decisions)
+            && (self.pending > 0 || self.replies == 0 && self.decisions == 0)
+            && matches!(
+                self.collection.as_str(),
+                "待就绪" | "已暂停" | "待连接" | "未开启" | "已到期" | "异常" | "收信中" | "准备中"
+            )
+            && matches!(
+                self.agent.as_str(),
+                "待就绪"
+                    | "已暂停"
+                    | "待连接"
+                    | "待配置"
+                    | "待授权"
+                    | "自动发送"
+                    | "发送前逐条确认"
+            )
     }
 }
 
@@ -194,6 +204,8 @@ pub(crate) fn menubar_publish(
     {
         return Err(());
     }
+    #[cfg(target_os = "macos")]
+    lifecycle::show_pending(&app, summary.pending);
     app.emit_to(LABEL, "vesivo://menubar-summary", summary)
         .map_err(|_| ())
 }
@@ -267,12 +279,21 @@ mod tests {
     #[test]
     fn summary_carries_counts_and_fixed_labels_only() {
         let mut summary = json!({"dark":true,"paused":false,"sleeping":false,"unread":12,
-            "replies":2,"decisions":1,"due":2,"agent":"发送前逐条确认","collection":"收信中"});
+            "pending":2,"replies":2,"decisions":1,"due":2,"agent":"发送前逐条确认","collection":"收信中"});
         assert!(
             serde_json::from_value::<Summary>(summary.clone())
                 .unwrap()
                 .valid()
         );
+        for count in [0, 4] {
+            summary["pending"] = json!(count);
+            assert!(
+                !serde_json::from_value::<Summary>(summary.clone())
+                    .unwrap()
+                    .valid()
+            );
+        }
+        summary["pending"] = json!(2);
         summary["agent"] = json!("arbitrary message");
         assert!(
             !serde_json::from_value::<Summary>(summary.clone())

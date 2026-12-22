@@ -465,7 +465,11 @@ fn temporary_watch_deadline_leaves_model_time_and_mentions_follow_reply_route() 
         h.requests.lock().unwrap()[0]["tools"][0]["name"],
         "messages_reply"
     );
-    assert_eq!(first(&v)["reason"], "无需回复");
+    assert_eq!(
+        first(&v)["reason"],
+        "模型建议无需回复，请确认是否结束此事项。"
+    );
+    assert_eq!(first(&v)["status"], "waiting_owner");
     assert_eq!(stats(&v)["rules"][0]["pending"], 0);
     assert_eq!(h.writes(), 0);
 }

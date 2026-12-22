@@ -7,8 +7,8 @@ import Modal from './Modal.vue';
 import MessageText from './MessageText.vue';
 import { useClientStore } from '../stores/client';
 import { approvalFields, dateLabel, toolLabels } from '../agent';
-const props = defineProps<{ approval: AgentApproval; inline?: boolean; edit?: ReplyEdit; recipient?: string; redraft?: boolean }>();
-const emit = defineEmits<{ 'update:edit': [edit: ReplyEdit]; redraft: [] }>();
+const props = defineProps<{ approval: AgentApproval; inline?: boolean; edit?: ReplyEdit; recipient?: string; redraft?: boolean; canClose?:boolean }>();
+const emit = defineEmits<{ 'update:edit': [edit: ReplyEdit]; redraft: []; dismiss: []; takeover: [] }>();
 const client = useClientStore();
 const open = ref(false), reviewed = ref(false), now = ref(Date.now());
 const isReply = computed(() => props.approval.toolName === 'messages_reply');
@@ -61,8 +61,9 @@ async function decide(decision: 'approve' | 'reject', direct = false) {
     <p v-if="invalid" class="vs-field-help">请填写正文，含标识最多 4000 字节。</p>
     <label v-if="simple && edited" class="vs-consent"><input v-model="learn" type="checkbox">核验后复盘修改稿</label>
     <div class="draft-actions">
-      <button class="plain" type="button" :disabled="client.busy" @click="client.call('agent.takeover',{chatId:approval.chatId,takenOver:true})"><Icon name="hand"/>我来处理</button>
-      <button class="plain" type="button" :disabled="client.busy || !canDecide" @click="decide('reject')"><Icon name="x"/>忽略</button>
+      <button v-if="canClose" class="plain" type="button" :disabled="client.busy || !canDecide" @click="emit('takeover')"><Icon name="hand"/>我来处理</button>
+      <button v-if="canClose" class="plain" type="button" :disabled="client.busy || !canDecide" @click="emit('dismiss')">无需处理</button>
+      <button class="plain" type="button" :disabled="client.busy || !canDecide" @click="decide('reject')">放弃草稿</button>
       <span class="spacer"></span>
       <button v-if="simple && !open" class="primary" type="button" :disabled="client.busy || !enabled || invalid || !canDecide" @click="decide('approve',true)"><Icon name="plane"/>确认发送</button>
       <button v-else-if="!simple" class="primary" @click="show">核对详情</button>

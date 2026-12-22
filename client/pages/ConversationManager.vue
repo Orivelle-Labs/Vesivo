@@ -31,7 +31,7 @@ const selectedActionSummary = computed(() => selectedPolicy.value?.actions.map(a
 const policyStatus = computed(() => {
   const p = selectedPolicy.value;
   if (!p) return '未设置策略';
-  if (p.takenOver || selectedChat.value?.takenOver) return p.autoUntil ? '本人回复后暂缓起草' : '我来处理';
+  if (p.takenOver || selectedChat.value?.takenOver) return p.autoUntil ? '本人发言后暂缓起草' : '我来处理';
   if (p.expiresAtMs !== null && p.expiresAtMs <= now.value) return '策略已到期';
   if (p.modelFingerprint !== client.snapshot?.model?.fingerprint) return '模型已更换，请重新审阅';
   if (!p.enabled || !p.modelConsent) return '策略未启用';

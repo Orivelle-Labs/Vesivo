@@ -1,5 +1,10 @@
 use super::*;
 
+pub(super) enum FocusUpdate {
+    Review(&'static str),
+    Dismiss,
+}
+
 impl Service {
     pub(super) fn run_learning(&mut self, next: &V) -> Result<bool> {
         let manual = yes(&next["learning"]["manual"]);
@@ -215,11 +220,11 @@ impl Service {
         })?;
         self.changed()
     }
-    pub(super) fn cancel_focus(
+    pub(super) fn update_focus_drafts(
         &self,
         a: &str,
         chat: &str,
-        reason: &str,
+        change: FocusUpdate,
         item: Option<&str>,
     ) -> Result<()> {
         for mut t in self.agent_tasks(a, Some(chat))? {
@@ -232,11 +237,15 @@ impl Service {
                 continue;
             }
             self.invalidate(a, chat, Some(s(&t["taskId"])))?;
-            extend(
-                &mut t,
-                json!({"status":"cancelled","reason":reason,"pendingCalls":[]}),
-            );
-            inc(&mut t, "informationVersion", 1);
+            if let FocusUpdate::Review(reason) = change {
+                hold_for_owner(&mut t, "focus", reason, self.now());
+            } else {
+                extend(
+                    &mut t,
+                    json!({"status":"cancelled","reason":"已忽略关注事项","pendingCalls":[]}),
+                );
+                inc(&mut t, "informationVersion", 1);
+            }
             self.save_context(s(&t["taskId"]), &json!([]))?;
             self.save_task(&t)?;
         }
@@ -254,7 +263,7 @@ impl Service {
                 let old = self.focus_rule(&a, chat)?;
                 self.agent_tx(|| {
                     self.focus_configure(p)?;
-                    self.cancel_focus(&a, chat, "关注已更新", None)
+                    self.update_focus_drafts(&a, chat, FocusUpdate::Review("关注已更新"), None)
                 })?;
                 if yes(&p["notify"]) && !yes(&old["notify"]) {
                     self.focus_alert.set(Some("request"))
@@ -271,7 +280,7 @@ impl Service {
                 } else {
                     self.agent_tx(|| {
                         self.focus_remove(&a, chat, true)?;
-                        self.cancel_focus(&a, chat, "已取消关注", None)
+                        self.update_focus_drafts(&a, chat, FocusUpdate::Review("已取消关注"), None)
                     })?
                 }
             }
@@ -324,7 +333,7 @@ impl Service {
                     })?;
                     self.agent_kick();
                 } else if p["action"] == "ignore" {
-                    self.cancel_focus(&a, chat, "已忽略关注事项", Some(id))?
+                    self.update_focus_drafts(&a, chat, FocusUpdate::Dismiss, Some(id))?
                 }
             }
             _ => return fail("unsupported", "不支持的关注操作。"),
@@ -354,7 +363,12 @@ impl Service {
             self.agent_base(&job, Some(&p), false)?;
             let result = self.focus_finish(batch, &msg)?;
             for item in items(&result["updates"]) {
-                self.cancel_focus(a, chat, "关注动态已更新", Some(s(item)))?
+                self.update_focus_drafts(
+                    a,
+                    chat,
+                    FocusUpdate::Review("关注动态已更新"),
+                    Some(s(item)),
+                )?
             }
             if yes(&result["notify"]) {
                 self.focus_alert.set(Some("urgent"))

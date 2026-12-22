@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { activityGroups, conversationQueue, decisionChoices } from '../../../client/conversations.ts';
+import { activityGroups, conversationQueue, decisionChoices, inboxSections } from '../../../client/conversations.ts';
 
 const job = (taskId, status, options = {}) => ({
   taskId, businessKey:'inbox:' + taskId, chatId:'oc_shared', informationVersion:2,
@@ -20,14 +20,36 @@ test('group pending drafts and owner decisions without counting work, removed bo
     job('declined','paused',{pauseSource:'reply_declined'}), job('waiting','paused'),
   ];
   const queue = conversationQueue(tasks, [approval('reply'), approval('action','calendar_create'), approval('erased')]);
-  assert.equal(queue.count, 6);
+  assert.equal(queue.count, 1);
+  assert.equal(queue.all.length,8);
+  assert.equal(queue.conversations[0].issues.length,8);
   assert.deepEqual(queue.replies.map(r=>r.task.taskId), ['reply']);
-  assert.deepEqual(queue.decisions.map(r=>r.task.taskId), ['action','question','expired','unknown','failed']);
+  assert.deepEqual(queue.decisions.map(r=>r.task.taskId), ['action','question','expired','unknown','failed','declined','waiting']);
   assert.equal(queue.decisions[1].summary, '哪天？');
   assert.equal(queue.decisions[2].summary, '草稿已过期');
   assert.equal(queue.done.length,1);
-  assert.deepEqual(queue.done[0].records.map(t=>t.taskId),['done','skipped','manual','declined']);
-  assert.equal(new Set([...queue.replies,...queue.decisions].map(r=>r.key)).size,queue.count);
+  assert.deepEqual(queue.done[0].records.map(t=>t.taskId),['done','skipped','manual']);
+  assert.equal(new Set([...queue.replies,...queue.decisions].map(r=>r.key)).size,queue.all.length);
+});
+
+test('merge unread and pending by chat without merging individual drafts or losing collection-only activity',()=>{
+  const chats=['oc_shared','other','quiet','discover'].map(chatId=>({chatId,muted:chatId==='quiet',
+    activity:chatId==='discover'?{kind:'discovered'}:{kind:'message',unreadCount:2,atMs:1}}));
+  const jobs=[job('first','waiting_owner'), job('second','waiting_owner'), job('busy','running'),job('next','queued')];
+  const q=conversationQueue(jobs,[approval('first'),approval('second')],chats);
+  assert.equal(q.replies.length,2);
+  assert.equal(q.conversations[0].issues.length,4);
+  assert.equal(q.count,1);
+  const [work,others]=inboxSections(q,chats,[],false);
+  assert.deepEqual(work.rows.map(r=>[r.chatId,r.unread]),[['oc_shared',2]]);
+  assert.equal(others.collapsible,true);
+  assert.deepEqual(others.rows.map(r=>r.chatId),['other','discover']);
+  chats[0].activity.unreadCount=0;
+  const read=conversationQueue(jobs,[],chats);
+  assert.equal(read.count,1);
+  assert.equal(read.conversations[0].unread,0);
+  assert.equal(read.conversations[0].issues.length,4);
+  assert.equal(inboxSections(read,chats,[],true).flatMap(s=>s.rows).filter(r=>r.chatId==='oc_shared').length,1);
 });
 
 test('one handled row per chat retains all turns, even alongside a pending reply',()=>{

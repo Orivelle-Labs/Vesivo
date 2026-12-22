@@ -476,6 +476,119 @@ fn feishu_read_direct_message_keeps_draft_pending_for_approval() {
 }
 
 #[test]
+fn unanswered_turn_survives_expiry_restart_rejection_and_model_skip_until_dismissed() {
+    let (root, h, mut v) = setup();
+    h.push(answer("收到。"));
+    h.feed(&mut v, incoming(PERSON, "om_late", "请核对交付日期。"));
+    let a = approval(&v);
+    let id = &a["taskId"];
+    h.advance(600000);
+    assert_eq!(first(&v)["status"], "waiting_owner");
+    assert_eq!(
+        v.agent_snapshot().unwrap()["approvals"][0]["status"],
+        "expired"
+    );
+    h.advance(6 * HOUR);
+    v.recheck_inbox().unwrap();
+    let late = first(&v);
+    assert_eq!(late["status"], "waiting_owner");
+    assert_eq!(late["ownerReview"], "aged");
+    assert_eq!(late["pendingCalls"], json!([]));
+    assert!(items(&v.agent_snapshot().unwrap()["approvals"]).is_empty());
+    v.recheck_inbox().unwrap();
+    assert_eq!(first(&v), late);
+    drop(v);
+    let mut v = restore(&root, &h);
+    let action = |t: &V, action: &str| json!({"taskId":id,"version":t["informationVersion"],"action":action,"note":""});
+    h.push(answer("重新核对。"));
+    call(&mut v, "tasks.inbox", action(&late, "redraft"));
+    v.agent_tick().unwrap();
+    let b = approval(&v);
+    assert_ne!(a["approvalId"], b["approvalId"]);
+    assert_eq!(
+        request(
+            &mut v,
+            "approvals.decide",
+            json!({"approvalId":a["approvalId"],"decision":"approve"})
+        )["ok"],
+        false
+    );
+    call(
+        &mut v,
+        "approvals.decide",
+        json!({"approvalId":b["approvalId"],"decision":"reject"}),
+    );
+    let declined = first(&v);
+    assert_eq!(declined["status"], "waiting_owner");
+    assert_eq!(declined["pendingCalls"], json!([]));
+    assert_eq!(declined["ownerReview"], "declined");
+    h.push(answer(r#"{"skip":true}"#));
+    call(&mut v, "tasks.inbox", action(&declined, "redraft"));
+    v.agent_tick().unwrap();
+    let skip = first(&v);
+    assert_eq!(skip["status"], "waiting_owner");
+    assert_eq!(skip["ownerReview"], "skip");
+    assert_eq!(
+        request(&mut v, "tasks.inbox", action(&declined, "dismiss"))["ok"],
+        false
+    );
+    call(&mut v, "tasks.inbox", action(&skip, "dismiss"));
+    assert_eq!(first(&v)["reason"], "本人确认无需处理");
+    assert_eq!(h.writes(), 0);
+}
+
+#[test]
+fn only_a_matching_group_reply_or_owner_action_closes_each_independent_turn() {
+    let (_root, h, mut v) = setup();
+    for id in ["om_contract", "om_delivery", "om_budget"] {
+        h.push(answer("我会核对。"));
+        h.feed(
+            &mut v,
+            merged(
+                incoming(GROUP, id, "何时确认？"),
+                &json!({"mentionOpenIds":[OWNER]}),
+            ),
+        );
+    }
+    let original = v.agent_snapshot().unwrap();
+    assert_eq!(items(&original["approvals"]).len(), 3);
+    let mine = |id: &str, parent: &str| {
+        merged(
+            incoming(GROUP, id, "本人发言"),
+            &json!({"sender":{"type":"user","id":OWNER},"parentId":parent}),
+        )
+    };
+    h.feed(&mut v, mine("om_lunch", ""));
+    let snapshot = v.agent_snapshot().unwrap();
+    assert!(items(&snapshot["approvals"]).is_empty());
+    assert_eq!(items(&snapshot["tasks"]).len(), 3);
+    assert!(
+        items(&snapshot["tasks"])
+            .iter()
+            .all(|t| t["status"] == "waiting_owner" && t["ownerReview"] == "owner_speaking")
+    );
+    h.feed(&mut v, mine("om_answer", "om_delivery"));
+    let tasks = v
+        .agent_tasks(&v.active_key().unwrap(), Some(GROUP))
+        .unwrap();
+    assert_eq!(tasks[0]["status"], "waiting_owner");
+    assert_eq!(tasks[1]["reason"], "本人已回复");
+    assert_eq!(tasks[2]["status"], "waiting_owner");
+    let t = &tasks[2];
+    call(
+        &mut v,
+        "tasks.inbox",
+        json!({"action":"takeover","version":t["informationVersion"],"taskId":t["taskId"],"note":""}),
+    );
+    assert_eq!(v.agent_task(s(&t["taskId"])).unwrap()["reason"], "已接管");
+    assert_eq!(
+        v.agent_task(s(&tasks[0]["taskId"])).unwrap()["status"],
+        "waiting_owner"
+    );
+    assert_eq!(h.writes(), 0);
+}
+
+#[test]
 fn reply_requires_turn_bound_approval_and_verified_readback() {
     let (_root, h, mut v) = setup();
     h.push(answer("我会核对。"));

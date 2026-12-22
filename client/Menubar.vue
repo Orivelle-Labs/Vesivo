@@ -64,12 +64,12 @@ onBeforeUnmount(() => {
     </header>
     <button class="cover" @click="action('pending')">
       <span class="landscape"></span>
-      <span class="total"><strong>{{ summary ? count(summary.replies + summary.decisions) : '–' }}</strong>项待处理<Icon name="right"/></span>
+      <span class="total"><strong>{{ summary ? count(summary.pending) : '–' }}</strong>个会话待处理<Icon name="right"/></span>
       <span class="detail" v-if="summary">{{ count(summary.replies) }} 条回复待确认 <b>·</b> {{ count(summary.decisions) }} 项待决定</span>
       <span class="detail" v-else>打开主窗口查看</span>
     </button>
     <section aria-label="工作进展">
-      <button class="row" @click="action('inbox')"><Icon name="messages"/>新动态<span>{{ summary ? count(summary.unread) + ' 条未读' : '–' }}</span><Icon name="chevron"/></button>
+      <button class="row" @click="action('inbox')"><Icon name="messages"/>未读消息<span>{{ summary ? count(summary.unread) + ' 条未读' : '–' }}</span><Icon name="chevron"/></button>
       <button class="row" @click="action('tasks')"><Icon name="tasks"/>任务<span>{{ summary ? '今天到期 ' + count(summary.due) + ' 项' : '–' }}</span><Icon name="chevron"/></button>
     </section>
     <section class="states" aria-label="运行状态">
