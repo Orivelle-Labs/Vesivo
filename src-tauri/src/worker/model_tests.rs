@@ -42,6 +42,7 @@ impl Host for Mock {
     fn emit(&self, value: Value) {
         self.worker.accept_snapshot_or_reply(value, &|outward| {
             assert!(outward.pointer("/agent/learning/manualRequest").is_none());
+            assert!(outward.pointer("/agent/learning/manualPlan").is_none());
             assert!(
                 outward
                     .pointer("/agent/learning/manualSinceRevision")
@@ -66,6 +67,15 @@ impl Host for Mock {
             let mut tampered = request.clone();
             tampered.tools[0].name = "messages_reply".into();
             assert!(!self.worker.claim_summary_if_manual(&tampered));
+            let mut data: Value =
+                serde_json::from_str(request.messages[1].content.as_deref().unwrap()).unwrap();
+            if data.is_object() {
+                assert_eq!(data["existing"], json!(["回复简洁"]));
+                data["existing"] = json!(["非当前会话内容"]);
+                tampered = request.clone();
+                tampered.messages[1].content = Some(data.to_string());
+                assert!(!self.worker.claim_summary_if_manual(&tampered));
+            }
             assert!(self.worker.claim_summary_if_manual(&request));
             assert!(self.worker.model_allowed(&request));
             assert!(!self.worker.claim_summary_if_manual(&request));
@@ -77,7 +87,7 @@ impl Host for Mock {
             self.worker.update_credential_context(&context);
             assert_eq!(self.worker.model.inference_generation(), before);
             assert!(self.worker.model_allowed(&request));
-            self.worker.end_manual_summary(Some(&request.call_id));
+            self.worker.finish_manual_call(&request.call_id, true);
             assert!(!self.worker.model_allowed(&request));
             assert!(!self.worker.claim_summary_if_manual(&request));
             *self.observed.lock().unwrap() = Some((context, request));
@@ -258,6 +268,41 @@ impl Harness {
         params
     }
 }
+#[test]
+fn one_click_runs_each_authorized_batch_once_even_with_autonomous_work_disabled() {
+    let mut h = Harness::new();
+    let mut params = h.prepare(false);
+    h.send("memory.save",json!({"chatId":CHAT,"category":"style","text":"回复简洁","expiresAtMs":null,"allowedChatIds":[CHAT]}));
+    let grant = h.core.snapshot().unwrap()["readGrants"][0]["grantId"].clone();
+    h.host.now.fetch_add(31_000, Ordering::SeqCst);
+    h.host.messages.lock().unwrap().extend((0..50).map(|i|
+        json!({"messageId":format!("om_batch_{i}"),"chatId":CHAT,"msgType":"text","text":format!("实际回复 {i}"),
+            "sender":{"type":"user","id":OWNER},"createTimeMs":h.host.now()-100+i})));
+    h.send("reading.run", json!({"grantId":grant,"chatId":CHAT}));
+    h.core.tick().unwrap();
+    let state = h.core.snapshot().unwrap();
+    let learning = &state["agent"]["learning"];
+    assert_eq!(learning["manualCount"], 51);
+    assert_ne!(params["confirmation"], learning["confirmation"]);
+    assert!(ManualSummary::request(&h.req("agent.learnNow", params.clone()), &state).is_none());
+    params["confirmation"] = learning["confirmation"].clone();
+    let mut changed = state.clone();
+    changed["agent"]["learning"]["manualPlan"][1]["binding"] = json!("f".repeat(64));
+    assert!(ManualSummary::request(&h.req("agent.learnNow", params.clone()), &changed).is_none());
+    let receipt = h.send("agent.learnNow", params);
+    assert!(receipt.pointer("/agent/learning/manualPlan").is_none());
+    for (count, remaining) in [(1, 25), (2, 0)] {
+        h.core.tick().unwrap();
+        let view = h.core.snapshot().unwrap();
+        assert_eq!(h.host.calls.load(Ordering::SeqCst), count);
+        assert_eq!(view["agent"]["learning"]["ready"], remaining);
+        assert_eq!(view["agent"]["learning"]["running"], remaining != 0);
+        assert_eq!(view["agent"]["learning"]["last"]["count"], 51 - remaining);
+        assert_eq!(view["agent"]["enabled"], false);
+    }
+    assert!(h.host.worker.manual_summary.lock().unwrap().is_none());
+}
+
 #[test]
 fn manual_summary_survives_an_unrelated_inbox_refresh_before_the_click_arrives() {
     for active in [false, true] {

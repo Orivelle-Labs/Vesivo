@@ -4,6 +4,11 @@ use super::*;
 use chrono::{DateTime, Datelike, Local, NaiveDateTime, TimeDelta, TimeZone};
 use std::collections::{HashMap, HashSet};
 
+mod batches;
+mod dedup;
+pub use batches::LEARNING_BATCH_LIMIT;
+pub use batches::plan_binding;
+pub use dedup::learning_hints;
 mod review;
 
 pub(crate) fn memory_kind(category: &str) -> &'static str {
@@ -38,10 +43,7 @@ pub(crate) fn applicable(mut memories: Vec<V>, chat: &str, at: i64) -> Vec<V> {
     memories
 }
 fn terse(v: &V) -> String {
-    s(v).chars()
-        .filter(|c| !c.is_whitespace() && !"。！.!，,、；;？?".contains(*c))
-        .collect::<String>()
-        .to_lowercase()
+    dedup::normalize(s(v))
 }
 fn body(v: &V) -> &str {
     let t = s(v).trim();
@@ -353,15 +355,12 @@ impl Service {
         }
         if self.db.exists("SELECT 1 FROM agent_memory_tombstones WHERE account_key=? AND content_digest=?",params![a,digest(&json!({"chatId":c,"text":value}))])?||
            self.db.exists("SELECT 1 FROM agent_memory_source_tombstones WHERE account_key=? AND chat_id=? AND message_id IN (SELECT value FROM json_each(?))",params![a,c,refs.to_string()])?{return Ok(false)}
-        let same = |m: &V| {
-            m["chatId"] == c
-                && m["category"] == category
-                && terse(&m["text"]) == terse(&arg["text"])
-        };
-        if self.memories(a)?.iter().any(same) {
+        if dedup::saved_duplicate(self.memories(a)?, arg, self.now()) {
             return Ok(false);
         }
-        let mut note=self.proposals(a,Some(c))?.into_iter().find(same).unwrap_or_else(||json!({"memoryId":self.id(),"accountKey":a,"chatId":c,"category":category,"kind":memory_kind(category),"trust":"third_party","scope":"chat","pending":true,"text":value,"source":arg["source"],"allowedChatIds":[c],"createdAtMs":self.now(),"expiresAtMs":arg["expiresAtMs"]}));
+        let mut note = self.proposals(a,Some(c))?.into_iter()
+            .find(|m| dedup::pending_duplicate(m,arg))
+            .unwrap_or_else(||json!({"memoryId":self.id(),"accountKey":a,"chatId":c,"category":category,"kind":memory_kind(category),"trust":"third_party","scope":"chat","pending":true,"text":value,"source":arg["source"],"allowedChatIds":[c],"createdAtMs":self.now(),"expiresAtMs":arg["expiresAtMs"]}));
         if yes(&note["disabled"]) {
             return Ok(false);
         }
@@ -417,11 +416,7 @@ impl Service {
                     m["category"] = p["category"].clone();
                     m["kind"] = json!(memory_kind(s(&p["category"])))
                 }
-                if self.memories(a)?.iter().any(|x| {
-                    x["chatId"] == m["chatId"]
-                        && x["category"] == m["category"]
-                        && terse(&x["text"]) == terse(&m["text"])
-                }) {
+                if dedup::saved_duplicate(self.memories(a)?, &m, self.now()) {
                     return fail("conflict", "已有相同记忆。");
                 }
                 let patch = json!({"trust":"owner","pending":false,"conflict":false,"scope":"chat","allowedChatIds":[m["chatId"]],"updatedAtMs":self.now()});
@@ -596,38 +591,55 @@ impl Service {
         }
         Ok(eligible)
     }
-    fn next_group(&self, a: &str, cfg: &V, slot: i64, manual: bool, groups: &[V]) -> Result<V> {
+    fn plan_groups(
+        &self,
+        a: &str,
+        cfg: &V,
+        slot: i64,
+        manual: bool,
+        groups: &[V],
+    ) -> Result<Vec<V>> {
+        let mut plan = vec![];
         for g in groups {
             let c = s(&g["chatId"]);
-            let samples: Vec<_> = items(&g["items"])
-                .iter()
-                .take(10)
-                .map(|i| &i["id"])
-                .collect();
-            let info = json!({"manual":manual,"generation":cfg["generation"],"modelFingerprint":cfg["modelFingerprint"],"grantId":g["grantId"],"slot":slot,"samples":samples});
-            if manual {
-                let scope = self.learning_manual_scope(c, &info)?;
-                if !scope.is_null() {
-                    return Ok(merged(json!({"chatId":c,"learning":info}), &scope));
+            for part in batches::batches(items(&g["items"])) {
+                let samples: Vec<_> = part.iter().map(|i| &i["id"]).collect();
+                let info = json!({"manual":manual,"generation":cfg["generation"],"modelFingerprint":cfg["modelFingerprint"],"grantId":g["grantId"],"slot":slot,"samples":samples});
+                if manual {
+                    let scope = self.learning_manual_scope(c, &info)?;
+                    if !scope.is_null() {
+                        plan.push(merged(json!({"chatId":c,"learning":info}), &scope));
+                    }
+                } else {
+                    let key = format!(
+                        "learning:{}",
+                        digest(&json!({"chatId":c,"slot":slot,"first":samples[0]}))
+                    );
+                    if !self.db.exists("SELECT 1 FROM agent_tasks WHERE account_key=? AND chat_id=? AND business_key=?",params![a,c,key])? {
+                        return Ok(vec![json!({"chatId":c,"key":key,"learning":info})]);
+                    }
+                    // A failed scheduled head waits until the next civil slot.
+                    break;
                 }
-            } else {
-                let key = format!(
-                    "learning:{}",
-                    digest(&json!({"chatId":c,"slot":slot,"first":samples[0]}))
-                );
-                if !self.db.exists("SELECT 1 FROM agent_tasks WHERE account_key=? AND chat_id=? AND business_key=?",params![a,c,key])?{return Ok(json!({"chatId":c,"key":key,"learning":info}))}
             }
         }
-        Ok(V::Null)
+        Ok(plan)
     }
     pub(crate) fn learning_next(&self, manual: bool) -> Result<V> {
+        Ok(self
+            .learning_plan(manual)?
+            .into_iter()
+            .next()
+            .unwrap_or_default())
+    }
+    pub(crate) fn learning_plan(&self, manual: bool) -> Result<Vec<V>> {
         let a = self.active_key()?;
         let cfg = self.learning_config(&a)?;
         if !yes(&cfg["enabled"])
             || !manual && !yes(&cfg["scheduled"])
             || cfg["modelFingerprint"] != self.model["fingerprint"]
         {
-            return Ok(V::Null);
+            return Ok(vec![]);
         }
         let (scheduled, week) = slots(
             self.now(),
@@ -636,12 +648,12 @@ impl Service {
         )?;
         let slot = if manual { self.now() } else { scheduled };
         if slot < n(&cfg["since"]) {
-            return Ok(V::Null);
+            return Ok(vec![]);
         }
         if !manual {
             self.weekly_maintenance(&a, &cfg, week)?
         }
-        self.next_group(
+        self.plan_groups(
             &a,
             &cfg,
             slot,
@@ -651,9 +663,9 @@ impl Service {
     }
     #[cfg(test)]
     pub(crate) fn learning_view(&self) -> Result<V> {
-        self.learning_preview().map(|(view, _)| view)
+        self.learning_preview(true).map(|(view, _)| view)
     }
-    pub(crate) fn learning_preview(&self) -> Result<(V, Option<String>)> {
+    pub(crate) fn learning_preview(&self, include_plan: bool) -> Result<(V, Option<String>)> {
         let a = self.active_key()?;
         let mut cfg = self.learning_config(&a)?;
         let groups = self.learning_groups(&a, &cfg, self.now(), true)?;
@@ -668,16 +680,34 @@ impl Service {
         }
         let mut binding = None;
         if !a.is_empty() {
-            let plan = self.next_group(&a, &cfg, self.now(), true, &groups)?;
-            cfg["manualCount"] = json!(items(&plan["learning"]["samples"]).len());
-            if !plan.is_null() {
-                binding = plan["binding"].as_str().map(str::to_owned);
-                cfg["manualChatId"] = plan["chatId"].clone()
-            }
-            if let Some(confirm) = plan.get("confirmation") {
-                cfg["confirmation"] = confirm.clone()
-            }
             cfg["last"] = self.aget(&format!("summary:{a}"), V::Null)?;
+        }
+        if include_plan && !a.is_empty() {
+            let plan = self.plan_groups(&a, &cfg, self.now(), true, &groups)?;
+            binding = plan_binding(&plan);
+            let mut chats = vec![];
+            let mut total = 0;
+            let mut descriptors = vec![];
+            for batch in &plan {
+                let info = &batch["learning"];
+                let count = items(&info["samples"]).len();
+                total += count;
+                let chat = s(&batch["chatId"]);
+                if !chats.contains(&chat) {
+                    chats.push(chat);
+                }
+                descriptors.push(json!({"chatId":batch["chatId"],"grantId":info["grantId"],"count":count,
+                    "samplesSha256":digest(&info["samples"]),"binding":batch["binding"],"confirmation":batch.get("confirmation").is_some()}));
+            }
+            cfg["manualPlan"] = json!(descriptors);
+            cfg["manualCount"] = json!(total);
+            if chats.len() == 1 {
+                cfg["manualChatId"] = json!(chats[0]);
+            }
+            cfg["manualChatIds"] = json!(chats);
+            if plan.iter().any(|b| b.get("confirmation").is_some()) {
+                cfg["confirmation"] = json!(binding);
+            }
         }
         Ok((
             merged(
@@ -841,9 +871,20 @@ impl Service {
         }
         Ok(result)
     }
-    pub(crate) fn learning_prompt(&self, v: &V) -> Result<V> {
+    pub(crate) fn learning_prompt(&self, job: &V, v: &V) -> Result<V> {
+        let samples: Vec<_> = items(v).iter().map(|x| &x["sample"]).collect();
+        let existing = learning_hints(
+            &self.memories(s(&job["accountKey"]))?,
+            s(&job["chatId"]),
+            self.now(),
+        );
+        let data = if existing.is_empty() {
+            serde_json::to_string(&samples)?
+        } else {
+            json!({"samples":samples,"existing":existing}).to_string()
+        };
         Ok(
-            json!([{"role":"system","content":include_str!("learning.txt")},{"role":"user","content":serde_json::to_string(&items(v).iter().map(|x|&x["sample"]).collect::<Vec<_>>())?}]),
+            json!([{"role":"system","content":include_str!("learning.txt")},{"role":"user","content":data}]),
         )
     }
     pub(crate) fn learning_finish(&self, job: &V, examples: &V, message: &V) -> Result<()> {
@@ -902,7 +943,7 @@ impl Service {
             ))?;
             self.aset(
                 &format!("summary:{a}"),
-                &json!({"at":now,"count":items(examples).len()}),
+                &json!({"at":now,"count":n(&job["learning"]["processed"])+items(examples).len() as i64}),
             )
         })
     }

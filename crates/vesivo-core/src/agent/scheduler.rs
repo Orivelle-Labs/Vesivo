@@ -166,12 +166,14 @@ impl Service {
                 a["status"] = json!("expired")
             }
         }
-        let (mut learning, binding) = self.learning_preview()?;
+        let (mut learning, binding) =
+            self.learning_preview(self.agent.manual_batches.is_empty())?;
         // This short-lived receipt lets the native supervisor bind a learnNow
-        // confirmation to exactly one task. It never carries message bodies or
+        // confirmation to one task at a time. It never carries message bodies or
         // creates an executable policy, and disappears on cancellation/restart.
-        let batch = &self.agent.manual_batch;
-        if !batch.is_null() && batch["accountKey"] == account {
+        if let Some(batch) = self.agent.manual_batches.front()
+            && batch["accountKey"] == account
+        {
             learning["manualRequest"] = json!({
                 "key": batch["key"],
                 "accountKey": batch["accountKey"],
@@ -182,7 +184,7 @@ impl Service {
             });
         }
         learning["running"] = json!(
-            !self.agent.manual_batch.is_null()
+            !self.agent.manual_batches.is_empty()
                 || all
                     .iter()
                     .any(|t| !t["learning"].is_null() && t["status"] == "running")
@@ -249,7 +251,7 @@ impl Service {
         self.agent.stopped = true;
         self.agent.requested = false;
         self.agent.manual_preview.take();
-        self.agent.manual_batch = V::Null;
+        self.agent.manual_batches.clear();
         self.agent.next = None;
     }
     pub(crate) fn agent_kick(&mut self) {
@@ -274,7 +276,7 @@ impl Service {
             return Ok(());
         }
         let due = self.agent.requested || self.agent.next.is_some_and(|d| d <= self.now());
-        let batch = if self.agent.manual_batch.is_null() {
+        let batch = if self.agent.manual_batches.is_empty() {
             self.focus_take()?
         } else {
             V::Null
@@ -302,19 +304,28 @@ impl Service {
         self.agent.next = None;
         let epoch = self.epoch;
         let account = self.active_key()?;
-        if !self.agent.manual_batch.is_null() {
-            let manual = self.agent.manual_batch.take();
-            if manual["accountKey"] == account
-                && model_ready(&self.model)
-                && self.learning_manual_scope(s(&manual["chatId"]), &manual["learning"])?["binding"]
-                    == manual["binding"]
-            {
-                self.run_learning(&manual)?;
-                self.agent.requested = yes(&self.aget("enabled", json!(false))?);
+        if let Some(manual) = self.agent.manual_batches.front().cloned() {
+            // Publish each receipt until its one inference has finished. Never
+            // refill the queue from rows that arrived after the user's click.
+            let result = (|| {
+                if manual["accountKey"] != account
+                    || !model_ready(&self.model)
+                    || self.learning_manual_scope(s(&manual["chatId"]), &manual["learning"])?["binding"]
+                        != manual["binding"]
+                {
+                    return Ok(false);
+                }
+                self.run_learning(&manual)
+            })();
+            if matches!(result, Ok(true)) {
+                self.agent.manual_batches.pop_front();
             } else {
-                self.changed()?
+                self.agent.manual_batches.clear();
             }
-            return Ok(());
+            self.agent.requested =
+                !self.agent.manual_batches.is_empty() || yes(&self.aget("enabled", json!(false))?);
+            self.changed()?;
+            return result.map(|_| ());
         }
         if !self.continuing(epoch)? {
             return Ok(());

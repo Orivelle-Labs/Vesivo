@@ -34,7 +34,7 @@ impl Service {
                     "请核对模型与运行状态。",
                 )?;
                 check(
-                    self.agent.manual_batch.is_null()
+                    self.agent.manual_batches.is_empty()
                         && !self
                             .agent_tasks(&account, None)?
                             .iter()
@@ -42,24 +42,34 @@ impl Service {
                     "conflict",
                     "正在总结。",
                 )?;
-                let mut batch = self.learning_next(true)?;
-                allow(!batch.is_null(), "暂无获准总结的记录。")?;
+                let mut plan = self.learning_plan(true)?;
+                let binding = crate::learning::plan_binding(&plan)
+                    .ok_or_else(|| Error::new("permission", "暂无获准总结的记录。"))?;
+                let confirmation = plan
+                    .iter()
+                    .any(|b| b.get("confirmation").is_some())
+                    .then(|| json!(binding));
                 check(
-                    p.get("confirmation") == batch.get("confirmation")
+                    p.get("confirmation") == confirmation.as_ref()
                         && self
                             .agent
                             .manual_preview
                             .borrow()
                             .as_ref()
-                            .is_none_or(|preview| batch["binding"] == preview.binding),
+                            .is_none_or(|preview| binding == preview.binding),
                     "conflict",
                     "请重新核对本次学习范围。",
                 )?;
-                extend(
-                    &mut batch,
-                    json!({"key":format!("learning:manual:{}",self.id()),"accountKey":account}),
-                );
-                self.agent.manual_batch = batch;
+                let mut processed = 0;
+                for batch in &mut plan {
+                    batch["learning"]["processed"] = json!(processed);
+                    processed += items(&batch["learning"]["samples"]).len();
+                    extend(
+                        batch,
+                        json!({"key":format!("learning:manual:{}",self.id()),"accountKey":account}),
+                    );
+                }
+                self.agent.manual_batches = plan.into();
             }
             "agent.learning" => {
                 if yes(&p["enabled"]) {
@@ -77,7 +87,7 @@ impl Service {
                     }
                     Ok(())
                 })?;
-                self.agent.manual_batch = V::Null;
+                self.agent.manual_batches.clear();
             }
             "memory.manage" => {
                 self.local_owner()?;
