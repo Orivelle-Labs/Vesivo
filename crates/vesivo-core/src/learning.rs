@@ -463,6 +463,7 @@ impl Service {
         if week < n(&cfg["since"]) || week <= n(&self.aget(&key, V::Null)?["weekly"]) {
             return Ok(());
         }
+        let before = self.proposal_version.borrow().clone();
         self.atomic(|| {
             let mut seen = HashMap::<String, V>::new();
             for mut m in self.proposals(a, None)? {
@@ -491,7 +492,13 @@ impl Service {
                 }
             }
             self.aset(&key, &json!({"weekly":week}))
-        })
+        })?;
+        // Cleanup may be the only work this week. Invalidate an open review
+        // even when there is no subsequent learning job to publish a state.
+        if *self.proposal_version.borrow() != before {
+            self.changed()?;
+        }
+        Ok(())
     }
     fn learning_grant(&self, g: &V, c: &str) -> bool {
         g["decision"] == "allowed"

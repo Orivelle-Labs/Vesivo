@@ -19,6 +19,19 @@ pub fn protective_control(method: &str, params: &V) -> bool {
         _ => false,
     }
 }
+// Only an uninterrupted span of inbox bookkeeping is interchangeable with
+// the state the owner saw. Keep grants, approvals, resumptions, deletion
+// and all new commands on the exact revision check by default.
+fn accepts_read_progress(method: &str, params: &V) -> bool {
+    match method {
+        "preferences.save" | "chats.discover" | "chats.markRead" | "memory.save"
+        | "tasks.capture" | "tasks.handled" | "tasks.inbox" | "tasks.create" | "tasks.update"
+        | "agent.focusSave" | "agent.focusAction" => true,
+        "chats.update" => matches!(s(&params["decision"]), "denied" | "revoked"),
+        "memory.manage" => matches!(s(&params["action"]), "confirm" | "dismiss" | "disable"),
+        _ => protective_control(method, params),
+    }
+}
 fn read_only(method: &str) -> bool {
     items(&CONTRACT["readOnly"]).iter().any(|m| m == method)
 }
@@ -184,7 +197,11 @@ impl Service {
                             .borrow()
                             .as_ref()
                             .is_some_and(|p| expected >= p.since);
-                    if expected != current && !same_preview {
+                    if expected != current
+                        && !same_preview
+                        && !(accepts_read_progress(m, p)
+                            && self.only_read_progress(expected, current))
+                    {
                         return fail("conflict", "状态已变化，请刷新后再确认。");
                     }
                     self.db.execute(

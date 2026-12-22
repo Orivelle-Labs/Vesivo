@@ -95,12 +95,13 @@ const fixtureModel = { protocol: 'openai-responses', ready: true, keyConfigured:
 // The historical JS service is sealed. Simulate the native display projection.
 // Rust store tests cover persistence, account binding and pagination.
 let handledRevision;
+let reviewVersions;
 const closedTurns=new Map();
 const withMarker=t=>closedTurns.has(t.taskId)?{...t,handledClosed:closedTurns.get(t.taskId)}:t;
 const unread = new Map();
 let showRichMessages = false, restoredCard = false;
 const nativeView = snapshot => ({ ...snapshot, model: fixtureModel,
-  data:{...snapshot.data,bodyCount:snapshot.data.bodyCount+Number(showRichMessages && restoredCard)},
+  data:{...snapshot.data,...reviewVersions,bodyCount:snapshot.data.bodyCount+Number(showRichMessages && restoredCard)},
   agent:{...snapshot.agent,handledRevision,tasks:snapshot.agent.tasks.map(withMarker)},chats:snapshot.chats.map(c=>
   c.activity?.kind==='message' ? {...c,activity:{...c.activity,unreadCount:unread.get(c.activity.id)??1}} : c) });
 const messages = [], sends = [], modelRequests = [];
@@ -182,6 +183,8 @@ try {
   });
   let conflictOnDiscovery = true, conflictOnLearning = true;
   const dismissals = [];
+  const confirmations = [];
+  let proposalReads = 0;
   const reviewTime = new Date(new Date().getFullYear(), 11, 21, 15, 42).getTime();
   const summaryTime = reviewTime + (6*60+18)*60000;
   const sourceReads = [];
@@ -252,6 +255,11 @@ try {
     // The sealed JS fixture can confirm only the original chat. Assert
     // the exact native scope before handing that equivalent action to it.
     if (request.method==='memory.manage' && request.params.action==='confirm') {
+      if (reviewVersions) {
+        confirmations.push(request);
+        if (confirmations.length===1) service.bump(); // One unrelated commit before admission.
+        else reviewVersions=undefined; // Resume the unversioned legacy fixture after this review.
+      }
       const {scope,allowedChatIds,...params}=request.params;
       const note=service.agent.storage.proposals(service.activeKey).find(m=>m.memoryId===params.memoryId);
       assert.equal(scope,'chat');
@@ -268,6 +276,10 @@ try {
       if (dismissals.length===1) service.bump(); // Collection advanced, the suggestion did not.
     }
     const reply = await service.handle(request);
+    if (request.method==='memory.list' && request.params.section==='proposals' && reply.ok) {
+      proposalReads++;
+      if (reviewVersions) reply.data.version=reviewVersions.proposalVersion;
+    }
     if (showRichMessages && request.method==='data.messages' && reply.ok && request.params.chatId==='oc_fixture') {
       const first = reply.data.messages[0];
       reply.data.messages.push(
@@ -602,13 +614,32 @@ try {
   const memoryCard=label=>page.getByRole('region',{name:label,exact:true});
   const badge=label=>memoryCard(label).locator('.review-toggle');
   const dimensions=()=>page.locator('.memory .group').evaluateAll(cards=>cards.map(c=>[c.offsetTop,c.offsetHeight]));
+  reviewVersions={proposalVersion:'pending-1',memoryVersion:'saved-1'};
+  service.changed();await events;
   await nav('记忆');
   await badge('交流风格').click();await page.getByText(/用短句，先交代判断/).waitFor();
   assert.equal(await badge('经验').locator('b').innerText(),'1');
   assert.equal(await badge('习惯').count(),0);
   await badge('经验').click();
-  await proposals.filter({hasText:'先确认交付范围'}).getByRole('button',{name:'确认写入'}).click();
+  const confirmMemory=proposals.filter({hasText:'先确认交付范围'}).getByRole('button',{name:'确认写入'});
+  const readsBefore=proposalReads;
+  await confirmMemory.evaluate(button=>{
+    globalThis.reviewToggles=0;
+    globalThis.reviewObserver=new MutationObserver(records=>globalThis.reviewToggles+=records.length);
+    globalThis.reviewObserver.observe(button,{attributes:true,attributeFilter:['disabled']});
+  });
+  for(let i=0;i<8;i++){service.changed();await events;}
+  assert.equal(await confirmMemory.evaluate(button=>{
+    globalThis.reviewObserver.disconnect();
+    return button.disabled || globalThis.reviewToggles>0;
+  }),false);
+  assert.equal(proposalReads,readsBefore);
+  await confirmMemory.click();
   await until(()=>service.snapshot().data.memoryCount===1&&service.snapshot().data.proposalCount===1);
+  assert.equal(confirmations.length,2);
+  assert.deepEqual(confirmations[0].params,confirmations[1].params);
+  assert.equal(confirmations[1].expectedRevision,confirmations[0].expectedRevision+1);
+  assert.equal(await page.locator('.vs-error-banner').count(),0);
   const savedExperience=page.locator('.memrow').filter({hasText:'先确认交付范围'});
   await savedExperience.waitFor();
   assert.doesNotMatch(await savedExperience.innerText(),/林悦|om_fixture/);

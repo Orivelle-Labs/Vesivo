@@ -75,6 +75,8 @@ pub struct Service {
     agent: agent::Agent,
     focus_alert: Cell<Option<&'static str>>,
     focus_version: RefCell<String>,
+    memory_version: RefCell<String>,
+    proposal_version: RefCell<String>,
     _owner: Owner,
 }
 pub type Result<T> = std::result::Result<T, Error>;
