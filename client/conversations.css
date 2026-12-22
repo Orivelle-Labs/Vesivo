@@ -93,6 +93,9 @@
 #vesivo-ui .vc .row.chosen .row-name,#vesivo-ui .vc .row.chosen time {color:var(--strong)}
 #vesivo-ui .vc .row.chosen .row-summary {color:var(--strong)}
 #vesivo-ui .vc .list-foot {display:flex;align-items:center;justify-content:center;padding:14px 0 16px;gap:7px;color:var(--muted);font-size:11.5px}
+#vesivo-ui .vc .list-foot.focus-add {flex:none;padding:14px 19px 16px;border-top:1px solid var(--line)}
+#vesivo-ui .vc .focus-add .primary {width:100%;height:39px;border-radius:9px}
+#vesivo-ui .vc .focus-add .primary svg {width:17px;height:17px;stroke-width:2}
 #vesivo-ui .vc .list-foot kbd {height:19px;min-width:19px;border-radius:5px;background:var(--soft);color:var(--secondary);border:1px solid var(--line);font-size:12px}
 #vesivo-ui .vc .list-foot kbd+kbd {margin-left:-4px}
 #vesivo-ui .vc .list-foot .divider {height:11px;border-left:1px solid var(--line);margin:0 5px}

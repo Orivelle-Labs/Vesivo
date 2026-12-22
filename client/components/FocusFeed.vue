@@ -3,6 +3,7 @@ import { computed, ref, watch } from 'vue';
 import type { FocusAction, FocusItem, FocusPage, FocusSource } from '../../shared/agent';
 import { useClientStore } from '../stores/client';
 import { timeLabel } from '../conversation-history';
+import ChoiceMenu from './ChoiceMenu.vue';
 import Modal from './Modal.vue';
 import MessageText from './MessageText.vue';
 import Icon from './Icon.vue';
@@ -16,6 +17,11 @@ const rule=computed(()=>focus.value?.rules.find(r=>r.chatId===props.chatId));
 const status=computed(()=>!client.snapshot?.agent.enabled || client.snapshot.runtime.paused || client.snapshot.runtime.sleeping
   ? '代理已暂停，暂不分析新消息。' : client.globalRead?.collectionPaused ? '收信已暂停。' : '');
 const day=ref(''), days=ref<string[]>([]), items=ref<FocusItem[]>([]), more=ref(false), loading=ref(false);
+const dayOptions=computed(()=>[
+  {value:'',label:'动态与每日简报'},
+  ...days.value.map(d=>({value:d,label:d})),
+]);
+const expanded=ref('');
 const source=ref<FocusSource>(), failed=ref(false);
 const labels={urgent:'紧急',important:'重要',info:'知悉'};
 let generation=0,sourceGeneration=0;
@@ -33,6 +39,7 @@ async function load(extend=false){
 }
 function closeSource(){sourceGeneration++;source.value=undefined;}
 watch(()=>props.chatId,()=>{day.value='';});
+watch([()=>client.snapshot?.connection.accountAlias,()=>props.chatId,day],()=>{expanded.value='';});
 watch([()=>client.snapshot?.connection.accountAlias,()=>client.feishuReady,()=>focus.value?.version,()=>props.chatId,day,
   ()=>client.snapshot?.readGrants.map(g=>g.grantId+'-'+g.decision).join('/')],()=>{
   generation++;closeSource();items.value=[];more.value=false;
@@ -61,13 +68,12 @@ const timestamp=(at:number)=>new Date(at).toLocaleString('zh-CN',{month:'numeric
   <section class="vc-thread focus-feed">
     <header class="detail-title" data-tauri-drag-region>
       <div class="identity"><h2 class="ellipsis">{{chatId?names.get(chatId):'全部关注'}}</h2>
-        <small>{{day?'每日简报 · 当天各事项的最新进展':'按重要程度排列 · 新进展合并到原事项'}}</small>
+        <small v-if="day">每日简报 · 当天各事项的最新进展</small>
+        <small v-else-if="focus?.rules.length">{{chatId ? rule?.instruction || '综合关注' : '按重要程度排列'}}</small>
       </div>
-      <select v-model="day" class="vs-input" aria-label="查看每日简报">
-        <option value="">动态与每日简报</option>
-        <optgroup label="每日简报"><option v-for="d of days" :key="d" :value="d">{{d}}</option></optgroup>
-      </select>
-      <button class="plain" :disabled="!client.feishuReady" @click="emit('configure',chatId)"><Icon :name="chatId?'settings':'plus'"/>{{chatId?'关注设置':'添加群'}}</button>
+      <ChoiceMenu v-if="day || days.length" v-model="day" class="briefs" label="查看每日简报"
+        :options="dayOptions" :search="days.length>7?'搜索简报日期':undefined"/>
+      <button v-if="chatId" class="plain" :disabled="!client.feishuReady" @click="emit('configure',chatId)"><Icon name="settings"/>关注设置</button>
     </header>
     <div class="feed-scroll">
       <p v-if="status" class="idle-note">{{status}}</p>
@@ -78,14 +84,13 @@ const timestamp=(at:number)=>new Date(at).toLocaleString('zh-CN',{month:'numeric
       <p v-if="failed" class="idle-note">动态未能加载。<button class="plain" @click="load()">重新加载</button></p>
       <div v-if="!loading&&!failed&&!items.length" class="empty">
         <Icon name="messages"/>
-        <strong>{{focus?.rules.length?'暂无关注动态':'选择需要留意的群'}}</strong>
-        <p>{{focus?.rules.length?'有重要进展时会显示在这里。':'即使没有 @ 你，也能看到重要变化。'}}</p>
-        <button v-if="!focus?.rules.length&&client.feishuReady" class="primary" @click="emit('configure','')">选择关注群</button>
+        <strong>{{focus?.rules.length?'暂无关注动态':'还没有关注群聊'}}</strong>
+        <p>{{focus?.rules.length?'有重要进展时会显示在这里。':'从左下角添加关注群，即使没有 @ 你，也能看到重要进展。'}}</p>
       </div>
       <article v-for="x in items" :key="x.itemId" :class="{muted:x.ignored}" class="focus-item">
         <div class="meta">
           <span :class="['priority',x.level]">{{labels[x.level]}}</span>
-          <span class="ellipsis">{{names.get(x.chatId)}}</span>
+          <span v-if="!chatId" class="ellipsis">{{names.get(x.chatId)}}</span>
           <span v-if="x.status==='resolved'" class="resolved">已解决</span>
           <span v-else-if="x.tracking">跟踪中</span>
           <span v-if="!day&&x.seen">{{x.ignored?'已忽略':'已知悉'}}</span>
@@ -102,13 +107,14 @@ const timestamp=(at:number)=>new Date(at).toLocaleString('zh-CN',{month:'numeric
           <button class="plain" @click="original(x.itemId)">查看原文 · {{x.sources.length}}</button>
           <template v-if="!day&&!x.ignored">
             <button v-if="!x.seen" class="plain" :disabled="client.busy" @click="act(x,'seen')">已知悉</button>
-            <button class="plain" :disabled="client.busy" @click="act(x,'track')">{{x.tracking?'停止跟踪':'继续关注'}}</button>
-            <button class="plain" :disabled="client.busy" @click="capture(x)">加入任务</button>
             <button class="plain" :disabled="client.busy||!!status||!client.inReplyScope('group')||!focus?.rules.find(r=>r.chatId===x.chatId)?.active" @click="act(x,'draft')">起草回复</button>
+            <button class="plain more-actions" :aria-expanded="expanded===x.itemId" @click="expanded=expanded===x.itemId?'':x.itemId">更多<Icon name="down"/></button>
           </template>
           <button v-else-if="!day" class="plain" :disabled="client.busy" @click="act(x,'restore')">恢复关注</button>
         </div>
-        <div v-if="!day&&!x.ignored" class="focus-actions feedback">
+        <div v-if="!day&&!x.ignored&&expanded===x.itemId" class="focus-actions feedback">
+          <button :disabled="client.busy" @click="act(x,'track')">{{x.tracking?'停止跟踪':'继续关注'}}</button>
+          <button :disabled="client.busy" @click="capture(x)">加入任务</button>
           <button v-for="k in (['useful','irrelevant'] as const)" :key="k" :aria-pressed="x.feedback===k" :disabled="client.busy" @click="act(x,k)">{{k==='useful'?'有用':'不相关'}}</button>
           <button :disabled="client.busy" @click="act(x,'ignore')">忽略此类动态</button>
         </div>
@@ -126,13 +132,16 @@ const timestamp=(at:number)=>new Date(at).toLocaleString('zh-CN',{month:'numeric
   </section>
 </template>
 <style scoped>
-.focus-feed .detail-title select {max-width:138px;font-size:13px}
+.focus-feed .briefs {width:170px;flex-shrink:0}
+.focus-feed .identity small {display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#vesivo-ui .focus-feed .briefs :deep(.choose) {height:35px}
 .feed-scroll {overflow:auto;padding:0 var(--g) 32px;flex:1;min-height:0;scrollbar-width:thin}
+.feed-scroll:has(.empty) {display:flex;flex-direction:column}
 .feed-scroll .empty {min-height:260px}
 .focus-item {padding:22px 0;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
 .focus-item.muted {opacity:.68}
-.focus-item h3 {margin:10px 0 5px;font-size:16px;font-weight:600;color:var(--ink)}
-.focus-item p,.focus-sources p,.feed-scroll .empty p {font-size:14px;line-height:1.7;color:var(--secondary);white-space:pre-wrap;margin:4px 0}
+#vesivo-ui .focus-item h3 {margin:8px 0 5px;font-size:16px;font-weight:600;color:var(--ink)}
+#vesivo-ui .focus-item p,.focus-sources p,.feed-scroll .empty p {font-size:14px;line-height:1.7;color:var(--secondary);white-space:pre-wrap;margin:4px 0}
 .meta,.focus-actions {display:flex;align-items:center;gap:10px;color:var(--muted);font-size:12px}
 .meta>*:not(.ellipsis) {flex-shrink:0}
 .meta time {margin-left:auto}
@@ -142,9 +151,13 @@ const timestamp=(at:number)=>new Date(at).toLocaleString('zh-CN',{month:'numeric
 .resolved {color:var(--green)}
 .focus-item details {margin-top:9px;font-size:13px;color:var(--secondary)}
 .focus-item summary {cursor:pointer}
-.focus-item details p {font-size:13px}
+#vesivo-ui .focus-item details p {font-size:13px}
 .focus-actions {flex-wrap:wrap;margin-top:12px;gap:5px 14px}
 #vesivo-ui .focus-item .plain {color:var(--blue);font-size:13px;padding:3px 0}
+#vesivo-ui .focus-item .more-actions {gap:2px;color:var(--secondary)}
+#vesivo-ui .focus-item .more-actions svg {height:14px;width:14px}
+.more-actions[aria-expanded=true] svg {transform:rotate(180deg)}
+.feedback {padding:8px 12px;background:var(--soft);border-radius:8px;gap:5px 18px}
 .feedback button,.relation {font-size:12px;color:var(--muted);background:transparent;border:0;padding:0;text-align:left}
 .feedback button[aria-pressed=true],.feedback button:hover,.relation {color:var(--strong)}
 .feedback button[aria-pressed=true] {font-weight:650;text-decoration:underline}
@@ -152,4 +165,5 @@ const timestamp=(at:number)=>new Date(at).toLocaleString('zh-CN',{month:'numeric
 .focus-sources {max-height:52vh;overflow:auto;overflow-wrap:anywhere}
 .focus-sources article {border-top:1px solid var(--line);padding:12px 0}
 .focus-sources time {font-size:12px;color:var(--muted)}
+@media(max-width:1020px){.focus-feed .briefs {width:142px}}
 </style>
