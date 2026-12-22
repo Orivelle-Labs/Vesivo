@@ -715,6 +715,8 @@ impl Service {
                  UPDATE agent_operations SET arguments_json='{}',result_json=NULL;
                  UPDATE agent_calls SET usage_json=NULL;"
             )?;
+            self.memory_version.replace(self.id());
+            self.proposal_version.replace(self.id());
             Ok(())
         })?;
         self.changed()
@@ -745,6 +747,8 @@ impl Service {
                      DELETE FROM agent_policies;
                      DELETE FROM agent_settings;"
                 )?;
+                self.memory_version.replace(self.id());
+                self.proposal_version.replace(self.id());
             }
             Ok(())
         })?;

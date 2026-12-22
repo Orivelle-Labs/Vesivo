@@ -59,10 +59,14 @@ async function decide(memoryId:string,action:'confirm'|'dismiss') {
     await client.call('memory.manage', { memoryId, action }, { canRetryDismiss });
     return;
   }
-  const changes = editId.value===memoryId
+  const changes = () => editId.value===memoryId
     ? {category:editCategory.value, text:text.value.trim(), ...scopeParams(editScope.value)}
     : scopeParams(scope.value);
-  if(await client.call('memory.manage',{memoryId,action,...changes}))edit();
+  const review = () => JSON.stringify([current.value, editId.value, changes()]);
+  const shown = review();
+  const canRetryConfirm = () => !closed && props.ready && current.value?.pending === true
+    && !current.value.disabled && !editChanged.value && review() === shown;
+  if(await client.call('memory.manage',{memoryId,action,...changes()},{canRetryConfirm}))edit();
 }
 </script>
 <template>

@@ -30,6 +30,107 @@ fn note(v: &Service, text: &str, category: &str, ids: &[&str]) -> V {
 }
 
 #[test]
+fn idle_inbox_progress_does_not_invalidate_pending_owner_actions() {
+    for (method, params) in [
+        (
+            "preferences.save",
+            json!({"appearance":"dark","defaultMarker":true}),
+        ),
+        ("agent.configure", json!({"enabled":false})),
+        (
+            "memory.manage",
+            json!({"action":"confirm","memoryId":"p","scope":"chat","allowedChatIds":[PERSON]}),
+        ),
+    ] {
+        let (_dir, h, mut v) = setup();
+        let proposal = merged(
+            note(&v, "简短回答", "style", &["om_one"]),
+            &json!({"memoryId":"p","pending":true,"updatedAtMs":NOW}),
+        );
+        v.save_proposal(&proposal).unwrap();
+        let view = v.snapshot().unwrap();
+        let request = json!({"requestId":v.id(),"method":method,"params":params,
+            "expectedRevision":view["revision"]});
+        let grant = s(&view["readGrants"][0]["grantId"]);
+        h.advance(31_000);
+        v.read_window(grant, PERSON).unwrap();
+        assert!(v.revision().unwrap() > n(&view["revision"]));
+        let reply = v.handle(&request, false);
+        assert_eq!(reply["ok"], true, "{method}: {}", reply["error"]);
+        assert_eq!(v.handle(&request, false)["duplicate"], true);
+        if method == "memory.manage" {
+            assert_eq!(reply["data"]["data"]["proposalCount"], 0);
+            assert_eq!(reply["data"]["data"]["memoryCount"], 1);
+            assert_eq!(reply["data"]["agent"]["memories"][0]["text"], "简短回答");
+        }
+        assert_eq!(h.writes(), 0);
+    }
+}
+
+#[test]
+fn stale_approvals_grants_and_resumptions_are_not_rebased_on_inbox_progress() {
+    let (_dir, h, mut v) = setup();
+    let view = v.snapshot().unwrap();
+    h.advance(31_000);
+    v.read_window(s(&view["readGrants"][0]["grantId"]), PERSON)
+        .unwrap();
+    let now = v.revision().unwrap();
+    let seen = n(&view["revision"]);
+    assert!(now > seen);
+    for (method, params, expected) in [
+        ("approvals.decide", json!({}), seen),
+        ("reading.grant", json!({}), seen),
+        ("chats.update", json!({"decision":"allowed"}), seen),
+        ("agent.configure", json!({"enabled":true}), seen),
+        ("agent.focusManage", json!({"action":"retry"}), seen),
+        ("tasks.control", json!({"action":"resume"}), seen),
+        ("runtime.pause", json!({"paused":false}), seen),
+        ("agent.policy.save", json!({}), seen),
+        ("memory.manage", json!({"action":"enable"}), seen),
+        ("memory.delete", json!({}), seen),
+        ("data.eraseAll", json!({}), seen),
+        ("native.bump", json!({}), seen),
+        ("preferences.save", json!({}), seen - 1),
+        ("preferences.save", json!({}), now + 1),
+    ] {
+        let request =
+            json!({"requestId":v.id(),"method":method,"params":params,"expectedRevision":expected});
+        let reply = v.handle(&request, method == "native.bump");
+        assert_eq!(reply["error"]["kind"], "conflict", "{method}: {reply}");
+        assert_eq!(v.revision().unwrap(), now);
+    }
+}
+
+#[test]
+fn proposal_pages_track_content_even_if_count_id_and_timestamp_are_unchanged() {
+    let (_dir, h, mut v) = setup();
+    let mut proposal = merged(
+        note(&v, "简短回答", "style", &["om_one"]),
+        &json!({"memoryId":"p","pending":true,"updatedAtMs":NOW}),
+    );
+    v.save_proposal(&proposal).unwrap();
+    let view = v.snapshot().unwrap();
+    let version = &view["data"]["proposalVersion"];
+    assert!(version.is_string());
+    h.advance(31_000);
+    v.read_window(s(&view["readGrants"][0]["grantId"]), PERSON)
+        .unwrap();
+    assert_eq!(v.snapshot().unwrap()["data"]["proposalVersion"], *version);
+    let page = call(&mut v, "memory.list", json!({"section":"proposals"}));
+    assert_eq!(page["version"], *version);
+    proposal["source"]["messageIds"] = json!(["om_one", "om_new"]);
+    v.save_proposal(&proposal).unwrap();
+    v.changed().unwrap();
+    let updated = v.snapshot().unwrap();
+    assert_ne!(updated["data"]["proposalVersion"], *version);
+    assert_eq!(updated["data"]["proposalCount"], 1);
+    let stale = json!({"requestId":v.id(),"method":"memory.manage",
+        "params":{"action":"confirm","memoryId":"p"},"expectedRevision":view["revision"]});
+    assert_eq!(v.handle(&stale, false)["error"]["kind"], "conflict");
+    assert_eq!(v.snapshot().unwrap()["data"]["memoryCount"], 0);
+}
+
+#[test]
 fn memory_pages_use_snapshot_order_and_exclude_disabled_proposals_before_paging() {
     let (_dir, _host, mut v) = setup();
     for i in 0..103 {
@@ -745,7 +846,14 @@ fn weekly_cleanup_disables_stale_and_expired_proposals_and_merges_existing_dupli
         )["ok"],
         false
     );
+    let before = v.snapshot().unwrap();
     assert!(v.learning_next(false).unwrap().is_null());
+    let after = v.snapshot().unwrap();
+    assert_ne!(
+        before["data"]["proposalVersion"],
+        after["data"]["proposalVersion"]
+    );
+    assert!(n(&after["revision"]) > n(&before["revision"]));
     let rows = v.proposals(&a, None).unwrap();
     assert_eq!(rows.len(), 3);
     assert_eq!(rows[0]["memoryId"], prior["memoryId"]);
@@ -764,6 +872,7 @@ fn weekly_cleanup_disables_stale_and_expired_proposals_and_merges_existing_dupli
     let status = v.aget(&format!("maintenance:{a}"), V::Null).unwrap();
     assert!(n(&status["weekly"]) > NOW);
     assert!(v.learning_next(false).unwrap().is_null());
+    assert_eq!(v.revision().unwrap(), n(&after["revision"]));
     assert_eq!(rows, v.proposals(&a, None).unwrap());
 }
 

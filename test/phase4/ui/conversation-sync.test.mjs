@@ -10,7 +10,143 @@ const hook = registerHooks({ resolve(specifier, context, next) {
   catch (error) { if (error.code === 'ERR_MODULE_NOT_FOUND' && specifier.startsWith('.')) return next(specifier + '.ts', context); throw error; }
 } });
 const { useClientStore } = await import('../../../client/stores/client.ts');
+const { useLocalPage } = await import('../../../client/composables/useLocalPage.ts');
 hook.deregister();
+
+function reviewFixture(t) {
+  const previousWindow=globalThis.window;
+  globalThis.window={crypto:globalThis.crypto};
+  setActivePinia(createPinia());
+  const client=useClientStore();
+  t.after(()=>{client.dispose();clearMocks();if(previousWindow===undefined)delete globalThis.window;else globalThis.window=previousWindow;});
+  client.nativeAvailable=true;
+  client.snapshot={schemaVersion:2,phase:3,revision:1,connection:{accountAlias:'owner',sessionId:'first',identityState:'verified'},
+    runtime:{},preferences:{},data:{bodyCount:4,proposalCount:1,proposalVersion:'v1'},chats:[],agent:{tasks:[],policies:[],approvals:[],memories:[]}};
+  return client;
+}
+
+test('collector revisions keep a reviewed proposal actionable, but a changed source invalidates it',async t=>{
+  const client=reviewFixture(t);
+  let page, finish;
+  const reads=[];
+  mockIPC((_command,{request})=>{
+    const {revision,data}=client.snapshot;
+    reads.push(request);
+    return new Promise(done=>{finish=()=>done({requestId:request.requestId,ok:true,revision,
+      data:{version:data.proposalVersion,total:1,memories:[{memoryId:'p',source:{messageIds:[data.proposalVersion]}}]}})});
+  });
+  const renderer=Vue.createRenderer({createComment:()=>({}),insert(){},remove(){},parentNode(){},nextSibling(){}});
+  const app=renderer.createApp({setup(){
+    page=useLocalPage('memory.list','memories','proposalCount',100,'proposals');
+    return ()=>null;
+  }});
+  app.mount({});t.after(()=>app.unmount());
+  const update=async data=>{
+    client.snapshot={...client.snapshot,revision:client.snapshot.revision+1,data:{...client.snapshot.data,...data}};
+    await Vue.nextTick();
+  };
+  assert.equal(page.loading.value,true);
+  const first=finish;
+  await update({});
+  first();
+  assert.equal(reads.length,1);
+  assert.equal((await page.latestItems())[0].memoryId,'p');
+  await update({bodyCount:5});
+  assert.equal(page.loaded.value,true);
+  assert.equal(page.loading.value,false);
+  assert.equal(reads.length,1);
+  await update({proposalVersion:'v2'});
+  assert.equal(page.loading.value,true);
+  assert.equal(reads.length,2);
+  finish();
+  assert.deepEqual((await page.latestItems())[0].source.messageIds,['v2']);
+  await update({bodyCount:0});
+  assert.deepEqual(page.items.value,[]);
+  assert.equal(page.loaded.value,false);
+  finish();
+  await page.latestItems();
+  client.snapshot={...client.snapshot,connection:{...client.snapshot.connection,sessionId:'second'}};
+  await Vue.nextTick();
+  assert.deepEqual(page.items.value,[]);
+});
+
+test('a memory list cannot combine a snapshot with a tail from another version',async t=>{
+  const client=reviewFixture(t);
+  client.snapshot={...client.snapshot,data:{...client.snapshot.data,memoryCount:2,memoryVersion:'m1'},
+    agent:{...client.snapshot.agent,memories:[{memoryId:'first'}]}};
+  const reads=[];
+  mockIPC((_command,{request})=>{
+    reads.push(request.params.offset);
+    return {requestId:request.requestId,ok:true,revision:2,data:{version:'m2',total:2,memories:[{memoryId:'second'}]}};
+  });
+  let page;
+  const renderer=Vue.createRenderer({createComment:()=>({}),insert(){},remove(){},parentNode(){},nextSibling(){}});
+  const app=renderer.createApp({setup(){
+    page=useLocalPage('memory.list','memories','memoryCount',1);
+    return ()=>null;
+  }});
+  app.mount({});t.after(()=>app.unmount());
+  assert.equal(await page.latestItems(),undefined);
+  assert.deepEqual(page.items.value,[]);
+  client.snapshot={...client.snapshot,revision:2,data:{...client.snapshot.data,memoryVersion:'m2'}};
+  assert.deepEqual((await page.latestItems()).map(m=>m.memoryId),['first','second']);
+  client.snapshot={...client.snapshot,revision:3,data:{...client.snapshot.data,proposalVersion:'v2'}};
+  await Vue.nextTick();
+  assert.deepEqual(reads,[1,1]);
+});
+
+test('a rejected write refreshes an advanced receipt revision without losing its error',async t=>{
+  const client=reviewFixture(t), requests=[];
+  mockIPC((_command,{request})=>{
+    requests.push(request);
+    const base={requestId:request.requestId,revision:2};
+    if(request.method==='snapshot')return {...base,ok:true,data:{...client.snapshot,revision:2}};
+    if(requests.length===1)return {...base,ok:false,error:{kind:'validation'}};
+    return {...base,ok:true,data:{...client.snapshot,revision:3}};
+  });
+  await client.call('preferences.save',{appearance:'invalid',defaultMarker:false});
+  assert.equal(client.error,'请检查输入和配置。');
+  assert.equal(client.snapshot.revision,2);
+  await client.call('preferences.save',{appearance:'dark',defaultMarker:false});
+  assert.deepEqual(requests.map(r=>[r.method,r.expectedRevision]),[['preferences.save',1],['snapshot',undefined],['preferences.save',2]]);
+  assert.equal(client.error,null);
+});
+
+test('only a verified, unchanged memory confirmation can recover one pre-claim conflict',async t=>{
+  const client=reviewFixture(t);
+  const initial={...client.snapshot,readGrants:[],data:{...client.snapshot.data,memoryVersion:'m1'},
+    chats:[{chatId:'c',permissionRevision:2,selected:true,selectable:true,decision:'allowed'}]};
+  const params={action:'confirm',memoryId:'p',scope:'chat',allowedChatIds:['c'],category:'style',text:'先说结果'};
+  for(const variant of ['same','session','proposal','saved','permission','grant','bodies','edited','processed','duplicate','unknown','staleRefresh','twice']){
+    const attempts=[];
+    client.snapshot=initial;
+    const next=structuredClone(initial);
+    next.revision=variant==='staleRefresh'?1:2;
+    if(variant==='session')next.connection.sessionId='second';
+    if(variant==='proposal')next.data.proposalVersion='v2';
+    if(variant==='saved')next.data.memoryVersion='m2';
+    if(variant==='permission')next.chats[0].permissionRevision++;
+    if(variant==='grant')next.readGrants.push({grantId:'other'});
+    if(variant==='bodies')next.data.bodyCount=0;
+    mockIPC((_command,{request})=>{
+      const base={requestId:request.requestId,revision:2};
+      if(request.method==='snapshot')return {...base,ok:true,data:next};
+      attempts.push(request);
+      if(attempts.length===2 && variant==='same')return {...base,ok:true,revision:3,data:{...next,revision:3}};
+      const message=variant==='processed'?'这条建议已处理。':variant==='duplicate'?'已有相同记忆。':'状态已变化，请刷新后再确认。';
+      return {...base,ok:false,error:{kind:variant==='unknown'?'unknown':'conflict',message}};
+    });
+    const result=await client.call('memory.manage',params,{canRetryConfirm:()=>variant!=='edited'});
+    assert.deepEqual(attempts.map(r=>r.expectedRevision),['same','twice'].includes(variant)?[1,2]:[1],variant);
+    assert.ok(attempts.every(r=>JSON.stringify(r.params)===JSON.stringify(params)));
+    assert.equal(!!result,variant==='same');
+    assert.equal(client.busy,false);
+    if(variant==='same')assert.equal(client.error,null);
+    else if(variant==='duplicate')assert.equal(client.error,'已有相同记忆。');
+    else if(variant==='processed')assert.equal(client.error,'这条建议已处理。');
+    else assert.ok(client.error,variant);
+  }
+});
 
 test('an active inbox supplies recent pages without duplicate discovery, preserves older cursors and clears transient warnings',async t=>{
   const previousWindow=globalThis.window;

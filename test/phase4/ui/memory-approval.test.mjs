@@ -66,3 +66,27 @@ test('stale proposal rows and edits cannot be submitted during or after a source
   assert.equal(calls.length, 1);
   assert.deepEqual(calls[0].params, {memoryId:'p',action:'confirm',category:'habit',text:'简洁回答',scope:'chat',allowedChatIds:['a']});
 });
+
+test('the original review, edit and chosen scope must still be visible before confirming', async t => {
+  const row = {memoryId:'p',chatId:'a',category:'habit',pending:true,text:'简短回答',source:{messageIds:['m1']}};
+  const props = Vue.reactive({ready:true,items:[row]});
+  let verify;
+  const client = {busy:false,call:async (_,params,options)=>{verify=options?.canRetryConfirm;}};
+  const ui = setup(t,'MemoryReview',props,client);
+  await ui.decide('p','confirm');
+  assert.equal(verify(),true);
+  ui.scope.value={scope:'global',allowedChatIds:[]};
+  assert.equal(verify(),false);
+  ui.edit(row);
+  ui.text.value='先说结论';
+  await ui.decide('p','confirm');
+  assert.equal(verify(),true);
+  ui.text.value='补充背景';
+  assert.equal(verify(),false);
+  await ui.decide('p','confirm');
+  ui.edit();
+  assert.equal(verify(),false);
+  await ui.decide('p','confirm');
+  props.items=[{...row,source:{messageIds:['m2']}}];
+  assert.equal(verify(),false);
+});

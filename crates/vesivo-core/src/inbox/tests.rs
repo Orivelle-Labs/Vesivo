@@ -727,6 +727,90 @@ fn bounded_windows_fail_closed_without_committing_partial_pages() {
 }
 
 #[test]
+fn only_unrelated_collection_progress_preserves_the_queued_click() {
+    for variant in [
+        "idle",
+        "interrupted",
+        "discovery",
+        "incoming",
+        "directory",
+        "renamed",
+        "scope",
+        "another_write",
+    ] {
+        let root = Scratch::new();
+        let h = Mock::fixture();
+        let mut service = connected(&root, &h);
+        *h.directory.lock().unwrap() = page(json!([oracle()["directory"][1]]));
+        *h.mute.lock().unwrap() = ok(json!({CHAT:false}));
+        call(
+            &mut service,
+            "reading.inbox",
+            json!({"confirm":true,"drafts":false,"modelFingerprint":null}),
+        );
+        service.inbox_tick().unwrap();
+        h.advance(2_000);
+        h.push(page(json!([])));
+        service.inbox_tick().unwrap();
+        let revision = service.revision().unwrap();
+        let click = json!({"requestId":h.id(),"method":"preferences.save","expectedRevision":revision,
+            "params":{"appearance":"dark","defaultMarker":true}});
+        match variant {
+            "directory" | "renamed" => {
+                h.directory.lock().unwrap()["data"]["items"][0]["name"] = json!("新群名")
+            }
+            "scope" => h.status.lock().unwrap()["data"]["scopes"]
+                .as_array_mut()
+                .unwrap()
+                .push(json!("docx:document:readonly")),
+            "interrupted" => h.cancel_on_page.store(true, SeqCst),
+            "another_write" => {
+                call(
+                    &mut service,
+                    "preferences.save",
+                    json!({"appearance":"light","defaultMarker":false}),
+                );
+            }
+            _ => {}
+        }
+        h.advance(31_000);
+        if matches!(variant, "discovery" | "renamed") {
+            call(
+                &mut service,
+                "chats.discover",
+                json!({"chatType":"all","recent":true}),
+            );
+        } else {
+            h.push(page(if variant == "incoming" {
+                json!([peer("om_new", 32_000)])
+            } else {
+                json!([])
+            }));
+            service.inbox_tick().unwrap();
+        }
+        h.cancelled.store(false, SeqCst);
+        assert!(service.revision().unwrap() > revision);
+        let reply = service.handle(&click, false);
+        if matches!(variant, "idle" | "interrupted" | "discovery") {
+            assert_eq!(reply["ok"], true, "{variant}: {}", reply["error"]);
+            assert_eq!(service.preferences["appearance"], "dark");
+        } else {
+            assert_eq!(reply["error"]["kind"], "conflict", "{variant}");
+            assert_ne!(service.preferences["appearance"], "dark");
+            assert!(
+                !service
+                    .db
+                    .exists(
+                        "SELECT 1 FROM requests WHERE request_id=?",
+                        [s(&click["requestId"])]
+                    )
+                    .unwrap()
+            );
+        }
+    }
+}
+
+#[test]
 fn automatic_collection_advances_past_recalled_text_without_unread_or_reply_eligibility() {
     let root = Scratch::new();
     let h = Mock::fixture();

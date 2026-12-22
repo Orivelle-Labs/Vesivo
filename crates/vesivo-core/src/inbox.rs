@@ -29,6 +29,9 @@ pub(crate) struct Inbox {
     monitor: Monitor,
     mute_cursor: usize,
     reading: bool,
+    // A single collection cycle can publish several revisions while the
+    // coordinator is busy. A gap (including a request receipt) ends the span.
+    idle_read: Option<(i64, i64)>,
 }
 
 fn required(v: &V) -> bool {
@@ -59,9 +62,41 @@ fn present(v: &V, key: &str, fallback: V) -> V {
 }
 
 impl Service {
+    pub(crate) fn only_read_progress(&self, expected: i64, current: i64) -> bool {
+        self.inbox.idle_read.is_some_and(|(start, end)| {
+            end == current && (start..end).contains(&expected) && self.verified_connection()
+        })
+    }
+
+    // Only collector bookkeeping may advance this span. Keep the original
+    // interruption handoff when a queued stop has cancelled a read.
+    fn publish_read_progress(&mut self, publish: fn(&Self) -> Result<()>) -> Result<()> {
+        let before = self.revision()?;
+        let start = match self.inbox.idle_read {
+            Some((start, end)) if end == before => start,
+            _ => before,
+        };
+        publish(self)?;
+        self.inbox.idle_read = Some((start, before + 1));
+        Ok(())
+    }
+
     pub(crate) fn inbox_handle(&mut self, method: &str, p: &V) -> Result<V> {
         match method {
-            "chats.discover" => return self.discover(p),
+            "chats.discover" => {
+                // The renderer also refreshes the directory when automatic
+                // reading is off. Include its one receipt only if discovery
+                // succeeded without changing the directory or binding.
+                let receipt = self.revision()?;
+                let page = self.discover(p)?;
+                if let Some((start, _)) = &mut self.inbox.idle_read
+                    && *start == receipt
+                    && receipt > 0
+                {
+                    *start -= 1;
+                }
+                return Ok(page);
+            }
             "chats.markRead" => self.mark_read(p)?,
             "chats.update" => self.update_chat(p)?,
             "reading.inbox" => self.start_inbox(p)?,

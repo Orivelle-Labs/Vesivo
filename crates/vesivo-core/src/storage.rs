@@ -299,6 +299,8 @@ impl Service {
             agent: Default::default(),
             focus_alert: Cell::new(None),
             focus_version: RefCell::new(host.id()),
+            memory_version: RefCell::new(host.id()),
+            proposal_version: RefCell::new(host.id()),
             host,
         };
         x.config_instance = x.instance("configInstance")?;

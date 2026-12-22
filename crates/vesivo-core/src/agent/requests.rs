@@ -372,6 +372,7 @@ impl Service {
                         "UPDATE agent_memories SET memory_json='{}',deleted=1 WHERE memory_id=?",
                         [s(&m["memoryId"])],
                     )?;
+                    self.memory_version.replace(self.id());
                     self.clear_memory_refs(&account)
                 })?;
             }
@@ -484,7 +485,12 @@ impl Service {
                 ),
                 params![account, limit, offset],
             )?;
-            return Ok(json!({"memories":memories,"total":total}));
+            let version = if p["section"] == "proposals" {
+                &self.proposal_version
+            } else {
+                &self.memory_version
+            };
+            return Ok(json!({"memories":memories,"total":total,"version":*version.borrow()}));
         }
         let mut rows: Vec<_> = self
             .agent_tasks(account, None)?

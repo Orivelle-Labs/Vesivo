@@ -6,6 +6,7 @@ import type { Chat, ClientSnapshot, ErrorKind, MethodMap, ProductMethod, Product
 import { STATE_EVENT, QUIT_UNCONFIRMED_EVENT, PAUSE_UNCONFIRMED_EVENT } from '../../shared/ipc';
 import { conversationQueue, hasNewActivity, unreadCount, type ConversationPanel, type ReplyEdit } from '../conversations';
 import { taskActivity } from '../agent';
+import { memoryListVersion, sameReviewContext } from '../memory';
 import { decodeCatalog, modelDisplayLabel, type ModelOption } from '../model-state';
 import * as external from '../external-state';
 
@@ -243,6 +244,7 @@ export const useClientStore = defineStore('client', () => {
     onDiscoveryError?: (kind: ErrorKind) => void;
     onRevisionConflict?: () => void;
     canRetryDismiss?: () => Promise<boolean>;
+    canRetryConfirm?: () => boolean;
   } = {}): Promise<unknown | undefined> {
     if (!nativeAvailable.value) {
       error.value = '请在 Vesivo 客户端中操作。';
@@ -269,16 +271,19 @@ export const useClientStore = defineStore('client', () => {
     const credentialCommand = method === 'model.credential.check' || method === 'model.credential.cancel';
     const connectionDraft = method === 'model.list' || method.startsWith('model.login.');
     const readsOnly = connectionDraft || ['snapshot', 'agent.focusList', 'agent.focusSource', 'data.messages', 'data.operations', 'tasks.get', 'tasks.list', 'tasks.work', 'memory.list'].includes(method);
-    const connection = snapshot.value?.connection;
+    const before = snapshot.value;
+    const connection = before?.connection;
     const alias = connection?.accountAlias;
-    const revision = snapshot.value?.revision;
+    const revision = before?.revision;
+    const listSection = method === 'memory.list' && 'section' in params ? params.section : undefined;
+    const listVersion = method === 'memory.list' ? memoryListVersion(before, listSection) : undefined;
     const accountBound = /^(reading\.|chats\.|agent\.|tasks\.|memory\.|approvals\.|documents\.)/.test(method);
     // These queries rerun on every collector revision. They have their own
     // loading state and must not disable a dialog or clear a save error.
-    const background = method === 'agent.focusSource' || method === 'agent.focusList' || method === 'data.messages' || method === 'memory.list' || method === 'tasks.work' || method === 'tasks.list' || method === 'chats.markRead';
-    if (!background && !connectionDraft) {
+    const background = (readsOnly && (method !== 'snapshot' || !!before)) || method === 'chats.markRead' || !!discovery;
+    if (!background) {
       pending.value = [...pending.value, method];
-      if (!discovery) error.value = null;
+      error.value = null;
     }
     try {
       options.onRequestId?.(requestId);
@@ -291,7 +296,11 @@ export const useClientStore = defineStore('client', () => {
         return undefined;
       }
       if (accountBound && alias !== snapshot.value?.connection.accountAlias) return undefined;
-      if (!connectionDraft && readsOnly && method !== 'snapshot' && snapshot.value && reply.revision < snapshot.value.revision) return undefined;
+      if (!connectionDraft && readsOnly && method !== 'snapshot' && snapshot.value && reply.revision < snapshot.value.revision) {
+        if (!listVersion || !reply.ok || !reply.data || typeof reply.data !== 'object' || !('version' in reply.data)
+          || reply.data.version !== listVersion || memoryListVersion(snapshot.value, listSection) !== listVersion
+          || connection?.sessionId !== snapshot.value.connection.sessionId || connection.identityState !== snapshot.value.connection.identityState) return undefined;
+      }
       if (!reply.ok) {
         if (method === 'snapshot' && !snapshot.value && reply.revision === 0
           && reply.error.kind === 'unsupported'
@@ -299,9 +308,14 @@ export const useClientStore = defineStore('client', () => {
           transitionRequired.value = true;
           return undefined;
         }
+        // A failed command can still advance the worker's receipt ledger.
+        // Recover the full state before the next click, without replaying it.
+        const conflict = reply.error.kind === 'conflict' && !credentialCommand && !connectionDraft && method !== 'snapshot';
+        const advanced = !readsOnly && !credentialCommand && snapshot.value && reply.revision > snapshot.value.revision;
+        const refreshed = conflict || advanced ? await refresh() : undefined;
+        if (options.isCurrent && !options.isCurrent()) return undefined;
         if (discovery) {
           discovery(reply.error.kind);
-          if (reply.error.kind === 'conflict') await refresh();
           return undefined;
         }
         if (connectionDraft || method === 'model.saveChatGPT') {
@@ -309,22 +323,28 @@ export const useClientStore = defineStore('client', () => {
           reportError(reply.error.message, reply.error.kind);
           return undefined;
         }
-        if (reply.error.kind === 'conflict' && !credentialCommand) {
-          const refreshed = await refresh();
+        if (conflict) {
           if (refreshed) options.onRevisionConflict?.();
           if (method === 'chats.markRead') return undefined;
-          // A collector update may race a dismissal. Check the actual proposal
-          // after the refresh and keep the operation pending through one retry.
-          if (method === 'memory.manage' && 'action' in params && params.action === 'dismiss'
-              && options.canRetryDismiss && reply.error.message === '状态已变化，请刷新后再确认。'
-              && revision !== undefined && reply.revision > revision && isSnapshot(refreshed)
+          // Only this rejection occurs before the worker claims the request.
+          // Keep the review pending through at most one verified retry.
+          if (method === 'memory.manage' && 'action' in params && before && page === feedbackPage
+              && reply.error.message === '状态已变化，请刷新后再确认。'
+              && reply.revision > before.revision && isSnapshot(refreshed)
               && refreshed.revision >= reply.revision && sameLogin(connection, refreshed.connection)) {
-            const unchanged = await options.canRetryDismiss();
+            const unchanged = params.action === 'dismiss' ? await options.canRetryDismiss?.()
+              : params.action === 'confirm' && options.canRetryConfirm?.() && !!snapshot.value
+                && sameReviewContext(before, snapshot.value);
             const latest = snapshot.value;
-            if (unchanged && latest?.revision === refreshed.revision && sameLogin(connection, latest.connection)) {
+            if (unchanged && page === feedbackPage && latest?.revision === refreshed.revision && sameLogin(connection, latest.connection)) {
               return await call(method, params);
             }
           }
+        }
+        if (method === 'memory.manage' && reply.error.kind === 'conflict'
+          && ['这条建议已处理。', '已有相同记忆。'].includes(reply.error.message)) {
+          reportError(reply.error.message);
+          return undefined;
         }
         const message = method === 'connection.archivePreparation' && reply.error.kind === 'permission' && archivePreparationRejections.has(reply.error.message)
           ? reply.error.message
@@ -349,7 +369,7 @@ export const useClientStore = defineStore('client', () => {
       reportError('本机服务不可用，请刷新状态或重启客户端。');
       return undefined;
     } finally {
-      const index = pending.value.indexOf(method);
+      const index = background ? -1 : pending.value.indexOf(method);
       if (index >= 0) pending.value = pending.value.filter((_, i) => i !== index);
     }
   }
