@@ -288,7 +288,9 @@ impl Service {
             "identify" => self.identify(),
             "groupMuteStatus" if p["chatIds"] == json!([]) => Ok(success(json!({}))),
             "listChats" | "listMessages" | "groupMuteStatus" | "messageReadStatus"
-            | "getMessage" | "sendText" | "replyText" | "authStatus" => self.cli(name, p),
+            | "getMessage" | "messageImage" | "sendText" | "replyText" | "authStatus" => {
+                self.cli(name, p)
+            }
             _ => Err(safe_error("unsupported")),
         }?;
         if result["ok"] != true && s(&result["subtype"]).starts_with("dpop_") {

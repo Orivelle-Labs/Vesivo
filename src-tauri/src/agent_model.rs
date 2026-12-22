@@ -54,6 +54,17 @@ pub struct Tool {
 }
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ModelImage {
+    pub message_id: String,
+    pub jpeg: String,
+}
+impl Drop for ModelImage {
+    fn drop(&mut self) {
+        zeroize::Zeroize::zeroize(&mut self.jpeg);
+    }
+}
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ModelRequest {
     pub call_id: String,
     pub task_id: String,
@@ -63,6 +74,8 @@ pub struct ModelRequest {
     pub policy_version: u64,
     pub model_fingerprint: String,
     pub messages: Vec<Message>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub images: Vec<ModelImage>,
     pub tools: Vec<Tool>,
     pub max_output_tokens: u32,
     pub timeout_ms: u64,
@@ -296,6 +309,17 @@ pub(crate) fn object(v: &Value, max: usize) -> bool {
 }
 impl ModelRequest {
     pub fn validate(&self) -> NativeResult<()> {
+        use vesivo_core::vision;
+        if self.images.len() > vision::MAX_IMAGES
+            || (!self.images.is_empty()
+                && self.messages.iter().filter(|m| m.role == "user").count() != 1)
+            || self.images.iter().any(|i| {
+                !i.message_id.starts_with("om_") || !id(&i.message_id) || !vision::jpeg(&i.jpeg)
+            })
+        {
+            return Err(invalid());
+        }
+        let image_bytes: usize = self.images.iter().map(|i| i.jpeg.len()).sum();
         if ![&self.call_id, &self.task_id, &self.policy_id]
             .iter()
             .all(|v| id(v))
@@ -366,7 +390,7 @@ impl ModelRequest {
         }
         if !pending.is_empty()
             || chars > 24000
-            || serde_json::to_vec(self).map_err(|_| invalid())?.len() > 131072
+            || serde_json::to_vec(self).map_err(|_| invalid())?.len() > 131072 + image_bytes
         {
             return Err(invalid());
         }
@@ -580,11 +604,23 @@ impl ModelStore {
         current: impl Fn() -> bool,
     ) -> NativeResult<Value> {
         r.validate()?;
+        if !r.images.is_empty()
+            && !matches!(
+                self.active_protocol()?.as_str(),
+                "openai-responses" | "chatgpt"
+            )
+        {
+            return Err(NativeError::new(
+                "unsupported",
+                "当前模型连接不支持图片，请重新连接支持图片的模型。",
+            ));
+        }
         self.infer_registered(r, purpose, current).await
     }
     // Only the fixed native smoke test can have an empty tool list.
     pub(crate) async fn infer_fixed_test(self: &Arc<Self>, r: ModelRequest) -> NativeResult<Value> {
         if r.task_id != "model-test"
+            || !r.images.is_empty()
             || !r.tools.is_empty()
             || r.messages.len() != 1
             || r.messages[0].content.as_deref() != Some("Reply OK.")
@@ -1078,6 +1114,7 @@ mod tests {
     }
     fn request(s: &ModelStore) -> ModelRequest {
         ModelRequest {
+            images: vec![],
             call_id: uuid::Uuid::new_v4().to_string(),
             task_id: "task-1".into(),
             account_key: "a".repeat(64),
@@ -2252,6 +2289,43 @@ mod tests {
             assert!(crate::responses::normalize(&r, &body, false).is_err());
         }
         drop(s);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+    #[tokio::test]
+    async fn vision_loopback_receives_large_inline_parts_once_without_echoing_them() {
+        use base64::{Engine, engine::general_purpose::STANDARD};
+        let (endpoint, rx, thread) = server(vec![("200 OK".into(), TEXT.into())], Duration::ZERO);
+        let (dir, store) = store(&endpoint);
+        let mut r = request(&store);
+        let text = "看一下图片里的截止日期。";
+        r.messages[0].content = Some(text.into());
+        // Exercise the actual HTTP body above the ordinary text limit.
+        // Image decoding is covered in the worker with real PNG/JPEG files.
+        let mut data = vec![0xff, 0xd8, 0xff, 0xe0];
+        data.resize(150_000, 77);
+        data.extend_from_slice(&[0xff, 0xd9]);
+        let encoded = STANDARD.encode(&data);
+        r.images.push(ModelImage {
+            message_id: "om_photo".into(),
+            jpeg: encoded.clone(),
+        });
+        let result = store
+            .infer_for(r, ModelPurpose::Reply, || true)
+            .await
+            .unwrap();
+        let raw = rx.recv_timeout(Duration::from_secs(2)).unwrap();
+        thread.join().unwrap();
+        assert!(raw.starts_with("POST /v1/responses "));
+        let body: Value = serde_json::from_str(raw.split_once("\r\n\r\n").unwrap().1).unwrap();
+        assert_eq!(body["store"], false);
+        let parts = &body["input"][0]["content"];
+        assert_eq!(parts[0]["text"], text);
+        assert_eq!(parts[1]["text"], "图片 1 · 消息 om_photo");
+        assert_eq!(parts[2]["type"], "input_image");
+        assert!(parts[2]["image_url"] == format!("data:image/jpeg;base64,{encoded}"));
+        assert_eq!(raw.matches(&encoded).count(), 1);
+        assert!(!result.to_string().contains(&encoded));
+        drop(store);
         std::fs::remove_dir_all(dir).unwrap();
     }
     #[tokio::test]

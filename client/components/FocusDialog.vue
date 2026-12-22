@@ -156,7 +156,7 @@ async function remove(){
           <p v-if="blocked && (selected || !groups.length || !client.canRunAgent)" class="focus-notice" role="status">{{blocked}}</p>
           <label v-else class="focus-consent">
             <input v-model="consent" type="checkbox" :disabled="!!blocked || client.busy" required>
-            <span>允许将该群新消息和必要上下文交给「{{savedModelName(model,model?.models?.task)}}」分析
+            <span>允许将该群新消息（含图片）和必要上下文交给「{{savedModelName(model,model?.models?.task)}}」分析
               <small>包含职责、关注反馈和适用的已确认记忆。仅在代理运行时分析，可能消耗额度。</small>
             </span>
           </label>

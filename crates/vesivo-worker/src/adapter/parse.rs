@@ -305,11 +305,22 @@ fn message(raw: &V, fallback: &V) -> Option<V> {
         if typ == "text" {
             let content: V = serde_json::from_str(body).ok()?;
             result["text"] = json!(content["text"].as_str()?);
+        } else if typ == "image" {
+            if let Ok(content) = serde_json::from_str::<V>(body)
+                && vesivo_core::vision::key(s(&content["image_key"]))
+            {
+                result["imageKeys"] = json!([content["image_key"]]);
+            }
         } else if matches!(typ, "post" | "interactive")
             && let Ok(content) = serde_json::from_str::<V>(body)
             && let Some(text) = rich::extract(&content)
         {
-            // Keep display-only bodies out of reply verification and model context.
+            if typ == "post"
+                && let Some(keys) = rich::post_images(&content)
+            {
+                result["imageKeys"] = keys;
+            }
+            // Never treat a display body as a verified outbound text.
             result["richText"] = json!(text);
         }
         if result["text"].is_string() || result["richText"].is_string() {
@@ -390,6 +401,14 @@ fn free_busy(p: &V, d: &V) -> Option<V> {
 }
 fn normalize(name: &str, p: &V, d: &V) -> Option<V> {
     Some(ok(match name {
+        "messageImage" => {
+            // A receipt is never a path authority. The reader opens only
+            // the fixed name in its own new directory.
+            if s(&d["saved_path"]).is_empty() {
+                return None;
+            }
+            json!({"size":uint(&d["size_bytes"])?})
+        }
         "userInfo" => {
             if !id(&d["open_id"], "ou_") || s(&d["tenant_key"]).is_empty() {
                 return None;

@@ -182,7 +182,11 @@ impl Service {
                 continue;
             };
             let m = parse(&raw)?;
-            let text = m["text"].as_str().unwrap_or_else(|| s(&m["richText"]));
+            let text = if m["msgType"] == "image" {
+                "[图片]"
+            } else {
+                m["text"].as_str().unwrap_or_else(|| s(&m["richText"]))
+            };
             if yes(&m["bodyDeleted"])
                 || yes(&m["deleted"])
                 || text.is_empty()

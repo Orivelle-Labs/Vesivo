@@ -14,6 +14,7 @@ use std::{
 use vesivo_core::{Error, Result};
 use zeroize::Zeroizing;
 mod build;
+mod images;
 mod parse;
 #[cfg(test)]
 mod tests;
@@ -85,6 +86,9 @@ pub(crate) fn call(
         "registration" => register(&params, cancelled),
         "cli" => {
             let (name, p) = (s(&params["name"]), &params["params"]);
+            if name == "messageImage" {
+                return Ok(images::download(root, cli, p, cancelled));
+            }
             let Some(plan) = build::plan(name, p) else {
                 return Ok(fail("validation"));
             };
@@ -92,6 +96,11 @@ pub(crate) fn call(
             Ok(parse::handle(name, p, &plan, output))
         }
         _ => Err(transport_error("unsupported")),
+    }
+}
+pub(crate) fn cleanup_image_downloads(root: &Path, cli: &Path) {
+    if owned_runtime(root, cli) {
+        images::cleanup(&root.join("external/v1/feishu/cwd"));
     }
 }
 fn owned_runtime(root: &Path, cli: &Path) -> bool {

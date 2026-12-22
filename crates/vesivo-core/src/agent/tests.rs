@@ -57,6 +57,8 @@ struct Mock {
     incoming: Mutex<Vec<V>>,
     read_status: Mutex<V>,
     sent: Mutex<Vec<V>>,
+    image_reads: Mutex<Vec<V>>,
+    image_error: Mutex<V>,
     lose_reply: AtomicBool,
     stale: AtomicBool,
     cancelled: AtomicBool,
@@ -143,6 +145,22 @@ impl Host for Mock {
                 ok(page)
             }
             "groupMuteStatus" => ok(json!({})),
+            "messageImage" => {
+                self.image_reads.lock().unwrap().push(p.clone());
+                let error = self.image_error.lock().unwrap();
+                if !error.is_null() {
+                    return Ok(error.clone());
+                }
+                assert!(
+                    self.incoming
+                        .lock()
+                        .unwrap()
+                        .iter()
+                        .any(|m| m["messageId"] == p["messageId"]
+                            && has(&m["imageKeys"], &p["imageKey"]))
+                );
+                ok(json!({"messageId":p["messageId"],"jpeg":vision_tests::payload()}))
+            }
             "messageReadStatus" => ok(self.read_status.lock().unwrap().clone()),
             "listMessages" => ok(
                 json!({"items":self.incoming.lock().unwrap().iter().filter(|m|m["chatId"]==p["chatId"]).cloned().collect::<Vec<_>>(),"hasMore":false,"nextPageToken":null}),
@@ -1240,6 +1258,8 @@ mod learning_tests;
 
 #[path = "focus_tests.rs"]
 mod focus_tests;
+#[path = "vision_tests.rs"]
+mod vision_tests;
 
 #[test]
 fn archived_js_matches_direct_learning_and_group_watch_prompts_and_results() {

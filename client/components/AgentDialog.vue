@@ -18,7 +18,7 @@ const description = computed(() => {
   if (legacy) return '当前按需读取。请先在飞书账号中撤销原读取许可。';
   const collect = grant ? '' : '持续收集未排除的私聊和普通群新消息。';
   if (!bind) return collect;
-  return collect + '将必要的消息和上下文交给 ' + savedModelName(model,model?.models?.reply) +
+  return collect + '将相关文字、图片和必要上下文交给 ' + savedModelName(model,model?.models?.reply) +
     ' 起草。' + (settings.delivery === 'auto' ? '新消息将按回复范围自动发送。' : '发送前逐条确认。');
 });
 client.error = null;
@@ -51,7 +51,7 @@ async function start() {
       <div class="vo-preference"><label for="reply-delivery">发送方式</label>
         <ChoiceMenu id="reply-delivery" v-model="settings.delivery" label="发送方式" icon="send" :options="[{value:'review',label:'逐条确认'},{value:'auto',label:'自动发送'}]"/>
       </div>
-      <p v-if="settings.delivery==='auto'" class="vs-field-help">仅自动回复范围内的新消息。已有草稿仍需确认。</p>
+      <p v-if="settings.delivery==='auto'" class="vs-field-help">自动回复范围内的新消息，包括图片。已有草稿仍需确认。</p>
       <p v-if="client.error" class="vs-inline-notice" role="alert">{{ client.error }}</p>
       <div class="vs-form-actions">
         <button class="vs-button" type="button" @click="close">取消</button>
