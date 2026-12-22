@@ -265,6 +265,26 @@ fn focus_photo_is_analyzed_only_after_activation_then_drafted_on_explicit_reques
     );
     assert_eq!(source["messages"][0]["text"], "[图片]");
     assert!(!source.to_string().contains("img_private"));
+    assert_eq!(
+        request(
+            &mut v,
+            "tasks.capture",
+            json!({"chatId":GROUP,"messageId":"om_focused"})
+        )["ok"],
+        false
+    );
+    call(
+        &mut v,
+        "tasks.capture",
+        json!({"chatId":GROUP,"messageId":"om_focused","title":x["title"]}),
+    );
+    let work = call(&mut v, "tasks.work", json!({}));
+    assert_eq!(work["tasks"][0]["title"], "窗口已调整");
+    assert_eq!(work["tasks"][0]["localOnly"], true);
+    assert!(!work.to_string().contains("img_private"));
+    assert_eq!(h.count(), 1);
+    assert_eq!(h.image_reads.lock().unwrap().len(), 1);
+    assert_eq!(h.writes(), 0);
     h.push(answer("我来核实新时间。"));
     call(
         &mut v,
@@ -675,6 +695,134 @@ fn long_image_only_burst_keeps_every_attachment_and_both_text_ends() {
         "最后一张是今天的"
     );
     assert_eq!(approval(&v)["arguments"]["parentMessageId"], "om_end");
+}
+
+#[test]
+fn release_focus_resumes_the_same_source_group_even_with_more_than_24_pending_images() {
+    let (_dir, h, mut v) = setup();
+    call(
+        &mut v,
+        "agent.focusSave",
+        json!({"chatId":GROUP,"until":null,"modelFingerprint":fp(),
+        "confirm":true,"notify":false,"link":false,"role":"","instruction":"上线窗口","keywords":[]}),
+    );
+    let rows = photos(GROUP, 25);
+    let expected = rows
+        .iter()
+        .map(|m| m["messageId"].clone())
+        .collect::<Vec<_>>();
+    batch(&h, &mut v, rows);
+    h.push(answer(r#"{"items":[]}"#));
+    h.push(answer(r#"{"items":[]}"#));
+    h.advance(300_000);
+    for _ in 0..10 {
+        v.agent_tick().unwrap();
+        v.agent_tick().unwrap();
+        if h.count() == 2 {
+            break;
+        }
+        h.advance(31_000);
+    }
+    assert_eq!(h.count(), 2);
+    let ids = h
+        .image_reads
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|p| p["messageId"].clone())
+        .collect::<Vec<_>>();
+    assert_eq!(ids, expected);
+    assert_eq!(
+        v.agent_snapshot().unwrap()["focus"]["rules"][0]["pending"],
+        0
+    );
+    assert!(v.agent.images.borrow().is_empty());
+    assert_eq!(h.writes(), 0);
+}
+
+#[test]
+fn release_focus_change_or_takeover_discards_partially_read_images() {
+    for take_over in [false, true] {
+        let (_dir, h, mut v) = setup();
+        let rule = json!({"chatId":GROUP,"until":null,"modelFingerprint":fp(),
+            "confirm":true,"notify":false,"link":false,"role":"","instruction":"上线窗口","keywords":[]});
+        call(&mut v, "agent.focusSave", rule.clone());
+        batch(&h, &mut v, photos(GROUP, 6));
+        h.advance(300_000);
+        v.agent_tick().unwrap();
+        assert_eq!(v.agent.images.borrow().len(), 1);
+        if take_over {
+            call(
+                &mut v,
+                "agent.takeover",
+                json!({"chatId":GROUP,"takenOver":true}),
+            );
+        } else {
+            call(&mut v, "agent.focusSave", rule);
+        }
+        assert!(v.agent.images.borrow().is_empty());
+        h.advance(31_000);
+        v.agent_tick().unwrap();
+        assert_eq!(h.image_reads.lock().unwrap().len(), 3);
+        assert_eq!(h.count(), 0);
+    }
+}
+
+#[test]
+fn release_focus_draft_preserves_the_entire_cited_image_series_and_captions() {
+    let (_dir, h, mut v) = setup();
+    call(
+        &mut v,
+        "agent.replies",
+        json!({"scope":"both","delivery":"auto"}),
+    );
+    call(
+        &mut v,
+        "agent.focusSave",
+        json!({"chatId":GROUP,"until":null,"modelFingerprint":fp(),
+        "confirm":true,"notify":false,"link":false,"role":"","instruction":"上线窗口","keywords":[]}),
+    );
+    let mut rows = vec![incoming(GROUP, "om_before", "核对以下截图")];
+    rows.extend(photos(GROUP, 9));
+    rows.push(incoming(GROUP, "om_after", "请对比时间"));
+    let ids = rows
+        .iter()
+        .map(|m| m["messageId"].clone())
+        .collect::<Vec<_>>();
+    let item = json!({"topic":"上线窗口","key":"","title":"排期已调整","summary":"图片显示新排期","reason":"排期变更",
+        "suggestion":"核实时间","status":"open","level":"important","sources":ids});
+    h.push(answer(&json!({"items":[item]}).to_string()));
+    batch(&h, &mut v, rows);
+    h.advance(300_000);
+    for _ in 0..4 {
+        v.agent_tick().unwrap();
+        if h.count() > 0 {
+            break;
+        }
+        h.advance(31_000);
+    }
+    assert_eq!(seen(&h), ids[1..10]);
+    let feed = call(&mut v, "agent.focusList", json!({"day":"","offset":0}));
+    let x = &feed["items"][0];
+    assert_eq!(items(&x["sources"]).len(), 11, "{feed}");
+    h.push(answer("我会核对全部截图。"));
+    call(
+        &mut v,
+        "agent.focusAction",
+        json!({"itemId":x["itemId"],"version":x["version"],"action":"draft"}),
+    );
+    for _ in 0..4 {
+        v.agent_tick().unwrap();
+        if h.count() > 1 {
+            break;
+        }
+        h.advance(31_000);
+    }
+    assert_eq!(h.count(), 2);
+    assert_eq!(seen(&h), ids[1..10]);
+    assert_eq!(transcript(&h)["messages"][0]["text"], "核对以下截图");
+    assert_eq!(approval(&v)["arguments"]["parentMessageId"], "om_after");
+    assert_eq!(h.writes(), 0);
 }
 
 #[test]

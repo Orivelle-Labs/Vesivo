@@ -237,6 +237,34 @@ impl Service {
         })?;
         self.changed()
     }
+    fn focus_draft_context(&self, x: &V) -> Result<V> {
+        let sources = items(&x["sources"]);
+        let target = sources.last().ok_or_else(|| safe_error("permission"))?;
+        let originals = self.list_messages(s(&x["chatId"]), Some(&x["sources"]))?;
+        // Keep the text window for ordinary items. Pictures and their
+        // captions can span the whole set of sources cited by this item.
+        let cited = if originals.iter().any(vision::visual) {
+            sources
+        } else {
+            &sources[sources.len().saturating_sub(8)..]
+        };
+        let msg = originals
+            .iter()
+            .find(|m| m["messageId"] == *target)
+            .ok_or_else(|| safe_error("permission"))?;
+        allow(
+            yes(&msg["eligibleForReply"])
+                && msg["source"] == "peer"
+                && !yes(&msg["baseline"])
+                && !yes(&msg["bodyDeleted"])
+                && !yes(&msg["deleted"])
+                && vision::reply_input(msg),
+            "无法核实原消息。",
+        )?;
+        Ok(json!({"source":{"type":"message","messageIds":cited},
+            "focusDraft":{"itemId":x["itemId"],"ruleId":x["ruleId"],"at":x["at"],"target":target,"body":vision::content_hash(msg)},
+            "incoming":head(vision::content(msg),600),"trigger":"owner"}))
+    }
     pub(super) fn update_focus_drafts(
         &self,
         a: &str,
@@ -256,6 +284,18 @@ impl Service {
             self.invalidate(a, chat, Some(s(&t["taskId"])))?;
             if let FocusUpdate::Review(reason) = change {
                 hold_for_owner(&mut t, "focus", reason, self.now());
+                // Refresh the visible target, never the old approval. A new
+                // draft still needs a separate, explicit owner action.
+                if let Some(id) = item {
+                    let x = self.focus_item(a, id)?;
+                    if x["chatId"] == chat && x["ruleId"] == t["focusDraft"]["ruleId"] {
+                        extend(&mut t, self.focus_draft_context(&x)?);
+                        remove(
+                            &mut t,
+                            &["imageSources", "contextMessageIds", "imageFollowUps"],
+                        );
+                    }
+                }
             } else {
                 extend(
                     &mut t,
@@ -315,37 +355,19 @@ impl Service {
                             ),
                         "请先允许该群起草回复。",
                     )?;
-                    let sources = items(&x["sources"]);
-                    let target = sources.last().ok_or_else(|| safe_error("permission"))?;
-                    let msg = self
-                        .list_messages(chat, Some(&json!([target])))?
+                    let fields = self.focus_draft_context(&x)?;
+                    let existing = self
+                        .agent_tasks(&a, Some(chat))?
                         .into_iter()
-                        .find(|m| m["messageId"] == *target)
-                        .unwrap_or_default();
-                    allow(
-                        yes(&msg["eligibleForReply"])
-                            && msg["source"] == "peer"
-                            && !yes(&msg["baseline"])
-                            && !yes(&msg["bodyDeleted"])
-                            && !yes(&msg["deleted"])
-                            && vision::reply_input(&msg),
-                        "无法核实原消息。",
-                    )?;
-                    check(
-                        !self
-                            .agent_tasks(&a, Some(chat))?
-                            .iter()
-                            .any(|t| t["focusDraft"]["itemId"] == id && !final_state(t)),
-                        "conflict",
-                        "已有该事项的回复，请到待处理核对。",
-                    )?;
-                    self.agent_tx(|| {
-                        let mut t=self.new_task(&json!({"chatId":chat,"businessKey":format!("focus-reply:{}",self.id()),"title":"主动回复关注事项","instruction":"由本人主动要求起草，仅供逐条确认。","completionCriteria":"本人决定是否发送。","source":{"type":"message","messageIds":&sources[sources.len().saturating_sub(8)..]}}))?;
-                        t["focusDraft"] = json!({"itemId":id,"ruleId":self.focus_rule(&a,chat)?["ruleId"],"at":x["at"],"target":target,"body":vision::content_hash(&msg)});
-                        extend(
-                            &mut t,
-                            json!({"incoming":head(vision::content(&msg),600),"trigger":"owner"}),
-                        );
+                        .find(|t| t["focusDraft"]["itemId"] == id && !final_state(t));
+                    self.agent_tx(||{
+                        if let Some(t)=existing {
+                            check(t["status"]=="waiting_owner" && t["ownerReview"]=="focus"
+                                && t["focusDraft"]==fields["focusDraft"],"conflict","已有该事项的回复，请到待处理核对。")?;
+                            return self.inbox_action(&json!({"taskId":t["taskId"],"version":t["informationVersion"],"action":"redraft","note":""}));
+                        }
+                        let mut t=self.new_task(&json!({"chatId":chat,"businessKey":format!("focus-reply:{}",self.id()),"title":"主动回复关注事项","instruction":"由本人主动要求起草，仅供逐条确认。","completionCriteria":"本人决定是否发送。","source":fields["source"]}))?;
+                        extend(&mut t,fields);
                         self.save_task(&t)
                     })?;
                     self.agent_kick();

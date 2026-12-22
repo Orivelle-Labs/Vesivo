@@ -353,6 +353,9 @@ impl Service {
         self.save_policy(p)?;
         let account = s(&p["accountKey"]);
         let chat = s(&p["chatId"]);
+        if taken {
+            self.forget_focus_images(Some(chat));
+        }
         self.invalidate(account, chat, None)?;
         let tasks = self.agent_tasks(account, Some(chat))?;
         let single_direct = owner.is_some()

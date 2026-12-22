@@ -290,6 +290,7 @@ impl Service {
                 "INSERT OR REPLACE INTO focus_rules VALUES(?,?,?)",
                 params![a, c, r.to_string()],
             )?;
+            self.forget_focus_images(Some(c));
             self.agent.focus_due.set(None);
             self.focus_version.replace(self.id());
             Ok(())
@@ -376,23 +377,32 @@ impl Service {
             return Ok(V::Null);
         }
         let a = self.active_key()?;
+        // While one group waits for read credit, preserve its exact input.
+        // New arrivals in that chat wait their turn without blocking others.
         let next = self
             .db
-            .query_row(
-                "SELECT chat,due FROM focus_pending WHERE account=? AND state='pending'
-             ORDER BY due,created LIMIT 1",
-                [&a],
-                |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)),
-            )
-            .optional()?;
-        let Some((chat, due)) = next else {
+            .prepare(
+                "SELECT chat,min(due) FROM focus_pending
+            WHERE account=? AND state='pending' GROUP BY chat ORDER BY min(created),chat",
+            )?
+            .query_map([&a], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?
+            .into_iter()
+            .map(|(chat, due)| match self.focus_image_batch(&chat) {
+                Some((at, ids)) => (chat, at.max(due), Some(ids)),
+                None => (chat, due, None),
+            })
+            .min_by_key(|(_, due, _)| *due);
+        let Some((chat, due, pinned)) = next else {
             return Ok(V::Null);
         };
         if due > now {
             self.agent.focus_due.set(Some(due));
             return Ok(V::Null);
         }
-        let batch = match self.focus_prepare(&a, &chat) {
+        let batch = match self.focus_prepare(&a, &chat, pinned.as_deref()) {
             Ok(batch) => batch,
             Err(_) => {
                 self.db.execute(
@@ -405,6 +415,7 @@ impl Service {
         };
         self.agent.focus_due.set(None);
         if batch.is_null() {
+            self.forget_focus_images(Some(&chat));
             // A stale reference was removed or a local read was parked.
             // Publish this change from the scheduler. A corrupt source may
             // also prevent rendering, but the batch still stays parked.
@@ -412,10 +423,12 @@ impl Service {
         }
         Ok(batch)
     }
-    fn focus_prepare(&self, a: &str, c: &str) -> Result<V> {
+    fn focus_prepare(&self, a: &str, c: &str, pinned: Option<&str>) -> Result<V> {
         let r = self.focus_rule(a, c)?;
         self.focus_check(&r)?;
-        let ids=self.db.prepare("SELECT mid FROM focus_pending WHERE account=? AND chat=? AND state='pending' ORDER BY due,created,mid LIMIT 24")?.query_map([a,c],|row|row.get::<_,String>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
+        let ids=self.db.prepare("SELECT mid FROM focus_pending WHERE account=? AND chat=? AND state='pending'
+            AND (?3 IS NULL OR mid IN (SELECT value FROM json_each(?3))) ORDER BY due,created,mid LIMIT 24")?
+            .query_map(params![a,c,pinned],|row|row.get::<_,String>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
         let mut all: Vec<_> = self
             .list_messages(c, None)?
             .into_iter()
