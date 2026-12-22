@@ -61,11 +61,10 @@ const counts = computed<Record<ConversationTab,number>>(() => ({
   '待处理':client.queue.count, '关注':focus.value?.count ?? 0, '已处理':0,
 }));
 const badge = (count:number) => count > 99 ? '99+' : count;
-const tabHint = computed<Record<ConversationTab,string>>(() => ({
+const tabHint: Partial<Record<ConversationTab,string>> = {
   '待处理':'按会话汇总未完成事项。其他未读与新会话单独列出，不计入待处理。',
   '关注':'你关注的群聊进展',
-  '已处理':'已回复、已接管、本人确认无需处理及历史结束记录，按会话汇总',
-}));
+};
 const watched = computed(() => (focus.value?.rules ?? []).filter(r => names.value.get(r.chatId)?.name.toLocaleLowerCase().includes(keyword.value))
   .sort((a,b) => b.count-a.count || b.since-a.since));
 watch(() => client.snapshot?.connection.accountAlias, () => {
@@ -274,7 +273,7 @@ async function saveTask() {
       </div>
       <label class="searchbar">
         <Icon name="search"/>
-        <input ref="search" v-model="query" aria-label="搜索联系人或群聊" placeholder="搜索联系人或群聊" autocomplete="off" @keydown.esc="query=''" @keydown.enter="search?.blur()">
+        <input ref="search" v-model="query" :aria-label="tab==='关注'?'搜索关注群':'搜索联系人或群聊'" :placeholder="tab==='关注'?'搜索关注群':'搜索联系人或群聊'" autocomplete="off" @keydown.esc="query=''" @keydown.enter="search?.blur()">
         <button v-if="query" class="icon" aria-label="清空搜索" @click="query=''"><Icon name="x"/></button><kbd v-else>⌘ K</kbd>
       </label>
       <div ref="filters" class="tabs" aria-label="会话筛选">
@@ -330,7 +329,11 @@ async function saveTask() {
         <div v-else-if="!groups.length" class="empty">{{ empty }}</div>
         <div v-else-if="loadingRecords" class="empty">正在加载更早的记录…</div>
       </div>
-      <div v-if="tab==='关注'" class="list-foot"><button class="plain" :disabled="!client.feishuReady" @click="configure=''">添加关注群</button></div>
+      <div v-if="tab==='关注'" class="list-foot focus-add">
+        <button class="primary" :disabled="!client.feishuReady" :title="!client.feishuReady?'请先连接飞书':undefined" @click="configure=''">
+          <Icon name="plus"/>添加关注群
+        </button>
+      </div>
       <div v-else class="list-foot"><kbd>↑</kbd><kbd>↓</kbd>切换会话<template v-if="reviewing"><i class="divider"></i><kbd>↵</kbd>{{decision?'补充决定':'编辑草稿'}}</template></div>
     </section>
     <FocusFeed v-if="tab==='关注'" :chat-id="focusGroup" @configure="configure=$event" @pending="changeTab('待处理')" />
@@ -399,14 +402,13 @@ async function saveTask() {
       <div v-else class="empty" data-tauri-drag-region>
         <button v-if="client.feishuReady" class="icon empty-settings" title="会话设置" aria-label="会话设置" @click="client.conversationPanel={kind:'directory'}"><Icon name="settings"/></button>
         <Icon name="messages"/>{{active?'会话不可用':empty}}
-        <div v-if="!active && !keyword && client.feishuReady && (tab==='待处理'||tab==='已处理')" class="empty-detail">
-          <p>{{tab==='待处理'?'需要你确认发送、补充信息或核对结果时，会在这里提醒你。':tabHint['已处理']+'。'}}</p>
+        <div v-if="!active && !keyword && client.feishuReady && tab==='待处理'" class="empty-detail">
+          <p>需要你确认发送、补充信息或核对结果时，会在这里提醒你。</p>
           <p v-if="pendingHint">{{pendingHint}}</p>
         </div>
         <button v-if="active&&tab==='已处理'" class="btn close-one" :disabled="client.busy" @click="changeHandled({action:'close',chatId:active.chatId})"><Icon name="x"/>关闭会话</button>
         <ApprovalCard v-if="approval" :key="active.key" :approval="approval"/>
-        <button v-if="client.feishuReady && !collectingAllowed" class="primary" @click="client.conversationPanel={kind:'inbox'}">开启自动收信</button>
-        <button v-else-if="client.feishuReady && tab!=='待处理'" class="plain manage" @click="changeTab('待处理')">查看待处理</button>
+        <button v-if="tab==='待处理' && client.feishuReady && !collectingAllowed" class="primary" @click="client.conversationPanel={kind:'inbox'}">开启自动收信</button>
       </div>
     </section>
   </div>
