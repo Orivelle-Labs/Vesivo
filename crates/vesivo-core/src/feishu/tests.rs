@@ -502,6 +502,100 @@ fn saved_configuration_rejects_symlinks_hardlinks_unsafe_modes_and_extensions() 
     assert!(h.ops.lock().unwrap().is_empty());
 }
 #[test]
+fn dpop_incomplete_local_metadata_never_reaches_user_info_and_recovery_is_explicit() {
+    for (field, value, reason, recheck) in [
+        ("tokenType", json!("Bearer"), "未绑定 DPoP", false),
+        ("tokenType", V::Null, "未返回完整", true),
+        ("dpopKeyStatus", json!("missing"), "密钥", true),
+        ("dpopKeyProvider", V::Null, "未返回完整", true),
+        ("dpopKeyProvider", json!("wrong-store"), "保护级别", false),
+        ("dpopKeySecurityLevel", json!("L2"), "保护级别", false),
+    ] {
+        let (_dir, h, mut me) = fixture();
+        login(&mut me);
+        let key = me.active_key().unwrap();
+        let mut bad = status();
+        bad["data"][field] = value;
+        h.respond("authStatus", Ok(bad));
+        h.ops.lock().unwrap().clear();
+        assert_eq!(me.assert_current_binding().unwrap_err().kind, "auth");
+        assert!(!me.verified_connection());
+        let view = me.connection_view(false);
+        assert_eq!(view["oauthState"], "needs_authorization");
+        assert!(s(&view["reason"]).contains(reason), "{view}");
+        assert_eq!(yes(&view["canRecheckDpop"]), recheck);
+        assert!(!me.connection_busy());
+        assert!(me.require_identity().is_err());
+        assert_eq!(me.active_key().unwrap(), key);
+        assert_eq!(*h.ops.lock().unwrap(), ["authStatus"]);
+        if recheck {
+            call(&mut me, "connection.start", json!({"mode":"restore"}));
+            assert!(me.verified_connection());
+            assert!(me.connection["reason"].is_null());
+            assert!(me.connection_view(false).get("canRecheckDpop").is_none());
+            assert_eq!(
+                *h.ops.lock().unwrap(),
+                // A successful owner-initiated restore also checks the
+                // existing local preparation record in finalize_config.
+                ["authStatus", "authStatus", "userInfo", "get"]
+            );
+        }
+    }
+}
+#[test]
+fn dpop_diagnostics_separate_clock_binding_and_signature_without_secret_or_replay() {
+    for (sub, expected, recheck) in [
+        ("dpop_clock_sync_failed", "签名时间", true),
+        ("dpop_key_missing", "密钥", true),
+        ("dpop_binding_mismatch", "不匹配", false),
+        ("dpop_proof_failed", "生成 DPoP 签名", true),
+        ("dpop_token_rejected", "拒绝", true),
+        ("dpop_new_sensitive_problem", "未通过", false),
+    ] {
+        let (_dir, h, mut me) = fixture();
+        login(&mut me);
+        h.ops.lock().unwrap().clear();
+        h.respond(
+            "userInfo",
+            Ok(json!({"ok":false,"kind":"auth","subtype":sub,"message":SECRET,"hint":SECRET})),
+        );
+        let err = me.assert_current_binding().unwrap_err();
+        assert!(err.message.contains(expected), "{err:?}");
+        let view = me.connection_view(false);
+        assert_eq!(view["readReady"], false);
+        assert_eq!(yes(&view["canRecheckDpop"]), recheck);
+        assert!(!view.to_string().contains(sub));
+        assert!(!view.to_string().contains(SECRET));
+        assert!(!me.verified_connection());
+        assert!(me.assert_current_binding().is_err());
+        assert_eq!(*h.ops.lock().unwrap(), ["authStatus", "userInfo"]);
+    }
+}
+#[test]
+fn dpop_failed_after_refresh_is_not_published_and_late_errors_do_not_lose_write_uncertainty() {
+    let (_dir, h, mut me) = fixture();
+    login(&mut me);
+    let before = me.connection["refresh"].clone();
+    let mut stale = status();
+    stale["data"]["status"] = json!("needs_refresh");
+    let mut fresh = status();
+    fresh["data"]["dpopKeyStatus"] = json!("missing");
+    fresh["data"]["expiresAt"] = json!("not-verified");
+    h.respond("authStatus", Ok(stale));
+    h.respond("authStatus", Ok(fresh));
+    assert!(me.assert_current_binding().is_err());
+    assert!(!me.verified_connection());
+    assert_eq!(me.connection["refresh"], before);
+    call(&mut me, "connection.start", json!({"mode":"restore"}));
+    h.ops.lock().unwrap().clear();
+    let error =
+        json!({"kind":"auth","ok":false,"subtype":"dpop_proof_failed","resultUnknown":true});
+    h.respond("sendText", Ok(error.clone()));
+    assert_eq!(me.feishu("sendText", &json!({})).unwrap(), error);
+    assert!(!me.verified_connection());
+    assert_eq!(*h.ops.lock().unwrap(), ["sendText"]);
+}
+#[test]
 fn identity_refresh_scope_rules_and_switch_revoke_prior_permissions() {
     let (_dir, h, mut me) = fixture();
     login(&mut me);
@@ -509,7 +603,19 @@ fn identity_refresh_scope_rules_and_switch_revoke_prior_permissions() {
     let mut stale = status();
     stale["data"]["status"] = json!("needs_refresh");
     h.respond("authStatus", Ok(stale));
+    let mut fresh = status();
+    fresh["data"]["expiresAt"] = json!("2026-12-22T17:00:00+08:00");
+    fresh["data"]["refreshExpiresAt"] = json!("2027-01-21T17:00:00+08:00");
+    h.respond("authStatus", Ok(fresh.clone()));
     me.assert_current_binding().unwrap();
+    assert_eq!(
+        me.connection["refresh"]["accessExpiresAt"],
+        fresh["data"]["expiresAt"]
+    );
+    assert_eq!(
+        me.connection["refresh"]["expiresAt"],
+        fresh["data"]["refreshExpiresAt"]
+    );
     assert_eq!(
         *h.ops.lock().unwrap(),
         ["authStatus", "userInfo", "authStatus"]
