@@ -94,7 +94,7 @@ export interface MethodMap {
   'tasks.inbox': {taskId:string;version:number;action:'answer'|'redraft'|'dismiss'|'save';note:string};
   'tasks.work': {offset?:number;limit?:number};
   'tasks.list': {offset?:number;limit?:number};
-  'memory.list': {offset?:number;limit?:number;section?:'proposals'|'samples'};
+  'memory.list': {offset?:number;limit?:number;section?:'proposals'|'samples'} | {section:'source';memoryId:string};
   'approvals.decide': {approvalId:string;decision:'approve'|'reject';replyText?:string;review?:boolean};
   'memory.save': {memoryId?:string;chatId:string;text:string;category:MemoryCategory;expiresAtMs:number|null;allowedChatIds:string[]};
   'memory.delete': {memoryId:string};

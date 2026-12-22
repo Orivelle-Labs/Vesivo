@@ -62,15 +62,6 @@ fn alerts(h: &Mock, kind: &str) -> usize {
         .filter(|e| *e == kind)
         .count()
 }
-fn message_db(dir: &Dir, v: &Service) -> Connection {
-    let path = dir
-        .0
-        .join("accounts")
-        .join(v.active_key().unwrap())
-        .join("messages.sqlite");
-    assert!(path.is_file());
-    Connection::open(path).unwrap()
-}
 
 #[test]
 fn group_watch_validates_consent_window_keywords_and_message_eligibility() {

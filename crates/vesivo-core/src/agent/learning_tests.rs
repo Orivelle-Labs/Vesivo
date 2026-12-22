@@ -169,8 +169,64 @@ fn pending_send_echo_is_held_until_a_verified_receipt_binds_the_exact_message() 
 }
 
 #[test]
-fn verified_edit_is_collected_once_and_draft_marker_is_removed() {
+fn pending_source_uses_the_related_turn_and_respects_revocation() {
     let (_dir, h, mut v) = setup();
+    enable(&mut v);
+    h.push(answer("未发送的草稿。"));
+    h.feed(&mut v, incoming(PERSON, "om_ask", "何时交付？"));
+    let at = h.now() - 100;
+    h.feed(&mut v, mine("om_reply", "先确认范围。"));
+    next(
+        &mut v,
+        &h,
+        r#"{"notes":[{"category":"experience","text":"先核实范围","indices":[0],"conflict":false}]}"#,
+    );
+    let page = call(&mut v, "memory.list", json!({"section":"proposals"}));
+    let proposal = &page["memories"][0];
+    assert!(!page.to_string().contains("何时交付"));
+    let query = json!({"section":"source","memoryId":proposal["memoryId"]});
+    h.feed(&mut v, mine("om_later", "无关的回复"));
+    let source = call(&mut v, "memory.list", query.clone());
+    assert_eq!(source["updatedAtMs"], proposal["updatedAtMs"]);
+    assert_eq!(source["chatId"], PERSON);
+    assert_eq!(
+        source["messages"],
+        json!([
+            {"sender":"合成联系人","text":"何时交付？","createTimeMs":at,"truncated":false},
+            {"sender":"我","text":"先确认范围。","createTimeMs":at+31000,"truncated":false}
+        ])
+    );
+    let grant = v.grants().unwrap()[0]["grantId"].clone();
+    call(&mut v, "reading.revoke", json!({"grantId":grant}));
+    let after = call(&mut v, "memory.list", query);
+    assert!(items(&after["messages"]).is_empty());
+}
+
+#[test]
+fn pending_group_source_is_scoped_bounded_and_never_takes_message_ids_from_the_ui() {
+    let (_dir, h, mut v) = setup();
+    h.feed(&mut v, incoming(GROUP, "om_group", &"中".repeat(650)));
+    h.push(answer("初稿。"));
+    h.feed(&mut v, incoming(PERSON, "om_private", "来自私聊"));
+    let account = v.active_key().unwrap();
+    v.learning_propose(&json!({"accountKey":account,"chatId":GROUP,"category":"knowledge","text":"群内约定","source":{"type":"message","messageIds":["om_group","om_private"]}})).unwrap();
+    let id = v.proposals(&account, None).unwrap()[0]["memoryId"].clone();
+    let query = json!({"section":"source","memoryId":id});
+    let source = call(&mut v, "memory.list", query.clone());
+    assert_eq!(items(&source["messages"]).len(), 1);
+    let line = &source["messages"][0];
+    assert_eq!(line["sender"], "合成联系人");
+    assert_eq!(line["text"], "中".repeat(600));
+    assert_eq!(line["truncated"], true);
+    let injected = merged(query.clone(), &json!({"messageIds":["om_private"]}));
+    assert_eq!(request(&mut v, "memory.list", injected)["ok"], false);
+    call(&mut v, "data.deleteBodies", json!({}));
+    assert!(items(&call(&mut v, "memory.list", query)["messages"]).is_empty());
+}
+
+#[test]
+fn verified_edit_is_collected_once_and_draft_marker_is_removed() {
+    let (dir, h, mut v) = setup();
     enable(&mut v);
     h.push(answer("今天完成。\n\n（由 Vesivo 代回复）"));
     h.feed(&mut v, incoming(PERSON, "om_ask", "什么时候？"));
@@ -188,7 +244,28 @@ fn verified_edit_is_collected_once_and_draft_marker_is_removed() {
         mine("om_sent_0", "先核实范围。\n\n（由 Vesivo 代回复）"),
     );
     assert_eq!(sample_texts(&mut v), [json!("先核实范围。")]);
-    next(&mut v, &h, r#"{"notes":[]}"#);
+    next(
+        &mut v,
+        &h,
+        r#"{"notes":[{"category":"experience","text":"先核实范围","indices":[0],"conflict":false}]}"#,
+    );
+    let id = v.proposals(&v.active_key().unwrap(), None).unwrap()[0]["memoryId"].clone();
+    let query = json!({"section":"source","memoryId":id});
+    let source = call(&mut v, "memory.list", query.clone());
+    assert_eq!(source["messages"][0]["text"], "什么时候？");
+    assert_eq!(source["messages"][1]["text"], "先核实范围。");
+    assert!(source["messages"][1]["createTimeMs"].is_number());
+    assert!(!source.to_string().contains("今天完成"));
+    let db = message_db(&dir, &v);
+    db.execute(
+        "UPDATE messages SET message_json=json_set(message_json,'$.bodyDeleted',json('true'))",
+        [],
+    )
+    .unwrap();
+    let cleared = call(&mut v, "memory.list", query);
+    assert_eq!(cleared["reason"], "cleared");
+    assert_eq!(cleared["messages"], json!([]));
+    assert!(!cleared.to_string().contains("先核实范围"));
     assert_eq!(h.count(), 2);
     assert_eq!(
         parse(s(&h.requests.lock().unwrap()[1]["messages"][1]["content"])).unwrap(),

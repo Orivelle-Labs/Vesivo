@@ -659,6 +659,10 @@ fn validate_agent(method: &str, p: &Value) -> NativeResult<()> {
                     },
             )?;
         }
+        "memory.list" if p["section"] == "source" => {
+            fields(p, &["section", "memoryId"])?;
+            ensure(p["memoryId"].as_str().is_some_and(valid_id))?;
+        }
         "tasks.work" | "tasks.list" | "memory.list" => {
             let mut page = p.clone();
             if let Some(section) = page.as_object_mut().and_then(|o| o.remove("section")) {
@@ -1828,6 +1832,19 @@ mod tests {
     }
     #[test]
     fn paged_task_and_memory_views_are_read_only_and_bounded() {
+        let mut source = request("memory.list", json!({"section":"source","memoryId":"p-1"}));
+        source.expected_revision = None;
+        assert!(validate_request(&source).is_ok());
+        for invalid in [
+            json!({"section":"source"}),
+            json!({"section":"source","memoryId":""}),
+            json!({"section":"source","memoryId":"p-1","offset":0}),
+            json!({"section":"source","memoryId":"p-1","chatId":"oc_other"}),
+            json!({"section":"proposals","memoryId":"p-1"}),
+        ] {
+            source.params = invalid;
+            assert!(validate_request(&source).is_err());
+        }
         for m in ["tasks.work", "tasks.list", "memory.list"] {
             let mut r = request(m, json!({"offset":100,"limit":100}));
             r.expected_revision = None;

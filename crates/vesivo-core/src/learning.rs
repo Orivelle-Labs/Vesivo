@@ -4,6 +4,8 @@ use super::*;
 use chrono::{DateTime, Datelike, Local, NaiveDateTime, TimeDelta, TimeZone};
 use std::collections::{HashMap, HashSet};
 
+mod review;
+
 pub(crate) fn memory_kind(category: &str) -> &'static str {
     if category == "knowledge" {
         "fact"

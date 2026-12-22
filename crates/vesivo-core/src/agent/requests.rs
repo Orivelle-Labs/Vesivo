@@ -325,6 +325,12 @@ impl Service {
                 return Ok(V::Null);
             }
             "tasks.inbox" => self.agent_tx(|| self.inbox_action(p))?,
+            "memory.list" if p["section"] == "source" => {
+                fields(p, &["section", "memoryId"], &[])?;
+                valid(stable_id(&p["memoryId"]), "记忆来源参数无效。")?;
+                self.local_owner()?;
+                return self.proposal_source(&account, s(&p["memoryId"]));
+            }
             "tasks.work" | "tasks.list" | "memory.list" => return self.agent_page(m, p, &account),
             "approvals.decide" => self.agent_tx(|| self.decide_approval(p))?,
             "memory.save" => self.agent_tx(|| self.save_owner_memory(p))?,
