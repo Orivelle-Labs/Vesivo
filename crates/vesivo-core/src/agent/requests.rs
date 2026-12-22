@@ -625,16 +625,41 @@ impl Service {
         self.save_context(id, &json!([]))?;
         self.save_task(&t)
     }
+    // Confirmation and direct creation share one validation path. New
+    // references require current permissions, including when editing a note.
+    pub(crate) fn memory_scope(&self, p: &V, category: &str, old: &V) -> Result<V> {
+        let ids = &p["allowedChatIds"];
+        valid(list(ids, chat_id, 50), "请核对记忆的适用会话。")?;
+        let can_use_global = matches!(category, "habit" | "style");
+        let scope = match p.get("scope") {
+            None if old["scope"] == "global" && can_use_global => "global",
+            None => "chat",
+            Some(v) if v == "chat" => "chat",
+            Some(v) if v == "global" && items(ids).is_empty() && can_use_global => {
+                self.agent_owner()?;
+                "global"
+            }
+            _ => return fail("validation", "请核对记忆类型和应用范围。"),
+        };
+        for id in items(ids) {
+            if !has(&old["allowedChatIds"], id) {
+                self.agent_owner()?;
+                self.agent_chat(s(id))?;
+            }
+        }
+        Ok(json!({"scope":scope, "allowedChatIds":ids}))
+    }
     fn save_owner_memory(&self, p: &V) -> Result<()> {
         fields(
             p,
             &["chatId", "text", "expiresAtMs", "allowedChatIds"],
-            &["memoryId", "kind", "category"],
+            &["memoryId", "kind", "category", "scope"],
         )?;
         let account = self.local_owner()?;
         valid(
-            p.get("category")
-                .is_none_or(|v| valid_category(s(v)) && p.get("kind").is_none()),
+            (p.get("scope").is_none() || p.get("category").is_some())
+                && p.get("category")
+                    .is_none_or(|v| valid_category(s(v)) && p.get("kind").is_none()),
             "记忆类型无效。",
         )?;
         let kind = if p.get("category").is_some() {
@@ -647,7 +672,6 @@ impl Service {
                 && chat_id(&p["chatId"])
                 && text(&p["text"], 2000)
                 && ["owner_preference", "fact", "relationship"].contains(&kind)
-                && list(&p["allowedChatIds"], chat_id, 50)
                 && future(&p["expiresAtMs"], self.now()),
             "记忆正文、适用会话或时间无效。",
         )?;
@@ -664,12 +688,6 @@ impl Service {
             self.agent_owner()?;
             self.agent_chat(s(&p["chatId"]))?;
         }
-        for id in items(&p["allowedChatIds"]) {
-            if !has(&old["allowedChatIds"], id) {
-                self.agent_owner()?;
-                self.agent_chat(s(id))?;
-            }
-        }
         let category = p["category"]
             .as_str()
             .or_else(|| old["category"].as_str())
@@ -678,15 +696,10 @@ impl Service {
             } else {
                 "knowledge"
             });
-        let scope = if old["scope"] == "global" && matches!(category, "habit" | "style") {
-            "global"
-        } else {
-            "chat"
-        };
-        let mut mem = p.clone();
+        let mut mem = merged(p.clone(), &self.memory_scope(p, category, &old)?);
         extend(
             &mut mem,
-            json!({"kind":kind,"category":category,"scope":scope,"memoryId":old["memoryId"].as_str().map(str::to_owned).unwrap_or_else(||self.id()),"accountKey":account,"trust":"owner","source":{"type":"owner_gui","messageIds":[]},"createdAtMs":old["createdAtMs"].as_i64().unwrap_or_else(||self.now()),"updatedAtMs":self.now()}),
+            json!({"kind":kind,"category":category,"memoryId":old["memoryId"].as_str().map(str::to_owned).unwrap_or_else(||self.id()),"accountKey":account,"trust":"owner","source":{"type":"owner_gui","messageIds":[]},"createdAtMs":old["createdAtMs"].as_i64().unwrap_or_else(||self.now()),"updatedAtMs":self.now()}),
         );
         self.save_memory(&mem)?;
         self.clear_memory_refs(&account)

@@ -376,6 +376,14 @@ impl Service {
         let action = s(&p["action"]);
         let id = s(&p["memoryId"]);
         let edit = p.get("text").is_some() || p.get("category").is_some();
+        let scoped = p.get("scope").is_some() || p.get("allowedChatIds").is_some();
+        if scoped
+            && (action != "confirm"
+                || p.get("scope").is_none()
+                || p.get("allowedChatIds").is_none())
+        {
+            return fail("validation", "只能在确认记忆时指定完整应用范围。");
+        }
         if !stable_id(&p["memoryId"])
             || !matches!(
                 action,
@@ -419,8 +427,13 @@ impl Service {
                 if dedup::saved_duplicate(self.memories(a)?, &m, self.now()) {
                     return fail("conflict", "已有相同记忆。");
                 }
-                let patch = json!({"trust":"owner","pending":false,"conflict":false,"scope":"chat","allowedChatIds":[m["chatId"]],"updatedAtMs":self.now()});
-                self.save_memory(&merged(m, &patch))?;
+                let scope = if scoped {
+                    self.memory_scope(p, s(&m["category"]), &V::Null)?
+                } else {
+                    json!({"scope":"chat","allowedChatIds":[m["chatId"]]})
+                };
+                let patch = json!({"trust":"owner","pending":false,"conflict":false,"updatedAtMs":self.now()});
+                self.save_memory(&merged(merged(m, &patch), &scope))?;
             }
             return self.remove_proposal(a, id);
         }

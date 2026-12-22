@@ -150,7 +150,9 @@
       "memoryId",
       "action",
       "category",
-      "text"
+      "text",
+      "scope",
+      "allowedChatIds"
     ],
     "agent.configure": [
       "enabled"
@@ -250,7 +252,8 @@
       "kind",
       "category",
       "expiresAtMs",
-      "allowedChatIds"
+      "allowedChatIds",
+      "scope"
     ],
     "memory.delete": [
       "memoryId"

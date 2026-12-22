@@ -45,6 +45,9 @@ assert.deepEqual(groups.flatMap(x=>x.old).sort(),[...b.modules].sort());
 const rustFields={...b.contract.fields,
   'preferences.save':[...b.contract.fields['preferences.save'],'closeBehavior'],
   'reading.run':[...b.contract.fields['reading.run'],'restoreMessageId'],
+  'memory.list':[...b.contract.fields['memory.list'],'memoryId'],
+  'memory.manage':[...b.contract.fields['memory.manage'],'scope','allowedChatIds'],
+  'memory.save':[...b.contract.fields['memory.save'],'scope'],
   'chats.markRead':['chatId','activityId'],'tasks.handled':['action','chatId','changeId']};
 assert.deepEqual({...b.contract,fields:rustFields},JSON.parse(read(core+'contract.json')));
 for(const path of [...b.modules,'config/phase3-assets.json']) {
