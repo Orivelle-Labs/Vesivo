@@ -40,6 +40,11 @@ function isSnapshot(value: unknown): value is ClientSnapshot {
     && Array.isArray(v.agent.policies) && Array.isArray(v.agent.approvals);
 }
 
+function sameLogin(before: ClientSnapshot['connection'] | undefined, after: ClientSnapshot['connection']) {
+  return !!before?.accountAlias && !!before.sessionId && before.accountAlias === after.accountAlias
+    && before.sessionId === after.sessionId && before.identityState === after.identityState;
+}
+
 export const useClientStore = defineStore('client', () => {
   const snapshot = shallowRef<ClientSnapshot | null>(null);
   const transitionRequired = ref(false);
@@ -231,7 +236,14 @@ export const useClientStore = defineStore('client', () => {
     }
   }
 
-  async function call<M extends ProductMethod>(method: M, params: MethodMap[M], options: { isCurrent?: () => boolean; onRequestId?: (id: string) => void; onListError?: (message: string) => void; onDiscoveryError?: (kind: ErrorKind) => void; onRevisionConflict?: () => void } = {}): Promise<unknown | undefined> {
+  async function call<M extends ProductMethod>(method: M, params: MethodMap[M], options: {
+    isCurrent?: () => boolean;
+    onRequestId?: (id: string) => void;
+    onListError?: (message: string) => void;
+    onDiscoveryError?: (kind: ErrorKind) => void;
+    onRevisionConflict?: () => void;
+    canRetryDismiss?: () => Promise<boolean>;
+  } = {}): Promise<unknown | undefined> {
     if (!nativeAvailable.value) {
       error.value = '请在 Vesivo 客户端中操作。';
       return undefined;
@@ -257,7 +269,9 @@ export const useClientStore = defineStore('client', () => {
     const credentialCommand = method === 'model.credential.check' || method === 'model.credential.cancel';
     const connectionDraft = method === 'model.list' || method.startsWith('model.login.');
     const readsOnly = connectionDraft || ['snapshot', 'agent.focusList', 'agent.focusSource', 'data.messages', 'data.operations', 'tasks.get', 'tasks.list', 'tasks.work', 'memory.list'].includes(method);
-    const alias = snapshot.value?.connection.accountAlias;
+    const connection = snapshot.value?.connection;
+    const alias = connection?.accountAlias;
+    const revision = snapshot.value?.revision;
     const accountBound = /^(reading\.|chats\.|agent\.|tasks\.|memory\.|approvals\.|documents\.)/.test(method);
     // These queries rerun on every collector revision. They have their own
     // loading state and must not disable a dialog or clear a save error.
@@ -269,7 +283,7 @@ export const useClientStore = defineStore('client', () => {
     try {
       options.onRequestId?.(requestId);
       const reply = await invoke<ProductReply>('vesivo_call', {
-        request: { requestId, method, params, ...(!readsOnly && snapshot.value ? { expectedRevision: snapshot.value.revision } : {}) },
+        request: { requestId, method, params, ...(!readsOnly && revision !== undefined ? { expectedRevision: revision } : {}) },
       });
       if (options.isCurrent && !options.isCurrent()) return undefined;
       if (reply.requestId !== requestId) {
@@ -299,6 +313,18 @@ export const useClientStore = defineStore('client', () => {
           const refreshed = await refresh();
           if (refreshed) options.onRevisionConflict?.();
           if (method === 'chats.markRead') return undefined;
+          // A collector update may race a dismissal. Check the actual proposal
+          // after the refresh and keep the operation pending through one retry.
+          if (method === 'memory.manage' && 'action' in params && params.action === 'dismiss'
+              && options.canRetryDismiss && reply.error.message === '状态已变化，请刷新后再确认。'
+              && revision !== undefined && reply.revision > revision && isSnapshot(refreshed)
+              && refreshed.revision >= reply.revision && sameLogin(connection, refreshed.connection)) {
+            const unchanged = await options.canRetryDismiss();
+            const latest = snapshot.value;
+            if (unchanged && latest?.revision === refreshed.revision && sameLogin(connection, latest.connection)) {
+              return await call(method, params);
+            }
+          }
         }
         const message = method === 'connection.archivePreparation' && reply.error.kind === 'permission' && archivePreparationRejections.has(reply.error.message)
           ? reply.error.message

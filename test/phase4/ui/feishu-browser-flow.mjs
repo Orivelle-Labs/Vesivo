@@ -181,6 +181,7 @@ try {
     return route.fulfill({ path: join(dist, url.pathname === '/' ? 'index.html' : url.pathname) });
   });
   let conflictOnDiscovery = true, conflictOnLearning = true;
+  const dismissals = [];
   await page.exposeFunction('callService', async request => {
     commands.push(request.method);
     if (request.method==='tasks.handled') {
@@ -221,6 +222,10 @@ try {
     if (conflictOnLearning && request.method==='agent.learning') {
       conflictOnLearning=false;
       service.bump(); // A read window completed while the consent dialog was open.
+    }
+    if (request.method==='memory.manage' && request.params.action==='dismiss') {
+      dismissals.push(request);
+      if (dismissals.length===1) service.bump(); // Collection advanced, the suggestion did not.
     }
     const reply = await service.handle(request);
     if (showRichMessages && request.method==='data.messages' && reply.ok && request.params.chatId==='oc_fixture') {
@@ -576,7 +581,12 @@ try {
     await memoryCard(kind).getByRole('button',{name:'忽略'}).click();
     await badge(kind).waitFor({state:'hidden'});
     await until(()=>service.snapshot().data.proposalCount===count);
+    assert.equal(await page.getByText('状态已变化，请核对后重试。').count(),0);
   }
+  assert.equal(dismissals.length,3);
+  assert.deepEqual(dismissals[1].params,dismissals[0].params);
+  assert.notEqual(dismissals[1].requestId,dismissals[0].requestId);
+  assert.equal(dismissals[1].expectedRevision,dismissals[0].expectedRevision+1);
   assert.equal(service.snapshot().data.memoryCount,2);
   assert.equal(sends.length,1);assert.match(modelRequests[4].messages[1].content,/我问下依赖方再答复/);
   await click('配置');
@@ -970,6 +980,16 @@ try {
   await badge('习惯').click();await proposals.getByText('建议 102').waitFor();
   assert.ok(await page.locator('.memory .group').evaluateAll(els=>els.every(el=>el.scrollWidth<=el.clientWidth+1&&el.scrollHeight<=el.clientHeight+1)));
   await page.screenshot({path:join(work,'memory-compact.png'),animations:'disabled'});
+  // A new observation can update the same ID on a later page. The old click
+  // must not dismiss it before the owner sees the refreshed suggestion.
+  const last=service.agent.storage.proposals(service.activeKey).find(m=>m.memoryId==='p-102');
+  service.agent.storage.saveProposal({...last,text:'已更新的建议',source:{...last.source,messageIds:['om_changed']}});
+  service.bump();
+  await click('忽略');
+  await proposals.getByText('已更新的建议').waitFor();
+  await page.getByText('状态已变化，请核对后重试。').waitFor();
+  assert.equal(dismissals.length,4);
+  assert.equal(service.snapshot().data.proposalCount,103);
   assert.deepEqual(faults, []);
   console.log(JSON.stringify({ work, registrations, configured, pages, polls, commands, included: 3, simulatedSends: sends.length, simulatedModelCalls: modelRequests.length }));
 } catch (error) {

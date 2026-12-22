@@ -89,6 +89,9 @@ try {
           snapshot.revision++;
         }
         if (method==='model.list') {
+          if (params.modelFingerprint && params.endpoint) return {
+            requestId,revision:snapshot.revision,ok:false,error:{kind:'auth',message:'无法读取本机密钥，请重新输入 API Key 并保存。'},
+          };
           if (params.modelFingerprint) await new Promise(resolve=>{globalThis.__finishList=resolve});
           const models=Object.entries(names).map(([id,name])=>({id,name}));
           return result({manual:false,models,...(params.attemptId || !params.endpoint ? {catalogId:'fixture-catalog'} : {})});
@@ -293,7 +296,18 @@ try {
   await byButton('编辑连接').click();
   assert.equal(await dialog.locator('#model-key').inputValue(),'');
   assert.equal(await dialog.getByRole('combobox',{name:'默认模型'}).count(),0);
+  const apiGeometry = () => dialog.evaluate(el => [el,el.querySelector('#model-key'),el.querySelector('.actions')].map(node => {
+    const {top,height}=node.getBoundingClientRect();
+    return {top,height};
+  }));
+  const beforeError = await apiGeometry();
+  await byButton('测试连接',dialog).click();
+  const keyError=dialog.getByRole('alert').filter({hasText:'无法读取本机密钥，请重新输入 API Key 并保存。'});
+  await keyError.waitFor();
+  assert.deepEqual(await apiGeometry(),beforeError,'showing the key error must keep the dialog and controls in place');
   await dialog.locator('#model-key').fill('unsaved');
+  await keyError.waitFor({state:'hidden'});
+  assert.deepEqual(await apiGeometry(),beforeError,'clearing the key error must preserve the layout');
   await byButton('取消',dialog).click();
   assert.equal(await settings.locator('#saved-task').innerText(),'GPT-5.2');
   await byButton('保存修改').click();
@@ -331,7 +345,7 @@ try {
   assert.match(await settings.locator('.hero p').innerText(),/ChatGPT/);
   assert.deepEqual(await page.evaluate(()=>globalThis.__vesivoFixtureCalls.find(c=>c.method==='model.saveChatGPT').params),
     {catalogId:'fixture-catalog',model:'gpt-5.4',models:{}});
-  assert.deepEqual(await methods(),[...throughSave,'model.save','snapshot','model.login.start','model.login.open','model.login.status','model.list','model.saveChatGPT','model.login.cancel','snapshot']);
+  assert.deepEqual(await methods(),[...throughSave,'model.list','model.save','snapshot','model.login.start','model.login.open','model.login.status','model.list','model.saveChatGPT','model.login.cancel','snapshot']);
   const defaultModel=settings.locator('#saved-name');
   assert.equal(await defaultModel.innerText(),'GPT-5.4');
   await defaultModel.click();
@@ -359,7 +373,7 @@ try {
     await checkMenubar(browser, page, origin, out, pageErrors);
   }
   assert.deepEqual(pageErrors, []);
-  const report = { schemaVersion: 1, evidenceType: 'offline_browser', scope: 'first_use_and_settings', passed: true, recordedAt: new Date().toISOString(), productVersion: release.version, buildNumber: release.buildNumber, architecture: process.arch, viewport: { width: 1248, height: 900 }, layout, settingsGeometry: geometry, settingsSourceSha256: hashFile('client/pages/SettingsPage.vue'), calls: { syntheticSnapshot: 4, syntheticUpdateCheck: 1, syntheticConnectionPrepare: 1, syntheticConnectionStart: 1, syntheticOpenBrowser: 1, syntheticCancel: 1, syntheticModelList: 3, syntheticApiSave: 2, syntheticLogin: 1, syntheticChatGPTSave: 1, realNative: 0, realFeishu: 0, realModel: 0, keychain: 0 }, boundary: 'Production frontend bytes with in-memory synthetic IPC; existing Chrome in a project-owned isolated profile. Does not prove native WebView, signed installation, notarization, first real connection, minimum macOS or sleep/wake.', screenshots };
+  const report = { schemaVersion: 1, evidenceType: 'offline_browser', scope: 'first_use_and_settings', passed: true, recordedAt: new Date().toISOString(), productVersion: release.version, buildNumber: release.buildNumber, architecture: process.arch, viewport: { width: 1248, height: 900 }, layout, settingsGeometry: geometry, settingsSourceSha256: hashFile('client/pages/SettingsPage.vue'), calls: { syntheticSnapshot: 4, syntheticUpdateCheck: 1, syntheticConnectionPrepare: 1, syntheticConnectionStart: 1, syntheticOpenBrowser: 1, syntheticCancel: 1, syntheticModelList: 4, syntheticApiSave: 2, syntheticLogin: 1, syntheticChatGPTSave: 1, realNative: 0, realFeishu: 0, realModel: 0, keychain: 0 }, boundary: 'Production frontend bytes with in-memory synthetic IPC; existing Chrome in a project-owned isolated profile. Does not prove native WebView, signed installation, notarization, first real connection, minimum macOS or sleep/wake.', screenshots };
   writeFileSync(join(out, 'browser-acceptance.json'), JSON.stringify(report, null, 2) + '\n');
   console.log(JSON.stringify({ passed: true, layout, screenshots: screenshots.length, realCalls: 0 }));
 } catch (error) {

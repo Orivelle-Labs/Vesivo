@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue';
+import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import type { AgentMemory, MemoryCategory } from '../../shared/agent';
 import { dateLabel, withinTextLimit } from '../agent';
 import { memoryOptions, category } from '../memory';
@@ -9,10 +9,15 @@ import ChoiceMenu from './ChoiceMenu.vue';
 import Modal from './Modal.vue';
 
 const client = useClientStore();
-const props=defineProps<{items:AgentMemory[]}>();
+const props=defineProps<{
+  items: AgentMemory[];
+  latestProposals: () => Promise<AgentMemory[] | undefined>;
+}>();
 const emit=defineEmits<{close:[]}>();
 const index=ref(0);
 const current=computed(()=>props.items[index.value]);
+let closed=false;
+onBeforeUnmount(()=>{closed=true;});
 const editId = ref(''), text = ref(''), editCategory = ref<MemoryCategory>('knowledge');
 const chatName = (id:string) => client.snapshot?.chats.find(c=>c.chatId===id)?.name||'会话';
 function edit(m?:AgentMemory) {
@@ -27,6 +32,19 @@ watch(()=>props.items,(rows,previous)=>{
 });
 async function decide(memoryId:string,action:'confirm'|'dismiss') {
   if(client.busy||!memoryId)return;
+  if (action === 'dismiss') {
+    if (current.value?.memoryId !== memoryId) return;
+    // New observations can change the sources without changing the ID or text.
+    const shown = JSON.stringify(current.value);
+    const canRetryDismiss = async () => {
+      const rows = await props.latestProposals();
+      const fresh = rows?.find(m => m.memoryId === memoryId);
+      return !closed && current.value?.memoryId === memoryId && fresh?.pending === true
+        && !fresh.disabled && JSON.stringify(fresh) === shown;
+    };
+    await client.call('memory.manage', { memoryId, action }, { canRetryDismiss });
+    return;
+  }
   const changes=editId.value===memoryId?{category:editCategory.value,text:text.value.trim()}:{};
   if(await client.call('memory.manage',{memoryId,action,...changes}))edit();
 }

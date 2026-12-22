@@ -16,7 +16,7 @@ const expires = ref(''), allowedChatIds = ref<string[]>([]), deleteId = ref(''),
 const existingAllowedChatIds = ref<string[]>([]);
 const clock = setInterval(() => { now.value = Date.now(); }, 30000); onBeforeUnmount(() => clearInterval(clock));
 const { items, loaded, loading } = useLocalPage<AgentMemory>('memory.list','memories','memoryCount',100);
-const { items: proposals, loaded: reviewsLoaded, loading: reviewsLoading } = useLocalPage<AgentMemory>('memory.list','memories','proposalCount',100,'proposals');
+const { items: proposals, loaded: reviewsLoaded, loading: reviewsLoading, latestItems: latestProposals } = useLocalPage<AgentMemory>('memory.list','memories','proposalCount',100,'proposals');
 const expanded = ref<MemoryCategory>(), reviewing = ref<MemoryCategory>();
 const chatNames = computed(()=>new Map(client.snapshot?.chats.map(c=>[c.chatId,c.name])));
 const sections = computed(()=>{
@@ -87,7 +87,7 @@ async function remove() {
             <Icon name="clock"/>待确认<b>{{group.pending.length}}</b>
           </button>
         </header>
-        <MemoryReview v-if="reviewing===group.kind&&group.pending.length" :items="group.pending" @close="reviewing=undefined"/>
+        <MemoryReview v-if="reviewing===group.kind&&group.pending.length" :items="group.pending" :latest-proposals="latestProposals" @close="reviewing=undefined"/>
         <div v-show="reviewing!==group.kind" :key="query" class="saved-notes" tabindex="0" :aria-label="group.label+'记忆'">
           <article v-for="m in group.saved" :key="m.memoryId" class="memrow">
             <div>
