@@ -154,4 +154,12 @@ kbd { color:var(--muted); font:inherit; }
 .tool:enabled:hover,button.row:hover,.actions button:hover { background:var(--secondary); }
 .primary:hover,.cover:hover,.more:hover,.more[aria-expanded=true] { filter:brightness(.95); }
 .dark .primary:hover,.dark .cover:hover,.dark .more:hover { filter:brightness(1.1); }
+@media (prefers-reduced-motion:no-preference) {
+  button { transition:background-color 150ms,filter 150ms,scale 100ms ease-out; }
+  button:enabled:active { scale:.98; }
+  button.row>svg:last-child,.cover .total svg { transition:translate 165ms ease-out; }
+  button.row:hover>svg:last-child,.cover:hover .total svg { translate:3px 0; }
+  .actions { transform-origin:bottom right;animation:menu-open 150ms ease-out; }
+  @keyframes menu-open { from { opacity:0;scale:.97; } }
+}
 </style>

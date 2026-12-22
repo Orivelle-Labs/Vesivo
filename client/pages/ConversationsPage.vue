@@ -10,19 +10,22 @@ import Icon from '../components/Icon.vue';
 import Modal from '../components/Modal.vue';
 import MessageText from '../components/MessageText.vue';
 import { messageBody } from '../message-text';
-import { activityGroups, activityRow, type ConversationGroup, type ConversationTab } from '../conversations';
+import { activityGroups, type ConversationGroup, type ConversationTab } from '../conversations';
 import { dateLabel } from '../agent';
 import { day, outgoing, sender, timeLabel, useConversationHistory, useHandledHistory } from '../conversation-history';
 import { useClientStore } from '../stores/client';
+import { useSelectionIndicator } from '../composables/useSelectionIndicator';
 
 const client = useClientStore();
 const tabs: ConversationTab[] = ['待处理', '关注', '新动态', '已处理'];
 const tab = ref<ConversationTab>(client.queue.count ? '待处理' : '新动态');
+const filters = useSelectionIndicator(tab);
 const query = ref(''), chosen = ref(''), limit = ref(40);
 const opened = ref(''), recordId = ref(''), showRecords = ref(false);
 const search = ref<HTMLInputElement>(), list = ref<HTMLElement>(), dock = ref<HTMLElement>();
 const names = computed(() => new Map(client.snapshot?.chats.map(c => [c.chatId,c])));
 const keyword = computed(() => query.value.trim().toLocaleLowerCase());
+const inbox = computed(() => tab.value === '新动态' && !keyword.value);
 const focusGroup = ref(''), configure = ref<string>();
 const focus = computed(() => client.snapshot?.agent.focus);
 const {rows:done,loading:loadingRecords,failed:recordsFailed,load:reloadRecords} = useHandledHistory(computed(() => tab.value==='已处理'));
@@ -86,22 +89,18 @@ const groups = computed<ConversationGroup[]>(() => {
   } else if (tab.value === '待处理') {
     sections = [{title:'待回复', rows:replies, icon:'reply'}, {title:'待决定',rows:decisions,icon:'decision'}];
   } else {
-    sections = activityGroups(client.selectedChats, client.recentChats, !!term);
+    sections = activityGroups(client.selectedChats, client.recentChats, !!term, opened.value);
   }
-  return sections.map(section => ({...section, rows:section.rows.filter(row => match(row.chatId))})).filter(section => section.rows.length);
+  // Keep the transition group mounted while the final read row leaves.
+  return sections.map(section => ({...section, rows:section.rows.filter(row => match(row.chatId))}))
+    .filter(section => section.rows.length || (inbox.value && !section.title));
 });
-const rows = computed(() => groups.value.flatMap(group => group.rows.slice(0,limit.value)));
-const active = computed(() => {
-  const row = rows.value.find(r => r.key === chosen.value);
-  if (row) return row;
-  // Acknowledging a row removes it on the left. Keep the opened thread on
-  // the right without selecting or reading the next one.
-  if (tab.value === '新动态' && !keyword.value && opened.value.startsWith('chat/') && opened.value === chosen.value) {
-    const current = names.value.get(opened.value.slice(5));
-    if (current?.selected && !current.muted && current.activity?.unreadCount === 0) return activityRow(current);
-  }
-  return rows.value[0];
-});
+// New arrivals must not push the reader off the last visible page.
+const visibleLimit = computed(() => inbox.value && opened.value
+  ? Math.max(limit.value, (groups.value[0]?.rows.findIndex(r => r.key === opened.value) ?? -1) + 1)
+  : limit.value);
+const rows = computed(() => groups.value.flatMap(group => group.rows.slice(0,visibleLimit.value)));
+const active = computed(() => rows.value.find(r => r.key === chosen.value) ?? rows.value[0]);
 const chat = computed(() => names.value.get(active.value?.chatId));
 const policy = computed(() => client.snapshot?.agent.policies.find(p => p.chatId === active.value?.chatId && !p.revoked));
 const group = computed(() => chat.value?.chatType === 'group');
@@ -165,8 +164,17 @@ function openRow(key:string) {
     void markRead();
   });
 }
+function leaveActivity(element: Element) {
+  if (!inbox.value) return;
+  const row = element as HTMLButtonElement;
+  // Preserve the outgoing row's position as the other rows move up. It is
+  // no longer a target for clicks, accessibility or arrow-key navigation.
+  row.style.setProperty('--row-top', row.offsetTop + 'px');
+  row.inert = true;
+  row.classList.remove('chosen');
+}
 watch(() => client.queue.count, (count, old) => {
-  if (count && !old && !manualTab && !keyword.value) tab.value = '待处理';
+  if (count && !old && !manualTab && !keyword.value && !opened.value) tab.value = '待处理';
 });
 watch([tab, keyword], () => {
   opened.value = '';
@@ -242,7 +250,7 @@ async function saveTask() {
         <input ref="search" v-model="query" aria-label="搜索联系人或群聊" placeholder="搜索联系人或群聊" autocomplete="off" @keydown.esc="query=''" @keydown.enter="search?.blur()">
         <button v-if="query" class="icon" aria-label="清空搜索" @click="query=''"><Icon name="x"/></button><kbd v-else>⌘ K</kbd>
       </label>
-      <div class="tabs" aria-label="会话筛选">
+      <div ref="filters" class="tabs" aria-label="会话筛选">
         <button v-for="name in tabs" :key="name" :aria-label="name" :title="tabHint[name]" :aria-description="tabHint[name]" :class="{selected:tab===name}" :aria-pressed="tab===name" @click="changeTab(name)">
           {{ name }}<span v-if="counts[name]" class="vs-nav-count" :class="{'unread-badge':name==='新动态'}">{{badge(counts[name])}}</span>
         </button>
@@ -260,31 +268,35 @@ async function saveTask() {
         </button>
         <p v-if="keyword&&!watched.length" class="idle-note">没有匹配的关注群</p>
       </div>
-      <div v-else ref="list" class="vc-rows">
+      <div v-else :key="tab" ref="list" class="vc-rows">
         <p v-if="client.chatSyncError" class="vs-inline-notice" role="alert">{{ client.chatSyncError }}</p>
-        <template v-for="section of groups" :key="section.title">
+        <template v-for="section of groups" :key="inbox ? 'activity' : section.title">
           <h3 v-if="section.title" class="section-name" :class="{ask:section.icon==='decision',handled:tab==='已处理'}">
             <Icon v-if="section.icon" :name="section.icon"/>{{section.title}}<span class="digit">{{section.rows.length}}</span>
             <button v-if="tab==='已处理'&&!keyword" class="plain manage clear" :disabled="client.busy||loadingRecords||recordsFailed" @click="clearing=true">清理全部</button>
           </h3>
-          <button v-for="r in section.rows.slice(0,limit)" :key="r.key" class="row" :class="{chosen:r.key===active?.key}" :aria-pressed="r.key===active?.key" @click="openRow(r.key)">
-            <span class="avatar-wrap">
-              <ConversationAvatar :seed="r.chatId" :group="names.get(r.chatId)?.chatType==='group'" :size="42"/>
-              <span v-if="r.unread" class="unread-badge" :title="r.unread+' 条未读消息'" :aria-label="r.unread+' 条未读'">{{badge(r.unread)}}</span>
-            </span>
-            <span class="row-main">
-              <span class="row-top">
-                <span class="row-name ellipsis">{{ names.get(r.chatId)?.name || '未识别会话' }}</span>
-                <span v-if="r.records && r.records.length>1" class="tag">{{r.records.length}} 条</span>
-                <time v-if="r.time">{{timeLabel(r.time,true)}}</time>
+          <TransitionGroup tag="div" :name="inbox?'vc-activity':'vc-static'" :css="inbox" class="vc-items" @before-leave="leaveActivity">
+            <button v-for="r in section.rows.slice(0,visibleLimit)" :key="r.key" class="row" :class="{chosen:r.key===active?.key}" :aria-pressed="r.key===active?.key" @click="openRow(r.key)">
+              <span class="avatar-wrap">
+                <ConversationAvatar :seed="r.chatId" :group="names.get(r.chatId)?.chatType==='group'" :size="42"/>
+                <Transition name="vc-badge">
+                  <span v-if="r.unread" class="unread-badge" :title="r.unread+' 条未读消息'" :aria-label="r.unread+' 条未读'">{{badge(r.unread)}}</span>
+                </Transition>
               </span>
-              <span v-if="r.summary" class="row-summary ellipsis"><template v-if="r.senderName">{{r.senderName}}：</template><MessageText :text="r.summary" :mentioned-me="r.mentionedMe || (r.approval?.toolName==='messages_reply' && names.get(r.chatId)?.chatType==='group' && r.task?.businessKey.startsWith('inbox:'))"/></span>
-            </span>
-          </button>
-          <button v-if="section.rows.length>limit" class="plain" @click="limit+=40">显示更多</button>
+              <span class="row-main">
+                <span class="row-top">
+                  <span class="row-name ellipsis">{{ names.get(r.chatId)?.name || '未识别会话' }}</span>
+                  <span v-if="r.records && r.records.length>1" class="tag">{{r.records.length}} 条</span>
+                  <time v-if="r.time">{{timeLabel(r.time,true)}}</time>
+                </span>
+                <span v-if="r.summary" class="row-summary ellipsis"><template v-if="r.senderName">{{r.senderName}}：</template><MessageText :text="r.summary" :mentioned-me="r.mentionedMe || (r.approval?.toolName==='messages_reply' && names.get(r.chatId)?.chatType==='group' && r.task?.businessKey.startsWith('inbox:'))"/></span>
+              </span>
+            </button>
+          </TransitionGroup>
+          <button v-if="section.rows.length>visibleLimit" class="plain" @click="limit=visibleLimit+40">显示更多</button>
         </template>
         <button v-if="recordsFailed" class="plain" @click="reloadRecords">重新加载处理记录</button>
-        <div v-else-if="!groups.length" class="empty">{{ empty }}</div>
+        <div v-else-if="!rows.length" class="empty">{{ empty }}</div>
         <div v-else-if="loadingRecords" class="empty">正在加载更早的记录…</div>
       </div>
       <div v-if="tab==='关注'" class="list-foot"><button class="plain" :disabled="!client.feishuReady" @click="configure=''">添加关注群</button></div>
@@ -295,7 +307,7 @@ async function saveTask() {
       <template v-if="active && chat">
         <header class="detail-title" data-tauri-drag-region>
           <ConversationAvatar :seed="chat.chatId" :group="group" :size="41"/>
-          <div class="identity" data-tauri-drag-region>
+          <div :key="chat.chatId" class="identity" data-tauri-drag-region>
             <div class="name" data-tauri-drag-region><h2 class="ellipsis">{{chat.name}}</h2><span class="tag">{{ group?'群聊':'私聊' }}</span></div>
             <small class="ellipsis">{{subtitle}}</small>
           </div>

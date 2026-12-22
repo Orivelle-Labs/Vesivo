@@ -66,6 +66,7 @@
 #vesivo-ui .vc .chosen .avatar-wrap .unread-badge {box-shadow:0 0 0 2px var(--tint)}
 #vesivo-ui .vc .vc-rows,#vesivo-ui .vc .history,#vesivo-ui .vc .directory,#vesivo-ui .vc .conf-body {overflow:auto;scrollbar-width:thin;scrollbar-color:#d2dae380 transparent;min-height:0}
 #vesivo-ui .vc .vc-rows {flex:1;padding:1px 11px 10px}
+#vesivo-ui .vc .vc-items {position:relative;display:flex;flex-direction:column}
 #vesivo-ui .vc .section-name {display:flex;align-items:center;gap:7px;color:var(--muted);font-size:12px;font-weight:500;padding:20px 12px 9px}
 #vesivo-ui .vc .section-name.handled {padding:13px 12px 5px;min-height:48px}
 #vesivo-ui .vc .section-name .clear {font-size:12.5px;margin-left:auto;margin-right:-7px;padding:5px 7px}

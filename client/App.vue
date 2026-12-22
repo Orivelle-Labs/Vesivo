@@ -9,9 +9,11 @@ import ConnectionDialog from './components/ConnectionDialog.vue';
 import { useUpdates } from './stores/updates';
 import { useClientStore } from './stores/client';
 import { useMenubar } from './menubar';
+import { useSelectionIndicator } from './composables/useSelectionIndicator';
 
 const client = useClientStore();
 const route = useRoute();
+const sidebar = useSelectionIndicator(() => route.name);
 const router = useRouter();
 const updates = useUpdates();
 const conversations = computed(() => route.name === 'conversations');
@@ -59,7 +61,7 @@ onBeforeUnmount(() => { systemTheme.removeEventListener('change', applyAppearanc
       </section>
     </main>
     <div v-else class="vs-window">
-      <aside class="vs-sidebar">
+      <aside ref="sidebar" class="vs-sidebar">
         <div class="vs-traffic" data-tauri-drag-region aria-hidden="true"></div>
         <div class="vs-brand" data-tauri-drag-region>
           <img class="vs-brand-symbol" src="./assets/vesivo-mark.svg" alt="" draggable="false" />
