@@ -320,7 +320,8 @@ try {
     {endpoint:'https://fixture.invalid/v1',protocol:'openai-responses',model:'gpt-5.4',models:{reply:'gpt-5.4-mini',learning:'gpt-5.3-codex',task:'gpt-5.2'}},
   ]);
   await byButton('更多操作').click();
-  await page.getByRole('menuitem',{name:'检查本机密钥'}).waitFor();
+  await page.getByRole('menuitem',{name:'发送测试文本'}).waitFor();
+  assert.deepEqual(await page.getByRole('menuitem').allTextContents(),['发送测试文本','删除模型配置']);
   await page.getByRole('menuitem',{name:'发送测试文本'}).click();
   assert.ok(await byButton('发送测试',dialog).isDisabled());
   await byButton('取消',dialog).click();

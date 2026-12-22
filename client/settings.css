@@ -35,8 +35,6 @@
 #vesivo-ui .vs-settings .model-tools button {display:flex;width:100%;justify-content:flex-start;gap:9px;padding:0 10px;height:35px;font-size:13px}
 #vesivo-ui .vs-settings .model-tools button[data-highlighted] {outline:none;background:var(--highlight)}
 #vesivo-ui .vs-settings .model-tools button.danger {margin-top:5px}
-#vesivo-ui .vs-settings .diagnostic {padding:12px var(--slot);font-size:13px;color:var(--sub);border-bottom:var(--rule)}
-#vesivo-ui .vs-settings .diagnostic small {display:block;margin-top:2px}
 #vesivo-ui .vs-settings .routing {padding:0 var(--slot)}
 #vesivo-ui .vs-settings :is(.firstrow,.roles,.lowerrow) {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));column-gap:var(--col)}
 #vesivo-ui .vs-settings .firstrow {align-items:center;min-height:clamp(72px,9.2vh,94px);border-bottom:var(--rule)}

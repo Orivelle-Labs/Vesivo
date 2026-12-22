@@ -239,7 +239,6 @@ export const useClientStore = defineStore('client', () => {
 
   async function call<M extends ProductMethod>(method: M, params: MethodMap[M], options: {
     isCurrent?: () => boolean;
-    onRequestId?: (id: string) => void;
     onListError?: (message: string) => void;
     onDiscoveryError?: (kind: ErrorKind) => void;
     onRevisionConflict?: () => void;
@@ -268,7 +267,6 @@ export const useClientStore = defineStore('client', () => {
         }
       }
     };
-    const credentialCommand = method === 'model.credential.check' || method === 'model.credential.cancel';
     const connectionDraft = method === 'model.list' || method.startsWith('model.login.');
     const readsOnly = connectionDraft || ['snapshot', 'agent.focusList', 'agent.focusSource', 'data.messages', 'data.operations', 'tasks.get', 'tasks.list', 'tasks.work', 'memory.list'].includes(method);
     const before = snapshot.value;
@@ -286,7 +284,6 @@ export const useClientStore = defineStore('client', () => {
       error.value = null;
     }
     try {
-      options.onRequestId?.(requestId);
       const reply = await invoke<ProductReply>('vesivo_call', {
         request: { requestId, method, params, ...(!readsOnly && revision !== undefined ? { expectedRevision: revision } : {}) },
       });
@@ -310,8 +307,8 @@ export const useClientStore = defineStore('client', () => {
         }
         // A failed command can still advance the worker's receipt ledger.
         // Recover the full state before the next click, without replaying it.
-        const conflict = reply.error.kind === 'conflict' && !credentialCommand && !connectionDraft && method !== 'snapshot';
-        const advanced = !readsOnly && !credentialCommand && snapshot.value && reply.revision > snapshot.value.revision;
+        const conflict = reply.error.kind === 'conflict' && !connectionDraft && method !== 'snapshot';
+        const advanced = !readsOnly && snapshot.value && reply.revision > snapshot.value.revision;
         const refreshed = conflict || advanced ? await refresh() : undefined;
         if (options.isCurrent && !options.isCurrent()) return undefined;
         if (discovery) {
@@ -356,12 +353,10 @@ export const useClientStore = defineStore('client', () => {
         return undefined;
       }
       if (connectionDraft) return reply.data;
-      if (!credentialCommand) {
-        acceptSnapshot(reply.data);
-        if (reply.data && typeof reply.data === 'object' && 'snapshot' in reply.data) acceptSnapshot(reply.data.snapshot);
-        if (startsConnection && connectionOpen.value && !isPending('connection.cancel') && isSnapshot(reply.data)) {
-          guidedSession.value = reply.data.connection.sessionId;
-        }
+      acceptSnapshot(reply.data);
+      if (reply.data && typeof reply.data === 'object' && 'snapshot' in reply.data) acceptSnapshot(reply.data.snapshot);
+      if (startsConnection && connectionOpen.value && !isPending('connection.cancel') && isSnapshot(reply.data)) {
+        guidedSession.value = reply.data.connection.sessionId;
       }
       return reply.data;
     } catch {

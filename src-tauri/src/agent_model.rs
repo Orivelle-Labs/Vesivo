@@ -5,7 +5,7 @@ use crate::{
     protocol::{NativeError, NativeResult},
 };
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::{
     collections::{HashMap, HashSet, VecDeque},
     sync::{
@@ -378,10 +378,7 @@ pub struct ModelCalls {
     active: Mutex<HashMap<String, Arc<Cancel>>>,
     cancelled: Mutex<VecDeque<String>>,
     generation: AtomicU64,
-    credential_check_generation: AtomicU64,
     api_credential_in_flight: Arc<AtomicBool>,
-    credential_checks: Mutex<CredentialChecks>,
-    credential_check_audit_in_flight: Arc<AtomicBool>,
     api_diagnostics: Mutex<ApiDiagnostics>,
 }
 const MAX_RETAINED_API_DIAGNOSTICS: usize = 16;
@@ -461,244 +458,6 @@ impl ModelCalls {
         }
     }
 }
-const MAX_CREDENTIAL_CHECK_RECORDS: usize = 256;
-#[derive(Default)]
-struct CredentialChecks {
-    records: HashMap<String, CredentialCheckRecord>,
-    admission_closed: bool,
-}
-enum CredentialCheckRecord {
-    PreCancelled,
-    Active(Arc<Cancel>),
-    Finished,
-}
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub(crate) enum CredentialCheckReason {
-    Timeout,
-    Stopped,
-    ItemNotFound,
-    UserCancelled,
-    InteractionNotAllowed,
-    AuthFailed,
-    Unavailable,
-    ConfigurationChanged,
-    JobFailed,
-}
-#[derive(Debug, PartialEq, Eq, Serialize)]
-#[serde(tag = "status", rename_all = "snake_case")]
-pub(crate) enum CredentialCheckReply {
-    Readable,
-    Unconfirmed { reason: CredentialCheckReason },
-}
-impl CredentialCheckReason {
-    pub(crate) fn reply(self) -> CredentialCheckReply {
-        CredentialCheckReply::Unconfirmed { reason: self }
-    }
-}
-/// This handle exists before waiting on the global model/maintenance gate.
-/// Its namespace never shares cancellation IDs with production model calls.
-pub(crate) struct LocalCredentialCheck {
-    store: Arc<ModelStore>,
-    id: String,
-    fingerprint: String,
-    generation: u64,
-    deadline: Instant,
-    cancel: Arc<Cancel>,
-    progress: Arc<CredentialProgress>,
-}
-impl Drop for LocalCredentialCheck {
-    fn drop(&mut self) {
-        self.cancel.cancel();
-        let mut checks = self
-            .store
-            .calls
-            .credential_checks
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
-        if matches!(checks.records.get(&self.id), Some(CredentialCheckRecord::Active(c)) if Arc::ptr_eq(c, &self.cancel))
-        {
-            checks
-                .records
-                .insert(self.id.clone(), CredentialCheckRecord::Finished);
-        }
-    }
-}
-impl LocalCredentialCheck {
-    pub(crate) fn fence_reply(
-        &self,
-        reply: CredentialCheckReply,
-        current: impl Fn() -> bool,
-    ) -> CredentialCheckReply {
-        if !matches!(reply, CredentialCheckReply::Readable) {
-            return reply;
-        }
-        if let Err(reason) = self.status() {
-            return reason.reply();
-        }
-        if !current() {
-            return CredentialCheckReason::Stopped.reply();
-        }
-        let fingerprint = self.store.fingerprint();
-        if let Err(reason) = self.status() {
-            return reason.reply();
-        }
-        if !current() {
-            return CredentialCheckReason::Stopped.reply();
-        }
-        match fingerprint {
-            Ok(Some(value)) if value == self.fingerprint => reply,
-            Ok(_) => CredentialCheckReason::ConfigurationChanged.reply(),
-            Err(_) => CredentialCheckReason::Unavailable.reply(),
-        }
-    }
-    pub(crate) fn status(&self) -> Result<(), CredentialCheckReason> {
-        if self.cancel.cancelled.load(Ordering::SeqCst)
-            || self
-                .store
-                .calls
-                .credential_check_generation
-                .load(Ordering::SeqCst)
-                != self.generation
-        {
-            Err(CredentialCheckReason::Stopped)
-        } else if Instant::now() >= self.deadline {
-            Err(CredentialCheckReason::Timeout)
-        } else {
-            Ok(())
-        }
-    }
-    pub(crate) async fn wait<T>(
-        &self,
-        future: impl std::future::Future<Output = T>,
-    ) -> Result<T, CredentialCheckReason> {
-        self.status()?;
-        let result = tokio::select! {
-            biased;
-            _ = self.cancel.notify.notified() => return Err(CredentialCheckReason::Stopped),
-            _ = tokio::time::sleep_until(tokio::time::Instant::from_std(self.deadline)) => return Err(CredentialCheckReason::Timeout),
-            value = future => value,
-        };
-        self.status()?;
-        Ok(result)
-    }
-    /// The existing worker audit may outlive this check's deadline. It gets its
-    /// own cap until actual completion; its late result cannot start a read.
-    pub(crate) async fn audit<T: Send + 'static>(
-        &self,
-        job: impl FnOnce() -> T + Send + 'static,
-    ) -> Result<T, CredentialCheckReason> {
-        self.status()?;
-        let flag = self.store.calls.credential_check_audit_in_flight.clone();
-        if flag
-            .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
-            .is_err()
-        {
-            return Err(CredentialCheckReason::Unavailable);
-        }
-        let lease = CredentialLease(flag);
-        let (sender, receiver) = tokio::sync::oneshot::channel();
-        let cancel = self.cancel.clone();
-        let deadline = self.deadline;
-        std::thread::Builder::new()
-            .name("vesivo-credential-audit".into())
-            .spawn(move || {
-                let _lease = lease;
-                // Do not start a queued audit after cancellation or expiry either.
-                if cancel.cancelled.load(Ordering::SeqCst)
-                    || sender.is_closed()
-                    || Instant::now() >= deadline
-                {
-                    return;
-                }
-                let _ = sender.send(job());
-            })
-            .map_err(|_| CredentialCheckReason::JobFailed)?;
-        self.wait(receiver)
-            .await?
-            .map_err(|_| CredentialCheckReason::JobFailed)
-    }
-    pub(crate) async fn read(&self, current: impl Fn() -> bool) -> CredentialCheckReply {
-        if let Err(reason) = self.status() {
-            return reason.reply();
-        }
-        if !current() {
-            return CredentialCheckReason::Stopped.reply();
-        }
-        let result = self
-            .wait(self.store.api_credential(
-                &self.fingerprint,
-                &self.cancel,
-                self.deadline,
-                &self.progress,
-            ))
-            .await;
-        let (saved, key) = match result {
-            Err(reason) => return reason.reply(),
-            Ok(Err(error)) => return credential_check_error(error).reply(),
-            Ok(Ok(value)) => value,
-        };
-        if let Err(reason) = self.status() {
-            return reason.reply();
-        }
-        if !current() {
-            return CredentialCheckReason::Stopped.reply();
-        }
-        if self.store.fingerprint().ok().flatten().as_deref() != Some(self.fingerprint.as_str()) {
-            return CredentialCheckReason::ConfigurationChanged.reply();
-        }
-        // No endpoint validation, client construction, model call, or returned
-        // bytes. Match production's key encoding acceptance, then erase it.
-        let readable = std::str::from_utf8(&key).is_ok();
-        drop(key);
-        drop(saved);
-        if readable {
-            self.fence_reply(CredentialCheckReply::Readable, current)
-        } else {
-            CredentialCheckReason::Unavailable.reply()
-        }
-    }
-}
-fn credential_check_error(error: NativeError) -> CredentialCheckReason {
-    use CredentialCheckReason::*;
-    if error.kind == "auth" {
-        for (message, reason) in RETURNED_CREDENTIAL_MESSAGES.iter().zip([
-            ItemNotFound,
-            UserCancelled,
-            InteractionNotAllowed,
-            AuthFailed,
-            Unavailable,
-        ]) {
-            if error.message == *message {
-                return reason;
-            }
-        }
-        for stage in [
-            CredentialStage::NotStarted,
-            CredentialStage::GateWait,
-            CredentialStage::MetadataCheck,
-            CredentialStage::VaultCall,
-            CredentialStage::ResultFence,
-        ] {
-            let progress = CredentialProgress::default();
-            progress.set(stage);
-            if error.message == progress.timeout().message {
-                return Timeout;
-            }
-            if error.message == progress.job_failure().message {
-                return JobFailed;
-            }
-        }
-    }
-    match error.kind {
-        "process" => Stopped,
-        "conflict" if error.message == "已有模型凭据读取尚未结束，请等待当前操作完成。" => {
-            Unavailable
-        }
-        "conflict" | "validation" | "unsupported" => ConfigurationChanged,
-        _ => Unavailable,
-    }
-}
 struct CredentialLease(Arc<AtomicBool>);
 impl Drop for CredentialLease {
     fn drop(&mut self) {
@@ -735,113 +494,11 @@ impl ModelStore {
     pub(crate) fn idle_for_update(&self) -> bool {
         !self.login.pending()
             && !self.calls.api_credential_in_flight.load(Ordering::SeqCst)
-            && !self
-                .calls
-                .credential_check_audit_in_flight
-                .load(Ordering::SeqCst)
             && self
                 .calls
                 .active
                 .try_lock()
                 .is_ok_and(|jobs| jobs.is_empty())
-            && self.calls.credential_checks.try_lock().is_ok_and(|checks| {
-                !checks
-                    .records
-                    .values()
-                    .any(|record| matches!(record, CredentialCheckRecord::Active(_)))
-            })
-    }
-    pub(crate) fn begin_credential_check(
-        self: &Arc<Self>,
-        id: &str,
-        fingerprint: &str,
-    ) -> NativeResult<LocalCredentialCheck> {
-        self.register_credential_check(id, fingerprint, Instant::now() + Duration::from_secs(60))
-    }
-    #[cfg(test)]
-    pub(crate) fn credential_check_fixture(
-        self: &Arc<Self>,
-        id: &str,
-        fingerprint: &str,
-        duration: Duration,
-    ) -> NativeResult<LocalCredentialCheck> {
-        self.register_credential_check(id, fingerprint, Instant::now() + duration)
-    }
-    #[cfg(test)]
-    pub(crate) fn credential_audit_pending(&self) -> bool {
-        self.calls
-            .credential_check_audit_in_flight
-            .load(Ordering::SeqCst)
-    }
-    fn register_credential_check(
-        self: &Arc<Self>,
-        id: &str,
-        fingerprint: &str,
-        deadline: Instant,
-    ) -> NativeResult<LocalCredentialCheck> {
-        let mut checks = self
-            .calls
-            .credential_checks
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
-        let pre_cancelled = matches!(
-            checks.records.get(id),
-            Some(CredentialCheckRecord::PreCancelled)
-        );
-        if (!pre_cancelled && checks.records.contains_key(id))
-            || checks.admission_closed
-            || (!pre_cancelled && checks.records.len() >= MAX_CREDENTIAL_CHECK_RECORDS)
-            || checks
-                .records
-                .values()
-                .any(|r| matches!(r, CredentialCheckRecord::Active(_)))
-        {
-            return Err(NativeError::new(
-                "conflict",
-                "本机凭据核对尚未结束或此请求已处理，请停止等待后重新确认。",
-            ));
-        }
-        let cancel = Arc::new(Cancel::default());
-        if pre_cancelled {
-            cancel.cancel();
-        }
-        checks
-            .records
-            .insert(id.to_owned(), CredentialCheckRecord::Active(cancel.clone()));
-        Ok(LocalCredentialCheck {
-            store: self.clone(),
-            id: id.to_owned(),
-            fingerprint: fingerprint.to_owned(),
-            generation: self
-                .calls
-                .credential_check_generation
-                .load(Ordering::SeqCst),
-            deadline,
-            cancel,
-            progress: Arc::new(CredentialProgress::default()),
-        })
-    }
-    pub(crate) fn cancel_credential_check(&self, id: &str) -> Value {
-        let mut checks = self
-            .calls
-            .credential_checks
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
-        if let Some(CredentialCheckRecord::Active(cancel)) = checks.records.get(id) {
-            cancel.cancel();
-            return json!({"status":"stopping"});
-        }
-        if !checks.records.contains_key(id) {
-            if checks.records.len() >= MAX_CREDENTIAL_CHECK_RECORDS {
-                // Never evict a pre-cancelled ID and let its late check revive.
-                checks.admission_closed = true;
-            } else {
-                checks
-                    .records
-                    .insert(id.to_owned(), CredentialCheckRecord::PreCancelled);
-            }
-        }
-        json!({"status":"not_active"})
     }
     #[cfg(test)]
     pub(crate) fn api_credential_read_pending(&self) -> bool {
@@ -874,8 +531,7 @@ impl ModelStore {
             c.cancel()
         }
     }
-    /// A loss of agent/connection eligibility cancels production inference,
-    /// not an explicitly approved credential-only read with its own purpose.
+    /// Losing agent eligibility stops production inference without cancelling login.
     pub(crate) fn cancel_production(&self) {
         #[cfg(test)]
         self.codex.cancel_production();
@@ -895,22 +551,7 @@ impl ModelStore {
         self.login.cancel_waiting();
         #[cfg(test)]
         self.codex.cancel();
-        self.calls
-            .credential_check_generation
-            .fetch_add(1, Ordering::SeqCst);
         self.cancel_production();
-        for record in self
-            .calls
-            .credential_checks
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .records
-            .values()
-        {
-            if let CredentialCheckRecord::Active(cancel) = record {
-                cancel.cancel();
-            }
-        }
     }
     pub fn inference_generation(&self) -> u64 {
         self.calls.generation.load(Ordering::SeqCst)
@@ -1362,342 +1003,9 @@ pub(crate) fn validate_usage(usage: &Value) -> NativeResult<()> {
 }
 
 #[cfg(test)]
-mod local_credential_check_tests {
-    use super::*;
-    use crate::model::Vault;
-    use crate::protocol::ModelSave;
-    use std::sync::{atomic::AtomicUsize, mpsc};
-
-    enum Answer {
-        Key(Vec<u8>),
-        Error(i32),
-        Canary,
-    }
-    struct FixtureVault {
-        answer: Answer,
-        reads: AtomicUsize,
-        writes: AtomicUsize,
-    }
-    impl Vault for FixtureVault {
-        fn set(&self, _: &str, _: &[u8]) -> NativeResult<()> {
-            self.writes.fetch_add(1, Ordering::SeqCst);
-            Ok(())
-        }
-        fn delete(&self, _: &str) -> NativeResult<()> {
-            panic!("credential check must not delete")
-        }
-        fn get(&self, _: &str) -> NativeResult<Vec<u8>> {
-            self.reads.fetch_add(1, Ordering::SeqCst);
-            match &self.answer {
-                Answer::Key(key) => Ok(key.clone()),
-                Answer::Error(status) => Err(credential_security_error(*status)),
-                Answer::Canary => Err(NativeError::new(
-                    "auth",
-                    "CANARY-secret-account-service-/private/SYNTHETIC",
-                )),
-            }
-        }
-    }
-    fn fixture(vault: Arc<dyn Vault>) -> (std::path::PathBuf, Arc<ModelStore>) {
-        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../.local/local-credential-check-fixtures")
-            .join(uuid::Uuid::new_v4().to_string());
-        std::fs::create_dir_all(&dir).unwrap();
-        let store =
-            Arc::new(ModelStore::open_with_vault(&dir.join("native.sqlite"), vault).unwrap());
-        store
-            .save(ModelSave {
-                models: Default::default(),
-                protocol: "openai-responses".into(),
-                endpoint: "https://synthetic.invalid/credential-only".into(),
-                model: "synthetic-model".into(),
-                api_key: Some("synthetic-saved-key".into()),
-            })
-            .unwrap();
-        (dir, store)
-    }
-    fn runtime() -> tokio::runtime::Runtime {
-        tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .unwrap()
-    }
-    fn settled(store: &ModelStore) {
-        let until = Instant::now() + Duration::from_secs(2);
-        while store.api_credential_read_pending() && Instant::now() < until {
-            std::thread::sleep(Duration::from_millis(1));
-        }
-        assert!(!store.api_credential_read_pending());
-    }
-    #[test]
-    fn local_credential_check_returns_only_fixed_results_and_preserves_configuration() {
-        use CredentialCheckReason::*;
-        for (answer, expected) in [
-            (
-                Answer::Key(b"synthetic-valid-key".to_vec()),
-                CredentialCheckReply::Readable,
-            ),
-            (Answer::Key(vec![0xff]), Unavailable.reply()),
-            (Answer::Error(-25300), ItemNotFound.reply()),
-            (Answer::Error(-128), UserCancelled.reply()),
-            (Answer::Error(-25308), InteractionNotAllowed.reply()),
-            (Answer::Error(-25293), AuthFailed.reply()),
-            (Answer::Error(i32::MIN), Unavailable.reply()),
-            (Answer::Canary, Unavailable.reply()),
-        ] {
-            let vault = Arc::new(FixtureVault {
-                answer,
-                reads: AtomicUsize::new(0),
-                writes: AtomicUsize::new(0),
-            });
-            let (dir, store) = fixture(vault.clone());
-            let before = store.metadata().unwrap();
-            let check = store
-                .begin_credential_check("synthetic-check", before["fingerprint"].as_str().unwrap())
-                .unwrap();
-            let reply = runtime().block_on(check.read(|| true));
-            assert_eq!(reply, expected);
-            let wire = serde_json::to_string(&reply).unwrap();
-            assert!(
-                !wire.contains("CANARY")
-                    && !wire.contains("synthetic")
-                    && !wire.contains("fingerprint")
-                    && !wire.contains("account")
-                    && !wire.contains("service")
-            );
-            assert_eq!(vault.reads.load(Ordering::SeqCst), 1);
-            assert_eq!(vault.writes.load(Ordering::SeqCst), 1);
-            assert_eq!(store.metadata().unwrap(), before);
-            drop(check);
-            settled(&store);
-            drop(store);
-            std::fs::remove_dir_all(dir).unwrap();
-        }
-    }
-    #[test]
-    fn local_credential_check_precancel_duplicate_saturation_and_model_namespace_are_closed() {
-        let vault = Arc::new(FixtureVault {
-            answer: Answer::Key(b"synthetic-key".to_vec()),
-            reads: AtomicUsize::new(0),
-            writes: AtomicUsize::new(0),
-        });
-        let (dir, store) = fixture(vault.clone());
-        let fp = store.fingerprint().unwrap().unwrap();
-        let production = Arc::new(Cancel::default());
-        store
-            .calls
-            .active
-            .lock()
-            .unwrap()
-            .insert("same-id".into(), production.clone());
-        store.claim("same-id", "model.credential.check").unwrap();
-        assert_eq!(
-            store.cancel_credential_check("same-id"),
-            json!({"status":"not_active"})
-        );
-        assert!(!production.cancelled.load(Ordering::SeqCst));
-        let check = store.begin_credential_check("same-id", &fp).unwrap();
-        assert_eq!(
-            runtime().block_on(check.read(|| true)),
-            CredentialCheckReason::Stopped.reply()
-        );
-        assert_eq!(
-            store.cancel_credential_check("same-id"),
-            json!({"status":"stopping"})
-        );
-        assert!(!production.cancelled.load(Ordering::SeqCst));
-        drop(check);
-        assert!(store.begin_credential_check("same-id", &fp).is_err());
-        let check = store.begin_credential_check("maintenance", &fp).unwrap();
-        store.cancel_all();
-        assert_eq!(
-            runtime().block_on(check.read(|| true)),
-            CredentialCheckReason::Stopped.reply()
-        );
-        drop(check);
-        for n in 0..MAX_CREDENTIAL_CHECK_RECORDS + 2 {
-            store.cancel_credential_check(&format!("pre-{n}"));
-        }
-        let records = store.calls.credential_checks.lock().unwrap();
-        assert_eq!(records.records.len(), MAX_CREDENTIAL_CHECK_RECORDS);
-        assert!(records.admission_closed);
-        assert!(records.records.contains_key("pre-0"));
-        drop(records);
-        assert!(store.begin_credential_check("new-check", &fp).is_err());
-        assert!(store.begin_credential_check("pre-0", &fp).is_err());
-        assert_eq!(vault.reads.load(Ordering::SeqCst), 0);
-        drop(store);
-        let reopened =
-            ModelStore::open_with_vault(&dir.join("native.sqlite"), vault.clone()).unwrap();
-        assert!(reopened.claim("same-id", "model.credential.check").is_err());
-        drop(reopened);
-        std::fs::remove_dir_all(dir).unwrap();
-    }
-    #[test]
-    fn local_credential_check_timeout_keeps_actual_read_lease_and_drops_late_key() {
-        struct Block {
-            entered: Mutex<Option<mpsc::Sender<()>>>,
-            release: Mutex<mpsc::Receiver<()>>,
-            reads: AtomicUsize,
-        }
-        impl Vault for Block {
-            fn set(&self, _: &str, _: &[u8]) -> NativeResult<()> {
-                Ok(())
-            }
-            fn delete(&self, _: &str) -> NativeResult<()> {
-                panic!("no deletion")
-            }
-            fn get(&self, _: &str) -> NativeResult<Vec<u8>> {
-                self.reads.fetch_add(1, Ordering::SeqCst);
-                if let Some(tx) = self.entered.lock().unwrap().take() {
-                    tx.send(()).unwrap();
-                }
-                self.release.lock().unwrap().recv().unwrap();
-                Ok(b"synthetic-valid-late-key".to_vec())
-            }
-        }
-        let (entered_tx, entered_rx) = mpsc::channel();
-        let (release_tx, release_rx) = mpsc::channel();
-        let vault = Arc::new(Block {
-            entered: Mutex::new(Some(entered_tx)),
-            release: Mutex::new(release_rx),
-            reads: AtomicUsize::new(0),
-        });
-        let (dir, store) = fixture(vault.clone());
-        let fp = store.fingerprint().unwrap().unwrap();
-        let check = store
-            .credential_check_fixture("short", &fp, Duration::from_millis(120))
-            .unwrap();
-        let (done_tx, done_rx) = mpsc::channel();
-        let job = std::thread::spawn(move || {
-            let r = runtime();
-            let result = r.block_on(check.read(|| true));
-            drop(check);
-            drop(r);
-            done_tx.send(result).unwrap();
-        });
-        entered_rx.recv_timeout(Duration::from_secs(2)).unwrap();
-        assert_eq!(
-            done_rx.recv_timeout(Duration::from_secs(1)).unwrap(),
-            CredentialCheckReason::Timeout.reply()
-        );
-        assert!(store.api_credential_read_pending());
-        let check = store.begin_credential_check("next", &fp).unwrap();
-        assert_eq!(
-            runtime().block_on(check.read(|| true)),
-            CredentialCheckReason::Unavailable.reply()
-        );
-        drop(check);
-        assert_eq!(vault.reads.load(Ordering::SeqCst), 1);
-        release_tx.send(()).unwrap();
-        job.join().unwrap();
-        settled(&store);
-        assert_eq!(vault.reads.load(Ordering::SeqCst), 1);
-        drop(store);
-        std::fs::remove_dir_all(dir).unwrap();
-    }
-    #[test]
-    fn local_credential_check_rejects_changed_fingerprint_before_vault() {
-        let vault = Arc::new(FixtureVault {
-            answer: Answer::Key(b"synthetic-key".to_vec()),
-            reads: AtomicUsize::new(0),
-            writes: AtomicUsize::new(0),
-        });
-        let (dir, store) = fixture(vault.clone());
-        let check = store
-            .begin_credential_check("mismatch", &"f".repeat(64))
-            .unwrap();
-        assert_eq!(
-            runtime().block_on(check.read(|| true)),
-            CredentialCheckReason::ConfigurationChanged.reply()
-        );
-        assert_eq!(vault.reads.load(Ordering::SeqCst), 0);
-        drop(check);
-        settled(&store);
-        drop(store);
-        std::fs::remove_dir_all(dir).unwrap();
-    }
-    #[test]
-    fn local_credential_check_cancelled_secret_gate_waiter_never_reads_after_release() {
-        struct GateVault {
-            sets: AtomicUsize,
-            reads: AtomicUsize,
-            entered: Mutex<Option<mpsc::Sender<()>>>,
-            release: Mutex<mpsc::Receiver<()>>,
-        }
-        impl Vault for GateVault {
-            fn set(&self, _: &str, _: &[u8]) -> NativeResult<()> {
-                if self.sets.fetch_add(1, Ordering::SeqCst) > 0 {
-                    if let Some(tx) = self.entered.lock().unwrap().take() {
-                        tx.send(()).unwrap();
-                    }
-                    self.release.lock().unwrap().recv().unwrap();
-                }
-                Ok(())
-            }
-            fn get(&self, _: &str) -> NativeResult<Vec<u8>> {
-                self.reads.fetch_add(1, Ordering::SeqCst);
-                Ok(b"synthetic-valid-key".to_vec())
-            }
-            fn delete(&self, _: &str) -> NativeResult<()> {
-                Ok(())
-            }
-        }
-        let (entered_tx, entered_rx) = mpsc::channel();
-        let (release_tx, release_rx) = mpsc::channel();
-        let vault = Arc::new(GateVault {
-            sets: AtomicUsize::new(0),
-            reads: AtomicUsize::new(0),
-            entered: Mutex::new(Some(entered_tx)),
-            release: Mutex::new(release_rx),
-        });
-        let (dir, store) = fixture(vault.clone());
-        let fp = store.fingerprint().unwrap().unwrap();
-        let holder = store.clone();
-        let held = std::thread::spawn(move || {
-            holder.credential(
-                crate::model::CredentialRequest {
-                    event: "credential".into(),
-                    request_id: uuid::Uuid::new_v4().to_string(),
-                    operation: "set".into(),
-                    attempt_id: uuid::Uuid::new_v4().to_string(),
-                    value: Some("synthetic-registration-key".into()),
-                },
-                || true,
-            )
-        });
-        entered_rx.recv_timeout(Duration::from_secs(2)).unwrap();
-        let check = store.begin_credential_check("gate-waiter", &fp).unwrap();
-        let (done_tx, done_rx) = mpsc::channel();
-        let reader = std::thread::spawn(move || {
-            let result = runtime().block_on(check.read(|| true));
-            drop(check);
-            done_tx.send(result).unwrap();
-        });
-        let until = Instant::now() + Duration::from_secs(2);
-        while !store.api_credential_read_pending() && Instant::now() < until {
-            std::thread::sleep(Duration::from_millis(1));
-        }
-        assert!(store.api_credential_read_pending());
-        store.cancel_credential_check("gate-waiter");
-        assert_eq!(
-            done_rx.recv_timeout(Duration::from_secs(1)).unwrap(),
-            CredentialCheckReason::Stopped.reply()
-        );
-        assert_eq!(vault.reads.load(Ordering::SeqCst), 0);
-        release_tx.send(()).unwrap();
-        held.join().unwrap().unwrap();
-        reader.join().unwrap();
-        settled(&store);
-        assert_eq!(vault.reads.load(Ordering::SeqCst), 0);
-        drop(store);
-        std::fs::remove_dir_all(dir).unwrap();
-    }
-}
-
-#[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
     #[test]
     fn contradictory_usage_never_releases_a_plan_and_conservative_totals_are_valid() {
         let (dir, store) = store("https://fixture.example/v1");
@@ -2185,7 +1493,7 @@ mod tests {
         }
     }
     #[test]
-    fn credential_purpose_production_cancel_keeps_manual_handle_but_all_cancels_both() {
+    fn production_and_full_cancellation_stop_active_inference() {
         let (dir, store) = store("https://synthetic.invalid/credential-only");
         let production = Arc::new(Cancel::default());
         store
@@ -2195,18 +1503,19 @@ mod tests {
             .unwrap()
             .insert("synthetic-production".into(), production.clone());
         let generation = store.inference_generation();
-        let fingerprint = store.fingerprint().unwrap().unwrap();
-        let check = store
-            .begin_credential_check("synthetic-manual", &fingerprint)
-            .unwrap();
         store.cancel_production();
         assert!(production.cancelled.load(Ordering::SeqCst));
         assert!(store.inference_generation() > generation);
-        assert!(check.status().is_ok());
+        let next = Arc::new(Cancel::default());
+        store
+            .calls
+            .active
+            .lock()
+            .unwrap()
+            .insert("next-production".into(), next.clone());
         store.cancel_all();
-        assert_eq!(check.status(), Err(CredentialCheckReason::Stopped));
+        assert!(next.cancelled.load(Ordering::SeqCst));
         assert!(production.cancelled.load(Ordering::SeqCst));
-        drop(check);
         drop(store);
         std::fs::remove_dir_all(dir).unwrap();
     }

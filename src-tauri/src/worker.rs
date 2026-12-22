@@ -2391,18 +2391,6 @@ mod tests {
         });
         (dir, worker, reads)
     }
-    fn credential_purpose_settled(worker: &Worker) {
-        let until = Instant::now() + Duration::from_secs(2);
-        while (worker.model.credential_audit_pending()
-            || worker.model.api_credential_read_pending())
-            && Instant::now() < until
-        {
-            thread::sleep(Duration::from_millis(1));
-        }
-        assert!(
-            !worker.model.credential_audit_pending() && !worker.model.api_credential_read_pending()
-        );
-    }
     #[test]
     fn codex_setup_purpose_survives_real_snapshot_audit_while_production_stops() {
         let mut all_setup_alive = true;
@@ -2523,91 +2511,7 @@ mod tests {
         }
     }
     #[test]
-    fn credential_purpose_actual_snapshot_audit_allows_paused_manual_read() {
-        use crate::agent_model::CredentialCheckReply;
-        let mut all_readable = true;
-        for mode in 0..4 {
-            let (dir, worker, reads) = credential_purpose_fixture();
-            let mut snapshot = model_fixture_snapshot(&model_fixture_request());
-            snapshot["runtime"]["paused"] = json!(true);
-            snapshot["agent"]["enabled"] = json!(false);
-            snapshot["connection"]["identityState"] = json!("unverified");
-            worker.accept_snapshot_or_reply(json!({"event":"state","snapshot":snapshot}), &|_| {});
-            let fingerprint = worker.model.fingerprint().unwrap().unwrap();
-            let check = worker
-                .model
-                .begin_credential_check("synthetic-local-check", &fingerprint)
-                .unwrap();
-            snapshot["revision"] = json!(2);
-            let audit_worker = worker.clone();
-            let callbacks = Arc::new(AtomicUsize::new(0));
-            let seen = callbacks.clone();
-            let runtime = tokio::runtime::Builder::new_current_thread()
-                .enable_all()
-                .build()
-                .unwrap();
-            let result = runtime.block_on(crate::run_local_credential_check(
-                &check,
-                &tokio::sync::Mutex::new(()),
-                || true,
-                move || {
-                    let (tx, rx) = mpsc::channel();
-                    audit_worker
-                        .pending
-                        .lock()
-                        .unwrap()
-                        .insert("synthetic-audit".into(), tx);
-                    if mode == 0 || mode == 2 {
-                        audit_worker.accept_snapshot_or_reply(
-                            json!({"event":"state","snapshot":snapshot}),
-                            &|_| {
-                                seen.fetch_add(1, Ordering::SeqCst);
-                            },
-                        );
-                    }
-                    let data = if mode == 0 {
-                        Value::Null
-                    } else if mode == 3 {
-                        json!({"snapshot":snapshot})
-                    } else {
-                        snapshot
-                    };
-                    // Same production method as the JSONL reader, including
-                    // context update before pending-reply delivery. Mode 2's
-                    // state and RPC snapshots intentionally share revision 2.
-                    audit_worker.accept_snapshot_or_reply(
-                        json!({"requestId":"synthetic-audit","ok":true,"revision":2,"data":data}),
-                        &|_| {},
-                    );
-                    rx.recv_timeout(Duration::from_secs(2))
-                        .map_err(|_| NativeError::new("process", "synthetic audit delivery failed"))
-                },
-            ));
-            let count = reads.load(Ordering::SeqCst);
-            println!(
-                "synthetic_snapshot_audit mode={mode} result={} vault_reads={count} sdk_security_http=0",
-                serde_json::to_string(&result).unwrap()
-            );
-            all_readable &= result == CredentialCheckReply::Readable && count == 1;
-            assert_eq!(
-                callbacks.load(Ordering::SeqCst),
-                usize::from(mode == 0 || mode == 2)
-            );
-            assert_eq!(worker.revision.load(Ordering::SeqCst), 2);
-            drop(check);
-            drop(runtime);
-            credential_purpose_settled(&worker);
-            drop(worker);
-            fs::remove_dir_all(dir).unwrap();
-        }
-        assert!(
-            all_readable,
-            "ordinary paused/off/unverified audit snapshots must permit exactly one credential-only read"
-        );
-    }
-    #[test]
     fn credential_purpose_all_production_context_conditions_still_cancel_inference() {
-        use crate::agent_model::CredentialCheckReply;
         for (field, value) in [
             ("/runtime/paused", json!(true)),
             ("/agent/enabled", json!(false)),
@@ -2628,43 +2532,20 @@ mod tests {
             worker.accept_snapshot_or_reply(json!({"event":"state","snapshot":snapshot}), &|_| {});
             assert!(worker.model_allowed(&request));
             let before = worker.model.inference_generation();
-            let fingerprint = worker.model.fingerprint().unwrap().unwrap();
-            let check = worker
-                .model
-                .begin_credential_check("synthetic-check", &fingerprint)
-                .unwrap();
             *snapshot.pointer_mut(field).unwrap() = value;
             snapshot["revision"] = json!(2);
             worker.accept_snapshot_or_reply(json!({"event":"state","snapshot":snapshot}), &|_| {});
             assert!(worker.model.inference_generation() > before);
             assert!(!worker.model_allowed(&request));
-            assert!(check.status().is_ok());
-            let runtime = tokio::runtime::Builder::new_current_thread()
-                .enable_all()
-                .build()
-                .unwrap();
-            assert_eq!(
-                runtime.block_on(check.read(|| true)),
-                CredentialCheckReply::Readable
-            );
-            assert_eq!(reads.load(Ordering::SeqCst), 1);
-            drop(check);
-            drop(runtime);
-            credential_purpose_settled(&worker);
+            assert_eq!(reads.load(Ordering::SeqCst), 0);
             drop(worker);
             fs::remove_dir_all(dir).unwrap();
         }
     }
     #[test]
-    fn credential_purpose_sleep_unknown_sleep_stop_eof_and_all_still_stop_manual_checks() {
-        use crate::agent_model::CredentialCheckReason;
+    fn sleep_unknown_sleep_stop_eof_and_full_cancellation_stop_inference_without_reading_keys() {
         for cause in 0..5 {
             let (dir, worker, reads) = credential_purpose_fixture();
-            let fingerprint = worker.model.fingerprint().unwrap().unwrap();
-            let check = worker
-                .model
-                .begin_credential_check("synthetic-check", &fingerprint)
-                .unwrap();
             let before = worker.model.inference_generation();
             if cause < 2 {
                 let mut snapshot = model_fixture_snapshot(&model_fixture_request());
@@ -2688,18 +2569,7 @@ mod tests {
                 worker.model.cancel_all();
             }
             assert!(worker.model.inference_generation() > before);
-            let runtime = tokio::runtime::Builder::new_current_thread()
-                .enable_all()
-                .build()
-                .unwrap();
-            assert_eq!(
-                runtime.block_on(check.read(|| true)),
-                CredentialCheckReason::Stopped.reply()
-            );
             assert_eq!(reads.load(Ordering::SeqCst), 0);
-            drop(check);
-            drop(runtime);
-            credential_purpose_settled(&worker);
             drop(worker);
             fs::remove_dir_all(dir).unwrap();
         }
