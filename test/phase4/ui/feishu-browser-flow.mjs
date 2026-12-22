@@ -516,11 +516,45 @@ try {
   await page.screenshot({path:join(work,'unread-compact.png')});
   await page.evaluate(s=>globalThis.pushState(s),nativeView(service.snapshot()));
   await page.setViewportSize({width:1248,height:900});
+  const rowTop = await chat('林悦').evaluate(el=>el.offsetTop);
   await chat('林悦').click();
   await activityBadge.waitFor({state:'hidden'});
+  await chat('林悦').locator('.unread-badge').waitFor({state:'detached'});
   assert.equal(await chat('林悦').locator('.unread-badge').count(),0);
-  assert.deepEqual(await displayedNames(),[],'the last read message must not reappear as recent');
+  assert.deepEqual(await displayedNames(),['林悦'],'the currently opened row stays in place without a badge');
+  assert.equal(await chat('林悦').evaluate(el=>el.offsetTop),rowTop);
+  assert.equal(await chat('林悦').getAttribute('aria-pressed'),'true');
+  assert.equal(await recentLabels.count(),0);
   await card.waitFor();
+  // An older unread reminder with no local body must not be acknowledged by
+  // the automatic preview or by navigating to an empty thread.
+  const twoRows=nativeView(service.snapshot());
+  const second=twoRows.chats.find(c=>c.chatId==='oc_second');
+  second.lastMessageAtMs=clock-60000;
+  second.activity={id:'older',kind:'message',atMs:second.lastMessageAtMs,unreadCount:1,preview:'稍后回复。'};
+  await page.evaluate(s=>globalThis.pushState(s),twoRows);
+  await chat('李明').waitFor();
+  assert.deepEqual(await displayedNames(),['林悦','李明']);
+  await page.locator('.vc-items').evaluate(el=>{
+    globalThis.rowMotion=[];
+    el.addEventListener('animationstart',e=>{
+      if(e.target.inert) globalThis.rowMotion.push('leave');
+    });
+    el.addEventListener('transitionrun',e=>{
+      if(e.propertyName==='transform' && e.target.classList.contains('chosen')) globalThis.rowMotion.push('move');
+    });
+  });
+  await chat('林悦').focus();
+  await page.keyboard.press('ArrowDown');
+  await chat('林悦').waitFor({state:'detached'});
+  assert.deepEqual(await displayedNames(),['李明']);
+  assert.equal(await chat('李明').evaluate(el=>el===document.activeElement),true);
+  assert.equal(await page.locator('.vc-thread h2').innerText(),'李明');
+  assert.equal(await activityBadge.innerText(),'1');
+  await page.waitForFunction(()=>['move','leave'].every(k=>globalThis.rowMotion.includes(k)));
+  await page.evaluate(s=>globalThis.pushState(s),nativeView(service.snapshot()));
+  await chat('李明').waitFor({state:'detached'});
+  assert.deepEqual(await displayedNames(),[],'leaving a thread cannot bring it back as recent');
   await search.fill('林悦');await chat('林悦').waitFor();
   assert.equal(await chat('林悦').locator('.unread-badge').count(),0);
   await search.fill('');await chat('林悦').waitFor({state:'hidden'});
@@ -883,14 +917,22 @@ try {
   await nav('任务');await page.locator('.vs-task-choice').filter({hasText:'安排访谈'}).waitFor();
   await nav('会话');await click('新动态');
   assert.deepEqual(await displayedNames(),['产品讨论群'],'explicitly reading the latest handled turn also dismisses the message');
-  await chat('产品讨论群').click();await chat('产品讨论群').waitFor({state:'hidden'});
-  assert.deepEqual(await displayedNames(),[]);
+  await page.emulateMedia({reducedMotion:'reduce'});
+  await chat('产品讨论群').click();
+  await activityBadge.waitFor({state:'hidden'});
+  await chat('产品讨论群').locator('.unread-badge').waitFor({state:'detached'});
+  assert.deepEqual(await displayedNames(),['产品讨论群']);
   assert.equal(await page.locator('.vc-thread h2').innerText(),'产品讨论群');
-  await click('会话设置');await click('单独设置');await click('仅收集');await save();
+  await click('会话设置');await dialog.waitFor();
+  assert.equal(await dialog.evaluate(el=>el.getAnimations({subtree:true}).length),0);
+  await click('单独设置');await click('仅收集');await save();
   const groupPolicy = () => service.snapshot().agent.policies.find(p=>p.chatId==='oc_group');
   assert.equal(groupPolicy().revoked,true);
   assert.ok(service.snapshot().readGrants.some(g=>g.scope==='global' && g.decision==='allowed' && g.chatIds.includes('oc_group')));
   await click('新动态'); // Leave the reader so the next group message stays unread.
+  await chat('产品讨论群').waitFor({state:'detached'});
+  assert.deepEqual(await displayedNames(),[]);
+  await page.emulateMedia({reducedMotion:'no-preference'});
   clock+=33000;
   messages.push({...syntheticMessage({id:'om_collect_only',chatId:'oc_group',atMs:clock-1200,text:'仅收集测试'}),mentionOpenIds:[openId]});
   await cycle();await cycle();
@@ -899,7 +941,11 @@ try {
   await chat('产品讨论群').getByText(/仅收集测试/).waitFor();
   assert.deepEqual(await displayedNames(),['产品讨论群']);
   await page.screenshot({path:join(work,'mixed.png')});
-  await chat('产品讨论群').click();await chat('产品讨论群').waitFor({state:'hidden'});
+  await chat('产品讨论群').click();
+  await activityBadge.waitFor({state:'hidden'});
+  await chat('产品讨论群').locator('.unread-badge').waitFor({state:'detached'});
+  assert.deepEqual(await displayedNames(),['产品讨论群']);
+  assert.equal(await chat('产品讨论群').getAttribute('aria-pressed'),'true');
   await click('会话设置');await click('跟随全局');await save();
   assert.ok(groupPolicy().draftOnly && groupPolicy().inherited && !groupPolicy().revoked);
   await service.agent.settle();await events;

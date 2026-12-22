@@ -11,8 +11,10 @@ import Modal from '../components/Modal.vue';
 import { useClientStore } from '../stores/client';
 import { dateLabel, isTerminal, needsAttention, stepLabels, taskActivity, tokenUsageLabels, toolLabels } from '../agent';
 import { useLocalPage } from '../composables/useLocalPage';
+import { useSelectionIndicator } from '../composables/useSelectionIndicator';
 const client = useClientStore(), route = useRoute();
 const filter = ref('全部'), activeId = ref(''), composerOpen = ref(false), editing = ref(false);
+const filters = useSelectionIndicator(filter);
 const confirmAction = ref<'cancel' | 'complete' | null>(null);
 const detailTask = shallowRef<AgentTask | null>(null);
 let detailGeneration = 0;
@@ -47,11 +49,11 @@ function stepTitle(step: AgentTask['steps'][number]) { return toolLabels[step.na
 <template>
   <div class="vs-page-heading"><h1>任务</h1><button class="vs-button vs-primary" :disabled="!client.selectedChats.length || !client.snapshot" type="button" @click="create"><Icon name="plus" />新任务</button></div>
   <p v-if="total > limit" class="vs-field-help">仅筛选当前页。</p>
-  <div class="vs-tabs vs-chat-tabs" aria-label="当前页任务筛选"><button v-for="tab in ['全部', '进行中', '待确认', '已完成']" :key="tab" class="vs-tab" :class="{ 'is-active': filter === tab }" type="button" :aria-pressed="filter === tab" @click="filter = tab">{{ tab }}</button></div>
+  <div ref="filters" class="vs-tabs vs-chat-tabs" aria-label="当前页任务筛选"><button v-for="tab in ['全部', '进行中', '待确认', '已完成']" :key="tab" class="vs-tab" :class="{ 'is-active': filter === tab }" type="button" :aria-pressed="filter === tab" @click="filter = tab">{{ tab }}</button></div>
   <div class="vs-split" :class="{ 'vs-empty-tasks': !visibleTasks.length && !selected }">
     <section class="vs-panel"><button v-for="task in visibleTasks" :key="task.taskId" class="vs-task-choice" :class="{ 'is-selected': activeId === task.taskId }" type="button" :aria-pressed="activeId === task.taskId" @click="activeId = task.taskId"><span class="vs-chip" :class="chipClass(task.status)">{{ task.localOnly && task.status==='waiting_information' ? '待跟进' : taskActivity(task) }}</span><strong>{{ task.title || (task.bodyDeleted ? '任务正文已删除' : '待整理任务') }}</strong><small>{{ chatName(task.chatId) }} · {{ dateLabel(task.updatedAtMs) }}</small></button><EmptyState v-if="loaded && !visibleTasks.length" icon="tasks" :title="tasks.length ? '此分类暂无任务' : '暂无任务'" compact /><p v-if="!loaded" class="vs-field-help vs-detail-block">{{ loading ? '正在加载…' : !client.nativeAvailable ? '请在客户端查看任务。' : !client.snapshot?.connection.accountAlias ? '请先连接飞书。' : '加载失败，请刷新本机状态。' }}</p><div v-if="total > limit" class="vs-detail-footer"><button class="vs-button vs-button-small" type="button" :disabled="!offset || loading" @click="load(Math.max(0, offset - limit))">上一页</button><span class="vs-field-help">{{ offset + 1 }}–{{ Math.min(offset + limit, total) }} / {{ total }}</span><button class="vs-button vs-button-small" type="button" :disabled="offset + limit >= total || loading" @click="load(offset + limit)">下一页</button></div></section>
     <section v-if="selected" class="vs-panel">
-      <div class="vs-task-heading"><span class="vs-chip" :class="chipClass(selected.status)">{{ selected.localOnly && selected.status==='waiting_information' ? '待跟进' : taskActivity(selected) }}</span><h2>{{ selected.title || '任务正文已删除' }}</h2><div class="vs-meta"><Icon name="messages" /><span>{{ chatName(selected.chatId) }}</span><span>·</span><span>{{ selected.localOnly ? (selected.businessKey.startsWith('local:') ? '来自本人回复' : '从会话添加') : selected.source.type === 'owner_gui' ? ('ownerApprovalId' in selected.source && typeof selected.source.ownerApprovalId === 'string' && selected.source.ownerApprovalId.trim().length > 0 ? '本人确认的会话事项' : '你在客户端下达') : '来源于获准会话' }}</span></div></div>
+      <div :key="selected.taskId" class="vs-task-heading"><span class="vs-chip" :class="chipClass(selected.status)">{{ selected.localOnly && selected.status==='waiting_information' ? '待跟进' : taskActivity(selected) }}</span><h2>{{ selected.title || '任务正文已删除' }}</h2><div class="vs-meta"><Icon name="messages" /><span>{{ chatName(selected.chatId) }}</span><span>·</span><span>{{ selected.localOnly ? (selected.businessKey.startsWith('local:') ? '来自本人回复' : '从会话添加') : selected.source.type === 'owner_gui' ? ('ownerApprovalId' in selected.source && typeof selected.source.ownerApprovalId === 'string' && selected.source.ownerApprovalId.trim().length > 0 ? '本人确认的会话事项' : '你在客户端下达') : '来源于获准会话' }}</span></div></div>
       <div v-if="selected.localOnly && !selected.bodyDeleted" class="vs-detail-block">
         <p>负责人 · {{ selected.owner }} <span v-if="selected.dueDay">　截止 · {{ selected.dueDay }}</span></p>
         <p v-if="selected.lastProgress && selected.lastProgress!==selected.instruction" class="vs-preserve-text">最近进展 · {{ selected.lastProgress }}</p>

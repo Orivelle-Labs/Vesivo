@@ -309,7 +309,7 @@
 #vesivo-ui .vx .vs-reka-switch .vs-reka-thumb {height:15px;width:15px;border-radius:50%;background:#fff;box-shadow:0 1px 3px #1352}
 #vesivo-ui .vx .vs-reka-switch[aria-checked=true],
 #vesivo-ui .vx .vs-reka-switch[data-state=checked] {background:var(--primary)}
-#vesivo-ui .vx .vs-reka-switch[data-state=checked] .vs-reka-thumb {margin-left:auto;transform:none}
+#vesivo-ui .vx .vs-reka-switch[data-state=checked] .vs-reka-thumb {transform:translateX(14px)}
 #vesivo-ui .vx .cfgrows {display:grid;gap:13px;padding-top:2px}
 #vesivo-ui .vx .setting {display:flex;align-items:center;justify-content:space-between;gap:10px;font-size:13.5px}
 #vesivo-ui .vx .setting>label {margin-right:auto;color:var(--sub)}

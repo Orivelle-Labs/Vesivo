@@ -296,6 +296,8 @@ try {
   await byButton('编辑连接').click();
   assert.equal(await dialog.locator('#model-key').inputValue(),'');
   assert.equal(await dialog.getByRole('combobox',{name:'默认模型'}).count(),0);
+  // Compare the key warning against the fully opened dialog.
+  await dialog.evaluate(el=>Promise.all(el.getAnimations().map(a=>a.finished)));
   const apiGeometry = () => dialog.evaluate(el => [el,el.querySelector('#model-key'),el.querySelector('.actions')].map(node => {
     const {top,height}=node.getBoundingClientRect();
     return {top,height};

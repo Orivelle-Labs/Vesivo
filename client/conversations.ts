@@ -120,12 +120,15 @@ export function activityRow(c: Chat): ConversationItem {
   };
 }
 
-export function activityGroups(chats: Chat[], recent: Chat[], search: boolean): ConversationGroup[] {
+export function activityGroups(chats: Chat[], recent: Chat[], search: boolean, openedKey = ''): ConversationGroup[] {
   // Only preview the directory before the first activity. An empty unread
   // list must not bring the last acknowledged conversation back.
   const fallback = !search && !chats.some(c => !c.muted && c.activity);
+  // Keep only the deliberately opened conversation in its normal sort position.
+  // Use the current snapshot, so the badge clears and exclusions still apply.
   const visible = fallback ? recent.filter(c => !c.muted && !c.activity)
-    : chats.filter(c => search ? !c.muted : hasNewActivity(c));
+    : chats.filter(c => !c.muted && (search || hasNewActivity(c)
+      || (c.activity?.unreadCount === 0 && openedKey === 'chat/' + c.chatId)));
   const ranks = new Map(recent.map((chat, i) => [chat.chatId, i]));
   const rank = (id: string) => ranks.get(id) ?? recent.length;
   const rows = visible.map(activityRow).sort((a,b) => b.time - a.time || rank(a.chatId) - rank(b.chatId));
