@@ -1071,3 +1071,36 @@ fn add_memory_saves_the_chosen_scope_without_an_edit_round_trip() {
         1
     );
 }
+
+#[test]
+fn restore_selected_memory_scope_after_global_use_and_a_text_edit() {
+    let (_dir, _host, mut v) = setup();
+    let a = v.active_key().unwrap();
+    for ids in [json!([GROUP]), json!([PERSON, GROUP]), json!([])] {
+        let save = json!({"chatId":PERSON,"category":"style","text":"先讲重点","scope":"chat","allowedChatIds":ids,"expiresAtMs":null});
+        call(&mut v, "memory.save", save.clone());
+        let id = v.memories(&a).unwrap()[0]["memoryId"].clone();
+        call(
+            &mut v,
+            "memory.manage",
+            json!({"memoryId":id,"action":"global"}),
+        );
+        call(
+            &mut v,
+            "memory.save",
+            merged(
+                save,
+                &json!({"memoryId":id,"text":"先讲重点。","scope":"global","allowedChatIds":[]}),
+            ),
+        );
+        assert_eq!(v.memories(&a).unwrap()[0]["scope"], "global");
+        call(
+            &mut v,
+            "memory.manage",
+            json!({"memoryId":id,"action":"chat"}),
+        );
+        let saved = &v.memories(&a).unwrap()[0];
+        assert_eq!(saved["scope"], "chat");
+        assert_eq!(saved["allowedChatIds"], ids);
+    }
+}

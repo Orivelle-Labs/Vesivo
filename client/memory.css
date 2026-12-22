@@ -1,0 +1,65 @@
+/* Confirmed memories. */
+#vesivo-ui .vs-dialog.vx-modal:has(.memory-detail){width:min(488px,100%)}
+#vesivo-ui .vx .memory-detail .dlg-title{padding:23px 26px 0;gap:12px}
+#vesivo-ui .vx .memory-detail .memory-tag{font-size:12px;line-height:1.5;display:inline-flex;align-items:center;gap:4px;color:color-mix(in srgb,var(--shade2) 80%,var(--ink));background:color-mix(in srgb,var(--shade2) 11%,var(--paper));padding:3px 8px 3px 7px;border-radius:7px;font-weight:530}
+#vesivo-ui .vx .memory-detail .memory-tag .ic{width:14px;height:14px;stroke-width:1.8}
+#vesivo-ui .vx .memory-detail p.memory-body{overflow-wrap:anywhere;line-height:1.8;font-size:16px;padding:18px 26px 23px;white-space:pre-wrap;color:var(--ink);user-select:text}
+#vesivo-ui .vx .memory-detail .memory-info{margin:0 24px;background:var(--soft);border-radius:13px;padding:2px 16px}
+#vesivo-ui .vx .memory-detail .memory-setting{font-size:13.5px;display:flex;gap:10px;align-items:center;min-height:46px;color:var(--sub)}
+#vesivo-ui .vx .memory-detail .memory-setting:not(:first-child){border-top:var(--rule)}
+#vesivo-ui .vx .memory-detail .memory-setting>span{margin-right:auto}
+#vesivo-ui .vx .memory-detail .memory-setting>b{font-weight:450;color:var(--ink)}
+#vesivo-ui .vx .memory-detail .memory-setting>b.expired{color:var(--red)}
+#vesivo-ui .vx .memory-detail .memory-setting>.ic{width:16px;height:16px;color:var(--muted)}
+#vesivo-ui .vx .memory-detail button.memory-range{font-weight:480;color:var(--blue);padding:5px 6px;margin-right:-6px;gap:3px}
+#vesivo-ui .vx .memory-detail button.memory-range:hover{background:var(--highlight)}
+#vesivo-ui .vx .memory-detail .memory-range .ic{width:15px;height:15px;transition:transform .18s}
+#vesivo-ui .vx .memory-detail .memory-range[aria-expanded=true] .ic{transform:rotate(180deg)}
+#vesivo-ui .vx .memory-detail .memory-expand{display:grid;grid-template-rows:0fr;opacity:0;transition:grid-template-rows .2s,opacity .2s}
+#vesivo-ui .vx .memory-detail .memory-expand.open{grid-template-rows:1fr;opacity:1}
+#vesivo-ui .vx .memory-detail .memory-expand>div{overflow:hidden}
+#vesivo-ui .vx .memory-detail .memory-expand>div>section{padding:0 3px 13px 26px}
+#vesivo-ui .vx .memory-detail .memory-expand p{line-height:1.7;font-size:13px;color:var(--sub);overflow-wrap:anywhere}
+#vesivo-ui .vx .memory-detail .memory-expand .text{font-size:13px;margin-top:4px}
+#vesivo-ui .vx .memory-detail footer{padding:22px 24px;display:flex;align-items:center;justify-content:space-between}
+#vesivo-ui .vx .memory-detail footer .ic{width:16px;height:16px}
+#vesivo-ui .vx .memory-detail footer button.memory-delete{color:var(--red);font-size:13.5px;padding:8px;margin-left:-6px}
+#vesivo-ui .vx .memory-detail footer button.memory-delete:hover{background:color-mix(in srgb,var(--red) 9%,transparent)}
+#vesivo-ui .vx .memrow{cursor:pointer}
+#vesivo-ui .vx .memrow:hover p{color:var(--blue)}
+@media(prefers-reduced-motion:reduce){#vesivo-ui .vx .memory-detail *{transition:none!important}}
+
+/* Scope selection in a review or the memory editor. */
+#vesivo-ui button.memory-scope{box-sizing:border-box;border:1px solid var(--vs-line);border-radius:8px;display:flex;align-items:center;gap:8px;background:transparent;height:36px;font-size:14px;padding:0 11px;width:100%;color:inherit;cursor:pointer}
+#vesivo-ui button.memory-scope .ic{width:16px;height:16px;stroke-width:1.75;color:var(--vs-sub)}
+#vesivo-ui button.memory-scope .ic:last-child{margin-left:auto}
+#vesivo-ui .vx .proposed button.memory-scope.mini{margin-right:auto;min-width:0;height:28px;width:auto;border-radius:7px;gap:4px;color:var(--blue);font-size:12px;padding:0 8px;border:var(--rule);background:var(--paper)}
+#vesivo-ui .vx .proposed button.memory-scope.mini .ic{width:14px;height:14px;color:var(--blue)}
+#vesivo-ui .vx .proposed button.memory-scope.mini:hover{background:var(--highlight)}
+#vesivo-ui .vx .scope-options{display:grid;gap:8px;padding:3px 24px 0}
+#vesivo-ui .vx .scope-option{border:var(--rule);border-radius:12px;transition:background .16s,border-color .16s}
+#vesivo-ui .vx .scope-option:hover{background:var(--soft)}
+#vesivo-ui .vx .scope-option.chosen{background:color-mix(in srgb,var(--detail) 78%,var(--paper));border-color:var(--focus)}
+#vesivo-ui .vx .scope-option button.scope-select{display:flex;align-items:center;width:100%;gap:13px;padding:11px 15px;white-space:normal;justify-content:flex-start}
+#vesivo-ui .vx .scope-select>svg.ic{width:19px;height:19px;stroke-width:1.7;color:var(--muted)}
+#vesivo-ui .vx .scope-select>span{min-width:0;display:block;text-align:left;margin-right:auto}
+#vesivo-ui .vx .scope-select b{font-weight:550;display:block;font-size:14px}
+#vesivo-ui .vx .scope-select small{display:block;margin-top:1px;color:var(--muted);line-height:1.55;font-size:12.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#vesivo-ui .vx .scope-select i{box-sizing:border-box;width:16px;height:16px;border-radius:50%;box-shadow:0 0 0 1.3px inset var(--border);background:var(--paper);flex-shrink:0}
+#vesivo-ui .vx .chosen .scope-select i{box-shadow:0 0 0 5px inset var(--blue)}
+#vesivo-ui .vx .chosen .scope-select :is(b,svg.ic){color:var(--blue)}
+#vesivo-ui .vx .scope-chats{margin:0 12px 12px;background:var(--paper);border-radius:9px;padding:0 5px 3px;border:var(--rule)}
+#vesivo-ui .vx .scope-chats label{display:flex;align-items:center;gap:10px;padding:6px 8px;font-size:13px;cursor:pointer}
+#vesivo-ui .vx .scope-chats label>span:last-of-type{margin-right:auto;flex:1;text-align:left;min-width:0;overflow-wrap:anywhere}
+#vesivo-ui .vx .scope-search{height:36px;border-bottom:var(--rule);color:var(--muted)}
+#vesivo-ui .vx .scope-search input{width:100%;outline:none;color:var(--ink)}
+#vesivo-ui .vx .scope-choices{max-height:min(143px,23vh);overflow:auto;padding-top:3px}
+#vesivo-ui .vx .scope-choices label:hover{background:var(--soft);border-radius:6px}
+#vesivo-ui .vx .scope-choices input{appearance:auto;height:15px;width:15px;accent-color:var(--primary);cursor:pointer}
+#vesivo-ui .vx .scope-choices p{text-align:center;padding:12px;color:var(--muted);font-size:13px}
+#vesivo-ui .vx .scope-dialog footer{display:flex;justify-content:flex-end;gap:10px;padding:21px 24px 22px;position:sticky;bottom:0;background:var(--paper)}
+#vesivo-ui .vx .scope-dialog footer button.btn{min-width:74px;height:35px;font-size:13px}
+@container(width<350px){#vesivo-ui .vx .proposed .mini.memory-scope .ic:first-child{display:none}}
+#vesivo-ui .vx .scope-search:focus-within{box-shadow:0 1px 0 var(--focus)}
+#vesivo-ui .vx .scope-choices .text{width:100%;padding:6px;font-size:13px}
+#vesivo-ui .vx .scope-chats .vs-field-help{padding:4px 8px}

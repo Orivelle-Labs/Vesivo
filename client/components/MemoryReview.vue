@@ -2,7 +2,8 @@
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import type { AgentMemory, MemoryCategory } from '../../shared/agent';
 import { withinTextLimit } from '../agent';
-import { memoryOptions, category } from '../memory';
+import { memoryOptions, category, chatScope, copyScope } from '../memory';
+import MemoryScopePicker from './MemoryScopePicker.vue';
 import { useClientStore } from '../stores/client';
 import { sourceDate, useMemorySource } from '../composables/useMemorySource';
 import ConversationAvatar from './ConversationAvatar.vue';
@@ -22,9 +23,11 @@ const current=computed(()=>props.items[index.value]);
 let closed=false;
 onBeforeUnmount(()=>{closed=true;});
 const editId = ref(''), text = ref(''), editCategory = ref<MemoryCategory>('knowledge');
+const scope = ref(chatScope('')), editScope = ref(chatScope(''));
 const { chat, title, messages, time, missing, sourceOpen } = useMemorySource(current);
 const labels = {knowledge:'知识要点',experience:'经验总结',habit:'个人习惯',style:'交流风格'};
 function edit(m?:AgentMemory) {
+  editScope.value = copyScope(scope.value);
   editId.value=m?.memoryId??'';
   text.value=m?.text??'';
   editCategory.value=m?category(m):'knowledge';
@@ -32,12 +35,14 @@ function edit(m?:AgentMemory) {
 watch(()=>props.items,(rows,previous)=>{
   const same=rows.findIndex(m=>m.memoryId===previous[index.value]?.memoryId);
   index.value=same>=0?same:Math.max(0,Math.min(index.value,rows.length-1));
-  if(editId.value&&!rows.some(m=>m.memoryId===editId.value))edit();
 });
+watch(() => current.value?.memoryId, () => {
+  scope.value = chatScope(current.value?.chatId ?? '');
+  edit();
+}, { immediate:true });
 async function decide(memoryId:string,action:'confirm'|'dismiss') {
-  if(client.busy||!memoryId)return;
+  if(client.busy || !memoryId || current.value?.memoryId !== memoryId) return;
   if (action === 'dismiss') {
-    if (current.value?.memoryId !== memoryId) return;
     // New observations can change the sources without changing the ID or text.
     const shown = JSON.stringify(current.value);
     const canRetryDismiss = async () => {
@@ -49,7 +54,9 @@ async function decide(memoryId:string,action:'confirm'|'dismiss') {
     await client.call('memory.manage', { memoryId, action }, { canRetryDismiss });
     return;
   }
-  const changes=editId.value===memoryId?{category:editCategory.value,text:text.value.trim()}:{};
+  const changes = editId.value===memoryId
+    ? {category:editCategory.value, text:text.value.trim(), ...copyScope(editScope.value)}
+    : copyScope(scope.value);
   if(await client.call('memory.manage',{memoryId,action,...changes}))edit();
 }
 </script>
@@ -80,7 +87,8 @@ async function decide(memoryId:string,action:'confirm'|'dismiss') {
       <p class="learning-note vs-preserve-text">{{current.text}}</p>
     </div>
     <div class="btns">
-      <button class="text return-list" @click="emit('close')"><Icon name="back"/>返回记忆</button>
+      <button class="text return-list" aria-label="返回记忆" title="返回记忆" @click="emit('close')"><Icon name="back"/></button>
+      <MemoryScopePicker :key="current.memoryId" v-model="scope" compact :chat-id="current.chatId" :category="category(current)"/>
       <button class="text" :disabled="client.busy" @click="decide(current.memoryId,'dismiss')">忽略</button>
       <button class="text" :disabled="client.busy" @click="edit(current)">编辑</button>
       <button class="btn primary" :disabled="client.busy" @click="decide(current.memoryId,'confirm')">确认写入</button>
@@ -100,7 +108,7 @@ async function decide(memoryId:string,action:'confirm'|'dismiss') {
       <small>总结于 {{sourceDate(current.updatedAtMs,true)}}</small>
     </div>
   </Modal>
-  <Modal :open="!!editId" title="编辑建议" @update:open="edit()">
+  <Modal v-if="current" :open="!!editId" title="编辑建议" @update:open="edit()">
     <form @submit.prevent="decide(editId,'confirm')">
       <div class="vs-field">
         <label for="review-kind" class="vs-label">记忆类型</label>
@@ -109,6 +117,10 @@ async function decide(memoryId:string,action:'confirm'|'dismiss') {
       <div class="vs-field">
         <label for="review-text" class="vs-label">内容</label>
         <textarea id="review-text" v-model="text" class="vs-input" rows="4" required maxlength="2000"/>
+      </div>
+      <div class="vs-field">
+        <span class="vs-label">应用范围</span>
+        <MemoryScopePicker v-model="editScope" :chat-id="current.chatId" :category="editCategory"/>
       </div>
       <p v-if="!withinTextLimit(text.trim(),2000)" class="vs-inline-notice">内容过长，请精简。</p>
       <p v-else-if="client.error" class="vs-inline-notice" role="alert">{{client.error}}</p>

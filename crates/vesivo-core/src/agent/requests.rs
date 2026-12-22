@@ -647,7 +647,14 @@ impl Service {
                 self.agent_chat(s(id))?;
             }
         }
-        Ok(json!({"scope":scope, "allowedChatIds":ids}))
+        // A global edit carries no new IDs. Keep the previous selection
+        // so that narrowing the scope later restores exactly those chats.
+        let saved_ids = if scope == "global" && old["allowedChatIds"].is_array() {
+            &old["allowedChatIds"]
+        } else {
+            ids
+        };
+        Ok(json!({"scope":scope, "allowedChatIds":saved_ids}))
     }
     fn save_owner_memory(&self, p: &V) -> Result<()> {
         fields(
