@@ -51,11 +51,10 @@ fn peer(m: &V, r: &V, now: i64) -> bool {
     m["chatId"] == r["chatId"]
         && m["source"] == "peer"
         && m["sender"]["type"] == "user"
-        && m["msgType"] == "text"
+        && vision::reply_input(m)
         && !yes(&m["baseline"])
         && !yes(&m["deleted"])
         && !yes(&m["bodyDeleted"])
-        && !s(&m["text"]).trim().is_empty()
         && stable_id(&m["messageId"])
         && at > n(&r["since"])
         && at <= now
@@ -112,7 +111,11 @@ fn parse_focus(m: &V, allowed: &[V]) -> Result<Vec<V>> {
     Ok(items(&v["items"]).to_vec())
 }
 fn messages(data: &V) -> V {
-    json!([{"role":"system","content":include_str!("focus.txt")},{"role":"user","content":data.to_string()}])
+    let mut prompt = include_str!("focus.txt").to_owned();
+    if data.get("imageSources").is_some() {
+        prompt.push_str(vision::INSTRUCTIONS);
+    }
+    json!([{"role":"system","content":prompt},{"role":"user","content":data.to_string()}])
 }
 fn add(data: &mut V, field: &str, x: V) {
     data[field].as_array_mut().unwrap().push(x);
@@ -325,10 +328,11 @@ impl Service {
         if !self.focus_scope(&a, &r, p, c) || yes(&g["collectionPaused"]) || !peer(m, &r, now) {
             return Ok(false);
         }
-        let fast = URGENT.is_match(s(&m["text"]))
+        let body = json!(vision::content(m));
+        let fast = URGENT.is_match(s(&body))
             || items(&r["keywords"])
                 .iter()
-                .any(|k| normalize(&m["text"]).contains(&normalize(k)));
+                .any(|k| normalize(&body).contains(&normalize(k)));
         let end = r["until"]
             .as_i64()
             .unwrap_or(i64::MAX)
@@ -418,6 +422,7 @@ impl Service {
         all.sort_by(by_time);
         let mut bytes = 0;
         let mut fresh = vec![];
+        let mut image_count = 0;
         for id in ids {
             let Some(m) = all.iter().find(|m| m["messageId"] == id) else {
                 self.db.execute(
@@ -426,8 +431,13 @@ impl Service {
                 )?;
                 continue;
             };
-            let size = json!(excerpt(&m["text"], 1100)).to_string().len() + id.len() + 90;
-            if !fresh.is_empty() && bytes + size > 11000 {
+            let size = json!(excerpt(&json!(vision::content(m)), 1100))
+                .to_string()
+                .len()
+                + id.len()
+                + 90;
+            image_count += vision::count(m);
+            if !fresh.is_empty() && (bytes + size > 11000 || image_count > vision::MAX_IMAGES) {
                 break;
             }
             bytes += size;
@@ -443,9 +453,13 @@ impl Service {
             let from = senders
                 .entry(s(&m["sender"]["id"]).to_owned())
                 .or_insert(next);
-            json!({"id":m["messageId"],"from":from,"at":m["createTimeMs"],"text":excerpt(&m["text"],len)})
+            json!({"id":m["messageId"],"from":from,"at":m["createTimeMs"],"text":excerpt(&json!(vision::content(m)),len)})
         };
         let mut data = json!({"instruction":r["instruction"],"role":r["role"],"at":self.now(),"incoming":fresh.iter().map(|m|line(m,1100)).collect::<Vec<_>>(),"prior":[],"feedback":[],"memories":[],"context":[]});
+        let images = vision::sources(&fresh);
+        if !items(&images).is_empty() {
+            data["imageSources"] = images;
+        }
         let prior=self.focus_rows("SELECT data FROM focus_items WHERE account=? AND chat=? AND json_extract(data,'$.ruleId')=? ORDER BY json_extract(data,'$.tracking') DESC,at DESC LIMIT 18",[a,c,s(&r["ruleId"])])?;
         for x in prior
             .iter()
@@ -748,12 +762,13 @@ impl Service {
                 && !yes(&m["deleted"])
                 && !yes(&m["baseline"])
                 && !yes(&m["bodyDeleted"])
-                && !s(&m["text"]).is_empty()
+                && vision::reply_input(m)
         });
         messages.sort_by(by_time);
         let owner = self.binding()?;
         for m in &mut messages {
-            let text = inbox::display_mentions(s(&m["text"]), m, s(&owner["userOpenId"]), &names);
+            let text =
+                inbox::display_mentions(vision::content(m), m, s(&owner["userOpenId"]), &names);
             *m = json!({"messageId":m["messageId"],"createTimeMs":m["createTimeMs"],"sender":names.get(s(&m["sender"]["id"])).map(String::as_str).unwrap_or("群成员"),"text":text.chars().take(2400).collect::<String>(),"truncated":text.chars().count()>2400});
         }
         Ok(json!({"item":x,"messages":messages}))

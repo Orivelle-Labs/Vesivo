@@ -328,7 +328,7 @@ impl Service {
                             && !yes(&msg["baseline"])
                             && !yes(&msg["bodyDeleted"])
                             && !yes(&msg["deleted"])
-                            && !s(&msg["text"]).is_empty(),
+                            && vision::reply_input(&msg),
                         "无法核实原消息。",
                     )?;
                     check(
@@ -341,10 +341,10 @@ impl Service {
                     )?;
                     self.agent_tx(|| {
                         let mut t=self.new_task(&json!({"chatId":chat,"businessKey":format!("focus-reply:{}",self.id()),"title":"主动回复关注事项","instruction":"由本人主动要求起草，仅供逐条确认。","completionCriteria":"本人决定是否发送。","source":{"type":"message","messageIds":&sources[sources.len().saturating_sub(8)..]}}))?;
-                        t["focusDraft"] = json!({"itemId":id,"ruleId":self.focus_rule(&a,chat)?["ruleId"],"at":x["at"],"target":target,"body":text_hash(&msg["text"])});
+                        t["focusDraft"] = json!({"itemId":id,"ruleId":self.focus_rule(&a,chat)?["ruleId"],"at":x["at"],"target":target,"body":vision::content_hash(&msg)});
                         extend(
                             &mut t,
-                            json!({"incoming":head(s(&msg["text"]),600),"trigger":"owner"}),
+                            json!({"incoming":head(vision::content(&msg),600),"trigger":"owner"}),
                         );
                         self.save_task(&t)
                     })?;
@@ -371,12 +371,20 @@ impl Service {
             job = self.agent_tx(|| {
                 let mut j=self.new_task(&json!({"chatId":chat,"businessKey":format!("focus-analysis:{}",self.id()),"title":"群动态分析","instruction":"","completionCriteria":"","source":{"type":"message","messageIds":[]}}))?;
                 j["focusAnalysis"] = rule["ruleId"].clone();
+                let images=vision::sources(items(&batch["fresh"]));
+                if !items(&images).is_empty(){
+                    j["contextMessageIds"]=V::Array(items(&batch["fresh"]).iter().map(|m|m["messageId"].clone()).collect());
+                    j["imageSources"]=images;
+                }
                 j["status"] = json!("running");
                 self.save_task(&j)?;
                 Ok(j)
             })?;
             let p = self.agent_base(&job, None, false)?;
-            let msg = self.infer(&job, &p, &batch["messages"], Some("memory_search"))?;
+            let images = self.model_images(&job, &p)?;
+            self.focus_check(rule)?;
+            let msg =
+                self.infer_parts(&job, &p, &batch["messages"], Some("memory_search"), &images)?;
             self.agent_base(&job, Some(&p), false)?;
             let result = self.focus_finish(batch, &msg)?;
             for item in items(&result["updates"]) {

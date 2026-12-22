@@ -1,5 +1,6 @@
 use super::*;
 use std::time::{Duration, Instant};
+mod images;
 
 struct Window<'a> {
     grant: V,
@@ -47,6 +48,9 @@ impl Window<'_> {
         })
     }
     fn charge(&mut self, service: &mut Service) -> Result<()> {
+        self.charge_request(service, "running")
+    }
+    fn charge_request(&mut self, service: &mut Service, status: &str) -> Result<()> {
         self.allowed(service)?;
         if self.requests >= n(&self.grant["maxRequestsPerWindow"])
             || self.received >= n(&self.grant["maxMessagesPerWindow"])
@@ -59,8 +63,8 @@ impl Window<'_> {
                 params![self.grant_id(), self.chat],
             )? != 1
                 || service.db.execute(
-                    "UPDATE runs SET requests=requests+1 WHERE run_id=? AND status='running'",
-                    [&self.id],
+                    "UPDATE runs SET requests=requests+1 WHERE run_id=? AND status=? AND requests=?",
+                    params![self.id,status,self.requests],
                 )? != 1
             {
                 return Err(safe_error("storage"));
@@ -151,7 +155,7 @@ impl Window<'_> {
         if display::missing_details(m) {
             return fail("unsupported", "飞书未返回可展示的消息内容。");
         }
-        for field in ["richText", "mentionRefs"] {
+        for field in ["richText", "mentionRefs", "imageKeys"] {
             if let Some(value) = m.get(field) {
                 old[field] = value.clone();
             }

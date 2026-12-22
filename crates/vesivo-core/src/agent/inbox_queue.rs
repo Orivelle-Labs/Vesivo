@@ -25,10 +25,12 @@ pub(super) fn hold_for_owner(t: &mut V, kind: &str, reason: &str, at: i64) {
 // Preserve independent approvals. A short, uninterrupted burst of private
 // messages or follow-ups within an explicit thread can still share a draft.
 fn same_turn(t: &V, m: &V, previous: &V, group: bool) -> bool {
-    if !t["ownerReview"].is_null()
+    let illustrated =
+        vision::visual(m) || vision::visual(previous) || !items(&t["imageSources"]).is_empty();
+    if !(t["ownerReview"].is_null() || illustrated && t["ownerReview"] == "skip")
         || t["pauseSource"] == "reply_declined"
         || !t["ownerNote"].is_null()
-        || !t["question"].is_null()
+        || !t["question"].is_null() && !illustrated
         || previous.is_null()
         || previous["sender"]["id"] != m["sender"]["id"]
     {
@@ -46,6 +48,22 @@ fn same_turn(t: &V, m: &V, previous: &V, group: bool) -> bool {
             .all(|&k| s(&m[k]).is_empty() && s(&previous[k]).is_empty());
     let elapsed = n(&m["createTimeMs"]) - n(&previous["createTimeMs"]);
     (linked && (0..=6 * HOUR).contains(&elapsed)) || (plain && (0..=120_000).contains(&elapsed))
+}
+
+// Only a still-pending explicit mention can receive unaddressed captions.
+// The image can come before the mention, in the post itself or after it.
+fn mentioned_picture_turn<'a>(messages: &'a [V], index: usize, owner: &V) -> Option<&'a [V]> {
+    let prior = vision::preceding_turn(messages, index);
+    if !mentioned(prior.first()?, owner) {
+        return None;
+    }
+    let start = index - prior.len();
+    let turn = &messages[start..=index];
+    let illustrated = turn.iter().any(vision::visual)
+        || vision::preceding_turn(messages, start)
+            .iter()
+            .any(|m| vision::visual(m) && items(&m["mentionOpenIds"]).is_empty());
+    illustrated.then_some(turn)
 }
 
 impl Service {
@@ -195,7 +213,7 @@ impl Service {
             let group = chat["chatType"] == "group";
             let watch = group && !self.focus_rule(&account, &id)?.is_null();
             let mut check_draft = true;
-            for m in &messages {
+            for (index, m) in messages.iter().enumerate() {
                 if !stable_id(&m["messageId"]) || m["chatId"] != id {
                     continue;
                 }
@@ -222,13 +240,31 @@ impl Service {
                         && (!yes(&p["draftOnly"]) || m["sender"]["type"] == "user")
                         && m["source"] == "peer"
                         && yes(&m["eligibleForReply"])
-                        && !s(&m["text"]).trim().is_empty()
-                        && m["msgType"] == "text";
+                        && vision::reply_input(m);
+                    if fresh
+                        && group
+                        && !addressed
+                        && !yes(&p["takenOver"])
+                        && includes_chat(s(&rule["scope"]), chat)
+                        && items(&m["mentionOpenIds"]).is_empty()
+                        && yes(&m["eligibleForReply"])
+                        && vision::reply_input(m)
+                        && let Some(turn) = mentioned_picture_turn(&messages, index, &owner)
+                    {
+                        task_id = self.extend_mentioned_turn(&p, turn)?;
+                        if task_id.is_some() {
+                            queued = true;
+                            disposition = "queued";
+                        }
+                    }
                     if fresh && watch && m["source"] == "peer" {
-                        if !mentioned(m, &owner) && self.focus_enqueue(chat, &p, m, g)? {
+                        if task_id.is_none()
+                            && !mentioned(m, &owner)
+                            && self.focus_enqueue(chat, &p, m, g)?
+                        {
                             focused = true;
                         }
-                        if check_draft && m["msgType"] == "text" && m["sender"]["type"] == "user" {
+                        if check_draft && vision::reply_input(m) && m["sender"]["type"] == "user" {
                             self.update_focus_drafts(
                                 &account,
                                 &id,
@@ -292,6 +328,49 @@ impl Service {
         }
         Ok(queued)
     }
+    // A caption or screenshot can complete a pending @mention. Keep the
+    // addressed message as the sole reply target. Never start a new group
+    // reply here, or reopen a closed, declined or owner-edited draft.
+    fn extend_mentioned_turn(&self, p: &V, turn: &[V]) -> Result<Option<String>> {
+        let account = s(&p["accountKey"]);
+        let chat = s(&p["chatId"]);
+        let anchor = &turn[0]["messageId"];
+        let Some(mut task) = self
+            .agent_tasks(account, Some(chat))?
+            .into_iter()
+            .rev()
+            .find(|t| {
+                is_inbox(t)
+                    && !yes(&t["bodyDeleted"])
+                    && t["ownerNote"].is_null()
+                    && (t["ownerReview"].is_null() || t["ownerReview"] == "skip")
+                    && (t["status"] == "queued" || t["status"] == "waiting_owner")
+                    && latest(t) == anchor
+            })
+        else {
+            return Ok(None);
+        };
+        if task["imageFollowUps"].is_null() {
+            task["imageFollowUps"] = json!([]);
+        }
+        for m in &turn[1..] {
+            if !has(&task["imageFollowUps"], &m["messageId"]) {
+                push(&mut task["imageFollowUps"], m["messageId"].clone())?;
+            }
+        }
+        inc(&mut task, "informationVersion", 1);
+        inc(&mut task, "messageGeneration", 1);
+        remove(&mut task, &["imageSources", "question", "ownerReview"]);
+        extend(
+            &mut task,
+            json!({"pendingCalls":[],"documentEvidence":{},"reason":null,"status":"queued","updatedAtMs":self.now()}),
+        );
+        let id = s(&task["taskId"]);
+        self.save_task(&task)?;
+        self.save_context(id, &json!([]))?;
+        self.invalidate(account, chat, Some(id))?;
+        Ok(Some(id.to_owned()))
+    }
     fn queue_incoming(
         &self,
         p: &V,
@@ -349,15 +428,22 @@ impl Service {
         }
         remove(
             &mut t,
-            &["ownerNote", "question", "autoRuleId", "renewedAtMs"],
+            &[
+                "ownerNote",
+                "question",
+                "autoRuleId",
+                "renewedAtMs",
+                "ownerReview",
+            ],
         );
         if is_inbox(&t) && rule["delivery"] == "auto" && n(&m["createTimeMs"]) > n(&rule["afterMs"])
         {
             t["autoRuleId"] = rule["id"].clone();
         }
+        remove(&mut t, &["imageSources"]);
         extend(
             &mut t,
-            json!({"trigger":"message","pendingCalls":[],"documentEvidence":{},"incoming":head(s(&m["text"]),600),"lastMessageMs":m["createTimeMs"],"updatedAtMs":self.now()}),
+            json!({"trigger":"message","pendingCalls":[],"documentEvidence":{},"incoming":head(vision::content(m),600),"lastMessageMs":m["createTimeMs"],"updatedAtMs":self.now()}),
         );
         if yes(&p["takenOver"]) {
             hold_for_owner(

@@ -1,7 +1,7 @@
 use super::*;
 
 impl Service {
-    pub(super) fn agent_base(&self, t: &V, expected: Option<&V>, allow_waiting: bool) -> Result<V> {
+    pub(crate) fn agent_base(&self, t: &V, expected: Option<&V>, allow_waiting: bool) -> Result<V> {
         check(
             !self.cancelled() && self.agent.deadline.is_none_or(|d| self.now() < d),
             "process",
@@ -46,7 +46,7 @@ impl Service {
                     && !yes(&m["bodyDeleted"])
                     && !yes(&m["baseline"])
                     && m["source"] == "peer"
-                    && text_hash(&m["text"]) == d["body"],
+                    && vision::content_hash(&m) == d["body"],
                 "关注动态或原文已变化，请重新核对。",
             )?;
         }
@@ -288,7 +288,7 @@ impl Service {
                     && parent == latest(t)
                     && let Some(m) = target
                     && m["sender"]["type"] == "user"
-                    && m["msgType"] == "text"
+                    && vision::reply_input(m)
                     && n(&m["createTimeMs"]) > n(&rule["afterMs"])
                     && n(&m["createTimeMs"]) + 6 * HOUR > self.now()
                     && contains(&self.connection["scopeGranted"], "im:message.send_as_user")
@@ -402,8 +402,9 @@ impl Service {
                         && !yes(&m["baseline"])
                         && !yes(&m["bodyDeleted"])
                         && !yes(&m["deleted"])
-                }) && let Some(body) = m["text"].as_str()
+                }) && !vision::content(m).is_empty()
                 {
+                    let body = vision::content(m);
                     a["incoming"] = json!(if body.encode_utf16().count() > 420 {
                         head(body, 420) + "…"
                     } else {

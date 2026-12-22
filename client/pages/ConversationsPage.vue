@@ -160,7 +160,11 @@ function openRow(key:string) {
   opened.value = chosen.value = key;
   nextTick(() => {
     if (!readingActivity.value || !scroller.value) return;
-    if (activeRow.value?.unread && !reviewing.value) scroller.value.scrollTop = scroller.value.scrollHeight;
+    // Opening a pending reply to the newest message should reveal it even
+    // after a resize or a history repair. Keep older review targets in view.
+    if (activeRow.value?.unread && (!reviewing.value || history.value.at(-1)?.messageId === target.value)) {
+      scroller.value.scrollTop = scroller.value.scrollHeight;
+    }
     void markRead();
   });
 }

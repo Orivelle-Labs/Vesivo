@@ -23,7 +23,16 @@ pub(crate) fn wire(r: &ModelRequest, model: &str, plan: bool) -> Value {
             } else {
                 m.role.as_str()
             };
-            input.push(json!({"role":role,"content":content}));
+            if role == "user" && !r.images.is_empty() {
+                let mut parts = vec![json!({"type":"input_text","text":content})];
+                for (index, image) in r.images.iter().enumerate() {
+                    parts.push(json!({"type":"input_text","text":format!("图片 {} · 消息 {}",index+1,image.message_id)}));
+                    parts.push(json!({"type":"input_image","image_url":format!("data:image/jpeg;base64,{}",image.jpeg),"detail":"auto"}));
+                }
+                input.push(json!({"role":role,"content":parts}));
+            } else {
+                input.push(json!({"role":role,"content":content}));
+            }
         }
         for c in &m.tool_calls {
             let mut item = json!({"type":"function_call","name":c.name,"arguments":c.arguments.to_string(),"call_id":c.id});
@@ -261,6 +270,7 @@ mod tests {
         let mut result = msg("tool", "result");
         result.tool_call_id = Some("call_1".into());
         ModelRequest {
+            images: vec![],
             call_id: "test".into(),
             task_id: "task".into(),
             policy_id: "policy".into(),
@@ -278,6 +288,55 @@ mod tests {
             max_output_tokens: 500,
             timeout_ms: 5000,
         }
+    }
+    #[test]
+    fn vision_sends_only_inline_jpegs_bound_to_the_user_turn_for_api_and_chatgpt() {
+        use crate::agent_model::ModelImage;
+        use base64::{Engine, engine::general_purpose::STANDARD};
+        let mut r = request();
+        let mut data = vec![0xff, 0xd8, 0xff];
+        data.extend([1; 120_000]);
+        data.extend([0xff, 0xd9]);
+        let valid = STANDARD.encode(&data);
+        for id in ["om_one", "om_two"] {
+            r.images.push(ModelImage {
+                message_id: id.into(),
+                jpeg: valid.clone(),
+            });
+        }
+        r.validate().unwrap();
+        for plan in [false, true] {
+            let out = wire(&r, "model", plan);
+            assert_eq!(out["input"][0]["content"], "rules");
+            let parts = &out["input"][1]["content"];
+            assert_eq!(parts[0], json!({"type":"input_text","text":"question"}));
+            assert_eq!(parts[1]["text"], "图片 1 · 消息 om_one");
+            assert_eq!(parts[3]["text"], "图片 2 · 消息 om_two");
+            for i in [2, 4] {
+                assert_eq!(parts[i]["type"], "input_image");
+                assert_eq!(
+                    parts[i]["image_url"],
+                    format!("data:image/jpeg;base64,{valid}")
+                );
+            }
+            assert_eq!(out["input"][3]["output"], "result");
+            assert_eq!(out["store"], false);
+        }
+        for bad in [
+            "https://example.invalid/image",
+            "file:///invalid",
+            "data:image/jpeg;base64,xxx",
+            "/9j/%%%",
+        ] {
+            r.images[0].jpeg = bad.into();
+            assert!(r.validate().is_err());
+        }
+        r.images[0].jpeg = valid;
+        r.messages.push(r.messages[1].clone());
+        assert!(r.validate().is_err());
+        r.messages.pop();
+        r.images.resize(5, r.images[0].clone());
+        assert!(r.validate().is_err());
     }
     #[test]
     fn plan_and_api_round_trip_tools_usage_and_history_without_service_state() {

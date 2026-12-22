@@ -17,6 +17,7 @@ mod learning;
 mod request;
 mod service;
 mod storage;
+pub mod vision;
 pub use inbox::reconcile_account_set;
 pub use learning::conversation::{
     SUMMARY_PROMPT, matches_summary_prompt, retired_summary_policy, valid_summary_filter,

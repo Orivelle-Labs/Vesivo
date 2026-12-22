@@ -327,6 +327,7 @@ try {
     if (showRichMessages && request.method==='data.messages' && reply.ok && request.params.chatId==='oc_fixture') {
       const first = reply.data.messages[0];
       reply.data.messages.push(
+        {...first,messageId:'om_picture',msgType:'image',text:undefined,richText:undefined},
         {...first,messageId:'om_card',msgType:'interactive',text:undefined,
           richText:'<b>项目通知</b>\n@小宋 @我 **周五** 前确认\n【查看】',mentionedMe:true},
         {...first,messageId:'om_post',msgType:'post',text:undefined,richText:'<b>阶段<i>进展</i></b> 正常'},
@@ -561,6 +562,7 @@ try {
   assert.equal(await chat('林悦').locator('.unread-badge').innerText(),'1');
   assert.equal(commands.includes('chats.markRead'),false,'automatic preview must not consume unread messages');
   const bubbles=page.locator('.history .bubble');
+  await bubbles.filter({hasText:'[图片]'}).waitFor();
   const card=bubbles.filter({hasText:'项目通知'});
   assert.equal(await card.innerText(),'项目通知\n@小宋 @我 周五 前确认\n【查看】');
   assert.deepEqual(await card.locator('.at').allTextContents(),['@小宋','@我']);
@@ -585,7 +587,20 @@ try {
   assert.equal(await chat('林悦').locator('.unread-badge').innerText(),'99+');
   assert.ok(await page.locator('.vc-list>.tabs').evaluate(el=>el.scrollWidth<=el.clientWidth+1));
   await page.screenshot({path:join(work,'unread-compact.png')});
+  const visualReview=structuredClone(nativeView(service.snapshot()));
+  const replyTask=visualReview.agent.approvals.find(a=>a.status==='pending' && a.toolName==='messages_reply').taskId;
+  visualReview.agent.tasks.find(t=>t.taskId===replyTask).imageSources=['om_picture'];
+  await page.evaluate(s=>globalThis.pushState(s),visualReview);
+  await page.getByText(/起草参考 1 张图片/).waitFor();
+  await page.screenshot({path:join(work,'picture-draft.png'),animations:'disabled'});
+  await click('审阅回复');
+  await dialog.getByText('已向模型提供 1 张图片，仅发送下方文字。').waitFor();
+  await screenshot('picture-confirm');
+  await click('稍后决定');
+  await dialog.waitFor({state:'hidden'});
+  assert.equal(sends.length,0);
   await page.evaluate(s=>globalThis.pushState(s),nativeView(service.snapshot()));
+  assert.equal(await page.getByText(/起草参考 1 张图片/).count(),0);
   await page.setViewportSize({width:1248,height:900});
   const rowTop = await chat('林悦').evaluate(el=>el.offsetTop);
   await chat('林悦').click();

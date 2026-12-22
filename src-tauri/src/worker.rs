@@ -1127,7 +1127,7 @@ impl Worker {
         thread::spawn(move || {
             let mut reader = BufReader::new(output);
             loop {
-                let mut line = Vec::new();
+                let mut line = zeroize::Zeroizing::new(Vec::new());
                 let read = reader
                     .by_ref()
                     .take((MAX_LINE + 1) as u64)
@@ -1348,12 +1348,13 @@ impl Worker {
     fn claim_summary_if_manual(&self, r: &ModelRequest) -> bool {
         let snapshot = self.model_context.lock().unwrap_or_else(|e| e.into_inner());
         !Self::route_manual(&snapshot, r)
-            || self
-                .manual_summary
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .as_mut()
-                .is_some_and(|ticket| ticket.claim(&snapshot, r))
+            || r.images.is_empty()
+                && self
+                    .manual_summary
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .as_mut()
+                    .is_some_and(|ticket| ticket.claim(&snapshot, r))
     }
 
     fn update_credential_context(&self, snapshot: &Value) {
@@ -1469,17 +1470,18 @@ impl Worker {
             .unwrap_or_default()
             .as_millis() as u64;
         if Self::route_manual(&s, r) {
-            return self
-                .manual_summary
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .as_ref()
-                .is_some_and(|ticket| {
-                    ticket.can_run(&s, r)
-                        && ticket.claimed.as_ref().is_some_and(|(id, hash)| {
-                            id == &r.call_id && *hash == vesivo_core::digest(&json!(r))
-                        })
-                });
+            return r.images.is_empty()
+                && self
+                    .manual_summary
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .as_ref()
+                    .is_some_and(|ticket| {
+                        ticket.can_run(&s, r)
+                            && ticket.claimed.as_ref().is_some_and(|(id, hash)| {
+                                id == &r.call_id && *hash == vesivo_core::digest(&json!(r))
+                            })
+                    });
         }
         // A scheduled summary may run during a per-chat handoff. It has
         // exactly the read-only placeholder schema and no execution loop.
@@ -1513,6 +1515,14 @@ impl Worker {
                         && p["readBlocked"] != true
                         && (p["takenOver"] == false || learning)
                         && p["modelConsent"] == true
+                        && (r.images.is_empty()
+                            || explicit_grant(&s, &p["readGrantId"], &r.chat_id, now)
+                                && s["readGrants"].as_array().is_some_and(|gs| {
+                                    gs.iter().any(|g| {
+                                        g["grantId"] == p["readGrantId"]
+                                            && g["collectionPaused"] != true
+                                    })
+                                }))
                         && p["modelFingerprint"] == r.model_fingerprint
                         && (p["expiresAtMs"].as_u64().is_some_and(|x| x > now)
                             || continuous_draft_policy(&s, p, &r.chat_id))
@@ -1542,6 +1552,7 @@ impl Worker {
                                             &r.chat_id,
                                             now,
                                         )))
+                        && image_context_matches(t, r)
                         && current_focus_task(&s, t, r, now)
                 })
             })
@@ -1593,28 +1604,24 @@ impl Worker {
             let _ = stdin.write_all(&bytes);
         }
     }
-    fn begin_model(self: &Arc<Self>, value: Value) {
+    fn begin_model(self: &Arc<Self>, mut value: Value) {
         let id = value["request"]["callId"]
             .as_str()
             .unwrap_or("invalid")
             .to_owned();
-        let request =
-            serde_json::from_value::<ModelRequest>(value["request"].clone()).and_then(|r| {
-                if value.as_object().is_some_and(|v| v.len() == 2) {
-                    Ok(r)
-                } else {
-                    Err(serde::de::Error::custom("invalid model event"))
-                }
-            });
-        let request = match request {
-            Ok(r) => r,
-            Err(_) => {
-                self.model_reply(
-                    &id,
-                    Err(NativeError::new("validation", "内部模型请求格式无效。")),
-                );
-                return;
-            }
+        let Some(request) = value
+            .as_object_mut()
+            .filter(|event| {
+                event.len() == 2 && event.get("event").and_then(Value::as_str) == Some("model")
+            })
+            .and_then(|event| event.remove("request"))
+            .and_then(|request| serde_json::from_value::<ModelRequest>(request).ok())
+        else {
+            self.model_reply(
+                &id,
+                Err(NativeError::new("validation", "内部模型请求格式无效。")),
+            );
+            return;
         };
         if self.model_jobs.fetch_add(1, Ordering::SeqCst) >= 2 {
             self.model_jobs.fetch_sub(1, Ordering::SeqCst);
@@ -2425,6 +2432,52 @@ mod tests {
             model,
         });
         (dir, worker, reads)
+    }
+    #[test]
+    fn vision_request_must_match_the_live_task_turn_and_read_grant() {
+        let (dir, worker, reads) = credential_purpose_fixture();
+        let mut r = model_fixture_request();
+        let mut snapshot = model_fixture_snapshot(&r);
+        snapshot["agent"]["policies"][0]["readGrantId"] = json!("grant");
+        snapshot["readGrants"] = json!([{"grantId":"grant","chatIds":[r.chat_id],"scope":"global","automatic":true,
+            "maxWindowsPerChat":null,"expiresAtMs":null,"decision":"allowed","collectionPaused":false}]);
+        snapshot["agent"]["tasks"][0]["contextMessageIds"] = json!(["om_first", "om_second"]);
+        snapshot["agent"]["tasks"][0]["imageSources"] = json!(["om_first", "om_second"]);
+        let allowed = |s: &Value, req: &ModelRequest| {
+            *worker.model_context.lock().unwrap() = s.clone();
+            worker.model_allowed(req)
+        };
+        assert!(!allowed(&snapshot, &r));
+        for id in ["om_first", "om_second"] {
+            r.images.push(crate::agent_model::ModelImage {
+                message_id: id.into(),
+                jpeg: String::new(),
+            });
+        }
+        assert!(allowed(&snapshot, &r));
+        r.images.reverse();
+        assert!(!allowed(&snapshot, &r));
+        r.images.reverse();
+        for (path, replacement) in [
+            ("/readGrants/0/collectionPaused", json!(true)),
+            ("/readGrants/0/decision", json!("revoked")),
+            ("/readGrants/0/chatIds", json!(["oc_other"])),
+            ("/agent/tasks/0/learning", json!({"manual":true})),
+            ("/agent/tasks/0/contextMessageIds", json!(["om_first"])),
+            ("/agent/policies/0/takenOver", json!(true)),
+            ("/agent/policies/0/modelConsent", json!(false)),
+        ] {
+            let mut s = snapshot.clone();
+            if path.ends_with("learning") {
+                s["agent"]["tasks"][0]["learning"] = replacement;
+            } else {
+                *s.pointer_mut(path).unwrap() = replacement;
+            }
+            assert!(!allowed(&s, &r), "{path}");
+        }
+        assert_eq!(reads.load(Ordering::SeqCst), 0);
+        drop(worker);
+        fs::remove_dir_all(dir).unwrap();
     }
     #[test]
     fn codex_setup_purpose_survives_real_snapshot_audit_while_production_stops() {
@@ -3697,6 +3750,20 @@ createInterface({input:process.stdin}).on('line',line=>{const r=JSON.parse(line)
 
 // The focus rule is an additional constraint. A model plan cannot opt into a
 // different route or acquire the action set of a delegated conversation.
+fn image_context_matches(task: &Value, request: &ModelRequest) -> bool {
+    let sources = vesivo_core::items(&task["imageSources"]);
+    if sources.is_empty() {
+        return request.images.is_empty();
+    }
+    task["learning"].is_null()
+        && task["review"].is_null()
+        && task["bodyDeleted"] != true
+        && sources.len() <= vesivo_core::vision::MAX_IMAGES
+        && sources.len() == request.images.len()
+        && sources.iter().zip(&request.images).all(|(id, image)| {
+            id == &image.message_id && vesivo_core::items(&task["contextMessageIds"]).contains(id)
+        })
+}
 fn current_focus_task(s: &Value, t: &Value, r: &ModelRequest, now: u64) -> bool {
     let key = t["businessKey"].as_str().unwrap_or_default();
     let (rule, tool) = if key.starts_with("focus-analysis:") {

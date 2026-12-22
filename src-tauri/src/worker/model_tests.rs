@@ -41,6 +41,8 @@ impl Host for Mock {
     }
     fn emit(&self, value: Value) {
         self.worker.accept_snapshot_or_reply(value, &|outward| {
+            assert!(!outward.to_string().contains("img_private_fixture"));
+            assert!(!outward.to_string().contains("fixture_jpeg"));
             assert!(outward.pointer("/agent/learning/manualRequest").is_none());
             assert!(outward.pointer("/agent/learning/manualPlan").is_none());
             assert!(
@@ -59,6 +61,38 @@ impl Host for Mock {
             let request: ModelRequest = serde_json::from_value(decoded["request"].clone()).unwrap();
             request.validate().unwrap();
             let context = self.worker.model_context.lock().unwrap().clone();
+            if !request.images.is_empty() {
+                assert_eq!(
+                    self.worker.model_purpose(&request),
+                    Some(crate::protocol::ModelPurpose::Reply)
+                );
+                assert!(self.worker.model_allowed(&request));
+                assert!(self.worker.claim_summary_if_manual(&request));
+                assert_eq!(request.images.len(), 1);
+                assert_eq!(request.images[0].message_id, "om_photo");
+                assert!(!context.to_string().contains(&request.images[0].jpeg));
+                let body = crate::responses::wire(&request, "fixture", false);
+                let parts = &body["input"][1]["content"];
+                assert_eq!(parts[2]["type"], "input_image");
+                assert_eq!(
+                    parts[2]["image_url"],
+                    format!("data:image/jpeg;base64,{}", request.images[0].jpeg)
+                );
+                assert!(!body.to_string().contains("img_private_fixture"));
+                let d: Value = serde_json::from_str(parts[0]["text"].as_str().unwrap()).unwrap();
+                assert_eq!(d["messages"][0]["text"], "看一下这张图");
+                assert_eq!(d["messages"][1]["text"], "[图片]");
+                assert_eq!(d["messages"][2]["text"], "几点开始？");
+                let mut missing = request.clone();
+                missing.images.clear();
+                assert!(!self.worker.model_allowed(&missing));
+                *self.observed.lock().unwrap() = Some((context, request));
+                return Ok(
+                    json!({"callId":arg["callId"],"modelFingerprint":arg["modelFingerprint"],"ok":true,
+                    "message":{"role":"assistant","content":"图上标注的是下午三点。"},
+                    "usage":{"promptTokens":19,"completionTokens":5,"totalTokens":24}}),
+                );
+            }
             assert_eq!(
                 self.worker.model_purpose(&request),
                 Some(crate::protocol::ModelPurpose::Learning)
@@ -127,6 +161,15 @@ impl Host for Mock {
             }
             "listMessages" => {
                 json!({"items":self.messages.lock().unwrap().clone(),"hasMore":false,"nextPageToken":null})
+            }
+            "messageImage" => {
+                use base64::Engine;
+                assert_eq!(
+                    arg["params"],
+                    json!({"messageId":"om_photo","imageKey":"img_private_fixture"})
+                );
+                let bytes = b"\xff\xd8\xff\xe0fixture_jpeg_synthetic_payload_only\xff\xd9";
+                json!({"messageId":"om_photo","jpeg":base64::engine::general_purpose::STANDARD.encode(bytes)})
             }
             "groupMuteStatus" => json!({}),
             "messageReadStatus" => json!({}),
@@ -230,7 +273,7 @@ impl Harness {
         );
         reply["data"].clone()
     }
-    fn prepare(&mut self, active: bool) -> Value {
+    fn prepare_inbox(&mut self, active: bool) -> Value {
         let fp = "f".repeat(64);
         self.send("runtime.startup", json!({}));
         self.send(
@@ -250,8 +293,12 @@ impl Harness {
             "reading.inbox",
             json!({"confirm":true,"drafts":active,"modelFingerprint":active.then_some(&fp)}),
         );
-        let grant = &s["readGrants"][0]["grantId"];
         self.core.tick().unwrap();
+        s["readGrants"][0]["grantId"].clone()
+    }
+    fn prepare(&mut self, active: bool) -> Value {
+        let fp = "f".repeat(64);
+        let grant = self.prepare_inbox(active);
         self.send(
             "agent.learning",
             json!({"enabled":true,"scheduled":false,"hour":22,"weekDay":0,"modelFingerprint":fp}),
@@ -284,6 +331,39 @@ impl Harness {
         }
         params
     }
+}
+#[test]
+fn vision_real_core_snapshot_authorizes_only_the_bound_image_and_returns_a_review() {
+    let mut h = Harness::new();
+    let grant = h.prepare_inbox(true);
+    h.host.now.fetch_add(31000, Ordering::SeqCst);
+    let row = |id: &str, offset: i64| {
+        json!({"messageId":id,"chatId":CHAT,"msgType":"text",
+        "sender":{"type":"user","id":"ou_peer"},"createTimeMs":h.host.now()-offset})
+    };
+    let mut first = row("om_before", 300);
+    first["text"] = json!("看一下这张图");
+    let mut photo = row("om_photo", 200);
+    photo["msgType"] = json!("image");
+    photo["imageKeys"] = json!(["img_private_fixture"]);
+    let mut end = row("om_after", 100);
+    end["text"] = json!("几点开始？");
+    *h.host.messages.lock().unwrap() = vec![first, photo, end];
+    h.send("reading.run", json!({"grantId":grant,"chatId":CHAT}));
+    h.core.tick().unwrap();
+    let snapshot = h.core.snapshot().unwrap();
+    assert_eq!(
+        h.host.calls.load(Ordering::SeqCst),
+        1,
+        "{}",
+        snapshot["agent"]["tasks"]
+    );
+    let a = &snapshot["agent"]["approvals"][0];
+    assert_eq!(a["status"], "pending", "{a}");
+    assert_eq!(a["arguments"]["parentMessageId"], "om_after");
+    assert_eq!(a["arguments"]["text"], "图上标注的是下午三点。");
+    let prior = h.host.observed.lock().unwrap().take().unwrap().1;
+    assert!(!h.host.worker.model_allowed(&prior));
 }
 #[test]
 fn conversation_summary_binds_one_use_to_exact_selection_even_with_learning_off() {

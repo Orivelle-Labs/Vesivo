@@ -253,6 +253,25 @@ impl Host for Channel {
                 Ok(reply["value"].clone())
             }
             "model" => {
+                // Separate validated binary parts from the unchanged limit on
+                // transcript, tool schema and ordinary request metadata.
+                let images = arg.as_object_mut().and_then(|m| m.remove("images"));
+                if let Some(parts) = &images
+                    && !valid_images(parts)
+                {
+                    return Err(safe_error("protocol"));
+                }
+                if arg.to_string().len() > 65536 {
+                    return Err(safe_error("protocol"));
+                }
+                if let Some(parts) = images {
+                    arg["images"] = parts;
+                }
+                // Move the potentially multi-megabyte request into the
+                // envelope without serializing a second copy of every JPEG.
+                let mut packet = json!({"event":"model"});
+                packet["request"] = arg;
+                let arg = &packet["request"];
                 let id = s(&arg["callId"]);
                 let timeout = n(&arg["timeoutMs"]);
                 if self.cancelled() {
@@ -262,7 +281,6 @@ impl Host for Channel {
                     || !(1..=60000).contains(&timeout)
                     || !arg["messages"].is_array()
                     || !arg["tools"].is_array()
-                    || arg.to_string().len() > 65536
                 {
                     return Err(safe_error("protocol"));
                 }
@@ -272,7 +290,7 @@ impl Host for Channel {
                     id,
                     timeout as u64 + 1500,
                     false,
-                    &json!({"event":"model","request":arg}),
+                    &packet,
                 );
                 if result.is_err() {
                     send(&json!({"event":"model_cancel","callId":id}));
@@ -495,6 +513,9 @@ fn run() -> Result<()> {
         return Err(safe_error("unsupported"));
     }
     let mut service = Service::open(&host.root, host.clone())?;
+    // Only the worker holding the exclusive data directory lock may clean
+    // up a previous process's interrupted downloads.
+    adapter::cleanup_image_downloads(&host.root, &host.cli);
     let h = host.clone();
     thread::spawn(move || reader(h, tx));
     let mut next = Instant::now();
@@ -540,6 +561,19 @@ fn run() -> Result<()> {
     }
     Ok(())
 }
+fn valid_images(value: &V) -> bool {
+    use vesivo_core::vision;
+    value.as_array().is_some_and(|parts| {
+        (1..=vision::MAX_IMAGES).contains(&parts.len())
+            && parts.iter().all(|p| {
+                p.as_object().is_some_and(|m| m.len() == 2)
+                    && stable_id(&p["messageId"])
+                    && s(&p["messageId"]).starts_with("om_")
+                    && vision::jpeg(s(&p["jpeg"]))
+            })
+    })
+}
+
 fn main() {
     unsafe {
         libc::umask(0o077);

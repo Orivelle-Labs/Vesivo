@@ -34,7 +34,9 @@ const chatName = (id: string) => client.snapshot?.chats.find(chat => chat.chatId
 const fields = computed(() => approvalFields(props.approval, chatName, client.snapshot?.agent.policies.find(policy => policy.policyId === props.approval.policyId && policy.version === props.approval.policyVersion)?.documentSources));
 const current = computed(() => client.snapshot?.agent.approvals.find(a => a.approvalId === props.approval.approvalId));
 const canDecide = computed(() => current.value?.status === 'pending' && current.value.expiresAtMs > now.value && current.value.digest === props.approval.digest && current.value.policyVersion === props.approval.policyVersion);
-const source = computed(() => client.snapshot?.agent.tasks.find(task => task.taskId === props.approval.taskId)?.source);
+const task = computed(() => client.snapshot?.agent.tasks.find(task => task.taskId === props.approval.taskId));
+const source = computed(() => task.value?.source);
+const imageCount = computed(() => isReply.value ? task.value?.imageSources?.length ?? 0 : 0);
 watch([() => props.approval.approvalId, () => props.approval.digest, () => props.approval.policyVersion, () => props.approval.chatId], () => { open.value = false; reviewed.value = false; body.value = ''; });
 watch(() => client.snapshot?.connection.accountAlias, () => { open.value = false; reviewed.value = false; });
 const enabled = computed(() => client.canRunAgent && client.snapshot?.agent.enabled && !client.snapshot.runtime.paused && !client.snapshot.runtime.sleeping);
@@ -51,7 +53,7 @@ async function decide(decision: 'approve' | 'reject', direct = false) {
   <article v-if="inline && isReply" class="draft">
     <div class="editor-title">
       <button class="review-link" aria-label="审阅回复" title="审阅回复" @click="show"><strong><Icon name="spark"/>回复草稿</strong></button>
-      <small class="ellipsis">回复 {{ recipient || chatName(approval.chatId) }}</small>
+      <small class="ellipsis">回复 {{ recipient || chatName(approval.chatId) }}<template v-if="imageCount"> · 起草参考 {{ imageCount }} 张图片</template></small>
       <span class="spacer"></span>
       <button v-if="redraft" class="plain" :disabled="client.busy || !enabled || !canDecide" @click="emit('redraft')"><Icon name="refresh"/>重新起草</button>
     </div>
@@ -82,6 +84,7 @@ async function decide(decision: 'approve' | 'reject', direct = false) {
       <template v-for="field in fields" :key="field.label">
         <template v-if="field.label === '最终发送正文' && approval.incoming">
           <dt>对方消息</dt><dd class="vs-preserve-text"><MessageText :text="approval.incoming"/></dd>
+          <template v-if="imageCount"><dt>起草参考</dt><dd>已向模型提供 {{ imageCount }} 张图片，仅发送下方文字。</dd></template>
         </template>
         <dt>{{ field.label }}</dt>
         <dd v-if="isReply && field.label === '最终发送正文'">

@@ -236,7 +236,23 @@ impl Service {
         Ok(())
     }
     pub(super) fn infer(&self, t: &V, expected: &V, messages: &V, only: Option<&str>) -> Result<V> {
+        self.infer_parts(t, expected, messages, only, &[])
+    }
+    pub(super) fn infer_parts(
+        &self,
+        t: &V,
+        expected: &V,
+        messages: &V,
+        only: Option<&str>,
+        images: &[V],
+    ) -> Result<V> {
         let p = self.agent_base(t, Some(expected), false)?;
+        allow(
+            items(&t["imageSources"])
+                .iter()
+                .eq(images.iter().map(|part| &part["messageId"])),
+            "图片与当前消息不一致，请重新起草。",
+        )?;
         let tools = tools(only);
         allow(
             json!({"messages":messages,"tools":tools}).to_string().len() <= MODEL_BYTES,
@@ -278,10 +294,13 @@ impl Service {
         // retrieving any credentials or starting a provider invocation.
         self.changed()?;
         let remaining = self.agent.deadline.map(|d| d - self.now()).unwrap_or(60000);
-        let request = merged(
+        let mut request = merged(
             base.clone(),
             &json!({"messages":messages,"tools":tools,"maxOutputTokens":2048,"timeoutMs":remaining.min(60000)}),
         );
+        if !images.is_empty() {
+            request["images"] = V::Array(images.to_vec());
+        }
         let result = if remaining < 1000 || self.cancelled() {
             Err(safe_error("process"))
         } else {
@@ -361,6 +380,17 @@ impl Service {
                     safe_reason(kind)
                 }
             });
+            let reason = if !images.is_empty()
+                && (matches!(
+                    s(&diag["diagnosticCode"]),
+                    "model_http_400" | "model_http_413" | "model_http_415" | "model_http_422"
+                ) || kind == "unsupported" && diag.is_null())
+            {
+                "模型未接受图文请求，请检查所选模型是否支持图片及图片大小限制。本轮未发送回复。"
+                    .to_owned()
+            } else {
+                reason.to_owned()
+            };
             error = Some(Error::new(kind, reason));
         } else if !coherent {
             error = Some(Error::new("protocol", safe_reason("protocol")))

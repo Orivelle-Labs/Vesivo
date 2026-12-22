@@ -534,6 +534,9 @@ impl Service {
                 self.save_task(&t)
             })?;
         }
+        // Never serialize image bytes into the persisted transcript. A tool
+        // round reuses the current run's images, then drops them with the run.
+        let mut images = None;
         let mut tool_count = 0;
         for _ in 0..8 {
             if tool_count >= 16 {
@@ -555,7 +558,16 @@ impl Service {
             }
             let draft = (yes(&p["draftOnly"]) || !t["focusDraft"].is_null())
                 && t["source"]["type"] == "message";
-            let mut message = self.infer(&t, &p, &messages, draft.then_some("messages_reply"))?;
+            if images.is_none() {
+                images = Some(self.model_images(&t, &p)?);
+            }
+            let mut message = self.infer_parts(
+                &t,
+                &p,
+                &messages,
+                draft.then_some("messages_reply"),
+                images.as_deref().unwrap_or_default(),
+            )?;
             t = self.agent_task(id)?;
             self.agent_base(&t, Some(&p), false)?;
             check(
@@ -681,6 +693,8 @@ impl Service {
                     &[
                         "review",
                         "focusDraft",
+                        "imageSources",
+                        "imageFollowUps",
                         "incoming",
                         "ownerNote",
                         "question",
