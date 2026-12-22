@@ -21,6 +21,10 @@ export type IncomingTraffic = {
 };
 export interface ClientSnapshot {schemaVersion:2;revision:number;phase:3;autonomousEnabled:boolean;writesEnabled:boolean;runtime:{inbox?:{nextPageToken?:string;lastReadMs:number|null;lastDiscoveryMs:number|null;error:string|null;recentIds:string[]};status:string;paused:boolean;sleeping:boolean;activeReads:number;engine:"rust";cliVersion:string;externalProfile:ExternalProfileStatus};connection:Connection;chats:Chat[];readGrants:ReadGrant[];preferences:Preferences;data:{traffic?:IncomingTraffic;messageCount:number;bodyCount:number;operationCount:number;unknownCount:number;taskCount:number;workCount?:number;memoryCount:number;proposalCount?:number;memoryVersion?:string;proposalVersion?:string};model:ModelConfig|null;agent:AgentSnapshot}
 export interface MessageView {senderName?:string;mentionedMe?:boolean;deleted?:boolean;messageId:string;chatId:string;createTimeMs:number;msgType:string;text?:string;richText?:string;canRestore?:boolean;baseline:boolean;source:string;eligibleForReply:boolean;bodyDeleted?:boolean}
+export type SummaryFilter = {mode:'topic';anchorId?:string} | {mode:'context';anchorId:string} | {mode:'range';fromMs:number;toMs:number};
+export interface SummaryRow {messageId:string;senderName:string;createTimeMs:number;text:string;hash:string;bytes:number}
+export interface SummaryPreview {chatId:string;grantId:string;scope:string;modelFingerprint:string;messages:SummaryRow[];total:number;maxBytes:number}
+export interface SummarySelection {id:string;chatId:string;grantId:string;scope:string;category:'experience'|'knowledge';samples:{id:string;hash:string}[]}
 export interface WikiDocumentResolution {documentId:string;sourceUrl:string;sourceType:'wiki';nodeToken:string;title:string}
 export interface MethodMap {
   'update.check': Record<string,never>;
@@ -50,7 +54,7 @@ export interface MethodMap {
   'reading.run': {grantId:string;chatId:string;restoreMessageId?:string};
   'runtime.pause': {paused:boolean};
   'preferences.save': Preferences;
-  'data.messages': {chatId:string;offset?:number;limit?:number};
+  'data.messages': {chatId:string;offset?:number;limit?:number} | {chatId:string;summary:SummaryFilter};
   'data.operations': {offset?:number;limit?:number};
   'data.deleteBodies': Record<string,never>;
   'data.clearConfiguration': {confirm:'CLEAR_LOCAL_CONFIGURATION'};
@@ -69,7 +73,7 @@ export interface MethodMap {
   'agent.focusAction': {itemId:string;version:number;action:FocusAction};
   'agent.focusList': {day:string;offset:number;chatId?:string};
   'agent.focusSource': {itemId:string;day:string};
-  'agent.learnNow': {modelFingerprint:string;confirmation?:string};
+  'agent.learnNow': {modelFingerprint:string;confirmation?:string;selection?:never} | {modelFingerprint:string;selection:SummarySelection;confirmation?:never};
   'agent.learning': {enabled:boolean;scheduled?:boolean;hour:number;weekDay:number;modelFingerprint:string|null};
   'memory.manage': {memoryId:string;action:'confirm'|'dismiss'|'enable'|'disable'|'global'|'chat';text?:string;category?:MemoryCategory;scope?:'chat'|'global';allowedChatIds?:string[]};
   'agent.configure': {enabled:boolean};
@@ -88,7 +92,7 @@ export interface MethodMap {
   'tasks.inbox': {taskId:string;version:number;action:'answer'|'redraft'|'dismiss'|'takeover'|'save';note:string};
   'tasks.work': {offset?:number;limit?:number};
   'tasks.list': {offset?:number;limit?:number};
-  'memory.list': {offset?:number;limit?:number;section?:'proposals'|'samples'} | {section:'source';memoryId:string};
+  'memory.list': {offset?:number;limit?:number;section?:'proposals'|'samples'} | {section:'source'|'proposal';memoryId:string};
   'approvals.decide': {approvalId:string;decision:'approve'|'reject';replyText?:string;review?:boolean};
   'memory.save': {memoryId?:string;scope?:'chat'|'global';chatId:string;text:string;category:MemoryCategory;expiresAtMs:number|null;allowedChatIds:string[]};
   'memory.delete': {memoryId:string};

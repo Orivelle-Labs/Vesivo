@@ -4,7 +4,7 @@ import type { Chat, ClientSnapshot } from '../shared/ipc';
 /** Only stored rows have independent versions. Quotes and learning samples
  * still depend on the current permissions, messages and learning context. */
 export function memoryListVersion(snapshot: ClientSnapshot | null, section?: string) {
-  if (section === 'proposals') return snapshot?.data.proposalVersion;
+  if (section === 'proposals' || section === 'proposal') return snapshot?.data.proposalVersion;
   if (!section) return snapshot?.data.memoryVersion;
 }
 

@@ -3,7 +3,7 @@ use super::*;
 // The model budget includes the system prompt, tools and JSON encoding of
 // the user message. Reserve space for them and for existing memory hints.
 pub const LEARNING_BATCH_LIMIT: usize = 50;
-const SAMPLE_BYTES: usize = 18_500;
+pub(super) const SAMPLE_BYTES: usize = 18_500;
 
 pub(super) fn batches(rows: &[V]) -> Vec<&[V]> {
     let sizes: Vec<_> = rows

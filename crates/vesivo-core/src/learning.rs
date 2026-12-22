@@ -5,6 +5,7 @@ use chrono::{DateTime, Datelike, Local, NaiveDateTime, TimeDelta, TimeZone};
 use std::collections::{HashMap, HashSet};
 
 mod batches;
+pub(crate) mod conversation;
 mod dedup;
 pub use batches::LEARNING_BATCH_LIMIT;
 pub use batches::plan_binding;
@@ -345,24 +346,37 @@ impl Service {
         )
     }
     pub(crate) fn learning_propose(&self, arg: &V) -> Result<bool> {
+        Ok(self.learning_proposal(arg)?.is_some())
+    }
+    fn learning_proposal(&self, arg: &V) -> Result<Option<String>> {
         let a = s(&arg["accountKey"]);
         let c = s(&arg["chatId"]);
         let category = s(&arg["category"]);
         let value = s(&arg["text"]).trim();
         let refs = &arg["source"]["messageIds"];
         if value.is_empty() || !valid_category(category) || !refs.is_array() {
-            return Ok(false);
+            return Ok(None);
         }
         if self.db.exists("SELECT 1 FROM agent_memory_tombstones WHERE account_key=? AND content_digest=?",params![a,digest(&json!({"chatId":c,"text":value}))])?||
-           self.db.exists("SELECT 1 FROM agent_memory_source_tombstones WHERE account_key=? AND chat_id=? AND message_id IN (SELECT value FROM json_each(?))",params![a,c,refs.to_string()])?{return Ok(false)}
+           self.db.exists("SELECT 1 FROM agent_memory_source_tombstones WHERE account_key=? AND chat_id=? AND message_id IN (SELECT value FROM json_each(?))",params![a,c,refs.to_string()])?{return Ok(None)}
         if dedup::saved_duplicate(self.memories(a)?, arg, self.now()) {
-            return Ok(false);
+            return Ok(None);
         }
         let mut note = self.proposals(a,Some(c))?.into_iter()
             .find(|m| dedup::pending_duplicate(m,arg))
             .unwrap_or_else(||json!({"memoryId":self.id(),"accountKey":a,"chatId":c,"category":category,"kind":memory_kind(category),"trust":"third_party","scope":"chat","pending":true,"text":value,"source":arg["source"],"allowedChatIds":[c],"createdAtMs":self.now(),"expiresAtMs":arg["expiresAtMs"]}));
+        // A selection is an exact citation. Never silently union it with
+        // another chat excerpt or reinterpret its sources as learning samples.
+        if (note["source"]["type"] == "conversation_summary"
+            || arg["source"]["type"] == "conversation_summary")
+            && (note["source"]["type"] != arg["source"]["type"]
+                || note["source"]["messageIds"] != *refs
+                || note["category"] != category)
+        {
+            return Ok(None);
+        }
         if yes(&note["disabled"]) {
-            return Ok(false);
+            return Ok(None);
         }
         let ids = distinct(&note["source"]["messageIds"], refs);
         note["conflict"] = json!(yes(&arg["conflict"]) || yes(&note["conflict"]));
@@ -370,7 +384,7 @@ impl Service {
         note["source"]["messageIds"] = json!(ids);
         note["updatedAtMs"] = json!(self.now());
         self.save_proposal(&note)?;
-        Ok(true)
+        Ok(Some(s(&note["memoryId"]).to_owned()))
     }
     pub(crate) fn learning_manage(&self, a: &str, p: &V) -> Result<()> {
         let action = s(&p["action"]);
@@ -506,6 +520,9 @@ impl Service {
             && items(&g["chatIds"]).iter().any(|x| x == c)
     }
     pub(crate) fn learning_manual_scope(&self, c: &str, info: &V) -> Result<V> {
+        if let Some(selection) = info.get("selection") {
+            return self.conversation_scope(c, info, selection);
+        }
         let a = self.active_key()?;
         let cfg = self.learning_config(&a)?;
         if !self.verified_connection()

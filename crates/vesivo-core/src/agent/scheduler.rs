@@ -213,8 +213,17 @@ impl Service {
         }
         if let Some(t) = all
             .iter()
+            .rev()
+            .find(|t| t["learning"]["selection"].is_object() && !yes(&t["bodyDeleted"]))
+        {
+            learning["conversation"] = json!({"id":t["learning"]["selection"]["id"], "chatId":t["chatId"],"status":t["status"],"reason":t["reason"],"memoryId":t["result"]["memoryId"]});
+        }
+        if let Some(t) = all
+            .iter()
             .filter(|t| {
-                !t["learning"].is_null() && t["learning"]["generation"] == learning["generation"]
+                !t["learning"].is_null()
+                    && t["learning"]["selection"].is_null()
+                    && t["learning"]["generation"] == learning["generation"]
             })
             .max_by_key(|t| n(&t["updatedAtMs"]))
             && t["status"] == "waiting_owner"

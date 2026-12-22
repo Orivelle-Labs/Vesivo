@@ -11,6 +11,10 @@ impl Service {
         let job = self.agent_tx(|| {
             let mut job=self.new_task(&json!({"chatId":next["chatId"],"businessKey":next["key"],"title":if manual{"手动总结"}else{"定期总结"},"instruction":"","completionCriteria":"","source":{"type":"message","messageIds":[]}}))?;
             job["learning"] = next["learning"].clone();
+            if let Some(selected) = next["learning"].get("selection") {
+                job["title"] = json!("会话总结");
+                job["source"]["messageIds"] = json!(items(&selected["samples"]).iter().map(|r|&r["id"]).collect::<Vec<_>>());
+            }
             self.save_task(&job)?;
             Ok(job)
         })?;
@@ -26,6 +30,19 @@ impl Service {
         Ok(self.agent_task(s(&id))?["status"] == "completed")
     }
     pub(super) fn summarize(&self, job: V, p: &V) -> Result<()> {
+        if let Some(selected) = job["learning"].get("selection") {
+            let data = self.conversation_payload(selected)?;
+            let messages = json!([{"role":"system","content":SUMMARY_PROMPT},{"role":"user","content":data.to_string()}]);
+            let reply = self.infer(&job, p, &messages, Some("memory_search"))?;
+            let current = self.agent_task(s(&job["taskId"]))?;
+            self.agent_base(&current, Some(p), false)?;
+            allow(
+                self.conversation_payload(selected)? == data,
+                "原文已变化，请重新选择。",
+            )?;
+            self.conversation_finish(&current, &reply)?;
+            return self.changed();
+        }
         let examples = self.learning_examples(&job, p)?;
         if yes(&job["learning"]["manual"]) {
             allow(

@@ -69,7 +69,19 @@ impl Host for Mock {
             assert!(!self.worker.claim_summary_if_manual(&tampered));
             let mut data: Value =
                 serde_json::from_str(request.messages[1].content.as_deref().unwrap()).unwrap();
-            if data.is_object() {
+            let selected = data.get("messages").is_some();
+            if selected {
+                assert_eq!(data["category"], "knowledge");
+                assert_eq!(data["messages"][0]["text"], "仅用于合成学习测试");
+                assert!(!data.to_string().contains(OWNER));
+                for key in ["messages", "category", "existing"] {
+                    let mut other = data.clone();
+                    other[key] = json!(["未勾选的另一条消息"]);
+                    tampered = request.clone();
+                    tampered.messages[1].content = Some(other.to_string());
+                    assert!(!self.worker.claim_summary_if_manual(&tampered));
+                }
+            } else if data.is_object() {
                 assert_eq!(data["existing"], json!(["回复简洁"]));
                 data["existing"] = json!(["非当前会话内容"]);
                 tampered = request.clone();
@@ -91,9 +103,14 @@ impl Host for Mock {
             assert!(!self.worker.model_allowed(&request));
             assert!(!self.worker.claim_summary_if_manual(&request));
             *self.observed.lock().unwrap() = Some((context, request));
+            let content = if selected {
+                json!({"rule":"仅用合成数据","conditions":"测试时","exceptions":"未说明","evidence":"发言说明"}).to_string()
+            } else {
+                json!({"notes":[]}).to_string()
+            };
             return Ok(
                 json!({"callId":arg["callId"],"modelFingerprint":arg["modelFingerprint"],"ok":true,
-                "message":{"role":"assistant","content":"{\"notes\":[]}"},"usage":{"promptTokens":19,"completionTokens":5,"totalTokens":24}}),
+                "message":{"role":"assistant","content":content},"usage":{"promptTokens":19,"completionTokens":5,"totalTokens":24}}),
             );
         }
         assert_eq!(kind, "cli");
@@ -266,6 +283,46 @@ impl Harness {
             params["confirmation"] = learning["confirmation"].clone();
         }
         params
+    }
+}
+#[test]
+fn conversation_summary_binds_one_use_to_exact_selection_even_with_learning_off() {
+    for active in [false, true] {
+        let mut h = Harness::new();
+        h.prepare(active);
+        h.send(
+            "agent.learning",
+            json!({"enabled":false,"hour":22,"weekDay":0,"modelFingerprint":null}),
+        );
+        let page = h.send(
+            "data.messages",
+            json!({"chatId":CHAT,"summary":{"mode":"topic"}}),
+        );
+        let m = &page["messages"][0];
+        let params = json!({"modelFingerprint":page["modelFingerprint"],"selection":{"id":"local-selection","chatId":CHAT,"scope":page["scope"],"grantId":page["grantId"],"category":"knowledge","samples":[{"id":m["messageId"],"hash":m["hash"]}]}});
+        let mut bad = params.clone();
+        bad["selection"]["extra"] = json!("unreviewed");
+        assert!(
+            ManualSummary::request(&h.req("agent.learnNow", bad), &h.core.snapshot().unwrap())
+                .is_none()
+        );
+        let receipt = h.send("agent.learnNow", params);
+        assert_eq!(receipt["agent"]["learning"]["running"], true);
+        h.core.tick().unwrap();
+        h.core.tick().unwrap();
+        assert_eq!(h.host.calls.load(Ordering::SeqCst), 1);
+        let view = h.core.snapshot().unwrap();
+        let cfg = &view["agent"]["learning"];
+        assert_eq!(cfg["enabled"], false);
+        assert_eq!(cfg["conversation"]["status"], "completed", "{cfg}");
+        assert_eq!(view["data"]["memoryCount"], 0);
+        assert_eq!(view["data"]["proposalCount"], 1);
+        let note = h.send(
+            "memory.list",
+            json!({"section":"proposal","memoryId":cfg["conversation"]["memoryId"]}),
+        );
+        assert_eq!(note["source"]["messageIds"], json!(["om_test"]));
+        assert_eq!(note["allowedChatIds"], json!([CHAT]));
     }
 }
 #[test]

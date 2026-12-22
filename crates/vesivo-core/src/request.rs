@@ -27,6 +27,7 @@ fn accepts_read_progress(method: &str, params: &V) -> bool {
         "preferences.save" | "chats.discover" | "chats.markRead" | "memory.save"
         | "tasks.capture" | "tasks.handled" | "tasks.inbox" | "tasks.create" | "tasks.update"
         | "agent.focusSave" | "agent.focusAction" => true,
+        "agent.learnNow" => params.get("selection").is_some(),
         "chats.update" => matches!(s(&params["decision"]), "denied" | "revoked"),
         "memory.manage" => matches!(s(&params["action"]), "confirm" | "dismiss" | "disable"),
         _ => protective_control(method, params),
@@ -190,6 +191,7 @@ impl Service {
                     let expected = n(&r["expectedRevision"]);
                     let current = self.revision()?;
                     let same_preview = m == "agent.learnNow"
+                        && p.get("selection").is_none()
                         && expected < current
                         && self
                             .agent

@@ -1,0 +1,383 @@
+//! A single click authorizes one fixed set of local texts. Selection evidence
+//! stores references and digests only. It never creates ongoing learning samples.
+use super::*;
+
+pub const SUMMARY_PROMPT: &str = include_str!("conversation.txt");
+
+fn exact(v: &V, fields: &[&str]) -> bool {
+    v.as_object()
+        .is_some_and(|o| o.len() == fields.len() && fields.iter().all(|k| o.contains_key(*k)))
+}
+fn hash(v: &V) -> bool {
+    s(v).len() == 64 && s(v).bytes().all(|b| b.is_ascii_hexdigit())
+}
+fn message_id(v: &V) -> bool {
+    stable_id(v) && s(v).starts_with("om_") && s(v).len() > 3
+}
+pub fn valid_summary_filter(filter: &V) -> bool {
+    match s(&filter["mode"]) {
+        "topic" => {
+            exact(filter, &["mode"])
+                || (exact(filter, &["mode", "anchorId"]) && message_id(&filter["anchorId"]))
+        }
+        "context" => exact(filter, &["mode", "anchorId"]) && message_id(&filter["anchorId"]),
+        "range" => {
+            exact(filter, &["mode", "fromMs", "toMs"])
+                && filter["fromMs"].as_i64().is_some_and(|start| {
+                    start > 0
+                        && start <= n(&filter["toMs"])
+                        && n(&filter["toMs"]) <= 9_007_199_254_740_991
+                })
+        }
+        _ => false,
+    }
+}
+pub fn valid_summary_selection(v: &V) -> bool {
+    let mut ids = HashSet::new();
+    exact(
+        v,
+        &["id", "chatId", "grantId", "scope", "category", "samples"],
+    ) && stable_id(&v["id"])
+        && stable_id(&v["chatId"])
+        && s(&v["chatId"]).starts_with("oc_")
+        && stable_id(&v["grantId"])
+        && hash(&v["scope"])
+        && matches!(s(&v["category"]), "knowledge" | "experience")
+        && (1..=LEARNING_BATCH_LIMIT).contains(&items(&v["samples"]).len())
+        && items(&v["samples"]).iter().all(|r| {
+            exact(r, &["id", "hash"])
+                && message_id(&r["id"])
+                && hash(&r["hash"])
+                && ids.insert(s(&r["id"]))
+        })
+}
+// The native supervisor checks the exact outgoing model payload independently
+// of the core's SQLite read. No background hints, extra messages or tool data.
+pub fn matches_summary_prompt(selection: &V, data: &V) -> bool {
+    let refs = items(&selection["samples"]);
+    exact(data, &["category", "messages"])
+        && data["category"] == selection["category"]
+        && refs.len() == items(&data["messages"]).len()
+        && !refs.is_empty()
+        && refs
+            .iter()
+            .zip(items(&data["messages"]))
+            .all(|(r, row)| exact(row, &["speaker", "time", "text"]) && r["hash"] == digest(row))
+}
+
+struct Scope {
+    stamp: String,
+    chat: V,
+    grant: V,
+    owner: String,
+}
+impl Scope {
+    fn eligible(&self, m: &V) -> bool {
+        usable(m, n(&self.grant["earliestReadSec"]).saturating_mul(1000))
+            && m["msgType"] == "text"
+            && nonempty_text(&m["text"], 16_000)
+            && message_id(&m["messageId"])
+            && m["chatId"] == self.chat["chatId"]
+            && n(&m["createTimeMs"]) > 0
+            && matches!(s(&m["source"]), "self_unattributed" | "agent_echo" | "peer")
+    }
+    fn projection(&self, m: &V) -> Option<V> {
+        if !self.eligible(m) {
+            return None;
+        }
+        let speaker = match s(&m["source"]) {
+            "self_unattributed" => "本人".to_owned(),
+            "agent_echo" => "代理代发".to_owned(),
+            "peer" if self.chat["chatType"] == "group" => format!(
+                "成员{}",
+                &digest(&json!([self.stamp, m["sender"]["id"]]))[..6]
+            ),
+            "peer" => "对方".to_owned(),
+            _ => return None,
+        };
+        let text = inbox::display_mentions(s(&m["text"]), m, &self.owner, &HashMap::new());
+        Some(json!({"speaker":speaker,"time":m["createTimeMs"],"text":text}))
+    }
+}
+fn time(m: &V) -> i64 {
+    n(&m["createTimeMs"])
+}
+fn select_rows(mut rows: Vec<V>, filter: &V) -> Result<(Vec<V>, usize)> {
+    rows.sort_by_key(|m| (time(m), n(&m["firstSeenMs"])));
+    let anchor = if let Some(id) = filter.get("anchorId") {
+        rows.iter()
+            .position(|m| m["messageId"] == *id)
+            .ok_or_else(|| Error::new("permission", "这条消息已不在可总结的本机文字范围内。"))?
+    } else {
+        rows.len().saturating_sub(1)
+    };
+    match s(&filter["mode"]) {
+        "range" => rows.retain(|m| (n(&filter["fromMs"])..=n(&filter["toMs"])).contains(&time(m))),
+        "context" => {
+            rows.truncate(anchor + 6);
+            rows.drain(..anchor.saturating_sub(5));
+        }
+        _ if !rows.is_empty() => {
+            // Prefer explicit Feishu topic/reply links. For unthreaded chats,
+            // offer the contiguous exchange around the anchor for review.
+            let mut links = HashSet::new();
+            for k in ["rootId", "threadId", "parentId", "messageId"] {
+                if !s(&rows[anchor][k]).is_empty() {
+                    links.insert(s(&rows[anchor][k]).to_owned());
+                }
+            }
+            let related = |m: &V| {
+                ["rootId", "threadId", "parentId", "messageId"]
+                    .iter()
+                    .any(|k| links.contains(s(&m[*k])))
+            };
+            if links.len() > 1 || rows.iter().filter(|m| related(m)).nth(1).is_some() {
+                rows.retain(related);
+            } else {
+                let (mut first, mut last) = (anchor, anchor);
+                while first > 0
+                    && time(&rows[first]) - time(&rows[first - 1]) <= 900_000
+                    && anchor - first < 14
+                {
+                    first -= 1
+                }
+                while last + 1 < rows.len()
+                    && time(&rows[last + 1]) - time(&rows[last]) <= 900_000
+                    && last - anchor < 14
+                {
+                    last += 1
+                }
+                rows.truncate(last + 1);
+                rows.drain(..first);
+            }
+        }
+        _ => {}
+    }
+    let total = rows.len();
+    let start = if let Some(id) = filter.get("anchorId") {
+        rows.iter()
+            .position(|m| m["messageId"] == *id)
+            .unwrap_or(0)
+            .saturating_sub(LEARNING_BATCH_LIMIT / 2)
+            .min(total.saturating_sub(LEARNING_BATCH_LIMIT))
+    } else {
+        total.saturating_sub(LEARNING_BATCH_LIMIT)
+    };
+    Ok((
+        rows.into_iter()
+            .skip(start)
+            .take(LEARNING_BATCH_LIMIT)
+            .collect(),
+        total,
+    ))
+}
+
+impl Service {
+    fn summary_access(&self, chat: &str) -> Result<Scope> {
+        let account = self.active_key()?;
+        if !self.verified_connection()
+            || self.paused
+            || self.maintenance
+            || self.sleeping
+            || self.stopping
+            || !model_ready(&self.model)
+            || account.is_empty()
+        {
+            return fail("permission", "请先核对本人连接、模型和运行状态。");
+        }
+        let c = self
+            .chats()?
+            .into_iter()
+            .find(|c| {
+                c["chatId"] == chat
+                    && chat_ok(c)
+                    && (c["expiresAtMs"].is_null() || n(&c["expiresAtMs"]) > self.now())
+            })
+            .ok_or_else(|| Error::new("permission", "请先恢复此会话的读取权限。"))?;
+        let p = self.policy(&account, chat)?;
+        let g = self
+            .grants()?
+            .into_iter()
+            .filter(|g| {
+                self.learning_grant(g, chat) && (p.is_null() || p["readGrantId"] == g["grantId"])
+            })
+            .max_by_key(|g| n(&g["approvedAtMs"]))
+            .ok_or_else(|| Error::new("permission", "未找到此会话的有效读取授权。"))?;
+        if !p.is_null()
+            && (!policy_ok(&p, s(&g["grantId"]))
+                || p["source"] != "owner_gui"
+                || p["chatRevision"] != c["permissionRevision"]
+                || !yes(&p["inherited"])
+                    && (agent::policy_deadline(&p) <= self.now()
+                        || p["modelFingerprint"] != self.model["fingerprint"]))
+        {
+            return fail("permission", "请先核对此会话的模型使用授权。");
+        }
+        let stamp = digest(&json!([
+            account,
+            self.connection["sessionId"],
+            self.epoch,
+            chat,
+            c["permissionRevision"],
+            g["grantId"],
+            g["revision"],
+            g["earliestReadSec"],
+            p["policyId"],
+            p["version"],
+            self.model["fingerprint"],
+            self.learning_config(&account)?["generation"]
+        ]));
+        Ok(Scope {
+            stamp,
+            chat: c,
+            grant: g,
+            owner: s(&self.binding()?["userOpenId"]).to_owned(),
+        })
+    }
+    pub(crate) fn conversation_preview(&self, chat: &str, filter: &V) -> Result<V> {
+        if !valid_summary_filter(filter) {
+            return fail("validation", "总结范围无效。");
+        }
+        let scope = self.summary_access(chat)?;
+        let rows = self
+            .list_messages(chat, None)?
+            .into_iter()
+            .filter(|m| scope.eligible(m))
+            .collect();
+        let (rows, total) = select_rows(rows, filter)?;
+        let names = if scope.chat["chatType"] == "group" {
+            self.contact_names()?
+        } else {
+            HashMap::new()
+        };
+        let mut messages = vec![];
+        for m in rows {
+            let Some(projected) = scope.projection(&m) else {
+                continue;
+            };
+            let name = if m["source"] == "peer" {
+                names
+                    .get(s(&m["sender"]["id"]))
+                    .map(String::as_str)
+                    .unwrap_or_else(|| {
+                        if scope.chat["chatType"] == "group" {
+                            s(&projected["speaker"])
+                        } else {
+                            s(&scope.chat["name"])
+                        }
+                    })
+            } else {
+                s(&projected["speaker"])
+            };
+            messages.push(json!({"messageId":m["messageId"],"senderName":name,"createTimeMs":time(&m),"text":projected["text"],"hash":digest(&projected),"bytes":json!(projected.to_string()).to_string().len()-1}));
+        }
+        Ok(
+            json!({"chatId":chat,"grantId":scope.grant["grantId"],"scope":scope.stamp,"modelFingerprint":self.model["fingerprint"],"messages":messages,"total":total,"maxBytes":batches::SAMPLE_BYTES}),
+        )
+    }
+    pub(crate) fn conversation_batch(&self, selection: &V) -> Result<V> {
+        if !valid_summary_selection(selection) {
+            return fail("validation", "请重新选择用于总结的文字消息。");
+        }
+        let account = self.active_key()?;
+        let chat = s(&selection["chatId"]);
+        let info = json!({"manual":true,"generation":self.learning_config(&account)?["generation"],"grantId":selection["grantId"],"modelFingerprint":self.model["fingerprint"],"samples":selection["samples"],"selection":selection});
+        self.conversation_scope(chat, &info, selection)?;
+        self.conversation_payload(selection)?;
+        Ok(json!({"chatId":chat,"binding":digest(selection),"learning":info}))
+    }
+    pub(super) fn conversation_scope(&self, chat: &str, info: &V, selection: &V) -> Result<V> {
+        let scope = self.summary_access(chat)?;
+        if !valid_summary_selection(selection)
+            || !yes(&info["manual"])
+            || selection["chatId"] != chat
+            || selection["scope"] != scope.stamp
+            || selection["grantId"] != scope.grant["grantId"]
+            || info["grantId"] != selection["grantId"]
+            || info["samples"] != selection["samples"]
+            || info["modelFingerprint"] != self.model["fingerprint"]
+            || info["generation"] != self.learning_config(&self.active_key()?)?["generation"]
+        {
+            return fail("conflict", "会话授权或模型已变化，请重新选择消息。");
+        }
+        Ok(json!({"binding":digest(selection)}))
+    }
+    pub(crate) fn conversation_payload(&self, selection: &V) -> Result<V> {
+        let chat = s(&selection["chatId"]);
+        let scope = self.summary_access(chat)?;
+        let ids: Vec<_> = items(&selection["samples"])
+            .iter()
+            .map(|r| &r["id"])
+            .collect();
+        let rows = self.list_messages(chat, Some(&json!(ids)))?;
+        let mut messages = vec![];
+        for r in items(&selection["samples"]) {
+            let row = rows
+                .iter()
+                .find(|m| m["messageId"] == r["id"])
+                .and_then(|m| scope.projection(m))
+                .ok_or_else(|| {
+                    Error::new("conflict", "原消息已撤回、清除或不可用，请重新选择。")
+                })?;
+            if digest(&row) != r["hash"] {
+                return fail("conflict", "原文已变化，请重新核对。");
+            }
+            messages.push(row)
+        }
+        if json!(json!(messages).to_string()).to_string().len() > batches::SAMPLE_BYTES + 3 {
+            return fail("validation", "所选文字超出单次总结上限，请减少消息。");
+        }
+        Ok(json!({"category":selection["category"],"messages":messages}))
+    }
+    pub(crate) fn conversation_finish(&self, job: &V, reply: &V) -> Result<()> {
+        let invalid = || Error::new("protocol", "模型未返回可核对的会话总结，请调整选择后重试。");
+        if reply["role"] != "assistant"
+            || !nonempty_text(&reply["content"], 5000)
+            || reply
+                .get("toolCalls")
+                .is_some_and(|v| !v.is_array() || !items(v).is_empty())
+        {
+            return Err(invalid());
+        }
+        let result = parse(s(&reply["content"])).map_err(|_| invalid())?;
+        let category = &job["learning"]["selection"]["category"];
+        let fields = if category == "experience" {
+            [
+                ("problem", "问题"),
+                ("cause", "原因"),
+                ("action", "做法"),
+                ("result", "结果"),
+            ]
+        } else {
+            [
+                ("rule", "规则"),
+                ("conditions", "适用条件"),
+                ("exceptions", "例外"),
+                ("evidence", "依据"),
+            ]
+        };
+        let mut lines = vec![];
+        if result != json!({}) {
+            if result.as_object().is_none_or(|o| o.len() != fields.len()) {
+                return Err(invalid());
+            }
+            for (key, label) in fields {
+                if !nonempty_text(&result[key], 2000) {
+                    return Err(invalid());
+                }
+                lines.push(format!("{label}　{}", s(&result[key]).trim()));
+            }
+        }
+        let text = lines.join("\n");
+        if text.len() > 2000 {
+            return Err(invalid());
+        }
+        self.atomic(||{
+            let id=if text.is_empty(){None}else{
+                self.learning_proposal(&json!({"accountKey":job["accountKey"],"chatId":job["chatId"],"category":category,"text":text,"source":{"type":"conversation_summary","taskId":job["taskId"],"messageIds":job["source"]["messageIds"]}}))?
+            };
+            let reason=if id.is_some(){V::Null}else if text.is_empty(){json!("所选消息中没有提炼出明确的案例或规则。")}else{json!("已有相似记忆，或这段来源已被忽略或删除。")};
+            self.save_task(&merged(job.clone(),&json!({"status":"completed","reason":reason,"updatedAtMs":self.now(),"result":{"memoryId":id}})))
+        })
+    }
+}

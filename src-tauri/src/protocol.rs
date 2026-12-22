@@ -140,6 +140,7 @@ struct Preferences {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct Messages {
     chat_id: String,
+    summary: Option<Value>,
     offset: Option<u32>,
     limit: Option<u32>,
 }
@@ -428,7 +429,10 @@ fn validate_agent(method: &str, p: &Value) -> NativeResult<()> {
             }))?;
         }
         "agent.learnNow" => {
-            if let Some(token) = p.get("confirmation") {
+            if let Some(selection) = p.get("selection") {
+                fields(p, &["modelFingerprint", "selection"])?;
+                ensure(vesivo_core::valid_summary_selection(selection))?;
+            } else if let Some(token) = p.get("confirmation") {
                 fields(p, &["modelFingerprint", "confirmation"])?;
                 ensure(
                     token
@@ -665,7 +669,7 @@ fn validate_agent(method: &str, p: &Value) -> NativeResult<()> {
                     },
             )?;
         }
-        "memory.list" if p["section"] == "source" => {
+        "memory.list" if p["section"] == "source" || p["section"] == "proposal" => {
             fields(p, &["section", "memoryId"])?;
             ensure(p["memoryId"].as_str().is_some_and(valid_id))?;
         }
@@ -963,6 +967,14 @@ pub fn validate_request(r: &ProductRequest) -> NativeResult<()> {
         }
         "data.messages" => {
             let p: Messages = decode(&r.params)?;
+            if r.params.get("summary").is_some() {
+                fields(&r.params, &["chatId", "summary"])?;
+                ensure(
+                    p.summary
+                        .as_ref()
+                        .is_some_and(vesivo_core::valid_summary_filter),
+                )?;
+            }
             ensure(
                 chat_id(&p.chat_id)
                     && p.limit.is_none_or(|v| (1..=100).contains(&v))

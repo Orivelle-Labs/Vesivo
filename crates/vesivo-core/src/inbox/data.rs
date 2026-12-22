@@ -189,6 +189,12 @@ impl Service {
         let Some(chat) = p["chatId"].as_str() else {
             return fail("validation", "消息查看范围无效。");
         };
+        if let Some(filter) = p.get("summary") {
+            if p.get("offset").is_some() || p.get("limit").is_some() {
+                return fail("validation", "总结范围和消息分页不能同时指定。");
+            }
+            return self.conversation_preview(chat, filter);
+        }
         let (offset, limit) = page_range(p, "消息查看范围无效。")?;
         if self.active_key()?.is_empty() {
             return Ok(json!({"messages":[],"total":0}));

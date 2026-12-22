@@ -84,7 +84,8 @@
     "data.messages": [
       "chatId",
       "offset",
-      "limit"
+      "limit",
+      "summary"
     ],
     "data.operations": [
       "offset",
@@ -137,7 +138,8 @@
     ],
     "agent.learnNow": [
       "modelFingerprint",
-      "confirmation"
+      "confirmation",
+      "selection"
     ],
     "agent.learning": [
       "enabled",
