@@ -5,15 +5,11 @@ export type Appearance = 'system'|'light'|'dark';
 export type CloseBehavior = 'keep_running'|'quit';
 export interface Preferences {appearance:Appearance;defaultMarker:boolean;automaticUpdates?:boolean;closeBehavior?:CloseBehavior}
 export interface Chat {muted?:boolean;lastMessageAtMs?:number;activity?:{id:string;kind:'discovered'|'message';atMs:number;unreadCount?:number;preview?:string;messageId?:string;mentionedMe?:boolean;senderName?:string};readMode?:'inherit'|'custom'|'off';chatId:string;chatType:'p2p'|'group';chatMode:string;name:string;selectable:boolean;unsupportedReason?:string;selected:boolean;paused:boolean;takenOver?:boolean;marker:boolean;actions:Record<string,boolean>;permissionRevision:number;decision:'allowed'|'denied'|'revoked'|'expired';expiresAtMs:number|null}
-export interface Connection {assetState:'verified'|'blocked';configState:string;oauthState:string;identityState:string;sessionId:string|null;attemptId:string|null;displayName:string|null;accountAlias:string|null;scopeGranted:string[];scopeMissing:string[];refresh:{issued:boolean;expiresAt:string|null;status:string;accessExpiresAt?:string|null;tokenType?:string|null;dpopKeyStatus?:string|null;dpopKeyProvider?:string|null;dpopKeySecurityLevel?:string|null};readReady:boolean;sendAvailable:boolean;reason:string|null;canOpenBrowser:boolean;sharedStorageAccepted:boolean;profile:'vesivo-owned-v1'|'reconnect-required';independentStorageAccepted:boolean}
+export interface Connection {canRecheckDpop?:true;assetState:'verified'|'blocked';configState:string;oauthState:string;identityState:string;sessionId:string|null;attemptId:string|null;displayName:string|null;accountAlias:string|null;scopeGranted:string[];scopeMissing:string[];refresh:{issued:boolean;expiresAt:string|null;status:string;accessExpiresAt?:string|null;tokenType?:string|null;dpopKeyStatus?:string|null;dpopKeyProvider?:string|null;dpopKeySecurityLevel?:string|null};readReady:boolean;sendAvailable:boolean;reason:string|null;canOpenBrowser:boolean;sharedStorageAccepted:boolean;profile:'vesivo-owned-v1'|'reconnect-required';independentStorageAccepted:boolean}
 export interface ReadGrant {collectionPaused?:boolean;automatic?:boolean;scope?:'global'|'chat';grantId:string;revision:number;accountAlias:string;chatIds:string[];earliestReadSec:number;approvedAtMs:number;expiresAtMs:number|null;maxWindowsPerChat:number|null;maxMessagesPerWindow:number;maxRequestsPerWindow:number;minIntervalMs:number;decision:string;usage:{chatId:string;windowsUsed:number;requestsUsed:number;lastStartedAtMs:number|null}[]}
 export type ModelRoutes = Partial<Record<'reply'|'task'|'review'|'learning',string>>;
 interface ModelBase {displayNames?:Record<string,string>;models?:ModelRoutes;model:string;fingerprint:string;ready:boolean;hardOutputTokenLimit:boolean;requiresReportedUsage:boolean}
 export interface ApiModelConfig extends ModelBase {protocol:'openai-chat-completions'|'openai-responses'|'chatgpt'|'codex-cli';endpoint:string;keyConfigured:boolean;keyHint:string|null}
-export type ApiCredentialCheckReason = 'timeout'|'stopped'|'item_not_found'|'user_cancelled'|'interaction_not_allowed'|'auth_failed'|'unavailable'|'configuration_changed'|'job_failed';
-/** Local readability only; never carries a credential or proves service authentication. */
-export type ApiCredentialCheckResult = {status:'readable'}|{status:'unconfirmed';reason:ApiCredentialCheckReason};
-export type ApiCredentialCancelResult = {status:'stopping'|'not_active'};
 export interface ModelLoginAttempt {attemptId:string;status:'waiting'|'complete'|'canceled'|'failed'|'expired';expiresAtMs:number;canOpen:boolean;reason:string|null}
 export interface ExternalProfileStatus {profile:'vesivo-owned-v1';state:'ready'|'blocked'}
 /** Read-only marker for retired configurations. No executable or login details cross IPC. */
@@ -23,8 +19,12 @@ export type IncomingTraffic = {
  days: (TrafficBucket & {start:number})[]; hours: TrafficBucket[];
  activeToday:number; activeWeek:number;
 };
-export interface ClientSnapshot {schemaVersion:2;revision:number;phase:3;autonomousEnabled:boolean;writesEnabled:boolean;runtime:{inbox?:{nextPageToken?:string;lastReadMs:number|null;lastDiscoveryMs:number|null;error:string|null;recentIds:string[]};status:string;paused:boolean;sleeping:boolean;activeReads:number;engine:"rust";cliVersion:string;externalProfile:ExternalProfileStatus};connection:Connection;chats:Chat[];readGrants:ReadGrant[];preferences:Preferences;data:{traffic?:IncomingTraffic;messageCount:number;bodyCount:number;operationCount:number;unknownCount:number;taskCount:number;workCount?:number;memoryCount:number;proposalCount?:number};model:ModelConfig|null;agent:AgentSnapshot}
+export interface ClientSnapshot {schemaVersion:2;revision:number;phase:3;autonomousEnabled:boolean;writesEnabled:boolean;runtime:{inbox?:{nextPageToken?:string;lastReadMs:number|null;lastDiscoveryMs:number|null;error:string|null;recentIds:string[]};status:string;paused:boolean;sleeping:boolean;activeReads:number;engine:"rust";cliVersion:string;externalProfile:ExternalProfileStatus};connection:Connection;chats:Chat[];readGrants:ReadGrant[];preferences:Preferences;data:{traffic?:IncomingTraffic;messageCount:number;bodyCount:number;operationCount:number;unknownCount:number;taskCount:number;workCount?:number;memoryCount:number;proposalCount?:number;memoryVersion?:string;proposalVersion?:string};model:ModelConfig|null;agent:AgentSnapshot}
 export interface MessageView {senderName?:string;mentionedMe?:boolean;deleted?:boolean;messageId:string;chatId:string;createTimeMs:number;msgType:string;text?:string;richText?:string;canRestore?:boolean;baseline:boolean;source:string;eligibleForReply:boolean;bodyDeleted?:boolean}
+export type SummaryFilter = {mode:'topic';anchorId?:string} | {mode:'context';anchorId:string} | {mode:'range';fromMs:number;toMs:number};
+export interface SummaryRow {messageId:string;senderName:string;createTimeMs:number;text:string;hash:string;bytes:number}
+export interface SummaryPreview {chatId:string;grantId:string;scope:string;modelFingerprint:string;messages:SummaryRow[];total:number;maxBytes:number}
+export interface SummarySelection {id:string;chatId:string;grantId:string;scope:string;category:'experience'|'knowledge';samples:{id:string;hash:string}[]}
 export interface WikiDocumentResolution {documentId:string;sourceUrl:string;sourceType:'wiki';nodeToken:string;title:string}
 export interface MethodMap {
   'update.check': Record<string,never>;
@@ -54,14 +54,12 @@ export interface MethodMap {
   'reading.run': {grantId:string;chatId:string;restoreMessageId?:string};
   'runtime.pause': {paused:boolean};
   'preferences.save': Preferences;
-  'data.messages': {chatId:string;offset?:number;limit?:number};
+  'data.messages': {chatId:string;offset?:number;limit?:number} | {chatId:string;summary:SummaryFilter};
   'data.operations': {offset?:number;limit?:number};
   'data.deleteBodies': Record<string,never>;
   'data.clearConfiguration': {confirm:'CLEAR_LOCAL_CONFIGURATION'};
   'data.eraseAll': {confirm:'ERASE_ALL_LOCAL_DATA'};
   'model.save': {protocol:'openai-responses';endpoint:string;model:string;apiKey?:string;models?:ModelRoutes};
-  'model.credential.check': {modelFingerprint:string;confirmLocalAccess:true};
-  'model.credential.cancel': {checkRequestId:string};
   'model.list': {endpoint:string;apiKey:string} | {endpoint?:string;modelFingerprint:string;background?:true} | {attemptId:string};
   'model.login.start': {confirmIndependentLogin:true;newAccount?:boolean};
   'model.login.status': {attemptId:string};
@@ -75,7 +73,7 @@ export interface MethodMap {
   'agent.focusAction': {itemId:string;version:number;action:FocusAction};
   'agent.focusList': {day:string;offset:number;chatId?:string};
   'agent.focusSource': {itemId:string;day:string};
-  'agent.learnNow': {modelFingerprint:string;confirmation?:string};
+  'agent.learnNow': {modelFingerprint:string;confirmation?:string;selection?:never} | {modelFingerprint:string;selection:SummarySelection;confirmation?:never};
   'agent.learning': {enabled:boolean;scheduled?:boolean;hour:number;weekDay:number;modelFingerprint:string|null};
   'memory.manage': {memoryId:string;action:'confirm'|'dismiss'|'enable'|'disable'|'global'|'chat';text?:string;category?:MemoryCategory;scope?:'chat'|'global';allowedChatIds?:string[]};
   'agent.configure': {enabled:boolean};
@@ -91,10 +89,10 @@ export interface MethodMap {
   'tasks.get': {taskId:string};
   'tasks.capture': {title?:string;chatId:string;messageId:string};
   'tasks.handled': {action:'close';chatId:string} | {action:'clear'} | {action:'undo';changeId:string};
-  'tasks.inbox': {taskId:string;version:number;action:'answer'|'redraft'|'dismiss'|'save';note:string};
+  'tasks.inbox': {taskId:string;version:number;action:'answer'|'redraft'|'dismiss'|'takeover'|'save';note:string};
   'tasks.work': {offset?:number;limit?:number};
   'tasks.list': {offset?:number;limit?:number};
-  'memory.list': {offset?:number;limit?:number;section?:'proposals'|'samples'} | {section:'source';memoryId:string};
+  'memory.list': {offset?:number;limit?:number;section?:'proposals'|'samples'} | {section:'source'|'proposal';memoryId:string};
   'approvals.decide': {approvalId:string;decision:'approve'|'reject';replyText?:string;review?:boolean};
   'memory.save': {memoryId?:string;scope?:'chat'|'global';chatId:string;text:string;category:MemoryCategory;expiresAtMs:number|null;allowedChatIds:string[]};
   'memory.delete': {memoryId:string};

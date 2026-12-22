@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import ChoiceMenu from '../components/ChoiceMenu.vue';
 import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue';
-import type { ModelRoutes, ApiCredentialCheckReason, ApiCredentialCheckResult, ApiCredentialCancelResult, MethodMap } from '../../shared/ipc';
+import type { ModelRoutes, MethodMap } from '../../shared/ipc';
 import { DropdownMenuRoot, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem } from 'reka-ui';
 import Modal from './Modal.vue';
 import Icon from './Icon.vue';
@@ -37,73 +37,7 @@ const guard = createModelDraftGuard();
 const savingModel = computed(() => client.isPending('model.save') || client.isPending('model.saveChatGPT') || client.isPending('model.delete'));
 const dialog = ref<'test' | 'delete' | null>(null), testConsent = ref(false), testFingerprint = ref('');
 const testDescription = '向默认模型发送一次固定测试文本，不附带会话或任务。';
-const credentialPending = ref(false), credentialStopping = ref(false), credentialStopRequested = ref(false);
-const credentialMessage = ref<string | null>(null);
-let credentialGeneration = 0, credentialClosed = false, credentialRequestId: string | null = null;
-const credentialAvailable = computed(() => mode.value !== 'chatgpt' && client.nativeAvailable && apiConfig.value?.protocol === 'openai-responses' && apiConfig.value.keyConfigured === true
-  && /^[a-f0-9]{64}$/.test(apiConfig.value.fingerprint));
-const credentialUnconfirmed = '未确认密钥可读。未发送模型请求。';
-const credentialReasons: Record<ApiCredentialCheckReason, string> = {
-  timeout: '密钥读取超时。未发送模型请求。',
-  stopped: '已停止等待，系统可能仍在读取。未发送模型请求。',
-  item_not_found: '未找到密钥，请重新输入 API Key 并保存。未发送模型请求。',
-  user_cancelled: '已取消密钥访问。未发送模型请求。',
-  interaction_not_allowed: '系统不允许访问密钥。未发送模型请求。',
-  auth_failed: '系统授权失败。未发送模型请求。',
-  unavailable: '无法读取本机密钥，请重新输入 API Key 并保存。未发送模型请求。',
-  configuration_changed: '模型配置已更改，请重新检查密钥。未发送模型请求。',
-  job_failed: credentialUnconfirmed,
-};
-function credentialShape(value: unknown, keys: string[]): value is Record<string, unknown> {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
-  const descriptors = Object.getOwnPropertyDescriptors(value);
-  return Reflect.ownKeys(value).length === keys.length && keys.every(key => descriptors[key] && 'value' in descriptors[key]);
-}
-function decodeCredentialCheck(value: unknown): ApiCredentialCheckResult | null {
-  if (credentialShape(value, ['status']) && value.status === 'readable') return { status: 'readable' };
-  if (credentialShape(value, ['status', 'reason']) && value.status === 'unconfirmed' && typeof value.reason === 'string' && Object.hasOwn(credentialReasons, value.reason)) {
-    return { status: 'unconfirmed', reason: value.reason as ApiCredentialCheckReason };
-  }
-  return null;
-}
-function decodeCredentialCancel(value: unknown): ApiCredentialCancelResult | null {
-  return credentialShape(value, ['status']) && (value.status === 'stopping' || value.status === 'not_active') ? { status: value.status } : null;
-}
-async function stopCredentialCheck(feedback = true) {
-  if (!credentialPending.value || credentialStopRequested.value || !credentialRequestId) return;
-  credentialStopRequested.value = true; credentialStopping.value = true;
-  const generation = ++credentialGeneration, checkRequestId = credentialRequestId;
-  const current = () => feedback && !credentialClosed && generation === credentialGeneration;
-  if (feedback) credentialMessage.value = '正在停止等待，系统可能仍在读取。';
-  try {
-    const result = await client.call('model.credential.cancel', { checkRequestId }, { isCurrent: current });
-    if (current()) credentialMessage.value = decodeCredentialCancel(result)
-      ? '已停止等待。系统可能仍在读取，后续结果将忽略。'
-      : '停止等待尚未确认。系统可能仍在读取，后续结果将忽略。';
-  } finally { credentialStopping.value = false; }
-}
-function resetCredentialCheck() {
-  credentialGeneration++; credentialMessage.value = null;
-  void stopCredentialCheck(false);
-}
-async function checkCredential() {
-  if (!credentialAvailable.value || client.busy || credentialPending.value || credentialStopping.value) return;
-  const modelFingerprint = apiConfig.value!.fingerprint, generation = ++credentialGeneration;
-  const current = () => !credentialClosed && generation === credentialGeneration && credentialAvailable.value && apiConfig.value?.fingerprint === modelFingerprint;
-  credentialPending.value = true; credentialStopRequested.value = false; credentialMessage.value = null;
-  try {
-    const value = await client.call('model.credential.check', { modelFingerprint, confirmLocalAccess: true }, {
-      isCurrent: current, onRequestId: id => { credentialRequestId = id; },
-    });
-    if (!current()) return;
-    const result = decodeCredentialCheck(value);
-    credentialMessage.value = result?.status === 'readable'
-      ? '本机密钥可读。尚未验证 API 连通性、密钥有效性或模型权限。'
-      : result?.status === 'unconfirmed' ? credentialReasons[result.reason] : credentialUnconfirmed;
-  } finally { credentialPending.value = false; credentialRequestId = null; }
-}
-watch([() => mode.value, () => apiConfig.value?.fingerprint, () => apiConfig.value?.endpoint, () => apiConfig.value?.model,
-  () => apiConfig.value?.keyConfigured, () => client.nativeAvailable, () => client.snapshot?.connection.accountAlias], resetCredentialCheck, { flush: 'sync' });
+let closed = false;
 
 const login = createModelLoginFlow({
   start: choice => client.call('model.login.start', { confirmIndependentLogin: true, newAccount: choice === 'new' }),
@@ -266,7 +200,7 @@ function revertChoices() {
 function selectMode(next: ModelMode) { if(mode.value!==next) loadDraft(next); }
 watch([() => modelDraftIdentity(saved.value),() => apiModelDraftIdentity(apiConfig.value),() => saved.value?.fingerprint,() => client.snapshot?.connection.accountAlias],
   ()=>leaveEditor(),{immediate:true});
-onBeforeUnmount(()=>{credentialClosed=true;resetCredentialCheck();void login.dispose();guard.close();apiKey.value='';resetCatalog();listGuard.close();});
+onBeforeUnmount(()=>{closed=true;void login.dispose();guard.close();apiKey.value='';resetCatalog();listGuard.close();});
 async function startLogin(newAccount=false) {
   if(mode.value!=='chatgpt'||loginWaiting.value||loginPending.value||!client.nativeAvailable) return;
   const generation=guard.begin();
@@ -279,13 +213,12 @@ async function startLogin(newAccount=false) {
 }
 async function saveApi() {
   if(!allowSave.value||client.busy) return;
-  resetCredentialCheck();
   const tested = mode.value === 'api' ? { endpoint:base.value, models:catalog.value,
     model:apiModel.value.trim(), alias:client.snapshot?.connection.accountAlias } : null;
   const result=mode.value==='api'
     ? await client.call('model.save',{protocol:'openai-responses', models:selectedModels.value, endpoint:base.value,model:apiModel.value.trim(),...(apiKey.value.trim()?{apiKey:apiKey.value.trim()}:{})})
     : await client.call('model.saveChatGPT',{catalogId:catalogId.value,models:selectedModels.value,model:apiModel.value});
-  if (credentialClosed) return;
+  if (closed) return;
   if (!result) {
     if (editing.value) {
       client.error ||= '保存失败，请重试。';
@@ -302,7 +235,7 @@ async function saveApi() {
   }
   client.notify('模型已保存，请核对会话策略。');await client.refresh();
 }
-function openDialog(next: 'test' | 'delete') { if (next === 'delete') resetCredentialCheck(); dialog.value = next; testConsent.value = false; testFingerprint.value = saved.value?.fingerprint ?? ''; }
+function openDialog(next: 'test' | 'delete') { dialog.value = next; testConsent.value = false; testFingerprint.value = saved.value?.fingerprint ?? ''; }
 function closeDialog(open: boolean) { if (!open) { guard.invalidate(); dialog.value = null; testConsent.value = false; } }
 async function confirmDialog() {
   if (dialog.value === 'test') {
@@ -313,7 +246,6 @@ async function confirmDialog() {
     if (result && typeof result === 'object' && 'status' in result && result.status === 'success') client.notify('测试通过，尚未验证工具调用。');
     if (result) { dialog.value = null; await client.refresh(); }
   } else if (dialog.value === 'delete') {
-    resetCredentialCheck();
     await login.reset(); if (login.blocked.value) return;
     const result = await client.call('model.delete', {});
     if (result) {
@@ -350,9 +282,6 @@ async function confirmDialog() {
         <DropdownMenuRoot v-if="saved" :modal="false">
           <DropdownMenuTrigger class="btn square" aria-label="更多操作" title="管理已保存的连接"><Icon name="moreh"/></DropdownMenuTrigger>
           <DropdownMenuContent class="model-tools" align="end" :side-offset="6">
-            <DropdownMenuItem v-if="apiConfig" as-child :disabled="!credentialAvailable || client.busy || credentialPending || credentialStopping">
-              <button :disabled="!credentialAvailable || client.busy || credentialPending || credentialStopping" @click="checkCredential"><Icon name="key"/>检查本机密钥</button>
-            </DropdownMenuItem>
             <DropdownMenuItem as-child :disabled="client.busy || !client.modelReady || loginBlocked">
               <button :disabled="client.busy || !client.modelReady || loginBlocked" @click="openDialog('test')"><Icon name="send"/>发送测试文本</button>
             </DropdownMenuItem>
@@ -362,11 +291,6 @@ async function confirmDialog() {
           </DropdownMenuContent>
         </DropdownMenuRoot>
       </div>
-    </div>
-    <div v-if="credentialMessage || credentialPending" class="diagnostic between" role="status">
-      <div>{{ credentialMessage || (credentialStopRequested ? '已请求停止等待。系统可能仍在读取，后续结果将忽略。' : '正在读取本机密钥…') }}<small>仅检查已保存的密钥，不读取输入框草稿。</small></div>
-      <button v-if="credentialPending" class="text" :disabled="credentialStopRequested || credentialStopping" @click="stopCredentialCheck()">停止等待</button>
-      <button v-else class="cross" aria-label="关闭提示" @click="resetCredentialCheck"><Icon name="x"/></button>
     </div>
     <div v-if="client.modelReady" class="routing">
       <div class="firstrow">

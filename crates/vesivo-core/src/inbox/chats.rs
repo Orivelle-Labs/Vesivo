@@ -182,7 +182,11 @@ impl Service {
                 continue;
             };
             let m = parse(&raw)?;
-            let text = m["text"].as_str().unwrap_or_else(|| s(&m["richText"]));
+            let text = if m["msgType"] == "image" {
+                "[图片]"
+            } else {
+                m["text"].as_str().unwrap_or_else(|| s(&m["richText"]))
+            };
             if yes(&m["bodyDeleted"])
                 || yes(&m["deleted"])
                 || text.is_empty()
@@ -316,6 +320,9 @@ impl Service {
         }
         let muted = self.refresh_mute(records, mixed && first)?;
         current(self)?;
+        // Don't rewrite an identical directory. A changed row, mute flag or
+        // inherited policy makes this discovery a real revision boundary.
+        let before = self.db.total_changes();
         self.inbox_atomic(|service|{
             let mut baseline=HashSet::new();
             let types=if mixed{vec!["p2p","group"]}else{vec![kind]};
@@ -323,10 +330,11 @@ impl Service {
             // the first page contains only one kind of conversation.
             for ty in types {
                 let k=format!("chatBaseline:{key}:{ty}");
-                if yes(&service.get(&k,json!(false))?) || service.db.prepare("SELECT 1 FROM discovered WHERE account_key=? AND json_extract(chat_json,'$.chatType')=? LIMIT 1")?.exists(params![key,ty])? {
+                let known = yes(&service.get(&k,json!(false))?);
+                if known || service.db.prepare("SELECT 1 FROM discovered WHERE account_key=? AND json_extract(chat_json,'$.chatType')=? LIMIT 1")?.exists(params![key,ty])? {
                     baseline.insert(ty);
                 }
-                if first {service.set(&k,&json!(true))?;}
+                if first && !known {service.set(&k,&json!(true))?;}
             }
             for chat in records {
                 let id=s(&chat["chatId"]);
@@ -340,6 +348,7 @@ impl Service {
                         if key=="muted" && chat["chatMode"]!="group" {continue;}
                         if let Some(value)=prev.get(key){record[key]=value.clone();}
                     }
+                    if record == prev {continue;}
                 } else if first && baseline.contains(s(&chat["chatType"])) && supported(chat) {
                     record["activity"]=json!({"kind":"discovered","id":service.id(),"atMs":service.now()});
                 }
@@ -347,13 +356,17 @@ impl Service {
             }
             if let Some(map)=muted.as_object(){
                 for (id,value) in map.iter().filter(|(_,v)|v.is_boolean()) {
-                    service.db.execute("UPDATE discovered SET chat_json=json_set(chat_json,'$.muted',json(?)) WHERE account_key=? AND chat_id=? AND json_extract(chat_json,'$.chatMode')='group'",params![value.to_string(),key,id])?;
+                    service.db.execute("UPDATE discovered SET chat_json=json_set(chat_json,'$.muted',json(?1)) WHERE account_key=?2 AND chat_id=?3 AND json_extract(chat_json,'$.chatMode')='group' AND json_type(chat_json,'$.muted') IS NOT ?1",params![value.to_string(),key,id])?;
                 }
             }
             if !service.default_policy(&key)?.is_null(){service.agent_sync_read_policies(None,false)?;}
             current(service)
         })?;
-        self.changed()?;
+        if self.db.total_changes() == before {
+            self.publish_read_progress(Self::changed)?;
+        } else {
+            self.changed()?;
+        }
         let snapshot = self.snapshot()?;
         let index: HashMap<_, _> = items(&snapshot["chats"])
             .iter()

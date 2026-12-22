@@ -1,5 +1,6 @@
 use super::*;
 use std::time::{Duration, Instant};
+mod images;
 
 struct Window<'a> {
     grant: V,
@@ -9,6 +10,7 @@ struct Window<'a> {
     chat: &'a str,
     requests: i64,
     received: i64,
+    inserted: bool,
 }
 impl Window<'_> {
     fn grant_id(&self) -> &str {
@@ -46,6 +48,9 @@ impl Window<'_> {
         })
     }
     fn charge(&mut self, service: &mut Service) -> Result<()> {
+        self.charge_request(service, "running")
+    }
+    fn charge_request(&mut self, service: &mut Service, status: &str) -> Result<()> {
         self.allowed(service)?;
         if self.requests >= n(&self.grant["maxRequestsPerWindow"])
             || self.received >= n(&self.grant["maxMessagesPerWindow"])
@@ -58,8 +63,8 @@ impl Window<'_> {
                 params![self.grant_id(), self.chat],
             )? != 1
                 || service.db.execute(
-                    "UPDATE runs SET requests=requests+1 WHERE run_id=? AND status='running'",
-                    [&self.id],
+                    "UPDATE runs SET requests=requests+1 WHERE run_id=? AND status=? AND requests=?",
+                    params![self.id,status,self.requests],
                 )? != 1
             {
                 return Err(safe_error("storage"));
@@ -150,7 +155,7 @@ impl Window<'_> {
         if display::missing_details(m) {
             return fail("unsupported", "飞书未返回可展示的消息内容。");
         }
-        for field in ["richText", "mentionRefs"] {
+        for field in ["richText", "mentionRefs", "imageKeys"] {
             if let Some(value) = m.get(field) {
                 old[field] = value.clone();
             }
@@ -290,6 +295,7 @@ impl Window<'_> {
                     &mut summary,
                     service.now(),
                 )?;
+                self.inserted = !fresh.is_empty();
                 service.db.execute(
                     "UPDATE runs SET status='complete',completed_ms=? WHERE run_id=?",
                     params![service.now(), self.id],
@@ -395,13 +401,20 @@ impl Service {
             chat,
             requests: 0,
             received: 0,
+            inserted: false,
         };
         let target = restore
             .map(|mid| window.restore_target(self, mid))
             .transpose()?;
         window.reserve(self)?;
+        let continuous = restore.is_none() && continuous_inbox(&window.grant);
         self.inbox.reading = true;
-        let result = self.changed().and_then(|_| match target {
+        let started = if continuous {
+            self.publish_read_progress(Self::changed)
+        } else {
+            self.changed()
+        };
+        let result = started.and_then(|_| match target {
             Some(old) => window.restore(self, old),
             None => window.poll(self),
         });
@@ -410,7 +423,12 @@ impl Service {
             self.db.execute("UPDATE runs SET status=?,completed_ms=?,error_kind=? WHERE run_id=? AND status='running'",
                 params![if self.cancelled() || self.epoch!=window.epoch {"cancelled"}else{"failed"},self.now(),error.kind,window.id])?;
         }
-        self.progress()?;
+        let interrupted = self.cancelled() && result.as_ref().is_err_and(|e| e.kind == "process");
+        if continuous && !window.inserted && (result.is_ok() || interrupted) {
+            self.publish_read_progress(Self::progress)?;
+        } else {
+            self.progress()?;
+        }
         result
     }
 }

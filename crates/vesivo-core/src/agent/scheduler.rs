@@ -3,10 +3,17 @@ use super::*;
 fn pending_conversation(t: &V) -> bool {
     (is_inbox(t) || s(&t["businessKey"]).starts_with("focus-reply:"))
         && !yes(&t["bodyDeleted"])
-        && one_of(
+        && (one_of(
             &t["status"],
-            &["waiting_owner", "waiting_information", "failed", "unknown"],
-        )
+            &[
+                "waiting_owner",
+                "waiting_information",
+                "failed",
+                "unknown",
+                "queued",
+                "running",
+            ],
+        ) || t["status"] == "paused" && t["pauseSource"] != "takeover")
 }
 
 fn due_time(t: &V) -> i64 {
@@ -140,6 +147,7 @@ impl Service {
                         "updatedAtMs",
                         "informationVersion",
                         "status",
+                        "pauseSource",
                         "reason",
                         "incoming",
                         "question",
@@ -151,6 +159,10 @@ impl Service {
             .collect();
         let mut tasks = visible.into_iter().take(100).cloned().collect::<Vec<_>>();
         for t in &mut tasks {
+            let stage = self.agent.image_request.borrow();
+            if t["status"] == "running" && stage["taskId"] == t["taskId"] && !stage.is_null() {
+                t["imageRequest"] = stage.clone();
+            }
             self.count_missing(t, "task")?
         }
         let mut approvals = self.approvals(&account)?;
@@ -205,8 +217,17 @@ impl Service {
         }
         if let Some(t) = all
             .iter()
+            .rev()
+            .find(|t| t["learning"]["selection"].is_object() && !yes(&t["bodyDeleted"]))
+        {
+            learning["conversation"] = json!({"id":t["learning"]["selection"]["id"], "chatId":t["chatId"],"status":t["status"],"reason":t["reason"],"memoryId":t["result"]["memoryId"]});
+        }
+        if let Some(t) = all
+            .iter()
             .filter(|t| {
-                !t["learning"].is_null() && t["learning"]["generation"] == learning["generation"]
+                !t["learning"].is_null()
+                    && t["learning"]["selection"].is_null()
+                    && t["learning"]["generation"] == learning["generation"]
             })
             .max_by_key(|t| n(&t["updatedAtMs"]))
             && t["status"] == "waiting_owner"
@@ -247,6 +268,8 @@ impl Service {
         Ok(snapshot)
     }
     pub(crate) fn agent_stop(&mut self) {
+        self.agent.images.get_mut().clear();
+        self.agent.image_request.take();
         self.agent.focus_due.set(None);
         self.agent.stopped = true;
         self.agent.requested = false;
@@ -382,6 +405,12 @@ impl Service {
                 continue;
             };
             if yes(&g["automatic"])
+                || self
+                    .agent
+                    .images
+                    .borrow()
+                    .values()
+                    .any(|job| job.matches_chat(chat))
                 || !contains(&g["chatIds"], chat)
                 || g["decision"] != "allowed"
                 || read_deadline(g) <= self.now()
@@ -439,6 +468,10 @@ impl Service {
                 })?;
             }
             if t["status"] == "queued" {
+                if let Some(at) = self.image_due(&t).filter(|at| *at > self.now()) {
+                    self.agent.next = Some(self.agent.next.unwrap_or(i64::MAX).min(at));
+                    continue;
+                }
                 self.run_task(t)?
             }
         }
@@ -517,6 +550,8 @@ impl Service {
                 self.save_task(&t)
             })?;
         }
+        // Partial images and observations live only in this task's memory.
+        let mut images = self.image_job(&t, &p);
         let mut tool_count = 0;
         for _ in 0..8 {
             if tool_count >= 16 {
@@ -538,7 +573,32 @@ impl Service {
             }
             let draft = (yes(&p["draftOnly"]) || !t["focusDraft"].is_null())
                 && t["source"]["type"] == "message";
-            let mut message = self.infer(&t, &p, &messages, draft.then_some("messages_reply"))?;
+            let mut message = match self.infer_images(
+                &t,
+                &p,
+                &messages,
+                draft.then_some("messages_reply"),
+                &mut images,
+            )? {
+                ImageStep::Ready(message) => message,
+                ImageStep::Wait(at) => {
+                    self.agent_base(&t, Some(&p), false)?;
+                    let mut current = self.agent_task(id)?;
+                    let reason = format!(
+                        "已读取 {}/{} 张图片，稍后自动继续。",
+                        images.loaded(),
+                        items(&t["imageSources"]).len()
+                    );
+                    extend(
+                        &mut current,
+                        json!({"status":"queued","reason":reason,"updatedAtMs":self.now()}),
+                    );
+                    self.save_task(&current)?;
+                    self.defer_images(images, at);
+                    self.agent.next = Some(self.agent.next.unwrap_or(i64::MAX).min(at));
+                    return self.progress();
+                }
+            };
             t = self.agent_task(id)?;
             self.agent_base(&t, Some(&p), false)?;
             check(
@@ -557,7 +617,13 @@ impl Service {
                 let choice = reply_choice(&message)?;
                 if !choice.is_null() {
                     if yes(&choice["skip"]) {
-                        extend(&mut t, json!({"status":"completed","reason":"无需回复"}))
+                        hold_for_owner(
+                            &mut t,
+                            "skip",
+                            "模型建议无需回复，请确认是否结束此事项。",
+                            self.now(),
+                        );
+                        self.save_context(id, &json!([]))?;
                     } else {
                         extend(
                             &mut t,
@@ -658,6 +724,8 @@ impl Service {
                     &[
                         "review",
                         "focusDraft",
+                        "imageSources",
+                        "imageFollowUps",
                         "incoming",
                         "ownerNote",
                         "question",
@@ -715,6 +783,8 @@ impl Service {
                  UPDATE agent_operations SET arguments_json='{}',result_json=NULL;
                  UPDATE agent_calls SET usage_json=NULL;"
             )?;
+            self.memory_version.replace(self.id());
+            self.proposal_version.replace(self.id());
             Ok(())
         })?;
         self.changed()
@@ -745,6 +815,8 @@ impl Service {
                      DELETE FROM agent_policies;
                      DELETE FROM agent_settings;"
                 )?;
+                self.memory_version.replace(self.id());
+                self.proposal_version.replace(self.id());
             }
             Ok(())
         })?;

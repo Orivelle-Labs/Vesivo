@@ -222,6 +222,7 @@ impl Fixture {
     }
     fn request(&self) -> ModelRequest {
         ModelRequest {
+            images: vec![],
             call_id: uuid::Uuid::new_v4().to_string(),
             task_id: "task-fixture".into(),
             account_key: "a".repeat(64),

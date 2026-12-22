@@ -465,9 +465,66 @@ fn temporary_watch_deadline_leaves_model_time_and_mentions_follow_reply_route() 
         h.requests.lock().unwrap()[0]["tools"][0]["name"],
         "messages_reply"
     );
-    assert_eq!(first(&v)["reason"], "无需回复");
+    assert_eq!(
+        first(&v)["reason"],
+        "模型建议无需回复，请确认是否结束此事项。"
+    );
+    assert_eq!(first(&v)["status"], "waiting_owner");
     assert_eq!(stats(&v)["rules"][0]["pending"], 0);
     assert_eq!(h.writes(), 0);
+}
+
+#[test]
+fn release_updated_focus_item_can_redraft_from_either_surface_but_never_send_the_old_plan() {
+    for via_focus in [true, false] {
+        let (_dir, h, mut v) = setup();
+        watch(&mut v, GROUP);
+        send_report(&mut v, &h, GROUP, "om_1", "P0 INC-426", json!({}));
+        let original = active(&mut v, GROUP);
+        act(&mut v, &original, "draft");
+        h.push(answer("我先记录。"));
+        v.agent_tick().unwrap();
+        let prior = approval(&v);
+        send_report(
+            &mut v,
+            &h,
+            GROUP,
+            "om_2",
+            "P0 INC-426 更新",
+            json!({"summary":"已有新进展"}),
+        );
+        let updated = active(&mut v, GROUP);
+        assert_eq!(updated["itemId"], original["itemId"]);
+        assert_ne!(updated["at"], original["at"]);
+        denied(&mut v, &original, "draft");
+        assert_eq!(
+            request(
+                &mut v,
+                "approvals.decide",
+                json!({"decision":"approve","approvalId":prior["approvalId"]})
+            )["ok"],
+            false
+        );
+        let held = v.agent_task(s(&prior["taskId"])).unwrap();
+        assert_eq!(held["status"], "waiting_owner");
+        if via_focus {
+            act(&mut v, &updated, "draft");
+        } else {
+            call(
+                &mut v,
+                "tasks.inbox",
+                json!({"taskId":prior["taskId"],"version":held["informationVersion"],"action":"redraft","note":""}),
+            );
+        }
+        denied(&mut v, &updated, "draft");
+        h.push(answer("我来核对新的进展。"));
+        v.agent_tick().unwrap();
+        let fresh = approval(&v);
+        assert_eq!(fresh["taskId"], prior["taskId"]);
+        assert_ne!(fresh["approvalId"], prior["approvalId"]);
+        assert_eq!(fresh["arguments"]["parentMessageId"], "om_2");
+        assert_eq!(h.writes(), 0);
+    }
 }
 
 #[test]

@@ -179,11 +179,26 @@ fn tool_scopes(granted: &V, capabilities: &V) -> Result<Vec<String>> {
     }
     Ok(out)
 }
+fn dpop_issue(v: &V) -> Option<&'static str> {
+    if s(&v["tokenType"]).is_empty() {
+        Some("dpop_metadata")
+    } else if !s(&v["tokenType"]).eq_ignore_ascii_case("dpop") {
+        Some("dpop_required")
+    } else if v["dpopKeyStatus"] == "missing" || v["dpopKeyStatus"] == "unavailable" {
+        Some("dpop_key_unavailable")
+    } else if v["dpopKeyStatus"] != "available"
+        || s(&v["dpopKeyProvider"]).is_empty()
+        || s(&v["dpopKeySecurityLevel"]).is_empty()
+    {
+        Some("dpop_metadata")
+    } else if v["dpopKeyProvider"] != "software-file" || v["dpopKeySecurityLevel"] != "L3" {
+        Some("dpop_provider")
+    } else {
+        None
+    }
+}
 fn secure_dpop(v: &V) -> bool {
-    s(&v["tokenType"]).eq_ignore_ascii_case("dpop")
-        && v["dpopKeyStatus"] == "available"
-        && v["dpopKeyProvider"] == "software-file"
-        && v["dpopKeySecurityLevel"] == "L3"
+    dpop_issue(v).is_none()
 }
 fn success(data: V) -> V {
     json!({"ok":true,"kind":"success","identity":"user","data":data})
@@ -269,18 +284,31 @@ impl Service {
         Ok(r)
     }
     pub(crate) fn feishu(&mut self, name: &str, p: &V) -> Result<V> {
-        match name {
+        let result = match name {
             "identify" => self.identify(),
             "groupMuteStatus" if p["chatIds"] == json!([]) => Ok(success(json!({}))),
             "listChats" | "listMessages" | "groupMuteStatus" | "messageReadStatus"
-            | "getMessage" | "sendText" | "replyText" | "authStatus" => self.cli(name, p),
+            | "getMessage" | "messageImage" | "sendText" | "replyText" | "authStatus" => {
+                self.cli(name, p)
+            }
             _ => Err(safe_error("unsupported")),
+        }?;
+        if result["ok"] != true && s(&result["subtype"]).starts_with("dpop_") {
+            // Keep the original operation receipt, especially unknown writes.
+            // A failed proof must also stop later background reads.
+            self.login_failure(&result)?;
         }
+        Ok(result)
     }
     fn identify(&self) -> Result<V> {
         let mut status = self.cli("authStatus", &json!({}))?;
         if status["ok"] != true {
             return Ok(status);
+        }
+        // The pinned CLI checks the local binding even for needs_refresh.
+        // Do not attempt a protected API call with an unverified local status.
+        if let Some(issue) = dpop_issue(&status["data"]) {
+            return Ok(json!({"ok":false,"kind":"auth","subtype":issue}));
         }
         let info = self.cli("userInfo", &json!({}))?;
         if info["ok"] != true {
@@ -305,6 +333,9 @@ impl Service {
             }
             if fresh["data"]["status"] != "ready" {
                 return Ok(denied("auth"));
+            }
+            if let Some(issue) = dpop_issue(&fresh["data"]) {
+                return Ok(json!({"ok":false,"kind":"auth","subtype":issue}));
             }
             status = fresh;
         }

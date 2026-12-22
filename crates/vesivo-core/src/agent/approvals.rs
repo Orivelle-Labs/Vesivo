@@ -1,7 +1,7 @@
 use super::*;
 
 impl Service {
-    pub(super) fn agent_base(&self, t: &V, expected: Option<&V>, allow_waiting: bool) -> Result<V> {
+    pub(crate) fn agent_base(&self, t: &V, expected: Option<&V>, allow_waiting: bool) -> Result<V> {
         check(
             !self.cancelled() && self.agent.deadline.is_none_or(|d| self.now() < d),
             "process",
@@ -46,7 +46,7 @@ impl Service {
                     && !yes(&m["bodyDeleted"])
                     && !yes(&m["baseline"])
                     && m["source"] == "peer"
-                    && text_hash(&m["text"]) == d["body"],
+                    && vision::content_hash(&m) == d["body"],
                 "关注动态或原文已变化，请重新核对。",
             )?;
         }
@@ -191,6 +191,13 @@ impl Service {
             )?,
             "messages_reply" => {
                 allow(
+                    !yes(&p["draftOnly"])
+                        || !is_inbox(t)
+                        || self.now() - n(&t["lastMessageMs"]).max(n(&t["renewedAtMs"]))
+                            <= 6 * HOUR,
+                    "来信已超过 6 小时，请核对后重新起草。",
+                )?;
+                allow(
                     args["chatId"] == t["chatId"],
                     "回复不能发送到任务原会话之外。",
                 )?;
@@ -281,7 +288,7 @@ impl Service {
                     && parent == latest(t)
                     && let Some(m) = target
                     && m["sender"]["type"] == "user"
-                    && m["msgType"] == "text"
+                    && vision::reply_input(m)
                     && n(&m["createTimeMs"]) > n(&rule["afterMs"])
                     && n(&m["createTimeMs"]) + 6 * HOUR > self.now()
                     && contains(&self.connection["scopeGranted"], "im:message.send_as_user")
@@ -373,6 +380,10 @@ impl Service {
             if name == "messages_reply" {
                 a["turn"] = json!(reply_turn(t));
                 a["callId"] = t["pendingCalls"][0]["id"].clone();
+                if is_inbox(t) && yes(&p["draftOnly"]) {
+                    let limit = n(&t["lastMessageMs"]).max(n(&t["renewedAtMs"])) + 6 * HOUR;
+                    a["expiresAtMs"] = json!(limit.min(n(&a["expiresAtMs"])));
+                }
                 if !t["focusDraft"].is_null()
                     && let Some(until) =
                         self.focus_rule(s(&t["accountKey"]), s(&t["chatId"]))?["until"].as_i64()
@@ -391,8 +402,9 @@ impl Service {
                         && !yes(&m["baseline"])
                         && !yes(&m["bodyDeleted"])
                         && !yes(&m["deleted"])
-                }) && let Some(body) = m["text"].as_str()
+                }) && !vision::content(m).is_empty()
                 {
+                    let body = vision::content(m);
                     a["incoming"] = json!(if body.encode_utf16().count() > 420 {
                         head(body, 420) + "…"
                     } else {
@@ -453,6 +465,12 @@ impl Service {
             "仅确认回复时可修改正文。",
         )?;
         if send {
+            allow(
+                !yes(&p["draftOnly"])
+                    || !is_inbox(&t)
+                    || self.now() - n(&t["lastMessageMs"]).max(n(&t["renewedAtMs"])) <= 6 * HOUR,
+                "来信已超过 6 小时，请核对后重新起草。",
+            )?;
             self.agent_base(&t, Some(&p), true)?;
             let call = &t["pendingCalls"][0];
             allow(
@@ -528,16 +546,12 @@ impl Service {
                 &mut t,
                 json!({"status":"paused","reason":"本人未批准此动作，任务已暂停。","pauseSource":"owner"}),
             );
-            if a["toolName"] == "messages_reply" && t["source"]["type"] == "message" {
-                extend(
+            if a["toolName"] == "messages_reply" && (is_inbox(&t) || !t["focusDraft"].is_null()) {
+                hold_for_owner(
                     &mut t,
-                    json!({"pauseSource":"reply_declined","reason":"本次不发送，等待新消息。"}),
-                )
-            }
-            if !t["focusDraft"].is_null() {
-                extend(
-                    &mut t,
-                    json!({"status":"cancelled","reason":"本人已选择不发送","pendingCalls":[]}),
+                    "declined",
+                    "已放弃这份草稿，来信仍待处理。",
+                    self.now(),
                 );
                 self.save_context(s(&t["taskId"]), &json!([]))?
             }

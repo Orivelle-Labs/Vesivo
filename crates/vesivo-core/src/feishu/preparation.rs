@@ -208,23 +208,24 @@ impl Service {
         Ok(())
     }
     pub(super) fn require_dpop(&mut self, check_only: bool) -> Result<bool> {
-        let config = managed(&self.config_path());
-        if let Ok(c) = config {
-            if c["apps"][0]["dpopMode"] == "required" {
+        let Ok(c) = managed(&self.config_path()) else {
+            self.login_failure(&json!({"kind":"auth","subtype":"dpop_config"}))?;
+            return Ok(false);
+        };
+        if c["apps"][0]["dpopMode"] == "required" {
+            return Ok(true);
+        }
+        if !check_only {
+            let out = self.cli("requireDpop", &json!({}))?;
+            self.running_connection()?;
+            if out["ok"] == true
+                && managed(&self.config_path())
+                    .is_ok_and(|v| v["apps"][0]["dpopMode"] == "required")
+            {
                 return Ok(true);
             }
-            if !check_only {
-                let out = self.cli("requireDpop", &json!({}))?;
-                self.running_connection()?;
-                if out["ok"] == true
-                    && managed(&self.config_path())
-                        .is_ok_and(|v| v["apps"][0]["dpopMode"] == "required")
-                {
-                    return Ok(true);
-                }
-            }
         }
-        self.login_failure(&json!({"kind":"auth","subtype":"dpop_required"}))?;
+        self.login_failure(&json!({"kind":"auth","subtype":"dpop_mode"}))?;
         Ok(false)
     }
     fn credential(&self, op: &str, v: Option<&V>) -> Result<V> {

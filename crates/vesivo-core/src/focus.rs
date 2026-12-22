@@ -51,11 +51,10 @@ fn peer(m: &V, r: &V, now: i64) -> bool {
     m["chatId"] == r["chatId"]
         && m["source"] == "peer"
         && m["sender"]["type"] == "user"
-        && m["msgType"] == "text"
+        && vision::reply_input(m)
         && !yes(&m["baseline"])
         && !yes(&m["deleted"])
         && !yes(&m["bodyDeleted"])
-        && !s(&m["text"]).trim().is_empty()
         && stable_id(&m["messageId"])
         && at > n(&r["since"])
         && at <= now
@@ -112,7 +111,11 @@ fn parse_focus(m: &V, allowed: &[V]) -> Result<Vec<V>> {
     Ok(items(&v["items"]).to_vec())
 }
 fn messages(data: &V) -> V {
-    json!([{"role":"system","content":include_str!("focus.txt")},{"role":"user","content":data.to_string()}])
+    let mut prompt = include_str!("focus.txt").to_owned();
+    if data.get("imageCount").is_some() {
+        prompt.push_str(vision::INSTRUCTIONS);
+    }
+    json!([{"role":"system","content":prompt},{"role":"user","content":data.to_string()}])
 }
 fn add(data: &mut V, field: &str, x: V) {
     data[field].as_array_mut().unwrap().push(x);
@@ -287,12 +290,14 @@ impl Service {
                 "INSERT OR REPLACE INTO focus_rules VALUES(?,?,?)",
                 params![a, c, r.to_string()],
             )?;
+            self.forget_focus_images(Some(c));
             self.agent.focus_due.set(None);
             self.focus_version.replace(self.id());
             Ok(())
         })
     }
     pub(crate) fn focus_remove(&self, a: &str, c: &str, erase: bool) -> Result<()> {
+        self.forget_focus_images(Some(c));
         for table in ["focus_rules", "focus_pending", "focus_items", "focus_daily"]
             .iter()
             .take(if erase { 4 } else { 2 })
@@ -307,6 +312,7 @@ impl Service {
         Ok(())
     }
     pub(crate) fn focus_clear(&self, erase: bool) -> Result<()> {
+        self.forget_focus_images(None);
         self.db
             .execute_batch("DELETE FROM focus_rules;DELETE FROM focus_pending;")?;
         if erase {
@@ -325,10 +331,11 @@ impl Service {
         if !self.focus_scope(&a, &r, p, c) || yes(&g["collectionPaused"]) || !peer(m, &r, now) {
             return Ok(false);
         }
-        let fast = URGENT.is_match(s(&m["text"]))
+        let body = json!(vision::content(m));
+        let fast = URGENT.is_match(s(&body))
             || items(&r["keywords"])
                 .iter()
-                .any(|k| normalize(&m["text"]).contains(&normalize(k)));
+                .any(|k| normalize(&body).contains(&normalize(k)));
         let end = r["until"]
             .as_i64()
             .unwrap_or(i64::MAX)
@@ -370,23 +377,32 @@ impl Service {
             return Ok(V::Null);
         }
         let a = self.active_key()?;
+        // While one group waits for read credit, preserve its exact input.
+        // New arrivals in that chat wait their turn without blocking others.
         let next = self
             .db
-            .query_row(
-                "SELECT chat,due FROM focus_pending WHERE account=? AND state='pending'
-             ORDER BY due,created LIMIT 1",
-                [&a],
-                |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)),
-            )
-            .optional()?;
-        let Some((chat, due)) = next else {
+            .prepare(
+                "SELECT chat,min(due) FROM focus_pending
+            WHERE account=? AND state='pending' GROUP BY chat ORDER BY min(created),chat",
+            )?
+            .query_map([&a], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?
+            .into_iter()
+            .map(|(chat, due)| match self.focus_image_batch(&chat) {
+                Some((at, ids)) => (chat, at.max(due), Some(ids)),
+                None => (chat, due, None),
+            })
+            .min_by_key(|(_, due, _)| *due);
+        let Some((chat, due, pinned)) = next else {
             return Ok(V::Null);
         };
         if due > now {
             self.agent.focus_due.set(Some(due));
             return Ok(V::Null);
         }
-        let batch = match self.focus_prepare(&a, &chat) {
+        let batch = match self.focus_prepare(&a, &chat, pinned.as_deref()) {
             Ok(batch) => batch,
             Err(_) => {
                 self.db.execute(
@@ -399,6 +415,7 @@ impl Service {
         };
         self.agent.focus_due.set(None);
         if batch.is_null() {
+            self.forget_focus_images(Some(&chat));
             // A stale reference was removed or a local read was parked.
             // Publish this change from the scheduler. A corrupt source may
             // also prevent rendering, but the batch still stays parked.
@@ -406,10 +423,12 @@ impl Service {
         }
         Ok(batch)
     }
-    fn focus_prepare(&self, a: &str, c: &str) -> Result<V> {
+    fn focus_prepare(&self, a: &str, c: &str, pinned: Option<&str>) -> Result<V> {
         let r = self.focus_rule(a, c)?;
         self.focus_check(&r)?;
-        let ids=self.db.prepare("SELECT mid FROM focus_pending WHERE account=? AND chat=? AND state='pending' ORDER BY due,created,mid LIMIT 24")?.query_map([a,c],|row|row.get::<_,String>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
+        let ids=self.db.prepare("SELECT mid FROM focus_pending WHERE account=? AND chat=? AND state='pending'
+            AND (?3 IS NULL OR mid IN (SELECT value FROM json_each(?3))) ORDER BY due,created,mid LIMIT 24")?
+            .query_map(params![a,c,pinned],|row|row.get::<_,String>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
         let mut all: Vec<_> = self
             .list_messages(c, None)?
             .into_iter()
@@ -426,7 +445,11 @@ impl Service {
                 )?;
                 continue;
             };
-            let size = json!(excerpt(&m["text"], 1100)).to_string().len() + id.len() + 90;
+            let size = json!(excerpt(&json!(vision::content(m)), 1100))
+                .to_string()
+                .len()
+                + id.len()
+                + 90;
             if !fresh.is_empty() && bytes + size > 11000 {
                 break;
             }
@@ -443,9 +466,13 @@ impl Service {
             let from = senders
                 .entry(s(&m["sender"]["id"]).to_owned())
                 .or_insert(next);
-            json!({"id":m["messageId"],"from":from,"at":m["createTimeMs"],"text":excerpt(&m["text"],len)})
+            json!({"id":m["messageId"],"from":from,"at":m["createTimeMs"],"text":excerpt(&json!(vision::content(m)),len)})
         };
         let mut data = json!({"instruction":r["instruction"],"role":r["role"],"at":self.now(),"incoming":fresh.iter().map(|m|line(m,1100)).collect::<Vec<_>>(),"prior":[],"feedback":[],"memories":[],"context":[]});
+        let image_count: usize = fresh.iter().map(vision::count).sum();
+        if image_count > 0 {
+            data["imageCount"] = json!(image_count);
+        }
         let prior=self.focus_rows("SELECT data FROM focus_items WHERE account=? AND chat=? AND json_extract(data,'$.ruleId')=? ORDER BY json_extract(data,'$.tracking') DESC,at DESC LIMIT 18",[a,c,s(&r["ruleId"])])?;
         for x in prior
             .iter()
@@ -496,6 +523,17 @@ impl Service {
         let batch = json!({"rule":r,"fresh":fresh,"messages":messages(&data)});
         self.focus_transition(&batch, "running")?;
         Ok(batch)
+    }
+    pub(crate) fn focus_defer(&self, batch: &V, at: i64) -> Result<()> {
+        let ids = items(&batch["fresh"])
+            .iter()
+            .map(|m| &m["messageId"])
+            .collect::<Vec<_>>();
+        let r = &batch["rule"];
+        self.db.execute("UPDATE focus_pending SET state='pending',due=? WHERE account=? AND chat=? AND state='running' AND mid IN (SELECT value FROM json_each(?))",
+            params![at,s(&r["accountKey"]),s(&r["chatId"]),json!(ids).to_string()])?;
+        self.agent.focus_due.set(None);
+        Ok(())
     }
     pub(crate) fn focus_transition(&self, batch: &V, state: &str) -> Result<()> {
         let ids = json!(
@@ -748,12 +786,13 @@ impl Service {
                 && !yes(&m["deleted"])
                 && !yes(&m["baseline"])
                 && !yes(&m["bodyDeleted"])
-                && !s(&m["text"]).is_empty()
+                && vision::reply_input(m)
         });
         messages.sort_by(by_time);
         let owner = self.binding()?;
         for m in &mut messages {
-            let text = inbox::display_mentions(s(&m["text"]), m, s(&owner["userOpenId"]), &names);
+            let text =
+                inbox::display_mentions(vision::content(m), m, s(&owner["userOpenId"]), &names);
             *m = json!({"messageId":m["messageId"],"createTimeMs":m["createTimeMs"],"sender":names.get(s(&m["sender"]["id"])).map(String::as_str).unwrap_or("群成员"),"text":text.chars().take(2400).collect::<String>(),"truncated":text.chars().count()>2400});
         }
         Ok(json!({"item":x,"messages":messages}))

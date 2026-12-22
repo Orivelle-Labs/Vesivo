@@ -28,7 +28,7 @@ use std::{
 #[cfg(test)]
 mod model_tests;
 pub(crate) mod transition;
-const MAX_LINE: usize = 8 * 1024 * 1024;
+const MAX_LINE: usize = vesivo_core::vision::FRAME_BYTES;
 const MANIFEST: &str = include_str!("../resources/manifest.json");
 const RUNTIME_LOCK: &str = include_str!("../../config/runtime-lock.json");
 const CLI_LOCK: &str = include_str!("../../config/cli-lock.json");
@@ -651,7 +651,8 @@ struct ManualSummary {
     session: String,
     alias: String,
     model: String,
-    generation: String,
+    generation: Value,
+    selection: Option<Value>,
     current: PlannedBatch,
     pending: VecDeque<PlannedBatch>,
     expires: Instant,
@@ -691,7 +692,25 @@ fn explicit_grant(s: &Value, grant: &Value, chat: &str, now: u64) -> bool {
 impl ManualSummary {
     fn request(r: &ProductRequest, s: &Value) -> Option<Self> {
         let learning = &s["agent"]["learning"];
-        let plan = learning["manualPlan"].as_array()?;
+        if r.method != "agent.learnNow"
+            || crate::protocol::validate_request(r).is_err()
+            || learning["running"] != false
+        {
+            return None;
+        }
+        let selection = r.params.get("selection");
+        // A conversation click never inherits the automatic learning queue.
+        // Its receipt covers one chat, ordered identifiers and payload hashes.
+        let selected;
+        let plan = if let Some(v) = selection {
+            selected = vec![
+                json!({"chatId":v["chatId"],"grantId":v["grantId"],"count":v["samples"].as_array()?.len(),
+                "samplesSha256":vesivo_core::digest(&v["samples"]),"binding":vesivo_core::digest(v),"confirmation":true}),
+            ];
+            &selected
+        } else {
+            learning["manualPlan"].as_array()?
+        };
         let mut pending = VecDeque::new();
         let mut total = 0usize;
         let mut needs_confirmation = false;
@@ -713,18 +732,20 @@ impl ManualSummary {
             total = total.checked_add(item.count)?;
             pending.push_back(item);
         }
-        let binding = vesivo_core::learning_plan_binding(plan)?;
-        let confirmation = needs_confirmation.then(|| json!(binding));
         let revision = s["revision"].as_u64()?;
-        let since = learning["manualSinceRevision"].as_u64().unwrap_or(revision);
-        if r.method != "agent.learnNow"
-            || crate::protocol::validate_request(r).is_err()
-            || !(since..=revision).contains(&r.expected_revision?)
-            || learning["manualCount"].as_u64()? != total as u64
-            || learning.get("confirmation") != confirmation.as_ref()
-            || learning["running"] != false
-            || learning.get("confirmation") != r.params.get("confirmation")
-        {
+        if selection.is_none() {
+            let binding = vesivo_core::learning_plan_binding(plan)?;
+            let confirmation = needs_confirmation.then(|| json!(binding));
+            let since = learning["manualSinceRevision"].as_u64().unwrap_or(revision);
+            if !(since..=revision).contains(&r.expected_revision?)
+                || !learning["generation"].is_string()
+                || learning["manualCount"].as_u64()? != total as u64
+                || learning.get("confirmation") != confirmation.as_ref()
+                || learning.get("confirmation") != r.params.get("confirmation")
+            {
+                return None;
+            }
+        } else if r.expected_revision? > revision {
             return None;
         }
         let ticket = Self {
@@ -733,7 +754,8 @@ impl ManualSummary {
             session: s["connection"]["sessionId"].as_str()?.to_owned(),
             alias: s["connection"]["accountAlias"].as_str()?.to_owned(),
             model: r.params["modelFingerprint"].as_str()?.to_owned(),
-            generation: learning["generation"].as_str()?.to_owned(),
+            generation: learning["generation"].clone(),
+            selection: selection.cloned(),
             current: pending.pop_front()?,
             pending,
             delivered: false,
@@ -754,9 +776,9 @@ impl ManualSummary {
             || s["connection"]["sessionId"] != self.session
             || s["runtime"]["paused"] != false
             || s["runtime"]["sleeping"] != false
-            || learning["enabled"] != true
+            || self.selection.is_none()
+                && (learning["enabled"] != true || learning["modelFingerprint"] != self.model)
             || learning["generation"] != self.generation
-            || learning["modelFingerprint"] != self.model
             || s["agent"]["modelFingerprint"] != self.model
             || !s["chats"].as_array().is_some_and(|cs| {
                 cs.iter().any(|c| {
@@ -789,6 +811,11 @@ impl ManualSummary {
             .find(|p| p["chatId"] == self.current.chat_id)
         {
             None => self.current.confirmation,
+            Some(p)
+                if self.selection.is_some() && vesivo_core::retired_summary_policy(p, grant) =>
+            {
+                self.current.confirmation && p["accountKey"] == self.batch["accountKey"]
+            }
             Some(p) => {
                 p["accountKey"] == self.batch["accountKey"]
                     && p["source"] == "owner_gui"
@@ -849,6 +876,7 @@ impl ManualSummary {
             && t["chatId"] == self.current.chat_id
             && t["bodyDeleted"] != true
             && info["manual"] == true
+            && info.get("selection") == self.selection.as_ref()
             && info["generation"] == self.generation
             && info["modelFingerprint"] == self.model
             && info["grantId"] == self.batch["grantId"]
@@ -900,12 +928,19 @@ impl ManualSummary {
             || r.messages[0].role != "system"
             || r.messages[1].role != "user"
             || r.messages[0].content.as_deref()
-                != Some(include_str!("../../crates/vesivo-core/src/learning.txt"))
+                != Some(if self.selection.is_some() {
+                    vesivo_core::SUMMARY_PROMPT
+                } else {
+                    include_str!("../../crates/vesivo-core/src/learning.txt")
+                })
             || !r.messages[1]
                 .content
                 .as_deref()
                 .and_then(|data| serde_json::from_str::<Value>(data).ok())
                 .is_some_and(|data| {
+                    if let Some(selection) = &self.selection {
+                        return vesivo_core::matches_summary_prompt(selection, &data);
+                    }
                     let rows = if data.is_array() {
                         &data
                     } else {
@@ -1092,7 +1127,7 @@ impl Worker {
         thread::spawn(move || {
             let mut reader = BufReader::new(output);
             loop {
-                let mut line = Vec::new();
+                let mut line = zeroize::Zeroizing::new(Vec::new());
                 let read = reader
                     .by_ref()
                     .take((MAX_LINE + 1) as u64)
@@ -1137,6 +1172,14 @@ impl Worker {
     fn accept_snapshot_or_reply(&self, mut value: Value, on_snapshot: &dyn Fn(Value)) {
         // Keep the preview revision and one-use receipt private to the supervisor.
         fn public_snapshot(snapshot: &mut Value) {
+            if let Some(tasks) = snapshot
+                .pointer_mut("/agent/tasks")
+                .and_then(Value::as_array_mut)
+            {
+                for task in tasks.iter_mut().filter_map(Value::as_object_mut) {
+                    task.remove("imageRequest");
+                }
+            }
             if let Some(fields) = snapshot
                 .pointer_mut("/agent/learning")
                 .and_then(Value::as_object_mut)
@@ -1313,12 +1356,13 @@ impl Worker {
     fn claim_summary_if_manual(&self, r: &ModelRequest) -> bool {
         let snapshot = self.model_context.lock().unwrap_or_else(|e| e.into_inner());
         !Self::route_manual(&snapshot, r)
-            || self
-                .manual_summary
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .as_mut()
-                .is_some_and(|ticket| ticket.claim(&snapshot, r))
+            || r.images.is_empty()
+                && self
+                    .manual_summary
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .as_mut()
+                    .is_some_and(|ticket| ticket.claim(&snapshot, r))
     }
 
     fn update_credential_context(&self, snapshot: &Value) {
@@ -1434,17 +1478,18 @@ impl Worker {
             .unwrap_or_default()
             .as_millis() as u64;
         if Self::route_manual(&s, r) {
-            return self
-                .manual_summary
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .as_ref()
-                .is_some_and(|ticket| {
-                    ticket.can_run(&s, r)
-                        && ticket.claimed.as_ref().is_some_and(|(id, hash)| {
-                            id == &r.call_id && *hash == vesivo_core::digest(&json!(r))
-                        })
-                });
+            return r.images.is_empty()
+                && self
+                    .manual_summary
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .as_ref()
+                    .is_some_and(|ticket| {
+                        ticket.can_run(&s, r)
+                            && ticket.claimed.as_ref().is_some_and(|(id, hash)| {
+                                id == &r.call_id && *hash == vesivo_core::digest(&json!(r))
+                            })
+                    });
         }
         // A scheduled summary may run during a per-chat handoff. It has
         // exactly the read-only placeholder schema and no execution loop.
@@ -1459,6 +1504,10 @@ impl Worker {
                         && t["learning"]["generation"].is_string()
                         && t["learning"]["modelFingerprint"] == r.model_fingerprint
                 })
+            });
+        let uses_images = !r.images.is_empty()
+            || vesivo_core::items(&s["agent"]["tasks"]).iter().any(|task| {
+                task["taskId"] == r.task_id && !vesivo_core::items(&task["imageSources"]).is_empty()
             });
         independent_profile(&s)
             && secure_dpop(&s)
@@ -1478,6 +1527,14 @@ impl Worker {
                         && p["readBlocked"] != true
                         && (p["takenOver"] == false || learning)
                         && p["modelConsent"] == true
+                        && (!uses_images
+                            || explicit_grant(&s, &p["readGrantId"], &r.chat_id, now)
+                                && s["readGrants"].as_array().is_some_and(|gs| {
+                                    gs.iter().any(|g| {
+                                        g["grantId"] == p["readGrantId"]
+                                            && g["collectionPaused"] != true
+                                    })
+                                }))
                         && p["modelFingerprint"] == r.model_fingerprint
                         && (p["expiresAtMs"].as_u64().is_some_and(|x| x > now)
                             || continuous_draft_policy(&s, p, &r.chat_id))
@@ -1507,6 +1564,7 @@ impl Worker {
                                             &r.chat_id,
                                             now,
                                         )))
+                        && image_context_matches(t, r)
                         && current_focus_task(&s, t, r, now)
                 })
             })
@@ -1558,28 +1616,24 @@ impl Worker {
             let _ = stdin.write_all(&bytes);
         }
     }
-    fn begin_model(self: &Arc<Self>, value: Value) {
+    fn begin_model(self: &Arc<Self>, mut value: Value) {
         let id = value["request"]["callId"]
             .as_str()
             .unwrap_or("invalid")
             .to_owned();
-        let request =
-            serde_json::from_value::<ModelRequest>(value["request"].clone()).and_then(|r| {
-                if value.as_object().is_some_and(|v| v.len() == 2) {
-                    Ok(r)
-                } else {
-                    Err(serde::de::Error::custom("invalid model event"))
-                }
-            });
-        let request = match request {
-            Ok(r) => r,
-            Err(_) => {
-                self.model_reply(
-                    &id,
-                    Err(NativeError::new("validation", "内部模型请求格式无效。")),
-                );
-                return;
-            }
+        let Some(request) = value
+            .as_object_mut()
+            .filter(|event| {
+                event.len() == 2 && event.get("event").and_then(Value::as_str) == Some("model")
+            })
+            .and_then(|event| event.remove("request"))
+            .and_then(|request| serde_json::from_value::<ModelRequest>(request).ok())
+        else {
+            self.model_reply(
+                &id,
+                Err(NativeError::new("validation", "内部模型请求格式无效。")),
+            );
+            return;
         };
         if self.model_jobs.fetch_add(1, Ordering::SeqCst) >= 2 {
             self.model_jobs.fetch_sub(1, Ordering::SeqCst);
@@ -2391,17 +2445,51 @@ mod tests {
         });
         (dir, worker, reads)
     }
-    fn credential_purpose_settled(worker: &Worker) {
-        let until = Instant::now() + Duration::from_secs(2);
-        while (worker.model.credential_audit_pending()
-            || worker.model.api_credential_read_pending())
-            && Instant::now() < until
-        {
-            thread::sleep(Duration::from_millis(1));
+    #[test]
+    fn vision_request_must_match_the_live_task_turn_and_read_grant() {
+        let (dir, worker, reads) = credential_purpose_fixture();
+        let mut r = model_fixture_request();
+        let mut snapshot = model_fixture_snapshot(&r);
+        snapshot["agent"]["policies"][0]["readGrantId"] = json!("grant");
+        snapshot["readGrants"] = json!([{"grantId":"grant","chatIds":[r.chat_id],"scope":"global","automatic":true,
+            "maxWindowsPerChat":null,"expiresAtMs":null,"decision":"allowed","collectionPaused":false}]);
+        snapshot["agent"]["tasks"][0]["contextMessageIds"] = json!(["om_first", "om_second"]);
+        snapshot["agent"]["tasks"][0]["imageSources"] = json!(["om_first", "om_second"]);
+        let allowed = |s: &Value, req: &ModelRequest| {
+            *worker.model_context.lock().unwrap() = s.clone();
+            worker.model_allowed(req)
+        };
+        assert!(!allowed(&snapshot, &r));
+        for id in ["om_first", "om_second"] {
+            r.images.push(crate::agent_model::ModelImage {
+                message_id: id.into(),
+                jpeg: String::new(),
+            });
         }
-        assert!(
-            !worker.model.credential_audit_pending() && !worker.model.api_credential_read_pending()
-        );
+        assert!(allowed(&snapshot, &r));
+        r.images.reverse();
+        assert!(!allowed(&snapshot, &r));
+        r.images.reverse();
+        for (path, replacement) in [
+            ("/readGrants/0/collectionPaused", json!(true)),
+            ("/readGrants/0/decision", json!("revoked")),
+            ("/readGrants/0/chatIds", json!(["oc_other"])),
+            ("/agent/tasks/0/learning", json!({"manual":true})),
+            ("/agent/tasks/0/contextMessageIds", json!(["om_first"])),
+            ("/agent/policies/0/takenOver", json!(true)),
+            ("/agent/policies/0/modelConsent", json!(false)),
+        ] {
+            let mut s = snapshot.clone();
+            if path.ends_with("learning") {
+                s["agent"]["tasks"][0]["learning"] = replacement;
+            } else {
+                *s.pointer_mut(path).unwrap() = replacement;
+            }
+            assert!(!allowed(&s, &r), "{path}");
+        }
+        assert_eq!(reads.load(Ordering::SeqCst), 0);
+        drop(worker);
+        fs::remove_dir_all(dir).unwrap();
     }
     #[test]
     fn codex_setup_purpose_survives_real_snapshot_audit_while_production_stops() {
@@ -2523,91 +2611,7 @@ mod tests {
         }
     }
     #[test]
-    fn credential_purpose_actual_snapshot_audit_allows_paused_manual_read() {
-        use crate::agent_model::CredentialCheckReply;
-        let mut all_readable = true;
-        for mode in 0..4 {
-            let (dir, worker, reads) = credential_purpose_fixture();
-            let mut snapshot = model_fixture_snapshot(&model_fixture_request());
-            snapshot["runtime"]["paused"] = json!(true);
-            snapshot["agent"]["enabled"] = json!(false);
-            snapshot["connection"]["identityState"] = json!("unverified");
-            worker.accept_snapshot_or_reply(json!({"event":"state","snapshot":snapshot}), &|_| {});
-            let fingerprint = worker.model.fingerprint().unwrap().unwrap();
-            let check = worker
-                .model
-                .begin_credential_check("synthetic-local-check", &fingerprint)
-                .unwrap();
-            snapshot["revision"] = json!(2);
-            let audit_worker = worker.clone();
-            let callbacks = Arc::new(AtomicUsize::new(0));
-            let seen = callbacks.clone();
-            let runtime = tokio::runtime::Builder::new_current_thread()
-                .enable_all()
-                .build()
-                .unwrap();
-            let result = runtime.block_on(crate::run_local_credential_check(
-                &check,
-                &tokio::sync::Mutex::new(()),
-                || true,
-                move || {
-                    let (tx, rx) = mpsc::channel();
-                    audit_worker
-                        .pending
-                        .lock()
-                        .unwrap()
-                        .insert("synthetic-audit".into(), tx);
-                    if mode == 0 || mode == 2 {
-                        audit_worker.accept_snapshot_or_reply(
-                            json!({"event":"state","snapshot":snapshot}),
-                            &|_| {
-                                seen.fetch_add(1, Ordering::SeqCst);
-                            },
-                        );
-                    }
-                    let data = if mode == 0 {
-                        Value::Null
-                    } else if mode == 3 {
-                        json!({"snapshot":snapshot})
-                    } else {
-                        snapshot
-                    };
-                    // Same production method as the JSONL reader, including
-                    // context update before pending-reply delivery. Mode 2's
-                    // state and RPC snapshots intentionally share revision 2.
-                    audit_worker.accept_snapshot_or_reply(
-                        json!({"requestId":"synthetic-audit","ok":true,"revision":2,"data":data}),
-                        &|_| {},
-                    );
-                    rx.recv_timeout(Duration::from_secs(2))
-                        .map_err(|_| NativeError::new("process", "synthetic audit delivery failed"))
-                },
-            ));
-            let count = reads.load(Ordering::SeqCst);
-            println!(
-                "synthetic_snapshot_audit mode={mode} result={} vault_reads={count} sdk_security_http=0",
-                serde_json::to_string(&result).unwrap()
-            );
-            all_readable &= result == CredentialCheckReply::Readable && count == 1;
-            assert_eq!(
-                callbacks.load(Ordering::SeqCst),
-                usize::from(mode == 0 || mode == 2)
-            );
-            assert_eq!(worker.revision.load(Ordering::SeqCst), 2);
-            drop(check);
-            drop(runtime);
-            credential_purpose_settled(&worker);
-            drop(worker);
-            fs::remove_dir_all(dir).unwrap();
-        }
-        assert!(
-            all_readable,
-            "ordinary paused/off/unverified audit snapshots must permit exactly one credential-only read"
-        );
-    }
-    #[test]
     fn credential_purpose_all_production_context_conditions_still_cancel_inference() {
-        use crate::agent_model::CredentialCheckReply;
         for (field, value) in [
             ("/runtime/paused", json!(true)),
             ("/agent/enabled", json!(false)),
@@ -2628,43 +2632,20 @@ mod tests {
             worker.accept_snapshot_or_reply(json!({"event":"state","snapshot":snapshot}), &|_| {});
             assert!(worker.model_allowed(&request));
             let before = worker.model.inference_generation();
-            let fingerprint = worker.model.fingerprint().unwrap().unwrap();
-            let check = worker
-                .model
-                .begin_credential_check("synthetic-check", &fingerprint)
-                .unwrap();
             *snapshot.pointer_mut(field).unwrap() = value;
             snapshot["revision"] = json!(2);
             worker.accept_snapshot_or_reply(json!({"event":"state","snapshot":snapshot}), &|_| {});
             assert!(worker.model.inference_generation() > before);
             assert!(!worker.model_allowed(&request));
-            assert!(check.status().is_ok());
-            let runtime = tokio::runtime::Builder::new_current_thread()
-                .enable_all()
-                .build()
-                .unwrap();
-            assert_eq!(
-                runtime.block_on(check.read(|| true)),
-                CredentialCheckReply::Readable
-            );
-            assert_eq!(reads.load(Ordering::SeqCst), 1);
-            drop(check);
-            drop(runtime);
-            credential_purpose_settled(&worker);
+            assert_eq!(reads.load(Ordering::SeqCst), 0);
             drop(worker);
             fs::remove_dir_all(dir).unwrap();
         }
     }
     #[test]
-    fn credential_purpose_sleep_unknown_sleep_stop_eof_and_all_still_stop_manual_checks() {
-        use crate::agent_model::CredentialCheckReason;
+    fn sleep_unknown_sleep_stop_eof_and_full_cancellation_stop_inference_without_reading_keys() {
         for cause in 0..5 {
             let (dir, worker, reads) = credential_purpose_fixture();
-            let fingerprint = worker.model.fingerprint().unwrap().unwrap();
-            let check = worker
-                .model
-                .begin_credential_check("synthetic-check", &fingerprint)
-                .unwrap();
             let before = worker.model.inference_generation();
             if cause < 2 {
                 let mut snapshot = model_fixture_snapshot(&model_fixture_request());
@@ -2688,18 +2669,7 @@ mod tests {
                 worker.model.cancel_all();
             }
             assert!(worker.model.inference_generation() > before);
-            let runtime = tokio::runtime::Builder::new_current_thread()
-                .enable_all()
-                .build()
-                .unwrap();
-            assert_eq!(
-                runtime.block_on(check.read(|| true)),
-                CredentialCheckReason::Stopped.reply()
-            );
             assert_eq!(reads.load(Ordering::SeqCst), 0);
-            drop(check);
-            drop(runtime);
-            credential_purpose_settled(&worker);
             drop(worker);
             fs::remove_dir_all(dir).unwrap();
         }
@@ -3792,6 +3762,64 @@ createInterface({input:process.stdin}).on('line',line=>{const r=JSON.parse(line)
 
 // The focus rule is an additional constraint. A model plan cannot opt into a
 // different route or acquire the action set of a delegated conversation.
+fn image_context_matches(task: &Value, r: &ModelRequest) -> bool {
+    let sources = vesivo_core::items(&task["imageSources"]);
+    let stage = &task["imageRequest"];
+    if sources.is_empty() {
+        return r.images.is_empty() && stage.is_null();
+    }
+    if !task["learning"].is_null()
+        || !task["review"].is_null()
+        || task["bodyDeleted"] == true
+        || !sources
+            .iter()
+            .all(|mid| vesivo_core::items(&task["contextMessageIds"]).contains(mid))
+    {
+        return false;
+    }
+    let expected = if stage.is_null() {
+        if r.tools.is_empty() {
+            return false;
+        }
+        sources
+    } else {
+        // An extraction may read only this exact slice and cannot call tools.
+        // A text-only synthesis must cover the entire ordered image sequence.
+        let (Some(start), Some(count), Some(text)) = (
+            stage["start"].as_u64(),
+            stage["count"].as_u64(),
+            r.messages
+                .get(1)
+                .filter(|m| m.role == "user")
+                .and_then(|m| m.content.as_deref()),
+        ) else {
+            return false;
+        };
+        if stage["callId"] != r.call_id
+            || stage["taskId"] != r.task_id
+            || stage["inputHash"] != vesivo_core::sha256(text)
+            || count != r.images.len() as u64
+            || start > sources.len() as u64
+        {
+            return false;
+        }
+        if count == 0 {
+            return start == sources.len() as u64 && !r.tools.is_empty();
+        }
+        if !r.is_image_observation() {
+            return false;
+        }
+        let Some(slice) = sources.get(start as usize..(start + count) as usize) else {
+            return false;
+        };
+        slice
+    };
+    expected.len() == r.images.len()
+        && expected
+            .iter()
+            .zip(&r.images)
+            .all(|(mid, p)| mid == &p.message_id)
+}
 fn current_focus_task(s: &Value, t: &Value, r: &ModelRequest, now: u64) -> bool {
     let key = t["businessKey"].as_str().unwrap_or_default();
     let (rule, tool) = if key.starts_with("focus-analysis:") {
@@ -3802,8 +3830,7 @@ fn current_focus_task(s: &Value, t: &Value, r: &ModelRequest, now: u64) -> bool 
         return true;
     };
     rule.is_string()
-        && r.tools.len() == 1
-        && r.tools[0].name == tool
+        && (r.is_image_observation() || r.tools.len() == 1 && r.tools[0].name == tool)
         && s["agent"]["focus"]["rules"]
             .as_array()
             .is_some_and(|rules| {

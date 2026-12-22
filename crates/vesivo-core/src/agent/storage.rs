@@ -407,6 +407,7 @@ impl Service {
             t
         };
         self.db.execute("INSERT INTO agent_tasks VALUES (?,?,?,?,?,?) ON CONFLICT(task_id) DO UPDATE SET status=excluded.status,task_json=excluded.task_json",params![s(&t["taskId"]),s(&t["accountKey"]),s(&t["chatId"]),s(&t["businessKey"]),s(&t["status"]),t.to_string()])?;
+        self.discard_stale_images(t);
         Ok(())
     }
     pub(super) fn a_context(&self, id: &str) -> Result<V> {
@@ -438,6 +439,7 @@ impl Service {
     }
     pub(crate) fn save_proposal(&self, m: &V) -> Result<()> {
         self.db.execute("INSERT INTO agent_memory_proposals VALUES (?,?,?,?) ON CONFLICT(memory_id) DO UPDATE SET memory_json=excluded.memory_json",params![s(&m["memoryId"]),s(&m["accountKey"]),s(&m["chatId"]),m.to_string()])?;
+        self.proposal_version.replace(self.id());
         Ok(())
     }
     pub(crate) fn remove_proposal(&self, account: &str, id: &str) -> Result<()> {
@@ -445,6 +447,7 @@ impl Service {
             "DELETE FROM agent_memory_proposals WHERE account_key=? AND memory_id=?",
             [account, id],
         )?;
+        self.proposal_version.replace(self.id());
         Ok(())
     }
     pub(crate) fn save_memory(&self, m: &V) -> Result<()> {
@@ -453,6 +456,7 @@ impl Service {
             "仅可写入本人确认的记忆。",
         )?;
         self.db.execute("INSERT INTO agent_memories VALUES (?,?,?,?,0) ON CONFLICT(memory_id) DO UPDATE SET memory_json=excluded.memory_json,deleted=0",params![s(&m["memoryId"]),s(&m["accountKey"]),s(&m["chatId"]),m.to_string()])?;
+        self.memory_version.replace(self.id());
         Ok(())
     }
     pub(crate) fn agent_operation(&self, id: &str) -> Result<V> {

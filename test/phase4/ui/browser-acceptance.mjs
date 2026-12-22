@@ -320,7 +320,8 @@ try {
     {endpoint:'https://fixture.invalid/v1',protocol:'openai-responses',model:'gpt-5.4',models:{reply:'gpt-5.4-mini',learning:'gpt-5.3-codex',task:'gpt-5.2'}},
   ]);
   await byButton('更多操作').click();
-  await page.getByRole('menuitem',{name:'检查本机密钥'}).waitFor();
+  await page.getByRole('menuitem',{name:'发送测试文本'}).waitFor();
+  assert.deepEqual(await page.getByRole('menuitem').allTextContents(),['发送测试文本','删除模型配置']);
   await page.getByRole('menuitem',{name:'发送测试文本'}).click();
   assert.ok(await byButton('发送测试',dialog).isDisabled());
   await byButton('取消',dialog).click();
@@ -404,28 +405,30 @@ async function checkMenubar(browser, main, origin, out, errors) {
     }
   };
   const actual = await main.evaluate(()=>globalThis.__summary);
-  assert.deepEqual(actual,{dark:false,paused:true,sleeping:false,replies:0,decisions:0,unread:0,due:0,collection:'已暂停',agent:'已暂停'});
+  assert.deepEqual(actual,{dark:false,paused:true,sleeping:false,pending:0,replies:0,decisions:0,unread:0,due:0,collection:'已暂停',agent:'已暂停'});
   await update(actual);
   await menu.getByText('已全部停止').waitFor();
   await press('继续活动','resume');
-  const demo={...actual,paused:false,replies:2,decisions:1,unread:12,due:2,collection:'收信中',agent:'发送前逐条确认'};
+  const demo={...actual,paused:false,pending:2,replies:2,decisions:1,unread:12,due:2,collection:'收信中',agent:'发送前逐条确认'};
   for (const theme of ['light','dark']) {
     await update({...demo,dark:theme==='dark'});
     await menu.getByText('12 条未读').waitFor();
     await menu.getByText('今天到期 2 项').waitFor();
-    assert.equal(await menu.locator('.total strong').innerText(),'3');
+    assert.equal(await menu.locator('.total strong').innerText(),'2');
+    assert.equal((await menu.locator('.detail').innerText()).replace(/\s+/g,' '),'2 条回复待确认 · 1 项待决定');
     assert.equal(await menu.locator('main').evaluate(e=>e.classList.contains('dark')),theme==='dark');
     assert.equal(await menu.locator('main').evaluate(e=>e.scrollHeight<=e.clientHeight+1 && e.scrollWidth===e.clientWidth),true);
     await menu.mouse.move(0,0);
     await menu.screenshot({path:join(out,'screenshots','menubar-'+theme+'.png'),omitBackground:true});
   }
   await press('全部停止','pause');
-  await press(/新动态/,'inbox');
-  await main.getByRole('button',{name:'新动态',pressed:true}).waitFor();
-  await press(/项待处理/,'pending');
+  await press(/未读消息/,'inbox');
   await main.getByRole('button',{name:'待处理',pressed:true}).waitFor();
-  await press(/新动态/,'inbox');
-  await main.getByRole('button',{name:'新动态',pressed:true}).waitFor();
+  assert.equal(await main.getByRole('button',{name:'新动态'}).count(),0);
+  await press(/个会话待处理/,'pending');
+  await main.getByRole('button',{name:'待处理',pressed:true}).waitFor();
+  await press(/未读消息/,'inbox');
+  await main.getByRole('button',{name:'待处理',pressed:true}).waitFor();
   await press(/今天到期/,'tasks');
   await press('设置','settings');
   await press('打开 Vesivo','open');

@@ -143,6 +143,7 @@ impl Store {
                         map.insert("contentSha256".to_string(), json!(sha256(text)));
                     }
                     map.remove("richText");
+                    map.remove("imageKeys");
                     map.remove("mentionRefs");
                     if let Some(V::Object(auth)) = map.get_mut("authorization") {
                         auth.remove("text");
@@ -177,7 +178,11 @@ impl Service {
             return Ok(json!({"messageCount":0,"bodyCount":0,"operationCount":0,"unknownCount":0}));
         }
         let store = self.current_store()?;
-        let (messages,bodies)=store.db.query_row("SELECT count(*),count(*) FILTER(WHERE json_type(message_json,'$.text')='text' OR json_type(message_json,'$.richText')='text') FROM messages WHERE account_key=?",[&store.key],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,i64>(1)?)))?;
+        let (messages,bodies)=store.db.query_row(
+            "SELECT count(*),count(*) FILTER(WHERE json_type(message_json,'$.text')='text'
+                OR json_type(message_json,'$.richText')='text' OR json_array_length(message_json,'$.imageKeys')>0)
+                FROM messages WHERE account_key=?",
+            [&store.key],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,i64>(1)?)))?;
         let (ops,unknown)=store.db.query_row("SELECT count(*),count(*) FILTER(WHERE status IN ('sending','accepted','unknown')) FROM operations WHERE account_key=?",[&store.key],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,i64>(1)?)))?;
         let mut value = json!({"messageCount":messages,"bodyCount":bodies,"operationCount":ops,"unknownCount":unknown});
         if self.verified_connection() {
@@ -189,6 +194,12 @@ impl Service {
         let Some(chat) = p["chatId"].as_str() else {
             return fail("validation", "消息查看范围无效。");
         };
+        if let Some(filter) = p.get("summary") {
+            if p.get("offset").is_some() || p.get("limit").is_some() {
+                return fail("validation", "总结范围和消息分页不能同时指定。");
+            }
+            return self.conversation_preview(chat, filter);
+        }
         let (offset, limit) = page_range(p, "消息查看范围无效。")?;
         if self.active_key()?.is_empty() {
             return Ok(json!({"messages":[],"total":0}));
@@ -248,7 +259,13 @@ impl Service {
                 }
             }
             if let Some(map) = m.as_object_mut() {
-                for key in ["sender", "firstSeenMs", "mentionOpenIds", "mentionRefs"] {
+                for key in [
+                    "sender",
+                    "firstSeenMs",
+                    "mentionOpenIds",
+                    "mentionRefs",
+                    "imageKeys",
+                ] {
                     map.remove(key);
                 }
                 if map.get("deleted").is_some_and(yes) || map.get("bodyDeleted").is_some_and(yes) {

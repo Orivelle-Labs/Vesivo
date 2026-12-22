@@ -315,6 +315,30 @@ impl Service {
             .get(&self.active_key()?)
             .ok_or_else(invalid_store)
     }
+    // Historic rows may outlive an earlier grant. Match the collector's
+    // inclusive history limit and strictly later automatic-consent instant.
+    pub(crate) fn local_read_start_ms(&self, chat: &V, grant: &V) -> Result<i64> {
+        if !yes(&chat["actions"]["read_context"])
+            || !self.has_message_scope(chat)
+            || (grant["scope"] == "global") != (chat["readMode"] == "inherit")
+            || !integer(&grant["earliestReadSec"], 0, i64::MAX)
+            || yes(&grant["automatic"]) && !integer(&grant["approvedAtMs"], 0, i64::MAX)
+        {
+            return Err(safe_error("permission"));
+        }
+        let mut start = n(&grant["earliestReadSec"]);
+        if let Some(stored) = self.current_store()?.chat(s(&chat["chatId"]))? {
+            if stored["chatType"] != chat["chatType"] {
+                return Err(safe_error("permission"));
+            }
+            start = start.max(n(&stored["historyStartSec"]));
+        }
+        let mut since = start.saturating_mul(1000);
+        if yes(&grant["automatic"]) {
+            since = since.max(n(&grant["approvedAtMs"]).saturating_add(1));
+        }
+        Ok(since)
+    }
     pub(crate) fn list_messages(&self, chat: &str, ids: Option<&V>) -> Result<Vec<V>> {
         if self.active_key()?.is_empty() {
             return Ok(Vec::new());

@@ -61,6 +61,23 @@ function fixture(t) {
   return { client, ui, calls, port, html };
 }
 
+test('recoverable DPoP errors explain the failing check and leave recheck to the owner', async t => {
+  const f=fixture(t);
+  const connection={...f.client.snapshot.connection,accountAlias:'account-123456789012',attemptId:null,configState:'ready',
+    oauthState:'needs_authorization',canRecheckDpop:true,reason:'DPoP 签名时间未能与飞书同步。'};
+  f.client.snapshot={...f.client.snapshot,connection};
+  const html=await f.html();
+  assert.match(html,/DPoP 签名时间/);
+  assert.match(html,/重新核对连接/);
+  assert.match(html,/重新授权/);
+  assert.equal(f.ui.stage.value,'restore');
+  assert.equal(f.calls.length,0);
+  f.client.snapshot={...f.client.snapshot,connection:{...connection,canRecheckDpop:undefined,reason:'飞书登录与本机 DPoP 密钥不匹配。'}};
+  assert.equal(f.ui.stage.value,'start');
+  assert.doesNotMatch(await f.html(),/重新核对连接/);
+  assert.equal(f.calls.length,0);
+});
+
 test('archive storage failure is visible inside the still-open modal, clears confirmation and never starts another flow', async t => {
   const f = fixture(t), before = JSON.stringify(f.client.snapshot);
   f.ui.archiveConsent.value = true;

@@ -100,12 +100,11 @@
 
 ## 宿主请求与窗口
 
-以下 15 个请求由原生入口处理，另计于工作进程方法之外。来源为 [IPC 校验](../../src-tauri/src/protocol.rs)和[宿主分派](../../src-tauri/src/lib.rs)。
+以下 13 个请求由原生入口处理，另计于工作进程方法之外。来源为 [IPC 校验](../../src-tauri/src/protocol.rs)和[宿主分派](../../src-tauri/src/lib.rs)。
 
 | 范围 | 原生请求 | 回归入口 |
 | --- | --- | --- |
 | API 与路由 | `model.save`、`model.saveChatGPT`、`model.delete`、`model.test`、`model.list` | `model::tests`、`agent_model::tests`、`worker::model_tests` |
-| 本机凭据核对 | `model.credential.check`、`model.credential.cancel` | `agent_model::local_credential_check_tests`、`worker::tests` |
 | 登录 | `model.login.start`、`model.login.status`、`model.login.open`、`model.login.cancel` | `model_login::tests`、`lifecycle::tests` |
 | 更新 | `update.check`、`update.download`、`update.cancel`、`update.install` | `updates::tests`、`updates::install::`、`takeover::tests` |
 
@@ -120,7 +119,7 @@
 
 ## 旧用例到回归入口
 
-保留各文件的原 JavaScript 断言。下表标明相应的 Rust 套件或原有界面、封包检查。逐个 JS 参数组合仍以原套件结果为准。
+下表按封存时的 JavaScript 测试文件列出对应的 Rust、界面或封包检查。已下线的操作改测旧请求被拒绝。逐个 JS 参数组合仍以原套件结果为准。
 
 | 原测试文件 | 对应检查 |
 | --- | --- |
@@ -192,7 +191,7 @@
 | `test/phase4/ui/feishu-handoff.test.mjs` | 保留 Vue 回归 |
 | `test/phase4/ui/first-connection.test.mjs` | 保留 Vue 回归 |
 | `test/phase4/ui/follow-expiry-draft.test.mjs` | 保留 Vue 回归 |
-| `test/phase4/ui/local-api-credential-check.test.mjs` | 保留 Vue 回归 |
+| `test/phase4/ui/local-api-credential-check.test.mjs` | 设置页回归见 [model-settings.test.mjs](../../test/phase4/ui/model-settings.test.mjs)，旧操作拒绝测试见 `protocol::tests` |
 | `test/phase4/ui/model-auth-reason.test.mjs` | 保留 Vue 回归 |
 | `test/phase4/ui/notices.test.mjs` | 保留 Vue 回归 |
 | `test/phase4/ui/overview.test.mjs` | 保留 Vue 回归 |

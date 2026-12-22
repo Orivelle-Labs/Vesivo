@@ -17,7 +17,12 @@ mod learning;
 mod request;
 mod service;
 mod storage;
+pub mod vision;
 pub use inbox::reconcile_account_set;
+pub use learning::conversation::{
+    SUMMARY_PROMPT, matches_summary_prompt, retired_summary_policy, valid_summary_filter,
+    valid_summary_selection,
+};
 pub use learning::{LEARNING_BATCH_LIMIT, learning_hints, plan_binding as learning_plan_binding};
 pub use request::{internal_method, protective_control};
 pub use storage::Owner;
@@ -34,6 +39,11 @@ pub trait Host: Send + Sync {
         Ok(Box::new(move || Ok(result.take())))
     }
     fn call(&self, kind: &str, params: V) -> Result<V>;
+    /// Re-encode one already-authorized local JPEG after an explicit size
+    /// rejection. Never fetch the original again or write it to disk.
+    fn smaller_jpeg(&self, _encoded: &str) -> Option<String> {
+        None
+    }
     fn emit(&self, event: V);
     // A single revision published solely to record interrupted work. Never
     // called for a permission, identity or configuration change.
@@ -75,6 +85,8 @@ pub struct Service {
     agent: agent::Agent,
     focus_alert: Cell<Option<&'static str>>,
     focus_version: RefCell<String>,
+    memory_version: RefCell<String>,
+    proposal_version: RefCell<String>,
     _owner: Owner,
 }
 pub type Result<T> = std::result::Result<T, Error>;

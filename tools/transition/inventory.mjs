@@ -106,11 +106,8 @@ line('外部工具为 '+b.externalTools.map(label).join('、')+'。调用前复�
 line('');
 line('## 宿主请求与窗口');
 line('');
-line('以下 15 个请求由原生入口处理，另计于工作进程方法之外。来源为 [IPC 校验](../../src-tauri/src/protocol.rs)和[宿主分派](../../src-tauri/src/lib.rs)。');
-line('');
 const nativeGroups=[
   ['API 与路由','model.save model.saveChatGPT model.delete model.test model.list','model::tests、agent_model::tests、worker::model_tests'],
-  ['本机凭据核对','model.credential.check model.credential.cancel','agent_model::local_credential_check_tests、worker::tests'],
   ['登录','model.login.start model.login.status model.login.open model.login.cancel','model_login::tests、lifecycle::tests'],
   ['更新','update.check update.download update.cancel update.install','updates::tests、updates::install::、takeover::tests'],
 ];
@@ -118,6 +115,8 @@ const native=read('src-tauri/src/protocol.rs').split('pub fn validate_request(')
 const methods=[...new Set([...native.matchAll(/"((?:model|update)\.[\w.]+)"/g)].map(x=>x[1]))].sort();
 assert.deepEqual(methods,nativeGroups.flatMap(([,m])=>m.split(' ')).sort());
 assert(!methods.some(m=>b.methods.includes(m)));
+line('以下 '+methods.length+' 个请求由原生入口处理，另计于工作进程方法之外。来源为 [IPC 校验](../../src-tauri/src/protocol.rs)和[宿主分派](../../src-tauri/src/lib.rs)。');
+line('');
 line('| 范围 | 原生请求 | 回归入口 |');
 line('| --- | --- | --- |');
 for(const [name,m,checks] of nativeGroups)line('| '+[name,m.split(' ').map(label).join('、'),checks.split('、').map(label).join('、')].join(' | ')+' |');
@@ -134,11 +133,15 @@ line('- 只读操作重启后可重新取数。中断写请求保留旧操作标
 line('');
 line('## 旧用例到回归入口');
 line('');
-line('保留各文件的原 JavaScript 断言。下表标明相应的 Rust 套件或原有界面、封包检查。逐个 JS 参数组合仍以原套件结果为准。');
+line('下表按封存时的 JavaScript 测试文件列出对应的 Rust、界面或封包检查。已下线的操作改测旧请求被拒绝。逐个 JS 参数组合仍以原套件结果为准。');
 line('');
 line('| 原测试文件 | 对应检查 |');
 line('| --- | --- |');
 for (const p of git('ls-tree','-r','--name-only',baseline,'test').split('\n').filter(p=>/\.test\.m?js$/.test(p))){
+ if(p==='test/phase4/ui/local-api-credential-check.test.mjs'){
+   line('| '+label(p)+' | 设置页回归见 [model-settings.test.mjs](../../test/phase4/ui/model-settings.test.mjs)，旧操作拒绝测试见 '+label('protocol::tests')+' |');
+   continue;
+ }
  const g=/\/ui\//.test(p)?'保留 Vue 回归':/github/.test(p)?'updates::tests + 保留发布预演':/release|acceptance|bundle|asset-manifest/.test(p)?'保留封包与验收检查':/upgrade|startup|database/.test(p)?groups[2].tests:/focus/.test(p)?groups[11].tests:/native-model|credential|worker|owned-runtime/.test(p)?groups[1].tests:/agent-tools|calendar|wiki|send|freebusy/.test(p)?groups[7].tests:/adapter|cli\//.test(p)?groups[3].tests:/preparation|onboarding|connection|reauthorization|provisioning/.test(p)?groups[4].tests:/poller|state\/|permission/.test(p)?groups[6].tests:/client-service|main-boundaries/.test(p)?groups[5].tests:/codex|diagnostic|http-rejection/.test(p)?'原生模型与原有诊断套件':groups[8].tests;
  line('| '+label(p)+' | '+g+' |');
 }

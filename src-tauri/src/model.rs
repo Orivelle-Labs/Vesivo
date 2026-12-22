@@ -1080,6 +1080,7 @@ impl ModelStore {
     pub async fn test(self: &Arc<Self>) -> NativeResult<Value> {
         let fingerprint = self.fingerprint()?.ok_or_else(storage)?;
         let request = crate::agent_model::ModelRequest {
+            images: vec![],
             call_id: uuid::Uuid::new_v4().to_string(),
             task_id: "model-test".into(),
             account_key: "0".repeat(64),

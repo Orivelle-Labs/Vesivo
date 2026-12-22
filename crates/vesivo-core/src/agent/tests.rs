@@ -57,6 +57,9 @@ struct Mock {
     incoming: Mutex<Vec<V>>,
     read_status: Mutex<V>,
     sent: Mutex<Vec<V>>,
+    image_reads: Mutex<Vec<V>>,
+    image_error: Mutex<V>,
+    image_length: AtomicU64,
     lose_reply: AtomicBool,
     stale: AtomicBool,
     cancelled: AtomicBool,
@@ -66,6 +69,9 @@ struct Mock {
     published: AtomicU64,
 }
 impl Host for Mock {
+    fn smaller_jpeg(&self, encoded: &str) -> Option<String> {
+        (encoded.len() > 4096).then(|| vision_tests::sized_payload(1024))
+    }
     fn now(&self) -> i64 {
         self.time.load(SeqCst)
     }
@@ -143,6 +149,24 @@ impl Host for Mock {
                 ok(page)
             }
             "groupMuteStatus" => ok(json!({})),
+            "messageImage" => {
+                self.image_reads.lock().unwrap().push(p.clone());
+                let error = self.image_error.lock().unwrap();
+                if !error.is_null() {
+                    return Ok(error.clone());
+                }
+                assert!(
+                    self.incoming
+                        .lock()
+                        .unwrap()
+                        .iter()
+                        .any(|m| m["messageId"] == p["messageId"]
+                            && has(&m["imageKeys"], &p["imageKey"]))
+                );
+                ok(
+                    json!({"messageId":p["messageId"],"jpeg":vision_tests::sized_payload(self.image_length.load(SeqCst) as usize)}),
+                )
+            }
             "messageReadStatus" => ok(self.read_status.lock().unwrap().clone()),
             "listMessages" => ok(
                 json!({"items":self.incoming.lock().unwrap().iter().filter(|m|m["chatId"]==p["chatId"]).cloned().collect::<Vec<_>>(),"hasMore":false,"nextPageToken":null}),
@@ -476,6 +500,119 @@ fn feishu_read_direct_message_keeps_draft_pending_for_approval() {
 }
 
 #[test]
+fn unanswered_turn_survives_expiry_restart_rejection_and_model_skip_until_dismissed() {
+    let (root, h, mut v) = setup();
+    h.push(answer("收到。"));
+    h.feed(&mut v, incoming(PERSON, "om_late", "请核对交付日期。"));
+    let a = approval(&v);
+    let id = &a["taskId"];
+    h.advance(600000);
+    assert_eq!(first(&v)["status"], "waiting_owner");
+    assert_eq!(
+        v.agent_snapshot().unwrap()["approvals"][0]["status"],
+        "expired"
+    );
+    h.advance(6 * HOUR);
+    v.recheck_inbox().unwrap();
+    let late = first(&v);
+    assert_eq!(late["status"], "waiting_owner");
+    assert_eq!(late["ownerReview"], "aged");
+    assert_eq!(late["pendingCalls"], json!([]));
+    assert!(items(&v.agent_snapshot().unwrap()["approvals"]).is_empty());
+    v.recheck_inbox().unwrap();
+    assert_eq!(first(&v), late);
+    drop(v);
+    let mut v = restore(&root, &h);
+    let action = |t: &V, action: &str| json!({"taskId":id,"version":t["informationVersion"],"action":action,"note":""});
+    h.push(answer("重新核对。"));
+    call(&mut v, "tasks.inbox", action(&late, "redraft"));
+    v.agent_tick().unwrap();
+    let b = approval(&v);
+    assert_ne!(a["approvalId"], b["approvalId"]);
+    assert_eq!(
+        request(
+            &mut v,
+            "approvals.decide",
+            json!({"approvalId":a["approvalId"],"decision":"approve"})
+        )["ok"],
+        false
+    );
+    call(
+        &mut v,
+        "approvals.decide",
+        json!({"approvalId":b["approvalId"],"decision":"reject"}),
+    );
+    let declined = first(&v);
+    assert_eq!(declined["status"], "waiting_owner");
+    assert_eq!(declined["pendingCalls"], json!([]));
+    assert_eq!(declined["ownerReview"], "declined");
+    h.push(answer(r#"{"skip":true}"#));
+    call(&mut v, "tasks.inbox", action(&declined, "redraft"));
+    v.agent_tick().unwrap();
+    let skip = first(&v);
+    assert_eq!(skip["status"], "waiting_owner");
+    assert_eq!(skip["ownerReview"], "skip");
+    assert_eq!(
+        request(&mut v, "tasks.inbox", action(&declined, "dismiss"))["ok"],
+        false
+    );
+    call(&mut v, "tasks.inbox", action(&skip, "dismiss"));
+    assert_eq!(first(&v)["reason"], "本人确认无需处理");
+    assert_eq!(h.writes(), 0);
+}
+
+#[test]
+fn only_a_matching_group_reply_or_owner_action_closes_each_independent_turn() {
+    let (_root, h, mut v) = setup();
+    for id in ["om_contract", "om_delivery", "om_budget"] {
+        h.push(answer("我会核对。"));
+        h.feed(
+            &mut v,
+            merged(
+                incoming(GROUP, id, "何时确认？"),
+                &json!({"mentionOpenIds":[OWNER]}),
+            ),
+        );
+    }
+    let original = v.agent_snapshot().unwrap();
+    assert_eq!(items(&original["approvals"]).len(), 3);
+    let mine = |id: &str, parent: &str| {
+        merged(
+            incoming(GROUP, id, "本人发言"),
+            &json!({"sender":{"type":"user","id":OWNER},"parentId":parent}),
+        )
+    };
+    h.feed(&mut v, mine("om_lunch", ""));
+    let snapshot = v.agent_snapshot().unwrap();
+    assert!(items(&snapshot["approvals"]).is_empty());
+    assert_eq!(items(&snapshot["tasks"]).len(), 3);
+    assert!(
+        items(&snapshot["tasks"])
+            .iter()
+            .all(|t| t["status"] == "waiting_owner" && t["ownerReview"] == "owner_speaking")
+    );
+    h.feed(&mut v, mine("om_answer", "om_delivery"));
+    let tasks = v
+        .agent_tasks(&v.active_key().unwrap(), Some(GROUP))
+        .unwrap();
+    assert_eq!(tasks[0]["status"], "waiting_owner");
+    assert_eq!(tasks[1]["reason"], "本人已回复");
+    assert_eq!(tasks[2]["status"], "waiting_owner");
+    let t = &tasks[2];
+    call(
+        &mut v,
+        "tasks.inbox",
+        json!({"action":"takeover","version":t["informationVersion"],"taskId":t["taskId"],"note":""}),
+    );
+    assert_eq!(v.agent_task(s(&t["taskId"])).unwrap()["reason"], "已接管");
+    assert_eq!(
+        v.agent_task(s(&tasks[0]["taskId"])).unwrap()["status"],
+        "waiting_owner"
+    );
+    assert_eq!(h.writes(), 0);
+}
+
+#[test]
 fn reply_requires_turn_bound_approval_and_verified_readback() {
     let (_root, h, mut v) = setup();
     h.push(answer("我会核对。"));
@@ -553,6 +690,40 @@ fn later_incoming_invalidates_prior_approval_and_owner_reply_stops_draft() {
     assert_eq!(h.count(), 2);
     assert_eq!(h.writes(), 0);
 }
+#[test]
+fn release_quiet_period_follows_the_last_private_message_without_losing_pending_turns() {
+    let (_dir, h, mut v) = setup();
+    call(
+        &mut v,
+        "agent.replies",
+        json!({"scope":"both","delivery":"auto"}),
+    );
+    let mut mine = incoming(PERSON, "om_owner_here", "我在线，先聊一下。");
+    mine["sender"]["id"] = json!(OWNER);
+    h.feed(&mut v, mine);
+    h.advance(29 * 60_000 - 31_000);
+    h.feed(&mut v, incoming(PERSON, "om_29", "有空吗？"));
+    assert_eq!(first(&v)["status"], "waiting_owner");
+    h.push(answer("我们明天沟通。"));
+    h.advance(2 * 60_000 - 31_000);
+    h.feed(&mut v, incoming(PERSON, "om_31", "明天时间如何？"));
+    assert_eq!((h.count(), h.writes()), (0, 0));
+    let pending = first(&v);
+    assert_eq!(pending["status"], "waiting_owner");
+    assert_eq!(latest(&pending), "om_31");
+    h.advance(30 * 60_000 - 31_000);
+    h.feed(&mut v, incoming(PERSON, "om_61", "请再看看。"));
+    assert_eq!((h.count(), h.writes()), (1, 1));
+    call(
+        &mut v,
+        "agent.takeover",
+        json!({"chatId":PERSON,"takenOver":true}),
+    );
+    h.advance(31 * 60_000);
+    h.feed(&mut v, incoming(PERSON, "om_later", "还在吗？"));
+    assert_eq!((h.count(), h.writes()), (1, 1));
+}
+
 #[test]
 fn no_automatic_send_before_explicit_rule_or_for_old_draft() {
     let (_root, h, mut v) = setup();
@@ -1127,6 +1298,8 @@ mod learning_tests;
 
 #[path = "focus_tests.rs"]
 mod focus_tests;
+#[path = "vision_tests.rs"]
+mod vision_tests;
 
 #[test]
 fn archived_js_matches_direct_learning_and_group_watch_prompts_and_results() {

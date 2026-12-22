@@ -14,6 +14,25 @@ fn localized(v: &V) -> &V {
     v.get("zh_cn").or_else(|| v.get("en_us")).unwrap_or(v)
 }
 
+// Only the visible inline image nodes of the selected post locale are
+// attachments. Do not traverse card actions, link previews or hidden blocks.
+pub(super) fn post_images(content: &V) -> Option<V> {
+    let post = localized(content.get("post").unwrap_or(content));
+    let mut keys = vec![];
+    for node in items(&post["content"]).iter().flat_map(items) {
+        if node["visible"] == false || !matches!(s(&node["tag"]), "img" | "image") {
+            continue;
+        }
+        let key = &node["image_key"];
+        if !vesivo_core::vision::key(s(key)) {
+            // Keep an explicit unavailable marker. Never send a partial post.
+            return Some(json!([]));
+        }
+        keys.push(key.clone());
+    }
+    (!keys.is_empty()).then_some(V::Array(keys))
+}
+
 fn line(out: &mut String) {
     if !out.is_empty() && !out.ends_with('\n') {
         out.push('\n');

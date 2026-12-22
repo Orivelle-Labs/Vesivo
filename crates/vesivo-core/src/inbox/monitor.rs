@@ -143,6 +143,7 @@ impl Service {
             return Ok(());
         }
         let epoch = self.epoch;
+        self.inbox.idle_read = None;
         let result = self.inbox_cycle(&g);
         if self.epoch != epoch || self.current_inbox()?.is_none_or(|v| v["grantId"] != id) {
             self.inbox_cancel();
@@ -203,13 +204,18 @@ impl Service {
         if refresh {
             // Discovery has just verified the user binding. Reconcile even
             // when no individual chat is due for a new history window.
+            let before = self.db.total_changes();
             self.refresh_unread(g, &chats)?;
             // A queued stop owns the revision visible when it interrupted
             // the lookup. Discard the cancelled cycle without advancing it.
             if self.current_inbox()?.as_ref() != Some(g) {
                 return Ok(3000);
             }
-            self.changed()?;
+            if continuous_inbox(g) && self.db.total_changes() == before {
+                self.publish_read_progress(Self::changed)?;
+            } else {
+                self.changed()?;
+            }
         }
         if self.now() < n(&g["approvedAtMs"]).saturating_add(1000) {
             return Ok(3000);
@@ -244,7 +250,11 @@ impl Service {
         if self.current_inbox()?.is_some_and(|v| v["grantId"] == id) {
             self.inbox.monitor.last_read = Some(self.now());
             self.inbox.monitor.error = None;
-            self.changed()?;
+            if continuous_inbox(g) {
+                self.publish_read_progress(Self::changed)?;
+            } else {
+                self.changed()?;
+            }
         }
         Ok(3000)
     }

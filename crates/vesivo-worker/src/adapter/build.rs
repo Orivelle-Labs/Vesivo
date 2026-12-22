@@ -1,6 +1,6 @@
 use super::*;
 impl Plan {
-    fn simple(args: &[&str]) -> Self {
+    pub(super) fn simple(args: &[&str]) -> Self {
         Self {
             args: args.iter().map(|x| x.to_string()).collect(),
             input: Zeroizing::new(Vec::new()),

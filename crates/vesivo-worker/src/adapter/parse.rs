@@ -3,6 +3,8 @@
 //! credentials, hints and unrelated personal information are not forwarded.
 use super::*;
 mod rich;
+#[cfg(test)]
+mod web_trial;
 fn scope(v: &V) -> bool {
     let t = s(v);
     (1..=120).contains(&t.len())
@@ -200,10 +202,18 @@ fn status(raw: &V) -> V {
         if u["error"].is_object() {
             return failure(&u["error"], false);
         }
+        // CLI 1.0.100 reports a failed local key lookup at the top level,
+        // sometimes without a structured identities.user.error.
+        if raw["dpopKeyStatus"] == "missing" && s(&raw["tokenType"]).eq_ignore_ascii_case("dpop") {
+            return json!({"ok":false,"kind":"auth","subtype":"dpop_key_unavailable"});
+        }
         return json!({"ok":false,"kind":"auth","status":u["status"].as_str().unwrap_or("missing")});
     }
     if !id(&u["openId"], "ou_") || raw["brand"] != "feishu" {
         return fail("auth");
+    }
+    if raw.get("dpopMode").is_some_and(|mode| mode != "required") {
+        return json!({"ok":false,"kind":"auth","subtype":"dpop_mode"});
     }
     let scopes: Vec<_> = s(&u["scope"]).split_whitespace().collect();
     let mut out = json!({"appId":raw["appId"],"brand":"feishu","userOpenId":u["openId"],"status":u["status"].as_str(),"scopes":scopes,"expiresAt":u["expiresAt"].as_str(),"refreshExpiresAt":u["refreshExpiresAt"].as_str(),"refreshTokenPresent":!s(&u["refreshExpiresAt"]).is_empty(),"tokenType":raw["tokenType"].as_str()});
@@ -295,11 +305,22 @@ fn message(raw: &V, fallback: &V) -> Option<V> {
         if typ == "text" {
             let content: V = serde_json::from_str(body).ok()?;
             result["text"] = json!(content["text"].as_str()?);
+        } else if typ == "image" {
+            if let Ok(content) = serde_json::from_str::<V>(body)
+                && vesivo_core::vision::key(s(&content["image_key"]))
+            {
+                result["imageKeys"] = json!([content["image_key"]]);
+            }
         } else if matches!(typ, "post" | "interactive")
             && let Ok(content) = serde_json::from_str::<V>(body)
             && let Some(text) = rich::extract(&content)
         {
-            // Keep display-only bodies out of reply verification and model context.
+            if typ == "post"
+                && let Some(keys) = rich::post_images(&content)
+            {
+                result["imageKeys"] = keys;
+            }
+            // Never treat a display body as a verified outbound text.
             result["richText"] = json!(text);
         }
         if result["text"].is_string() || result["richText"].is_string() {
@@ -380,6 +401,14 @@ fn free_busy(p: &V, d: &V) -> Option<V> {
 }
 fn normalize(name: &str, p: &V, d: &V) -> Option<V> {
     Some(ok(match name {
+        "messageImage" => {
+            // A receipt is never a path authority. The reader opens only
+            // the fixed name in its own new directory.
+            if s(&d["saved_path"]).is_empty() {
+                return None;
+            }
+            json!({"size":uint(&d["size_bytes"])?})
+        }
         "userInfo" => {
             if !id(&d["open_id"], "ou_") || s(&d["tenant_key"]).is_empty() {
                 return None;

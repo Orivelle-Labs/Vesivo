@@ -24,12 +24,8 @@ const tasks = computed(() => work.value?.upcoming ?? []);
 const notes = computed(() => work.value?.notes.filter(m => !m.expiresAtMs || m.expiresAtMs > client.now) ?? []);
 const schedule = computed(() => learningStatus(client.snapshot, client.now));
 const chats = computed(() => new Map(client.snapshot?.chats.map(c => [c.chatId,c])));
-const pending = computed(() => [...client.queue.replies,...client.queue.decisions].sort((a,b) => b.time-a.time));
-const conversations = computed(() => {
-  const unique = new Map<string,ConversationItem>();
-  for (const row of pending.value) if (!unique.has(row.chatId)) unique.set(row.chatId,row);
-  return [...unique.values()];
-});
+const pending = computed(() => client.queue.all);
+const conversations = computed(() => client.queue.conversations.map(r=>r.issues[0]));
 const digest = computed(() => {
   if (!client.snapshot) return '正在读取本机状态…';
   if (!client.feishuReady) return client.connectionPrompt.note;

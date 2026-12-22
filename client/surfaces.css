@@ -193,6 +193,7 @@
 #vesivo-ui .vs-dialog.vx-modal{width:min(452px,100%);background:var(--paper);border-radius:20px;box-shadow:0 28px 84px -19px #192b4460,0 4px 15px #142d4514,0 0 0 1px #1936500b;overflow:auto;max-height:calc(100dvh - 36px);position:fixed;max-width:calc(100vw - 36px);border:0;padding:0;outline:none}
 #vesivo-ui .vs-dialog.vx-modal:focus-visible{outline:none}
 #vesivo-ui .vs-dialog.vx-modal:has(.dialog-config) {width:476px}
+#vesivo-ui .vs-dialog.vx-modal:has(.focus-form) {width:512px}
 
 #vesivo-ui .vx .status {height:6px;width:6px;border-radius:50%;background:#92a1b1;display:inline-block}
 #vesivo-ui .vx .status.on {background:var(--mint)}

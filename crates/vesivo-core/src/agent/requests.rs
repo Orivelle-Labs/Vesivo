@@ -24,7 +24,12 @@ impl Service {
         let account = self.active_key()?;
         match m {
             "agent.learnNow" => {
-                fields(p, &["modelFingerprint"], &["confirmation"])?;
+                if let Some(selection) = p.get("selection") {
+                    fields(p, &["modelFingerprint", "selection"], &[])?;
+                    valid(valid_summary_selection(selection), "总结选择无效。")?;
+                } else {
+                    fields(p, &["modelFingerprint"], &["confirmation"])?;
+                }
                 self.agent_owner()?;
                 allow(
                     !self.paused
@@ -42,24 +47,29 @@ impl Service {
                     "conflict",
                     "正在总结。",
                 )?;
-                let mut plan = self.learning_plan(true)?;
-                let binding = crate::learning::plan_binding(&plan)
-                    .ok_or_else(|| Error::new("permission", "暂无获准总结的记录。"))?;
-                let confirmation = plan
-                    .iter()
-                    .any(|b| b.get("confirmation").is_some())
-                    .then(|| json!(binding));
-                check(
-                    p.get("confirmation") == confirmation.as_ref()
-                        && self
-                            .agent
-                            .manual_preview
-                            .borrow()
-                            .as_ref()
-                            .is_none_or(|preview| binding == preview.binding),
-                    "conflict",
-                    "请重新核对本次学习范围。",
-                )?;
+                let mut plan = if let Some(selection) = p.get("selection") {
+                    vec![self.conversation_batch(selection)?]
+                } else {
+                    let plan = self.learning_plan(true)?;
+                    let binding = crate::learning::plan_binding(&plan)
+                        .ok_or_else(|| Error::new("permission", "暂无获准总结的记录。"))?;
+                    let confirmation = plan
+                        .iter()
+                        .any(|b| b.get("confirmation").is_some())
+                        .then(|| json!(binding));
+                    check(
+                        p.get("confirmation") == confirmation.as_ref()
+                            && self
+                                .agent
+                                .manual_preview
+                                .borrow()
+                                .as_ref()
+                                .is_none_or(|preview| binding == preview.binding),
+                        "conflict",
+                        "请重新核对本次学习范围。",
+                    )?;
+                    plan
+                };
                 let mut processed = 0;
                 for batch in &mut plan {
                     batch["learning"]["processed"] = json!(processed);
@@ -321,11 +331,29 @@ impl Service {
                     .into_iter()
                     .find(|x| x["messageId"] == p["messageId"] && x["chatId"] == chat)
                     .unwrap_or_default();
+                let title = s(&p["title"]).trim();
+                // A focus item can cite an image with no text. Its explicit
+                // title is sufficient for a local task. Do not read pixels.
+                let captioned_image = !title.is_empty()
+                    && vision::visual(&msg)
+                    && msg["sender"]["type"] == "user"
+                    && msg["source"] == "peer"
+                    && yes(&msg["eligibleForReply"])
+                    && !yes(&msg["baseline"])
+                    && !items(&msg["imageKeys"]).is_empty()
+                    && items(&msg["imageKeys"]).iter().all(|k| vision::key(s(k)));
                 allow(
-                    !yes(&msg["bodyDeleted"]) && !yes(&msg["deleted"]) && text(&msg["text"], 4000),
+                    !yes(&msg["bodyDeleted"])
+                        && !yes(&msg["deleted"])
+                        && (text(&msg["text"], 4000) || captioned_image),
                     "无法读取消息。",
                 )?;
-                self.agent_tx(||self.save_commitment(&json!({"accountKey":account,"chatId":chat,"taskId":msg["messageId"],"incoming":msg["text"],"source":{"messageIds":[msg["messageId"]]}}),s(&p["title"]).trim()))?;
+                let body = if text(&msg["text"], 4000) {
+                    s(&msg["text"])
+                } else {
+                    "[图片]"
+                };
+                self.agent_tx(||self.save_commitment(&json!({"accountKey":account,"chatId":chat,"taskId":msg["messageId"],"incoming":body,"source":{"messageIds":[msg["messageId"]]}}),title))?;
             }
             "tasks.handled" => {
                 self.local_owner()?;
@@ -335,6 +363,23 @@ impl Service {
                 return Ok(V::Null);
             }
             "tasks.inbox" => self.agent_tx(|| self.inbox_action(p))?,
+            "memory.list" if p["section"] == "proposal" => {
+                fields(p, &["section", "memoryId"], &[])?;
+                valid(stable_id(&p["memoryId"]), "记忆建议标识无效。")?;
+                self.local_owner()?;
+                let raw:Option<String>=self.db.query_row("SELECT memory_json FROM agent_memory_proposals WHERE account_key=? AND memory_id=?",params![account,s(&p["memoryId"])],|r| r.get(0)).optional()?;
+                let note = raw.as_deref().map(parse).transpose()?.unwrap_or_default();
+                return Ok(
+                    if yes(&note["pending"])
+                        && !yes(&note["disabled"])
+                        && note["accountKey"] == account
+                    {
+                        merged(note, &json!({"version":*self.proposal_version.borrow()}))
+                    } else {
+                        json!({})
+                    },
+                );
+            }
             "memory.list" if p["section"] == "source" => {
                 fields(p, &["section", "memoryId"], &[])?;
                 valid(stable_id(&p["memoryId"]), "记忆来源参数无效。")?;
@@ -372,6 +417,7 @@ impl Service {
                         "UPDATE agent_memories SET memory_json='{}',deleted=1 WHERE memory_id=?",
                         [s(&m["memoryId"])],
                     )?;
+                    self.memory_version.replace(self.id());
                     self.clear_memory_refs(&account)
                 })?;
             }
@@ -414,10 +460,11 @@ impl Service {
                      WHERE account_key=?2 AND (?3 IS NULL OR chat_id=?3)
                        AND (business_key GLOB 'inbox:*' OR business_key GLOB 'focus-reply:*')
                        AND (status IN ('completed','cancelled') OR
-                         (status='paused' AND json_extract(task_json,'$.pauseSource') IN ('takeover','reply_declined')))
+                         (status='paused' AND json_extract(task_json,'$.pauseSource')='takeover'))
                        AND coalesce(json_extract(task_json,'$.bodyDeleted'),0)=0
                        AND json_extract(task_json,'$.handledClosed') IS NULL",
-                    params![change,account,chat])?
+                    params![change, account, chat],
+                )?
             }
             _ => return fail("validation", "不支持的已处理会话操作。"),
         };
@@ -484,7 +531,12 @@ impl Service {
                 ),
                 params![account, limit, offset],
             )?;
-            return Ok(json!({"memories":memories,"total":total}));
+            let version = if p["section"] == "proposals" {
+                &self.proposal_version
+            } else {
+                &self.memory_version
+            };
+            return Ok(json!({"memories":memories,"total":total,"version":*version.borrow()}));
         }
         let mut rows: Vec<_> = self
             .agent_tasks(account, None)?
@@ -564,14 +616,17 @@ impl Service {
             Ok(())
         })
     }
-    fn inbox_action(&self, p: &V) -> Result<()> {
+    pub(super) fn inbox_action(&self, p: &V) -> Result<()> {
         fields(p, &["taskId", "version", "action", "note"], &[])?;
         let action = s(&p["action"]);
         let id = s(&p["taskId"]);
         valid(
             stable_id(&p["taskId"])
                 && integer(&p["version"], 0, MAX_INT)
-                && one_of(&p["action"], &["answer", "redraft", "save", "dismiss"])
+                && one_of(
+                    &p["action"],
+                    &["answer", "redraft", "save", "dismiss", "takeover"],
+                )
                 && (if action == "answer" {
                     text(&p["note"], 1000)
                 } else {
@@ -579,12 +634,14 @@ impl Service {
                 }),
             "操作无效。",
         )?;
+        self.local_owner()?;
         let mut t = self.current_task(id)?;
         check(
             (is_inbox(&t) || !t["focusDraft"].is_null())
                 && !yes(&t["bodyDeleted"])
                 && p["version"] == t["informationVersion"]
                 && t["status"] != "unknown"
+                && t["pauseSource"] != "takeover"
                 && !self.uncertain(id)?,
             "conflict",
             "来信已更新，请重新查看。",
@@ -605,8 +662,7 @@ impl Service {
             check(
                 action != "redraft"
                     || (yes(&pol["draftOnly"]) || !t["focusDraft"].is_null())
-                        && t["status"] == "waiting_owner"
-                        && !items(&t["pendingCalls"]).is_empty(),
+                        && (t["status"] == "waiting_owner" || t["pauseSource"] == "reply_declined"),
                 "conflict",
                 "没有可更新的草稿。",
             )?;
@@ -614,9 +670,13 @@ impl Service {
                 t["ownerNote"] = json!(s(&p["note"]).trim())
             }
             extend(&mut t, json!({"status":"queued","reason":null}));
-            remove(&mut t, &["pauseSource"]);
+            remove(&mut t, &["pauseSource", "ownerReview"]);
+            t["renewedAtMs"] = json!(self.now());
         } else {
-            extend(&mut t, json!({"status":"cancelled","reason":"已忽略"}))
+            extend(
+                &mut t,
+                json!({"status":"cancelled","reason":if action=="takeover"{"已接管"}else{"本人确认无需处理"}}),
+            )
         }
         extend(&mut t, json!({"updatedAtMs":self.now(),"pendingCalls":[]}));
         inc(&mut t, "informationVersion", 1);

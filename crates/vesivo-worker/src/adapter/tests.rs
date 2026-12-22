@@ -35,6 +35,48 @@ fn body(plan: &Plan) -> V {
 fn history() -> V {
     json!({"chatId":"oc_fixture","startTimeSec":1700000000,"endTimeSec":1700000010,"pageSize":1})
 }
+#[test]
+fn vision_handles_only_images_bound_to_the_visible_original_message() {
+    let parsed = |typ: &str, body: V, deleted: bool| {
+        let mut m = raw();
+        m["msg_type"] = json!(typ);
+        m["body"]["content"] = json!(body.to_string());
+        m["deleted"] = json!(deleted);
+        envelope(
+            "listMessages",
+            &history(),
+            json!({"items":[m],"has_more":false}),
+        )["data"]["items"][0]
+            .clone()
+    };
+    let photo = json!({"image_key":"img_v3_real","url":"untrusted","path":"hidden"});
+    let m = parsed("image", photo.clone(), false);
+    assert_eq!(m["imageKeys"], json!(["img_v3_real"]));
+    assert!(m["text"].is_null() && !m.to_string().contains("untrusted"));
+    assert!(parsed("image", photo, true)["imageKeys"].is_null());
+    assert!(parsed("image", json!({"image_key":"img_../x"}), false)["imageKeys"].is_null());
+    let post = json!({"zh_cn":{"content":[[{"tag":"text","text":"请看"},
+        {"tag":"img","image_key":"img_first"},{"tag":"img","image_key":"img_hidden","visible":false}],
+        [{"tag":"img","image_key":"img_second"}]]},
+        "en_us":{"content":[[{"tag":"img","image_key":"img_other"}]]}});
+    let m = parsed("post", post.clone(), false);
+    assert_eq!(m["imageKeys"], json!(["img_first", "img_second"]));
+    assert_eq!(m["richText"], "请看[图片]\n[图片]");
+    assert!(parsed("interactive", post, false)["imageKeys"].is_null());
+    let mut nodes = (0..9)
+        .map(|n| json!({"tag":"img","image_key":format!("img_{n}")}))
+        .collect::<Vec<_>>();
+    let many = parsed("post", json!({"content":[nodes]}), false);
+    assert_eq!(
+        many["imageKeys"],
+        json!((0..9).map(|n| format!("img_{n}")).collect::<Vec<_>>())
+    );
+    nodes.push(json!({"tag":"img","image_key":"invalid"}));
+    assert_eq!(
+        parsed("post", json!({"content":[nodes]}), false)["imageKeys"],
+        json!([])
+    );
+}
 fn raw() -> V {
     json!({"message_id":"om_test","chat_id":"oc_fixture","msg_type":"text","create_time":"1700000000123","update_time":1700000000456u64,"sender":{"id":"ou_peer","sender_type":"user","id_type":"open_id"},"body":{"content":json!({"text":"中文🙂"}).to_string()},"parent_id":"om_parent","root_id":"om_root","thread_id":"omt_test"})
 }
@@ -575,6 +617,27 @@ fn oauth_parsing_is_separate_from_api_and_never_passes_through_diagnostics() {
         assert_eq!(r["subtype"], sub);
         assert!(!r.to_string().contains("SECRET"));
     }
+}
+#[test]
+fn status_extracts_missing_dpop_from_unavailable_identity_without_forwarding_diagnostics() {
+    let mut raw = json!({"appId":"cli_app","brand":"feishu","tokenType":"DPoP","dpopKeyStatus":"missing",
+        "identities":{"user":{"available":false,"status":"missing","message":"SECRET","hint":"SECRET"}}});
+    let status = parse("authStatus", &json!({}), raw.clone(), "", 0);
+    assert_eq!(
+        status,
+        json!({"ok":false,"kind":"auth","subtype":"dpop_key_unavailable"})
+    );
+    raw["identities"]["user"]["error"] =
+        json!({"type":"authentication","subtype":"dpop_binding_mismatch","message":"SECRET"});
+    let status = parse("authStatus", &json!({}), raw.clone(), "", 0);
+    assert_eq!(status["subtype"], "dpop_binding_mismatch");
+    assert!(!status.to_string().contains("SECRET"));
+    raw["identities"]["user"] = json!({"available":true,"openId":"ou_self","status":"ready"});
+    raw["dpopMode"] = json!("preferred");
+    assert_eq!(
+        parse("authStatus", &json!({}), raw, "", 0)["subtype"],
+        "dpop_mode"
+    );
 }
 #[test]
 fn status_and_identity_discard_tokens_and_unrequested_profile_data() {

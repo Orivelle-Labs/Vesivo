@@ -1,5 +1,8 @@
 //! First-party, interactive public-client sign-in. No host profile, CLI identity
 //! or token enters the renderer. A completed attempt is a draft until saved.
+mod page;
+
+use self::page::Page;
 use crate::{
     model::ModelStore,
     protocol::{ModelSave, NativeError, NativeResult, PlanSave},
@@ -349,14 +352,8 @@ async fn receive(socket: &mut TcpStream) -> Option<Zeroizing<String>> {
         std::str::from_utf8(&request).ok()?.to_owned(),
     ))
 }
-async fn answer(socket: &mut TcpStream, status: &str, message: &str) {
-    let body = format!(
-        "<!doctype html><meta charset=utf-8><title>Vesivo</title><main><h2>Vesivo</h2><p>{message}</p></main>"
-    );
-    let wire = format!(
-        "HTTP/1.1 {status}\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nCache-Control: no-store\r\nContent-Security-Policy: default-src 'none'; frame-ancestors 'none'\r\nReferrer-Policy: no-referrer\r\nConnection: close\r\n\r\n{body}",
-        body.len()
-    );
+async fn answer(socket: &mut TcpStream, page: Page) {
+    let wire = page.response();
     let _ = timeout(Duration::from_secs(1), socket.write_all(wire.as_bytes())).await;
 }
 async fn accept_callback(
@@ -374,7 +371,7 @@ async fn accept_callback(
             .flatten()
             .and_then(|r| c.parse(&r));
         let Some(result) = parsed else {
-            answer(&mut socket, "400 Bad Request", "请从 Vesivo 发起登录。").await;
+            answer(&mut socket, Page::Invalid).await;
             continue;
         };
         return Ok((socket, result));
@@ -386,12 +383,12 @@ async fn listen(listener: TcpListener, c: Challenge) -> NativeResult<Grant> {
         Ok((id, code)) => c.redeem(id, &code).await,
         Err(e) => Err(e),
     };
-    let message = if grant.is_ok() {
-        "授权成功，可关闭此页并返回 Vesivo。"
+    let page = if grant.is_ok() {
+        Page::Success
     } else {
-        "授权未完成，请返回 Vesivo。"
+        Page::Incomplete
     };
-    answer(&mut socket, "200 OK", message).await;
+    answer(&mut socket, page).await;
     grant
 }
 
@@ -941,6 +938,9 @@ mod tests {
             .await
             .unwrap();
         assert!(response.status().is_success());
+        let body = response.text().await.unwrap();
+        assert!(body.contains("授权未完成"));
+        assert!(!body.contains("授权成功") && !body.contains(&*p["state"]));
         tokio::time::sleep(Duration::from_millis(20)).await;
         assert_eq!(
             login.status("model.login.status", id).unwrap()["status"],

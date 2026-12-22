@@ -14,7 +14,7 @@ export function menuSummary(client: Client, dark: boolean) {
   if (!snapshot) return null;
   return {
     dark, paused: snapshot.runtime.paused, sleeping: !!snapshot.runtime.sleeping,
-    replies: client.queue.replies.length, decisions: client.queue.decisions.length,
+    pending: client.queue.count, replies: client.queue.replies.length, decisions: client.queue.decisions.length,
     unread: client.unread, due: snapshot.agent.overview?.dueToday ?? 0,
     collection: client.collectionState === '运行中' ? '收信中' : client.collectionState,
     agent: client.agentState === '运行中'
@@ -43,7 +43,7 @@ export function useMenubar(client: Client, router: Router, dark: Ref<boolean>) {
         case 'tasks': void router.push('/tasks'); break;
         case 'inbox':
         case 'pending':
-          client.conversationTarget = payload === 'inbox' ? '新动态' : '待处理';
+          client.conversationTarget = payload === 'inbox' ? '未读' : '待处理';
           void router.push('/conversations');
           break;
       }

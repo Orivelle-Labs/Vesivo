@@ -1,5 +1,71 @@
 use super::*;
 
+// A draft can become unsafe to send without the underlying question being
+// answered. Only an explicit owner action can start this turn again.
+pub(super) fn hold_for_owner(t: &mut V, kind: &str, reason: &str, at: i64) {
+    remove(
+        t,
+        &[
+            "question",
+            "autoRuleId",
+            "ownerNote",
+            "pauseSource",
+            "renewedAtMs",
+        ],
+    );
+    extend(
+        t,
+        json!({"status":"waiting_owner","ownerReview":kind,"reason":reason,
+        "pendingCalls":[],"documentEvidence":{},"updatedAtMs":at}),
+    );
+    inc(t, "informationVersion", 1);
+}
+
+// Unthreaded group mentions can refer to entirely different people and topics.
+// Preserve independent approvals. A short, uninterrupted burst of private
+// messages or follow-ups within an explicit thread can still share a draft.
+fn same_turn(t: &V, m: &V, previous: &V, group: bool) -> bool {
+    let illustrated =
+        vision::visual(m) || vision::visual(previous) || !items(&t["imageSources"]).is_empty();
+    if !(t["ownerReview"].is_null() || illustrated && t["ownerReview"] == "skip")
+        || t["pauseSource"] == "reply_declined"
+        || !t["ownerNote"].is_null()
+        || !t["question"].is_null() && !illustrated
+        || previous.is_null()
+        || previous["sender"]["id"] != m["sender"]["id"]
+    {
+        return false;
+    }
+    let linked = ["parentId", "rootId"]
+        .iter()
+        .any(|&k| stable_id(&m[k]) && has(&t["source"]["messageIds"], &m[k]))
+        || ["threadId", "rootId"]
+            .iter()
+            .any(|&k| stable_id(&m[k]) && m[k] == previous[k]);
+    let plain = !group
+        && ["parentId", "threadId", "rootId"]
+            .iter()
+            .all(|&k| s(&m[k]).is_empty() && s(&previous[k]).is_empty());
+    let elapsed = n(&m["createTimeMs"]) - n(&previous["createTimeMs"]);
+    (linked && (0..=6 * HOUR).contains(&elapsed)) || (plain && (0..=120_000).contains(&elapsed))
+}
+
+// Only a still-pending explicit mention can receive unaddressed captions.
+// The image can come before the mention, in the post itself or after it.
+fn mentioned_picture_turn<'a>(messages: &'a [V], index: usize, owner: &V) -> Option<&'a [V]> {
+    let prior = vision::preceding_turn(messages, index);
+    if !mentioned(prior.first()?, owner) {
+        return None;
+    }
+    let start = index - prior.len();
+    let turn = &messages[start..=index];
+    let illustrated = turn.iter().any(vision::visual)
+        || vision::preceding_turn(messages, start)
+            .iter()
+            .any(|m| vision::visual(m) && items(&m["mentionOpenIds"]).is_empty());
+    illustrated.then_some(turn)
+}
+
 impl Service {
     pub(super) fn record_work(&self, p: &V, m: &V, owner: bool) -> Result<()> {
         if !text(&m["text"], 4000) || !stable_id(&m["messageId"]) {
@@ -118,6 +184,7 @@ impl Service {
         };
         let mut queued = false;
         let mut focused = false;
+        let mut owner_activity = false;
         for mut p in policies {
             if !yes(&p["enabled"])
                 || yes(&p["revoked"])
@@ -146,7 +213,7 @@ impl Service {
             let group = chat["chatType"] == "group";
             let watch = group && !self.focus_rule(&account, &id)?.is_null();
             let mut check_draft = true;
-            for m in &messages {
+            for (index, m) in messages.iter().enumerate() {
                 if !stable_id(&m["messageId"]) || m["chatId"] != id {
                     continue;
                 }
@@ -173,14 +240,37 @@ impl Service {
                         && (!yes(&p["draftOnly"]) || m["sender"]["type"] == "user")
                         && m["source"] == "peer"
                         && yes(&m["eligibleForReply"])
-                        && !s(&m["text"]).trim().is_empty()
-                        && m["msgType"] == "text";
+                        && vision::reply_input(m);
+                    if fresh
+                        && group
+                        && !addressed
+                        && !yes(&p["takenOver"])
+                        && includes_chat(s(&rule["scope"]), chat)
+                        && items(&m["mentionOpenIds"]).is_empty()
+                        && yes(&m["eligibleForReply"])
+                        && vision::reply_input(m)
+                        && let Some(turn) = mentioned_picture_turn(&messages, index, &owner)
+                    {
+                        task_id = self.extend_mentioned_turn(&p, turn)?;
+                        if task_id.is_some() {
+                            queued = true;
+                            disposition = "queued";
+                        }
+                    }
                     if fresh && watch && m["source"] == "peer" {
-                        if !mentioned(m, &owner) && self.focus_enqueue(chat, &p, m, g)? {
+                        if task_id.is_none()
+                            && !mentioned(m, &owner)
+                            && self.focus_enqueue(chat, &p, m, g)?
+                        {
                             focused = true;
                         }
-                        if check_draft && m["msgType"] == "text" && m["sender"]["type"] == "user" {
-                            self.cancel_focus(&account, &id, "群内已有新消息，请重新核对", None)?;
+                        if check_draft && vision::reply_input(m) && m["sender"]["type"] == "user" {
+                            self.update_focus_drafts(
+                                &account,
+                                &id,
+                                learning_jobs::FocusUpdate::Review("群内已有新消息，请重新核对"),
+                                None,
+                            )?;
                             check_draft = false;
                         }
                     }
@@ -195,6 +285,7 @@ impl Service {
                         }
                     }
                     if fresh && m["source"] == "self_unattributed" {
+                        owner_activity = true;
                         disposition = "self_unattributed";
                         self.learning_manual(&p, m, &messages, s(&owner))?;
                         self.takeover(
@@ -206,17 +297,17 @@ impl Service {
                     } else if peer {
                         if !p["autoUntil"].is_null() && (group || at >= n(&p["autoUntil"])) {
                             self.takeover(&mut p, false, "", None)?
+                        } else if yes(&p["takenOver"]) && !p["autoUntil"].is_null() {
+                            // A private chat must be quiet for the full interval.
+                            // Keep the new turn pending without starting a draft.
+                            p["autoUntil"] = json!(n(&p["autoUntil"]).max(at + 30 * 60_000));
+                            self.save_policy(&p)?;
                         }
-                        if yes(&p["takenOver"]) {
+                        if yes(&p["takenOver"]) && p["autoUntil"].is_null() {
                             disposition = "handled";
-                            if !p["autoUntil"].is_null() {
-                                p["autoUntil"] = json!(n(&p["autoUntil"]).max(at + 30 * 60000));
-                                self.save_policy(&p)?;
-                            }
-                        } else if yes(&p["draftOnly"]) && self.now() - at > 6 * HOUR {
-                            disposition = "no_reply"
                         } else {
-                            task_id = Some(self.queue_incoming(&p, m, &event, &rule)?);
+                            task_id =
+                                Some(self.queue_incoming(&p, m, &event, &rule, group, &messages)?);
                             queued = true;
                             disposition = "queued";
                         }
@@ -237,12 +328,63 @@ impl Service {
                 })?;
             }
         }
-        if queued || focused {
+        if queued || focused || owner_activity {
             self.changed()?
         }
         Ok(queued)
     }
-    fn queue_incoming(&self, p: &V, m: &V, event: &str, rule: &V) -> Result<String> {
+    // A caption or screenshot can complete a pending @mention. Keep the
+    // addressed message as the sole reply target. Never start a new group
+    // reply here, or reopen a closed, declined or owner-edited draft.
+    fn extend_mentioned_turn(&self, p: &V, turn: &[V]) -> Result<Option<String>> {
+        let account = s(&p["accountKey"]);
+        let chat = s(&p["chatId"]);
+        let anchor = &turn[0]["messageId"];
+        let Some(mut task) = self
+            .agent_tasks(account, Some(chat))?
+            .into_iter()
+            .rev()
+            .find(|t| {
+                is_inbox(t)
+                    && !yes(&t["bodyDeleted"])
+                    && t["ownerNote"].is_null()
+                    && (t["ownerReview"].is_null() || t["ownerReview"] == "skip")
+                    && (t["status"] == "queued" || t["status"] == "waiting_owner")
+                    && latest(t) == anchor
+            })
+        else {
+            return Ok(None);
+        };
+        if task["imageFollowUps"].is_null() {
+            task["imageFollowUps"] = json!([]);
+        }
+        for m in &turn[1..] {
+            if !has(&task["imageFollowUps"], &m["messageId"]) {
+                push(&mut task["imageFollowUps"], m["messageId"].clone())?;
+            }
+        }
+        inc(&mut task, "informationVersion", 1);
+        inc(&mut task, "messageGeneration", 1);
+        remove(&mut task, &["imageSources", "question", "ownerReview"]);
+        extend(
+            &mut task,
+            json!({"pendingCalls":[],"documentEvidence":{},"reason":null,"status":"queued","updatedAtMs":self.now()}),
+        );
+        let id = s(&task["taskId"]);
+        self.save_task(&task)?;
+        self.save_context(id, &json!([]))?;
+        self.invalidate(account, chat, Some(id))?;
+        Ok(Some(id.to_owned()))
+    }
+    fn queue_incoming(
+        &self,
+        p: &V,
+        m: &V,
+        event: &str,
+        rule: &V,
+        group: bool,
+        messages: &[V],
+    ) -> Result<String> {
         let account = s(&p["accountKey"]);
         let chat = s(&p["chatId"]);
         let jobs = self
@@ -250,7 +392,6 @@ impl Service {
             .into_iter()
             .filter(|t| !final_state(t) && !yes(&t["bodyDeleted"]))
             .collect::<Vec<_>>();
-        let open = jobs.iter().filter(|t| is_inbox(t)).collect::<Vec<_>>();
         let waiting = jobs
             .iter()
             .filter(|t| {
@@ -260,17 +401,20 @@ impl Service {
                     && t["status"] == "waiting_information"
             })
             .collect::<Vec<_>>();
-        let current = open
+        let current = jobs
             .iter()
-            .copied()
+            .rev()
             .find(|t| {
-                one_of(
-                    &t["status"],
-                    &["running", "queued", "waiting_information", "waiting_owner"],
-                )
+                is_inbox(t)
+                    && one_of(
+                        &t["status"],
+                        &["running", "queued", "waiting_information", "waiting_owner"],
+                    )
+                    && messages
+                        .iter()
+                        .find(|old| old["messageId"] == *latest(t))
+                        .is_some_and(|old| same_turn(t, m, old, group))
             })
-            .or_else(|| open.iter().copied().find(|t| t["status"] == "unknown"))
-            .or_else(|| open.iter().copied().find(|t| t["status"] == "paused"))
             .or_else(|| {
                 if waiting.len() == 1 {
                     Some(waiting[0])
@@ -278,7 +422,7 @@ impl Service {
                     None
                 }
             });
-        let mut t=match current{Some(t)=>t.clone(),None=>self.new_task(&json!({"chatId":chat,"businessKey":format!("inbox:{event}"),"title":"会话回复","instruction":"结合整轮对话判断是否需要回复，必要时请本人补充。","completionCriteria":"无需回复、回复已核对或本人已处理。","source":{"type":"message","messageIds":[]}}))?};
+        let mut t=match current{Some(t)=>t.clone(),None=>self.new_task(&json!({"chatId":chat,"businessKey":format!("inbox:{event}"),"title":"会话回复","instruction":"结合整轮对话判断是否需要回复，必要时请本人补充。","completionCriteria":"回复已核对、本人接管或本人确认无需处理。","source":{"type":"message","messageIds":[]}}))?};
         if !has(&t["source"]["messageIds"], &m["messageId"]) {
             push(&mut t["source"]["messageIds"], m["messageId"].clone())?
         }
@@ -287,16 +431,40 @@ impl Service {
         if is_inbox(&t) {
             t["dueAtMs"] = V::Null
         }
-        remove(&mut t, &["ownerNote", "question", "autoRuleId"]);
+        remove(
+            &mut t,
+            &[
+                "ownerNote",
+                "question",
+                "autoRuleId",
+                "renewedAtMs",
+                "ownerReview",
+            ],
+        );
         if is_inbox(&t) && rule["delivery"] == "auto" && n(&m["createTimeMs"]) > n(&rule["afterMs"])
         {
             t["autoRuleId"] = rule["id"].clone();
         }
+        remove(&mut t, &["imageSources"]);
         extend(
             &mut t,
-            json!({"trigger":"message","pendingCalls":[],"documentEvidence":{},"incoming":head(s(&m["text"]),600),"lastMessageMs":m["createTimeMs"],"updatedAtMs":self.now()}),
+            json!({"trigger":"message","pendingCalls":[],"documentEvidence":{},"incoming":head(vision::content(m),600),"lastMessageMs":m["createTimeMs"],"updatedAtMs":self.now()}),
         );
-        if !one_of(&t["status"], &["paused", "unknown"]) || t["pauseSource"] == "reply_declined" {
+        if yes(&p["takenOver"]) {
+            hold_for_owner(
+                &mut t,
+                "owner_speaking",
+                "本人正在会话中，请核对这条新来信。",
+                self.now(),
+            );
+        } else if yes(&p["draftOnly"]) && self.now() - n(&m["createTimeMs"]) > 6 * HOUR {
+            hold_for_owner(
+                &mut t,
+                "aged",
+                "来信已超过 6 小时，请核对后重新起草。",
+                self.now(),
+            );
+        } else {
             extend(&mut t, json!({"status":"queued","reason":null}));
             remove(&mut t, &["pauseSource"]);
         }
@@ -321,6 +489,8 @@ impl Service {
             if (!is_inbox(&t) && t["focusDraft"].is_null())
                 || final_state(&t)
                 || t["status"] == "unknown"
+                || !t["ownerReview"].is_null() && t["status"] == "waiting_owner"
+                || t["status"] == "paused"
                 || yes(&t["bodyDeleted"])
             {
                 continue;
@@ -337,12 +507,12 @@ impl Service {
             }
             let id = s(&chat["chatId"]);
             let target = self
-                .list_messages(id, None)?
+                .list_messages(id, Some(&json!([latest(&t)])))?
                 .into_iter()
                 .find(|m| m["messageId"] == *latest(&t))
                 .unwrap_or_default();
             let old = !target.is_null()
-                && self.now() - n(&target["createTimeMs"]) > 6 * HOUR
+                && self.now() - n(&target["createTimeMs"]).max(n(&t["renewedAtMs"])) > 6 * HOUR
                 && yes(&self.policy(&a, id)?["draftOnly"]);
             let focus = !t["focusDraft"].is_null();
             if focus {
@@ -370,11 +540,20 @@ impl Service {
                 continue;
             }
             self.invalidate(&a, id, Some(s(&t["taskId"])))?;
-            extend(
+            hold_for_owner(
                 &mut t,
-                json!({"pendingCalls":[],"status":"cancelled","reason":if out{"不在回复范围内"}else if focus{"关注或原文已失效"}else if old{"来信已过时"}else{"未明确 @ 我"}}),
+                if old && !out { "aged" } else { "scope" },
+                if out {
+                    "超出当前回复范围，请核对。"
+                } else if focus {
+                    "关注或原文已失效，请核对。"
+                } else if old {
+                    "来信已超过 6 小时，请核对后重新起草。"
+                } else {
+                    "未明确 @ 我，请核对。"
+                },
+                self.now(),
             );
-            inc(&mut t, "informationVersion", 1);
             self.save_context(s(&t["taskId"]), &json!([]))?;
             self.save_task(&t)?;
             if notify {

@@ -12,7 +12,34 @@ fn problem(r: &V) -> (&'static str, String) {
         );
     }
     if subtype.starts_with("dpop_") {
-        return ("needs_authorization","Vesivo 独立连接的 DPoP 软件密钥或请求绑定未就绪，已停止。请本人核对当前独立连接；不会改用 Bearer 或自动重新生成、重试。".into());
+        // The CLI's message, hints, paths, and unrecognized subtypes are
+        // deliberately excluded from both SQLite and the public status.
+        let reason = match subtype {
+            "dpop_clock_sync_failed" => {
+                "DPoP 签名时间未能与飞书同步。请核对 Mac 的日期与时间和网络后再检查连接。"
+            }
+            "dpop_key_unavailable" | "dpop_key_missing" => {
+                "无法读取或保存当前飞书登录绑定的 DPoP 密钥。请解锁这台 Mac 后重新核对连接。若仍失败，请重新授权。"
+            }
+            "dpop_binding_mismatch" => {
+                "飞书登录与本机 DPoP 密钥不匹配。请确认使用原账号，并重新授权。"
+            }
+            "dpop_token_rejected" => {
+                "飞书在签发或续期时拒绝了 DPoP 签名。请核对系统时间和网络，仍然失败时请重新授权。"
+            }
+            "dpop_proof_failed" => "本次请求未能生成 DPoP 签名。请在这台 Mac 上重新核对连接。",
+            "dpop_required" => "当前飞书登录未绑定 DPoP 密钥。请重新授权以启用请求保护。",
+            "dpop_config" => {
+                "无法安全读取 Vesivo 的独立飞书配置。请检查本机存储权限后再核对 DPoP 保护。"
+            }
+            "dpop_mode" => "独立飞书配置未启用强制 DPoP 保护。请在本机核对连接配置。",
+            "dpop_provider" => {
+                "当前 DPoP 密钥的存储方式或保护级别与 Vesivo 要求不符，请核对当前独立连接。"
+            }
+            "dpop_metadata" => "飞书未返回完整的 DPoP 保护状态。请重新核对连接。",
+            _ => "飞书的 DPoP 请求保护检查未通过。请在这台 Mac 上核对连接。",
+        };
+        return ("needs_authorization", reason.to_owned());
     }
     if subtype == "challenge_required" {
         return ("security_confirmation_required","飞书要求本人完成安全确认。请在官方客户端或授权页面完成后恢复连接；已有配置和数据仍保留。".into());
@@ -47,6 +74,11 @@ fn tool_permissions(granted: &V) -> V {
             .filter(|scope| !contains(granted, scope))
             .collect::<Vec<_>>()
     )
+}
+fn refresh_metadata(data: &V) -> V {
+    json!({"issued":yes(&data["refreshTokenPresent"]),"expiresAt":data["refreshExpiresAt"],"status":"local_metadata",
+        "accessExpiresAt":data["accessExpiresAt"],"tokenType":data["tokenType"],"dpopKeyStatus":data["dpopKeyStatus"],
+        "dpopKeyProvider":data["dpopKeyProvider"],"dpopKeySecurityLevel":data["dpopKeySecurityLevel"]})
 }
 
 impl Service {
@@ -129,6 +161,14 @@ impl Service {
             }
         }
         c["refresh"] = r;
+        if self.connection["canRecheckDpop"] == true
+            && c["oauthState"] == "needs_authorization"
+            && c["configState"] == "ready"
+            && c["identityState"] == "unverified"
+            && c["accountAlias"].is_string()
+        {
+            c["canRecheckDpop"] = json!(true);
+        }
         c["canOpenBrowser"] = json!(self.can_open());
         c["sendAvailable"] = json!(send_available);
         if c["configState"] == "ready"
@@ -182,6 +222,7 @@ impl Service {
     }
     pub(super) fn start_session(&mut self) -> Result<()> {
         self.stop();
+        remove(&mut self.connection, "canRecheckDpop");
         self.connection["sessionId"] = json!(self.id());
         self.connection["identityState"] = json!("unverified");
         self.connection["oauthState"] = json!("polling");
@@ -449,6 +490,24 @@ impl Service {
         self.feishu.job = None;
         let (state, mut reason) = problem(r);
         let c = &mut self.connection;
+        remove(c, "canRecheckDpop");
+        let sub = s(&r["subtype"]);
+        if sub.starts_with("dpop_") {
+            c["identityState"] = json!("unverified");
+            if matches!(
+                sub,
+                "dpop_clock_sync_failed"
+                    | "dpop_key_unavailable"
+                    | "dpop_key_missing"
+                    | "dpop_token_rejected"
+                    | "dpop_proof_failed"
+                    | "dpop_metadata"
+                    | "dpop_config"
+                    | "dpop_mode"
+            ) {
+                c["canRecheckDpop"] = json!(true);
+            }
+        }
         if c["identityState"] == "restoring" {
             c["identityState"] = json!("unverified");
         }
@@ -565,9 +624,9 @@ impl Service {
         if self.saved_auth() {
             self.inspect_preparation(false, Some(s(&data["appId"])))?;
         }
-        if !secure_dpop(data) {
+        if let Some(issue) = dpop_issue(data) {
             self.connection["identityState"] = json!("unverified");
-            return self.login_failure(&json!({"kind":"auth","subtype":"dpop_required"}));
+            return self.login_failure(&json!({"kind":"auth","subtype":issue}));
         }
         let b = binding(data, &self.config_instance);
         let key = binding_key(&b)?;
@@ -584,7 +643,8 @@ impl Service {
             remove(c, "savedConfigurationAuthorization");
             c["scopeGranted"] = data["scopes"].clone();
             c["scopeMissing"] = tool_permissions(&c["scopeGranted"]);
-            c["refresh"] = json!({"issued":yes(&data["refreshTokenPresent"]),"expiresAt":data["refreshExpiresAt"],"status":"local_metadata","accessExpiresAt":data["accessExpiresAt"],"tokenType":data["tokenType"],"dpopKeyStatus":data["dpopKeyStatus"],"dpopKeyProvider":data["dpopKeyProvider"],"dpopKeySecurityLevel":data["dpopKeySecurityLevel"]});
+            c["refresh"] = refresh_metadata(data);
+            remove(c, "canRecheckDpop");
             if data["displayName"].is_string() {
                 c["displayName"] = data["displayName"].clone();
             } else if old != key && expected.is_none() {
@@ -629,6 +689,10 @@ impl Service {
         let r = self.identify()?;
         self.running_connection()?;
         if r["ok"] != true {
+            if s(&r["subtype"]).starts_with("dpop_") {
+                self.login_failure(&r)?;
+                return fail("auth", s(&self.connection["reason"]));
+            }
             let reason = problem(&r).1;
             self.connection["reason"] = json!(reason);
             if kind(&r) == "auth" {
@@ -636,11 +700,6 @@ impl Service {
             }
             self.changed()?;
             return fail(kind(&r), reason);
-        }
-        if !secure_dpop(&r["data"]) {
-            self.connection["identityState"] = json!("unverified");
-            self.login_failure(&json!({"kind":"auth","subtype":"dpop_required"}))?;
-            return fail("auth", s(&self.connection["reason"]));
         }
         if binding_key(&binding(&r["data"], &self.config_instance))? != expected {
             self.stop();
@@ -650,8 +709,14 @@ impl Service {
             self.changed()?;
             return fail("auth", "账号绑定已改变，请恢复连接并确认本人身份。");
         }
-        if r["data"]["scopes"] != self.connection["scopeGranted"] {
+        // A successful userInfo call can rotate an expiring token. Even if
+        // the grants are unchanged the previous expiry must not stay cached.
+        let refresh = refresh_metadata(&r["data"]);
+        if r["data"]["scopes"] != self.connection["scopeGranted"]
+            || refresh != self.connection["refresh"]
+        {
             let c = &mut self.connection;
+            c["refresh"] = refresh;
             c["scopeGranted"] = r["data"]["scopes"].clone();
             c["scopeMissing"] = tool_permissions(&c["scopeGranted"]);
             c["oauthState"] = json!(if items(&c["scopeMissing"]).is_empty() {

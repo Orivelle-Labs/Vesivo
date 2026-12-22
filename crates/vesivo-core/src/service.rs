@@ -175,6 +175,12 @@ impl Service {
             });
         }
         data["workCount"] = json!(n(&agent["workCount"]));
+        // The renderer groups all pages together. These process-local
+        // versions also change on edits that leave counts and times intact.
+        if !account.is_empty() {
+            data["memoryVersion"] = json!(*self.memory_version.borrow());
+            data["proposalVersion"] = json!(*self.proposal_version.borrow());
+        }
         Ok(
             json!({"schemaVersion":2,"revision":self.revision()?,"phase":3,"autonomousEnabled":autonomous,"writesEnabled":send||calendar,
             "runtime":runtime,"connection":self.connection_view(send),"chats":chats,"readGrants":grants,"preferences":self.preferences,"data":data,"model":null,"agent":agent}),

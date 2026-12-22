@@ -1,20 +1,22 @@
 import { nextTick, onBeforeUnmount, ref, shallowRef, watch } from 'vue';
 import { useClientStore } from '../stores/client';
+import { memoryListVersion } from '../memory';
 
 /** Local-only pages. Neither a delayed account response nor deleted bodies can repopulate a page. */
 export function useLocalPage<T>(method: 'tasks.work' | 'tasks.list' | 'memory.list', key: 'tasks' | 'memories', count: 'workCount' | 'taskCount' | 'memoryCount' | 'proposalCount', limit = 25, section?: 'proposals') {
   const client = useClientStore();
+  const version = () => method === 'memory.list' ? memoryListVersion(client.snapshot, section) : undefined;
   const items = shallowRef<T[]>([]), offset = ref(0), total = ref(0), loaded = ref(false), loading = ref(false);
   let generation = 0, stopped = false;
   let reload: Promise<void> | undefined;
   async function load(nextOffset = offset.value) {
     if (!client.snapshot || !client.snapshot.connection.accountAlias || stopped) return;
-    const alias = client.snapshot.connection.accountAlias, current = ++generation;
+    const alias = client.snapshot.connection.accountAlias, current = ++generation, expectedVersion = version();
     if (nextOffset !== offset.value) { items.value = []; loaded.value = false; }
     offset.value = nextOffset; loading.value = true;
     try {
       // Memory is grouped and searched across pages. Only publish a complete
-      // set for the current revision, so a later category cannot lose its badge.
+      // set for the current list version, so a later category cannot lose its badge.
       const combined: T[] = [];
       if (method==='memory.list') {
         // The snapshot already includes the newest confirmed records in
@@ -30,7 +32,8 @@ export function useLocalPage<T>(method: 'tasks.work' | 'tasks.list' | 'memory.li
         const result = await client.call(method, { offset: nextOffset+combined.length, limit, ...(section ? {section} : {}) });
         if (stopped || current !== generation || alias !== client.snapshot?.connection.accountAlias) return;
         const page = result as Record<string,unknown> | undefined;
-        if (!page || !Array.isArray(page[key]) || typeof page.total !== 'number') {
+        if (!page || !Array.isArray(page[key]) || typeof page.total !== 'number'
+          || (expectedVersion && (version() !== expectedVersion || page.version !== expectedVersion))) {
           loaded.value=false;
           return;
         }
@@ -43,12 +46,20 @@ export function useLocalPage<T>(method: 'tasks.work' | 'tasks.list' | 'memory.li
       }
     } finally { if (current === generation) loading.value = false; }
   }
-  watch([() => client.snapshot?.connection.accountAlias, () => client.snapshot?.revision, () => client.snapshot?.data.bodyCount, () => client.snapshot?.data[count]], (current, previous) => {
-    const changedAccount = current[0] !== previous?.[0];
-    const deleted = (typeof current[2] === 'number' && typeof previous?.[2] === 'number' && current[2] < previous[2]) || (typeof current[3] === 'number' && typeof previous?.[3] === 'number' && current[3] < previous[3]);
-    if (changedAccount || deleted) { generation++; loading.value=false; items.value = []; offset.value = 0; total.value = current[3] ?? 0; loaded.value = false; }
-    if (client.snapshot?.connection.accountAlias) reload = load();
-  }, { immediate: true });
+  const identity = () => {
+    const c = client.snapshot?.connection;
+    return JSON.stringify([c?.accountAlias, c?.sessionId, c?.identityState]);
+  };
+  watch([identity, version, () => client.snapshot?.data.bodyCount, () => client.snapshot?.data[count], () => client.snapshot?.revision],
+    ([login, stamp, bodies, size], [oldLogin, oldStamp, oldBodies, oldSize]) => {
+      const deleted = (bodies != null && oldBodies != null && bodies < oldBodies) || (size != null && oldSize != null && size < oldSize);
+      if (login !== oldLogin || deleted) {
+        generation++; loading.value = false; items.value = []; offset.value = 0; total.value = size ?? 0; loaded.value = false;
+      } else if (stamp && stamp === oldStamp && size === oldSize && (loading.value || loaded.value)) {
+        return;
+      }
+      if (client.snapshot?.connection.accountAlias) reload = load();
+    }, { immediate: true });
   // A snapshot refresh schedules the page read separately. Only expose the
   // completed rows for that refresh, never a previous or superseded page.
   async function latestItems() {

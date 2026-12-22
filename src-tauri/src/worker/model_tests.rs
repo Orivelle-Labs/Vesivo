@@ -41,6 +41,9 @@ impl Host for Mock {
     }
     fn emit(&self, value: Value) {
         self.worker.accept_snapshot_or_reply(value, &|outward| {
+            assert!(!outward.to_string().contains("img_private_fixture"));
+            assert!(!outward.to_string().contains("fixture_jpeg"));
+            assert!(!outward.to_string().contains("imageRequest"));
             assert!(outward.pointer("/agent/learning/manualRequest").is_none());
             assert!(outward.pointer("/agent/learning/manualPlan").is_none());
             assert!(
@@ -59,6 +62,93 @@ impl Host for Mock {
             let request: ModelRequest = serde_json::from_value(decoded["request"].clone()).unwrap();
             request.validate().unwrap();
             let context = self.worker.model_context.lock().unwrap().clone();
+            if context["agent"]["tasks"][0]["imageSources"] == json!(["om_stack", "om_stack"]) {
+                assert!(self.worker.model_allowed(&request));
+                assert_eq!(
+                    self.worker.model_purpose(&request),
+                    Some(crate::protocol::ModelPurpose::Reply)
+                );
+                let index = self.calls.load(Ordering::SeqCst);
+                if index == 1 {
+                    assert_eq!(request.images.len(), 2);
+                    assert_eq!(request.tools[0].name, "messages_reply");
+                    return Ok(
+                        json!({"ok":false,"callId":request.call_id,"modelFingerprint":request.model_fingerprint,
+                        "error":{"kind":"unsupported","message":"模型服务返回 HTTP 413，本轮请求未完成。"}}),
+                    );
+                }
+                let mut altered = request.clone();
+                altered.messages[1].content = Some("different conversation".into());
+                assert!(!self.worker.model_allowed(&altered));
+                let mut earlier = request.clone();
+                earlier.call_id = "different".into();
+                assert!(!self.worker.model_allowed(&earlier));
+                let input: Value =
+                    serde_json::from_str(request.messages[1].content.as_deref().unwrap()).unwrap();
+                let answer = if index == 4 {
+                    assert!(request.images.is_empty());
+                    assert_eq!(request.tools[0].name, "messages_reply");
+                    assert_eq!(input["imageAnalysis"][0]["findings"], "第一张为 12。");
+                    assert_eq!(input["imageAnalysis"][1]["findings"], "第二张为 15。");
+                    "总量增加 3。"
+                } else {
+                    assert!(request.is_image_observation());
+                    assert_eq!(request.images.len(), 1);
+                    assert_eq!(input["imageStart"], index - 1);
+                    let mut missing = request.clone();
+                    missing.images.clear();
+                    assert!(!self.worker.model_allowed(&missing));
+                    for plan in [false, true] {
+                        let body = crate::responses::wire(&request, "fixture", plan);
+                        assert!(body.get("tools").is_none());
+                        assert_eq!(
+                            body["input"][1]["content"][1]["text"],
+                            format!("图片 {} · 消息 om_stack", index - 1)
+                        );
+                    }
+                    if index == 2 {
+                        "第一张为 12。"
+                    } else {
+                        "第二张为 15。"
+                    }
+                };
+                return Ok(
+                    json!({"ok":true,"callId":request.call_id,"modelFingerprint":request.model_fingerprint,
+                    "message":{"role":"assistant","content":answer},"usage":{"promptTokens":15,"completionTokens":6,"totalTokens":21}}),
+                );
+            }
+            if !request.images.is_empty() {
+                assert_eq!(
+                    self.worker.model_purpose(&request),
+                    Some(crate::protocol::ModelPurpose::Reply)
+                );
+                assert!(self.worker.model_allowed(&request));
+                assert!(self.worker.claim_summary_if_manual(&request));
+                assert_eq!(request.images.len(), 1);
+                assert_eq!(request.images[0].message_id, "om_photo");
+                assert!(!context.to_string().contains(&request.images[0].jpeg));
+                let body = crate::responses::wire(&request, "fixture", false);
+                let parts = &body["input"][1]["content"];
+                assert_eq!(parts[2]["type"], "input_image");
+                assert_eq!(
+                    parts[2]["image_url"],
+                    format!("data:image/jpeg;base64,{}", request.images[0].jpeg)
+                );
+                assert!(!body.to_string().contains("img_private_fixture"));
+                let d: Value = serde_json::from_str(parts[0]["text"].as_str().unwrap()).unwrap();
+                assert_eq!(d["messages"][0]["text"], "看一下这张图");
+                assert_eq!(d["messages"][1]["text"], "[图片]");
+                assert_eq!(d["messages"][2]["text"], "几点开始？");
+                let mut missing = request.clone();
+                missing.images.clear();
+                assert!(!self.worker.model_allowed(&missing));
+                *self.observed.lock().unwrap() = Some((context, request));
+                return Ok(
+                    json!({"callId":arg["callId"],"modelFingerprint":arg["modelFingerprint"],"ok":true,
+                    "message":{"role":"assistant","content":"图上标注的是下午三点。"},
+                    "usage":{"promptTokens":19,"completionTokens":5,"totalTokens":24}}),
+                );
+            }
             assert_eq!(
                 self.worker.model_purpose(&request),
                 Some(crate::protocol::ModelPurpose::Learning)
@@ -69,7 +159,19 @@ impl Host for Mock {
             assert!(!self.worker.claim_summary_if_manual(&tampered));
             let mut data: Value =
                 serde_json::from_str(request.messages[1].content.as_deref().unwrap()).unwrap();
-            if data.is_object() {
+            let selected = data.get("messages").is_some();
+            if selected {
+                assert_eq!(data["category"], "knowledge");
+                assert_eq!(data["messages"][0]["text"], "仅用于合成学习测试");
+                assert!(!data.to_string().contains(OWNER));
+                for key in ["messages", "category", "existing"] {
+                    let mut other = data.clone();
+                    other[key] = json!(["未勾选的另一条消息"]);
+                    tampered = request.clone();
+                    tampered.messages[1].content = Some(other.to_string());
+                    assert!(!self.worker.claim_summary_if_manual(&tampered));
+                }
+            } else if data.is_object() {
                 assert_eq!(data["existing"], json!(["回复简洁"]));
                 data["existing"] = json!(["非当前会话内容"]);
                 tampered = request.clone();
@@ -91,9 +193,14 @@ impl Host for Mock {
             assert!(!self.worker.model_allowed(&request));
             assert!(!self.worker.claim_summary_if_manual(&request));
             *self.observed.lock().unwrap() = Some((context, request));
+            let content = if selected {
+                json!({"rule":"仅用合成数据","conditions":"测试时","exceptions":"未说明","evidence":"发言说明"}).to_string()
+            } else {
+                json!({"notes":[]}).to_string()
+            };
             return Ok(
                 json!({"callId":arg["callId"],"modelFingerprint":arg["modelFingerprint"],"ok":true,
-                "message":{"role":"assistant","content":"{\"notes\":[]}"},"usage":{"promptTokens":19,"completionTokens":5,"totalTokens":24}}),
+                "message":{"role":"assistant","content":content},"usage":{"promptTokens":19,"completionTokens":5,"totalTokens":24}}),
             );
         }
         assert_eq!(kind, "cli");
@@ -110,6 +217,22 @@ impl Host for Mock {
             }
             "listMessages" => {
                 json!({"items":self.messages.lock().unwrap().clone(),"hasMore":false,"nextPageToken":null})
+            }
+            "messageImage" => {
+                use base64::Engine;
+                if arg["params"]["messageId"] == "om_stack" {
+                    assert!(matches!(
+                        arg["params"]["imageKey"].as_str(),
+                        Some("img_first" | "img_second")
+                    ));
+                } else {
+                    assert_eq!(
+                        arg["params"],
+                        json!({"messageId":"om_photo","imageKey":"img_private_fixture"})
+                    );
+                }
+                let bytes = b"\xff\xd8\xff\xe0fixture_jpeg_synthetic_payload_only\xff\xd9";
+                json!({"messageId":arg["params"]["messageId"],"jpeg":base64::engine::general_purpose::STANDARD.encode(bytes)})
             }
             "groupMuteStatus" => json!({}),
             "messageReadStatus" => json!({}),
@@ -213,7 +336,7 @@ impl Harness {
         );
         reply["data"].clone()
     }
-    fn prepare(&mut self, active: bool) -> Value {
+    fn prepare_inbox(&mut self, active: bool) -> Value {
         let fp = "f".repeat(64);
         self.send("runtime.startup", json!({}));
         self.send(
@@ -233,8 +356,12 @@ impl Harness {
             "reading.inbox",
             json!({"confirm":true,"drafts":active,"modelFingerprint":active.then_some(&fp)}),
         );
-        let grant = &s["readGrants"][0]["grantId"];
         self.core.tick().unwrap();
+        s["readGrants"][0]["grantId"].clone()
+    }
+    fn prepare(&mut self, active: bool) -> Value {
+        let fp = "f".repeat(64);
+        let grant = self.prepare_inbox(active);
         self.send(
             "agent.learning",
             json!({"enabled":true,"scheduled":false,"hour":22,"weekDay":0,"modelFingerprint":fp}),
@@ -266,6 +393,125 @@ impl Harness {
             params["confirmation"] = learning["confirmation"].clone();
         }
         params
+    }
+}
+#[test]
+fn vision_real_core_allows_only_scoped_observations_before_one_synthesis() {
+    let mut h = Harness::new();
+    let grant = h.prepare_inbox(true);
+    h.host.now.fetch_add(31000, Ordering::SeqCst);
+    *h.host.messages.lock().unwrap() = vec![
+        json!({"messageId":"om_stack","chatId":CHAT,"msgType":"post",
+        "richText":"对比一下[图片]和[图片]","imageKeys":["img_first","img_second"],
+        "sender":{"type":"user","id":"ou_peer"},"createTimeMs":h.host.now()-200}),
+    ];
+    h.send("reading.run", json!({"grantId":grant,"chatId":CHAT}));
+    h.core.tick().unwrap();
+    let snapshot = h.core.snapshot().unwrap();
+    assert_eq!(
+        h.host.calls.load(Ordering::SeqCst),
+        4,
+        "{}",
+        snapshot["agent"]["tasks"]
+    );
+    assert_eq!(snapshot["agent"]["approvals"].as_array().unwrap().len(), 1);
+    let approval = &snapshot["agent"]["approvals"][0];
+    assert_eq!(approval["arguments"]["parentMessageId"], "om_stack");
+    assert_eq!(approval["arguments"]["text"], "总量增加 3。");
+    assert!(!snapshot.to_string().contains("第一张为 12"));
+}
+#[test]
+fn vision_real_core_snapshot_authorizes_only_the_bound_image_and_returns_a_review() {
+    let mut h = Harness::new();
+    let grant = h.prepare_inbox(true);
+    h.host.now.fetch_add(31000, Ordering::SeqCst);
+    let row = |id: &str, offset: i64| {
+        json!({"messageId":id,"chatId":CHAT,"msgType":"text",
+        "sender":{"type":"user","id":"ou_peer"},"createTimeMs":h.host.now()-offset})
+    };
+    let mut first = row("om_before", 300);
+    first["text"] = json!("看一下这张图");
+    let mut photo = row("om_photo", 200);
+    photo["msgType"] = json!("image");
+    photo["imageKeys"] = json!(["img_private_fixture"]);
+    let mut end = row("om_after", 100);
+    end["text"] = json!("几点开始？");
+    *h.host.messages.lock().unwrap() = vec![first, photo, end];
+    h.send("reading.run", json!({"grantId":grant,"chatId":CHAT}));
+    h.core.tick().unwrap();
+    let snapshot = h.core.snapshot().unwrap();
+    assert_eq!(
+        h.host.calls.load(Ordering::SeqCst),
+        1,
+        "{}",
+        snapshot["agent"]["tasks"]
+    );
+    let a = &snapshot["agent"]["approvals"][0];
+    assert_eq!(a["status"], "pending", "{a}");
+    assert_eq!(a["arguments"]["parentMessageId"], "om_after");
+    assert_eq!(a["arguments"]["text"], "图上标注的是下午三点。");
+    let prior = h.host.observed.lock().unwrap().take().unwrap().1;
+    assert!(!h.host.worker.model_allowed(&prior));
+}
+#[test]
+fn conversation_summary_binds_one_use_to_exact_selection_even_with_learning_off() {
+    for (active, read_only_again) in [(false, false), (true, false), (true, true)] {
+        let mut h = Harness::new();
+        h.prepare(active);
+        let selected = if read_only_again {
+            let old = h.core.snapshot().unwrap()["readGrants"][0]["grantId"].clone();
+            h.send("agent.configure", json!({"enabled":false}));
+            h.send("reading.revoke", json!({"grantId":old}));
+            let snapshot = h.send(
+                "reading.inbox",
+                json!({"confirm":true,"drafts":false,"modelFingerprint":null}),
+            );
+            let grant = &snapshot["readGrants"][0]["grantId"];
+            h.host.now.fetch_add(31000, Ordering::SeqCst);
+            h.host.messages.lock().unwrap().push(
+                json!({"messageId":"om_new","chatId":CHAT,"msgType":"text","text":"仅用于合成学习测试",
+                "sender":{"type":"user","id":OWNER},"createTimeMs":h.host.now()-100}));
+            h.send("reading.run", json!({"grantId":grant,"chatId":CHAT}));
+            h.core.tick().unwrap();
+            "om_new"
+        } else {
+            "om_test"
+        };
+        h.send(
+            "agent.learning",
+            json!({"enabled":false,"hour":22,"weekDay":0,"modelFingerprint":null}),
+        );
+        let page = h.send(
+            "data.messages",
+            json!({"chatId":CHAT,"summary":{"mode":"topic"}}),
+        );
+        let m = &page["messages"][0];
+        assert_eq!(page["total"], 1);
+        assert_eq!(m["messageId"], selected);
+        let params = json!({"modelFingerprint":page["modelFingerprint"],"selection":{"id":"local-selection","chatId":CHAT,"scope":page["scope"],"grantId":page["grantId"],"category":"knowledge","samples":[{"id":m["messageId"],"hash":m["hash"]}]}});
+        let mut bad = params.clone();
+        bad["selection"]["extra"] = json!("unreviewed");
+        assert!(
+            ManualSummary::request(&h.req("agent.learnNow", bad), &h.core.snapshot().unwrap())
+                .is_none()
+        );
+        let receipt = h.send("agent.learnNow", params);
+        assert_eq!(receipt["agent"]["learning"]["running"], true);
+        h.core.tick().unwrap();
+        h.core.tick().unwrap();
+        assert_eq!(h.host.calls.load(Ordering::SeqCst), 1);
+        let view = h.core.snapshot().unwrap();
+        let cfg = &view["agent"]["learning"];
+        assert_eq!(cfg["enabled"], false);
+        assert_eq!(cfg["conversation"]["status"], "completed", "{cfg}");
+        assert_eq!(view["data"]["memoryCount"], 0);
+        assert_eq!(view["data"]["proposalCount"], 1);
+        let note = h.send(
+            "memory.list",
+            json!({"section":"proposal","memoryId":cfg["conversation"]["memoryId"]}),
+        );
+        assert_eq!(note["source"]["messageIds"], json!([selected]));
+        assert_eq!(note["allowedChatIds"], json!([CHAT]));
     }
 }
 #[test]

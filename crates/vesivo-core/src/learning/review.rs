@@ -18,6 +18,7 @@ struct SentReply {
 #[derive(Default)]
 struct Conversation {
     ids: Vec<V>,
+    selected: bool,
     sent: Option<SentReply>,
     // For an edited reply only the approved incoming turn belongs in the quote.
     incoming: Option<String>,
@@ -73,6 +74,9 @@ impl Service {
             view["expiresAtMs"] = json!(deadline)
         }
         let mut after = n(&g["earliestReadSec"]).saturating_mul(1000);
+        if src["type"] == "conversation_summary" {
+            after = self.local_read_start_ms(&c, &g)?;
+        }
         let conversation = match origin {
             Origin::Sample(sample) => {
                 let cfg = self.learning_config(account)?;
@@ -92,6 +96,7 @@ impl Service {
             Origin::Review(review) => self.review_conversation(account, chat, src, &review)?,
             Origin::Messages(_) => Some(Conversation {
                 ids: items(&src["messageIds"]).to_vec(),
+                selected: src["type"] == "conversation_summary",
                 ..Default::default()
             }),
         };
@@ -125,6 +130,16 @@ impl Service {
                     && task["status"] == "completed"
                     && review["modelFingerprint"] == self.model["fingerprint"])
                     .then(|| Origin::Review(review.clone()))
+            }
+            "conversation_summary" => {
+                let t = self.agent_task(s(&src["taskId"]))?;
+                (t["accountKey"] == account
+                    && t["chatId"] == chat
+                    && t["status"] == "completed"
+                    && !yes(&t["bodyDeleted"])
+                    && t["learning"]["selection"].is_object()
+                    && t["source"]["messageIds"] == src["messageIds"])
+                    .then(|| Origin::Messages(json!({"readGrantId":t["learning"]["grantId"]})))
             }
             "message" => Some(Origin::Messages(self.policy(account, chat)?)),
             _ => None,
@@ -247,7 +262,11 @@ impl Service {
                 .filter(|reply| reply.id == m["messageId"]);
             // Even a removed or changed local message supersedes a send receipt.
             seen_sent |= sent.is_some();
-            if !usable(m, after) || n(&m["createTimeMs"]) <= 0 || s(&m["text"]).trim().is_empty() {
+            if !usable(m, after)
+                || n(&m["createTimeMs"]) <= 0
+                || conversation.selected && n(&m["createTimeMs"]) > self.now()
+                || s(&m["text"]).trim().is_empty()
+            {
                 continue;
             }
             let (sender, text) = if let Some(reply) = sent {
@@ -275,6 +294,10 @@ impl Service {
                     chat["name"].as_str().unwrap_or("对方")
                 };
                 (sender, s(&m["text"]))
+            } else if conversation.selected && m["source"] == "agent_echo" {
+                ("代理代发", s(&m["text"]))
+            } else if conversation.selected && m["source"] == "self_unattributed" {
+                ("我", s(&m["text"]))
             } else if conversation.sent.is_none() && manual_message(m, owner) {
                 ("我", body(&m["text"]))
             } else {
@@ -287,7 +310,13 @@ impl Service {
             // A send receipt proves the text, not the platform timestamp.
             lines.push(line("我", &reply.text, &V::Null));
         }
-        lines.drain(..lines.len().saturating_sub(2));
+        lines.drain(
+            ..lines.len().saturating_sub(if conversation.selected {
+                LEARNING_BATCH_LIMIT
+            } else {
+                2
+            }),
+        );
         if !lines.is_empty() {
             view["messages"] = V::Array(lines);
             view["reason"] = V::Null;
