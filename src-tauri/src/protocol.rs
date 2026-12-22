@@ -341,6 +341,19 @@ fn memory_category(value: &Value) -> bool {
     )
 }
 
+fn memory_scope(p: &Value) -> bool {
+    ids(&p["allowedChatIds"], 50, chat_id)
+        && match p["scope"].as_str() {
+            Some("chat") => true,
+            Some("global") => {
+                p["allowedChatIds"].as_array().is_some_and(Vec::is_empty)
+                    && p.get("category")
+                        .is_none_or(|c| matches!(c.as_str(), Some("style" | "habit")))
+            }
+            _ => false,
+        }
+}
+
 fn validate_agent(method: &str, p: &Value) -> NativeResult<()> {
     match method {
         "agent.focusSave" => {
@@ -472,16 +485,20 @@ fn validate_agent(method: &str, p: &Value) -> NativeResult<()> {
             )?;
         }
         "memory.manage" => {
+            let mut names = vec!["memoryId", "action"];
             if p.get("category").is_some() {
-                fields(p, &["memoryId", "action", "category", "text"])?;
+                names.extend(["category", "text"]);
                 ensure(
                     p["action"] == "confirm"
                         && memory_category(&p["category"])
                         && text(&p["text"], 2000),
                 )?;
-            } else {
-                fields(p, &["memoryId", "action"])?;
             }
+            if p.get("scope").is_some() {
+                names.extend(["scope", "allowedChatIds"]);
+                ensure(p["action"] == "confirm" && memory_scope(p))?;
+            }
+            fields(p, &names)?;
             ensure(
                 p["memoryId"].as_str().is_some_and(valid_id)
                     && matches!(
@@ -699,6 +716,9 @@ fn validate_agent(method: &str, p: &Value) -> NativeResult<()> {
             let mut q = p.clone();
             if let Some(o) = q.as_object_mut() {
                 o.remove("memoryId");
+                if o.remove("scope").is_some() {
+                    ensure(p.get("category").is_some() && memory_scope(p))?;
+                }
             }
             if p.get("category").is_some() {
                 fields(
@@ -1489,6 +1509,35 @@ mod tests {
             "memory.manage",
             json!({"memoryId":"note1","action":"confirm","category":"other","text":"内容"})
         ));
+        assert!(valid(
+            "memory.manage",
+            json!({"memoryId":"note1","action":"confirm","scope":"chat","allowedChatIds":["oc_a","oc_b"]})
+        ));
+        assert!(valid(
+            "memory.manage",
+            json!({"memoryId":"note1","action":"confirm","scope":"global","allowedChatIds":[]})
+        ));
+        for params in [
+            json!({"action":"dismiss","scope":"chat","allowedChatIds":[]}),
+            json!({"action":"confirm","scope":"global","category":"knowledge","text":"知识","allowedChatIds":[]}),
+            json!({"action":"confirm","scope":"global","allowedChatIds":["oc_test"]}),
+            json!({"action":"confirm","scope":"chat","allowedChatIds":["oc_a","oc_a"]}),
+            json!({"action":"confirm","allowedChatIds":["oc_a"]}),
+            json!({"action":"confirm","scope":"global"}),
+        ] {
+            let mut params = params;
+            params["memoryId"] = json!("note1");
+            assert!(!valid("memory.manage", params));
+        }
+        for category in ["style", "habit", "experience", "knowledge"] {
+            assert_eq!(
+                valid(
+                    "memory.save",
+                    json!({"chatId":"oc_test","category":category,"text":"内容","expiresAtMs":null,"scope":"global","allowedChatIds":[]})
+                ),
+                matches!(category, "style" | "habit")
+            );
+        }
         for section in ["samples", "proposals"] {
             assert!(valid("memory.list", json!({"section":section,"limit":20})));
             assert!(!valid("tasks.list", json!({"section":section,"limit":20})));
