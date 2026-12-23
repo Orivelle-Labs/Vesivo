@@ -74,6 +74,10 @@
 #vesivo-ui .vx .learning p i {width:1px;height:12px;background:var(--border)}
 #vesivo-ui .vx .study .btn {height:36px;padding:0 15px}
 #vesivo-ui .vx .study .ic {width:18px;height:18px}
+#vesivo-ui .vx .study-error {display:flex;align-items:flex-start;gap:8px;flex:none;color:var(--vs-amber);background:var(--vs-amber-tint);border:1px solid color-mix(in srgb,var(--vs-amber) 24%,transparent);border-radius:10px;margin-top:10px;padding:10px 14px;font-size:13px;line-height:1.55}
+#vesivo-ui .vx .study-error .ic {width:16px;height:16px;flex:none;margin-top:2px}
+#vesivo-ui .vx .study-error strong {flex:none;font-weight:600}
+#vesivo-ui .vx .study-error span {overflow-wrap:anywhere}
 #vesivo-ui .vx .sbar {display:flex;margin:20px 0 16px}
 #vesivo-ui .vx .sbar label,
 #vesivo-ui .vs-choice .finder {display:flex;align-items:center;gap:8px;color:var(--muted);padding:0 12px}
@@ -319,11 +323,12 @@
 #vesivo-ui .vx .vs-reka-switch[aria-checked=true],
 #vesivo-ui .vx .vs-reka-switch[data-state=checked] {background:var(--primary)}
 #vesivo-ui .vx .vs-reka-switch[data-state=checked] .vs-reka-thumb {transform:translateX(14px)}
-#vesivo-ui .vx .cfgrows {display:grid;gap:13px;padding-top:2px}
+#vesivo-ui .vx .dialog-config .weekly-row {border-top:var(--rule)}
+#vesivo-ui .vx .dialog-config .setting:not(:last-child) {padding-bottom:17px}
 #vesivo-ui .vx .setting {display:flex;align-items:center;justify-content:space-between;gap:10px;font-size:13.5px}
 #vesivo-ui .vx .setting>label {margin-right:auto;color:var(--sub)}
 #vesivo-ui .vx .setting>.ic {color:var(--muted);width:16px;height:16px}
-#vesivo-ui .vx .setting .vs-choice {width:147px}
+#vesivo-ui .vx .setting .vs-choice {width:112px}
 
 /* Shared menu. The panel is in the native popover top layer. */
 

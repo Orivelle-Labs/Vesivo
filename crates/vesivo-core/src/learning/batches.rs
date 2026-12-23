@@ -9,8 +9,11 @@ pub(super) fn batches(rows: &[V]) -> Vec<&[V]> {
     let sizes: Vec<_> = rows
         .iter()
         .map(|row| {
-            // The array is itself a string inside the model request.
-            json!(row["sample"].to_string()).to_string().len() - 2 + 1
+            // Include a worst-case two-digit batch index. The array itself
+            // is encoded as a string inside the model request.
+            let mut sample = row["sample"].clone();
+            sample["index"] = json!(LEARNING_BATCH_LIMIT - 1);
+            json!(sample.to_string()).to_string().len() - 2 + 1
         })
         .collect();
     let mut chunks = vec![];

@@ -1568,13 +1568,19 @@ fn archived_js_matches_direct_learning_and_group_watch_prompts_and_results() {
     h.push(answer(&json!({"notes":learn["notes"]}).to_string()));
     call(&mut v, "agent.learnNow", json!({"modelFingerprint":fp()}));
     v.agent_tick().unwrap();
-    // Keep the archived request intact, with only the explicit new filtering instructions appended.
+    // Compare the full archived request, accounting for the explicit
+    // sample numbers, output contract and duplicate filtering instructions.
     let mut expected = learn["request"].clone();
     expected["messages"][0]["content"] = json!(format!(
         "{}{}",
-        s(&learn["request"]["messages"][0]["content"]),
+        s(&learn["request"]["messages"][0]["content"]).replace(
+            "每条列出直接支持它的样本下标，从 0 开始。冲突标为 true。最多六条，无依据返回空数组。",
+            "每条建议必须包含 category、text、indices 和布尔值 conflict。indices 仅使用本批样本明确标出的 index 数字，从 0 开始。最多六条，每条不超过 100 字。不要添加代码围栏或解释。"),
         r#"输入为样本数组，或包含 samples 样本数组和 existing 已确认记忆的对象。existing 仅用于排重，不能作为证据。只提炼有明确依据、今后可复用的新内容，不必凑数。略过寒暄、简单确认、一次性安排、已有或同义的记忆，批内相近内容合并。确有新事实与旧记忆相冲突时单独标记。没有新增时只返回 {"notes":[]}。"#
     ));
+    let mut samples = parse(s(&expected["messages"][1]["content"])).unwrap();
+    samples[0]["index"] = json!(0);
+    expected["messages"][1]["content"] = json!(samples.to_string());
     assert_eq!(
         selected(&h.requests.lock().unwrap()[0], &["tools", "messages"]),
         expected

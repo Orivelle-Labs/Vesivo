@@ -28,3 +28,14 @@ test('overview dates retain day precision and reflect the processing switch and 
  s.agent.enabled=false;assert.match(learningStatus(s,now),/已暂停/);
  s.agent.enabled=true;s.runtime.paused=true;assert.match(learningStatus(s,now),/已暂停/);
 });
+
+test('weekly organization and manual failures do not advertise a disabled daily run',()=>{
+ const now=new Date(2026,11,18,14,0).getTime();
+ const learning={enabled:true,scheduled:false,weekly:true,weekDay:1,weeklyHour:10,hour:19,modelFingerprint:'m'};
+ const s={model:{fingerprint:'m',ready:true},runtime:{paused:false},agent:{enabled:true,learning}};
+ assert.match(learningStatus(s,now),/周一 10:00.*整理/);
+ learning.weekly=false;
+ assert.equal(learningStatus(s,now),'仅手动学习');
+ learning.error='本批学习未完成';
+ assert.match(learningStatus(s,now),/未完成/);
+});
