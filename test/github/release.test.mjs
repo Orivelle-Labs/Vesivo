@@ -160,6 +160,10 @@ test('workflow signing, artifact and publication scopes remain distinct',()=>{
   for(const job of [build,publish])
     assert.match(job,/VESIVO_PREDECESSOR: \$\{\{ needs.source.outputs.predecessor \}\}/);
   const originalChecks=readFileSync('tools/transition/verify-original.sh','utf8');
+  // The rolling predecessor may embed files outside its Rust workspace.
+  // In 1.2.4 the login page needs two SVGs from client/assets at compile time.
+  assert.match(originalChecks,/^git archive "\$v5" \| tar -xf - -C "\$predecessor"$/m,
+    'archive the complete pinned predecessor, including compiler inputs outside src-tauri');
   assert.match(originalChecks,/verify_pair "\$transition" "\$previous" "\$current" "\$VESIVO_RELEASE_TAG"/);
   assert.match(originalChecks,/verify_pair "\$predecessor" "\$stable" "\$current" "\$VESIVO_RELEASE_TAG"/);
   // Every archived workspace declares the same version. Its verifier cannot
