@@ -198,6 +198,8 @@ try {
   let reauthorizations=0;
   const dismissals = [];
   const confirmations = [];
+  const broadcastActions = [];
+  let showingBroadcast = false;
   const deletions = [];
   let rejectDeletion = false;
   let proposalReads = 0;
@@ -275,6 +277,13 @@ try {
       const data=note?{memoryId,chatId:note.chatId,updatedAtMs:note.updatedAtMs,
         messages:quoted?lines:[],reason:quoted?null:memoryId==='p-2'?'cleared':memoryId==='p-4'?'outcome':'unavailable'}:{};
       return {requestId:request.requestId,ok:true,revision:service.revision,data};
+    }
+    // The frozen fixture has no upgrade-only broadcast state. Assert the
+    // exact user decision here. Native tests verify the resulting work.
+    if (request.method==='tasks.inbox' && request.params.taskId==='broadcast-choice') {
+      assert.equal(request.expectedRevision,service.revision);
+      broadcastActions.push(request.params);
+      return local(nativeView(service.snapshot()));
     }
     // Exercise the native transfer request on the additional synthetic row.
     // Rust tests cover atomic creation, deduplication and approval revocation.
@@ -390,6 +399,11 @@ try {
       if (request.expectedRevision===service.revision) reviewVersions.memoryVersion='removed-'+deletions.length;
     }
     const reply = await service.handle(request);
+    if (showingBroadcast && reply.ok && request.method==='data.messages' && request.params.chatId==='oc_group') {
+      for (const row of reply.data.messages) {
+        if (row.messageId==='om_auto') Object.assign(row,{mentionsAll:true,mentionedMe:true});
+      }
+    }
     if (heldIncoming && request.method==='data.messages' && request.params.chatId==='oc_fixture' && reply.ok) {
       const latest=reply.data.messages[0];
       reply.data.messages=[
@@ -1095,6 +1109,33 @@ try {
   assert.equal(commands.filter(m=>m==='reading.run').length,1,'only the explicit single-message repair');
   assert.equal(sends.length,1);
   await nav('会话');await click('待处理');await click('无需回复');
+  await button('无需回复').waitFor({state:'hidden'});
+  const broadcastCard=page.locator('.vc-thread .review-status');
+  const beforeBroadcast=[sends.length,modelRequests.length];
+  await page.locator('.vs-notice-banner').waitFor({state:'hidden'});
+  showingBroadcast=true;
+  for(const [version,action,label] of [[1,'dismiss','无需理会'],[2,'redraft','交给青雀']]){
+    await events;
+    service.bump();
+    const upgrade=structuredClone(nativeView(service.snapshot()));
+    Object.assign(upgrade.agent,{broadcastNeedsDecision:true,replySettings:{scope:'both',delivery:'auto'},
+      tasks:[{...notice,taskId:'broadcast-choice',status:'waiting_owner',ownerReview:'broadcast',
+        informationVersion:version,pendingCalls:[],mentionsAll:true}],approvals:[]});
+    upgrade.data.messageCount++;
+    await page.evaluate(s=>globalThis.pushState(s),upgrade);
+    await broadcastCard.getByText('青雀会先起草，等你确认后再发送。').waitFor();
+    assert.deepEqual(await broadcastCard.getByRole('button').allInnerTexts(),['无需理会','交给青雀']);
+    assert.equal(await broadcastCard.getByRole('textbox').count(),0);
+    await page.getByText('@我时自动回复，@所有人由你决定',{exact:true}).waitFor();
+    await page.locator('.history .at').filter({hasText:'@所有人'}).waitFor();
+    if(version===1) await page.screenshot({path:join(work,'broadcast-choice.png'),animations:'disabled'});
+    await click(label);
+    await broadcastCard.waitFor({state:'hidden'});
+    assert.deepEqual(broadcastActions.at(-1),{action,taskId:'broadcast-choice',version,note:''});
+  }
+  showingBroadcast=false;
+  assert.equal(broadcastActions.length,2);
+  assert.deepEqual([sends.length,modelRequests.length],beforeBroadcast);
   await nav('概览');
   const grantBefore=service.globalRead(),policyBefore=service.snapshot().agent.defaultPolicy;
   await collector.click();await until(()=>service.globalRead().collectionPaused===true);

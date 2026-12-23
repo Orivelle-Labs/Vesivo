@@ -103,9 +103,17 @@ async function act(action:'answer'|'dismiss'|'redraft'|'replied'|'takeover'|'tra
     <div class="editor-title">
       <strong><Icon :name="question || checkReply?'decision':review.kind==='owner'?'hand':'info'"/>{{review.prompt}}</strong>
       <span class="spacer"></span>
-      <button v-if="canClose && review.kind!=='unknown'" class="plain" :disabled="client.busy || !client.feishuReady" @click="beginTracking"><Icon name="addTask"/>转为任务</button>
+      <button v-if="canClose && review.kind!=='unknown' && review.kind!=='broadcast'" class="plain" :disabled="client.busy || !client.feishuReady" @click="beginTracking"><Icon name="addTask"/>转为任务</button>
     </div>
     <button v-if="review.kind==='unknown'" class="btn" :disabled="client.busy || !client.feishuReady" @click="client.call('tasks.control',{taskId:task.taskId,action:'resume'})">核对已有结果</button>
+    <template v-else-if="review.kind==='broadcast'">
+      <p class="vs-field-help">{{canDraft ? '青雀会先起草，等你确认后再发送。' : '当前会话未开启代理回复。'}}</p>
+      <div class="draft-actions">
+        <button class="plain" :disabled="client.busy" @click="act('dismiss')"><Icon name="check"/>无需理会</button>
+        <span class="spacer"></span>
+        <button class="primary" :disabled="client.busy || !running || !canDraft" @click="act('redraft')"><Icon name="spark"/>交给青雀</button>
+      </div>
+    </template>
     <template v-else>
       <div v-if="editing && choices.length" class="directions" role="group" aria-label="建议方向">
         <span>建议方向</span>

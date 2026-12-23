@@ -169,6 +169,66 @@ fn group_photo_needs_a_mention_and_never_moves_the_addressed_reply_target() {
     assert_eq!(h.writes(), 0);
 }
 #[test]
+fn group_image_after_an_owner_question_cannot_enable_automatic_delivery() {
+    let (_dir, h, mut v) = setup();
+    call(
+        &mut v,
+        "agent.replies",
+        json!({"scope":"both","delivery":"auto"}),
+    );
+    h.push(answer(r#"{"decision":"需要核对哪一项？"}"#));
+    h.feed(&mut v, mention(incoming(GROUP, "om_ask", "帮看截图")));
+    let previous = first(&v);
+    assert_eq!(previous["status"], "waiting_owner");
+    assert!(previous["question"].is_string());
+    h.push(answer("我核对一下。"));
+    h.feed(&mut v, photo(GROUP, "om_more"));
+    assert_eq!(h.writes(), 0);
+    assert_eq!(seen(&h), vec![json!("om_more")]);
+    let draft = approval(&v);
+    assert_eq!(draft["taskId"], previous["taskId"]);
+    assert_eq!(draft["arguments"]["parentMessageId"], "om_ask");
+    assert!(first(&v)["autoRuleId"].is_null());
+    assert!(yes(&first(&v)["reviewFollowUp"]));
+}
+
+#[test]
+fn group_image_does_not_replace_an_independent_pending_action() {
+    let (_dir, h, mut v) = setup();
+    h.push(answer(r#"{"decision":"请确认日程。"}"#));
+    h.feed(&mut v, mention(incoming(GROUP, "om_event", "帮我安排时间")));
+    let mut task = v.agent_task(s(&first(&v)["taskId"])).unwrap();
+    task["pendingCalls"] = json!([{"name":"calendar_create","id":"pending_event","arguments":{}}]);
+    v.save_task(&task).unwrap();
+    h.feed(&mut v, photo(GROUP, "om_other"));
+    assert_eq!(v.agent_task(s(&task["taskId"])).unwrap(), task);
+    assert!(h.image_reads.lock().unwrap().is_empty());
+    assert_eq!((h.count(), h.writes()), (1, 0));
+}
+
+#[test]
+fn group_images_in_the_initial_batch_keep_an_authorized_auto_reply() {
+    let (_dir, h, mut v) = setup();
+    call(
+        &mut v,
+        "agent.replies",
+        json!({"scope":"both","delivery":"auto"}),
+    );
+    h.push(answer("两张截图显示相同的结果。"));
+    batch(
+        &h,
+        &mut v,
+        vec![
+            mention(incoming(GROUP, "om_question", "请比对两张截图")),
+            photo(GROUP, "om_a"),
+            photo(GROUP, "om_b"),
+        ],
+    );
+    assert_eq!(seen(&h), vec![json!("om_a"), json!("om_b")]);
+    assert_eq!((h.count(), h.writes()), (1, 1));
+}
+
+#[test]
 fn a_broadcast_keeps_the_caption_and_surrounding_images_on_one_target() {
     let (_dir, h, mut v) = setup();
     h.push(answer("我核对一下。"));

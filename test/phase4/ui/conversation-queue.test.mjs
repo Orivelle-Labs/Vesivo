@@ -32,6 +32,21 @@ test('group pending drafts and owner decisions without counting work, removed bo
   assert.equal(new Set([...queue.replies,...queue.decisions].map(r=>r.key)).size,queue.all.length);
 });
 
+test('upgraded group auto rules show one broadcast decision until the owner requests a draft',()=>{
+  const task=job('broadcast','waiting_owner',{mentionsAll:true,ownerReview:'broadcast',incoming:'@所有人 什么时候交付？',
+    source:{type:'message',messageIds:['one','two']}});
+  const policy={chatId:task.chatId,actions:['reply'],draftOnly:true};
+  const queue=conversationQueue([task],[],[],[policy]);
+  assert.equal(queue.count,1);
+  assert.equal(queue.decisions[0].review.kind,'broadcast');
+  assert.equal(queue.decisions[0].review.label,'待处理');
+  assert.deepEqual(replyDirections(task),[]);
+  assert.equal(canRequestDraft(task,policy),true);
+  assert.equal(conversationQueue([task],[],[],[{...policy,takenOver:true}]).decisions[0].review.kind,'owner');
+  assert.equal(conversationQueue([{...task,status:'cancelled',reason:'本人确认无需处理'}],[]).count,0);
+  assert.equal(conversationQueue([{...task,status:'queued',renewedAtMs:10}],[]).decisions[0].review.kind,'progress');
+});
+
 test('merge unread and pending by chat without merging individual drafts or losing collection-only activity',()=>{
   const chats=['oc_shared','other','quiet','discover'].map(chatId=>({chatId,muted:chatId==='quiet',
     activity:chatId==='discover'?{kind:'discovered'}:{kind:'message',unreadCount:2,atMs:1}}));

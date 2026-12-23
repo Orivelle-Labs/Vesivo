@@ -397,10 +397,9 @@ impl Service {
             .into_iter()
             .rev()
             .find(|t| {
-                is_inbox(t)
-                    && !yes(&t["bodyDeleted"])
-                    && t["ownerNote"].is_null()
-                    && (t["ownerReview"].is_null() || t["ownerReview"] == "skip")
+                reply_only(t)
+                    && (t["ownerReview"].is_null()
+                        || one_of(&t["ownerReview"], &["skip", "broadcast"]))
                     && (t["status"] == "queued" || t["status"] == "waiting_owner")
                     && latest(t) == anchor
             })
@@ -417,6 +416,20 @@ impl Service {
         }
         inc(&mut task, "informationVersion", 1);
         inc(&mut task, "messageGeneration", 1);
+        if task["ownerReview"] == "broadcast" {
+            // Keep supplementary images on the original turn without
+            // opening a model request before the owner chooses to draft.
+            task["updatedAtMs"] = json!(self.now());
+            self.save_task(&task)?;
+            return Ok(Some(s(&task["taskId"]).to_owned()));
+        }
+        // A supplement to an open question or review may update its draft,
+        // but it cannot give the agent permission to send the reply.
+        if task["status"] == "waiting_owner" || draft_for_review(&task) || !p["autoUntil"].is_null()
+        {
+            remove(&mut task, &["autoRuleId"]);
+            task["reviewFollowUp"] = json!(true);
+        }
         remove(
             &mut task,
             &["imageSources", "question", "suggestions", "ownerReview"],
@@ -441,6 +454,9 @@ impl Service {
         messages: &[V],
     ) -> Result<Option<String>> {
         let group = group_owner.is_some();
+        let awaiting_choice = broadcast_needs_decision(rule)
+            && yes(&m["mentionsAll"])
+            && group_owner.is_some_and(|owner| !has(&m["mentionOpenIds"], owner));
         let owner_replies = yes(&p["takenOver"]) && p["autoUntil"].is_null();
         if owner_replies && yes(&p["draftOnly"]) {
             return Ok(None);
@@ -455,7 +471,8 @@ impl Service {
         let waiting = jobs
             .iter()
             .filter(|t| {
-                !yes(&p["draftOnly"])
+                !awaiting_choice
+                    && !yes(&p["draftOnly"])
                     && is_work(t)
                     && !yes(&t["localOnly"])
                     && t["status"] == "waiting_information"
@@ -468,6 +485,7 @@ impl Service {
                 !owner_replies
                     && reply_only(t)
                     && (t["ownerReview"].is_null()
+                        || awaiting_choice && t["ownerReview"] == "broadcast"
                         || one_of(&t["ownerReview"], &["skip", "draft_failed"]))
                     && one_of(
                         &t["status"],
@@ -526,7 +544,7 @@ impl Service {
         } else if is_inbox(&t)
             && rule["delivery"] == "auto"
             && n(&m["createTimeMs"]) > n(&rule["afterMs"])
-            && group_owner.is_none_or(|owner| confirmed_mention(m, owner))
+            && group_owner.is_none_or(|owner| confirmed_mention(m, owner, rule))
         {
             t["autoRuleId"] = rule["id"].clone();
         }
@@ -535,7 +553,14 @@ impl Service {
             &mut t,
             json!({"trigger":"message","pendingCalls":[],"documentEvidence":{},"incoming":head(vision::content(m),600),"lastMessageMs":m["createTimeMs"],"updatedAtMs":self.now()}),
         );
-        if reply_draft(&t, p) && self.now() - n(&m["createTimeMs"]) > 6 * HOUR {
+        if awaiting_choice {
+            hold_for_owner(
+                &mut t,
+                "broadcast",
+                "这条群消息 @了所有人，需要回复吗？",
+                self.now(),
+            );
+        } else if reply_draft(&t, p) && self.now() - n(&m["createTimeMs"]) > 6 * HOUR {
             hold_for_owner(
                 &mut t,
                 "aged",

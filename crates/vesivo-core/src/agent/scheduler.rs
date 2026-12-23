@@ -259,9 +259,13 @@ impl Service {
         } else {
             "idle"
         };
-        let mut snapshot = json!({"focus":self.focus_view(&policies)?,"replySettings":selected(&self.reply_settings(&account)?,&["scope","delivery"]),"learning":learning,"overview":overview,
+        let rule = self.reply_settings(&account)?;
+        let mut snapshot = json!({"focus":self.focus_view(&policies)?,"replySettings":selected(&rule,&["scope","delivery"]),"learning":learning,"overview":overview,
             "workCount":work.len(),"defaultPolicy":self.default_policy(&account)?,"enabled":enabled,"status":status,"modelFingerprint":self.model["fingerprint"],
             "policies":policies,"tasks":tasks,"memories":memories,"approvals":approvals});
+        if broadcast_needs_decision(&rule) {
+            snapshot["broadcastNeedsDecision"] = json!(true);
+        }
         let handled = self.aget(&format!("handled:{account}"), V::Null)?;
         if !handled.is_null() {
             snapshot["handledRevision"] = handled;
