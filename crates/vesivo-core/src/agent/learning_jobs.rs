@@ -41,7 +41,7 @@ impl Service {
                 "原文已变化，请重新选择。",
             )?;
             self.conversation_finish(&current, &reply)?;
-            return self.changed();
+            return self.progress();
         }
         let examples = self.learning_examples(&job, p)?;
         if yes(&job["learning"]["manual"]) {
@@ -71,7 +71,7 @@ impl Service {
             )?;
             self.learning_finish(&current, &examples, &reply)?;
         }
-        self.changed()
+        self.progress()
     }
     pub(super) fn review_verified(&mut self, t: &V, op: &V, p: &V) -> Result<()> {
         if op["toolName"] != "messages_reply"
@@ -235,7 +235,7 @@ impl Service {
             );
             self.save_task(&current)
         })?;
-        self.changed()
+        self.progress()
     }
     fn focus_draft_context(&self, x: &V) -> Result<V> {
         let sources = items(&x["sources"]);
@@ -347,6 +347,7 @@ impl Service {
                 let chat = s(&x["chatId"]);
                 if p["action"] == "draft" {
                     let pol = self.policy(&a, chat)?;
+                    allow(!yes(&pol["takenOver"]), "此群由你回复，代理已暂停起草。")?;
                     allow(
                         contains(&pol["actions"], "reply")
                             && includes_chat(

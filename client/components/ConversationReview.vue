@@ -69,7 +69,7 @@ async function act(action:'answer'|'dismiss'|'redraft'|'takeover'|'track') {
     <p class="question">{{decisionPrompt(decision)}}</p>
     <button v-if="decision.status==='unknown'" class="btn" :disabled="client.busy || !client.feishuReady" @click="client.call('tasks.control',{taskId:decision.taskId,action:'resume'})">核对已有结果</button>
     <template v-else>
-      <button v-if="policy?.takenOver" class="btn" :disabled="client.busy || !running" @click="client.call('agent.takeover',{chatId:item.chatId,takenOver:false})">继续此会话</button>
+      <button v-if="policy?.takenOver" class="btn" :disabled="client.busy || !running" @click="client.call('agent.takeover',{chatId:item.chatId,takenOver:false})">恢复代理回复</button>
       <div v-if="choices.length" class="directions" role="group" aria-label="建议方向">
         <span>建议方向</span>
         <button v-for="choice in choices" :key="choice" type="button" class="choice" :aria-pressed="client.decisionNotes[item.key]===choice" @click="client.decisionNotes[item.key]=choice">{{ choice }}</button>

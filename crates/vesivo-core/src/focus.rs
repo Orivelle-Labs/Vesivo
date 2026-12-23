@@ -179,7 +179,6 @@ impl Service {
             && yes(&p["enabled"])
             && !yes(&p["revoked"])
             && !yes(&p["readBlocked"])
-            && !yes(&p["takenOver"])
             && yes(&p["modelConsent"])
             && p["modelFingerprint"] == r["modelFingerprint"]
             && p["policyId"] == r["policyId"]
@@ -278,7 +277,7 @@ impl Service {
         if !self.focus_available(&r)? {
             return fail(
                 "permission",
-                "请核对该普通群的收信许可、会话代理策略和模型，或先结束接管。",
+                "请核对该普通群的收信许可、会话代理策略和模型。",
             );
         }
         self.atomic(|| {

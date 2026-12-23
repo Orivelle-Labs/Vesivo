@@ -50,7 +50,8 @@ impl Service {
                 "关注动态或原文已变化，请重新核对。",
             )?;
         }
-        if is_inbox(t) || !t["focusDraft"].is_null() {
+        if is_reply_task(t) {
+            allow(!yes(&p["takenOver"]), "此会话由你回复，代理已暂停起草。")?;
             allow(
                 includes_chat(s(&self.reply_settings(&a)?["scope"]), &c),
                 "来信不在当前回复范围内。",
@@ -91,7 +92,6 @@ impl Service {
             yes(&p["enabled"])
                 && !yes(&p["readBlocked"])
                 && !yes(&p["revoked"])
-                && (!yes(&p["takenOver"]) || learning)
                 && policy_deadline(&p) > self.now()
                 && p["source"] == "owner_gui"
                 && p["accountKey"] == a
@@ -190,6 +190,9 @@ impl Service {
                 "资料不在本人明确选择的读取范围内。",
             )?,
             "messages_reply" => {
+                // A delegated task may continue, but never use it to send a
+                // message while the owner is handling this chat's replies.
+                allow(!yes(&p["takenOver"]), "此会话由你回复，代理已暂停发送。")?;
                 allow(
                     !yes(&p["draftOnly"])
                         || !is_inbox(t)
@@ -451,7 +454,8 @@ impl Service {
             !yes(&p["readBlocked"])
                 && !yes(&p["revoked"])
                 && yes(&p["enabled"])
-                && !yes(&p["takenOver"])
+                && (!yes(&p["takenOver"])
+                    || !is_reply_task(&t) && a["toolName"] != "messages_reply")
                 && p["version"] == a["policyVersion"]
                 && p["policyId"] == a["policyId"]
                 && policy_deadline(&p) > self.now()

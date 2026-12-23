@@ -255,7 +255,7 @@ impl Service {
     ) -> Result<V> {
         let p = self.agent_base(t, Some(expected), false)?;
         let sources = items(&t["imageSources"]);
-        let (start, images, tools, staged) = match input {
+        let (start, images, mut tools, staged) = match input {
             ImageInput::Complete(parts) => {
                 allow(sources.len() == parts.len(), "图片不完整，已停止生成回复。")?;
                 (0, parts, tools(only), false)
@@ -275,6 +275,9 @@ impl Service {
                 (covered, &[][..], tools(only), true)
             }
         };
+        if yes(&p["takenOver"]) {
+            tools.retain(|tool| tool["name"] != "messages_reply");
+        }
         allow(
             sources
                 .get(start..start.saturating_add(images.len()))
@@ -330,7 +333,7 @@ impl Service {
                 "inputHash":sha256(s(&messages[1]["content"]))}),
             );
         }
-        let published = self.changed();
+        let published = self.progress();
         self.agent.image_request.take();
         published?;
         let remaining = self.agent.deadline.map(|d| d - self.now()).unwrap_or(60000);

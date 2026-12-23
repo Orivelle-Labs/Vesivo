@@ -31,6 +31,51 @@ fn chosen(preview: &V, indices: &[usize]) -> V {
     json!({"modelFingerprint":preview["modelFingerprint"],"selection":{"id":"selected-turn","chatId":preview["chatId"],"grantId":preview["grantId"],"scope":preview["scope"],"category":"experience","samples":samples}})
 }
 #[test]
+fn manual_takeover_preserves_summary_selection_local_commitments_and_learning() {
+    let (_root, h, mut v) = setup();
+    enable(&mut v);
+    h.push(answer("旧草稿"));
+    h.feed(&mut v, incoming(PERSON, "om_ask", "明天有日报吗？"));
+    let preview = call(
+        &mut v,
+        "data.messages",
+        json!({"chatId":PERSON,"summary":{"mode":"topic"}}),
+    );
+    let selection = chosen(&preview, &[0]);
+    call(
+        &mut v,
+        "agent.takeover",
+        json!({"chatId":PERSON,"takenOver":true}),
+    );
+    h.feed(&mut v, mine("om_mine", "我明天整理日报"));
+    let work = call(&mut v, "tasks.work", json!({}));
+    assert_eq!(work["tasks"][0]["title"], "整理日报");
+    assert_eq!(sample_texts(&mut v), [json!("我明天整理日报")]);
+    h.push(answer(
+        r#"{"problem":"日报未完成","cause":"尚未整理","action":"核对时间","result":"等待确认"}"#,
+    ));
+    call(&mut v, "agent.learnNow", selection);
+    v.agent_tick().unwrap();
+    assert_eq!(
+        v.agent_snapshot().unwrap()["learning"]["conversation"]["status"],
+        "completed"
+    );
+    assert_eq!(v.learning_view().unwrap()["ready"], 1);
+    call(&mut v, "agent.learning", config(true, true));
+    h.push(answer(r#"{"notes":[]}"#));
+    h.advance(DAY + HOUR);
+    v.agent_tick().unwrap();
+    assert_eq!(v.learning_view().unwrap()["ready"], 0);
+    h.feed(&mut v, incoming(PERSON, "om_next", "新的私聊"));
+    assert_eq!(
+        v.policy(&v.active_key().unwrap(), PERSON).unwrap()["takenOver"],
+        true
+    );
+    assert!(items(&v.agent_snapshot().unwrap()["approvals"]).is_empty());
+    assert_eq!((h.count(), h.writes()), (3, 0));
+}
+
+#[test]
 fn conversation_summary_is_scoped_editable_and_leaves_other_work_untouched() {
     let (_root, h, mut v) = setup();
     h.push(answer("待审核的回复"));

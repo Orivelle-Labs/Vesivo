@@ -131,6 +131,146 @@ fn group_watch_validates_consent_window_keywords_and_message_eligibility() {
 }
 
 #[test]
+fn takeover_keeps_group_watch_and_tasks_live_without_replying() {
+    let (dir, h, mut v) = setup();
+    call(
+        &mut v,
+        "agent.replies",
+        json!({"scope":"both","delivery":"auto"}),
+    );
+    call(
+        &mut v,
+        "agent.takeover",
+        json!({"chatId":GROUP,"takenOver":true}),
+    );
+    watch(&mut v, GROUP);
+    assert_eq!(stats(&v)["rules"][0]["active"], true);
+    send_report(
+        &mut v,
+        &h,
+        GROUP,
+        "om_first",
+        "紧急 INC-426 检查未通过",
+        json!({"level":"urgent"}),
+    );
+    assert_eq!(alerts(&h, "urgent"), 1);
+    let x = active(&mut v, GROUP);
+    denied(&mut v, &x, "draft");
+    act(&mut v, &x, "track");
+    call(
+        &mut v,
+        "tasks.capture",
+        json!({"chatId":GROUP,"messageId":"om_first","title":"核对发布进度"}),
+    );
+    assert_eq!(call(&mut v, "tasks.work", json!({}))["total"], 1);
+    let mut mine = incoming(GROUP, "om_mine", "我来回复");
+    mine["sender"]["id"] = json!(OWNER);
+    h.feed(&mut v, mine);
+    drop(v);
+    let mut v = restore(&dir, &h);
+    let p = v.policy(&v.active_key().unwrap(), GROUP).unwrap();
+    assert_eq!(p["takenOver"], true);
+    assert!(p["autoUntil"].is_null());
+    send_report(
+        &mut v,
+        &h,
+        GROUP,
+        "om_next",
+        "INC-426 检查未通过",
+        json!({"summary":"仍在复核"}),
+    );
+    let updated = active(&mut v, GROUP);
+    assert_eq!(updated["summary"], "仍在复核");
+    assert_eq!(updated["tracking"], true);
+    assert!(!items(&list(&mut v, "")["days"]).is_empty());
+    denied(&mut v, &updated, "draft");
+    assert!(items(&v.agent_snapshot().unwrap()["approvals"]).is_empty());
+    assert_eq!((h.count(), h.writes()), (2, 0));
+    call(
+        &mut v,
+        "agent.takeover",
+        json!({"chatId":GROUP,"takenOver":false}),
+    );
+    h.push(answer("我再确认一下。"));
+    act(&mut v, &updated, "draft");
+    v.agent_tick().unwrap();
+    assert_eq!(approval(&v)["arguments"]["parentMessageId"], "om_next");
+    assert_eq!(h.writes(), 0);
+}
+
+#[test]
+fn explicit_handoff_routes_watched_mentions_to_analysis_only() {
+    let (_dir, h, mut v) = setup();
+    watch(&mut v, GROUP);
+    call(
+        &mut v,
+        "agent.replies",
+        json!({"scope":"both","delivery":"auto"}),
+    );
+    call(
+        &mut v,
+        "agent.takeover",
+        json!({"chatId":GROUP,"takenOver":true}),
+    );
+    for (id, fields, text) in [
+        (
+            "om_me",
+            json!({"mentionOpenIds":[OWNER]}),
+            "紧急 INC-426 检查未通过",
+        ),
+        (
+            "om_all",
+            json!({"mentionsAll":true}),
+            "紧急 INC-426 发布已延期",
+        ),
+    ] {
+        h.push(reports(&[merged(report(id), &json!({"summary":text}))]));
+        h.feed(&mut v, merged(incoming(GROUP, id, text), &fields));
+    }
+    assert_eq!(input(&h, 0)["incoming"][0]["id"], "om_me");
+    assert_eq!(input(&h, 1)["incoming"][0]["id"], "om_all");
+    assert_eq!(active(&mut v, GROUP)["sources"], json!(["om_me", "om_all"]));
+    assert!(items(&v.agent_snapshot().unwrap()["tasks"]).is_empty());
+    assert_eq!(h.writes(), 0);
+}
+
+#[test]
+fn speaking_in_a_watched_group_retires_the_draft_but_keeps_the_analysis_batch() {
+    let (_dir, h, mut v) = setup();
+    watch(&mut v, GROUP);
+    send_report(&mut v, &h, GROUP, "om_report", "P0 INC-426", json!({}));
+    let item = active(&mut v, GROUP);
+    h.push(answer("我再确认。"));
+    act(&mut v, &item, "draft");
+    v.agent_tick().unwrap();
+    let a = approval(&v);
+    let mut mine = incoming(GROUP, "om_self", "我已在看了");
+    mine["sender"]["id"] = json!(OWNER);
+    h.feed(&mut v, mine);
+    let policy = v.policy(&v.active_key().unwrap(), GROUP).unwrap();
+    assert_eq!(policy["takenOver"], true);
+    assert!(!policy["autoUntil"].is_null());
+    assert_eq!(stats(&v)["rules"][0]["active"], true);
+    assert_eq!(
+        request(
+            &mut v,
+            "approvals.decide",
+            json!({"approvalId":a["approvalId"],"decision":"approve"})
+        )["ok"],
+        false
+    );
+    denied(&mut v, &item, "draft");
+    h.feed(&mut v, incoming(GROUP, "om_later", "INC-426 仍在复核"));
+    assert_eq!(stats(&v)["rules"][0]["pending"], 1);
+    h.push(reports(&[report("om_later")]));
+    h.advance(300_000);
+    v.agent_tick().unwrap();
+    assert_eq!(input(&h, 2)["incoming"][0]["id"], "om_later");
+    assert_eq!(stats(&v)["rules"][0]["failed"], 0);
+    assert_eq!(h.writes(), 0);
+}
+
+#[test]
 fn first_arrival_keeps_its_deadline_across_restarts_and_ordinary_messages_do_not_recur() {
     let (dir, h, mut v) = setup();
     watch(&mut v, GROUP);

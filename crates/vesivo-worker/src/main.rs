@@ -97,6 +97,7 @@ struct Channel {
     generation: AtomicU64,
     active: AtomicU64,
     busy: AtomicBool,
+    analyzing: AtomicBool,
     revision: AtomicU64,
     interruption: Mutex<Option<Interruption>>,
 }
@@ -106,6 +107,7 @@ struct Interruption {
     generation: u64,
     request_id: String,
     revision: u64,
+    finish_analysis: bool,
 }
 // The host clears the environment before entering the private worker profile.
 // A runtime inherited from a shell or a legacy supervisor is not admissible.
@@ -214,9 +216,32 @@ impl Host for Channel {
     fn profile_ready(&self) -> bool {
         owned(&self.root, &self.cli)
     }
-    fn cancelled(&self) -> bool {
+    fn set_analyzing(&self, active: bool) {
+        self.analyzing.store(active, Ordering::Release);
+    }
+    fn interruption_pending(&self) -> bool {
         STOP.load(Ordering::Acquire)
             || self.generation.load(Ordering::Acquire) != self.active.load(Ordering::Acquire)
+    }
+    fn cancelled(&self) -> bool {
+        if STOP.load(Ordering::Acquire) {
+            return true;
+        }
+        let generation = self.generation.load(Ordering::Acquire);
+        let active = self.active.load(Ordering::Acquire);
+        if generation == active {
+            return false;
+        }
+        // A reply handoff may wait for the current analysis alone. A second
+        // stop, revocation or the end of that scope reinstates the barrier.
+        generation != active + 1
+            || !self.analyzing.load(Ordering::Acquire)
+            || !self
+                .interruption
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .as_ref()
+                .is_some_and(|t| t.generation == generation && t.finish_analysis)
     }
     fn call(&self, kind: &str, mut arg: V) -> Result<V> {
         if !arg.is_object() {
@@ -326,6 +351,7 @@ impl Channel {
             generation: 0.into(),
             active: 0.into(),
             busy: false.into(),
+            analyzing: false.into(),
             revision: 0.into(),
             interruption: Default::default(),
         }
@@ -348,6 +374,8 @@ impl Channel {
                     generation: current + 1,
                     request_id: s(&request["requestId"]).to_owned(),
                     revision,
+                    finish_analysis: request["method"] == "agent.takeover"
+                        && self.analyzing.load(Ordering::Acquire),
                 });
             }
         }
@@ -632,6 +660,32 @@ mod worker_tests {
         ));
     }
 
+    #[test]
+    fn takeover_lets_only_the_current_analysis_finish_before_the_next_task() {
+        let host = busy_channel();
+        let mut request = json!({"requestId":"owner","method":"agent.takeover","expectedRevision":35,
+            "params":{"chatId":"oc_group","takenOver":true}});
+        host.set_analyzing(true);
+        let generation = host.enqueue_generation(&request);
+        assert!(host.interruption_pending());
+        assert!(!host.cancelled());
+        host.revision.store(36, Ordering::Release);
+        host.interrupted_progress(35);
+        host.set_analyzing(false);
+        assert!(host.cancelled());
+        host.activate(&mut request, generation);
+        assert_eq!(request["expectedRevision"], 36);
+        assert!(!host.interruption_pending());
+
+        let host = busy_channel();
+        host.set_analyzing(true);
+        request["expectedRevision"] = json!(35);
+        host.enqueue_generation(&request);
+        assert!(!host.cancelled());
+        host.enqueue_generation(&json!({"requestId":"revoke","method":"reading.revoke",
+            "expectedRevision":35,"params":{"grantId":"grant"}}));
+        assert!(host.cancelled());
+    }
     #[test]
     fn only_the_interrupting_control_follows_its_own_progress() {
         for (method, params) in [

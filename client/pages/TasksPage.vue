@@ -65,10 +65,6 @@ function stepTitle(step: AgentTask['steps'][number]) { return toolLabels[step.na
         </template>
         <h3 class="vs-settings-title vs-gap-top">模型草稿</h3><p class="vs-preserve-text">{{ selected.review.draft }}</p>
         <h3 class="vs-settings-title vs-gap-top">实际回复</h3><p class="vs-preserve-text">{{ selected.review.actual }}</p>
-        <template v-if="selected.status === 'paused' && client.snapshot?.chats.some(c => c.chatId === selected?.chatId && c.takenOver)">
-          <p class="vs-field-help">继续后，恢复本会话的代理活动并复盘。旧草稿不会发送。</p>
-          <button class="vs-button" type="button" :disabled="client.busy || !client.canRunAgent" @click="client.call('agent.takeover', {chatId:selected.chatId,takenOver:false})">继续此会话</button>
-        </template>
       </div>
       <div v-if="approvals.length" class="vs-detail-block"><ApprovalCard v-for="approval in approvals" :key="approval.approvalId" :approval="approval" /></div>
       <div v-if="!selected.localOnly && (!selected.review || selected.steps.length)" class="vs-detail-block"><h3 class="vs-settings-title">执行步骤</h3><div v-if="selected.steps.length" class="vs-timeline"><article v-for="(step, index) in selected.steps" :key="step.stepId" class="vs-timeline-step" :class="{ waiting: ['waiting_owner', 'unknown'].includes(step.status), future: ['queued', 'paused'].includes(step.status) }"><span class="vs-step-mark"><Icon v-if="['completed', 'verified', 'complete'].includes(step.status)" name="check" /><template v-else>{{ index + 1 }}</template></span><div><strong>{{ stepTitle(step) }}</strong><p>{{ stepLabels[step.status] || '已记录步骤' }} · {{ dateLabel(step.completedAtMs ?? step.startedAtMs) }}</p><ResultView :value="step.result" /></div></article></div><p v-else class="vs-field-help">尚未执行。</p></div>

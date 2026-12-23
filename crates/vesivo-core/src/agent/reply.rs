@@ -559,10 +559,18 @@ impl Service {
         if inbox {
             data["chatType"] = self.agent_chat(s(&t["chatId"]))?["chatType"].clone()
         }
-        let mut system = if inbox {
-            format!("{GUIDANCE}{DECISION_GUIDANCE} {SYSTEM}")
+        let replies = if yes(&policy["takenOver"]) {
+            if let Some(actions) = data["policy"]["actions"].as_array_mut() {
+                actions.retain(|action| action != "reply");
+            }
+            OWNER_REPLIES
         } else {
-            SYSTEM.to_string()
+            DRAFT_INSTRUCTION
+        };
+        let mut system = if inbox {
+            format!("{GUIDANCE}{DECISION_GUIDANCE} {SYSTEM} {replies} {STYLE}")
+        } else {
+            format!("{SYSTEM} {replies} {STYLE}")
         };
         if !items(&t["imageSources"]).is_empty() {
             system.push_str(vision::INSTRUCTIONS);

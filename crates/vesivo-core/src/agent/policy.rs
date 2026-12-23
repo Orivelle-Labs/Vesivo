@@ -1,4 +1,13 @@
 use super::*;
+use std::collections::HashSet;
+
+fn has_reply_plan(task: &V) -> bool {
+    is_reply_task(task)
+        || items(&task["pendingCalls"])
+            .iter()
+            .any(|call| call["name"] == "messages_reply")
+}
+
 impl Service {
     pub(super) fn agent_owner(&self) -> Result<String> {
         let key = self.active_key()?;
@@ -313,7 +322,7 @@ impl Service {
                 if yes(&p["revoked"])
                     || !yes(&p["enabled"])
                     || yes(&p["readBlocked"])
-                    || yes(&p["takenOver"])
+                    || yes(&p["takenOver"]) && is_reply_task(&t)
                 {
                     extend(
                         &mut t,
@@ -331,13 +340,7 @@ impl Service {
         }
         Ok(())
     }
-    pub(super) fn takeover(
-        &self,
-        p: &mut V,
-        taken: bool,
-        reason: &str,
-        owner: Option<&V>,
-    ) -> Result<()> {
+    pub(super) fn takeover(&self, p: &mut V, taken: bool, owner: Option<&V>) -> Result<()> {
         let timed = owner.is_some()
             && yes(&p["draftOnly"])
             && (!yes(&p["takenOver"]) || !p["autoUntil"].is_null());
@@ -349,15 +352,25 @@ impl Service {
             V::Null
         };
         p["takenOver"] = json!(taken);
-        inc(p, "version", 1);
+        // Handoff changes reply ownership, not read/model consent. Keep the
+        // policy version bound to in-flight watches, learning and other work.
+        // Retire affected plans and their approvals individually below.
         self.save_policy(p)?;
         let account = s(&p["accountKey"]);
         let chat = s(&p["chatId"]);
-        if taken {
-            self.forget_focus_images(Some(chat));
-        }
-        self.invalidate(account, chat, None)?;
         let tasks = self.agent_tasks(account, Some(chat))?;
+        if taken {
+            // A plan containing a reply must be reconsidered as a whole.
+            // Independent task approvals stay valid, even in the same chat.
+            let plans: HashSet<_> = tasks
+                .iter()
+                .filter(|t| has_reply_plan(t))
+                .map(|t| s(&t["taskId"]))
+                .collect();
+            self.invalidate_matching(account, chat, |a| {
+                a["toolName"] == "messages_reply" || plans.contains(s(&a["taskId"]))
+            })?;
+        }
         let single_direct = owner.is_some()
             && self.agent_chat(chat)?["chatType"] == "p2p"
             && tasks
@@ -370,7 +383,7 @@ impl Service {
                 .count()
                 == 1;
         for mut t in tasks {
-            let conversation = is_inbox(&t) || !t["focusDraft"].is_null();
+            let conversation = is_reply_task(&t);
             if (final_state(&t) && !(conversation && t["status"] == "failed"))
                 || t["status"] == "unknown"
                 || yes(&t["localOnly"])
@@ -379,9 +392,29 @@ impl Service {
                 continue;
             }
             if taken {
-                if conversation
-                    && (owner.is_some() || !t["focusDraft"].is_null() || yes(&p["draftOnly"]))
-                {
+                if !has_reply_plan(&t) {
+                    continue;
+                }
+                let id = s(&t["taskId"]).to_owned();
+                remove(&mut t, &["autoRuleId"]);
+                if !conversation {
+                    // A delegated task can itself be waiting for a message.
+                    // Drop the draft, keep the task, its due date and receipts.
+                    self.save_context(&id, &json!([]))?;
+                    t["pendingCalls"] = json!([]);
+                    inc(&mut t, "informationVersion", 1);
+                    if self.uncertain(&id)? {
+                        extend(
+                            &mut t,
+                            json!({"status":"unknown","reason":safe_reason("unknown")}),
+                        );
+                    } else if t["status"] != "paused" {
+                        extend(
+                            &mut t,
+                            json!({"status":"waiting_information","reason":"由你回复，任务继续跟进。"}),
+                        );
+                    }
+                } else if owner.is_some() || !t["focusDraft"].is_null() || yes(&p["draftOnly"]) {
                     let uncertain = self.uncertain(s(&t["taskId"]))?;
                     let matched = owner.is_none_or(|m| {
                         let quoted = stable_id(&m["parentId"]);
@@ -410,11 +443,12 @@ impl Service {
                             self.now(),
                         );
                     }
-                    self.save_context(s(&t["taskId"]), &json!([]))?;
+                    self.save_context(&id, &json!([]))?;
                 } else if t["status"] != "paused" || t["pauseSource"] == "takeover" {
+                    inc(&mut t, "informationVersion", 1);
                     extend(
                         &mut t,
-                        json!({"status":"paused","reason":reason,"pauseSource":"takeover"}),
+                        json!({"status":"paused","reason":"由你回复","pauseSource":"takeover"}),
                     )
                 }
             } else if t["pauseSource"] == "takeover" {
@@ -424,6 +458,8 @@ impl Service {
                 );
                 remove(&mut t, &["pauseSource"]);
                 self.save_context(s(&t["taskId"]), &json!([]))?;
+            } else {
+                continue;
             }
             t["updatedAtMs"] = json!(self.now());
             self.save_task(&t)?;
@@ -457,10 +493,16 @@ impl Service {
         Ok(())
     }
     pub(super) fn invalidate(&self, account: &str, chat: &str, task: Option<&str>) -> Result<()> {
+        self.invalidate_matching(account, chat, |a| task.is_none_or(|id| a["taskId"] == id))
+    }
+    fn invalidate_matching(
+        &self,
+        account: &str,
+        chat: &str,
+        matches: impl Fn(&V) -> bool,
+    ) -> Result<()> {
         for mut a in self.approvals(account)? {
-            if a["chatId"] == chat
-                && task.is_none_or(|id| a["taskId"] == id)
-                && one_of(&a["status"], &["pending", "approved"])
+            if a["chatId"] == chat && one_of(&a["status"], &["pending", "approved"]) && matches(&a)
             {
                 a["status"] = json!("expired");
                 self.save_approval(&a, account)?;

@@ -915,6 +915,210 @@ fn unknown_usage_blocks_draft_and_cannot_be_fabricated_by_restart_or_deletion() 
     assert_eq!(h.count(), 1);
 }
 #[test]
+fn takeover_keeps_delegated_due_work_and_incoming_evidence_without_reply_tools() {
+    let (_dir, h, mut v) = setup();
+    let p = policy(&v);
+    call(&mut v, "agent.policy.save", p);
+    call(
+        &mut v,
+        "agent.replies",
+        json!({"scope":"both","delivery":"auto"}),
+    );
+    for chat in [PERSON, GROUP] {
+        call(
+            &mut v,
+            "agent.takeover",
+            json!({"chatId":chat,"takenOver":true}),
+        );
+    }
+    let snapshot = v.snapshot().unwrap();
+    assert_eq!(snapshot["autonomousEnabled"], true);
+    assert_eq!(snapshot["writesEnabled"], false);
+    h.push(tool(
+        "tasks_wait",
+        json!({"reason":"等待交付","dueAtMs":h.now()+60_000}),
+    ));
+    call(&mut v, "tasks.create", owner_task());
+    v.agent_tick().unwrap();
+    let t = first(&v);
+    assert_eq!(t["status"], "waiting_information", "{t}");
+    let mut mine = incoming(PERSON, "om_owner", "已对齐日期");
+    mine["sender"]["id"] = json!(OWNER);
+    h.feed(&mut v, mine);
+    assert_eq!(
+        v.agent_task(s(&t["taskId"])).unwrap()["status"],
+        "waiting_information"
+    );
+    h.push(tool(
+        "tasks_wait",
+        json!({"reason":"仍待交付","dueAtMs":null}),
+    ));
+    h.advance(30_000);
+    v.agent_tick().unwrap();
+    assert_eq!(first(&v)["trigger"], "due");
+    h.push(tool("tasks_update",json!({"taskId":t["taskId"],"title":"Report","completionCriteria":"Received","dueAtMs":null,"status":"completed","completionMessageIds":["om_result"]})));
+    h.feed(&mut v, incoming(PERSON, "om_result", "Report delivered"));
+    let done = v.agent_task(s(&t["taskId"])).unwrap();
+    assert_eq!(done["status"], "completed", "{done}");
+    assert_eq!(
+        done["result"]["evidence"]["messageIds"],
+        json!(["om_result"])
+    );
+    h.feed(&mut v, incoming(PERSON, "om_unrelated", "还有别的事吗？"));
+    assert_eq!((h.count(), h.writes()), (3, 0));
+    for r in h.requests.lock().unwrap().iter() {
+        let system = s(&r["messages"][0]["content"]);
+        assert!(system.contains("The owner handles all replies"));
+        assert!(!system.contains("Use messages_reply"));
+        let data = parse(s(&r["messages"][1]["content"])).unwrap();
+        assert!(!contains(&data["policy"]["actions"], "reply"));
+        assert!(
+            !items(&r["tools"])
+                .iter()
+                .any(|t| t["name"] == "messages_reply")
+        );
+        assert!(items(&r["tools"]).iter().any(|t| t["name"] == "tasks_wait"));
+    }
+    assert!(items(&v.agent_snapshot().unwrap()["approvals"]).is_empty());
+}
+
+#[test]
+fn legacy_takeover_restores_follow_up_without_replaying_a_draft_or_unpausing_owner_work() {
+    let (dir, h, mut v) = setup();
+    let p = policy(&v);
+    call(&mut v, "agent.policy.save", p);
+    call(
+        &mut v,
+        "agent.takeover",
+        json!({"chatId":PERSON,"takenOver":true}),
+    );
+    let due = h.now() + 180_000;
+    let mut old = v
+        .new_task(&merged(
+            owner_task(),
+            &json!({"businessKey":"owner:legacy","source":{"type":"owner_gui","messageIds":[]}}),
+        ))
+        .unwrap();
+    extend(
+        &mut old,
+        json!({"status":"paused","pauseSource":"takeover","dueAtMs":due,
+        "pendingCalls":[{"name":"messages_reply","arguments":{"text":"过时的催办"}}]}),
+    );
+    v.save_task(&old).unwrap();
+    let id = s(&old["taskId"]);
+    v.save_context(id, &json!([{"role":"assistant","content":"过时的催办"}]))
+        .unwrap();
+    v.save_task(&merged(
+        old.clone(),
+        &json!({"taskId":"paused-by-owner","businessKey":"owner:paused","pauseSource":"owner"}),
+    ))
+    .unwrap();
+    for _ in 0..2 {
+        drop(v);
+        v = restore(&dir, &h);
+        let work = v.agent_task(id).unwrap();
+        assert_eq!(work["status"], "waiting_information");
+        assert_eq!(work["dueAtMs"], due);
+        assert_eq!(work["pendingCalls"], json!([]));
+        assert_eq!(
+            work["informationVersion"],
+            n(&old["informationVersion"]) + 1
+        );
+        assert_eq!(v.a_context(id).unwrap(), json!([]));
+        assert_eq!(v.agent_task("paused-by-owner").unwrap()["status"], "paused");
+    }
+    assert_eq!((h.count(), h.writes()), (0, 0));
+    h.push(tool(
+        "tasks_wait",
+        json!({"reason":"仍待交付","dueAtMs":null}),
+    ));
+    h.advance(180_000);
+    v.agent_tick().unwrap();
+    assert_eq!(v.agent_task(id).unwrap()["trigger"], "due");
+    assert_eq!((h.count(), h.writes()), (1, 0));
+}
+
+#[test]
+fn takeover_preserves_a_pending_task_update_in_the_same_chat() {
+    let (_dir, h, mut v) = setup();
+    let mut p = policy(&v);
+    p["actions"] = json!(["reply", "follow_up"]);
+    call(&mut v, "agent.policy.save", p);
+    h.push(tool(
+        "tasks_wait",
+        json!({"reason":"等待交付","dueAtMs":null}),
+    ));
+    call(&mut v, "tasks.create", owner_task());
+    v.agent_tick().unwrap();
+    let t = first(&v);
+    h.push(tool("tasks_update",json!({"taskId":t["taskId"],"title":"核对报告","completionCriteria":"确认收到","dueAtMs":null,"status":"waiting_information","completionMessageIds":[]})));
+    h.feed(&mut v, incoming(PERSON, "om_status", "报告正在准备中"));
+    let a = approval(&v);
+    assert_eq!(a["toolName"], "tasks_update");
+    call(
+        &mut v,
+        "agent.takeover",
+        json!({"chatId":PERSON,"takenOver":true}),
+    );
+    assert_eq!(approval(&v)["approvalId"], a["approvalId"]);
+    approve(&mut v, &a["approvalId"]);
+    let updated = v.agent_task(s(&t["taskId"])).unwrap();
+    assert_eq!(updated["title"], "核对报告");
+    assert_eq!(updated["status"], "waiting_information");
+    assert_eq!((h.count(), h.writes()), (2, 0));
+}
+
+#[test]
+fn takeover_retires_delegated_message_approvals_and_rejects_unoffered_replies() {
+    let (_dir, h, mut v) = setup();
+    let p = policy(&v);
+    call(&mut v, "agent.policy.save", p);
+    let reply = tool(
+        "messages_reply",
+        json!({"chatId":PERSON,"parentMessageId":null,"text":"请确认交付","sourceDocumentIds":[]}),
+    );
+    h.push(reply.clone());
+    call(&mut v, "tasks.create", owner_task());
+    v.agent_tick().unwrap();
+    let a = approval(&v);
+    call(
+        &mut v,
+        "agent.takeover",
+        json!({"chatId":PERSON,"takenOver":true}),
+    );
+    let t = v.agent_task(s(&a["taskId"])).unwrap();
+    assert_eq!(t["status"], "waiting_information");
+    assert_eq!(t["pendingCalls"], json!([]));
+    assert_eq!(
+        request(
+            &mut v,
+            "approvals.decide",
+            json!({"approvalId":a["approvalId"],"decision":"approve"})
+        )["ok"],
+        false
+    );
+    h.push(reply);
+    call(
+        &mut v,
+        "tasks.control",
+        json!({"action":"resume","taskId":a["taskId"]}),
+    );
+    v.agent_tick().unwrap();
+    assert!(items(&v.agent_snapshot().unwrap()["approvals"]).is_empty());
+    assert_eq!(
+        v.agent_task(s(&a["taskId"])).unwrap()["pendingCalls"],
+        json!([])
+    );
+    call(
+        &mut v,
+        "agent.takeover",
+        json!({"chatId":PERSON,"takenOver":false}),
+    );
+    v.agent_tick().unwrap();
+    assert_eq!((h.count(), h.writes()), (2, 0));
+}
+
+#[test]
 fn owner_task_self_update_needs_real_peer_evidence_and_persists_through_restart() {
     let (dir, h, mut v) = setup();
     let p = policy(&v);
