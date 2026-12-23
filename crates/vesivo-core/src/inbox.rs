@@ -37,6 +37,13 @@ pub(crate) struct Inbox {
 fn required(v: &V) -> bool {
     !s(v).trim().is_empty()
 }
+pub(crate) fn has_mention(m: &V) -> bool {
+    yes(&m["mentionsAll"]) || !items(&m["mentionOpenIds"]).is_empty()
+}
+pub(crate) fn mentions_owner(m: &V, owner: &str) -> bool {
+    !owner.is_empty()
+        && (yes(&m["mentionsAll"]) || items(&m["mentionOpenIds"]).iter().any(|id| id == owner))
+}
 fn integer(v: &V, min: i64, max: i64) -> bool {
     v.as_i64()
         .is_some_and(|i| i >= min && i <= max.min(9_007_199_254_740_991))

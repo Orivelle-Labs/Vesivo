@@ -14,6 +14,26 @@ fn localized(v: &V) -> &V {
     v.get("zh_cn").or_else(|| v.get("en_us")).unwrap_or(v)
 }
 
+pub(super) fn all_placeholder(text: &str) -> bool {
+    static ALL: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(concat!(
+            r"(?:^|[\s\p{Han}，。！？、：；,.:;!?])@_all(?:$|[\s\p{Han}，。！？、：；,.:;!?])|",
+            r#"<at\s+(?:user_id|id)\s*=\s*(?:"all"|'all'|all)\s*>[^<>]*</at>"#
+        ))
+        .unwrap()
+    });
+    ALL.is_match(text)
+}
+
+pub(super) fn post_mentions_all(content: &V) -> bool {
+    let post = localized(content.get("post").unwrap_or(content));
+    items(&post["content"]).iter().flat_map(items).any(|node| {
+        node["visible"] != false
+            && node["tag"] == "at"
+            && matches!(s(&node["user_id"]), "all" | "@_all")
+    })
+}
+
 // Only the visible inline image nodes of the selected post locale are
 // attachments. Do not traverse card actions, link previews or hidden blocks.
 pub(super) fn post_images(content: &V) -> Option<V> {

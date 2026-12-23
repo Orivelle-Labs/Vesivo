@@ -2,7 +2,7 @@
 import { computed, onMounted, ref, watch } from 'vue';
 import type { UpcomingTask } from '../../shared/agent';
 import { useClientStore } from '../stores/client';
-import { type ConversationItem, decisionChoices } from '../conversations';
+import { type ConversationItem, progressLabel, replyDirections, reviewIdentity } from '../conversations';
 import { timeLabel } from '../conversation-history';
 import { dueLabel, learningStatus, noteLabel } from '../overview';
 import ConversationAvatar from '../components/ConversationAvatar.vue';
@@ -34,15 +34,17 @@ const digest = computed(() => {
 });
 const selected = ref(''), reviewKey = ref(''), completeId = ref(''), noteId = ref('');
 const rows = computed(() => conversations.value.slice(0,4));
-const expanded = computed(() => rows.value.find(r=>r.key===selected.value) ?? rows.value[0]);
-const review = computed(() => pending.value.find(r=>r.key===reviewKey.value));
+const expanded = computed(() => rows.value.find(r=>reviewIdentity(r)===selected.value) ?? rows.value[0]);
+const review = computed(() => pending.value.find(r=>reviewIdentity(r)===reviewKey.value));
 const task = computed(() => tasks.value.find(t=>t.taskId===completeId.value));
 const note = computed(() => notes.value.find(n=>n.memoryId===noteId.value));
 // Never transfer an open editor or a completion action to a replacement row.
 watch(review, r => { if (!r) reviewKey.value=''; });
 watch(task, t => { if (!t) completeId.value=''; });
 watch(note, n => { if (!n) noteId.value=''; });
-watch(() => client.feishuReady, ready => { if (!ready) reviewKey.value=''; });
+watch([() => client.feishuReady, () => client.snapshot?.connection.accountAlias], () => {
+  reviewKey.value = selected.value = '';
+});
 function refreshDay() {
   const start = client.snapshot?.data.traffic?.days.at(-1)?.start;
   if (client.nativeAvailable && client.initialized && start && new Date(start).toDateString() !== date.value.toDateString())
@@ -66,8 +68,8 @@ function prompt(row:ConversationItem) {
   return client.decisionNotes[row.key] || row.summary;
 }
 function showReview(row:ConversationItem) {
-  if (expanded.value?.key === row.key) reviewKey.value=row.key;
-  else selected.value=row.key;
+  if (expanded.value?.key === row.key) reviewKey.value=reviewIdentity(row);
+  else selected.value=reviewIdentity(row);
 }
 function canComplete(t:UpcomingTask) {
   return !['unknown','completed','cancelled'].includes(t.status);
@@ -101,26 +103,26 @@ async function complete() {
           <RouterLink class="more" to="/conversations">全部会话 <Icon name="chevron"/></RouterLink>
         </div>
         <div class="pending">
-          <article v-for="r in rows" :key="r.key" class="con" :class="{open:expanded?.key===r.key}">
+          <article v-for="r in rows" :key="reviewIdentity(r)" class="con" :class="{open:expanded?.key===r.key}">
             <button class="trigger" :aria-expanded="expanded?.key===r.key" @click="showReview(r)">
               <ConversationAvatar :seed="r.chatId" :group="chats.get(r.chatId)?.chatType==='group'" :size="38"/>
               <span class="copy">
                 <strong><span>{{chatName(r.chatId)}}</span>
-                  <span v-if="chats.get(r.chatId)?.chatType==='group' && r.task?.businessKey.startsWith('inbox:')" class="at">@我</span>
+                  <span v-if="chats.get(r.chatId)?.chatType==='group' && r.task?.businessKey.startsWith('inbox:')" class="at">{{r.task.mentionsAll?'@所有人':'@我'}}</span>
                 </strong>
                 <span class="summary"><template v-if="sender(r)">{{sender(r)}}：</template>{{incoming(r)}}</span>
               </span>
               <span class="detail">
                 <time v-if="r.time">{{timeLabel(r.time,true)}}</time>
-                <span v-if="expanded?.key!==r.key" class="tag" :class="{ask:!reply(r)}">{{reply(r)?'待回复':'待决定'}}</span>
+                <span v-if="expanded?.key!==r.key" class="tag" :class="{ask:!reply(r)}">{{reply(r)?'待回复':progressLabel(r.task) || '待决定'}}</span>
               </span>
             </button>
             <div v-if="expanded?.key===r.key" class="proposal">
               <div>
-                <div class="cap"><Icon :name="reply(r)?'spark':'decision'"/>{{reply(r)?'回复草稿':'需要你决定'}}</div>
+                <div class="cap"><Icon :name="reply(r) || progressLabel(r.task)?'spark':'decision'"/>{{reply(r)?'回复草稿':progressLabel(r.task) || '需要你决定'}}</div>
                 <p>{{prompt(r) || '补充回复内容'}}</p>
               </div>
-              <button class="btn primary" @click="showReview(r)">{{reply(r)?'审阅回复':r.approval?'审阅操作':decisionChoices(r.task?.incoming).length?'选择回复':'查看详情'}}</button>
+              <button class="btn primary" @click="showReview(r)">{{reply(r)?'审阅回复':r.approval?'审阅操作':progressLabel(r.task)?'查看进度':replyDirections(r.task).length?'选择回复':'查看详情'}}</button>
             </div>
           </article>
           <div v-if="!rows.length" class="empty">
@@ -159,11 +161,11 @@ async function complete() {
       </section>
     </div>
   </div>
-  <Modal v-if="review" :key="review.key" :open="true" :title="(reply(review)?'审阅回复':'待我决定')+' · '+chatName(review.chatId)"
+  <Modal v-if="review" :key="reviewKey" :open="true" :title="(reply(review)?'审阅回复':progressLabel(review.task) || '待我决定')+' · '+chatName(review.chatId)"
     wide @update:open="reviewKey=''">
     <div class="vc vo-review">
       <p class="vs-preserve-text"><template v-if="sender(review)">{{sender(review)}}：</template>{{incoming(review)}}</p>
-      <ConversationReview :item="review" :recipient="sender(review) || chatName(review.chatId)" @handled="reviewKey=''"/>
+      <ConversationReview :key="review.key" :item="review" :recipient="sender(review) || chatName(review.chatId)"/>
       <p v-if="client.error" class="vs-inline-notice" role="alert">{{client.error}}</p>
     </div>
   </Modal>

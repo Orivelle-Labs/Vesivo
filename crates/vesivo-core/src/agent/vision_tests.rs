@@ -169,6 +169,27 @@ fn group_photo_needs_a_mention_and_never_moves_the_addressed_reply_target() {
     assert_eq!(h.writes(), 0);
 }
 #[test]
+fn a_broadcast_keeps_the_caption_and_surrounding_images_on_one_target() {
+    let (_dir, h, mut v) = setup();
+    h.push(answer("我核对一下。"));
+    batch(
+        &h,
+        &mut v,
+        vec![
+            photo(GROUP, "om_screen1"),
+            merged(
+                incoming(GROUP, "om_broadcast", "@_all 看到截图了吗？"),
+                &json!({"mentionsAll":true}),
+            ),
+            photo(GROUP, "om_screen2"),
+        ],
+    );
+    assert_eq!(seen(&h), vec![json!("om_screen1"), json!("om_screen2")]);
+    assert_eq!(approval(&v)["arguments"]["parentMessageId"], "om_broadcast");
+    assert_eq!((h.count(), h.writes()), (1, 0));
+}
+
+#[test]
 fn inline_post_uses_its_own_ordered_pictures_and_the_existing_delivery_setting() {
     let (_dir, h, mut v) = setup();
     call(

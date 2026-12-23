@@ -97,7 +97,11 @@ const fixtureModel = { protocol: 'openai-responses', ready: true, keyConfigured:
 let handledRevision;
 let reviewVersions;
 const closedTurns=new Map();
-const withMarker=t=>closedTurns.has(t.taskId)?{...t,handledClosed:closedTurns.get(t.taskId)}:t;
+const withMarker=t=>{
+  // The sealed JS service predates renewedAtMs on owner-requested drafts.
+  if (t.ownerNote && ['queued','running'].includes(t.status)) t={...t,renewedAtMs:t.updatedAtMs};
+  return closedTurns.has(t.taskId)?{...t,handledClosed:closedTurns.get(t.taskId)}:t;
+};
 const unread = new Map();
 let showRichMessages = false, restoredCard = false;
 const nativeView = snapshot => ({ ...snapshot, model: fixtureModel,
@@ -105,11 +109,14 @@ const nativeView = snapshot => ({ ...snapshot, model: fixtureModel,
   agent:{...snapshot.agent,handledRevision,tasks:snapshot.agent.tasks.map(withMarker)},chats:snapshot.chats.map(c=>
   c.activity?.kind==='message' ? {...c,activity:{...c.activity,unreadCount:unread.get(c.activity.id)??1}} : c) });
 const messages = [], sends = [], modelRequests = [];
+const draftDelay = deferred(), redraftDelay = deferred();
 let clock = Date.now();
 const options = {
   now: () => clock,
   modelClient: {complete: async request => {
     modelRequests.push(request);
+    if (modelRequests.length===9) await draftDelay.promise;
+    if (modelRequests.length===10) await redraftDelay.promise;
     const result = [
       {role:'assistant',content:null,toolCalls:[{id:'draft-1',name:'messages_reply',arguments:{chatId:'oc_fixture',parentMessageId:null,text:'我们尽快核对。',sourceDocumentIds:[]}}]},
       {role:'assistant',content:'已核验'},
@@ -188,6 +195,7 @@ try {
   const reviewTime = new Date(new Date().getFullYear(), 11, 21, 15, 42).getTime();
   const summaryTime = reviewTime + (6*60+18)*60000;
   const sourceReads = [];
+  const transfers = [];
   const slowSource = deferred(), sourceReturned = deferred();
   let recap, recapSaved;
   const transcript = ['先核对文档的适用范围。','中午一起吃饭吗？','能帮我看一下文档吗？'].map((text,i)=>({
@@ -250,6 +258,14 @@ try {
       const data=note?{memoryId,chatId:note.chatId,updatedAtMs:note.updatedAtMs,
         messages:quoted?lines:[],reason:quoted?null:memoryId==='p-2'?'cleared':memoryId==='p-4'?'outcome':'unavailable'}:{};
       return {requestId:request.requestId,ok:true,revision:service.revision,data};
+    }
+    // Exercise the native transfer request on the additional synthetic row.
+    // Rust tests cover atomic creation, deduplication and approval revocation.
+    if (request.method==='tasks.inbox' && request.params.action==='track') {
+      transfers.push(request.params);
+      assert.equal(request.params.taskId,'second-issue');
+      assert.equal(request.expectedRevision, service.revision);
+      return local(nativeView(service.snapshot()));
     }
     // The frozen JS fixture only knows the equivalent per-task close. The Rust
     // test independently checks the takeover receipt and untouched siblings.
@@ -632,7 +648,8 @@ try {
   // First verify independent turns stay selectable and use a single badge.
   const pending=twoRows.agent.tasks.find(t=>t.businessKey.startsWith('inbox:') && t.status==='waiting_owner');
   const sameChat=structuredClone(twoRows);
-  sameChat.agent.tasks.push({...pending,taskId:'second-issue',businessKey:'inbox:second-issue',incoming:'第二个项目',status:'waiting_owner',question:'另一个问题',pendingCalls:[],updatedAtMs:pending.updatedAtMs-1});
+  sameChat.agent.tasks.push({...pending,taskId:'second-issue',businessKey:'inbox:second-issue',incoming:'第二个项目',status:'waiting_owner',question:'另一个问题',
+    suggestions:['先核对第二个项目的验收范围','等排期确认后再提供交付日期'],pendingCalls:[],updatedAtMs:pending.updatedAtMs-1});
   await page.evaluate(s=>globalThis.pushState(s),sameChat);
   const issues=page.getByRole('combobox',{name:'切换待处理事项'});
   await issues.selectOption('second-issue');
@@ -641,6 +658,30 @@ try {
   assert.deepEqual(await displayedNames(),['林悦']);
   await issues.selectOption(pending.taskId);
   await button('审阅回复').waitFor();
+  await issues.selectOption('second-issue');
+  const noteEditor=page.getByRole('textbox',{name:'补充信息'});
+  assert.equal(await noteEditor.inputValue(),'');
+  const beforeChoice=commands.filter(c=>c==='tasks.inbox').length;
+  await click('先核对第二个项目的验收范围');
+  assert.equal(await noteEditor.inputValue(),'先核对第二个项目的验收范围');
+  await noteEditor.fill('先核对验收范围，再决定是否排期');
+  assert.equal(commands.filter(c=>c==='tasks.inbox').length,beforeChoice);
+  await click('转为任务');
+  await click('取消');
+  assert.equal(await noteEditor.inputValue(),'先核对验收范围，再决定是否排期');
+  await noteEditor.clear();
+  await click('转为任务');
+  const trackName=page.getByRole('textbox',{name:'任务名称'});
+  assert.equal(await trackName.inputValue(),'第二个项目');
+  await trackName.fill('任'.repeat(81));
+  assert.equal(await button('确认转为任务').isDisabled(),true);
+  await trackName.fill('跟进第二个项目的验收');
+  await page.screenshot({path:join(work,'transfer.png'),animations:'disabled'});
+  await click('确认转为任务');
+  await button('审阅回复').waitFor();
+  assert.deepEqual(transfers,[{taskId:'second-issue',version:pending.informationVersion,action:'track',note:'跟进第二个项目的验收'}]);
+  assert.equal(sends.length,0);
+  assert.equal(await pendingBadge.innerText(),'1');
   // Also exercise the reader's leave animation in a collection-only list.
   twoRows.agent.tasks=[];
   twoRows.agent.approvals=[];
@@ -857,6 +898,12 @@ try {
   await page.locator('.vo .proposal').waitFor({timeout:12000});
   assert.equal(await collector.isChecked(),true);assert.equal(await agent.isChecked(),true);
   assert.equal(await page.locator('.vo .trigger .at').innerText(),'@我');
+  const groupNotice=structuredClone(nativeView(service.snapshot()));
+  const notice=groupNotice.agent.tasks.find(t=>t.source.messageIds.includes('om_auto'));
+  notice.mentionsAll=true;
+  await page.evaluate(s=>globalThis.pushState(s),groupNotice);
+  assert.deepEqual(await page.locator('.vo .trigger .at').allInnerTexts(),['@所有人']);
+  await page.evaluate(s=>globalThis.pushState(s),nativeView(service.snapshot()));
   await click('近 7 天');assert.equal(await page.locator('.vo .bin').count(),7);
   assert.equal(Number(await page.locator('.vo .totals strong').first().innerText()),service.snapshot().data.traffic.days.reduce((n,d)=>n+d.p2p+d.group,0));
   await click('今天');
@@ -870,6 +917,10 @@ try {
   assert.equal(modelRequests.length,6);assert.equal(sends.length,1);
   assert.deepEqual(modelRequests[5].tools.map(x=>x.name),['messages_reply']);
   const inline=page.getByRole('textbox',{name:'回复草稿'});await inline.fill('请把链接发来。');
+  await click('转为任务');
+  await button('确认转为任务').waitFor();
+  await click('取消');
+  assert.equal(await inline.inputValue(),'请把链接发来。');
   await page.evaluate(s=>globalThis.pushState(s),nativeView(service.snapshot()));
   assert.equal(await inline.inputValue(),'请把链接发来。');
   await page.screenshot({path:join(work,'inbox.png')});
@@ -1067,18 +1118,68 @@ try {
   await cycle();await cycle();
   await page.locator('.askbox').getByText('你希望安排哪一天？',{exact:true}).waitFor();
   await page.screenshot({path:join(work,'decision.png')});
+  // Model suggestions come from the native service. Exercise its projection
+  // separately from the legacy question-only fixture used in the next step.
+  const suggested=structuredClone(nativeView(service.snapshot()));
+  const directions=['先核对日程，再确认周二上午或周三下午','请对方补充具体时段和会议时长','如果时间都不合适，先用文档异步沟通'];
+  suggested.agent.tasks.find(t=>t.source.messageIds.includes('om_decide')).suggestions=directions;
+  await page.setViewportSize({width:960,height:700});
+  await page.evaluate(s=>globalThis.pushState(s),suggested);
+  const choicesBox=page.getByRole('group',{name:'建议方向'});
+  await button(directions[0]).waitFor();
+  assert.deepEqual(await choicesBox.getByRole('button').allInnerTexts(),directions);
+  assert.ok(await choicesBox.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+  assert.ok(await button('生成草稿').evaluate(el=>el.getBoundingClientRect().bottom<=innerHeight));
+  const visibleSource=()=>page.waitForFunction(()=>{
+    const current=document.querySelector('.history .msg.current');
+    return current && current.getBoundingClientRect().bottom <= current.parentElement.getBoundingClientRect().bottom+1;
+  },null,{timeout:3000});
+  await visibleSource();
+  await page.screenshot({path:join(work,'directions-compact.png'),animations:'disabled'});
+  await click('转为任务');
+  await trackName.fill('核对日程并安排会议');
+  await visibleSource();
+  await page.screenshot({path:join(work,'task-from-decision.png'),animations:'disabled'});
+  const threadHistory=page.locator('.vc-thread .history');
+  await threadHistory.evaluate(el=>{el.scrollTop=0});
+  await page.waitForFunction(()=>document.querySelector('.vc-thread .history').scrollTop===0);
+  await click('取消');
+  await choicesBox.waitFor();
+  assert.equal(await threadHistory.evaluate(el=>el.scrollTop),0);
+  await threadHistory.evaluate(el=>{el.scrollTop=el.scrollHeight});
+  await page.evaluate(s=>globalThis.pushState(s),nativeView(service.snapshot()));
+  await page.setViewportSize({width:1248,height:900});
   await nav('概览');await click('选择回复');
   await click('周三下午');
   await dialog.getByRole('button',{name:'关闭',exact:true}).click();
   await nav('会话');await click('待处理');assert.equal(await page.getByRole('textbox',{name:'补充信息'}).inputValue(),'周三下午');
   assert.equal(sends.length,1);assert.equal(modelRequests.length,8);
+  await nav('概览');await click('选择回复');
   await click('生成草稿');
+  await until(()=>modelRequests.length===9);
+  await dialog.getByRole('status').filter({hasText:'正在生成草稿，尚未发送'}).waitFor();
+  assert.equal(await page.locator('.vo .inbox .con').count(),1);
+  assert.equal(await dialog.getByRole('button',{name:'确认发送'}).count(),0);
+  await screenshot('overview-drafting');
+  draftDelay.resolve();
   await inline.waitFor();assert.equal(await inline.inputValue(),'周三下午方便。');
+  assert.ok(await dialog.isVisible());
+  await dialog.getByRole('button',{name:'关闭',exact:true}).click();
+  await nav('会话');await click('待处理');
+  await inline.waitFor();
   assert.equal(sends.length,1);assert.equal(modelRequests.length,9);
   const oldApproval = service.snapshot().agent.approvals.find(a=>a.status==='pending');
   assert.ok(oldApproval);
   await click('重新起草');
   await until(()=>modelRequests.length===10);
+  await page.locator('.dock [role=status]').filter({hasText:'正在生成草稿，尚未发送'}).waitFor();
+  assert.equal(await pendingBadge.innerText(),'1');
+  assert.equal(await chat('林悦').locator('.tag').innerText(),'正在生成草稿');
+  assert.ok((await chat('林悦').innerText()).includes('周二上午和周三下午'));
+  assert.equal(await button('确认发送').count(),0);
+  assert.equal(sends.length,1);
+  await page.screenshot({path:join(work,'conversation-drafting.png'),animations:'disabled'});
+  redraftDelay.resolve();
   await inline.waitFor();
   assert.equal(await inline.inputValue(),'周三下午我有空。');
   assert.ok(modelRequests[9].messages[1].content.includes('周三下午'));
@@ -1412,6 +1513,7 @@ try {
   await page.screenshot({ path: join(work, 'failure.png') });
   throw error;
 } finally {
+  draftDelay.resolve();redraftDelay.resolve();
   setup.resolve({ error: 'access_denied' }); login?.resolve('cancel'); identityCheck?.resolve();
   await service.shutdown(); await events; await browser.close();
 }

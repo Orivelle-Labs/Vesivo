@@ -353,7 +353,7 @@ impl Service {
                 } else {
                     "[图片]"
                 };
-                self.agent_tx(||self.save_commitment(&json!({"accountKey":account,"chatId":chat,"taskId":msg["messageId"],"incoming":body,"source":{"messageIds":[msg["messageId"]]}}),title))?;
+                self.agent_tx(||self.save_commitment(&json!({"accountKey":account,"chatId":chat,"taskId":msg["messageId"],"incoming":body,"source":{"messageIds":[msg["messageId"]]}}),title,false))?;
             }
             "tasks.handled" => {
                 self.local_owner()?;
@@ -362,7 +362,14 @@ impl Service {
                 // This changes the local list only. Do not start the scheduler.
                 return Ok(V::Null);
             }
-            "tasks.inbox" => self.agent_tx(|| self.inbox_action(p))?,
+            "tasks.inbox" => {
+                self.agent_tx(|| self.inbox_action(p))?;
+                if p["action"] == "track" {
+                    // This owner action is entirely local, even when the agent is paused.
+                    self.changed()?;
+                    return Ok(V::Null);
+                }
+            }
             "memory.list" if p["section"] == "proposal" => {
                 fields(p, &["section", "memoryId"], &[])?;
                 valid(stable_id(&p["memoryId"]), "记忆建议标识无效。")?;
@@ -623,15 +630,12 @@ impl Service {
         valid(
             stable_id(&p["taskId"])
                 && integer(&p["version"], 0, MAX_INT)
-                && one_of(
-                    &p["action"],
-                    &["answer", "redraft", "save", "dismiss", "takeover"],
-                )
-                && (if action == "answer" {
-                    text(&p["note"], 1000)
-                } else {
-                    p["note"] == ""
-                }),
+                && match action {
+                    "answer" => text(&p["note"], 1000),
+                    "track" => text(&p["note"], 240),
+                    "redraft" | "save" | "dismiss" | "takeover" => p["note"] == "",
+                    _ => false,
+                },
             "操作无效。",
         )?;
         self.local_owner()?;
@@ -647,7 +651,7 @@ impl Service {
             "来信已更新，请重新查看。",
         )?;
         if action == "save" {
-            return self.save_commitment(&t, "");
+            return self.save_commitment(&t, "", false);
         }
         check(
             one_of(
@@ -673,14 +677,23 @@ impl Service {
             remove(&mut t, &["pauseSource", "ownerReview"]);
             t["renewedAtMs"] = json!(self.now());
         } else {
-            extend(
-                &mut t,
-                json!({"status":"cancelled","reason":if action=="takeover"{"已接管"}else{"本人确认无需处理"}}),
-            )
+            let reason = match action {
+                "track" => {
+                    // Create the follow-up and retire only this turn in the same transaction.
+                    let mut copy =
+                        selected(&t, &["taskId", "chatId", "incoming", "source", "title"]);
+                    self.present_incoming(std::iter::once(&mut copy))?;
+                    self.save_commitment(&copy, s(&p["note"]).trim(), true)?;
+                    "已转为任务，未发送回复"
+                }
+                "takeover" => "已接管",
+                _ => "本人确认无需处理",
+            };
+            extend(&mut t, json!({"status":"cancelled","reason":reason}))
         }
         extend(&mut t, json!({"updatedAtMs":self.now(),"pendingCalls":[]}));
         inc(&mut t, "informationVersion", 1);
-        remove(&mut t, &["question", "autoRuleId"]);
+        remove(&mut t, &["question", "suggestions", "autoRuleId"]);
         self.invalidate(s(&t["accountKey"]), s(&t["chatId"]), Some(id))?;
         self.save_context(id, &json!([]))?;
         self.save_task(&t)

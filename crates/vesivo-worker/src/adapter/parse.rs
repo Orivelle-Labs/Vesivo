@@ -270,6 +270,9 @@ fn message(raw: &V, fallback: &V) -> Option<V> {
         result["sender"]["idType"] = sender["id_type"].clone();
     }
     if let Some(arr) = raw["mentions"].as_array() {
+        if arr.iter().any(|m| m["id"] == "all" || m["key"] == "@_all") {
+            result["mentionsAll"] = json!(true);
+        }
         let mut seen = HashSet::new();
         let ids: Vec<_> = arr
             .iter()
@@ -304,7 +307,14 @@ fn message(raw: &V, fallback: &V) -> Option<V> {
     {
         if typ == "text" {
             let content: V = serde_json::from_str(body).ok()?;
-            result["text"] = json!(content["text"].as_str()?);
+            let text = content["text"].as_str()?;
+            result["text"] = json!(text);
+            // A Feishu placeholder can arrive without a mentions entry. It can
+            // open a review, but text alone cannot authorize automatic delivery.
+            if result["mentionsAll"] != true && rich::all_placeholder(text) {
+                result["mentionsAll"] = json!(true);
+                result["unverifiedAll"] = json!(true);
+            }
         } else if typ == "image" {
             if let Ok(content) = serde_json::from_str::<V>(body)
                 && vesivo_core::vision::key(s(&content["image_key"]))
@@ -315,10 +325,13 @@ fn message(raw: &V, fallback: &V) -> Option<V> {
             && let Ok(content) = serde_json::from_str::<V>(body)
             && let Some(text) = rich::extract(&content)
         {
-            if typ == "post"
-                && let Some(keys) = rich::post_images(&content)
-            {
-                result["imageKeys"] = keys;
+            if typ == "post" {
+                if rich::post_mentions_all(&content) {
+                    result["mentionsAll"] = json!(true);
+                }
+                if let Some(keys) = rich::post_images(&content) {
+                    result["imageKeys"] = keys;
+                }
             }
             // Never treat a display body as a verified outbound text.
             result["richText"] = json!(text);

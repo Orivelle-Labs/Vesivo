@@ -664,6 +664,7 @@ fn validate_agent(method: &str, p: &Value) -> NativeResult<()> {
                     && p["version"].is_u64()
                     && match p["action"].as_str() {
                         Some("answer") => text(&p["note"], 1000),
+                        Some("track") => text(&p["note"], 240),
                         Some("save" | "dismiss" | "redraft" | "takeover") => p["note"] == "",
                         _ => false,
                     },
@@ -1434,6 +1435,16 @@ mod tests {
             "tasks.inbox",
             json!({"taskId":"work1","version":2,"action":"answer","note":"先确认"})
         ));
+        for (title, accepted) in [("核对排期", true), (" ", false), (&"任".repeat(81), false)]
+        {
+            assert_eq!(
+                valid(
+                    "tasks.inbox",
+                    json!({"taskId":"work1","version":2,"action":"track","note":title})
+                ),
+                accepted
+            );
+        }
         assert!(!valid(
             "tasks.inbox",
             json!({"taskId":"work1","version":2,"action":"send","note":"草稿"})

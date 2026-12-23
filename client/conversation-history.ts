@@ -66,6 +66,26 @@ export function useConversationHistory(chat: ComputedRef<Chat | undefined>, targ
   let generation = 0;
   let renderedActivity = '', marking = '';
 
+  // The decision, progress and draft panels have different heights. Keep the
+  // current message visible when the reader was already at the end of the thread.
+  watch(scroller, (view, _, cleanup) => {
+    if (!view) return;
+    let atEnd = true;
+    const rememberPosition = () => {
+      atEnd = view.scrollHeight - view.scrollTop - view.clientHeight < 64;
+    };
+    const observer = new ResizeObserver(() => {
+      if (atEnd && view.lastElementChild?.matches('.msg.current')) view.scrollTop = view.scrollHeight;
+      rememberPosition();
+    });
+    view.addEventListener('scroll', rememberPosition, {passive:true});
+    observer.observe(view);
+    cleanup(() => {
+      observer.disconnect();
+      view.removeEventListener('scroll', rememberPosition);
+    });
+  }, {flush:'post'});
+
   const restoreWindow = computed(() => {
     const c = chat.value, state = client.snapshot;
     if (!identity.value || !c || !state || !c.actions.read_context || c.paused || c.decision !== 'allowed'

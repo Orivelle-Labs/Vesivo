@@ -82,10 +82,14 @@ pub(crate) fn visual(m: &V) -> bool {
     m["msgType"] == "image" || (m["msgType"] == "post" && m.get("imageKeys").is_some())
 }
 
+pub(crate) fn broadcast_post(m: &V) -> bool {
+    m["msgType"] == "post" && yes(&m["mentionsAll"]) && !s(&m["richText"]).trim().is_empty()
+}
+
 pub(crate) fn content(m: &V) -> &str {
     if m["msgType"] == "image" {
         "[图片]"
-    } else if m["msgType"] == "post" && visual(m) {
+    } else if m["msgType"] == "post" && (visual(m) || broadcast_post(m)) {
         m["richText"]
             .as_str()
             .filter(|x| !x.is_empty())
@@ -97,14 +101,14 @@ pub(crate) fn content(m: &V) -> &str {
 
 pub(crate) fn reply_input(m: &V) -> bool {
     (m["msgType"] == "text" && !s(&m["text"]).trim().is_empty())
-        || (m["sender"]["type"] == "user" && visual(m))
+        || (m["sender"]["type"] == "user" && (visual(m) || broadcast_post(m)))
 }
 
 pub(crate) fn content_hash(m: &V) -> String {
     if visual(m) {
         digest(&json!([content(m), m["imageKeys"]]))
     } else {
-        sha256(s(&m["text"]))
+        sha256(content(m))
     }
 }
 
@@ -142,7 +146,7 @@ pub(crate) fn preceding_turn(messages: &[V], index: usize) -> &[V] {
             break;
         }
         start -= 1;
-        if !items(&prev["mentionOpenIds"]).is_empty() {
+        if inbox::has_mention(prev) {
             break;
         }
     }
