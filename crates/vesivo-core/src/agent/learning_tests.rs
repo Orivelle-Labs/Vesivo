@@ -520,7 +520,7 @@ fn migration_rescreens_legacy_candidates_and_splits_previously_implicit_reviews_
     next(&mut v, &h, r#"{"notes":[]}"#);
     assert_eq!(
         parse(s(&h.requests.lock().unwrap()[0]["messages"][1]["content"])).unwrap(),
-        json!({"samples":[{"actual":"old","styleOnly":true}],"existing":["由本人确认"]})
+        json!({"samples":[{"actual":"old","styleOnly":true,"index":0}],"existing":["由本人确认"]})
     );
     assert!(sample_texts(&mut v).is_empty());
     assert_eq!(h.writes(), 0);
@@ -661,7 +661,7 @@ fn verified_edit_is_collected_once_and_draft_marker_is_removed() {
     assert_eq!(h.count(), 2);
     assert_eq!(
         parse(s(&h.requests.lock().unwrap()[1]["messages"][1]["content"])).unwrap(),
-        json!([{"actual":"先核实范围。","draft":"今天完成。","incoming":"什么时候？"}])
+        json!([{"actual":"先核实范围。","draft":"今天完成。","incoming":"什么时候？","index":0}])
     );
     assert_eq!(v.learning_view().unwrap()["ready"], 0);
     assert_eq!(v.learning_view().unwrap()["last"]["count"], 1);
@@ -822,6 +822,50 @@ fn one_time_consent_is_bound_to_samples_and_epoch_and_never_enables_processing()
 }
 
 #[test]
+fn invalid_evidence_is_reported_without_model_text_and_retry_preserves_batch_numbering() {
+    let (_dir, h, mut v) = setup();
+    enable(&mut v);
+    h.feed(&mut v, mine("om_a", "第一条回复"));
+    h.feed(&mut v, mine("om_b", "第二条回复"));
+    let body = r#"{"notes":[{"category":"style","text":"不可泄漏的原文","indices":[2],"conflict":false}]}"#;
+    next(&mut v, &h, body);
+    let view = v.agent_snapshot().unwrap();
+    let reason = s(&view["learning"]["error"]);
+    assert!(
+        reason.contains("编号") && reason.contains("2 条样本已保留"),
+        "{reason}"
+    );
+    assert!(!reason.contains("不可泄漏"));
+    assert_eq!(view["learning"]["ready"], 2);
+    let payload = parse(s(&h.requests.lock().unwrap()[0]["messages"][1]["content"])).unwrap();
+    assert_eq!(payload[0]["index"], 0);
+    assert_eq!(payload[1]["index"], 1);
+    for bad in [
+        "说明\n```json\n{\"notes\":[]}\n```",
+        "{\"notes\":[]}\n{\"notes\":[]}",
+        "\u{200b}",
+    ] {
+        next(&mut v, &h, bad);
+        let result = v.agent_snapshot().unwrap();
+        assert!(s(&result["learning"]["error"]).contains("JSON"));
+        assert_eq!(result["learning"]["ready"], 2);
+    }
+    next(
+        &mut v,
+        &h,
+        "```json\r\n{\"notes\":[{\"category\":\"style\",\"text\":\"简明扼要\",\"indices\":[1],\"conflict\":false}]}\r\n```",
+    );
+    let view = v.agent_snapshot().unwrap();
+    assert_eq!(view["learning"]["ready"], 0);
+    assert!(view["learning"]["error"].is_null());
+    assert_eq!(
+        v.proposals(&v.active_key().unwrap(), None).unwrap()[0]["source"]["messageIds"],
+        json!(["om_b"])
+    );
+    assert_eq!((h.count(), h.writes()), (5, 0));
+}
+
+#[test]
 fn malformed_model_output_keeps_all_samples_and_cannot_leave_partial_notes_or_invoke_tools() {
     let (_dir, h, mut v) = setup();
     enable(&mut v);
@@ -861,6 +905,8 @@ fn disabling_or_revoking_learning_discards_outstanding_consent_and_prevents_repl
         let (dir, h, mut v) = setup();
         for p in [
             merged(config(true, false), &json!({"scheduled":"yes"})),
+            merged(config(true, false), &json!({"weekly":"no"})),
+            merged(config(true, false), &json!({"weeklyHour":24})),
             merged(config(true, false), &json!({"hour":24})),
             merged(config(true, false), &json!({"weekDay":7})),
             merged(config(true, false), &json!({"modelFingerprint":"old"})),
@@ -1110,9 +1156,54 @@ fn proposal_merge_confirmation_scope_and_deletion_respect_source_and_text_tombst
 }
 
 #[test]
+fn daily_learning_and_weekly_organization_have_independent_slots_and_keep_manual_samples() {
+    let (_dir, h, mut v) = setup();
+    enable(&mut v);
+    assert_eq!(v.learning_view().unwrap()["weekly"], false);
+    h.feed(&mut v, mine("om_week", "我先核对结论"));
+    let account = v.active_key().unwrap();
+    let key = format!("maintenance:{account}");
+    let mut cfg = config(true, false);
+    extend(
+        &mut cfg,
+        json!({"weekly":true,"weeklyHour":9,"hour":22,"weekDay":1}),
+    );
+    call(&mut v, "agent.learning", cfg.clone());
+    h.advance(8 * DAY);
+    v.agent_tick().unwrap();
+    let (daily, _) = crate::learning::slots(h.now(), 22, 1).unwrap();
+    let (_, weekly) = crate::learning::slots(h.now(), 9, 1).unwrap();
+    assert_eq!(v.aget(&key, V::Null).unwrap()["weekly"], weekly);
+    assert_eq!(v.learning_view().unwrap()["ready"], 1);
+    assert_eq!(h.count(), 0);
+    assert!(v.agent.next.is_some());
+    extend(&mut cfg, json!({"scheduled":true,"weekly":false}));
+    call(&mut v, "agent.learning", cfg.clone());
+    assert_eq!(v.learning_next(false).unwrap()["learning"]["slot"], daily);
+    h.advance(8 * DAY);
+    assert!(v.learning_next(false).unwrap()["learning"].is_object());
+    assert_eq!(v.aget(&key, V::Null).unwrap()["weekly"], weekly);
+    cfg["scheduled"] = json!(false);
+    call(&mut v, "agent.learning", cfg);
+    assert!(v.learning_next(false).unwrap().is_null());
+    assert_eq!(v.learning_view().unwrap()["weeklyHour"], 9);
+    next(&mut v, &h, r#"{"notes":[]}"#);
+    assert_eq!(v.learning_view().unwrap()["ready"], 0);
+    assert_eq!((h.count(), h.writes()), (1, 0));
+}
+
+#[test]
 fn weekly_cleanup_disables_stale_and_expired_proposals_and_merges_existing_duplicates() {
     let (_dir, h, mut v) = setup();
     call(&mut v, "agent.learning", config(true, true));
+    let legacy = v.learning_view().unwrap();
+    assert_eq!(legacy["weekly"], true);
+    assert_eq!(legacy["weeklyHour"], legacy["hour"]);
+    call(
+        &mut v,
+        "agent.learning",
+        merged(config(true, false), &json!({"weekly":true,"weeklyHour":8})),
+    );
     let a = v.active_key().unwrap();
     let initial = note(&v, "优先查进度。", "experience", &["om_1"]);
     assert!(v.learning_propose(&initial).unwrap());
@@ -1165,6 +1256,7 @@ fn weekly_cleanup_disables_stale_and_expired_proposals_and_merges_existing_dupli
     assert!(v.learning_next(false).unwrap().is_null());
     assert_eq!(v.revision().unwrap(), n(&after["revision"]));
     assert_eq!(rows, v.proposals(&a, None).unwrap());
+    assert_eq!((h.count(), h.writes()), (0, 0));
 }
 
 #[test]
@@ -1296,7 +1388,7 @@ fn manual_learning_keeps_chats_separate_and_does_not_absorb_late_replies() {
     assert_eq!(requests.len(), 2);
     for (request, text) in requests.iter().zip(["先给结论", "小组规划"]) {
         let input = parse(s(&request["messages"][1]["content"])).unwrap();
-        assert_eq!(input, json!([{"actual":text,"styleOnly":true}]));
+        assert_eq!(input, json!([{"actual":text,"styleOnly":true,"index":0}]));
     }
 }
 
@@ -1319,7 +1411,9 @@ fn failed_middle_batch_stops_and_retry_does_not_repeat_finished_work() {
     v.agent_tick().unwrap();
     v.agent_tick().unwrap();
     assert_eq!(h.count(), 2);
-    assert_eq!(v.agent_snapshot().unwrap()["learning"]["running"], false);
+    let view = v.agent_snapshot().unwrap();
+    assert_eq!(view["learning"]["running"], false);
+    assert!(s(&view["learning"]["error"]).contains("8 条样本已保留"));
     assert_eq!(v.learning_view().unwrap()["manualCount"], 9);
     next(&mut v, &h, r#"{"notes":[]}"#);
     h.push(answer(r#"{"notes":[]}"#));
@@ -1327,6 +1421,7 @@ fn failed_middle_batch_stops_and_retry_does_not_repeat_finished_work() {
     assert_eq!(h.count(), 4);
     assert_eq!(v.learning_view().unwrap()["ready"], 0);
     assert_eq!(v.learning_view().unwrap()["last"]["count"], 9);
+    assert!(v.agent_snapshot().unwrap()["learning"]["error"].is_null());
     assert!(
         v.proposals(&v.active_key().unwrap(), None)
             .unwrap()

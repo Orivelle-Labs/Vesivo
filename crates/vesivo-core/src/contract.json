@@ -146,7 +146,9 @@
       "scheduled",
       "hour",
       "weekDay",
-      "modelFingerprint"
+      "modelFingerprint",
+      "weekly",
+      "weeklyHour"
     ],
     "memory.manage": [
       "memoryId",

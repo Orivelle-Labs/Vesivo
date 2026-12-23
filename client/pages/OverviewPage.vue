@@ -157,7 +157,9 @@ async function complete() {
           </button>
           <div v-if="!notes.length" class="empty"><Icon name="book"/>暂无学习记录</div>
         </div>
-        <RouterLink class="next" to="/memory"><Icon name="clock"/>{{schedule}}</RouterLink>
+        <div class="schedule-row">
+          <RouterLink class="next" to="/memory"><Icon name="clock"/>{{schedule}}</RouterLink>
+        </div>
       </section>
     </div>
   </div>

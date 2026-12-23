@@ -225,6 +225,63 @@ test('unread totals include every visible conversation independently of pending 
   assert.deepEqual(client.newChats.map(c=>c.chatId),['last']);
 });
 
+test('resume replies crosses only one pre-admission conflict with the same chat and authority',async t=>{
+  const client=reviewFixture(t);
+  const initial=structuredClone(client.snapshot),chatId='oc_owner',profile='vesivo-owned-v1';
+  Object.assign(initial.connection,{profile,independentStorageAccepted:true,readReady:true,scopeGranted:['im:chat:read']});
+  initial.runtime={paused:false,sleeping:false,externalProfile:{profile,state:'ready'}};
+  initial.model={fingerprint:'a'.repeat(64),ready:true,protocol:'openai-responses'};
+  initial.chats=[{chatId,selected:true,selectable:true,decision:'allowed',takenOver:true,permissionRevision:4,
+    activity:{kind:'message',id:'last',unreadCount:2}}];
+  initial.agent.enabled=true;
+  initial.agent.replySettings={delivery:'review',scope:'both'};
+  initial.agent.policies=[{chatId,policyId:'policy',accountKey:'owner',version:2,readGrantId:'read',takenOver:true,enabled:true,actions:['reply']}];
+  initial.readGrants=[{grantId:'read',chatIds:[chatId,'oc_other'],decision:'allowed',revision:3,usage:[]}];
+  let next,attempts,mode;
+  mockIPC((_,{request})=>{
+    if(mode==='again' && request.method==='agent.takeover' && attempts.length===1)next={...next,revision:3};
+    const answer={requestId:request.requestId,revision:next.revision,ok:true};
+    if(request.method==='snapshot')return {...answer,data:next};
+    assert.equal(request.method,'agent.takeover');
+    assert.deepEqual(request.params,{chatId,takenOver:false});
+    attempts.push(request);
+    if(attempts.length===2 && mode==='progress'){
+      const resumed=structuredClone(next);
+      resumed.agent.policies[0].takenOver=resumed.chats[0].takenOver=false;
+      return {...answer,revision:3,data:{...resumed,revision:3}};
+    }
+    return {...answer,ok:false,error:{kind:mode==='unknown'?'unknown':'conflict',
+      message:mode==='busy'?'这项操作仍在进行，请等待当前结果。':'状态已变化，请刷新后再确认。'}};
+  });
+  for(mode of ['progress','again','session','policy','read','activity','delivery','send','task','busy','unknown','paused','autoUntil','already']){
+    attempts=[];client.snapshot=initial;next=structuredClone(initial);next.revision=2;
+    next.readGrants[0].usage=[{chatId,windowsUsed:2}];
+    next.readGrants[0].chatIds.reverse();
+    next.chats[0].activity.unreadCount=0;
+    if(mode==='session')next.connection.sessionId='another';
+    if(mode==='policy')next.agent.policies[0].version++;
+    if(mode==='read')next.readGrants[0].decision='revoked';
+    if(mode==='activity')next.chats[0].activity.id='another';
+    if(mode==='delivery')next.agent.replySettings.delivery='auto';
+    if(mode==='send')next.connection.sendAvailable=true;
+    if(mode==='task')next.agent.tasks.push({chatId,taskId:'new',status:'paused',pauseSource:'takeover'});
+    if(mode==='paused')next.runtime.paused=true;
+    if(mode==='autoUntil')next.agent.policies[0].autoUntil=Date.now()+60000;
+    if(mode==='already')next.agent.policies[0].takenOver=next.chats[0].takenOver=false;
+    const result=await client.call('agent.takeover',{chatId,takenOver:false});
+    assert.deepEqual(attempts.map(r=>r.expectedRevision),['progress','again'].includes(mode)?[1,2]:[1],mode);
+    assert.equal(new Set(attempts.map(r=>r.requestId)).size,attempts.length);
+    assert.equal(!!result,['progress','already'].includes(mode),mode);
+    assert.equal(client.snapshot.agent.policies[0].takenOver,!result,mode);
+    assert.equal(client.snapshot.chats[0].takenOver,!result,mode);
+    if(mode==='activity')assert.match(client.error,/新消息/);
+    if(mode==='again')assert.match(client.error,/仍在更新/);
+    if(mode==='send')assert.match(client.error,/权限已变化/);
+    assert.equal(client.busy,false);
+    assert.equal(!!client.error,!result,mode);
+  }
+});
+
 test('collector refresh cannot block a learning save or silently override a changed consent',async t=>{
   const previousWindow=globalThis.window;
   globalThis.window={crypto:globalThis.crypto};
@@ -245,11 +302,13 @@ test('collector refresh cannot block a learning save or silently override a chan
     attempts.push(request);
     return {...answer,ok:false,error:{kind:'conflict'}};
   });
-  for(const mode of ['same','edited','model','account','setting','session']){
+  for(const mode of ['same','edited','model','account','setting','session','weekly','weeklyHour']){
     attempts=[];client.snapshot=initial;next=structuredClone(initial);next.revision=2;
     if(mode==='model')next.model.fingerprint='b'.repeat(64);
     if(mode==='account')next.connection.accountAlias='someone-else';
     if(mode==='setting')next.agent.learning.generation='another';
+    if(mode==='weekly')next.agent.learning.weekly=true;
+    if(mode==='weeklyHour')next.agent.learning.weeklyHour=14;
     if(mode==='session')next.connection.sessionId='another';
     const loading=client.call('memory.list',{offset:0,limit:25});
     assert.equal(client.busy,false);
