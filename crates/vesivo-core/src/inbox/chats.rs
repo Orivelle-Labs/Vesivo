@@ -200,11 +200,10 @@ impl Service {
                 c["activity"]["senderName"] = json!("我");
             } else if c["chatType"] == "group" {
                 c["activity"]["messageId"] = m["messageId"].clone();
-                c["activity"]["mentionedMe"] = json!(
-                    items(&m["mentionOpenIds"])
-                        .iter()
-                        .any(|v| v == &store.owner)
-                );
+                c["activity"]["mentionedMe"] = json!(mentions_owner(&m, &store.owner));
+                if yes(&m["mentionsAll"]) {
+                    c["activity"]["mentionsAll"] = json!(true);
+                }
                 if let Some(name) = names.get(s(&m["sender"]["id"])) {
                     c["activity"]["senderName"] = json!(name);
                 }

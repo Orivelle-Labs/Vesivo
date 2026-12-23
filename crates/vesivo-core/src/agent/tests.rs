@@ -54,6 +54,7 @@ struct Mock {
     queue: Mutex<VecDeque<V>>,
     requests: Mutex<Vec<V>>,
     events: Mutex<Vec<V>>,
+    inbox_updates: Mutex<Vec<Vec<(V, V)>>>,
     incoming: Mutex<Vec<V>>,
     read_status: Mutex<V>,
     sent: Mutex<Vec<V>>,
@@ -89,6 +90,15 @@ impl Host for Mock {
     }
     fn emit(&self, event: V) {
         assert_eq!(event["event"], "state");
+        let state = &event["snapshot"]["agent"];
+        self.inbox_updates.lock().unwrap().push(
+            items(&state["tasks"])
+                .iter()
+                .chain(items(&state["extraDecisions"]))
+                .filter(|t| is_inbox(t))
+                .map(|t| (t["taskId"].clone(), t["status"].clone()))
+                .collect(),
+        );
         self.published
             .store(event["snapshot"]["revision"].as_u64().unwrap(), SeqCst);
         self.events
@@ -437,6 +447,7 @@ fn pending_conversations_beyond_the_snapshot_keep_their_decision_context() {
             .unwrap();
         task["status"] = json!("waiting_information");
         task["question"] = json!("哪天方便？");
+        task["suggestions"] = json!(["先核对日程，再确认时间"]);
         task["informationVersion"] = json!(2);
         task["pendingCalls"] = json!([{"arguments":"private"}]);
         v.save_task(&task).unwrap();
@@ -448,6 +459,7 @@ fn pending_conversations_beyond_the_snapshot_keep_their_decision_context() {
     assert_eq!(extra[0]["chatId"], "oc_pending0");
     assert_eq!(extra[0]["source"]["messageIds"][0], "om_0");
     assert_eq!(extra[0]["question"], "哪天方便？");
+    assert_eq!(extra[0]["suggestions"], json!(["先核对日程，再确认时间"]));
     assert_eq!(extra[0]["informationVersion"], 2);
     assert_eq!(extra[0]["hasPendingCalls"], true);
     for key in ["pendingCalls", "steps", "result", "usage", "instruction"] {
@@ -979,7 +991,7 @@ fn group_focus_notifies_once_and_owner_draft_never_uses_auto_rule() {
 // same time, message, model response, owner edit, usage and platform receipt.
 // UUIDs and environment-specific binding fields are deliberately not projected.
 #[test]
-fn archived_js_matches_rust_draft_prompt_digest_usage_and_edited_intent() {
+fn archived_js_matches_draft_with_explicit_broadcast_and_decision_prompt_changes() {
     let trace = parse(include_str!("oracle.json")).unwrap();
     assert_eq!(trace["toolsHash"], digest(&json!(&*TOOLS)));
     let (_root, h, mut v) = setup();
@@ -996,7 +1008,18 @@ fn archived_js_matches_rust_draft_prompt_digest_usage_and_edited_intent() {
         .iter()
         .map(|v| selected(v, &["tools", "messages"]))
         .collect::<Vec<_>>();
-    assert_eq!(V::Array(requests), trace["requests"]);
+    // Keep the 1.1 JS oracle sealed. Account for only the approved prompt
+    // changes, then compare the whole request including the user payload.
+    let mut expected = trace["requests"].clone();
+    let prompt = &mut expected[0]["messages"][0]["content"];
+    *prompt = json!(s(prompt)
+        .replace("群聊只判断明确发给本人的来信。", "群内 @本人和 @所有人都属于本人的来信。")
+        .replace("再回复只会重复或客套时", "再回复只会重复或客套且本人没有要求起草时")
+        .replace(
+            r#"确需回复但缺少本人的决定或必要事实时，只返回 {"decision":"向本人提出一个具体问题"}。这两种结果只能单独返回 JSON，不调用工具，不把判断写进回复正文。"#,
+            r#"需要回复但缺少本人的决定或必要事实时，只返回 {"decision":"向本人提出一个具体问题","suggestions":["首选的回复要点","另一种可行方向"]}。结合本轮具体事项给出 1 至 3 个可直接采用的不同方案，首选在前，每项不超过 60 字。信息不足时指出先核实什么或向对方追问什么。不要复述问题、猜测日程或替本人承诺。只有 ownerNote 才是本人采纳或修改过的要点，已有要点时据此起草。判断结果只单独返回 JSON，不调用工具，不把问题和备选建议写进回复正文。"#,
+        ));
+    assert_eq!(V::Array(requests), expected);
     let keys = [
         "chatId",
         "status",
@@ -1298,6 +1321,8 @@ mod learning_tests;
 
 #[path = "focus_tests.rs"]
 mod focus_tests;
+#[path = "inbox_tests.rs"]
+mod inbox_tests;
 #[path = "vision_tests.rs"]
 mod vision_tests;
 

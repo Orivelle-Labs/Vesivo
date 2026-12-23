@@ -258,7 +258,7 @@ async function readWindow(grant: ReadGrant, chatId: string) {
                     <button :class="{selected:process}" :aria-pressed="process" @click="process=true">起草</button>
                     <button :class="{selected:!process}" :aria-pressed="!process" @click="process=false">仅收集</button>
                   </div>
-                  <b v-else>{{ configured ? selectedChat.chatType==='group' ? '仅在 @ 我时起草' : '收到私聊后起草' : '仅收集' }}</b>
+                  <b v-else>{{ configured ? selectedChat.chatType==='group' ? '@我或 @所有人时起草' : '收到私聊后起草' : '仅收集' }}</b>
                 </div>
                 <div v-if="configured" class="line"><span>发送</span><b>{{ client.replies.delivery === 'auto' ? '自动发送' : '逐条确认' }}</b></div>
               </template>

@@ -167,6 +167,7 @@
 #vesivo-ui .vc .dock {background:var(--paper);flex-shrink:0;margin:0 var(--g) 28px;position:relative}
 #vesivo-ui .vc .draft {border:1px solid color-mix(in srgb,var(--blue) 32%,var(--paper));border-radius:15px;background:linear-gradient(180deg,var(--vs-blue-tint) 0px,var(--paper) 70px);box-shadow:0 3px 14px #375a7d0b,0 1px 3px #375a7d07;padding:15px 18px 13px}
 #vesivo-ui .vc .draft:focus-within {border-color:#7294b5;box-shadow:0 0 0 3px #486b9210}
+#vesivo-ui .vc .draft .task-title {margin:12px 0}
 #vesivo-ui .vc .editor-title,#vesivo-ui .vc .draft-actions,#vesivo-ui .vc .done {display:flex;align-items:center;gap:8px}
 #vesivo-ui .vc .editor-title {min-height:28px}
 #vesivo-ui .vc .editor-title strong {display:inline-flex;align-items:center;gap:8px;color:var(--blue);font-size:14px}
@@ -185,10 +186,12 @@
 #vesivo-ui .vc .primary svg {height:16px;width:16px}
 #vesivo-ui .vc .askbox {background:linear-gradient(180deg,var(--vs-amber-tint),var(--paper) 85px);border-color:color-mix(in srgb,var(--gold) 36%,var(--paper))}
 #vesivo-ui .vc .askbox .editor-title strong {color:var(--gold)}
-#vesivo-ui .vc .askbox .question {font-size:16px;font-weight:570;margin:10px 0 9px}
+#vesivo-ui .vc .askbox .question {font-size:16px;font-weight:570;margin:10px 0 9px;overflow-wrap:anywhere;max-height:12vh;overflow:auto}
 #vesivo-ui .vc .askbox textarea {height:61px;font-size:14.5px}
 #vesivo-ui .vc .done {min-height:76px;border-radius:12px;padding:16px 20px;background:var(--soft);color:var(--secondary);font-size:14px;gap:10px}
 #vesivo-ui .vc .done svg {color:var(--green)}
+#vesivo-ui .vc .drafting {background:var(--tint)}
+#vesivo-ui .vc .drafting svg {color:var(--blue)}
 #vesivo-ui .vc .done:has(.close-one) {flex-wrap:wrap}
 #vesivo-ui .vc .close-one {gap:5px;margin-left:6px}
 #vesivo-ui .vc .done .close-one svg {height:14px;width:14px;color:var(--secondary)}
@@ -246,7 +249,9 @@
 #vesivo-ui .vc .draft {max-height:47dvh;overflow:auto}
 #vesivo-ui .vc .draft .vs-consent {margin:2px 0 8px}
 #vesivo-ui .vc .vc-review {margin:12px 0;overflow-wrap:anywhere;max-height:96px;overflow:auto}
-#vesivo-ui .vc .choice {padding:5px 12px;margin-right:8px;border:1px solid color-mix(in srgb,var(--gold) 35%,var(--paper));color:var(--gold);background:var(--paper);font-size:13px}
+#vesivo-ui .vc .directions {display:flex;align-items:center;flex-wrap:wrap;gap:6px;max-height:17vh;overflow:auto}
+#vesivo-ui .vc .directions>span {color:var(--secondary);font-size:12px;margin-right:3px}
+#vesivo-ui .vc .choice {max-width:100%;padding:5px 10px;white-space:normal;text-align:left;overflow-wrap:anywhere;border:1px solid color-mix(in srgb,var(--gold) 35%,var(--paper));color:var(--gold);background:var(--paper);font-size:13px}
 #vesivo-ui .vc .choice:hover,#vesivo-ui .vc .choice[aria-pressed=true] {background:var(--vs-amber-tint);border-color:var(--gold)}
 #vesivo-ui .vc .askbox textarea {height:42px;padding:2px 0;margin:11px 0 7px}
 #vesivo-ui .vc .review-link {min-height:28px}

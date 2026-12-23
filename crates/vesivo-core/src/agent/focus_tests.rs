@@ -475,6 +475,28 @@ fn temporary_watch_deadline_leaves_model_time_and_mentions_follow_reply_route() 
 }
 
 #[test]
+fn broadcast_in_watched_group_is_not_an_unaddressed_focus_event() {
+    let (_dir, h, mut v) = setup();
+    watch(&mut v, GROUP);
+    h.push(answer(r#"{"skip":true}"#));
+    h.feed(
+        &mut v,
+        merged(
+            incoming(GROUP, "om_notice", "@_all 检查未通过"),
+            &json!({"mentionsAll":true}),
+        ),
+    );
+    assert_eq!(h.count(), 1);
+    assert_eq!(
+        h.requests.lock().unwrap()[0]["tools"][0]["name"],
+        "messages_reply"
+    );
+    assert_eq!(first(&v)["ownerReview"], "skip");
+    assert_eq!(stats(&v)["rules"][0]["pending"], 0);
+    assert_eq!(h.writes(), 0);
+}
+
+#[test]
 fn release_updated_focus_item_can_redraft_from_either_surface_but_never_send_the_old_plan() {
     for via_focus in [true, false] {
         let (_dir, h, mut v) = setup();

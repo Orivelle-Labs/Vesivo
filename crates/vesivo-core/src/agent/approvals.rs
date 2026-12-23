@@ -204,15 +204,17 @@ impl Service {
                 let chat = s(&t["chatId"]);
                 let messages = self.list_messages(chat, None)?;
                 let parent = &args["parentMessageId"];
+                let mut confirmed_recipient = true;
                 if is_inbox(t) && self.agent_chat(chat)?["chatType"] == "group" {
                     let target = if parent.is_null() { latest(t) } else { parent };
                     let owner = self.binding()?;
+                    let source = messages.iter().find(|m| m["messageId"] == *target);
                     allow(
-                        messages.iter().any(|m| {
-                            m["messageId"] == *target && mentioned(m, &owner["userOpenId"])
-                        }),
-                        "仅回复明确 @ 我的群消息。",
+                        source.is_some_and(|m| mentioned(m, &owner["userOpenId"])),
+                        "仅回复 @ 我或 @ 所有人的群消息。",
                     )?;
+                    confirmed_recipient =
+                        source.is_some_and(|m| confirmed_mention(m, &owner["userOpenId"]));
                 }
                 let target = messages.iter().find(|m| m["messageId"] == *parent);
                 allow(
@@ -282,6 +284,7 @@ impl Service {
                     && rule["delivery"] == "auto"
                     && stable_id(&rule["id"])
                     && t["autoRuleId"] == rule["id"]
+                    && confirmed_recipient
                     && can_reply
                     && t["ownerNote"].is_null()
                     && read.is_empty()

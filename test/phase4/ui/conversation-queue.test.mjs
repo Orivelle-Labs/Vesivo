@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { activityGroups, conversationQueue, decisionChoices, inboxSections } from '../../../client/conversations.ts';
+import { activityGroups, conversationQueue, decisionChoices, inboxSections, progressLabel, replyDirections, reviewIdentity } from '../../../client/conversations.ts';
 
 const job = (taskId, status, options = {}) => ({
   taskId, businessKey:'inbox:' + taskId, chatId:'oc_shared', informationVersion:2,
@@ -150,6 +150,46 @@ test('quick choices are present in the incoming message and never invented for o
   assert.deepEqual(decisionChoices('方案 A 还是方案 B？'),['方案 A','方案 B']);
   assert.deepEqual(decisionChoices('下周什么时候方便？'),[]);
   assert.deepEqual(decisionChoices('明天还是明天？'),[]);
+});
+
+test('contextual directions stay editable and old questions have a fallback', () => {
+  const question = job('release','waiting_owner',{question:'什么时候可以上线？', incoming:'有两项还没测完，怎么安排？'});
+  const suggestions = ['核实剩余两项测试再定日期', '先安排不受影响的部分'];
+  assert.deepEqual(replyDirections({...question,suggestions}),suggestions);
+  assert.deepEqual(replyDirections({...question,incoming:'周一还是周二？'}),['周一','周二']);
+  assert.match(replyDirections(question)[0],/剩余工作/);
+  assert.deepEqual(replyDirections({...question,status:'unknown',suggestions}),[]);
+  assert.deepEqual(replyDirections({...question,status:'running',suggestions}),[]);
+  const expired = replyDirections({...question,question:undefined,suggestions});
+  assert.ok(expired.length && !expired.some(choice => suggestions.includes(choice)));
+  assert.match(replyDirections({...question,question:undefined,incoming:'开会吗？'})[0],/日程/);
+  assert.deepEqual(replyDirections({...question,bodyDeleted:true}),[]);
+  assert.deepEqual(replyDirections({...question,status:'cancelled'}),[]);
+});
+
+test('a viewer stays on one source throughout drafting while edits stay version-bound',()=>{
+  const source={type:'message',messageIds:['om_request']};
+  const t=job('question','waiting_owner',{source,question:'日期？'});
+  const updates=[t,...['queued','running','waiting_owner'].map(status=>({...t,status,question:undefined,
+    renewedAtMs:5,informationVersion:3,pendingCalls:[]}))];
+  const items=updates.map((task,i)=>{
+    const q=conversationQueue([task],i===3?[approval('question')]:[]);
+    assert.equal(q.count,1);
+    assert.equal(q.done.length,0);
+    assert.equal(q.all.length,1);
+    if (progressLabel(task)) assert.equal(q.conversations[0].summary,t.incoming);
+    return q.all[0];
+  });
+  assert.equal(new Set(items.map(reviewIdentity)).size,1);
+  assert.notEqual(items[0].key,items[1].key);
+  assert.notEqual(items[2].key,items[3].key);
+  assert.match(items[1].summary,/等待起草，尚未发送/);
+  assert.match(items[2].summary,/正在生成草稿，尚未发送/);
+  assert.equal(progressLabel({...updates[2],hasPendingCalls:true}),'处理中');
+  assert.equal(progressLabel({...updates[2],pendingCalls:[{}]}),'处理中');
+  assert.equal(progressLabel(items[3].task),'');
+  const next=conversationQueue([{...t,source:{...source,messageIds:['om_request','om_new']}}],[]).all[0];
+  assert.notEqual(reviewIdentity(items[0]),reviewIdentity(next));
 });
 
 test('image read progress stays visible in pending until the one draft arrives', () => {
