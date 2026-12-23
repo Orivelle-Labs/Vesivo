@@ -87,7 +87,7 @@ async function remove() {
     <div class="sbar"><label><Icon name="search"/><input v-model="query" type="search" aria-label="搜索记忆" placeholder="搜索记忆"/></label></div>
     <p v-if="!loaded || !reviewsLoaded" class="vs-field-help" role="status">{{ loading||reviewsLoading ? '正在加载…' : !client.nativeAvailable ? '请在客户端查看记忆。' : !client.snapshot?.connection.accountAlias ? '请先连接飞书。' : '加载失败，请刷新本机状态。' }}</p>
     <div class="grid" :class="{single:expanded}">
-      <section v-for="(group,i) in sections" v-show="!expanded||expanded===group.kind" :key="group.kind"
+      <section v-for="(group,i) in sections" :key="group.kind" :inert="!!expanded && expanded!==group.kind"
         class="card group" :class="['color'+i,{expanded:expanded===group.kind}]" :aria-label="group.label">
         <header>
           <i><Icon :name="group.icon"/></i><h3>{{group.label}}</h3><small>{{group.saved.length}}</small>

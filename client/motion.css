@@ -54,6 +54,19 @@
   #vesivo-ui :is(.vc-thread .identity,.vc-rows,.vs-task-heading,.memory .proposed,.memory .proposed .content,.memory .saved-notes,.vc-rows .empty) {
     animation:vs-reveal 165ms var(--ease-out);
   }
+  @media (width>800px) {
+    /* Keep the returning card above the others until it reaches its cell. */
+    #vesivo-ui .memory .group {
+      --panel-resize:width 240ms cubic-bezier(.32,0,.2,1),height 240ms cubic-bezier(.32,0,.2,1);
+      transition:var(--panel-resize),opacity 155ms var(--ease-out) 65ms,z-index 0s 240ms;
+    }
+    #vesivo-ui .memory .group.expanded {transition:var(--panel-resize)}
+    #vesivo-ui .memory .group[inert] {transition:opacity 110ms ease-in,visibility 0s 110ms}
+  }
+  @media (width<=800px) {
+    #vesivo-ui .memory .group.expanded {animation:vs-arrive 200ms var(--ease-out)}
+    #vesivo-ui .memory .grid:not(.single) .group {animation:vs-reveal 165ms var(--ease-out)}
+  }
   #vesivo-ui :is(.vs-notice-banner,.vs-error-banner,.vc-undo) {
     animation:vs-arrive 190ms var(--ease-out);
   }
