@@ -193,6 +193,7 @@ try {
   });
   let conflictOnDiscovery = true, conflictOnLearning = true;
   let conflictOnResume = false;
+  let reauthorizations=0;
   const dismissals = [];
   const confirmations = [];
   let proposalReads = 0;
@@ -211,6 +212,14 @@ try {
     // Synthetic display only. The native pipe tests bind the actual selected
     // texts, check the single-use model call, and persist the proposal.
     const local=data=>({requestId:request.requestId,ok:true,revision:service.revision,data});
+    // On an already-configured app the archived CLI fixture calls its
+    // authorization-only path 'create'. Rust rejects a missing/replaced app.
+    if(request.method==='connection.start' && request.params.mode==='reauthorize'){
+      assert.equal(service.connection.configState,'ready');
+      assert.deepEqual(request.params,{mode:'reauthorize'});
+      reauthorizations++;
+      request={...request,params:{mode:'create'}};
+    }
     if(request.method==='data.messages' && request.params.summary){
       assert.equal(request.params.chatId,'oc_group');
       assert.equal(request.expectedRevision,undefined);
@@ -424,7 +433,26 @@ try {
   await restart(); await click('开始连接'); await dialog.waitFor(); await screenshot('saved-no-login');
   assert.deepEqual(await dialog.locator('button.btn.primary').allTextContents(), ['前往飞书授权']);
   assert.equal(await button('核对连接').count(), 0);
-  await click('前往飞书授权'); await until(() => polls === 2); login.resolve('expire');
+  const beforeDpop=commands.filter(c=>c==='connection.start').length;
+  const authView=structuredClone(nativeView(service.snapshot()));
+  for (const [dpopFailure,reason,action] of [
+    ['saved','这台 Mac 上保存的登录未绑定 DPoP 密钥。请用原飞书账号重新授权。','重新授权飞书'],
+    ['issuance','飞书本次只返回了普通登录凭据（Bearer），缺少设备绑定（DPoP）。已保留配置，请联系飞书支持核对本次签发。','知道了'],
+  ]) {
+    const view=structuredClone(authView);
+    Object.assign(view.connection,{dpopFailure,reason});
+    await page.evaluate(s=>globalThis.pushState(s),view);
+    await button(action).waitFor();
+    assert.equal(await dialog.getByRole('alert').innerText(),reason);
+    assert.equal(await button('前往飞书授权').count(),0);
+    await screenshot('dpop-'+dpopFailure);
+  }
+  assert.equal(commands.filter(c=>c==='connection.start').length,beforeDpop);
+  await click('重新申请授权'); await until(() => polls === 2);
+  assert.equal(reauthorizations,1);
+  assert.equal(service.connection.attemptId,authView.connection.attemptId);
+  assert.deepEqual(pages,['open.feishu.cn','accounts.feishu.cn','accounts.feishu.cn']);
+  login.resolve('expire');
   await dialog.getByText('授权已过期', { exact: true }).waitFor();
   await click('前往飞书授权'); await until(() => polls === 3); login.resolve('partial');
   await button('确认并连接').waitFor(); await screenshot('confirm');

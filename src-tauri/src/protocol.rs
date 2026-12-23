@@ -812,7 +812,7 @@ pub fn validate_request(r: &ProductRequest) -> NativeResult<()> {
         }
         "connection.start" => {
             let p: Start = decode(&r.params)?;
-            ensure(["create", "restore"].contains(&p.mode.as_str()))?;
+            ensure(["create", "restore", "reauthorize"].contains(&p.mode.as_str()))?;
         }
         "connection.archivePreparation" => {
             let p: ArchivePreparation = decode(&r.params)?;
@@ -1201,6 +1201,16 @@ mod tests {
             json!({"acceptIndependentStorage":true,"path":"/tmp/host"}),
         ] {
             assert!(validate_request(&request("connection.prepare", params)).is_err());
+        }
+        assert!(
+            validate_request(&request("connection.start", json!({"mode":"reauthorize"}))).is_ok()
+        );
+        for params in [
+            json!({"mode":"reauthorize","appId":"cli_other"}),
+            json!({"mode":"reauthorize","dpopMode":"preferred"}),
+            json!({"mode":"reset"}),
+        ] {
+            assert!(validate_request(&request("connection.start", params)).is_err());
         }
         let valid = json!({"confirmIndependentLogin":true});
         assert!(validate_request(&request("model.login.start", valid.clone())).is_ok());

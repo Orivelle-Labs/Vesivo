@@ -28,7 +28,19 @@ fn problem(r: &V) -> (&'static str, String) {
                 "飞书在签发或续期时拒绝了 DPoP 签名。请核对系统时间和网络，仍然失败时请重新授权。"
             }
             "dpop_proof_failed" => "本次请求未能生成 DPoP 签名。请在这台 Mac 上重新核对连接。",
-            "dpop_required" => "当前飞书登录未绑定 DPoP 密钥。请重新授权以启用请求保护。",
+            "dpop_unbound" => "这台 Mac 上保存的登录未绑定 DPoP 密钥。请用原飞书账号重新授权。",
+            "dpop_issuance" if r["reason"] == "bearer_issued" => {
+                "飞书本次只返回了普通登录凭据（Bearer），缺少设备绑定（DPoP）。已保留配置，请联系飞书支持核对本次签发。"
+            }
+            "dpop_issuance" => {
+                "本次授权未取得绑定本机的登录凭据（DPoP）。已保留应用配置，请联系飞书支持核对凭据签发情况。"
+            }
+            "dpop_readback" => {
+                "飞书已完成授权，但本机仍未读到绑定 DPoP 密钥的登录。请确认使用的是同一账号。"
+            }
+            "dpop_required" => {
+                "飞书未能确认本次登录的 DPoP 保护。已停止连接，请核对账号后重新授权。"
+            }
             "dpop_config" => {
                 "无法安全读取 Vesivo 的独立飞书配置。请检查本机存储权限后再核对 DPoP 保护。"
             }
@@ -121,7 +133,33 @@ impl Service {
             c["identityState"] = json!("unverified");
             c["reason"] = json!("已有连接记录，恢复后核对本人身份。");
         }
+        if c["configState"] == "ready" && c["identityState"] == "unverified" {
+            if matches!(
+                s(&c["oauthState"]),
+                "complete" | "partial" | "network_error"
+            ) && dpop_issue(&c["refresh"]) == Some("dpop_unbound")
+            {
+                c["oauthState"] = json!("needs_authorization");
+                c["dpopFailure"] = json!("saved");
+                c["reason"] = json!(problem(&json!({"subtype":"dpop_unbound"})).1);
+            } else if c["oauthState"] == "needs_authorization"
+                && c["reason"] == "当前飞书登录未绑定 DPoP 密钥。请重新授权以启用请求保护。"
+            {
+                // Older versions did not record which step failed.
+                c["dpopFailure"] = json!("unknown");
+                c["reason"] = json!(problem(&json!({"subtype":"dpop_required"})).1);
+            }
+        }
         Ok(())
+    }
+    fn dpop_failure(&self) -> Option<&str> {
+        let c = &self.connection;
+        let stage = s(&c["dpopFailure"]);
+        (c["configState"] == "ready"
+            && c["oauthState"] == "needs_authorization"
+            && c["identityState"] == "unverified"
+            && matches!(stage, "saved" | "issuance" | "readback" | "unknown"))
+        .then_some(stage)
     }
     pub(crate) fn connection_view(&self, send_available: bool) -> V {
         // Keep extensions in the record, never expose private attempts, tokens
@@ -161,6 +199,9 @@ impl Service {
             }
         }
         c["refresh"] = r;
+        if let Some(stage) = self.dpop_failure() {
+            c["dpopFailure"] = json!(stage);
+        }
         if self.connection["canRecheckDpop"] == true
             && c["oauthState"] == "needs_authorization"
             && c["configState"] == "ready"
@@ -223,6 +264,7 @@ impl Service {
     pub(super) fn start_session(&mut self) -> Result<()> {
         self.stop();
         remove(&mut self.connection, "canRecheckDpop");
+        remove(&mut self.connection, "dpopFailure");
         self.connection["sessionId"] = json!(self.id());
         self.connection["identityState"] = json!("unverified");
         self.connection["oauthState"] = json!("polling");
@@ -266,7 +308,7 @@ impl Service {
         Ok(())
     }
     fn start_connection(&mut self, mode: &str) -> Result<()> {
-        if !matches!(mode, "create" | "restore") {
+        if !matches!(mode, "create" | "restore" | "reauthorize") {
             return fail("validation", "请选择新连接或恢复。");
         }
         self.require_owned()?;
@@ -296,6 +338,21 @@ impl Service {
             );
         }
         let config = self.has_config()?;
+        if mode == "reauthorize" {
+            if self.dpop_failure().is_none() || !config || self.connection_busy() {
+                return fail("conflict", "原连接状态已变化，未重新授权或创建应用。");
+            }
+            let app = self.configured_app()?;
+            let bound = self.binding()?;
+            if !bound.is_null() && bound["appId"] != app
+                || self.connection["authorizationApp"]
+                    .as_str()
+                    .is_some_and(|previous| previous != app)
+            {
+                return fail("conflict", "飞书应用配置已更换，请核对原连接。");
+            }
+            self.connection["authorizationApp"] = json!(app);
+        }
         self.start_session()?;
         if mode == "restore" && (saved || recovery && config) {
             return self.inspect_preparation(true, None);
@@ -491,9 +548,17 @@ impl Service {
         let (state, mut reason) = problem(r);
         let c = &mut self.connection;
         remove(c, "canRecheckDpop");
+        remove(c, "dpopFailure");
         let sub = s(&r["subtype"]);
         if sub.starts_with("dpop_") {
             c["identityState"] = json!("unverified");
+            match sub {
+                "dpop_unbound" => c["dpopFailure"] = json!("saved"),
+                "dpop_issuance" => c["dpopFailure"] = json!("issuance"),
+                "dpop_readback" => c["dpopFailure"] = json!("readback"),
+                "dpop_required" => c["dpopFailure"] = json!("unknown"),
+                _ => (),
+            }
             if matches!(
                 sub,
                 "dpop_clock_sync_failed"
@@ -540,6 +605,7 @@ impl Service {
             self.inspect_preparation(false, None)?
         }
         self.connection["configState"] = json!("ready");
+        self.connection["authorizationApp"] = json!(self.configured_app()?);
         let login = self.cli("beginLogin", &json!({"scopes":scopes}))?;
         self.running_connection()?;
         if login["ok"] != true {
@@ -583,6 +649,11 @@ impl Service {
         };
         self.running_connection()?;
         if r["ok"] != true {
+            if r["kind"] == "auth" && r["subtype"] == "dpop_required" {
+                return self.login_failure(
+                    &json!({"kind":"auth","subtype":"dpop_issuance","reason":r["reason"]}),
+                );
+            }
             return self.login_failure(&r);
         }
         if saved {
@@ -614,10 +685,19 @@ impl Service {
         self.bind_identity(false, r["userOpenId"].as_str())
     }
     fn bind_identity(&mut self, startup: bool, expected: Option<&str>) -> Result<()> {
-        let r = self.identify()?;
+        let r = self.identify_login(expected)?;
         self.running_connection()?;
+        if r["reason"] == "login_identity_mismatch" {
+            self.stop();
+            self.connection["identityState"] = json!("mismatch");
+            self.connection["reason"] = json!("网页确认与当前本人身份不一致，请重新核对。");
+            return self.changed();
+        }
         if r["ok"] != true {
             self.connection["identityState"] = json!("unverified");
+            if expected.is_some() && matches!(s(&r["subtype"]), "dpop_required" | "dpop_unbound") {
+                return self.login_failure(&json!({"kind":"auth","subtype":"dpop_readback"}));
+            }
             return self.login_failure(&r);
         }
         let data = &r["data"];
@@ -645,6 +725,8 @@ impl Service {
             c["scopeMissing"] = tool_permissions(&c["scopeGranted"]);
             c["refresh"] = refresh_metadata(data);
             remove(c, "canRecheckDpop");
+            remove(c, "dpopFailure");
+            remove(c, "authorizationApp");
             if data["displayName"].is_string() {
                 c["displayName"] = data["displayName"].clone();
             } else if old != key && expected.is_none() {

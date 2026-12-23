@@ -180,10 +180,10 @@ fn tool_scopes(granted: &V, capabilities: &V) -> Result<Vec<String>> {
     Ok(out)
 }
 fn dpop_issue(v: &V) -> Option<&'static str> {
-    if s(&v["tokenType"]).is_empty() {
-        Some("dpop_metadata")
+    if s(&v["tokenType"]).eq_ignore_ascii_case("bearer") {
+        Some("dpop_unbound")
     } else if !s(&v["tokenType"]).eq_ignore_ascii_case("dpop") {
-        Some("dpop_required")
+        Some("dpop_metadata")
     } else if v["dpopKeyStatus"] == "missing" || v["dpopKeyStatus"] == "unavailable" {
         Some("dpop_key_unavailable")
     } else if v["dpopKeyStatus"] != "available"
@@ -301,9 +301,31 @@ impl Service {
         Ok(result)
     }
     fn identify(&self) -> Result<V> {
+        self.identify_login(None)
+    }
+    fn identify_login(&self, expected: Option<&str>) -> Result<V> {
         let mut status = self.cli("authStatus", &json!({}))?;
         if status["ok"] != true {
             return Ok(status);
+        }
+        if let Some(user) = expected {
+            // Only after the CLI reported a successful new login, allow one
+            // local reread of a previous Bearer record. Never poll the device
+            // code again or use that record for an API request.
+            let app = self.configured_app()?;
+            if status["data"]["appId"] == app && dpop_issue(&status["data"]) == Some("dpop_unbound")
+            {
+                status = self.cli("authStatus", &json!({}))?;
+                if status["ok"] != true {
+                    return Ok(status);
+                }
+            }
+            if status["data"]["appId"] != app
+                || status["data"]["userOpenId"] != user
+                || self.connection["authorizationApp"] != app
+            {
+                return Ok(json!({"ok":false,"kind":"auth","reason":"login_identity_mismatch"}));
+            }
         }
         // The pinned CLI checks the local binding even for needs_refresh.
         // Do not attempt a protected API call with an unverified local status.
