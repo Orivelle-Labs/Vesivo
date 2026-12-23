@@ -156,14 +156,29 @@ impl Service {
         Ok(())
     }
     pub(crate) fn learning_config(&self, a: &str) -> Result<V> {
-        Ok(merged(
+        let mut cfg = merged(
             json!({"enabled":false,"scheduled":true,"hour":22,"weekDay":0,"since":0,"modelFingerprint":null}),
             &self.aget(&format!("learning:{a}"), V::Null)?,
-        ))
+        );
+        // Old clients scheduled both activities at the same hour. Preserve
+        // both the opt-out and the hour until separate settings are saved.
+        if cfg.get("weekly").is_none() {
+            cfg["weekly"] = cfg["scheduled"].clone();
+        }
+        if cfg.get("weeklyHour").is_none() {
+            cfg["weeklyHour"] = cfg["hour"].clone();
+        }
+        Ok(cfg)
     }
     pub(crate) fn learning_configure(&self, p: &V) -> Result<()> {
         if p.get("scheduled").is_some_and(|x| !x.is_boolean()) {
             return fail("validation", "请核对定期总结设置。");
+        }
+        if p.get("weekly").is_some_and(|x| !x.is_boolean())
+            || p.get("weeklyHour")
+                .is_some_and(|x| !matches!(x.as_u64(), Some(0..=23)))
+        {
+            return fail("validation", "请核对定期整理设置。");
         }
         if !p["enabled"].is_boolean()
             || !matches!(p["hour"].as_u64(), Some(0..=23))
@@ -671,23 +686,24 @@ impl Service {
     pub(crate) fn learning_plan(&self, manual: bool) -> Result<Vec<V>> {
         let a = self.active_key()?;
         let cfg = self.learning_config(&a)?;
-        if !yes(&cfg["enabled"])
-            || !manual && !yes(&cfg["scheduled"])
-            || cfg["modelFingerprint"] != self.model["fingerprint"]
-        {
+        if !yes(&cfg["enabled"]) || cfg["modelFingerprint"] != self.model["fingerprint"] {
             return Ok(vec![]);
         }
-        let (scheduled, week) = slots(
-            self.now(),
-            n(&cfg["hour"]) as u32,
-            n(&cfg["weekDay"]) as u32,
-        )?;
-        let slot = if manual { self.now() } else { scheduled };
+        let now = self.now();
+        let weekday = n(&cfg["weekDay"]) as u32;
+        if !manual && yes(&cfg["weekly"]) {
+            let (_, week) = slots(now, n(&cfg["weeklyHour"]) as u32, weekday)?;
+            self.weekly_maintenance(&a, &cfg, week)?;
+        }
+        let slot = if manual {
+            now
+        } else if yes(&cfg["scheduled"]) {
+            slots(now, n(&cfg["hour"]) as u32, weekday)?.0
+        } else {
+            return Ok(vec![]);
+        };
         if slot < n(&cfg["since"]) {
             return Ok(vec![]);
-        }
-        if !manual {
-            self.weekly_maintenance(&a, &cfg, week)?
         }
         self.plan_groups(
             &a,
@@ -908,7 +924,15 @@ impl Service {
         Ok(result)
     }
     pub(crate) fn learning_prompt(&self, job: &V, v: &V) -> Result<V> {
-        let samples: Vec<_> = items(v).iter().map(|x| &x["sample"]).collect();
+        let samples: Vec<_> = items(v)
+            .iter()
+            .enumerate()
+            .map(|(index, x)| {
+                let mut sample = x["sample"].clone();
+                sample["index"] = json!(index);
+                sample
+            })
+            .collect();
         let existing = learning_hints(
             &self.memories(s(&job["accountKey"]))?,
             s(&job["chatId"]),
@@ -924,32 +948,58 @@ impl Service {
         )
     }
     pub(crate) fn learning_finish(&self, job: &V, examples: &V, message: &V) -> Result<()> {
-        let invalid = || Error::new("protocol", "本轮总结无效，样本已保留。");
+        let count = items(examples).len();
+        let invalid = |why: &str| {
+            Error::new(
+                "protocol",
+                format!("{why}本批 {count} 条样本已保留，可重新学习。"),
+            )
+        };
         if message["role"] != "assistant"
             || message
                 .get("toolCalls")
                 .is_some_and(|v| !v.is_array() || !items(v).is_empty())
-            || !nonempty_text(&message["content"], 5000)
         {
-            return Err(invalid());
+            return Err(invalid("模型未按要求直接返回总结。"));
         }
-        let answer = parse(s(&message["content"])).map_err(|_| invalid())?;
+        let content = s(&message["content"]).trim();
+        if content.is_empty() {
+            return Err(invalid("模型返回的总结为空。"));
+        }
+        if !nonempty_text(&message["content"], 5000) {
+            return Err(invalid("总结过长或含有无效字符。"));
+        }
+        // Accept a single JSON code block, never an object extracted from
+        // explanatory text, multiple blocks, or an incomplete response.
+        let body = content
+            .split_once('\n')
+            .filter(|(line, _)| matches!(line.trim_end(), "```" | "```json" | "```JSON"))
+            .and_then(|(_, rest)| rest.strip_suffix("\n```"))
+            .unwrap_or(content);
+        let answer = parse(body).map_err(|_| invalid("模型返回的总结无法解析为 JSON。"))?;
         let notes = answer["notes"]
             .as_array()
-            .filter(|v| v.len() <= 6)
-            .ok_or_else(invalid)?;
+            .ok_or_else(|| invalid("模型未返回约定的记忆列表。"))?;
+        if notes.len() > 6 {
+            return Err(invalid("模型返回的记忆建议超过 6 条。"));
+        }
         let a = s(&job["accountKey"]);
         let now = self.now();
         self.atomic(|| {
             for note in notes {
                 let category = s(&note["category"]);
                 let indices = items(&note["indices"]);
-                if !valid_category(category)
-                    || !nonempty_text(&note["text"], 500)
-                    || indices.is_empty()
-                    || !note["conflict"].is_boolean()
-                {
-                    return Err(invalid());
+                if !valid_category(category) {
+                    return Err(invalid("记忆建议的分类无效。"));
+                }
+                if !nonempty_text(&note["text"], 500) {
+                    return Err(invalid("记忆建议的内容为空、过长或含有无效字符。"));
+                }
+                if indices.is_empty() {
+                    return Err(invalid("记忆建议缺少来源样本。"));
+                }
+                if !note["conflict"].is_boolean() {
+                    return Err(invalid("记忆建议缺少有效的冲突标记。"));
                 }
                 let mut refs = vec![];
                 let mut skip = false;
@@ -957,7 +1007,7 @@ impl Service {
                     let item = index
                         .as_u64()
                         .and_then(|x| items(examples).get(x as usize))
-                        .ok_or_else(invalid)?;
+                        .ok_or_else(|| invalid("记忆建议引用的编号与本批样本不符。"))?;
                     skip |= category != "style" && yes(&item["sample"]["styleOnly"]);
                     if !refs.contains(&item["ref"]) {
                         refs.push(item["ref"].clone())

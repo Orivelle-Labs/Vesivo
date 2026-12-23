@@ -19,22 +19,31 @@ const batchChats=computed(()=>{
 const batchName=computed(()=>batchChats.value.length>1?batchChats.value.length+' 个会话':batchChats.value[0]);
 const model=computed(()=>client.snapshot?.model);
 const modelName=computed(()=>savedModelName(model.value,model.value?.models?.learning));
-const open=ref(false),enabled=ref(false),scheduled=ref(true);
-const hour=ref(22),weekDay=ref(0);
+const open=ref(false),enabled=ref(false),scheduled=ref(true),weekly=ref(true);
+const hour=ref(22),weekDay=ref(0),weeklyHour=ref(22);
 let formVersion=0;
-watch([open,enabled,scheduled,hour,weekDay],()=>{formVersion++;},{flush:'sync'});
+watch([open,enabled,scheduled,hour,weekly,weekDay,weeklyHour],()=>{formVersion++;},{flush:'sync'});
 onBeforeUnmount(()=>{formVersion++;});
 const timeLabel=(n:number)=>String(n).padStart(2,'0')+':00';
 const hours=Array.from({length:24},(_,value)=>({value,label:timeLabel(value)}));
 const weekdays=['周一','周二','周三','周四','周五','周六','周日'].map((label,i)=>({label,value:(i+1)%7}));
-const weekLabel=computed(()=>weekdays.find(w=>w.value===current.value?.weekDay)?.label);
+const scheduleLabel=computed(()=>{
+ const c=current.value;
+ if(!c?.enabled)return '';
+ const times=[];
+ if(c.scheduled!==false)times.push('每天 '+timeLabel(c.hour)+' 总结');
+ if(c.weekly??(c.scheduled!==false)){
+  const day=weekdays.find(w=>w.value===c.weekDay)?.label;
+  times.push('每'+day+' '+timeLabel(c.weeklyHour??c.hour)+' 整理');
+ }
+ return times.join(' · ')||'仅手动学习';
+});
 const summary=computed(()=>{
  const c=current.value;
  if(!c?.ready||c.running)return unavailable.value;
  return [c.messages&&c.messages+' 条消息记录',c.outcomes&&c.outcomes+' 个任务结果'].filter(Boolean).join('、')+'待总结';
 });
 const mismatch=computed(()=>current.value?.enabled&&current.value.modelFingerprint!==model.value?.fingerprint);
-const disabledCycle=computed(()=>!enabled.value||!scheduled.value);
 watch([()=>client.snapshot?.connection.accountAlias,()=>client.snapshot?.connection.sessionId,()=>model.value?.fingerprint],()=>{
  open.value=false;
 });
@@ -52,20 +61,19 @@ async function learnNow(confirmation?:string){
  const fingerprint=model.value?.fingerprint;
  if(unavailable.value||!fingerprint||client.busy)return;
  if(confirmation!==current.value?.confirmation)return;
- if(await client.call('agent.learnNow',{modelFingerprint:fingerprint,...(confirmation?{confirmation}:{})})){
-  client.notify('已安排本次学习。');
- }
+ await client.call('agent.learnNow',{modelFingerprint:fingerprint,...(confirmation?{confirmation}:{})});
 }
 function edit(){
  const cfg=current.value;if(!cfg)return;
- hour.value=cfg.hour;weekDay.value=cfg.weekDay;
- enabled.value=cfg.enabled;scheduled.value=cfg.scheduled!==false;client.error=null;open.value=true;
+ hour.value=cfg.hour;weekDay.value=cfg.weekDay;weeklyHour.value=cfg.weeklyHour??cfg.hour;
+ enabled.value=cfg.enabled;scheduled.value=cfg.scheduled!==false;weekly.value=cfg.weekly??scheduled.value;
+ client.error=null;open.value=true;
 }
 async function save(){
  const cfg=current.value,version=formVersion;
  if(!cfg||client.busy||enabled.value&&(!client.canRunAgent||!model.value?.fingerprint))return;
  const result=await client.saveLearning({
-  enabled:enabled.value,scheduled:scheduled.value,hour:hour.value,weekDay:weekDay.value,
+  enabled:enabled.value,scheduled:scheduled.value,hour:hour.value,weekly:weekly.value,weekDay:weekDay.value,weeklyHour:weeklyHour.value,
   modelFingerprint:enabled.value?model.value!.fingerprint:null,
  },()=>version===formVersion);
  if(result)open.value=false;
@@ -85,7 +93,7 @@ async function save(){
           <template v-if="!unavailable && current.manualCount">
             <span :title="batchChats.join('、')">本次学习 {{current.manualCount}} 条{{batchName?' · '+batchName:''}}</span><i/>
           </template>
-          {{current.scheduled===false?'仅手动学习':'每天 '+timeLabel(current.hour)+' 总结 · 每'+weekLabel+'整理'}}
+          {{scheduleLabel}}
         </p>
         <p v-else>可在配置中开启</p>
       </div>
@@ -95,7 +103,9 @@ async function save(){
         <Icon name="wand"/>{{current.running?'学习中…':'立即学习'}}
       </button>
     </section>
-    <p v-if="current.error&&!current.running&&current.enabled" class="vs-field-help" role="alert">{{current.error}}</p>
+    <div v-if="current.error&&!current.running&&current.enabled" class="study-error" role="alert">
+      <Icon name="info"/><strong>学习未完成</strong><span>{{current.error}}</span>
+    </div>
   </template>
   <Modal :open="open" surface title="学习配置" @update:open="open=$event">
     <div class="dialog-config">
@@ -110,12 +120,21 @@ async function save(){
           <Toggle v-model="enabled" label="回复学习" :disabled="!enabled&&!client.canRunAgent"/>
         </div>
         <div class="switchrow">
-          <div><h3>定期总结</h3><p>随自主代理运行，手动学习不受影响。</p></div>
+          <div><h3>定期总结</h3><p>每天用学习模型总结新样本。关闭后仍可手动学习。</p></div>
           <Toggle label="定期总结" :model-value="scheduled&&enabled" :disabled="!enabled" @update:model-value="scheduled=$event"/>
         </div>
-        <div class="cfgrows">
-          <div class="setting"><Icon name="clock"/><label for="daily">每日总结</label><ChoiceMenu id="daily" v-model="hour" label="每日总结" :options="hours" :disabled="disabledCycle"/></div>
-          <div class="setting"><Icon name="calendar"/><label for="weekly">每周整理</label><ChoiceMenu id="weekly" v-model="weekDay" label="每周整理" :options="weekdays" :disabled="disabledCycle"/></div>
+        <div v-if="enabled&&scheduled" class="setting">
+          <Icon name="clock"/><label for="daily">每日总结</label>
+          <ChoiceMenu id="daily" v-model="hour" label="每日总结" :options="hours"/>
+        </div>
+        <div class="switchrow weekly-row">
+          <div><h3>定期整理</h3><p>每周在本机合并重复的待确认建议，停用过期建议。</p></div>
+          <Toggle label="定期整理" :model-value="weekly&&enabled" :disabled="!enabled" @update:model-value="weekly=$event"/>
+        </div>
+        <div v-if="enabled&&weekly" class="setting">
+          <Icon name="calendar"/><label for="weekly">每周整理</label>
+          <ChoiceMenu id="weekly" v-model="weekDay" label="每周整理" :options="weekdays"/>
+          <ChoiceMenu id="weekly-hour" v-model="weeklyHour" label="整理时间" :options="hours"/>
         </div>
         <p v-if="enabled&&mismatch" class="vs-inline-notice">学习模型已变更，仅总结确认后的新样本。</p>
         <p v-if="!enabled&&current?.enabled" class="vs-inline-notice">关闭后停止积累，清除待总结样本，保留已有记忆。</p>

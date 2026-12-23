@@ -378,7 +378,7 @@ impl Service {
             self.agent.next = Some(self.now() + 1000)
         } else {
             let c = self.learning_config(&account)?;
-            if yes(&c["enabled"]) && yes(&c["scheduled"]) {
+            if yes(&c["enabled"]) && (yes(&c["scheduled"]) || yes(&c["weekly"])) {
                 self.agent.next = Some(self.now() + 60000)
             }
         }

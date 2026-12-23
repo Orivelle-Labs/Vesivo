@@ -71,6 +71,9 @@ fn fresh_snapshot_and_hashes_match_javascript_except_engine() {
         Some(json!("v24.18.0"))
     );
     expected["runtime"]["engine"] = json!("rust");
+    // The archived client shared the daily switch and hour with weekly maintenance.
+    expected["agent"]["learning"]["weekly"] = json!(true);
+    expected["agent"]["learning"]["weeklyHour"] = json!(22);
     assert_eq!(service.snapshot().unwrap(), expected);
     for _ in 0..3 {
         service.tick().unwrap();

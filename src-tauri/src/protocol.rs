@@ -449,23 +449,19 @@ fn validate_agent(method: &str, p: &Value) -> NativeResult<()> {
             )?;
         }
         "agent.learning" => {
-            if let Some(scheduled) = p.get("scheduled") {
-                fields(
-                    p,
-                    &[
-                        "enabled",
-                        "scheduled",
-                        "hour",
-                        "weekDay",
-                        "modelFingerprint",
-                    ],
-                )?;
-                ensure(scheduled.is_boolean())?;
-            } else {
-                fields(p, &["enabled", "hour", "weekDay", "modelFingerprint"])?;
-            }
+            let mut keys = vec!["enabled", "hour", "weekDay", "modelFingerprint"];
+            keys.extend(
+                ["scheduled", "weekly", "weeklyHour"]
+                    .into_iter()
+                    .filter(|k| p.get(*k).is_some()),
+            );
+            fields(p, &keys)?;
             ensure(
                 p["enabled"].is_boolean()
+                    && p.get("scheduled").is_none_or(Value::is_boolean)
+                    && p.get("weekly").is_none_or(Value::is_boolean)
+                    && p.get("weeklyHour")
+                        .is_none_or(|x| x.as_u64().is_some_and(|n| n < 24))
                     && p["hour"].as_u64().is_some_and(|n| n < 24)
                     && p["weekDay"].as_u64().is_some_and(|n| n < 7)
                     && if p["enabled"] == true {
@@ -1461,6 +1457,11 @@ mod tests {
         ));
         assert!(!valid("agent.learnNow", json!({})));
         assert!(valid("agent.learning", options.clone()));
+        let mut weekly = options.clone();
+        weekly["scheduled"] = json!(false);
+        weekly["weekly"] = json!(true);
+        weekly["weeklyHour"] = json!(8);
+        assert!(valid("agent.learning", weekly));
         for category in ["knowledge", "experience", "habit", "style"] {
             assert!(valid(
                 "memory.save",
@@ -1519,6 +1520,8 @@ mod tests {
         for (key, value) in [
             ("hour", json!(24)),
             ("weekDay", json!(-1)),
+            ("weekly", json!(0)),
+            ("weeklyHour", json!(24)),
             ("monthDay", json!(1)),
             ("limit", json!(5)),
             ("secret", json!(true)),

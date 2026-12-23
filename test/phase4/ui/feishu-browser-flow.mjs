@@ -96,6 +96,7 @@ const fixtureModel = { protocol: 'openai-responses', ready: true, keyConfigured:
 // Rust store tests cover persistence, account binding and pagination.
 let handledRevision;
 let reviewVersions;
+let weeklySettings;
 const closedTurns=new Map();
 const withMarker=t=>{
   // The sealed JS service predates renewedAtMs on owner-requested drafts.
@@ -106,7 +107,8 @@ const unread = new Map();
 let showRichMessages = false, restoredCard = false;
 const nativeView = snapshot => ({ ...snapshot, model: fixtureModel,
   data:{...snapshot.data,...reviewVersions,bodyCount:snapshot.data.bodyCount+Number(showRichMessages && restoredCard)},
-  agent:{...snapshot.agent,handledRevision,tasks:snapshot.agent.tasks.map(withMarker)},chats:snapshot.chats.map(c=>
+  agent:{...snapshot.agent,handledRevision,tasks:snapshot.agent.tasks.map(withMarker),
+    learning:{...snapshot.agent.learning,...weeklySettings}},chats:snapshot.chats.map(c=>
   c.activity?.kind==='message' ? {...c,activity:{...c.activity,unreadCount:unread.get(c.activity.id)??1}} : c) });
 const messages = [], sends = [], modelRequests = [];
 const draftDelay = deferred(), redraftDelay = deferred();
@@ -189,6 +191,7 @@ try {
     return route.fulfill({ path: join(dist, url.pathname === '/' ? 'index.html' : url.pathname) });
   });
   let conflictOnDiscovery = true, conflictOnLearning = true;
+  let conflictOnResume = false;
   const dismissals = [];
   const confirmations = [];
   let proposalReads = 0;
@@ -312,6 +315,20 @@ try {
       conflictOnLearning=false;
       service.bump(); // A read window completed while the consent dialog was open.
     }
+    if (conflictOnResume && request.method==='agent.takeover' && !request.params.takenOver) {
+      conflictOnResume=false;
+      service.bump(); // Simulate a poll finishing just before the click is admitted.
+    }
+    // Weekly scheduling was coupled to the daily setting in the sealed JS
+    // fixture. Check and project the two new fields. Rust tests run the jobs.
+    let pendingWeekly;
+    if(request.method==='agent.learning'){
+      const {weekly,weeklyHour,...params}=request.params;
+      assert.equal(typeof weekly,'boolean');
+      assert.ok(Number.isInteger(weeklyHour)&&weeklyHour>=0&&weeklyHour<24);
+      pendingWeekly={weekly,weeklyHour};
+      request={...request,params};
+    }
     // The sealed JS fixture can confirm only the original chat. Assert
     // the exact native scope before handing that equivalent action to it.
     if (request.method==='memory.manage' && request.params.action==='confirm') {
@@ -336,6 +353,7 @@ try {
       if (dismissals.length===1) service.bump(); // Collection advanced, the suggestion did not.
     }
     const reply = await service.handle(request);
+    if(reply.ok && pendingWeekly)weeklySettings=pendingWeekly;
     if (request.method==='memory.list' && request.params.section==='proposals' && reply.ok) {
       proposalReads++;
       if (reviewVersions) reply.data.version=reviewVersions.proposalVersion;
@@ -870,7 +888,11 @@ try {
   await dialog.getByRole('button',{name:'保存',exact:true}).click();await dialog.waitFor({state:'hidden'});
   assert.equal(service.snapshot().agent.learning.enabled,false);
   await nav('会话');await click('待处理');await chat('林悦').click();
+  const previousHandoffs=commands.filter(m=>m==='agent.takeover').length;
+  conflictOnResume=true;
   await click('恢复代理回复');await until(()=>!service.snapshot().agent.policies.find(p=>p.chatId==='oc_fixture').takenOver);
+  assert.equal(commands.filter(m=>m==='agent.takeover').length,previousHandoffs+2);
+  assert.equal(await page.getByText('状态已变化，请核对后重试。').count(),0);
   assert.equal(modelRequests.length,5);assert.equal(sends.length,1);
   await nav('设置');assert.equal(await page.getByRole('switch',{name:'启用自主代理'}).count(),0);
   assert.equal(await page.getByText('全局规则').count(),0);
@@ -1047,10 +1069,23 @@ try {
   conflictOnLearning=true;
   const learningSwitch=dialog.getByRole('switch',{name:'回复学习'});
   const schedule=dialog.getByRole('switch',{name:'定期总结'});
+  const weekly=dialog.getByRole('switch',{name:'定期整理'});
   const hour=dialog.getByRole('combobox',{name:'每日总结'});
-  assert.ok(!await learningSwitch.isChecked()&&await hour.isDisabled());
+  const weekday=dialog.getByRole('combobox',{name:'每周整理'});
+  const weeklyHour=dialog.getByRole('combobox',{name:'整理时间'});
+  assert.ok(!await learningSwitch.isChecked());
+  assert.equal(await dialog.getByRole('combobox').count(),0);
   await learningSwitch.click();assert.ok(await schedule.isChecked());
-  await schedule.click();assert.ok(await hour.isDisabled());
+  assert.ok(await weekly.isChecked());
+  await schedule.click();assert.equal(await hour.count(),0);
+  await pick(weekday,'周三');await pick(weeklyHour,'08:00');
+  await screenshot('weekly-only');
+  await weekly.click();assert.equal(await dialog.getByRole('combobox').count(),0);
+  await screenshot('manual-only');
+  await schedule.click();assert.ok(await hour.isEnabled());
+  assert.equal(await weeklyHour.count(),0);assert.equal(await weekday.count(),0);
+  await schedule.click();await weekly.click();
+  assert.equal(await weekday.innerText(),'周三');assert.equal(await weeklyHour.innerText(),'08:00');
   await schedule.click();await screenshot('config');
   assert.doesNotMatch(await dialog.innerText(),/每日学习上限|每月整理|每周合并/);
   assert.ok(await dialog.getByRole('combobox',{name:'每周整理'}).isEnabled());
@@ -1060,6 +1095,9 @@ try {
   await pick(hour,String(nextHour).padStart(2,'0')+':00');
   await click('同意并开启');await dialog.waitFor({state:'hidden'});
   assert.ok(service.snapshot().agent.learning.enabled);
+  assert.deepEqual(weeklySettings,{weekly:true,weeklyHour:8});
+  assert.equal(service.snapshot().agent.learning.weekDay,3);
+  await page.getByText(/每周三 08:00 整理/).waitFor();
   assert.equal(commands.filter(m=>m==='agent.learning').length,previousSaves+2,'a single click retries the interrupted save once');
   assert.ok(!('limit' in service.snapshot().agent.learning)&&!('monthDay' in service.snapshot().agent.learning));
   const stored=service.agent.journal.config(service.activeKey);
@@ -1085,6 +1123,16 @@ try {
   assert.ok(await button('立即学习').isEnabled());
   assert.doesNotMatch(await page.locator('.memory').innerText(),/处理已暂停，回复仅保存在本机/);
   await page.getByRole('heading',{name:'1 条消息记录待总结'}).waitFor();
+  const failedLearning=structuredClone(nativeView(service.snapshot()));
+  failedLearning.agent.learning.error='记忆建议引用的编号与本批样本不符。本批 1 条样本已保留，可重新学习。';
+  await page.evaluate(s=>globalThis.pushState(s),failedLearning);
+  const warning=page.locator('.study-error[role="alert"]');
+  await warning.getByText('学习未完成').waitFor();
+  assert.ok(await warning.evaluate(el=>getComputedStyle(el).backgroundColor!=='rgba(0, 0, 0, 0)'));
+  assert.ok(await button('立即学习').isEnabled());
+  await page.screenshot({path:join(work,'learning-error.png'),animations:'disabled'});
+  await page.evaluate(s=>globalThis.pushState(s),nativeView(service.snapshot()));
+  await warning.waitFor({state:'hidden'});
   assert.equal(await button('查看记录').count(),0);
   const samples=await service.handle({requestId:randomUUID(),method:'memory.list',params:{section:'samples',offset:0,limit:10}});
   assert.ok(samples.data.samples.some(s=>s.text==='可以，我明天把报告给你。'));
@@ -1125,6 +1173,18 @@ try {
   await nav('概览');await agent.click();await until(()=>service.snapshot().agent.enabled);
   clock+=3600000;await cycle();assert.equal(modelRequests.length,7);
   await nav('概览');await page.locator('.vo .note').filter({hasText:'先给判断，再给时间。'}).waitFor();
+  const nextLearning=page.locator('.vo .study .next');
+  assert.match(await nextLearning.innerText(),/下次学习/);
+  await nextLearning.hover();
+  await page.waitForFunction(()=>{
+    const link=document.querySelector('.vo .study .next');
+    return link && link.matches(':hover') && getComputedStyle(link).backgroundColor!=='rgba(0, 0, 0, 0)';
+  });
+  assert.ok(await nextLearning.evaluate(el=>{
+    const box=el.getBoundingClientRect(),row=el.parentElement.getBoundingClientRect();
+    return box.width<row.width && box.top>row.top && box.bottom<row.bottom && parseFloat(getComputedStyle(el).borderRadius)>0;
+  }));
+  await page.screenshot({path:join(work,'next-learning-hover.png'),animations:'disabled'});
   await page.locator('.vo .jobinfo').filter({hasText:'报告'}).click();
   await page.locator('.vs-task-choice').filter({hasText:'报告'}).click();
   await page.getByText('可以，我明天把报告给你。',{exact:true}).waitFor();

@@ -46,6 +46,26 @@ function sameLogin(before: ClientSnapshot['connection'] | undefined, after: Clie
     && before.sessionId === after.sessionId && before.identityState === after.identityState;
 }
 
+// Unread counters and poll usage can advance between rendering and clicking.
+// A new message, policy, grant, pending plan or delivery mode needs a fresh decision.
+function resumeReplyContext(s: ClientSnapshot, chatId: string) {
+  const chat = s.chats.find(c => c.chatId === chatId);
+  const policy = s.agent.policies.find(p => p.chatId === chatId);
+  const grant = s.readGrants?.find(g => g.grantId === policy?.readGrantId);
+  if (!chat?.selected || !chat.selectable || chat.paused || chat.decision !== 'allowed'
+      || !policy?.takenOver || !policy.enabled || policy.revoked || policy.readBlocked
+      || grant?.decision !== 'allowed' || !grant.chatIds.includes(chatId) || !external.canRunAgent(s)) return null;
+  const { activity, ...target } = chat;
+  const { usage: _usage, chatIds, ...scope } = grant;
+  const { usage: _calls, ...settings } = policy;
+  const tasks = [...s.agent.tasks, ...(s.agent.extraDecisions ?? [])].filter(t => t.chatId === chatId)
+    .map(t => [t.taskId, t.status, t.pauseSource, t.informationVersion, t.updatedAtMs]);
+  return JSON.stringify([target, activity?.id, activity?.messageId, activity?.atMs, settings, scope, [...chatIds].sort(), tasks,
+    s.agent.approvals.filter(a => a.chatId === chatId).map(a => [a.approvalId, a.status, a.digest]),
+    s.connection.scopeGranted, s.connection.sendAvailable, s.model?.fingerprint, s.agent.enabled, s.agent.replySettings,
+    s.runtime.paused, s.runtime.sleeping]);
+}
+
 export const useClientStore = defineStore('client', () => {
   const snapshot = shallowRef<ClientSnapshot | null>(null);
   const transitionRequired = ref(false);
@@ -244,6 +264,7 @@ export const useClientStore = defineStore('client', () => {
     onRevisionConflict?: () => void;
     canRetryDismiss?: () => Promise<boolean>;
     canRetryConfirm?: () => boolean;
+    retriedResume?: boolean;
   } = {}): Promise<unknown | undefined> {
     if (!nativeAvailable.value) {
       error.value = '请在 Vesivo 客户端中操作。';
@@ -323,6 +344,32 @@ export const useClientStore = defineStore('client', () => {
         if (conflict) {
           if (refreshed) options.onRevisionConflict?.();
           if (method === 'chats.markRead') return undefined;
+          // The revision rejection precedes request registration. Never replay
+          // an ambiguous result, an approval, or a second failed attempt.
+          if (method === 'agent.takeover' && 'takenOver' in params && params.takenOver === false
+              && before && page === feedbackPage
+              && reply.error.message === '状态已变化，请刷新后再确认。'
+              && reply.revision > before.revision && isSnapshot(refreshed) && refreshed.revision >= reply.revision
+              && snapshot.value && snapshot.value.revision >= refreshed.revision
+              && sameLogin(connection, refreshed.connection) && sameLogin(connection, snapshot.value.connection)) {
+            const latest = snapshot.value;
+            const context = resumeReplyContext(before, params.chatId);
+            const policy = latest.agent.policies.find(p => p.chatId === params.chatId);
+            if (context && policy?.takenOver === false && policy.policyId === before.agent.policies.find(p => p.chatId === params.chatId)?.policyId) {
+              return latest;
+            }
+            const unchanged = context && context === resumeReplyContext(latest, params.chatId);
+            if (unchanged && !options.retriedResume) {
+              return await call(method, params, { ...options, retriedResume: true });
+            }
+            const previous = before.chats.find(c => c.chatId === params.chatId)?.activity;
+            const current = latest.chats.find(c => c.chatId === params.chatId)?.activity;
+            const newMessage = current?.kind === 'message' && (current.id !== previous?.id || current.messageId !== previous?.messageId);
+            reportError(newMessage ? '会话有新消息，请查看后再恢复代理回复。'
+              : unchanged ? '会话仍在更新，请稍后再恢复代理回复。'
+              : '会话或权限已变化，请核对后再恢复代理回复。');
+            return undefined;
+          }
           // Only this rejection occurs before the worker claims the request.
           // Keep the review pending through at most one verified retry.
           if (method === 'memory.manage' && 'action' in params && before && page === feedbackPage
@@ -377,7 +424,7 @@ export const useClientStore = defineStore('client', () => {
       if (!s?.connection.accountAlias || !s.connection.sessionId || !cfg) return null;
       return JSON.stringify([s.connection.accountAlias, s.connection.sessionId, s.connection.identityState,
         s.model?.fingerprint, s.model?.ready, cfg.generation, cfg.enabled, cfg.scheduled, cfg.modelFingerprint,
-        cfg.hour, cfg.weekDay, s.agent.enabled, s.runtime.paused, s.runtime.sleeping]);
+        cfg.hour, cfg.weekly, cfg.weekDay, cfg.weeklyHour, s.agent.enabled, s.runtime.paused, s.runtime.sleeping]);
     };
     const before = binding();
     let conflict = false;
