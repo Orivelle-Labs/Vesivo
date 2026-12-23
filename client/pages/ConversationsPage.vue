@@ -123,6 +123,7 @@ const subtitle = computed(() => {
   if (taken.value) return '由你回复';
   if (!client.inReplyScope(chat.value.chatType) || !policy.value?.enabled || !policy.value.actions.includes('reply')) return '仅收集';
   if ((policy.value.autoUntil ?? 0) > client.now) return '新来信先起草，发送前由你确认';
+  if (group.value && client.snapshot?.agent.broadcastNeedsDecision) return '@我时自动回复，@所有人由你决定';
   if (client.replies.delivery === 'auto') return group.value ? '@我或 @所有人时自动回复' : '自动发送';
   return group.value ? '@我或 @所有人时起草' : '发送前逐条确认';
 });

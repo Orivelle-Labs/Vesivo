@@ -133,10 +133,15 @@ fn latest(t: &V) -> &V {
 fn mentioned(m: &V, owner: &V) -> bool {
     inbox::mentions_owner(m, s(owner))
 }
-// The reserved text marker alone can open a review. An automatic reply
-// requires independent evidence of a direct or a group-wide mention.
-fn confirmed_mention(m: &V, owner: &V) -> bool {
-    mentioned(m, owner) && (!yes(&m["unverifiedAll"]) || has(&m["mentionOpenIds"], owner))
+// Before 1.2.5 a group auto rule covered direct mentions only. Preserve that
+// boundary across restart and scope edits until group auto is newly enabled.
+fn broadcast_needs_decision(rule: &V) -> bool {
+    rule["delivery"] == "auto" && rule["scope"] != "direct" && !yes(&rule["broadcastAuto"])
+}
+fn confirmed_mention(m: &V, owner: &V, rule: &V) -> bool {
+    mentioned(m, owner)
+        && (has(&m["mentionOpenIds"], owner)
+            || yes(&rule["broadcastAuto"]) && !yes(&m["unverifiedAll"]))
 }
 fn reply_turn(t: &V) -> String {
     if t["trigger"] == "due" {

@@ -9,6 +9,7 @@ import Modal from './Modal.vue';
 const client = useClientStore();
 const mode = client.conversationPanel?.kind;
 const settings = reactive<ReplySettings>({ ...client.replies });
+const askOnBroadcast = computed(() => settings.scope!=='direct' && settings.delivery==='auto' && client.snapshot?.agent.broadcastNeedsDecision);
 const grant = client.globalRead;
 const model = client.snapshot?.model;
 const bind = mode === 'drafts';
@@ -51,8 +52,9 @@ async function start() {
       <div class="vo-preference"><label for="reply-delivery">发送方式</label>
         <ChoiceMenu id="reply-delivery" v-model="settings.delivery" label="发送方式" icon="send" :options="[{value:'review',label:'逐条确认'},{value:'auto',label:'自动发送'}]"/>
       </div>
-      <p v-if="settings.scope!=='direct'" class="vs-field-help">群内 @我 包括 @所有人。仅提到昵称不会触发回复。</p>
-      <p v-if="settings.delivery==='auto'" class="vs-field-help">自动回复范围内的新消息，包括图片。已有草稿仍需确认。</p>
+      <p v-if="askOnBroadcast" class="vs-field-help">群里直接 @你时自动回复。@所有人的消息会留在「待处理」，由你决定是否交给青雀。</p>
+      <p v-else-if="settings.scope!=='direct'" class="vs-field-help">群内 @我 包括 @所有人。仅提到昵称不会触发回复。</p>
+      <p v-if="settings.delivery==='auto' && !askOnBroadcast" class="vs-field-help">自动回复范围内的新消息，包括图片。已有草稿仍需确认。</p>
       <p v-if="client.error" class="vs-inline-notice" role="alert">{{ client.error }}</p>
       <div class="vs-form-actions">
         <button class="vs-button" type="button" @click="close">取消</button>

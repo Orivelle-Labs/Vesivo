@@ -537,6 +537,124 @@ fn mentions_all_count_once_respect_scope_and_survive_review() {
 }
 
 #[test]
+fn upgrade_keeps_old_auto_rules_from_sending_broadcast_replies_without_consent() {
+    let (dir, h, v) = setup();
+    let account = v.active_key().unwrap();
+    v.aset(
+        &format!("replySettings:{account}"),
+        &json!({"scope":"both","delivery":"auto","id":v.id(),"afterMs":v.now()}),
+    )
+    .unwrap();
+    drop(v);
+    let mut v = restore(&dir, &h);
+    assert_eq!(v.agent_snapshot().unwrap()["broadcastNeedsDecision"], true);
+    h.feed(&mut v, broadcast("om_old_all"));
+    let original = first(&v);
+    assert_eq!(original["ownerReview"], "broadcast");
+    h.feed(&mut v, broadcast("om_more"));
+    let merged_turn = first(&v);
+    assert_eq!(original["taskId"], merged_turn["taskId"]);
+    assert_eq!(
+        merged_turn["source"]["messageIds"],
+        json!(["om_old_all", "om_more"])
+    );
+    assert_eq!(merged_turn["status"], "waiting_owner");
+    assert!(merged_turn["autoRuleId"].is_null());
+    assert_eq!(
+        request(&mut v, "tasks.inbox", action(&original, "redraft", ""))["ok"],
+        false
+    );
+    drop(v);
+    let mut v = restore(&dir, &h);
+    v.agent_tick().unwrap();
+    assert_eq!((h.count(), h.writes()), (0, 0));
+    call(&mut v, "tasks.inbox", action(&merged_turn, "dismiss", ""));
+    assert_eq!(
+        v.agent_task(s(&original["taskId"])).unwrap()["status"],
+        "cancelled"
+    );
+    assert_eq!((h.count(), h.writes()), (0, 0));
+
+    // Changing between two group scopes does not opt into wider auto delivery.
+    call(
+        &mut v,
+        "agent.replies",
+        json!({"scope":"mentioned","delivery":"auto"}),
+    );
+    h.feed(&mut v, broadcast("om_handoff"));
+    let pending = first(&v);
+    assert_eq!(pending["ownerReview"], "broadcast");
+    assert_eq!((h.count(), h.writes()), (0, 0));
+    h.push(answer("我核对一下。"));
+    call(&mut v, "tasks.inbox", action(&pending, "redraft", ""));
+    v.agent_tick().unwrap();
+    let a = approval(&v);
+    assert_eq!(a["arguments"]["parentMessageId"], "om_handoff");
+    assert_eq!((h.count(), h.writes()), (1, 0));
+    approve(&mut v, &a["approvalId"]);
+    assert_eq!(h.writes(), 1);
+    h.feed(&mut v, broadcast("om_next"));
+    assert_eq!(first(&v)["ownerReview"], "broadcast");
+    assert_eq!((h.count(), h.writes()), (1, 1));
+    h.push(answer("收到。"));
+    h.feed(
+        &mut v,
+        merged(
+            incoming(GROUP, "om_direct", "请你确认"),
+            &json!({"mentionOpenIds":[OWNER]}),
+        ),
+    );
+    assert_eq!((h.count(), h.writes()), (2, 2));
+    assert_eq!(
+        v.agent_task(s(&original["taskId"])).unwrap()["status"],
+        "cancelled"
+    );
+}
+
+#[test]
+fn broadcast_choice_holds_supplementary_images_and_never_reuses_an_automatic_rule() {
+    let (_dir, h, mut v) = setup();
+    let account = v.active_key().unwrap();
+    let rule = json!({"scope":"mentioned","delivery":"auto","id":v.id(),"afterMs":v.now()});
+    v.aset(&format!("replySettings:{account}"), &rule).unwrap();
+    h.feed(&mut v, broadcast("om_broadcast"));
+    let before = first(&v);
+    h.feed(
+        &mut v,
+        json!({"messageId":"om_details","chatId":GROUP,"msgType":"image",
+        "imageKeys":["img_details"],"sender":{"type":"user","id":PEER}}),
+    );
+    assert_eq!((h.count(), h.writes()), (0, 0));
+    assert!(h.image_reads.lock().unwrap().is_empty());
+    let pending = first(&v);
+    assert_eq!(pending["ownerReview"], "broadcast");
+    assert_eq!(pending["taskId"], before["taskId"]);
+    assert_eq!(pending["imageFollowUps"], json!(["om_details"]));
+    h.push(answer("我看下图片。"));
+    call(&mut v, "tasks.inbox", action(&pending, "redraft", ""));
+    v.agent_tick().unwrap();
+    assert_eq!(h.image_reads.lock().unwrap().len(), 1);
+    let draft = approval(&v);
+    assert_eq!(draft["arguments"]["parentMessageId"], "om_broadcast");
+    assert_eq!((h.count(), h.writes()), (1, 0));
+    // A stale in-flight plan must still require review at the last send check.
+    let mut t = v.agent_task(s(&draft["taskId"])).unwrap();
+    t["status"] = json!("running");
+    t["autoRuleId"] = rule["id"].clone();
+    remove(&mut t, &["renewedAtMs", "reviewFollowUp"]);
+    v.save_task(&t).unwrap();
+    let permission = v
+        .authorize_tool(
+            &t,
+            "messages_reply",
+            &draft["arguments"],
+            &v.policy(&account, GROUP).unwrap(),
+        )
+        .unwrap();
+    assert!(permission["needsApproval"].is_string() && permission["automatic"].is_null());
+}
+
+#[test]
 fn rich_broadcast_follows_delivery_but_a_bare_placeholder_requires_review() {
     let (_dir, h, mut v) = setup();
     call(
