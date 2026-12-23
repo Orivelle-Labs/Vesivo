@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import ChoiceMenu from '../components/ChoiceMenu.vue';
-import { computed, ref, watch } from 'vue';
+import { computed, ref, shallowRef, watch } from 'vue';
 import LearningPanel from '../components/LearningPanel.vue';
 import MemoryReview from '../components/MemoryReview.vue';
 import MemoryDetail from '../components/MemoryDetail.vue';
@@ -14,9 +14,9 @@ import { localDateInput, withinTextLimit } from '../agent';
 import { useLocalPage } from '../composables/useLocalPage';
 const client = useClientStore();
 const query = ref(''), editorOpen = ref(false), editingId = ref(''), text = ref(''), chatId = ref(''), editCategory = ref<MemoryCategory>('knowledge');
-const expires = ref(''), scope = ref(chatScope('')), deleteId = ref(''), detailId = ref('');
+const expires = ref(''), scope = ref(chatScope('')), detailId = ref('');
 const sourceChats = computed(() => availableMemoryChats(client.selectedChats, client.now));
-const { items, loaded, loading } = useLocalPage<AgentMemory>('memory.list','memories','memoryCount',100);
+const { items, loaded, loading, latestItems } = useLocalPage<AgentMemory>('memory.list','memories','memoryCount',100);
 const { items: proposals, loaded: reviewsLoaded, loading: reviewsLoading, latestItems: latestProposals } = useLocalPage<AgentMemory>('memory.list','memories','proposalCount',100,'proposals');
 const expanded = ref<MemoryCategory>(), reviewing = ref<MemoryCategory>();
 const chatNames = computed(()=>new Map(client.snapshot?.chats.map(c=>[c.chatId,c.name])));
@@ -35,7 +35,17 @@ function expand(kind:MemoryCategory) {
   if(reviewing.value!==kind) reviewing.value=undefined;
 }
 const detail = computed(() => items.value.find(m=>m.memoryId===detailId.value));
-const deleting = computed(() => items.value.find(m=>m.memoryId===deleteId.value));
+const deleting = shallowRef<AgentMemory>();
+const deleteError = ref('');
+const removing = computed(() => client.isPending('memory.delete'));
+const currentRecord = computed(() => deleting.value && items.value.find(m=>m.memoryId===deleting.value?.memoryId));
+const deleteChanged = computed(() => !!deleting.value && loaded.value && !loading.value
+  && !sameRecord(currentRecord.value, deleting.value));
+function sameRecord(current: AgentMemory | undefined, shown: AgentMemory) {
+  return !!current && JSON.stringify(current) === JSON.stringify(shown);
+}
+watch([() => client.snapshot?.connection.sessionId, () => client.snapshot?.connection.identityState],
+  () => { deleting.value = undefined; });
 const shortDate = new Intl.DateTimeFormat('zh-CN',{month:'long',day:'numeric'}).format;
 function status(m: AgentMemory) {
   if (m.disabled) return '已禁用';
@@ -58,7 +68,8 @@ function changeChat(id: string) {
 }
 function clearEditor() {
   editorOpen.value = false;
-  editingId.value = text.value = chatId.value = expires.value = deleteId.value = '';
+  editingId.value = text.value = chatId.value = expires.value = '';
+  deleting.value = undefined;
   scope.value = chatScope('');
 }
 watch(() => client.snapshot?.connection.accountAlias, ()=>{
@@ -73,10 +84,29 @@ async function save() {
   const result = await client.call('memory.save', { ...(editingId.value ? { memoryId: editingId.value } : {}), chatId: chatId.value, text: text.value.trim(), category: editCategory.value, expiresAtMs, ...scopeParams(scope.value) });
   if (result) { clearEditor(); client.notify('记忆已保存。'); await client.refresh(); }
 }
+function confirmRemoval() {
+  if (!detail.value || client.busy) return;
+  // Keep the exact record shown for confirmation. A later edit may reuse
+  // the same ID, timestamp and text while changing its scope or sources.
+  deleting.value = detail.value;
+  detailId.value = '';
+  deleteError.value = '';
+}
 async function remove() {
-  if (!deleteId.value) return;
-  const result = await client.call('memory.delete', { memoryId: deleteId.value });
-  if (result) { deleteId.value = ''; client.notify('记忆已删除。'); await client.refresh(); }
+  const shown = deleting.value;
+  if (!shown || client.busy || !loaded.value || loading.value || deleteChanged.value) return;
+  deleteError.value = '';
+  const canRetryDelete = async () => {
+    const rows = await latestItems();
+    return deleting.value === shown && sameRecord(rows?.find(m=>m.memoryId===shown.memoryId), shown);
+  };
+  const result = await client.call('memory.delete', { memoryId: shown.memoryId }, {
+    canRetryDelete, onDeleteError: message => { if (deleting.value===shown) deleteError.value = message; }
+  });
+  if (result && deleting.value===shown) {
+    deleting.value = undefined;
+    client.notify('记忆已删除。');
+  }
 }
 </script>
 <template>
@@ -113,7 +143,7 @@ async function remove() {
     </div>
   </div>
   <MemoryDetail v-if="detail" :key="detail.memoryId" :memory="detail" @close="detailId=''" @edit="edit(detail)"
-    @remove="deleteId=detailId;detailId=''"/>
+    @remove="confirmRemoval"/>
   <Modal :open="editorOpen" :title="editingId ? '编辑记忆' : '添加记忆'" @update:open="value => { if (!value) clearEditor() }">
     <form @submit.prevent="save">
       <div v-if="!editingId" class="vs-field">
@@ -145,5 +175,16 @@ async function remove() {
       </div>
     </form>
   </Modal>
-  <Modal :open="!!deleteId" title="删除这条记忆" description="删除本机正文和索引，仅保留防止恢复的记录。已发送的内容不会撤回。" @update:open="value => { if (!value) deleteId = '' }"><p class="vs-preserve-text">{{ deleting?.text }}</p><div class="vs-form-actions"><button class="vs-button vs-danger" type="button" :disabled="client.busy || !deleting" @click="remove">删除记忆</button><button class="vs-button" type="button" @click="deleteId = ''">取消</button></div></Modal>
+  <Modal :open="!!deleting" title="删除这条记忆" description="删除本机正文和索引，仅保留防止恢复的记录。已发送的内容不会撤回。"
+    @update:open="value => { if (!value && !removing) deleting = undefined }">
+    <p v-if="!deleteChanged" class="vs-preserve-text">{{ deleting?.text }}</p>
+    <p v-if="!removing && deleteChanged" class="vs-inline-notice" role="alert">{{ currentRecord ? '这条记忆已更新，请重新查看后再删除。' : '这条记忆已不在列表中。' }}</p>
+    <p v-else-if="!removing && deleteError" class="vs-inline-notice" role="alert">{{ deleteError }}</p>
+    <p v-else-if="!removing && !loaded && !loading" class="vs-inline-notice" role="alert">未能核对记忆，请刷新后再试。</p>
+    <div class="vs-form-actions">
+      <button v-if="!deleteChanged || removing" class="vs-button vs-danger" type="button" :disabled="client.busy || !loaded || loading" @click="remove">{{ removing ? '正在删除…' : '删除记忆' }}</button>
+      <button v-else-if="currentRecord" class="vs-button vs-primary" type="button" @click="detailId=currentRecord.memoryId; deleting=undefined">查看最新记忆</button>
+      <button class="vs-button" type="button" :disabled="removing" @click="deleting=undefined">取消</button>
+    </div>
+  </Modal>
 </template>

@@ -113,6 +113,7 @@ const nativeView = snapshot => ({ ...snapshot, model: fixtureModel,
   c.activity?.kind==='message' ? {...c,activity:{...c.activity,unreadCount:unread.get(c.activity.id)??1}} : c) });
 const messages = [], sends = [], modelRequests = [];
 const draftDelay = deferred(), redraftDelay = deferred();
+const deleteDelay = deferred();
 let clock = Date.now();
 const options = {
   now: () => clock,
@@ -197,6 +198,8 @@ try {
   let reauthorizations=0;
   const dismissals = [];
   const confirmations = [];
+  const deletions = [];
+  let rejectDeletion = false;
   let proposalReads = 0;
   const reviewTime = new Date(new Date().getFullYear(), 11, 21, 15, 42).getTime();
   const summaryTime = reviewTime + (6*60+18)*60000;
@@ -377,6 +380,15 @@ try {
       dismissals.push(request);
       if (dismissals.length===1) service.bump(); // Collection advanced, the suggestion did not.
     }
+    if (request.method==='memory.delete') {
+      deletions.push(request);
+      if (deletions.length===1) {
+        await deleteDelay.promise;
+        service.bump(); // Inbox collection completed before the worker accepted the delete.
+      }
+      if (rejectDeletion) return {...local(null),ok:false,error:{kind:'storage',message:'fixture'}};
+      if (request.expectedRevision===service.revision) reviewVersions.memoryVersion='removed-'+deletions.length;
+    }
     const reply = await service.handle(request);
     if (heldIncoming && request.method==='data.messages' && request.params.chatId==='oc_fixture' && reply.ok) {
       const latest=reply.data.messages[0];
@@ -391,6 +403,9 @@ try {
     if (request.method==='memory.list' && request.params.section==='proposals' && reply.ok) {
       proposalReads++;
       if (reviewVersions) reply.data.version=reviewVersions.proposalVersion;
+    }
+    if (request.method==='memory.list' && !request.params.section && reply.ok && reviewVersions) {
+      reply.data.version=reviewVersions.memoryVersion;
     }
     if (showRichMessages && request.method==='data.messages' && reply.ok && request.params.chatId==='oc_fixture') {
       const first = reply.data.messages[0];
@@ -1523,6 +1538,10 @@ try {
   // The frozen JS backend predates independent reply ownership. Supply the
   // Rust snapshot shape here, and exercise the actual save in the core tests.
   const showOwnerReplies=async(timed=false)=>{
+    // Give the simulated policy change its own revision. A pending snapshot
+    // from the previous read must not overwrite it with the same revision.
+    await events;
+    service.bump();
     const view=structuredClone(nativeView(service.snapshot()));
     Object.assign(view.agent.policies.find(p=>p.chatId==='oc_group'),{takenOver:true,autoUntil:timed?clock+1800000:null});
     view.chats.find(c=>c.chatId==='oc_group').takenOver=true;
@@ -1835,6 +1854,68 @@ try {
   const saved=service.snapshot().agent.memories.find(m=>m.text==='仅在两个会话使用这条知识。');
   assert.deepEqual(saved.allowedChatIds,['oc_fixture','oc_group']);
   assert.equal(commands.filter(m=>m==='memory.save').length,1);
+  // The saved list is larger than the snapshot. A single confirmation must
+  // remove the intended row on the second page, even with concurrent reads.
+  reviewVersions={memoryVersion:'saved-before-delete',proposalVersion:'unchanged'};
+  service.changed();await events;
+  const countBefore=service.snapshot().data.memoryCount;
+  const storedMemory=id=>service.agent.storage.memories(service.activeKey).find(m=>m.memoryId===id);
+  const memoryDetail=page.getByRole('dialog',{name:'记忆详情',exact:true});
+  const removal=page.getByRole('dialog',{name:'删除这条记忆',exact:true});
+  const openRemoval=async text=>{
+    await knowledge.getByText(text,{exact:true}).click();
+    await memoryDetail.getByRole('button',{name:'删除',exact:true}).click();
+    await removal.getByText(text,{exact:true}).waitFor();
+  };
+  assert.ok(!service.snapshot().agent.memories.some(m=>m.memoryId==='m-0'));
+  await openRemoval('知识记录 0');
+  await click('删除记忆');
+  await button('正在删除…').waitFor();
+  assert.ok(await button('正在删除…').isDisabled());
+  assert.ok(await button('取消').isDisabled());
+  await page.keyboard.press('Escape');
+  assert.ok(await removal.isVisible());
+  assert.equal(deletions.length,1);
+  deleteDelay.resolve();
+  await removal.waitFor({state:'hidden'});
+  await page.getByText('记忆已删除。',{exact:true}).waitFor();
+  assert.deepEqual(deletions.map(r=>r.params.memoryId),['m-0','m-0']);
+  assert.equal(deletions[1].expectedRevision,deletions[0].expectedRevision+1);
+  assert.notEqual(deletions[0].requestId,deletions[1].requestId);
+  assert.equal(storedMemory('m-0'),undefined);
+  assert.equal(service.snapshot().data.memoryCount,countBefore-1);
+  await nav('概览');await nav('记忆');
+  await knowledge.getByText('知识记录 1',{exact:true}).waitFor({state:'attached'});
+  assert.equal(await knowledge.getByText('知识记录 0',{exact:true}).count(),0);
+  assert.equal(await knowledge.locator('header small').innerText(),'103');
+  // A real edit with unchanged ID and timestamp needs a fresh confirmation.
+  await openRemoval('知识记录 1');
+  const revised='更新后的知识记录';
+  service.agent.storage.saveMemory({...storedMemory('m-1'),text:revised});
+  reviewVersions.memoryVersion='edited';
+  service.bump();
+  await click('删除记忆');
+  await removal.getByRole('alert').filter({hasText:'这条记忆已更新'}).waitFor();
+  assert.equal(await button('删除记忆').count(),0);
+  assert.equal(deletions.length,3);
+  assert.equal(storedMemory('m-1').text,revised);
+  await click('查看最新记忆');
+  await memoryDetail.getByText(revised,{exact:true}).waitFor();
+  await memoryDetail.getByRole('button',{name:'删除',exact:true}).click();
+  rejectDeletion=true;
+  await click('删除记忆');
+  await removal.getByRole('alert').filter({hasText:'无法安全保存本机数据'}).waitFor();
+  assert.equal(deletions.length,4);
+  assert.equal(storedMemory('m-1').text,revised);
+  assert.equal(await page.locator('.vs-error-banner').count(),0);
+  await screenshot('memory-delete-error');
+  rejectDeletion=false;
+  await click('删除记忆');
+  await removal.waitFor({state:'hidden'});
+  assert.equal(deletions.length,5);
+  assert.equal(storedMemory('m-1'),undefined);
+  assert.equal(service.snapshot().data.memoryCount,countBefore-2);
+  assert.deepEqual(storedMemory(saved.memoryId).allowedChatIds,saved.allowedChatIds);
   assert.deepEqual(faults, []);
   console.log(JSON.stringify({ work, registrations, configured, pages, polls, commands, included: 3, simulatedSends: sends.length, simulatedModelCalls: modelRequests.length }));
 } catch (error) {
@@ -1842,7 +1923,7 @@ try {
   await page.screenshot({ path: join(work, 'failure.png') });
   throw error;
 } finally {
-  draftDelay.resolve();redraftDelay.resolve();
+  draftDelay.resolve();redraftDelay.resolve();deleteDelay.resolve();
   setup.resolve({ error: 'access_denied' }); login?.resolve('cancel'); identityCheck?.resolve();
   await service.shutdown(); await events; await browser.close();
 }
