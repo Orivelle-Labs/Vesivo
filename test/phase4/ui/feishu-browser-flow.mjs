@@ -1410,6 +1410,9 @@ try {
   const sample=service.agent.storage.memories(service.activeKey)[0];
   const examples=['测试还没结束时，先说明进度，约好几点给答复。等测试通过后，再承诺交付时间。',
     '遇到偶发的白屏问题，先收集机型、系统版本和操作录屏，尽量在相同环境下复现。'];
+  for (const category of ['experience','habit','style']) {
+    for (let i=0;i<3;i++) service.agent.storage.saveMemory({...sample,category,memoryId:category+'-'+i,text:'记忆样例 '+(i+1)});
+  }
   for(let i=0;i<103;i++){
     service.agent.storage.saveMemory({...sample,category:'knowledge',memoryId:'m-'+i,text:i===102?'测试非常长的条目'.repeat(55):'知识记录 '+i});
     service.agent.storage.saveProposal({...sample,pending:true,category:i===102?'habit':'experience',memoryId:'p-'+i,
@@ -1462,13 +1465,64 @@ try {
   assert.deepEqual(await dimensions(),geometry);
   await knowledge.locator('.saved-notes').evaluate(el=>{el.scrollTop=0});
   await page.screenshot({path:join(work,'grouped.png'),animations:'disabled'});
+  // Sample a real intermediate frame deterministically, even on a busy runner.
+  const toggleGroup=async(card,open,shot)=>{
+    const frame=await card.evaluate(async el=>{
+      const grid=el.parentElement;
+      const before=el.getBoundingClientRect().toJSON();
+      const toggle=el.querySelector('.expand');
+      toggle.focus();toggle.click();await Promise.resolve();
+      const effects=[...grid.children].flatMap(c=>c.getAnimations());
+      for (const effect of effects) {effect.pause();effect.currentTime=effect.effect.getComputedTiming().endTime/2;}
+      const mid=el.getBoundingClientRect().toJSON();
+      return {before,mid,inert:grid.querySelectorAll('[inert]').length,focused:document.activeElement===toggle};
+    });
+    assert.equal(frame.inert,open?3:0);
+    assert.ok(frame.focused);
+    if (shot) await page.screenshot({path:join(work,shot+'.png')});
+    const end=await card.evaluate(async el=>{
+      const grid=el.parentElement;
+      const effects=[...grid.children].flatMap(c=>c.getAnimations());
+      await Promise.all(effects.map(effect=>{effect.play();return effect.finished}));
+      const box=el.getBoundingClientRect(), area=grid.getBoundingClientRect();
+      return {width:box.width,height:box.height,fills:['left','right','top','bottom'].every(k=>Math.abs(box[k]-area[k])<1)};
+    });
+    for(const key of ['width','height']) {
+      const a=frame.before[key], b=frame.mid[key], c=end[key];
+      assert.ok(open ? a<b&&b<c : a>b&&b>c,JSON.stringify({key,a,b,c}));
+    }
+    assert.equal(end.fills,open);
+    assert.equal(await page.locator('.memory .group:visible').count(),open?1:4);
+  };
+  for(const label of ['知识','经验','习惯','交流风格']){
+    const card=memoryCard(label);
+    await toggleGroup(card,true,label==='交流风格'?'memory-opening':undefined);
+    if (label==='知识') await page.screenshot({path:join(work,'expanded.png')});
+    await toggleGroup(card,false,label==='知识'?'memory-closing':undefined);
+    assert.deepEqual(await dimensions(),geometry);
+  }
+  // Reverse while the card is still growing. Focus and layout must recover.
+  await knowledge.evaluate(async el=>{
+    const toggle=el.querySelector('.expand');
+    toggle.click();await Promise.resolve();
+    for(const a of el.getAnimations()) a.currentTime=80;
+    el.getBoundingClientRect();
+    toggle.click();await Promise.resolve();
+    await Promise.allSettled(el.parentElement.getAnimations({subtree:true}).map(a=>a.finished));
+  });
+  assert.deepEqual(await dimensions(),geometry);
+  assert.equal(await page.locator('.memory .group[inert]').count(),0);
+  await page.emulateMedia({reducedMotion:'reduce'});
   await knowledge.getByRole('button',{name:'展开'}).click();
   assert.equal(await page.locator('.memory .group:visible').count(),1);
-  await page.screenshot({path:join(work,'expanded.png')});
+  assert.equal(await knowledge.evaluate(el=>el.getAnimations().length),0);
   await click('收起');assert.deepEqual(await dimensions(),geometry);
+  await page.emulateMedia({reducedMotion:'no-preference'});
+  await page.setViewportSize({width:960,height:700});await page.emulateMedia({colorScheme:'dark'});
+  await toggleGroup(memoryCard('交流风格'),true);
+  await toggleGroup(memoryCard('交流风格'),false);
   await page.getByRole('searchbox',{name:'搜索记忆'}).fill('知识记录 0');
   assert.equal(await knowledge.locator('.memrow').count(),1);
-  await page.setViewportSize({width:960,height:700});await page.emulateMedia({colorScheme:'dark'});
   await badge('习惯').click();await proposals.getByText('建议 102').waitFor();
   await proposals.getByRole('button',{name:'查看对话',exact:true}).waitFor();
   assert.ok(!await excerpt.isVisible());
