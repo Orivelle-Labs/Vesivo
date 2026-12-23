@@ -361,6 +361,64 @@ test('collector refresh cannot block a learning save or silently override a chan
   }
 });
 
+test('one deletion confirmation survives an unrelated revision only before the worker claims it',async t=>{
+  const client=reviewFixture(t);
+  const initial=structuredClone(client.snapshot);
+  Object.assign(initial.data,{memoryVersion:'saved-1',memoryCount:1});
+  const row={memoryId:'owner-1',text:'保留来源',updatedAtMs:4,source:{messageIds:['om_1']}};
+  initial.agent.memories=[row];
+  let mode,attempts,next,checks;
+  mockIPC((_,{request})=>{
+    const result={requestId:request.requestId,revision:next.revision,ok:true};
+    if(request.method==='snapshot')return {...result,data:next};
+    assert.equal(request.method,'memory.delete');
+    assert.deepEqual(request.params,{memoryId:row.memoryId});
+    attempts.push(request);
+    if(attempts.length===2 && mode!=='again'){
+      const removed=structuredClone(next);
+      removed.revision++;
+      removed.data.memoryVersion='deleted';
+      removed.data.memoryCount=0;
+      removed.agent.memories=[];
+      return {...result,revision:removed.revision,data:removed};
+    }
+    if(attempts.length===2)next={...next,revision:3};
+    return {...result,ok:false,revision:next.revision,error:{
+      kind:mode==='unknown'?'unknown':'conflict',
+      message:mode==='started'?'这项操作仍在进行，请等待当前结果。':'状态已变化，请刷新后再确认。'}};
+  });
+  for(mode of ['read','again','session','identity','account','changed','closed','navigate','unknown','started','unguarded','old']){
+    attempts=[];checks=0;client.snapshot=initial;next=structuredClone(initial);
+    next.revision=mode==='old'?1:2;
+    next.data.bodyCount++;
+    if(mode==='session')next.connection.sessionId='new';
+    if(mode==='identity')next.connection.identityState='mismatch';
+    if(mode==='account')next.connection.accountAlias='other';
+    if(mode==='changed'){
+      next.data.memoryVersion='saved-2';
+      next.agent.memories[0].source.messageIds=['om_2'];
+    }
+    const canRetryDelete=async()=>{
+      checks++;
+      assert.ok(client.busy);
+      if(mode==='navigate')client.clearPageFeedback();
+      return mode!=='closed' && JSON.stringify(client.snapshot.agent.memories[0])===JSON.stringify(row);
+    };
+    const errors=[];
+    const ok=await client.call('memory.delete',{memoryId:row.memoryId},mode==='unguarded'?{}:{
+      canRetryDelete,onDeleteError:message=>errors.push(message),
+    });
+    assert.deepEqual(attempts.map(a=>a.expectedRevision),['read','again'].includes(mode)?[1,2]:[1],mode);
+    assert.equal(new Set(attempts.map(a=>a.requestId)).size,attempts.length);
+    assert.equal(checks,['read','again','changed','closed','navigate'].includes(mode)?1:0,mode);
+    assert.equal(errors.length,mode==='read'||mode==='unguarded'?0:1,mode);
+    if(mode!=='unguarded')assert.equal(client.error,null,mode);
+    assert.equal(!!ok,mode==='read',mode);
+    assert.equal(client.snapshot.data.memoryCount,mode==='read'?0:1,mode);
+    assert.equal(client.busy,false);
+  }
+});
+
 test('only a stale dismissal for the same login and proposal can retry once',async t=>{
   const previousWindow=globalThis.window;
   globalThis.window={crypto:globalThis.crypto};
