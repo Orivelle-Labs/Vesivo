@@ -397,9 +397,7 @@ impl Service {
             .into_iter()
             .rev()
             .find(|t| {
-                is_inbox(t)
-                    && !yes(&t["bodyDeleted"])
-                    && t["ownerNote"].is_null()
+                reply_only(t)
                     && (t["ownerReview"].is_null() || t["ownerReview"] == "skip")
                     && (t["status"] == "queued" || t["status"] == "waiting_owner")
                     && latest(t) == anchor
@@ -407,6 +405,13 @@ impl Service {
         else {
             return Ok(None);
         };
+        // A supplement to an open question or review may update its draft,
+        // but it cannot give the agent permission to send the reply.
+        if task["status"] == "waiting_owner" || draft_for_review(&task) || !p["autoUntil"].is_null()
+        {
+            remove(&mut task, &["autoRuleId"]);
+            task["reviewFollowUp"] = json!(true);
+        }
         if task["imageFollowUps"].is_null() {
             task["imageFollowUps"] = json!([]);
         }
