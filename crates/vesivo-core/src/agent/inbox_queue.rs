@@ -488,14 +488,14 @@ impl Service {
             hold_for_owner(
                 &mut t,
                 "owner_speaking",
-                "本人正在会话中，请核对这条新来信。",
+                "你在飞书发言后，青雀暂停了自动起草。",
                 self.now(),
             );
         } else if yes(&p["draftOnly"]) && self.now() - n(&m["createTimeMs"]) > 6 * HOUR {
             hold_for_owner(
                 &mut t,
                 "aged",
-                "来信已超过 6 小时，请核对后重新起草。",
+                "这条消息已超过 6 小时，请先查看原文。",
                 self.now(),
             );
         } else {
@@ -582,7 +582,7 @@ impl Service {
                 } else if focus {
                     "关注或原文已失效，请核对。"
                 } else if old {
-                    "来信已超过 6 小时，请核对后重新起草。"
+                    "这条消息已超过 6 小时，请先查看原文。"
                 } else {
                     "未明确 @ 我或 @ 所有人，请核对。"
                 },

@@ -38,7 +38,7 @@ const policyStatus = computed(() => {
   if (selectedChat.value?.paused || client.snapshot?.runtime.paused) return '活动已暂停';
   if (p.readBlocked || !activeGrants.value.some(g => g.grantId === p.readGrantId)) return '等待读取权限';
   if (!client.snapshot?.agent.enabled) return '代理未启用';
-  if (ownerReplies.value) return p.autoUntil ? '本人发言后暂缓起草' : '由你回复';
+  if (ownerReplies.value) return p.autoUntil ? '你在飞书发言后，自动起草已暂停' : '由你回复';
   return '策略已保存';
 });
 const category = ref<'p2p' | 'group' | 'excluded'>(selectedChat.value && !selectedChat.value.selected ? 'excluded' : selectedChat.value?.chatType ?? 'p2p');

@@ -115,7 +115,7 @@ export const useClientStore = defineStore('client', () => {
   const queue = computed(() => {
     const agent = snapshot.value?.agent;
     const tasks = agent?.tasks ?? [];
-    return conversationQueue(agent?.extraDecisions ? [...tasks, ...agent.extraDecisions] : tasks, pendingApprovals.value, snapshot.value?.chats);
+    return conversationQueue(agent?.extraDecisions ? [...tasks, ...agent.extraDecisions] : tasks, pendingApprovals.value, snapshot.value?.chats, agent?.policies);
   });
   // Keep unsent edits in this session only, bound to an exact approval or decision.
   const replyEdits = ref<Record<string, ReplyEdit>>({});

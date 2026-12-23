@@ -574,6 +574,34 @@ fn unanswered_turn_survives_expiry_restart_rejection_and_model_skip_until_dismis
 }
 
 #[test]
+fn resuming_after_owner_activity_keeps_the_held_message_until_an_explicit_first_draft() {
+    let (_root, h, mut v) = setup();
+    let mut owner = incoming(PERSON, "om_owner", "请再试一次。");
+    owner["sender"]["id"] = json!(OWNER);
+    h.feed(&mut v, owner);
+    h.feed(&mut v, incoming(PERSON, "om_still", "授权之后还是这样"));
+    let held = first(&v);
+    assert_eq!(held["ownerReview"], "owner_speaking");
+    assert_eq!(held["reason"], "你在飞书发言后，青雀暂停了自动起草。");
+    assert!(held["question"].is_null() && held["suggestions"].is_null());
+    let draft = json!({"taskId":held["taskId"],"version":held["informationVersion"],"action":"redraft","note":""});
+    assert_eq!(request(&mut v, "tasks.inbox", draft.clone())["ok"], false);
+    call(
+        &mut v,
+        "agent.takeover",
+        json!({"chatId":PERSON,"takenOver":false}),
+    );
+    v.agent_tick().unwrap();
+    assert_eq!(first(&v)["status"], "waiting_owner");
+    assert_eq!((h.count(), h.writes()), (0, 0));
+    h.push(answer("我来核对一下。"));
+    call(&mut v, "tasks.inbox", draft);
+    v.agent_tick().unwrap();
+    assert_eq!(approval(&v)["taskId"], held["taskId"]);
+    assert_eq!((h.count(), h.writes()), (1, 0));
+}
+
+#[test]
 fn only_a_matching_group_reply_or_owner_action_closes_each_independent_turn() {
     let (_root, h, mut v) = setup();
     for id in ["om_contract", "om_delivery", "om_budget"] {

@@ -11,7 +11,7 @@ import Icon from '../components/Icon.vue';
 import Modal from '../components/Modal.vue';
 import MessageText from '../components/MessageText.vue';
 import { messageBody } from '../message-text';
-import { inboxSections, progressLabel, type ConversationGroup, type ConversationTab } from '../conversations';
+import { inboxSections, progressLabel, reviewLabel, type ConversationGroup, type ConversationTab } from '../conversations';
 import { dateLabel } from '../agent';
 import { day, outgoing, sender, timeLabel, useConversationHistory, useHandledHistory } from '../conversation-history';
 import { useClientStore } from '../stores/client';
@@ -110,7 +110,6 @@ const {scroller, history, more, loading, failed, load, markRead, restore, restor
 const source = computed(() => target.value ? history.value.find(m => m.messageId === target.value) : history.value.at(-1));
 const incoming = computed(() => approval.value?.incoming || task.value?.incoming);
 const reviewing = computed(() => !!approval.value || !!task.value && tab.value==='待处理');
-const decision = computed(() => reviewing.value && !approval.value && task.value);
 const taken = computed(() => chat.value?.takenOver || policy.value?.takenOver);
 const subtitle = computed(() => {
   if (!chat.value?.selected) return '已排除';
@@ -118,7 +117,7 @@ const subtitle = computed(() => {
   if (!chat.value.actions.read_context) return '未开启读取';
   if (client.snapshot?.runtime.paused || client.snapshot?.runtime.sleeping) return '全部活动已暂停';
   if (!client.snapshot?.agent.enabled) return '自主代理已关闭';
-  if (taken.value) return policy.value?.autoUntil ? '本人有新发言 · 暂缓起草' : '由你回复';
+  if (taken.value) return policy.value?.autoUntil ? '自动起草已暂停' : '由你回复';
   if (!client.inReplyScope(chat.value.chatType) || !policy.value?.enabled || !policy.value.actions.includes('reply')) return '仅收集';
   if (client.replies.delivery === 'auto') return group.value ? '@我或 @所有人时自动回复' : '自动发送';
   return group.value ? '@我或 @所有人时起草' : '发送前逐条确认';
@@ -320,7 +319,7 @@ async function saveTask() {
                 <span class="row-top">
                   <span class="row-name ellipsis">{{ names.get(r.chatId)?.name || '未识别会话' }}</span>
                   <span v-if="r.records && r.records.length>1" class="tag">{{r.records.length}} 条</span>
-                  <span v-if="r.issues" class="tag">{{ r.issues.length>1 ? r.issues.length+' 项' : r.approval?.toolName==='messages_reply' ? '待回复' : progressLabel(r.task) || '待决定' }}</span>
+                  <span v-if="r.issues" class="tag">{{ r.issues.length>1 ? r.issues.length+' 项' : reviewLabel(r) }}</span>
                   <time v-if="r.time">{{timeLabel(r.time,true)}}</time>
                 </span>
                 <span v-if="r.summary" class="row-summary ellipsis"><template v-if="r.senderName">{{r.senderName}}：</template><MessageText :text="r.summary" :mentions-all="r.mentionsAll || r.task?.mentionsAll" :mentioned-me="r.mentionedMe || (r.approval?.toolName==='messages_reply' && names.get(r.chatId)?.chatType==='group' && r.task?.businessKey.startsWith('inbox:'))"/></span>
@@ -338,7 +337,7 @@ async function saveTask() {
           <Icon name="plus"/>添加关注群
         </button>
       </div>
-      <div v-else class="list-foot"><kbd>↑</kbd><kbd>↓</kbd>切换会话<template v-if="reviewing && !progressLabel(task) && task?.status!=='unknown'"><i class="divider"></i><kbd>↵</kbd>{{reviewPanel?.tracking?'编辑任务名':decision?'补充决定':'编辑草稿'}}</template></div>
+      <div v-else class="list-foot"><kbd>↑</kbd><kbd>↓</kbd>切换会话<template v-if="reviewPanel?.editorHint"><i class="divider"></i><kbd>↵</kbd>{{reviewPanel.editorHint}}</template></div>
     </section>
     <FocusFeed v-if="tab==='关注'" :chat-id="focusGroup" @configure="configure=$event" @pending="changeTab('待处理')" />
     <section v-else class="vc-thread">
