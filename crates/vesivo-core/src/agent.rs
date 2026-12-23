@@ -109,6 +109,15 @@ fn is_inbox(t: &V) -> bool {
 fn is_reply_task(t: &V) -> bool {
     is_inbox(t) || !t["focusDraft"].is_null() || s(&t["businessKey"]).starts_with("focus-reply:")
 }
+fn draft_for_review(t: &V) -> bool {
+    t["renewedAtMs"].is_i64() || yes(&t["reviewFollowUp"])
+}
+fn reply_draft(t: &V, p: &V) -> bool {
+    t["source"]["type"] == "message"
+        && (yes(&p["draftOnly"])
+            || !t["focusDraft"].is_null()
+            || is_inbox(t) && draft_for_review(t))
+}
 fn is_work(t: &V) -> bool {
     t["focusAnalysis"].is_null()
         && t["focusDraft"].is_null()

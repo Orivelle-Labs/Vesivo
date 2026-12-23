@@ -191,7 +191,8 @@
     ],
     "agent.takeover": [
       "chatId",
-      "takenOver"
+      "takenOver",
+      "draft"
     ],
     "tasks.capture": [
       "chatId",

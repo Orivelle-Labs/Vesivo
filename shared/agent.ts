@@ -28,7 +28,7 @@ export type FocusSource = {item:FocusItem;messages:{messageId:string;createTimeM
 export type ConversationTask = Pick<AgentTask, 'taskId' | 'chatId' | 'businessKey' | 'source' | 'updatedAtMs'
   | 'informationVersion' | 'status' | 'reason' | 'incoming' | 'question' | 'suggestions' | 'renewedAtMs' | 'ownerReview' | 'mentionsAll'
   | 'pendingCalls' | 'pauseSource' | 'bodyDeleted' | 'handledClosed' | 'imageSources'>
-  & {hasPendingCalls?:boolean; title?:string; steps?:TaskStep[]};
+  & {hasPendingCalls?:boolean; mergedInto?:string; title?:string; steps?:TaskStep[]};
 export interface AgentSnapshot {handledRevision?:string;focus?:{rules:FocusRule[];version:string;count:number};replySettings:ReplySettings;overview?:AgentOverview;learning?:LearningConfig;defaultPolicy?:Omit<AgentPolicy,'chatId'|'takenOver'|'usage'>|null;enabled:boolean;status:string;modelFingerprint:string|null;policies:AgentPolicy[];tasks:AgentTask[];extraDecisions?:ConversationTask[];memories:AgentMemory[];approvals:AgentApproval[]}
 export interface ModelToolCall {id:string;name:string;arguments:Record<string,unknown>}
 export interface ModelMessage {role:'system'|'user'|'assistant'|'tool';content:string|null;toolCalls?:ModelToolCall[];toolCallId?:string}

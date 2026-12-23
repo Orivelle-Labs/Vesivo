@@ -2,7 +2,7 @@
 import { computed, onMounted, ref, watch } from 'vue';
 import type { UpcomingTask } from '../../shared/agent';
 import { useClientStore } from '../stores/client';
-import { type ConversationItem, progressLabel, replyDirections, reviewLabel, reviewIdentity } from '../conversations';
+import { type ConversationItem, progressLabel, reviewLabel, reviewIdentity } from '../conversations';
 import { timeLabel } from '../conversation-history';
 import { dueLabel, learningStatus, noteLabel } from '../overview';
 import ConversationAvatar from '../components/ConversationAvatar.vue';
@@ -75,7 +75,7 @@ function showReview(row:ConversationItem) {
 function reviewAction(row:ConversationItem) {
   if (row.approval) return reply(row) ? '审阅回复' : '审阅操作';
   if (row.review?.kind === 'progress') return '查看进度';
-  if (row.review?.kind === 'question') return replyDirections(row.task).length ? '选择回复' : '补充信息';
+  if (row.review?.kind === 'question' || row.review?.kind === 'check-reply') return '处理来信';
   return '查看详情';
 }
 function canComplete(t:UpcomingTask) {

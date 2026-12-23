@@ -167,7 +167,7 @@ impl Service {
             "主动起草只能回复已选原消息。",
         )?;
         allow(
-            !yes(&p["draftOnly"]) || name == "messages_reply",
+            !(yes(&p["draftOnly"]) || reply_draft(t, &p)) || name == "messages_reply",
             "自动起草仅可提交回复草稿。",
         )?;
         if let Some(action) = tool_action(name)
@@ -194,7 +194,7 @@ impl Service {
                 // message while the owner is handling this chat's replies.
                 allow(!yes(&p["takenOver"]), "此会话由你回复，代理已暂停发送。")?;
                 allow(
-                    !yes(&p["draftOnly"])
+                    !reply_draft(t, &p)
                         || !is_inbox(t)
                         || self.now() - n(&t["lastMessageMs"]).max(n(&t["renewedAtMs"]))
                             <= 6 * HOUR,
@@ -287,6 +287,7 @@ impl Service {
                     && rule["delivery"] == "auto"
                     && stable_id(&rule["id"])
                     && t["autoRuleId"] == rule["id"]
+                    && !draft_for_review(t)
                     && confirmed_recipient
                     && can_reply
                     && t["ownerNote"].is_null()
@@ -386,7 +387,7 @@ impl Service {
             if name == "messages_reply" {
                 a["turn"] = json!(reply_turn(t));
                 a["callId"] = t["pendingCalls"][0]["id"].clone();
-                if is_inbox(t) && yes(&p["draftOnly"]) {
+                if is_inbox(t) && reply_draft(t, p) {
                     let limit = n(&t["lastMessageMs"]).max(n(&t["renewedAtMs"])) + 6 * HOUR;
                     a["expiresAtMs"] = json!(limit.min(n(&a["expiresAtMs"])));
                 }
@@ -473,7 +474,7 @@ impl Service {
         )?;
         if send {
             allow(
-                !yes(&p["draftOnly"])
+                !reply_draft(&t, &p)
                     || !is_inbox(&t)
                     || self.now() - n(&t["lastMessageMs"]).max(n(&t["renewedAtMs"])) <= 6 * HOUR,
                 "来信已超过 6 小时，请核对后重新起草。",

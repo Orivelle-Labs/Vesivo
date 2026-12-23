@@ -48,18 +48,18 @@ function sameLogin(before: ClientSnapshot['connection'] | undefined, after: Clie
 
 // Unread counters and poll usage can advance between rendering and clicking.
 // A new message, policy, grant, pending plan or delivery mode needs a fresh decision.
-function resumeReplyContext(s: ClientSnapshot, chatId: string) {
+function replyContext(s: ClientSnapshot, chatId: string, takenOver: boolean) {
   const chat = s.chats.find(c => c.chatId === chatId);
   const policy = s.agent.policies.find(p => p.chatId === chatId);
   const grant = s.readGrants?.find(g => g.grantId === policy?.readGrantId);
   if (!chat?.selected || !chat.selectable || chat.paused || chat.decision !== 'allowed'
-      || !policy?.takenOver || !policy.enabled || policy.revoked || policy.readBlocked
+      || !policy || policy.takenOver !== takenOver || !policy.enabled || policy.revoked || policy.readBlocked
       || grant?.decision !== 'allowed' || !grant.chatIds.includes(chatId) || !external.canRunAgent(s)) return null;
   const { activity, ...target } = chat;
   const { usage: _usage, chatIds, ...scope } = grant;
   const { usage: _calls, ...settings } = policy;
   const tasks = [...s.agent.tasks, ...(s.agent.extraDecisions ?? [])].filter(t => t.chatId === chatId)
-    .map(t => [t.taskId, t.status, t.pauseSource, t.informationVersion, t.updatedAtMs]);
+    .map(t => [t.taskId, t.status, t.pauseSource, t.informationVersion, t.updatedAtMs, t.source?.messageIds, t.ownerReview]);
   return JSON.stringify([target, activity?.id, activity?.messageId, activity?.atMs, settings, scope, [...chatIds].sort(), tasks,
     s.agent.approvals.filter(a => a.chatId === chatId).map(a => [a.approvalId, a.status, a.digest]),
     s.connection.scopeGranted, s.connection.sendAvailable, s.model?.fingerprint, s.agent.enabled, s.agent.replySettings,
@@ -264,7 +264,7 @@ export const useClientStore = defineStore('client', () => {
     onRevisionConflict?: () => void;
     canRetryDismiss?: () => Promise<boolean>;
     canRetryConfirm?: () => boolean;
-    retriedResume?: boolean;
+    retriedReply?: boolean;
   } = {}): Promise<unknown | undefined> {
     if (!nativeAvailable.value) {
       error.value = '请在 Vesivo 客户端中操作。';
@@ -346,29 +346,47 @@ export const useClientStore = defineStore('client', () => {
           if (method === 'chats.markRead') return undefined;
           // The revision rejection precedes request registration. Never replay
           // an ambiguous result, an approval, or a second failed attempt.
-          if (method === 'agent.takeover' && 'takenOver' in params && params.takenOver === false
-              && before && page === feedbackPage
+          if (before && page === feedbackPage
               && reply.error.message === '状态已变化，请刷新后再确认。'
               && reply.revision > before.revision && isSnapshot(refreshed) && refreshed.revision >= reply.revision
               && snapshot.value && snapshot.value.revision >= refreshed.revision
               && sameLogin(connection, refreshed.connection) && sameLogin(connection, snapshot.value.connection)) {
             const latest = snapshot.value;
-            const context = resumeReplyContext(before, params.chatId);
-            const policy = latest.agent.policies.find(p => p.chatId === params.chatId);
-            if (context && policy?.takenOver === false && policy.policyId === before.agent.policies.find(p => p.chatId === params.chatId)?.policyId) {
-              return latest;
+            if (method === 'tasks.inbox' && 'taskId' in params && 'version' in params && 'action' in params
+                && (params.action === 'redraft' || params.action === 'answer')) {
+              const task = [...before.agent.tasks, ...(before.agent.extraDecisions ?? [])]
+                .find(t => t.taskId === params.taskId && t.informationVersion === params.version);
+              const context = task && replyContext(before, task.chatId, false);
+              const unchanged = task && context && context === replyContext(latest, task.chatId, false);
+              if (unchanged && !options.retriedReply) {
+                return await call(method, params, { ...options, retriedReply: true });
+              }
+              reportError(unchanged ? '会话仍在更新，请稍后再起草。' : '来信或权限已变化，请核对后再起草。');
+              return undefined;
             }
-            const unchanged = context && context === resumeReplyContext(latest, params.chatId);
-            if (unchanged && !options.retriedResume) {
-              return await call(method, params, { ...options, retriedResume: true });
+            if (method === 'agent.takeover' && 'takenOver' in params && params.takenOver === false) {
+              const context = replyContext(before, params.chatId, true);
+              const policy = latest.agent.policies.find(p => p.chatId === params.chatId);
+              if (context && policy?.takenOver === false && policy.policyId === before.agent.policies.find(p => p.chatId === params.chatId)?.policyId) {
+                if (params.draft) {
+                  reportError('此会话已恢复代理回复，请核对这条消息后再起草。');
+                  return undefined;
+                }
+                return latest;
+              }
+              const unchanged = context && context === replyContext(latest, params.chatId, true);
+              if (unchanged && !options.retriedReply) {
+                return await call(method, params, { ...options, retriedReply: true });
+              }
+              const previous = before.chats.find(c => c.chatId === params.chatId)?.activity;
+              const current = latest.chats.find(c => c.chatId === params.chatId)?.activity;
+              const newMessage = current?.kind === 'message' && (current.id !== previous?.id || current.messageId !== previous?.messageId);
+              const action = params.draft ? '起草' : '恢复代理回复';
+              reportError(newMessage ? '会话有新消息，请查看后再'+action+'。'
+                : unchanged ? '会话仍在更新，请稍后再'+action+'。'
+                : '会话或权限已变化，请核对后再'+action+'。');
+              return undefined;
             }
-            const previous = before.chats.find(c => c.chatId === params.chatId)?.activity;
-            const current = latest.chats.find(c => c.chatId === params.chatId)?.activity;
-            const newMessage = current?.kind === 'message' && (current.id !== previous?.id || current.messageId !== previous?.messageId);
-            reportError(newMessage ? '会话有新消息，请查看后再恢复代理回复。'
-              : unchanged ? '会话仍在更新，请稍后再恢复代理回复。'
-              : '会话或权限已变化，请核对后再恢复代理回复。');
-            return undefined;
           }
           // Only this rejection occurs before the worker claims the request.
           // Keep the review pending through at most one verified retry.

@@ -82,14 +82,14 @@ export interface MethodMap {
   'agent.drafts': {grantId:string;modelFingerprint:string;confirm:true};
   'agent.policy.inherit': {chatId:string};
   'agent.policy.revoke': {policyId:string};
-  'agent.takeover': {chatId:string;takenOver:boolean};
+  'agent.takeover': {chatId:string;takenOver:true;draft?:never} | {chatId:string;takenOver:false;draft?:{taskId:string;version:number}};
   'tasks.create': {chatId:string;title:string;instruction:string;dueAtMs:number|null;completionCriteria:string};
   'tasks.update': {taskId:string;title:string;dueAtMs:number|null;completionCriteria:string};
   'tasks.control': {taskId:string;action:'pause'|'resume'|'cancel'|'complete'};
   'tasks.get': {taskId:string};
   'tasks.capture': {title?:string;chatId:string;messageId:string};
   'tasks.handled': {action:'close';chatId:string} | {action:'clear'} | {action:'undo';changeId:string};
-  'tasks.inbox': {taskId:string;version:number;action:'answer'|'redraft'|'dismiss'|'takeover'|'save'|'track';note:string};
+  'tasks.inbox': {taskId:string;version:number;action:'answer'|'redraft'|'replied'|'dismiss'|'takeover'|'save'|'track';note:string};
   'tasks.work': {offset?:number;limit?:number};
   'tasks.list': {offset?:number;limit?:number};
   'memory.list': {offset?:number;limit?:number;section?:'proposals'|'samples'} | {section:'source'|'proposal';memoryId:string};

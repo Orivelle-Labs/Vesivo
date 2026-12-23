@@ -193,6 +193,7 @@ try {
   });
   let conflictOnDiscovery = true, conflictOnLearning = true;
   let conflictOnResume = false;
+  let queuedDraft;
   let reauthorizations=0;
   const dismissals = [];
   const confirmations = [];
@@ -325,6 +326,20 @@ try {
       conflictOnLearning=false;
       service.bump(); // A read window completed while the consent dialog was open.
     }
+    // Native Rust queues the picked turn in the same transaction as resume.
+    // Only project that response here. The frozen JS service has no draft field.
+    if (heldIncoming && request.method==='agent.takeover') {
+      assert.equal(queuedDraft,undefined);
+      assert.equal(request.expectedRevision,heldView.revision);
+      assert.deepEqual(request.params,{chatId:'oc_fixture',takenOver:false,
+        draft:{taskId:heldTask.taskId,version:heldTask.informationVersion}});
+      queuedDraft=structuredClone(heldView);
+      const task=queuedDraft.agent.tasks.find(t=>t.taskId===heldTask.taskId);
+      Object.assign(task,{status:'queued',reason:null,ownerReview:undefined,renewedAtMs:clock,informationVersion:task.informationVersion+1});
+      queuedDraft.agent.policies.find(p=>p.chatId===task.chatId).takenOver=false;
+      queuedDraft.chats.find(c=>c.chatId===task.chatId).takenOver=false;
+      return local(queuedDraft);
+    }
     if (conflictOnResume && request.method==='agent.takeover' && !request.params.takenOver) {
       conflictOnResume=false;
       service.bump(); // Simulate a poll finishing just before the click is admitted.
@@ -366,10 +381,11 @@ try {
     if (heldIncoming && request.method==='data.messages' && request.params.chatId==='oc_fixture' && reply.ok) {
       const latest=reply.data.messages[0];
       reply.data.messages=[
+        {...latest,messageId:'om_mine',text:'我先核对一下。',source:'self_unattributed',createTimeMs:latest.createTimeMs+12000},
         {...latest,messageId:'om_held',text:heldIncoming,source:'peer'},
-        {...latest,messageId:'om_tried',text:'请再试一次。',source:'self_unattributed',createTimeMs:latest.createTimeMs-60000},
+        {...latest,messageId:'om_tried',text:'飞书登录失败。',source:'peer',createTimeMs:latest.createTimeMs-60000},
       ];
-      reply.data.total=2;
+      reply.data.total=3;
     }
     if(reply.ok && pendingWeekly)weeklySettings=pendingWeekly;
     if (request.method==='memory.list' && request.params.section==='proposals' && reply.ok) {
@@ -725,6 +741,8 @@ try {
   await button('审阅回复').waitFor();
   await issues.selectOption('second-issue');
   const noteEditor=page.getByRole('textbox',{name:'补充信息'});
+  assert.equal(await noteEditor.count(),0);
+  await click('补充要点');
   assert.equal(await noteEditor.inputValue(),'');
   const beforeChoice=commands.filter(c=>c==='tasks.inbox').length;
   await click('先核对第二个项目的验收范围');
@@ -789,6 +807,7 @@ try {
   assert.equal(await button('标为已看').count(),0);
   assert.equal(service.snapshot().chats.find(c=>c.chatId==='oc_fixture').activity.kind,'message');
   await nav('会话');await click('待处理');await click('审阅回复');
+  assert.ok(await dialog.getByRole('button',{name:'仅放弃草稿',exact:true}).isEnabled());
   assert.ok(await button('确认发送').isDisabled());
   await dialog.getByText('预计什么时候交付？',{exact:true}).waitFor();
   await click('稍后决定');await click('审阅回复');
@@ -1060,7 +1079,7 @@ try {
   await click('稍后决定');
   assert.equal(commands.filter(m=>m==='reading.run').length,1,'only the explicit single-message repair');
   assert.equal(sends.length,1);
-  await nav('会话');await click('待处理');await click('无需处理');
+  await nav('会话');await click('待处理');await click('无需回复');
   await nav('概览');
   const grantBefore=service.globalRead(),policyBefore=service.snapshot().agent.defaultPolicy;
   await collector.click();await until(()=>service.globalRead().collectionPaused===true);
@@ -1232,9 +1251,12 @@ try {
   clock+=33000;messages.push(syntheticMessage({id:'om_decide',chatId:'oc_fixture',atMs:clock-1200,text:'周二上午和周三下午，哪个时间方便？'}));
   await cycle();await cycle();
   await page.locator('.askbox').getByText('你希望安排哪一天？',{exact:true}).waitFor();
+  assert.equal(await page.locator('.askbox textarea,.askbox .directions').count(),0);
+  assert.ok(await button('起草回复').isEnabled());
+  assert.equal(await chat('林悦').locator('.tag').innerText(),'待起草');
   await page.screenshot({path:join(work,'decision.png')});
   // The frozen JS worker does not retain new messages during a timed handoff.
-  // Project a persisted Rust turn, then release only the chat-level handoff.
+  // Project a persisted Rust turn and exercise both ways to resume.
   const heldView=structuredClone(nativeView(service.snapshot()));
   const heldTask=heldView.agent.tasks.find(t=>t.source.messageIds.includes('om_decide'));
   const heldPolicy=heldView.agent.policies.find(p=>p.chatId===heldTask.chatId);
@@ -1250,14 +1272,53 @@ try {
   await page.setViewportSize({width:960,height:700});
   await page.evaluate(s=>globalThis.pushState(s),heldView);
   await page.locator('.history .current .bubble').getByText(heldIncoming).waitFor();
-  await button('恢复代理回复').waitFor();
-  assert.match(await dock.innerText(),/飞书.*暂停.*起草/);
+  await button('起草回复').waitFor();
+  assert.match(await dock.innerText(),/还没有草稿/);
   assert.doesNotMatch(await dock.innerText(),/本人正在|待你决定|补充|重新起草|生成草稿|授权之后|这样/);
   assert.equal(await dock.locator('textarea,.directions').count(),0);
   assert.doesNotMatch(await foot.innerText(),/↵|补充/);
-  assert.equal(await chat('林悦').locator('.tag').innerText(),'暂停起草');
+  assert.equal(await chat('林悦').locator('.tag').innerText(),'待起草');
   assert.ok(await dock.evaluate(el=>[el,...el.querySelectorAll('.draft,.draft-actions')].every(n=>n.scrollWidth<=n.clientWidth+1)));
   await page.screenshot({path:join(work,'owner-paused.png'),animations:'disabled'});
+  heldTask.reason='检测到本人发言，尚未确认已回复此事项。';
+  heldPolicy.draftOnly=false;
+  await page.evaluate(s=>globalThis.pushState(s),heldView);
+  await dock.getByText('这条消息还需要回复吗？').waitFor();
+  assert.equal(await chat('林悦').locator('.tag').innerText(),'待确认');
+  assert.equal(await dock.locator('textarea,.directions').count(),0);
+  assert.doesNotMatch(await dock.innerText(),/检测到|接管|暂停|补充|重新起草/);
+  for(const label of ['我已回复','无需回复','起草回复']) assert.ok(await button(label).isEnabled());
+  await page.screenshot({path:join(work,'owner-reply-check.png'),animations:'disabled'});
+  heldTask.source.messageIds=['om_tried','om_held'];
+  heldTask.informationVersion++;
+  await page.evaluate(s=>globalThis.pushState(s),heldView);
+  await dock.getByText('这 2 条消息还需要回复吗？').waitFor();
+  await page.getByText('合并处理 2 条来信').waitFor();
+  assert.equal(await page.locator('.vc-thread .msg.grouped').count(),2);
+  assert.equal(await issues.count(),0);
+  await page.screenshot({path:join(work,'owner-merged.png'),animations:'disabled'});
+  await click('起草回复');
+  await dock.getByRole('status').filter({hasText:'等待起草，尚未发送'}).waitFor();
+  assert.equal(await dock.locator('textarea').count(),0);
+  const prepared=structuredClone(queuedDraft);
+  const picked=prepared.agent.tasks.find(t=>t.taskId===heldTask.taskId);
+  picked.status='waiting_owner';
+  const heldApproval=structuredClone(visualReview.agent.approvals.find(a=>a.taskId===replyTask));
+  Object.assign(heldApproval,{taskId:picked.taskId,chatId:picked.chatId,approvalId:'held-approval',incoming:heldIncoming,
+    informationVersion:picked.informationVersion,expiresAtMs:clock+600000,reason:'请核对并确认这条回复。'});
+  Object.assign(heldApproval.arguments,{chatId:picked.chatId,parentMessageId:'om_held',sourceDocumentIds:[],text:'方便把现在看到的提示发给我吗？'});
+  prepared.agent.approvals.push(heldApproval);
+  await page.evaluate(s=>globalThis.pushState(s),prepared);
+  assert.equal(await inline.inputValue(),heldApproval.arguments.text);
+  await dock.getByRole('button',{name:'确认发送'}).waitFor();
+  assert.deepEqual(await dock.locator('.draft-actions button').allInnerTexts(),['这次我回复','无需回复','确认发送']);
+  assert.match(await dock.innerText(),/合并回复 2 条消息/);
+  assert.equal(sends.length,1);
+  await page.screenshot({path:join(work,'owner-draft-ready.png'),animations:'disabled'});
+  // Resuming in settings has no selected turn. First draft is still opt-in.
+  heldTask.reason='本人正在会话中，请核对这条新来信。';
+  heldTask.source.messageIds=['om_held'];
+  heldPolicy.draftOnly=true;
   heldPolicy.takenOver=heldChat.takenOver=false;
   heldPolicy.autoUntil=null;
   await page.evaluate(s=>globalThis.pushState(s),heldView);
@@ -1268,7 +1329,7 @@ try {
   await page.screenshot({path:join(work,'first-draft.png'),animations:'disabled'});
   await click('补充要点');
   await noteEditor.fill('请对方说明看到的提示');
-  assert.ok(await button('生成草稿').isEnabled());
+  assert.ok(await button('起草回复').isEnabled());
   assert.match(await foot.innerText(),/补充要点/);
   await click('取消补充');
   assert.equal(await noteEditor.count(),0);
@@ -1277,7 +1338,14 @@ try {
   await button('重新起草').waitFor();
   assert.equal(await noteEditor.count(),0);
   assert.equal(await button('起草回复').count(),0);
-  assert.equal(commands.filter(c=>c==='tasks.inbox'||c==='agent.takeover').length,writesBeforeHold);
+  heldTask.ownerReview='draft_failed';
+  heldTask.reason='模型只返回了提问，没有生成回复。来信已保留。';
+  await page.evaluate(s=>globalThis.pushState(s),heldView);
+  await button('重试起草').waitFor();
+  assert.ok(await button('重试起草').isEnabled());
+  assert.equal(await noteEditor.count(),0);
+  assert.equal(await chat('林悦').locator('.tag').innerText(),'起草未完成');
+  assert.equal(commands.filter(c=>c==='tasks.inbox'||c==='agent.takeover').length,writesBeforeHold+1);
   assert.equal(modelRequests.length,8);
   heldIncoming='';
   // Model suggestions come from the native service. Exercise its projection
@@ -1288,10 +1356,14 @@ try {
   await page.setViewportSize({width:960,height:700});
   await page.evaluate(s=>globalThis.pushState(s),suggested);
   const choicesBox=page.getByRole('group',{name:'建议方向'});
+  assert.equal(await choicesBox.count(),0);
+  await click('补充要点');
   await button(directions[0]).waitFor();
   assert.deepEqual(await choicesBox.getByRole('button').allInnerTexts(),directions);
   assert.ok(await choicesBox.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
-  assert.ok(await button('生成草稿').evaluate(el=>el.getBoundingClientRect().bottom<=innerHeight));
+  assert.equal(await noteEditor.inputValue(),'');
+  assert.ok(await button('起草回复').isEnabled());
+  assert.ok(await button('起草回复').evaluate(el=>el.getBoundingClientRect().bottom<=innerHeight));
   const visibleSource=()=>page.waitForFunction(()=>{
     const current=document.querySelector('.history .msg.current');
     return current && current.getBoundingClientRect().bottom <= current.parentElement.getBoundingClientRect().bottom+1;
@@ -1311,13 +1383,14 @@ try {
   await threadHistory.evaluate(el=>{el.scrollTop=el.scrollHeight});
   await page.evaluate(s=>globalThis.pushState(s),nativeView(service.snapshot()));
   await page.setViewportSize({width:1248,height:900});
-  await nav('概览');await click('选择回复');
+  await nav('概览');await click('处理来信');
+  await click('补充要点');
   await click('周三下午');
   await dialog.getByRole('button',{name:'关闭',exact:true}).click();
   await nav('会话');await click('待处理');assert.equal(await page.getByRole('textbox',{name:'补充信息'}).inputValue(),'周三下午');
   assert.equal(sends.length,1);assert.equal(modelRequests.length,8);
-  await nav('概览');await click('选择回复');
-  await click('生成草稿');
+  await nav('概览');await click('处理来信');
+  await click('起草回复');
   await until(()=>modelRequests.length===9);
   await dialog.getByRole('status').filter({hasText:'正在生成草稿，尚未发送'}).waitFor();
   assert.equal(await page.locator('.vo .inbox .con').count(),1);
@@ -1347,7 +1420,7 @@ try {
   assert.ok(modelRequests[9].messages[1].content.includes('周三下午'));
   assert.equal(sends.length,1);
   assert.ok(!service.snapshot().agent.approvals.some(a=>a.approvalId===oldApproval.approvalId&&a.status==='pending'));
-  await click('我来处理');await inline.waitFor({state:'hidden'});
+  await click('这次我回复');await inline.waitFor({state:'hidden'});
   await click('待处理');
   assert.deepEqual(await displayedNames(),['林悦','产品讨论群']);
   await click('已处理');
@@ -1449,9 +1522,9 @@ try {
   assert.equal(await groupPicker.innerText(),'产品讨论群');
   // The frozen JS backend predates independent reply ownership. Supply the
   // Rust snapshot shape here, and exercise the actual save in the core tests.
-  const showOwnerReplies=async()=>{
+  const showOwnerReplies=async(timed=false)=>{
     const view=structuredClone(nativeView(service.snapshot()));
-    view.agent.policies.find(p=>p.chatId==='oc_group').takenOver=true;
+    Object.assign(view.agent.policies.find(p=>p.chatId==='oc_group'),{takenOver:true,autoUntil:timed?clock+1800000:null});
     view.chats.find(c=>c.chatId==='oc_group').takenOver=true;
     await page.evaluate(s=>globalThis.pushState(s),view);
   };
@@ -1513,6 +1586,9 @@ try {
   assert.ok(await ownerItem.getByRole('button',{name:'继续关注'}).isEnabled());
   await page.screenshot({path:join(work,'focus-owner.png'),animations:'disabled'});
   await ownerItem.getByRole('button',{name:'更多',exact:true}).click();
+  await showOwnerReplies(true);
+  await button('起草回复').waitFor();
+  assert.equal(await ownerItem.getByText('由你回复',{exact:true}).count(),0);
   await page.evaluate(s=>globalThis.pushState(s),nativeView(service.snapshot()));
   await button('起草回复').waitFor();
   assert.equal(await button('有用').count(),0);
@@ -1534,6 +1610,12 @@ try {
   await click('起草回复');await inline.waitFor();
   assert.equal(await inline.inputValue(),'我先核实影响范围。');
   assert.equal(sends.length,1);
+  await click('关注');
+  await button('查看待处理').waitFor();
+  assert.equal(await button('起草回复').count(),0);
+  await click('查看待处理');
+  assert.equal(await inline.inputValue(),'我先核实影响范围。');
+  assert.equal(modelRequests.length,12);
   await click('关注');await click('关注设置');
   assert.equal(await groupPicker.count(),0);
   await dialog.getByText('产品讨论群',{exact:true}).waitFor();
