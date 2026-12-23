@@ -45,7 +45,7 @@ const selectedKeywords = computed(() => [...new Set(keywords.value.split(/[，,\
 const extras = computed(() => [
   role.value.trim() && '已填职责',
   selectedKeywords.value.length && selectedKeywords.value.length+' 个关键词',
-  notify.value && '紧急通知', link.value && '跨群关联',
+  notify.value && '紧急通知', link.value && '跨群查看同一事项',
 ].filter(Boolean).join(' · '));
 const blocked = computed(() => {
   const p=policy.value, c=group.value;
@@ -54,7 +54,6 @@ const blocked = computed(() => {
   if (!c) return '请选择一个已纳入收信范围的普通群。';
   if (!c.actions.read_context || c.paused || c.decision!=='allowed' || (c.expiresAtMs!==null && c.expiresAtMs<=client.now))
     return '请先在会话设置中恢复该群的收信权限。';
-  if (p?.takenOver) return '你已接管此群，请先交回代理。';
   if (!p?.enabled || p.revoked || p.readBlocked || !p.modelConsent || p.modelFingerprint!==model.value.fingerprint)
     return '请先在概览开启代理，并核对该群的代理策略和模型。仅收集的群无法分析。';
   const grant=client.snapshot?.readGrants.find(g=>g.grantId===p.readGrantId);
@@ -102,7 +101,7 @@ async function remove(){
       </header>
       <template v-if="!removing">
         <div class="focus-fields">
-          <p class="intro">留意群里的重要进展，即使没人 @ 你。回复设置保持不变。</p>
+          <p class="intro">{{policy?.takenOver ? '你来回复，青雀继续关注群里的重要进展。保存关注不会恢复代理回复。' : '留意群里的重要进展，即使没人 @ 你。回复设置保持不变。'}}</p>
           <div class="focus-pair">
             <div class="focus-field">
               <label v-if="!props.chatId" for="focus-chat">关注群</label>
@@ -131,7 +130,7 @@ async function remove(){
           <div class="focus-extras">
             <button type="button" class="disclosure" :aria-expanded="advanced" aria-label="更多设置" @click="advanced=!advanced">
               <Icon name="sliders"/>更多设置
-              <small v-if="!advanced" :title="extras">{{extras || '职责、关键词、通知与关联'}}</small>
+              <small v-if="!advanced" :title="extras">{{extras || '职责、关键词、通知与跨群查看'}}</small>
               <Icon name="down"/>
             </button>
             <div v-if="advanced" class="advanced">
@@ -148,8 +147,8 @@ async function remove(){
                 <Toggle v-model="notify" label="紧急事项通知"/>
               </div>
               <div class="switchrow">
-                <span>跨群关联<small>只在本机关联同样开启此项、事件编号相同的群</small></span>
-                <Toggle v-model="link" label="跨群关联"/>
+                <span>跨群查看同一事项<small>两群都开启后，在本机匹配相同编号（如 INC-426），可查看另一群原文。</small></span>
+                <Toggle v-model="link" label="跨群查看同一事项"/>
               </div>
             </div>
           </div>
@@ -215,10 +214,10 @@ async function remove(){
 @media(max-height:780px) {
   #vesivo-ui .focus-form .dlg-title {padding-top:15px}
   #vesivo-ui .focus-form .actions {padding-block:12px}
-  .focus-fields {gap:10px;padding-bottom:12px}
+  .focus-fields {gap:8px;padding-bottom:10px}
   .focus-field {gap:4px}
   .focus-form textarea {min-height:60px}
-  .advanced {gap:10px;padding-bottom:10px}
+  .advanced {gap:8px;padding-bottom:8px}
   .switchrow span {display:flex;align-items:baseline;flex-wrap:wrap;gap:0 8px}
   .switchrow small {margin:0}
   #vesivo-ui .focus-form .disclosure {min-height:38px}

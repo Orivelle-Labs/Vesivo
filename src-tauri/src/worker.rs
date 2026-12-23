@@ -1491,24 +1491,24 @@ impl Worker {
                             })
                     });
         }
-        // A scheduled summary may run during a per-chat handoff. It has
-        // exactly the read-only placeholder schema and no execution loop.
+        let Some(task) = vesivo_core::items(&s["agent"]["tasks"]).iter().find(|t| {
+            t["taskId"] == r.task_id
+                && t["accountKey"] == r.account_key
+                && t["chatId"] == r.chat_id
+                && t["status"] == "running"
+        }) else {
+            return false;
+        };
         let learning = s["agent"]["learning"]["enabled"] == true
             && s["agent"]["learning"]["modelFingerprint"] == r.model_fingerprint
             && r.tools.len() == 1
             && r.tools[0].name == "memory_search"
-            && s["agent"]["tasks"].as_array().is_some_and(|tasks| {
-                tasks.iter().any(|t| {
-                    t["taskId"] == r.task_id
-                        && t["learning"]["generation"] == s["agent"]["learning"]["generation"]
-                        && t["learning"]["generation"].is_string()
-                        && t["learning"]["modelFingerprint"] == r.model_fingerprint
-                })
-            });
-        let uses_images = !r.images.is_empty()
-            || vesivo_core::items(&s["agent"]["tasks"]).iter().any(|task| {
-                task["taskId"] == r.task_id && !vesivo_core::items(&task["imageSources"]).is_empty()
-            });
+            && task["learning"]["generation"] == s["agent"]["learning"]["generation"]
+            && task["learning"]["generation"].is_string()
+            && task["learning"]["modelFingerprint"] == r.model_fingerprint;
+        let non_reply = non_reply_task(task, r);
+        let uses_images =
+            !r.images.is_empty() || !vesivo_core::items(&task["imageSources"]).is_empty();
         independent_profile(&s)
             && secure_dpop(&s)
             && s["runtime"]["paused"] == false
@@ -1525,7 +1525,11 @@ impl Worker {
                         && p["enabled"] == true
                         && p["revoked"] == false
                         && p["readBlocked"] != true
-                        && (p["takenOver"] == false || learning)
+                        && (p["takenOver"] == false
+                            || p["takenOver"] == true
+                                && (learning
+                                    || non_reply
+                                        && explicit_grant(&s, &p["readGrantId"], &r.chat_id, now)))
                         && p["modelConsent"] == true
                         && (!uses_images
                             || explicit_grant(&s, &p["readGrantId"], &r.chat_id, now)
@@ -1540,40 +1544,25 @@ impl Worker {
                             || continuous_draft_policy(&s, p, &r.chat_id))
                 })
             })
-            && s["agent"]["tasks"].as_array().is_some_and(|t| {
-                t.iter().any(|t| {
-                    t["taskId"] == r.task_id
-                        && t["accountKey"] == r.account_key
-                        && t["chatId"] == r.chat_id
-                        && t["status"] == "running"
-                        && (t["learning"].is_null()
-                            || learning
-                                && (t["learning"].get("manual").is_none()
-                                    || t["learning"]["manual"] == false
-                                        && s["agent"]["learning"]["scheduled"] == true
-                                        && s["agent"]["policies"].as_array().is_some_and(|ps| {
-                                            ps.iter().any(|p| {
-                                                p["policyId"] == r.policy_id
-                                                    && p["version"] == r.policy_version
-                                                    && p["readGrantId"] == t["learning"]["grantId"]
-                                            })
-                                        })
-                                        && explicit_grant(
-                                            &s,
-                                            &t["learning"]["grantId"],
-                                            &r.chat_id,
-                                            now,
-                                        )))
-                        && image_context_matches(t, r)
-                        && current_focus_task(&s, t, r, now)
-                })
-            })
+            && (task["learning"].is_null()
+                || learning
+                    && (task["learning"].get("manual").is_none()
+                        || task["learning"]["manual"] == false
+                            && s["agent"]["learning"]["scheduled"] == true
+                            && vesivo_core::items(&s["agent"]["policies"]).iter().any(|p| {
+                                p["policyId"] == r.policy_id
+                                    && p["version"] == r.policy_version
+                                    && p["readGrantId"] == task["learning"]["grantId"]
+                            })
+                            && explicit_grant(&s, &task["learning"]["grantId"], &r.chat_id, now)))
+            && image_context_matches(task, r)
+            && current_focus_task(&s, task, r, now)
             && s["chats"].as_array().is_some_and(|c| {
                 c.iter().any(|c| {
                     c["chatId"] == r.chat_id
                         && c["selected"] == true
                         && c["paused"] == false
-                        && (c["takenOver"] != true || learning)
+                        && (c["takenOver"] != true || learning || non_reply)
                         && c["selectable"] == true
                         && c["decision"] == "allowed"
                         && (c["expiresAtMs"].is_null()
@@ -1719,7 +1708,10 @@ impl Worker {
         // Queue protective controls before cancelling inference. A resulting
         // model callback uses the same stdin lock and must arrive after the
         // command that cancelled it, including requests from the menu bar.
-        let cancel_model = vesivo_core::protective_control(&request.method, &request.params)
+        // The worker knows whether this is an analysis or a possible reply.
+        // Let it cancel the latter by call ID without losing a running summary.
+        let cancel_model = request.method != "agent.takeover"
+            && vesivo_core::protective_control(&request.method, &request.params)
             && request.expected_revision == Some(self.revision.load(Ordering::SeqCst));
         let write = self
             .stdin
@@ -3819,6 +3811,25 @@ fn image_context_matches(task: &Value, r: &ModelRequest) -> bool {
             .iter()
             .zip(&r.images)
             .all(|(mid, p)| mid == &p.message_id)
+}
+// During a handoff the trusted task and its offered tools must both exclude
+// replies. Focus consent, image slices and the read grant are checked separately.
+fn non_reply_task(task: &Value, r: &ModelRequest) -> bool {
+    if !task["focusDraft"].is_null() || r.tools.iter().any(|tool| tool.name == "messages_reply") {
+        return false;
+    }
+    let key = task["businessKey"].as_str().unwrap_or_default();
+    if key.starts_with("focus-analysis:") {
+        return task["focusAnalysis"].is_string();
+    }
+    if key.starts_with("review:") {
+        return task["review"].is_object()
+            && r.tools.len() == 1
+            && r.tools[0].name == "memory_search";
+    }
+    (key.starts_with("owner:") || key.starts_with("commitment:"))
+        && task["source"]["type"] == "owner_gui"
+        && task["localOnly"] != true
 }
 fn current_focus_task(s: &Value, t: &Value, r: &ModelRequest, now: u64) -> bool {
     let key = t["businessKey"].as_str().unwrap_or_default();

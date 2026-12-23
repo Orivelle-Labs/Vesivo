@@ -231,9 +231,7 @@ impl Service {
                 self.agent_owner()?;
                 let mut pol = self.policy(&account, s(&p["chatId"]))?;
                 allow(!pol.is_null(), "此会话没有代理策略。")?;
-                self.agent_tx(|| {
-                    self.takeover(&mut pol, yes(&p["takenOver"]), "本人已接管此会话。", None)
-                })?;
+                self.agent_tx(|| self.takeover(&mut pol, yes(&p["takenOver"]), None))?;
             }
             "tasks.create" => {
                 fields(

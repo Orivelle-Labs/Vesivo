@@ -523,6 +523,16 @@ try {
   const access=dialog.locator('.vc-advanced').getByText('跟随全局',{exact:true});
   assert.equal(await access.count(),2);
   await page.screenshot({path:join(work,'defaults.png')});
+  await dialog.getByText(/代理停止起草和发送回复。总结、任务和学习按原设置继续/).waitFor();
+  await click('由我回复');
+  await button('恢复代理回复').waitFor();
+  assert.equal(await button('由我回复').count(),0);
+  assert.equal(service.snapshot().agent.policies.find(p=>p.chatId==='oc_fixture').takenOver,true);
+  assert.ok(service.snapshot().agent.policies.filter(p=>p.chatId!=='oc_fixture').every(p=>!p.takenOver));
+  await screenshot('owner-replies');
+  await click('恢复代理回复');
+  await button('由我回复').waitFor();
+  assert.equal(service.snapshot().agent.policies.find(p=>p.chatId==='oc_fixture').takenOver,false);
   await click('单独设置读取'); await dialog.locator('#read-windows').fill('4');
   await dialog.getByRole('checkbox').check(); await click('保存单独读取');await dialog.locator('summary').filter({hasText:'更多设置'}).click();
   await button('恢复全局读取').waitFor();
@@ -860,7 +870,7 @@ try {
   await dialog.getByRole('button',{name:'保存',exact:true}).click();await dialog.waitFor({state:'hidden'});
   assert.equal(service.snapshot().agent.learning.enabled,false);
   await nav('会话');await click('待处理');await chat('林悦').click();
-  await click('继续此会话');await until(()=>!service.snapshot().agent.policies.find(p=>p.chatId==='oc_fixture').takenOver);
+  await click('恢复代理回复');await until(()=>!service.snapshot().agent.policies.find(p=>p.chatId==='oc_fixture').takenOver);
   assert.equal(modelRequests.length,5);assert.equal(sends.length,1);
   await nav('设置');assert.equal(await page.getByRole('switch',{name:'启用自主代理'}).count(),0);
   assert.equal(await page.getByText('全局规则').count(),0);
@@ -1024,6 +1034,14 @@ try {
   await nav('会话');await click('待处理');
   assert.match(await page.locator('.empty-detail').innerText(),/确认发送.*补充信息.*核对结果.*自主代理已关闭/s);
   await page.screenshot({path:join(work,'pending-empty.png')});
+  const readyInbox=structuredClone(nativeView(service.snapshot()));
+  readyInbox.agent.enabled=true;
+  readyInbox.autonomousEnabled=true;
+  await page.evaluate(s=>globalThis.pushState(s),readyInbox);
+  await page.locator('.empty-detail p:nth-child(2)').waitFor({state:'detached'});
+  assert.doesNotMatch(await page.locator('.empty-detail').innerText(),/当前处理|未回复的事项会保留/);
+  await page.screenshot({path:join(work,'pending-ready.png'),animations:'disabled'});
+  await page.evaluate(s=>globalThis.pushState(s),nativeView(service.snapshot()));
   await nav('记忆');await click('配置');
   const previousSaves=commands.filter(m=>m==='agent.learning').length;
   conflictOnLearning=true;
@@ -1285,6 +1303,21 @@ try {
   await screenshot('focus-groups');
   await groupSearch.press('Enter');
   assert.equal(await groupPicker.innerText(),'产品讨论群');
+  // The frozen JS backend predates independent reply ownership. Supply the
+  // Rust snapshot shape here, and exercise the actual save in the core tests.
+  const showOwnerReplies=async()=>{
+    const view=structuredClone(nativeView(service.snapshot()));
+    view.agent.policies.find(p=>p.chatId==='oc_group').takenOver=true;
+    view.chats.find(c=>c.chatId==='oc_group').takenOver=true;
+    await page.evaluate(s=>globalThis.pushState(s),view);
+  };
+  await showOwnerReplies();
+  await dialog.getByText(/你来回复，青雀继续关注/).waitFor();
+  const consent=dialog.getByRole('checkbox',{name:/允许将该群新消息/});
+  await consent.check();
+  assert.ok(await button('保存关注').isEnabled());
+  await consent.uncheck();
+  await page.evaluate(s=>globalThis.pushState(s),nativeView(service.snapshot()));
   assert.equal(await focusInstruction.inputValue(),'关注上线延期和重大风险');
   assert.equal(await durationPicker.innerText(),'持续关注');
   await durationPicker.click();await page.keyboard.press('Escape');
@@ -1303,7 +1336,8 @@ try {
   await dialog.getByText(/每个不超过 80 字节/).waitFor();
   assert.ok(await button('保存关注').isDisabled());
   await dialog.getByLabel('提前分析的关键词').fill('窗口变化');
-  await dialog.getByRole('switch',{name:'跨群关联'}).click();
+  await dialog.getByText(/两群都开启后.*在本机匹配相同编号.*INC-426.*另一群原文/).waitFor();
+  await dialog.getByRole('switch',{name:'跨群查看同一事项'}).click();
   await dialog.getByRole('switch',{name:'紧急事项通知'}).click();
   await screenshot('focus-advanced');
   await dialog.getByRole('switch',{name:'紧急事项通知'}).click();
@@ -1326,6 +1360,17 @@ try {
   assert.equal(service.snapshot().chats.find(c=>c.chatId==='oc_group').muted,true);
   assert.equal(service.snapshot().agent.focus.count,1);
   assert.equal(modelRequests.length,11);assert.equal(sends.length,1);
+  await showOwnerReplies();
+  const ownerItem=page.locator('.focus-item');
+  await ownerItem.getByText('由你回复',{exact:true}).waitFor();
+  assert.equal(await button('起草回复').count(),0);
+  await ownerItem.getByRole('button',{name:'更多',exact:true}).click();
+  assert.ok(await ownerItem.getByRole('button',{name:'加入任务'}).isEnabled());
+  assert.ok(await ownerItem.getByRole('button',{name:'继续关注'}).isEnabled());
+  await page.screenshot({path:join(work,'focus-owner.png'),animations:'disabled'});
+  await ownerItem.getByRole('button',{name:'更多',exact:true}).click();
+  await page.evaluate(s=>globalThis.pushState(s),nativeView(service.snapshot()));
+  await button('起草回复').waitFor();
   assert.equal(await button('有用').count(),0);
   await page.locator('.vs-notice-banner').waitFor({state:'hidden'});
   await page.screenshot({path:join(work,'focus-feed.png')});
@@ -1351,10 +1396,14 @@ try {
   assert.ok(await button('保存关注').isDisabled());
   await advancedFocus.click();
   assert.equal(await dialog.getByLabel('我的职责',{exact:true}).inputValue(),'发布负责人');
-  assert.equal(await dialog.getByRole('switch',{name:'跨群关联'}).getAttribute('aria-checked'),'true');
+  assert.equal(await dialog.getByRole('switch',{name:'跨群查看同一事项'}).getAttribute('aria-checked'),'true');
   await page.setViewportSize({width:960,height:700});await page.emulateMedia({colorScheme:'dark'});
   await page.waitForFunction(()=>document.documentElement.dataset.vsTheme==='dark');
+  await showOwnerReplies();
+  await dialog.getByText(/你来回复，青雀继续关注/).waitFor();
   await screenshot('focus-compact-dark');
+  assert.ok(await dialog.locator('.focus-notice').evaluate(el=>el.getBoundingClientRect().bottom<=el.parentElement.getBoundingClientRect().bottom));
+  await page.evaluate(s=>globalThis.pushState(s),nativeView(service.snapshot()));
   const footerInView=()=>button('保存关注').evaluate(el=>{
     const area=el.closest('[role=dialog]').getBoundingClientRect(),box=el.getBoundingClientRect();
     return box.top>=area.top && box.bottom<=Math.min(area.bottom,innerHeight);

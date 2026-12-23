@@ -760,6 +760,32 @@ fn scheduled_learning_and_focus_never_inherit_a_manual_exception() {
         "modelFingerprint":r.model_fingerprint,"until":null}]);
     assert!(allowed(&s, &r));
     assert!(!allowed(&s, &write));
+    s["agent"]["policies"][0]["takenOver"] = json!(true);
+    s["chats"][0]["takenOver"] = json!(true);
+    assert!(allowed(&s, &r));
+    assert!(!allowed(&s, &write));
+    let mut draft = s.clone();
+    draft["agent"]["tasks"][i]["businessKey"] = json!("focus-reply:synthetic");
+    draft["agent"]["tasks"][i]["focusDraft"] = json!({"ruleId":"rule-1"});
+    draft["agent"]["tasks"][i]["focusAnalysis"] = Value::Null;
+    assert!(!allowed(&draft, &write));
+    assert!(!allowed(&draft, &r));
+    let mut delegated = s.clone();
+    let task = &mut delegated["agent"]["tasks"][i];
+    task["businessKey"] = json!("owner:synthetic");
+    task["source"] = json!({"type":"owner_gui"});
+    task["focusAnalysis"] = Value::Null;
+    assert!(allowed(&delegated, &r));
+    assert!(!allowed(&delegated, &write));
+    let mut revoked = delegated.clone();
+    revoked["readGrants"][0]["decision"] = json!("revoked");
+    assert!(!allowed(&revoked, &r));
+    delegated["agent"]["tasks"][i]["source"]["type"] = json!("message");
+    assert!(!allowed(&delegated, &r));
+    delegated["agent"]["tasks"][i]["businessKey"] = json!("review:synthetic");
+    delegated["agent"]["tasks"][i]["review"] = json!({"messageId":"om_example"});
+    assert!(allowed(&delegated, &r));
+    assert!(!allowed(&delegated, &write));
     for (pointer, value) in [
         ("/agent/focus/rules/0/confirm", json!(false)),
         ("/agent/focus/rules/0/active", json!(false)),

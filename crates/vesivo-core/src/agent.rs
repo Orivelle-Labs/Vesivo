@@ -106,6 +106,9 @@ fn final_state(t: &V) -> bool {
 fn is_inbox(t: &V) -> bool {
     s(&t["businessKey"]).starts_with("inbox:")
 }
+fn is_reply_task(t: &V) -> bool {
+    is_inbox(t) || !t["focusDraft"].is_null() || s(&t["businessKey"]).starts_with("focus-reply:")
+}
 fn is_work(t: &V) -> bool {
     t["focusAnalysis"].is_null()
         && t["focusDraft"].is_null()

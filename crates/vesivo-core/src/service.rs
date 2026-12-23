@@ -32,9 +32,10 @@ impl Service {
     /// A stop request can interrupt that work before it reaches the queue.
     /// Keep publishing the actual state and revision, including unknown sends.
     pub(crate) fn progress(&self) -> Result<()> {
-        let previous = (self.cancelled() && self.verified_connection())
-            .then(|| self.revision())
-            .transpose()?;
+        let previous = ((self.stopping || self.host.interruption_pending())
+            && self.verified_connection())
+        .then(|| self.revision())
+        .transpose()?;
         self.changed()?;
         if let Some(revision) = previous {
             self.host.interrupted_progress(revision as u64);
@@ -112,7 +113,6 @@ impl Service {
                 if !yes(&p["enabled"])
                     || yes(&p["readBlocked"])
                     || yes(&p["revoked"])
-                    || yes(&p["takenOver"])
                     || deadline(p) <= now
                     || !yes(&p["modelConsent"])
                     || p["modelFingerprint"] != self.model["fingerprint"]
@@ -134,7 +134,8 @@ impl Service {
                 let automatic = agent["replySettings"]["delivery"] == "auto"
                     && items(&p["actions"]).iter().any(|a| a == "reply")
                     && agent::includes_chat(s(&agent["replySettings"]["scope"]), c);
-                send |= scopes.iter().any(|v| v == "im:message.send_as_user")
+                send |= !yes(&p["takenOver"])
+                    && scopes.iter().any(|v| v == "im:message.send_as_user")
                     && (automatic
                         || items(&agent["approvals"]).iter().any(|a| {
                             a["toolName"] == "messages_reply"
