@@ -41,6 +41,7 @@ watch([() => props.approval.approvalId, () => props.approval.digest, () => props
 watch(() => client.snapshot?.connection.accountAlias, () => { open.value = false; reviewed.value = false; });
 const enabled = computed(() => client.canRunAgent && client.snapshot?.agent.enabled && !client.snapshot.runtime.paused && !client.snapshot.runtime.sleeping);
 const simple = computed(() => props.inline && isReply.value && !(props.approval.arguments.sourceDocumentIds as string[] | undefined)?.length && props.approval.reason === '请核对并确认这条回复。');
+defineExpose({simple});
 async function decide(decision: 'approve' | 'reject', direct = false) {
   if (decision === 'approve' && !enabled.value) return;
   if (direct && simple.value && !open.value) reviewed.value = true;

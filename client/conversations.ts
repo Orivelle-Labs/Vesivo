@@ -1,10 +1,16 @@
-import type { AgentApproval, ConversationTask } from '../shared/agent';
+import type { AgentApproval, AgentPolicy, ConversationTask } from '../shared/agent';
 import type { Chat } from '../shared/ipc';
 
 export type ConversationTab = '待处理' | '关注' | '已处理';
 export type ConversationPanel = { kind: 'directory' | 'agent' | 'inbox' | 'drafts'; chatId?: string };
+type Review = {
+  kind: 'progress' | 'unknown' | 'owner' | 'question' | 'redraft' | 'pending';
+  label: string;
+  prompt: string;
+};
 export type ConversationItem = {
   key: string; chatId: string; time: number; summary: string;
+  review?: Review;
   task?: ConversationTask; approval?: AgentApproval; senderName?: string; mentionedMe?: boolean; mentionsAll?: boolean;
   unread?: number; records?: ConversationTask[]; issues?: ConversationItem[];
 };
@@ -87,46 +93,69 @@ export function progressLabel(t?: ConversationTask) {
   return '处理中';
 }
 
-export function decisionPrompt(t: ConversationTask) {
-  if (t.status === 'unknown') return '结果待核对';
+function reviewFor(t: ConversationTask, policy?: AgentPolicy, takenOver = false): Review {
+  if (t.status === 'unknown') return {kind:'unknown',label:'待核对',prompt:'上次操作的结果还不确定。'};
   const progress = progressLabel(t);
   if (progress) {
     const images = imageProgress(t);
-    if (progress === '处理中') return images || '正在处理，来信会保留到处理完成。';
-    return progress + '，尚未发送。' + images;
+    return {kind:'progress',label:progress,prompt:progress === '处理中'
+      ? images || '正在处理，来信会保留到处理完成。' : progress + '，尚未发送。' + images};
   }
-  if (t.pauseSource === 'reply_declined') return '已放弃这份草稿，来信仍待处理。';
-  return t.question || ((t.hasPendingCalls || t.pendingCalls?.length) && t.status === 'waiting_owner' ? '草稿已过期' : t.reason) || '补充回复要点';
+  // Handoff belongs to the chat. A held turn survives resuming the agent,
+  // so its saved reason alone cannot tell us who is replying now.
+  if (policy?.takenOver || takenOver) {
+    return policy?.autoUntil
+      ? {kind:'owner',label:'暂停起草',prompt:'你在飞书发言后，青雀暂停了自动起草。'}
+      : {kind:'owner',label:'由你回复',prompt:'此会话由你回复，青雀不会起草或发送消息。'};
+  }
+  if (t.ownerReview === 'declined' || t.pauseSource === 'reply_declined') {
+    return {kind:'redraft',label:'已放弃草稿',prompt:'已放弃这份草稿，来信仍待处理。'};
+  }
+  if (t.question?.trim()) return {kind:'question',label:'待补充',prompt:t.question.trim()};
+  if (t.status === 'waiting_owner' && (t.hasPendingCalls || t.pendingCalls?.length)) {
+    return {kind:'redraft',label:'草稿已过期',prompt:'草稿已过期'};
+  }
+  if (t.ownerReview === 'skip') return {kind:'pending',label:'待确认',prompt:'青雀建议无需回复。'};
+  const prompt = t.ownerReview === 'aged' ? '这条消息已超过 6 小时，请先查看原文。'
+    : t.ownerReview === 'owner_speaking' ? '这条消息还没有草稿。' : t.reason;
+  return {kind:'pending',label:'待处理',prompt:prompt || '这条消息还没有草稿。'};
+}
+
+export function reviewLabel(item: ConversationItem) {
+  if (item.approval) return item.approval.toolName === 'messages_reply' ? '待回复' : '待审批';
+  return item.review?.label || '待处理';
 }
 
 // Quoted choices remain available for older decisions.
 export function decisionChoices(message = '') {
   const match = message.match(/((?:周|星期)[一二三四五六日天](?:上午|下午|中午|晚上)?|今天|明天|后天)\s*(?:和|还是|或者|或|、)\s*((?:周|星期)[一二三四五六日天](?:上午|下午|中午|晚上)?|今天|明天|后天)/)
-    ?? message.match(/(?:^|[，,。？?：:])\s*([^，,。？?：:\n]{1,12}?)\s*还是\s*([^，,。？?：:\n]{1,12})(?=[，,。？?]|$)/);
+    ?? message.match(/(?:^|[，,。？?：:])\s*([^，,。？?：:\n]{1,12}?)\s*还是\s*([^，,。？?：:\n]{1,12})(?=[？?])/);
   if (!match) return [];
   const choices = [...new Set(match.slice(1).map(s => s.trim()))];
   return choices.length === 2 && choices.every(Boolean) ? choices : [];
 }
 
 export function replyDirections(t?: ConversationTask) {
-  if (!t || t.bodyDeleted || ['unknown','cancelled','completed'].includes(t.status) || progressLabel(t)) return [];
+  if (!t || t.bodyDeleted || t.ownerReview === 'owner_speaking' || ['unknown','cancelled','completed'].includes(t.status) || progressLabel(t)) return [];
   const options = t.question && t.suggestions?.map(s => s.trim()).filter(Boolean);
   if (options && options.length) return [...new Set(options)].slice(0, 3);
-  if (t.ownerReview === 'skip') return ['简单确认收到，不作额外承诺'];
+  if (t.ownerReview === 'skip') return [];
   const quoted = decisionChoices(t.incoming);
   if (quoted.length) return quoted;
   // Older messages and expired drafts may not have model suggestions.
   const context = [t.question, t.incoming].join(' ');
   if (/开会|会议|约个时间|哪天方便|什么时候方便/.test(context))
     return ['先确认议题和预计用时，再核对日程', '请对方提供几个可选时段'];
-  if (/交付|上线|排期|截止|进度/.test(context))
+  if (/交付|上线|排期|截止|进度|验收|测试|测完/.test(context))
     return ['先核对剩余工作和依赖，再确认时间', '说明已完成的部分和当前阻碍，暂不承诺日期'];
-  return ['先说明能确认的部分，列出还需要核实的内容', '请对方补充关键信息，暂不承诺结果'];
+  return [];
 }
 
-export function conversationQueue(tasks: ConversationTask[], pending: AgentApproval[], chats: Chat[] = []) {
+export function conversationQueue(tasks: ConversationTask[], pending: AgentApproval[], chats: Chat[] = [], policies: AgentPolicy[] = []) {
   const replies: ConversationItem[] = [], decisions: ConversationItem[] = [], finished: ConversationTask[] = [];
   const byId = new Map(tasks.map(t => [t.taskId, t]));
+  const byChatPolicy = new Map(policies.filter(p => !p.revoked).map(p => [p.chatId,p]));
+  const taken = new Set(chats.filter(c => c.takenOver).map(c => c.chatId));
   const reviewing = new Set(pending.map(a => a.taskId));
   for (const approval of pending) {
     const task = byId.get(approval.taskId);
@@ -146,9 +175,10 @@ export function conversationQueue(tasks: ConversationTask[], pending: AgentAppro
       continue;
     }
     if (!conversationTask(task) || task.handledClosed) continue;
+    const review = reviewFor(task, byChatPolicy.get(task.chatId), taken.has(task.chatId));
     decisions.push({
       key: task.taskId + '/' + (task.informationVersion ?? 0), chatId: task.chatId, task, time: task.updatedAtMs,
-      summary: decisionPrompt(task),
+      summary: review.prompt, review,
     });
   }
   for (const rows of [replies, decisions]) rows.sort((a,b) => b.time - a.time);

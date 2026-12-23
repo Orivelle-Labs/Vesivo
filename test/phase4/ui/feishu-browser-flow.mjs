@@ -105,6 +105,7 @@ const withMarker=t=>{
 };
 const unread = new Map();
 let showRichMessages = false, restoredCard = false;
+let heldIncoming = '';
 const nativeView = snapshot => ({ ...snapshot, model: fixtureModel,
   data:{...snapshot.data,...reviewVersions,bodyCount:snapshot.data.bodyCount+Number(showRichMessages && restoredCard)},
   agent:{...snapshot.agent,handledRevision,tasks:snapshot.agent.tasks.map(withMarker),
@@ -353,6 +354,14 @@ try {
       if (dismissals.length===1) service.bump(); // Collection advanced, the suggestion did not.
     }
     const reply = await service.handle(request);
+    if (heldIncoming && request.method==='data.messages' && request.params.chatId==='oc_fixture' && reply.ok) {
+      const latest=reply.data.messages[0];
+      reply.data.messages=[
+        {...latest,messageId:'om_held',text:heldIncoming,source:'peer'},
+        {...latest,messageId:'om_tried',text:'请再试一次。',source:'self_unattributed',createTimeMs:latest.createTimeMs-60000},
+      ];
+      reply.data.total=2;
+    }
     if(reply.ok && pendingWeekly)weeklySettings=pendingWeekly;
     if (request.method==='memory.list' && request.params.section==='proposals' && reply.ok) {
       proposalReads++;
@@ -1196,6 +1205,53 @@ try {
   await cycle();await cycle();
   await page.locator('.askbox').getByText('你希望安排哪一天？',{exact:true}).waitFor();
   await page.screenshot({path:join(work,'decision.png')});
+  // The frozen JS worker does not retain new messages during a timed handoff.
+  // Project a persisted Rust turn, then release only the chat-level handoff.
+  const heldView=structuredClone(nativeView(service.snapshot()));
+  const heldTask=heldView.agent.tasks.find(t=>t.source.messageIds.includes('om_decide'));
+  const heldPolicy=heldView.agent.policies.find(p=>p.chatId===heldTask.chatId);
+  const heldChat=heldView.chats.find(c=>c.chatId===heldTask.chatId);
+  const dock=page.locator('.vc-thread .dock');
+  const foot=page.locator('.vc-list .list-foot');
+  const writesBeforeHold=commands.filter(c=>c==='tasks.inbox'||c==='agent.takeover').length;
+  heldIncoming='授权之后还是这样';
+  Object.assign(heldTask,{taskId:'held-turn',source:{type:'message',messageIds:['om_held']},incoming:heldIncoming,
+    ownerReview:'owner_speaking',reason:'本人正在会话中，请核对这条新来信。',pendingCalls:[],question:undefined});
+  heldPolicy.takenOver=heldChat.takenOver=true;
+  heldPolicy.autoUntil=clock+1800000;
+  await page.setViewportSize({width:960,height:700});
+  await page.evaluate(s=>globalThis.pushState(s),heldView);
+  await page.locator('.history .current .bubble').getByText(heldIncoming).waitFor();
+  await button('恢复代理回复').waitFor();
+  assert.match(await dock.innerText(),/飞书.*暂停.*起草/);
+  assert.doesNotMatch(await dock.innerText(),/本人正在|待你决定|补充|重新起草|生成草稿|授权之后|这样/);
+  assert.equal(await dock.locator('textarea,.directions').count(),0);
+  assert.doesNotMatch(await foot.innerText(),/↵|补充/);
+  assert.equal(await chat('林悦').locator('.tag').innerText(),'暂停起草');
+  assert.ok(await dock.evaluate(el=>[el,...el.querySelectorAll('.draft,.draft-actions')].every(n=>n.scrollWidth<=n.clientWidth+1)));
+  await page.screenshot({path:join(work,'owner-paused.png'),animations:'disabled'});
+  heldPolicy.takenOver=heldChat.takenOver=false;
+  heldPolicy.autoUntil=null;
+  await page.evaluate(s=>globalThis.pushState(s),heldView);
+  await button('起草回复').waitFor();
+  assert.ok(await button('起草回复').isEnabled());
+  assert.equal(await dock.locator('textarea,.directions').count(),0);
+  assert.doesNotMatch(await dock.innerText(),/本人正在|暂停|重新起草/);
+  await page.screenshot({path:join(work,'first-draft.png'),animations:'disabled'});
+  await click('补充要点');
+  await noteEditor.fill('请对方说明看到的提示');
+  assert.ok(await button('生成草稿').isEnabled());
+  assert.match(await foot.innerText(),/补充要点/);
+  await click('取消补充');
+  assert.equal(await noteEditor.count(),0);
+  heldTask.ownerReview='declined';
+  await page.evaluate(s=>globalThis.pushState(s),heldView);
+  await button('重新起草').waitFor();
+  assert.equal(await noteEditor.count(),0);
+  assert.equal(await button('起草回复').count(),0);
+  assert.equal(commands.filter(c=>c==='tasks.inbox'||c==='agent.takeover').length,writesBeforeHold);
+  assert.equal(modelRequests.length,8);
+  heldIncoming='';
   // Model suggestions come from the native service. Exercise its projection
   // separately from the legacy question-only fixture used in the next step.
   const suggested=structuredClone(nativeView(service.snapshot()));
