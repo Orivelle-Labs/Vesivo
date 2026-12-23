@@ -666,6 +666,7 @@ fn oauth_parsing_is_separate_from_api_and_never_passes_through_diagnostics() {
         ("policy", "access_denied", "permission"),
         ("internal", "storage", "storage"),
         ("authentication", "dpop_key_missing", "auth"),
+        ("authentication", "dpop_required", "auth"),
     ] {
         let stderr = format!(
             "progress\n{}\n",
@@ -675,6 +676,49 @@ fn oauth_parsing_is_separate_from_api_and_never_passes_through_diagnostics() {
         assert_eq!(r["kind"], kind);
         assert_eq!(r["subtype"], sub);
         assert!(!r.to_string().contains("SECRET"));
+    }
+}
+#[test]
+fn device_grant_reports_bearer_only_for_the_pinned_cli_token_endpoint_error() {
+    let p = json!({"deviceCode":"synthetic"});
+    for (message, bearer) in [
+        (
+            r#"Token Endpoint returned "Bearer" token_type for a DPoP request"#,
+            true,
+        ),
+        (
+            r#"Token Endpoint returned "bearer" token_type for a DPoP request"#,
+            true,
+        ),
+        (
+            r#"Token Endpoint returned "" token_type for a DPoP request"#,
+            false,
+        ),
+        (
+            "this profile requires DPoP but the stored access token is Bearer",
+            false,
+        ),
+        ("SECRET Bearer", false),
+    ] {
+        let error = json!({"ok":false,"error":{"type":"authentication","subtype":"dpop_required",
+            "message":message,"hint":"SECRET","request_url":"https://invalid.test/SECRET"}});
+        let stderr = format!(
+            "[lark-cli] [WARN] SECRET\n{}\n",
+            serde_json::to_string_pretty(&error).unwrap()
+        );
+        let result = parse("completeLogin", &p, V::Null, &stderr, 3);
+        assert_eq!(result["kind"], "auth");
+        assert_eq!(result["subtype"], "dpop_required");
+        assert_eq!(result["reason"] == "bearer_issued", bearer);
+        assert!(!result.to_string().contains("SECRET"));
+        let start = parse(
+            "beginLogin",
+            &json!({"scopes":["im:chat:read"]}),
+            V::Null,
+            &stderr,
+            3,
+        );
+        assert!(start.get("reason").is_none());
     }
 }
 #[test]

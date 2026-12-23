@@ -574,31 +574,153 @@ fn unanswered_turn_survives_expiry_restart_rejection_and_model_skip_until_dismis
 }
 
 #[test]
-fn resuming_after_owner_activity_keeps_the_held_message_until_an_explicit_first_draft() {
+fn fresh_followups_after_owner_speech_get_a_draft_without_sending_or_asking_again() {
+    for (chat, custom) in [(PERSON, false), (GROUP, false), (PERSON, true)] {
+        let (_root, h, mut v) = setup();
+        if custom {
+            let p = policy(&v);
+            call(&mut v, "agent.policy.save", p);
+        }
+        call(
+            &mut v,
+            "agent.replies",
+            json!({"scope":"both","delivery":"auto"}),
+        );
+        let mut mine = incoming(chat, "om_just_sent", "请再试一次。");
+        mine["sender"]["id"] = json!(OWNER);
+        h.feed(&mut v, mine);
+        let mut follow = incoming(chat, "om_still", "授权之后还是这样");
+        if chat == GROUP {
+            follow["mentionOpenIds"] = json!([OWNER]);
+        }
+        h.push(answer("方便把现在看到的提示发给我吗？"));
+        h.feed(&mut v, follow);
+        assert_eq!((h.count(), h.writes()), (1, 0));
+        assert_eq!(approval(&v)["arguments"]["parentMessageId"], "om_still");
+        let t = first(&v);
+        assert!(t["ownerReview"].is_null() && t["question"].is_null() && t["autoRuleId"].is_null());
+        let requests = h.requests.lock().unwrap();
+        let prompt = s(&requests[0]["messages"][0]["content"]);
+        assert!(prompt.contains("发送由用户另行确认") && !prompt.contains("decision"));
+        assert_eq!(items(&requests[0]["tools"]).len(), 1);
+    }
+}
+
+#[test]
+fn explicit_owner_handoff_still_blocks_new_drafts_after_speaking() {
     let (_root, h, mut v) = setup();
-    let mut owner = incoming(PERSON, "om_owner", "请再试一次。");
+    call(
+        &mut v,
+        "agent.takeover",
+        json!({"chatId":PERSON,"takenOver":true}),
+    );
+    let mut mine = incoming(PERSON, "om_manual", "我自己跟进。");
+    mine["sender"]["id"] = json!(OWNER);
+    h.feed(&mut v, mine);
+    h.feed(&mut v, incoming(PERSON, "om_while_manual", "还有问题。"));
+    h.advance(31 * 60_000);
+    h.feed(&mut v, incoming(PERSON, "om_follow_manual", "现在呢？"));
+    let p = v.policy(&v.active_key().unwrap(), PERSON).unwrap();
+    assert!(yes(&p["takenOver"]) && p["autoUntil"].is_null());
+    assert_eq!((h.count(), h.writes()), (0, 0));
+    assert!(items(&v.agent_snapshot().unwrap()["approvals"]).is_empty());
+}
+
+#[test]
+fn resuming_after_owner_activity_keeps_an_ambiguous_earlier_turn_until_explicit_draft() {
+    let (_root, h, mut v) = setup();
+    h.push(answer(r#"{"decision":"先核对哪个环节？"}"#));
+    h.feed(
+        &mut v,
+        merged(
+            incoming(GROUP, "om_still", "授权之后还是这样"),
+            &json!({"mentionOpenIds":[OWNER]}),
+        ),
+    );
+    let mut owner = incoming(GROUP, "om_owner", "我再看下另一件事。");
     owner["sender"]["id"] = json!(OWNER);
     h.feed(&mut v, owner);
-    h.feed(&mut v, incoming(PERSON, "om_still", "授权之后还是这样"));
     let held = first(&v);
     assert_eq!(held["ownerReview"], "owner_speaking");
-    assert_eq!(held["reason"], "你在飞书发言后，青雀暂停了自动起草。");
+    assert_eq!(held["reason"], "这条消息还需要回复吗？");
     assert!(held["question"].is_null() && held["suggestions"].is_null());
     let draft = json!({"taskId":held["taskId"],"version":held["informationVersion"],"action":"redraft","note":""});
     assert_eq!(request(&mut v, "tasks.inbox", draft.clone())["ok"], false);
     call(
         &mut v,
         "agent.takeover",
-        json!({"chatId":PERSON,"takenOver":false}),
+        json!({"chatId":GROUP,"takenOver":false}),
     );
     v.agent_tick().unwrap();
     assert_eq!(first(&v)["status"], "waiting_owner");
-    assert_eq!((h.count(), h.writes()), (0, 0));
+    assert_eq!((h.count(), h.writes()), (1, 0));
     h.push(answer("我来核对一下。"));
     call(&mut v, "tasks.inbox", draft);
     v.agent_tick().unwrap();
     assert_eq!(approval(&v)["taskId"], held["taskId"]);
-    assert_eq!((h.count(), h.writes()), (1, 0));
+    assert_eq!((h.count(), h.writes()), (2, 0));
+}
+
+#[test]
+fn returning_a_held_turn_drafts_only_the_selected_reply_and_requires_confirmation() {
+    let (_root, h, mut v) = setup();
+    // A normally automatic chat still needs approval for a manually picked turn.
+    call(
+        &mut v,
+        "agent.replies",
+        json!({"scope":"both","delivery":"auto"}),
+    );
+    h.push(answer(r#"{"decision":"要如何处理？"}"#));
+    h.feed(
+        &mut v,
+        incoming(PERSON, "om_wait_first", "授权之后还是这样"),
+    );
+    h.push(answer(r#"{"decision":"如何安排？"}"#));
+    h.feed(
+        &mut v,
+        incoming(PERSON, "om_wait_other", "另一个项目怎么安排？"),
+    );
+    let mut mine = incoming(PERSON, "om_my_reply", "我在看。");
+    mine["sender"]["id"] = json!(OWNER);
+    h.feed(&mut v, mine);
+    let account = v.active_key().unwrap();
+    let held = v.agent_tasks(&account, Some(PERSON)).unwrap()[0].clone();
+    assert_eq!(held["ownerReview"], "owner_speaking");
+    assert_eq!((h.count(), h.writes()), (2, 0));
+    let command = json!({"chatId":PERSON,"takenOver":false,"draft":{"taskId":held["taskId"],"version":held["informationVersion"]}});
+    for i in 0..4 {
+        let mut bad = command.clone();
+        match i {
+            0 => bad["draft"]["version"] = json!(999),
+            1 => bad["chatId"] = json!(GROUP),
+            2 => bad["takenOver"] = json!(true),
+            _ => bad["draft"]["note"] = json!("forged"),
+        }
+        assert_eq!(request(&mut v, "agent.takeover", bad)["ok"], false);
+        assert_eq!(v.policy(&account, PERSON).unwrap()["takenOver"], true);
+    }
+    call(&mut v, "agent.configure", json!({"enabled":false}));
+    assert_eq!(
+        request(&mut v, "agent.takeover", command.clone())["ok"],
+        false
+    );
+    assert_eq!(v.policy(&account, PERSON).unwrap()["takenOver"], true);
+    call(&mut v, "agent.configure", json!({"enabled":true}));
+    h.push(answer("方便把现在看到的提示发给我吗？"));
+    call(&mut v, "agent.takeover", command.clone());
+    assert_eq!(v.policy(&account, PERSON).unwrap()["takenOver"], false);
+    let turns = v.agent_tasks(&account, Some(PERSON)).unwrap();
+    assert_eq!(turns.len(), 2);
+    assert_eq!(turns[0]["status"], "queued");
+    assert!(turns[0]["ownerReview"].is_null() && turns[0]["autoRuleId"].is_null());
+    assert_eq!(turns[1]["status"], "waiting_owner");
+    assert_eq!(request(&mut v, "agent.takeover", command)["ok"], false);
+    v.agent_tick().unwrap();
+    assert_eq!(approval(&v)["taskId"], held["taskId"]);
+    assert_eq!((h.count(), h.writes()), (3, 0));
+    let requests = h.requests.lock().unwrap();
+    assert!(s(&requests[2]["messages"][0]["content"]).contains("本人已要求起草"));
+    assert!(s(&requests[2]["messages"][1]["content"]).contains("授权之后还是这样"));
 }
 
 #[test]
@@ -610,7 +732,7 @@ fn only_a_matching_group_reply_or_owner_action_closes_each_independent_turn() {
             &mut v,
             merged(
                 incoming(GROUP, id, "何时确认？"),
-                &json!({"mentionOpenIds":[OWNER]}),
+                &json!({"mentionOpenIds":[OWNER],"threadId":format!("omt_{id}")}),
             ),
         );
     }
@@ -742,18 +864,25 @@ fn release_quiet_period_follows_the_last_private_message_without_losing_pending_
     mine["sender"]["id"] = json!(OWNER);
     h.feed(&mut v, mine);
     h.advance(29 * 60_000 - 31_000);
+    h.push(answer("有什么事吗？"));
     h.feed(&mut v, incoming(PERSON, "om_29", "有空吗？"));
     assert_eq!(first(&v)["status"], "waiting_owner");
-    h.push(answer("我们明天沟通。"));
+    let original = approval(&v);
+    assert_eq!((h.count(), h.writes()), (1, 0));
+    h.push(answer("明天想约几点？"));
     h.advance(2 * 60_000 - 31_000);
     h.feed(&mut v, incoming(PERSON, "om_31", "明天时间如何？"));
-    assert_eq!((h.count(), h.writes()), (0, 0));
+    assert_eq!((h.count(), h.writes()), (2, 0));
     let pending = first(&v);
     assert_eq!(pending["status"], "waiting_owner");
     assert_eq!(latest(&pending), "om_31");
+    assert_eq!(pending["source"]["messageIds"], json!(["om_29", "om_31"]));
+    assert_ne!(approval(&v)["approvalId"], original["approvalId"]);
+    h.push(answer("我们明天沟通。"));
     h.advance(30 * 60_000 - 31_000);
     h.feed(&mut v, incoming(PERSON, "om_61", "请再看看。"));
-    assert_eq!((h.count(), h.writes()), (1, 1));
+    assert_eq!((h.count(), h.writes()), (3, 1));
+    assert_eq!(h.sent.lock().unwrap()[0]["text"], "我们明天沟通。");
     call(
         &mut v,
         "agent.takeover",
@@ -761,7 +890,7 @@ fn release_quiet_period_follows_the_last_private_message_without_losing_pending_
     );
     h.advance(31 * 60_000);
     h.feed(&mut v, incoming(PERSON, "om_later", "还在吗？"));
-    assert_eq!((h.count(), h.writes()), (1, 1));
+    assert_eq!((h.count(), h.writes()), (3, 1));
 }
 
 #[test]

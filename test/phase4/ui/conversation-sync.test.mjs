@@ -225,7 +225,7 @@ test('unread totals include every visible conversation independently of pending 
   assert.deepEqual(client.newChats.map(c=>c.chatId),['last']);
 });
 
-test('resume replies crosses only one pre-admission conflict with the same chat and authority',async t=>{
+function replyFixture(t){
   const client=reviewFixture(t);
   const initial=structuredClone(client.snapshot),chatId='oc_owner',profile='vesivo-owned-v1';
   Object.assign(initial.connection,{profile,independentStorageAccepted:true,readReady:true,scopeGranted:['im:chat:read']});
@@ -237,15 +237,53 @@ test('resume replies crosses only one pre-admission conflict with the same chat 
   initial.agent.replySettings={delivery:'review',scope:'both'};
   initial.agent.policies=[{chatId,policyId:'policy',accountKey:'owner',version:2,readGrantId:'read',takenOver:true,enabled:true,actions:['reply']}];
   initial.readGrants=[{grantId:'read',chatIds:[chatId,'oc_other'],decision:'allowed',revision:3,usage:[]}];
-  let next,attempts,mode;
+  const draft={taskId:'held',version:3};
+  initial.agent.tasks.push({chatId,taskId:draft.taskId,status:'waiting_owner',ownerReview:'owner_speaking',informationVersion:draft.version});
+  return {client,initial,chatId,draft};
+}
+
+test('a draft request may cross one unread refresh but never a changed message set or a second conflict',async t=>{
+  const {client,initial,draft}=replyFixture(t);
+  initial.agent.policies[0].takenOver=initial.chats[0].takenOver=false;
+  const task=initial.agent.tasks.find(t=>t.taskId===draft.taskId);
+  task.source={type:'message',messageIds:['a','b']};
+  let next,mode,attempts;
+  mockIPC((_,{request})=>{
+    const answer={requestId:request.requestId,revision:next.revision,ok:true};
+    if(request.method==='snapshot')return {...answer,data:next};
+    assert.equal(request.method,'tasks.inbox');
+    attempts.push(request);
+    if(attempts.length===2 && mode!=='again')return {...answer,revision:3,data:{...next,revision:3}};
+    if(attempts.length===2)next={...next,revision:3};
+    return {...answer,revision:next.revision,ok:false,error:{kind:'conflict',message:'状态已变化，请刷新后再确认。'}};
+  });
+  for(mode of ['unread','note','another','version','taken','again','dismiss']){
+    client.snapshot=initial;attempts=[];next=structuredClone(initial);next.revision=2;
+    next.chats[0].activity.unreadCount=0;
+    const row=next.agent.tasks.find(t=>t.taskId===draft.taskId);
+    if(mode==='another')row.source.messageIds.push('c');
+    if(mode==='version')row.informationVersion++;
+    if(mode==='taken')next.agent.policies[0].takenOver=true;
+    const params={...draft,action:mode==='note'?'answer':mode==='dismiss'?'dismiss':'redraft',note:mode==='note'?'先询问时间':''};
+    const result=await client.call('tasks.inbox',params);
+    assert.deepEqual(attempts.map(r=>r.expectedRevision),['unread','note','again'].includes(mode)?[1,2]:[1],mode);
+    assert.equal(!!result,['unread','note'].includes(mode),mode);
+    for(const attempt of attempts)assert.deepEqual(attempt.params,params);
+    assert.equal(client.busy,false);
+  }
+});
+
+test('resume replies crosses only one pre-admission conflict with the same chat and authority',async t=>{
+  const {client,initial,chatId,draft}=replyFixture(t);
+  let next,attempts,mode,params;
   mockIPC((_,{request})=>{
     if(mode==='again' && request.method==='agent.takeover' && attempts.length===1)next={...next,revision:3};
     const answer={requestId:request.requestId,revision:next.revision,ok:true};
     if(request.method==='snapshot')return {...answer,data:next};
     assert.equal(request.method,'agent.takeover');
-    assert.deepEqual(request.params,{chatId,takenOver:false});
+    assert.deepEqual(request.params,params);
     attempts.push(request);
-    if(attempts.length===2 && mode==='progress'){
+    if(attempts.length===2 && ['progress','draft'].includes(mode)){
       const resumed=structuredClone(next);
       resumed.agent.policies[0].takenOver=resumed.chats[0].takenOver=false;
       return {...answer,revision:3,data:{...resumed,revision:3}};
@@ -253,7 +291,8 @@ test('resume replies crosses only one pre-admission conflict with the same chat 
     return {...answer,ok:false,error:{kind:mode==='unknown'?'unknown':'conflict',
       message:mode==='busy'?'这项操作仍在进行，请等待当前结果。':'状态已变化，请刷新后再确认。'}};
   });
-  for(mode of ['progress','again','session','policy','read','activity','delivery','send','task','busy','unknown','paused','autoUntil','already']){
+  for(mode of ['progress','again','session','policy','read','activity','delivery','send','task','busy','unknown','paused','autoUntil','already','draft','draftChanged','draftReleased']){
+    params={chatId,takenOver:false,...(mode.startsWith('draft')?{draft}:{})};
     attempts=[];client.snapshot=initial;next=structuredClone(initial);next.revision=2;
     next.readGrants[0].usage=[{chatId,windowsUsed:2}];
     next.readGrants[0].chatIds.reverse();
@@ -267,13 +306,15 @@ test('resume replies crosses only one pre-admission conflict with the same chat 
     if(mode==='task')next.agent.tasks.push({chatId,taskId:'new',status:'paused',pauseSource:'takeover'});
     if(mode==='paused')next.runtime.paused=true;
     if(mode==='autoUntil')next.agent.policies[0].autoUntil=Date.now()+60000;
-    if(mode==='already')next.agent.policies[0].takenOver=next.chats[0].takenOver=false;
-    const result=await client.call('agent.takeover',{chatId,takenOver:false});
-    assert.deepEqual(attempts.map(r=>r.expectedRevision),['progress','again'].includes(mode)?[1,2]:[1],mode);
+    if(mode==='draftChanged')next.agent.tasks.find(t=>t.taskId===draft.taskId).informationVersion++;
+    if(mode==='already'||mode==='draftReleased')next.agent.policies[0].takenOver=next.chats[0].takenOver=false;
+    const result=await client.call('agent.takeover',params);
+    assert.deepEqual(attempts.map(r=>r.expectedRevision),['progress','again','draft'].includes(mode)?[1,2]:[1],mode);
     assert.equal(new Set(attempts.map(r=>r.requestId)).size,attempts.length);
-    assert.equal(!!result,['progress','already'].includes(mode),mode);
-    assert.equal(client.snapshot.agent.policies[0].takenOver,!result,mode);
-    assert.equal(client.snapshot.chats[0].takenOver,!result,mode);
+    assert.equal(!!result,['progress','already','draft'].includes(mode),mode);
+    assert.equal(client.snapshot.agent.policies[0].takenOver,!result && mode!=='draftReleased',mode);
+    assert.equal(client.snapshot.chats[0].takenOver,!result && mode!=='draftReleased',mode);
+    if(mode==='draftReleased')assert.match(client.error,/核对这条消息后再起草/);
     if(mode==='activity')assert.match(client.error,/新消息/);
     if(mode==='again')assert.match(client.error,/仍在更新/);
     if(mode==='send')assert.match(client.error,/权限已变化/);

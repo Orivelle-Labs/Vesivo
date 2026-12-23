@@ -9,11 +9,17 @@ import MessageText from './MessageText.vue';
 import Icon from './Icon.vue';
 
 const props=defineProps<{chatId:string}>();
-const emit=defineEmits<{configure:[chatId:string];pending:[]}>();
+const emit=defineEmits<{configure:[chatId:string];pending:[chatId:string,taskId?:string]}>();
 const client=useClientStore();
 const focus=computed(()=>client.snapshot?.agent.focus);
 const names=computed(()=>new Map(client.selectedChats.map(c=>[c.chatId,c.name])));
-const ownerReplies=computed(()=>new Set(client.snapshot?.agent.policies.filter(p=>p.takenOver).map(p=>p.chatId)));
+const ownerReplies=computed(()=>new Set(client.snapshot?.agent.policies.filter(p=>p.takenOver && !p.autoUntil).map(p=>p.chatId)));
+function pendingReply(x:FocusItem) {
+  const target=x.sources.at(-1);
+  return target && client.queue.all.find(row=>row.chatId===x.chatId && row.task?.ownerReview!=='focus'
+    && (row.task?.businessKey.startsWith('focus-reply:') || row.task?.businessKey.startsWith('inbox:'))
+    && row.task.source.messageIds.includes(target))?.task?.taskId;
+}
 const rule=computed(()=>focus.value?.rules.find(r=>r.chatId===props.chatId));
 const status=computed(()=>!client.snapshot?.agent.enabled || client.snapshot.runtime.paused || client.snapshot.runtime.sleeping
   ? '代理已暂停，暂不分析新消息。' : client.globalRead?.collectionPaused ? '收信已暂停。' : '');
@@ -56,7 +62,7 @@ async function act(x:FocusItem,action:FocusAction){
   if(client.busy||day.value||action==='draft'&&ownerReplies.value.has(x.chatId))return;
   const result=await client.call('agent.focusAction',{itemId:x.itemId,version:x.version,action});
   if(!result)return;
-  if(action==='draft'){client.notify('正在起草，发送前需逐条确认。');emit('pending');}
+  if(action==='draft'){client.notify('正在起草，发送前需逐条确认。');emit('pending',x.chatId,pendingReply(x));}
   else if(action==='useful'||action==='irrelevant')client.notify('反馈将用于该群后续分析。');
 }
 async function capture(x:FocusItem){
@@ -109,6 +115,7 @@ const timestamp=(at:number)=>new Date(at).toLocaleString('zh-CN',{month:'numeric
           <template v-if="!day&&!x.ignored">
             <button v-if="!x.seen" class="plain" :disabled="client.busy" @click="act(x,'seen')">已知悉</button>
             <span v-if="ownerReplies.has(x.chatId)">由你回复</span>
+            <button v-else-if="pendingReply(x)" class="plain" @click="emit('pending',x.chatId,pendingReply(x))">查看待处理</button>
             <button v-else class="plain" :disabled="client.busy||!!status||!client.inReplyScope('group')||!focus?.rules.find(r=>r.chatId===x.chatId)?.active" @click="act(x,'draft')">起草回复</button>
             <button class="plain more-actions" :aria-expanded="expanded===x.itemId" @click="expanded=expanded===x.itemId?'':x.itemId">更多<Icon name="down"/></button>
           </template>

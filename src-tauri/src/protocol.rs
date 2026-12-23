@@ -583,7 +583,17 @@ fn validate_agent(method: &str, p: &Value) -> NativeResult<()> {
             ensure(p["policyId"].as_str().is_some_and(valid_id))?;
         }
         "agent.takeover" => {
-            fields(p, &["chatId", "takenOver"])?;
+            if let Some(draft) = p.get("draft") {
+                fields(p, &["chatId", "takenOver", "draft"])?;
+                fields(draft, &["taskId", "version"])?;
+                ensure(
+                    p["takenOver"] == false
+                        && draft["taskId"].as_str().is_some_and(valid_id)
+                        && draft["version"].is_u64(),
+                )?;
+            } else {
+                fields(p, &["chatId", "takenOver"])?;
+            }
             ensure(p["chatId"].as_str().is_some_and(chat_id) && p["takenOver"].is_boolean())?;
         }
         "tasks.create" => {
@@ -661,7 +671,9 @@ fn validate_agent(method: &str, p: &Value) -> NativeResult<()> {
                     && match p["action"].as_str() {
                         Some("answer") => text(&p["note"], 1000),
                         Some("track") => text(&p["note"], 240),
-                        Some("save" | "dismiss" | "redraft" | "takeover") => p["note"] == "",
+                        Some("save" | "dismiss" | "redraft" | "takeover" | "replied") => {
+                            p["note"] == ""
+                        }
                         _ => false,
                     },
             )?;
@@ -812,7 +824,7 @@ pub fn validate_request(r: &ProductRequest) -> NativeResult<()> {
         }
         "connection.start" => {
             let p: Start = decode(&r.params)?;
-            ensure(["create", "restore"].contains(&p.mode.as_str()))?;
+            ensure(["create", "restore", "reauthorize"].contains(&p.mode.as_str()))?;
         }
         "connection.archivePreparation" => {
             let p: ArchivePreparation = decode(&r.params)?;
@@ -1202,6 +1214,16 @@ mod tests {
         ] {
             assert!(validate_request(&request("connection.prepare", params)).is_err());
         }
+        assert!(
+            validate_request(&request("connection.start", json!({"mode":"reauthorize"}))).is_ok()
+        );
+        for params in [
+            json!({"mode":"reauthorize","appId":"cli_other"}),
+            json!({"mode":"reauthorize","dpopMode":"preferred"}),
+            json!({"mode":"reset"}),
+        ] {
+            assert!(validate_request(&request("connection.start", params)).is_err());
+        }
         let valid = json!({"confirmIndependentLogin":true});
         assert!(validate_request(&request("model.login.start", valid.clone())).is_ok());
         for extra in ["path", "url", "args", "token", "HOME", "CODEX_HOME"] {
@@ -1415,10 +1437,35 @@ mod tests {
             "tasks.inbox",
             json!({"taskId":"work1","version":2,"action":"redraft","note":""})
         ));
+        let resume =
+            json!({"chatId":"oc_work","takenOver":false,"draft":{"taskId":"work1","version":2}});
+        assert!(valid("agent.takeover", resume.clone()));
+        for (field, value) in [
+            ("/takenOver", json!(true)),
+            ("/draft/version", json!(-1)),
+            ("/draft/taskId", json!("")),
+            (
+                "/draft",
+                json!({"taskId":"work1","version":2,"note":"hidden"}),
+            ),
+        ] {
+            let mut forged = resume.clone();
+            *forged.pointer_mut(field).unwrap() = value;
+            assert!(!valid("agent.takeover", forged));
+        }
         assert!(!valid(
             "tasks.inbox",
             json!({"taskId":"work1","version":2,"action":"redraft","note":"send"})
         ));
+        for (note, accepted) in [("", true), ("send", false)] {
+            assert_eq!(
+                valid(
+                    "tasks.inbox",
+                    json!({"taskId":"work1","version":2,"action":"replied","note":note})
+                ),
+                accepted
+            );
+        }
         assert!(valid(
             "tasks.capture",
             json!({"chatId":"oc_work","messageId":"om_incoming"})

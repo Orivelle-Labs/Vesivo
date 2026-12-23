@@ -156,6 +156,9 @@ impl Service {
     fn config_path(&self) -> PathBuf {
         self.feishu_root().join("config/config.json")
     }
+    pub(super) fn configured_app(&self) -> Result<String> {
+        Ok(s(&managed(&self.config_path())?["apps"][0]["appId"]).to_owned())
+    }
     pub(super) fn has_config(&self) -> Result<bool> {
         match fs::symlink_metadata(self.config_path()) {
             Ok(_) => Ok(true),
@@ -212,6 +215,13 @@ impl Service {
             self.login_failure(&json!({"kind":"auth","subtype":"dpop_config"}))?;
             return Ok(false);
         };
+        if self.connection["authorizationApp"]
+            .as_str()
+            .is_some_and(|app| c["apps"][0]["appId"] != app)
+        {
+            self.login_failure(&json!({"kind":"auth","subtype":"dpop_config"}))?;
+            return Ok(false);
+        }
         if c["apps"][0]["dpopMode"] == "required" {
             return Ok(true);
         }
@@ -219,8 +229,10 @@ impl Service {
             let out = self.cli("requireDpop", &json!({}))?;
             self.running_connection()?;
             if out["ok"] == true
-                && managed(&self.config_path())
-                    .is_ok_and(|v| v["apps"][0]["dpopMode"] == "required")
+                && managed(&self.config_path()).is_ok_and(|v| {
+                    v["apps"][0]["dpopMode"] == "required"
+                        && v["apps"][0]["appId"] == c["apps"][0]["appId"]
+                })
             {
                 return Ok(true);
             }

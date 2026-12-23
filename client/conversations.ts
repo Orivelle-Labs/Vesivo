@@ -4,7 +4,7 @@ import type { Chat } from '../shared/ipc';
 export type ConversationTab = '待处理' | '关注' | '已处理';
 export type ConversationPanel = { kind: 'directory' | 'agent' | 'inbox' | 'drafts'; chatId?: string };
 type Review = {
-  kind: 'progress' | 'unknown' | 'owner' | 'question' | 'redraft' | 'pending';
+  kind: 'progress' | 'unknown' | 'owner' | 'check-reply' | 'question' | 'redraft' | 'retry' | 'pending';
   label: string;
   prompt: string;
 };
@@ -28,6 +28,8 @@ export function hasNewActivity(chat: Chat) {
 }
 
 function handledReason(task: ConversationTask) {
+  if (task.reason === '已接管') return '本轮由你回复';
+  if (task.reason === '本人确认无需处理') return '无需回复';
   if (task.reason) return task.reason;
   if (task.pauseSource === 'takeover') return '已接管';
   if (task.status === 'completed' && task.steps?.some(step => step.name === 'messages_reply'
@@ -36,7 +38,7 @@ function handledReason(task: ConversationTask) {
 }
 
 function conversationTask(task: ConversationTask) {
-  return !task.bodyDeleted && (task.businessKey?.startsWith('inbox:') || task.businessKey?.startsWith('focus-reply:'));
+  return !task.bodyDeleted && !task.mergedInto && (task.businessKey?.startsWith('inbox:') || task.businessKey?.startsWith('focus-reply:'));
 }
 
 // Do not retain tool calls, unrelated tasks or full results from older pages.
@@ -93,6 +95,17 @@ export function progressLabel(t?: ConversationTask) {
   return '处理中';
 }
 
+export function canRequestDraft(t?: ConversationTask, policy?: AgentPolicy) {
+  if (!t || !conversationTask(t) || !['waiting_owner','waiting_information','failed'].includes(t.status) && t.pauseSource!=='reply_declined'
+    || t.pendingCalls?.some(call=>(call as {name?:string})?.name!=='messages_reply')) return false;
+  return !!policy?.draftOnly || t.businessKey.startsWith('focus-reply:')
+    || !!policy?.actions?.includes('reply');
+}
+
+export function turnSize(t?: ConversationTask) {
+  return t?.businessKey.startsWith('inbox:') ? t.source?.messageIds.length ?? 0 : 0;
+}
+
 function reviewFor(t: ConversationTask, policy?: AgentPolicy, takenOver = false): Review {
   if (t.status === 'unknown') return {kind:'unknown',label:'待核对',prompt:'上次操作的结果还不确定。'};
   const progress = progressLabel(t);
@@ -101,17 +114,24 @@ function reviewFor(t: ConversationTask, policy?: AgentPolicy, takenOver = false)
     return {kind:'progress',label:progress,prompt:progress === '处理中'
       ? images || '正在处理，来信会保留到处理完成。' : progress + '，尚未发送。' + images};
   }
-  // Handoff belongs to the chat. A held turn survives resuming the agent,
-  // so its saved reason alone cannot tell us who is replying now.
+  // Two old clients used the same marker for a new private follow-up
+  // and a prior turn that the owner's unquoted message might have answered.
+  const followUp = t.reason==='本人正在会话中，请核对这条新来信。'
+    || t.reason==='你在飞书发言后，青雀暂停了自动起草。';
+  if (t.status==='waiting_owner' && t.ownerReview==='owner_speaking' && !followUp) {
+    const count = turnSize(t);
+    return {kind:'check-reply',label:'待确认',prompt:count>1?'这 '+count+' 条消息还需要回复吗？':'这条消息还需要回复吗？'};
+  }
   if (policy?.takenOver || takenOver) {
     return policy?.autoUntil
-      ? {kind:'owner',label:'暂停起草',prompt:'你在飞书发言后，青雀暂停了自动起草。'}
+      ? {kind:'owner',label:'待起草',prompt:'这条消息还没有草稿。'}
       : {kind:'owner',label:'由你回复',prompt:'此会话由你回复，青雀不会起草或发送消息。'};
   }
   if (t.ownerReview === 'declined' || t.pauseSource === 'reply_declined') {
     return {kind:'redraft',label:'已放弃草稿',prompt:'已放弃这份草稿，来信仍待处理。'};
   }
-  if (t.question?.trim()) return {kind:'question',label:'待补充',prompt:t.question.trim()};
+  if (t.ownerReview === 'draft_failed') return {kind:'retry',label:'起草未完成',prompt:t.reason || '没有生成回复，来信已保留。'};
+  if (t.question?.trim()) return {kind:'question',label:canRequestDraft(t,policy)?'待起草':'待补充',prompt:t.question.trim()};
   if (t.status === 'waiting_owner' && (t.hasPendingCalls || t.pendingCalls?.length)) {
     return {kind:'redraft',label:'草稿已过期',prompt:'草稿已过期'};
   }

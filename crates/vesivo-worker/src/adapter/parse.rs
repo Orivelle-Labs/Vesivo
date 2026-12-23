@@ -70,7 +70,7 @@ pub(super) fn handle(
     }
     let raw: V = serde_json::from_slice(&output.stdout).unwrap_or(V::Null);
     if matches!(name, "beginLogin" | "completeLogin") {
-        return login(&raw, &output.stderr, output.exit.unwrap());
+        return login(name, &raw, &output.stderr, output.exit.unwrap());
     }
     if name == "authStatus" && success {
         return status(&raw);
@@ -122,7 +122,7 @@ fn short_name(value: &V) -> V {
         V::String(String::from_utf16_lossy(&units))
     })
 }
-fn login(raw: &V, stderr: &[u8], exit: i32) -> V {
+fn login(name: &str, raw: &V, stderr: &[u8], exit: i32) -> V {
     if exit == 0
         && (1..8192).contains(&s(&raw["device_code"]).len())
         && uint(&raw["expires_in"]).is_some_and(|v| (1..=3600).contains(&v))
@@ -142,7 +142,13 @@ fn login(raw: &V, stderr: &[u8], exit: i32) -> V {
         return json!({"ok":true,"type":"complete","userOpenId":raw["user_open_id"],"displayName":short_name(&raw["user_name"]),"granted":raw["granted"],"missing":raw["missing"].as_array().cloned().unwrap_or_default(),"refreshIssued":raw["refresh_token_issued"]==true,"expiresAt":raw["expires_at"].as_str()});
     }
     let structured = |v: &V| v["ok"] == false && v["error"].is_object();
-    let from_stderr = serde_json::from_slice::<V>(stderr)
+    // The pinned CLI prints an indented JSON envelope, sometimes after
+    // progress or clock warnings. Only parse a complete top-level object.
+    let start = stderr
+        .windows(2)
+        .rposition(|w| w == b"\n{")
+        .map_or(0, |i| i + 1);
+    let from_stderr = serde_json::from_slice::<V>(&stderr[start..])
         .ok()
         .filter(&structured)
         .or_else(|| {
@@ -161,7 +167,17 @@ fn login(raw: &V, stderr: &[u8], exit: i32) -> V {
             .as_object_mut()
             .unwrap()
             .retain(|key, _| matches!(key.as_str(), "ok" | "kind" | "subtype" | "missingScopes"));
-        if e["type"] == "authentication"
+        if name == "completeLogin"
+            && e["type"] == "authentication"
+            && e["subtype"] == "dpop_required"
+            && s(&e["message"]).eq_ignore_ascii_case(
+                r#"Token Endpoint returned "Bearer" token_type for a DPoP request"#,
+            )
+        {
+            // No server-provided message, token type or remediation command
+            // crosses the adapter boundary.
+            reason["reason"] = json!("bearer_issued");
+        } else if e["type"] == "authentication"
             && e["message"] == "authorization failed: Authorization denied by user"
         {
             reason["kind"] = json!("permission");

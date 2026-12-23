@@ -223,7 +223,7 @@ impl Service {
                 })?;
             }
             "agent.takeover" => {
-                fields(p, &["chatId", "takenOver"], &[])?;
+                fields(p, &["chatId", "takenOver"], &["draft"])?;
                 valid(
                     chat_id(&p["chatId"]) && p["takenOver"].is_boolean(),
                     "接管范围无效。",
@@ -231,7 +231,41 @@ impl Service {
                 self.agent_owner()?;
                 let mut pol = self.policy(&account, s(&p["chatId"]))?;
                 allow(!pol.is_null(), "此会话没有代理策略。")?;
-                self.agent_tx(|| self.takeover(&mut pol, yes(&p["takenOver"]), None))?;
+                // Only the pending card chooses a turn. A settings-only resume
+                // never picks a message on the owner's behalf.
+                self.agent_tx(|| {
+                    let Some(draft) = p.get("draft") else {
+                        return self.takeover(&mut pol, yes(&p["takenOver"]), None);
+                    };
+                    fields(draft, &["taskId", "version"], &[])?;
+                    valid(
+                        p["takenOver"] == false
+                            && stable_id(&draft["taskId"])
+                            && integer(&draft["version"], 0, MAX_INT),
+                        "起草目标无效。",
+                    )?;
+                    let t = self.current_task(s(&draft["taskId"]))?;
+                    check(
+                        yes(&pol["takenOver"])
+                            && t["chatId"] == p["chatId"]
+                            && t["status"] == "waiting_owner"
+                            && t["ownerReview"] == "owner_speaking"
+                            && t["informationVersion"] == draft["version"],
+                        "conflict",
+                        "来信已更新，请重新查看。",
+                    )?;
+                    if pol["autoUntil"].is_null() {
+                        self.takeover(&mut pol, false, None)?;
+                    } else {
+                        // Drafting this turn must not re-enable automatic sending.
+                        pol["takenOver"] = json!(false);
+                        self.save_policy(&pol)?;
+                    }
+                    self.inbox_action(&json!({
+                        "action":"redraft","taskId":draft["taskId"],
+                        "version":draft["version"],"note":""
+                    }))
+                })?;
             }
             "tasks.create" => {
                 fields(
@@ -631,7 +665,7 @@ impl Service {
                 && match action {
                     "answer" => text(&p["note"], 1000),
                     "track" => text(&p["note"], 240),
-                    "redraft" | "save" | "dismiss" | "takeover" => p["note"] == "",
+                    "redraft" | "save" | "dismiss" | "takeover" | "replied" => p["note"] == "",
                     _ => false,
                 },
             "操作无效。",
@@ -661,10 +695,16 @@ impl Service {
         )?;
         if action == "answer" || action == "redraft" {
             let pol = self.agent_base(&t, None, true)?;
+            allow(contains(&pol["actions"], "reply"), "当前会话未开启回复。")?;
             check(
-                action != "redraft"
-                    || (yes(&pol["draftOnly"]) || !t["focusDraft"].is_null())
-                        && (t["status"] == "waiting_owner" || t["pauseSource"] == "reply_declined"),
+                t["source"]["type"] == "message"
+                    && items(&t["pendingCalls"])
+                        .iter()
+                        .all(|call| call["name"] == "messages_reply")
+                    && (one_of(
+                        &t["status"],
+                        &["waiting_owner", "waiting_information", "failed"],
+                    ) || t["pauseSource"] == "reply_declined"),
                 "conflict",
                 "没有可更新的草稿。",
             )?;
@@ -683,6 +723,14 @@ impl Service {
                     self.present_incoming(std::iter::once(&mut copy))?;
                     self.save_commitment(&copy, s(&p["note"]).trim(), true)?;
                     "已转为任务，未发送回复"
+                }
+                "replied" => {
+                    check(
+                        t["ownerReview"] == "owner_speaking" && t["status"] == "waiting_owner",
+                        "conflict",
+                        "来信已更新，请重新查看。",
+                    )?;
+                    "本人已回复"
                 }
                 "takeover" => "已接管",
                 _ => "本人确认无需处理",

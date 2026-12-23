@@ -584,8 +584,7 @@ impl Service {
             if t["status"] != "running" {
                 return Ok(());
             }
-            let draft = (yes(&p["draftOnly"]) || !t["focusDraft"].is_null())
-                && t["source"]["type"] == "message";
+            let draft = reply_draft(&t, &p);
             let mut message = match self.infer_images(
                 &t,
                 &p,
@@ -636,6 +635,18 @@ impl Service {
                             "模型建议无需回复，请确认是否结束此事项。",
                             self.now(),
                         );
+                        self.save_context(id, &json!([]))?;
+                    } else if draft_for_review(&t) {
+                        // The owner has already requested a draft. A provider
+                        // that returns its decision envelope again has not
+                        // supplied a reply. Preserve the owner's note and
+                        // allow a deliberate retry, without a second call.
+                        extend(
+                            &mut t,
+                            json!({"status":"waiting_owner","ownerReview":"draft_failed",
+                            "reason":"模型只返回了提问，没有生成回复。来信已保留。"}),
+                        );
+                        remove(&mut t, &["question", "suggestions", "autoRuleId"]);
                         self.save_context(id, &json!([]))?;
                     } else {
                         extend(

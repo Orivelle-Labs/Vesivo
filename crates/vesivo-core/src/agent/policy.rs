@@ -176,7 +176,7 @@ impl Service {
         } else {
             extend(
                 &mut value,
-                json!({"followRead":!g["scope"].is_null(),"chatRevision":n(&chat["permissionRevision"]),"takenOver":yes(&old["takenOver"]),
+                json!({"followRead":!g["scope"].is_null(),"chatRevision":n(&chat["permissionRevision"]),"takenOver":yes(&old["takenOver"]),"autoUntil":old["autoUntil"],
                 "usage":old.get("usage").cloned().unwrap_or_else(zero_usage),"reservedTokens":n(&old["reservedTokens"])}),
             );
             self.replace_policy(&value)
@@ -342,7 +342,7 @@ impl Service {
     }
     pub(super) fn takeover(&self, p: &mut V, taken: bool, owner: Option<&V>) -> Result<()> {
         let timed = owner.is_some()
-            && yes(&p["draftOnly"])
+            && contains(&p["actions"], "reply")
             && (!yes(&p["takenOver"]) || !p["autoUntil"].is_null());
         p["autoUntil"] = if timed {
             json!(
@@ -439,7 +439,7 @@ impl Service {
                         hold_for_owner(
                             &mut t,
                             "owner_speaking",
-                            "你在飞书发过消息，青雀无法确认你是否已回复这一条。",
+                            "这条消息还需要回复吗？",
                             self.now(),
                         );
                     }
