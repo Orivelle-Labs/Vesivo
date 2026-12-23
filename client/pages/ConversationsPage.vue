@@ -11,7 +11,7 @@ import Icon from '../components/Icon.vue';
 import Modal from '../components/Modal.vue';
 import MessageText from '../components/MessageText.vue';
 import { messageBody } from '../message-text';
-import { inboxSections, progressLabel, reviewLabel, type ConversationGroup, type ConversationTab } from '../conversations';
+import { inboxSections, progressLabel, reviewLabel, turnSize, type ConversationGroup, type ConversationTab } from '../conversations';
 import { dateLabel } from '../agent';
 import { day, outgoing, sender, timeLabel, useConversationHistory, useHandledHistory } from '../conversation-history';
 import { useClientStore } from '../stores/client';
@@ -110,15 +110,19 @@ const {scroller, history, more, loading, failed, load, markRead, restore, restor
 const source = computed(() => target.value ? history.value.find(m => m.messageId === target.value) : history.value.at(-1));
 const incoming = computed(() => approval.value?.incoming || task.value?.incoming);
 const reviewing = computed(() => !!approval.value || !!task.value && tab.value==='待处理');
-const taken = computed(() => chat.value?.takenOver || policy.value?.takenOver);
+const groupedIds = computed(() => new Set(reviewing.value && turnSize(task.value)>1 ? task.value?.source.messageIds : []));
+const turnStart = computed(() => groupedIds.value.size
+  ? history.value.find(m=>groupedIds.value.has(m.messageId))?.messageId ?? target.value : target.value);
+const taken = computed(() => !policy.value?.autoUntil && (chat.value?.takenOver || policy.value?.takenOver));
 const subtitle = computed(() => {
   if (!chat.value?.selected) return '已排除';
   if (chat.value.paused) return '会话已暂停';
   if (!chat.value.actions.read_context) return '未开启读取';
   if (client.snapshot?.runtime.paused || client.snapshot?.runtime.sleeping) return '全部活动已暂停';
   if (!client.snapshot?.agent.enabled) return '自主代理已关闭';
-  if (taken.value) return policy.value?.autoUntil ? '自动起草已暂停' : '由你回复';
+  if (taken.value) return '由你回复';
   if (!client.inReplyScope(chat.value.chatType) || !policy.value?.enabled || !policy.value.actions.includes('reply')) return '仅收集';
+  if ((policy.value.autoUntil ?? 0) > client.now) return '新来信先起草，发送前由你确认';
   if (client.replies.delivery === 'auto') return group.value ? '@我或 @所有人时自动回复' : '自动发送';
   return group.value ? '@我或 @所有人时起草' : '发送前逐条确认';
 });
@@ -144,6 +148,11 @@ function changeTab(value: ConversationTab) {
   tab.value = value;
   query.value = '';
   chosen.value = '';
+}
+function openFocusReply(chatId:string, taskId?:string) {
+  changeTab('待处理');
+  chosen.value='chat/'+chatId;
+  issueId.value=taskId || '';
 }
 watch(() => client.conversationTarget, target => {
   if (target) {
@@ -339,7 +348,7 @@ async function saveTask() {
       </div>
       <div v-else class="list-foot"><kbd>↑</kbd><kbd>↓</kbd>切换会话<template v-if="reviewPanel?.editorHint"><i class="divider"></i><kbd>↵</kbd>{{reviewPanel.editorHint}}</template></div>
     </section>
-    <FocusFeed v-if="tab==='关注'" :chat-id="focusGroup" @configure="configure=$event" @pending="changeTab('待处理')" />
+    <FocusFeed v-if="tab==='关注'" :chat-id="focusGroup" @configure="configure=$event" @pending="openFocusReply" />
     <section v-else class="vc-thread">
       <template v-if="active && chat">
         <header class="detail-title" data-tauri-drag-region>
@@ -366,8 +375,8 @@ async function saveTask() {
           <button v-if="more || failed" class="plain" :disabled="loading" @click="load(more)">{{ failed?'重新加载':'查看更早消息' }}</button>
           <template v-for="(m,index) of history" :key="m.messageId">
             <div v-if="!index || day(m.createTimeMs)!==day(history[index-1].createTimeMs)" class="date">{{day(m.createTimeMs)}}</div>
-            <div v-if="m.messageId===target && (reviewing || records.length)" class="unread"><i class="quote"></i>{{reviewing?'待处理消息':'本次处理的消息'}}<i class="quote"></i></div>
-            <article class="msg" :class="{mine:outgoing(m),current:m.messageId===target}" @contextmenu="summarize(m,$event)">
+            <div v-if="m.messageId===turnStart && (reviewing || records.length)" class="unread"><i class="quote"></i>{{groupedIds.size?'合并处理 '+groupedIds.size+' 条来信':reviewing?'待处理消息':'本次处理的消息'}}<i class="quote"></i></div>
+            <article class="msg" :class="{mine:outgoing(m),current:m.messageId===target,grouped:groupedIds.has(m.messageId)}" @contextmenu="summarize(m,$event)">
               <ConversationAvatar :seed="outgoing(m)?'owner':group?sender(m,chat):chat.chatId" :size="35"/>
               <div class="content">
                 <div class="sender">

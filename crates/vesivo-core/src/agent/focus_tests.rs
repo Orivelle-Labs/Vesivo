@@ -235,6 +235,28 @@ fn explicit_handoff_routes_watched_mentions_to_analysis_only() {
 }
 
 #[test]
+fn a_new_watched_item_after_owner_speech_can_be_drafted_without_enabling_auto_send() {
+    let (_dir, h, mut v) = setup();
+    watch(&mut v, GROUP);
+    let mut mine = incoming(GROUP, "om_me", "我核对另一件事。");
+    mine["sender"]["id"] = json!(OWNER);
+    h.feed(&mut v, mine);
+    send_report(&mut v, &h, GROUP, "om_report", "P0 INC-426", json!({}));
+    let account = v.active_key().unwrap();
+    let before = v.policy(&account, GROUP).unwrap();
+    assert!(before["autoUntil"].is_i64());
+    let item = active(&mut v, GROUP);
+    act(&mut v, &item, "draft");
+    h.push(answer("我先确认影响范围。"));
+    v.agent_tick().unwrap();
+    let after = v.policy(&account, GROUP).unwrap();
+    assert_eq!(after["takenOver"], false);
+    assert_eq!(after["autoUntil"], before["autoUntil"]);
+    assert_eq!(approval(&v)["arguments"]["parentMessageId"], "om_report");
+    assert_eq!(h.writes(), 0);
+}
+
+#[test]
 fn speaking_in_a_watched_group_retires_the_draft_but_keeps_the_analysis_batch() {
     let (_dir, h, mut v) = setup();
     watch(&mut v, GROUP);

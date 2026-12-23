@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { activityGroups, conversationQueue, decisionChoices, inboxSections, progressLabel, replyDirections, reviewIdentity } from '../../../client/conversations.ts';
+import { activityGroups, canRequestDraft, conversationQueue, decisionChoices, inboxSections, progressLabel, replyDirections, reviewIdentity, turnSize } from '../../../client/conversations.ts';
 
 const job = (taskId, status, options = {}) => ({
   taskId, businessKey:'inbox:' + taskId, chatId:'oc_shared', informationVersion:2,
@@ -161,13 +161,41 @@ test('the current handoff controls a held message, even with a reason saved by a
     {chatId:held.chatId,takenOver,autoUntil,draftOnly:true}]).decisions[0];
   const timed=row(true,1000);
   assert.equal(timed.review.kind,'owner');
-  assert.match(timed.summary,/飞书.*暂停.*起草/);
+  assert.equal(timed.review.label,'待起草');
+  assert.doesNotMatch(timed.summary,/本人正在|暂停|重新起草|补充/);
   assert.deepEqual(replyDirections(held),[]);
   assert.equal(row(true,null).review.label,'由你回复');
   const resumed=row(false,null);
   assert.equal(resumed.review.kind,'pending');
   assert.doesNotMatch(resumed.summary,/本人正在|暂停|重新起草|补充/);
   assert.equal(resumed.key,timed.key);
+});
+
+test('owner speech on older versions is a single reply check even for a custom reply policy', () => {
+  const task=job('held','waiting_owner',{ownerReview:'owner_speaking',reason:'检测到本人发言，尚未确认已回复此事项。',
+    source:{type:'message',messageIds:['a']},pendingCalls:[]});
+  for(const takenOver of [true,false]){
+    const policy={chatId:task.chatId,takenOver,autoUntil:1000,draftOnly:false,actions:['reply']};
+    const row=conversationQueue([task],[],[],[policy]).decisions[0];
+    assert.deepEqual(row.review,{kind:'check-reply',label:'待确认',prompt:'这条消息还需要回复吗？'});
+    assert.ok(canRequestDraft(task,policy));
+    assert.equal(canRequestDraft({...task,pendingCalls:[{name:'calendar_create'}]},policy),false);
+    const merged={...task,source:{type:'message',messageIds:['a','b','c']}};
+    assert.equal(turnSize(merged),3);
+    assert.equal(conversationQueue([merged],[],[],[policy]).decisions[0].summary,'这 3 条消息还需要回复吗？');
+  }
+});
+
+test('merged messages have one visible decision and a single history entry when handled',()=>{
+  const old=job('old','cancelled',{mergedInto:'next'});
+  const next=job('next','waiting_owner',{source:{type:'message',messageIds:['a','b']}});
+  const queue=conversationQueue([old,next],[]);
+  assert.equal(queue.all.length,1);
+  assert.equal(queue.done.length,0);
+  assert.equal(turnSize(queue.all[0].task),2);
+  const handled=conversationQueue([old,{...next,status:'completed'}],[]);
+  assert.equal(handled.count,0);
+  assert.deepEqual(handled.done[0].records.map(t=>t.taskId),['next']);
 });
 
 test('a real question, a first draft, a discarded draft and an unknown result are distinct', () => {
@@ -177,6 +205,7 @@ test('a real question, a first draft, a discarded draft and an unknown result ar
   assert.equal(review({ownerReview:'skip'}).kind,'pending');
   assert.equal(review({ownerReview:'aged'}).kind,'pending');
   assert.equal(review({ownerReview:'declined'}).kind,'redraft');
+  assert.equal(review({ownerReview:'draft_failed',question:'旧问题'}).kind,'retry');
   assert.equal(review({pauseSource:'reply_declined'},'paused').kind,'redraft');
   assert.equal(review({hasPendingCalls:true}).kind,'redraft');
   assert.equal(review({question:'旧问题'},'unknown').kind,'unknown');
@@ -184,6 +213,11 @@ test('a real question, a first draft, a discarded draft and an unknown result ar
 
 test('contextual directions stay editable and old questions have a fallback', () => {
   const question = job('release','waiting_owner',{question:'什么时候可以上线？', incoming:'有两项还没测完，怎么安排？'});
+  const status=(t,draftOnly)=>conversationQueue([t],[],[],[{chatId:t.chatId,draftOnly}]).decisions[0].review.label;
+  assert.equal(status(question,true),'待起草');
+  assert.equal(status(question,false),'待补充');
+  assert.equal(status({...question,status:'waiting_information'},true),'待起草');
+  assert.equal(conversationQueue([question],[],[],[{chatId:question.chatId,actions:['reply']}]).decisions[0].review.label,'待起草');
   const suggestions = ['核实剩余两项测试再定日期', '先安排不受影响的部分'];
   assert.deepEqual(replyDirections({...question,suggestions}),suggestions);
   assert.deepEqual(replyDirections({...question,incoming:'周一还是周二？'}),['周一','周二']);

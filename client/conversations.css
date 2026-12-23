@@ -164,6 +164,7 @@
 
 #vesivo-ui .vc .quote {height:1px;flex:1;background:var(--line)}
 #vesivo-ui .vc .unread {display:flex;align-items:center;gap:13px;color:var(--muted);font-size:11.5px;text-align:center;margin:0 2px}
+#vesivo-ui .vc .msg.grouped .bubble {box-shadow:inset 3px 0 color-mix(in srgb,var(--blue) 46%,transparent)}
 #vesivo-ui .vc .dock {background:var(--paper);flex-shrink:0;margin:0 var(--g) 28px;position:relative}
 #vesivo-ui .vc .draft {border:1px solid color-mix(in srgb,var(--blue) 32%,var(--paper));border-radius:15px;background:linear-gradient(180deg,var(--vs-blue-tint) 0px,var(--paper) 70px);box-shadow:0 3px 14px #375a7d0b,0 1px 3px #375a7d07;padding:15px 18px 13px}
 #vesivo-ui .vc .draft:focus-within {border-color:#7294b5;box-shadow:0 0 0 3px #486b9210}
@@ -185,8 +186,7 @@
 #vesivo-ui .vc .primary:disabled {border-color:transparent;opacity:.56}
 #vesivo-ui .vc .primary svg {height:16px;width:16px}
 #vesivo-ui .vc .askbox {background:linear-gradient(180deg,var(--vs-amber-tint),var(--paper) 85px);border-color:color-mix(in srgb,var(--gold) 36%,var(--paper))}
-#vesivo-ui .vc .askbox .editor-title strong {color:var(--gold)}
-#vesivo-ui .vc .askbox .question {font-size:16px;font-weight:570;margin:10px 0 9px;overflow-wrap:anywhere;max-height:12vh;overflow:auto}
+#vesivo-ui .vc .askbox .editor-title strong {color:var(--gold);overflow-wrap:anywhere;max-height:12vh;overflow:auto}
 #vesivo-ui .vc .askbox textarea {height:61px;font-size:14.5px}
 #vesivo-ui .vc .review-status .editor-title {margin-bottom:10px}
 #vesivo-ui .vc .review-status .editor-title strong {overflow-wrap:anywhere;line-height:1.5;font-weight:550}
@@ -295,7 +295,6 @@
   #vesivo-ui .vc .draft {padding-block:10px}
   #vesivo-ui .vc .draft textarea {height:62px;margin-top:6px}
   #vesivo-ui .vc .askbox textarea {height:33px}
-  #vesivo-ui .vc .askbox .question {margin:4px 0 6px}
   #vesivo-ui .vc .draft-actions {padding-top:10px}
   #vesivo-ui .vc .row {min-height:66px;padding-block:9px}
 }

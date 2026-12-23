@@ -502,6 +502,194 @@ fn saved_configuration_rejects_symlinks_hardlinks_unsafe_modes_and_extensions() 
     assert!(h.ops.lock().unwrap().is_empty());
 }
 #[test]
+fn dpop_consent_never_applies_to_an_app_replaced_while_the_browser_was_open() {
+    let (_dir, h, mut me) = fixture();
+    prepare(&mut me);
+    me.connection_tick().unwrap();
+    assert_eq!(me.connection["oauthState"], "waiting_browser");
+    h.ops.lock().unwrap().clear();
+    let mut other = config();
+    other["apps"][0]["appId"] = json!("cli_other");
+    h.write(&other);
+    call(&mut me, "connection.complete", json!({}));
+    me.connection_tick().unwrap();
+    assert_eq!(me.connection["oauthState"], "needs_authorization");
+    assert!(!me.verified_connection() && !me.connection_busy());
+    assert!(h.ops.lock().unwrap().is_empty());
+}
+#[test]
+fn dpop_legacy_hints_never_guess_an_issuance_error_or_restart_authorization() {
+    for legacy in [false, true] {
+        let (dir, h, mut me) = fixture();
+        login(&mut me);
+        if legacy {
+            me.connection["identityState"] = json!("unverified");
+            me.connection["oauthState"] = json!("needs_authorization");
+            me.connection["reason"] =
+                json!("当前飞书登录未绑定 DPoP 密钥。请重新授权以启用请求保护。");
+        } else {
+            me.connection["refresh"]["tokenType"] = json!("Bearer");
+        }
+        me.changed().unwrap();
+        drop(me);
+        h.ops.lock().unwrap().clear();
+        let mut me = Service::open(&dir.0, h.clone()).unwrap();
+        call(&mut me, "runtime.startup", json!({}));
+        me.tick().unwrap();
+        let view = me.connection_view(false);
+        assert_eq!(
+            view["dpopFailure"],
+            if legacy { "unknown" } else { "saved" }
+        );
+        assert_eq!(view["readReady"], false);
+        assert!(h.ops.lock().unwrap().is_empty());
+    }
+}
+#[test]
+fn dpop_existing_login_repairs_only_the_saved_app_with_explicit_authorization() {
+    let (dir, h, mut me) = fixture();
+    login(&mut me);
+    let attempt = me.connection["attemptId"].clone();
+    let key = me.active_key().unwrap();
+    let mut legacy = status();
+    legacy["data"]["tokenType"] = json!("Bearer");
+    h.respond("authStatus", Ok(legacy));
+    h.ops.lock().unwrap().clear();
+    call(&mut me, "connection.start", json!({"mode":"restore"}));
+    assert_eq!(me.connection_view(false)["dpopFailure"], "saved");
+    assert_eq!(*h.ops.lock().unwrap(), ["authStatus"]);
+    drop(me);
+    let mut me = Service::open(&dir.0, h.clone()).unwrap();
+    call(&mut me, "runtime.startup", json!({}));
+    me.tick().unwrap();
+    assert_eq!(*h.ops.lock().unwrap(), ["authStatus"]);
+    assert!(!me.verified_connection());
+    fs::remove_file(&h.config).unwrap();
+    assert!(
+        me.connection_handle("connection.start", &json!({"mode":"reauthorize"}))
+            .is_err()
+    );
+    let mut wrong = config();
+    wrong["apps"][0]["appId"] = json!("cli_other");
+    h.write(&wrong);
+    assert!(
+        me.connection_handle("connection.start", &json!({"mode":"reauthorize"}))
+            .is_err()
+    );
+    assert_eq!(*h.ops.lock().unwrap(), ["authStatus"]);
+    let mut old = config();
+    old["apps"][0]["dpopMode"] = json!("preferred");
+    h.write(&old);
+    call(&mut me, "connection.start", json!({"mode":"reauthorize"}));
+    me.connection_tick().unwrap();
+    assert_eq!(
+        *h.ops.lock().unwrap(),
+        ["authStatus", "requireDpop", "beginLogin"]
+    );
+    assert_eq!(me.connection["oauthState"], "waiting_browser");
+    call(&mut me, "connection.complete", json!({}));
+    me.connection_tick().unwrap();
+    assert!(me.verified_connection());
+    assert_eq!(me.active_key().unwrap(), key);
+    assert_eq!(me.connection["attemptId"], attempt);
+    assert!(me.connection_view(false).get("dpopFailure").is_none());
+    assert_eq!(h.count("begin") + h.count("configInit"), 0);
+}
+#[test]
+fn dpop_issuance_failure_on_first_connection_does_not_replay_or_register_again() {
+    let (_dir, h, mut me) = fixture();
+    prepare(&mut me);
+    me.connection_tick().unwrap();
+    let attempt = me.connection["attemptId"].clone();
+    h.ops.lock().unwrap().clear();
+    h.respond("completeLogin",Ok(json!({"ok":false,"kind":"auth","subtype":"dpop_required","message":SECRET,"hint":SECRET})));
+    call(&mut me, "connection.complete", json!({}));
+    me.connection_tick().unwrap();
+    let view = me.connection_view(false);
+    assert_eq!(view["dpopFailure"], "issuance");
+    assert!(s(&view["reason"]).contains("本次授权"));
+    assert!(!view.to_string().contains(SECRET));
+    assert!(!me.connection.to_string().contains(SECRET));
+    assert!(!me.verified_connection() && !me.connection_busy());
+    assert_eq!(view["readReady"], false);
+    assert_eq!(view["canOpenBrowser"], false);
+    assert!(view.get("canRecheckDpop").is_none());
+    me.tick().unwrap();
+    assert_eq!(*h.ops.lock().unwrap(), ["completeLogin"]);
+    call(&mut me, "connection.start", json!({"mode":"reauthorize"}));
+    me.connection_tick().unwrap();
+    assert_eq!(me.connection["attemptId"], attempt);
+    assert_eq!(*h.ops.lock().unwrap(), ["completeLogin", "beginLogin"]);
+    call(&mut me, "connection.complete", json!({}));
+    me.connection_tick().unwrap();
+    assert_eq!(me.connection["identityState"], "awaiting_confirmation");
+    assert!(!me.verified_connection());
+    call(&mut me, "connection.confirmIdentity", json!({}));
+    assert!(me.verified_connection());
+}
+#[test]
+fn dpop_bearer_issued_after_consent_does_not_trigger_a_local_login_check() {
+    let (_dir, h, mut me) = fixture();
+    prepare(&mut me);
+    me.connection_tick().unwrap();
+    h.ops.lock().unwrap().clear();
+    h.respond(
+        "completeLogin",
+        Ok(json!({"ok":false,"kind":"auth","subtype":"dpop_required","reason":"bearer_issued"})),
+    );
+    call(&mut me, "connection.complete", json!({}));
+    me.connection_tick().unwrap();
+    let view = me.connection_view(false);
+    assert_eq!(view["dpopFailure"], "issuance");
+    assert!(s(&view["reason"]).contains("Bearer"));
+    assert!(!s(&view["reason"]).contains("重新授权"));
+    assert_eq!(view["identityState"], "unverified");
+    assert_eq!(view["readReady"], false);
+    assert!(view.get("authorizationApp").is_none());
+    assert_eq!(*h.ops.lock().unwrap(), ["completeLogin"]);
+}
+#[test]
+fn dpop_fresh_login_rechecks_only_local_status_once_and_pins_the_returned_identity() {
+    for kind in ["ready", "still_bearer", "other_user", "other_app"] {
+        let (_dir, h, mut me) = fixture();
+        prepare(&mut me);
+        me.connection_tick().unwrap();
+        h.ops.lock().unwrap().clear();
+        let mut old = status();
+        old["data"]["tokenType"] = json!("Bearer");
+        h.respond("authStatus", Ok(old.clone()));
+        let mut next = status();
+        match kind {
+            "still_bearer" => next = old,
+            "other_user" => next["data"]["userOpenId"] = json!("ou_different"),
+            "other_app" => next["data"]["appId"] = json!("cli_other"),
+            _ => (),
+        }
+        h.respond("authStatus", Ok(next));
+        call(&mut me, "connection.complete", json!({}));
+        me.connection_tick().unwrap();
+        assert_eq!(h.count("completeLogin"), 1);
+        assert_eq!(h.count("authStatus"), 2);
+        assert_eq!(h.count("beginLogin"), 0);
+        assert!(!me.verified_connection());
+        if kind == "ready" {
+            assert_eq!(h.count("userInfo"), 1);
+            assert_eq!(me.connection["identityState"], "awaiting_confirmation");
+            assert_eq!(me.connection["refresh"]["tokenType"], "DPoP");
+        } else {
+            assert_eq!(h.count("userInfo"), 0);
+            assert_ne!(me.connection["identityState"], "awaiting_confirmation");
+            assert!(
+                me.connection_handle("connection.confirmIdentity", &json!({}))
+                    .is_err()
+            );
+            if kind == "still_bearer" {
+                assert_eq!(me.connection_view(false)["dpopFailure"], "readback");
+            }
+        }
+    }
+}
+#[test]
 fn dpop_incomplete_local_metadata_never_reaches_user_info_and_recovery_is_explicit() {
     for (field, value, reason, recheck) in [
         ("tokenType", json!("Bearer"), "未绑定 DPoP", false),

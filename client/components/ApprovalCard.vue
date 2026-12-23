@@ -7,7 +7,7 @@ import Modal from './Modal.vue';
 import MessageText from './MessageText.vue';
 import { useClientStore } from '../stores/client';
 import { approvalFields, dateLabel, toolLabels } from '../agent';
-const props = defineProps<{ approval: AgentApproval; inline?: boolean; edit?: ReplyEdit; recipient?: string; redraft?: boolean; canClose?:boolean }>();
+const props = defineProps<{ approval: AgentApproval; inline?: boolean; edit?: ReplyEdit; recipient?: string; messageCount?:number; redraft?: boolean; canClose?:boolean }>();
 const emit = defineEmits<{ 'update:edit': [edit: ReplyEdit]; redraft: []; dismiss: []; takeover: []; track: [] }>();
 const client = useClientStore();
 const open = ref(false), reviewed = ref(false), now = ref(Date.now());
@@ -54,7 +54,7 @@ async function decide(decision: 'approve' | 'reject', direct = false) {
   <article v-if="inline && isReply" class="draft">
     <div class="editor-title">
       <button class="review-link" aria-label="审阅回复" title="审阅回复" @click="show"><strong><Icon name="spark"/>回复草稿</strong></button>
-      <small class="ellipsis">回复 {{ recipient || chatName(approval.chatId) }}<template v-if="imageCount"> · 起草参考 {{ imageCount }} 张图片</template></small>
+      <small class="ellipsis">{{ recipient || chatName(approval.chatId) }}<template v-if="messageCount && messageCount>1"> · 合并回复 {{ messageCount }} 条消息</template><template v-if="imageCount"> · 起草参考 {{ imageCount }} 张图片</template></small>
       <span class="spacer"></span>
       <button v-if="canClose" type="button" class="plain" :disabled="client.busy || !client.feishuReady || !canDecide" @click="emit('track')"><Icon name="addTask"/>转为任务</button>
       <button v-if="redraft" class="plain" :disabled="client.busy || !enabled || !canDecide" @click="emit('redraft')"><Icon name="refresh"/>重新起草</button>
@@ -65,9 +65,9 @@ async function decide(decision: 'approve' | 'reject', direct = false) {
     <p v-if="invalid" class="vs-field-help">请填写正文，含标识最多 4000 字节。</p>
     <label v-if="simple && edited" class="vs-consent"><input v-model="learn" type="checkbox">核验后复盘修改稿</label>
     <div class="draft-actions">
-      <button v-if="canClose" class="plain" type="button" :disabled="client.busy || !canDecide" @click="emit('takeover')"><Icon name="hand"/>我来处理</button>
-      <button v-if="canClose" class="plain" type="button" :disabled="client.busy || !canDecide" @click="emit('dismiss')">无需处理</button>
-      <button class="plain" type="button" :disabled="client.busy || !canDecide" @click="decide('reject')">放弃草稿</button>
+      <button v-if="canClose" class="plain" type="button" title="本轮由你自行回复，不影响后续来信" :disabled="client.busy || !canDecide" @click="emit('takeover')"><Icon name="hand"/>这次我回复</button>
+      <button v-if="canClose" class="plain" type="button" title="结束本轮处理，不发消息" :disabled="client.busy || !canDecide" @click="emit('dismiss')">无需回复</button>
+      <button v-if="!canClose" class="plain" type="button" :disabled="client.busy || !canDecide" @click="decide('reject')">放弃草稿</button>
       <span class="spacer"></span>
       <button v-if="simple && !open" class="primary" type="button" :disabled="client.busy || !enabled || invalid || !canDecide" @click="decide('approve',true)"><Icon name="plane"/>确认发送</button>
       <button v-else-if="!simple" class="primary" @click="show">核对详情</button>
@@ -85,7 +85,7 @@ async function decide(decision: 'approve' | 'reject', direct = false) {
     <dl class="vs-review-fields">
       <template v-for="field in fields" :key="field.label">
         <template v-if="field.label === '最终发送正文' && approval.incoming">
-          <dt>对方消息</dt><dd class="vs-preserve-text"><MessageText :text="approval.incoming"/></dd>
+          <dt>{{messageCount && messageCount>1 ? '最后一条来信（共 '+messageCount+' 条）':'对方消息'}}</dt><dd class="vs-preserve-text"><MessageText :text="approval.incoming"/></dd>
           <template v-if="imageCount"><dt>起草参考</dt><dd>已向模型提供 {{ imageCount }} 张图片，仅发送下方文字。</dd></template>
         </template>
         <dt>{{ field.label }}</dt>
@@ -106,7 +106,7 @@ async function decide(decision: 'approve' | 'reject', direct = false) {
     <p v-if="client.error" role="alert" class="vs-inline-notice">{{ client.error }}</p>
     <div class="vs-form-actions">
       <button class="vs-button vs-primary" type="button" :disabled="!canDecide || !reviewed || invalid || client.busy || !enabled" @click="decide('approve')">{{ isReply ? '确认发送' : '批准这一次' }}</button>
-      <button class="vs-button" type="button" :disabled="!canDecide || client.busy" @click="decide('reject')">{{ isReply ? '不发送' : '拒绝这一次' }}</button>
+      <button class="vs-button" type="button" :title="isReply && canClose?'保留本轮来信，移除草稿':undefined" :disabled="!canDecide || client.busy" @click="decide('reject')">{{ isReply ? canClose?'仅放弃草稿':'不发送' : '拒绝这一次' }}</button>
       <button class="vs-button vs-ghost" type="button" @click="open = false">稍后决定</button>
     </div>
   </Modal>

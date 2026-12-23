@@ -20,7 +20,7 @@ const selectedChat = computed(() => client.snapshot?.chats.find(chat => chat.cha
 const globalPolicy = computed(() => client.snapshot?.agent.defaultPolicy);
 const chatPolicy = computed(() => client.snapshot?.agent.policies.find(p => p.chatId === activeId.value));
 const selectedPolicy = computed(() => chatPolicy.value?.revoked ? null : chatPolicy.value);
-const ownerReplies = computed(() => selectedPolicy.value?.takenOver || selectedChat.value?.takenOver);
+const ownerReplies = computed(() => !selectedPolicy.value?.autoUntil && (selectedPolicy.value?.takenOver || selectedChat.value?.takenOver));
 const localPolicy = computed(() => !!chatPolicy.value && !chatPolicy.value.inherited);
 const localRead = computed(() => selectedChat.value?.readMode !== 'inherit');
 const customIds = computed(() => new Set(client.snapshot?.agent.policies.filter(p => !p.inherited).map(p => p.chatId)));
@@ -38,7 +38,8 @@ const policyStatus = computed(() => {
   if (selectedChat.value?.paused || client.snapshot?.runtime.paused) return '活动已暂停';
   if (p.readBlocked || !activeGrants.value.some(g => g.grantId === p.readGrantId)) return '等待读取权限';
   if (!client.snapshot?.agent.enabled) return '代理未启用';
-  if (ownerReplies.value) return p.autoUntil ? '你在飞书发言后，自动起草已暂停' : '由你回复';
+  if (ownerReplies.value) return '由你回复';
+  if ((p.autoUntil ?? 0) > now.value) return '新来信先起草，发送前由你确认';
   return '策略已保存';
 });
 const category = ref<'p2p' | 'group' | 'excluded'>(selectedChat.value && !selectedChat.value.selected ? 'excluded' : selectedChat.value?.chatType ?? 'p2p');
@@ -338,7 +339,7 @@ async function readWindow(grant: ReadGrant, chatId: string) {
       <div v-if="selectedChat.selected && selectedPolicy" class="vs-detail-footer">
         <span class="vs-field-help"><Icon name="hand" />接管后，代理停止起草和发送回复。{{selectedChat.chatType==='group'?'关注、':''}}总结、任务和学习按原设置继续。</span>
         <div class="vs-inline-actions">
-          <button v-if="!ownerReplies || selectedPolicy.autoUntil" class="vs-button" type="button" :disabled="client.isPending('agent.takeover')" @click="client.call('agent.takeover', { chatId: selectedChat.chatId, takenOver: true })"><Icon name="hand" />由我回复</button>
+          <button v-if="!ownerReplies" class="vs-button" type="button" :disabled="client.isPending('agent.takeover')" @click="client.call('agent.takeover', { chatId: selectedChat.chatId, takenOver: true })"><Icon name="hand" />由我回复</button>
           <button v-if="ownerReplies" class="vs-button" type="button" :disabled="client.isPending('agent.takeover') || !client.canRunAgent" @click="client.call('agent.takeover', { chatId: selectedChat.chatId, takenOver: false })"><Icon name="play" />恢复代理回复</button>
         </div>
       </div>

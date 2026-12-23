@@ -101,7 +101,7 @@ async function remove(){
       </header>
       <template v-if="!removing">
         <div class="focus-fields">
-          <p class="intro">{{policy?.takenOver ? '你来回复，青雀继续关注群里的重要进展。保存关注不会恢复代理回复。' : '留意群里的重要进展，即使没人 @ 你。回复设置保持不变。'}}</p>
+          <p class="intro">{{policy?.takenOver && !policy.autoUntil ? '你来回复，青雀继续关注群里的重要进展。保存关注不会恢复代理回复。' : '留意群里的重要进展，即使没人 @ 你。回复设置保持不变。'}}</p>
           <div class="focus-pair">
             <div class="focus-field">
               <label v-if="!props.chatId" for="focus-chat">关注群</label>

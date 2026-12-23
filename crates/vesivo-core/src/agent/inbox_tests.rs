@@ -12,6 +12,189 @@ fn broadcast(id: &str) -> V {
 }
 
 #[test]
+fn followups_share_one_draft_and_one_decision_across_polls() {
+    for chat in [PERSON, GROUP] {
+        let (_dir, h, mut v) = setup();
+        let peer = |id: &str, text: &str| {
+            let mut m = incoming(chat, id, text);
+            if chat == GROUP {
+                m["mentionOpenIds"] = json!([OWNER]);
+            }
+            m
+        };
+        h.push(answer(r#"{"decision":"是哪个版本？"}"#));
+        h.feed(&mut v, peer("om_issue", "授权之后还是这样"));
+        let question = first(&v);
+        h.advance(5 * 60_000);
+        h.push(answer("我来核对这个版本。"));
+        h.feed(&mut v, peer("om_version", "补充一下，是桌面版。"));
+        let draft = approval(&v);
+        assert_eq!(draft["taskId"], question["taskId"]);
+        h.push(answer("方便发一下桌面版回到应用时的提示吗？"));
+        h.feed(&mut v, peer("om_step", "在同意授权回到应用后出现。"));
+        let snapshot = v.agent_snapshot().unwrap();
+        assert_eq!(items(&snapshot["approvals"]).len(), 1);
+        let current = approval(&v);
+        assert_eq!(current["arguments"]["parentMessageId"], "om_step");
+        let t = first(&v);
+        assert_eq!(
+            t["source"]["messageIds"],
+            json!(["om_issue", "om_version", "om_step"])
+        );
+        assert!(t["question"].is_null());
+        assert_eq!(
+            request(&mut v, "tasks.inbox", action(&question, "dismiss", ""))["ok"],
+            false
+        );
+        assert_eq!(
+            request(
+                &mut v,
+                "approvals.decide",
+                json!({"approvalId":draft["approvalId"],"decision":"approve"})
+            )["ok"],
+            false
+        );
+        let request = h.requests.lock().unwrap()[2].clone();
+        let data = parse(s(&request["messages"][1]["content"])).unwrap();
+        assert_eq!(
+            items(&data["messages"])
+                .iter()
+                .filter(|m| yes(&m["current"]))
+                .count(),
+            3
+        );
+        assert!(s(&request["messages"][0]["content"]).contains("合并成一条"));
+        assert_eq!(h.writes(), 0);
+        approve(&mut v, &current["approvalId"]);
+        assert_eq!(h.writes(), 1);
+        assert_eq!(first(&v)["status"], "completed");
+        assert!(items(&v.agent_snapshot().unwrap()["approvals"]).is_empty());
+    }
+}
+
+#[test]
+fn merging_a_followup_into_an_unresolved_decision_never_grants_automatic_delivery() {
+    let (_dir, h, mut v) = setup();
+    call(
+        &mut v,
+        "agent.replies",
+        json!({"scope":"both","delivery":"auto"}),
+    );
+    h.push(answer(r#"{"decision":"你哪天方便？"}"#));
+    h.feed(
+        &mut v,
+        incoming(PERSON, "om_time", "明天还是后天一起开会？"),
+    );
+    let first_task = first(&v);
+    h.push(answer("我先确认下时间。"));
+    h.feed(&mut v, incoming(PERSON, "om_more", "两个时间都可以。"));
+    let draft = approval(&v);
+    assert_eq!(draft["taskId"], first_task["taskId"]);
+    assert_eq!(draft["arguments"]["parentMessageId"], "om_more");
+    assert_eq!((h.count(), h.writes()), (2, 0));
+    let req = h.requests.lock().unwrap();
+    let system = s(&req[1]["messages"][0]["content"]);
+    assert!(system.contains("发送由用户另行确认") && !system.contains("decision"));
+}
+
+#[test]
+fn reconnect_combines_old_unanswered_questions_once_without_sending_or_choosing_for_owner() {
+    let (dir, h, mut v) = setup();
+    let account = v.active_key().unwrap();
+    for (i, body) in [
+        "授权失败",
+        "网页确认以后",
+        "回到应用才提示",
+        "另一个项目怎么安排？",
+    ]
+    .iter()
+    .enumerate()
+    {
+        h.push(answer(r#"{"decision":"还缺什么信息？"}"#));
+        h.feed(&mut v, incoming(PERSON, &format!("om_legacy_{i}"), body));
+        // Recreate the previous client's separate waiting rows on disk.
+        let mut t = first(&v);
+        t["ownerNote"] = json!("preserve");
+        v.save_task(&t).unwrap();
+    }
+    let previous = v.agent_tasks(&account, Some(PERSON)).unwrap();
+    assert_eq!(previous.len(), 4);
+    for t in &previous {
+        let mut legacy = t.clone();
+        remove(&mut legacy, &["ownerNote"]);
+        hold_for_owner(
+            &mut legacy,
+            "owner_speaking",
+            "检测到本人发言，尚未确认已回复此事项。",
+            h.now(),
+        );
+        v.save_task(&legacy).unwrap();
+    }
+    let before = v.agent_tasks(&account, Some(PERSON)).unwrap();
+    drop(v);
+    let mut v = restore(&dir, &h);
+    let tasks = v.agent_tasks(&account, Some(PERSON)).unwrap();
+    assert_eq!(tasks.len(), 4);
+    assert_eq!(
+        tasks
+            .iter()
+            .filter(|t| t["status"] == "waiting_owner")
+            .count(),
+        2
+    );
+    assert_eq!(tasks[0]["mergedInto"], tasks[1]["taskId"]);
+    assert_eq!(tasks[1]["mergedInto"], tasks[2]["taskId"]);
+    assert_eq!(
+        tasks[2]["source"]["messageIds"],
+        json!(["om_legacy_0", "om_legacy_1", "om_legacy_2"])
+    );
+    assert_eq!(tasks[3], before[3]);
+    assert_eq!(
+        request(&mut v, "tasks.inbox", action(&before[2], "replied", ""))["ok"],
+        false
+    );
+    v.recheck_inbox().unwrap();
+    assert_eq!(v.agent_tasks(&account, Some(PERSON)).unwrap(), tasks);
+    assert_eq!((h.count(), h.writes()), (4, 0));
+    call(&mut v, "tasks.inbox", action(&tasks[2], "replied", ""));
+    assert_eq!(
+        v.agent_task(s(&tasks[2]["taskId"])).unwrap()["reason"],
+        "本人已回复"
+    );
+    assert_eq!(v.agent_task(s(&tasks[3]["taskId"])).unwrap(), tasks[3]);
+    assert_eq!((h.count(), h.writes()), (4, 0));
+}
+
+#[test]
+fn distinct_speakers_threads_and_explicit_subject_changes_stay_independent() {
+    let (_dir, h, mut v) = setup();
+    for (id, text, sender, thread) in [
+        ("om_a", "请核对版本", PEER, ""),
+        ("om_b", "另一个项目什么时候交付？", PEER, ""),
+        ("om_c", "请核对日期", "ou_another", ""),
+        ("om_d", "还有日志吗？", PEER, "omt_files"),
+        ("om_e", "请再看一次", PEER, "omt_release"),
+        ("om_f", "补充了日志", PEER, "omt_files"),
+    ] {
+        let mut m = incoming(GROUP, id, text);
+        m["mentionOpenIds"] = json!([OWNER]);
+        m["sender"]["id"] = json!(sender);
+        if !thread.is_empty() {
+            m["threadId"] = json!(thread);
+        }
+        h.push(answer("我看一下。"));
+        h.feed(&mut v, m);
+    }
+    let turns = v
+        .agent_tasks(&v.active_key().unwrap(), Some(GROUP))
+        .unwrap();
+    assert_eq!(turns.len(), 5);
+    assert_eq!(turns[3]["source"]["messageIds"], json!(["om_d", "om_f"]));
+    assert_eq!(items(&v.agent_snapshot().unwrap()["approvals"]).len(), 5);
+    assert_eq!(h.writes(), 0);
+}
+
+#[test]
 fn transfer_is_atomic_local_and_cannot_reuse_the_old_approval() {
     let (root, h, mut v) = setup();
     h.push(answer("待确认的草稿"));
@@ -43,7 +226,10 @@ fn transfer_is_atomic_local_and_cannot_reuse_the_old_approval() {
     v.db.execute_batch("DROP TRIGGER fail_transfer").unwrap();
 
     h.push(answer("另一个独立问题"));
-    h.feed(&mut v, broadcast("om_sibling"));
+    h.feed(
+        &mut v,
+        merged(broadcast("om_sibling"), &json!({"threadId":"omt_another"})),
+    );
     call(&mut v, "agent.configure", json!({"enabled":false}));
     call(&mut v, "tasks.inbox", track.clone());
     let finished = v.agent_task(id).unwrap();
@@ -122,6 +308,118 @@ fn transfer_handles_skip_decision_and_previously_captured_messages() {
         assert!(closed.get("suggestions").is_none());
         assert_eq!((h.count(), h.writes()), (1, 0));
     }
+}
+
+#[test]
+fn owner_activity_with_a_custom_policy_offers_a_single_reviewed_reply_or_local_closure() {
+    let (_dir, h, mut v) = setup();
+    let mut custom = policy(&v);
+    custom["chatId"] = json!(GROUP);
+    call(&mut v, "agent.policy.save", custom);
+    let a = v.active_key().unwrap();
+    assert!(!yes(&v.policy(&a, GROUP).unwrap()["draftOnly"]));
+    for id in ["om_review_one", "om_review_two"] {
+        h.push(answer(r#"{"decision":"哪一天方便？"}"#));
+        h.feed(
+            &mut v,
+            merged(
+                incoming(GROUP, id, "明天方便讨论吗？"),
+                &json!({"mentionOpenIds":[OWNER],"threadId":format!("omt_{id}")}),
+            ),
+        );
+    }
+    let mut mine = incoming(GROUP, "om_unquoted", "我先看下另一个问题。");
+    mine["sender"]["id"] = json!(OWNER);
+    h.feed(&mut v, mine);
+    let held = v.agent_tasks(&a, Some(GROUP)).unwrap();
+    assert_eq!(held.len(), 2);
+    assert!(
+        held.iter()
+            .all(|t| t["ownerReview"] == "owner_speaking" && t["status"] == "waiting_owner")
+    );
+    assert_eq!(h.count(), 2);
+    call(&mut v, "tasks.inbox", action(&held[0], "replied", ""));
+    let closed = v.agent_task(s(&held[0]["taskId"])).unwrap();
+    assert_eq!(closed["status"], "cancelled");
+    assert_eq!(closed["reason"], "本人已回复");
+    assert_eq!(v.policy(&a, GROUP).unwrap()["takenOver"], true);
+    assert_eq!((h.count(), h.writes()), (2, 0));
+    let t = &held[1];
+    let request_draft = json!({"chatId":GROUP,"takenOver":false,"draft":{"taskId":t["taskId"],"version":t["informationVersion"]}});
+    call(&mut v, "agent.takeover", request_draft);
+    h.push(answer("可以先把议题和预计时长发我吗？"));
+    v.agent_tick().unwrap();
+    assert_eq!(
+        approval(&v)["arguments"]["parentMessageId"],
+        "om_review_two"
+    );
+    assert_eq!(v.agent_task(s(&closed["taskId"])).unwrap(), closed);
+    assert_eq!(
+        request(&mut v, "tasks.inbox", action(t, "replied", ""))["ok"],
+        false
+    );
+    assert_eq!((h.count(), h.writes()), (3, 0));
+    let requests = h.requests.lock().unwrap();
+    assert_eq!(items(&requests[2]["tools"]).len(), 1);
+    assert_eq!(requests[2]["tools"][0]["name"], "messages_reply");
+    assert!(s(&requests[2]["messages"][0]["content"]).contains("本人已要求起草"));
+}
+#[test]
+fn explicit_draft_without_an_answer_does_not_adopt_a_suggestion_or_send() {
+    let (_dir, h, mut v) = setup();
+    h.push(answer(
+        r#"{"decision":"你希望安排哪一天？","suggestions":["周二上午","周三下午"]}"#,
+    ));
+    h.feed(
+        &mut v,
+        incoming(PERSON, "om_no_choice", "周二上午和周三下午，哪个时间方便？"),
+    );
+    let t = first(&v);
+    assert_eq!(t["question"], "你希望安排哪一天？");
+    h.push(answer("我看下日程，再跟你确认时间。"));
+    call(&mut v, "tasks.inbox", action(&t, "redraft", ""));
+    v.agent_tick().unwrap();
+    let a = approval(&v);
+    assert_eq!(a["arguments"]["parentMessageId"], "om_no_choice");
+    assert_eq!(a["arguments"]["text"], "我看下日程，再跟你确认时间。");
+    assert_eq!((h.count(), h.writes()), (2, 0));
+    let requests = h.requests.lock().unwrap();
+    let prompt = s(&requests[1]["messages"][0]["content"]);
+    assert!(prompt.contains("本人已要求起草") && prompt.contains("不替本人表态或承诺"));
+    assert!(!prompt.contains("decision") && !prompt.contains("skip"));
+    let data = parse(s(&requests[1]["messages"][1]["content"])).unwrap();
+    assert!(data.get("ownerNote").is_none());
+}
+
+#[test]
+fn returning_a_question_instead_of_a_requested_draft_never_loops_or_sends_the_question() {
+    let (_dir, h, mut v) = setup();
+    let question = r#"{"decision":"你要选哪天？","suggestions":["周二","周三"]}"#;
+    h.push(answer(question));
+    h.feed(&mut v, incoming(PERSON, "om_ask_again", "哪天合适？"));
+    let ask = first(&v);
+    h.push(answer(question));
+    call(
+        &mut v,
+        "tasks.inbox",
+        action(&ask, "answer", "先问对方具体时间"),
+    );
+    v.agent_tick().unwrap();
+    let failed = first(&v);
+    assert_eq!(failed["ownerReview"], "draft_failed");
+    assert!(failed["question"].is_null() && failed["suggestions"].is_null());
+    assert!(items(&v.agent_snapshot().unwrap()["approvals"]).is_empty());
+    assert_eq!((h.count(), h.writes()), (2, 0));
+    h.push(answer("方便说一下具体时间吗？"));
+    call(&mut v, "tasks.inbox", action(&failed, "redraft", ""));
+    v.agent_tick().unwrap();
+    let req = h.requests.lock().unwrap()[2].clone();
+    assert_eq!(
+        parse(s(&req["messages"][1]["content"])).unwrap()["ownerNote"],
+        "先问对方具体时间"
+    );
+    assert_eq!(approval(&v)["arguments"]["text"], "方便说一下具体时间吗？");
+    assert_eq!((h.count(), h.writes()), (3, 0));
 }
 
 #[test]

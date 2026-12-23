@@ -346,8 +346,11 @@ impl Service {
                 let id = s(&x["itemId"]);
                 let chat = s(&x["chatId"]);
                 if p["action"] == "draft" {
-                    let pol = self.policy(&a, chat)?;
-                    allow(!yes(&pol["takenOver"]), "此群由你回复，代理已暂停起草。")?;
+                    let mut pol = self.policy(&a, chat)?;
+                    allow(
+                        !yes(&pol["takenOver"]) || pol["autoUntil"].is_i64(),
+                        "此群由你回复，代理已暂停起草。",
+                    )?;
                     allow(
                         contains(&pol["actions"], "reply")
                             && includes_chat(
@@ -362,6 +365,12 @@ impl Service {
                         .into_iter()
                         .find(|t| t["focusDraft"]["itemId"] == id && !final_state(t));
                     self.agent_tx(||{
+                        if yes(&pol["takenOver"]) {
+                            // The owner asked to draft a watched message after
+                            // speaking. Keep the quiet window for auto-send.
+                            pol["takenOver"]=json!(false);
+                            self.save_policy(&pol)?;
+                        }
                         if let Some(t)=existing {
                             check(t["status"]=="waiting_owner" && t["ownerReview"]=="focus"
                                 && t["focusDraft"]==fields["focusDraft"],"conflict","已有该事项的回复，请到待处理核对。")?;
@@ -369,6 +378,7 @@ impl Service {
                         }
                         let mut t=self.new_task(&json!({"chatId":chat,"businessKey":format!("focus-reply:{}",self.id()),"title":"主动回复关注事项","instruction":"由本人主动要求起草，仅供逐条确认。","completionCriteria":"本人决定是否发送。","source":fields["source"]}))?;
                         extend(&mut t,fields);
+                        t["renewedAtMs"]=json!(self.now());
                         self.save_task(&t)
                     })?;
                     self.agent_kick();

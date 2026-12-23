@@ -78,6 +78,34 @@ test('recoverable DPoP errors explain the failing check and leave recheck to the
   assert.equal(f.calls.length,0);
 });
 
+test('DPoP recovery distinguishes an old login, issuance and readback without reopening authorization on its own', async t => {
+  const f=fixture(t);
+  const connection={...f.client.snapshot.connection,configState:'ready',oauthState:'needs_authorization',accountAlias:null};
+  for(const [dpopFailure,reason,heading] of [
+    ['saved','已保存的登录未绑定 DPoP 密钥。','飞书登录需要更新'],
+    ['issuance','本次授权未取得绑定本机的登录凭据（DPoP）。','飞书授权未完成'],
+    ['readback','本机仍未读到绑定 DPoP 密钥的登录。','未能验证本机登录'],
+    ['unknown','未能确认 DPoP 保护。','飞书登录需要更新'],
+  ]){
+    f.client.snapshot={...f.client.snapshot,connection:{...connection,dpopFailure,reason}};
+    const html=await f.html();
+    assert.ok(html.includes(heading));
+    assert.ok(html.includes('<p role="alert">'+reason+'</p>'));
+    assert.equal(html.split(reason).length,2);
+    assert.doesNotMatch(html,/前往飞书授权|重新核对连接|归档这次/);
+    if(dpopFailure==='issuance')assert.match(html,/知道了.*重新申请授权/s);
+    else assert.match(html,/重新授权飞书/);
+    assert.equal(f.ui.startMode.value,'reauthorize');
+    assert.equal(f.calls.length,0);
+  }
+  await f.ui.start(f.ui.startMode.value);
+  assert.deepEqual(f.calls.map(({method,params})=>[method,params]),[['connection.start',{mode:'reauthorize'}]]);
+  f.client.snapshot={...f.client.snapshot,connection:{...connection,oauthState:'cancelled',dpopFailure:'issuance'}};
+  await f.ui.start('reauthorize');
+  assert.equal(f.calls.length,1);
+  assert.doesNotMatch(await f.html(),/重新申请授权/);
+});
+
 test('archive storage failure is visible inside the still-open modal, clears confirmation and never starts another flow', async t => {
   const f = fixture(t), before = JSON.stringify(f.client.snapshot);
   f.ui.archiveConsent.value = true;
