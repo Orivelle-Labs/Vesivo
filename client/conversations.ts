@@ -4,7 +4,7 @@ import type { Chat } from '../shared/ipc';
 export type ConversationTab = '待处理' | '关注' | '已处理';
 export type ConversationPanel = { kind: 'directory' | 'agent' | 'inbox' | 'drafts'; chatId?: string };
 type Review = {
-  kind: 'progress' | 'unknown' | 'owner' | 'check-reply' | 'question' | 'redraft' | 'retry' | 'pending';
+  kind: 'progress' | 'unknown' | 'owner' | 'check-reply' | 'broadcast' | 'question' | 'redraft' | 'retry' | 'pending';
   label: string;
   prompt: string;
 };
@@ -127,6 +127,9 @@ function reviewFor(t: ConversationTask, policy?: AgentPolicy, takenOver = false)
       ? {kind:'owner',label:'待起草',prompt:'这条消息还没有草稿。'}
       : {kind:'owner',label:'由你回复',prompt:'此会话由你回复，青雀不会起草或发送消息。'};
   }
+  if (t.status === 'waiting_owner' && t.ownerReview === 'broadcast') {
+    return {kind:'broadcast',label:'待处理',prompt:'群里 @了所有人，需要回复吗？'};
+  }
   if (t.ownerReview === 'declined' || t.pauseSource === 'reply_declined') {
     return {kind:'redraft',label:'已放弃草稿',prompt:'已放弃这份草稿，来信仍待处理。'};
   }
@@ -159,7 +162,7 @@ export function replyDirections(t?: ConversationTask) {
   if (!t || t.bodyDeleted || t.ownerReview === 'owner_speaking' || ['unknown','cancelled','completed'].includes(t.status) || progressLabel(t)) return [];
   const options = t.question && t.suggestions?.map(s => s.trim()).filter(Boolean);
   if (options && options.length) return [...new Set(options)].slice(0, 3);
-  if (t.ownerReview === 'skip') return [];
+  if (t.ownerReview === 'skip' || t.ownerReview === 'broadcast') return [];
   const quoted = decisionChoices(t.incoming);
   if (quoted.length) return quoted;
   // Older messages and expired drafts may not have model suggestions.

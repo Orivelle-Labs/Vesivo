@@ -148,9 +148,13 @@ impl Service {
                         "请在飞书账号中添加回复权限。",
                     )?;
                     self.agent_tx(|| {
+                        let broadcast_auto = p["delivery"] == "auto"
+                            && p["scope"] != "direct"
+                            && !broadcast_needs_decision(&old);
                         self.aset(
                             &format!("replySettings:{account}"),
-                            &json!({"scope":p["scope"],"delivery":p["delivery"],"id":self.id(),"afterMs":self.now()}),
+                            &json!({"scope":p["scope"],"delivery":p["delivery"],"id":self.id(),
+                                "afterMs":self.now(),"broadcastAuto":broadcast_auto}),
                         )?;
                         if p["scope"] != old["scope"] {
                             self.retire_stale(false)?

@@ -207,6 +207,7 @@ impl Service {
                 let chat = s(&t["chatId"]);
                 let messages = self.list_messages(chat, None)?;
                 let parent = &args["parentMessageId"];
+                let rule = self.reply_settings(s(&t["accountKey"]))?;
                 let mut confirmed_recipient = true;
                 if is_inbox(t) && self.agent_chat(chat)?["chatType"] == "group" {
                     let target = if parent.is_null() { latest(t) } else { parent };
@@ -217,7 +218,7 @@ impl Service {
                         "仅回复 @ 我或 @ 所有人的群消息。",
                     )?;
                     confirmed_recipient =
-                        source.is_some_and(|m| confirmed_mention(m, &owner["userOpenId"]));
+                        source.is_some_and(|m| confirmed_mention(m, &owner["userOpenId"], &rule));
                 }
                 let target = messages.iter().find(|m| m["messageId"] == *parent);
                 allow(
@@ -279,7 +280,6 @@ impl Service {
                         "此策略未涵盖主动跟进，请本人审阅。"
                     );
                 }
-                let rule = self.reply_settings(s(&t["accountKey"]))?;
                 let can_reply = contains(&p["actions"], "reply");
                 if a.is_null()
                     && is_inbox(t)
