@@ -393,6 +393,63 @@ fn stale_approvals_grants_and_resumptions_are_not_rebased_on_inbox_progress() {
 }
 
 #[test]
+fn stale_memory_deletion_is_unclaimed_and_a_fresh_confirmation_survives_restart() {
+    let (dir, h, mut v) = setup();
+    call(
+        &mut v,
+        "memory.save",
+        json!({"chatId":PERSON,"category":"knowledge","text":"测试会话的交付时间","expiresAtMs":null,"allowedChatIds":[PERSON]}),
+    );
+    let shown = v.snapshot().unwrap();
+    let id = &shown["agent"]["memories"][0]["memoryId"];
+    let mut deletion = json!({"requestId":v.id(),"method":"memory.delete",
+        "params":{"memoryId":id},"expectedRevision":shown["revision"]});
+    h.advance(31_000);
+    v.read_window(s(&shown["readGrants"][0]["grantId"]), PERSON)
+        .unwrap();
+    let stale = v.handle(&deletion, false);
+    assert_eq!(stale["error"]["kind"], "conflict");
+    assert_eq!(stale["error"]["message"], "状态已变化，请刷新后再确认。");
+    assert!(
+        !v.db
+            .exists(
+                "SELECT 1 FROM requests WHERE request_id=?",
+                [s(&deletion["requestId"])]
+            )
+            .unwrap()
+    );
+
+    let fresh = v.snapshot().unwrap();
+    assert_eq!(fresh["revision"], stale["revision"]);
+    assert_eq!(
+        fresh["data"]["memoryVersion"],
+        shown["data"]["memoryVersion"]
+    );
+    assert_eq!(fresh["agent"]["memories"], shown["agent"]["memories"]);
+    deletion["requestId"] = json!(v.id());
+    deletion["expectedRevision"] = fresh["revision"].clone();
+    let result = v.handle(&deletion, false);
+    assert_eq!(result["ok"], true, "{result}");
+    assert_eq!(result["data"]["data"]["memoryCount"], 0);
+    assert_ne!(
+        result["data"]["data"]["memoryVersion"],
+        fresh["data"]["memoryVersion"]
+    );
+    drop(v);
+
+    let mut v = restore(&dir, &h);
+    assert!(
+        v.db.exists(
+            "SELECT 1 FROM agent_memories WHERE memory_id=? AND deleted=1 AND memory_json='{}'",
+            [s(id)]
+        )
+        .unwrap()
+    );
+    assert_eq!(v.snapshot().unwrap()["agent"]["memories"], json!([]));
+    assert_eq!(call(&mut v, "memory.list", json!({}))["total"], 0);
+}
+
+#[test]
 fn proposal_pages_track_content_even_if_count_id_and_timestamp_are_unchanged() {
     let (_dir, h, mut v) = setup();
     let mut proposal = merged(

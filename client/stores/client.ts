@@ -260,9 +260,11 @@ export const useClientStore = defineStore('client', () => {
   async function call<M extends ProductMethod>(method: M, params: MethodMap[M], options: {
     isCurrent?: () => boolean;
     onListError?: (message: string) => void;
+    onDeleteError?: (message: string) => void;
     onDiscoveryError?: (kind: ErrorKind) => void;
     onRevisionConflict?: () => void;
     canRetryDismiss?: () => Promise<boolean>;
+    canRetryDelete?: () => Promise<boolean>;
     canRetryConfirm?: () => boolean;
     retriedReply?: boolean;
   } = {}): Promise<unknown | undefined> {
@@ -280,6 +282,7 @@ export const useClientStore = defineStore('client', () => {
     const reportError = (message: string, kind?: ErrorKind) => {
       if (discovery) discovery('protocol');
       else if (method === 'model.list' && options.onListError) options.onListError(message);
+      else if (method === 'memory.delete' && options.onDeleteError) options.onDeleteError(message);
       else if (kind !== 'validation' || page === feedbackPage) {
         error.value = message;
         if (kind === 'validation') {
@@ -389,17 +392,24 @@ export const useClientStore = defineStore('client', () => {
             }
           }
           // Only this rejection occurs before the worker claims the request.
-          // Keep the review pending through at most one verified retry.
-          if (method === 'memory.manage' && 'action' in params && before && page === feedbackPage
+          // Keep the confirmation pending through at most one verified retry.
+          if ((method === 'memory.manage' || method === 'memory.delete') && before && page === feedbackPage
               && reply.error.message === '状态已变化，请刷新后再确认。'
               && reply.revision > before.revision && isSnapshot(refreshed)
               && refreshed.revision >= reply.revision && sameLogin(connection, refreshed.connection)) {
-            const unchanged = params.action === 'dismiss' ? await options.canRetryDismiss?.()
-              : params.action === 'confirm' && options.canRetryConfirm?.() && !!snapshot.value
-                && sameReviewContext(before, snapshot.value);
+            let unchanged = false;
+            if (method === 'memory.delete') {
+              // Only the still-open confirmation can compare its original
+              // record with the complete, refreshed list (including its tail).
+              unchanged = !!(await options.canRetryDelete?.());
+            } else if ('action' in params) {
+              unchanged = params.action === 'dismiss' ? !!(await options.canRetryDismiss?.())
+                : params.action === 'confirm' && !!options.canRetryConfirm?.() && !!snapshot.value
+                  && sameReviewContext(before, snapshot.value);
+            }
             const latest = snapshot.value;
             if (unchanged && page === feedbackPage && latest?.revision === refreshed.revision && sameLogin(connection, latest.connection)) {
-              return await call(method, params);
+              return await call(method, params, { onDeleteError: options.onDeleteError });
             }
           }
         }
