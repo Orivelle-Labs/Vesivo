@@ -115,10 +115,10 @@ const taken = computed(() => chat.value?.takenOver || policy.value?.takenOver);
 const subtitle = computed(() => {
   if (!chat.value?.selected) return '已排除';
   if (chat.value.paused) return '会话已暂停';
-  if (taken.value) return policy.value?.autoUntil ? '本人有新发言 · 暂缓起草' : '我来处理';
   if (!chat.value.actions.read_context) return '未开启读取';
   if (client.snapshot?.runtime.paused || client.snapshot?.runtime.sleeping) return '全部活动已暂停';
   if (!client.snapshot?.agent.enabled) return '自主代理已关闭';
+  if (taken.value) return policy.value?.autoUntil ? '本人有新发言 · 暂缓起草' : '由你回复';
   if (!client.inReplyScope(chat.value.chatType) || !policy.value?.enabled || !policy.value.actions.includes('reply')) return '仅收集';
   if (client.replies.delivery === 'auto') return group.value ? '@我或 @所有人时自动回复' : '自动发送';
   return group.value ? '@我或 @所有人时起草' : '发送前逐条确认';
@@ -135,8 +135,7 @@ const pendingHint = computed(() => {
   if (client.globalRead?.collectionPaused) return '自动收集已暂停，请在「概览」检查收信状态。';
   if (!state.autonomousEnabled) return '暂无可处理的会话，请检查收信授权和会话设置。';
   if (client.replies.delivery === 'auto') return '已开启自动发送，仍需你决定的事项会留在这里。';
-  const scope = {direct:'私聊', mentioned:'群里 @你或 @所有人的消息', both:'私聊和群里 @你或 @所有人的消息'}[client.replies.scope];
-  return '当前处理' + scope + '。无需回复的事项可以转为任务，也可以直接结束。';
+  return '';
 });
 
 let manualTab = false;
@@ -396,7 +395,7 @@ async function saveTask() {
             <Icon name="check"/><span class="result">{{ task?.reason || '本人处理中' }}</span>
             <span class="spacer"></span>
             <button v-if="records.length>1" class="plain manage" @click="showRecords=true">{{records.length}} 条处理记录<Icon name="chevron"/></button>
-            <button v-if="taken" class="btn" :disabled="client.busy || !client.canRunAgent" @click="client.call('agent.takeover',{chatId:chat.chatId,takenOver:false})">继续此会话</button>
+            <button v-if="taken" class="btn" :disabled="client.busy || !client.canRunAgent" @click="client.call('agent.takeover',{chatId:chat.chatId,takenOver:false})">恢复代理回复</button>
             <button v-if="tab==='已处理'" class="btn close-one" title="从已处理列表移除，保留消息和处理记录" :disabled="client.busy" @click="changeHandled({action:'close',chatId:chat.chatId})"><Icon name="x"/>关闭会话</button>
           </div>
           <div v-else-if="!collectingAllowed && client.feishuReady" class="idle-note">

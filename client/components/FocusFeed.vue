@@ -13,6 +13,7 @@ const emit=defineEmits<{configure:[chatId:string];pending:[]}>();
 const client=useClientStore();
 const focus=computed(()=>client.snapshot?.agent.focus);
 const names=computed(()=>new Map(client.selectedChats.map(c=>[c.chatId,c.name])));
+const ownerReplies=computed(()=>new Set(client.snapshot?.agent.policies.filter(p=>p.takenOver).map(p=>p.chatId)));
 const rule=computed(()=>focus.value?.rules.find(r=>r.chatId===props.chatId));
 const status=computed(()=>!client.snapshot?.agent.enabled || client.snapshot.runtime.paused || client.snapshot.runtime.sleeping
   ? '代理已暂停，暂不分析新消息。' : client.globalRead?.collectionPaused ? '收信已暂停。' : '');
@@ -52,7 +53,7 @@ async function original(itemId:string,at=day.value){
   if(token===sourceGeneration&&result?.messages)source.value=result;
 }
 async function act(x:FocusItem,action:FocusAction){
-  if(client.busy||day.value)return;
+  if(client.busy||day.value||action==='draft'&&ownerReplies.value.has(x.chatId))return;
   const result=await client.call('agent.focusAction',{itemId:x.itemId,version:x.version,action});
   if(!result)return;
   if(action==='draft'){client.notify('正在起草，发送前需逐条确认。');emit('pending');}
@@ -107,7 +108,8 @@ const timestamp=(at:number)=>new Date(at).toLocaleString('zh-CN',{month:'numeric
           <button class="plain" @click="original(x.itemId)">查看原文 · {{x.sources.length}}</button>
           <template v-if="!day&&!x.ignored">
             <button v-if="!x.seen" class="plain" :disabled="client.busy" @click="act(x,'seen')">已知悉</button>
-            <button class="plain" :disabled="client.busy||!!status||!client.inReplyScope('group')||!focus?.rules.find(r=>r.chatId===x.chatId)?.active" @click="act(x,'draft')">起草回复</button>
+            <span v-if="ownerReplies.has(x.chatId)">由你回复</span>
+            <button v-else class="plain" :disabled="client.busy||!!status||!client.inReplyScope('group')||!focus?.rules.find(r=>r.chatId===x.chatId)?.active" @click="act(x,'draft')">起草回复</button>
             <button class="plain more-actions" :aria-expanded="expanded===x.itemId" @click="expanded=expanded===x.itemId?'':x.itemId">更多<Icon name="down"/></button>
           </template>
           <button v-else-if="!day" class="plain" :disabled="client.busy" @click="act(x,'restore')">恢复关注</button>

@@ -266,8 +266,11 @@ impl Service {
                         }
                     }
                     if fresh && watch && m["source"] == "peer" {
+                        // With an explicit handoff, mentions have no inbox
+                        // turn. Keep them visible to the existing group watch.
+                        let owner_replies = yes(&p["takenOver"]) && p["autoUntil"].is_null();
                         if task_id.is_none()
-                            && !mentioned(m, &owner)
+                            && (owner_replies || !mentioned(m, &owner))
                             && self.focus_enqueue(chat, &p, m, g)?
                         {
                             focused = true;
@@ -296,34 +299,29 @@ impl Service {
                         owner_activity = true;
                         disposition = "self_unattributed";
                         self.learning_manual(&p, m, &messages, s(&owner))?;
-                        self.takeover(
-                            &mut p,
-                            true,
-                            "检测到本人发言，已暂停此会话的代理任务。",
-                            Some(m),
-                        )?;
+                        self.takeover(&mut p, true, Some(m))?;
                     } else if peer {
                         if !p["autoUntil"].is_null() && (group || at >= n(&p["autoUntil"])) {
-                            self.takeover(&mut p, false, "", None)?
+                            self.takeover(&mut p, false, None)?
                         } else if yes(&p["takenOver"]) && !p["autoUntil"].is_null() {
                             // A private chat must be quiet for the full interval.
                             // Keep the new turn pending without starting a draft.
                             p["autoUntil"] = json!(n(&p["autoUntil"]).max(at + 30 * 60_000));
                             self.save_policy(&p)?;
                         }
-                        if yes(&p["takenOver"]) && p["autoUntil"].is_null() {
-                            disposition = "handled";
-                        } else {
-                            task_id = Some(self.queue_incoming(
-                                &p,
-                                m,
-                                &event,
-                                &rule,
-                                group.then_some(&owner),
-                                &messages,
-                            )?);
+                        task_id = self.queue_incoming(
+                            &p,
+                            m,
+                            &event,
+                            &rule,
+                            group.then_some(&owner),
+                            &messages,
+                        )?;
+                        if task_id.is_some() {
                             queued = true;
                             disposition = "queued";
+                        } else {
+                            disposition = "handled";
                         }
                     }
                     self.db.execute(
@@ -401,8 +399,12 @@ impl Service {
         rule: &V,
         group_owner: Option<&V>,
         messages: &[V],
-    ) -> Result<String> {
+    ) -> Result<Option<String>> {
         let group = group_owner.is_some();
+        let owner_replies = yes(&p["takenOver"]) && p["autoUntil"].is_null();
+        if owner_replies && yes(&p["draftOnly"]) {
+            return Ok(None);
+        }
         let account = s(&p["accountKey"]);
         let chat = s(&p["chatId"]);
         let jobs = self
@@ -423,7 +425,8 @@ impl Service {
             .iter()
             .rev()
             .find(|t| {
-                is_inbox(t)
+                !owner_replies
+                    && is_inbox(t)
                     && one_of(
                         &t["status"],
                         &["running", "queued", "waiting_information", "waiting_owner"],
@@ -440,6 +443,11 @@ impl Service {
                     None
                 }
             });
+        // Still allow the one waiting delegated task to receive evidence.
+        // Never create or reopen a reply turn during an explicit handoff.
+        if owner_replies && current.is_none() {
+            return Ok(None);
+        }
         let mut t=match current{Some(t)=>t.clone(),None=>self.new_task(&json!({"chatId":chat,"businessKey":format!("inbox:{event}"),"title":"会话回复","instruction":"结合整轮对话判断是否需要回复，必要时请本人补充。","completionCriteria":"回复已核对、本人接管或本人确认无需处理。","source":{"type":"message","messageIds":[]}}))?};
         if !has(&t["source"]["messageIds"], &m["messageId"]) {
             push(&mut t["source"]["messageIds"], m["messageId"].clone())?
@@ -476,7 +484,7 @@ impl Service {
             &mut t,
             json!({"trigger":"message","pendingCalls":[],"documentEvidence":{},"incoming":head(vision::content(m),600),"lastMessageMs":m["createTimeMs"],"updatedAtMs":self.now()}),
         );
-        if yes(&p["takenOver"]) {
+        if yes(&p["takenOver"]) && is_inbox(&t) {
             hold_for_owner(
                 &mut t,
                 "owner_speaking",
@@ -498,7 +506,7 @@ impl Service {
         self.save_task(&t)?;
         self.save_context(id, &json!([]))?;
         self.invalidate(account, chat, Some(id))?;
-        Ok(id.to_owned())
+        Ok(Some(id.to_owned()))
     }
     pub(crate) fn recheck_inbox(&self) -> Result<()> {
         if self.verified_connection() && !self.active_key()?.is_empty() {

@@ -316,7 +316,7 @@ impl Service {
         }
         self.agent.active = true;
         let result = if !batch.is_null() {
-            self.analyze_focus(&batch)
+            self.analysis_only(|service| service.analyze_focus(&batch))
         } else {
             self.agent_cycle()
         };
@@ -351,7 +351,7 @@ impl Service {
             }
             self.agent.requested =
                 !self.agent.manual_batches.is_empty() || yes(&self.aget("enabled", json!(false))?);
-            self.changed()?;
+            self.progress()?;
             return result.map(|_| ());
         }
         if !self.continuing(epoch)? {
@@ -398,7 +398,6 @@ impl Service {
                 || !yes(&p["enabled"])
                 || yes(&p["readBlocked"])
                 || yes(&p["revoked"])
-                || yes(&p["takenOver"])
                 || !yes(&p["modelConsent"])
                 || p["modelFingerprint"] != self.model["fingerprint"]
                 || policy_deadline(p) <= self.now()
@@ -455,7 +454,7 @@ impl Service {
             {
                 let p = self.policy(&account, s(&t["chatId"]))?;
                 if !contains(&p["actions"], "follow_up")
-                    || yes(&p["takenOver"])
+                    || yes(&p["takenOver"]) && is_reply_task(&t)
                     || t["trigger"] == "due" && t["dueAtMs"] == t["lastDueAtMs"]
                 {
                     continue;
@@ -490,9 +489,19 @@ impl Service {
         }
         Ok(())
     }
+    fn analysis_only(&mut self, run: impl FnOnce(&mut Self) -> Result<()>) -> Result<()> {
+        self.host.set_analyzing(true);
+        let result = run(self);
+        self.host.set_analyzing(false);
+        result
+    }
     pub(super) fn run_task(&mut self, t: V) -> Result<()> {
         self.agent.deadline = Some(self.now() + 120000);
-        let result = self.run_steps(&t);
+        let result = if !t["learning"].is_null() || !t["review"].is_null() {
+            self.analysis_only(|service| service.run_steps(&t))
+        } else {
+            self.run_steps(&t)
+        };
         let timed_out = self.agent.deadline.take().is_some_and(|d| self.now() >= d);
         if let Err(error) = result {
             let mut current = self.agent_task(s(&t["taskId"]))?;
@@ -539,7 +548,7 @@ impl Service {
             json!({"status":"running","reason":null,"updatedAtMs":self.now()}),
         );
         self.save_task(&t)?;
-        self.changed()?;
+        self.progress()?;
         if !t["learning"].is_null() {
             return self.summarize(t, &p);
         }
@@ -667,6 +676,10 @@ impl Service {
                         "模型工具调用缺少稳定标识或合法参数。",
                     )?;
                     validate_tool(s(&call["name"]), &call["arguments"], self.now())?;
+                    allow(
+                        !yes(&p["takenOver"]) || call["name"] != "messages_reply",
+                        "此会话由你回复，代理已暂停发送。",
+                    )?;
                     if call["name"] == "messages_reply"
                         && yes(&self.agent_chat(s(&t["chatId"]))?["marker"])
                         && !s(&call["arguments"]["text"]).ends_with(MARKER)

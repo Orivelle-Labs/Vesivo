@@ -762,7 +762,7 @@ fn release_focus_resumes_the_same_source_group_even_with_more_than_24_pending_im
 }
 
 #[test]
-fn release_focus_change_or_takeover_discards_partially_read_images() {
+fn release_only_focus_rule_changes_discard_partially_read_watch_images() {
     for take_over in [false, true] {
         let (_dir, h, mut v) = setup();
         let rule = json!({"chatId":GROUP,"until":null,"modelFingerprint":fp(),
@@ -778,14 +778,24 @@ fn release_focus_change_or_takeover_discards_partially_read_images() {
                 "agent.takeover",
                 json!({"chatId":GROUP,"takenOver":true}),
             );
+            assert_eq!(v.agent.images.borrow().len(), 1);
+            h.push(answer(r#"{"items":[]}"#));
         } else {
             call(&mut v, "agent.focusSave", rule);
         }
-        assert!(v.agent.images.borrow().is_empty());
         h.advance(31_000);
         v.agent_tick().unwrap();
-        assert_eq!(h.image_reads.lock().unwrap().len(), 3);
-        assert_eq!(h.count(), 0);
+        assert!(v.agent.images.borrow().is_empty());
+        assert_eq!(
+            h.image_reads.lock().unwrap().len(),
+            if take_over { 6 } else { 3 }
+        );
+        assert_eq!(h.count(), usize::from(take_over));
+        assert_eq!(h.writes(), 0);
+        assert_eq!(
+            v.agent_snapshot().unwrap()["focus"]["rules"][0]["pending"],
+            0
+        );
     }
 }
 

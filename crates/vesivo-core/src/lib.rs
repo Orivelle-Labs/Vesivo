@@ -45,6 +45,12 @@ pub trait Host: Send + Sync {
         None
     }
     fn emit(&self, event: V);
+    /// Only while running a watch analysis, a summary or a reply review.
+    /// None of these paths can execute a tool proposed by the model.
+    fn set_analyzing(&self, _active: bool) {}
+    fn interruption_pending(&self) -> bool {
+        self.cancelled()
+    }
     // A single revision published solely to record interrupted work. Never
     // called for a permission, identity or configuration change.
     fn interrupted_progress(&self, _previous_revision: u64) {}

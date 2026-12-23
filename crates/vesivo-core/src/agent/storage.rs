@@ -284,6 +284,26 @@ impl Service {
                 dirty = recover_self_update(&mut t, &ctx, now);
             }
             let unknown = self.uncertain(&id)?;
+            // Earlier versions paused delegated work along with replies.
+            // Wait for its next due date or new evidence. Never replay the
+            // old tool plan or undo a pause the owner chose for the task.
+            if t["status"] == "paused"
+                && t["pauseSource"] == "takeover"
+                && !unknown
+                && !yes(&t["bodyDeleted"])
+                && !yes(&t["localOnly"])
+                && is_work(&t)
+                && t["source"]["type"] == "owner_gui"
+            {
+                extend(
+                    &mut t,
+                    json!({"status":"waiting_information","reason":"等待后续信息。","pendingCalls":[],"updatedAtMs":now}),
+                );
+                remove(&mut t, &["pauseSource", "autoRuleId"]);
+                inc(&mut t, "informationVersion", 1);
+                self.save_context(&id, &json!([]))?;
+                dirty = true;
+            }
             if t["status"] == "running" {
                 let interrupted = items(&t["steps"])
                     .iter()
