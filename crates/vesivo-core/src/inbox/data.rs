@@ -60,7 +60,7 @@ impl Store {
         let mut next = i64::MAX;
         let week_start = n(&days[0]["start"]);
         let mut q=self.db.prepare("SELECT m.chat_id,c.chat_type,json_extract(m.message_json,'$.createTimeMs') AS at,
-            CASE WHEN c.chat_type='group' THEN EXISTS (
+            CASE WHEN c.chat_type='group' THEN coalesce(json_extract(m.message_json,'$.mentionsAll'),0)=1 OR EXISTS (
                 SELECT 1 FROM json_each(m.message_json,'$.mentionOpenIds') WHERE value=?) ELSE 0 END AS mentioned
             FROM messages m JOIN chats c ON c.account_key=m.account_key AND c.chat_id=m.chat_id
             WHERE m.account_key=? AND m.baseline=0 AND m.first_seen_ms>=? AND c.chat_type IN ('p2p','group')
@@ -233,10 +233,7 @@ impl Service {
         all.sort_by_key(|m| std::cmp::Reverse((n(&m["createTimeMs"]), n(&m["firstSeenMs"]))));
         let mut messages = Vec::new();
         for mut m in all.into_iter().skip(offset).take(limit) {
-            let me = group
-                && items(&m["mentionOpenIds"])
-                    .iter()
-                    .any(|id| id == &store.owner);
+            let me = group && mentions_owner(&m, &store.owner);
             if group && m["source"] == "peer" {
                 m["senderName"] = json!(
                     names
@@ -264,9 +261,13 @@ impl Service {
                     "firstSeenMs",
                     "mentionOpenIds",
                     "mentionRefs",
+                    "unverifiedAll",
                     "imageKeys",
                 ] {
                     map.remove(key);
+                }
+                if !group {
+                    map.remove("mentionsAll");
                 }
                 if map.get("deleted").is_some_and(yes) || map.get("bodyDeleted").is_some_and(yes) {
                     map.remove("text");

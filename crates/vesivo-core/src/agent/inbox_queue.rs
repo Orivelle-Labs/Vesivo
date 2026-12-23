@@ -7,6 +7,7 @@ pub(super) fn hold_for_owner(t: &mut V, kind: &str, reason: &str, at: i64) {
         t,
         &[
             "question",
+            "suggestions",
             "autoRuleId",
             "ownerNote",
             "pauseSource",
@@ -62,7 +63,7 @@ fn mentioned_picture_turn<'a>(messages: &'a [V], index: usize, owner: &V) -> Opt
     let illustrated = turn.iter().any(vision::visual)
         || vision::preceding_turn(messages, start)
             .iter()
-            .any(|m| vision::visual(m) && items(&m["mentionOpenIds"]).is_empty());
+            .any(|m| vision::visual(m) && !inbox::has_mention(m));
     illustrated.then_some(turn)
 }
 
@@ -121,15 +122,22 @@ impl Service {
         );
         self.save_task(&item)
     }
-    pub(super) fn save_commitment(&self, t: &V, custom: &str) -> Result<()> {
+    pub(super) fn save_commitment(&self, t: &V, custom: &str, transfer: bool) -> Result<()> {
         let account = self.agent_owner()?;
         let chat = s(&t["chatId"]);
         self.agent_chat(chat)?;
         let ids = items(&t["source"]["messageIds"]);
-        let key = format!("saved:{}", s(ids.last().unwrap_or(&t["taskId"])));
+        // Reuse an open local task even if the owner added the message first.
+        // An archived capture must not consume a new request to follow up.
+        let key = if transfer {
+            format!("tracked:{}", s(&t["taskId"]))
+        } else {
+            format!("saved:{}", s(ids.last().unwrap_or(&t["taskId"])))
+        };
         if self.agent_tasks(&account, Some(chat))?.iter().any(|job| {
             job["businessKey"] == key
                 || yes(&job["localOnly"])
+                    && (!transfer || !final_state(job) && !yes(&job["bodyDeleted"]))
                     && items(&job["source"]["messageIds"])
                         .iter()
                         .any(|mid| ids.contains(mid))
@@ -246,7 +254,7 @@ impl Service {
                         && !addressed
                         && !yes(&p["takenOver"])
                         && includes_chat(s(&rule["scope"]), chat)
-                        && items(&m["mentionOpenIds"]).is_empty()
+                        && !inbox::has_mention(m)
                         && yes(&m["eligibleForReply"])
                         && vision::reply_input(m)
                         && let Some(turn) = mentioned_picture_turn(&messages, index, &owner)
@@ -306,8 +314,14 @@ impl Service {
                         if yes(&p["takenOver"]) && p["autoUntil"].is_null() {
                             disposition = "handled";
                         } else {
-                            task_id =
-                                Some(self.queue_incoming(&p, m, &event, &rule, group, &messages)?);
+                            task_id = Some(self.queue_incoming(
+                                &p,
+                                m,
+                                &event,
+                                &rule,
+                                group.then_some(&owner),
+                                &messages,
+                            )?);
                             queued = true;
                             disposition = "queued";
                         }
@@ -365,7 +379,10 @@ impl Service {
         }
         inc(&mut task, "informationVersion", 1);
         inc(&mut task, "messageGeneration", 1);
-        remove(&mut task, &["imageSources", "question", "ownerReview"]);
+        remove(
+            &mut task,
+            &["imageSources", "question", "suggestions", "ownerReview"],
+        );
         extend(
             &mut task,
             json!({"pendingCalls":[],"documentEvidence":{},"reason":null,"status":"queued","updatedAtMs":self.now()}),
@@ -382,9 +399,10 @@ impl Service {
         m: &V,
         event: &str,
         rule: &V,
-        group: bool,
+        group_owner: Option<&V>,
         messages: &[V],
     ) -> Result<String> {
+        let group = group_owner.is_some();
         let account = s(&p["accountKey"]);
         let chat = s(&p["chatId"]);
         let jobs = self
@@ -436,12 +454,20 @@ impl Service {
             &[
                 "ownerNote",
                 "question",
+                "suggestions",
                 "autoRuleId",
                 "renewedAtMs",
                 "ownerReview",
+                "mentionsAll",
             ],
         );
-        if is_inbox(&t) && rule["delivery"] == "auto" && n(&m["createTimeMs"]) > n(&rule["afterMs"])
+        if group && yes(&m["mentionsAll"]) {
+            t["mentionsAll"] = json!(true);
+        }
+        if is_inbox(&t)
+            && rule["delivery"] == "auto"
+            && n(&m["createTimeMs"]) > n(&rule["afterMs"])
+            && group_owner.is_none_or(|owner| confirmed_mention(m, owner))
         {
             t["autoRuleId"] = rule["id"].clone();
         }
@@ -550,7 +576,7 @@ impl Service {
                 } else if old {
                     "来信已超过 6 小时，请核对后重新起草。"
                 } else {
-                    "未明确 @ 我，请核对。"
+                    "未明确 @ 我或 @ 所有人，请核对。"
                 },
                 self.now(),
             );

@@ -119,7 +119,12 @@ fn latest(t: &V) -> &V {
     items(&t["source"]["messageIds"]).last().unwrap_or(&V::Null)
 }
 fn mentioned(m: &V, owner: &V) -> bool {
-    !s(owner).is_empty() && has(&m["mentionOpenIds"], owner)
+    inbox::mentions_owner(m, s(owner))
+}
+// The reserved text marker alone can open a review. An automatic reply
+// requires independent evidence of a direct or a group-wide mention.
+fn confirmed_mention(m: &V, owner: &V) -> bool {
+    mentioned(m, owner) && (!yes(&m["unverifiedAll"]) || has(&m["mentionOpenIds"], owner))
 }
 fn reply_turn(t: &V) -> String {
     if t["trigger"] == "due" {

@@ -319,7 +319,7 @@ fn messages_preserve_milliseconds_parent_and_real_mentions_only() {
     msg["mentions"] = json!([{"id_type":"open_id","id":"ou_self"},{"id_type":"open_id","id":"ou_self"},{"id_type":"user_id","id":"ou_other"},{"id_type":"open_id","id":"all"}]);
     assert_eq!(
         page(&msg)["data"]["items"][0],
-        json!({"messageId":"om_test","chatId":"oc_fixture","msgType":"text","createTimeMs":1700000000123u64,"updateTimeMs":1700000000456u64,"sender":{"id":"ou_peer","type":"user","idType":"open_id"},"text":"中文🙂","parentId":"om_parent","rootId":"om_root","threadId":"omt_test","mentionOpenIds":["ou_self"]})
+        json!({"messageId":"om_test","chatId":"oc_fixture","msgType":"text","createTimeMs":1700000000123u64,"updateTimeMs":1700000000456u64,"sender":{"id":"ou_peer","type":"user","idType":"open_id"},"text":"中文🙂","parentId":"om_parent","rootId":"om_root","threadId":"omt_test","mentionOpenIds":["ou_self"],"mentionsAll":true})
     );
     for (key, v) in [
         ("chat_id", json!("oc_elsewhere")),
@@ -359,6 +359,64 @@ fn messages_preserve_milliseconds_parent_and_real_mentions_only() {
         }
     }
 }
+#[test]
+fn broadcasts_keep_real_mentions_separate_from_display_text() {
+    let parse = |kind: &str, content: V, mentions: V| {
+        let mut m = raw();
+        m["msg_type"] = json!(kind);
+        m["body"]["content"] = json!(content.to_string());
+        m["mentions"] = mentions;
+        envelope(
+            "listMessages",
+            &history(),
+            json!({"items":[m],"has_more":false}),
+        )["data"]["items"][0]
+            .clone()
+    };
+    for via in [
+        json!({"key":"@_all","id":""}),
+        json!({"key":"@_user_1","id":"all","id_type":"open_id"}),
+    ] {
+        let m = parse("text", json!({"text":"@_all 请确认"}), json!([via]));
+        assert_eq!(m["mentionsAll"], true);
+        assert!(m.get("mentionOpenIds").is_none());
+        assert!(m.get("unverifiedAll").is_none());
+    }
+    for text in [
+        "@_all，请确认",
+        "@_all请确认",
+        r#"<at user_id="all"></at>请确认"#,
+    ] {
+        let m = parse("text", json!({"text":text}), json!([]));
+        assert_eq!(m["mentionsAll"], true, "{m}");
+        assert_eq!(m["unverifiedAll"], true);
+    }
+    for text in [
+        "@所有人 明天见",
+        "@all 明天见",
+        "a@_all",
+        "@_alliance",
+        "@_all_hands",
+        "<at id=ou_else>所有人</at>",
+    ] {
+        let m = parse(
+            "text",
+            json!({"text":text}),
+            json!([{"key":"@_user_1","id":"ou_else","name":"所有人"}]),
+        );
+        assert!(m.get("mentionsAll").is_none(), "{m}");
+    }
+    let body = json!({"zh_cn":{"content":[[{"tag":"at","user_id":"all","visible":false},
+        {"tag":"text","text":"@_all 只是文字"}]]},"en_us":{"content":[[{"tag":"at","user_id":"all"}]]}});
+    assert!(parse("post", body, json!([])).get("mentionsAll").is_none());
+    let card = json!({"elements":[{"tag":"at","user_id":"all"}]});
+    assert!(
+        parse("interactive", card, json!([]))
+            .get("mentionsAll")
+            .is_none()
+    );
+}
+
 #[test]
 fn history_keeps_display_text_and_mention_keys_without_copying_card_actions() {
     let parse = |kind: &str, body: V, deleted: bool| {
@@ -412,6 +470,7 @@ fn history_keeps_display_text_and_mention_keys_without_copying_card_actions() {
         false,
     );
     assert_eq!(post["richText"], "<b>日报</b>\n<b>进展</b>@_all\n**明天**");
+    assert_eq!(post["mentionsAll"], true);
     let blocks = parse(
         "interactive",
         json!({"header":{"title":{"tag":"plain_text","content":"提醒"}},

@@ -151,6 +151,10 @@ impl Service {
                         "reason",
                         "incoming",
                         "question",
+                        "suggestions",
+                        "renewedAtMs",
+                        "ownerReview",
+                        "mentionsAll",
                     ],
                 );
                 row["hasPendingCalls"] = json!(!items(&t["pendingCalls"]).is_empty());
@@ -628,7 +632,9 @@ impl Service {
                         extend(
                             &mut t,
                             json!({"status":"waiting_owner","question":choice["decision"],"reason":choice["decision"]}),
-                        )
+                        );
+                        remove(&mut t, &["suggestions"]);
+                        extend(&mut t, selected(&choice, &["suggestions"]));
                     }
                     t["updatedAtMs"] = json!(self.now());
                     self.save_task(&t)?;
@@ -729,6 +735,7 @@ impl Service {
                         "incoming",
                         "ownerNote",
                         "question",
+                        "suggestions",
                         "lastProgress",
                         "topic",
                         "verb",

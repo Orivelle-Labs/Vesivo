@@ -2,12 +2,13 @@
 import { computed } from 'vue';
 import { messageRuns } from '../message-text';
 
-const props = defineProps<{text:string; mentionedMe?:boolean}>();
+const props = defineProps<{text:string; mentionedMe?:boolean; mentionsAll?:boolean}>();
 const runs = computed(() => messageRuns(props.text));
 </script>
 
 <template>
-  <b v-if="mentionedMe && !text.includes('@我')" class="at">@我 </b><component
+  <b v-if="mentionsAll && !text.includes('@所有人')" class="at">@所有人 </b><b
+    v-else-if="mentionedMe && !mentionsAll && !text.includes('@我')" class="at">@我 </b><component
     v-for="(run, index) in runs" :key="index" :is="run.bold ? 'strong' : 'span'"
     class="message-run" :class="{at:run.mention,italic:run.italic,underline:run.underline,strike:run.strike}"
   >{{run.text}}</component>

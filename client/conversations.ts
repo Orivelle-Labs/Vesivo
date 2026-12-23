@@ -5,7 +5,7 @@ export type ConversationTab = '待处理' | '关注' | '已处理';
 export type ConversationPanel = { kind: 'directory' | 'agent' | 'inbox' | 'drafts'; chatId?: string };
 export type ConversationItem = {
   key: string; chatId: string; time: number; summary: string;
-  task?: ConversationTask; approval?: AgentApproval; senderName?: string; mentionedMe?: boolean;
+  task?: ConversationTask; approval?: AgentApproval; senderName?: string; mentionedMe?: boolean; mentionsAll?: boolean;
   unread?: number; records?: ConversationTask[]; issues?: ConversationItem[];
 };
 export type ConversationGroup = { title: string; rows: ConversationItem[]; icon?: string; collapsible?:boolean };
@@ -71,20 +71,57 @@ export function imageProgress(t?: ConversationTask) {
   return t.status === 'running' ? `正在处理 ${t.imageSources.length} 张图片` : '';
 }
 
+// Keep the viewer on this turn as its state changes. Editors still use the
+// exact decision version or approval digest, never this presentation key.
+export function reviewIdentity(item: ConversationItem) {
+  const t = item.task;
+  if (!t || !conversationTask(t) || item.approval && item.approval.toolName !== 'messages_reply') return item.key;
+  return JSON.stringify([item.chatId, t.taskId, t.source?.messageIds?.at(-1)]);
+}
+
+export function progressLabel(t?: ConversationTask) {
+  if (!t || (t.status !== 'queued' && t.status !== 'running')) return '';
+  if (t.renewedAtMs && !t.hasPendingCalls && !t.pendingCalls?.length) {
+    return t.status === 'queued' ? '等待起草' : '正在生成草稿';
+  }
+  return '处理中';
+}
+
 export function decisionPrompt(t: ConversationTask) {
   if (t.status === 'unknown') return '结果待核对';
-  if (t.status === 'queued' || t.status === 'running') return imageProgress(t) || '正在处理';
+  const progress = progressLabel(t);
+  if (progress) {
+    const images = imageProgress(t);
+    if (progress === '处理中') return images || '正在处理，来信会保留到处理完成。';
+    return progress + '，尚未发送。' + images;
+  }
   if (t.pauseSource === 'reply_declined') return '已放弃这份草稿，来信仍待处理。';
   return t.question || ((t.hasPendingCalls || t.pendingCalls?.length) && t.status === 'waiting_owner' ? '草稿已过期' : t.reason) || '补充回复要点';
 }
 
-// Only use choices quoted in the conversation. A choice fills the editor, never submits.
+// Quoted choices remain available for older decisions.
 export function decisionChoices(message = '') {
   const match = message.match(/((?:周|星期)[一二三四五六日天](?:上午|下午|中午|晚上)?|今天|明天|后天)\s*(?:和|还是|或者|或|、)\s*((?:周|星期)[一二三四五六日天](?:上午|下午|中午|晚上)?|今天|明天|后天)/)
     ?? message.match(/(?:^|[，,。？?：:])\s*([^，,。？?：:\n]{1,12}?)\s*还是\s*([^，,。？?：:\n]{1,12})(?=[，,。？?]|$)/);
   if (!match) return [];
   const choices = [...new Set(match.slice(1).map(s => s.trim()))];
   return choices.length === 2 && choices.every(Boolean) ? choices : [];
+}
+
+export function replyDirections(t?: ConversationTask) {
+  if (!t || t.bodyDeleted || ['unknown','cancelled','completed'].includes(t.status) || progressLabel(t)) return [];
+  const options = t.question && t.suggestions?.map(s => s.trim()).filter(Boolean);
+  if (options && options.length) return [...new Set(options)].slice(0, 3);
+  if (t.ownerReview === 'skip') return ['简单确认收到，不作额外承诺'];
+  const quoted = decisionChoices(t.incoming);
+  if (quoted.length) return quoted;
+  // Older messages and expired drafts may not have model suggestions.
+  const context = [t.question, t.incoming].join(' ');
+  if (/开会|会议|约个时间|哪天方便|什么时候方便/.test(context))
+    return ['先确认议题和预计用时，再核对日程', '请对方提供几个可选时段'];
+  if (/交付|上线|排期|截止|进度/.test(context))
+    return ['先核对剩余工作和依赖，再确认时间', '说明已完成的部分和当前阻碍，暂不承诺日期'];
+  return ['先说明能确认的部分，列出还需要核实的内容', '请对方补充关键信息，暂不承诺结果'];
 }
 
 export function conversationQueue(tasks: ConversationTask[], pending: AgentApproval[], chats: Chat[] = []) {
@@ -125,7 +162,7 @@ export function conversationQueue(tasks: ConversationTask[], pending: AgentAppro
   const unread = new Map(chats.map(c=>[c.chatId,unreadCount(c)]));
   const conversations = [...byChat].map(([chatId,issues])=>({
     ...issues[0], key:'chat/'+chatId, unread:unread.get(chatId), issues,
-    summary:issues[0].approval ? issues[0].summary : imageProgress(issues[0].task) || issues[0].task?.incoming || issues[0].summary,
+    summary:issues[0].approval || imageProgress(issues[0].task) ? issues[0].summary : issues[0].task?.incoming || issues[0].summary,
   }));
   return { replies, decisions, all, conversations, done: handledConversations(finished), count: byChat.size };
 }
@@ -144,7 +181,7 @@ export function activityRow(c: Chat): ConversationItem {
   return {
     key: 'chat/' + c.chatId, chatId: c.chatId, unread: unreadCount(c),
     time: c.lastMessageAtMs ?? (c.activity?.kind === 'message' ? c.activity.atMs : 0),
-    senderName: c.activity?.senderName, mentionedMe: c.activity?.mentionedMe,
+    senderName: c.activity?.senderName, mentionedMe: c.activity?.mentionedMe, mentionsAll: c.activity?.mentionsAll,
     summary: c.activity?.preview || (c.activity?.kind === 'message' ? '消息' : c.activity ? '新发现' : c.paused ? '已暂停' : ''),
   };
 }
