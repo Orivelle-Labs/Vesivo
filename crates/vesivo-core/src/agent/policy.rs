@@ -439,7 +439,7 @@ impl Service {
                         hold_for_owner(
                             &mut t,
                             "owner_speaking",
-                            "检测到本人发言，尚未确认已回复此事项。",
+                            "你在飞书发过消息，青雀无法确认你是否已回复这一条。",
                             self.now(),
                         );
                     }

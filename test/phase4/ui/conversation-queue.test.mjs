@@ -150,6 +150,36 @@ test('quick choices are present in the incoming message and never invented for o
   assert.deepEqual(decisionChoices('方案 A 还是方案 B？'),['方案 A','方案 B']);
   assert.deepEqual(decisionChoices('下周什么时候方便？'),[]);
   assert.deepEqual(decisionChoices('明天还是明天？'),[]);
+  assert.deepEqual(decisionChoices('授权之后还是这样'),[]);
+  assert.deepEqual(decisionChoices('授权之后还是这样。'),[]);
+});
+
+test('the current handoff controls a held message, even with a reason saved by an older version', () => {
+  const held=job('held','waiting_owner',{incoming:'授权之后还是这样',ownerReview:'owner_speaking',
+    reason:'本人正在会话中，请核对这条新来信。'});
+  const row=(takenOver,autoUntil)=>conversationQueue([held],[],[],[
+    {chatId:held.chatId,takenOver,autoUntil,draftOnly:true}]).decisions[0];
+  const timed=row(true,1000);
+  assert.equal(timed.review.kind,'owner');
+  assert.match(timed.summary,/飞书.*暂停.*起草/);
+  assert.deepEqual(replyDirections(held),[]);
+  assert.equal(row(true,null).review.label,'由你回复');
+  const resumed=row(false,null);
+  assert.equal(resumed.review.kind,'pending');
+  assert.doesNotMatch(resumed.summary,/本人正在|暂停|重新起草|补充/);
+  assert.equal(resumed.key,timed.key);
+});
+
+test('a real question, a first draft, a discarded draft and an unknown result are distinct', () => {
+  const review=(options,status='waiting_owner')=>conversationQueue([job('item',status,options)],[]).decisions[0].review;
+  assert.equal(review({question:'周几方便？'}).kind,'question');
+  assert.equal(review({question:'   '}).kind,'pending');
+  assert.equal(review({ownerReview:'skip'}).kind,'pending');
+  assert.equal(review({ownerReview:'aged'}).kind,'pending');
+  assert.equal(review({ownerReview:'declined'}).kind,'redraft');
+  assert.equal(review({pauseSource:'reply_declined'},'paused').kind,'redraft');
+  assert.equal(review({hasPendingCalls:true}).kind,'redraft');
+  assert.equal(review({question:'旧问题'},'unknown').kind,'unknown');
 });
 
 test('contextual directions stay editable and old questions have a fallback', () => {

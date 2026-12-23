@@ -188,6 +188,10 @@
 #vesivo-ui .vc .askbox .editor-title strong {color:var(--gold)}
 #vesivo-ui .vc .askbox .question {font-size:16px;font-weight:570;margin:10px 0 9px;overflow-wrap:anywhere;max-height:12vh;overflow:auto}
 #vesivo-ui .vc .askbox textarea {height:61px;font-size:14.5px}
+#vesivo-ui .vc .review-status .editor-title {margin-bottom:10px}
+#vesivo-ui .vc .review-status .editor-title strong {overflow-wrap:anywhere;line-height:1.5;font-weight:550}
+#vesivo-ui .vc .review-status .editor-title svg,#vesivo-ui .vc .review-status .editor-title .plain {flex:none}
+#vesivo-ui .vc .review-status textarea {height:49px;font-size:14.5px}
 #vesivo-ui .vc .done {min-height:76px;border-radius:12px;padding:16px 20px;background:var(--soft);color:var(--secondary);font-size:14px;gap:10px}
 #vesivo-ui .vc .done svg {color:var(--green)}
 #vesivo-ui .vc .drafting {background:var(--tint)}

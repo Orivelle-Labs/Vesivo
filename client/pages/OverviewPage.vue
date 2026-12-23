@@ -2,7 +2,7 @@
 import { computed, onMounted, ref, watch } from 'vue';
 import type { UpcomingTask } from '../../shared/agent';
 import { useClientStore } from '../stores/client';
-import { type ConversationItem, progressLabel, replyDirections, reviewIdentity } from '../conversations';
+import { type ConversationItem, progressLabel, replyDirections, reviewLabel, reviewIdentity } from '../conversations';
 import { timeLabel } from '../conversation-history';
 import { dueLabel, learningStatus, noteLabel } from '../overview';
 import ConversationAvatar from '../components/ConversationAvatar.vue';
@@ -65,11 +65,18 @@ function sender(row:ConversationItem) {
 function prompt(row:ConversationItem) {
   if (reply(row)) return client.replyEdits[row.key]?.body ?? String(row.approval?.arguments.text ?? '').replace(/\n\n（由 Vesivo 代回复）$/u,'');
   if (row.approval) return row.approval.reason;
-  return client.decisionNotes[row.key] || row.summary;
+  if (row.review?.kind === 'question') return client.decisionNotes[row.key] || row.summary;
+  return row.summary;
 }
 function showReview(row:ConversationItem) {
   if (expanded.value?.key === row.key) reviewKey.value=reviewIdentity(row);
   else selected.value=reviewIdentity(row);
+}
+function reviewAction(row:ConversationItem) {
+  if (row.approval) return reply(row) ? '审阅回复' : '审阅操作';
+  if (row.review?.kind === 'progress') return '查看进度';
+  if (row.review?.kind === 'question') return replyDirections(row.task).length ? '选择回复' : '补充信息';
+  return '查看详情';
 }
 function canComplete(t:UpcomingTask) {
   return !['unknown','completed','cancelled'].includes(t.status);
@@ -114,15 +121,15 @@ async function complete() {
               </span>
               <span class="detail">
                 <time v-if="r.time">{{timeLabel(r.time,true)}}</time>
-                <span v-if="expanded?.key!==r.key" class="tag" :class="{ask:!reply(r)}">{{reply(r)?'待回复':progressLabel(r.task) || '待决定'}}</span>
+                <span v-if="expanded?.key!==r.key" class="tag" :class="{ask:!reply(r)}">{{reviewLabel(r)}}</span>
               </span>
             </button>
             <div v-if="expanded?.key===r.key" class="proposal">
               <div>
-                <div class="cap"><Icon :name="reply(r) || progressLabel(r.task)?'spark':'decision'"/>{{reply(r)?'回复草稿':progressLabel(r.task) || '需要你决定'}}</div>
-                <p>{{prompt(r) || '补充回复内容'}}</p>
+                <div class="cap"><Icon :name="reply(r) || progressLabel(r.task)?'spark':r.review?.kind==='owner'?'hand':'decision'"/>{{reply(r)?'回复草稿':reviewLabel(r)}}</div>
+                <p>{{prompt(r)}}</p>
               </div>
-              <button class="btn primary" @click="showReview(r)">{{reply(r)?'审阅回复':r.approval?'审阅操作':progressLabel(r.task)?'查看进度':replyDirections(r.task).length?'选择回复':'查看详情'}}</button>
+              <button class="btn primary" @click="showReview(r)">{{reviewAction(r)}}</button>
             </div>
           </article>
           <div v-if="!rows.length" class="empty">
@@ -163,7 +170,7 @@ async function complete() {
       </section>
     </div>
   </div>
-  <Modal v-if="review" :key="reviewKey" :open="true" :title="(reply(review)?'审阅回复':progressLabel(review.task) || '待我决定')+' · '+chatName(review.chatId)"
+  <Modal v-if="review" :key="reviewKey" :open="true" :title="(reply(review)?'审阅回复':reviewLabel(review))+' · '+chatName(review.chatId)"
     wide @update:open="reviewKey=''">
     <div class="vc vo-review">
       <p class="vs-preserve-text"><template v-if="sender(review)">{{sender(review)}}：</template>{{incoming(review)}}</p>
