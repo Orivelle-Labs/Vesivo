@@ -1,6 +1,10 @@
 {
   "fields": {
     "snapshot": [],
+    "diagnostics.list": [],
+    "diagnostics.configure": ["version", "enabled", "days"],
+    "diagnostics.clear": ["version", "confirm"],
+    "diagnostics.export": ["id", "confirm"],
     "connection.prepare": [
       "acceptIndependentStorage"
     ],
@@ -156,7 +160,8 @@
       "category",
       "text",
       "scope",
-      "allowedChatIds"
+      "allowedChatIds",
+      "memoryVersion"
     ],
     "agent.configure": [
       "enabled"
@@ -214,6 +219,17 @@
     "tasks.work": [
       "offset",
       "limit"
+    ],
+    "tasks.local": [
+      "action",
+      "taskId",
+      "version",
+      "title",
+      "note",
+      "dueAtMs",
+      "dueDay",
+      "entries",
+      "changeId"
     ],
     "tasks.create": [
       "chatId",
@@ -276,6 +292,8 @@
   ],
   "readOnly": [
     "snapshot",
+    "diagnostics.list",
+    "diagnostics.export",
     "agent.focusList",
     "agent.focusSource",
     "data.messages",

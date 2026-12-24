@@ -7,26 +7,34 @@ import Modal from './Modal.vue';
 import MessageText from './MessageText.vue';
 import { useClientStore } from '../stores/client';
 import { approvalFields, dateLabel, toolLabels } from '../agent';
-const props = defineProps<{ approval: AgentApproval; inline?: boolean; edit?: ReplyEdit; recipient?: string; messageCount?:number; redraft?: boolean; canClose?:boolean }>();
+const props = defineProps<{ approval: AgentApproval; inline?: boolean; taskView?: boolean; edit?: ReplyEdit; recipient?: string; messageCount?:number; redraft?: boolean; canClose?:boolean }>();
 const emit = defineEmits<{ 'update:edit': [edit: ReplyEdit]; redraft: []; dismiss: []; takeover: []; track: [] }>();
 const client = useClientStore();
 const open = ref(false), reviewed = ref(false), now = ref(Date.now());
+const editing = ref(false), declining = ref(false), buffer = ref('');
 const isReply = computed(() => props.approval.toolName === 'messages_reply');
 const marker = '\n\n（由 Vesivo 代回复）';
 const original = computed(() => String(props.approval.arguments.text ?? ''));
 const suffix = computed(() => original.value.endsWith(marker) ? marker : '');
 const body = ref(props.edit?.body ?? original.value.slice(0,original.value.length - suffix.value.length)), learn = ref(props.edit?.learn ?? true);
+// The new card can mount before the explicit recheck returns its bound edit.
+watch(() => props.edit, (edit, previous) => {
+  if (props.inline && edit && !previous && body.value + suffix.value === original.value) {
+    body.value = edit.body;
+    learn.value = edit.learn;
+  }
+}, {once:true});
 const finalText = computed(() => body.value + suffix.value);
 const edited = computed(() => isReply.value && finalText.value !== original.value);
 const invalid = computed(() => isReply.value && (!body.value.trim() || new TextEncoder().encode(finalText.value).length > 4000));
 function show() {
-  if (!props.inline) body.value = original.value.slice(0, original.value.length - suffix.value.length);
-  if (!props.inline) learn.value = true;
+  if (!props.inline && !props.taskView) body.value = original.value.slice(0, original.value.length - suffix.value.length);
+  if (!props.inline && !props.taskView) learn.value = true;
   reviewed.value = false; open.value = true;
 }
 watch([body,learn], () => {
   reviewed.value = false;
-  if (props.inline) emit('update:edit', {body:body.value,learn:learn.value});
+  if (props.inline || props.taskView) emit('update:edit', {body:body.value,learn:learn.value});
 }, { flush: 'sync' });
 const clock = setInterval(() => { now.value = Date.now(); }, 1000);
 onBeforeUnmount(() => clearInterval(clock));
@@ -41,17 +49,50 @@ watch([() => props.approval.approvalId, () => props.approval.digest, () => props
 watch(() => client.snapshot?.connection.accountAlias, () => { open.value = false; reviewed.value = false; });
 const enabled = computed(() => client.canRunAgent && client.snapshot?.agent.enabled && !client.snapshot.runtime.paused && !client.snapshot.runtime.sleeping);
 const simple = computed(() => props.inline && isReply.value && !(props.approval.arguments.sourceDocumentIds as string[] | undefined)?.length && props.approval.reason === '请核对并确认这条回复。');
-defineExpose({simple});
+const recipientName = computed(()=>chatName(String(props.approval.arguments.chatId || props.approval.chatId)));
+const invalidBuffer = computed(()=>!buffer.value.trim() || new TextEncoder().encode(buffer.value+suffix.value).length>4000);
+function saveDraft() {
+  if (invalidBuffer.value || !canDecide.value || client.busy) return;
+  body.value = buffer.value; editing.value = false;
+}
+function decline() { declining.value = true; }
+defineExpose({simple,show,decline,enabled,canDecide});
 async function decide(decision: 'approve' | 'reject', direct = false) {
   if (decision === 'approve' && !enabled.value) return;
   if (direct && simple.value && !open.value) reviewed.value = true;
   if (!canDecide.value || (decision === 'approve' && (!reviewed.value || invalid.value))) return;
   const result = await client.call('approvals.decide', { approvalId: props.approval.approvalId, decision, ...(edited.value && decision === 'approve' ? {replyText: finalText.value, review:learn.value} : {}) });
-  if (result) { open.value = false; reviewed.value = false; client.notify(isReply.value ? (decision === 'approve' ? '已确认，正在核对结果。' : '本次不发送。') : decision === 'approve' ? '已批准本次操作，执行前会再核对。' : '已拒绝本次操作。'); await client.refresh(); }
+  if (result) { declining.value = false; open.value = false; reviewed.value = false; client.notify(isReply.value ? (decision === 'approve' ? '已确认，正在核对结果。' : '本次不发送。') : decision === 'approve' ? '已批准本次操作，执行前会再核对。' : '已拒绝本次操作。'); await client.refresh(); }
 }
 </script>
 <template>
-  <article v-if="inline && isReply" class="draft">
+  <template v-if="taskView && isReply">
+    <div class="quote-head">
+      <h3>准备以你的身份发送</h3>
+      <button type="button" class="textbtn" :disabled="!canDecide || client.busy" @click="buffer=body;editing=true"><Icon name="edit"/>编辑草稿</button>
+    </div>
+    <div class="agent-draft"><b>发到 {{recipientName}}</b><p>{{finalText}}</p></div>
+    <Modal :open="editing" title="编辑草稿" :description="'收件会话为「'+recipientName+'」。保存后还需确认才能发送。'" @update:open="editing=$event">
+      <form class="vt-form" @submit.prevent="saveDraft">
+        <label class="vs-field">消息正文<textarea class="vs-input" rows="5" v-model="buffer" /></label>
+        <p v-if="suffix" class="vs-preserve-text">{{suffix}}</p>
+        <p v-if="invalidBuffer" role="alert">请填写正文，含标识最多 4000 字节。</p>
+        <div class="vs-form-actions">
+          <button type="button" class="vs-button" @click="editing=false">取消</button>
+          <button type="submit" class="vs-button vs-primary" :disabled="invalidBuffer || !canDecide || client.busy">保存草稿</button>
+        </div>
+      </form>
+    </Modal>
+    <Modal :open="declining" title="不发送这条消息？" description="这次发送将停止，任务会暂停，原会话不受影响。" @update:open="declining=$event">
+      <p class="vt-confirm">{{finalText}}</p>
+      <p v-if="client.error" role="alert">{{client.error}}</p>
+      <div class="vs-form-actions">
+        <button type="button" class="vs-button" @click="declining=false">返回</button>
+        <button type="button" class="vs-button vs-primary" :disabled="client.busy || !canDecide" @click="decide('reject')">确认不发送</button>
+      </div>
+    </Modal>
+  </template>
+  <article v-else-if="inline && isReply" class="draft">
     <div class="editor-title">
       <button class="review-link" aria-label="审阅回复" title="审阅回复" @click="show"><strong><Icon name="spark"/>回复草稿</strong></button>
       <small class="ellipsis">{{ recipient || chatName(approval.chatId) }}<template v-if="messageCount && messageCount>1"> · 合并回复 {{ messageCount }} 条消息</template><template v-if="imageCount"> · 起草参考 {{ imageCount }} 张图片</template></small>

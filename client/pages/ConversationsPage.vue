@@ -104,11 +104,11 @@ const group = computed(() => chat.value?.chatType === 'group');
 const records = computed(() => active.value?.records ?? []);
 const task = computed(() => records.value.find(t => t.taskId === recordId.value) ?? active.value?.task);
 const approval = computed(() => active.value?.approval);
-const target = computed(() => String(approval.value?.arguments.parentMessageId ?? task.value?.source.messageIds.at(-1) ?? ''));
+const target = computed(() => String((approval.value ?? active.value?.heldDraft)?.arguments.parentMessageId ?? task.value?.source.messageIds.at(-1) ?? ''));
 const readingActivity = computed(() => !!opened.value && opened.value === activeRow.value?.key);
 const {scroller, history, more, loading, failed, load, markRead, restore, restoreOption} = useConversationHistory(chat, target, readingActivity);
 const source = computed(() => target.value ? history.value.find(m => m.messageId === target.value) : history.value.at(-1));
-const incoming = computed(() => approval.value?.incoming || task.value?.incoming);
+const incoming = computed(() => (approval.value ?? active.value?.heldDraft)?.incoming || task.value?.incoming);
 const reviewing = computed(() => !!approval.value || !!task.value && tab.value==='待处理');
 const groupedIds = computed(() => new Set(reviewing.value && turnSize(task.value)>1 ? task.value?.source.messageIds : []));
 const turnStart = computed(() => groupedIds.value.size
@@ -399,7 +399,7 @@ async function saveTask() {
           <div v-if="!history.length && !incoming && !loading" class="empty"><Icon name="messages"/>暂无本机消息</div>
         </div>
         <div ref="dock" class="dock">
-          <ConversationReview v-if="reviewing" ref="reviewPanel" :key="active.key" :item="active" :recipient="source?.senderName || chat.name"/>
+          <ConversationReview v-if="reviewing" ref="reviewPanel" :key="client.reviewKey(active.key)" :item="active" :recipient="source?.senderName || chat.name"/>
           <div v-else-if="taken || task" class="done">
             <Icon name="check"/><span class="result">{{ task?.reason || '本人处理中' }}</span>
             <span class="spacer"></span>
@@ -420,7 +420,7 @@ async function saveTask() {
           <p v-if="pendingHint">{{pendingHint}}</p>
         </div>
         <button v-if="active&&tab==='已处理'" class="btn close-one" :disabled="client.busy" @click="changeHandled({action:'close',chatId:active.chatId})"><Icon name="x"/>关闭会话</button>
-        <ApprovalCard v-if="approval" :key="active.key" :approval="approval"/>
+        <ApprovalCard v-if="approval" :key="client.reviewKey(active.key)" :approval="approval"/>
         <button v-if="tab==='待处理' && client.feishuReady && !collectingAllowed" class="primary" @click="client.conversationPanel={kind:'inbox'}">开启自动收信</button>
       </div>
     </section>

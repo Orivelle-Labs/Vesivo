@@ -36,6 +36,11 @@ function expand(kind:MemoryCategory) {
 }
 const detail = computed(() => items.value.find(m=>m.memoryId===detailId.value));
 const deleting = shallowRef<AgentMemory>();
+const editing = shallowRef<AgentMemory>();
+const ready = computed(()=>loaded.value && !loading.value);
+const editChanged = computed(()=>!!editing.value && ready.value
+  && !sameRecord(items.value.find(m=>m.memoryId===editing.value?.memoryId),editing.value));
+let editorSession=0;
 const deleteError = ref('');
 const removing = computed(() => client.isPending('memory.delete'));
 const currentRecord = computed(() => deleting.value && items.value.find(m=>m.memoryId===deleting.value?.memoryId));
@@ -44,8 +49,6 @@ const deleteChanged = computed(() => !!deleting.value && loaded.value && !loadin
 function sameRecord(current: AgentMemory | undefined, shown: AgentMemory) {
   return !!current && JSON.stringify(current) === JSON.stringify(shown);
 }
-watch([() => client.snapshot?.connection.sessionId, () => client.snapshot?.connection.identityState],
-  () => { deleting.value = undefined; });
 const shortDate = new Intl.DateTimeFormat('zh-CN',{month:'long',day:'numeric'}).format;
 function status(m: AgentMemory) {
   if (m.disabled) return '已禁用';
@@ -53,6 +56,9 @@ function status(m: AgentMemory) {
   return scopeLabel(m);
 }
 function edit(memory?: AgentMemory) {
+  if (memory && !ready.value) return;
+  editorSession++;
+  editing.value=memory;
   detailId.value = '';
   editingId.value = memory?.memoryId ?? '';
   text.value = memory?.text ?? '';
@@ -67,25 +73,30 @@ function changeChat(id: string) {
   scope.value = chatScope(id);
 }
 function clearEditor() {
+  editorSession++;
+  editing.value=undefined;
   editorOpen.value = false;
   editingId.value = text.value = chatId.value = expires.value = '';
   deleting.value = undefined;
   scope.value = chatScope('');
 }
-watch(() => client.snapshot?.connection.accountAlias, ()=>{
+watch([()=>client.snapshot?.connection.accountAlias,()=>client.snapshot?.connection.sessionId,()=>client.snapshot?.connection.identityState], ()=>{
   clearEditor(); detailId.value=query.value=''; expanded.value=reviewing.value=undefined;
 });
 watch(() => client.snapshot?.data.bodyCount, (count, previous) => { if (typeof count === 'number' && typeof previous === 'number' && count < previous) clearEditor(); });
 async function save() {
-  if (!chatId.value || !text.value.trim()) return;
+  if (!chatId.value || !text.value.trim() || client.busy || (editing.value && (!ready.value || editChanged.value))) return;
   if (!withinTextLimit(text.value.trim(), 2000)) { client.error = '内容过长，请精简后保存。'; return; }
   const expiresAtMs = expires.value ? new Date(expires.value).getTime() : null;
   if (expiresAtMs !== null && (!Number.isFinite(expiresAtMs) || expiresAtMs <= Date.now())) { client.error = '请选择未来的时间，或留空。'; return; }
-  const result = await client.call('memory.save', { ...(editingId.value ? { memoryId: editingId.value } : {}), chatId: chatId.value, text: text.value.trim(), category: editCategory.value, expiresAtMs, ...scopeParams(scope.value) });
-  if (result) { clearEditor(); client.notify('记忆已保存。'); await client.refresh(); }
+  const draft = () => JSON.stringify([editorSession,editingId.value,chatId.value,text.value,editCategory.value,expires.value,scope.value]);
+  const submitted=draft();
+  const stillEditing = () => editorOpen.value && draft()===submitted && (!editing.value || ready.value && !editChanged.value);
+  const result = await client.call('memory.save', { ...(editingId.value ? { memoryId: editingId.value } : {}), chatId: chatId.value, text: text.value.trim(), category: editCategory.value, expiresAtMs, ...scopeParams(scope.value) }, {stillEditing});
+  if (result && editorOpen.value && draft()===submitted) { clearEditor(); client.notify('记忆已保存。'); }
 }
 function confirmRemoval() {
-  if (!detail.value || client.busy) return;
+  if (!detail.value || client.busy || !ready.value) return;
   // Keep the exact record shown for confirmation. A later edit may reuse
   // the same ID, timestamp and text while changing its scope or sources.
   deleting.value = detail.value;
@@ -142,7 +153,7 @@ async function remove() {
       </section>
     </div>
   </div>
-  <MemoryDetail v-if="detail" :key="detail.memoryId" :memory="detail" @close="detailId=''" @edit="edit(detail)"
+  <MemoryDetail v-if="detail" :key="detail.memoryId" :memory="detail" :ready="ready" :latest-items="latestItems" @close="detailId=''" @edit="edit(detail)"
     @remove="confirmRemoval"/>
   <Modal :open="editorOpen" :title="editingId ? '编辑记忆' : '添加记忆'" @update:open="value => { if (!value) clearEditor() }">
     <form @submit.prevent="save">
@@ -168,9 +179,10 @@ async function remove() {
         <label class="vs-label" for="memory-expiry">到期时间（选填）</label>
         <input id="memory-expiry" v-model="expires" class="vs-input" type="datetime-local">
       </div>
-      <p v-if="client.error" class="vs-inline-notice" role="alert">{{client.error}}</p>
+      <p v-if="editChanged" class="vs-inline-notice" role="alert">这条记忆已更新或删除，请重新打开核对。当前草稿已保留。</p>
+      <p v-else-if="client.error" class="vs-inline-notice" role="alert">{{client.error}}</p>
       <div class="vs-form-actions">
-        <button class="vs-button vs-primary" type="submit" :disabled="client.busy || !chatId || !text.trim()">保存记忆</button>
+        <button class="vs-button vs-primary" type="submit" :disabled="client.busy || !chatId || !text.trim() || !!editing && (!ready || editChanged)">保存记忆</button>
         <button class="vs-button" type="button" @click="clearEditor">取消</button>
       </div>
     </form>

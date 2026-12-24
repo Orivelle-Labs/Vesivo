@@ -43,6 +43,8 @@ assert.deepEqual([b.modules.length,b.publicCount,b.contract.internal.length,b.ta
 assert.deepEqual(groups.flatMap(x=>x.old).sort(),[...b.modules].sort());
 // Keep the sealed JS contract exact and enumerate Rust-only additions separately.
 const rustFields={...b.contract.fields,
+  'diagnostics.list':[], 'diagnostics.configure':['version','enabled','days'],
+  'diagnostics.clear':['version','confirm'],'diagnostics.export':['id','confirm'],
   'preferences.save':[...b.contract.fields['preferences.save'],'closeBehavior'],
   'reading.run':[...b.contract.fields['reading.run'],'restoreMessageId'],
   'data.messages':[...b.contract.fields['data.messages'],'summary'],
@@ -51,10 +53,13 @@ const rustFields={...b.contract.fields,
   'agent.replies':[...b.contract.fields['agent.replies'],'taskExtraction'],
   'agent.takeover':[...b.contract.fields['agent.takeover'],'draft'],
   'memory.list':[...b.contract.fields['memory.list'],'memoryId'],
-  'memory.manage':[...b.contract.fields['memory.manage'],'scope','allowedChatIds'],
+  'memory.manage':[...b.contract.fields['memory.manage'],'scope','allowedChatIds','memoryVersion'],
   'memory.save':[...b.contract.fields['memory.save'],'scope'],
+  'tasks.local':['action','taskId','version','title','note','dueAtMs','dueDay','entries','changeId'],
   'chats.markRead':['chatId','activityId'],'tasks.handled':['action','chatId','changeId']};
-assert.deepEqual({...b.contract,fields:rustFields},JSON.parse(read(core+'contract.json')));
+const rustReads=[...b.contract.readOnly];
+rustReads.splice(1,0,'diagnostics.list','diagnostics.export');
+assert.deepEqual({...b.contract,readOnly:rustReads,fields:rustFields},JSON.parse(read(core+'contract.json')));
 for(const path of [...b.modules,'config/phase3-assets.json']) {
   const bytes=execFileSync('git',['show',baseline+':'+path],{cwd:ROOT});
   assert.equal(hash(readFileSync(join(ROOT,path))),hash(bytes),path);

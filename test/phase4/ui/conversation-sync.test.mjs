@@ -199,7 +199,8 @@ test('decisions beyond the task snapshot retain their version and count each app
   assert.equal(client.queue.count,102);
   assert.equal(client.queue.replies[0].task.taskId,'id0');
   assert.equal(client.queue.decisions.at(-1).key,'id1/3');
-  assert.equal(client.queue.decisions.at(-1).summary,'草稿已过期');
+  assert.equal(client.queue.decisions.at(-1).summary,'暂无可用草稿，来信仍待处理。');
+  assert.equal(client.queue.decisions.at(-1).heldDraft,undefined);
   client.snapshot={connection:{accountAlias:'two'},runtime:{},agent:{tasks:[],approvals:[]}};
   assert.equal(client.queue.count,0);
 });
@@ -241,6 +242,216 @@ function replyFixture(t){
   initial.agent.tasks.push({chatId,taskId:draft.taskId,status:'waiting_owner',ownerReview:'owner_speaking',informationVersion:draft.version});
   return {client,initial,chatId,draft};
 }
+
+test('the review timer keeps a local edit on this turn only and never approves it',async t=>{
+  const {client,initial,chatId,draft}=replyFixture(t);
+  const policy=initial.agent.policies[0];
+  policy.takenOver=initial.chats[0].takenOver=false;
+  const args={chatId,parentMessageId:'om_approve',text:'待核对'};
+  const expiresAtMs=client.now+600000;
+  Object.assign(initial.agent.tasks[0],{businessKey:'inbox:turn',ownerReview:undefined,
+    source:{type:'message',messageIds:['om_approve']},pendingCalls:[{id:'call',name:'messages_reply',arguments:args}]});
+  const a={approvalId:'approval',policyId:policy.policyId,policyVersion:policy.version,taskId:draft.taskId,
+    informationVersion:draft.version,chatId,status:'pending',callId:'call',toolName:'messages_reply',
+    digest:'d',expiresAtMs,arguments:args};
+  initial.agent.approvals=[a];
+  client.snapshot=initial;
+  await Vue.nextTick();
+  const key=client.queue.replies[0].key;
+  const edit={body:'我改过的草稿',learn:false};
+  client.replyEdits[key]=edit;
+  client.now=expiresAtMs;
+  await Vue.nextTick();
+  assert.equal(client.pendingApprovals.length,0);
+  assert.equal(client.queue.count,1);
+  assert.equal(client.queue.replies.length,0);
+  assert.equal(client.queue.decisions[0].heldDraft,a);
+  assert.deepEqual(client.replyEdits[key],edit);
+  const later=structuredClone(initial);
+  Object.assign(later.agent.approvals[0],{status:'expired',canRecheck:true});
+  client.snapshot=later;
+  await Vue.nextTick();
+  assert.deepEqual(client.replyEdits[key],edit);
+  const relogin=structuredClone(later);
+  relogin.connection.sessionId='next-session';
+  client.snapshot=relogin;
+  await Vue.nextTick();
+  assert.deepEqual(client.replyEdits,{});
+  client.replyEdits[key]=edit;
+  const next=structuredClone(relogin);
+  next.agent.tasks[0].informationVersion++;
+  client.snapshot=next;
+  await Vue.nextTick();
+  assert.equal(client.queue.count,1);
+  assert.equal(client.queue.all[0].heldDraft,undefined);
+  assert.deepEqual(client.replyEdits,{});
+});
+
+test('saved memory changes compare the visible record, login and permissions, even with a newer list',async t=>{
+  const {client,initial,chatId}=replyFixture(t);
+  const row={memoryId:'saved',kind:'owner_preference',category:'habit',trust:'owner',scope:'chat',chatId,
+    allowedChatIds:[chatId],text:'先说结论',updatedAtMs:4,source:{type:'owner_gui',messageIds:['om_1']}};
+  initial.agent.memories=[row];initial.data.memoryVersion='m1';initial.data.memoryCount=1;
+  for (const action of ['global','chat','enable','disable']) {
+    row.disabled=action==='enable';row.scope=action==='chat'?'global':'chat';
+    for(const mode of ['read','other','unversioned','legacy','changed','removed','another','session','identity','model',
+      'permission','policy','grant','closed','navigate','moved','edited','unknown','busy','differentCode','unconfirmed','twice']){
+      const before=structuredClone(initial);
+      if(mode==='unversioned')delete before.data.memoryVersion;
+      const next=structuredClone(before);
+      next.revision++;next.data.bodyCount++;
+      next.readGrants[0].usage.push({chatId,windowsUsed:22});
+      next.chats[0].activity.id='new';
+      if(mode==='other'){next.data.memoryVersion='m2';next.agent.memories.push({...row,memoryId:'other'});}
+      if(mode==='changed')next.agent.memories[0].source.messageIds=['om_2'];
+      if(mode==='removed')next.agent.memories=[];
+      if(mode==='another')next.connection.accountAlias='another';
+      if(mode==='session')next.connection.sessionId='new';
+      if(mode==='identity')next.connection.identityState='mismatch';
+      if(mode==='model')next.model.fingerprint='b'.repeat(64);
+      if(mode==='permission')next.chats[0].permissionRevision++;
+      if(mode==='policy')next.agent.policies[0].version++;
+      if(mode==='grant')next.readGrants[0].decision='revoked';
+      const attempts=[];
+      client.snapshot=before;
+      mockIPC((_,{request})=>{
+        const base={requestId:request.requestId,revision:next.revision,ok:true};
+        if(request.method==='snapshot')return {...base,data:next};
+        attempts.push(request);
+        assert.equal(request.method,'memory.manage');
+        if(attempts.length===2 && mode!=='twice')return {...base,revision:3,data:{...next,revision:3}};
+        const error=mode==='unknown'?{kind:'unknown',code:'stale_revision'}:
+          mode==='busy'?{kind:'conflict',message:'这项操作仍在进行，请等待当前结果。'}:
+          mode==='unconfirmed'?{kind:'conflict',message:'provider diagnostic'}:
+          mode==='differentCode'?{kind:'conflict',code:'in_progress',message:'状态已变化，请刷新后再确认。'}:
+          mode==='legacy'?{kind:'conflict',message:'状态已变化，请刷新后再确认。'}:
+          {kind:'conflict',code:'stale_revision',message:'wording independent'};
+        return {...base,ok:false,error};
+      });
+      const params={action,memoryId:'saved'};
+      const guarded=['closed','navigate','moved','edited','changed'].includes(mode);
+      const canRetrySaved=async()=>{
+        assert.ok(client.busy);
+        if(mode==='navigate')client.clearPageFeedback();
+        if(mode==='moved')client.snapshot={...next,revision:3};
+        if(mode==='edited')params.memoryId='different';
+        return mode!=='closed';
+      };
+      const result=await client.call('memory.manage',params,guarded?{canRetrySaved}:{});
+      const retry=['read','legacy','other','twice'].includes(mode);
+      assert.deepEqual(attempts.map(a=>a.expectedRevision),retry?[1,2]:[1],action+' '+mode);
+      assert.equal(attempts[0].params.memoryVersion,before.data.memoryVersion);
+      if(retry)assert.equal(attempts[1].params.memoryVersion,next.data.memoryVersion);
+      assert.equal(!!result,retry && mode!=='twice',mode);
+      assert.equal(client.busy,false);
+      assert.doesNotMatch(client.error || '',/provider diagnostic|wording independent/);
+      if(mode==='navigate'||result)assert.equal(client.error,null,mode);
+    }
+  }
+});
+
+test('domain conflicts show only known reasons for the operation and never repeat it',async t=>{
+  const {client,initial}=replyFixture(t);
+  const fallback='请先核对最新结果，避免重复操作。';
+  for(const [method,params,message,expected=message] of [
+    ['tasks.local',{action:'undo'},'待办已变化，无法撤销。'],
+    ['tasks.create',{},'相同的委托已取消。请调整标题或要求后再创建。'],
+    ['tasks.capture',{},'这条消息对应的待办已完成，可在「已完成」中重新打开。'],
+    ['tasks.inbox',{action:'save'},'这条消息在旧任务中，请到任务页点「核对旧任务」。'],
+    ['tasks.capture',{},'相同的委托已取消。请调整标题或要求后再创建。',fallback],
+    ['tasks.inbox',{action:'dismiss'},'这条消息已处理。'],
+    ['agent.learnNow',{},'正在总结。'],
+    ['agent.focusAction',{action:'seen'},'关注事项已变化，请重新核对。'],
+    ['memory.manage',{action:'confirm'},'已有相同记忆。'],
+    ['tasks.local',{action:'undo'},'已有相同记忆。',fallback],
+    ['tasks.local',{action:'undo'},'private diagnostic',fallback],
+  ]){
+    client.snapshot=initial;
+    let calls=0;
+    mockIPC((_,{request})=>{
+      const base={requestId:request.requestId,revision:2};
+      if(request.method==='snapshot')return {...base,ok:true,data:{...initial,revision:2}};
+      calls++;
+      return {...base,ok:false,error:{kind:'conflict',message}};
+    });
+    assert.equal(await client.call(method,params),undefined);
+    assert.equal(calls,1);
+    assert.equal(client.error,expected,method);
+    client.clearPageFeedback();
+    assert.equal(client.error,null);
+  }
+});
+
+test('a fresh state read supersedes an old shared refresh without double executing the click',async t=>{
+  const {client,initial}=replyFixture(t);
+  client.snapshot=initial;
+  let release,reads=0;
+  const attempts=[];
+  mockIPC((_,{request})=>{
+    const base={ok:true,requestId:request.requestId};
+    if(request.method==='snapshot'){
+      if(++reads===1)return new Promise(resolve=>{release=()=>resolve({...base,revision:1,data:initial});});
+      return {...base,revision:2,data:{...initial,revision:2}};
+    }
+    attempts.push(request);
+    if(attempts.length===1)return {...base,ok:false,revision:2,error:{kind:'conflict',code:'stale_revision'}};
+    return {...base,revision:3,data:{...initial,revision:3,preferences:request.params}};
+  });
+  const early=client.refresh();
+  const write=client.call('preferences.save',{appearance:'dark',defaultMarker:false});
+  await new Promise(resolve=>setImmediate(resolve));
+  release();
+  await early;
+  assert.ok(await write);
+  assert.equal(reads,2);
+  assert.deepEqual(attempts.map(r=>r.expectedRevision),[1,2]);
+  assert.equal(client.snapshot.preferences.appearance,'dark');
+  assert.equal(client.error,null);
+});
+
+test('only supported owner edits recover once. External approvals, grants and destructive changes are never replayed',async t=>{
+  const {client,initial,chatId,draft}=replyFixture(t);
+  initial.data.memoryVersion='saved';
+  initial.agent.focus={version:'f1',rules:[]};
+  const version='c'.repeat(64);
+  const scenarios=[
+    ['preferences.save',{appearance:'dark',defaultMarker:false},true,s=>{s.preferences.appearance='light';}],
+    ['tasks.local',{action:'edit',taskId:'owner',version,title:'核对排期',note:'',dueDay:null,dueAtMs:null},true,s=>{s.runtime.paused=true;}],
+    ['tasks.control',{taskId:draft.taskId,action:'complete'},true,s=>{s.agent.tasks[0].informationVersion++;}],
+    ['tasks.update',{taskId:draft.taskId,title:'复核',dueAtMs:null,completionCriteria:'已确认'},true,s=>{s.agent.approvals.push({taskId:draft.taskId});}],
+    ['agent.focusAction',{itemId:'f1',action:'seen',version:2},true,s=>{s.agent.focus.version='f2';}],
+    ['memory.save',{chatId,text:'保存',category:'style',expiresAtMs:null,allowedChatIds:[chatId]},true,s=>{s.data.memoryVersion='altered';}],
+    ['chats.markRead',{chatId,activityId:'last'},true,s=>{s.chats[0].activity.id='new';}],
+    ['approvals.decide',{approvalId:'approval',decision:'approve'},false],
+    ['approvals.decide',{approvalId:'approval',decision:'reject'},false],
+    ['approvals.decide',{approvalId:'approval',decision:'recheck'},false],
+    ['agent.configure',{enabled:true},false],
+    ['agent.learnNow',{modelFingerprint:initial.model.fingerprint},false],
+    ['agent.replies',{scope:'both',delivery:'auto'},false],
+    ['reading.grant',{scope:'chat',chatIds:[chatId]},false],
+    ['tasks.control',{taskId:draft.taskId,action:'resume'},false],
+    ['tasks.create',{chatId,title:'新委托'},false],
+    ['agent.focusAction',{itemId:'f1',action:'draft',version:2},false],
+    ['model.delete',{},false],['data.eraseAll',{confirm:'ERASE_ALL_LOCAL_DATA'},false],
+  ];
+  for(const [method,params,retry,change] of scenarios)for(const altered of change?[false,true]:[false]){
+    const next=structuredClone(initial),attempts=[];
+    next.revision++;
+    if(altered)change(next);
+    client.snapshot=initial;
+    mockIPC((_,{request})=>{
+      const base={requestId:request.requestId,revision:2,ok:true};
+      if(request.method==='snapshot')return {...base,data:next};
+      attempts.push(request);
+      if(attempts.length===2)return {...base,revision:3,data:{...next,revision:3}};
+      return {...base,ok:false,error:{kind:'conflict',code:'stale_revision'}};
+    });
+    const ok=await client.call(method,params,{stillEditing:()=>true,stillReading:()=>true});
+    assert.deepEqual(attempts.map(r=>r.expectedRevision),retry&&!altered?[1,2]:[1],method+' '+altered);
+    assert.equal(!!ok,retry && !altered,method);
+    assert.equal(client.busy,false);
+  }
+});
 
 test('a draft request may cross one unread refresh but never a changed message set or a second conflict',async t=>{
   const {client,initial,draft}=replyFixture(t);
@@ -334,16 +545,22 @@ test('collector refresh cannot block a learning save or silently override a chan
   const initial={schemaVersion:2,phase:3,revision:1,connection:{accountAlias:'owner',sessionId:'session',identityState:'verified'},
     runtime:{paused:false,sleeping:false},preferences:{},data:{},chats:[],readGrants:[],model:{fingerprint:params.modelFingerprint,ready:true},
     agent:{tasks:[],policies:[],approvals:[],memories:[],enabled:false,learning:{...params,generation:'first'}}};
-  let next,attempts,resolveMemory;
+  let next,attempts,resolveMemory,variant;
   mockIPC((command,{request})=>{
     const answer={requestId:request.requestId,revision:2,ok:true};
     if(request.method==='memory.list')return new Promise(done=>{resolveMemory=()=>done({...answer,data:{memories:[],total:0}})});
     if(request.method==='snapshot')return {...answer,data:next};
     assert.equal(request.method,'agent.learning');
     attempts.push(request);
-    return {...answer,ok:false,error:{kind:'conflict'}};
+    // The worker distinguishes a rejected revision from a domain conflict
+    // after registration. Only the former is eligible for another attempt.
+    const error=variant==='unclassified'?{kind:'conflict'}:
+      variant==='claimed'?{kind:'conflict',message:'这项操作仍在进行，请等待当前结果。'}:
+      {kind:'conflict',code:'stale_revision',message:'已更新'};
+    return {...answer,ok:false,error};
   });
-  for(const mode of ['same','edited','model','account','setting','session','weekly','weeklyHour']){
+  for(const mode of ['same','edited','model','account','setting','session','weekly','weeklyHour','unclassified','claimed']){
+    variant=mode;
     attempts=[];client.snapshot=initial;next=structuredClone(initial);next.revision=2;
     if(mode==='model')next.model.fingerprint='b'.repeat(64);
     if(mode==='account')next.connection.accountAlias='someone-else';
@@ -357,7 +574,9 @@ test('collector refresh cannot block a learning save or silently override a chan
     assert.deepEqual(attempts.map(r=>r.expectedRevision),mode==='same'?[1,2]:[1]);
     assert.equal(new Set(attempts.map(r=>r.requestId)).size,attempts.length);
     resolveMemory();await loading;
-    assert.equal(client.error,'状态已变化，请核对后重试。');
+    assert.equal(client.error,mode==='same'?'仍有更新，本次操作未执行。请稍后重试。'
+      :mode==='claimed'?'这项操作仍在进行，请等待当前结果。'
+      :mode==='unclassified'?'请先核对最新结果，避免重复操作。':'学习设置或授权已更新，本次修改未保存。',mode);
   }
 });
 

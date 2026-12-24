@@ -475,6 +475,16 @@ fn validate_agent(method: &str, p: &Value) -> NativeResult<()> {
         }
         "memory.manage" => {
             let mut names = vec!["memoryId", "action"];
+            if let Some(version) = p.get("memoryVersion") {
+                names.push("memoryVersion");
+                ensure(
+                    version.as_str().is_some_and(valid_id)
+                        && matches!(
+                            p["action"].as_str(),
+                            Some("enable" | "disable" | "global" | "chat")
+                        ),
+                )?;
+            }
             if p.get("category").is_some() {
                 names.extend(["category", "text"]);
                 ensure(
@@ -612,6 +622,7 @@ fn validate_agent(method: &str, p: &Value) -> NativeResult<()> {
             }
             ensure(p["chatId"].as_str().is_some_and(chat_id) && p["takenOver"].is_boolean())?;
         }
+        "tasks.local" => ensure(vesivo_core::valid_local_task_change(p))?,
         "tasks.create" => {
             fields(
                 p,
@@ -727,7 +738,7 @@ fn validate_agent(method: &str, p: &Value) -> NativeResult<()> {
                 p["approvalId"].as_str().is_some_and(valid_id)
                     && p["decision"]
                         .as_str()
-                        .is_some_and(|s| ["approve", "reject"].contains(&s)),
+                        .is_some_and(|s| ["approve", "reject", "recheck"].contains(&s)),
             )?;
         }
         "memory.save" => {
@@ -802,6 +813,12 @@ fn ensure(ok: bool) -> NativeResult<()> {
 pub fn validate_request(r: &ProductRequest) -> NativeResult<()> {
     ensure(valid_id(&r.request_id))?;
     match r.method.as_str() {
+        m if m.starts_with("diagnostics.") => {
+            return ensure(
+                vesivo_core::valid_diagnostic_request(m, &r.params)
+                    && r.expected_revision.is_none(),
+            );
+        }
         "update.check" => {
             decode::<Empty>(&r.params)?;
             return Ok(());
@@ -1273,6 +1290,41 @@ mod tests {
         }
     }
     #[test]
+    fn diagnostic_controls_use_local_versions_and_export_only_a_confirmed_id() {
+        let version = "a".repeat(64);
+        let id = uuid::Uuid::new_v4();
+        for (method, params) in [
+            ("diagnostics.list", json!({})),
+            (
+                "diagnostics.configure",
+                json!({"enabled":false,"days":3,"version":version}),
+            ),
+            (
+                "diagnostics.clear",
+                json!({"confirm":true,"version":version}),
+            ),
+            ("diagnostics.export", json!({"id":id,"confirm":true})),
+        ] {
+            let mut r = request(method, params);
+            assert!(validate_request(&r).is_err());
+            r.expected_revision = None;
+            assert!(validate_request(&r).is_ok());
+            r.params["extra"] = json!("hidden");
+            assert!(validate_request(&r).is_err());
+        }
+        for p in [
+            json!({"confirm":false,"id":id}),
+            json!({"confirm":true,"id":"invalid"}),
+            json!({"confirm":true,"id":id,"path":"summary.txt"}),
+            json!({"confirm":true,"id":id,"summary":"untrusted"}),
+        ] {
+            let mut r = request("diagnostics.export", p);
+            r.expected_revision = None;
+            assert!(validate_request(&r).is_err());
+        }
+    }
+
+    #[test]
     fn close_behavior_is_optional_and_closed() {
         let validate = |p| validate_request(&request("preferences.save", p)).is_ok();
         let mut prefs = json!({"appearance":"system","defaultMarker":false});
@@ -1427,6 +1479,25 @@ mod tests {
             json!({"action":"close","chatId":"oc_x"})
         ));
         assert!(valid("tasks.handled", json!({"action":"clear"})));
+        let item =
+            json!({"taskId":"t1","choice":"edit","title":"整理周报","version":"a".repeat(64)});
+        assert!(valid(
+            "tasks.local",
+            json!({"action":"review","entries":[item]})
+        ));
+        assert!(valid(
+            "tasks.local",
+            json!({"action":"create","title":"整理周报","note":"","dueAtMs":null,"dueDay":null})
+        ));
+        for params in [
+            json!({"action":"review","entries":[item,item]}),
+            json!({"action":"create","title":"整理周报","note":"","dueAtMs":null,"dueDay":null,"chatId":"oc_x"}),
+            json!({"action":"reopen","taskId":"t1"}),
+            json!({"action":"undo","changeId":"c1","title":"注入正文"}),
+            json!({"action":"complete","taskId":"t1","version":"a".repeat(64),"pendingCalls":[]}),
+        ] {
+            assert!(!valid("tasks.local", params));
+        }
         assert!(valid(
             "tasks.handled",
             json!({"action":"undo","changeId":activity})
@@ -1539,6 +1610,22 @@ mod tests {
             "memory.manage",
             json!({"memoryId":"note1","action":"dismiss"})
         ));
+        for action in ["enable", "disable", "global", "chat"] {
+            assert!(valid(
+                "memory.manage",
+                json!({"memoryId":"note1","action":action,"memoryVersion":"v1"})
+            ));
+            assert!(!valid(
+                "memory.manage",
+                json!({"memoryId":"note1","action":action,"memoryVersion":""})
+            ));
+        }
+        for action in ["confirm", "dismiss"] {
+            assert!(!valid(
+                "memory.manage",
+                json!({"memoryId":"note1","action":action,"memoryVersion":"v1"})
+            ));
+        }
         assert!(!valid(
             "memory.manage",
             json!({"memoryId":"note1","action":"global","category":"style","text":"内容"})
@@ -1608,8 +1695,13 @@ mod tests {
         let approved =
             json!({"approvalId":"a1","decision":"approve","replyText":"修改稿","review":true});
         assert!(valid("approvals.decide", approved.clone()));
+        assert!(valid(
+            "approvals.decide",
+            json!({"approvalId":"a1","decision":"recheck"})
+        ));
         for (key, value) in [
             ("decision", json!("reject")),
+            ("decision", json!("recheck")),
             ("chatId", json!("oc_new")),
             ("replyText", json!(" ")),
             ("review", json!("auto")),

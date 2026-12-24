@@ -72,6 +72,29 @@ fn conservative_commitments() {
     }
 }
 #[test]
+fn diagnostic_task_events_distinguish_no_change_invalid_results_and_actual_writes() {
+    for (reply, code) in [
+        (tasks(json!([])), "no_change"),
+        (answer("私密模型输出"), "invalid_tasks"),
+        (daily(1), "ok"),
+    ] {
+        let (_root, h, mut v) = setup();
+        opt_in(&mut v);
+        h.feed(&mut v, mine(PERSON, "om_private", "我明天整理日报"));
+        h.push(reply);
+        flush(&mut v, &h);
+        let logs = call(&mut v, "diagnostics.list", json!({}));
+        let record = items(&logs["records"])
+            .iter()
+            .find(|e| e["task"] == "提取任务")
+            .unwrap();
+        assert_eq!(record["code"], code);
+        assert!(!logs.to_string().contains("私密模型输出"));
+        assert!(!logs.to_string().contains("日报"));
+        assert_eq!(h.writes(), 0);
+    }
+}
+#[test]
 fn no_keyword_tasks_or_extra_model_transfer_on_upgrade() {
     let (_root, h, mut v) = setup();
     for (i, t) in [
@@ -121,6 +144,19 @@ fn model_receives_conversation_and_owner_reply_without_reply_powers() {
     assert_eq!(t["localOnly"], true);
     assert_eq!(t["source"]["messageIds"], json!(["om_carry"]));
     assert_eq!(t["contextMessageIds"], json!(["om_box"]));
+    assert!(t["legacyCandidate"].is_null());
+    let detail = call(&mut v, "tasks.get", json!({"taskId":t["taskId"]}));
+    let sources = items(&detail["sourceMessages"]);
+    assert_eq!(sources.len(), 2);
+    assert_eq!(sources[0]["text"], "明天能把打印好的合同带来吗？");
+    assert_eq!(sources[1]["text"], "我给你带过去");
+    assert_eq!(sources[0]["source"], "peer");
+    assert_eq!(sources[1]["source"], "self_unattributed");
+    assert!(
+        sources
+            .iter()
+            .all(|m| m.get("sender").is_none() && m.get("imageKeys").is_none())
+    );
     assert!(t["dueDay"].is_string());
     assert!(t["dueAtMs"].is_null());
     assert_eq!(v.agent_snapshot().unwrap()["workCount"], 1);

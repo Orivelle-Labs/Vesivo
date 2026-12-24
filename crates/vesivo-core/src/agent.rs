@@ -1,5 +1,6 @@
 //! Single writer for all agent tasks, grants, approvals and operation receipts.
 //! No persisted task by itself can grant permission to invoke a model or tool.
+use crate::diagnostics::{Code, Operation, Stage, Trace};
 use crate::*;
 use crate::{
     feishu::{valid_document_source, wiki_source_node},
@@ -26,6 +27,9 @@ mod image_batches;
 mod inference;
 use image_batches::{ImageJob, ImageStep};
 mod learning_jobs;
+mod local_tasks;
+use local_tasks::legacy_candidate;
+pub use local_tasks::valid_local_task_change;
 mod scheduler;
 
 // The first revision of the continuously displayed, identical learning plan.
@@ -38,6 +42,8 @@ pub(crate) struct ManualPreview {
 #[derive(Default)]
 pub(crate) struct Agent {
     stopped: bool,
+    work_version: Cell<u64>,
+    local_change: Option<local_tasks::Change>,
     requested: bool,
     next: Option<i64>,
     // None means the owner/scheduler changed the queue. MAX means idle until
@@ -125,6 +131,16 @@ fn owner_spoke(m: &V, owner: &V, echoes: &std::collections::HashSet<String>, now
 }
 fn draft_for_review(t: &V) -> bool {
     t["renewedAtMs"].is_i64() || yes(&t["reviewFollowUp"])
+}
+// Rechecking the same draft opens a fresh review window only for this version.
+// It never changes the message time used to reconcile delayed owner speech.
+fn reply_review_start(t: &V, incoming: i64) -> i64 {
+    let start = incoming.max(n(&t["renewedAtMs"]));
+    if t["draftCheck"]["version"] == t["informationVersion"] {
+        start.max(n(&t["draftCheck"]["at"]))
+    } else {
+        start
+    }
 }
 fn reply_draft(t: &V, p: &V) -> bool {
     t["source"]["type"] == "message"

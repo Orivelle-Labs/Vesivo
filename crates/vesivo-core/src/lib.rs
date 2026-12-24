@@ -10,7 +10,9 @@ use std::{
     sync::Arc,
 };
 mod agent;
-pub use agent::TASK_EXTRACTION_PROMPT;
+pub use agent::{TASK_EXTRACTION_PROMPT, valid_local_task_change};
+mod diagnostics;
+pub use diagnostics::valid_diagnostic_request;
 mod feishu;
 mod focus;
 mod inbox;
@@ -89,6 +91,7 @@ pub struct Service {
     initializing: bool,
     inbox: inbox::Inbox,
     feishu: feishu::Feishu,
+    diagnostics: diagnostics::Diagnostics,
     agent: agent::Agent,
     focus_alert: Cell<Option<&'static str>>,
     focus_version: RefCell<String>,

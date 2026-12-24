@@ -5,7 +5,7 @@ export type Appearance = 'system'|'light'|'dark';
 export type CloseBehavior = 'keep_running'|'quit';
 export interface Preferences {appearance:Appearance;defaultMarker:boolean;automaticUpdates?:boolean;closeBehavior?:CloseBehavior}
 export interface Chat {muted?:boolean;lastMessageAtMs?:number;activity?:{id:string;kind:'discovered'|'message';atMs:number;unreadCount?:number;preview?:string;messageId?:string;mentionedMe?:boolean;mentionsAll?:boolean;senderName?:string};readMode?:'inherit'|'custom'|'off';chatId:string;chatType:'p2p'|'group';chatMode:string;name:string;selectable:boolean;unsupportedReason?:string;selected:boolean;paused:boolean;takenOver?:boolean;marker:boolean;actions:Record<string,boolean>;permissionRevision:number;decision:'allowed'|'denied'|'revoked'|'expired';expiresAtMs:number|null}
-export interface Connection {dpopFailure?:'saved'|'issuance'|'readback'|'unknown';canRecheckDpop?:true;assetState:'verified'|'blocked';configState:string;oauthState:string;identityState:string;sessionId:string|null;attemptId:string|null;displayName:string|null;accountAlias:string|null;scopeGranted:string[];scopeMissing:string[];refresh:{issued:boolean;expiresAt:string|null;status:string;accessExpiresAt?:string|null;tokenType?:string|null;dpopKeyStatus?:string|null;dpopKeyProvider?:string|null;dpopKeySecurityLevel?:string|null};readReady:boolean;sendAvailable:boolean;reason:string|null;canOpenBrowser:boolean;sharedStorageAccepted:boolean;profile:'vesivo-owned-v1'|'reconnect-required';independentStorageAccepted:boolean}
+export interface Connection {diagnosticId?:string;dpopFailure?:'saved'|'issuance'|'readback'|'unknown';canRecheckDpop?:true;assetState:'verified'|'blocked';configState:string;oauthState:string;identityState:string;sessionId:string|null;attemptId:string|null;displayName:string|null;accountAlias:string|null;scopeGranted:string[];scopeMissing:string[];refresh:{issued:boolean;expiresAt:string|null;status:string;accessExpiresAt?:string|null;tokenType?:string|null;dpopKeyStatus?:string|null;dpopKeyProvider?:string|null;dpopKeySecurityLevel?:string|null};readReady:boolean;sendAvailable:boolean;reason:string|null;canOpenBrowser:boolean;sharedStorageAccepted:boolean;profile:'vesivo-owned-v1'|'reconnect-required';independentStorageAccepted:boolean}
 export interface ReadGrant {collectionPaused?:boolean;automatic?:boolean;scope?:'global'|'chat';grantId:string;revision:number;accountAlias:string;chatIds:string[];earliestReadSec:number;approvedAtMs:number;expiresAtMs:number|null;maxWindowsPerChat:number|null;maxMessagesPerWindow:number;maxRequestsPerWindow:number;minIntervalMs:number;decision:string;usage:{chatId:string;windowsUsed:number;requestsUsed:number;lastStartedAtMs:number|null}[]}
 export type ModelRoutes = Partial<Record<'reply'|'task'|'review'|'learning',string>>;
 interface ModelBase {displayNames?:Record<string,string>;models?:ModelRoutes;model:string;fingerprint:string;ready:boolean;hardOutputTokenLimit:boolean;requiresReportedUsage:boolean}
@@ -26,6 +26,33 @@ export interface SummaryRow {messageId:string;senderName:string;createTimeMs:num
 export interface SummaryPreview {chatId:string;grantId:string;scope:string;modelFingerprint:string;messages:SummaryRow[];total:number;maxBytes:number}
 export interface SummarySelection {id:string;chatId:string;grantId:string;scope:string;category:'experience'|'knowledge';samples:{id:string;hash:string}[]}
 export interface WikiDocumentResolution {documentId:string;sourceUrl:string;sourceType:'wiki';nodeToken:string;title:string}
+export type TaskReference = { taskId:string; version:string };
+export type PersonalTaskFields = { title:string; note:string; dueAtMs:number|null; dueDay:string|null };
+export type ReviewDecision = TaskReference & ({choice:'remove'|'keep'} | {choice:'edit'; title:string});
+export type LocalTaskChange =
+  | ({action:'create'} & PersonalTaskFields)
+  | ({action:'edit'} & TaskReference & PersonalTaskFields)
+  | ({action:'complete'|'remove'|'reopen'|'pause'|'resume'} & TaskReference)
+  | {action:'review'; entries:ReviewDecision[]}
+  | {action:'undo'; changeId:string};
+export type DiagnosticSettings = { enabled:boolean; days:1|3|7 };
+export type DiagnosticRecord = {
+  id:string; number:string; module:'飞书连接'|'记忆'|'学习'|'任务'; task:string; title:string;
+  lead:string; text:string; result:string; warn:boolean; temporary?:true;
+  code:string; date:string; at:string; zone:string; cost:string;
+  fields:[string,string][]; trail:[string,string,string,'ok'|'warn'|'off'][]; summary:string;
+};
+export type DiagnosticView = {records:DiagnosticRecord[]} & (
+  {settings:DiagnosticSettings; version:string; unavailable?:false} |
+  {settings?:never; version?:never; unavailable:true}
+);
+// Scoped to the local diagnostic history, independent of business revisions.
+export interface DiagnosticMethods {
+  'diagnostics.list': Record<string,never>;
+  'diagnostics.configure': DiagnosticSettings & { version:string };
+  'diagnostics.clear': { version:string; confirm:true };
+  'diagnostics.export': { id:string; confirm:true };
+}
 export interface MethodMap {
   'update.check': Record<string,never>;
   'update.download': {version:string; confirm:true};
@@ -38,7 +65,6 @@ export interface MethodMap {
   'connection.archivePreparation': {attemptId:string;confirm:true};
   'connection.authorizeTools': {capabilities:('documents'|'wiki_nodes'|'reply'|'calendar_read'|'calendar_create'|'calendar_invite')[];confirm:true};
   'connection.openBrowser': Record<string,never>;
-  /** Read the current Feishu attempt's native in-memory rejection classifications; no SDK or network call. */
   'connection.complete': Record<string,never>;
   'connection.confirmIdentity': Record<string,never>;
   'connection.cancel': Record<string,never>;
@@ -75,7 +101,7 @@ export interface MethodMap {
   'agent.focusSource': {itemId:string;day:string};
   'agent.learnNow': {modelFingerprint:string;confirmation?:string;selection?:never} | {modelFingerprint:string;selection:SummarySelection;confirmation?:never};
   'agent.learning': {enabled:boolean;scheduled?:boolean;hour:number;weekly?:boolean;weekDay:number;weeklyHour?:number;modelFingerprint:string|null};
-  'memory.manage': {memoryId:string;action:'confirm'|'dismiss'|'enable'|'disable'|'global'|'chat';text?:string;category?:MemoryCategory;scope?:'chat'|'global';allowedChatIds?:string[]};
+  'memory.manage': {memoryId:string;memoryVersion?:string;action:'confirm'|'dismiss'|'enable'|'disable'|'global'|'chat';text?:string;category?:MemoryCategory;scope?:'chat'|'global';allowedChatIds?:string[]};
   'agent.configure': {enabled:boolean};
   'agent.policy.save': AgentPolicyInput;
   'agent.replies': ReplySettings & {taskExtraction?:false|{grantId:string;modelFingerprint:string;confirm:true}};
@@ -83,6 +109,7 @@ export interface MethodMap {
   'agent.policy.inherit': {chatId:string};
   'agent.policy.revoke': {policyId:string};
   'agent.takeover': {chatId:string;takenOver:true;draft?:never} | {chatId:string;takenOver:false;draft?:{taskId:string;version:number}};
+  'tasks.local': LocalTaskChange;
   'tasks.create': {chatId:string;title:string;instruction:string;dueAtMs:number|null;completionCriteria:string};
   'tasks.update': {taskId:string;title:string;dueAtMs:number|null;completionCriteria:string};
   'tasks.control': {taskId:string;action:'pause'|'resume'|'cancel'|'complete'};
@@ -93,13 +120,13 @@ export interface MethodMap {
   'tasks.work': {offset?:number;limit?:number};
   'tasks.list': {offset?:number;limit?:number};
   'memory.list': {offset?:number;limit?:number;section?:'proposals'|'samples'} | {section:'source'|'proposal';memoryId:string};
-  'approvals.decide': {approvalId:string;decision:'approve'|'reject';replyText?:string;review?:boolean};
+  'approvals.decide': {approvalId:string;decision:'approve'|'reject'|'recheck';replyText?:string;review?:boolean};
   'memory.save': {memoryId?:string;scope?:'chat'|'global';chatId:string;text:string;category:MemoryCategory;expiresAtMs:number|null;allowedChatIds:string[]};
   'memory.delete': {memoryId:string};
 }
 export type ProductMethod = keyof MethodMap;
 export type ProductRequest<M extends ProductMethod = ProductMethod> = {requestId:string;method:M;params:MethodMap[M];expectedRevision?:number};
-export type ProductReply = {requestId:string;revision:number;ok:true;data:unknown}|{requestId:string;revision:number;ok:false;error:{kind:ErrorKind;message:string;retryable?:boolean}};
+export type ProductReply = {requestId:string;revision:number;ok:true;data:unknown}|{requestId:string;revision:number;ok:false;error:{kind:ErrorKind;message:string;retryable?:boolean;code?:'stale_revision'|'memory_changed'}};
 /** Native consumes internal worker effects and never forwards authorization URLs/device codes. */
 export const STATE_EVENT = 'vesivo://state';
 /** Static native-only exit feedback; no task, URL, credential or provider error. */

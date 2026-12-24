@@ -108,6 +108,7 @@ const note = computed(()=>{
  if(pending.value)return (connection.value?.reason?'检测到不同账号，请核对':'飞书账号')+' · ID '+(alias.value||'待确认');
  if(mismatch.value)return '账号已更换，不迁移旧会话、读取进度和授权。';
  if(recovery.value)return '本次连接尚未完成，请恢复原配置。';
+ if(dpopFailure.value==='issuance'&&connection.value?.diagnosticId)return '未能取得绑定这台 Mac 的登录凭据。\n本次连接已停止，配置已保留，无需反复授权。';
  if(dpopFailure.value||dpopRecheck.value)return connection.value?.reason || '飞书的 DPoP 请求保护检查未通过。';
  if(canRestoreLogin.value&&connection.value?.oauthState==='security_confirmation_required')return '请先在飞书完成安全确认，再重新连接。';
  if(canRestoreLogin.value&&connection.value?.oauthState==='network_error')return '网络暂时不可用，请检查网络后重试。';
@@ -199,10 +200,14 @@ function formatCredentialTime(value: string | null | undefined) {
           </div>
           <template v-if="dpopFailure==='issuance'">
             <button class="btn primary broad" @click="close(false)">知道了</button>
-            <button class="text stop" :disabled="preparing||!client.nativeAvailable||!client.externalProfileReady||client.busy" @click="start(startMode)">重新申请授权 <Icon name="external"/></button>
+            <div class="connection-links">
+              <button v-if="connection?.diagnosticId" class="text" @click="client.diagnostics={id:connection.diagnosticId}">查看本次诊断</button>
+              <button class="text" :disabled="preparing||!client.nativeAvailable||!client.externalProfileReady||client.busy" @click="start(startMode)">重新申请授权 <Icon name="external"/></button>
+            </div>
           </template>
           <button v-else class="btn primary broad" :disabled="preparing||!client.nativeAvailable||!client.externalProfileReady||connection?.assetState!=='verified'||client.busy"
             @click="start(startMode)">{{primary}}<Icon v-if="stage==='start'" name="external"/></button>
+          <button v-if="connection?.diagnosticId && dpopFailure!=='issuance'" class="text stop" @click="client.diagnostics={id:connection.diagnosticId}">查看本次诊断</button>
           <button v-if="canRestoreLogin&&!alias&&!recovery" class="text stop" :disabled="client.busy" @click="start('create')">重新授权</button>
           <button v-if="cancellableFlow" class="text stop" @click="client.call('connection.cancel',{})">取消连接</button>
           <small v-if="stage==='start'&&!dpopFailure" class="private"><Icon name="lock"/>继续即同意在本机独立保存飞书登录凭据</small>

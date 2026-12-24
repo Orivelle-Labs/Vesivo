@@ -149,15 +149,40 @@ impl Service {
         } else {
             format!("saved:{}", s(ids.last().unwrap_or(&t["taskId"])))
         };
-        if self.agent_tasks(&account, Some(chat))?.iter().any(|job| {
-            job["businessKey"] == key
-                || yes(&job["localOnly"])
-                    && (!transfer || !final_state(job) && !yes(&job["bodyDeleted"]))
-                    && items(&job["source"]["messageIds"])
+        let jobs = self.agent_tasks(&account, Some(chat))?;
+        let same_source = |job: &V| {
+            yes(&job["localOnly"])
+                && (job["businessKey"] == key
+                    || items(&job["source"]["messageIds"])
                         .iter()
-                        .any(|mid| ids.contains(mid))
+                        .any(|mid| ids.contains(mid)))
+        };
+        if jobs.iter().any(|job| {
+            same_source(job)
+                && !final_state(job)
+                && !yes(&job["bodyDeleted"])
+                && !legacy_candidate(job)
         }) {
             return Ok(());
+        }
+        if jobs
+            .iter()
+            .any(|job| same_source(job) && legacy_candidate(job))
+        {
+            return fail(
+                "conflict",
+                "这条消息在旧任务中，请到任务页点「核对旧任务」。",
+            );
+        }
+        if !transfer
+            && jobs.iter().any(|job| {
+                same_source(job) && job["status"] == "completed" && !yes(&job["bodyDeleted"])
+            })
+        {
+            return fail(
+                "conflict",
+                "这条消息对应的待办已完成，可在「已完成」中重新打开。",
+            );
         }
         let incoming = t["incoming"].as_str().filter(|x| !x.is_empty());
         let title = if custom.is_empty() {
@@ -169,6 +194,27 @@ impl Service {
         } else {
             custom.to_owned()
         };
+        // Only a fresh owner action can restore a removed manual capture.
+        // Keep the row identity for deduplication, and change its version so
+        // an outstanding undo can no longer overwrite the new decision.
+        if let Some(mut job) = jobs.into_iter().find(|job| job["businessKey"] == key) {
+            check(
+                !transfer
+                    && yes(&job["localOnly"])
+                    && is_work(&job)
+                    && job["status"] == "cancelled"
+                    && !yes(&job["bodyDeleted"]),
+                "conflict",
+                "这条消息对应的待办已变化，请到任务页核对。",
+            )?;
+            extend(
+                &mut job,
+                json!({"title":title,"status":"waiting_information","reason":"待跟进","updatedAtMs":self.now()}),
+            );
+            remove(&mut job, &["pauseSource"]);
+            inc(&mut job, "informationVersion", 1);
+            return self.save_task(&job);
+        }
         let mut job=self.new_task(&json!({"chatId":chat,"businessKey":key,"title":title,"instruction":incoming.unwrap_or(&title),"completionCriteria":"本人确认完成","source":{"type":"owner_gui","messageIds":&ids[ids.len().saturating_sub(8)..]}}))?;
         extend(
             &mut job,
@@ -699,6 +745,59 @@ impl Service {
         }
         Ok(())
     }
+    // The platform reported an edit or recall before any write. Drop the
+    // obsolete plan and show the remaining turn for a new owner decision.
+    pub(super) fn hold_changed_reply(&self, t: &mut V) -> Result<()> {
+        self.invalidate(s(&t["accountKey"]), s(&t["chatId"]), Some(s(&t["taskId"])))?;
+        let focus = !t["focusDraft"].is_null();
+        hold_for_owner(
+            t,
+            if focus { "focus" } else { "scope" },
+            "原来信已修改或撤回，未发送。请查看最新消息。",
+            self.now(),
+        );
+        remove(
+            t,
+            &[
+                "incoming",
+                "imageSources",
+                "draftCheck",
+                "contextMessageIds",
+            ],
+        );
+        let sources = self.list_messages(s(&t["chatId"]), Some(&approvals::reply_sources(t)))?;
+        let recalled = |id: &V| {
+            sources
+                .iter()
+                .any(|m| m["messageId"] == *id && yes(&m["deleted"]))
+        };
+        if let Some(ids) = t["source"]["messageIds"].as_array_mut() {
+            ids.retain(|id| !recalled(id));
+        }
+        if let Some(ids) = t.get_mut("imageFollowUps").and_then(V::as_array_mut) {
+            ids.retain(|id| !recalled(id));
+        }
+        if latest(t).is_null() || focus && recalled(&t["focusDraft"]["target"]) {
+            extend(
+                t,
+                json!({"status":"cancelled","reason":"原来信已撤回，未发送。"}),
+            );
+        } else if let Some(m) = sources.iter().find(|m| {
+            m["messageId"] == *latest(t)
+                && yes(&m["eligibleForReply"])
+                && !yes(&m["baseline"])
+                && vision::reply_input(m)
+        }) {
+            t["incoming"] = json!(head(vision::content(m), 600));
+            if focus && t["focusDraft"]["target"] == m["messageId"] {
+                // Keep the watch, item, timestamp and target pinned. A new
+                // draft must still satisfy every check in agent_base.
+                t["focusDraft"]["body"] = json!(vision::content_hash(m));
+            }
+        }
+        self.save_context(s(&t["taskId"]), &json!([]))?;
+        self.save_task(t)
+    }
     pub(super) fn retire_stale(&self, notify: bool) -> Result<()> {
         let a = self.active_key()?;
         let rule = self.reply_settings(&a)?;
@@ -731,7 +830,7 @@ impl Service {
                 .find(|m| m["messageId"] == *latest(&t))
                 .unwrap_or_default();
             let old = !target.is_null()
-                && self.now() - n(&target["createTimeMs"]).max(n(&t["renewedAtMs"])) > 6 * HOUR
+                && self.now() - reply_review_start(&t, n(&target["createTimeMs"])) > 6 * HOUR
                 && reply_draft(&t, &self.policy(&a, id)?);
             let focus = !t["focusDraft"].is_null();
             if focus {
@@ -745,8 +844,18 @@ impl Service {
                 {
                     continue;
                 }
-            } else if !out && (chat["chatType"] != "group" || mentioned(&target, &owner)) && !old {
-                continue;
+            } else if !out && (chat["chatType"] != "group" || mentioned(&target, &owner)) {
+                // The age limit stops unattended work. An unsent draft can
+                // stay in review without making its expired approval usable.
+                let waiting_draft = t["status"] == "waiting_owner"
+                    && items(&t["pendingCalls"]).len() == 1
+                    && t["pendingCalls"][0]["name"] == "messages_reply"
+                    && yes(&target["eligibleForReply"])
+                    && !yes(&target["deleted"])
+                    && !yes(&target["bodyDeleted"]);
+                if !old || waiting_draft {
+                    continue;
+                }
             }
             if t.get("incoming").is_none()
                 && !yes(&target["bodyDeleted"])

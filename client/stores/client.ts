@@ -4,15 +4,16 @@ import { invoke, isTauri } from '@tauri-apps/api/core';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import type { Chat, ClientSnapshot, ErrorKind, MethodMap, ProductMethod, ProductReply } from '../../shared/ipc';
 import { STATE_EVENT, QUIT_UNCONFIRMED_EVENT, PAUSE_UNCONFIRMED_EVENT } from '../../shared/ipc';
-import { conversationQueue, hasNewActivity, unreadCount, type ConversationPanel, type ReplyEdit } from '../conversations';
+import { conversationQueue, hasNewActivity, pendingApproval, unreadCount, type ConversationPanel, type ReplyEdit } from '../conversations';
 import { taskActivity } from '../agent';
-import { memoryListVersion, sameReviewContext } from '../memory';
+import { memoryListVersion } from '../memory';
+import { beforeClaim, conflictReason, recoverMutation, revisionMessage, sameLogin, type Mutation, type RevisionChecks } from '../revision';
 import { decodeCatalog, modelDisplayLabel, type ModelOption } from '../model-state';
 import * as external from '../external-state';
 
 const errorMessages: Record<ErrorKind, string> = {
   validation: '请检查输入和配置。',
-  conflict: '状态已变化，请核对后重试。',
+  conflict: '请先核对最新结果，避免重复操作。',
   permission: '操作受限，请检查授权范围和期限。',
   auth: '请在「管理连接」中核对账号。',
   network: '无法连接服务，数据和配置已保留。',
@@ -41,31 +42,6 @@ function isSnapshot(value: unknown): value is ClientSnapshot {
     && Array.isArray(v.agent.policies) && Array.isArray(v.agent.approvals);
 }
 
-function sameLogin(before: ClientSnapshot['connection'] | undefined, after: ClientSnapshot['connection']) {
-  return !!before?.accountAlias && !!before.sessionId && before.accountAlias === after.accountAlias
-    && before.sessionId === after.sessionId && before.identityState === after.identityState;
-}
-
-// Unread counters and poll usage can advance between rendering and clicking.
-// A new message, policy, grant, pending plan or delivery mode needs a fresh decision.
-function replyContext(s: ClientSnapshot, chatId: string, takenOver: boolean) {
-  const chat = s.chats.find(c => c.chatId === chatId);
-  const policy = s.agent.policies.find(p => p.chatId === chatId);
-  const grant = s.readGrants?.find(g => g.grantId === policy?.readGrantId);
-  if (!chat?.selected || !chat.selectable || chat.paused || chat.decision !== 'allowed'
-      || !policy || policy.takenOver !== takenOver || !policy.enabled || policy.revoked || policy.readBlocked
-      || grant?.decision !== 'allowed' || !grant.chatIds.includes(chatId) || !external.canRunAgent(s)) return null;
-  const { activity, ...target } = chat;
-  const { usage: _usage, chatIds, ...scope } = grant;
-  const { usage: _calls, ...settings } = policy;
-  const tasks = [...s.agent.tasks, ...(s.agent.extraDecisions ?? [])].filter(t => t.chatId === chatId)
-    .map(t => [t.taskId, t.status, t.pauseSource, t.informationVersion, t.updatedAtMs, t.source?.messageIds, t.ownerReview]);
-  return JSON.stringify([target, activity?.id, activity?.messageId, activity?.atMs, settings, scope, [...chatIds].sort(), tasks,
-    s.agent.approvals.filter(a => a.chatId === chatId).map(a => [a.approvalId, a.status, a.digest]),
-    s.connection.scopeGranted, s.connection.sendAvailable, s.model?.fingerprint, s.agent.enabled, s.agent.replySettings,
-    s.runtime.paused, s.runtime.sleeping]);
-}
-
 export const useClientStore = defineStore('client', () => {
   const snapshot = shallowRef<ClientSnapshot | null>(null);
   const transitionRequired = ref(false);
@@ -86,20 +62,23 @@ export const useClientStore = defineStore('client', () => {
   const notice = ref<string | null>(null);
   let feedbackPage = 0;
   let noticeTimer: ReturnType<typeof setTimeout> | undefined;
-  let validationTimer: ReturnType<typeof setTimeout> | undefined;
-  // Replacing a validation hint must never time out a subsequent warning
+  let errorTimer: ReturnType<typeof setTimeout> | undefined;
+  // Replacing a transient hint must never time out a subsequent warning
   // (for example an unconfirmed quit or pause).
   watch(error, () => {
-    clearTimeout(validationTimer);
-    validationTimer = undefined;
+    clearTimeout(errorTimer);
+    errorTimer = undefined;
   }, { flush: 'sync' });
   function clearPageFeedback() {
     feedbackPage++;
     clearTimeout(noticeTimer);
     notice.value = null;
-    if (validationTimer !== undefined) error.value = null;
+    if (errorTimer !== undefined) error.value = null;
   }
   const connectionOpen = ref(false);
+  const diagnostics = ref<{id?:string} | null>(null);
+  watch([() => snapshot.value?.connection.accountAlias, () => snapshot.value?.connection.sessionId,
+    () => snapshot.value?.connection.identityState], () => { diagnostics.value = null; }, {flush:'sync'});
   const conversationPanel = ref<ConversationPanel | null>(null);
   const conversationTarget = ref<'待处理' | '未读' | null>(null);
   const now = ref(Date.now());
@@ -110,18 +89,24 @@ export const useClientStore = defineStore('client', () => {
   let refreshing: Promise<unknown> | undefined;
   const busy = computed(() => pending.value.length > 0);
   const selectedChats = computed(() => snapshot.value?.chats.filter(chat => chat.selectable && chat.selected) ?? []);
-  const pendingApprovals = computed(() => (snapshot.value?.agent?.approvals ?? []).filter(approval => approval.status === 'pending' && approval.expiresAtMs > now.value));
+  const pendingApprovals = computed(() => (snapshot.value?.agent?.approvals ?? []).filter(approval => pendingApproval(approval,now.value)));
   const feishuReady = computed(() => external.feishuReady(snapshot.value));
   const queue = computed(() => {
     const agent = snapshot.value?.agent;
     const tasks = agent?.tasks ?? [];
-    return conversationQueue(agent?.extraDecisions ? [...tasks, ...agent.extraDecisions] : tasks, pendingApprovals.value, snapshot.value?.chats, agent?.policies);
+    return conversationQueue(agent?.extraDecisions ? [...tasks, ...agent.extraDecisions] : tasks, agent?.approvals ?? [], snapshot.value?.chats, agent?.policies, now.value);
   });
   // Keep unsent edits in this session only, bound to an exact approval or decision.
+  // Recreate review forms as well as clearing the edit cache on reauthorization.
+  // An approval can survive a new Feishu session with the same account and ID.
+  function reviewKey(id: string) {
+    const login = snapshot.value?.connection;
+    return JSON.stringify([login?.accountAlias, login?.sessionId, login?.identityState, feishuReady.value, id]);
+  }
   const replyEdits = ref<Record<string, ReplyEdit>>({});
   const decisionNotes = ref<Record<string, string>>({});
-  watch([queue, () => snapshot.value?.connection.accountAlias, feishuReady], ([items, alias, verified], [, previous]) => {
-    if (!verified || alias !== previous) {
+  watch([queue, () => snapshot.value?.connection, feishuReady], ([items, login, verified], [, previous]) => {
+    if (!verified || !login || !sameLogin(previous,login)) {
       replyEdits.value = {};
       decisionNotes.value = {};
       return;
@@ -257,16 +242,13 @@ export const useClientStore = defineStore('client', () => {
     }
   }
 
-  async function call<M extends ProductMethod>(method: M, params: MethodMap[M], options: {
+  async function call<M extends ProductMethod>(method: M, params: MethodMap[M], options: RevisionChecks & {
     isCurrent?: () => boolean;
     onListError?: (message: string) => void;
     onDeleteError?: (message: string) => void;
-    onDiscoveryError?: (kind: ErrorKind) => void;
-    onRevisionConflict?: () => void;
-    canRetryDismiss?: () => Promise<boolean>;
-    canRetryDelete?: () => Promise<boolean>;
-    canRetryConfirm?: () => boolean;
-    retriedReply?: boolean;
+    backgroundDiscovery?: boolean;
+    retried?: boolean;
+    memoryRetryOf?: string;
   } = {}): Promise<unknown | undefined> {
     if (!nativeAvailable.value) {
       error.value = '请在 Vesivo 客户端中操作。';
@@ -274,20 +256,21 @@ export const useClientStore = defineStore('client', () => {
     }
     const blocked = external.externalActionBlock(snapshot.value, method, params);
     if (blocked) { error.value = blocked; return undefined; }
-    const discovery = method === 'chats.discover' && options.onDiscoveryError;
+    const discovery = method === 'chats.discover' && options.backgroundDiscovery;
     const startsConnection = method === 'connection.start' || method === 'connection.authorizeTools';
     if (startsConnection || method === 'connection.cancel' || method === 'connection.disconnect') guidedSession.value = null;
-    const requestId = crypto.randomUUID();
+    const requestId = options.memoryRetryOf && method.startsWith('memory.')
+      ? options.memoryRetryOf + '.retry' : crypto.randomUUID();
     const page = feedbackPage;
     const reportError = (message: string, kind?: ErrorKind) => {
-      if (discovery) discovery('protocol');
+      if (discovery) return;
       else if (method === 'model.list' && options.onListError) options.onListError(message);
       else if (method === 'memory.delete' && options.onDeleteError) options.onDeleteError(message);
-      else if (kind !== 'validation' || page === feedbackPage) {
+      else if ((kind !== 'validation' && kind !== 'conflict') || page === feedbackPage) {
         error.value = message;
-        if (kind === 'validation') {
-          clearTimeout(validationTimer);
-          validationTimer = setTimeout(() => { error.value = null; }, feedbackDuration);
+        if (kind === 'validation' || kind === 'conflict') {
+          clearTimeout(errorTimer);
+          errorTimer = setTimeout(() => { error.value = null; }, feedbackDuration);
         }
       }
     };
@@ -297,6 +280,12 @@ export const useClientStore = defineStore('client', () => {
     const connection = before?.connection;
     const alias = connection?.accountAlias;
     const revision = before?.revision;
+    // Attach the version of the saved list read by this click. Proposals use
+    // their own independent list and must not accept a saved-memory token.
+    const saved = method==='memory.manage' && 'action' in params
+      && ['global','chat','disable','enable'].includes(params.action);
+    const wireParams = saved && before?.data.memoryVersion && !('memoryVersion' in params)
+      ? {...params,memoryVersion:before.data.memoryVersion} : params;
     const listSection = method === 'memory.list' && 'section' in params ? params.section : undefined;
     const listVersion = method === 'memory.list' ? memoryListVersion(before, listSection) : undefined;
     const accountBound = /^(reading\.|chats\.|agent\.|tasks\.|memory\.|approvals\.|documents\.)/.test(method);
@@ -308,8 +297,10 @@ export const useClientStore = defineStore('client', () => {
       error.value = null;
     }
     try {
+      // Reject a changed form object even if its original target is still valid.
+      const intent = !readsOnly && !method.startsWith('model.') ? JSON.stringify(params) : undefined;
       const reply = await invoke<ProductReply>('vesivo_call', {
-        request: { requestId, method, params, ...(!readsOnly && revision !== undefined ? { expectedRevision: revision } : {}) },
+        request: { requestId, method, params:wireParams, ...(!readsOnly && revision !== undefined ? { expectedRevision: revision } : {}) },
       });
       if (options.isCurrent && !options.isCurrent()) return undefined;
       if (reply.requestId !== requestId) {
@@ -318,6 +309,13 @@ export const useClientStore = defineStore('client', () => {
       }
       if (accountBound && alias !== snapshot.value?.connection.accountAlias) return undefined;
       if (!connectionDraft && readsOnly && method !== 'snapshot' && snapshot.value && reply.revision < snapshot.value.revision) {
+        // A collector tick can advance the global revision while a work list
+        // spans several pages. Only accept an unchanged, same-login list.
+        const sameWork = method === 'tasks.work' && reply.ok && reply.data && typeof reply.data === 'object'
+          && 'workVersion' in reply.data && reply.data.workVersion != null
+          && before?.agent.workVersion === reply.data.workVersion && snapshot.value.agent.workVersion === reply.data.workVersion
+          && before.data.bodyCount <= snapshot.value.data.bodyCount && sameLogin(connection, snapshot.value.connection);
+        if (sameWork && reply.ok) return reply.data;
         if (!listVersion || !reply.ok || !reply.data || typeof reply.data !== 'object' || !('version' in reply.data)
           || reply.data.version !== listVersion || memoryListVersion(snapshot.value, listSection) !== listVersion
           || connection?.sessionId !== snapshot.value.connection.sessionId || connection.identityState !== snapshot.value.connection.identityState) return undefined;
@@ -330,92 +328,43 @@ export const useClientStore = defineStore('client', () => {
           return undefined;
         }
         // A failed command can still advance the worker's receipt ledger.
-        // Recover the full state before the next click, without replaying it.
+        // Refresh first. Only a proved refusal before registration can be reconsidered.
         const conflict = reply.error.kind === 'conflict' && !connectionDraft && method !== 'snapshot';
         const advanced = !readsOnly && snapshot.value && reply.revision > snapshot.value.revision;
-        const refreshed = conflict || advanced ? await refresh() : undefined;
+        const refreshed = conflict || advanced ? await refreshAfter(reply.revision) : undefined;
         if (options.isCurrent && !options.isCurrent()) return undefined;
-        if (discovery) {
-          discovery(reply.error.kind);
-          return undefined;
+        if (conflict && before && intent!==undefined && page===feedbackPage && beforeClaim(reply, method)
+            && intent===JSON.stringify(params)
+            && (reply.revision>before.revision || (reply.error.code==='memory_changed' && reply.revision===before.revision))
+            && isSnapshot(refreshed) && refreshed.revision>=reply.revision && sameLogin(connection,refreshed.connection)) {
+          const latest=snapshot.value;
+          if (latest && latest.revision>=refreshed.revision && sameLogin(connection,latest.connection)) {
+            const recovery=await recoverMutation({method,params} as Mutation,before,latest,options,!!options.retried);
+            if (options.isCurrent && !options.isCurrent()) return undefined;
+            if (page===feedbackPage && snapshot.value?.revision===latest.revision && sameLogin(connection,snapshot.value.connection)
+                && intent===JSON.stringify(params)) {
+              if (recovery==='complete') return latest;
+              if (recovery==='retry' && !options.retried) {
+                return await call(method,params,{...options,retried:true, memoryRetryOf:method.startsWith('memory.') ? requestId : undefined});
+              }
+              if (recovery && typeof recovery==='object') {
+                reportError(recovery.message,'conflict');
+                return undefined;
+              }
+            }
+          }
         }
+        if (discovery || (conflict && method==='chats.markRead')) return undefined;
         if (connectionDraft || method === 'model.saveChatGPT') {
           // Native model setup returns only fixed local messages, never provider text.
           reportError(reply.error.message, reply.error.kind);
           return undefined;
         }
         if (conflict) {
-          if (refreshed) options.onRevisionConflict?.();
-          if (method === 'chats.markRead') return undefined;
-          // The revision rejection precedes request registration. Never replay
-          // an ambiguous result, an approval, or a second failed attempt.
-          if (before && page === feedbackPage
-              && reply.error.message === '状态已变化，请刷新后再确认。'
-              && reply.revision > before.revision && isSnapshot(refreshed) && refreshed.revision >= reply.revision
-              && snapshot.value && snapshot.value.revision >= refreshed.revision
-              && sameLogin(connection, refreshed.connection) && sameLogin(connection, snapshot.value.connection)) {
-            const latest = snapshot.value;
-            if (method === 'tasks.inbox' && 'taskId' in params && 'version' in params && 'action' in params
-                && (params.action === 'redraft' || params.action === 'answer')) {
-              const task = [...before.agent.tasks, ...(before.agent.extraDecisions ?? [])]
-                .find(t => t.taskId === params.taskId && t.informationVersion === params.version);
-              const context = task && replyContext(before, task.chatId, false);
-              const unchanged = task && context && context === replyContext(latest, task.chatId, false);
-              if (unchanged && !options.retriedReply) {
-                return await call(method, params, { ...options, retriedReply: true });
-              }
-              reportError(unchanged ? '会话仍在更新，请稍后再起草。' : '来信或权限已变化，请核对后再起草。');
-              return undefined;
-            }
-            if (method === 'agent.takeover' && 'takenOver' in params && params.takenOver === false) {
-              const context = replyContext(before, params.chatId, true);
-              const policy = latest.agent.policies.find(p => p.chatId === params.chatId);
-              if (context && policy?.takenOver === false && policy.policyId === before.agent.policies.find(p => p.chatId === params.chatId)?.policyId) {
-                if (params.draft) {
-                  reportError('此会话已恢复代理回复，请核对这条消息后再起草。');
-                  return undefined;
-                }
-                return latest;
-              }
-              const unchanged = context && context === replyContext(latest, params.chatId, true);
-              if (unchanged && !options.retriedReply) {
-                return await call(method, params, { ...options, retriedReply: true });
-              }
-              const previous = before.chats.find(c => c.chatId === params.chatId)?.activity;
-              const current = latest.chats.find(c => c.chatId === params.chatId)?.activity;
-              const newMessage = current?.kind === 'message' && (current.id !== previous?.id || current.messageId !== previous?.messageId);
-              const action = params.draft ? '起草' : '恢复代理回复';
-              reportError(newMessage ? '会话有新消息，请查看后再'+action+'。'
-                : unchanged ? '会话仍在更新，请稍后再'+action+'。'
-                : '会话或权限已变化，请核对后再'+action+'。');
-              return undefined;
-            }
-          }
-          // Only this rejection occurs before the worker claims the request.
-          // Keep the confirmation pending through at most one verified retry.
-          if ((method === 'memory.manage' || method === 'memory.delete') && before && page === feedbackPage
-              && reply.error.message === '状态已变化，请刷新后再确认。'
-              && reply.revision > before.revision && isSnapshot(refreshed)
-              && refreshed.revision >= reply.revision && sameLogin(connection, refreshed.connection)) {
-            let unchanged = false;
-            if (method === 'memory.delete') {
-              // Only the still-open confirmation can compare its original
-              // record with the complete, refreshed list (including its tail).
-              unchanged = !!(await options.canRetryDelete?.());
-            } else if ('action' in params) {
-              unchanged = params.action === 'dismiss' ? !!(await options.canRetryDismiss?.())
-                : params.action === 'confirm' && !!options.canRetryConfirm?.() && !!snapshot.value
-                  && sameReviewContext(before, snapshot.value);
-            }
-            const latest = snapshot.value;
-            if (unchanged && page === feedbackPage && latest?.revision === refreshed.revision && sameLogin(connection, latest.connection)) {
-              return await call(method, params, { onDeleteError: options.onDeleteError });
-            }
-          }
-        }
-        if (method === 'memory.manage' && reply.error.kind === 'conflict'
-          && ['这条建议已处理。', '已有相同记忆。'].includes(reply.error.message)) {
-          reportError(reply.error.message);
+          const message = beforeClaim(reply,method)
+            ? revisionMessage(method,params,!!options.retried)
+            : conflictReason(method,reply.error.message) ?? errorMessages.conflict;
+          reportError(message,'conflict');
           return undefined;
         }
         const message = method === 'connection.archivePreparation' && reply.error.kind === 'permission' && archivePreparationRejections.has(reply.error.message)
@@ -444,21 +393,8 @@ export const useClientStore = defineStore('client', () => {
     }
   }
 
-  // A completed read can invalidate the worker revision without changing
-  // learning consent. Retry only an explicit conflict, once, never learnNow.
-  async function saveLearning(params: MethodMap['agent.learning'], stillEditing: () => boolean) {
-    const binding = () => {
-      const s = snapshot.value, cfg = s?.agent.learning;
-      if (!s?.connection.accountAlias || !s.connection.sessionId || !cfg) return null;
-      return JSON.stringify([s.connection.accountAlias, s.connection.sessionId, s.connection.identityState,
-        s.model?.fingerprint, s.model?.ready, cfg.generation, cfg.enabled, cfg.scheduled, cfg.modelFingerprint,
-        cfg.hour, cfg.weekly, cfg.weekDay, cfg.weeklyHour, s.agent.enabled, s.runtime.paused, s.runtime.sleeping]);
-    };
-    const before = binding();
-    let conflict = false;
-    const result = await call('agent.learning', params, { onRevisionConflict: () => { conflict = true; } });
-    if (result || !conflict || !before || binding() !== before || !stillEditing()) return result;
-    return call('agent.learning', params);
+  function saveLearning(params: MethodMap['agent.learning'], stillEditing: () => boolean) {
+    return call('agent.learning',params,{stillEditing});
   }
 
   // Refresh only the saved API connection. Never retain a key or send a
@@ -496,6 +432,15 @@ export const useClientStore = defineStore('client', () => {
   async function refresh() {
     if (!refreshing) refreshing = call('snapshot', {}).finally(() => { refreshing = undefined; });
     return refreshing;
+  }
+
+  async function refreshAfter(revision:number) {
+    const pendingRead=refreshing;
+    const result=await refresh();
+    // An in-flight snapshot may have been captured before the rejection.
+    // Read past that barrier at most once. Never relabel a stale snapshot.
+    if (pendingRead && isSnapshot(result) && result.revision<revision) return refresh();
+    return result;
   }
 
   // Only the recent metadata page is automatic. Fetch older pages on demand.
@@ -556,15 +501,8 @@ export const useClientStore = defineStore('client', () => {
       const cursor = older ? nextPageToken.value : undefined;
       if (older && !cursor) return;
       const params = { chatType: 'all', recent: true, ...(cursor ? { pageToken: cursor } : {}) } as const;
-      let result: unknown;
-      // A collector commit can advance the revision. Replay discovery at
-      // most once, within this exact login.
-      for (let attempt = 0; attempt < 2; attempt++) {
-        let conflict = false;
-        result = await call('chats.discover', params, { isCurrent: current, onDiscoveryError: kind => { conflict = kind === 'conflict'; } });
-        if (!current()) return;
-        if (!conflict) break;
-      }
+      const result = await call('chats.discover', params, {isCurrent:current,backgroundDiscovery:true});
+      if (!current()) return;
       const page = result && typeof result === 'object' && 'page' in result
         ? result.page as { items?: Chat[]; hasMore?: boolean; nextPageToken?: string } | null : null;
       const next = page?.nextPageToken;
@@ -637,7 +575,7 @@ export const useClientStore = defineStore('client', () => {
   }
   function isPending(method: ProductMethod) { return pending.value.includes(method); }
 
-  return { snapshot, transitionRequired, transitionAction, queue, replyEdits, decisionNotes, replies, inReplyScope, globalRead, collecting, conversationPanel, nativeAvailable, initialized, pending, busy, error, notice, clearPageFeedback, connectionOpen, openFeishuWindow, now,
+  return { snapshot, transitionRequired, transitionAction, queue, reviewKey, replyEdits, decisionNotes, replies, inReplyScope, globalRead, collecting, conversationPanel, nativeAvailable, initialized, pending, busy, error, notice, clearPageFeedback, connectionOpen, diagnostics, openFeishuWindow, now,
     canSyncChats, syncChats, syncingChats, chatSyncError, conversationTarget,
     selectedChats, newChats, unread, recentChats, hasOlderChats, pendingApprovals, externalProfileReady, ownedFeishuProfile, feishuReady, modelReady, canRunAgent, canResumeTask, modelLabel, connectionPrompt, connectionLabel, runtimeLabel, agentState, collectionState, apiCatalog, rememberApiCatalog, call, saveLearning, refresh, initialize, dispose, notify, isPending };
 });

@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { compile } from 'vue';
 import { parse } from 'vue/compiler-sfc';
 
-const source = readFileSync(new URL('../../../client/pages/TasksPage.vue', import.meta.url), 'utf8');
+const source = readFileSync(new URL('../../../client/components/TaskDetails.vue', import.meta.url), 'utf8');
 const { descriptor, errors } = parse(source);
 assert.deepEqual(errors, []);
 function sourceExpression(node) {

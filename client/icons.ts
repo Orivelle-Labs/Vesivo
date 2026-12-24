@@ -4,7 +4,12 @@
  * Source SHA-256: fde878a4f7aebe548b071eaaf343d898f66d275e93970abe95d8ca5fda290b51
  */
 export const iconNodes: Record<string, Array<[string, Record<string,string|number>]>> = {
+  // Custom paths for the diagnostic dialog.
+  activity: [["path",{"d":"M2 12h5l3-8 4 16 3-8h5"}]],
+  copy: [["rect",{"x":"8","y":"8","width":"13","height":"13","rx":"2"}],["path",{"d":"M15.5 5V4c0-.6-.8-1-1.7-1H5a2 2 0 0 0-2 2v9c0 .8.8 1.5 1.6 1.5H5"}]],
+  download: [["path",{"d":"M12 3v12m-4-4 4 4 4-4M4 15v3.5A1.5 1.5 0 0 0 5.5 20h13a1.5 1.5 0 0 0 1.5-1.5V15"}]],
   config: [["path",{"d":"M3 7h3m6 0h9M3 17h9m6 0h3"}],["circle",{"cx":"9","cy":"7","r":"3"}],["circle",{"cx":"15","cy":"17","r":"3"}]],
+  // Lucide icon nodes.
   right: [["path",{"d":"m9 6 6 6-6 6"}]],
   back: [["path",{"d":"m15 6-6 6 6 6"}]],
   down: [["path",{"d":"m6 9 6 6 6-6"}]],

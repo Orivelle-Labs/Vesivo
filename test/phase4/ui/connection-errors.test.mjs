@@ -106,6 +106,25 @@ test('DPoP recovery distinguishes an old login, issuance and readback without re
   assert.doesNotMatch(await f.html(),/重新申请授权/);
 });
 
+test('the default action closes a failed issuance and the secondary diagnostic stays tied to its session', async t => {
+  const f = fixture(t);
+  const connection = { ...f.client.snapshot.connection, configState:'ready', oauthState:'needs_authorization',
+    dpopFailure:'issuance', diagnosticId:anotherId, reason:'旧版提示', accountAlias:null };
+  f.client.snapshot = { ...f.client.snapshot, connection };
+  const html = await f.html();
+  assert.match(html, /<button class="btn primary broad">知道了<\/button>.*class="connection-links".*查看本次诊断.*重新申请授权/s);
+  assert.doesNotMatch(html, /旧版提示/);
+  f.client.diagnostics = { id:anotherId };
+  f.client.snapshot = { ...f.client.snapshot, revision:8 };
+  assert.equal(f.client.diagnostics.id, anotherId);
+  f.client.snapshot = { ...f.client.snapshot, connection:{ ...connection, diagnosticId:null, sessionId:attemptId } };
+  assert.equal(f.client.diagnostics, null);
+  assert.doesNotMatch(await f.html(), /查看本次诊断/);
+  f.ui.close(false);
+  assert.equal(f.client.connectionOpen, false);
+  assert.equal(f.calls.length, 0);
+});
+
 test('archive storage failure is visible inside the still-open modal, clears confirmation and never starts another flow', async t => {
   const f = fixture(t), before = JSON.stringify(f.client.snapshot);
   f.ui.archiveConsent.value = true;

@@ -201,7 +201,7 @@ try {
   const broadcastActions = [];
   const taskConsents = [];
   let showingBroadcast = false;
-  const deletions = [];
+  const deletions = [], scopeChanges = [];
   let rejectDeletion = false;
   let proposalReads = 0;
   const reviewTime = new Date(new Date().getFullYear(), 11, 21, 15, 42).getTime();
@@ -219,6 +219,12 @@ try {
     // Synthetic display only. The native pipe tests bind the actual selected
     // texts, check the single-use model call, and persist the proposal.
     const local=data=>({requestId:request.requestId,ok:true,revision:service.revision,data});
+    // The archival worker cannot recheck. The original live approval
+    // represents the new ID returned by the native recheck transaction.
+    if (request.method==='approvals.decide' && request.params.approvalId==='timed-out-draft') {
+      assert.deepEqual(request.params,{approvalId:'timed-out-draft',decision:'recheck'});
+      return local(nativeView(service.snapshot()));
+    }
     // The archived service knows only reply settings. Mirror the native
     // consent response while requiring the renderer to preserve both fields.
     if (request.method==='agent.replies' && Object.hasOwn(request.params,'taskExtraction')) {
@@ -399,6 +405,18 @@ try {
     if (request.method==='memory.manage' && request.params.action==='dismiss') {
       dismissals.push(request);
       if (dismissals.length===1) service.bump(); // Collection advanced, the suggestion did not.
+    }
+    // Check the version passed for a saved row before adapting it to the
+    // archived service. Production Rust admission is exercised separately.
+    if (request.method==='memory.manage' && ['enable','disable','global','chat'].includes(request.params.action)) {
+      const {memoryVersion,...params}=request.params;
+      scopeChanges.push(request);
+      if (scopeChanges.length===1) service.bump();
+      if (request.expectedRevision===service.revision) {
+        assert.equal(memoryVersion,reviewVersions.memoryVersion);
+        reviewVersions.memoryVersion='scope-'+scopeChanges.length;
+      }
+      request={...request,params};
     }
     if (request.method==='memory.delete') {
       deletions.push(request);
@@ -669,8 +687,9 @@ try {
   assert.notEqual(inactive[0],'rgba(0, 0, 0, 0)');
   await nav('任务');await page.getByText('暂无任务',{exact:true}).waitFor();
   assert.deepEqual(await taskBadge(),inactive);
-  assert.equal(await page.locator('.vs-empty-tasks>.vs-panel').count(),2);
-  for(const panel of await page.locator('.vs-empty-tasks>.vs-panel').all())assert.ok((await panel.boundingBox()).height>=270);
+  const emptyPanes=page.locator('.vt .board > :is(.left:has(.blank), .blank)');
+  assert.equal(await emptyPanes.count(),2);
+  for(const panel of await emptyPanes.all())assert.ok((await panel.boundingBox()).height>=270);
   await page.screenshot({path:join(work,'empty-tasks.png')});
   await nav('概览');await click('继续活动');
   const control = name => page.locator('.vo').getByRole('switch',{name,exact:true});
@@ -1031,6 +1050,95 @@ try {
   notice.mentionsAll=true;
   await page.evaluate(s=>globalThis.pushState(s),groupNotice);
   assert.deepEqual(await page.locator('.vo .trigger .at').allInnerTexts(),['@所有人']);
+  viewAttached=false;
+  const staged=structuredClone(groupNotice);
+  for (let i=1;i<=3;i++) {
+    const chatId='oc_switch_'+i, taskId='switch-'+i;
+    staged.chats.push({...staged.chats.find(c=>c.chatId===notice.chatId),chatId,name:'会话 '+i});
+    staged.agent.tasks.push({...notice,taskId,chatId,businessKey:'inbox:'+taskId,ownerReview:'skip',pendingCalls:[],
+      source:{type:'message',messageIds:['om_switch_'+i]},incoming:'通知 '+i,updatedAtMs:notice.updatedAtMs-i});
+  }
+  await page.evaluate(s=>globalThis.pushState(s),staged);
+  const inbox=page.locator('.vo .inbox');
+  assert.equal(await inbox.locator('h2 span').innerText(),'4');
+  const switchRow=async index=>inbox.evaluate(async(root,index)=>{
+    const frame=()=>new Promise(resolve=>requestAnimationFrame(resolve));
+    root.querySelectorAll('.trigger')[index].click();
+    await frame();
+    const leaving=root.querySelector('.vo-fold-leave-active');
+    const inert=!!leaving?.inert;
+    // Vue applies the enter/leave targets on the second frame after its DOM patch.
+    await frame();
+    await frame();
+    const animations=root.getAnimations({subtree:true}).filter(a=>a.transitionProperty);
+    const properties=animations.map(a=>a.transitionProperty);
+    await Promise.all(animations.map(a=>a.finished.catch(()=>{})));
+    await frame();
+    return {properties,inert};
+  },index);
+  await page.emulateMedia({reducedMotion:'no-preference'});
+  const motion=await switchRow(1);
+  assert.ok(motion.inert);
+  assert.ok(motion.properties.includes('opacity') && motion.properties.includes('flex-grow'),JSON.stringify(motion));
+  assert.equal(await inbox.getByRole('button',{name:'确认无需回复'}).count(),1);
+  await inbox.evaluate(async root=>{
+    for (const i of [2,3,0,1,3]) {
+      root.querySelectorAll('.trigger')[i].click();
+      await new Promise(resolve=>requestAnimationFrame(resolve));
+    }
+  });
+  await inbox.locator('.vo-fold-leave-active').first().waitFor({state:'detached'});
+  assert.equal(await inbox.locator('.proposal').count(),1);
+  assert.equal(await inbox.locator('.trigger[aria-expanded=true] .summary').innerText(),'通知 3');
+  await page.setViewportSize({width:960,height:700});
+  await page.emulateMedia({reducedMotion:'reduce'});
+  const still=await switchRow(0);
+  assert.deepEqual(still.properties,[]);
+  assert.equal(await inbox.locator('.proposal').count(),1);
+  assert.ok(await inbox.evaluate(root=>{
+    const card=root.getBoundingClientRect();
+    // The trigger extends 9px into the card's padding on each side.
+    return [...root.querySelectorAll('.con,.proposal,.trigger,.proposal button,.proposal p')].every(el=>{
+      const box=el.getBoundingClientRect();
+      return box.left>=card.left && box.right<=card.right && box.top>=card.top && box.bottom<=card.bottom
+        && (el.matches('.con') || el.scrollWidth<=el.clientWidth+1 && el.scrollHeight<=el.clientHeight+1);
+    });
+  }));
+  await inbox.screenshot({path:join(work,'overview-switch.png'),animations:'disabled'});
+  await page.setViewportSize({width:1248,height:900});
+  await page.emulateMedia({reducedMotion:'no-preference'});
+
+  const timed=structuredClone(groupNotice);
+  const review=timed.agent.approvals.find(a=>a.taskId===notice.taskId && a.status==='pending');
+  review.approvalId='timed-out-draft';
+  await page.evaluate(s=>globalThis.pushState(s),timed);
+  await click('审阅回复');
+  const editedText='先核对原稿，不要重新生成。';
+  const textBox=dialog.getByRole('textbox',{name:'回复草稿'});
+  await textBox.fill(editedText);
+  const learnEdit=dialog.getByRole('checkbox',{name:'核验后复盘修改稿'});
+  await learnEdit.uncheck();
+  Object.assign(review,{status:'expired',canRecheck:true,expiresAtMs:Date.now()-1000});
+  await page.evaluate(s=>globalThis.pushState(s),timed);
+  await dialog.getByText('已保留草稿，发送前请重新核对。').waitFor();
+  assert.ok((await dialog.locator('.vc-review').innerText()).startsWith(editedText));
+  assert.equal(await dialog.getByRole('button',{name:'确认发送'}).count(),0);
+  assert.equal(await inbox.locator('h2 span').innerText(),'1');
+  await screenshot('held-draft');
+  await dialog.getByRole('button',{name:'关闭',exact:true}).click();
+  await dialog.waitFor({state:'hidden'});
+  assert.equal(await inbox.locator('.proposal p').innerText(),editedText);
+  await click('核对草稿');
+  await click('重新核对');
+  await textBox.waitFor();
+  assert.equal(await textBox.inputValue(),editedText);
+  assert.equal(await learnEdit.isChecked(),false);
+  assert.equal(await dialog.getByRole('button',{name:'确认发送'}).count(),1);
+  await dialog.getByRole('button',{name:'关闭',exact:true}).click();
+  await dialog.waitFor({state:'hidden'});
+  assert.equal(modelRequests.length,6);
+  assert.equal(sends.length,1);
+  viewAttached=true;
   await page.evaluate(s=>globalThis.pushState(s),nativeView(service.snapshot()));
   await click('近 7 天');assert.equal(await page.locator('.vo .bin').count(),7);
   assert.equal(Number(await page.locator('.vo .totals strong').first().innerText()),service.snapshot().data.traffic.days.reduce((n,d)=>n+d.p2p+d.group,0));
@@ -1051,6 +1159,20 @@ try {
   assert.equal(await inline.inputValue(),'请把链接发来。');
   await page.evaluate(s=>globalThis.pushState(s),nativeView(service.snapshot()));
   assert.equal(await inline.inputValue(),'请把链接发来。');
+  // Reauthorizing the same account keeps the approval, not an unsent edit.
+  const relogin = structuredClone(nativeView(service.snapshot()));
+  relogin.connection.sessionId = randomUUID();
+  const inlineReview = page.getByRole('checkbox',{name:'核验后复盘修改稿'});
+  await inlineReview.uncheck();
+  await page.evaluate(s=>globalThis.pushState(s),relogin);
+  assert.equal(await inline.inputValue(),'可以，麻烦发一下链接。');
+  assert.equal(await inlineReview.count(),0);
+  await inline.fill('重新登录后的新修改。');
+  assert.equal(await inlineReview.isChecked(),true);
+  await page.evaluate(s=>globalThis.pushState(s),nativeView(service.snapshot()));
+  assert.equal(await inline.inputValue(),'可以，麻烦发一下链接。');
+  await inline.fill('请把链接发来。');
+  assert.equal(sends.length,1);
   await page.screenshot({path:join(work,'inbox.png')});
   await click('总结会话');
   await dialog.getByText('已选 3 条').waitFor();
@@ -1899,7 +2021,7 @@ try {
   service.bump();
   await click('忽略');
   await proposals.getByText('已更新的建议').waitFor();
-  await page.getByText('状态已变化，请核对后重试。').waitFor();
+  await page.getByText('记忆建议或适用范围已更新，请重新核对。').waitFor();
   assert.equal(dismissals.length,4);
   assert.equal(service.snapshot().data.proposalCount,103);
   await page.getByRole('searchbox',{name:'搜索记忆'}).clear();
@@ -1984,6 +2106,103 @@ try {
   assert.equal(storedMemory('m-1'),undefined);
   assert.equal(service.snapshot().data.memoryCount,countBefore-2);
   assert.deepEqual(storedMemory(saved.memoryId).allowedChatIds,saved.allowedChatIds);
+  // A saved preference outside the first 100 is still the exact thing
+  // shown to the owner. An unrelated read is safe, a changed text is not.
+  const pref={...storedMemory('style-0'),text:'汇报时先给结论',category:'style',kind:'owner_preference',scope:'chat',
+    trust:'owner',disabled:false,pending:false,chatId:'oc_fixture',allowedChatIds:['oc_fixture'],expiresAtMs:null};
+  service.agent.storage.saveMemory(pref);
+  assert.ok(!service.snapshot().agent.memories.some(m=>m.memoryId===pref.memoryId));
+  reviewVersions.memoryVersion='scope-initial';
+  service.changed();await events;
+  await page.getByRole('searchbox',{name:'搜索记忆'}).fill('先给结论');
+  await memoryCard('交流风格').getByText(pref.text,{exact:true}).click();
+  const range=memoryDetail.locator('.memory-range');
+  await range.click();
+  const useEverywhere=memoryDetail.getByRole('button',{name:'确认在全部会话中使用'});
+  await useEverywhere.click();
+  await memoryDetail.getByRole('button',{name:'恢复指定范围'}).waitFor();
+  assert.equal(await range.innerText(),'全部会话');
+  assert.equal(storedMemory(pref.memoryId).scope,'global');
+  assert.equal(await page.locator('.vs-error-banner').count(),0);
+  assert.equal(scopeChanges.length,2);
+  assert.equal(scopeChanges[0].params.memoryVersion,'scope-initial');
+  assert.deepEqual(scopeChanges[0].params,scopeChanges[1].params);
+  assert.equal(scopeChanges[0].expectedRevision+1,scopeChanges[1].expectedRevision);
+  assert.notEqual(scopeChanges[0].requestId,scopeChanges[1].requestId);
+  await screenshot('memory-global');
+  await memoryDetail.getByRole('button',{name:'恢复指定范围'}).click();
+  await useEverywhere.waitFor();
+  assert.equal(storedMemory(pref.memoryId).scope,'chat');
+  const enabledMemory=memoryDetail.getByRole('switch',{name:'启用记忆'});
+  await enabledMemory.click();
+  await memoryDetail.getByRole('button',{name:'编辑使用范围'}).waitFor();
+  assert.equal(storedMemory(pref.memoryId).disabled,true);
+  await enabledMemory.click();
+  await useEverywhere.waitFor();
+  assert.equal(storedMemory(pref.memoryId).disabled,false);
+  assert.deepEqual(scopeChanges.map(r=>r.params.action),['global','global','chat','disable','enable']);
+  const revisedStyle={...storedMemory(pref.memoryId),text:'更新后的表达习惯'};
+  service.agent.storage.saveMemory(revisedStyle);
+  reviewVersions.memoryVersion='changed-on-another-page';
+  service.bump();
+  await useEverywhere.click();
+  await memoryDetail.getByText(revisedStyle.text).waitFor();
+  await memoryDetail.getByRole('alert').filter({hasText:'记忆或适用范围已更新'}).waitFor();
+  assert.equal(scopeChanges.length,6);
+  assert.equal(storedMemory(pref.memoryId).scope,'chat');
+  // Overview confirms an explicit skip against the displayed turn, without
+  // opening a dialog or closing a separate decision in the same chat.
+  await memoryDetail.getByRole('button',{name:'关闭',exact:true}).click();
+  await dialog.waitFor({state:'hidden'});
+  await nav('概览');
+  await page.setViewportSize({width:1248,height:900});
+  const skip={...turns[0],taskId:'skip-current',businessKey:'inbox:skip-current',status:'waiting_owner',
+    source:{type:'message',messageIds:['om_notice1','om_notice2']},informationVersion:7,ownerReview:'skip',
+    incoming:'会议纪要已发到群里，大家有空看一下就好。',reason:'模型建议无需回复，请确认是否结束此事项。',
+    pendingCalls:[],pauseSource:undefined,question:undefined,updatedAtMs:clock};
+  const separate={...skip,taskId:'separate',businessKey:'inbox:separate',ownerReview:'aged',
+    source:{type:'message',messageIds:['om_separate']},incoming:'明天的会议时间确认了吗？',updatedAtMs:clock-1000};
+  service.agent.storage.saveTask(separate);
+  service.agent.storage.saveTask(skip);
+  service.changed();await events;
+  const suggestion=page.locator('.vo .proposal');
+  const quick=suggestion.getByRole('button',{name:'确认无需回复',exact:true});
+  const quickCounts=()=>[commands.filter(m=>m==='tasks.inbox').length,sends.length,modelRequests.length];
+  const [writesBefore,priorSends,priorCalls]=quickCounts();
+  await suggestion.getByText('青雀建议无需回复。',{exact:true}).waitFor();
+  assert.match(await suggestion.locator('.cap').innerText(),/2 条消息/);
+  await page.locator('.vo .inbox').screenshot({path:join(work,'quick-no-reply.png'),animations:'disabled'});
+  await suggestion.getByRole('button',{name:'查看详情'}).click();
+  await dialog.getByText(skip.incoming,{exact:true}).waitFor();
+  await dialog.getByRole('button',{name:'关闭',exact:true}).click();
+  await dialog.waitFor({state:'hidden'});
+  assert.deepEqual(quickCounts(),[writesBefore,priorSends,priorCalls]);
+  await page.setViewportSize({width:960,height:700});
+  await page.emulateMedia({colorScheme:'light'});
+  await page.waitForFunction(()=>document.documentElement.dataset.vsTheme==='light');
+  assert.ok(await suggestion.evaluate(el=>[el,...el.querySelectorAll('p,button,.cap')].every(n=>n.scrollWidth<=n.clientWidth+1)));
+  await page.locator('.vo .inbox').screenshot({path:join(work,'quick-no-reply-compact.png'),animations:'disabled'});
+  await quick.click();
+  await page.getByText('已标记为无需回复。',{exact:true}).waitFor();
+  await page.locator('.vo .inbox').getByText(separate.incoming,{exact:true}).waitFor();
+  assert.equal(await dialog.count(),0);
+  assert.equal(await quick.count(),0);
+  assert.equal(service.agent.storage.task(skip.taskId).status,'cancelled');
+  assert.equal(service.agent.storage.task(separate.taskId).status,'waiting_owner');
+  assert.deepEqual(quickCounts(),[writesBefore+1,priorSends,priorCalls]);
+  // An incoming update after render invalidates this decision. Do not
+  // transfer a click to the new question, even though the ID is unchanged.
+  service.agent.storage.saveTask({...separate,ownerReview:'skip',informationVersion:8});
+  service.changed();await events;
+  await quick.waitFor();
+  const question='时间改到下午可以吗？';
+  service.agent.storage.saveTask({...separate,question,informationVersion:9});
+  service.bump();
+  await quick.click();
+  await suggestion.getByText(question,{exact:true}).waitFor();
+  assert.equal(await quick.count(),0);
+  assert.equal(service.agent.storage.task(separate.taskId).status,'waiting_owner');
+  assert.deepEqual(quickCounts(),[writesBefore+2,priorSends,priorCalls]);
   assert.deepEqual(faults, []);
   console.log(JSON.stringify({ work, registrations, configured, pages, polls, commands, included: 3, simulatedSends: sends.length, simulatedModelCalls: modelRequests.length }));
 } catch (error) {

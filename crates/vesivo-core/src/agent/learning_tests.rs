@@ -364,6 +364,142 @@ fn idle_inbox_progress_does_not_invalidate_pending_owner_actions() {
 }
 
 #[test]
+fn memory_scope_survives_idle_collection_with_one_receipt_per_click() {
+    let (_root, h, mut v) = setup();
+    let saved = call(
+        &mut v,
+        "memory.save",
+        json!({"chatId":PERSON,"category":"style","text":"先说结论","expiresAtMs":null,"allowedChatIds":[PERSON]}),
+    );
+    let id = &saved["agent"]["memories"][0]["memoryId"];
+    let grant = s(&saved["readGrants"][0]["grantId"]);
+    for (action, scope, disabled) in [
+        ("global", "global", false),
+        ("chat", "chat", false),
+        ("disable", "chat", true),
+        ("enable", "chat", false),
+    ] {
+        let shown = v.snapshot().unwrap();
+        let r = json!({"requestId":v.id(),"method":"memory.manage","expectedRevision":shown["revision"],
+            "params":{"action":action,"memoryId":id,"memoryVersion":shown["data"]["memoryVersion"]}});
+        for _ in 0..2 {
+            h.advance(31_000);
+            v.read_window(grant, PERSON).unwrap();
+        }
+        assert!(v.revision().unwrap() > n(&shown["revision"]));
+        let result = v.handle(&r, false);
+        assert_eq!(result["ok"], true, "{action}: {}", result["error"]);
+        let stored = &result["data"]["agent"]["memories"][0];
+        assert_eq!(stored["scope"], scope);
+        assert_eq!(stored["allowedChatIds"], json!([PERSON]));
+        assert_eq!(yes(&stored["disabled"]), disabled);
+        let after = v.revision().unwrap();
+        assert_eq!(v.handle(&r, false)["duplicate"], true);
+        assert_eq!(v.revision().unwrap(), after);
+    }
+    assert_eq!((h.count(), h.writes()), (0, 0));
+}
+
+#[test]
+fn diagnostic_retry_merges_a_refused_memory_click_without_duplicating_the_write() {
+    let (_dir, _h, mut v) = setup();
+    let saved = call(
+        &mut v,
+        "memory.save",
+        json!({"chatId":PERSON,"category":"style","text":"仅测试的记忆内容","expiresAtMs":null,"allowedChatIds":[PERSON]}),
+    );
+    let id = &saved["agent"]["memories"][0]["memoryId"];
+    let mut r = json!({"requestId":"initial","method":"memory.manage","params":{"action":"global","memoryVersion":"old","memoryId":id},"expectedRevision":v.revision().unwrap()});
+    assert_eq!(v.handle(&r, false)["error"]["code"], "memory_changed");
+    let first = call(&mut v, "diagnostics.list", json!({}));
+    let preview = items(&first["records"])
+        .iter()
+        .find(|e| e["code"] == "memory_changed")
+        .unwrap();
+    r["params"]["memoryVersion"] = saved["data"]["memoryVersion"].clone();
+    r["requestId"] = json!("initial.retry");
+    assert_eq!(v.handle(&r, false)["ok"], true);
+    assert_eq!(v.handle(&r, false)["duplicate"], true);
+    let logs = call(&mut v, "diagnostics.list", json!({}));
+    let matched: Vec<_> = items(&logs["records"])
+        .iter()
+        .filter(|e| e["task"] == "更新记忆")
+        .collect();
+    assert_eq!(matched.len(), 1);
+    assert_eq!(matched[0]["code"], "recovered");
+    assert_ne!(matched[0]["id"], preview["id"]);
+    assert!(
+        v.diagnostics_handle(
+            "diagnostics.export",
+            &json!({"id":preview["id"],"confirm":true})
+        )
+        .is_err()
+    );
+    let summary = s(&matched[0]["summary"]);
+    assert!(summary.contains("在全部会话中使用"));
+    assert!(summary.contains("memory_changed") && summary.contains("自动重试  1 次"));
+    assert!(!logs.to_string().contains("仅测试的记忆内容"));
+    assert!(!logs.to_string().contains(s(id)));
+    assert!(!logs.to_string().contains(PERSON));
+}
+#[test]
+fn saved_memory_version_fails_closed_before_claim_even_if_the_caller_has_a_new_revision() {
+    let (_root, h, mut v) = setup();
+    let first = call(
+        &mut v,
+        "memory.save",
+        json!({"chatId":PERSON,"category":"habit",
+        "text":"仅在本群使用","expiresAtMs":null,"allowedChatIds":[PERSON]}),
+    );
+    let id = &first["agent"]["memories"][0]["memoryId"];
+    let stale =
+        json!({"memoryId":id,"action":"global","memoryVersion":first["data"]["memoryVersion"]});
+    let changed = call(
+        &mut v,
+        "memory.save",
+        json!({"memoryId":id,"chatId":PERSON,"category":"habit",
+        "text":"更新后的内容","expiresAtMs":null,"allowedChatIds":[]}),
+    );
+    let rev = changed["revision"].clone();
+    let r =
+        json!({"requestId":v.id(),"method":"memory.manage","params":stale,"expectedRevision":rev});
+    let result = v.handle(&r, false);
+    assert_eq!(result["error"]["code"], "memory_changed");
+    assert_eq!(result["revision"], rev);
+    assert!(
+        !v.db
+            .exists(
+                "SELECT 1 FROM requests WHERE request_id=?",
+                [s(&r["requestId"])]
+            )
+            .unwrap()
+    );
+    for action in ["dismiss", "confirm"] {
+        let invalid = request(
+            &mut v,
+            "memory.manage",
+            merged(stale.clone(), &json!({"action":action})),
+        );
+        assert_eq!(invalid["error"]["kind"], "validation");
+        assert!(invalid["error"].get("code").is_none());
+    }
+    let mut denied = r.clone();
+    denied["params"]["memoryVersion"] = changed["data"]["memoryVersion"].clone();
+    denied["params"]["memoryId"] = json!("missing");
+    let result = v.handle(&denied, false);
+    assert_eq!(result["error"]["kind"], "permission");
+    assert!(result["error"].get("code").is_none());
+    let replay = v.handle(&r, false);
+    assert_eq!(replay["error"]["kind"], "conflict");
+    assert!(replay["error"].get("code").is_none());
+    assert_eq!(
+        v.snapshot().unwrap()["agent"]["memories"][0]["scope"],
+        "chat"
+    );
+    assert_eq!((h.count(), h.writes()), (0, 0));
+}
+
+#[test]
 fn stale_approvals_grants_and_resumptions_are_not_rebased_on_inbox_progress() {
     let (_dir, h, mut v) = setup();
     let view = v.snapshot().unwrap();
@@ -898,6 +1034,16 @@ fn invalid_evidence_is_reported_without_model_text_and_retry_preserves_batch_num
         "{reason}"
     );
     assert!(!reason.contains("不可泄漏"));
+    let logs = call(&mut v, "diagnostics.list", json!({}));
+    let entries: Vec<_> = items(&logs["records"])
+        .iter()
+        .filter(|e| e["task"] == "立即学习")
+        .collect();
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0]["code"], "invalid_summary");
+    assert!(s(&entries[0]["summary"]).contains("更新本机记录  未执行"));
+    assert!(!logs.to_string().contains("不可泄漏"));
+    assert!(!logs.to_string().contains("第二条回复"));
     assert_eq!(view["learning"]["ready"], 2);
     let payload = parse(s(&h.requests.lock().unwrap()[0]["messages"][1]["content"])).unwrap();
     assert_eq!(payload[0]["index"], 0);

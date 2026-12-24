@@ -296,6 +296,7 @@ impl Service {
             initializing: true,
             inbox: Default::default(),
             feishu: Default::default(),
+            diagnostics: Default::default(),
             agent: Default::default(),
             focus_alert: Cell::new(None),
             focus_version: RefCell::new(host.id()),
@@ -311,6 +312,7 @@ impl Service {
             json!({"appearance":"system","defaultMarker":false}),
         )?;
         x.connection_init()?;
+        let _ = x.restore_diagnostic();
         x.set("connection", &x.connection)?;
         x.paused = x.get("paused", json!(true))? != false;
         x.tools_init()?;

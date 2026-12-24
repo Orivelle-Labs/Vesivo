@@ -40,6 +40,24 @@ fn operation_key(t: &V, name: &str) -> String {
 }
 
 impl Service {
+    // Only an explicit redraft after a definitely unsent attempt gets
+    // a new operation key. Never reuse or replace uncertain write evidence.
+    pub(super) fn renew_unsent_reply(&self, t: &mut V) -> Result<()> {
+        let key = operation_key(t, "messages_reply");
+        let op = self.agent_operation(&format!("agent-{}", &key[..48]))?;
+        if op["status"] == "prepared"
+            && yes(&op["result"]["notDispatched"])
+            && op["taskId"] == t["taskId"]
+            && op["accountKey"] == t["accountKey"]
+            && op["toolName"] == "messages_reply"
+        {
+            let previous = t["messageGeneration"]
+                .as_i64()
+                .unwrap_or(items(&t["source"]["messageIds"]).len() as i64);
+            t["messageGeneration"] = json!(previous.saturating_add(1));
+        }
+        Ok(())
+    }
     fn prepare_operation(&self, t: &mut V, p: &V, call: &V) -> Result<V> {
         let name = s(&call["name"]);
         let args = &call["arguments"];
@@ -296,6 +314,15 @@ impl Service {
                     msg,
                     &merged(result.clone(), &json!({"status":status})),
                 )?;
+                if status == "prepared"
+                    && name == "messages_reply"
+                    && yes(&result["sourceChanged"])
+                    && is_reply_task(t)
+                {
+                    self.agent_tx(|| self.hold_changed_reply(t))?;
+                    self.changed()?;
+                    return Ok(true);
+                }
                 t["status"] = json!(if matches!(status, "rejected" | "prepared") {
                     "waiting_owner"
                 } else {

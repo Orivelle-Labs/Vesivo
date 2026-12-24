@@ -1,79 +1,233 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
 import { useRoute } from 'vue-router';
-import type { AgentTask, TaskStatus } from '../../shared/agent';
-import Icon from '../components/Icon.vue';
-import EmptyState from '../components/EmptyState.vue';
-import TaskComposer from '../components/TaskComposer.vue';
-import ApprovalCard from '../components/ApprovalCard.vue';
-import ResultView from '../components/ResultView.vue';
-import Modal from '../components/Modal.vue';
+import type { AgentTask } from '../../shared/agent';
+import type { LocalTaskChange, PersonalTaskFields, ReviewDecision } from '../../shared/ipc';
 import { useClientStore } from '../stores/client';
-import { dateLabel, isTerminal, needsAttention, stepLabels, taskActivity, tokenUsageLabels, toolLabels } from '../agent';
 import { useLocalPage } from '../composables/useLocalPage';
-import { useSelectionIndicator } from '../composables/useSelectionIndicator';
+import { localDay, taskGroups, taskLists, taskTab, taskTabs, taskTitle, type TaskTab } from '../tasks';
+import Icon from '../components/Icon.vue';
+import Modal from '../components/Modal.vue';
+import TaskDetails from '../components/TaskDetails.vue';
+import TaskComposer from '../components/TaskComposer.vue';
+import TaskReview from '../components/TaskReview.vue';
+
 const client = useClientStore(), route = useRoute();
-const filter = ref('全部'), activeId = ref(''), composerOpen = ref(false), editing = ref(false);
-const filters = useSelectionIndicator(filter);
-const confirmAction = ref<'cancel' | 'complete' | null>(null);
-const detailTask = shallowRef<AgentTask | null>(null);
-let detailGeneration = 0;
-const { items: tasks, offset, total, loaded, loading, limit, load } = useLocalPage<AgentTask>('tasks.work', 'tasks', 'workCount');
-const visibleTasks = computed(() => tasks.value.filter(task => filter.value === '全部' || (filter.value === '进行中' && !isTerminal(task.status) && !needsAttention(task.status)) || (filter.value === '待确认' && needsAttention(task.status)) || (filter.value === '已完成' && task.status === 'completed')));
-const selected = computed(() => client.snapshot?.agent.tasks.find(task => task.taskId === activeId.value) ?? tasks.value.find(task => task.taskId === activeId.value) ?? (detailTask.value?.taskId === activeId.value ? detailTask.value : null));
-const approvals = computed(() => client.pendingApprovals.filter(approval => approval.taskId === selected.value?.taskId));
-watch(() => route.query.task, value => { if (typeof value === 'string') activeId.value = value; }, { immediate: true });
-watch([() => activeId.value, () => client.snapshot?.revision], () => { void loadDetail(); }, { immediate: true });
-watch(() => client.snapshot?.connection.accountAlias, () => { detailGeneration++; detailTask.value = null; activeId.value = ''; composerOpen.value = false; confirmAction.value = null; });
-watch(() => client.snapshot?.data.bodyCount, (count, previous) => { if (typeof count === 'number' && typeof previous === 'number' && count < previous) { detailGeneration++; detailTask.value = null; composerOpen.value = false; confirmAction.value = null; } });
-onBeforeUnmount(() => { detailGeneration++; });
-async function loadDetail() {
-  const taskId = activeId.value, generation = ++detailGeneration, alias = client.snapshot?.connection.accountAlias;
-  detailTask.value = null;
-  if (!taskId || tasks.value.some(task => task.taskId === taskId) || client.snapshot?.agent.tasks.some(task => task.taskId === taskId)) return;
-  const result = await client.call('tasks.get', { taskId });
-  if (generation !== detailGeneration || taskId !== activeId.value || alias !== client.snapshot?.connection.accountAlias) return;
-  if (result && typeof result === 'object' && 'taskId' in result && result.taskId === taskId) detailTask.value = result as AgentTask;
+const {items:tasks,loaded,loading,load,latestItems} = useLocalPage<AgentTask>('tasks.work','tasks','workCount',100);
+const tab = ref<TaskTab>('todo'), search = ref(''), activeId = ref(''), mobile = ref(false);
+const searchBox = ref<HTMLInputElement>(), feed = ref<HTMLElement>();
+const today = computed(()=>localDay(client.now));
+const names = computed(()=>new Map(client.snapshot?.chats.map(c=>[c.chatId,c.name])));
+const pending = computed(()=>new Set(client.pendingApprovals.map(a=>a.taskId)));
+const legacy = computed(()=>tasks.value.filter(t=>t.legacyCandidate && t.localVersion));
+const lists = computed(()=>taskLists(tasks.value,names.value,pending.value,search.value));
+const groups = computed(()=>taskGroups(lists.value[tab.value],tab.value,today.value));
+const selected = computed(()=>lists.value[tab.value].find(r=>r.task.taskId===activeId.value) ?? groups.value[0]?.rows[0]);
+const locked = computed(()=>client.busy || !loaded.value || loading.value);
+const empty = computed(()=>{
+  if (!client.nativeAvailable) return '请在客户端查看任务。';
+  if (!client.snapshot?.connection.accountAlias) return '请先连接飞书。';
+  if (!loaded.value) return loading.value ? '正在加载…' : '任务加载失败';
+  if (search.value.trim()) return '没有匹配的任务';
+  if (!tasks.value.length) return '暂无任务';
+  return {todo:'待办都处理完了',confirm:'暂时没有需要确认的事',done:'还没有已完成的任务'}[tab.value];
+});
+const reviewOpen = ref(false);
+const form = shallowRef<{task?:AgentTask}>();
+const confirm = shallowRef<{task:AgentTask; action:'remove'|'complete'}>();
+function changed(task?:AgentTask) {
+  if (!task) return false;
+  const latest=tasks.value.find(t=>t.taskId===task.taskId);
+  return !latest || latest.bodyDeleted || latest.status!==task.status || latest.localVersion!==task.localVersion
+    || latest.updatedAtMs!==task.updatedAtMs || latest.informationVersion!==task.informationVersion;
 }
-function chatName(chatId: string) { return client.snapshot?.chats.find(chat => chat.chatId === chatId)?.name || '关联会话'; }
-function chipClass(status: TaskStatus) { return needsAttention(status) || status === 'waiting_information' ? 'waiting' : ['queued', 'paused', 'cancelled'].includes(status) ? 'neutral' : ''; }
-function create() { editing.value = false; composerOpen.value = true; }
-function edit() { editing.value = true; composerOpen.value = true; }
-async function control(action: 'pause' | 'resume' | 'cancel' | 'complete') {
-  if (!selected.value) return;
-  const result = await client.call('tasks.control', { taskId: selected.value.taskId, action });
-  if (result) { confirmAction.value = null; client.notify(({ pause: '任务已暂停，已发出的操作仍可能完成。', resume: '已申请恢复，待核对会话策略。', cancel: '任务已取消，已发消息和日程保留。', complete: '已确认完成。' })[action]); await client.refresh(); }
+function view() { return {id:selected.value?.task.taskId || '',tab:tab.value,search:search.value,mobile:mobile.value}; }
+const notice = shallowRef<{text:string;changeId?:string;before?:ReturnType<typeof view>}>();
+let timeout:ReturnType<typeof setTimeout>;
+function clearNotice() { clearTimeout(timeout); notice.value=undefined; }
+function notify(text:string,changeId?:string,before?:ReturnType<typeof view>) {
+  clearNotice();
+  notice.value={text,changeId,before};
+  timeout=setTimeout(clearNotice,changeId ? 12000 : 4000);
 }
-function stepTitle(step: AgentTask['steps'][number]) { return toolLabels[step.name] ?? (['model', 'model_call', 'model.complete', 'model_inference'].includes(step.name) ? '模型推理' : '任务步骤'); }
+function closeDialogs() { form.value=undefined; confirm.value=undefined; reviewOpen.value=false; }
+let epoch = 0;
+function reset() { epoch++; closeDialogs(); clearNotice(); activeId.value=''; mobile.value=false; search.value=''; tab.value='todo'; }
+watch(()=>[client.snapshot?.connection.accountAlias,client.snapshot?.connection.sessionId,client.snapshot?.connection.identityState].join('/'),reset);
+watch(()=>client.snapshot?.data.bodyCount,(n,prev)=>{ if (n!=null && prev!=null && n<prev) reset(); });
+onBeforeUnmount(()=>{epoch++;clearNotice();window.removeEventListener('keydown',shortcut);});
+function shortcut(e:KeyboardEvent) {
+  if (e.isComposing || document.querySelector('[role="dialog"]')) return;
+  if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase()==='f') {
+    e.preventDefault(); searchBox.value?.focus(); searchBox.value?.select();
+  } else if (e.key==='Escape' && !search.value) {
+    if (notice.value) clearNotice(); else mobile.value=false;
+  }
+}
+onMounted(()=>window.addEventListener('keydown',shortcut));
+function switchTab(value:TaskTab) {
+  tab.value=value; activeId.value=''; mobile.value=false;
+  if (feed.value) feed.value.scrollTop=0;
+}
+function filter() {
+  mobile.value=false;
+  if (feed.value) feed.value.scrollTop=0;
+}
+function reveal() {
+  void nextTick(()=>feed.value?.querySelector('[aria-current="true"]')?.scrollIntoView({block:'nearest'}));
+}
+function select(id:string,detail=true) {
+  const match = tasks.value.find(t=>t.taskId===id);
+  const target = match && taskTab(match,pending.value);
+  if (!target) return;
+  tab.value=target; activeId.value=id; mobile.value=detail; reveal();
+}
+let initial = true;
+watch([()=>route.query.task,tasks,loaded],([id,,ready],prev)=>{
+  if (id!==prev[0]) initial=true;
+  if (!ready || !initial) return;
+  initial=false;
+  if (typeof id==='string') select(id);
+  else if (!lists.value.todo.length && lists.value.confirm.length) switchTab('confirm');
+},{immediate:true});
+watch(()=>selected.value?.task.taskId,id=>{
+  if (id) activeId.value=id;
+  else if (!loading.value) {activeId.value='';mobile.value=false;}
+});
+
+async function saveLocal(change:LocalTaskChange, message:string) {
+  if (change.action==='create' ? client.busy : locked.value) return;
+  const snapshot=view(), version=epoch;
+  const prior = notice.value?.before;
+  const result = await client.call('tasks.local',change) as {taskChange?:{changeId?:string;taskId?:string}}|undefined;
+  if (!result || version!==epoch) return;
+  closeDialogs();
+  clearNotice();
+  const rows = await latestItems();
+  if (version!==epoch) return;
+  if (change.action==='undo' && prior) {
+    tab.value=prior.tab; search.value=prior.search; activeId.value=prior.id; mobile.value=prior.mobile;
+    reveal();
+  } else if (change.action==='remove' || change.action==='complete') {
+    mobile.value=false;
+  } else if (result.taskChange?.taskId && rows) {
+    search.value='';
+    select(result.taskChange.taskId,change.action!=='review');
+  }
+  notify(message,result.taskChange?.changeId,snapshot);
+}
+function savePersonal(fields:PersonalTaskFields) {
+  const task=form.value?.task;
+  if (changed(task)) return;
+  if (task?.localVersion) void saveLocal({action:'edit',...fields,taskId:task.taskId,version:task.localVersion},'已保存更改');
+  else if (!task) void saveLocal({action:'create',...fields},'已创建待办');
+}
+async function savedDelegation(id:string) {
+  const version=epoch;
+  form.value=undefined;
+  await latestItems();
+  if (version===epoch) { search.value=''; select(id); }
+}
+function review(entries:ReviewDecision[]) {
+  const removed = entries.filter(e=>e.choice==='remove').length;
+  void saveLocal({action:'review',entries},'已移出 '+removed+' 条，保留 '+(entries.length-removed)+' 条');
+}
+type Action = 'pause'|'resume'|'remove'|'reopen'|'complete';
+async function action(task:AgentTask,name:Action,confirmed=false) {
+  if (locked.value || changed(task)) return;
+  if (!confirmed && (name==='remove' || (name==='complete' && !task.localVersion))) {
+    confirm.value={task,action:name};return;
+  }
+  if (task.localOnly && task.localVersion) {
+    const message = {pause:'已暂停跟进',resume:'已恢复跟进',remove:task.chatId?'已移出待办，会话原文已保留':'已移出待办',
+      reopen:'已移回待办',complete:'已标记完成，可在「已完成」中查看'}[name];
+    return saveLocal({taskId:task.taskId,version:task.localVersion,action:name},message);
+  }
+  if (name==='reopen') return;
+  const version=epoch;
+  const result=await client.call('tasks.control',{taskId:task.taskId,action:name==='remove'?'cancel':name});
+  if (!result || version!==epoch) return;
+  confirm.value=undefined;
+  if (name==='remove' || name==='complete') mobile.value=false;
+  client.notify({pause:'任务已暂停，已发出的操作仍可能完成。',resume:task.status==='unknown'?'已申请核对结果。':'已申请恢复，待核对会话策略。',remove:'任务已取消，已发消息和日程保留。',complete:'已确认完成。'}[name]);
+}
+function caption(t:AgentTask) {
+  if (tab.value==='done') return '';
+  if (t.status==='unknown') return '待核对结果';
+  if (t.status==='failed') return '未完成';
+  if (tab.value==='confirm') return '等你确认';
+  if (t.status==='paused') return '已暂停';
+  return t.localOnly ? '' : '青雀跟进';
+}
 </script>
+
 <template>
-  <div class="vs-page-heading"><h1>任务</h1><button class="vs-button vs-primary" :disabled="!client.selectedChats.length || !client.snapshot" type="button" @click="create"><Icon name="plus" />新任务</button></div>
-  <p v-if="total > limit" class="vs-field-help">仅筛选当前页。</p>
-  <div ref="filters" class="vs-tabs vs-chat-tabs" aria-label="当前页任务筛选"><button v-for="tab in ['全部', '进行中', '待确认', '已完成']" :key="tab" class="vs-tab" :class="{ 'is-active': filter === tab }" type="button" :aria-pressed="filter === tab" @click="filter = tab">{{ tab }}</button></div>
-  <div class="vs-split" :class="{ 'vs-empty-tasks': !visibleTasks.length && !selected }">
-    <section class="vs-panel"><button v-for="task in visibleTasks" :key="task.taskId" class="vs-task-choice" :class="{ 'is-selected': activeId === task.taskId }" type="button" :aria-pressed="activeId === task.taskId" @click="activeId = task.taskId"><span class="vs-chip" :class="chipClass(task.status)">{{ task.localOnly && task.status==='waiting_information' ? '待跟进' : taskActivity(task) }}</span><strong>{{ task.title || (task.bodyDeleted ? '任务正文已删除' : '待整理任务') }}</strong><small>{{ chatName(task.chatId) }} · {{ dateLabel(task.updatedAtMs) }}</small></button><EmptyState v-if="loaded && !visibleTasks.length" icon="tasks" :title="tasks.length ? '此分类暂无任务' : '暂无任务'" compact /><p v-if="!loaded" class="vs-field-help vs-detail-block">{{ loading ? '正在加载…' : !client.nativeAvailable ? '请在客户端查看任务。' : !client.snapshot?.connection.accountAlias ? '请先连接飞书。' : '加载失败，请刷新本机状态。' }}</p><div v-if="total > limit" class="vs-detail-footer"><button class="vs-button vs-button-small" type="button" :disabled="!offset || loading" @click="load(Math.max(0, offset - limit))">上一页</button><span class="vs-field-help">{{ offset + 1 }}–{{ Math.min(offset + limit, total) }} / {{ total }}</span><button class="vs-button vs-button-small" type="button" :disabled="offset + limit >= total || loading" @click="load(offset + limit)">下一页</button></div></section>
-    <section v-if="selected" class="vs-panel">
-      <div :key="selected.taskId" class="vs-task-heading"><span class="vs-chip" :class="chipClass(selected.status)">{{ selected.localOnly && selected.status==='waiting_information' ? '待跟进' : taskActivity(selected) }}</span><h2>{{ selected.title || '任务正文已删除' }}</h2><div class="vs-meta"><Icon name="messages" /><span>{{ chatName(selected.chatId) }}</span><span>·</span><span>{{ selected.localOnly ? (selected.businessKey.startsWith('local:') ? '来自本人回复' : '从会话添加') : selected.source.type === 'owner_gui' ? ('ownerApprovalId' in selected.source && typeof selected.source.ownerApprovalId === 'string' && selected.source.ownerApprovalId.trim().length > 0 ? '本人确认的会话事项' : '你在客户端下达') : '来源于获准会话' }}</span></div></div>
-      <div v-if="selected.localOnly && !selected.bodyDeleted" class="vs-detail-block">
-        <p>负责人 · {{ selected.owner }} <span v-if="selected.dueDay">　截止 · {{ selected.dueDay }}</span></p>
-        <p v-if="selected.lastProgress && selected.lastProgress!==selected.instruction" class="vs-preserve-text">最近进展 · {{ selected.lastProgress }}</p>
+  <div class="vt">
+    <div class="head">
+      <h1>任务</h1><span class="grow"></span>
+      <label class="search"><Icon name="search"/><input ref="searchBox" v-model="search" type="search" aria-label="搜索任务和会话" placeholder="搜索任务或会话" autocomplete="off" @input="filter"></label>
+      <button type="button" class="btn primary" :disabled="!client.snapshot?.connection.accountAlias || client.busy" @click="form={}"><Icon name="plus"/>新建任务</button>
+    </div>
+    <section class="board" :class="{split:mobile && selected}" aria-label="任务列表及详情">
+      <div class="left">
+        <div class="tabbar" role="group" aria-label="任务类型">
+          <button v-for="(label,key) in taskTabs" :key="key" class="tab" :data-tab="key" type="button" :aria-pressed="tab===key" @click="switchTab(key)">
+            {{label}}<b v-if="key!=='done' || search.trim()">{{lists[key].length}}</b>
+          </button>
+        </div>
+        <div ref="feed" class="feed" :aria-busy="loading">
+          <button v-if="!loaded && !loading && groups.length" type="button" class="textbtn" @click="load()">加载未完成，点击重试</button>
+          <section v-for="group in groups" :key="group.day" :aria-label="group.label">
+            <h3 class="group" :class="{overdue:group.overdue}">{{group.label}}<b>{{group.rows.length}}</b></h3>
+            <div v-for="{task,room,time} in group.rows" :key="task.taskId" class="vs-task-choice task" :aria-current="task.taskId===selected?.task.taskId">
+              <button type="button" class="hit" :aria-label="'查看 '+taskTitle(task)" @click="select(task.taskId)"></button>
+              <button v-if="tab==='todo' && task.localOnly" type="button" class="mark" :aria-label="'标记完成 '+taskTitle(task)" title="标记完成" :disabled="locked" @click="action(task,'complete')"><Icon name="check"/></button>
+              <span v-else class="mark" :class="tab==='todo'?'agent':tab"><Icon :name="tab==='done'?'check':tab==='confirm'?'decision':'spark'"/></span>
+              <span class="task-content">
+                <strong :title="taskTitle(task)">{{taskTitle(task)}}</strong>
+                <span class="meta">
+                  <template v-if="time"><span class="time"><Icon name="clock"/>{{time}}</span><span class="vert"></span></template>
+                  <span class="clip from" :title="room">{{room}}</span>
+                  <span v-if="caption(task)" class="line">{{caption(task)}}</span>
+                </span>
+              </span>
+            </div>
+          </section>
+          <div v-if="!groups.length" class="blank">
+            <Icon name="inbox"/><strong>{{empty}}</strong>
+            <button v-if="search.trim()" type="button" class="textbtn" @click="search='';filter()">清除搜索</button>
+            <button v-else-if="!loaded && !loading && client.snapshot?.connection.accountAlias" class="textbtn" type="button" @click="load()">重新加载</button>
+          </div>
+        </div>
+        <div v-if="legacy.length" class="review-foot">
+          <button class="review-open" type="button" :disabled="locked" @click="reviewOpen=true"><Icon name="inbox"/>核对旧任务<span class="grow"></span><b>{{legacy.length}} 条</b><Icon name="right"/></button>
+        </div>
       </div>
-      <div class="vs-detail-block"><p v-if="selected.bodyDeleted" class="vs-inline-notice">正文和关联内容已删除，保留状态和去重记录。</p><template v-else><p class="vs-preserve-text">{{ selected.instruction }}</p><div v-if="!selected.localOnly || selected.completionCriteria!=='本人确认完成'" class="vs-field"><strong class="vs-label">完成条件</strong><p class="vs-preserve-text">{{ selected.completionCriteria || '待补充' }}</p></div></template><p v-if="selected.reason && !selected.localOnly" class="vs-inline-notice">{{ selected.reason }}</p><p v-if="selected.dueAtMs" class="vs-field-help">下次跟进 {{ dateLabel(selected.dueAtMs) }}</p><div v-if="selected.status === 'unknown'" class="vs-inline-notice">请先核对结果。系统不会重复发消息或创建会议。</div><div v-if="!selected.localOnly" class="vs-usage-line"><span>模型 {{ selected.usage.modelCalls }} 回合</span><span>工具 {{ selected.usage.toolCalls }} 次</span><span v-for="label in tokenUsageLabels(selected.usage)" :key="label">{{ label }}</span><span>外部动作 {{ selected.usage.writes }} 次</span></div></div>
-      <div v-if="selected.review && !selected.bodyDeleted" class="vs-detail-block">
-        <template v-if="selected.review.incoming">
-          <h3 class="vs-settings-title">对方消息</h3><p class="vs-preserve-text">{{ selected.review.incoming }}</p>
-        </template>
-        <h3 class="vs-settings-title vs-gap-top">模型草稿</h3><p class="vs-preserve-text">{{ selected.review.draft }}</p>
-        <h3 class="vs-settings-title vs-gap-top">实际回复</h3><p class="vs-preserve-text">{{ selected.review.actual }}</p>
+      <TaskDetails v-if="selected" :key="client.reviewKey(selected.task.taskId)" :selected="selected.task" :room="selected.room" :today="today" :locked="locked"
+        @back="mobile=false;reveal()" @edit="form={task:selected.task}" @action="action(selected.task,$event)"/>
+      <div v-else class="blank">
+        <Icon name="tasks"/><strong>{{search.trim()?'试试其他关键词':'没有待查看的任务'}}</strong>
+        <button v-if="legacy.length && tab==='todo'" type="button" class="textbtn" :disabled="locked" @click="reviewOpen=true"><Icon name="inbox"/>核对旧任务</button>
       </div>
-      <div v-if="approvals.length" class="vs-detail-block"><ApprovalCard v-for="approval in approvals" :key="approval.approvalId" :approval="approval" /></div>
-      <div v-if="!selected.localOnly && (!selected.review || selected.steps.length)" class="vs-detail-block"><h3 class="vs-settings-title">执行步骤</h3><div v-if="selected.steps.length" class="vs-timeline"><article v-for="(step, index) in selected.steps" :key="step.stepId" class="vs-timeline-step" :class="{ waiting: ['waiting_owner', 'unknown'].includes(step.status), future: ['queued', 'paused'].includes(step.status) }"><span class="vs-step-mark"><Icon v-if="['completed', 'verified', 'complete'].includes(step.status)" name="check" /><template v-else>{{ index + 1 }}</template></span><div><strong>{{ stepTitle(step) }}</strong><p>{{ stepLabels[step.status] || '已记录步骤' }} · {{ dateLabel(step.completedAtMs ?? step.startedAtMs) }}</p><ResultView :value="step.result" /></div></article></div><p v-else class="vs-field-help">尚未执行。</p></div>
-      <div v-if="selected.result" class="vs-detail-block"><h3 class="vs-settings-title">{{ selected.status === 'completed' ? '结果与依据' : '此前保存的说明' }}</h3><p v-if="selected.status !== 'completed'" class="vs-field-help">最新进展见上方执行步骤。</p><ResultView :value="selected.result" /></div>
-      <div class="vs-detail-block"><details class="vs-field-help"><summary>查看来源</summary><p>创建于 {{ dateLabel(selected.createdAtMs) }} · 最后更新 {{ dateLabel(selected.updatedAtMs) }}</p><p v-if="selected.source.messageIds.length" class="vs-break-anywhere">原会话消息：{{ selected.source.messageIds.join('、') }}</p><p v-else>{{ selected.review ? '已核验的修改稿' : '本人创建。' }}</p></details></div>
-      <div class="vs-detail-footer"><button class="vs-button" v-if="!selected.review" type="button" :disabled="client.busy || isTerminal(selected.status) || selected.bodyDeleted" @click="edit">修改</button><div class="vs-inline-actions"><button v-if="!isTerminal(selected.status) && selected.status !== 'paused'" class="vs-button" type="button" :disabled="client.isPending('tasks.control')" @click="control('pause')"><Icon name="pause" />暂停</button><button v-if="selected.localOnly ? selected.status==='paused' : ['paused', 'failed', 'waiting_information', 'waiting_owner', 'unknown'].includes(selected.status)" class="vs-button" type="button" :disabled="client.isPending('tasks.control') || (!selected.localOnly && !client.canResumeTask(selected.taskId)) || (selected.bodyDeleted && selected.status !== 'unknown')" @click="control('resume')"><Icon :name="selected.status === 'unknown' ? 'refresh' : 'play'" />{{ selected.status === 'unknown' ? '核对已有结果' : selected.status === 'waiting_owner' ? '重新核验' : '恢复任务' }}</button><button v-if="!isTerminal(selected.status)" class="vs-button vs-ghost" type="button" :disabled="client.busy" @click="confirmAction = 'cancel'">取消任务</button><button v-if="!isTerminal(selected.status) && selected.status !== 'unknown'" class="vs-button" type="button" :disabled="client.busy" @click="confirmAction = 'complete'">标记完成</button></div></div>
     </section>
-    <section v-else class="vs-panel"><EmptyState icon="tasks" :title="visibleTasks.length ? '选择任务查看进展' : client.selectedChats.length ? '暂无任务进展' : '暂无可用会话'" /></section>
+    <div v-if="notice" class="snack" role="status">
+      <span>{{notice.text}}</span>
+      <button v-if="notice.changeId" type="button" :disabled="locked" @click="saveLocal({action:'undo',changeId:notice.changeId},'已撤销')">撤销</button>
+      <button class="sqr" type="button" aria-label="关闭提示" @click="clearNotice"><Icon name="x"/></button>
+    </div>
   </div>
-  <TaskComposer :open="composerOpen" :task="editing ? selected : null" @update:open="composerOpen = $event" @created="activeId = $event ?? activeId" />
-  <Modal :open="confirmAction !== null" :title="confirmAction === 'complete' ? '确认任务已完成' : '取消这项任务'" :description="confirmAction === 'complete' ? '请核对完成条件。确认后将记录为本人验收。' : '停止后续操作。已发出的消息、日程和通知可能无法撤回。'" @update:open="value => { if (!value) confirmAction = null }"><p>{{ selected?.title }}</p><div class="vs-form-actions"><button class="vs-button vs-primary" type="button" :disabled="client.busy || !confirmAction" @click="confirmAction && control(confirmAction)">{{ confirmAction === 'complete' ? '确认完成' : '确认取消任务' }}</button><button class="vs-button" type="button" @click="confirmAction = null">返回</button></div></Modal>
+  <TaskComposer v-if="form" :task="form.task" :stale="changed(form.task)" :locked="form.task ? locked : client.busy" @close="form=undefined" @pause="form.task && action(form.task,'pause')" @created="savedDelegation" @personal="savePersonal"/>
+  <TaskReview v-if="reviewOpen" :tasks="legacy" :locked="locked" @close="reviewOpen=false" @apply="review"/>
+  <Modal v-if="confirm" :open="true"
+    :title="confirm.action==='complete' ? '确认任务已完成' : confirm.task.localOnly ? '移出待办？' : '取消这项任务？'"
+    :description="confirm.action==='complete' ? '请核对完成条件。确认后将记录为本人验收。' : confirm.task.localOnly ? (confirm.task.chatId ? '会话中的原消息将保留，可以撤销。' : '移出后可以撤销。') : '青雀将停止后续跟进，已发出的消息、日程和通知可能无法撤回。'"
+    @update:open="confirm=undefined">
+    <p class="vt-confirm">{{confirm.task.title}}</p>
+    <p v-if="confirm.action==='complete'">{{confirm.task.completionCriteria}}</p>
+    <p v-if="changed(confirm.task) || client.error" role="alert">{{changed(confirm.task)?'任务已变化，请重新核对。':client.error}}</p>
+    <div class="vs-form-actions">
+      <button type="button" class="vs-button" @click="confirm=undefined">返回</button>
+      <button type="button" class="vs-button vs-primary" :disabled="locked || changed(confirm.task)" @click="action(confirm.task,confirm.action,true)">{{confirm.action==='complete'?'确认完成':confirm.task.localOnly?'移出待办':'确认取消任务'}}</button>
+    </div>
+  </Modal>
 </template>

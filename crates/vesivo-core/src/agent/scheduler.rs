@@ -32,7 +32,11 @@ fn overview(work: &[&V], memories: &[V], now: i64) -> V {
     let mut open = work
         .iter()
         .copied()
-        .filter(|t| !yes(&t["bodyDeleted"]) && !one_of(&t["status"], &["completed", "cancelled"]))
+        .filter(|t| {
+            !legacy_candidate(t)
+                && (!yes(&t["bodyDeleted"]) || t["status"] == "unknown")
+                && !one_of(&t["status"], &["completed", "cancelled"])
+        })
         .collect::<Vec<_>>();
     open.sort_by_key(|t| (due_time(t), std::cmp::Reverse(n(&t["updatedAtMs"]))));
     let day =
@@ -178,7 +182,13 @@ impl Service {
                 .chain(&mut approvals),
         )?;
         for a in &mut approvals {
+            remove(a, &["sourceVersion"]);
             if n(&a["expiresAtMs"]) <= self.now() {
+                // Invalidated records were filtered out above. Never offer
+                // another review for an already approved or dispatched call.
+                if a["status"] == "pending" && a["toolName"] == "messages_reply" {
+                    a["canRecheck"] = json!(true);
+                }
                 a["status"] = json!("expired")
             }
         }
@@ -263,6 +273,9 @@ impl Service {
         let mut snapshot = json!({"focus":self.focus_view(&policies)?,"replySettings":selected(&rule,&["scope","delivery"]),"learning":learning,"overview":overview,
             "workCount":work.len(),"defaultPolicy":self.default_policy(&account)?,"enabled":enabled,"status":status,"modelFingerprint":self.model["fingerprint"],
             "policies":policies,"tasks":tasks,"memories":memories,"approvals":approvals});
+        if !work.is_empty() {
+            snapshot["workVersion"] = json!(self.agent.work_version.get());
+        }
         let extraction = self.task_extraction(&account)?;
         if !extraction.is_null() {
             snapshot["taskExtraction"] = extraction;
@@ -286,6 +299,7 @@ impl Service {
         self.agent.stopped = true;
         self.agent.requested = false;
         self.agent.manual_preview.take();
+        self.learning_end(Code::Cancelled);
         self.agent.manual_batches.clear();
         self.agent.next = None;
     }
@@ -354,7 +368,16 @@ impl Service {
             })();
             if matches!(result, Ok(true)) {
                 self.agent.manual_batches.pop_front();
+                if self.agent.manual_batches.is_empty() {
+                    self.learning_end(Code::Ok);
+                }
             } else {
+                self.learning_end(
+                    result
+                        .as_ref()
+                        .err()
+                        .map_or(Code::ScopeChanged, |e| Code::error(&e.kind)),
+                );
                 self.agent.manual_batches.clear();
             }
             self.agent.requested =
@@ -496,7 +519,14 @@ impl Service {
         if self.continuing(epoch)? {
             let next = self.learning_next(false)?;
             if !next.is_null() {
-                self.run_learning(&next)?;
+                self.learning_begin(Operation::Scheduled);
+                let result = self.run_learning(&next);
+                self.learning_end(match &result {
+                    Ok(true) => Code::Ok,
+                    Ok(false) => Code::ScopeChanged,
+                    Err(e) => Code::error(&e.kind),
+                });
+                result?;
                 if self.continuing(epoch)? {
                     self.agent.requested = true
                 }
@@ -522,6 +552,9 @@ impl Service {
         };
         let timed_out = self.agent.deadline.take().is_some_and(|d| self.now() >= d);
         if let Err(error) = result {
+            if !t["learning"].is_null() {
+                self.learning_error(&error);
+            }
             let mut current = self.agent_task(s(&t["taskId"]))?;
             if current.is_null()
                 || current["informationVersion"] != n(&t["informationVersion"])
@@ -762,6 +795,7 @@ impl Service {
         fail("permission", "本轮执行已达安全上限，请核对进度。")
     }
     pub(crate) fn agent_delete_bodies(&mut self) -> Result<()> {
+        self.agent.local_change = None;
         self.agent_stop();
         self.agent_tx(|| {
             self.focus_clear(true)?;
@@ -780,6 +814,7 @@ impl Service {
                         "question",
                         "suggestions",
                         "lastProgress",
+                        "note",
                         "extractionGeneration",
                         "extractionThread",
                         "topic",
@@ -831,7 +866,7 @@ impl Service {
                  DELETE FROM agent_contexts;
                  UPDATE agent_memories SET memory_json='{}',deleted=1;
                  UPDATE agent_approvals SET approval_json=json_set(
-                   json_remove(approval_json,'$.draft','$.incoming'),'$.arguments',json('{}'),'$.status','expired');
+                   json_remove(approval_json,'$.draft','$.incoming','$.sourceVersion'),'$.arguments',json('{}'),'$.status','expired');
                  UPDATE agent_operations SET arguments_json='{}',result_json=NULL;
                  UPDATE agent_calls SET usage_json=NULL;"
             )?;
@@ -842,6 +877,7 @@ impl Service {
         self.changed()
     }
     pub(crate) fn agent_clear(&mut self, erase: bool) -> Result<()> {
+        self.agent.local_change = None;
         self.agent_stop();
         self.agent_tx(|| {
             self.focus_clear(erase)?;

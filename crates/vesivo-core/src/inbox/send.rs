@@ -279,36 +279,43 @@ impl Service {
         self.check_reply(args, ctx)?;
         let key = self.active_key()?;
         let id = s(&ctx["operationId"]);
-        let mut op = if let Some(v) = self.current_store()?.operation(id)? {
-            v
-        } else {
-            let raw = json!({"operationId":id,"chatId":args["chatId"],"text":args["text"],"parentMessageId":args["parentMessageId"],"authorization":ctx["authorization"]});
-            self.verify_send_permission(&raw, args, ctx)?;
-            self.current_store()?
-                .prepare_send(&raw, &self.id(), self.now())?
-        };
+        let existing = self.current_store()?.operation(id)?;
+        let preparing = existing.is_none();
+        let mut op = existing.unwrap_or_else(|| {
+            json!({"operationId":id,"chatId":args["chatId"],"text":args["text"],
+                "parentMessageId":args["parentMessageId"],"authorization":ctx["authorization"]})
+        });
         if op["chatId"] != args["chatId"] || ctx["task"]["accountKey"] != key {
             return Err(safe_error("permission"));
         }
-        if op["status"] == "prepared" {
+        if preparing || op["status"] == "prepared" {
             self.verify_send_permission(&op, args, ctx)?;
-            if !op["parentMessageId"].is_null() {
+            for source in self.dispatch_sources(ctx)? {
                 let parent =
-                    self.feishu("getMessage", &json!({"messageId":op["parentMessageId"]}))?;
+                    self.feishu("getMessage", &json!({"messageId":source["messageId"]}))?;
                 if !yes(&parent["ok"]) {
                     return Err(safe_error(parent["kind"].as_str().unwrap_or("protocol")));
                 }
-                let target = &parent["data"]["message"];
-                if parent["identity"] != "user"
-                    || target["messageId"] != op["parentMessageId"]
-                    || target["chatId"] != op["chatId"]
-                    || yes(&target["deleted"])
+                if parent["identity"] != "user" {
+                    return Err(safe_error("permission"));
+                }
+                // Revalidate after each read, including the final one.
+                self.verify_send_permission(&op, args, ctx)?;
+                if self
+                    .current_store()?
+                    .refresh_reply_source(&source, &parent["data"]["message"])?
                 {
-                    return fail("permission", "引用消息不属于原会话，未发送。");
+                    return Ok(
+                        json!({"ok":false,"kind":"conflict","notDispatched":true,"sourceChanged":true}),
+                    );
                 }
             }
-            // The parent lookup can outlive an approval. Revalidate before
-            // atomically consuming the sole dispatch attempt.
+            // Bind the one-use permission only after the originals match.
+            if preparing {
+                op = self
+                    .current_store()?
+                    .prepare_send(&op, &self.id(), self.now())?;
+            }
             self.verify_send_permission(&op, args, ctx)?;
             self.current_store()?.claim_send(&op, self.now())?;
             let (command, params) = message_command(&op, false);
