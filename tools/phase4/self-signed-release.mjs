@@ -1,5 +1,5 @@
 import {prepareWorker,installWorker,sealWorkerManifest} from './rust-worker.mjs';
-import { createDmg, stageDmgVolume, verifyDmgVolume } from './dmg.mjs';
+import { createDmg, stageDmgVolume, verifyDmgVolume, withMountedDmg } from './dmg.mjs';
 import { githubIdentity } from '../github/signing.mjs';
 import { assertReleaseChannel, updaterPublicKey, validatePredecessor, verifiedPredecessor, verifiedTransition } from '../github/release.mjs';
 import { resolveVersion, versionedMetadata, stageBuild } from '../version.mjs';
@@ -117,11 +117,11 @@ export async function main(args=process.argv.slice(2)) {
    const dmgName=`Vesivo-${c.version}-build${c.buildNumber}-arm64-self-signed.dmg`,dmg=join(dir,dmgName);
    const volumeFileHashes=createDmg(volume,dmg,'self-signed',execute);
    sign(dmg,c.bundleIdentifier+'.dmg',null,false);const dmgProof=check(dmg,c.bundleIdentifier+'.dmg',{},false),dmgSha256=hash(readFileSync(dmg));execute('verify-dmg-container','/usr/bin/hdiutil',['verify',dmg]);
-   const mount=join(dir,'verify-volume');mkdirSync(mount,{mode:0o700});let mounted=false;
-   try{execute('mount-final-dmg','/usr/bin/hdiutil',['attach','-readonly','-nobrowse','-noautoopen','-mountpoint',mount,dmg]);mounted=true;
+   const mount=join(dir,'verify-volume');mkdirSync(mount,{mode:0o700});
+   withMountedDmg(dmg,mount,'readonly',execute,()=>{
      verifyDmgVolume(mount,'self-signed',volumeFileHashes,execute);
-     const inside=inspectApp(join(mount,'Vesivo.app'),inspectOptions);must(inside.ok&&JSON.stringify(inside.files)===JSON.stringify(checked.files),'Contained app differs from signed source app');}
-   finally{if(mounted)execute('detach-final-dmg','/usr/bin/hdiutil',['detach',mount]);}
+     const inside=inspectApp(join(mount,'Vesivo.app'),inspectOptions);must(inside.ok&&JSON.stringify(inside.files)===JSON.stringify(checked.files),'Contained app differs from signed source app');
+   });
    assertFileDigest(dmg,dmgSha256);assertSourceUnchanged(sourceCommit);
    const appAssessment=execute('gatekeeper-observation','/usr/sbin/spctl',['--assess','--type','execute','--verbose=4',app],{acceptNonzero:true});
    return{schemaVersion:1,phase:4,scopeId:'phase4-self-signed-20261125',status:'self_signed_sealed_acceptance_pending',updateMode:updater?'github':'manual',readyForPublicDistribution:false,sourceCommit,sourceTree:state.sourceTree,version:c.version,buildNumber:c.buildNumber,bundleIdentifier:c.bundleIdentifier,architecture:'arm64',minimumSystemVersion:'15.0',signing,notarization:{performed:false},manifestSha256:hash(trusted),supplementHashes,app:{path:'Vesivo.app'},appFiles:checked.files,appDirectories:[...new Set(checked.files.flatMap(file=>file.path.split('/').slice(0,-1).map((_,i)=>file.path.split('/').slice(0,i+1).join('/'))))].sort(),dmg:{path:dmgName,sha256:dmgSha256},volumeFileHashes,dmgSignature:dmgProof,containerVerified:{actual:true,appFilesSha256:hash(JSON.stringify(checked.files))},gatekeeper:{assessed:true,accepted:appAssessment.status===0,exitCode:appAssessment.status,notarizationClaimed:false},signedRuntime:{rustWorkerAndSQLite:true,nodeBundled:false,nodeExecution:false,workerSha256:env.VESIVO_WORKER_SHA256,cliFixedVersion:true,nativeAppLaunched:false},actualModelCalls:0,publiclyReleased:false};

@@ -1,5 +1,5 @@
 import {prepareWorker,installWorker} from './rust-worker.mjs';
-import { createDmg, stageDmgVolume, verifyDmgVolume } from './dmg.mjs';
+import { createDmg, stageDmgVolume, verifyDmgVolume, withMountedDmg } from './dmg.mjs';
 import { versionedMetadata, stageBuild } from '../version.mjs';
 /** Explicit, resumable Apple release steps. No signing, upload or install on import. */
 import { mkdirSync, mkdtempSync, existsSync, readFileSync, writeFileSync, renameSync, cpSync, unlinkSync, lstatSync } from 'node:fs';
@@ -194,13 +194,12 @@ export async function main(argv=process.argv.slice(2)) {
       bindingUnchanged(dmg,state.dmgAfterStaplingSha256);
       const signature=verifySignature(dmg,{...state,identifier:releaseConfig().bundleIdentifier+'.dmg',runtime:false,entitlements:{}});must(signature.ok,signature.errors.join('; '));
       execute('verify-dmg','/usr/bin/hdiutil',['verify',dmg]);execute('assess-app','/usr/sbin/spctl',['--assess','--type','execute','--verbose=4',app]);execute('assess-dmg','/usr/sbin/spctl',['--assess','--type','open','--context','context:primary-signature','--verbose=4',dmg]);
-      execute('validate-final-dmg-ticket','/usr/bin/xcrun',['stapler','validate',dmg]);execute('validate-final-app-ticket','/usr/bin/xcrun',['stapler','validate',app]);let mounted=false;
-      try {
-        execute('mount-final-dmg','/usr/bin/hdiutil',['attach','-readonly','-nobrowse','-noautoopen','-mountpoint',mount,dmg]);mounted=true;
+      execute('validate-final-dmg-ticket','/usr/bin/xcrun',['stapler','validate',dmg]);execute('validate-final-app-ticket','/usr/bin/xcrun',['stapler','validate',app]);
+      withMountedDmg(dmg,mount,'readonly',execute,()=>{
         verifyDmgVolume(mount,'developer-id',state.volumeFileHashes,execute);
         const inside=inspectApp(join(mount,'Vesivo.app'),inspectOptions());must(inside.ok&&JSON.stringify(inside.files)===JSON.stringify(checked.files),'Final DMG app differs from verified candidate');
         execute('validate-packaged-app-ticket','/usr/bin/xcrun',['stapler','validate',join(mount,'Vesivo.app')]);
-      } finally {if(mounted)execute('detach-final-dmg','/usr/bin/hdiutil',['detach',mount]);}
+      });
       bindingUnchanged(dmg,state.dmgAfterStaplingSha256);sourceUnchanged();
       const receipt={schemaVersion:1,status:'apple_sealed_acceptance_pending',readyForPublicDistribution:false,evidenceType:'real_apple_notarization_and_static_container',nativeLaunched:false,sourceCommit:state.sourceCommit,sourceTree:state.sourceTree,version:state.version,buildNumber:state.buildNumber,architecture:'arm64',minimumSystemVersion:'15.0',bundleIdentifier:releaseConfig().bundleIdentifier,teamIdentifier:state.teamIdentifier,signingIdentitySha1:state.signingIdentitySha1,manifestSha256:hash(trusted()),supplementHashes:state.supplementHashes,app:{path:relative(dir,app),ticketSha256:state.appSubmission.ticketSha256},appFiles:checked.files,dmg:{path:state.dmg,sha256:state.dmgAfterStaplingSha256},volumeFileHashes:state.volumeFileHashes,notarization:{app:state.appSubmission,dmg:state.dmgSubmission},actualAppleSubmissions:state.actualAppleSubmissions,remainingAcceptance:releasePlan().notProvenByScripts,sealedAt:new Date().toISOString()};
       json(join(dir,'artifact.json'),receipt);state.status=receipt.status;save();
