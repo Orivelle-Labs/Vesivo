@@ -106,6 +106,15 @@ export function turnSize(t?: ConversationTask) {
   return t?.businessKey.startsWith('inbox:') ? t.source?.messageIds.length ?? 0 : 0;
 }
 
+// A generic pending item can also be an aged message or an unfinished draft.
+// Only the model's explicit suggestion can be confirmed from the overview.
+export function noReplyDecision(item?: ConversationItem) {
+  const task = item?.task;
+  if (item?.review?.kind !== 'pending' || item.approval || task?.status !== 'waiting_owner'
+      || task.ownerReview !== 'skip' || task.informationVersion == null) return;
+  return { action:'dismiss', taskId:task.taskId, version:task.informationVersion, note:'' } as const;
+}
+
 function reviewFor(t: ConversationTask, policy?: AgentPolicy, takenOver = false): Review {
   if (t.status === 'unknown') return {kind:'unknown',label:'待核对',prompt:'上次操作的结果还不确定。'};
   const progress = progressLabel(t);
