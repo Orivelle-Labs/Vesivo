@@ -4,13 +4,15 @@ import type { Chat } from '../shared/ipc';
 export type ConversationTab = '待处理' | '关注' | '已处理';
 export type ConversationPanel = { kind: 'directory' | 'agent' | 'inbox' | 'drafts'; chatId?: string };
 type Review = {
-  kind: 'progress' | 'unknown' | 'owner' | 'check-reply' | 'broadcast' | 'question' | 'redraft' | 'retry' | 'pending';
+  kind: 'progress' | 'unknown' | 'owner' | 'check-reply' | 'broadcast' | 'question' | 'recheck' | 'redraft' | 'retry' | 'pending';
   label: string;
   prompt: string;
 };
 export type ConversationItem = {
   key: string; chatId: string; time: number; summary: string;
   review?: Review;
+  // For display and an explicit recheck only. Never a sendable approval.
+  heldDraft?: AgentApproval;
   task?: ConversationTask; approval?: AgentApproval; senderName?: string; mentionedMe?: boolean; mentionsAll?: boolean;
   unread?: number; records?: ConversationTask[]; issues?: ConversationItem[];
 };
@@ -111,6 +113,7 @@ export function turnSize(t?: ConversationTask) {
 export function noReplyDecision(item?: ConversationItem) {
   const task = item?.task;
   if (item?.review?.kind !== 'pending' || item.approval || task?.status !== 'waiting_owner'
+      || task.hasPendingCalls || task.pendingCalls?.length
       || task.ownerReview !== 'skip' || task.informationVersion == null) return;
   return { action:'dismiss', taskId:task.taskId, version:task.informationVersion, note:'' } as const;
 }
@@ -145,7 +148,9 @@ function reviewFor(t: ConversationTask, policy?: AgentPolicy, takenOver = false)
   if (t.ownerReview === 'draft_failed') return {kind:'retry',label:'起草未完成',prompt:t.reason || '没有生成回复，来信已保留。'};
   if (t.question?.trim()) return {kind:'question',label:canRequestDraft(t,policy)?'待起草':'待补充',prompt:t.question.trim()};
   if (t.status === 'waiting_owner' && (t.hasPendingCalls || t.pendingCalls?.length)) {
-    return {kind:'redraft',label:'草稿已过期',prompt:'草稿已过期'};
+    if (t.pendingCalls?.some(c => (c as {name?:string})?.name !== 'messages_reply'))
+      return {kind:'pending',label:'待处理',prompt:'来信仍待处理，请查看详情。'};
+    return {kind:'redraft',label:'待处理',prompt:'暂无可用草稿，来信仍待处理。'};
   }
   if (t.ownerReview === 'skip') return {kind:'pending',label:'待确认',prompt:'青雀建议无需回复。'};
   const prompt = t.ownerReview === 'aged' ? '这条消息已超过 6 小时，请先查看原文。'
@@ -183,25 +188,64 @@ export function replyDirections(t?: ConversationTask) {
   return [];
 }
 
-export function conversationQueue(tasks: ConversationTask[], pending: AgentApproval[], chats: Chat[] = [], policies: AgentPolicy[] = []) {
+export function sameReplyDraft(old:AgentApproval, fresh:AgentApproval) {
+  return old.approvalId!==fresh.approvalId && old.toolName==='messages_reply' && fresh.toolName===old.toolName
+    && !!old.callId && fresh.callId===old.callId && fresh.taskId===old.taskId && fresh.chatId===old.chatId
+    && fresh.digest===old.digest && fresh.informationVersion===old.informationVersion
+    && fresh.policyId===old.policyId && fresh.policyVersion===old.policyVersion;
+}
+
+export function pendingApproval(a:AgentApproval, now:number) {
+  return a.status === 'pending' && a.expiresAtMs > now;
+}
+
+function heldReply(a:AgentApproval, t:ConversationTask, chat:Chat | undefined, policy:AgentPolicy | undefined, now:number) {
+  if (a.toolName !== 'messages_reply' || !a.callId || !a.digest || !a.approvalId
+    || !(a.status==='pending' || a.status==='expired' && a.canRecheck)
+    || !(a.expiresAtMs > 0 && a.expiresAtMs <= now)
+    || t.status!=='waiting_owner' || t.ownerReview || t.source?.type!=='message'
+    || t.informationVersion==null || a.informationVersion!==t.informationVersion
+    || a.chatId!==t.chatId || a.arguments?.chatId!==t.chatId || typeof a.arguments.text!=='string'
+    || !chat?.selected || !chat.selectable || chat.paused || chat.takenOver || chat.decision!=='allowed'
+    || chat.expiresAtMs!=null && chat.expiresAtMs<=now
+    || !policy?.enabled || policy.takenOver || policy.readBlocked || policy.policyId!==a.policyId
+    || policy.version!==a.policyVersion || policy.expiresAtMs!=null && policy.expiresAtMs<=now) return false;
+  const target = a.arguments.parentMessageId ?? t.source.messageIds.at(-1);
+  if (typeof target!=='string' || !t.source.messageIds.includes(target)) return false;
+  const call = t.pendingCalls?.[0] as {id?:string; name?:string} | undefined;
+  return t.pendingCalls ? t.pendingCalls.length===1 && call?.name==='messages_reply' && call.id===a.callId
+    : !!t.hasPendingCalls;
+}
+
+function approvalKey(a:AgentApproval) {
+  return [a.approvalId, a.digest, a.policyVersion].join('/');
+}
+
+export function conversationQueue(tasks: ConversationTask[], approvals: AgentApproval[], chats: Chat[] = [], policies: AgentPolicy[] = [], now = Date.now()) {
   const replies: ConversationItem[] = [], decisions: ConversationItem[] = [], finished: ConversationTask[] = [];
   const byId = new Map(tasks.map(t => [t.taskId, t]));
   const byChatPolicy = new Map(policies.filter(p => !p.revoked).map(p => [p.chatId,p]));
-  const taken = new Set(chats.filter(c => c.takenOver).map(c => c.chatId));
+  const byChatId = new Map(chats.map(c => [c.chatId,c]));
   const reviewing = new Set<string>();
-  for (const approval of pending) {
+  const held = new Map<string,AgentApproval>();
+  for (const approval of approvals) {
     const task = byId.get(approval.taskId);
     // Approval and task pages can refresh in different frames. A retired
     // turn must not regain an editable draft from an older approval page.
-    if (approval.status !== 'pending' || task?.bodyDeleted
+    if (task?.bodyDeleted || task?.mergedInto || task?.handledClosed || task?.pauseSource==='takeover'
         || task && (['cancelled','completed','unknown'].includes(task.status)
           || task.chatId !== approval.chatId
           || approval.informationVersion != null && task.informationVersion != null
             && approval.informationVersion !== task.informationVersion)) continue;
+    if (!pendingApproval(approval, now)) {
+      if (task && heldReply(approval, task, byChatId.get(task.chatId), byChatPolicy.get(task.chatId), now))
+        held.set(task.taskId,approval);
+      continue;
+    }
     reviewing.add(approval.taskId);
     const reply = approval.toolName === 'messages_reply';
     (reply ? replies : decisions).push({
-      key: [approval.approvalId, approval.digest, approval.policyVersion].join('/'),
+      key: approvalKey(approval),
       chatId: approval.chatId, task, approval, time: task?.updatedAtMs || 0,
       summary: approval.incoming || task?.incoming || task?.title || (reply ? '待确认回复' : '待审阅操作'),
     });
@@ -214,7 +258,16 @@ export function conversationQueue(tasks: ConversationTask[], pending: AgentAppro
       continue;
     }
     if (!conversationTask(task) || task.handledClosed) continue;
-    const review = reviewFor(task, byChatPolicy.get(task.chatId), taken.has(task.chatId));
+    const draft = held.get(task.taskId);
+    if (draft) {
+      decisions.push({
+        key: approvalKey(draft), chatId:task.chatId, task, time:task.updatedAtMs, heldDraft:draft,
+        summary:draft.incoming || task.incoming || '待核对回复',
+        review:{kind:'recheck',label:'待回复',prompt:'已保留草稿，发送前请重新核对。'},
+      });
+      continue;
+    }
+    const review = reviewFor(task, byChatPolicy.get(task.chatId), byChatId.get(task.chatId)?.takenOver);
     decisions.push({
       key: task.taskId + '/' + (task.informationVersion ?? 0), chatId: task.chatId, task, time: task.updatedAtMs,
       summary: review.prompt, review,

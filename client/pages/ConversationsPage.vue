@@ -104,11 +104,11 @@ const group = computed(() => chat.value?.chatType === 'group');
 const records = computed(() => active.value?.records ?? []);
 const task = computed(() => records.value.find(t => t.taskId === recordId.value) ?? active.value?.task);
 const approval = computed(() => active.value?.approval);
-const target = computed(() => String(approval.value?.arguments.parentMessageId ?? task.value?.source.messageIds.at(-1) ?? ''));
+const target = computed(() => String((approval.value ?? active.value?.heldDraft)?.arguments.parentMessageId ?? task.value?.source.messageIds.at(-1) ?? ''));
 const readingActivity = computed(() => !!opened.value && opened.value === activeRow.value?.key);
 const {scroller, history, more, loading, failed, load, markRead, restore, restoreOption} = useConversationHistory(chat, target, readingActivity);
 const source = computed(() => target.value ? history.value.find(m => m.messageId === target.value) : history.value.at(-1));
-const incoming = computed(() => approval.value?.incoming || task.value?.incoming);
+const incoming = computed(() => (approval.value ?? active.value?.heldDraft)?.incoming || task.value?.incoming);
 const reviewing = computed(() => !!approval.value || !!task.value && tab.value==='待处理');
 const groupedIds = computed(() => new Set(reviewing.value && turnSize(task.value)>1 ? task.value?.source.messageIds : []));
 const turnStart = computed(() => groupedIds.value.size

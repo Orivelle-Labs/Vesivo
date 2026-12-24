@@ -199,7 +199,8 @@ test('decisions beyond the task snapshot retain their version and count each app
   assert.equal(client.queue.count,102);
   assert.equal(client.queue.replies[0].task.taskId,'id0');
   assert.equal(client.queue.decisions.at(-1).key,'id1/3');
-  assert.equal(client.queue.decisions.at(-1).summary,'草稿已过期');
+  assert.equal(client.queue.decisions.at(-1).summary,'暂无可用草稿，来信仍待处理。');
+  assert.equal(client.queue.decisions.at(-1).heldDraft,undefined);
   client.snapshot={connection:{accountAlias:'two'},runtime:{},agent:{tasks:[],approvals:[]}};
   assert.equal(client.queue.count,0);
 });
@@ -241,6 +242,50 @@ function replyFixture(t){
   initial.agent.tasks.push({chatId,taskId:draft.taskId,status:'waiting_owner',ownerReview:'owner_speaking',informationVersion:draft.version});
   return {client,initial,chatId,draft};
 }
+
+test('the review timer keeps a local edit on this turn only and never approves it',async t=>{
+  const {client,initial,chatId,draft}=replyFixture(t);
+  const policy=initial.agent.policies[0];
+  policy.takenOver=initial.chats[0].takenOver=false;
+  const args={chatId,parentMessageId:'om_approve',text:'待核对'};
+  const expiresAtMs=client.now+600000;
+  Object.assign(initial.agent.tasks[0],{businessKey:'inbox:turn',ownerReview:undefined,
+    source:{type:'message',messageIds:['om_approve']},pendingCalls:[{id:'call',name:'messages_reply',arguments:args}]});
+  const a={approvalId:'approval',policyId:policy.policyId,policyVersion:policy.version,taskId:draft.taskId,
+    informationVersion:draft.version,chatId,status:'pending',callId:'call',toolName:'messages_reply',
+    digest:'d',expiresAtMs,arguments:args};
+  initial.agent.approvals=[a];
+  client.snapshot=initial;
+  await Vue.nextTick();
+  const key=client.queue.replies[0].key;
+  const edit={body:'我改过的草稿',learn:false};
+  client.replyEdits[key]=edit;
+  client.now=expiresAtMs;
+  await Vue.nextTick();
+  assert.equal(client.pendingApprovals.length,0);
+  assert.equal(client.queue.count,1);
+  assert.equal(client.queue.replies.length,0);
+  assert.equal(client.queue.decisions[0].heldDraft,a);
+  assert.deepEqual(client.replyEdits[key],edit);
+  const later=structuredClone(initial);
+  Object.assign(later.agent.approvals[0],{status:'expired',canRecheck:true});
+  client.snapshot=later;
+  await Vue.nextTick();
+  assert.deepEqual(client.replyEdits[key],edit);
+  const relogin=structuredClone(later);
+  relogin.connection.sessionId='next-session';
+  client.snapshot=relogin;
+  await Vue.nextTick();
+  assert.deepEqual(client.replyEdits,{});
+  client.replyEdits[key]=edit;
+  const next=structuredClone(relogin);
+  next.agent.tasks[0].informationVersion++;
+  client.snapshot=next;
+  await Vue.nextTick();
+  assert.equal(client.queue.count,1);
+  assert.equal(client.queue.all[0].heldDraft,undefined);
+  assert.deepEqual(client.replyEdits,{});
+});
 
 test('saved memory changes compare the visible record, login and permissions, even with a newer list',async t=>{
   const {client,initial,chatId}=replyFixture(t);
@@ -379,6 +424,7 @@ test('only supported owner edits recover once. External approvals, grants and de
     ['chats.markRead',{chatId,activityId:'last'},true,s=>{s.chats[0].activity.id='new';}],
     ['approvals.decide',{approvalId:'approval',decision:'approve'},false],
     ['approvals.decide',{approvalId:'approval',decision:'reject'},false],
+    ['approvals.decide',{approvalId:'approval',decision:'recheck'},false],
     ['agent.configure',{enabled:true},false],
     ['agent.learnNow',{modelFingerprint:initial.model.fingerprint},false],
     ['agent.replies',{scope:'both',delivery:'auto'},false],

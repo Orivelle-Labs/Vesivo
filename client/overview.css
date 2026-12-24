@@ -56,6 +56,19 @@
 #vesivo-ui .vo .con {display:flex;flex-direction:column;justify-content:center;flex:1;min-height:0;position:relative}
 #vesivo-ui .vo .con+.con,#vesivo-ui .vo .job+.job {border-top:var(--rule)}
 #vesivo-ui .vo .con.open {flex:2.1}
+#vesivo-ui .vo .proposal-fold {display:grid;grid-template-rows:1fr;min-height:0}
+#vesivo-ui .vo .proposal-clip {min-height:0;overflow:hidden}
+#vesivo-ui .vo .vo-fold-leave-active {pointer-events:none}
+@media (prefers-reduced-motion:no-preference) {
+  #vesivo-ui .vo .pending {--switch:.2s cubic-bezier(.22,.8,.32,1)}
+  #vesivo-ui .vo .con {transition:flex-grow var(--switch),max-height var(--switch)}
+  #vesivo-ui .vo .vo-fold-enter-active,#vesivo-ui .vo .vo-fold-leave-active {
+    transition:grid-template-rows var(--switch),transform var(--switch),opacity .14s ease-out
+  }
+  #vesivo-ui .vo .vo-fold-enter-from,#vesivo-ui .vo .vo-fold-leave-to {
+    grid-template-rows:0fr;opacity:0;transform:translateY(-3px)
+  }
+}
 #vesivo-ui .vo .trigger {width:calc(100% + 18px);margin:0 -9px;gap:13px;padding:6px 9px;text-align:left;justify-content:start;transition:background .13s}
 #vesivo-ui .vo .copy {flex:1;min-width:0}
 #vesivo-ui .vo .copy strong {font-size:14.4px;font-weight:575;display:flex;align-items:center;gap:9px;line-height:21px}

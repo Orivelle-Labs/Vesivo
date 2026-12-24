@@ -167,6 +167,7 @@ const captureConflicts = [
 const conflictReasons: Partial<Record<ProductMethod, readonly string[]>> = {
   'tasks.create': ['相同的委托已取消。请调整标题或要求后再创建。', '已有同内容的委托记录，正文已清除。请先核对处理结果。'],
   'tasks.capture': captureConflicts,
+  'approvals.decide': ['原来信已变化或无法核对，请查看最新消息后重新起草。'],
   'memory.manage': ['这条建议已处理。', '已有相同记忆。'],
   'tasks.local': ['这条待办已变化，请重新核对。', '待办状态已变化。', '此次撤销已失效。', '待办已变化，无法撤销。'],
   'tasks.handled': ['已处理列表已更改。'],
