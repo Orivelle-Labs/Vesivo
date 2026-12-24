@@ -53,7 +53,7 @@ function refreshDay() {
 onMounted(refreshDay);
 watch(() => date.value.toDateString(), refreshDay);
 
-function chatName(id:string) { return chats.value.get(id)?.name || '关联会话'; }
+function chatName(id:string) { return id ? chats.value.get(id)?.name || '关联会话' : '手动创建'; }
 function reply(row:ConversationItem) { return row.approval?.toolName === 'messages_reply'; }
 function incoming(row:ConversationItem) { return row.approval?.incoming || row.task?.incoming || row.summary; }
 function sender(row:ConversationItem) {

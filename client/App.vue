@@ -81,7 +81,7 @@ onBeforeUnmount(() => { systemTheme.removeEventListener('change', applyAppearanc
       </aside>
       <div class="vs-main">
         <header v-if="route.name === 'tasks'" class="vs-toolbar" data-tauri-drag-region><div class="vs-breadcrumb"><span>个人工作空间</span><Icon name="chevron" /><strong>{{ route.meta.title }}</strong></div></header>
-        <main id="vs-content" class="vs-content" :class="{'vc-content':conversations, 'vo-content':route.name==='overview','vx-content':route.name==='memory' || route.name==='settings'}">
+        <main id="vs-content" class="vs-content" :class="{'vc-content':conversations, 'vt-content':route.name==='tasks', 'vo-content':route.name==='overview','vx-content':route.name==='memory' || route.name==='settings'}">
           <div v-if="!client.nativeAvailable" class="vs-inline-notice vs-native-notice" role="status"><Icon name="info" /><span>请在 Vesivo 客户端中连接飞书或查看本机数据。</span></div>
           <div v-if="client.error" class="vs-error-banner" role="alert"><Icon name="info" /><span>{{ client.error }}</span><button class="vs-text-action" type="button" @click="client.error = null">关闭</button></div>
           <div v-if="client.notice" class="vs-notice-banner" role="status"><Icon name="check" /><span>{{ client.notice }}</span><button class="vs-text-action" type="button" @click="client.notice = null">关闭</button></div>

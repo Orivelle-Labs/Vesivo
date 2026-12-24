@@ -318,6 +318,13 @@ export const useClientStore = defineStore('client', () => {
       }
       if (accountBound && alias !== snapshot.value?.connection.accountAlias) return undefined;
       if (!connectionDraft && readsOnly && method !== 'snapshot' && snapshot.value && reply.revision < snapshot.value.revision) {
+        // A collector tick can advance the global revision while a work list
+        // spans several pages. Only accept an unchanged, same-login list.
+        const sameWork = method === 'tasks.work' && reply.ok && reply.data && typeof reply.data === 'object'
+          && 'workVersion' in reply.data && reply.data.workVersion != null
+          && before?.agent.workVersion === reply.data.workVersion && snapshot.value.agent.workVersion === reply.data.workVersion
+          && before.data.bodyCount <= snapshot.value.data.bodyCount && sameLogin(connection, snapshot.value.connection);
+        if (sameWork && reply.ok) return reply.data;
         if (!listVersion || !reply.ok || !reply.data || typeof reply.data !== 'object' || !('version' in reply.data)
           || reply.data.version !== listVersion || memoryListVersion(snapshot.value, listSection) !== listVersion
           || connection?.sessionId !== snapshot.value.connection.sessionId || connection.identityState !== snapshot.value.connection.identityState) return undefined;

@@ -10,7 +10,7 @@ use std::{
     sync::Arc,
 };
 mod agent;
-pub use agent::TASK_EXTRACTION_PROMPT;
+pub use agent::{TASK_EXTRACTION_PROMPT, valid_local_task_change};
 mod feishu;
 mod focus;
 mod inbox;

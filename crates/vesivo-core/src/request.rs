@@ -25,8 +25,8 @@ pub fn protective_control(method: &str, params: &V) -> bool {
 fn accepts_read_progress(method: &str, params: &V) -> bool {
     match method {
         "preferences.save" | "chats.discover" | "chats.markRead" | "memory.save"
-        | "tasks.capture" | "tasks.handled" | "tasks.inbox" | "tasks.create" | "tasks.update"
-        | "agent.focusSave" | "agent.focusAction" => true,
+        | "tasks.local" | "tasks.capture" | "tasks.handled" | "tasks.inbox" | "tasks.create"
+        | "tasks.update" | "agent.focusSave" | "agent.focusAction" => true,
         "agent.learnNow" => params.get("selection").is_some(),
         "chats.update" => matches!(s(&params["decision"]), "denied" | "revoked"),
         "memory.manage" => matches!(s(&params["action"]), "confirm" | "dismiss" | "disable"),
@@ -326,7 +326,11 @@ impl Service {
             _ => {
                 let mut v = self.agent_handle(m, p)?;
                 if !read_only(m) {
-                    return self.snapshot();
+                    let mut snapshot = self.snapshot()?;
+                    if m == "tasks.local" || m == "tasks.create" {
+                        snapshot["taskChange"] = v;
+                    }
+                    return Ok(snapshot);
                 }
                 if m == "tasks.get" {
                     self.task_usage(&mut v)?

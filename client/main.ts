@@ -11,6 +11,7 @@ import './style.css';
 import './conversations.css';
 import './overview.css';
 import './surfaces.css';
+import './tasks.css';
 import './memory.css';
 import './settings.css';
 import './motion.css';

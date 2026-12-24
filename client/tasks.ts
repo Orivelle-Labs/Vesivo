@@ -1,0 +1,90 @@
+import type { AgentTask, TaskMessage } from '../shared/agent';
+import { needsAttention } from './agent.ts';
+
+export const taskTabs = {todo:'待办', confirm:'待确认', done:'已完成'} as const;
+export type TaskTab = keyof typeof taskTabs;
+export const taskTitle = (t:AgentTask) => t.bodyDeleted ? '任务正文已删除' : t.title || '待整理任务';
+export const taskRoom = (t:AgentTask, names:Map<string,string>) => t.chatId ? names.get(t.chatId) || '关联会话' : '手动创建';
+export function taskTab(t:AgentTask, pending:Set<string>):TaskTab | null {
+  if (t.legacyCandidate || t.status==='cancelled' || (t.bodyDeleted && t.status!=='unknown')) return null;
+  if (t.status==='completed') return 'done';
+  return needsAttention(t.status) || pending.has(t.taskId) ? 'confirm' : 'todo';
+}
+
+const pad = (n:number) => String(n).padStart(2,'0');
+export function localDay(at:number, plus = 0) {
+  const d = new Date(at);
+  if (plus) d.setDate(d.getDate()+plus);
+  return [d.getFullYear(), pad(d.getMonth()+1), pad(d.getDate())].join('-');
+}
+export function dayName(day:string, today:string) {
+  if (!day) return '未设日期';
+  if (day===today) return '今天';
+  const anchor = new Date(today+'T12:00:00').getTime();
+  if (day===localDay(anchor,1)) return '明天';
+  if (day===localDay(anchor,-1)) return '昨天';
+  const [y,m,d] = day.split('-');
+  return (today.startsWith(y+'-') ? '' : y+'年')+Number(m)+'月'+Number(d)+'日';
+}
+export function timeName(at:number) {
+  const d = new Date(at);
+  return pad(d.getHours())+':'+pad(d.getMinutes());
+}
+function timing(t:AgentTask) {
+  const at = t.status==='completed' ? t.updatedAtMs : t.dueAtMs;
+  return {day: at==null ? t.dueDay || '' : localDay(at), time:at==null ? '' : timeName(at)};
+}
+export function taskDate(t:AgentTask, today:string) {
+  const {day,time} = timing(t);
+  const kind = t.status==='completed' ? '完成' : t.localOnly ? '截止' : '跟进';
+  if (!day) return '未设'+kind+'时间';
+  return dayName(day,today) + (time ? ' '+time+' ' : '') + kind;
+}
+
+export interface TaskRow { task:AgentTask; room:string; day:string; time:string; }
+export function taskLists(tasks:AgentTask[], names:Map<string,string>, pending:Set<string>, search:string) {
+  const results:Record<TaskTab,TaskRow[]> = {todo:[],confirm:[],done:[]};
+  const q = search.trim().toLowerCase();
+  for (const task of tasks) {
+    const tab = taskTab(task,pending);
+    if (!tab) continue;
+    const room = taskRoom(task,names);
+    if (q && ![taskTitle(task),room,task.instruction,task.note,task.completionCriteria,task.lastProgress].some(s=>s?.toLowerCase().includes(q))) continue;
+    results[tab].push({task,room,...timing(task)});
+  }
+  return results;
+}
+export function taskGroups(rows:TaskRow[], tab:TaskTab, today:string) {
+  const buckets = new Map<string,TaskRow[]>();
+  for (const row of rows) {
+    const group = buckets.get(row.day) ?? [];
+    group.push(row);
+    buckets.set(row.day,group);
+  }
+  return [...buckets].sort(([a],[b])=> !a ? 1 : !b ? -1 : tab==='done' ? b.localeCompare(a) : a.localeCompare(b))
+    .map(([day,items])=>({
+      day, label:dayName(day,today)+(tab==='done'?'完成':''),
+      overdue:tab!=='done' && !!day && day<today,
+      rows:items.sort((a,b)=>(tab==='done' ? 0 : (a.time||'99').localeCompare(b.time||'99')) || b.task.updatedAtMs-a.task.updatedAtMs)
+    }));
+}
+
+export function taskSources(t:AgentTask, messages:TaskMessage[], room:string, group:boolean) {
+  if (t.bodyDeleted) return [];
+  const mine = t.localOnly && t.businessKey.startsWith('local:');
+  const generated = !t.localOnly && (t.businessKey.startsWith('commitment:') || 'ownerApprovalId' in t.source);
+  const manual = !t.localOnly && !generated && t.source.type==='owner_gui';
+  const rows = messages.filter(m=>m.chatId===t.chatId).map(m=>{
+    const me = m.source==='self_unattributed';
+    const author = me ? '我' : m.source==='agent_echo' ? '青雀' : m.senderName || (group ? '群成员' : room);
+    return {id:m.messageId,me,author,at:m.createTimeMs,tag:me && t.source.messageIds.includes(m.messageId) ? '我的原话' : '',
+      text:m.deleted || m.bodyDeleted ? '消息已删除' : m.text || (m.msgType==='image' ? '图片消息' : '暂无文字内容')};
+  });
+  // A client instruction is distinct from later evidence attached by a tool.
+  // Captured peer messages must never be presented as something the owner wrote.
+  if (t.instruction && (manual || generated || (!rows.length && !!t.chatId))) {
+    rows.push({id:'instruction',me:!!(manual || mine),author:manual || mine ? '我' : generated ? '青雀' : '会话记录',
+      tag:manual ? '我的要求' : generated ? '任务说明' : mine ? '我的原话' : '',at:manual || generated ? t.createdAtMs : 0,text:t.instruction});
+  }
+  return rows;
+}

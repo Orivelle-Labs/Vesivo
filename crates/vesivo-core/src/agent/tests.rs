@@ -1758,6 +1758,8 @@ fn persisted_self_update_recovery_requires_unambiguous_matching_proof() {
 mod extraction_tests;
 #[path = "learning_tests.rs"]
 mod learning_tests;
+#[path = "local_tasks_tests.rs"]
+mod local_tasks_tests;
 
 #[path = "focus_tests.rs"]
 mod focus_tests;

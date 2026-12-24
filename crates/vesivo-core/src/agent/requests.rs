@@ -279,6 +279,11 @@ impl Service {
                     }))
                 })?;
             }
+            "tasks.local" => {
+                let receipt = self.change_local_tasks(p)?;
+                self.changed()?;
+                return Ok(receipt);
+            }
             "tasks.create" => {
                 fields(
                     p,
@@ -303,17 +308,20 @@ impl Service {
                     "任务需要明确会话、事项、时间和完成条件。",
                 )?;
                 let key = format!("owner:{}", digest(p));
-                if self
+                if let Some(t) = self
                     .agent_tasks(&account, Some(chat))?
                     .iter()
-                    .any(|t| t["businessKey"] == key)
+                    .find(|t| t["businessKey"] == key)
                 {
-                    return Ok(V::Null);
+                    return Ok(json!({"taskId":t["taskId"],"existing":true}));
                 }
-                self.new_task(&merged(
+                let task = self.new_task(&merged(
                     p.clone(),
                     &json!({"businessKey":key,"source":{"type":"owner_gui","messageIds":[]}}),
                 ))?;
+                self.changed()?;
+                self.agent_kick();
+                return Ok(json!({"taskId":task["taskId"]}));
             }
             "tasks.update" => {
                 fields(
@@ -356,7 +364,11 @@ impl Service {
             "tasks.get" => {
                 fields(p, &["taskId"], &[])?;
                 valid(stable_id(&p["taskId"]), "任务标识无效。")?;
-                return self.current_task(s(&p["taskId"]));
+                let mut task = self.current_task(s(&p["taskId"]))?;
+                if is_work(&task) && !yes(&task["bodyDeleted"]) {
+                    self.present_task_sources(&mut task)?;
+                }
+                return Ok(task);
             }
             "tasks.capture" => {
                 fields(p, &["chatId", "messageId"], &["title"])?;
@@ -602,9 +614,15 @@ impl Service {
         let end = total.min(offset + limit);
         let page = &mut rows[offset.min(end)..end];
         for t in page.iter_mut() {
+            if yes(&t["localOnly"]) && !yes(&t["bodyDeleted"]) {
+                t["localVersion"] = json!(digest(t));
+                if legacy_candidate(t) {
+                    t["legacyCandidate"] = json!(true);
+                }
+            }
             self.count_missing(t, "task")?
         }
-        Ok(json!({"tasks":page,"total":total}))
+        Ok(json!({"tasks":page,"total":total,"workVersion":self.agent.work_version.get()}))
     }
     fn control_task(&mut self, p: &V) -> Result<()> {
         fields(p, &["taskId", "action"], &[])?;
@@ -663,10 +681,7 @@ impl Service {
             t["updatedAtMs"] = json!(self.now());
             self.save_task(&t)?;
             if p["action"] == "complete" && is_work(&t) {
-                let pol = self.policy(s(&t["accountKey"]), s(&t["chatId"]))?;
-                if !pol.is_null() {
-                    self.learning_add(&pol, "outcome", id, self.now(), None)?
-                }
+                self.record_task_outcome(&t)?;
             }
             Ok(())
         })

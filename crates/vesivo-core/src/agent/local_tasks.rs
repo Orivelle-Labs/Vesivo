@@ -1,0 +1,303 @@
+//! Personal to-dos never grant access to a chat or enqueue agent work.
+//! Only the worker can restore prior values. A client supplies an opaque receipt.
+use super::*;
+
+pub(super) fn legacy_candidate(t: &V) -> bool {
+    yes(&t["localOnly"])
+        && !yes(&t["bodyDeleted"])
+        && t["status"] == "waiting_information"
+        && s(&t["businessKey"]).starts_with("local:")
+        && t["source"]["type"] == "owner_gui"
+        && t["topic"].is_string()
+        && t["verb"].is_string()
+        && t["extractionThread"].is_null()
+        && t["extractionGeneration"].is_null()
+        && n(&t["informationVersion"]) == 0
+        && !s(&t["instruction"]).trim().is_empty()
+}
+
+fn reference(p: &V) -> bool {
+    stable_id(&p["taskId"])
+        && s(&p["version"]).len() == 64
+        && s(&p["version"]).bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+// Both the native IPC boundary and the worker validate this exact tagged union.
+pub fn valid_local_task_change(p: &V) -> bool {
+    let exact = |names: &[&str]| fields(p, names, &[]).is_ok();
+    match s(&p["action"]) {
+        "create" | "edit" => {
+            let keys = [
+                "action", "title", "note", "dueAtMs", "dueDay", "taskId", "version",
+            ];
+            (if p["action"] == "create" {
+                exact(&keys[..5])
+            } else {
+                exact(&keys) && reference(p)
+            }) && text(&p["title"], 240)
+                && (p["note"] == "" || text(&p["note"], 4000))
+                && (p["dueAtMs"].is_null() || integer(&p["dueAtMs"], 1, 253_402_300_799_999))
+                && (p["dueDay"].is_null()
+                    || p["dueAtMs"].is_null()
+                        && s(&p["dueDay"]).len() == 10
+                        && NaiveDate::parse_from_str(s(&p["dueDay"]), "%Y-%m-%d").is_ok())
+        }
+        "complete" | "remove" | "reopen" | "pause" | "resume" => {
+            exact(&["action", "taskId", "version"]) && reference(p)
+        }
+        "review" => {
+            let entries = items(&p["entries"]);
+            exact(&["action", "entries"])
+                && (1..=50).contains(&entries.len())
+                && entries.iter().enumerate().all(|(i, e)| {
+                    reference(e)
+                        && !entries[..i].iter().any(|a| a["taskId"] == e["taskId"])
+                        && match s(&e["choice"]) {
+                            "remove" | "keep" => {
+                                fields(e, &["taskId", "version", "choice"], &[]).is_ok()
+                            }
+                            "edit" => {
+                                fields(e, &["taskId", "version", "choice", "title"], &[]).is_ok()
+                                    && text(&e["title"], 240)
+                            }
+                            _ => false,
+                        }
+                })
+        }
+        "undo" => exact(&["action", "changeId"]) && stable_id(&p["changeId"]),
+        _ => false,
+    }
+}
+
+struct Row {
+    id: String,
+    before: Option<V>,
+    after: String,
+}
+
+pub(super) struct Change {
+    id: String,
+    account: String,
+    session: V,
+    expires: i64,
+    rows: Vec<Row>,
+}
+impl Change {
+    pub(super) fn expired(&self, service: &Service) -> bool {
+        service.now() >= self.expires || self.session != service.connection["sessionId"]
+    }
+}
+
+impl Service {
+    // Personal tasks are editable while paused or offline as well.
+    pub(crate) fn expire_local_change(&mut self) {
+        if self
+            .agent
+            .local_change
+            .as_ref()
+            .is_some_and(|change| change.expired(self))
+        {
+            self.agent.local_change = None;
+        }
+    }
+
+    pub(super) fn bump_work_version(&self) {
+        self.agent
+            .work_version
+            .set(self.agent.work_version.get().wrapping_add(1));
+    }
+
+    pub(super) fn present_task_sources(&self, t: &mut V) -> Result<()> {
+        // IDs come exclusively from the stored task, including context selected
+        // during extraction. Never substitute nearby unrelated conversation.
+        let ids: Vec<_> = items(&t["source"]["messageIds"])
+            .iter()
+            .chain(items(&t["contextMessageIds"]))
+            .filter(|id| stable_id(id))
+            .take(74)
+            .collect();
+        if !ids.is_empty() && chat_id(&t["chatId"]) {
+            let page = self.message_views(s(&t["chatId"]), Some(&json!(ids)), 0, ids.len())?;
+            t["sourceMessages"] = json!(
+                items(&page["messages"])
+                    .iter()
+                    .rev()
+                    .map(|m| selected(
+                        m,
+                        &[
+                            "messageId",
+                            "chatId",
+                            "source",
+                            "createTimeMs",
+                            "senderName",
+                            "text",
+                            "msgType",
+                            "deleted",
+                            "bodyDeleted"
+                        ]
+                    ))
+                    .collect::<Vec<_>>()
+            );
+        }
+        Ok(())
+    }
+
+    pub(super) fn record_task_outcome(&self, t: &V) -> Result<()> {
+        if chat_id(&t["chatId"]) {
+            let pol = self.policy(s(&t["accountKey"]), s(&t["chatId"]))?;
+            if !pol.is_null() {
+                // Reopening already excludes this task from learning. Only a new
+                // explicit completion may replace its pending sample and scope.
+                if yes(&t["localOnly"]) {
+                    self.clear_pending_outcome(s(&t["taskId"]), s(&t["accountKey"]))?;
+                }
+                self.learning_add(&pol, "outcome", s(&t["taskId"]), self.now(), None)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn clear_pending_outcome(&self, id: &str, account: &str) -> Result<()> {
+        self.db.execute("DELETE FROM agent_samples WHERE account_key=? AND source='outcome' AND ref=? AND status='ready'", params![account,id])?;
+        Ok(())
+    }
+
+    pub(super) fn change_local_tasks(&mut self, p: &V) -> Result<V> {
+        valid(valid_local_task_change(p), "请核对待办内容和处理方式。")?;
+        let account = self.local_owner()?;
+        if p["action"] == "undo" {
+            self.undo_local_change(&account, &p["changeId"])?;
+            self.agent.local_change = None;
+            return Ok(V::Null);
+        }
+        let mut rows = Vec::new();
+        let mut focus = V::Null;
+        self.agent_tx(|| {
+            let entries = if p["action"] == "review" { items(&p["entries"]) } else { std::slice::from_ref(p) };
+            for e in entries {
+                let (before, t) = if p["action"] == "create" {
+                    // The intermediate queued row is never visible outside the savepoint.
+                    let t = self.new_task(&json!({
+                        "chatId":"","businessKey":format!("personal:{}",self.id()),"title":p["title"],
+                        "instruction":"","completionCriteria":"本人确认完成","source":{"type":"owner_gui","messageIds":[]}
+                    }))?;
+                    let mut t = merged(t, &json!({"localOnly":true,"owner":"我","status":"waiting_information","reason":"待跟进"}));
+                    extend(&mut t, selected(p, &["note","dueAtMs","dueDay"]));
+                    (None, t)
+                } else {
+                    let before = self.agent_task(s(&e["taskId"]))?;
+                    check(before["accountKey"] == account && is_work(&before)
+                        && yes(&before["localOnly"]) && !yes(&before["bodyDeleted"])
+                        && e["version"] == digest(&before)
+                        && (p["action"] == "review") == legacy_candidate(&before),
+                        "conflict", "这条待办已变化，请重新核对。")?;
+                    let mut t = before.clone();
+                    self.apply_local_change(&mut t, p, e)?;
+                    inc(&mut t, "informationVersion", 1);
+                    t["updatedAtMs"] = json!(self.now());
+                    (Some(before), t)
+                };
+                self.save_task(&t)?;
+                if t["status"] == "completed" {
+                    self.record_task_outcome(&t)?;
+                }
+                if t["status"] != "cancelled" && focus.is_null() {
+                    focus = t["taskId"].clone();
+                }
+                rows.push(Row { id:s(&t["taskId"]).to_owned(), before, after:digest(&t) });
+            }
+            Ok(())
+        })?;
+        let id = self.id();
+        let receipt = json!({"changeId":id,"taskId":focus});
+        self.agent.local_change = Some(Change {
+            id,
+            account,
+            session: self.connection["sessionId"].clone(),
+            expires: self.now() + 30_000,
+            rows,
+        });
+        Ok(receipt)
+    }
+
+    fn apply_local_change(&self, t: &mut V, p: &V, e: &V) -> Result<()> {
+        let action = s(&p["action"]);
+        let allowed = match action {
+            "reopen" => t["status"] == "completed",
+            "resume" => t["status"] == "paused",
+            "pause" => t["status"] == "waiting_information",
+            _ => one_of(&t["status"], &["waiting_information", "paused"]),
+        };
+        check(allowed, "conflict", "待办状态已变化。")?;
+        match action {
+            "edit" => {
+                extend(t, selected(p, &["title", "note", "dueAtMs", "dueDay"]));
+                // Owner edits must survive subsequent model observations.
+                remove(t, &["extractionGeneration"]);
+            }
+            "complete" => {
+                let summary = "本人已确认业务完成。";
+                extend(
+                    t,
+                    json!({"status":"completed","reason":summary,"pauseSource":"owner",
+                    "result":{"summary":summary,"evidence":{"confirmedBy":"owner_gui","confirmedAtMs":self.now()}}}),
+                );
+            }
+            "pause" => extend(
+                t,
+                json!({"status":"paused","reason":"本人已暂停任务。","pauseSource":"owner"}),
+            ),
+            "resume" | "reopen" => {
+                if action == "reopen" {
+                    t["result"] = V::Null;
+                }
+                extend(t, json!({"status":"waiting_information","reason":"待跟进"}));
+                remove(t, &["pauseSource"]);
+            }
+            "review" if e["choice"] != "remove" => {
+                t["title"] = if e["choice"] == "keep" {
+                    let original = s(&t["instruction"]).trim();
+                    valid(text(&json!(original), 240), "原话较长，请改为简短标题。")?;
+                    json!(original)
+                } else {
+                    e["title"].clone()
+                };
+            }
+            "remove" | "review" => extend(
+                t,
+                json!({"status":"cancelled","reason":"本人已移出待办。","pauseSource":"owner"}),
+            ),
+            _ => return fail("validation", "待办操作无效。"),
+        }
+        Ok(())
+    }
+
+    fn undo_local_change(&self, account: &str, id: &V) -> Result<()> {
+        let Some(change) = self
+            .agent
+            .local_change
+            .as_ref()
+            .filter(|c| c.account == account && c.id == *id && !c.expired(self))
+        else {
+            return fail("conflict", "此次撤销已失效。");
+        };
+        self.agent_tx(|| {
+            for row in &change.rows {
+                let current = self.agent_task(&row.id)?;
+                check(current["accountKey"] == account && digest(&current) == row.after,
+                    "conflict","待办已变化，无法撤销。")?;
+                if let Some(before) = &row.before {
+                    if current["status"] == "completed" {
+                        self.clear_pending_outcome(&row.id, account)?;
+                    }
+                    self.save_task(before)?;
+                } else {
+                    // Only undo an unmodified, just-created personal row.
+                    self.db.execute("DELETE FROM agent_tasks WHERE account_key=? AND task_id=? AND business_key GLOB 'personal:*'", params![account,row.id])?;
+                    self.bump_work_version();
+                }
+            }
+            Ok(())
+        })
+    }
+}

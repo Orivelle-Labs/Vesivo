@@ -5,7 +5,9 @@ import { memoryListVersion } from '../memory';
 /** Local-only pages. Neither a delayed account response nor deleted bodies can repopulate a page. */
 export function useLocalPage<T>(method: 'tasks.work' | 'tasks.list' | 'memory.list', key: 'tasks' | 'memories', count: 'workCount' | 'taskCount' | 'memoryCount' | 'proposalCount', limit = 25, section?: 'proposals') {
   const client = useClientStore();
-  const version = () => method === 'memory.list' ? memoryListVersion(client.snapshot, section) : undefined;
+  const work = method === 'tasks.work';
+  const version = () => work ? client.snapshot?.agent.workVersion
+    : method === 'memory.list' ? memoryListVersion(client.snapshot, section) : undefined;
   const items = shallowRef<T[]>([]), offset = ref(0), total = ref(0), loaded = ref(false), loading = ref(false);
   let generation = 0, stopped = false;
   let reload: Promise<void> | undefined;
@@ -15,9 +17,13 @@ export function useLocalPage<T>(method: 'tasks.work' | 'tasks.list' | 'memory.li
     if (nextOffset !== offset.value) { items.value = []; loaded.value = false; }
     offset.value = nextOffset; loading.value = true;
     try {
-      // Memory is grouped and searched across pages. Only publish a complete
+      // Memory and work are grouped across pages. Only publish a complete
       // set for the current list version, so a later category cannot lose its badge.
       const combined: T[] = [];
+      if (work && client.snapshot.data.workCount===0) {
+        items.value=[]; total.value=0; loaded.value=true;
+        return;
+      }
       if (method==='memory.list') {
         // The snapshot already includes the newest confirmed records in
         // memory.list order. Only fetch any missing tail and pending items.
@@ -33,12 +39,12 @@ export function useLocalPage<T>(method: 'tasks.work' | 'tasks.list' | 'memory.li
         if (stopped || current !== generation || alias !== client.snapshot?.connection.accountAlias) return;
         const page = result as Record<string,unknown> | undefined;
         if (!page || !Array.isArray(page[key]) || typeof page.total !== 'number'
-          || (expectedVersion && (version() !== expectedVersion || page.version !== expectedVersion))) {
+          || (expectedVersion != null && (version() !== expectedVersion || (work ? page.workVersion : page.version) !== expectedVersion))) {
           loaded.value=false;
           return;
         }
         combined.push(...page[key] as T[]);
-        if (method!=='memory.list' || combined.length>=page.total) {
+        if ((!work && method!=='memory.list') || combined.length>=page.total) {
           items.value=combined; total.value=page.total; loaded.value=true;
           return;
         }
@@ -55,7 +61,7 @@ export function useLocalPage<T>(method: 'tasks.work' | 'tasks.list' | 'memory.li
       const deleted = (bodies != null && oldBodies != null && bodies < oldBodies) || (size != null && oldSize != null && size < oldSize);
       if (login !== oldLogin || deleted) {
         generation++; loading.value = false; items.value = []; offset.value = 0; total.value = size ?? 0; loaded.value = false;
-      } else if (stamp && stamp === oldStamp && size === oldSize && (loading.value || loaded.value)) {
+      } else if (stamp != null && stamp === oldStamp && size === oldSize && (loading.value || loaded.value)) {
         return;
       }
       if (client.snapshot?.connection.accountAlias) reload = load();

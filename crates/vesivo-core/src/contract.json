@@ -215,6 +215,17 @@
       "offset",
       "limit"
     ],
+    "tasks.local": [
+      "action",
+      "taskId",
+      "version",
+      "title",
+      "note",
+      "dueAtMs",
+      "dueDay",
+      "entries",
+      "changeId"
+    ],
     "tasks.create": [
       "chatId",
       "title",
