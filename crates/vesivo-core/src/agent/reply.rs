@@ -48,8 +48,12 @@ pub(super) fn excerpt(t: &str, len: usize) -> String {
         tail.into_iter().rev().collect::<String>()
     )
 }
-fn due_day(body: &str, at: i64) -> Option<String> {
-    let label = pattern!("今天|明天|后天|(?:下|这|本)?(?:周|星期)[日天一二三四五六]")
+pub(super) fn due_day(word: &str, at: i64) -> Option<String> {
+    if let Ok(day) = NaiveDate::parse_from_str(word, "%Y-%m-%d") {
+        return Some(day.to_string());
+    }
+    let body = word;
+    let label = pattern!("^(?:今天|明天|后天|(?:下|这|本)?(?:周|星期)[日天一二三四五六])$")
         .find(body)?
         .as_str();
     let day = DateTime::from_timestamp_millis(at)?
@@ -76,90 +80,6 @@ fn due_day(body: &str, at: i64) -> Option<String> {
     };
     Some(day.checked_add_signed(TimeDelta::days(offset))?.to_string())
 }
-pub(super) fn commitment(body: &str, at: i64) -> V {
-    if body.is_empty()||width(body)>260||pattern!("[?？“”「」<>]|不(会|能|要|用|确定|行|做|了)|没法|无法|如果|可能|争取|可以吗|要不|已经|再说|看情况|建议|希望|能否|假如|取消|暂缓|尽量|^(?:转发|引用)").is_match(body){return V::Null}
-    let adjusted = pattern!("^(.{2,18}?)我(来|会|负责|将)([一-鿿]{2,4})[。！]?$").replace(
-        body,
-        |c: &regex::Captures<'_>| {
-            if pattern!("[，,。；;！!]").is_match(&c[1]) {
-                c[0].to_owned()
-            } else {
-                format!("我{}{}{}", &c[2], &c[3], &c[1])
-            }
-        },
-    );
-    let owner = pattern!("^(?:我(?:来|会|负责|这边|将|打算)?|由我|交给我|我们定了|说定了我)");
-    let action = pattern!(
-        "整理|更新|发给|发你|提交|交付|验收|确认|跟进|修复|提供|发出|回复|反馈|处理|完成|核对|复核|同步|安排|给你|给大家|补齐|输出|对接|排查|推进|落实|发送|发一下|发"
-    );
-    let Some(line) = adjusted
-        .split(['，', ',', '。', '；', ';', '！', '!', '\n'])
-        .map(str::trim)
-        .find(|t| owner.is_match(t) && action.is_match(t))
-    else {
-        return V::Null;
-    };
-    if pattern!("了$|过了|完成了|发过|昨天|想让|需要你|请你|等你|你来|他来|她来|看看|确认下再说")
-        .is_match(line)
-    {
-        return V::Null;
-    }
-    let verb = action.find(line).map(|m| m.as_str()).unwrap_or_default();
-    let date = pattern!("今天|明天|后天|(?:下|这|本)?(?:周|星期)[日天一二三四五六]");
-    let no_date = date.replace(line, "");
-    let object = owner.replace(&no_date, "");
-    let topic = pattern!("^(?:上午|下午|晚上|早上|前|之前|内|先|会|再|来|把|将|负责)+")
-        .replace(&object, "")
-        .replacen(verb, "", 1);
-    let topic = pattern!("(?:一下|下|给大家|给你|给你们|给他|给她|给我|一份|给|吧|的)$")
-        .replace(&topic, "");
-    let topic = topic.trim();
-    if topic.is_empty()
-        && (!date.is_match(body) && !pattern!("我来|负责|由我").is_match(line)
-            || matches!(verb, "发" | "给你" | "确认" | "处理" | "核对"))
-    {
-        return V::Null;
-    }
-    let title = if topic.is_empty() {
-        line.to_owned()
-    } else {
-        format!(
-            "{}{topic}",
-            if matches!(verb, "发你" | "给你" | "给大家" | "发给") {
-                "发送"
-            } else {
-                verb
-            }
-        )
-    };
-    json!({"title":head(&title,58),"topic":head(topic,48),"verb":verb,"dueDay":due_day(line,at)})
-}
-pub(super) fn match_work<'a>(work: &[&'a V], m: &V, plan: &V) -> Option<&'a V> {
-    let exact: Vec<_> = work
-        .iter()
-        .copied()
-        .filter(|t| !m["parentId"].is_null() && has(&t["source"]["messageIds"], &m["parentId"]))
-        .collect();
-    if exact.len() == 1 {
-        return Some(exact[0]);
-    }
-    let related: Vec<_> = work
-        .iter()
-        .copied()
-        .filter(|t| {
-            width(s(&t["topic"])) >= 2
-                && s(&m["text"]).contains(s(&t["topic"]))
-                && (plan.is_null() || plan["topic"] == t["topic"] && plan["verb"] == t["verb"])
-        })
-        .collect();
-    if related.len() == 1 {
-        return Some(related[0]);
-    }
-    work.iter()
-        .copied()
-        .find(|t| !plan.is_null() && t["title"] == plan["title"])
-}
-
 pub(super) fn reply_choice(m: &V) -> Result<V> {
     let controls = pattern!(r#"[{,]\s*"(?:skip|decision|suggestions)"\s*:"#);
     let err = || Error::new("protocol", "模型未明确是否需要回复，请核对。");
@@ -643,20 +563,7 @@ mod tests {
         );
     }
     #[test]
-    fn conservative_commitments() {
-        for text in [
-            "明天请你整理",
-            "我可能明天整理下文档",
-            "我昨天完成了",
-            "转发：我负责提交",
-            "我不负责提交？",
-        ] {
-            assert!(commitment(text, 0).is_null())
-        }
-        let plan = commitment("我明天整理日报", 0);
-        assert_eq!(plan["title"], "整理日报");
-        assert_eq!(plan["topic"], "日报");
-        assert_eq!(commitment("月报我来整理", 0)["title"], "整理月报");
+    fn excerpts_keep_unicode_boundaries() {
         assert_eq!(excerpt("A😀BCDEFG😀Z", 7), "A😀…😀Z");
     }
 }

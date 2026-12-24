@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { savedModelName } from '../model-state';
 import ChoiceMenu from '../components/ChoiceMenu.vue';
-import { computed, reactive, watch } from 'vue';
+import { computed, reactive, ref, watch } from 'vue';
 import type { ReplySettings } from '../../shared/agent';
 import { useClientStore } from '../stores/client';
 import Modal from './Modal.vue';
@@ -13,6 +13,16 @@ const askOnBroadcast = computed(() => settings.scope!=='direct' && settings.deli
 const grant = client.globalRead;
 const model = client.snapshot?.model;
 const bind = mode === 'drafts';
+const extraction = client.snapshot?.agent.taskExtraction;
+const wasExtracting = !!extraction && extraction.modelFingerprint === model?.fingerprint && extraction.grantId === grant?.grantId;
+const extractTasks = ref(wasExtracting);
+const canExtract = computed(() => {
+  const policy = client.snapshot?.agent.defaultPolicy;
+  return !!(model && client.modelReady && grant?.automatic && grant.decision === 'allowed' &&
+    policy?.enabled && policy.draftOnly && policy.modelConsent && policy.readGrantId === grant.grantId &&
+    policy.modelFingerprint === model.fingerprint && client.globalRead?.grantId === grant.grantId &&
+    client.snapshot?.model?.fingerprint === model.fingerprint);
+});
 const legacy = grant && !grant.automatic;
 const action = computed(() => bind ? grant ? '开启自主代理' : '开启收信和起草' : '开启收信');
 const description = computed(() => {
@@ -25,12 +35,19 @@ const description = computed(() => {
 client.error = null;
 function close() { client.conversationPanel = null; }
 watch([() => client.globalRead?.grantId, () => client.snapshot?.model?.fingerprint], () => {
-  if (mode !== 'agent') close();
+  close();
 });
 async function save() {
   if (client.busy || !client.feishuReady) return;
-  const result = await client.call('agent.replies', { ...settings });
-  if (result) { close(); client.notify('回复设置已保存。'); }
+  const changed = extractTasks.value !== wasExtracting;
+  if (changed && extractTasks.value && (!canExtract.value || !grant || !model)) return;
+  const result = await client.call('agent.replies', {
+    ...settings,
+    ...(changed ? {taskExtraction: extractTasks.value && grant && model
+      ? {grantId: grant.grantId, modelFingerprint: model.fingerprint, confirm: true as const}
+      : false as const} : {}),
+  });
+  if (result) { close(); client.notify('自主代理设置已保存。'); }
 }
 async function start() {
   if (legacy || client.busy || !client.feishuReady || (bind && (!model || !client.canRunAgent))) return;
@@ -55,6 +72,13 @@ async function start() {
       <p v-if="askOnBroadcast" class="vs-field-help">群里直接 @你时自动回复。@所有人的消息会留在「待处理」，由你决定是否交给青雀。</p>
       <p v-else-if="settings.scope!=='direct'" class="vs-field-help">群内 @我 包括 @所有人。仅提到昵称不会触发回复。</p>
       <p v-if="settings.delivery==='auto' && !askOnBroadcast" class="vs-field-help">自动回复范围内的新消息，包括图片。已有草稿仍需确认。</p>
+      <label class="vs-consent vs-gap-top">
+        <input v-model="extractTasks" type="checkbox" :disabled="!canExtract && !wasExtracting">
+        <span>从我的发言中识别待办</span>
+      </label>
+      <p v-if="canExtract || wasExtracting" class="vs-field-help">在持续收信的会话中，青雀会将你的新发言、同一会话的相关消息和待办标题交给「{{ savedModelName(model, model?.models?.task) }}」判断。只创建本机待办，接管后仍可识别。</p>
+      <p v-else class="vs-field-help">开启持续收信并授权自主代理后可用。</p>
+      <p v-if="extractTasks && client.snapshot?.agent.taskExtraction?.warning" class="vs-inline-notice" role="status">{{ client.snapshot.agent.taskExtraction.warning }}</p>
       <p v-if="client.error" class="vs-inline-notice" role="alert">{{ client.error }}</p>
       <div class="vs-form-actions">
         <button class="vs-button" type="button" @click="close">取消</button>

@@ -179,10 +179,17 @@ export function conversationQueue(tasks: ConversationTask[], pending: AgentAppro
   const byId = new Map(tasks.map(t => [t.taskId, t]));
   const byChatPolicy = new Map(policies.filter(p => !p.revoked).map(p => [p.chatId,p]));
   const taken = new Set(chats.filter(c => c.takenOver).map(c => c.chatId));
-  const reviewing = new Set(pending.map(a => a.taskId));
+  const reviewing = new Set<string>();
   for (const approval of pending) {
     const task = byId.get(approval.taskId);
-    if (task?.bodyDeleted) continue;
+    // Approval and task pages can refresh in different frames. A retired
+    // turn must not regain an editable draft from an older approval page.
+    if (approval.status !== 'pending' || task?.bodyDeleted
+        || task && (['cancelled','completed','unknown'].includes(task.status)
+          || task.chatId !== approval.chatId
+          || approval.informationVersion != null && task.informationVersion != null
+            && approval.informationVersion !== task.informationVersion)) continue;
+    reviewing.add(approval.taskId);
     const reply = approval.toolName === 'messages_reply';
     (reply ? replies : decisions).push({
       key: [approval.approvalId, approval.digest, approval.policyVersion].join('/'),

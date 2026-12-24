@@ -281,6 +281,9 @@ fn speaking_in_a_watched_group_retires_the_draft_but_keeps_the_analysis_batch() 
         )["ok"],
         false
     );
+    let retired = v.agent_task(s(&a["taskId"])).unwrap();
+    assert_eq!(retired["status"], "cancelled");
+    assert!(retired["ownerReview"].is_null());
     denied(&mut v, &item, "draft");
     h.feed(&mut v, incoming(GROUP, "om_later", "INC-426 仍在复核"));
     assert_eq!(stats(&v)["rules"][0]["pending"], 1);

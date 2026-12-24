@@ -286,3 +286,19 @@ test('image read progress stays visible in pending until the one draft arrives',
   assert.equal(review.replies.length, 1);
   assert.equal(review.conversations[0].summary, '[图片]');
 });
+
+test('owner speech retires drafts and decisions even with a lagging approval page', () => {
+  const reason = '你已发言，已取消本轮回复';
+  const older = ['draft','choice','focus'].map(id=>job(id,'cancelled',{
+    reason, businessKey:id==='focus'?'focus-reply:focus':'inbox:'+id, ownerReview:'owner_speaking',
+  }));
+  const follow = job('next','waiting_owner',{question:'哪个时间合适？'});
+  const receipt = job('receipt','unknown');
+  const pending = [approval('draft'),approval('focus'),approval('receipt'),{...approval('next'),informationVersion:1}];
+  const queue = conversationQueue([...older,follow,receipt],pending);
+  assert.equal(queue.replies.length,0);
+  assert.deepEqual(queue.decisions.map(row=>row.task.taskId),['next','receipt']);
+  assert.equal(queue.decisions[0].summary,'哪个时间合适？');
+  assert.deepEqual(queue.done[0].records.map(t=>t.reason),[reason,reason,reason]);
+  assert.equal(conversationQueue(older,pending.slice(0,2)).count,0);
+});

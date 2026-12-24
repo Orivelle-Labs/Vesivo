@@ -812,6 +812,58 @@ impl Service {
             .query_map(params![info["samples"].to_string(),a,c,s(&p["readGrantId"]),n(&cfg["since"])],row)?.collect::<rusqlite::Result<Vec<_>>>()?;
         Ok(V::Array(self.sample_items(c, &cfg, &rows)?))
     }
+    // An unconfirmed send can arrive through polling before the platform
+    // receipt is bound. Use the same attribution boundary for learning,
+    // owner handoff and task extraction. An exact receipt wins over text.
+    pub(crate) fn possible_reply_echoes<'a>(
+        &self,
+        account: &str,
+        chat: &str,
+        messages: impl Iterator<Item = &'a V>,
+    ) -> Result<HashSet<String>> {
+        let manual: Vec<_> = messages
+            .filter(|m| m["source"] == "self_unattributed")
+            .collect();
+        if manual.is_empty() {
+            return Ok(HashSet::new());
+        }
+        let refs: Vec<_> = manual.iter().map(|m| &m["messageId"]).collect();
+        let sends = self
+            .db
+            .prepare(
+                "SELECT created_ms,json_extract(arguments_json,'$.text'),
+             coalesce(json_extract(result_json,'$.data.platformMessageId'),
+                      json_extract(result_json,'$.evidence.platformMessageId'),
+                      json_extract(result_json,'$.platformMessageId')) AS messageId
+             FROM agent_operations WHERE account_key=? AND chat_id=? AND tool_name='messages_reply'
+             AND (status IN ('executing','unknown','accepted')
+             OR (status='verified' AND messageId IN (SELECT value FROM json_each(?))))",
+            )?
+            .query_map(params![account, chat, json!(refs).to_string()], |r| {
+                Ok((
+                    r.get::<_, i64>(0)?,
+                    r.get::<_, Option<String>>(1)?,
+                    r.get::<_, Option<String>>(2)?,
+                ))
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        let mut echoes = HashSet::new();
+        for m in manual {
+            let id = s(&m["messageId"]);
+            if sends.iter().any(|(at, text, receipt)| match receipt {
+                Some(mid) if !mid.is_empty() => mid == id,
+                _ => {
+                    *at <= m["firstSeenMs"].as_i64().unwrap_or(n(&m["createTimeMs"]))
+                        && text
+                            .as_ref()
+                            .is_none_or(|t| t.is_empty() || body(&json!(t)) == body(&m["text"]))
+                }
+            }) {
+                echoes.insert(id.to_owned());
+            }
+        }
+        Ok(echoes)
+    }
     fn sample_items(&self, c: &str, cfg: &V, rows: &[V]) -> Result<Vec<V>> {
         let a = self.active_key()?;
         let since = n(&cfg["since"]);
@@ -823,16 +875,14 @@ impl Service {
             .filter(|r| !r.is_null())
             .collect();
         let mut known = HashMap::new();
-        let mut sends = vec![];
         if !refs.is_empty() {
             for m in self.list_messages(c, Some(&json!(refs)))? {
                 if m["chatId"] == c && usable(&m, since) {
                     known.insert(s(&m["messageId"]).to_owned(), m);
                 }
             }
-            sends=self.db.prepare("SELECT created_ms,json_extract(arguments_json,'$.text'),coalesce(json_extract(result_json,'$.data.platformMessageId'),json_extract(result_json,'$.evidence.platformMessageId'),json_extract(result_json,'$.platformMessageId')) AS messageId FROM agent_operations WHERE account_key=? AND chat_id=? AND tool_name='messages_reply' AND (status IN ('executing','unknown','accepted') OR (status='verified' AND messageId IN (SELECT value FROM json_each(?))))")?
-                .query_map(params![a,c,json!(refs).to_string()],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,Option<String>>(1)?,r.get::<_,Option<String>>(2)?)))?.collect::<rusqlite::Result<Vec<_>>>()?;
         }
+        let echoes = self.possible_reply_echoes(&a, c, known.values())?;
         let approvals: Vec<_> = self
             .approvals(&a)?
             .into_iter()
@@ -850,16 +900,7 @@ impl Service {
                         continue;
                     };
                     let actual = body(&m["text"]);
-                    if actual.is_empty()
-                        || sends.iter().any(|(at, t, id)| match id {
-                            Some(id) if !id.is_empty() => id == reference,
-                            _ => {
-                                *at <= m["firstSeenMs"].as_i64().unwrap_or(n(&m["createTimeMs"]))
-                                    && t.as_ref()
-                                        .is_none_or(|b| b.is_empty() || body(&json!(b)) == actual)
-                            }
-                        })
-                    {
+                    if actual.is_empty() || echoes.contains(reference) {
                         continue;
                     }
                     let mut sample = json!({"actual":clip(actual,400)});

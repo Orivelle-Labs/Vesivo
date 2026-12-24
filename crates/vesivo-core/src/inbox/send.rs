@@ -201,6 +201,26 @@ fn tool_receipt(op: &V, verified: bool, accepted: bool, kind: &str) -> V {
 }
 
 impl Service {
+    // The sent operation preserves the original one-shot delegation even
+    // when verification succeeds later and the UI approval has expired.
+    pub(crate) fn verified_owner_reply(&self, op: &V, mid: &V) -> Result<bool> {
+        let Some(sent) = self.current_store()?.operation(s(&op["operationId"]))? else {
+            return Ok(false);
+        };
+        let grant = &sent["authorization"];
+        Ok(sent["status"] == "verified"
+            && sent["platformMessageId"] == *mid
+            && sent["chatId"] == op["chatId"]
+            && sent["text"] == op["arguments"]["text"]
+            && sent["parentMessageId"] == op["arguments"]["parentMessageId"]
+            && grant["delegationType"] == "owner_exception"
+            && grant["accountKey"] == op["accountKey"]
+            && grant["chatId"] == op["chatId"]
+            && grant["policyId"] == op["policyId"]
+            && grant["policyVersion"] == op["policyVersion"]
+            && grant["parametersSha256"] == op["digest"])
+    }
+
     pub(crate) fn message_tool(&mut self, name: &str, args: &V, ctx: &V) -> Result<V> {
         if name == "messages_reconcile" {
             self.check_tool(ctx, None, &["im:message"])?;
