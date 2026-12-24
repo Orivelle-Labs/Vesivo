@@ -5,7 +5,7 @@ export type Appearance = 'system'|'light'|'dark';
 export type CloseBehavior = 'keep_running'|'quit';
 export interface Preferences {appearance:Appearance;defaultMarker:boolean;automaticUpdates?:boolean;closeBehavior?:CloseBehavior}
 export interface Chat {muted?:boolean;lastMessageAtMs?:number;activity?:{id:string;kind:'discovered'|'message';atMs:number;unreadCount?:number;preview?:string;messageId?:string;mentionedMe?:boolean;mentionsAll?:boolean;senderName?:string};readMode?:'inherit'|'custom'|'off';chatId:string;chatType:'p2p'|'group';chatMode:string;name:string;selectable:boolean;unsupportedReason?:string;selected:boolean;paused:boolean;takenOver?:boolean;marker:boolean;actions:Record<string,boolean>;permissionRevision:number;decision:'allowed'|'denied'|'revoked'|'expired';expiresAtMs:number|null}
-export interface Connection {dpopFailure?:'saved'|'issuance'|'readback'|'unknown';canRecheckDpop?:true;assetState:'verified'|'blocked';configState:string;oauthState:string;identityState:string;sessionId:string|null;attemptId:string|null;displayName:string|null;accountAlias:string|null;scopeGranted:string[];scopeMissing:string[];refresh:{issued:boolean;expiresAt:string|null;status:string;accessExpiresAt?:string|null;tokenType?:string|null;dpopKeyStatus?:string|null;dpopKeyProvider?:string|null;dpopKeySecurityLevel?:string|null};readReady:boolean;sendAvailable:boolean;reason:string|null;canOpenBrowser:boolean;sharedStorageAccepted:boolean;profile:'vesivo-owned-v1'|'reconnect-required';independentStorageAccepted:boolean}
+export interface Connection {diagnosticId?:string;dpopFailure?:'saved'|'issuance'|'readback'|'unknown';canRecheckDpop?:true;assetState:'verified'|'blocked';configState:string;oauthState:string;identityState:string;sessionId:string|null;attemptId:string|null;displayName:string|null;accountAlias:string|null;scopeGranted:string[];scopeMissing:string[];refresh:{issued:boolean;expiresAt:string|null;status:string;accessExpiresAt?:string|null;tokenType?:string|null;dpopKeyStatus?:string|null;dpopKeyProvider?:string|null;dpopKeySecurityLevel?:string|null};readReady:boolean;sendAvailable:boolean;reason:string|null;canOpenBrowser:boolean;sharedStorageAccepted:boolean;profile:'vesivo-owned-v1'|'reconnect-required';independentStorageAccepted:boolean}
 export interface ReadGrant {collectionPaused?:boolean;automatic?:boolean;scope?:'global'|'chat';grantId:string;revision:number;accountAlias:string;chatIds:string[];earliestReadSec:number;approvedAtMs:number;expiresAtMs:number|null;maxWindowsPerChat:number|null;maxMessagesPerWindow:number;maxRequestsPerWindow:number;minIntervalMs:number;decision:string;usage:{chatId:string;windowsUsed:number;requestsUsed:number;lastStartedAtMs:number|null}[]}
 export type ModelRoutes = Partial<Record<'reply'|'task'|'review'|'learning',string>>;
 interface ModelBase {displayNames?:Record<string,string>;models?:ModelRoutes;model:string;fingerprint:string;ready:boolean;hardOutputTokenLimit:boolean;requiresReportedUsage:boolean}
@@ -35,6 +35,24 @@ export type LocalTaskChange =
   | ({action:'complete'|'remove'|'reopen'|'pause'|'resume'} & TaskReference)
   | {action:'review'; entries:ReviewDecision[]}
   | {action:'undo'; changeId:string};
+export type DiagnosticSettings = { enabled:boolean; days:1|3|7 };
+export type DiagnosticRecord = {
+  id:string; number:string; module:'飞书连接'|'记忆'|'学习'|'任务'; task:string; title:string;
+  lead:string; text:string; result:string; warn:boolean; temporary?:true;
+  code:string; date:string; at:string; zone:string; cost:string;
+  fields:[string,string][]; trail:[string,string,string,'ok'|'warn'|'off'][]; summary:string;
+};
+export type DiagnosticView = {records:DiagnosticRecord[]} & (
+  {settings:DiagnosticSettings; version:string; unavailable?:false} |
+  {settings?:never; version?:never; unavailable:true}
+);
+// Scoped to the local diagnostic history, independent of business revisions.
+export interface DiagnosticMethods {
+  'diagnostics.list': Record<string,never>;
+  'diagnostics.configure': DiagnosticSettings & { version:string };
+  'diagnostics.clear': { version:string; confirm:true };
+  'diagnostics.export': { id:string; confirm:true };
+}
 export interface MethodMap {
   'update.check': Record<string,never>;
   'update.download': {version:string; confirm:true};
@@ -47,7 +65,6 @@ export interface MethodMap {
   'connection.archivePreparation': {attemptId:string;confirm:true};
   'connection.authorizeTools': {capabilities:('documents'|'wiki_nodes'|'reply'|'calendar_read'|'calendar_create'|'calendar_invite')[];confirm:true};
   'connection.openBrowser': Record<string,never>;
-  /** Read the current Feishu attempt's native in-memory rejection classifications; no SDK or network call. */
   'connection.complete': Record<string,never>;
   'connection.confirmIdentity': Record<string,never>;
   'connection.cancel': Record<string,never>;

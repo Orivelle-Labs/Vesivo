@@ -218,8 +218,11 @@ impl Service {
             self.save_task(&job)?;
             Ok(job)
         })?;
+        let mut trace = Trace::new(Operation::Extract, Stage::Scope, self.now());
+        let mut outcome = Code::ScopeChanged;
         let result = (|| -> Result<()> {
             let p = self.agent_base(&job, Some(&batch["policy"]), false)?;
+            trace.step(Stage::Model, self.now());
             let answer = self.infer(&job, &p, &messages, None)?;
             self.agent_base(&job, Some(&p), false)?;
             let Some(current) = self.extraction_input(batch)? else {
@@ -228,9 +231,25 @@ impl Service {
             if *input != current {
                 return Ok(());
             }
-            let tasks = input.decode(&answer)?;
-            self.agent_tx(|| self.save_extracted(batch, input, &tasks))
+            trace.step(Stage::Validate, self.now());
+            let tasks = input
+                .decode(&answer)
+                .inspect_err(|_| outcome = Code::InvalidTasks)?;
+            trace.step(Stage::Commit, self.now());
+            let saved = self.agent_tx(|| self.save_extracted(batch, input, &tasks))?;
+            outcome = if saved { Code::Ok } else { Code::NoChange };
+            Ok(())
         })();
+        if let Err(e) = &result
+            && outcome != Code::InvalidTasks
+        {
+            outcome = if self.cancelled() {
+                Code::Cancelled
+            } else {
+                Code::error(&e.kind)
+            };
+        }
+        self.diagnostic_end(trace, outcome);
         self.db.execute(
             "DELETE FROM agent_tasks WHERE task_id=? AND business_key=?",
             params![s(&job["taskId"]), s(&job["businessKey"])],
@@ -517,7 +536,8 @@ impl Service {
         }))
     }
 
-    fn save_extracted(&self, batch: &V, input: &Input, plans: &[Plan]) -> Result<()> {
+    fn save_extracted(&self, batch: &V, input: &Input, plans: &[Plan]) -> Result<bool> {
+        let mut saved = false;
         let account = s(&batch["policy"]["accountKey"]);
         let chat = s(&batch["policy"]["chatId"]);
         let mut all = self.agent_tasks(account, Some(chat))?;
@@ -605,8 +625,9 @@ impl Service {
             );
             self.save_task(&task)?;
             all.push(task);
+            saved = true;
         }
-        Ok(())
+        Ok(saved)
     }
 }
 

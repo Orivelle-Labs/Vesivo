@@ -1,5 +1,6 @@
 //! Single writer for all agent tasks, grants, approvals and operation receipts.
 //! No persisted task by itself can grant permission to invoke a model or tool.
+use crate::diagnostics::{Code, Operation, Stage, Trace};
 use crate::*;
 use crate::{
     feishu::{valid_document_source, wiki_source_node},

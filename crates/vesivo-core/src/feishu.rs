@@ -1,5 +1,6 @@
 //! Feishu identity, user-mediated setup, narrowly scoped external tools.
 //! No platform credentials are stored in SQLite or sent in a state event.
+use crate::diagnostics::{Code, Operation, Stage};
 use crate::*;
 use std::{
     collections::HashSet,
@@ -304,6 +305,7 @@ impl Service {
         self.identify_login(None)
     }
     fn identify_login(&self, expected: Option<&str>) -> Result<V> {
+        self.auth_step(Stage::Readback);
         let mut status = self.cli("authStatus", &json!({}))?;
         if status["ok"] != true {
             return Ok(status);
@@ -315,6 +317,7 @@ impl Service {
             let app = self.configured_app()?;
             if status["data"]["appId"] == app && dpop_issue(&status["data"]) == Some("dpop_unbound")
             {
+                self.auth_step(Stage::Reread);
                 status = self.cli("authStatus", &json!({}))?;
                 if status["ok"] != true {
                     return Ok(status);
@@ -332,6 +335,7 @@ impl Service {
         if let Some(issue) = dpop_issue(&status["data"]) {
             return Ok(json!({"ok":false,"kind":"auth","subtype":issue}));
         }
+        self.auth_step(Stage::Identity);
         let info = self.cli("userInfo", &json!({}))?;
         if info["ok"] != true {
             return Ok(info);
@@ -344,6 +348,7 @@ impl Service {
             return Ok(denied("protocol"));
         }
         if status["data"]["status"] == "needs_refresh" {
+            self.auth_step(Stage::Refresh);
             let fresh = self.cli("authStatus", &json!({}))?;
             if fresh["ok"] != true {
                 return Ok(fresh);

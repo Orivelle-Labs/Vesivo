@@ -1,6 +1,10 @@
 {
   "fields": {
     "snapshot": [],
+    "diagnostics.list": [],
+    "diagnostics.configure": ["version", "enabled", "days"],
+    "diagnostics.clear": ["version", "confirm"],
+    "diagnostics.export": ["id", "confirm"],
     "connection.prepare": [
       "acceptIndependentStorage"
     ],
@@ -288,6 +292,8 @@
   ],
   "readOnly": [
     "snapshot",
+    "diagnostics.list",
+    "diagnostics.export",
     "agent.focusList",
     "agent.focusSource",
     "data.messages",

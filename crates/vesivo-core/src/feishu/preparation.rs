@@ -426,6 +426,7 @@ impl Service {
             self.connection["oauthState"] = json!("needs_authorization");
             self.connection["reason"] =
                 json!("连接准备结果待恢复。不会重复创建或重置配置；请先恢复已有结果。");
+            self.auth_end(Code::Storage, None);
             return self.changed();
         }
         self.credential("delete", None)?;
@@ -558,6 +559,7 @@ impl Service {
                 self.bump()
             })?;
             self.connection = next;
+            self.forget_diagnostic_context();
             self.ephemeral = V::Null;
             self.host
                 .emit(json!({"event":"state","snapshot":self.snapshot()?}));

@@ -31,7 +31,7 @@ const dialogInfo = computed(() => {
     case 'manage': return { title: '管理数据', description: '' };
     case 'delete-bodies': return { title: '删除本机正文', description: '删除消息及其在任务、草稿、模型缓存、工具结果、记忆和索引中的副本与引用。保留去重和核对记录。飞书及模型服务中的数据不受影响。' };
     case 'clear-config': return { title: '清除本地配置', description: '暂停运行，清除 Vesivo 的飞书登录、模型凭据、旧版隔离目录和本机授权。保留消息、操作记录和用量记录。不影响其他应用登录或服务端授权。' };
-    case 'erase-all': return { title: '彻底清除 Vesivo 本机数据', description: '停止运行并永久删除 Vesivo 的登录凭据、配置、消息、授权和操作记录，包括待核对记录。仅保留必要的去重记录。不影响其他应用登录或服务端授权。' };
+    case 'erase-all': return { title: '彻底清除 Vesivo 本机数据', description: '停止运行并永久删除 Vesivo 的登录凭据、配置、消息、授权、诊断日志和操作记录，包括待核对记录。仅保留必要的去重记录。不影响其他应用登录或服务端授权。' };
     default: return { title: '', description: '' };
   }
 });
@@ -58,7 +58,10 @@ async function confirm() {
 
 <template>
   <div class="vs-settings vx">
-    <div class="head" data-tauri-drag-region><h1 data-tauri-drag-region>设置</h1></div>
+    <div class="head" data-tauri-drag-region>
+      <h1 data-tauri-drag-region>设置</h1>
+      <button class="btn diagnostics-entry" :disabled="!client.snapshot" @click="client.diagnostics={}"><Icon name="activity"/>诊断日志</button>
+    </div>
     <ModelSettings />
     <div class="lowerrow">
       <section class="card lower">

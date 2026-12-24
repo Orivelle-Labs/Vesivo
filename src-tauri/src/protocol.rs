@@ -813,6 +813,12 @@ fn ensure(ok: bool) -> NativeResult<()> {
 pub fn validate_request(r: &ProductRequest) -> NativeResult<()> {
     ensure(valid_id(&r.request_id))?;
     match r.method.as_str() {
+        m if m.starts_with("diagnostics.") => {
+            return ensure(
+                vesivo_core::valid_diagnostic_request(m, &r.params)
+                    && r.expected_revision.is_none(),
+            );
+        }
         "update.check" => {
             decode::<Empty>(&r.params)?;
             return Ok(());
@@ -1283,6 +1289,41 @@ mod tests {
             expected_revision: Some(1),
         }
     }
+    #[test]
+    fn diagnostic_controls_use_local_versions_and_export_only_a_confirmed_id() {
+        let version = "a".repeat(64);
+        let id = uuid::Uuid::new_v4();
+        for (method, params) in [
+            ("diagnostics.list", json!({})),
+            (
+                "diagnostics.configure",
+                json!({"enabled":false,"days":3,"version":version}),
+            ),
+            (
+                "diagnostics.clear",
+                json!({"confirm":true,"version":version}),
+            ),
+            ("diagnostics.export", json!({"id":id,"confirm":true})),
+        ] {
+            let mut r = request(method, params);
+            assert!(validate_request(&r).is_err());
+            r.expected_revision = None;
+            assert!(validate_request(&r).is_ok());
+            r.params["extra"] = json!("hidden");
+            assert!(validate_request(&r).is_err());
+        }
+        for p in [
+            json!({"confirm":false,"id":id}),
+            json!({"confirm":true,"id":"invalid"}),
+            json!({"confirm":true,"id":id,"path":"summary.txt"}),
+            json!({"confirm":true,"id":id,"summary":"untrusted"}),
+        ] {
+            let mut r = request("diagnostics.export", p);
+            r.expected_revision = None;
+            assert!(validate_request(&r).is_err());
+        }
+    }
+
     #[test]
     fn close_behavior_is_optional_and_closed() {
         let validate = |p| validate_request(&request("preferences.save", p)).is_ok();

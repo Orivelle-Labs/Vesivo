@@ -1,0 +1,441 @@
+//! Local, bounded diagnostics. Only enum values, generated IDs and numeric
+//! metadata can cross this boundary. Never pass an error message or CLI output.
+use crate::*;
+use chrono::{Local, TimeZone};
+use serde::{Deserialize, Serialize};
+use std::{sync::LazyLock, time::Instant};
+use uuid::Uuid;
+
+mod report;
+mod store;
+pub use store::valid_diagnostic_request;
+#[cfg(test)]
+mod tests;
+
+#[derive(Debug, Copy, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) enum Operation {
+    Authorize,
+    Restore,
+    Extend,
+    Check,
+    SaveMemory,
+    DeleteMemory,
+    ManageMemory,
+    Learn,
+    Scheduled,
+    Conversation,
+    Extract,
+}
+#[derive(Debug, Copy, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) enum Stage {
+    Preparation,
+    Config,
+    Browser,
+    Wait,
+    Exchange,
+    Readback,
+    Reread,
+    Identity,
+    Refresh,
+    Protection,
+    MemoryGlobal,
+    MemoryChat,
+    MemoryEnable,
+    MemoryDisable,
+    MemoryConfirm,
+    MemoryDismiss,
+    Revision,
+    Retry,
+    Save,
+    Scope,
+    Model,
+    Validate,
+    Commit,
+}
+#[derive(Debug, Copy, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum Code {
+    Ok,
+    Prepared,
+    Recovered,
+    NoChange,
+    Cancelled,
+    Expired,
+    Declined,
+    ChallengeRequired,
+    MissingScope,
+    BearerIssued,
+    DpopRequired,
+    DpopUnbound,
+    DpopReadback,
+    DpopKeyUnavailable,
+    DpopKeyMissing,
+    DpopTokenRejected,
+    DpopProofFailed,
+    DpopClockSyncFailed,
+    DpopConfig,
+    DpopMode,
+    DpopProvider,
+    DpopMetadata,
+    DpopBindingMismatch,
+    IdentityMismatch,
+    StaleRevision,
+    MemoryChanged,
+    InvalidSummary,
+    InvalidTasks,
+    ScopeChanged,
+    Network,
+    Permission,
+    RateLimit,
+    Protocol,
+    Storage,
+    Auth,
+    Process,
+    Conflict,
+    Validation,
+    Unknown,
+}
+impl Code {
+    pub(crate) fn error(kind: &str) -> Self {
+        match kind {
+            "network" => Self::Network,
+            "permission" => Self::Permission,
+            "expired" => Self::Expired,
+            "rate_limit" => Self::RateLimit,
+            "protocol" => Self::Protocol,
+            "storage" => Self::Storage,
+            "auth" => Self::Auth,
+            "process" => Self::Process,
+            "conflict" => Self::Conflict,
+            "validation" => Self::Validation,
+            _ => Self::Unknown,
+        }
+    }
+    pub(crate) fn login(r: &V) -> Self {
+        match (s(&r["subtype"]), s(&r["reason"])) {
+            (_, "owner_declined") => Self::Declined,
+            ("dpop_issuance", "bearer_issued") => Self::BearerIssued,
+            ("dpop_issuance" | "dpop_required", _) => Self::DpopRequired,
+            ("dpop_readback", _) => Self::DpopReadback,
+            ("dpop_unbound", _) => Self::DpopUnbound,
+            ("dpop_clock_sync_failed", _) => Self::DpopClockSyncFailed,
+            ("dpop_key_unavailable", _) => Self::DpopKeyUnavailable,
+            ("dpop_key_missing", _) => Self::DpopKeyMissing,
+            ("dpop_token_rejected", _) => Self::DpopTokenRejected,
+            ("dpop_proof_failed", _) => Self::DpopProofFailed,
+            ("dpop_binding_mismatch", _) => Self::DpopBindingMismatch,
+            ("dpop_config", _) => Self::DpopConfig,
+            ("dpop_mode", _) => Self::DpopMode,
+            ("dpop_provider", _) => Self::DpopProvider,
+            ("dpop_metadata", _) => Self::DpopMetadata,
+            ("token_expired", _) => Self::Expired,
+            ("challenge_required", _) => Self::ChallengeRequired,
+            ("missing_scope" | "token_scope_insufficient" | "app_scope_not_applied", _) => {
+                Self::MissingScope
+            }
+            _ => Self::error(s(&r["kind"])),
+        }
+    }
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Environment {
+    version: [u32; 3],
+    build: u32,
+    mac: Option<[u32; 2]>,
+    arm: bool,
+    cli: [u32; 3],
+}
+#[cfg(target_os = "macos")]
+fn os_version() -> Option<[u32; 2]> {
+    let mut bytes = [0u8; 64];
+    let mut len = bytes.len();
+    // The OS product version only. No command execution, host name or device ID.
+    if unsafe {
+        libc::sysctlbyname(
+            c"kern.osproductversion".as_ptr(),
+            bytes.as_mut_ptr().cast(),
+            &mut len,
+            std::ptr::null_mut(),
+            0,
+        )
+    } != 0
+    {
+        return None;
+    }
+    let mut parts = std::str::from_utf8(bytes.get(..len)?)
+        .ok()?
+        .trim_end_matches('\0')
+        .split('.');
+    Some([parts.next()?.parse().ok()?, parts.next()?.parse().ok()?])
+}
+#[cfg(not(target_os = "macos"))]
+fn os_version() -> Option<[u32; 2]> {
+    None
+}
+static ENVIRONMENT: LazyLock<Environment> = LazyLock::new(|| {
+    let package: V =
+        serde_json::from_str(include_str!("../../../config/release.json")).unwrap_or_default();
+    let cli: V =
+        serde_json::from_str(include_str!("../../../config/cli-lock.json")).unwrap_or_default();
+    let mut parts = s(&cli["version"]).split('.');
+    Environment {
+        version: [
+            env!("CARGO_PKG_VERSION_MAJOR"),
+            env!("CARGO_PKG_VERSION_MINOR"),
+            env!("CARGO_PKG_VERSION_PATCH"),
+        ]
+        .map(|s| s.parse().unwrap_or(0)),
+        build: s(&package["buildNumber"]).parse().unwrap_or_default(),
+        mac: os_version(),
+        arm: cfg!(target_arch = "aarch64"),
+        cli: std::array::from_fn(|_| parts.next().and_then(|v| v.parse().ok()).unwrap_or(0)),
+    }
+});
+
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Record {
+    id: Uuid,
+    operation: Operation,
+    environment: Environment,
+    start_ms: i64,
+    offset: i32,
+    elapsed_ms: u64,
+    steps: Vec<(Stage, i64)>,
+    code: Code,
+    initial: Option<Code>,
+}
+#[derive(Clone)]
+pub(crate) struct Trace {
+    record: Record,
+    replaces: Option<Uuid>,
+    clock: Instant,
+}
+impl Trace {
+    pub(crate) fn new(operation: Operation, first: Stage, at: i64) -> Self {
+        let offset = Local
+            .timestamp_millis_opt(at)
+            .single()
+            .map_or(0, |d| d.offset().local_minus_utc());
+        Self {
+            record: Record {
+                id: Uuid::new_v4(),
+                operation,
+                environment: ENVIRONMENT.clone(),
+                start_ms: at,
+                offset,
+                elapsed_ms: 0,
+                steps: vec![(first, at)],
+                code: Code::Unknown,
+                initial: None,
+            },
+            replaces: None,
+            clock: Instant::now(),
+        }
+    }
+    pub(crate) fn memory(method: &str, action: &str, at: i64) -> Option<Self> {
+        let op = match method {
+            "memory.save" => Operation::SaveMemory,
+            "memory.delete" => Operation::DeleteMemory,
+            "memory.manage" => Operation::ManageMemory,
+            _ => return None,
+        };
+        let first = match (op, action) {
+            (Operation::ManageMemory, "global") => Stage::MemoryGlobal,
+            (Operation::ManageMemory, "chat") => Stage::MemoryChat,
+            (Operation::ManageMemory, "enable") => Stage::MemoryEnable,
+            (Operation::ManageMemory, "disable") => Stage::MemoryDisable,
+            (Operation::ManageMemory, "confirm") => Stage::MemoryConfirm,
+            (Operation::ManageMemory, "dismiss") => Stage::MemoryDismiss,
+            _ => Stage::Revision,
+        };
+        let mut t = Self::new(op, first, at);
+        t.step(Stage::Revision, at);
+        Some(t)
+    }
+    pub(crate) fn step(&mut self, phase: Stage, at: i64) {
+        // Reopening the web window and repeated polls are one stage.
+        if self.record.steps.last().map(|s| s.0) != Some(phase) && self.record.steps.len() < 16 {
+            self.record.steps.push((phase, at));
+        }
+    }
+    fn finish(mut self, code: Code, at: i64) -> Record {
+        self.record.code = code;
+        self.record.elapsed_ms = self.clock.elapsed().as_millis() as u64;
+        // Show completion time for the final observation (including failed exchange).
+        if let Some((_, last)) = self.record.steps.last_mut() {
+            *last = at;
+        }
+        self.record
+    }
+}
+
+#[derive(Default)]
+pub(crate) struct Diagnostics {
+    auth: RefCell<Option<Trace>>,
+    // A closed/replaced attempt must never pick a different failure by recency.
+    current: RefCell<Option<(String, Record, bool)>>,
+    learning: RefCell<Option<Trace>>,
+    retry: RefCell<Option<(String, Trace)>>,
+    next_cleanup: Cell<i64>,
+    generation: Cell<Option<Uuid>>,
+}
+impl Service {
+    pub(crate) fn forget_diagnostic_context(&self) {
+        self.diagnostics.retry.take();
+        self.diagnostics.current.take();
+    }
+    pub(crate) fn auth_problem(&self, r: &V) {
+        if self.diagnostics.auth.borrow().is_none() && s(&r["subtype"]).starts_with("dpop_") {
+            self.auth_begin(Operation::Check);
+        }
+        self.auth_end(Code::login(r), None);
+    }
+    pub(crate) fn auth_begin(&self, op: Operation) {
+        self.forget_diagnostic_context();
+        let stage = if op == Operation::Check {
+            Stage::Protection
+        } else {
+            Stage::Preparation
+        };
+        self.diagnostics
+            .auth
+            .replace(Some(Trace::new(op, stage, self.now())));
+    }
+    pub(crate) fn auth_step(&self, step: Stage) {
+        if let Some(t) = self.diagnostics.auth.borrow_mut().as_mut() {
+            t.step(step, self.now());
+        }
+    }
+    pub(crate) fn auth_end(&self, code: Code, verified_key: Option<&str>) {
+        let Some(t) = self.diagnostics.auth.take() else {
+            return;
+        };
+        if verified_key.is_some() {
+            self.forget_diagnostic_context();
+        }
+        let record = t.finish(code, self.now());
+        let saved = self.save_diagnostic(&record, verified_key.unwrap_or(""), None);
+        if !matches!(code, Code::Ok | Code::Prepared | Code::Cancelled)
+            && self.connection["sessionId"].is_string()
+        {
+            let session = s(&self.connection["sessionId"]);
+            if saved {
+                let _ = self.set("diagnostics.failure", &json!([sha256(session), record.id]));
+            }
+            self.diagnostics
+                .current
+                .replace(Some((session.to_owned(), record, saved)));
+        }
+    }
+    pub(crate) fn current_diagnostic_id(&self) -> Option<Uuid> {
+        self.diagnostics
+            .current
+            .borrow()
+            .as_ref()
+            .filter(|(session, r, _)| {
+                self.connection["sessionId"] == *session
+                    && self.now().saturating_sub(r.start_ms) < store::MAX_AGE
+            })
+            .map(|(_, r, _)| r.id)
+    }
+    pub(crate) fn learning_begin(&self, op: Operation) {
+        self.diagnostics
+            .learning
+            .replace(Some(Trace::new(op, Stage::Scope, self.now())));
+    }
+    pub(crate) fn learning_step(&self, stage: Stage) {
+        if let Some(t) = self.diagnostics.learning.borrow_mut().as_mut() {
+            // A manual request can span multiple batches. Retain the last batch's
+            // evidence, with the original start and one final outcome.
+            if stage == Stage::Model {
+                t.record.steps.truncate(1);
+            }
+            t.step(stage, self.now());
+        }
+    }
+    pub(crate) fn learning_error(&self, error: &Error) {
+        let validating = self
+            .diagnostics
+            .learning
+            .borrow()
+            .as_ref()
+            .and_then(|t| t.record.steps.last())
+            .is_some_and(|s| s.0 == Stage::Validate);
+        self.learning_end(if validating && error.kind == "protocol" {
+            Code::InvalidSummary
+        } else if self.cancelled() {
+            Code::Cancelled
+        } else {
+            Code::error(&error.kind)
+        });
+    }
+    pub(crate) fn learning_end(&self, code: Code) {
+        if let Some(t) = self.diagnostics.learning.take() {
+            self.diagnostic_end(t, code);
+        }
+    }
+    pub(crate) fn diagnostic_end(&self, t: Trace, code: Code) {
+        // Local memory edits can still finish while a login is disconnected.
+        // Never expose them in the anonymous, pre-authorization diagnostics.
+        if let Ok(owner) = self.active_key()
+            && !owner.is_empty()
+        {
+            let replaces = t.replaces;
+            self.save_diagnostic(&t.finish(code, self.now()), &owner, replaces);
+        }
+    }
+    pub(crate) fn memory_diagnostic(
+        &self,
+        trace: Trace,
+        id: &str,
+        refusal: Option<&str>,
+        error: Option<&Error>,
+    ) {
+        // A suffixed request still has its own receipt. This link is only used
+        // for display after the worker has independently admitted both calls.
+        let retry = id.strip_suffix(".retry").and_then(|base| {
+            self.diagnostics.retry.take().filter(|(previous, t)| {
+                previous == base
+                    && t.record.operation == trace.record.operation
+                    && t.record.steps[0].0 == trace.record.steps[0].0
+            })
+        });
+        let mut t = if let Some((_, mut t)) = retry {
+            // Keep one row for this click. A stale preview of the rejection
+            // must not authorize saving the updated summary to a file.
+            t.replaces = Some(t.record.id);
+            t.record.id = trace.record.id;
+            t.step(Stage::Retry, trace.record.start_ms);
+            t
+        } else {
+            trace
+        };
+        let code = if let Some(refusal) = refusal {
+            let code = if refusal == "memory_changed" {
+                Code::MemoryChanged
+            } else {
+                Code::StaleRevision
+            };
+            if t.record.initial.is_none() {
+                t.record.initial = Some(code);
+                self.diagnostics
+                    .retry
+                    .replace(Some((id.to_owned(), t.clone())));
+            }
+            code
+        } else {
+            t.step(Stage::Save, self.now());
+            error
+                .map(|e| Code::error(&e.kind))
+                .unwrap_or(if t.record.initial.is_some() {
+                    Code::Recovered
+                } else {
+                    Code::Ok
+                })
+        };
+        self.diagnostic_end(t, code);
+    }
+}

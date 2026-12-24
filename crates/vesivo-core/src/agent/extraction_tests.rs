@@ -72,6 +72,29 @@ fn conservative_commitments() {
     }
 }
 #[test]
+fn diagnostic_task_events_distinguish_no_change_invalid_results_and_actual_writes() {
+    for (reply, code) in [
+        (tasks(json!([])), "no_change"),
+        (answer("私密模型输出"), "invalid_tasks"),
+        (daily(1), "ok"),
+    ] {
+        let (_root, h, mut v) = setup();
+        opt_in(&mut v);
+        h.feed(&mut v, mine(PERSON, "om_private", "我明天整理日报"));
+        h.push(reply);
+        flush(&mut v, &h);
+        let logs = call(&mut v, "diagnostics.list", json!({}));
+        let record = items(&logs["records"])
+            .iter()
+            .find(|e| e["task"] == "提取任务")
+            .unwrap();
+        assert_eq!(record["code"], code);
+        assert!(!logs.to_string().contains("私密模型输出"));
+        assert!(!logs.to_string().contains("日报"));
+        assert_eq!(h.writes(), 0);
+    }
+}
+#[test]
 fn no_keyword_tasks_or_extra_model_transfer_on_upgrade() {
     let (_root, h, mut v) = setup();
     for (i, t) in [

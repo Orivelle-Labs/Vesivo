@@ -369,6 +369,7 @@ impl Service {
         self.set("preferences", &self.preferences)?;
         self.inbox.monitor = Monitor::default();
         if erase {
+            self.clear_diagnostics(true)?;
             self.erase_owned_caches()?;
             // A request receipt and the migration registration survive a
             // thorough erase. A duplicate request cannot erase new data.
