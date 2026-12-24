@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { createDmg, stageDmgVolume, verifyDmgVolume } from '../../../tools/phase4/dmg.mjs';
+import { createDmg, stageDmgVolume, verifyDmgVolume, withMountedDmg } from '../../../tools/phase4/dmg.mjs';
 import { ROOT, developerEnv, hash } from '../../../tools/phase4/integrity.mjs';
 import { assertReleaseCommand } from '../../../tools/phase4/release.mjs';
 
@@ -106,6 +106,81 @@ test('DMG creation stops on a permanent failure or a busy mount', t => {
   }
 });
 
+// Simulate only the mount identity and hdiutil results. The Darwin tests
+// below use real images for both writable and read-only mounts.
+function simulatedMount(mode, detach, inspect = () => 'checked') {
+  const mount = '/fixture/image', image = '/fixture/test.dmg';
+  const disk = { dev: 2, ino: 2, isDirectory: () => true };
+  const stat = path => path === mount ? disk : {dev:1};
+  const role = mode === 'readonly' ? 'final-dmg' : 'layout-image';
+  const execute = (label,bin,args) => {
+    assert.equal(bin, '/usr/bin/hdiutil');
+    if (label === 'mount-' + role) {
+      assert.deepEqual(args,['attach','-'+mode,'-nobrowse','-noautoopen','-mountpoint', mount, image]);
+      return;
+    }
+    assert.equal(label,'detach-' + role);
+    assert.deepEqual(args,['detach',mount]);
+    detach(disk);
+  };
+  return withMountedDmg(image,mount,mode,execute,inspect,stat);
+}
+
+test('busy detach retries only the original volume and preserves the checked result', t => {
+  const delays=[];
+  t.mock.method(Atomics,'wait',(_a,_i,_v,time)=>delays.push(time));
+  let calls=0,checked=0;
+  const result=simulatedMount('readwrite',()=>{
+    calls++;
+    if (calls===1) assertReleaseCommand('/usr/bin/hdiutil',{status:16,stderr:Buffer.from('warning\nhdiutil: couldn\'t unmount "disk4" - 资源忙\n')},'detach');
+    if (calls===2) assertReleaseCommand('/usr/bin/hdiutil',{status:1,stderr:'hdiutil: detach failed - Resource busy'},'detach');
+  },()=>{checked++;return 'verified';});
+  assert.equal(result,'verified');
+  assert.deepEqual([calls,checked],[3,1]);
+  assert.deepEqual(delays,[1000,2000]);
+});
+
+test('a persistent busy detach fails closed and does not print private diagnostics', t => {
+  t.mock.method(Atomics,'wait',()=>{});
+  let calls=0;
+  assert.throws(()=>simulatedMount('readonly',()=>{
+    calls++;
+    assertReleaseCommand('/usr/bin/hdiutil',{status:16,stderr:'private\nhdiutil: couldn\'t eject "disk5s1" - Resource busy\n'},'detach');
+  }), error=>/detach-final-dmg/.test(error.message) && /16/.test(error.message) && /busy/i.test(error.message)
+      && !/private|disk5/.test(error.message));
+  assert.equal(calls,3);
+});
+
+test('a changed mount, a wrong exit code and a permanent detach error never retry', t => {
+  t.mock.method(Atomics,'wait',()=>{});
+  for(const [status,stderr,changed] of [
+    [16,'hdiutil: detach failed - Resource busy',true],
+    [1,'hdiutil: detach failed - Permission denied',false],
+    [1,'hdiutil: create failed - Resource busy',false],
+    [17,'hdiutil: detach failed - Resource busy',false],
+    [null,'',false],
+  ]) {
+    let calls=0;
+    assert.throws(()=>simulatedMount('readwrite',disk=>{
+      calls++;
+      if(changed)disk.dev++;
+      assertReleaseCommand('/usr/bin/hdiutil',{status,stderr},'detach');
+    }), changed ? /mount changed/i : /detach-layout-image/);
+    assert.equal(calls,1);
+  }
+});
+
+test('a layout failure survives a simultaneous detach failure', t => {
+  const original=new Error('Invalid layout');
+  let calls=0;
+  assert.throws(()=>simulatedMount('readonly',()=>{
+    calls++;
+    assertReleaseCommand('/usr/bin/hdiutil',{status:1,stderr:'private'},'detach');
+  },()=>{throw original;}), error=>error.cause===original && /Invalid layout/.test(error.message)
+    && /detach-final-dmg/.test(error.message) && !error.message.includes('private'));
+  assert.equal(calls,1);
+});
+
 // Parse Finder's actual binary records independently of the Swift generator.
 function checkLayout(mount) {
   assert.deepEqual(readdirSync(mount).sort(), ['.DS_Store', '.background', 'Applications', 'Vesivo.app']);
@@ -147,17 +222,14 @@ for (const kind of ['self-signed', 'developer-id']) {
       const image = join(dir, 'Vesivo.dmg'), mount = join(dir, 'readonly');
       const hashes = createDmg(volume, image, kind, execute);
       mkdirSync(mount);
-      execute('mount', '/usr/bin/hdiutil', ['attach', '-readonly', '-noautoopen', '-nobrowse', '-mountpoint', mount, image]);
-      try {
+      withMountedDmg(image, mount, 'readonly', execute, () => {
         verifyDmgVolume(mount, kind, hashes, execute);
         checkLayout(mount);
         assert.equal(readlinkSync(join(mount, 'Applications')), '/Applications');
         assert.equal(readFileSync(join(mount, 'Vesivo.app/fixture.txt'), 'utf8'), 'Test only');
         assert.deepEqual(Object.keys(hashes).sort(), ['.DS_Store', '.background/background.png']);
         assert.equal(hashes['.background/background.png'], hash(readFileSync(join(mount, '.background/background.png'))));
-      } finally {
-        execute('detach', '/usr/bin/hdiutil', ['detach', mount]);
-      }
+      });
       rmSync(dir, { recursive: true, force: true });
     });
 }

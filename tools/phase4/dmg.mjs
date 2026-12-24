@@ -64,23 +64,68 @@ function createLayoutImage(volume, dir, kind, execute) {
   }
 }
 
+// Do not retry an ambiguous error or act on a replacement volume. Only the
+// final hdiutil diagnostic is considered, never private command output.
+function detachDmg(mount, role, execute, stat, { dev, ino }) {
+  const label = 'detach-' + role;
+  for (let attempt = 1; ; attempt++) {
+    const current = stat(mount, {throwIfNoEntry:false});
+    if (!current?.isDirectory() || current.dev !== dev || current.ino !== ino) {
+      throw Error(label + ' stopped because the mount changed');
+    }
+    try {
+      execute(label, '/usr/bin/hdiutil', ['detach', mount]);
+      return;
+    } catch (error) {
+      const line = String(error.stderr ?? '').trim().split('\n').at(-1);
+      const busy = [1, 16].includes(error.status)
+        && /^hdiutil: (?:detach failed|couldn't (?:eject|unmount) "(?:\/dev\/)?disk\d+(?:s\d+)*") - (?:Resource busy|资源忙)$/.test(line);
+      if (!busy || attempt >= 3) {
+        const status = Number.isInteger(error.status) ? error.status : 'unknown';
+        throw Error(`${label} failed (status ${status}, attempt ${attempt}${busy ? ', resource busy' : ''})`, {cause:error});
+      }
+      console.warn(`${label}: volume busy, retrying in ${attempt}s (attempt ${attempt + 1}/3).`);
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, attempt * 1000);
+    }
+  }
+}
+
+export function withMountedDmg(image, mount, mode, execute, inspect, stat = lstatSync) {
+  if (mode !== 'readonly' && mode !== 'readwrite') throw Error('Invalid DMG mount mode');
+  const role = mode === 'readonly' ? 'final-dmg' : 'layout-image';
+  const parent = stat(dirname(mount));
+  execute('mount-' + role, '/usr/bin/hdiutil', [
+    'attach', '-' + mode, '-nobrowse', '-noautoopen', '-mountpoint', mount, image,
+  ]);
+  const mounted = stat(mount);
+  if (!mounted.isDirectory() || mounted.dev === parent.dev) throw Error('Missing DMG mount');
+  const { dev, ino } = mounted;
+  let original;
+  try {
+    return inspect();
+  } catch (error) {
+    original = error;
+    throw error;
+  } finally {
+    try {
+      detachDmg(mount, role, execute, stat, { dev, ino });
+    } catch (cleanup) {
+      if (!original) throw cleanup;
+      throw new AggregateError([original, cleanup], `${original.message} (also ${cleanup.message})`, {cause:original});
+    }
+  }
+}
+
 export function createDmg(volume, dmg, kind, execute) {
   const dir = dirname(dmg);
   const writable = createLayoutImage(volume, dir, kind, execute);
   const mount = mkdtempSync(join(dir, 'layout-volume-'));
-  execute('mount-layout-image', '/usr/bin/hdiutil', [
-    'attach', '-readwrite', '-nobrowse', '-noautoopen', '-mountpoint', mount, writable,
-  ]);
-  let hashes;
-  try {
-    if (lstatSync(mount).dev === lstatSync(dir).dev) throw Error('Missing DMG layout mount');
+  const hashes = withMountedDmg(writable, mount, 'readwrite', execute, () => {
     runLayout(execute, mount, false);
     // The writable mount can acquire a local event log. Never ship it.
     rmSync(join(mount, '.fseventsd'), { recursive: true, force: true });
-    hashes = volumeInventory(mount, kind, true);
-  } finally {
-    execute('detach-layout-image', '/usr/bin/hdiutil', ['detach', mount]);
-  }
+    return volumeInventory(mount, kind, true);
+  });
   execute('compress-dmg', '/usr/bin/hdiutil', ['convert', writable, '-format', 'UDZO', '-o', dmg]);
   unlinkSync(writable);
   return hashes;
