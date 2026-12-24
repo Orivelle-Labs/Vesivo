@@ -110,7 +110,10 @@ try {
   assert.equal(new URL(page.url()).hash,'#/settings');
   assert.equal(await page.evaluate(()=>document.activeElement.id),'software-updates');
   assert.equal(await page.getByRole('dialog').count(),0);
-  assert.equal(await page.locator('.vs-settings .head button').count(),0);
+  const header=page.locator('.vs-settings .head');
+  assert.equal(await header.locator('button').count(),1);
+  assert.equal(await header.getByRole('button',{name:'诊断日志',exact:true}).isVisible(),true);
+  assert.equal(await page.getByRole('button',{name:'检查更新',exact:true}).count(),1);
   assert.equal(await button('检查更新').count(),1);
   await page.clock.fastForward(119*60_000);
   assert.deepEqual(await methods(),['update.check']);
