@@ -2,7 +2,7 @@
 import { computed, onMounted, ref, watch } from 'vue';
 import type { UpcomingTask } from '../../shared/agent';
 import { useClientStore } from '../stores/client';
-import { type ConversationItem, progressLabel, reviewLabel, reviewIdentity } from '../conversations';
+import { type ConversationItem, noReplyDecision, progressLabel, reviewLabel, reviewIdentity, turnSize } from '../conversations';
 import { timeLabel } from '../conversation-history';
 import { dueLabel, learningStatus, noteLabel } from '../overview';
 import ConversationAvatar from '../components/ConversationAvatar.vue';
@@ -35,6 +35,10 @@ const digest = computed(() => {
 const selected = ref(''), reviewKey = ref(''), completeId = ref(''), noteId = ref('');
 const rows = computed(() => conversations.value.slice(0,4));
 const expanded = computed(() => rows.value.find(r=>reviewIdentity(r)===selected.value) ?? rows.value[0]);
+const noReply = computed(() => {
+  const row = expanded.value;
+  return row && !client.decisionNotes[row.key]?.trim() ? noReplyDecision(row) : undefined;
+});
 const review = computed(() => pending.value.find(r=>reviewIdentity(r)===reviewKey.value));
 const task = computed(() => tasks.value.find(t=>t.taskId===completeId.value));
 const note = computed(() => notes.value.find(n=>n.memoryId===noteId.value));
@@ -77,6 +81,11 @@ function reviewAction(row:ConversationItem) {
   if (row.review?.kind === 'progress') return '查看进度';
   if (row.review?.kind === 'question' || row.review?.kind === 'check-reply') return '处理来信';
   return '查看详情';
+}
+async function confirmNoReply(row:ConversationItem) {
+  const decision = noReply.value;
+  if (!decision || client.busy || row !== expanded.value) return;
+  if (await client.call('tasks.inbox',decision)) client.notify('已标记为无需回复。');
 }
 function canComplete(t:UpcomingTask) {
   return !['unknown','completed','cancelled'].includes(t.status);
@@ -126,10 +135,19 @@ async function complete() {
             </button>
             <div v-if="expanded?.key===r.key" class="proposal">
               <div>
-                <div class="cap"><Icon :name="reply(r) || progressLabel(r.task)?'spark':r.review?.kind==='owner'?'hand':'decision'"/>{{reply(r)?'回复草稿':reviewLabel(r)}}</div>
+                <div class="cap">
+                  <Icon :name="reply(r) || progressLabel(r.task)?'spark':r.review?.kind==='owner'?'hand':'decision'"/>
+                  {{reply(r)?'回复草稿':reviewLabel(r)}}<template v-if="noReply && turnSize(r.task)>1"> · {{turnSize(r.task)}} 条消息</template>
+                </div>
                 <p>{{prompt(r)}}</p>
               </div>
-              <button class="btn primary" @click="showReview(r)">{{reviewAction(r)}}</button>
+              <div v-if="noReply" :key="r.key" class="no-reply-actions">
+                <button class="more" @click="showReview(r)">查看详情</button>
+                <button class="btn primary" title="结束本轮处理，不发送消息" :disabled="client.busy" @click="confirmNoReply(r)">
+                  <Icon name="check"/>确认无需回复
+                </button>
+              </div>
+              <button v-else class="btn primary" @click="showReview(r)">{{reviewAction(r)}}</button>
             </div>
           </article>
           <div v-if="!rows.length" class="empty">

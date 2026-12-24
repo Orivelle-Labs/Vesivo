@@ -69,6 +69,9 @@
 #vesivo-ui .vo .proposal .cap {display:flex;align-items:center;gap:5px;color:var(--blue);font-size:12px;font-weight:550;margin-bottom:3px}
 #vesivo-ui .vo .proposal svg {width:15px;height:15px}
 #vesivo-ui .vo .proposal p {font-size:13.5px;line-height:21px;color:var(--ink);display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
+#vesivo-ui .vo .no-reply-actions {display:flex;align-items:center;gap:9px;flex:none}
+#vesivo-ui .vo .no-reply-actions .more {padding:6px}
+#vesivo-ui .vo .no-reply-actions .more:enabled:hover {background:var(--paper);color:var(--blue)}
 #vesivo-ui .vo .btn {flex:none;font-size:13px;padding:0 13px;min-height:32px;color:var(--secondary);font-weight:500;border:var(--rule);background:var(--paper)}
 #vesivo-ui .vo .primary {border-color:transparent;color:#fff;background:var(--button);box-shadow:0 1px 2px #28384a15}
 #vesivo-ui .vo .primary:enabled:hover {background:#284d70;color:#fff}

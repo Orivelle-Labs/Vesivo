@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { activityGroups, canRequestDraft, conversationQueue, decisionChoices, inboxSections, progressLabel, replyDirections, reviewIdentity, turnSize } from '../../../client/conversations.ts';
+import { activityGroups, canRequestDraft, conversationQueue, decisionChoices, inboxSections, noReplyDecision, progressLabel, replyDirections, reviewIdentity, turnSize } from '../../../client/conversations.ts';
 
 const job = (taskId, status, options = {}) => ({
   taskId, businessKey:'inbox:' + taskId, chatId:'oc_shared', informationVersion:2,
@@ -211,6 +211,25 @@ test('merged messages have one visible decision and a single history entry when 
   const handled=conversationQueue([old,{...next,status:'completed'}],[]);
   assert.equal(handled.count,0);
   assert.deepEqual(handled.done[0].records.map(t=>t.taskId),['next']);
+});
+
+test('quick no-reply confirms only the displayed skip decision, including a merged turn',()=>{
+  const skip=job('current','waiting_owner',{ownerReview:'skip',source:{type:'message',messageIds:['a','b']},informationVersion:7});
+  const other=job('other','waiting_owner',{updatedAtMs:1});
+  const row=conversationQueue([skip,other],[]).conversations[0];
+  assert.equal(row.issues.length,2);
+  const shown=row.issues[0];
+  assert.equal(turnSize(shown.task),2);
+  assert.deepEqual(noReplyDecision(shown),{action:'dismiss',taskId:'current',version:7,note:''});
+  assert.equal(noReplyDecision(row.issues[1]),undefined);
+  assert.equal(noReplyDecision(undefined),undefined);
+  for (const patch of [
+    {ownerReview:'aged',reason:shown.summary},{ownerReview:'broadcast'},{ownerReview:'owner_speaking'},
+    {question:'你希望何时回复？'},{hasPendingCalls:true},{status:'unknown'},{status:'queued'},
+    {status:'failed'},{informationVersion:undefined},{bodyDeleted:true},
+  ]) assert.equal(noReplyDecision(conversationQueue([{...skip,...patch}],[]).all[0]),undefined,JSON.stringify(patch));
+  assert.equal(noReplyDecision(conversationQueue([skip],[approval(skip.taskId)]).all[0]),undefined);
+  assert.equal(noReplyDecision(conversationQueue([skip],[],[{chatId:skip.chatId,takenOver:true}]).all[0]),undefined);
 });
 
 test('a real question, a first draft, a discarded draft and an unknown result are distinct', () => {

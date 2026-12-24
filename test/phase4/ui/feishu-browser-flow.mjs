@@ -2041,6 +2041,59 @@ try {
   await memoryDetail.getByRole('alert').filter({hasText:'记忆或适用范围已更新'}).waitFor();
   assert.equal(scopeChanges.length,6);
   assert.equal(storedMemory(pref.memoryId).scope,'chat');
+  // Overview confirms an explicit skip against the displayed turn, without
+  // opening a dialog or closing a separate decision in the same chat.
+  await memoryDetail.getByRole('button',{name:'关闭',exact:true}).click();
+  await dialog.waitFor({state:'hidden'});
+  await nav('概览');
+  await page.setViewportSize({width:1248,height:900});
+  const skip={...turns[0],taskId:'skip-current',businessKey:'inbox:skip-current',status:'waiting_owner',
+    source:{type:'message',messageIds:['om_notice1','om_notice2']},informationVersion:7,ownerReview:'skip',
+    incoming:'会议纪要已发到群里，大家有空看一下就好。',reason:'模型建议无需回复，请确认是否结束此事项。',
+    pendingCalls:[],pauseSource:undefined,question:undefined,updatedAtMs:clock};
+  const separate={...skip,taskId:'separate',businessKey:'inbox:separate',ownerReview:'aged',
+    source:{type:'message',messageIds:['om_separate']},incoming:'明天的会议时间确认了吗？',updatedAtMs:clock-1000};
+  service.agent.storage.saveTask(separate);
+  service.agent.storage.saveTask(skip);
+  service.changed();await events;
+  const suggestion=page.locator('.vo .proposal');
+  const quick=suggestion.getByRole('button',{name:'确认无需回复',exact:true});
+  const quickCounts=()=>[commands.filter(m=>m==='tasks.inbox').length,sends.length,modelRequests.length];
+  const [writesBefore,priorSends,priorCalls]=quickCounts();
+  await suggestion.getByText('青雀建议无需回复。',{exact:true}).waitFor();
+  assert.match(await suggestion.locator('.cap').innerText(),/2 条消息/);
+  await page.locator('.vo .inbox').screenshot({path:join(work,'quick-no-reply.png'),animations:'disabled'});
+  await suggestion.getByRole('button',{name:'查看详情'}).click();
+  await dialog.getByText(skip.incoming,{exact:true}).waitFor();
+  await dialog.getByRole('button',{name:'关闭',exact:true}).click();
+  await dialog.waitFor({state:'hidden'});
+  assert.deepEqual(quickCounts(),[writesBefore,priorSends,priorCalls]);
+  await page.setViewportSize({width:960,height:700});
+  await page.emulateMedia({colorScheme:'light'});
+  await page.waitForFunction(()=>document.documentElement.dataset.vsTheme==='light');
+  assert.ok(await suggestion.evaluate(el=>[el,...el.querySelectorAll('p,button,.cap')].every(n=>n.scrollWidth<=n.clientWidth+1)));
+  await page.locator('.vo .inbox').screenshot({path:join(work,'quick-no-reply-compact.png'),animations:'disabled'});
+  await quick.click();
+  await page.getByText('已标记为无需回复。',{exact:true}).waitFor();
+  await page.locator('.vo .inbox').getByText(separate.incoming,{exact:true}).waitFor();
+  assert.equal(await dialog.count(),0);
+  assert.equal(await quick.count(),0);
+  assert.equal(service.agent.storage.task(skip.taskId).status,'cancelled');
+  assert.equal(service.agent.storage.task(separate.taskId).status,'waiting_owner');
+  assert.deepEqual(quickCounts(),[writesBefore+1,priorSends,priorCalls]);
+  // An incoming update after render invalidates this decision. Do not
+  // transfer a click to the new question, even though the ID is unchanged.
+  service.agent.storage.saveTask({...separate,ownerReview:'skip',informationVersion:8});
+  service.changed();await events;
+  await quick.waitFor();
+  const question='时间改到下午可以吗？';
+  service.agent.storage.saveTask({...separate,question,informationVersion:9});
+  service.bump();
+  await quick.click();
+  await suggestion.getByText(question,{exact:true}).waitFor();
+  assert.equal(await quick.count(),0);
+  assert.equal(service.agent.storage.task(separate.taskId).status,'waiting_owner');
+  assert.deepEqual(quickCounts(),[writesBefore+2,priorSends,priorCalls]);
   assert.deepEqual(faults, []);
   console.log(JSON.stringify({ work, registrations, configured, pages, polls, commands, included: 3, simulatedSends: sends.length, simulatedModelCalls: modelRequests.length }));
 } catch (error) {
