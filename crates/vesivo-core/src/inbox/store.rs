@@ -222,6 +222,60 @@ impl Store {
         }
         Ok("self_unattributed")
     }
+    // A dispatch lookup can reveal an edit even when the collection cursor
+    // has passed this message. Only update this exact, still-visible peer row.
+    // Never create an inbox event, revive deleted bodies or move the cursor.
+    pub(super) fn refresh_reply_source(&self, old: &V, fresh: &V) -> Result<bool> {
+        let chat = s(&old["chatId"]);
+        validate_message(fresh, chat)?;
+        if fresh["messageId"] != old["messageId"]
+            || fresh["createTimeMs"] != old["createTimeMs"]
+            || fresh["sender"]["id"] != old["sender"]["id"]
+            || fresh["sender"]["type"] != old["sender"]["type"]
+            || fresh["msgType"] != old["msgType"]
+            || yes(&fresh["bodyDeleted"])
+            || yes(&old["bodyDeleted"])
+            || yes(&old["deleted"])
+            || old["source"] != "peer"
+        {
+            return fail("permission", "无法核对原来信，未发送。");
+        }
+        if !yes(&fresh["deleted"])
+            && [
+                "text",
+                "richText",
+                "imageKeys",
+                "mentionOpenIds",
+                "mentionsAll",
+                "unverifiedAll",
+            ]
+            .iter()
+            .all(|field| old[*field] == fresh[*field])
+        {
+            return Ok(false);
+        }
+        if n(&fresh["updateTimeMs"]) < n(&old["updateTimeMs"]) && !yes(&fresh["deleted"]) {
+            return fail("conflict", "原来信版本不一致，未发送。");
+        }
+        let mut updated = fresh.clone();
+        if yes(&fresh["deleted"]) {
+            // Keep only the original identity on a recall, even if a
+            // transport supplied a replacement or the previous body.
+            updated = json!({"messageId":old["messageId"], "chatId":chat,
+                "msgType":old["msgType"], "sender":old["sender"],
+                "createTimeMs":old["createTimeMs"], "deleted":true});
+        }
+        if self.db.execute(
+            "UPDATE messages SET message_json=? WHERE account_key=? AND chat_id=? AND message_id=?
+            AND NOT coalesce(json_extract(message_json,'$.bodyDeleted'),0)
+            AND NOT coalesce(json_extract(message_json,'$.deleted'),0)",
+            params![updated.to_string(), self.key, chat, s(&old["messageId"])],
+        )? != 1
+        {
+            return Err(safe_error("conflict"));
+        }
+        Ok(true)
+    }
     pub(super) fn stored_message(&self, chat: &str, id: &str) -> Result<Option<V>> {
         let mut q = self.db.prepare_cached(
             "SELECT message_json FROM messages WHERE account_key=? AND chat_id=? AND message_id=?",

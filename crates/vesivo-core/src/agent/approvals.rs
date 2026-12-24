@@ -2,7 +2,7 @@ use super::*;
 
 // Bind a saved reply to the whole incoming turn, including image supplements.
 // The store returns a stable message order. Do not retain another copy of the text.
-fn reply_sources(t: &V) -> V {
+pub(super) fn reply_sources(t: &V) -> V {
     let ids: std::collections::BTreeSet<_> = items(&t["source"]["messageIds"])
         .iter()
         .chain(items(&t["imageFollowUps"]))
@@ -484,6 +484,49 @@ impl Service {
         );
         self.save_task(t)?;
         Ok(a)
+    }
+    // A reply may cover several messages even if Feishu only quotes the last.
+    // Never look up unrelated context or widen the current reading window.
+    pub(crate) fn dispatch_sources(&self, ctx: &V) -> Result<Vec<V>> {
+        let t = &ctx["task"];
+        let parent = &ctx["arguments"]["parentMessageId"];
+        let ids = if is_reply_task(t) {
+            reply_sources(t)
+        } else if !parent.is_null() {
+            json!([parent])
+        } else {
+            return Ok(Vec::new());
+        };
+        let chat = s(&t["chatId"]);
+        let grant = self
+            .grants()?
+            .into_iter()
+            .find(|g| g["grantId"] == ctx["policy"]["readGrantId"])
+            .ok_or_else(|| safe_error("permission"))?;
+        let since = self.local_read_start_ms(&self.agent_chat(chat)?, &grant)?;
+        let mut messages = self.list_messages(chat, Some(&ids))?;
+        allow(
+            !messages.is_empty()
+                && messages.len() == items(&ids).len()
+                && (parent.is_null() || has(&ids, parent))
+                && messages.iter().all(|m| {
+                    m["source"] == "peer"
+                        && !yes(&m["baseline"])
+                        && yes(&m["eligibleForReply"])
+                        && integer(&m["createTimeMs"], since, self.now())
+                }),
+            "原来信已不可用，未发送。",
+        )?;
+        if let Some(version) = ctx["approval"].get("sourceVersion") {
+            check(
+                *version == reply_source_version(&messages),
+                "conflict",
+                "原来信已变化，未发送。",
+            )?;
+        }
+        // Keep the quoted message closest to dispatch.
+        messages.sort_by_key(|m| m["messageId"] == *parent);
+        Ok(messages)
     }
     fn check_reply_sources(&self, t: &V, a: &V) -> Result<Vec<V>> {
         let sources = reply_sources(t);

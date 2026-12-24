@@ -810,6 +810,154 @@ fn saved_reply_recheck_rejects_changed_or_removed_messages_in_the_whole_turn() {
 }
 
 #[test]
+fn changed_feishu_parent_cannot_send_a_rechecked_draft() {
+    let (dir, h, mut v) = setup();
+    h.push(answer("我会参加。"));
+    h.feed(&mut v, incoming(PERSON, "om_edit", "明天开会"));
+    let old = approval(&v);
+    h.advance(600_000);
+    call(
+        &mut v,
+        "approvals.decide",
+        json!({"approvalId":old["approvalId"],"decision":"recheck"}),
+    );
+    let fresh = approval(&v);
+    h.incoming
+        .lock()
+        .unwrap()
+        .iter_mut()
+        .find(|m| m["messageId"] == "om_edit")
+        .unwrap()["text"] = json!("取消会议");
+    approve(&mut v, &fresh["approvalId"]);
+    assert_eq!(h.writes(), 0);
+    assert_eq!(first(&v)["status"], "waiting_owner");
+    assert!(!v.uncertain(s(&old["taskId"])).unwrap());
+    let db = message_db(&dir, &v);
+    assert_eq!(
+        db.query_row("SELECT count(*) FROM operations", [], |r| r
+            .get::<_, i64>(0))
+            .unwrap(),
+        0
+    );
+    assert_eq!(
+        v.list_messages(PERSON, None)
+            .unwrap()
+            .iter()
+            .find(|m| m["messageId"] == "om_edit")
+            .unwrap()["text"],
+        "取消会议"
+    );
+    assert!(
+        v.agent_snapshot().unwrap()["approvals"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|a| a["status"] != "pending")
+    );
+    let held = first(&v);
+    assert!(s(&held["reason"]).contains("未发送"));
+    h.push(answer("知道了，那就取消。"));
+    call(&mut v, "tasks.inbox", action(&held, "redraft", ""));
+    v.agent_tick().unwrap();
+    let new = approval(&v);
+    assert!(
+        h.requests.lock().unwrap().last().unwrap()["messages"]
+            .to_string()
+            .contains("取消会议")
+    );
+    assert_eq!((h.count(), h.writes()), (2, 0));
+    assert_ne!(fresh["approvalId"], new["approvalId"]);
+    approve(&mut v, &new["approvalId"]);
+    assert_eq!(h.writes(), 1);
+    assert_eq!(first(&v)["status"], "completed");
+}
+
+#[test]
+fn a_recalled_only_message_leaves_no_pending_reply_or_send_to_retry() {
+    let (dir, h, mut v) = setup();
+    h.push(answer("收到。"));
+    h.feed(&mut v, incoming(PERSON, "om_recalled", "这条先不发。"));
+    let a = approval(&v);
+    h.incoming
+        .lock()
+        .unwrap()
+        .iter_mut()
+        .find(|m| m["messageId"] == "om_recalled")
+        .unwrap()["deleted"] = json!(true);
+    approve(&mut v, &a["approvalId"]);
+    drop(v);
+    let mut v = restore(&dir, &h);
+    let retired = v.agent_task(s(&a["taskId"])).unwrap();
+    assert_eq!(retired["status"], "cancelled");
+    assert!(final_state(&retired));
+    assert!(items(&retired["pendingCalls"]).is_empty());
+    assert!(items(&v.agent_snapshot().unwrap()["approvals"]).is_empty());
+    assert_eq!(
+        request(&mut v, "tasks.inbox", action(&retired, "redraft", ""))["ok"],
+        false
+    );
+    assert_eq!(
+        request(
+            &mut v,
+            "approvals.decide",
+            json!({"decision":"approve","approvalId":a["approvalId"]})
+        )["ok"],
+        false
+    );
+    v.agent_tick().unwrap();
+    assert_eq!((h.count(), h.writes()), (1, 0));
+}
+
+#[test]
+fn dispatch_checks_earlier_messages_and_never_imports_a_different_sender() {
+    for (patch, expected) in [
+        (json!({"text":"改到下周"}), "改到下周"),
+        (json!({"deleted":true}), ""),
+        (
+            json!({"sender":{"id":"ou_other","type":"user"},"text":"其他人"}),
+            "明天开会",
+        ),
+    ] {
+        let (_dir, h, mut v) = setup();
+        h.push(answer("可以。"));
+        h.feed(&mut v, incoming(PERSON, "om_first", "明天开会"));
+        h.push(answer("可以，上午见。"));
+        h.feed(&mut v, incoming(PERSON, "om_last", "上午十点。"));
+        let a = approval(&v);
+        assert_eq!(a["arguments"]["parentMessageId"], "om_last");
+        assert_eq!(items(&first(&v)["source"]["messageIds"]).len(), 2);
+        {
+            let mut incoming = h.incoming.lock().unwrap();
+            let initial = incoming
+                .iter_mut()
+                .find(|m| m["messageId"] == "om_first")
+                .unwrap();
+            extend(initial, patch);
+        }
+        approve(&mut v, &a["approvalId"]);
+        assert_eq!(h.writes(), 0);
+        assert_eq!(first(&v)["status"], "waiting_owner");
+        let stored = v.list_messages(PERSON, Some(&json!(["om_first"]))).unwrap();
+        assert_eq!(s(&stored[0]["text"]), expected);
+        assert_eq!(stored[0]["sender"]["id"], PEER);
+        assert_eq!(yes(&stored[0]["deleted"]), expected.is_empty());
+        assert_eq!(h.count(), 2);
+        if expected.is_empty() {
+            let held = first(&v);
+            h.push(answer("上午见。"));
+            call(&mut v, "tasks.inbox", action(&held, "redraft", ""));
+            v.agent_tick().unwrap();
+            let next = approval(&v);
+            assert_eq!(next["arguments"]["parentMessageId"], "om_last");
+            assert_eq!(h.writes(), 0);
+            approve(&mut v, &next["approvalId"]);
+            assert_eq!(h.writes(), 1);
+            assert_eq!(first(&v)["status"], "completed");
+        }
+    }
+}
+
+#[test]
 fn legacy_reply_without_source_version_requires_a_complete_preview() {
     for complete in [true, false] {
         let (dir, h, mut v) = setup();

@@ -1182,6 +1182,20 @@ fn stale_parent_lookup_can_only_consume_a_live_approval() {
             .unwrap(),
         "prepared"
     );
+    let original = first(&v);
+    h.push(answer("a new answer after checking expiry"));
+    call(
+        &mut v,
+        "tasks.inbox",
+        json!({"taskId":original["taskId"], "version":original["informationVersion"],"action":"redraft","note":""}),
+    );
+    v.agent_tick().unwrap();
+    let fresh = approval(&v);
+    assert_ne!(fresh["approvalId"], a["approvalId"]);
+    assert_eq!(h.writes(), 0);
+    approve(&mut v, &fresh["approvalId"]);
+    assert_eq!(h.writes(), 1);
+    assert_eq!(first(&v)["status"], "completed");
 }
 #[test]
 fn unknown_usage_blocks_draft_and_cannot_be_fabricated_by_restart_or_deletion() {

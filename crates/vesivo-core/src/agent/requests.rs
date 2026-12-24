@@ -755,6 +755,7 @@ impl Service {
                 "conflict",
                 "没有可更新的草稿。",
             )?;
+            self.renew_unsent_reply(&mut t)?;
             if action == "answer" {
                 t["ownerNote"] = json!(s(&p["note"]).trim())
             }
