@@ -203,7 +203,7 @@ async function complete() {
     wide @update:open="reviewKey=''">
     <div class="vc vo-review">
       <p class="vs-preserve-text"><template v-if="sender(review)">{{sender(review)}}：</template>{{incoming(review)}}</p>
-      <ConversationReview :key="review.key" :item="review" :recipient="sender(review) || chatName(review.chatId)"/>
+      <ConversationReview :key="client.reviewKey(review.key)" :item="review" :recipient="sender(review) || chatName(review.chatId)"/>
       <p v-if="client.error" class="vs-inline-notice" role="alert">{{client.error}}</p>
     </div>
   </Modal>

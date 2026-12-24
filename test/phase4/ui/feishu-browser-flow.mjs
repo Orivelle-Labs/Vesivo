@@ -1159,6 +1159,20 @@ try {
   assert.equal(await inline.inputValue(),'请把链接发来。');
   await page.evaluate(s=>globalThis.pushState(s),nativeView(service.snapshot()));
   assert.equal(await inline.inputValue(),'请把链接发来。');
+  // Reauthorizing the same account keeps the approval, not an unsent edit.
+  const relogin = structuredClone(nativeView(service.snapshot()));
+  relogin.connection.sessionId = randomUUID();
+  const inlineReview = page.getByRole('checkbox',{name:'核验后复盘修改稿'});
+  await inlineReview.uncheck();
+  await page.evaluate(s=>globalThis.pushState(s),relogin);
+  assert.equal(await inline.inputValue(),'可以，麻烦发一下链接。');
+  assert.equal(await inlineReview.count(),0);
+  await inline.fill('重新登录后的新修改。');
+  assert.equal(await inlineReview.isChecked(),true);
+  await page.evaluate(s=>globalThis.pushState(s),nativeView(service.snapshot()));
+  assert.equal(await inline.inputValue(),'可以，麻烦发一下链接。');
+  await inline.fill('请把链接发来。');
+  assert.equal(sends.length,1);
   await page.screenshot({path:join(work,'inbox.png')});
   await click('总结会话');
   await dialog.getByText('已选 3 条').waitFor();
