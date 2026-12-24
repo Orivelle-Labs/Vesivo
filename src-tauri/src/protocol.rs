@@ -515,23 +515,7 @@ fn validate_agent(method: &str, p: &Value) -> NativeResult<()> {
             ensure(p["chatId"].as_str().is_some_and(chat_id))?;
         }
         "agent.replies" => {
-            if let Some(consent) = p.get("taskExtraction") {
-                fields(p, &["scope", "delivery", "taskExtraction"])?;
-                if consent != false {
-                    fields(consent, &["grantId", "modelFingerprint", "confirm"])?;
-                    ensure(
-                        consent["confirm"] == true
-                            && consent["grantId"].as_str().is_some_and(valid_id)
-                            && consent["modelFingerprint"].as_str().is_some_and(|s| {
-                                s.len() == 64
-                                    && s.bytes()
-                                        .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-                            }),
-                    )?;
-                }
-            } else {
-                fields(p, &["scope", "delivery"])?;
-            }
+            fields(p, &["scope", "delivery"])?;
             ensure(
                 matches!(p["scope"].as_str(), Some("both" | "direct" | "mentioned"))
                     && matches!(p["delivery"].as_str(), Some("review" | "auto")),
@@ -1735,12 +1719,11 @@ mod tests {
             json!({"scope":"both", "delivery":"auto", "enabled":true})
         ));
         let settings = |x: Value| json!({"scope":"both","delivery":"review","taskExtraction":x});
-        let opt_in = json!({"grantId":"read1","modelFingerprint":"b".repeat(64),"confirm":true});
-        assert!(valid("agent.replies", settings(opt_in.clone())));
-        assert!(valid("agent.replies", settings(json!(false))));
         for bad in [
             Value::Null,
             json!(true),
+            json!(false),
+            json!({"grantId":"read1","modelFingerprint":"b".repeat(64),"confirm":true}),
             json!({"confirm":true}),
             json!({"grantId":"read1","modelFingerprint":"b".repeat(64),"confirm":false}),
             json!({"grantId":"read1","modelFingerprint":"b".repeat(64),"confirm":true,"actions":["reply"]}),

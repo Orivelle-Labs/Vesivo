@@ -442,10 +442,9 @@ impl Harness {
 fn real_core_task_extraction_uses_task_route_and_never_a_reply_or_learning_ticket() {
     let mut h = Harness::new();
     let grant = h.prepare_inbox(true);
-    h.send(
-        "agent.replies",
-        json!({"scope":"both","delivery":"review",
-        "taskExtraction":{"grantId":grant,"confirm":true,"modelFingerprint":"f".repeat(64)}}),
+    assert_eq!(
+        h.core.snapshot().unwrap()["agent"]["taskExtraction"]["grantId"],
+        grant
     );
     h.send("agent.takeover", json!({"chatId":CHAT,"takenOver":true}));
     h.host.now.fetch_add(31000, Ordering::SeqCst);

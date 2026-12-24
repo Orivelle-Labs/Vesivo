@@ -168,6 +168,8 @@ fn takeover_keeps_group_watch_and_tasks_live_without_replying() {
     h.feed(&mut v, mine);
     drop(v);
     let mut v = restore(&dir, &h);
+    h.expect_extraction();
+    extraction_tests::flush(&mut v, &h);
     let p = v.policy(&v.active_key().unwrap(), GROUP).unwrap();
     assert_eq!(p["takenOver"], true);
     assert!(p["autoUntil"].is_null());
@@ -185,7 +187,7 @@ fn takeover_keeps_group_watch_and_tasks_live_without_replying() {
     assert!(!items(&list(&mut v, "")["days"]).is_empty());
     denied(&mut v, &updated, "draft");
     assert!(items(&v.agent_snapshot().unwrap()["approvals"]).is_empty());
-    assert_eq!((h.count(), h.writes()), (2, 0));
+    assert_eq!((h.count(), h.writes()), (3, 0));
     call(
         &mut v,
         "agent.takeover",
@@ -241,6 +243,8 @@ fn a_new_watched_item_after_owner_speech_can_be_drafted_without_enabling_auto_se
     let mut mine = incoming(GROUP, "om_me", "我核对另一件事。");
     mine["sender"]["id"] = json!(OWNER);
     h.feed(&mut v, mine);
+    h.expect_extraction();
+    extraction_tests::flush(&mut v, &h);
     send_report(&mut v, &h, GROUP, "om_report", "P0 INC-426", json!({}));
     let account = v.active_key().unwrap();
     let before = v.policy(&account, GROUP).unwrap();
@@ -285,12 +289,13 @@ fn speaking_in_a_watched_group_retires_the_draft_but_keeps_the_analysis_batch() 
     assert_eq!(retired["status"], "cancelled");
     assert!(retired["ownerReview"].is_null());
     denied(&mut v, &item, "draft");
+    h.expect_extraction();
     h.feed(&mut v, incoming(GROUP, "om_later", "INC-426 仍在复核"));
     assert_eq!(stats(&v)["rules"][0]["pending"], 1);
     h.push(reports(&[report("om_later")]));
     h.advance(300_000);
     v.agent_tick().unwrap();
-    assert_eq!(input(&h, 2)["incoming"][0]["id"], "om_later");
+    assert_eq!(input(&h, 3)["incoming"][0]["id"], "om_later");
     assert_eq!(stats(&v)["rules"][0]["failed"], 0);
     assert_eq!(h.writes(), 0);
 }

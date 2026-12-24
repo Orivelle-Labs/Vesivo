@@ -123,6 +123,11 @@ impl Host for Mock {
                 .unwrap()
                 .pop_front()
                 .expect("model response required");
+            if reply["expectExtraction"] == true {
+                assert_eq!(params["messages"][0]["content"], TASK_EXTRACTION_PROMPT);
+                assert_eq!(params["tools"], json!([]));
+                reply = answer(r#"{"tasks":[]}"#);
+            }
             if reply["cancel"] == true {
                 self.cancelled.store(true, SeqCst);
                 return Err(safe_error("process"));
@@ -241,6 +246,9 @@ impl Host for Mock {
 impl Mock {
     fn push(&self, v: V) {
         self.queue.lock().unwrap().push_back(v)
+    }
+    fn expect_extraction(&self) {
+        self.push(json!({"expectExtraction":true}))
     }
     fn advance(&self, ms: i64) {
         self.time.fetch_add(ms, SeqCst);
@@ -656,8 +664,11 @@ fn fresh_followups_after_owner_speech_get_a_draft_without_sending_or_asking_agai
             follow["mentionOpenIds"] = json!([OWNER]);
         }
         h.push(answer("方便把现在看到的提示发给我吗？"));
+        if !custom {
+            h.expect_extraction();
+        }
         h.feed(&mut v, follow);
-        assert_eq!((h.count(), h.writes()), (1, 0));
+        assert_eq!((h.count(), h.writes()), (1 + usize::from(!custom), 0));
         assert_eq!(approval(&v)["arguments"]["parentMessageId"], "om_still");
         let t = first(&v);
         assert!(t["ownerReview"].is_null() && t["question"].is_null() && t["autoRuleId"].is_null());
@@ -679,12 +690,13 @@ fn explicit_owner_handoff_still_blocks_new_drafts_after_speaking() {
     let mut mine = incoming(PERSON, "om_manual", "我自己跟进。");
     mine["sender"]["id"] = json!(OWNER);
     h.feed(&mut v, mine);
+    h.expect_extraction();
     h.feed(&mut v, incoming(PERSON, "om_while_manual", "还有问题。"));
     h.advance(31 * 60_000);
     h.feed(&mut v, incoming(PERSON, "om_follow_manual", "现在呢？"));
     let p = v.policy(&v.active_key().unwrap(), PERSON).unwrap();
     assert!(yes(&p["takenOver"]) && p["autoUntil"].is_null());
-    assert_eq!((h.count(), h.writes()), (0, 0));
+    assert_eq!((h.count(), h.writes()), (1, 0));
     assert!(items(&v.agent_snapshot().unwrap()["approvals"]).is_empty());
 }
 
@@ -937,7 +949,6 @@ fn reply_requires_turn_bound_approval_and_verified_readback() {
 #[test]
 fn later_incoming_invalidates_prior_approval_and_owner_reply_stops_draft() {
     let (_root, h, mut v) = setup();
-    extraction_tests::opt_in(&mut v);
     h.push(answer("第一稿"));
     h.feed(&mut v, incoming(PERSON, "om_1", "今天？"));
     let a = approval(&v);
@@ -997,14 +1008,15 @@ fn release_quiet_period_follows_the_last_private_message_without_losing_pending_
     h.feed(&mut v, mine);
     h.advance(29 * 60_000 - 31_000);
     h.push(answer("有什么事吗？"));
+    h.expect_extraction();
     h.feed(&mut v, incoming(PERSON, "om_29", "有空吗？"));
     assert_eq!(first(&v)["status"], "waiting_owner");
     let original = approval(&v);
-    assert_eq!((h.count(), h.writes()), (1, 0));
+    assert_eq!((h.count(), h.writes()), (2, 0));
     h.push(answer("明天想约几点？"));
     h.advance(2 * 60_000 - 31_000);
     h.feed(&mut v, incoming(PERSON, "om_31", "明天时间如何？"));
-    assert_eq!((h.count(), h.writes()), (2, 0));
+    assert_eq!((h.count(), h.writes()), (3, 0));
     let pending = first(&v);
     assert_eq!(pending["status"], "waiting_owner");
     assert_eq!(latest(&pending), "om_31");
@@ -1013,7 +1025,7 @@ fn release_quiet_period_follows_the_last_private_message_without_losing_pending_
     h.push(answer("我们明天沟通。"));
     h.advance(30 * 60_000 - 31_000);
     h.feed(&mut v, incoming(PERSON, "om_61", "请再看看。"));
-    assert_eq!((h.count(), h.writes()), (3, 1));
+    assert_eq!((h.count(), h.writes()), (4, 1));
     assert_eq!(h.sent.lock().unwrap()[0]["text"], "我们明天沟通。");
     call(
         &mut v,
@@ -1022,7 +1034,7 @@ fn release_quiet_period_follows_the_last_private_message_without_losing_pending_
     );
     h.advance(31 * 60_000);
     h.feed(&mut v, incoming(PERSON, "om_later", "还在吗？"));
-    assert_eq!((h.count(), h.writes()), (3, 1));
+    assert_eq!((h.count(), h.writes()), (4, 1));
 }
 
 #[test]
@@ -1055,6 +1067,106 @@ fn no_automatic_send_before_explicit_rule_or_for_old_draft() {
     assert_eq!(h.count(), 2);
 }
 #[test]
+fn pausing_collection_disables_processing_until_both_are_explicitly_resumed() {
+    let (root, h, mut v) = setup();
+    let grant = v.grants().unwrap()[0].clone();
+    let id = &grant["grantId"];
+    let before = v.agent_snapshot().unwrap();
+    let pause = |paused| json!({"grantId":id,"paused":paused});
+    let start = json!({"enabled":true});
+    let bind = json!({"grantId":id,"modelFingerprint":fp(),"confirm":true});
+    assert_eq!(
+        request(
+            &mut v,
+            "reading.pause",
+            json!({"grantId":"stale","paused":true})
+        )["ok"],
+        false
+    );
+    assert_eq!(v.agent_snapshot().unwrap()["enabled"], true);
+    let revision = v.revision().unwrap();
+    let events = h.events.lock().unwrap().len();
+    call(&mut v, "reading.pause", pause(true));
+    assert_eq!(v.revision().unwrap(), revision + 2); // receipt and one state change
+    assert_eq!(h.events.lock().unwrap().len(), events + 1);
+    let paused = v.snapshot().unwrap();
+    assert_eq!(paused["readGrants"][0]["collectionPaused"], true);
+    assert_eq!(paused["agent"]["enabled"], false);
+    assert_eq!(paused["autonomousEnabled"], false);
+    assert_eq!(paused["writesEnabled"], false);
+    assert_eq!(paused["agent"]["defaultPolicy"], before["defaultPolicy"]);
+    assert_eq!(paused["agent"]["taskExtraction"], before["taskExtraction"]);
+    assert_eq!(
+        request(&mut v, "agent.configure", start.clone())["ok"],
+        false
+    );
+    assert_eq!(request(&mut v, "agent.drafts", bind)["ok"], false);
+    drop(v);
+    let mut v = restore(&root, &h);
+    assert_eq!(v.agent_snapshot().unwrap()["enabled"], false);
+    call(&mut v, "reading.pause", pause(false));
+    assert_eq!(v.agent_snapshot().unwrap()["enabled"], false);
+    assert_eq!(
+        v.grants().unwrap()[0],
+        merged(grant.clone(), &json!({"collectionPaused":false}))
+    );
+    call(&mut v, "agent.configure", start);
+    assert_eq!(v.agent_snapshot().unwrap()["enabled"], true);
+    call(&mut v, "agent.configure", json!({"enabled":false}));
+    assert_eq!(v.grants().unwrap()[0]["collectionPaused"], false);
+    assert_eq!((h.count(), h.writes()), (0, 0));
+}
+
+#[test]
+fn pause_and_legacy_paused_inbox_both_retire_unsent_approvals() {
+    for upgrade in [false, true] {
+        let (root, h, mut v) = setup();
+        h.push(answer("今天可以。"));
+        h.feed(&mut v, incoming(PERSON, "om_pause", "今天行吗？"));
+        let a = approval(&v);
+        call(
+            &mut v,
+            "approvals.decide",
+            json!({"approvalId":a["approvalId"],"decision":"approve"}),
+        );
+        let account = v.active_key().unwrap();
+        assert_eq!(v.approvals(&account).unwrap()[0]["status"], "approved");
+        let id = v.grants().unwrap()[0]["grantId"].clone();
+        if upgrade {
+            v.db.execute("UPDATE grants SET grant_json=json_set(grant_json,'$.collectionPaused',json('true')) WHERE grant_id=?", [s(&id)]).unwrap();
+            drop(v);
+            v = restore(&root, &h);
+        } else {
+            let pause = json!({"grantId":id,"paused":true});
+            // Fail the last write after updating both the grant and the approval.
+            v.db.execute_batch(
+                "CREATE TEMP TRIGGER fail_stop BEFORE UPDATE ON agent_settings
+                 WHEN NEW.key='enabled' BEGIN SELECT RAISE(ABORT,'fixture'); END;",
+            )
+            .unwrap();
+            assert_eq!(request(&mut v, "reading.pause", pause.clone())["ok"], false);
+            assert!(!yes(&v.grants().unwrap()[0]["collectionPaused"]));
+            assert_eq!(v.agent_snapshot().unwrap()["enabled"], true);
+            assert_eq!(v.approvals(&account).unwrap()[0]["status"], "approved");
+            v.db.execute_batch("DROP TRIGGER fail_stop").unwrap();
+            call(&mut v, "reading.pause", pause);
+        }
+        assert_eq!(v.agent_snapshot().unwrap()["enabled"], false);
+        assert_eq!(v.approvals(&account).unwrap()[0]["status"], "expired");
+        call(
+            &mut v,
+            "reading.pause",
+            json!({"grantId":id,"paused":false}),
+        );
+        v.agent_tick().unwrap();
+        call(&mut v, "agent.configure", json!({"enabled":true}));
+        v.agent_tick().unwrap();
+        assert_eq!(v.approvals(&account).unwrap()[0]["status"], "expired");
+        assert_eq!((h.count(), h.writes()), (1, 0));
+    }
+}
+
+#[test]
 fn revocation_checks_the_current_account_and_replays_only_the_same_receipt() {
     let (_root, _h, mut v) = setup();
     let grant = v.grants().unwrap()[0]["grantId"].clone();
@@ -1070,6 +1182,8 @@ fn revocation_checks_the_current_account_and_replays_only_the_same_receipt() {
     let mut r = json!({"requestId":"revoke","method":"reading.revoke","params":{"grantId":grant},"expectedRevision":v.revision().unwrap()});
     assert_eq!(v.handle(&r, false)["ok"], true);
     assert_eq!(v.grants().unwrap()[0]["decision"], "revoked");
+    assert_eq!(v.agent_snapshot().unwrap()["enabled"], false);
+    assert!(v.agent_snapshot().unwrap()["taskExtraction"].is_null());
     assert_eq!(v.handle(&r, false)["duplicate"], true);
     r["params"]["grantId"] = json!("other-grant");
     assert_eq!(v.handle(&r, false)["error"]["kind"], "conflict");

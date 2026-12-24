@@ -121,7 +121,6 @@ const startMode = computed(() => dpopFailure.value ? 'reauthorize' : stage.value
 const readLabel=computed(()=>!client.globalRead?'未开启':!client.globalRead.automatic?'按需读取':client.globalRead.expiresAtMs?'限时收信':'持续收信');
 watch([()=>client.connectionOpen,connectionContext],()=>{panel.value='main';});
 function back(){panel.value='main';revokeRead.value=false;toolsConsent.value=false;toolCapabilities.value=[];}
-function agent(){client.connectionOpen=false;client.conversationPanel={kind:'agent'};}
 function read(){client.connectionOpen=false;client.conversationPanel={kind:'inbox'};}
 async function close(open: boolean) {
   if (!open && cancellableFlow.value) await client.call('connection.cancel', {});
@@ -239,7 +238,6 @@ function formatCredentialTime(value: string | null | undefined) {
         </details>
         <div class="account-rows">
           <button class="line" :disabled="!client.feishuReady" @click="panel='read'"><Icon name="inbox"/>收信授权<em>{{readLabel}}</em><Icon name="right"/></button>
-          <button class="line" :disabled="!client.feishuReady" @click="agent"><Icon name="send"/>发送方式<em>{{client.replies.delivery==='auto'?'自动发送':'逐条确认'}}</em><Icon name="right"/></button>
           <button class="line" @click="panel='tools'"><Icon name="shieldcheck"/>扩展权限<em>文档、日历等</em><Icon name="right"/></button>
           <button class="line" @click="panel='expiry'"><Icon name="clock"/>授权详情<em>{{connection?.refresh.issued?'可续期':'未确认'}}</em><Icon name="right"/></button>
         </div>
@@ -285,7 +283,6 @@ function formatCredentialTime(value: string | null | undefined) {
         <div class="pad">
           <div class="line">当前授权到期<em>{{formatCredentialTime(connection.refresh.accessExpiresAt)}}</em></div>
           <div class="line">续期凭据到期<em>{{formatCredentialTime(connection.refresh.expiresAt)}}</em></div>
-          <div class="line">设备密钥<em>{{connection.refresh.dpopKeyStatus||'未确认'}}</em></div>
           <div class="line">令牌类型<em>{{connection.refresh.tokenType||'未确认'}}</em></div>
         </div>
         <div class="actions"><button class="btn" @click="back">返回</button><button class="btn primary" :disabled="client.busy" @click="start('create')">重新授权</button></div>

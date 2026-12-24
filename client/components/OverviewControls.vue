@@ -9,6 +9,7 @@ const router = useRouter();
 const grant = computed(() => client.globalRead);
 const collecting = computed(() => grant.value?.automatic === true && !grant.value.collectionPaused);
 const enabled = computed(() => !!client.snapshot?.agent.enabled);
+const needsCollection = computed(() => !enabled.value && grant.value?.automatic && grant.value.collectionPaused);
 const locked = computed(() => client.busy || client.snapshot?.runtime.sleeping);
 function manage() {
   client.error = null;
@@ -18,8 +19,9 @@ async function switchCollection() {
   const g = grant.value;
   if (!g?.automatic) { client.conversationPanel = {kind:'inbox'}; return; }
   const paused = collecting.value;
+  const stopAgent = paused && enabled.value;
   if (await client.call('reading.pause', {grantId:g.grantId, paused}))
-    client.notify(paused ? '自动收集已暂停。' : '已恢复收信。');
+    client.notify(stopAgent ? '已暂停自动收集和自主代理。' : paused ? '自动收集已暂停。' : '已恢复收信。');
 }
 async function switchAgent() {
   const start = !enabled.value;
@@ -49,8 +51,8 @@ async function switchAgent() {
     <template v-else>
       <button role="switch" :aria-checked="collecting" :title="collecting ? '暂停收集' : grant?.automatic ? '继续收集' : '开启收信'"
         :disabled="locked" @click="switchCollection"><Icon name="inbox"/>自动收集<i aria-hidden="true"/></button>
-      <button role="switch" :aria-checked="enabled" :title="enabled ? '暂停处理' : !client.modelReady ? '核对模型' : '继续处理'"
-        :disabled="locked" @click="switchAgent"><Icon name="sparkle"/>自主代理<i aria-hidden="true"/></button>
+      <button role="switch" :aria-checked="enabled" :title="needsCollection ? '请先恢复自动收集' : enabled ? '暂停处理' : !client.modelReady ? '核对模型' : '继续处理'"
+        :disabled="locked || needsCollection" @click="switchAgent"><Icon name="sparkle"/>自主代理<i aria-hidden="true"/></button>
     </template>
     <button v-if="client.feishuReady" class="manage" aria-haspopup="dialog" title="自主代理设置" @click="manage">
       <Icon name="settings"/>管理

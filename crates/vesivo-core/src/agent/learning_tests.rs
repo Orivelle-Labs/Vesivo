@@ -33,7 +33,6 @@ fn chosen(preview: &V, indices: &[usize]) -> V {
 #[test]
 fn manual_takeover_preserves_summary_selection_local_commitments_and_learning() {
     let (_root, h, mut v) = setup();
-    extraction_tests::opt_in(&mut v);
     enable(&mut v);
     h.push(answer("旧草稿"));
     h.feed(&mut v, incoming(PERSON, "om_ask", "明天有日报吗？"));
@@ -77,7 +76,7 @@ fn manual_takeover_preserves_summary_selection_local_commitments_and_learning() 
         true
     );
     assert!(items(&v.agent_snapshot().unwrap()["approvals"]).is_empty());
-    assert_eq!((h.count(), h.writes()), (4, 0)); // plus the separately authorized recognition
+    assert_eq!((h.count(), h.writes()), (4, 0)); // includes the default task recognition
 }
 
 #[test]
@@ -655,6 +654,9 @@ fn migration_rescreens_legacy_candidates_and_splits_previously_implicit_reviews_
     enable(&mut v);
     let a = v.active_key().unwrap();
     for key in ["old", "read", "discarded", "echo"] {
+        if key != "old" {
+            h.expect_extraction();
+        }
         h.feed(&mut v, mine(&format!("om_{key}"), key))
     }
     v.db.execute_batch("UPDATE agent_samples SET status=CASE ref WHEN 'om_read' THEN 'processed' WHEN 'om_discarded' THEN 'discarded' ELSE 'candidate' END;").unwrap();
@@ -713,11 +715,11 @@ fn migration_rescreens_legacy_candidates_and_splits_previously_implicit_reviews_
             assert_eq!(notes, prior)
         }
         previous = Some(notes);
-        assert_eq!(h.count(), 0);
+        assert_eq!(h.count(), 3);
     }
     next(&mut v, &h, r#"{"notes":[]}"#);
     assert_eq!(
-        parse(s(&h.requests.lock().unwrap()[0]["messages"][1]["content"])).unwrap(),
+        parse(s(&h.requests.lock().unwrap()[3]["messages"][1]["content"])).unwrap(),
         json!({"samples":[{"actual":"old","styleOnly":true,"index":0}],"existing":["由本人确认"]})
     );
     assert!(sample_texts(&mut v).is_empty());
@@ -775,6 +777,7 @@ fn pending_source_uses_the_related_turn_and_respects_revocation() {
     let proposal = &page["memories"][0];
     assert!(!page.to_string().contains("何时交付"));
     let query = json!({"section":"source","memoryId":proposal["memoryId"]});
+    h.expect_extraction();
     h.feed(&mut v, mine("om_later", "无关的回复"));
     let source = call(&mut v, "memory.list", query.clone());
     assert_eq!(source["updatedAtMs"], proposal["updatedAtMs"]);
@@ -876,6 +879,7 @@ fn owner_reusing_the_same_short_text_in_a_later_turn_is_not_the_earlier_draft() 
     h.feed(&mut v, reply);
     assert_eq!(v.learning_view().unwrap()["ready"], 0);
     h.advance(1_810_000);
+    h.expect_extraction();
     h.feed(&mut v, mine("om_later", "好的"));
     assert_eq!(sample_texts(&mut v), [json!("好的")]);
     next(
@@ -901,6 +905,10 @@ fn queued_manual_learning_survives_only_the_same_visible_batch_during_collection
         let r = json!({"requestId":v.id(),"method":"agent.learnNow",
             "params":{"modelFingerprint":fp()},"expectedRevision":view["revision"]});
         let grant = v.grants().unwrap()[0]["grantId"].clone();
+        let extracts = matches!(change, "added" | "replaced");
+        if extracts {
+            h.expect_extraction();
+        }
         match change {
             "none" => {
                 h.advance(31_000);
@@ -935,7 +943,10 @@ fn queued_manual_learning_survives_only_the_same_visible_batch_during_collection
             h.push(answer(r#"{"notes":[]}"#));
             v.agent_tick().unwrap();
         }
-        assert_eq!(h.count(), usize::from(change == "none"));
+        assert_eq!(
+            h.count(),
+            usize::from(change == "none") + usize::from(extracts)
+        );
         assert_eq!(h.writes(), 0);
     }
 }
@@ -1024,6 +1035,7 @@ fn invalid_evidence_is_reported_without_model_text_and_retry_preserves_batch_num
     let (_dir, h, mut v) = setup();
     enable(&mut v);
     h.feed(&mut v, mine("om_a", "第一条回复"));
+    h.expect_extraction();
     h.feed(&mut v, mine("om_b", "第二条回复"));
     let body = r#"{"notes":[{"category":"style","text":"不可泄漏的原文","indices":[2],"conflict":false}]}"#;
     next(&mut v, &h, body);
@@ -1045,7 +1057,7 @@ fn invalid_evidence_is_reported_without_model_text_and_retry_preserves_batch_num
     assert!(!logs.to_string().contains("不可泄漏"));
     assert!(!logs.to_string().contains("第二条回复"));
     assert_eq!(view["learning"]["ready"], 2);
-    let payload = parse(s(&h.requests.lock().unwrap()[0]["messages"][1]["content"])).unwrap();
+    let payload = parse(s(&h.requests.lock().unwrap()[1]["messages"][1]["content"])).unwrap();
     assert_eq!(payload[0]["index"], 0);
     assert_eq!(payload[1]["index"], 1);
     for bad in [
@@ -1070,7 +1082,7 @@ fn invalid_evidence_is_reported_without_model_text_and_retry_preserves_batch_num
         v.proposals(&v.active_key().unwrap(), None).unwrap()[0]["source"]["messageIds"],
         json!(["om_b"])
     );
-    assert_eq!((h.count(), h.writes()), (5, 0));
+    assert_eq!((h.count(), h.writes()), (6, 0));
 }
 
 #[test]
@@ -1181,6 +1193,9 @@ fn scheduled_learning_has_a_bounded_batch_and_failed_head_waits_until_next_civil
     let (_dir, h, mut v) = setup();
     enable(&mut v);
     for i in 0..62 {
+        if i > 0 {
+            h.expect_extraction();
+        }
         h.feed(&mut v, mine(&format!("om_{i}"), &format!("实际回复 {i}")));
     }
     assert_eq!(v.learning_view().unwrap()["manualCount"], 62);
@@ -1195,6 +1210,7 @@ fn scheduled_learning_has_a_bounded_batch_and_failed_head_waits_until_next_civil
     assert!(v.learning_next(false).unwrap().is_null());
     call(&mut v, "agent.learning", config(true, true));
     h.advance(DAY + HOUR);
+    h.expect_extraction();
     h.push(answer("bad response"));
     v.agent_tick().unwrap();
     let failed = first(&v);
@@ -1204,7 +1220,7 @@ fn scheduled_learning_has_a_bounded_batch_and_failed_head_waits_until_next_civil
     assert_eq!(v.learning_view().unwrap()["ready"], 62);
     assert!(v.learning_next(false).unwrap().is_null());
     v.agent_tick().unwrap();
-    assert_eq!(h.count(), 1);
+    assert_eq!(h.count(), 62 + 1);
     h.advance(DAY + HOUR);
     h.push(answer(r#"{"notes":[]}"#));
     v.agent_tick().unwrap();
@@ -1214,7 +1230,7 @@ fn scheduled_learning_has_a_bounded_batch_and_failed_head_waits_until_next_civil
     v.agent_tick().unwrap();
     assert_eq!(v.learning_view().unwrap()["ready"], 0);
     assert_eq!(v.learning_view().unwrap()["last"]["count"], 31);
-    assert_eq!((h.count(), h.writes()), (3, 0));
+    assert_eq!((h.count(), h.writes()), (62 + 3, 0));
 }
 
 #[test]
@@ -1369,6 +1385,7 @@ fn daily_learning_and_weekly_organization_have_independent_slots_and_keep_manual
     enable(&mut v);
     assert_eq!(v.learning_view().unwrap()["weekly"], false);
     h.feed(&mut v, mine("om_week", "我先核对结论"));
+    h.expect_extraction();
     let account = v.active_key().unwrap();
     let key = format!("maintenance:{account}");
     let mut cfg = config(true, false);
@@ -1383,7 +1400,7 @@ fn daily_learning_and_weekly_organization_have_independent_slots_and_keep_manual
     let (_, weekly) = crate::learning::slots(h.now(), 9, 1).unwrap();
     assert_eq!(v.aget(&key, V::Null).unwrap()["weekly"], weekly);
     assert_eq!(v.learning_view().unwrap()["ready"], 1);
-    assert_eq!(h.count(), 0);
+    assert_eq!(h.count(), 1);
     assert!(v.agent.next.is_some());
     extend(&mut cfg, json!({"scheduled":true,"weekly":false}));
     call(&mut v, "agent.learning", cfg.clone());
@@ -1397,7 +1414,7 @@ fn daily_learning_and_weekly_organization_have_independent_slots_and_keep_manual
     assert_eq!(v.learning_view().unwrap()["weeklyHour"], 9);
     next(&mut v, &h, r#"{"notes":[]}"#);
     assert_eq!(v.learning_view().unwrap()["ready"], 0);
-    assert_eq!((h.count(), h.writes()), (1, 0));
+    assert_eq!((h.count(), h.writes()), (2, 0));
 }
 
 #[test]
@@ -1506,7 +1523,6 @@ fn archived_js_civil_days_and_schedules_across_both_daylight_transitions() {
             // Deliver a model-cited date across the same civil-day boundary.
             // The local deadline must use the message time, not inference time.
             let (_dir, h, mut v) = setup_at(false, at - 60_000);
-            extraction_tests::opt_in(&mut v);
             h.advance(60_500);
             let mut source = mine("om_civil", &format!("我{label}整理日报"));
             source["createTimeMs"] = json!(at);
@@ -1598,6 +1614,7 @@ fn manual_learning_keeps_chats_separate_and_does_not_absorb_late_replies() {
     let (_dir, h, mut v) = setup();
     enable(&mut v);
     h.feed(&mut v, mine("om_first", "先给结论"));
+    h.expect_extraction();
     h.feed(
         &mut v,
         merged(mine("om_group", "小组规划"), &json!({"chatId":GROUP})),
@@ -1614,8 +1631,8 @@ fn manual_learning_keeps_chats_separate_and_does_not_absorb_late_replies() {
     assert_eq!(sample_texts(&mut v), [json!("下次学习")]);
     assert_eq!(v.learning_view().unwrap()["last"]["count"], 2);
     let requests = h.requests.lock().unwrap();
-    assert_eq!(requests.len(), 2);
-    for (request, text) in requests.iter().zip(["先给结论", "小组规划"]) {
+    assert_eq!(requests.len(), 3);
+    for (request, text) in requests[1..].iter().zip(["先给结论", "小组规划"]) {
         let input = parse(s(&request["messages"][1]["content"])).unwrap();
         assert_eq!(input, json!([{"actual":text,"styleOnly":true,"index":0}]));
     }
@@ -1626,8 +1643,12 @@ fn failed_middle_batch_stops_and_retry_does_not_repeat_finished_work() {
     let (_dir, h, mut v) = setup();
     enable(&mut v);
     for i in 0..16 {
+        if i > 0 {
+            h.expect_extraction();
+        }
         h.feed(&mut v, mine(&format!("om_long_{i}"), &"你好".repeat(200)));
     }
+    h.expect_extraction();
     h.feed(
         &mut v,
         merged(mine("om_group", "小组规划"), &json!({"chatId":GROUP})),
@@ -1639,7 +1660,7 @@ fn failed_middle_batch_stops_and_retry_does_not_repeat_finished_work() {
     h.push(answer("bad response"));
     v.agent_tick().unwrap();
     v.agent_tick().unwrap();
-    assert_eq!(h.count(), 2);
+    assert_eq!(h.count(), 16 + 2);
     let view = v.agent_snapshot().unwrap();
     assert_eq!(view["learning"]["running"], false);
     assert!(s(&view["learning"]["error"]).contains("8 条样本已保留"));
@@ -1647,7 +1668,7 @@ fn failed_middle_batch_stops_and_retry_does_not_repeat_finished_work() {
     next(&mut v, &h, r#"{"notes":[]}"#);
     h.push(answer(r#"{"notes":[]}"#));
     v.agent_tick().unwrap();
-    assert_eq!(h.count(), 4);
+    assert_eq!(h.count(), 16 + 4);
     assert_eq!(v.learning_view().unwrap()["ready"], 0);
     assert_eq!(v.learning_view().unwrap()["last"]["count"], 9);
     assert!(v.agent_snapshot().unwrap()["learning"]["error"].is_null());
