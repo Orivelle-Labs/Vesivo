@@ -31,6 +31,36 @@ pub(super) fn daily(source: usize) -> V {
     )
 }
 #[test]
+fn retention_preserves_the_quoted_parent_until_pending_extraction_is_done() {
+    let (_dir, h, mut v) = setup();
+    h.feed(&mut v, incoming(GROUP, "om_other", "无关通知"));
+    h.feed(
+        &mut v,
+        incoming(GROUP, "om_request", "可以整理一份日报吗？"),
+    );
+    let mut m = mine(GROUP, "om_answer", "我来整理。");
+    m["parentId"] = json!("om_request");
+    h.feed(&mut v, m);
+    h.advance(8 * DAY);
+    v.retention_tick().unwrap();
+    let messages = v.list_messages(GROUP, None).unwrap();
+    assert_eq!(messages.len(), 2);
+    assert!(messages.iter().any(|m| m["messageId"] == "om_request"));
+    h.expect_extraction();
+    flush(&mut v, &h);
+    assert_eq!(h.count(), 1);
+    assert!(
+        h.requests.lock().unwrap()[0]
+            .to_string()
+            .contains("整理一份日报")
+    );
+    h.advance(HOUR);
+    v.retention_tick().unwrap();
+    assert!(v.list_messages(GROUP, None).unwrap().is_empty());
+    assert_eq!(h.writes(), 0);
+}
+
+#[test]
 fn conservative_commitments() {
     for (body, expected) in [
         ("明天请你整理", None),

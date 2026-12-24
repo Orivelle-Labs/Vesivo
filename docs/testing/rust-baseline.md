@@ -20,7 +20,7 @@
 | --- | --- | --- | --- |
 | 协议 | `contracts.js`<br>`client/schema.mjs` | `crates/vesivo-core/src/lib.rs`<br>`crates/vesivo-core/src/request.rs`<br>`crates/vesivo-core/src/contract.json` | `regression::` |
 | 进程 | `client/worker.mjs`<br>`client/native-credentials.mjs`<br>`client/native-model.mjs` | `crates/vesivo-worker/src/main.rs`<br>`src-tauri/src/worker.rs`<br>`src-tauri/src/external_runtime.rs` | `worker::tests`<br>`transition_tests` |
-| 存储 | `client/database.mjs`<br>`state/store.js`<br>`agent/database.mjs` | `crates/vesivo-core/src/storage.rs`<br>`crates/vesivo-core/src/inbox/store.rs`<br>`crates/vesivo-core/src/inbox/accounts.rs`<br>`crates/vesivo-core/src/agent/storage.rs`<br>`src-tauri/src/data_directory.rs`<br>`src-tauri/src/takeover.rs`<br>`src-tauri/src/update_cleanup.rs` | `takeover::tests`<br>`regression::`<br>`storage::owner_tests`<br>`inbox::tests::accounts`<br>`updates::install::cleanup::tests` |
+| 存储 | `client/database.mjs`<br>`state/store.js`<br>`agent/database.mjs` | `crates/vesivo-core/src/storage.rs`<br>`crates/vesivo-core/src/inbox/store.rs`<br>`crates/vesivo-core/src/inbox/accounts.rs`<br>`crates/vesivo-core/src/inbox/retention.rs`<br>`crates/vesivo-core/src/agent/storage.rs`<br>`crates/vesivo-core/src/agent/retention.rs`<br>`src-tauri/src/data_directory.rs`<br>`src-tauri/src/takeover.rs`<br>`src-tauri/src/update_cleanup.rs` | `takeover::tests`<br>`regression::`<br>`storage::owner_tests`<br>`inbox::tests::accounts`<br>`inbox::tests::retention`<br>`updates::install::cleanup::tests` |
 | CLI | `cli/adapter.js`<br>`cli/agent-adapter.mjs` | `crates/vesivo-worker/src/adapter.rs`<br>`crates/vesivo-worker/src/adapter/build.rs`<br>`crates/vesivo-worker/src/adapter/parse.rs` | `adapter::tests` |
 | 连接 | `client/connection.mjs`<br>`client/provisioning.mjs` | `crates/vesivo-core/src/feishu/connection.rs`<br>`crates/vesivo-core/src/feishu/preparation.rs` | `feishu::tests` |
 | 客户端 | `client/service.mjs` | `crates/vesivo-core/src/service.rs`<br>`crates/vesivo-core/src/request.rs`<br>`crates/vesivo-core/src/inbox/chats.rs`<br>`crates/vesivo-core/src/inbox/grants.rs`<br>`crates/vesivo-core/src/inbox/data.rs` | `regression::`<br>`inbox::tests` |
@@ -112,8 +112,8 @@
 
 ## 数据与重启
 
-- `messages.sqlite` 的 5 张业务表为 `bindings`、`chats`、`messages`、`operations`、`sync_runs`
-- `client.sqlite` 的 27 张业务表为 `accounts`、`agent_approvals`、`agent_calendar_operations`、`agent_calls`、`agent_contexts`、`agent_document_access`、`agent_events`、`agent_memories`、`agent_memory_proposals`、`agent_memory_source_tombstones`、`agent_memory_tombstones`、`agent_operations`、`agent_policies`、`agent_samples`、`agent_settings`、`agent_tasks`、`discovered`、`focus_daily`、`focus_items`、`focus_pending`、`focus_rules`、`grants`、`permissions`、`requests`、`runs`、`settings`、`usage`
+- `messages.sqlite` 的 6 张业务表为 `bindings`、`chats`、`inbox_traffic`、`messages`、`operations`、`sync_runs`
+- `client.sqlite` 的 28 张业务表为 `accounts`、`agent_approvals`、`agent_calendar_operations`、`agent_calls`、`agent_contexts`、`agent_document_access`、`agent_events`、`agent_memories`、`agent_memory_proposals`、`agent_memory_source_tombstones`、`agent_memory_tombstones`、`agent_operations`、`agent_policies`、`agent_samples`、`agent_settings`、`agent_tasks`、`discovered`、`focus_daily`、`focus_items`、`focus_pending`、`focus_rules`、`grants`、`inbox_unread`、`permissions`、`requests`、`runs`、`settings`、`usage`
 - `native.sqlite` 由原生层持有，模型凭据仅记录引用。接管标记存放于 `client.sqlite.settings.takeover.v1`。
 - 只读操作重启后可重新取数。中断写请求保留旧操作标识并进入核验，禁止自动重发。审批和权限重新检查后才能放行。
 
@@ -127,7 +127,7 @@
 | `test/github/release.test.mjs` | updates::tests + 保留发布预演 |
 | `test/phase2/acceptance-report.test.mjs` | 保留封包与验收检查 |
 | `test/phase2/bundle-integrity.test.mjs` | 保留封包与验收检查 |
-| `test/phase2/client-database.test.mjs` | takeover::tests, regression::, storage::owner_tests, inbox::tests::accounts, updates::install::cleanup::tests |
+| `test/phase2/client-database.test.mjs` | takeover::tests, regression::, storage::owner_tests, inbox::tests::accounts, inbox::tests::retention, updates::install::cleanup::tests |
 | `test/phase2/client-service.test.mjs` | regression::, inbox::tests |
 | `test/phase2/connection-output.test.mjs` | feishu::tests |
 | `test/phase2/provisioning.test.mjs` | feishu::tests |
@@ -170,9 +170,9 @@
 | `test/phase4/backend/preparation-archive.test.mjs` | feishu::tests |
 | `test/phase4/backend/production-local-tool-preparation.test.mjs` | feishu::tests |
 | `test/phase4/backend/saved-config-reauthorization.test.mjs` | feishu::tests |
-| `test/phase4/backend/startup-integrity.test.mjs` | takeover::tests, regression::, storage::owner_tests, inbox::tests::accounts, updates::install::cleanup::tests |
-| `test/phase4/backend/upgrade-and-onboarding.test.mjs` | takeover::tests, regression::, storage::owner_tests, inbox::tests::accounts, updates::install::cleanup::tests |
-| `test/phase4/backend/upgrade-fixture.test.mjs` | takeover::tests, regression::, storage::owner_tests, inbox::tests::accounts, updates::install::cleanup::tests |
+| `test/phase4/backend/startup-integrity.test.mjs` | takeover::tests, regression::, storage::owner_tests, inbox::tests::accounts, inbox::tests::retention, updates::install::cleanup::tests |
+| `test/phase4/backend/upgrade-and-onboarding.test.mjs` | takeover::tests, regression::, storage::owner_tests, inbox::tests::accounts, inbox::tests::retention, updates::install::cleanup::tests |
+| `test/phase4/backend/upgrade-fixture.test.mjs` | takeover::tests, regression::, storage::owner_tests, inbox::tests::accounts, inbox::tests::retention, updates::install::cleanup::tests |
 | `test/phase4/codex-code-identity.test.mjs` | 原生模型与原有诊断套件 |
 | `test/phase4/codex-observation-events.test.mjs` | 原生模型与原有诊断套件 |
 | `test/phase4/codex-observation-query.test.mjs` | 原生模型与原有诊断套件 |

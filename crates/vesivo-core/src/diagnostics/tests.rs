@@ -54,6 +54,52 @@ fn fail_login(sv: &mut Service) {
     sv.auth_end(Code::BearerIssued, None);
 }
 #[test]
+fn retention_expires_diagnostics_on_an_idle_tick_without_new_writes() {
+    for days in [1, 3, 7] {
+        let (_dir, h, mut sv) = fixture();
+        assert_eq!(
+            sv.handle(
+                &json!({"requestId":"start","method":"runtime.startup","params":{}}),
+                true
+            )["ok"],
+            true
+        );
+        let version = list(&mut sv)["version"].clone();
+        assert_eq!(
+            request(
+                &mut sv,
+                "diagnostics.configure",
+                json!({"version":version,"enabled":true,"days":days})
+            )["ok"],
+            true
+        );
+        fail_login(&mut sv);
+        sv.db.execute(
+            "INSERT INTO agent_calls VALUES ('fixture','task','policy',1,'interrupted',2,?,?)",
+            rusqlite::params![json!({"known":false,"apiLocalDiagnostic":{"stage":"http_wait_entered","termination":"stopped"},
+                "diagnosticCode":"model_http_422","httpDiagnostic":{"httpStatus":422,"errorCode":"model_unavailable"}}).to_string(), NOW],
+        ).unwrap();
+        let revision = sv.revision().unwrap();
+        h.0.store(NOW + days * 86_400_000 - 3_600_000, SeqCst);
+        sv.tick().unwrap();
+        assert_eq!(items(&list(&mut sv)["records"]).len(), 1);
+        assert!(sv.db.exists("SELECT 1 FROM agent_calls WHERE json_type(usage_json,'$.apiLocalDiagnostic')='object'",[]).unwrap());
+        h.0.fetch_add(3_600_000, SeqCst);
+        sv.tick().unwrap();
+        assert!(
+            !sv.db
+                .exists(
+                    "SELECT 1 FROM settings WHERE key GLOB 'diagnostics.record:*'",
+                    []
+                )
+                .unwrap()
+        );
+        assert!(sv.db.exists("SELECT 1 FROM agent_calls WHERE status='interrupted' AND reserved_tokens=2 AND usage_json=?", [json!({"known":false}).to_string()]).unwrap());
+        assert_eq!(sv.revision().unwrap(), revision);
+    }
+}
+
+#[test]
 fn scoped_settings_pause_expiry_and_explicit_clear_are_independent_of_business_revisions() {
     let (dir, h, mut sv) = fixture();
     let initial = list(&mut sv);

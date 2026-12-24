@@ -91,6 +91,19 @@ impl Service {
         )?;
         Ok(())
     }
+    fn clear_call_diagnostics(&self, through: i64) -> Result<()> {
+        // Model errors may also be attached to an unreported usage record.
+        // Remove only the diagnostic fields, preserving its accounting data.
+        self.db.execute(
+            "UPDATE agent_calls SET usage_json=json_remove(usage_json,
+                 '$.apiLocalDiagnostic','$.diagnosticCode','$.httpDiagnostic')
+             WHERE created_ms<=? AND (json_type(usage_json,'$.apiLocalDiagnostic') IS NOT NULL
+                 OR json_type(usage_json,'$.diagnosticCode') IS NOT NULL
+                 OR json_type(usage_json,'$.httpDiagnostic') IS NOT NULL)",
+            [through],
+        )?;
+        Ok(())
+    }
     pub(crate) fn cleanup_diagnostics(&self) {
         if self.now() < self.diagnostics.next_cleanup.get() {
             return;
@@ -100,6 +113,7 @@ impl Service {
             .set(self.now().saturating_add(3_600_000));
         if let Ok(prefs) = self.diagnostic_preferences() {
             let _ = self.prune_diagnostics(prefs.days);
+            let _ = self.clear_call_diagnostics(self.now().saturating_sub(prefs.days as i64 * DAY));
             self.expire_temporary(prefs.days);
             if self.diagnostics.current.borrow().is_none()
                 && self.diagnostics.auth.borrow().is_none()
@@ -173,6 +187,7 @@ impl Service {
     }
     pub(crate) fn clear_diagnostics(&self, reset: bool) -> Result<()> {
         self.db.execute("DELETE FROM settings WHERE key GLOB 'diagnostics.record:*' OR key='diagnostics.failure'",[])?;
+        self.clear_call_diagnostics(i64::MAX)?;
         if reset {
             self.db
                 .execute("DELETE FROM settings WHERE key=?", [PREFS])?;
@@ -244,7 +259,9 @@ impl Service {
                 self.clear_diagnostics(false)?;
             } else {
                 self.set(PREFS, &json!({"enabled":p["enabled"],"days":p["days"]}))?;
-                self.prune_diagnostics(n(&p["days"]) as u8)?;
+                let days = n(&p["days"]);
+                self.prune_diagnostics(days as u8)?;
+                self.clear_call_diagnostics(self.now().saturating_sub(days * DAY))?;
             }
             // Replaying a successful clear cannot erase records added later,
             // even if the local settings are identical.

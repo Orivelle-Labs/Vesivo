@@ -17,7 +17,7 @@ const core='crates/vesivo-core/src/',worker='crates/vesivo-worker/src/';
 const groups=[
   ['协议','contracts.js client/schema.mjs','lib.rs request.rs contract.json','regression::'],
   ['进程','client/worker.mjs client/native-credentials.mjs client/native-model.mjs','@main.rs ^worker.rs ^external_runtime.rs','worker::tests, transition_tests'],
-  ['存储','client/database.mjs state/store.js agent/database.mjs','storage.rs inbox/store.rs inbox/accounts.rs agent/storage.rs ^data_directory.rs ^takeover.rs ^update_cleanup.rs','takeover::tests, regression::, storage::owner_tests, inbox::tests::accounts, updates::install::cleanup::tests'],
+  ['存储','client/database.mjs state/store.js agent/database.mjs','storage.rs inbox/store.rs inbox/accounts.rs inbox/retention.rs agent/storage.rs agent/retention.rs ^data_directory.rs ^takeover.rs ^update_cleanup.rs','takeover::tests, regression::, storage::owner_tests, inbox::tests::accounts, inbox::tests::retention, updates::install::cleanup::tests'],
   ['CLI','cli/adapter.js cli/agent-adapter.mjs','@adapter.rs @adapter/build.rs @adapter/parse.rs','adapter::tests'],
   ['连接','client/connection.mjs client/provisioning.mjs','feishu/connection.rs feishu/preparation.rs','feishu::tests'],
   ['客户端','client/service.mjs','service.rs request.rs inbox/chats.rs inbox/grants.rs inbox/data.rs','regression::, inbox::tests'],
@@ -65,7 +65,8 @@ for(const path of [...b.modules,'config/phase3-assets.json']) {
 }
 for(const g of groups)for(const path of g.implementation)assert(read(path).length>0);
 const code=readdirSync(join(ROOT,core),{recursive:true}).filter(p=>/\.(rs|sql)$/.test(p)&&!p.includes('tests')&&!p.includes('regression')).map(p=>read(core+p)).join('\n');
-assert.deepEqual(tableNames(code),[...b.tables,'inbox_unread'].sort());
+const currentTables=[...b.tables,'inbox_unread','inbox_traffic'].sort();
+assert.deepEqual(tableNames(code),currentTables);
 for(const m of Object.keys(rustFields))assert(code.includes('"'+m+'"'),m);
 for(const m of minus(a.methods,b.methods))assert(!code.includes('"'+m+'"'),m);
 const legacyAgent=await import('data:text/javascript;base64,'+Buffer.from(show(baseline,'src/agent/schema.mjs')).toString('base64'));
@@ -136,7 +137,7 @@ line('## 数据与重启');
 line('');
 const msg=tableNames(read(core+'inbox/messages.sql'));
 line('- '+label('messages.sqlite')+' 的 '+msg.length+' 张业务表为 '+msg.map(label).join('、'));
-line('- '+label('client.sqlite')+' 的 '+(b.tables.length-msg.length)+' 张业务表为 '+minus(b.tables,msg).map(label).join('、'));
+line('- '+label('client.sqlite')+' 的 '+(currentTables.length-msg.length)+' 张业务表为 '+minus(currentTables,msg).map(label).join('、'));
 line('- '+label('native.sqlite')+' 由原生层持有，模型凭据仅记录引用。接管标记存放于 '+label('client.sqlite.settings.takeover.v1')+'。');
 line('- 只读操作重启后可重新取数。中断写请求保留旧操作标识并进入核验，禁止自动重发。审批和权限重新检查后才能放行。');
 line('');

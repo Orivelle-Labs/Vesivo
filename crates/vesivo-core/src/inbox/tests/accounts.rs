@@ -13,6 +13,62 @@ fn prepare_second(service: &mut Service) -> String {
 }
 
 #[test]
+fn retention_is_scoped_even_when_two_accounts_receive_the_same_id() {
+    let root = Scratch::new();
+    let h = Mock::fixture();
+    let mut v = connected(&root, &h);
+    let first = v.active_key().unwrap();
+    let other = prepare_second(&mut v);
+    call(&mut v, "connection.confirmIdentity", json!({}));
+    for key in [&first, &other] {
+        let store = &v.inbox.stores[key];
+        store.select_chat(CHAT, "group", BASE / 1000 - 1).unwrap();
+        store
+            .commit_window(CHAT, &[], BASE / 1000 - 1, true, &mut json!({}), BASE)
+            .unwrap();
+        store
+            .commit_window(
+                CHAT,
+                &[peer("om_shared", -1)],
+                BASE / 1000,
+                false,
+                &mut json!({}),
+                BASE,
+            )
+            .unwrap();
+    }
+    v.db.execute(
+        "INSERT INTO focus_pending VALUES(?1,?2,'om_shared',?3,?3,'failed')",
+        params![first, CHAT, BASE],
+    )
+    .unwrap();
+    h.advance(8 * 86_400_000);
+    v.retention_tick().unwrap();
+    assert!(
+        v.inbox.stores[&first]
+            .stored_message(CHAT, "om_shared")
+            .unwrap()
+            .is_some()
+    );
+    assert!(
+        v.inbox.stores[&other]
+            .stored_message(CHAT, "om_shared")
+            .unwrap()
+            .is_none()
+    );
+    v.db.execute("DELETE FROM focus_pending WHERE account=?", [&first])
+        .unwrap();
+    h.advance(15 * 60_000);
+    v.retention_tick().unwrap();
+    assert!(
+        v.inbox.stores[&first]
+            .stored_message(CHAT, "om_shared")
+            .unwrap()
+            .is_none()
+    );
+}
+
+#[test]
 fn failed_registration_after_publish_reconciles_without_changing_identity() {
     let root = Scratch::new();
     let h = Mock::fixture();

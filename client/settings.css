@@ -136,6 +136,7 @@
 #vesivo-ui .settings-dialog .op {display:flex;align-items:center;justify-content:space-between;padding:19px 0;gap:16px}
 #vesivo-ui .settings-dialog .op+.op {border-top:var(--rule)}
 #vesivo-ui .settings-dialog .op p,
+#vesivo-ui .settings-dialog .risk > p,
 #vesivo-ui .settings-dialog .auth p,
 #vesivo-ui .settings-dialog .agree {color:var(--muted);font-size:13px;line-height:1.6;margin-top:5px}
 #vesivo-ui .settings-dialog .agree {display:flex;align-items:center;gap:6px;margin-top:16px}

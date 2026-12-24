@@ -85,7 +85,7 @@ impl Service {
 
     // Existing accounts without a matching window start at upgrade time.
     // Preserve previously enabled accounts' pending work and original cutoff.
-    pub(super) fn migrate_task_extraction(&self) -> Result<()> {
+    pub(crate) fn migrate_task_extraction(&self) -> Result<()> {
         for policy in self.a_rows(
             "SELECT value FROM agent_settings WHERE key GLOB 'defaultPolicy:*'
              AND key = 'defaultPolicy:' || json_extract(value, '$.accountKey')",

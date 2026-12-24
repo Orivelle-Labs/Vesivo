@@ -320,6 +320,83 @@ fn next(v: &mut Service, h: &Mock, body: &str) {
     call(v, "agent.learnNow", json!({"modelFingerprint":fp()}));
     v.agent_tick().unwrap()
 }
+
+#[test]
+fn retention_keeps_both_sides_until_learning_and_review_finish() {
+    for edit in [false, true] {
+        let (dir, h, mut v) = setup();
+        enable(&mut v);
+        h.push(answer("旧草稿"));
+        h.feed(&mut v, incoming(PERSON, "om_ask", "计划什么时候交付？"));
+        if edit {
+            let a = approval(&v);
+            call(
+                &mut v,
+                "approvals.decide",
+                json!({"approvalId":a["approvalId"],"decision":"approve","review":true,"replyText":"先确认实际范围。"}),
+            );
+            v.agent_tick().unwrap();
+            let echo = h.sent.lock().unwrap()[0].clone();
+            h.expect_extraction();
+            h.feed(&mut v, echo);
+        } else {
+            h.feed(&mut v, mine("om_owner", "先确认实际范围。"));
+            h.expect_extraction();
+            extraction_tests::flush(&mut v, &h);
+        }
+        h.advance(8 * DAY);
+        v.retention_tick().unwrap();
+        assert_eq!(sample_texts(&mut v), [json!("先确认实际范围。")]);
+        assert_eq!(v.list_messages(PERSON, None).unwrap().len(), 2);
+        next(
+            &mut v,
+            &h,
+            r#"{"notes":[{"category":"experience","text":"核对范围","indices":[0],"conflict":false}]}"#,
+        );
+        assert_eq!(v.learning_view().unwrap()["ready"], 0);
+        let id = v.proposals(&v.active_key().unwrap(), None).unwrap()[0]["memoryId"].clone();
+        drop(v);
+        let mut v = restore(&dir, &h);
+        v.retention_tick().unwrap();
+        let source = call(
+            &mut v,
+            "memory.list",
+            json!({"section":"source","memoryId":id}),
+        );
+        assert_eq!(source["messages"][0]["text"], "计划什么时候交付？");
+        assert_eq!(source["messages"][1]["text"], "先确认实际范围。");
+        call(
+            &mut v,
+            "memory.manage",
+            json!({"action":"confirm","memoryId":id,"text":"核对范围","category":"experience","scope":"chat","allowedChatIds":[PERSON]}),
+        );
+        h.advance(HOUR);
+        v.retention_tick().unwrap();
+        assert!(v.list_messages(PERSON, None).unwrap().is_empty());
+        assert_eq!(
+            v.agent_snapshot().unwrap()["memories"][0]["text"],
+            "核对范围"
+        );
+        assert!(!v.db.exists("SELECT 1 FROM agent_samples", []).unwrap());
+        assert!(!v.db.exists("SELECT 1 FROM agent_approvals", []).unwrap());
+        if edit {
+            let db = message_db(&dir, &v);
+            assert!(!v.db.exists("SELECT 1 FROM agent_operations WHERE json_type(arguments_json,'$.text') IS NOT NULL",[]).unwrap());
+            assert!(
+                db.exists(
+                    "SELECT 1 FROM operations WHERE status='verified'
+                AND json_extract(operation_json,'$.bodyDeleted')=1
+                AND json_extract(operation_json,'$.text') IS NULL
+                AND json_extract(operation_json,'$.authorization.text') IS NULL
+                AND length(json_extract(operation_json,'$.contentSha256'))=64",
+                    []
+                )
+                .unwrap()
+            );
+        }
+        assert_eq!(h.writes(), usize::from(edit));
+    }
+}
 fn note(v: &Service, text: &str, category: &str, ids: &[&str]) -> V {
     json!({"accountKey":v.active_key().unwrap(),"chatId":PERSON,"text":text,"category":category,"source":{"type":"scheduled","messageIds":ids}})
 }

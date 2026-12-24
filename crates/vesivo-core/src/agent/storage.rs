@@ -135,7 +135,6 @@ impl Service {
         self.agent_tx(|| {
             self.db.execute_batch(include_str!("schema.sql"))?;
             let now = self.now();
-            self.migrate_task_extraction()?;
             // Older versions allowed an enabled agent with a paused inbox.
             if yes(&self.aget("enabled", json!(false))?) && self.collection_paused()? {
                 self.disable_agent()?;

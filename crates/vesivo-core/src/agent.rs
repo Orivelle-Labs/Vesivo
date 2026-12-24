@@ -15,6 +15,7 @@ use schema::*;
 mod policy;
 mod reply;
 mod requests;
+pub(crate) mod retention;
 mod storage;
 use reply::*;
 mod approvals;
