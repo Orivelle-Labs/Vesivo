@@ -193,6 +193,12 @@ const MESSAGES: &[(&str, &str, &str, &[&str])] = &[
         &["account_key,approval_id", "account_key,uuid"],
     ),
     (
+        "inbox_traffic",
+        "account_key,bucket_ms,chat_id,messages,mentions",
+        "account_key,bucket_ms,chat_id",
+        &[],
+    ),
+    (
         "sync_runs",
         "id,account_key,chat_id,summary_json",
         "id",
@@ -246,10 +252,11 @@ pub(super) fn schema(db: &Connection, id: &str, current: bool) -> NativeResult<(
     let focus = tables.iter().any(|v| v.starts_with("focus_"));
     for &(name, fields, primary, unique) in expected {
         if !tables.contains(name) {
-            // Older builds of the same app version can predate these two
+            // Older builds of the same app version can predate these
             // indexes. Their owners create them after this read-only check.
             if id == "native" && name == "model_display_names"
                 || id == "client" && name == "inbox_unread"
+                || files::account_id(id) && name == "inbox_traffic"
             {
                 continue;
             }
@@ -296,6 +303,7 @@ pub(super) fn schema(db: &Connection, id: &str, current: bool) -> NativeResult<(
                     | "requests_used"
                     | "requests"
                     | "messages"
+                    | "mentions"
                     | "policy_version"
                     | "reserved_tokens"
                     | "deleted"

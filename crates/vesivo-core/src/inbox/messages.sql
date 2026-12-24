@@ -9,6 +9,10 @@ CREATE TABLE IF NOT EXISTS messages (
   baseline INTEGER NOT NULL, eligible_for_reply INTEGER NOT NULL,
   PRIMARY KEY(account_key, message_id));
 CREATE INDEX IF NOT EXISTS messages_chat ON messages(account_key,chat_id);
+CREATE TABLE IF NOT EXISTS inbox_traffic (
+  account_key TEXT NOT NULL, bucket_ms INTEGER NOT NULL, chat_id TEXT NOT NULL,
+  messages INTEGER NOT NULL, mentions INTEGER NOT NULL,
+  PRIMARY KEY(account_key,bucket_ms,chat_id));
 CREATE TABLE IF NOT EXISTS operations (
   account_key TEXT NOT NULL, operation_id TEXT NOT NULL, approval_id TEXT NOT NULL,
   operation_json TEXT NOT NULL, uuid TEXT NOT NULL, status TEXT NOT NULL,

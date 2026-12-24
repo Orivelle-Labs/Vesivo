@@ -278,6 +278,9 @@ impl Service {
         if self.startup_handled {
             return Ok(());
         }
+        // A recognition window includes a fresh ID and timestamp. Create it
+        // only after the supervisor has verified the deterministic trial copy.
+        self.atomic(|| self.migrate_task_extraction())?;
         self.startup_handled = true;
         let c = &self.connection;
         if self.connection_busy()

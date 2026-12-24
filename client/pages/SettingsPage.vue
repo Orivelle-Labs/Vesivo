@@ -22,14 +22,14 @@ function countLabel(count?: number) {
   return count >= 1_000_000 ? compact.format(count) : count.toLocaleString('zh-CN');
 }
 const dataActions = [
-  { id: 'delete-bodies', title: '删除本机正文', detail: '保留去重和核对记录。', label: '删除正文' },
+  { id: 'delete-bodies', title: '删除本机正文', detail: '保留收信统计、去重和核对记录。', label: '删除正文' },
   { id: 'clear-config', title: '清除本地配置', detail: '暂停运行，保留消息和操作记录。', label: '清除配置' },
   { id: 'erase-all', title: '彻底清除本机数据', detail: '永久删除消息、配置和操作记录。', label: '彻底清除' },
 ] as const;
 const dialogInfo = computed(() => {
   switch (dialog.value) {
     case 'manage': return { title: '管理数据', description: '' };
-    case 'delete-bodies': return { title: '删除本机正文', description: '删除消息及其在任务、草稿、模型缓存、工具结果、记忆和索引中的副本与引用。保留去重和核对记录。飞书及模型服务中的数据不受影响。' };
+    case 'delete-bodies': return { title: '删除本机正文', description: '删除消息及其在任务、草稿、模型缓存、工具结果、记忆和索引中的副本与引用。保留收信统计、去重和核对记录。飞书及模型服务中的数据不受影响。' };
     case 'clear-config': return { title: '清除本地配置', description: '暂停运行，清除 Vesivo 的飞书登录、模型凭据、旧版隔离目录和本机授权。保留消息、操作记录和用量记录。不影响其他应用登录或服务端授权。' };
     case 'erase-all': return { title: '彻底清除 Vesivo 本机数据', description: '停止运行并永久删除 Vesivo 的登录凭据、配置、消息、授权、诊断日志和操作记录，包括待核对记录。仅保留必要的去重记录。不影响其他应用登录或服务端授权。' };
     default: return { title: '', description: '' };
@@ -108,6 +108,7 @@ async function confirm() {
         <button class="cross" aria-label="关闭" @click="closeDialog(false)"><Icon name="x"/></button>
       </header>
       <div v-if="dialog === 'manage'" class="inside risk">
+        <p>本机聊天记录保留 7 天。学习、待处理事项或未完成任务仍需使用的消息，会在处理结束后自动清理。</p>
         <div v-for="action in dataActions" :key="action.id" class="op">
           <div><b>{{ action.title }}</b><p>{{ action.detail }}</p></div>
           <button class="btn" :class="{danger: action.id === 'erase-all'}"

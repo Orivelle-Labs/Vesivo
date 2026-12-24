@@ -1234,6 +1234,42 @@ fn interrupted_parent_lookup_records_only_progress_and_keeps_the_real_revision_g
     assert_eq!(h.writes(), 0);
 }
 #[test]
+fn retention_cannot_destroy_receipts_or_resend_an_uncertain_reply() {
+    for lost in [true, false] {
+        let (dir, h, mut v) = setup();
+        h.lose_reply.store(lost, SeqCst);
+        h.stale.store(!lost, SeqCst);
+        h.push(answer("等待回执的回复"));
+        h.feed(&mut v, incoming(PERSON, "om_wait", "等待核验的原文"));
+        let a = approval(&v);
+        approve(&mut v, &a["approvalId"]);
+        let id = s(&a["taskId"]);
+        let op = v.known_ops(id).unwrap()[0].clone();
+        drop(v);
+        h.advance(9 * DAY);
+        let mut v = restore(&dir, &h);
+        v.retention_tick().unwrap();
+        assert_eq!(
+            v.list_messages(PERSON, None).unwrap()[0]["text"],
+            "等待核验的原文"
+        );
+        assert_eq!(v.agent_task(id).unwrap()["status"], "unknown");
+        assert_eq!(v.known_ops(id).unwrap()[0], op);
+        assert_eq!(v.data_counts().unwrap()["unknownCount"], 1);
+        let db = message_db(&dir, &v);
+        assert!(
+            db.exists(
+                "SELECT 1 FROM operations WHERE status IN ('unknown','accepted')
+            AND json_extract(operation_json,'$.text')='等待回执的回复'",
+                []
+            )
+            .unwrap()
+        );
+        assert_eq!((h.count(), h.writes()), (1, 1));
+    }
+}
+
+#[test]
 fn unknown_or_accepted_write_restarts_without_second_dispatch() {
     for lost in [true, false] {
         let (dir, h, mut v) = setup();
@@ -1566,6 +1602,36 @@ fn owner_task_self_update_needs_real_peer_evidence_and_persists_through_restart(
     );
     assert_eq!(h.count(), 2);
 }
+#[test]
+fn retention_removes_delegated_chat_copies_but_keeps_the_owner_task() {
+    let (_dir, h, mut v) = setup();
+    let p = policy(&v);
+    call(&mut v, "agent.policy.save", p);
+    h.push(tool(
+        "tasks_wait",
+        json!({"reason":"Waiting for delivery.","dueAtMs":null}),
+    ));
+    call(&mut v, "tasks.create", owner_task());
+    v.agent_tick().unwrap();
+    let job = first(&v);
+    let id = s(&job["taskId"]);
+    h.push(tool("tasks_update",json!({"taskId":id,"title":"Report","completionCriteria":"Received","dueAtMs":null,"status":"completed","completionMessageIds":["om_report"]})));
+    h.feed(&mut v, incoming(PERSON, "om_report", "Report delivered"));
+    let t = v.agent_task(id).unwrap();
+    assert_eq!(t["status"], "completed");
+    assert_eq!(t["incoming"], "Report delivered");
+    h.advance(8 * DAY);
+    v.retention_tick().unwrap();
+    assert!(v.list_messages(PERSON, None).unwrap().is_empty());
+    let closed = v.agent_task(id).unwrap();
+    assert_eq!(closed["instruction"], job["instruction"]);
+    assert_eq!(closed["title"], "Report");
+    assert_eq!(closed["status"], "completed");
+    assert!(closed["incoming"].is_null());
+    assert_eq!(v.a_context(id).unwrap(), json!([]));
+    assert_eq!((h.count(), h.writes()), (2, 0));
+}
+
 #[test]
 fn group_focus_notifies_once_and_owner_draft_never_uses_auto_rule() {
     let (_root, h, mut v) = setup();

@@ -691,6 +691,7 @@ fn frozen_js_service_database_has_same_keys_grants_messages_and_unspent_authorit
         .execute_batch(include_str!("tests/legacy-messages.sql"))
         .unwrap();
     let original = catalog::seal(&rw(data, &key), &key).unwrap();
+    let mut upgraded = None;
     for version in [BRIDGE, "1.2.0"] {
         complete(data, version);
         let client = rw(data, "client");
@@ -739,8 +740,73 @@ fn frozen_js_service_database_has_same_keys_grants_messages_and_unspent_authorit
                 .unwrap(),
             binding
         );
-        assert_eq!(catalog::seal(&rw(data, &key), &key).unwrap(), original);
+        let db = rw(data, &key);
+        let seal = catalog::seal(&db, &key).unwrap();
+        assert_eq!(seal.counts["inbox_traffic"], 1);
+        assert_eq!(db.query_row(
+            "SELECT messages,mentions FROM inbox_traffic WHERE account_key=? AND chat_id='oc_fixture_group'",
+            [&key], |r| Ok((r.get::<_,i64>(0)?,r.get::<_,i64>(1)?))
+        ).unwrap(), (1,0));
+        assert_eq!(upgraded.get_or_insert_with(|| seal.clone()), &seal);
+        // Check the complete pre-upgrade schema and every original byte
+        // independently of the new aggregate. Leave the upgrade in place.
+        let tx = db.unchecked_transaction().unwrap();
+        tx.execute_batch("DROP TABLE inbox_traffic").unwrap();
+        assert_eq!(catalog::seal(&tx, &key).unwrap(), original);
+        tx.rollback().unwrap();
     }
+}
+
+#[test]
+fn same_version_backfills_traffic_before_the_first_retention_sweep() {
+    let dir = scratch();
+    let data = &dir.0;
+    let key = legacy(data);
+    complete(data, BRIDGE);
+    let db = rw(data, &key);
+    db.execute_batch("DROP TABLE inbox_traffic").unwrap();
+    db.execute("INSERT INTO messages VALUES (?1,'om_peer','oc_test',?2,123,0,1)",
+        params![key,json!({"messageId":"om_peer","chatId":"oc_test","msgType":"text","sender":{"type":"user","id":"ou_peer"},"createTimeMs":123,"text":"测试来信"}).to_string()]).unwrap();
+    drop(db);
+    complete(data, BRIDGE);
+    let db = rw(data, &key);
+    assert_eq!(
+        db.query_row("SELECT sum(messages) FROM inbox_traffic", [], |r| r
+            .get::<_, i64>(0))
+            .unwrap(),
+        1
+    );
+    assert_eq!(
+        db.query_row("SELECT count(*) FROM messages", [], |r| r.get::<_, i64>(0))
+            .unwrap(),
+        2
+    );
+}
+
+#[test]
+fn migration_trial_leaves_new_account_bindings_to_runtime_startup() {
+    let dir = scratch();
+    let data = &dir.0;
+    let key = legacy(data);
+    let policy = json!({"accountKey":key,"enabled":true,"modelConsent":true,"draftOnly":true,
+        "modelFingerprint":"a".repeat(64),"readGrantId":"grant","actions":["reply"],"expiresAtMs":null});
+    rw(data, "client")
+        .execute(
+            "INSERT INTO agent_settings VALUES (?,?)",
+            params![format!("defaultPolicy:{key}"), policy.to_string()],
+        )
+        .unwrap();
+    complete(data, BRIDGE);
+    assert_eq!(
+        rw(data, "client")
+            .query_row(
+                "SELECT count(*) FROM agent_settings WHERE key GLOB 'taskExtraction:*'",
+                [],
+                |r| r.get::<_, i64>(0)
+            )
+            .unwrap(),
+        0
+    );
 }
 
 #[test]

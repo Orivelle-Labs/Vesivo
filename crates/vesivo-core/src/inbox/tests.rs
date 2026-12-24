@@ -160,6 +160,7 @@ fn call(service: &mut Service, method: &str, p: V) -> V {
 }
 mod accounts;
 mod read_status;
+mod retention;
 fn connected(root: &Scratch, host: &Arc<Mock>) -> Service {
     let path = root.0.join("external/v1/feishu/config");
     fs::DirBuilder::new()
@@ -223,20 +224,18 @@ fn traffic_uses_local_message_hours_across_midnight_even_for_a_delayed_read() {
     store
         .select_chat(CHAT, "group", midnight / 1000 - 60)
         .unwrap();
-    for (id, at) in [
+    store
+        .commit_window(CHAT, &[], midnight / 1000 - 60, true, &mut json!({}), now)
+        .unwrap();
+    let messages = [
         ("om_old", midnight - 1),
         ("om_today", midnight),
         ("om_next", now),
-    ] {
-        let message = peer(id, at - BASE);
-        store
-            .db
-            .execute(
-                "INSERT INTO messages VALUES (?,?,?,?,?,0,1)",
-                params![store.key, id, CHAT, message.to_string(), now],
-            )
-            .unwrap();
-    }
+    ]
+    .map(|(id, at)| peer(id, at - BASE));
+    store
+        .commit_window(CHAT, &messages, now / 1000, false, &mut json!({}), now)
+        .unwrap();
     let traffic = &service.data_counts().unwrap()["traffic"];
     assert_eq!(traffic["days"][6]["start"], midnight);
     assert_eq!(traffic["days"][5]["group"], 1);
@@ -328,7 +327,8 @@ fn frozen_js_and_rust_match_directory_paging_messages_ledger_and_deletion() {
     );
     let data = service.data_counts().unwrap();
     assert_eq!(data["bodyCount"], 0);
-    assert_eq!(data["traffic"]["activeWeek"], 0);
+    // Removing bodies does not undo previously counted receipts.
+    assert_eq!(data["traffic"], snapshot["data"]["traffic"]);
     assert!(service.paused);
 }
 

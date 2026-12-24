@@ -12,6 +12,49 @@ fn broadcast(id: &str) -> V {
 }
 
 #[test]
+fn retention_keeps_a_pending_turn_then_its_task_until_completion_and_undo_expiry() {
+    let (dir, h, mut v) = setup();
+    h.push(answer("我来确认。"));
+    h.feed(&mut v, incoming(PERSON, "om_need", "请确认这份排期。"));
+    let t = first(&v);
+    h.advance(8 * DAY);
+    v.retention_tick().unwrap();
+    assert_eq!(v.list_messages(PERSON, None).unwrap().len(), 1);
+    assert_eq!(
+        v.approvals(&v.active_key().unwrap()).unwrap()[0]["incoming"],
+        "请确认这份排期。"
+    );
+    call(&mut v, "tasks.inbox", action(&t, "track", "核对排期"));
+    drop(v);
+    let mut v = restore(&dir, &h);
+    v.retention_tick().unwrap();
+    assert_eq!(
+        v.list_messages(PERSON, None).unwrap()[0]["messageId"],
+        "om_need"
+    );
+    let task = call(&mut v, "tasks.work", json!({}))["tasks"][0].clone();
+    assert_eq!(task["title"], "核对排期");
+    h.advance(HOUR);
+    call(
+        &mut v,
+        "tasks.local",
+        json!({"action":"complete","taskId":task["taskId"],"version":task["localVersion"]}),
+    );
+    v.retention_tick().unwrap();
+    assert_eq!(v.list_messages(PERSON, None).unwrap().len(), 1);
+    h.advance(30_001);
+    v.expire_local_change();
+    v.retention_tick().unwrap();
+    assert!(v.list_messages(PERSON, None).unwrap().is_empty());
+    let completed = v.agent_task(s(&task["taskId"])).unwrap();
+    assert_eq!(completed["title"], "核对排期");
+    assert_eq!(completed["status"], "completed");
+    assert!(!completed.to_string().contains("这份排期"));
+    assert!(v.approvals(&v.active_key().unwrap()).unwrap().is_empty());
+    assert_eq!((h.count(), h.writes()), (1, 0));
+}
+
+#[test]
 fn followups_share_one_draft_and_one_decision_across_polls() {
     for chat in [PERSON, GROUP] {
         let (_dir, h, mut v) = setup();

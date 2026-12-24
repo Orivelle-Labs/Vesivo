@@ -189,8 +189,12 @@ impl Service {
     }
     pub fn tick(&mut self) -> Result<()> {
         self.expire_local_change();
-        self.cleanup_diagnostics();
         if self.sleeping || self.maintenance || self.cancelled() || !self.startup_handled {
+            return Ok(());
+        }
+        self.cleanup_diagnostics();
+        self.retention_tick()?;
+        if self.cancelled() {
             return Ok(());
         }
         self.connection_tick()?;
