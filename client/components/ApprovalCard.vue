@@ -7,7 +7,7 @@ import Modal from './Modal.vue';
 import MessageText from './MessageText.vue';
 import { useClientStore } from '../stores/client';
 import { approvalFields, dateLabel, toolLabels } from '../agent';
-const props = defineProps<{ approval: AgentApproval; inline?: boolean; taskView?: boolean; edit?: ReplyEdit; recipient?: string; messageCount?:number; redraft?: boolean; canClose?:boolean }>();
+const props = defineProps<{ approval: AgentApproval; inline?: boolean; inCard?: boolean; taskView?: boolean; edit?: ReplyEdit; recipient?: string; messageCount?:number; redraft?: boolean; canClose?:boolean }>();
 const emit = defineEmits<{ 'update:edit': [edit: ReplyEdit]; redraft: []; dismiss: []; takeover: []; track: [] }>();
 const client = useClientStore();
 const open = ref(false), reviewed = ref(false), now = ref(Date.now());
@@ -95,7 +95,10 @@ async function decide(decision: 'approve' | 'reject', direct = false) {
   <article v-else-if="inline && isReply" class="draft">
     <div class="editor-title">
       <button class="review-link" aria-label="审阅回复" title="审阅回复" @click="show"><strong><Icon name="spark"/>回复草稿</strong></button>
-      <small class="ellipsis">{{ recipient || chatName(approval.chatId) }}<template v-if="messageCount && messageCount>1"> · 合并回复 {{ messageCount }} 条消息</template><template v-if="imageCount"> · 起草参考 {{ imageCount }} 张图片</template></small>
+      <small v-if="!inCard || imageCount" class="ellipsis">
+        <template v-if="!inCard">{{ recipient || chatName(approval.chatId) }}<template v-if="messageCount && messageCount>1"> · 合并回复 {{ messageCount }} 条消息</template></template>
+        <template v-if="imageCount">{{inCard?'':' · '}}起草参考 {{ imageCount }} 张图片</template>
+      </small>
       <span class="spacer"></span>
       <button v-if="canClose" type="button" class="plain" :disabled="client.busy || !client.feishuReady || !canDecide" @click="emit('track')"><Icon name="addTask"/>转为任务</button>
       <button v-if="redraft" class="plain" :disabled="client.busy || !enabled || !canDecide" @click="emit('redraft')"><Icon name="refresh"/>重新起草</button>

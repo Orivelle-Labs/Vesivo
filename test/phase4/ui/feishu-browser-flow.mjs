@@ -302,6 +302,10 @@ try {
       broadcastActions.push(request.params);
       return local(nativeView(service.snapshot()));
     }
+    if (request.method==='tasks.inbox' && request.params.taskId==='quick-before-draft') {
+      assert.deepEqual(request.params,{taskId:'quick-before-draft',version:7,action:'dismiss',note:''});
+      return local(prepared);
+    }
     // Exercise the native transfer request on the additional synthetic row.
     // Rust tests cover atomic creation, deduplication and approval revocation.
     if (request.method==='tasks.inbox' && request.params.action==='track') {
@@ -792,27 +796,50 @@ try {
   // First verify independent turns stay selectable and use a single badge.
   const pending=twoRows.agent.tasks.find(t=>t.businessKey.startsWith('inbox:') && t.status==='waiting_owner');
   const sameChat=structuredClone(twoRows);
-  sameChat.agent.tasks.push({...pending,taskId:'second-issue',businessKey:'inbox:second-issue',incoming:'<b>第二个项目</b>',status:'waiting_owner',question:'另一个问题',
+  sameChat.agent.tasks.push({...pending,taskId:'second-issue',businessKey:'inbox:second-issue',source:{type:'message',messageIds:['om_card']},
+    incoming:'<b>第二个项目</b>',status:'waiting_owner',question:'另一个问题',
     suggestions:['先核对第二个项目的验收范围','等排期确认后再提供交付日期'],pendingCalls:[],updatedAtMs:pending.updatedAtMs-1});
   await page.evaluate(s=>globalThis.pushState(s),sameChat);
   const issues=page.getByRole('combobox',{name:'切换待处理事项'});
-  await issues.selectOption('second-issue');
+  await issues.waitFor();
+  await page.locator('.history .msg.current').filter({hasText:'预计什么时候交付？'}).waitFor();
+  const historyReads=()=>commands.filter(c=>c==='data.messages').length;
+  const readsBeforeSwitch=historyReads();
+  assert.equal(await page.locator('.vc-thread > .vc-issues').count(),0);
+  assert.ok(await issues.evaluate(el=>!!el.closest('.dock .turn-card')));
+  assert.ok(await button('上一项').isDisabled());
+  await issues.click();
+  const secondOption=page.getByRole('option').filter({hasText:'第二个项目'});
+  assert.equal(await secondOption.locator('strong.message-run').innerText(),'第二个项目');
+  assert.equal(await secondOption.locator('.issue-order').innerText(),'2');
+  await issues.press('ArrowDown');
+  await issues.press('Enter');
   await page.locator('.askbox').getByText('另一个问题').waitFor();
-  assert.equal(await issues.locator('option:checked').innerText(),'2 · 第二个项目');
+  assert.ok(await button('下一项').isDisabled());
+  await page.locator('.history .msg.current').filter({hasText:'项目通知'}).waitFor();
+  assert.equal(await issues.locator('.issue-number').textContent(),'2/2');
   assert.equal(await pendingBadge.innerText(),'1');
   assert.deepEqual(await displayedNames(),['林悦']);
-  await issues.selectOption(pending.taskId);
+  await click('上一项');
   await button('审阅回复').waitFor();
-  await issues.selectOption('second-issue');
+  await issues.click();
+  await secondOption.click();
   const noteEditor=page.getByRole('textbox',{name:'补充信息'});
   assert.equal(await noteEditor.count(),0);
+  assert.ok(await button('先核对第二个项目的验收范围').isVisible());
   await click('补充要点');
   assert.equal(await noteEditor.inputValue(),'');
+  await click('取消补充');
   const beforeChoice=commands.filter(c=>c==='tasks.inbox').length;
   await click('先核对第二个项目的验收范围');
   assert.equal(await noteEditor.inputValue(),'先核对第二个项目的验收范围');
   await noteEditor.fill('先核对验收范围，再决定是否排期');
+  await click('上一项');
+  await button('审阅回复').waitFor();
+  await click('下一项');
+  assert.equal(await noteEditor.inputValue(),'先核对验收范围，再决定是否排期');
   assert.equal(commands.filter(c=>c==='tasks.inbox').length,beforeChoice);
+  assert.equal(historyReads(),readsBeforeSwitch,'selecting a locally visible turn keeps the original history');
   await click('转为任务');
   await click('取消');
   assert.equal(await noteEditor.inputValue(),'先核对验收范围，再决定是否排期');
@@ -826,6 +853,7 @@ try {
   await page.screenshot({path:join(work,'transfer.png'),animations:'disabled'});
   await click('确认转为任务');
   await button('审阅回复').waitFor();
+  assert.equal(await issues.count(),0);
   assert.deepEqual(transfers,[{taskId:'second-issue',version:pending.informationVersion,action:'track',note:'跟进第二个项目的验收'}]);
   assert.equal(sends.length,0);
   assert.equal(await pendingBadge.innerText(),'1');
@@ -1560,6 +1588,28 @@ try {
   assert.equal(await chat('林悦').locator('.tag').innerText(),'起草未完成');
   assert.equal(commands.filter(c=>c==='tasks.inbox'||c==='agent.takeover').length,writesBeforeHold+1);
   assert.equal(modelRequests.length,8);
+  // Completing the suggestion can put a live send button under the pointer.
+  // The second click of the same gesture must not approve that other reply.
+  const beforePaired=commands.filter(c=>c==='tasks.inbox').length;
+  const paired=structuredClone(prepared);
+  paired.agent.tasks.push({...picked,taskId:'quick-before-draft',businessKey:'inbox:quick-before-draft',
+    source:{type:'message',messageIds:['om_card']},status:'waiting_owner',question:undefined,ownerReview:'skip',
+    pendingCalls:[],hasPendingCalls:false,pauseSource:undefined,informationVersion:7,incoming:'项目通知',updatedAtMs:picked.updatedAtMs-1});
+  await page.evaluate(s=>globalThis.pushState(s),paired);
+  await issues.click();
+  await page.getByRole('option').filter({hasText:'项目通知'}).click();
+  const approvalCount=()=>commands.filter(c=>c==='approvals.decide').length;
+  const beforeDoubleClick=approvalCount();
+  await click('确认无需回复');
+  const sendAfterDismiss=dock.getByRole('button',{name:'确认发送',exact:true});
+  await sendAfterDismiss.waitFor();
+  assert.ok(await sendAfterDismiss.isEnabled());
+  assert.equal(await sendAfterDismiss.evaluate(el=>el.dispatchEvent(
+    new MouseEvent('click',{bubbles:true,cancelable:true,detail:2}))),false);
+  assert.equal(approvalCount(),beforeDoubleClick);
+  assert.equal(commands.filter(c=>c==='tasks.inbox').length,beforePaired+1);
+  assert.equal(modelRequests.length,8);
+  assert.equal(sends.length,1);
   heldIncoming='';
   // Model suggestions come from the native service. Exercise its projection
   // separately from the legacy question-only fixture used in the next step.
@@ -2213,11 +2263,57 @@ try {
   const question='时间改到下午可以吗？';
   service.agent.storage.saveTask({...separate,question,informationVersion:9});
   service.bump();
-  await quick.click();
+  // A deliberate new click, away from the previous confirmation point.
+  await quick.click({position:{x:18,y:16}});
   await suggestion.getByText(question,{exact:true}).waitFor();
   assert.equal(await quick.count(),0);
   assert.equal(service.agent.storage.task(separate.taskId).status,'waiting_owner');
   assert.deepEqual(quickCounts(),[writesBefore+2,priorSends,priorCalls]);
+
+  // One conversation, two independent turns. A quick decision never writes
+  // to its sibling, even when the displayed suggestion becomes a question.
+  const turn={...skip,taskId:'thread-skip',businessKey:'inbox:thread-skip',updatedAtMs:clock+1,
+    source:{type:'message',messageIds:['om_thread1','om_thread2']}};
+  service.agent.storage.saveTask(turn);
+  service.changed();await events;
+  await nav('会话');
+  const cardQuick=dock.getByRole('button',{name:'确认无需回复',exact:true});
+  await cardQuick.waitFor();
+  assert.equal(await pendingBadge.innerText(),'1');
+  assert.equal(await issues.locator('.issue-number').textContent(),'1/2');
+  assert.match(await dock.locator('.issue-source').innerText(),/2 条消息/);
+  assert.deepEqual(await dock.locator('.skip-review button').allInnerTexts(),['查看详情','确认无需回复']);
+  await dock.getByRole('button',{name:'查看详情'}).click();
+  assert.match(await dock.innerText(),/2 条消息会标记为已处理/);
+  assert.ok(await button('这次我回复').isVisible());
+  await click('转为任务');
+  assert.equal(await trackName.inputValue(),'会议纪要已发到群里，大家有空看一下就好。');
+  await click('取消');
+  await click('收起详情');
+  await click('下一项');
+  await dock.getByText(question,{exact:true}).waitFor();
+  assert.equal(await cardQuick.count(),0);
+  await click('上一项');
+  await page.screenshot({path:join(work,'thread-no-reply.png'),animations:'disabled'});
+  assert.deepEqual(quickCounts(),[writesBefore+2,priorSends,priorCalls]);
+  await cardQuick.click();
+  await dock.getByText(question,{exact:true}).waitFor();
+  assert.equal(await issues.count(),0);
+  assert.equal(await dialog.count(),0);
+  assert.equal(service.agent.storage.task(turn.taskId).status,'cancelled');
+  assert.equal(service.agent.storage.task(separate.taskId).status,'waiting_owner');
+  assert.deepEqual(quickCounts(),[writesBefore+3,priorSends,priorCalls]);
+  service.agent.storage.saveTask({...separate,ownerReview:'skip',informationVersion:10});
+  service.changed();await events;
+  await cardQuick.waitFor();
+  assert.equal(await issues.count(),0);
+  service.agent.storage.saveTask({...separate,question,informationVersion:11});
+  service.bump();
+  await cardQuick.press('Enter');
+  await dock.getByText(question,{exact:true}).waitFor();
+  assert.equal(await cardQuick.count(),0);
+  assert.equal(service.agent.storage.task(separate.taskId).status,'waiting_owner');
+  assert.deepEqual(quickCounts(),[writesBefore+4,priorSends,priorCalls]);
   assert.deepEqual(faults, []);
   console.log(JSON.stringify({ work, registrations, configured, pages, polls, commands, included: 3, simulatedSends: sends.length, simulatedModelCalls: modelRequests.length }));
 } catch (error) {

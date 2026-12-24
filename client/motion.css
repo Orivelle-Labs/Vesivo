@@ -87,6 +87,9 @@
   #vesivo-ui .vs-reka-dialog[data-state=closed] {animation:vs-dialog-out 125ms ease-in forwards;pointer-events:none}
   #vesivo-ui .vs-choice-popup:popover-open {transform-origin:top;animation:vs-pop 150ms var(--ease-out)}
 
+  #vesivo-ui .vc .turn-card>:is(.draft,.skip-review,.drafting,.vs-attention) {animation:vs-reveal 165ms var(--ease-out)}
+  #vesivo-ui .vc .issue-history .bubble {transition:box-shadow 150ms,background-color 150ms}
+
   /* Vue measures the keyed rows before/after each change and moves only displaced rows. */
   #vesivo-ui .vc .vc-items .vc-activity-move {
     transition:transform 220ms var(--ease-out) 40ms,var(--control-motion);

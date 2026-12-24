@@ -3,6 +3,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import type { MessageView, MethodMap } from '../../shared/ipc';
 import FocusDialog from '../components/FocusDialog.vue';
 import FocusFeed from '../components/FocusFeed.vue';
+import ConversationIssueBar from '../components/ConversationIssueBar.vue';
 import ConversationReview from '../components/ConversationReview.vue';
 import ConversationSummary from '../components/ConversationSummary.vue';
 import ApprovalCard from '../components/ApprovalCard.vue';
@@ -11,13 +12,15 @@ import Icon from '../components/Icon.vue';
 import Modal from '../components/Modal.vue';
 import MessageText from '../components/MessageText.vue';
 import { messageBody, plainMessageText } from '../message-text';
-import { inboxSections, progressLabel, reviewLabel, turnSize, type ConversationGroup, type ConversationItem, type ConversationTab } from '../conversations';
+import { inboxSections, nextIssueKey, reviewLabel, turnSize, type ConversationGroup, type ConversationTab } from '../conversations';
 import { dateLabel } from '../agent';
 import { day, outgoing, sender, timeLabel, useConversationHistory, useHandledHistory } from '../conversation-history';
 import { useClientStore } from '../stores/client';
+import { useTurnClickGuard } from '../composables/useTurnClickGuard';
 import { useSelectionIndicator } from '../composables/useSelectionIndicator';
 
 const client = useClientStore();
+const guardTurnClick = useTurnClickGuard();
 const tabs: ConversationTab[] = ['待处理', '关注', '已处理'];
 const tab = ref<ConversationTab>('待处理');
 const filters = useSelectionIndicator(tab);
@@ -28,7 +31,7 @@ const reviewPanel = ref<InstanceType<typeof ConversationReview>>();
 const names = computed(() => new Map(client.snapshot?.chats.map(c => [c.chatId,c])));
 const keyword = computed(() => query.value.trim().toLocaleLowerCase());
 const inbox = computed(() => tab.value === '待处理' && !keyword.value);
-const collapsed = ref(false), issueId = ref('');
+const collapsed = ref(false), issueKey = ref('');
 const focusGroup = ref(''), configure = ref<string>();
 const focus = computed(() => client.snapshot?.agent.focus);
 const {rows:done,loading:loadingRecords,failed:recordsFailed,load:reloadRecords} = useHandledHistory(computed(() => tab.value==='已处理'));
@@ -71,7 +74,7 @@ const watched = computed(() => (focus.value?.rules ?? []).filter(r => names.valu
 watch(() => client.snapshot?.connection.accountAlias, () => {
   dismissUndo(); clearing.value=false;
   focusGroup.value=''; configure.value=undefined;
-  issueId.value=''; collapsed.value=false;
+  issueKey.value=''; collapsed.value=false;
   opened.value=chosen.value=recordId.value=''; showRecords.value=false;
 });
 watch(focus, value => { if(!value?.rules.some(r => r.chatId===focusGroup.value))focusGroup.value=''; });
@@ -96,8 +99,9 @@ const visibleLimit = computed(() => inbox.value && chosen.value
 const rows = computed(() => groups.value.flatMap(group => group.collapsible && collapsed.value ? [] : group.rows.slice(0,visibleLimit.value)));
 const activeRow = computed(() => rows.value.find(r => r.key === chosen.value) ?? rows.value[0]);
 const issues = computed(() => activeRow.value?.issues ?? []);
-const active = computed(() => issues.value.find(i=>(i.task?.taskId || i.key)===issueId.value) ?? issues.value[0] ?? activeRow.value);
-watch(active,item=>{issueId.value=item?.task?.taskId || item?.key || ''},{immediate:true});
+watch(issues,(items,previous)=>{ issueKey.value=nextIssueKey(items,issueKey.value,previous); },{immediate:true});
+const active = computed(() => issues.value.find(item=>item.key===issueKey.value) ?? issues.value[0] ?? activeRow.value);
+const withIssueBar = computed(() => issues.value.length>1 || !!client.quickNoReply(active.value));
 const chat = computed(() => names.value.get(active.value?.chatId));
 const policy = computed(() => client.snapshot?.agent.policies.find(p => p.chatId === active.value?.chatId && !p.revoked));
 const group = computed(() => chat.value?.chatType === 'group');
@@ -142,11 +146,6 @@ const pendingHint = computed(() => {
   return '';
 });
 
-function issueLabel(item:ConversationItem, index:number) {
-  const text = plainMessageText(item.task?.incoming || item.summary,true);
-  return [index+1,progressLabel(item.task),Array.from(text).slice(0,70).join('')].filter(Boolean).join(' · ');
-}
-
 let manualTab = false;
 function changeTab(value: ConversationTab) {
   manualTab = true;
@@ -158,7 +157,7 @@ function changeTab(value: ConversationTab) {
 function openFocusReply(chatId:string, taskId?:string) {
   changeTab('待处理');
   chosen.value='chat/'+chatId;
-  issueId.value=taskId || '';
+  issueKey.value=issues.value.find(item=>item.task?.taskId===taskId)?.key ?? '';
 }
 watch(() => client.conversationTarget, target => {
   if (target) {
@@ -371,17 +370,11 @@ async function saveTask() {
           <i class="separator"></i>
           <button class="icon" title="会话设置" aria-label="会话设置" @click="client.conversationPanel={kind:'directory',chatId:chat.chatId}"><Icon name="settings"/></button>
         </header>
-        <label v-if="issues.length>1" class="vc-issues">
-          <span>{{issues.length}} 项待处理</span>
-          <select v-model="issueId" aria-label="切换待处理事项">
-            <option v-for="(item,i) in issues" :key="item.key" :value="item.task?.taskId||item.key">{{issueLabel(item,i)}}</option>
-          </select>
-        </label>
-        <div class="history" ref="scroller" @scroll.passive="markRead" @pointerdown="opened=activeRow?.key || ''; markRead()">
+        <div class="history" :class="{'issue-history':withIssueBar}" ref="scroller" @scroll.passive="markRead" @pointerdown="opened=activeRow?.key || ''; markRead()">
           <button v-if="more || failed" class="plain" :disabled="loading" @click="load(more)">{{ failed?'重新加载':'查看更早消息' }}</button>
           <template v-for="(m,index) of history" :key="m.messageId">
             <div v-if="!index || day(m.createTimeMs)!==day(history[index-1].createTimeMs)" class="date">{{day(m.createTimeMs)}}</div>
-            <div v-if="m.messageId===turnStart && (reviewing || records.length)" class="unread"><i class="quote"></i>{{groupedIds.size?'合并处理 '+groupedIds.size+' 条来信':reviewing?'待处理消息':'本次处理的消息'}}<i class="quote"></i></div>
+            <div v-if="!withIssueBar && m.messageId===turnStart && (reviewing || records.length)" class="unread"><i class="quote"></i>{{groupedIds.size?'合并处理 '+groupedIds.size+' 条来信':reviewing?'待处理消息':'本次处理的消息'}}<i class="quote"></i></div>
             <article class="msg" :class="{mine:outgoing(m),current:m.messageId===target,grouped:groupedIds.has(m.messageId)}" @contextmenu="summarize(m,$event)">
               <ConversationAvatar :seed="outgoing(m)?'owner':group?sender(m,chat):chat.chatId" :size="35"/>
               <div class="content">
@@ -400,11 +393,16 @@ async function saveTask() {
               </div>
             </article>
           </template>
-          <div v-if="incoming && !source && !loading" class="msg"><div class="content"><span class="sender">消息原文</span><div class="bubble"><MessageText :text="incoming" preview/></div></div></div>
+          <div v-if="incoming && !source && !loading" class="msg current"><div class="content"><span class="sender">消息原文</span><div class="bubble"><MessageText :text="incoming" preview/></div></div></div>
           <div v-if="!history.length && !incoming && !loading" class="empty"><Icon name="messages"/>暂无本机消息</div>
         </div>
         <div ref="dock" class="dock">
-          <ConversationReview v-if="reviewing" ref="reviewPanel" :key="client.reviewKey(active.key)" :item="active" :recipient="source?.senderName || chat.name"/>
+          <section v-if="reviewing" :class="{'turn-card':withIssueBar}" aria-label="当前待处理事项" @click.capture="guardTurnClick($event,active.key)">
+            <ConversationIssueBar v-if="withIssueBar" :key="client.reviewKey(chat.chatId)" :items="issues" :current="active"
+              :chat="chat" :history="history" :busy="client.busy" @select="issueKey=$event"/>
+            <ConversationReview ref="reviewPanel" :key="client.reviewKey(active.key)" :item="active"
+              :in-card="withIssueBar" :recipient="source?.senderName || chat.name"/>
+          </section>
           <div v-else-if="taken || task" class="done">
             <Icon name="check"/><span class="result">{{ task?.reason || '本人处理中' }}</span>
             <span class="spacer"></span>

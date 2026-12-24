@@ -12,6 +12,7 @@ const props = defineProps<{
   displayLabel?: string;
   search?: string;
   loading?: boolean;
+  popup?: { minWidth:number; rowHeight:number; align?:'start'|'end'; preferAbove?:boolean };
   icon?: 'model' | 'messages' | 'send' | 'sliders';
 }>();
 const emit = defineEmits<{ 'update:modelValue':[value:T]; open:[] }>();
@@ -37,14 +38,15 @@ function place() {
   const below = window.innerHeight-b.bottom-17, above = b.top-17;
   const inset = props.search ? 56 : 12;
   const rows = Math.max(1,Math.min(props.options.length,props.search?6:7));
-  const desired = props.loading ? 76 : props.options.length ? inset+rows*35 : inset+60;
-  const up = below < desired && above>below;
+  const desired = props.loading ? 76 : props.options.length ? inset+rows*(props.popup?.rowHeight ?? 35) : inset+60;
+  const up = (props.popup?.preferAbove || below < desired) && above>below;
   const room = up ? above : below;
   const height = Math.min(room, desired);
-  const width = Math.min(innerWidth-24,Math.max(b.width,props.search ? 260 : 142));
+  const width = Math.min(innerWidth-24,Math.max(b.width,props.popup?.minWidth ?? (props.search ? 260 : 142)));
+  const left = props.popup?.align==='start' ? b.left : b.right-width;
   Object.assign(popup.style, {
     width:width+'px', maxHeight:height+'px',
-    left:Math.max(12,Math.min(innerWidth-12-width,b.right-width))+'px',
+    left:Math.max(12,Math.min(innerWidth-12-width,left))+'px',
     top:up?'auto':b.bottom+5+'px', bottom:up?innerHeight-b.top+5+'px':'auto',
   });
 }
@@ -118,7 +120,10 @@ onBeforeUnmount(()=>close());
     <button ref="trigger" :id="id" type="button" class="choose" role="combobox" :aria-label="label"
       :aria-expanded="opened" aria-haspopup="listbox" :aria-controls="opened?listId:undefined"
       :aria-activedescendant="activeId" :disabled="disabled" @click="opened?close(true):open()">
-      <Icon v-if="icon" :name="icon==='model' && modelValue==='' && selected ? 'follow' : icon"/><span :class="{muted:!selected&&!modelValue}">{{selected || displayLabel || (icon==='model' ? placeholder : modelValue || placeholder)}}</span><Icon name="down"/>
+      <slot name="trigger">
+        <Icon v-if="icon" :name="icon==='model' && modelValue==='' && selected ? 'follow' : icon"/><span :class="{muted:!selected&&!modelValue}">{{selected || displayLabel || (icon==='model' ? placeholder : modelValue || placeholder)}}</span>
+      </slot>
+      <Icon name="down"/>
     </button>
     <div v-if="opened" ref="panel" popover="manual" class="vs-choice-popup">
       <div v-if="search&&!loading" class="finder"><Icon name="search"/><input ref="searchBox" v-model="query" :placeholder="search" :aria-label="search"
@@ -130,7 +135,9 @@ onBeforeUnmount(()=>close());
           <button v-for="(option,index) in matches" :id="listId+'-'+index" :key="option.value" type="button" role="option" tabindex="-1"
             :aria-selected="modelValue===option.value" :class="{highlight:pointer===index}" :title="option.detail || option.label"
             @pointermove="pointer=index" @mousedown.prevent @click="select(index)">
-            <Icon v-if="icon==='model'||icon==='messages'" :name="icon==='model' && option.value==='' ? 'follow' : icon"/><span>{{option.label}}<small v-if="option.detail"> · {{option.detail}}</small></span>
+            <slot name="option" :option="option" :index="index">
+              <Icon v-if="icon==='model'||icon==='messages'" :name="icon==='model' && option.value==='' ? 'follow' : icon"/><span>{{option.label}}<small v-if="option.detail"> · {{option.detail}}</small></span>
+            </slot>
             <Icon v-if="option.value===modelValue" name="check" class="tick"/>
           </button>
         </template>

@@ -2,7 +2,8 @@
 import { computed, onMounted, ref, watch } from 'vue';
 import type { UpcomingTask } from '../../shared/agent';
 import { useClientStore } from '../stores/client';
-import { type ConversationItem, noReplyDecision, progressLabel, reviewLabel, reviewIdentity, turnSize } from '../conversations';
+import { useTurnClickGuard } from '../composables/useTurnClickGuard';
+import { type ConversationItem, progressLabel, reviewLabel, reviewIdentity, turnSize } from '../conversations';
 import { timeLabel } from '../conversation-history';
 import { dueLabel, learningStatus, noteLabel } from '../overview';
 import MessageText from '../components/MessageText.vue';
@@ -14,6 +15,7 @@ import Modal from '../components/Modal.vue';
 import Icon from '../components/Icon.vue';
 
 const client = useClientStore();
+const guardTurnClick = useTurnClickGuard();
 const date = computed(() => new Date(client.now));
 const greeting = computed(() => {
   const h = date.value.getHours();
@@ -36,10 +38,7 @@ const digest = computed(() => {
 const selected = ref(''), reviewKey = ref(''), completeId = ref(''), noteId = ref('');
 const rows = computed(() => conversations.value.slice(0,4));
 const expanded = computed(() => rows.value.find(r=>reviewIdentity(r)===selected.value) ?? rows.value[0]);
-const noReply = computed(() => {
-  const row = expanded.value;
-  return row && !client.decisionNotes[row.key]?.trim() ? noReplyDecision(row) : undefined;
-});
+const noReply = computed(() => client.quickNoReply(expanded.value));
 const review = computed(() => pending.value.find(r=>reviewIdentity(r)===reviewKey.value));
 const task = computed(() => tasks.value.find(t=>t.taskId===completeId.value));
 const note = computed(() => notes.value.find(n=>n.memoryId===noteId.value));
@@ -87,11 +86,6 @@ function reviewAction(row:ConversationItem) {
   if (row.review?.kind === 'progress') return '查看进度';
   if (row.review?.kind === 'question' || row.review?.kind === 'check-reply') return '处理来信';
   return '查看详情';
-}
-async function confirmNoReply(row:ConversationItem) {
-  const decision = noReply.value;
-  if (!decision || client.busy || row !== expanded.value) return;
-  if (await client.call('tasks.inbox',decision)) client.notify('已标记为无需回复。');
 }
 function canComplete(t:UpcomingTask) {
   return !['unknown','completed','cancelled'].includes(t.status);
@@ -150,9 +144,9 @@ async function complete() {
                       </div>
                       <p>{{prompt(r)}}</p>
                     </div>
-                    <div v-if="noReply" :key="r.key" class="no-reply-actions">
+                    <div v-if="noReply" :key="r.key" class="no-reply-actions" @click.capture="guardTurnClick($event,r.key)">
                       <button class="more" @click="showReview(r)">查看详情</button>
-                      <button class="btn primary" title="结束本轮处理，不发送消息" :disabled="client.busy" @click="confirmNoReply(r)">
+                      <button class="btn primary" title="结束本轮处理，不发送消息" :disabled="client.busy" @click="r===expanded && client.confirmNoReply(r)">
                         <Icon name="check"/>确认无需回复
                       </button>
                     </div>

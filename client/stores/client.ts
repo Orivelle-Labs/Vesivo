@@ -4,7 +4,7 @@ import { invoke, isTauri } from '@tauri-apps/api/core';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import type { Chat, ClientSnapshot, ErrorKind, MethodMap, ProductMethod, ProductReply } from '../../shared/ipc';
 import { STATE_EVENT, QUIT_UNCONFIRMED_EVENT, PAUSE_UNCONFIRMED_EVENT } from '../../shared/ipc';
-import { conversationQueue, hasNewActivity, pendingApproval, unreadCount, type ConversationPanel, type ReplyEdit } from '../conversations';
+import { conversationQueue, hasNewActivity, noReplyDecision, pendingApproval, unreadCount, type ConversationItem, type ConversationPanel, type ReplyEdit } from '../conversations';
 import { taskActivity } from '../agent';
 import { memoryListVersion } from '../memory';
 import { beforeClaim, conflictReason, recoverMutation, revisionMessage, sameLogin, type Mutation, type RevisionChecks } from '../revision';
@@ -105,6 +105,14 @@ export const useClientStore = defineStore('client', () => {
   }
   const replyEdits = ref<Record<string, ReplyEdit>>({});
   const decisionNotes = ref<Record<string, string>>({});
+  function quickNoReply(item?: ConversationItem) {
+    return item && noReplyDecision(item,decisionNotes.value[item.key]);
+  }
+  async function confirmNoReply(item: ConversationItem) {
+    const decision = quickNoReply(item);
+    if (!decision || busy.value || !queue.value.all.includes(item)) return;
+    if (await call('tasks.inbox',decision)) notify('已标记为无需回复。');
+  }
   watch([queue, () => snapshot.value?.connection, feishuReady], ([items, login, verified], [, previous]) => {
     if (!verified || !login || !sameLogin(previous,login)) {
       replyEdits.value = {};
@@ -575,7 +583,7 @@ export const useClientStore = defineStore('client', () => {
   }
   function isPending(method: ProductMethod) { return pending.value.includes(method); }
 
-  return { snapshot, transitionRequired, transitionAction, queue, reviewKey, replyEdits, decisionNotes, replies, inReplyScope, globalRead, collecting, conversationPanel, nativeAvailable, initialized, pending, busy, error, notice, clearPageFeedback, connectionOpen, diagnostics, openFeishuWindow, now,
+  return { snapshot, transitionRequired, transitionAction, queue, reviewKey, replyEdits, decisionNotes, quickNoReply, confirmNoReply, replies, inReplyScope, globalRead, collecting, conversationPanel, nativeAvailable, initialized, pending, busy, error, notice, clearPageFeedback, connectionOpen, diagnostics, openFeishuWindow, now,
     canSyncChats, syncChats, syncingChats, chatSyncError, conversationTarget,
     selectedChats, newChats, unread, recentChats, hasOlderChats, pendingApprovals, externalProfileReady, ownedFeishuProfile, feishuReady, modelReady, canRunAgent, canResumeTask, modelLabel, connectionPrompt, connectionLabel, runtimeLabel, agentState, collectionState, apiCatalog, rememberApiCatalog, call, saveLearning, refresh, initialize, dispose, notify, isPending };
 });
