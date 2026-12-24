@@ -104,48 +104,26 @@ fn mentioned_picture_turn<'a>(messages: &'a [V], index: usize, owner: &V) -> Opt
 }
 
 impl Service {
-    pub(super) fn record_work(&self, p: &V, m: &V, owner: bool) -> Result<()> {
-        if !text(&m["text"], 4000) || !stable_id(&m["messageId"]) {
-            return Ok(());
+    // Explicit replies to an already tracked message remain progress. A
+    // shared word in an unrelated comment is never evidence of progress.
+    fn record_linked_progress(&self, p: &V, m: &V) -> Result<bool> {
+        if !stable_id(&m["parentId"]) || !text(&m["text"], 4000) {
+            return Ok(false);
         }
         let all = self.agent_tasks(s(&p["accountKey"]), Some(s(&p["chatId"])))?;
-        let work = all
-            .iter()
-            .filter(|t| yes(&t["localOnly"]) && !yes(&t["bodyDeleted"]) && !final_state(t))
-            .collect::<Vec<_>>();
-        let plan = if owner {
-            commitment(s(&m["text"]), n(&m["createTimeMs"]))
-        } else {
-            V::Null
+        let mut matching = all.into_iter().filter(|t| {
+            yes(&t["localOnly"])
+                && !yes(&t["bodyDeleted"])
+                && !final_state(t)
+                && has(&t["source"]["messageIds"], &m["parentId"])
+        });
+        let Some(mut task) = matching.next() else {
+            return Ok(false);
         };
-        let mut item = if let Some(job) = match_work(&work, m, &plan) {
-            job.clone()
-        } else {
-            if plan.is_null() {
-                return Ok(());
-            }
-            let key = format!(
-                "local:{}",
-                digest(&json!({"chatId":p["chatId"],"messageId":m["messageId"]}))
-            );
-            if all.iter().any(|t| t["businessKey"] == key) {
-                return Ok(());
-            }
-            let mut t=self.new_task(&json!({"chatId":p["chatId"],"businessKey":key,"title":plan["title"],"instruction":m["text"],"completionCriteria":"本人确认完成","source":{"type":"owner_gui","messageIds":[]}}))?;
-            extend(
-                &mut t,
-                json!({"localOnly":true,"owner":"我","status":"waiting_information","reason":"待跟进"}),
-            );
-            extend(&mut t, plan.clone());
-            t
-        };
-        if has(&item["source"]["messageIds"], &m["messageId"]) {
-            return Ok(());
+        if matching.next().is_some() || has(&task["source"]["messageIds"], &m["messageId"]) {
+            return Ok(false);
         }
-        if !plan["dueDay"].is_null() && item["dueAtMs"].is_null() {
-            item["dueDay"] = plan["dueDay"].clone()
-        }
-        let ids = item["source"]["messageIds"]
+        let ids = task["source"]["messageIds"]
             .as_array_mut()
             .ok_or_else(|| safe_error("storage"))?;
         ids.push(m["messageId"].clone());
@@ -153,10 +131,11 @@ impl Service {
             ids.remove(1);
         }
         extend(
-            &mut item,
+            &mut task,
             json!({"lastProgress":head(s(&m["text"]),320),"updatedAtMs":self.now()}),
         );
-        self.save_task(&item)
+        self.save_task(&task)?;
+        Ok(true)
     }
     pub(super) fn save_commitment(&self, t: &V, custom: &str, transfer: bool) -> Result<()> {
         let account = self.agent_owner()?;
@@ -201,6 +180,15 @@ impl Service {
     // Commit the event and every task transition together. The unique key is
     // retained after deleting messages, so a rescan cannot resurrect a turn.
     pub(crate) fn agent_ingest(&self, chat: &str) -> Result<bool> {
+        if self.verified_connection()
+            && !self.active_key()?.is_empty()
+            && !yes(&self.aget("enabled", json!(false))?)
+        {
+            // Local retirement still applies when polling runs with drafting
+            // disabled. Do not consume events or schedule model work here.
+            self.reconcile_owner_replies(Some(chat))?;
+            return Ok(false);
+        }
         self.ingest(Some(chat))
     }
     pub(super) fn ingest(&self, only: Option<&str>) -> Result<bool> {
@@ -254,6 +242,14 @@ impl Service {
             }
             let mut messages = self.list_messages(&id, None)?;
             messages.sort_by_key(|m| n(&m["createTimeMs"]));
+            let echoes = self.possible_reply_echoes(&account, &id, messages.iter())?;
+            let now = self.now();
+            let spoken = messages
+                .iter()
+                .rev()
+                .find(|m| owner_spoke(m, &owner, &echoes, now))
+                .map(|m| n(&m["createTimeMs"]))
+                .unwrap_or_default();
             let group = chat["chatType"] == "group";
             let watch = group && !self.focus_rule(&account, &id)?.is_null();
             let mut check_draft = true;
@@ -281,11 +277,13 @@ impl Service {
                         includes_chat(s(&rule["scope"]), chat) && (!group || mentioned(m, &owner));
                     let peer = fresh
                         && addressed
+                        && (at > spoken || !yes(&p["draftOnly"]))
                         && (!yes(&p["draftOnly"]) || m["sender"]["type"] == "user")
                         && m["source"] == "peer"
                         && yes(&m["eligibleForReply"])
                         && vision::reply_input(m);
                     if fresh
+                        && at > spoken
                         && group
                         && !addressed
                         && !yes(&p["takenOver"])
@@ -294,6 +292,7 @@ impl Service {
                         && yes(&m["eligibleForReply"])
                         && vision::reply_input(m)
                         && let Some(turn) = mentioned_picture_turn(&messages, index, &owner)
+                        && n(&turn[0]["createTimeMs"]) > spoken
                     {
                         task_id = self.extend_mentioned_turn(&p, turn)?;
                         if task_id.is_some() {
@@ -326,18 +325,23 @@ impl Service {
                         && m["msgType"] == "text"
                         && m["sender"]["type"] == "user"
                     {
-                        let mine = m["source"] == "self_unattributed" && m["sender"]["id"] == owner;
-                        if mine || m["source"] == "peer" {
-                            self.record_work(&p, m, mine)?
+                        if owner_spoke(m, &owner, &echoes, now) {
+                            queued |= self.queue_extraction(&p, m, None)?;
+                        } else if m["source"] == "peer" {
+                            owner_activity |= self.record_linked_progress(&p, m)?;
                         }
                     }
                     if fresh && m["source"] == "self_unattributed" {
                         owner_activity = true;
                         disposition = "self_unattributed";
                         self.learning_manual(&p, m, &messages, s(&owner))?;
-                        self.takeover(&mut p, true, Some(m))?;
+                        if owner_spoke(m, &owner, &echoes, now) {
+                            self.takeover(&mut p, true, Some(m))?;
+                        }
                     } else if peer {
-                        if let Some(until) = p["autoUntil"].as_i64() {
+                        if at > spoken
+                            && let Some(until) = p["autoUntil"].as_i64()
+                        {
                             // A real follow-up can be drafted immediately. Only
                             // automatic sending waits for a quiet interval.
                             // Explicit handoff has no deadline and stays put.
@@ -349,8 +353,17 @@ impl Service {
                             };
                             self.save_policy(&p)?;
                         }
+                        // A delayed message predating owner speech can still
+                        // answer a delegated task. It cannot start a reply.
+                        let held;
+                        let effective = if at <= spoken {
+                            held = merged(p.clone(), &json!({"takenOver":true,"autoUntil":null}));
+                            &held
+                        } else {
+                            &p
+                        };
                         task_id = self.queue_incoming(
-                            &p,
+                            effective,
                             m,
                             &event,
                             &rule,
@@ -579,6 +592,7 @@ impl Service {
     }
     pub(crate) fn recheck_inbox(&self) -> Result<()> {
         if self.verified_connection() && !self.active_key()?.is_empty() {
+            self.reconcile_owner_replies(None)?;
             self.retire_stale(true)?;
             self.combine_waiting_replies()?;
         }

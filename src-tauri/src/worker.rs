@@ -1176,6 +1176,9 @@ impl Worker {
                 .pointer_mut("/agent/tasks")
                 .and_then(Value::as_array_mut)
             {
+                // The running classifier is an authorization receipt for the
+                // supervisor, never a task or conversation for the renderer.
+                tasks.retain(|t| t["extraction"].is_null());
                 for task in tasks.iter_mut().filter_map(Value::as_object_mut) {
                     task.remove("imageRequest");
                 }
@@ -1506,7 +1509,16 @@ impl Worker {
             && task["learning"]["generation"] == s["agent"]["learning"]["generation"]
             && task["learning"]["generation"].is_string()
             && task["learning"]["modelFingerprint"] == r.model_fingerprint;
-        let non_reply = non_reply_task(task, r);
+        let extraction = task["businessKey"]
+            .as_str()
+            .is_some_and(|k| k.starts_with("extract:"));
+        if extraction != r.is_task_extraction()
+            || extraction != task["extraction"].is_object()
+            || extraction && !current_extraction(&s, task, r, now)
+        {
+            return false;
+        }
+        let non_reply = extraction || non_reply_task(task, r);
         let uses_images =
             !r.images.is_empty() || !vesivo_core::items(&task["imageSources"]).is_empty();
         independent_profile(&s)
@@ -2824,6 +2836,60 @@ mod tests {
             assert!(!w.model_allowed(&r), "context accepted {path}");
         }
         *w.model_context.lock().unwrap() = snapshot.clone();
+        // An explicit handoff keeps only the separately consented, read-only
+        // task route. All model and grant checks still apply to every attempt.
+        let mut extract = r.clone();
+        extract.tools.clear();
+        assert!(extract.validate().is_err());
+        let input = r#"{"messages":[{"id":1,"text":"我明天整理日报","candidate":true}],"open":[]}"#;
+        extract.messages = serde_json::from_value(json!([
+          {"role":"system","content":vesivo_core::TASK_EXTRACTION_PROMPT},
+          {"role":"user","content":input}]))
+        .unwrap();
+        extract.validate().unwrap();
+        assert!(!w.model_allowed(&extract));
+        let mut context = snapshot.clone();
+        context["chats"][0]["takenOver"] = json!(true);
+        context["readGrants"] = json!([{"grantId":"extract-grant","scope":"global","automatic":true,
+            "collectionPaused":false,"expiresAtMs":null,"maxWindowsPerChat":null,"decision":"allowed","chatIds":[r.chat_id]}]);
+        let policy = &mut context["agent"]["policies"][0];
+        policy["takenOver"] = json!(true);
+        policy["readGrantId"] = json!("extract-grant");
+        policy["inherited"] = json!(true);
+        policy["draftOnly"] = json!(true);
+        policy["actions"] = json!(["reply"]);
+        policy["expiresAtMs"] = Value::Null;
+        context["agent"]["taskExtraction"] = json!({"generation":"gen1","grantId":"extract-grant","modelFingerprint":r.model_fingerprint});
+        let task = &mut context["agent"]["tasks"][0];
+        task["businessKey"] = json!("extract:job");
+        task["steps"] = json!([{"stepId":r.call_id,"name":"model","status":"running"}]);
+        task["extraction"] = json!({"generation":"gen1","grantId":"extract-grant","inputHash":vesivo_core::sha256(input)});
+        *w.model_context.lock().unwrap() = context.clone();
+        assert!(w.model_allowed(&extract));
+        assert!(matches!(
+            w.model_purpose(&extract),
+            Some(crate::protocol::ModelPurpose::Task)
+        ));
+        assert!(!w.model_allowed(&r));
+        let mut tampered = extract.clone();
+        tampered.messages[1].content = Some("other".to_owned());
+        assert!(!w.model_allowed(&tampered));
+        for (path, value) in [
+            ("/agent/taskExtraction", Value::Null),
+            ("/agent/tasks/0/steps/0/stepId", json!("different")),
+            ("/agent/taskExtraction/generation", json!("later")),
+            ("/agent/policies/0/draftOnly", json!(false)),
+            ("/readGrants/0/collectionPaused", json!(true)),
+            ("/readGrants/0/decision", json!("denied")),
+            ("/agent/policies/0/modelConsent", json!(false)),
+            ("/agent/policies/0/readGrantId", json!("other")),
+            ("/agent/tasks/0/businessKey", json!("inbox:test")),
+        ] {
+            let mut changed = context.clone();
+            *changed.pointer_mut(path).unwrap() = value;
+            *w.model_context.lock().unwrap() = changed;
+            assert!(!w.model_allowed(&extract), "allowed {path}");
+        }
         let mut studying = snapshot.clone();
         studying["agent"]["policies"][0]["takenOver"] = json!(true);
         studying["chats"][0]["takenOver"] = json!(true);
@@ -3830,6 +3896,42 @@ fn non_reply_task(task: &Value, r: &ModelRequest) -> bool {
     (key.starts_with("owner:") || key.starts_with("commitment:"))
         && task["source"]["type"] == "owner_gui"
         && task["localOnly"] != true
+}
+// No tools, no images, and exactly the prompt authorized by the running job.
+// A stale queue entry, a general owner task or a handoff grants no such route.
+fn current_extraction(s: &Value, t: &Value, r: &ModelRequest, now: u64) -> bool {
+    let grant = &s["agent"]["taskExtraction"];
+    let job = &t["extraction"];
+    grant["generation"].is_string()
+        && grant["generation"] == job["generation"]
+        && grant["grantId"] == job["grantId"]
+        && grant["modelFingerprint"] == r.model_fingerprint
+        && t["learning"].is_null()
+        && t["review"].is_null()
+        && t["focusDraft"].is_null()
+        && t["bodyDeleted"] != true
+        && t["localOnly"] != true
+        && r.messages
+            .get(1)
+            .and_then(|m| m.content.as_deref())
+            .is_some_and(|input| job["inputHash"] == vesivo_core::sha256(input))
+        && vesivo_core::items(&t["steps"]).iter().any(|step| {
+            step["stepId"] == r.call_id && step["name"] == "model" && step["status"] == "running"
+        })
+        && explicit_grant(s, &grant["grantId"], &r.chat_id, now)
+        && vesivo_core::items(&s["readGrants"]).iter().any(|g| {
+            g["grantId"] == grant["grantId"]
+                && g["scope"] == "global"
+                && g["automatic"] == true
+                && g["collectionPaused"] != true
+        })
+        && vesivo_core::items(&s["agent"]["policies"]).iter().any(|p| {
+            p["policyId"] == r.policy_id
+                && p["version"] == r.policy_version
+                && p["readGrantId"] == grant["grantId"]
+                && p["inherited"] == true
+                && p["draftOnly"] == true
+        })
 }
 fn current_focus_task(s: &Value, t: &Value, r: &ModelRequest, now: u64) -> bool {
     let key = t["businessKey"].as_str().unwrap_or_default();

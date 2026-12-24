@@ -311,7 +311,7 @@ fn transfer_handles_skip_decision_and_previously_captured_messages() {
 }
 
 #[test]
-fn owner_activity_with_a_custom_policy_offers_a_single_reviewed_reply_or_local_closure() {
+fn unresolved_legacy_followups_with_a_custom_policy_still_offer_review_or_closure() {
     let (_dir, h, mut v) = setup();
     let mut custom = policy(&v);
     custom["chatId"] = json!(GROUP);
@@ -328,9 +328,7 @@ fn owner_activity_with_a_custom_policy_offers_a_single_reviewed_reply_or_local_c
             ),
         );
     }
-    let mut mine = incoming(GROUP, "om_unquoted", "我先看下另一个问题。");
-    mine["sender"]["id"] = json!(OWNER);
-    h.feed(&mut v, mine);
+    seed_legacy_hold(&v, GROUP);
     let held = v.agent_tasks(&a, Some(GROUP)).unwrap();
     assert_eq!(held.len(), 2);
     assert!(
@@ -710,4 +708,94 @@ fn decision_directions_survive_restart_and_clear_with_the_source() {
     assert!(yes(&cleared["bodyDeleted"]));
     assert!(cleared.get("suggestions").is_none() && cleared.get("question").is_none());
     assert_eq!((h.count(), h.writes()), (1, 0));
+}
+
+#[test]
+fn late_owner_sync_never_cancels_the_newer_followup_or_reopens_an_older_request() {
+    let (_dir, h, mut v) = setup();
+    h.push(answer("我来核对。"));
+    h.feed(&mut v, incoming(PERSON, "om_newer", "还有一个问题。"));
+    let follow = approval(&v);
+    let account = v.active_key().unwrap();
+    let at = h.now() - 2_000;
+    for message in [
+        merged(
+            incoming(PERSON, "om_late_owner", "我来处理。"),
+            &json!({"sender":{"type":"user","id":OWNER},"createTimeMs":at}),
+        ),
+        merged(
+            incoming(PERSON, "om_older", "旧问题。"),
+            &json!({"createTimeMs":at-100}),
+        ),
+    ] {
+        h.advance(31_000);
+        h.incoming.lock().unwrap().push(message);
+        let grant = v.grants().unwrap()[0]["grantId"].clone();
+        v.read_window(s(&grant), PERSON).unwrap();
+        v.agent_tick().unwrap();
+        assert_eq!(approval(&v), follow);
+        assert_eq!(v.policy(&account, PERSON).unwrap()["takenOver"], false);
+    }
+    assert_eq!(v.list_messages(PERSON, None).unwrap().len(), 3);
+    assert_eq!((h.count(), h.writes()), (1, 0));
+}
+
+#[test]
+fn reconnect_only_retires_legacy_questions_before_real_owner_speech() {
+    let (dir, h, mut v) = setup();
+    h.push(answer(r#"{"decision":"什么时候？"}"#));
+    h.feed(&mut v, incoming(PERSON, "om_prior", "本周？"));
+    let mut old = first(&v);
+    let mut m = incoming(PERSON, "om_owner", "好的。");
+    m["sender"]["id"] = json!(OWNER);
+    h.feed(&mut v, m);
+    h.push(answer("我来核对。"));
+    h.feed(&mut v, incoming(PERSON, "om_later", "下周呢？"));
+    let new = approval(&v);
+    hold_for_owner(
+        &mut old,
+        "owner_speaking",
+        "检测到本人发言，尚未确认已回复此事项。",
+        h.now(),
+    );
+    v.save_task(&old).unwrap();
+    drop(v);
+    let v = restore(&dir, &h);
+    let closed = v.agent_task(s(&old["taskId"])).unwrap();
+    assert_eq!(closed["status"], "cancelled");
+    assert!(closed["ownerReview"].is_null());
+    assert_eq!(approval(&v), new);
+    v.recheck_inbox().unwrap();
+    assert_eq!(v.agent_task(s(&old["taskId"])).unwrap(), closed);
+    assert_eq!((h.count(), h.writes()), (2, 0));
+}
+
+#[test]
+fn owner_speech_also_retires_replies_while_drafting_is_off_or_custom() {
+    for off in [true, false] {
+        let (_dir, h, mut v) = setup();
+        if !off {
+            let p = policy(&v);
+            call(&mut v, "agent.policy.save", p);
+        }
+        h.push(answer(r#"{"decision":"哪一天方便？"}"#));
+        h.feed(&mut v, incoming(PERSON, "om_before", "明天？"));
+        let id = first(&v)["taskId"].clone();
+        if off {
+            call(&mut v, "agent.configure", json!({"enabled":false}));
+        }
+        let mut m = incoming(PERSON, "om_spoke", "我核对下。");
+        m["sender"]["id"] = json!(OWNER);
+        h.feed(&mut v, m);
+        assert_eq!(
+            v.agent_task(s(&id)).unwrap()["status"],
+            "cancelled",
+            "off={off}"
+        );
+        if off {
+            call(&mut v, "agent.configure", json!({"enabled":true}));
+        }
+        v.agent_tick().unwrap();
+        assert_eq!((h.count(), h.writes()), (1, 0));
+    }
 }

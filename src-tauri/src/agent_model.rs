@@ -345,7 +345,7 @@ impl ModelRequest {
             || !(1000..=60000).contains(&self.timeout_ms)
             || self.messages.is_empty()
             || self.messages.len() > 64
-            || self.tools.is_empty() && !self.is_image_observation()
+            || self.tools.is_empty() && !self.is_image_observation() && !self.is_task_extraction()
             || self.tools.len() > TOOL_NAMES.len()
         {
             return Err(invalid());
@@ -404,6 +404,22 @@ impl ModelRequest {
             return Err(invalid());
         }
         Ok(())
+    }
+    pub(crate) fn is_task_extraction(&self) -> bool {
+        self.tools.is_empty()
+            && self.images.is_empty()
+            && self.messages.len() == 2
+            && self.messages[0].role == "system"
+            && self.messages[0].content.as_deref() == Some(vesivo_core::TASK_EXTRACTION_PROMPT)
+            && self.messages[1].role == "user"
+            && self.messages[1]
+                .content
+                .as_deref()
+                .is_some_and(|text| !text.is_empty())
+            && self
+                .messages
+                .iter()
+                .all(|m| m.tool_calls.is_empty() && m.tool_call_id.is_none())
     }
     pub(crate) fn is_image_observation(&self) -> bool {
         !self.images.is_empty()
@@ -634,7 +650,7 @@ impl ModelStore {
         }
         self.infer_registered(r, purpose, current).await
     }
-    // The fixed native smoke test is the only text-only request with no tools.
+    // The fixed smoke test has no task context and cannot carry arbitrary input.
     pub(crate) async fn infer_fixed_test(self: &Arc<Self>, r: ModelRequest) -> NativeResult<Value> {
         if r.task_id != "model-test"
             || !r.images.is_empty()

@@ -53,6 +53,7 @@ struct Mock {
     seq: AtomicU64,
     queue: Mutex<VecDeque<V>>,
     requests: Mutex<Vec<V>>,
+    before_model_return: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     events: Mutex<Vec<V>>,
     inbox_updates: Mutex<Vec<Vec<(V, V)>>>,
     incoming: Mutex<Vec<V>>,
@@ -128,6 +129,9 @@ impl Host for Mock {
             }
             reply["callId"] = params["callId"].clone();
             reply["modelFingerprint"] = params["modelFingerprint"].clone();
+            if let Some(f) = self.before_model_return.lock().unwrap().take() {
+                f();
+            }
             return Ok(reply);
         }
         assert_eq!(kind, "cli");
@@ -267,12 +271,15 @@ fn message_db(dir: &Dir, v: &Service) -> Connection {
     Connection::open(path).unwrap()
 }
 fn setup_with_second_group(second_group: bool) -> (Dir, Arc<Mock>, Service) {
+    setup_at(second_group, NOW)
+}
+fn setup_at(second_group: bool, now: i64) -> (Dir, Arc<Mock>, Service) {
     let host = Arc::new(Mock {
         second_group,
         read_status: Mutex::new(json!({})),
         ..Mock::default()
     });
-    host.time.store(NOW, SeqCst);
+    host.time.store(now, SeqCst);
     let root = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../.local")
         .join(format!("agent-fixture-{}", uuid::Uuid::new_v4()));
@@ -627,7 +634,7 @@ fn explicit_owner_handoff_still_blocks_new_drafts_after_speaking() {
 }
 
 #[test]
-fn resuming_after_owner_activity_keeps_an_ambiguous_earlier_turn_until_explicit_draft() {
+fn resuming_after_owner_activity_never_reopens_an_earlier_question() {
     let (_root, h, mut v) = setup();
     h.push(answer(r#"{"decision":"先核对哪个环节？"}"#));
     h.feed(
@@ -637,28 +644,56 @@ fn resuming_after_owner_activity_keeps_an_ambiguous_earlier_turn_until_explicit_
             &json!({"mentionOpenIds":[OWNER]}),
         ),
     );
+    let previous = first(&v);
+    assert_eq!(previous["status"], "waiting_owner");
     let mut owner = incoming(GROUP, "om_owner", "我再看下另一件事。");
     owner["sender"]["id"] = json!(OWNER);
     h.feed(&mut v, owner);
-    let held = first(&v);
-    assert_eq!(held["ownerReview"], "owner_speaking");
-    assert_eq!(held["reason"], "这条消息还需要回复吗？");
-    assert!(held["question"].is_null() && held["suggestions"].is_null());
-    let draft = json!({"taskId":held["taskId"],"version":held["informationVersion"],"action":"redraft","note":""});
-    assert_eq!(request(&mut v, "tasks.inbox", draft.clone())["ok"], false);
+    let closed = first(&v);
+    assert_eq!(closed["status"], "cancelled");
+    assert_eq!(closed["reason"], "你已发言，已取消本轮回复");
+    assert!(
+        closed["ownerReview"].is_null()
+            && closed["question"].is_null()
+            && closed["suggestions"].is_null()
+    );
+    assert!(n(&closed["informationVersion"]) > n(&previous["informationVersion"]));
+    let draft = |t: &V| json!({"taskId":t["taskId"],"version":t["informationVersion"],"action":"redraft","note":""});
+    assert_eq!(
+        request(&mut v, "tasks.inbox", draft(&previous))["ok"],
+        false
+    );
     call(
         &mut v,
         "agent.takeover",
         json!({"chatId":GROUP,"takenOver":false}),
     );
     v.agent_tick().unwrap();
-    assert_eq!(first(&v)["status"], "waiting_owner");
+    assert_eq!(first(&v), closed);
+    assert_eq!(request(&mut v, "tasks.inbox", draft(&closed))["ok"], false);
+    assert!(items(&v.agent_snapshot().unwrap()["approvals"]).is_empty());
     assert_eq!((h.count(), h.writes()), (1, 0));
-    h.push(answer("我来核对一下。"));
-    call(&mut v, "tasks.inbox", draft);
-    v.agent_tick().unwrap();
-    assert_eq!(approval(&v)["taskId"], held["taskId"]);
-    assert_eq!((h.count(), h.writes()), (2, 0));
+}
+
+// An earlier client could hold a *later* follow-up under this same marker.
+// In the absence of evidence of a subsequent owner message it remains actionable.
+fn seed_legacy_hold(v: &Service, chat: &str) {
+    let account = v.active_key().unwrap();
+    for mut t in v.agent_tasks(&account, Some(chat)).unwrap() {
+        if is_inbox(&t) && !final_state(&t) {
+            hold_for_owner(
+                &mut t,
+                "owner_speaking",
+                "本人正在会话中，请核对这条新来信。",
+                v.now(),
+            );
+            v.save_task(&t).unwrap();
+        }
+    }
+    let mut p = v.policy(&account, chat).unwrap();
+    p["takenOver"] = json!(true);
+    p["autoUntil"] = json!(v.now() + 30 * 60_000);
+    v.save_policy(&p).unwrap();
 }
 
 #[test]
@@ -680,9 +715,7 @@ fn returning_a_held_turn_drafts_only_the_selected_reply_and_requires_confirmatio
         &mut v,
         incoming(PERSON, "om_wait_other", "另一个项目怎么安排？"),
     );
-    let mut mine = incoming(PERSON, "om_my_reply", "我在看。");
-    mine["sender"]["id"] = json!(OWNER);
-    h.feed(&mut v, mine);
+    seed_legacy_hold(&v, PERSON);
     let account = v.active_key().unwrap();
     let held = v.agent_tasks(&account, Some(PERSON)).unwrap()[0].clone();
     assert_eq!(held["ownerReview"], "owner_speaking");
@@ -724,10 +757,70 @@ fn returning_a_held_turn_drafts_only_the_selected_reply_and_requires_confirmatio
 }
 
 #[test]
-fn only_a_matching_group_reply_or_owner_action_closes_each_independent_turn() {
+fn owner_speech_retires_every_prior_thread_in_this_chat_and_no_other_chat() {
+    for parent in ["", "om_delivery"] {
+        let (_root, h, mut v) = setup();
+        h.push(answer("我会核对私聊。"));
+        h.feed(&mut v, incoming(PERSON, "om_private", "私聊问题"));
+        let private = approval(&v);
+        for id in ["om_contract", "om_delivery", "om_budget"] {
+            h.push(if id == "om_budget" {
+                answer(r#"{"decision":"需要哪天完成？","suggestions":["今天","明天"]}"#)
+            } else {
+                answer("我会核对。")
+            });
+            h.feed(
+                &mut v,
+                merged(
+                    incoming(GROUP, id, "何时确认？"),
+                    &json!({"mentionOpenIds":[OWNER],"threadId":format!("omt_{id}")}),
+                ),
+            );
+        }
+        let original = v.agent_snapshot().unwrap();
+        assert_eq!(items(&original["approvals"]).len(), 3);
+        let mine = merged(
+            incoming(GROUP, "om_owner", "我先处理。"),
+            &json!({"sender":{"type":"user","id":OWNER},"parentId":parent}),
+        );
+        h.feed(&mut v, mine);
+        let snapshot = v.agent_snapshot().unwrap();
+        assert_eq!(snapshot["approvals"], json!([private]));
+        let turns = v
+            .agent_tasks(&v.active_key().unwrap(), Some(GROUP))
+            .unwrap();
+        assert_eq!(turns.len(), 3);
+        for t in &turns {
+            assert_eq!(t["status"], "cancelled");
+            assert_eq!(t["pendingCalls"], json!([]));
+            assert!(
+                t["question"].is_null() && t["suggestions"].is_null() && t["ownerReview"].is_null()
+            );
+            let stale = json!({"action":"takeover","version":t["informationVersion"],"taskId":t["taskId"],"note":""});
+            assert_eq!(request(&mut v, "tasks.inbox", stale)["ok"], false);
+        }
+        for a in items(&original["approvals"])
+            .iter()
+            .filter(|a| a["chatId"] == GROUP)
+        {
+            assert_eq!(
+                request(
+                    &mut v,
+                    "approvals.decide",
+                    json!({"approvalId":a["approvalId"],"decision":"approve"})
+                )["ok"],
+                false
+            );
+        }
+        assert_eq!((h.count(), h.writes()), (4, 0));
+    }
+}
+
+#[test]
+fn manually_taking_one_independent_turn_only_closes_that_turn() {
     let (_root, h, mut v) = setup();
-    for id in ["om_contract", "om_delivery", "om_budget"] {
-        h.push(answer("我会核对。"));
+    for id in ["om_contract", "om_budget"] {
+        h.push(answer(r#"{"decision":"要如何处理？"}"#));
         h.feed(
             &mut v,
             merged(
@@ -736,31 +829,11 @@ fn only_a_matching_group_reply_or_owner_action_closes_each_independent_turn() {
             ),
         );
     }
-    let original = v.agent_snapshot().unwrap();
-    assert_eq!(items(&original["approvals"]).len(), 3);
-    let mine = |id: &str, parent: &str| {
-        merged(
-            incoming(GROUP, id, "本人发言"),
-            &json!({"sender":{"type":"user","id":OWNER},"parentId":parent}),
-        )
-    };
-    h.feed(&mut v, mine("om_lunch", ""));
-    let snapshot = v.agent_snapshot().unwrap();
-    assert!(items(&snapshot["approvals"]).is_empty());
-    assert_eq!(items(&snapshot["tasks"]).len(), 3);
-    assert!(
-        items(&snapshot["tasks"])
-            .iter()
-            .all(|t| t["status"] == "waiting_owner" && t["ownerReview"] == "owner_speaking")
-    );
-    h.feed(&mut v, mine("om_answer", "om_delivery"));
     let tasks = v
         .agent_tasks(&v.active_key().unwrap(), Some(GROUP))
         .unwrap();
-    assert_eq!(tasks[0]["status"], "waiting_owner");
-    assert_eq!(tasks[1]["reason"], "本人已回复");
-    assert_eq!(tasks[2]["status"], "waiting_owner");
-    let t = &tasks[2];
+    assert_eq!(tasks.len(), 2);
+    let t = &tasks[1];
     call(
         &mut v,
         "tasks.inbox",
@@ -809,6 +882,7 @@ fn reply_requires_turn_bound_approval_and_verified_readback() {
 #[test]
 fn later_incoming_invalidates_prior_approval_and_owner_reply_stops_draft() {
     let (_root, h, mut v) = setup();
+    extraction_tests::opt_in(&mut v);
     h.push(answer("第一稿"));
     h.feed(&mut v, incoming(PERSON, "om_1", "今天？"));
     let a = approval(&v);
@@ -839,6 +913,9 @@ fn later_incoming_invalidates_prior_approval_and_owner_reply_stops_draft() {
     let t = v.agent_task(s(&b["taskId"])).unwrap();
     assert_eq!(t["status"], "cancelled");
     assert_eq!(t["pendingCalls"], json!([]));
+    assert_eq!(h.count(), 2);
+    h.push(extraction_tests::daily(3));
+    extraction_tests::flush(&mut v, &h);
     let work = call(&mut v, "tasks.work", json!({}));
     assert_eq!(work["tasks"][0]["title"], "整理日报");
     assert_eq!(work["tasks"][0]["localOnly"], true);
@@ -849,7 +926,7 @@ fn later_incoming_invalidates_prior_approval_and_owner_reply_stops_draft() {
         json!({"chatId":PERSON,"takenOver":false}),
     );
     v.agent_tick().unwrap();
-    assert_eq!(h.count(), 2);
+    assert_eq!(h.count(), 3); // two drafts, one read-only extraction
     assert_eq!(h.writes(), 0);
 }
 #[test]
@@ -1677,6 +1754,8 @@ fn persisted_self_update_recovery_requires_unambiguous_matching_proof() {
     assert_eq!(h.writes(), 0);
 }
 
+#[path = "extraction_tests.rs"]
+mod extraction_tests;
 #[path = "learning_tests.rs"]
 mod learning_tests;
 

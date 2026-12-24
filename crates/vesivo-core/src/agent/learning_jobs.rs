@@ -85,6 +85,24 @@ impl Service {
         }
         let account = s(&t["accountKey"]);
         let chat = s(&t["chatId"]);
+        let mid = op["result"]["data"]
+            .get("platformMessageId")
+            .unwrap_or(&op["result"]["evidence"]["platformMessageId"]);
+        if yes(&p["draftOnly"])
+            && stable_id(mid)
+            && op["accountKey"] == *account
+            && op["chatId"] == *chat
+            && op["taskId"] == t["taskId"]
+            && !self.task_extraction(account)?.is_null()
+            && self.verified_owner_reply(op, mid)?
+        {
+            self.queue_extraction(
+                p,
+                &json!({"messageId":mid,"text":no_marker(&op["arguments"]["text"]),
+                "parentId":op["arguments"]["parentMessageId"],"createTimeMs":op["createdAtMs"]}),
+                Some(s(&op["operationId"])),
+            )?;
+        }
         let Some(a) = self.approvals(account)?.into_iter().find(|a| {
             !s(&a["draft"]).is_empty()
                 && a["taskId"] == t["taskId"]
@@ -360,8 +378,16 @@ impl Service {
                         "请先允许该群起草回复。",
                     )?;
                     let fields = self.focus_draft_context(&x)?;
-                    let existing = self
-                        .agent_tasks(&a, Some(chat))?
+                    let drafts = self.agent_tasks(&a, Some(chat))?;
+                    allow(
+                        !drafts.iter().any(|t| {
+                            t["status"] == "cancelled"
+                                && t["ownerSpokeAtMs"].is_i64()
+                                && t["focusDraft"] == fields["focusDraft"]
+                        }),
+                        "你已在群里发言，这条动态的草稿已取消。",
+                    )?;
+                    let existing = drafts
                         .into_iter()
                         .find(|t| t["focusDraft"]["itemId"] == id && !final_state(t));
                     self.agent_tx(||{

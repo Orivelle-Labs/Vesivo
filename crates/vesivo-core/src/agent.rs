@@ -18,6 +18,8 @@ mod storage;
 use reply::*;
 mod approvals;
 mod execution;
+mod extraction;
+pub use extraction::TASK_EXTRACTION_PROMPT;
 mod inbox_queue;
 use inbox_queue::hold_for_owner;
 mod image_batches;
@@ -109,6 +111,18 @@ fn is_inbox(t: &V) -> bool {
 fn is_reply_task(t: &V) -> bool {
     is_inbox(t) || !t["focusDraft"].is_null() || s(&t["businessKey"]).starts_with("focus-reply:")
 }
+fn owner_spoke(m: &V, owner: &V, echoes: &std::collections::HashSet<String>, now: i64) -> bool {
+    m["source"] == "self_unattributed"
+        && m["sender"]["type"] == "user"
+        && !s(owner).is_empty()
+        && m["sender"]["id"] == *owner
+        && stable_id(&m["messageId"])
+        && !echoes.contains(s(&m["messageId"]))
+        && !yes(&m["deleted"])
+        && !yes(&m["bodyDeleted"])
+        && !yes(&m["baseline"])
+        && (1..=now).contains(&n(&m["createTimeMs"]))
+}
 fn draft_for_review(t: &V) -> bool {
     t["renewedAtMs"].is_i64() || yes(&t["reviewFollowUp"])
 }
@@ -119,7 +133,8 @@ fn reply_draft(t: &V, p: &V) -> bool {
             || is_inbox(t) && draft_for_review(t))
 }
 fn is_work(t: &V) -> bool {
-    t["focusAnalysis"].is_null()
+    t["extraction"].is_null()
+        && t["focusAnalysis"].is_null()
         && t["focusDraft"].is_null()
         && t["review"].is_null()
         && !is_inbox(t)
