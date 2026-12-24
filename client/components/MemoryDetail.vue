@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue';
+import { computed, onBeforeUnmount, ref } from 'vue';
 import type { AgentMemory } from '../../shared/agent';
 import { dateLabel } from '../agent';
 import { canUseGlobal, category, groups, scopeLabel } from '../memory';
@@ -8,10 +8,14 @@ import Icon from './Icon.vue';
 import Modal from './Modal.vue';
 import Toggle from './Toggle.vue';
 
-const props = defineProps<{ memory: AgentMemory }>();
+const props = defineProps<{ memory: AgentMemory; ready:boolean; latestItems:()=>Promise<AgentMemory[]|undefined> }>();
 const emit = defineEmits<{close: []; edit: []; remove: []}>();
 const client = useClientStore();
 const openRange = ref(false);
+const actionError = ref<string|null>(null);
+const locked = computed(()=>client.busy || !props.ready);
+let closed = false;
+onBeforeUnmount(()=>{closed=true;});
 const groupIndex = computed(() => groups.findIndex(group => group.kind === category(props.memory)));
 const group = computed(() => groups[groupIndex.value]);
 const expired = computed(() => props.memory.expiresAtMs != null && props.memory.expiresAtMs <= client.now);
@@ -19,8 +23,20 @@ const chatNames = computed(() => {
   const names = new Map(client.snapshot?.chats.map(c => [c.chatId,c.name]));
   return props.memory.allowedChatIds.map(id => names.get(id) || '不可用会话').join('、');
 });
-function manage(action: 'disable'|'enable'|'global'|'chat') {
-  if (!client.busy) return client.call('memory.manage', {memoryId:props.memory.memoryId, action});
+async function manage(action: 'disable'|'enable'|'global'|'chat') {
+  if (locked.value) return;
+  const shown = props.memory;
+  const canRetrySaved = async () => {
+    const rows = await props.latestItems();
+    const current = rows?.find(m=>m.memoryId===shown.memoryId);
+    return !closed && props.ready && props.memory.memoryId===shown.memoryId && !!current
+      && (action!=='global' && action!=='chat' || openRange.value)
+      && (action==='disable' || action==='chat' || current.expiresAtMs==null || current.expiresAtMs>client.now)
+      && JSON.stringify(current)===JSON.stringify(shown);
+  };
+  actionError.value=null;
+  const result = await client.call('memory.manage', {memoryId:shown.memoryId, action}, {canRetrySaved});
+  if (!closed && !result) actionError.value=client.error;
 }
 </script>
 
@@ -36,7 +52,7 @@ function manage(action: 'disable'|'enable'|'global'|'chat') {
       <section class="memory-info">
         <div class="memory-setting">
           <Icon name="sparkle"/><span>启用记忆</span>
-          <Toggle label="启用记忆" :model-value="!memory.disabled" :disabled="client.busy" @update:model-value="manage($event?'enable':'disable')"/>
+          <Toggle label="启用记忆" :model-value="!memory.disabled" :disabled="locked" @update:model-value="manage($event?'enable':'disable')"/>
         </div>
         <div class="memory-setting">
           <Icon name="messages"/><span>使用范围</span>
@@ -48,10 +64,10 @@ function manage(action: 'disable'|'enable'|'global'|'chat') {
           <div><section v-if="openRange">
             <p v-if="memory.scope==='global'">可在全部会话中使用这条记忆。</p>
             <p v-else>{{chatNames || '暂不在任何会话中使用。'}}</p>
-            <button v-if="memory.scope==='global' && memory.allowedChatIds.length" class="text" :disabled="client.busy" @click="manage('chat')">恢复指定范围</button>
+            <button v-if="memory.scope==='global' && memory.allowedChatIds.length" class="text" :disabled="locked" @click="manage('chat')">恢复指定范围</button>
             <button v-else-if="memory.scope!=='global' && canUseGlobal(memory.category)&&memory.kind==='owner_preference'&&!memory.disabled"
-              class="text" :disabled="client.busy" @click="manage('global')">确认在全部会话中使用</button>
-            <button v-else class="text" :disabled="client.busy" @click="emit('edit')">编辑使用范围</button>
+              class="text" :disabled="locked" @click="manage('global')">确认在全部会话中使用</button>
+            <button v-else class="text" :disabled="locked" @click="emit('edit')">编辑使用范围</button>
           </section></div>
         </div>
         <div class="memory-setting">
@@ -59,9 +75,10 @@ function manage(action: 'disable'|'enable'|'global'|'chat') {
           <b :class="{expired}">{{!memory.expiresAtMs?'长期有效':expired?'已过期':dateLabel(memory.expiresAtMs)+' 到期'}}</b>
         </div>
       </section>
+      <p v-if="actionError && actionError===client.error" role="alert" class="vs-inline-notice">{{actionError}}</p>
       <footer>
-        <button class="memory-delete" :disabled="client.busy" @click="emit('remove')"><Icon name="trash"/>删除</button>
-        <button class="btn primary" :disabled="client.busy" @click="emit('edit')"><Icon name="edit"/>编辑记忆</button>
+        <button class="memory-delete" :disabled="locked" @click="emit('remove')"><Icon name="trash"/>删除</button>
+        <button class="btn primary" :disabled="locked" @click="emit('edit')"><Icon name="edit"/>编辑记忆</button>
       </footer>
     </section>
   </Modal>

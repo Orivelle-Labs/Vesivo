@@ -156,7 +156,8 @@
       "category",
       "text",
       "scope",
-      "allowedChatIds"
+      "allowedChatIds",
+      "memoryVersion"
     ],
     "agent.configure": [
       "enabled"

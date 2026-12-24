@@ -35,6 +35,57 @@ fn pending(service: &Service) -> Vec<String> {
 }
 
 #[test]
+fn consecutive_empty_cycles_and_unchanged_directory_reads_keep_the_same_click() {
+    for kind in ["empty", "access", "message", "write"] {
+        let root = Scratch::new();
+        let h = Mock::fixture();
+        let (mut service, _) = automatic(&root, &h);
+        *h.mute.lock().unwrap() = ok(json!({CHAT:false}));
+        h.push(page(json!([])));
+        service.inbox_tick().unwrap();
+        let seen = service.revision().unwrap();
+        let click = json!({"requestId":h.id(),"method":"preferences.save","expectedRevision":seen,
+            "params":{"appearance":"dark","defaultMarker":true}});
+        for i in 0..3 {
+            h.advance(31_000);
+            if i == 1 {
+                if kind == "access" {
+                    h.status.lock().unwrap()["data"]["scopes"]
+                        .as_array_mut()
+                        .unwrap()
+                        .push(json!("docx:document:readonly"));
+                } else if kind == "write" {
+                    call(
+                        &mut service,
+                        "preferences.save",
+                        json!({"appearance":"light","defaultMarker":false}),
+                    );
+                }
+                call(
+                    &mut service,
+                    "chats.discover",
+                    json!({"chatType":"all","recent":true}),
+                );
+            }
+            h.push(page(if kind == "message" && i == 1 {
+                json!([peer("om_after", 62_000)])
+            } else {
+                json!([])
+            }));
+            service.inbox_tick().unwrap();
+        }
+        let current = service.revision().unwrap();
+        assert!(current > seen);
+        let result = service.handle(&click, false);
+        assert_eq!(result["ok"], kind == "empty", "{kind} {}", result["error"]);
+        if kind != "empty" {
+            assert_eq!(result["error"]["code"], "stale_revision");
+            assert_eq!(service.revision().unwrap(), current);
+        }
+    }
+}
+
+#[test]
 fn fresh_and_subsequent_lookups_only_acknowledge_confirmed_peer_ids() {
     let root = Scratch::new();
     let h = Mock::fixture();

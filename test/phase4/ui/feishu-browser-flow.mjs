@@ -201,7 +201,7 @@ try {
   const broadcastActions = [];
   const taskConsents = [];
   let showingBroadcast = false;
-  const deletions = [];
+  const deletions = [], scopeChanges = [];
   let rejectDeletion = false;
   let proposalReads = 0;
   const reviewTime = new Date(new Date().getFullYear(), 11, 21, 15, 42).getTime();
@@ -399,6 +399,18 @@ try {
     if (request.method==='memory.manage' && request.params.action==='dismiss') {
       dismissals.push(request);
       if (dismissals.length===1) service.bump(); // Collection advanced, the suggestion did not.
+    }
+    // Check the version passed for a saved row before adapting it to the
+    // archived service. Production Rust admission is exercised separately.
+    if (request.method==='memory.manage' && ['enable','disable','global','chat'].includes(request.params.action)) {
+      const {memoryVersion,...params}=request.params;
+      scopeChanges.push(request);
+      if (scopeChanges.length===1) service.bump();
+      if (request.expectedRevision===service.revision) {
+        assert.equal(memoryVersion,reviewVersions.memoryVersion);
+        reviewVersions.memoryVersion='scope-'+scopeChanges.length;
+      }
+      request={...request,params};
     }
     if (request.method==='memory.delete') {
       deletions.push(request);
@@ -1900,7 +1912,7 @@ try {
   service.bump();
   await click('忽略');
   await proposals.getByText('已更新的建议').waitFor();
-  await page.getByText('状态已变化，请核对后重试。').waitFor();
+  await page.getByText('记忆建议或适用范围已更新，请重新核对。').waitFor();
   assert.equal(dismissals.length,4);
   assert.equal(service.snapshot().data.proposalCount,103);
   await page.getByRole('searchbox',{name:'搜索记忆'}).clear();
@@ -1985,6 +1997,50 @@ try {
   assert.equal(storedMemory('m-1'),undefined);
   assert.equal(service.snapshot().data.memoryCount,countBefore-2);
   assert.deepEqual(storedMemory(saved.memoryId).allowedChatIds,saved.allowedChatIds);
+  // A saved preference outside the first 100 is still the exact thing
+  // shown to the owner. An unrelated read is safe, a changed text is not.
+  const pref={...storedMemory('style-0'),text:'汇报时先给结论',category:'style',kind:'owner_preference',scope:'chat',
+    trust:'owner',disabled:false,pending:false,chatId:'oc_fixture',allowedChatIds:['oc_fixture'],expiresAtMs:null};
+  service.agent.storage.saveMemory(pref);
+  assert.ok(!service.snapshot().agent.memories.some(m=>m.memoryId===pref.memoryId));
+  reviewVersions.memoryVersion='scope-initial';
+  service.changed();await events;
+  await page.getByRole('searchbox',{name:'搜索记忆'}).fill('先给结论');
+  await memoryCard('交流风格').getByText(pref.text,{exact:true}).click();
+  const range=memoryDetail.locator('.memory-range');
+  await range.click();
+  const useEverywhere=memoryDetail.getByRole('button',{name:'确认在全部会话中使用'});
+  await useEverywhere.click();
+  await memoryDetail.getByRole('button',{name:'恢复指定范围'}).waitFor();
+  assert.equal(await range.innerText(),'全部会话');
+  assert.equal(storedMemory(pref.memoryId).scope,'global');
+  assert.equal(await page.locator('.vs-error-banner').count(),0);
+  assert.equal(scopeChanges.length,2);
+  assert.equal(scopeChanges[0].params.memoryVersion,'scope-initial');
+  assert.deepEqual(scopeChanges[0].params,scopeChanges[1].params);
+  assert.equal(scopeChanges[0].expectedRevision+1,scopeChanges[1].expectedRevision);
+  assert.notEqual(scopeChanges[0].requestId,scopeChanges[1].requestId);
+  await screenshot('memory-global');
+  await memoryDetail.getByRole('button',{name:'恢复指定范围'}).click();
+  await useEverywhere.waitFor();
+  assert.equal(storedMemory(pref.memoryId).scope,'chat');
+  const enabledMemory=memoryDetail.getByRole('switch',{name:'启用记忆'});
+  await enabledMemory.click();
+  await memoryDetail.getByRole('button',{name:'编辑使用范围'}).waitFor();
+  assert.equal(storedMemory(pref.memoryId).disabled,true);
+  await enabledMemory.click();
+  await useEverywhere.waitFor();
+  assert.equal(storedMemory(pref.memoryId).disabled,false);
+  assert.deepEqual(scopeChanges.map(r=>r.params.action),['global','global','chat','disable','enable']);
+  const revisedStyle={...storedMemory(pref.memoryId),text:'更新后的表达习惯'};
+  service.agent.storage.saveMemory(revisedStyle);
+  reviewVersions.memoryVersion='changed-on-another-page';
+  service.bump();
+  await useEverywhere.click();
+  await memoryDetail.getByText(revisedStyle.text).waitFor();
+  await memoryDetail.getByRole('alert').filter({hasText:'记忆或适用范围已更新'}).waitFor();
+  assert.equal(scopeChanges.length,6);
+  assert.equal(storedMemory(pref.memoryId).scope,'chat');
   assert.deepEqual(faults, []);
   console.log(JSON.stringify({ work, registrations, configured, pages, polls, commands, included: 3, simulatedSends: sends.length, simulatedModelCalls: modelRequests.length }));
 } catch (error) {

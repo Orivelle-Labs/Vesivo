@@ -51,7 +51,7 @@ const rustFields={...b.contract.fields,
   'agent.replies':[...b.contract.fields['agent.replies'],'taskExtraction'],
   'agent.takeover':[...b.contract.fields['agent.takeover'],'draft'],
   'memory.list':[...b.contract.fields['memory.list'],'memoryId'],
-  'memory.manage':[...b.contract.fields['memory.manage'],'scope','allowedChatIds'],
+  'memory.manage':[...b.contract.fields['memory.manage'],'scope','allowedChatIds','memoryVersion'],
   'memory.save':[...b.contract.fields['memory.save'],'scope'],
   'tasks.local':['action','taskId','version','title','note','dueAtMs','dueDay','entries','changeId'],
   'chats.markRead':['chatId','activityId'],'tasks.handled':['action','chatId','changeId']};

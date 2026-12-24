@@ -84,7 +84,7 @@ export interface MethodMap {
   'agent.focusSource': {itemId:string;day:string};
   'agent.learnNow': {modelFingerprint:string;confirmation?:string;selection?:never} | {modelFingerprint:string;selection:SummarySelection;confirmation?:never};
   'agent.learning': {enabled:boolean;scheduled?:boolean;hour:number;weekly?:boolean;weekDay:number;weeklyHour?:number;modelFingerprint:string|null};
-  'memory.manage': {memoryId:string;action:'confirm'|'dismiss'|'enable'|'disable'|'global'|'chat';text?:string;category?:MemoryCategory;scope?:'chat'|'global';allowedChatIds?:string[]};
+  'memory.manage': {memoryId:string;memoryVersion?:string;action:'confirm'|'dismiss'|'enable'|'disable'|'global'|'chat';text?:string;category?:MemoryCategory;scope?:'chat'|'global';allowedChatIds?:string[]};
   'agent.configure': {enabled:boolean};
   'agent.policy.save': AgentPolicyInput;
   'agent.replies': ReplySettings & {taskExtraction?:false|{grantId:string;modelFingerprint:string;confirm:true}};
@@ -109,7 +109,7 @@ export interface MethodMap {
 }
 export type ProductMethod = keyof MethodMap;
 export type ProductRequest<M extends ProductMethod = ProductMethod> = {requestId:string;method:M;params:MethodMap[M];expectedRevision?:number};
-export type ProductReply = {requestId:string;revision:number;ok:true;data:unknown}|{requestId:string;revision:number;ok:false;error:{kind:ErrorKind;message:string;retryable?:boolean}};
+export type ProductReply = {requestId:string;revision:number;ok:true;data:unknown}|{requestId:string;revision:number;ok:false;error:{kind:ErrorKind;message:string;retryable?:boolean;code?:'stale_revision'|'memory_changed'}};
 /** Native consumes internal worker effects and never forwards authorization URLs/device codes. */
 export const STATE_EVENT = 'vesivo://state';
 /** Static native-only exit feedback; no task, URL, credential or provider error. */

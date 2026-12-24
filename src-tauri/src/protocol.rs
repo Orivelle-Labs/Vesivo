@@ -475,6 +475,16 @@ fn validate_agent(method: &str, p: &Value) -> NativeResult<()> {
         }
         "memory.manage" => {
             let mut names = vec!["memoryId", "action"];
+            if let Some(version) = p.get("memoryVersion") {
+                names.push("memoryVersion");
+                ensure(
+                    version.as_str().is_some_and(valid_id)
+                        && matches!(
+                            p["action"].as_str(),
+                            Some("enable" | "disable" | "global" | "chat")
+                        ),
+                )?;
+            }
             if p.get("category").is_some() {
                 names.extend(["category", "text"]);
                 ensure(
@@ -1559,6 +1569,22 @@ mod tests {
             "memory.manage",
             json!({"memoryId":"note1","action":"dismiss"})
         ));
+        for action in ["enable", "disable", "global", "chat"] {
+            assert!(valid(
+                "memory.manage",
+                json!({"memoryId":"note1","action":action,"memoryVersion":"v1"})
+            ));
+            assert!(!valid(
+                "memory.manage",
+                json!({"memoryId":"note1","action":action,"memoryVersion":""})
+            ));
+        }
+        for action in ["confirm", "dismiss"] {
+            assert!(!valid(
+                "memory.manage",
+                json!({"memoryId":"note1","action":action,"memoryVersion":"v1"})
+            ));
+        }
         assert!(!valid(
             "memory.manage",
             json!({"memoryId":"note1","action":"global","category":"style","text":"内容"})

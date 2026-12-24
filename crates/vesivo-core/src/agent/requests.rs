@@ -868,7 +868,9 @@ impl Service {
     fn clear_memory_refs(&self, account: &str) -> Result<()> {
         for mut t in self.agent_tasks(account, None)? {
             self.save_context(s(&t["taskId"]), &json!([]))?;
-            if !final_state(&t) && t["status"] != "unknown" {
+            // Personal rows have no model plan to invalidate. Bumping their
+            // informationVersion would accept legacy titles and break undo.
+            if !yes(&t["localOnly"]) && !final_state(&t) && t["status"] != "unknown" {
                 self.invalidate(account, s(&t["chatId"]), Some(s(&t["taskId"])))?;
                 t["pendingCalls"] = json!([]);
                 inc(&mut t, "informationVersion", 1);
