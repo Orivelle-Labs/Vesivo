@@ -130,7 +130,7 @@ impl Service {
                 self.aset("enabled", &p["enabled"])?;
             }
             "agent.replies" => {
-                fields(p, &["scope", "delivery"], &[])?;
+                fields(p, &["scope", "delivery"], &["taskExtraction"])?;
                 self.agent_owner()?;
                 valid(
                     one_of(&p["scope"], &["both", "direct", "mentioned"])
@@ -138,9 +138,11 @@ impl Service {
                     "回复设置无效。",
                 )?;
                 let old = self.reply_settings(&account)?;
-                if p["scope"] != old["scope"] || p["delivery"] != old["delivery"] {
+                let changed = p["scope"] != old["scope"] || p["delivery"] != old["delivery"];
+                if changed || p.get("taskExtraction").is_some() {
                     allow(
-                        p["delivery"] != "auto"
+                        !changed
+                            || p["delivery"] != "auto"
                             || contains(
                                 &self.connection["scopeGranted"],
                                 "im:message.send_as_user",
@@ -148,6 +150,12 @@ impl Service {
                         "请在飞书账号中添加回复权限。",
                     )?;
                     self.agent_tx(|| {
+                        if let Some(consent) = p.get("taskExtraction") {
+                            self.set_task_extraction(&account, consent)?;
+                        }
+                        if !changed {
+                            return Ok(());
+                        }
                         let broadcast_auto = p["delivery"] == "auto"
                             && p["scope"] != "direct"
                             && !broadcast_needs_decision(&old);
@@ -335,7 +343,7 @@ impl Service {
                         t["status"] = json!("queued")
                     }
                     if yes(&t["localOnly"]) {
-                        remove(&mut t, &["dueDay"])
+                        remove(&mut t, &["dueDay", "extractionGeneration"])
                     }
                     self.save_context(id, &json!([]))?;
                     self.save_task(&t)
@@ -610,6 +618,7 @@ impl Service {
                     || t["status"] == "unknown"),
             "请在会话中管理关注。",
         )?;
+        allow(t["extraction"].is_null(), "待办识别由自主代理设置管理。")?;
         allow(t["learning"].is_null(), "请在记忆中管理学习。")?;
         allow(
             t["review"].is_null() || t["status"] != "cancelled",

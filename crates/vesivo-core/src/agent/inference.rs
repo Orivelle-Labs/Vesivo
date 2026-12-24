@@ -275,6 +275,16 @@ impl Service {
                 (covered, &[][..], tools(only), true)
             }
         };
+        if !t["extraction"].is_null() {
+            allow(
+                images.is_empty()
+                    && !staged
+                    && messages[0]["content"] == TASK_EXTRACTION_PROMPT
+                    && t["extraction"]["inputHash"] == text_hash(&messages[1]["content"]),
+                "任务识别输入已变化。",
+            )?;
+            tools.clear();
+        }
         if yes(&p["takenOver"]) {
             tools.retain(|tool| tool["name"] != "messages_reply");
         }

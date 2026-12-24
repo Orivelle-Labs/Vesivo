@@ -18,6 +18,8 @@ mod storage;
 use reply::*;
 mod approvals;
 mod execution;
+mod extraction;
+pub use extraction::TASK_EXTRACTION_PROMPT;
 mod inbox_queue;
 use inbox_queue::hold_for_owner;
 mod image_batches;
@@ -119,7 +121,8 @@ fn reply_draft(t: &V, p: &V) -> bool {
             || is_inbox(t) && draft_for_review(t))
 }
 fn is_work(t: &V) -> bool {
-    t["focusAnalysis"].is_null()
+    t["extraction"].is_null()
+        && t["focusAnalysis"].is_null()
         && t["focusDraft"].is_null()
         && t["review"].is_null()
         && !is_inbox(t)

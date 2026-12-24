@@ -364,12 +364,19 @@ impl Service {
         self.changed()?;
         let verified =
             !op.is_null() && name == "messages_reply" && ok && result["status"] == "verified";
-        if verified && yes(&p["draftOnly"]) {
+        if verified && yes(&p["draftOnly"]) && !grant["approval"].is_null() {
             let mid = result["data"]
                 .get("platformMessageId")
                 .unwrap_or(&result["evidence"]["platformMessageId"]);
             if stable_id(mid) {
-                self.record_work(p,&json!({"messageId":mid,"text":no_marker(&args["text"]),"parentId":args["parentMessageId"],"createTimeMs":self.now()}),true)?
+                self.queue_extraction(
+                    p,
+                    &json!({
+                        "messageId":mid,"text":no_marker(&args["text"]),
+                        "parentId":args["parentMessageId"],"createTimeMs":self.now()
+                    }),
+                    Some(op_id),
+                )?;
             }
         }
         if !op.is_null() && !grant["approval"]["draft"].is_null() {
