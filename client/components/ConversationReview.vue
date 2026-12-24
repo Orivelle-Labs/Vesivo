@@ -1,13 +1,20 @@
 <script setup lang="ts">
 import { computed, nextTick, ref } from 'vue';
 import { useClientStore } from '../stores/client';
-import { canRequestDraft, replyDirections, turnSize, type ConversationItem } from '../conversations';
+import { sameLogin } from '../revision';
+import { canRequestDraft, replyDirections, sameReplyDraft, turnSize, type ConversationItem } from '../conversations';
 import ApprovalCard from './ApprovalCard.vue';
 import Icon from './Icon.vue';
 
 const props = defineProps<{item: ConversationItem; recipient: string}>();
 const client = useClientStore();
 const approval = computed(() => props.item.approval);
+const held = computed(() => props.item.heldDraft);
+const retainedText = computed(() => {
+  const original = String(held.value?.arguments.text ?? '');
+  const edit = client.replyEdits[props.item.key];
+  return edit ? edit.body + (original.match(/\n\n（由 Vesivo 代回复）$/u)?.[0] ?? '') : original;
+});
 const task = computed(() => props.item.task);
 const count = computed(() => turnSize(task.value));
 const scope = computed(() => count.value>1 ? '这 '+count.value+' 条消息' : '这条消息');
@@ -51,9 +58,18 @@ function toggleNote() {
 const titleTooLong = computed(() => new TextEncoder().encode(title.value.trim()).length > 240);
 function beginTracking() {
   if (!canClose.value || !task.value || client.busy || !client.feishuReady) return;
-  const incoming = task.value.incoming || approval.value?.incoming || '';
+  const incoming = task.value.incoming || approval.value?.incoming || held.value?.incoming || '';
   title.value = Array.from(incoming.replace(/\s+/g,' ').trim()).slice(0,56).join('');
   tracking.value = true;
+}
+async function recheck() {
+  const draft = held.value, connection = client.snapshot?.connection;
+  if (!draft || !running.value || client.busy || !client.feishuReady) return;
+  const edit = client.replyEdits[props.item.key];
+  const result = await client.call('approvals.decide',{approvalId:draft.approvalId,decision:'recheck'});
+  if (!result || !client.snapshot || !client.feishuReady || !sameLogin(connection,client.snapshot.connection)) return;
+  const fresh = client.queue.replies.find(row => row.approval && sameReplyDraft(draft,row.approval));
+  if (fresh && edit && !client.replyEdits[fresh.key]) client.replyEdits[fresh.key] = edit;
 }
 async function resume() {
   const t = task.value, key = props.item.key;
@@ -105,6 +121,7 @@ async function act(action:'answer'|'dismiss'|'redraft'|'replied'|'takeover'|'tra
       <span class="spacer"></span>
       <button v-if="canClose && review.kind!=='unknown' && review.kind!=='broadcast'" class="plain" :disabled="client.busy || !client.feishuReady" @click="beginTracking"><Icon name="addTask"/>转为任务</button>
     </div>
+    <p v-if="held" class="vs-preserve-text vc-review">{{retainedText}}</p>
     <button v-if="review.kind==='unknown'" class="btn" :disabled="client.busy || !client.feishuReady" @click="client.call('tasks.control',{taskId:task.taskId,action:'resume'})">核对已有结果</button>
     <template v-else-if="review.kind==='broadcast'">
       <p class="vs-field-help">{{canDraft ? '青雀会先起草，等你确认后再发送。' : '当前会话未开启代理回复。'}}</p>
@@ -131,6 +148,10 @@ async function act(action:'answer'|'dismiss'|'redraft'|'replied'|'takeover'|'tra
           :disabled="client.busy || !running" @click="resume">
           <Icon name="spark"/>{{policy?.autoUntil?'起草回复':'恢复代理并起草'}}
         </button>
+        <template v-else-if="held">
+          <button v-if="canDraft" class="plain" :disabled="client.busy || !running" @click="act('redraft')"><Icon name="refresh"/>重新起草</button>
+          <button class="primary" type="button" title="核对当前来信和权限，不发送消息" :disabled="client.busy || !running" @click="recheck">重新核对</button>
+        </template>
         <template v-else-if="canDraft">
           <button v-if="!checkReply" class="plain" :disabled="client.busy" :aria-expanded="editing" @click="toggleNote"><Icon :name="editing?'x':'edit'"/>{{editing?'取消补充':'补充要点'}}</button>
           <button class="primary" :disabled="client.busy || !running" @click="act(hasNote?'answer':'redraft')">

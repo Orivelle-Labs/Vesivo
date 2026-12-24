@@ -715,6 +715,52 @@ fn release_updated_focus_item_can_redraft_from_either_surface_but_never_send_the
 }
 
 #[test]
+fn edited_focus_source_requires_a_fresh_draft_from_either_surface() {
+    for from_focus in [false, true] {
+        let (_dir, h, mut v) = setup();
+        watch(&mut v, GROUP);
+        send_report(&mut v, &h, GROUP, "om_1", "P0 INC-426", json!({}));
+        let x = active(&mut v, GROUP);
+        act(&mut v, &x, "draft");
+        h.push(answer("我来核对。"));
+        v.agent_tick().unwrap();
+        let a = approval(&v);
+        h.incoming
+            .lock()
+            .unwrap()
+            .iter_mut()
+            .find(|m| m["messageId"] == "om_1")
+            .unwrap()["text"] = json!("INC-426 已恢复");
+        approve(&mut v, &a["approvalId"]);
+        assert_eq!(h.writes(), 0);
+        let held = v.agent_task(s(&a["taskId"])).unwrap();
+        assert_eq!(held["status"], "waiting_owner");
+        if from_focus {
+            act(&mut v, &x, "draft");
+        } else {
+            call(
+                &mut v,
+                "tasks.inbox",
+                json!({"taskId":held["taskId"],"version":held["informationVersion"],"action":"redraft","note":""}),
+            );
+        }
+        h.push(answer("收到，已经恢复了。"));
+        v.agent_tick().unwrap();
+        let draft = approval(&v);
+        assert_ne!(draft["approvalId"], a["approvalId"]);
+        assert_eq!(draft["incoming"], "INC-426 已恢复");
+        assert_eq!(draft["arguments"]["parentMessageId"], "om_1");
+        assert_eq!(h.writes(), 0);
+        approve(&mut v, &draft["approvalId"]);
+        assert_eq!(h.writes(), 1);
+        assert_eq!(
+            v.agent_task(s(&a["taskId"])).unwrap()["status"],
+            "completed"
+        );
+    }
+}
+
+#[test]
 fn stale_or_removed_group_item_cannot_release_an_old_draft() {
     for cause in ["new_message", "change", "ignore", "remove", "revoke"] {
         let (_dir, h, mut v) = setup();

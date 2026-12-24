@@ -182,7 +182,13 @@ impl Service {
                 .chain(&mut approvals),
         )?;
         for a in &mut approvals {
+            remove(a, &["sourceVersion"]);
             if n(&a["expiresAtMs"]) <= self.now() {
+                // Invalidated records were filtered out above. Never offer
+                // another review for an already approved or dispatched call.
+                if a["status"] == "pending" && a["toolName"] == "messages_reply" {
+                    a["canRecheck"] = json!(true);
+                }
                 a["status"] = json!("expired")
             }
         }
@@ -860,7 +866,7 @@ impl Service {
                  DELETE FROM agent_contexts;
                  UPDATE agent_memories SET memory_json='{}',deleted=1;
                  UPDATE agent_approvals SET approval_json=json_set(
-                   json_remove(approval_json,'$.draft','$.incoming'),'$.arguments',json('{}'),'$.status','expired');
+                   json_remove(approval_json,'$.draft','$.incoming','$.sourceVersion'),'$.arguments',json('{}'),'$.status','expired');
                  UPDATE agent_operations SET arguments_json='{}',result_json=NULL;
                  UPDATE agent_calls SET usage_json=NULL;"
             )?;

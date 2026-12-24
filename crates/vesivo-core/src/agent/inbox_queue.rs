@@ -745,6 +745,59 @@ impl Service {
         }
         Ok(())
     }
+    // The platform reported an edit or recall before any write. Drop the
+    // obsolete plan and show the remaining turn for a new owner decision.
+    pub(super) fn hold_changed_reply(&self, t: &mut V) -> Result<()> {
+        self.invalidate(s(&t["accountKey"]), s(&t["chatId"]), Some(s(&t["taskId"])))?;
+        let focus = !t["focusDraft"].is_null();
+        hold_for_owner(
+            t,
+            if focus { "focus" } else { "scope" },
+            "原来信已修改或撤回，未发送。请查看最新消息。",
+            self.now(),
+        );
+        remove(
+            t,
+            &[
+                "incoming",
+                "imageSources",
+                "draftCheck",
+                "contextMessageIds",
+            ],
+        );
+        let sources = self.list_messages(s(&t["chatId"]), Some(&approvals::reply_sources(t)))?;
+        let recalled = |id: &V| {
+            sources
+                .iter()
+                .any(|m| m["messageId"] == *id && yes(&m["deleted"]))
+        };
+        if let Some(ids) = t["source"]["messageIds"].as_array_mut() {
+            ids.retain(|id| !recalled(id));
+        }
+        if let Some(ids) = t.get_mut("imageFollowUps").and_then(V::as_array_mut) {
+            ids.retain(|id| !recalled(id));
+        }
+        if latest(t).is_null() || focus && recalled(&t["focusDraft"]["target"]) {
+            extend(
+                t,
+                json!({"status":"cancelled","reason":"原来信已撤回，未发送。"}),
+            );
+        } else if let Some(m) = sources.iter().find(|m| {
+            m["messageId"] == *latest(t)
+                && yes(&m["eligibleForReply"])
+                && !yes(&m["baseline"])
+                && vision::reply_input(m)
+        }) {
+            t["incoming"] = json!(head(vision::content(m), 600));
+            if focus && t["focusDraft"]["target"] == m["messageId"] {
+                // Keep the watch, item, timestamp and target pinned. A new
+                // draft must still satisfy every check in agent_base.
+                t["focusDraft"]["body"] = json!(vision::content_hash(m));
+            }
+        }
+        self.save_context(s(&t["taskId"]), &json!([]))?;
+        self.save_task(t)
+    }
     pub(super) fn retire_stale(&self, notify: bool) -> Result<()> {
         let a = self.active_key()?;
         let rule = self.reply_settings(&a)?;
@@ -777,7 +830,7 @@ impl Service {
                 .find(|m| m["messageId"] == *latest(&t))
                 .unwrap_or_default();
             let old = !target.is_null()
-                && self.now() - n(&target["createTimeMs"]).max(n(&t["renewedAtMs"])) > 6 * HOUR
+                && self.now() - reply_review_start(&t, n(&target["createTimeMs"])) > 6 * HOUR
                 && reply_draft(&t, &self.policy(&a, id)?);
             let focus = !t["focusDraft"].is_null();
             if focus {
@@ -791,8 +844,18 @@ impl Service {
                 {
                     continue;
                 }
-            } else if !out && (chat["chatType"] != "group" || mentioned(&target, &owner)) && !old {
-                continue;
+            } else if !out && (chat["chatType"] != "group" || mentioned(&target, &owner)) {
+                // The age limit stops unattended work. An unsent draft can
+                // stay in review without making its expired approval usable.
+                let waiting_draft = t["status"] == "waiting_owner"
+                    && items(&t["pendingCalls"]).len() == 1
+                    && t["pendingCalls"][0]["name"] == "messages_reply"
+                    && yes(&target["eligibleForReply"])
+                    && !yes(&target["deleted"])
+                    && !yes(&target["bodyDeleted"]);
+                if !old || waiting_draft {
+                    continue;
+                }
             }
             if t.get("incoming").is_none()
                 && !yes(&target["bodyDeleted"])

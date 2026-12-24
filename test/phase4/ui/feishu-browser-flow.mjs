@@ -219,6 +219,12 @@ try {
     // Synthetic display only. The native pipe tests bind the actual selected
     // texts, check the single-use model call, and persist the proposal.
     const local=data=>({requestId:request.requestId,ok:true,revision:service.revision,data});
+    // The archival worker cannot recheck. The original live approval
+    // represents the new ID returned by the native recheck transaction.
+    if (request.method==='approvals.decide' && request.params.approvalId==='timed-out-draft') {
+      assert.deepEqual(request.params,{approvalId:'timed-out-draft',decision:'recheck'});
+      return local(nativeView(service.snapshot()));
+    }
     // The archived service knows only reply settings. Mirror the native
     // consent response while requiring the renderer to preserve both fields.
     if (request.method==='agent.replies' && Object.hasOwn(request.params,'taskExtraction')) {
@@ -1044,6 +1050,95 @@ try {
   notice.mentionsAll=true;
   await page.evaluate(s=>globalThis.pushState(s),groupNotice);
   assert.deepEqual(await page.locator('.vo .trigger .at').allInnerTexts(),['@所有人']);
+  viewAttached=false;
+  const staged=structuredClone(groupNotice);
+  for (let i=1;i<=3;i++) {
+    const chatId='oc_switch_'+i, taskId='switch-'+i;
+    staged.chats.push({...staged.chats.find(c=>c.chatId===notice.chatId),chatId,name:'会话 '+i});
+    staged.agent.tasks.push({...notice,taskId,chatId,businessKey:'inbox:'+taskId,ownerReview:'skip',pendingCalls:[],
+      source:{type:'message',messageIds:['om_switch_'+i]},incoming:'通知 '+i,updatedAtMs:notice.updatedAtMs-i});
+  }
+  await page.evaluate(s=>globalThis.pushState(s),staged);
+  const inbox=page.locator('.vo .inbox');
+  assert.equal(await inbox.locator('h2 span').innerText(),'4');
+  const switchRow=async index=>inbox.evaluate(async(root,index)=>{
+    const frame=()=>new Promise(resolve=>requestAnimationFrame(resolve));
+    root.querySelectorAll('.trigger')[index].click();
+    await frame();
+    const leaving=root.querySelector('.vo-fold-leave-active');
+    const inert=!!leaving?.inert;
+    // Vue applies the enter/leave targets on the second frame after its DOM patch.
+    await frame();
+    await frame();
+    const animations=root.getAnimations({subtree:true}).filter(a=>a.transitionProperty);
+    const properties=animations.map(a=>a.transitionProperty);
+    await Promise.all(animations.map(a=>a.finished.catch(()=>{})));
+    await frame();
+    return {properties,inert};
+  },index);
+  await page.emulateMedia({reducedMotion:'no-preference'});
+  const motion=await switchRow(1);
+  assert.ok(motion.inert);
+  assert.ok(motion.properties.includes('opacity') && motion.properties.includes('flex-grow'),JSON.stringify(motion));
+  assert.equal(await inbox.getByRole('button',{name:'确认无需回复'}).count(),1);
+  await inbox.evaluate(async root=>{
+    for (const i of [2,3,0,1,3]) {
+      root.querySelectorAll('.trigger')[i].click();
+      await new Promise(resolve=>requestAnimationFrame(resolve));
+    }
+  });
+  await inbox.locator('.vo-fold-leave-active').first().waitFor({state:'detached'});
+  assert.equal(await inbox.locator('.proposal').count(),1);
+  assert.equal(await inbox.locator('.trigger[aria-expanded=true] .summary').innerText(),'通知 3');
+  await page.setViewportSize({width:960,height:700});
+  await page.emulateMedia({reducedMotion:'reduce'});
+  const still=await switchRow(0);
+  assert.deepEqual(still.properties,[]);
+  assert.equal(await inbox.locator('.proposal').count(),1);
+  assert.ok(await inbox.evaluate(root=>{
+    const card=root.getBoundingClientRect();
+    // The trigger extends 9px into the card's padding on each side.
+    return [...root.querySelectorAll('.con,.proposal,.trigger,.proposal button,.proposal p')].every(el=>{
+      const box=el.getBoundingClientRect();
+      return box.left>=card.left && box.right<=card.right && box.top>=card.top && box.bottom<=card.bottom
+        && (el.matches('.con') || el.scrollWidth<=el.clientWidth+1 && el.scrollHeight<=el.clientHeight+1);
+    });
+  }));
+  await inbox.screenshot({path:join(work,'overview-switch.png'),animations:'disabled'});
+  await page.setViewportSize({width:1248,height:900});
+  await page.emulateMedia({reducedMotion:'no-preference'});
+
+  const timed=structuredClone(groupNotice);
+  const review=timed.agent.approvals.find(a=>a.taskId===notice.taskId && a.status==='pending');
+  review.approvalId='timed-out-draft';
+  await page.evaluate(s=>globalThis.pushState(s),timed);
+  await click('审阅回复');
+  const editedText='先核对原稿，不要重新生成。';
+  const textBox=dialog.getByRole('textbox',{name:'回复草稿'});
+  await textBox.fill(editedText);
+  const learnEdit=dialog.getByRole('checkbox',{name:'核验后复盘修改稿'});
+  await learnEdit.uncheck();
+  Object.assign(review,{status:'expired',canRecheck:true,expiresAtMs:Date.now()-1000});
+  await page.evaluate(s=>globalThis.pushState(s),timed);
+  await dialog.getByText('已保留草稿，发送前请重新核对。').waitFor();
+  assert.ok((await dialog.locator('.vc-review').innerText()).startsWith(editedText));
+  assert.equal(await dialog.getByRole('button',{name:'确认发送'}).count(),0);
+  assert.equal(await inbox.locator('h2 span').innerText(),'1');
+  await screenshot('held-draft');
+  await dialog.getByRole('button',{name:'关闭',exact:true}).click();
+  await dialog.waitFor({state:'hidden'});
+  assert.equal(await inbox.locator('.proposal p').innerText(),editedText);
+  await click('核对草稿');
+  await click('重新核对');
+  await textBox.waitFor();
+  assert.equal(await textBox.inputValue(),editedText);
+  assert.equal(await learnEdit.isChecked(),false);
+  assert.equal(await dialog.getByRole('button',{name:'确认发送'}).count(),1);
+  await dialog.getByRole('button',{name:'关闭',exact:true}).click();
+  await dialog.waitFor({state:'hidden'});
+  assert.equal(modelRequests.length,6);
+  assert.equal(sends.length,1);
+  viewAttached=true;
   await page.evaluate(s=>globalThis.pushState(s),nativeView(service.snapshot()));
   await click('近 7 天');assert.equal(await page.locator('.vo .bin').count(),7);
   assert.equal(Number(await page.locator('.vo .totals strong').first().innerText()),service.snapshot().data.traffic.days.reduce((n,d)=>n+d.p2p+d.group,0));
@@ -1064,6 +1159,20 @@ try {
   assert.equal(await inline.inputValue(),'请把链接发来。');
   await page.evaluate(s=>globalThis.pushState(s),nativeView(service.snapshot()));
   assert.equal(await inline.inputValue(),'请把链接发来。');
+  // Reauthorizing the same account keeps the approval, not an unsent edit.
+  const relogin = structuredClone(nativeView(service.snapshot()));
+  relogin.connection.sessionId = randomUUID();
+  const inlineReview = page.getByRole('checkbox',{name:'核验后复盘修改稿'});
+  await inlineReview.uncheck();
+  await page.evaluate(s=>globalThis.pushState(s),relogin);
+  assert.equal(await inline.inputValue(),'可以，麻烦发一下链接。');
+  assert.equal(await inlineReview.count(),0);
+  await inline.fill('重新登录后的新修改。');
+  assert.equal(await inlineReview.isChecked(),true);
+  await page.evaluate(s=>globalThis.pushState(s),nativeView(service.snapshot()));
+  assert.equal(await inline.inputValue(),'可以，麻烦发一下链接。');
+  await inline.fill('请把链接发来。');
+  assert.equal(sends.length,1);
   await page.screenshot({path:join(work,'inbox.png')});
   await click('总结会话');
   await dialog.getByText('已选 3 条').waitFor();

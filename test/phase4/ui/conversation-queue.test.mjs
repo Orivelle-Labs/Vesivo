@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { activityGroups, canRequestDraft, conversationQueue, decisionChoices, inboxSections, noReplyDecision, progressLabel, replyDirections, reviewIdentity, turnSize } from '../../../client/conversations.ts';
+import { activityGroups, canRequestDraft, conversationQueue, decisionChoices, inboxSections, noReplyDecision, progressLabel, replyDirections, reviewIdentity, sameReplyDraft, turnSize } from '../../../client/conversations.ts';
 
 const job = (taskId, status, options = {}) => ({
   taskId, businessKey:'inbox:' + taskId, chatId:'oc_shared', informationVersion:2,
@@ -8,7 +8,7 @@ const job = (taskId, status, options = {}) => ({
 });
 const approval = (taskId, toolName='messages_reply') => ({
   approvalId:'approval-' + taskId, taskId, toolName, digest:'draft', policyVersion:1,
-  chatId:'oc_shared', status:'pending',
+  chatId:'oc_shared', status:'pending', expiresAtMs:Number.MAX_SAFE_INTEGER,
 });
 
 test('group pending drafts and owner decisions without counting work, removed bodies or the same approval twice', () => {
@@ -26,10 +26,74 @@ test('group pending drafts and owner decisions without counting work, removed bo
   assert.deepEqual(queue.replies.map(r=>r.task.taskId), ['reply']);
   assert.deepEqual(queue.decisions.map(r=>r.task.taskId), ['action','question','expired','unknown','failed','declined','waiting']);
   assert.equal(queue.decisions[1].summary, '哪天？');
-  assert.equal(queue.decisions[2].summary, '草稿已过期');
+  assert.equal(queue.decisions[2].summary, '来信仍待处理，请查看详情。');
+  assert.equal(queue.decisions[2].heldDraft,undefined);
   assert.equal(queue.done.length,1);
   assert.deepEqual(queue.done[0].records.map(t=>t.taskId),['done','skipped','manual']);
   assert.equal(new Set([...queue.replies,...queue.decisions].map(r=>r.key)).size,queue.all.length);
+});
+
+test('pending conversations follow unresolved turns, including a held draft before and after restart',()=>{
+  const chat={chatId:'oc_shared',selectable:true,selected:true,decision:'allowed'};
+  const policy={chatId:chat.chatId,policyId:'p1',version:1,enabled:true,actions:['reply']};
+  const args={chatId:chat.chatId,parentMessageId:'om_1',text:'我先核对。'};
+  const t=job('first','waiting_owner',{source:{type:'message',messageIds:['om_1']},
+    pendingCalls:[{id:'reply',name:'messages_reply',arguments:args}]});
+  const a={...approval(t.taskId),policyId:'p1',informationVersion:2,arguments:args,callId:'reply',expiresAtMs:100};
+  const expired={...a,status:'expired',canRecheck:true};
+  const queue=(tasks,approvals,now=100,scope=policy,chatState=chat)=>conversationQueue(tasks,approvals,[chatState],[scope],now);
+  const before=queue([t],[a],99).replies[0];
+  assert.equal(before.approval,a);
+  for(const record of [a,expired]) {
+    for(const turn of [t,{...t,pendingCalls:undefined,hasPendingCalls:true}]) {
+      const q=queue([turn],[record]);
+      assert.equal(q.count,1);
+      assert.equal(q.replies.length,0);
+      assert.equal(q.all[0].approval,undefined);
+      assert.equal(q.all[0].heldDraft,record);
+      assert.equal(q.all[0].review.kind,'recheck');
+      assert.equal(q.all[0].key,before.key);
+      assert.equal(reviewIdentity(q.all[0]),reviewIdentity(before));
+      assert.equal(noReplyDecision(q.all[0]),undefined);
+    }
+  }
+  const newer=job('next','waiting_owner',{incoming:'那明天呢？',updatedAtMs:20});
+  const other=job('independent','waiting_owner',{chatId:'oc_other'});
+  assert.equal(queue([t,newer,other],[expired]).count,2);
+  for (const ended of [{status:'completed'},{status:'cancelled',reason:'你已发言，已取消本轮回复'},
+    {status:'cancelled',reason:'本人确认无需处理'},{status:'paused',pauseSource:'takeover'},
+    {bodyDeleted:true},{mergedInto:'next'},{handledClosed:'x'}]) {
+    assert.equal(queue([{...t,...ended}],[expired]).count,0);
+    assert.equal(queue([{...t,...ended}],[a],99).count,0);
+    const next=queue([{...t,...ended},newer],[expired]);
+    assert.equal(next.count,1);
+    assert.deepEqual(next.all.map(r=>r.task.taskId),['next']);
+  }
+  for (const invalid of [{...expired,canRecheck:undefined},{...expired,status:'approved'},
+    {...expired,toolName:'tasks_create'},{...expired,informationVersion:1},{...expired,callId:'wrong'},
+    {...expired,chatId:'other'},{...expired,arguments:{...args,parentMessageId:'wrong'}},
+    {...expired,policyVersion:2},{...expired,expiresAtMs:0}]) {
+    const q=queue([t],[invalid]);
+    assert.equal(q.count,1);
+    assert.equal(q.all[0].heldDraft,undefined);
+    assert.equal(q.all[0].approval,undefined);
+  }
+  for (const state of [{readBlocked:true},{version:2},{revoked:true},{takenOver:true},{expiresAtMs:100}])
+    assert.equal(queue([t],[expired],100,{...policy,...state}).all[0].heldDraft,undefined);
+  for (const state of [{selected:false},{paused:true},{decision:'denied'},{takenOver:true},{expiresAtMs:100}])
+    assert.equal(queue([t],[expired],100,policy,{...chat,...state}).all[0].heldDraft,undefined);
+  const uncertain=queue([{...t,status:'unknown'}],[expired]);
+  assert.equal(uncertain.count,1);
+  assert.equal(uncertain.all[0].review.kind,'unknown');
+  assert.equal(uncertain.all[0].heldDraft,undefined);
+  const next={...a,expiresAtMs:200,approvalId:'refreshed'};
+  assert.equal(sameReplyDraft(expired,next),true);
+  for (const field of ['chatId','taskId','policyId','policyVersion','callId','toolName','informationVersion','digest'])
+    assert.equal(sameReplyDraft(expired,{...next,[field]:'changed'}),false,field);
+  const renewed=queue([t],[expired,next]);
+  assert.equal(renewed.all.length,1);
+  assert.equal(renewed.all[0].approval,next);
+  assert.notEqual(renewed.all[0].key,before.key);
 });
 
 test('upgraded group auto rules show one broadcast decision until the owner requests a draft',()=>{

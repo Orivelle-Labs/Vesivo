@@ -1,5 +1,35 @@
 use super::*;
 
+// Bind a saved reply to the whole incoming turn, including image supplements.
+// The store returns a stable message order. Do not retain another copy of the text.
+pub(super) fn reply_sources(t: &V) -> V {
+    let ids: std::collections::BTreeSet<_> = items(&t["source"]["messageIds"])
+        .iter()
+        .chain(items(&t["imageFollowUps"]))
+        .chain(items(&t["imageSources"]))
+        .map(s)
+        .collect();
+    json!(ids)
+}
+
+fn reply_source_version(messages: &[V]) -> V {
+    let sources: Vec<_> = messages
+        .iter()
+        .map(|m| {
+            json!([
+                m["messageId"],
+                m["sender"]["id"],
+                m["source"],
+                m["eligibleForReply"],
+                m["mentionOpenIds"],
+                m["mentionsAll"],
+                vision::content_hash(m)
+            ])
+        })
+        .collect();
+    json!(digest(&V::Array(sources)))
+}
+
 impl Service {
     pub(crate) fn agent_base(&self, t: &V, expected: Option<&V>, allow_waiting: bool) -> Result<V> {
         self.check_base(t, expected, allow_waiting, false)
@@ -214,8 +244,7 @@ impl Service {
                 allow(
                     !reply_draft(t, &p)
                         || !is_inbox(t)
-                        || self.now() - n(&t["lastMessageMs"]).max(n(&t["renewedAtMs"]))
-                            <= 6 * HOUR,
+                        || self.now() - reply_review_start(t, n(&t["lastMessageMs"])) <= 6 * HOUR,
                     "来信已超过 6 小时，请核对后重新起草。",
                 )?;
                 allow(
@@ -410,7 +439,7 @@ impl Service {
                 a["turn"] = json!(reply_turn(t));
                 a["callId"] = t["pendingCalls"][0]["id"].clone();
                 if is_inbox(t) && reply_draft(t, p) {
-                    let limit = n(&t["lastMessageMs"]).max(n(&t["renewedAtMs"])) + 6 * HOUR;
+                    let limit = reply_review_start(t, n(&t["lastMessageMs"])) + 6 * HOUR;
                     a["expiresAtMs"] = json!(limit.min(n(&a["expiresAtMs"])));
                 }
                 if !t["focusDraft"].is_null()
@@ -424,7 +453,12 @@ impl Service {
                 } else {
                     &args["parentMessageId"]
                 };
-                if let Some(m) = self.list_messages(s(&t["chatId"]), None)?.iter().find(|m| {
+                let sources = is_reply_task(t).then(|| reply_sources(t));
+                let messages = self.list_messages(s(&t["chatId"]), sources.as_ref())?;
+                if sources.is_some() {
+                    a["sourceVersion"] = reply_source_version(&messages);
+                }
+                if let Some(m) = messages.iter().find(|m| {
                     m["chatId"] == t["chatId"]
                         && m["messageId"] == *mid
                         && m["source"] == "peer"
@@ -451,6 +485,113 @@ impl Service {
         self.save_task(t)?;
         Ok(a)
     }
+    // A reply may cover several messages even if Feishu only quotes the last.
+    // Never look up unrelated context or widen the current reading window.
+    pub(crate) fn dispatch_sources(&self, ctx: &V) -> Result<Vec<V>> {
+        let t = &ctx["task"];
+        let parent = &ctx["arguments"]["parentMessageId"];
+        let ids = if is_reply_task(t) {
+            reply_sources(t)
+        } else if !parent.is_null() {
+            json!([parent])
+        } else {
+            return Ok(Vec::new());
+        };
+        let chat = s(&t["chatId"]);
+        let grant = self
+            .grants()?
+            .into_iter()
+            .find(|g| g["grantId"] == ctx["policy"]["readGrantId"])
+            .ok_or_else(|| safe_error("permission"))?;
+        let since = self.local_read_start_ms(&self.agent_chat(chat)?, &grant)?;
+        let mut messages = self.list_messages(chat, Some(&ids))?;
+        allow(
+            !messages.is_empty()
+                && messages.len() == items(&ids).len()
+                && (parent.is_null() || has(&ids, parent))
+                && messages.iter().all(|m| {
+                    m["source"] == "peer"
+                        && !yes(&m["baseline"])
+                        && yes(&m["eligibleForReply"])
+                        && integer(&m["createTimeMs"], since, self.now())
+                }),
+            "原来信已不可用，未发送。",
+        )?;
+        if let Some(version) = ctx["approval"].get("sourceVersion") {
+            check(
+                *version == reply_source_version(&messages),
+                "conflict",
+                "原来信已变化，未发送。",
+            )?;
+        }
+        // Keep the quoted message closest to dispatch.
+        messages.sort_by_key(|m| m["messageId"] == *parent);
+        Ok(messages)
+    }
+    fn check_reply_sources(&self, t: &V, a: &V) -> Result<Vec<V>> {
+        let sources = reply_sources(t);
+        let messages = self.list_messages(s(&t["chatId"]), Some(&sources))?;
+        let unchanged = match a.get("sourceVersion") {
+            Some(version) => *version == reply_source_version(&messages),
+            // Earlier versions stored only the target preview. It must be
+            // sufficient to check the entire message without guessing.
+            None => {
+                messages.len() == 1
+                    && messages[0]["msgType"] == "text"
+                    && a["incoming"] == vision::content(&messages[0])
+            }
+        };
+        check(
+            unchanged
+                && messages.len() == items(&sources).len()
+                && !messages.is_empty()
+                && messages
+                    .iter()
+                    .all(|m| !yes(&m["deleted"]) && !yes(&m["bodyDeleted"])),
+            "conflict",
+            "原来信已变化或无法核对，请查看最新消息后重新起草。",
+        )?;
+        Ok(messages)
+    }
+    // Inside the approval transaction, replace only a timed-out review.
+    // Never queue the task, modify its text, or reuse the old approval ID.
+    fn recheck_draft(&self, t: &mut V, p: &V, a: &V) -> Result<()> {
+        let args = &a["arguments"];
+        let chat = s(&t["chatId"]);
+        let id = s(&t["taskId"]);
+        allow(
+            stable_id(&a["callId"])
+                && (is_inbox(t) || !t["focusDraft"].is_null())
+                && t["source"]["type"] == "message"
+                && !yes(&t["bodyDeleted"])
+                && t["ownerReview"].is_null()
+                && items(&t["pendingCalls"]).len() == 1
+                && args["chatId"] == t["chatId"]
+                && !self.uncertain(id)?,
+            "草稿已变化，请重新核对。",
+        )?;
+        let target = args["parentMessageId"].as_str().unwrap_or(s(latest(t)));
+        let messages = self.check_reply_sources(t, a)?;
+        let owner = self.binding()?;
+        let group = is_inbox(t) && self.agent_chat(chat)?["chatType"] == "group";
+        allow(
+            !target.is_empty()
+                && contains(&t["source"]["messageIds"], target)
+                && messages.iter().any(|m| {
+                    m["messageId"] == target
+                        && m["chatId"] == chat
+                        && m["source"] == "peer"
+                        && yes(&m["eligibleForReply"])
+                        && !yes(&m["baseline"])
+                        && (!group || mentioned(m, &owner["userOpenId"]))
+                }),
+            "原来信已变化，请重新核对。",
+        )?;
+        self.invalidate(s(&t["accountKey"]), chat, Some(id))?;
+        t["draftCheck"] = json!({"version":t["informationVersion"],"at":self.now()});
+        self.request_approval(t, p, "messages_reply", args, s(&a["reason"]))?;
+        Ok(())
+    }
     pub(super) fn decide_approval(&self, params: &V) -> Result<()> {
         fields(
             params,
@@ -458,17 +599,26 @@ impl Service {
             &["replyText", "review"],
         )?;
         valid(
-            stable_id(&params["approvalId"]) && one_of(&params["decision"], &["approve", "reject"]),
+            stable_id(&params["approvalId"])
+                && one_of(&params["decision"], &["approve", "reject", "recheck"]),
             "审批决定无效。",
         )?;
         let account = self.agent_owner()?;
-        let mut a = self
-            .approvals(&account)?
-            .into_iter()
+        let approvals = self.approvals(&account)?;
+        let mut a = approvals
+            .iter()
             .find(|a| a["approvalId"] == params["approvalId"])
+            .cloned()
             .unwrap_or_default();
+        let recheck = params["decision"] == "recheck";
         allow(
-            a["status"] == "pending" && n(&a["expiresAtMs"]) > self.now(),
+            a["status"] == "pending"
+                && if recheck {
+                    a["toolName"] == "messages_reply"
+                        && (1..=self.now()).contains(&n(&a["expiresAtMs"]))
+                } else {
+                    n(&a["expiresAtMs"]) > self.now()
+                },
             "此项审批已失效或不属于当前账号。",
         )?;
         let mut t = self.current_task(s(&a["taskId"]))?;
@@ -494,13 +644,7 @@ impl Service {
             send || params.get("replyText").is_none() && params.get("review").is_none(),
             "仅确认回复时可修改正文。",
         )?;
-        if send {
-            allow(
-                !reply_draft(&t, &p)
-                    || !is_inbox(&t)
-                    || self.now() - n(&t["lastMessageMs"]).max(n(&t["renewedAtMs"])) <= 6 * HOUR,
-                "来信已超过 6 小时，请核对后重新起草。",
-            )?;
+        if send || recheck {
             self.agent_base(&t, Some(&p), true)?;
             let call = &t["pendingCalls"][0];
             allow(
@@ -510,6 +654,26 @@ impl Service {
                     && (a.get("callId").is_none()
                         || a["callId"] == call["id"] && a["turn"] == reply_turn(&t)),
                 "草稿已变化，请重新核对。",
+            )?;
+            if recheck {
+                allow(
+                    approvals
+                        .iter()
+                        .rev()
+                        .find(|x| x["taskId"] == t["taskId"])
+                        .is_some_and(|x| x["approvalId"] == a["approvalId"]),
+                    "草稿已变化，请重新核对。",
+                )?;
+                return self.recheck_draft(&mut t, &p, &a);
+            }
+            if is_reply_task(&t) && a.get("sourceVersion").is_some() {
+                self.check_reply_sources(&t, &a)?;
+            }
+            allow(
+                !reply_draft(&t, &p)
+                    || !is_inbox(&t)
+                    || self.now() - reply_review_start(&t, n(&t["lastMessageMs"])) <= 6 * HOUR,
+                "来信已超过 6 小时，请核对后重新起草。",
             )?;
             a["callId"] = call["id"].clone();
             a["turn"] = json!(reply_turn(&t));

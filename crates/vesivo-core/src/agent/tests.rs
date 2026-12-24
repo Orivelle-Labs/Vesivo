@@ -538,9 +538,13 @@ fn unanswered_turn_survives_expiry_restart_rejection_and_model_skip_until_dismis
     v.recheck_inbox().unwrap();
     let late = first(&v);
     assert_eq!(late["status"], "waiting_owner");
-    assert_eq!(late["ownerReview"], "aged");
-    assert_eq!(late["pendingCalls"], json!([]));
-    assert!(items(&v.agent_snapshot().unwrap()["approvals"]).is_empty());
+    assert!(late["ownerReview"].is_null());
+    assert_eq!(late["pendingCalls"][0]["arguments"], a["arguments"]);
+    let held = v.agent_snapshot().unwrap()["approvals"][0].clone();
+    assert_eq!(held["status"], "expired");
+    assert_eq!(held["canRecheck"], true);
+    assert_eq!(held["approvalId"], a["approvalId"]);
+    assert_eq!(h.writes(), 0);
     v.recheck_inbox().unwrap();
     assert_eq!(first(&v), late);
     drop(v);
@@ -581,6 +585,54 @@ fn unanswered_turn_survives_expiry_restart_rejection_and_model_skip_until_dismis
     call(&mut v, "tasks.inbox", action(&skip, "dismiss"));
     assert_eq!(first(&v)["reason"], "本人确认无需处理");
     assert_eq!(h.writes(), 0);
+}
+
+#[test]
+fn rechecking_a_saved_reply_never_sends_or_redrafts_and_needs_a_new_confirmation() {
+    let (root, h, mut v) = setup();
+    h.push(answer("我会核对。"));
+    h.feed(&mut v, incoming(PERSON, "om_check", "请核对"));
+    let a = approval(&v);
+    let recheck = json!({"decision":"recheck","approvalId":a["approvalId"]});
+    assert_eq!(
+        request(&mut v, "approvals.decide", recheck.clone())["ok"],
+        false
+    );
+    h.advance(7 * HOUR);
+    v.recheck_inbox().unwrap();
+    drop(v);
+    let mut v = restore(&root, &h);
+    for invalid in [
+        json!({"decision":"approve","approvalId":a["approvalId"]}),
+        json!({"decision":"recheck","approvalId":a["approvalId"],"replyText":"改写"}),
+        json!({"decision":"recheck","approvalId":a["approvalId"],"review":true}),
+    ] {
+        assert_eq!(request(&mut v, "approvals.decide", invalid)["ok"], false);
+    }
+    call(&mut v, "approvals.decide", recheck.clone());
+    v.agent_tick().unwrap();
+    let fresh = approval(&v);
+    assert_ne!(fresh["approvalId"], a["approvalId"]);
+    for key in [
+        "taskId",
+        "chatId",
+        "callId",
+        "turn",
+        "digest",
+        "arguments",
+        "informationVersion",
+    ] {
+        assert_eq!(fresh[key], a[key], "{key}");
+    }
+    assert!(n(&fresh["expiresAtMs"]) > h.now());
+    assert!(n(&fresh["expiresAtMs"]) <= h.now() + 600_000);
+    assert_eq!(request(&mut v, "approvals.decide", recheck)["ok"], false);
+    assert_eq!(first(&v)["status"], "waiting_owner");
+    assert_eq!(h.count(), 1);
+    assert_eq!(h.writes(), 0);
+    approve(&mut v, &fresh["approvalId"]);
+    assert_eq!(h.writes(), 1);
+    assert_eq!(first(&v)["status"], "completed");
 }
 
 #[test]
@@ -1130,6 +1182,20 @@ fn stale_parent_lookup_can_only_consume_a_live_approval() {
             .unwrap(),
         "prepared"
     );
+    let original = first(&v);
+    h.push(answer("a new answer after checking expiry"));
+    call(
+        &mut v,
+        "tasks.inbox",
+        json!({"taskId":original["taskId"], "version":original["informationVersion"],"action":"redraft","note":""}),
+    );
+    v.agent_tick().unwrap();
+    let fresh = approval(&v);
+    assert_ne!(fresh["approvalId"], a["approvalId"]);
+    assert_eq!(h.writes(), 0);
+    approve(&mut v, &fresh["approvalId"]);
+    assert_eq!(h.writes(), 1);
+    assert_eq!(first(&v)["status"], "completed");
 }
 #[test]
 fn unknown_usage_blocks_draft_and_cannot_be_fabricated_by_restart_or_deletion() {

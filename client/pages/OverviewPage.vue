@@ -58,25 +58,30 @@ onMounted(refreshDay);
 watch(() => date.value.toDateString(), refreshDay);
 
 function chatName(id:string) { return id ? chats.value.get(id)?.name || '关联会话' : '手动创建'; }
-function reply(row:ConversationItem) { return row.approval?.toolName === 'messages_reply'; }
-function incoming(row:ConversationItem) { return row.approval?.incoming || row.task?.incoming || row.summary; }
+function reply(row:ConversationItem) { return !!row.heldDraft || row.approval?.toolName === 'messages_reply'; }
+function incoming(row:ConversationItem) { return (row.approval ?? row.heldDraft)?.incoming || row.task?.incoming || row.summary; }
 function sender(row:ConversationItem) {
   const chat = chats.value.get(row.chatId);
   const event = chat?.activity;
-  const source = row.approval?.arguments.parentMessageId || row.task?.source.messageIds.at(-1);
+  const source = (row.approval ?? row.heldDraft)?.arguments.parentMessageId || row.task?.source.messageIds.at(-1);
   return chat?.chatType==='group' && event?.messageId && event.messageId===source ? event.senderName : undefined;
 }
 function prompt(row:ConversationItem) {
-  if (reply(row)) return client.replyEdits[row.key]?.body ?? String(row.approval?.arguments.text ?? '').replace(/\n\n（由 Vesivo 代回复）$/u,'');
+  if (reply(row)) return client.replyEdits[row.key]?.body ?? String((row.approval ?? row.heldDraft)?.arguments.text ?? '').replace(/\n\n（由 Vesivo 代回复）$/u,'');
   if (row.approval) return row.approval.reason;
   if (row.review?.kind === 'question') return client.decisionNotes[row.key] || row.summary;
   return row.summary;
+}
+// A leaving panel is still visible for a moment. Only the new one may act.
+function disableProposal(panel:Element) {
+  panel.setAttribute('inert','');
 }
 function showReview(row:ConversationItem) {
   if (expanded.value?.key === row.key) reviewKey.value=reviewIdentity(row);
   else selected.value=reviewIdentity(row);
 }
 function reviewAction(row:ConversationItem) {
+  if (row.heldDraft) return '核对草稿';
   if (row.approval) return reply(row) ? '审阅回复' : '审阅操作';
   if (row.review?.kind === 'progress') return '查看进度';
   if (row.review?.kind === 'question' || row.review?.kind === 'check-reply') return '处理来信';
@@ -133,22 +138,28 @@ async function complete() {
                 <span v-if="expanded?.key!==r.key" class="tag" :class="{ask:!reply(r)}">{{reviewLabel(r)}}</span>
               </span>
             </button>
-            <div v-if="expanded?.key===r.key" class="proposal">
-              <div>
-                <div class="cap">
-                  <Icon :name="reply(r) || progressLabel(r.task)?'spark':r.review?.kind==='owner'?'hand':'decision'"/>
-                  {{reply(r)?'回复草稿':reviewLabel(r)}}<template v-if="noReply && turnSize(r.task)>1"> · {{turnSize(r.task)}} 条消息</template>
+            <Transition name="vo-fold" @before-leave="disableProposal">
+              <div v-if="expanded?.key===r.key" class="proposal-fold">
+                <div class="proposal-clip">
+                  <div class="proposal">
+                    <div>
+                      <div class="cap">
+                        <Icon :name="reply(r) || progressLabel(r.task)?'spark':r.review?.kind==='owner'?'hand':'decision'"/>
+                        {{reply(r)?'回复草稿':reviewLabel(r)}}<template v-if="noReply && turnSize(r.task)>1"> · {{turnSize(r.task)}} 条消息</template>
+                      </div>
+                      <p>{{prompt(r)}}</p>
+                    </div>
+                    <div v-if="noReply" :key="r.key" class="no-reply-actions">
+                      <button class="more" @click="showReview(r)">查看详情</button>
+                      <button class="btn primary" title="结束本轮处理，不发送消息" :disabled="client.busy" @click="confirmNoReply(r)">
+                        <Icon name="check"/>确认无需回复
+                      </button>
+                    </div>
+                    <button v-else class="btn primary" @click="showReview(r)">{{reviewAction(r)}}</button>
+                  </div>
                 </div>
-                <p>{{prompt(r)}}</p>
               </div>
-              <div v-if="noReply" :key="r.key" class="no-reply-actions">
-                <button class="more" @click="showReview(r)">查看详情</button>
-                <button class="btn primary" title="结束本轮处理，不发送消息" :disabled="client.busy" @click="confirmNoReply(r)">
-                  <Icon name="check"/>确认无需回复
-                </button>
-              </div>
-              <button v-else class="btn primary" @click="showReview(r)">{{reviewAction(r)}}</button>
-            </div>
+            </Transition>
           </article>
           <div v-if="!rows.length" class="empty">
             <Icon :name="client.feishuReady?'check':'messages'"/>{{client.feishuReady?'暂无待处理会话':'等待连接飞书'}}
@@ -192,7 +203,7 @@ async function complete() {
     wide @update:open="reviewKey=''">
     <div class="vc vo-review">
       <p class="vs-preserve-text"><template v-if="sender(review)">{{sender(review)}}：</template>{{incoming(review)}}</p>
-      <ConversationReview :key="review.key" :item="review" :recipient="sender(review) || chatName(review.chatId)"/>
+      <ConversationReview :key="client.reviewKey(review.key)" :item="review" :recipient="sender(review) || chatName(review.chatId)"/>
       <p v-if="client.error" class="vs-inline-notice" role="alert">{{client.error}}</p>
     </div>
   </Modal>

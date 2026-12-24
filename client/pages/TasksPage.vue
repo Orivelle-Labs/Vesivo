@@ -203,7 +203,7 @@ function caption(t:AgentTask) {
           <button class="review-open" type="button" :disabled="locked" @click="reviewOpen=true"><Icon name="inbox"/>核对旧任务<span class="grow"></span><b>{{legacy.length}} 条</b><Icon name="right"/></button>
         </div>
       </div>
-      <TaskDetails v-if="selected" :key="selected.task.taskId" :selected="selected.task" :room="selected.room" :today="today" :locked="locked"
+      <TaskDetails v-if="selected" :key="client.reviewKey(selected.task.taskId)" :selected="selected.task" :room="selected.room" :today="today" :locked="locked"
         @back="mobile=false;reveal()" @edit="form={task:selected.task}" @action="action(selected.task,$event)"/>
       <div v-else class="blank">
         <Icon name="tasks"/><strong>{{search.trim()?'试试其他关键词':'没有待查看的任务'}}</strong>

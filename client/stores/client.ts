@@ -4,7 +4,7 @@ import { invoke, isTauri } from '@tauri-apps/api/core';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import type { Chat, ClientSnapshot, ErrorKind, MethodMap, ProductMethod, ProductReply } from '../../shared/ipc';
 import { STATE_EVENT, QUIT_UNCONFIRMED_EVENT, PAUSE_UNCONFIRMED_EVENT } from '../../shared/ipc';
-import { conversationQueue, hasNewActivity, unreadCount, type ConversationPanel, type ReplyEdit } from '../conversations';
+import { conversationQueue, hasNewActivity, pendingApproval, unreadCount, type ConversationPanel, type ReplyEdit } from '../conversations';
 import { taskActivity } from '../agent';
 import { memoryListVersion } from '../memory';
 import { beforeClaim, conflictReason, recoverMutation, revisionMessage, sameLogin, type Mutation, type RevisionChecks } from '../revision';
@@ -89,18 +89,24 @@ export const useClientStore = defineStore('client', () => {
   let refreshing: Promise<unknown> | undefined;
   const busy = computed(() => pending.value.length > 0);
   const selectedChats = computed(() => snapshot.value?.chats.filter(chat => chat.selectable && chat.selected) ?? []);
-  const pendingApprovals = computed(() => (snapshot.value?.agent?.approvals ?? []).filter(approval => approval.status === 'pending' && approval.expiresAtMs > now.value));
+  const pendingApprovals = computed(() => (snapshot.value?.agent?.approvals ?? []).filter(approval => pendingApproval(approval,now.value)));
   const feishuReady = computed(() => external.feishuReady(snapshot.value));
   const queue = computed(() => {
     const agent = snapshot.value?.agent;
     const tasks = agent?.tasks ?? [];
-    return conversationQueue(agent?.extraDecisions ? [...tasks, ...agent.extraDecisions] : tasks, pendingApprovals.value, snapshot.value?.chats, agent?.policies);
+    return conversationQueue(agent?.extraDecisions ? [...tasks, ...agent.extraDecisions] : tasks, agent?.approvals ?? [], snapshot.value?.chats, agent?.policies, now.value);
   });
   // Keep unsent edits in this session only, bound to an exact approval or decision.
+  // Recreate review forms as well as clearing the edit cache on reauthorization.
+  // An approval can survive a new Feishu session with the same account and ID.
+  function reviewKey(id: string) {
+    const login = snapshot.value?.connection;
+    return JSON.stringify([login?.accountAlias, login?.sessionId, login?.identityState, feishuReady.value, id]);
+  }
   const replyEdits = ref<Record<string, ReplyEdit>>({});
   const decisionNotes = ref<Record<string, string>>({});
-  watch([queue, () => snapshot.value?.connection.accountAlias, feishuReady], ([items, alias, verified], [, previous]) => {
-    if (!verified || alias !== previous) {
+  watch([queue, () => snapshot.value?.connection, feishuReady], ([items, login, verified], [, previous]) => {
+    if (!verified || !login || !sameLogin(previous,login)) {
       replyEdits.value = {};
       decisionNotes.value = {};
       return;
@@ -569,7 +575,7 @@ export const useClientStore = defineStore('client', () => {
   }
   function isPending(method: ProductMethod) { return pending.value.includes(method); }
 
-  return { snapshot, transitionRequired, transitionAction, queue, replyEdits, decisionNotes, replies, inReplyScope, globalRead, collecting, conversationPanel, nativeAvailable, initialized, pending, busy, error, notice, clearPageFeedback, connectionOpen, diagnostics, openFeishuWindow, now,
+  return { snapshot, transitionRequired, transitionAction, queue, reviewKey, replyEdits, decisionNotes, replies, inReplyScope, globalRead, collecting, conversationPanel, nativeAvailable, initialized, pending, busy, error, notice, clearPageFeedback, connectionOpen, diagnostics, openFeishuWindow, now,
     canSyncChats, syncChats, syncingChats, chatSyncError, conversationTarget,
     selectedChats, newChats, unread, recentChats, hasOlderChats, pendingApprovals, externalProfileReady, ownedFeishuProfile, feishuReady, modelReady, canRunAgent, canResumeTask, modelLabel, connectionPrompt, connectionLabel, runtimeLabel, agentState, collectionState, apiCatalog, rememberApiCatalog, call, saveLearning, refresh, initialize, dispose, notify, isPending };
 });

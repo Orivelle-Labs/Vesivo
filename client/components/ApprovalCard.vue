@@ -17,6 +17,13 @@ const marker = '\n\n（由 Vesivo 代回复）';
 const original = computed(() => String(props.approval.arguments.text ?? ''));
 const suffix = computed(() => original.value.endsWith(marker) ? marker : '');
 const body = ref(props.edit?.body ?? original.value.slice(0,original.value.length - suffix.value.length)), learn = ref(props.edit?.learn ?? true);
+// The new card can mount before the explicit recheck returns its bound edit.
+watch(() => props.edit, (edit, previous) => {
+  if (props.inline && edit && !previous && body.value + suffix.value === original.value) {
+    body.value = edit.body;
+    learn.value = edit.learn;
+  }
+}, {once:true});
 const finalText = computed(() => body.value + suffix.value);
 const edited = computed(() => isReply.value && finalText.value !== original.value);
 const invalid = computed(() => isReply.value && (!body.value.trim() || new TextEncoder().encode(finalText.value).length > 4000));

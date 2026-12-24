@@ -104,6 +104,34 @@ fn single_photo_is_grounded_reviewed_and_read_back_without_storing_pixels() {
     assert_eq!(v.snapshot().unwrap()["data"]["bodyCount"], 0);
 }
 #[test]
+fn changed_picture_before_a_caption_blocks_dispatch_without_downloading_it() {
+    let (_dir, h, mut v) = setup();
+    h.push(answer("图里是一个日期。"));
+    batch(
+        &h,
+        &mut v,
+        vec![
+            photo(PERSON, "om_pic"),
+            incoming(PERSON, "om_caption", "图里是什么？"),
+        ],
+    );
+    let a = approval(&v);
+    assert_eq!(a["arguments"]["parentMessageId"], "om_caption");
+    let reads = h.image_reads.lock().unwrap().len();
+    assert_eq!(reads, 1);
+    h.incoming
+        .lock()
+        .unwrap()
+        .iter_mut()
+        .find(|m| m["messageId"] == "om_pic")
+        .unwrap()["imageKeys"] = json!(["img_private_replaced"]);
+    approve(&mut v, &a["approvalId"]);
+    assert_eq!((h.writes(), h.count()), (0, 1));
+    assert_eq!(first(&v)["status"], "waiting_owner");
+    assert_eq!(h.image_reads.lock().unwrap().len(), reads);
+}
+
+#[test]
 fn image_caption_bursts_are_ordered_across_polls_and_revoke_the_old_draft() {
     let (_dir, h, mut v) = setup();
     h.push(answer("初稿"));
