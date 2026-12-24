@@ -108,22 +108,52 @@ test('DMG creation stops on a permanent failure or a busy mount', t => {
 
 // Simulate only the mount identity and hdiutil results. The Darwin tests
 // below use real images for both writable and read-only mounts.
+function fakeAttachment() {
+  const mount = '/fixture/layout volume', image = '/fixture/layout image.dmg';
+  const disk = '/dev/disk7', slice = disk + 's2';
+  const dir = (dev, ino) => ({dev, ino, isDirectory: () => true});
+  const volume = dir(42, 2), original = dir(1, 22);
+  const device = (ino, rdev) => ({dev:3, ino, rdev, isBlockDevice: () => true});
+  const files = new Map([
+    ['/fixture', dir(1, 1)], [mount, original], [image, {dev:1, ino:33, isFile: () => true}],
+    [disk, device(70, 40)], [slice, device(72, 42)],
+  ]);
+  const entities = [{'dev-entry':disk}, {'dev-entry':slice}];
+  const record = {'image-path':image, 'system-entities':entities};
+  const attach = () => {
+    files.set(mount, volume);
+    entities[1]['mount-point'] = mount;
+    return disk+'   \tGUID_partition_scheme\t\n'+slice+'  \tApple_HFS   \t'+mount+'\n';
+  };
+  const unmount = () => {
+    files.set(mount, original);
+    delete entities[1]['mount-point'];
+  };
+  const eject = () => {
+    unmount();
+    files.delete(slice);
+    files.delete(disk);
+  };
+  const list = () => files.has(disk) ? [record] : [];
+  const stat = path => files.get(path);
+  return {mount,image,disk,slice,dir,device,volume,files,record,entities,attach,unmount,eject,list,stat};
+}
+
 function simulatedMount(mode, detach, inspect = () => 'checked') {
-  const mount = '/fixture/image', image = '/fixture/test.dmg';
-  const disk = { dev: 2, ino: 2, isDirectory: () => true };
-  const stat = path => path === mount ? disk : {dev:1};
+  const fixture = fakeAttachment();
+  const {mount, image, volume, stat, list} = fixture;
   const role = mode === 'readonly' ? 'final-dmg' : 'layout-image';
   const execute = (label,bin,args) => {
     assert.equal(bin, '/usr/bin/hdiutil');
     if (label === 'mount-' + role) {
       assert.deepEqual(args,['attach','-'+mode,'-nobrowse','-noautoopen','-mountpoint', mount, image]);
-      return;
+      return fixture.attach();
     }
     assert.equal(label,'detach-' + role);
     assert.deepEqual(args,['detach',mount]);
-    detach(disk);
+    detach(volume, fixture);
   };
-  return withMountedDmg(image,mount,mode,execute,inspect,stat);
+  return withMountedDmg(image,mount,mode,execute,inspect,stat,list);
 }
 
 test('busy detach retries only the original volume and preserves the checked result', t => {
@@ -179,6 +209,78 @@ test('a layout failure survives a simultaneous detach failure', t => {
   },()=>{throw original;}), error=>error.cause===original && /Invalid layout/.test(error.message)
     && /detach-final-dmg/.test(error.message) && !error.message.includes('private'));
   assert.equal(calls,1);
+});
+
+function busyAfterUnmount({ state = 'attached', output = 'buffer', changed = '', inspect = () => 'checked' } = {}) {
+  const {mount,image,disk,slice,dir,device,files,record,entities,attach,unmount,eject,stat} = fakeAttachment();
+  let calls = 0;
+  const execute = (label, bin, args) => {
+    assert.equal(bin, '/usr/bin/hdiutil');
+    if (label === 'mount-layout-image') {
+      const text = attach();
+      if (changed === 'missing-attach') return;
+      return output === 'buffer' ? Buffer.from(text) : output === 'string' ? text : {stdout:text};
+    }
+    assert.equal(label, 'detach-layout-image');
+    if (++calls === 1) {
+      assert.deepEqual(args, ['detach', mount]);
+      if (changed !== 'reused-number') unmount();
+      if (state === 'gone') eject();
+      if (changed === 'directory') files.set(mount, dir(1, 99));
+      if (changed === 'volume') files.set(mount, dir(43, 2));
+      if (changed === 'image') files.set(image, {...files.get(image), ino:44});
+      if (changed === 'device') files.set(slice, device(73, 42));
+      if (changed === 'different-image' || changed === 'reused-number') record['image-path'] = '/fixture/another.dmg';
+      if (changed === 'remounted') entities[1]['mount-point'] = '/another';
+      if (changed === 'partition') entities[1]['dev-entry'] = disk+'s3';
+      if (changed === 'duplicate') entities.push({...entities[1]});
+      if (changed === 'invalid-mount') entities[1]['mount-point'] = false;
+      // Never use a disk name printed in an error as the target of a retry.
+      assertReleaseCommand(bin, {status:16,stderr:'hdiutil: couldn\'t eject "disk99" - Resource busy'}, 'busy');
+    }
+    assert.deepEqual(args, ['detach', disk]);
+    assert.equal(changed, '');
+    assert.equal(state, 'attached');
+  };
+  const list = () => {
+    if (changed === 'unavailable') throw Error('/private/another.dmg');
+    if (changed === 'ambiguous') return [record, record];
+    if (changed === 'malformed') return [{}];
+    return state === 'gone' || changed === 'missing-record' ? [] : [record];
+  };
+  const result = withMountedDmg(image, mount, 'readwrite', execute, inspect, stat, list);
+  return {result, calls};
+}
+
+test('a busy eject after unmount finishes on the same image only, or confirms it already left', t => {
+  t.mock.method(Atomics, 'wait', () => {});
+  for (const output of ['buffer', 'string', 'result']) {
+    let inspected = 0;
+    const result = busyAfterUnmount({output, inspect: () => ++inspected});
+    assert.deepEqual(result, {result:1, calls:2});
+    assert.equal(inspected, 1);
+  }
+  assert.deepEqual(busyAfterUnmount({state:'gone'}), {result:'checked', calls:1});
+});
+
+test('a busy eject rejects a replacement, an ambiguous inventory or a volume mounted elsewhere', t => {
+  t.mock.method(Atomics, 'wait', () => {});
+  for (const changed of ['directory','volume','image','device','different-image','remounted','partition',
+    'missing-record','ambiguous','malformed','unavailable','reused-number','missing-attach','duplicate','invalid-mount']) {
+    assert.throws(() => busyAfterUnmount({changed}), error =>
+      /mount changed|identity/.test(error.message) && !/disk7|another\.dmg|private/.test(error.message), changed);
+  }
+});
+
+test('a busy last attempt can confirm a completed eject but never issues a fourth command', t => {
+  t.mock.method(Atomics, 'wait', () => {});
+  let calls = 0;
+  const result = simulatedMount('readonly', (_volume, fixture) => {
+    if (++calls === 3) fixture.eject();
+    assertReleaseCommand('/usr/bin/hdiutil',{status:16,stderr:'hdiutil: detach failed - Resource busy'},'busy');
+  });
+  assert.equal(calls, 3);
+  assert.equal(result, 'checked');
 });
 
 // Parse Finder's actual binary records independently of the Swift generator.
