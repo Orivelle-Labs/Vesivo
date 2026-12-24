@@ -8,6 +8,23 @@ fn has_reply_plan(task: &V) -> bool {
             .any(|call| call["name"] == "messages_reply")
 }
 
+fn reply_time(t: &V) -> i64 {
+    let source = t["lastMessageMs"].as_i64().unwrap_or(n(&t["createdAtMs"]));
+    // An explicit redraft or newly requested watch draft may target an
+    // earlier message. The later owner action takes priority on replay.
+    source
+        .max(n(&t["renewedAtMs"]))
+        .max(n(&t["focusDraft"]["at"]))
+}
+
+fn active_plan(t: &V) -> bool {
+    has_reply_plan(t)
+        && (!final_state(t) || is_reply_task(t) && t["status"] == "failed")
+        && t["status"] != "unknown"
+        && !yes(&t["localOnly"])
+        && !yes(&t["bodyDeleted"])
+}
+
 impl Service {
     pub(super) fn agent_owner(&self) -> Result<String> {
         let key = self.active_key()?;
@@ -352,37 +369,48 @@ impl Service {
         } else {
             V::Null
         };
-        p["takenOver"] = json!(taken);
+        let tasks = self.agent_tasks(s(&p["accountKey"]), Some(s(&p["chatId"])))?;
+        let cutoff = owner.map(|m| n(&m["createTimeMs"]));
+        let follow_up = timed
+            && tasks.iter().any(|t| {
+                is_reply_task(t) && active_plan(t) && reply_time(t) > cutoff.unwrap_or_default()
+            });
+        p["takenOver"] = json!(taken && !follow_up);
         // Handoff changes reply ownership, not read/model consent. Keep the
         // policy version bound to in-flight watches, learning and other work.
         // Retire affected plans and their approvals individually below.
         self.save_policy(p)?;
+        self.change_reply_plans(p, tasks, taken, cutoff)?;
+        Ok(())
+    }
+
+    // The caller commits the event, plans, approvals and contexts together.
+    fn change_reply_plans(
+        &self,
+        p: &V,
+        tasks: Vec<V>,
+        taken: bool,
+        cutoff: Option<i64>,
+    ) -> Result<bool> {
         let account = s(&p["accountKey"]);
         let chat = s(&p["chatId"]);
-        let tasks = self.agent_tasks(account, Some(chat))?;
+        let mut changed = false;
         if taken {
-            // A plan containing a reply must be reconsidered as a whole.
-            // Independent task approvals stay valid, even in the same chat.
             let plans: HashSet<_> = tasks
                 .iter()
-                .filter(|t| has_reply_plan(t))
+                .filter(|t| {
+                    has_reply_plan(t)
+                        && cutoff.is_none_or(|at| active_plan(t) && reply_time(t) <= at)
+                })
                 .map(|t| s(&t["taskId"]))
                 .collect();
-            self.invalidate_matching(account, chat, |a| {
-                a["toolName"] == "messages_reply" || plans.contains(s(&a["taskId"]))
-            })?;
+            if !plans.is_empty() || cutoff.is_none() {
+                self.invalidate_matching(account, chat, |a| {
+                    (cutoff.is_none() && a["toolName"] == "messages_reply")
+                        || plans.contains(s(&a["taskId"]))
+                })?;
+            }
         }
-        let single_direct = owner.is_some()
-            && self.agent_chat(chat)?["chatType"] == "p2p"
-            && tasks
-                .iter()
-                .filter(|t| {
-                    is_inbox(t)
-                        && !yes(&t["bodyDeleted"])
-                        && !one_of(&t["status"], &["completed", "cancelled"])
-                })
-                .count()
-                == 1;
         for mut t in tasks {
             let conversation = is_reply_task(&t);
             if (final_state(&t) && !(conversation && t["status"] == "failed"))
@@ -394,6 +422,22 @@ impl Service {
             }
             if taken {
                 if !has_reply_plan(&t) {
+                    continue;
+                }
+                if let Some(at) = cutoff
+                    && reply_time(&t) > at
+                {
+                    // A delayed owner event may land after a newer incoming
+                    // turn. Keep that turn and any review already in progress.
+                    if is_inbox(&t)
+                        && !t["autoRuleId"].is_null()
+                        && reply_time(&t) < at + 30 * 60_000
+                    {
+                        remove(&mut t, &["autoRuleId"]);
+                        t["reviewFollowUp"] = json!(true);
+                        self.save_task(&t)?;
+                        changed = true;
+                    }
                     continue;
                 }
                 let id = s(&t["taskId"]).to_owned();
@@ -415,35 +459,35 @@ impl Service {
                             json!({"status":"waiting_information","reason":"由你回复，任务继续跟进。"}),
                         );
                     }
-                } else if owner.is_some() || !t["focusDraft"].is_null() || yes(&p["draftOnly"]) {
-                    let uncertain = self.uncertain(s(&t["taskId"]))?;
-                    let matched = owner.is_none_or(|m| {
-                        let quoted = stable_id(&m["parentId"]);
-                        let plain =
-                            !quoted && s(&m["rootId"]).is_empty() && s(&m["threadId"]).is_empty();
-                        n(&m["createTimeMs"]) >= n(&t["lastMessageMs"])
-                            && (quoted && m["parentId"] == *latest(&t)
-                                || plain
-                                    && single_direct
-                                    && m["msgType"] == "text"
-                                    && !s(&m["text"]).trim().is_empty()
-                                    && t["ownerReview"].is_null())
-                    });
-                    if uncertain || matched {
-                        extend(
-                            &mut t,
-                            json!({"status":if uncertain{"unknown"}else{"cancelled"},
-                            "pendingCalls":[],"reason":if uncertain{safe_reason("unknown")}else if owner.is_some(){"本人已回复"}else{"已接管"}}),
-                        );
-                        inc(&mut t, "informationVersion", 1);
-                    } else {
-                        hold_for_owner(
-                            &mut t,
-                            "owner_speaking",
-                            "这条消息还需要回复吗？",
-                            self.now(),
-                        );
+                } else if cutoff.is_some() || !t["focusDraft"].is_null() || yes(&p["draftOnly"]) {
+                    let uncertain = self.uncertain(&id)?;
+                    if let Some(at) = cutoff
+                        && !t["focusDraft"].is_null()
+                    {
+                        t["ownerSpokeAtMs"] = json!(at);
                     }
+                    remove(
+                        &mut t,
+                        &[
+                            "question",
+                            "suggestions",
+                            "ownerReview",
+                            "ownerNote",
+                            "pauseSource",
+                            "renewedAtMs",
+                            "reviewFollowUp",
+                        ],
+                    );
+                    extend(
+                        &mut t,
+                        json!({
+                            "status":if uncertain {"unknown"} else {"cancelled"},
+                            "reason":if uncertain {safe_reason("unknown")}
+                                else if cutoff.is_some() {"你已发言，已取消本轮回复"} else {"已接管"},
+                            "pendingCalls":[],"documentEvidence":{},"contextMessageIds":[]
+                        }),
+                    );
+                    inc(&mut t, "informationVersion", 1);
                     self.save_context(&id, &json!([]))?;
                 } else if t["status"] != "paused" || t["pauseSource"] == "takeover" {
                     inc(&mut t, "informationVersion", 1);
@@ -464,6 +508,44 @@ impl Service {
             }
             t["updatedAtMs"] = json!(self.now());
             self.save_task(&t)?;
+            changed = true;
+        }
+        Ok(changed)
+    }
+
+    // Legacy rows can describe either an older unanswered question or a
+    // later follow-up. Only actual, locally available owner evidence counts.
+    // Do not replay ingestion, change handoff state or contact the model.
+    pub(super) fn reconcile_owner_replies(&self, only: Option<&str>) -> Result<()> {
+        let account = self.active_key()?;
+        let owner = self.binding()?["userOpenId"].clone();
+        let mut chats = HashMap::<String, Vec<V>>::new();
+        for t in self.agent_tasks(&account, only)? {
+            if active_plan(&t) {
+                chats.entry(s(&t["chatId"]).to_owned()).or_default().push(t);
+            }
+        }
+        let mut changed = false;
+        for (chat, tasks) in chats {
+            let messages = self.list_messages(&chat, None)?;
+            let echoes = self.possible_reply_echoes(&account, &chat, messages.iter())?;
+            let at = messages
+                .iter()
+                .filter(|m| owner_spoke(m, &owner, &echoes, self.now()))
+                .map(|m| n(&m["createTimeMs"]))
+                .max();
+            if let Some(at) = at
+                && tasks.iter().any(|t| reply_time(t) <= at)
+            {
+                let p = self.policy(&account, &chat)?;
+                if p["chatId"] == chat && p["accountKey"] == account {
+                    changed |=
+                        self.agent_tx(|| self.change_reply_plans(&p, tasks, true, Some(at)))?;
+                }
+            }
+        }
+        if changed {
+            self.changed()?;
         }
         Ok(())
     }

@@ -317,6 +317,7 @@ impl Service {
             );
         let local = self.agent_tasks(account, Some(chat))?;
         let mut history = self.list_messages(chat, None)?;
+        let echoes = self.possible_reply_echoes(account, chat, history.iter())?;
         let mut candidates = Vec::new();
         for source in items(&batch["sources"]) {
             let id = &source["id"];
@@ -348,6 +349,8 @@ impl Service {
                     || op["policyId"] != p["policyId"]
                     || op["policyVersion"] != p["version"]
                     || n(&op["createdAtMs"]) <= since
+                    || op["createdAtMs"] != source["at"]
+                    || !self.verified_owner_reply(&op, mid)?
                     || stored.is_some_and(|m| {
                         m["source"] != "agent_echo"
                             || no_marker(&m["text"]) != no_marker(&op["arguments"]["text"])
@@ -360,6 +363,7 @@ impl Service {
             } else {
                 let Some(m) = stored else { return Ok(None) };
                 if m["source"] != "self_unattributed"
+                    || echoes.contains(s(id))
                     || m["sender"]["id"] != owner
                     || m["sender"]["type"] != "user"
                     || m["msgType"] != "text"
@@ -378,6 +382,15 @@ impl Service {
                 || !text(&m["text"], 4000)
             {
                 return Ok(None);
+            }
+            // A manual task from the quoted request already represents
+            // this commitment. Do not send its title or recreate it.
+            if local.iter().any(|t| {
+                yes(&t["localOnly"])
+                    && t["extractionGeneration"] != cfg["generation"]
+                    && quotes(t, &m)
+            }) {
+                continue;
             }
             candidates.push(m);
         }
@@ -403,6 +416,7 @@ impl Service {
                 && at <= until
                 && m["chatId"] == chat
                 && !ids.contains(s(&m["messageId"]))
+                && !echoes.contains(s(&m["messageId"]))
                 && !yes(&m["baseline"])
                 && !yes(&m["bodyDeleted"])
                 && !yes(&m["deleted"])

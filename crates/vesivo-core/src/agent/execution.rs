@@ -93,7 +93,11 @@ impl Service {
     }
     fn begin_tool(&self, t: &mut V, p: &V, name: &str, id: &str, reconcile: bool) -> Result<()> {
         self.agent_tx(|| {
-            let mut policy = self.agent_base(t, Some(p), reconcile)?;
+            let mut policy = if reconcile && name == "messages_reconcile" {
+                self.receipt_base(t, Some(p))?
+            } else {
+                self.agent_base(t, Some(p), reconcile)?
+            };
             inc(&mut policy["usage"], "toolCalls", 1);
             inc(&mut t["usage"], "toolCalls", 1);
             self.save_policy(&policy)?;
@@ -364,22 +368,7 @@ impl Service {
         self.changed()?;
         let verified =
             !op.is_null() && name == "messages_reply" && ok && result["status"] == "verified";
-        if verified && yes(&p["draftOnly"]) && !grant["approval"].is_null() {
-            let mid = result["data"]
-                .get("platformMessageId")
-                .unwrap_or(&result["evidence"]["platformMessageId"]);
-            if stable_id(mid) {
-                self.queue_extraction(
-                    p,
-                    &json!({
-                        "messageId":mid,"text":no_marker(&args["text"]),
-                        "parentId":args["parentMessageId"],"createTimeMs":self.now()
-                    }),
-                    Some(op_id),
-                )?;
-            }
-        }
-        if !op.is_null() && !grant["approval"]["draft"].is_null() {
+        if verified && !grant["approval"].is_null() {
             self.review_verified(t, &self.agent_operation(op_id)?, p)?
         }
         if !grant["approval"].is_null() {
@@ -529,7 +518,8 @@ impl Service {
     pub(super) fn reconcile_task(&mut self, mut task: V) -> Result<()> {
         let entry = selected(&task, &["status", "reason"]);
         let terminal = final_state(&task);
-        let p = self.agent_base(&task, None, true)?;
+        let p = self.receipt_base(&task, None)?;
+        let mut verified_reply = None;
         for op_id in self.uncertain_ids(s(&task["taskId"]))? {
             let op = self.agent_operation(&op_id)?;
             let name = match s(&op["toolName"]) {
@@ -598,6 +588,14 @@ impl Service {
             if verified {
                 self.finish_operation(&op_id, "verified", &result)?;
                 self.review_verified(&task, &self.agent_operation(&op_id)?, &p)?;
+                if op["toolName"] == "messages_reply"
+                    && is_reply_task(&task)
+                    && (yes(&p["draftOnly"])
+                        || !task["focusDraft"].is_null()
+                        || yes(&p["takenOver"]))
+                {
+                    verified_reply = Some(op_id.clone());
+                }
                 if let Some(call) = call {
                     self.finish_tool(&mut task, &call, &result)?
                 }
@@ -645,6 +643,23 @@ impl Service {
                 &mut task,
                 json!({"status":"cancelled","reason":"已有外部结果已核对，本机正文已删除，不重新执行任务。"}),
             )
+        } else if let Some(id) = verified_reply {
+            // A verified one-shot reply has no next model step. In particular
+            // a later handoff must never resume the old draft.
+            return self.agent_tx(|| {
+                self.invalidate(
+                    s(&task["accountKey"]),
+                    s(&task["chatId"]),
+                    Some(s(&task["taskId"])),
+                )?;
+                self.save_context(s(&task["taskId"]), &json!([]))?;
+                extend(
+                    &mut task,
+                    json!({"status":"completed","reason":null,"pendingCalls":[],
+                    "result":{"summary":"已核验发送结果。","evidence":{"operationIds":[id]}}}),
+                );
+                self.save_task(&task)
+            });
         } else {
             extend(
                 &mut task,

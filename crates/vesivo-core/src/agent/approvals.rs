@@ -2,6 +2,21 @@ use super::*;
 
 impl Service {
     pub(crate) fn agent_base(&self, t: &V, expected: Option<&V>, allow_waiting: bool) -> Result<V> {
+        self.check_base(t, expected, allow_waiting, false)
+    }
+    // A handoff blocks drafting and dispatch, not checking an existing
+    // uncertain receipt. This is only used on the read-only reconcile path.
+    pub(super) fn receipt_base(&self, t: &V, expected: Option<&V>) -> Result<V> {
+        let readback = t["status"] == "unknown" && self.uncertain(s(&t["taskId"]))?;
+        self.check_base(t, expected, true, readback)
+    }
+    fn check_base(
+        &self,
+        t: &V,
+        expected: Option<&V>,
+        allow_waiting: bool,
+        readback: bool,
+    ) -> Result<V> {
         check(
             !self.cancelled() && self.agent.deadline.is_none_or(|d| self.now() < d),
             "process",
@@ -51,7 +66,10 @@ impl Service {
             )?;
         }
         if is_reply_task(t) {
-            allow(!yes(&p["takenOver"]), "此会话由你回复，代理已暂停起草。")?;
+            allow(
+                readback || !yes(&p["takenOver"]),
+                "此会话由你回复，代理已暂停起草。",
+            )?;
             allow(
                 includes_chat(s(&self.reply_settings(&a)?["scope"]), &c),
                 "来信不在当前回复范围内。",
@@ -351,7 +369,11 @@ impl Service {
         let name = s(&ctx["toolName"]);
         let args = &ctx["arguments"];
         if matches!(name, "messages_reconcile" | "calendar_reconcile") {
-            let pol = self.agent_base(t, Some(p), true)?;
+            let pol = if name == "messages_reconcile" {
+                self.receipt_base(t, Some(p))?
+            } else {
+                self.agent_base(t, Some(p), true)?
+            };
             return Ok(json!({"policy":pol}));
         }
         let grant = self.authorize_tool(t, name, args, p)?;

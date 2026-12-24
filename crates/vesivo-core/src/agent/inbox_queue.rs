@@ -180,6 +180,15 @@ impl Service {
     // Commit the event and every task transition together. The unique key is
     // retained after deleting messages, so a rescan cannot resurrect a turn.
     pub(crate) fn agent_ingest(&self, chat: &str) -> Result<bool> {
+        if self.verified_connection()
+            && !self.active_key()?.is_empty()
+            && !yes(&self.aget("enabled", json!(false))?)
+        {
+            // Local retirement still applies when polling runs with drafting
+            // disabled. Do not consume events or schedule model work here.
+            self.reconcile_owner_replies(Some(chat))?;
+            return Ok(false);
+        }
         self.ingest(Some(chat))
     }
     pub(super) fn ingest(&self, only: Option<&str>) -> Result<bool> {
@@ -233,6 +242,14 @@ impl Service {
             }
             let mut messages = self.list_messages(&id, None)?;
             messages.sort_by_key(|m| n(&m["createTimeMs"]));
+            let echoes = self.possible_reply_echoes(&account, &id, messages.iter())?;
+            let now = self.now();
+            let spoken = messages
+                .iter()
+                .rev()
+                .find(|m| owner_spoke(m, &owner, &echoes, now))
+                .map(|m| n(&m["createTimeMs"]))
+                .unwrap_or_default();
             let group = chat["chatType"] == "group";
             let watch = group && !self.focus_rule(&account, &id)?.is_null();
             let mut check_draft = true;
@@ -260,11 +277,13 @@ impl Service {
                         includes_chat(s(&rule["scope"]), chat) && (!group || mentioned(m, &owner));
                     let peer = fresh
                         && addressed
+                        && (at > spoken || !yes(&p["draftOnly"]))
                         && (!yes(&p["draftOnly"]) || m["sender"]["type"] == "user")
                         && m["source"] == "peer"
                         && yes(&m["eligibleForReply"])
                         && vision::reply_input(m);
                     if fresh
+                        && at > spoken
                         && group
                         && !addressed
                         && !yes(&p["takenOver"])
@@ -273,6 +292,7 @@ impl Service {
                         && yes(&m["eligibleForReply"])
                         && vision::reply_input(m)
                         && let Some(turn) = mentioned_picture_turn(&messages, index, &owner)
+                        && n(&turn[0]["createTimeMs"]) > spoken
                     {
                         task_id = self.extend_mentioned_turn(&p, turn)?;
                         if task_id.is_some() {
@@ -305,8 +325,7 @@ impl Service {
                         && m["msgType"] == "text"
                         && m["sender"]["type"] == "user"
                     {
-                        let mine = m["source"] == "self_unattributed" && m["sender"]["id"] == owner;
-                        if mine {
+                        if owner_spoke(m, &owner, &echoes, now) {
                             queued |= self.queue_extraction(&p, m, None)?;
                         } else if m["source"] == "peer" {
                             owner_activity |= self.record_linked_progress(&p, m)?;
@@ -316,9 +335,13 @@ impl Service {
                         owner_activity = true;
                         disposition = "self_unattributed";
                         self.learning_manual(&p, m, &messages, s(&owner))?;
-                        self.takeover(&mut p, true, Some(m))?;
+                        if owner_spoke(m, &owner, &echoes, now) {
+                            self.takeover(&mut p, true, Some(m))?;
+                        }
                     } else if peer {
-                        if let Some(until) = p["autoUntil"].as_i64() {
+                        if at > spoken
+                            && let Some(until) = p["autoUntil"].as_i64()
+                        {
                             // A real follow-up can be drafted immediately. Only
                             // automatic sending waits for a quiet interval.
                             // Explicit handoff has no deadline and stays put.
@@ -330,8 +353,17 @@ impl Service {
                             };
                             self.save_policy(&p)?;
                         }
+                        // A delayed message predating owner speech can still
+                        // answer a delegated task. It cannot start a reply.
+                        let held;
+                        let effective = if at <= spoken {
+                            held = merged(p.clone(), &json!({"takenOver":true,"autoUntil":null}));
+                            &held
+                        } else {
+                            &p
+                        };
                         task_id = self.queue_incoming(
-                            &p,
+                            effective,
                             m,
                             &event,
                             &rule,
@@ -560,6 +592,7 @@ impl Service {
     }
     pub(crate) fn recheck_inbox(&self) -> Result<()> {
         if self.verified_connection() && !self.active_key()?.is_empty() {
+            self.reconcile_owner_replies(None)?;
             self.retire_stale(true)?;
             self.combine_waiting_replies()?;
         }

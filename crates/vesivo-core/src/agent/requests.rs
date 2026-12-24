@@ -343,7 +343,10 @@ impl Service {
                         t["status"] = json!("queued")
                     }
                     if yes(&t["localOnly"]) {
-                        remove(&mut t, &["dueDay", "extractionGeneration"])
+                        remove(&mut t, &["extractionGeneration"]);
+                        if !p["dueAtMs"].is_null() {
+                            remove(&mut t, &["dueDay"]);
+                        }
                     }
                     self.save_context(id, &json!([]))?;
                     self.save_task(&t)

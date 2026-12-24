@@ -187,6 +187,8 @@ fn one_turn_per_chat_dedup_progress_restart_and_manual_title() {
         "tasks.update",
         json!({"taskId":original["taskId"],"title":"手动核对日报","dueAtMs":null,"completionCriteria":"我来核对"}),
     );
+    assert_eq!(work(&mut v)[0]["dueDay"], all[0]["dueDay"]);
+    assert!(work(&mut v)[0]["extractionGeneration"].is_null());
     h.feed(&mut v, mine(PERSON, "om_more", "我会再看看日报。"));
     h.push(tasks(json!([])));
     flush(&mut v, &h);
@@ -725,4 +727,159 @@ fn a_peer_request_after_my_last_message_cannot_be_used_as_positive_evidence() {
     assert!(v.agent_snapshot().unwrap()["taskExtraction"]["warning"].is_string());
     assert_eq!(work(&mut v), json!([]));
     assert_eq!((h.count(), h.writes()), (1, 0));
+}
+
+#[test]
+fn an_unconfirmed_send_is_not_owner_activity_or_commitment_context() {
+    for (status, result) in [
+        ("unknown", json!({"data":{"platformMessageId":"om_echo"}})),
+        ("accepted", json!({})),
+        ("executing", json!({})),
+    ] {
+        let (_dir, h, mut v) = setup();
+        opt_in(&mut v);
+        h.push(answer("需要我再核对吗？"));
+        h.feed(&mut v, incoming(PERSON, "om_pending", "合同确认了吗？"));
+        let pending = approval(&v);
+        let account = v.active_key().unwrap();
+        v.db.execute("INSERT INTO agent_operations VALUES('op','other',?,?,'auto:1','messages_reply','hash',?,?,?,'p',1,?,?)",params![account,PERSON,json!({"text":"我明天整理合同"}).to_string(),status,result.to_string(),NOW,NOW]).unwrap();
+        let text = if status == "unknown" {
+            "不同的回显文本"
+        } else {
+            "我明天整理合同\n\n（由 Vesivo 代回复）"
+        };
+        h.feed(&mut v, mine(PERSON, "om_echo", text));
+        flush(&mut v, &h);
+        assert_eq!(approval(&v), pending);
+        assert_eq!(v.policy(&account, PERSON).unwrap()["takenOver"], false);
+        assert_eq!((h.count(), h.writes()), (1, 0));
+        h.feed(&mut v, mine(PERSON, "om_self", "我明天整理日报"));
+        assert_eq!(
+            v.agent_task(s(&pending["taskId"])).unwrap()["status"],
+            "cancelled"
+        );
+        h.push(daily(2));
+        flush(&mut v, &h);
+        let input = transcript(&h);
+        assert_eq!(items(&input["messages"]).len(), 2);
+        assert_eq!(input["messages"][1]["text"], "我明天整理日报");
+        assert_eq!(work(&mut v)[0]["title"], "整理日报");
+        assert_eq!((h.count(), h.writes()), (2, 0));
+    }
+}
+
+#[test]
+fn a_captured_request_is_not_duplicated_when_i_quote_it() {
+    let (_dir, h, mut v) = setup();
+    opt_in(&mut v);
+    h.push(answer("我核对一下。"));
+    h.feed(&mut v, incoming(PERSON, "om_ask", "日报呢？"));
+    call(
+        &mut v,
+        "tasks.capture",
+        json!({"chatId":PERSON,"messageId":"om_ask","title":"我的手动标题"}),
+    );
+    let original = work(&mut v);
+    h.feed(
+        &mut v,
+        merged(
+            mine(PERSON, "om_quote", "我明天整理日报"),
+            &json!({"parentId":"om_ask"}),
+        ),
+    );
+    h.push(daily(2));
+    flush(&mut v, &h);
+    assert_eq!(work(&mut v), original);
+    assert_eq!((h.count(), h.writes()), (1, 0));
+}
+
+#[test]
+fn same_poll_owner_speech_drops_old_questions_but_keeps_context_and_a_later_followup() {
+    let (_dir, h, mut v) = setup();
+    opt_in(&mut v);
+    h.push(answer("其他资料也可以一起发。"));
+    burst(
+        &mut v,
+        &h,
+        vec![
+            incoming(PERSON, "om_contract", "明天能带合同来吗？"),
+            mine(PERSON, "om_mine", "我带过去。"),
+            incoming(PERSON, "om_later", "其他资料呢？"),
+        ],
+    );
+    let a = approval(&v);
+    assert_eq!(a["arguments"]["parentMessageId"], "om_later");
+    assert_eq!(
+        v.agent_task(s(&a["taskId"])).unwrap()["source"]["messageIds"],
+        json!(["om_later"])
+    );
+    h.push(tasks(json!([{"owner":2,"context":[1],"title":"带上合同","object":"合同","date":"明天","existing":null}])));
+    flush(&mut v, &h);
+    assert_eq!(work(&mut v)[0]["title"], "带上合同");
+    assert_eq!(approval(&v), a);
+    assert_eq!((h.count(), h.writes()), (2, 0));
+}
+
+#[test]
+fn delayed_verified_receipts_finish_once_without_redrafting_or_assigning_an_auto_commitment() {
+    for (manual, spoke) in [(true, false), (true, true), (false, true)] {
+        let (dir, h, mut v) = setup();
+        opt_in(&mut v);
+        if !manual {
+            call(
+                &mut v,
+                "agent.replies",
+                json!({"scope":"both","delivery":"auto"}),
+            );
+        }
+        h.stale.store(true, SeqCst);
+        h.push(answer("我明天整理日报"));
+        h.feed(&mut v, incoming(PERSON, "om_need", "日报呢？"));
+        if manual {
+            let a = approval(&v);
+            approve(&mut v, &a["approvalId"]);
+        }
+        let id = first(&v)["taskId"].clone();
+        assert_eq!(v.agent_task(s(&id)).unwrap()["status"], "unknown");
+        assert_eq!(h.writes(), 1);
+        drop(v);
+        let mut v = restore(&dir, &h);
+        if spoke {
+            h.feed(&mut v, mine(PERSON, "om_my_note", "收到。"));
+            h.push(tasks(json!([])));
+        }
+        flush(&mut v, &h);
+        assert_eq!(work(&mut v), json!([]));
+        assert_eq!(v.agent_task(s(&id)).unwrap()["status"], "unknown");
+        h.stale.store(false, SeqCst);
+        call(
+            &mut v,
+            "tasks.control",
+            json!({"taskId":id,"action":"resume"}),
+        );
+        assert_eq!(v.agent_task(s(&id)).unwrap()["status"], "completed");
+        assert_eq!(v.known_ops(s(&id)).unwrap()[0]["status"], "verified");
+        if manual {
+            h.push(daily(2));
+        }
+        flush(&mut v, &h);
+        let list = work(&mut v);
+        assert_eq!(items(&list).len(), usize::from(manual));
+        if manual {
+            assert_eq!(list[0]["title"], "整理日报");
+            assert_eq!(list[0]["source"]["messageIds"], json!(["om_sent_0"]));
+        }
+        assert_eq!(
+            request(
+                &mut v,
+                "tasks.control",
+                json!({"taskId":id,"action":"resume"})
+            )["ok"],
+            false
+        );
+        assert_eq!(
+            (h.count(), h.writes()),
+            (1 + usize::from(spoke) + usize::from(manual), 1)
+        );
+    }
 }
