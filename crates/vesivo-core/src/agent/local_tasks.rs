@@ -73,6 +73,7 @@ struct Row {
     id: String,
     before: Option<V>,
     after: String,
+    closed: bool,
 }
 
 pub(super) struct Change {
@@ -204,7 +205,12 @@ impl Service {
                 if t["status"] != "cancelled" && focus.is_null() {
                     focus = t["taskId"].clone();
                 }
-                rows.push(Row { id:s(&t["taskId"]).to_owned(), before, after:digest(&t) });
+                rows.push(Row {
+                    id: s(&t["taskId"]).to_owned(),
+                    before,
+                    after: digest(&t),
+                    closed: final_state(&t),
+                });
             }
             Ok(())
         })?;
@@ -272,6 +278,40 @@ impl Service {
         Ok(())
     }
 
+    // A manual capture or a transfer may have replaced a removed task under
+    // a different task ID. Its original row digest alone cannot detect this.
+    fn check_restored_sources(&self, account: &str, change: &Change) -> Result<()> {
+        let mut sources = HashMap::<&str, std::collections::HashSet<&str>>::new();
+        for row in &change.rows {
+            let Some(before) = &row.before else { continue };
+            if !row.closed || final_state(before) || !chat_id(&before["chatId"]) {
+                continue;
+            }
+            let ids = items(&before["source"]["messageIds"]);
+            if !ids.is_empty() {
+                sources
+                    .entry(s(&before["chatId"]))
+                    .or_default()
+                    .extend(ids.iter().map(s));
+            }
+        }
+        for (chat, ids) in sources {
+            let replaced = self.agent_tasks(account, Some(chat))?.iter().any(|t| {
+                let key = s(&t["businessKey"]);
+                (key.starts_with("saved:") || key.starts_with("tracked:"))
+                    && yes(&t["localOnly"])
+                    && !final_state(t)
+                    && !yes(&t["bodyDeleted"])
+                    && !change.rows.iter().any(|row| t["taskId"] == row.id)
+                    && items(&t["source"]["messageIds"])
+                        .iter()
+                        .any(|mid| ids.contains(s(mid)))
+            });
+            check(!replaced, "conflict", "待办已变化，无法撤销。")?;
+        }
+        Ok(())
+    }
+
     fn undo_local_change(&self, account: &str, id: &V) -> Result<()> {
         let Some(change) = self
             .agent
@@ -282,6 +322,7 @@ impl Service {
             return fail("conflict", "此次撤销已失效。");
         };
         self.agent_tx(|| {
+            self.check_restored_sources(account, change)?;
             for row in &change.rows {
                 let current = self.agent_task(&row.id)?;
                 check(current["accountKey"] == account && digest(&current) == row.after,

@@ -319,6 +319,16 @@ impl Service {
                     .iter()
                     .find(|t| t["businessKey"] == key)
                 {
+                    check(
+                        !yes(&t["bodyDeleted"]),
+                        "conflict",
+                        "已有同内容的委托记录，正文已清除。请先核对处理结果。",
+                    )?;
+                    check(
+                        t["status"] != "cancelled",
+                        "conflict",
+                        "相同的委托已取消。请调整标题或要求后再创建。",
+                    )?;
                     return Ok(json!({"taskId":t["taskId"],"existing":true}));
                 }
                 let task = self.new_task(&merged(
