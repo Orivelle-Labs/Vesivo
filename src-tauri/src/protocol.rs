@@ -612,6 +612,7 @@ fn validate_agent(method: &str, p: &Value) -> NativeResult<()> {
             }
             ensure(p["chatId"].as_str().is_some_and(chat_id) && p["takenOver"].is_boolean())?;
         }
+        "tasks.local" => ensure(vesivo_core::valid_local_task_change(p))?,
         "tasks.create" => {
             fields(
                 p,
@@ -1427,6 +1428,25 @@ mod tests {
             json!({"action":"close","chatId":"oc_x"})
         ));
         assert!(valid("tasks.handled", json!({"action":"clear"})));
+        let item =
+            json!({"taskId":"t1","choice":"edit","title":"整理周报","version":"a".repeat(64)});
+        assert!(valid(
+            "tasks.local",
+            json!({"action":"review","entries":[item]})
+        ));
+        assert!(valid(
+            "tasks.local",
+            json!({"action":"create","title":"整理周报","note":"","dueAtMs":null,"dueDay":null})
+        ));
+        for params in [
+            json!({"action":"review","entries":[item,item]}),
+            json!({"action":"create","title":"整理周报","note":"","dueAtMs":null,"dueDay":null,"chatId":"oc_x"}),
+            json!({"action":"reopen","taskId":"t1"}),
+            json!({"action":"undo","changeId":"c1","title":"注入正文"}),
+            json!({"action":"complete","taskId":"t1","version":"a".repeat(64),"pendingCalls":[]}),
+        ] {
+            assert!(!valid("tasks.local", params));
+        }
         assert!(valid(
             "tasks.handled",
             json!({"action":"undo","changeId":activity})

@@ -26,6 +26,9 @@ mod image_batches;
 mod inference;
 use image_batches::{ImageJob, ImageStep};
 mod learning_jobs;
+mod local_tasks;
+use local_tasks::legacy_candidate;
+pub use local_tasks::valid_local_task_change;
 mod scheduler;
 
 // The first revision of the continuously displayed, identical learning plan.
@@ -38,6 +41,8 @@ pub(crate) struct ManualPreview {
 #[derive(Default)]
 pub(crate) struct Agent {
     stopped: bool,
+    work_version: Cell<u64>,
+    local_change: Option<local_tasks::Change>,
     requested: bool,
     next: Option<i64>,
     // None means the owner/scheduler changed the queue. MAX means idle until

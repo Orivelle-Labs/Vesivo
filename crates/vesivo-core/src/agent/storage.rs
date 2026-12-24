@@ -429,6 +429,9 @@ impl Service {
             t
         };
         self.db.execute("INSERT INTO agent_tasks VALUES (?,?,?,?,?,?) ON CONFLICT(task_id) DO UPDATE SET status=excluded.status,task_json=excluded.task_json",params![s(&t["taskId"]),s(&t["accountKey"]),s(&t["chatId"]),s(&t["businessKey"]),s(&t["status"]),t.to_string()])?;
+        if is_work(t) {
+            self.bump_work_version();
+        }
         self.discard_stale_images(t);
         Ok(())
     }

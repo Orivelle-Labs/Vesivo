@@ -1,38 +1,104 @@
 <script setup lang="ts">
-import ChoiceMenu from '../components/ChoiceMenu.vue';
 import { computed, ref, watch } from 'vue';
 import type { AgentTask } from '../../shared/agent';
+import type { PersonalTaskFields } from '../../shared/ipc';
+import ChoiceMenu from './ChoiceMenu.vue';
 import Modal from './Modal.vue';
 import { useClientStore } from '../stores/client';
 import { localDateInput, withinTextLimit } from '../agent';
-const props = defineProps<{ open: boolean; initialInstruction?: string; task?: AgentTask | null }>();
-const emit = defineEmits<{ 'update:open': [value: boolean]; created: [taskId?: string] }>();
+import { localDay, timeName } from '../tasks';
+
+const props = defineProps<{ task?: AgentTask | null; stale:boolean; locked:boolean }>();
+const emit = defineEmits<{ close: []; pause: []; created: [taskId:string]; personal:[fields:PersonalTaskFields] }>();
 const client = useClientStore();
-const chatId = ref(''), title = ref(''), instruction = ref(''), completionCriteria = ref(''), due = ref('');
-const contextChanged = ref(false);
-const availableChats = computed(() => client.selectedChats.filter(chat => chat.selectable));
-const currentChatName = computed(() => client.snapshot?.chats.find(chat => chat.chatId === chatId.value)?.name || '关联会话');
-watch(() => props.open, open => {
-  if (!open) { instruction.value = ''; return; }
-  contextChanged.value = false;
-  chatId.value = props.task?.chatId ?? availableChats.value[0]?.chatId ?? '';
-  title.value = props.task?.title ?? props.initialInstruction?.trim().split('\n')[0]?.slice(0, 80) ?? '';
-  instruction.value = props.task?.instruction ?? props.initialInstruction ?? '';
-  completionCriteria.value = props.task?.completionCriteria ?? '';
-  due.value = props.task?.dueAtMs ? localDateInput(props.task.dueAtMs) : '';
+const task = props.task;
+const delegated = ref(!!task && !task.localOnly);
+const available = computed(() => client.selectedChats.filter(c=>c.selectable));
+const chatId = ref(task?.chatId ?? available.value[0]?.chatId ?? '');
+const title = ref(task?.title ?? ''), note = ref(task?.note ?? '');
+const day = ref(task?.dueAtMs ? localDay(task.dueAtMs) : task?.dueDay || '');
+const time = ref(task?.dueAtMs ? timeName(task.dueAtMs) : '');
+const instruction = ref(task?.instruction ?? ''), criteria = ref(task?.completionCriteria ?? '');
+const due = ref(task?.dueAtMs ? localDateInput(task.dueAtMs) : '');
+watch(day, v=>{ if (!v) time.value = ''; });
+const currentChat = computed(()=>client.snapshot?.chats.find(c=>c.chatId===chatId.value)?.name || '关联会话');
+const dueMs = computed(()=>delegated.value ? (due.value ? new Date(due.value).getTime() : null)
+  : day.value && time.value ? new Date(day.value+'T'+time.value).getTime() : null);
+const pauseAvailable = computed(()=>task?.localOnly && task.localVersion && task.status==='waiting_information'
+  && title.value===task.title && note.value===(task.note ?? '') && day.value===(task.dueAtMs ? localDay(task.dueAtMs) : task.dueDay || '')
+  && time.value===(task.dueAtMs ? timeName(task.dueAtMs) : ''));
+const issue = computed(()=>{
+  if (props.stale) return '任务已变化，请关闭后重新编辑。';
+  if (!withinTextLimit(title.value.trim(),240)) return '标题最多 240 字节，约 80 个汉字。';
+  if (delegated.value) {
+    if (!withinTextLimit(instruction.value.trim(),4000) || !withinTextLimit(criteria.value.trim(),4000)) return '要求和完成条件各限 4000 字节。';
+    if (dueMs.value!=null && (!Number.isFinite(dueMs.value) || dueMs.value<=client.now)) return '请选择未来的跟进时间，或留空。';
+  } else {
+    if (!withinTextLimit(note.value.trim(),4000)) return '备注最多 4000 字节，请精简。';
+    if (dueMs.value!=null && (!Number.isFinite(dueMs.value) || localDateInput(dueMs.value)!==day.value+'T'+time.value)) return '请核对本地日期和时间。';
+  }
+  return '';
 });
-watch(() => client.snapshot?.connection.accountAlias, () => { if (props.open) { contextChanged.value = true; chatId.value = ''; title.value = ''; instruction.value = ''; completionCriteria.value = ''; due.value = ''; } });
+const disabled = computed(()=>props.locked || !!issue.value || !title.value.trim()
+  || (delegated.value && (!criteria.value.trim() || !instruction.value.trim() || (!task && !available.value.some(c=>c.chatId===chatId.value)))));
 async function save() {
-  if (contextChanged.value || !chatId.value || !title.value.trim()) return;
-  if (!withinTextLimit(title.value.trim(), 240) || !withinTextLimit(instruction.value.trim(), 4000) || !withinTextLimit(completionCriteria.value.trim(), 4000)) { client.error = '标题、要求或完成条件过长，请精简。'; return; }
-  const dueAtMs = due.value ? new Date(due.value).getTime() : null;
-  if (dueAtMs !== null && (!Number.isFinite(dueAtMs) || dueAtMs <= Date.now())) { client.error = '请选择未来的跟进时间，或留空。'; return; }
-  const alias = client.snapshot?.connection.accountAlias;
-  const result = props.task
-    ? await client.call('tasks.update', { taskId: props.task.taskId, title: title.value.trim(), dueAtMs, completionCriteria: completionCriteria.value.trim() })
-    : await client.call('tasks.create', { chatId: chatId.value, title: title.value.trim(), instruction: instruction.value.trim(), dueAtMs, completionCriteria: completionCriteria.value.trim() });
-  if (alias !== client.snapshot?.connection.accountAlias) return;
-  if (result) { emit('update:open', false); emit('created', typeof result === 'object' && 'taskId' in result && typeof result.taskId === 'string' ? result.taskId : undefined); client.notify(props.task ? '任务已更新。' : '任务已保存。'); await client.refresh(); }
+  if (disabled.value) return;
+  const fields = {title:title.value.trim(),dueAtMs:dueMs.value};
+  if (!delegated.value) {
+    emit('personal', {...fields, dueDay:fields.dueAtMs==null && day.value ? day.value : null,note:note.value.trim()});
+    return;
+  }
+  const data = {...fields,completionCriteria:criteria.value.trim()};
+  const result = (task ? await client.call('tasks.update',{...data,taskId:task.taskId})
+    : await client.call('tasks.create',{...data,chatId:chatId.value,instruction:instruction.value.trim()})) as {taskChange?:{taskId:string;existing?:boolean}} | undefined;
+  if (result) {
+    client.notify(task ? '任务已更新。' : result.taskChange?.existing ? '已找到相同的委托。' : '已创建委托。');
+    emit('created',task?.taskId || result.taskChange?.taskId || '');
+  }
 }
 </script>
-<template><Modal :open="open" :title="task ? '修改任务' : '新任务'" description="任务保存在本机，按会话授权执行。" @update:open="$emit('update:open', $event)"><form @submit.prevent="save"><div v-if="contextChanged" class="vs-inline-notice">账号已切换，请关闭后重新编辑。</div><div class="vs-field"><label class="vs-label" for="task-chat">关联会话</label><ChoiceMenu v-if="!task" id="task-chat" v-model="chatId" :disabled="contextChanged" label="任务会话" placeholder="指定任务会话" search="搜索会话" icon="messages" :options="availableChats.map(c=>({label:c.name,value:c.chatId}))"/><p v-else class="vs-field-help">{{ currentChatName }}</p></div><div class="vs-field"><label class="vs-label" for="task-title">任务名称</label><input id="task-title" v-model="title" class="vs-input" maxlength="240" :disabled="contextChanged" required></div><div v-if="!task" class="vs-field"><label class="vs-label" for="task-instruction">具体要求</label><textarea id="task-instruction" v-model="instruction" class="vs-input" rows="4" maxlength="4000" :disabled="contextChanged" required placeholder="需要做什么？"></textarea></div><div class="vs-field"><label class="vs-label" for="task-completion">完成条件</label><textarea id="task-completion" v-model="completionCriteria" class="vs-input" rows="2" maxlength="4000" :disabled="contextChanged" required placeholder="怎样算完成？"></textarea></div><div class="vs-field"><label class="vs-label" for="task-due">下次跟进（选填）</label><input id="task-due" v-model="due" class="vs-input" type="datetime-local" :disabled="contextChanged"><p v-if="due" class="vs-field-help">到时只检查进展，不会自动完成任务。</p></div><div class="vs-form-actions"><button class="vs-button vs-primary" type="submit" :disabled="client.busy || contextChanged || !chatId || !title.trim() || !completionCriteria.trim() || (!task && !instruction.trim())">{{ task ? '保存修改' : '创建任务' }}</button><button class="vs-button" type="button" @click="$emit('update:open', false)">取消</button></div></form></Modal></template>
+<template>
+  <Modal :open="true" :title="task ? '编辑任务' : '新建任务'"
+    :description="delegated ? '青雀按关联会话的授权执行。' : task ? '修改标题和备注不会改动会话原文。' : '创建一条自己跟进的待办，保存在本机。'"
+    @update:open="v=>{if(!v) emit('close')}">
+    <form class="vt-form" @submit.prevent="save">
+      <div v-if="!task" class="vt-options" role="group" aria-label="由谁跟进">
+        <button type="button" :aria-pressed="!delegated" @click="delegated=false">我来跟进</button>
+        <button type="button" :aria-pressed="delegated" @click="delegated=true">交给青雀</button>
+      </div>
+      <div v-if="delegated" class="vs-field">
+        <label for="task-chat" class="vs-label">关联会话</label>
+        <ChoiceMenu v-if="!task" id="task-chat" v-model="chatId" label="任务会话" placeholder="指定任务会话" search="搜索会话" icon="messages" :options="available.map(c=>({label:c.name,value:c.chatId}))"/>
+        <p v-else>{{ currentChat }}</p>
+        <p v-if="!task && !available.length">请先选择可用的飞书会话。</p>
+      </div>
+      <label class="vs-field">任务标题
+        <input id="task-title" v-model="title" class="vs-input" required maxlength="240" placeholder="写下要办的事" autocomplete="off">
+      </label>
+      <template v-if="!delegated">
+        <div class="vt-date">
+          <label class="vs-field">截止日期<input v-model="day" class="vs-input" type="date" min="1970-01-02" max="9999-12-31"></label>
+          <label v-if="day" class="vs-field">时间（选填）<input v-model="time" class="vs-input" type="time"></label>
+        </div>
+        <div class="vt-quick">
+          <button type="button" @click="day=localDay(client.now)">今天</button>
+          <button type="button" @click="day=localDay(client.now,1)">明天</button>
+          <button type="button" @click="day=''">未设日期</button>
+        </div>
+        <label class="vs-field">备注<textarea v-model="note" class="vs-input" maxlength="4000" rows="3" placeholder="补充说明（可选）"></textarea></label>
+      </template>
+      <template v-else>
+        <label v-if="!task" class="vs-field">具体要求<textarea id="task-instruction" v-model="instruction" class="vs-input" maxlength="4000" rows="3" required placeholder="需要做什么？"></textarea></label>
+        <label class="vs-field">完成条件<textarea id="task-completion" v-model="criteria" class="vs-input" maxlength="4000" rows="2" required placeholder="怎样算完成？"></textarea></label>
+        <label class="vs-field">下次跟进（选填）<input id="task-due" v-model="due" class="vs-input" type="datetime-local"></label>
+        <p v-if="due">到时只检查进展，不会自动完成任务。</p>
+      </template>
+      <p v-if="issue || client.error" role="alert" class="vs-inline-notice">{{ issue || client.error }}</p>
+      <div class="vs-form-actions">
+        <button v-if="pauseAvailable" class="vs-button vs-ghost vt-pause" type="button" :disabled="locked || stale" @click="emit('pause')">暂停跟进</button>
+        <button class="vs-button" type="button" @click="emit('close')">取消</button>
+        <button class="vs-button vs-primary" type="submit" :disabled="disabled">{{ task ? '保存' : delegated ? '创建委托' : '新建任务' }}</button>
+      </div>
+    </form>
+  </Modal>
+</template>

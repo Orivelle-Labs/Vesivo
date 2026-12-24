@@ -26,6 +26,15 @@ export interface SummaryRow {messageId:string;senderName:string;createTimeMs:num
 export interface SummaryPreview {chatId:string;grantId:string;scope:string;modelFingerprint:string;messages:SummaryRow[];total:number;maxBytes:number}
 export interface SummarySelection {id:string;chatId:string;grantId:string;scope:string;category:'experience'|'knowledge';samples:{id:string;hash:string}[]}
 export interface WikiDocumentResolution {documentId:string;sourceUrl:string;sourceType:'wiki';nodeToken:string;title:string}
+export type TaskReference = { taskId:string; version:string };
+export type PersonalTaskFields = { title:string; note:string; dueAtMs:number|null; dueDay:string|null };
+export type ReviewDecision = TaskReference & ({choice:'remove'|'keep'} | {choice:'edit'; title:string});
+export type LocalTaskChange =
+  | ({action:'create'} & PersonalTaskFields)
+  | ({action:'edit'} & TaskReference & PersonalTaskFields)
+  | ({action:'complete'|'remove'|'reopen'|'pause'|'resume'} & TaskReference)
+  | {action:'review'; entries:ReviewDecision[]}
+  | {action:'undo'; changeId:string};
 export interface MethodMap {
   'update.check': Record<string,never>;
   'update.download': {version:string; confirm:true};
@@ -83,6 +92,7 @@ export interface MethodMap {
   'agent.policy.inherit': {chatId:string};
   'agent.policy.revoke': {policyId:string};
   'agent.takeover': {chatId:string;takenOver:true;draft?:never} | {chatId:string;takenOver:false;draft?:{taskId:string;version:number}};
+  'tasks.local': LocalTaskChange;
   'tasks.create': {chatId:string;title:string;instruction:string;dueAtMs:number|null;completionCriteria:string};
   'tasks.update': {taskId:string;title:string;dueAtMs:number|null;completionCriteria:string};
   'tasks.control': {taskId:string;action:'pause'|'resume'|'cancel'|'complete'};

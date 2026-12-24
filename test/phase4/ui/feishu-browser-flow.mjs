@@ -669,8 +669,9 @@ try {
   assert.notEqual(inactive[0],'rgba(0, 0, 0, 0)');
   await nav('任务');await page.getByText('暂无任务',{exact:true}).waitFor();
   assert.deepEqual(await taskBadge(),inactive);
-  assert.equal(await page.locator('.vs-empty-tasks>.vs-panel').count(),2);
-  for(const panel of await page.locator('.vs-empty-tasks>.vs-panel').all())assert.ok((await panel.boundingBox()).height>=270);
+  const emptyPanes=page.locator('.vt .board > :is(.left:has(.blank), .blank)');
+  assert.equal(await emptyPanes.count(),2);
+  for(const panel of await emptyPanes.all())assert.ok((await panel.boundingBox()).height>=270);
   await page.screenshot({path:join(work,'empty-tasks.png')});
   await nav('概览');await click('继续活动');
   const control = name => page.locator('.vo').getByRole('switch',{name,exact:true});

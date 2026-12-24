@@ -188,6 +188,7 @@ impl Service {
         )
     }
     pub fn tick(&mut self) -> Result<()> {
+        self.expire_local_change();
         if self.sleeping || self.maintenance || self.cancelled() || !self.startup_handled {
             return Ok(());
         }

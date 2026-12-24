@@ -32,7 +32,11 @@ fn overview(work: &[&V], memories: &[V], now: i64) -> V {
     let mut open = work
         .iter()
         .copied()
-        .filter(|t| !yes(&t["bodyDeleted"]) && !one_of(&t["status"], &["completed", "cancelled"]))
+        .filter(|t| {
+            !legacy_candidate(t)
+                && (!yes(&t["bodyDeleted"]) || t["status"] == "unknown")
+                && !one_of(&t["status"], &["completed", "cancelled"])
+        })
         .collect::<Vec<_>>();
     open.sort_by_key(|t| (due_time(t), std::cmp::Reverse(n(&t["updatedAtMs"]))));
     let day =
@@ -263,6 +267,9 @@ impl Service {
         let mut snapshot = json!({"focus":self.focus_view(&policies)?,"replySettings":selected(&rule,&["scope","delivery"]),"learning":learning,"overview":overview,
             "workCount":work.len(),"defaultPolicy":self.default_policy(&account)?,"enabled":enabled,"status":status,"modelFingerprint":self.model["fingerprint"],
             "policies":policies,"tasks":tasks,"memories":memories,"approvals":approvals});
+        if !work.is_empty() {
+            snapshot["workVersion"] = json!(self.agent.work_version.get());
+        }
         let extraction = self.task_extraction(&account)?;
         if !extraction.is_null() {
             snapshot["taskExtraction"] = extraction;
@@ -762,6 +769,7 @@ impl Service {
         fail("permission", "本轮执行已达安全上限，请核对进度。")
     }
     pub(crate) fn agent_delete_bodies(&mut self) -> Result<()> {
+        self.agent.local_change = None;
         self.agent_stop();
         self.agent_tx(|| {
             self.focus_clear(true)?;
@@ -780,6 +788,7 @@ impl Service {
                         "question",
                         "suggestions",
                         "lastProgress",
+                        "note",
                         "extractionGeneration",
                         "extractionThread",
                         "topic",
@@ -842,6 +851,7 @@ impl Service {
         self.changed()
     }
     pub(crate) fn agent_clear(&mut self, erase: bool) -> Result<()> {
+        self.agent.local_change = None;
         self.agent_stop();
         self.agent_tx(|| {
             self.focus_clear(erase)?;

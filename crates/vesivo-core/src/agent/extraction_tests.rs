@@ -121,6 +121,19 @@ fn model_receives_conversation_and_owner_reply_without_reply_powers() {
     assert_eq!(t["localOnly"], true);
     assert_eq!(t["source"]["messageIds"], json!(["om_carry"]));
     assert_eq!(t["contextMessageIds"], json!(["om_box"]));
+    assert!(t["legacyCandidate"].is_null());
+    let detail = call(&mut v, "tasks.get", json!({"taskId":t["taskId"]}));
+    let sources = items(&detail["sourceMessages"]);
+    assert_eq!(sources.len(), 2);
+    assert_eq!(sources[0]["text"], "明天能把打印好的合同带来吗？");
+    assert_eq!(sources[1]["text"], "我给你带过去");
+    assert_eq!(sources[0]["source"], "peer");
+    assert_eq!(sources[1]["source"], "self_unattributed");
+    assert!(
+        sources
+            .iter()
+            .all(|m| m.get("sender").is_none() && m.get("imageKeys").is_none())
+    );
     assert!(t["dueDay"].is_string());
     assert!(t["dueAtMs"].is_null());
     assert_eq!(v.agent_snapshot().unwrap()["workCount"], 1);

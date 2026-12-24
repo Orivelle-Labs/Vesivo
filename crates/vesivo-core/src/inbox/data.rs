@@ -204,8 +204,18 @@ impl Service {
         if self.active_key()?.is_empty() {
             return Ok(json!({"messages":[],"total":0}));
         }
+        self.message_views(chat, None, offset, limit)
+    }
+    // Use the same redaction and display-name rules for references on a task.
+    pub(crate) fn message_views(
+        &self,
+        chat: &str,
+        ids: Option<&V>,
+        offset: usize,
+        limit: usize,
+    ) -> Result<V> {
         let store = self.current_store()?;
-        let mut all = store.messages(chat, None)?;
+        let mut all = store.messages(chat, ids)?;
         let group = self
             .chats()?
             .iter()
