@@ -14,6 +14,7 @@ import './surfaces.css';
 import './tasks.css';
 import './memory.css';
 import './settings.css';
+import './diagnostics.css';
 import './motion.css';
 
 const router = createRouter({

@@ -1,6 +1,7 @@
 mod agent_model;
 mod auth_navigation;
 mod data_directory;
+mod diagnostic_export;
 mod model_login;
 mod responses;
 // The old CLI implementation is kept solely for offline regression fixtures.
@@ -452,6 +453,22 @@ async fn vesivo_call(
         };
     }
     let method = request.method.clone();
+    let destination = if method == "diagnostics.export" {
+        match diagnostic_export::destination(
+            &app,
+            request.params["id"].as_str().unwrap_or_default(),
+        )
+        .await
+        {
+            Ok(Some(path)) => Some(path),
+            Ok(None) => {
+                return json!({"requestId":id,"ok":true,"revision":revision,"data":{"saved":false}});
+            }
+            Err(e) => return error_reply(&id, revision, e),
+        }
+    } else {
+        None
+    };
     let destructive = ["data.eraseAll", "data.clearConfiguration"].contains(&method.as_str());
     let _connection_guard = if method.starts_with("connection.") {
         Some(s.gate.lock().await)
@@ -489,6 +506,27 @@ async fn vesivo_call(
         }
     };
     if reply["ok"] == true {
+        if let Some(path) = destination {
+            let summary = reply["data"]["summary"]
+                .as_str()
+                .unwrap_or_default()
+                .to_owned();
+            let result = tauri::async_runtime::spawn_blocking(move || {
+                diagnostic_export::save(&path, &summary)
+            })
+            .await;
+            return match result {
+                Ok(Ok(())) => {
+                    json!({"requestId":id,"ok":true,"revision":reply["revision"],"data":{"saved":true}})
+                }
+                Ok(Err(e)) => error_reply(&id, revision, e),
+                Err(_) => error_reply(
+                    &id,
+                    revision,
+                    NativeError::new("storage", "未能确认摘要已保存。"),
+                ),
+            };
+        }
         if method == "data.deleteBodies" {
             let model = s.model.clone();
             if let Err(e) = tauri::async_runtime::spawn_blocking(move || model.clear_contexts())

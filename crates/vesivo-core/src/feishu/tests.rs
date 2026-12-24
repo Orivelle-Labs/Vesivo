@@ -229,7 +229,11 @@ fn fixture() -> (Temp, Arc<Mock>, Service) {
     (Temp(root), host, service)
 }
 fn call(me: &mut Service, method: &str, p: V) -> V {
-    let r=me.handle(&json!({"requestId":me.id(),"expectedRevision":me.revision().unwrap(),"method":method,"params":p}),method=="runtime.startup");
+    let mut request = json!({"requestId":me.id(),"method":method,"params":p});
+    if !method.starts_with("diagnostics.") {
+        request["expectedRevision"] = json!(me.revision().unwrap());
+    }
+    let r = me.handle(&request, method == "runtime.startup");
     assert_eq!(r["ok"], true, "{method} {:?}", r["error"]);
     r["data"].clone()
 }
@@ -628,6 +632,151 @@ fn dpop_issuance_failure_on_first_connection_does_not_replay_or_register_again()
     assert!(me.verified_connection());
 }
 #[test]
+fn diagnostic_authorization_tracks_the_exact_failed_session_and_never_the_cli_payload() {
+    let (dir, h, mut me) = fixture();
+    prepare(&mut me);
+    me.connection_tick().unwrap();
+    let auth = call(&mut me, "connection.openBrowser", json!({}));
+    assert!(auth["effect"]["openOfficialUrl"].is_string());
+    h.respond("completeLogin",Ok(json!({"ok":false,"kind":"auth","subtype":"dpop_required","reason":"bearer_issued","message":SECRET,"hint":"raw-command","requestId":"not-a-platform-id","token":"forbidden"})));
+    call(&mut me, "connection.complete", json!({}));
+    me.connection_tick().unwrap();
+    let id = me.connection_view(false)["diagnosticId"].clone();
+    assert!(uuid(&id));
+    let session = me.connection["sessionId"].clone();
+    let view = call(&mut me, "diagnostics.list", json!({}));
+    assert_eq!(items(&view["records"]).len(), 1);
+    let first = &view["records"][0];
+    assert_eq!(first["id"], id);
+    assert_eq!(first["code"], "dpop_required");
+    assert_eq!(first["warn"], true);
+    let full = s(&first["summary"]);
+    for label in [
+        "已请求打开授权页",
+        "仅返回 Bearer",
+        "读取本机登录  未执行",
+        "核对本人身份  未执行",
+        "bearer_issued",
+        "本次未提供",
+        "1.0.100",
+    ] {
+        assert!(full.contains(label), "{label} missing in {full}");
+    }
+    let raw: String = me
+        .db
+        .query_row(
+            "SELECT group_concat(value) FROM settings WHERE key GLOB 'diagnostics.*'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    for v in [
+        SECRET,
+        "raw-command",
+        APP,
+        OWNER,
+        "user_code",
+        "synthetic-only",
+        "not-a-platform-id",
+        "forbidden",
+        s(&session),
+    ] {
+        assert!(!raw.contains(v));
+        assert!(!view.to_string().contains(v));
+    }
+    assert_eq!(h.count("authStatus"), 0);
+    drop(me);
+    let mut me = Service::open(&dir.0, h.clone()).unwrap();
+    assert_eq!(me.connection_view(false)["diagnosticId"], id);
+    h.now.fetch_add(1000, SeqCst);
+    call(&mut me, "connection.start", json!({"mode":"reauthorize"}));
+    assert!(me.connection_view(false)["diagnosticId"].is_null());
+    me.connection_tick().unwrap();
+    h.respond(
+        "completeLogin",
+        Ok(json!({"ok":false,"kind":"auth","subtype":"dpop_required","message":SECRET})),
+    );
+    call(&mut me, "connection.complete", json!({}));
+    me.connection_tick().unwrap();
+    let latest = call(&mut me, "diagnostics.list", json!({}));
+    let second = &latest["records"][0];
+    assert_ne!(second["id"], id);
+    assert_eq!(second["id"], me.connection_view(false)["diagnosticId"]);
+    assert!(!second.to_string().contains("Bearer"));
+    let exported = call(
+        &mut me,
+        "diagnostics.export",
+        json!({"id":id,"confirm":true}),
+    );
+    assert_eq!(exported, json!({"summary":full}));
+    assert!(!exported.to_string().contains(s(&second["number"])));
+    let cleared = call(
+        &mut me,
+        "diagnostics.clear",
+        json!({"version":latest["version"],"confirm":true}),
+    );
+    assert_eq!(cleared["records"], json!([]));
+    assert!(me.connection_view(false)["diagnosticId"].is_null());
+    assert!(
+        me.diagnostics_handle("diagnostics.export", &json!({"id":id,"confirm":true}))
+            .is_err()
+    );
+    assert_eq!(h.count("completeLogin"), 2);
+}
+
+#[test]
+fn diagnostic_login_success_is_visible_only_to_the_verified_account() {
+    let (_dir, _h, mut me) = fixture();
+    login(&mut me);
+    let own = call(&mut me, "diagnostics.list", json!({}));
+    let record = &own["records"][0];
+    assert_eq!(record["warn"], false);
+    assert!(s(&record["summary"]).contains("已验证 DPoP"));
+    assert!(s(&record["summary"]).contains("已核对"));
+    let key = me.active_key().unwrap();
+    me.set("activeKey", &json!("someone-else")).unwrap();
+    assert_eq!(
+        me.diagnostics_handle("diagnostics.list", &json!({}))
+            .unwrap()["records"],
+        json!([])
+    );
+    assert!(
+        me.diagnostics_handle(
+            "diagnostics.export",
+            &json!({"id":record["id"],"confirm":true})
+        )
+        .is_err()
+    );
+    assert!(
+        me.diagnostics_handle(
+            "diagnostics.clear",
+            &json!({"version":own["version"],"confirm":true})
+        )
+        .is_err()
+    );
+    me.set("activeKey", &json!(key)).unwrap();
+    call(&mut me, "connection.disconnect", json!({}));
+    me.diagnostic_end(
+        crate::diagnostics::Trace::new(Operation::ManageMemory, Stage::Save, me.now()),
+        Code::Ok,
+    );
+    assert_eq!(
+        call(&mut me, "diagnostics.list", json!({}))["records"],
+        json!([])
+    );
+    call(
+        &mut me,
+        "data.eraseAll",
+        json!({"confirm":"ERASE_ALL_LOCAL_DATA"}),
+    );
+    assert!(
+        !me.db
+            .exists("SELECT 1 FROM settings WHERE key GLOB 'diagnostics.*'", [])
+            .unwrap()
+    );
+}
+
+#[test]
 fn dpop_bearer_issued_after_consent_does_not_trigger_a_local_login_check() {
     let (_dir, h, mut me) = fixture();
     prepare(&mut me);
@@ -685,6 +834,11 @@ fn dpop_fresh_login_rechecks_only_local_status_once_and_pins_the_returned_identi
             );
             if kind == "still_bearer" {
                 assert_eq!(me.connection_view(false)["dpopFailure"], "readback");
+                let history = call(&mut me, "diagnostics.list", json!({}));
+                let entry = &history["records"][0];
+                assert_eq!(entry["code"], "dpop_readback");
+                assert!(s(&entry["summary"]).contains("再次读取本机登录"));
+                assert!(!entry.to_string().contains("bearer_issued"));
             }
         }
     }

@@ -142,6 +142,9 @@ fn validate(r: &V, internal: bool) -> Result<()> {
     {
         return fail("validation", "操作包含不支持的字段。");
     }
+    if m.starts_with("diagnostics.") && r.get("expectedRevision").is_some() {
+        return Err(safe_error("validation"));
+    }
     if m == "connection.archivePreparation"
         && (!yes(&p["confirm"])
             || s(&p["attemptId"]).len() != 36
@@ -167,7 +170,13 @@ fn validate(r: &V, internal: bool) -> Result<()> {
     Ok(())
 }
 fn needs_receipt(m: &str) -> bool {
-    m == "native.bump" || !read_only(m) && !internal_method(m)
+    // Diagnostic preferences and clearing have a separate local version.
+    // No diagnostic command can claim an operation receipt or change the
+    // business revision, including while an authorization is in progress.
+    m == "native.bump"
+        || !read_only(m)
+            && !internal_method(m)
+            && !matches!(m, "diagnostics.configure" | "diagnostics.clear")
 }
 fn validate_model(v: &V) -> bool {
     v.is_null()
@@ -219,6 +228,7 @@ impl Service {
             "invalid"
         };
         let mut claimed = false;
+        let mut memory_trace = None;
         // Only these two checks run before registration and may authorize the
         // client to re-evaluate the original click. A domain conflict, a claimed
         // receipt or an uncertain result must never carry this signal.
@@ -245,6 +255,7 @@ impl Service {
                 }
             }
             if needs_receipt(m) {
+                memory_trace = diagnostics::Trace::memory(m, s(&p["action"]), self.now());
                 let hash = digest(&json!({"method":m,"params":p}));
                 let old = self
                     .db
@@ -322,6 +333,11 @@ impl Service {
             }
             Ok((data, false))
         })();
+        if (claimed || rejected_before_claim.is_some())
+            && let Some(trace) = memory_trace
+        {
+            self.memory_diagnostic(trace, id, rejected_before_claim, result.as_ref().err());
+        }
         let rev = self.revision().unwrap_or(0);
         match result {
             Ok((data, dup)) => {
@@ -346,6 +362,7 @@ impl Service {
     fn dispatch(&mut self, m: &str, p: &V) -> Result<V> {
         match m {
             "snapshot" => return self.snapshot(),
+            _ if m.starts_with("diagnostics.") => return self.diagnostics_handle(m, p),
             "runtime.startup" | "documents.resolveWiki" => return self.connection_handle(m, p),
             "runtime.pause" => {
                 let pause = p["paused"]

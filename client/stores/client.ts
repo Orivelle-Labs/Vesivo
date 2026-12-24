@@ -76,6 +76,9 @@ export const useClientStore = defineStore('client', () => {
     if (errorTimer !== undefined) error.value = null;
   }
   const connectionOpen = ref(false);
+  const diagnostics = ref<{id?:string} | null>(null);
+  watch([() => snapshot.value?.connection.accountAlias, () => snapshot.value?.connection.sessionId,
+    () => snapshot.value?.connection.identityState], () => { diagnostics.value = null; }, {flush:'sync'});
   const conversationPanel = ref<ConversationPanel | null>(null);
   const conversationTarget = ref<'待处理' | '未读' | null>(null);
   const now = ref(Date.now());
@@ -239,6 +242,7 @@ export const useClientStore = defineStore('client', () => {
     onDeleteError?: (message: string) => void;
     backgroundDiscovery?: boolean;
     retried?: boolean;
+    memoryRetryOf?: string;
   } = {}): Promise<unknown | undefined> {
     if (!nativeAvailable.value) {
       error.value = '请在 Vesivo 客户端中操作。';
@@ -249,7 +253,8 @@ export const useClientStore = defineStore('client', () => {
     const discovery = method === 'chats.discover' && options.backgroundDiscovery;
     const startsConnection = method === 'connection.start' || method === 'connection.authorizeTools';
     if (startsConnection || method === 'connection.cancel' || method === 'connection.disconnect') guidedSession.value = null;
-    const requestId = crypto.randomUUID();
+    const requestId = options.memoryRetryOf && method.startsWith('memory.')
+      ? options.memoryRetryOf + '.retry' : crypto.randomUUID();
     const page = feedbackPage;
     const reportError = (message: string, kind?: ErrorKind) => {
       if (discovery) return;
@@ -334,7 +339,7 @@ export const useClientStore = defineStore('client', () => {
                 && intent===JSON.stringify(params)) {
               if (recovery==='complete') return latest;
               if (recovery==='retry' && !options.retried) {
-                return await call(method,params,{...options,retried:true});
+                return await call(method,params,{...options,retried:true, memoryRetryOf:method.startsWith('memory.') ? requestId : undefined});
               }
               if (recovery && typeof recovery==='object') {
                 reportError(recovery.message,'conflict');
@@ -564,7 +569,7 @@ export const useClientStore = defineStore('client', () => {
   }
   function isPending(method: ProductMethod) { return pending.value.includes(method); }
 
-  return { snapshot, transitionRequired, transitionAction, queue, replyEdits, decisionNotes, replies, inReplyScope, globalRead, collecting, conversationPanel, nativeAvailable, initialized, pending, busy, error, notice, clearPageFeedback, connectionOpen, openFeishuWindow, now,
+  return { snapshot, transitionRequired, transitionAction, queue, replyEdits, decisionNotes, replies, inReplyScope, globalRead, collecting, conversationPanel, nativeAvailable, initialized, pending, busy, error, notice, clearPageFeedback, connectionOpen, diagnostics, openFeishuWindow, now,
     canSyncChats, syncChats, syncingChats, chatSyncError, conversationTarget,
     selectedChats, newChats, unread, recentChats, hasOlderChats, pendingApprovals, externalProfileReady, ownedFeishuProfile, feishuReady, modelReady, canRunAgent, canResumeTask, modelLabel, connectionPrompt, connectionLabel, runtimeLabel, agentState, collectionState, apiCatalog, rememberApiCatalog, call, saveLearning, refresh, initialize, dispose, notify, isPending };
 });

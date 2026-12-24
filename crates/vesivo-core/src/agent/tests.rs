@@ -32,7 +32,10 @@ fn incoming(chat: &str, id: &str, body: &str) -> V {
     json!({"messageId":id,"chatId":chat,"msgType":"text","text":body,"sender":{"type":"user","id":PEER}})
 }
 fn request(service: &mut Service, m: &str, p: V) -> V {
-    let r = json!({"requestId":service.id(),"method":m,"params":p,"expectedRevision":service.revision().unwrap()});
+    let mut r = json!({"requestId":service.id(),"method":m,"params":p});
+    if !m.starts_with("diagnostics.") {
+        r["expectedRevision"] = json!(service.revision().unwrap());
+    }
     service.handle(&r, m.starts_with("native.") || m.starts_with("runtime."))
 }
 fn call(service: &mut Service, m: &str, p: V) -> V {

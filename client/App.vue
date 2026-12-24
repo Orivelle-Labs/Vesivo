@@ -6,6 +6,7 @@ import ConversationAvatar from './components/ConversationAvatar.vue';
 import ConversationManager from './pages/ConversationManager.vue';
 import AgentDialog from './components/AgentDialog.vue';
 import ConnectionDialog from './components/ConnectionDialog.vue';
+import DiagnosticsDialog from './components/DiagnosticsDialog.vue';
 import { useUpdates } from './stores/updates';
 import { useClientStore } from './stores/client';
 import { useMenubar } from './menubar';
@@ -100,7 +101,8 @@ onBeforeUnmount(() => { systemTheme.removeEventListener('change', applyAppearanc
       </div>
       <ConversationManager v-if="client.conversationPanel?.kind === 'directory'" />
       <AgentDialog v-else-if="client.conversationPanel" :key="client.conversationPanel.kind" />
-      <ConnectionDialog />
+      <DiagnosticsDialog v-if="client.diagnostics" :target="client.diagnostics.id" @close="client.diagnostics=null" />
+      <ConnectionDialog v-else />
     </div>
   </div>
 </template>

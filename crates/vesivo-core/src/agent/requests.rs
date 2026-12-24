@@ -79,6 +79,11 @@ impl Service {
                         json!({"key":format!("learning:manual:{}",self.id()),"accountKey":account}),
                     );
                 }
+                self.learning_begin(if p.get("selection").is_some() {
+                    Operation::Conversation
+                } else {
+                    Operation::Learn
+                });
                 self.agent.manual_batches = plan.into();
             }
             "agent.learning" => {
@@ -97,6 +102,7 @@ impl Service {
                     }
                     Ok(())
                 })?;
+                self.learning_end(Code::Cancelled);
                 self.agent.manual_batches.clear();
             }
             "memory.manage" => {

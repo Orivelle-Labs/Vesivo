@@ -199,6 +199,9 @@ impl Service {
             }
         }
         c["refresh"] = r;
+        if let Some(id) = self.current_diagnostic_id() {
+            c["diagnosticId"] = json!(id);
+        }
         if let Some(stage) = self.dpop_failure() {
             c["dpopFailure"] = json!(stage);
         }
@@ -234,6 +237,7 @@ impl Service {
             && official_url(s(&self.ephemeral["url"])).is_some()
     }
     pub(crate) fn interrupt_connection(&mut self) {
+        self.auth_end(Code::Cancelled, None);
         self.feishu.job = None;
         self.ephemeral = V::Null;
         let c = &mut self.connection;
@@ -301,6 +305,7 @@ impl Service {
             return self.changed();
         }
         self.connection["sessionId"] = json!(self.id());
+        self.auth_begin(Operation::Restore);
         self.connection["identityState"] = json!("restoring");
         self.connection["reason"] = V::Null;
         self.changed()?;
@@ -354,8 +359,15 @@ impl Service {
             self.connection["authorizationApp"] = json!(app);
         }
         self.start_session()?;
+        self.auth_begin(if mode == "restore" {
+            Operation::Restore
+        } else {
+            Operation::Authorize
+        });
         if mode == "restore" && (saved || recovery && config) {
-            return self.inspect_preparation(true, None);
+            self.inspect_preparation(true, None)?;
+            self.auth_end(Code::Prepared, None);
+            return Ok(());
         }
         if mode == "restore" && (self.connection["attemptId"].is_null() || config) {
             // A user-initiated restore returns the verified identity in its
@@ -413,10 +425,20 @@ impl Service {
                 self.connection["reason"] = V::Null;
                 self.changed()?;
             }
-            "connection.start" => self.start_connection(s(&p["mode"]))?,
+            "connection.start" => {
+                if let Err(e) = self.start_connection(s(&p["mode"])) {
+                    if !self.connection_busy() {
+                        self.auth_end(Code::error(&e.kind), None);
+                    }
+                    return Err(e);
+                }
+            }
             "connection.openBrowser" => {
                 if !self.can_open() {
                     return fail("auth", "当前浏览器确认已过期，请先恢复已有结果。");
+                }
+                if self.connection["configState"] == "ready" {
+                    self.auth_step(Stage::Browser);
                 }
                 let snapshot = self.snapshot()?;
                 self.host.emit(json!({"event":"state","snapshot":snapshot}));
@@ -434,6 +456,7 @@ impl Service {
                     return fail("conflict", "当前连接确认仍在进行。");
                 }
                 self.start_session()?;
+                self.auth_begin(Operation::Extend);
                 self.schedule_connection(self.now(), Action::Begin { scopes: scopes? });
             }
             "connection.complete" => {
@@ -448,6 +471,8 @@ impl Service {
                 if s(&self.ephemeral["deviceCode"]).is_empty()
                     || n(&self.ephemeral["expiresAtMs"]) <= self.now()
                 {
+                    self.auth_step(Stage::Wait);
+                    self.auth_end(Code::Expired, None);
                     self.connection["oauthState"] = json!("expired");
                     self.ephemeral = V::Null;
                     self.changed()?;
@@ -489,6 +514,7 @@ impl Service {
             }
             "connection.disconnect" => {
                 self.stop();
+                self.forget_diagnostic_context();
                 self.revoke_all(None)?;
                 self.agent_clear(false)?;
                 self.paused = true;
@@ -536,6 +562,7 @@ impl Service {
                 return self.changed();
             }
             if self.saved_auth() && self.connection["configState"] == "recovery_required" {
+                self.auth_end(Code::error(&e.kind), None);
                 return Ok(());
             }
             self.login_failure(&denied(&e.kind))?;
@@ -546,6 +573,7 @@ impl Service {
         self.ephemeral = V::Null;
         self.feishu.job = None;
         let (state, mut reason) = problem(r);
+        self.auth_problem(r);
         let c = &mut self.connection;
         remove(c, "canRecheckDpop");
         remove(c, "dpopFailure");
@@ -588,12 +616,14 @@ impl Service {
         self.changed()
     }
     fn restore_identity(&mut self, startup: bool) -> Result<()> {
+        self.auth_step(Stage::Config);
         if self.require_dpop(startup)? {
             self.bind_identity(startup, None)?;
         }
         Ok(())
     }
     pub(super) fn begin_authorization(&mut self, scopes: Vec<String>) -> Result<()> {
+        self.auth_step(Stage::Config);
         let saved = self.saved_auth();
         if saved {
             self.inspect_preparation(false, None)?
@@ -638,6 +668,7 @@ impl Service {
             self.inspect_preparation(false, None)?
         }
         self.running_connection()?;
+        self.auth_step(Stage::Wait);
         let poll = self.host.wait_login(s(&self.ephemeral["deviceCode"]))?;
         self.await_authorization(saved, poll)
     }
@@ -649,6 +680,9 @@ impl Service {
         };
         self.running_connection()?;
         if r["ok"] != true {
+            if r["kind"] == "auth" && s(&r["subtype"]).starts_with("dpop_") {
+                self.auth_step(Stage::Exchange);
+            }
             if r["kind"] == "auth" && r["subtype"] == "dpop_required" {
                 return self.login_failure(
                     &json!({"kind":"auth","subtype":"dpop_issuance","reason":r["reason"]}),
@@ -662,6 +696,7 @@ impl Service {
         self.apply_login(&r)
     }
     fn apply_login(&mut self, r: &V) -> Result<()> {
+        self.auth_step(Stage::Exchange);
         if r["type"] != "complete"
             || !valid_id(&r["userOpenId"], "ou_")
             || !r["missing"].is_array()
@@ -688,6 +723,7 @@ impl Service {
         let r = self.identify_login(expected)?;
         self.running_connection()?;
         if r["reason"] == "login_identity_mismatch" {
+            self.auth_end(Code::IdentityMismatch, None);
             self.stop();
             self.connection["identityState"] = json!("mismatch");
             self.connection["reason"] = json!("网页确认与当前本人身份不一致，请重新核对。");
@@ -711,6 +747,7 @@ impl Service {
         let b = binding(data, &self.config_instance);
         let key = binding_key(&b)?;
         if expected.is_some_and(|v| v != b["userOpenId"]) {
+            self.auth_end(Code::IdentityMismatch, None);
             self.stop();
             self.connection["identityState"] = json!("mismatch");
             self.connection["reason"] = json!("网页确认与当前本人身份不一致，请重新核对。");
@@ -739,6 +776,9 @@ impl Service {
             });
             c["reason"] = V::Null;
         }
+        // The login check has completed. Keep its record with the identified
+        // owner. It is not visible in the anonymous history before confirmation.
+        self.auth_end(Code::Ok, Some(&key));
         if !old.is_empty() && old != key {
             self.stop();
             self.revoke_all(None)?;
@@ -836,6 +876,7 @@ impl Service {
                     .create(root.join(dir))?;
             }
         }
+        self.forget_diagnostic_context();
         self.profile_instance = self.id();
         self.set("externalProfileInstance", &json!(self.profile_instance))?;
         if erase {

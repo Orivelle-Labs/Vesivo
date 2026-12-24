@@ -103,8 +103,19 @@ fn every_method_on_empty_storage_matches_js_admission_and_revision() {
     );
     assert_eq!(
         fields["fields"].as_object().unwrap().len(),
-        results.len() + 3
+        results.len() + 7
     );
+    for (m, parameters) in [
+        ("diagnostics.list", json!([])),
+        (
+            "diagnostics.configure",
+            json!(["version", "enabled", "days"]),
+        ),
+        ("diagnostics.clear", json!(["version", "confirm"])),
+        ("diagnostics.export", json!(["id", "confirm"])),
+    ] {
+        assert_eq!(fields["fields"][m], parameters);
+    }
     let mut failures = vec![];
     for (method, expected) in results {
         assert!(fields["fields"][method].is_array());

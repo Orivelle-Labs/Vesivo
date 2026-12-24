@@ -33,6 +33,7 @@ impl Service {
         if let Some(selected) = job["learning"].get("selection") {
             let data = self.conversation_payload(selected)?;
             let messages = json!([{"role":"system","content":SUMMARY_PROMPT},{"role":"user","content":data.to_string()}]);
+            self.learning_step(Stage::Model);
             let reply = self.infer(&job, p, &messages, Some("memory_search"))?;
             let current = self.agent_task(s(&job["taskId"]))?;
             self.agent_base(&current, Some(p), false)?;
@@ -40,7 +41,9 @@ impl Service {
                 self.conversation_payload(selected)? == data,
                 "原文已变化，请重新选择。",
             )?;
+            self.learning_step(Stage::Validate);
             self.conversation_finish(&current, &reply)?;
+            self.learning_step(Stage::Commit);
             return self.progress();
         }
         let examples = self.learning_examples(&job, p)?;
@@ -57,6 +60,7 @@ impl Service {
                 &json!({"role":"assistant","content":"{\"notes\":[]}"}),
             )?;
         } else {
+            self.learning_step(Stage::Model);
             let reply = self.infer(
                 &job,
                 p,
@@ -69,8 +73,10 @@ impl Service {
                 digest(&examples) == digest(&self.learning_examples(&current, p)?),
                 "样本已变化。",
             )?;
+            self.learning_step(Stage::Validate);
             self.learning_finish(&current, &examples, &reply)?;
         }
+        self.learning_step(Stage::Commit);
         self.progress()
     }
     pub(super) fn review_verified(&mut self, t: &V, op: &V, p: &V) -> Result<()> {
