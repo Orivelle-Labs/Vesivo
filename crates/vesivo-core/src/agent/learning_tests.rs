@@ -33,6 +33,7 @@ fn chosen(preview: &V, indices: &[usize]) -> V {
 #[test]
 fn manual_takeover_preserves_summary_selection_local_commitments_and_learning() {
     let (_root, h, mut v) = setup();
+    extraction_tests::opt_in(&mut v);
     enable(&mut v);
     h.push(answer("旧草稿"));
     h.feed(&mut v, incoming(PERSON, "om_ask", "明天有日报吗？"));
@@ -48,6 +49,10 @@ fn manual_takeover_preserves_summary_selection_local_commitments_and_learning() 
         json!({"chatId":PERSON,"takenOver":true}),
     );
     h.feed(&mut v, mine("om_mine", "我明天整理日报"));
+    assert_eq!(h.count(), 1);
+    h.push(extraction_tests::daily(2));
+    extraction_tests::flush(&mut v, &h);
+    assert_eq!(h.count(), 2);
     let work = call(&mut v, "tasks.work", json!({}));
     assert_eq!(work["tasks"][0]["title"], "整理日报");
     assert_eq!(sample_texts(&mut v), [json!("我明天整理日报")]);
@@ -72,7 +77,7 @@ fn manual_takeover_preserves_summary_selection_local_commitments_and_learning() 
         true
     );
     assert!(items(&v.agent_snapshot().unwrap()["approvals"]).is_empty());
-    assert_eq!((h.count(), h.writes()), (3, 0));
+    assert_eq!((h.count(), h.writes()), (4, 0)); // plus the separately authorized recognition
 }
 
 #[test]
@@ -1351,8 +1356,29 @@ fn archived_js_civil_days_and_schedules_across_both_daylight_transitions() {
                 .date_naive()
                 .to_string()
         );
-        assert_eq!(entry["plan"], commitment("我明天整理日报", at));
-        assert_eq!(entry["nextWeek"], commitment("我下周一整理日报", at));
+        for (key, label) in [("plan", "明天"), ("nextWeek", "下周一")] {
+            // Deliver a model-cited date across the same civil-day boundary.
+            // The local deadline must use the message time, not inference time.
+            let (_dir, h, mut v) = setup_at(false, at - 60_000);
+            extraction_tests::opt_in(&mut v);
+            h.advance(60_500);
+            let mut source = mine("om_civil", &format!("我{label}整理日报"));
+            source["createTimeMs"] = json!(at);
+            h.incoming.lock().unwrap().push(source);
+            let grant = v.grants().unwrap()[0]["grantId"].clone();
+            v.read_window(s(&grant), PERSON).unwrap();
+            v.agent_tick().unwrap();
+            h.push(answer(&json!({"tasks":[{
+                "owner":1,"context":[],"object":"日报","title":"整理日报","date":label,"existing":null
+            }]}).to_string()));
+            extraction_tests::flush(&mut v, &h);
+            let page = call(&mut v, "tasks.work", json!({}));
+            let task = &page["tasks"][0];
+            assert_eq!(task["dueDay"], entry[key]["dueDay"], "{entry}");
+            assert_eq!(task["title"], entry[key]["title"], "{entry}");
+            assert!(task["dueAtMs"].is_null());
+            assert_eq!((h.count(), h.writes()), (1, 0));
+        }
     }
 }
 

@@ -59,6 +59,7 @@ impl Service {
     pub(crate) fn agent_remove_inbox_policy(&self, grant: &str) -> Result<()> {
         let account = self.active_key()?;
         if self.default_policy(&account)?["readGrantId"] == grant {
+            self.set_task_extraction(&account, &json!(false))?;
             self.aset(&format!("defaultPolicy:{account}"), &V::Null)?
         }
         Ok(())

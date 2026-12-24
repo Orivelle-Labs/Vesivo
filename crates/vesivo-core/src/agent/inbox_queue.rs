@@ -104,48 +104,26 @@ fn mentioned_picture_turn<'a>(messages: &'a [V], index: usize, owner: &V) -> Opt
 }
 
 impl Service {
-    pub(super) fn record_work(&self, p: &V, m: &V, owner: bool) -> Result<()> {
-        if !text(&m["text"], 4000) || !stable_id(&m["messageId"]) {
-            return Ok(());
+    // Explicit replies to an already tracked message remain progress. A
+    // shared word in an unrelated comment is never evidence of progress.
+    fn record_linked_progress(&self, p: &V, m: &V) -> Result<bool> {
+        if !stable_id(&m["parentId"]) || !text(&m["text"], 4000) {
+            return Ok(false);
         }
         let all = self.agent_tasks(s(&p["accountKey"]), Some(s(&p["chatId"])))?;
-        let work = all
-            .iter()
-            .filter(|t| yes(&t["localOnly"]) && !yes(&t["bodyDeleted"]) && !final_state(t))
-            .collect::<Vec<_>>();
-        let plan = if owner {
-            commitment(s(&m["text"]), n(&m["createTimeMs"]))
-        } else {
-            V::Null
+        let mut matching = all.into_iter().filter(|t| {
+            yes(&t["localOnly"])
+                && !yes(&t["bodyDeleted"])
+                && !final_state(t)
+                && has(&t["source"]["messageIds"], &m["parentId"])
+        });
+        let Some(mut task) = matching.next() else {
+            return Ok(false);
         };
-        let mut item = if let Some(job) = match_work(&work, m, &plan) {
-            job.clone()
-        } else {
-            if plan.is_null() {
-                return Ok(());
-            }
-            let key = format!(
-                "local:{}",
-                digest(&json!({"chatId":p["chatId"],"messageId":m["messageId"]}))
-            );
-            if all.iter().any(|t| t["businessKey"] == key) {
-                return Ok(());
-            }
-            let mut t=self.new_task(&json!({"chatId":p["chatId"],"businessKey":key,"title":plan["title"],"instruction":m["text"],"completionCriteria":"本人确认完成","source":{"type":"owner_gui","messageIds":[]}}))?;
-            extend(
-                &mut t,
-                json!({"localOnly":true,"owner":"我","status":"waiting_information","reason":"待跟进"}),
-            );
-            extend(&mut t, plan.clone());
-            t
-        };
-        if has(&item["source"]["messageIds"], &m["messageId"]) {
-            return Ok(());
+        if matching.next().is_some() || has(&task["source"]["messageIds"], &m["messageId"]) {
+            return Ok(false);
         }
-        if !plan["dueDay"].is_null() && item["dueAtMs"].is_null() {
-            item["dueDay"] = plan["dueDay"].clone()
-        }
-        let ids = item["source"]["messageIds"]
+        let ids = task["source"]["messageIds"]
             .as_array_mut()
             .ok_or_else(|| safe_error("storage"))?;
         ids.push(m["messageId"].clone());
@@ -153,10 +131,11 @@ impl Service {
             ids.remove(1);
         }
         extend(
-            &mut item,
+            &mut task,
             json!({"lastProgress":head(s(&m["text"]),320),"updatedAtMs":self.now()}),
         );
-        self.save_task(&item)
+        self.save_task(&task)?;
+        Ok(true)
     }
     pub(super) fn save_commitment(&self, t: &V, custom: &str, transfer: bool) -> Result<()> {
         let account = self.agent_owner()?;
@@ -327,8 +306,10 @@ impl Service {
                         && m["sender"]["type"] == "user"
                     {
                         let mine = m["source"] == "self_unattributed" && m["sender"]["id"] == owner;
-                        if mine || m["source"] == "peer" {
-                            self.record_work(&p, m, mine)?
+                        if mine {
+                            queued |= self.queue_extraction(&p, m, None)?;
+                        } else if m["source"] == "peer" {
+                            owner_activity |= self.record_linked_progress(&p, m)?;
                         }
                     }
                     if fresh && m["source"] == "self_unattributed" {

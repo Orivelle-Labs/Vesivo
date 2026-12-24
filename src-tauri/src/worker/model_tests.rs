@@ -44,6 +44,14 @@ impl Host for Mock {
             assert!(!outward.to_string().contains("img_private_fixture"));
             assert!(!outward.to_string().contains("fixture_jpeg"));
             assert!(!outward.to_string().contains("imageRequest"));
+            assert!(
+                vesivo_core::items(&outward["agent"]["tasks"])
+                    .iter()
+                    .all(|t| t["extraction"].is_null()
+                        && !t["businessKey"]
+                            .as_str()
+                            .is_some_and(|key| key.starts_with("extract:")))
+            );
             assert!(outward.pointer("/agent/learning/manualRequest").is_none());
             assert!(outward.pointer("/agent/learning/manualPlan").is_none());
             assert!(
@@ -62,6 +70,41 @@ impl Host for Mock {
             let request: ModelRequest = serde_json::from_value(decoded["request"].clone()).unwrap();
             request.validate().unwrap();
             let context = self.worker.model_context.lock().unwrap().clone();
+            if request.is_task_extraction() {
+                assert_eq!(
+                    self.worker.model_purpose(&request),
+                    Some(crate::protocol::ModelPurpose::Task)
+                );
+                assert!(self.worker.claim_summary_if_manual(&request));
+                assert!(self.worker.model_allowed(&request));
+                let mut other = request.clone();
+                other.messages[1].content = Some("different".into());
+                assert!(!self.worker.model_allowed(&other));
+                let text = json!({"tasks":[{
+                    "owner":2,"context":[1],"title":"带上收据","object":"收据","date":"明天","existing":null
+                }]}).to_string();
+                let result = json!({"status":"completed","output":[{
+                    "type":"message","role":"assistant","content":[{"type":"output_text","text":text}]
+                }],"usage":{"input_tokens":25,"output_tokens":32,"total_tokens":57}});
+                let mut reply = Value::Null;
+                for plan in [false, true] {
+                    let wire = crate::responses::wire(&request, "fixture", plan);
+                    assert!(wire.get("tools").is_none() && wire.get("tool_choice").is_none());
+                    let input: Value =
+                        serde_json::from_str(wire["input"][1]["content"].as_str().unwrap())
+                            .unwrap();
+                    assert_eq!(input["messages"][0]["text"], "明天能带上收据吗？");
+                    assert_eq!(input["messages"][1]["text"], "好，我给你带过去");
+                    assert!(!input.to_string().contains(OWNER));
+                    let normalized = crate::responses::normalize(&request, &result, plan).unwrap();
+                    if plan {
+                        assert_eq!(normalized, reply)
+                    } else {
+                        reply = normalized
+                    }
+                }
+                return Ok(reply);
+            }
             if context["agent"]["tasks"][0]["imageSources"] == json!(["om_stack", "om_stack"]) {
                 assert!(self.worker.model_allowed(&request));
                 assert_eq!(
@@ -395,6 +438,39 @@ impl Harness {
         params
     }
 }
+#[test]
+fn real_core_task_extraction_uses_task_route_and_never_a_reply_or_learning_ticket() {
+    let mut h = Harness::new();
+    let grant = h.prepare_inbox(true);
+    h.send(
+        "agent.replies",
+        json!({"scope":"both","delivery":"review",
+        "taskExtraction":{"grantId":grant,"confirm":true,"modelFingerprint":"f".repeat(64)}}),
+    );
+    h.send("agent.takeover", json!({"chatId":CHAT,"takenOver":true}));
+    h.host.now.fetch_add(31000, Ordering::SeqCst);
+    *h.host.messages.lock().unwrap() = vec![
+        json!({"messageId":"om_ask","chatId":CHAT,"msgType":"text","text":"明天能带上收据吗？",
+            "sender":{"type":"user","id":"ou_peer"},"createTimeMs":h.host.now()-200}),
+        json!({"messageId":"om_ok","chatId":CHAT,"msgType":"text","text":"好，我给你带过去",
+            "sender":{"type":"user","id":OWNER},"createTimeMs":h.host.now()-100}),
+    ];
+    h.send("reading.run", json!({"grantId":grant,"chatId":CHAT}));
+    h.core.tick().unwrap();
+    assert_eq!(h.host.calls.load(Ordering::SeqCst), 0);
+    h.host.now.fetch_add(6000, Ordering::SeqCst);
+    h.core.tick().unwrap();
+    assert_eq!(h.host.calls.load(Ordering::SeqCst), 1);
+    let snap = h.core.snapshot().unwrap();
+    assert_eq!(snap["agent"]["approvals"], json!([]));
+    assert_eq!(snap["agent"]["workCount"], 1);
+    assert_eq!(snap["agent"]["policies"][0]["usage"]["tokens"], 57);
+    let tasks = h.send("tasks.work", json!({}));
+    assert_eq!(tasks["tasks"][0]["title"], "带上收据");
+    assert_eq!(tasks["tasks"][0]["localOnly"], true);
+    assert_eq!(tasks["tasks"][0]["instruction"], "好，我给你带过去");
+}
+
 #[test]
 fn vision_real_core_allows_only_scoped_observations_before_one_synthesis() {
     let mut h = Harness::new();

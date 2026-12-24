@@ -96,7 +96,7 @@ const fixtureModel = { protocol: 'openai-responses', ready: true, keyConfigured:
 // Rust store tests cover persistence, account binding and pagination.
 let handledRevision;
 let reviewVersions;
-let weeklySettings;
+let weeklySettings, taskExtraction;
 const closedTurns=new Map();
 const withMarker=t=>{
   // The sealed JS service predates renewedAtMs on owner-requested drafts.
@@ -108,7 +108,7 @@ let showRichMessages = false, restoredCard = false;
 let heldIncoming = '';
 const nativeView = snapshot => ({ ...snapshot, model: fixtureModel,
   data:{...snapshot.data,...reviewVersions,bodyCount:snapshot.data.bodyCount+Number(showRichMessages && restoredCard)},
-  agent:{...snapshot.agent,handledRevision,tasks:snapshot.agent.tasks.map(withMarker),
+  agent:{...snapshot.agent,handledRevision,taskExtraction,tasks:snapshot.agent.tasks.map(withMarker),
     learning:{...snapshot.agent.learning,...weeklySettings}},chats:snapshot.chats.map(c=>
   c.activity?.kind==='message' ? {...c,activity:{...c.activity,unreadCount:unread.get(c.activity.id)??1}} : c) });
 const messages = [], sends = [], modelRequests = [];
@@ -199,6 +199,7 @@ try {
   const dismissals = [];
   const confirmations = [];
   const broadcastActions = [];
+  const taskConsents = [];
   let showingBroadcast = false;
   const deletions = [];
   let rejectDeletion = false;
@@ -218,6 +219,16 @@ try {
     // Synthetic display only. The native pipe tests bind the actual selected
     // texts, check the single-use model call, and persist the proposal.
     const local=data=>({requestId:request.requestId,ok:true,revision:service.revision,data});
+    // The archived service knows only reply settings. Mirror the native
+    // consent response while requiring the renderer to preserve both fields.
+    if (request.method==='agent.replies' && Object.hasOwn(request.params,'taskExtraction')) {
+      const {taskExtraction:choice,...settings}=request.params;
+      assert.deepEqual(settings,service.snapshot().agent.replySettings);
+      taskConsents.push(choice);
+      taskExtraction=choice && {...choice,generation:'new',afterMs:clock} || undefined;
+      service.bump();
+      return local(nativeView(service.snapshot()));
+    }
     // On an already-configured app the archived CLI fixture calls its
     // authorization-only path 'create'. Rust rejects a missing/replaced app.
     if(request.method==='connection.start' && request.params.mode==='reauthorize'){
@@ -1149,6 +1160,21 @@ try {
   assert.equal(await dialog.getByRole('switch').count(),0);
   assert.equal(await dialog.getByRole('combobox').count(),2);
   assert.doesNotMatch(await dialog.innerText(),/全局规则|自动收集|全部停止/);
+  const recognize = dialog.getByRole('checkbox',{name:'从我的发言中识别待办'});
+  assert.ok(await recognize.isEnabled());
+  assert.ok(!await recognize.isChecked());
+  assert.match(await dialog.innerText(),/你的新发言、同一会话的相关消息和待办标题.*只创建本机待办，接管后仍可识别/);
+  await recognize.check();
+  await save();
+  assert.deepEqual(taskConsents,[{grantId:grantBefore.grantId,modelFingerprint:fixtureModel.fingerprint,confirm:true}]);
+  await click('管理');
+  assert.ok(await recognize.isChecked());
+  await recognize.uncheck();
+  await save();
+  assert.equal(taskConsents[1],false);
+  assert.equal(service.snapshot().agent.enabled,false);
+  await click('管理');
+  assert.ok(!await recognize.isChecked());
   const scope=dialog.getByRole('combobox',{name:'回复范围'}),delivery=dialog.getByRole('combobox',{name:'发送方式'});
   const pick=async (trigger,name)=>{
     await trigger.click();
@@ -1164,6 +1190,7 @@ try {
   await click('管理');assert.equal(await scope.innerText(),'仅私聊');assert.equal(await delivery.innerText(),'自动发送');
   await pick(scope,'私聊和群内 @我');await pick(delivery,'逐条确认');await save();
   assert.deepEqual(service.snapshot().agent.replySettings,{scope:'both',delivery:'review'});
+  assert.equal(taskConsents.length,2);
   assert.equal(service.snapshot().agent.enabled,false);
   await nav('会话');await click('待处理');
   assert.match(await page.locator('.empty-detail').innerText(),/确认发送.*补充信息.*核对结果.*自主代理已关闭/s);

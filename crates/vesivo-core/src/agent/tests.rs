@@ -53,6 +53,7 @@ struct Mock {
     seq: AtomicU64,
     queue: Mutex<VecDeque<V>>,
     requests: Mutex<Vec<V>>,
+    before_model_return: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     events: Mutex<Vec<V>>,
     inbox_updates: Mutex<Vec<Vec<(V, V)>>>,
     incoming: Mutex<Vec<V>>,
@@ -128,6 +129,9 @@ impl Host for Mock {
             }
             reply["callId"] = params["callId"].clone();
             reply["modelFingerprint"] = params["modelFingerprint"].clone();
+            if let Some(f) = self.before_model_return.lock().unwrap().take() {
+                f();
+            }
             return Ok(reply);
         }
         assert_eq!(kind, "cli");
@@ -267,12 +271,15 @@ fn message_db(dir: &Dir, v: &Service) -> Connection {
     Connection::open(path).unwrap()
 }
 fn setup_with_second_group(second_group: bool) -> (Dir, Arc<Mock>, Service) {
+    setup_at(second_group, NOW)
+}
+fn setup_at(second_group: bool, now: i64) -> (Dir, Arc<Mock>, Service) {
     let host = Arc::new(Mock {
         second_group,
         read_status: Mutex::new(json!({})),
         ..Mock::default()
     });
-    host.time.store(NOW, SeqCst);
+    host.time.store(now, SeqCst);
     let root = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../.local")
         .join(format!("agent-fixture-{}", uuid::Uuid::new_v4()));
@@ -809,6 +816,7 @@ fn reply_requires_turn_bound_approval_and_verified_readback() {
 #[test]
 fn later_incoming_invalidates_prior_approval_and_owner_reply_stops_draft() {
     let (_root, h, mut v) = setup();
+    extraction_tests::opt_in(&mut v);
     h.push(answer("第一稿"));
     h.feed(&mut v, incoming(PERSON, "om_1", "今天？"));
     let a = approval(&v);
@@ -839,6 +847,9 @@ fn later_incoming_invalidates_prior_approval_and_owner_reply_stops_draft() {
     let t = v.agent_task(s(&b["taskId"])).unwrap();
     assert_eq!(t["status"], "cancelled");
     assert_eq!(t["pendingCalls"], json!([]));
+    assert_eq!(h.count(), 2);
+    h.push(extraction_tests::daily(3));
+    extraction_tests::flush(&mut v, &h);
     let work = call(&mut v, "tasks.work", json!({}));
     assert_eq!(work["tasks"][0]["title"], "整理日报");
     assert_eq!(work["tasks"][0]["localOnly"], true);
@@ -849,7 +860,7 @@ fn later_incoming_invalidates_prior_approval_and_owner_reply_stops_draft() {
         json!({"chatId":PERSON,"takenOver":false}),
     );
     v.agent_tick().unwrap();
-    assert_eq!(h.count(), 2);
+    assert_eq!(h.count(), 3); // two drafts, one read-only extraction
     assert_eq!(h.writes(), 0);
 }
 #[test]
@@ -1677,6 +1688,8 @@ fn persisted_self_update_recovery_requires_unambiguous_matching_proof() {
     assert_eq!(h.writes(), 0);
 }
 
+#[path = "extraction_tests.rs"]
+mod extraction_tests;
 #[path = "learning_tests.rs"]
 mod learning_tests;
 

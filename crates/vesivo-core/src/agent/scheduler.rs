@@ -263,6 +263,10 @@ impl Service {
         let mut snapshot = json!({"focus":self.focus_view(&policies)?,"replySettings":selected(&rule,&["scope","delivery"]),"learning":learning,"overview":overview,
             "workCount":work.len(),"defaultPolicy":self.default_policy(&account)?,"enabled":enabled,"status":status,"modelFingerprint":self.model["fingerprint"],
             "policies":policies,"tasks":tasks,"memories":memories,"approvals":approvals});
+        let extraction = self.task_extraction(&account)?;
+        if !extraction.is_null() {
+            snapshot["taskExtraction"] = extraction;
+        }
         if broadcast_needs_decision(&rule) {
             snapshot["broadcastNeedsDecision"] = json!(true);
         }
@@ -443,7 +447,11 @@ impl Service {
             if !self.continuing(epoch)? {
                 return Ok(());
             }
-            if yes(&t["localOnly"]) || !t["learning"].is_null() || !t["focusAnalysis"].is_null() {
+            if yes(&t["localOnly"])
+                || !t["learning"].is_null()
+                || !t["focusAnalysis"].is_null()
+                || !t["extraction"].is_null()
+            {
                 continue;
             }
             let mut t = self.agent_task(s(&t["taskId"]))?;
@@ -483,6 +491,9 @@ impl Service {
             }
         }
         if self.continuing(epoch)? {
+            self.extract_next(&account)?;
+        }
+        if self.continuing(epoch)? {
             let next = self.learning_next(false)?;
             if !next.is_null() {
                 self.run_learning(&next)?;
@@ -493,7 +504,10 @@ impl Service {
         }
         Ok(())
     }
-    fn analysis_only(&mut self, run: impl FnOnce(&mut Self) -> Result<()>) -> Result<()> {
+    pub(super) fn analysis_only(
+        &mut self,
+        run: impl FnOnce(&mut Self) -> Result<()>,
+    ) -> Result<()> {
         self.host.set_analyzing(true);
         let result = run(self);
         self.host.set_analyzing(false);
@@ -751,6 +765,7 @@ impl Service {
         self.agent_stop();
         self.agent_tx(|| {
             self.focus_clear(true)?;
+            self.db.execute("DELETE FROM agent_settings WHERE key GLOB 'taskBatch:*'",[])?;
             for mut t in self.a_rows("SELECT task_json FROM agent_tasks", [])? {
                 self.count_missing(&mut t, "task")?;
                 remove(
@@ -765,6 +780,8 @@ impl Service {
                         "question",
                         "suggestions",
                         "lastProgress",
+                        "extractionGeneration",
+                        "extractionThread",
                         "topic",
                         "verb",
                         "dueDay",
@@ -829,7 +846,7 @@ impl Service {
         self.agent_tx(|| {
             self.focus_clear(erase)?;
             self.aset("enabled", &json!(false))?;
-            self.db.execute_batch("DELETE FROM agent_samples; DELETE FROM agent_settings WHERE key LIKE 'defaultPolicy:%' OR key LIKE 'replySettings:%' OR key LIKE 'learning:%'")?;
+            self.db.execute_batch("DELETE FROM agent_samples; DELETE FROM agent_settings WHERE key LIKE 'defaultPolicy:%' OR key LIKE 'replySettings:%' OR key LIKE 'taskExtraction:%' OR key LIKE 'taskBatch:%' OR key LIKE 'learning:%'")?;
             for mut p in self.a_rows("SELECT policy_json FROM agent_policies", [])? {
                 extend(&mut p, json!({"enabled":false,"revoked":true}));
                 inc(&mut p, "version", 1);

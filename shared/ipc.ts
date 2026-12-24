@@ -78,7 +78,7 @@ export interface MethodMap {
   'memory.manage': {memoryId:string;action:'confirm'|'dismiss'|'enable'|'disable'|'global'|'chat';text?:string;category?:MemoryCategory;scope?:'chat'|'global';allowedChatIds?:string[]};
   'agent.configure': {enabled:boolean};
   'agent.policy.save': AgentPolicyInput;
-  'agent.replies': ReplySettings;
+  'agent.replies': ReplySettings & {taskExtraction?:false|{grantId:string;modelFingerprint:string;confirm:true}};
   'agent.drafts': {grantId:string;modelFingerprint:string;confirm:true};
   'agent.policy.inherit': {chatId:string};
   'agent.policy.revoke': {policyId:string};

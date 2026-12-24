@@ -252,6 +252,8 @@ impl Service {
     }
 
     fn recover_agent_jobs(&self, now: i64) -> Result<()> {
+        // No model transfer can be resumed from a transient analysis snapshot.
+        self.db.execute("DELETE FROM agent_tasks WHERE business_key GLOB 'extract:*' AND json_type(task_json,'$.extraction')='object'", [])?;
         let mut stmt = self
             .db
             .prepare("SELECT task_id,account_key,chat_id,task_json FROM agent_tasks")?;
