@@ -53,7 +53,9 @@ git archive "$original" src-tauri config test/github/updater-wire.json | tar -xf
 printf '[workspace]\nmembers = ["src-tauri"]\nresolver = "2"\n' > "$legacy/Cargo.toml"
 cp "$legacy/src-tauri/Cargo.lock" "$legacy/Cargo.lock"
 git archive "$bridge" src-tauri config crates Cargo.toml Cargo.lock test/github/updater-wire.json | tar -xf - -C "$transition"
-git archive "$v5" src-tauri config crates Cargo.toml Cargo.lock test/github/updater-wire.json | tar -xf - -C "$predecessor"
+# The previous stable version changes every release. Its Rust code can embed
+# files from outside the workspace, including the login page's SVGs in 1.2.4.
+git archive "$v5" | tar -xf - -C "$predecessor"
 
 verify_pair() {
   local src="$1" from="$2" to="$3" tag="$4"
