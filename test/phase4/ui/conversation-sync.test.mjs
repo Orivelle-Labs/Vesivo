@@ -310,6 +310,10 @@ test('domain conflicts show only known reasons for the operation and never repea
   const fallback='请先核对最新结果，避免重复操作。';
   for(const [method,params,message,expected=message] of [
     ['tasks.local',{action:'undo'},'待办已变化，无法撤销。'],
+    ['tasks.create',{},'相同的委托已取消。请调整标题或要求后再创建。'],
+    ['tasks.capture',{},'这条消息对应的待办已完成，可在「已完成」中重新打开。'],
+    ['tasks.inbox',{action:'save'},'这条消息在旧任务中，请到任务页点「核对旧任务」。'],
+    ['tasks.capture',{},'相同的委托已取消。请调整标题或要求后再创建。',fallback],
     ['tasks.inbox',{action:'dismiss'},'这条消息已处理。'],
     ['agent.learnNow',{},'正在总结。'],
     ['agent.focusAction',{action:'seen'},'关注事项已变化，请重新核对。'],

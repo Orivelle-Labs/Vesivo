@@ -75,6 +75,77 @@ fn personal_tasks_survive_restart_never_call_a_model_and_can_reopen() {
     assert_eq!((h.count(), h.writes()), (0, 0));
 }
 
+#[test]
+fn explicit_recapture_restores_only_one_removed_local_task_after_restart() {
+    let (root, h, mut v) = setup();
+    let mut source = incoming(PERSON, "om_recapture", "我明天确认时间");
+    source["sender"]["id"] = json!(OWNER);
+    h.feed(&mut v, source);
+    let capture = |v: &mut Service, title: &str| {
+        call(
+            v,
+            "tasks.capture",
+            json!({"chatId":PERSON,"messageId":"om_recapture","title":title}),
+        );
+    };
+    capture(&mut v, "原来的标题");
+    let original = work(&mut v)[0].clone();
+    let receipt = change(&mut v, command(&original, "remove"));
+    assert_eq!(v.agent_snapshot().unwrap()["overview"]["openCount"], 0);
+    h.advance(31_000);
+    drop(v);
+    let mut v = restore(&root, &h);
+    capture(&mut v, "重新确认时间");
+    capture(&mut v, "不应覆盖已有待办");
+    let rows = work(&mut v);
+    assert_eq!(items(&rows).len(), 1);
+    let active = &rows[0];
+    assert_eq!(active["status"], "waiting_information");
+    assert_eq!(active["taskId"], original["taskId"]);
+    assert_ne!(active["localVersion"], original["localVersion"]);
+    assert_eq!(active["title"], "重新确认时间");
+    assert_eq!(active["source"]["messageIds"], json!(["om_recapture"]));
+    assert_eq!(v.agent_snapshot().unwrap()["overview"]["openCount"], 1);
+    assert_eq!(
+        request(&mut v, "tasks.local", undo(&receipt))["error"]["kind"],
+        "conflict"
+    );
+    assert_eq!((h.count(), h.writes()), (0, 0));
+}
+
+#[test]
+fn cancelled_delegation_is_not_reported_as_a_visible_existing_task() {
+    let (_root, h, mut v) = setup();
+    let id = call(&mut v, "tasks.create", owner_task())["taskChange"]["taskId"].clone();
+    let duplicate = call(&mut v, "tasks.create", owner_task());
+    assert_eq!(
+        duplicate["taskChange"],
+        json!({"taskId":id,"existing":true})
+    );
+    call(
+        &mut v,
+        "tasks.control",
+        json!({"taskId":id,"action":"cancel"}),
+    );
+    let reply = request(&mut v, "tasks.create", owner_task());
+    assert_eq!(reply["error"]["kind"], "conflict");
+    assert_eq!(
+        reply["error"]["message"],
+        "相同的委托已取消。请调整标题或要求后再创建。"
+    );
+    assert!(reply["error"]["code"].is_null());
+    assert_eq!(items(&work(&mut v)).len(), 1);
+    assert_eq!(v.agent_task(s(&id)).unwrap()["status"], "cancelled");
+    v.agent_delete_bodies().unwrap();
+    let deleted = request(&mut v, "tasks.create", owner_task());
+    assert_eq!(
+        deleted["error"]["message"],
+        "已有同内容的委托记录，正文已清除。请先核对处理结果。"
+    );
+    assert_eq!(items(&work(&mut v)).len(), 1);
+    assert_eq!((h.count(), h.writes()), (0, 0));
+}
+
 fn legacy(v: &Service, id: &str) -> V {
     let mut t=v.new_task(&json!({"businessKey":format!("local:{id}"),"chatId":PERSON,"title":"发对我原先的工位誓",
         "instruction":"我对我原先的工位发誓，不是我干的","completionCriteria":"本人确认完成",
@@ -89,6 +160,84 @@ fn legacy(v: &Service, id: &str) -> V {
 fn decision(t: &V, choice: &str) -> V {
     json!({"taskId":t["taskId"],"version":t["localVersion"],"choice":choice})
 }
+#[test]
+fn recapture_keeps_legacy_review_and_completion_explicit_and_invalidates_old_undo() {
+    let (_root, h, mut v) = setup();
+    let mut source = incoming(PERSON, "om_history", "明天核对任务");
+    source["sender"]["id"] = json!(OWNER);
+    h.feed(&mut v, source);
+    let id = legacy(&v, "history");
+    let capture = json!({"chatId":PERSON,"messageId":"om_history","title":"核对任务"});
+    assert_eq!(
+        request(&mut v, "tasks.capture", capture.clone())["error"]["message"],
+        "这条消息在旧任务中，请到任务页点「核对旧任务」。"
+    );
+    let remove = decision(&row(&mut v, &id), "remove");
+    let review = change(&mut v, json!({"action":"review","entries":[remove]}));
+    call(&mut v, "tasks.capture", capture.clone());
+    assert_eq!(
+        request(&mut v, "tasks.local", undo(&review))["error"]["kind"],
+        "conflict"
+    );
+    let task = work(&mut v)[0].clone();
+    assert_ne!(task["taskId"], id);
+    assert_eq!(task["status"], "waiting_information");
+    let receipt = change(&mut v, command(&task, "remove"));
+    call(&mut v, "tasks.capture", capture.clone());
+    assert_eq!(
+        request(&mut v, "tasks.local", undo(&receipt))["error"]["kind"],
+        "conflict"
+    );
+    let current = row(&mut v, &task["taskId"]);
+    change(&mut v, command(&current, "complete"));
+    assert_eq!(
+        request(&mut v, "tasks.capture", capture)["error"]["message"],
+        "这条消息对应的待办已完成，可在「已完成」中重新打开。"
+    );
+    assert_eq!(row(&mut v, &id)["status"], "cancelled");
+    assert_eq!(row(&mut v, &task["taskId"])["status"], "completed");
+    assert_eq!((h.count(), h.writes()), (0, 0));
+}
+
+#[test]
+fn only_a_matching_recapture_invalidates_the_whole_review_undo() {
+    let (_root, h, mut v) = setup();
+    let a = legacy(&v, "one");
+    let b = legacy(&v, "two");
+    let review = |v: &mut Service| {
+        let entries = json!([
+            decision(&row(v, &a), "keep"),
+            decision(&row(v, &b), "remove")
+        ]);
+        change(v, json!({"action":"review","entries":entries}))
+    };
+    for id in ["om_other", "om_two"] {
+        let mut source = incoming(PERSON, id, "请核实时间");
+        source["sender"]["id"] = json!(OWNER);
+        h.feed(&mut v, source);
+    }
+    let add = |v: &mut Service, id: &str| {
+        call(v, "tasks.capture", json!({"chatId":PERSON,"messageId":id}));
+    };
+    let receipt = review(&mut v);
+    add(&mut v, "om_other");
+    change(&mut v, undo(&receipt));
+    assert_eq!(row(&mut v, &b)["legacyCandidate"], true);
+    let receipt = review(&mut v);
+    add(&mut v, "om_two");
+    let before = work(&mut v);
+    assert_eq!(
+        request(&mut v, "tasks.local", undo(&receipt))["error"]["kind"],
+        "conflict"
+    );
+    assert_eq!(work(&mut v), before);
+    let kept = row(&mut v, &a);
+    assert!(kept.get("legacyCandidate").is_none());
+    assert_eq!(kept["title"], kept["instruction"]);
+    assert_eq!(row(&mut v, &b)["status"], "cancelled");
+    assert_eq!((h.count(), h.writes()), (0, 0));
+}
+
 #[test]
 fn changing_memory_does_not_edit_personal_work_or_accept_legacy_tasks() {
     let (_root, _, mut v) = setup();

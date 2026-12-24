@@ -159,11 +159,18 @@ export async function recoverMutation(request:Mutation,before:ClientSnapshot,lat
 
 // Domain conflicts may follow a claimed receipt. Preserve known local reasons
 // without displaying diagnostics or treating them as permission to resubmit.
+const captureConflicts = [
+  '这条消息在旧任务中，请到任务页点「核对旧任务」。',
+  '这条消息对应的待办已完成，可在「已完成」中重新打开。',
+  '这条消息对应的待办已变化，请到任务页核对。',
+];
 const conflictReasons: Partial<Record<ProductMethod, readonly string[]>> = {
+  'tasks.create': ['相同的委托已取消。请调整标题或要求后再创建。', '已有同内容的委托记录，正文已清除。请先核对处理结果。'],
+  'tasks.capture': captureConflicts,
   'memory.manage': ['这条建议已处理。', '已有相同记忆。'],
   'tasks.local': ['这条待办已变化，请重新核对。', '待办状态已变化。', '此次撤销已失效。', '待办已变化，无法撤销。'],
   'tasks.handled': ['已处理列表已更改。'],
-  'tasks.inbox': ['来信已更新，请重新查看。', '这条消息已处理。', '没有可更新的草稿。'],
+  'tasks.inbox': [...captureConflicts, '来信已更新，请重新查看。', '这条消息已处理。', '没有可更新的草稿。'],
   'agent.takeover': ['来信已更新，请重新查看。'],
   'agent.focusAction': ['关注事项已变化，请重新核对。', '已有该事项的回复，请到待处理核对。'],
   'agent.learnNow': ['正在总结。', '请重新核对本次学习范围。', '会话授权或模型已变化，请重新选择消息。',

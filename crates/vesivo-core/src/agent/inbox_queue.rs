@@ -149,15 +149,40 @@ impl Service {
         } else {
             format!("saved:{}", s(ids.last().unwrap_or(&t["taskId"])))
         };
-        if self.agent_tasks(&account, Some(chat))?.iter().any(|job| {
-            job["businessKey"] == key
-                || yes(&job["localOnly"])
-                    && (!transfer || !final_state(job) && !yes(&job["bodyDeleted"]))
-                    && items(&job["source"]["messageIds"])
+        let jobs = self.agent_tasks(&account, Some(chat))?;
+        let same_source = |job: &V| {
+            yes(&job["localOnly"])
+                && (job["businessKey"] == key
+                    || items(&job["source"]["messageIds"])
                         .iter()
-                        .any(|mid| ids.contains(mid))
+                        .any(|mid| ids.contains(mid)))
+        };
+        if jobs.iter().any(|job| {
+            same_source(job)
+                && !final_state(job)
+                && !yes(&job["bodyDeleted"])
+                && !legacy_candidate(job)
         }) {
             return Ok(());
+        }
+        if jobs
+            .iter()
+            .any(|job| same_source(job) && legacy_candidate(job))
+        {
+            return fail(
+                "conflict",
+                "这条消息在旧任务中，请到任务页点「核对旧任务」。",
+            );
+        }
+        if !transfer
+            && jobs.iter().any(|job| {
+                same_source(job) && job["status"] == "completed" && !yes(&job["bodyDeleted"])
+            })
+        {
+            return fail(
+                "conflict",
+                "这条消息对应的待办已完成，可在「已完成」中重新打开。",
+            );
         }
         let incoming = t["incoming"].as_str().filter(|x| !x.is_empty());
         let title = if custom.is_empty() {
@@ -169,6 +194,27 @@ impl Service {
         } else {
             custom.to_owned()
         };
+        // Only a fresh owner action can restore a removed manual capture.
+        // Keep the row identity for deduplication, and change its version so
+        // an outstanding undo can no longer overwrite the new decision.
+        if let Some(mut job) = jobs.into_iter().find(|job| job["businessKey"] == key) {
+            check(
+                !transfer
+                    && yes(&job["localOnly"])
+                    && is_work(&job)
+                    && job["status"] == "cancelled"
+                    && !yes(&job["bodyDeleted"]),
+                "conflict",
+                "这条消息对应的待办已变化，请到任务页核对。",
+            )?;
+            extend(
+                &mut job,
+                json!({"title":title,"status":"waiting_information","reason":"待跟进","updatedAtMs":self.now()}),
+            );
+            remove(&mut job, &["pauseSource"]);
+            inc(&mut job, "informationVersion", 1);
+            return self.save_task(&job);
+        }
         let mut job=self.new_task(&json!({"chatId":chat,"businessKey":key,"title":title,"instruction":incoming.unwrap_or(&title),"completionCriteria":"本人确认完成","source":{"type":"owner_gui","messageIds":&ids[ids.len().saturating_sub(8)..]}}))?;
         extend(
             &mut job,
