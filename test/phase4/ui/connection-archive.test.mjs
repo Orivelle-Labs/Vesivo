@@ -40,13 +40,18 @@ function fixture(t, options = {}) {
   return { client, ui, calls, html };
 }
 
-test('authorization details keep expiry and token fields without storage metadata', async t => {
+test('Feishu account keeps only its three authorization pages and hides device key metadata', async t => {
   const f = fixture(t, { connection: { identityState: 'verified', configState: 'ready', oauthState: 'complete',
     refresh: { dpopKeyStatus: 'available', tokenType: 'DPoP', dpopKeyProvider: 'software-file', dpopKeySecurityLevel: 'L3' } } });
+  const account = await f.html();
+  assert.match(account, /收信授权.*扩展权限.*授权详情/s);
+  assert.doesNotMatch(account, /发送方式|逐条确认|自动发送/);
   f.ui.panel.value = 'expiry';
   const html = await f.html();
-  assert.match(html, /授权详情.*当前授权到期.*续期凭据到期.*设备密钥.*available.*令牌类型.*DPoP/s);
-  assert.doesNotMatch(html, /本机存储|software-file|L3/);
+  assert.match(html, /授权详情.*当前授权到期.*续期凭据到期.*令牌类型.*DPoP/s);
+  assert.doesNotMatch(html, /设备密钥|available|本机存储|software-file|L3/);
+  f.ui.back();
+  assert.equal(await f.html(), account);
   assert.deepEqual(f.calls, []);
 });
 

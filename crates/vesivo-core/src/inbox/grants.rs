@@ -107,6 +107,10 @@ impl Service {
         }
         Ok(grants)
     }
+    pub(crate) fn collection_paused(&self) -> Result<bool> {
+        let grant = self.global_read()?;
+        Ok(yes(&grant["automatic"]) && yes(&grant["collectionPaused"]))
+    }
     pub(super) fn pause_inbox(&mut self, p: &V) -> Result<()> {
         if !stable_id(&p["grantId"]) || !p["paused"].is_boolean() {
             return fail("validation", "收信开关无效。");
@@ -124,9 +128,16 @@ impl Service {
             return fail("permission", "请先恢复活动。");
         }
         grant["collectionPaused"] = json!(pause);
-        self.replace_grant(&grant)?;
+        self.inbox_atomic(|service| {
+            service.replace_grant(&grant)?;
+            if pause {
+                service.disable_agent()?;
+            }
+            Ok(())
+        })?;
         if pause {
             self.inbox_cancel();
+            self.agent_stop();
         }
         self.changed()
     }
@@ -214,7 +225,7 @@ impl Service {
             }
             service.insert_grant(&g)?;
             if !service.default_policy(&key)?.is_null() {
-                service.agent_set(&format!("defaultPolicy:{key}"), &V::Null)?;
+                service.save_default_policy(&key, &V::Null)?;
             }
             if drafts {
                 service.agent_enable_inbox_drafts(&g)
@@ -298,11 +309,15 @@ impl Service {
         self.require_identity()?;
         let id = s(&p["grantId"]);
         self.inbox_atomic(|service| {
+            let global = service.global_read()?;
             if service.db.execute(
                 "UPDATE grants SET decision='revoked' WHERE grant_id=? AND account_key=? AND decision='allowed'",
                 params![id, service.active_key()?],
             )? != 1 {
                 return fail("conflict", "收信授权已变化。");
+            }
+            if global["grantId"] == id && yes(&global["automatic"]) {
+                service.disable_agent()?;
             }
             service.agent_remove_inbox_policy(id)?;
             service.agent_sync_read_policies(None, false)
@@ -319,7 +334,7 @@ impl Service {
             return Ok(());
         }
         if chat.is_none() && !self.default_policy(&key)?.is_null() {
-            self.agent_set(&format!("defaultPolicy:{key}"), &V::Null)?;
+            self.save_default_policy(&key, &V::Null)?;
             self.agent_sync_read_policies(None, false)?;
         }
         let rows = self

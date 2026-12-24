@@ -69,15 +69,25 @@ impl Service {
             json!({"scope":"both","delivery":"review"}),
         )
     }
+    // Persist the stop together with the operation that requested it. Pending
+    // drafts remain visible, but previous approvals must not dispatch on resume.
+    pub(crate) fn disable_agent(&self) -> Result<()> {
+        self.db.execute(
+            "UPDATE agent_approvals SET approval_json=json_set(approval_json,'$.status','expired')
+             WHERE account_key=? AND json_extract(approval_json,'$.status')='approved'",
+            [self.active_key()?],
+        )?;
+        self.aset("enabled", &json!(false))
+    }
     pub(crate) fn agent_enable_inbox_drafts(&self, g: &V) -> Result<()> {
+        allow(!yes(&g["collectionPaused"]), "请先恢复自动收集。")?;
         self.set_policy(&json!({"enabled":true,"expiresAtMs":g["expiresAtMs"],"readGrantId":g["grantId"],"modelConsent":true,"actions":["reply"],"documentIds":[],"documentSources":{},"disclosureDocumentIds":[],"calendarId":null,"attendeeIds":[]}),true)?;
         self.aset("enabled", &json!(true))
     }
     pub(crate) fn agent_remove_inbox_policy(&self, grant: &str) -> Result<()> {
         let account = self.active_key()?;
         if self.default_policy(&account)?["readGrantId"] == grant {
-            self.set_task_extraction(&account, &json!(false))?;
-            self.aset(&format!("defaultPolicy:{account}"), &V::Null)?
+            self.save_default_policy(&account, &V::Null)?
         }
         Ok(())
     }
@@ -189,7 +199,7 @@ impl Service {
         );
         if global {
             value["draftOnly"] = json!(true);
-            self.aset(&format!("defaultPolicy:{account}"), &value)?;
+            self.save_default_policy(&account, &value)?;
             self.agent_sync_read_policies(None, false)
         } else {
             extend(
@@ -242,7 +252,7 @@ impl Service {
             && g["grantId"] != global["readGrantId"]
         {
             global["readGrantId"] = g["grantId"].clone();
-            self.aset(&format!("defaultPolicy:{account}"), &global)?;
+            self.save_default_policy(&account, &global)?;
         }
         let mut by_chat = HashMap::new();
         for g in &grants {

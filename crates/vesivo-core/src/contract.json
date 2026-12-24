@@ -181,8 +181,7 @@
     ],
     "agent.replies": [
       "scope",
-      "delivery",
-      "taskExtraction"
+      "delivery"
     ],
     "agent.drafts": [
       "grantId",

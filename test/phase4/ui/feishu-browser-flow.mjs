@@ -96,7 +96,7 @@ const fixtureModel = { protocol: 'openai-responses', ready: true, keyConfigured:
 // Rust store tests cover persistence, account binding and pagination.
 let handledRevision;
 let reviewVersions;
-let weeklySettings, taskExtraction;
+let weeklySettings;
 const closedTurns=new Map();
 const withMarker=t=>{
   // The sealed JS service predates renewedAtMs on owner-requested drafts.
@@ -108,7 +108,7 @@ let showRichMessages = false, restoredCard = false;
 let heldIncoming = '';
 const nativeView = snapshot => ({ ...snapshot, model: fixtureModel,
   data:{...snapshot.data,...reviewVersions,bodyCount:snapshot.data.bodyCount+Number(showRichMessages && restoredCard)},
-  agent:{...snapshot.agent,handledRevision,taskExtraction,tasks:snapshot.agent.tasks.map(withMarker),
+  agent:{...snapshot.agent,handledRevision,tasks:snapshot.agent.tasks.map(withMarker),
     learning:{...snapshot.agent.learning,...weeklySettings}},chats:snapshot.chats.map(c=>
   c.activity?.kind==='message' ? {...c,activity:{...c.activity,unreadCount:unread.get(c.activity.id)??1}} : c) });
 const messages = [], sends = [], modelRequests = [];
@@ -199,7 +199,7 @@ try {
   const dismissals = [];
   const confirmations = [];
   const broadcastActions = [];
-  const taskConsents = [];
+  const replyChanges = [];
   let showingBroadcast = false;
   const deletions = [], scopeChanges = [];
   let rejectDeletion = false;
@@ -225,16 +225,7 @@ try {
       assert.deepEqual(request.params,{approvalId:'timed-out-draft',decision:'recheck'});
       return local(nativeView(service.snapshot()));
     }
-    // The archived service knows only reply settings. Mirror the native
-    // consent response while requiring the renderer to preserve both fields.
-    if (request.method==='agent.replies' && Object.hasOwn(request.params,'taskExtraction')) {
-      const {taskExtraction:choice,...settings}=request.params;
-      assert.deepEqual(settings,service.snapshot().agent.replySettings);
-      taskConsents.push(choice);
-      taskExtraction=choice && {...choice,generation:'new',afterMs:clock} || undefined;
-      service.bump();
-      return local(nativeView(service.snapshot()));
-    }
+    if (request.method==='agent.replies') replyChanges.push(request.params);
     // On an already-configured app the archived CLI fixture calls its
     // authorization-only path 'create'. Rust rejects a missing/replaced app.
     if(request.method==='connection.start' && request.params.mode==='reauthorize'){
@@ -432,6 +423,13 @@ try {
       if (request.expectedRevision===service.revision) reviewVersions.memoryVersion='removed-'+deletions.length;
     }
     const reply = await service.handle(request);
+    // The archived JS service predates the combined stop. Reflect the native
+    // receipt here. Core tests check its transaction and restart behavior.
+    if (reply.ok && request.method==='reading.pause' && request.params.paused) {
+      await service.agent.handle('agent.configure',{enabled:false});
+      reply.data=service.snapshot();
+      reply.revision=service.revision;
+    }
     if (showingBroadcast && reply.ok && request.method==='data.messages' && request.params.chatId==='oc_group') {
       for (const row of reply.data.messages) {
         if (row.messageId==='om_auto') Object.assign(row,{mentionsAll:true,mentionedMe:true});
@@ -545,6 +543,20 @@ try {
   await click('补充读取权限'); await until(() => polls === 4); login.resolve('grant');
   await button('查看会话').waitFor(); await screenshot('connected');
   assert.equal(service.snapshot().connection.readReady, true);
+  const accountRows = dialog.locator('.account-rows .line');
+  assert.equal(await accountRows.count(),3);
+  assert.equal(await dialog.getByRole('button',{name:/发送方式/}).count(),0);
+  for (const label of ['收信授权','扩展权限','授权详情']) {
+    await accountRows.filter({hasText:label}).click();
+    assert.equal(await dialog.locator('.dlg-title h2').innerText(),label);
+    if (label==='授权详情') {
+      assert.match(await dialog.innerText(),/当前授权到期.*续期凭据到期.*令牌类型/s);
+      assert.doesNotMatch(await dialog.innerText(),/设备密钥|available/);
+      await screenshot('authorization-details');
+    }
+    await dialog.locator('.dlg-title').getByRole('button',{name:'返回'}).click();
+    assert.equal(await dialog.locator('.dlg-title h2').innerText(),'飞书账号');
+  }
   const syncCount = () => commands.filter(command => command === 'chats.discover').length;
   await until(() => syncCount() === 2 && service.snapshot().chats.length === 2);
   await click('查看会话');
@@ -1194,16 +1206,19 @@ try {
   await page.evaluate(s=>globalThis.pushState(s),nativeView(service.snapshot()));
   assert.equal(await inline.inputValue(),'请把链接发来。');
   // Reauthorizing the same account keeps the approval, not an unsent edit.
-  const relogin = structuredClone(nativeView(service.snapshot()));
-  relogin.connection.sessionId = randomUUID();
+  // Change the fixture's session too, so a background refresh during the
+  // edit cannot revert the simulated login ahead of the second transition.
+  const originalSession = service.connection.sessionId;
   const inlineReview = page.getByRole('checkbox',{name:'核验后复盘修改稿'});
   await inlineReview.uncheck();
-  await page.evaluate(s=>globalThis.pushState(s),relogin);
+  service.connection.sessionId = randomUUID();
+  service.changed();await events;
   assert.equal(await inline.inputValue(),'可以，麻烦发一下链接。');
   assert.equal(await inlineReview.count(),0);
   await inline.fill('重新登录后的新修改。');
   assert.equal(await inlineReview.isChecked(),true);
-  await page.evaluate(s=>globalThis.pushState(s),nativeView(service.snapshot()));
+  service.connection.sessionId = originalSession;
+  service.changed();await events;
   assert.equal(await inline.inputValue(),'可以，麻烦发一下链接。');
   await inline.fill('请把链接发来。');
   assert.equal(sends.length,1);
@@ -1307,32 +1322,32 @@ try {
   assert.deepEqual([sends.length,modelRequests.length],beforeBroadcast);
   await nav('概览');
   const grantBefore=service.globalRead(),policyBefore=service.snapshot().agent.defaultPolicy;
-  await collector.click();await until(()=>service.globalRead().collectionPaused===true);
-  assert.equal(service.snapshot().agent.enabled,true);assert.equal(service.inbox.current(),null);
+  const agentChanges=()=>commands.filter(m=>m==='agent.configure').length;
+  const beforePause=agentChanges();
+  assert.equal(await agent.isChecked(),true);
+  await collector.click();await until(()=>service.globalRead().collectionPaused===true && !service.snapshot().agent.enabled);
+  await events;
+  assert.equal(service.inbox.current(),null);
+  assert.equal(await collector.isChecked(),false);
+  assert.equal(await agent.isChecked(),false);
+  assert.equal(await agent.isDisabled(),true);
+  assert.equal(await agent.getAttribute('title'),'请先恢复自动收集');
+  assert.equal(agentChanges(),beforePause,'a single pause request must stop both');
   await collector.click();await until(()=>service.globalRead().collectionPaused===false);
   assert.deepEqual(service.globalRead(),{...grantBefore,collectionPaused:false});
   assert.deepEqual(service.snapshot().agent.defaultPolicy,policyBefore);
+  assert.equal(service.snapshot().agent.enabled,false);
+  assert.equal(await agent.isChecked(),false);
+  assert.equal(agentChanges(),beforePause);
+  await agent.click();await until(()=>service.snapshot().agent.enabled);
   await agent.click();await until(()=>!service.snapshot().agent.enabled);
   assert.equal(await collector.isChecked(),true);
   await click('管理');await screenshot('overview-controls');
   assert.equal(await dialog.getByRole('switch').count(),0);
   assert.equal(await dialog.getByRole('combobox').count(),2);
   assert.doesNotMatch(await dialog.innerText(),/全局规则|自动收集|全部停止/);
-  const recognize = dialog.getByRole('checkbox',{name:'从我的发言中识别待办'});
-  assert.ok(await recognize.isEnabled());
-  assert.ok(!await recognize.isChecked());
-  assert.match(await dialog.innerText(),/你的新发言、同一会话的相关消息和待办标题.*只创建本机待办，接管后仍可识别/);
-  await recognize.check();
-  await save();
-  assert.deepEqual(taskConsents,[{grantId:grantBefore.grantId,modelFingerprint:fixtureModel.fingerprint,confirm:true}]);
-  await click('管理');
-  assert.ok(await recognize.isChecked());
-  await recognize.uncheck();
-  await save();
-  assert.equal(taskConsents[1],false);
-  assert.equal(service.snapshot().agent.enabled,false);
-  await click('管理');
-  assert.ok(!await recognize.isChecked());
+  assert.equal(await dialog.getByRole('checkbox').count(),0);
+  assert.doesNotMatch(await dialog.innerText(),/从我的发言中识别待办|在持续收信的会话中|接管后仍可识别|开启持续收信并授权自主代理后可用/);
   const scope=dialog.getByRole('combobox',{name:'回复范围'}),delivery=dialog.getByRole('combobox',{name:'发送方式'});
   const pick=async (trigger,name)=>{
     await trigger.click();
@@ -1348,7 +1363,7 @@ try {
   await click('管理');assert.equal(await scope.innerText(),'仅私聊');assert.equal(await delivery.innerText(),'自动发送');
   await pick(scope,'私聊和群内 @我');await pick(delivery,'逐条确认');await save();
   assert.deepEqual(service.snapshot().agent.replySettings,{scope:'both',delivery:'review'});
-  assert.equal(taskConsents.length,2);
+  assert.deepEqual(replyChanges,[{scope:'direct',delivery:'auto'},{scope:'both',delivery:'review'}]);
   assert.equal(service.snapshot().agent.enabled,false);
   await nav('会话');await click('待处理');
   assert.match(await page.locator('.empty-detail').innerText(),/确认发送.*补充信息.*核对结果.*自主代理已关闭/s);

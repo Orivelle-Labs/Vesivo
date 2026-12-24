@@ -2836,7 +2836,7 @@ mod tests {
             assert!(!w.model_allowed(&r), "context accepted {path}");
         }
         *w.model_context.lock().unwrap() = snapshot.clone();
-        // An explicit handoff keeps only the separately consented, read-only
+        // An explicit handoff keeps the inbox policy's read-only
         // task route. All model and grant checks still apply to every attempt.
         let mut extract = r.clone();
         extract.tools.clear();
