@@ -134,10 +134,10 @@ export function useConversationHistory(chat: ComputedRef<Chat | undefined>, targ
     const params = {chatId:selected.chatId, activityId:activity.id};
     marking = activity.id;
     try {
-      let conflict = false;
-      await client.call('chats.markRead', params, {onRevisionConflict: () => { conflict = true; }});
-      if (conflict && opened.value && identity.value === key && chat.value?.activity?.id === activity.id && hasNewActivity(chat.value))
-        await client.call('chats.markRead', params);
+      await client.call('chats.markRead', params, {stillReading:()=>opened.value && identity.value===key
+        && chat.value?.activity?.id===activity.id && hasNewActivity(chat.value)
+        && scroller.value===view && !document.hidden && document.hasFocus() && !document.querySelector('[role="dialog"]')
+        && view.scrollHeight-view.scrollTop-view.clientHeight<=24});
     } finally {
       if (marking === activity.id) marking = '';
     }

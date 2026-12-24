@@ -364,6 +364,100 @@ fn idle_inbox_progress_does_not_invalidate_pending_owner_actions() {
 }
 
 #[test]
+fn memory_scope_survives_idle_collection_with_one_receipt_per_click() {
+    let (_root, h, mut v) = setup();
+    let saved = call(
+        &mut v,
+        "memory.save",
+        json!({"chatId":PERSON,"category":"style","text":"先说结论","expiresAtMs":null,"allowedChatIds":[PERSON]}),
+    );
+    let id = &saved["agent"]["memories"][0]["memoryId"];
+    let grant = s(&saved["readGrants"][0]["grantId"]);
+    for (action, scope, disabled) in [
+        ("global", "global", false),
+        ("chat", "chat", false),
+        ("disable", "chat", true),
+        ("enable", "chat", false),
+    ] {
+        let shown = v.snapshot().unwrap();
+        let r = json!({"requestId":v.id(),"method":"memory.manage","expectedRevision":shown["revision"],
+            "params":{"action":action,"memoryId":id,"memoryVersion":shown["data"]["memoryVersion"]}});
+        for _ in 0..2 {
+            h.advance(31_000);
+            v.read_window(grant, PERSON).unwrap();
+        }
+        assert!(v.revision().unwrap() > n(&shown["revision"]));
+        let result = v.handle(&r, false);
+        assert_eq!(result["ok"], true, "{action}: {}", result["error"]);
+        let stored = &result["data"]["agent"]["memories"][0];
+        assert_eq!(stored["scope"], scope);
+        assert_eq!(stored["allowedChatIds"], json!([PERSON]));
+        assert_eq!(yes(&stored["disabled"]), disabled);
+        let after = v.revision().unwrap();
+        assert_eq!(v.handle(&r, false)["duplicate"], true);
+        assert_eq!(v.revision().unwrap(), after);
+    }
+    assert_eq!((h.count(), h.writes()), (0, 0));
+}
+
+#[test]
+fn saved_memory_version_fails_closed_before_claim_even_if_the_caller_has_a_new_revision() {
+    let (_root, h, mut v) = setup();
+    let first = call(
+        &mut v,
+        "memory.save",
+        json!({"chatId":PERSON,"category":"habit",
+        "text":"仅在本群使用","expiresAtMs":null,"allowedChatIds":[PERSON]}),
+    );
+    let id = &first["agent"]["memories"][0]["memoryId"];
+    let stale =
+        json!({"memoryId":id,"action":"global","memoryVersion":first["data"]["memoryVersion"]});
+    let changed = call(
+        &mut v,
+        "memory.save",
+        json!({"memoryId":id,"chatId":PERSON,"category":"habit",
+        "text":"更新后的内容","expiresAtMs":null,"allowedChatIds":[]}),
+    );
+    let rev = changed["revision"].clone();
+    let r =
+        json!({"requestId":v.id(),"method":"memory.manage","params":stale,"expectedRevision":rev});
+    let result = v.handle(&r, false);
+    assert_eq!(result["error"]["code"], "memory_changed");
+    assert_eq!(result["revision"], rev);
+    assert!(
+        !v.db
+            .exists(
+                "SELECT 1 FROM requests WHERE request_id=?",
+                [s(&r["requestId"])]
+            )
+            .unwrap()
+    );
+    for action in ["dismiss", "confirm"] {
+        let invalid = request(
+            &mut v,
+            "memory.manage",
+            merged(stale.clone(), &json!({"action":action})),
+        );
+        assert_eq!(invalid["error"]["kind"], "validation");
+        assert!(invalid["error"].get("code").is_none());
+    }
+    let mut denied = r.clone();
+    denied["params"]["memoryVersion"] = changed["data"]["memoryVersion"].clone();
+    denied["params"]["memoryId"] = json!("missing");
+    let result = v.handle(&denied, false);
+    assert_eq!(result["error"]["kind"], "permission");
+    assert!(result["error"].get("code").is_none());
+    let replay = v.handle(&r, false);
+    assert_eq!(replay["error"]["kind"], "conflict");
+    assert!(replay["error"].get("code").is_none());
+    assert_eq!(
+        v.snapshot().unwrap()["agent"]["memories"][0]["scope"],
+        "chat"
+    );
+    assert_eq!((h.count(), h.writes()), (0, 0));
+}
+
+#[test]
 fn stale_approvals_grants_and_resumptions_are_not_rebased_on_inbox_progress() {
     let (_dir, h, mut v) = setup();
     let view = v.snapshot().unwrap();

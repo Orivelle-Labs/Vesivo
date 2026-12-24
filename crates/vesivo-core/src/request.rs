@@ -19,19 +19,104 @@ pub fn protective_control(method: &str, params: &V) -> bool {
         _ => false,
     }
 }
-// Only an uninterrupted span of inbox bookkeeping is interchangeable with
-// the state the owner saw. Keep grants, approvals, resumptions, deletion
-// and all new commands on the exact revision check by default.
-fn accepts_read_progress(method: &str, params: &V) -> bool {
-    match method {
+// An uninterrupted stretch of collector bookkeeping is safe only for these
+// commands. Explicitly classify every product write. New commands default to
+// exact revision until the contract test is updated with their decision.
+#[derive(Clone, Copy, PartialEq)]
+enum Admission {
+    Exact,
+    Collector,
+    ManualPreview,
+}
+
+fn admission(method: &str, params: &V) -> Option<Admission> {
+    use Admission::*;
+    let action = s(&params["action"]);
+    Some(match method {
         "preferences.save" | "chats.discover" | "chats.markRead" | "memory.save"
         | "tasks.local" | "tasks.capture" | "tasks.handled" | "tasks.inbox" | "tasks.create"
-        | "tasks.update" | "agent.focusSave" | "agent.focusAction" => true,
-        "agent.learnNow" => params.get("selection").is_some(),
-        "chats.update" => matches!(s(&params["decision"]), "denied" | "revoked"),
-        "memory.manage" => matches!(s(&params["action"]), "confirm" | "dismiss" | "disable"),
-        _ => protective_control(method, params),
+        | "tasks.update" | "agent.focusSave" | "agent.focusAction" | "agent.learning" => Collector,
+        "memory.manage" => match action {
+            "confirm" | "dismiss" | "disable" => Collector,
+            "global" | "chat" | "enable" if params.get("memoryVersion").is_some() => Collector,
+            _ => Exact,
+        },
+        "agent.learnNow" if params.get("selection").is_some() => Collector,
+        "agent.learnNow" => ManualPreview,
+        "chats.update" if matches!(s(&params["decision"]), "denied" | "revoked") => Collector,
+        "tasks.control" if action == "complete" => Collector,
+        "agent.focusManage" if action == "remove" => Collector,
+        "runtime.pause"
+        | "reading.pause"
+        | "agent.configure"
+        | "agent.takeover"
+        | "tasks.control"
+        | "reading.revoke"
+        | "agent.policy.revoke"
+            if protective_control(method, params) =>
+        {
+            Collector
+        }
+        "runtime.pause"
+        | "reading.pause"
+        | "agent.configure"
+        | "agent.takeover"
+        | "tasks.control"
+        | "chats.update"
+        | "agent.focusManage"
+        | "agent.replies"
+        | "agent.drafts"
+        | "agent.policy.save"
+        | "agent.policy.inherit"
+        | "approvals.decide"
+        | "connection.prepare"
+        | "connection.start"
+        | "connection.openBrowser"
+        | "connection.complete"
+        | "connection.confirmIdentity"
+        | "connection.cancel"
+        | "connection.disconnect"
+        | "connection.archivePreparation"
+        | "connection.authorizeTools"
+        | "documents.resolveWiki"
+        | "reading.inbox"
+        | "reading.grant"
+        | "reading.run"
+        | "data.deleteBodies"
+        | "data.clearConfiguration"
+        | "data.eraseAll"
+        | "memory.delete"
+        | "native.bump" => Exact,
+        _ => return None,
+    })
+}
+
+impl Service {
+    fn current_for(&self, method: &str, params: &V, expected: i64, current: i64) -> bool {
+        if expected >= current {
+            return expected == current;
+        }
+        match admission(method, params).unwrap_or(Admission::Exact) {
+            Admission::Exact => false,
+            Admission::Collector => self.only_read_progress(expected, current),
+            Admission::ManualPreview => self
+                .agent
+                .manual_preview
+                .borrow()
+                .as_ref()
+                .is_some_and(|preview| expected >= preview.since),
+        }
     }
+}
+
+#[test]
+fn every_product_write_has_an_explicit_revision_policy() {
+    for method in CONTRACT["fields"].as_object().unwrap().keys() {
+        if needs_receipt(method) {
+            assert!(admission(method, &json!({})).is_some(), "classify {method}");
+        }
+    }
+    assert!(admission("not.a.command", &json!({})).is_none());
 }
 fn read_only(method: &str) -> bool {
     items(&CONTRACT["readOnly"]).iter().any(|m| m == method)
@@ -63,6 +148,14 @@ fn validate(r: &V, internal: bool) -> Result<()> {
             || uuid::Uuid::parse_str(s(&p["attemptId"])).is_err())
     {
         return fail("validation", "请明确确认归档当前连接准备。");
+    }
+    if m == "memory.manage"
+        && let Some(version) = p.get("memoryVersion")
+        && (!stable_id(version)
+            || !stable_id(&p["memoryId"])
+            || !matches!(s(&p["action"]), "enable" | "disable" | "global" | "chat"))
+    {
+        return fail("validation", "请核对记忆版本。");
     }
     if needs_receipt(m)
         && !r["expectedRevision"]
@@ -126,6 +219,10 @@ impl Service {
             "invalid"
         };
         let mut claimed = false;
+        // Only these two checks run before registration and may authorize the
+        // client to re-evaluate the original click. A domain conflict, a claimed
+        // receipt or an uncertain result must never carry this signal.
+        let mut rejected_before_claim = None;
         let result = (|| -> Result<(V, bool)> {
             validate(r, internal)?;
             let m = s(&r["method"]);
@@ -190,21 +287,16 @@ impl Service {
                 self.atomic(|| {
                     let expected = n(&r["expectedRevision"]);
                     let current = self.revision()?;
-                    let same_preview = m == "agent.learnNow"
-                        && p.get("selection").is_none()
-                        && expected < current
-                        && self
-                            .agent
-                            .manual_preview
-                            .borrow()
-                            .as_ref()
-                            .is_some_and(|p| expected >= p.since);
-                    if expected != current
-                        && !same_preview
-                        && !(accepts_read_progress(m, p)
-                            && self.only_read_progress(expected, current))
-                    {
+                    if !self.current_for(m, p, expected, current) {
+                        rejected_before_claim = Some("stale_revision");
                         return fail("conflict", "状态已变化，请刷新后再确认。");
+                    }
+                    if m == "memory.manage"
+                        && let Some(version) = p.get("memoryVersion")
+                        && s(version) != self.memory_version.borrow().as_str()
+                    {
+                        rejected_before_claim = Some("memory_changed");
+                        return fail("conflict", "记忆已更新，请重新核对。");
                     }
                     self.db.execute(
                         "INSERT INTO requests VALUES (?,?,?,'started',NULL,?)",
@@ -243,7 +335,11 @@ impl Service {
                 if claimed {
                     let _=self.db.execute("UPDATE requests SET status='failed',error_kind=? WHERE request_id=? AND status='started'",params![err.kind,id]);
                 }
-                json!({"requestId":id,"ok":false,"revision":rev,"error":err})
+                let mut reply = json!({"requestId":id,"ok":false,"revision":rev,"error":err});
+                if !claimed && let Some(code) = rejected_before_claim {
+                    reply["error"]["code"] = json!(code);
+                }
+                reply
             }
         }
     }

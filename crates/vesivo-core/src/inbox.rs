@@ -29,8 +29,8 @@ pub(crate) struct Inbox {
     monitor: Monitor,
     mute_cursor: usize,
     reading: bool,
-    // A single collection cycle can publish several revisions while the
-    // coordinator is busy. A gap (including a request receipt) ends the span.
+    // Empty cycles can publish several revisions while a click is in flight.
+    // Only adjacent bookkeeping events extend this span. A real change breaks it.
     idle_read: Option<(i64, i64)>,
 }
 
@@ -95,12 +95,16 @@ impl Service {
                 // reading is off. Include its one receipt only if discovery
                 // succeeded without changing the directory or binding.
                 let receipt = self.revision()?;
+                let previous = self.inbox.idle_read;
                 let page = self.discover(p)?;
                 if let Some((start, _)) = &mut self.inbox.idle_read
                     && *start == receipt
                     && receipt > 0
                 {
-                    *start -= 1;
+                    *start = match previous {
+                        Some((first, last)) if last == receipt - 1 => first,
+                        _ => receipt - 1,
+                    };
                 }
                 return Ok(page);
             }

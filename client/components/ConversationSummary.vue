@@ -110,7 +110,9 @@ async function decide(action:'confirm'|'dismiss'){
   const changes=()=>({text:draft.value.trim(),category:category.value,...scopeParams(scope.value)});
   const seen=JSON.stringify(changes());
   const same=()=>!closed && !!available.value && memoryId===note.value?.memoryId && seen===JSON.stringify(changes());
-  const ok=await client.call('memory.manage',{memoryId,action,...(action==='confirm'?changes():{})},{canRetryConfirm:same});
+  const version=client.snapshot?.data.proposalVersion;
+  const canRetryDismiss=async()=>!!version && client.snapshot?.data.proposalVersion===version && same();
+  const ok=await client.call('memory.manage',{memoryId,action,...(action==='confirm'?changes():{})},{canRetryConfirm:same,canRetryDismiss});
   if(ok){client.notify(action==='confirm'?'已写入记忆。':'已忽略这条建议。');emit('close');}
   else if(!closed)error.value=client.error||'未能保存，请核对这条建议。';
 }

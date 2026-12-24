@@ -108,6 +108,8 @@ impl Service {
         Ok(view)
     }
     pub(crate) fn inbox_cancel(&mut self) {
+        // An interrupted read may have a queued stop. Its handoff remains
+        // valid until a non-bookkeeping revision or a new grant supersedes it.
         self.inbox.monitor.due = None;
     }
     pub(super) fn current_inbox(&self) -> Result<Option<V>> {
@@ -136,6 +138,7 @@ impl Service {
         };
         let id = s(&g["grantId"]);
         if self.inbox.monitor.grant != id {
+            self.inbox.idle_read = None;
             self.inbox.monitor = Monitor::new(id);
         }
         if self.inbox.monitor.due.is_none() {
@@ -143,7 +146,6 @@ impl Service {
             return Ok(());
         }
         let epoch = self.epoch;
-        self.inbox.idle_read = None;
         let result = self.inbox_cycle(&g);
         if self.epoch != epoch || self.current_inbox()?.is_none_or(|v| v["grantId"] != id) {
             self.inbox_cancel();

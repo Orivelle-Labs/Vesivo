@@ -90,6 +90,30 @@ fn decision(t: &V, choice: &str) -> V {
     json!({"taskId":t["taskId"],"version":t["localVersion"],"choice":choice})
 }
 #[test]
+fn changing_memory_does_not_edit_personal_work_or_accept_legacy_tasks() {
+    let (_root, _, mut v) = setup();
+    let old = legacy(&v, "old");
+    let receipt = change(&mut v, create());
+    let task = row(&mut v, &receipt["taskId"]);
+    let saved = call(
+        &mut v,
+        "memory.save",
+        json!({"chatId":PERSON,"category":"habit",
+        "text":"每周五核对进度","expiresAtMs":null,"allowedChatIds":[PERSON]}),
+    );
+    call(
+        &mut v,
+        "memory.manage",
+        json!({"action":"global","memoryVersion":saved["data"]["memoryVersion"],
+        "memoryId":saved["agent"]["memories"][0]["memoryId"]}),
+    );
+    assert_eq!(row(&mut v, &old)["legacyCandidate"], true);
+    assert_eq!(row(&mut v, &receipt["taskId"]), task);
+    change(&mut v, undo(&receipt));
+    assert_eq!(items(&work(&mut v)).len(), 1);
+}
+
+#[test]
 fn legacy_review_is_explicit_atomic_and_excludes_manual_or_already_edited_tasks() {
     let (_root, h, mut v) = setup();
     let a = legacy(&v, "a");
