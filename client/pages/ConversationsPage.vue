@@ -10,8 +10,8 @@ import ConversationAvatar from '../components/ConversationAvatar.vue';
 import Icon from '../components/Icon.vue';
 import Modal from '../components/Modal.vue';
 import MessageText from '../components/MessageText.vue';
-import { messageBody } from '../message-text';
-import { inboxSections, progressLabel, reviewLabel, turnSize, type ConversationGroup, type ConversationTab } from '../conversations';
+import { messageBody, plainMessageText } from '../message-text';
+import { inboxSections, progressLabel, reviewLabel, turnSize, type ConversationGroup, type ConversationItem, type ConversationTab } from '../conversations';
 import { dateLabel } from '../agent';
 import { day, outgoing, sender, timeLabel, useConversationHistory, useHandledHistory } from '../conversation-history';
 import { useClientStore } from '../stores/client';
@@ -142,6 +142,11 @@ const pendingHint = computed(() => {
   return '';
 });
 
+function issueLabel(item:ConversationItem, index:number) {
+  const text = plainMessageText(item.task?.incoming || item.summary,true);
+  return [index+1,progressLabel(item.task),Array.from(text).slice(0,70).join('')].filter(Boolean).join(' · ');
+}
+
 let manualTab = false;
 function changeTab(value: ConversationTab) {
   manualTab = true;
@@ -263,7 +268,7 @@ const titleTooLong = computed(() => new TextEncoder().encode(title.value.trim())
 function add(message?:MessageView) {
   if (!message?.text || message.deleted || message.bodyDeleted) return;
   capture.value = message;
-  title.value = Array.from(message.text.trim()).slice(0,56).join('');
+  title.value = Array.from(plainMessageText(message.text).trim()).slice(0,56).join('');
 }
 watch([() => active.value?.key, () => client.snapshot?.data.bodyCount], ([key,count],[old,previous]) => {
   if (key !== old || (count ?? 0) < (previous ?? 0)) capture.value = undefined;
@@ -332,7 +337,7 @@ async function saveTask() {
                   <span v-if="r.issues" class="tag">{{ r.issues.length>1 ? r.issues.length+' 项' : reviewLabel(r) }}</span>
                   <time v-if="r.time">{{timeLabel(r.time,true)}}</time>
                 </span>
-                <span v-if="r.summary" class="row-summary ellipsis"><template v-if="r.senderName">{{r.senderName}}：</template><MessageText :text="r.summary" :mentions-all="r.mentionsAll || r.task?.mentionsAll" :mentioned-me="r.mentionedMe || (r.approval?.toolName==='messages_reply' && names.get(r.chatId)?.chatType==='group' && r.task?.businessKey.startsWith('inbox:'))"/></span>
+                <span v-if="r.summary" class="row-summary ellipsis"><template v-if="r.senderName">{{r.senderName}}：</template><MessageText :text="r.summary" preview :mentions-all="r.mentionsAll || r.task?.mentionsAll" :mentioned-me="r.mentionedMe || (r.approval?.toolName==='messages_reply' && names.get(r.chatId)?.chatType==='group' && r.task?.businessKey.startsWith('inbox:'))"/></span>
               </span>
             </button>
           </TransitionGroup>
@@ -369,7 +374,7 @@ async function saveTask() {
         <label v-if="issues.length>1" class="vc-issues">
           <span>{{issues.length}} 项待处理</span>
           <select v-model="issueId" aria-label="切换待处理事项">
-            <option v-for="(item,i) in issues" :key="item.key" :value="item.task?.taskId||item.key">{{[i+1,progressLabel(item.task),(item.task?.incoming||item.summary).slice(0,70)].filter(Boolean).join(' · ')}}</option>
+            <option v-for="(item,i) in issues" :key="item.key" :value="item.task?.taskId||item.key">{{issueLabel(item,i)}}</option>
           </select>
         </label>
         <div class="history" ref="scroller" @scroll.passive="markRead" @pointerdown="opened=activeRow?.key || ''; markRead()">
@@ -395,7 +400,7 @@ async function saveTask() {
               </div>
             </article>
           </template>
-          <div v-if="incoming && !source && !loading" class="msg"><div class="content"><span class="sender">消息原文</span><div class="bubble"><MessageText :text="incoming"/></div></div></div>
+          <div v-if="incoming && !source && !loading" class="msg"><div class="content"><span class="sender">消息原文</span><div class="bubble"><MessageText :text="incoming" preview/></div></div></div>
           <div v-if="!history.length && !incoming && !loading" class="empty"><Icon name="messages"/>暂无本机消息</div>
         </div>
         <div ref="dock" class="dock">
@@ -447,7 +452,7 @@ async function saveTask() {
       <button v-for="record in records" :key="record.taskId" type="button" :aria-pressed="task?.taskId===record.taskId" @click="recordId=record.taskId; showRecords=false">
         <time>{{dateLabel(record.updatedAtMs)}}</time>
         <strong>{{record.reason}}</strong>
-        <span v-if="record.incoming"><MessageText :text="record.incoming"/></span>
+        <span v-if="record.incoming"><MessageText :text="record.incoming" preview/></span>
       </button>
     </div>
   </Modal>

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { messageBody, messageRuns } from '../../../client/message-text.ts';
+import { messageBody, messageRuns, plainMessageText } from '../../../client/message-text.ts';
 
 test('only balanced Feishu styles and Markdown emphasis become formatted text', () => {
   const runs = messageRuns('普通<b>加粗<i>嵌套</i></b> **周二** 或 __周三__<br/>结束');
@@ -10,6 +10,36 @@ test('only balanced Feishu styles and Markdown emphasis become formatted text', 
   for (const literal of ['a__b__c','<b>未闭合','**未闭合','<img src=x>','<strong onclick="test">字</strong>']) {
     assert.equal(messageRuns(literal).map(r=>r.text).join(''),literal);
     assert.ok(messageRuns(literal).every(r=>!r.bold));
+  }
+});
+
+test('Feishu bold survives escaped delimiters, Markdown fragments and mentions', () => {
+  for (const value of ['<B>发布范围</B>', '&lt;b&gt;发布范围&lt;/b&gt;', '\\<b\\>发布范围\\</b\\>', '<strong>发布范围<\\/strong>']) {
+    assert.deepEqual(messageRuns(value).map(r=>[r.text,r.bold]),[['发布范围',true]]);
+  }
+  const runs = messageRuns('请<b>核对 ** @小许</b> 的 __备注__');
+  assert.equal(runs.map(r=>r.text).join(''),'请核对 ** @小许 的 备注');
+  assert.deepEqual(runs.filter(r=>r.bold).map(r=>r.text),['核对 ** ','@小许','备注']);
+  assert.ok(runs.find(r=>r.text==='@小许').mention);
+  for (const literal of ['&lt;b onclick=x&gt;保留&lt;/b&gt;','&lt;img src=x&gt;', '\\<b>未闭合']) {
+    assert.equal(messageRuns(literal).map(r=>r.text).join(''),literal);
+  }
+});
+
+test('clipped bold stays readable in excerpts, while full messages preserve unfinished tags', () => {
+  const cases = [
+    ['📅'+'会'.repeat(84),'<b>周五'],
+    ['会'.repeat(592),'<b>周五</b'],
+    ['会'.repeat(404),'<strong>周五</stro…'],
+  ];
+  for (const [prefix,tail] of cases) {
+    const text=prefix+tail;
+    assert.equal(plainMessageText(text),text);
+    assert.equal(plainMessageText(text,true),prefix+(text.endsWith('…')?'周五…':'周五'));
+    assert.equal(messageRuns(text,true).find(r=>r.text.startsWith('周五')).bold,true);
+  }
+  for (const literal of ['金额 < 50，<img src=x>','这里的 <b> 是什么意思？','<b>']) {
+    assert.equal(plainMessageText(literal,true),literal);
   }
 });
 

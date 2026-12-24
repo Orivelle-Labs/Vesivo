@@ -134,7 +134,7 @@ const timestamp=(at:number)=>new Date(at).toLocaleString('zh-CN',{month:'numeric
       <div class="focus-sources">
         <p v-if="source.messages.length<source.item.sources.length">部分原文已撤回或删除。</p>
         <article v-for="m in source.messages" :key="m.messageId">
-          <time>{{m.sender}} · {{timestamp(m.createTimeMs)}}</time><p><MessageText :text="m.text"/>{{m.truncated?"…（原文较长，仅展示前 2400 字）":""}}</p>
+          <time>{{m.sender}} · {{timestamp(m.createTimeMs)}}</time><p><MessageText :text="m.text" :preview="m.truncated"/>{{m.truncated?"…（原文较长，仅展示前 2400 字）":""}}</p>
         </article>
       </div>
     </Modal>

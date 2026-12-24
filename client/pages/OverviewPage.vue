@@ -5,6 +5,7 @@ import { useClientStore } from '../stores/client';
 import { type ConversationItem, noReplyDecision, progressLabel, reviewLabel, reviewIdentity, turnSize } from '../conversations';
 import { timeLabel } from '../conversation-history';
 import { dueLabel, learningStatus, noteLabel } from '../overview';
+import MessageText from '../components/MessageText.vue';
 import ConversationAvatar from '../components/ConversationAvatar.vue';
 import ConversationReview from '../components/ConversationReview.vue';
 import IncomingTrend from '../components/IncomingTrend.vue';
@@ -131,7 +132,7 @@ async function complete() {
                 <strong><span>{{chatName(r.chatId)}}</span>
                   <span v-if="chats.get(r.chatId)?.chatType==='group' && r.task?.businessKey.startsWith('inbox:')" class="at">{{r.task.mentionsAll?'@所有人':'@我'}}</span>
                 </strong>
-                <span class="summary"><template v-if="sender(r)">{{sender(r)}}：</template>{{incoming(r)}}</span>
+                <span class="summary"><template v-if="sender(r)">{{sender(r)}}：</template><MessageText :text="incoming(r)" preview/></span>
               </span>
               <span class="detail">
                 <time v-if="r.time">{{timeLabel(r.time,true)}}</time>
@@ -202,7 +203,7 @@ async function complete() {
   <Modal v-if="review" :key="reviewKey" :open="true" :title="(reply(review)?'审阅回复':reviewLabel(review))+' · '+chatName(review.chatId)"
     wide @update:open="reviewKey=''">
     <div class="vc vo-review">
-      <p class="vs-preserve-text"><template v-if="sender(review)">{{sender(review)}}：</template>{{incoming(review)}}</p>
+      <p class="vs-preserve-text"><template v-if="sender(review)">{{sender(review)}}：</template><MessageText :text="incoming(review)" preview/></p>
       <ConversationReview :key="client.reviewKey(review.key)" :item="review" :recipient="sender(review) || chatName(review.chatId)"/>
       <p v-if="client.error" class="vs-inline-notice" role="alert">{{client.error}}</p>
     </div>

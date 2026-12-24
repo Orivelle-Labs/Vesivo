@@ -2,8 +2,8 @@
 import { computed } from 'vue';
 import { messageRuns } from '../message-text';
 
-const props = defineProps<{text:string; mentionedMe?:boolean; mentionsAll?:boolean}>();
-const runs = computed(() => messageRuns(props.text));
+const props = defineProps<{text:string; preview?:boolean; mentionedMe?:boolean; mentionsAll?:boolean}>();
+const runs = computed(() => messageRuns(props.text,props.preview));
 </script>
 
 <template>

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, ref } from 'vue';
 import { useClientStore } from '../stores/client';
+import { plainMessageText } from '../message-text';
 import { sameLogin } from '../revision';
 import { canRequestDraft, replyDirections, sameReplyDraft, turnSize, type ConversationItem } from '../conversations';
 import ApprovalCard from './ApprovalCard.vue';
@@ -59,7 +60,7 @@ const titleTooLong = computed(() => new TextEncoder().encode(title.value.trim())
 function beginTracking() {
   if (!canClose.value || !task.value || client.busy || !client.feishuReady) return;
   const incoming = task.value.incoming || approval.value?.incoming || held.value?.incoming || '';
-  title.value = Array.from(incoming.replace(/\s+/g,' ').trim()).slice(0,56).join('');
+  title.value = Array.from(plainMessageText(incoming,true).replace(/\s+/g,' ').trim()).slice(0,56).join('');
   tracking.value = true;
 }
 async function recheck() {

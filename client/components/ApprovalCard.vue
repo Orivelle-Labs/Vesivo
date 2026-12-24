@@ -126,7 +126,7 @@ async function decide(decision: 'approve' | 'reject', direct = false) {
     <dl class="vs-review-fields">
       <template v-for="field in fields" :key="field.label">
         <template v-if="field.label === '最终发送正文' && approval.incoming">
-          <dt>{{messageCount && messageCount>1 ? '最后一条来信（共 '+messageCount+' 条）':'对方消息'}}</dt><dd class="vs-preserve-text"><MessageText :text="approval.incoming"/></dd>
+          <dt>{{messageCount && messageCount>1 ? '最后一条来信（共 '+messageCount+' 条）':'对方消息'}}</dt><dd class="vs-preserve-text"><MessageText :text="approval.incoming" preview/></dd>
           <template v-if="imageCount"><dt>起草参考</dt><dd>已向模型提供 {{ imageCount }} 张图片，仅发送下方文字。</dd></template>
         </template>
         <dt>{{ field.label }}</dt>
