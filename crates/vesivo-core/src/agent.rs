@@ -132,6 +132,16 @@ fn owner_spoke(m: &V, owner: &V, echoes: &std::collections::HashSet<String>, now
 fn draft_for_review(t: &V) -> bool {
     t["renewedAtMs"].is_i64() || yes(&t["reviewFollowUp"])
 }
+// Rechecking the same draft opens a fresh review window only for this version.
+// It never changes the message time used to reconcile delayed owner speech.
+fn reply_review_start(t: &V, incoming: i64) -> i64 {
+    let start = incoming.max(n(&t["renewedAtMs"]));
+    if t["draftCheck"]["version"] == t["informationVersion"] {
+        start.max(n(&t["draftCheck"]["at"]))
+    } else {
+        start
+    }
+}
 fn reply_draft(t: &V, p: &V) -> bool {
     t["source"]["type"] == "message"
         && (yes(&p["draftOnly"])

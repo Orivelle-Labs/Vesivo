@@ -777,7 +777,7 @@ impl Service {
                 .find(|m| m["messageId"] == *latest(&t))
                 .unwrap_or_default();
             let old = !target.is_null()
-                && self.now() - n(&target["createTimeMs"]).max(n(&t["renewedAtMs"])) > 6 * HOUR
+                && self.now() - reply_review_start(&t, n(&target["createTimeMs"])) > 6 * HOUR
                 && reply_draft(&t, &self.policy(&a, id)?);
             let focus = !t["focusDraft"].is_null();
             if focus {
@@ -791,8 +791,18 @@ impl Service {
                 {
                     continue;
                 }
-            } else if !out && (chat["chatType"] != "group" || mentioned(&target, &owner)) && !old {
-                continue;
+            } else if !out && (chat["chatType"] != "group" || mentioned(&target, &owner)) {
+                // The age limit stops unattended work. An unsent draft can
+                // stay in review without making its expired approval usable.
+                let waiting_draft = t["status"] == "waiting_owner"
+                    && items(&t["pendingCalls"]).len() == 1
+                    && t["pendingCalls"][0]["name"] == "messages_reply"
+                    && yes(&target["eligibleForReply"])
+                    && !yes(&target["deleted"])
+                    && !yes(&target["bodyDeleted"]);
+                if !old || waiting_draft {
+                    continue;
+                }
             }
             if t.get("incoming").is_none()
                 && !yes(&target["bodyDeleted"])

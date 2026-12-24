@@ -738,7 +738,7 @@ fn validate_agent(method: &str, p: &Value) -> NativeResult<()> {
                 p["approvalId"].as_str().is_some_and(valid_id)
                     && p["decision"]
                         .as_str()
-                        .is_some_and(|s| ["approve", "reject"].contains(&s)),
+                        .is_some_and(|s| ["approve", "reject", "recheck"].contains(&s)),
             )?;
         }
         "memory.save" => {
@@ -1695,8 +1695,13 @@ mod tests {
         let approved =
             json!({"approvalId":"a1","decision":"approve","replyText":"修改稿","review":true});
         assert!(valid("approvals.decide", approved.clone()));
+        assert!(valid(
+            "approvals.decide",
+            json!({"approvalId":"a1","decision":"recheck"})
+        ));
         for (key, value) in [
             ("decision", json!("reject")),
+            ("decision", json!("recheck")),
             ("chatId", json!("oc_new")),
             ("replyText", json!(" ")),
             ("review", json!("auto")),
