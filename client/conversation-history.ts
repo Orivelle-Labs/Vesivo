@@ -66,17 +66,41 @@ export function useConversationHistory(chat: ComputedRef<Chat | undefined>, targ
   let generation = 0;
   let renderedActivity = '', marking = '';
 
-  // The decision, progress and draft panels have different heights. Keep the
-  // current message visible when the reader was already at the end of the thread.
+  // Keep a grouped turn together when it fits. For a longer turn follow
+  // the message the decision refers to, without scrolling the page itself.
+  let followTurn = false;
+  function revealTurn(view:HTMLElement) {
+    const current = view.querySelector('.msg.current');
+    // A switch need not produce a scroll event if both messages fit right
+    // now. Remember the new target before the editor or window resizes.
+    followTurn = !!current;
+    if (!current || current===view.lastElementChild) {
+      view.scrollTop = view.scrollHeight;
+      return;
+    }
+    const bounds = view.getBoundingClientRect();
+    const focus = current.getBoundingClientRect();
+    const first = view.querySelector('.msg.grouped')?.getBoundingClientRect() ?? focus;
+    const top = focus.bottom-first.top <= bounds.height-24 ? first.top : focus.top;
+    if (focus.bottom > bounds.bottom-12) view.scrollTop += focus.bottom-bounds.bottom+12;
+    else if (top < bounds.top+12) view.scrollTop += top-bounds.top-12;
+  }
+
+  // Resizing the card follows the displayed turn, unless the reader has
+  // scrolled away to consult another part of the conversation.
   watch(scroller, (view, _, cleanup) => {
     if (!view) return;
-    let atEnd = true;
     const rememberPosition = () => {
-      atEnd = view.scrollHeight - view.scrollTop - view.clientHeight < 64;
+      const current = view.querySelector('.msg.current');
+      if (!current || current===view.lastElementChild) {
+        followTurn = !!current && view.scrollHeight-view.scrollTop-view.clientHeight < 64;
+        return;
+      }
+      const bounds = view.getBoundingClientRect(), focus = current.getBoundingClientRect();
+      followTurn = focus.top>=bounds.top && focus.bottom<=bounds.bottom;
     };
     const observer = new ResizeObserver(() => {
-      if (atEnd && view.lastElementChild?.matches('.msg.current')) view.scrollTop = view.scrollHeight;
-      rememberPosition();
+      if (followTurn) revealTurn(view);
     });
     view.addEventListener('scroll', rememberPosition, {passive:true});
     observer.observe(view);
@@ -174,11 +198,7 @@ export function useConversationHistory(chat: ComputedRef<Chat | undefined>, targ
     const view = scroller.value;
     if (!view || !current()) return;
     if (older) view.scrollTop = top + view.scrollHeight - height;
-    else if (!first || nearEnd) {
-      const focus = view.querySelector('.msg.current');
-      if (focus && focus !== view.lastElementChild) focus.scrollIntoView({block:'nearest'});
-      else view.scrollTop = view.scrollHeight;
-    }
+    else if (!first || nearEnd) revealTurn(view);
     if (!older && (page.length || chat.value?.activity?.kind === 'discovered')) renderedActivity = chat.value?.activity?.id ?? '';
     void markRead();
   }
@@ -186,7 +206,17 @@ export function useConversationHistory(chat: ComputedRef<Chat | undefined>, targ
   watch([identity, target, () => chat.value?.activity?.id,
     () => client.snapshot?.data.messageCount, () => client.snapshot?.data.bodyCount,
     () => client.snapshot?.data.operationCount],
-  ([key, message, , count, bodies], [previous, oldMessage, , oldCount, oldBodies]) => {
+  ([key, message, activity, count, bodies, ops], [previous, oldMessage, oldActivity, oldCount, oldBodies, oldOps]) => {
+    // Switching between loaded messages in this chat is only navigation.
+    // Preserve older pages and avoid flashing an empty history on each step.
+    if (key && key===previous && message && message!==oldMessage && activity===oldActivity
+        && count===oldCount && bodies===oldBodies && ops===oldOps && !loading.value && !failed.value
+        && history.value.some(m=>m.messageId===message)) {
+      void nextTick(()=>{
+        if (identity.value===key && target.value===message && scroller.value) revealTurn(scroller.value);
+      });
+      return;
+    }
     generation++;
     if (key !== previous || message !== oldMessage || (bodies ?? 0) < (oldBodies ?? 0) || (count ?? 0) < (oldCount ?? 0)) {
       renderedActivity = '';

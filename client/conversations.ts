@@ -89,6 +89,22 @@ export function reviewIdentity(item: ConversationItem) {
   return JSON.stringify([item.chatId, t.taskId, t.source?.messageIds?.at(-1)]);
 }
 
+// Select by the exact approval or decision key. If the turn changes state,
+// follow that turn. If it is finished, prefer its old next neighbour over
+// a new arrival that has just moved to the top of the queue.
+export function nextIssueKey(items:ConversationItem[], selected:string, previous:ConversationItem[] = []) {
+  if (items.some(item=>item.key===selected)) return selected;
+  const index = previous.findIndex(item=>item.key===selected);
+  if (index >= 0 && items.length && items[0].chatId===previous[index].chatId) {
+    const live = new Map(items.map(item=>[reviewIdentity(item),item.key]));
+    for (const old of [...previous.slice(index), ...previous.slice(0,index).reverse()]) {
+      const key = live.get(reviewIdentity(old));
+      if (key) return key;
+    }
+  }
+  return items[0]?.key ?? '';
+}
+
 export function progressLabel(t?: ConversationTask) {
   if (!t || (t.status !== 'queued' && t.status !== 'running')) return '';
   if (t.renewedAtMs && !t.hasPendingCalls && !t.pendingCalls?.length) {
@@ -109,10 +125,10 @@ export function turnSize(t?: ConversationTask) {
 }
 
 // A generic pending item can also be an aged message or an unfinished draft.
-// Only the model's explicit suggestion can be confirmed from the overview.
-export function noReplyDecision(item?: ConversationItem) {
+// Both views require the explicit suggestion and an untouched decision.
+export function noReplyDecision(item?: ConversationItem, note?:string) {
   const task = item?.task;
-  if (item?.review?.kind !== 'pending' || item.approval || task?.status !== 'waiting_owner'
+  if (note?.trim() || item?.review?.kind !== 'pending' || item.approval || item.heldDraft || task?.status !== 'waiting_owner'
       || task.hasPendingCalls || task.pendingCalls?.length
       || task.ownerReview !== 'skip' || task.informationVersion == null) return;
   return { action:'dismiss', taskId:task.taskId, version:task.informationVersion, note:'' } as const;
