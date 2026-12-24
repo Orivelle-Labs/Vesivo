@@ -210,7 +210,7 @@ try {
   const transfers = [];
   const slowSource = deferred(), sourceReturned = deferred();
   let recap, recapSaved;
-  const transcript = ['先核对文档的适用范围。','中午一起吃饭吗？','能帮我看一下文档吗？'].map((text,i)=>({
+  const transcript = ['先核对文档的<b>适用范围</b>。','中午一起吃饭吗？','能帮我看一下文档吗？'].map((text,i)=>({
     text,messageId:['om_scope','om_unrelated','om_auto'][i],senderName:['周航','林悦','周航'][i],
     createTimeMs:reviewTime+60_000*i,bytes:120,hash:String(i).repeat(64)
   }));
@@ -457,6 +457,7 @@ try {
         {...first,messageId:'om_card',msgType:'interactive',text:undefined,
           richText:'<b>项目通知</b>\n@小宋 @我 **周五** 前确认\n【查看】',mentionedMe:true},
         {...first,messageId:'om_post',msgType:'post',text:undefined,richText:'<b>阶段<i>进展</i></b> 正常'},
+        {...first,messageId:'om_escaped',text:'请在&lt;b&gt;周五&lt;/b&gt;之前确认<b>发布 ** 范围</b>。'},
         {...first,messageId:'om_markup',text:'__请核对__ <img src=x onerror="alert(1)">'},
         {...first,messageId:'om_old_card',msgType:'interactive',text:undefined,
           richText:restoredCard?'<b>补读成功</b>\n@林悦':undefined,canRestore:!restoredCard},
@@ -725,6 +726,9 @@ try {
   assert.deepEqual(await card.locator('strong').allTextContents(),['项目通知','周五']);
   assert.ok(await card.locator('strong').first().evaluate(el=>Number(getComputedStyle(el).fontWeight)>=700));
   assert.equal(await bubbles.locator('strong.italic').innerText(),'进展');
+  const marked=bubbles.filter({hasText:'之前确认'});
+  assert.equal(await marked.innerText(),'请在周五之前确认发布 ** 范围。');
+  assert.deepEqual(await marked.locator('strong').allTextContents(),['周五','发布 ** 范围']);
   assert.equal(await bubbles.locator('img').count(),0);
   assert.equal(await bubbles.filter({hasText:'请核对'}).locator('strong').innerText(),'请核对');
   assert.equal(commands.includes('reading.run'),false,'no implicit history backfill');
@@ -788,12 +792,13 @@ try {
   // First verify independent turns stay selectable and use a single badge.
   const pending=twoRows.agent.tasks.find(t=>t.businessKey.startsWith('inbox:') && t.status==='waiting_owner');
   const sameChat=structuredClone(twoRows);
-  sameChat.agent.tasks.push({...pending,taskId:'second-issue',businessKey:'inbox:second-issue',incoming:'第二个项目',status:'waiting_owner',question:'另一个问题',
+  sameChat.agent.tasks.push({...pending,taskId:'second-issue',businessKey:'inbox:second-issue',incoming:'<b>第二个项目</b>',status:'waiting_owner',question:'另一个问题',
     suggestions:['先核对第二个项目的验收范围','等排期确认后再提供交付日期'],pendingCalls:[],updatedAtMs:pending.updatedAtMs-1});
   await page.evaluate(s=>globalThis.pushState(s),sameChat);
   const issues=page.getByRole('combobox',{name:'切换待处理事项'});
   await issues.selectOption('second-issue');
   await page.locator('.askbox').getByText('另一个问题').waitFor();
+  assert.equal(await issues.locator('option:checked').innerText(),'2 · 第二个项目');
   assert.equal(await pendingBadge.innerText(),'1');
   assert.deepEqual(await displayedNames(),['林悦']);
   await issues.selectOption(pending.taskId);
@@ -829,9 +834,10 @@ try {
   twoRows.agent.approvals=[];
   const second=twoRows.chats.find(c=>c.chatId==='oc_second');
   second.lastMessageAtMs=clock-60000;
-  second.activity={id:'older',kind:'message',atMs:second.lastMessageAtMs,unreadCount:1,preview:'稍后回复。'};
+  second.activity={id:'older',kind:'message',atMs:second.lastMessageAtMs,unreadCount:1,preview:'<b>稍后回复。</b>'};
   await page.evaluate(s=>globalThis.pushState(s),twoRows);
   await chat('李明').waitFor();
+  assert.equal(await chat('李明').locator('.row-summary strong.message-run').innerText(),'稍后回复。');
   assert.deepEqual(await displayedNames(),['林悦','李明']);
   assert.equal(await pendingBadge.count(),0);
   await page.locator('.vc-items').evaluate(el=>{
@@ -1196,12 +1202,14 @@ try {
   await dialog.getByRole('button',{name:/知识规则/}).click();
   await dialog.getByRole('checkbox').nth(1).uncheck();
   await dialog.getByText('已选 2 条').waitFor();
+  assert.equal(await dialog.locator('.summary-rows strong.message-run').innerText(),'适用范围');
   await screenshot('conversation-summary');
   await click('生成总结');
   const editRecap=dialog.getByRole('textbox',{name:'记忆内容'});
   assert.equal(await editRecap.inputValue(),'分享文档前核对适用范围。');
   await editRecap.fill('分享文档前先核对适用范围和接收方。');
   await dialog.getByText('查看选中的 2 条原文').click();
+  assert.equal(await dialog.locator('.summary-rows strong.message-run').innerText(),'适用范围');
   assert.doesNotMatch(await dialog.innerText(),/中午一起吃饭/);
   await screenshot('conversation-summary-review');
   await click('确认写入');
@@ -2158,7 +2166,7 @@ try {
   await page.setViewportSize({width:1248,height:900});
   const skip={...turns[0],taskId:'skip-current',businessKey:'inbox:skip-current',status:'waiting_owner',
     source:{type:'message',messageIds:['om_notice1','om_notice2']},informationVersion:7,ownerReview:'skip',
-    incoming:'会议纪要已发到群里，大家有空看一下就好。',reason:'模型建议无需回复，请确认是否结束此事项。',
+    incoming:'<b>会议纪要</b>已发到群里，大家有空看一下就好。',reason:'模型建议无需回复，请确认是否结束此事项。',
     pendingCalls:[],pauseSource:undefined,question:undefined,updatedAtMs:clock};
   const separate={...skip,taskId:'separate',businessKey:'inbox:separate',ownerReview:'aged',
     source:{type:'message',messageIds:['om_separate']},incoming:'明天的会议时间确认了吗？',updatedAtMs:clock-1000};
@@ -2171,9 +2179,16 @@ try {
   const [writesBefore,priorSends,priorCalls]=quickCounts();
   await suggestion.getByText('青雀建议无需回复。',{exact:true}).waitFor();
   assert.match(await suggestion.locator('.cap').innerText(),/2 条消息/);
+  const assertNotice=async line=>{
+    assert.equal(await line.innerText(),'会议纪要已发到群里，大家有空看一下就好。');
+    const highlight=line.locator('strong.message-run');
+    assert.equal(await highlight.innerText(),'会议纪要');
+    assert.ok(await highlight.evaluate(el=>getComputedStyle(el).display==='inline' && Number(getComputedStyle(el).fontWeight)>=700));
+  };
+  await assertNotice(page.locator('.vo .trigger[aria-expanded=true] .summary'));
   await page.locator('.vo .inbox').screenshot({path:join(work,'quick-no-reply.png'),animations:'disabled'});
   await suggestion.getByRole('button',{name:'查看详情'}).click();
-  await dialog.getByText(skip.incoming,{exact:true}).waitFor();
+  await assertNotice(dialog.locator('.vo-review > .vs-preserve-text'));
   await dialog.getByRole('button',{name:'关闭',exact:true}).click();
   await dialog.waitFor({state:'hidden'});
   assert.deepEqual(quickCounts(),[writesBefore,priorSends,priorCalls]);

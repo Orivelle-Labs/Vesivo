@@ -9,6 +9,7 @@ import { savedModelName } from '../model-state';
 import { sourceDate } from '../composables/useMemorySource';
 import MemoryScopePicker from './MemoryScopePicker.vue';
 import Icon from './Icon.vue';
+import MessageText from './MessageText.vue';
 import Modal from './Modal.vue';
 
 const props = defineProps<{chat: Chat; anchorId?: string; context: boolean; at?: number}>();
@@ -140,7 +141,7 @@ async function decide(action:'confirm'|'dismiss'){
         <div v-if="rows.length" class="summary-rows" aria-label="选择消息">
           <label v-for="m of rows" :key="m.messageId">
             <input type="checkbox" v-model="checked" :value="m.messageId">
-            <span><small>{{m.senderName}} · {{sourceDate(m.createTimeMs)}} <b v-if="anchorId===m.messageId">选定消息</b></small>{{m.text}}</span>
+            <span><small>{{m.senderName}} · {{sourceDate(m.createTimeMs)}} <b v-if="anchorId===m.messageId">选定消息</b></small><MessageText :text="m.text"/></span>
           </label>
         </div>
         <p v-if="loading">正在读取本机消息…</p>
@@ -158,7 +159,7 @@ async function decide(action:'confirm'|'dismiss'){
         <textarea class="vs-input" v-model="draft" rows="8" aria-label="记忆内容" :disabled="client.busy"></textarea>
         <p v-if="!editable" class="warning">请输入有效内容，最多 2,000 字节。</p>
         <details><summary>查看选中的 {{selected.length}} 条原文</summary>
-          <div class="summary-rows"><div v-for="m of selected" :key="m.messageId"><span><small>{{m.senderName}} · {{sourceDate(m.createTimeMs)}}</small>{{m.text}}</span></div></div>
+          <div class="summary-rows"><div v-for="m of selected" :key="m.messageId"><span><small>{{m.senderName}} · {{sourceDate(m.createTimeMs)}}</small><MessageText :text="m.text"/></span></div></div>
         </details>
         <p>关闭后仍可在「记忆」核对原建议。确认写入不会向会话发消息。</p>
       </template>
