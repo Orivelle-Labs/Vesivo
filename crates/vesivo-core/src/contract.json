@@ -117,11 +117,9 @@
       "until",
       "instruction",
       "role",
-      "keywords",
       "notify",
       "link",
-      "modelFingerprint",
-      "confirm"
+      "modelFingerprint"
     ],
     "agent.focusManage": [
       "chatId",

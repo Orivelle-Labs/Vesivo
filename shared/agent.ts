@@ -27,7 +27,7 @@ export type UpcomingTask = Pick<AgentTask,'taskId'|'chatId'|'title'|'dueAtMs'|'d
 export type LearnedNote = Pick<AgentMemory,'memoryId'|'category'|'text'|'expiresAtMs'>;
 export type AgentOverview = {openCount:number; dueToday:number; upcoming:UpcomingTask[]; notes:LearnedNote[]};
 export type ReplySettings = { scope: 'both' | 'direct' | 'mentioned'; delivery: 'review' | 'auto'; cloudDocuments?: boolean };
-export type FocusSettings = {chatId:string;instruction:string;role:string;keywords:string[];notify:boolean;link:boolean;until:number|null;modelFingerprint:string;confirm:true};
+export type FocusSettings = {chatId:string;instruction:string;role:string;notify:boolean;link:boolean;until:number|null;modelFingerprint:string};
 export type FocusRule = FocusSettings & {ruleId:string;since:number;active:boolean;count:number;pending:number;failed:number};
 export type FocusItem = {
   itemId:string;chatId:string;version:number;title:string;at:number;level:'urgent'|'important'|'info';status:'open'|'resolved';

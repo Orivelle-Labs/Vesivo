@@ -633,7 +633,7 @@ fn cloud_group_focus_reads_received_document_only_for_its_active_rule() {
         &mut v,
         "agent.focusSave",
         json!({"chatId":GROUP,"until":null,"modelFingerprint":fp(),
-        "confirm":true,"notify":false,"link":false,"role":"","instruction":"上线日期","keywords":[]}),
+        "notify":false,"link":false,"role":"","instruction":"上线日期"}),
     );
     h.feed(&mut v, link(GROUP, "om_focus", &[DOC]));
     assert!(h.cloud_calls.lock().unwrap().is_empty());
