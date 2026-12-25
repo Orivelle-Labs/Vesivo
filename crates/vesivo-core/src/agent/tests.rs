@@ -1717,7 +1717,7 @@ fn group_focus_notifies_once_and_owner_draft_never_uses_auto_rule() {
     call(
         &mut v,
         "agent.focusSave",
-        json!({"chatId":GROUP,"until":null,"modelFingerprint":fp(),"confirm":true,"notify":true,"link":true,"role":"发布审核","instruction":"留意延期","keywords":["检查未通过"]}),
+        json!({"chatId":GROUP,"until":null,"modelFingerprint":fp(),"notify":true,"link":true,"role":"发布审核","instruction":"留意延期"}),
     );
     let item = json!({"topic":"INC-426 发布风险","key":"INC-426","title":"发布需要复核","summary":"发布检查未通过","reason":"本人负责发布审核","suggestion":"核对发布检查项","status":"open","level":"urgent","sources":["om_group"]});
     h.push(answer(&json!({"items":[item]}).to_string()));
@@ -2174,7 +2174,9 @@ fn archived_js_matches_direct_learning_and_group_watch_prompts_and_results() {
     );
 
     let focus = &trace["focus"];
-    call(&mut v, "agent.focusSave", focus["rule"].clone());
+    let mut rule = focus["rule"].clone();
+    remove(&mut rule, &["confirm", "keywords"]);
+    call(&mut v, "agent.focusSave", rule);
     h.push(answer(&json!({"items":[focus["row"]]}).to_string()));
     h.feed(
         &mut v,

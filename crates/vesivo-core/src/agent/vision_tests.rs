@@ -428,7 +428,7 @@ fn focus_photo_is_analyzed_only_after_activation_then_drafted_on_explicit_reques
         &mut v,
         "agent.focusSave",
         json!({"chatId":GROUP,"until":null,"modelFingerprint":fp(),
-        "confirm":true,"notify":false,"link":false,"role":"","instruction":"上线窗口","keywords":[]}),
+        "notify":false,"link":false,"role":"","instruction":"上线窗口"}),
     );
     h.feed(&mut v, photo(GROUP, "om_focused"));
     assert_eq!(h.count(), 0);
@@ -888,7 +888,7 @@ fn release_focus_resumes_the_same_source_group_even_with_more_than_24_pending_im
         &mut v,
         "agent.focusSave",
         json!({"chatId":GROUP,"until":null,"modelFingerprint":fp(),
-        "confirm":true,"notify":false,"link":false,"role":"","instruction":"上线窗口","keywords":[]}),
+        "notify":false,"link":false,"role":"","instruction":"上线窗口"}),
     );
     let rows = photos(GROUP, 25);
     let expected = rows
@@ -929,7 +929,7 @@ fn release_only_focus_rule_changes_discard_partially_read_watch_images() {
     for take_over in [false, true] {
         let (_dir, h, mut v) = setup();
         let rule = json!({"chatId":GROUP,"until":null,"modelFingerprint":fp(),
-            "confirm":true,"notify":false,"link":false,"role":"","instruction":"上线窗口","keywords":[]});
+            "notify":false,"link":false,"role":"","instruction":"上线窗口"});
         call(&mut v, "agent.focusSave", rule.clone());
         batch(&h, &mut v, photos(GROUP, 6));
         h.advance(300_000);
@@ -974,7 +974,7 @@ fn release_focus_draft_preserves_the_entire_cited_image_series_and_captions() {
         &mut v,
         "agent.focusSave",
         json!({"chatId":GROUP,"until":null,"modelFingerprint":fp(),
-        "confirm":true,"notify":false,"link":false,"role":"","instruction":"上线窗口","keywords":[]}),
+        "notify":false,"link":false,"role":"","instruction":"上线窗口"}),
     );
     let mut rows = vec![incoming(GROUP, "om_before", "核对以下截图")];
     rows.extend(photos(GROUP, 9));
@@ -1031,7 +1031,7 @@ fn focus_observation_resumes_the_same_post_after_the_read_window() {
         &mut v,
         "agent.focusSave",
         json!({"chatId":GROUP,"until":null,"modelFingerprint":fp(),
-        "confirm":true,"notify":false,"link":false,"role":"","instruction":"上线窗口","keywords":[]}),
+        "notify":false,"link":false,"role":"","instruction":"上线窗口"}),
     );
     h.feed(
         &mut v,

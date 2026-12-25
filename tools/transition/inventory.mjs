@@ -41,7 +41,7 @@ const a=await inventory(stable),b=await inventory(baseline);
 assert.equal(git('rev-parse','v1.0.0^{commit}'),stable);
 assert.deepEqual([b.modules.length,b.publicCount,b.contract.internal.length,b.tables.length],[23,52,7,32]);
 assert.deepEqual(groups.flatMap(x=>x.old).sort(),[...b.modules].sort());
-// Keep the sealed JS contract exact and enumerate Rust-only additions separately.
+// Keep the sealed JS contract exact and enumerate Rust-only changes separately.
 const rustFields={...b.contract.fields,
   'diagnostics.list':[], 'diagnostics.configure':['version','enabled','days'],
   'diagnostics.clear':['version','confirm'],'diagnostics.export':['id','confirm'],
@@ -52,6 +52,7 @@ const rustFields={...b.contract.fields,
   'agent.learnNow':[...b.contract.fields['agent.learnNow'],'selection'],
   'agent.learning':[...b.contract.fields['agent.learning'],'weekly','weeklyHour'],
   'agent.replies':[...b.contract.fields['agent.replies'],'cloudDocuments'],
+  'agent.focusSave':['chatId','until','instruction','role','notify','link','modelFingerprint'],
   'agent.takeover':[...b.contract.fields['agent.takeover'],'draft'],
   'approvals.decide':[...b.contract.fields['approvals.decide'],'instruction'],
   'memory.list':[...b.contract.fields['memory.list'],'memoryId'],

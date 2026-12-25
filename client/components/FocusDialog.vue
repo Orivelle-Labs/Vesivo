@@ -1,5 +1,4 @@
 <script setup lang="ts">
-import { savedModelName } from '../model-state';
 import { computed, ref, watch } from 'vue';
 import Modal from './Modal.vue';
 import ChoiceMenu from './ChoiceMenu.vue';
@@ -29,8 +28,8 @@ const group = computed(() => groups.value.find(c => c.chatId === selected.value)
 const rule = computed(() => client.snapshot?.agent.focus?.rules.find(r => r.chatId === selected.value));
 const policy = computed(() => client.snapshot?.agent.policies.find(p => p.chatId === selected.value));
 const model = computed(() => client.snapshot?.model);
-const duration = ref('always'), date = ref(''), role = ref(''), instruction = ref(''), keywords = ref('');
-const notify = ref(false), link = ref(false), consent = ref(false), removing = ref(false);
+const duration = ref('always'), date = ref(''), role = ref(''), instruction = ref('');
+const notify = ref(false), link = ref(false), removing = ref(false);
 function localDate(ms: number) {
   return new Date(ms - new Date(ms).getTimezoneOffset()*60000).toISOString().slice(0,16);
 }
@@ -41,11 +40,9 @@ function until() {
   const saved = rule.value?.until;
   return saved && date.value===localDate(saved) ? saved : Date.parse(date.value);
 }
-const selectedKeywords = computed(() => [...new Set(keywords.value.split(/[，,\n]/).map(k=>k.trim()).filter(Boolean))]);
 const extras = computed(() => [
   role.value.trim() && '已填职责',
-  selectedKeywords.value.length && selectedKeywords.value.length+' 个关键词',
-  notify.value && '紧急通知', link.value && '跨群查看同一事项',
+  notify.value && '紧急提醒', link.value && '其他群的相关消息',
 ].filter(Boolean).join(' · '));
 const blocked = computed(() => {
   const p=policy.value, c=group.value;
@@ -62,27 +59,24 @@ const blocked = computed(() => {
     return '请核对该群的收信期限和代理权限。';
   if (grant.collectionPaused) return '请先恢复收信。';
   if (duration.value==='custom' && !((until()??0)>client.now)) return '请选择未来的截止时间。';
-  if (selectedKeywords.value.length>12 || selectedKeywords.value.some(k=>new TextEncoder().encode(k).length>80)) return '最多 12 个关键词，每个不超过 80 字节。';
   return '';
 });
 watch([selected, () => rule.value?.ruleId], (_, [previousGroup]) => {
   const r=rule.value;
-  consent.value=removing.value=false;
+  removing.value=false;
   // The user can fill in the form before picking their first group. Never
   // carry that group's settings over to a different group.
   if (!previousGroup && !r) return;
   duration.value=r?.until?'custom':'always';
   date.value=r?.until ? localDate(r.until) : '';
-  instruction.value=r?.instruction ?? '';role.value=r?.role ?? '';keywords.value=r?.keywords.join('，') ?? '';
+  instruction.value=r?.instruction ?? '';role.value=r?.role ?? '';
   notify.value=!!r?.notify;link.value=!!r?.link;advanced.value=false;
 },{immediate:true});
-watch([()=>client.snapshot?.connection.accountAlias,()=>model.value?.fingerprint,()=>policy.value?.readGrantId,
-  ()=>group.value?.permissionRevision],()=>{consent.value=false;});
 async function save(){
   const chatId=selected.value;
-  if (client.busy||!model.value||!consent.value||blocked.value)return;
+  if (client.busy||!model.value||blocked.value)return;
   const result=await client.call('agent.focusSave',{chatId,until:until(),instruction:instruction.value.trim(),role:role.value.trim(),
-    keywords:selectedKeywords.value,link:link.value,notify:notify.value,modelFingerprint:model.value.fingerprint,confirm:true});
+    link:link.value,notify:notify.value,modelFingerprint:model.value.fingerprint});
   if(result){client.notify('已保存关注，从新的群消息开始。');emit('saved',chatId);emit('close');}
 }
 async function remove(){
@@ -130,35 +124,24 @@ async function remove(){
           <div class="focus-extras">
             <button type="button" class="disclosure" :aria-expanded="advanced" aria-label="更多设置" @click="advanced=!advanced">
               <Icon name="sliders"/>更多设置
-              <small v-if="!advanced" :title="extras">{{extras || '职责、关键词、通知与跨群查看'}}</small>
+              <small v-if="!advanced" :title="extras">{{extras || '我的职责、紧急提醒、其他群的相关消息'}}</small>
               <Icon name="down"/>
             </button>
             <div v-if="advanced" class="advanced">
-              <div class="focus-pair">
-                <label class="focus-field">我的职责
-                  <input v-model="role" class="focus-input" aria-label="我的职责" maxlength="150" placeholder="例如，发布负责人">
-                </label>
-                <label class="focus-field">提前分析的关键词
-                  <input v-model="keywords" class="focus-input" aria-label="提前分析的关键词" maxlength="300" placeholder="用逗号分隔，最多 12 个">
-                </label>
+              <label class="focus-field">我的职责
+                <input v-model="role" class="focus-input" aria-label="我的职责" maxlength="150" placeholder="例如，发布负责人">
+              </label>
+              <div class="switchrow">
+                <span>有紧急进展时通知我<small id="focus-notify-hint">青雀将事项标为「紧急」时，macOS 会提醒你，不显示群名和消息内容。</small></span>
+                <Toggle v-model="notify" label="有紧急进展时通知我" aria-describedby="focus-notify-hint"/>
               </div>
               <div class="switchrow">
-                <span>紧急事项通知<small>macOS 通知中隐藏群名和原文</small></span>
-                <Toggle v-model="notify" label="紧急事项通知"/>
-              </div>
-              <div class="switchrow">
-                <span>跨群查看同一事项<small>两群都开启后，在本机匹配相同编号（如 INC-426），可查看另一群原文。</small></span>
-                <Toggle v-model="link" label="跨群查看同一事项"/>
+                <span>查看其他群的相关消息<small id="focus-link-hint">例如，发布群和运维群都提到了工单 INC-426。<br>两个群都开启后，点「相关群」可查看另一群的原文，不会转发消息。</small></span>
+                <Toggle v-model="link" label="查看其他群的相关消息" aria-describedby="focus-link-hint"/>
               </div>
             </div>
           </div>
           <p v-if="blocked && (selected || !groups.length || !client.canRunAgent)" class="focus-notice" role="status">{{blocked}}</p>
-          <label v-else class="focus-consent">
-            <input v-model="consent" type="checkbox" :disabled="!!blocked || client.busy" required>
-            <span>允许将该群新消息（含图片）和必要上下文交给「{{savedModelName(model,model?.models?.task)}}」分析
-              <small>包含职责、关注反馈和适用的已确认记忆。仅在代理运行时分析，可能消耗额度。</small>
-            </span>
-          </label>
           <p v-if="rule" class="focus-notice">保存会清空待分析批次，并使原有的主动回复草稿失效。</p>
           <p v-if="client.error" class="focus-notice" role="alert">{{client.error}}</p>
         </div>
@@ -166,7 +149,7 @@ async function remove(){
           <button v-if="rule" type="button" class="text danger" :disabled="client.busy" @click="removing=true">取消关注</button>
           <span class="push"/>
           <button type="button" class="btn" @click="emit('close')">取消</button>
-          <button type="submit" class="btn primary" :disabled="client.busy || !!blocked || !consent">保存关注</button>
+          <button type="submit" class="btn primary" :disabled="client.busy || !!blocked">保存关注</button>
         </footer>
       </template>
       <template v-else>
@@ -205,10 +188,8 @@ async function remove(){
 .disclosure small {margin-left:auto;font-weight:400}
 .disclosure[aria-expanded=true] .ic:last-child {margin-left:auto;transform:rotate(180deg)}
 .advanced {display:grid;gap:14px;padding:2px 0 16px}
-.advanced .focus-pair {grid-template-columns:repeat(2,minmax(0,1fr))}
 #vesivo-ui .advanced .switchrow {padding:0;border:none;gap:14px}
-.focus-consent {display:flex;gap:9px;line-height:1.55;font-size:13px;cursor:pointer}
-.switchrow small,.focus-consent small {display:block;margin-top:2px;line-height:1.55}
+.switchrow small {display:block;margin-top:2px;line-height:1.55}
 #vesivo-ui .focus-form .focus-notice {font-size:12.5px;color:var(--vs-amber)}
 #vesivo-ui .focus-form [role=alert] {color:var(--red)}
 @media(max-height:780px) {
@@ -223,7 +204,7 @@ async function remove(){
   #vesivo-ui .focus-form .disclosure {min-height:38px}
 }
 @media(max-width:490px) {
-  .focus-pair,.advanced .focus-pair {grid-template-columns:minmax(0,1fr)}
+  .focus-pair {grid-template-columns:minmax(0,1fr)}
   .disclosure small {max-width:53%}
 }
 </style>

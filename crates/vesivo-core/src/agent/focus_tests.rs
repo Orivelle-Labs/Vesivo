@@ -3,7 +3,7 @@
 use super::*;
 
 fn rule(c: &str) -> V {
-    json!({"chatId":c,"until":null,"modelFingerprint":fp(),"confirm":true,"notify":true,"link":true,"role":"发布审核","instruction":"留意延期","keywords":["检查未通过","AB-20"]})
+    json!({"chatId":c,"until":null,"modelFingerprint":fp(),"notify":true,"link":true,"role":"发布审核","instruction":"留意延期"})
 }
 fn watch(v: &mut Service, c: &str) {
     call(v, "agent.focusSave", rule(c));
@@ -64,15 +64,16 @@ fn alerts(h: &Mock, kind: &str) -> usize {
 }
 
 #[test]
-fn group_watch_validates_consent_window_keywords_and_message_eligibility() {
+fn group_watch_validates_settings_and_message_eligibility() {
     let (_dir, h, mut v) = setup_with_second_group(true);
     for patch in [
         json!({"confirm":false}),
+        json!({"confirm":true}),
+        json!({"keywords":["延期"]}),
         json!({"chatId":PERSON}),
         json!({"until":NOW}),
         json!({"until":-1}),
         json!({"modelFingerprint":"stale"}),
-        json!({"keywords":["same","same"]}),
         json!({"role":"  "}),
         json!({"instruction":"\u{1}"}),
         json!({"link":1}),
@@ -131,6 +132,30 @@ fn group_watch_validates_consent_window_keywords_and_message_eligibility() {
 }
 
 #[test]
+fn existing_watch_keeps_its_scope_but_legacy_keywords_do_not_accelerate_analysis() {
+    let (dir, h, mut v) = setup();
+    watch(&mut v, GROUP);
+    let before = stats(&v);
+    v.db.execute(
+        "UPDATE focus_rules SET data=json_set(data,'$.confirm',json('true'),'$.keywords',json_array('AB-20')) WHERE chat=?",
+        [GROUP],
+    ).unwrap();
+    drop(v);
+    let mut v = restore(&dir, &h);
+    assert_eq!(stats(&v)["rules"], before["rules"]);
+    h.feed(&mut v, incoming(GROUP, "om_legacy", "ＡＢ－２０ 进展"));
+    h.advance(299_999);
+    v.agent_tick().unwrap();
+    assert_eq!(h.count(), 0);
+    assert_eq!(stats(&v)["rules"][0]["pending"], 1);
+    h.push(reports(&[]));
+    h.advance(1);
+    v.agent_tick().unwrap();
+    assert_eq!(input(&h, 0)["incoming"][0]["id"], "om_legacy");
+    assert_eq!(stats(&v)["rules"][0]["pending"], 0);
+}
+
+#[test]
 fn takeover_keeps_group_watch_and_tasks_live_without_replying() {
     let (dir, h, mut v) = setup();
     call(
@@ -181,6 +206,9 @@ fn takeover_keeps_group_watch_and_tasks_live_without_replying() {
         "INC-426 检查未通过",
         json!({"summary":"仍在复核"}),
     );
+    assert_eq!(stats(&v)["rules"][0]["pending"], 1);
+    h.advance(300_000);
+    v.agent_tick().unwrap();
     let updated = active(&mut v, GROUP);
     assert_eq!(updated["summary"], "仍在复核");
     assert_eq!(updated["tracking"], true);
@@ -505,6 +533,8 @@ fn unchanged_findings_deduplicate_and_only_a_new_urgent_transition_alerts() {
         "ＡＢ－２０ INC-426",
         json!({"level":"info","summary":"跟踪中"}),
     );
+    h.advance(300_000);
+    v.agent_tick().unwrap();
     let tracked = active(&mut v, GROUP);
     assert_eq!(tracked["level"], "important");
     assert_eq!(stats(&v)["count"], 1);
@@ -847,7 +877,7 @@ fn stale_or_removed_group_item_cannot_release_an_old_draft() {
 }
 
 #[test]
-fn consent_change_prevents_backfill_and_tool_cannot_target_another_chat() {
+fn watch_rule_change_prevents_backfill_and_tool_cannot_target_another_chat() {
     let (_dir, h, mut v) = setup_with_second_group(true);
     watch(&mut v, GROUP);
     h.feed(&mut v, incoming(GROUP, "om_old", "历史内容"));

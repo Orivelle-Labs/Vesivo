@@ -228,6 +228,12 @@ try {
       return local(nativeView(service.snapshot()));
     }
     if (request.method==='agent.replies') replyChanges.push(request.params);
+    if (request.method==='agent.focusSave') {
+      assert.deepEqual(Object.keys(request.params).sort(),['chatId','instruction','link','modelFingerprint','notify','role','until']);
+      assert.equal(request.params.modelFingerprint,fixtureModel.fingerprint);
+      // Only the sealed JS test service still requires the retired fields.
+      request={...request,params:{...request.params,keywords:[],confirm:true}};
+    }
     // On an already-configured app the archived CLI fixture calls its
     // authorization-only path 'create'. Rust rejects a missing/replaced app.
     if(request.method==='connection.start' && request.params.mode==='reauthorize'){
@@ -1913,10 +1919,9 @@ try {
   };
   await showOwnerReplies();
   await dialog.getByText(/你来回复，青雀继续关注/).waitFor();
-  const consent=dialog.getByRole('checkbox',{name:/允许将该群新消息/});
-  await consent.check();
+  assert.equal(await dialog.getByRole('checkbox').count(),0);
+  assert.doesNotMatch(await dialog.innerText(),/允许将该群|必要上下文|可能消耗额度|关键词/);
   assert.ok(await button('保存关注').isEnabled());
-  await consent.uncheck();
   await page.evaluate(s=>globalThis.pushState(s),nativeView(service.snapshot()));
   assert.equal(await focusInstruction.inputValue(),'关注上线延期和重大风险');
   assert.equal(await durationPicker.innerText(),'持续关注');
@@ -1932,29 +1937,46 @@ try {
   await screenshot('focus-basic');
   await advancedFocus.click();
   await dialog.getByLabel('我的职责',{exact:true}).fill('发布负责人');
-  await dialog.getByLabel('提前分析的关键词').fill('甲'.repeat(27));
-  await dialog.getByText(/每个不超过 80 字节/).waitFor();
-  assert.ok(await button('保存关注').isDisabled());
-  await dialog.getByLabel('提前分析的关键词').fill('窗口变化');
-  await dialog.getByText(/两群都开启后.*在本机匹配相同编号.*INC-426.*另一群原文/).waitFor();
-  await dialog.getByRole('switch',{name:'跨群查看同一事项'}).click();
-  await dialog.getByRole('switch',{name:'紧急事项通知'}).click();
+  assert.equal(await dialog.getByRole('textbox').count(),2);
+  assert.doesNotMatch(await dialog.innerText(),/关键词/);
+  const linkGroups=dialog.getByRole('switch',{name:'查看其他群的相关消息'});
+  const notifyUrgent=dialog.getByRole('switch',{name:'有紧急进展时通知我'});
+  await dialog.getByText(/发布群和运维群.*INC-426.*两个群都开启后.*「相关群」.*另一群的原文.*不会转发消息/).waitFor();
+  await dialog.getByText(/标为「紧急」.*macOS.*不显示群名和消息内容/).waitFor();
+  assert.equal(await linkGroups.getAttribute('aria-checked'),'false');
+  assert.equal(await notifyUrgent.getAttribute('aria-checked'),'false');
+  await linkGroups.click();
+  await notifyUrgent.click();
   await screenshot('focus-advanced');
-  await dialog.getByRole('switch',{name:'紧急事项通知'}).click();
+  await notifyUrgent.click();
   await advancedFocus.click();
-  assert.match(await advancedFocus.innerText(),/1 个关键词/);
-  await dialog.getByRole('checkbox',{name:/允许将该群新消息/}).check();
+  assert.match(await advancedFocus.innerText(),/已填职责.*其他群的相关消息/);
+  assert.doesNotMatch(await advancedFocus.innerText(),/紧急提醒|关键词/);
+  assert.ok(await button('保存关注').isEnabled());
   await screenshot('focus-setup');await click('保存关注');await dialog.waitFor({state:'hidden'});
   assert.equal(service.snapshot().agent.focus.rules.length,1);
   const savedFocus=service.snapshot().agent.focus.rules[0];
   assert.equal(savedFocus.role,'发布负责人');
-  assert.deepEqual(savedFocus.keywords,['窗口变化']);
+  assert.equal(savedFocus.instruction,'关注上线延期和重大风险');
   assert.equal(savedFocus.link,true);
   assert.equal(savedFocus.notify,false);
   assert.ok(Math.abs(savedFocus.until-Date.now()-7*86400000)<5000);
+  await click('关注设置');
+  assert.equal(await dialog.getByRole('checkbox').count(),0);
+  assert.ok(await button('保存关注').isEnabled());
+  await advancedFocus.click();
+  assert.equal(await linkGroups.getAttribute('aria-checked'),'true');
+  await notifyUrgent.click();
+  await click('保存关注');await dialog.waitFor({state:'hidden'});
+  const editedFocus=service.snapshot().agent.focus.rules[0];
+  assert.equal(editedFocus.notify,true);
+  assert.equal(editedFocus.link,true);
+  assert.equal(editedFocus.until,savedFocus.until);
+  assert.equal(editedFocus.instruction,savedFocus.instruction);
+  assert.equal(commands.filter(m=>m==='agent.focusSave').length,2);
   assert.equal(modelRequests.length,10);
   clock+=33000;
-  messages.push(syntheticMessage({id:'om_focus',chatId:'oc_group',atMs:clock-1200,text:'INC-120 窗口变化，验收未通过，发布可能延期。'}));
+  messages.push(syntheticMessage({id:'om_focus',chatId:'oc_group',atMs:clock-1200,text:'紧急 INC-120 窗口变化，验收未通过，发布可能延期。'}));
   await cycle();await cycle();await cycle();
   await page.getByText('上线窗口待重新确认',{exact:true}).waitFor();
   assert.equal(service.snapshot().chats.find(c=>c.chatId==='oc_group').muted,true);
@@ -2002,10 +2024,11 @@ try {
   await click('关注');await click('关注设置');
   assert.equal(await groupPicker.count(),0);
   await dialog.getByText('产品讨论群',{exact:true}).waitFor();
-  assert.ok(await button('保存关注').isDisabled());
+  assert.ok(await button('保存关注').isEnabled());
   await advancedFocus.click();
   assert.equal(await dialog.getByLabel('我的职责',{exact:true}).inputValue(),'发布负责人');
-  assert.equal(await dialog.getByRole('switch',{name:'跨群查看同一事项'}).getAttribute('aria-checked'),'true');
+  assert.equal(await linkGroups.getAttribute('aria-checked'),'true');
+  assert.equal(await notifyUrgent.getAttribute('aria-checked'),'true');
   await page.setViewportSize({width:960,height:700});await page.emulateMedia({colorScheme:'dark'});
   await page.waitForFunction(()=>document.documentElement.dataset.vsTheme==='dark');
   await showOwnerReplies();
@@ -2021,7 +2044,7 @@ try {
   await focusInstruction.fill('持续跟踪'.repeat(100));
   await focusInstruction.evaluate(el=>{el.style.height='380px';});
   assert.ok(await footerInView());
-  await dialog.getByRole('checkbox',{name:/允许将该群新消息/}).check();
+  assert.equal(await dialog.getByRole('checkbox').count(),0);
   assert.ok(await button('保存关注').isEnabled());
   assert.ok(await footerInView());
   await page.emulateMedia({colorScheme:'light'});await page.setViewportSize({width:1248,height:900});

@@ -236,7 +236,7 @@ impl Service {
                 .iter()
                 .any(|p| p["chatId"] == c && self.focus_scope(&a, &r, p, chat));
             if let Some(obj) = r.as_object_mut() {
-                for key in ["accountKey", "policyId", "grantId"] {
+                for key in ["accountKey", "policyId", "grantId", "confirm", "keywords"] {
                     obj.remove(key);
                 }
             }
@@ -255,17 +255,15 @@ impl Service {
     }
     pub(crate) fn focus_configure(&self, v: &V) -> Result<()> {
         if !CHAT.is_match(s(&v["chatId"]))
-            || !yes(&v["confirm"])
             || !(v.get("until") == Some(&V::Null)
                 || n(&v["until"]) > self.now() && n(&v["until"]) <= 8_640_000_000_000_000)
             || !(v["instruction"] == "" || nonempty_text(&v["instruction"], 1600))
             || !(v["role"] == "" || nonempty_text(&v["role"], 600))
-            || !unique(&v["keywords"], 12, |k| nonempty_text(k, 80))
             || !v["notify"].is_boolean()
             || !v["link"].is_boolean()
             || !stable_id(&v["modelFingerprint"])
         {
-            return fail("validation", "请检查关注期限、职责和关键词。");
+            return fail("validation", "请检查关注期限、关注要求和职责。");
         }
         let a = self.active_key()?;
         let c = s(&v["chatId"]);
@@ -334,11 +332,7 @@ impl Service {
         {
             return Ok(false);
         }
-        let body = json!(vision::content(m));
-        let fast = URGENT.is_match(s(&body))
-            || items(&r["keywords"])
-                .iter()
-                .any(|k| normalize(&body).contains(&normalize(k)));
+        let fast = URGENT.is_match(vision::content(m));
         let end = r["until"]
             .as_i64()
             .unwrap_or(i64::MAX)
@@ -490,7 +484,6 @@ impl Service {
         }
         let input = [&r["role"], &r["instruction"]]
             .into_iter()
-            .chain(items(&r["keywords"]))
             .chain(fresh.iter().map(|m| &m["text"]))
             .map(s)
             .collect::<Vec<_>>()
