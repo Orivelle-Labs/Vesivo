@@ -352,6 +352,20 @@ fn message(raw: &V, fallback: &V) -> Option<V> {
             // Never treat a display body as a verified outbound text.
             result["richText"] = json!(text);
         }
+        if result["sender"]["type"] == "user" && matches!(typ, "text" | "post" | "interactive") {
+            let mut links = Vec::new();
+            for body_text in ["text", "richText"] {
+                vesivo_core::cloud::extract(s(&result[body_text]), &mut links);
+            }
+            if typ != "text"
+                && let Ok(content) = serde_json::from_str::<V>(body)
+            {
+                rich::cloud_links(&content, &mut links);
+            }
+            if !links.is_empty() {
+                result["cloudLinks"] = json!(links);
+            }
+        }
         if result["text"].is_string() || result["richText"].is_string() {
             let refs: Vec<_> = vesivo_core::items(&raw["mentions"])
                 .iter()
@@ -527,7 +541,7 @@ fn normalize(name: &str, p: &V, d: &V) -> Option<V> {
             json!({"message":message(raw,&V::Null)?})
         }
         "sendText" | "replyText" => json!({"message":message(d,&V::Null)?}),
-        "resolveWiki" => {
+        "resolveWiki" | "cloudWiki" => {
             let node = &d["node"];
             if node["node_token"] != p["nodeToken"]
                 || !matches!(s(&node["node_type"]), "origin" | "shortcut")
@@ -536,6 +550,11 @@ fn normalize(name: &str, p: &V, d: &V) -> Option<V> {
                 || node["title"].as_str()?.encode_utf16().count() > 1000
             {
                 return None;
+            }
+            if name == "cloudWiki" {
+                return Some(ok(
+                    json!({"documentId":node["obj_token"],"type":node["obj_type"],"nodeToken":p["nodeToken"],"title":node["title"]}),
+                ));
             }
             if node["obj_type"] != "docx" {
                 return Some(fail("unsupported"));

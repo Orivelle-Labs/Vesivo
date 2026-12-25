@@ -30,7 +30,11 @@ watch([() => client.globalRead?.grantId, () => client.snapshot?.model?.fingerpri
 });
 async function save() {
   if (client.busy || !client.feishuReady) return;
-  const result = await client.call('agent.replies', { scope: settings.scope, delivery: settings.delivery });
+  const changed = !!settings.cloudDocuments !== !!client.snapshot?.agent.replySettings.cloudDocuments;
+  const result = await client.call('agent.replies', {
+    scope: settings.scope, delivery: settings.delivery,
+    ...(changed ? { cloudDocuments: !!settings.cloudDocuments } : {}),
+  });
   if (result) { close(); client.notify('自主代理设置已保存。'); }
 }
 async function start() {
@@ -56,6 +60,11 @@ async function start() {
       <p v-if="askOnBroadcast" class="vs-field-help">群里直接 @你时自动回复。@所有人的消息会留在「待处理」，由你决定是否交给青雀。</p>
       <p v-else-if="settings.scope!=='direct'" class="vs-field-help">群内 @我 包括 @所有人。仅提到昵称不会触发回复。</p>
       <p v-if="settings.delivery==='auto' && !askOnBroadcast" class="vs-field-help">自动回复范围内的新消息，包括图片。已有草稿仍需确认。</p>
+      <label class="vs-consent">
+        <input v-model="settings.cloudDocuments" type="checkbox" :disabled="client.busy || (!model?.fingerprint && !settings.cloudDocuments)">
+        <span>自动阅读云文档<small class="vs-field-help" style="display:block">读取你有权访问的来信文档，交给当前模型分析。</small></span>
+      </label>
+      <p v-if="settings.cloudDocuments" class="vs-field-help">涉及文档的回复须确认后发送。<button type="button" class="vs-button vs-button-small" @click="close(); client.connectionOpen=true">飞书账号</button></p>
       <p v-if="client.snapshot?.agent.taskExtraction?.warning" class="vs-inline-notice" role="status">{{ client.snapshot.agent.taskExtraction.warning }}</p>
       <p v-if="client.error" class="vs-inline-notice" role="alert">{{ client.error }}</p>
       <div class="vs-form-actions">

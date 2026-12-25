@@ -181,7 +181,8 @@
     ],
     "agent.replies": [
       "scope",
-      "delivery"
+      "delivery",
+      "cloudDocuments"
     ],
     "agent.drafts": [
       "grantId",

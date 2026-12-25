@@ -62,6 +62,8 @@ struct Mock {
     incoming: Mutex<Vec<V>>,
     read_status: Mutex<V>,
     sent: Mutex<Vec<V>>,
+    cloud_calls: Mutex<Vec<V>>,
+    cloud_replies: Mutex<HashMap<String, V>>,
     image_reads: Mutex<Vec<V>>,
     image_error: Mutex<V>,
     image_length: AtomicU64,
@@ -152,6 +154,7 @@ impl Host for Mock {
                         "im:message.send_as_user",
                         "calendar:calendar",
                         "docx:document:readonly",
+                        "wiki:node:read",
                     ]
                     .map(|v| json!(v)),
                 );
@@ -171,6 +174,22 @@ impl Host for Mock {
                 ok(page)
             }
             "groupMuteStatus" => ok(json!({})),
+            "documentMeta" | "documentBody" | "cloudWiki" => {
+                self.cloud_calls.lock().unwrap().push(params.clone());
+                let name = s(&params["name"]);
+                if let Some(r) = self.cloud_replies.lock().unwrap().get(name) {
+                    return Ok(r.clone());
+                }
+                match name {
+                    "cloudWiki" => ok(
+                        json!({"type":"docx","nodeToken":p["nodeToken"],"documentId":"DocFixture01","title":"政策"}),
+                    ),
+                    "documentMeta" => {
+                        ok(json!({"documentId":p["documentId"],"title":"合成政策","revision":3}))
+                    }
+                    _ => ok(json!({"content":"合成正文仅用于本轮：保留期限为二十七日"})),
+                }
+            }
             "messageImage" => {
                 self.image_reads.lock().unwrap().push(p.clone());
                 let error = self.image_error.lock().unwrap();
@@ -2010,6 +2029,8 @@ mod learning_tests;
 #[path = "local_tasks_tests.rs"]
 mod local_tasks_tests;
 
+#[path = "cloud_tests.rs"]
+mod cloud_tests;
 #[path = "focus_tests.rs"]
 mod focus_tests;
 #[path = "inbox_tests.rs"]

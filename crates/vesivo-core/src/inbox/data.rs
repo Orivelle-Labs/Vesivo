@@ -194,7 +194,7 @@ impl Service {
         let store = self.current_store()?;
         let (messages,bodies)=store.db.query_row(
             "SELECT count(*),count(*) FILTER(WHERE json_type(message_json,'$.text')='text'
-                OR json_type(message_json,'$.richText')='text' OR json_array_length(message_json,'$.imageKeys')>0)
+                OR json_type(message_json,'$.richText')='text' OR json_array_length(message_json,'$.imageKeys')>0 OR json_array_length(message_json,'$.cloudLinks')>0)
                 FROM messages WHERE account_key=?",
             [&store.key],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,i64>(1)?)))?;
         let (ops,unknown)=store.db.query_row("SELECT count(*),count(*) FILTER(WHERE status IN ('sending','accepted','unknown')) FROM operations WHERE account_key=?",[&store.key],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,i64>(1)?)))?;

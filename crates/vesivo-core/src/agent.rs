@@ -24,6 +24,7 @@ mod extraction;
 pub use extraction::TASK_EXTRACTION_PROMPT;
 mod inbox_queue;
 use inbox_queue::hold_for_owner;
+mod cloud;
 mod image_batches;
 mod inference;
 use image_batches::{ImageJob, ImageStep};

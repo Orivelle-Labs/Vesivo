@@ -276,7 +276,7 @@ pub(super) fn plan(name: &str, p: &V) -> Option<Plan> {
             }
             plan
         }
-        "resolveWiki" if token(s(&p["nodeToken"]), 8, 128) => Plan::api(
+        "resolveWiki" | "cloudWiki" if token(s(&p["nodeToken"]), 8, 128) => Plan::api(
             "GET",
             "/open-apis/wiki/v2/spaces/get_node",
             json!({"token":p["nodeToken"]}),

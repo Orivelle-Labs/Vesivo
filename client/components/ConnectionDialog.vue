@@ -35,7 +35,7 @@ async function updateGrant(extend: boolean) {
 const toolsConsent = ref(false);
 const archiveConsent = ref(false);
 const toolCapabilities = ref<MethodMap['connection.authorizeTools']['capabilities']>([]);
-const toolChoices: { key:typeof toolCapabilities.value[number]; label:string; effect:string }[] = [{ key: 'documents', label: '读取文档内容', effect: '只读取你选定且有权访问的文档。' }, { key: 'wiki_nodes', label: '解析知识库节点', effect: '只核对链接对应的文档 ID，读取正文需另行授权。' }, { key: 'reply', label: '以本人身份发送与回复', effect: '仅在原会话发送，对方可能收到通知。' }, { key: 'calendar_read', label: '读取日历空闲', effect: '仅查看指定日历的空闲时段。' }, { key: 'calendar_create', label: '创建日程', effect: '写入你指定的日历。' }, { key: 'calendar_invite', label: '邀请参会人并通知', effect: '指定的参会人可能收到通知。' }];
+const toolChoices: { key:typeof toolCapabilities.value[number]; label:string; effect:string }[] = [{ key: 'documents', label: '读取文档内容', effect: '读取你选定或启用自动阅读后收到的文档。' }, { key: 'wiki_nodes', label: '解析知识库节点', effect: '只核对链接对应的文档 ID，读取正文需另行授权。' }, { key: 'reply', label: '以本人身份发送与回复', effect: '仅在原会话发送，对方可能收到通知。' }, { key: 'calendar_read', label: '读取日历空闲', effect: '仅查看指定日历的空闲时段。' }, { key: 'calendar_create', label: '创建日程', effect: '写入你指定的日历。' }, { key: 'calendar_invite', label: '邀请参会人并通知', effect: '指定的参会人可能收到通知。' }];
 const connection = computed(() => client.snapshot?.connection);
 const connectionContext = computed(() => JSON.stringify([connection.value?.attemptId, connection.value?.sessionId,
   connection.value?.profile, connection.value?.independentStorageAccepted]));

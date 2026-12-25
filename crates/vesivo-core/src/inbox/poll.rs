@@ -155,7 +155,7 @@ impl Window<'_> {
         if display::missing_details(m) {
             return fail("unsupported", "飞书未返回可展示的消息内容。");
         }
-        for field in ["richText", "mentionRefs", "imageKeys"] {
+        for field in ["richText", "mentionRefs", "imageKeys", "cloudLinks"] {
             if let Some(value) = m.get(field) {
                 old[field] = value.clone();
             }

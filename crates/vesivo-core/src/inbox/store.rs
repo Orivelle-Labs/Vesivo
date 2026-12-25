@@ -264,6 +264,7 @@ impl Store {
                 "text",
                 "richText",
                 "imageKeys",
+                "cloudLinks",
                 "mentionOpenIds",
                 "mentionsAll",
                 "unverifiedAll",

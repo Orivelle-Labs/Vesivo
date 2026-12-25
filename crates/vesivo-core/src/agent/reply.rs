@@ -114,6 +114,7 @@ fn context_ids<'a>(t: &mut V, messages: impl Iterator<Item = &'a V>) {
     let ids = messages
         .map(|m| &m["messageId"])
         .chain(items(&t["imageSources"]))
+        .chain(items(&t["cloudSources"]))
         .filter(|id| seen.insert(s(id)))
         .cloned()
         .collect();
@@ -318,6 +319,7 @@ impl Service {
         messages.sort_by_key(|m| n(&m["createTimeMs"]));
         let mut ids = t["source"]["messageIds"].clone();
         let mut supplemental = items(&t["imageFollowUps"]).to_vec();
+        let cloud_enabled = !self.cloud_reading(s(&t["accountKey"]))?.is_null();
         // Pair a screenshot sent just before an addressed caption. Do not
         // attach arbitrary pictures from the surrounding conversation.
         if is_inbox(t) {
@@ -336,7 +338,7 @@ impl Service {
                         {
                             break;
                         }
-                        if vision::visual(prev) {
+                        if vision::visual(prev) || cloud_enabled && crate::cloud::attached(prev) {
                             supplemental.push(prev["messageId"].clone());
                         }
                     }
@@ -344,7 +346,8 @@ impl Service {
                 if stable_id(&m["parentId"])
                     && messages.iter().any(|quoted| {
                         quoted["messageId"] == m["parentId"]
-                            && vision::visual(quoted)
+                            && (vision::visual(quoted)
+                                || cloud_enabled && crate::cloud::attached(quoted))
                             && quoted["source"] == "peer"
                             && quoted["sender"]["id"] == m["sender"]["id"]
                             && !yes(&quoted["baseline"])
@@ -364,7 +367,9 @@ impl Service {
             }
         }
         for m in &mut messages {
-            if (vision::visual(m) || vision::broadcast_post(m))
+            if (vision::visual(m)
+                || vision::broadcast_post(m)
+                || cloud_enabled && crate::cloud::attached(m))
                 && has(&ids, &m["messageId"])
                 && m["source"] == "peer"
                 && m["sender"]["type"] == "user"
@@ -383,6 +388,7 @@ impl Service {
             .iter()
             .filter(|m| has(&ids, &m["messageId"]))
             .collect();
+        self.bind_cloud(t, &source)?;
         let sources = vision::sources(source.iter().copied());
         remove(t, &["imageSources"]);
         if !items(&sources).is_empty() {

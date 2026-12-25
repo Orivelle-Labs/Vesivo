@@ -921,3 +921,31 @@ fn child_isolation_input_bounds_and_cancellation() {
     ));
     assert!(started.elapsed() < Duration::from_secs(2));
 }
+
+#[test]
+fn cloud_references_follow_visible_links_only() {
+    let url = "https://team.feishu.cn/docx/DocToken01";
+    let bad = "https://team.feishu.cn/docx/HiddenToken";
+    let p = json!({"messageId":"om_fixture"});
+    for (typ, body) in [
+        ("text", json!({"text":format!("阅读 {url}?from=copy")})),
+        (
+            "post",
+            json!({"post":{"zh_cn":{"content":[[{"tag":"a","text":"提案","href":url}]]},"en_us":{"content":[[{"tag":"a","text":"X","href":bad}]]}}}),
+        ),
+        (
+            "interactive",
+            json!({"body":{"elements":[{"tag":"button","text":{"content":"阅读","tag":"plain_text"},"behaviors":[{"type":"open_url","default_url":url},{"type":"callback","value":{"url":bad}}]},{"tag":"a","visible":false,"href":bad}]}}),
+        ),
+    ] {
+        let msg = json!({"message_id":p["messageId"],"chat_id":"oc_fixture","create_time":"1754000123000","msg_type":typ,
+            "sender":{"sender_type":"user","id":"ou_fixture"},"body":{"content":body.to_string()}});
+        let r = envelope("getMessage", &p, json!({"items":[msg]}));
+        assert_eq!(
+            r["data"]["message"]["cloudLinks"],
+            json!([url]),
+            "{typ} {r}"
+        );
+        assert!(!r.to_string().contains(bad));
+    }
+}

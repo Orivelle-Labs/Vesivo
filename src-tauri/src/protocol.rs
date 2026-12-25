@@ -515,7 +515,12 @@ fn validate_agent(method: &str, p: &Value) -> NativeResult<()> {
             ensure(p["chatId"].as_str().is_some_and(chat_id))?;
         }
         "agent.replies" => {
-            fields(p, &["scope", "delivery"])?;
+            if let Some(value) = p.get("cloudDocuments") {
+                fields(p, &["scope", "delivery", "cloudDocuments"])?;
+                ensure(value.is_boolean())?;
+            } else {
+                fields(p, &["scope", "delivery"])?;
+            }
             ensure(
                 matches!(p["scope"].as_str(), Some("both" | "direct" | "mentioned"))
                     && matches!(p["delivery"].as_str(), Some("review" | "auto")),

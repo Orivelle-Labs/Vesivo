@@ -267,7 +267,10 @@ impl Service {
         let originals = self.list_messages(s(&x["chatId"]), Some(&x["sources"]))?;
         // Keep the text window for ordinary items. Pictures and their
         // captions can span the whole set of sources cited by this item.
-        let cited = if originals.iter().any(vision::visual) {
+        let cited = if originals
+            .iter()
+            .any(|m| vision::visual(m) || crate::cloud::attached(m))
+        {
             sources
         } else {
             &sources[sources.len().saturating_sub(8)..]
@@ -437,7 +440,8 @@ impl Service {
                 let mut j=self.new_task(&json!({"chatId":chat,"businessKey":format!("focus-analysis:{}",self.id()),"title":"群动态分析","instruction":"","completionCriteria":"","source":{"type":"message","messageIds":[]}}))?;
                 j["focusAnalysis"] = rule["ruleId"].clone();
                 let images=vision::sources(items(&batch["fresh"]));
-                if !items(&images).is_empty(){
+                self.bind_cloud(&mut j,&items(&batch["fresh"]).iter().collect::<Vec<_>>())?;
+                if !items(&images).is_empty() || j["cloudGeneration"].is_string(){
                     j["contextMessageIds"]=V::Array(items(&batch["fresh"]).iter().map(|m|m["messageId"].clone()).collect());
                     j["imageSources"]=images;
                 }

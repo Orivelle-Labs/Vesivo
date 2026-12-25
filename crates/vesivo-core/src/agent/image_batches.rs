@@ -18,6 +18,7 @@ pub(super) struct ImageJob {
     limit: usize,
     rejected_jpeg: Option<usize>,
     notes: Vec<V>,
+    cloud: cloud::CloudJob,
 }
 
 pub(super) enum ImageStep {
@@ -159,7 +160,7 @@ impl ImageJob {
 
 // Keep the original speakers, reply target, ordering, and both ends of a
 // caption. Only compact text if the serialized request actually needs it.
-fn with_context(mut input: V, mut data: V, tools: &[V]) -> Result<V> {
+pub(super) fn with_context(mut input: V, mut data: V, tools: &[V]) -> Result<V> {
     let mut width = 2048;
     loop {
         input[1]["content"] = json!(data.to_string());
@@ -203,6 +204,8 @@ impl Service {
             t["focusAnalysis"],
             t["informationVersion"],
             t["imageSources"],
+            t["cloudSources"],
+            t["cloudGeneration"],
             t["contextMessageIds"],
             p["policyId"],
             p["version"],
@@ -226,6 +229,7 @@ impl Service {
                 limit: vision::IMAGE_BUDGET,
                 rejected_jpeg: None,
                 notes: vec![],
+                cloud: Default::default(),
             })
     }
 
@@ -247,7 +251,7 @@ impl Service {
             !one_of(&t["status"], &["queued", "running"])
                 || n(&t["informationVersion"]) != job.version
                 || yes(&t["bodyDeleted"])
-                || items(&t["imageSources"]).is_empty()
+                || items(&t["imageSources"]).is_empty() && items(&t["cloudSources"]).is_empty()
         }) {
             jobs.remove(id);
         }
@@ -271,6 +275,18 @@ impl Service {
         only: Option<&str>,
         job: &mut ImageJob,
     ) -> Result<ImageStep> {
+        let enriched;
+        let messages = if t["cloudGeneration"].is_null() {
+            messages
+        } else {
+            match self.prepare_cloud(t, p, messages, only, &mut job.cloud)? {
+                ImageStep::Wait(at) => return Ok(ImageStep::Wait(at)),
+                ImageStep::Ready(value) => {
+                    enriched = value;
+                    &enriched
+                }
+            }
+        };
         let total = items(&t["imageSources"]).len();
         if total == 0 {
             return self.infer(t, p, messages, only).map(ImageStep::Ready);
