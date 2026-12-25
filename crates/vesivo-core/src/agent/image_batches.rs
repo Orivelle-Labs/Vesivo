@@ -174,6 +174,8 @@ pub(super) fn with_context(mut input: V, mut data: V, tools: &[V]) -> Result<V> 
             "incoming",
             "context",
             "prior",
+            "memories",
+            "references",
             "imageAnalysis",
             "earlierFindings",
         ] {
@@ -181,7 +183,13 @@ pub(super) fn with_context(mut input: V, mut data: V, tools: &[V]) -> Result<V> 
                 for row in rows {
                     for k in ["text", "summary", "findings"] {
                         if let Some(v) = row.get_mut(k).filter(|v| v.is_string()) {
-                            *v = json!(excerpt(s(v), width));
+                            let clipped = excerpt(s(v), width);
+                            if clipped != s(v) {
+                                *v = json!(clipped);
+                                if field == "messages" && k == "text" {
+                                    row["truncated"] = json!(true);
+                                }
+                            }
                         }
                     }
                 }
