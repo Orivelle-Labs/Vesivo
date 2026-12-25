@@ -241,7 +241,7 @@ struct Job {
 }
 enum Action {
     Restore,
-    Begin { scopes: Vec<String> },
+    Begin { extension: Option<Vec<String>> },
     Provision { recovering: bool },
     Poll(V),
     Complete,

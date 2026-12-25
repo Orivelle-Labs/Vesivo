@@ -130,6 +130,34 @@ fn upgrading_failed_127_reauthorizes_in_place_without_replaying_a_grant() {
 }
 
 #[test]
+fn extending_tools_requires_the_bound_application_and_unchanged_login_policy() {
+    for (other_app, mode) in [(true, "required"), (true, "preferred"), (false, "required")] {
+        let (_root, h, mut me) = fixture();
+        h.unbound.store(true, SeqCst);
+        login(&mut me);
+        let key = me.active_key().unwrap();
+        h.ops.lock().unwrap().clear();
+        let mut changed = config();
+        if other_app {
+            changed["apps"][0]["appId"] = json!("cli_changed");
+            changed["apps"][0]["appSecret"]["id"] = json!("appsecret:cli_changed");
+        }
+        changed["apps"][0]["dpopMode"] = json!(mode);
+        h.write(&changed);
+        extend(&mut me);
+        assert!(
+            h.ops.lock().unwrap().is_empty(),
+            "app changed: {other_app}, {mode}"
+        );
+        assert_eq!(preparation::managed(&h.config).unwrap(), changed);
+        assert_eq!(me.connection["oauthState"], "needs_authorization");
+        assert!(!me.verified_connection());
+        assert_eq!(me.connection_view(false)["canOpenBrowser"], false);
+        assert_eq!(me.active_key().unwrap(), key);
+    }
+}
+
+#[test]
 fn bearer_can_upgrade_but_bound_login_cannot_silently_downgrade_on_extension_or_login() {
     let (root, h, mut me) = fixture();
     h.unbound.store(true, SeqCst);
@@ -259,9 +287,20 @@ fn bearer_extension_recovers_after_an_interrupted_identity_check_without_replayi
         assert_eq!(h.count("beginLogin") + h.count("completeLogin"), 0);
         assert_eq!(me.active_key().unwrap(), key);
         assert_eq!(config_mode(&h), "preferred");
-        if !changed_user {
+        if changed_user {
+            assert_eq!(me.connection["identityState"], "mismatch");
+            assert_eq!(me.connection["oauthState"], "cancelled");
+            call(&mut me, "connection.start", json!({"mode":"create"}));
             assert!(me.connection["refresh"].get("loginTag").is_none());
+            me.connection_tick().unwrap();
+            finish(&mut me);
+            assert!(me.verified_connection());
+            assert_eq!(me.active_key().unwrap(), key);
+            assert_eq!(h.count("beginLogin"), 1);
+            assert_eq!(h.count("completeLogin"), 1);
+            assert_eq!(h.count("begin") + h.count("configInit"), 0);
         }
+        assert!(me.connection["refresh"].get("loginTag").is_none());
     }
 }
 

@@ -279,7 +279,7 @@ function formatCredentialTime(value: string | null | undefined) {
             @click="start(startMode)">{{primary}}<Icon v-if="stage==='start'" name="external"/></button>
           <button v-if="connection?.diagnosticId && dpopFailure!=='issuance'" class="text stop" @click="client.diagnostics={id:connection.diagnosticId}">查看本次诊断</button>
           <button v-if="replacing" class="text stop" :disabled="client.busy" @click="client.call('connection.cancel',{})">返回原应用</button>
-          <button v-else-if="canRestoreLogin&&!alias&&!recovery" class="text stop" :disabled="client.busy" @click="start('create')">重新授权</button>
+          <button v-else-if="connection?.configState==='ready'&&(mismatch||(canRestoreLogin&&!alias))" class="text stop" :disabled="blocked" @click="start('create')">重新授权</button>
           <button v-if="cancellableFlow" class="text stop" @click="client.call('connection.cancel',{})">取消连接</button>
           <details v-if="stage==='start'&&!connection?.dpopPinned" class="login-security">
             <summary>登录保护 · {{requireDpop?'仅设备绑定':'优先设备绑定'}}</summary>

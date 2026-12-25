@@ -214,16 +214,18 @@ impl Service {
         }
         Ok(())
     }
+    pub(super) fn matches_authorization_app(&self, app: &V) -> bool {
+        self.connection["authorizationApp"]
+            .as_str()
+            .is_none_or(|expected| app == expected)
+            && (!self.replacing_app() || self.candidate_matches(app))
+    }
     pub(super) fn ensure_dpop_mode(&mut self, check_only: bool) -> Result<bool> {
         let Ok(c) = managed(&self.config_path()?) else {
             self.login_failure(&json!({"kind":"auth","subtype":"dpop_config"}))?;
             return Ok(false);
         };
-        if self.connection["authorizationApp"]
-            .as_str()
-            .is_some_and(|app| c["apps"][0]["appId"] != app)
-            || self.replacing_app() && !self.candidate_matches(&c["apps"][0]["appId"])
-        {
+        if !self.matches_authorization_app(&c["apps"][0]["appId"]) {
             self.login_failure(&json!({"kind":"auth","subtype":"dpop_config"}))?;
             return Ok(false);
         }
@@ -462,7 +464,7 @@ impl Service {
         self.running_connection()?;
         self.connection["configState"] = json!("ready");
         self.changed()?;
-        self.begin_authorization(READ_SCOPES.iter().map(|x| x.to_string()).collect())
+        self.begin_authorization(None)
     }
 
     fn assert_archivable(&self, id: &str) -> Result<()> {

@@ -61,6 +61,22 @@ function fixture(t) {
   return { client, ui, calls, port, html };
 }
 
+test('a mismatched receipt offers a fresh explicit login even with a saved account alias', async t => {
+  const f = fixture(t);
+  const connection = { ...f.client.snapshot.connection, accountAlias:'account-123456789012',
+    configState:'ready', identityState:'mismatch', oauthState:'cancelled', refresh:{status:'reported'} };
+  f.client.snapshot = { ...f.client.snapshot, connection };
+  const html = await f.html();
+  assert.match(html, /重新核对/);
+  assert.match(html, />重新授权<\/button>/);
+  assert.equal(f.ui.startMode.value, 'restore');
+  assert.equal(f.calls.length, 0);
+  await f.ui.start('create');
+  assert.deepEqual(f.calls.map(({method, params}) => [method, params]), [['connection.start', {mode:'create'}]]);
+  f.client.snapshot = { ...f.client.snapshot, connection:{ ...connection, configState:'recovery_required' } };
+  assert.doesNotMatch(await f.html(), />重新授权<\/button>/);
+});
+
 test('recoverable DPoP errors explain the failing check and leave recheck to the owner', async t => {
   const f=fixture(t);
   const connection={...f.client.snapshot.connection,accountAlias:'account-123456789012',attemptId:null,configState:'ready',

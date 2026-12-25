@@ -431,12 +431,7 @@ impl Service {
             self.changed()?;
             self.schedule_connection(self.now(), Action::Provision { recovering });
         } else {
-            self.schedule_connection(
-                self.now(),
-                Action::Begin {
-                    scopes: READ_SCOPES.iter().map(|x| x.to_string()).collect(),
-                },
-            );
+            self.schedule_connection(self.now(), Action::Begin { extension: None });
         }
         Ok(())
     }
@@ -523,10 +518,18 @@ impl Service {
                 if self.feishu.job.is_some() {
                     return fail("conflict", "当前连接确认仍在进行。");
                 }
+                // The owner approved more scopes for the current application.
+                // Keep the bound ID through the scheduled login and exchange.
+                self.connection["authorizationApp"] = self.binding()?["appId"].clone();
                 select_login_policy(&mut self.connection, false);
                 self.start_session()?;
                 self.auth_begin(Operation::Extend);
-                self.schedule_connection(self.now(), Action::Begin { scopes: scopes? });
+                self.schedule_connection(
+                    self.now(),
+                    Action::Begin {
+                        extension: Some(scopes?),
+                    },
+                );
             }
             "connection.complete" => {
                 if self.feishu.job.is_some() {
@@ -622,7 +625,7 @@ impl Service {
             Action::Restore => self.restore_identity(true),
             Action::Provision { recovering } => self.provision(recovering),
             Action::Poll(p) => self.poll_registration(p),
-            Action::Begin { scopes } => self.begin_authorization(scopes),
+            Action::Begin { extension } => self.begin_authorization(extension),
             Action::Complete => self.complete_authorization(),
             Action::Waiting { saved, poll } => self.await_authorization(saved, poll),
         };
@@ -714,13 +717,14 @@ impl Service {
         }
         Ok(())
     }
-    pub(super) fn begin_authorization(&mut self, scopes: Vec<String>) -> Result<()> {
+    pub(super) fn begin_authorization(&mut self, extension: Option<Vec<String>>) -> Result<()> {
         self.auth_step(Stage::Config);
         let saved = self.saved_auth();
         if saved {
             self.inspect_preparation(false, None)?
         }
-        if !self.ensure_dpop_mode(false)? {
+        // Extending permissions cannot change the existing protection policy.
+        if !self.ensure_dpop_mode(extension.is_some())? {
             return Ok(());
         }
         if saved {
@@ -728,11 +732,13 @@ impl Service {
         }
         self.connection["configState"] = json!("ready");
         let app = json!(self.configured_app()?);
-        if self.replacing_app() && !self.candidate_matches(&app) {
+        if !self.matches_authorization_app(&app) {
             return self.login_failure(&json!({"kind":"auth","subtype":"dpop_config"}));
         }
         self.connection["authorizationApp"] = app;
         self.auth_app(s(&self.connection["authorizationApp"]));
+        let scopes =
+            extension.unwrap_or_else(|| READ_SCOPES.iter().map(|x| x.to_string()).collect());
         let login = self.cli("beginLogin", &json!({"scopes":scopes}))?;
         self.running_connection()?;
         if login["ok"] != true {
