@@ -1,4 +1,4 @@
-import type { MessageView } from '../shared/ipc';
+import type { MessageContent } from '../shared/ipc';
 
 const placeholders: Record<string,string> = {
   interactive: '消息卡片 · 本机暂无正文', post: '富文本消息 · 本机暂无正文',
@@ -6,7 +6,7 @@ const placeholders: Record<string,string> = {
   merge_forward: '[合并转发]', system: '[系统消息]', share_calendar_event: '[日程]', video_chat: '[音视频通话]',
 };
 
-export function messageBody(m: MessageView) {
+export function messageBody(m: MessageContent) {
   if (m.bodyDeleted) return '正文已删除';
   if (m.deleted) return '消息已撤回';
   return m.text || m.richText || (Object.hasOwn(placeholders,m.msgType) ? placeholders[m.msgType] : '[暂不支持的消息类型]');

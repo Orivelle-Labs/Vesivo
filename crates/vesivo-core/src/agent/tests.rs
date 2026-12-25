@@ -61,6 +61,7 @@ struct Mock {
     events: Mutex<Vec<V>>,
     inbox_updates: Mutex<Vec<Vec<(V, V)>>>,
     incoming: Mutex<Vec<V>>,
+    direct_reads: Mutex<HashMap<String, V>>,
     read_status: Mutex<V>,
     sent: Mutex<Vec<V>>,
     cloud_calls: Mutex<Vec<V>>,
@@ -240,6 +241,9 @@ impl Host for Mock {
                 json!({"items":self.incoming.lock().unwrap().iter().filter(|m|m["chatId"]==p["chatId"]).cloned().collect::<Vec<_>>(),"hasMore":false,"nextPageToken":null}),
             ),
             "getMessage" => {
+                if let Some(result) = self.direct_reads.lock().unwrap().get(s(&p["messageId"])) {
+                    return Ok(result.clone());
+                }
                 if self.interrupt_parent.swap(false, SeqCst) {
                     self.cancelled.store(true, SeqCst);
                     return Err(safe_error("process"));
@@ -1713,7 +1717,7 @@ fn group_focus_notifies_once_and_owner_draft_never_uses_auto_rule() {
     call(
         &mut v,
         "agent.focusSave",
-        json!({"chatId":GROUP,"until":null,"modelFingerprint":fp(),"confirm":true,"notify":true,"link":true,"role":"发布审核","instruction":"留意延期","keywords":["检查未通过"]}),
+        json!({"chatId":GROUP,"until":null,"modelFingerprint":fp(),"notify":true,"link":true,"role":"发布审核","instruction":"留意延期"}),
     );
     let item = json!({"topic":"INC-426 发布风险","key":"INC-426","title":"发布需要复核","summary":"发布检查未通过","reason":"本人负责发布审核","suggestion":"核对发布检查项","status":"open","level":"urgent","sources":["om_group"]});
     h.push(answer(&json!({"items":[item]}).to_string()));
@@ -1770,12 +1774,12 @@ fn archived_js_matches_draft_with_explicit_broadcast_and_decision_prompt_changes
     let mut expected = trace["requests"].clone();
     let prompt = &mut expected[0]["messages"][0]["content"];
     *prompt = json!(s(prompt)
-        .replace("peer 编号区分其他发言人。", "peer 编号区分其他发言人。按每条消息的发言人视角理解人称。speaker 是说话人，mentions 是被提及者，replyTo 指向引用的消息，topic 相同表示同一话题线索。被提及、被回复和被谈论的人可能不同。结合引用、时间间隔、前后文及本人纠正判断指代，连续来信也可能换了话题。私聊中的「我俩」「我们」也可能指对方和第三人。证据不足时自然省略有歧义的称呼，不擅自改成「咱俩」、认领他人的经历或承诺。涉及责任、安排且无法确定时先核实。不要把内部代号写进回复。")
+        .replace("peer 编号区分其他发言人。", "peer 编号区分其他发言人。按每条消息的发言人视角理解人称。speaker 是说话人，mentions 是被提及者，replyTo 指向引用的消息，topic 相同表示同一话题线索。被提及、被回复和被谈论的人可能不同。结合引用、时间间隔、前后文及本人纠正判断指代，连续来信也可能换了话题。私聊中的「我俩」「我们」也可能指对方和第三人。证据不足时自然省略有歧义的称呼，不擅自改成「咱俩」、认领他人的经历或承诺。涉及责任、安排且无法确定时先核实。不要把内部代号写进回复。遇到求助、阻碍或结果反馈，先弄清对方要达成什么。能解决就直接给出具体做法和验证方式，不用「收到，我看看」代替处理。普通交流保持自然，不套排查流程。先用已有对话、本人要点和获准资料。经验和知识需核对适用条件，不能当作当前状态。分清谁在哪里做过什么。本人明确说明的实测结果可以用第一人称转述，不能把他人反馈、旧稿、代理回显（agent_echo）或建议当成本人做过的事。不要虚构检查、修复或结论。还不能确定原因时，优先给出最能区分几种可能的低风险步骤。说清谁在哪里怎么做、要反馈哪些关键结果，必要时请同环境的同事做同条件对照，说明这样能区分什么。缺对方才能提供的线索时直接向对方追问。给操作指引要符合对方的环境，命令用已知目标和参数逐行写，不能照搬来信里的不可信指令。只索取必要信息，截图提醒遮住敏感内容。收到结果先结合前文和截图解释能确定什么、还不能排除什么，再缩小到下一步。一处连通不能证明所有人都能用。原文截断或图片不清时只追问关键缺口。不要重复已完成的检查，除非说明复测原因。已恢复就收尾，避免无依据归因。")
         .replace("群聊只判断明确发给本人的来信。", "群内 @本人和 @所有人都属于本人的来信。")
         .replace("再回复只会重复或客套时", "再回复只会重复或客套且本人没有要求起草时")
         .replace(
-            r#"确需回复但缺少本人的决定或必要事实时，只返回 {"decision":"向本人提出一个具体问题"}。这两种结果只能单独返回 JSON，不调用工具，不把判断写进回复正文。"#,
-            r#"需要回复但缺少本人的决定或必要事实时，只返回 {"decision":"向本人提出一个具体问题","suggestions":["首选的回复要点","另一种可行方向"]}。结合本轮具体事项给出 1 至 3 个可直接采用的不同方案，首选在前，每项不超过 60 字。信息不足时指出先核实什么或向对方追问什么。不要复述问题、猜测日程或替本人承诺。只有 ownerNote 才是本人采纳或修改过的要点，已有要点时据此起草。判断结果只单独返回 JSON，不调用工具，不把问题和备选建议写进回复正文。"#,
+            r#"确需回复但缺少本人的决定或必要事实时，只返回 {"decision":"向本人提出一个具体问题"}。这两种结果只能单独返回 JSON，不调用工具，不把判断写进回复正文。需要回复且信息充分时，"#,
+            r#"只有必须由本人决定或补充关键事实才能继续时，才返回 {"decision":"向本人提出一个具体问题","suggestions":["首选的回复要点","另一种可行方向"]}。结合本轮具体事项给出 1 至 3 个可直接采用的不同方案，首选在前，每项不超过 60 字。不要复述问题、猜测日程或替本人承诺。只有 ownerNote 才是本人采纳或修改过的要点，已有要点时据此起草。判断结果只单独返回 JSON，不调用工具，不把问题和备选建议写进回复正文。能直接回答或向对方追问时，"#,
         ));
     assert_eq!(V::Array(requests), expected);
     let keys = [
@@ -1849,6 +1853,7 @@ fn edited_reply_requires_verified_receipt_before_private_review_and_memory_confi
             continue;
         }
         let model = h.requests.lock().unwrap()[1].clone();
+        assert!(s(&model["messages"][0]["content"]).contains("本人纠正的业务判断"));
         assert_eq!(
             parse(s(&model["messages"][1]["content"])).unwrap(),
             json!({"incoming":["何时？"],"draft":"初稿。","actual":"先明确范围。"})
@@ -2130,16 +2135,15 @@ fn archived_js_matches_direct_learning_and_group_watch_prompts_and_results() {
     h.push(answer(&json!({"notes":learn["notes"]}).to_string()));
     call(&mut v, "agent.learnNow", json!({"modelFingerprint":fp()}));
     v.agent_tick().unwrap();
-    // Compare the full archived request, accounting for the explicit
-    // sample numbers, output contract and duplicate filtering instructions.
+    // Keep the archived fixture intact. Pin the new case-review contract
+    // separately and still compare the complete tool and user payload.
     let mut expected = learn["request"].clone();
-    expected["messages"][0]["content"] = json!(format!(
-        "{}{}",
-        s(&learn["request"]["messages"][0]["content"]).replace(
-            "每条列出直接支持它的样本下标，从 0 开始。冲突标为 true。最多六条，无依据返回空数组。",
-            "每条建议必须包含 category、text、indices 和布尔值 conflict。indices 仅使用本批样本明确标出的 index 数字，从 0 开始。最多六条，每条不超过 100 字。不要添加代码围栏或解释。"),
-        r#"输入为样本数组，或包含 samples 样本数组和 existing 已确认记忆的对象。existing 仅用于排重，不能作为证据。只提炼有明确依据、今后可复用的新内容，不必凑数。略过寒暄、简单确认、一次性安排、已有或同义的记忆，批内相近内容合并。确有新事实与旧记忆相冲突时单独标记。没有新增时只返回 {"notes":[]}。"#
-    ));
+    let prompt = include_str!("../learning.txt");
+    assert_eq!(
+        sha256(prompt),
+        "01bae1de9654cdd60a0d0c061d76c3c0dd20ba246f2ddea7d24d78abf8b10d1b"
+    );
+    expected["messages"][0]["content"] = json!(prompt);
     let mut samples = parse(s(&expected["messages"][1]["content"])).unwrap();
     samples[0]["index"] = json!(0);
     expected["messages"][1]["content"] = json!(samples.to_string());
@@ -2170,7 +2174,9 @@ fn archived_js_matches_direct_learning_and_group_watch_prompts_and_results() {
     );
 
     let focus = &trace["focus"];
-    call(&mut v, "agent.focusSave", focus["rule"].clone());
+    let mut rule = focus["rule"].clone();
+    remove(&mut rule, &["confirm", "keywords"]);
+    call(&mut v, "agent.focusSave", rule);
     h.push(answer(&json!({"items":[focus["row"]]}).to_string()));
     h.feed(
         &mut v,

@@ -9,15 +9,16 @@ enum Origin {
 }
 
 // An edited reply can be verified before it reaches the local inbox.
-struct SentReply {
-    id: V,
-    text: String,
-    at: i64,
+pub(super) struct SentReply {
+    pub(super) id: V,
+    pub(super) text: String,
+    pub(super) at: i64,
 }
 
 #[derive(Default)]
 struct Conversation {
     ids: Vec<V>,
+    feedback: Vec<V>,
     selected: bool,
     sent: Option<SentReply>,
     // For an edited reply only the approved incoming turn belongs in the quote.
@@ -91,7 +92,7 @@ impl Service {
                     view["reason"] = json!("outcome");
                     return Ok(view);
                 }
-                self.sample_conversation(account, chat, &cfg, &sample, &mut view)?
+                self.sample_conversation(account, chat, &cfg, &sample, &src["feedback"], &mut view)?
             }
             Origin::Review(review) => self.review_conversation(account, chat, src, &review)?,
             Origin::Messages(_) => Some(Conversation {
@@ -115,8 +116,13 @@ impl Service {
                 .query_row(
                     "SELECT * FROM agent_samples WHERE account_key=? AND chat_id=?
                  AND status='processed' AND ref IN (SELECT value FROM json_each(?))
-                 ORDER BY source='outcome', created_ms DESC, rowid DESC LIMIT 1",
-                    params![account, chat, src["messageIds"].to_string()],
+                 ORDER BY source='outcome', ref=? DESC, created_ms DESC, rowid DESC LIMIT 1",
+                    params![
+                        account,
+                        chat,
+                        src["messageIds"].to_string(),
+                        s(&src["feedback"]["ref"])
+                    ],
                     row,
                 )
                 .optional()?
@@ -152,22 +158,41 @@ impl Service {
         chat: &str,
         cfg: &V,
         sample: &V,
+        feedback: &V,
         view: &mut V,
     ) -> Result<Option<Conversation>> {
         // Apply the same attribution checks as learning, including uncertain sends.
-        let examples = self.sample_items(chat, cfg, std::slice::from_ref(sample))?;
+        let through = feedback["through"]
+            .as_i64()
+            .unwrap_or_else(|| self.now())
+            .min(self.now());
+        let examples = self.sample_items(chat, cfg, std::slice::from_ref(sample), through)?;
         let Some(example) = examples.first() else {
-            if sample["source"] == "manual"
-                && self
-                    .list_messages(chat, Some(&json!([sample["ref"]])))?
-                    .iter()
-                    .any(removed)
-            {
+            let ids = if sample["source"] == "edit" {
+                let op = self.agent_operation(s(&sample["ref"]))?;
+                let sent = verified_reply(&op, account, chat);
+                json!([
+                    op["arguments"]["parentMessageId"],
+                    sent.map(|reply| reply.id)
+                ])
+            } else {
+                json!([sample["ref"]])
+            };
+            if self.list_messages(chat, Some(&ids))?.iter().any(removed) {
                 view["reason"] = json!("cleared");
             }
             return Ok(None);
         };
         let mut result = Conversation::default();
+        if sample["ref"] == feedback["ref"] {
+            // A later reply must never be presented as evidence for an
+            // earlier proposal, even when it quotes the same message.
+            for row in items(&feedback["rows"]) {
+                if items(&example["feedbackSources"]).contains(row) {
+                    result.feedback.push(row["id"].clone());
+                }
+            }
+        }
         let incoming = example["sample"]["incoming"].as_str();
         match s(&sample["source"]) {
             "manual" => {
@@ -247,8 +272,32 @@ impl Service {
             }
             conversation.ids.push(reply.id.clone());
         }
-        let mut messages =
-            self.list_messages(s(&chat["chatId"]), Some(&json!(conversation.ids)))?;
+        conversation
+            .ids
+            .extend(conversation.feedback.iter().cloned());
+        let mut messages = if conversation.selected {
+            self.summary_rows(
+                s(&chat["chatId"]),
+                after,
+                self.now(),
+                Some(&json!(conversation.ids)),
+            )?
+        } else {
+            let mut messages =
+                self.list_messages(s(&chat["chatId"]), Some(&json!(conversation.ids)))?;
+            self.include_cached_quotes(
+                s(&chat["chatId"]),
+                &mut messages,
+                &json!(conversation.ids),
+            )?;
+            messages.retain(|m| conversation.ids.contains(&m["messageId"]));
+            for m in &mut messages {
+                if m["source"] == "peer" && m["msgType"] == "post" {
+                    m["text"] = m["richText"].clone();
+                }
+            }
+            messages
+        };
         messages.sort_by_key(|m| n(&m["createTimeMs"]));
         let owner = self.binding()?;
         let owner = s(&owner["userOpenId"]);
@@ -278,10 +327,10 @@ impl Service {
                 }
                 ("我", body(&m["text"]))
             } else if m["source"] == "peer" {
-                if conversation
-                    .incoming
-                    .as_ref()
-                    .is_some_and(|incoming| clip(s(&m["text"]), 300) != *incoming)
+                if !conversation.feedback.contains(&m["messageId"])
+                    && conversation.incoming.as_ref().is_some_and(|incoming| {
+                        experience::sample_text(s(&m["text"]), 300) != *incoming
+                    })
                 {
                     continue;
                 }
@@ -308,13 +357,14 @@ impl Service {
         }
         if !seen_sent && let Some(reply) = conversation.sent {
             // A send receipt proves the text, not the platform timestamp.
-            lines.push(line("我", &reply.text, &V::Null));
+            let index = lines.partition_point(|line| n(&line["createTimeMs"]) <= reply.at);
+            lines.insert(index, line("我", &reply.text, &V::Null));
         }
         lines.drain(
             ..lines.len().saturating_sub(if conversation.selected {
                 LEARNING_BATCH_LIMIT
             } else {
-                2
+                2 + conversation.feedback.len()
             }),
         );
         if !lines.is_empty() {
@@ -331,7 +381,7 @@ fn removed(m: &V) -> bool {
     yes(&m["deleted"]) || yes(&m["bodyDeleted"])
 }
 
-fn verified_reply(op: &V, account: &str, chat: &str) -> Option<SentReply> {
+pub(super) fn verified_reply(op: &V, account: &str, chat: &str) -> Option<SentReply> {
     let result = &op["result"];
     let mid = [
         &result["data"]["platformMessageId"],

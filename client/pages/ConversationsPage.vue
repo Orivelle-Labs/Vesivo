@@ -237,7 +237,7 @@ async function saveDecision() {
     client.notify('已加入任务。');
 }
 const capture = ref<MessageView>(), title = ref('');
-const summary = ref<{chatId:string;anchorId?:string;at?:number;context:boolean}>();
+const summary = ref<{chatId:string;anchorId?:string;at?:number}>();
 const summaryBlock = computed(() => {
   const c = chat.value, state = client.snapshot;
   if (!state || !client.feishuReady) return '请先核对飞书连接';
@@ -254,13 +254,14 @@ const summaryBlock = computed(() => {
 });
 const canSummarize = computed(() => !summaryBlock.value);
 function summaryText(m?:MessageView) {
-  return m?.text && !m.deleted && !m.bodyDeleted && !m.baseline && m.msgType==='text';
+  return m && !m.deleted && !m.bodyDeleted && !m.baseline &&
+    (m.msgType==='text' && m.text?.trim() || m.msgType==='post' && m.richText?.trim());
 }
 function summarize(m?:MessageView,event?:MouseEvent) {
   if(!canSummarize.value || !chat.value || (m && !summaryText(m)) || event && window.getSelection()?.toString())return;
   event?.preventDefault();
   const anchor=m ?? (summaryText(source.value) ? source.value : undefined);
-  summary.value={chatId:chat.value.chatId,anchorId:anchor?.messageId,at:anchor?.createTimeMs,context:!!m};
+  summary.value={chatId:chat.value.chatId,anchorId:anchor?.messageId,at:anchor?.createTimeMs};
 }
 watch([()=>chat.value?.chatId, summaryBlock],()=>{summary.value=undefined;});
 const titleTooLong = computed(() => new TextEncoder().encode(title.value.trim()).length > 240);
@@ -363,7 +364,7 @@ async function saveTask() {
             <small class="ellipsis">{{subtitle}}</small>
           </div>
           <button v-if="chat.selected" class="plain vc-summary-action" :disabled="!canSummarize"
-            :title="summaryBlock || '从本机消息生成案例或知识'" aria-label="总结会话" @click="summarize()"><Icon name="wand"/><span>总结</span></button>
+            :title="summaryBlock || '从会话中提炼记忆'" aria-label="总结会话" @click="summarize()"><Icon name="wand"/><span>总结</span></button>
           <button v-if="group && chat.selected" class="plain" @click="configure=chat.chatId">{{focus?.rules.some(r=>r.chatId===chat?.chatId)?'已关注':'关注群'}}</button>
           <button v-if="source?.text && !source.bodyDeleted && !source.deleted && chat.selected" class="plain" title="保存为本机待办，保留当前回复机会" :disabled="client.busy || !client.feishuReady" @click="add(source)"><Icon name="addTask"/>加入任务</button>
           <button v-else-if="task?.businessKey.startsWith('inbox:') && task.status!=='unknown' && chat.selected" class="plain" title="保存为本机待办，保留当前回复机会" :disabled="client.busy || !client.feishuReady" @click="saveDecision"><Icon name="addTask"/>加入任务</button>
@@ -385,12 +386,18 @@ async function saveTask() {
                   <button v-if="canSummarize && summaryText(m)" class="vc-bookmark" title="总结这条消息和上下文" aria-label="从此消息总结" @click="summarize(m)"><Icon name="wand"/></button>
                   <button v-if="m.text && !m.bodyDeleted && !m.deleted && chat.selected" class="vc-bookmark" title="加入任务" aria-label="从此消息加入任务" :disabled="client.busy || !client.feishuReady" @click="add(m)"><Icon name="addTask"/></button>
                 </div>
-                <div class="bubble"><MessageText :text="messageBody(m)" :mentioned-me="m.mentionedMe && !m.deleted && !m.bodyDeleted" :mentions-all="m.mentionsAll && !m.deleted && !m.bodyDeleted"/></div>
+                <div class="bubble">
+                  <blockquote v-if="m.quote && !m.deleted && !m.bodyDeleted" class="message-quote" aria-label="引用的消息">
+                    <template v-if="m.quote.unavailable">引用的原消息暂不可用</template>
+                    <template v-else><b v-if="m.quote.source">{{sender(m.quote,chat)}}</b><MessageText :text="messageBody(m.quote)"/></template>
+                  </blockquote>
+                  <MessageText :text="messageBody(m)" :mentioned-me="m.mentionedMe && !m.deleted && !m.bodyDeleted" :mentions-all="m.mentionsAll && !m.deleted && !m.bodyDeleted"/>
+                </div>
                 <small v-if="m.cloudLinks?.length && !m.deleted && !m.bodyDeleted" class="vs-field-help">飞书云文档 · {{m.cloudLinks.length}} 份</small>
-                <button v-if="m.canRestore && restoreOption(m)" class="plain restore-message"
-                  title="仅从飞书补读这条消息，占用一次当前会话的读取额度"
+                <button v-if="restoreOption(m)" class="plain restore-message"
+                  title="仅从飞书补读一条消息，占用一次当前会话的读取额度"
                   :disabled="client.busy || loading || !!restoreOption(m)?.wait"
-                  @pointerdown.stop @click="restore(m)">{{m.msgType==='text'?'从飞书补全提及':'从飞书补读正文'}}{{restoreOption(m)?.wait || ''}}</button>
+                  @pointerdown.stop @click="restore(m)">{{!m.canRestore?'从飞书补读引用':m.msgType==='text'?'从飞书补全提及':'从飞书补读正文'}}{{restoreOption(m)?.wait || ''}}</button>
               </div>
             </article>
           </template>
@@ -456,7 +463,7 @@ async function saveTask() {
     </div>
   </Modal>
   <FocusDialog v-if="configure!==undefined" :chat-id="configure" @close="configure=undefined" @saved="focusGroup=$event"/>
-  <ConversationSummary v-if="summary && chat && chat.chatId===summary.chatId" :chat="chat" :anchor-id="summary.anchorId" :at="summary.at" :context="summary.context" @close="summary=undefined"/>
+  <ConversationSummary v-if="summary && chat && chat.chatId===summary.chatId" :chat="chat" :anchor-id="summary.anchorId" :at="summary.at" @close="summary=undefined"/>
   <Modal :open="!!capture" title="加入任务" @update:open="capture=undefined">
     <form @submit.prevent="saveTask">
       <p class="vs-field-help">{{ chat?.name }}</p>

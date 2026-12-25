@@ -80,12 +80,16 @@ fn same_turn(t: &V, m: &V, previous: &V, group: bool) -> bool {
         .iter()
         .all(|&k| s(&m[k]).is_empty() && s(&previous[k]).is_empty());
     // Plain messages share the same quiet interval as a live conversation.
+    plain && (0..30 * 60_000).contains(&elapsed) && !starts_new_topic(m)
+}
+
+pub(super) fn starts_new_topic(m: &V) -> bool {
     static NEW_TOPIC: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(
         r"^(?:@\S+\s+)*(?:换个话题|另(?:外一|一)(?:件事|个(?:项目|问题|话题|需求|事情))|单独(?:问|说|处理))"
     ).expect("constant pattern")
     });
-    plain && (0..30 * 60_000).contains(&elapsed) && !NEW_TOPIC.is_match(s(&m["text"]).trim_start())
+    NEW_TOPIC.is_match(s(&m["text"]).trim_start())
 }
 
 // Only a still-pending explicit mention can receive unaddressed captions.

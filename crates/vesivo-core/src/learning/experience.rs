@@ -1,0 +1,209 @@
+//! Keep the original request, actual owner response and any directly
+//! attributed feedback together. The model receives no platform identifiers.
+use super::*;
+
+pub(super) fn message_text(m: &V) -> Option<&str> {
+    let value = match s(&m["msgType"]) {
+        "text" => &m["text"],
+        "post" => &m["richText"],
+        _ => return None,
+    };
+    nonempty_text(value, 16_000).then(|| s(value))
+}
+
+// Normalize inline Feishu mentions before truncation so a cut cannot leave
+// part of an identifier in a sample. Keep both the symptom and final action.
+pub(super) fn sample_text(text: &str, limit: usize) -> String {
+    let anonymous = inbox::model_mentions(text, &V::Null, &HashMap::new());
+    crate::agent::excerpt(&anonymous, limit)
+}
+
+fn acknowledgement(text: &str) -> bool {
+    // A Feishu mention may surround a simple acknowledgement. Discard
+    // only address tokens for this check, never from the evidence itself.
+    let text = inbox::without_mentions(text);
+    text.len() <= 100
+        && matches!(
+            dedup::normalize(&text).as_str(),
+            "" | "好"
+                | "好的"
+                | "收到"
+                | "已收到"
+                | "收到谢谢"
+                | "好的谢谢"
+                | "知道了"
+                | "明白"
+                | "明白了"
+                | "谢谢"
+                | "感谢"
+                | "辛苦了"
+                | "ok"
+                | "thanks"
+                | "thankyou"
+                | "👍"
+        )
+}
+
+pub(super) struct Turn {
+    row: usize,
+    reply: V,
+    request: V,
+    at: i64,
+}
+
+impl Turn {
+    pub(super) fn new(row: usize, reply: &V, request: &V, at: i64) -> Self {
+        Self {
+            row,
+            reply: reply.clone(),
+            request: request.clone(),
+            at,
+        }
+    }
+}
+
+impl Service {
+    pub(super) fn attach_feedback(
+        &self,
+        chat: &str,
+        samples: &mut [V],
+        turns: &[Turn],
+        known: &HashMap<String, V>,
+        since: i64,
+        through: i64,
+    ) -> Result<()> {
+        if turns.is_empty() {
+            return Ok(());
+        }
+        let replies = json!(turns.iter().map(|t| &t.reply).collect::<Vec<_>>());
+        let received = self.local_replies(chat, &replies, through)?;
+        if received.is_empty() {
+            return Ok(());
+        }
+        let mut by_reply: HashMap<&str, Vec<&V>> = HashMap::new();
+        for m in &received {
+            if m["source"] == "peer"
+                && m["sender"]["type"] == "user"
+                && usable(m, since)
+                && stable_id(&m["messageId"])
+                && message_text(m).is_some_and(|text| !acknowledgement(text))
+            {
+                by_reply.entry(s(&m["parentId"])).or_default().push(m);
+            }
+        }
+        for t in turns {
+            let Some(request) = known.get(s(&t.request)) else {
+                continue;
+            };
+            let Some(original) = message_text(request) else {
+                continue;
+            };
+            let item = &mut samples[t.row];
+            if !usable(request, since)
+                || request["source"] != "peer"
+                || request["sender"]["type"] != "user"
+                || n(&request["createTimeMs"]) > t.at
+                || sample_text(original, 300) != item["sample"]["incoming"]
+            {
+                continue;
+            }
+            let mut at = t.at;
+            if let Some(reply) = known.get(s(&t.reply)) {
+                if !usable(reply, since)
+                    || !matches!(s(&reply["source"]), "self_unattributed" | "agent_echo")
+                    || sample_text(body(&reply["text"]), 400) != item["sample"]["actual"]
+                {
+                    continue;
+                }
+                at = at.max(n(&reply["createTimeMs"]));
+            }
+            let Some(mut matches) = by_reply.remove(s(&t.reply)) else {
+                continue;
+            };
+            matches.retain(|m| {
+                m["sender"]["id"] == request["sender"]["id"]
+                    && n(&m["createTimeMs"]) > at
+                    && n(&m["createTimeMs"]) <= through
+            });
+            matches.sort_by_key(|m| (n(&m["createTimeMs"]), n(&m["firstSeenMs"])));
+            if matches.is_empty() {
+                continue;
+            }
+            // Keep both an initial failed attempt and the latest correction.
+            if matches.len() > 2 {
+                matches.drain(1..matches.len() - 1);
+            }
+            let mut evidence = vec![];
+            let mut feedback = vec![];
+            for m in matches {
+                let text = inbox::model_mentions(message_text(m).unwrap(), m, &HashMap::new());
+                let excerpt = crate::agent::excerpt(&text, 240);
+                feedback.push(json!({"text":excerpt,"truncated":excerpt.len()<text.len()}));
+                evidence.push(json!({"id":m["messageId"],"hash":feedback_hash(m)}));
+            }
+            item["sample"]["feedback"] = V::Array(feedback);
+            item["feedbackSources"] = V::Array(evidence);
+        }
+        Ok(())
+    }
+}
+
+pub(super) fn feedback_hash(m: &V) -> String {
+    digest(&json!([
+        m["messageId"],
+        m["parentId"],
+        m["sender"]["id"],
+        m["createTimeMs"],
+        message_text(m)
+    ]))
+}
+
+// Use the same readable text format as a user-selected case review. With no
+// follow-up evidence, an instruction or an accepted draft proves no result.
+pub(super) fn case_text(note: &V, has_feedback: bool) -> Option<V> {
+    let Some(case) = note.get("case") else {
+        return Some(note["text"].clone());
+    };
+    if note["category"] != "experience"
+        || note.get("text").is_some()
+        || case.as_object()?.len() != 4
+    {
+        return None;
+    }
+    let mut lines = Vec::new();
+    for (field, label) in [
+        ("problem", "问题"),
+        ("conditions", "适用条件"),
+        ("action", "做法"),
+        ("result", "结果"),
+    ] {
+        if !nonempty_text(&case[field], 500) || s(&case[field]).contains(['\r', '\n']) {
+            return None;
+        }
+        let text = if field == "result" && !has_feedback {
+            "尚无后续验证"
+        } else {
+            s(&case[field]).trim()
+        };
+        lines.push(format!("{label}　{text}"));
+    }
+    Some(json!(lines.join("\n")))
+}
+
+// A pending suggestion displays one supporting exchange. Retain only IDs
+// and digests for the latest cited exchange with feedback, never its text.
+pub(super) fn merge_feedback(source: &mut V, other: &V) {
+    if source["type"] != "scheduled" {
+        return;
+    }
+    let latest = [&source["feedback"], &other["feedback"]]
+        .into_iter()
+        .filter(|f| f.is_object() && items(&source["messageIds"]).contains(&f["ref"]))
+        .max_by_key(|f| n(&f["at"]))
+        .cloned();
+    if let Some(f) = latest {
+        source["feedback"] = f
+    } else if let Some(map) = source.as_object_mut() {
+        map.remove("feedback");
+    }
+}

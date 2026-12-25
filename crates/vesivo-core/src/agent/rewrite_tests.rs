@@ -256,8 +256,65 @@ fn an_older_quote_and_mentions_use_the_speakers_aliases_in_a_bounded_window() {
 }
 
 #[test]
-fn unresolved_quotes_do_not_fetch_or_identify_a_person_and_a_correction_is_local_to_one_rewrite() {
+fn fetched_quote_is_anonymized_background_and_never_becomes_an_incoming_target() {
+    for kind in ["text", "post", "interactive"] {
+        let (_root, h, mut v) = setup();
+        let mut parent = json!({"messageId":"om_direct","msgType":kind,"chatId":PERSON,
+            "sender":{"type":"user","id":OWNER},"createTimeMs":h.now()+1000,
+            "mentionRefs":[{"key":"@_user_1","openId":PEER,"name":"不可泄漏姓名"}],
+            "mentionOpenIds":[PEER],"parentId":"om_not_requested","imageKeys":["img_never"]});
+        parent[if kind == "text" { "text" } else { "richText" }] =
+            json!("@_user_1 请确认采购单的业务主体");
+        h.direct_reads
+            .lock()
+            .unwrap()
+            .insert("om_direct".into(), ok(json!({"message":parent})));
+        h.push(answer("知道了，我按这个主体核对。"));
+        h.feed(
+            &mut v,
+            merged(
+                incoming(PERSON, "om_target", "是上海的"),
+                &json!({"parentId":"om_direct","rootId":"om_unrelated"}),
+            ),
+        );
+        let request = h.requests.lock().unwrap()[0].clone();
+        let data = parse(s(&request["messages"][1]["content"])).unwrap();
+        let rows = items(&data["messages"]);
+        assert_eq!(rows.len(), 2, "{data}");
+        assert_eq!(rows[0]["text"], "@peer1 请确认采购单的业务主体");
+        assert_eq!(rows[0]["current"], false);
+        assert_eq!(rows[0]["speaker"], "me");
+        assert_eq!(rows[1]["replyTo"], "om_direct");
+        assert_eq!(rows[1]["current"], true);
+        assert!(rows[1].get("quoteUnavailable").is_none());
+        for private in [
+            OWNER,
+            PEER,
+            "不可泄漏姓名",
+            "om_unrelated",
+            "img_never",
+            "om_not_requested",
+        ] {
+            assert!(!data.to_string().contains(private));
+        }
+        assert_eq!(approval(&v)["arguments"]["parentMessageId"], "om_target");
+        assert_eq!(v.list_messages(PERSON, None).unwrap().len(), 1);
+        assert!(h.image_reads.lock().unwrap().is_empty());
+        assert_eq!((h.count(), h.writes()), (1, 0));
+    }
+}
+
+#[test]
+fn outside_grant_quotes_do_not_identify_a_person_and_a_correction_is_local_to_one_rewrite() {
     let (_root, h, mut v) = setup();
+    let outside = merged(
+        incoming(PERSON, "om_outside_grant", "旧授权里的内容"),
+        &json!({"createTimeMs":h.now()}),
+    );
+    h.direct_reads
+        .lock()
+        .unwrap()
+        .insert("om_outside_grant".into(), ok(json!({"message":outside})));
     h.push(answer("咱俩确实好久没聊了。"));
     h.feed(
         &mut v,
@@ -288,6 +345,7 @@ fn unresolved_quotes_do_not_fetch_or_identify_a_person_and_a_correction_is_local
     let data = parse(s(&req["messages"][1]["content"])).unwrap();
     assert_eq!(data["messages"][0]["quoteUnavailable"], true);
     assert!(!data.to_string().contains("om_outside_grant"));
+    assert!(!data.to_string().contains("旧授权里的内容"));
     assert_eq!(data["ownerNote"], correction);
     assert!(
         !v.a_context(s(&a["taskId"]))

@@ -112,7 +112,7 @@
 
 ## 数据与重启
 
-- `messages.sqlite` 的 6 张业务表为 `bindings`、`chats`、`inbox_traffic`、`messages`、`operations`、`sync_runs`
+- `messages.sqlite` 的 7 张业务表为 `bindings`、`chats`、`inbox_traffic`、`message_quotes`、`messages`、`operations`、`sync_runs`
 - `client.sqlite` 的 28 张业务表为 `accounts`、`agent_approvals`、`agent_calendar_operations`、`agent_calls`、`agent_contexts`、`agent_document_access`、`agent_events`、`agent_memories`、`agent_memory_proposals`、`agent_memory_source_tombstones`、`agent_memory_tombstones`、`agent_operations`、`agent_policies`、`agent_samples`、`agent_settings`、`agent_tasks`、`discovered`、`focus_daily`、`focus_items`、`focus_pending`、`focus_rules`、`grants`、`inbox_unread`、`permissions`、`requests`、`runs`、`settings`、`usage`
 - `native.sqlite` 由原生层持有，模型凭据仅记录引用。接管标记存放于 `client.sqlite.settings.takeover.v1`。
 - 只读操作重启后可重新取数。中断写请求保留旧操作标识并进入核验，禁止自动重发。审批和权限重新检查后才能放行。

@@ -40,6 +40,39 @@ pub(super) fn strip_body(value: &mut V) -> Result<()> {
 }
 
 impl Store {
+    // A cached quote is reviewable only through a live reply. Keep one
+    // such link per selected quote without adding it to the selection.
+    fn retain_summary_links(&self, keep: &mut Retained, now: i64) -> Result<()> {
+        if keep.summary_sources.is_empty() {
+            return Ok(());
+        }
+        let mut links = self.db.prepare(
+            "SELECT m.message_json,json_extract(q.message_json,'$.createTimeMs')
+             FROM messages m JOIN message_quotes q ON q.account_key=m.account_key
+             AND q.chat_id=m.chat_id AND q.message_id=json_extract(m.message_json,'$.parentId')
+             WHERE m.account_key=? AND m.chat_id=? AND m.baseline=0 AND m.first_seen_ms<=?
+             AND q.message_id IN (SELECT value FROM json_each(?))
+             ORDER BY m.rowid DESC",
+        )?;
+        for (chat, selected) in &mut keep.summary_sources {
+            let mut rows =
+                links.query(params![self.key, chat, now, json!(selected).to_string()])?;
+            while let Some(row) = rows.next()? {
+                let mut m = parse(&row.get::<_, String>(0)?)?;
+                m["source"] = json!(self.classify(&m)?);
+                if crate::learning::conversation::eligible(&m, chat, row.get(1)?, now)
+                    && selected.remove(s(&m["parentId"]))
+                {
+                    keep.messages.insert(s(&m["messageId"]).to_owned());
+                    if selected.is_empty() {
+                        break;
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
     fn extend_references(&self, keep: &mut Retained) -> Result<()> {
         let mut q = self.db.prepare(
             "SELECT platform_message_id,json_extract(operation_json,'$.parentMessageId')
@@ -61,7 +94,12 @@ impl Store {
              ON parent.account_key=m.account_key AND parent.chat_id=m.chat_id
              AND parent.message_id IN (json_extract(m.message_json,'$.parentId'),
                                        json_extract(m.message_json,'$.rootId'))
-             WHERE m.account_key=? AND m.message_id IN (SELECT value FROM json_each(?))",
+             WHERE m.account_key=?1 AND m.message_id IN (SELECT value FROM json_each(?2))
+             UNION ALL
+             SELECT q.message_id FROM messages m JOIN message_quotes q
+             ON q.account_key=m.account_key AND q.chat_id=m.chat_id
+             AND q.message_id=json_extract(m.message_json,'$.parentId')
+             WHERE m.account_key=?1 AND m.message_id IN (SELECT value FROM json_each(?2))",
         )?;
         for id in quoted.query_map(params![self.key, json!(keep.messages).to_string()], |row| {
             row.get::<_, String>(0)
@@ -151,9 +189,15 @@ impl Service {
         let account = &store.key;
         let mut keep = self.retained_sources(account)?;
         store.extend_references(&mut keep)?;
+        store.retain_summary_links(&mut keep, self.now())?;
         let messages = json!(keep.messages).to_string();
         let operations = json!(keep.operations).to_string();
         let tx = store.db.unchecked_transaction()?;
+        let removed_quotes = tx.execute(
+            "DELETE FROM message_quotes WHERE account_key=? AND json_extract(message_json,'$.createTimeMs')<?
+             AND message_id NOT IN (SELECT value FROM json_each(?))",
+            params![account,before,messages],
+        )?;
         let removed = tx.execute(
             "DELETE FROM messages WHERE account_key=? AND json_extract(message_json,'$.createTimeMs')<?
              AND message_id NOT IN (SELECT value FROM json_each(?))",
@@ -188,7 +232,7 @@ impl Service {
             tx.commit()?;
             Ok(unread || agent)
         })?;
-        Ok(changed || removed != 0 || redacted != 0)
+        Ok(changed || removed != 0 || removed_quotes != 0 || redacted != 0)
     }
 
     fn expire_unread(&self, account: &str, before: i64, keep: &str) -> Result<bool> {

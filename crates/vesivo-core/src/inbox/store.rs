@@ -6,6 +6,18 @@ use std::io::ErrorKind;
 
 pub(super) const SCHEMA: &str = include_str!("messages.sql");
 
+pub(super) fn message_identity(m: &V) -> V {
+    json!({"messageId":m["messageId"],"chatId":m["chatId"],"msgType":m["msgType"],
+        "sender":{"type":m["sender"]["type"],"id":m["sender"]["id"]},"createTimeMs":m["createTimeMs"]})
+}
+
+// A recall can arrive with a body. Preserve the original identity only.
+fn recalled(m: &V) -> V {
+    let mut value = message_identity(m);
+    value["deleted"] = json!(true);
+    value
+}
+
 pub(super) fn invalid_store() -> Error {
     Error::new("storage", "消息库或账号绑定不完整，已保留本地数据。")
 }
@@ -95,6 +107,9 @@ impl Store {
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let backfill = !tx.table_exists(None, "inbox_traffic")?;
         tx.execute_batch(SCHEMA)?;
+        if tx.exists("SELECT 1 FROM message_quotes WHERE account_key<>?", [key])? {
+            return Err(invalid_store());
+        }
         if backfill {
             Self::count_incoming(&tx, key, s(&binding["userOpenId"]), i64::MIN)?;
         } else if tx.exists("SELECT 1 FROM inbox_traffic WHERE account_key<>?", [key])? {
@@ -137,7 +152,7 @@ impl Store {
     pub(super) fn commit_window(
         &self,
         id: &str,
-        messages: &[V],
+        (messages, quotes): (&[V], &[V]),
         end: i64,
         baseline: bool,
         summary: &mut V,
@@ -164,6 +179,10 @@ impl Store {
             let mut lookup =
                 tx.prepare("SELECT chat_id FROM messages WHERE account_key=? AND message_id=?")?;
             let mut save = tx.prepare("INSERT INTO messages VALUES (?,?,?,?,?,?,?)")?;
+            let mut supersede = tx.prepare(
+                "DELETE FROM message_quotes WHERE account_key=? AND chat_id=? AND message_id=?
+                 RETURNING message_json",
+            )?;
             for message in messages {
                 validate_message(message, id)?;
                 let mid = s(&message["messageId"]);
@@ -175,21 +194,64 @@ impl Store {
                     if known != id {
                         return fail("protocol", "消息已归属其他会话。");
                     }
+                    // The overlap can carry a recall of a previously
+                    // quoted message. A duplicate must never restore it.
+                    if yes(&message["deleted"])
+                        && let Some(old) = self.stored_message(id, mid)?
+                        && n(&old["createTimeMs"]) == at
+                    {
+                        tx.execute(
+                            "UPDATE messages SET eligible_for_reply=0, message_json=?
+                             WHERE account_key=? AND chat_id=? AND message_id=?",
+                            params![recalled(&old).to_string(), self.key, id, mid],
+                        )?;
+                    }
                     duplicate_count += 1;
                     continue;
                 }
                 if !baseline && at <= overlap && at < retention::cutoff(now) {
+                    // Pending reviews can retain a quote past the cutoff.
+                    // Apply a late recall without creating a history row.
+                    if yes(&message["deleted"]) {
+                        tx.execute(
+                            "UPDATE message_quotes SET message_json=?
+                            WHERE account_key=? AND chat_id=? AND message_id=?
+                            AND json_extract(message_json,'$.createTimeMs')=?",
+                            params![recalled(message).to_string(), self.key, id, mid, at],
+                        )?;
+                    }
                     duplicate_count += 1;
                     continue;
                 }
+                let cached = supersede
+                    .query_row(params![self.key, id, mid], |row| row.get::<_, String>(0))
+                    .optional()?;
+                let cached = cached.as_deref().map(parse).transpose()?;
+                // A delayed list page cannot undo a recall or a local deletion.
+                let removed = cached
+                    .as_ref()
+                    .filter(|q| yes(&q["deleted"]) || yes(&q["bodyDeleted"]));
+                if let Some(q) = removed
+                    && (q["messageId"] != mid || q["chatId"] != id || n(&q["createTimeMs"]) != at)
+                {
+                    return Err(safe_error("protocol"));
+                }
+                let row = removed.unwrap_or(message);
                 save.execute(params![
                     self.key,
                     mid,
                     id,
-                    message.to_string(),
+                    if yes(&message["deleted"]) {
+                        recalled(row).to_string()
+                    } else {
+                        row.to_string()
+                    },
                     now,
                     baseline,
-                    !baseline && message["msgType"] != "system" && !yes(&message["deleted"])
+                    !baseline
+                        && removed.is_none()
+                        && message["msgType"] != "system"
+                        && !yes(&message["deleted"])
                 ])?;
                 first_row.get_or_insert(tx.last_insert_rowid());
                 inserted.insert(mid.to_owned());
@@ -197,6 +259,9 @@ impl Store {
                     latencies.push((now - n(&message["createTimeMs"])).max(0));
                 }
             }
+        }
+        for quote in quotes {
+            self.cache_quote(id, quote)?;
         }
         if !baseline && let Some(first) = first_row {
             Self::count_incoming(&tx, &self.key, &self.owner, first)?;
@@ -262,6 +327,7 @@ impl Store {
         if !yes(&fresh["deleted"])
             && [
                 "text",
+                "parentId",
                 "richText",
                 "imageKeys",
                 "cloudLinks",
@@ -277,14 +343,11 @@ impl Store {
         if n(&fresh["updateTimeMs"]) < n(&old["updateTimeMs"]) && !yes(&fresh["deleted"]) {
             return fail("conflict", "原来信版本不一致，未发送。");
         }
-        let mut updated = fresh.clone();
-        if yes(&fresh["deleted"]) {
-            // Keep only the original identity on a recall, even if a
-            // transport supplied a replacement or the previous body.
-            updated = json!({"messageId":old["messageId"], "chatId":chat,
-                "msgType":old["msgType"], "sender":old["sender"],
-                "createTimeMs":old["createTimeMs"], "deleted":true});
-        }
+        let updated = if yes(&fresh["deleted"]) {
+            recalled(old)
+        } else {
+            fresh.clone()
+        };
         if self.db.execute(
             "UPDATE messages SET message_json=? WHERE account_key=? AND chat_id=? AND message_id=?
             AND NOT coalesce(json_extract(message_json,'$.bodyDeleted'),0)

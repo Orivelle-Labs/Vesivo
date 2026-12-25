@@ -159,6 +159,7 @@ fn call(service: &mut Service, method: &str, p: V) -> V {
     r["data"].clone()
 }
 mod accounts;
+mod quotes;
 mod read_status;
 mod retention;
 fn connected(root: &Scratch, host: &Arc<Mock>) -> Service {
@@ -225,7 +226,14 @@ fn traffic_uses_local_message_hours_across_midnight_even_for_a_delayed_read() {
         .select_chat(CHAT, "group", midnight / 1000 - 60)
         .unwrap();
     store
-        .commit_window(CHAT, &[], midnight / 1000 - 60, true, &mut json!({}), now)
+        .commit_window(
+            CHAT,
+            (&[], &[]),
+            midnight / 1000 - 60,
+            true,
+            &mut json!({}),
+            now,
+        )
         .unwrap();
     let messages = [
         ("om_old", midnight - 1),
@@ -234,7 +242,14 @@ fn traffic_uses_local_message_hours_across_midnight_even_for_a_delayed_read() {
     ]
     .map(|(id, at)| peer(id, at - BASE));
     store
-        .commit_window(CHAT, &messages, now / 1000, false, &mut json!({}), now)
+        .commit_window(
+            CHAT,
+            (&messages, &[]),
+            now / 1000,
+            false,
+            &mut json!({}),
+            now,
+        )
         .unwrap();
     let traffic = &service.data_counts().unwrap()["traffic"];
     assert_eq!(traffic["days"][6]["start"], midnight);
@@ -1256,7 +1271,7 @@ fn insert_failure_rolls_back_every_message_and_checkpoint() {
         store
             .commit_window(
                 CHAT,
-                &[peer("om_a", -1000), peer("om_b", -500)],
+                (&[peer("om_a", -1000), peer("om_b", -500)], &[]),
                 BASE / 1000,
                 true,
                 &mut json!({}),

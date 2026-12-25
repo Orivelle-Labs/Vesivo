@@ -47,6 +47,59 @@ fn seen(h: &Mock) -> Vec<V> {
 }
 
 #[test]
+fn a_group_result_keeps_the_original_problem_and_the_owners_check_across_other_discussions() {
+    for quoted in [true, false] {
+        let (_dir, h, mut v) = setup();
+        let mut messages = vec![
+            incoming(GROUP, "om_problem", "Windows 打不开内网站点，浏览器超时。"),
+            merged(
+                incoming(
+                    GROUP,
+                    "om_check",
+                    "我这边能连 443。请在你电脑和同办公室另一台电脑上对比。",
+                ),
+                &json!({"sender":{"id":OWNER,"type":"user"},"parentId":"om_problem"}),
+            ),
+        ];
+        for i in 0..6 {
+            messages.push(merged(
+                incoming(GROUP, &format!("om_unrelated_{i}"), "讨论其他安排"),
+                &json!({"sender":{"id":"ou_else","type":"user"}}),
+            ));
+        }
+        let mut image = photo(GROUP, "om_result");
+        let mut caption = mention(incoming(GROUP, "om_compare", "同事能连，我这里如图。"));
+        if quoted {
+            image["parentId"] = json!("om_check");
+            caption["parentId"] = json!("om_check");
+        }
+        messages.extend([image, caption]);
+        h.push(answer(
+            "同事能连，先对比两台电脑当前使用的网络和 VPN 状态。",
+        ));
+        batch(&h, &mut v, messages);
+        let data = transcript(&h);
+        let lines = items(&data["messages"]);
+        assert_eq!(lines.len(), 6, "{data}");
+        assert_eq!(lines[0]["messageId"], "om_problem");
+        assert_eq!(lines[1]["replyTo"], "om_problem");
+        assert_eq!(lines[1]["speaker"], "me");
+        assert_eq!(lines[1]["source"], "self_unattributed");
+        assert_eq!(lines[0]["speaker"], lines[5]["speaker"]);
+        assert_eq!(lines[5]["replyTo"] == "om_check", quoted);
+        assert_eq!(lines.iter().filter(|m| yes(&m["current"])).count(), 2);
+        assert!(!data.to_string().contains("om_unrelated_0"));
+        assert_eq!(seen(&h), vec![json!("om_result")]);
+        let req = observed(&h);
+        assert!(s(&req["messages"][0]["content"]).contains("不要重复已完成的检查"));
+        assert_eq!(items(&req["tools"]).len(), 1);
+        assert_eq!(req["tools"][0]["name"], "messages_reply");
+        assert_eq!(approval(&v)["arguments"]["parentMessageId"], "om_compare");
+        assert_eq!((h.count(), h.writes()), (1, 0));
+    }
+}
+
+#[test]
 fn single_photo_is_grounded_reviewed_and_read_back_without_storing_pixels() {
     let (dir, h, mut v) = setup();
     let previous = n(&v.snapshot().unwrap()["data"]["bodyCount"]);
@@ -375,7 +428,7 @@ fn focus_photo_is_analyzed_only_after_activation_then_drafted_on_explicit_reques
         &mut v,
         "agent.focusSave",
         json!({"chatId":GROUP,"until":null,"modelFingerprint":fp(),
-        "confirm":true,"notify":false,"link":false,"role":"","instruction":"上线窗口","keywords":[]}),
+        "notify":false,"link":false,"role":"","instruction":"上线窗口"}),
     );
     h.feed(&mut v, photo(GROUP, "om_focused"));
     assert_eq!(h.count(), 0);
@@ -835,7 +888,7 @@ fn release_focus_resumes_the_same_source_group_even_with_more_than_24_pending_im
         &mut v,
         "agent.focusSave",
         json!({"chatId":GROUP,"until":null,"modelFingerprint":fp(),
-        "confirm":true,"notify":false,"link":false,"role":"","instruction":"上线窗口","keywords":[]}),
+        "notify":false,"link":false,"role":"","instruction":"上线窗口"}),
     );
     let rows = photos(GROUP, 25);
     let expected = rows
@@ -876,7 +929,7 @@ fn release_only_focus_rule_changes_discard_partially_read_watch_images() {
     for take_over in [false, true] {
         let (_dir, h, mut v) = setup();
         let rule = json!({"chatId":GROUP,"until":null,"modelFingerprint":fp(),
-            "confirm":true,"notify":false,"link":false,"role":"","instruction":"上线窗口","keywords":[]});
+            "notify":false,"link":false,"role":"","instruction":"上线窗口"});
         call(&mut v, "agent.focusSave", rule.clone());
         batch(&h, &mut v, photos(GROUP, 6));
         h.advance(300_000);
@@ -921,7 +974,7 @@ fn release_focus_draft_preserves_the_entire_cited_image_series_and_captions() {
         &mut v,
         "agent.focusSave",
         json!({"chatId":GROUP,"until":null,"modelFingerprint":fp(),
-        "confirm":true,"notify":false,"link":false,"role":"","instruction":"上线窗口","keywords":[]}),
+        "notify":false,"link":false,"role":"","instruction":"上线窗口"}),
     );
     let mut rows = vec![incoming(GROUP, "om_before", "核对以下截图")];
     rows.extend(photos(GROUP, 9));
@@ -978,7 +1031,7 @@ fn focus_observation_resumes_the_same_post_after_the_read_window() {
         &mut v,
         "agent.focusSave",
         json!({"chatId":GROUP,"until":null,"modelFingerprint":fp(),
-        "confirm":true,"notify":false,"link":false,"role":"","instruction":"上线窗口","keywords":[]}),
+        "notify":false,"link":false,"role":"","instruction":"上线窗口"}),
     );
     h.feed(
         &mut v,

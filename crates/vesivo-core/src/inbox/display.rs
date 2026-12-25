@@ -11,6 +11,10 @@ static MENTION: LazyLock<Regex> = LazyLock::new(|| {
     .unwrap()
 });
 
+pub(crate) fn without_mentions(text: &str) -> std::borrow::Cow<'_, str> {
+    MENTION.replace_all(text, "")
+}
+
 pub(super) fn missing_details(m: &V) -> bool {
     !yes(&m["deleted"])
         && !yes(&m["bodyDeleted"])
@@ -19,6 +23,13 @@ pub(super) fn missing_details(m: &V) -> bool {
             "text" => m["mentionRefs"].is_null() && s(&m["text"]).contains("@_user_"),
             _ => false,
         }
+}
+
+// Legacy messages may already resolve every mention from ordered IDs.
+// The repair action must select the same missing content as the UI.
+pub(super) fn can_restore_details(m: &V, owner: &str, names: &HashMap<String, String>) -> bool {
+    missing_details(m)
+        && (m["msgType"] != "text" || resolve(s(&m["text"]), m, owner, names).contains("@群成员"))
 }
 
 pub(crate) fn resolve(text: &str, m: &V, owner: &str, names: &HashMap<String, String>) -> String {

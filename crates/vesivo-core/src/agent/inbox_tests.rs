@@ -12,6 +12,278 @@ fn broadcast(id: &str) -> V {
 }
 
 #[test]
+fn custom_reply_respects_the_exact_automatic_regrant_instant() {
+    check_regranted_context(false);
+}
+
+#[test]
+fn custom_reply_keeps_explicitly_authorized_history_before_manual_approval() {
+    check_regranted_context(true);
+}
+
+fn check_regranted_context(manual_history: bool) {
+    let (_dir, h, mut v) = setup();
+    // Both rows fall in the first second of the replacement grant, but
+    // precede the instant automatic reading was approved again.
+    h.advance(100);
+    let parent = merged(
+        incoming(GROUP, "om_old_parent", "旧授权的引用原文"),
+        &json!({"createTimeMs":h.now()+31_000-100}),
+    );
+    h.direct_reads
+        .lock()
+        .unwrap()
+        .insert("om_old_parent".into(), ok(json!({"message":parent})));
+    h.feed(
+        &mut v,
+        merged(
+            incoming(GROUP, "om_old_child", "旧授权的上下文"),
+            &json!({"parentId":"om_old_parent"}),
+        ),
+    );
+    let old = call(
+        &mut v,
+        "data.messages",
+        json!({"chatId":GROUP,"summary":{"mode":"topic"}}),
+    );
+    assert_eq!(old["total"], 2);
+    assert_eq!(old["messages"][0]["messageId"], "om_old_parent");
+    assert_eq!(v.list_messages(GROUP, None).unwrap().len(), 1);
+    call(&mut v, "reading.revoke", json!({"grantId":old["grantId"]}));
+    call(
+        &mut v,
+        "reading.inbox",
+        json!({"confirm":true,"drafts":true,"modelFingerprint":fp()}),
+    );
+    v.agent_tick().unwrap();
+    let new = &v.grants().unwrap()[0];
+    assert_ne!(new["grantId"], old["grantId"]);
+    for m in items(&old["messages"]) {
+        assert_eq!(n(&m["createTimeMs"]) / 1000, new["earliestReadSec"]);
+        assert!(n(&m["createTimeMs"]) < n(&new["approvedAtMs"]));
+    }
+    if manual_history {
+        call(
+            &mut v,
+            "reading.grant",
+            json!({"scope":"chat","chatIds":[GROUP],"earliestReadSec":h.now()/1000-1,
+                "expiresAtMs":h.now()+4_000_000,"maxWindowsPerChat":10,
+                "maxMessagesPerWindow":100,"maxRequestsPerWindow":4,"minIntervalMs":30_000}),
+        );
+    }
+    let mut custom = policy(&v);
+    custom["chatId"] = json!(GROUP);
+    call(&mut v, "agent.policy.save", custom);
+    assert!(!yes(
+        &v.policy(&v.active_key().unwrap(), GROUP).unwrap()["draftOnly"]
+    ));
+    h.push(tool(
+        "messages_reply",
+        json!({"chatId":GROUP,"parentMessageId":"om_new",
+        "text":"我来核对。","sourceDocumentIds":[]}),
+    ));
+    h.advance(900);
+    h.feed(
+        &mut v,
+        merged(
+            incoming(GROUP, "om_new", "新授权后的问题"),
+            &json!({"mentionOpenIds":[OWNER],"parentId":"om_old_parent"}),
+        ),
+    );
+    assert_eq!((h.count(), h.writes()), (1, 0));
+    let req = h.requests.lock().unwrap()[0].clone();
+    let data = parse(s(&req["messages"][1]["content"])).unwrap();
+    let current = items(&data["messages"]).last().unwrap();
+    assert_eq!(current["messageId"], "om_new");
+    assert_eq!(current["text"], "新授权后的问题");
+    for item in [
+        "om_old_parent",
+        "旧授权的引用原文",
+        "om_old_child",
+        "旧授权的上下文",
+    ] {
+        assert_eq!(req.to_string().contains(item), manual_history, "{data}");
+    }
+    if manual_history {
+        assert_eq!(current["replyTo"], "om_old_parent");
+    } else {
+        assert_eq!(current["quoteUnavailable"], true);
+    }
+}
+
+#[test]
+fn a_problem_uses_relevant_approved_cases_even_with_newer_tone_preferences() {
+    for custom in [false, true] {
+        let (_dir, h, mut v) = setup();
+        if custom {
+            let custom = policy(&v);
+            call(&mut v, "agent.policy.save", custom);
+        }
+        let rule = "差旅报销被退回，先看退回原因，再修改原单。";
+        let case = "发票重复时先查同一张发票是否在草稿里被占用。";
+        let a = v.active_key().unwrap();
+        let shared = json!({"memoryId":"m_case","accountKey":a,"chatId":GROUP,"category":"experience",
+            "kind":"owner_preference","text":case,"allowedChatIds":[PERSON],"scope":"chat",
+            "source":{"type":"conversation_summary","messageIds":["om_private_source"]},
+            "trust":"owner","updatedAtMs":h.now(),"expiresAtMs":null});
+        v.save_memory(&shared).unwrap();
+        for extra in [
+            json!({"memoryId":"m_disabled","disabled":true}),
+            json!({"memoryId":"m_expired","expiresAtMs":h.now()}),
+        ] {
+            let mut hidden = merged(shared.clone(), &extra);
+            hidden["text"] = json!("差旅报销被退回，提示发票重复，失效经验");
+            v.save_memory(&hidden).unwrap();
+        }
+        for (chat, category, note) in [
+            (PERSON, "knowledge", rule),
+            (PERSON, "style", "先说结论"),
+            (PERSON, "habit", "少用感叹号"),
+            (PERSON, "style", "短句交流"),
+            (PERSON, "experience", "发版之前先核对版本号"),
+            (
+                GROUP,
+                "experience",
+                "其他群的差旅报销被退回，发票重复，跨群秘密",
+            ),
+        ] {
+            call(
+                &mut v,
+                "memory.save",
+                json!({"chatId":chat,"category":category,"text":note,"expiresAtMs":null,"allowedChatIds":[chat]}),
+            );
+        }
+        let body = "先在草稿里搜一下这张发票，看是不是已经被另一张单据占用了。";
+        let reply = if custom {
+            tool(
+                "messages_reply",
+                json!({"chatId":PERSON,"parentMessageId":"om_claim","text":body,"sourceDocumentIds":[]}),
+            )
+        } else {
+            answer(body)
+        };
+        h.push(reply);
+        h.feed(
+            &mut v,
+            incoming(
+                PERSON,
+                "om_claim",
+                "我的差旅报销怎么又被退回了？这次提示发票重复。",
+            ),
+        );
+        let req = h.requests.lock().unwrap()[0].clone();
+        let prompt = s(&req["messages"][0]["content"]);
+        assert!(prompt.contains("能解决就直接给出具体做法和验证方式"));
+        assert!(prompt.contains("缺对方才能提供的线索时直接向对方追问"));
+        assert!(!prompt.contains("Test-NetConnection"));
+        let data = parse(s(&req["messages"][1]["content"])).unwrap();
+        let notes = if custom {
+            &data["memories"]
+        } else {
+            &data["references"]
+        };
+        assert!(
+            items(notes)
+                .iter()
+                .any(|m| m["category"] == "knowledge" && m["text"] == rule),
+            "{data}"
+        );
+        assert!(
+            items(notes)
+                .iter()
+                .any(|m| m["category"] == "experience" && m["text"] == case)
+        );
+        assert!(data.to_string().contains("短句交流"));
+        assert!(!data.to_string().contains("跨群秘密"));
+        assert!(!data.to_string().contains("先核对版本号"));
+        assert!(!data.to_string().contains("失效经验"));
+        assert!(!data.to_string().contains("om_private_source"));
+        assert!(!data.to_string().contains(GROUP));
+        assert!(!data.to_string().contains("memoryId"));
+        if !custom {
+            assert_eq!(items(notes).len() + items(&data["preferences"]).len(), 3);
+        }
+        assert_eq!(approval(&v)["arguments"]["text"], body);
+        assert_eq!((h.count(), h.writes()), (1, 0));
+    }
+}
+
+#[test]
+fn long_results_keep_the_failure_and_final_status_within_the_wire_budget() {
+    for custom in [false, true] {
+        let (_dir, h, mut v) = setup();
+        if custom {
+            let custom = policy(&v);
+            call(&mut v, "agent.policy.save", custom);
+        }
+        let body = format!(
+            "任务启动失败\n{}\n最后提示空间不足",
+            "详细日志一行\n".repeat(1200)
+        );
+        h.push(tool(
+            "messages_reply",
+            json!({"chatId":PERSON,"parentMessageId":"om_log",
+            "text":"先看任务所在磁盘的剩余空间。","sourceDocumentIds":[]}),
+        ));
+        h.feed(&mut v, incoming(PERSON, "om_log", &body));
+        let req = h.requests.lock().unwrap()[0].clone();
+        let data = parse(s(&req["messages"][1]["content"])).unwrap();
+        let log = s(&data["messages"][0]["text"]);
+        assert!(log.starts_with("任务启动失败") && log.ends_with("最后提示空间不足"));
+        assert!(log.len() < body.len());
+        assert_eq!(data["messages"][0]["truncated"], true);
+        assert!(selected(&req, &["messages", "tools"]).to_string().len() <= MODEL_BYTES);
+        assert_eq!(approval(&v)["arguments"]["parentMessageId"], "om_log");
+        assert_eq!((h.count(), h.writes()), (1, 0));
+    }
+}
+
+#[test]
+fn the_owner_supplies_measurements_and_rewrites_keep_the_case_in_review() {
+    let (_dir, h, mut v) = setup();
+    h.push(answer("同办公室其他人也打不开吗？"));
+    h.feed(
+        &mut v,
+        incoming(
+            PERSON,
+            "om_service",
+            "Windows 上访问 192.0.2.24 超时，怎么排查？",
+        ),
+    );
+    let first = approval(&v);
+    let note = "我刚测过，ping 和 443 都能通。让对方在 PowerShell 自查，并找同办公室的人对照。";
+    let revised = "我这边 ping 和 443 都能通。麻烦打开 PowerShell，依次跑一下这三条，把关键结果打码后发来。\nipconfig\ntracert -d 192.0.2.24\nTest-NetConnection 192.0.2.24 -Port 443\n再请同办公室的同事测一下同一端口，看是单机还是办公室网络的问题。";
+    h.push(answer(revised));
+    call(
+        &mut v,
+        "approvals.decide",
+        json!({"decision":"rewrite","approvalId":first["approvalId"],
+        "replyText":first["arguments"]["text"],"instruction":note}),
+    );
+    v.agent_tick().unwrap();
+    let requests = h.requests.lock().unwrap();
+    let initial = parse(s(&requests[0]["messages"][1]["content"])).unwrap();
+    assert!(initial.get("ownerNote").is_none());
+    assert!(!initial.to_string().contains("443"));
+    let revision = &requests[1];
+    let data = parse(s(&revision["messages"][1]["content"])).unwrap();
+    assert_eq!(data["ownerNote"], note);
+    assert_eq!(data["previousDraft"], first["arguments"]["text"]);
+    let prompt = s(&revision["messages"][0]["content"]);
+    assert!(prompt.contains("本人明确说明的实测结果") && prompt.contains("不要虚构检查"));
+    assert!(prompt.contains("同条件对照") && prompt.contains("截图提醒遮住敏感内容"));
+    assert_eq!(revision["tools"], requests[0]["tools"]);
+    assert_eq!(items(&revision["tools"]).len(), 1);
+    assert_eq!(revision["tools"][0]["name"], "messages_reply");
+    drop(requests);
+    let pending = approval(&v);
+    assert_ne!(pending["approvalId"], first["approvalId"]);
+    assert_eq!(pending["arguments"]["text"], revised);
+    assert_eq!(pending["arguments"]["parentMessageId"], "om_service");
+    assert_eq!((h.count(), h.writes()), (2, 0));
+}
+
+#[test]
 fn retention_keeps_a_pending_turn_then_its_task_until_completion_and_undo_expiry() {
     let (dir, h, mut v) = setup();
     h.push(answer("我来确认。"));

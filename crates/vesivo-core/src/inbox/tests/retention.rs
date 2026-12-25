@@ -20,7 +20,7 @@ fn retention_reclaims_large_stores_and_keeps_the_cursor_and_recent_rows() {
     let start = (BASE - WEEK) / 1000 - 60;
     store.select_chat(CHAT, "group", start).unwrap();
     store
-        .commit_window(CHAT, &[], start, true, &mut json!({}), BASE)
+        .commit_window(CHAT, (&[], &[]), start, true, &mut json!({}), BASE)
         .unwrap();
     store.db.execute(
         "WITH RECURSIVE nums(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM nums WHERE i<3200)
@@ -31,7 +31,7 @@ fn retention_reclaims_large_stores_and_keeps_the_cursor_and_recent_rows() {
     store
         .commit_window(
             CHAT,
-            &[peer("om_kept", -20)],
+            (&[peer("om_kept", -20)], &[]),
             BASE / 1000,
             false,
             &mut json!({}),
@@ -171,7 +171,7 @@ fn retention_uses_message_time_and_runs_offline_only_after_startup() {
     let fresh = store
         .commit_window(
             CHAT,
-            &[peer("om_fresh", 3)],
+            (&[peer("om_fresh", 3)], &[]),
             h.now() / 1000,
             false,
             &mut json!({}),

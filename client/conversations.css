@@ -115,29 +115,37 @@
 
 /* Owner-selected conversation summary, kept outside the scrolling thread. */
 #vesivo-ui .vs-dialog:has(.summary-panel) {width:min(600px,calc(100% - 32px));padding:23px 26px}
-#vesivo-ui .summary-panel {display:grid;gap:14px;margin-top:18px;font-size:13px}
-#vesivo-ui .summary-panel .summary-types {display:grid;grid-template-columns:1fr 1fr;gap:10px}
-#vesivo-ui .summary-types button {display:flex;align-items:center;text-align:left;gap:12px;padding:13px 15px;background:var(--paper);border-radius:11px;border:1px solid var(--line);font-size:14px;font-weight:550}
-#vesivo-ui .summary-types button[aria-pressed=true] {background:var(--vs-blue-tint);border-color:color-mix(in srgb,var(--blue) 48%,transparent);color:var(--strong)}
-#vesivo-ui .summary-types .ic {width:21px;height:21px}
+#vesivo-ui .summary-panel {display:grid;grid-template-columns:minmax(0,1fr);gap:14px;margin-top:18px;font-size:13px}
 #vesivo-ui .summary-panel small {display:block;font-weight:400;color:var(--secondary);font-size:11.5px;line-height:1.7}
 #vesivo-ui .summary-panel :is(.summary-tools,.summary-dates,.summary-caption,footer) {display:flex;gap:8px;align-items:center}
-#vesivo-ui .summary-panel .summary-tools button {padding:5px 9px;color:var(--secondary);font-size:12.5px;border-radius:7px}
+#vesivo-ui .summary-panel .summary-tools button {display:inline-flex;align-items:center;gap:6px;padding:6px 10px;color:var(--secondary);font-size:13px;border-radius:7px}
+#vesivo-ui .summary-panel .summary-tools {flex-wrap:wrap}
+#vesivo-ui .summary-tools .summary-tabs {display:flex;gap:3px;padding:3px;border-radius:10px;background:var(--vs-canvas);border:1px solid var(--line)}
+#vesivo-ui .summary-tabs .ic {width:15px;height:15px}
+#vesivo-ui .summary-finder {display:grid;gap:9px}
+#vesivo-ui .summary-finder .vs-button {min-height:35px;font-size:12.5px}
+#vesivo-ui .summary-finder button[aria-expanded=true] {color:var(--strong);background:var(--tint);border-color:color-mix(in srgb,var(--blue) 35%,transparent)}
+#vesivo-ui .summary-rows .summary-match {display:flex;align-items:center;text-align:left;gap:12px;padding:10px 14px;width:100%;border-bottom:1px solid var(--line);line-height:1.65}
+#vesivo-ui .summary-rows .summary-match:hover {background:var(--vs-canvas)}
+#vesivo-ui .summary-rows .summary-match>span {display:-webkit-box;-webkit-line-clamp:4;-webkit-box-orient:vertical;overflow:hidden}
+#vesivo-ui .summary-rows .summary-match>b {margin-left:auto;flex:none;font-size:12px}
 #vesivo-ui .summary-panel .summary-tools button:hover {background:var(--soft)}
-#vesivo-ui .summary-panel .summary-tools button[aria-pressed=true] {color:var(--strong);background:var(--tint);font-weight:550}
+#vesivo-ui .summary-panel .summary-tools button[aria-pressed=true] {color:var(--strong);background:var(--paper);box-shadow:0 1px 4px #1634581c;font-weight:550}
 #vesivo-ui .summary-panel .push {margin-left:auto}
 #vesivo-ui .summary-panel .summary-dates input {min-width:0;flex:1;font-size:12px}
 #vesivo-ui .summary-panel .summary-rows {max-height:clamp(128px,31dvh,310px);overflow:auto;border:1px solid var(--line);border-radius:11px;overscroll-behavior:contain;user-select:text}
 #vesivo-ui .summary-rows :is(label,div) {display:flex;gap:11px;align-items:flex-start;padding:10px 14px 12px;line-height:1.7;border-bottom:1px solid var(--line)}
 #vesivo-ui .summary-rows label {cursor:pointer}
 #vesivo-ui .summary-rows label:hover {background:var(--vs-canvas)}
-#vesivo-ui .summary-rows :is(label,div):last-child {border-bottom:0}
+#vesivo-ui .summary-rows :is(label,div,.summary-match):last-child {border-bottom:0}
 #vesivo-ui .summary-rows span {white-space:pre-wrap;overflow-wrap:anywhere;min-width:0}
 #vesivo-ui .summary-rows small {margin-bottom:2px}
 #vesivo-ui .summary-rows b {margin-left:6px;font-weight:500;color:var(--blue)}
 #vesivo-ui .summary-panel p {font-size:12px;line-height:1.65}
 #vesivo-ui .summary-panel .warning {color:var(--vs-amber)}
-#vesivo-ui .summary-panel .summary-caption {font-size:14px;font-weight:550;justify-content:space-between}
+#vesivo-ui .summary-panel .summary-caption {font-weight:550;flex-wrap:wrap}
+#vesivo-ui .summary-panel .summary-caption .choose {width:94px;height:33px;font-size:13px}
+#vesivo-ui .summary-panel .summary-caption small {margin-left:4px;font-size:12px}
 #vesivo-ui .summary-panel textarea {min-height:180px;height:28dvh;padding:14px 16px;resize:vertical;font-size:14px;line-height:1.85}
 #vesivo-ui .summary-panel summary {color:var(--blue)}
 #vesivo-ui .summary-panel details[open] summary {margin-bottom:8px}
@@ -156,6 +164,8 @@
 #vesivo-ui .vc .mine .content {align-items:flex-end}
 #vesivo-ui .vc .bubble {border-radius:3px 13px 13px 13px;background:var(--soft);padding:12px 16px;color:var(--ink);white-space:pre-wrap;font-size:15px;line-height:1.65;overflow-wrap:anywhere}
 #vesivo-ui .vc .mine .bubble {background:var(--tint);border-radius:13px 3px 13px 13px;color:var(--strong)}
+#vesivo-ui .vc .message-quote {margin:0 0 8px;padding:1px 0 1px 10px;border-left:3px solid var(--line);color:var(--secondary);font-size:13px;line-height:1.5;max-height:9em;overflow:auto}
+#vesivo-ui .vc .message-quote>b {display:block;color:var(--strong);font-weight:550}
 #vesivo-ui .vc .at {color:var(--strong);font-weight:550}
 #vesivo-ui .vc strong.message-run {font-weight:700}
 #vesivo-ui .vc .restore-message {margin-top:5px;font-size:12px;color:var(--blue)}

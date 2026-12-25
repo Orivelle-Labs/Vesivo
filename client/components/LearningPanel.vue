@@ -115,7 +115,7 @@ async function save(){
           <div><h3>回复学习</h3>
             <p v-if="!client.feishuReady"><button class="text" @click="open=false;client.connectionOpen=true">连接飞书</button></p>
             <p v-else-if="!client.modelReady"><RouterLink to="/settings">连接模型</RouterLink></p>
-            <p v-else>使用 {{modelName}} 总结我的回复、必要上下文和任务结果，参考适用的已确认记忆去重。</p>
+            <p v-else>使用 {{modelName}} 复盘我的实际回复、原问题、提问者直接引用回复的反馈和任务结果。经验经我确认后才会用于起草。</p>
           </div>
           <Toggle v-model="enabled" label="回复学习" :disabled="!enabled&&!client.canRunAgent"/>
         </div>

@@ -17,7 +17,7 @@ fn reply_source_version(messages: &[V]) -> V {
     let sources: Vec<_> = messages
         .iter()
         .map(|m| {
-            json!([
+            let mut row = json!([
                 m["messageId"],
                 m["sender"]["id"],
                 m["source"],
@@ -25,7 +25,12 @@ fn reply_source_version(messages: &[V]) -> V {
                 m["mentionOpenIds"],
                 m["mentionsAll"],
                 vision::content_hash(m)
-            ])
+            ]);
+            // Keep saved approvals without a reply edge compatible.
+            if stable_id(&m["parentId"]) {
+                row.as_array_mut().unwrap().push(m["parentId"].clone());
+            }
+            row
         })
         .collect();
     json!(digest(&V::Array(sources)))
@@ -565,6 +570,29 @@ impl Service {
             "原来信已变化或无法核对，请查看最新消息后重新起草。",
         )?;
         Ok(messages)
+    }
+    // A verified send proves what the owner said, but its approval preview
+    // can outlive an edited or recalled question. Reuse the original turn
+    // binding and return only the actual target, never its neighbours.
+    pub(crate) fn learning_reply_target(&self, op: &V, approval: &V) -> Result<Option<V>> {
+        let task = self.agent_task(s(&op["taskId"]))?;
+        if task["accountKey"] != op["accountKey"]
+            || task["chatId"] != op["chatId"]
+            || yes(&task["bodyDeleted"])
+        {
+            return Ok(None);
+        }
+        let messages = match self.check_reply_sources(&task, approval) {
+            Ok(rows) => rows,
+            Err(e) if e.kind == "conflict" => return Ok(None),
+            Err(e) => return Err(e),
+        };
+        let target = op["arguments"]["parentMessageId"]
+            .as_str()
+            .unwrap_or_else(|| s(latest(&task)));
+        Ok(messages
+            .into_iter()
+            .find(|m| m["messageId"] == target && m["source"] == "peer"))
     }
     pub(super) fn check_draft_target(&self, t: &V, a: &V) -> Result<()> {
         let args = &a["arguments"];

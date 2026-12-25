@@ -8,6 +8,7 @@ use std::collections::HashSet;
 pub(crate) struct Retained {
     pub(crate) messages: HashSet<String>,
     pub(crate) operations: HashSet<String>,
+    pub(crate) summary_sources: HashMap<String, HashSet<String>>,
     tasks: HashSet<String>,
     samples: HashSet<String>,
 }
@@ -62,6 +63,20 @@ impl Service {
             if src["type"] == "scheduled" {
                 for id in items(&src["messageIds"]) {
                     add(&mut keep.samples, id);
+                }
+                for row in items(&src["feedback"]["rows"]) {
+                    add(&mut keep.messages, &row["id"]);
+                }
+            } else if src["type"] == "conversation_summary"
+                && yes(&note["pending"])
+                && !yes(&note["disabled"])
+            {
+                let selected = keep
+                    .summary_sources
+                    .entry(s(&note["chatId"]).to_owned())
+                    .or_default();
+                for id in items(&src["messageIds"]) {
+                    add(selected, id);
                 }
             }
             keep.message_list(&src["messageIds"]);

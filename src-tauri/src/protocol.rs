@@ -355,28 +355,22 @@ fn validate_agent(method: &str, p: &Value) -> NativeResult<()> {
                     "chatId",
                     "instruction",
                     "role",
-                    "keywords",
                     "notify",
                     "link",
                     "until",
                     "modelFingerprint",
-                    "confirm",
                 ],
             )?;
             ensure(
                 p["chatId"].as_str().is_some_and(chat_id)
                     && (p["instruction"] == "" || text(&p["instruction"], 1600))
                     && (p["role"] == "" || text(&p["role"], 600))
-                    && ids(&p["keywords"], 12, |s| {
-                        !s.trim().is_empty() && s.len() <= 80 && !s.contains('\0')
-                    })
                     && p["notify"].is_boolean()
                     && p["link"].is_boolean()
                     && (p["until"].is_null() || p["until"].is_u64())
                     && p["modelFingerprint"]
                         .as_str()
-                        .is_some_and(|s| s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit()))
-                    && p["confirm"] == true,
+                        .is_some_and(|s| s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit())),
             )?;
         }
         "agent.focusManage" => {
@@ -1367,11 +1361,19 @@ mod tests {
         }
     }
     #[test]
-    fn focus_commands_require_consent_and_reject_send_parameters() {
-        let mut rule = json!({"chatId":"oc_project","instruction":"延期","role":"","keywords":["故障"],"until":null,"notify":false,"link":true,"confirm":true,"modelFingerprint":"a".repeat(64)});
+    fn focus_commands_require_model_binding_and_reject_obsolete_or_send_parameters() {
+        let rule = json!({"chatId":"oc_project","instruction":"延期","role":"","until":null,"notify":false,"link":true,"modelFingerprint":"a".repeat(64)});
         assert!(validate_request(&request("agent.focusSave", rule.clone())).is_ok());
-        rule["confirm"] = json!(false);
-        assert!(validate_request(&request("agent.focusSave", rule)).is_err());
+        for (key, value) in [
+            ("confirm", json!(false)),
+            ("confirm", json!(true)),
+            ("keywords", json!(["故障"])),
+            ("modelFingerprint", Value::Null),
+        ] {
+            let mut invalid = rule.clone();
+            invalid[key] = value;
+            assert!(validate_request(&request("agent.focusSave", invalid)).is_err());
+        }
         assert!(
             validate_request(&request(
                 "agent.focusAction",

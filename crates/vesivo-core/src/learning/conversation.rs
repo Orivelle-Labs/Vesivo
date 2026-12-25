@@ -30,21 +30,28 @@ fn hash(v: &V) -> bool {
 fn message_id(v: &V) -> bool {
     stable_id(v) && s(v).starts_with("om_") && s(v).len() > 3
 }
+fn valid_period(filter: &V) -> bool {
+    filter["fromMs"].as_i64().is_some_and(|start| {
+        start > 0 && start <= n(&filter["toMs"]) && n(&filter["toMs"]) <= 9_007_199_254_740_991
+    })
+}
 pub fn valid_summary_filter(filter: &V) -> bool {
+    let with_optional_period = |field| {
+        exact(filter, &["mode", field])
+            || exact(filter, &["mode", field, "fromMs", "toMs"]) && valid_period(filter)
+    };
     match s(&filter["mode"]) {
         "topic" => {
             exact(filter, &["mode"])
-                || (exact(filter, &["mode", "anchorId"]) && message_id(&filter["anchorId"]))
+                || (with_optional_period("anchorId") && message_id(&filter["anchorId"]))
         }
         "context" => exact(filter, &["mode", "anchorId"]) && message_id(&filter["anchorId"]),
-        "range" => {
-            exact(filter, &["mode", "fromMs", "toMs"])
-                && filter["fromMs"].as_i64().is_some_and(|start| {
-                    start > 0
-                        && start <= n(&filter["toMs"])
-                        && n(&filter["toMs"]) <= 9_007_199_254_740_991
-                })
+        "search" => {
+            with_optional_period("query")
+                && nonempty_text(&filter["query"], 160)
+                && !s(&filter["query"]).contains(['\n', '\r'])
         }
+        "range" => exact(filter, &["mode", "fromMs", "toMs"]) && valid_period(filter),
         _ => false,
     }
 }
@@ -58,7 +65,7 @@ pub fn valid_summary_selection(v: &V) -> bool {
         && s(&v["chatId"]).starts_with("oc_")
         && stable_id(&v["grantId"])
         && hash(&v["scope"])
-        && matches!(s(&v["category"]), "knowledge" | "experience")
+        && matches!(s(&v["category"]), "auto" | "knowledge" | "experience")
         && (1..=LEARNING_BATCH_LIMIT).contains(&items(&v["samples"]).len())
         && items(&v["samples"]).iter().all(|r| {
             exact(r, &["id", "hash"])
@@ -89,39 +96,81 @@ struct Scope {
     grant: V,
     owner: String,
 }
+pub(crate) fn eligible(m: &V, chat: &str, since: i64, now: i64) -> bool {
+    usable(m, since)
+        && time(m) <= now
+        && experience::message_text(m).is_some()
+        && message_id(&m["messageId"])
+        && m["chatId"] == chat
+        && n(&m["createTimeMs"]) > 0
+        && matches!(s(&m["source"]), "self_unattributed" | "agent_echo" | "peer")
+}
 impl Scope {
-    fn eligible(&self, m: &V) -> bool {
-        usable(m, self.since)
-            && time(m) <= self.now
-            && m["msgType"] == "text"
-            && nonempty_text(&m["text"], 16_000)
-            && message_id(&m["messageId"])
-            && m["chatId"] == self.chat["chatId"]
-            && n(&m["createTimeMs"]) > 0
-            && matches!(s(&m["source"]), "self_unattributed" | "agent_echo" | "peer")
-    }
     fn projection(&self, m: &V) -> Option<V> {
-        if !self.eligible(m) {
+        if !eligible(m, s(&self.chat["chatId"]), self.since, self.now) {
             return None;
         }
+        let alias = |id: &V| {
+            if *id == self.owner {
+                "本人".to_owned()
+            } else if self.chat["chatType"] == "group" {
+                format!("成员{}", &digest(&json!([self.stamp, id]))[..6])
+            } else {
+                "对方".to_owned()
+            }
+        };
         let speaker = match s(&m["source"]) {
             "self_unattributed" => "本人".to_owned(),
             "agent_echo" => "代理代发".to_owned(),
-            "peer" if self.chat["chatType"] == "group" => format!(
-                "成员{}",
-                &digest(&json!([self.stamp, m["sender"]["id"]]))[..6]
-            ),
-            "peer" => "对方".to_owned(),
+            "peer" => alias(&m["sender"]["id"]),
             _ => return None,
         };
-        let text = inbox::display_mentions(s(&m["text"]), m, &self.owner, &HashMap::new());
+        let aliases = items(&m["mentionOpenIds"])
+            .iter()
+            .map(|id| (s(id).to_owned(), alias(id)))
+            .collect();
+        let text = inbox::model_mentions(s(&m["text"]), m, &aliases);
         Some(json!({"speaker":speaker,"time":m["createTimeMs"],"text":text}))
     }
 }
 fn time(m: &V) -> i64 {
     n(&m["createTimeMs"])
 }
+// A useful case often spans several explicit reply hops. Traverse only
+// links between eligible local rows, then let the owner select the evidence.
+fn topic(rows: &[V], anchor: usize) -> HashSet<usize> {
+    const FIELDS: [&str; 4] = ["messageId", "parentId", "rootId", "threadId"];
+    let mut index: HashMap<&str, Vec<usize>> = HashMap::new();
+    for (i, m) in rows.iter().enumerate() {
+        for key in FIELDS {
+            if stable_id(&m[key]) {
+                index.entry(s(&m[key])).or_default().push(i)
+            }
+        }
+    }
+    let mut pending = vec![anchor];
+    let mut found = HashSet::new();
+    while let Some(i) = pending.pop() {
+        if found.insert(i) {
+            for key in FIELDS {
+                if let Some(matches) = index.remove(s(&rows[i][key])) {
+                    pending.extend(matches)
+                }
+            }
+        }
+    }
+    found
+}
+fn nearby(rows: &mut Vec<V>, anchor: usize) {
+    rows.truncate(anchor + 6);
+    rows.drain(..anchor.saturating_sub(5));
+}
 fn select_rows(mut rows: Vec<V>, filter: &V) -> Result<(Vec<V>, usize)> {
+    // Limit the search and the thread opened from a result to the same
+    // interval. Apply this before looking up the anchor or paging matches.
+    if let Some(start) = filter["fromMs"].as_i64() {
+        rows.retain(|m| (start..=n(&filter["toMs"])).contains(&time(m)));
+    }
     rows.sort_by_key(|m| (time(m), n(&m["firstSeenMs"])));
     let anchor = if let Some(id) = filter.get("anchorId") {
         rows.iter()
@@ -131,42 +180,39 @@ fn select_rows(mut rows: Vec<V>, filter: &V) -> Result<(Vec<V>, usize)> {
         rows.len().saturating_sub(1)
     };
     match s(&filter["mode"]) {
-        "range" => rows.retain(|m| (n(&filter["fromMs"])..=n(&filter["toMs"])).contains(&time(m))),
-        "context" => {
-            rows.truncate(anchor + 6);
-            rows.drain(..anchor.saturating_sub(5));
+        "search" => {
+            let query = s(&filter["query"]).to_lowercase();
+            rows.retain(|m| {
+                let text = s(&m["text"]).to_lowercase();
+                query.split_whitespace().all(|term| text.contains(term))
+            });
         }
-        _ if !rows.is_empty() => {
-            // Prefer explicit Feishu topic/reply links. For unthreaded chats,
-            // offer the contiguous exchange around the anchor for review.
-            let mut links = HashSet::new();
-            for k in ["rootId", "threadId", "parentId", "messageId"] {
-                if !s(&rows[anchor][k]).is_empty() {
-                    links.insert(s(&rows[anchor][k]).to_owned());
-                }
-            }
-            let related = |m: &V| {
-                ["rootId", "threadId", "parentId", "messageId"]
+        "context" => nearby(&mut rows, anchor),
+        "topic" if !rows.is_empty() => {
+            // Use explicit links first. With no link, a chosen message
+            // gets five neighbours each way, otherwise use the latest turn.
+            let related = topic(&rows, anchor);
+            if related.len() > 1
+                || ["rootId", "threadId", "parentId"]
                     .iter()
-                    .any(|k| links.contains(s(&m[*k])))
-            };
-            if links.len() > 1 || rows.iter().filter(|m| related(m)).nth(1).is_some() {
-                rows.retain(related);
+                    .any(|k| stable_id(&rows[anchor][*k]))
+            {
+                rows = rows
+                    .into_iter()
+                    .enumerate()
+                    .filter(|(i, _)| related.contains(i))
+                    .map(|(_, m)| m)
+                    .collect();
+            } else if filter.get("anchorId").is_some() {
+                nearby(&mut rows, anchor);
             } else {
-                let (mut first, mut last) = (anchor, anchor);
+                let mut first = anchor;
                 while first > 0
                     && time(&rows[first]) - time(&rows[first - 1]) <= 900_000
                     && anchor - first < 14
                 {
                     first -= 1
                 }
-                while last + 1 < rows.len()
-                    && time(&rows[last + 1]) - time(&rows[last]) <= 900_000
-                    && last - anchor < 14
-                {
-                    last += 1
-                }
-                rows.truncate(last + 1);
                 rows.drain(..first);
             }
         }
@@ -260,16 +306,61 @@ impl Service {
             owner: s(&self.binding()?["userOpenId"]).to_owned(),
         })
     }
+    // A cached quote may be selected on its own. On each read prove that
+    // a live, authorized reply still links to it, then discard every row
+    // outside the selection. No quote or child is implicitly sent.
+    pub(super) fn summary_rows(
+        &self,
+        chat: &str,
+        since: i64,
+        now: i64,
+        ids: Option<&V>,
+    ) -> Result<Vec<V>> {
+        let mut rows = self.list_messages(chat, ids)?;
+        if ids.is_none_or(|ids| items(ids).len() > rows.len()) {
+            if let Some(ids) = ids {
+                let missing: Vec<_> = items(ids)
+                    .iter()
+                    .filter(|id| !rows.iter().any(|m| m["messageId"] == **id))
+                    .collect();
+                rows.extend(
+                    self.local_replies(chat, &json!(missing), now)?
+                        .into_iter()
+                        .filter(|m| !items(ids).contains(&m["messageId"])),
+                );
+            }
+            let anchors: Vec<_> = rows
+                .iter()
+                .filter(|m| {
+                    message_id(&m["parentId"])
+                        && eligible(m, chat, since, now)
+                        && ids.is_none_or(|ids| items(ids).contains(&m["parentId"]))
+                })
+                .map(|m| &m["messageId"])
+                .collect();
+            if !anchors.is_empty() {
+                let anchors = json!(anchors);
+                self.include_cached_quotes(chat, &mut rows, &anchors)?;
+            }
+        }
+        rows.retain(|m| {
+            ids.is_none_or(|ids| items(ids).contains(&m["messageId"]))
+                && (eligible(m, chat, since, now)
+                    || ids.is_some() && (yes(&m["deleted"]) || yes(&m["bodyDeleted"])))
+        });
+        for row in &mut rows {
+            if row["msgType"] == "post" {
+                row["text"] = row["richText"].clone();
+            }
+        }
+        Ok(rows)
+    }
     pub(crate) fn conversation_preview(&self, chat: &str, filter: &V) -> Result<V> {
         if !valid_summary_filter(filter) {
             return fail("validation", "总结范围无效。");
         }
         let scope = self.summary_access(chat)?;
-        let rows = self
-            .list_messages(chat, None)?
-            .into_iter()
-            .filter(|m| scope.eligible(m))
-            .collect();
+        let rows = self.summary_rows(chat, scope.since, scope.now, None)?;
         let (rows, total) = select_rows(rows, filter)?;
         let names = if scope.chat["chatType"] == "group" {
             self.contact_names()?
@@ -335,7 +426,7 @@ impl Service {
             .iter()
             .map(|r| &r["id"])
             .collect();
-        let rows = self.list_messages(chat, Some(&json!(ids)))?;
+        let rows = self.summary_rows(chat, scope.since, scope.now, Some(&json!(ids)))?;
         let mut messages = vec![];
         for r in items(&selection["samples"]) {
             let row = rows
@@ -366,25 +457,36 @@ impl Service {
             return Err(invalid());
         }
         let result = parse(s(&reply["content"])).map_err(|_| invalid())?;
-        let category = &job["learning"]["selection"]["category"];
-        let fields = if category == "experience" {
-            [
-                ("problem", "问题"),
-                ("cause", "原因"),
-                ("action", "做法"),
-                ("result", "结果"),
-            ]
+        // Auto is a one-shot request, never a stored memory category. The
+        // shape of the one returned note determines its type. Explicit
+        // older requests still have to match their approved type exactly.
+        let requested = s(&job["learning"]["selection"]["category"]);
+        let (category, fields) = if result.get("rule").is_some() {
+            (
+                "knowledge",
+                [
+                    ("rule", "规则"),
+                    ("conditions", "适用条件"),
+                    ("exceptions", "例外"),
+                    ("evidence", "依据"),
+                ],
+            )
         } else {
-            [
-                ("rule", "规则"),
-                ("conditions", "适用条件"),
-                ("exceptions", "例外"),
-                ("evidence", "依据"),
-            ]
+            (
+                "experience",
+                [
+                    ("problem", "问题"),
+                    ("cause", "原因"),
+                    ("action", "做法"),
+                    ("result", "结果"),
+                ],
+            )
         };
         let mut lines = vec![];
         if result != json!({}) {
-            if result.as_object().is_none_or(|o| o.len() != fields.len()) {
+            if (requested != "auto" && requested != category)
+                || result.as_object().is_none_or(|o| o.len() != fields.len())
+            {
                 return Err(invalid());
             }
             for (key, label) in fields {
@@ -402,7 +504,7 @@ impl Service {
             let id=if text.is_empty(){None}else{
                 self.learning_proposal(&json!({"accountKey":job["accountKey"],"chatId":job["chatId"],"category":category,"text":text,"source":{"type":"conversation_summary","taskId":job["taskId"],"messageIds":job["source"]["messageIds"]}}))?
             };
-            let reason=if id.is_some(){V::Null}else if text.is_empty(){json!("所选消息中没有提炼出明确的案例或规则。")}else{json!("已有相似记忆，或这段来源已被忽略或删除。")};
+            let reason=if id.is_some(){V::Null}else if text.is_empty(){json!("所选消息中没有可复用的经验或知识。")}else{json!("已有相似记忆，或这段来源已被忽略或删除。")};
             self.save_task(&merged(job.clone(),&json!({"status":"completed","reason":reason,"updatedAtMs":self.now(),"result":{"memoryId":id}})))
         })
     }

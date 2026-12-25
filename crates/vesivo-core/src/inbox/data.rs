@@ -136,6 +136,7 @@ impl Store {
     fn delete_bodies(&self) -> Result<()> {
         let tx = self.db.unchecked_transaction()?;
         for (table, id, body, extra) in [
+            ("message_quotes", "message_id", "message_json", ""),
             ("messages", "message_id", "message_json", ""),
             (
                 "operations",
@@ -159,6 +160,15 @@ impl Store {
                 }
                 for (rowid, id, raw) in batch {
                     let mut value = parse(&raw)?;
+                    // Keep only the deduplication marker, so a new reply
+                    // cannot fetch the same cleared body a second time.
+                    if table == "message_quotes" {
+                        let deleted = yes(&value["deleted"]);
+                        value = store::message_identity(&value);
+                        if deleted {
+                            value["deleted"] = json!(true);
+                        }
+                    }
                     let map = value.as_object_mut().ok_or_else(|| safe_error("storage"))?;
                     map.remove("richText");
                     map.remove("cloudLinks");
@@ -194,9 +204,11 @@ impl Service {
         }
         let store = self.current_store()?;
         let (messages,bodies)=store.db.query_row(
-            "SELECT count(*),count(*) FILTER(WHERE json_type(message_json,'$.text')='text'
+            "SELECT count(*),(SELECT count(*) FROM message_quotes WHERE account_key=?1 AND
+                (json_type(message_json,'$.text')='text' OR json_type(message_json,'$.richText')='text'))
+                + count(*) FILTER(WHERE json_type(message_json,'$.text')='text'
                 OR json_type(message_json,'$.richText')='text' OR json_array_length(message_json,'$.imageKeys')>0 OR json_array_length(message_json,'$.cloudLinks')>0)
-                FROM messages WHERE account_key=?",
+                FROM messages WHERE account_key=?1",
             [&store.key],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,i64>(1)?)))?;
         let (ops,unknown)=store.db.query_row("SELECT count(*),count(*) FILTER(WHERE status IN ('sending','accepted','unknown')) FROM operations WHERE account_key=?",[&store.key],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,i64>(1)?)))?;
         let mut value = json!({"messageCount":messages,"bodyCount":bodies,"operationCount":ops,"unknownCount":unknown});
@@ -235,7 +247,11 @@ impl Service {
             .chats()?
             .iter()
             .any(|c| c["chatId"] == chat && c["chatType"] == "group");
-        let mut names = if group || all.iter().any(|m| m["mentionOpenIds"].is_array()) {
+        let mut names = if group
+            || all
+                .iter()
+                .any(|m| m["mentionOpenIds"].is_array() || quotes::parent(m).is_some())
+        {
             self.contact_names()?
         } else {
             HashMap::new()
@@ -269,15 +285,20 @@ impl Service {
                 m["mentionedMe"] = json!(me);
             }
             m["eligibleForReply"] = json!(yes(&m["eligibleForReply"]) && (!group || me));
-            let missing = display::missing_details(&m);
             if !yes(&m["bodyDeleted"]) && !yes(&m["deleted"]) {
+                if display::can_restore_details(&m, &store.owner, &names) {
+                    m["canRestore"] = json!(true);
+                }
+                // An explicit task selection must not silently expand its scope.
+                if ids.is_none()
+                    && let Some(quote) = store.quote_view(&m, group, &names)?
+                {
+                    m["quote"] = quote;
+                }
                 for key in ["text", "richText"] {
                     if let Some(text) = m[key].as_str() {
                         m[key] = json!(display::resolve(text, &m, &store.owner, &names));
                     }
-                }
-                if missing && (m["msgType"] != "text" || s(&m["text"]).contains("@群成员")) {
-                    m["canRestore"] = json!(true);
                 }
             }
             if let Some(map) = m.as_object_mut() {
