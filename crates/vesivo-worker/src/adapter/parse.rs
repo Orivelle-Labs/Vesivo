@@ -61,7 +61,7 @@ pub(super) fn handle(
         _ => return stopped(if write { "unknown" } else { "process" }, write),
     };
     let success = output.exit == Some(0);
-    if matches!(name, "configInit" | "requireDpop") {
+    if matches!(name, "configInit" | "requireDpop" | "preferDpop") {
         return if success {
             ok(json!({}))
         } else {
@@ -73,7 +73,7 @@ pub(super) fn handle(
         return login(name, &raw, &output.stderr, output.exit.unwrap());
     }
     if name == "authStatus" && success {
-        return status(&raw);
+        return status(&raw, p["preferred"] == true);
     }
     let err: V = serde_json::from_slice(&output.stderr).unwrap_or(V::Null);
     let envelope = if err["ok"] == false { &err } else { &raw };
@@ -208,7 +208,7 @@ fn login(name: &str, raw: &V, stderr: &[u8], exit: i32) -> V {
     fail("protocol")
 }
 
-fn status(raw: &V) -> V {
+fn status(raw: &V, preferred: bool) -> V {
     let u = &raw["identities"]["user"];
     if !u.is_object() || !raw["appId"].is_string() || !matches!(s(&raw["brand"]), "feishu" | "lark")
     {
@@ -228,8 +228,26 @@ fn status(raw: &V) -> V {
     if !id(&u["openId"], "ou_") || raw["brand"] != "feishu" {
         return fail("auth");
     }
-    if raw.get("dpopMode").is_some_and(|mode| mode != "required") {
+    // The worker supplies the expected policy. A missing mode in an older
+    // status response can never opt a profile into Bearer compatibility.
+    if (preferred && raw["dpopMode"] != "preferred")
+        || (!preferred && raw.get("dpopMode").is_some_and(|mode| mode != "required"))
+    {
         return json!({"ok":false,"kind":"auth","subtype":"dpop_mode"});
+    }
+    if s(&raw["tokenType"]).eq_ignore_ascii_case("bearer")
+        && preferred
+        && (raw["credentialSource"] != "local"
+            || !matches!(s(&u["status"]), "ready" | "needs_refresh")
+            || chrono::DateTime::parse_from_rfc3339(s(&u["expiresAt"])).is_err()
+            || (u["status"] == "needs_refresh" && s(&u["refreshExpiresAt"]).is_empty())
+            || (u.get("refreshExpiresAt").is_some()
+                && chrono::DateTime::parse_from_rfc3339(s(&u["refreshExpiresAt"])).is_err())
+            || ["dpopKeyStatus", "dpopKeyProvider", "dpopKeySecurityLevel"]
+                .iter()
+                .any(|k| raw.get(k).is_some()))
+    {
+        return json!({"ok":false,"kind":"auth","subtype":"dpop_metadata"});
     }
     let scopes: Vec<_> = s(&u["scope"]).split_whitespace().collect();
     let mut out = json!({"appId":raw["appId"],"brand":"feishu","userOpenId":u["openId"],"status":u["status"].as_str(),"scopes":scopes,"expiresAt":u["expiresAt"].as_str(),"refreshExpiresAt":u["refreshExpiresAt"].as_str(),"refreshTokenPresent":!s(&u["refreshExpiresAt"]).is_empty(),"tokenType":raw["tokenType"].as_str()});

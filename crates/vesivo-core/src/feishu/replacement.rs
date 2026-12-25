@@ -141,7 +141,7 @@ impl Service {
         self.config_path()
             .and_then(|path| managed(&path))
             .is_ok_and(|c| {
-                c["apps"][0]["dpopMode"] == "required"
+                c["apps"][0]["dpopMode"] == dpop_mode(&self.connection)
                     && self.candidate_matches(&c["apps"][0]["appId"])
             })
     }
@@ -150,10 +150,10 @@ impl Service {
         let config = managed(&dir.join("config/config.json"))?;
         let b = self.binding()?;
         Ok(config["apps"][0]["appId"] == c["authorizationApp"]
-            && config["apps"][0]["dpopMode"] == "required"
+            && config["apps"][0]["dpopMode"] == dpop_mode(c)
             && (b.is_null() || b["appId"] == c["authorizationApp"]))
     }
-    pub(super) fn start_replacement(&mut self) -> Result<()> {
+    pub(super) fn start_replacement(&mut self, strict: bool) -> Result<()> {
         self.running_connection()?;
         if !matches!(self.bearer_recovery(), Some("single" | "same" | "failed"))
             || self.connection_busy()
@@ -165,6 +165,7 @@ impl Service {
         let dir = feishu_directory(&self.root, Some(id));
         fs::DirBuilder::new().mode(0o700).create(&dir)?;
         let mut next = initial(&self.profile_instance);
+        select_login_policy(&mut next, strict);
         let mut original = self.connection.clone();
         // The same-app notice describes a single choice. Returning from a
         // later choice must not make it look as though it was the same app.
@@ -261,7 +262,7 @@ impl Service {
         let b = self.connection["pendingBinding"].clone();
         if self.connection_busy()
             || self.connection["identityState"] != "awaiting_confirmation"
-            || !secure_dpop(&self.connection["refresh"])
+            || !verified_feishu_protection(&self.connection)
             || !self.candidate_matches(&b["appId"])
             || !valid_id(&b["userOpenId"], "ou_")
             || s(&b["tenantId"]).is_empty()
@@ -281,11 +282,11 @@ impl Service {
         self.running_connection()?;
         let data = &verified["data"];
         if verified["ok"] != true
-            || !secure_dpop(data)
+            || bearer(data) != bearer(&self.connection["refresh"])
             || binding(data, self.binding_instance()) != b
             || !self.candidate_configured()
         {
-            return fail("auth", "无法确认当前应用的设备绑定和本人身份，未切换应用。");
+            return fail("auth", "无法确认当前应用的登录凭据和本人身份，未切换应用。");
         }
         let key = binding_key(&b)?;
         let mut next = self.connection.clone();

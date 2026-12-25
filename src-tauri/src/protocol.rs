@@ -68,9 +68,11 @@ struct Prepare {
     accept_independent_storage: bool,
 }
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct Start {
     mode: String,
+    #[serde(default)]
+    require_dpop: bool,
 }
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -847,6 +849,7 @@ pub fn validate_request(r: &ProductRequest) -> NativeResult<()> {
         "connection.start" => {
             let p: Start = decode(&r.params)?;
             ensure(["create", "restore", "reauthorize", "replaceApp"].contains(&p.mode.as_str()))?;
+            ensure(r.params.get("requireDpop").is_none() || p.require_dpop && p.mode != "restore")?;
         }
         "connection.archivePreparation" => {
             let p: ArchivePreparation = decode(&r.params)?;
@@ -1249,7 +1252,21 @@ mod tests {
         assert!(
             validate_request(&request("connection.start", json!({"mode":"replaceApp"}))).is_ok()
         );
+        for mode in ["create", "replaceApp", "reauthorize"] {
+            assert!(
+                validate_request(&request(
+                    "connection.start",
+                    json!({"mode":mode,"requireDpop":true})
+                ))
+                .is_ok()
+            );
+        }
         for params in [
+            json!({"mode":"restore","requireDpop":true}),
+            json!({"mode":"create","requireDpop":false}),
+            json!({"mode":"create","requireDpop":null}),
+            json!({"mode":"create","requireDpop":"true"}),
+            json!({"mode":"create","dpopMode":"disabled"}),
             json!({"mode":"replaceApp","appId":"cli_other"}),
             json!({"mode":"replaceApp","slot":"11111111-1111-4111-8111-111111111111"}),
             json!({"mode":"replaceApp","configDir":"../feishu"}),

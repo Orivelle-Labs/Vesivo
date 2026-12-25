@@ -26,6 +26,7 @@ impl Drop for Local {
     }
 }
 struct Mock {
+    bearer: bool,
     worker: Arc<Worker>,
     now: AtomicU64,
     calls: AtomicUsize,
@@ -247,11 +248,35 @@ impl Host for Mock {
             );
         }
         assert_eq!(kind, "cli");
+        const SCOPES: &[&str] = &[
+            "im:chat:read",
+            "im:message",
+            "im:message.p2p_msg:get_as_user",
+            "im:message.group_msg:get_as_user",
+        ];
         let data = match arg["name"].as_str().unwrap() {
+            "beginLogin" if self.bearer => {
+                return Ok(json!({"ok":true,"type":"pending",
+                "deviceCode":"fixture","url":"https://accounts.feishu.cn/oauth/v1/authorize?user_code=fixture","expiresIn":60}));
+            }
+            "completeLogin" if self.bearer => {
+                return Ok(json!({"ok":true,"type":"complete","userOpenId":OWNER,
+                "granted":SCOPES,"missing":[],"refreshIssued":true,"expiresAt":"2031-01-01T09:00:00Z"}));
+            }
             "authStatus" => {
-                json!({"tokenType":"DPoP","dpopKeyStatus":"available","dpopKeyProvider":"software-file",
-                "dpopKeySecurityLevel":"L3","userOpenId":OWNER,"appId":"cli_fixture","status":"ready","brand":"feishu",
-                "scopes":["im:chat:read","im:message","im:message.p2p_msg:get_as_user","im:message.group_msg:get_as_user"]})
+                assert_eq!(arg["params"]["preferred"] == true, self.bearer);
+                let mut status = json!({"userOpenId":OWNER,"appId":"cli_fixture","status":"ready","brand":"feishu","scopes":SCOPES});
+                if self.bearer {
+                    status["tokenType"] = json!("Bearer");
+                    status["refreshTokenPresent"] = json!(true);
+                    status["expiresAt"] = json!("2031-01-01T09:00:00Z");
+                } else {
+                    status["tokenType"] = json!("DPoP");
+                    status["dpopKeyStatus"] = json!("available");
+                    status["dpopKeyProvider"] = json!("software-file");
+                    status["dpopKeySecurityLevel"] = json!("L3");
+                }
+                status
             }
             "userInfo" => json!({"userOpenId":OWNER,"tenantId":"tenant_fixture"}),
             "listChats" => {
@@ -293,6 +318,9 @@ struct Harness {
 }
 impl Harness {
     fn new() -> Self {
+        Self::with_bearer(false)
+    }
+    fn with_bearer(bearer: bool) -> Self {
         let path = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../.local/native-summary")
             .join(uuid::Uuid::new_v4().to_string());
@@ -305,7 +333,7 @@ impl Harness {
         let file = root.0.join("external/v1/feishu/config/config.json");
         fs::write(
             &file,
-            json!({"apps":[{"name":"vesivo","appId":"cli_fixture","dpopMode":"required"}]})
+            json!({"apps":[{"name":"vesivo","appId":"cli_fixture","dpopMode":if bearer {"preferred"} else {"required"}}]})
                 .to_string(),
         )
         .unwrap();
@@ -331,6 +359,7 @@ impl Harness {
             model,
         });
         let host = Arc::new(Mock {
+            bearer,
             worker,
             now: (now_ms() / 1000 * 1000).into(),
             calls: 0.into(),
@@ -386,7 +415,17 @@ impl Harness {
             "connection.prepare",
             json!({"acceptIndependentStorage":true}),
         );
-        let c = self.send("connection.start", json!({"mode":"restore"}));
+        let c = if self.host.bearer {
+            self.send("connection.start", json!({"mode":"create"}));
+            self.core.tick().unwrap();
+            self.send("connection.complete", json!({}));
+            self.core.tick().unwrap();
+            let state = self.core.snapshot().unwrap();
+            assert_eq!(state["connection"]["refresh"]["tokenType"], "Bearer");
+            state
+        } else {
+            self.send("connection.start", json!({"mode":"restore"}))
+        };
         assert_eq!(c["connection"]["identityState"], "awaiting_confirmation");
         self.send("connection.confirmIdentity", json!({}));
         self.send(
@@ -440,7 +479,13 @@ impl Harness {
 }
 #[test]
 fn real_core_task_extraction_uses_task_route_and_never_a_reply_or_learning_ticket() {
-    let mut h = Harness::new();
+    check_extraction(Harness::new());
+}
+#[test]
+fn bearer_task_extraction_uses_the_same_task_route() {
+    check_extraction(Harness::with_bearer(true));
+}
+fn check_extraction(mut h: Harness) {
     let grant = h.prepare_inbox(true);
     assert_eq!(
         h.core.snapshot().unwrap()["agent"]["taskExtraction"]["grantId"],
@@ -472,7 +517,13 @@ fn real_core_task_extraction_uses_task_route_and_never_a_reply_or_learning_ticke
 
 #[test]
 fn vision_real_core_allows_only_scoped_observations_before_one_synthesis() {
-    let mut h = Harness::new();
+    check_scoped_vision(Harness::new());
+}
+#[test]
+fn bearer_vision_preserves_scoped_observations_and_draft_approval() {
+    check_scoped_vision(Harness::with_bearer(true));
+}
+fn check_scoped_vision(mut h: Harness) {
     let grant = h.prepare_inbox(true);
     h.host.now.fetch_add(31000, Ordering::SeqCst);
     *h.host.messages.lock().unwrap() = vec![
@@ -530,8 +581,13 @@ fn vision_real_core_snapshot_authorizes_only_the_bound_image_and_returns_a_revie
 }
 #[test]
 fn conversation_summary_binds_one_use_to_exact_selection_even_with_learning_off() {
-    for (active, read_only_again) in [(false, false), (true, false), (true, true)] {
-        let mut h = Harness::new();
+    for (active, read_only_again, bearer) in [
+        (false, false, false),
+        (true, false, false),
+        (true, true, false),
+        (false, false, true),
+    ] {
+        let mut h = Harness::with_bearer(bearer);
         h.prepare(active);
         let selected = if read_only_again {
             let old = h.core.snapshot().unwrap()["readGrants"][0]["grantId"].clone();

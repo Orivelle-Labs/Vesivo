@@ -12,6 +12,9 @@ use url::Url;
 mod calendar;
 mod connection;
 mod preparation;
+mod protection;
+pub use protection::verified_feishu_protection;
+use protection::*;
 mod replacement;
 use replacement::SelectionEnd;
 pub(crate) use replacement::pending_instance;
@@ -216,27 +219,6 @@ fn tool_scopes(granted: &V, capabilities: &V) -> Result<Vec<String>> {
     }
     Ok(out)
 }
-fn dpop_issue(v: &V) -> Option<&'static str> {
-    if s(&v["tokenType"]).eq_ignore_ascii_case("bearer") {
-        Some("dpop_unbound")
-    } else if !s(&v["tokenType"]).eq_ignore_ascii_case("dpop") {
-        Some("dpop_metadata")
-    } else if v["dpopKeyStatus"] == "missing" || v["dpopKeyStatus"] == "unavailable" {
-        Some("dpop_key_unavailable")
-    } else if v["dpopKeyStatus"] != "available"
-        || s(&v["dpopKeyProvider"]).is_empty()
-        || s(&v["dpopKeySecurityLevel"]).is_empty()
-    {
-        Some("dpop_metadata")
-    } else if v["dpopKeyProvider"] != "software-file" || v["dpopKeySecurityLevel"] != "L3" {
-        Some("dpop_provider")
-    } else {
-        None
-    }
-}
-fn secure_dpop(v: &V) -> bool {
-    dpop_issue(v).is_none()
-}
 fn success(data: V) -> V {
     json!({"ok":true,"kind":"success","identity":"user","data":data})
 }
@@ -259,7 +241,7 @@ struct Job {
 }
 enum Action {
     Restore,
-    Begin { scopes: Vec<String> },
+    Begin { extension: Option<Vec<String>> },
     Provision { recovering: bool },
     Poll(V),
     Complete,
@@ -289,12 +271,12 @@ impl Service {
     pub(crate) fn verified_connection(&self) -> bool {
         self.independent_ready()
             && self.connection["identityState"] == "verified"
-            && secure_dpop(&self.connection["refresh"])
+            && verified_feishu_protection(&self.connection)
     }
     pub(crate) fn require_identity(&self) -> Result<()> {
         self.require_owned()?;
         if !self.verified_connection() || self.active_key()?.is_empty() {
-            return fail("auth", "请先为 Vesivo 独立连接并核对本人身份及 DPoP 保护。");
+            return fail("auth", "请先为 Vesivo 独立连接并核对本人身份及登录凭据。");
         }
         Ok(())
     }
@@ -347,26 +329,36 @@ impl Service {
         self.identify_login(None)
     }
     fn identify_login(&self, expected: Option<&str>) -> Result<V> {
+        let receipt = &self.connection["refresh"];
+        let tag = receipt["loginTag"].as_str();
+        let fresh_login = receipt["status"] == "reported" && tag.is_some();
         self.auth_step(Stage::Readback);
-        let mut status = self.cli("authStatus", &json!({}))?;
+        let mut status = self.login_status()?;
         if status["ok"] != true {
             return Ok(status);
         }
-        if let Some(user) = expected {
-            // Only after the CLI reported a successful new login, allow one
-            // local reread of a previous Bearer record. Never poll the device
-            // code again or use that record for an API request.
+        if expected.is_some() || fresh_login {
+            // Retry one stale local read, never the device code. A matching
+            // preferred login can use its new Bearer response immediately.
             let app = self.configured_app()?;
-            if status["data"]["appId"] == app && dpop_issue(&status["data"]) == Some("dpop_unbound")
+            let matches_user = |data: &V| {
+                expected.is_none_or(|user| data["userOpenId"] == user)
+                    && tag.is_none_or(|v| v == digest(&json!([app, data["userOpenId"]])))
+            };
+            if fresh_login
+                && status["data"]["appId"] == app
+                && bearer(&status["data"])
+                && (!matches_user(&status["data"])
+                    || self.login_protection_issue(&status["data"], true).is_some())
             {
                 self.auth_step(Stage::Reread);
-                status = self.cli("authStatus", &json!({}))?;
+                status = self.login_status()?;
                 if status["ok"] != true {
                     return Ok(status);
                 }
             }
             if status["data"]["appId"] != app
-                || status["data"]["userOpenId"] != user
+                || !matches_user(&status["data"])
                 || self.connection["authorizationApp"] != app
             {
                 return Ok(json!({"ok":false,"kind":"auth","reason":"login_identity_mismatch"}));
@@ -377,9 +369,24 @@ impl Service {
         }
         // The pinned CLI checks the local binding even for needs_refresh.
         // Do not attempt a protected API call with an unverified local status.
-        if let Some(issue) = dpop_issue(&status["data"]) {
+        if let Some(issue) = self.login_protection_issue(&status["data"], fresh_login) {
             return Ok(json!({"ok":false,"kind":"auth","subtype":issue}));
         }
+        if !fresh_login && expected.is_none() && bearer(&status["data"]) {
+            // A previous Bearer grant authorizes only the app and user that
+            // completed it, even if another local login also says preferred.
+            let saved = if self.connection["pendingBinding"].is_object() {
+                self.connection["pendingBinding"].clone()
+            } else {
+                self.binding()?
+            };
+            if saved["appId"] != status["data"]["appId"]
+                || saved["userOpenId"] != status["data"]["userOpenId"]
+            {
+                return Ok(json!({"ok":false,"kind":"auth","subtype":"dpop_readback"}));
+            }
+        }
+        self.auth_token_type(&status["data"]);
         self.auth_step(Stage::Identity);
         let info = self.cli("userInfo", &json!({}))?;
         if info["ok"] != true {
@@ -394,7 +401,7 @@ impl Service {
         }
         if status["data"]["status"] == "needs_refresh" {
             self.auth_step(Stage::Refresh);
-            let fresh = self.cli("authStatus", &json!({}))?;
+            let fresh = self.login_status()?;
             if fresh["ok"] != true {
                 return Ok(fresh);
             }
@@ -406,8 +413,11 @@ impl Service {
             if fresh["data"]["status"] != "ready" {
                 return Ok(denied("auth"));
             }
-            if let Some(issue) = dpop_issue(&fresh["data"]) {
+            if let Some(issue) = protection_issue(&fresh["data"], bearer(&status["data"])) {
                 return Ok(json!({"ok":false,"kind":"auth","subtype":issue}));
+            }
+            if bearer(&fresh["data"]) != bearer(&status["data"]) {
+                return Ok(json!({"ok":false,"kind":"auth","subtype":"dpop_binding_mismatch"}));
             }
             status = fresh;
         }

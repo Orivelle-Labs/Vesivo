@@ -41,14 +41,8 @@ fn independent_profile(snapshot: &Value) -> bool {
         && snapshot["connection"]["sharedStorageAccepted"] == false
         && snapshot["connection"]["independentStorageAccepted"] == true
 }
-fn secure_dpop(snapshot: &Value) -> bool {
-    let refresh = &snapshot["connection"]["refresh"];
-    refresh["tokenType"]
-        .as_str()
-        .is_some_and(|v| v.eq_ignore_ascii_case("DPoP"))
-        && refresh["dpopKeyStatus"] == "available"
-        && refresh["dpopKeyProvider"] == "software-file"
-        && refresh["dpopKeySecurityLevel"] == "L3"
+fn verified_protection(snapshot: &Value) -> bool {
+    vesivo_core::verified_feishu_protection(&snapshot["connection"])
 }
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -770,7 +764,7 @@ impl ManualSummary {
         let now = now_ms();
         if Instant::now() >= self.expires
             || !independent_profile(s)
-            || !secure_dpop(s)
+            || !verified_protection(s)
             || s["connection"]["identityState"] != "verified"
             || s["connection"]["accountAlias"] != self.alias
             || s["connection"]["sessionId"] != self.session
@@ -1399,7 +1393,7 @@ impl Worker {
                     || snapshot["agent"]["enabled"] != true && !manual
                     || snapshot["connection"]["identityState"] != "verified"
                     || !independent_profile(snapshot)
-                    || !secure_dpop(snapshot)
+                    || !verified_protection(snapshot)
                 {
                     if snapshot["runtime"]["sleeping"] != false {
                         // Sleep (including unknown/missing sleep state) still
@@ -1535,7 +1529,7 @@ impl Worker {
         let uses_images =
             cloud || !r.images.is_empty() || !vesivo_core::items(&task["imageSources"]).is_empty();
         independent_profile(&s)
-            && secure_dpop(&s)
+            && verified_protection(&s)
             && s["runtime"]["paused"] == false
             && s["runtime"]["sleeping"] == false
             && s["connection"]["identityState"] == "verified"
@@ -2659,6 +2653,37 @@ mod tests {
             assert_eq!(reads.load(Ordering::SeqCst), 0);
             drop(setup);
             drop(production);
+            drop(worker);
+            fs::remove_dir_all(dir).unwrap();
+        }
+    }
+    #[test]
+    fn bearer_model_access_requires_verified_compatible_metadata_and_cancels_on_drift() {
+        for (field, value) in [
+            ("/connection/dpopMode", json!("required")),
+            ("/connection/dpopMode", Value::Null),
+            ("/connection/dpopPinned", json!(true)),
+            ("/connection/refresh/status", json!("reported")),
+            ("/connection/refresh/tokenType", json!("unrecognized")),
+            ("/connection/refresh/dpopKeyStatus", json!("missing")),
+            ("/connection/identityState", json!("unverified")),
+        ] {
+            let (dir, worker, reads) = credential_purpose_fixture();
+            let request = model_fixture_request();
+            let mut snapshot = model_fixture_snapshot(&request);
+            snapshot["connection"]["dpopMode"] = json!("preferred");
+            snapshot["connection"]["dpopPinned"] = Value::Null;
+            snapshot["connection"]["refresh"] =
+                json!({"status":"local_metadata","tokenType":"Bearer","dpopKeyStatus":null});
+            worker.accept_snapshot_or_reply(json!({"event":"state","snapshot":snapshot}), &|_| {});
+            assert!(worker.model_allowed(&request));
+            let before = worker.model.inference_generation();
+            *snapshot.pointer_mut(field).unwrap() = value;
+            snapshot["revision"] = json!(2);
+            worker.accept_snapshot_or_reply(json!({"event":"state","snapshot":snapshot}), &|_| {});
+            assert!(worker.model.inference_generation() > before);
+            assert!(!worker.model_allowed(&request));
+            assert_eq!(reads.load(Ordering::SeqCst), 0);
             drop(worker);
             fs::remove_dir_all(dir).unwrap();
         }

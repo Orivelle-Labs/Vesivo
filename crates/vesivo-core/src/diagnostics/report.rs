@@ -106,7 +106,7 @@ impl Record {
                 "组件没有明确报告凭据类型。请保留本次摘要，核对失败阶段。",
             ),
             DpopReadback => (
-                "授权组件已报告成功，本机未能验证绑定。",
+                "授权组件已报告成功，本机未能核对登录凭据。",
                 "请检查是否使用原账号和原应用。未使用未验证的登录继续请求。",
             ),
             DpopUnbound => ("本机保存的登录没有绑定设备。", "请使用原飞书账号重新授权。"),
@@ -137,6 +137,10 @@ impl Record {
                 "已停止使用该批结果。",
             ),
             NoChange => ("本次没有需要更新的内容。", "无需进一步操作。"),
+            Ok if self.token_type == Some(TokenType::Bearer) => (
+                "已核对本人身份，当前登录使用普通凭据（Bearer）。",
+                "可在飞书账号的授权详情中查看登录保护方式。",
+            ),
             Ok => match self.operation {
                 Operation::Authorize
                 | Operation::Restore
@@ -206,6 +210,12 @@ impl Record {
                 ("尚未执行", "warn")
             } else if *step == Stage::Readback && has(Stage::Reread) {
                 ("读到旧登录", "warn")
+            } else if *step == Stage::Config && self.preferred {
+                ("优先设备绑定", "ok")
+            } else if matches!(step, Stage::Readback | Stage::Reread | Stage::Refresh)
+                && self.token_type == Some(TokenType::Bearer)
+            {
+                ("已核对 Bearer", "ok")
             } else if last && self.code == Code::NoChange {
                 (result, "ok")
             } else {
@@ -249,7 +259,18 @@ impl Record {
                 fields.push(("授权方式", "设备授权（分步）".into()));
             }
             if has(Stage::Config) && !matches!(self.code, Code::DpopMode | Code::DpopConfig) {
-                fields.push(("本机要求", "DPoP · required".into()));
+                fields.push(if self.preferred {
+                    ("本机策略", "DPoP · preferred".into())
+                } else {
+                    ("本机要求", "DPoP · required".into())
+                });
+            }
+            if let Some(token) = self.token_type {
+                let name = match token {
+                    TokenType::Dpop => "DPoP",
+                    TokenType::Bearer => "Bearer",
+                };
+                fields.push(("登录凭据类型", name.into()));
             }
             if self.code == Code::BearerIssued {
                 code = "dpop_required".into();

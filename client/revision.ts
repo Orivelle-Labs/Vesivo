@@ -63,7 +63,7 @@ function access(s:ClientSnapshot) {
   const c=s.connection;
   return [
     c.profile,c.independentStorageAccepted,c.assetState,c.configState,c.oauthState,c.readReady,c.sendAvailable,
-    c.scopeGranted,c.scopeMissing,c.refresh?.tokenType,c.refresh?.dpopKeyStatus,
+    c.scopeGranted,c.scopeMissing,c.dpopMode,c.dpopPinned,c.refresh?.tokenType,c.refresh?.dpopKeyStatus,
     s.runtime.paused,s.runtime.sleeping,s.runtime.externalProfile,s.model?.fingerprint,s.model?.ready,
     s.agent.enabled,s.agent.learning?.generation,s.agent.replySettings,
     s.chats.map(({activity,lastMessageAtMs,...chat})=>chat),
