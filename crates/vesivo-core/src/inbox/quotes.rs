@@ -1,0 +1,139 @@
+//! Only a direct Feishu reply edge can expose a cached message. It is never
+//! part of normal history, discovery, unread counts, triggers or send targets.
+use super::*;
+
+pub(super) fn parent(m: &V) -> Option<&str> {
+    let id = &m["parentId"];
+    (!yes(&m["deleted"])
+        && !yes(&m["bodyDeleted"])
+        && m["messageId"] != *id
+        && platform_id(id, "om_")
+        && stable_id(id))
+    .then(|| s(id))
+}
+
+impl Store {
+    pub(super) fn known_message(&self, id: &str) -> Result<bool> {
+        Ok(self.db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM messages WHERE account_key=?1 AND message_id=?2)
+                 OR EXISTS(SELECT 1 FROM message_quotes WHERE account_key=?1 AND message_id=?2)",
+            params![self.key, id],
+            |row| row.get(0),
+        )?)
+    }
+
+    pub(super) fn cache_quote(&self, chat: &str, m: &V) -> Result<()> {
+        store::validate_message(m, chat)?;
+        // Never cache attachment handles, document permissions or further
+        // reply edges. Recall responses sometimes still contain the old body.
+        let mut quote = json!({"messageId":m["messageId"],"chatId":chat,"msgType":m["msgType"],
+            "sender":m["sender"],"createTimeMs":m["createTimeMs"]});
+        if yes(&m["deleted"]) {
+            quote["deleted"] = json!(true);
+        } else {
+            for key in [
+                "text",
+                "richText",
+                "mentionRefs",
+                "mentionOpenIds",
+                "mentionsAll",
+            ] {
+                if let Some(value) = m.get(key) {
+                    quote[key] = value.clone();
+                }
+            }
+        }
+        self.db.execute(
+            "INSERT OR IGNORE INTO message_quotes VALUES (?,?,?,?)",
+            params![self.key, chat, s(&m["messageId"]), quote.to_string()],
+        )?;
+        Ok(())
+    }
+
+    fn cached_parent(&self, m: &V) -> Result<Option<V>> {
+        let Some(id) = parent(m) else { return Ok(None) };
+        let chat = s(&m["chatId"]);
+        let raw: Option<String> = self.db.prepare_cached(
+            "SELECT message_json FROM message_quotes WHERE account_key=? AND chat_id=? AND message_id=?",
+        )?.query_row(params![self.key,chat,id], |row| row.get(0)).optional()?;
+        let Some(raw) = raw else { return Ok(None) };
+        let mut q = parse(&raw)?;
+        store::validate_message(&q, chat)?;
+        if q["messageId"] != id || n(&q["createTimeMs"]) > n(&m["createTimeMs"]) {
+            return Ok(None);
+        }
+        q["source"] = json!(self.classify(&q)?);
+        q["eligibleForReply"] = json!(false);
+        q["baseline"] = json!(false);
+        Ok(Some(q))
+    }
+
+    pub(super) fn quote_view(
+        &self,
+        m: &V,
+        group: bool,
+        names: &HashMap<String, String>,
+    ) -> Result<Option<V>> {
+        let Some(id) = parent(m) else { return Ok(None) };
+        let q = match self.stored_message(s(&m["chatId"]), id)? {
+            Some(q) => Some(q),
+            None => self.cached_parent(m)?,
+        };
+        let Some(q) = q.filter(|q| {
+            q["chatId"] == m["chatId"]
+                && q["messageId"] == id
+                && n(&q["createTimeMs"]) <= n(&m["createTimeMs"])
+        }) else {
+            return Ok(Some(
+                json!({"unavailable":true,"canRestore":!self.known_message(id)?}),
+            ));
+        };
+        if yes(&q["deleted"]) || yes(&q["bodyDeleted"]) {
+            return Ok(Some(
+                json!({"msgType":q["msgType"],"deleted":yes(&q["deleted"]),"bodyDeleted":yes(&q["bodyDeleted"])}),
+            ));
+        }
+        let source = self.classify(&q)?;
+        let mut view = json!({"source":source,"msgType":q["msgType"]});
+        if group && source == "peer" {
+            view["senderName"] = json!(
+                names
+                    .get(s(&q["sender"]["id"]))
+                    .map_or("群成员", String::as_str)
+            );
+        }
+        if let Some(text) = q["text"].as_str().or_else(|| q["richText"].as_str()) {
+            view["text"] = json!(display::resolve(text, &q, &self.owner, names));
+        }
+        Ok(Some(view))
+    }
+}
+
+impl Service {
+    // The caller supplies already scoped local messages. Add only missing
+    // direct parents of the requested rows, never a recursive history search.
+    pub(crate) fn include_cached_quotes(
+        &self,
+        chat: &str,
+        messages: &mut Vec<V>,
+        ids: &V,
+    ) -> Result<()> {
+        let store = self.current_store()?;
+        let mut known: HashSet<_> = messages.iter().map(|m| s(&m["messageId"])).collect();
+        let mut parents = Vec::new();
+        for m in messages
+            .iter()
+            .filter(|m| m["chatId"] == chat && items(ids).contains(&m["messageId"]))
+        {
+            if let Some(id) = parent(m)
+                && !known.contains(id)
+                && let Some(q) = store.cached_parent(m)?
+            {
+                known.insert(id);
+                parents.push(q);
+            }
+        }
+        messages.extend(parents);
+        Ok(())
+    }
+}

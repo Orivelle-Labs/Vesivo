@@ -743,6 +743,7 @@ fn frozen_js_service_database_has_same_keys_grants_messages_and_unspent_authorit
         let db = rw(data, &key);
         let seal = catalog::seal(&db, &key).unwrap();
         assert_eq!(seal.counts["inbox_traffic"], 1);
+        assert_eq!(seal.counts["message_quotes"], 0);
         assert_eq!(db.query_row(
             "SELECT messages,mentions FROM inbox_traffic WHERE account_key=? AND chat_id='oc_fixture_group'",
             [&key], |r| Ok((r.get::<_,i64>(0)?,r.get::<_,i64>(1)?))
@@ -751,10 +752,38 @@ fn frozen_js_service_database_has_same_keys_grants_messages_and_unspent_authorit
         // Check the complete pre-upgrade schema and every original byte
         // independently of the new aggregate. Leave the upgrade in place.
         let tx = db.unchecked_transaction().unwrap();
-        tx.execute_batch("DROP TABLE inbox_traffic").unwrap();
+        tx.execute_batch("DROP TABLE inbox_traffic; DROP TABLE message_quotes")
+            .unwrap();
         assert_eq!(catalog::seal(&tx, &key).unwrap(), original);
         tx.rollback().unwrap();
     }
+}
+
+#[test]
+fn same_version_upgrades_the_quote_cache_and_preserves_it_on_restart() {
+    let dir = scratch();
+    let data = &dir.0;
+    let key = legacy(data);
+    complete(data, BRIDGE);
+    rw(data, &key)
+        .execute_batch("DROP TABLE message_quotes")
+        .unwrap();
+    complete(data, BRIDGE);
+    let db = rw(data, &key);
+    let before = catalog::seal(&db, &key).unwrap();
+    assert_eq!(before.counts["message_quotes"], 0);
+    db.execute(
+        "INSERT INTO message_quotes VALUES (?1,'oc_test','om_parent',?2)",
+        params![
+            key,
+            json!({"messageId":"om_parent","chatId":"oc_test","text":"历史问题"}).to_string()
+        ],
+    )
+    .unwrap();
+    let saved = catalog::seal(&db, &key).unwrap();
+    drop(db);
+    complete(data, BRIDGE);
+    assert_eq!(catalog::seal(&rw(data, &key), &key).unwrap(), saved);
 }
 
 #[test]

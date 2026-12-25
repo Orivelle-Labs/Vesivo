@@ -1,0 +1,212 @@
+use super::*;
+
+fn child(id: &str, parent: &str, at: i64) -> V {
+    merged(peer(id, at), &json!({"parentId":parent,"rootId":"om_root"}))
+}
+fn history(v: &mut Service) -> V {
+    call(v, "data.messages", json!({"chatId":CHAT,"limit":1}))
+}
+
+#[test]
+fn local_parent_across_pages_is_rendered_without_a_lookup_or_exposing_private_fields() {
+    let root = Scratch::new();
+    let h = Mock::fixture();
+    let mut v = connected(&root, &h);
+    let g = manual(&mut v);
+    let parent = merged(
+        card("om_parent", -3000),
+        &json!({"richText":"**工单状态** @_user_1",
+        "mentionRefs":[{"key":"@_user_1","name":"小李","openId":"ou_friend"}],
+        "imageKeys":["img_never"],"cloudLinks":["private-link"]}),
+    );
+    h.push(page(json!([
+        child("om_child", "om_parent", -500),
+        peer("om_root", -4000),
+        parent
+    ])));
+    assert_eq!(run(&mut v, &g)["ok"], true);
+    let rows = history(&mut v);
+    assert_eq!(rows["total"], 3);
+    let quote = &rows["messages"][0]["quote"];
+    assert_eq!(quote["text"], "**工单状态** @小李");
+    assert!(s(&quote["senderName"]).starts_with("群成员"));
+    for forbidden in [
+        "ou_",
+        "img_never",
+        "private-link",
+        "om_parent",
+        "mentionRefs",
+    ] {
+        assert!(!quote.to_string().contains(forbidden));
+    }
+    assert!(h.calls("getMessage").is_empty());
+    assert!(
+        v.message_views(CHAT, Some(&json!(["om_child"])), 0, 1)
+            .unwrap()["messages"][0]["quote"]
+            .is_null()
+    );
+    h.advance(1000);
+    h.push(page(json!([merged(parent, &json!({"deleted":true}))])));
+    assert_eq!(run(&mut v, &g)["ok"], true);
+    let after = history(&mut v);
+    assert_eq!(after["messages"][0]["quote"]["deleted"], true);
+    assert!(!after.to_string().contains("工单状态"));
+}
+
+#[test]
+fn direct_fetch_is_deduplicated_charged_and_never_replayed_as_a_new_event() {
+    let root = Scratch::new();
+    let h = Mock::fixture();
+    let mut v = connected(&root, &h);
+    discover(&mut v);
+    let g = call(
+        &mut v,
+        "reading.inbox",
+        json!({"confirm":true,"drafts":false,"modelFingerprint":null}),
+    )["readGrants"][0]["grantId"]
+        .clone();
+    h.advance(31000);
+    let pair = json!([
+        child("om_first", "om_parent", 1900),
+        child("om_second", "om_parent", 2300)
+    ]);
+    h.push(page(pair.clone()));
+    let parent = merged(
+        child("om_parent", "om_ancestor", 1000),
+        &json!({"text":"补取的原问题","cloudLinks":["secret"]}),
+    );
+    h.reads
+        .lock()
+        .unwrap()
+        .push_back(ok(json!({"message":parent})));
+    assert_eq!(run(&mut v, s(&g))["ok"], true);
+    let snap = v.snapshot().unwrap();
+    assert_eq!(
+        snap["readGrants"][0]["usage"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|u| u["chatId"] == CHAT)
+            .unwrap()["requestsUsed"],
+        2
+    );
+    assert_eq!(snap["data"]["messageCount"], 2);
+    assert_eq!(snap["data"]["bodyCount"], 3);
+    assert_eq!(
+        items(&snap["chats"])
+            .iter()
+            .find(|c| c["chatId"] == CHAT)
+            .unwrap()["activity"]["unreadCount"],
+        2
+    );
+    assert_eq!(v.list_messages(CHAT, None).unwrap().len(), 2);
+    assert_eq!(
+        history(&mut v)["messages"][0]["quote"]["text"],
+        "补取的原问题"
+    );
+    h.advance(31000);
+    h.push(page(pair));
+    assert_eq!(run(&mut v, s(&g))["ok"], true);
+    assert_eq!(h.calls("getMessage"), [json!({"messageId":"om_parent"})]);
+    let raw: String = v
+        .current_store()
+        .unwrap()
+        .db
+        .query_row("SELECT message_json FROM message_quotes", [], |r| r.get(0))
+        .unwrap();
+    assert!(!raw.contains("secret") && !raw.contains("om_ancestor"));
+    call(&mut v, "data.deleteBodies", json!({}));
+    assert_eq!(
+        v.current_store()
+            .unwrap()
+            .db
+            .query_row("SELECT count(*) FROM message_quotes", [], |r| r
+                .get::<_, i64>(0))
+            .unwrap(),
+        0
+    );
+    assert!(history(&mut v)["messages"][0]["quote"].is_null());
+}
+
+#[test]
+fn lookup_failures_and_bad_or_out_of_scope_results_do_not_block_the_child_or_leak_bodies() {
+    for bad in [
+        json!({"ok":false,"kind":"permission"}),
+        json!({"ok":false,"kind":"network"}),
+        ok(json!({"message":peer("om_other",-3000)})),
+        ok(json!({"message":merged(peer("om_parent",-3000), &json!({"chatId":"oc_other"}))})),
+        ok(json!({"message":peer("om_parent",-61000)})),
+        ok(json!({"message":peer("om_parent",0)})),
+        merged(
+            ok(json!({"message":peer("om_parent",-3000)})),
+            &json!({"identity":"bot"}),
+        ),
+    ] {
+        let root = Scratch::new();
+        let h = Mock::fixture();
+        let mut v = connected(&root, &h);
+        let g = manual(&mut v);
+        h.push(page(json!([child("om_child", "om_parent", -1000)])));
+        h.reads.lock().unwrap().push_back(bad);
+        assert_eq!(run(&mut v, &g)["ok"], true);
+        assert_eq!(
+            history(&mut v)["messages"][0]["quote"],
+            json!({"unavailable":true,"canRestore":true})
+        );
+        assert_eq!(h.calls("getMessage").len(), 1);
+        assert_eq!(
+            v.current_store()
+                .unwrap()
+                .db
+                .query_row("SELECT count(*) FROM message_quotes", [], |r| r
+                    .get::<_, i64>(0))
+                .unwrap(),
+            0
+        );
+    }
+}
+
+#[test]
+fn exhausted_page_budget_leaves_manual_repair_bound_to_the_original_child_only() {
+    let root = Scratch::new();
+    let h = Mock::fixture();
+    let mut v = connected(&root, &h);
+    discover(&mut v);
+    let params = merged(
+        oracle()["grant"].clone(),
+        &json!({"maxRequestsPerWindow":1}),
+    );
+    let g = call(&mut v, "reading.grant", params)["readGrants"][0]["grantId"].clone();
+    h.push(page(json!([child("om_child", "om_parent", -1000)])));
+    assert_eq!(run(&mut v, s(&g))["ok"], true);
+    assert_eq!(history(&mut v)["messages"][0]["quote"]["canRestore"], true);
+    let before = v.current_store().unwrap().chat(CHAT).unwrap();
+    let target = |id: &str| json!({"grantId":g,"chatId":CHAT,"restoreMessageId":id});
+    h.advance(1000);
+    assert_eq!(
+        request(&mut v, "reading.run", target("om_parent"))["error"]["kind"],
+        "permission"
+    );
+    assert!(h.calls("getMessage").is_empty());
+    h.reads
+        .lock()
+        .unwrap()
+        .push_back(ok(json!({"message":peer("om_parent",-3000)})));
+    call(&mut v, "reading.run", target("om_child"));
+    assert_eq!(history(&mut v)["messages"][0]["quote"]["text"], "隔离测试");
+    assert_eq!(v.current_store().unwrap().chat(CHAT).unwrap(), before);
+    h.advance(1000);
+    assert_eq!(
+        request(&mut v, "reading.run", target("om_child"))["error"]["kind"],
+        "permission"
+    );
+    assert_eq!(h.calls("getMessage"), [json!({"messageId":"om_parent"})]);
+    h.push(page(json!([merged(
+        peer("om_parent", -3000),
+        &json!({"deleted":true})
+    )])));
+    assert_eq!(run(&mut v, s(&g))["ok"], true);
+    let q = &history(&mut v)["messages"][0]["quote"];
+    assert_eq!(q["deleted"], true);
+    assert!(q["text"].is_null());
+}

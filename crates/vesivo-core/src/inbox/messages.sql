@@ -9,6 +9,10 @@ CREATE TABLE IF NOT EXISTS messages (
   baseline INTEGER NOT NULL, eligible_for_reply INTEGER NOT NULL,
   PRIMARY KEY(account_key, message_id));
 CREATE INDEX IF NOT EXISTS messages_chat ON messages(account_key,chat_id);
+-- Direct reply targets fetched outside a list page never generate inbox events.
+CREATE TABLE IF NOT EXISTS message_quotes (
+  account_key TEXT NOT NULL, chat_id TEXT NOT NULL, message_id TEXT NOT NULL,
+  message_json TEXT NOT NULL, PRIMARY KEY(account_key,message_id));
 CREATE TABLE IF NOT EXISTS inbox_traffic (
   account_key TEXT NOT NULL, bucket_ms INTEGER NOT NULL, chat_id TEXT NOT NULL,
   messages INTEGER NOT NULL, mentions INTEGER NOT NULL,

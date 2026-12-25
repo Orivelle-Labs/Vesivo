@@ -385,12 +385,18 @@ async function saveTask() {
                   <button v-if="canSummarize && summaryText(m)" class="vc-bookmark" title="总结这条消息和上下文" aria-label="从此消息总结" @click="summarize(m)"><Icon name="wand"/></button>
                   <button v-if="m.text && !m.bodyDeleted && !m.deleted && chat.selected" class="vc-bookmark" title="加入任务" aria-label="从此消息加入任务" :disabled="client.busy || !client.feishuReady" @click="add(m)"><Icon name="addTask"/></button>
                 </div>
-                <div class="bubble"><MessageText :text="messageBody(m)" :mentioned-me="m.mentionedMe && !m.deleted && !m.bodyDeleted" :mentions-all="m.mentionsAll && !m.deleted && !m.bodyDeleted"/></div>
+                <div class="bubble">
+                  <blockquote v-if="m.quote && !m.deleted && !m.bodyDeleted" class="message-quote" aria-label="引用的消息">
+                    <template v-if="m.quote.unavailable">引用的原消息暂不可用</template>
+                    <template v-else><b v-if="m.quote.source">{{sender(m.quote,chat)}}</b><MessageText :text="messageBody(m.quote)"/></template>
+                  </blockquote>
+                  <MessageText :text="messageBody(m)" :mentioned-me="m.mentionedMe && !m.deleted && !m.bodyDeleted" :mentions-all="m.mentionsAll && !m.deleted && !m.bodyDeleted"/>
+                </div>
                 <small v-if="m.cloudLinks?.length && !m.deleted && !m.bodyDeleted" class="vs-field-help">飞书云文档 · {{m.cloudLinks.length}} 份</small>
-                <button v-if="m.canRestore && restoreOption(m)" class="plain restore-message"
-                  title="仅从飞书补读这条消息，占用一次当前会话的读取额度"
+                <button v-if="restoreOption(m)" class="plain restore-message"
+                  title="仅从飞书补读一条消息，占用一次当前会话的读取额度"
                   :disabled="client.busy || loading || !!restoreOption(m)?.wait"
-                  @pointerdown.stop @click="restore(m)">{{m.msgType==='text'?'从飞书补全提及':'从飞书补读正文'}}{{restoreOption(m)?.wait || ''}}</button>
+                  @pointerdown.stop @click="restore(m)">{{!m.canRestore?'从飞书补读引用':m.msgType==='text'?'从飞书补全提及':'从飞书补读正文'}}{{restoreOption(m)?.wait || ''}}</button>
               </div>
             </article>
           </template>

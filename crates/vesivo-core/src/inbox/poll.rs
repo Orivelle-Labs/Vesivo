@@ -1,6 +1,7 @@
 use super::*;
 use std::time::{Duration, Instant};
 mod images;
+mod quotes_read;
 
 struct Window<'a> {
     grant: V,
@@ -103,8 +104,8 @@ impl Window<'_> {
         self.allowed(service)?;
         Ok(r)
     }
-    // A user-requested repair is one charged read of an already known
-    // message. Never move a checkpoint, insert a message, or replay ingestion.
+    // A user-requested repair starts from an already known message. Only the
+    // stored Feishu edge, never a caller-supplied target, can select a quote.
     fn restore_target(&self, service: &Service, mid: &V) -> Result<V> {
         if !platform_id(mid, "om_") || !stable_id(mid) {
             return Err(safe_error("validation"));
@@ -120,7 +121,8 @@ impl Window<'_> {
         let start = n(&chat["historyStartSec"]).max(n(&self.grant["earliestReadSec"]));
         if old["chatId"] != self.chat
             || old["messageId"] != *mid
-            || !display::missing_details(&old)
+            || !(display::missing_details(&old)
+                || quotes::parent(&old).is_some() && !store.known_message(s(&old["parentId"]))?)
             || time < start.saturating_mul(1000)
             || time > service.now()
             || yes(&self.grant["automatic"]) && time <= n(&self.grant["approvedAtMs"])
@@ -132,6 +134,22 @@ impl Window<'_> {
     fn restore(&mut self, service: &mut Service, mut old: V) -> Result<()> {
         self.allowed(service)?;
         service.assert_current_binding()?;
+        if !display::missing_details(&old) {
+            let start = service
+                .current_store()?
+                .chat(self.chat)?
+                .ok_or_else(|| safe_error("permission"))?;
+            let since = n(&start["historyStartSec"]).max(n(&self.grant["earliestReadSec"]));
+            let Some(q) = self.fetch_quote(service, &old, since)? else {
+                return fail("permission", "飞书未返回当前读取范围内的引用原文。");
+            };
+            service.current_store()?.cache_quote(self.chat, &q)?;
+            service.db.execute(
+                "UPDATE runs SET status='complete',completed_ms=? WHERE run_id=?",
+                params![service.now(), self.id],
+            )?;
+            return Ok(());
+        }
         self.charge(service)?;
         let r = service.feishu("getMessage", &json!({"messageId":old["messageId"]}))?;
         self.allowed(service)?;
@@ -142,6 +160,7 @@ impl Window<'_> {
         store::validate_message(m, self.chat)?;
         if r["identity"] != "user"
             || m["messageId"] != old["messageId"]
+            || m["parentId"] != old["parentId"]
             || m["msgType"] != old["msgType"]
             || m["createTimeMs"] != old["createTimeMs"]
             || m["sender"]["id"] != old["sender"]["id"]
@@ -205,7 +224,7 @@ impl Window<'_> {
             // the (possibly much later) first successful network read.
             store.commit_window(
                 chat,
-                &[],
+                (&[], &[]),
                 history,
                 true,
                 &mut json!({"baseline":true,"requestCount":0,"endTimeSec":history}),
@@ -283,13 +302,14 @@ impl Window<'_> {
                         .cmp(&n(&b["createTimeMs"]))
                         .then_with(|| s(&a["messageId"]).cmp(s(&b["messageId"])))
                 });
+                let quotes = self.fetch_quotes(service, &messages, history)?;
                 summary["requestCount"] = json!(self.requests);
                 summary["pageCount"] = json!(index + 1);
                 summary["retryCount"] = json!(retries);
                 self.allowed(service)?;
                 let fresh = service.current_store()?.commit_window(
                     chat,
-                    &messages,
+                    (&messages, &quotes),
                     end,
                     baseline,
                     &mut summary,

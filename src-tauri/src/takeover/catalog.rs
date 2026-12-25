@@ -187,6 +187,12 @@ const MESSAGES: &[(&str, &str, &str, &[&str])] = &[
         &[],
     ),
     (
+        "message_quotes",
+        "account_key,chat_id,message_id,message_json",
+        "account_key,message_id",
+        &[],
+    ),
+    (
         "operations",
         "account_key,operation_id,approval_id,operation_json,uuid,status,platform_message_id,last_result_json,created_at_ms,updated_at_ms",
         "account_key,operation_id",
@@ -256,7 +262,7 @@ pub(super) fn schema(db: &Connection, id: &str, current: bool) -> NativeResult<(
             // indexes. Their owners create them after this read-only check.
             if id == "native" && name == "model_display_names"
                 || id == "client" && name == "inbox_unread"
-                || files::account_id(id) && name == "inbox_traffic"
+                || files::account_id(id) && matches!(name, "inbox_traffic" | "message_quotes")
             {
                 continue;
             }

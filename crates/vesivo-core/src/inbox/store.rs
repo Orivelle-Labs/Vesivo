@@ -95,6 +95,9 @@ impl Store {
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let backfill = !tx.table_exists(None, "inbox_traffic")?;
         tx.execute_batch(SCHEMA)?;
+        if tx.exists("SELECT 1 FROM message_quotes WHERE account_key<>?", [key])? {
+            return Err(invalid_store());
+        }
         if backfill {
             Self::count_incoming(&tx, key, s(&binding["userOpenId"]), i64::MIN)?;
         } else if tx.exists("SELECT 1 FROM inbox_traffic WHERE account_key<>?", [key])? {
@@ -137,7 +140,7 @@ impl Store {
     pub(super) fn commit_window(
         &self,
         id: &str,
-        messages: &[V],
+        (messages, quotes): (&[V], &[V]),
         end: i64,
         baseline: bool,
         summary: &mut V,
@@ -164,6 +167,9 @@ impl Store {
             let mut lookup =
                 tx.prepare("SELECT chat_id FROM messages WHERE account_key=? AND message_id=?")?;
             let mut save = tx.prepare("INSERT INTO messages VALUES (?,?,?,?,?,?,?)")?;
+            let mut supersede = tx.prepare(
+                "DELETE FROM message_quotes WHERE account_key=? AND chat_id=? AND message_id=?",
+            )?;
             for message in messages {
                 validate_message(message, id)?;
                 let mid = s(&message["messageId"]);
@@ -174,6 +180,15 @@ impl Store {
                 {
                     if known != id {
                         return fail("protocol", "消息已归属其他会话。");
+                    }
+                    // The overlap can carry a recall of a previously
+                    // quoted message. A duplicate must never restore it.
+                    if yes(&message["deleted"]) {
+                        tx.execute("UPDATE messages SET eligible_for_reply=0, message_json=json_set(
+                             json_remove(message_json,'$.text','$.richText','$.imageKeys','$.cloudLinks','$.mentionRefs'),
+                             '$.deleted',json('true'))
+                             WHERE account_key=? AND chat_id=? AND message_id=? AND json_extract(message_json,'$.createTimeMs')=?",
+                            params![self.key,id,mid,at])?;
                     }
                     duplicate_count += 1;
                     continue;
@@ -192,11 +207,15 @@ impl Store {
                     !baseline && message["msgType"] != "system" && !yes(&message["deleted"])
                 ])?;
                 first_row.get_or_insert(tx.last_insert_rowid());
+                supersede.execute(params![self.key, id, mid])?;
                 inserted.insert(mid.to_owned());
                 if !baseline {
                     latencies.push((now - n(&message["createTimeMs"])).max(0));
                 }
             }
+        }
+        for quote in quotes {
+            self.cache_quote(id, quote)?;
         }
         if !baseline && let Some(first) = first_row {
             Self::count_incoming(&tx, &self.key, &self.owner, first)?;
@@ -262,6 +281,7 @@ impl Store {
         if !yes(&fresh["deleted"])
             && [
                 "text",
+                "parentId",
                 "richText",
                 "imageKeys",
                 "cloudLinks",

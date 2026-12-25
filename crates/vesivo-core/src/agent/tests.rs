@@ -61,6 +61,7 @@ struct Mock {
     events: Mutex<Vec<V>>,
     inbox_updates: Mutex<Vec<Vec<(V, V)>>>,
     incoming: Mutex<Vec<V>>,
+    direct_reads: Mutex<HashMap<String, V>>,
     read_status: Mutex<V>,
     sent: Mutex<Vec<V>>,
     cloud_calls: Mutex<Vec<V>>,
@@ -240,6 +241,9 @@ impl Host for Mock {
                 json!({"items":self.incoming.lock().unwrap().iter().filter(|m|m["chatId"]==p["chatId"]).cloned().collect::<Vec<_>>(),"hasMore":false,"nextPageToken":null}),
             ),
             "getMessage" => {
+                if let Some(result) = self.direct_reads.lock().unwrap().get(s(&p["messageId"])) {
+                    return Ok(result.clone());
+                }
                 if self.interrupt_parent.swap(false, SeqCst) {
                     self.cancelled.store(true, SeqCst);
                     return Err(safe_error("process"));

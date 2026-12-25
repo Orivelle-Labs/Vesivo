@@ -24,12 +24,19 @@ fn retention_is_scoped_even_when_two_accounts_receive_the_same_id() {
         let store = &v.inbox.stores[key];
         store.select_chat(CHAT, "group", BASE / 1000 - 1).unwrap();
         store
-            .commit_window(CHAT, &[], BASE / 1000 - 1, true, &mut json!({}), BASE)
+            .commit_window(
+                CHAT,
+                (&[], &[]),
+                BASE / 1000 - 1,
+                true,
+                &mut json!({}),
+                BASE,
+            )
             .unwrap();
         store
             .commit_window(
                 CHAT,
-                &[peer("om_shared", -1)],
+                (&[peer("om_shared", -1)], &[]),
                 BASE / 1000,
                 false,
                 &mut json!({}),
