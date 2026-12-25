@@ -35,21 +35,27 @@ async function updateGrant(extend: boolean) {
 const toolsConsent = ref(false);
 const archiveConsent = ref(false);
 const toolCapabilities = ref<MethodMap['connection.authorizeTools']['capabilities']>([]);
-const toolChoices: { key:typeof toolCapabilities.value[number]; label:string; effect:string }[] = [
-  { key: 'documents', label: '读取文档内容', effect: '读取选定或来信中的飞书文档。' },
-  { key: 'wiki_nodes', label: '解析知识库节点', effect: '核对链接对应的文件，读取正文需另行授权。' },
-  { key: 'document_media', label: '读取文档图片', effect: '下载来信文档内的插图。' },
-  { key: 'legacy_docs', label: '读取旧版文档', effect: '提取旧版飞书文档正文。' },
-  { key: 'spreadsheets', label: '读取电子表格', effect: '读取工作表或指定区域。' },
-  { key: 'bases', label: '读取多维表格', effect: '读取数据表中的字段和记录。' },
-  { key: 'cloud_files', label: '读取云盘文件', effect: '临时下载并解析来信中的文件。' },
-  { key: 'presentations', label: '读取演示文稿', effect: '逐页读取幻灯片文字。' },
-  { key: 'presentation_images', label: '查看幻灯片截图', effect: '识别幻灯片上的图片和图表。' },
+const toolChoices: { key:typeof toolCapabilities.value[number]; label:string; effect:string; document?: boolean }[] = [
+  { key: 'documents', document: true, label: '读取文档内容', effect: '读取选定或来信中的飞书文档。' },
+  { key: 'wiki_nodes', document: true, label: '解析知识库节点', effect: '核对链接对应的文件，读取正文需另行授权。' },
+  { key: 'document_media', document: true, label: '读取文档图片', effect: '下载来信文档内的插图。' },
+  { key: 'legacy_docs', document: true, label: '读取旧版文档', effect: '提取旧版飞书文档正文。' },
+  { key: 'spreadsheets', document: true, label: '读取电子表格', effect: '读取工作表或指定区域。' },
+  { key: 'bases', document: true, label: '读取多维表格', effect: '读取数据表中的字段和记录。' },
+  { key: 'cloud_files', document: true, label: '读取云盘文件', effect: '临时下载并解析来信中的文件。' },
+  { key: 'presentations', document: true, label: '读取演示文稿', effect: '逐页读取幻灯片文字。' },
+  { key: 'presentation_images', document: true, label: '查看幻灯片截图', effect: '识别幻灯片上的图片和图表。' },
   { key: 'reply', label: '以本人身份发送与回复', effect: '仅在原会话发送，对方可能收到通知。' },
   { key: 'calendar_read', label: '读取日历空闲', effect: '仅查看指定日历的空闲时段。' },
   { key: 'calendar_create', label: '创建日程', effect: '写入你指定的日历。' },
   { key: 'calendar_invite', label: '邀请参会人并通知', effect: '指定的参会人可能收到通知。' },
 ];
+const documentChoices = toolChoices.filter(item => item.document).map(item => item.key);
+const allDocuments = computed(() => documentChoices.every(key => toolCapabilities.value.includes(key)));
+function toggleDocuments() {
+  const rest = toolCapabilities.value.filter(key => !documentChoices.includes(key));
+  toolCapabilities.value = allDocuments.value ? rest : [...documentChoices, ...rest];
+}
 const connection = computed(() => client.snapshot?.connection);
 const connectionContext = computed(() => JSON.stringify([connection.value?.attemptId, connection.value?.sessionId,
   connection.value?.profile, connection.value?.independentStorageAccepted]));
@@ -133,7 +139,10 @@ const note = computed(()=>{
 const primary = computed(()=>dpopFailure.value?'重新授权飞书':mismatch.value?'重新核对':recovery.value?'恢复本次连接':dpopRecheck.value?'重新核对连接':canRestoreLogin.value?'重新连接':'前往飞书授权');
 const startMode = computed(() => dpopFailure.value ? 'reauthorize' : stage.value==='restore' ? 'restore' : 'create');
 const readLabel=computed(()=>!client.globalRead?'未开启':!client.globalRead.automatic?'按需读取':client.globalRead.expiresAtMs?'限时收信':'持续收信');
-watch([()=>client.connectionOpen,connectionContext],()=>{panel.value='main';});
+watch([() => client.connectionOpen, connectionContext], ([open]) => {
+  panel.value = open && client.showDocumentPermissions && identityDone.value ? 'tools' : 'main';
+  if (client.showDocumentPermissions) client.showDocumentPermissions = false;
+});
 function back(){panel.value='main';revokeRead.value=false;toolsConsent.value=false;toolCapabilities.value=[];}
 function read(){client.connectionOpen=false;client.conversationPanel={kind:'inbox'};}
 async function close(open: boolean) {
@@ -284,10 +293,15 @@ function formatCredentialTime(value: string | null | undefined) {
       </template>
       <template v-else-if="panel==='tools'">
         <div class="pad rights">
-          <label v-for="choice in toolChoices" :key="choice.key" class="vs-consent">
+          <div class="permission-group"><strong>云文档</strong>
+            <button class="text" type="button" :disabled="client.busy" @click="toggleDocuments">{{ allDocuments ? '取消全选' : '全选文档权限' }}</button>
+          </div>
+          <div class="permission-list">
+          <label v-for="choice in toolChoices" :key="choice.key" class="vs-consent" :class="{ 'other-permissions': choice.key === 'reply' }">
             <input v-model="toolCapabilities" type="checkbox" :value="choice.key" :disabled="client.busy"/>
             <span>{{choice.label}}<small v-if="toolCapabilities.includes(choice.key)">{{choice.effect}}</small></span>
           </label>
+          </div>
           <p>只申请勾选的权限，不会开启自主代理。</p>
           <label v-if="toolCapabilities.length" class="vs-consent"><input v-model="toolsConsent" type="checkbox" :disabled="client.busy"/>我同意为当前账号申请所选权限</label>
         </div>

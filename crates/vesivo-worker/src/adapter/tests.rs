@@ -306,8 +306,10 @@ fn messages_preserve_milliseconds_parent_and_real_mentions_only() {
     );
     assert_eq!(
         query(&plan),
-        json!({"container_id_type":"chat","container_id":"oc_fixture","start_time":"1700000000","end_time":"1700000010","sort_type":"ByCreateTimeAsc","page_size":1})
+        json!({"container_id_type":"chat","container_id":"oc_fixture","start_time":"1700000000","end_time":"1700000010","sort_type":"ByCreateTimeAsc","card_msg_content_type":"user_card_content","page_size":1})
     );
+    let reread = cli("getMessage", &json!({"messageId":"om_doc"}));
+    assert_eq!(query(&reread)["card_msg_content_type"], "user_card_content");
     let page = |v: &V| {
         envelope(
             "listMessages",

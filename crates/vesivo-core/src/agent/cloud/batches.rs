@@ -10,6 +10,9 @@ pub(super) struct Batches {
     notes: String,
     index: usize,
     total: usize,
+    sources: Vec<V>,
+    documents: usize,
+    incomplete: usize,
 }
 struct Part {
     info: V,
@@ -50,15 +53,29 @@ fn segments(mut text: &str) -> Vec<&str> {
 }
 impl Batches {
     pub(super) fn begin(&mut self, rows: &mut Vec<V>) {
+        self.documents = rows.len();
+        for (index, row) in rows.iter_mut().enumerate() {
+            row["documentNumber"] = json!(index + 1);
+        }
         if rows.iter().all(|r| items(&r["pictures"]).is_empty())
             && rows.iter().map(|r| r.to_string().len()).sum::<usize>() <= 8500
         {
             return;
         }
+        let mut remaining = 3200usize;
         for mut row in rows.drain(..) {
             let obj = row.as_object_mut().expect("internal cloud material");
             let text = obj.remove("text").unwrap_or_default();
             let pictures = obj.remove("pictures").unwrap_or_default();
+            let incomplete = !row["unavailable"].is_null() || !row["note"].is_null();
+            self.incomplete += usize::from(incomplete);
+            // The model's notes can lose a source or omit an error. Keep a
+            // separate, bounded manifest for the final comparison.
+            let cost = json!(row.to_string()).to_string().len();
+            if cost <= remaining {
+                self.sources.push(row.clone());
+                remaining -= cost;
+            }
             let mut blocks = segments(s(&text));
             if blocks.is_empty() {
                 blocks.push("")
@@ -144,7 +161,8 @@ impl Batches {
         if self.total == 0 {
             json!(rows)
         } else {
-            json!([{"partsRead":self.index,"findings":self.notes}])
+            json!([{"partsRead":self.index,"findings":self.notes,"documentCount":self.documents,
+                "incompleteCount":self.incomplete,"sources":self.sources}])
         }
     }
 }

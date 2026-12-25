@@ -231,14 +231,14 @@ pub(super) fn plan(name: &str, p: &V) -> Option<Plan> {
             if !id(&p["chatId"], "oc_") || b <= a {
                 return None;
             }
-            let mut query = json!({"container_id_type":"chat","container_id":p["chatId"],"start_time":a.to_string(),"end_time":b.to_string(),"sort_type":"ByCreateTimeAsc"});
+            let mut query = json!({"container_id_type":"chat","container_id":p["chatId"],"start_time":a.to_string(),"end_time":b.to_string(),"sort_type":"ByCreateTimeAsc","card_msg_content_type":"user_card_content"});
             page(&mut query, p, 50)?;
             Plan::api("GET", "/open-apis/im/v1/messages", query, none, false)
         }
         "getMessage" if id(&p["messageId"], "om_") => Plan::api(
             "GET",
             &format!("/open-apis/im/v1/messages/{}", s(&p["messageId"])),
-            user,
+            json!({"user_id_type":"open_id","card_msg_content_type":"user_card_content"}),
             none,
             false,
         ),
@@ -292,7 +292,9 @@ pub(super) fn plan(name: &str, p: &V) -> Option<Plan> {
             false,
         ),
         "cloudLegacy" | "cloudSheets" | "cloudValues" | "cloudTables" | "cloudFields"
-        | "cloudRecords" | "cloudSlides" | "cloudSlidePicture" => cloud::plan(name, p)?,
+        | "cloudRecords" | "cloudView" | "cloudSlides" | "cloudSlidePicture" => {
+            cloud::plan(name, p)?
+        }
         "cloudBlocks" if token(s(&p["documentId"]), 8, 128) => {
             let mut q = json!({"document_revision_id":p["revision"].as_i64().filter(|n|*n>=0).unwrap_or(-1)});
             page(&mut q, p, 500)?;

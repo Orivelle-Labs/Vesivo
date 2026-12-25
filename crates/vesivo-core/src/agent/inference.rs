@@ -300,6 +300,13 @@ impl Service {
             )?;
             tools.clear();
         }
+        if !t["cloudGeneration"].is_null() && t["focusAnalysis"].is_null() {
+            tools.retain(|tool| {
+                tool["name"] == "messages_reply"
+                    || contains(&p["actions"], "search_documents")
+                        && matches!(s(&tool["name"]), "documents_read" | "documents_search")
+            });
+        }
         if yes(&p["takenOver"]) {
             tools.retain(|tool| tool["name"] != "messages_reply");
         }

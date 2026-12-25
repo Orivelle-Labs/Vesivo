@@ -18,6 +18,7 @@ pub(super) struct ImageJob {
     limit: usize,
     rejected_jpeg: Option<usize>,
     notes: Vec<V>,
+    pub(super) uses_cloud: bool,
     cloud: cloud::CloudJob,
 }
 
@@ -229,6 +230,7 @@ impl Service {
                 limit: vision::IMAGE_BUDGET,
                 rejected_jpeg: None,
                 notes: vec![],
+                uses_cloud: t["cloudGeneration"].is_string(),
                 cloud: Default::default(),
             })
     }

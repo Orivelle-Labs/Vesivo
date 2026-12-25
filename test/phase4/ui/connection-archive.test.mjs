@@ -141,3 +141,25 @@ test('busy native-unavailable and backend refusal paths never imply archival suc
   assert.match(archiveButton(await declined.html()), /\bdisabled\b/, 'backend refusal requires fresh confirmation');
   assert.deepEqual(declined.calls, [{ method: 'connection.archivePreparation', params: { attemptId, confirm: true } }]);
 });
+
+test('cloud document permissions open with no authorization and never select replies or calendar', async t => {
+  const f = fixture(t, { connection: { identityState:'verified', configState:'ready', oauthState:'complete' } });
+  f.client.connectionOpen = false;
+  await Vue.nextTick();
+  f.client.showDocumentPermissions = true;
+  f.client.connectionOpen = true;
+  await Vue.nextTick();
+  assert.equal(f.ui.panel.value, 'tools');
+  assert.deepEqual(f.ui.toolCapabilities.value, []);
+  assert.match(await f.html(), /全选文档权限.*旧版文档.*多维表格.*云盘文件.*演示文稿/s);
+  f.ui.toggleDocuments();
+  assert.deepEqual([...f.ui.toolCapabilities.value].sort(), [
+    'documents', 'document_media', 'legacy_docs', 'spreadsheets', 'bases', 'wiki_nodes',
+    'cloud_files', 'presentations', 'presentation_images',
+  ].sort());
+  await f.ui.authorizeTools();
+  assert.deepEqual(f.calls, []);
+  f.ui.toolCapabilities.value.push('calendar_read');
+  f.ui.toggleDocuments();
+  assert.deepEqual(f.ui.toolCapabilities.value, ['calendar_read']);
+});

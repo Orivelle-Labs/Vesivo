@@ -183,7 +183,7 @@ impl Host for Mock {
             }
             "groupMuteStatus" => ok(json!({})),
             "cloudLegacy" | "cloudSheets" | "cloudValues" | "cloudTables" | "cloudFields"
-            | "cloudRecords" | "cloudSlides" | "cloudSlidePicture" | "cloudFile"
+            | "cloudRecords" | "cloudView" | "cloudSlides" | "cloudSlidePicture" | "cloudFile"
             | "documentMeta" | "documentBody" | "cloudWiki" | "cloudBlocks" | "cloudMedia" => {
                 self.cloud_calls.lock().unwrap().push(params.clone());
                 let name = s(&params["name"]);

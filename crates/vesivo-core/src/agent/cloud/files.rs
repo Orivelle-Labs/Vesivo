@@ -5,7 +5,13 @@ impl Reader<'_> {
         let data = self.fetch(
             "cloudFile",
             json!({"token":id}),
-            &["drive:file:download", "drive:drive:readonly", "drive:drive"],
+            &[
+                "drive:file:download",
+                "drive:file:readonly",
+                "drive:file",
+                "drive:drive:readonly",
+                "drive:drive",
+            ],
         )?;
         let digest = s(&data["digest"]);
         if digest.len() != 64 || !digest.bytes().all(|v| v.is_ascii_hexdigit()) {

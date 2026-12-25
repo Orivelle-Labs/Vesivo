@@ -10,6 +10,8 @@ const client = useClientStore();
 const mode = client.conversationPanel?.kind;
 const settings = reactive<ReplySettings>({ ...client.replies });
 const askOnBroadcast = computed(() => settings.scope!=='direct' && settings.delivery==='auto' && client.snapshot?.agent.broadcastNeedsDecision);
+const needsPermissions = computed(() => settings.cloudDocuments && !client.snapshot?.agent.replySettings.cloudDocuments
+  && !client.snapshot?.connection.scopeGranted?.some(scope => ['docx:document:readonly', 'docx:document'].includes(scope)));
 const grant = client.globalRead;
 const model = client.snapshot?.model;
 const bind = mode === 'drafts';
@@ -30,12 +32,17 @@ watch([() => client.globalRead?.grantId, () => client.snapshot?.model?.fingerpri
 });
 async function save() {
   if (client.busy || !client.feishuReady) return;
+  const configure = needsPermissions.value;
   const changed = !!settings.cloudDocuments !== !!client.snapshot?.agent.replySettings.cloudDocuments;
   const result = await client.call('agent.replies', {
     scope: settings.scope, delivery: settings.delivery,
     ...(changed ? { cloudDocuments: !!settings.cloudDocuments } : {}),
   });
-  if (result) { close(); client.notify('自主代理设置已保存。'); }
+  if (result) {
+    close();
+    client.notify('自主代理设置已保存。');
+    if (configure) client.openDocumentPermissions();
+  }
 }
 async function start() {
   if (legacy || client.busy || !client.feishuReady || (bind && (!model || !client.canRunAgent))) return;
@@ -60,16 +67,20 @@ async function start() {
       <p v-if="askOnBroadcast" class="vs-field-help">群里直接 @你时自动回复。@所有人的消息会留在「待处理」，由你决定是否交给青雀。</p>
       <p v-else-if="settings.scope!=='direct'" class="vs-field-help">群内 @我 包括 @所有人。仅提到昵称不会触发回复。</p>
       <p v-if="settings.delivery==='auto' && !askOnBroadcast" class="vs-field-help">自动回复范围内的新消息，包括图片。已有草稿仍需确认。</p>
-      <label class="vs-consent">
-        <input v-model="settings.cloudDocuments" type="checkbox" :disabled="client.busy || (!model?.fingerprint && !settings.cloudDocuments)">
-        <span>自动阅读云文档<small class="vs-field-help" style="display:block">读取你有权访问的来信文档，交给当前模型分析。</small></span>
+      <label class="vo-cloud-option">
+        <input v-model="settings.cloudDocuments" type="checkbox" aria-describedby="cloud-help"
+          :disabled="client.busy || (!model?.fingerprint && !settings.cloudDocuments)">
+        <span>自动阅读云文档</span>
       </label>
-      <p v-if="settings.cloudDocuments" class="vs-field-help">涉及文档的回复须确认后发送。<button type="button" class="vs-button vs-button-small" @click="close(); client.connectionOpen=true">飞书账号</button></p>
+      <p id="cloud-help" class="vs-field-help">
+        <template v-if="!model?.fingerprint">请先连接模型。</template>
+        <template v-else>当前模型分析你可访问的来信文档。<template v-if="settings.cloudDocuments && settings.delivery==='auto'">回复需确认。</template></template>
+      </p>
       <p v-if="client.snapshot?.agent.taskExtraction?.warning" class="vs-inline-notice" role="status">{{ client.snapshot.agent.taskExtraction.warning }}</p>
       <p v-if="client.error" class="vs-inline-notice" role="alert">{{ client.error }}</p>
       <div class="vs-form-actions">
         <button class="vs-button" type="button" @click="close">取消</button>
-        <button class="vs-button vs-primary" type="submit" :disabled="client.busy || !client.feishuReady">{{settings.delivery==='auto' && client.replies.delivery!=='auto' ? '保存并启用自动发送' : '保存'}}</button>
+        <button class="vs-button vs-primary" type="submit" :disabled="client.busy || !client.feishuReady">{{settings.delivery==='auto' && client.replies.delivery!=='auto' ? '保存并启用自动发送' : needsPermissions ? '保存并选择权限' : '保存'}}</button>
       </div>
     </form>
   </Modal>

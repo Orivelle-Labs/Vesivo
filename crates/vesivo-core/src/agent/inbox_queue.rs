@@ -762,12 +762,12 @@ impl Service {
     pub(super) fn hold_changed_reply(&self, t: &mut V) -> Result<()> {
         self.invalidate(s(&t["accountKey"]), s(&t["chatId"]), Some(s(&t["taskId"])))?;
         let focus = !t["focusDraft"].is_null();
-        hold_for_owner(
-            t,
-            if focus { "focus" } else { "scope" },
-            "原来信已修改或撤回，未发送。请查看最新消息。",
-            self.now(),
-        );
+        let reason = if t["cloudGeneration"].is_string() {
+            "来信、云文档或访问权限已变化，未发送。请重新起草。"
+        } else {
+            "原来信已修改或撤回，未发送。请查看最新消息。"
+        };
+        hold_for_owner(t, if focus { "focus" } else { "scope" }, reason, self.now());
         remove(
             t,
             &[

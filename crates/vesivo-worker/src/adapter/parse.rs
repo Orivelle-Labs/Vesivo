@@ -562,7 +562,9 @@ fn normalize(name: &str, p: &V, d: &V) -> Option<V> {
             json!({"documentId":node["obj_token"],"sourceUrl":p["sourceUrl"],"sourceType":"wiki","nodeToken":p["nodeToken"],"title":node["title"]})
         }
         "cloudLegacy" | "cloudSheets" | "cloudValues" | "cloudTables" | "cloudFields"
-        | "cloudRecords" | "cloudSlides" | "cloudSlidePicture" => cloud::normalize(name, p, d)?,
+        | "cloudRecords" | "cloudView" | "cloudSlides" | "cloudSlidePicture" => {
+            cloud::normalize(name, p, d)?
+        }
         "cloudBlocks" => {
             let more = d["has_more"].as_bool()?;
             if d["items"].as_array()?.len() > 200 || more && s(&d["page_token"]).is_empty() {
@@ -571,6 +573,9 @@ fn normalize(name: &str, p: &V, d: &V) -> Option<V> {
             json!({"has_more":more,"page_token":d["page_token"],"items":d["items"]})
         }
         "cloudMedia" | "cloudFile" => {
+            if !d["file_token"].is_null() && d["file_token"] != p["token"] {
+                return None;
+            }
             json!({"size":d["size_bytes"].as_u64().or(d["size"].as_u64())})
         }
         "documentMeta" => {

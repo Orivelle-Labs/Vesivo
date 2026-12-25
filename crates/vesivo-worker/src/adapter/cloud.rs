@@ -74,6 +74,18 @@ pub(super) fn plan(name: &str, p: &V) -> Option<Plan> {
             query = json!({"valueRenderOption":"FormattedValue","dateTimeRenderOption":"FormattedString"});
             format!("/open-apis/sheets/v2/spreadsheets/{doc}/values/{sheet}!{range}")
         }
+        "cloudView" => {
+            let tid = s(&p["tableId"]);
+            let view = s(&p["viewId"]);
+            if !tid.starts_with("tbl")
+                || !token(tid, 4, 128)
+                || !view.starts_with("vew")
+                || !token(view, 4, 128)
+            {
+                return None;
+            }
+            format!("/open-apis/bitable/v1/apps/{doc}/tables/{tid}/views/{view}")
+        }
         "cloudTables" | "cloudFields" | "cloudRecords" => {
             query = json!({});
             build::page(&mut query, p, 100)?;
@@ -122,6 +134,17 @@ pub(super) fn normalize(name: &str, p: &V, d: &V) -> Option<V> {
                 return None;
             }
             Some(json!({"values":r["values"].as_array()?,"revision":d["revision"]}))
+        }
+        "cloudView" => {
+            let view = &d["view"];
+            if view["view_id"] != p["viewId"] {
+                return None;
+            }
+            let hidden = &view["property"]["hidden_fields"];
+            if !hidden.is_null() && !hidden.as_array()?.iter().all(V::is_string) {
+                return None;
+            }
+            Some(json!({"hidden":hidden}))
         }
         "cloudTables" | "cloudFields" | "cloudRecords" => {
             let more = d["has_more"].as_bool()?;

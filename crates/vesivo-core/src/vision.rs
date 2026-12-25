@@ -89,9 +89,7 @@ pub(crate) fn broadcast_post(m: &V) -> bool {
 pub(crate) fn content(m: &V) -> &str {
     if m["msgType"] == "image" {
         "[图片]"
-    } else if crate::cloud::attached(m) && m["msgType"] == "interactive" {
-        "[云文档]"
-    } else if m["msgType"] == "post" && crate::cloud::attached(m) {
+    } else if crate::cloud::attached(m) && matches!(s(&m["msgType"]), "interactive" | "post") {
         m["richText"]
             .as_str()
             .filter(|x| !x.is_empty())

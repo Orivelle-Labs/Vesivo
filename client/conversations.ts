@@ -75,7 +75,14 @@ export function handledConversations(tasks: ConversationTask[]) {
   return rows.sort((a,b) => b.time - a.time);
 }
 
-export function imageProgress(t?: ConversationTask) {
+function attachmentProgress(t?: ConversationTask) {
+  if (t?.cloudDocuments && !t.pendingCalls?.length && !t.hasPendingCalls) {
+    if (t.status === 'queued') return t.reason || '等待读取云文档';
+    if (t.status === 'running') {
+      const count = t.cloudDocuments.filter(source => !source.sameAs).length;
+      return count ? '已核对 ' + count + ' 份云文档，正在分析。' : '正在读取云文档';
+    }
+  }
   if (!t?.imageSources?.length) return '';
   if (t.status === 'queued') return t.reason || '';
   return t.status === 'running' ? `正在处理 ${t.imageSources.length} 张图片` : '';
@@ -138,9 +145,9 @@ function reviewFor(t: ConversationTask, policy?: AgentPolicy, takenOver = false)
   if (t.status === 'unknown') return {kind:'unknown',label:'待核对',prompt:'上次操作的结果还不确定。'};
   const progress = progressLabel(t);
   if (progress) {
-    const images = imageProgress(t);
+    const details = attachmentProgress(t);
     return {kind:'progress',label:progress,prompt:progress === '处理中'
-      ? images || '正在处理，来信会保留到处理完成。' : progress + '，尚未发送。' + images};
+      ? details || '正在处理，来信会保留到处理完成。' : progress + '，尚未发送。' + details};
   }
   // Two old clients used the same marker for a new private follow-up
   // and a prior turn that the owner's unquoted message might have answered.
@@ -300,7 +307,7 @@ export function conversationQueue(tasks: ConversationTask[], approvals: AgentApp
   const unread = new Map(chats.map(c=>[c.chatId,unreadCount(c)]));
   const conversations = [...byChat].map(([chatId,issues])=>({
     ...issues[0], key:'chat/'+chatId, unread:unread.get(chatId), issues,
-    summary:issues[0].approval || imageProgress(issues[0].task) ? issues[0].summary : issues[0].task?.incoming || issues[0].summary,
+    summary:issues[0].approval || attachmentProgress(issues[0].task) ? issues[0].summary : issues[0].task?.incoming || issues[0].summary,
   }));
   return { replies, decisions, all, conversations, done: handledConversations(finished), count: byChat.size };
 }

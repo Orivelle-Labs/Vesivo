@@ -233,9 +233,18 @@ impl Reader<'_> {
             push(&mut doc.version, json!([tid, rev]))?;
             append(&mut doc, &format!("# 数据表 {title}"))?;
             let params = json!({"documentId":id,"tableId":tid,"viewId":view});
+            let hidden = if view.is_some() {
+                self.fetch("cloudView", params.clone(), BASE)?["hidden"].clone()
+            } else {
+                V::Null
+            };
             let mut fields = Vec::new();
             self.base_pages("cloudFields", params.clone(), |field| {
-                if !yes(&field["is_hidden"])
+                if !items(&hidden).is_empty() && !field["field_id"].is_string() {
+                    return Err(safe_error("protocol"));
+                }
+                if !has(&hidden, &field["field_id"])
+                    && !yes(&field["is_hidden"])
                     && !yes(&field["hidden"])
                     && !s(&field["field_name"]).is_empty()
                 {

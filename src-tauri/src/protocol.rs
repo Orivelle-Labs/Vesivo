@@ -1708,6 +1708,50 @@ mod tests {
         }
     }
     #[test]
+    fn cloud_setting_and_optional_permissions_are_strictly_typed() {
+        let valid = |m: &str, p: Value| validate_request(&request(m, p)).is_ok();
+        for value in [
+            json!(true),
+            json!(false),
+            json!(null),
+            json!(["token"]),
+            json!("on"),
+            json!(1),
+        ] {
+            assert_eq!(
+                valid(
+                    "agent.replies",
+                    json!({"scope":"direct","delivery":"review","cloudDocuments":value})
+                ),
+                value.is_boolean()
+            );
+        }
+        let mut capabilities = json!([
+            "documents",
+            "document_media",
+            "legacy_docs",
+            "spreadsheets",
+            "bases",
+            "wiki_nodes",
+            "cloud_files",
+            "presentations",
+            "presentation_images",
+            "reply",
+            "calendar_read",
+            "calendar_create",
+            "calendar_invite"
+        ]);
+        assert!(valid(
+            "connection.authorizeTools",
+            json!({"capabilities":capabilities,"confirm":true})
+        ));
+        capabilities[0] = json!("drive:drive");
+        assert!(!valid(
+            "connection.authorizeTools",
+            json!({"capabilities":capabilities,"confirm":true})
+        ));
+    }
+    #[test]
     fn reply_settings_do_not_grant_more_actions_or_start_processing() {
         let valid = |m: &str, p: Value| validate_request(&request(m, p)).is_ok();
         for scope in ["both", "direct", "mentioned"] {

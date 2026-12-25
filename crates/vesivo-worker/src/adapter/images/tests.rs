@@ -141,3 +141,35 @@ fn vision_cli_receipt_normalizes_pixels_checks_size_and_drops_each_file() {
     assert_eq!(download(&root.0, &cli, &args, &|| true)["ok"], false);
     assert_eq!(fs::read_dir(&base).unwrap().count(), 0);
 }
+
+#[test]
+fn cloud_download_reads_only_scratch_file_and_never_uses_receipt_as_a_path() {
+    use std::os::unix::fs::PermissionsExt;
+    let root = Scratch::create(&std::env::temp_dir()).unwrap();
+    let base = root.0.join("external/v1/feishu/cwd");
+    fs::create_dir_all(&base).unwrap();
+    let cli = root.0.join("fixture-cli");
+    fs::write(&cli,r#"#!/bin/sh
+set -eu
+[ "$*" = 'drive +download --as user --file-token FileFixture42 --output original.bin --format json' ]
+printf 'cloud-data' > original.bin
+printf '%s' '{"ok":true,"identity":"user","data":{"file_token":"FileFixture42","size":10,"output":"../../secret"}}'
+"#).unwrap();
+    fs::set_permissions(&cli, fs::Permissions::from_mode(0o700)).unwrap();
+    let args = json!({"token":"FileFixture42"});
+    let response = download_cloud(&root.0, &cli, "cloudFile", &args, &|| false);
+    assert_eq!(response["data"]["text"], "cloud-data", "{response}");
+    assert_eq!(s(&response["data"]["digest"]).len(), 64);
+    assert!(!response.to_string().contains("secret"));
+    assert_eq!(fs::read_dir(&base).unwrap().count(), 0);
+    assert_eq!(
+        download_cloud(
+            &root.0,
+            &cli,
+            "cloudFile",
+            &json!({"token":"FileFixture42","file":"unexpected"}),
+            &|| false
+        )["kind"],
+        "validation"
+    );
+}

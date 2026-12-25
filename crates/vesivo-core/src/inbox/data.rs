@@ -161,6 +161,7 @@ impl Store {
                     let mut value = parse(&raw)?;
                     let map = value.as_object_mut().ok_or_else(|| safe_error("storage"))?;
                     map.remove("richText");
+                    map.remove("cloudLinks");
                     map.remove("imageKeys");
                     map.remove("mentionRefs");
                     super::retention::strip_body(&mut value)?;

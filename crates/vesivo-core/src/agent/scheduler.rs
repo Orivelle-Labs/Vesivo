@@ -618,6 +618,9 @@ impl Service {
                 self.save_task(&t)
             })?;
         }
+        if t["cloudGeneration"].is_string() && items(&t["cloudDocuments"]).is_empty() {
+            self.progress()?;
+        }
         // Partial images and observations live only in this task's memory.
         let mut images = self.image_job(&t, &p);
         let mut tool_count = 0;

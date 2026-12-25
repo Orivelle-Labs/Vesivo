@@ -306,7 +306,7 @@ impl Service {
             "groupMuteStatus" if p["chatIds"] == json!([]) => Ok(success(json!({}))),
             "listChats" | "listMessages" | "groupMuteStatus" | "messageReadStatus"
             | "cloudLegacy" | "cloudSheets" | "cloudValues" | "cloudTables" | "cloudFields"
-            | "cloudRecords" | "cloudSlides" | "cloudSlidePicture" | "cloudFile"
+            | "cloudRecords" | "cloudView" | "cloudSlides" | "cloudSlidePicture" | "cloudFile"
             | "cloudBlocks" | "cloudMedia" | "cloudWiki" | "documentMeta" | "documentBody"
             | "getMessage" | "messageImage" | "sendText" | "replyText" | "authStatus" => {
                 self.cli(name, p)
