@@ -12,6 +12,106 @@ fn broadcast(id: &str) -> V {
 }
 
 #[test]
+fn custom_reply_respects_the_exact_automatic_regrant_instant() {
+    check_regranted_context(false);
+}
+
+#[test]
+fn custom_reply_keeps_explicitly_authorized_history_before_manual_approval() {
+    check_regranted_context(true);
+}
+
+fn check_regranted_context(manual_history: bool) {
+    let (_dir, h, mut v) = setup();
+    // Both rows fall in the first second of the replacement grant, but
+    // precede the instant automatic reading was approved again.
+    h.advance(100);
+    let parent = merged(
+        incoming(GROUP, "om_old_parent", "旧授权的引用原文"),
+        &json!({"createTimeMs":h.now()+31_000-100}),
+    );
+    h.direct_reads
+        .lock()
+        .unwrap()
+        .insert("om_old_parent".into(), ok(json!({"message":parent})));
+    h.feed(
+        &mut v,
+        merged(
+            incoming(GROUP, "om_old_child", "旧授权的上下文"),
+            &json!({"parentId":"om_old_parent"}),
+        ),
+    );
+    let old = call(
+        &mut v,
+        "data.messages",
+        json!({"chatId":GROUP,"summary":{"mode":"topic"}}),
+    );
+    assert_eq!(old["total"], 2);
+    assert_eq!(old["messages"][0]["messageId"], "om_old_parent");
+    assert_eq!(v.list_messages(GROUP, None).unwrap().len(), 1);
+    call(&mut v, "reading.revoke", json!({"grantId":old["grantId"]}));
+    call(
+        &mut v,
+        "reading.inbox",
+        json!({"confirm":true,"drafts":true,"modelFingerprint":fp()}),
+    );
+    v.agent_tick().unwrap();
+    let new = &v.grants().unwrap()[0];
+    assert_ne!(new["grantId"], old["grantId"]);
+    for m in items(&old["messages"]) {
+        assert_eq!(n(&m["createTimeMs"]) / 1000, new["earliestReadSec"]);
+        assert!(n(&m["createTimeMs"]) < n(&new["approvedAtMs"]));
+    }
+    if manual_history {
+        call(
+            &mut v,
+            "reading.grant",
+            json!({"scope":"chat","chatIds":[GROUP],"earliestReadSec":h.now()/1000-1,
+                "expiresAtMs":h.now()+4_000_000,"maxWindowsPerChat":10,
+                "maxMessagesPerWindow":100,"maxRequestsPerWindow":4,"minIntervalMs":30_000}),
+        );
+    }
+    let mut custom = policy(&v);
+    custom["chatId"] = json!(GROUP);
+    call(&mut v, "agent.policy.save", custom);
+    assert!(!yes(
+        &v.policy(&v.active_key().unwrap(), GROUP).unwrap()["draftOnly"]
+    ));
+    h.push(tool(
+        "messages_reply",
+        json!({"chatId":GROUP,"parentMessageId":"om_new",
+        "text":"我来核对。","sourceDocumentIds":[]}),
+    ));
+    h.advance(900);
+    h.feed(
+        &mut v,
+        merged(
+            incoming(GROUP, "om_new", "新授权后的问题"),
+            &json!({"mentionOpenIds":[OWNER],"parentId":"om_old_parent"}),
+        ),
+    );
+    assert_eq!((h.count(), h.writes()), (1, 0));
+    let req = h.requests.lock().unwrap()[0].clone();
+    let data = parse(s(&req["messages"][1]["content"])).unwrap();
+    let current = items(&data["messages"]).last().unwrap();
+    assert_eq!(current["messageId"], "om_new");
+    assert_eq!(current["text"], "新授权后的问题");
+    for item in [
+        "om_old_parent",
+        "旧授权的引用原文",
+        "om_old_child",
+        "旧授权的上下文",
+    ] {
+        assert_eq!(req.to_string().contains(item), manual_history, "{data}");
+    }
+    if manual_history {
+        assert_eq!(current["replyTo"], "om_old_parent");
+    } else {
+        assert_eq!(current["quoteUnavailable"], true);
+    }
+}
+
+#[test]
 fn a_problem_uses_relevant_approved_cases_even_with_newer_tone_preferences() {
     for custom in [false, true] {
         let (_dir, h, mut v) = setup();
