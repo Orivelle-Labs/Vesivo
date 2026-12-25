@@ -324,6 +324,7 @@ impl Service {
                     }
                 }
             } else {
+                remove(&mut t, &["rewrite"]);
                 extend(
                     &mut t,
                     json!({"status":"cancelled","reason":"已忽略关注事项","pendingCalls":[]}),

@@ -766,6 +766,30 @@ fn edited_focus_source_requires_a_fresh_draft_from_either_surface() {
 }
 
 #[test]
+fn ignoring_a_watched_item_drops_its_pending_rewrite() {
+    let (_dir, h, mut v) = setup();
+    watch(&mut v, GROUP);
+    send_report(&mut v, &h, GROUP, "om_watch", "P0 INC-426", json!({}));
+    let item = active(&mut v, GROUP);
+    act(&mut v, &item, "draft");
+    h.push(answer("我来看看。"));
+    v.agent_tick().unwrap();
+    let old = approval(&v);
+    call(
+        &mut v,
+        "approvals.decide",
+        json!({"approvalId":old["approvalId"],"decision":"rewrite",
+        "replyText":"本人手改","instruction":"这条先问同事"}),
+    );
+    act(&mut v, &item, "ignore");
+    let t = v.agent_task(s(&old["taskId"])).unwrap();
+    assert_eq!(t["status"], "cancelled");
+    assert!(t.get("rewrite").is_none());
+    assert!(items(&v.a_context(s(&old["taskId"])).unwrap()).is_empty());
+    assert_eq!(h.writes(), 0);
+}
+
+#[test]
 fn stale_or_removed_group_item_cannot_release_an_old_draft() {
     for cause in ["new_message", "change", "ignore", "remove", "revoke"] {
         let (_dir, h, mut v) = setup();

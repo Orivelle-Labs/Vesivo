@@ -120,7 +120,8 @@ export interface MethodMap {
   'tasks.work': {offset?:number;limit?:number};
   'tasks.list': {offset?:number;limit?:number};
   'memory.list': {offset?:number;limit?:number;section?:'proposals'|'samples'} | {section:'source'|'proposal';memoryId:string};
-  'approvals.decide': {approvalId:string;decision:'approve'|'reject'|'recheck';replyText?:string;review?:boolean};
+  'approvals.decide': {approvalId:string;decision:'approve'|'reject'|'recheck';replyText?:string;review?:boolean}
+    | {approvalId:string;decision:'rewrite';replyText:string;instruction:string};
   'memory.save': {memoryId?:string;scope?:'chat'|'global';chatId:string;text:string;category:MemoryCategory;expiresAtMs:number|null;allowedChatIds:string[]};
   'memory.delete': {memoryId:string};
 }

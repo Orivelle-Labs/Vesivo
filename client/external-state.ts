@@ -34,7 +34,7 @@ export function externalActionBlock<M extends ProductMethod>(snapshot: ClientSna
   if (method === 'runtime.pause' && p.paused === false) return feishuReady(snapshot) ? null : connection;
   const resumes = method === 'agent.focusSave' || method === 'agent.focusAction' && p.action === 'draft'
     || method === 'agent.focusManage' && p.action === 'retry' || method === 'agent.learnNow' || method === 'agent.configure' && p.enabled === true
-    || method === 'agent.drafts' || method === 'agent.policy.save' && p.enabled === true || method === 'approvals.decide' && (p.decision === 'approve' || p.decision === 'recheck')
+    || method === 'agent.drafts' || method === 'agent.policy.save' && p.enabled === true || method === 'approvals.decide' && (p.decision === 'approve' || p.decision === 'recheck' || p.decision === 'rewrite')
     || method === 'agent.takeover' && p.takenOver === false;
   if (resumes) return canRunAgent(snapshot) ? null : '请先检查飞书和模型连接。';
   if (method === 'tasks.control' && p.action === 'resume') return typeof p.taskId === 'string' && canResumeTask(snapshot, p.taskId) ? null : connection;
