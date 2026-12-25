@@ -279,8 +279,10 @@ impl Service {
                 m["mentionedMe"] = json!(me);
             }
             m["eligibleForReply"] = json!(yes(&m["eligibleForReply"]) && (!group || me));
-            let missing = display::missing_details(&m);
             if !yes(&m["bodyDeleted"]) && !yes(&m["deleted"]) {
+                if display::can_restore_details(&m, &store.owner, &names) {
+                    m["canRestore"] = json!(true);
+                }
                 // An explicit task selection must not silently expand its scope.
                 if ids.is_none()
                     && let Some(quote) = store.quote_view(&m, group, &names)?
@@ -291,9 +293,6 @@ impl Service {
                     if let Some(text) = m[key].as_str() {
                         m[key] = json!(display::resolve(text, &m, &store.owner, &names));
                     }
-                }
-                if missing && (m["msgType"] != "text" || s(&m["text"]).contains("@群成员")) {
-                    m["canRestore"] = json!(true);
                 }
             }
             if let Some(map) = m.as_object_mut() {

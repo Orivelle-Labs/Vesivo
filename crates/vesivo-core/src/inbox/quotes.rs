@@ -31,6 +31,9 @@ impl Store {
         if yes(&m["deleted"]) {
             quote["deleted"] = json!(true);
         } else {
+            // Matching a verified reply needs its parent ID. Classify before
+            // discarding that edge and never trust a source from the wire.
+            quote["source"] = json!(self.classify(m)?);
             for key in [
                 "text",
                 "richText",
@@ -62,7 +65,9 @@ impl Store {
         if q["messageId"] != id || n(&q["createTimeMs"]) > n(&m["createTimeMs"]) {
             return Ok(None);
         }
-        q["source"] = json!(self.classify(&q)?);
+        if q["source"].is_null() {
+            q["source"] = json!(self.classify(&q)?);
+        }
         q["eligibleForReply"] = json!(false);
         q["baseline"] = json!(false);
         Ok(Some(q))
@@ -76,7 +81,10 @@ impl Store {
     ) -> Result<Option<V>> {
         let Some(id) = parent(m) else { return Ok(None) };
         let q = match self.stored_message(s(&m["chatId"]), id)? {
-            Some(q) => Some(q),
+            Some(mut q) => {
+                q["source"] = json!(self.classify(&q)?);
+                Some(q)
+            }
             None => self.cached_parent(m)?,
         };
         let Some(q) = q.filter(|q| {
@@ -93,7 +101,7 @@ impl Store {
                 json!({"msgType":q["msgType"],"deleted":yes(&q["deleted"]),"bodyDeleted":yes(&q["bodyDeleted"])}),
             ));
         }
-        let source = self.classify(&q)?;
+        let source = s(&q["source"]);
         let mut view = json!({"source":source,"msgType":q["msgType"]});
         if group && source == "peer" {
             view["senderName"] = json!(

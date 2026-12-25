@@ -6,6 +6,12 @@ use std::io::ErrorKind;
 
 pub(super) const SCHEMA: &str = include_str!("messages.sql");
 
+// A recall can arrive with a body. Preserve the original identity only.
+fn recalled(m: &V) -> V {
+    json!({"messageId":m["messageId"],"chatId":m["chatId"],"msgType":m["msgType"],
+        "sender":m["sender"],"createTimeMs":m["createTimeMs"],"deleted":true})
+}
+
 pub(super) fn invalid_store() -> Error {
     Error::new("storage", "消息库或账号绑定不完整，已保留本地数据。")
 }
@@ -183,12 +189,15 @@ impl Store {
                     }
                     // The overlap can carry a recall of a previously
                     // quoted message. A duplicate must never restore it.
-                    if yes(&message["deleted"]) {
-                        tx.execute("UPDATE messages SET eligible_for_reply=0, message_json=json_set(
-                             json_remove(message_json,'$.text','$.richText','$.imageKeys','$.cloudLinks','$.mentionRefs'),
-                             '$.deleted',json('true'))
-                             WHERE account_key=? AND chat_id=? AND message_id=? AND json_extract(message_json,'$.createTimeMs')=?",
-                            params![self.key,id,mid,at])?;
+                    if yes(&message["deleted"])
+                        && let Some(old) = self.stored_message(id, mid)?
+                        && n(&old["createTimeMs"]) == at
+                    {
+                        tx.execute(
+                            "UPDATE messages SET eligible_for_reply=0, message_json=?
+                             WHERE account_key=? AND chat_id=? AND message_id=?",
+                            params![recalled(&old).to_string(), self.key, id, mid],
+                        )?;
                     }
                     duplicate_count += 1;
                     continue;
@@ -201,7 +210,11 @@ impl Store {
                     self.key,
                     mid,
                     id,
-                    message.to_string(),
+                    if yes(&message["deleted"]) {
+                        recalled(message).to_string()
+                    } else {
+                        message.to_string()
+                    },
                     now,
                     baseline,
                     !baseline && message["msgType"] != "system" && !yes(&message["deleted"])
@@ -297,14 +310,11 @@ impl Store {
         if n(&fresh["updateTimeMs"]) < n(&old["updateTimeMs"]) && !yes(&fresh["deleted"]) {
             return fail("conflict", "原来信版本不一致，未发送。");
         }
-        let mut updated = fresh.clone();
-        if yes(&fresh["deleted"]) {
-            // Keep only the original identity on a recall, even if a
-            // transport supplied a replacement or the previous body.
-            updated = json!({"messageId":old["messageId"], "chatId":chat,
-                "msgType":old["msgType"], "sender":old["sender"],
-                "createTimeMs":old["createTimeMs"], "deleted":true});
-        }
+        let updated = if yes(&fresh["deleted"]) {
+            recalled(old)
+        } else {
+            fresh.clone()
+        };
         if self.db.execute(
             "UPDATE messages SET message_json=? WHERE account_key=? AND chat_id=? AND message_id=?
             AND NOT coalesce(json_extract(message_json,'$.bodyDeleted'),0)

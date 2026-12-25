@@ -3,6 +3,11 @@ use std::time::{Duration, Instant};
 mod images;
 mod quotes_read;
 
+enum RestoreTarget {
+    Details(V),
+    Quote(V),
+}
+
 struct Window<'a> {
     grant: V,
     account: String,
@@ -106,7 +111,7 @@ impl Window<'_> {
     }
     // A user-requested repair starts from an already known message. Only the
     // stored Feishu edge, never a caller-supplied target, can select a quote.
-    fn restore_target(&self, service: &Service, mid: &V) -> Result<V> {
+    fn restore_target(&self, service: &Service, mid: &V) -> Result<RestoreTarget> {
         if !platform_id(mid, "om_") || !stable_id(mid) {
             return Err(safe_error("validation"));
         }
@@ -121,35 +126,44 @@ impl Window<'_> {
         let start = n(&chat["historyStartSec"]).max(n(&self.grant["earliestReadSec"]));
         if old["chatId"] != self.chat
             || old["messageId"] != *mid
-            || !(display::missing_details(&old)
-                || quotes::parent(&old).is_some() && !store.known_message(s(&old["parentId"]))?)
             || time < start.saturating_mul(1000)
             || time > service.now()
             || yes(&self.grant["automatic"]) && time <= n(&self.grant["approvedAtMs"])
         {
             return Err(safe_error("permission"));
         }
-        Ok(old)
+        if display::can_restore_details(&old, &store.owner, &service.contact_names()?) {
+            return Ok(RestoreTarget::Details(old));
+        }
+        if let Some(id) = quotes::parent(&old)
+            && !store.known_message(id)?
+        {
+            return Ok(RestoreTarget::Quote(old));
+        }
+        Err(safe_error("permission"))
     }
-    fn restore(&mut self, service: &mut Service, mut old: V) -> Result<()> {
+    fn restore(&mut self, service: &mut Service, target: RestoreTarget) -> Result<()> {
         self.allowed(service)?;
         service.assert_current_binding()?;
-        if !display::missing_details(&old) {
-            let start = service
-                .current_store()?
-                .chat(self.chat)?
-                .ok_or_else(|| safe_error("permission"))?;
-            let since = n(&start["historyStartSec"]).max(n(&self.grant["earliestReadSec"]));
-            let Some(q) = self.fetch_quote(service, &old, since)? else {
-                return fail("permission", "飞书未返回当前读取范围内的引用原文。");
-            };
-            service.current_store()?.cache_quote(self.chat, &q)?;
-            service.db.execute(
-                "UPDATE runs SET status='complete',completed_ms=? WHERE run_id=?",
-                params![service.now(), self.id],
-            )?;
-            return Ok(());
-        }
+        let mut old = match target {
+            RestoreTarget::Details(old) => old,
+            RestoreTarget::Quote(old) => {
+                let start = service
+                    .current_store()?
+                    .chat(self.chat)?
+                    .ok_or_else(|| safe_error("permission"))?;
+                let since = n(&start["historyStartSec"]).max(n(&self.grant["earliestReadSec"]));
+                let Some(q) = self.fetch_quote(service, &old, since)? else {
+                    return fail("permission", "飞书未返回当前读取范围内的引用原文。");
+                };
+                service.current_store()?.cache_quote(self.chat, &q)?;
+                service.db.execute(
+                    "UPDATE runs SET status='complete',completed_ms=? WHERE run_id=?",
+                    params![service.now(), self.id],
+                )?;
+                return Ok(());
+            }
+        };
         self.charge(service)?;
         let r = service.feishu("getMessage", &json!({"messageId":old["messageId"]}))?;
         self.allowed(service)?;
@@ -246,7 +260,7 @@ impl Window<'_> {
         let mut summary = json!({"baseline":baseline,"startTimeSec":start,"endTimeSec":end,"requestCount":0,"pageCount":0,"retryCount":0,
             "duplicateCount":0,"insertedCount":0,"observedLatencyMs":[],"startedAtMs":service.now(),"completedAtMs":null});
         let mut seen_tokens = HashSet::new();
-        let mut by_id = HashMap::new();
+        let mut by_id = HashMap::<String, V>::new();
         let mut token = V::Null;
         let mut retries = 0;
         for index in 0..n(&self.grant["maxRequestsPerWindow"]) {
@@ -287,12 +301,16 @@ impl Window<'_> {
                 {
                     continue;
                 }
-                if let std::collections::hash_map::Entry::Vacant(slot) =
-                    by_id.entry(s(&message["messageId"]).to_owned())
-                {
-                    slot.insert(message.clone());
-                } else {
+                let mid = s(&message["messageId"]);
+                if let Some(known) = by_id.get_mut(mid) {
+                    // A recall supersedes the body in either pagination order.
+                    if yes(&message["deleted"]) && known["createTimeMs"] == message["createTimeMs"]
+                    {
+                        known["deleted"] = json!(true);
+                    }
                     summary["duplicateCount"] = json!(n(&summary["duplicateCount"]) + 1);
+                } else {
+                    by_id.insert(mid.to_owned(), message.clone());
                 }
             }
             if !yes(&page["hasMore"]) {
