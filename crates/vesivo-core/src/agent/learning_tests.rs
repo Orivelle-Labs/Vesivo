@@ -1,6 +1,8 @@
 //! Direct owner replies, private edit review and explicitly confirmed memory.
 //! Use the same public request/worker boundary as the production inbox.
 use super::*;
+#[path = "learning_experience_tests.rs"]
+mod experience_tests;
 
 fn config(enabled: bool, scheduled: bool) -> V {
     json!({"enabled":enabled,"scheduled":scheduled,"hour":22,"weekDay":0,"modelFingerprint":enabled.then(fp)})

@@ -571,6 +571,29 @@ impl Service {
         )?;
         Ok(messages)
     }
+    // A verified send proves what the owner said, but its approval preview
+    // can outlive an edited or recalled question. Reuse the original turn
+    // binding and return only the actual target, never its neighbours.
+    pub(crate) fn learning_reply_target(&self, op: &V, approval: &V) -> Result<Option<V>> {
+        let task = self.agent_task(s(&op["taskId"]))?;
+        if task["accountKey"] != op["accountKey"]
+            || task["chatId"] != op["chatId"]
+            || yes(&task["bodyDeleted"])
+        {
+            return Ok(None);
+        }
+        let messages = match self.check_reply_sources(&task, approval) {
+            Ok(rows) => rows,
+            Err(e) if e.kind == "conflict" => return Ok(None),
+            Err(e) => return Err(e),
+        };
+        let target = op["arguments"]["parentMessageId"]
+            .as_str()
+            .unwrap_or_else(|| s(latest(&task)));
+        Ok(messages
+            .into_iter()
+            .find(|m| m["messageId"] == target && m["source"] == "peer"))
+    }
     pub(super) fn check_draft_target(&self, t: &V, a: &V) -> Result<()> {
         let args = &a["arguments"];
         let chat = s(&t["chatId"]);

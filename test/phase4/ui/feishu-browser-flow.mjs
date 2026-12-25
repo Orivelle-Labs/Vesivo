@@ -237,6 +237,16 @@ try {
     if(request.method==='data.messages' && request.params.summary){
       assert.equal(request.params.chatId,'oc_group');
       assert.equal(request.expectedRevision,undefined);
+      const filter=request.params.summary;
+      if(filter.mode==='search') {
+        assert.deepEqual(filter,{mode:'search',query:'文档 适用范围'});
+        return local({chatId:'oc_group',modelFingerprint:fixtureModel.fingerprint,scope:'d'.repeat(64),
+          grantId:service.globalRead().grantId,messages:[transcript[0]],total:1,maxBytes:18500});
+      }
+      if(filter.mode==='topic' && filter.anchorId==='om_scope') {
+        return local({chatId:'oc_group',modelFingerprint:fixtureModel.fingerprint,scope:'d'.repeat(64),
+          grantId:service.globalRead().grantId,messages:[transcript[0],transcript[2]],total:2,maxBytes:18500});
+      }
       return local({chatId:'oc_group',modelFingerprint:fixtureModel.fingerprint,scope:'d'.repeat(64),
         grantId:service.globalRead().grantId,messages:transcript,total:3,maxBytes:18500});
     }
@@ -1247,6 +1257,23 @@ try {
   await page.screenshot({path:join(work,'inbox.png')});
   await click('总结会话');
   await dialog.getByText('已选 3 条').waitFor();
+  const priorLearningCalls=commands.filter(c=>c==='agent.learnNow').length;
+  await click('查找往期案例');
+  await dialog.getByLabel('查找本会话历史消息').fill('文档 适用范围');
+  await click('查找');
+  const found=dialog.getByLabel('本机查找结果');
+  await found.getByText('适用范围').waitFor();
+  assert.ok(await button('生成总结').isDisabled());
+  await screenshot('history-search');
+  await found.getByRole('button',{name:/查看对话/}).click();
+  await dialog.getByText('已选 2 条').waitFor();
+  assert.doesNotMatch(await dialog.innerText(),/中午一起吃饭/);
+  assert.match(await dialog.innerText(),/选定消息/);
+  assert.equal(commands.filter(c=>c==='agent.learnNow').length,priorLearningCalls);
+  await click('返回查找');
+  await found.waitFor();
+  await dialog.getByLabel('查找本会话历史消息').fill('另一个问题');
+  assert.equal(await found.count(),0);
   await click('自选时间');
   await dialog.getByLabel('开始时间').waitFor();
   await dialog.getByRole('button',{name:'取消',exact:true}).click();

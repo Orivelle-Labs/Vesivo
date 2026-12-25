@@ -18,6 +18,7 @@ mod requests;
 pub(crate) mod retention;
 mod rewrite;
 mod storage;
+pub(crate) use reply::excerpt;
 use reply::*;
 mod approvals;
 mod execution;
