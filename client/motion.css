@@ -1,5 +1,5 @@
 /* Position each indicator against the same box that supplies the item offsets. */
-#vesivo-ui :is(.vs-sidebar, .vc-list>.tabs, .vs-chat-tabs) {
+#vesivo-ui :is(.vs-sidebar, .vc-list>.tabs, .vt .tabbar, .vs-chat-tabs) {
   position:relative;
   isolation:isolate;
 }
@@ -28,16 +28,20 @@
     border-radius:9px;
   }
   #vesivo-ui .vs-sidebar[data-indicator] .vs-nav-item.is-active {background:transparent}
-  #vesivo-ui .vc-list>.tabs[data-indicator]::before {
+  #vesivo-ui :is(.vc-list>.tabs,.vt .tabbar)[data-indicator]::before {
     top:auto;
     bottom:-1px;
     height:2.5px;
+    border-radius:3px;
+  }
+  #vesivo-ui .vc-list>.tabs[data-indicator]::before {
     width:calc(var(--item-width) * .76);
     transform:translateX(calc(var(--item-x) + var(--item-width) * .12));
     background:var(--blue);
-    border-radius:3px;
   }
   #vesivo-ui .vc .vc-list>.tabs[data-indicator] .selected::after {display:none}
+  #vesivo-ui .vt .tabbar[data-indicator]::before {background:var(--accent)}
+  #vesivo-ui .vt .tabbar[data-indicator] .tab::after {display:none}
   #vesivo-ui .vs-chat-tabs[data-indicator]::before {
     background:var(--vs-paper);
     border:1px solid var(--vs-line);
@@ -51,7 +55,8 @@
   #vesivo-ui .vs-content>:is(.vo,.vc-workspace,.vs-page-heading,.vs-chat-tabs,.vs-split,.memory,.vs-settings) {
     animation:vs-arrive 200ms var(--ease-out);
   }
-  #vesivo-ui :is(.vc-thread .identity,.vc-rows,.vs-task-heading,.memory .proposed,.memory .proposed .content,.memory .saved-notes,.vc-rows .empty) {
+  #vesivo-ui :is(.vc-thread .identity,.vc-rows,.vs-task-heading,.memory .proposed,.memory .proposed .content,.memory .saved-notes,.vc-rows .empty),
+  #vesivo-ui .vt :is(.feed,.board>.right,.board>.blank) {
     animation:vs-reveal 165ms var(--ease-out);
   }
   @media (width>800px) {
@@ -70,7 +75,7 @@
   #vesivo-ui :is(.vs-notice-banner,.vs-error-banner,.vc-undo) {
     animation:vs-arrive 190ms var(--ease-out);
   }
-  #vesivo-ui :is(.vs-nav-item,.vs-connection,.vs-task-choice,.vc .row,.vc .searchbar,.vx .sbar label,.vs-input,.vo a,button) {
+  #vesivo-ui :is(.vs-nav-item,.vs-connection,.vs-task-choice,.vt .tab b,.vc .row,.vc .searchbar,.vx .sbar label,.vs-input,.vo a,button) {
     transition:var(--control-motion);
   }
   #vesivo-ui button:enabled:is(.btn,.vs-button,.text,.plain,.icon,.cross,.primary,.quietBtn,.review-toggle,.vs-text-action,.vs-dialog-close,.vs-tab,.tabs button,.pages button):active {
