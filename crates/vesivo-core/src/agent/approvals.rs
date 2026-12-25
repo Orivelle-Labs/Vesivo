@@ -566,9 +566,7 @@ impl Service {
         )?;
         Ok(messages)
     }
-    // Inside the approval transaction, replace only a timed-out review.
-    // Never queue the task, modify its text, or reuse the old approval ID.
-    fn recheck_draft(&self, t: &mut V, p: &V, a: &V) -> Result<()> {
+    pub(super) fn check_draft_target(&self, t: &V, a: &V) -> Result<()> {
         let args = &a["arguments"];
         let chat = s(&t["chatId"]);
         let id = s(&t["taskId"]);
@@ -578,7 +576,7 @@ impl Service {
                 && t["source"]["type"] == "message"
                 && !yes(&t["bodyDeleted"])
                 && t["ownerReview"].is_null()
-                && items(&t["pendingCalls"]).len() == 1
+                && a["toolName"] == "messages_reply"
                 && args["chatId"] == t["chatId"]
                 && !self.uncertain(id)?,
             "草稿已变化，请重新核对。",
@@ -600,20 +598,38 @@ impl Service {
                 }),
             "原来信已变化，请重新核对。",
         )?;
-        self.invalidate(s(&t["accountKey"]), chat, Some(id))?;
+        Ok(())
+    }
+    // Inside the approval transaction, replace only a timed-out review.
+    // Never queue the task, modify its text, or reuse the old approval ID.
+    fn recheck_draft(&self, t: &mut V, p: &V, a: &V) -> Result<()> {
+        self.invalidate(s(&t["accountKey"]), s(&t["chatId"]), Some(s(&t["taskId"])))?;
         t["draftCheck"] = json!({"version":t["informationVersion"],"at":self.now()});
-        self.request_approval(t, p, "messages_reply", args, s(&a["reason"]))?;
+        let mut fresh =
+            self.request_approval(t, p, "messages_reply", &a["arguments"], s(&a["reason"]))?;
+        if a.get("previousDraft").is_some() || a.get("rewriteFailed").is_some() {
+            extend(&mut fresh, selected(a, &["previousDraft", "rewriteFailed"]));
+            self.save_approval(&fresh, s(&t["accountKey"]))?;
+        }
         Ok(())
     }
     pub(super) fn decide_approval(&self, params: &V) -> Result<()> {
         fields(
             params,
             &["approvalId", "decision"],
-            &["replyText", "review"],
+            &["replyText", "review", "instruction"],
         )?;
+        let rewrite = params["decision"] == "rewrite";
         valid(
             stable_id(&params["approvalId"])
-                && one_of(&params["decision"], &["approve", "reject", "recheck"]),
+                && if rewrite {
+                    text(&params["instruction"], 1000)
+                        && text(&params["replyText"], 4000)
+                        && params.get("review").is_none()
+                } else {
+                    params.get("instruction").is_none()
+                        && one_of(&params["decision"], &["approve", "reject", "recheck"])
+                },
             "审批决定无效。",
         )?;
         let account = self.agent_owner()?;
@@ -654,10 +670,10 @@ impl Service {
         let approved = params["decision"] == "approve";
         let send = approved && a["toolName"] == "messages_reply";
         valid(
-            send || params.get("replyText").is_none() && params.get("review").is_none(),
+            send || rewrite || params.get("replyText").is_none() && params.get("review").is_none(),
             "仅确认回复时可修改正文。",
         )?;
-        if send || recheck {
+        if send || recheck || rewrite {
             self.agent_base(&t, Some(&p), true)?;
             let call = &t["pendingCalls"][0];
             allow(
@@ -668,18 +684,22 @@ impl Service {
                         || a["callId"] == call["id"] && a["turn"] == reply_turn(&t)),
                 "草稿已变化，请重新核对。",
             )?;
-            if recheck {
+            if recheck || rewrite {
                 allow(
-                    approvals
-                        .iter()
-                        .rev()
-                        .find(|x| x["taskId"] == t["taskId"])
-                        .is_some_and(|x| x["approvalId"] == a["approvalId"]),
+                    items(&t["pendingCalls"]).len() == 1
+                        && approvals
+                            .iter()
+                            .rev()
+                            .find(|x| x["taskId"] == t["taskId"])
+                            .is_some_and(|x| x["approvalId"] == a["approvalId"]),
                     "草稿已变化，请重新核对。",
                 )?;
-                return self.recheck_draft(&mut t, &p, &a);
+                self.check_draft_target(&t, &a)?;
+                if recheck {
+                    return self.recheck_draft(&mut t, &p, &a);
+                }
             }
-            if is_reply_task(&t) && a.get("sourceVersion").is_some() {
+            if !rewrite && is_reply_task(&t) && a.get("sourceVersion").is_some() {
                 self.check_reply_sources(&t, &a)?;
             }
             allow(
@@ -688,6 +708,9 @@ impl Service {
                     || self.now() - reply_review_start(&t, n(&t["lastMessageMs"])) <= 6 * HOUR,
                 "来信已超过 6 小时，请核对后重新起草。",
             )?;
+            if rewrite {
+                return self.begin_rewrite(&t, &a, params);
+            }
             a["callId"] = call["id"].clone();
             a["turn"] = json!(reply_turn(&t));
             valid(
@@ -744,6 +767,7 @@ impl Service {
             }
             a["approvedAtMs"] = json!(self.now());
         }
+        remove(&mut a, &["previousDraft", "rewriteFailed"]);
         a["status"] = json!(if approved { "approved" } else { "rejected" });
         self.save_approval(&a, &account)?;
         if approved {

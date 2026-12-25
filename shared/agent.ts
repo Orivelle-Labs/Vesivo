@@ -14,12 +14,13 @@ export interface CloudSource {
   characters?:number; note?:string; sameAs?:number;
 }
 export interface AgentTask {
+  rewriting?:boolean;
   cloudDocuments?:CloudSource[];
   localVersion?:string; legacyCandidate?:boolean; note?:string; sourceMessages?:TaskMessage[];
   imageSources?:string[];handledClosed?:string;pendingCalls?:unknown[];pauseSource?:string;incoming?:string;question?:string;suggestions?:string[];renewedAtMs?:number;ownerReview?:string;mentionsAll?:boolean;informationVersion?:number;localOnly?:boolean;lastProgress?:string;dueDay?:string|null;owner?:string;review?:{incoming?:string;draft:string;actual:string;messageId?:string|null;origin:string};taskId:string;accountKey:string;chatId:string;businessKey:string;title:string;instruction:string;completionCriteria:string;source:{type:'owner_gui'|'message';messageIds:string[]};status:TaskStatus;reason:string|null;dueAtMs:number|null;createdAtMs:number;updatedAtMs:number;steps:TaskStep[];result:unknown;usage:AgentUsage;bodyDeleted?:boolean}
 export type MemoryCategory='knowledge'|'experience'|'habit'|'style';
 export interface AgentMemory {category?:MemoryCategory;scope?:'chat'|'global';disabled?:boolean;pending?:boolean;observations?:number;conflict?:boolean;memoryId:string;accountKey:string;chatId:string;text:string;kind:'owner_preference'|'fact'|'relationship';trust:'owner'|'third_party';source:{type:string;messageIds:string[];taskId?:string};allowedChatIds:string[];createdAtMs:number;updatedAtMs:number;expiresAtMs:number|null}
-export interface AgentApproval {callId?:string;canRecheck?:boolean;incoming?:string;informationVersion?:number;approvalId:string;taskId:string;chatId:string;toolName:string;arguments:Record<string,unknown>;digest:string;policyId:string;policyVersion:number;expiresAtMs:number;status:'pending'|'approved'|'rejected'|'expired';reason:string}
+export interface AgentApproval {callId?:string;canRecheck?:boolean;previousDraft?:string;rewriteFailed?:boolean;incoming?:string;informationVersion?:number;approvalId:string;taskId:string;chatId:string;toolName:string;arguments:Record<string,unknown>;digest:string;policyId:string;policyVersion:number;expiresAtMs:number;status:'pending'|'approved'|'rejected'|'expired';reason:string}
 export interface SummaryResult {id:string; chatId:string; status:TaskStatus; reason:string|null; memoryId:string|null}
 export interface LearningConfig {conversation?:SummaryResult;generation?:string;scheduled?:boolean;weekly?:boolean;weeklyHour?:number;confirmation?:string;manualChatId?:string;manualChatIds?:string[];manualCount?:number;running?:boolean;error?:string;enabled:boolean;hour:number;weekDay:number;modelFingerprint:string|null;messages:number;outcomes:number;ready:number;last?:{at:number;count:number}|null}
 export type UpcomingTask = Pick<AgentTask,'taskId'|'chatId'|'title'|'dueAtMs'|'dueDay'|'status'|'updatedAtMs'>;
@@ -38,7 +39,7 @@ export type FocusPage = { items:FocusItem[];more:boolean;days:string[] };
 export type FocusSource = {item:FocusItem;messages:{messageId:string;createTimeMs:number;sender:string;text:string;truncated:boolean}[]};
 export type ConversationTask = Pick<AgentTask, 'taskId' | 'chatId' | 'businessKey' | 'source' | 'updatedAtMs'
   | 'informationVersion' | 'status' | 'reason' | 'incoming' | 'question' | 'suggestions' | 'renewedAtMs' | 'ownerReview' | 'mentionsAll'
-  | 'pendingCalls' | 'pauseSource' | 'bodyDeleted' | 'handledClosed' | 'imageSources' | 'cloudDocuments'>
+  | 'pendingCalls' | 'pauseSource' | 'bodyDeleted' | 'handledClosed' | 'imageSources' | 'cloudDocuments' | 'rewriting'>
   & {hasPendingCalls?:boolean; mergedInto?:string; title?:string; steps?:TaskStep[]};
 export interface AgentSnapshot {workVersion?:number;taskExtraction?:{generation:string;grantId:string;modelFingerprint:string;afterMs:number;warning?:string};broadcastNeedsDecision?:boolean;handledRevision?:string;focus?:{rules:FocusRule[];version:string;count:number};replySettings:ReplySettings;overview?:AgentOverview;learning?:LearningConfig;defaultPolicy?:Omit<AgentPolicy,'chatId'|'takenOver'|'usage'>|null;enabled:boolean;status:string;modelFingerprint:string|null;policies:AgentPolicy[];tasks:AgentTask[];extraDecisions?:ConversationTask[];memories:AgentMemory[];approvals:AgentApproval[]}
 export interface ModelToolCall {id:string;name:string;arguments:Record<string,unknown>}

@@ -22,11 +22,27 @@ pub(super) fn missing_details(m: &V) -> bool {
 }
 
 pub(crate) fn resolve(text: &str, m: &V, owner: &str, names: &HashMap<String, String>) -> String {
+    render_mentions(text, m, owner, names, false)
+}
+
+// Keep the same token boundaries as the UI. For inference trust only mapped
+// identities, never the display name, an inline label or a guessed position.
+pub(crate) fn model_mentions(text: &str, m: &V, aliases: &HashMap<String, String>) -> String {
+    render_mentions(text, m, "", aliases, true)
+}
+
+fn render_mentions(
+    text: &str,
+    m: &V,
+    owner: &str,
+    names: &HashMap<String, String>,
+    anonymous: bool,
+) -> String {
     let refs = items(&m["mentionRefs"]);
     let ids = items(&m["mentionOpenIds"]);
     // Older stores retained only ordered, deduplicated open IDs. Do not
     // guess an index if repeated mentions or missing IDs broke that mapping.
-    let legacy = refs.is_empty() && !ids.is_empty() && {
+    let legacy = !anonymous && refs.is_empty() && !ids.is_empty() && {
         let keys: HashSet<_> = MENTION
             .find_iter(text)
             .filter_map(|t| t.as_str().strip_prefix("@_user_")?.parse::<usize>().ok())
@@ -35,6 +51,9 @@ pub(crate) fn resolve(text: &str, m: &V, owner: &str, names: &HashMap<String, St
     };
     let label = |key: &str, inline: &str| {
         if matches!(key, "@_all" | "all") {
+            if anonymous {
+                return "@_all".to_owned();
+            }
             return "@所有人".to_owned();
         }
         let r = refs
@@ -52,6 +71,15 @@ pub(crate) fn resolve(text: &str, m: &V, owner: &str, names: &HashMap<String, St
         } else {
             s(&r["openId"])
         };
+        if anonymous {
+            return if ids.iter().any(|v| v == id)
+                && let Some(alias) = names.get(id)
+            {
+                format!("@{alias}")
+            } else {
+                "@群成员".to_owned()
+            };
+        }
         if !owner.is_empty() && id == owner {
             return "@我".to_owned();
         }

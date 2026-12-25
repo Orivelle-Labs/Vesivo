@@ -483,6 +483,7 @@ impl Service {
                             "suggestions",
                             "ownerReview",
                             "ownerNote",
+                            "rewrite",
                             "pauseSource",
                             "renewedAtMs",
                             "reviewFollowUp",
@@ -598,6 +599,7 @@ impl Service {
             if a["chatId"] == chat && one_of(&a["status"], &["pending", "approved"]) && matches(&a)
             {
                 a["status"] = json!("expired");
+                remove(&mut a, &["previousDraft", "rewriteFailed"]);
                 self.save_approval(&a, account)?;
             }
         }

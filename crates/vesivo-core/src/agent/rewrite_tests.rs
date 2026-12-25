@@ -1,0 +1,362 @@
+use super::*;
+
+fn rewrite(a: &V, body: &str, instruction: &str) -> V {
+    json!({"approvalId":a["approvalId"],"decision":"rewrite","replyText":body,"instruction":instruction})
+}
+
+#[test]
+fn an_older_quote_and_mentions_use_the_speakers_aliases_in_a_bounded_window() {
+    let (_root, h, mut v) = setup();
+    let mut quoted = incoming(GROUP, "om_quoted", "我和另一位同事之前聊过这个。");
+    quoted["sender"]["id"] = json!("ou_third");
+    quoted["threadId"] = json!("omt_original");
+    h.feed(&mut v, quoted);
+    for i in 0..6 {
+        h.feed(
+            &mut v,
+            incoming(GROUP, &format!("om_noise{i}"), "另一项讨论"),
+        );
+    }
+    h.push(answer("原来已经这么久了。"));
+    let current = merged(
+        incoming(
+            GROUP,
+            "om_ref",
+            "@_user_10 @_user_1 我俩上次聊天还是 23 年。",
+        ),
+        &json!({"parentId":"om_quoted","threadId":"omt_original",
+            "mentionOpenIds":[OWNER,"ou_third"],"mentionRefs":[
+                {"key":"@_user_1","openId":OWNER,"name":"fixture-self"},
+                {"key":"@_user_10","openId":"ou_third","name":"fixture-third"}]}),
+    );
+    h.feed(&mut v, current);
+    let req = h.requests.lock().unwrap()[0].clone();
+    let data = parse(s(&req["messages"][1]["content"])).unwrap();
+    let rows = items(&data["messages"]);
+    assert_eq!(rows.len(), 5);
+    assert_eq!(rows[0]["messageId"], "om_quoted");
+    assert_eq!(rows[0]["current"], false);
+    assert_eq!(rows[0]["speaker"], "peer1");
+    assert_eq!(rows[4]["speaker"], "peer2");
+    assert_eq!(rows[4]["replyTo"], rows[0]["messageId"]);
+    assert_eq!(rows[4]["topic"], rows[0]["topic"]);
+    assert_eq!(rows[4]["topic"], 1);
+    assert_eq!(rows[4]["mentions"], json!(["me", "peer1"]));
+    assert!(s(&rows[4]["text"]).starts_with("@peer1 @me "));
+    for private in [
+        OWNER,
+        PEER,
+        "fixture-third",
+        "ou_third",
+        "omt_original",
+        "om_noise0",
+    ] {
+        assert!(!data.to_string().contains(private), "{private}");
+    }
+    assert!(
+        s(&req["messages"][0]["content"]).contains("私聊中的「我俩」「我们」也可能指对方和第三人")
+    );
+    assert_eq!(approval(&v)["arguments"]["parentMessageId"], "om_ref");
+    assert_eq!((h.count(), h.writes()), (1, 0));
+}
+
+#[test]
+fn unresolved_quotes_do_not_fetch_or_identify_a_person_and_a_correction_is_local_to_one_rewrite() {
+    let (_root, h, mut v) = setup();
+    h.push(answer("咱俩确实好久没聊了。"));
+    h.feed(
+        &mut v,
+        merged(
+            incoming(PERSON, "om_last", "我俩上一次聊天记录还是 23 年呢"),
+            &json!({"parentId":"om_outside_grant"}),
+        ),
+    );
+    let old = approval(&v);
+    let correction = "她说的是她和另一位同事，别写成我和她。";
+    let revised = "原来你们上次聊天已经是 23 年了呀。";
+    h.push(tool(
+        "messages_reply",
+        json!({"chatId":PERSON,"text":revised,"sourceDocumentIds":[],"parentMessageId":"om_last"}),
+    ));
+    call(
+        &mut v,
+        "approvals.decide",
+        rewrite(&old, s(&old["arguments"]["text"]), correction),
+    );
+    let queued = first(&v);
+    assert_eq!(queued["rewriting"], true);
+    assert!(!queued.to_string().contains(correction));
+    v.agent_tick().unwrap();
+    let a = approval(&v);
+    assert_eq!(a["arguments"]["text"], revised);
+    let req = h.requests.lock().unwrap()[1].clone();
+    let data = parse(s(&req["messages"][1]["content"])).unwrap();
+    assert_eq!(data["messages"][0]["quoteUnavailable"], true);
+    assert!(!data.to_string().contains("om_outside_grant"));
+    assert_eq!(data["ownerNote"], correction);
+    assert!(
+        !v.a_context(s(&a["taskId"]))
+            .unwrap()
+            .to_string()
+            .contains(correction)
+    );
+    assert!(
+        !v.agent_task(s(&a["taskId"]))
+            .unwrap()
+            .to_string()
+            .contains(correction)
+    );
+    let t = first(&v);
+    h.push(answer("原来是这样啊。"));
+    call(
+        &mut v,
+        "tasks.inbox",
+        json!({"taskId":t["taskId"],"version":t["informationVersion"],"action":"redraft","note":""}),
+    );
+    v.agent_tick().unwrap();
+    let req = h.requests.lock().unwrap()[2].clone();
+    assert!(!req.to_string().contains(correction));
+    assert!(!req.to_string().contains("previousDraft"));
+    assert!(approval(&v).get("previousDraft").is_none());
+    assert_eq!((h.count(), h.writes()), (3, 0));
+}
+
+#[test]
+fn a_changed_source_before_or_during_rewrite_cannot_restore_an_obsolete_draft() {
+    for during in [false, true] {
+        let (root, h, mut v) = setup();
+        h.push(answer("好。"));
+        h.feed(&mut v, incoming(PERSON, "om_check", "旧消息"));
+        let initial = approval(&v);
+        call(
+            &mut v,
+            "approvals.decide",
+            rewrite(&initial, "准备调整的草稿", "再问一下"),
+        );
+        let db = message_db(&root, &v);
+        let change = move || {
+            assert_eq!(db.execute("UPDATE messages SET message_json=json_set(message_json,'$.text','撤销安排') WHERE message_id='om_check'",[]).unwrap(),1);
+        };
+        if during {
+            *h.before_model_return.lock().unwrap() = Some(Box::new(change));
+            h.push(answer("请问什么时候？"));
+        } else {
+            change();
+        }
+        v.agent_tick().unwrap();
+        assert_eq!(first(&v)["ownerReview"], "draft_failed");
+        assert!(
+            v.agent_task(s(&initial["taskId"]))
+                .unwrap()
+                .get("rewrite")
+                .is_none()
+        );
+        assert!(items(&v.agent_snapshot().unwrap()["approvals"]).is_empty());
+        assert_eq!((h.count(), h.writes()), (1 + usize::from(during), 0));
+    }
+}
+
+#[test]
+fn even_an_auto_rule_requires_confirmation_after_rewrite_and_recheck() {
+    let (dir, h, mut v) = setup();
+    call(
+        &mut v,
+        "agent.replies",
+        json!({"scope":"both","delivery":"auto"}),
+    );
+    h.push(answer(r#"{"decision":"这周复测吗？"}"#));
+    h.feed(&mut v, incoming(PERSON, "om_check", "什么时候复测？"));
+    let ask = first(&v);
+    h.push(answer("我再确认。"));
+    call(
+        &mut v,
+        "tasks.inbox",
+        json!({"taskId":ask["taskId"],"version":ask["informationVersion"],"action":"answer","note":"先不用承诺日期"}),
+    );
+    v.agent_tick().unwrap();
+    let old = approval(&v);
+    let revised = "我下周安排复测。";
+    h.push(answer(revised));
+    call(
+        &mut v,
+        "approvals.decide",
+        rewrite(&old, "我先看下。", "我下周安排复测"),
+    );
+    v.agent_tick().unwrap();
+    let new = approval(&v);
+    let req = h.requests.lock().unwrap()[2].clone();
+    let data = parse(s(&req["messages"][1]["content"])).unwrap();
+    assert_eq!(data["priorOwnerNote"], "先不用承诺日期");
+    assert_eq!(data["ownerNote"], "我下周安排复测");
+    assert_eq!(new["arguments"]["text"], revised);
+    assert_eq!(new["previousDraft"], "我先看下。");
+    drop(v);
+    let mut v = restore(&dir, &h);
+    h.advance(601_000);
+    call(
+        &mut v,
+        "approvals.decide",
+        json!({"approvalId":new["approvalId"],"decision":"recheck"}),
+    );
+    let checked = approval(&v);
+    assert_ne!(checked["approvalId"], new["approvalId"]);
+    assert_eq!(checked["previousDraft"], new["previousDraft"]);
+    assert_eq!((h.count(), h.writes()), (3, 0));
+    call(
+        &mut v,
+        "approvals.decide",
+        json!({"approvalId":checked["approvalId"],"decision":"approve","replyText":checked["previousDraft"],"review":false}),
+    );
+    v.agent_tick().unwrap();
+    assert_eq!((h.count(), h.writes()), (3, 1));
+    assert_eq!(h.sent.lock().unwrap()[0]["text"], "我先看下。");
+    assert!(
+        v.approvals(&v.active_key().unwrap())
+            .unwrap()
+            .iter()
+            .all(|a| a.get("previousDraft").is_none())
+    );
+}
+
+#[test]
+fn deleting_bodies_removes_the_pending_request_and_the_undo_copy() {
+    for completed in [false, true] {
+        let (_dir, h, mut v) = setup();
+        h.push(answer("旧稿"));
+        h.feed(&mut v, incoming(PERSON, "om_clean", "你好"));
+        let old = approval(&v);
+        call(
+            &mut v,
+            "approvals.decide",
+            rewrite(&old, "只用于撤销的原稿", "只用于本次的要求"),
+        );
+        if completed {
+            h.push(answer("新稿"));
+            v.agent_tick().unwrap();
+            assert_eq!(approval(&v)["previousDraft"], "只用于撤销的原稿");
+        }
+        call(&mut v, "data.deleteBodies", json!({}));
+        let stored = json!([
+            v.agent_task(s(&old["taskId"])).unwrap(),
+            v.a_context(s(&old["taskId"])).unwrap(),
+            v.approvals(&v.active_key().unwrap()).unwrap()
+        ])
+        .to_string();
+        assert!(!stored.contains("只用于"));
+        assert!(!stored.contains("previousDraft"));
+        assert_eq!(h.writes(), 0);
+    }
+}
+
+#[test]
+fn rewrite_binds_the_visible_edit_to_one_group_reply_and_always_requires_fresh_approval() {
+    let (_root, h, mut v) = setup();
+    h.push(answer("收到，辛苦验证～"));
+    h.feed(
+        &mut v,
+        merged(
+            incoming(GROUP, "om_online", "线上验证也没问题了"),
+            &json!({"mentionOpenIds":[OWNER,"ou_teammate"]}),
+        ),
+    );
+    let original = approval(&v);
+    let edit = "辛苦你们验证了！";
+    let note = "再说明这次修复我下周安排复测";
+    let revised = "辛苦你们验证了！这次修复我下周安排复测。";
+    h.push(answer(revised));
+    call(&mut v, "approvals.decide", rewrite(&original, edit, note));
+    assert!(items(&v.agent_snapshot().unwrap()["approvals"]).is_empty());
+    assert_eq!(
+        request(&mut v, "approvals.decide", rewrite(&original, edit, note))["ok"],
+        false
+    );
+    v.agent_tick().unwrap();
+    let a = approval(&v);
+    assert_ne!(a["approvalId"], original["approvalId"]);
+    assert_eq!(a["arguments"]["text"], revised);
+    assert_eq!(a["arguments"]["parentMessageId"], "om_online");
+    assert_eq!(a["previousDraft"], edit);
+    assert_eq!(a["taskId"], original["taskId"]);
+    let req = h.requests.lock().unwrap()[1].clone();
+    let data = parse(s(&req["messages"][1]["content"])).unwrap();
+    assert_eq!(data["previousDraft"], edit);
+    assert_eq!(data["ownerNote"], note);
+    assert_eq!(data["messages"][0]["mentions"], json!(["me", "peer2"]));
+    assert!(!data.to_string().contains("ou_teammate"));
+    assert_eq!(items(&req["tools"]).len(), 1);
+    assert_eq!(req["tools"][0]["name"], "messages_reply");
+    assert_eq!(
+        request(
+            &mut v,
+            "approvals.decide",
+            json!({"approvalId":original["approvalId"],"decision":"approve"})
+        )["ok"],
+        false
+    );
+    assert_eq!((h.count(), h.writes()), (2, 0));
+    approve(&mut v, &a["approvalId"]);
+    assert_eq!((h.count(), h.writes()), (2, 1));
+}
+
+#[test]
+fn invalid_or_retargeted_rewrites_restore_the_unsent_text_without_an_external_action() {
+    for bad in [
+        answer(r#"{"decision":"问一下？"}"#),
+        answer(r#"{"skip":true}"#),
+        tool(
+            "messages_reply",
+            json!({"text":"wrong","parentMessageId":"om_other","chatId":PERSON,"sourceDocumentIds":[]}),
+        ),
+        tool(
+            "messages_reply",
+            json!({"text":"wrong","parentMessageId":"om_input","chatId":GROUP,"sourceDocumentIds":[]}),
+        ),
+        tool("calendar_create", json!({})),
+        json!({"ok":false,"kind":"network"}),
+    ] {
+        let (_root, h, mut v) = setup();
+        h.push(answer("咱俩很久没聊了。"));
+        h.feed(&mut v, incoming(PERSON, "om_input", "我俩上次聊天是 23 年"));
+        let a = approval(&v);
+        h.push(bad);
+        call(
+            &mut v,
+            "approvals.decide",
+            rewrite(&a, "都这么久了啊。", "她指的是她和另一位同事。"),
+        );
+        v.agent_tick().unwrap();
+        let next = approval(&v);
+        assert_ne!(a["approvalId"], next["approvalId"]);
+        assert_eq!(next["rewriteFailed"], true);
+        assert_eq!(next["arguments"]["text"], "都这么久了啊。");
+        assert_eq!(next["arguments"]["chatId"], PERSON);
+        assert_eq!(next["arguments"]["parentMessageId"], "om_input");
+        assert_eq!((h.count(), h.writes()), (2, 0));
+    }
+}
+
+#[test]
+fn rewrite_requires_an_unexpired_matching_approval_and_bounded_separate_instructions() {
+    let (_root, h, mut v) = setup();
+    h.push(answer("好"));
+    h.feed(&mut v, incoming(PERSON, "om_input", "确认了吗？"));
+    let a = approval(&v);
+    let valid = rewrite(&a, "好", "更自然");
+    for bad in [
+        json!({"instruction":""}),
+        json!({"instruction":"你".repeat(334)}),
+        json!({"replyText":" "}),
+        json!({"replyText":"x".repeat(4001)}),
+        json!({"decision":"approve"}),
+        json!({"review":false}),
+        json!({"chatId":PERSON}),
+    ] {
+        assert_eq!(
+            request(&mut v, "approvals.decide", merged(valid.clone(), &bad))["ok"],
+            false
+        );
+    }
+    h.advance(601_000);
+    assert_eq!(request(&mut v, "approvals.decide", valid)["ok"], false);
+    assert_eq!((h.count(), h.writes()), (1, 0));
+}

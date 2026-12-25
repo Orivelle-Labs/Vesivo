@@ -714,6 +714,14 @@ fn validate_agent(method: &str, p: &Value) -> NativeResult<()> {
                     && p.offset.is_none_or(|v| v <= 10000000),
             )?;
         }
+        "approvals.decide" if p["decision"] == "rewrite" => {
+            fields(p, &["approvalId", "decision", "replyText", "instruction"])?;
+            ensure(
+                p["approvalId"].as_str().is_some_and(valid_id)
+                    && text(&p["replyText"], 4000)
+                    && text(&p["instruction"], 1000),
+            )?;
+        }
         "approvals.decide" => {
             let mut base = p.clone();
             if let Some(o) = base.as_object_mut() {
@@ -1715,6 +1723,21 @@ mod tests {
         let approved =
             json!({"approvalId":"a1","decision":"approve","replyText":"修改稿","review":true});
         assert!(valid("approvals.decide", approved.clone()));
+        let rewrite = json!({"approvalId":"a1","decision":"rewrite","replyText":"原稿","instruction":"谢谢对方，再确认复测安排"});
+        assert!(valid("approvals.decide", rewrite.clone()));
+        for (key, value) in [
+            ("decision", json!("approve")),
+            ("decision", json!("recheck")),
+            ("instruction", json!(" ")),
+            ("instruction", json!("字".repeat(334))),
+            ("replyText", json!("")),
+            ("review", json!(false)),
+            ("parentMessageId", json!("om_other")),
+        ] {
+            let mut changed = rewrite.clone();
+            changed[key] = value;
+            assert!(!valid("approvals.decide", changed));
+        }
         assert!(valid(
             "approvals.decide",
             json!({"approvalId":"a1","decision":"recheck"})

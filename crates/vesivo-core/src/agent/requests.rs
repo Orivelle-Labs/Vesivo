@@ -792,7 +792,10 @@ impl Service {
         }
         extend(&mut t, json!({"updatedAtMs":self.now(),"pendingCalls":[]}));
         inc(&mut t, "informationVersion", 1);
-        remove(&mut t, &["question", "suggestions", "autoRuleId"]);
+        remove(
+            &mut t,
+            &["question", "suggestions", "autoRuleId", "rewrite"],
+        );
         self.invalidate(s(&t["accountKey"]), s(&t["chatId"]), Some(id))?;
         self.save_context(id, &json!([]))?;
         self.save_task(&t)

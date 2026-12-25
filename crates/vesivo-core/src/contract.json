@@ -256,7 +256,8 @@
       "approvalId",
       "decision",
       "replyText",
-      "review"
+      "review",
+      "instruction"
     ],
     "tasks.list": [
       "offset",

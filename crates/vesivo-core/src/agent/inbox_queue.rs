@@ -10,6 +10,7 @@ pub(super) fn hold_for_owner(t: &mut V, kind: &str, reason: &str, at: i64) {
             "suggestions",
             "autoRuleId",
             "ownerNote",
+            "rewrite",
             "pauseSource",
             "renewedAtMs",
             "reviewFollowUp",
@@ -598,6 +599,7 @@ impl Service {
             &mut t,
             &[
                 "ownerNote",
+                "rewrite",
                 "question",
                 "suggestions",
                 "autoRuleId",

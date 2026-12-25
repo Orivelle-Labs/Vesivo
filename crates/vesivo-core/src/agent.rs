@@ -16,6 +16,7 @@ mod policy;
 mod reply;
 mod requests;
 pub(crate) mod retention;
+mod rewrite;
 mod storage;
 use reply::*;
 mod approvals;

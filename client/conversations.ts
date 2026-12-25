@@ -114,6 +114,7 @@ export function nextIssueKey(items:ConversationItem[], selected:string, previous
 
 export function progressLabel(t?: ConversationTask) {
   if (!t || (t.status !== 'queued' && t.status !== 'running')) return '';
+  if (t.rewriting) return t.status === 'queued' ? '等待改写' : '正在按要求改写草稿';
   if (t.renewedAtMs && !t.hasPendingCalls && !t.pendingCalls?.length) {
     return t.status === 'queued' ? '等待起草' : '正在生成草稿';
   }

@@ -403,7 +403,7 @@ impl Service {
             a["status"] = json!("expired");
             self.save_approval(&a, s(&t["accountKey"]))?;
         }
-        if verified && (yes(&p["draftOnly"]) || !t["focusDraft"].is_null()) {
+        if verified && (yes(&p["draftOnly"]) || reply_draft(t, p)) {
             extend(
                 t,
                 json!({"status":"completed","reason":null,"result":{"summary":if grant["automatic"].is_null(){"已确认发送并核验。"}else{"已自动发送并核验。"},"evidence":{"operationIds":[op_id]}}}),
@@ -617,9 +617,7 @@ impl Service {
                 self.review_verified(&task, &self.agent_operation(&op_id)?, &p)?;
                 if op["toolName"] == "messages_reply"
                     && is_reply_task(&task)
-                    && (yes(&p["draftOnly"])
-                        || !task["focusDraft"].is_null()
-                        || yes(&p["takenOver"]))
+                    && (yes(&p["draftOnly"]) || reply_draft(&task, &p) || yes(&p["takenOver"]))
                 {
                     verified_reply = Some(op_id.clone());
                 }

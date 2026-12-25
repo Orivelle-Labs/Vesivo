@@ -178,6 +178,16 @@
 #vesivo-ui .vc .draft-actions {border-top:1px solid var(--line);padding-top:13px;gap:5px;min-height:48px;flex-wrap:wrap}
 #vesivo-ui .vc .draft-actions .plain:first-child {margin-left:-7px}
 #vesivo-ui .vc .draft-actions .plain {color:var(--secondary)}
+#vesivo-ui .vc .draft-actions .rewrite-action {color:var(--blue);gap:5px;margin-right:4px}
+#vesivo-ui .vc .revision-form {border-top:1px solid var(--line);padding-top:10px}
+#vesivo-ui .vc .revision-form label>span {color:var(--blue);font-weight:600;font-size:13px}
+#vesivo-ui .vc .draft.revising>textarea {height:54px;margin-block:6px}
+#vesivo-ui .vc .draft.revising .revision-form textarea {padding:7px 10px;font-size:14px;line-height:1.5;height:60px;margin:6px 0 0;border:1px solid var(--line);border-radius:8px;background:var(--paper)}
+#vesivo-ui .vc .draft.revising .revision-form textarea:focus-visible {border-color:var(--blue);box-shadow:0 0 0 2px var(--vs-blue-tint)}
+#vesivo-ui .vc .revision-form .draft-actions {border:0;padding-top:9px;color:var(--muted);font-size:12.5px}
+#vesivo-ui .vc .revision-form [role=alert] {color:var(--gold)}
+#vesivo-ui .vc .revision-result {display:flex;align-items:center;gap:4px;font-size:12.5px;color:var(--muted);margin:0 0 6px}
+#vesivo-ui .vc .revision-result .plain {color:var(--blue);font-size:inherit;padding:2px 6px;min-height:24px}
 #vesivo-ui .vc .btn {padding:8px 14px;height:36px;font-weight:500;font-size:13px;color:var(--secondary);border:1px solid var(--line);background:var(--paper)}
 #vesivo-ui .vc .primary {font-size:14px;font-weight:550;background:var(--button);color:#fff;border:1px solid #2e557a;box-shadow:0 2px 3px #20334a12,inset 0 1px 0 #ffffff13;gap:8px;height:37px;padding:0 16px}
 #vesivo-ui .vc .primary:not(:disabled):hover {background:#294c6c;color:#fff}

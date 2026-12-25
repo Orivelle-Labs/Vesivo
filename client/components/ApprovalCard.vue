@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import CloudSources from './CloudSources.vue';
-import { computed, onBeforeUnmount, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
 import type { ReplyEdit } from '../conversations';
 import type { AgentApproval } from '../../shared/agent';
 import Icon from './Icon.vue';
@@ -28,7 +28,13 @@ watch(() => props.edit, (edit, previous) => {
 const finalText = computed(() => body.value + suffix.value);
 const edited = computed(() => isReply.value && finalText.value !== original.value);
 const invalid = computed(() => isReply.value && (!body.value.trim() || new TextEncoder().encode(finalText.value).length > 4000));
+const revising = ref(false), submitting = ref(false), instruction = ref('');
+const instructionEditor = ref<HTMLTextAreaElement>();
+const rewriteButton = ref<HTMLButtonElement>();
+const tooLong = computed(() => new TextEncoder().encode(instruction.value.trim()).length > 1000);
+const redo = ref<ReplyEdit>();
 function show() {
+  if (revising.value || submitting.value) return;
   if (!props.inline && !props.taskView) body.value = original.value.slice(0, original.value.length - suffix.value.length);
   if (!props.inline && !props.taskView) learn.value = true;
   reviewed.value = false; open.value = true;
@@ -49,6 +55,59 @@ const imageCount = computed(() => isReply.value ? task.value?.imageSources?.leng
 watch([() => props.approval.approvalId, () => props.approval.digest, () => props.approval.policyVersion, () => props.approval.chatId], () => { open.value = false; reviewed.value = false; body.value = ''; });
 watch(() => client.snapshot?.connection.accountAlias, () => { open.value = false; reviewed.value = false; });
 const enabled = computed(() => client.canRunAgent && client.snapshot?.agent.enabled && !client.snapshot.runtime.paused && !client.snapshot.runtime.sleeping);
+const canRewrite = computed(() => !!props.redraft && props.inline && isReply.value && enabled.value
+  && canDecide.value && !client.busy && !submitting.value && !invalid.value && !open.value);
+const readyToRewrite = computed(() => canRewrite.value && revising.value && !!instruction.value.trim() && !tooLong.value);
+function resetRewrite() {
+  instruction.value = '';
+  revising.value = false;
+}
+watch([() => props.approval.approvalId, () => props.approval.digest, () => props.approval.policyVersion,
+  () => props.approval.chatId, () => client.snapshot?.connection.accountAlias, () => client.snapshot?.connection.sessionId], () => {
+  resetRewrite();
+  redo.value = undefined;
+});
+function startRewrite() {
+  if (!canRewrite.value) return;
+  reviewed.value = false;
+  revising.value = true;
+  nextTick(() => instructionEditor.value?.focus());
+}
+function cancelRewrite() {
+  if (submitting.value) return;
+  resetRewrite();
+  nextTick(() => rewriteButton.value?.focus());
+}
+async function submitRewrite() {
+  if (!readyToRewrite.value) return;
+  const approvalId = props.approval.approvalId;
+  submitting.value = true;
+  try {
+    const result = await client.call('approvals.decide', {
+      approvalId, decision:'rewrite', replyText:finalText.value, instruction:instruction.value.trim(),
+    });
+    if (result && props.approval.approvalId === approvalId) resetRewrite();
+  } finally {
+    submitting.value = false;
+  }
+}
+function rewriteKey(event:KeyboardEvent) {
+  if (event.isComposing) return;
+  if (event.key === 'Escape') {
+    event.preventDefault();
+    cancelRewrite();
+  } else if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
+    event.preventDefault();
+    void submitRewrite();
+  }
+}
+function restoreDraft() {
+  if (!props.approval.previousDraft || !canDecide.value || client.busy || submitting.value) return;
+  const target = redo.value ?? {body:props.approval.previousDraft, learn:false};
+  redo.value = redo.value ? undefined : {body:body.value,learn:learn.value};
+  learn.value = target.learn;
+  body.value = target.body;
+}
 const simple = computed(() => props.inline && isReply.value && !(props.approval.arguments.sourceDocumentIds as string[] | undefined)?.length && props.approval.reason === '请核对并确认这条回复。');
 const recipientName = computed(()=>chatName(String(props.approval.arguments.chatId || props.approval.chatId)));
 const invalidBuffer = computed(()=>!buffer.value.trim() || new TextEncoder().encode(buffer.value+suffix.value).length>4000);
@@ -59,6 +118,7 @@ function saveDraft() {
 function decline() { declining.value = true; }
 defineExpose({simple,show,decline,enabled,canDecide});
 async function decide(decision: 'approve' | 'reject', direct = false) {
+  if (revising.value || submitting.value) return;
   if (decision === 'approve' && !enabled.value) return;
   if (direct && simple.value && !open.value) reviewed.value = true;
   if (!canDecide.value || (decision === 'approve' && (!reviewed.value || invalid.value))) return;
@@ -94,27 +154,47 @@ async function decide(decision: 'approve' | 'reject', direct = false) {
       </div>
     </Modal>
   </template>
-  <article v-else-if="inline && isReply" class="draft">
+  <article v-else-if="inline && isReply" class="draft" :class="{revising}">
     <div class="editor-title">
-      <button class="review-link" aria-label="审阅回复" title="审阅回复" @click="show"><strong><Icon name="spark"/>回复草稿</strong></button>
+      <button class="review-link" aria-label="审阅回复" title="审阅回复" :disabled="revising" @click="show"><strong><Icon name="spark"/>回复草稿</strong></button>
       <small v-if="!inCard || imageCount" class="ellipsis">
         <template v-if="!inCard">{{ recipient || chatName(approval.chatId) }}<template v-if="messageCount && messageCount>1"> · 合并回复 {{ messageCount }} 条消息</template></template>
         <template v-if="imageCount">{{inCard?'':' · '}}起草参考 {{ imageCount }} 张图片</template>
       </small>
       <span class="spacer"></span>
-      <button v-if="canClose" type="button" class="plain" :disabled="client.busy || !client.feishuReady || !canDecide" @click="emit('track')"><Icon name="addTask"/>转为任务</button>
-      <button v-if="redraft" class="plain" :disabled="client.busy || !enabled || !canDecide" @click="emit('redraft')"><Icon name="refresh"/>重新起草</button>
+      <button v-if="canClose && !revising" type="button" class="plain" :disabled="client.busy || !client.feishuReady || !canDecide" @click="emit('track')"><Icon name="addTask"/>转为任务</button>
+      <button v-if="redraft && !revising" class="plain" :disabled="client.busy || !enabled || !canDecide" @click="emit('redraft')"><Icon name="refresh"/>重新起草</button>
     </div>
     <textarea v-if="simple" aria-label="回复草稿" rows="3" v-model="body" :disabled="!canDecide || client.busy"/>
     <p v-else class="vs-preserve-text vc-review">{{ body }}</p>
     <p v-if="suffix" class="vs-field-help">{{ suffix }}</p>
     <p v-if="invalid" class="vs-field-help">请填写正文，含标识最多 4000 字节。</p>
-    <label v-if="simple && edited" class="vs-consent"><input v-model="learn" type="checkbox">核验后复盘修改稿</label>
-    <div class="draft-actions">
+    <div v-if="!revising && approval.previousDraft" class="revision-result" role="status">
+      <span>{{redo ? '已恢复原稿' : '已按要求改写'}}</span>
+      <button class="plain" type="button" :disabled="client.busy || !canDecide" @click="restoreDraft">{{redo ? '恢复改写稿' : '恢复原稿'}}</button>
+    </div>
+    <p v-else-if="!revising && approval.rewriteFailed" role="status" class="vs-field-help">改写未完成，已恢复原稿。你可以继续编辑或重试。</p>
+    <label v-if="simple && edited && !revising" class="vs-consent"><input v-model="learn" type="checkbox">核验后复盘修改稿</label>
+    <form v-if="revising" class="revision-form" aria-label="按要求改写" @submit.prevent="submitRewrite">
+      <label>
+        <span>修改要求</span>
+        <textarea ref="instructionEditor" v-model="instruction" rows="2" aria-label="修改要求" autocomplete="off"
+          placeholder="例如，补充我下周安排复测，或说明这句话指的是谁" :disabled="client.busy || submitting || !canDecide" @keydown.stop="rewriteKey"/>
+      </label>
+      <div class="draft-actions">
+        <span v-if="tooLong" role="alert">修改要求最多 1000 字节</span>
+        <span v-else role="status">{{submitting ? '正在提交改写要求…' : '仅改写草稿，发送前仍需确认'}}</span>
+        <span class="spacer"></span>
+        <button type="button" class="plain" :disabled="submitting" @click="cancelRewrite">取消</button>
+        <button type="submit" class="primary" :disabled="!readyToRewrite"><Icon name="spark"/>生成改写</button>
+      </div>
+    </form>
+    <div v-else class="draft-actions">
       <button v-if="canClose" class="plain" type="button" title="本轮由你自行回复，不影响后续来信" :disabled="client.busy || !canDecide" @click="emit('takeover')"><Icon name="hand"/>这次我回复</button>
       <button v-if="canClose" class="plain" type="button" title="结束本轮处理，不发消息" :disabled="client.busy || !canDecide" @click="emit('dismiss')">无需回复</button>
       <button v-if="!canClose" class="plain" type="button" :disabled="client.busy || !canDecide" @click="decide('reject')">放弃草稿</button>
       <span class="spacer"></span>
+      <button v-if="redraft" ref="rewriteButton" class="plain rewrite-action" type="button" :disabled="!canRewrite" @click="startRewrite"><Icon name="edit"/>按要求改写</button>
       <button v-if="simple && !open" class="primary" type="button" :disabled="client.busy || !enabled || invalid || !canDecide" @click="decide('approve',true)"><Icon name="plane"/>确认发送</button>
       <button v-else-if="!simple" class="primary" @click="show">核对详情</button>
     </div>

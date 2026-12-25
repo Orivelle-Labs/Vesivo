@@ -1770,6 +1770,7 @@ fn archived_js_matches_draft_with_explicit_broadcast_and_decision_prompt_changes
     let mut expected = trace["requests"].clone();
     let prompt = &mut expected[0]["messages"][0]["content"];
     *prompt = json!(s(prompt)
+        .replace("peer 编号区分其他发言人。", "peer 编号区分其他发言人。按每条消息的发言人视角理解人称。speaker 是说话人，mentions 是被提及者，replyTo 指向引用的消息，topic 相同表示同一话题线索。被提及、被回复和被谈论的人可能不同。结合引用、时间间隔、前后文及本人纠正判断指代，连续来信也可能换了话题。私聊中的「我俩」「我们」也可能指对方和第三人。证据不足时自然省略有歧义的称呼，不擅自改成「咱俩」、认领他人的经历或承诺。涉及责任、安排且无法确定时先核实。不要把内部代号写进回复。")
         .replace("群聊只判断明确发给本人的来信。", "群内 @本人和 @所有人都属于本人的来信。")
         .replace("再回复只会重复或客套时", "再回复只会重复或客套且本人没有要求起草时")
         .replace(
@@ -2086,6 +2087,8 @@ mod cloud_tests;
 mod focus_tests;
 #[path = "inbox_tests.rs"]
 mod inbox_tests;
+#[path = "rewrite_tests.rs"]
+mod rewrite_tests;
 #[path = "vision_tests.rs"]
 mod vision_tests;
 
