@@ -169,13 +169,34 @@ try {
   await dialog.waitFor();
   await shot('review');
   await click('稍后处理',dialog);
-  await tab('confirm');
+  const switchTabs=keys=>el('.vt .board').evaluate(async (board,keys)=>{
+    const bar=board.querySelector('.tabbar');
+    for (const key of keys) {
+      bar.querySelector('[data-tab="'+key+'"]').click();
+      await new Promise(requestAnimationFrame);
+    }
+    const effects=bar.getAnimations({subtree:true});
+    const slide=effects.some(a=>a.transitionProperty==='transform');
+    const fades=[...board.querySelectorAll('.feed,.right')].filter(pane=>
+      pane.getAnimations().some(a=>a.animationName==='vs-reveal')).map(pane=>pane.className);
+    await Promise.allSettled(effects.map(a=>a.finished));
+    const active=bar.querySelector('[aria-pressed=true]');
+    const line=getComputedStyle(bar,'::before');
+    const aligned=new DOMMatrix(line.transform).m41===active.offsetLeft && parseFloat(line.width)===active.offsetWidth;
+    const staticLine=getComputedStyle(active,'::after').display!=='none';
+    return {tab:active.dataset.tab,slide,fades,aligned,staticLine};
+  },keys);
+  await page.emulateMedia({reducedMotion:'no-preference'});
+  assert.deepEqual(await switchTabs(['done','todo','confirm']),
+    {tab:'confirm',slide:true,fades:['feed','right'],aligned:true,staticLine:false});
   await el('.agent-draft').waitFor();
   await shot('approval');
   const search=page.getByRole('searchbox');
   const heading=async title=>hero.getByText(title,{exact:true}).waitFor();
   const undoLast=async()=>{await click('撤销');await el('.snack').getByText('已撤销',{exact:true}).waitFor();};
-  await tab('todo');
+  await page.emulateMedia({reducedMotion:'reduce'});
+  assert.deepEqual(await switchTabs(['todo']),{tab:'todo',slide:false,fades:[],aligned:false,staticLine:true});
+  await page.emulateMedia({reducedMotion:'no-preference'});
   for(const [width,height] of [[1440,900],[1024,740],[862,678],[390,844]]) {
     await page.setViewportSize({width,height});
     await shot('width-'+width);

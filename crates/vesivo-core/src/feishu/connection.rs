@@ -1,5 +1,5 @@
 use super::*;
-fn initial(profile: &str) -> V {
+pub(super) fn initial(profile: &str) -> V {
     json!({"profile":PROFILE,"profileInstance":profile,"independentStorageAccepted":false,"pendingIndependentConfirmation":true,"assetState":"verified","configState":"missing","oauthState":"disconnected","identityState":"unverified","sessionId":null,"attemptId":null,"displayName":null,"accountAlias":null,"scopeGranted":[],"scopeMissing":[],"refresh":{"issued":false,"expiresAt":null,"status":"not_verified"},"readReady":false,"sendAvailable":false,"reason":null,"canOpenBrowser":false,"sharedStorageAccepted":false})
 }
 fn problem(r: &V) -> (&'static str, String) {
@@ -30,7 +30,7 @@ fn problem(r: &V) -> (&'static str, String) {
             "dpop_proof_failed" => "本次请求未能生成 DPoP 签名。请在这台 Mac 上重新核对连接。",
             "dpop_unbound" => "这台 Mac 上保存的登录未绑定 DPoP 密钥。请用原飞书账号重新授权。",
             "dpop_issuance" if r["reason"] == "bearer_issued" => {
-                "飞书本次只返回了普通登录凭据（Bearer），缺少设备绑定（DPoP）。已保留配置，请联系飞书支持核对本次签发。"
+                "飞书本次只返回了普通登录凭据（Bearer），缺少设备绑定（DPoP）。"
             }
             "dpop_issuance" => {
                 "本次授权未取得绑定本机的登录凭据（DPoP）。已保留应用配置，请联系飞书支持核对凭据签发情况。"
@@ -76,10 +76,10 @@ fn problem(r: &V) -> (&'static str, String) {
     };
     (state, reason)
 }
-fn binding(data: &V, instance: &str) -> V {
+pub(super) fn binding(data: &V, instance: &str) -> V {
     json!({"platform":"feishu","tenantId":data["tenantId"],"appId":data["appId"],"userOpenId":data["userOpenId"],"configInstance":instance})
 }
-fn tool_permissions(granted: &V) -> V {
+pub(super) fn tool_permissions(granted: &V) -> V {
     json!(
         READ_SCOPES
             .iter()
@@ -87,7 +87,7 @@ fn tool_permissions(granted: &V) -> V {
             .collect::<Vec<_>>()
     )
 }
-fn refresh_metadata(data: &V) -> V {
+pub(super) fn refresh_metadata(data: &V) -> V {
     json!({"issued":yes(&data["refreshTokenPresent"]),"expiresAt":data["refreshExpiresAt"],"status":"local_metadata",
         "accessExpiresAt":data["accessExpiresAt"],"tokenType":data["tokenType"],"dpopKeyStatus":data["dpopKeyStatus"],
         "dpopKeyProvider":data["dpopKeyProvider"],"dpopKeySecurityLevel":data["dpopKeySecurityLevel"]})
@@ -134,6 +134,18 @@ impl Service {
             c["reason"] = json!("已有连接记录，恢复后核对本人身份。");
         }
         if c["configState"] == "ready" && c["identityState"] == "unverified" {
+            // 1.2.6 stored an exact, locally generated message for this
+            // specific result even when diagnostic retention was disabled.
+            if c["oauthState"] == "needs_authorization"
+                && c["dpopFailure"] == "issuance"
+                && app_id(&c["authorizationApp"])
+                && c["reason"]
+                    == "飞书本次只返回了普通登录凭据（Bearer），缺少设备绑定（DPoP）。已保留配置，请联系飞书支持核对本次签发。"
+            {
+                c["bearerIssued"] = json!(true);
+                c["reason"] =
+                    json!(problem(&json!({"subtype":"dpop_issuance","reason":"bearer_issued"})).1);
+            }
             if matches!(
                 s(&c["oauthState"]),
                 "complete" | "partial" | "network_error"
@@ -150,9 +162,9 @@ impl Service {
                 c["reason"] = json!(problem(&json!({"subtype":"dpop_required"})).1);
             }
         }
-        Ok(())
+        self.validate_app_selection()
     }
-    fn dpop_failure(&self) -> Option<&str> {
+    pub(super) fn dpop_failure(&self) -> Option<&str> {
         let c = &self.connection;
         let stage = s(&c["dpopFailure"]);
         (c["configState"] == "ready"
@@ -204,6 +216,12 @@ impl Service {
         }
         if let Some(stage) = self.dpop_failure() {
             c["dpopFailure"] = json!(stage);
+        }
+        if let Some(state) = self.bearer_recovery() {
+            c["bearerRecovery"] = json!(state);
+        }
+        if self.replacing_app() {
+            c["replacingApp"] = json!(true);
         }
         if self.connection["canRecheckDpop"] == true
             && c["oauthState"] == "needs_authorization"
@@ -269,6 +287,8 @@ impl Service {
         self.stop();
         remove(&mut self.connection, "canRecheckDpop");
         remove(&mut self.connection, "dpopFailure");
+        remove(&mut self.connection, "bearerIssued");
+        remove(&mut self.connection, "replacementResult");
         self.connection["sessionId"] = json!(self.id());
         self.connection["identityState"] = json!("unverified");
         self.connection["oauthState"] = json!("polling");
@@ -278,9 +298,13 @@ impl Service {
         if self.startup_handled {
             return Ok(());
         }
+        // A recognition window includes a fresh ID and timestamp. Create it
+        // only after the supervisor has verified the deterministic trial copy.
+        self.atomic(|| self.migrate_task_extraction())?;
         self.startup_handled = true;
         let c = &self.connection;
         if self.connection_busy()
+            || self.replacing_app()
             || self.sleeping
             || !self.independent_ready()
             || c["assetState"] != "verified"
@@ -313,7 +337,7 @@ impl Service {
         Ok(())
     }
     fn start_connection(&mut self, mode: &str) -> Result<()> {
-        if !matches!(mode, "create" | "restore" | "reauthorize") {
+        if !matches!(mode, "create" | "restore" | "reauthorize" | "replaceApp") {
             return fail("validation", "请选择新连接或恢复。");
         }
         self.require_owned()?;
@@ -322,6 +346,16 @@ impl Service {
         }
         if self.feishu.job.is_some() {
             return fail("conflict", "当前连接仍在进行。");
+        }
+        if mode == "replaceApp" {
+            return self.start_replacement();
+        }
+        if self.replacing_app()
+            && (self.connection_busy()
+                || self.connection["identityState"] == "awaiting_confirmation"
+                || mode == "reauthorize")
+        {
+            return fail("conflict", "请先完成本次应用选择或返回原应用。");
         }
         let recovery = matches!(
             s(&self.connection["configState"]),
@@ -343,6 +377,9 @@ impl Service {
             );
         }
         let config = self.has_config()?;
+        if self.replacing_app() && mode == "create" && !config {
+            return fail("conflict", "请先恢复本次选择或返回原应用。");
+        }
         if mode == "reauthorize" {
             if self.dpop_failure().is_none() || !config || self.connection_busy() {
                 return fail("conflict", "原连接状态已变化，未重新授权或创建应用。");
@@ -394,6 +431,22 @@ impl Service {
         Ok(())
     }
     pub(crate) fn connection_handle(&mut self, method: &str, p: &V) -> Result<V> {
+        if self.replacing_app() {
+            match method {
+                "connection.cancel" | "connection.disconnect" => {
+                    self.return_to_original(SelectionEnd::Cancelled)?;
+                    return Ok(V::Null);
+                }
+                "connection.confirmIdentity" => {
+                    self.confirm_replacement()?;
+                    return Ok(V::Null);
+                }
+                "connection.prepare" | "connection.archivePreparation" => {
+                    return fail("conflict", "请先完成本次应用选择或返回原应用。");
+                }
+                _ => (),
+            }
+        }
         match method {
             "runtime.startup" => self.restore_startup()?,
             "connection.prepare" => {
@@ -402,7 +455,7 @@ impl Service {
                     return fail("permission", "连接需要本人同意 Vesivo 独立保存配置与登录。");
                 }
                 let probe = self
-                    .feishu_root()
+                    .selected_directory()?
                     .join("config")
                     .join(format!(".write-probe-{}", self.id()));
                 fs::OpenOptions::new()
@@ -473,6 +526,10 @@ impl Service {
                 {
                     self.auth_step(Stage::Wait);
                     self.auth_end(Code::Expired, None);
+                    if self.replacing_app() {
+                        self.return_to_original(SelectionEnd::Failed)?;
+                        return Ok(V::Null);
+                    }
                     self.connection["oauthState"] = json!("expired");
                     self.ephemeral = V::Null;
                     self.changed()?;
@@ -574,9 +631,25 @@ impl Service {
         self.feishu.job = None;
         let (state, mut reason) = problem(r);
         self.auth_problem(r);
+        let bearer = r["subtype"] == "dpop_issuance" && r["reason"] == "bearer_issued";
+        if self.replacing_app()
+            && (self.connection["configState"] == "ready"
+                || matches!(state, "expired" | "declined_by_owner"))
+        {
+            let outcome = if bearer && self.candidate_configured() {
+                SelectionEnd::BothBearer
+            } else {
+                SelectionEnd::Failed
+            };
+            return self.return_to_original(outcome);
+        }
         let c = &mut self.connection;
         remove(c, "canRecheckDpop");
         remove(c, "dpopFailure");
+        remove(c, "bearerIssued");
+        if bearer {
+            c["bearerIssued"] = json!(true);
+        }
         let sub = s(&r["subtype"]);
         if sub.starts_with("dpop_") {
             c["identityState"] = json!("unverified");
@@ -635,7 +708,12 @@ impl Service {
             self.inspect_preparation(false, None)?
         }
         self.connection["configState"] = json!("ready");
-        self.connection["authorizationApp"] = json!(self.configured_app()?);
+        let app = json!(self.configured_app()?);
+        if self.replacing_app() && !self.candidate_matches(&app) {
+            return self.login_failure(&json!({"kind":"auth","subtype":"dpop_config"}));
+        }
+        self.connection["authorizationApp"] = app;
+        self.auth_app(s(&self.connection["authorizationApp"]));
         let login = self.cli("beginLogin", &json!({"scopes":scopes}))?;
         self.running_connection()?;
         if login["ok"] != true {
@@ -669,7 +747,9 @@ impl Service {
         }
         self.running_connection()?;
         self.auth_step(Stage::Wait);
-        let poll = self.host.wait_login(s(&self.ephemeral["deviceCode"]))?;
+        let poll = self
+            .host
+            .wait_login(s(&self.ephemeral["deviceCode"]), self.cli_slot()?)?;
         self.await_authorization(saved, poll)
     }
     pub(super) fn await_authorization(&mut self, saved: bool, mut poll: LoginWait) -> Result<()> {
@@ -679,6 +759,7 @@ impl Service {
             return Ok(());
         };
         self.running_connection()?;
+        self.auth_exchange_id(&r["feishuLogId"]);
         if r["ok"] != true {
             if r["kind"] == "auth" && s(&r["subtype"]).starts_with("dpop_") {
                 self.auth_step(Stage::Exchange);
@@ -724,6 +805,9 @@ impl Service {
         self.running_connection()?;
         if r["reason"] == "login_identity_mismatch" {
             self.auth_end(Code::IdentityMismatch, None);
+            if self.replacing_app() {
+                return self.return_to_original(SelectionEnd::Failed);
+            }
             self.stop();
             self.connection["identityState"] = json!("mismatch");
             self.connection["reason"] = json!("网页确认与当前本人身份不一致，请重新核对。");
@@ -744,7 +828,12 @@ impl Service {
             self.connection["identityState"] = json!("unverified");
             return self.login_failure(&json!({"kind":"auth","subtype":issue}));
         }
-        let b = binding(data, &self.config_instance);
+        let replacing = self.replacing_app();
+        if replacing && !self.candidate_matches(&data["appId"]) {
+            self.auth_end(Code::IdentityMismatch, None);
+            return self.return_to_original(SelectionEnd::Failed);
+        }
+        let b = binding(data, self.binding_instance());
         let key = binding_key(&b)?;
         if expected.is_some_and(|v| v != b["userOpenId"]) {
             self.auth_end(Code::IdentityMismatch, None);
@@ -763,7 +852,10 @@ impl Service {
             c["refresh"] = refresh_metadata(data);
             remove(c, "canRecheckDpop");
             remove(c, "dpopFailure");
-            remove(c, "authorizationApp");
+            if !replacing {
+                remove(c, "authorizationApp");
+            }
+            remove(c, "multipleBearer");
             if data["displayName"].is_string() {
                 c["displayName"] = data["displayName"].clone();
             } else if old != key && expected.is_none() {
@@ -779,7 +871,7 @@ impl Service {
         // The login check has completed. Keep its record with the identified
         // owner. It is not visible in the anonymous history before confirmation.
         self.auth_end(Code::Ok, Some(&key));
-        if !old.is_empty() && old != key {
+        if !replacing && !old.is_empty() && old != key {
             self.stop();
             self.revoke_all(None)?;
             self.paused = true;
@@ -788,7 +880,7 @@ impl Service {
                 json!("检测到不同账号，旧选择和许可已停止。确认后为此账号建立独立范围。");
         }
         self.connection["accountAlias"] = json!(format!("account-{}", &key[..12]));
-        if old == key && !yes(&self.connection["pendingIndependentConfirmation"]) {
+        if !replacing && old == key && !yes(&self.connection["pendingIndependentConfirmation"]) {
             self.connection["identityState"] = json!("verified");
             remove(&mut self.connection, "pendingBinding");
         } else {

@@ -120,23 +120,19 @@ impl Service {
                 valid(p["enabled"].is_boolean(), "代理开关无效。")?;
                 if yes(&p["enabled"]) {
                     self.agent_owner()?;
+                    allow(!self.collection_paused()?, "请先恢复自动收集。")?;
                     allow(
                         model_ready(&self.model),
                         "请先配置并核对模型，再审阅并启用代理。",
                     )?;
+                    self.aset("enabled", &json!(true))?;
                 } else {
+                    self.agent_tx(|| self.disable_agent())?;
                     self.agent_stop();
-                    for mut a in self.approvals(&account)? {
-                        if a["status"] == "approved" {
-                            a["status"] = json!("expired");
-                            self.save_approval(&a, &account)?
-                        }
-                    }
                 }
-                self.aset("enabled", &p["enabled"])?;
             }
             "agent.replies" => {
-                fields(p, &["scope", "delivery"], &["taskExtraction"])?;
+                fields(p, &["scope", "delivery"], &["cloudDocuments"])?;
                 self.agent_owner()?;
                 valid(
                     one_of(&p["scope"], &["both", "direct", "mentioned"])
@@ -145,7 +141,16 @@ impl Service {
                 )?;
                 let old = self.reply_settings(&account)?;
                 let changed = p["scope"] != old["scope"] || p["delivery"] != old["delivery"];
-                if changed || p.get("taskExtraction").is_some() {
+                if let Some(value) = p.get("cloudDocuments") {
+                    valid(value.is_boolean(), "云文档设置无效。")?;
+                    allow(
+                        !yes(value)
+                            || model_ready(&self.model)
+                                && !s(&self.model["fingerprint"]).is_empty(),
+                        "请先核对接收文档的模型。",
+                    )?;
+                }
+                if changed || p.get("cloudDocuments").is_some() {
                     allow(
                         !changed
                             || p["delivery"] != "auto"
@@ -156,8 +161,8 @@ impl Service {
                         "请在飞书账号中添加回复权限。",
                     )?;
                     self.agent_tx(|| {
-                        if let Some(consent) = p.get("taskExtraction") {
-                            self.set_task_extraction(&account, consent)?;
+                        if let Some(value) = p.get("cloudDocuments") {
+                            self.set_cloud_reading(&account, yes(value))?;
                         }
                         if !changed {
                             return Ok(());
@@ -223,7 +228,7 @@ impl Service {
                 self.agent_owner()?;
                 self.agent_tx(|| {
                     if self.default_policy(&account)?["policyId"] == p["policyId"] {
-                        self.aset(&format!("defaultPolicy:{account}"), &V::Null)?;
+                        self.save_default_policy(&account, &V::Null)?;
                         self.agent_sync_read_policies(None, false)
                     } else {
                         let mut old = self
@@ -655,7 +660,7 @@ impl Service {
                     || t["status"] == "unknown"),
             "请在会话中管理关注。",
         )?;
-        allow(t["extraction"].is_null(), "待办识别由自主代理设置管理。")?;
+        allow(t["extraction"].is_null(), "待办识别由自主代理自动处理。")?;
         allow(t["learning"].is_null(), "请在记忆中管理学习。")?;
         allow(
             t["review"].is_null() || t["status"] != "cancelled",

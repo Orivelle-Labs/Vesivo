@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import CloudSources from './CloudSources.vue';
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import type { ReplyEdit } from '../conversations';
 import type { AgentApproval } from '../../shared/agent';
@@ -7,7 +8,7 @@ import Modal from './Modal.vue';
 import MessageText from './MessageText.vue';
 import { useClientStore } from '../stores/client';
 import { approvalFields, dateLabel, toolLabels } from '../agent';
-const props = defineProps<{ approval: AgentApproval; inline?: boolean; taskView?: boolean; edit?: ReplyEdit; recipient?: string; messageCount?:number; redraft?: boolean; canClose?:boolean }>();
+const props = defineProps<{ approval: AgentApproval; inline?: boolean; inCard?: boolean; taskView?: boolean; edit?: ReplyEdit; recipient?: string; messageCount?:number; redraft?: boolean; canClose?:boolean }>();
 const emit = defineEmits<{ 'update:edit': [edit: ReplyEdit]; redraft: []; dismiss: []; takeover: []; track: [] }>();
 const client = useClientStore();
 const open = ref(false), reviewed = ref(false), now = ref(Date.now());
@@ -71,6 +72,7 @@ async function decide(decision: 'approve' | 'reject', direct = false) {
       <h3>准备以你的身份发送</h3>
       <button type="button" class="textbtn" :disabled="!canDecide || client.busy" @click="buffer=body;editing=true"><Icon name="edit"/>编辑草稿</button>
     </div>
+    <CloudSources :documents="task?.cloudDocuments"/>
     <div class="agent-draft"><b>发到 {{recipientName}}</b><p>{{finalText}}</p></div>
     <Modal :open="editing" title="编辑草稿" :description="'收件会话为「'+recipientName+'」。保存后还需确认才能发送。'" @update:open="editing=$event">
       <form class="vt-form" @submit.prevent="saveDraft">
@@ -95,7 +97,10 @@ async function decide(decision: 'approve' | 'reject', direct = false) {
   <article v-else-if="inline && isReply" class="draft">
     <div class="editor-title">
       <button class="review-link" aria-label="审阅回复" title="审阅回复" @click="show"><strong><Icon name="spark"/>回复草稿</strong></button>
-      <small class="ellipsis">{{ recipient || chatName(approval.chatId) }}<template v-if="messageCount && messageCount>1"> · 合并回复 {{ messageCount }} 条消息</template><template v-if="imageCount"> · 起草参考 {{ imageCount }} 张图片</template></small>
+      <small v-if="!inCard || imageCount" class="ellipsis">
+        <template v-if="!inCard">{{ recipient || chatName(approval.chatId) }}<template v-if="messageCount && messageCount>1"> · 合并回复 {{ messageCount }} 条消息</template></template>
+        <template v-if="imageCount">{{inCard?'':' · '}}起草参考 {{ imageCount }} 张图片</template>
+      </small>
       <span class="spacer"></span>
       <button v-if="canClose" type="button" class="plain" :disabled="client.busy || !client.feishuReady || !canDecide" @click="emit('track')"><Icon name="addTask"/>转为任务</button>
       <button v-if="redraft" class="plain" :disabled="client.busy || !enabled || !canDecide" @click="emit('redraft')"><Icon name="refresh"/>重新起草</button>
@@ -123,10 +128,11 @@ async function decide(decision: 'approve' | 'reject', direct = false) {
     </div>
   </article>
   <Modal :open="open" :title="isReply ? '确认发送' : '审阅本次操作'" wide @update:open="open = $event">
+    <CloudSources v-if="isReply" :documents="task?.cloudDocuments"/>
     <dl class="vs-review-fields">
       <template v-for="field in fields" :key="field.label">
         <template v-if="field.label === '最终发送正文' && approval.incoming">
-          <dt>{{messageCount && messageCount>1 ? '最后一条来信（共 '+messageCount+' 条）':'对方消息'}}</dt><dd class="vs-preserve-text"><MessageText :text="approval.incoming"/></dd>
+          <dt>{{messageCount && messageCount>1 ? '最后一条来信（共 '+messageCount+' 条）':'对方消息'}}</dt><dd class="vs-preserve-text"><MessageText :text="approval.incoming" preview/></dd>
           <template v-if="imageCount"><dt>起草参考</dt><dd>已向模型提供 {{ imageCount }} 张图片，仅发送下方文字。</dd></template>
         </template>
         <dt>{{ field.label }}</dt>

@@ -93,7 +93,13 @@ impl Store {
         fs::set_permissions(path, fs::Permissions::from_mode(0o600))?;
         db.execute_batch("PRAGMA secure_delete=ON; PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000;")?;
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let backfill = !tx.table_exists(None, "inbox_traffic")?;
         tx.execute_batch(SCHEMA)?;
+        if backfill {
+            Self::count_incoming(&tx, key, s(&binding["userOpenId"]), i64::MIN)?;
+        } else if tx.exists("SELECT 1 FROM inbox_traffic WHERE account_key<>?", [key])? {
+            return Err(invalid_store());
+        }
         tx.execute("UPDATE operations SET status='unknown',updated_at_ms=? WHERE account_key=? AND status='sending'",params![now,key])?;
         // Old 0.3.0 stores have a complete schema and user_version 0.
         // No data or approval JSON is regenerated here.
@@ -150,6 +156,10 @@ impl Store {
         let mut inserted = HashSet::new();
         let mut duplicate_count = n(&summary["duplicateCount"]);
         let mut latencies = Vec::new();
+        let mut first_row = None;
+        // A dormant chat can reopen with a week-old checkpoint. Its two
+        // seconds of overlap must not resurrect rows already aged out.
+        let overlap = n(&chat["checkpointSec"]).saturating_mul(1000);
         {
             let mut lookup =
                 tx.prepare("SELECT chat_id FROM messages WHERE account_key=? AND message_id=?")?;
@@ -157,6 +167,7 @@ impl Store {
             for message in messages {
                 validate_message(message, id)?;
                 let mid = s(&message["messageId"]);
+                let at = n(&message["createTimeMs"]);
                 if let Some(known) = lookup
                     .query_row(params![self.key, mid], |r| r.get::<_, String>(0))
                     .optional()?
@@ -164,6 +175,10 @@ impl Store {
                     if known != id {
                         return fail("protocol", "消息已归属其他会话。");
                     }
+                    duplicate_count += 1;
+                    continue;
+                }
+                if !baseline && at <= overlap && at < retention::cutoff(now) {
                     duplicate_count += 1;
                     continue;
                 }
@@ -176,11 +191,15 @@ impl Store {
                     baseline,
                     !baseline && message["msgType"] != "system" && !yes(&message["deleted"])
                 ])?;
+                first_row.get_or_insert(tx.last_insert_rowid());
                 inserted.insert(mid.to_owned());
                 if !baseline {
                     latencies.push((now - n(&message["createTimeMs"])).max(0));
                 }
             }
+        }
+        if !baseline && let Some(first) = first_row {
+            Self::count_incoming(&tx, &self.key, &self.owner, first)?;
         }
         if summary.get("insertedCount").is_some() {
             summary["insertedCount"] = json!(inserted.len());
@@ -245,6 +264,7 @@ impl Store {
                 "text",
                 "richText",
                 "imageKeys",
+                "cloudLinks",
                 "mentionOpenIds",
                 "mentionsAll",
                 "unverifiedAll",

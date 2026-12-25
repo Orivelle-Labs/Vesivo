@@ -5,6 +5,7 @@ import type { AgentTask } from '../../shared/agent';
 import type { LocalTaskChange, PersonalTaskFields, ReviewDecision } from '../../shared/ipc';
 import { useClientStore } from '../stores/client';
 import { useLocalPage } from '../composables/useLocalPage';
+import { useSelectionIndicator } from '../composables/useSelectionIndicator';
 import { localDay, taskGroups, taskLists, taskTab, taskTabs, taskTitle, type TaskTab } from '../tasks';
 import Icon from '../components/Icon.vue';
 import Modal from '../components/Modal.vue';
@@ -15,6 +16,7 @@ import TaskReview from '../components/TaskReview.vue';
 const client = useClientStore(), route = useRoute();
 const {items:tasks,loaded,loading,load,latestItems} = useLocalPage<AgentTask>('tasks.work','tasks','workCount',100);
 const tab = ref<TaskTab>('todo'), search = ref(''), activeId = ref(''), mobile = ref(false);
+const tabbar = useSelectionIndicator(tab);
 const searchBox = ref<HTMLInputElement>(), feed = ref<HTMLElement>();
 const today = computed(()=>localDay(client.now));
 const names = computed(()=>new Map(client.snapshot?.chats.map(c=>[c.chatId,c.name])));
@@ -170,12 +172,12 @@ function caption(t:AgentTask) {
     </div>
     <section class="board" :class="{split:mobile && selected}" aria-label="任务列表及详情">
       <div class="left">
-        <div class="tabbar" role="group" aria-label="任务类型">
+        <div ref="tabbar" class="tabbar" role="group" aria-label="任务类型">
           <button v-for="(label,key) in taskTabs" :key="key" class="tab" :data-tab="key" type="button" :aria-pressed="tab===key" @click="switchTab(key)">
             {{label}}<b v-if="key!=='done' || search.trim()">{{lists[key].length}}</b>
           </button>
         </div>
-        <div ref="feed" class="feed" :aria-busy="loading">
+        <div :key="tab" ref="feed" class="feed" :aria-busy="loading">
           <button v-if="!loaded && !loading && groups.length" type="button" class="textbtn" @click="load()">加载未完成，点击重试</button>
           <section v-for="group in groups" :key="group.day" :aria-label="group.label">
             <h3 class="group" :class="{overdue:group.overdue}">{{group.label}}<b>{{group.rows.length}}</b></h3>

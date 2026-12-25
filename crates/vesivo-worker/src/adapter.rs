@@ -14,7 +14,9 @@ use std::{
 use vesivo_core::{Error, Result};
 use zeroize::Zeroizing;
 mod build;
+mod cloud;
 mod images;
+mod login_log;
 #[cfg(target_os = "macos")]
 pub(crate) use images::smaller_jpeg;
 mod parse;
@@ -88,22 +90,69 @@ pub(crate) fn call(
         "registration" => register(&params, cancelled),
         "cli" => {
             let (name, p) = (s(&params["name"]), &params["params"]);
+            let slot = serde_json::from_value(params["slot"].clone())
+                .map_err(|_| transport_error("validation"))?;
+            let base = vesivo_core::feishu_directory(root, slot);
+            if slot.is_some() && !private_profile(&base) {
+                return Err(transport_error("storage"));
+            }
+            let mut cmd = environment(root, cli, &base);
+            if matches!(name, "cloudMedia" | "cloudFile") {
+                return Ok(images::download_cloud(cmd, name, p, cancelled));
+            }
             if name == "messageImage" {
-                return Ok(images::download(root, cli, p, cancelled));
+                return Ok(images::download(cmd, p, cancelled));
             }
             let Some(plan) = build::plan(name, p) else {
                 return Ok(fail("validation"));
             };
-            let output = run(environment(root, cli), &plan, cancelled);
-            Ok(parse::handle(name, p, &plan, output))
+            let log = (name == "completeLogin")
+                .then(|| login_log::Attempt::start(&mut cmd, &base.join("logs")))
+                .flatten();
+            let output = run(cmd, &plan, cancelled);
+            let mut result = parse::handle(name, p, &plan, output);
+            if let Some(log) = log {
+                log.attach(&mut result);
+            }
+            Ok(result)
         }
         _ => Err(transport_error("unsupported")),
     }
 }
-pub(crate) fn cleanup_image_downloads(root: &Path, cli: &Path) {
-    if owned_runtime(root, cli) {
-        images::cleanup(&root.join("external/v1/feishu/cwd"));
+pub(crate) fn cleanup_scratch(root: &Path, cli: &Path) {
+    if !owned_runtime(root, cli) {
+        return;
     }
+    let cleanup = |dir: &Path| {
+        images::cleanup(&dir.join("cwd"));
+        login_log::cleanup(&dir.join("logs"));
+    };
+    let base = vesivo_core::feishu_directory(root, None);
+    cleanup(&base);
+    for entry in fs::read_dir(&base).into_iter().flatten().flatten() {
+        if entry
+            .file_name()
+            .to_str()
+            .and_then(|n| n.strip_prefix("app-"))
+            .is_some_and(|id| uuid::Uuid::parse_str(id).is_ok_and(|v| v.to_string() == id))
+            && private_profile(&entry.path())
+        {
+            cleanup(&entry.path());
+        }
+    }
+}
+fn private_dir(path: &Path) -> bool {
+    fs::symlink_metadata(path).is_ok_and(|m| {
+        m.is_dir() && m.uid() == unsafe { libc::geteuid() } && m.mode() & 0o777 == 0o700
+    })
+}
+fn private_profile(base: &Path) -> bool {
+    private_dir(base)
+        && [
+            "home", "cwd", "tmp", "config", "cache", "data", "state", "logs",
+        ]
+        .iter()
+        .all(|name| private_dir(&base.join(name)))
 }
 fn owned_runtime(root: &Path, cli: &Path) -> bool {
     if !root.is_absolute()
@@ -116,24 +165,12 @@ fn owned_runtime(root: &Path, cli: &Path) -> bool {
     {
         return false;
     }
-    let safe = |path: &Path| {
-        fs::symlink_metadata(path).is_ok_and(|m| {
-            m.is_dir() && m.uid() == unsafe { libc::geteuid() } && m.mode() & 0o777 == 0o700
-        })
-    };
-    let base = root.join("external/v1/feishu");
-    safe(&root.join("external"))
-        && safe(&root.join("external/v1"))
-        && safe(&base)
-        && [
-            "home", "cwd", "tmp", "config", "cache", "data", "state", "logs",
-        ]
-        .iter()
-        .all(|name| safe(&base.join(name)))
+    private_dir(&root.join("external"))
+        && private_dir(&root.join("external/v1"))
+        && private_profile(&vesivo_core::feishu_directory(root, None))
 }
-fn environment(root: &Path, cli: &Path) -> Command {
+fn environment(root: &Path, cli: &Path, base: &Path) -> Command {
     let mut cmd = Command::new(cli);
-    let base = root.join("external/v1/feishu");
     cmd.env_clear()
         .current_dir(base.join("cwd"))
         .env("VESIVO_DATA_DIR", root)

@@ -10,7 +10,7 @@ impl Plan {
             dry: false,
         }
     }
-    fn api(method: &str, path: &str, params: V, body: V, write: bool) -> Self {
+    pub(super) fn api(method: &str, path: &str, params: V, body: V, write: bool) -> Self {
         let mut plan = Self::simple(&["api", method, path, "--as", "user", "--format", "json"]);
         if params.is_object() {
             plan.args.extend(["--params".into(), params.to_string()]);
@@ -37,7 +37,15 @@ fn allowed(scope: &str) -> bool {
             | "im:message.p2p_msg:get_as_user"
             | "im:message.group_msg:get_as_user"
             | "docx:document:readonly"
+            | "docs:doc:readonly"
+            | "sheets:spreadsheet:readonly"
+            | "bitable:app:readonly"
             | "wiki:node:read"
+            | "drive:file:download"
+            | "slides:presentation:read"
+            | "slides:presentation:screenshot"
+            | "docs:document.media:download"
+            | "docs:permission.member:auth"
             | "im:message.send_as_user"
             | "calendar:calendar.free_busy:read"
             | "calendar:calendar:read"
@@ -60,7 +68,7 @@ fn calendar(value: &V) -> Option<String> {
             .all(|b| b.is_ascii_alphanumeric() || b"_.@-".contains(&b)))
     .then(|| format!("/open-apis/calendar/v4/calendars/{}", t.replace('@', "%40")))
 }
-fn page(params: &mut V, p: &V, max: u64) -> Option<()> {
+pub(super) fn page(params: &mut V, p: &V, max: u64) -> Option<()> {
     let size = p.get("pageSize").map_or(Some(50), uint)?;
     if !(1..=max).contains(&size) {
         return None;
@@ -223,14 +231,14 @@ pub(super) fn plan(name: &str, p: &V) -> Option<Plan> {
             if !id(&p["chatId"], "oc_") || b <= a {
                 return None;
             }
-            let mut query = json!({"container_id_type":"chat","container_id":p["chatId"],"start_time":a.to_string(),"end_time":b.to_string(),"sort_type":"ByCreateTimeAsc"});
+            let mut query = json!({"container_id_type":"chat","container_id":p["chatId"],"start_time":a.to_string(),"end_time":b.to_string(),"sort_type":"ByCreateTimeAsc","card_msg_content_type":"user_card_content"});
             page(&mut query, p, 50)?;
             Plan::api("GET", "/open-apis/im/v1/messages", query, none, false)
         }
         "getMessage" if id(&p["messageId"], "om_") => Plan::api(
             "GET",
             &format!("/open-apis/im/v1/messages/{}", s(&p["messageId"])),
-            user,
+            json!({"user_id_type":"open_id","card_msg_content_type":"user_card_content"}),
             none,
             false,
         ),
@@ -276,13 +284,34 @@ pub(super) fn plan(name: &str, p: &V) -> Option<Plan> {
             }
             plan
         }
-        "resolveWiki" if token(s(&p["nodeToken"]), 8, 128) => Plan::api(
+        "resolveWiki" | "cloudWiki" if token(s(&p["nodeToken"]), 8, 128) => Plan::api(
             "GET",
             "/open-apis/wiki/v2/spaces/get_node",
             json!({"token":p["nodeToken"]}),
             none,
             false,
         ),
+        "cloudLegacy" | "cloudSheets" | "cloudValues" | "cloudTables" | "cloudFields"
+        | "cloudRecords" | "cloudView" | "cloudSlides" | "cloudSlidePicture" => {
+            cloud::plan(name, p)?
+        }
+        "cloudBlocks" if token(s(&p["documentId"]), 8, 128) => {
+            let mut q = json!({"document_revision_id":p["revision"].as_i64().filter(|n|*n>=0).unwrap_or(-1)});
+            page(&mut q, p, 500)?;
+            q["page_size"] = json!(200);
+            let mut read = Plan::api(
+                "GET",
+                &format!(
+                    "/open-apis/docx/v1/documents/{}/blocks",
+                    s(&p["documentId"])
+                ),
+                q,
+                none,
+                false,
+            );
+            read.cap = 8 * 1024 * 1024;
+            read
+        }
         "documentMeta" | "documentBody" if token(s(&p["documentId"]), 8, 128) => {
             let path = format!(
                 "/open-apis/docx/v1/documents/{}{}",

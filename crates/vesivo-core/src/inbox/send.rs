@@ -310,6 +310,11 @@ impl Service {
                     );
                 }
             }
+            if !self.recheck_cloud_send(ctx)? {
+                return Ok(
+                    json!({"ok":false,"kind":"conflict","notDispatched":true,"sourceChanged":true}),
+                );
+            }
             // Bind the one-use permission only after the originals match.
             if preparing {
                 op = self

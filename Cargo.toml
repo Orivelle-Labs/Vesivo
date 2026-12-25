@@ -24,6 +24,9 @@ libc = "=0.2.189"
 zeroize = "=1.8.2"
 chrono = "=0.4.45"
 regex = "=1.13.2"
+quick-xml = "=0.42.0"
+objc2 = "=0.6.4"
+objc2-foundation = { version = "=0.3.2", default-features = false, features = ["std", "NSData", "NSString", "NSGeometry", "objc2-core-foundation"] }
 icu_normalizer = { version = "=2.4.0", default-features = false, features = ["compiled_data"] }
 
 [profile.release]

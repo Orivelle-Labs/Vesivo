@@ -96,7 +96,7 @@ const fixtureModel = { protocol: 'openai-responses', ready: true, keyConfigured:
 // Rust store tests cover persistence, account binding and pagination.
 let handledRevision;
 let reviewVersions;
-let weeklySettings, taskExtraction;
+let weeklySettings;
 const closedTurns=new Map();
 const withMarker=t=>{
   // The sealed JS service predates renewedAtMs on owner-requested drafts.
@@ -108,7 +108,7 @@ let showRichMessages = false, restoredCard = false;
 let heldIncoming = '';
 const nativeView = snapshot => ({ ...snapshot, model: fixtureModel,
   data:{...snapshot.data,...reviewVersions,bodyCount:snapshot.data.bodyCount+Number(showRichMessages && restoredCard)},
-  agent:{...snapshot.agent,handledRevision,taskExtraction,tasks:snapshot.agent.tasks.map(withMarker),
+  agent:{...snapshot.agent,handledRevision,tasks:snapshot.agent.tasks.map(withMarker),
     learning:{...snapshot.agent.learning,...weeklySettings}},chats:snapshot.chats.map(c=>
   c.activity?.kind==='message' ? {...c,activity:{...c.activity,unreadCount:unread.get(c.activity.id)??1}} : c) });
 const messages = [], sends = [], modelRequests = [];
@@ -199,7 +199,7 @@ try {
   const dismissals = [];
   const confirmations = [];
   const broadcastActions = [];
-  const taskConsents = [];
+  const replyChanges = [];
   let showingBroadcast = false;
   const deletions = [], scopeChanges = [];
   let rejectDeletion = false;
@@ -210,7 +210,7 @@ try {
   const transfers = [];
   const slowSource = deferred(), sourceReturned = deferred();
   let recap, recapSaved;
-  const transcript = ['先核对文档的适用范围。','中午一起吃饭吗？','能帮我看一下文档吗？'].map((text,i)=>({
+  const transcript = ['先核对文档的<b>适用范围</b>。','中午一起吃饭吗？','能帮我看一下文档吗？'].map((text,i)=>({
     text,messageId:['om_scope','om_unrelated','om_auto'][i],senderName:['周航','林悦','周航'][i],
     createTimeMs:reviewTime+60_000*i,bytes:120,hash:String(i).repeat(64)
   }));
@@ -225,16 +225,7 @@ try {
       assert.deepEqual(request.params,{approvalId:'timed-out-draft',decision:'recheck'});
       return local(nativeView(service.snapshot()));
     }
-    // The archived service knows only reply settings. Mirror the native
-    // consent response while requiring the renderer to preserve both fields.
-    if (request.method==='agent.replies' && Object.hasOwn(request.params,'taskExtraction')) {
-      const {taskExtraction:choice,...settings}=request.params;
-      assert.deepEqual(settings,service.snapshot().agent.replySettings);
-      taskConsents.push(choice);
-      taskExtraction=choice && {...choice,generation:'new',afterMs:clock} || undefined;
-      service.bump();
-      return local(nativeView(service.snapshot()));
-    }
+    if (request.method==='agent.replies') replyChanges.push(request.params);
     // On an already-configured app the archived CLI fixture calls its
     // authorization-only path 'create'. Rust rejects a missing/replaced app.
     if(request.method==='connection.start' && request.params.mode==='reauthorize'){
@@ -301,6 +292,10 @@ try {
       assert.equal(request.expectedRevision,service.revision);
       broadcastActions.push(request.params);
       return local(nativeView(service.snapshot()));
+    }
+    if (request.method==='tasks.inbox' && request.params.taskId==='quick-before-draft') {
+      assert.deepEqual(request.params,{taskId:'quick-before-draft',version:7,action:'dismiss',note:''});
+      return local(prepared);
     }
     // Exercise the native transfer request on the additional synthetic row.
     // Rust tests cover atomic creation, deduplication and approval revocation.
@@ -428,6 +423,13 @@ try {
       if (request.expectedRevision===service.revision) reviewVersions.memoryVersion='removed-'+deletions.length;
     }
     const reply = await service.handle(request);
+    // The archived JS service predates the combined stop. Reflect the native
+    // receipt here. Core tests check its transaction and restart behavior.
+    if (reply.ok && request.method==='reading.pause' && request.params.paused) {
+      await service.agent.handle('agent.configure',{enabled:false});
+      reply.data=service.snapshot();
+      reply.revision=service.revision;
+    }
     if (showingBroadcast && reply.ok && request.method==='data.messages' && request.params.chatId==='oc_group') {
       for (const row of reply.data.messages) {
         if (row.messageId==='om_auto') Object.assign(row,{mentionsAll:true,mentionedMe:true});
@@ -457,6 +459,7 @@ try {
         {...first,messageId:'om_card',msgType:'interactive',text:undefined,
           richText:'<b>项目通知</b>\n@小宋 @我 **周五** 前确认\n【查看】',mentionedMe:true},
         {...first,messageId:'om_post',msgType:'post',text:undefined,richText:'<b>阶段<i>进展</i></b> 正常'},
+        {...first,messageId:'om_escaped',text:'请在&lt;b&gt;周五&lt;/b&gt;之前确认<b>发布 ** 范围</b>。'},
         {...first,messageId:'om_markup',text:'__请核对__ <img src=x onerror="alert(1)">'},
         {...first,messageId:'om_old_card',msgType:'interactive',text:undefined,
           richText:restoredCard?'<b>补读成功</b>\n@林悦':undefined,canRestore:!restoredCard},
@@ -540,6 +543,20 @@ try {
   await click('补充读取权限'); await until(() => polls === 4); login.resolve('grant');
   await button('查看会话').waitFor(); await screenshot('connected');
   assert.equal(service.snapshot().connection.readReady, true);
+  const accountRows = dialog.locator('.account-rows .line');
+  assert.equal(await accountRows.count(),3);
+  assert.equal(await dialog.getByRole('button',{name:/发送方式/}).count(),0);
+  for (const label of ['收信授权','扩展权限','授权详情']) {
+    await accountRows.filter({hasText:label}).click();
+    assert.equal(await dialog.locator('.dlg-title h2').innerText(),label);
+    if (label==='授权详情') {
+      assert.match(await dialog.innerText(),/当前授权到期.*续期凭据到期.*令牌类型/s);
+      assert.doesNotMatch(await dialog.innerText(),/设备密钥|available/);
+      await screenshot('authorization-details');
+    }
+    await dialog.locator('.dlg-title').getByRole('button',{name:'返回'}).click();
+    assert.equal(await dialog.locator('.dlg-title h2').innerText(),'飞书账号');
+  }
   const syncCount = () => commands.filter(command => command === 'chats.discover').length;
   await until(() => syncCount() === 2 && service.snapshot().chats.length === 2);
   await click('查看会话');
@@ -725,6 +742,9 @@ try {
   assert.deepEqual(await card.locator('strong').allTextContents(),['项目通知','周五']);
   assert.ok(await card.locator('strong').first().evaluate(el=>Number(getComputedStyle(el).fontWeight)>=700));
   assert.equal(await bubbles.locator('strong.italic').innerText(),'进展');
+  const marked=bubbles.filter({hasText:'之前确认'});
+  assert.equal(await marked.innerText(),'请在周五之前确认发布 ** 范围。');
+  assert.deepEqual(await marked.locator('strong').allTextContents(),['周五','发布 ** 范围']);
   assert.equal(await bubbles.locator('img').count(),0);
   assert.equal(await bubbles.filter({hasText:'请核对'}).locator('strong').innerText(),'请核对');
   assert.equal(commands.includes('reading.run'),false,'no implicit history backfill');
@@ -788,26 +808,50 @@ try {
   // First verify independent turns stay selectable and use a single badge.
   const pending=twoRows.agent.tasks.find(t=>t.businessKey.startsWith('inbox:') && t.status==='waiting_owner');
   const sameChat=structuredClone(twoRows);
-  sameChat.agent.tasks.push({...pending,taskId:'second-issue',businessKey:'inbox:second-issue',incoming:'第二个项目',status:'waiting_owner',question:'另一个问题',
+  sameChat.agent.tasks.push({...pending,taskId:'second-issue',businessKey:'inbox:second-issue',source:{type:'message',messageIds:['om_card']},
+    incoming:'<b>第二个项目</b>',status:'waiting_owner',question:'另一个问题',
     suggestions:['先核对第二个项目的验收范围','等排期确认后再提供交付日期'],pendingCalls:[],updatedAtMs:pending.updatedAtMs-1});
   await page.evaluate(s=>globalThis.pushState(s),sameChat);
   const issues=page.getByRole('combobox',{name:'切换待处理事项'});
-  await issues.selectOption('second-issue');
+  await issues.waitFor();
+  await page.locator('.history .msg.current').filter({hasText:'预计什么时候交付？'}).waitFor();
+  const historyReads=()=>commands.filter(c=>c==='data.messages').length;
+  const readsBeforeSwitch=historyReads();
+  assert.equal(await page.locator('.vc-thread > .vc-issues').count(),0);
+  assert.ok(await issues.evaluate(el=>!!el.closest('.dock .turn-card')));
+  assert.ok(await button('上一项').isDisabled());
+  await issues.click();
+  const secondOption=page.getByRole('option').filter({hasText:'第二个项目'});
+  assert.equal(await secondOption.locator('strong.message-run').innerText(),'第二个项目');
+  assert.equal(await secondOption.locator('.issue-order').innerText(),'2');
+  await issues.press('ArrowDown');
+  await issues.press('Enter');
   await page.locator('.askbox').getByText('另一个问题').waitFor();
+  assert.ok(await button('下一项').isDisabled());
+  await page.locator('.history .msg.current').filter({hasText:'项目通知'}).waitFor();
+  assert.equal(await issues.locator('.issue-number').textContent(),'2/2');
   assert.equal(await pendingBadge.innerText(),'1');
   assert.deepEqual(await displayedNames(),['林悦']);
-  await issues.selectOption(pending.taskId);
+  await click('上一项');
   await button('审阅回复').waitFor();
-  await issues.selectOption('second-issue');
+  await issues.click();
+  await secondOption.click();
   const noteEditor=page.getByRole('textbox',{name:'补充信息'});
   assert.equal(await noteEditor.count(),0);
+  assert.ok(await button('先核对第二个项目的验收范围').isVisible());
   await click('补充要点');
   assert.equal(await noteEditor.inputValue(),'');
+  await click('取消补充');
   const beforeChoice=commands.filter(c=>c==='tasks.inbox').length;
   await click('先核对第二个项目的验收范围');
   assert.equal(await noteEditor.inputValue(),'先核对第二个项目的验收范围');
   await noteEditor.fill('先核对验收范围，再决定是否排期');
+  await click('上一项');
+  await button('审阅回复').waitFor();
+  await click('下一项');
+  assert.equal(await noteEditor.inputValue(),'先核对验收范围，再决定是否排期');
   assert.equal(commands.filter(c=>c==='tasks.inbox').length,beforeChoice);
+  assert.equal(historyReads(),readsBeforeSwitch,'selecting a locally visible turn keeps the original history');
   await click('转为任务');
   await click('取消');
   assert.equal(await noteEditor.inputValue(),'先核对验收范围，再决定是否排期');
@@ -821,6 +865,7 @@ try {
   await page.screenshot({path:join(work,'transfer.png'),animations:'disabled'});
   await click('确认转为任务');
   await button('审阅回复').waitFor();
+  assert.equal(await issues.count(),0);
   assert.deepEqual(transfers,[{taskId:'second-issue',version:pending.informationVersion,action:'track',note:'跟进第二个项目的验收'}]);
   assert.equal(sends.length,0);
   assert.equal(await pendingBadge.innerText(),'1');
@@ -829,9 +874,10 @@ try {
   twoRows.agent.approvals=[];
   const second=twoRows.chats.find(c=>c.chatId==='oc_second');
   second.lastMessageAtMs=clock-60000;
-  second.activity={id:'older',kind:'message',atMs:second.lastMessageAtMs,unreadCount:1,preview:'稍后回复。'};
+  second.activity={id:'older',kind:'message',atMs:second.lastMessageAtMs,unreadCount:1,preview:'<b>稍后回复。</b>'};
   await page.evaluate(s=>globalThis.pushState(s),twoRows);
   await chat('李明').waitFor();
+  assert.equal(await chat('李明').locator('.row-summary strong.message-run').innerText(),'稍后回复。');
   assert.deepEqual(await displayedNames(),['林悦','李明']);
   assert.equal(await pendingBadge.count(),0);
   await page.locator('.vc-items').evaluate(el=>{
@@ -1160,16 +1206,19 @@ try {
   await page.evaluate(s=>globalThis.pushState(s),nativeView(service.snapshot()));
   assert.equal(await inline.inputValue(),'请把链接发来。');
   // Reauthorizing the same account keeps the approval, not an unsent edit.
-  const relogin = structuredClone(nativeView(service.snapshot()));
-  relogin.connection.sessionId = randomUUID();
+  // Change the fixture's session too, so a background refresh during the
+  // edit cannot revert the simulated login ahead of the second transition.
+  const originalSession = service.connection.sessionId;
   const inlineReview = page.getByRole('checkbox',{name:'核验后复盘修改稿'});
   await inlineReview.uncheck();
-  await page.evaluate(s=>globalThis.pushState(s),relogin);
+  service.connection.sessionId = randomUUID();
+  service.changed();await events;
   assert.equal(await inline.inputValue(),'可以，麻烦发一下链接。');
   assert.equal(await inlineReview.count(),0);
   await inline.fill('重新登录后的新修改。');
   assert.equal(await inlineReview.isChecked(),true);
-  await page.evaluate(s=>globalThis.pushState(s),nativeView(service.snapshot()));
+  service.connection.sessionId = originalSession;
+  service.changed();await events;
   assert.equal(await inline.inputValue(),'可以，麻烦发一下链接。');
   await inline.fill('请把链接发来。');
   assert.equal(sends.length,1);
@@ -1196,12 +1245,14 @@ try {
   await dialog.getByRole('button',{name:/知识规则/}).click();
   await dialog.getByRole('checkbox').nth(1).uncheck();
   await dialog.getByText('已选 2 条').waitFor();
+  assert.equal(await dialog.locator('.summary-rows strong.message-run').innerText(),'适用范围');
   await screenshot('conversation-summary');
   await click('生成总结');
   const editRecap=dialog.getByRole('textbox',{name:'记忆内容'});
   assert.equal(await editRecap.inputValue(),'分享文档前核对适用范围。');
   await editRecap.fill('分享文档前先核对适用范围和接收方。');
   await dialog.getByText('查看选中的 2 条原文').click();
+  assert.equal(await dialog.locator('.summary-rows strong.message-run').innerText(),'适用范围');
   assert.doesNotMatch(await dialog.innerText(),/中午一起吃饭/);
   await screenshot('conversation-summary-review');
   await click('确认写入');
@@ -1271,32 +1322,39 @@ try {
   assert.deepEqual([sends.length,modelRequests.length],beforeBroadcast);
   await nav('概览');
   const grantBefore=service.globalRead(),policyBefore=service.snapshot().agent.defaultPolicy;
-  await collector.click();await until(()=>service.globalRead().collectionPaused===true);
-  assert.equal(service.snapshot().agent.enabled,true);assert.equal(service.inbox.current(),null);
+  const agentChanges=()=>commands.filter(m=>m==='agent.configure').length;
+  const beforePause=agentChanges();
+  assert.equal(await agent.isChecked(),true);
+  await collector.click();await until(()=>service.globalRead().collectionPaused===true && !service.snapshot().agent.enabled);
+  await events;
+  assert.equal(service.inbox.current(),null);
+  assert.equal(await collector.isChecked(),false);
+  assert.equal(await agent.isChecked(),false);
+  assert.equal(await agent.isDisabled(),true);
+  assert.equal(await agent.getAttribute('title'),'请先恢复自动收集');
+  assert.equal(agentChanges(),beforePause,'a single pause request must stop both');
   await collector.click();await until(()=>service.globalRead().collectionPaused===false);
   assert.deepEqual(service.globalRead(),{...grantBefore,collectionPaused:false});
   assert.deepEqual(service.snapshot().agent.defaultPolicy,policyBefore);
+  assert.equal(service.snapshot().agent.enabled,false);
+  assert.equal(await agent.isChecked(),false);
+  assert.equal(agentChanges(),beforePause);
+  await agent.click();await until(()=>service.snapshot().agent.enabled);
   await agent.click();await until(()=>!service.snapshot().agent.enabled);
   assert.equal(await collector.isChecked(),true);
   await click('管理');await screenshot('overview-controls');
   assert.equal(await dialog.getByRole('switch').count(),0);
   assert.equal(await dialog.getByRole('combobox').count(),2);
   assert.doesNotMatch(await dialog.innerText(),/全局规则|自动收集|全部停止/);
-  const recognize = dialog.getByRole('checkbox',{name:'从我的发言中识别待办'});
-  assert.ok(await recognize.isEnabled());
-  assert.ok(!await recognize.isChecked());
-  assert.match(await dialog.innerText(),/你的新发言、同一会话的相关消息和待办标题.*只创建本机待办，接管后仍可识别/);
-  await recognize.check();
-  await save();
-  assert.deepEqual(taskConsents,[{grantId:grantBefore.grantId,modelFingerprint:fixtureModel.fingerprint,confirm:true}]);
-  await click('管理');
-  assert.ok(await recognize.isChecked());
-  await recognize.uncheck();
-  await save();
-  assert.equal(taskConsents[1],false);
-  assert.equal(service.snapshot().agent.enabled,false);
-  await click('管理');
-  assert.ok(!await recognize.isChecked());
+  assert.equal(await dialog.getByRole('checkbox').count(),1);
+  const cloudReading=dialog.getByRole('checkbox',{name:'自动阅读云文档',exact:true});
+  assert.equal(await cloudReading.isChecked(),false);
+  await cloudReading.check();
+  await dialog.getByRole('button',{name:'保存并选择权限',exact:true}).waitFor();
+  await cloudReading.uncheck();
+  await dialog.getByRole('button',{name:'保存',exact:true}).waitFor();
+  assert.deepEqual(replyChanges,[],'toggling without saving must not change permissions');
+  assert.doesNotMatch(await dialog.innerText(),/从我的发言中识别待办|在持续收信的会话中|接管后仍可识别|开启持续收信并授权自主代理后可用/);
   const scope=dialog.getByRole('combobox',{name:'回复范围'}),delivery=dialog.getByRole('combobox',{name:'发送方式'});
   const pick=async (trigger,name)=>{
     await trigger.click();
@@ -1312,7 +1370,7 @@ try {
   await click('管理');assert.equal(await scope.innerText(),'仅私聊');assert.equal(await delivery.innerText(),'自动发送');
   await pick(scope,'私聊和群内 @我');await pick(delivery,'逐条确认');await save();
   assert.deepEqual(service.snapshot().agent.replySettings,{scope:'both',delivery:'review'});
-  assert.equal(taskConsents.length,2);
+  assert.deepEqual(replyChanges,[{scope:'direct',delivery:'auto'},{scope:'both',delivery:'review'}]);
   assert.equal(service.snapshot().agent.enabled,false);
   await nav('会话');await click('待处理');
   assert.match(await page.locator('.empty-detail').innerText(),/确认发送.*补充信息.*核对结果.*自主代理已关闭/s);
@@ -1552,6 +1610,28 @@ try {
   assert.equal(await chat('林悦').locator('.tag').innerText(),'起草未完成');
   assert.equal(commands.filter(c=>c==='tasks.inbox'||c==='agent.takeover').length,writesBeforeHold+1);
   assert.equal(modelRequests.length,8);
+  // Completing the suggestion can put a live send button under the pointer.
+  // The second click of the same gesture must not approve that other reply.
+  const beforePaired=commands.filter(c=>c==='tasks.inbox').length;
+  const paired=structuredClone(prepared);
+  paired.agent.tasks.push({...picked,taskId:'quick-before-draft',businessKey:'inbox:quick-before-draft',
+    source:{type:'message',messageIds:['om_card']},status:'waiting_owner',question:undefined,ownerReview:'skip',
+    pendingCalls:[],hasPendingCalls:false,pauseSource:undefined,informationVersion:7,incoming:'项目通知',updatedAtMs:picked.updatedAtMs-1});
+  await page.evaluate(s=>globalThis.pushState(s),paired);
+  await issues.click();
+  await page.getByRole('option').filter({hasText:'项目通知'}).click();
+  const approvalCount=()=>commands.filter(c=>c==='approvals.decide').length;
+  const beforeDoubleClick=approvalCount();
+  await click('确认无需回复');
+  const sendAfterDismiss=dock.getByRole('button',{name:'确认发送',exact:true});
+  await sendAfterDismiss.waitFor();
+  assert.ok(await sendAfterDismiss.isEnabled());
+  assert.equal(await sendAfterDismiss.evaluate(el=>el.dispatchEvent(
+    new MouseEvent('click',{bubbles:true,cancelable:true,detail:2}))),false);
+  assert.equal(approvalCount(),beforeDoubleClick);
+  assert.equal(commands.filter(c=>c==='tasks.inbox').length,beforePaired+1);
+  assert.equal(modelRequests.length,8);
+  assert.equal(sends.length,1);
   heldIncoming='';
   // Model suggestions come from the native service. Exercise its projection
   // separately from the legacy question-only fixture used in the next step.
@@ -2158,7 +2238,7 @@ try {
   await page.setViewportSize({width:1248,height:900});
   const skip={...turns[0],taskId:'skip-current',businessKey:'inbox:skip-current',status:'waiting_owner',
     source:{type:'message',messageIds:['om_notice1','om_notice2']},informationVersion:7,ownerReview:'skip',
-    incoming:'会议纪要已发到群里，大家有空看一下就好。',reason:'模型建议无需回复，请确认是否结束此事项。',
+    incoming:'<b>会议纪要</b>已发到群里，大家有空看一下就好。',reason:'模型建议无需回复，请确认是否结束此事项。',
     pendingCalls:[],pauseSource:undefined,question:undefined,updatedAtMs:clock};
   const separate={...skip,taskId:'separate',businessKey:'inbox:separate',ownerReview:'aged',
     source:{type:'message',messageIds:['om_separate']},incoming:'明天的会议时间确认了吗？',updatedAtMs:clock-1000};
@@ -2171,9 +2251,16 @@ try {
   const [writesBefore,priorSends,priorCalls]=quickCounts();
   await suggestion.getByText('青雀建议无需回复。',{exact:true}).waitFor();
   assert.match(await suggestion.locator('.cap').innerText(),/2 条消息/);
+  const assertNotice=async line=>{
+    assert.equal(await line.innerText(),'会议纪要已发到群里，大家有空看一下就好。');
+    const highlight=line.locator('strong.message-run');
+    assert.equal(await highlight.innerText(),'会议纪要');
+    assert.ok(await highlight.evaluate(el=>getComputedStyle(el).display==='inline' && Number(getComputedStyle(el).fontWeight)>=700));
+  };
+  await assertNotice(page.locator('.vo .trigger[aria-expanded=true] .summary'));
   await page.locator('.vo .inbox').screenshot({path:join(work,'quick-no-reply.png'),animations:'disabled'});
   await suggestion.getByRole('button',{name:'查看详情'}).click();
-  await dialog.getByText(skip.incoming,{exact:true}).waitFor();
+  await assertNotice(dialog.locator('.vo-review > .vs-preserve-text'));
   await dialog.getByRole('button',{name:'关闭',exact:true}).click();
   await dialog.waitFor({state:'hidden'});
   assert.deepEqual(quickCounts(),[writesBefore,priorSends,priorCalls]);
@@ -2198,11 +2285,57 @@ try {
   const question='时间改到下午可以吗？';
   service.agent.storage.saveTask({...separate,question,informationVersion:9});
   service.bump();
-  await quick.click();
+  // A deliberate new click, away from the previous confirmation point.
+  await quick.click({position:{x:18,y:16}});
   await suggestion.getByText(question,{exact:true}).waitFor();
   assert.equal(await quick.count(),0);
   assert.equal(service.agent.storage.task(separate.taskId).status,'waiting_owner');
   assert.deepEqual(quickCounts(),[writesBefore+2,priorSends,priorCalls]);
+
+  // One conversation, two independent turns. A quick decision never writes
+  // to its sibling, even when the displayed suggestion becomes a question.
+  const turn={...skip,taskId:'thread-skip',businessKey:'inbox:thread-skip',updatedAtMs:clock+1,
+    source:{type:'message',messageIds:['om_thread1','om_thread2']}};
+  service.agent.storage.saveTask(turn);
+  service.changed();await events;
+  await nav('会话');
+  const cardQuick=dock.getByRole('button',{name:'确认无需回复',exact:true});
+  await cardQuick.waitFor();
+  assert.equal(await pendingBadge.innerText(),'1');
+  assert.equal(await issues.locator('.issue-number').textContent(),'1/2');
+  assert.match(await dock.locator('.issue-source').innerText(),/2 条消息/);
+  assert.deepEqual(await dock.locator('.skip-review button').allInnerTexts(),['查看详情','确认无需回复']);
+  await dock.getByRole('button',{name:'查看详情'}).click();
+  assert.match(await dock.innerText(),/2 条消息会标记为已处理/);
+  assert.ok(await button('这次我回复').isVisible());
+  await click('转为任务');
+  assert.equal(await trackName.inputValue(),'会议纪要已发到群里，大家有空看一下就好。');
+  await click('取消');
+  await click('收起详情');
+  await click('下一项');
+  await dock.getByText(question,{exact:true}).waitFor();
+  assert.equal(await cardQuick.count(),0);
+  await click('上一项');
+  await page.screenshot({path:join(work,'thread-no-reply.png'),animations:'disabled'});
+  assert.deepEqual(quickCounts(),[writesBefore+2,priorSends,priorCalls]);
+  await cardQuick.click();
+  await dock.getByText(question,{exact:true}).waitFor();
+  assert.equal(await issues.count(),0);
+  assert.equal(await dialog.count(),0);
+  assert.equal(service.agent.storage.task(turn.taskId).status,'cancelled');
+  assert.equal(service.agent.storage.task(separate.taskId).status,'waiting_owner');
+  assert.deepEqual(quickCounts(),[writesBefore+3,priorSends,priorCalls]);
+  service.agent.storage.saveTask({...separate,ownerReview:'skip',informationVersion:10});
+  service.changed();await events;
+  await cardQuick.waitFor();
+  assert.equal(await issues.count(),0);
+  service.agent.storage.saveTask({...separate,question,informationVersion:11});
+  service.bump();
+  await cardQuick.press('Enter');
+  await dock.getByText(question,{exact:true}).waitFor();
+  assert.equal(await cardQuick.count(),0);
+  assert.equal(service.agent.storage.task(separate.taskId).status,'waiting_owner');
+  assert.deepEqual(quickCounts(),[writesBefore+4,priorSends,priorCalls]);
   assert.deepEqual(faults, []);
   console.log(JSON.stringify({ work, registrations, configured, pages, polls, commands, included: 3, simulatedSends: sends.length, simulatedModelCalls: modelRequests.length }));
 } catch (error) {

@@ -326,9 +326,11 @@ try {
   assert.ok(await byButton('发送测试',dialog).isDisabled());
   await byButton('取消',dialog).click();
   await byButton('管理数据').click();
+  assert.match(await dialog.innerText(), /本机聊天记录保留 7 天.*未完成任务.*处理结束后自动清理/s);
   await capture('settings-management');
   for (const action of ['删除正文','清除配置','彻底清除']) {
     await byButton(action,dialog).click();
+    if (action==='删除正文') assert.match(await dialog.innerText(), /保留收信统计、去重和核对记录/);
     assert.equal(await byButton('确认执行',dialog).isDisabled(),action==='彻底清除');
     if(action==='彻底清除'){
       await dialog.getByRole('checkbox').check();

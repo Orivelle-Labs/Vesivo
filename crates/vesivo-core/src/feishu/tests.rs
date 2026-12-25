@@ -1,5 +1,6 @@
 //! End-to-end synthetic Host tests: no external login, network, vault or CLI.
 use super::*;
+mod replacement;
 use std::collections::{HashMap, VecDeque};
 use std::sync::{
     Mutex,
@@ -56,6 +57,7 @@ struct Mock {
     cancelled: AtomicBool,
     cancel_after: Mutex<String>,
     ops: Mutex<Vec<String>>,
+    cli_slots: Mutex<Vec<(String, V)>>,
     responses: Mutex<HashMap<String, VecDeque<Result<V>>>>,
     secure: Mutex<HashMap<String, String>>,
 }
@@ -77,13 +79,16 @@ impl Mock {
             .count()
     }
     fn write(&self, v: &V) {
+        Self::write_config(&self.config, v);
+    }
+    fn write_config(path: &Path, v: &V) {
         use std::io::Write;
         let mut file = fs::OpenOptions::new()
             .mode(0o600)
             .create(true)
             .truncate(true)
             .write(true)
-            .open(&self.config)
+            .open(path)
             .unwrap();
         file.write_all(v.to_string().as_bytes()).unwrap();
     }
@@ -114,6 +119,9 @@ impl Host for Mock {
             "pendingBinding",
             "profileInstance",
             "savedConfigurationAuthorization",
+            "previousConnection",
+            "cliSlot",
+            "authorizationApp",
         ] {
             assert!(!snapshot.contains(private), "private field {private}");
         }
@@ -126,6 +134,12 @@ impl Host for Mock {
             _ => panic!("unexpected transport"),
         };
         self.ops.lock().unwrap().push(name.to_owned());
+        if kind == "cli" {
+            self.cli_slots
+                .lock()
+                .unwrap()
+                .push((name.to_owned(), p["slot"].clone()));
+        }
         if *self.cancel_after.lock().unwrap() == name {
             self.cancelled.store(true, SeqCst);
         }
@@ -140,6 +154,17 @@ impl Host for Mock {
         }
         let a = &p["params"];
         let id = s(&p["attemptId"]);
+        let file = if let Some(slot) = p["slot"].as_str() {
+            assert!(uuid(&p["slot"]));
+            self.config
+                .parent()
+                .unwrap()
+                .parent()
+                .unwrap()
+                .join(format!("app-{slot}/config/config.json"))
+        } else {
+            self.config.clone()
+        };
         Ok(match name {
             "get" => json!(self.secure.lock().unwrap().get(id)),
             "set" => {
@@ -166,11 +191,18 @@ impl Host for Mock {
                         .values()
                         .any(|v| parse(v).unwrap()["stage"] == "created")
                 );
-                self.write(&config());
+                let mut value = config();
+                value["apps"][0]["appId"] = a["appId"].clone();
+                value["apps"][0]["appSecret"]["id"] =
+                    json!(format!("appsecret:{}", s(&a["appId"])));
+                Self::write_config(&file, &value);
                 success(json!({}))
             }
             "requireDpop" => {
-                self.write(&config());
+                let mut value: V =
+                    serde_json::from_slice(&fs::read(file.clone()).unwrap()).unwrap();
+                value["apps"][0]["dpopMode"] = json!("required");
+                Self::write_config(&file, &value);
                 success(json!({}))
             }
             "beginLogin" => {
@@ -178,6 +210,13 @@ impl Host for Mock {
             }
             "completeLogin" => {
                 json!({"ok":true,"type":"complete","userOpenId":OWNER,"displayName":"本人","granted":scopes(),"missing":[],"refreshIssued":true})
+            }
+            "authStatus" if p["slot"].is_string() => {
+                let value: V = serde_json::from_slice(&fs::read(file).unwrap()).unwrap();
+                let mut current = status();
+                current["data"]["appId"] = value["apps"][0]["appId"].clone();
+                current["data"]["scopes"] = json!(READ_SCOPES);
+                current
             }
             "authStatus" => status(),
             "userInfo" => {
@@ -972,6 +1011,32 @@ fn identity_refresh_scope_rules_and_switch_revoke_prior_permissions() {
     assert!(scopes.contains(&"calendar:calendar.event:create".to_string()));
     assert!(scopes.contains(&"calendar:calendar.event:update".to_string()));
     assert!(tool_scopes(&json!([]), &json!(["reply", "reply"])).is_err());
+    let cloud = tool_scopes(
+        &json!([]),
+        &json!([
+            "documents",
+            "wiki_nodes",
+            "document_media",
+            "legacy_docs",
+            "spreadsheets",
+            "bases",
+            "cloud_files",
+            "presentations",
+            "presentation_images"
+        ]),
+    )
+    .unwrap();
+    assert_eq!(
+        cloud
+            .iter()
+            .filter(|v| v.as_str() == "docs:permission.member:auth")
+            .count(),
+        1
+    );
+    assert!(cloud.iter().all(|v| !v.starts_with("calendar:")
+        && v != "im:message.send_as_user"
+        && v != "drive:drive"));
+    assert!(cloud.iter().any(|v| v == "drive:file:download"));
     h.respond(
         "userInfo",
         Ok(success(json!({"userOpenId":OWNER,"tenantId":"other"}))),

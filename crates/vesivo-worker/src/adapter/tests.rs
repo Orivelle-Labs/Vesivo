@@ -306,8 +306,10 @@ fn messages_preserve_milliseconds_parent_and_real_mentions_only() {
     );
     assert_eq!(
         query(&plan),
-        json!({"container_id_type":"chat","container_id":"oc_fixture","start_time":"1700000000","end_time":"1700000010","sort_type":"ByCreateTimeAsc","page_size":1})
+        json!({"container_id_type":"chat","container_id":"oc_fixture","start_time":"1700000000","end_time":"1700000010","sort_type":"ByCreateTimeAsc","card_msg_content_type":"user_card_content","page_size":1})
     );
+    let reread = cli("getMessage", &json!({"messageId":"om_doc"}));
+    assert_eq!(query(&reread)["card_msg_content_type"], "user_card_content");
     let page = |v: &V| {
         envelope(
             "listMessages",
@@ -870,10 +872,37 @@ fn empty_availability_requires_exact_shape_and_verified_owner_primary() {
     }
 }
 #[test]
+fn a_selected_app_uses_one_private_home_for_credentials_downloads_and_logs() {
+    let root = Path::new("/synthetic/root");
+    let id = uuid::Uuid::new_v4();
+    let dir = vesivo_core::feishu_directory(root, Some(id));
+    assert_eq!(dir, root.join(format!("external/v1/feishu/app-{id}")));
+    let cmd = environment(root, Path::new("/synthetic/lark-cli"), &dir);
+    assert_eq!(cmd.get_current_dir(), Some(dir.join("cwd").as_path()));
+    let env: std::collections::HashMap<_, _> = cmd
+        .get_envs()
+        .map(|(k, v)| (k.to_str().unwrap(), Path::new(v.unwrap())))
+        .collect();
+    for (key, sub) in [
+        ("HOME", "home"),
+        ("TMPDIR", "tmp"),
+        ("XDG_CONFIG_HOME", "config"),
+        ("XDG_CACHE_HOME", "cache"),
+        ("XDG_DATA_HOME", "data"),
+        ("XDG_STATE_HOME", "state"),
+        ("LARKSUITE_CLI_CONFIG_DIR", "config"),
+        ("LARKSUITE_CLI_LOG_DIR", "logs"),
+    ] {
+        assert_eq!(env[key], dir.join(sub));
+    }
+}
+
+#[test]
 fn child_isolation_input_bounds_and_cancellation() {
     let env = environment(
         Path::new("/synthetic/root"),
         Path::new("/synthetic/lark-cli"),
+        Path::new("/synthetic/root/external/v1/feishu"),
     );
     let keys: std::collections::HashMap<_, _> = env
         .get_envs()
@@ -920,4 +949,135 @@ fn child_isolation_input_bounds_and_cancellation() {
         Err(Fault::Interrupted)
     ));
     assert!(started.elapsed() < Duration::from_secs(2));
+}
+
+#[test]
+fn cloud_references_follow_visible_links_only() {
+    let url = "https://team.feishu.cn/docx/DocToken01";
+    let bad = "https://team.feishu.cn/docx/HiddenToken";
+    let p = json!({"messageId":"om_fixture"});
+    for (typ, body) in [
+        ("text", json!({"text":format!("阅读 {url}?from=copy")})),
+        (
+            "post",
+            json!({"post":{"zh_cn":{"content":[[{"tag":"a","text":"提案","href":url}]]},"en_us":{"content":[[{"tag":"a","text":"X","href":bad}]]}}}),
+        ),
+        (
+            "interactive",
+            json!({"body":{"elements":[{"tag":"button","text":{"content":"阅读","tag":"plain_text"},"behaviors":[{"type":"open_url","default_url":url},{"type":"callback","value":{"url":bad}}]},{"tag":"a","visible":false,"href":bad}]}}),
+        ),
+    ] {
+        let msg = json!({"message_id":p["messageId"],"chat_id":"oc_fixture","create_time":"1754000123000","msg_type":typ,
+            "sender":{"sender_type":"user","id":"ou_fixture"},"body":{"content":body.to_string()}});
+        let r = envelope("getMessage", &p, json!({"items":[msg]}));
+        assert_eq!(
+            r["data"]["message"]["cloudLinks"],
+            json!([url]),
+            "{typ} {r}"
+        );
+        assert!(!r.to_string().contains(bad));
+    }
+}
+
+#[test]
+fn cloud_links_use_the_selected_range_instead_of_the_display_label() {
+    let book = "https://fixture.feishu.cn/sheets/BookFixture01";
+    let selected = format!("{book}?sheet=tab1&range=A1:B2");
+    let expected = format!("{book}?range=A1%3AB2&sheet=tab1");
+    let p = json!({"messageId":"om_fixture"});
+    for (typ, body) in [
+        (
+            "post",
+            json!({"content":[[{"tag":"a","text":book,"href":selected}]]}),
+        ),
+        (
+            "interactive",
+            json!({"elements":[{"tag":"button","text":{"tag":"plain_text","content":book},
+            "behaviors":[{"type":"open_url","default_url":selected},{"type":"open_url","default_url":book,"visible":false}]}]}),
+        ),
+        (
+            "interactive",
+            json!({"elements":[{"tag":"markdown","content":format!("[{book}]({selected})")}]}),
+        ),
+        (
+            "interactive",
+            json!({"elements":[{"tag":"markdown","content":format!("[[预算] {book}]({selected})")}]}),
+        ),
+        (
+            "interactive",
+            json!({"header":{"title":{"tag":"plain_text","content":book}},
+            "card_link":{"url":selected}}),
+        ),
+    ] {
+        let msg = json!({"message_id":p["messageId"],"chat_id":"oc_fixture","create_time":"1754000123000","msg_type":typ,
+            "sender":{"sender_type":"user","id":"ou_fixture"},"body":{"content":body.to_string()}});
+        let r = envelope("getMessage", &p, json!({"items":[msg]}));
+        let message = &r["data"]["message"];
+        assert!(s(&message["richText"]).contains(book));
+        assert_eq!(message["cloudLinks"], json!([expected]), "{typ} {message}");
+    }
+}
+
+#[test]
+fn cloud_links_join_split_inline_text_without_losing_sheet_or_range() {
+    let book = "https://fixture.feishu.cn/sheets/BookFixture01";
+    let selected = format!("{book}?sheet=tab1&range=A1:B2");
+    let expected = format!("{book}?range=A1%3AB2&sheet=tab1");
+    let p = json!({"messageId":"om_fixture"});
+    for split in 1..selected.len() {
+        let (start, end) = selected.split_at(split);
+        let body = json!({"content":[[
+            {"tag":"text","text":start},
+            {"tag":"text","text":"https://fixture.feishu.cn/docx/HiddenToken","visible":false},
+            {"tag":"text","text":end,"style":["bold"]}
+        ]]});
+        let msg = json!({"message_id":p["messageId"],"chat_id":"oc_fixture","create_time":"1754000123000","msg_type":"post",
+            "sender":{"sender_type":"user","id":"ou_fixture"},"body":{"content":body.to_string()}});
+        let r = envelope("getMessage", &p, json!({"items":[msg]}));
+        let message = &r["data"]["message"];
+        assert_eq!(message["richText"], format!("{start}<b>{end}</b>"));
+        assert_eq!(
+            message["cloudLinks"],
+            json!([expected]),
+            "split {split}: {message}"
+        );
+    }
+}
+
+#[test]
+fn cloud_links_keep_visible_text_and_drop_unusable_targets_and_hidden_fields() {
+    let url = "https://team.feishu.cn/docx/DocToken01";
+    let other = "https://team.feishu.cn/docx/OtherToken";
+    let p = json!({"messageId":"om_fixture"});
+    for (typ, body) in [
+        (
+            "post",
+            json!({"content":[[{"tag":"text","text":url},
+            {"tag":"a","text":other,"href":"https://example.org/"},
+            {"tag":"text","text":other,"visible":false}]]}),
+        ),
+        (
+            "interactive",
+            json!({"body":{"elements":[{"tag":"div","text":{"tag":"plain_text","content":url}},
+            {"tag":"button","text":{"tag":"plain_text","content":other},"value":{"url":other}}]},
+            "summary":other}),
+        ),
+        (
+            "interactive",
+            json!({"summary":{"tag":"plain_text","content":url}}),
+        ),
+        (
+            "post",
+            json!({"title":url,"content":[[{"tag":"text","text":"说明"}]]}),
+        ),
+    ] {
+        let msg = json!({"message_id":p["messageId"],"chat_id":"oc_fixture","create_time":"1754000123000","msg_type":typ,
+            "sender":{"sender_type":"user","id":"ou_fixture"},"body":{"content":body.to_string()}});
+        let r = envelope("getMessage", &p, json!({"items":[msg]}));
+        assert_eq!(
+            r["data"]["message"]["cloudLinks"],
+            json!([url]),
+            "{typ} {r}"
+        );
+    }
 }

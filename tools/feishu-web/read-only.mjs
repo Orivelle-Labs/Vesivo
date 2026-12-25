@@ -136,7 +136,7 @@ export function trial(origin,now=Date.now) {
     const last=checkpoints.get(id)??chat.startSec;
     if(endSec<=last)return 0;
     const start=Math.max(chat.startSec,last-2);
-    const page=await pages(HISTORY,{container_id_type:'chat',container_id:id,start_time:start,end_time:endSec,sort_type:'ByCreateTimeAsc'});
+    const page=await pages(HISTORY,{container_id_type:'chat',container_id:id,start_time:start,end_time:endSec,sort_type:'ByCreateTimeAsc',card_msg_content_type:'user_card_content'});
     const staged=new Map();
     for(const row of page){
       const ms=Number(row.create_time);

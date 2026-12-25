@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { activityGroups, canRequestDraft, conversationQueue, decisionChoices, inboxSections, noReplyDecision, progressLabel, replyDirections, reviewIdentity, sameReplyDraft, turnSize } from '../../../client/conversations.ts';
+import { useTurnClickGuard } from '../../../client/composables/useTurnClickGuard.ts';
+import { activityGroups, canRequestDraft, conversationQueue, decisionChoices, inboxSections, nextIssueKey, noReplyDecision, progressLabel, replyDirections, reviewIdentity, sameReplyDraft, turnSize } from '../../../client/conversations.ts';
 
 const job = (taskId, status, options = {}) => ({
   taskId, businessKey:'inbox:' + taskId, chatId:'oc_shared', informationVersion:2,
@@ -277,6 +278,45 @@ test('merged messages have one visible decision and a single history entry when 
   assert.deepEqual(handled.done[0].records.map(t=>t.taskId),['next']);
 });
 
+test('the card keeps its turn through reorder and draft changes, then advances to an existing neighbour',()=>{
+  const rows=(...ids)=>conversationQueue(ids.map((id,index)=>job(id,'waiting_owner',{
+    source:{type:'message',messageIds:['om_'+id]},updatedAtMs:50-index,
+  })),[]).all;
+  const before=rows('first','current','third');
+  const key=before[1].key;
+  assert.equal(nextIssueKey(before,''),before[0].key);
+  assert.equal(nextIssueKey(rows('new','third','current','first'),key,before),key);
+  const draft=conversationQueue([before[1].task],[approval('current')]).all[0];
+  assert.equal(nextIssueKey([before[0],draft,before[2]],key,before),draft.key);
+  assert.equal(nextIssueKey(rows('new','first','third'),key,before),before[2].key);
+  assert.equal(nextIssueKey(rows('new','first'),key,before),before[0].key);
+  assert.equal(nextIssueKey([],key,before),'');
+  const approvals=conversationQueue([before[1].task],[approval('current'),{
+    ...approval('current','calendar_create'),approvalId:'other-approval',
+  }]).all;
+  assert.equal(nextIssueKey(approvals,approvals[1].key,approvals),approvals[1].key);
+});
+
+test('a repeated pointer click cannot act on a replacement turn even if the webview restarts its click count',()=>{
+  const guard=useTurnClickGuard();
+  function click(key,timeStamp,clientX,detail=1,action=true) {
+    let cancelled=false,stopped=false;
+    guard({target:{closest:()=>action},timeStamp,clientX,clientY:70,detail,
+      preventDefault(){cancelled=true;},stopPropagation(){stopped=true;}},key);
+    assert.equal(cancelled,stopped);
+    return !cancelled;
+  }
+  assert.ok(click('skip',100,20));
+  assert.ok(!click('draft',180,22));
+  assert.ok(!click('draft',250,20,2));
+  assert.ok(click('draft',275,20,0),'keyboard activation');
+  assert.ok(click('draft',300,100),'a different target position');
+  assert.ok(click('draft',310,100),'same turn');
+  assert.ok(click('another',1500,100),'deliberate later click');
+  assert.ok(click('another',1550,16,1,false),'explicit navigation');
+  assert.ok(click('selected',1600,100),'intentional click after navigation');
+});
+
 test('quick no-reply confirms only the displayed skip decision, including a merged turn',()=>{
   const skip=job('current','waiting_owner',{ownerReview:'skip',source:{type:'message',messageIds:['a','b']},informationVersion:7});
   const other=job('other','waiting_owner',{updatedAtMs:1});
@@ -285,6 +325,9 @@ test('quick no-reply confirms only the displayed skip decision, including a merg
   const shown=row.issues[0];
   assert.equal(turnSize(shown.task),2);
   assert.deepEqual(noReplyDecision(shown),{action:'dismiss',taskId:'current',version:7,note:''});
+  assert.equal(noReplyDecision(shown,'有未提交的补充'),undefined);
+  assert.deepEqual(noReplyDecision(shown,'  '),noReplyDecision(shown));
+  assert.equal(noReplyDecision({...shown,heldDraft:approval('current')}),undefined);
   assert.equal(noReplyDecision(row.issues[1]),undefined);
   assert.equal(noReplyDecision(undefined),undefined);
   for (const patch of [
@@ -352,6 +395,19 @@ test('a viewer stays on one source throughout drafting while edits stay version-
   assert.equal(progressLabel(items[3].task),'');
   const next=conversationQueue([{...t,source:{...source,messageIds:['om_request','om_new']}}],[]).all[0];
   assert.notEqual(reviewIdentity(items[0]),reviewIdentity(next));
+});
+
+test('document progress, deduplication and draft remain on the same conversation', () => {
+  const t=job('materials','running',{incoming:'请比较这两份方案',cloudDocuments:[]});
+  const current = () => conversationQueue([t],[]).conversations[0].summary;
+  assert.equal(current(),'正在读取云文档');
+  t.cloudDocuments=[{status:'read'},{sameAs:1},{status:'permission'}];
+  assert.equal(current(),'已核对 2 份云文档，正在分析。');
+  t.status='queued';
+  t.reason='正在读取云文档，稍后自动继续。';
+  assert.equal(current(),t.reason);
+  t.status='waiting_owner';
+  assert.equal(conversationQueue([t],[approval('materials')]).conversations[0].summary,t.incoming);
 });
 
 test('image read progress stays visible in pending until the one draft arrives', () => {

@@ -13,6 +13,7 @@ mod display;
 mod grants;
 mod monitor;
 mod poll;
+mod retention;
 mod send;
 mod store;
 mod unread;
@@ -29,6 +30,7 @@ pub(crate) struct Inbox {
     monitor: Monitor,
     mute_cursor: usize,
     reading: bool,
+    next_cleanup: i64,
     // Empty cycles can publish several revisions while a click is in flight.
     // Only adjacent bookkeeping events extend this span. A real change breaks it.
     idle_read: Option<(i64, i64)>,

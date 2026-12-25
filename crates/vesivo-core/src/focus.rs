@@ -327,7 +327,11 @@ impl Service {
         let id = s(&c["chatId"]);
         let r = self.focus_rule(&a, id)?;
         let now = self.now();
-        if !self.focus_scope(&a, &r, p, c) || yes(&g["collectionPaused"]) || !peer(m, &r, now) {
+        if !self.focus_scope(&a, &r, p, c)
+            || yes(&g["collectionPaused"])
+            || !peer(m, &r, now)
+            || !vision::ordinary_input(m) && self.cloud_reading(&a)?.is_null()
+        {
             return Ok(false);
         }
         let body = json!(vision::content(m));

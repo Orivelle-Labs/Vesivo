@@ -75,8 +75,6 @@
 #vesivo-ui .vc .section-name.fold:hover {color:var(--blue)}
 #vesivo-ui .vc .section-name.fold svg:last-child {margin-left:auto}
 #vesivo-ui .vc .section-name.fold[aria-expanded=true] svg:last-child {transform:rotate(90deg)}
-#vesivo-ui .vc .vc-issues {display:flex;align-items:center;gap:14px;padding:9px var(--g);background:var(--soft);color:var(--secondary);font-size:13px}
-#vesivo-ui .vc .vc-issues select {flex:1;min-width:0;outline-offset:2px;border:1px solid var(--line);border-radius:7px;background:var(--paper);color:var(--ink);padding:5px 9px;text-overflow:ellipsis}
 #vesivo-ui .vc .section-name svg {width:14px;height:14px;stroke-width:1.9;color:var(--blue)}
 #vesivo-ui .vc .section-name.ask svg {color:var(--gold)}
 #vesivo-ui .vc .row {width:100%;justify-content:flex-start;text-align:left;gap:12px;min-height:76px;padding:13px 12px;border-radius:10px;position:relative;margin:1px 0}
@@ -166,8 +164,8 @@
 #vesivo-ui .vc .unread {display:flex;align-items:center;gap:13px;color:var(--muted);font-size:11.5px;text-align:center;margin:0 2px}
 #vesivo-ui .vc .msg.grouped .bubble {box-shadow:inset 3px 0 color-mix(in srgb,var(--blue) 46%,transparent)}
 #vesivo-ui .vc .dock {background:var(--paper);flex-shrink:0;margin:0 var(--g) 28px;position:relative}
-#vesivo-ui .vc .draft {border:1px solid color-mix(in srgb,var(--blue) 32%,var(--paper));border-radius:15px;background:linear-gradient(180deg,var(--vs-blue-tint) 0px,var(--paper) 70px);box-shadow:0 3px 14px #375a7d0b,0 1px 3px #375a7d07;padding:15px 18px 13px}
-#vesivo-ui .vc .draft:focus-within {border-color:#7294b5;box-shadow:0 0 0 3px #486b9210}
+#vesivo-ui .vc :is(.draft,.turn-card) {border:1px solid color-mix(in srgb,var(--blue) 32%,var(--paper));border-radius:15px;background:linear-gradient(180deg,var(--vs-blue-tint) 0px,var(--paper) 70px);box-shadow:0 3px 14px #375a7d0b,0 1px 3px #375a7d07;padding:15px 18px 13px}
+#vesivo-ui .vc :is(.draft,.turn-card):focus-within {border-color:#7294b5;box-shadow:0 0 0 3px #486b9210}
 #vesivo-ui .vc .draft .task-title {margin:12px 0}
 #vesivo-ui .vc .editor-title,#vesivo-ui .vc .draft-actions,#vesivo-ui .vc .done {display:flex;align-items:center;gap:8px}
 #vesivo-ui .vc .editor-title {min-height:28px}
@@ -259,6 +257,66 @@
 #vesivo-ui .vc .choice:hover,#vesivo-ui .vc .choice[aria-pressed=true] {background:var(--vs-amber-tint);border-color:var(--gold)}
 #vesivo-ui .vc .askbox textarea {height:42px;padding:2px 0;margin:11px 0 7px}
 #vesivo-ui .vc .review-link {min-height:28px}
+
+/* The switcher and the selected turn share one card. Only the review
+   body scrolls when a long draft fills a compact window. */
+#vesivo-ui .vc .turn-card {display:flex;flex-direction:column;max-height:47dvh;padding:14px 18px 16px;background:linear-gradient(var(--vs-blue-tint),var(--paper) 96px)}
+#vesivo-ui .vc .turn-card>:is(.draft,.done,.vs-attention) {min-height:0;max-height:none;padding:0;margin:0;border:0;border-radius:0;background:transparent;box-shadow:none}
+#vesivo-ui .vc .turn-card>.draft .editor-title .plain:last-child {margin-right:0}
+#vesivo-ui .vc .turn-card>.draft .draft-actions .plain:first-child {margin-left:0}
+#vesivo-ui .vc .turn-card>.draft:not(.askbox) textarea {height:62px}
+#vesivo-ui .vc .issue-question .editor-title strong {color:var(--ink);font-size:15px}
+#vesivo-ui .vc .issue-question .editor-title strong svg {color:var(--blue)}
+#vesivo-ui .vc .issue-question .directions {margin:4px 0 13px;gap:9px}
+#vesivo-ui .vc .issue-question .choice {color:var(--blue);border-color:color-mix(in srgb,var(--blue) 28%,var(--paper))}
+#vesivo-ui .vc .issue-question .choice:is(:hover,[aria-pressed=true]) {background:var(--tint);border-color:var(--blue)}
+#vesivo-ui .vc .issue-bar {flex:none;display:flex;align-items:center;gap:13px;margin-bottom:15px;min-height:29px}
+#vesivo-ui .vc .issue-source {font-size:12.5px;line-height:1.55;color:var(--secondary);font-variant-numeric:tabular-nums}
+#vesivo-ui .vc .issue-picker {flex:none;margin-left:-6px}
+#vesivo-ui .vc .issue-picker+.issue-source {padding-left:13px;margin-left:-5px;border-left:1px solid var(--line)}
+#vesivo-ui .vc .issue-picker .choose {height:29px;gap:7px;border:none;padding:4px 7px;box-shadow:none;background:transparent;color:var(--blue);font-size:13px;font-weight:570;border-radius:7px}
+#vesivo-ui .vc .issue-picker .choose:is(:enabled:hover,[aria-expanded=true]) {background:var(--highlight)}
+#vesivo-ui .vc .issue-picker .choose:focus-visible {box-shadow:0 0 0 2px var(--focus)}
+#vesivo-ui .vc .issue-picker .choose .ic {color:inherit;stroke-width:1.85}
+#vesivo-ui .vc .issue-picker .issue-number {font-weight:620}
+#vesivo-ui .vc .issue-number i {margin:0 4px;font-weight:400;font-style:normal;opacity:.7}
+#vesivo-ui .vc .issue-steps {margin-left:auto;display:flex;gap:6px}
+#vesivo-ui .vc .issue-steps .icon {width:29px;flex-basis:29px;height:27px;border-radius:7px;border:1px solid var(--line);background:var(--paper);color:var(--blue)}
+#vesivo-ui .vc .issue-steps .icon:hover:enabled {background:var(--tint);border-color:color-mix(in srgb,var(--blue) 25%,var(--line))}
+#vesivo-ui .vc .issue-steps .icon:disabled {opacity:.42}
+#vesivo-ui .vc .issue-steps svg {width:16px;height:16px;stroke-width:2}
+#vesivo-ui .vc .issue-picker .vs-choice-popup {transform-origin:bottom}
+#vesivo-ui .vc .issue-picker .choices button {height:63px;align-items:center;gap:12px;padding-inline:12px;font-weight:450}
+#vesivo-ui .vc .issue-picker .choices button[aria-selected=true] {background:var(--tint);color:var(--ink)}
+#vesivo-ui .vc .issue-picker .choices button.highlight {background:var(--highlight)}
+#vesivo-ui .vc .issue-picker .issue-order {flex:none;width:24px;text-align:center;line-height:24px;background:var(--soft);color:var(--sub);border-radius:7px;font-size:12px;font-weight:550}
+#vesivo-ui .vc .issue-picker [aria-selected=true] .issue-order {background:var(--primary);color:white}
+#vesivo-ui .vc .issue-picker .issue-copy {min-width:0;display:grid;gap:4px}
+#vesivo-ui .vc .issue-copy>.ellipsis {font-size:14px;font-weight:540}
+#vesivo-ui .vc .issue-copy>small.ellipsis {font-size:12px;font-weight:400;color:var(--sub)}
+#vesivo-ui .vc .issue-history .msg:is(.current,.grouped) .bubble {background:var(--vs-blue-tint);box-shadow:inset 3px 0 color-mix(in srgb,var(--blue) 52%,var(--paper))}
+#vesivo-ui .vc .issue-history .msg:is(.current,.grouped) .sender {color:var(--blue)}
+#vesivo-ui .vc .skip-row,#vesivo-ui .vc .skip-row strong,#vesivo-ui .vc .skip-actions {display:flex;align-items:center}
+#vesivo-ui .vc .skip-row {justify-content:space-between;gap:10px;flex-wrap:wrap}
+#vesivo-ui .vc .skip-row strong {gap:8px;font-size:15.6px;line-height:1.6;font-weight:580}
+#vesivo-ui .vc .skip-row strong svg {width:19px;height:19px;color:var(--blue)}
+#vesivo-ui .vc .skip-actions {flex:none;gap:13px;margin-left:auto}
+#vesivo-ui .vc .skip-actions .plain {color:var(--blue);font-size:13.5px;padding-inline:6px}
+#vesivo-ui .vc .skip-actions .primary {gap:7px;height:36px;padding-inline:15px;font-size:13.5px}
+#vesivo-ui .vc .skip-actions .primary svg {stroke-width:2}
+#vesivo-ui .vc .skip-review .vs-field-help {font-size:13px;margin:11px 0 13px}
+#vesivo-ui .vc .skip-review .draft-actions {min-height:0;padding-top:9px;margin-bottom:-4px}
+#vesivo-ui .vc .skip-review .draft-actions button:last-child {color:var(--blue)}
+@container thread (max-width:560px) {
+  #vesivo-ui .vc .turn-card {padding:12px 13px 14px}
+  #vesivo-ui .vc .issue-bar {gap:9px;margin-bottom:11px}
+  #vesivo-ui .vc .issue-source {font-size:12px}
+  #vesivo-ui .vc .skip-row strong {font-size:14.5px}
+  #vesivo-ui .vc .skip-actions {gap:7px}
+  #vesivo-ui .vc .skip-actions .plain,#vesivo-ui .vc .skip-actions .primary {font-size:13px}
+  #vesivo-ui .vc .skip-actions .primary {height:34px;padding-inline:11px}
+}
+
 #vesivo-ui .vs-reka-dialog.vs-manager {width:min(818px,100vw - 50px);max-width:none;padding:0;border-radius:16px;overflow:hidden}
 #vesivo-ui .vs-manager .vs-modal-title {display:flex;align-items:center;height:64px;margin:0;border-bottom:1px solid var(--line);padding:0 25px;font-size:18px}
 #vesivo-ui .vs-manager .vs-dialog-close {right:19px;top:16px;width:32px;height:32px}

@@ -7,13 +7,12 @@ fn mine(chat: &str, id: &str, body: &str) -> V {
     m
 }
 
-pub(super) fn opt_in(v: &mut Service) {
+fn enable_drafts(v: &mut Service) {
     let grant = v.grants().unwrap()[0]["grantId"].clone();
     call(
         v,
-        "agent.replies",
-        json!({"scope":"both","delivery":"review",
-        "taskExtraction":{"grantId":grant,"modelFingerprint":fp(),"confirm":true}}),
+        "agent.drafts",
+        json!({"grantId":grant,"modelFingerprint":fp(),"confirm":true}),
     );
 }
 pub(super) fn flush(v: &mut Service, h: &Mock) {
@@ -31,6 +30,36 @@ pub(super) fn daily(source: usize) -> V {
         json!([{"owner":source,"context":[],"title":"整理日报","object":"日报","date":"明天","existing":null}]),
     )
 }
+#[test]
+fn retention_preserves_the_quoted_parent_until_pending_extraction_is_done() {
+    let (_dir, h, mut v) = setup();
+    h.feed(&mut v, incoming(GROUP, "om_other", "无关通知"));
+    h.feed(
+        &mut v,
+        incoming(GROUP, "om_request", "可以整理一份日报吗？"),
+    );
+    let mut m = mine(GROUP, "om_answer", "我来整理。");
+    m["parentId"] = json!("om_request");
+    h.feed(&mut v, m);
+    h.advance(8 * DAY);
+    v.retention_tick().unwrap();
+    let messages = v.list_messages(GROUP, None).unwrap();
+    assert_eq!(messages.len(), 2);
+    assert!(messages.iter().any(|m| m["messageId"] == "om_request"));
+    h.expect_extraction();
+    flush(&mut v, &h);
+    assert_eq!(h.count(), 1);
+    assert!(
+        h.requests.lock().unwrap()[0]
+            .to_string()
+            .contains("整理一份日报")
+    );
+    h.advance(HOUR);
+    v.retention_tick().unwrap();
+    assert!(v.list_messages(GROUP, None).unwrap().is_empty());
+    assert_eq!(h.writes(), 0);
+}
+
 #[test]
 fn conservative_commitments() {
     for (body, expected) in [
@@ -52,7 +81,6 @@ fn conservative_commitments() {
         ),
     ] {
         let (_root, h, mut v) = setup();
-        opt_in(&mut v);
         h.feed(&mut v, mine(PERSON, "om_evidence", body));
         assert!(items(&work(&mut v)).is_empty());
         let output=expected.map(|(title,object)|json!([{"owner":1,"context":[],"object":object,"title":title,"date":null,"existing":null}])).unwrap_or(json!([]));
@@ -79,7 +107,6 @@ fn diagnostic_task_events_distinguish_no_change_invalid_results_and_actual_write
         (daily(1), "ok"),
     ] {
         let (_root, h, mut v) = setup();
-        opt_in(&mut v);
         h.feed(&mut v, mine(PERSON, "om_private", "我明天整理日报"));
         h.push(reply);
         flush(&mut v, &h);
@@ -95,8 +122,15 @@ fn diagnostic_task_events_distinguish_no_change_invalid_results_and_actual_write
     }
 }
 #[test]
-fn no_keyword_tasks_or_extra_model_transfer_on_upgrade() {
-    let (_root, h, mut v) = setup();
+fn upgrade_without_a_previous_choice_only_recognizes_new_speech() {
+    let (root, h, mut v) = setup();
+    let account = v.active_key().unwrap();
+    // A previous version with automatic collection and drafts, but no opt-in.
+    v.db.execute(
+        "DELETE FROM agent_settings WHERE key=?",
+        [format!("taskExtraction:{account}")],
+    )
+    .unwrap();
     for (i, t) in [
         "我对我原先的工位发誓，不是我干的",
         "我说我对我原先的工位发誓不是我做的",
@@ -107,15 +141,64 @@ fn no_keyword_tasks_or_extra_model_transfer_on_upgrade() {
     {
         h.feed(&mut v, mine(PERSON, &format!("om_oath{i}"), t));
     }
+    drop(v);
+    h.advance(5000);
+    let mut v = restore(&root, &h);
+    let binding = v.agent_snapshot().unwrap()["taskExtraction"].clone();
+    assert_eq!(binding["afterMs"], h.now());
+    assert_eq!(binding["modelFingerprint"], fp());
+    assert_eq!(binding["grantId"], v.grants().unwrap()[0]["grantId"]);
     flush(&mut v, &h);
     assert_eq!(work(&mut v), json!([]));
     assert_eq!((h.count(), h.writes()), (0, 0));
+    h.feed(&mut v, mine(PERSON, "om_new", "我明天整理日报"));
+    drop(v);
+    h.advance(5000);
+    let mut v = restore(&root, &h);
+    assert_eq!(v.agent_snapshot().unwrap()["taskExtraction"], binding);
+    h.push(daily(1));
+    flush(&mut v, &h);
+    assert_eq!(items(&transcript(&h)["messages"]).len(), 1);
+    assert_eq!(work(&mut v)[0]["title"], "整理日报");
+    assert_eq!((h.count(), h.writes()), (1, 0));
+}
+
+#[test]
+fn collection_alone_stays_local_until_the_agent_is_authorized() {
+    let (_dir, h, mut v) = setup();
+    let old = v.grants().unwrap()[0]["grantId"].clone();
+    call(&mut v, "reading.revoke", json!({"grantId":old}));
+    call(
+        &mut v,
+        "reading.inbox",
+        json!({"confirm":true,"drafts":false,"modelFingerprint":null}),
+    );
+    call(
+        &mut v,
+        "agent.replies",
+        json!({"scope":"mentioned","delivery":"review"}),
+    );
+    let snap = v.agent_snapshot().unwrap();
+    assert_eq!(snap["enabled"], false);
+    assert!(snap["taskExtraction"].is_null());
+    h.feed(&mut v, mine(PERSON, "om_before", "我明天整理月报"));
+    flush(&mut v, &h);
+    assert_eq!(h.count(), 0);
+    enable_drafts(&mut v);
+    let binding = v.agent_snapshot().unwrap()["taskExtraction"].clone();
+    assert_ne!(binding["grantId"], old);
+    assert_eq!(binding["grantId"], v.grants().unwrap()[0]["grantId"]);
+    h.feed(&mut v, mine(PERSON, "om_after", "我明天整理日报"));
+    h.push(daily(1));
+    flush(&mut v, &h);
+    assert_eq!(items(&transcript(&h)["messages"]).len(), 1);
+    assert_eq!(work(&mut v)[0]["source"]["messageIds"], json!(["om_after"]));
+    assert_eq!((h.count(), h.writes()), (1, 0));
 }
 
 #[test]
 fn model_receives_conversation_and_owner_reply_without_reply_powers() {
     let (_root, h, mut v) = setup();
-    opt_in(&mut v);
     call(
         &mut v,
         "agent.takeover",
@@ -183,7 +266,6 @@ fn burst(v: &mut Service, h: &Mock, mut messages: Vec<V>) {
 #[test]
 fn one_turn_per_chat_dedup_progress_restart_and_manual_title() {
     let (root, h, mut v) = setup();
-    opt_in(&mut v);
     burst(
         &mut v,
         &h,
@@ -238,7 +320,6 @@ fn one_turn_per_chat_dedup_progress_restart_and_manual_title() {
 #[test]
 fn separate_undertakings_can_share_one_owner_message_but_never_create_external_actions() {
     let (_d, h, mut v) = setup();
-    opt_in(&mut v);
     h.feed(
         &mut v,
         mine(PERSON, "om_two", "我明天整理日报，后天把预算表发你。"),
@@ -263,7 +344,7 @@ fn separate_undertakings_can_share_one_owner_message_but_never_create_external_a
 fn ignores_unknown_and_pre_consent_sources_and_other_threads() {
     let (_d, h, mut v) = setup();
     h.feed(&mut v, incoming(GROUP, "om_before", "授权之前"));
-    opt_in(&mut v);
+    enable_drafts(&mut v);
     call(
         &mut v,
         "agent.takeover",
@@ -334,7 +415,6 @@ fn invalid_replies_are_atomic_and_never_fall_back_or_retry() {
         json!({"ok":false,"error":{"kind":"network"}}),
     ] {
         let (_dir, h, mut v) = setup();
-        opt_in(&mut v);
         burst(
             &mut v,
             &h,
@@ -373,7 +453,6 @@ fn deletion_revocation_pausing_and_new_grants_stop_pending_extraction() {
         "cleared",
     ] {
         let (root, h, mut v) = setup();
-        opt_in(&mut v);
         h.feed(&mut v, mine(PERSON, "om_owner", "我明天整理日报"));
         let policy = v.policy(&v.active_key().unwrap(), PERSON).unwrap();
         match case {
@@ -403,13 +482,9 @@ fn deletion_revocation_pausing_and_new_grants_stop_pending_extraction() {
                 );
             }
             "disable" => {
-                call(
-                    &mut v,
-                    "agent.replies",
-                    json!({"scope":"both","delivery":"review","taskExtraction":false}),
-                );
+                call(&mut v, "agent.configure", json!({"enabled":false}));
             }
-            "reapprove" => opt_in(&mut v),
+            "reapprove" => enable_drafts(&mut v),
             _ => v.agent_delete_bodies().unwrap(),
         }
         v.agent_kick();
@@ -423,7 +498,6 @@ fn deletion_revocation_pausing_and_new_grants_stop_pending_extraction() {
 fn a_verified_approval_can_be_recognized_but_an_auto_reply_cannot_commit_the_owner() {
     for manual in [true, false] {
         let (_dir, h, mut v) = setup();
-        opt_in(&mut v);
         if !manual {
             call(
                 &mut v,
@@ -451,44 +525,44 @@ fn a_verified_approval_can_be_recognized_but_an_auto_reply_cannot_commit_the_own
 }
 
 #[test]
-fn consent_changes_never_upgrade_legacy_send_authority_or_cancel_a_pending_batch_on_error() {
+fn reply_settings_cannot_toggle_extraction_or_upgrade_legacy_broadcast_authority() {
     let (_dir, h, mut v) = setup();
     let account = v.active_key().unwrap();
     let rule = json!({"scope":"both","delivery":"auto","id":v.id(),"afterMs":v.now()});
     v.aset(&format!("replySettings:{account}"), &rule).unwrap();
     let grant = v.grants().unwrap()[0]["grantId"].clone();
-    let args = json!({"scope":"both","delivery":"auto","taskExtraction":{"grantId":grant,"confirm":true,"modelFingerprint":fp()}});
+    let binding = v.agent_snapshot().unwrap()["taskExtraction"].clone();
+    let args = json!({"scope":"both","delivery":"auto"});
     call(&mut v, "agent.replies", args.clone());
     assert_eq!(v.reply_settings(&account).unwrap(), rule);
     assert_eq!(v.agent_snapshot().unwrap()["broadcastNeedsDecision"], true);
     h.feed(&mut v, mine(PERSON, "om_new", "我明天整理日报"));
-    for (field, bad) in [
-        ("confirm", json!(false)),
-        ("grantId", json!("not-mine")),
-        ("modelFingerprint", json!("a".repeat(64))),
-        ("action", json!("reply")),
+    for choice in [
+        json!(false),
+        json!(true),
+        json!({"grantId":grant,"confirm":true,"modelFingerprint":fp()}),
+        json!({"grantId":"not-mine","confirm":true,"modelFingerprint":fp()}),
     ] {
         let mut changed = args.clone();
-        changed["taskExtraction"][field] = bad;
+        changed["taskExtraction"] = choice;
         assert_eq!(request(&mut v, "agent.replies", changed)["ok"], false);
     }
-    h.push(daily(1));
-    flush(&mut v, &h);
-    assert_eq!(work(&mut v)[0]["title"], "整理日报");
+    assert_eq!(v.reply_settings(&account).unwrap(), rule);
     call(
         &mut v,
         "agent.replies",
-        json!({"scope":"both","delivery":"auto","taskExtraction":false}),
+        json!({"scope":"mentioned","delivery":"review"}),
     );
-    assert_eq!(v.reply_settings(&account).unwrap(), rule);
-    assert!(v.agent_snapshot().unwrap()["taskExtraction"].is_null());
+    assert_eq!(v.agent_snapshot().unwrap()["taskExtraction"], binding);
+    h.push(daily(1));
+    flush(&mut v, &h);
+    assert_eq!(work(&mut v)[0]["title"], "整理日报");
     assert_eq!((h.count(), h.writes()), (1, 0));
 }
 #[test]
 fn a_source_deleted_during_inference_invalidates_the_result_not_the_usage() {
     for id in ["om_parent", "om_me"] {
         let (root, h, mut v) = setup();
-        opt_in(&mut v);
         burst(
             &mut v,
             &h,
@@ -515,7 +589,6 @@ fn a_source_deleted_during_inference_invalidates_the_result_not_the_usage() {
 fn owner_captures_and_closures_win_while_extraction_is_pending() {
     for close in [false, true] {
         let (_dir, h, mut v) = setup();
-        opt_in(&mut v);
         h.feed(&mut v, mine(PERSON, "om_manual", "我明天整理日报"));
         call(
             &mut v,
@@ -539,7 +612,6 @@ fn owner_captures_and_closures_win_while_extraction_is_pending() {
 #[test]
 fn malformed_output_is_visible_without_leaking_text_and_next_success_clears_the_warning() {
     let (_dir, h, mut v) = setup();
-    opt_in(&mut v);
     h.feed(&mut v, mine(PERSON, "om_one", "我明天整理日报"));
     h.push(answer("extra-MODEL-CONTENT"));
     flush(&mut v, &h);
@@ -558,7 +630,6 @@ fn malformed_output_is_visible_without_leaking_text_and_next_success_clears_the_
 #[test]
 fn independent_group_threads_in_the_same_poll_do_not_share_prompts_or_titles() {
     let (_dir, h, mut v) = setup();
-    opt_in(&mut v);
     burst(
         &mut v,
         &h,
@@ -597,7 +668,6 @@ fn independent_group_threads_in_the_same_poll_do_not_share_prompts_or_titles() {
 fn long_bursts_preserve_each_owner_turn_once_within_the_wire_budget() {
     for padding in ["a".repeat(3890), "\\".repeat(3890)] {
         let (_root, h, mut v) = setup();
-        opt_in(&mut v);
         let texts: Vec<_> = (1..=3).map(|i| format!("{i} {padding}")).collect();
         let messages = texts
             .iter()
@@ -627,7 +697,6 @@ fn long_bursts_preserve_each_owner_turn_once_within_the_wire_budget() {
 #[test]
 fn an_open_task_number_cannot_redirect_an_unrelated_due_date() {
     let (_root, h, mut v) = setup();
-    opt_in(&mut v);
     h.feed(&mut v, mine(PERSON, "om_a", "我明天整理日报"));
     h.push(daily(1));
     flush(&mut v, &h);
@@ -644,7 +713,6 @@ fn an_open_task_number_cannot_redirect_an_unrelated_due_date() {
 #[test]
 fn manual_capture_inside_a_batch_leaves_the_other_commitment_eligible() {
     let (_root, h, mut v) = setup();
-    opt_in(&mut v);
     burst(
         &mut v,
         &h,
@@ -674,7 +742,6 @@ fn manual_capture_inside_a_batch_leaves_the_other_commitment_eligible() {
 #[test]
 fn explicit_reply_reschedules_the_source_task_without_opening_a_second_one() {
     let (_root, h, mut v) = setup();
-    opt_in(&mut v);
     h.feed(&mut v, mine(GROUP, "om_origin", "我明天整理日报"));
     h.push(daily(1));
     flush(&mut v, &h);
@@ -706,7 +773,6 @@ fn explicit_reply_reschedules_the_source_task_without_opening_a_second_one() {
 fn an_immediate_follow_up_can_veto_but_never_supply_an_unconfirmed_new_commitment() {
     for chat in [PERSON, GROUP] {
         let (_root, h, mut v) = setup();
-        opt_in(&mut v);
         call(
             &mut v,
             "agent.takeover",
@@ -743,7 +809,6 @@ fn an_immediate_follow_up_can_veto_but_never_supply_an_unconfirmed_new_commitmen
 #[test]
 fn a_peer_request_after_my_last_message_cannot_be_used_as_positive_evidence() {
     let (_root, h, mut v) = setup();
-    opt_in(&mut v);
     call(
         &mut v,
         "agent.takeover",
@@ -773,7 +838,6 @@ fn an_unconfirmed_send_is_not_owner_activity_or_commitment_context() {
         ("executing", json!({})),
     ] {
         let (_dir, h, mut v) = setup();
-        opt_in(&mut v);
         h.push(answer("需要我再核对吗？"));
         h.feed(&mut v, incoming(PERSON, "om_pending", "合同确认了吗？"));
         let pending = approval(&v);
@@ -807,7 +871,6 @@ fn an_unconfirmed_send_is_not_owner_activity_or_commitment_context() {
 #[test]
 fn a_captured_request_is_not_duplicated_when_i_quote_it() {
     let (_dir, h, mut v) = setup();
-    opt_in(&mut v);
     h.push(answer("我核对一下。"));
     h.feed(&mut v, incoming(PERSON, "om_ask", "日报呢？"));
     call(
@@ -832,7 +895,6 @@ fn a_captured_request_is_not_duplicated_when_i_quote_it() {
 #[test]
 fn same_poll_owner_speech_drops_old_questions_but_keeps_context_and_a_later_followup() {
     let (_dir, h, mut v) = setup();
-    opt_in(&mut v);
     h.push(answer("其他资料也可以一起发。"));
     burst(
         &mut v,
@@ -860,7 +922,6 @@ fn same_poll_owner_speech_drops_old_questions_but_keeps_context_and_a_later_foll
 fn delayed_verified_receipts_finish_once_without_redrafting_or_assigning_an_auto_commitment() {
     for (manual, spoke) in [(true, false), (true, true), (false, true)] {
         let (dir, h, mut v) = setup();
-        opt_in(&mut v);
         if !manual {
             call(
                 &mut v,

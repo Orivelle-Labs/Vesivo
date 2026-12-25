@@ -1,5 +1,5 @@
-//! Recognition is a read-only use of the configured task model. Only explicit
-//! confirmation of the separate data transfer starts a new extraction window.
+//! Recognition follows the automatic inbox's model policy. A new binding
+//! starts a fresh window, independently of the reply scope and delivery mode.
 //! The inbox transaction stores references. It never calls the model.
 use super::*;
 use std::collections::HashSet;
@@ -45,55 +45,75 @@ fn marker(v: &V) -> V {
     )
 }
 
+fn extraction_allowed(policy: &V, now: i64) -> bool {
+    yes(&policy["enabled"])
+        && yes(&policy["draftOnly"])
+        && yes(&policy["modelConsent"])
+        && !yes(&policy["revoked"])
+        && stable_id(&policy["readGrantId"])
+        && stable_id(&policy["modelFingerprint"])
+        && policy_deadline(policy) > now
+}
+
+fn matches_policy(config: &V, policy: &V) -> bool {
+    stable_id(&config["generation"])
+        && config["afterMs"].is_i64()
+        && config["grantId"] == policy["readGrantId"]
+        && config["modelFingerprint"] == policy["modelFingerprint"]
+}
+
 impl Service {
-    pub(super) fn set_task_extraction(&self, account: &str, consent: &V) -> Result<()> {
+    pub(super) fn reset_task_extraction(&self, account: &str, policy: &V) -> Result<()> {
         let key = format!("taskExtraction:{account}");
         self.db.execute(
             "DELETE FROM agent_settings WHERE key GLOB ?",
             [format!("taskBatch:{account}:*")],
         )?;
-        if consent == false {
+        if policy.is_null() {
             self.db
                 .execute("DELETE FROM agent_settings WHERE key=?", [key])?;
             return Ok(());
         }
-        fields(consent, &["confirm", "grantId", "modelFingerprint"], &[])?;
-        let policy = self.default_policy(account)?;
-        allow(
-            yes(&consent["confirm"])
-                && stable_id(&consent["grantId"])
-                && model_ready(&self.model)
-                && self.model["fingerprint"] == consent["modelFingerprint"]
-                && policy["modelFingerprint"] == consent["modelFingerprint"]
-                && policy["readGrantId"] == consent["grantId"]
-                && yes(&policy["enabled"])
-                && yes(&policy["draftOnly"])
-                && yes(&policy["modelConsent"])
-                && self.grants()?.iter().any(|g| {
-                    g["grantId"] == consent["grantId"]
-                        && g["decision"] == "allowed"
-                        && g["scope"] == "global"
-                        && yes(&g["automatic"])
-                        && read_deadline(g) > self.now()
-                }),
-            "自动收集或任务模型已变化，请重新核对。",
-        )?;
         self.aset(
             &key,
             &json!({
                 "generation":self.id(), "afterMs":self.now(),
-                "grantId":consent["grantId"], "modelFingerprint":consent["modelFingerprint"],
+                "grantId":policy["readGrantId"], "modelFingerprint":policy["modelFingerprint"],
             }),
         )
     }
 
+    // Existing accounts without a matching window start at upgrade time.
+    // Preserve previously enabled accounts' pending work and original cutoff.
+    pub(crate) fn migrate_task_extraction(&self) -> Result<()> {
+        for policy in self.a_rows(
+            "SELECT value FROM agent_settings WHERE key GLOB 'defaultPolicy:*'
+             AND key = 'defaultPolicy:' || json_extract(value, '$.accountKey')",
+            [],
+        )? {
+            let account = s(&policy["accountKey"]);
+            if !stable_id(&policy["accountKey"]) || !extraction_allowed(&policy, self.now()) {
+                continue;
+            }
+            let config = self.aget(&format!("taskExtraction:{account}"), V::Null)?;
+            if !matches_policy(&config, &policy) {
+                self.reset_task_extraction(account, &policy)?;
+            }
+        }
+        Ok(())
+    }
+
     pub(super) fn task_extraction(&self, account: &str) -> Result<V> {
-        let config = self.aget(&format!("taskExtraction:{account}"), V::Null)?;
-        if !stable_id(&config["generation"])
-            || config["modelFingerprint"] != self.model["fingerprint"]
-            || !model_ready(&self.model)
-            || self.default_policy(account)?["readGrantId"] != config["grantId"]
+        let policy = self.default_policy(account)?;
+        if !model_ready(&self.model)
+            || policy["accountKey"] != account
+            || policy["modelFingerprint"] != self.model["fingerprint"]
+            || !extraction_allowed(&policy, self.now())
         {
+            return Ok(V::Null);
+        }
+        let config = self.aget(&format!("taskExtraction:{account}"), V::Null)?;
+        if !matches_policy(&config, &policy) {
             return Ok(V::Null);
         }
         Ok(config)
@@ -254,7 +274,7 @@ impl Service {
             "DELETE FROM agent_tasks WHERE task_id=? AND business_key=?",
             params![s(&job["taskId"]), s(&job["businessKey"])],
         )?;
-        // A non-sensitive diagnostic stays in the opt-in settings only until
+        // A non-sensitive diagnostic stays with this binding only until
         // the next valid result. Never persist raw responses or failed titles.
         let account = s(&batch["policy"]["accountKey"]);
         let mut config = self.task_extraction(account)?;

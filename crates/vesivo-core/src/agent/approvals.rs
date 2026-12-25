@@ -7,6 +7,7 @@ pub(super) fn reply_sources(t: &V) -> V {
         .iter()
         .chain(items(&t["imageFollowUps"]))
         .chain(items(&t["imageSources"]))
+        .chain(items(&t["cloudSources"]))
         .map(s)
         .collect();
     json!(ids)
@@ -104,6 +105,9 @@ impl Service {
                 includes_chat(s(&self.reply_settings(&a)?["scope"]), &c),
                 "来信不在当前回复范围内。",
             )?
+        }
+        if !readback && !t["cloudGeneration"].is_null() {
+            self.check_cloud_grant(t)?;
         }
         let current = self.agent_task(s(&t["taskId"]))?;
         if manual {
@@ -217,6 +221,14 @@ impl Service {
         allow(
             !(yes(&p["draftOnly"]) || reply_draft(t, &p)) || name == "messages_reply",
             "自动起草仅可提交回复草稿。",
+        )?;
+        allow(
+            t["cloudGeneration"].is_null()
+                || matches!(
+                    name,
+                    "messages_reply" | "documents_read" | "documents_search"
+                ),
+            "来信文档仅供分析和起草。",
         )?;
         if let Some(action) = tool_action(name)
             && name != "messages_reply"
@@ -339,6 +351,7 @@ impl Service {
                     && can_reply
                     && t["ownerNote"].is_null()
                     && read.is_empty()
+                    && t["cloudGeneration"].is_null()
                     && parent == latest(t)
                     && let Some(m) = target
                     && m["sender"]["type"] == "user"

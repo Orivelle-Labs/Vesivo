@@ -1,12 +1,14 @@
 <script setup lang="ts">
 import { computed, nextTick, ref } from 'vue';
 import { useClientStore } from '../stores/client';
+import { plainMessageText } from '../message-text';
 import { sameLogin } from '../revision';
 import { canRequestDraft, replyDirections, sameReplyDraft, turnSize, type ConversationItem } from '../conversations';
+import CloudSources from './CloudSources.vue';
 import ApprovalCard from './ApprovalCard.vue';
 import Icon from './Icon.vue';
 
-const props = defineProps<{item: ConversationItem; recipient: string}>();
+const props = defineProps<{item: ConversationItem; recipient: string; inCard?:boolean}>();
 const client = useClientStore();
 const approval = computed(() => props.item.approval);
 const held = computed(() => props.item.heldDraft);
@@ -36,6 +38,8 @@ const canDraft = computed(() => draftingAllowed.value && draftable.value);
 const resumeDraft = computed(() => !!policy.value?.takenOver && draftable.value && task.value?.ownerReview==='owner_speaking'
   && task.value.status==='waiting_owner' && task.value.informationVersion!==undefined);
 const hasNote = computed(() => !!client.decisionNotes[props.item.key]?.trim());
+const quick = computed(() => props.inCard && client.quickNoReply(props.item));
+const details = ref(false);
 const checkReply = computed(() => review.value?.kind==='check-reply');
 const canClose = computed(()=>task.value?.businessKey.startsWith('inbox:') || task.value?.businessKey.startsWith('focus-reply:'));
 const tracking = ref(false), title = ref('');
@@ -55,11 +59,15 @@ function toggleNote() {
     nextTick(() => noteEditor.value?.focus());
   }
 }
+function chooseDirection(choice:string) {
+  client.decisionNotes[props.item.key] = choice;
+  if (!editing.value) toggleNote();
+}
 const titleTooLong = computed(() => new TextEncoder().encode(title.value.trim()).length > 240);
 function beginTracking() {
   if (!canClose.value || !task.value || client.busy || !client.feishuReady) return;
   const incoming = task.value.incoming || approval.value?.incoming || held.value?.incoming || '';
-  title.value = Array.from(incoming.replace(/\s+/g,' ').trim()).slice(0,56).join('');
+  title.value = Array.from(plainMessageText(incoming,true).replace(/\s+/g,' ').trim()).slice(0,56).join('');
   tracking.value = true;
 }
 async function recheck() {
@@ -97,6 +105,7 @@ async function act(action:'answer'|'dismiss'|'redraft'|'replied'|'takeover'|'tra
 }
 </script>
 <template>
+  <CloudSources :documents="task?.cloudDocuments"/>
   <p v-if="!running" class="idle-note">{{client.snapshot?.runtime.paused?'全部活动已暂停':!client.snapshot?.agent.enabled?'处理已暂停':'请核对模型与授权'}}</p>
   <form v-if="tracking" class="draft" aria-label="转为任务" @submit.prevent="act('track')">
     <div class="editor-title"><strong><Icon name="addTask"/>转为任务</strong></div>
@@ -112,10 +121,29 @@ async function act(action:'answer'|'dismiss'|'redraft'|'replied'|'takeover'|'tra
   <div v-else-if="submitting || review?.kind==='progress'" class="done drafting" role="status">
     <Icon name="spark"/>{{submitting ? '正在提交起草请求，尚未发送。' : review?.prompt}}
   </div>
-  <ApprovalCard v-else-if="approval" ref="draftCard" :key="item.key" :approval="approval" inline :recipient="recipient" :message-count="count"
+  <ApprovalCard v-else-if="approval" ref="draftCard" :key="item.key" :approval="approval" inline :in-card="inCard" :recipient="recipient" :message-count="count"
     v-model:edit="client.replyEdits[item.key]" :redraft="canDraft" :can-close="canClose"
     @redraft="act('redraft')" @dismiss="act('dismiss')" @takeover="act('takeover')" @track="beginTracking"/>
-  <article v-else-if="review && task" class="draft review-status" :class="{askbox:question || review.kind==='unknown' || review.kind==='retry'}">
+  <article v-else-if="quick" class="skip-review">
+    <div class="skip-row">
+      <strong><Icon name="spark"/>{{review?.prompt}}</strong>
+      <div class="skip-actions">
+        <button type="button" class="plain" :aria-expanded="details" @click="details=!details">{{details?'收起详情':'查看详情'}}</button>
+        <button type="button" class="primary" title="结束本轮处理，不发送消息"
+          :disabled="client.busy" @click="client.confirmNoReply(item)"><Icon name="check"/>确认无需回复</button>
+      </div>
+    </div>
+    <template v-if="details">
+      <p class="vs-field-help">确认后，{{scope}}会标记为已处理，不会发送回复。</p>
+      <div class="draft-actions">
+        <button type="button" class="plain" :disabled="client.busy" @click="act('takeover')"><Icon name="hand"/>这次我回复</button>
+        <button v-if="canClose" type="button" class="plain" :disabled="client.busy || !client.feishuReady" @click="beginTracking"><Icon name="addTask"/>转为任务</button>
+        <span class="spacer"></span>
+        <button v-if="canDraft" type="button" class="plain" :disabled="client.busy || !running" @click="act('redraft')"><Icon name="spark"/>起草回复</button>
+      </div>
+    </template>
+  </article>
+  <article v-else-if="review && task" class="draft review-status" :class="{askbox:question || review.kind==='unknown' || review.kind==='retry','issue-question':inCard && question}">
     <div class="editor-title">
       <strong><Icon :name="question || checkReply?'decision':review.kind==='owner'?'hand':'info'"/>{{review.prompt}}</strong>
       <span class="spacer"></span>
@@ -132,9 +160,9 @@ async function act(action:'answer'|'dismiss'|'redraft'|'replied'|'takeover'|'tra
       </div>
     </template>
     <template v-else>
-      <div v-if="editing && choices.length" class="directions" role="group" aria-label="建议方向">
-        <span>建议方向</span>
-        <button v-for="choice in choices" :key="choice" type="button" class="choice" :aria-pressed="client.decisionNotes[item.key]===choice" @click="client.decisionNotes[item.key]=choice">{{ choice }}</button>
+      <div v-if="canDraft && (inCard || editing) && choices.length" class="directions" role="group" aria-label="建议方向">
+        <span v-if="!inCard">建议方向</span>
+        <button v-for="choice in choices" :key="choice" type="button" class="choice" :aria-pressed="client.decisionNotes[item.key]===choice" :disabled="client.busy" @click="chooseDirection(choice)">{{ choice }}</button>
       </div>
       <textarea v-if="editing" ref="noteEditor" v-model="client.decisionNotes[item.key]" aria-label="补充信息"
         placeholder="写下希望回复的要点（选填）" rows="2" maxlength="320"/>

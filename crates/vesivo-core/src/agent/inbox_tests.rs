@@ -12,6 +12,49 @@ fn broadcast(id: &str) -> V {
 }
 
 #[test]
+fn retention_keeps_a_pending_turn_then_its_task_until_completion_and_undo_expiry() {
+    let (dir, h, mut v) = setup();
+    h.push(answer("我来确认。"));
+    h.feed(&mut v, incoming(PERSON, "om_need", "请确认这份排期。"));
+    let t = first(&v);
+    h.advance(8 * DAY);
+    v.retention_tick().unwrap();
+    assert_eq!(v.list_messages(PERSON, None).unwrap().len(), 1);
+    assert_eq!(
+        v.approvals(&v.active_key().unwrap()).unwrap()[0]["incoming"],
+        "请确认这份排期。"
+    );
+    call(&mut v, "tasks.inbox", action(&t, "track", "核对排期"));
+    drop(v);
+    let mut v = restore(&dir, &h);
+    v.retention_tick().unwrap();
+    assert_eq!(
+        v.list_messages(PERSON, None).unwrap()[0]["messageId"],
+        "om_need"
+    );
+    let task = call(&mut v, "tasks.work", json!({}))["tasks"][0].clone();
+    assert_eq!(task["title"], "核对排期");
+    h.advance(HOUR);
+    call(
+        &mut v,
+        "tasks.local",
+        json!({"action":"complete","taskId":task["taskId"],"version":task["localVersion"]}),
+    );
+    v.retention_tick().unwrap();
+    assert_eq!(v.list_messages(PERSON, None).unwrap().len(), 1);
+    h.advance(30_001);
+    v.expire_local_change();
+    v.retention_tick().unwrap();
+    assert!(v.list_messages(PERSON, None).unwrap().is_empty());
+    let completed = v.agent_task(s(&task["taskId"])).unwrap();
+    assert_eq!(completed["title"], "核对排期");
+    assert_eq!(completed["status"], "completed");
+    assert!(!completed.to_string().contains("这份排期"));
+    assert!(v.approvals(&v.active_key().unwrap()).unwrap().is_empty());
+    assert_eq!((h.count(), h.writes()), (1, 0));
+}
+
+#[test]
 fn followups_share_one_draft_and_one_decision_across_polls() {
     for chat in [PERSON, GROUP] {
         let (_dir, h, mut v) = setup();
@@ -518,6 +561,7 @@ fn mentions_all_count_once_respect_scope_and_survive_review() {
     assert_eq!(h.writes(), 0);
     approve(&mut v, &a["approvalId"]);
     assert_eq!(h.writes(), 1);
+    h.expect_extraction();
     call(
         &mut v,
         "agent.replies",
@@ -527,7 +571,7 @@ fn mentions_all_count_once_respect_scope_and_survive_review() {
         &mut v,
         merged(broadcast("om_both"), &json!({"mentionOpenIds":[OWNER]})),
     );
-    assert_eq!(h.count(), 1);
+    assert_eq!(h.count(), 2);
     assert_eq!(
         v.snapshot().unwrap()["data"]["traffic"]["days"][6]["mentions"],
         2
@@ -591,9 +635,10 @@ fn upgrade_keeps_old_auto_rules_from_sending_broadcast_replies_without_consent()
     assert_eq!((h.count(), h.writes()), (1, 0));
     approve(&mut v, &a["approvalId"]);
     assert_eq!(h.writes(), 1);
+    h.expect_extraction();
     h.feed(&mut v, broadcast("om_next"));
     assert_eq!(first(&v)["ownerReview"], "broadcast");
-    assert_eq!((h.count(), h.writes()), (1, 1));
+    assert_eq!((h.count(), h.writes()), (2, 1));
     h.push(answer("收到。"));
     h.feed(
         &mut v,
@@ -602,7 +647,7 @@ fn upgrade_keeps_old_auto_rules_from_sending_broadcast_replies_without_consent()
             &json!({"mentionOpenIds":[OWNER]}),
         ),
     );
-    assert_eq!((h.count(), h.writes()), (2, 2));
+    assert_eq!((h.count(), h.writes()), (3, 2));
     assert_eq!(
         v.agent_task(s(&original["taskId"])).unwrap()["status"],
         "cancelled"
@@ -718,6 +763,7 @@ fn late_owner_sync_never_cancels_the_newer_followup_or_reopens_an_older_request(
     let follow = approval(&v);
     let account = v.active_key().unwrap();
     let at = h.now() - 2_000;
+    h.expect_extraction();
     for message in [
         merged(
             incoming(PERSON, "om_late_owner", "我来处理。"),
@@ -737,7 +783,7 @@ fn late_owner_sync_never_cancels_the_newer_followup_or_reopens_an_older_request(
         assert_eq!(v.policy(&account, PERSON).unwrap()["takenOver"], false);
     }
     assert_eq!(v.list_messages(PERSON, None).unwrap().len(), 3);
-    assert_eq!((h.count(), h.writes()), (1, 0));
+    assert_eq!((h.count(), h.writes()), (2, 0));
 }
 
 #[test]
@@ -750,6 +796,7 @@ fn reconnect_only_retires_legacy_questions_before_real_owner_speech() {
     m["sender"]["id"] = json!(OWNER);
     h.feed(&mut v, m);
     h.push(answer("我来核对。"));
+    h.expect_extraction();
     h.feed(&mut v, incoming(PERSON, "om_later", "下周呢？"));
     let new = approval(&v);
     hold_for_owner(
@@ -767,7 +814,7 @@ fn reconnect_only_retires_legacy_questions_before_real_owner_speech() {
     assert_eq!(approval(&v), new);
     v.recheck_inbox().unwrap();
     assert_eq!(v.agent_task(s(&old["taskId"])).unwrap(), closed);
-    assert_eq!((h.count(), h.writes()), (2, 0));
+    assert_eq!((h.count(), h.writes()), (3, 0));
 }
 
 #[test]
@@ -1042,12 +1089,13 @@ fn delayed_owner_reply_retires_even_a_rechecked_draft_without_losing_new_mail() 
         assert_eq!(result["ok"], false);
     }
     h.push(answer("我再核对下周的安排。"));
+    h.expect_extraction();
     h.feed(&mut v, incoming(PERSON, "om_new_question", "下周的呢？"));
     assert_eq!(
         approval(&v)["arguments"]["parentMessageId"],
         "om_new_question"
     );
-    assert_eq!((h.count(), h.writes()), (2, 0));
+    assert_eq!((h.count(), h.writes()), (3, 0));
 }
 
 #[test]

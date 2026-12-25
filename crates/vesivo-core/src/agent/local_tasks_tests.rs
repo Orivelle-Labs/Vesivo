@@ -211,6 +211,7 @@ fn only_a_matching_recapture_invalidates_the_whole_review_undo() {
         ]);
         change(v, json!({"action":"review","entries":entries}))
     };
+    h.expect_extraction();
     for id in ["om_other", "om_two"] {
         let mut source = incoming(PERSON, id, "请核实时间");
         source["sender"]["id"] = json!(OWNER);
@@ -235,7 +236,7 @@ fn only_a_matching_recapture_invalidates_the_whole_review_undo() {
     assert!(kept.get("legacyCandidate").is_none());
     assert_eq!(kept["title"], kept["instruction"]);
     assert_eq!(row(&mut v, &b)["status"], "cancelled");
-    assert_eq!((h.count(), h.writes()), (0, 0));
+    assert_eq!((h.count(), h.writes()), (1, 0));
 }
 
 #[test]

@@ -184,11 +184,11 @@ impl Host for Channel {
         }
         adapter::smaller_jpeg(encoded)
     }
-    fn wait_login(&self, code: &str) -> Result<vesivo_core::LoginWait> {
+    fn wait_login(&self, code: &str, slot: Option<uuid::Uuid>) -> Result<vesivo_core::LoginWait> {
         if self.cancelled() || !self.profile_ready() {
             return Err(safe_error("process"));
         }
-        let args = json!({"name":"completeLogin","params":{"deviceCode":code}});
+        let args = json!({"name":"completeLogin","params":{"deviceCode":code},"slot":slot});
         let root = self.root.clone();
         let cli = self.cli.clone();
         LoginProcess::start(move |stop| {
@@ -550,7 +550,7 @@ fn run() -> Result<()> {
     let mut service = Service::open(&host.root, host.clone())?;
     // Only the worker holding the exclusive data directory lock may clean
     // up a previous process's interrupted downloads.
-    adapter::cleanup_image_downloads(&host.root, &host.cli);
+    adapter::cleanup_scratch(&host.root, &host.cli);
     let h = host.clone();
     thread::spawn(move || reader(h, tx));
     let mut next = Instant::now();

@@ -99,7 +99,7 @@ impl Record {
         match self.code {
             BearerIssued => (
                 "飞书返回了普通凭据（Bearer），不满足设备绑定（DPoP）要求。",
-                "本次登录未生效，配置已保留。可将诊断摘要提供给飞书支持，核对签发原因。",
+                "可将本次诊断摘要提供给飞书支持，核对凭据签发情况。",
             ),
             DpopRequired => (
                 "未能确认登录凭据已绑定这台 Mac。",
@@ -256,7 +256,14 @@ impl Record {
                 fields.push(("组件报告", code.clone()));
                 fields.push(("Vesivo 分类", self.code.as_str()));
             }
-            fields.push(("飞书请求编号", "本次未提供".into()));
+            if let Some(tag) = self.app_tag {
+                fields.push(("本机应用标识", format!("{tag:012X}")));
+            }
+            let log_id = self
+                .feishu_log_id
+                .as_deref()
+                .filter(|id| has(Stage::Exchange) && valid_feishu_log_id(id));
+            fields.push(("飞书请求编号", log_id.unwrap_or("本次未提供").into()));
         }
         if let Some(first) = self.initial {
             fields.push(("首次结果", first.as_str()));

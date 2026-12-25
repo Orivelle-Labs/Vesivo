@@ -135,6 +135,10 @@ impl Service {
         self.agent_tx(|| {
             self.db.execute_batch(include_str!("schema.sql"))?;
             let now = self.now();
+            // Older versions allowed an enabled agent with a paused inbox.
+            if yes(&self.aget("enabled", json!(false))?) && self.collection_paused()? {
+                self.disable_agent()?;
+            }
             self.migrate_legacy_notes()?;
             self.db.execute("UPDATE agent_calls SET status='interrupted' WHERE status='running'",[])?;
             self.db.execute("UPDATE agent_operations SET status='unknown',updated_ms=? WHERE status='executing'",[now])?;
@@ -349,8 +353,9 @@ impl Service {
     pub(crate) fn agent_get(&self, key: &str, default: V) -> Result<V> {
         self.aget(key, default)
     }
-    pub(crate) fn agent_set(&self, key: &str, value: &V) -> Result<()> {
-        self.aset(key, value)
+    pub(crate) fn save_default_policy(&self, account: &str, policy: &V) -> Result<()> {
+        self.aset(&format!("defaultPolicy:{account}"), policy)?;
+        self.reset_task_extraction(account, policy)
     }
     pub(crate) fn default_policy(&self, account: &str) -> Result<V> {
         if account.is_empty() {

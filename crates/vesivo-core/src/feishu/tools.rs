@@ -243,6 +243,7 @@ impl Service {
             return fail("permission", "回复必须引用实际读取且获准披露的准确来源。");
         }
         if auth["delegationType"] == "automatic_reply"
+            && task["cloudGeneration"].is_null()
             && !s(&automatic["id"]).is_empty()
             && automatic["id"] == auth["replyRuleId"]
             && n(&automatic["expiresAtMs"]) > self.now()

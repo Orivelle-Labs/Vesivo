@@ -40,13 +40,18 @@ function fixture(t, options = {}) {
   return { client, ui, calls, html };
 }
 
-test('authorization details keep expiry and token fields without storage metadata', async t => {
+test('Feishu account keeps only its three authorization pages and hides device key metadata', async t => {
   const f = fixture(t, { connection: { identityState: 'verified', configState: 'ready', oauthState: 'complete',
     refresh: { dpopKeyStatus: 'available', tokenType: 'DPoP', dpopKeyProvider: 'software-file', dpopKeySecurityLevel: 'L3' } } });
+  const account = await f.html();
+  assert.match(account, /收信授权.*扩展权限.*授权详情/s);
+  assert.doesNotMatch(account, /发送方式|逐条确认|自动发送/);
   f.ui.panel.value = 'expiry';
   const html = await f.html();
-  assert.match(html, /授权详情.*当前授权到期.*续期凭据到期.*设备密钥.*available.*令牌类型.*DPoP/s);
-  assert.doesNotMatch(html, /本机存储|software-file|L3/);
+  assert.match(html, /授权详情.*当前授权到期.*续期凭据到期.*令牌类型.*DPoP/s);
+  assert.doesNotMatch(html, /设备密钥|available|本机存储|software-file|L3/);
+  f.ui.back();
+  assert.equal(await f.html(), account);
   assert.deepEqual(f.calls, []);
 });
 
@@ -135,4 +140,26 @@ test('busy native-unavailable and backend refusal paths never imply archival suc
   assert.equal(JSON.stringify(declined.client.snapshot), before); assert.equal(declined.ui.archivablePreparation.value, true);
   assert.match(archiveButton(await declined.html()), /\bdisabled\b/, 'backend refusal requires fresh confirmation');
   assert.deepEqual(declined.calls, [{ method: 'connection.archivePreparation', params: { attemptId, confirm: true } }]);
+});
+
+test('cloud document permissions open with no authorization and never select replies or calendar', async t => {
+  const f = fixture(t, { connection: { identityState:'verified', configState:'ready', oauthState:'complete' } });
+  f.client.connectionOpen = false;
+  await Vue.nextTick();
+  f.client.showDocumentPermissions = true;
+  f.client.connectionOpen = true;
+  await Vue.nextTick();
+  assert.equal(f.ui.panel.value, 'tools');
+  assert.deepEqual(f.ui.toolCapabilities.value, []);
+  assert.match(await f.html(), /全选文档权限.*旧版文档.*多维表格.*云盘文件.*演示文稿/s);
+  f.ui.toggleDocuments();
+  assert.deepEqual([...f.ui.toolCapabilities.value].sort(), [
+    'documents', 'document_media', 'legacy_docs', 'spreadsheets', 'bases', 'wiki_nodes',
+    'cloud_files', 'presentations', 'presentation_images',
+  ].sort());
+  await f.ui.authorizeTools();
+  assert.deepEqual(f.calls, []);
+  f.ui.toolCapabilities.value.push('calendar_read');
+  f.ui.toggleDocuments();
+  assert.deepEqual(f.ui.toolCapabilities.value, ['calendar_read']);
 });

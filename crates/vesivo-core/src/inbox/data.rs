@@ -1,7 +1,10 @@
 use super::*;
 use chrono::{Days, Duration, Local, NaiveDate, TimeZone, Timelike};
 
-type TrafficKey = (i64, i32, i64, i64);
+// Count a message only on first insertion. UTC quarter hours preserve local
+// hour boundaries across DST and half/quarter-hour time zones.
+const BUCKET: i64 = 15 * 60_000;
+type TrafficKey = (i64, i32);
 pub(super) struct Traffic {
     key: TrafficKey,
     at: i64,
@@ -27,18 +30,42 @@ fn midnight(date: NaiveDate) -> Result<i64> {
 }
 
 impl Store {
-    fn traffic_counts(&self, now: i64, messages: i64, bodies: i64) -> Result<V> {
+    // The account store has a single writer. In a window, newly inserted
+    // rows form a contiguous suffix. A legacy backfill uses the same query
+    // inside the transaction that creates the table.
+    pub(super) fn count_incoming(
+        tx: &rusqlite::Transaction<'_>,
+        account: &str,
+        owner: &str,
+        first: i64,
+    ) -> Result<()> {
+        tx.execute(
+            "INSERT INTO inbox_traffic(account_key,bucket_ms,chat_id,messages,mentions)
+             SELECT m.account_key, json_extract(m.message_json,'$.createTimeMs') / ?1 * ?1,
+                    m.chat_id, count(*), sum(CASE WHEN c.chat_type='group' AND (
+                        coalesce(json_extract(m.message_json,'$.mentionsAll'),0)=1 OR EXISTS (
+                            SELECT 1 FROM json_each(m.message_json,'$.mentionOpenIds') WHERE value=?2
+                        )) THEN 1 ELSE 0 END)
+             FROM messages m NOT INDEXED JOIN chats c ON c.account_key=m.account_key AND c.chat_id=m.chat_id
+             WHERE m.rowid>=?3 AND m.account_key=?4 AND m.baseline=0 AND c.chat_type IN ('p2p','group')
+               AND json_extract(m.message_json,'$.msgType')!='system'
+               AND NOT (json_extract(m.message_json,'$.sender.id')=?2 AND json_extract(m.message_json,'$.sender.type')='user')
+               AND NOT coalesce(json_extract(m.message_json,'$.deleted'),0)
+               AND NOT coalesce(json_extract(m.message_json,'$.bodyDeleted'),0)
+             GROUP BY 1,2,3
+             ON CONFLICT(account_key,bucket_ms,chat_id) DO UPDATE
+             SET messages=messages+excluded.messages, mentions=mentions+excluded.mentions",
+            params![BUCKET, owner, first, account],
+        )?;
+        Ok(())
+    }
+    fn traffic_counts(&self, now: i64) -> Result<V> {
         let local = Local
             .timestamp_millis_opt(now)
             .single()
             .ok_or_else(|| safe_error("storage"))?;
         let today = local.date_naive();
-        let key = (
-            midnight(today)?,
-            local.offset().local_minus_utc(),
-            messages,
-            bodies,
-        );
+        let key = (midnight(today)?, local.offset().local_minus_utc());
         if let Some(t) = self
             .traffic
             .borrow()
@@ -59,21 +86,14 @@ impl Store {
         let mut recent = HashSet::new();
         let mut next = i64::MAX;
         let week_start = n(&days[0]["start"]);
-        let mut q=self.db.prepare("SELECT m.chat_id,c.chat_type,json_extract(m.message_json,'$.createTimeMs') AS at,
-            CASE WHEN c.chat_type='group' THEN coalesce(json_extract(m.message_json,'$.mentionsAll'),0)=1 OR EXISTS (
-                SELECT 1 FROM json_each(m.message_json,'$.mentionOpenIds') WHERE value=?) ELSE 0 END AS mentioned
-            FROM messages m JOIN chats c ON c.account_key=m.account_key AND c.chat_id=m.chat_id
-            WHERE m.account_key=? AND m.baseline=0 AND m.first_seen_ms>=? AND c.chat_type IN ('p2p','group')
-            AND json_extract(m.message_json,'$.msgType')!='system'
-            AND NOT (json_extract(m.message_json,'$.sender.id')=? AND json_extract(m.message_json,'$.sender.type')='user')
-            AND NOT coalesce(json_extract(m.message_json,'$.deleted'),0)
-            AND NOT coalesce(json_extract(m.message_json,'$.bodyDeleted'),0)")?;
-        let mut rows = q.query(params![self.owner, self.key, week_start, self.owner])?;
+        let mut q = self.db.prepare(
+            "SELECT t.chat_id,c.chat_type,t.bucket_ms,t.mentions,t.messages
+             FROM inbox_traffic t JOIN chats c ON c.account_key=t.account_key AND c.chat_id=t.chat_id
+             WHERE t.account_key=? AND t.bucket_ms>=?",
+        )?;
+        let mut rows = q.query(params![self.key, week_start])?;
         while let Some(row) = rows.next()? {
             let at: i64 = row.get(2)?;
-            if at < week_start {
-                continue;
-            }
             if at > now {
                 next = next.min(at);
                 continue;
@@ -81,8 +101,9 @@ impl Store {
             let chat: String = row.get(0)?;
             let kind: String = row.get(1)?;
             let mentioned: i64 = row.get(3)?;
+            let count: i64 = row.get(4)?;
             let add = |bucket: &mut V| {
-                bucket[kind.as_str()] = json!(n(&bucket[kind.as_str()]) + 1);
+                bucket[kind.as_str()] = json!(n(&bucket[kind.as_str()]) + count);
                 bucket["mentions"] = json!(n(&bucket["mentions"]) + mentioned);
             };
             let index = days
@@ -139,23 +160,17 @@ impl Store {
                 for (rowid, id, raw) in batch {
                     let mut value = parse(&raw)?;
                     let map = value.as_object_mut().ok_or_else(|| safe_error("storage"))?;
-                    if let Some(V::String(text)) = map.remove("text") {
-                        map.insert("contentSha256".to_string(), json!(sha256(text)));
-                    }
                     map.remove("richText");
+                    map.remove("cloudLinks");
                     map.remove("imageKeys");
                     map.remove("mentionRefs");
-                    if let Some(V::Object(auth)) = map.get_mut("authorization") {
-                        auth.remove("text");
-                    }
-                    map.insert("bodyDeleted".to_string(), json!(true));
+                    super::retention::strip_body(&mut value)?;
                     update.execute(params![value.to_string(), self.key, id])?;
                     after = rowid;
                 }
             }
         }
         tx.commit()?;
-        self.traffic.replace(None);
         self.db.execute_batch(
             "PRAGMA wal_checkpoint(TRUNCATE);VACUUM;PRAGMA wal_checkpoint(TRUNCATE);",
         )?;
@@ -180,13 +195,13 @@ impl Service {
         let store = self.current_store()?;
         let (messages,bodies)=store.db.query_row(
             "SELECT count(*),count(*) FILTER(WHERE json_type(message_json,'$.text')='text'
-                OR json_type(message_json,'$.richText')='text' OR json_array_length(message_json,'$.imageKeys')>0)
+                OR json_type(message_json,'$.richText')='text' OR json_array_length(message_json,'$.imageKeys')>0 OR json_array_length(message_json,'$.cloudLinks')>0)
                 FROM messages WHERE account_key=?",
             [&store.key],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,i64>(1)?)))?;
         let (ops,unknown)=store.db.query_row("SELECT count(*),count(*) FILTER(WHERE status IN ('sending','accepted','unknown')) FROM operations WHERE account_key=?",[&store.key],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,i64>(1)?)))?;
         let mut value = json!({"messageCount":messages,"bodyCount":bodies,"operationCount":ops,"unknownCount":unknown});
         if self.verified_connection() {
-            value["traffic"] = store.traffic_counts(self.now(), messages, bodies)?;
+            value["traffic"] = store.traffic_counts(self.now())?;
         }
         Ok(value)
     }

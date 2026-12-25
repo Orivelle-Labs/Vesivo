@@ -515,20 +515,9 @@ fn validate_agent(method: &str, p: &Value) -> NativeResult<()> {
             ensure(p["chatId"].as_str().is_some_and(chat_id))?;
         }
         "agent.replies" => {
-            if let Some(consent) = p.get("taskExtraction") {
-                fields(p, &["scope", "delivery", "taskExtraction"])?;
-                if consent != false {
-                    fields(consent, &["grantId", "modelFingerprint", "confirm"])?;
-                    ensure(
-                        consent["confirm"] == true
-                            && consent["grantId"].as_str().is_some_and(valid_id)
-                            && consent["modelFingerprint"].as_str().is_some_and(|s| {
-                                s.len() == 64
-                                    && s.bytes()
-                                        .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-                            }),
-                    )?;
-                }
+            if let Some(value) = p.get("cloudDocuments") {
+                fields(p, &["scope", "delivery", "cloudDocuments"])?;
+                ensure(value.is_boolean())?;
             } else {
                 fields(p, &["scope", "delivery"])?;
             }
@@ -857,7 +846,7 @@ pub fn validate_request(r: &ProductRequest) -> NativeResult<()> {
         }
         "connection.start" => {
             let p: Start = decode(&r.params)?;
-            ensure(["create", "restore", "reauthorize"].contains(&p.mode.as_str()))?;
+            ensure(["create", "restore", "reauthorize", "replaceApp"].contains(&p.mode.as_str()))?;
         }
         "connection.archivePreparation" => {
             let p: ArchivePreparation = decode(&r.params)?;
@@ -867,9 +856,16 @@ pub fn validate_request(r: &ProductRequest) -> NativeResult<()> {
             fields(&r.params, &["capabilities", "confirm"])?;
             ensure(
                 r.params["confirm"] == true
-                    && ids(&r.params["capabilities"], 6, |s| {
+                    && ids(&r.params["capabilities"], 13, |s| {
                         [
                             "documents",
+                            "document_media",
+                            "legacy_docs",
+                            "spreadsheets",
+                            "bases",
+                            "cloud_files",
+                            "presentations",
+                            "presentation_images",
                             "wiki_nodes",
                             "reply",
                             "calendar_read",
@@ -1250,7 +1246,14 @@ mod tests {
         assert!(
             validate_request(&request("connection.start", json!({"mode":"reauthorize"}))).is_ok()
         );
+        assert!(
+            validate_request(&request("connection.start", json!({"mode":"replaceApp"}))).is_ok()
+        );
         for params in [
+            json!({"mode":"replaceApp","appId":"cli_other"}),
+            json!({"mode":"replaceApp","slot":"11111111-1111-4111-8111-111111111111"}),
+            json!({"mode":"replaceApp","configDir":"../feishu"}),
+            json!({"mode":"replaceApp","dpopMode":"preferred"}),
             json!({"mode":"reauthorize","appId":"cli_other"}),
             json!({"mode":"reauthorize","dpopMode":"preferred"}),
             json!({"mode":"reset"}),
@@ -1712,6 +1715,50 @@ mod tests {
         }
     }
     #[test]
+    fn cloud_setting_and_optional_permissions_are_strictly_typed() {
+        let valid = |m: &str, p: Value| validate_request(&request(m, p)).is_ok();
+        for value in [
+            json!(true),
+            json!(false),
+            json!(null),
+            json!(["token"]),
+            json!("on"),
+            json!(1),
+        ] {
+            assert_eq!(
+                valid(
+                    "agent.replies",
+                    json!({"scope":"direct","delivery":"review","cloudDocuments":value})
+                ),
+                value.is_boolean()
+            );
+        }
+        let mut capabilities = json!([
+            "documents",
+            "document_media",
+            "legacy_docs",
+            "spreadsheets",
+            "bases",
+            "wiki_nodes",
+            "cloud_files",
+            "presentations",
+            "presentation_images",
+            "reply",
+            "calendar_read",
+            "calendar_create",
+            "calendar_invite"
+        ]);
+        assert!(valid(
+            "connection.authorizeTools",
+            json!({"capabilities":capabilities,"confirm":true})
+        ));
+        capabilities[0] = json!("drive:drive");
+        assert!(!valid(
+            "connection.authorizeTools",
+            json!({"capabilities":capabilities,"confirm":true})
+        ));
+    }
+    #[test]
     fn reply_settings_do_not_grant_more_actions_or_start_processing() {
         let valid = |m: &str, p: Value| validate_request(&request(m, p)).is_ok();
         for scope in ["both", "direct", "mentioned"] {
@@ -1735,12 +1782,11 @@ mod tests {
             json!({"scope":"both", "delivery":"auto", "enabled":true})
         ));
         let settings = |x: Value| json!({"scope":"both","delivery":"review","taskExtraction":x});
-        let opt_in = json!({"grantId":"read1","modelFingerprint":"b".repeat(64),"confirm":true});
-        assert!(valid("agent.replies", settings(opt_in.clone())));
-        assert!(valid("agent.replies", settings(json!(false))));
         for bad in [
             Value::Null,
             json!(true),
+            json!(false),
+            json!({"grantId":"read1","modelFingerprint":"b".repeat(64),"confirm":true}),
             json!({"confirm":true}),
             json!({"grantId":"read1","modelFingerprint":"b".repeat(64),"confirm":false}),
             json!({"grantId":"read1","modelFingerprint":"b".repeat(64),"confirm":true,"actions":["reply"]}),
