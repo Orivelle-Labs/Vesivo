@@ -88,6 +88,9 @@ pub(crate) fn call(
         "registration" => register(&params, cancelled),
         "cli" => {
             let (name, p) = (s(&params["name"]), &params["params"]);
+            if name == "cloudMedia" {
+                return Ok(images::download_cloud(root, cli, name, p, cancelled));
+            }
             if name == "messageImage" {
                 return Ok(images::download(root, cli, p, cancelled));
             }

@@ -856,9 +856,10 @@ pub fn validate_request(r: &ProductRequest) -> NativeResult<()> {
             fields(&r.params, &["capabilities", "confirm"])?;
             ensure(
                 r.params["confirm"] == true
-                    && ids(&r.params["capabilities"], 6, |s| {
+                    && ids(&r.params["capabilities"], 7, |s| {
                         [
                             "documents",
+                            "document_media",
                             "wiki_nodes",
                             "reply",
                             "calendar_read",

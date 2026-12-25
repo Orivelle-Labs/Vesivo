@@ -4,6 +4,7 @@ include!("http.rs");
 /// Only the ordinary request and the final synthesis may propose tools.
 pub(super) enum ImageInput<'a> {
     Complete(&'a [V]),
+    Cloud(&'a [V]),
     Observe { start: usize, parts: &'a [V] },
     Synthesize { covered: usize },
 }
@@ -255,7 +256,21 @@ impl Service {
     ) -> Result<V> {
         let p = self.agent_base(t, Some(expected), false)?;
         let sources = items(&t["imageSources"]);
+        let cloud = matches!(&input, ImageInput::Cloud(_));
         let (start, images, mut tools, staged) = match input {
+            ImageInput::Cloud(parts) => {
+                self.check_cloud_grant(t)?;
+                allow(
+                    parts.len() <= 1
+                        && messages[0]["content"] == crate::cloud::OBSERVE
+                        && parts.iter().all(|part| {
+                            has(&t["cloudSources"], &part["messageId"])
+                                && vision::jpeg(s(&part["jpeg"]))
+                        }),
+                    "云文档分段输入无效。",
+                )?;
+                (0, parts, vec![], true)
+            }
             ImageInput::Complete(parts) => {
                 allow(sources.len() == parts.len(), "图片不完整，已停止生成回复。")?;
                 (0, parts, tools(only), false)
@@ -289,9 +304,12 @@ impl Service {
             tools.retain(|tool| tool["name"] != "messages_reply");
         }
         allow(
-            sources
-                .get(start..start.saturating_add(images.len()))
-                .is_some_and(|ids| ids.iter().eq(images.iter().map(|part| &part["messageId"])))
+            (cloud
+                || sources
+                    .get(start..start.saturating_add(images.len()))
+                    .is_some_and(|ids| {
+                        ids.iter().eq(images.iter().map(|part| &part["messageId"]))
+                    }))
                 && vision::fits(
                     images
                         .iter()
@@ -337,7 +355,10 @@ impl Service {
         })?;
         // The native model router independently checks this snapshot before
         // retrieving any credentials or starting a provider invocation.
-        if staged {
+        if cloud {
+            self.agent.image_request.replace(json!({"cloud":true,"taskId":task_id,"callId":id,
+                "inputHash":sha256(s(&messages[1]["content"])),"imageHash":digest(&json!(images))}));
+        } else if staged {
             self.agent.image_request.replace(
                 json!({"taskId":task_id,"callId":id,"start":start,"count":images.len(),
                 "inputHash":sha256(s(&messages[1]["content"]))}),

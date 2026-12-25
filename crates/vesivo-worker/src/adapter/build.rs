@@ -38,6 +38,8 @@ fn allowed(scope: &str) -> bool {
             | "im:message.group_msg:get_as_user"
             | "docx:document:readonly"
             | "wiki:node:read"
+            | "docs:document.media:download"
+            | "docs:permission.member:auth"
             | "im:message.send_as_user"
             | "calendar:calendar.free_busy:read"
             | "calendar:calendar:read"
@@ -283,6 +285,23 @@ pub(super) fn plan(name: &str, p: &V) -> Option<Plan> {
             none,
             false,
         ),
+        "cloudBlocks" if token(s(&p["documentId"]), 8, 128) => {
+            let mut q = json!({"document_revision_id":p["revision"].as_i64().filter(|n|*n>=0).unwrap_or(-1)});
+            page(&mut q, p, 500)?;
+            q["page_size"] = json!(200);
+            let mut read = Plan::api(
+                "GET",
+                &format!(
+                    "/open-apis/docx/v1/documents/{}/blocks",
+                    s(&p["documentId"])
+                ),
+                q,
+                none,
+                false,
+            );
+            read.cap = 8 * 1024 * 1024;
+            read
+        }
         "documentMeta" | "documentBody" if token(s(&p["documentId"]), 8, 128) => {
             let path = format!(
                 "/open-apis/docx/v1/documents/{}{}",

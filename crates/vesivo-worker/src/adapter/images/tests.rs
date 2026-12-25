@@ -114,6 +114,25 @@ fn vision_cli_receipt_normalizes_pixels_checks_size_and_drops_each_file() {
     assert_eq!(result["data"]["messageId"], args["messageId"]);
     assert!(crate::valid_images(&json!([result["data"]])));
     assert_eq!(fs::read_dir(&base).unwrap().count(), 0);
+    let media = json!({"token":"DocImage01"});
+    assert!(vision::jpeg(s(&download_cloud(
+        &root.0,
+        &cli,
+        "cloudMedia",
+        &media,
+        &|| false
+    )["data"]["jpeg"])));
+    assert_eq!(fs::read_dir(&base).unwrap().count(), 0);
+    assert_eq!(
+        download_cloud(
+            &root.0,
+            &cli,
+            "cloudMedia",
+            &json!({"token":"../evil"}),
+            &|| false
+        )["ok"],
+        false
+    );
     install(png.len() + 1);
     assert_eq!(
         download(&root.0, &cli, &args, &|| false)["kind"],

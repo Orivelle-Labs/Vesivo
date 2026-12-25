@@ -155,6 +155,8 @@ impl Host for Mock {
                         "calendar:calendar",
                         "docx:document:readonly",
                         "wiki:node:read",
+                        "docs:document.media:download",
+                        "docs:permission.member:auth",
                     ]
                     .map(|v| json!(v)),
                 );
@@ -174,13 +176,15 @@ impl Host for Mock {
                 ok(page)
             }
             "groupMuteStatus" => ok(json!({})),
-            "documentMeta" | "documentBody" | "cloudWiki" => {
+            "documentMeta" | "documentBody" | "cloudWiki" | "cloudBlocks" | "cloudMedia" => {
                 self.cloud_calls.lock().unwrap().push(params.clone());
                 let name = s(&params["name"]);
                 if let Some(r) = self.cloud_replies.lock().unwrap().get(name) {
                     return Ok(r.clone());
                 }
                 match name {
+                    "cloudBlocks" => json!({"ok":false,"kind":"unsupported"}),
+                    "cloudMedia" => ok(json!({"jpeg":vision_tests::payload()})),
                     "cloudWiki" => ok(
                         json!({"type":"docx","nodeToken":p["nodeToken"],"documentId":"DocFixture01","title":"政策"}),
                     ),

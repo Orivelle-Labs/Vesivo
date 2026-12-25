@@ -25,6 +25,13 @@ pub(crate) const READ_SCOPES: &[&str] = &[
 ];
 const TOOL_SCOPES: &[(&str, &[&str])] = &[
     ("documents", &["docx:document:readonly"]),
+    (
+        "document_media",
+        &[
+            "docs:document.media:download",
+            "docs:permission.member:auth",
+        ],
+    ),
     ("wiki_nodes", &["wiki:node:read"]),
     ("reply", &["im:message.send_as_user"]),
     (
@@ -289,8 +296,10 @@ impl Service {
             "identify" => self.identify(),
             "groupMuteStatus" if p["chatIds"] == json!([]) => Ok(success(json!({}))),
             "listChats" | "listMessages" | "groupMuteStatus" | "messageReadStatus"
-            | "cloudWiki" | "documentMeta" | "documentBody" | "getMessage" | "messageImage"
-            | "sendText" | "replyText" | "authStatus" => self.cli(name, p),
+            | "cloudBlocks" | "cloudMedia" | "cloudWiki" | "documentMeta" | "documentBody"
+            | "getMessage" | "messageImage" | "sendText" | "replyText" | "authStatus" => {
+                self.cli(name, p)
+            }
             _ => Err(safe_error("unsupported")),
         }?;
         if result["ok"] != true && s(&result["subtype"]).starts_with("dpop_") {
