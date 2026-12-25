@@ -51,6 +51,7 @@ fn body(v: &V) -> &str {
     let t = s(v).trim();
     t.strip_suffix("（由 Vesivo 代回复）").unwrap_or(t).trim()
 }
+const CONTEXT_MS: i64 = 30 * 60_000;
 fn context(m: &V, peer: &V) -> bool {
     let dt = n(&m["createTimeMs"]) - n(&peer["createTimeMs"]);
     peer["source"] == "peer"
@@ -59,7 +60,7 @@ fn context(m: &V, peer: &V) -> bool {
         && if !s(&m["parentId"]).is_empty() {
             m["parentId"] == peer["messageId"]
         } else {
-            dt <= 1_800_000
+            dt <= CONTEXT_MS
                 && (s(&m["threadId"]).is_empty() || m["threadId"] == peer["threadId"])
                 && (s(&m["rootId"]).is_empty()
                     || m["rootId"] == peer["rootId"]
@@ -67,6 +68,23 @@ fn context(m: &V, peer: &V) -> bool {
                 && (items(&m["mentionOpenIds"]).is_empty()
                     || items(&m["mentionOpenIds"]).contains(&peer["sender"]["id"]))
         }
+}
+// Without an explicit reply, separate requests in the same group can
+// interleave. Never guess a recipient when multiple senders still fit.
+fn manual_peer<'a>(m: &V, messages: &'a [V], since: i64) -> Option<&'a V> {
+    let mut candidates = messages
+        .iter()
+        .filter(|x| x["chatId"] == m["chatId"] && usable(x, since) && context(m, x));
+    let mut latest = candidates.next()?;
+    for x in candidates {
+        if x["sender"]["id"] != latest["sender"]["id"] {
+            return None;
+        }
+        if n(&x["createTimeMs"]) >= n(&latest["createTimeMs"]) {
+            latest = x;
+        }
+    }
+    Some(latest)
 }
 fn current(a: &V, m: &V, peer: &V) -> bool {
     let at = n(&m["createTimeMs"]);
@@ -341,16 +359,7 @@ impl Service {
         {
             return Ok(());
         }
-        // A busy group often interleaves separate requests. In the absence
-        // of a direct reply, skip attribution if two speakers still fit.
-        let mut candidates = messages
-            .iter()
-            .filter(|x| x["chatId"] == p["chatId"] && usable(x, since) && context(m, x));
-        let peer = candidates
-            .clone()
-            .max_by_key(|x| n(&x["createTimeMs"]))
-            .filter(|peer| !candidates.any(|x| x["sender"]["id"] != peer["sender"]["id"]))
-            .unwrap_or(&V::Null);
+        let peer = manual_peer(m, messages, since).unwrap_or(&V::Null);
         let actual = body(&m["text"]);
         if actual.is_empty()
             || self.approvals(a)?.iter().any(|x| {
@@ -966,6 +975,7 @@ impl Service {
             .collect();
         let mut result = vec![];
         let mut turns = Vec::new();
+        let mut group_peers = None;
         for r in rows {
             let start = if r["source"] == "outcome" {
                 n(&cfg["since"])
@@ -989,7 +999,33 @@ impl Service {
                         continue;
                     }
                     let mut sample = json!({"actual":experience::sample_text(actual,400)});
-                    if let Some(peer) = known.get(s(&r["related"])).filter(|x| context(m, x)) {
+                    let mut peer = known.get(s(&r["related"])).filter(|x| context(m, x));
+                    // Older queues chose the last speaker. Delayed messages
+                    // can also change attribution. Recheck the same window
+                    // once per group batch and never substitute a new source.
+                    if peer.is_some() && chat["chatType"] == "group" && s(&m["parentId"]).is_empty()
+                    {
+                        let peers = match group_peers {
+                            Some(ref peers) => peers,
+                            None => {
+                                let mut peers = self.list_messages(c, None)?;
+                                peers.retain(|p| {
+                                    p["source"] == "peer"
+                                        && usable(p, since)
+                                        && n(&p["createTimeMs"]) <= through
+                                });
+                                peers.sort_by_key(|p| n(&p["createTimeMs"]));
+                                group_peers.insert(peers)
+                            }
+                        };
+                        let at = n(&m["createTimeMs"]);
+                        let first =
+                            peers.partition_point(|p| n(&p["createTimeMs"]) < at - CONTEXT_MS);
+                        let end = peers.partition_point(|p| n(&p["createTimeMs"]) <= at);
+                        peer = manual_peer(m, &peers[first..end], since)
+                            .filter(|p| p["messageId"] == r["related"]);
+                    }
+                    if let Some(peer) = peer {
                         sample["incoming"] = json!(experience::sample_text(
                             experience::message_text(peer).unwrap(),
                             300
