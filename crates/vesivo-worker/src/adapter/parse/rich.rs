@@ -53,30 +53,49 @@ pub(super) fn post_images(content: &V) -> Option<V> {
     (!keys.is_empty()).then_some(V::Array(keys))
 }
 
-fn line(out: &mut String) {
+fn line(out: &mut String, sources: Option<&mut Sources<'_>>) {
+    if let Some(sources) = sources {
+        sources.flush();
+    }
     if !out.is_empty() && !out.ends_with('\n') {
         out.push('\n');
     }
 }
 
-fn target(v: &V, links: &mut Vec<String>) {
-    if let Some(link) = vesivo_core::cloud::parse(s(v))
-        && !links.contains(&link.url)
-    {
-        links.push(link.url);
+// Inline formatting can split a URL anywhere, including just before the
+// selected sheet or range. Join adjacent text but never append link labels.
+struct Sources<'a> {
+    plain: String,
+    urls: &'a mut Vec<String>,
+}
+
+impl Sources<'_> {
+    fn flush(&mut self) {
+        if !self.plain.is_empty() {
+            vesivo_core::cloud::extract(&self.plain, self.urls);
+            self.plain.clear();
+        }
+    }
+
+    fn target(&mut self, v: &V) {
+        if let Some(link) = vesivo_core::cloud::parse(s(v))
+            && !self.urls.contains(&link.url)
+        {
+            self.urls.push(link.url);
+        }
     }
 }
 
 // Collect sources while rendering the visible nodes. The flattened display
 // text cannot distinguish link labels from destinations or adjacent URLs.
-fn append(out: &mut String, v: &V, depth: u8, mut links: Option<&mut Vec<String>>) {
+fn append(out: &mut String, v: &V, depth: u8, mut links: Option<&mut Sources<'_>>) {
     if depth > 12 || v.is_null() || v["visible"] == false {
         return;
     }
     if let Some(t) = v.as_str() {
         out.push_str(t);
         if let Some(links) = links {
-            vesivo_core::cloud::extract(t, links);
+            links.plain.push_str(t);
         }
         return;
     }
@@ -87,6 +106,13 @@ fn append(out: &mut String, v: &V, depth: u8, mut links: Option<&mut Vec<String>
         return;
     }
     let tag = s(&v["tag"]);
+    if matches!(
+        tag,
+        "at" | "button" | "hr" | "img" | "image" | "media" | "emotion" | "a"
+    ) && let Some(links) = links.as_deref_mut()
+    {
+        links.flush();
+    }
     let bold = items(&v["style"]).iter().any(|x| x == "bold")
         || v["style"] == "bold"
         || v["bold"] == true
@@ -119,11 +145,11 @@ fn append(out: &mut String, v: &V, depth: u8, mut links: Option<&mut Vec<String>
             } else {
                 out.push('】');
                 if let Some(links) = links {
-                    target(&v["url"], links);
-                    target(&v["multi_url"]["url"], links);
+                    links.target(&v["url"]);
+                    links.target(&v["multi_url"]["url"]);
                     for action in items(&v["behaviors"]) {
                         if action["visible"] != false && action["type"] == "open_url" {
-                            target(&action["default_url"], links);
+                            links.target(&action["default_url"]);
                         }
                     }
                 }
@@ -138,9 +164,9 @@ fn append(out: &mut String, v: &V, depth: u8, mut links: Option<&mut Vec<String>
             out.push_str(t);
             if let Some(links) = links {
                 if tag == "a" {
-                    target(&v["href"], links);
+                    links.target(&v["href"]);
                 } else {
-                    vesivo_core::cloud::extract(t, links);
+                    links.plain.push_str(t);
                 }
             }
         }
@@ -149,7 +175,7 @@ fn append(out: &mut String, v: &V, depth: u8, mut links: Option<&mut Vec<String>
             for key in ["fields", "columns", "elements", "actions"] {
                 for child in items(&v[key]) {
                     if tag != "note" && out.len() > start {
-                        line(out);
+                        line(out, links.as_deref_mut());
                     }
                     append(out, child, depth + 1, links.as_deref_mut());
                 }
@@ -163,15 +189,19 @@ fn append(out: &mut String, v: &V, depth: u8, mut links: Option<&mut Vec<String>
     }
 }
 
-pub(super) fn extract(content: &V, mut links: Option<&mut Vec<String>>) -> Option<String> {
+pub(super) fn extract(content: &V, urls: Option<&mut Vec<String>>) -> Option<String> {
     let card = localized(content.get("post").unwrap_or(content));
+    let mut links = urls.map(|urls| Sources {
+        plain: String::new(),
+        urls,
+    });
     let linked = card["card_link"].is_object();
     let mut out = String::new();
     append(
         &mut out,
         card.get("title").unwrap_or(&card["header"]["title"]),
         0,
-        links.as_deref_mut().filter(|_| !linked),
+        links.as_mut().filter(|_| !linked),
     );
     if !out.trim().is_empty() {
         out = format!("<b>{out}</b>");
@@ -187,20 +217,23 @@ pub(super) fn extract(content: &V, mut links: Option<&mut Vec<String>>) -> Optio
     .into_iter()
     .find(|v| v.is_array());
     for row in rows.into_iter().flat_map(items) {
-        line(&mut out);
-        append(&mut out, row, 0, links.as_deref_mut());
+        line(&mut out, links.as_mut());
+        append(&mut out, row, 0, links.as_mut());
     }
     if out.trim().is_empty() {
         append(
             &mut out,
             &card["summary"],
             0,
-            links.as_deref_mut().filter(|_| !linked),
+            links.as_mut().filter(|_| !linked),
         );
     }
-    if linked && let Some(links) = links {
-        target(&card["card_link"]["url"], links);
-        target(&card["card_link"]["default_url"], links);
+    if let Some(mut links) = links {
+        links.flush();
+        if linked && card["card_link"]["visible"] != false {
+            links.target(&card["card_link"]["url"]);
+            links.target(&card["card_link"]["default_url"]);
+        }
     }
     let text = out.trim();
     (!text.is_empty()).then(|| text.to_owned())

@@ -1001,6 +1001,10 @@ fn cloud_links_use_the_selected_range_instead_of_the_display_label() {
         ),
         (
             "interactive",
+            json!({"elements":[{"tag":"markdown","content":format!("[[预算] {book}]({selected})")}]}),
+        ),
+        (
+            "interactive",
             json!({"header":{"title":{"tag":"plain_text","content":book}},
             "card_link":{"url":selected}}),
         ),
@@ -1011,6 +1015,32 @@ fn cloud_links_use_the_selected_range_instead_of_the_display_label() {
         let message = &r["data"]["message"];
         assert!(s(&message["richText"]).contains(book));
         assert_eq!(message["cloudLinks"], json!([expected]), "{typ} {message}");
+    }
+}
+
+#[test]
+fn cloud_links_join_split_inline_text_without_losing_sheet_or_range() {
+    let book = "https://fixture.feishu.cn/sheets/BookFixture01";
+    let selected = format!("{book}?sheet=tab1&range=A1:B2");
+    let expected = format!("{book}?range=A1%3AB2&sheet=tab1");
+    let p = json!({"messageId":"om_fixture"});
+    for split in 1..selected.len() {
+        let (start, end) = selected.split_at(split);
+        let body = json!({"content":[[
+            {"tag":"text","text":start},
+            {"tag":"text","text":"https://fixture.feishu.cn/docx/HiddenToken","visible":false},
+            {"tag":"text","text":end,"style":["bold"]}
+        ]]});
+        let msg = json!({"message_id":p["messageId"],"chat_id":"oc_fixture","create_time":"1754000123000","msg_type":"post",
+            "sender":{"sender_type":"user","id":"ou_fixture"},"body":{"content":body.to_string()}});
+        let r = envelope("getMessage", &p, json!({"items":[msg]}));
+        let message = &r["data"]["message"];
+        assert_eq!(message["richText"], format!("{start}<b>{end}</b>"));
+        assert_eq!(
+            message["cloudLinks"],
+            json!([expected]),
+            "split {split}: {message}"
+        );
     }
 }
 
