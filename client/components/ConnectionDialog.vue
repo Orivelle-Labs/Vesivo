@@ -35,7 +35,21 @@ async function updateGrant(extend: boolean) {
 const toolsConsent = ref(false);
 const archiveConsent = ref(false);
 const toolCapabilities = ref<MethodMap['connection.authorizeTools']['capabilities']>([]);
-const toolChoices: { key:typeof toolCapabilities.value[number]; label:string; effect:string }[] = [{ key: 'documents', label: '读取文档内容', effect: '读取你选定或启用自动阅读后收到的文档。' }, { key:'document_media',label:'读取文档图片',effect:'仅下载有权读取的来信文档图片。' }, {key:'legacy_docs',label:'读取旧版文档',effect:'读取来信中的旧版飞书文档正文。'}, {key:'spreadsheets',label:'读取电子表格',effect:'读取来信表格和指定区域。'}, {key:'bases',label:'读取多维表格',effect:'读取来信中的数据表、字段和记录。'}, { key: 'wiki_nodes', label: '解析知识库节点', effect: '只核对链接对应的文档 ID，读取正文需另行授权。' }, { key: 'reply', label: '以本人身份发送与回复', effect: '仅在原会话发送，对方可能收到通知。' }, { key: 'calendar_read', label: '读取日历空闲', effect: '仅查看指定日历的空闲时段。' }, { key: 'calendar_create', label: '创建日程', effect: '写入你指定的日历。' }, { key: 'calendar_invite', label: '邀请参会人并通知', effect: '指定的参会人可能收到通知。' }];
+const toolChoices: { key:typeof toolCapabilities.value[number]; label:string; effect:string }[] = [
+  { key: 'documents', label: '读取文档内容', effect: '读取选定或来信中的飞书文档。' },
+  { key: 'wiki_nodes', label: '解析知识库节点', effect: '核对链接对应的文件，读取正文需另行授权。' },
+  { key: 'document_media', label: '读取文档图片', effect: '下载来信文档内的插图。' },
+  { key: 'legacy_docs', label: '读取旧版文档', effect: '提取旧版飞书文档正文。' },
+  { key: 'spreadsheets', label: '读取电子表格', effect: '读取工作表或指定区域。' },
+  { key: 'bases', label: '读取多维表格', effect: '读取数据表中的字段和记录。' },
+  { key: 'cloud_files', label: '读取云盘文件', effect: '临时下载并解析来信中的文件。' },
+  { key: 'presentations', label: '读取演示文稿', effect: '逐页读取幻灯片文字。' },
+  { key: 'presentation_images', label: '查看幻灯片截图', effect: '识别幻灯片上的图片和图表。' },
+  { key: 'reply', label: '以本人身份发送与回复', effect: '仅在原会话发送，对方可能收到通知。' },
+  { key: 'calendar_read', label: '读取日历空闲', effect: '仅查看指定日历的空闲时段。' },
+  { key: 'calendar_create', label: '创建日程', effect: '写入你指定的日历。' },
+  { key: 'calendar_invite', label: '邀请参会人并通知', effect: '指定的参会人可能收到通知。' },
+];
 const connection = computed(() => client.snapshot?.connection);
 const connectionContext = computed(() => JSON.stringify([connection.value?.attemptId, connection.value?.sessionId,
   connection.value?.profile, connection.value?.independentStorageAccepted]));

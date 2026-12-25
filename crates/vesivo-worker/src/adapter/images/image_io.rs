@@ -95,7 +95,7 @@ unsafe fn dimension(meta: Ref, key: Ref) -> Option<i64> {
     }
     (1..=32768).contains(&n).then_some(n)
 }
-pub(super) fn jpeg(bytes: &[u8]) -> Option<Vec<u8>> {
+pub(in crate::adapter) fn jpeg(bytes: &[u8]) -> Option<Vec<u8>> {
     encode(
         bytes,
         super::vision::MAX_JPEG,
@@ -131,6 +131,15 @@ fn encode(bytes: &[u8], limit: usize, scales: &[(i64, f64)]) -> Option<Vec<u8>> 
     {
         return None;
     }
+    encode_pixels(bytes, limit, scales)
+}
+
+// Only PDFKit-created pixels may enter here. Network and file bytes still
+// go through the image type allowlist above.
+pub(in crate::adapter) fn pdf_bitmap(bytes: &[u8]) -> Option<Vec<u8>> {
+    encode_pixels(bytes, super::vision::MAX_JPEG, &[(1600, 0.82), (1200, 0.7)])
+}
+fn encode_pixels(bytes: &[u8], limit: usize, scales: &[(i64, f64)]) -> Option<Vec<u8>> {
     // All Create/Copy returns are checked before use and held through the
     // operation. Source properties are read before any full pixel decode.
     unsafe {

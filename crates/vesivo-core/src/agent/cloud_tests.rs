@@ -353,3 +353,88 @@ fn cloud_unsupported_range_never_falls_back_to_whole_workbook() {
     assert_eq!(first(&v)["cloudDocuments"][0]["status"], "validation");
     assert_eq!(h.writes(), 0);
 }
+
+const CLOUD_FILE: &str = "https://fixture.feishu.cn/file/FileFixture01";
+const SLIDES: &str = "https://fixture.feishu.cn/slides/SlidesFixture01?slide=3";
+#[test]
+fn cloud_file_and_selected_slide_are_rechecked_before_dispatch() {
+    let (_dir, h, mut v) = setup();
+    setting(&mut v, true);
+    let file = |digest: &str| {
+        ok(json!({"title":"Word 文档","text":"表格核对样本","digest":digest,"pictures":[]}))
+    };
+    {
+        let mut ret = h.cloud_replies.lock().unwrap();
+        ret.insert("cloudFile".into(), file(&"a".repeat(64)));
+        ret.insert(
+            "cloudSlides".into(),
+            ok(json!({"revision":12,"pages":[{"page":3,"text":"图表差异42","graphics":true}]})),
+        );
+        ret.insert(
+            "cloudSlidePicture".into(),
+            ok(json!({"revision":"12","jpeg":vision_tests::payload()})),
+        );
+    }
+    for _ in 0..4 {
+        h.push(answer("核对数值。"));
+    }
+    h.feed(&mut v, link(PERSON, "om_slide_file", &[CLOUD_FILE, SLIDES]));
+    let t = first(&v);
+    assert_eq!(t["cloudDocuments"][0]["status"], "read", "{t}");
+    assert_eq!(t["cloudDocuments"][1]["status"], "read");
+    {
+        let req = h.requests.lock().unwrap();
+        assert_eq!(req.len(), 4);
+        assert!(req[0].to_string().contains("表格核对样本"));
+        assert!(req[1].to_string().contains("幻灯片 3"));
+        assert_eq!(items(&req[2]["images"]).len(), 1);
+        assert!(!req[3].to_string().contains("图表差异42"));
+    }
+    assert!(
+        !v.agent_snapshot()
+            .unwrap()
+            .to_string()
+            .contains("表格核对样本")
+    );
+    assert!(
+        h.cloud_calls
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|r| matches!(s(&r["name"]), "cloudSlides" | "cloudSlidePicture"))
+            .all(|r| r["params"]["slide"] == 3)
+    );
+    let a = approval(&v);
+    h.cloud_replies
+        .lock()
+        .unwrap()
+        .insert("cloudFile".into(), file(&"b".repeat(64)));
+    approve(&mut v, &a["approvalId"]);
+    assert_eq!(h.writes(), 0);
+    assert_eq!(first(&v)["status"], "waiting_owner");
+}
+#[test]
+fn cloud_incomplete_slide_and_unreadable_file_remain_distinct() {
+    let (_dir, h, mut v) = setup();
+    setting(&mut v, true);
+    {
+        let mut ret = h.cloud_replies.lock().unwrap();
+        ret.insert("cloudFile".into(), json!({"ok":false,"kind":"unsupported"}));
+        ret.insert(
+            "cloudSlides".into(),
+            ok(json!({"revision":12,"pages":[{"page":3,"text":"正文仍可读取","graphics":true}]})),
+        );
+        ret.insert(
+            "cloudSlidePicture".into(),
+            json!({"ok":false,"kind":"permission"}),
+        );
+    }
+    h.push(answer("只能根据文字核对。"));
+    h.feed(&mut v, link(PERSON, "om_partial", &[SLIDES, CLOUD_FILE]));
+    let t = first(&v);
+    assert_eq!(t["cloudDocuments"][0]["status"], "partial");
+    assert_eq!(t["cloudDocuments"][1]["status"], "unsupported");
+    assert!(s(&input(&h)["cloudDocuments"][0]["text"]).contains("正文仍可读取"));
+    assert_eq!(input(&h)["cloudDocuments"][1]["unavailable"], "unsupported");
+    assert_eq!(h.writes(), 0);
+}

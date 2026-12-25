@@ -158,6 +158,9 @@ impl Host for Mock {
                         "sheets:spreadsheet:readonly",
                         "bitable:app:readonly",
                         "docs:doc:readonly",
+                        "drive:file:download",
+                        "slides:presentation:read",
+                        "slides:presentation:screenshot",
                         "docs:document.media:download",
                         "docs:permission.member:auth",
                     ]
@@ -180,8 +183,8 @@ impl Host for Mock {
             }
             "groupMuteStatus" => ok(json!({})),
             "cloudLegacy" | "cloudSheets" | "cloudValues" | "cloudTables" | "cloudFields"
-            | "cloudRecords" | "documentMeta" | "documentBody" | "cloudWiki" | "cloudBlocks"
-            | "cloudMedia" => {
+            | "cloudRecords" | "cloudSlides" | "cloudSlidePicture" | "cloudFile"
+            | "documentMeta" | "documentBody" | "cloudWiki" | "cloudBlocks" | "cloudMedia" => {
                 self.cloud_calls.lock().unwrap().push(params.clone());
                 let name = s(&params["name"]);
                 if let Some(r) = self.cloud_replies.lock().unwrap().get(name) {

@@ -17,6 +17,11 @@ libc.workspace = true
 url.workspace = true
 chrono.workspace = true
 regex.workspace = true
+quick-xml.workspace = true
 reqwest.workspace = true
 tokio.workspace = true
 vesivo-core = { path = "../vesivo-core" }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2.workspace = true
+objc2-foundation.workspace = true

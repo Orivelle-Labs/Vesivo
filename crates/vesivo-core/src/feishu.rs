@@ -35,6 +35,12 @@ const TOOL_SCOPES: &[(&str, &[&str])] = &[
     ("legacy_docs", &["docs:doc:readonly"]),
     ("spreadsheets", &["sheets:spreadsheet:readonly"]),
     ("bases", &["bitable:app:readonly"]),
+    (
+        "cloud_files",
+        &["drive:file:download", "docs:permission.member:auth"],
+    ),
+    ("presentations", &["slides:presentation:read"]),
+    ("presentation_images", &["slides:presentation:screenshot"]),
     ("wiki_nodes", &["wiki:node:read"]),
     ("reply", &["im:message.send_as_user"]),
     (
@@ -300,9 +306,11 @@ impl Service {
             "groupMuteStatus" if p["chatIds"] == json!([]) => Ok(success(json!({}))),
             "listChats" | "listMessages" | "groupMuteStatus" | "messageReadStatus"
             | "cloudLegacy" | "cloudSheets" | "cloudValues" | "cloudTables" | "cloudFields"
-            | "cloudRecords" | "cloudBlocks" | "cloudMedia" | "cloudWiki" | "documentMeta"
-            | "documentBody" | "getMessage" | "messageImage" | "sendText" | "replyText"
-            | "authStatus" => self.cli(name, p),
+            | "cloudRecords" | "cloudSlides" | "cloudSlidePicture" | "cloudFile"
+            | "cloudBlocks" | "cloudMedia" | "cloudWiki" | "documentMeta" | "documentBody"
+            | "getMessage" | "messageImage" | "sendText" | "replyText" | "authStatus" => {
+                self.cli(name, p)
+            }
             _ => Err(safe_error("unsupported")),
         }?;
         if result["ok"] != true && s(&result["subtype"]).starts_with("dpop_") {

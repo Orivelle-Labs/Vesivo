@@ -41,6 +41,9 @@ fn allowed(scope: &str) -> bool {
             | "sheets:spreadsheet:readonly"
             | "bitable:app:readonly"
             | "wiki:node:read"
+            | "drive:file:download"
+            | "slides:presentation:read"
+            | "slides:presentation:screenshot"
             | "docs:document.media:download"
             | "docs:permission.member:auth"
             | "im:message.send_as_user"
@@ -289,7 +292,7 @@ pub(super) fn plan(name: &str, p: &V) -> Option<Plan> {
             false,
         ),
         "cloudLegacy" | "cloudSheets" | "cloudValues" | "cloudTables" | "cloudFields"
-        | "cloudRecords" => cloud::plan(name, p)?,
+        | "cloudRecords" | "cloudSlides" | "cloudSlidePicture" => cloud::plan(name, p)?,
         "cloudBlocks" if token(s(&p["documentId"]), 8, 128) => {
             let mut q = json!({"document_revision_id":p["revision"].as_i64().filter(|n|*n>=0).unwrap_or(-1)});
             page(&mut q, p, 500)?;

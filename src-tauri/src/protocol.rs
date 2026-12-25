@@ -856,13 +856,16 @@ pub fn validate_request(r: &ProductRequest) -> NativeResult<()> {
             fields(&r.params, &["capabilities", "confirm"])?;
             ensure(
                 r.params["confirm"] == true
-                    && ids(&r.params["capabilities"], 10, |s| {
+                    && ids(&r.params["capabilities"], 13, |s| {
                         [
                             "documents",
                             "document_media",
                             "legacy_docs",
                             "spreadsheets",
                             "bases",
+                            "cloud_files",
+                            "presentations",
+                            "presentation_images",
                             "wiki_nodes",
                             "reply",
                             "calendar_read",

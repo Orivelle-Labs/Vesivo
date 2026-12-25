@@ -13,6 +13,8 @@ use vesivo_core::vision;
 
 #[cfg(target_os = "macos")]
 mod image_io;
+#[cfg(target_os = "macos")]
+pub(super) use image_io::{jpeg, pdf_bitmap};
 #[cfg(test)]
 mod tests;
 
@@ -127,6 +129,18 @@ pub(super) fn download_cloud(
         return fail("validation");
     }
     let mut plan = match name {
+        "cloudFile" => Plan::simple(&[
+            "drive",
+            "+download",
+            "--as",
+            "user",
+            "--file-token",
+            t,
+            "--output",
+            FILE,
+            "--format",
+            "json",
+        ]),
         "cloudMedia" => Plan::simple(&[
             "docs",
             "+media-download",
@@ -190,6 +204,13 @@ fn downloaded(
         return fail("protocol");
     };
     drop(dir);
+    if name == "cloudFile" {
+        let material = cloud::content::file(&data, cancelled);
+        if cancelled() {
+            return fail("process");
+        }
+        return material.map(ok).unwrap_or_else(|| fail("unsupported"));
+    }
     #[cfg(target_os = "macos")]
     let image = image_io::jpeg(&data);
     #[cfg(not(target_os = "macos"))]
