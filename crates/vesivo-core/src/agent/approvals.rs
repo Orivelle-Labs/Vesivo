@@ -17,7 +17,7 @@ fn reply_source_version(messages: &[V]) -> V {
     let sources: Vec<_> = messages
         .iter()
         .map(|m| {
-            json!([
+            let mut row = json!([
                 m["messageId"],
                 m["sender"]["id"],
                 m["source"],
@@ -25,7 +25,12 @@ fn reply_source_version(messages: &[V]) -> V {
                 m["mentionOpenIds"],
                 m["mentionsAll"],
                 vision::content_hash(m)
-            ])
+            ]);
+            // Keep saved approvals without a reply edge compatible.
+            if stable_id(&m["parentId"]) {
+                row.as_array_mut().unwrap().push(m["parentId"].clone());
+            }
+            row
         })
         .collect();
     json!(digest(&V::Array(sources)))

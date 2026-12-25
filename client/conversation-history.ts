@@ -124,7 +124,8 @@ export function useConversationHistory(chat: ComputedRef<Chat | undefined>, targ
   });
   function restoreOption(m: MessageView) {
     const option = restoreWindow.value;
-    if (!option || !m.canRestore || m.deleted || m.bodyDeleted || m.chatId !== chat.value?.chatId) return;
+    if (!option || !(m.canRestore || (m.quote?.unavailable && m.quote.canRestore))
+      || m.deleted || m.bodyDeleted || m.chatId !== chat.value?.chatId) return;
     const {grant} = option;
     if (m.createTimeMs >= grant.earliestReadSec * 1000 && (!grant.automatic || m.createTimeMs > grant.approvedAtMs)) return option;
   }
@@ -138,13 +139,19 @@ export function useConversationHistory(chat: ComputedRef<Chat | undefined>, targ
     // pages and name-only repairs need the exact local row refreshed.
     const index = history.value.findIndex(row => row.messageId === messageId);
     const offset = history.value.length - index - 1;
-    if (index < 0 || offset < 30 && m.msgType !== 'text') return;
+    if (index < 0 || m.canRestore && offset < 30 && m.msgType !== 'text') return;
     const token = generation;
     const current = () => generation === token && key === identity.value;
     const page = await client.call('data.messages',{chatId,offset,limit:1},{isCurrent:current});
     if (!current() || !page || typeof page !== 'object' || !('messages' in page) || !Array.isArray(page.messages)) return;
     const row = page.messages[0] as MessageView | undefined;
-    if (row?.messageId === messageId && row.chatId === chatId) history.value[index] = row;
+    if (row?.messageId !== messageId || row.chatId !== chatId) return;
+    history.value[index] = row;
+    if (row.parentId && row.quote && !row.quote.unavailable) {
+      for (const item of history.value) {
+        if (item.parentId === row.parentId && item.quote?.unavailable) item.quote = row.quote;
+      }
+    }
   }
 
   // The first row is an automatic preview. Only a deliberately opened,
@@ -228,8 +235,8 @@ export function useConversationHistory(chat: ComputedRef<Chat | undefined>, targ
   return { scroller, history, loading, failed, more, load, markRead, restore, restoreOption };
 }
 
-export const outgoing = (message: MessageView) => ['agent_echo','self_unattributed'].includes(message.source);
-export function sender(message: MessageView, chat: Chat) {
+export const outgoing = (message: {source?:string}) => ['agent_echo','self_unattributed'].includes(message.source ?? '');
+export function sender(message: {source?:string;senderName?:string}, chat: Chat) {
   if (outgoing(message)) return '我';
   if (message.source === 'system') return '系统';
   return chat.chatType === 'group' ? message.senderName || '群成员' : chat.name;

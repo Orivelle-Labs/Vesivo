@@ -104,10 +104,10 @@ const withMarker=t=>{
   return closedTurns.has(t.taskId)?{...t,handledClosed:closedTurns.get(t.taskId)}:t;
 };
 const unread = new Map();
-let showRichMessages = false, restoredCard = false;
+let showRichMessages = false, restoredCard = false, restoredQuote = false;
 let heldIncoming = '';
 const nativeView = snapshot => ({ ...snapshot, model: fixtureModel,
-  data:{...snapshot.data,...reviewVersions,bodyCount:snapshot.data.bodyCount+Number(showRichMessages && restoredCard)},
+  data:{...snapshot.data,...reviewVersions,bodyCount:snapshot.data.bodyCount+Number(showRichMessages && restoredCard)+Number(showRichMessages && restoredQuote)},
   agent:{...snapshot.agent,handledRevision,tasks:snapshot.agent.tasks.map(withMarker),
     learning:{...snapshot.agent.learning,...weeklySettings}},chats:snapshot.chats.map(c=>
   c.activity?.kind==='message' ? {...c,activity:{...c.activity,unreadCount:unread.get(c.activity.id)??1}} : c) });
@@ -335,10 +335,12 @@ try {
       return {requestId:request.requestId,ok:true,revision:service.revision,data:nativeView(service.snapshot())};
     }
     if (showRichMessages && request.method==='reading.run') {
-      assert.equal(restoredCard,false);
-      assert.deepEqual(request.params,{chatId:'oc_fixture',grantId:service.globalRead().grantId,restoreMessageId:'om_old_card'});
+      const quote=request.params.restoreMessageId==='om_with_quote';
+      assert.equal(quote?restoredQuote:restoredCard,false);
+      assert.deepEqual(request.params,{chatId:'oc_fixture',grantId:service.globalRead().grantId,restoreMessageId:quote?'om_with_quote':'om_old_card'});
       assert.equal(request.expectedRevision,service.revision);
-      restoredCard=true;
+      if(quote) restoredQuote=true;
+      else restoredCard=true;
       service.bump();
       return {requestId:request.requestId,ok:true,revision:service.revision,data:nativeView(service.snapshot())};
     }
@@ -422,7 +424,11 @@ try {
       if (rejectDeletion) return {...local(null),ok:false,error:{kind:'storage',message:'fixture'}};
       if (request.expectedRevision===service.revision) reviewVersions.memoryVersion='removed-'+deletions.length;
     }
-    const reply = await service.handle(request);
+    // Add the simulated native rows before paging, including a one-row
+    // refresh of a repaired quote outside the archived service's range.
+    const richPage = showRichMessages && request.method==='data.messages' && request.params.chatId==='oc_fixture';
+    const reply = await service.handle(richPage ?
+      {...request,params:{...request.params,offset:0,limit:30}} : request);
     // The archived JS service predates the combined stop. Reflect the native
     // receipt here. Core tests check its transaction and restart behavior.
     if (reply.ok && request.method==='reading.pause' && request.params.paused) {
@@ -452,9 +458,13 @@ try {
     if (request.method==='memory.list' && !request.params.section && reply.ok && reviewVersions) {
       reply.data.version=reviewVersions.memoryVersion;
     }
-    if (showRichMessages && request.method==='data.messages' && reply.ok && request.params.chatId==='oc_fixture') {
+    if (richPage && reply.ok) {
       const first = reply.data.messages[0];
       reply.data.messages.push(
+        {...first,messageId:'om_with_quote',parentId:'om_remote',text:'这个已经确认了。',quote:restoredQuote
+          ?{source:'self_unattributed',msgType:'post',text:'请确认 **采购主体** <img src=x onerror="alert(1)">'}
+          :{unavailable:true,canRestore:true}},
+        {...first,messageId:'om_with_recall',text:'我再发一次。',quote:{msgType:'text',deleted:true}},
         {...first,messageId:'om_picture',msgType:'image',text:undefined,richText:undefined},
         {...first,messageId:'om_card',msgType:'interactive',text:undefined,
           richText:'<b>项目通知</b>\n@小宋 @我 **周五** 前确认\n【查看】',mentionedMe:true},
@@ -465,6 +475,8 @@ try {
           richText:restoredCard?'<b>补读成功</b>\n@林悦':undefined,canRestore:!restoredCard},
       );
       reply.data.total=reply.data.messages.length;
+      const offset = request.params.offset ?? 0;
+      reply.data.messages=reply.data.messages.slice(offset,offset+(request.params.limit ?? 30));
     }
     if (reply.ok && reply.data?.effect) {
       pages.push(new URL(reply.data.effect.openOfficialUrl).hostname);
@@ -748,11 +760,21 @@ try {
   assert.equal(await bubbles.locator('img').count(),0);
   assert.equal(await bubbles.filter({hasText:'请核对'}).locator('strong').innerText(),'请核对');
   assert.equal(commands.includes('reading.run'),false,'no implicit history backfill');
+  await bubbles.filter({hasText:'我再发一次'}).getByText('消息已撤回').waitFor();
+  const quote=bubbles.filter({hasText:'这个已经确认了'}).locator('.message-quote');
+  assert.equal(await quote.innerText(),'引用的原消息暂不可用');
+  await button('从飞书补读引用').click();
+  await quote.locator('strong').filter({hasText:'采购主体'}).waitFor();
+  assert.equal(await quote.locator('b').innerText(),'我');
+  assert.equal(await quote.locator('img').count(),0);
+  await quote.scrollIntoViewIfNeeded();
+  await page.screenshot({path:join(work,'quoted-message.png'),animations:'disabled'});
+  assert.equal(await activityBadge.innerText(),'1');
   await button('从飞书补读正文').click();
   await bubbles.locator('strong').filter({hasText:'补读成功'}).waitFor();
   assert.equal(await page.locator('.restore-message').count(),0);
   assert.equal(await activityBadge.innerText(),'1','repair cannot consume the automatic preview');
-  assert.equal(commands.filter(m=>m==='reading.run').length,1);
+  assert.equal(commands.filter(m=>m==='reading.run').length,2);
   await page.screenshot({path:join(work,'unread.png')});
   await page.setViewportSize({width:960,height:700});
   const crowded=nativeView(service.snapshot());
@@ -1290,7 +1312,7 @@ try {
   await page.setViewportSize({width:1248,height:900});
   await click('审阅回复');await dialog.getByText('能帮我看一下文档吗？',{exact:true}).waitFor();
   await click('稍后决定');
-  assert.equal(commands.filter(m=>m==='reading.run').length,1,'only the explicit single-message repair');
+  assert.equal(commands.filter(m=>m==='reading.run').length,2,'only the two explicit single-message repairs');
   assert.equal(sends.length,1);
   await nav('会话');await click('待处理');await click('无需回复');
   await button('无需回复').waitFor({state:'hidden'});
@@ -1574,7 +1596,7 @@ try {
   await page.evaluate(s=>globalThis.pushState(s),prepared);
   assert.equal(await inline.inputValue(),heldApproval.arguments.text);
   await dock.getByRole('button',{name:'确认发送'}).waitFor();
-  assert.deepEqual(await dock.locator('.draft-actions button').allInnerTexts(),['这次我回复','无需回复','确认发送']);
+  assert.deepEqual(await dock.locator('.draft-actions button').allInnerTexts(),['这次我回复','无需回复','按要求改写','确认发送']);
   assert.match(await dock.innerText(),/合并回复 2 条消息/);
   assert.equal(sends.length,1);
   await page.screenshot({path:join(work,'owner-draft-ready.png'),animations:'disabled'});

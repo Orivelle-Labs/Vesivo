@@ -61,7 +61,12 @@ impl Store {
              ON parent.account_key=m.account_key AND parent.chat_id=m.chat_id
              AND parent.message_id IN (json_extract(m.message_json,'$.parentId'),
                                        json_extract(m.message_json,'$.rootId'))
-             WHERE m.account_key=? AND m.message_id IN (SELECT value FROM json_each(?))",
+             WHERE m.account_key=?1 AND m.message_id IN (SELECT value FROM json_each(?2))
+             UNION ALL
+             SELECT q.message_id FROM messages m JOIN message_quotes q
+             ON q.account_key=m.account_key AND q.chat_id=m.chat_id
+             AND q.message_id=json_extract(m.message_json,'$.parentId')
+             WHERE m.account_key=?1 AND m.message_id IN (SELECT value FROM json_each(?2))",
         )?;
         for id in quoted.query_map(params![self.key, json!(keep.messages).to_string()], |row| {
             row.get::<_, String>(0)
@@ -154,6 +159,11 @@ impl Service {
         let messages = json!(keep.messages).to_string();
         let operations = json!(keep.operations).to_string();
         let tx = store.db.unchecked_transaction()?;
+        let removed_quotes = tx.execute(
+            "DELETE FROM message_quotes WHERE account_key=? AND json_extract(message_json,'$.createTimeMs')<?
+             AND message_id NOT IN (SELECT value FROM json_each(?))",
+            params![account,before,messages],
+        )?;
         let removed = tx.execute(
             "DELETE FROM messages WHERE account_key=? AND json_extract(message_json,'$.createTimeMs')<?
              AND message_id NOT IN (SELECT value FROM json_each(?))",
@@ -188,7 +198,7 @@ impl Service {
             tx.commit()?;
             Ok(unread || agent)
         })?;
-        Ok(changed || removed != 0 || redacted != 0)
+        Ok(changed || removed != 0 || removed_quotes != 0 || redacted != 0)
     }
 
     fn expire_unread(&self, account: &str, before: i64, keep: &str) -> Result<bool> {

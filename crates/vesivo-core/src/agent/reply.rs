@@ -187,7 +187,16 @@ fn reply_window<'a>(
     target: &V,
 ) -> Vec<&'a V> {
     const MAX_LINES: usize = 16;
-    if current.len() <= MAX_LINES {
+    let target_parent = current
+        .iter()
+        .find(|m| m["messageId"] == *target)
+        .and_then(|m| {
+            background
+                .iter()
+                .copied()
+                .find(|p| p["messageId"] == m["parentId"])
+        });
+    if current.len() < MAX_LINES || current.len() == MAX_LINES && target_parent.is_none() {
         let budget = max_background.min(MAX_LINES - current.len());
         if budget == 0 {
             return current.to_vec();
@@ -220,6 +229,9 @@ fn reply_window<'a>(
     // the evidence for the reply. Return rows in their original order below.
     let mut keep = std::collections::HashSet::new();
     keep.insert(s(&current[0]["messageId"]));
+    if let Some(parent) = target_parent {
+        keep.insert(s(&parent["messageId"]));
+    }
     for m in current
         .last()
         .into_iter()
@@ -238,9 +250,9 @@ fn reply_window<'a>(
             keep.insert(s(&m["messageId"]));
         }
     }
-    current
-        .iter()
-        .copied()
+    target_parent
+        .into_iter()
+        .chain(current.iter().copied())
         .filter(|m| keep.contains(s(&m["messageId"])))
         .collect()
 }
@@ -477,6 +489,9 @@ fn draft_context(
     if !items(&t["imageSources"]).is_empty() {
         prompt.push_str(vision::INSTRUCTIONS);
     }
+    if selected.iter().any(|m| yes(&m["quoteUnavailable"])) {
+        prompt.push_str("quoteUnavailable 表示无法读取引用原文。不要把话题根消息或附近发言当作原文，确有必要时请对方补充缺失内容。");
+    }
     if items(ids).len() > 1 {
         prompt.push_str("同一轮的多条来信请合并成一条自然的回复，结合后续补充和更正，覆盖仍需回应的问题，不逐条复述。");
     }
@@ -631,6 +646,17 @@ impl Service {
                 push(&mut ids, mid)?;
             }
         }
+        let mut quoted = HashSet::new();
+        if is_inbox(t) || reply_draft(t, policy) {
+            self.include_cached_quotes(s(&t["chatId"]), &mut messages, &ids)?;
+            for child in messages.iter().filter(|m| has(&ids, &m["messageId"])) {
+                if stable_id(&child["parentId"]) {
+                    quoted.insert(s(&child["parentId"]).to_owned());
+                }
+            }
+            // Feishu timestamps can tie. Keep a parent ahead of its reply.
+            messages.sort_by_key(|m| (n(&m["createTimeMs"]), !quoted.contains(s(&m["messageId"]))));
+        }
         for m in &mut messages {
             if (vision::visual(m)
                 || vision::broadcast_post(m)
@@ -640,6 +666,15 @@ impl Service {
                 && m["sender"]["type"] == "user"
             {
                 m["text"] = json!(vision::content(m));
+            } else if quoted.contains(s(&m["messageId"]))
+                && !has(&ids, &m["messageId"])
+                && matches!(s(&m["msgType"]), "post" | "interactive")
+                && !s(&m["richText"]).trim().is_empty()
+            {
+                // Quoted display text is context only. A card or a post must
+                // not implicitly authorize its documents or image resources.
+                m["text"] = m["richText"].clone();
+                remove(m, &["imageKeys", "cloudLinks"]);
             }
         }
         messages.retain(|m| {
