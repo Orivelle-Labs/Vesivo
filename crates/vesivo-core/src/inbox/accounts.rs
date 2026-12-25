@@ -137,7 +137,11 @@ impl Change {
                     || stage.is_nil()
                     || connection["identityState"] != "awaiting_confirmation"
                     || binding_key(binding)? != change.key
-                    || binding["configInstance"] != setting(db, "configInstance")?
+                    || binding["configInstance"]
+                        != crate::feishu::pending_instance(
+                            &connection,
+                            &setting(db, "configInstance")?,
+                        )?
                 {
                     return Err(invalid_store());
                 }

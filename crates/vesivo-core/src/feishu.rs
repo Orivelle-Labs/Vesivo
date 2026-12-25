@@ -12,11 +12,31 @@ use url::Url;
 mod calendar;
 mod connection;
 mod preparation;
+mod replacement;
+use replacement::SelectionEnd;
+pub(crate) use replacement::pending_instance;
 #[cfg(test)]
 mod tests;
 mod tools;
 
 const PROFILE: &str = "vesivo-owned-v1";
+/// The original directory remains the default. Only a coordinator-generated
+/// UUID can select another private CLI home, never a renderer-supplied path.
+pub fn feishu_directory(root: &Path, slot: Option<uuid::Uuid>) -> PathBuf {
+    let base = root.join("external/v1/feishu");
+    match slot {
+        Some(id) => base.join(format!("app-{id}")),
+        None => base,
+    }
+}
+
+/// The only server value accepted into connection diagnostics. Fail closed on
+/// unknown header formats, including a literal empty x-tt-logid.
+pub fn valid_feishu_log_id(value: &str) -> bool {
+    (20..=64).contains(&value.len())
+        && value.as_bytes()[..14].iter().all(u8::is_ascii_digit)
+        && value.bytes().all(|b| b.is_ascii_alphanumeric())
+}
 pub(crate) const READ_SCOPES: &[&str] = &[
     "im:chat:read",
     "im:message",
@@ -247,7 +267,7 @@ enum Action {
 }
 impl Service {
     fn feishu_root(&self) -> PathBuf {
-        self.root.join("external/v1/feishu")
+        feishu_directory(&self.root, None)
     }
     fn independent_ready(&self) -> bool {
         self.external_profile["state"] == "ready"
@@ -289,7 +309,10 @@ impl Service {
     }
     fn cli(&self, name: &str, p: &V) -> Result<V> {
         self.running_connection()?;
-        let r = self.host.call("cli", json!({"name":name,"params":p}))?;
+        let r = self.host.call(
+            "cli",
+            json!({"name":name,"params":p,"slot":self.cli_slot()?}),
+        )?;
         if r["ok"] == true
             && r["identity"] != "user"
             && !matches!(name, "beginLogin" | "completeLogin")
@@ -349,6 +372,9 @@ impl Service {
                 return Ok(json!({"ok":false,"kind":"auth","reason":"login_identity_mismatch"}));
             }
         }
+        if self.replacing_app() && !self.candidate_matches(&status["data"]["appId"]) {
+            return Ok(json!({"ok":false,"kind":"auth","reason":"login_identity_mismatch"}));
+        }
         // The pinned CLI checks the local binding even for needs_refresh.
         // Do not attempt a protected API call with an unverified local status.
         if let Some(issue) = dpop_issue(&status["data"]) {
@@ -401,7 +427,7 @@ impl Service {
             }
         }
         data["accessExpiresAt"] = status["data"]["expiresAt"].clone();
-        data["configInstance"] = json!(self.config_instance);
+        data["configInstance"] = json!(self.binding_instance());
         Ok(success(data))
     }
     fn wiki_request(&self, source: &str) -> Result<V> {

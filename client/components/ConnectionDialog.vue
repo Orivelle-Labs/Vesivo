@@ -71,6 +71,12 @@ const dpopFailure = computed(() => {
       || c.identityState !== 'unverified') return;
   return c.dpopFailure;
 });
+const replacing = computed(() => connection.value?.replacingApp === true);
+const bearerRecovery = computed(() => dpopFailure.value === 'issuance' && !replacing.value
+  ? connection.value?.bearerRecovery : undefined);
+const canReplace = computed(() => ['single', 'same', 'failed'].includes(bearerRecovery.value ?? ''));
+const blocked = computed(() => preparing.value || client.busy || !client.nativeAvailable
+  || !client.externalProfileReady || connection.value?.assetState !== 'verified');
 const dpopRecheck = computed(()=>connection.value?.canRecheckDpop===true && connection.value.configState==='ready'
   && connection.value.oauthState==='needs_authorization' && connection.value.identityState==='unverified' && !!connection.value.accountAlias);
 // A saved CLI configuration alone cannot restore a user login. In particular,
@@ -87,7 +93,7 @@ const activeFlow = computed(() => client.ownedFeishuProfile && (['waiting_browse
 const cancellableFlow = computed(() => canCancelFeishuConnection(client.snapshot) && (['waiting_browser', 'polling'].includes(connection.value?.oauthState ?? '') || connection.value?.configState === 'preparing'));
 const archivablePreparation = computed(() => {
   const current = connection.value;
-  return current?.profile === 'vesivo-owned-v1' && current.independentStorageAccepted === true
+  return !replacing.value && current?.profile === 'vesivo-owned-v1' && current.independentStorageAccepted === true
     && typeof current.attemptId === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(current.attemptId)
     && current.configState === 'recovery_required' && current.identityState === 'unverified'
     && ['cancelled', 'expired', 'network_error', 'needs_authorization', 'organization_blocked', 'capability_limited', 'security_confirmation_required', 'declined_by_owner'].includes(current.oauthState);
@@ -117,6 +123,9 @@ const recovery = computed(()=>['remote_created_local_pending','recovery_required
 const stage = computed(()=>restoring.value||activeFlow.value?'wait':pending.value?'confirm':canRestoreLogin.value||recovery.value||mismatch.value?'restore':'start');
 const alias = computed(()=>connection.value?.accountAlias?.replace(/^account-/,'').slice(-6).toUpperCase());
 const heading = computed(()=>restoring.value?'正在登录飞书':stage.value==='wait'?'等待飞书授权':stage.value==='confirm'?connection.value?.displayName||'确认飞书账号':
+ bearerRecovery.value==='same'?'选中了原飞书应用':bearerRecovery.value==='multiple'?'飞书未能完成设备绑定':
+ bearerRecovery.value==='failed'?'未能切换飞书应用':bearerRecovery.value==='single'?'当前飞书应用未能完成安全登录':
+ replacing.value?'继续切换飞书应用':
  dpopFailure.value==='issuance'?'飞书授权未完成':dpopFailure.value==='readback'?'未能验证本机登录':dpopFailure.value?'飞书登录需要更新':
  mismatch.value?'核对飞书账号':recovery.value?'恢复连接准备':stage.value==='restore'?'重新连接飞书':'连接飞书');
 const note = computed(()=>{
@@ -125,7 +134,13 @@ const note = computed(()=>{
  if(connection.value?.assetState!=='verified')return '连接组件校验失败，请重新安装。';
  if(restoring.value)return '正在核对已保存的飞书账号。';
  if(activeFlow.value)return '请在飞书窗口中完成授权，随后会自动返回。';
+ if(pending.value&&replacing.value)return '飞书账号 · ID '+(alias.value||'待确认')+'\n切换后，收信、发送和代理权限需重新设置。';
  if(pending.value)return (connection.value?.reason?'检测到不同账号，请核对':'飞书账号')+' · ID '+(alias.value||'待确认');
+ if(bearerRecovery.value==='single')return '飞书本次返回的登录凭据未绑定这台设备。\n你可以重新选择飞书应用，建议为青雀创建一个专用应用。';
+ if(bearerRecovery.value==='same')return '这次选择的应用与原应用相同。\n你可以选择其他应用，或使用原应用重试。';
+ if(bearerRecovery.value==='multiple')return '两个不同的应用都未能完成设备绑定。\n无需再创建应用，请联系飞书支持核对凭据签发情况。';
+ if(bearerRecovery.value==='failed')return '新应用登录未完成，已返回原应用。\n你可以重新选择应用，或使用原应用重试。';
+ if(replacing.value)return recovery.value?'请恢复本次选择，或返回原应用。':'请继续完成飞书授权，核对账号后再切换。';
  if(mismatch.value)return '账号已更换，不迁移旧会话、读取进度和授权。';
  if(recovery.value)return '本次连接尚未完成，请恢复原配置。';
  if(dpopFailure.value==='issuance'&&connection.value?.diagnosticId)return '未能取得绑定这台 Mac 的登录凭据。\n本次连接已停止，配置已保留，无需反复授权。';
@@ -146,12 +161,16 @@ watch([() => client.connectionOpen, connectionContext], ([open]) => {
 function back(){panel.value='main';revokeRead.value=false;toolsConsent.value=false;toolCapabilities.value=[];}
 function read(){client.connectionOpen=false;client.conversationPanel={kind:'inbox'};}
 async function close(open: boolean) {
-  if (!open && cancellableFlow.value) await client.call('connection.cancel', {});
+  if (!open && (cancellableFlow.value || replacing.value)) {
+    const result = await client.call('connection.cancel', {});
+    if (!result && replacing.value) return;
+  }
   client.connectionOpen = open;
 }
 async function start(mode:MethodMap['connection.start']['mode']){
-  if(preparing.value||client.busy||!client.connectionOpen||!client.nativeAvailable||!client.externalProfileReady||connection.value?.assetState!=='verified')return;
+  if(blocked.value||!client.connectionOpen)return;
   if(mode==='reauthorize'&&!dpopFailure.value)return;
+  if(mode==='replaceApp'&&!canReplace.value)return;
   preparing.value=true;
   try{
     if(!preparationDone.value){
@@ -195,7 +214,7 @@ function formatCredentialTime(value: string | null | undefined) {
 
 <template>
   <Modal :open="client.connectionOpen" surface :title="identityDone?'飞书账号':pending?'确认飞书账号':heading" @update:open="close">
-    <div v-if="!identityDone || activeFlow" class="connect" :class="stage">
+    <div v-if="!identityDone || activeFlow" class="connect" :class="[stage, { 'app-selection': replacing || bearerRecovery }]">
       <ConnectionArt :state="stage"/>
       <button type="button" class="cross" aria-label="关闭" @click="close(false)"><Icon name="x"/></button>
       <div class="cbody">
@@ -208,11 +227,12 @@ function formatCredentialTime(value: string | null | undefined) {
         </template>
         <template v-else-if="activeFlow">
           <button class="btn primary broad" :disabled="client.busy||!connection?.canOpenBrowser" @click="client.openFeishuWindow()">重新打开授权窗口 <Icon name="external"/></button>
-          <button v-if="cancellableFlow" class="text stop" :disabled="client.isPending('connection.cancel')" @click="client.call('connection.cancel',{})">取消连接</button>
+          <button v-if="cancellableFlow" class="text stop" :disabled="client.isPending('connection.cancel')" @click="client.call('connection.cancel',{})">{{replacing?'返回原应用':'取消连接'}}</button>
         </template>
         <template v-else-if="pending">
-          <button class="btn primary broad" :disabled="client.busy||!preparationDone" @click="confirmAccount">确认并连接</button>
-          <button class="text stop" :disabled="client.busy||!preparationDone" @click="start('create')">切换账号</button>
+          <button class="btn primary broad" :disabled="client.busy||!preparationDone" @click="confirmAccount">{{replacing?'确认并切换':'确认并连接'}}</button>
+          <button v-if="replacing" class="text stop" :disabled="client.busy" @click="client.call('connection.cancel',{})">返回原应用</button>
+          <button v-else class="text stop" :disabled="client.busy||!preparationDone" @click="start('create')">切换账号</button>
         </template>
         <template v-else>
           <div v-if="canRestoreLogin&&alias&&!mismatch&&!recovery" class="identity">
@@ -220,19 +240,30 @@ function formatCredentialTime(value: string | null | undefined) {
             <span><b>{{connection?.displayName||'飞书账号'}}</b><small>飞书 · ID {{alias}}</small></span>
             <button class="text" :disabled="client.busy" @click="start('create')">{{dpopRecheck?'重新授权':'切换账号'}}</button>
           </div>
-          <template v-if="dpopFailure==='issuance'">
+          <template v-if="bearerRecovery">
+            <button v-if="canReplace" class="btn primary broad" :disabled="blocked" @click="start('replaceApp')">重新选择飞书应用 <Icon name="external"/></button>
+            <button v-else-if="connection?.diagnosticId" class="btn primary broad" @click="client.diagnostics={id:connection.diagnosticId}">查看诊断</button>
+            <button v-else class="btn primary broad" @click="close(false)">稍后处理</button>
+            <div class="connection-links">
+              <button class="text" :disabled="blocked" @click="start('reauthorize')">使用原应用重试</button>
+              <button v-if="canReplace && connection?.diagnosticId" class="text" @click="client.diagnostics={id:connection.diagnosticId}">查看诊断</button>
+              <button v-if="canReplace || connection?.diagnosticId" class="text" @click="close(false)">稍后处理</button>
+            </div>
+          </template>
+          <template v-else-if="dpopFailure==='issuance'">
             <button class="btn primary broad" @click="close(false)">知道了</button>
             <div class="connection-links">
               <button v-if="connection?.diagnosticId" class="text" @click="client.diagnostics={id:connection.diagnosticId}">查看本次诊断</button>
               <button class="text" :disabled="preparing||!client.nativeAvailable||!client.externalProfileReady||client.busy" @click="start(startMode)">重新申请授权 <Icon name="external"/></button>
             </div>
           </template>
-          <button v-else class="btn primary broad" :disabled="preparing||!client.nativeAvailable||!client.externalProfileReady||connection?.assetState!=='verified'||client.busy"
+          <button v-else class="btn primary broad" :disabled="blocked"
             @click="start(startMode)">{{primary}}<Icon v-if="stage==='start'" name="external"/></button>
           <button v-if="connection?.diagnosticId && dpopFailure!=='issuance'" class="text stop" @click="client.diagnostics={id:connection.diagnosticId}">查看本次诊断</button>
-          <button v-if="canRestoreLogin&&!alias&&!recovery" class="text stop" :disabled="client.busy" @click="start('create')">重新授权</button>
+          <button v-if="replacing" class="text stop" :disabled="client.busy" @click="client.call('connection.cancel',{})">返回原应用</button>
+          <button v-else-if="canRestoreLogin&&!alias&&!recovery" class="text stop" :disabled="client.busy" @click="start('create')">重新授权</button>
           <button v-if="cancellableFlow" class="text stop" @click="client.call('connection.cancel',{})">取消连接</button>
-          <small v-if="stage==='start'&&!dpopFailure" class="private"><Icon name="lock"/>继续即同意在本机独立保存飞书登录凭据</small>
+          <small v-if="stage==='start'&&!dpopFailure&&!replacing" class="private"><Icon name="lock"/>继续即同意在本机独立保存飞书登录凭据</small>
           <details v-if="archivablePreparation" class="vs-storage-details">
             <summary>归档这次未完成的本地准备</summary>
             <p>远端结果尚未确认。归档保留恢复材料、模型配置，不撤销飞书授权。已有应用凭据时，请恢复原连接，系统可能拒绝归档。</p>
