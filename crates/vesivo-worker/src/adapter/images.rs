@@ -13,6 +13,8 @@ use vesivo_core::vision;
 
 #[cfg(target_os = "macos")]
 mod image_io;
+#[cfg(target_os = "macos")]
+pub(super) use image_io::{jpeg, pdf_bitmap};
 #[cfg(test)]
 mod tests;
 
@@ -112,6 +114,62 @@ pub(super) fn download(root: &Path, cli: &Path, p: &V, cancelled: &dyn Fn() -> b
     let Some(plan) = plan(p) else {
         return fail("validation");
     };
+    downloaded(root, cli, "messageImage", p, plan, cancelled)
+}
+
+pub(super) fn download_cloud(
+    root: &Path,
+    cli: &Path,
+    name: &str,
+    p: &V,
+    cancelled: &dyn Fn() -> bool,
+) -> V {
+    let t = s(&p["token"]);
+    if !token(t, 8, 128) || p.as_object().is_none_or(|o| o.len() != 1) {
+        return fail("validation");
+    }
+    let mut plan = match name {
+        "cloudFile" => Plan::simple(&[
+            "drive",
+            "+download",
+            "--as",
+            "user",
+            "--file-token",
+            t,
+            "--output",
+            FILE,
+            "--format",
+            "json",
+        ]),
+        "cloudMedia" => Plan::simple(&[
+            "docs",
+            "+media-download",
+            "--as",
+            "user",
+            "--token",
+            t,
+            "--type",
+            "media",
+            "--output",
+            FILE,
+            "--format",
+            "json",
+        ]),
+        _ => return fail("validation"),
+    };
+    plan.timeout = Duration::from_secs(15);
+    plan.cap = 65536;
+    downloaded(root, cli, name, p, plan, cancelled)
+}
+
+fn downloaded(
+    root: &Path,
+    cli: &Path,
+    name: &str,
+    p: &V,
+    plan: Plan,
+    cancelled: &dyn Fn() -> bool,
+) -> V {
     let Ok(dir) = Scratch::create(&root.join("external/v1/feishu/cwd")) else {
         return fail("storage");
     };
@@ -130,17 +188,29 @@ pub(super) fn download(root: &Path, cli: &Path, p: &V, cancelled: &dyn Fn() -> b
             Ok(())
         });
     }
-    let receipt = parse::handle("messageImage", p, &plan, run(cmd, &plan, cancelled));
+    let receipt = parse::handle(name, p, &plan, run(cmd, &plan, cancelled));
     if receipt["ok"] != true {
         return receipt;
     }
     if cancelled() {
         return fail("process");
     }
-    let Some(data) = dir.read(uint(&receipt["data"]["size"]).unwrap_or(0)) else {
+    let expected = uint(&receipt["data"]["size"]).or_else(|| {
+        (name != "messageImage")
+            .then(|| fs::symlink_metadata(dir.0.join(FILE)).ok().map(|m| m.len()))
+            .flatten()
+    });
+    let Some(data) = dir.read(expected.unwrap_or(0)) else {
         return fail("protocol");
     };
     drop(dir);
+    if name == "cloudFile" {
+        let material = cloud::content::file(&data, cancelled);
+        if cancelled() {
+            return fail("process");
+        }
+        return material.map(ok).unwrap_or_else(|| fail("unsupported"));
+    }
     #[cfg(target_os = "macos")]
     let image = image_io::jpeg(&data);
     #[cfg(not(target_os = "macos"))]

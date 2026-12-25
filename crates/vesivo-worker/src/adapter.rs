@@ -14,6 +14,7 @@ use std::{
 use vesivo_core::{Error, Result};
 use zeroize::Zeroizing;
 mod build;
+mod cloud;
 mod images;
 #[cfg(target_os = "macos")]
 pub(crate) use images::smaller_jpeg;
@@ -88,6 +89,9 @@ pub(crate) fn call(
         "registration" => register(&params, cancelled),
         "cli" => {
             let (name, p) = (s(&params["name"]), &params["params"]);
+            if matches!(name, "cloudMedia" | "cloudFile") {
+                return Ok(images::download_cloud(root, cli, name, p, cancelled));
+            }
             if name == "messageImage" {
                 return Ok(images::download(root, cli, p, cancelled));
             }

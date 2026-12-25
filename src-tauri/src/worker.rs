@@ -1519,8 +1519,21 @@ impl Worker {
             return false;
         }
         let non_reply = extraction || non_reply_task(task, r);
+        let cloud = !vesivo_core::items(&task["cloudSources"]).is_empty();
+        if cloud
+            && (s["agent"]["replySettings"]["cloudDocuments"] != true
+                || !task["cloudGeneration"].is_string()
+                || task["bodyDeleted"] == true
+                || !task["learning"].is_null()
+                || !task["review"].is_null()
+                || !vesivo_core::items(&task["cloudSources"])
+                    .iter()
+                    .all(|mid| vesivo_core::items(&task["contextMessageIds"]).contains(mid)))
+        {
+            return false;
+        }
         let uses_images =
-            !r.images.is_empty() || !vesivo_core::items(&task["imageSources"]).is_empty();
+            cloud || !r.images.is_empty() || !vesivo_core::items(&task["imageSources"]).is_empty();
         independent_profile(&s)
             && secure_dpop(&s)
             && s["runtime"]["paused"] == false
@@ -2448,6 +2461,42 @@ mod tests {
             model,
         });
         (dir, worker, reads)
+    }
+    #[test]
+    fn cloud_observations_are_bound_to_visible_sources_consent_and_call() {
+        let (dir, worker, reads) = credential_purpose_fixture();
+        let mut r = model_fixture_request();
+        r.tools.clear();
+        r.messages=serde_json::from_value(json!([{"role":"system","content":vesivo_core::cloud::OBSERVE},{"role":"user","content":"fixture"}])).unwrap();
+        r.validate().unwrap();
+        let mut state = model_fixture_snapshot(&r);
+        state["agent"]["replySettings"] = json!({"cloudDocuments":true});
+        state["agent"]["policies"][0]["readGrantId"] = json!("grant");
+        state["readGrants"] = json!([{"grantId":"grant","chatIds":[r.chat_id],"scope":"global","automatic":true,"maxWindowsPerChat":null,"expiresAtMs":null,"decision":"allowed","collectionPaused":false}]);
+        let t = &mut state["agent"]["tasks"][0];
+        t["contextMessageIds"] = json!(["om_document"]);
+        t["cloudSources"] = json!(["om_document"]);
+        t["cloudGeneration"] = json!("enabled");
+        t["imageRequest"] = json!({"cloud":true,"taskId":r.task_id,"callId":r.call_id,"inputHash":vesivo_core::sha256("fixture"),"imageHash":vesivo_core::digest(&json!([]))});
+        let allowed = |s: &Value| {
+            *worker.model_context.lock().unwrap() = s.clone();
+            worker.model_allowed(&r)
+        };
+        assert!(allowed(&state));
+        for path in [
+            "/agent/tasks/0/contextMessageIds",
+            "/agent/tasks/0/imageRequest/inputHash",
+            "/agent/tasks/0/cloudGeneration",
+            "/agent/replySettings/cloudDocuments",
+            "/readGrants/0/decision",
+        ] {
+            let mut edited = state.clone();
+            *edited.pointer_mut(path).unwrap() = Value::Null;
+            assert!(!allowed(&edited), "{path}");
+        }
+        assert_eq!(reads.load(Ordering::SeqCst), 0);
+        drop(worker);
+        fs::remove_dir_all(dir).unwrap();
     }
     #[test]
     fn vision_request_must_match_the_live_task_turn_and_read_grant() {
@@ -3823,6 +3872,20 @@ createInterface({input:process.stdin}).on('line',line=>{const r=JSON.parse(line)
 fn image_context_matches(task: &Value, r: &ModelRequest) -> bool {
     let sources = vesivo_core::items(&task["imageSources"]);
     let stage = &task["imageRequest"];
+    if stage["cloud"] == true || r.is_cloud_observation() {
+        let originals = vesivo_core::items(&task["cloudSources"]);
+        return !originals.is_empty()
+            && r.is_cloud_observation()
+            && stage["cloud"] == true
+            && stage["taskId"] == r.task_id
+            && stage["callId"] == r.call_id
+            && stage["inputHash"]
+                == vesivo_core::sha256(r.messages[1].content.as_deref().unwrap_or_default())
+            && stage["imageHash"] == vesivo_core::digest(&json!(r.images))
+            && r.images
+                .iter()
+                .all(|part| originals.iter().any(|mid| mid == &part.message_id));
+    }
     if sources.is_empty() {
         return r.images.is_empty() && stage.is_null();
     }
@@ -3943,7 +4006,9 @@ fn current_focus_task(s: &Value, t: &Value, r: &ModelRequest, now: u64) -> bool 
         return true;
     };
     rule.is_string()
-        && (r.is_image_observation() || r.tools.len() == 1 && r.tools[0].name == tool)
+        && (r.is_image_observation()
+            || r.is_cloud_observation()
+            || r.tools.len() == 1 && r.tools[0].name == tool)
         && s["agent"]["focus"]["rules"]
             .as_array()
             .is_some_and(|rules| {

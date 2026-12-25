@@ -89,17 +89,24 @@ fn same_turn(t: &V, m: &V, previous: &V, group: bool) -> bool {
 
 // Only a still-pending explicit mention can receive unaddressed captions.
 // The image can come before the mention, in the post itself or after it.
-fn mentioned_picture_turn<'a>(messages: &'a [V], index: usize, owner: &V) -> Option<&'a [V]> {
+fn mentioned_picture_turn<'a>(
+    messages: &'a [V],
+    index: usize,
+    owner: &V,
+    documents: bool,
+) -> Option<&'a [V]> {
     let prior = vision::preceding_turn(messages, index);
     if !mentioned(prior.first()?, owner) {
         return None;
     }
     let start = index - prior.len();
     let turn = &messages[start..=index];
-    let illustrated = turn.iter().any(vision::visual)
-        || vision::preceding_turn(messages, start)
-            .iter()
-            .any(|m| vision::visual(m) && !inbox::has_mention(m));
+    let illustrated = turn
+        .iter()
+        .any(|m| vision::visual(m) || documents && crate::cloud::attached(m))
+        || vision::preceding_turn(messages, start).iter().any(|m| {
+            (vision::visual(m) || documents && crate::cloud::attached(m)) && !inbox::has_mention(m)
+        });
     illustrated.then_some(turn)
 }
 
@@ -255,6 +262,7 @@ impl Service {
         let grants: HashMap<_, _> = grants.iter().map(|g| (s(&g["grantId"]), g)).collect();
         let owner = self.binding()?["userOpenId"].clone();
         let rule = self.reply_settings(&account)?;
+        let documents = self.cloud_reading(&account)?;
         let policies = if let Some(chat) = only {
             vec![self.policy(&account, chat)?]
         } else {
@@ -327,7 +335,10 @@ impl Service {
                         && (!yes(&p["draftOnly"]) || m["sender"]["type"] == "user")
                         && m["source"] == "peer"
                         && yes(&m["eligibleForReply"])
-                        && vision::reply_input(m);
+                        && (vision::ordinary_input(m)
+                            || !documents.is_null()
+                                && at > n(&documents["afterMs"])
+                                && crate::cloud::attached(m));
                     if fresh
                         && at > spoken
                         && group
@@ -337,7 +348,8 @@ impl Service {
                         && !inbox::has_mention(m)
                         && yes(&m["eligibleForReply"])
                         && vision::reply_input(m)
-                        && let Some(turn) = mentioned_picture_turn(&messages, index, &owner)
+                        && let Some(turn) =
+                            mentioned_picture_turn(&messages, index, &owner, !documents.is_null())
                         && n(&turn[0]["createTimeMs"]) > spoken
                     {
                         task_id = self.extend_mentioned_turn(&p, turn)?;
@@ -750,17 +762,20 @@ impl Service {
     pub(super) fn hold_changed_reply(&self, t: &mut V) -> Result<()> {
         self.invalidate(s(&t["accountKey"]), s(&t["chatId"]), Some(s(&t["taskId"])))?;
         let focus = !t["focusDraft"].is_null();
-        hold_for_owner(
-            t,
-            if focus { "focus" } else { "scope" },
-            "原来信已修改或撤回，未发送。请查看最新消息。",
-            self.now(),
-        );
+        let reason = if t["cloudGeneration"].is_string() {
+            "来信、云文档或访问权限已变化，未发送。请重新起草。"
+        } else {
+            "原来信已修改或撤回，未发送。请查看最新消息。"
+        };
+        hold_for_owner(t, if focus { "focus" } else { "scope" }, reason, self.now());
         remove(
             t,
             &[
                 "incoming",
                 "imageSources",
+                "cloudGeneration",
+                "cloudDocuments",
+                "cloudSources",
                 "draftCheck",
                 "contextMessageIds",
             ],

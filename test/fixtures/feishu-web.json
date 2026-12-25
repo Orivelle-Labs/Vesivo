@@ -24,31 +24,31 @@
   {
     "operation":"listMessages","params":{"chatId":"oc_group","startTimeSec":1700000000,"endTimeSec":1700000010,"pageSize":50},
     "method":"GET","path":"/open-apis/im/v1/messages",
-    "query":{"container_id_type":"chat","container_id":"oc_group","start_time":"1700000000","end_time":"1700000010","sort_type":"ByCreateTimeAsc","page_size":50},
+    "query":{"container_id_type":"chat","container_id":"oc_group","start_time":"1700000000","end_time":"1700000010","sort_type":"ByCreateTimeAsc","card_msg_content_type":"user_card_content","page_size":50},
     "data":{"items":[{"message_id":"om_mention","chat_id":"oc_group","msg_type":"text","create_time":"1700000007100","sender":{"id":"ou_peer","sender_type":"user","id_type":"open_id"},"body":{"content":"{\"text\":\"@_user_1 进度如何？\"}"},"mentions":[{"key":"@_user_1","id":"ou_me","id_type":"open_id","name":"测试账号"}]}],"has_more":false}
   },
   {
     "operation":"listMessages","params":{"chatId":"oc_dm","startTimeSec":1700000000,"endTimeSec":1700000010,"pageSize":50},
     "method":"GET","path":"/open-apis/im/v1/messages",
-    "query":{"container_id_type":"chat","container_id":"oc_dm","start_time":"1700000000","end_time":"1700000010","sort_type":"ByCreateTimeAsc","page_size":50},
+    "query":{"container_id_type":"chat","container_id":"oc_dm","start_time":"1700000000","end_time":"1700000010","sort_type":"ByCreateTimeAsc","card_msg_content_type":"user_card_content","page_size":50},
     "data":{"items":[{"message_id":"om_dm","chat_id":"oc_dm","msg_type":"text","create_time":"1700000004100","sender":{"id":"ou_peer","sender_type":"user","id_type":"open_id"},"body":{"content":"{\"text\":\"今天能发吗？\"}"}}],"has_more":true,"page_token":"next"}
   },
   {
     "operation":"listMessages","params":{"chatId":"oc_dm","startTimeSec":1700000000,"endTimeSec":1700000010,"pageSize":50,"pageToken":"next"},
     "method":"GET","path":"/open-apis/im/v1/messages",
-    "query":{"container_id_type":"chat","container_id":"oc_dm","start_time":"1700000000","end_time":"1700000010","sort_type":"ByCreateTimeAsc","page_size":50,"page_token":"next"},
+    "query":{"container_id_type":"chat","container_id":"oc_dm","start_time":"1700000000","end_time":"1700000010","sort_type":"ByCreateTimeAsc","card_msg_content_type":"user_card_content","page_size":50,"page_token":"next"},
     "data":{"items":[{"message_id":"om_own","chat_id":"oc_dm","msg_type":"text","create_time":"1700000008100","sender":{"id":"ou_me","sender_type":"user","id_type":"open_id"},"parent_id":"om_dm","body":{"content":"{\"text\":\"可以，下午发。\"}"}}],"has_more":false}
   },
   {
     "operation":"listMessages","params":{"chatId":"oc_group","startTimeSec":1700000008,"endTimeSec":1700000020,"pageSize":50},
     "method":"GET","path":"/open-apis/im/v1/messages",
-    "query":{"container_id_type":"chat","container_id":"oc_group","start_time":"1700000008","end_time":"1700000020","sort_type":"ByCreateTimeAsc","page_size":50},
+    "query":{"container_id_type":"chat","container_id":"oc_group","start_time":"1700000008","end_time":"1700000020","sort_type":"ByCreateTimeAsc","card_msg_content_type":"user_card_content","page_size":50},
     "data":{"items":[{"message_id":"om_offline","chat_id":"oc_group","msg_type":"text","create_time":"1700000016200","sender":{"id":"ou_peer","sender_type":"user","id_type":"open_id"},"body":{"content":"{\"text\":\"补充一条离线期间的消息\"}"}}],"has_more":false}
   },
   {
     "operation":"listMessages","params":{"chatId":"oc_dm","startTimeSec":1700000008,"endTimeSec":1700000020,"pageSize":50},
     "method":"GET","path":"/open-apis/im/v1/messages",
-    "query":{"container_id_type":"chat","container_id":"oc_dm","start_time":"1700000008","end_time":"1700000020","sort_type":"ByCreateTimeAsc","page_size":50},
+    "query":{"container_id_type":"chat","container_id":"oc_dm","start_time":"1700000008","end_time":"1700000020","sort_type":"ByCreateTimeAsc","card_msg_content_type":"user_card_content","page_size":50},
     "data":{"items":[{"message_id":"om_own","chat_id":"oc_dm","msg_type":"text","create_time":"1700000008100","sender":{"id":"ou_me","sender_type":"user","id_type":"open_id"},"parent_id":"om_dm","body":{"content":"{\"text\":\"可以，下午发。\"}"}},{"message_id":"om_new","chat_id":"oc_dm","msg_type":"text","create_time":"1700000019600","sender":{"id":"ou_peer","sender_type":"user","id_type":"open_id"},"body":{"content":"{\"text\":\"明天的复盘几点？\"}"}}],"has_more":false}
   },
   {

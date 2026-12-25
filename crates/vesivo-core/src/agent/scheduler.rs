@@ -158,6 +158,7 @@ impl Service {
                         "suggestions",
                         "renewedAtMs",
                         "ownerReview",
+                        "cloudDocuments",
                         "mentionsAll",
                     ],
                 );
@@ -273,6 +274,9 @@ impl Service {
         let mut snapshot = json!({"focus":self.focus_view(&policies)?,"replySettings":selected(&rule,&["scope","delivery"]),"learning":learning,"overview":overview,
             "workCount":work.len(),"defaultPolicy":self.default_policy(&account)?,"enabled":enabled,"status":status,"modelFingerprint":self.model["fingerprint"],
             "policies":policies,"tasks":tasks,"memories":memories,"approvals":approvals});
+        if !self.cloud_reading(&account)?.is_null() {
+            snapshot["replySettings"]["cloudDocuments"] = json!(true);
+        }
         if !work.is_empty() {
             snapshot["workVersion"] = json!(self.agent.work_version.get());
         }
@@ -614,6 +618,9 @@ impl Service {
                 self.save_task(&t)
             })?;
         }
+        if t["cloudGeneration"].is_string() && items(&t["cloudDocuments"]).is_empty() {
+            self.progress()?;
+        }
         // Partial images and observations live only in this task's memory.
         let mut images = self.image_job(&t, &p);
         let mut tool_count = 0;
@@ -647,11 +654,17 @@ impl Service {
                 ImageStep::Wait(at) => {
                     self.agent_base(&t, Some(&p), false)?;
                     let mut current = self.agent_task(id)?;
-                    let reason = format!(
-                        "已读取 {}/{} 张图片，稍后自动继续。",
-                        images.loaded(),
-                        items(&t["imageSources"]).len()
-                    );
+                    let reason = if t["cloudGeneration"].is_string()
+                        && items(&t["imageSources"]).is_empty()
+                    {
+                        "正在读取云文档，稍后自动继续。".to_owned()
+                    } else {
+                        format!(
+                            "已读取 {}/{} 张图片，稍后自动继续。",
+                            images.loaded(),
+                            items(&t["imageSources"]).len()
+                        )
+                    };
                     extend(
                         &mut current,
                         json!({"status":"queued","reason":reason,"updatedAtMs":self.now()}),
@@ -809,6 +822,7 @@ impl Service {
                         "focusDraft",
                         "imageSources",
                         "imageFollowUps",
+                        "cloudGeneration","cloudSources","cloudDocuments",
                         "incoming",
                         "ownerNote",
                         "question",
@@ -882,7 +896,7 @@ impl Service {
         self.agent_tx(|| {
             self.focus_clear(erase)?;
             self.aset("enabled", &json!(false))?;
-            self.db.execute_batch("DELETE FROM agent_samples; DELETE FROM agent_settings WHERE key LIKE 'defaultPolicy:%' OR key LIKE 'replySettings:%' OR key LIKE 'taskExtraction:%' OR key LIKE 'taskBatch:%' OR key LIKE 'learning:%'")?;
+            self.db.execute_batch("DELETE FROM agent_samples; DELETE FROM agent_settings WHERE key LIKE 'defaultPolicy:%' OR key LIKE 'replySettings:%' OR key LIKE 'cloudReading:%' OR key LIKE 'taskExtraction:%' OR key LIKE 'taskBatch:%' OR key LIKE 'learning:%'")?;
             for mut p in self.a_rows("SELECT policy_json FROM agent_policies", [])? {
                 extend(&mut p, json!({"enabled":false,"revoked":true}));
                 inc(&mut p, "version", 1);

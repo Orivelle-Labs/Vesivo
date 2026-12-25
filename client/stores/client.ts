@@ -76,6 +76,11 @@ export const useClientStore = defineStore('client', () => {
     if (errorTimer !== undefined) error.value = null;
   }
   const connectionOpen = ref(false);
+  const showDocumentPermissions = ref(false);
+  function openDocumentPermissions() {
+    showDocumentPermissions.value = true;
+    connectionOpen.value = true;
+  }
   const diagnostics = ref<{id?:string} | null>(null);
   watch([() => snapshot.value?.connection.accountAlias, () => snapshot.value?.connection.sessionId,
     () => snapshot.value?.connection.identityState], () => { diagnostics.value = null; }, {flush:'sync'});
@@ -583,7 +588,7 @@ export const useClientStore = defineStore('client', () => {
   }
   function isPending(method: ProductMethod) { return pending.value.includes(method); }
 
-  return { snapshot, transitionRequired, transitionAction, queue, reviewKey, replyEdits, decisionNotes, quickNoReply, confirmNoReply, replies, inReplyScope, globalRead, collecting, conversationPanel, nativeAvailable, initialized, pending, busy, error, notice, clearPageFeedback, connectionOpen, diagnostics, openFeishuWindow, now,
+  return { snapshot, transitionRequired, transitionAction, queue, reviewKey, replyEdits, decisionNotes, quickNoReply, confirmNoReply, replies, inReplyScope, globalRead, collecting, conversationPanel, nativeAvailable, initialized, pending, busy, error, notice, clearPageFeedback, connectionOpen, showDocumentPermissions, openDocumentPermissions, diagnostics, openFeishuWindow, now,
     canSyncChats, syncChats, syncingChats, chatSyncError, conversationTarget,
     selectedChats, newChats, unread, recentChats, hasOlderChats, pendingApprovals, externalProfileReady, ownedFeishuProfile, feishuReady, modelReady, canRunAgent, canResumeTask, modelLabel, connectionPrompt, connectionLabel, runtimeLabel, agentState, collectionState, apiCatalog, rememberApiCatalog, call, saveLearning, refresh, initialize, dispose, notify, isPending };
 });

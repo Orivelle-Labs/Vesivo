@@ -386,6 +386,7 @@ async function saveTask() {
                   <button v-if="m.text && !m.bodyDeleted && !m.deleted && chat.selected" class="vc-bookmark" title="加入任务" aria-label="从此消息加入任务" :disabled="client.busy || !client.feishuReady" @click="add(m)"><Icon name="addTask"/></button>
                 </div>
                 <div class="bubble"><MessageText :text="messageBody(m)" :mentioned-me="m.mentionedMe && !m.deleted && !m.bodyDeleted" :mentions-all="m.mentionsAll && !m.deleted && !m.bodyDeleted"/></div>
+                <small v-if="m.cloudLinks?.length && !m.deleted && !m.bodyDeleted" class="vs-field-help">飞书云文档 · {{m.cloudLinks.length}} 份</small>
                 <button v-if="m.canRestore && restoreOption(m)" class="plain restore-message"
                   title="仅从飞书补读这条消息，占用一次当前会话的读取额度"
                   :disabled="client.busy || loading || !!restoreOption(m)?.wait"

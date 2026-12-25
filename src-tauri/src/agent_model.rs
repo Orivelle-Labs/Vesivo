@@ -345,7 +345,10 @@ impl ModelRequest {
             || !(1000..=60000).contains(&self.timeout_ms)
             || self.messages.is_empty()
             || self.messages.len() > 64
-            || self.tools.is_empty() && !self.is_image_observation() && !self.is_task_extraction()
+            || self.tools.is_empty()
+                && !self.is_image_observation()
+                && !self.is_cloud_observation()
+                && !self.is_task_extraction()
             || self.tools.len() > TOOL_NAMES.len()
         {
             return Err(invalid());
@@ -416,6 +419,22 @@ impl ModelRequest {
                 .content
                 .as_deref()
                 .is_some_and(|text| !text.is_empty())
+            && self
+                .messages
+                .iter()
+                .all(|m| m.tool_calls.is_empty() && m.tool_call_id.is_none())
+    }
+    pub(crate) fn is_cloud_observation(&self) -> bool {
+        self.tools.is_empty()
+            && self.images.len() <= 1
+            && self.messages.len() == 2
+            && self.messages[0].role == "system"
+            && self.messages[0].content.as_deref() == Some(vesivo_core::cloud::OBSERVE)
+            && self.messages[1].role == "user"
+            && self.messages[1]
+                .content
+                .as_deref()
+                .is_some_and(|s| !s.is_empty())
             && self
                 .messages
                 .iter()

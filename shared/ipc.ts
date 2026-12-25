@@ -20,7 +20,7 @@ export type IncomingTraffic = {
  activeToday:number; activeWeek:number;
 };
 export interface ClientSnapshot {schemaVersion:2;revision:number;phase:3;autonomousEnabled:boolean;writesEnabled:boolean;runtime:{inbox?:{nextPageToken?:string;lastReadMs:number|null;lastDiscoveryMs:number|null;error:string|null;recentIds:string[]};status:string;paused:boolean;sleeping:boolean;activeReads:number;engine:"rust";cliVersion:string;externalProfile:ExternalProfileStatus};connection:Connection;chats:Chat[];readGrants:ReadGrant[];preferences:Preferences;data:{traffic?:IncomingTraffic;messageCount:number;bodyCount:number;operationCount:number;unknownCount:number;taskCount:number;workCount?:number;memoryCount:number;proposalCount?:number;memoryVersion?:string;proposalVersion?:string};model:ModelConfig|null;agent:AgentSnapshot}
-export interface MessageView {senderName?:string;mentionedMe?:boolean;mentionsAll?:boolean;deleted?:boolean;messageId:string;chatId:string;createTimeMs:number;msgType:string;text?:string;richText?:string;canRestore?:boolean;baseline:boolean;source:string;eligibleForReply:boolean;bodyDeleted?:boolean}
+export interface MessageView {cloudLinks?:string[];senderName?:string;mentionedMe?:boolean;mentionsAll?:boolean;deleted?:boolean;messageId:string;chatId:string;createTimeMs:number;msgType:string;text?:string;richText?:string;canRestore?:boolean;baseline:boolean;source:string;eligibleForReply:boolean;bodyDeleted?:boolean}
 export type SummaryFilter = {mode:'topic';anchorId?:string} | {mode:'context';anchorId:string} | {mode:'range';fromMs:number;toMs:number};
 export interface SummaryRow {messageId:string;senderName:string;createTimeMs:number;text:string;hash:string;bytes:number}
 export interface SummaryPreview {chatId:string;grantId:string;scope:string;modelFingerprint:string;messages:SummaryRow[];total:number;maxBytes:number}
@@ -63,7 +63,7 @@ export interface MethodMap {
   'connection.start': {mode:'create'|'restore'|'reauthorize'};
   /** Local-only retirement of this stopped, incomplete preparation; never starts another attempt. */
   'connection.archivePreparation': {attemptId:string;confirm:true};
-  'connection.authorizeTools': {capabilities:('documents'|'wiki_nodes'|'reply'|'calendar_read'|'calendar_create'|'calendar_invite')[];confirm:true};
+  'connection.authorizeTools': {capabilities:('documents'|'document_media'|'legacy_docs'|'spreadsheets'|'bases'|'cloud_files'|'presentations'|'presentation_images'|'wiki_nodes'|'reply'|'calendar_read'|'calendar_create'|'calendar_invite')[];confirm:true};
   'connection.openBrowser': Record<string,never>;
   'connection.complete': Record<string,never>;
   'connection.confirmIdentity': Record<string,never>;

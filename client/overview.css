@@ -249,4 +249,7 @@
 #vesivo-ui .vo-agent .vo-preference {display:grid;grid-template-columns:1fr minmax(178px,55%);gap:12px;align-items:center;font-size:14px;padding:12px 0}
 #vesivo-ui .vo-agent :is(.vs-input,.vs-button) {font-size:13px}
 #vesivo-ui .vo-agent .vo-preference+.vo-preference {border-top:1px solid var(--vs-line)}
+#vesivo-ui .vo-agent .vo-cloud-option {display:flex;gap:8px;align-items:center;font-size:14px;border-top:1px solid var(--vs-line);padding:14px 0 0;margin-top:10px;cursor:pointer}
+#vesivo-ui .vo-agent .vo-cloud-option input {accent-color:var(--vs-accent);width:15px;height:15px;margin:0}
+#vesivo-ui .vo-agent #cloud-help {padding-left:23px}
 #vesivo-ui .vo-agent .vs-form-actions {justify-content:flex-end;margin-top:12px}

@@ -34,6 +34,7 @@ pub(super) fn strip_body(value: &mut V) -> Result<()> {
     if let Some(V::Object(auth)) = map.get_mut("authorization") {
         auth.remove("text");
     }
+    map.remove("cloudLinks");
     map.insert("bodyDeleted".to_string(), json!(true));
     Ok(())
 }

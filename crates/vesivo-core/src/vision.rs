@@ -89,6 +89,11 @@ pub(crate) fn broadcast_post(m: &V) -> bool {
 pub(crate) fn content(m: &V) -> &str {
     if m["msgType"] == "image" {
         "[图片]"
+    } else if crate::cloud::attached(m) && matches!(s(&m["msgType"]), "interactive" | "post") {
+        m["richText"]
+            .as_str()
+            .filter(|x| !x.is_empty())
+            .unwrap_or("[云文档]")
     } else if m["msgType"] == "post" && (visual(m) || broadcast_post(m)) {
         m["richText"]
             .as_str()
@@ -100,12 +105,17 @@ pub(crate) fn content(m: &V) -> &str {
 }
 
 pub(crate) fn reply_input(m: &V) -> bool {
+    crate::cloud::attached(m) || ordinary_input(m)
+}
+pub(crate) fn ordinary_input(m: &V) -> bool {
     (m["msgType"] == "text" && !s(&m["text"]).trim().is_empty())
         || (m["sender"]["type"] == "user" && (visual(m) || broadcast_post(m)))
 }
 
 pub(crate) fn content_hash(m: &V) -> String {
-    if visual(m) {
+    if crate::cloud::attached(m) {
+        digest(&json!([content(m), m["cloudLinks"], m["imageKeys"]]))
+    } else if visual(m) {
         digest(&json!([content(m), m["imageKeys"]]))
     } else {
         sha256(content(m))

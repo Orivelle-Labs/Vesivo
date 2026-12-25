@@ -305,6 +305,9 @@
 #vesivo-ui .vx .person>div,
 #vesivo-ui .vx .identity>span {min-width:0}
 #vesivo-ui .vx .idnum {white-space:nowrap}
+#vesivo-ui .vx .rights .permission-group {display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:14px}
+#vesivo-ui .vx .rights .permission-list {max-height:min(44vh,390px);overflow-y:auto;overscroll-behavior:contain;margin:6px 0;scrollbar-width:thin}
+#vesivo-ui .vx .rights .other-permissions {border-top:1px solid var(--border);padding-top:10px;margin-top:6px}
 #vesivo-ui .vx .rights label small {display:block}
 #vesivo-ui .vx .account>.vs-storage-details {margin:10px 26px}
 #vesivo-ui .vx .connect .vs-storage-details {text-align:left}

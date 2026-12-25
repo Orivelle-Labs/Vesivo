@@ -25,6 +25,22 @@ pub(crate) const READ_SCOPES: &[&str] = &[
 ];
 const TOOL_SCOPES: &[(&str, &[&str])] = &[
     ("documents", &["docx:document:readonly"]),
+    (
+        "document_media",
+        &[
+            "docs:document.media:download",
+            "docs:permission.member:auth",
+        ],
+    ),
+    ("legacy_docs", &["docs:doc:readonly"]),
+    ("spreadsheets", &["sheets:spreadsheet:readonly"]),
+    ("bases", &["bitable:app:readonly"]),
+    (
+        "cloud_files",
+        &["drive:file:download", "docs:permission.member:auth"],
+    ),
+    ("presentations", &["slides:presentation:read"]),
+    ("presentation_images", &["slides:presentation:screenshot"]),
     ("wiki_nodes", &["wiki:node:read"]),
     ("reply", &["im:message.send_as_user"]),
     (
@@ -289,6 +305,9 @@ impl Service {
             "identify" => self.identify(),
             "groupMuteStatus" if p["chatIds"] == json!([]) => Ok(success(json!({}))),
             "listChats" | "listMessages" | "groupMuteStatus" | "messageReadStatus"
+            | "cloudLegacy" | "cloudSheets" | "cloudValues" | "cloudTables" | "cloudFields"
+            | "cloudRecords" | "cloudView" | "cloudSlides" | "cloudSlidePicture" | "cloudFile"
+            | "cloudBlocks" | "cloudMedia" | "cloudWiki" | "documentMeta" | "documentBody"
             | "getMessage" | "messageImage" | "sendText" | "replyText" | "authStatus" => {
                 self.cli(name, p)
             }

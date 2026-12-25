@@ -165,3 +165,58 @@ pub(super) fn extract(content: &V) -> Option<String> {
     let text = out.trim();
     (!text.is_empty()).then(|| text.to_owned())
 }
+
+// Follow visible inline links, never the contents of callback actions,
+// hidden locales, arbitrary card metadata or documents found inside a document.
+pub(super) fn cloud_links(content: &V, out: &mut Vec<String>) {
+    fn target(v: &V, links: &mut Vec<String>) {
+        if let Some(link) = vesivo_core::cloud::parse(s(v))
+            && !links.contains(&link.url)
+        {
+            links.push(link.url);
+        }
+    }
+    fn visit(v: &V, links: &mut Vec<String>, depth: u8) {
+        if depth > 12 || v.is_null() || v["visible"] == false {
+            return;
+        }
+        if let Some(row) = v.as_array() {
+            for child in row {
+                visit(child, links, depth + 1);
+            }
+            return;
+        }
+        match s(&v["tag"]) {
+            "a" => target(&v["href"], links),
+            "button" => {
+                target(&v["url"], links);
+                target(&v["multi_url"]["url"], links);
+                for action in items(&v["behaviors"]) {
+                    if action["type"] == "open_url" {
+                        target(&action["default_url"], links);
+                    }
+                }
+            }
+            "div" | "note" | "column_set" | "column" | "action" | "collapsible_panel" | "" => {
+                for field in ["text", "fields", "columns", "elements", "actions"] {
+                    visit(&v[field], links, depth + 1);
+                }
+            }
+            _ => {}
+        }
+    }
+    let card = localized(content.get("post").unwrap_or(content));
+    for body in [
+        &card["content"],
+        &card["elements"],
+        &card["body"]["elements"],
+        localized(&card["i18n_elements"]),
+    ] {
+        if body.is_array() {
+            visit(body, out, 0);
+            break;
+        }
+    }
+    target(&card["card_link"]["url"], out);
+    target(&card["card_link"]["default_url"], out);
+}

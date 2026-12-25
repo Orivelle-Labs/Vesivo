@@ -132,7 +132,7 @@ impl Service {
                 }
             }
             "agent.replies" => {
-                fields(p, &["scope", "delivery"], &[])?;
+                fields(p, &["scope", "delivery"], &["cloudDocuments"])?;
                 self.agent_owner()?;
                 valid(
                     one_of(&p["scope"], &["both", "direct", "mentioned"])
@@ -140,9 +140,20 @@ impl Service {
                     "回复设置无效。",
                 )?;
                 let old = self.reply_settings(&account)?;
-                if p["scope"] != old["scope"] || p["delivery"] != old["delivery"] {
+                let changed = p["scope"] != old["scope"] || p["delivery"] != old["delivery"];
+                if let Some(value) = p.get("cloudDocuments") {
+                    valid(value.is_boolean(), "云文档设置无效。")?;
                     allow(
-                        p["delivery"] != "auto"
+                        !yes(value)
+                            || model_ready(&self.model)
+                                && !s(&self.model["fingerprint"]).is_empty(),
+                        "请先核对接收文档的模型。",
+                    )?;
+                }
+                if changed || p.get("cloudDocuments").is_some() {
+                    allow(
+                        !changed
+                            || p["delivery"] != "auto"
                             || contains(
                                 &self.connection["scopeGranted"],
                                 "im:message.send_as_user",
@@ -150,6 +161,12 @@ impl Service {
                         "请在飞书账号中添加回复权限。",
                     )?;
                     self.agent_tx(|| {
+                        if let Some(value) = p.get("cloudDocuments") {
+                            self.set_cloud_reading(&account, yes(value))?;
+                        }
+                        if !changed {
+                            return Ok(());
+                        }
                         let broadcast_auto = p["delivery"] == "auto"
                             && p["scope"] != "direct"
                             && !broadcast_needs_decision(&old);

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import CloudSources from './CloudSources.vue';
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import type { ReplyEdit } from '../conversations';
 import type { AgentApproval } from '../../shared/agent';
@@ -71,6 +72,7 @@ async function decide(decision: 'approve' | 'reject', direct = false) {
       <h3>准备以你的身份发送</h3>
       <button type="button" class="textbtn" :disabled="!canDecide || client.busy" @click="buffer=body;editing=true"><Icon name="edit"/>编辑草稿</button>
     </div>
+    <CloudSources :documents="task?.cloudDocuments"/>
     <div class="agent-draft"><b>发到 {{recipientName}}</b><p>{{finalText}}</p></div>
     <Modal :open="editing" title="编辑草稿" :description="'收件会话为「'+recipientName+'」。保存后还需确认才能发送。'" @update:open="editing=$event">
       <form class="vt-form" @submit.prevent="saveDraft">
@@ -126,6 +128,7 @@ async function decide(decision: 'approve' | 'reject', direct = false) {
     </div>
   </article>
   <Modal :open="open" :title="isReply ? '确认发送' : '审阅本次操作'" wide @update:open="open = $event">
+    <CloudSources v-if="isReply" :documents="task?.cloudDocuments"/>
     <dl class="vs-review-fields">
       <template v-for="field in fields" :key="field.label">
         <template v-if="field.label === '最终发送正文' && approval.incoming">

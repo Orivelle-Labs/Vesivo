@@ -397,6 +397,19 @@ test('a viewer stays on one source throughout drafting while edits stay version-
   assert.notEqual(reviewIdentity(items[0]),reviewIdentity(next));
 });
 
+test('document progress, deduplication and draft remain on the same conversation', () => {
+  const t=job('materials','running',{incoming:'请比较这两份方案',cloudDocuments:[]});
+  const current = () => conversationQueue([t],[]).conversations[0].summary;
+  assert.equal(current(),'正在读取云文档');
+  t.cloudDocuments=[{status:'read'},{sameAs:1},{status:'permission'}];
+  assert.equal(current(),'已核对 2 份云文档，正在分析。');
+  t.status='queued';
+  t.reason='正在读取云文档，稍后自动继续。';
+  assert.equal(current(),t.reason);
+  t.status='waiting_owner';
+  assert.equal(conversationQueue([t],[approval('materials')]).conversations[0].summary,t.incoming);
+});
+
 test('image read progress stays visible in pending until the one draft arrives', () => {
   const reason = '已读取 3/6 张图片，稍后自动继续。';
   const t = job('photos', 'queued', {reason, incoming:'[图片]', imageSources:Array(6).fill('om_one')});

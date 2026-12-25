@@ -972,6 +972,32 @@ fn identity_refresh_scope_rules_and_switch_revoke_prior_permissions() {
     assert!(scopes.contains(&"calendar:calendar.event:create".to_string()));
     assert!(scopes.contains(&"calendar:calendar.event:update".to_string()));
     assert!(tool_scopes(&json!([]), &json!(["reply", "reply"])).is_err());
+    let cloud = tool_scopes(
+        &json!([]),
+        &json!([
+            "documents",
+            "wiki_nodes",
+            "document_media",
+            "legacy_docs",
+            "spreadsheets",
+            "bases",
+            "cloud_files",
+            "presentations",
+            "presentation_images"
+        ]),
+    )
+    .unwrap();
+    assert_eq!(
+        cloud
+            .iter()
+            .filter(|v| v.as_str() == "docs:permission.member:auth")
+            .count(),
+        1
+    );
+    assert!(cloud.iter().all(|v| !v.starts_with("calendar:")
+        && v != "im:message.send_as_user"
+        && v != "drive:drive"));
+    assert!(cloud.iter().any(|v| v == "drive:file:download"));
     h.respond(
         "userInfo",
         Ok(success(json!({"userOpenId":OWNER,"tenantId":"other"}))),

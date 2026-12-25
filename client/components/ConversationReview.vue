@@ -4,6 +4,7 @@ import { useClientStore } from '../stores/client';
 import { plainMessageText } from '../message-text';
 import { sameLogin } from '../revision';
 import { canRequestDraft, replyDirections, sameReplyDraft, turnSize, type ConversationItem } from '../conversations';
+import CloudSources from './CloudSources.vue';
 import ApprovalCard from './ApprovalCard.vue';
 import Icon from './Icon.vue';
 
@@ -104,6 +105,7 @@ async function act(action:'answer'|'dismiss'|'redraft'|'replied'|'takeover'|'tra
 }
 </script>
 <template>
+  <CloudSources :documents="task?.cloudDocuments"/>
   <p v-if="!running" class="idle-note">{{client.snapshot?.runtime.paused?'全部活动已暂停':!client.snapshot?.agent.enabled?'处理已暂停':'请核对模型与授权'}}</p>
   <form v-if="tracking" class="draft" aria-label="转为任务" @submit.prevent="act('track')">
     <div class="editor-title"><strong><Icon name="addTask"/>转为任务</strong></div>

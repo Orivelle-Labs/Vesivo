@@ -515,7 +515,12 @@ fn validate_agent(method: &str, p: &Value) -> NativeResult<()> {
             ensure(p["chatId"].as_str().is_some_and(chat_id))?;
         }
         "agent.replies" => {
-            fields(p, &["scope", "delivery"])?;
+            if let Some(value) = p.get("cloudDocuments") {
+                fields(p, &["scope", "delivery", "cloudDocuments"])?;
+                ensure(value.is_boolean())?;
+            } else {
+                fields(p, &["scope", "delivery"])?;
+            }
             ensure(
                 matches!(p["scope"].as_str(), Some("both" | "direct" | "mentioned"))
                     && matches!(p["delivery"].as_str(), Some("review" | "auto")),
@@ -851,9 +856,16 @@ pub fn validate_request(r: &ProductRequest) -> NativeResult<()> {
             fields(&r.params, &["capabilities", "confirm"])?;
             ensure(
                 r.params["confirm"] == true
-                    && ids(&r.params["capabilities"], 6, |s| {
+                    && ids(&r.params["capabilities"], 13, |s| {
                         [
                             "documents",
+                            "document_media",
+                            "legacy_docs",
+                            "spreadsheets",
+                            "bases",
+                            "cloud_files",
+                            "presentations",
+                            "presentation_images",
                             "wiki_nodes",
                             "reply",
                             "calendar_read",
@@ -1694,6 +1706,50 @@ mod tests {
             changed[key] = value;
             assert!(!valid("approvals.decide", changed));
         }
+    }
+    #[test]
+    fn cloud_setting_and_optional_permissions_are_strictly_typed() {
+        let valid = |m: &str, p: Value| validate_request(&request(m, p)).is_ok();
+        for value in [
+            json!(true),
+            json!(false),
+            json!(null),
+            json!(["token"]),
+            json!("on"),
+            json!(1),
+        ] {
+            assert_eq!(
+                valid(
+                    "agent.replies",
+                    json!({"scope":"direct","delivery":"review","cloudDocuments":value})
+                ),
+                value.is_boolean()
+            );
+        }
+        let mut capabilities = json!([
+            "documents",
+            "document_media",
+            "legacy_docs",
+            "spreadsheets",
+            "bases",
+            "wiki_nodes",
+            "cloud_files",
+            "presentations",
+            "presentation_images",
+            "reply",
+            "calendar_read",
+            "calendar_create",
+            "calendar_invite"
+        ]);
+        assert!(valid(
+            "connection.authorizeTools",
+            json!({"capabilities":capabilities,"confirm":true})
+        ));
+        capabilities[0] = json!("drive:drive");
+        assert!(!valid(
+            "connection.authorizeTools",
+            json!({"capabilities":capabilities,"confirm":true})
+        ));
     }
     #[test]
     fn reply_settings_do_not_grant_more_actions_or_start_processing() {
