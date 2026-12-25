@@ -68,7 +68,7 @@ for(const path of [...b.modules,'config/phase3-assets.json']) {
 }
 for(const g of groups)for(const path of g.implementation)assert(read(path).length>0);
 const code=readdirSync(join(ROOT,core),{recursive:true}).filter(p=>/\.(rs|sql)$/.test(p)&&!p.includes('tests')&&!p.includes('regression')).map(p=>read(core+p)).join('\n');
-const currentTables=[...b.tables,'inbox_unread','inbox_traffic'].sort();
+const currentTables=[...b.tables,'inbox_unread','inbox_traffic','message_quotes'].sort();
 assert.deepEqual(tableNames(code),currentTables);
 for(const m of Object.keys(rustFields))assert(code.includes('"'+m+'"'),m);
 for(const m of minus(a.methods,b.methods))assert(!code.includes('"'+m+'"'),m);
