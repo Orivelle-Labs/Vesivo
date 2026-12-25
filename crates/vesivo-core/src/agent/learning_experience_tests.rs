@@ -440,3 +440,177 @@ fn historical_keyword_search_and_multihop_case_selection_never_infer_or_select_o
     assert_eq!((h.count(), h.writes()), (0, 0));
     assert_eq!(v.learning_view().unwrap()["ready"], 0);
 }
+
+#[test]
+fn conversation_summary_keeps_the_period_when_search_opens_a_thread() {
+    let (_dir, h, mut v) = setup();
+    group_turn(&mut v, &h, true);
+    let start = h.now() - 1000;
+    let end = start + 100;
+    let preview = |v: &mut Service, filter: V| {
+        call(v, "data.messages", json!({"chatId":GROUP,"summary":filter}))
+    };
+    let search = json!({"mode":"search","query":"草稿","fromMs":start,"toMs":end});
+    let found = preview(&mut v, search.clone());
+    assert_eq!(found["total"], 1);
+    assert_eq!(found["messages"][0]["messageId"], "om_owner");
+    let open = json!({"mode":"topic","anchorId":"om_owner","fromMs":start,"toMs":end});
+    let thread = preview(&mut v, open.clone());
+    assert_eq!(thread["total"], 2);
+    assert_eq!(thread["messages"][0]["messageId"], "om_job");
+    assert_eq!(thread["messages"][1]["messageId"], "om_owner");
+    assert!(!thread.to_string().contains("审核通过"));
+    assert_eq!(
+        preview(&mut v, json!({"mode":"search","query":"草稿"}))["total"],
+        2
+    );
+    for invalid in [
+        json!({"mode":"search","query":"草稿","fromMs":start}),
+        json!({"mode":"topic","fromMs":start,"toMs":end}),
+        merged(search.clone(), &json!({"toMs":start-1})),
+        merged(search, &json!({"extra":"ignore"})),
+        merged(open.clone(), &json!({"anchorId":"om_done"})),
+        merged(open, &json!({"toMs":null})),
+    ] {
+        assert_eq!(
+            request(
+                &mut v,
+                "data.messages",
+                json!({"chatId":GROUP,"summary":invalid})
+            )["ok"],
+            false
+        );
+    }
+    assert_eq!((h.count(), h.writes()), (0, 0));
+}
+
+#[test]
+fn conversation_summary_uses_five_neighbours_only_when_the_anchor_has_no_thread() {
+    let (_dir, h, mut v) = setup();
+    h.advance(31000);
+    for i in 0..15 {
+        let m = incoming(GROUP, &format!("om_{i}"), "没有引用的消息");
+        h.incoming
+            .lock()
+            .unwrap()
+            .push(merged(m, &json!({"createTimeMs":h.now()-2000+i*100})));
+    }
+    let grant = v.grants().unwrap()[0]["grantId"].clone();
+    v.read_window(s(&grant), GROUP).unwrap();
+    let preview = |v: &mut Service, filter: V| {
+        call(v, "data.messages", json!({"chatId":GROUP,"summary":filter}))
+    };
+    let anchored = preview(&mut v, json!({"mode":"topic","anchorId":"om_7"}));
+    let previous = preview(&mut v, json!({"mode":"context","anchorId":"om_7"}));
+    assert_eq!(anchored, previous);
+    assert_eq!(anchored["total"], 11);
+    assert_eq!(anchored["messages"][0]["messageId"], "om_2");
+    assert_eq!(anchored["messages"][10]["messageId"], "om_12");
+    assert_eq!(preview(&mut v, json!({"mode":"topic"}))["total"], 15);
+    assert_eq!((h.count(), h.writes()), (0, 0));
+}
+
+#[test]
+fn conversation_summary_auto_classifies_one_pending_note_and_allows_owner_correction_without_inference()
+ {
+    let case =
+        json!({"problem":"退回","cause":"发票被占用","action":"释放草稿占用","result":"已通过"});
+    let rule = json!({"rule":"提交前核对占用","conditions":"报销申请","exceptions":"未说明","evidence":"会话约定"});
+    for (kind, answer_body) in [("experience", case), ("knowledge", rule)] {
+        let (_dir, h, mut v) = setup();
+        h.feed(
+            &mut v,
+            incoming(
+                GROUP,
+                "om_source",
+                "报销退回，释放草稿占用后通过。今后提交前请核对占用。",
+            ),
+        );
+        let page = call(
+            &mut v,
+            "data.messages",
+            json!({"chatId":GROUP,"summary":{"mode":"topic"}}),
+        );
+        let mut selection = chosen(&page, &[0]);
+        selection["selection"]["category"] = json!("auto");
+        h.push(answer(&answer_body.to_string()));
+        call(&mut v, "agent.learnNow", selection);
+        v.agent_tick().unwrap();
+        let payload = parse(s(&h.requests.lock().unwrap()[0]["messages"][1]["content"])).unwrap();
+        assert_eq!(payload["category"], "auto");
+        assert_eq!(items(&payload["messages"]).len(), 1);
+        let account = v.active_key().unwrap();
+        assert!(v.memories(&account).unwrap().is_empty());
+        let notes = v.proposals(&account, None).unwrap();
+        assert_eq!(notes.len(), 1);
+        assert_eq!(notes[0]["category"], kind);
+        assert_eq!(notes[0]["pending"], true);
+        assert_eq!(notes[0]["source"]["messageIds"], json!(["om_source"]));
+        let other = if kind == "knowledge" {
+            "experience"
+        } else {
+            "knowledge"
+        };
+        call(
+            &mut v,
+            "memory.manage",
+            json!({"action":"confirm","memoryId":notes[0]["memoryId"],
+            "text":"报销前检查草稿占用。","category":other,"scope":"chat","allowedChatIds":[GROUP]}),
+        );
+        let saved = v.memories(&account).unwrap();
+        assert_eq!(saved.len(), 1);
+        assert_eq!(saved[0]["category"], other);
+        assert_eq!(saved[0]["kind"], learning::memory_kind(other));
+        assert_eq!(saved[0]["allowedChatIds"], json!([GROUP]));
+        assert!(v.proposals(&account, None).unwrap().is_empty());
+        assert_eq!((h.count(), h.writes()), (1, 0));
+    }
+}
+
+#[test]
+fn conversation_summary_rejects_mixed_shapes_and_respects_explicit_legacy_requests() {
+    for (kind, reply) in [
+        (
+            "auto",
+            json!({"problem":"一次处理","rule":"变成规则","action":"处理","result":"结果"}),
+        ),
+        (
+            "auto",
+            json!({"rule":"规则","conditions":"条件","exceptions":"例外","evidence":"依据","category":"global"}),
+        ),
+        (
+            "experience",
+            json!({"rule":"规则","conditions":"条件","exceptions":"例外","evidence":"依据"}),
+        ),
+        (
+            "knowledge",
+            json!({"problem":"问题","cause":"原因","action":"行动","result":"结果"}),
+        ),
+    ] {
+        let (_dir, h, mut v) = setup();
+        h.feed(&mut v, incoming(GROUP, "om_source", "原文"));
+        let page = call(
+            &mut v,
+            "data.messages",
+            json!({"chatId":GROUP,"summary":{"mode":"topic"}}),
+        );
+        let mut selection = chosen(&page, &[0]);
+        selection["selection"]["category"] = json!(kind);
+        h.push(answer(&reply.to_string()));
+        call(&mut v, "agent.learnNow", selection);
+        v.agent_tick().unwrap();
+        let state = v.agent_snapshot().unwrap();
+        let result = &state["learning"]["conversation"];
+        assert_eq!(result["status"], "waiting_owner", "{reply}");
+        assert_eq!(
+            result["reason"],
+            "模型未返回可核对的会话总结，请调整选择后重试。"
+        );
+        assert!(result["memoryId"].is_null());
+        assert_eq!(state["learning"]["running"], false);
+        let account = v.active_key().unwrap();
+        assert!(v.memories(&account).unwrap().is_empty());
+        assert!(v.proposals(&account, None).unwrap().is_empty());
+        assert_eq!((h.count(), h.writes()), (1, 0));
+    }
+}

@@ -205,7 +205,27 @@ impl Host for Mock {
                 serde_json::from_str(request.messages[1].content.as_deref().unwrap()).unwrap();
             let selected = data.get("messages").is_some();
             if selected {
-                assert_eq!(data["category"], "knowledge");
+                let expected = self
+                    .worker
+                    .manual_summary
+                    .lock()
+                    .unwrap()
+                    .as_ref()
+                    .unwrap()
+                    .selection
+                    .as_ref()
+                    .unwrap()["category"]
+                    .clone();
+                assert_eq!(data["category"], expected);
+                let mut changed = data.clone();
+                changed["category"] = json!(if expected == "auto" {
+                    "knowledge"
+                } else {
+                    "auto"
+                });
+                tampered = request.clone();
+                tampered.messages[1].content = Some(changed.to_string());
+                assert!(!self.worker.claim_summary_if_manual(&tampered));
                 assert_eq!(data["messages"][0]["text"], "仅用于合成学习测试");
                 assert!(!data.to_string().contains(OWNER));
                 for key in ["messages", "category", "existing"] {
@@ -581,11 +601,12 @@ fn vision_real_core_snapshot_authorizes_only_the_bound_image_and_returns_a_revie
 }
 #[test]
 fn conversation_summary_binds_one_use_to_exact_selection_even_with_learning_off() {
-    for (active, read_only_again, bearer) in [
-        (false, false, false),
-        (true, false, false),
-        (true, true, false),
-        (false, false, true),
+    for (active, read_only_again, bearer, category) in [
+        (false, false, false, "knowledge"),
+        (true, false, false, "knowledge"),
+        (true, true, false, "knowledge"),
+        (false, false, true, "knowledge"),
+        (false, false, false, "auto"),
     ] {
         let mut h = Harness::with_bearer(bearer);
         h.prepare(active);
@@ -619,7 +640,7 @@ fn conversation_summary_binds_one_use_to_exact_selection_even_with_learning_off(
         let m = &page["messages"][0];
         assert_eq!(page["total"], 1);
         assert_eq!(m["messageId"], selected);
-        let params = json!({"modelFingerprint":page["modelFingerprint"],"selection":{"id":"local-selection","chatId":CHAT,"scope":page["scope"],"grantId":page["grantId"],"category":"knowledge","samples":[{"id":m["messageId"],"hash":m["hash"]}]}});
+        let params = json!({"modelFingerprint":page["modelFingerprint"],"selection":{"id":"local-selection","chatId":CHAT,"scope":page["scope"],"grantId":page["grantId"],"category":category,"samples":[{"id":m["messageId"],"hash":m["hash"]}]}});
         let mut bad = params.clone();
         bad["selection"]["extra"] = json!("unreviewed");
         assert!(
@@ -642,6 +663,8 @@ fn conversation_summary_binds_one_use_to_exact_selection_even_with_learning_off(
             json!({"section":"proposal","memoryId":cfg["conversation"]["memoryId"]}),
         );
         assert_eq!(note["source"]["messageIds"], json!([selected]));
+        assert_eq!(note["category"], "knowledge");
+        assert_eq!(note["pending"], true);
         assert_eq!(note["allowedChatIds"], json!([CHAT]));
     }
 }
