@@ -196,7 +196,7 @@ async function complete() {
   </div>
   <Modal v-if="review" :key="reviewKey" :open="true" :title="(reply(review)?'审阅回复':reviewLabel(review))+' · '+chatName(review.chatId)"
     wide @update:open="reviewKey=''">
-    <div class="vc vo-review">
+    <div class="vc vo-review" @click.capture="guardTurnClick($event,review.key)">
       <p class="vs-preserve-text"><template v-if="sender(review)">{{sender(review)}}：</template><MessageText :text="incoming(review)" preview/></p>
       <ConversationReview :key="client.reviewKey(review.key)" :item="review" :recipient="sender(review) || chatName(review.chatId)"/>
       <p v-if="client.error" class="vs-inline-notice" role="alert">{{client.error}}</p>

@@ -36,7 +36,7 @@ fn problem(r: &V) -> (&'static str, String) {
                 "本次授权未取得绑定本机的登录凭据（DPoP）。已保留应用配置，请联系飞书支持核对凭据签发情况。"
             }
             "dpop_readback" => {
-                "飞书已完成授权，但本机仍未读到绑定 DPoP 密钥的登录。请确认使用的是同一账号。"
+                "飞书已完成授权，但本机登录与本次凭据或保护要求不一致。请确认使用的是同一账号。"
             }
             "dpop_required" => {
                 "飞书未能确认本次登录的 DPoP 保护。已停止连接，请核对账号后重新授权。"
@@ -44,7 +44,7 @@ fn problem(r: &V) -> (&'static str, String) {
             "dpop_config" => {
                 "无法安全读取 Vesivo 的独立飞书配置。请检查本机存储权限后再核对 DPoP 保护。"
             }
-            "dpop_mode" => "独立飞书配置未启用强制 DPoP 保护。请在本机核对连接配置。",
+            "dpop_mode" => "独立飞书配置与本次登录保护策略不一致。请在本机核对连接配置。",
             "dpop_provider" => {
                 "当前 DPoP 密钥的存储方式或保护级别与 Vesivo 要求不符，请核对当前独立连接。"
             }
@@ -149,7 +149,8 @@ impl Service {
             if matches!(
                 s(&c["oauthState"]),
                 "complete" | "partial" | "network_error"
-            ) && dpop_issue(&c["refresh"]) == Some("dpop_unbound")
+            ) && bearer(&c["refresh"])
+                && !verified_feishu_protection(c)
             {
                 c["oauthState"] = json!("needs_authorization");
                 c["dpopFailure"] = json!("saved");
@@ -211,6 +212,12 @@ impl Service {
             }
         }
         c["refresh"] = r;
+        if self.connection.get("dpopMode").is_some() || pinned(&self.connection) {
+            c["dpopMode"] = json!(dpop_mode(&self.connection));
+        }
+        if pinned(&self.connection) {
+            c["dpopPinned"] = json!(true);
+        }
         if let Some(id) = self.current_diagnostic_id() {
             c["diagnosticId"] = json!(id);
         }
@@ -319,7 +326,7 @@ impl Service {
             || !c["pendingBinding"].is_null()
             || yes(&c["pendingIndependentConfirmation"])
             || c.get("savedConfigurationAuthorization").is_some()
-            || !secure_dpop(&c["refresh"])
+            || !verified_feishu_protection(c)
         {
             return Ok(());
         }
@@ -336,7 +343,7 @@ impl Service {
         self.schedule_connection(self.now(), Action::Restore);
         Ok(())
     }
-    fn start_connection(&mut self, mode: &str) -> Result<()> {
+    fn start_connection(&mut self, mode: &str, strict: bool) -> Result<()> {
         if !matches!(mode, "create" | "restore" | "reauthorize" | "replaceApp") {
             return fail("validation", "请选择新连接或恢复。");
         }
@@ -348,7 +355,7 @@ impl Service {
             return fail("conflict", "当前连接仍在进行。");
         }
         if mode == "replaceApp" {
-            return self.start_replacement();
+            return self.start_replacement(strict);
         }
         if self.replacing_app()
             && (self.connection_busy()
@@ -395,6 +402,9 @@ impl Service {
             }
             self.connection["authorizationApp"] = json!(app);
         }
+        if mode != "restore" {
+            select_login_policy(&mut self.connection, strict);
+        }
         self.start_session()?;
         self.auth_begin(if mode == "restore" {
             Operation::Restore
@@ -421,12 +431,7 @@ impl Service {
             self.changed()?;
             self.schedule_connection(self.now(), Action::Provision { recovering });
         } else {
-            self.schedule_connection(
-                self.now(),
-                Action::Begin {
-                    scopes: READ_SCOPES.iter().map(|x| x.to_string()).collect(),
-                },
-            );
+            self.schedule_connection(self.now(), Action::Begin { extension: None });
         }
         Ok(())
     }
@@ -479,7 +484,12 @@ impl Service {
                 self.changed()?;
             }
             "connection.start" => {
-                if let Err(e) = self.start_connection(s(&p["mode"])) {
+                if p.get("requireDpop")
+                    .is_some_and(|v| v != true || p["mode"] == "restore")
+                {
+                    return Err(safe_error("validation"));
+                }
+                if let Err(e) = self.start_connection(s(&p["mode"]), p["requireDpop"] == true) {
                     if !self.connection_busy() {
                         self.auth_end(Code::error(&e.kind), None);
                     }
@@ -508,9 +518,18 @@ impl Service {
                 if self.feishu.job.is_some() {
                     return fail("conflict", "当前连接确认仍在进行。");
                 }
+                // The owner approved more scopes for the current application.
+                // Keep the bound ID through the scheduled login and exchange.
+                self.connection["authorizationApp"] = self.binding()?["appId"].clone();
+                select_login_policy(&mut self.connection, false);
                 self.start_session()?;
                 self.auth_begin(Operation::Extend);
-                self.schedule_connection(self.now(), Action::Begin { scopes: scopes? });
+                self.schedule_connection(
+                    self.now(),
+                    Action::Begin {
+                        extension: Some(scopes?),
+                    },
+                );
             }
             "connection.complete" => {
                 if self.feishu.job.is_some() {
@@ -544,7 +563,7 @@ impl Service {
                 if b.is_null()
                     || self.connection["identityState"] != "awaiting_confirmation"
                     || !self.independent_ready()
-                    || !secure_dpop(&self.connection["refresh"])
+                    || !verified_feishu_protection(&self.connection)
                     || b["configInstance"] != self.config_instance
                 {
                     return fail("auth", "没有待确认的本人身份。");
@@ -606,7 +625,7 @@ impl Service {
             Action::Restore => self.restore_identity(true),
             Action::Provision { recovering } => self.provision(recovering),
             Action::Poll(p) => self.poll_registration(p),
-            Action::Begin { scopes } => self.begin_authorization(scopes),
+            Action::Begin { extension } => self.begin_authorization(extension),
             Action::Complete => self.complete_authorization(),
             Action::Waiting { saved, poll } => self.await_authorization(saved, poll),
         };
@@ -690,18 +709,22 @@ impl Service {
     }
     fn restore_identity(&mut self, startup: bool) -> Result<()> {
         self.auth_step(Stage::Config);
-        if self.require_dpop(startup)? {
+        // Manual repair can strengthen a bound login. Only a new grant
+        // may change a strict configuration to preferred.
+        let check_only = startup || dpop_mode(&self.connection) == "preferred";
+        if self.ensure_dpop_mode(check_only)? {
             self.bind_identity(startup, None)?;
         }
         Ok(())
     }
-    pub(super) fn begin_authorization(&mut self, scopes: Vec<String>) -> Result<()> {
+    pub(super) fn begin_authorization(&mut self, extension: Option<Vec<String>>) -> Result<()> {
         self.auth_step(Stage::Config);
         let saved = self.saved_auth();
         if saved {
             self.inspect_preparation(false, None)?
         }
-        if !self.require_dpop(false)? {
+        // Extending permissions cannot change the existing protection policy.
+        if !self.ensure_dpop_mode(extension.is_some())? {
             return Ok(());
         }
         if saved {
@@ -709,11 +732,13 @@ impl Service {
         }
         self.connection["configState"] = json!("ready");
         let app = json!(self.configured_app()?);
-        if self.replacing_app() && !self.candidate_matches(&app) {
+        if !self.matches_authorization_app(&app) {
             return self.login_failure(&json!({"kind":"auth","subtype":"dpop_config"}));
         }
         self.connection["authorizationApp"] = app;
         self.auth_app(s(&self.connection["authorizationApp"]));
+        let scopes =
+            extension.unwrap_or_else(|| READ_SCOPES.iter().map(|x| x.to_string()).collect());
         let login = self.cli("beginLogin", &json!({"scopes":scopes}))?;
         self.running_connection()?;
         if login["ok"] != true {
@@ -739,7 +764,7 @@ impl Service {
         if saved {
             self.inspect_preparation(false, None)?
         }
-        if !self.require_dpop(false)? {
+        if !self.ensure_dpop_mode(true)? {
             return Ok(());
         }
         if saved {
@@ -795,8 +820,11 @@ impl Service {
         c["displayName"] = r["displayName"].clone();
         c["scopeGranted"] = r["granted"].clone();
         c["scopeMissing"] = r["missing"].clone();
-        c["refresh"] =
-            json!({"issued":r["refreshIssued"],"expiresAt":r["expiresAt"],"status":"reported"});
+        // The device code is single-use. Keep a private, short-lived
+        // correlation value so a manual restore can resume only the matching
+        // receipt if the network fails during the userInfo check.
+        c["refresh"] = json!({"issued":r["refreshIssued"],"expiresAt":r["expiresAt"],
+            "status":"reported","loginTag":digest(&json!([c["authorizationApp"],r["userOpenId"]]))});
         self.changed()?;
         self.bind_identity(false, r["userOpenId"].as_str())
     }
@@ -824,9 +852,15 @@ impl Service {
         if self.saved_auth() {
             self.inspect_preparation(false, Some(s(&data["appId"])))?;
         }
-        if let Some(issue) = dpop_issue(data) {
-            self.connection["identityState"] = json!("unverified");
-            return self.login_failure(&json!({"kind":"auth","subtype":issue}));
+        // Pin a newly bound login before making it available. Future explicit
+        // grants (including scope extensions) must not replace its key with
+        // an unbound token. Startup never mutates the CLI configuration.
+        if !bearer(data) && dpop_mode(&self.connection) == "preferred" {
+            self.connection["dpopMode"] = json!("required");
+            self.connection["refresh"] = refresh_metadata(data);
+            if !self.ensure_dpop_mode(false)? {
+                return Ok(());
+            }
         }
         let replacing = self.replacing_app();
         if replacing && !self.candidate_matches(&data["appId"]) {

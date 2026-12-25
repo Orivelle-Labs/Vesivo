@@ -386,6 +386,7 @@ impl Service {
                 fields(p, &["taskId"], &[])?;
                 valid(stable_id(&p["taskId"]), "任务标识无效。")?;
                 let mut task = self.current_task(s(&p["taskId"]))?;
+                rewrite::present_rewrite(&mut task);
                 if is_work(&task) && !yes(&task["bodyDeleted"]) {
                     self.present_task_sources(&mut task)?;
                 }
@@ -592,6 +593,7 @@ impl Service {
                 params![account, limit, offset],
             )?;
             for t in &mut tasks {
+                rewrite::present_rewrite(t);
                 self.count_missing(t, "task")?;
             }
             self.present_incoming(tasks.iter_mut())?;
@@ -697,6 +699,10 @@ impl Service {
                 if state == "completed" {
                     t["result"] = json!({"summary":reason,"evidence":{"confirmedBy":"owner_gui","confirmedAtMs":self.now()}})
                 }
+                if state != "paused" && t["rewrite"].is_object() {
+                    remove(&mut t, &["rewrite"]);
+                    self.save_context(id, &json!([]))?;
+                }
                 self.invalidate(s(&t["accountKey"]), s(&t["chatId"]), Some(id))?;
             }
             t["updatedAtMs"] = json!(self.now());
@@ -792,7 +798,10 @@ impl Service {
         }
         extend(&mut t, json!({"updatedAtMs":self.now(),"pendingCalls":[]}));
         inc(&mut t, "informationVersion", 1);
-        remove(&mut t, &["question", "suggestions", "autoRuleId"]);
+        remove(
+            &mut t,
+            &["question", "suggestions", "autoRuleId", "rewrite"],
+        );
         self.invalidate(s(&t["accountKey"]), s(&t["chatId"]), Some(id))?;
         self.save_context(id, &json!([]))?;
         self.save_task(&t)

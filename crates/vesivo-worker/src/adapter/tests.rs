@@ -745,6 +745,60 @@ fn status_extracts_missing_dpop_from_unavailable_identity_without_forwarding_dia
     );
 }
 #[test]
+fn preferred_accepts_only_the_local_profiles_explicit_status_without_contradictory_keys() {
+    assert_eq!(
+        cli("preferDpop", &json!({})).args,
+        ["config", "set", "dpop", "preferred"]
+    );
+    assert_eq!(
+        cli("requireDpop", &json!({})).args,
+        ["config", "set", "dpop", "required"]
+    );
+    let p = json!({"preferred":true});
+    let raw = json!({"appId":"cli_app","brand":"feishu","credentialSource":"local",
+        "tokenType":"Bearer","dpopMode":"preferred","identities":{"user":{
+            "available":true,"openId":"ou_self","status":"ready","scope":"im:chat:read im:message",
+            "expiresAt":"2026-12-27T13:17:00+08:00","accessToken":"SECRET","refreshToken":"SECRET"}}});
+    let result = parse("authStatus", &p, raw.clone(), "", 0);
+    assert_eq!(result["data"]["tokenType"], "Bearer");
+    assert!(result["data"].get("dpopKeyStatus").is_none());
+    assert!(!result.to_string().contains("SECRET"));
+    assert_eq!(
+        parse("authStatus", &json!({}), raw.clone(), "", 0)["subtype"],
+        "dpop_mode"
+    );
+    for (key, v) in [
+        ("dpopMode", json!("required")),
+        ("dpopMode", json!("disabled")),
+        ("dpopMode", V::Null),
+        ("credentialSource", json!("injected")),
+        ("dpopKeyStatus", json!("missing")),
+        ("dpopKeyProvider", json!("software-file")),
+        ("dpopKeySecurityLevel", json!("L3")),
+    ] {
+        let mut bad = raw.clone();
+        bad[key] = v;
+        assert_eq!(parse("authStatus", &p, bad, "", 0)["ok"], false, "{key}");
+    }
+    for (key, v) in [
+        ("status", json!("needs_refresh")),
+        ("expiresAt", V::Null),
+        ("expiresAt", json!("invalid")),
+        ("refreshExpiresAt", json!("invalid")),
+    ] {
+        let mut bad = raw.clone();
+        bad["identities"]["user"][key] = v;
+        assert_eq!(parse("authStatus", &p, bad, "", 0)["ok"], false, "{key}");
+    }
+    let mut bound = raw;
+    bound["tokenType"] = json!("DPoP");
+    bound["dpopKeyStatus"] = json!("available");
+    assert_eq!(
+        parse("authStatus", &p, bound, "", 0)["data"]["tokenType"],
+        "DPoP"
+    );
+}
+#[test]
 fn status_and_identity_discard_tokens_and_unrequested_profile_data() {
     let raw = json!({"appId":"cli_app","brand":"feishu","identities":{"user":{"available":true,"status":"ready","openId":"ou_self","scope":"im:chat:read im:message","refreshExpiresAt":"2026-12-01T00:00:00Z","accessToken":"SECRET"}},"tokenType":"DPoP","dpopKeyStatus":"available","dpopKeyProvider":"software-file","dpopKeySecurityLevel":"L3"});
     let status = parse("authStatus", &json!({}), raw, "", 0);

@@ -101,6 +101,68 @@ fn cloud_changes_or_revocation_cannot_dispatch_an_old_draft() {
     }
 }
 #[test]
+fn rewriting_keeps_the_original_cloud_version_or_requires_a_fresh_draft() {
+    for change in ["body", "wiki", "access", "revoke", "same", "model_failed"] {
+        let (_dir, h, mut v) = setup();
+        setting(&mut v, true);
+        h.push(answer("保留二十七日。"));
+        h.feed(&mut v, link(PERSON, "om_cloud", &[WIKI]));
+        let a = approval(&v);
+        let original = first(&v)["cloudDocuments"].clone();
+        call(
+            &mut v,
+            "approvals.decide",
+            json!({"approvalId":a["approvalId"],"decision":"rewrite","replyText":"保留二十七日。","instruction":"云文档改写要求"}),
+        );
+        match change {
+            "revoke" => setting(&mut v, false),
+            "wiki" => {
+                h.cloud_replies.lock().unwrap().insert("cloudWiki".into(),ok(json!({"type":"docx","nodeToken":"NodeFixture01","documentId":"NewFixture00","title":"政策"})));
+            }
+            "body" => {
+                h.cloud_replies
+                    .lock()
+                    .unwrap()
+                    .insert("documentBody".into(), ok(json!({"content":"已改为五日"})));
+            }
+            "access" => {
+                h.cloud_replies.lock().unwrap().insert(
+                    "documentBody".into(),
+                    json!({"ok":false,"kind":"permission"}),
+                );
+            }
+            _ => {}
+        }
+        if change == "same" {
+            h.push(answer("保留期限为二十七日。"));
+        } else {
+            h.push(json!({"ok":false,"kind":"network"}));
+        }
+        v.agent_tick().unwrap();
+        if matches!(change, "same" | "model_failed") {
+            let new = approval(&v);
+            assert_eq!(first(&v)["cloudDocuments"], original);
+            assert_eq!(new["rewriteFailed"] == true, change == "model_failed");
+            assert_eq!((h.count(), h.writes()), (2, 0));
+            approve(&mut v, &new["approvalId"]);
+            assert_eq!(h.writes(), 1);
+        } else {
+            assert!(
+                items(&v.agent_snapshot().unwrap()["approvals"]).is_empty(),
+                "{change} rebound the old body"
+            );
+            assert!(
+                !v.agent_task(s(&a["taskId"]))
+                    .unwrap()
+                    .to_string()
+                    .contains("云文档改写要求")
+            );
+            assert_eq!((h.count(), h.writes()), (1, 0));
+        }
+    }
+}
+
+#[test]
 fn disabled_by_default_and_never_discovers_other_documents() {
     let (_dir, h, mut v) = setup();
     h.push(answer("请补充需求。"));

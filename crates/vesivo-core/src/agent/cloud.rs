@@ -286,6 +286,7 @@ impl Service {
                     "cloudSources",
                     "cloudGeneration",
                     "cloudDocuments",
+                    "rewrite",
                     "autoRuleId",
                     "question",
                     "suggestions",
@@ -301,6 +302,14 @@ impl Service {
         Ok(())
     }
     pub(super) fn bind_cloud(&self, t: &mut V, messages: &[&V]) -> Result<()> {
+        // Revisions (including an undo or failed model request) depend on
+        // the exact records used by the original draft. Never rebind them.
+        if t["rewrite"].is_object() {
+            return allow(
+                t["cloudGeneration"].is_null() || !items(&t["cloudDocuments"]).is_empty(),
+                CHANGED,
+            );
+        }
         remove(t, &["cloudSources", "cloudGeneration", "cloudDocuments"]);
         if !is_reply_task(t) && t["focusAnalysis"].is_null() {
             return Ok(());
@@ -430,6 +439,13 @@ impl Service {
             CHANGED,
         )?;
         if !items(&current["cloudDocuments"]).is_empty() {
+            if current["rewrite"].is_object()
+                && items(&current["cloudDocuments"]) != job.records.as_slice()
+            {
+                self.agent_tx(|| self.hold_changed_reply(&mut current))?;
+                self.changed()?;
+                return fail("conflict", CHANGED);
+            }
             allow(
                 items(&current["cloudDocuments"]) == job.records.as_slice(),
                 CHANGED,

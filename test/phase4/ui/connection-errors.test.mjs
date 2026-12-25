@@ -61,6 +61,22 @@ function fixture(t) {
   return { client, ui, calls, port, html };
 }
 
+test('a mismatched receipt offers a fresh explicit login even with a saved account alias', async t => {
+  const f = fixture(t);
+  const connection = { ...f.client.snapshot.connection, accountAlias:'account-123456789012',
+    configState:'ready', identityState:'mismatch', oauthState:'cancelled', refresh:{status:'reported'} };
+  f.client.snapshot = { ...f.client.snapshot, connection };
+  const html = await f.html();
+  assert.match(html, /重新核对/);
+  assert.match(html, />重新授权<\/button>/);
+  assert.equal(f.ui.startMode.value, 'restore');
+  assert.equal(f.calls.length, 0);
+  await f.ui.start('create');
+  assert.deepEqual(f.calls.map(({method, params}) => [method, params]), [['connection.start', {mode:'create'}]]);
+  f.client.snapshot = { ...f.client.snapshot, connection:{ ...connection, configState:'recovery_required' } };
+  assert.doesNotMatch(await f.html(), />重新授权<\/button>/);
+});
+
 test('recoverable DPoP errors explain the failing check and leave recheck to the owner', async t => {
   const f=fixture(t);
   const connection={...f.client.snapshot.connection,accountAlias:'account-123456789012',attemptId:null,configState:'ready',
@@ -106,7 +122,30 @@ test('DPoP recovery distinguishes an old login, issuance and readback without re
   assert.doesNotMatch(await f.html(),/重新申请授权/);
 });
 
-test('only an explicit bearer result offers app selection, without a hint on first connection', async t => {
+test('a previous failed first grant reuses its app, and only the strict option tightens the next login', async t => {
+  const f=fixture(t);
+  const base={...f.client.snapshot.connection,configState:'ready',oauthState:'needs_authorization',
+    dpopFailure:'issuance',diagnosticId:anotherId,accountAlias:null};
+  for (const bearerRecovery of ['single','multiple']) {
+    f.client.snapshot={...f.client.snapshot,connection:{...base,bearerRecovery}};
+    const html=await f.html();
+    assert.match(html,/优先申请设备绑定.*class="btn primary broad"[^>]*>使用原应用重试/s);
+    assert.match(html,/查看诊断.*登录保护 · 优先设备绑定/s);
+    assert.equal(html.includes('重新选择飞书应用'),bearerRecovery==='single');
+    assert.doesNotMatch(html,/建议为青雀创建|已保留原有配置和本机数据/);
+  }
+  assert.deepEqual(f.calls,[]);
+  await f.ui.start('reauthorize');
+  assert.deepEqual(f.calls.at(-1).params,{mode:'reauthorize'});
+  f.ui.requireDpop.value=true;
+  assert.match(await f.html(),/登录保护 · 仅设备绑定/);
+  await f.ui.start('reauthorize');
+  assert.deepEqual(f.calls.at(-1).params,{mode:'reauthorize',requireDpop:true});
+  f.client.connectionOpen=false;
+  assert.equal(f.ui.requireDpop.value,false);
+});
+
+test('only an explicit bearer result offers app selection for a pinned login, without a hint on first connection', async t => {
   const f = fixture(t);
   const base = { ...f.client.snapshot.connection, attemptId:null, sessionId:null,
     independentStorageAccepted:false, configState:'missing', oauthState:'disconnected' };
@@ -117,10 +156,11 @@ test('only an explicit bearer result offers app selection, without a hint on fir
   assert.equal(f.calls.length, 0);
   const failed = { ...f.client.snapshot.connection, independentStorageAccepted:true, configState:'ready',
     oauthState:'needs_authorization', dpopFailure:'issuance', bearerRecovery:'single', diagnosticId:anotherId,
-    sessionId:attemptId, reason:'旧版提示', accountAlias:null };
+    sessionId:attemptId, reason:'旧版提示', accountAlias:'account-original', dpopPinned:true };
   f.client.snapshot = { ...f.client.snapshot, connection:failed };
   const html = await f.html();
   assert.match(html, /当前飞书应用未能完成安全登录/);
+  assert.doesNotMatch(html,/登录保护 · 优先设备绑定|本次仅接受设备绑定/);
   assert.match(html, /飞书本次返回的登录凭据未绑定这台设备。\s*你可以重新选择飞书应用，建议为青雀创建一个专用应用。/);
   assert.match(html, /重新选择飞书应用.*使用原应用重试.*查看诊断.*稍后处理/s);
   assert.doesNotMatch(html, /已保留|配置已保留|旧版提示|知道了|重新申请授权|归档这次/);
@@ -135,10 +175,22 @@ test('only an explicit bearer result offers app selection, without a hint on fir
   assert.equal(f.client.connectionOpen, false);
 });
 
-test('same application, two failures and interrupted selection have distinct recovery actions', async t => {
+test('a regular Bearer login keeps the account confirmation uncluttered and an app switch names the new protection',async t=>{
+  const f=fixture(t);
+  const c={...f.client.snapshot.connection,configState:'ready',oauthState:'complete',identityState:'awaiting_confirmation',
+    refresh:{tokenType:'Bearer',status:'local_metadata'},accountAlias:'account-owner',dpopMode:'preferred'};
+  f.client.snapshot={...f.client.snapshot,connection:c};
+  assert.match(await f.html(),/确认并连接/);
+  assert.doesNotMatch(await f.html(),/Bearer|DPoP/);
+  f.client.snapshot={...f.client.snapshot,connection:{...c,replacingApp:true}};
+  assert.match(await f.html(),/新应用使用普通凭据（Bearer），未绑定设备.*确认并切换/s);
+  assert.deepEqual(f.calls,[]);
+});
+
+test('same application, two failures and interrupted selection have distinct recovery actions for pinned logins', async t => {
   const f = fixture(t);
   const base = { ...f.client.snapshot.connection, configState:'ready', oauthState:'needs_authorization',
-    dpopFailure:'issuance', diagnosticId:anotherId, accountAlias:null };
+    dpopFailure:'issuance', diagnosticId:anotherId, accountAlias:'account-original', dpopPinned:true };
   const show = async patch => {
     f.client.snapshot = { ...f.client.snapshot, connection:{...base, ...patch} };
     return f.html();

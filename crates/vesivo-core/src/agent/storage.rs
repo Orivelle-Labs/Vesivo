@@ -316,6 +316,13 @@ impl Service {
                     .any(|x| x["name"] == "model" && x["status"] == "running");
                 let (state, reason) = if unknown {
                     ("unknown", "上次外部动作结果待核对，不会重复执行。")
+                } else if t["rewrite"].is_object() && !yes(&t["bodyDeleted"]) {
+                    // A crash may have happened after the provider received
+                    // the request. Recheck under the restored login before
+                    // offering the saved edit. Never replay inference.
+                    t["rewrite"]["restoreOnly"] = json!(true);
+                    self.save_context(&id, &json!([]))?;
+                    ("queued", "上次改写中断，将核对原稿。")
                 } else if interrupted {
                     ("waiting_owner", "上次推理中断，请确认后继续。")
                 } else {

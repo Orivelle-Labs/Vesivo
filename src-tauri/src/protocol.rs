@@ -68,9 +68,11 @@ struct Prepare {
     accept_independent_storage: bool,
 }
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct Start {
     mode: String,
+    #[serde(default)]
+    require_dpop: bool,
 }
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -712,6 +714,14 @@ fn validate_agent(method: &str, p: &Value) -> NativeResult<()> {
                     && p.offset.is_none_or(|v| v <= 10000000),
             )?;
         }
+        "approvals.decide" if p["decision"] == "rewrite" => {
+            fields(p, &["approvalId", "decision", "replyText", "instruction"])?;
+            ensure(
+                p["approvalId"].as_str().is_some_and(valid_id)
+                    && text(&p["replyText"], 4000)
+                    && text(&p["instruction"], 1000),
+            )?;
+        }
         "approvals.decide" => {
             let mut base = p.clone();
             if let Some(o) = base.as_object_mut() {
@@ -847,6 +857,7 @@ pub fn validate_request(r: &ProductRequest) -> NativeResult<()> {
         "connection.start" => {
             let p: Start = decode(&r.params)?;
             ensure(["create", "restore", "reauthorize", "replaceApp"].contains(&p.mode.as_str()))?;
+            ensure(r.params.get("requireDpop").is_none() || p.require_dpop && p.mode != "restore")?;
         }
         "connection.archivePreparation" => {
             let p: ArchivePreparation = decode(&r.params)?;
@@ -1249,7 +1260,21 @@ mod tests {
         assert!(
             validate_request(&request("connection.start", json!({"mode":"replaceApp"}))).is_ok()
         );
+        for mode in ["create", "replaceApp", "reauthorize"] {
+            assert!(
+                validate_request(&request(
+                    "connection.start",
+                    json!({"mode":mode,"requireDpop":true})
+                ))
+                .is_ok()
+            );
+        }
         for params in [
+            json!({"mode":"restore","requireDpop":true}),
+            json!({"mode":"create","requireDpop":false}),
+            json!({"mode":"create","requireDpop":null}),
+            json!({"mode":"create","requireDpop":"true"}),
+            json!({"mode":"create","dpopMode":"disabled"}),
             json!({"mode":"replaceApp","appId":"cli_other"}),
             json!({"mode":"replaceApp","slot":"11111111-1111-4111-8111-111111111111"}),
             json!({"mode":"replaceApp","configDir":"../feishu"}),
@@ -1698,6 +1723,21 @@ mod tests {
         let approved =
             json!({"approvalId":"a1","decision":"approve","replyText":"修改稿","review":true});
         assert!(valid("approvals.decide", approved.clone()));
+        let rewrite = json!({"approvalId":"a1","decision":"rewrite","replyText":"原稿","instruction":"谢谢对方，再确认复测安排"});
+        assert!(valid("approvals.decide", rewrite.clone()));
+        for (key, value) in [
+            ("decision", json!("approve")),
+            ("decision", json!("recheck")),
+            ("instruction", json!(" ")),
+            ("instruction", json!("字".repeat(334))),
+            ("replyText", json!("")),
+            ("review", json!(false)),
+            ("parentMessageId", json!("om_other")),
+        ] {
+            let mut changed = rewrite.clone();
+            changed[key] = value;
+            assert!(!valid("approvals.decide", changed));
+        }
         assert!(valid(
             "approvals.decide",
             json!({"approvalId":"a1","decision":"recheck"})

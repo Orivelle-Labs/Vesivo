@@ -238,6 +238,12 @@
 #vesivo-ui .vx .broad .ic {width:15px;height:15px;margin-left:2px}
 #vesivo-ui .vx .private {margin:15px 0 1px;display:flex;align-items:center;justify-content:center;gap:6px;font-size:12px}
 #vesivo-ui .vx .private .ic {width:13px;height:13px}
+#vesivo-ui .vx .login-security {margin:14px auto 0;color:var(--muted);font-size:12px}
+#vesivo-ui .vx .login-security summary {cursor:pointer}
+#vesivo-ui .vx .login-security[open] {text-align:left;padding:12px 14px;background:var(--soft);border-radius:10px;color:var(--sub)}
+#vesivo-ui .vx .login-security p {margin:8px 0;line-height:1.65}
+#vesivo-ui .vx .login-security .vs-consent {font-size:12.5px}
+#vesivo-ui .vx .start .login-security+.private {margin-top:8px}
 #vesivo-ui .vx .stop {margin-top:10px}
 #vesivo-ui .vx .identity {display:flex;align-items:center;text-align:left;gap:12px;background:var(--soft);border-radius:12px;padding:13px 15px;margin-top:21px}
 #vesivo-ui .vx .identity b,

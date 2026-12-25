@@ -1,0 +1,149 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import * as Vue from 'vue';
+import { parse } from 'vue/compiler-sfc';
+import { componentScript } from './component-script-fixture.mjs';
+import { progressLabel, conversationQueue } from '../../../client/conversations.ts';
+import { useTurnClickGuard } from '../../../client/composables/useTurnClickGuard.ts';
+import { externalActionBlock } from '../../../client/external-state.ts';
+
+const marker = '\n\n（由 Vesivo 代回复）';
+const approval = {
+  approvalId:'draft-1', taskId:'turn', toolName:'messages_reply', digest:'digest', policyVersion:2,
+  chatId:'oc_shared', status:'pending', expiresAtMs:Number.MAX_SAFE_INTEGER, reason:'请核对并确认这条回复。',
+  arguments:{text:'辛苦验证！'+marker, chatId:'oc_shared',parentMessageId:'om_one',sourceDocumentIds:[]},
+};
+function setup(t, changes = {}, edit) {
+  const scope = Vue.effectScope();
+  t.after(() => scope.stop());
+  const { descriptor } = parse(readFileSync(new URL('../../../client/components/ApprovalCard.vue', import.meta.url), 'utf8'));
+  const stub = { default: () => null }, calls = [], edits = [];
+  const props = Vue.reactive({inline:true,redraft:true,edit,approval:{...approval,...changes}});
+  const client = Vue.reactive({
+    busy:false,canRunAgent:true,snapshot:{connection:{accountAlias:'one',sessionId:'s1'},runtime:{paused:false,sleeping:false},
+      agent:{enabled:true,policies:[],approvals:[props.approval],tasks:[]}},
+    call: async (method,params) => { calls.push([method,params]); return true; },
+    notify() {},refresh() {},
+  });
+  const component = componentScript(descriptor, {
+    vue:{...Vue,onBeforeUnmount:Vue.onScopeDispose}, '../stores/client':{useClientStore:()=>client},
+    '../agent':{},'./Icon.vue':stub,'./CloudSources.vue':stub,'./Modal.vue':stub,'./MessageText.vue':stub,
+  });
+  const ui = scope.run(() => component.setup(props,{expose(){},emit:(_name,value)=>edits.push(value)}));
+  return {ui,client,props,calls,edits};
+}
+
+test('rewrite uses the visible draft and exact marker, never sends, and permits only one outstanding request', async t => {
+  const {ui,calls} = setup(t);
+  ui.body.value = '手改稿';
+  ui.startRewrite();
+  assert.equal(ui.readyToRewrite.value,false);
+  await ui.decide('approve',true);
+  ui.show();
+  assert.equal(ui.open.value,false);
+  ui.instruction.value='字'.repeat(334);
+  await ui.submitRewrite();
+  assert.deepEqual(calls,[]);
+  ui.instruction.value='  补充我下周安排复测  ';
+  ui.rewriteKey({key:'Enter',metaKey:true,isComposing:true});
+  ui.rewriteKey({key:'Enter'});
+  assert.deepEqual(calls,[]);
+  const pending=ui.submitRewrite();
+  await ui.submitRewrite();
+  await pending;
+  assert.deepEqual(calls,[['approvals.decide',{approvalId:'draft-1',decision:'rewrite',
+    replyText:'手改稿'+marker,instruction:'补充我下周安排复测'}]]);
+  assert.equal(ui.instruction.value,'');
+  assert.equal(ui.revising.value,false);
+});
+
+test('cancel, expiry, changed sessions, and no model permission never submit a correction', async t => {
+  const {ui,client,calls}=setup(t);
+  ui.startRewrite();
+  ui.instruction.value='她指的是另一个人';
+  ui.cancelRewrite();
+  assert.equal(ui.body.value,'辛苦验证！');
+  assert.equal(ui.instruction.value,'');
+  ui.startRewrite();
+  ui.instruction.value='旧会话的修改要求';
+  client.snapshot.connection.sessionId='s2';
+  await Vue.nextTick();
+  assert.equal(ui.revising.value,false);
+  assert.equal(ui.instruction.value,'');
+  ui.startRewrite();
+  ui.instruction.value='再确认一下';
+  client.canRunAgent=false;
+  await ui.submitRewrite();
+  client.canRunAgent=true;
+  client.snapshot.agent.approvals[0].expiresAtMs=1;
+  await ui.submitRewrite();
+  assert.deepEqual(calls,[]);
+  assert.ok(externalActionBlock(client.snapshot,'approvals.decide',{decision:'rewrite'}));
+});
+
+test('a rejected rewrite preserves the edit and instruction for an explicit retry', async t => {
+  const {ui,client}=setup(t);
+  client.call=async () => undefined;
+  ui.body.value='还没发的修改';
+  ui.startRewrite();
+  ui.instruction.value='说明谁负责';
+  await ui.submitRewrite();
+  assert.equal(ui.body.value,'还没发的修改');
+  assert.equal(ui.instruction.value,'说明谁负责');
+  assert.ok(ui.readyToRewrite.value);
+});
+
+test('restore is an editable local change and does not silently opt in to review', async t => {
+  const {ui,calls,edits}=setup(t,{previousDraft:'上一稿'});
+  ui.body.value='最新手改';
+  ui.restoreDraft();
+  assert.equal(ui.finalText.value,'上一稿'+marker);
+  assert.deepEqual(edits.at(-1),{body:'上一稿',learn:false,redo:{body:'最新手改',learn:true}});
+  ui.restoreDraft();
+  assert.equal(ui.finalText.value,'最新手改'+marker);
+  assert.deepEqual(calls,[]);
+  ui.restoreDraft();
+  await ui.decide('approve',true);
+  assert.deepEqual(calls,[['approvals.decide',{approvalId:'draft-1',decision:'approve',
+    replyText:'上一稿'+marker,review:false}]]);
+});
+
+test('a second click on the generate button cannot send the replacement approval',()=>{
+  for (const [name,key] of [['OverviewPage','review'],['ConversationsPage','active']]) {
+    const { descriptor }=parse(readFileSync(new URL('../../../client/pages/'+name+'.vue',import.meta.url),'utf8'));
+    const wrapper=descriptor.template.content.split('<ConversationReview ')[0].split('<').findLast(tag=>tag.includes('guardTurnClick('));
+    assert.ok(wrapper?.includes('@click.capture="guardTurnClick($event,'+key+'.key)"'),name);
+  }
+  const task={taskId:'turn',businessKey:'inbox:turn',chatId:approval.chatId,informationVersion:2,status:'waiting_owner'};
+  const before=conversationQueue([task],[approval]).replies[0];
+  const after=conversationQueue([{...task,informationVersion:3}],[{...approval,approvalId:'draft-2'}]).replies[0];
+  assert.notEqual(before.key,after.key);
+  let stopped=false;
+  const guard=useTurnClickGuard();
+  const click=(key,timeStamp)=>guard({timeStamp,detail:1,clientX:85,clientY:30,target:{closest:()=>true},
+    preventDefault(){},stopPropagation(){stopped=true;}},key);
+  click(before.key,100);
+  click(after.key,230);
+  assert.equal(stopped,true);
+  assert.equal(progressLabel({...task,rewriting:true,status:'running'}),'正在按要求改写草稿');
+});
+
+test('switching conversations preserves the correction and both undo states within one approval',async t=>{
+  const revised={previousDraft:'最初的正文'};
+  const first=setup(t,revised);
+  first.ui.body.value='改写后我手动改过';
+  first.ui.restoreDraft();
+  const other=setup(t,revised,first.edits.at(-1));
+  assert.equal(other.ui.body.value,revised.previousDraft);
+  assert.ok(other.ui.redo.value);
+  other.ui.restoreDraft();
+  assert.equal(other.ui.body.value,'改写后我手动改过');
+  assert.equal(other.ui.learn.value,true);
+  other.ui.startRewrite();
+  other.ui.instruction.value='再修正指代';
+  const returned=setup(t,revised,other.edits.at(-1));
+  assert.ok(returned.ui.revising.value);
+  assert.equal(returned.ui.instruction.value,'再修正指代');
+  assert.deepEqual(returned.calls,[]);
+});

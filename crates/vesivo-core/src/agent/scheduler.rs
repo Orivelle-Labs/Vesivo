@@ -163,11 +163,15 @@ impl Service {
                     ],
                 );
                 row["hasPendingCalls"] = json!(!items(&t["pendingCalls"]).is_empty());
+                if t["rewrite"].is_object() {
+                    row["rewriting"] = json!(true);
+                }
                 row
             })
             .collect();
         let mut tasks = visible.into_iter().take(100).cloned().collect::<Vec<_>>();
         for t in &mut tasks {
+            rewrite::present_rewrite(t);
             let stage = self.agent.image_request.borrow();
             if t["status"] == "running" && stage["taskId"] == t["taskId"] && !stage.is_null() {
                 t["imageRequest"] = stage.clone();
@@ -572,12 +576,33 @@ impl Service {
                     &mut current,
                     json!({"status":"unknown","reason":safe_reason("unknown")}),
                 )
+            } else if current["rewrite"].is_object()
+                && !self.cancelled()
+                && !self.paused
+                && !self.sleeping
+            {
+                if current["status"] == "running"
+                    && !yes(&current["rewrite"]["restoreOnly"])
+                    && self.finish_rewrite(&current, None).is_ok()
+                {
+                    return self.changed();
+                }
+                hold_for_owner(
+                    &mut current,
+                    "draft_failed",
+                    "原来信或授权已变化，请核对后重新起草。",
+                    self.now(),
+                );
+                self.save_context(s(&current["taskId"]), &json!([]))?;
             } else if timed_out {
                 extend(
                     &mut current,
                     json!({"status":"waiting_owner","reason":"本轮执行超时，进度已保留。"}),
                 )
             } else if self.cancelled() || self.paused || self.sleeping {
+                if current["rewrite"].is_object() {
+                    current["rewrite"]["restoreOnly"] = json!(true);
+                }
                 extend(
                     &mut current,
                     json!({"status":"paused","pauseSource":"runtime","reason":"当前活动已暂停，外部动作不会据此被视为未执行。"}),
@@ -610,9 +635,19 @@ impl Service {
         if !t["review"].is_null() {
             return self.run_review(t, &p);
         }
+        if yes(&t["rewrite"]["restoreOnly"]) {
+            self.finish_rewrite(&t, None)?;
+            return self.changed();
+        }
+        if t.get("rewrite").is_some() {
+            self.rewrite_source(&t, &p)?;
+        }
         let mut messages = self.a_context(id)?;
         if items(&messages).is_empty() {
             messages = self.initial_context(&mut t, &p)?;
+            if t.get("rewrite").is_some() {
+                self.rewrite_source(&t, &p)?;
+            }
             self.agent_tx(|| {
                 self.save_context(id, &messages)?;
                 self.save_task(&t)
@@ -689,6 +724,10 @@ impl Service {
                 "protocol",
                 "模型响应不符合工具调用协议。",
             )?;
+            if t.get("rewrite").is_some() {
+                self.finish_rewrite(&t, Some(&message))?;
+                return self.changed();
+            }
             if draft || is_inbox(&t) && t["trigger"] == "message" && items(&messages).len() == 2 {
                 let choice = reply_choice(&message)?;
                 if !choice.is_null() {
@@ -825,6 +864,7 @@ impl Service {
                         "cloudGeneration","cloudSources","cloudDocuments",
                         "incoming",
                         "ownerNote",
+                        "rewrite",
                         "question",
                         "suggestions",
                         "lastProgress",
@@ -880,7 +920,7 @@ impl Service {
                  DELETE FROM agent_contexts;
                  UPDATE agent_memories SET memory_json='{}',deleted=1;
                  UPDATE agent_approvals SET approval_json=json_set(
-                   json_remove(approval_json,'$.draft','$.incoming','$.sourceVersion'),'$.arguments',json('{}'),'$.status','expired');
+                   json_remove(approval_json,'$.draft','$.incoming','$.sourceVersion','$.previousDraft','$.rewriteFailed'),'$.arguments',json('{}'),'$.status','expired');
                  UPDATE agent_operations SET arguments_json='{}',result_json=NULL;
                  UPDATE agent_calls SET usage_json=NULL;"
             )?;

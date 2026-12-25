@@ -194,6 +194,12 @@ static ENVIRONMENT: LazyLock<Environment> = LazyLock::new(|| {
     }
 });
 
+#[derive(Clone, Copy, PartialEq, Serialize, Deserialize)]
+enum TokenType {
+    Dpop,
+    Bearer,
+}
+
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Record {
@@ -210,6 +216,10 @@ struct Record {
     app_tag: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     feishu_log_id: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    preferred: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    token_type: Option<TokenType>,
 }
 #[derive(Clone)]
 pub(crate) struct Trace {
@@ -236,6 +246,8 @@ impl Trace {
                 initial: None,
                 app_tag: None,
                 feishu_log_id: None,
+                preferred: false,
+                token_type: None,
             },
             replaces: None,
             clock: Instant::now(),
@@ -306,9 +318,18 @@ impl Service {
         } else {
             Stage::Preparation
         };
-        self.diagnostics
-            .auth
-            .replace(Some(Trace::new(op, stage, self.now())));
+        let mut trace = Trace::new(op, stage, self.now());
+        trace.record.preferred = self.connection["dpopMode"] == "preferred";
+        self.diagnostics.auth.replace(Some(trace));
+    }
+    pub(crate) fn auth_token_type(&self, data: &V) {
+        if let Some(t) = self.diagnostics.auth.borrow_mut().as_mut() {
+            t.record.token_type = match s(&data["tokenType"]) {
+                v if v.eq_ignore_ascii_case("DPoP") => Some(TokenType::Dpop),
+                v if v.eq_ignore_ascii_case("Bearer") => Some(TokenType::Bearer),
+                _ => None,
+            };
+        }
     }
     pub(crate) fn auth_step(&self, step: Stage) {
         if let Some(t) = self.diagnostics.auth.borrow_mut().as_mut() {
