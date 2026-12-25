@@ -135,11 +135,8 @@ impl Store {
 
     fn delete_bodies(&self) -> Result<()> {
         let tx = self.db.unchecked_transaction()?;
-        tx.execute(
-            "DELETE FROM message_quotes WHERE account_key=?",
-            [&self.key],
-        )?;
         for (table, id, body, extra) in [
+            ("message_quotes", "message_id", "message_json", ""),
             ("messages", "message_id", "message_json", ""),
             (
                 "operations",
@@ -163,6 +160,15 @@ impl Store {
                 }
                 for (rowid, id, raw) in batch {
                     let mut value = parse(&raw)?;
+                    // Keep only the deduplication marker, so a new reply
+                    // cannot fetch the same cleared body a second time.
+                    if table == "message_quotes" {
+                        let deleted = yes(&value["deleted"]);
+                        value = store::message_identity(&value);
+                        if deleted {
+                            value["deleted"] = json!(true);
+                        }
+                    }
                     let map = value.as_object_mut().ok_or_else(|| safe_error("storage"))?;
                     map.remove("richText");
                     map.remove("cloudLinks");

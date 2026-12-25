@@ -116,14 +116,26 @@ fn direct_fetch_is_deduplicated_charged_and_never_replayed_as_a_new_event() {
         .unwrap();
     assert!(!raw.contains("secret") && !raw.contains("om_ancestor"));
     call(&mut v, "data.deleteBodies", json!({}));
+    assert_eq!(v.data_counts().unwrap()["bodyCount"], 0);
+    let store = v.current_store().unwrap();
+    let cleared: String = store
+        .db
+        .query_row("SELECT message_json FROM message_quotes", [], |r| r.get(0))
+        .unwrap();
     assert_eq!(
-        v.current_store()
-            .unwrap()
+        parse(&cleared).unwrap(),
+        json!({
+            "messageId":"om_parent","chatId":CHAT,"createTimeMs":BASE+1000,"msgType":"text",
+            "sender":{"id":"ou_other","type":"user"},"bodyDeleted":true
+        })
+    );
+    assert_eq!(
+        store
             .db
             .query_row("SELECT count(*) FROM message_quotes", [], |r| r
                 .get::<_, i64>(0))
             .unwrap(),
-        0
+        1
     );
     assert!(history(&mut v)["messages"][0]["quote"].is_null());
 }
@@ -245,6 +257,159 @@ fn recall_wins_across_duplicate_pages_in_both_orders_and_drops_the_body() {
         }
         assert!(h.calls("getMessage").is_empty());
     }
+}
+
+#[test]
+fn recalled_quote_cannot_be_revived_by_new_replies_or_late_pages() {
+    check_removed_quote(false);
+}
+
+#[test]
+fn cleared_quote_cannot_be_refetched_by_new_replies_or_revived_by_late_pages() {
+    check_removed_quote(true);
+}
+
+fn check_removed_quote(manual_delete: bool) {
+    let root = Scratch::new();
+    let h = Mock::fixture();
+    let mut v = connected(&root, &h);
+    let grant = manual(&mut v);
+    let original = merged(
+        child("om_late", "om_older", -800),
+        &json!({
+            "text":"不再显示的原文","richText":"删除富文本","mentionRefs":[{"name":"名字"}],
+            "imageKeys":["private-image"],"cloudLinks":["private-link"]
+        }),
+    );
+    let first = if manual_delete {
+        original.clone()
+    } else {
+        merged(original.clone(), &json!({"deleted":true}))
+    };
+    let flag = if manual_delete {
+        "bodyDeleted"
+    } else {
+        "deleted"
+    };
+    h.push(page(json!([child("om_first", "om_late", -300)])));
+    h.reads
+        .lock()
+        .unwrap()
+        .push_back(ok(json!({"message":first})));
+    assert_eq!(run(&mut v, &grant)["ok"], true);
+    assert_eq!(h.calls("getMessage"), [json!({"messageId":"om_late"})]);
+    if manual_delete {
+        call(&mut v, "data.deleteBodies", json!({}));
+        call(&mut v, "runtime.pause", json!({"paused":false}));
+    }
+    h.advance(1000);
+    h.push(page(json!([child("om_new", "om_late", 500)])));
+    h.reads
+        .lock()
+        .unwrap()
+        .push_back(ok(json!({"message":original})));
+    assert_eq!(run(&mut v, &grant)["ok"], true);
+    assert_eq!(h.calls("getMessage").len(), 1);
+    assert_eq!(history(&mut v)["messages"][0]["quote"][flag], true);
+    h.advance(1000);
+    h.push(page(json!([original])));
+    assert_eq!(run(&mut v, &grant)["ok"], true);
+    let m = v
+        .current_store()
+        .unwrap()
+        .stored_message(CHAT, "om_late")
+        .unwrap()
+        .unwrap();
+    assert_eq!(m[flag], true);
+    assert!(
+        !v.current_store()
+            .unwrap()
+            .db
+            .exists(
+                "SELECT 1 FROM message_quotes WHERE message_id='om_late'",
+                []
+            )
+            .unwrap()
+    );
+    assert_eq!(history(&mut v)["messages"][0]["quote"][flag], true);
+    for field in [
+        "text",
+        "richText",
+        "mentionRefs",
+        "parentId",
+        "imageKeys",
+        "cloudLinks",
+    ] {
+        assert!(m.get(field).is_none(), "{field}");
+    }
+    assert_eq!(h.calls("getMessage").len(), 1);
+    assert_eq!(v.chats().unwrap()[0]["activity"]["unreadCount"], 1);
+}
+
+#[test]
+fn a_live_quote_can_enter_history_and_resolve_its_own_direct_parent() {
+    let root = Scratch::new();
+    let h = Mock::fixture();
+    let mut v = connected(&root, &h);
+    let grant = manual(&mut v);
+    let parent = child("om_late", "om_earlier", -800);
+    h.push(page(json!([child("om_first", "om_late", -100)])));
+    h.reads
+        .lock()
+        .unwrap()
+        .push_back(ok(json!({"message":parent})));
+    assert_eq!(run(&mut v, &grant)["ok"], true);
+    assert_eq!(h.calls("getMessage"), [json!({"messageId":"om_late"})]);
+    h.advance(1000);
+    h.push(page(json!([parent])));
+    h.reads
+        .lock()
+        .unwrap()
+        .push_back(ok(json!({"message":peer("om_earlier",-1200)})));
+    assert_eq!(run(&mut v, &grant)["ok"], true);
+    assert_eq!(
+        h.calls("getMessage"),
+        [
+            json!({"messageId":"om_late"}),
+            json!({"messageId":"om_earlier"})
+        ]
+    );
+    let page = call(&mut v, "data.messages", json!({"chatId":CHAT,"limit":2}));
+    assert_eq!(page["total"], 2);
+    assert_eq!(page["messages"][1]["quote"]["text"], "隔离测试");
+    assert_eq!(v.chats().unwrap()[0]["activity"]["unreadCount"], 1);
+}
+
+#[test]
+fn recall_in_an_expired_overlap_also_erases_a_retained_cached_quote() {
+    let root = Scratch::new();
+    let h = Mock::fixture();
+    let mut v = connected(&root, &h);
+    let grant = manual(&mut v);
+    let parent = peer("om_parent", -1000);
+    h.push(page(json!([child("om_child", "om_parent", -100)])));
+    h.reads
+        .lock()
+        .unwrap()
+        .push_back(ok(json!({"message":parent})));
+    assert_eq!(run(&mut v, &grant)["ok"], true);
+    let store = v.current_store().unwrap();
+    let later = BASE + 8 * 86_400_000;
+    let recalled = merged(parent, &json!({"deleted":true}));
+    let inserted = store
+        .commit_window(
+            CHAT,
+            (&[recalled], &[]),
+            later / 1000,
+            false,
+            &mut json!({}),
+            later,
+        )
+        .unwrap();
+    assert!(inserted.is_empty());
+    let quote = &history(&mut v)["messages"][0]["quote"];
+    assert_eq!(quote["deleted"], true);
+    assert!(quote.get("text").is_none());
 }
 
 #[test]

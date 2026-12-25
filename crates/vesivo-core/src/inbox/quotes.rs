@@ -22,12 +22,23 @@ impl Store {
         )?)
     }
 
+    // A cached live reply may enter normal history for the first time.
+    // A removed one must not authorize another lookup from a stale page.
+    pub(super) fn skip_reply_lookup(&self, id: &str) -> Result<bool> {
+        Ok(self.db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM messages WHERE account_key=?1 AND message_id=?2)
+                 OR EXISTS(SELECT 1 FROM message_quotes WHERE account_key=?1 AND message_id=?2
+                    AND (json_extract(message_json,'$.deleted') OR json_extract(message_json,'$.bodyDeleted')))",
+            params![self.key, id],
+            |row| row.get(0),
+        )?)
+    }
+
     pub(super) fn cache_quote(&self, chat: &str, m: &V) -> Result<()> {
         store::validate_message(m, chat)?;
         // Never cache attachment handles, document permissions or further
         // reply edges. Recall responses sometimes still contain the old body.
-        let mut quote = json!({"messageId":m["messageId"],"chatId":chat,"msgType":m["msgType"],
-            "sender":m["sender"],"createTimeMs":m["createTimeMs"]});
+        let mut quote = store::message_identity(m);
         if yes(&m["deleted"]) {
             quote["deleted"] = json!(true);
         } else {
