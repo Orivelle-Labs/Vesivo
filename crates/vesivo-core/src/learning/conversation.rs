@@ -30,26 +30,28 @@ fn hash(v: &V) -> bool {
 fn message_id(v: &V) -> bool {
     stable_id(v) && s(v).starts_with("om_") && s(v).len() > 3
 }
+fn valid_period(filter: &V) -> bool {
+    filter["fromMs"].as_i64().is_some_and(|start| {
+        start > 0 && start <= n(&filter["toMs"]) && n(&filter["toMs"]) <= 9_007_199_254_740_991
+    })
+}
 pub fn valid_summary_filter(filter: &V) -> bool {
+    let with_optional_period = |field| {
+        exact(filter, &["mode", field])
+            || exact(filter, &["mode", field, "fromMs", "toMs"]) && valid_period(filter)
+    };
     match s(&filter["mode"]) {
         "topic" => {
             exact(filter, &["mode"])
-                || (exact(filter, &["mode", "anchorId"]) && message_id(&filter["anchorId"]))
+                || (with_optional_period("anchorId") && message_id(&filter["anchorId"]))
         }
         "context" => exact(filter, &["mode", "anchorId"]) && message_id(&filter["anchorId"]),
         "search" => {
-            exact(filter, &["mode", "query"])
+            with_optional_period("query")
                 && nonempty_text(&filter["query"], 160)
                 && !s(&filter["query"]).contains(['\n', '\r'])
         }
-        "range" => {
-            exact(filter, &["mode", "fromMs", "toMs"])
-                && filter["fromMs"].as_i64().is_some_and(|start| {
-                    start > 0
-                        && start <= n(&filter["toMs"])
-                        && n(&filter["toMs"]) <= 9_007_199_254_740_991
-                })
-        }
+        "range" => exact(filter, &["mode", "fromMs", "toMs"]) && valid_period(filter),
         _ => false,
     }
 }
@@ -63,7 +65,7 @@ pub fn valid_summary_selection(v: &V) -> bool {
         && s(&v["chatId"]).starts_with("oc_")
         && stable_id(&v["grantId"])
         && hash(&v["scope"])
-        && matches!(s(&v["category"]), "knowledge" | "experience")
+        && matches!(s(&v["category"]), "auto" | "knowledge" | "experience")
         && (1..=LEARNING_BATCH_LIMIT).contains(&items(&v["samples"]).len())
         && items(&v["samples"]).iter().all(|r| {
             exact(r, &["id", "hash"])
@@ -159,7 +161,16 @@ fn topic(rows: &[V], anchor: usize) -> HashSet<usize> {
     }
     found
 }
+fn nearby(rows: &mut Vec<V>, anchor: usize) {
+    rows.truncate(anchor + 6);
+    rows.drain(..anchor.saturating_sub(5));
+}
 fn select_rows(mut rows: Vec<V>, filter: &V) -> Result<(Vec<V>, usize)> {
+    // Limit the search and the thread opened from a result to the same
+    // interval. Apply this before looking up the anchor or paging matches.
+    if let Some(start) = filter["fromMs"].as_i64() {
+        rows.retain(|m| (start..=n(&filter["toMs"])).contains(&time(m)));
+    }
     rows.sort_by_key(|m| (time(m), n(&m["firstSeenMs"])));
     let anchor = if let Some(id) = filter.get("anchorId") {
         rows.iter()
@@ -169,7 +180,6 @@ fn select_rows(mut rows: Vec<V>, filter: &V) -> Result<(Vec<V>, usize)> {
         rows.len().saturating_sub(1)
     };
     match s(&filter["mode"]) {
-        "range" => rows.retain(|m| (n(&filter["fromMs"])..=n(&filter["toMs"])).contains(&time(m))),
         "search" => {
             let query = s(&filter["query"]).to_lowercase();
             rows.retain(|m| {
@@ -177,13 +187,10 @@ fn select_rows(mut rows: Vec<V>, filter: &V) -> Result<(Vec<V>, usize)> {
                 query.split_whitespace().all(|term| text.contains(term))
             });
         }
-        "context" => {
-            rows.truncate(anchor + 6);
-            rows.drain(..anchor.saturating_sub(5));
-        }
-        _ if !rows.is_empty() => {
-            // Prefer explicit Feishu topic/reply links. For unthreaded chats,
-            // offer the contiguous exchange around the anchor for review.
+        "context" => nearby(&mut rows, anchor),
+        "topic" if !rows.is_empty() => {
+            // Use explicit links first. With no link, a chosen message
+            // gets five neighbours each way, otherwise use the latest turn.
             let related = topic(&rows, anchor);
             if related.len() > 1
                 || ["rootId", "threadId", "parentId"]
@@ -196,21 +203,16 @@ fn select_rows(mut rows: Vec<V>, filter: &V) -> Result<(Vec<V>, usize)> {
                     .filter(|(i, _)| related.contains(i))
                     .map(|(_, m)| m)
                     .collect();
+            } else if filter.get("anchorId").is_some() {
+                nearby(&mut rows, anchor);
             } else {
-                let (mut first, mut last) = (anchor, anchor);
+                let mut first = anchor;
                 while first > 0
                     && time(&rows[first]) - time(&rows[first - 1]) <= 900_000
                     && anchor - first < 14
                 {
                     first -= 1
                 }
-                while last + 1 < rows.len()
-                    && time(&rows[last + 1]) - time(&rows[last]) <= 900_000
-                    && last - anchor < 14
-                {
-                    last += 1
-                }
-                rows.truncate(last + 1);
                 rows.drain(..first);
             }
         }
@@ -455,25 +457,36 @@ impl Service {
             return Err(invalid());
         }
         let result = parse(s(&reply["content"])).map_err(|_| invalid())?;
-        let category = &job["learning"]["selection"]["category"];
-        let fields = if category == "experience" {
-            [
-                ("problem", "问题"),
-                ("cause", "原因"),
-                ("action", "做法"),
-                ("result", "结果"),
-            ]
+        // Auto is a one-shot request, never a stored memory category. The
+        // shape of the one returned note determines its type. Explicit
+        // older requests still have to match their approved type exactly.
+        let requested = s(&job["learning"]["selection"]["category"]);
+        let (category, fields) = if result.get("rule").is_some() {
+            (
+                "knowledge",
+                [
+                    ("rule", "规则"),
+                    ("conditions", "适用条件"),
+                    ("exceptions", "例外"),
+                    ("evidence", "依据"),
+                ],
+            )
         } else {
-            [
-                ("rule", "规则"),
-                ("conditions", "适用条件"),
-                ("exceptions", "例外"),
-                ("evidence", "依据"),
-            ]
+            (
+                "experience",
+                [
+                    ("problem", "问题"),
+                    ("cause", "原因"),
+                    ("action", "做法"),
+                    ("result", "结果"),
+                ],
+            )
         };
         let mut lines = vec![];
         if result != json!({}) {
-            if result.as_object().is_none_or(|o| o.len() != fields.len()) {
+            if (requested != "auto" && requested != category)
+                || result.as_object().is_none_or(|o| o.len() != fields.len())
+            {
                 return Err(invalid());
             }
             for (key, label) in fields {
@@ -491,7 +504,7 @@ impl Service {
             let id=if text.is_empty(){None}else{
                 self.learning_proposal(&json!({"accountKey":job["accountKey"],"chatId":job["chatId"],"category":category,"text":text,"source":{"type":"conversation_summary","taskId":job["taskId"],"messageIds":job["source"]["messageIds"]}}))?
             };
-            let reason=if id.is_some(){V::Null}else if text.is_empty(){json!("所选消息中没有提炼出明确的案例或规则。")}else{json!("已有相似记忆，或这段来源已被忽略或删除。")};
+            let reason=if id.is_some(){V::Null}else if text.is_empty(){json!("所选消息中没有可复用的经验或知识。")}else{json!("已有相似记忆，或这段来源已被忽略或删除。")};
             self.save_task(&merged(job.clone(),&json!({"status":"completed","reason":reason,"updatedAtMs":self.now(),"result":{"memoryId":id}})))
         })
     }

@@ -210,6 +210,8 @@ try {
   const transfers = [];
   const slowSource = deferred(), sourceReturned = deferred();
   let recap, recapSaved;
+  const summaryReads=[];
+  const period={fromMs:reviewTime,toMs:reviewTime+179999};
   const transcript = ['先核对文档的<b>适用范围</b>。','中午一起吃饭吗？','能帮我看一下文档吗？'].map((text,i)=>({
     text,messageId:['om_scope','om_unrelated','om_auto'][i],senderName:['周航','林悦','周航'][i],
     createTimeMs:reviewTime+60_000*i,bytes:120,hash:String(i).repeat(64)
@@ -238,8 +240,9 @@ try {
       assert.equal(request.params.chatId,'oc_group');
       assert.equal(request.expectedRevision,undefined);
       const filter=request.params.summary;
+      summaryReads.push(filter);
       if(filter.mode==='search') {
-        assert.deepEqual(filter,{mode:'search',query:'文档 适用范围'});
+        assert.deepEqual(filter,{mode:'search',query:'文档 适用范围',...(filter.fromMs?period:{})});
         return local({chatId:'oc_group',modelFingerprint:fixtureModel.fingerprint,scope:'d'.repeat(64),
           grantId:service.globalRead().grantId,messages:[transcript[0]],total:1,maxBytes:18500});
       }
@@ -247,18 +250,20 @@ try {
         return local({chatId:'oc_group',modelFingerprint:fixtureModel.fingerprint,scope:'d'.repeat(64),
           grantId:service.globalRead().grantId,messages:[transcript[0],transcript[2]],total:2,maxBytes:18500});
       }
+      if(filter.mode==='range') assert.deepEqual(filter,{mode:'range',...period});
+      else assert.equal(filter.mode,'topic');
       return local({chatId:'oc_group',modelFingerprint:fixtureModel.fingerprint,scope:'d'.repeat(64),
         grantId:service.globalRead().grantId,messages:transcript,total:3,maxBytes:18500});
     }
     if(request.method==='agent.learnNow' && request.params.selection){
       const p=request.params.selection;
-      assert.equal(p.category,'knowledge');
+      assert.equal(p.category,'auto');
       assert.equal(p.chatId,'oc_group');
       assert.equal(request.params.modelFingerprint,fixtureModel.fingerprint);
       assert.deepEqual(p.samples,[0,2].map(i=>({id:transcript[i].messageId,hash:transcript[i].hash})));
       assert.ok(!JSON.stringify(p).includes('文档'));
       assert.equal(recap,undefined);
-      recap={memoryId:'tmp-summary',category:p.category,pending:true,text:'分享文档前核对适用范围。',chatId:p.chatId,
+      recap={memoryId:'tmp-summary',category:'experience',pending:true,text:'分享文档前核对适用范围。',chatId:p.chatId,
         source:{type:'conversation_summary',messageIds:p.samples.map(r=>r.id)}};
       service.bump();
       const view=nativeView(service.snapshot());
@@ -1258,24 +1263,56 @@ try {
   await click('总结会话');
   await dialog.getByText('已选 3 条').waitFor();
   const priorLearningCalls=commands.filter(c=>c==='agent.learnNow').length;
-  await click('查找往期案例');
+  const summaryTabs=dialog.getByRole('group',{name:'消息范围'});
+  assert.deepEqual(await summaryTabs.getByRole('button').allTextContents(),['当前对话','查找消息']);
+  assert.doesNotMatch(await dialog.innerText(),/当前话题|前后消息|查找往期案例|自选时间|案例复盘|知识规则/);
+  assert.equal(await dialog.getByRole('combobox',{name:'记忆类型'}).count(),0);
+  await click('查找消息');
+  assert.ok(await button('查找').isDisabled());
   await dialog.getByLabel('查找本会话历史消息').fill('文档 适用范围');
   await click('查找');
   const found=dialog.getByLabel('本机查找结果');
   await found.getByText('适用范围').waitFor();
-  assert.ok(await button('生成总结').isDisabled());
+  assert.equal(await button('生成总结').count(),0);
+  assert.deepEqual(summaryReads.at(-1),{mode:'search',query:'文档 适用范围'});
   await screenshot('history-search');
   await found.getByRole('button',{name:/查看对话/}).click();
   await dialog.getByText('已选 2 条').waitFor();
   assert.doesNotMatch(await dialog.innerText(),/中午一起吃饭/);
   assert.match(await dialog.innerText(),/选定消息/);
   assert.equal(commands.filter(c=>c==='agent.learnNow').length,priorLearningCalls);
-  await click('返回查找');
+  await click('返回结果');
   await found.waitFor();
   await dialog.getByLabel('查找本会话历史消息').fill('另一个问题');
   assert.equal(await found.count(),0);
-  await click('自选时间');
-  await dialog.getByLabel('开始时间').waitFor();
+  await dialog.getByLabel('查找本会话历史消息').fill('');
+  await click('时间范围');
+  const testDay=new Date(reviewTime).getFullYear()+'-12-21T';
+  await dialog.getByLabel('开始时间').fill(testDay+'15:42');
+  await dialog.getByLabel('结束时间').fill(testDay+'15:40');
+  const beforeInvalid=summaryReads.length;
+  await click('查找');
+  assert.equal(await dialog.getByRole('alert').innerText(),'请核对开始时间和结束时间。');
+  assert.equal(summaryReads.length,beforeInvalid);
+  await dialog.getByLabel('结束时间').fill(testDay+'15:44');
+  await click('查找');
+  await dialog.getByText('已选 3 条').waitFor();
+  assert.deepEqual(summaryReads.at(-1),{mode:'range',...period});
+  await dialog.getByLabel('查找本会话历史消息').fill('文档 适用范围');
+  assert.equal(await dialog.getByRole('checkbox').count(),0);
+  assert.equal(await button('生成总结').count(),0);
+  await dialog.getByLabel('查找本会话历史消息').press('Enter');
+  await found.waitFor();
+  assert.deepEqual(summaryReads.at(-1),{mode:'search',query:'文档 适用范围',...period});
+  await screenshot('conversation-search');
+  await found.getByRole('button',{name:/查看对话/}).click();
+  await dialog.getByText('已选 2 条').waitFor();
+  assert.deepEqual(summaryReads.at(-1),{mode:'topic',anchorId:'om_scope',...period});
+  assert.doesNotMatch(await dialog.innerText(),/中午一起吃饭/);
+  await click('当前对话');
+  await dialog.getByText('已选 3 条').waitFor();
+  assert.equal(summaryReads.at(-1).fromMs,undefined);
+  assert.equal(commands.filter(c=>c==='agent.learnNow').length,priorLearningCalls);
   await dialog.getByRole('button',{name:'取消',exact:true}).click();
   await dialog.waitFor({state:'hidden'});
   // A per-chat opt-out must also take effect while previewing a selection.
@@ -1290,14 +1327,21 @@ try {
   assert.equal(recap,undefined);
   await page.evaluate(s=>globalThis.pushState(s),nativeView(service.snapshot()));
   await page.locator('.history .bubble').filter({hasText:'能帮我看一下文档吗？'}).last().click({button:'right'});
-  assert.equal(await button('前后消息').getAttribute('aria-pressed'),'true');
-  await dialog.getByRole('button',{name:/知识规则/}).click();
+  assert.equal(await button('当前对话').getAttribute('aria-pressed'),'true');
+  await dialog.getByText('已选 3 条').waitFor();
+  assert.deepEqual(summaryReads.at(-1),{mode:'topic',anchorId:'om_auto'});
   await dialog.getByRole('checkbox').nth(1).uncheck();
   await dialog.getByText('已选 2 条').waitFor();
   assert.equal(await dialog.locator('.summary-rows strong.message-run').innerText(),'适用范围');
   await screenshot('conversation-summary');
   await click('生成总结');
   const editRecap=dialog.getByRole('textbox',{name:'记忆内容'});
+  assert.equal(await editRecap.inputValue(),'分享文档前核对适用范围。');
+  const recapType=dialog.getByRole('combobox',{name:'记忆类型'});
+  assert.equal(await recapType.innerText(),'经验');
+  await recapType.click();
+  await dialog.getByRole('option',{name:'知识',exact:true}).click();
+  assert.equal(await recapType.innerText(),'知识');
   assert.equal(await editRecap.inputValue(),'分享文档前核对适用范围。');
   await editRecap.fill('分享文档前先核对适用范围和接收方。');
   await dialog.getByText('查看选中的 2 条原文').click();
@@ -1307,6 +1351,7 @@ try {
   await click('确认写入');
   await dialog.waitFor({state:'hidden'});
   assert.deepEqual(recapSaved,{memoryId:'tmp-summary',action:'confirm',category:'knowledge',text:'分享文档前先核对适用范围和接收方。',scope:'chat',allowedChatIds:['oc_group']});
+  assert.equal(commands.filter(c=>c==='agent.learnNow').length,priorLearningCalls+1);
   assert.equal(await inline.inputValue(),'请把链接发来。');
   assert.equal(modelRequests.length,6);assert.equal(sends.length,1);
   await chat('产品讨论群').focus();await page.keyboard.press('Enter');
