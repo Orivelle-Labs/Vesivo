@@ -21,6 +21,8 @@ const modelName = computed(() => savedModelName(model.value,model.value?.models?
 const learning = computed(() => client.snapshot?.agent.learning);
 const phase = ref<'select'|'running'|'review'|'stopped'>('select');
 const mode = ref<SummaryFilter['mode']>(props.context ? 'context' : 'topic');
+const query = ref(''), foundId = ref('');
+const canSearch = computed(()=>!!query.value.trim() && withinTextLimit(query.value.trim(),160));
 const category = ref<SummarySelection['category']>('experience');
 const preview = shallowRef<SummaryPreview>();
 const checked = ref<string[]>([]);
@@ -48,14 +50,18 @@ const available = computed(() => client.canRunAgent && !client.snapshot?.runtime
 watch(available, ok=>{ if(!ok) emit('close'); });
 watch(()=>client.snapshot?.data.bodyCount,(n,previous)=>{if((n??0)<(previous??0))emit('close');});
 watch([from,to],()=>{if(mode.value==='range'){serial++;loading.value=false;preview.value=undefined;error.value='';}});
+watch(query,()=>{if(mode.value==='search'){serial++;loading.value=false;preview.value=undefined;checked.value=[];error.value='';}});
 
-async function load(next:SummaryFilter['mode']){
+async function load(next:SummaryFilter['mode'], match=''){
   mode.value=next; preview.value=undefined; checked.value=[]; error.value='';
+  foundId.value=match;
   const n=++serial;
+  if(next==='search' && !canSearch.value){loading.value=false;return;}
   const current=()=>!closed && serial===n && available.value;
-  const filter:SummaryFilter = next==='range' ? {mode:'range',fromMs:Date.parse(from.value),toMs:Date.parse(to.value)+59999}
+  const filter:SummaryFilter = next==='search' ? {mode:'search',query:query.value.trim()}
+    : next==='range' ? {mode:'range',fromMs:Date.parse(from.value),toMs:Date.parse(to.value)+59999}
     : next==='context' && props.anchorId ? {mode:'context',anchorId:props.anchorId}
-    : {mode:'topic',...(props.anchorId?{anchorId:props.anchorId}:{})};
+    : {mode:'topic',...((match||props.anchorId)?{anchorId:match||props.anchorId}:{})};
   if(filter.mode==='range' && !(filter.fromMs>0 && filter.toMs>=filter.fromMs)){
     loading.value=false; error.value='请核对开始时间和结束时间。';return;
   }
@@ -71,7 +77,7 @@ async function load(next:SummaryFilter['mode']){
     error.value='未能读取可总结的原文，请核对读取授权、模型和消息状态。';return;
   }
   preview.value=data;
-  checked.value=data.messages.map(m=>m.messageId);
+  checked.value=next==='search' ? [] : data.messages.map(m=>m.messageId);
 }
 onMounted(()=>load(mode.value));
 
@@ -128,23 +134,35 @@ async function decide(action:'confirm'|'dismiss'){
           <button :aria-pressed="category==='knowledge'" @click="category='knowledge'"><Icon name="light"/><span>知识规则<small>适用条件、例外和依据</small></span></button>
         </div>
         <div class="summary-tools">
-          <button :aria-pressed="mode==='topic'" @click="load('topic')">当前话题</button>
+          <button :aria-pressed="mode==='topic' && !foundId" @click="load('topic')">当前话题</button>
           <button v-if="anchorId" :aria-pressed="mode==='context'" @click="load('context')">前后消息</button>
           <button :aria-pressed="mode==='range'" @click="load('range')">自选时间</button>
-          <button v-if="rows.length" class="push" @click="checked=checked.length===rows.length?[]:rows.map(m=>m.messageId)">{{checked.length===rows.length?'取消全选':'全选'}}</button>
+          <button :aria-pressed="mode==='search'||!!foundId" @click="load('search')">{{foundId?'返回查找':'查找往期案例'}}</button>
+          <button v-if="rows.length && mode!=='search'" class="push" @click="checked=checked.length===rows.length?[]:rows.map(m=>m.messageId)">{{checked.length===rows.length?'取消全选':'全选'}}</button>
         </div>
         <div v-if="mode==='range'" class="summary-dates">
           <input v-model="from" type="datetime-local" aria-label="开始时间" class="vs-input">至
           <input v-model="to" type="datetime-local" aria-label="结束时间" class="vs-input">
           <button class="vs-button" @click="load('range')">查看原文</button>
         </div>
-        <div v-if="rows.length" class="summary-rows" aria-label="选择消息">
+        <form v-if="mode==='search'" class="summary-dates" @submit.prevent="load('search')">
+          <input class="vs-input" type="search" v-model="query" aria-label="查找本会话历史消息" placeholder="输入业务名、问题或报错，多个词用空格分开">
+          <button class="vs-button" :disabled="!canSearch || loading">查找</button>
+        </form>
+        <div v-if="mode==='search' && rows.length" class="summary-rows" aria-label="本机查找结果">
+          <button v-for="m of [...rows].reverse()" :key="m.messageId" class="summary-match" @click="load('topic',m.messageId)">
+            <span><small>{{m.senderName}} · {{sourceDate(m.createTimeMs)}}</small><MessageText :text="m.text"/></span>
+            <b>查看对话</b>
+          </button>
+        </div>
+        <div v-else-if="rows.length" class="summary-rows" aria-label="选择消息">
           <label v-for="m of rows" :key="m.messageId">
             <input type="checkbox" v-model="checked" :value="m.messageId">
-            <span><small>{{m.senderName}} · {{sourceDate(m.createTimeMs)}} <b v-if="anchorId===m.messageId">选定消息</b></small><MessageText :text="m.text"/></span>
+            <span><small>{{m.senderName}} · {{sourceDate(m.createTimeMs)}} <b v-if="(foundId||anchorId)===m.messageId">选定消息</b></small><MessageText :text="m.text"/></span>
           </label>
         </div>
         <p v-if="loading">正在读取本机消息…</p>
+        <p v-else-if="mode==='search'">{{query.trim() && !canSearch?'关键词最多 160 字节。':preview ? rows.length ? '找到 '+preview.total+' 条，点击消息查看相关对话。':'没有找到匹配的本机文字，试试其他关键词。':'只在本会话获准使用的本机文字中查找。'}}</p>
         <p v-else-if="preview && !rows.length">当前范围没有可用的文字消息，试试其他时间段。</p>
         <p v-else-if="preview && preview.total>rows.length">范围内有 {{preview.total}} 条，当前仅列出 {{rows.length}} 条。可缩小时间范围。</p>
         <p v-if="large" class="warning">所选文字较多，请减少勾选后再生成。</p>

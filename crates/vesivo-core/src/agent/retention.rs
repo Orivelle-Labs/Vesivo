@@ -63,6 +63,9 @@ impl Service {
                 for id in items(&src["messageIds"]) {
                     add(&mut keep.samples, id);
                 }
+                for row in items(&src["feedback"]["rows"]) {
+                    add(&mut keep.messages, &row["id"]);
+                }
             }
             keep.message_list(&src["messageIds"]);
         }

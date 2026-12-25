@@ -1853,6 +1853,7 @@ fn edited_reply_requires_verified_receipt_before_private_review_and_memory_confi
             continue;
         }
         let model = h.requests.lock().unwrap()[1].clone();
+        assert!(s(&model["messages"][0]["content"]).contains("本人纠正的业务判断"));
         assert_eq!(
             parse(s(&model["messages"][1]["content"])).unwrap(),
             json!({"incoming":["何时？"],"draft":"初稿。","actual":"先明确范围。"})
@@ -2134,16 +2135,15 @@ fn archived_js_matches_direct_learning_and_group_watch_prompts_and_results() {
     h.push(answer(&json!({"notes":learn["notes"]}).to_string()));
     call(&mut v, "agent.learnNow", json!({"modelFingerprint":fp()}));
     v.agent_tick().unwrap();
-    // Compare the full archived request, accounting for the explicit
-    // sample numbers, output contract and duplicate filtering instructions.
+    // Keep the archived fixture intact. Pin the new case-review contract
+    // separately and still compare the complete tool and user payload.
     let mut expected = learn["request"].clone();
-    expected["messages"][0]["content"] = json!(format!(
-        "{}{}",
-        s(&learn["request"]["messages"][0]["content"]).replace(
-            "每条列出直接支持它的样本下标，从 0 开始。冲突标为 true。最多六条，无依据返回空数组。",
-            "每条建议必须包含 category、text、indices 和布尔值 conflict。indices 仅使用本批样本明确标出的 index 数字，从 0 开始。最多六条，每条不超过 100 字。不要添加代码围栏或解释。"),
-        r#"输入为样本数组，或包含 samples 样本数组和 existing 已确认记忆的对象。existing 仅用于排重，不能作为证据。只提炼有明确依据、今后可复用的新内容，不必凑数。略过寒暄、简单确认、一次性安排、已有或同义的记忆，批内相近内容合并。确有新事实与旧记忆相冲突时单独标记。没有新增时只返回 {"notes":[]}。"#
-    ));
+    let prompt = include_str!("../learning.txt");
+    assert_eq!(
+        sha256(prompt),
+        "01bae1de9654cdd60a0d0c061d76c3c0dd20ba246f2ddea7d24d78abf8b10d1b"
+    );
+    expected["messages"][0]["content"] = json!(prompt);
     let mut samples = parse(s(&expected["messages"][1]["content"])).unwrap();
     samples[0]["index"] = json!(0);
     expected["messages"][1]["content"] = json!(samples.to_string());

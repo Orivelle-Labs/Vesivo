@@ -110,6 +110,28 @@ impl Store {
 }
 
 impl Service {
+    // Only local direct replies to these IDs, never neighbouring messages.
+    pub(crate) fn local_replies(&self, chat: &str, replies: &V, through: i64) -> Result<Vec<V>> {
+        if items(replies).is_empty() {
+            return Ok(vec![]);
+        }
+        let store = self.current_store()?;
+        let mut query = store.db.prepare_cached(
+            "SELECT message_id FROM messages WHERE account_key=? AND chat_id=? AND baseline=0
+             AND first_seen_ms<=? AND json_extract(message_json,'$.parentId') IN (SELECT value FROM json_each(?))"
+        )?;
+        let ids = query
+            .query_map(
+                params![store.key, chat, through, replies.to_string()],
+                |r| r.get::<_, String>(0),
+            )?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        if ids.is_empty() {
+            return Ok(vec![]);
+        }
+        store.messages(chat, Some(&json!(ids)))
+    }
+
     // The caller supplies already scoped local messages. Add only missing
     // direct parents of the requested rows, never a recursive history search.
     pub(crate) fn include_cached_quotes(
@@ -120,10 +142,11 @@ impl Service {
     ) -> Result<()> {
         let store = self.current_store()?;
         let mut known: HashSet<_> = messages.iter().map(|m| s(&m["messageId"])).collect();
+        let requested: HashSet<_> = items(ids).iter().map(s).collect();
         let mut parents = Vec::new();
         for m in messages
             .iter()
-            .filter(|m| m["chatId"] == chat && items(ids).contains(&m["messageId"]))
+            .filter(|m| m["chatId"] == chat && requested.contains(s(&m["messageId"])))
         {
             if let Some(id) = parent(m)
                 && !known.contains(id)

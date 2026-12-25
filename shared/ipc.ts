@@ -23,7 +23,7 @@ export interface ClientSnapshot {schemaVersion:2;revision:number;phase:3;autonom
 export interface MessageContent {msgType:string;text?:string;richText?:string;deleted?:boolean;bodyDeleted?:boolean}
 export type MessageQuote = {unavailable:true;canRestore:boolean} | (MessageContent & {unavailable?:false;source?:string;senderName?:string});
 export interface MessageView extends MessageContent {cloudLinks?:string[];senderName?:string;mentionedMe?:boolean;mentionsAll?:boolean;messageId:string;parentId?:string;quote?:MessageQuote;chatId:string;createTimeMs:number;canRestore?:boolean;baseline:boolean;source:string;eligibleForReply:boolean}
-export type SummaryFilter = {mode:'topic';anchorId?:string} | {mode:'context';anchorId:string} | {mode:'range';fromMs:number;toMs:number};
+export type SummaryFilter = {mode:'topic';anchorId?:string} | {mode:'context';anchorId:string} | {mode:'range';fromMs:number;toMs:number} | {mode:'search';query:string};
 export interface SummaryRow {messageId:string;senderName:string;createTimeMs:number;text:string;hash:string;bytes:number}
 export interface SummaryPreview {chatId:string;grantId:string;scope:string;modelFingerprint:string;messages:SummaryRow[];total:number;maxBytes:number}
 export interface SummarySelection {id:string;chatId:string;grantId:string;scope:string;category:'experience'|'knowledge';samples:{id:string;hash:string}[]}

@@ -25,7 +25,7 @@ pub(super) fn head(t: &str, len: usize) -> String {
         })
         .collect()
 }
-pub(super) fn excerpt(t: &str, len: usize) -> String {
+pub(crate) fn excerpt(t: &str, len: usize) -> String {
     if width(t) <= len {
         return t.into();
     }
@@ -351,6 +351,81 @@ fn reference(m: &V) -> bool {
     one_of(&m["category"], &["experience", "knowledge"])
 }
 
+// A match on generic instructions ("check permissions", "try again") is
+// insufficient when the note also names the business process it applies to.
+fn case_match<'a>(text: &str, query: &HashSet<&'a str>) -> (usize, HashSet<&'a str>) {
+    let weight = |terms: &HashSet<&str>| -> usize {
+        terms
+            .iter()
+            .map(|word| if word.is_ascii() { 2 } else { 1 })
+            .sum()
+    };
+    let mut context = String::new();
+    for line in text.lines() {
+        if let Some((label, value)) = line.split_once('　')
+            && matches!(label, "问题" | "适用条件" | "规则")
+        {
+            context.push(' ');
+            context.push_str(value);
+        }
+    }
+    let mut matched = terms(text);
+    matched.retain(|word| query.contains(*word));
+    matched.retain(|word| {
+        !matches!(
+            *word,
+            "问题"
+                | "条件"
+                | "适用"
+                | "原因"
+                | "结果"
+                | "做法"
+                | "规则"
+                | "处理"
+                | "确认"
+                | "核对"
+                | "验证"
+                | "检查"
+                | "需要"
+                | "是否"
+                | "可以"
+                | "怎么"
+                | "一下"
+        )
+    });
+    if context.is_empty() {
+        return (weight(&matched), HashSet::new());
+    }
+    let scope = terms(&context);
+    let shared: HashSet<_> = scope
+        .intersection(&matched)
+        .filter_map(|word| query.get(*word).copied())
+        .collect();
+    let focus = weight(&shared);
+    (
+        if focus < 2 {
+            0
+        } else {
+            focus * 3 + weight(&matched)
+        },
+        shared,
+    )
+}
+
+fn reference_excerpt(text: &str) -> String {
+    let lines: Vec<_> = text.lines().collect();
+    if width(text) > 320 && lines.len() == 4 && lines.iter().all(|l| l.contains('　')) {
+        // Preserve the applicability and action even in a long case review.
+        lines
+            .into_iter()
+            .map(|line| excerpt(line, 79))
+            .collect::<Vec<_>>()
+            .join("\n")
+    } else {
+        excerpt(text, 320)
+    }
+}
+
 // Search only approved, applicable memories. Unrelated background chatter
 // and the previous (possibly wrong) draft must not drive case selection.
 fn reply_memories<'a>(available: &'a [V], rows: &[V], t: &V, limit: usize) -> Vec<&'a V> {
@@ -375,20 +450,28 @@ fn reply_memories<'a>(available: &'a [V], rows: &[V], t: &V, limit: usize) -> Ve
         .filter(|m| reference(m) && m["scope"] != "global")
         .filter_map(|m| {
             let body = s(&m["text"]).to_ascii_lowercase();
-            let score: usize = terms(&body)
-                .intersection(&query)
-                .map(|word| if word.is_ascii() { 2 } else { 1 })
-                .sum();
-            (score >= 2).then_some((score, m))
+            let (score, shared) = case_match(&body, &query);
+            (score >= 2).then_some((score, shared, m))
         })
         .collect();
     // Ties preserve the existing scope and recency ordering. Reserve a
     // place for a communication preference even on a strong case match.
-    cases.sort_by_key(|(score, _)| std::cmp::Reverse(*score));
+    cases.sort_by_key(|(score, _, _)| std::cmp::Reverse(*score));
+    // Two systems may have the same error. If the next case only matches a
+    // subset of the strongest case's symptoms, don't fill the second slot
+    // with a less specific workflow. A complementary rule remains eligible.
     cases
-        .into_iter()
+        .iter()
+        .filter(|(_, words, m)| {
+            !cases.first().is_some_and(|(_, best, first)| {
+                m["category"] == first["category"]
+                    && !words.is_empty()
+                    && words.len() < best.len()
+                    && words.is_subset(best)
+            })
+        })
         .take(2)
-        .map(|(_, m)| m)
+        .map(|(_, _, m)| *m)
         .chain(
             available
                 .iter()
@@ -510,15 +593,16 @@ fn draft_context(
     let mut preferences = vec![];
     let mut references = vec![];
     for m in reply_memories(memories, &selected, t, 3) {
-        let text = excerpt(s(&m["text"]), 320);
         if reference(m) {
-            references.push(json!({"category":m["category"],"text":text}));
+            references
+                .push(json!({"category":m["category"],"text":reference_excerpt(s(&m["text"]))}));
         } else {
-            preferences.push(text);
+            preferences.push(excerpt(s(&m["text"]), 320));
         }
     }
     data["preferences"] = json!(preferences);
     if !references.is_empty() {
+        prompt.push_str(APPLY_CASES);
         data["references"] = V::Array(references);
     }
     let mut order: Vec<_> = (0..selected.len()).collect();
@@ -867,6 +951,9 @@ impl Service {
         } else {
             format!("{SYSTEM} {replies} {STYLE}")
         };
+        if inbox && items(&data["memories"]).iter().any(reference) {
+            system.push_str(APPLY_CASES);
+        }
         if !items(&t["imageSources"]).is_empty() {
             system.push_str(vision::INSTRUCTIONS);
         }
@@ -918,6 +1005,31 @@ mod tests {
         }
     }
 
+    #[test]
+    fn different_workflows_with_the_same_error_prefer_the_business_match() {
+        let saved = vec![
+            json!({"category":"experience","text":"问题　CRM 提交失败\n适用条件　销售线索\n做法　核对客户\n结果　已恢复"}),
+            json!({"category":"experience","text":"问题　ERP 提交失败\n适用条件　采购订单\n做法　核对库存\n结果　已恢复"}),
+            json!({"category":"experience","text":"问题　排班错误\n适用条件　夜班\n做法　ERP 采购订单提交失败\n结果　其他业务"}),
+            json!({"category":"knowledge","text":"规则　ERP 采购订单\n适用条件　国内\n例外　海外\n依据　合同"}),
+        ];
+        let current = json!({"current":true,"text":"erp 采购订单提交失败，怎么处理？"});
+        assert_eq!(
+            reply_memories(&saved, &[current], &V::Null, 3),
+            [&saved[1], &saved[3]]
+        );
+        let long = format!(
+            "问题　{}\n适用条件　需要已经完成审批\n做法　核实库存\n结果　{}",
+            "采购".repeat(120),
+            "通过".repeat(120)
+        );
+        let short = reference_excerpt(&long);
+        assert!(
+            width(&short) <= 320
+                && short.contains("需要已经完成审批")
+                && short.contains("核实库存")
+        );
+    }
     #[test]
     fn case_search_uses_the_quote_chain_but_not_an_old_draft_or_unrelated_context() {
         let saved = vec![
