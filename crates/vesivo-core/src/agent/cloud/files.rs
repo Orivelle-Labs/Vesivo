@@ -94,11 +94,19 @@ impl Reader<'_> {
             );
             match page_image {
                 Ok(image) if vision::jpeg(s(&image["jpeg"])) => {
-                    if s(&image["revision"])
-                        .parse::<u64>()
-                        .is_ok_and(|v| data["revision"] != v)
-                    {
-                        return Err(safe_error("protocol"));
+                    // The API may omit the screenshot revision, or encode it as
+                    // an integer or a decimal string. Never mix known versions.
+                    let revision = &image["revision"];
+                    if !revision.is_null() {
+                        let number = revision.as_u64().or_else(|| {
+                            revision
+                                .as_str()
+                                .filter(|v| v.bytes().all(|b| b.is_ascii_digit()))
+                                .and_then(|v| v.parse().ok())
+                        });
+                        if number != data["revision"].as_u64() {
+                            return Err(safe_error("protocol"));
+                        }
                     }
                     valid = true;
                     let jpeg = s(&image["jpeg"]).to_string();

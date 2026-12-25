@@ -59,17 +59,30 @@ fn line(out: &mut String) {
     }
 }
 
-fn append(out: &mut String, v: &V, depth: u8) {
+fn target(v: &V, links: &mut Vec<String>) {
+    if let Some(link) = vesivo_core::cloud::parse(s(v))
+        && !links.contains(&link.url)
+    {
+        links.push(link.url);
+    }
+}
+
+// Collect sources while rendering the visible nodes. The flattened display
+// text cannot distinguish link labels from destinations or adjacent URLs.
+fn append(out: &mut String, v: &V, depth: u8, mut links: Option<&mut Vec<String>>) {
     if depth > 12 || v.is_null() || v["visible"] == false {
         return;
     }
     if let Some(t) = v.as_str() {
         out.push_str(t);
+        if let Some(links) = links {
+            vesivo_core::cloud::extract(t, links);
+        }
         return;
     }
     if let Some(row) = v.as_array() {
         for node in row {
-            append(out, node, depth + 1);
+            append(out, node, depth + 1, links.as_deref_mut());
         }
         return;
     }
@@ -100,11 +113,20 @@ fn append(out: &mut String, v: &V, depth: u8) {
         }
         "button" => {
             out.push('【');
-            append(out, &v["text"], depth + 1);
+            append(out, &v["text"], depth + 1, None);
             if out.len() == start + '【'.len_utf8() {
                 out.truncate(start)
             } else {
-                out.push('】')
+                out.push('】');
+                if let Some(links) = links {
+                    target(&v["url"], links);
+                    target(&v["multi_url"]["url"], links);
+                    for action in items(&v["behaviors"]) {
+                        if action["visible"] != false && action["type"] == "open_url" {
+                            target(&action["default_url"], links);
+                        }
+                    }
+                }
             }
         }
         "hr" => out.push_str("——"),
@@ -114,15 +136,22 @@ fn append(out: &mut String, v: &V, depth: u8) {
         "plain_text" | "markdown" | "lark_md" | "md" | "text" | "a" | "b" | "strong" => {
             let t = v["text"].as_str().unwrap_or_else(|| s(&v["content"]));
             out.push_str(t);
+            if let Some(links) = links {
+                if tag == "a" {
+                    target(&v["href"], links);
+                } else {
+                    vesivo_core::cloud::extract(t, links);
+                }
+            }
         }
         "div" | "note" | "column_set" | "column" | "action" | "collapsible_panel" | "" => {
-            append(out, &v["text"], depth + 1);
+            append(out, &v["text"], depth + 1, links.as_deref_mut());
             for key in ["fields", "columns", "elements", "actions"] {
                 for child in items(&v[key]) {
                     if tag != "note" && out.len() > start {
                         line(out);
                     }
-                    append(out, child, depth + 1);
+                    append(out, child, depth + 1, links.as_deref_mut());
                 }
             }
         }
@@ -134,13 +163,15 @@ fn append(out: &mut String, v: &V, depth: u8) {
     }
 }
 
-pub(super) fn extract(content: &V) -> Option<String> {
+pub(super) fn extract(content: &V, mut links: Option<&mut Vec<String>>) -> Option<String> {
     let card = localized(content.get("post").unwrap_or(content));
+    let linked = card["card_link"].is_object();
     let mut out = String::new();
     append(
         &mut out,
         card.get("title").unwrap_or(&card["header"]["title"]),
         0,
+        links.as_deref_mut().filter(|_| !linked),
     );
     if !out.trim().is_empty() {
         out = format!("<b>{out}</b>");
@@ -157,66 +188,20 @@ pub(super) fn extract(content: &V) -> Option<String> {
     .find(|v| v.is_array());
     for row in rows.into_iter().flat_map(items) {
         line(&mut out);
-        append(&mut out, row, 0);
+        append(&mut out, row, 0, links.as_deref_mut());
     }
     if out.trim().is_empty() {
-        append(&mut out, &card["summary"], 0);
+        append(
+            &mut out,
+            &card["summary"],
+            0,
+            links.as_deref_mut().filter(|_| !linked),
+        );
+    }
+    if linked && let Some(links) = links {
+        target(&card["card_link"]["url"], links);
+        target(&card["card_link"]["default_url"], links);
     }
     let text = out.trim();
     (!text.is_empty()).then(|| text.to_owned())
-}
-
-// Follow visible inline links, never the contents of callback actions,
-// hidden locales, arbitrary card metadata or documents found inside a document.
-pub(super) fn cloud_links(content: &V, out: &mut Vec<String>) {
-    fn target(v: &V, links: &mut Vec<String>) {
-        if let Some(link) = vesivo_core::cloud::parse(s(v))
-            && !links.contains(&link.url)
-        {
-            links.push(link.url);
-        }
-    }
-    fn visit(v: &V, links: &mut Vec<String>, depth: u8) {
-        if depth > 12 || v.is_null() || v["visible"] == false {
-            return;
-        }
-        if let Some(row) = v.as_array() {
-            for child in row {
-                visit(child, links, depth + 1);
-            }
-            return;
-        }
-        match s(&v["tag"]) {
-            "a" => target(&v["href"], links),
-            "button" => {
-                target(&v["url"], links);
-                target(&v["multi_url"]["url"], links);
-                for action in items(&v["behaviors"]) {
-                    if action["type"] == "open_url" {
-                        target(&action["default_url"], links);
-                    }
-                }
-            }
-            "div" | "note" | "column_set" | "column" | "action" | "collapsible_panel" | "" => {
-                for field in ["text", "fields", "columns", "elements", "actions"] {
-                    visit(&v[field], links, depth + 1);
-                }
-            }
-            _ => {}
-        }
-    }
-    let card = localized(content.get("post").unwrap_or(content));
-    for body in [
-        &card["content"],
-        &card["elements"],
-        &card["body"]["elements"],
-        localized(&card["i18n_elements"]),
-    ] {
-        if body.is_array() {
-            visit(body, out, 0);
-            break;
-        }
-    }
-    target(&card["card_link"]["url"], out);
-    target(&card["card_link"]["default_url"], out);
 }

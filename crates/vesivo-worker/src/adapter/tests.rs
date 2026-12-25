@@ -978,3 +978,76 @@ fn cloud_references_follow_visible_links_only() {
         assert!(!r.to_string().contains(bad));
     }
 }
+
+#[test]
+fn cloud_links_use_the_selected_range_instead_of_the_display_label() {
+    let book = "https://fixture.feishu.cn/sheets/BookFixture01";
+    let selected = format!("{book}?sheet=tab1&range=A1:B2");
+    let expected = format!("{book}?range=A1%3AB2&sheet=tab1");
+    let p = json!({"messageId":"om_fixture"});
+    for (typ, body) in [
+        (
+            "post",
+            json!({"content":[[{"tag":"a","text":book,"href":selected}]]}),
+        ),
+        (
+            "interactive",
+            json!({"elements":[{"tag":"button","text":{"tag":"plain_text","content":book},
+            "behaviors":[{"type":"open_url","default_url":selected},{"type":"open_url","default_url":book,"visible":false}]}]}),
+        ),
+        (
+            "interactive",
+            json!({"elements":[{"tag":"markdown","content":format!("[{book}]({selected})")}]}),
+        ),
+        (
+            "interactive",
+            json!({"header":{"title":{"tag":"plain_text","content":book}},
+            "card_link":{"url":selected}}),
+        ),
+    ] {
+        let msg = json!({"message_id":p["messageId"],"chat_id":"oc_fixture","create_time":"1754000123000","msg_type":typ,
+            "sender":{"sender_type":"user","id":"ou_fixture"},"body":{"content":body.to_string()}});
+        let r = envelope("getMessage", &p, json!({"items":[msg]}));
+        let message = &r["data"]["message"];
+        assert!(s(&message["richText"]).contains(book));
+        assert_eq!(message["cloudLinks"], json!([expected]), "{typ} {message}");
+    }
+}
+
+#[test]
+fn cloud_links_keep_visible_text_and_drop_unusable_targets_and_hidden_fields() {
+    let url = "https://team.feishu.cn/docx/DocToken01";
+    let other = "https://team.feishu.cn/docx/OtherToken";
+    let p = json!({"messageId":"om_fixture"});
+    for (typ, body) in [
+        (
+            "post",
+            json!({"content":[[{"tag":"text","text":url},
+            {"tag":"a","text":other,"href":"https://example.org/"},
+            {"tag":"text","text":other,"visible":false}]]}),
+        ),
+        (
+            "interactive",
+            json!({"body":{"elements":[{"tag":"div","text":{"tag":"plain_text","content":url}},
+            {"tag":"button","text":{"tag":"plain_text","content":other},"value":{"url":other}}]},
+            "summary":other}),
+        ),
+        (
+            "interactive",
+            json!({"summary":{"tag":"plain_text","content":url}}),
+        ),
+        (
+            "post",
+            json!({"title":url,"content":[[{"tag":"text","text":"说明"}]]}),
+        ),
+    ] {
+        let msg = json!({"message_id":p["messageId"],"chat_id":"oc_fixture","create_time":"1754000123000","msg_type":typ,
+            "sender":{"sender_type":"user","id":"ou_fixture"},"body":{"content":body.to_string()}});
+        let r = envelope("getMessage", &p, json!({"items":[msg]}));
+        assert_eq!(
+            r["data"]["message"]["cloudLinks"],
+            json!([url]),
+            "{typ} {r}"
+        );
+    }
+}

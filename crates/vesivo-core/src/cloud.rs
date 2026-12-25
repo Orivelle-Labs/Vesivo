@@ -79,10 +79,14 @@ pub fn parse(raw: &str) -> Option<Link> {
 }
 
 pub fn extract(text: &str, out: &mut Vec<String>) {
+    // A Markdown link label may itself look like a much broader document
+    // reference. Keep the destination, never use the label as another source.
+    static LABELS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\[[^\[\]\r\n]*\]\(").unwrap());
+    let text = LABELS.replace_all(text, "(");
     static LINKS: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r#"(?i)(?:^|[\s\p{Han}（(【\[<「“"'，,。：:！、])(?P<link>https://[a-z0-9.-]+/(?:docx|wiki|docs|sheets|base|file|slides)/[a-z0-9_-]{8,128}/?(?:[?#][^\s<>）)】\]”，。！？、；"']*)?)"#).unwrap()
     });
-    for hit in LINKS.captures_iter(text) {
+    for hit in LINKS.captures_iter(&text) {
         let link = hit.name("link").unwrap();
         if text[link.end()..]
             .starts_with(|c: char| c.is_ascii_alphanumeric() || "/%_-\\".contains(c))
