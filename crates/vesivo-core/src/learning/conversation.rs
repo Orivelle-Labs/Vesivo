@@ -96,7 +96,7 @@ struct Scope {
     grant: V,
     owner: String,
 }
-fn eligible(m: &V, chat: &str, since: i64, now: i64) -> bool {
+pub(crate) fn eligible(m: &V, chat: &str, since: i64, now: i64) -> bool {
     usable(m, since)
         && time(m) <= now
         && experience::message_text(m).is_some()

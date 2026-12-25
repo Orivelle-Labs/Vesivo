@@ -324,6 +324,78 @@ fn next(v: &mut Service, h: &Mock, body: &str) {
 }
 
 #[test]
+fn retention_keeps_one_link_to_a_selected_cached_quote_only_until_review() {
+    for action in ["dismiss", "confirm"] {
+        let (dir, h, mut v) = setup();
+        let parent = merged(
+            incoming(GROUP, "om_cached", "导入前核对业务主体"),
+            &json!({"createTimeMs":h.now()+1000}),
+        );
+        h.direct_reads
+            .lock()
+            .unwrap()
+            .insert("om_cached".into(), ok(json!({"message":parent})));
+        let links: &[&str] = if action == "dismiss" {
+            &["om_link"]
+        } else {
+            &["om_link", "om_another", "om_recalled"]
+        };
+        for &id in links {
+            h.feed(
+                &mut v,
+                merged(
+                    incoming(GROUP, id, "不要发送这条回复"),
+                    &json!({"parentId":"om_cached","deleted":id=="om_recalled"}),
+                ),
+            );
+        }
+        let page = call(
+            &mut v,
+            "data.messages",
+            json!({"chatId":GROUP,"summary":{"mode":"search","query":"业务主体"}}),
+        );
+        assert_eq!(page["messages"][0]["messageId"], "om_cached");
+        let mut selection = chosen(&page, &[0]);
+        selection["selection"]["category"] = json!("knowledge");
+        h.push(answer(r#"{"rule":"核对业务主体","conditions":"导入前","exceptions":"未说明","evidence":"原文要求"}"#));
+        call(&mut v, "agent.learnNow", selection);
+        v.agent_tick().unwrap();
+        let req = h.requests.lock().unwrap()[0].clone();
+        let data = parse(s(&req["messages"][1]["content"])).unwrap();
+        assert_eq!(items(&data["messages"]).len(), 1);
+        assert_eq!(data["messages"][0]["text"], parent["text"]);
+        assert!(!req.to_string().contains("不要发送这条回复"));
+        let note = &v.proposals(&v.active_key().unwrap(), None).unwrap()[0];
+        assert_eq!(note["source"]["messageIds"], json!(["om_cached"]));
+        let id = &note["memoryId"];
+        h.advance(8 * DAY);
+        v.retention_tick().unwrap();
+        let review = call(
+            &mut v,
+            "memory.list",
+            json!({"section":"source","memoryId":id}),
+        );
+        assert_eq!(items(&review["messages"]).len(), 1, "{review}");
+        assert_eq!(review["messages"][0]["text"], parent["text"]);
+        assert_eq!(v.list_messages(GROUP, None).unwrap().len(), 1);
+        call(
+            &mut v,
+            "memory.manage",
+            json!({"action":action,"memoryId":id}),
+        );
+        h.advance(HOUR);
+        v.retention_tick().unwrap();
+        assert!(v.list_messages(GROUP, None).unwrap().is_empty());
+        assert!(
+            !message_db(&dir, &v)
+                .exists("SELECT 1 FROM message_quotes", [])
+                .unwrap()
+        );
+        assert_eq!((h.count(), h.writes()), (1, 0));
+    }
+}
+
+#[test]
 fn retention_keeps_both_sides_until_learning_and_review_finish() {
     for edit in [false, true] {
         let (dir, h, mut v) = setup();
