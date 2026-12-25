@@ -4,7 +4,7 @@
 use super::*;
 use zeroize::Zeroizing;
 
-fn managed(path: &Path) -> Result<V> {
+pub(super) fn managed(path: &Path) -> Result<V> {
     let file = fs::OpenOptions::new()
         .read(true)
         .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
@@ -153,14 +153,14 @@ fn awaiting(p: &V, now: i64) -> bool {
 }
 
 impl Service {
-    fn config_path(&self) -> PathBuf {
-        self.feishu_root().join("config/config.json")
+    pub(super) fn config_path(&self) -> Result<PathBuf> {
+        Ok(self.selected_directory()?.join("config/config.json"))
     }
     pub(super) fn configured_app(&self) -> Result<String> {
-        Ok(s(&managed(&self.config_path())?["apps"][0]["appId"]).to_owned())
+        Ok(s(&managed(&self.config_path()?)?["apps"][0]["appId"]).to_owned())
     }
     pub(super) fn has_config(&self) -> Result<bool> {
-        match fs::symlink_metadata(self.config_path()) {
+        match fs::symlink_metadata(self.config_path()?) {
             Ok(_) => Ok(true),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
             Err(_) => fail("storage", "无法核对现有独立配置，未开始新的准备。"),
@@ -177,16 +177,20 @@ impl Service {
         identity: Option<&str>,
     ) -> Result<()> {
         let revision = self.revision()?;
-        let c = managed(&self.config_path()).ok();
+        let c = managed(&self.config_path()?).ok();
         self.running_connection()?;
         if self.revision()? != revision {
             return fail("conflict", "核对期间状态已变化，未恢复内部配置或发起授权。");
         }
-        let marker = c.as_ref().and_then(proof).filter(|hash| {
-            self.connection
-                .get("savedConfigurationAuthorization")
-                .is_none_or(|v| v == hash)
-                && identity.is_none_or(|id| c.as_ref().unwrap()["apps"][0]["appId"] == id)
+        let marker = c.as_ref().and_then(|config| {
+            let app = &config["apps"][0]["appId"];
+            proof(config).filter(|hash| {
+                self.connection
+                    .get("savedConfigurationAuthorization")
+                    .is_none_or(|v| v == hash)
+                    && identity.is_none_or(|id| app == id)
+                    && (!self.replacing_app() || self.candidate_matches(app))
+            })
         });
         let Some(marker) = marker else {
             self.connection["configState"] = json!("recovery_required");
@@ -211,13 +215,14 @@ impl Service {
         Ok(())
     }
     pub(super) fn require_dpop(&mut self, check_only: bool) -> Result<bool> {
-        let Ok(c) = managed(&self.config_path()) else {
+        let Ok(c) = managed(&self.config_path()?) else {
             self.login_failure(&json!({"kind":"auth","subtype":"dpop_config"}))?;
             return Ok(false);
         };
         if self.connection["authorizationApp"]
             .as_str()
             .is_some_and(|app| c["apps"][0]["appId"] != app)
+            || self.replacing_app() && !self.candidate_matches(&c["apps"][0]["appId"])
         {
             self.login_failure(&json!({"kind":"auth","subtype":"dpop_config"}))?;
             return Ok(false);
@@ -229,7 +234,7 @@ impl Service {
             let out = self.cli("requireDpop", &json!({}))?;
             self.running_connection()?;
             if out["ok"] == true
-                && managed(&self.config_path()).is_ok_and(|v| {
+                && managed(&self.config_path()?).is_ok_and(|v| {
                     v["apps"][0]["dpopMode"] == "required"
                         && v["apps"][0]["appId"] == c["apps"][0]["appId"]
                 })
@@ -384,6 +389,13 @@ impl Service {
                             if !app_id(&r["client_id"]) || !secret(&r["client_secret"]) {
                                 return Err(safe_error("protocol"));
                             }
+                            if self.replacing_app()
+                                && r["client_id"]
+                                    == self.connection["previousConnection"]["authorizationApp"]
+                            {
+                                self.running_connection()?;
+                                return self.return_to_original(SelectionEnd::SameApp);
+                            }
                             let created = json!({"stage":"created","appId":r["client_id"],"appSecret":r["client_secret"],"createdAtMs":self.now()});
                             // Preserve the result even when the user cancelled while this
                             // response was in flight. A cancelled operation must not invoke CLI.
@@ -407,6 +419,17 @@ impl Service {
         }
         self.running_connection()?;
         self.ephemeral = V::Null;
+        if self.replacing_app() {
+            if pending["appId"] == self.connection["previousConnection"]["authorizationApp"] {
+                return self.return_to_original(SelectionEnd::SameApp);
+            }
+            if self.connection["authorizationApp"].is_string()
+                && self.connection["authorizationApp"] != pending["appId"]
+            {
+                return Err(safe_error("storage"));
+            }
+            self.connection["authorizationApp"] = pending["appId"].clone();
+        }
         self.connection["configState"] = json!("remote_created_local_pending");
         self.connection["oauthState"] = json!("polling");
         self.changed()?;
@@ -419,7 +442,7 @@ impl Service {
         )?;
         self.running_connection()?;
         if saved["ok"] != true
-            || !managed(&self.config_path())
+            || !managed(&self.config_path()?)
                 .is_ok_and(|v| v["apps"][0]["appId"] == pending["appId"])
         {
             self.connection["configState"] = json!("recovery_required");

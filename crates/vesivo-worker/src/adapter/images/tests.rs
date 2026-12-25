@@ -109,15 +109,15 @@ fn vision_cli_receipt_normalizes_pixels_checks_size_and_drops_each_file() {
     };
     let args = json!({"messageId":"om_fixture","imageKey":"img_local"});
     install(png.len());
-    let result = download(&root.0, &cli, &args, &|| false);
+    let command = || environment(&root.0, &cli, base.parent().unwrap());
+    let result = download(command(), &args, &|| false);
     assert_eq!(result["kind"], "success");
     assert_eq!(result["data"]["messageId"], args["messageId"]);
     assert!(crate::valid_images(&json!([result["data"]])));
     assert_eq!(fs::read_dir(&base).unwrap().count(), 0);
     let media = json!({"token":"DocImage01"});
     assert!(vision::jpeg(s(&download_cloud(
-        &root.0,
-        &cli,
+        command(),
         "cloudMedia",
         &media,
         &|| false
@@ -125,8 +125,7 @@ fn vision_cli_receipt_normalizes_pixels_checks_size_and_drops_each_file() {
     assert_eq!(fs::read_dir(&base).unwrap().count(), 0);
     assert_eq!(
         download_cloud(
-            &root.0,
-            &cli,
+            command(),
             "cloudMedia",
             &json!({"token":"../evil"}),
             &|| false
@@ -134,11 +133,8 @@ fn vision_cli_receipt_normalizes_pixels_checks_size_and_drops_each_file() {
         false
     );
     install(png.len() + 1);
-    assert_eq!(
-        download(&root.0, &cli, &args, &|| false)["kind"],
-        "protocol"
-    );
-    assert_eq!(download(&root.0, &cli, &args, &|| true)["ok"], false);
+    assert_eq!(download(command(), &args, &|| false)["kind"], "protocol");
+    assert_eq!(download(command(), &args, &|| true)["ok"], false);
     assert_eq!(fs::read_dir(&base).unwrap().count(), 0);
 }
 
@@ -157,15 +153,15 @@ printf '%s' '{"ok":true,"identity":"user","data":{"file_token":"FileFixture42","
 "#).unwrap();
     fs::set_permissions(&cli, fs::Permissions::from_mode(0o700)).unwrap();
     let args = json!({"token":"FileFixture42"});
-    let response = download_cloud(&root.0, &cli, "cloudFile", &args, &|| false);
+    let command = || environment(&root.0, &cli, base.parent().unwrap());
+    let response = download_cloud(command(), "cloudFile", &args, &|| false);
     assert_eq!(response["data"]["text"], "cloud-data", "{response}");
     assert_eq!(s(&response["data"]["digest"]).len(), 64);
     assert!(!response.to_string().contains("secret"));
     assert_eq!(fs::read_dir(&base).unwrap().count(), 0);
     assert_eq!(
         download_cloud(
-            &root.0,
-            &cli,
+            command(),
             "cloudFile",
             &json!({"token":"FileFixture42","file":"unexpected"}),
             &|| false

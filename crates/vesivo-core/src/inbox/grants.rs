@@ -328,7 +328,7 @@ impl Service {
         Ok(())
     }
 
-    pub(crate) fn revoke_all(&mut self, chat: Option<&str>) -> Result<()> {
+    pub(crate) fn revoke_all(&self, chat: Option<&str>) -> Result<()> {
         let key = self.active_key()?;
         if key.is_empty() {
             return Ok(());

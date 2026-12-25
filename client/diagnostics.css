@@ -7,6 +7,10 @@
 #vesivo-ui .vx .connection-links button+button {position:relative;margin-left:9px}
 #vesivo-ui .vx .connection-links button+button:before {content:'';position:absolute;width:1px;height:13px;background:var(--border);left:-10px}
 #vesivo-ui .vx .connection-links button:first-child:not(:only-child) {color:var(--sub)}
+#vesivo-ui .vx .app-selection .cbody h2 {font-size:21px;text-wrap:balance}
+#vesivo-ui .vx .app-selection .cbody>p {white-space:pre-line;line-height:1.65;text-wrap:pretty}
+#vesivo-ui .vx .app-selection .connection-links {flex-wrap:wrap;row-gap:0}
+#vesivo-ui .vx .app-selection .connection-links button {white-space:nowrap}
 #vesivo-ui .vs-dialog.vx-modal:has(.vd){width:fit-content;overflow:hidden;border-radius:18px}
 #vesivo-ui .vd {
   display:flex;flex-direction:column;position:relative;max-width:calc(100vw - 42px);max-height:calc(100dvh - 52px);

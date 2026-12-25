@@ -1,5 +1,5 @@
-//! Local, bounded diagnostics. Only enum values, generated IDs and numeric
-//! metadata can cross this boundary. Never pass an error message or CLI output.
+//! Local, bounded diagnostics. Only enum values, generated IDs, validated
+//! request IDs and numeric metadata cross this boundary. No raw CLI output.
 use crate::*;
 use chrono::{Local, TimeZone};
 use serde::{Deserialize, Serialize};
@@ -206,6 +206,10 @@ struct Record {
     steps: Vec<(Stage, i64)>,
     code: Code,
     initial: Option<Code>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    app_tag: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    feishu_log_id: Option<String>,
 }
 #[derive(Clone)]
 pub(crate) struct Trace {
@@ -230,6 +234,8 @@ impl Trace {
                 steps: vec![(first, at)],
                 code: Code::Unknown,
                 initial: None,
+                app_tag: None,
+                feishu_log_id: None,
             },
             replaces: None,
             clock: Instant::now(),
@@ -308,6 +314,31 @@ impl Service {
         if let Some(t) = self.diagnostics.auth.borrow_mut().as_mut() {
             t.step(step, self.now());
         }
+    }
+    pub(crate) fn auth_app(&self, app: &str) {
+        if let Some(t) = self.diagnostics.auth.borrow_mut().as_mut() {
+            // Stable only inside this local profile. Never export App ID,
+            // tenant, account, session or the salt.
+            let hash = digest(&json!(["diagnostic-app-v1", self.profile_instance, app]));
+            t.record.app_tag = u64::from_str_radix(&hash[..12], 16).ok();
+        }
+    }
+    pub(crate) fn auth_exchange_id(&self, value: &V) {
+        if let Some(t) = self.diagnostics.auth.borrow_mut().as_mut() {
+            t.record.feishu_log_id = value
+                .as_str()
+                .filter(|s| valid_feishu_log_id(s))
+                .map(str::to_owned);
+        }
+    }
+    pub(crate) fn current_bearer_failure(&self) -> bool {
+        self.current_diagnostic_id().is_some()
+            && self
+                .diagnostics
+                .current
+                .borrow()
+                .as_ref()
+                .is_some_and(|(_, r, _)| r.code == Code::BearerIssued)
     }
     pub(crate) fn auth_end(&self, code: Code, verified_key: Option<&str>) {
         let Some(t) = self.diagnostics.auth.take() else {

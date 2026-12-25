@@ -846,7 +846,7 @@ pub fn validate_request(r: &ProductRequest) -> NativeResult<()> {
         }
         "connection.start" => {
             let p: Start = decode(&r.params)?;
-            ensure(["create", "restore", "reauthorize"].contains(&p.mode.as_str()))?;
+            ensure(["create", "restore", "reauthorize", "replaceApp"].contains(&p.mode.as_str()))?;
         }
         "connection.archivePreparation" => {
             let p: ArchivePreparation = decode(&r.params)?;
@@ -1246,7 +1246,14 @@ mod tests {
         assert!(
             validate_request(&request("connection.start", json!({"mode":"reauthorize"}))).is_ok()
         );
+        assert!(
+            validate_request(&request("connection.start", json!({"mode":"replaceApp"}))).is_ok()
+        );
         for params in [
+            json!({"mode":"replaceApp","appId":"cli_other"}),
+            json!({"mode":"replaceApp","slot":"11111111-1111-4111-8111-111111111111"}),
+            json!({"mode":"replaceApp","configDir":"../feishu"}),
+            json!({"mode":"replaceApp","dpopMode":"preferred"}),
             json!({"mode":"reauthorize","appId":"cli_other"}),
             json!({"mode":"reauthorize","dpopMode":"preferred"}),
             json!({"mode":"reset"}),

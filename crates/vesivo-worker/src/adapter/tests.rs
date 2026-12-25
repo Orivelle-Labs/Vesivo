@@ -872,10 +872,37 @@ fn empty_availability_requires_exact_shape_and_verified_owner_primary() {
     }
 }
 #[test]
+fn a_selected_app_uses_one_private_home_for_credentials_downloads_and_logs() {
+    let root = Path::new("/synthetic/root");
+    let id = uuid::Uuid::new_v4();
+    let dir = vesivo_core::feishu_directory(root, Some(id));
+    assert_eq!(dir, root.join(format!("external/v1/feishu/app-{id}")));
+    let cmd = environment(root, Path::new("/synthetic/lark-cli"), &dir);
+    assert_eq!(cmd.get_current_dir(), Some(dir.join("cwd").as_path()));
+    let env: std::collections::HashMap<_, _> = cmd
+        .get_envs()
+        .map(|(k, v)| (k.to_str().unwrap(), Path::new(v.unwrap())))
+        .collect();
+    for (key, sub) in [
+        ("HOME", "home"),
+        ("TMPDIR", "tmp"),
+        ("XDG_CONFIG_HOME", "config"),
+        ("XDG_CACHE_HOME", "cache"),
+        ("XDG_DATA_HOME", "data"),
+        ("XDG_STATE_HOME", "state"),
+        ("LARKSUITE_CLI_CONFIG_DIR", "config"),
+        ("LARKSUITE_CLI_LOG_DIR", "logs"),
+    ] {
+        assert_eq!(env[key], dir.join(sub));
+    }
+}
+
+#[test]
 fn child_isolation_input_bounds_and_cancellation() {
     let env = environment(
         Path::new("/synthetic/root"),
         Path::new("/synthetic/lark-cli"),
+        Path::new("/synthetic/root/external/v1/feishu"),
     );
     let keys: std::collections::HashMap<_, _> = env
         .get_envs()

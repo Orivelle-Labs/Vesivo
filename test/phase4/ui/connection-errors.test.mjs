@@ -106,6 +106,65 @@ test('DPoP recovery distinguishes an old login, issuance and readback without re
   assert.doesNotMatch(await f.html(),/重新申请授权/);
 });
 
+test('only an explicit bearer result offers app selection, without a hint on first connection', async t => {
+  const f = fixture(t);
+  const base = { ...f.client.snapshot.connection, attemptId:null, sessionId:null,
+    independentStorageAccepted:false, configState:'missing', oauthState:'disconnected' };
+  f.client.snapshot = { ...f.client.snapshot, connection:base };
+  assert.match(await f.html(), /使用本人的飞书账号登录，连接后再开启收信。/);
+  assert.doesNotMatch(await f.html(), /专用应用|重新选择飞书应用|使用原应用重试/);
+  await f.ui.start('replaceApp');
+  assert.equal(f.calls.length, 0);
+  const failed = { ...f.client.snapshot.connection, independentStorageAccepted:true, configState:'ready',
+    oauthState:'needs_authorization', dpopFailure:'issuance', bearerRecovery:'single', diagnosticId:anotherId,
+    sessionId:attemptId, reason:'旧版提示', accountAlias:null };
+  f.client.snapshot = { ...f.client.snapshot, connection:failed };
+  const html = await f.html();
+  assert.match(html, /当前飞书应用未能完成安全登录/);
+  assert.match(html, /飞书本次返回的登录凭据未绑定这台设备。\s*你可以重新选择飞书应用，建议为青雀创建一个专用应用。/);
+  assert.match(html, /重新选择飞书应用.*使用原应用重试.*查看诊断.*稍后处理/s);
+  assert.doesNotMatch(html, /已保留|配置已保留|旧版提示|知道了|重新申请授权|归档这次/);
+  assert.equal(f.calls.length, 0);
+  await f.ui.start('replaceApp');
+  assert.deepEqual(f.calls.map(({method,params,expectedRevision})=>[method,params,expectedRevision]),
+    [['connection.start',{mode:'replaceApp'},7]]);
+  await f.ui.start('reauthorize');
+  assert.deepEqual(f.calls.at(-1).params, {mode:'reauthorize'});
+  await f.ui.close(false);
+  assert.equal(f.calls.length, 2);
+  assert.equal(f.client.connectionOpen, false);
+});
+
+test('same application, two failures and interrupted selection have distinct recovery actions', async t => {
+  const f = fixture(t);
+  const base = { ...f.client.snapshot.connection, configState:'ready', oauthState:'needs_authorization',
+    dpopFailure:'issuance', diagnosticId:anotherId, accountAlias:null };
+  const show = async patch => {
+    f.client.snapshot = { ...f.client.snapshot, connection:{...base, ...patch} };
+    return f.html();
+  };
+  assert.match(await show({bearerRecovery:'same'}), /选中了原飞书应用.*重新选择飞书应用.*使用原应用重试/s);
+  assert.match(await show({bearerRecovery:'failed'}), /未能切换飞书应用.*已返回原应用/s);
+  const multiple = await show({bearerRecovery:'multiple'});
+  assert.match(multiple, /两个不同的应用.*联系飞书支持.*查看诊断.*使用原应用重试.*稍后处理/s);
+  assert.doesNotMatch(multiple, /重新选择飞书应用|专用应用|重新申请授权/);
+  await f.ui.start('replaceApp');
+  assert.equal(f.calls.length, 0);
+  const interrupted = await show({replacingApp:true, diagnosticId:null, dpopFailure:undefined,
+    configState:'recovery_required', oauthState:'cancelled'});
+  assert.match(interrupted, /恢复本次连接.*返回原应用/s);
+  assert.doesNotMatch(interrupted, /归档这次|重新选择飞书应用/);
+  assert.equal(f.ui.startMode.value, 'restore');
+  const pending = await show({replacingApp:true, dpopFailure:undefined, diagnosticId:null,
+    identityState:'awaiting_confirmation', oauthState:'complete', displayName:'待核对账号', accountAlias:'account-000001'});
+  assert.match(pending, /待核对账号.*权限需重新设置.*确认并切换.*返回原应用/s);
+  assert.doesNotMatch(pending, /切换账号|确认并连接|归档这次/);
+  assert.equal(f.calls.length, 0);
+  await f.ui.close(false);
+  assert.deepEqual(f.calls.map(r=>r.method), ['connection.cancel']);
+  assert.equal(f.client.connectionOpen, true, 'failed cancellation keeps the decision visible');
+});
+
 test('the default action closes a failed issuance and the secondary diagnostic stays tied to its session', async t => {
   const f = fixture(t);
   const connection = { ...f.client.snapshot.connection, configState:'ready', oauthState:'needs_authorization',

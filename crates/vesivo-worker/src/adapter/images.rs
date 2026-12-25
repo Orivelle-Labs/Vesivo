@@ -110,20 +110,14 @@ fn plan(p: &V) -> Option<Plan> {
     Some(plan)
 }
 
-pub(super) fn download(root: &Path, cli: &Path, p: &V, cancelled: &dyn Fn() -> bool) -> V {
+pub(super) fn download(cmd: Command, p: &V, cancelled: &dyn Fn() -> bool) -> V {
     let Some(plan) = plan(p) else {
         return fail("validation");
     };
-    downloaded(root, cli, "messageImage", p, plan, cancelled)
+    downloaded(cmd, "messageImage", p, plan, cancelled)
 }
 
-pub(super) fn download_cloud(
-    root: &Path,
-    cli: &Path,
-    name: &str,
-    p: &V,
-    cancelled: &dyn Fn() -> bool,
-) -> V {
+pub(super) fn download_cloud(cmd: Command, name: &str, p: &V, cancelled: &dyn Fn() -> bool) -> V {
     let t = s(&p["token"]);
     if !token(t, 8, 128) || p.as_object().is_none_or(|o| o.len() != 1) {
         return fail("validation");
@@ -159,21 +153,16 @@ pub(super) fn download_cloud(
     };
     plan.timeout = Duration::from_secs(15);
     plan.cap = 65536;
-    downloaded(root, cli, name, p, plan, cancelled)
+    downloaded(cmd, name, p, plan, cancelled)
 }
 
-fn downloaded(
-    root: &Path,
-    cli: &Path,
-    name: &str,
-    p: &V,
-    plan: Plan,
-    cancelled: &dyn Fn() -> bool,
-) -> V {
-    let Ok(dir) = Scratch::create(&root.join("external/v1/feishu/cwd")) else {
+fn downloaded(mut cmd: Command, name: &str, p: &V, plan: Plan, cancelled: &dyn Fn() -> bool) -> V {
+    let Some(dir) = cmd
+        .get_current_dir()
+        .and_then(|cwd| Scratch::create(cwd).ok())
+    else {
         return fail("storage");
     };
-    let mut cmd = environment(root, cli);
     cmd.current_dir(&dir.0);
     // Limit only the child performing this read, including temporary output.
     unsafe {

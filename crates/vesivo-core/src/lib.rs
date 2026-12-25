@@ -15,6 +15,7 @@ mod diagnostics;
 pub use diagnostics::valid_diagnostic_request;
 pub mod cloud;
 mod feishu;
+pub use feishu::{feishu_directory, valid_feishu_log_id};
 mod focus;
 mod inbox;
 mod learning;
@@ -35,10 +36,10 @@ pub use storage::Owner;
 /// handle must cancel and join its CLI; database access remains on the coordinator.
 pub type LoginWait = Box<dyn FnMut() -> Result<Option<V>> + Send>;
 pub trait Host: Send + Sync {
-    fn wait_login(&self, code: &str) -> Result<LoginWait> {
+    fn wait_login(&self, code: &str, slot: Option<uuid::Uuid>) -> Result<LoginWait> {
         let mut result = Some(self.call(
             "cli",
-            json!({"name":"completeLogin","params":{"deviceCode":code}}),
+            json!({"name":"completeLogin","params":{"deviceCode":code},"slot":slot}),
         )?);
         Ok(Box::new(move || Ok(result.take())))
     }
