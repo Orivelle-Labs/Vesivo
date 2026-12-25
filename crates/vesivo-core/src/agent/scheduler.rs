@@ -163,15 +163,15 @@ impl Service {
                     ],
                 );
                 row["hasPendingCalls"] = json!(!items(&t["pendingCalls"]).is_empty());
+                if t["rewrite"].is_object() {
+                    row["rewriting"] = json!(true);
+                }
                 row
             })
             .collect();
         let mut tasks = visible.into_iter().take(100).cloned().collect::<Vec<_>>();
         for t in &mut tasks {
-            if t["rewrite"].is_object() {
-                remove(t, &["rewrite"]);
-                t["rewriting"] = json!(true);
-            }
+            rewrite::present_rewrite(t);
             let stage = self.agent.image_request.borrow();
             if t["status"] == "running" && stage["taskId"] == t["taskId"] && !stage.is_null() {
                 t["imageRequest"] = stage.clone();
@@ -577,12 +577,14 @@ impl Service {
                     json!({"status":"unknown","reason":safe_reason("unknown")}),
                 )
             } else if current["rewrite"].is_object()
-                && current["status"] == "running"
                 && !self.cancelled()
                 && !self.paused
                 && !self.sleeping
             {
-                if self.finish_rewrite(&current, None).is_ok() {
+                if current["status"] == "running"
+                    && !yes(&current["rewrite"]["restoreOnly"])
+                    && self.finish_rewrite(&current, None).is_ok()
+                {
                     return self.changed();
                 }
                 hold_for_owner(
@@ -598,6 +600,9 @@ impl Service {
                     json!({"status":"waiting_owner","reason":"本轮执行超时，进度已保留。"}),
                 )
             } else if self.cancelled() || self.paused || self.sleeping {
+                if current["rewrite"].is_object() {
+                    current["rewrite"]["restoreOnly"] = json!(true);
+                }
                 extend(
                     &mut current,
                     json!({"status":"paused","pauseSource":"runtime","reason":"当前活动已暂停，外部动作不会据此被视为未执行。"}),
@@ -629,6 +634,10 @@ impl Service {
         }
         if !t["review"].is_null() {
             return self.run_review(t, &p);
+        }
+        if yes(&t["rewrite"]["restoreOnly"]) {
+            self.finish_rewrite(&t, None)?;
+            return self.changed();
         }
         if t.get("rewrite").is_some() {
             self.rewrite_source(&t, &p)?;

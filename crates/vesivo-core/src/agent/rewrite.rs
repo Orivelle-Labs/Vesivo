@@ -1,5 +1,14 @@
 use super::*;
 
+// The private edit and directions are needed by the scheduler only. All
+// client projections expose progress without echoing either value.
+pub(super) fn present_rewrite(t: &mut V) {
+    if t.get("rewrite").is_some() {
+        remove(t, &["rewrite"]);
+        t["rewriting"] = json!(true);
+    }
+}
+
 // A revision is a new review of the same reply. The model can supply only
 // the body. Neither a previous decision nor a model call is dispatch authority.
 impl Service {

@@ -14,12 +14,12 @@ const approval = {
   chatId:'oc_shared', status:'pending', expiresAtMs:Number.MAX_SAFE_INTEGER, reason:'请核对并确认这条回复。',
   arguments:{text:'辛苦验证！'+marker, chatId:'oc_shared',parentMessageId:'om_one',sourceDocumentIds:[]},
 };
-function setup(t, changes = {}) {
+function setup(t, changes = {}, edit) {
   const scope = Vue.effectScope();
   t.after(() => scope.stop());
   const { descriptor } = parse(readFileSync(new URL('../../../client/components/ApprovalCard.vue', import.meta.url), 'utf8'));
   const stub = { default: () => null }, calls = [], edits = [];
-  const props = Vue.reactive({inline:true,redraft:true,approval:{...approval,...changes}});
+  const props = Vue.reactive({inline:true,redraft:true,edit,approval:{...approval,...changes}});
   const client = Vue.reactive({
     busy:false,canRunAgent:true,snapshot:{connection:{accountAlias:'one',sessionId:'s1'},runtime:{paused:false,sleeping:false},
       agent:{enabled:true,policies:[],approvals:[props.approval],tasks:[]}},
@@ -99,7 +99,7 @@ test('restore is an editable local change and does not silently opt in to review
   ui.body.value='最新手改';
   ui.restoreDraft();
   assert.equal(ui.finalText.value,'上一稿'+marker);
-  assert.deepEqual(edits.at(-1),{body:'上一稿',learn:false});
+  assert.deepEqual(edits.at(-1),{body:'上一稿',learn:false,redo:{body:'最新手改',learn:true}});
   ui.restoreDraft();
   assert.equal(ui.finalText.value,'最新手改'+marker);
   assert.deepEqual(calls,[]);
@@ -110,6 +110,11 @@ test('restore is an editable local change and does not silently opt in to review
 });
 
 test('a second click on the generate button cannot send the replacement approval',()=>{
+  for (const [name,key] of [['OverviewPage','review'],['ConversationsPage','active']]) {
+    const { descriptor }=parse(readFileSync(new URL('../../../client/pages/'+name+'.vue',import.meta.url),'utf8'));
+    const wrapper=descriptor.template.content.split('<ConversationReview ')[0].split('<').findLast(tag=>tag.includes('guardTurnClick('));
+    assert.ok(wrapper?.includes('@click.capture="guardTurnClick($event,'+key+'.key)"'),name);
+  }
   const task={taskId:'turn',businessKey:'inbox:turn',chatId:approval.chatId,informationVersion:2,status:'waiting_owner'};
   const before=conversationQueue([task],[approval]).replies[0];
   const after=conversationQueue([{...task,informationVersion:3}],[{...approval,approvalId:'draft-2'}]).replies[0];
@@ -122,4 +127,23 @@ test('a second click on the generate button cannot send the replacement approval
   click(after.key,230);
   assert.equal(stopped,true);
   assert.equal(progressLabel({...task,rewriting:true,status:'running'}),'正在按要求改写草稿');
+});
+
+test('switching conversations preserves the correction and both undo states within one approval',async t=>{
+  const revised={previousDraft:'最初的正文'};
+  const first=setup(t,revised);
+  first.ui.body.value='改写后我手动改过';
+  first.ui.restoreDraft();
+  const other=setup(t,revised,first.edits.at(-1));
+  assert.equal(other.ui.body.value,revised.previousDraft);
+  assert.ok(other.ui.redo.value);
+  other.ui.restoreDraft();
+  assert.equal(other.ui.body.value,'改写后我手动改过');
+  assert.equal(other.ui.learn.value,true);
+  other.ui.startRewrite();
+  other.ui.instruction.value='再修正指代';
+  const returned=setup(t,revised,other.edits.at(-1));
+  assert.ok(returned.ui.revising.value);
+  assert.equal(returned.ui.instruction.value,'再修正指代');
+  assert.deepEqual(returned.calls,[]);
 });

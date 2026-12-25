@@ -1,5 +1,200 @@
 use super::*;
 
+#[test]
+fn cancelling_or_revoking_a_queued_revision_forgets_its_private_inputs() {
+    for cause in ["cancel", "complete", "exclude", "policy"] {
+        let (_dir, h, mut v) = setup();
+        h.push(answer("第一版"));
+        h.feed(&mut v, incoming(PERSON, "om_cancel", "帮我核对"));
+        let old = approval(&v);
+        let id = s(&old["taskId"]);
+        call(
+            &mut v,
+            "approvals.decide",
+            rewrite(&old, "我手动改写的内容", "这次的私有内容"),
+        );
+        match cause {
+            "exclude" => v.agent_exclude_chat(PERSON).unwrap(),
+            "policy" => {
+                let p = policy(&v);
+                call(&mut v, "agent.policy.save", p);
+            }
+            _ => {
+                call(&mut v, "tasks.control", json!({"taskId":id,"action":cause}));
+            }
+        }
+        assert!(
+            v.agent_task(id).unwrap().get("rewrite").is_none(),
+            "{cause}"
+        );
+        assert!(items(&v.a_context(id).unwrap()).is_empty());
+        assert!(items(&v.agent_snapshot().unwrap()["approvals"]).is_empty());
+        assert_eq!((h.count(), h.writes()), (1, 0));
+    }
+}
+
+#[test]
+fn revision_uses_the_edit_without_the_signature_and_restores_it_exactly_once() {
+    let (_dir, h, mut v) = setup();
+    h.push(answer(&format!("初稿{MARKER}")));
+    h.feed(&mut v, incoming(PERSON, "om_signature", "能帮忙吗"));
+    let a = approval(&v);
+    for body in [
+        "没有标识".to_owned(),
+        format!("重复标识{MARKER}{MARKER}"),
+        MARKER.to_owned(),
+    ] {
+        assert_eq!(
+            request(&mut v, "approvals.decide", rewrite(&a, &body, "简短点"))["ok"],
+            false
+        );
+    }
+    h.push(answer(&format!("可以。{MARKER}")));
+    call(
+        &mut v,
+        "approvals.decide",
+        rewrite(&a, &format!("我可以。{MARKER}"), "简短点"),
+    );
+    v.agent_tick().unwrap();
+    let revised = approval(&v);
+    assert_eq!(revised["arguments"]["text"], format!("可以。{MARKER}"));
+    assert_eq!(revised["previousDraft"], "我可以。");
+    assert!(
+        !h.requests.lock().unwrap()[1]
+            .to_string()
+            .contains("由 Vesivo 代回复")
+    );
+    assert_eq!(h.writes(), 0);
+}
+
+#[test]
+fn long_turn_keeps_the_direct_quote_and_both_ends_inside_the_text_limit() {
+    let (_dir, h, mut v) = setup();
+    h.advance(31_000);
+    let mut input = vec![];
+    for i in 0..17 {
+        let mut m = incoming(PERSON, &format!("om_line{i}"), "补充说明");
+        m["createTimeMs"] = json!(h.now() - 400 + i);
+        m["threadId"] = json!("omt_one");
+        input.push(m);
+    }
+    input[1]["text"] = json!("我和同事之前一起排查的。");
+    input[16]["text"] = json!("我俩之前查过这里。");
+    input[16]["parentId"] = json!("om_line1");
+    h.incoming.lock().unwrap().extend(input);
+    let grant = v.grants().unwrap()[0]["grantId"].clone();
+    h.push(answer("原来如此。"));
+    v.read_window(s(&grant), PERSON).unwrap();
+    v.agent_tick().unwrap();
+    assert_eq!(items(&first(&v)["source"]["messageIds"]).len(), 17);
+    let req = h.requests.lock().unwrap()[0].clone();
+    let data = parse(s(&req["messages"][1]["content"])).unwrap();
+    let rows = items(&data["messages"]);
+    assert_eq!(rows.len(), 16);
+    assert_eq!(rows[0]["messageId"], "om_line0");
+    assert_eq!(rows[1]["messageId"], "om_line1");
+    assert_eq!(rows[15]["messageId"], "om_line16");
+    assert_eq!(rows[15]["replyTo"], "om_line1");
+    assert_eq!(approval(&v)["arguments"]["parentMessageId"], "om_line16");
+}
+
+#[test]
+fn only_the_confirmed_and_verified_retest_promise_can_become_work() {
+    let (_dir, h, mut v) = setup();
+    h.push(answer("收到，辛苦验证～"));
+    h.feed(
+        &mut v,
+        merged(
+            incoming(GROUP, "om_retest", "线上验证也没问题了"),
+            &json!({"mentionOpenIds":[OWNER]}),
+        ),
+    );
+    let old = approval(&v);
+    let text = "辛苦验证，这个问题我下周安排复测。";
+    h.push(answer(text));
+    call(
+        &mut v,
+        "approvals.decide",
+        rewrite(&old, "辛苦验证。", "补充我下周安排复测"),
+    );
+    v.agent_tick().unwrap();
+    extraction_tests::flush(&mut v, &h);
+    assert_eq!((h.count(), h.writes()), (2, 0));
+    assert!(items(&call(&mut v, "tasks.work", json!({}))["tasks"]).is_empty());
+    let next = approval(&v);
+    approve(&mut v, &next["approvalId"]);
+    h.push(answer(&json!({"tasks":[{"owner":2,"context":[1],"title":"安排复测","object":"复测","date":null,"existing":null}]}).to_string()));
+    extraction_tests::flush(&mut v, &h);
+    let work = call(&mut v, "tasks.work", json!({}))["tasks"].clone();
+    assert_eq!(items(&work).len(), 1, "{work}");
+    assert_eq!(work[0]["instruction"], text);
+    assert_eq!(work[0]["dueDay"], V::Null);
+    assert_eq!((h.count(), h.writes()), (3, 1));
+    let prompt = h.requests.lock().unwrap()[2].clone();
+    assert!(!prompt.to_string().contains("补充我下周安排复测"));
+    assert!(prompt.to_string().contains(text));
+}
+
+#[test]
+fn pending_rewrite_has_only_a_progress_flag_on_every_task_surface() {
+    let (_dir, h, mut v) = setup();
+    h.push(answer("初稿"));
+    h.feed(&mut v, incoming(PERSON, "om_turn", "需要回复"));
+    let original = approval(&v);
+    call(
+        &mut v,
+        "approvals.decide",
+        rewrite(&original, "本人刚编辑的稿子", "写给起草模型的私人要求"),
+    );
+    let detail = call(&mut v, "tasks.get", json!({"taskId":original["taskId"]}));
+    let page = call(&mut v, "tasks.list", json!({}));
+    for t in [first(&v), detail, page["tasks"][0].clone()] {
+        assert!(t.get("rewrite").is_none());
+        assert_eq!(t["rewriting"], true);
+        assert!(!t.to_string().contains("本人刚编辑的稿子"));
+        assert!(!t.to_string().contains("写给起草模型的私人要求"));
+    }
+}
+
+#[test]
+fn interrupted_rewrite_recovers_the_edit_after_restart_without_replaying_the_model() {
+    for changed in [false, true] {
+        let (dir, h, mut v) = setup();
+        h.push(answer("最初的模型稿"));
+        h.feed(&mut v, incoming(PERSON, "om_restart", "收到吗"));
+        let old = approval(&v);
+        call(
+            &mut v,
+            "approvals.decide",
+            rewrite(&old, "我改过的稿子", "更口语化"),
+        );
+        let mut t = v.agent_task(s(&old["taskId"])).unwrap();
+        t["status"] = json!("running");
+        push(
+            &mut t["steps"],
+            json!({"name":"model","status":"running","startedAtMs":h.now()}),
+        )
+        .unwrap();
+        v.save_task(&t).unwrap();
+        if changed {
+            message_db(&dir,&v).execute("UPDATE messages SET message_json=json_set(message_json,'$.text','已撤销') WHERE message_id='om_restart'",[]).unwrap();
+        }
+        drop(v);
+        let mut v = restore(&dir, &h);
+        v.agent_tick().unwrap();
+        if changed {
+            assert!(items(&v.agent_snapshot().unwrap()["approvals"]).is_empty());
+            assert_eq!(first(&v)["ownerReview"], "draft_failed");
+        } else {
+            let a = approval(&v);
+            assert_ne!(a["approvalId"], old["approvalId"]);
+            assert_eq!(a["arguments"]["text"], "我改过的稿子");
+            assert_eq!(a["rewriteFailed"], true);
+        }
+        assert_eq!((h.count(), h.writes()), (1, 0));
+    }
+}
+
 fn rewrite(a: &V, body: &str, instruction: &str) -> V {
     json!({"approvalId":a["approvalId"],"decision":"rewrite","replyText":body,"instruction":instruction})
 }

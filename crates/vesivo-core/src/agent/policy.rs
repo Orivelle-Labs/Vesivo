@@ -341,7 +341,9 @@ impl Service {
                 json!({"pendingCalls":[],"documentEvidence":{},"updatedAtMs":self.now()}),
             );
             inc(&mut t, "informationVersion", 1);
-            if !t["ownerReview"].is_null() {
+            if t["rewrite"].is_object() {
+                hold_for_owner(&mut t, "scope", "会话策略已更新，请重新核对。", self.now());
+            } else if !t["ownerReview"].is_null() {
                 // Replacing a grant must not revive a discarded suggestion.
                 t["status"] = json!("waiting_owner");
             } else if !t["focusDraft"].is_null() {
@@ -501,6 +503,10 @@ impl Service {
                     inc(&mut t, "informationVersion", 1);
                     self.save_context(&id, &json!([]))?;
                 } else if t["status"] != "paused" || t["pauseSource"] == "takeover" {
+                    if t["rewrite"].is_object() {
+                        remove(&mut t, &["rewrite"]);
+                        self.save_context(&id, &json!([]))?;
+                    }
                     inc(&mut t, "informationVersion", 1);
                     extend(
                         &mut t,
@@ -574,8 +580,14 @@ impl Service {
         }
         self.invalidate(&account, chat, None)?;
         for mut t in self.agent_tasks(&account, Some(chat))? {
-            if final_state(&t) || one_of(&t["status"], &["unknown", "paused"]) {
+            if final_state(&t)
+                || t["status"] == "unknown"
+                || t["status"] == "paused" && !t["rewrite"].is_object()
+            {
                 continue;
+            }
+            if t["rewrite"].is_object() {
+                remove(&mut t, &["rewrite", "pauseSource"]);
             }
             extend(
                 &mut t,

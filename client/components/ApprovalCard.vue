@@ -18,30 +18,39 @@ const marker = '\n\n（由 Vesivo 代回复）';
 const original = computed(() => String(props.approval.arguments.text ?? ''));
 const suffix = computed(() => original.value.endsWith(marker) ? marker : '');
 const body = ref(props.edit?.body ?? original.value.slice(0,original.value.length - suffix.value.length)), learn = ref(props.edit?.learn ?? true);
+// The edit buffer belongs to this login and approval. Keep the alternate
+// version and unfinished directions together when the user switches chats.
+const revising = ref(props.edit?.instruction !== undefined), submitting = ref(false), instruction = ref(props.edit?.instruction ?? '');
+const redo = ref<ReplyEdit['redo']>(props.edit?.redo);
 // The new card can mount before the explicit recheck returns its bound edit.
 watch(() => props.edit, (edit, previous) => {
-  if (props.inline && edit && !previous && body.value + suffix.value === original.value) {
+  if (props.inline && edit && !previous && !revising.value && body.value + suffix.value === original.value) {
     body.value = edit.body;
     learn.value = edit.learn;
+    redo.value = edit.redo;
+    instruction.value = edit.instruction ?? '';
+    revising.value = edit.instruction !== undefined;
   }
 }, {once:true});
 const finalText = computed(() => body.value + suffix.value);
 const edited = computed(() => isReply.value && finalText.value !== original.value);
 const invalid = computed(() => isReply.value && (!body.value.trim() || new TextEncoder().encode(finalText.value).length > 4000));
-const revising = ref(false), submitting = ref(false), instruction = ref('');
 const instructionEditor = ref<HTMLTextAreaElement>();
 const rewriteButton = ref<HTMLButtonElement>();
 const tooLong = computed(() => new TextEncoder().encode(instruction.value.trim()).length > 1000);
-const redo = ref<ReplyEdit>();
 function show() {
   if (revising.value || submitting.value) return;
   if (!props.inline && !props.taskView) body.value = original.value.slice(0, original.value.length - suffix.value.length);
   if (!props.inline && !props.taskView) learn.value = true;
   reviewed.value = false; open.value = true;
 }
-watch([body,learn], () => {
+watch([body,learn,redo,revising,instruction], () => {
   reviewed.value = false;
-  if (props.inline || props.taskView) emit('update:edit', {body:body.value,learn:learn.value});
+  if (props.inline || props.taskView) emit('update:edit', {
+    body:body.value, learn:learn.value,
+    ...(redo.value ? {redo:redo.value} : {}),
+    ...(revising.value ? {instruction:instruction.value} : {}),
+  });
 }, { flush: 'sync' });
 const clock = setInterval(() => { now.value = Date.now(); }, 1000);
 onBeforeUnmount(() => clearInterval(clock));

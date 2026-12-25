@@ -504,7 +504,13 @@ impl Service {
         }
         remove(
             &mut task,
-            &["imageSources", "question", "suggestions", "ownerReview"],
+            &[
+                "imageSources",
+                "question",
+                "suggestions",
+                "ownerReview",
+                "rewrite",
+            ],
         );
         extend(
             &mut task,

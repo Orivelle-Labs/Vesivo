@@ -138,6 +138,57 @@ fn background_priority(m: &V, current: &[&V]) -> u8 {
     }
 }
 
+fn reply_window<'a>(
+    current: &[&'a V],
+    mut background: Vec<&'a V>,
+    max_background: usize,
+    target: &V,
+) -> Vec<&'a V> {
+    const MAX_LINES: usize = 16;
+    if current.len() <= MAX_LINES {
+        let budget = max_background.min(MAX_LINES - current.len());
+        if budget == 0 {
+            return current.to_vec();
+        }
+        if background.len() > budget {
+            let mut ranked: Vec<_> = (0..background.len()).rev().collect();
+            ranked.sort_by_cached_key(|&i| background_priority(background[i], current));
+            ranked.truncate(budget);
+            ranked.sort_unstable();
+            background = ranked.into_iter().map(|i| background[i]).collect();
+        }
+        background.extend_from_slice(current);
+        return background;
+    }
+    // Even when the quote is part of this same long burst, keep it next to
+    // the evidence for the reply. Return rows in their original order below.
+    let mut keep = std::collections::HashSet::new();
+    keep.insert(s(&current[0]["messageId"]));
+    for m in current
+        .last()
+        .into_iter()
+        .chain(current.iter().find(|m| m["messageId"] == *target))
+    {
+        keep.insert(s(&m["messageId"]));
+        if stable_id(&m["parentId"]) && current.iter().any(|p| p["messageId"] == m["parentId"]) {
+            keep.insert(s(&m["parentId"]));
+        }
+    }
+    for m in current.iter().rev() {
+        if keep.len() == MAX_LINES {
+            break;
+        }
+        if vision::content(m) != "[图片]" {
+            keep.insert(s(&m["messageId"]));
+        }
+    }
+    current
+        .iter()
+        .copied()
+        .filter(|m| keep.contains(s(&m["messageId"])))
+        .collect()
+}
+
 // Aliases have request scope. Assign speakers first, then mentioned people,
 // so a later speaker and an earlier @mention of them use the same alias.
 fn add_relationships(chosen: &[&V], rows: &mut [V], owner: &str) {
@@ -234,40 +285,20 @@ fn draft_context(
         "来信已不可用，请核对会话。",
     )?;
     thread.truncate(end + 1);
-    let mut current = vec![];
-    let mut background = vec![];
-    for (i, m) in thread.iter().enumerate() {
-        if has(ids, &m["messageId"]) {
-            current.push(i)
-        } else {
-            background.push(i)
-        }
-    }
-    let bg_limit = 4.min(16usize.saturating_sub(current.len()));
-    background.reverse();
-    if bg_limit > 0 && background.len() > bg_limit {
-        let incoming: Vec<_> = current.iter().map(|&i| thread[i]).collect();
-        background.sort_by_cached_key(|&i| background_priority(thread[i], &incoming));
-    }
-    let bg = &background[..bg_limit.min(background.len())];
-    let last = current
+    let (current, background): (Vec<_>, Vec<_>) = thread
         .iter()
         .copied()
-        .rev()
-        .filter(|&i| {
-            current.last() == Some(&i)
-                || current.len() <= 15 - bg.len()
-                || vision::content(thread[i]) != "[图片]"
-        })
-        .take(15 - bg.len())
-        .collect::<Vec<_>>();
+        .partition(|m| has(ids, &m["messageId"]));
+    let target = t["rewrite"].get("target").unwrap_or_else(|| latest(t));
+    let window = reply_window(&current, background, 4, target);
+    let kept: std::collections::HashSet<_> = window.iter().map(|m| s(&m["messageId"])).collect();
     let mut images_seen = 0;
     let mut chosen = vec![];
     let mut selected = vec![];
-    for (i, m) in thread.into_iter().enumerate() {
+    for m in thread {
         let before = images_seen;
         images_seen += vision::count(m);
-        if current.first() != Some(&i) && !bg.contains(&i) && !last.contains(&i) {
+        if !kept.contains(s(&m["messageId"])) {
             continue;
         }
         chosen.push(m);
@@ -275,7 +306,7 @@ fn draft_context(
         if yes(&m["mentionsAll"]) {
             line["mentionsAll"] = json!(true);
         }
-        if current.len() > 15 - bg.len() && images_seen > 0 {
+        if (current.len() > 16 || window.len() == 16) && images_seen > 0 {
             line["imagesBefore"] = json!(before);
         }
         selected.push(line);
@@ -537,23 +568,20 @@ impl Service {
                     && m["source"] != "system"
             })
             .collect();
-        if inbox && earlier.len() > 6 && source.len() < 16 {
-            earlier.reverse();
-            earlier.sort_by_cached_key(|m| background_priority(m, &source));
-            earlier.truncate(6.min(16 - source.len()));
-            earlier.reverse();
+        if inbox {
+            earlier = reply_window(&source, earlier, 6, latest(t));
         } else {
             earlier.drain(..earlier.len().saturating_sub(6));
+            if source.len() + earlier.len() > 16 && !items(&t["imageSources"]).is_empty() {
+                let end = source.len().saturating_sub(1);
+                earlier.extend(source.into_iter().enumerate().filter_map(|(i, m)| {
+                    (i == 0 || i == end || vision::content(m) != "[图片]").then_some(m)
+                }));
+            } else {
+                earlier.extend(source);
+            }
+            earlier.drain(..earlier.len().saturating_sub(16));
         }
-        if source.len() + earlier.len() > 16 && !items(&t["imageSources"]).is_empty() {
-            let end = source.len().saturating_sub(1);
-            earlier.extend(source.into_iter().enumerate().filter_map(|(i, m)| {
-                (i == 0 || i == end || vision::content(m) != "[图片]").then_some(m)
-            }));
-        } else {
-            earlier.extend(source);
-        }
-        earlier.drain(..earlier.len().saturating_sub(16));
         earlier.sort_by_key(|m| n(&m["createTimeMs"]));
         context_ids(t, earlier.iter().copied());
         let mut known = vec![];
@@ -639,6 +667,23 @@ impl Service {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_quote_wins_the_last_background_slot_on_custom_inbox_policies() {
+        let mut lines: Vec<_> = (0..17)
+            .map(|i| json!({"messageId":format!("om_{i}")}))
+            .collect();
+        lines[16]["parentId"] = json!("om_0");
+        let rows = reply_window(
+            &lines[6..].iter().collect::<Vec<_>>(),
+            lines[..6].iter().collect(),
+            6,
+            &lines[16]["messageId"],
+        );
+        assert_eq!(rows.len(), 16);
+        assert_eq!(rows[0]["messageId"], "om_0");
+        assert_eq!(rows[1]["messageId"], "om_2");
+        assert_eq!(rows[15]["messageId"], "om_16");
+    }
     #[test]
     fn no_ambiguous_controls() {
         for body in [

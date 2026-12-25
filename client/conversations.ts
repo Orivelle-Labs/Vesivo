@@ -17,7 +17,8 @@ export type ConversationItem = {
   unread?: number; records?: ConversationTask[]; issues?: ConversationItem[];
 };
 export type ConversationGroup = { title: string; rows: ConversationItem[]; icon?: string; collapsible?:boolean };
-export type ReplyEdit = { body: string; learn: boolean };
+type DraftText = { body: string; learn: boolean };
+export type ReplyEdit = DraftText & { redo?: DraftText; instruction?: string };
 
 export function unreadCount(chat: Chat) {
   if (chat.muted || chat.activity?.kind !== 'message') return 0;

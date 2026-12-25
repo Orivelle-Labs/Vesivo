@@ -173,6 +173,28 @@ fn image_caption_bursts_are_ordered_across_polls_and_revoke_the_old_draft() {
     assert_eq!(h.writes(), 0);
 }
 #[test]
+fn a_group_supplement_retires_the_queued_rewrite_without_sending() {
+    let (_dir, h, mut v) = setup();
+    h.push(answer("第一稿"));
+    h.feed(&mut v, mention(incoming(GROUP, "om_ask", "请看截图")));
+    let old = approval(&v);
+    call(
+        &mut v,
+        "approvals.decide",
+        json!({"approvalId":old["approvalId"],"decision":"rewrite",
+        "replyText":"上一次手改","instruction":"过期的修改要求"}),
+    );
+    h.push(answer("现在看到了。"));
+    h.feed(&mut v, photo(GROUP, "om_more"));
+    let a = approval(&v);
+    assert_eq!(a["arguments"]["parentMessageId"], "om_ask");
+    assert_eq!(seen(&h), vec![json!("om_more")]);
+    assert!(!observed(&h).to_string().contains("过期的修改要求"));
+    assert!(!observed(&h).to_string().contains("上一次手改"));
+    assert_eq!((h.count(), h.writes()), (2, 0));
+}
+
+#[test]
 fn group_photo_needs_a_mention_and_never_moves_the_addressed_reply_target() {
     let (_dir, h, mut v) = setup();
     h.feed(&mut v, photo(GROUP, "om_before"));
