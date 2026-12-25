@@ -10,7 +10,7 @@ impl Plan {
             dry: false,
         }
     }
-    fn api(method: &str, path: &str, params: V, body: V, write: bool) -> Self {
+    pub(super) fn api(method: &str, path: &str, params: V, body: V, write: bool) -> Self {
         let mut plan = Self::simple(&["api", method, path, "--as", "user", "--format", "json"]);
         if params.is_object() {
             plan.args.extend(["--params".into(), params.to_string()]);
@@ -37,6 +37,9 @@ fn allowed(scope: &str) -> bool {
             | "im:message.p2p_msg:get_as_user"
             | "im:message.group_msg:get_as_user"
             | "docx:document:readonly"
+            | "docs:doc:readonly"
+            | "sheets:spreadsheet:readonly"
+            | "bitable:app:readonly"
             | "wiki:node:read"
             | "docs:document.media:download"
             | "docs:permission.member:auth"
@@ -62,7 +65,7 @@ fn calendar(value: &V) -> Option<String> {
             .all(|b| b.is_ascii_alphanumeric() || b"_.@-".contains(&b)))
     .then(|| format!("/open-apis/calendar/v4/calendars/{}", t.replace('@', "%40")))
 }
-fn page(params: &mut V, p: &V, max: u64) -> Option<()> {
+pub(super) fn page(params: &mut V, p: &V, max: u64) -> Option<()> {
     let size = p.get("pageSize").map_or(Some(50), uint)?;
     if !(1..=max).contains(&size) {
         return None;
@@ -285,6 +288,8 @@ pub(super) fn plan(name: &str, p: &V) -> Option<Plan> {
             none,
             false,
         ),
+        "cloudLegacy" | "cloudSheets" | "cloudValues" | "cloudTables" | "cloudFields"
+        | "cloudRecords" => cloud::plan(name, p)?,
         "cloudBlocks" if token(s(&p["documentId"]), 8, 128) => {
             let mut q = json!({"document_revision_id":p["revision"].as_i64().filter(|n|*n>=0).unwrap_or(-1)});
             page(&mut q, p, 500)?;

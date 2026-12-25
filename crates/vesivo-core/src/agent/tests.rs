@@ -155,6 +155,9 @@ impl Host for Mock {
                         "calendar:calendar",
                         "docx:document:readonly",
                         "wiki:node:read",
+                        "sheets:spreadsheet:readonly",
+                        "bitable:app:readonly",
+                        "docs:doc:readonly",
                         "docs:document.media:download",
                         "docs:permission.member:auth",
                     ]
@@ -176,7 +179,9 @@ impl Host for Mock {
                 ok(page)
             }
             "groupMuteStatus" => ok(json!({})),
-            "documentMeta" | "documentBody" | "cloudWiki" | "cloudBlocks" | "cloudMedia" => {
+            "cloudLegacy" | "cloudSheets" | "cloudValues" | "cloudTables" | "cloudFields"
+            | "cloudRecords" | "documentMeta" | "documentBody" | "cloudWiki" | "cloudBlocks"
+            | "cloudMedia" => {
                 self.cloud_calls.lock().unwrap().push(params.clone());
                 let name = s(&params["name"]);
                 if let Some(r) = self.cloud_replies.lock().unwrap().get(name) {

@@ -32,6 +32,9 @@ const TOOL_SCOPES: &[(&str, &[&str])] = &[
             "docs:permission.member:auth",
         ],
     ),
+    ("legacy_docs", &["docs:doc:readonly"]),
+    ("spreadsheets", &["sheets:spreadsheet:readonly"]),
+    ("bases", &["bitable:app:readonly"]),
     ("wiki_nodes", &["wiki:node:read"]),
     ("reply", &["im:message.send_as_user"]),
     (
@@ -296,10 +299,10 @@ impl Service {
             "identify" => self.identify(),
             "groupMuteStatus" if p["chatIds"] == json!([]) => Ok(success(json!({}))),
             "listChats" | "listMessages" | "groupMuteStatus" | "messageReadStatus"
-            | "cloudBlocks" | "cloudMedia" | "cloudWiki" | "documentMeta" | "documentBody"
-            | "getMessage" | "messageImage" | "sendText" | "replyText" | "authStatus" => {
-                self.cli(name, p)
-            }
+            | "cloudLegacy" | "cloudSheets" | "cloudValues" | "cloudTables" | "cloudFields"
+            | "cloudRecords" | "cloudBlocks" | "cloudMedia" | "cloudWiki" | "documentMeta"
+            | "documentBody" | "getMessage" | "messageImage" | "sendText" | "replyText"
+            | "authStatus" => self.cli(name, p),
             _ => Err(safe_error("unsupported")),
         }?;
         if result["ok"] != true && s(&result["subtype"]).starts_with("dpop_") {

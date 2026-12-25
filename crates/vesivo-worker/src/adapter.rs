@@ -14,6 +14,7 @@ use std::{
 use vesivo_core::{Error, Result};
 use zeroize::Zeroizing;
 mod build;
+mod cloud;
 mod images;
 #[cfg(target_os = "macos")]
 pub(crate) use images::smaller_jpeg;

@@ -245,3 +245,111 @@ fn cloud_inaccessible_picture_and_tool_injection_are_not_a_clean_read() {
     assert_eq!(h.count(), 1);
     assert!(items(&v.agent_snapshot().unwrap()["approvals"]).is_empty());
 }
+
+#[test]
+fn cloud_sheets_and_base_keep_view_bounds_field_names_and_cell_order() {
+    let (_dir, h, mut v) = setup();
+    setting(&mut v, true);
+    let mut mock = h.cloud_replies.lock().unwrap();
+    for (name, data) in [
+        (
+            "cloudSheets",
+            json!({"sheets":[{"sheet_id":"other","title":"不能读取"},{"sheet_id":"Sheet42","title":"汇总","grid_properties":{"row_count":200,"column_count":20}}]}),
+        ),
+        (
+            "cloudValues",
+            json!({"values":[["地区","预算"],["华东",42]],"revision":8}),
+        ),
+        (
+            "cloudTables",
+            json!({"items":[{"name":"无关表","table_id":"tblX"},{"name":"跟进表","table_id":"tblY"}],"has_more":false}),
+        ),
+        (
+            "cloudFields",
+            json!({"items":[{"field_name":"截止日期"},{"field_name":"负责人"},{"field_name":"保密价格","is_hidden":true}],"has_more":false}),
+        ),
+        (
+            "cloudRecords",
+            json!({"items":[{"fields":{"保密价格":"不能显示","负责人":[{"name":"小周","id":"ou_do_not_send","avatar_url":"https://private.invalid"}],"截止日期":"周五"}}],"has_more":false}),
+        ),
+        (
+            "cloudLegacy",
+            json!({"title":"去年预算","content":"旧版合计 33"}),
+        ),
+    ] {
+        mock.insert(name.into(), ok(data));
+    }
+    drop(mock);
+    h.push(answer("今年预算较去年增加 9。"));
+    h.feed(
+        &mut v,
+        link(
+            PERSON,
+            "om_workbooks",
+            &[
+                "https://fixture.feishu.cn/sheets/Workbook01?range=C3%3AD4&sheet=Sheet42",
+                "https://fixture.feishu.cn/base/AppToken01?table=tblY&view=vewSelected",
+                "https://fixture.feishu.cn/docs/OldToken01",
+            ],
+        ),
+    );
+    let out = input(&h)["cloudDocuments"].to_string();
+    for text in [
+        "地区|预算",
+        "华东|42",
+        "截止日期|负责人",
+        "周五|小周",
+        "旧版合计 33",
+    ] {
+        assert!(out.contains(text), "{text} {out}")
+    }
+    for text in [
+        "ou_do_not_send",
+        "不能显示",
+        "不能读取",
+        "无关表",
+        "private.invalid",
+    ] {
+        assert!(!out.contains(text), "{out}")
+    }
+    let calls = h.cloud_calls.lock().unwrap();
+    assert_eq!(
+        calls.iter().filter(|r| r["name"] == "cloudValues").count(),
+        1
+    );
+    let range = &calls.iter().find(|r| r["name"] == "cloudValues").unwrap()["params"];
+    assert_eq!(range["range"], "C3:D4");
+    assert_eq!(range["sheetId"], "Sheet42");
+    for r in calls
+        .iter()
+        .filter(|r| r["name"] == "cloudFields" || r["name"] == "cloudRecords")
+    {
+        assert_eq!(r["params"]["tableId"], "tblY");
+        assert_eq!(r["params"]["viewId"], "vewSelected");
+    }
+    assert_eq!(h.writes(), 0);
+}
+#[test]
+fn cloud_unsupported_range_never_falls_back_to_whole_workbook() {
+    let (_dir, h, mut v) = setup();
+    setting(&mut v, true);
+    h.cloud_replies.lock().unwrap().insert("cloudSheets".into(),ok(json!({"sheets":[{"sheet_id":"Sh1","title":"数据","grid_properties":{"row_count":2,"column_count":4}}]})));
+    h.push(answer("请核对分享范围。"));
+    h.feed(
+        &mut v,
+        link(
+            PERSON,
+            "om_invalid_range",
+            &["https://fixture.feishu.cn/sheets/WorkBook1?range=A1%3AB80&sheet=Sh1"],
+        ),
+    );
+    assert!(
+        !h.cloud_calls
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|r| r["name"] == "cloudValues")
+    );
+    assert_eq!(first(&v)["cloudDocuments"][0]["status"], "validation");
+    assert_eq!(h.writes(), 0);
+}

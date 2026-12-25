@@ -63,7 +63,7 @@ export interface MethodMap {
   'connection.start': {mode:'create'|'restore'|'reauthorize'};
   /** Local-only retirement of this stopped, incomplete preparation; never starts another attempt. */
   'connection.archivePreparation': {attemptId:string;confirm:true};
-  'connection.authorizeTools': {capabilities:('documents'|'document_media'|'wiki_nodes'|'reply'|'calendar_read'|'calendar_create'|'calendar_invite')[];confirm:true};
+  'connection.authorizeTools': {capabilities:('documents'|'document_media'|'legacy_docs'|'spreadsheets'|'bases'|'wiki_nodes'|'reply'|'calendar_read'|'calendar_create'|'calendar_invite')[];confirm:true};
   'connection.openBrowser': Record<string,never>;
   'connection.complete': Record<string,never>;
   'connection.confirmIdentity': Record<string,never>;

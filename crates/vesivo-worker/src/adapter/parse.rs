@@ -561,6 +561,8 @@ fn normalize(name: &str, p: &V, d: &V) -> Option<V> {
             }
             json!({"documentId":node["obj_token"],"sourceUrl":p["sourceUrl"],"sourceType":"wiki","nodeToken":p["nodeToken"],"title":node["title"]})
         }
+        "cloudLegacy" | "cloudSheets" | "cloudValues" | "cloudTables" | "cloudFields"
+        | "cloudRecords" => cloud::normalize(name, p, d)?,
         "cloudBlocks" => {
             let more = d["has_more"].as_bool()?;
             if d["items"].as_array()?.len() > 200 || more && s(&d["page_token"]).is_empty() {
