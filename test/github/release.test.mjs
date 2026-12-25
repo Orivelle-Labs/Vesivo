@@ -37,6 +37,11 @@ function scratch(t) {
   return dir;
 }
 
+test('the sealed compatibility inventory accounts for every Rust contract extension', () => {
+  const inventory = execFileSync(process.execPath, ['tools/transition/inventory.mjs'], {encoding:'utf8'});
+  assert.equal(inventory, readFileSync('docs/testing/rust-baseline.md', 'utf8'));
+});
+
 test('only a unique, exact stable tag on main can be selected', t => {
   const cwd = scratch(t);
   const git = (...args) => execFileSync('git', [
