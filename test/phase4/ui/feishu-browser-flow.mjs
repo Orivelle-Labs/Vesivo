@@ -578,6 +578,7 @@ try {
   assert.equal(service.snapshot().connection.readReady, true);
   const accountRows = dialog.locator('.account-rows .line');
   assert.equal(await accountRows.count(),3);
+  assert.equal(await accountRows.filter({hasText:'授权详情'}).locator('em').innerText(),'DPoP');
   assert.equal(await dialog.getByRole('button',{name:/发送方式/}).count(),0);
   for (const label of ['收信授权','扩展权限','授权详情']) {
     await accountRows.filter({hasText:label}).click();
