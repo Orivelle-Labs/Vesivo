@@ -321,10 +321,15 @@ fn message(raw: &V, fallback: &V) -> Option<V> {
     if raw["deleted"] != true
         && let Some(body) = raw["body"]["content"].as_str()
     {
+        let mut links = Vec::new();
+        let from_user = st == Some("user");
         if typ == "text" {
             let content: V = serde_json::from_str(body).ok()?;
             let text = content["text"].as_str()?;
             result["text"] = json!(text);
+            if from_user {
+                vesivo_core::cloud::extract(text, &mut links);
+            }
             // A Feishu placeholder can arrive without a mentions entry. It can
             // open a review, but text alone cannot authorize automatic delivery.
             if result["mentionsAll"] != true && rich::all_placeholder(text) {
@@ -339,7 +344,7 @@ fn message(raw: &V, fallback: &V) -> Option<V> {
             }
         } else if matches!(typ, "post" | "interactive")
             && let Ok(content) = serde_json::from_str::<V>(body)
-            && let Some(text) = rich::extract(&content)
+            && let Some(text) = rich::extract(&content, from_user.then_some(&mut links))
         {
             if typ == "post" {
                 if rich::post_mentions_all(&content) {
@@ -352,19 +357,8 @@ fn message(raw: &V, fallback: &V) -> Option<V> {
             // Never treat a display body as a verified outbound text.
             result["richText"] = json!(text);
         }
-        if result["sender"]["type"] == "user" && matches!(typ, "text" | "post" | "interactive") {
-            let mut links = Vec::new();
-            for body_text in ["text", "richText"] {
-                vesivo_core::cloud::extract(s(&result[body_text]), &mut links);
-            }
-            if typ != "text"
-                && let Ok(content) = serde_json::from_str::<V>(body)
-            {
-                rich::cloud_links(&content, &mut links);
-            }
-            if !links.is_empty() {
-                result["cloudLinks"] = json!(links);
-            }
+        if !links.is_empty() {
+            result["cloudLinks"] = json!(links);
         }
         if result["text"].is_string() || result["richText"].is_string() {
             let refs: Vec<_> = vesivo_core::items(&raw["mentions"])

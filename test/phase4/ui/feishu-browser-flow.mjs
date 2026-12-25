@@ -1346,7 +1346,14 @@ try {
   assert.equal(await dialog.getByRole('switch').count(),0);
   assert.equal(await dialog.getByRole('combobox').count(),2);
   assert.doesNotMatch(await dialog.innerText(),/全局规则|自动收集|全部停止/);
-  assert.equal(await dialog.getByRole('checkbox').count(),0);
+  assert.equal(await dialog.getByRole('checkbox').count(),1);
+  const cloudReading=dialog.getByRole('checkbox',{name:'自动阅读云文档',exact:true});
+  assert.equal(await cloudReading.isChecked(),false);
+  await cloudReading.check();
+  await dialog.getByRole('button',{name:'保存并选择权限',exact:true}).waitFor();
+  await cloudReading.uncheck();
+  await dialog.getByRole('button',{name:'保存',exact:true}).waitFor();
+  assert.deepEqual(replyChanges,[],'toggling without saving must not change permissions');
   assert.doesNotMatch(await dialog.innerText(),/从我的发言中识别待办|在持续收信的会话中|接管后仍可识别|开启持续收信并授权自主代理后可用/);
   const scope=dialog.getByRole('combobox',{name:'回复范围'}),delivery=dialog.getByRole('combobox',{name:'发送方式'});
   const pick=async (trigger,name)=>{

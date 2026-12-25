@@ -363,6 +363,55 @@ fn cloud_unsupported_range_never_falls_back_to_whole_workbook() {
 const CLOUD_FILE: &str = "https://fixture.feishu.cn/file/FileFixture01";
 const SLIDES: &str = "https://fixture.feishu.cn/slides/SlidesFixture01?slide=3";
 #[test]
+fn cloud_slide_checks_numeric_and_string_picture_revisions_before_inference() {
+    for revision in [
+        json!(12),
+        json!(13),
+        json!("13"),
+        json!("+12"),
+        json!("invalid"),
+        json!(""),
+        json!(-1),
+        json!({}),
+    ] {
+        let (_dir, h, mut v) = setup();
+        setting(&mut v, true);
+        {
+            let mut ret = h.cloud_replies.lock().unwrap();
+            ret.insert(
+                "cloudSlides".into(),
+                ok(json!({"revision":12,"pages":[{"page":3,"text":"必须丢弃的图文","graphics":true}]})),
+            );
+            ret.insert(
+                "cloudSlidePicture".into(),
+                ok(json!({"revision":revision,"jpeg":vision_tests::payload()})),
+            );
+        }
+        for _ in 0..3 {
+            h.push(answer("请核对版本。"));
+        }
+        h.feed(&mut v, link(PERSON, "om_slide_revision", &[SLIDES]));
+        assert_eq!(h.writes(), 0);
+        if revision == 12 {
+            assert_eq!(first(&v)["cloudDocuments"][0]["status"], "read");
+            let requests = h.requests.lock().unwrap();
+            assert_eq!(requests.len(), 3);
+            assert_eq!(items(&requests[1]["images"]).len(), 1);
+            continue;
+        }
+        assert_eq!(
+            first(&v)["cloudDocuments"][0]["status"],
+            "protocol",
+            "{revision}"
+        );
+        assert_eq!(input(&h)["cloudDocuments"][0]["unavailable"], "protocol");
+        let requests = h.requests.lock().unwrap();
+        assert_eq!(requests.len(), 1);
+        assert!(!requests[0].to_string().contains("必须丢弃的图文"));
+        assert!(items(&requests[0]["images"]).is_empty());
+    }
+}
+#[test]
 fn cloud_file_and_selected_slide_are_rechecked_before_dispatch() {
     let (_dir, h, mut v) = setup();
     setting(&mut v, true);

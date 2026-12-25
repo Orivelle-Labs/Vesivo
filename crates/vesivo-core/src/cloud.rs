@@ -78,11 +78,38 @@ pub fn parse(raw: &str) -> Option<Link> {
     })
 }
 
+// Keep destinations even when the display label contains other URLs, nested
+// brackets, or escaped punctuation. Avoid repeated scans of long messages.
+fn without_link_labels(text: &str) -> std::borrow::Cow<'_, str> {
+    if !text.contains("](") {
+        return text.into();
+    }
+    let mut result = String::with_capacity(text.len());
+    let mut starts = Vec::new();
+    let mut escaped = false;
+    for (i, c) in text.char_indices() {
+        if !escaped && c == '[' {
+            starts.push(result.len());
+        } else if !escaped
+            && c == ']'
+            && let Some(start) = starts.pop()
+            && text[i + 1..].starts_with('(')
+        {
+            result.truncate(start);
+            continue;
+        }
+        escaped = !escaped && c == '\\';
+        result.push(c);
+    }
+    result.into()
+}
+
 pub fn extract(text: &str, out: &mut Vec<String>) {
+    let text = without_link_labels(text);
     static LINKS: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r#"(?i)(?:^|[\s\p{Han}（(【\[<「“"'，,。：:！、])(?P<link>https://[a-z0-9.-]+/(?:docx|wiki|docs|sheets|base|file|slides)/[a-z0-9_-]{8,128}/?(?:[?#][^\s<>）)】\]”，。！？、；"']*)?)"#).unwrap()
     });
-    for hit in LINKS.captures_iter(text) {
+    for hit in LINKS.captures_iter(&text) {
         let link = hit.name("link").unwrap();
         if text[link.end()..]
             .starts_with(|c: char| c.is_ascii_alphanumeric() || "/%_-\\".contains(c))
@@ -110,6 +137,23 @@ pub(crate) fn links(message: &V) -> impl Iterator<Item = Link> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn cloud_markdown_preserves_plain_links_and_only_reads_the_actual_destinations() {
+        let doc = "https://team.feishu.cn/docx/DocToken01";
+        let book = "https://team.feishu.cn/sheets/BookFixture01";
+        let mut out = vec![];
+        extract(
+            &format!(
+                r"{doc} [[预算] {book}](https://example.org/) [核对\] {book}]({book}?sheet=tab1&range=A1:B2)"
+            ),
+            &mut out,
+        );
+        assert_eq!(
+            out,
+            [doc.to_owned(), format!("{book}?range=A1%3AB2&sheet=tab1")]
+        );
+    }
+
     #[test]
     fn localized_links_are_canonical_but_navigation_is_not_a_source() {
         let mut out = vec![];
