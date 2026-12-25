@@ -132,7 +132,7 @@ async function remove(){
                 <input v-model="role" class="focus-input" aria-label="我的职责" maxlength="150" placeholder="例如，发布负责人">
               </label>
               <div class="switchrow">
-                <span>有紧急进展时通知我<small id="focus-notify-hint">青雀将事项标为「紧急」时，macOS 会提醒你，不显示群名和消息内容。</small></span>
+                <span>有紧急进展时通知我<small id="focus-notify-hint">青雀将事项标为「紧急」时，macOS 会提醒你。</small></span>
                 <Toggle v-model="notify" label="有紧急进展时通知我" aria-describedby="focus-notify-hint"/>
               </div>
               <div class="switchrow">
