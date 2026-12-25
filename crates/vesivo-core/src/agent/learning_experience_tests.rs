@@ -134,6 +134,41 @@ fn a_proposed_solution_without_feedback_cannot_be_recorded_as_verified() {
 }
 
 #[test]
+fn mentioned_acknowledgements_cannot_validate_a_case_or_hide_substantive_feedback() {
+    for (body, substantive) in [
+        ("@_user_1 收到，谢谢！", false),
+        ("收到。<at user_id=\"ou_owner\">本人</at>", false),
+        ("@_user_1 收到，释放后原单审核通过。", true),
+    ] {
+        let (_dir, h, mut v) = setup();
+        enable(&mut v);
+        group_turn(&mut v, &h, false);
+        h.advance(31000);
+        h.incoming.lock().unwrap().push(merged(
+            incoming(GROUP, "om_mentioned", body),
+            &json!({"parentId":"om_owner","createTimeMs":h.now()-100,"mentionOpenIds":[OWNER]}),
+        ));
+        let grant = v.grants().unwrap()[0]["grantId"].clone();
+        v.read_window(s(&grant), GROUP).unwrap();
+        next(&mut v, &h, &case_answer());
+        let req = h.requests.lock().unwrap()[0].clone();
+        let sample = &parse(s(&req["messages"][1]["content"])).unwrap()[0];
+        let note = &v.proposals(&v.active_key().unwrap(), None).unwrap()[0];
+        if substantive {
+            assert_eq!(
+                sample["feedback"][0]["text"],
+                "@群成员 收到，释放后原单审核通过。"
+            );
+            assert_eq!(note["source"]["feedback"]["rows"][0]["id"], "om_mentioned");
+        } else {
+            assert!(sample.get("feedback").is_none(), "{sample}");
+            assert!(s(&note["text"]).ends_with("结果　尚无后续验证"));
+            assert!(note["source"].get("feedback").is_none());
+        }
+    }
+}
+
+#[test]
 fn removed_feedback_invalidates_the_queued_learning_request_before_inference() {
     let (dir, h, mut v) = setup();
     enable(&mut v);
@@ -400,6 +435,70 @@ fn interleaved_group_requests_without_a_clear_recipient_are_only_style_evidence(
             assert!(proposals.is_empty());
         }
     }
+}
+
+#[test]
+fn legacy_group_sample_rechecks_the_recipient_before_learning() {
+    let (dir, h, mut v) = setup();
+    enable(&mut v);
+    h.feed(&mut v, incoming(GROUP, "om_peer", "报销单发票重复被退回"));
+    h.feed(
+        &mut v,
+        merged(
+            incoming(GROUP, "om_other", "打印机没有响应"),
+            &json!({"sender":{"type":"user","id":"ou_other"}}),
+        ),
+    );
+    h.feed(
+        &mut v,
+        merged(mine("om_owner", "查一下草稿占用"), &json!({"chatId":GROUP})),
+    );
+    // v1.2.8 picked the last speaker even when multiple people had asked.
+    assert_eq!(v.db.execute(
+        "UPDATE agent_samples SET related='om_other' WHERE ref='om_owner' AND source='manual' AND status='ready'",
+        [],
+    ).unwrap(), 1);
+    drop(v);
+    let mut v = restore(&dir, &h);
+    assert_eq!(v.agent_snapshot().unwrap()["learning"]["ready"], 1);
+    next(&mut v, &h, &case_answer());
+    let req = h.requests.lock().unwrap()[0].clone();
+    let data = parse(s(&req["messages"][1]["content"])).unwrap();
+    assert_eq!(
+        data,
+        json!([{"index":0,"actual":"查一下草稿占用","styleOnly":true}])
+    );
+    assert!(
+        v.proposals(&v.active_key().unwrap(), None)
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[test]
+fn an_unverified_reply_edge_blocks_learning_without_discarding_a_recoverable_edit() {
+    let (dir, h, mut v) = setup();
+    enable(&mut v);
+    h.push(answer("新建单据。"));
+    h.feed(&mut v, incoming(PERSON, "om_ask", "报销单发票重复被退回"));
+    let a = approval(&v);
+    call(
+        &mut v,
+        "approvals.decide",
+        json!({"approvalId":a["approvalId"],"decision":"approve","review":true,"replyText":"改原单再提交。"}),
+    );
+    v.agent_tick().unwrap();
+    assert_eq!(v.learning_view().unwrap()["ready"], 1);
+    // An old digest without a parent ID is indistinguishable from a
+    // current approval whose source has since gained a reply edge.
+    let db = message_db(&dir, &v);
+    assert_eq!(db.execute("UPDATE messages SET message_json=json_set(message_json,'$.parentId','om_parent') WHERE message_id='om_ask'",[]).unwrap(),1);
+    drop(v);
+    let mut v = restore(&dir, &h);
+    assert!(sample_texts(&mut v).is_empty());
+    assert_eq!(db.execute("UPDATE messages SET message_json=json_remove(message_json,'$.parentId') WHERE message_id='om_ask'",[]).unwrap(),1);
+    assert_eq!(sample_texts(&mut v), [json!("改原单再提交。")]);
+    assert_eq!((h.count(), h.writes()), (1, 1));
 }
 
 #[test]

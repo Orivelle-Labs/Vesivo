@@ -22,15 +22,29 @@ impl Store {
         )?)
     }
 
+    // A cached live reply may enter normal history for the first time.
+    // A removed one must not authorize another lookup from a stale page.
+    pub(super) fn skip_reply_lookup(&self, id: &str) -> Result<bool> {
+        Ok(self.db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM messages WHERE account_key=?1 AND message_id=?2)
+                 OR EXISTS(SELECT 1 FROM message_quotes WHERE account_key=?1 AND message_id=?2
+                    AND (json_extract(message_json,'$.deleted') OR json_extract(message_json,'$.bodyDeleted')))",
+            params![self.key, id],
+            |row| row.get(0),
+        )?)
+    }
+
     pub(super) fn cache_quote(&self, chat: &str, m: &V) -> Result<()> {
         store::validate_message(m, chat)?;
         // Never cache attachment handles, document permissions or further
         // reply edges. Recall responses sometimes still contain the old body.
-        let mut quote = json!({"messageId":m["messageId"],"chatId":chat,"msgType":m["msgType"],
-            "sender":m["sender"],"createTimeMs":m["createTimeMs"]});
+        let mut quote = store::message_identity(m);
         if yes(&m["deleted"]) {
             quote["deleted"] = json!(true);
         } else {
+            // Matching a verified reply needs its parent ID. Classify before
+            // discarding that edge and never trust a source from the wire.
+            quote["source"] = json!(self.classify(m)?);
             for key in [
                 "text",
                 "richText",
@@ -62,7 +76,9 @@ impl Store {
         if q["messageId"] != id || n(&q["createTimeMs"]) > n(&m["createTimeMs"]) {
             return Ok(None);
         }
-        q["source"] = json!(self.classify(&q)?);
+        if q["source"].is_null() {
+            q["source"] = json!(self.classify(&q)?);
+        }
         q["eligibleForReply"] = json!(false);
         q["baseline"] = json!(false);
         Ok(Some(q))
@@ -76,7 +92,10 @@ impl Store {
     ) -> Result<Option<V>> {
         let Some(id) = parent(m) else { return Ok(None) };
         let q = match self.stored_message(s(&m["chatId"]), id)? {
-            Some(q) => Some(q),
+            Some(mut q) => {
+                q["source"] = json!(self.classify(&q)?);
+                Some(q)
+            }
             None => self.cached_parent(m)?,
         };
         let Some(q) = q.filter(|q| {
@@ -93,7 +112,7 @@ impl Store {
                 json!({"msgType":q["msgType"],"deleted":yes(&q["deleted"]),"bodyDeleted":yes(&q["bodyDeleted"])}),
             ));
         }
-        let source = self.classify(&q)?;
+        let source = s(&q["source"]);
         let mut view = json!({"source":source,"msgType":q["msgType"]});
         if group && source == "peer" {
             view["senderName"] = json!(

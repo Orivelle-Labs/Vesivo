@@ -44,8 +44,8 @@ test('Feishu account keeps only its three authorization pages and hides device k
   const f = fixture(t, { connection: { identityState: 'verified', configState: 'ready', oauthState: 'complete',
     refresh: { dpopKeyStatus: 'available', tokenType: 'DPoP', dpopKeyProvider: 'software-file', dpopKeySecurityLevel: 'L3' } } });
   const account = await f.html();
-  assert.match(account, /收信授权.*扩展权限.*授权详情/s);
-  assert.doesNotMatch(account, /发送方式|逐条确认|自动发送/);
+  assert.match(account, /收信授权.*扩展权限.*授权详情<em>DPoP<\/em>/s);
+  assert.doesNotMatch(account, /可续期|发送方式|逐条确认|自动发送/);
   f.ui.panel.value = 'expiry';
   const html = await f.html();
   assert.match(html, /授权详情.*当前授权到期.*续期凭据到期.*令牌类型.*DPoP/s);
@@ -55,10 +55,12 @@ test('Feishu account keeps only its three authorization pages and hides device k
   assert.deepEqual(f.calls, []);
 });
 
-test('Bearer is visible in details, keeps every tool available and allows a stricter reauthorization', async t => {
+test('the account row shows the token type even when refresh credentials are unavailable', async t => {
   const f = fixture(t, { connection: { identityState:'verified', configState:'ready', oauthState:'complete',
-    dpopMode:'preferred', refresh:{tokenType:'Bearer',status:'local_metadata'} } });
-  assert.doesNotMatch(await f.html(),/Bearer|设备绑定/);
+    dpopMode:'preferred', refresh:{issued:false,tokenType:'Bearer',status:'local_metadata'} } });
+  const account = await f.html();
+  assert.match(account,/授权详情<em>Bearer<\/em>/);
+  assert.doesNotMatch(account,/可续期|设备绑定/);
   f.ui.panel.value='tools';
   assert.match(await f.html(),/读取文档内容.*以本人身份发送与回复.*创建日程.*邀请参会人/s);
   f.ui.panel.value='expiry';
@@ -67,6 +69,15 @@ test('Bearer is visible in details, keeps every tool available and allows a stri
   f.ui.requireDpop.value=true;
   await f.ui.start('create');
   assert.deepEqual(f.calls,[{method:'connection.start',params:{mode:'create',requireDpop:true}}]);
+});
+
+test('a refresh receipt alone does not establish a token type or promise renewal', async t => {
+  const f = fixture(t, { connection: { identityState:'verified', configState:'ready', oauthState:'complete',
+    refresh:{issued:true,status:'reported'} } });
+  const account = await f.html();
+  assert.match(account,/授权详情<em>未确认<\/em>/);
+  assert.doesNotMatch(account,/可续期|DPoP|Bearer/);
+  assert.deepEqual(f.calls,[]);
 });
 
 test('archive entry is limited to accepted owned incomplete stopped attempts and never restores a saved or active connection', async t => {

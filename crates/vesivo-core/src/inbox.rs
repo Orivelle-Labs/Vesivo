@@ -20,7 +20,7 @@ mod store;
 mod unread;
 
 pub use accounts::reconcile_account_set;
-pub(crate) use display::{model_mentions, resolve as display_mentions};
+pub(crate) use display::{model_mentions, resolve as display_mentions, without_mentions};
 pub(crate) use grants::{continuous_inbox, has_read_window, read_deadline};
 use monitor::Monitor;
 use store::Store;

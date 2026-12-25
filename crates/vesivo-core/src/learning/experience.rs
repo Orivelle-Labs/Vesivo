@@ -19,9 +19,12 @@ pub(super) fn sample_text(text: &str, limit: usize) -> String {
 }
 
 fn acknowledgement(text: &str) -> bool {
+    // A Feishu mention may surround a simple acknowledgement. Discard
+    // only address tokens for this check, never from the evidence itself.
+    let text = inbox::without_mentions(text);
     text.len() <= 100
         && matches!(
-            dedup::normalize(text).as_str(),
+            dedup::normalize(&text).as_str(),
             "" | "好"
                 | "好的"
                 | "收到"

@@ -22,9 +22,7 @@ impl Window<'_> {
             };
             let store = service.current_store()?;
             if seen.contains(id)
-                || store
-                    .stored_message(self.chat, s(&child["messageId"]))?
-                    .is_some()
+                || store.skip_reply_lookup(s(&child["messageId"]))?
                 || store.known_message(id)?
                 || n(&child["createTimeMs"]) < retention::cutoff(service.now())
             {

@@ -675,10 +675,8 @@ impl Service {
             .into_iter()
             .find(|g| g["grantId"] == policy["readGrantId"])
             .ok_or_else(|| safe_error("permission"))?;
-        let earliest = grant["earliestReadSec"]
-            .as_i64()
-            .ok_or_else(|| safe_error("permission"))?
-            .saturating_mul(1000);
+        let chat = self.agent_chat(s(&t["chatId"]))?;
+        let earliest = self.local_read_start_ms(&chat, &grant)?;
         let mut messages = self.list_messages(s(&t["chatId"]), None)?;
         messages.sort_by_key(|m| n(&m["createTimeMs"]));
         let mut ids = t["source"]["messageIds"].clone();
@@ -784,14 +782,13 @@ impl Service {
             self.now(),
         );
         if reply_draft(t, policy) {
-            let kind = self.agent_chat(s(&t["chatId"]))?;
             return draft_context(
                 t,
                 &messages,
                 &ids,
                 &grant,
                 &available,
-                &kind["chatType"],
+                &chat["chatType"],
                 s(&self.binding()?["userOpenId"]),
             );
         }
@@ -934,7 +931,7 @@ impl Service {
             "memories":memories,
             "policy":selected(policy,&["actions","documentIds","documentSources","disclosureDocumentIds","calendarId","attendeeIds"]),"relatedTasks":related});
         if inbox {
-            data["chatType"] = self.agent_chat(s(&t["chatId"]))?["chatType"].clone()
+            data["chatType"] = chat["chatType"].clone()
         }
         let replies = if yes(&policy["takenOver"]) {
             if let Some(actions) = data["policy"]["actions"].as_array_mut() {

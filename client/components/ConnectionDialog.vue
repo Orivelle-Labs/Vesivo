@@ -61,7 +61,14 @@ const requireDpop = ref(false);
 watch([() => client.connectionOpen, () => connection.value?.sessionId, () => connection.value?.dpopMode, () => connection.value?.dpopPinned],
   () => { requireDpop.value = connection.value?.dpopMode === 'required' && !connection.value.dpopPinned; },
   { immediate: true, flush: 'sync' });
-const bearer = computed(() => connection.value?.refresh?.tokenType?.toLowerCase() === 'bearer');
+const tokenType = computed(() => {
+  switch (connection.value?.refresh?.tokenType?.toLowerCase()) {
+    case 'dpop': return 'DPoP';
+    case 'bearer': return 'Bearer';
+    default: return '未确认';
+  }
+});
+const bearer = computed(() => tokenType.value === 'Bearer');
 const connectionContext = computed(() => JSON.stringify([connection.value?.attemptId, connection.value?.sessionId,
   connection.value?.profile, connection.value?.independentStorageAccepted]));
 watch([() => client.connectionOpen, connectionContext], ([open]) => {
@@ -316,7 +323,7 @@ function formatCredentialTime(value: string | null | undefined) {
         <div class="account-rows">
           <button class="line" :disabled="!client.feishuReady" @click="panel='read'"><Icon name="inbox"/>收信授权<em>{{readLabel}}</em><Icon name="right"/></button>
           <button class="line" @click="panel='tools'"><Icon name="shieldcheck"/>扩展权限<em>文档、日历等</em><Icon name="right"/></button>
-          <button class="line" @click="panel='expiry'"><Icon name="clock"/>授权详情<em>{{connection?.refresh.issued?'可续期':'未确认'}}</em><Icon name="right"/></button>
+          <button class="line" @click="panel='expiry'"><Icon name="clock"/>授权详情<em>{{tokenType}}</em><Icon name="right"/></button>
         </div>
         <template v-if="disconnecting">
           <p class="pad">断开后停止运行并撤销本机授权，保留数据和登录配置。</p>
@@ -365,7 +372,7 @@ function formatCredentialTime(value: string | null | undefined) {
         <div class="pad">
           <div class="line">当前授权到期<em>{{formatCredentialTime(connection.refresh.accessExpiresAt)}}</em></div>
           <div class="line">续期凭据到期<em>{{formatCredentialTime(connection.refresh.expiresAt)}}</em></div>
-          <div class="line">令牌类型<em>{{connection.refresh.tokenType||'未确认'}}</em></div>
+          <div class="line">令牌类型<em>{{tokenType}}</em></div>
           <div class="line">登录保护<em>{{bearer?'普通凭据 · 未绑定设备':connection.dpopPinned?'已绑定设备':'未确认'}}</em></div>
           <label v-if="bearer" class="vs-consent"><input type="checkbox" v-model="requireDpop" :disabled="blocked"/>重新授权时仅接受设备绑定（DPoP）</label>
         </div>
