@@ -1942,7 +1942,7 @@ try {
   const linkGroups=dialog.getByRole('switch',{name:'查看其他群的相关消息'});
   const notifyUrgent=dialog.getByRole('switch',{name:'有紧急进展时通知我'});
   await dialog.getByText(/发布群和运维群.*INC-426.*两个群都开启后.*「相关群」.*另一群的原文.*不会转发消息/).waitFor();
-  await dialog.getByText(/标为「紧急」.*macOS.*不显示群名和消息内容/).waitFor();
+  await dialog.getByText('青雀将事项标为「紧急」时，macOS 会提醒你。',{exact:true}).waitFor();
   assert.equal(await linkGroups.getAttribute('aria-checked'),'false');
   assert.equal(await notifyUrgent.getAttribute('aria-checked'),'false');
   await linkGroups.click();
