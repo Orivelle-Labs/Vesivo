@@ -52,6 +52,7 @@ impl Drop for Dir {
 #[derive(Default)]
 struct Mock {
     second_group: bool,
+    bearer: bool,
     time: AtomicI64,
     seq: AtomicU64,
     queue: Mutex<VecDeque<V>>,
@@ -147,7 +148,14 @@ impl Host for Mock {
         assert_eq!(kind, "cli");
         let p = &params["params"];
         Ok(match s(&params["name"]) {
+            "beginLogin" if self.bearer => json!({"ok":true,"type":"pending",
+                "deviceCode":"fixture","url":"https://accounts.feishu.cn/oauth/v1/authorize?user_code=fixture","expiresIn":60}),
+            "completeLogin" if self.bearer => {
+                json!({"ok":true,"type":"complete","userOpenId":OWNER,
+                "granted":feishu::READ_SCOPES,"missing":[],"refreshIssued":true,"expiresAt":"2026-12-26T09:00:00Z"})
+            }
             "authStatus" => {
+                assert_eq!(p["preferred"] == true, self.bearer);
                 let mut scopes = json!(feishu::READ_SCOPES);
                 scopes.as_array_mut().unwrap().extend(
                     [
@@ -166,9 +174,16 @@ impl Host for Mock {
                     ]
                     .map(|v| json!(v)),
                 );
-                ok(
-                    json!({"tokenType":"DPoP","dpopKeyStatus":"available","dpopKeyProvider":"software-file","dpopKeySecurityLevel":"L3","userOpenId":OWNER,"appId":"cli_fixture","status":"ready","brand":"feishu","scopes":scopes}),
-                )
+                let mut data = if self.bearer {
+                    json!({"tokenType":"Bearer","refreshTokenPresent":true,"expiresAt":"2026-12-26T09:00:00Z"})
+                } else {
+                    json!({"tokenType":"DPoP","dpopKeyStatus":"available","dpopKeyProvider":"software-file","dpopKeySecurityLevel":"L3"})
+                };
+                data["scopes"] = scopes;
+                ok(merged(
+                    data,
+                    &json!({"userOpenId":OWNER,"appId":"cli_fixture","status":"ready","brand":"feishu"}),
+                ))
             }
             "userInfo" => ok(json!({"userOpenId":OWNER,"tenantId":"tenant_fixture"})),
             "listChats" => {
@@ -316,8 +331,12 @@ fn setup_with_second_group(second_group: bool) -> (Dir, Arc<Mock>, Service) {
     setup_at(second_group, NOW)
 }
 fn setup_at(second_group: bool, now: i64) -> (Dir, Arc<Mock>, Service) {
+    setup_login(second_group, now, false)
+}
+fn setup_login(second_group: bool, now: i64, bearer: bool) -> (Dir, Arc<Mock>, Service) {
     let host = Arc::new(Mock {
         second_group,
+        bearer,
         read_status: Mutex::new(json!({})),
         ..Mock::default()
     });
@@ -335,7 +354,7 @@ fn setup_at(second_group: bool, now: i64) -> (Dir, Arc<Mock>, Service) {
     let file = path.join("config.json");
     fs::write(
         &file,
-        json!({"apps":[{"name":"vesivo","appId":"cli_fixture","dpopMode":"required"}]}).to_string(),
+        json!({"apps":[{"name":"vesivo","appId":"cli_fixture","dpopMode":if bearer {"preferred"} else {"required"}}]}).to_string(),
     )
     .unwrap();
     fs::set_permissions(file, fs::Permissions::from_mode(0o600)).unwrap();
@@ -345,8 +364,16 @@ fn setup_at(second_group: bool, now: i64) -> (Dir, Arc<Mock>, Service) {
         "connection.prepare",
         json!({"acceptIndependentStorage":true}),
     );
-    call(&mut service, "connection.start", json!({"mode":"restore"}));
-    service.connection_tick().unwrap();
+    if bearer {
+        call(&mut service, "connection.start", json!({"mode":"create"}));
+        service.connection_tick().unwrap();
+        call(&mut service, "connection.complete", json!({}));
+        service.connection_tick().unwrap();
+        assert_eq!(service.connection["refresh"]["tokenType"], "Bearer");
+    } else {
+        call(&mut service, "connection.start", json!({"mode":"restore"}));
+        service.connection_tick().unwrap();
+    }
     call(&mut service, "connection.confirmIdentity", json!({}));
     call(
         &mut service,
@@ -947,7 +974,13 @@ fn manually_taking_one_independent_turn_only_closes_that_turn() {
 
 #[test]
 fn reply_requires_turn_bound_approval_and_verified_readback() {
-    let (_root, h, mut v) = setup();
+    check_turn_approval(setup());
+}
+#[test]
+fn bearer_reply_requires_turn_bound_approval_and_verified_readback() {
+    check_turn_approval(setup_login(false, NOW, true));
+}
+fn check_turn_approval((_root, h, mut v): (Dir, Arc<Mock>, Service)) {
     h.push(answer("我会核对。"));
     h.feed(&mut v, incoming(PERSON, "om_1", "请核对"));
     assert_eq!(h.writes(), 0);
@@ -1070,7 +1103,13 @@ fn release_quiet_period_follows_the_last_private_message_without_losing_pending_
 
 #[test]
 fn no_automatic_send_before_explicit_rule_or_for_old_draft() {
-    let (_root, h, mut v) = setup();
+    check_automatic_send(setup());
+}
+#[test]
+fn bearer_automatic_send_still_requires_explicit_rule_and_new_turn() {
+    check_automatic_send(setup_login(false, NOW, true));
+}
+fn check_automatic_send((_root, h, mut v): (Dir, Arc<Mock>, Service)) {
     h.push(answer("old"));
     h.feed(&mut v, incoming(PERSON, "om_before", "old question"));
     let a = approval(&v);

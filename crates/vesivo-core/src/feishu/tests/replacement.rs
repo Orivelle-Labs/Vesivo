@@ -183,7 +183,9 @@ fn only_exact_bearer_issuance_allows_new_selection_and_old_diagnostic_is_recogni
         me.connection_handle("connection.start", &json!({"mode":"replaceApp"}))
             .is_err()
     );
-    h.write(&config());
+    let mut restored = config();
+    restored["apps"][0]["dpopMode"] = me.connection["dpopMode"].clone();
+    h.write(&restored);
     assert_eq!(h.count("begin"), 1);
     call(&mut me, "connection.start", json!({"mode":"replaceApp"}));
     assert!(
@@ -355,8 +357,18 @@ fn allowed(me: &Service, key: &str) -> bool {
 
 #[test]
 fn candidate_is_isolated_until_explicit_switch_and_new_profile_survives_restart() {
+    check_isolated_candidate(false);
+}
+
+#[test]
+fn new_bearer_app_is_separate_from_the_original_bound_profile_and_permissions() {
+    check_isolated_candidate(true);
+}
+
+fn check_isolated_candidate(bearer: bool) {
     let (root, h, mut me) = fixture();
     let old = with_existing_account(&mut me, &h);
+    h.unbound.store(bearer, SeqCst);
     let old_instance = me.config_instance.clone();
     let old_model = me.model.clone();
     let original = fs::read(&h.config).unwrap();
@@ -403,6 +415,14 @@ fn candidate_is_isolated_until_explicit_switch_and_new_profile_survives_restart(
     assert_eq!(me.binding().unwrap(), pending);
     assert_eq!(me.config_instance, slot);
     assert_eq!(me.model, old_model);
+    assert_eq!(
+        me.connection["refresh"]["tokenType"],
+        if bearer { "Bearer" } else { "DPoP" }
+    );
+    assert_eq!(
+        me.connection["dpopMode"],
+        if bearer { "preferred" } else { "required" }
+    );
     assert_eq!(me.aget("enabled", V::Null).unwrap(), false);
     assert!(me.paused && me.verified_connection() && !me.replacing_app());
     assert_eq!(me.connection["scopeGranted"], json!(READ_SCOPES));

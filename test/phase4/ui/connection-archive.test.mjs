@@ -55,6 +55,20 @@ test('Feishu account keeps only its three authorization pages and hides device k
   assert.deepEqual(f.calls, []);
 });
 
+test('Bearer is visible in details, keeps every tool available and allows a stricter reauthorization', async t => {
+  const f = fixture(t, { connection: { identityState:'verified', configState:'ready', oauthState:'complete',
+    dpopMode:'preferred', refresh:{tokenType:'Bearer',status:'local_metadata'} } });
+  assert.doesNotMatch(await f.html(),/Bearer|设备绑定/);
+  f.ui.panel.value='tools';
+  assert.match(await f.html(),/读取文档内容.*以本人身份发送与回复.*创建日程.*邀请参会人/s);
+  f.ui.panel.value='expiry';
+  assert.match(await f.html(),/令牌类型.*Bearer.*普通凭据 · 未绑定设备.*仅接受设备绑定/s);
+  assert.deepEqual(f.calls,[]);
+  f.ui.requireDpop.value=true;
+  await f.ui.start('create');
+  assert.deepEqual(f.calls,[{method:'connection.start',params:{mode:'create',requireDpop:true}}]);
+});
+
 test('archive entry is limited to accepted owned incomplete stopped attempts and never restores a saved or active connection', async t => {
   for (const oauthState of ['cancelled', 'expired', 'declined_by_owner', 'needs_authorization', 'network_error', 'organization_blocked', 'capability_limited', 'security_confirmation_required']) {
     const f = fixture(t, { connection: { oauthState } });

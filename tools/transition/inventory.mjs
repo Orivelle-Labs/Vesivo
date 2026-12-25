@@ -45,6 +45,7 @@ assert.deepEqual(groups.flatMap(x=>x.old).sort(),[...b.modules].sort());
 const rustFields={...b.contract.fields,
   'diagnostics.list':[], 'diagnostics.configure':['version','enabled','days'],
   'diagnostics.clear':['version','confirm'],'diagnostics.export':['id','confirm'],
+  'connection.start':[...b.contract.fields['connection.start'],'requireDpop'],
   'preferences.save':[...b.contract.fields['preferences.save'],'closeBehavior'],
   'reading.run':[...b.contract.fields['reading.run'],'restoreMessageId'],
   'data.messages':[...b.contract.fields['data.messages'],'summary'],

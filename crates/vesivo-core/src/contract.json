@@ -9,7 +9,8 @@
       "acceptIndependentStorage"
     ],
     "connection.start": [
-      "mode"
+      "mode",
+      "requireDpop"
     ],
     "connection.openBrowser": [],
     "connection.complete": [],

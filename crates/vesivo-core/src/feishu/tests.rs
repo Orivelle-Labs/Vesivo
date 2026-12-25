@@ -1,5 +1,6 @@
 //! End-to-end synthetic Host tests: no external login, network, vault or CLI.
 use super::*;
+mod preferred;
 mod replacement;
 use std::collections::{HashMap, VecDeque};
 use std::sync::{
@@ -10,6 +11,7 @@ const NOW: i64 = 1_790_000_000_000;
 const APP: &str = "cli_syntheticSaved";
 const SECRET: &str = "SYNTHETIC_NOT_FOR_SNAPSHOT";
 const OWNER: &str = "ou_fixture_owner";
+const LOGIN_EXPIRY: &str = "2026-12-26T12:00:00+08:00";
 const WIKI: &str = "https://fixture.feishu.cn/wiki/wikiNodeFixture01";
 const DOC: &str = "doc_fixture000";
 const CAL: &str = "fixture@group.calendar.feishu.cn";
@@ -35,6 +37,13 @@ fn status() -> V {
         json!({"appId":APP,"brand":"feishu","userOpenId":OWNER,"status":"ready","scopes":scopes(),"refreshTokenPresent":true,"refreshExpiresAt":"new","tokenType":"DPoP","dpopKeyStatus":"available","dpopKeyProvider":"software-file","dpopKeySecurityLevel":"L3"}),
     )
 }
+fn bearer_status() -> V {
+    success(
+        json!({"appId":APP, "brand":"feishu", "userOpenId":OWNER, "status":"ready",
+        "scopes":scopes(), "expiresAt":LOGIN_EXPIRY, "refreshTokenPresent":true,
+        "refreshExpiresAt":"2026-12-31T12:00:00+08:00", "tokenType":"Bearer"}),
+    )
+}
 fn event_args() -> V {
     json!({"calendarId":CAL,"summary":"Synthetic meeting","startTime":"2026-11-24T10:00:00+08:00","endTime":"2026-11-24T10:30:00+08:00","timeZone":"Asia/Shanghai","attendeeIds":["ou_fixture_peer"]})
 }
@@ -51,6 +60,7 @@ impl Drop for Temp {
 }
 #[derive(Default)]
 struct Mock {
+    unbound: AtomicBool,
     config: PathBuf,
     counter: AtomicU64,
     now: AtomicI64,
@@ -122,6 +132,7 @@ impl Host for Mock {
             "previousConnection",
             "cliSlot",
             "authorizationApp",
+            "loginTag",
         ] {
             assert!(!snapshot.contains(private), "private field {private}");
         }
@@ -198,10 +209,14 @@ impl Host for Mock {
                 Self::write_config(&file, &value);
                 success(json!({}))
             }
-            "requireDpop" => {
+            "requireDpop" | "preferDpop" => {
                 let mut value: V =
                     serde_json::from_slice(&fs::read(file.clone()).unwrap()).unwrap();
-                value["apps"][0]["dpopMode"] = json!("required");
+                value["apps"][0]["dpopMode"] = json!(if name == "requireDpop" {
+                    "required"
+                } else {
+                    "preferred"
+                });
                 Self::write_config(&file, &value);
                 success(json!({}))
             }
@@ -209,16 +224,25 @@ impl Host for Mock {
                 json!({"ok":true,"type":"pending","deviceCode":"synthetic-only","url":"https://accounts.feishu.cn/oauth/v1/authorize?user_code=mock","expiresIn":60})
             }
             "completeLogin" => {
-                json!({"ok":true,"type":"complete","userOpenId":OWNER,"displayName":"本人","granted":scopes(),"missing":[],"refreshIssued":true})
+                json!({"ok":true,"type":"complete","userOpenId":OWNER,"displayName":"本人","granted":scopes(),"missing":[],"refreshIssued":true,"expiresAt":LOGIN_EXPIRY})
             }
-            "authStatus" if p["slot"].is_string() => {
+            "authStatus" => {
                 let value: V = serde_json::from_slice(&fs::read(file).unwrap()).unwrap();
-                let mut current = status();
+                assert_eq!(
+                    a["preferred"] == true,
+                    value["apps"][0]["dpopMode"] == "preferred"
+                );
+                let mut current = if self.unbound.load(SeqCst) {
+                    bearer_status()
+                } else {
+                    status()
+                };
                 current["data"]["appId"] = value["apps"][0]["appId"].clone();
-                current["data"]["scopes"] = json!(READ_SCOPES);
+                if p["slot"].is_string() {
+                    current["data"]["scopes"] = json!(READ_SCOPES);
+                }
                 current
             }
-            "authStatus" => status(),
             "userInfo" => {
                 success(json!({"userOpenId":OWNER,"tenantId":"fixture","displayName":"本人"}))
             }
@@ -488,7 +512,11 @@ fn interrupted_local_save_requires_separate_verified_authorization() {
     let mut changed = config();
     changed["apps"][0]["dpopMode"] = json!("preferred");
     h.write(&changed);
-    call(&mut me, "connection.start", json!({"mode":"create"}));
+    call(
+        &mut me,
+        "connection.start",
+        json!({"mode":"create","requireDpop":true}),
+    );
     me.tick().unwrap();
     assert_eq!(*h.ops.lock().unwrap(), ["requireDpop", "beginLogin"]);
     call(&mut me, "connection.complete", json!({}));

@@ -139,6 +139,7 @@ pub(super) fn plan(name: &str, p: &V) -> Option<Plan> {
             plan
         }
         "requireDpop" => Plan::simple(&["config", "set", "dpop", "required"]),
+        "preferDpop" => Plan::simple(&["config", "set", "dpop", "preferred"]),
         "beginLogin" => {
             let scopes = p["scopes"].as_array()?;
             if scopes.is_empty() || scopes.iter().any(|v| !allowed(s(v))) {

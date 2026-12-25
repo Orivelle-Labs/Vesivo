@@ -15,7 +15,7 @@ mod diagnostics;
 pub use diagnostics::valid_diagnostic_request;
 pub mod cloud;
 mod feishu;
-pub use feishu::{feishu_directory, valid_feishu_log_id};
+pub use feishu::{feishu_directory, valid_feishu_log_id, verified_feishu_protection};
 mod focus;
 mod inbox;
 mod learning;
