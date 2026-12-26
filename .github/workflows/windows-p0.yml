@@ -1,0 +1,54 @@
+name: Windows feasibility
+
+on:
+  push:
+    branches: [feature/windows-p0]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: vesivo-windows-p0-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  GIT_CONFIG_COUNT: "1"
+  GIT_CONFIG_KEY_0: core.autocrlf
+  GIT_CONFIG_VALUE_0: "false"
+
+jobs:
+  compatibility:
+    if: github.repository == 'Orivelle-Labs/Vesivo'
+    runs-on: windows-2025
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check historical Mac readers before sharing release.json
+        run: node --test test/windows/release/shared-manifest.test.mjs
+
+  native:
+    if: github.repository == 'Orivelle-Labs/Vesivo'
+    runs-on: windows-2025
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        probe: [webview]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Run the offline probe as a disposable standard user
+        shell: pwsh
+        run: ./test/windows/run.ps1 -Probe ${{ matrix.probe }}
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        if: always()
+        with:
+          name: windows-p0-${{ matrix.probe }}
+          path: evidence/windows-p0/${{ matrix.probe }}.json
+          if-no-files-found: error
+          retention-days: 7
