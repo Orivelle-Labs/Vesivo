@@ -138,6 +138,11 @@ try {
   await page.goto(origin+'/');
   await shortcut.getByText('下载中').waitFor();
   await checkBadge('下载中');
+  const dot=await badge.boundingBox();
+  const taskCount=await page.getByRole('link',{name:/任务/}).locator('.vs-nav-count').boundingBox();
+  const row=await settings.boundingBox();
+  assert.equal(dot.x+dot.width/2,taskCount.x+taskCount.width/2);
+  assert.equal(dot.y+dot.height/2,row.y+row.height/2);
   assert.deepEqual(await methods(),['update.check','update.download']);
   await settings.click();
   await panel.getByText('25%').waitFor();

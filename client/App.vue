@@ -76,11 +76,9 @@ onBeforeUnmount(() => { systemTheme.removeEventListener('change', applyAppearanc
         <div class="vs-side-bottom">
           <RouterLink to="/settings" class="vs-nav-item" :class="{ 'is-active': route.name === 'settings' }"
             :aria-current="route.name === 'settings' ? 'page' : undefined" :title="updateHint" :aria-description="updateHint">
-            <span class="vs-settings-icon" aria-hidden="true">
-              <Icon name="settings" />
-              <i v-if="updates.offered" class="vs-update-badge"></i>
-            </span>
+            <Icon name="settings" />
             <span>设置</span>
+            <i v-if="updates.offered" class="vs-update-badge" aria-hidden="true"></i>
           </RouterLink>
           <button class="vs-connection vc-self" type="button" @click="client.connectionOpen = true">
             <ConversationAvatar seed="owner" :size="34"/>
@@ -117,8 +115,8 @@ onBeforeUnmount(() => { systemTheme.removeEventListener('change', applyAppearanc
 </template>
 
 <style scoped>
-.vs-settings-icon {position:relative;display:inline-flex}
-.vs-update-badge {position:absolute;top:-3px;right:-3px;width:8px;height:8px;border-radius:50%;background:#c94543;box-shadow:0 0 0 2px var(--vs-sidebar)}
+/* Center the 8px dot in the same 20px column as the navigation counts. */
+.vs-update-badge {margin:0 6px 0 auto;flex:none;width:8px;height:8px;border-radius:50%;background:#c94543}
 .vs-transition {height:100%;display:grid;place-items:center;background:var(--vs-canvas);overflow:auto}
 .vs-transition section {max-width:480px;padding:32px;display:grid;gap:16px}
 .vs-transition h1 {font-size:22px;font-weight:600}
