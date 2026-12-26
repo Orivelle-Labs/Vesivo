@@ -1,33 +1,18 @@
 use super::*;
 use std::{
-    ffi::OsString,
     fs::{self, File},
-    os::windows::{ffi::OsStringExt, fs::OpenOptionsExt},
+    os::windows::fs::OpenOptionsExt,
     sync::atomic::AtomicBool,
 };
 use tokio::task::JoinSet;
 use vesivo_core::platform;
 use windows_sys::Win32::{
     Storage::FileSystem::{FILE_FLAG_OPEN_REPARSE_POINT, FILE_SHARE_READ},
-    System::Com::CoTaskMemFree,
-    UI::Shell::{FOLDERID_ProgramData, SHGetKnownFolderPath},
+    UI::Shell::FOLDERID_ProgramData,
 };
 
 fn storage(identity: &Identity) -> io::Result<PathBuf> {
-    let mut ptr = null_mut();
-    let program_data = unsafe {
-        if SHGetKnownFolderPath(&FOLDERID_ProgramData, 0, null_mut(), &mut ptr) < 0 || ptr.is_null()
-        {
-            return Err(denied());
-        }
-        let mut size = 0;
-        while *ptr.add(size) != 0 {
-            size += 1;
-        }
-        let value = OsString::from_wide(std::slice::from_raw_parts(ptr, size));
-        CoTaskMemFree(ptr.cast());
-        PathBuf::from(value)
-    };
+    let program_data = platform::known_folder(&FOLDERID_ProgramData)?;
     // Provisioning owns and protects the parent. This account alone creates
     // the private profile beneath it. No paths are taken from the caller.
     let parent = program_data.join("Vesivo").join(&identity.name);

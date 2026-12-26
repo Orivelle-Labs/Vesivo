@@ -12,18 +12,25 @@ use std::{
 use tauri::{
     Emitter, Manager,
     menu::{CheckMenuItem, Menu, MenuItem},
-    tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
+    tray::TrayIconBuilder,
 };
+
+#[cfg(windows)]
+mod tray_windows;
+#[cfg(windows)]
+pub(crate) use tray_windows::available as tray_available;
 
 struct TrayState {
     pause: CheckMenuItem<tauri::Wry>,
+    #[cfg(windows)]
+    status: std::sync::Mutex<tray_windows::Status>,
     #[cfg(target_os = "macos")]
     last_restore: Mutex<Option<Instant>>,
     #[cfg(target_os = "macos")]
     pending: Mutex<Option<u32>>,
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", windows))]
 fn badge(count: u32) -> Option<String> {
     match count {
         0 => None,
@@ -81,11 +88,24 @@ pub fn show_pending(app: &tauri::AppHandle, count: u32) {
     }
     *state.pending.lock().unwrap_or_else(|e| e.into_inner()) = applied.then_some(count);
 }
+
+#[cfg(windows)]
+pub fn show_pending(app: &tauri::AppHandle, count: u32) {
+    tray_windows::update(app, tray_windows::Change::Pending(count));
+}
+
 fn pause_confirmed(reply: &NativeResult<Value>, requested: bool) -> bool {
     reply
         .as_ref()
         .is_ok_and(|r| r["ok"] == true && r["data"]["runtime"]["paused"] == requested)
 }
+
+#[cfg(windows)]
+pub fn set_tray_paused(app: &tauri::AppHandle, paused: bool) {
+    tray_windows::update(app, tray_windows::Change::Paused(paused));
+}
+
+#[cfg(not(windows))]
 pub fn set_tray_paused(app: &tauri::AppHandle, paused: bool) {
     if let Some(menu) = app.try_state::<TrayState>() {
         let _ = menu.pause.set_checked(paused);
@@ -116,11 +136,17 @@ pub fn close_main(window: &tauri::Window) {
         return;
     }
     crate::menubar::hide(app);
-    if app.tray_by_id("vesivo").is_none() {
+    #[cfg(windows)]
+    let available = tray_available(app);
+    #[cfg(not(windows))]
+    let available = app.tray_by_id("vesivo").is_some();
+    if !available {
         let _ = window.minimize();
         return;
     }
     if window.hide().is_err() {
+        #[cfg(windows)]
+        let _ = window.minimize();
         return;
     }
     #[cfg(target_os = "macos")]
@@ -174,6 +200,8 @@ pub fn show_window(app: &tauri::AppHandle) {
         let _ = w.show();
         let _ = w.unminimize();
         let _ = w.set_focus();
+        #[cfg(windows)]
+        tray_windows::update(app, tray_windows::Change::Restore);
     }
 }
 
@@ -211,7 +239,13 @@ pub fn request_pause(app: &tauri::AppHandle, paused: bool) {
 pub fn setup_tray(app: &tauri::AppHandle) -> tauri::Result<()> {
     let show = MenuItem::with_id(app, "show", "打开 Vesivo", true, None::<&str>)?;
     let pause = CheckMenuItem::with_id(app, "pause", "全部停止", true, true, None::<&str>)?;
-    let quit = MenuItem::with_id(app, "quit", "退出 Vesivo", true, Some("CmdOrCtrl+Q"))?;
+    let quit = MenuItem::with_id(
+        app,
+        "quit",
+        "退出 Vesivo",
+        true,
+        (!cfg!(windows)).then_some("CmdOrCtrl+Q"),
+    )?;
     app.on_menu_event(|app, event| match event.id().as_ref() {
         "show" => show_window(app),
         "quit" => graceful_quit(app.clone()),
@@ -237,6 +271,8 @@ pub fn setup_tray(app: &tauri::AppHandle) -> tauri::Result<()> {
     let menu = Menu::with_items(app, &[&show, &pause, &quit])?;
     app.manage(TrayState {
         pause,
+        #[cfg(windows)]
+        status: Default::default(),
         #[cfg(target_os = "macos")]
         last_restore: Mutex::default(),
         #[cfg(target_os = "macos")]
@@ -244,7 +280,9 @@ pub fn setup_tray(app: &tauri::AppHandle) -> tauri::Result<()> {
     });
     #[cfg(target_os = "macos")]
     let icon = tauri::include_image!("icons/tray-template@2x.png");
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(windows)]
+    let icon = tray_windows::tray_icon(false);
+    #[cfg(not(any(target_os = "macos", windows)))]
     let icon = tauri::include_image!("icons/icon.png");
     TrayIconBuilder::with_id("vesivo")
         .icon(icon)
@@ -252,17 +290,7 @@ pub fn setup_tray(app: &tauri::AppHandle) -> tauri::Result<()> {
         .tooltip("Vesivo · 个人代理")
         .menu(&menu)
         .show_menu_on_left_click(false)
-        .on_tray_icon_event(|tray, event| {
-            if let TrayIconEvent::Click {
-                button: MouseButton::Left,
-                button_state: MouseButtonState::Up,
-                rect,
-                ..
-            } = event
-            {
-                crate::menubar::toggle(tray.app_handle(), rect);
-            }
-        })
+        .on_tray_icon_event(|tray, event| crate::menubar::tray_event(tray.app_handle(), event))
         .build(app)?;
     if let Some(s) = &app.state::<HostState>().services {
         set_tray_paused(app, s.paused.load(Ordering::SeqCst));
@@ -652,59 +680,6 @@ pub fn close_all_isolated_auth(app: &tauri::AppHandle) -> NativeResult<()> {
     let codex = close_isolated_auth(app, OfficialAuthPurpose::Codex);
     feishu.and(codex)
 }
-
-#[cfg(target_os = "macos")]
-pub fn register_power_notifications(s: &Services) {
-    use block2::RcBlock;
-    use objc2_app_kit::{
-        NSWorkspace, NSWorkspaceDidWakeNotification, NSWorkspaceWillSleepNotification,
-    };
-    use objc2_foundation::NSNotification;
-    use std::ptr::NonNull;
-    let center = NSWorkspace::sharedWorkspace().notificationCenter();
-    let (tx, rx) = std::sync::mpsc::channel();
-    let worker = std::sync::Arc::downgrade(&s.worker);
-    std::thread::spawn(move || {
-        while let Ok(sleep) = rx.recv() {
-            if let Some(worker) = worker.upgrade() {
-                let _ = worker.internal(
-                    if sleep {
-                        "runtime.sleep"
-                    } else {
-                        "runtime.wake"
-                    },
-                    json!({}),
-                    None,
-                );
-            } else {
-                break;
-            }
-        }
-    });
-    for (sleep, name) in [
-        (true, unsafe { NSWorkspaceWillSleepNotification }),
-        (false, unsafe { NSWorkspaceDidWakeNotification }),
-    ] {
-        let tx = tx.clone();
-        let sleeping = s.sleeping.clone();
-        let model = s.model.clone();
-        let block = RcBlock::new(move |_notification: NonNull<NSNotification>| {
-            sleeping.store(sleep, Ordering::SeqCst);
-            if sleep {
-                model.cancel_all();
-            }
-            let _ = tx.send(sleep);
-        });
-        // Notification center retains the block and observer for this process lifetime.
-        // It captures only a Weak worker. No daemon or launch item is registered.
-        let observer = unsafe {
-            center.addObserverForName_object_queue_usingBlock(Some(name), None, None, &block)
-        };
-        std::mem::forget(observer);
-    }
-}
-#[cfg(not(target_os = "macos"))]
-pub fn register_power_notifications(_: &Services) {}
 
 #[cfg(test)]
 mod tests {

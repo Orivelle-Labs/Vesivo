@@ -351,6 +351,13 @@ impl Service {
         if self.maintenance {
             return fail("conflict", "已有本机数据清理正在进行。");
         }
+        #[cfg(windows)]
+        if configuration && (self.require_owned().is_err() || !self.host.profile_cleanup_ready()) {
+            return fail(
+                "unsupported",
+                "飞书专用服务未就绪，尚未开始清理。请修复 Vesivo 安装并重新打开应用。",
+            );
+        }
         self.maintenance = true;
         self.stop();
         self.paused = true;
@@ -385,6 +392,9 @@ impl Service {
         if result.is_err() && configuration {
             self.connection["identityState"] = json!("unverified");
             self.connection["independentStorageAccepted"] = json!(false);
+            #[cfg(windows)]
+            let msg = "Vesivo 本地清理未完成，活动已暂停。请检查飞书专用服务和本地目录，修复安装并重新打开应用后再确认清理。";
+            #[cfg(not(windows))]
             let msg = "Vesivo 本地清理未完成，活动已暂停。请检查本地目录访问权限并重新打开应用，再确认是否继续清理。不会重新生成密钥或自动登录。";
             self.connection["reason"] = json!(msg);
             self.changed()?;
@@ -393,12 +403,17 @@ impl Service {
         result
     }
     fn clear_local_configuration(&mut self, erase: bool) -> Result<()> {
+        // A service can exit between the read-only preflight and the reset.
+        // Wait for confirmation before deleting permissions or agent records.
+        #[cfg(windows)]
+        self.reset_feishu(erase)?;
         self.revoke_all(None)?;
         self.agent_clear(erase)?;
         if erase {
             self.cleanup_tools(true)?;
         }
         self.db.execute_batch("UPDATE grants SET decision='revoked';DELETE FROM permissions;DELETE FROM discovered;DELETE FROM settings WHERE key LIKE 'chatBaseline:%';")?;
+        #[cfg(not(windows))]
         self.reset_feishu(erase)?;
         self.set("activeKey", &V::Null)?;
         self.preferences = json!({"appearance":"system","defaultMarker":false});

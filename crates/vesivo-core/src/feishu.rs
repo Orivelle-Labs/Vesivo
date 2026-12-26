@@ -266,7 +266,7 @@ impl Service {
             && self.connection["profileInstance"] == self.profile_instance
             && self.connection["independentStorageAccepted"] == true
     }
-    fn require_owned(&self) -> Result<()> {
+    pub(crate) fn require_owned(&self) -> Result<()> {
         if self.external_profile["state"] != "ready" || self.external_profile["profile"] != PROFILE
         {
             return fail(

@@ -109,26 +109,43 @@ pub(crate) fn available() -> bool {
     IDENTITY.get().is_some()
 }
 
+async fn ready(id: &Identity) -> Result<bool> {
+    let request = Request {
+        kind: READY.into(),
+        params: V::Null,
+    };
+    let pipe = open(id).await.map_err(|_| safe_error("unsupported"))?;
+    Ok(matches!(
+        timeout(Duration::from_secs(5), exchange(pipe, &request, &|| false)).await,
+        Ok(Ok(Ok(V::Bool(true))))
+    ))
+}
+
+pub(crate) fn live() -> bool {
+    let Some(id) = IDENTITY.get() else {
+        return false;
+    };
+    let Ok(runtime) = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+    else {
+        return false;
+    };
+    runtime.block_on(ready(id)).unwrap_or(false)
+}
+
 pub(crate) fn initialize() -> Result<()> {
     let id = Identity::new(vesivo_core::platform::current_sid()?)?;
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?;
     security::authorize_inspection(&id).map_err(|_| safe_error("permission"))?;
-    let ready = Request {
-        kind: READY.into(),
-        params: V::Null,
-    };
     runtime.block_on(async {
         let start = Instant::now();
         // Retry only this read-only readiness handshake while the previous
         // instance exits. No business request is ever retried by transport.
         while start.elapsed() < Duration::from_secs(55) {
-            let pipe = open(&id).await.map_err(|_| safe_error("unsupported"))?;
-            if matches!(
-                timeout(Duration::from_secs(5), exchange(pipe, &ready, &|| false)).await,
-                Ok(Ok(Ok(V::Bool(true))))
-            ) {
+            if ready(&id).await? {
                 return Ok(());
             }
             sleep(Duration::from_millis(125)).await;

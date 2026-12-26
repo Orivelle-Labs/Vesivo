@@ -55,9 +55,14 @@ function Set-WorkerEnvironment([Diagnostics.ProcessStartInfo]$Info) {
 function Invoke-WorkerRequest([string]$Method) {
     $id = 'native-' + [guid]::NewGuid().ToString('D')
     $request = @{ method = $Method; requestId = $id; params = @{} }
-    if ($Method -ceq 'connection.prepare') {
+    $refuse = $Method -cin 'connection.prepare', 'data.clearConfiguration', 'data.eraseAll'
+    if ($refuse) {
         $request.expectedRevision = $snapshot.revision
-        $request.params.acceptIndependentStorage = $true
+        switch ($Method) {
+            'connection.prepare' { $request.params.acceptIndependentStorage = $true }
+            'data.clearConfiguration' { $request.params.confirm = 'CLEAR_LOCAL_CONFIGURATION' }
+            'data.eraseAll' { $request.params.confirm = 'ERASE_ALL_LOCAL_DATA' }
+        }
     }
     $packet = $request | ConvertTo-Json -Compress
     $child.StandardInput.WriteLine($packet)
@@ -70,7 +75,7 @@ function Invoke-WorkerRequest([string]$Method) {
         if (!$line) { throw 'Worker closed its response pipe.' }
         $reply = ConvertFrom-Json -InputObject $line -AsHashtable
         if ($reply.event -ceq 'state') { continue }
-        if ($Method -ceq 'connection.prepare') {
+        if ($refuse) {
             if ($reply.requestId -cne $id -or $reply.ok -isnot [bool] -or $reply.ok -or $reply.error.kind -cne 'unsupported') {
                 throw 'The worker must refuse the request when the service is missing.'
             }
@@ -102,6 +107,20 @@ function Test-Lifecycle {
     if ($Action -eq 'unregistered') {
         $script:step = 'no_fallback'
         Invoke-WorkerRequest 'connection.prepare'
+        $script:step = 'cleanup_blocked'
+        foreach ($method in 'data.clearConfiguration', 'data.eraseAll') {
+            $snapshot = Invoke-WorkerRequest 'snapshot'
+            Invoke-WorkerRequest $method
+            $after = Invoke-WorkerRequest 'snapshot'
+            if ($after.revision -ne ($snapshot.revision + 1) -or
+                $after.runtime.externalProfile.state -cne 'blocked' -or !$after.runtime.paused -or
+                $after.connection.identityState -cne $snapshot.connection.identityState -or
+                $after.data.messageCount -ne $snapshot.data.messageCount -or
+                $after.data.operationCount -ne $snapshot.data.operationCount -or
+                $after.preferences.appearance -cne $snapshot.preferences.appearance) {
+                throw 'Refused cleanup changed the local profile.'
+            }
+        }
         if ([IO.Directory]::Exists((Join-Path $desktop 'local\external\v1\feishu'))) {
             throw 'A desktop Feishu profile was created.'
         }

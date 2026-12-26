@@ -74,6 +74,12 @@ pub trait Host: Send + Sync {
     fn id(&self) -> String {
         uuid::Uuid::new_v4().to_string()
     }
+    /// The Windows account is a separate, on-demand service. A configuration
+    /// erase must confirm that it is reachable again before any local change.
+    #[cfg(windows)]
+    fn profile_cleanup_ready(&self) -> bool {
+        self.profile_ready()
+    }
     fn profile_ready(&self) -> bool {
         false
     }

@@ -132,7 +132,7 @@ async function remove(){
                 <input v-model="role" class="focus-input" aria-label="我的职责" maxlength="150" placeholder="例如，发布负责人">
               </label>
               <div class="switchrow">
-                <span>有紧急进展时通知我<small id="focus-notify-hint">青雀将事项标为「紧急」时，macOS 会提醒你。</small></span>
+                <span>有紧急进展时通知我<small id="focus-notify-hint">{{ client.isWindows ? '青雀将事项标为「紧急」时，通过 Windows 发送提醒。请先允许 Vesivo 显示通知。' : '青雀将事项标为「紧急」时，macOS 会提醒你。' }}</small></span>
                 <Toggle v-model="notify" label="有紧急进展时通知我" aria-describedby="focus-notify-hint"/>
               </div>
               <div class="switchrow">

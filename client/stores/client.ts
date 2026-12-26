@@ -10,6 +10,7 @@ import { memoryListVersion } from '../memory';
 import { beforeClaim, conflictReason, recoverMutation, revisionMessage, sameLogin, type Mutation, type RevisionChecks } from '../revision';
 import { decodeCatalog, modelDisplayLabel, type ModelOption } from '../model-state';
 import * as external from '../external-state';
+import { isWindows } from '../platform';
 
 const errorMessages: Record<ErrorKind, string> = {
   validation: '请检查输入和配置。',
@@ -55,8 +56,6 @@ export const useClientStore = defineStore('client', () => {
         : '退出尚未确认，请稍后再次退出。';
     }
   }
-  // Presentation only. Each native host validates its own origin and access.
-  const isWindows = globalThis.location?.origin === 'http://tauri.localhost';
   const nativeAvailable = ref(isTauri());
   const initialized = ref(false);
   const pending = ref<ProductMethod[]>([]);
@@ -382,6 +381,13 @@ export const useClientStore = defineStore('client', () => {
           reportError(message,'conflict');
           return undefined;
         }
+        if (isWindows && (method === 'data.clearConfiguration' || method === 'data.eraseAll')
+            && (reply.error.kind === 'unsupported' || reply.error.kind === 'storage')) {
+          reportError(reply.error.kind === 'unsupported'
+            ? '飞书专用服务未就绪，尚未开始清理。请修复 Vesivo 安装并重新打开应用。'
+            : '本地清理未完成。请检查飞书专用服务和本地目录，重新打开应用后核对清理结果。', reply.error.kind);
+          return undefined;
+        }
         const message = method === 'connection.archivePreparation' && reply.error.kind === 'permission' && archivePreparationRejections.has(reply.error.message)
           ? reply.error.message
           : method.startsWith('model.') && reply.error.kind === 'auth'
@@ -569,7 +575,7 @@ export const useClientStore = defineStore('client', () => {
           : '尚未确认继续活动。请在概览中核对后重试。';
       }, { target: { kind: 'WebviewWindow', label: 'main' } });
     } catch {
-      error.value = '无法接收菜单栏暂停反馈。';
+      error.value = isWindows ? '无法接收系统托盘暂停反馈。' : '无法接收菜单栏暂停反馈。';
     }
     await refresh();
   }

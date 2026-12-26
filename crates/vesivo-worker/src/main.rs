@@ -261,6 +261,10 @@ impl Host for Channel {
             ticket.revision += 1;
         }
     }
+    #[cfg(windows)]
+    fn profile_cleanup_ready(&self) -> bool {
+        self.profile_ready() && windows::live()
+    }
     fn profile_ready(&self) -> bool {
         #[cfg(windows)]
         if !windows::available() {
@@ -620,6 +624,14 @@ fn run() -> Result<()> {
     ));
     if !owned(&host.root, &host.cli) {
         return Err(safe_error("unsupported"));
+    }
+    #[cfg(all(windows, not(debug_assertions)))]
+    {
+        use vesivo_core::platform;
+        let intended = platform::desktop_profile()?;
+        if platform::path_id(&intended)? != platform::path_id(&host.root)? {
+            return Err(safe_error("unsupported"));
+        }
     }
     #[cfg(windows)]
     if windows::initialize().is_err() {

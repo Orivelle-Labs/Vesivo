@@ -5,6 +5,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { resolve, join, extname, sep } from 'node:path';
 import { chromium } from '@playwright/test';
 import { checkLaunch } from './browser-launch.mjs';
+import { checkWindowsLaunch } from '../windows/desktop/browser-launch.mjs';
 
 const dist = resolve('dist');
 const output = resolve('.local/test-results');
@@ -34,7 +35,7 @@ try {
   await context.addInitScript(()=>{
     const snapshot={
       schemaVersion:2,phase:3,revision:1,autonomousEnabled:false,writesEnabled:false,
-      runtime:{status:'paused',paused:true,sleeping:false,activeReads:0,externalProfile:{profile:'vesivo-owned-v1',state:'ready'}},
+      runtime:{status:'paused',paused:true,sleeping:false,activeReads:0,externalProfile:{profile:'vesivo-owned-v1',state:location.search==='?blocked'?'blocked':'ready'}},
       connection:{assetState:'verified',configState:'missing',oauthState:'disconnected',identityState:'unverified',
         scopeGranted:[],scopeMissing:[],refresh:{issued:false,status:'unconfigured'},readReady:false,sendAvailable:false},
       chats:[],readGrants:[],preferences:{appearance:'system',defaultMarker:false,automaticUpdates:sessionStorage.automatic!=='false'},
@@ -78,6 +79,7 @@ try {
         calls.push(args.request);
         const version='2.3.4';
         if(method==='update.check'){
+          if(location.origin==='http://tauri.localhost')return reply({status:'disabled'});
           if(window.upToDate || (location.search==='?schedule' && calls.length===1))return reply({status:'current'});
           return reply({status:'available',version});
         }
@@ -224,6 +226,7 @@ try {
     {method:'vesivo_transition',args:{action:'open'}},
     {method:'vesivo_transition',args:{action:'quit'}}
   ]);
+  await checkWindowsLaunch(page,origin);
   assert.deepEqual(errors,[]);
   console.log('Settings navigation, two-hour check, download progress, cancel, manual install, busy refusal, opt-out manual check and offline transition prompt passed.');
 } catch (error) {

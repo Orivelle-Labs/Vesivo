@@ -17,11 +17,13 @@ use std::{
         mpsc,
     },
     thread,
-    time::{Duration, Instant},
+    time::Duration,
 };
 use tauri::{AppHandle, Manager, RunEvent, WebviewWindow, Wry};
 use vesivo_core::platform;
 use windows_sys::Win32::UI::Shell::IsUserAnAdmin;
+
+mod launch;
 
 struct Probe {
     profile: PathBuf,
@@ -195,6 +197,9 @@ pub(super) fn attach(builder: tauri::Builder<Wry>) -> tauri::Builder<Wry> {
         thread::sleep(Duration::from_secs(150));
         watchdog.abort("timeout");
     });
+    if !crate::focus_notification::acceptance() {
+        probe.abort("focus_notification");
+    }
     let plugin = tauri::plugin::Builder::<Wry>::new("windows-acceptance")
         .setup(|app, _| {
             // Plugin setup precedes creation of either WebView. Always use a new
@@ -215,7 +220,10 @@ pub(super) fn attach(builder: tauri::Builder<Wry>) -> tauri::Builder<Wry> {
             }
             allowed
         })
-        .js_init_script(WATCH_ERRORS)
+        .js_init_script(format!(
+            "{WATCH_ERRORS};\n{}",
+            include_str!("windows_acceptance/launch.js")
+        ))
         .build();
     builder.manage(probe).plugin(plugin)
 }
@@ -224,14 +232,18 @@ pub(super) fn attach(builder: tauri::Builder<Wry>) -> tauri::Builder<Wry> {
 // with the post-snapshot empty state, not the initial loading placeholder.
 const CHECK_HOME: &str = r#"(() => {
   if (location.origin !== 'http://tauri.localhost') return -1;
-  if (document.readyState !== 'complete') return 0;
+  if (document.readyState !== 'complete' || window.__vesivoReloading) return 0;
   if (!window.__vesivoStartupOk?.() ||
       document.querySelector('.vs-transition,.vs-native-notice,.vs-error-banner,[role="alert"]')) return -1;
+  if (document.querySelector('#vesivo-ui.vs-launching,.vs-launch-mark,.vs-window[inert]')) return 0;
   const visible = el => {
     if (!el || !el.innerText.trim() || !el.checkVisibility({opacityProperty:true,visibilityProperty:true})) return false;
     const r = el.getBoundingClientRect();
     return r.width > 0 && r.height > 0 && el.contains(document.elementFromPoint(r.x+r.width/2, r.y+r.height/2));
   };
+  if (document.querySelector('.vs-window') &&
+      (!document.querySelector('#vesivo-ui[aria-label="Vesivo Windows 客户端"] > .vs-window.vs-windows')
+        || document.querySelector('.vs-traffic'))) return -1;
   const nav = document.querySelector('#vesivo-ui .vs-nav [aria-current="page"]');
   const title = document.querySelector('#vs-content.vo-content .greeting h1');
   const digest = document.querySelector('#vs-content.vo-content .digest');
@@ -258,53 +270,45 @@ fn inspect(app: &AppHandle, probe: &Probe) -> Result<(), &'static str> {
         .app_local_data_dir()
         .map_err(|_| "browser_profile")?;
     let main = platform::path_id(&folder).map_err(|_| "browser_profile")?;
+    let original = folder.clone();
     let (tx, rx) = mpsc::sync_channel(1);
     window
         .with_webview(move |view| {
-            let _ = tx.send(desktop_windows::private_core(&view, &folder).is_some());
+            let _ = tx.send(desktop_windows::private_core(&view, &original).is_some());
         })
         .map_err(|_| "webview")?;
     if rx.recv_timeout(Duration::from_secs(10)) != Ok(true) {
         return Err("private_mode");
     }
-    let until = Instant::now() + Duration::from_secs(70);
-    while Instant::now() < until {
-        if let Some(stage) = probe.failure.get() {
-            return Err(stage);
-        }
-        if window.url().is_ok_and(|url| local("main", &url))
-            && rendered(&window)?
-            && probe.startup.load(Ordering::Acquire)
-            && probe.snapshot.load(Ordering::Acquire)
-        {
-            inspect_auth(app, main)?;
-            if !window.url().is_ok_and(|url| local("main", &url)) || !rendered(&window)? {
-                return Err("home_after_auth");
-            }
-            return Ok(());
-        }
-        thread::sleep(Duration::from_millis(200));
+    launch::inspect(&window, probe, &folder)?;
+    inspect_auth(app, main)?;
+    if !window.url().is_ok_and(|url| local("main", &url)) || !rendered(&window)? {
+        return Err("home_after_auth");
     }
-    Err(if !probe.startup.load(Ordering::Acquire) {
-        "startup"
-    } else if !probe.snapshot.load(Ordering::Acquire) {
-        "snapshot"
-    } else {
-        "home"
-    })
+    crate::power::acceptance()?;
+    crate::menubar::acceptance(app)?;
+    Ok(())
+}
+
+// Only numeric status codes may cross from the inspected page.
+pub(super) fn evaluate(window: &WebviewWindow, source: &str) -> Result<i32, &'static str> {
+    let (tx, rx) = mpsc::sync_channel(1);
+    window
+        .eval_with_callback(source, move |value| {
+            let _ = tx.try_send(value.parse::<i32>().ok());
+        })
+        .map_err(|_| "script")?;
+    rx.recv_timeout(Duration::from_secs(5))
+        .ok()
+        .flatten()
+        .ok_or("script")
 }
 
 fn rendered(window: &WebviewWindow) -> Result<bool, &'static str> {
-    let (tx, rx) = mpsc::sync_channel(1);
-    window
-        .eval_with_callback(CHECK_HOME, move |value| {
-            let _ = tx.try_send(value);
-        })
-        .map_err(|_| "script")?;
-    match rx.recv_timeout(Duration::from_secs(5)).as_deref() {
-        Ok("1") => Ok(true),
-        Ok("0") => Ok(false),
-        Ok("-1") => Err("frontend"),
+    match evaluate(window, CHECK_HOME)? {
+        1 => Ok(true),
+        0 => Ok(false),
+        -1 => Err("frontend"),
         _ => Err("script"),
     }
 }
@@ -345,7 +349,9 @@ pub(super) fn run(app: tauri::App, mut events: impl FnMut(&AppHandle, RunEvent) 
     if probe
         .write(json!({
             "ok":true,"window":true,"snapshot":true,"home":true,"shutdown":true,
-            "auth_private":true,"auth_isolated":true,"auth_ipc_disabled":true,"auth_cleanup":true
+            "auth_private":true,"auth_isolated":true,"auth_ipc_disabled":true,"auth_cleanup":true,
+            "launch_animation":true,"launch_interactive":true,"launch_reduced_motion":true,
+            "focus_notification":true,"power_lifecycle":true,"tray_panel":true
         }))
         .is_err()
     {
