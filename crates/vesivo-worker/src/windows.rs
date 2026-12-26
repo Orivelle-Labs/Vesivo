@@ -108,6 +108,12 @@ impl Identity {
 
 const MAX_REQUEST: usize = 512 * 1024;
 const MAX_REPLY: usize = vesivo_core::vision::FRAME_BYTES + 4096;
+// Up to 8 MiB of document text (each byte can expand to a six-byte JSON
+// escape), 12 MiB of base64 pictures and the response envelope. This budget
+// is private to the service pipe. It never changes the desktop/model limits.
+const MAX_DOCUMENT_REPLY: usize = 64 * 1024 * 1024;
+const REPLY_TOO_LARGE: &str = "reply_too_large";
+type Reply = std::result::Result<V, String>;
 const READY: &str = "ready";
 const ACK: u8 = 0x06;
 const CANCEL: u8 = 0x18;
@@ -125,10 +131,45 @@ struct Request {
     kind: String,
     params: V,
 }
+
+// The budget is derived independently at each end, never sent as a field.
+#[derive(serde::Deserialize)]
+#[serde(tag = "name", rename_all = "camelCase", deny_unknown_fields)]
+enum DocumentRead {
+    CloudFile {
+        params: FileToken,
+        slot: Option<uuid::Uuid>,
+    },
+}
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct FileToken {
+    token: String,
+}
+
 impl Request {
     fn valid(&self) -> bool {
         (operation(&self.kind) && self.params.is_object())
             || (self.kind == READY && self.params == V::Null)
+    }
+
+    fn reply_limit(&self) -> usize {
+        use serde::Deserialize;
+        if self.kind == "cli"
+            && self.params["name"] == "cloudFile"
+            && let Ok(DocumentRead::CloudFile { params, slot }) =
+                DocumentRead::deserialize(&self.params)
+            && slot.is_none_or(|id| !id.is_nil())
+            && (8..=128).contains(&params.token.len())
+            && params
+                .token
+                .bytes()
+                .all(|c| c.is_ascii_alphanumeric() || c == b'-' || c == b'_')
+        {
+            MAX_DOCUMENT_REPLY
+        } else {
+            MAX_REPLY
+        }
     }
 }
 
@@ -144,23 +185,159 @@ async fn receive<T: serde::de::DeserializeOwned>(
     stream.read_exact(&mut data).await?;
     serde_json::from_slice(&data).map_err(|_| bad_frame())
 }
-async fn write_frame(
-    stream: &mut (impl AsyncWrite + Unpin),
-    v: &impl serde::Serialize,
+// Abort serialization at the wire limit, before sending even the header.
+// A socket failure after publication must never cause a second frame.
+struct BoundedFrame {
+    bytes: Zeroizing<Vec<u8>>,
     limit: usize,
-) -> io::Result<()> {
-    let bytes = Zeroizing::new(serde_json::to_vec(v).map_err(|_| bad_frame())?);
-    if bytes.is_empty() || bytes.len() > limit {
+}
+impl io::Write for BoundedFrame {
+    fn write(&mut self, data: &[u8]) -> io::Result<usize> {
+        if data.len() > self.limit - self.bytes.len() {
+            return Err(io::ErrorKind::FileTooLarge.into());
+        }
+        self.bytes.extend_from_slice(data);
+        Ok(data.len())
+    }
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+fn encode_frame(v: &impl serde::Serialize, limit: usize) -> io::Result<Zeroizing<Vec<u8>>> {
+    let mut frame = BoundedFrame {
+        bytes: Zeroizing::new(Vec::new()),
+        limit,
+    };
+    serde_json::to_writer(&mut frame, v).map_err(io::Error::from)?;
+    if frame.bytes.is_empty() {
         return Err(bad_frame());
     }
+    Ok(frame.bytes)
+}
+
+fn encode_reply(reply: &Reply, limit: usize) -> io::Result<Zeroizing<Vec<u8>>> {
+    match encode_frame(reply, limit) {
+        Err(error) if error.kind() == io::ErrorKind::FileTooLarge => {
+            encode_frame(&Reply::Err(REPLY_TOO_LARGE.into()), limit)
+        }
+        result => result,
+    }
+}
+
+async fn send_frame(stream: &mut (impl AsyncWrite + Unpin), bytes: &[u8]) -> io::Result<()> {
     stream.write_u32(bytes.len() as u32).await?;
-    stream.write_all(&bytes).await?;
+    stream.write_all(bytes).await?;
     stream.flush().await
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn document() -> Request {
+        Request {
+            kind: "cli".into(),
+            params: json!({"name":"cloudFile","slot":null,"params":{"token":"synthetic_file"}}),
+        }
+    }
+
+    #[test]
+    fn only_document_reads_get_a_larger_local_reply() {
+        assert_eq!(MAX_REQUEST, 512 * 1024);
+        assert_eq!(MAX_REPLY, 8 * 1024 * 1024 + 4096);
+        assert_eq!(MAX_DOCUMENT_REPLY, 64 * 1024 * 1024);
+        let mut request = document();
+        assert_eq!(request.reply_limit(), MAX_DOCUMENT_REPLY);
+        request.params["slot"] = json!(uuid::Uuid::new_v4());
+        assert_eq!(request.reply_limit(), MAX_DOCUMENT_REPLY);
+        for kind in [
+            "profile",
+            "registration",
+            "credential",
+            "ready",
+            "acceptance",
+        ] {
+            request.kind = kind.into();
+            assert_eq!(request.reply_limit(), MAX_REPLY);
+        }
+        request.kind = "cli".into();
+        for name in [
+            "cloudMedia",
+            "messageImage",
+            "sendText",
+            "cloudSlides",
+            "cloudfile",
+            "unknown",
+        ] {
+            request.params["name"] = json!(name);
+            assert_eq!(request.reply_limit(), MAX_REPLY);
+        }
+        for params in [
+            json!({"name":"cloudFile","params":{"token":"synthetic_file","limit":999}}),
+            json!({"name":"cloudFile","params":{"token":"synthetic_file"},"replyLimit":999}),
+            json!({"name":"cloudFile","params":{"token":"synthetic_file"},"slot":"../"}),
+            json!({"name":"cloudFile","params":{"token":"../../private"}}),
+            json!({"name":"cloudFile","params":{}}),
+        ] {
+            request.params = params;
+            assert_eq!(request.reply_limit(), MAX_REPLY);
+        }
+    }
+
+    #[tokio::test]
+    async fn escaped_document_and_picture_cross_the_old_reply_limit_without_changing_other_frames()
+    {
+        let source: Reply = Ok(json!({"ok":true,"identity":"user","data":{
+            "text":"line\n".repeat(4096),"pictures":["A".repeat(8*1024*1024)]
+        }}));
+        let limit = document().reply_limit();
+        let frame = encode_reply(&source, limit).unwrap();
+        assert!(frame.len() > MAX_REPLY);
+        let (mut sender, mut reader) = tokio::io::duplex(65536);
+        let (written, received) = tokio::join!(
+            send_frame(&mut sender, &frame),
+            receive::<Reply>(&mut reader, limit)
+        );
+        written.unwrap();
+        assert!(received.unwrap() == source);
+        let fallback = encode_reply(&source, MAX_REPLY).unwrap();
+        assert_eq!(
+            serde_json::from_slice::<Reply>(&fallback)
+                .unwrap()
+                .unwrap_err(),
+            REPLY_TOO_LARGE
+        );
+    }
+
+    #[tokio::test]
+    async fn bounded_json_counts_escapes_and_rejects_large_headers_before_body_allocation() {
+        let sample = Reply::Ok(json!({"text":"\u{1}".repeat(64)}));
+        let expected = serde_json::to_vec(&sample).unwrap();
+        assert_eq!(&*encode_frame(&sample, expected.len()).unwrap(), &expected);
+        assert_eq!(
+            encode_frame(&sample, expected.len() - 1)
+                .unwrap_err()
+                .kind(),
+            io::ErrorKind::FileTooLarge
+        );
+        let too_large = encode_reply(&sample, expected.len() - 1).unwrap();
+        assert_eq!(
+            serde_json::from_slice::<Reply>(&too_large)
+                .unwrap()
+                .unwrap_err(),
+            REPLY_TOO_LARGE
+        );
+        for limit in [MAX_REQUEST, MAX_REPLY, MAX_DOCUMENT_REPLY] {
+            let header = (limit as u32 + 1).to_be_bytes();
+            assert_eq!(
+                receive::<V>(&mut &header[..], limit)
+                    .await
+                    .unwrap_err()
+                    .kind(),
+                io::ErrorKind::InvalidData
+            );
+        }
+    }
     #[test]
     fn service_names_are_per_owner_and_reject_non_users() {
         let a = Identity::new("S-1-5-21-1-2-3-1001".into()).unwrap();
@@ -188,7 +365,8 @@ mod tests {
             json!({"kind":"cli","params":"bad"}),
         ] {
             let mut packet = vec![];
-            write_frame(&mut packet, &value, MAX_REQUEST).await.unwrap();
+            let bytes = encode_frame(&value, MAX_REQUEST).unwrap();
+            send_frame(&mut packet, &bytes).await.unwrap();
             assert!(
                 !receive::<Request>(&mut packet.as_slice(), MAX_REQUEST)
                     .await

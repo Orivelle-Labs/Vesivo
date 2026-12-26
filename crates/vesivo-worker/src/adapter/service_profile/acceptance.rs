@@ -8,6 +8,45 @@ fn phase(kind: &'static str) -> impl FnOnce(Error) -> Error {
     move |_| transport_error(kind)
 }
 
+// Run inside the real service account, on the same blocking worker as a
+// document download. Inputs are embedded synthetic bytes, never user files.
+fn media(cancelled: &dyn Fn() -> bool) -> Result<()> {
+    use crate::adapter::{
+        cloud::content::{
+            file,
+            fixtures::{docx_fixture, pdf_fixture, pptx_fixture},
+        },
+        images,
+    };
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    use vesivo_core::vision;
+    let png = include_bytes!("../../../../../src-tauri/icons/icon.png");
+    let jpeg = images::jpeg(png).ok_or_else(|| transport_error("fixture_png"))?;
+    if !vision::jpeg(&STANDARD.encode(jpeg)) {
+        return Err(transport_error("fixture_jpeg"));
+    }
+    let text =
+        file(&pdf_fixture(true), cancelled).ok_or_else(|| transport_error("fixture_pdf_text"))?;
+    if !s(&text["text"]).contains("Synthetic 42") || text["pictures"] != json!([]) {
+        return Err(transport_error("fixture_pdf_text"));
+    }
+    let page =
+        file(&pdf_fixture(false), cancelled).ok_or_else(|| transport_error("fixture_pdf_image"))?;
+    if !vision::jpeg(s(&page["pictures"][0])) || text["digest"] == page["digest"] {
+        return Err(transport_error("fixture_pdf_image"));
+    }
+    for (bytes, expected, stage) in [
+        (docx_fixture(), "正文合计", "fixture_docx"),
+        (pptx_fixture(), "第二页", "fixture_pptx"),
+    ] {
+        let doc = file(&bytes, cancelled).ok_or_else(|| transport_error(stage))?;
+        if !s(&doc["text"]).contains(expected) || doc.to_string().contains("PRIVATE") {
+            return Err(transport_error(stage));
+        }
+    }
+    Ok(())
+}
+
 pub(crate) fn acceptance(
     root: &Path,
     cli: &Path,
@@ -137,7 +176,11 @@ pub(crate) fn acceptance(
             }
             check(true)
         }
-        "verify" => check(true),
+        "verify" => {
+            check(true)?;
+            let _guard = enter(root, cli, cancelled).map_err(phase("fixture_owner"))?;
+            media(cancelled)
+        }
         "clear" => {
             check(true)?;
             if profile("clear").map_err(phase("fixture_clear"))? != true {

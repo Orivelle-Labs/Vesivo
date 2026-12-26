@@ -27,6 +27,12 @@ tokio.workspace = true
 vesivo-core = { path = "../vesivo-core" }
 
 [target.'cfg(windows)'.dependencies]
+windows = { version = "=0.62.2", features = ["Data_Pdf", "Graphics_Imaging", "Storage_Streams", "Foundation_Collections", "Win32_System_WinRT"] }
+# Windows.Data.Pdf only renders. Parse text and reject protected PDFs before
+# requesting page bitmaps. Office uses only stored and deflated XML parts.
+lopdf = { version = "=0.48.0", default-features = false }
+rawzip = "=0.5.3"
+flate2 = "=1.1.11"
 windows-sys = { workspace = true, features = ["Win32_System_Services", "Win32_System_Registry", "Win32_Security_Cryptography", "Win32_System_Com", "Win32_UI_Shell"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]

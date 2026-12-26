@@ -225,7 +225,7 @@ impl Drop for LoginProcess {
     }
 }
 impl Host for Channel {
-    #[cfg(target_os = "macos")]
+    #[cfg(any(windows, target_os = "macos"))]
     fn smaller_jpeg(&self, encoded: &str) -> Option<String> {
         if self.cancelled() {
             return None;
