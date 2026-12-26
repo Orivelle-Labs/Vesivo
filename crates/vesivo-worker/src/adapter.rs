@@ -224,6 +224,14 @@ fn environment(root: &Path, cli: &Path, base: &Path) -> Command {
     ] {
         cmd.env(key, base.join(folder));
     }
+    #[cfg(windows)]
+    cmd.env("USERPROFILE", base.join("home"))
+        .env("APPDATA", base.join("config"))
+        .env(
+            "LOCALAPPDATA",
+            vesivo_core::feishu_directory(root, None).join("cache"),
+        )
+        .env("LARKSUITE_CLI_DATA_DIR", base.join("data"));
     cmd
 }
 struct Plan {

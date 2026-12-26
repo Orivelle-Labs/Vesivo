@@ -47,4 +47,4 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           rustc -Vv
       - name: Test Windows storage, profiles and process lifetime
-        run: cargo test --locked -p vesivo-core -p vesivo-worker --no-fail-fast
+        run: ./test/windows/native.ps1

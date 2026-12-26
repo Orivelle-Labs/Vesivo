@@ -113,21 +113,36 @@ struct Interruption {
 // The host clears the environment before entering the private worker profile.
 // A runtime inherited from a shell or a legacy supervisor is not admissible.
 fn isolated_environment(path: Option<&std::ffi::OsStr>, inherited: bool) -> bool {
-    path == Some(std::ffi::OsStr::new("/usr/bin:/bin")) && !inherited
+    #[cfg(unix)]
+    let valid_path = path == Some(std::ffi::OsStr::new("/usr/bin:/bin"));
+    #[cfg(windows)]
+    let valid_path =
+        vesivo_core::windows_job::system_dir().is_ok_and(|dir| path == Some(dir.as_os_str()));
+    valid_path && !inherited
 }
 fn owned(root: &Path, cli: &Path) -> bool {
     let base = root.join("external/v1/worker");
+    #[cfg(unix)]
+    let (leaf, marker) = ("cli/lark-cli", "owned-seatbelt-v1");
+    #[cfg(windows)]
+    let (leaf, marker) = ("cli/lark-cli.exe", "owned-desktop-v1");
     root.is_absolute()
         && cli.is_absolute()
-        && cli.ends_with("cli/lark-cli")
+        && cli.ends_with(leaf)
         && isolated_environment(
             env::var_os("PATH").as_deref(),
             ["NODE_OPTIONS", "NODE_PATH", "NODE_EXTRA_CA_CERTS"]
                 .iter()
                 .any(|key| env::var_os(key).is_some()),
         )
-        && env::var("VESIVO_EXTERNAL_PROFILE").as_deref() == Ok("owned-seatbelt-v1")
-        && env::current_dir().is_ok_and(|d| d == base.join("cwd"))
+        && env::var("VESIVO_EXTERNAL_PROFILE").as_deref() == Ok(marker)
+        && env::current_dir().is_ok_and(|d| {
+            #[cfg(windows)]
+            let normalized = d.canonicalize().ok();
+            #[cfg(unix)]
+            let normalized = Some(d);
+            normalized.as_deref() == Some(base.join("cwd").as_path())
+        })
         && [
             ("HOME", "home"),
             ("TMPDIR", "tmp"),
@@ -652,7 +667,12 @@ mod worker_tests {
 
     #[test]
     fn worker_requires_the_clean_host_environment() {
+        #[cfg(unix)]
         let path = Some(std::ffi::OsStr::new("/usr/bin:/bin"));
+        #[cfg(windows)]
+        let dir = vesivo_core::windows_job::system_dir().unwrap();
+        #[cfg(windows)]
+        let path = Some(dir.as_os_str());
         assert!(isolated_environment(path, false));
         assert!(!isolated_environment(path, true));
         assert!(!isolated_environment(None, false));
