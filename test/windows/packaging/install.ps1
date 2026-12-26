@@ -44,6 +44,18 @@ function Confirm-Install($Build, [object[]]$Registered) {
     if ($product.DisplayVersion -cne $Build.Receipt.version -or $product.InstallLocation -ine $app -or
         $product.UninstallString -ine ('"' + $uninstall + '"') -or !(Test-Path -LiteralPath $uninstall) -or
         !(Test-Path -LiteralPath $link) -or (Test-Path -LiteralPath $old)) { throw 'Unexpected shell registration.' }
+    $acl = Get-Acl -LiteralPath $link
+    $rules = $acl.GetAccessRules($true,$true,[System.Security.Principal.SecurityIdentifier])
+    $access = @{}
+    foreach ($rule in $rules) {
+        if ($rule.AccessControlType -ne 'Allow' -or $rule.IsInherited) { throw 'Unexpected shortcut inheritance.' }
+        $access[$rule.IdentityReference.Value] = [int]$rule.FileSystemRights
+    }
+    if (!$acl.AreAccessRulesProtected -or $acl.GetOwner([System.Security.Principal.SecurityIdentifier]).Value -cne 'S-1-5-32-544' -or
+        $rules.Count -ne 3 -or $access['S-1-5-18'] -ne 0x1f01ff -or
+        $access['S-1-5-32-544'] -ne 0x1f01ff -or $access['S-1-5-11'] -ne 0x1200a9) {
+        throw 'Unexpected shortcut permissions.'
+    }
     $payload = $Build.Payload
     $expected = @(Get-ChildItem -LiteralPath $payload -Recurse -File)
     if ($expected.Count -ne 8 -or @(Get-ChildItem -LiteralPath $app -Recurse -File).Count -ne 9) { throw 'Unexpected inventory.' }

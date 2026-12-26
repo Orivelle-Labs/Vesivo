@@ -17,7 +17,10 @@ use std::{
 };
 use vesivo_core::platform;
 use windows_sys::Win32::{
-    Foundation::{GENERIC_ALL, GENERIC_EXECUTE, GENERIC_READ, HANDLE, LocalFree},
+    Foundation::{
+        GENERIC_ALL, GENERIC_EXECUTE, GENERIC_READ, GENERIC_WRITE, HANDLE, INVALID_HANDLE_VALUE,
+        LocalFree,
+    },
     Security::{Authorization::*, *},
     Storage::FileSystem::*,
     System::{
@@ -305,6 +308,37 @@ fn open(path: &Path, dir: bool, extra: u32) -> io::Result<File> {
 
 pub(super) fn check_image(path: &Path, directory: bool) -> io::Result<()> {
     check(open(path, directory, 0)?.as_raw_handle(), Scope::Image)
+}
+
+/// The common Start menu's inherited permissions vary between systems. Create
+/// the new link with a protected DACL before writing a single byte. Never
+/// replace an existing entry or take ownership of a pre-existing file.
+pub(super) fn create_shortcut(path: &Path) -> io::Result<File> {
+    let desc = descriptor("O:BAD:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;0x1200a9;;;AU)")?;
+    let attrs = SECURITY_ATTRIBUTES {
+        nLength: size_of::<SECURITY_ATTRIBUTES>() as u32,
+        lpSecurityDescriptor: desc.0,
+        bInheritHandle: 0,
+    };
+    // SAFETY: CreateFileW borrows both buffers only for this call. On success
+    // the returned, exclusively held handle is transferred to File.
+    let raw = unsafe {
+        CreateFileW(
+            path_wide(path).as_ptr(),
+            GENERIC_WRITE | READ_CONTROL,
+            0,
+            &attrs,
+            CREATE_NEW,
+            FILE_FLAG_OPEN_REPARSE_POINT,
+            null_mut(),
+        )
+    };
+    if raw == INVALID_HANDLE_VALUE {
+        return Err(io::Error::last_os_error());
+    }
+    let file = unsafe { File::from_raw_handle(raw) };
+    check(file.as_raw_handle(), Scope::Image)?;
+    Ok(file)
 }
 
 pub(super) fn check_machine_root(path: &Path) -> io::Result<()> {
