@@ -128,7 +128,7 @@ page.on('console',m=>{ if (m.type()==='error') faults.push(m.text().slice(0,200)
 try {
   await browser.route('**/*',route=>{
     const url=new URL(route.request().url());
-    if (url.origin!=='https://vesivo.test' || !/^\/(assets\/[\w.-]+\.(js|css|svg))?$/.test(url.pathname)) return route.abort();
+    if (url.origin!=='https://vesivo.test' || !/^\/(assets\/[\w.-]+\.(js|css|svg|webp))?$/.test(url.pathname)) return route.abort();
     return route.fulfill({path:join(resolve('dist'),url.pathname==='/'?'index.html':url.pathname)});
   });
   await page.exposeFunction('callService',async r=>{try{return await invoke(r);}catch(e){faults.push(e.message);throw e;}});

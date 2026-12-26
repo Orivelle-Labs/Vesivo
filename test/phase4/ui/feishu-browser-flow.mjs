@@ -189,7 +189,7 @@ async function restart() {
 try {
   await browser.route('**/*', route => {
     const url = new URL(route.request().url());
-    if (url.origin !== 'https://vesivo.test' || !/^\/(assets\/[\w.-]+\.(js|css|svg))?$/.test(url.pathname)) return route.abort();
+    if (url.origin !== 'https://vesivo.test' || !/^\/(assets\/[\w.-]+\.(js|css|svg|webp))?$/.test(url.pathname)) return route.abort();
     return route.fulfill({ path: join(dist, url.pathname === '/' ? 'index.html' : url.pathname) });
   });
   let conflictOnDiscovery = true, conflictOnLearning = true;

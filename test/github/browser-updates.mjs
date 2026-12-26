@@ -4,6 +4,7 @@ import { createServer } from 'node:http';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { resolve, join, extname, sep } from 'node:path';
 import { chromium } from '@playwright/test';
+import { checkLaunch } from './browser-launch.mjs';
 
 const dist = resolve('dist');
 const output = resolve('.local/test-results');
@@ -12,7 +13,7 @@ const profile = mkdtempSync(join(output,'updates-'));
 const server = createServer((request,response)=>{
   const file = resolve(dist,'.'+new URL(request.url,'http://localhost').pathname);
   const target = file===dist ? join(dist,'index.html') : file;
-  const mime = {'.html':'text/html','.js':'application/javascript','.css':'text/css','.svg':'image/svg+xml'}[extname(target)];
+  const mime = {'.html':'text/html','.js':'application/javascript','.css':'text/css','.svg':'image/svg+xml','.webp':'image/webp'}[extname(target)];
   try {
     if (!mime || !target.startsWith(dist+sep)) throw Error();
     response.setHeader('Content-Type',mime);
@@ -43,7 +44,8 @@ try {
     const callbacks=[],listeners={};
     const calls=window.calls=[];
     let pending;
-    window.isTauri=true;
+    window.isTauri=location.search!=='?web';
+    window.menuAction=payload=>listeners['vesivo://menubar']({payload});
     window.__TAURI_INTERNALS__={
       transformCallback:fn=>callbacks.push(fn)-1,
       invoke:async(command,args)=>{
@@ -56,6 +58,10 @@ try {
         }
         if(command!=='vesivo_call')throw Error('Unexpected command');
         const {requestId,method,params}=args.request;
+        if (location.search==='?late' && method==='snapshot') {
+          await new Promise(resolve=>{window.deliverSnapshot=resolve;});
+          snapshot.connection.accountAlias='synthetic-account';
+        }
         if (location.search==='?transition'||location.search==='?ambiguous') {
           calls.push(args.request);
           return {ok:false,revision:0,requestId,error:{kind:'unsupported',
@@ -102,6 +108,7 @@ try {
   const overview=page.getByRole('link',{name:'概览',exact:true});
   const progress=panel.getByRole('progressbar',{name:'下载进度'});
   await page.clock.install();
+  await checkLaunch(page,origin);
   // Viewing Settings must neither trigger another request nor suppress the next scheduled check.
   await page.goto(origin+'/?schedule');
   await page.waitForFunction(()=>window.calls.length>0);
@@ -174,9 +181,11 @@ try {
   assert.deepEqual(await methods(),['update.check']);
   await page.goto(origin+'/?ambiguous');
   await page.getByRole('alert').getByText('暂不支持此操作。').waitFor();
+  assert.equal(await page.locator('.vs-launch-mark').count(),0);
   assert.equal(await page.locator('.vs-transition').count(),0);
   await page.goto(origin+'/?transition');
   await page.getByRole('heading',{name:'请先安装并打开 Vesivo 1.1.0'}).waitFor();
+  assert.equal(await page.locator('.vs-launch-mark').count(),0);
   const transition=page.locator('.vs-transition');
   assert.match(await transition.innerText(),/再安装当前版本 Vesivo .+。/);
   assert.match(await transition.innerText(),/离线安装/);
