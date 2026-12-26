@@ -289,10 +289,11 @@ try {
     elseif ($createdRoot -and $createdBase -and $users.Count -eq 2) {
         $report.checks += 'fixture_files_removed', 'desktop_accounts_removed'
     }
-    $directory = Join-Path $env:GITHUB_WORKSPACE 'evidence\windows-p2'
+    $directory = Join-Path $env:GITHUB_WORKSPACE '.local\windows\receipts'
+    $fileName = if ($DesktopPath) { 'desktop.json' } else { 'service.json' }
     New-Item -ItemType Directory -Path $directory -Force | Out-Null
     $json = $report | ConvertTo-Json -Depth 4
-    $json | Set-Content -LiteralPath (Join-Path $directory 'service.json') -Encoding utf8NoBOM
-    Write-Output $json
+    $json | Set-Content -LiteralPath (Join-Path $directory $fileName) -Encoding utf8NoBOM
+    Write-Host "Completed stage $($report.step), cleanup errors $($report.cleanup_errors.Count)"
 }
 if ($report.status -ne 'passed') { throw 'The service fixture did not clean up successfully.' }

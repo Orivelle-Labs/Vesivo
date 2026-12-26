@@ -18,7 +18,7 @@ $package = Join-Path $repository 'tools\windows\package.ps1'
 $session = Join-Path $repository '.local\windows'
 $nextFile = Join-Path $session 'candidate-input.json'
 $previousFile = Join-Path $session 'baseline-input.json'
-$out = Join-Path $repository 'evidence\windows-p5'
+$out = Join-Path $session 'receipts'
 if ($Phase -in 'candidate','baseline') {
     $version = if ($Phase -eq 'candidate') { '1.3.0' } else { '1.2.99' }
     $inputFile = if ($Phase -eq 'candidate') { $nextFile } else { $previousFile }
@@ -47,4 +47,4 @@ try {
 } finally { Pop-Location }
 New-Item -ItemType Directory -Path $out -Force | Out-Null
 $receipt | Set-Content -LiteralPath (Join-Path $out 'update.json') -Encoding utf8NoBOM
-Write-Host $receipt
+Write-Host 'Shared release.json passed native verification.'
