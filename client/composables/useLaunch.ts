@@ -1,26 +1,26 @@
 import { computed, onBeforeUnmount, onMounted, provide, ref, watchEffect, type InjectionKey, type Ref } from 'vue';
 import { useRoute } from 'vue-router';
 import { useClientStore } from '../stores/client';
-import { createMarkRenderer, ease, markFormedAt, remaining } from '../launch-mark';
+import { createMarkRenderer, ease, flightStart, remaining } from '../launch-mark';
 
-// The hold adds wall time without advancing the animation clock.
-const logoHold = 250;
-export const launchDuration = 1400;
+const railStart = 263;
+const revealDuration = 742;
+export const launchDuration = flightStart + revealDuration;
 export const launchTime: InjectionKey<Readonly<Ref<number>>> = Symbol('launchTime');
 
-// Use one clock for the mark and the real window. An account snapshot can
-// remount the overview partway through the reveal.
+// All reveal cues are relative to the start of the flight. An account
+// snapshot can remount the overview partway through the reveal.
 function reveal(ms: number) {
   const props: Record<string, string> = {
-    '--launch-rail': String(ease(ms, 921, 1010)),
-    '--launch-word': String(ease(ms, 983, 1095)),
-    '--launch-word-x': 4 * remaining(ms, 983, 1095) + 'px',
-    '--launch-nav': String(ease(ms, 1000, 1167)),
-    '--launch-lake': String(ease(ms, 994, 1212)),
-    '--launch-hello': String(ease(ms, 1054, 1244)),
-    '--launch-footer': String(ease(ms, 1175, launchDuration)),
+    '--launch-rail': String(ease(ms, railStart, 352)),
+    '--launch-word': String(ease(ms, 325, 437)),
+    '--launch-word-x': 4 * remaining(ms, 325, 437) + 'px',
+    '--launch-nav': String(ease(ms, 342, 509)),
+    '--launch-lake': String(ease(ms, 336, 554)),
+    '--launch-hello': String(ease(ms, 396, 586)),
+    '--launch-footer': String(ease(ms, 517, revealDuration)),
   };
-  const cards = [[1070, 1300], [1098, 1330], [1130, 1360], [1157, 1394]];
+  const cards = [[412, 642], [440, 672], [472, 702], [499, 736]];
   cards.forEach(([start, end], i) => {
     props['--launch-card-' + i] = String(ease(ms, start, end));
     props['--launch-rise-' + i] = 8 * remaining(ms, start, end) + 'px';
@@ -50,7 +50,7 @@ export function useLaunch() {
     clearTimeout(timeout);
     if (root) {
       root.style.removeProperty('--launch-wash');
-      for (const key of Object.keys(reveal(launchDuration))) root.style.removeProperty(key);
+      for (const key of Object.keys(reveal(revealDuration))) root.style.removeProperty(key);
       root = null;
     }
   }
@@ -76,21 +76,19 @@ export function useLaunch() {
     const paintMark = createMarkRenderer(ctx, target);
     const start = performance.now();
     function paint(now: number) {
-      const elapsed = Math.max(0, now - start);
-      // Pause the shared timeline on the complete logo, including the backdrop
-      // and overview, then resume the flight at its original speed.
-      const ms = elapsed < markFormedAt ? elapsed : Math.max(markFormedAt, elapsed - logoHold);
+      const ms = Math.max(0, now - start);
       if (!root || ms >= launchDuration) return finish();
       paintMark(ms);
-      if (ms > markFormedAt) root.style.setProperty('--launch-wash', String(1 - ease(ms, markFormedAt, 1015)));
-      if (ms >= 921) {
-        for (const [key, value] of Object.entries(reveal(ms))) root.style.setProperty(key, value);
+      const flightMs = ms - flightStart;
+      if (flightMs > 0) root.style.setProperty('--launch-wash', String(1 - ease(flightMs, 0, 357)));
+      if (flightMs >= railStart) {
+        for (const [key, value] of Object.entries(reveal(flightMs))) root.style.setProperty(key, value);
       }
       time.value = ms;
       frame = requestAnimationFrame(paint);
     }
     // The WebView can suspend animation frames while the app is occluded.
-    timeout = window.setTimeout(finish, launchDuration + logoHold + 150);
+    timeout = window.setTimeout(finish, launchDuration + 150);
     paint(start);
   });
   return { launching, canvas };

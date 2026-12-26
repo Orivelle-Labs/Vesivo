@@ -19,24 +19,48 @@ export async function checkLaunch(page, origin) {
   await opening();
   assert.equal(await page.locator('.vo .panels .card').count(), 4);
   assert.equal(await page.evaluate(() => window.calls[0]?.method), 'update.check');
-  await page.clock.runFor(300);
+  // Sample exact cue times, independent of the synthetic 16ms frame grid.
+  let elapsed = 0;
+  const at = async ms => {
+    await page.clock.fastForward(ms - elapsed);
+    elapsed = ms;
+  };
+  const checkWings = async (ms, left, right) => {
+    await at(ms);
+    // Top edge of each wing in the 336px canvas. Allow for antialiasing.
+    const tops = await mark.evaluate(el => {
+      const half = el.width / 2;
+      const ctx = el.getContext('2d');
+      return [0, half].map(x => {
+        const { data } = ctx.getImageData(x, 0, half, el.height);
+        for (let i = 3; i < data.length; i += 4) {
+          if (data[i] > 127) return Math.floor(i / (4 * half));
+        }
+        return -1;
+      });
+    });
+    assert.ok(Math.abs(tops[0] - left) <= 1 && Math.abs(tops[1] - right) <= 1,
+      `wing heights at ${ms}ms: ${tops}`);
+  };
+  await checkWings(153, 102, 57);
+  await at(300);
   assert.equal(await mark.evaluate(el => {
     const ctx = el.getContext('2d');
     return ctx.getImageData(168, 192, 1, 1).data[3] > 0;
   }), true, 'the wings are visible during startup');
-  await page.clock.runFor(340);
-  assert.equal(await mark.evaluate(el => el.classList.contains('formed')), false, 'wings are still folding at 640ms');
-  await page.clock.fastForward(30);
+  await checkWings(350, 137, 115);
+  await checkWings(500, 135, 109);
+  await at(880);
+  assert.equal(await mark.evaluate(el => el.classList.contains('formed')), false, 'the tail is still forming');
+  await at(910);
   assert.match(await mark.evaluate(el => getComputedStyle(el).backgroundImage), /vesivo-mark/);
   const held = await mark.boundingBox();
-  await page.clock.fastForward(230);
+  await at(1154);
   assert.deepEqual(await mark.boundingBox(), held, 'the full logo stays in place before flight');
-  await page.clock.fastForward(50);
+  await at(1200);
   const flying = await mark.boundingBox();
   assert.ok(flying.x < held.x && flying.width < held.width, 'the logo moves and shrinks after the hold');
-  // Sample the final millisecond before the sidebar takes over, independent
-  // of the synthetic 16ms frame grid.
-  await page.clock.fastForward(307);
+  await at(1503); // Last millisecond before the sidebar takes over.
   const offset = await page.evaluate(() => {
     const center = selector => {
       const b = document.querySelector(selector).getBoundingClientRect();
@@ -46,12 +70,12 @@ export async function checkLaunch(page, origin) {
     return Math.hypot(x - u, y - v);
   });
   assert.ok(offset < .1, 'mark lands on the measured brand position, offset ' + offset);
-  await page.clock.runFor(193);
+  await at(1696);
   assert.equal(await mark.isVisible(), false);
   assert.equal(await page.locator('.vs-brand-symbol').isVisible(), true);
   const cards = await page.locator('.vo .panels .card').evaluateAll(els => els.map(el => +getComputedStyle(el).opacity));
   assert.ok(cards.every((value, i) => value > 0 && value < 1 && (!i || value < cards[i - 1])));
-  await page.clock.runFor(220);
+  await at(1896);
   await finished();
   assert.equal(await page.locator('.vo').evaluate(el => getComputedStyle(el).animationName), 'none');
   await page.evaluate(() => window.menuAction('settings'));
@@ -62,7 +86,7 @@ export async function checkLaunch(page, origin) {
   // A late account alias changes RouterView's key during the card reveal.
   await page.goto(origin + '/?late');
   await opening();
-  await page.clock.fastForward(1450);
+  await page.clock.fastForward(1696);
   const firstCard = page.locator('.panels .inbox');
   const opacity = () => firstCard.evaluate(el => getComputedStyle(el).opacity);
   const before = await opacity();
@@ -86,7 +110,7 @@ export async function checkLaunch(page, origin) {
 
   await page.goto(origin + '/?keyboard');
   await opening();
-  await page.clock.fastForward(800);
+  await page.clock.fastForward(1000);
   assert.equal(await page.locator('.vs-launch-mark.formed').isVisible(), true);
   await page.keyboard.press('Escape');
   await finished();

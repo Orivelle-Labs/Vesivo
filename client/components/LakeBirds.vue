@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, inject } from 'vue';
 import { launchDuration, launchTime } from '../composables/useLaunch';
-import { ease, progress } from '../launch-mark';
+import { ease, flightStart, progress } from '../launch-mark';
 
 // The resting strokes use overview-lake.svg's coordinates and horizontal fade.
 const flock = [
@@ -10,9 +10,10 @@ const flock = [
   { x: 417, y: 47, left: [-6,-3,-2,-3], right: [3,-4,6,-4] },
 ];
 const time = inject(launchTime, undefined);
-const flight = computed(() => Math.max(1030, time?.value ?? launchDuration));
+const flockStart = flightStart + 372;
+const flight = computed(() => Math.max(0, (time?.value ?? launchDuration) - flockStart));
 const birds = computed(() => flock.map(({ x, y, left, right }, i) => {
-  const p = progress(flight.value, 1030 + i * 23, 1360 + i * 20);
+  const p = progress(flight.value, i * 23, 330 + i * 20);
   const drift = (1 - p) ** 3;
   const lift = Math.sin(Math.PI * p);
   const wing = Math.sin(2 * Math.PI * p) * lift * 4.4;
