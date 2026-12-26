@@ -1,8 +1,10 @@
 name: Windows readiness
 
 on:
+  pull_request:
+    branches: [main, develop]
   push:
-    branches: ['feature/windows-p[1-6]']
+    branches: [develop, 'feature/windows-p[1-6]']
   workflow_dispatch:
 
 permissions:
@@ -59,7 +61,7 @@ jobs:
         timeout-minutes: 15
         run: ./test/windows/native.ps1
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        if: matrix.suite == 'desktop'
+        if: matrix.suite != 'core'
         with:
           node-version-file: .node-version
           package-manager-cache: false
@@ -70,7 +72,16 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           npm run build
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          node --test "test/windows/desktop/*.test.mjs"
+          node --test "test/windows/desktop/*.test.mjs" "test/phase4/ui/cloud-documents.test.mjs"
+      - name: Exercise both platform labels and the shared launch surface on Chrome
+        if: matrix.suite == 'desktop'
+        run: |
+          $chrome = @($env:ProgramFiles,${env:ProgramFiles(x86)}) |
+            ForEach-Object { Join-Path $_ 'Google\Chrome\Application\chrome.exe' } |
+            Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1
+          if (!$chrome) { throw 'The hosted Chrome installation was not found.' }
+          $env:VESIVO_UI_CHROME = $chrome
+          node test/github/browser-updates.mjs
       - name: Build the Windows worker and verify the official CLI archive
         if: matrix.suite != 'core'
         run: |
@@ -94,11 +105,14 @@ jobs:
           cargo build --locked -p vesivo-worker --features windows-acceptance
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           ./test/windows/service.ps1 -WorkerPath ./src-tauri/resources/worker/vesivo-worker.exe -ProbePath ./target/debug/vesivo-worker.exe -CliPath ./src-tauri/resources/cli/lark-cli.exe
+      - name: Verify the native receipt and the disposable account cleanup
+        if: matrix.suite != 'core'
+        run: node test/windows/receipts.mjs ${{ matrix.suite }}
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
-        if: always() && matrix.suite != 'core' && hashFiles('evidence/windows-p2/service.json') != ''
+        if: matrix.suite != 'core'
         with:
           name: windows-${{ matrix.suite }}-receipt
-          path: evidence/windows-p2/service.json
+          path: evidence/windows/${{ matrix.suite }}.json
           if-no-files-found: error
           retention-days: 7
       - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -162,13 +176,14 @@ jobs:
       - name: Verify both platforms with the same signed release.json
         if: "!cancelled() && steps.candidate.outcome == 'success'"
         run: ./test/windows/packaging/rehearse.ps1 -Phase signature
+      - name: Verify the installation and update receipts refer to the same build
+        run: node test/windows/receipts.mjs installer
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
-        if: always() && hashFiles('evidence/windows-p5/*.json') != ''
         with:
           name: windows-installer-receipt
           path: |
-            evidence/windows-p5/installer.json
-            evidence/windows-p5/update.json
+            evidence/windows/installer.json
+            evidence/windows/update.json
           if-no-files-found: error
           retention-days: 7
       - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0

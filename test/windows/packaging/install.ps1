@@ -259,10 +259,10 @@ try {
         try { Remove-TestTree $root } catch { $report.cleanup_errors += 'fixture_root' }
         if ($report.cleanup_errors.Count) { $report.status='failed' }
     }
-    $out = Join-Path $env:GITHUB_WORKSPACE 'evidence\windows-p5'
+    $out = Join-Path $env:GITHUB_WORKSPACE '.local\windows\receipts'
     New-Item -ItemType Directory -Path $out -Force | Out-Null
     $json = $report | ConvertTo-Json -Depth 6
     $json | Set-Content -LiteralPath (Join-Path $out 'installer.json') -Encoding utf8NoBOM
-    Write-Host $json
+    Write-Host "Completed stage $($report.step), cleanup errors $($report.cleanup_errors.Count)"
 }
 if ($report.status -ne 'passed') { throw 'Windows installer acceptance did not complete.' }
