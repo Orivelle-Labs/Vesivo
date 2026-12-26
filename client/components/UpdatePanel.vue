@@ -23,7 +23,8 @@ const status = computed(() => {
     case 'current': return { icon: 'check', text: '已是最新版本' };
     case 'verified': return { icon: 'check', text: 'v' + updates.target + ' 已就绪' };
     case 'available': return { icon: 'arrow', text: '发现新版本 v' + updates.target };
-    case 'disabled': return { icon: 'info', text: '请使用 DMG 手动升级' };
+    case 'disabled': return { icon: 'info', text: client.isWindows
+      ? 'Windows 工程版暂未开放在线更新。' : '请使用 DMG 手动升级' };
     default: return { icon: 'info', text: '尚未检查更新' };
   }
 });

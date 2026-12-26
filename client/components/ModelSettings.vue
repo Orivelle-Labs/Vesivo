@@ -251,7 +251,8 @@ async function confirmDialog() {
     if (result) {
       guard.invalidate(); apiKey.value = ''; endpoint.value = ''; apiModel.value = ''; resetCatalog(); dialog.value = null;
       const retained = typeof result === 'object' && 'legacyKeyRetained' in result && result.legacyKeyRetained === true;
-      client.notify(retained ? '模型配置已删除，旧钥匙串条目未能清理。' : '已删除模型配置和本机凭据。');
+      const warning = client.isWindows ? '模型配置已删除，旧版模型凭据未能清理。' : '模型配置已删除，旧钥匙串条目未能清理。';
+      client.notify(retained ? warning : '已删除模型配置和本机凭据。');
       await client.refresh();
     }
   }

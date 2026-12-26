@@ -30,13 +30,13 @@ pub(super) fn account_directory(root: &Path, key: &str, new: bool) -> Result<Pat
     for name in ["accounts", key] {
         dir.push(name);
         if new && !dir.try_exists()? {
-            fs::DirBuilder::new().mode(0o700).create(&dir)?;
-            fs::File::open(dir.parent().ok_or_else(invalid_store)?)?.sync_all()?;
+            platform::create_private_dir(&dir)?;
+            platform::sync_dir(dir.parent().ok_or_else(invalid_store)?)?;
         }
-        let meta = fs::symlink_metadata(&dir)?;
-        if !meta.is_dir() || meta.uid() != unsafe { libc::geteuid() } {
-            return Err(invalid_store());
-        }
+        #[cfg(unix)]
+        platform::check_owned_dir(&dir).map_err(|_| invalid_store())?;
+        #[cfg(windows)]
+        platform::check_private_dir(&dir).map_err(|_| invalid_store())?;
     }
     Ok(dir)
 }
@@ -46,7 +46,7 @@ pub(super) struct Store {
     pub(super) key: String,
     pub(super) owner: String,
     pub(super) traffic: RefCell<Option<Traffic>>,
-    pub(super) file_id: (u64, u64),
+    pub(super) file_id: platform::FileId,
     // Drop after the SQLite handle, never release the lock while it is open.
     _lock: Owner,
 }
@@ -58,24 +58,19 @@ impl Store {
         let dir = account_directory(root, key, false)?;
         let lock = Owner::acquire(dir.join("messages.sqlite.lock"))?;
         let path = dir.join("messages.sqlite");
-        let main = fs::symlink_metadata(&path)?;
+        let main = platform::owned_file(&path)?;
+        if main.len == 0 {
+            return Err(invalid_store());
+        }
         for name in [
-            "messages.sqlite",
             "messages.sqlite-wal",
             "messages.sqlite-shm",
             "messages.sqlite-journal",
         ] {
-            match fs::symlink_metadata(dir.join(name)) {
-                Ok(info)
-                    if !info.is_file()
-                        || info.uid() != unsafe { libc::geteuid() }
-                        || info.nlink() != 1
-                        || (name == "messages.sqlite" && info.len() == 0) =>
-                {
-                    return Err(invalid_store());
-                }
-                Err(e) if e.kind() != ErrorKind::NotFound => return Err(e.into()),
-                _ => {}
+            match platform::check_owned_file(dir.join(name)) {
+                Err(e) if e.kind() == ErrorKind::NotFound => (),
+                Err(_) => return Err(invalid_store()),
+                Ok(()) => (),
             }
         }
         let mut db = Connection::open_with_flags(
@@ -102,7 +97,10 @@ impl Store {
         if binding_key(&parse(&saved)?)? != key {
             return Err(invalid_store());
         }
-        fs::set_permissions(path, fs::Permissions::from_mode(0o600))?;
+        if platform::path_id(&path)? != main.id {
+            return Err(invalid_store());
+        }
+        platform::set_private_file(&path)?;
         db.execute_batch("PRAGMA secure_delete=ON; PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000;")?;
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let backfill = !tx.table_exists(None, "inbox_traffic")?;
@@ -127,7 +125,7 @@ impl Store {
             key: key.into(),
             owner: s(&binding["userOpenId"]).into(),
             traffic: RefCell::default(),
-            file_id: (main.dev(), main.ino()),
+            file_id: main.id,
             _lock: lock,
         })
     }

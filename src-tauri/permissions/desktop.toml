@@ -1,0 +1,11 @@
+# Tauri builds the app ACL from these explicit command lists. No remote
+# capability or authorization-window permission is granted.
+[[permission]]
+identifier = "main-commands"
+description = "The main window controls Vesivo and publishes the tray summary."
+commands.allow = ["vesivo_call", "vesivo_transition", "menubar_publish"]
+
+[[permission]]
+identifier = "menubar-commands"
+description = "The tray panel can request only its bounded actions."
+commands.allow = ["menubar_action"]

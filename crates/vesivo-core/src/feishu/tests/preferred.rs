@@ -18,6 +18,45 @@ fn extend(me: &mut Service) {
     me.connection_tick().unwrap();
 }
 
+#[cfg(windows)]
+#[test]
+fn windows_extension_and_manual_restore_cannot_replace_platform_ksp_with_a_weaker_provider() {
+    let (root, h, mut me) = fixture();
+    let mut tpm = status();
+    tpm["data"]["dpopKeyProvider"] = json!("windows-platform-ksp");
+    tpm["data"]["dpopKeySecurityLevel"] = json!("L1");
+    h.respond("authStatus", Ok(tpm.clone()));
+    login(&mut me);
+    assert_eq!(me.connection["refresh"]["dpopKeySecurityLevel"], "L1");
+    let key = me.active_key().unwrap();
+    h.ops.lock().unwrap().clear();
+    extend(&mut me);
+    // The synthetic CLI defaults to software-file/L3 when no response is queued.
+    finish(&mut me);
+    assert!(!me.verified_connection());
+    assert_eq!(me.connection["refresh"]["minimumDpopLevel"], "L1");
+    assert!(
+        !me.connection_view(false)
+            .to_string()
+            .contains("minimumDpopLevel")
+    );
+    drop(me);
+    let mut me = Service::open(&root.0, h.clone()).unwrap();
+    let mut software = status();
+    software["data"]["dpopKeyProvider"] = json!("windows-software-ksp");
+    software["data"]["dpopKeySecurityLevel"] = json!("L2");
+    h.respond("authStatus", Ok(software));
+    call(&mut me, "connection.start", json!({"mode":"restore"}));
+    assert!(!me.verified_connection());
+    assert_eq!(h.count("userInfo"), 0);
+    h.respond("authStatus", Ok(tpm));
+    call(&mut me, "connection.start", json!({"mode":"restore"}));
+    assert!(me.verified_connection());
+    assert_eq!(me.active_key().unwrap(), key);
+    assert_eq!(h.count("userInfo"), 1);
+    assert_eq!(h.count("completeLogin"), 1);
+}
+
 #[test]
 fn preferred_bearer_login_reports_actual_protection_restores_and_renews() {
     let (root, h, mut me) = fixture();

@@ -16,7 +16,9 @@ export const useUpdates = defineStore('updates', () => {
   const client = useClientStore();
   // Wait for the persisted preference before any background network request.
   const automatic = computed(() => !!client.snapshot && client.snapshot.preferences.automaticUpdates !== false);
-  const status = ref<Status>(isTauri() ? 'idle' : 'disabled');
+  // Windows engineering builds have no online channel. Keep the UI inert
+  // even when an existing profile has automatic checks turned off.
+  const status = ref<Status>(isTauri() && !client.isWindows ? 'idle' : 'disabled');
   const operation = ref<Action | null>(null);
   const target = ref('');
   const error = ref('');
@@ -83,7 +85,7 @@ export const useUpdates = defineStore('updates', () => {
     } catch { if (active === downloadId) cancelling.value = false; }
   }
   function start() {
-    if (!isTauri() || periodic !== undefined) return;
+    if (status.value === 'disabled' || periodic !== undefined) return;
     periodic = setInterval(() => {
       if (automatic.value) void perform('check', true);
     }, interval);

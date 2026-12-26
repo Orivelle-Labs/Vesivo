@@ -4,7 +4,14 @@ use super::*;
 use quick_xml::{Reader, events::Event};
 use sha2::{Digest, Sha256};
 
+#[cfg(any(windows, target_os = "macos"))]
+mod documents;
+#[cfg(any(test, all(windows, feature = "windows-acceptance")))]
+pub(in crate::adapter) mod fixtures;
 #[cfg(target_os = "macos")]
+mod native;
+#[cfg(windows)]
+#[path = "content/windows.rs"]
 mod native;
 #[cfg(test)]
 mod tests;
@@ -23,9 +30,9 @@ pub(in crate::adapter) fn file(bytes: &[u8], cancelled: &dyn Fn() -> bool) -> Op
         return None;
     }
     let parsed = if bytes.starts_with(b"%PDF-") || bytes.starts_with(b"PK\x03\x04") {
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(not(any(windows, target_os = "macos")))]
         return None;
-        #[cfg(target_os = "macos")]
+        #[cfg(any(windows, target_os = "macos"))]
         native::read(bytes, cancelled)?
     } else {
         let text = std::str::from_utf8(bytes)

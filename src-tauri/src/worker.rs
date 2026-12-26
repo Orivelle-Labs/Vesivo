@@ -5,17 +5,20 @@ use crate::{
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
+#[cfg(any(test, not(windows)))]
 use sha2::{Digest, Sha256};
-#[cfg(test)]
+#[cfg(all(test, unix))]
 use std::os::unix::fs::PermissionsExt;
 #[cfg(unix)]
 use std::os::unix::process::CommandExt;
+#[cfg(unix)]
+use std::process::{Child, ChildStdin};
 use std::{
     collections::{HashMap, VecDeque},
     fs,
     io::{BufRead, BufReader, Read, Write},
     path::{Component, Path, PathBuf},
-    process::{Child, ChildStdin, Stdio},
+    process::Stdio,
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
@@ -24,14 +27,19 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
+#[cfg(windows)]
+use {std::fs::File as ChildStdin, vesivo_core::windows_job::JobChild as Child};
 
 #[cfg(test)]
 mod model_tests;
+#[cfg_attr(windows, path = "worker/resources_windows.rs")]
 pub(crate) mod transition;
 const MAX_LINE: usize = vesivo_core::vision::FRAME_BYTES;
 const MANIFEST: &str = include_str!("../resources/manifest.json");
+#[cfg(any(test, not(windows)))]
 const RUNTIME_LOCK: &str = include_str!("../../config/runtime-lock.json");
 const CLI_LOCK: &str = include_str!("../../config/cli-lock.json");
+#[cfg(any(test, not(windows)))]
 const SOURCE_REVIEW: &str = include_str!("../../config/phase3-assets.json");
 const RELEASE_CONFIG: &str = include_str!("../../config/release.json");
 fn independent_profile(snapshot: &Value) -> bool {
@@ -44,6 +52,7 @@ fn independent_profile(snapshot: &Value) -> bool {
 fn verified_protection(snapshot: &Value) -> bool {
     vesivo_core::verified_feishu_protection(&snapshot["connection"])
 }
+#[cfg(any(test, not(windows)))]
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct Manifest {
@@ -56,6 +65,7 @@ struct Manifest {
     release: Option<ReleaseManifest>,
     files: Vec<Asset>,
 }
+#[cfg(any(test, not(windows)))]
 #[derive(Deserialize)]
 #[serde(untagged)]
 enum ReleaseManifest {
@@ -76,6 +86,7 @@ struct DeveloperIdRelease {
     signing_identity_sha1: String,
     upstream_binaries: UpstreamBinaries,
 }
+#[cfg(any(test, not(windows)))]
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct SelfSignedRelease {
@@ -87,6 +98,7 @@ struct SelfSignedRelease {
     signer: SelfSignedSigner,
     upstream_binaries: UpstreamBinaries,
 }
+#[cfg(any(test, not(windows)))]
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct SelfSignedSigner {
@@ -95,6 +107,7 @@ struct SelfSignedSigner {
     certificate_sha256: String,
     certificate_sha1: String,
 }
+#[cfg(any(test, not(windows)))]
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct UpstreamBinaries {
@@ -104,6 +117,7 @@ struct UpstreamBinaries {
     cli: String,
 }
 // Missing is allowed for historical protocols; an explicit null is not a release record.
+#[cfg(any(test, not(windows)))]
 fn release_if_present<'de, D>(deserializer: D) -> Result<Option<ReleaseManifest>, D::Error>
 where
     D: serde::Deserializer<'de>,
@@ -152,9 +166,23 @@ fn inventory(
         let entry = entry.map_err(|_| resource_failure())?;
         let path = relative.join(entry.file_name());
         let kind = entry.file_type().map_err(|_| resource_failure())?;
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::MetadataExt;
+            if entry
+                .metadata()
+                .map_err(|_| resource_failure())?
+                .file_attributes()
+                & windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT
+                != 0
+            {
+                return Err(resource_failure());
+            }
+        }
         if kind.is_dir() {
             let key = path.to_str().ok_or_else(resource_failure)?.to_owned();
-            if key.contains('\\') || !directories.insert(key) {
+            if (!cfg!(windows) && key.contains('\\')) || !directories.insert(key.replace('\\', "/"))
+            {
                 return Err(resource_failure());
             }
             inventory(root, &path, files, directories)?;
@@ -163,7 +191,7 @@ fn inventory(
                 .to_str()
                 .ok_or_else(resource_failure)?
                 .replace('\\', "/");
-            if path.to_string_lossy().contains('\\') || !files.insert(key) {
+            if (!cfg!(windows) && path.to_string_lossy().contains('\\')) || !files.insert(key) {
                 return Err(resource_failure());
             }
         } else {
@@ -184,7 +212,7 @@ fn verify_inventory(root: &Path, expected: &std::collections::HashSet<String>) -
                 .ancestors()
                 .skip(1)
                 .filter(|parent| !parent.as_os_str().is_empty())
-                .map(|parent| parent.to_string_lossy().into_owned())
+                .map(|parent| parent.to_string_lossy().replace('\\', "/"))
         })
         .collect();
     if &actual != expected || directories != expected_directories {
@@ -273,6 +301,7 @@ fn verify_compiled_resource(root: &Path, relative: &str, expected: &str) -> Nati
     }
     Ok(())
 }
+#[cfg(any(test, not(windows)))]
 fn distribution_files() -> NativeResult<std::collections::HashSet<String>> {
     let review: Value = serde_json::from_str(SOURCE_REVIEW).map_err(|_| resource_failure())?;
     let mut expected: std::collections::HashSet<String> = [
@@ -566,21 +595,27 @@ impl WorkerChild {
             _ => Err(shutdown_unconfirmed(true)),
         }
     }
-    #[cfg(not(unix))]
+    #[cfg(windows)]
     fn group_absent(&self) -> NativeResult<bool> {
-        Err(shutdown_unconfirmed(true))
+        self.child.empty().map_err(|_| shutdown_unconfirmed(true))
     }
     fn stop(&mut self) -> NativeResult<()> {
         if !self.group_signalled {
+            let grace = Duration::from_millis(1200);
             #[cfg(unix)]
-            self.signal_group(libc::SIGTERM);
-            // Do not try_wait here: even an already-exited leader must retain
-            // its PID until the last group signal, including a resistant child.
-            thread::sleep(Duration::from_millis(1200));
-            #[cfg(unix)]
-            self.signal_group(libc::SIGKILL);
-            #[cfg(not(unix))]
-            if self.child.kill().is_err() {
+            {
+                self.signal_group(libc::SIGTERM);
+                // Keep the leader's PID until the last group signal,
+                // including when a resistant child outlives the leader.
+                thread::sleep(grace);
+                self.signal_group(libc::SIGKILL);
+            }
+            // On Windows the private input pipe has been closed. Let the
+            // worker release its database and owner records on EOF. Only a
+            // job that does not finish within the grace period needs a kill.
+            #[cfg(windows)]
+            if !matches!(self.child.wait_timeout(grace), Ok(Some(_))) && self.child.kill().is_err()
+            {
                 self.signal_failed = true;
             }
             self.group_signalled = true;
@@ -991,14 +1026,15 @@ impl Worker {
         let external =
             crate::external_runtime::ExternalRuntime::rust(data_dir, &helper, &assets.cli)?;
         let mut cmd = external.command(&helper)?;
+        #[cfg(unix)]
+        cmd.env_clear();
         cmd.current_dir(&external.paths.cwd)
-            .env_clear()
             .envs(&external.environment);
         Self::spawn(cmd, credential_store, on_snapshot)
     }
     // Only the original supervisor regression fixtures can use the historical
     // interpreter. They exercise cancellation and process-group failure modes.
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     fn start_legacy_fixture(
         assets: Assets,
         data_dir: &Path,
@@ -1036,9 +1072,11 @@ impl Worker {
                 Ok(())
             });
         }
-        let mut child = cmd
-            .spawn()
-            .map_err(|_| NativeError::new("process", "无法启动随包运行组件。"))?;
+        #[cfg(unix)]
+        let child = cmd.spawn();
+        #[cfg(windows)]
+        let child = Child::spawn(&cmd, 1);
+        let mut child = child.map_err(|_| NativeError::new("process", "无法启动随包运行组件。"))?;
         let input = child
             .stdin
             .take()
@@ -1787,6 +1825,13 @@ impl Worker {
             expected_revision,
         })
     }
+    fn close_input(&self) {
+        // A blocked writer must not make shutdown unbounded. Once the job
+        // has stopped we can retry taking the pipe without sending more data.
+        if let Ok(mut stdin) = self.stdin.try_lock() {
+            stdin.take();
+        }
+    }
     pub fn stop(&self) -> NativeResult<()> {
         self.end_manual_summary(None);
         self.stopped.store(true, Ordering::SeqCst);
@@ -1796,6 +1841,8 @@ impl Worker {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .clear();
+        #[cfg(windows)]
+        self.close_input();
         let helper_stopped = {
             let mut slot = self.child.lock().unwrap_or_else(|e| e.into_inner());
             match slot.as_mut() {
@@ -1810,9 +1857,7 @@ impl Worker {
                 None => Ok(()),
             }
         };
-        if let Ok(mut stdin) = self.stdin.try_lock() {
-            stdin.take();
-        }
+        self.close_input();
         codex_stopped.and(helper_stopped)
     }
     pub fn sync_model_metadata(&self) -> NativeResult<()> {
@@ -1866,6 +1911,7 @@ mod tests {
             assert!(verify_assets_with_manifest(root, manifest).is_err());
         }
     }
+    #[cfg(unix)]
     #[test]
     fn phase_three_resource_manifest_requires_reviewed_agent_modules() {
         assert_eq!(manifest_phase(1, None).unwrap(), false);
@@ -2000,6 +2046,7 @@ mod tests {
             let _ = fs::remove_dir_all(&self.root);
         }
     }
+    #[cfg(unix)]
     #[test]
     fn distribution_manifest_separates_final_resource_bytes_from_upstream_source_locks() {
         for fixture in [
@@ -2019,6 +2066,7 @@ mod tests {
             assert!(fixture.verify().is_ok());
         }
     }
+    #[cfg(unix)]
     #[test]
     fn distribution_manifest_rejects_metadata_drift_unknown_fields_and_protocol_downgrades() {
         let fixture = DistributionFixture::new();
@@ -2065,6 +2113,7 @@ mod tests {
         historical["release"] = Value::Null;
         assert!(serde_json::from_value::<Manifest>(historical).is_err());
     }
+    #[cfg(unix)]
     #[test]
     fn distribution_manifest_uses_compiled_text_instead_of_an_editable_sidecar() {
         for fixture in [
@@ -2088,6 +2137,7 @@ mod tests {
             assert!(verify_assets_with_manifest(&fixture.root, &trusted).is_err());
         }
     }
+    #[cfg(unix)]
     #[test]
     fn distribution_early_text_reads_refuse_oversized_files_and_every_symlink_component() {
         for fixture in [
@@ -2146,6 +2196,7 @@ mod tests {
             assert!(fixture.verify().is_ok());
         }
     }
+    #[cfg(unix)]
     #[test]
     fn distribution_inventory_rejects_extra_empty_directories_and_signature_sidefiles() {
         for fixture in [
@@ -2179,6 +2230,7 @@ mod tests {
             assert!(verify_assets_with_manifest(&fixture.root, &text).is_err());
         }
     }
+    #[cfg(unix)]
     #[test]
     fn distribution_resources_reject_tampering_missing_sources_and_untrusted_locks() {
         for fixture in [
@@ -2210,6 +2262,7 @@ mod tests {
             assert!(fixture.verify().is_err());
         }
     }
+    #[cfg(unix)]
     #[test]
     fn distribution_resources_reject_symlinks_escape_paths_and_executable_flag_changes() {
         for fixture in [
@@ -2249,6 +2302,7 @@ mod tests {
             }
         }
     }
+    #[cfg(unix)]
     #[test]
     fn self_signed_distribution_requires_the_exact_compiled_signer_pins_and_metadata() {
         let fixture = DistributionFixture::self_signed();
@@ -2322,6 +2376,7 @@ mod tests {
             );
         }
     }
+    #[cfg(unix)]
     #[test]
     fn distribution_protocols_never_mix_self_signed_and_developer_id_identities() {
         let developer = DistributionFixture::new();
@@ -2422,7 +2477,7 @@ mod tests {
         let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../.local/credential-purpose-fixtures")
             .join(uuid::Uuid::new_v4().to_string());
-        fs::create_dir_all(&dir).unwrap();
+        vesivo_core::platform::create_private_dir_all(&dir).unwrap();
         let reads = Arc::new(AtomicUsize::new(0));
         let model = Arc::new(
             ModelStore::open_with_vault(
@@ -2538,6 +2593,7 @@ mod tests {
         drop(worker);
         fs::remove_dir_all(dir).unwrap();
     }
+    #[cfg(unix)]
     #[test]
     fn codex_setup_purpose_survives_real_snapshot_audit_while_production_stops() {
         let mut all_setup_alive = true;
@@ -2593,6 +2649,7 @@ mod tests {
             "paused/off/unverified audit must not cancel explicit Codex setup"
         );
     }
+    #[cfg(unix)]
     #[test]
     fn codex_setup_and_production_both_stop_for_sleep_and_explicit_full_cancellation() {
         for cause in 0..6 {
@@ -2769,7 +2826,7 @@ mod tests {
         let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../.local/auth-navigation-unit")
             .join(uuid::Uuid::new_v4().to_string());
-        fs::create_dir_all(&dir).unwrap();
+        vesivo_core::platform::create_private_dir_all(&dir).unwrap();
         let model = Arc::new(
             ModelStore::open_with_vault(&dir.join("native.sqlite"), Arc::new(NoVault)).unwrap(),
         );
@@ -2855,7 +2912,7 @@ mod tests {
         let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../.local/native-context-unit")
             .join(uuid::Uuid::new_v4().to_string());
-        fs::create_dir_all(&dir).unwrap();
+        vesivo_core::platform::create_private_dir_all(&dir).unwrap();
         // Empty metadata only: this check never accesses SystemVault / Keychain.
         let model = Arc::new(ModelStore::open(&dir).unwrap());
         let r = model_fixture_request();
@@ -3649,7 +3706,7 @@ createInterface({input:process.stdin}).on('line',line=>{
         let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../.local/native-bridge-unit")
             .join(uuid::Uuid::new_v4().to_string());
-        fs::create_dir_all(&dir).unwrap();
+        vesivo_core::platform::create_private_dir_all(&dir).unwrap();
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let endpoint = format!("http://{}/v1", listener.local_addr().unwrap());
         let (seen_tx, seen_rx) = mpsc::channel();
@@ -3767,7 +3824,7 @@ createInterface({input:process.stdin}).on('line',line=>{
         let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../.local/native-process-test")
             .join(uuid::Uuid::new_v4().to_string());
-        fs::create_dir_all(&dir).unwrap();
+        vesivo_core::platform::create_private_dir_all(&dir).unwrap();
         let dir = fs::canonicalize(dir).unwrap();
         let resources = dir.join("resources");
         let data = dir.join("data");

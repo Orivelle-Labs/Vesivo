@@ -16,10 +16,10 @@ fn problem(r: &V) -> (&'static str, String) {
         // deliberately excluded from both SQLite and the public status.
         let reason = match subtype {
             "dpop_clock_sync_failed" => {
-                "DPoP 签名时间未能与飞书同步。请核对 Mac 的日期与时间和网络后再检查连接。"
+                "DPoP 签名时间未能与飞书同步。请核对本机的日期与时间和网络后再检查连接。"
             }
             "dpop_key_unavailable" | "dpop_key_missing" => {
-                "无法读取或保存当前飞书登录绑定的 DPoP 密钥。请解锁这台 Mac 后重新核对连接。若仍失败，请重新授权。"
+                "无法读取或保存当前飞书登录绑定的 DPoP 密钥。请解锁这台电脑后重新核对连接。若仍失败，请重新授权。"
             }
             "dpop_binding_mismatch" => {
                 "飞书登录与本机 DPoP 密钥不匹配。请确认使用原账号，并重新授权。"
@@ -27,8 +27,8 @@ fn problem(r: &V) -> (&'static str, String) {
             "dpop_token_rejected" => {
                 "飞书在签发或续期时拒绝了 DPoP 签名。请核对系统时间和网络，仍然失败时请重新授权。"
             }
-            "dpop_proof_failed" => "本次请求未能生成 DPoP 签名。请在这台 Mac 上重新核对连接。",
-            "dpop_unbound" => "这台 Mac 上保存的登录未绑定 DPoP 密钥。请用原飞书账号重新授权。",
+            "dpop_proof_failed" => "本次请求未能生成 DPoP 签名。请在本机重新核对连接。",
+            "dpop_unbound" => "本机保存的登录未绑定 DPoP 密钥。请用原飞书账号重新授权。",
             "dpop_issuance" if r["reason"] == "bearer_issued" => {
                 "飞书本次只返回了普通登录凭据（Bearer），缺少设备绑定（DPoP）。"
             }
@@ -49,7 +49,7 @@ fn problem(r: &V) -> (&'static str, String) {
                 "当前 DPoP 密钥的存储方式或保护级别与 Vesivo 要求不符，请核对当前独立连接。"
             }
             "dpop_metadata" => "飞书未返回完整的 DPoP 保护状态。请重新核对连接。",
-            _ => "飞书的 DPoP 请求保护检查未通过。请在这台 Mac 上核对连接。",
+            _ => "飞书的 DPoP 请求保护检查未通过。请在本机核对连接。",
         };
         return ("needs_authorization", reason.to_owned());
     }
@@ -459,20 +459,12 @@ impl Service {
                 if p["acceptIndependentStorage"] != true {
                     return fail("permission", "连接需要本人同意 Vesivo 独立保存配置与登录。");
                 }
-                let probe = self
-                    .selected_directory()?
-                    .join("config")
-                    .join(format!(".write-probe-{}", self.id()));
-                fs::OpenOptions::new()
-                    .mode(0o600)
-                    .write(true)
-                    .create_new(true)
-                    .open(&probe)?;
-                fs::remove_file(&probe)?;
+                self.profile_action(ProfileAction::Probe, self.cli_slot()?)?;
+                let configured = self.has_config()?;
                 self.connection["profile"] = json!(PROFILE);
                 self.connection["independentStorageAccepted"] = json!(true);
                 self.connection["sharedStorageAccepted"] = json!(false);
-                if self.has_config()?
+                if configured
                     && !matches!(
                         s(&self.connection["configState"]),
                         "preparing" | "remote_created_local_pending" | "recovery_required"
@@ -748,6 +740,7 @@ impl Service {
             if official_url(s(&login["url"])).is_none()
                 || !(1..=3600).contains(&n(&login["expiresIn"]))
                 || s(&login["deviceCode"]).is_empty()
+                || (cfg!(windows) && !uuid(&login["deviceCode"]))
             {
                 return self.login_failure(&denied("protocol"));
             }
@@ -823,8 +816,10 @@ impl Service {
         // The device code is single-use. Keep a private, short-lived
         // correlation value so a manual restore can resume only the matching
         // receipt if the network fails during the userInfo check.
-        c["refresh"] = json!({"issued":r["refreshIssued"],"expiresAt":r["expiresAt"],
+        let mut receipt = json!({"issued":r["refreshIssued"],"expiresAt":r["expiresAt"],
             "status":"reported","loginTag":digest(&json!([c["authorizationApp"],r["userOpenId"]]))});
+        retain_protection_floor(&mut receipt, &c["refresh"]);
+        c["refresh"] = receipt;
         self.changed()?;
         self.bind_identity(false, r["userOpenId"].as_str())
     }
@@ -977,31 +972,12 @@ impl Service {
         Ok(())
     }
     pub(crate) fn reset_feishu(&mut self, erase: bool) -> Result<()> {
-        let root = self.feishu_root();
-        for path in [
-            self.root.join("external"),
-            self.root.join("external/v1"),
-            root.clone(),
-        ] {
-            match fs::symlink_metadata(path) {
-                Ok(m) if m.is_dir() && m.uid() == unsafe { libc::geteuid() } => (),
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => break,
-                _ => return Err(safe_error("storage")),
-            }
-        }
-        if root.try_exists()? {
-            fs::remove_dir_all(&root)?;
-        }
-        if self.external_profile["state"] == "ready" {
-            for dir in [
-                "home", "cwd", "tmp", "config", "cache", "data", "state", "logs",
-            ] {
-                fs::DirBuilder::new()
-                    .mode(0o700)
-                    .recursive(true)
-                    .create(root.join(dir))?;
-            }
-        }
+        let action = if self.external_profile["state"] == "ready" {
+            ProfileAction::Reset
+        } else {
+            ProfileAction::Clear
+        };
+        self.profile_action(action, None)?;
         self.forget_diagnostic_context();
         self.profile_instance = self.id();
         self.set("externalProfileInstance", &json!(self.profile_instance))?;

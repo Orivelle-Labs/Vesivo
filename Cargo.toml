@@ -28,6 +28,13 @@ quick-xml = "=0.42.0"
 objc2 = "=0.6.4"
 objc2-foundation = { version = "=0.3.2", default-features = false, features = ["std", "NSData", "NSString", "NSGeometry", "objc2-core-foundation"] }
 icu_normalizer = { version = "=2.4.0", default-features = false, features = ["compiled_data"] }
+windows-sys = { version = "=0.61.2", features = [
+  "Wdk_Foundation", "Wdk_Storage_FileSystem",
+  "Win32_Foundation", "Win32_Security", "Win32_Security_Authorization",
+  "Win32_Storage_FileSystem", "Win32_System_Diagnostics_ToolHelp", "Win32_System_IO",
+  "Win32_System_JobObjects", "Win32_System_Pipes", "Win32_System_Threading",
+  "Win32_System_SystemInformation", "Win32_System_Ioctl", "Win32_System_SystemServices",
+] }
 
 [profile.release]
 lto = "thin"

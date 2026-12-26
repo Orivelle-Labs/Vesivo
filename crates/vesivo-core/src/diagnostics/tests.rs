@@ -27,7 +27,7 @@ fn fixture() -> (Dir, Arc<Local>, Service) {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../.local/diagnostic-tests")
         .join(Uuid::new_v4().to_string());
-    fs::create_dir_all(&root).unwrap();
+    crate::platform::create_private_dir_all(&root).unwrap();
     let dir = Dir(root.canonicalize().unwrap());
     let host = Arc::new(Local(AtomicI64::new(NOW)));
     let service = Service::open(&dir.0, host.clone()).unwrap();

@@ -8,7 +8,7 @@
 
 [连接服务](../../crates/vesivo-core/src/feishu/connection.rs)通过[锁定版本的官方 CLI](../../config/cli-lock.json)管理应用配置和本人登录。[首次配置](../../crates/vesivo-core/src/feishu/preparation.rs)与账号授权分步进行。受控窗口使用非持久会话，限制导航和外部跳转。组织审批尚未完成时，已建立的登录可以保留，缺少的权限仍不可用。
 
-飞书组件在 Vesivo 自有范围内保存文件主密钥、加密凭据和软件 DPoP 材料。目录权限为 `0700`，秘密文件为 `0600`。凭据与宿主 CLI、普通浏览器和[模型凭据](models-and-credentials.md#凭据和配置变更)分开。取消引导、归档未完成的准备、断开本机连接和撤销服务端授权的效果见[恢复飞书连接](../phase4/user/guide.md#恢复飞书连接)。
+macOS 飞书组件在 Vesivo 自有范围内保存文件主密钥、加密凭据和软件 DPoP 材料。目录权限为 `0700`，秘密文件为 `0600`。凭据与宿主 CLI、普通浏览器和[模型凭据](models-and-credentials.md#凭据和配置变更)分开。取消引导、归档未完成的准备、断开本机连接和撤销服务端授权的效果见[恢复飞书连接](../phase4/user/guide.md#恢复飞书连接)。
 
 [登录保护](../../crates/vesivo-core/src/feishu/protection.rs)区分授权策略和实际凭据。新连接默认使用官方 CLI 的 `preferred`，优先申请 DPoP。本人可在授权前选择仅接受 DPoP。已有设备绑定的连接保持 `required`，包括重新授权与扩权。使用 Bearer 的连接下次授权仍优先申请 DPoP，一旦验证设备绑定就切换到 `required`。两类凭据共用身份、权限、会话和操作审批检查。
 
@@ -21,6 +21,17 @@ CLI 报告授权成功后，工作进程核对本机配置、应用和账号，�
 切换前仍以原账号为本机绑定，未通过核验的连接无法执行收信或代理操作。本人确认时再次核对应用、凭据类型和保护状态、租户和账号，在同一事务内停用旧许可、暂停处理并切换当前配置和账号。新配置实例拥有独立的消息库和许可范围，原记录不迁移，模型配置不变。返回原应用不会在飞书端删除应用或撤销授权。
 
 [本机诊断](../../crates/vesivo-core/src/diagnostics.rs)按当前授权会话记录实际步骤。授权成功后读回失败使用 `dpop_readback`。本机编号独立生成，应用短码由本机独立环境标识和应用 ID 的摘要生成。每个换取凭据的进程使用[单独的日志目录](../../crates/vesivo-worker/src/adapter/login_log.rs)，仅提取该次换取凭据响应中符合格式的 `x-tt-logid`，无法核对时留空。摘要不含完整应用 ID、原始命令、响应正文或登录凭据。登录前记录与已核验账号的记录分开。导出时由原生窗口选择保存位置，工作进程按当前可见范围重新生成单条摘要。
+
+## Windows 专用账户
+
+Windows 工程版使用[官方 CLI 原包](../../config/windows-assets.json)。Windows 版 CLI 会使用当前账户的注册表和系统密钥提供程序，单独更改文件目录不能隔开这些凭据。Vesivo 为指定桌面用户注册一个按需启动的[虚拟服务账户](https://learn.microsoft.com/en-us/windows-server/identity/ad-ds/manage/understand-service-accounts)，安装和修复需要管理员权限，日常运行使用普通账户。Windows 管理账户密码。服务名由构建渠道和桌面账户 SID 一起派生。开发版和候选版使用不同的服务账户、密钥和数据目录。
+
+- 工作进程确认服务的可执行文件、运行账户和进程编号。[本机命名管道](../../crates/vesivo-worker/src/windows/security.rs)限制连接者，服务检查来访工作进程的映像和存活状态。工作进程退出后，服务自行停止。禁止把服务路径、CLI 命令或任意文件路径作为网页参数。
+- [服务](../../crates/vesivo-worker/src/windows/server.rs)使用系统公共应用数据目录下的 `Vesivo\<服务名>\profile`，文件由服务账户和系统访问。服务启动 CLI 前校验随包二进制。官方 CLI 配置、登记恢复材料和设备码留在服务侧，桌面协调器以临时编号继续授权。主窗口和飞书授权窗口使用不同的 WebView2 目录。授权页使用 InPrivate，关闭网页消息、宿主对象和自动填充。
+- [密钥保护](../../crates/vesivo-core/src/feishu/protection.rs)在 Windows 上识别平台密钥提供程序 L1、软件密钥提供程序 L2 和软件文件 L3。已核对的较强保护不得在恢复或扩权时降低。只有符合前述授权策略的连接才可使用 Bearer。
+- 服务不可用时保留本地数据和诊断入口，禁止改用当前用户的飞书 CLI。清除配置或全部数据之前会先检查服务并确认飞书侧清理；服务不可用时保留本地配置和授权，仍可单独清除消息正文。已发出的写请求若无法确认结果，必须先核对原请求。清理中断时，[凭据记录](../../crates/vesivo-worker/src/adapter/service_profile/ledger.rs)仅允许继续清理已确认归属的条目。
+
+这套设计隔开宿主 CLI 和 Vesivo 的飞书登录，依赖受保护的安装目录和 Windows 账户权限。它不提供 AppContainer 级的文件和网络限制，也无法防范管理员或已控制桌面会话的软件。模型凭据由[桌面用户单独保存](models-and-credentials.md#凭据和配置变更)。
 
 ## 目录和未读消息
 

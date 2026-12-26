@@ -69,11 +69,18 @@ export function stageBuild(cwd,directory,expected,updaterPublicKey) {
     const config=JSON.parse(files['config/release.json']);
     files['config/release.json']=JSON.stringify({...config,updateMode:'github',updaterPublicKey},null,2)+'\n';
   }
+  return stageSource(cwd,directory,files,['src-tauri/resources']);
+}
+
+// The desktop sources are identical on both platforms. Windows seals its
+// native resources after building the worker from the versioned source.
+export function stageSource(cwd,directory,files,additional) {
   const out=join(directory,'source');
   mkdirSync(out,{mode:0o700});
   for(const path of ['crates','rust-toolchain.toml','client','shared','config',...frontendEntries,'vite.config.ts','tsconfig.json','tools/version.mjs','tools/version.d.mts',
     'src-tauri/src','src-tauri/build.rs','src-tauri/examples','src-tauri/icons','src-tauri/instructions',
-    'src-tauri/certificates','src-tauri/capabilities','src-tauri/entitlements','src-tauri/resources']){
+    'src-tauri/certificates','src-tauri/capabilities','src-tauri/permissions','src-tauri/tauri.windows.conf.json',
+    'src-tauri/entitlements',...additional]){
     cpSync(join(cwd,path),join(out,path),{recursive:true,force:false,errorOnExist:true});
   }
   for(const [file,text] of Object.entries(files))writeFileSync(join(out,file),text);

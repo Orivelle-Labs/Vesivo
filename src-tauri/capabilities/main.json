@@ -1,1 +1,11 @@
-{"identifier":"main","description":"Vesivo local window may listen to native state; all product work uses the bounded vesivo_call command.","windows":["main"],"permissions":["core:event:allow-listen","core:event:allow-unlisten","core:window:allow-start-dragging"]}
+{
+  "identifier": "main",
+  "description": "The local main window can access Vesivo services and publish the tray summary.",
+  "windows": ["main"],
+  "permissions": [
+    "main-commands",
+    "core:event:allow-listen",
+    "core:event:allow-unlisten",
+    "core:window:allow-start-dragging"
+  ]
+}

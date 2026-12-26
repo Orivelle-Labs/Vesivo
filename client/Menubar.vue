@@ -4,6 +4,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import Icon from './components/Icon.vue';
 import type { MenuAction, MenuSummary } from './menubar';
+import { isWindows } from './platform';
 
 const summary = ref<MenuSummary | null>(null);
 const more = ref(false), failed = ref(false);
@@ -53,7 +54,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <main class="popover" :class="{ dark: summary?.dark }" aria-label="Vesivo 菜单栏"
+  <main class="popover" :class="{ dark: summary?.dark }" :aria-label="isWindows ? 'Vesivo 系统托盘' : 'Vesivo 菜单栏'"
     @click="more = false" @focusin="followFocus" @contextmenu.prevent>
     <header>
       <img class="logo" src="./assets/vesivo-mark.svg" alt="" draggable="false">
@@ -81,7 +82,7 @@ onBeforeUnmount(() => {
       <div class="options" @click.stop>
         <button class="more" ref="trigger" aria-label="更多操作" :aria-expanded="more" title="更多操作" @click="more = !more"><Icon name="moreh"/></button>
         <div v-if="more" class="actions">
-          <button @click="action('quit')">退出 Vesivo <kbd>⌘Q</kbd></button>
+          <button @click="action('quit')">退出 Vesivo <kbd v-if="!isWindows">⌘Q</kbd></button>
         </div>
       </div>
     </footer>

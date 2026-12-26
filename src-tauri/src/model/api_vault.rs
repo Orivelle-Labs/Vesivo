@@ -1,24 +1,35 @@
-//! API credentials only. Each immutable reference gets its own random key.
-//! The native SQLite transaction publishes the reference after both private
-//! files have been synced and verified. Neither file is exposed to the worker.
+//! API credentials only. SQLite publishes an immutable reference after
+//! verifying the encrypted record. Unix keeps the existing key/sealed pair.
+//! On Windows the desktop uses current-user DPAPI in windows_vault.
 #[cfg(test)]
 mod tests;
-use super::{Vault, valid_key};
-use crate::protocol::{NativeError, NativeResult};
+#[cfg(any(unix, test))]
+use super::Vault;
+#[cfg(unix)]
+use super::valid_key;
+use crate::protocol::NativeError;
+#[cfg(any(unix, test))]
+use crate::protocol::NativeResult;
+#[cfg(unix)]
 use ring::{
     aead::{AES_256_GCM, Aad, LessSafeKey, NONCE_LEN, Nonce, UnboundKey},
     rand::{SecureRandom, SystemRandom},
 };
+use std::path::PathBuf;
+#[cfg(any(unix, test))]
+use std::{fs, path::Path};
+#[cfg(unix)]
 use std::{
-    fs::{self, File, OpenOptions},
+    fs::{File, OpenOptions},
     io::{ErrorKind, Read, Write},
     os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt},
-    path::{Path, PathBuf},
 };
+#[cfg(any(unix, test))]
 use zeroize::Zeroizing;
 
 pub(crate) use crate::external_runtime::MODEL_KEYS_DIRECTORY as DIRECTORY;
 pub(super) const PREFIX: &str = "api-v1-";
+#[cfg(unix)]
 const KEY_LEN: usize = 32;
 pub(super) const MAX_KEY_BYTES: usize = 8192;
 pub(crate) const READ_ERROR: &str = "无法读取本机密钥，请重新输入 API Key 并保存。";
@@ -29,17 +40,19 @@ pub(super) fn unavailable() -> NativeError {
     NativeError::new("auth", READ_ERROR)
 }
 
-fn storage() -> NativeError {
+pub(super) fn storage() -> NativeError {
     NativeError::new(
         "storage",
         "无法更新本机加密密钥，请检查应用数据目录及权限。",
     )
 }
 
+#[cfg(unix)]
 fn private(meta: &fs::Metadata) -> bool {
     meta.uid() == unsafe { libc::geteuid() } && meta.mode() & 0o077 == 0
 }
 
+#[cfg(unix)]
 fn write_new(path: &Path, bytes: &[u8]) -> NativeResult<()> {
     let mut file = OpenOptions::new()
         .write(true)
@@ -52,6 +65,7 @@ fn write_new(path: &Path, bytes: &[u8]) -> NativeResult<()> {
         .map_err(|_| storage())
 }
 
+#[cfg(unix)]
 fn read_private(path: &Path, max: usize) -> NativeResult<Zeroizing<Vec<u8>>> {
     let file = OpenOptions::new()
         .read(true)
@@ -72,12 +86,14 @@ fn read_private(path: &Path, max: usize) -> NativeResult<Zeroizing<Vec<u8>>> {
     Ok(bytes)
 }
 
+#[cfg(unix)]
 fn cipher(key: &[u8]) -> NativeResult<LessSafeKey> {
     UnboundKey::new(&AES_256_GCM, key)
         .map(LessSafeKey::new)
         .map_err(|_| unavailable())
 }
 
+#[cfg(unix)]
 impl ApiVault {
     fn paths(&self, account: &str) -> NativeResult<(PathBuf, PathBuf)> {
         let id = account.strip_prefix(PREFIX).ok_or_else(storage)?;
@@ -99,6 +115,7 @@ impl ApiVault {
     }
 }
 
+#[cfg(unix)]
 impl Vault for ApiVault {
     fn set(&self, account: &str, bytes: &[u8]) -> NativeResult<()> {
         let (key_path, sealed_path) = self.paths(account)?;

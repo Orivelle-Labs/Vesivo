@@ -2,16 +2,14 @@
 //! No platform credentials are stored in SQLite or sent in a state event.
 use crate::diagnostics::{Code, Operation, Stage};
 use crate::*;
-use std::{
-    collections::HashSet,
-    fs,
-    io::Read,
-    os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt},
-};
+use std::{collections::HashSet, fs, io::Read};
 use url::Url;
 mod calendar;
 mod connection;
 mod preparation;
+mod profile;
+use profile::ProfileAction;
+pub use profile::feishu_profile_operation;
 mod protection;
 pub use protection::verified_feishu_protection;
 use protection::*;
@@ -157,7 +155,7 @@ pub(crate) fn valid_document_source(id: &str, url: &str) -> bool {
         && doc_url(url)
             .is_some_and(|u| u.path() == format!("/docx/{id}") || wiki_source_node(url).is_some())
 }
-pub(crate) fn valid_timezone(t: &str) -> bool {
+pub fn valid_timezone(t: &str) -> bool {
     if t.is_empty()
         || t.len() > 100
         || t.split('/').any(|part| {
@@ -169,11 +167,20 @@ pub(crate) fn valid_timezone(t: &str) -> bool {
     {
         return false;
     }
-    let mut magic = [0; 4];
-    fs::File::open(Path::new("/usr/share/zoneinfo").join(t))
-        .and_then(|mut f| f.read_exact(&mut magic))
-        .is_ok()
-        && &magic == b"TZif"
+    #[cfg(windows)]
+    {
+        // Windows has no system zoneinfo tree. Match the IANA key exactly
+        // even though the bundled index also accepts case-insensitive input.
+        jiff_tzdb::get(t).is_some_and(|(name, data)| name == t && data.starts_with(b"TZif"))
+    }
+    #[cfg(not(windows))]
+    {
+        let mut magic = [0; 4];
+        fs::File::open(Path::new("/usr/share/zoneinfo").join(t))
+            .and_then(|mut f| f.read_exact(&mut magic))
+            .is_ok()
+            && &magic == b"TZif"
+    }
 }
 fn eligible_scope(granted: &V, scope: &str) -> bool {
     contains(granted, scope)
@@ -248,6 +255,7 @@ enum Action {
     Waiting { saved: bool, poll: LoginWait },
 }
 impl Service {
+    #[cfg(test)]
     fn feishu_root(&self) -> PathBuf {
         feishu_directory(&self.root, None)
     }
@@ -258,7 +266,7 @@ impl Service {
             && self.connection["profileInstance"] == self.profile_instance
             && self.connection["independentStorageAccepted"] == true
     }
-    fn require_owned(&self) -> Result<()> {
+    pub(crate) fn require_owned(&self) -> Result<()> {
         if self.external_profile["state"] != "ready" || self.external_profile["profile"] != PROFILE
         {
             return fail(
@@ -416,7 +424,7 @@ impl Service {
             if let Some(issue) = protection_issue(&fresh["data"], bearer(&status["data"])) {
                 return Ok(json!({"ok":false,"kind":"auth","subtype":issue}));
             }
-            if bearer(&fresh["data"]) != bearer(&status["data"]) {
+            if !same_protection(&status["data"], &fresh["data"]) {
                 return Ok(json!({"ok":false,"kind":"auth","subtype":"dpop_binding_mismatch"}));
             }
             status = fresh;

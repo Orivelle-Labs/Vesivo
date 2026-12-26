@@ -27,7 +27,7 @@ impl Dir {
         let p = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../.local/regression")
             .join(uuid::Uuid::new_v4().to_string());
-        fs::create_dir_all(&p).unwrap();
+        crate::platform::create_private_dir_all(&p).unwrap();
         Self(p.canonicalize().unwrap())
     }
     fn open(&self, host: &Arc<Local>) -> Service {

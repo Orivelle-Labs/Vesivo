@@ -12,7 +12,7 @@ fn selector(v: &V) -> Option<(&'static str, V)> {
     }
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(windows, target_os = "macos"))]
 fn page_image(p: &V, d: &V) -> Option<V> {
     use base64::{Engine, engine::general_purpose::STANDARD};
     let (key, value) = selector(&p["slide"])?;
@@ -122,7 +122,7 @@ pub(super) fn plan(name: &str, p: &V) -> Option<Plan> {
 pub(super) fn normalize(name: &str, p: &V, d: &V) -> Option<V> {
     match name {
         "cloudSlides" => content::slides(p, d),
-        #[cfg(target_os = "macos")]
+        #[cfg(any(windows, target_os = "macos"))]
         "cloudSlidePicture" => page_image(p, d),
         "cloudLegacy" => Some(json!({"content":d["content"].as_str()?,"title":s(&d["title"])})),
         "cloudSheets" => Some(json!({"sheets":d["sheets"].as_array()?})),

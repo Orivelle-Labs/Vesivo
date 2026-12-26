@@ -552,9 +552,18 @@ fn tampered_profile_or_config_path_cannot_alias_the_original() {
     }
     me.connection["cliSlot"] = id;
     fs::remove_dir(candidate.join("config")).unwrap();
+    #[cfg(unix)]
     std::os::unix::fs::symlink(h.config.parent().unwrap(), candidate.join("config")).unwrap();
+    #[cfg(windows)]
+    drop(crate::platform::create_private_file(candidate.join("config")).unwrap());
     assert!(me.configured_app().is_err());
+    #[cfg(unix)]
     call(&mut me, "connection.cancel", json!({}));
+    #[cfg(windows)]
+    assert!(
+        me.connection_handle("connection.cancel", &json!({}))
+            .is_err()
+    );
     assert_eq!(fs::read(&h.config).unwrap(), original);
     assert_eq!(me.configured_app().unwrap(), APP);
 }

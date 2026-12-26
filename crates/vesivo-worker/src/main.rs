@@ -1,6 +1,11 @@
 //! Trusted parent protocol. The reader never owns a database. It can cancel
 //! an in-flight call while the single coordinator is blocked in the adapter.
+#[cfg(all(windows, feature = "windows-acceptance", not(debug_assertions)))]
+compile_error!("The Windows acceptance probe must never be present in a distribution build.");
+
 mod adapter;
+#[cfg(windows)]
+mod windows;
 
 use std::{
     env,
@@ -20,6 +25,7 @@ const FRAME: usize = 262144;
 const REQUEST: usize = 65536;
 const OUTPUT: usize = vesivo_core::vision::FRAME_BYTES;
 static STOP: AtomicBool = AtomicBool::new(false);
+#[cfg(unix)]
 extern "C" fn interrupt(_: libc::c_int) {
     STOP.store(true, Ordering::Release)
 }
@@ -112,21 +118,43 @@ struct Interruption {
 // The host clears the environment before entering the private worker profile.
 // A runtime inherited from a shell or a legacy supervisor is not admissible.
 fn isolated_environment(path: Option<&std::ffi::OsStr>, inherited: bool) -> bool {
-    path == Some(std::ffi::OsStr::new("/usr/bin:/bin")) && !inherited
+    #[cfg(unix)]
+    let valid_path = path == Some(std::ffi::OsStr::new("/usr/bin:/bin"));
+    #[cfg(windows)]
+    let valid_path =
+        vesivo_core::windows_job::system_dir().is_ok_and(|dir| path == Some(dir.as_os_str()));
+    valid_path && !inherited
 }
 fn owned(root: &Path, cli: &Path) -> bool {
     let base = root.join("external/v1/worker");
+    #[cfg(unix)]
+    let (leaf, marker) = ("cli/lark-cli", "owned-seatbelt-v1");
+    #[cfg(windows)]
+    let (leaf, marker) = ("cli/lark-cli.exe", "owned-desktop-v1");
     root.is_absolute()
         && cli.is_absolute()
-        && cli.ends_with("cli/lark-cli")
+        && cli.ends_with(leaf)
         && isolated_environment(
             env::var_os("PATH").as_deref(),
             ["NODE_OPTIONS", "NODE_PATH", "NODE_EXTRA_CA_CERTS"]
                 .iter()
                 .any(|key| env::var_os(key).is_some()),
         )
-        && env::var("VESIVO_EXTERNAL_PROFILE").as_deref() == Ok("owned-seatbelt-v1")
-        && env::current_dir().is_ok_and(|d| d == base.join("cwd"))
+        && env::var("VESIVO_EXTERNAL_PROFILE").as_deref() == Ok(marker)
+        && env::current_dir().is_ok_and(|d| {
+            #[cfg(windows)]
+            {
+                let cwd = base.join("cwd");
+                vesivo_core::platform::check_private_dir(&cwd).is_ok()
+                    && vesivo_core::platform::path_id(&cwd).is_ok_and(|id| {
+                        vesivo_core::platform::path_id(&d).is_ok_and(|other| id == other)
+                    })
+            }
+            #[cfg(unix)]
+            {
+                d == base.join("cwd")
+            }
+        })
         && [
             ("HOME", "home"),
             ("TMPDIR", "tmp"),
@@ -140,6 +168,26 @@ fn owned(root: &Path, cli: &Path) -> bool {
         .iter()
         .all(|(key, sub)| env::var_os(key).is_some_and(|p| Path::new(&p) == base.join(sub)))
 }
+fn transport(
+    root: &Path,
+    cli: &Path,
+    kind: &str,
+    params: V,
+    cancelled: &dyn Fn() -> bool,
+) -> Result<V> {
+    #[cfg(unix)]
+    {
+        adapter::call(root, cli, kind, params, cancelled)
+    }
+    #[cfg(windows)]
+    {
+        if !owned(root, cli) {
+            return Err(safe_error("unsupported"));
+        }
+        windows::call(kind, params, cancelled)
+    }
+}
+
 struct LoginProcess {
     cancelled: Arc<AtomicBool>,
     job: Option<thread::JoinHandle<Result<V>>>,
@@ -177,7 +225,7 @@ impl Drop for LoginProcess {
     }
 }
 impl Host for Channel {
-    #[cfg(target_os = "macos")]
+    #[cfg(any(windows, target_os = "macos"))]
     fn smaller_jpeg(&self, encoded: &str) -> Option<String> {
         if self.cancelled() {
             return None;
@@ -192,7 +240,7 @@ impl Host for Channel {
         let root = self.root.clone();
         let cli = self.cli.clone();
         LoginProcess::start(move |stop| {
-            adapter::call(&root, &cli, "cli", args, &|| {
+            transport(&root, &cli, "cli", args, &|| {
                 stop.load(Ordering::Acquire) || STOP.load(Ordering::Acquire)
             })
         })
@@ -213,7 +261,15 @@ impl Host for Channel {
             ticket.revision += 1;
         }
     }
+    #[cfg(windows)]
+    fn profile_cleanup_ready(&self) -> bool {
+        self.profile_ready() && windows::live()
+    }
     fn profile_ready(&self) -> bool {
+        #[cfg(windows)]
+        if !windows::available() {
+            return false;
+        }
         owned(&self.root, &self.cli)
     }
     fn set_analyzing(&self, active: bool) {
@@ -249,8 +305,13 @@ impl Host for Channel {
         }
         match kind {
             "cli" | "registration" if self.profile_ready() => {
-                adapter::call(&self.root, &self.cli, kind, arg, &|| self.cancelled())
+                transport(&self.root, &self.cli, kind, arg, &|| self.cancelled())
             }
+            #[cfg(windows)]
+            "credential" | "profile" if self.profile_ready() => {
+                transport(&self.root, &self.cli, kind, arg, &|| self.cancelled())
+            }
+            #[cfg(unix)]
             "credential" => {
                 if !self.profile_ready()
                     || !matches!(s(&arg["operation"]), "get" | "set" | "delete")
@@ -530,12 +591,34 @@ fn reader(host: Arc<Channel>, tx: SyncSender<Event>) {
     STOP.store(true, Ordering::Release);
 }
 fn run() -> Result<()> {
+    #[cfg(windows)]
+    if env::args_os().nth(1).is_some_and(|s| s == "--feishu-admin") {
+        // Installer only. Never open desktop databases or start the CLI.
+        return windows::admin(env::args_os().skip(2));
+    }
     let var = |name: &str| {
         env::var_os(name)
             .map(PathBuf::from)
             .filter(|v| v.is_absolute())
             .ok_or_else(|| safe_error("unsupported"))
     };
+    #[cfg(windows)]
+    if env::args_os().len() == 3 {
+        let mut args = env::args_os().skip(1);
+        let command = args.next().ok_or_else(|| safe_error("validation"))?;
+        let value = args
+            .next()
+            .and_then(|v| v.into_string().ok())
+            .ok_or_else(|| safe_error("validation"))?;
+        if command == "--feishu-service" {
+            return windows::service(value);
+        }
+        #[cfg(feature = "windows-acceptance")]
+        if command == "--windows-acceptance" {
+            return windows::acceptance(&value);
+        }
+        return Err(safe_error("validation"));
+    }
     if env::args_os().len() != 1 {
         return Err(safe_error("validation"));
     }
@@ -544,12 +627,30 @@ fn run() -> Result<()> {
         var("VESIVO_DATA_DIR")?,
         var("VESIVO_CLI_PATH")?,
     ));
-    if !host.profile_ready() {
+    if !owned(&host.root, &host.cli) {
         return Err(safe_error("unsupported"));
+    }
+    #[cfg(all(windows, not(debug_assertions)))]
+    {
+        use vesivo_core::platform;
+        if platform::installation_active() {
+            return Err(safe_error("conflict"));
+        }
+        let intended = platform::desktop_profile()?;
+        if platform::path_id(&intended)? != platform::path_id(&host.root)? {
+            return Err(safe_error("unsupported"));
+        }
+    }
+    #[cfg(windows)]
+    if windows::initialize().is_err() {
+        // Keep local access and diagnostics available if provisioning is
+        // missing. No desktop-side credential store or CLI is substituted.
+        eprintln!("vesivo_worker:feishu_service_unavailable");
     }
     let mut service = Service::open(&host.root, host.clone())?;
     // Only the worker holding the exclusive data directory lock may clean
     // up a previous process's interrupted downloads.
+    #[cfg(unix)]
     adapter::cleanup_scratch(&host.root, &host.cli);
     let h = host.clone();
     thread::spawn(move || reader(h, tx));
@@ -611,6 +712,7 @@ fn valid_images(value: &V) -> bool {
 }
 
 fn main() {
+    #[cfg(unix)]
     unsafe {
         libc::umask(0o077);
         for sig in [libc::SIGINT, libc::SIGTERM] {
@@ -619,6 +721,13 @@ fn main() {
     }
     std::panic::set_hook(Box::new(|_| eprintln!("vesivo_worker:process_failure")));
     if run().is_err() {
+        #[cfg(all(windows, feature = "windows-acceptance"))]
+        if env::args_os()
+            .nth(1)
+            .is_some_and(|s| s == "--windows-acceptance")
+        {
+            std::process::exit(1);
+        }
         eprintln!("vesivo_worker:startup_or_storage_failure");
         std::process::exit(1)
     }
@@ -650,7 +759,12 @@ mod worker_tests {
 
     #[test]
     fn worker_requires_the_clean_host_environment() {
+        #[cfg(unix)]
         let path = Some(std::ffi::OsStr::new("/usr/bin:/bin"));
+        #[cfg(windows)]
+        let dir = vesivo_core::windows_job::system_dir().unwrap();
+        #[cfg(windows)]
+        let path = Some(dir.as_os_str());
         assert!(isolated_environment(path, false));
         assert!(!isolated_environment(path, true));
         assert!(!isolated_environment(None, false));

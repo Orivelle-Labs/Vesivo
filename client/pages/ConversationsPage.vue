@@ -292,7 +292,7 @@ async function saveTask() {
       <label class="searchbar">
         <Icon name="search"/>
         <input ref="search" v-model="query" :aria-label="tab==='关注'?'搜索关注群':'搜索联系人或群聊'" :placeholder="tab==='关注'?'搜索关注群':'搜索联系人或群聊'" autocomplete="off" @keydown.esc="query=''" @keydown.enter="search?.blur()">
-        <button v-if="query" class="icon" aria-label="清空搜索" @click="query=''"><Icon name="x"/></button><kbd v-else>⌘ K</kbd>
+        <button v-if="query" class="icon" aria-label="清空搜索" @click="query=''"><Icon name="x"/></button><kbd v-else>{{ client.isWindows ? 'Ctrl+K' : '⌘ K' }}</kbd>
       </label>
       <div ref="filters" class="tabs" aria-label="会话筛选">
         <button v-for="name in tabs" :key="name" :aria-label="name" :title="tabHint[name]" :aria-description="tabHint[name]" :class="{selected:tab===name}" :aria-pressed="tab===name" @click="changeTab(name)">

@@ -35,6 +35,59 @@ fn body(plan: &Plan) -> V {
 fn history() -> V {
     json!({"chatId":"oc_fixture","startTimeSec":1700000000,"endTimeSec":1700000010,"pageSize":1})
 }
+
+#[cfg(any(windows, target_os = "macos"))]
+#[test]
+fn slide_picture_requires_one_matching_page_and_real_image_bytes() {
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    let png = include_bytes!("../../../../src-tauri/icons/icon.png");
+    let jpg = include_bytes!("../../../../evidence/phase2/screenshots/overview-light.jpg");
+    let name = "cloudSlidePicture";
+    for (key, slide, format, image) in [
+        ("slide_number", json!(2), 1, png.as_slice()),
+        ("slide_id", json!("sld_fixture"), 2, jpg.as_slice()),
+    ] {
+        let p = json!({"documentId":"SlideFixture01", "slide":slide});
+        let read = cli(name, &p);
+        assert!(!read.write);
+        assert_eq!(read.cap, 8 * 1024 * 1024);
+        assert_eq!(
+            read.args,
+            [
+                "api",
+                "POST",
+                "/open-apis/slides_ai/v1/xml_presentations/SlideFixture01/slide_images",
+                "--as",
+                "user",
+                "--format",
+                "json",
+                "--data",
+                "-"
+            ]
+        );
+        assert_eq!(body(&read), json!({(format!("{key}s")):[slide]}));
+        let page =
+            json!({(key):slide, "format":format, "data":STANDARD.encode(image), "notes":"PRIVATE"});
+        let parse_pages =
+            |pages: V| envelope(name, &p, json!({"revision":"42", "slide_images":pages}));
+        let result = parse_pages(json!([page]));
+        assert_eq!(result["kind"], "success");
+        assert_eq!(result["data"]["revision"], "42");
+        assert!(vesivo_core::vision::jpeg(s(&result["data"]["jpeg"])));
+        assert_eq!(result["data"].as_object().unwrap().len(), 2);
+        for invalid in [
+            json!([]),
+            json!([page, page]),
+            json!([{(key):"wrong", "format":format, "data":page["data"]}]),
+            json!([{(key):slide, "format":3, "data":page["data"]}]),
+            json!([{(key):slide, "format":format, "data":"%bad"}]),
+            json!([{(key):slide, "format":format, "data":STANDARD.encode(b"not an image")}]),
+        ] {
+            assert_eq!(parse_pages(invalid), stopped("protocol", false));
+        }
+    }
+}
+
 #[test]
 fn vision_handles_only_images_bound_to_the_visible_original_message() {
     let parsed = |typ: &str, body: V, deleted: bool| {
@@ -939,6 +992,12 @@ fn a_selected_app_uses_one_private_home_for_credentials_downloads_and_logs() {
         .collect();
     for (key, sub) in [
         ("HOME", "home"),
+        #[cfg(windows)]
+        ("USERPROFILE", "home"),
+        #[cfg(windows)]
+        ("APPDATA", "config"),
+        #[cfg(windows)]
+        ("LARKSUITE_CLI_DATA_DIR", "data"),
         ("TMPDIR", "tmp"),
         ("XDG_CONFIG_HOME", "config"),
         ("XDG_CACHE_HOME", "cache"),
@@ -949,8 +1008,19 @@ fn a_selected_app_uses_one_private_home_for_credentials_downloads_and_logs() {
     ] {
         assert_eq!(env[key], dir.join(sub));
     }
+    #[cfg(windows)]
+    {
+        assert_eq!(
+            env["LOCALAPPDATA"],
+            vesivo_core::feishu_directory(root, None).join("cache")
+        );
+        assert_eq!(env["PATH"], vesivo_core::windows_job::system_dir().unwrap());
+        assert!(env.get("LARKSUITE_CLI_PROFILE").is_none());
+        assert!(env.get("FEISHU_APP_ID").is_none());
+    }
 }
 
+#[cfg(unix)]
 #[test]
 fn child_isolation_input_bounds_and_cancellation() {
     let env = environment(

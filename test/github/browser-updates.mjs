@@ -4,6 +4,8 @@ import { createServer } from 'node:http';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { resolve, join, extname, sep } from 'node:path';
 import { chromium } from '@playwright/test';
+import { checkLaunch } from './browser-launch.mjs';
+import { checkWindowsLaunch } from '../windows/desktop/browser-launch.mjs';
 
 const dist = resolve('dist');
 const output = resolve('.local/test-results');
@@ -12,7 +14,7 @@ const profile = mkdtempSync(join(output,'updates-'));
 const server = createServer((request,response)=>{
   const file = resolve(dist,'.'+new URL(request.url,'http://localhost').pathname);
   const target = file===dist ? join(dist,'index.html') : file;
-  const mime = {'.html':'text/html','.js':'application/javascript','.css':'text/css','.svg':'image/svg+xml'}[extname(target)];
+  const mime = {'.html':'text/html','.js':'application/javascript','.css':'text/css','.svg':'image/svg+xml','.webp':'image/webp'}[extname(target)];
   try {
     if (!mime || !target.startsWith(dist+sep)) throw Error();
     response.setHeader('Content-Type',mime);
@@ -33,17 +35,25 @@ try {
   await context.addInitScript(()=>{
     const snapshot={
       schemaVersion:2,phase:3,revision:1,autonomousEnabled:false,writesEnabled:false,
-      runtime:{status:'paused',paused:true,sleeping:false,activeReads:0,externalProfile:{profile:'vesivo-owned-v1',state:'ready'}},
+      runtime:{status:'paused',paused:true,sleeping:false,activeReads:0,externalProfile:{profile:'vesivo-owned-v1',state:location.search==='?blocked'?'blocked':'ready'}},
       connection:{assetState:'verified',configState:'missing',oauthState:'disconnected',identityState:'unverified',
         scopeGranted:[],scopeMissing:[],refresh:{issued:false,status:'unconfigured'},readReady:false,sendAvailable:false},
       chats:[],readGrants:[],preferences:{appearance:'system',defaultMarker:false,automaticUpdates:sessionStorage.automatic!=='false'},
       data:{messageCount:0,bodyCount:0,operationCount:0,unknownCount:0,taskCount:0,memoryCount:0},model:null,
       agent:{enabled:false,status:'disabled',policies:[],tasks:[],memories:[],approvals:[]},
     };
+    if (location.search === '?cloud') {
+      Object.assign(snapshot.connection, { profile:'vesivo-owned-v1', independentStorageAccepted:true,
+        identityState:'verified', readReady:true, accountAlias:'synthetic-account' });
+      snapshot.agent.replySettings = {scope:'both',delivery:'auto',cloudDocuments:false};
+      snapshot.model = {protocol:'openai-responses',model:'synthetic-model',ready:true,fingerprint:'fixture'};
+      snapshot.preferences.automaticUpdates = false;
+    }
     const callbacks=[],listeners={};
     const calls=window.calls=[];
     let pending;
-    window.isTauri=true;
+    window.isTauri=location.search!=='?web';
+    window.menuAction=payload=>listeners['vesivo://menubar']({payload});
     window.__TAURI_INTERNALS__={
       transformCallback:fn=>callbacks.push(fn)-1,
       invoke:async(command,args)=>{
@@ -56,6 +66,10 @@ try {
         }
         if(command!=='vesivo_call')throw Error('Unexpected command');
         const {requestId,method,params}=args.request;
+        if (location.search==='?late' && method==='snapshot') {
+          await new Promise(resolve=>{window.deliverSnapshot=resolve;});
+          snapshot.connection.accountAlias='synthetic-account';
+        }
         if (location.search==='?transition'||location.search==='?ambiguous') {
           calls.push(args.request);
           return {ok:false,revision:0,requestId,error:{kind:'unsupported',
@@ -72,7 +86,8 @@ try {
         calls.push(args.request);
         const version='2.3.4';
         if(method==='update.check'){
-          if(location.search==='?schedule' && calls.length===1)return reply({status:'current'});
+          if(location.origin==='http://tauri.localhost')return reply({status:'disabled'});
+          if(window.upToDate || (location.search==='?schedule' && calls.length===1))return reply({status:'current'});
           return reply({status:'available',version});
         }
         if(method==='update.cancel' && params.downloadId===pending?.id){
@@ -99,14 +114,24 @@ try {
   const panel=page.getByRole('region',{name:'软件更新'});
   const button=name=>panel.getByRole('button',{name,exact:true});
   const shortcut=page.locator('.vs-version-link');
+  const settings=page.getByRole('link',{name:'设置',exact:true});
+  const badge=settings.locator('.vs-update-badge');
+  async function checkBadge(label) {
+    const hint=label ? label+' · v2.3.4' : null;
+    assert.equal(await badge.isVisible(),!!label);
+    assert.equal(await settings.getAttribute('title'),hint);
+    assert.equal(await settings.getAttribute('aria-description'),hint);
+  }
   const overview=page.getByRole('link',{name:'概览',exact:true});
   const progress=panel.getByRole('progressbar',{name:'下载进度'});
   await page.clock.install();
+  await checkLaunch(page,origin);
   // Viewing Settings must neither trigger another request nor suppress the next scheduled check.
   await page.goto(origin+'/?schedule');
   await page.waitForFunction(()=>window.calls.length>0);
   await shortcut.click();
   await panel.getByText('已是最新版本').waitFor();
+  await checkBadge(null);
   assert.equal(new URL(page.url()).hash,'#/settings');
   assert.equal(await page.evaluate(()=>document.activeElement.id),'software-updates');
   assert.equal(await page.getByRole('dialog').count(),0);
@@ -119,6 +144,7 @@ try {
   assert.deepEqual(await methods(),['update.check']);
   await page.clock.fastForward(60_000);
   await panel.getByText('正在下载 v2.3.4').waitFor();
+  await checkBadge('下载中');
   assert.deepEqual(await methods(),['update.check','update.check','update.download']);
   await page.evaluate(()=>window.reportProgress(8,8));
   await panel.getByText('正在验证 v2.3.4…').waitFor();
@@ -127,8 +153,14 @@ try {
 
   await page.goto(origin+'/');
   await shortcut.getByText('下载中').waitFor();
+  await checkBadge('下载中');
+  const dot=await badge.boundingBox();
+  const taskCount=await page.getByRole('link',{name:/任务/}).locator('.vs-nav-count').boundingBox();
+  const row=await settings.boundingBox();
+  assert.equal(dot.x+dot.width/2,taskCount.x+taskCount.width/2);
+  assert.equal(dot.y+dot.height/2,row.y+row.height/2);
   assert.deepEqual(await methods(),['update.check','update.download']);
-  await shortcut.click();
+  await settings.click();
   await panel.getByText('25%').waitFor();
   assert.equal(await shortcut.locator('strong').count(),0);
   assert.equal(await progress.getAttribute('aria-valuenow'),'25');
@@ -143,6 +175,7 @@ try {
   assert.equal(await progress.getAttribute('aria-valuenow'),null);
   await button('取消下载').click();
   await panel.getByText('发现新版本 v2.3.4').waitFor();
+  await checkBadge('有新版本');
   assert.equal(await progress.count(),0);
   await button('下载更新').click();
   await panel.getByText('v2.3.4 已就绪').waitFor();
@@ -150,6 +183,7 @@ try {
   await overview.click();
   await shortcut.getByText('可安装').waitFor();
   await page.emulateMedia({colorScheme:'dark'});
+  await checkBadge('可安装');
   await shortcut.click();
   await panel.getByText('v2.3.4 已就绪').waitFor();
   assert.doesNotMatch(await panel.innerText(),/GitHub|安装前|备份|验签|稍后再说/);
@@ -161,22 +195,30 @@ try {
   await button('重新检查').click();
   await panel.getByText('发现新版本 v2.3.4').waitFor();
   assert.equal((await methods()).at(-1),'update.check');
+  await page.evaluate(()=>{window.upToDate=true;});
+  await page.clock.fastForward(120*60_000);
+  await panel.getByText('已是最新版本').waitFor();
+  await checkBadge(null);
   await panel.getByRole('switch',{name:'自动检查并下载'}).click();
   await panel.locator('[role="switch"][aria-checked="false"]').waitFor();
   await page.reload();
   await panel.getByText('尚未检查更新').waitFor();
+  await checkBadge(null);
   assert.deepEqual(await methods(),[]);
   await page.clock.fastForward(120*60_000);
   await shortcut.click();
   assert.deepEqual(await methods(),[]);
   await button('检查更新').click();
   await button('下载更新').waitFor();
+  await checkBadge('有新版本');
   assert.deepEqual(await methods(),['update.check']);
   await page.goto(origin+'/?ambiguous');
   await page.getByRole('alert').getByText('暂不支持此操作。').waitFor();
+  assert.equal(await page.locator('.vs-launch-mark').count(),0);
   assert.equal(await page.locator('.vs-transition').count(),0);
   await page.goto(origin+'/?transition');
   await page.getByRole('heading',{name:'请先安装并打开 Vesivo 1.1.0'}).waitFor();
+  assert.equal(await page.locator('.vs-launch-mark').count(),0);
   const transition=page.locator('.vs-transition');
   assert.match(await transition.innerText(),/再安装当前版本 Vesivo .+。/);
   assert.match(await transition.innerText(),/离线安装/);
@@ -191,6 +233,21 @@ try {
     {method:'vesivo_transition',args:{action:'open'}},
     {method:'vesivo_transition',args:{action:'quit'}}
   ]);
+  await checkWindowsLaunch(page,origin);
+  for (const host of [origin, 'http://tauri.localhost']) {
+    await page.goto(host+'/?cloud');
+    await page.getByTitle('自主代理设置').click();
+    const dialog = page.getByRole('dialog', { name: '自主代理' });
+    const option = dialog.getByRole('checkbox', { name:'自动阅读云文档' });
+    const help = dialog.locator('#cloud-help');
+    const text = '开启后，青雀会从符合回复或重点关注规则的新消息中识别飞书云文档链接，按权限读取内容并交给模型分析。';
+    assert.equal(await option.isChecked(), false);
+    assert.equal(await help.innerText(), text);
+    await option.check();
+    assert.equal(await help.innerText(), text+'涉及这些文档的回复仍需你确认。');
+    await dialog.getByRole('button',{name:'取消'}).click();
+  }
+  console.log('Cloud document scope, permissions and reply confirmation passed on both desktop surfaces.');
   assert.deepEqual(errors,[]);
   console.log('Settings navigation, two-hour check, download progress, cancel, manual install, busy refusal, opt-out manual check and offline transition prompt passed.');
 } catch (error) {

@@ -2,6 +2,8 @@
 
 从 Vesivo 仓库根目录执行命令。桌面端由 Vue、Tauri 和 Rust 工作进程组成。组件职责见[运行架构](../architecture/runtime.md)，跨版本验收见[Rust 版升级演练](../testing/rust-transition.md)。
 
+Windows x64 候选版的构建、安装及共用更新清单见[Windows 工程包](windows.md)。以下原生命令面向 macOS。
+
 ## 本地开发
 
 使用 [.node-version](../../.node-version)、[package.json](../../package.json) 和 [Rust 工具链](../../rust-toolchain.toml)指定的版本，准备 macOS SDK。首次构建使用 `npm ci`，已有依赖时按需选择下列入口。
