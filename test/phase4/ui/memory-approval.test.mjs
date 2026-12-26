@@ -5,6 +5,8 @@ import * as Vue from 'vue';
 import { parse } from 'vue/compiler-sfc';
 import * as memory from '../../../client/memory.ts';
 import * as agent from '../../../client/agent.ts';
+import * as external from '../../../client/external-state.ts';
+import * as models from '../../../client/model-state.ts';
 import { componentScript } from './component-script-fixture.mjs';
 
 test('memory columns preserve category, source order and legacy rows while searching saved notes', () => {
@@ -41,7 +43,7 @@ function setup(t, name, props, client, emit) {
     vue: { ...Vue, onBeforeUnmount: Vue.onScopeDispose },
     '../stores/client': { useClientStore: () => client },
     '../memory': memory, '../agent': agent,
-    '../model-state': { savedModelName: () => 'fixture' },
+    '../model-state': models, '../external-state': external,
     './Toggle.vue': stub, '../assets/learning-book.svg': stub,
     '../composables/useMemorySource': { useMemorySource: () => ({}) },
     './MemoryScopePicker.vue': stub, './ConversationAvatar.vue': stub, './MemoryExchange.vue': stub,
@@ -50,13 +52,22 @@ function setup(t, name, props, client, emit) {
   return scope.run(() => component.setup(props, { expose() {}, emit }));
 }
 
+function organizationSnapshot(){
+  return {
+    connection:{accountAlias:'owner',sessionId:'a',identityState:'verified',readReady:false},
+    runtime:{paused:false,sleeping:false},
+    model:{protocol:'openai-responses',ready:true,fingerprint:'stored-model',model:'main',models:{learning:'daily-model'}},
+    data:{memoryVersion:'confirmed',proposalVersion:'unconfirmed'},
+    agent:{enabled:false,learning:{enabled:false,scheduled:true,weekly:false,hour:22,weekDay:0,weeklyHour:22}},
+  };
+}
+
 test('manual organization keeps unsaved settings and confines delayed feedback to the original dialog', async t => {
   t.mock.timers.enable({apis:['setTimeout']});
   let respond;
   const requests=[];
   const client=Vue.reactive({
-    snapshot:{connection:{accountAlias:'owner',sessionId:'a',identityState:'verified'},
-      agent:{learning:{enabled:false,scheduled:true,weekly:false,hour:22,weekDay:0,weeklyHour:22}}},
+    snapshot:organizationSnapshot(),
     busy:false,isPending:method=>method==='memory.organize'&&client.busy,
     call(method,params,options){
       requests.push([method,params]);
@@ -64,21 +75,29 @@ test('manual organization keeps unsaved settings and confines delayed feedback t
       return new Promise(resolve=>{respond=(counts,error)=>{
         client.busy=false;
         if(error)options.onMemoryError(error);
-        resolve(counts?{memoryOrganization:counts}:undefined);
+        if(counts)client.snapshot.agent.memoryOrganization={runId:'run'+requests.length,running:false,manual:true,...counts};
+        resolve(counts?{memoryOrganization:client.snapshot.agent.memoryOrganization}:undefined);
       };});
     },
   });
   const props=Vue.reactive({memories:[],ready:true});
   const ui=setup(t,'LearningPanel',props,client);
   ui.edit();
+  assert.equal(ui.modelName.value,'Daily Model');
+  assert.equal(ui.canOrganize.value,true);
   ui.weeklyHour.value=7;
   const first=ui.organize();
   assert.ok(ui.organizing.value);
   await ui.organize();
-  assert.deepEqual(requests,[['memory.organize',{}]]);
+  assert.deepEqual(requests,[['memory.organize',{modelFingerprint:'stored-model',memoryVersion:'confirmed'}]]);
   ui.weekDay.value=4;
-  respond({groups:3});
+  respond({running:true});
   await first;
+  assert.equal(ui.organization.value,undefined);
+  assert.equal(ui.organizing.value,true);
+  await ui.organize();
+  assert.equal(requests.length,1);
+  client.snapshot.agent.memoryOrganization={runId:'run1',running:false,manual:true,groups:3};
   assert.equal(ui.organization.value.message,'发现 3 组整理建议。');
   assert.equal(ui.weeklyHour.value,7);
   assert.equal(ui.weekDay.value,4);
@@ -111,6 +130,85 @@ test('manual organization keeps unsaved settings and confines delayed feedback t
   assert.equal(requests.length,5);
 });
 
+test('manual and scheduled runs exclude learning and accept feedback only for the initiating dialog and run',async t=>{
+  const saved=organizationPair('duplicate');
+  const client=Vue.reactive({
+    snapshot:organizationSnapshot(),busy:false,canRunAgent:true,isPending:()=>false,now:1000,
+    async call(method){
+      assert.equal(method,'memory.organize');
+      const receipt={manual:true,running:true,runId:'manual-'+(++started)};
+      client.snapshot.agent.memoryOrganization=receipt;
+      return {memoryOrganization:receipt};
+    },
+  });
+  let started=0;
+  const agent=client.snapshot.agent;
+  agent.memorySuggestions=[saved.suggestion];
+  Object.assign(agent.learning,{enabled:true,modelFingerprint:'stored-model',ready:1,manualCount:1});
+  const ui=setup(t,'LearningPanel',{memories:saved.rows,ready:true},client);
+  ui.edit();
+  for(const [field,key,blocked] of [
+    ['connection','identityState','pending'],['runtime','paused',true],['runtime','sleeping',true],
+    ['model','ready',false],['model','fingerprint',''],['data','memoryVersion',undefined],
+  ]){
+    const before=client.snapshot[field][key];
+    client.snapshot[field][key]=blocked;
+    ui.edit();
+    assert.equal(ui.canOrganize.value,false,key);
+    await ui.organize();
+    client.snapshot[field][key]=before;
+  }
+  ui.edit();
+  agent.learning.running=true;
+  await ui.organize();
+  agent.learning.running=false;
+  agent.memoryOrganization={runId:'weekly',running:true,manual:false};
+  assert.equal(ui.organizing.value,true);
+  await ui.learnNow();await ui.organize();
+  assert.equal(started,0);
+  agent.memoryOrganization={runId:'weekly',running:false,manual:false,error:'上次定时整理失败。'};
+  assert.equal(ui.weeklyError.value,'上次定时整理失败。');
+  assert.equal(ui.organization.value,undefined);
+  await ui.organize();
+  assert.equal(ui.weeklyError.value,undefined);
+  agent.memoryOrganization={runId:'manual-1',running:false,manual:true,error:'模型整理失败。'};
+  assert.deepEqual(ui.organization.value,{failed:true,message:'模型整理失败。'});
+  assert.equal(ui.pairs.value.length,1);
+  await ui.organize();
+  ui.open.value=false;ui.edit();
+  agent.memoryOrganization={runId:'manual-2',running:false,manual:true,groups:9};
+  assert.equal(ui.organization.value,undefined);
+  await ui.organize();
+  agent.memoryOrganization={runId:'unrelated',running:false,manual:true,error:'不相关的整理回执'};
+  assert.equal(ui.organization.value,undefined);
+  await ui.organize();
+  client.snapshot.model.fingerprint='replacement';
+  assert.equal(ui.open.value,false);
+  ui.edit();
+  agent.memoryOrganization={runId:'manual-4',running:false,manual:true,groups:4};
+  assert.equal(ui.organization.value,undefined);
+  assert.equal(started,4);
+});
+
+test('a previously enabled weekly plan loads unchanged and requires a save with the current model', async t=>{
+  const snapshot=organizationSnapshot();
+  Object.assign(snapshot.agent.learning,{enabled:true,scheduled:false,weekly:true,weekDay:3,weeklyHour:8,
+    weeklyNeedsConfirmation:true,modelFingerprint:snapshot.model.fingerprint});
+  const saves=[];
+  const client=Vue.reactive({snapshot,busy:false,canRunAgent:true,isPending:()=>false,
+    async saveLearning(params){saves.push(params);return true;}});
+  const ui=setup(t,'LearningPanel',{memories:[],ready:true},client);
+  ui.edit();
+  assert.equal(ui.weekly.value,true);
+  assert.equal(ui.scheduled.value,false);
+  assert.equal(ui.scheduleLabel.value,'每周整理待确认');
+  assert.deepEqual(saves,[]);
+  await ui.save();
+  assert.deepEqual(saves,[{enabled:true,scheduled:false,hour:22,weekly:true,weekDay:3,weeklyHour:8,modelFingerprint:'stored-model'}]);
+  client.snapshot.agent.learning.weeklyNeedsConfirmation=false;
+  assert.equal(ui.scheduleLabel.value,'每周三 08:00 整理');
+});
+
 function organizationPair(kind,first='先核对范围。',second='先核对范围。再确认时间。'){
   const rows=[first,second].map((text,i)=>({
     accountKey:'a',memoryId:kind+i,category:'style',kind:'owner_preference',trust:'owner',chatId:'chat'+i,
@@ -118,6 +216,7 @@ function organizationPair(kind,first='先核对范围。',second='先核对范�
     source:{type:'scheduled',messageIds:['m'+i]},updatedAtMs:1000,expiresAtMs:null,
   }));
   const suggestion={groupId:kind,kind,title:kind,memoryIds:rows.map(r=>r.memoryId)};
+  if(kind!=='conflict')suggestion.suggestedText=kind==='duplicate'?'请先核实范围。':'核对范围后再敲定时间。';
   return {rows,suggestion,pair:memory.suggestionPairs([suggestion],rows,1000)[0]};
 }
 
@@ -212,7 +311,8 @@ test('group review preserves edits across skips, resolves exactly once and undoe
     assert.equal(segments.map(x=>x.text).join(''),a);
     assert.deepEqual(segments.filter(x=>x.mark).map(x=>x.text),values);
   }
-  assert.equal(ui.merged.value,duplicate.rows[0].text);
+  assert.equal(ui.merged.value,duplicate.suggestedText);
+  assert.notEqual(ui.merged.value,duplicate.rows[0].text);
   assert.equal(ui.scope(duplicate.rows[0]),'设计组、开发群');
   assert.equal(ui.source({...duplicate.rows[0],source:{type:'merged',origins:[
     {chatId:'chat1',type:'scheduled'},{chatId:'chat0',type:'owner_gui'},
@@ -220,7 +320,11 @@ test('group review preserves edits across skips, resolves exactly once and undoe
   ui.amend();
   ui.draft.value.text='  修改稿。  ';
   ui.pick(ui.next());
-  assert.equal(ui.merged.value,'先核对范围。\n再确认时间。');
+  assert.equal(ui.merged.value,'核对范围后再敲定时间。');
+  ui.amend();
+  ui.draft.value.text='临时改动';
+  ui.amend();
+  assert.equal(ui.merged.value,complement.suggestedText);
   ui.pick(duplicate);
   assert.equal(ui.merged.value,'  修改稿。  ');
   assert.deepEqual(calls,[]);
@@ -249,6 +353,32 @@ test('group review preserves edits across skips, resolves exactly once and undoe
   assert.equal(ui.summary.value,'已合并 1 组 · 保留原样 1 组');
   await ui.submit({action:'undo',changeId:'change-3'});
   assert.equal(calls.length,4);
+});
+
+test('legacy suggestions without model text still show originals but never synthesize a merge',async t=>{
+  for(const kind of ['duplicate','complement']){
+    const {pair}=organizationPair(kind);
+    delete pair.suggestedText;
+    const props=Vue.reactive({ready:true,pairs:[pair]});
+    const ui=setup(t,'MemoryOrganization',props,{busy:false,call:()=>assert.fail('missing model text')});
+    assert.deepEqual(ui.current.value.rows,pair.rows);
+    assert.equal(ui.merged.value,'');
+    ui.amend();
+    assert.equal(ui.draft.value.text,undefined);
+    assert.equal(ui.canDecide.value,false);
+    await ui.decide(kind);
+    props.pairs=[{...pair,suggestedText:'使用模型产出的建议。'}];
+    await Vue.nextTick();
+    assert.equal(ui.current.value,undefined);
+    ui.pick(props.pairs[0]);
+    assert.equal(ui.merged.value,'使用模型产出的建议。');
+    ui.amend();ui.draft.value.text='仍未确认的草稿';
+    props.pairs=[{...pair,suggestedText:'新的模型建议。'}];
+    await ui.decide(kind);
+    assert.equal(ui.current.value,undefined);
+    ui.pick(props.pairs[0]);
+    assert.equal(ui.merged.value,'新的模型建议。');
+  }
 });
 
 test('confirmation waits for every refreshed page, focuses the next group and rejects stale buttons', async t=>{
@@ -282,11 +412,12 @@ test('confirmation waits for every refreshed page, focuses the next group and re
   assert.deepEqual(focused,['duplicate','complement']);
   await ui.decide('duplicate');
   await ui.submit({action:'keep',groupId:'duplicate'});
-  assert.deepEqual(calls,[{action:'merge',groupId:'duplicate',text:a.rows[0].text}]);
+  assert.deepEqual(calls,[{action:'merge',groupId:'duplicate',text:a.suggestedText}]);
 });
 
 test('stale or oversize groups cannot be confirmed and an ambiguous write is not replayed', async t=>{
   const pair=organizationPair('complement','首条。','界'.repeat(666)).pair;
+  pair.suggestedText='模型合并建议。'+'界'.repeat(666);
   const props=Vue.reactive({ready:true,pairs:[pair]});
   const calls=[];
   const client={busy:false,async call(method,params,options){
@@ -295,7 +426,7 @@ test('stale or oversize groups cannot be confirmed and an ambiguous write is not
   }};
   const ui=setup(t,'MemoryOrganization',props,client);
   assert.ok(ui.overLimit.value);
-  assert.equal(ui.merged.value,'首条。\n'+'界'.repeat(666));
+  assert.equal(ui.merged.value,pair.suggestedText);
   await ui.decide('complement');
   ui.amend();
   ui.draft.value.text='   ';
@@ -308,16 +439,16 @@ test('stale or oversize groups cannot be confirmed and an ambiguous write is not
   await Vue.nextTick();
   assert.equal(ui.done.value,false);
   props.ready=true;
-  props.pairs=[{...pair,rows:[pair.rows[0],{...pair.rows[1],text:'更新后的内容'}]}];
+  props.pairs=[{...pair,suggestedText:'根据新原文生成的建议。',rows:[pair.rows[0],{...pair.rows[1],text:'更新后的内容'}]}];
   await Vue.nextTick();
   assert.equal(ui.current.value,undefined);
   await ui.decide('complement');
   await ui.submit({action:'keep',groupId:pair.groupId});
   assert.equal(calls.length,0);
   ui.pick(props.pairs[0]);
-  assert.equal(ui.merged.value,'首条。\n更新后的内容');
+  assert.equal(ui.merged.value,'根据新原文生成的建议。');
   await ui.decide('complement');await Vue.nextTick();
-  assert.deepEqual(calls,[{action:'merge',groupId:pair.groupId,text:'首条。\n更新后的内容'}]);
+  assert.deepEqual(calls,[{action:'merge',groupId:pair.groupId,text:'根据新原文生成的建议。'}]);
   assert.equal(ui.error.value,'记忆已更新，请重新核对。');
   assert.equal(ui.last.value,undefined);
   assert.equal(ui.summary.value,'');

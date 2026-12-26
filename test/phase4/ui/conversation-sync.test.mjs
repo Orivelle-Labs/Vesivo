@@ -559,7 +559,7 @@ test('collector refresh cannot block a learning save or silently override a chan
       {kind:'conflict',code:'stale_revision',message:'已更新'};
     return {...answer,ok:false,error};
   });
-  for(const mode of ['same','edited','model','account','setting','session','weekly','weeklyHour','unclassified','claimed']){
+  for(const mode of ['same','edited','model','account','setting','session','weekly','weeklyHour','weeklyConsent','unclassified','claimed']){
     variant=mode;
     attempts=[];client.snapshot=initial;next=structuredClone(initial);next.revision=2;
     if(mode==='model')next.model.fingerprint='b'.repeat(64);
@@ -567,6 +567,7 @@ test('collector refresh cannot block a learning save or silently override a chan
     if(mode==='setting')next.agent.learning.generation='another';
     if(mode==='weekly')next.agent.learning.weekly=true;
     if(mode==='weeklyHour')next.agent.learning.weeklyHour=14;
+    if(mode==='weeklyConsent')next.agent.learning.weeklyNeedsConfirmation=true;
     if(mode==='session')next.connection.sessionId='another';
     const loading=client.call('memory.list',{offset:0,limit:25});
     assert.equal(client.busy,false);
@@ -580,8 +581,16 @@ test('collector refresh cannot block a learning save or silently override a chan
   }
 });
 
-test('manual organization refreshes a stale state without retrying or leaking dialog errors',async t=>{
+function organizationFixture(t){
   const client=reviewFixture(t);
+  client.snapshot={...client.snapshot,model:{protocol:'openai-responses',fingerprint:'saved',ready:true},
+    runtime:{paused:false,sleeping:false},data:{...client.snapshot.data,memoryVersion:'confirmed'},
+    agent:{...client.snapshot.agent,enabled:false,learning:{enabled:false}}};
+  return client;
+}
+
+test('manual organization refreshes a stale state without retrying or leaking dialog errors',async t=>{
+  const client=organizationFixture(t);
   const next={...client.snapshot,revision:2};
   const requests=[],errors=[];
   mockIPC((_,{request})=>{
@@ -590,13 +599,39 @@ test('manual organization refreshes a stale state without retrying or leaking di
     if(request.method==='snapshot')return {...result,ok:true,data:next};
     return {...result,ok:false,error:{kind:'conflict',code:'stale_revision'}};
   });
-  const reply=await client.call('memory.organize',{},{onMemoryError:message=>errors.push(message)});
+  const params={modelFingerprint:'saved',memoryVersion:'confirmed'};
+  const reply=await client.call('memory.organize',params,{onMemoryError:message=>errors.push(message)});
   assert.equal(reply,undefined);
   assert.deepEqual(requests.map(r=>r.method),['memory.organize','snapshot']);
   assert.equal(requests[0].expectedRevision,1);
-  assert.deepEqual(requests[0].params,{});
+  assert.deepEqual(requests[0].params,params);
   assert.equal(client.snapshot.revision,2);
   assert.deepEqual(errors,['本机状态已更新，本次未整理，请重试。']);
+  assert.equal(client.error,null);
+});
+
+test('manual organization requires the exact saved model and confirmed list, and never starts twice',async t=>{
+  const client=organizationFixture(t);
+  const requests=[],errors=[];
+  const params={modelFingerprint:'saved',memoryVersion:'confirmed'};
+  const options={onMemoryError:message=>errors.push(message)};
+  mockIPC((_,{request})=>{
+    requests.push(request);
+    const memoryOrganization={runId:'manual-1',manual:true,running:true,batchCount:2};
+    return {requestId:request.requestId,ok:true,revision:2,data:{...client.snapshot,revision:2,memoryOrganization,
+      agent:{...client.snapshot.agent,memoryOrganization}}};
+  });
+  for(const stale of [{}, {...params,modelFingerprint:'other'}, {...params,memoryVersion:'v1'}]){
+    assert.equal(await client.call('memory.organize',stale,options),undefined);
+  }
+  assert.equal(requests.length,0);
+  const reply=await client.call('memory.organize',params,options);
+  assert.equal(reply.memoryOrganization.runId,'manual-1');
+  assert.equal(client.snapshot.agent.memoryOrganization.running,true);
+  assert.equal(await client.call('memory.organize',params,options),undefined);
+  assert.equal(requests.length,1);
+  assert.deepEqual(requests[0].params,params);
+  assert.deepEqual(errors,['学习模型已变化，请重新核对。','学习模型已变化，请重新核对。','记忆已更新，请重新核对。','正在整理记忆。']);
   assert.equal(client.error,null);
 });
 

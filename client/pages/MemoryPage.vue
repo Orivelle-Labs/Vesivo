@@ -2,7 +2,6 @@
 import ChoiceMenu from '../components/ChoiceMenu.vue';
 import { computed, defineAsyncComponent, ref, shallowRef, watch } from 'vue';
 import LearningPanel from '../components/LearningPanel.vue';
-import MemoryReview from '../components/MemoryReview.vue';
 import MemoryScopePicker from '../components/MemoryScopePicker.vue';
 import MemoryTypeTag from '../components/MemoryTypeTag.vue';
 import { availableMemoryChats, memorySections, memoryTypes, memoryOptions, category, chatScope, copyScope, scopeParams, scopeLabel } from '../memory';
@@ -30,6 +29,16 @@ const sourceChats = computed(() => availableMemoryChats(client.selectedChats, cl
 const { items, loaded, loading, latestItems } = useLocalPage<AgentMemory>('memory.list','memories','memoryCount',100);
 const { items: proposals, loaded: reviewsLoaded, loading: reviewsLoading, latestItems: latestProposals } = useLocalPage<AgentMemory>('memory.list','memories','proposalCount',100,'proposals');
 const expanded = ref<MemoryGroup>(), reviewing = ref<MemoryGroup>();
+const MemoryReview = defineAsyncComponent({
+  loader: () => import('../components/MemoryReview.vue'),
+  onError(_error, _retry, fail) {
+    if (reviewing.value) {
+      reviewing.value = undefined;
+      client.notify('无法加载待确认记忆，请重新打开记忆页。');
+    }
+    fail();
+  },
+});
 const filters = ref<MemoryFilters>({});
 const chatNames = computed(()=>new Map(client.snapshot?.chats.map(c=>[c.chatId,c.name])));
 const sections = computed(() => memorySections(items.value, proposals.value, filters.value, query.value, chatNames.value));

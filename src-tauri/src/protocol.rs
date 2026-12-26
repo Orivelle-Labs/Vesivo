@@ -469,7 +469,17 @@ fn validate_agent(method: &str, p: &Value) -> NativeResult<()> {
                     },
             )?;
         }
-        "memory.organize" => fields(p, &[])?,
+        "memory.organize" => {
+            fields(p, &["modelFingerprint", "memoryVersion"])?;
+            ensure(
+                vesivo_core::stable_id(&p["memoryVersion"])
+                    && p["modelFingerprint"].as_str().is_some_and(|s| {
+                        s.len() == 64
+                            && s.bytes()
+                                .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+                    }),
+            )?;
+        }
         "memory.resolve" => ensure(vesivo_core::valid_memory_resolution(p))?,
         "memory.manage" => {
             let mut names = vec!["memoryId", "action"];
@@ -1314,16 +1324,28 @@ mod tests {
         }
     }
     #[test]
-    fn manual_organization_is_a_revision_bound_write_without_settings_or_account_input() {
-        let mut r = request("memory.organize", json!({}));
+    fn manual_organization_binds_revision_model_and_confirmed_list_only() {
+        let fp = "a".repeat(64);
+        let mut r = request(
+            "memory.organize",
+            json!({"modelFingerprint":fp,"memoryVersion":"v1"}),
+        );
         assert!(validate_request(&r).is_ok());
         r.expected_revision = None;
         assert!(validate_request(&r).is_err());
         for p in [
-            json!({"accountKey":"other"}),
-            json!({"weekly":true}),
-            json!({"modelFingerprint":"a".repeat(64)}),
-            json!({"memoryId":"p1"}),
+            json!({}),
+            json!({"modelFingerprint":fp}),
+            json!({"memoryVersion":"v1"}),
+            json!({"modelFingerprint":fp,"memoryVersion":""}),
+            json!({"modelFingerprint":fp,"memoryVersion":"v 1"}),
+            json!({"modelFingerprint":"a".repeat(63),"memoryVersion":"v1"}),
+            json!({"modelFingerprint":"A".repeat(64),"memoryVersion":"v1"}),
+            json!({"modelFingerprint":"g".repeat(64),"memoryVersion":"v1"}),
+            json!({"modelFingerprint":fp,"memoryVersion":"v1","accountKey":"other"}),
+            json!({"modelFingerprint":fp,"memoryVersion":"v1","weekly":true}),
+            json!({"modelFingerprint":fp,"memoryVersion":"v1","memoryId":"p1"}),
+            json!({"modelFingerprint":fp,"memoryVersion":"v1","memories":[]}),
             json!(null),
         ] {
             assert!(validate_request(&request("memory.organize", p)).is_err());

@@ -329,10 +329,11 @@ impl ModelRequest {
             // JPEG base64 and validated message IDs need no JSON escaping.
             .map(|i| i.jpeg.len() + i.message_id.len() + r#"{"messageId":"","jpeg":""},"#.len())
             .sum();
+        let organizing = self.is_memory_organization();
         if ![&self.call_id, &self.task_id, &self.policy_id]
             .iter()
             .all(|v| id(v))
-            || !self.chat_id.starts_with("oc_")
+            || !organizing && (!self.chat_id.starts_with("oc_") || self.is_organization_route())
             || !id(&self.chat_id)
             || self.account_key.len() != 64
             || !self.account_key.bytes().all(|b| b.is_ascii_hexdigit())
@@ -347,6 +348,7 @@ impl ModelRequest {
             || self.messages.is_empty()
             || self.messages.len() > 64
             || self.tools.is_empty()
+                && !organizing
                 && !self.is_image_observation()
                 && !self.is_cloud_observation()
                 && !self.is_task_extraction()
@@ -409,12 +411,28 @@ impl ModelRequest {
         }
         Ok(())
     }
-    pub(crate) fn is_task_extraction(&self) -> bool {
-        self.tools.is_empty()
+    // Memory review has no chat policy or tool capabilities. Reserve all
+    // three markers so malformed frames cannot take an ordinary task route.
+    pub(crate) fn is_organization_route(&self) -> bool {
+        self.chat_id == "memory"
+            || self.policy_id == "memory.organize"
+            || self.messages.first().and_then(|m| m.content.as_deref())
+                == Some(vesivo_core::MEMORY_ORGANIZATION_PROMPT)
+    }
+    pub(crate) fn is_memory_organization(&self) -> bool {
+        self.chat_id == "memory"
+            && self.policy_id == "memory.organize"
+            && self.policy_version == 1
+            && self.max_output_tokens == 2048
+            && self.timeout_ms == 60000
             && self.images.is_empty()
+            && self.is_analysis(vesivo_core::MEMORY_ORGANIZATION_PROMPT)
+    }
+    fn is_analysis(&self, prompt: &str) -> bool {
+        self.tools.is_empty()
             && self.messages.len() == 2
             && self.messages[0].role == "system"
-            && self.messages[0].content.as_deref() == Some(vesivo_core::TASK_EXTRACTION_PROMPT)
+            && self.messages[0].content.as_deref() == Some(prompt)
             && self.messages[1].role == "user"
             && self.messages[1]
                 .content
@@ -425,21 +443,11 @@ impl ModelRequest {
                 .iter()
                 .all(|m| m.tool_calls.is_empty() && m.tool_call_id.is_none())
     }
+    pub(crate) fn is_task_extraction(&self) -> bool {
+        self.images.is_empty() && self.is_analysis(vesivo_core::TASK_EXTRACTION_PROMPT)
+    }
     pub(crate) fn is_cloud_observation(&self) -> bool {
-        self.tools.is_empty()
-            && self.images.len() <= 1
-            && self.messages.len() == 2
-            && self.messages[0].role == "system"
-            && self.messages[0].content.as_deref() == Some(vesivo_core::cloud::OBSERVE)
-            && self.messages[1].role == "user"
-            && self.messages[1]
-                .content
-                .as_deref()
-                .is_some_and(|s| !s.is_empty())
-            && self
-                .messages
-                .iter()
-                .all(|m| m.tool_calls.is_empty() && m.tool_call_id.is_none())
+        self.images.len() <= 1 && self.is_analysis(vesivo_core::cloud::OBSERVE)
     }
     pub(crate) fn is_image_observation(&self) -> bool {
         !self.images.is_empty()
@@ -657,6 +665,9 @@ impl ModelStore {
         current: impl Fn() -> bool,
     ) -> NativeResult<Value> {
         r.validate()?;
+        if r.is_memory_organization() && purpose != ModelPurpose::Learning {
+            return Err(invalid());
+        }
         if !r.images.is_empty()
             && !matches!(
                 self.active_protocol()?.as_str(),
@@ -2344,6 +2355,64 @@ mod tests {
         drop(s);
         std::fs::remove_dir_all(dir).unwrap();
     }
+    #[tokio::test]
+    async fn memory_organization_posts_to_the_saved_learning_model_or_default_without_tools() {
+        let reply = TEXT.replace("The selected document was found.", r#"{\"groups\":[]}"#);
+        let (endpoint, rx, thread) = server(vec![("200 OK".into(), reply); 2], Duration::ZERO);
+        let (dir, s) = store(&endpoint);
+        let notes =
+            json!({"memories":[{"index":0,"text":"先说结论。"},{"index":1,"text":"开门见山。"}]})
+                .to_string();
+        for learning in [None, Some("fixture-learning")] {
+            s.save(ModelSave {
+                models: crate::protocol::ModelRoutes {
+                    learning: learning.map(String::from),
+                    reply: Some("fixture-reply".into()),
+                    ..Default::default()
+                },
+                protocol: "openai-responses".into(),
+                model: "fixture-model".into(),
+                endpoint: endpoint.clone(),
+                api_key: None,
+            })
+            .unwrap();
+            let mut r = request(&s);
+            r.task_id = uuid::Uuid::new_v4().to_string();
+            r.chat_id = "memory".into();
+            r.policy_id = "memory.organize".into();
+            r.max_output_tokens = 2048;
+            r.timeout_ms = 60000;
+            r.tools.clear();
+            r.messages = [
+                ("system", vesivo_core::MEMORY_ORGANIZATION_PROMPT),
+                ("user", notes.as_str()),
+            ]
+            .map(|(role, content)| Message {
+                role: role.into(),
+                content: Some(content.into()),
+                tool_calls: vec![],
+                tool_call_id: None,
+            })
+            .into();
+            let result = s
+                .infer_for(r, ModelPurpose::Learning, || true)
+                .await
+                .unwrap();
+            assert_eq!(result["message"]["content"], r#"{"groups":[]}"#);
+            let raw = rx.recv_timeout(Duration::from_secs(2)).unwrap();
+            assert!(raw.starts_with("POST /v1/responses "));
+            let body: Value = serde_json::from_str(raw.split_once("\r\n\r\n").unwrap().1).unwrap();
+            assert_eq!(
+                body,
+                json!({"model":learning.unwrap_or("fixture-model"),"stream":true,"store":false,"max_output_tokens":2048,
+                "input":[{"role":"system","content":vesivo_core::MEMORY_ORGANIZATION_PROMPT},{"role":"user","content":notes}]})
+            );
+        }
+        thread.join().unwrap();
+        drop(s);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
     #[tokio::test]
     async fn vision_loopback_receives_large_inline_parts_once_without_echoing_them() {
         use base64::{Engine, engine::general_purpose::STANDARD};

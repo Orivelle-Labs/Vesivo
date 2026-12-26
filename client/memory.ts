@@ -117,18 +117,3 @@ export function suggestionPairs(suggestions: MemorySuggestion[], rows: AgentMemo
   }
   return pairs;
 }
-
-export function suggestedMerge(pair: SuggestionPair) {
-  if (pair.kind==='conflict') return '';
-  if (pair.kind==='duplicate') return pair.rows[0].text;
-  // Keep the original wording and line breaks. Only drop repeated sentences,
-  // never clip a long result or infer that two differently worded facts agree.
-  const seen = new Set<string>();
-  return pair.rows.map(row => row.text.split(/(?<=[。！？\n])|(?<=[.!?])(?=\s)/u).filter(part => {
-    const key = part.trim().replace(/[。.]$/u,'');
-    if (!key) return true;
-    if (seen.has(key)) return false;
-    seen.add(key);
-    return true;
-  }).join('').trim()).filter(Boolean).join('\n');
-}

@@ -333,9 +333,8 @@ impl Service {
         )?;
         let id = self.id();
         let task_id = s(&t["taskId"]);
-        let codex = one_of(&self.model["protocol"], &["chatgpt", "codex-app-server"]);
         let manual = yes(&t["learning"]["manual"]);
-        let mut base = json!({"callId":id,"taskId":task_id,"accountKey":t["accountKey"],"chatId":t["chatId"],"policyId":p["policyId"],"policyVersion":p["version"],"modelFingerprint":p["modelFingerprint"]});
+        let base = json!({"callId":id,"taskId":task_id,"accountKey":t["accountKey"],"chatId":t["chatId"],"policyId":p["policyId"],"policyVersion":p["version"],"modelFingerprint":p["modelFingerprint"]});
         self.agent_tx(|| {
             let mut pol = self.agent_base(t, Some(&p), false)?;
             let mut task = self.agent_task(task_id)?;
@@ -344,19 +343,7 @@ impl Service {
             if !manual {
                 self.save_policy(&pol)?
             }
-            let init =
-                codex.then(|| json!({"protocol":self.model["protocol"],"known":false}).to_string());
-            self.db.execute(
-                "INSERT INTO agent_calls VALUES (?,?,?,?,'running',0,?,?)",
-                params![
-                    id,
-                    task_id,
-                    s(&p["policyId"]),
-                    n(&p["version"]),
-                    init,
-                    self.now()
-                ],
-            )?;
+            self.register_model_call(&base)?;
             push(
                 &mut task["steps"],
                 json!({"stepId":id,"name":"model","status":"running","startedAtMs":self.now()}),
@@ -385,7 +372,39 @@ impl Service {
         if !images.is_empty() {
             request["images"] = V::Array(images.to_vec());
         }
-        let result = if remaining < 1000 || self.cancelled() {
+        self.run_registered_model(Some(t), base, request)
+    }
+
+    // Memory organization has no conversation, task or chat policy to charge.
+    // It still uses the same call ledger, transport, usage and reply checks.
+    pub(super) fn register_model_call(&self, base: &V) -> Result<()> {
+        let init = one_of(&self.model["protocol"], &["chatgpt", "codex-app-server"])
+            .then(|| json!({"protocol":self.model["protocol"],"known":false}).to_string());
+        self.db.execute(
+            "INSERT INTO agent_calls VALUES (?,?,?,?,'running',0,?,?)",
+            params![
+                s(&base["callId"]),
+                s(&base["taskId"]),
+                s(&base["policyId"]),
+                n(&base["policyVersion"]),
+                init,
+                self.now()
+            ],
+        )?;
+        Ok(())
+    }
+
+    pub(super) fn run_registered_model(
+        &self,
+        owner_task: Option<&V>,
+        base: V,
+        request: V,
+    ) -> Result<V> {
+        let p = &base;
+        let id = s(&base["callId"]).to_owned();
+        let codex = one_of(&self.model["protocol"], &["chatgpt", "codex-app-server"]);
+        let image_count = items(&request["images"]).len();
+        let result = if n(&request["timeoutMs"]) < 1000 || self.cancelled() {
             Err(safe_error("process"))
         } else {
             self.host.call("model", request)
@@ -394,12 +413,12 @@ impl Service {
         let reply = match result {
             Ok(v) => v,
             Err(e) => {
-                if !codex && e.kind == "process" {
+                if owner_task.is_some() && !codex && e.kind == "process" {
                     let mut retired = self.agent.retired.borrow_mut();
                     while retired.len() >= 64 {
                         retired.pop_front();
                     }
-                    retired.push_back((self.now() + 5000, base.take()));
+                    retired.push_back((self.now() + 5000, base.clone()));
                 }
                 json!({"callId":id,"ok":false,"error":{"kind":e.kind}})
             }
@@ -466,7 +485,7 @@ impl Service {
             });
             // Only an explicit rejection for size is safe to repartition.
             // No replay on network/DPoP failures or ambiguous model output.
-            let oversized = !images.is_empty()
+            let oversized = image_count > 0
                 && diagnostic_envelope(&reply)
                 && reply
                     .get("modelFingerprint")
@@ -476,9 +495,9 @@ impl Service {
                         s(&diag["diagnosticCode"]),
                         "model_http_400" | "model_http_422"
                     ) && diag["httpDiagnostic"]["errorCode"] == "context_length_exceeded");
-            let reason = if oversized && images.len() > 1 {
+            let reason = if oversized && image_count > 1 {
                 "本批图片超出模型请求容量，将拆分处理。".to_owned()
-            } else if !images.is_empty()
+            } else if image_count > 0
                 && (matches!(
                     s(&diag["diagnosticCode"]),
                     "model_http_400" | "model_http_413" | "model_http_415" | "model_http_422"
@@ -517,8 +536,11 @@ impl Service {
                     id
                 ],
             )?;
-            let mut task = self.agent_task(task_id)?;
-            let mut policy = if manual {
+            let Some(t) = owner_task else {
+                return Ok(());
+            };
+            let mut task = self.agent_task(s(&t["taskId"]))?;
+            let mut policy = if yes(&t["learning"]["manual"]) {
                 V::Null
             } else {
                 self.policy(s(&t["accountKey"]), s(&t["chatId"]))?

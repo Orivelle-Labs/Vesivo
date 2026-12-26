@@ -24,6 +24,11 @@ impl Service {
         let account = self.active_key()?;
         match m {
             "agent.learnNow" => {
+                check(
+                    !self.agent.organization.running(),
+                    "conflict",
+                    "正在整理记忆。",
+                )?;
                 if let Some(selection) = p.get("selection") {
                     fields(p, &["modelFingerprint", "selection"], &[])?;
                     valid(valid_summary_selection(selection), "总结选择无效。")?;
@@ -106,9 +111,8 @@ impl Service {
                 self.agent.manual_batches.clear();
             }
             "memory.organize" => {
-                self.local_owner()?;
-                let groups = self.organize_memories(&account, None)?;
-                return Ok(json!({"groups": groups}));
+                self.agent_owner()?;
+                return self.start_manual_organization(&account, p);
             }
             "memory.resolve" => {
                 self.local_owner()?;
@@ -505,6 +509,7 @@ impl Service {
                         ],
                     )?;
                     self.forget_memory_origins(&account, &m)?;
+                    self.forget_organization_note(&account, s(&m["memoryId"]))?;
                     self.db.execute(
                         "UPDATE agent_memories SET memory_json='{}',deleted=1 WHERE memory_id=?",
                         [s(&m["memoryId"])],

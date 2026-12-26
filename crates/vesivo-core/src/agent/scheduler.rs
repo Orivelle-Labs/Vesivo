@@ -282,6 +282,12 @@ impl Service {
         if !suggestions.is_empty() {
             snapshot["memorySuggestions"] = V::Array(suggestions);
         }
+        if !self.agent.organization.status.is_null() {
+            snapshot["memoryOrganization"] = self.agent.organization.status.clone();
+        }
+        if !self.agent.organization.request.is_null() {
+            snapshot["organizationRequest"] = self.agent.organization.request.clone();
+        }
         if !self.cloud_reading(&account)?.is_null() {
             snapshot["replySettings"]["cloudDocuments"] = json!(true);
         }
@@ -305,6 +311,7 @@ impl Service {
         Ok(snapshot)
     }
     pub(crate) fn agent_stop(&mut self) {
+        self.agent.organization = Default::default();
         self.agent.memory_change.take();
         self.agent.images.get_mut().clear();
         self.agent.image_request.take();
@@ -334,7 +341,22 @@ impl Service {
             && yes(&self.aget("enabled", json!(false))?))
     }
     pub(crate) fn agent_tick(&mut self) -> Result<()> {
-        if self.agent.stopped || self.agent.active || self.cancelled() {
+        if self.agent.active || self.cancelled() {
+            return Ok(());
+        }
+        if self.agent.organization.running() {
+            // Only one model batch per turn, allowing pending edits, pauses
+            // and other protective controls to intervene between calls.
+            self.agent.active = true;
+            let result = self.analysis_only(|service| service.run_organization_batch());
+            self.agent.active = false;
+            result?;
+            if !self.agent.organization.running() {
+                self.progress()?;
+            }
+            return Ok(());
+        }
+        if self.agent.stopped {
             return Ok(());
         }
         let due = self.agent.requested || self.agent.next.is_some_and(|d| d <= self.now());

@@ -322,6 +322,19 @@ impl Trace {
         Some(t)
     }
     pub(crate) fn step(&mut self, phase: Stage, at: i64) {
+        // Keep one bounded trace for all batches, with the original start
+        // and the final batch's validation or failure, even on a large scan.
+        if phase == Stage::Model
+            && matches!(
+                self.record.operation,
+                Operation::OrganizeMemory
+                    | Operation::Learn
+                    | Operation::Conversation
+                    | Operation::Scheduled
+            )
+        {
+            self.record.steps.truncate(1);
+        }
         // Reopening the web window and repeated polls are one stage.
         if self.record.steps.last().map(|s| s.0) != Some(phase) && self.record.steps.len() < 16 {
             self.record.steps.push((phase, at));
@@ -448,11 +461,6 @@ impl Service {
     }
     pub(crate) fn learning_step(&self, stage: Stage) {
         if let Some(t) = self.diagnostics.learning.borrow_mut().as_mut() {
-            // A manual request can span multiple batches. Retain the last batch's
-            // evidence, with the original start and one final outcome.
-            if stage == Stage::Model {
-                t.record.steps.truncate(1);
-            }
             t.step(stage, self.now());
         }
     }

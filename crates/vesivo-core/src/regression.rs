@@ -106,7 +106,10 @@ fn every_method_on_empty_storage_matches_js_admission_and_revision() {
         results.len() + 9
     );
     for (m, parameters) in [
-        ("memory.organize", json!([])),
+        (
+            "memory.organize",
+            json!(["modelFingerprint", "memoryVersion"]),
+        ),
         (
             "memory.resolve",
             json!(["action", "groupId", "text", "memoryId", "changeId"]),
@@ -140,8 +143,7 @@ fn organizing_without_a_local_owner_is_refused() {
     let dir = Dir::new();
     let host = Arc::new(Local::default());
     let mut sv = dir.open(&host);
-    let r =
-        json!({"requestId":"organize","method":"memory.organize","params":{},"expectedRevision":0});
+    let r = json!({"requestId":"organize","method":"memory.organize","params":{"modelFingerprint":"f".repeat(64),"memoryVersion":"version-1"},"expectedRevision":0});
     assert_eq!(sv.handle(&r, false)["error"]["kind"], "auth");
     assert!(host.0.lock().unwrap().is_empty());
 }

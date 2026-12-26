@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { savedModelName } from '../model-state';
+import { memoryOrganizationBlock } from '../external-state';
 import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, ref, watch } from 'vue';
-import type { AgentMemory } from '../../shared/agent';
+import type { AgentMemory, MemoryOrganizationRun } from '../../shared/agent';
 import { suggestionKinds, suggestionPairs } from '../memory';
 import ChoiceMenu from './ChoiceMenu.vue';
 import Icon from './Icon.vue';
@@ -24,8 +25,12 @@ const model=computed(()=>client.snapshot?.model);
 const modelName=computed(()=>savedModelName(model.value,model.value?.models?.learning));
 const open=ref(false),enabled=ref(false),scheduled=ref(true),weekly=ref(true);
 const hour=ref(22),weekDay=ref(0),weeklyHour=ref(22);
-const organizing=computed(()=>client.isPending('memory.organize'));
-const canOrganize=computed(()=>!client.busy&&!!client.snapshot?.connection.accountAlias);
+const run=computed(()=>client.snapshot?.agent.memoryOrganization);
+const manualRunId=ref('');
+const organizing=computed(()=>client.isPending('memory.organize')||!!run.value?.running);
+const organizationBlock=computed(()=>memoryOrganizationBlock(client.snapshot));
+const canOrganize=computed(()=>!client.busy&&!organizing.value&&!organizationBlock.value);
+const weeklyError=computed(()=>run.value&&!run.value.manual&&!run.value.running?run.value.error:undefined);
 const organization=ref<{message:string;failed:boolean;groups?:number}>();
 const viewing=ref(false);
 const configButton=ref<HTMLButtonElement>(),suggestionsButton=ref<HTMLButtonElement>();
@@ -57,8 +62,26 @@ let formVersion=0,dialogSession=0;
 let feedbackTimer:ReturnType<typeof setTimeout>|undefined;
 function clearOrganization(){
  clearTimeout(feedbackTimer);
+ manualRunId.value='';
  organization.value=undefined;
 }
+function showResult(receipt:MemoryOrganizationRun){
+ if(receipt.running)return;
+ const {groups,error}=receipt;
+ if(error||!Number.isInteger(groups)||groups==null||groups<0){
+  organization.value={failed:true,message:error||'未能核对整理结果，请刷新后查看。'};
+  return;
+ }
+ organization.value={message:groups?'发现 '+groups+' 组整理建议。':'已确认记忆暂无新的整理建议。',failed:false,groups};
+ if(!groups)feedbackTimer=setTimeout(clearOrganization,4000);
+}
+// The worker completes asynchronously. Only the run started in this exact
+// dialog may display a manual receipt, including when snapshots race the IPC.
+watch(run,latest=>{
+ if(!manualRunId.value)return;
+ if(!latest?.manual||latest.runId!==manualRunId.value)clearOrganization();
+ else if(!organization.value)showResult(latest);
+},{flush:'sync'});
 function endSession(){
  dialogSession++;
  clearOrganization();
@@ -76,7 +99,7 @@ const scheduleLabel=computed(()=>{
  if(c.scheduled!==false)times.push('每天 '+timeLabel(c.hour)+' 总结');
  if(c.weekly??(c.scheduled!==false)){
   const day=weekdays.find(w=>w.value===c.weekDay)?.label;
-  times.push('每'+day+' '+timeLabel(c.weeklyHour??c.hour)+' 整理');
+  times.push(c.weeklyNeedsConfirmation?'每周整理待确认':'每'+day+' '+timeLabel(c.weeklyHour??c.hour)+' 整理');
  }
  return times.join(' · ')||'仅手动学习';
 });
@@ -96,6 +119,7 @@ const unavailable=computed(()=>{
  if(mismatch.value||!client.canRunAgent)return '请核对账号和学习模型';
  if(client.snapshot?.runtime.paused||client.snapshot?.runtime.sleeping)return '全部活动已暂停';
  if(c.running)return '学习中…';
+ if(organizing.value)return '正在整理记忆';
  if(!c.ready)return '暂无待总结内容';
  if(c.manualCount===0)return '暂无可学习的记录';
  return '';
@@ -107,24 +131,24 @@ async function learnNow(confirmation?:string){
  await client.call('agent.learnNow',{modelFingerprint:fingerprint,...(confirmation?{confirmation}:{})});
 }
 async function organize(){
- if(!open.value||viewing.value||!canOrganize.value)return;
+ const modelFingerprint=model.value?.fingerprint,memoryVersion=client.snapshot?.data.memoryVersion;
+ if(!open.value||viewing.value||!canOrganize.value||!modelFingerprint||!memoryVersion)return;
  clearOrganization();
  const session=dialogSession;
  let error='';
- // Let the store apply the new suggestion list even if this dialog closes.
- // Only the result line belongs to the dialog that started the action.
- const result=await client.call('memory.organize',{},{
+ const result=await client.call('memory.organize',{modelFingerprint,memoryVersion},{
   onMemoryError:message=>{error=message;},
- }) as {memoryOrganization?:{groups:number}}|undefined;
+ }) as {memoryOrganization?:MemoryOrganizationRun}|undefined;
  if(session!==dialogSession)return;
- const groups=result?.memoryOrganization?.groups;
- if(typeof groups!=='number'){
+ const receipt=result?.memoryOrganization;
+ if(!receipt?.manual||!receipt.runId){
   organization.value={message:error||'未能核对整理结果，请刷新后查看。',failed:true};
- }else{
-  organization.value={message:groups?'发现 '+groups+' 组整理建议。':'已确认记忆暂无新的整理建议。',failed:false,groups};
-  if(groups)return; // Do not time out the link while the user is reading.
+  return;
  }
- feedbackTimer=setTimeout(clearOrganization,4000);
+ const latest=run.value;
+ if(latest&&(!latest.manual||latest.runId!==receipt.runId))return;
+ manualRunId.value=receipt.runId;
+ showResult(latest??receipt);
 }
 function edit(){
  const cfg=current.value;if(!cfg)return;
@@ -177,6 +201,9 @@ async function save(){
     <div v-if="current.error&&!current.running&&current.enabled" class="study-error" role="alert">
       <Icon name="info"/><strong>学习未完成</strong><span>{{current.error}}</span>
     </div>
+    <div v-if="weeklyError" class="study-error" role="alert">
+      <Icon name="info"/><strong>每周整理未完成</strong><span>{{weeklyError}}</span>
+    </div>
   </template>
   <MemoryOrganization v-if="viewing" :pairs="pairs" :ready="ready" @close="closeSuggestions"/>
   <Modal :open="open&&!viewing" surface title="学习配置" @update:open="open=$event">
@@ -205,13 +232,16 @@ async function save(){
             <p class="organize-note" :class="{done:organization&&!organization.failed,failed:organization?.failed}"
               :role="organization?.failed?'alert':'status'">
               <Icon v-if="organization&&!organization.failed" name="check"/>
-              {{organization?.message||'只整理已确认的记忆，逐组确认后生效。'}}
+              <template v-if="organization">{{organization.message}}</template>
+              <template v-else-if="run?.running&&run.currentBatch&&(run.batchCount??0)>1">正在用 {{modelName}} 整理第 {{run.currentBatch}} / {{run.batchCount}} 批已确认的记忆，逐组确认后生效。</template>
+              <template v-else-if="modelName">使用 {{modelName}}（定期学习模型）整理已确认的记忆，不发送原始对话。逐组确认后生效。</template>
+              <template v-else>请先配置定期学习模型。只整理已确认的记忆，不发送原始对话，逐组确认后生效。</template>
               <button v-if="organization?.groups" class="text" aria-haspopup="dialog"
                 :disabled="!ready||client.busy||!pairs.length" @click="viewSuggestions">查看建议</button>
             </p>
           </div>
           <button type="button" class="btn organize-once" :disabled="!canOrganize" :aria-busy="organizing"
-            :title="!client.snapshot?.connection.accountAlias?'请先连接本人账号':undefined" @click="organize">
+            :title="organizationBlock??undefined" @click="organize">
             <Icon name="stack"/>{{organizing?'整理中…':'整理一次'}}
           </button>
         </div>
@@ -224,6 +254,7 @@ async function save(){
             <ChoiceMenu id="weekly-hour" v-model="weeklyHour" label="整理时间" :options="hours"/>
           </template>
         </div>
+        <p v-if="enabled&&weekly&&current?.weeklyNeedsConfirmation" class="vs-inline-notice">每周自动整理改用定期学习模型。保存配置即同意使用该模型，保存前不会自动整理。</p>
         <p v-if="enabled&&mismatch" class="vs-inline-notice">学习模型已变更，仅总结确认后的新样本。</p>
         <p v-if="!enabled&&current?.enabled" class="vs-inline-notice">关闭后停止积累，清除待总结样本，保留已有记忆。</p>
         <p v-if="client.error" role="alert" class="vs-inline-notice">{{client.error}}</p>

@@ -32,6 +32,7 @@ use {std::fs::File as ChildStdin, vesivo_core::windows_job::JobChild as Child};
 
 #[cfg(test)]
 mod model_tests;
+mod organization;
 #[cfg_attr(windows, path = "worker/resources_windows.rs")]
 pub(crate) mod transition;
 const MAX_LINE: usize = vesivo_core::vision::FRAME_BYTES;
@@ -1011,6 +1012,7 @@ pub struct Worker {
     auth_navigation: crate::auth_navigation::AuthNavigation,
     model_context: Mutex<Value>,
     manual_summary: Arc<Mutex<Option<ManualSummary>>>,
+    organization: Mutex<organization::Gate>,
     model_metadata: Mutex<Value>,
     model_jobs: AtomicUsize,
     model: Arc<ModelStore>,
@@ -1096,6 +1098,7 @@ impl Worker {
             auth_navigation: Default::default(),
             model_context: Mutex::new(Value::Null),
             manual_summary: Default::default(),
+            organization: Default::default(),
             model_metadata: Mutex::new(Value::Null),
             model_jobs: AtomicUsize::new(0),
             model: credential_store.clone(),
@@ -1180,6 +1183,7 @@ impl Worker {
                 } else if value.get("event").and_then(Value::as_str) == Some("model_cancel") {
                     if let Some(id) = value["callId"].as_str() {
                         worker.end_manual_summary(Some(id));
+                        worker.organization().finish(id, false);
                         worker.model.cancel_call(id);
                         if let Some(diagnostic) = worker.model.api_local_diagnostic(id) {
                             worker.model_diagnostic_reply(id, diagnostic);
@@ -1204,6 +1208,9 @@ impl Worker {
     fn accept_snapshot_or_reply(&self, mut value: Value, on_snapshot: &dyn Fn(Value)) {
         // Keep the preview revision and one-use receipt private to the supervisor.
         fn public_snapshot(snapshot: &mut Value) {
+            if let Some(agent) = snapshot.get_mut("agent").and_then(Value::as_object_mut) {
+                agent.remove("organizationRequest");
+            }
             if let Some(tasks) = snapshot
                 .pointer_mut("/agent/tasks")
                 .and_then(Value::as_array_mut)
@@ -1222,6 +1229,7 @@ impl Worker {
                 fields.remove("manualRequest");
                 fields.remove("manualPlan");
                 fields.remove("manualSinceRevision");
+                fields.remove("organizationModel");
             }
         }
         if value.get("event").and_then(Value::as_str) == Some("state") {
@@ -1245,6 +1253,7 @@ impl Worker {
                 self.revision.fetch_max(revision, Ordering::SeqCst);
             }
             self.acknowledge_summary(id, &value);
+            self.organization().acknowledge(id, &value);
             if let Some(tx) = self
                 .pending
                 .lock()
@@ -1263,6 +1272,7 @@ impl Worker {
     }
     fn reader_closed(&self) {
         self.end_manual_summary(None);
+        *self.organization() = organization::Gate::default();
         self.stopped.store(true, Ordering::SeqCst);
         self.model.cancel_all();
         self.pending
@@ -1400,6 +1410,25 @@ impl Worker {
                     .is_some_and(|ticket| ticket.claim(&snapshot, r))
     }
 
+    fn organization(&self) -> std::sync::MutexGuard<'_, organization::Gate> {
+        self.organization.lock().unwrap_or_else(|e| e.into_inner())
+    }
+    fn request_model_job(&self, request: &ProductRequest) -> NativeResult<()> {
+        if request.method == "memory.organize" {
+            let context = self.model_context.lock().unwrap_or_else(|e| e.into_inner());
+            self.organization().request(request, &context)
+        } else {
+            self.request_manual_summary(request)
+        }
+    }
+    fn claim_model_request(&self, r: &ModelRequest) -> bool {
+        if r.is_organization_route() {
+            let context = self.model_context.lock().unwrap_or_else(|e| e.into_inner());
+            self.organization().claim(&context, r)
+        } else {
+            self.claim_summary_if_manual(r)
+        }
+    }
     fn update_credential_context(&self, snapshot: &Value) {
         if snapshot["schemaVersion"] == 1 && snapshot["phase"] == 2
             || snapshot["schemaVersion"] == 2 && snapshot["phase"] == 3
@@ -1426,9 +1455,10 @@ impl Worker {
             {
                 *context = snapshot.clone();
                 let manual = self.maintain_summary(snapshot);
+                let organizing = self.organization().maintain(snapshot, &self.model);
                 if snapshot["runtime"]["paused"] != false
                     || snapshot["runtime"]["sleeping"] != false
-                    || snapshot["agent"]["enabled"] != true && !manual
+                    || snapshot["agent"]["enabled"] != true && !manual && !organizing
                     || snapshot["connection"]["identityState"] != "verified"
                     || !independent_profile(snapshot)
                     || !verified_protection(snapshot)
@@ -1492,6 +1522,12 @@ impl Worker {
     // Model requests and tool arguments cannot supply a model or a provider.
     fn model_purpose(&self, r: &ModelRequest) -> Option<crate::protocol::ModelPurpose> {
         let snapshot = self.model_context.lock().unwrap_or_else(|e| e.into_inner());
+        if r.is_organization_route() {
+            return self
+                .organization()
+                .allowed(&snapshot, r)
+                .then_some(crate::protocol::ModelPurpose::Learning);
+        }
         snapshot["agent"]["tasks"]
             .as_array()?
             .iter()
@@ -1508,6 +1544,9 @@ impl Worker {
             return false;
         }
         let s = self.model_context.lock().unwrap_or_else(|e| e.into_inner());
+        if r.is_organization_route() {
+            return self.organization().allowed(&s, r);
+        }
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap_or_default()
@@ -1689,7 +1728,7 @@ impl Worker {
             );
             return;
         }
-        if !self.claim_summary_if_manual(&request) {
+        if !self.claim_model_request(&request) {
             self.model_jobs.fetch_sub(1, Ordering::SeqCst);
             self.model_reply(
                 &id,
@@ -1728,7 +1767,11 @@ impl Worker {
                     result.as_ref().err().and_then(|e| e.api_local_diagnostic);
                 result = Err(error);
             }
-            worker.finish_manual_call(&id, result.is_ok());
+            if request.is_organization_route() {
+                worker.organization().finish(&id, result.is_ok());
+            } else {
+                worker.finish_manual_call(&id, result.is_ok());
+            }
             worker.model_jobs.fetch_sub(1, Ordering::SeqCst);
             worker.model_reply(&id, result);
         });
@@ -1754,7 +1797,7 @@ impl Worker {
         }
         let mut bytes = serde_json::to_vec(&request)
             .map_err(|_| NativeError::new("validation", "无法编码请求。"))?;
-        if let Err(e) = self.request_manual_summary(&request) {
+        if let Err(e) = self.request_model_job(&request) {
             self.pending
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
@@ -1780,6 +1823,9 @@ impl Worker {
             if request.method == "agent.learnNow" {
                 self.end_manual_summary(Some(&id));
             }
+            if request.method == "memory.organize" {
+                self.organization().abandon(&id);
+            }
             self.pending
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
@@ -1804,6 +1850,9 @@ impl Worker {
         if result.is_err() {
             if request.method == "agent.learnNow" {
                 self.end_manual_summary(Some(&id));
+            }
+            if request.method == "memory.organize" {
+                self.organization().abandon(&id);
             }
             self.pending
                 .lock()
@@ -1834,6 +1883,7 @@ impl Worker {
     }
     pub fn stop(&self) -> NativeResult<()> {
         self.end_manual_summary(None);
+        *self.organization() = organization::Gate::default();
         self.stopped.store(true, Ordering::SeqCst);
         self.model.cancel_all();
         let codex_stopped = self.model.clear_contexts();
@@ -2512,6 +2562,7 @@ mod tests {
             auth_navigation: Default::default(),
             model_context: Mutex::new(Value::Null),
             manual_summary: Default::default(),
+            organization: Default::default(),
             model_metadata: Mutex::new(Value::Null),
             model_jobs: AtomicUsize::new(0),
             model,
@@ -2847,6 +2898,7 @@ mod tests {
             auth_navigation: Default::default(),
             model_context: Mutex::new(Value::Null),
             manual_summary: Default::default(),
+            organization: Default::default(),
             model_metadata: Mutex::new(Value::Null),
             model_jobs: AtomicUsize::new(0),
             model,
@@ -2934,6 +2986,7 @@ mod tests {
             auth_navigation: Default::default(),
             model_context: Mutex::new(Value::Null),
             manual_summary: Default::default(),
+            organization: Default::default(),
             model_metadata: Mutex::new(Value::Null),
             model_jobs: AtomicUsize::new(0),
             model,

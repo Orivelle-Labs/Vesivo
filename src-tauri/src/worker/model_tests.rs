@@ -60,6 +60,12 @@ impl Host for Mock {
                             .is_some_and(|key| key.starts_with("extract:")))
             );
             assert!(outward.pointer("/agent/learning/manualRequest").is_none());
+            assert!(outward.pointer("/agent/organizationRequest").is_none());
+            assert!(
+                outward
+                    .pointer("/agent/learning/organizationModel")
+                    .is_none()
+            );
             assert!(outward.pointer("/agent/learning/manualPlan").is_none());
             assert!(
                 outward
@@ -81,6 +87,9 @@ impl Host for Mock {
             let request: ModelRequest = serde_json::from_value(decoded["request"].clone()).unwrap();
             request.validate().unwrap();
             let context = self.worker.model_context.lock().unwrap().clone();
+            if request.is_organization_route() {
+                return Ok(self.review_memories(context, request));
+            }
             let task = &context["agent"]["tasks"][0];
             if task["focusAnalysis"].is_string() || task["focusDraft"].is_object() {
                 use crate::protocol::ModelPurpose;
@@ -374,6 +383,41 @@ impl Host for Mock {
     }
 }
 
+impl Mock {
+    fn review_memories(&self, state: Value, request: ModelRequest) -> Value {
+        let worker = &self.worker;
+        assert!(request.is_memory_organization());
+        assert!(request.tools.is_empty() && request.images.is_empty());
+        assert!(state["agent"]["organizationRequest"]["callId"] == request.call_id);
+        assert_eq!(worker.model_purpose(&request), None);
+        let mut altered = request.clone();
+        altered.messages[1].content = Some("另一批正文".to_string());
+        assert!(!worker.claim_model_request(&altered));
+        assert!(worker.claim_model_request(&request));
+        assert!(!worker.claim_model_request(&request));
+        assert!(!worker.model_allowed(&altered));
+        assert!(worker.model_allowed(&request));
+        assert_eq!(
+            worker.model_purpose(&request),
+            Some(crate::protocol::ModelPurpose::Learning)
+        );
+        let generation = worker.model.inference_generation();
+        worker.update_credential_context(&state);
+        assert_eq!(worker.model.inference_generation(), generation);
+        assert!(worker.model_allowed(&request));
+        worker.organization().finish(&request.call_id, true);
+        assert!(!worker.model_allowed(&request));
+        assert!(!worker.claim_model_request(&request));
+        let result = json!({"groups":[{"indices":[0,1],"kind":"duplicate","title":"回复顺序",
+            "suggestedText":"先给出结论，再解释原因。"}]});
+        let response = json!({"callId":request.call_id,"modelFingerprint":request.model_fingerprint,"ok":true,
+            "message":{"role":"assistant","content":result.to_string()},
+            "usage":{"promptTokens":35,"completionTokens":12,"totalTokens":47}});
+        *self.observed.lock().unwrap() = Some((state, request));
+        response
+    }
+}
+
 struct Harness {
     core: Service,
     host: Arc<Mock>,
@@ -434,6 +478,7 @@ impl Harness {
             auth_navigation: Default::default(),
             model_context: Default::default(),
             manual_summary: Default::default(),
+            organization: Default::default(),
             model_metadata: Default::default(),
             model_jobs: 0.into(),
             model,
@@ -484,6 +529,12 @@ impl Harness {
         self.host.worker.accept_snapshot_or_reply(reply, &|_| {});
         let reply = joining.join().unwrap().unwrap();
         assert_eq!(reply["ok"], true, "{m}: {}", reply["error"]);
+        assert!(reply.pointer("/data/agent/organizationRequest").is_none());
+        assert!(
+            reply
+                .pointer("/data/agent/learning/organizationModel")
+                .is_none()
+        );
         assert!(
             reply
                 .pointer("/data/agent/learning/manualSinceRevision")
@@ -560,6 +611,128 @@ impl Harness {
         params
     }
 }
+#[tokio::test]
+async fn memory_organization_uses_the_learning_route_with_no_agent_or_daily_summary_prerequisite() {
+    use crate::protocol::ModelPurpose;
+
+    for weekly in [false, true] {
+        let mut h = Harness::new();
+        let now = h.host.now.load(Ordering::SeqCst);
+        if weekly {
+            h.host.now.store(now - 8 * 86400000, Ordering::SeqCst);
+        }
+        h.prepare_inbox(weekly);
+        h.send("agent.configure", json!({"enabled":weekly}));
+        let fp = "f".repeat(64);
+        if weekly {
+            h.send(
+                "agent.learning",
+                json!({"enabled":true,"scheduled":false,"weekly":true,
+                "weekDay":0,"hour":22,"weeklyHour":5,"modelFingerprint":fp}),
+            );
+            h.host.now.store(now, Ordering::SeqCst);
+        }
+        for text in ["先说结论。", "把判断放在回复开头。"] {
+            h.send(
+                "memory.save",
+                json!({"chatId":CHAT,"category":"style","text":text,
+                "expiresAtMs":null,"allowedChatIds":[CHAT]}),
+            );
+        }
+        let before = h.core.snapshot().unwrap();
+        assert_eq!(before["agent"]["enabled"], weekly);
+        assert_eq!(before["agent"]["learning"]["enabled"], weekly);
+        if !weekly {
+            let started = h.send(
+                "memory.organize",
+                json!({"modelFingerprint":fp,
+                "memoryVersion":before["data"]["memoryVersion"]}),
+            );
+            assert_eq!(started["memoryOrganization"]["running"], true);
+            assert_eq!(
+                started["agent"]["memoryOrganization"],
+                started["memoryOrganization"]
+            );
+        }
+        for _ in 0..4 {
+            h.core.tick().unwrap();
+            if h.host.calls.load(Ordering::SeqCst) > 0 {
+                break;
+            }
+        }
+        let after = h.core.snapshot().unwrap();
+        assert_eq!(h.host.calls.load(Ordering::SeqCst), 1, "weekly={weekly}");
+        assert_eq!(
+            before["data"]["memoryVersion"],
+            after["data"]["memoryVersion"]
+        );
+        assert_eq!(before["agent"]["memories"], after["agent"]["memories"]);
+        assert_eq!(
+            after["agent"]["memorySuggestions"][0]["suggestedText"],
+            "先给出结论，再解释原因。"
+        );
+        let (state, request) = h.host.observed.lock().unwrap().take().unwrap();
+        assert_eq!(state["agent"]["organizationRequest"]["manual"], !weekly);
+        let user: Value =
+            serde_json::from_str(request.messages[1].content.as_deref().unwrap()).unwrap();
+        assert_eq!(
+            user,
+            json!({"memories":[{"index":0,"text":"把判断放在回复开头。"},
+            {"index":1,"text":"先说结论。"}]})
+        );
+        // The saved-model boundary rejects any other purpose even before
+        // checking the (intentionally closed) live authorization callback.
+        for purpose in [
+            ModelPurpose::Default,
+            ModelPurpose::Reply,
+            ModelPurpose::Task,
+            ModelPurpose::Review,
+        ] {
+            let result = h
+                .host
+                .worker
+                .model
+                .infer_for(request.clone(), purpose, || false)
+                .await;
+            assert_eq!(result.unwrap_err().kind, "protocol");
+        }
+    }
+}
+
+#[test]
+fn manual_memory_organization_keeps_one_receipt_across_all_batches() {
+    let mut h = Harness::new();
+    h.prepare_inbox(false);
+    h.send("agent.configure", json!({"enabled":false}));
+    for i in 0..25 {
+        h.send(
+            "memory.save",
+            json!({"chatId":CHAT,"category":"style","text":format!("先说结论 {i}。{}", "具体说明。".repeat(60)),
+            "expiresAtMs":null,"allowedChatIds":[CHAT]}),
+        );
+    }
+    let before = h.core.snapshot().unwrap();
+    let started = h.send(
+        "memory.organize",
+        json!({"modelFingerprint":"f".repeat(64),"memoryVersion":before["data"]["memoryVersion"]}),
+    );
+    let batches = started["memoryOrganization"]["batchCount"]
+        .as_u64()
+        .unwrap();
+    assert!(batches > 1);
+    for i in 0..batches {
+        h.core.tick().unwrap();
+        let (snapshot, request) = h.host.observed.lock().unwrap().take().unwrap();
+        assert_eq!(snapshot["agent"]["organizationRequest"]["batchIndex"], i);
+        assert_eq!(started["memoryOrganization"]["runId"], request.task_id);
+    }
+    let after = h.core.snapshot().unwrap();
+    assert_eq!(after["agent"]["memoryOrganization"]["running"], false);
+    assert!(after["agent"]["memoryOrganization"]["error"].is_null());
+    assert_eq!(before["agent"]["memories"], after["agent"]["memories"]);
+    assert_eq!(h.host.calls.load(Ordering::SeqCst) as u64, batches);
+}
+
 #[test]
 fn real_core_focus_analysis_retries_and_draft_require_current_authority() {
     let mut h = Harness::with_chat(

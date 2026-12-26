@@ -493,6 +493,7 @@ impl Service {
             "仅可写入本人确认的记忆。",
         )?;
         self.db.execute("INSERT INTO agent_memories VALUES (?,?,?,?,0) ON CONFLICT(memory_id) DO UPDATE SET memory_json=excluded.memory_json,deleted=0",params![s(&m["memoryId"]),s(&m["accountKey"]),s(&m["chatId"]),m.to_string()])?;
+        self.forget_organization_note(s(&m["accountKey"]), s(&m["memoryId"]))?;
         self.agent.memory_change.take();
         self.memory_version.replace(self.id());
         Ok(())
