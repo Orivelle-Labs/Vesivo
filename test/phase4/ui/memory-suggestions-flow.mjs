@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { join } from 'node:path';
 
 // The archived service has no confirmed-memory organizer. Use fixed native
-// receipts here. Rust covers matching, storage, revalidation and undo.
+// receipts here. Rust covers the model request, storage, revalidation and undo.
 export function memorySuggestionsFixture(page,work,accountKey,now) {
   const original=[
     ['style','回复先给结论，再用一两句话说明原因。'],
@@ -18,8 +18,10 @@ export function memorySuggestionsFixture(page,work,accountKey,now) {
   }));
   const pending=[{...original[0],pending:true,memoryId:'pending-only',text:'这条仍然需要本人确认。'}];
   const suggestions=[
-    {groupId:'a'.repeat(64),kind:'duplicate',title:'回复先给结论',memoryIds:['confirmed-0','confirmed-1']},
-    {groupId:'b'.repeat(64),kind:'complement',title:'开会前一天',memoryIds:['confirmed-2','confirmed-3']},
+    {groupId:'a'.repeat(64),kind:'duplicate',title:'回复先给结论',memoryIds:['confirmed-0','confirmed-1'],
+      suggestedText:'开头直接给出结论，接着用一两句话说明理由。'},
+    {groupId:'b'.repeat(64),kind:'complement',title:'开会前一天',memoryIds:['confirmed-2','confirmed-3'],
+      suggestedText:'开会前一天把议题发到群里，并标明需要大家共同决定的事项。'},
     {groupId:'c'.repeat(64),kind:'conflict',title:'设计评审时间',memoryIds:['confirmed-4','confirmed-5']},
   ];
   const text='先给出明确结论，再用一两句话解释原因。';
@@ -68,9 +70,12 @@ export function memorySuggestionsFixture(page,work,accountKey,now) {
   async function fromConfig(config) {
     await config.getByRole('button',{name:'查看建议'}).click();
     await originals.getByText(original[1].text,{exact:true}).waitFor();
+    await panel.locator(':focus').waitFor();
+    await panel.getByText(suggestions[0].suggestedText,{exact:true}).waitFor();
     assert.equal(await item(0).getAttribute('aria-current'),'true');
     await button('暂时跳过本组').click();
     await originals.getByText(original[3].text,{exact:true}).waitFor();
+    await panel.getByText(suggestions[1].suggestedText,{exact:true}).waitFor();
     assert.equal(await item(1).getAttribute('aria-current'),'true');
     assert.equal(await queue.getByRole('button').count(),3);
     await button('关闭整理建议').click();
@@ -95,11 +100,12 @@ export function memorySuggestionsFixture(page,work,accountKey,now) {
     await shot('duplicate');
     await button('编辑合并后的内容').click();
     const editor=panel.getByRole('textbox',{name:'合并后的内容'});
+    assert.equal(await editor.inputValue(),suggestions[0].suggestedText);
     await editor.fill('  ');
     assert.ok(await button('确认合并').isDisabled());
     await button('还原建议').click();
     await button('编辑合并后的内容').click();
-    assert.ok((await editor.inputValue()).trim());
+    assert.equal(await editor.inputValue(),suggestions[0].suggestedText);
     await editor.fill(text);
     await button('确认合并').click();
     await item(0).waitFor({state:'hidden'});
@@ -139,6 +145,7 @@ export function memorySuggestionsFixture(page,work,accountKey,now) {
     assert.equal(await saved.count(),5);
     await saved.getByText(text,{exact:true}).click();
     const detail=page.getByRole('dialog',{name:'记忆详情',exact:true});
+    await detail.locator(':focus').waitFor();
     await detail.getByRole('button',{name:'查看合并来源'}).click();
     await detail.getByText(/^2\. .* · 回复学习$/).waitFor();
     await detail.getByRole('button',{name:'关闭',exact:true}).click();

@@ -1,11 +1,27 @@
-//! Manual and scheduled scans publish references to confirmed memories only.
+//! Model drafts stay separate from the confirmed records they reference.
 //! A decision binds two complete, current rows. A list position or a memory ID
 //! alone is never sufficient authorization to merge, disable or restore a row.
 use super::*;
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 
-mod matching;
+mod jobs;
+mod model;
+pub use model::{
+    MEMORY_ORGANIZATION_PROMPT, memory_organization_input, memory_organization_weekly_slot,
+};
+
+#[derive(Default)]
+pub(super) struct State {
+    pub(super) status: V,
+    pub(super) request: V,
+    run: Option<jobs::Run>,
+}
+impl State {
+    pub(super) fn running(&self) -> bool {
+        self.run.is_some()
+    }
+}
 
 const STALE: &str = "这组记忆已变化，请重新核对。";
 const EXPIRED: &str = "记忆已变化，无法撤销。";
@@ -42,6 +58,11 @@ struct Group {
     group_id: String,
     kind: Kind,
     memory_ids: [String; 2],
+    // Empty for legacy local results and "keep both" receipts.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    title: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    suggested_text: Option<String>,
 }
 
 type Index<'a> = HashMap<&'a str, &'a V>;
@@ -54,7 +75,7 @@ fn eligible(m: &V, account: &str, now: i64) -> bool {
         && stable_id(&m["memoryId"])
         && chat_id(&m["chatId"])
         && matches!(s(&m["kind"]), "fact" | "relationship" | "owner_preference")
-        && crate::learning::valid_category(matching::category(m))
+        && crate::learning::valid_category(model::category(m))
         && text(&m["text"], 2000)
         && (m.get("expiresAtMs") == Some(&V::Null) || n(&m["expiresAtMs"]) > now)
         && m.get("scope")
@@ -70,23 +91,49 @@ fn index<'a>(rows: &'a [V], account: &str, now: i64) -> Index<'a> {
 }
 
 impl Group {
-    fn new(kind: Kind, [first, second]: [&V; 2]) -> Self {
+    fn proposed(
+        kind: Kind,
+        [first, second]: [&V; 2],
+        title: String,
+        suggested_text: Option<String>,
+    ) -> Self {
+        let group_id = if title.is_empty() {
+            digest(&json!([kind, first, second]))
+        } else {
+            // A refreshed draft for the same pair invalidates a stale click.
+            digest(&json!([kind, first, second, title, suggested_text]))
+        };
         Self {
-            group_id: digest(&json!([kind, first, second])),
+            group_id,
             kind,
+            title,
+            suggested_text,
             memory_ids: [first, second].map(|row| s(&row["memoryId"]).to_owned()),
         }
+    }
+
+    fn includes(&self, a: &V, b: &V) -> bool {
+        self.memory_ids.iter().any(|id| a["memoryId"] == *id)
+            && self.memory_ids.iter().any(|id| b["memoryId"] == *id)
     }
 
     fn current<'a>(&self, rows: &Index<'a>) -> Option<[&'a V; 2]> {
         let [a, b] = &self.memory_ids;
         let pair = [*rows.get(a.as_str())?, *rows.get(b.as_str())?];
-        (a != b && *self == Self::new(self.kind, pair)).then_some(pair)
+        (a != b
+            && *self
+                == Self::proposed(
+                    self.kind,
+                    pair,
+                    self.title.clone(),
+                    self.suggested_text.clone(),
+                ))
+        .then_some(pair)
     }
 }
 
-// No copy of a memory body, title or source is kept in the suggestion queue.
-// Remember "keep both" only for the versions the owner actually reviewed.
+// The queue stores the model's proposed wording, never a separate copy of
+// its inputs. "Keep both" retains a binding only, without a draft or title.
 #[derive(Default, Serialize, Deserialize, PartialEq)]
 struct Queue {
     groups: Vec<Group>,
@@ -144,7 +191,7 @@ fn combined([a, b]: [&V; 2], body: &str, now: i64) -> V {
         .collect();
     let mut note = a.clone();
     // Some older notes infer their category from the original source type.
-    note["category"] = json!(matching::category(a));
+    note["category"] = json!(model::category(a));
     note["source"] = json!({"type":"merged","messageIds":ids,"origins":all});
     note["text"] = json!(body);
     note["updatedAtMs"] = json!(now);
@@ -197,47 +244,28 @@ impl Service {
             .groups
             .iter()
             .filter_map(|g| {
-                let [a, b] = g.current(&rows)?;
+                g.current(&rows)?;
                 let mut view = json!(g);
-                view["title"] = json!(matching::title(s(&a["text"]), s(&b["text"]), g.kind));
+                if g.title.is_empty() {
+                    view["title"] = json!("旧版整理建议");
+                }
                 Some(view)
             })
             .collect())
     }
 
-    pub(crate) fn organize_memories(
-        &self,
-        account: &str,
-        weekly_slot: Option<i64>,
-    ) -> Result<usize> {
-        let memories = self.memories(account)?;
-        let now = self.now();
-        let rows = index(&memories, account, now);
-        let old = Queue::load(self, account)?;
-        let kept: Vec<_> = old
-            .kept
-            .iter()
-            .filter(|g| g.current(&rows).is_some())
-            .cloned()
-            .collect();
-        let groups = matching::suggestions(&memories, &rows, &kept);
-        let new = Queue { groups, kept };
-        let changed = new != old;
-        // A manual pass never consumes the weekly slot. A failed scheduled
-        // pass must not mark the slot complete without publishing its groups.
-        self.atomic(|| {
-            if changed {
-                new.save(self, account)?;
-            }
-            if let Some(week) = weekly_slot {
-                self.aset(&format!("maintenance:{account}"), &json!({"weekly":week}))?;
-            }
-            Ok(())
-        })?;
-        if changed {
-            self.changed()?;
+    // Remove derived drafts with their source rows, even when an edit or a
+    // deletion happens outside the review dialog.
+    pub(super) fn forget_organization_note(&self, account: &str, id: &str) -> Result<()> {
+        let mut queue = Queue::load(self, account)?;
+        let before = queue.groups.len() + queue.kept.len();
+        for entries in [&mut queue.groups, &mut queue.kept] {
+            entries.retain(|g| !g.memory_ids.iter().any(|m| m == id));
         }
-        Ok(new.groups.len())
+        if before != queue.groups.len() + queue.kept.len() {
+            queue.save(self, account)?;
+        }
+        Ok(())
     }
 
     // Bind undo to the actual post-decision records, including the blank
@@ -275,8 +303,10 @@ impl Service {
         let id = self.id();
         let after = self.agent_tx(|| {
             match s(&p["action"]) {
-                "keep" => queue.kept.push(group.clone()),
-                "merge" if group.kind != Kind::Conflict => {
+                "keep" => queue
+                    .kept
+                    .push(Group::proposed(group.kind, pair, String::new(), None)),
+                "merge" if group.kind != Kind::Conflict && group.suggested_text.is_some() => {
                     let merged = combined(pair, s(&p["text"]).trim(), now);
                     self.save_memory(&merged)?;
                     let changed = self.db.execute(
@@ -345,7 +375,9 @@ impl Service {
             let memories = self.memories(account)?;
             let rows = index(&memories, account, self.now());
             check(change.group.current(&rows).is_some(), "conflict", EXPIRED)?;
-            queue.kept.retain(|g| g != &change.group);
+            queue
+                .kept
+                .retain(|g| g.memory_ids != change.group.memory_ids);
         }
         queue.groups.insert(change.position, change.group);
         self.agent_tx(|| {

@@ -1,0 +1,231 @@
+//! The same encoder is used in the coordinator and the credential-owning
+//! native process. Only temporary indices and confirmed text cross the wire.
+use super::*;
+use std::collections::{BTreeMap, VecDeque};
+
+pub const MEMORY_ORGANIZATION_PROMPT: &str = include_str!("prompt.txt");
+// Two blocks must fit in a single learning call, including the JSON envelope.
+const HALF_ROWS: usize = crate::LEARNING_BATCH_LIMIT / 2;
+const HALF_BYTES: usize = (MODEL_BYTES - MEMORY_ORGANIZATION_PROMPT.len() - 32) / 2;
+
+pub fn memory_organization_weekly_slot(now: i64, hour: u32, weekday: u32) -> Option<i64> {
+    crate::learning::slots(now, hour, weekday)
+        .ok()
+        .map(|(_, slot)| slot)
+}
+
+pub(super) fn category(m: &V) -> &str {
+    if let Some(category) = m["category"].as_str() {
+        category
+    } else if m["kind"] != "owner_preference" {
+        "knowledge"
+    } else if m["source"]["type"] == "reply_review" {
+        "experience"
+    } else {
+        "habit"
+    }
+}
+
+// Application ranges are sets. A common source chat or one overlapping chat
+// must never turn two different authorizations into a single broader one.
+fn partition(m: &V) -> String {
+    let global = m["scope"] == "global";
+    let mut chats = if global {
+        vec![]
+    } else {
+        items(&m["allowedChatIds"])
+            .iter()
+            .map(s)
+            .collect::<Vec<_>>()
+    };
+    chats.sort_unstable();
+    json!([category(m), m["kind"], global, chats, m["expiresAtMs"]]).to_string()
+}
+
+pub fn memory_organization_input(
+    account: &str,
+    memories: &[V],
+    ids: &[V],
+    now: i64,
+) -> Option<String> {
+    if account.is_empty() || !(2..=HALF_ROWS * 2).contains(&ids.len()) {
+        return None;
+    }
+    let mut bucket = None;
+    let mut inputs = Vec::with_capacity(ids.len());
+    for (i, id) in ids.iter().enumerate() {
+        if !stable_id(id) || ids[..i].contains(id) {
+            return None;
+        }
+        let mut matching = memories.iter().filter(|m| m["memoryId"] == *id);
+        let note = matching.next()?;
+        if matching.next().is_some() || !eligible(note, account, now) {
+            return None;
+        }
+        let scope = partition(note);
+        if bucket.as_ref().is_some_and(|k| k != &scope) {
+            return None;
+        }
+        bucket = Some(scope);
+        inputs.push(json!({"index":i,"text":note["text"]}));
+    }
+    let content = json!({"memories": inputs}).to_string();
+    (content.len() + MEMORY_ORGANIZATION_PROMPT.len() <= MODEL_BYTES).then_some(content)
+}
+
+// Split by effective permissions only. Compare each pair of blocks once so
+// that a paraphrase on the last page can match the first page. Store blocks,
+// not their Cartesian product, and materialize one input per coordinator turn.
+struct Bucket {
+    blocks: Vec<Vec<V>>,
+    left: usize,
+    right: usize,
+}
+
+#[derive(Default)]
+pub(super) struct Plan {
+    buckets: VecDeque<Bucket>,
+    pub count: usize,
+}
+impl Plan {
+    pub(super) fn new(memories: &[V], rows: &Index<'_>, kept: &[Group]) -> Self {
+        let mut buckets: BTreeMap<String, Vec<&V>> = BTreeMap::new();
+        for note in memories {
+            if rows.contains_key(s(&note["memoryId"])) {
+                buckets.entry(partition(note)).or_default().push(note);
+            }
+        }
+        let mut plan = Self::default();
+        for bucket in buckets.into_values().filter(|b| b.len() > 1) {
+            if bucket.len() == 2 && kept.iter().any(|g| g.includes(bucket[0], bucket[1])) {
+                continue;
+            }
+            let mut blocks = vec![Vec::new()];
+            let mut bytes = 0;
+            for note in bucket {
+                // JSON quoting may expand the body. Include the per-row
+                // envelope and separators when determining the byte budget.
+                let weight = note["text"].to_string().len() + 32;
+                if bytes + weight > HALF_BYTES || blocks.last().unwrap().len() == HALF_ROWS {
+                    blocks.push(Vec::new());
+                    bytes = 0;
+                }
+                blocks.last_mut().unwrap().push(note["memoryId"].clone());
+                bytes += weight;
+            }
+            let n = blocks.len();
+            plan.count += (n * (n - 1) / 2).max(1);
+            plan.buckets.push_back(Bucket {
+                blocks,
+                left: 0,
+                right: usize::from(n > 1),
+            });
+        }
+        plan
+    }
+
+    pub(super) fn next(&mut self) -> Option<Vec<V>> {
+        let b = self.buckets.front_mut()?;
+        let mut ids = b.blocks[b.left].clone();
+        if b.right != b.left {
+            ids.extend_from_slice(&b.blocks[b.right]);
+        }
+        b.right += 1;
+        if b.right >= b.blocks.len() {
+            b.left += 1;
+            b.right = b.left + 1;
+            if b.right >= b.blocks.len() {
+                self.buckets.pop_front();
+            }
+        }
+        Some(ids)
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Output {
+    groups: Vec<Proposed>,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct Proposed {
+    indices: [usize; 2],
+    kind: Kind,
+    title: String,
+    suggested_text: Option<String>,
+}
+
+pub(super) fn decode(content: &str, ids: &[V], rows: &Index<'_>) -> Result<Vec<Group>> {
+    let invalid = || Error::new("protocol", "整理结果格式无效，请重新整理。");
+    let response: Output = serde_json::from_str(content).map_err(|_| invalid())?;
+    let mut used = HashSet::new();
+    let mut groups = Vec::new();
+    for item in response.groups {
+        let [a, b] = item.indices;
+        if !used.insert(a) || !used.insert(b) || a >= ids.len() || b >= ids.len() {
+            return Err(invalid());
+        }
+        let first = *rows.get(s(&ids[a.min(b)])).ok_or_else(invalid)?;
+        let second = *rows.get(s(&ids[a.max(b)])).ok_or_else(invalid)?;
+        let title = item.title.trim();
+        if !text(&json!(title), 120) || title.contains(['\n', '\r', '\t']) {
+            return Err(invalid());
+        }
+        let draft = match (item.kind, item.suggested_text) {
+            (Kind::Conflict, None) => None,
+            (Kind::Duplicate | Kind::Complement, Some(body)) if text(&json!(body.trim()), 2000) => {
+                Some(body.trim().to_owned())
+            }
+            _ => return Err(invalid()),
+        };
+        groups.push(Group::proposed(
+            item.kind,
+            [first, second],
+            title.to_owned(),
+            draft,
+        ));
+    }
+    Ok(groups)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn covers_every_pair_within_the_learning_and_wire_limits() {
+        for (len, text, expected) in [
+            (50, "短记忆".to_owned(), Some(1)),
+            (100, "短记忆".to_owned(), Some(6)),
+            (15, "\\\n\"".repeat(665), None),
+        ] {
+            let notes: Vec<_> = (0..len)
+                .map(|i| {
+                    json!({"memoryId":format!("m{i}"),
+                "accountKey":"owner","trust":"owner","kind":"fact","category":"knowledge",
+                "chatId":"oc_work","allowedChatIds":["oc_work"],"expiresAtMs":null,"text":text})
+                })
+                .collect();
+            let rows = index(&notes, "owner", 1);
+            let mut plan = Plan::new(&notes, &rows, &[]);
+            if let Some(count) = expected {
+                assert_eq!(plan.count, count);
+            }
+            let mut compared = HashSet::new();
+            for _ in 0..plan.count {
+                let ids = plan.next().unwrap();
+                let body = memory_organization_input("owner", &notes, &ids, 1).unwrap();
+                assert!(ids.len() <= crate::LEARNING_BATCH_LIMIT);
+                assert!(body.len() + MEMORY_ORGANIZATION_PROMPT.len() <= 24_000);
+                for (i, left) in ids.iter().enumerate() {
+                    for right in &ids[i + 1..] {
+                        compared.insert((left.clone(), right.clone()));
+                    }
+                }
+            }
+            assert!(plan.next().is_none());
+            assert_eq!(compared.len(), len * (len - 1) / 2);
+        }
+    }
+}

@@ -11,7 +11,6 @@ mod experience;
 pub use batches::LEARNING_BATCH_LIMIT;
 pub use batches::plan_binding;
 pub use dedup::learning_hints;
-pub(crate) use dedup::normalize;
 mod review;
 
 pub(crate) fn memory_kind(category: &str) -> &'static str {
@@ -198,6 +197,15 @@ impl Service {
         if cfg.get("weeklyHour").is_none() {
             cfg["weeklyHour"] = cfg["hour"].clone();
         }
+        // An existing local-only weekly schedule never implied permission
+        // to submit the library to a provider after a software update.
+        if yes(&cfg["enabled"])
+            && yes(&cfg["weekly"])
+            && (!cfg["organizationModel"].is_string()
+                || cfg["organizationModel"] != cfg["modelFingerprint"])
+        {
+            cfg["weeklyNeedsConfirmation"] = json!(true);
+        }
         Ok(cfg)
     }
     pub(crate) fn learning_configure(&self, p: &V) -> Result<()> {
@@ -244,7 +252,8 @@ impl Service {
                 &format!("learning:{a}"),
                 &merged(
                     p.clone(),
-                    &json!({"since":if same{n(&prev["since"])}else{self.now()},"generation":self.id()}),
+                    &json!({"since":if same{n(&prev["since"])}else{self.now()},"generation":self.id(),
+                        "organizationModel":(yes(&p["enabled"]) && yes(&p["weekly"])).then_some(&p["modelFingerprint"])}),
                 ),
             )
         })
@@ -534,14 +543,6 @@ impl Service {
         m["updatedAtMs"] = json!(self.now());
         self.save_memory(&m)
     }
-    fn weekly_maintenance(&self, a: &str, cfg: &V, week: i64) -> Result<()> {
-        let key = format!("maintenance:{a}");
-        if week < n(&cfg["since"]) || week <= n(&self.aget(&key, V::Null)?["weekly"]) {
-            return Ok(());
-        }
-        self.organize_memories(a, Some(week))?;
-        Ok(())
-    }
     fn learning_grant(&self, g: &V, c: &str) -> bool {
         g["decision"] == "allowed"
             && inbox::read_deadline(g) > self.now()
@@ -693,14 +694,14 @@ impl Service {
         }
         Ok(plan)
     }
-    pub(crate) fn learning_next(&self, manual: bool) -> Result<V> {
+    pub(crate) fn learning_next(&mut self, manual: bool) -> Result<V> {
         Ok(self
             .learning_plan(manual)?
             .into_iter()
             .next()
             .unwrap_or_default())
     }
-    pub(crate) fn learning_plan(&self, manual: bool) -> Result<Vec<V>> {
+    pub(crate) fn learning_plan(&mut self, manual: bool) -> Result<Vec<V>> {
         let a = self.active_key()?;
         let cfg = self.learning_config(&a)?;
         if !yes(&cfg["enabled"]) || cfg["modelFingerprint"] != self.model["fingerprint"] {
@@ -708,9 +709,9 @@ impl Service {
         }
         let now = self.now();
         let weekday = n(&cfg["weekDay"]) as u32;
-        if !manual && yes(&cfg["weekly"]) {
+        if !manual && yes(&cfg["weekly"]) && !yes(&cfg["weeklyNeedsConfirmation"]) {
             let (_, week) = slots(now, n(&cfg["weeklyHour"]) as u32, weekday)?;
-            self.weekly_maintenance(&a, &cfg, week)?;
+            self.start_weekly_organization(&a, &cfg, week)?;
         }
         let slot = if manual {
             now

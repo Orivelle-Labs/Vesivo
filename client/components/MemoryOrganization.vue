@@ -3,7 +3,7 @@ import { computed, nextTick, onBeforeUnmount, reactive, ref, watch } from 'vue';
 import type { AgentMemory } from '../../shared/agent';
 import type { MethodMap } from '../../shared/ipc';
 import { dateLabel, withinTextLimit } from '../agent';
-import { category, memorySourceLabel, scopeLabel, suggestionKinds, suggestedMerge, type SuggestionPair } from '../memory';
+import { category, memorySourceLabel, scopeLabel, suggestionKinds, type SuggestionPair } from '../memory';
 import { useClientStore } from '../stores/client';
 import Icon from './Icon.vue';
 import Modal from './Modal.vue';
@@ -31,7 +31,11 @@ const current = computed(() => {
   // explicitly select the new comparison before any action can apply to it.
   if (pair && draft.value?.version===JSON.stringify(pair)) return pair;
 });
-const merged = computed(() => current.value ? draft.value?.text ?? suggestedMerge(current.value) : '');
+const modelText = computed(() => {
+  const text = current.value?.suggestedText;
+  return current.value?.kind!=='conflict' && typeof text==='string' && text.trim() ? text : '';
+});
+const merged = computed(() => modelText.value ? draft.value?.text ?? modelText.value : '');
 const overLimit = computed(() => !withinTextLimit(merged.value.trim(),2000));
 const canDecide = computed(() => !!current.value && !locked.value && (current.value.kind==='conflict'
   ? current.value.memoryIds.includes(draft.value?.choice ?? '') : !!merged.value.trim() && !overLimit.value));
@@ -107,7 +111,7 @@ function next() {
   if (index>=0) return list.value[index+1] ?? list.value[0];
 }
 function amend() {
-  if (!draft.value || locked.value) return;
+  if (!modelText.value || !draft.value || locked.value) return;
   if (draft.value.text!==undefined) draft.value.text=undefined;
   else {
     draft.value.text=merged.value;
@@ -215,7 +219,7 @@ function close() {
               </div>
             </component>
           </div>
-          <div v-if="current.kind!=='conflict'" class="organization-merge">
+          <div v-if="modelText" class="organization-merge">
             <header>
               <Icon name="merge"/>建议合并为 1 条
               <button v-if="draft.text===undefined" class="text" aria-label="编辑合并后的内容" :disabled="locked" @click="amend"><Icon name="edit"/>编辑</button>
@@ -226,7 +230,8 @@ function close() {
             <p v-else class="vs-preserve-text">{{merged}}</p>
             <p v-if="overLimit" role="alert">合并后的内容过长，请编辑精简后再确认。</p>
           </div>
-          <p class="organization-effect">
+          <p v-if="current.kind!=='conflict'&&!modelText" class="organization-warning" role="alert">缺少模型生成的合并建议，请重新整理。</p>
+          <p v-else class="organization-effect">
             <Icon name="shieldcheck"/>{{current.kind==='conflict'?'保留选中的记忆，另一条将停用。':'保留两条记忆的来源，适用范围和有效期不变。'}}
           </p>
         </section>

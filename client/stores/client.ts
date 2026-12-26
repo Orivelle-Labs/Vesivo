@@ -269,7 +269,11 @@ export const useClientStore = defineStore('client', () => {
       return undefined;
     }
     const blocked = external.externalActionBlock(snapshot.value, method, params);
-    if (blocked) { error.value = blocked; return undefined; }
+    if (blocked) {
+      if (method.startsWith('memory.') && options.onMemoryError) options.onMemoryError(blocked);
+      else error.value = blocked;
+      return undefined;
+    }
     const discovery = method === 'chats.discover' && options.backgroundDiscovery;
     const startsConnection = method === 'connection.start' || method === 'connection.authorizeTools';
     if (startsConnection || method === 'connection.cancel' || method === 'connection.disconnect') guidedSession.value = null;

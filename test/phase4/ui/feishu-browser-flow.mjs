@@ -100,6 +100,7 @@ let handledRevision;
 let reviewVersions;
 let weeklySettings;
 let organizationCase;
+let memoryOrganization;
 const closedTurns=new Map();
 const withMarker=t=>{
   // The sealed JS service predates renewedAtMs on owner-requested drafts.
@@ -112,7 +113,7 @@ let heldIncoming = '';
 const nativeView = snapshot => {
   const view={...snapshot,model:fixtureModel,
     data:{...snapshot.data,...reviewVersions,bodyCount:snapshot.data.bodyCount+Number(showRichMessages && restoredCard)+Number(showRichMessages && restoredQuote)},
-    agent:{...snapshot.agent,handledRevision,tasks:snapshot.agent.tasks.map(withMarker),
+    agent:{...snapshot.agent,handledRevision,memoryOrganization,tasks:snapshot.agent.tasks.map(withMarker),
       learning:{...snapshot.agent.learning,...weeklySettings}},chats:snapshot.chats.map(c=>
     c.activity?.kind==='message' ? {...c,activity:{...c.activity,unreadCount:unread.get(c.activity.id)??1}} : c)};
   organizationCase?.project(view);
@@ -233,19 +234,22 @@ try {
     const local=data=>({requestId:request.requestId,ok:true,revision:service.revision,data});
     const focusData=focusRecovery?.reply(request);
     if (focusData!==undefined) return local(focusData);
-    // The archived service has no organizer. Project the Rust replies without
-    // changing the archived memory store, learning configuration or model.
+    // The archived service has no organizer. Project the native model job
+    // separately from the archived service's reply and learning requests.
     if(organizationCase&&request.method==='memory.list'&&(!request.params.section||request.params.section==='proposals')){
       assert.equal(request.expectedRevision,undefined);
       return local(organizationCase.list(request.params));
     }
     if(request.method==='memory.organize'){
-      assert.deepEqual(request.params,{});
+      assert.deepEqual(request.params,{modelFingerprint:fixtureModel.fingerprint,
+        memoryVersion:organizationCase?'original':'organize-zero'});
       assert.equal(request.expectedRevision,service.revision);
+      assert.ok(!memoryOrganization?.running);
       organizations.push(request);
       if(organizations.length===1)await organizationDelay.promise;
       service.bump();
-      const memoryOrganization={groups:organizationCase?.organize()??0};
+      memoryOrganization={runId:randomUUID(),manual:true,
+        ...(organizationCase?{running:true,currentBatch:1,batchCount:3}:{running:false,groups:0})};
       return local({...nativeView(service.snapshot()),memoryOrganization});
     }
     if(request.method==='memory.resolve'){
@@ -1525,6 +1529,7 @@ try {
   await page.locator('.empty-detail p:nth-child(2)').waitFor({state:'detached'});
   assert.doesNotMatch(await page.locator('.empty-detail').innerText(),/当前处理|未回复的事项会保留/);
   await page.screenshot({path:join(work,'pending-ready.png'),animations:'disabled'});
+  reviewVersions={memoryVersion:'organize-zero',proposalVersion:'organize-pending'};
   await page.evaluate(s=>globalThis.pushState(s),nativeView(service.snapshot()));
   await nav('记忆');await click('配置');
   const previousSaves=commands.filter(m=>m==='agent.learning').length;
@@ -1541,6 +1546,14 @@ try {
   const beforeOrganization=[modelRequests.length,sends.length,commands.filter(m=>m==='agent.learnNow').length];
   const unrelatedWrites=()=>commands.filter(method=>['memory.manage','memory.delete','memory.save'].includes(method)).length;
   const writesBeforeScan=unrelatedWrites();
+  assert.match(await dialog.innerText(),/Fixture.*定期学习模型/);
+  for(const blocked of [{paused:true},{sleeping:true},{ready:false}]){
+    const snapshot=structuredClone(nativeView(service.snapshot()));
+    Object.assign('ready' in blocked?snapshot.model:snapshot.runtime,blocked);
+    await page.evaluate(s=>globalThis.pushState(s),snapshot);
+    assert.ok(await organize.isDisabled());
+  }
+  await page.evaluate(s=>globalThis.pushState(s),nativeView(service.snapshot()));
   assert.ok(await organize.isEnabled());
   await organize.click();
   await button('整理中…').waitFor();
@@ -1557,9 +1570,26 @@ try {
   await screenshot('weekly-only');
   await weekly.click();assert.equal(await dialog.getByRole('combobox').count(),0);
   await screenshot('manual-only');
+  reviewVersions=undefined;
   organizationCase=memorySuggestionsFixture(page,work,service.activeKey,clock);
   service.changed();await events;
-  await organize.click();
+  async function beginOrganization(){
+    const next=organizations.length+1;
+    await organize.click();
+    await until(()=>organizations.length===next&&memoryOrganization?.running);
+    const busy=dialog.getByRole('button',{name:'整理中…'});
+    await busy.waitFor();
+    assert.equal(await busy.getAttribute('aria-busy'),'true');
+    assert.ok(await busy.isDisabled());
+  }
+  await beginOrganization();
+  await dialog.getByText(/整理第 1 \/ 3 批已确认的记忆/).waitFor();
+  memoryOrganization={...memoryOrganization,currentBatch:2};
+  service.changed();await events;
+  await dialog.getByText(/整理第 2 \/ 3 批已确认的记忆/).waitFor();
+  await screenshot('organization-progress');
+  memoryOrganization={...memoryOrganization,running:false,groups:organizationCase.organize()};
+  service.changed();await events;
   await dialog.getByText('发现 3 组整理建议。').waitFor();
   assert.equal(organizations.length,2);
   await screenshot('organized');
@@ -1579,6 +1609,14 @@ try {
   assert.ok(await dialog.isVisible());
   const nextHour=(new Date(clock).getHours()+1)%24;
   await pick(hour,String(nextHour).padStart(2,'0')+':00');
+  await beginOrganization();
+  const organizationError='模型整理未完成，原有建议已保留。';
+  memoryOrganization={...memoryOrganization,running:false,error:organizationError};
+  service.changed();await events;
+  await dialog.getByRole('alert').filter({hasText:organizationError}).waitFor();
+  await screenshot('organization-error');
+  assert.equal(organizations.length,3);
+  assert.equal(commands.filter(m=>m==='agent.learning').length,previousSaves);
   await click('同意并开启');await dialog.waitFor({state:'hidden'});
   assert.ok(service.snapshot().agent.learning.enabled);
   assert.equal(await button('整理一次').count(),0);
@@ -1590,7 +1628,21 @@ try {
   await organizationCase.fromPage();
   assert.equal(unrelatedWrites(),writesBeforeScan);
   assert.deepEqual([modelRequests.length,sends.length,commands.filter(m=>m==='agent.learnNow').length],beforeOrganization);
+  memoryOrganization=undefined;
+  weeklySettings={...weeklySettings,weeklyNeedsConfirmation:true};
+  service.changed();await events;
+  await click('配置');
+  await dialog.getByText(/每周自动整理改用定期学习模型/).waitFor();
+  assert.ok(await weekly.isChecked()&&await organize.isEnabled());
+  await screenshot('weekly-consent');
+  await click('保存');await dialog.waitFor({state:'hidden'});
+  assert.deepEqual(weeklySettings,{weekly:true,weeklyHour:8});
+  assert.equal(organizations.length,3,'saving consent must not start another manual run');
+  memoryOrganization={runId:randomUUID(),manual:false,running:false,error:organizationError};
+  service.changed();await events;
+  await page.getByRole('alert').filter({hasText:'每周整理未完成'}).getByText(organizationError).waitFor();
   organizationCase=undefined;
+  memoryOrganization=undefined;
   service.changed();await events;
   const stored=service.agent.journal.config(service.activeKey);
   service.agent.storage.set('learning:'+service.activeKey,{...stored,modelFingerprint:'b'.repeat(64)});

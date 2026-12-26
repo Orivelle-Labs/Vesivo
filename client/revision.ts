@@ -54,7 +54,7 @@ const same = (left:unknown,right:unknown)=>JSON.stringify(left)===JSON.stringify
 function learningSettings(s:ClientSnapshot) {
   const cfg=s.agent.learning;
   return cfg && [s.model?.fingerprint,s.model?.ready,cfg.generation,cfg.enabled,cfg.scheduled,cfg.modelFingerprint,
-    cfg.hour,cfg.weekly,cfg.weekDay,cfg.weeklyHour,s.agent.enabled,s.runtime.paused,s.runtime.sleeping];
+    cfg.hour,cfg.weekly,cfg.weeklyNeedsConfirmation,cfg.weekDay,cfg.weeklyHour,s.agent.enabled,s.runtime.paused,s.runtime.sleeping];
 }
 
 // A changed login, authorization, model or deleted source is never progress.
@@ -169,6 +169,7 @@ const conflictReasons: Partial<Record<ProductMethod, readonly string[]>> = {
   'tasks.capture': captureConflicts,
   'approvals.decide': ['原来信已变化或无法核对，请查看最新消息后重新起草。'],
   'memory.manage': ['这条建议已处理。', '已有相同记忆。'],
+  'memory.organize': ['正在整理记忆。', '记忆已更新，请重新核对。', '学习模型已变化，请重新核对。', '正在总结，请稍后再整理。'],
   'memory.resolve': ['这组记忆已变化，请重新核对。', '记忆已变化，无法撤销。'],
   'tasks.local': ['这条待办已变化，请重新核对。', '待办状态已变化。', '此次撤销已失效。', '待办已变化，无法撤销。'],
   'tasks.handled': ['已处理列表已更改。'],

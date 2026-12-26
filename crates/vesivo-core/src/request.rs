@@ -153,6 +153,15 @@ fn validate(r: &V, internal: bool) -> Result<()> {
     {
         return fail("validation", "请明确确认归档当前连接准备。");
     }
+    if m == "memory.organize"
+        && (!stable_id(&p["memoryVersion"])
+            || s(&p["modelFingerprint"]).len() != 64
+            || !s(&p["modelFingerprint"])
+                .bytes()
+                .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase()))
+    {
+        return fail("validation", "请核对学习模型与记忆版本。");
+    }
     if m == "memory.resolve" && !valid_memory_resolution(p) {
         return fail("validation", "请核对本组整理建议和操作。");
     }
@@ -326,6 +335,10 @@ impl Service {
                 }
             }
             let mut data = self.dispatch(m, p)?;
+            // A queued request has no final outcome until the model returns.
+            if m == "memory.organize" && yes(&data["memoryOrganization"]["running"]) {
+                memory_trace = None;
+            }
             if data.is_null() {
                 data = self.snapshot()?
             }
