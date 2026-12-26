@@ -336,17 +336,17 @@ impl Service {
         let batch = if self.agent.manual_batches.is_empty() {
             self.focus_take()?
         } else {
-            V::Null
+            None
         };
         if self.agent.focus_dirty.replace(false) {
             self.changed()?;
         }
-        if !due && batch.is_null() {
+        if !due && batch.is_none() {
             return Ok(());
         }
         self.agent.active = true;
-        let result = if !batch.is_null() {
-            self.analysis_only(|service| service.analyze_focus(&batch))
+        let result = if let Some((batch, trace)) = batch {
+            self.analysis_only(|service| service.analyze_focus(&batch, trace))
         } else {
             self.agent_cycle()
         };

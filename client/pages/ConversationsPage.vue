@@ -300,14 +300,20 @@ async function saveTask() {
         </button>
       </div>
       <div v-if="tab==='关注'" class="vc-rows">
-        <button class="row" :class="{chosen:!focusGroup}" @click="focusGroup=''">
+        <button class="row" :class="{chosen:!focusGroup}" :aria-pressed="!focusGroup" @click="focusGroup=''">
           <Icon name="messages"/><span class="row-name">全部关注</span>
         </button>
-        <button v-for="r in watched" :key="r.chatId" class="row" :class="{chosen:r.chatId===focusGroup}" @click="focusGroup=r.chatId">
+        <button v-for="r in watched" :key="r.chatId" class="row" :class="{chosen:r.chatId===focusGroup}" :aria-pressed="r.chatId===focusGroup" @click="focusGroup=r.chatId">
           <ConversationAvatar :seed="r.chatId" group :size="40"/>
           <span class="row-main">
             <span class="row-top"><span class="row-name ellipsis">{{names.get(r.chatId)?.name}}</span><b v-if="r.count" class="vs-nav-count">{{r.count}}</b></span>
-            <span class="row-summary ellipsis">{{r.until && r.until<=client.now?'已到期':!r.active?'待核对授权':r.failed?'分析中断 · 查看详情':r.pending?'有 '+r.pending+' 条待分析':r.instruction || '综合关注'}}{{names.get(r.chatId)?.muted?' · 免打扰':''}}</span>
+            <span class="row-summary ellipsis">
+              <span v-if="r.failed" class="focus-warning"><Icon name="warning"/>分析中断</span>
+              <template v-else-if="r.until && r.until<=client.now">已到期</template>
+              <span v-else-if="!r.active" class="focus-warning"><Icon name="warning"/>待核对授权</span>
+              <template v-else>{{r.pending?'有 '+r.pending+' 条待分析':r.instruction || '综合关注'}}</template>
+              <span v-if="names.get(r.chatId)?.muted"> · 免打扰</span>
+            </span>
           </span>
         </button>
         <p v-if="keyword&&!watched.length" class="idle-note">没有匹配的关注群</p>

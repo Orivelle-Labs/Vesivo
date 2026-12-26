@@ -15,6 +15,8 @@ impl Operation {
             Self::Scheduled => ("学习", "定期总结"),
             Self::Conversation => ("学习", "会话总结"),
             Self::Extract => ("任务", "提取任务"),
+            Self::Focus => ("关注", "关注分析"),
+            Self::FocusRetry => ("关注", "重试关注分析"),
         }
     }
 }
@@ -41,6 +43,8 @@ impl Stage {
             Self::Retry => ("刷新后重新提交", "已受理"),
             Self::Save => ("写入本机", "已完成"),
             Self::Scope => ("检查处理范围", "已通过"),
+            Self::FocusRead => ("读取关注消息", "已读取"),
+            Self::FocusRecovery => ("启动时核对关注队列", "已核对"),
             Self::Model => ("请求模型", "已返回"),
             Self::Validate => ("校验模型结果", "已通过"),
             Self::Commit => ("更新本机记录", "已完成"),
@@ -76,6 +80,10 @@ impl Code {
             Self::MemoryChanged => "记忆已更新",
             Self::InvalidSummary => "总结未通过校验",
             Self::InvalidTasks => "任务未通过校验",
+            Self::InvalidFocus => "分析结果未通过校验",
+            Self::ModelService => "模型服务暂时不可用",
+            Self::ModelUsage => "模型用量不完整",
+            Self::Unsupported => "当前请求不受支持",
             Self::ScopeChanged => "处理范围已变化",
             Self::Network => "网络连接失败",
             Self::Permission => "权限受限",
@@ -92,10 +100,43 @@ impl Code {
     fn as_str(self) -> String {
         s(&json!(self)).to_owned()
     }
+    // Both the conversation and the exported report use this closed vocabulary.
+    // Never display a model response or a transport error as a failure reason.
+    pub(super) fn focus_reason(self) -> &'static str {
+        match self {
+            Self::InvalidFocus => "模型返回的分析结果未通过校验。",
+            Self::ScopeChanged | Self::Conflict => "原消息或关注范围已变化。",
+            Self::Permission | Self::Expired => "关注已暂停、到期或授权已变化。",
+            Self::Network => "网络连接失败或请求超时。",
+            Self::ModelService => "模型服务暂时不可用，请稍后重试。",
+            Self::ModelUsage => "模型未报告完整用量，请核对模型服务。",
+            Self::RateLimit => "请求过于频繁，请稍后重试。",
+            Self::Protocol => "无法核对模型或服务返回的结果。",
+            Self::Storage => "本机读取或保存消息时出错。",
+            Self::Auth => "未能通过身份或模型凭据验证。",
+            Self::Process | Self::Cancelled => "本次分析在完成前停止。",
+            Self::Unsupported => "当前服务无法处理本次请求。",
+            Self::Validation => "消息或请求格式未通过校验。",
+            _ => "未能确定中断原因。",
+        }
+    }
 }
 impl Record {
     fn explanation(&self) -> (&'static str, &'static str) {
         use Code::*;
+        if matches!(self.operation, Operation::Focus | Operation::FocusRetry) {
+            return match self.code {
+                Ok => ("已更新关注动态。", "可在会话的「关注」中查看进展。"),
+                NoChange => ("本次没有需要更新的关注动态。", "无需进一步操作。"),
+                Permission | Expired | Auth => {
+                    (self.code.focus_reason(), "请先核对收信、代理和模型设置。")
+                }
+                _ => (
+                    self.code.focus_reason(),
+                    "请核对失败步骤，可在对应群的「关注」中手动重试。",
+                ),
+            };
+        }
         match self.code {
             BearerIssued => (
                 "飞书返回了普通凭据（Bearer），不满足设备绑定（DPoP）要求。",
@@ -235,7 +276,10 @@ impl Record {
         {
             trail.push(("—".into(), Stage::Identity.labels().0, "未执行", "off"));
         }
-        if matches!(self.code, Code::InvalidSummary | Code::InvalidTasks) {
+        if matches!(
+            self.code,
+            Code::InvalidSummary | Code::InvalidTasks | Code::InvalidFocus
+        ) {
             trail.push(("—".into(), Stage::Commit.labels().0, "未执行", "off"));
         }
         let env = &self.environment;
@@ -286,6 +330,11 @@ impl Record {
                 .as_deref()
                 .filter(|id| has(Stage::Exchange) && valid_feishu_log_id(id));
             fields.push(("飞书请求编号", log_id.unwrap_or("本次未提供").into()));
+        }
+        if matches!(self.operation, Operation::Focus | Operation::FocusRetry)
+            && let Some(status @ 300..=599) = self.model_status
+        {
+            fields.push(("模型服务", format!("HTTP {status}")));
         }
         if let Some(first) = self.initial {
             fields.push(("首次结果", first.as_str()));

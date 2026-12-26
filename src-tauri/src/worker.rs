@@ -2436,7 +2436,7 @@ mod tests {
         let mut r = model_fixture_request();
         let mut s = model_fixture_snapshot(&r);
         let mut t = json!({"businessKey":"focus-analysis:run","focusAnalysis":"rule1"});
-        s["agent"]["focus"] = json!({"rules":[{"ruleId":"rule1","chatId":r.chat_id,"confirm":true,"active":true,"until":51,"modelFingerprint":r.model_fingerprint}]});
+        s["agent"]["focus"] = json!({"rules":[{"ruleId":"rule1","chatId":r.chat_id,"active":true,"until":51,"modelFingerprint":r.model_fingerprint}]});
         s["agent"]["policies"][0]["readGrantId"] = json!("g");
         s["readGrants"] =
             json!([{"grantId":"g","decision":"allowed","expiresAtMs":null,"chatIds":[r.chat_id]}]);
@@ -2444,6 +2444,13 @@ mod tests {
         r.tools[0].name = "memory_search".into();
         assert!(current_focus_task(&s, &t, &r, 50));
         assert!(!current_focus_task(&s, &t, &r, 51));
+        let mut legacy = s.clone();
+        legacy["agent"]["focus"]["rules"][0]["confirm"] = json!(true);
+        assert!(current_focus_task(&legacy, &t, &r, 50));
+        for invalid in [json!(false), Value::Null, json!(1), json!("true")] {
+            legacy["agent"]["focus"]["rules"][0]["confirm"] = invalid;
+            assert!(!current_focus_task(&legacy, &t, &r, 50));
+        }
         t = json!({"businessKey":"focus-reply:run","focusDraft":{"ruleId":"rule1"}});
         assert!(!current_focus_task(&s, &t, &r, 50));
         r.tools[0].name = "messages_reply".into();
@@ -4097,7 +4104,9 @@ fn current_focus_task(s: &Value, t: &Value, r: &ModelRequest, now: u64) -> bool 
                 rules.iter().any(|f| {
                     f["ruleId"] == *rule
                         && f["chatId"] == r.chat_id
-                        && f["confirm"] == true
+                        // Current snapshots omit the old per-rule confirmation.
+                        // A legacy value, if present, must still be explicitly true.
+                        && matches!(f.get("confirm"), None | Some(Value::Bool(true)))
                         && f["active"] == true
                         && f["modelFingerprint"] == r.model_fingerprint
                         && (f.get("until") == Some(&Value::Null)

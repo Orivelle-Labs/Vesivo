@@ -20,14 +20,17 @@ const view = shallowRef<DiagnosticView>();
 const busy = ref(false), problem = ref(''), feedback = ref('');
 const selected = ref(props.target), expanded = ref(false);
 const filter = ref('全部功能'), errorsOnly = ref(false);
-const moduleOptions = ['全部功能','飞书连接','记忆','学习','任务'].map(value => ({value,label:value}));
+const modules = {
+  '飞书连接':{kind:'feishu',icon:'plane'},'记忆':{kind:'memory',icon:'brain'},'学习':{kind:'learn',icon:'openbook'},
+  '任务':{kind:'task',icon:'tasks'},'关注':{kind:'focus',icon:'messages'},
+} satisfies Record<DiagnosticRecord['module'],{kind:string;icon:string}>;
+const moduleOptions = ['全部功能',...Object.keys(modules)].map(value => ({value,label:value}));
 const retentionOptions = ([1,3,7] as const).map(value => ({value,label:'保留 '+value+' 天'}));
-const modules = { '飞书连接':'feishu','记忆':'memory','学习':'learn','任务':'task' };
-const icons = { '飞书连接':'plane','记忆':'brain','学习':'openbook','任务':'tasks' };
 const history = computed(() => (view.value?.records ?? []).filter(r =>
   (filter.value==='全部功能' || r.module===filter.value) && (!errorsOnly.value || r.warn)));
 const active = computed(() => history.value.find(r=>r.id===selected.value));
 const scoped = computed(() => filter.value!=='全部功能' || errorsOnly.value);
+const missingRecord = '本次诊断已清理或不可用。';
 const pane = ref<HTMLElement>(), rail = ref<HTMLElement>();
 let mounted = true, timer: ReturnType<typeof setTimeout> | undefined;
 onBeforeUnmount(() => {mounted=false;clearTimeout(timer);});
@@ -58,7 +61,8 @@ function dayLabel(date:string) {
 function go(to:Page) {
   if (busy.value) return;
   if (to==='clear') source.value=page.value==='config'?'config':'history';
-  problem.value=feedback.value='';
+  feedback.value='';
+  problem.value=to==='history' && selected.value && !active.value ? missingRecord : '';
   page.value=to;
   nextTick(()=>pane.value?.focus({preventScroll:true}));
 }
@@ -70,6 +74,17 @@ function notice(message:string) {
   clearTimeout(timer);
   feedback.value=message;
   timer=setTimeout(()=>{feedback.value='';},3500);
+}
+function refreshMissingLinks(data:DiagnosticView) {
+  // Retention and explicit clearing can remove a link without changing
+  // business data. The worker owns the updated snapshot and failure reason.
+  const snapshot=client.snapshot;
+  if (!snapshot || data.unavailable) return;
+  const ids=new Set(data.records.map(r=>r.id));
+  const missing=(id?:string)=>!!id && !ids.has(id);
+  if (missing(snapshot.connection.diagnosticId) || snapshot.agent.focus?.rules.some(r=>missing(r.failure?.diagnosticId))) {
+    void client.refresh();
+  }
 }
 // The worker projects records from fixed fields. Neither raw application
 // state nor unsanitized error text is copied or passed to a file chooser.
@@ -94,14 +109,12 @@ async function request<M extends keyof DiagnosticMethods>(method:M,params:Diagno
     const data=reply.data as DiagnosticView;
     if (!Array.isArray(data?.records)) throw Error();
     view.value=data;
+    refreshMissingLinks(data);
     if (method==='diagnostics.clear') {
       resetFilter();page.value=source.value;
       notice('诊断日志已清空。');
-      // The snapshot holds only a short-lived deep link. Drop it after a
-      // clear without changing the login or starting another authorization.
-      if (client.snapshot?.connection.diagnosticId) void client.refresh();
-    } else if (method==='diagnostics.list' && props.target && !active.value) {
-      problem.value='本次诊断已清理或不可用。';
+    } else if (selected.value && !active.value) {
+      if (page.value==='history') problem.value=missingRecord;
     } else if (!active.value) choose(history.value[0]);
     await nextTick();
     rail.value?.querySelector('[aria-pressed="true"]')?.scrollIntoView({block:'nearest'});
@@ -145,7 +158,7 @@ async function copy() {
         </template>
         <button v-if="page==='history'||page==='share'" class="glyph close" aria-label="关闭" @click="close"><Icon name="x"/></button>
       </header>
-      <div v-if="problem" role="alert" class="problem">{{problem}}</div>
+      <div v-if="problem && problem!==missingRecord" role="alert" class="problem">{{problem}}</div>
       <div v-if="page==='history'" class="split">
         <aside class="rail">
           <div class="picks">
@@ -156,8 +169,8 @@ async function copy() {
             <template v-for="(r,i) in history" :key="r.id">
               <h3 v-if="r.date!==history[i-1]?.date">{{dayLabel(r.date)}}</h3>
               <button class="event" :aria-pressed="selected===r.id" @click="choose(r)">
-                <span class="kind" :class="modules[r.module]">
-                  <img v-if="r.module==='飞书连接'" :src="plane" alt=""/><Icon v-else :name="icons[r.module]"/>
+                <span class="kind" :class="modules[r.module].kind">
+                  <img v-if="r.module==='飞书连接'" :src="plane" alt=""/><Icon v-else :name="modules[r.module].icon"/>
                 </span>
                 <span class="event-data">
                   <span class="eyebrow"><span class="event-name">{{r.task}}</span><time>{{r.at}}</time></span>
@@ -206,6 +219,10 @@ async function copy() {
           <Icon name="document"/>
           <p v-if="busy" role="status">正在读取诊断记录…</p>
           <button v-else-if="!view" class="soft" @click="request('diagnostics.list',{})">重新读取</button>
+          <template v-else-if="problem===missingRecord">
+            <p role="status">{{problem}}</p>
+            <button v-if="view.records.length" class="soft" @click="resetFilter">显示全部记录</button>
+          </template>
           <template v-else-if="scoped || history.length">
             <p>{{scoped?'当前筛选下没有记录。':'请选择一条记录。'}}</p>
             <button class="soft" @click="resetFilter">显示全部记录</button>

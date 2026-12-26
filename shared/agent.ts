@@ -28,7 +28,11 @@ export type LearnedNote = Pick<AgentMemory,'memoryId'|'category'|'text'|'expires
 export type AgentOverview = {openCount:number; dueToday:number; upcoming:UpcomingTask[]; notes:LearnedNote[]};
 export type ReplySettings = { scope: 'both' | 'direct' | 'mentioned'; delivery: 'review' | 'auto'; cloudDocuments?: boolean };
 export type FocusSettings = {chatId:string;instruction:string;role:string;notify:boolean;link:boolean;until:number|null;modelFingerprint:string};
-export type FocusRule = FocusSettings & {ruleId:string;since:number;active:boolean;count:number;pending:number;failed:number};
+export type FocusRule = FocusSettings & {
+  ruleId:string;since:number;active:boolean;count:number;pending:number;failed:number;
+  /** The latest failed batch. Older records may have only the message count. */
+  failure?:{reason:string;diagnosticId?:string};
+};
 export type FocusItem = {
   itemId:string;chatId:string;version:number;title:string;at:number;level:'urgent'|'important'|'info';status:'open'|'resolved';
   reason:string;summary:string;suggestion:string;sources:string[];tracking:boolean;ignored:boolean;seen:boolean;feedback:'useful'|'irrelevant'|null;

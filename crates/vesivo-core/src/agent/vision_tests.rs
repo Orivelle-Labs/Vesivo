@@ -1045,6 +1045,15 @@ fn focus_observation_resumes_the_same_post_after_the_read_window() {
     v.agent_tick().unwrap();
     assert_eq!(h.count(), 0);
     assert_eq!(h.image_reads.lock().unwrap().len(), 3);
+    let focus_logs = |v: &mut Service| {
+        let logs = call(v, "diagnostics.list", json!({}));
+        items(&logs["records"])
+            .iter()
+            .filter(|r| r["module"] == "关注")
+            .cloned()
+            .collect::<Vec<_>>()
+    };
+    assert!(focus_logs(&mut v).is_empty());
     let item = json!({"topic":"上线窗口","key":"","title":"排期已调整","summary":"图片显示新排期","reason":"排期变更",
         "suggestion":"核实时间","status":"open","level":"important","sources":["om_window"]});
     h.push(answer(&json!({"items":[item]}).to_string()));
@@ -1054,6 +1063,10 @@ fn focus_observation_resumes_the_same_post_after_the_read_window() {
     assert_eq!(h.image_reads.lock().unwrap().len(), 6);
     let feed = call(&mut v, "agent.focusList", json!({"day":"","offset":0}));
     assert_eq!(feed["items"][0]["title"], "排期已调整", "{feed}");
+    let logs = focus_logs(&mut v);
+    assert_eq!(logs.len(), 1);
+    assert_eq!(logs[0]["task"], "关注分析");
+    assert_eq!(logs[0]["code"], "ok");
     assert_eq!(h.writes(), 0);
     assert!(v.agent.images.borrow().is_empty());
 }

@@ -11,6 +11,7 @@ import { ClientService } from '../../../src/client/service.mjs';
 import { FeishuCli } from '../../../src/cli/adapter.js';
 import { syntheticRuntimeEnvironment } from '../backend/owned-runtime-fixture.mjs';
 import { deferred, syntheticScopes, syntheticMessage, ok } from '../../phase2/fixtures.mjs';
+import { focusRecoveryFixture } from './focus-recovery-flow.mjs';
 
 const scratch = resolve('.local/phase4-test');
 mkdirSync(scratch, { recursive: true, mode: 0o700 });
@@ -195,6 +196,7 @@ try {
   let conflictOnDiscovery = true, conflictOnLearning = true;
   let conflictOnResume = false;
   let queuedDraft;
+  let focusRecovery;
   let reauthorizations=0;
   const dismissals = [];
   const confirmations = [];
@@ -221,6 +223,8 @@ try {
     // Synthetic display only. The native pipe tests bind the actual selected
     // texts, check the single-use model call, and persist the proposal.
     const local=data=>({requestId:request.requestId,ok:true,revision:service.revision,data});
+    const focusData=focusRecovery?.reply(request);
+    if (focusData!==undefined) return local(focusData);
     // The archival worker cannot recheck. The original live approval
     // represents the new ID returned by the native recheck transaction.
     if (request.method==='approvals.decide' && request.params.approvalId==='timed-out-draft') {
@@ -1984,6 +1988,12 @@ try {
   assert.equal(editedFocus.until,savedFocus.until);
   assert.equal(editedFocus.instruction,savedFocus.instruction);
   assert.equal(commands.filter(m=>m==='agent.focusSave').length,2);
+  await events;
+  service.bump();
+  focusRecovery=focusRecoveryFixture(page,work,nativeView(service.snapshot()));
+  await focusRecovery.check();
+  focusRecovery=undefined;
+  await page.evaluate(s=>globalThis.pushState(s),nativeView(service.snapshot()));
   assert.equal(modelRequests.length,10);
   clock+=33000;
   messages.push(syntheticMessage({id:'om_focus',chatId:'oc_group',atMs:clock-1200,text:'紧急 INC-120 窗口变化，验收未通过，发布可能延期。'}));

@@ -429,14 +429,14 @@ impl Service {
         result?;
         Ok(V::Null)
     }
-    pub(super) fn analyze_focus(&mut self, batch: &V) -> Result<()> {
+    pub(super) fn analyze_focus(&mut self, batch: &V, mut trace: Trace) -> Result<()> {
         let rule = &batch["rule"];
         let a = s(&rule["accountKey"]);
         let chat = s(&rule["chatId"]);
         let mut job = V::Null;
         self.agent.deadline =
             Some((self.now() + 65000).min(rule["until"].as_i64().unwrap_or(i64::MAX)));
-        let result = (|| -> Result<()> {
+        let result = (|| -> Result<Option<Code>> {
             job = self.agent_tx(|| {
                 let mut j=self.new_task(&json!({"chatId":chat,"businessKey":format!("focus-analysis:{}",self.id()),"title":"群动态分析","instruction":"","completionCriteria":"","source":{"type":"message","messageIds":[]}}))?;
                 j["focusAnalysis"] = rule["ruleId"].clone();
@@ -453,6 +453,7 @@ impl Service {
             let p = self.agent_base(&job, None, false)?;
             self.focus_check(rule)?;
             let mut images = self.image_job(&job, &p);
+            trace.step(Stage::Model, self.now());
             let msg = match self.infer_images(
                 &job,
                 &p,
@@ -465,23 +466,34 @@ impl Service {
                     self.focus_check(rule)?;
                     self.focus_defer(batch, at)?;
                     self.defer_images(images, at);
-                    return Ok(());
+                    // A read-credit wait is a continuation, not a failed
+                    // analysis or an additional attempt in the history.
+                    return Ok(None);
                 }
             };
             self.agent_base(&job, Some(&p), false)?;
-            let result = self.focus_finish(batch, &msg)?;
-            for item in items(&result["updates"]) {
-                self.update_focus_drafts(
-                    a,
-                    chat,
-                    FocusUpdate::Review("关注动态已更新"),
-                    Some(s(item)),
-                )?
-            }
+            // The batch is consumed only if updating its related drafts also
+            // succeeds. A failed save must still be available for owner retry.
+            let result = self.agent_tx(|| {
+                let result = self.focus_finish(batch, &msg, &mut trace)?;
+                for item in items(&result["updates"]) {
+                    self.update_focus_drafts(
+                        a,
+                        chat,
+                        FocusUpdate::Review("关注动态已更新"),
+                        Some(s(item)),
+                    )?
+                }
+                Ok(result)
+            })?;
             if yes(&result["notify"]) {
                 self.focus_alert.set(Some("urgent"))
             }
-            Ok(())
+            Ok(Some(if items(&result["updates"]).is_empty() {
+                Code::NoChange
+            } else {
+                Code::Ok
+            }))
         })();
         self.agent.deadline = None;
         if !job.is_null() {
@@ -494,8 +506,22 @@ impl Service {
                 [s(&job["taskId"])],
             )?;
         }
-        if result.is_err() && self.focus_rule(a, chat)?["ruleId"] == rule["ruleId"] {
-            self.focus_transition(batch, "failed")?
+        match result {
+            Ok(None) => {}
+            Ok(Some(code)) => {
+                self.finish_focus_trace(a, trace, code);
+            }
+            Err(error) => {
+                let code = self.focus_analysis_error(&mut trace, &job, &error);
+                if self.focus_rule(a, chat)?["ruleId"] == rule["ruleId"] {
+                    self.atomic(|| {
+                        self.focus_transition(batch, "failed")?;
+                        self.focus_failed(a, chat, trace, code)
+                    })?;
+                } else {
+                    self.finish_focus_trace(a, trace, code);
+                }
+            }
         }
         let changed = self.progress();
         self.focus_alert.set(None);
