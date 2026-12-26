@@ -72,7 +72,7 @@ try {
         calls.push(args.request);
         const version='2.3.4';
         if(method==='update.check'){
-          if(location.search==='?schedule' && calls.length===1)return reply({status:'current'});
+          if(window.upToDate || (location.search==='?schedule' && calls.length===1))return reply({status:'current'});
           return reply({status:'available',version});
         }
         if(method==='update.cancel' && params.downloadId===pending?.id){
@@ -99,6 +99,14 @@ try {
   const panel=page.getByRole('region',{name:'软件更新'});
   const button=name=>panel.getByRole('button',{name,exact:true});
   const shortcut=page.locator('.vs-version-link');
+  const settings=page.getByRole('link',{name:'设置',exact:true});
+  const badge=settings.locator('.vs-update-badge');
+  async function checkBadge(label) {
+    const hint=label ? label+' · v2.3.4' : null;
+    assert.equal(await badge.isVisible(),!!label);
+    assert.equal(await settings.getAttribute('title'),hint);
+    assert.equal(await settings.getAttribute('aria-description'),hint);
+  }
   const overview=page.getByRole('link',{name:'概览',exact:true});
   const progress=panel.getByRole('progressbar',{name:'下载进度'});
   await page.clock.install();
@@ -107,6 +115,7 @@ try {
   await page.waitForFunction(()=>window.calls.length>0);
   await shortcut.click();
   await panel.getByText('已是最新版本').waitFor();
+  await checkBadge(null);
   assert.equal(new URL(page.url()).hash,'#/settings');
   assert.equal(await page.evaluate(()=>document.activeElement.id),'software-updates');
   assert.equal(await page.getByRole('dialog').count(),0);
@@ -119,6 +128,7 @@ try {
   assert.deepEqual(await methods(),['update.check']);
   await page.clock.fastForward(60_000);
   await panel.getByText('正在下载 v2.3.4').waitFor();
+  await checkBadge('下载中');
   assert.deepEqual(await methods(),['update.check','update.check','update.download']);
   await page.evaluate(()=>window.reportProgress(8,8));
   await panel.getByText('正在验证 v2.3.4…').waitFor();
@@ -127,8 +137,9 @@ try {
 
   await page.goto(origin+'/');
   await shortcut.getByText('下载中').waitFor();
+  await checkBadge('下载中');
   assert.deepEqual(await methods(),['update.check','update.download']);
-  await shortcut.click();
+  await settings.click();
   await panel.getByText('25%').waitFor();
   assert.equal(await shortcut.locator('strong').count(),0);
   assert.equal(await progress.getAttribute('aria-valuenow'),'25');
@@ -143,6 +154,7 @@ try {
   assert.equal(await progress.getAttribute('aria-valuenow'),null);
   await button('取消下载').click();
   await panel.getByText('发现新版本 v2.3.4').waitFor();
+  await checkBadge('有新版本');
   assert.equal(await progress.count(),0);
   await button('下载更新').click();
   await panel.getByText('v2.3.4 已就绪').waitFor();
@@ -150,6 +162,7 @@ try {
   await overview.click();
   await shortcut.getByText('可安装').waitFor();
   await page.emulateMedia({colorScheme:'dark'});
+  await checkBadge('可安装');
   await shortcut.click();
   await panel.getByText('v2.3.4 已就绪').waitFor();
   assert.doesNotMatch(await panel.innerText(),/GitHub|安装前|备份|验签|稍后再说/);
@@ -161,16 +174,22 @@ try {
   await button('重新检查').click();
   await panel.getByText('发现新版本 v2.3.4').waitFor();
   assert.equal((await methods()).at(-1),'update.check');
+  await page.evaluate(()=>{window.upToDate=true;});
+  await page.clock.fastForward(120*60_000);
+  await panel.getByText('已是最新版本').waitFor();
+  await checkBadge(null);
   await panel.getByRole('switch',{name:'自动检查并下载'}).click();
   await panel.locator('[role="switch"][aria-checked="false"]').waitFor();
   await page.reload();
   await panel.getByText('尚未检查更新').waitFor();
+  await checkBadge(null);
   assert.deepEqual(await methods(),[]);
   await page.clock.fastForward(120*60_000);
   await shortcut.click();
   assert.deepEqual(await methods(),[]);
   await button('检查更新').click();
   await button('下载更新').waitFor();
+  await checkBadge('有新版本');
   assert.deepEqual(await methods(),['update.check']);
   await page.goto(origin+'/?ambiguous');
   await page.getByRole('alert').getByText('暂不支持此操作。').waitFor();
