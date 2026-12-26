@@ -16,6 +16,7 @@ import './memory.css';
 import './settings.css';
 import './diagnostics.css';
 import './motion.css';
+import './launch.css';
 
 const router = createRouter({
   history: createWebHashHistory(),

@@ -10,10 +10,12 @@ import DiagnosticsDialog from './components/DiagnosticsDialog.vue';
 import { useUpdates } from './stores/updates';
 import { useClientStore } from './stores/client';
 import { useMenubar } from './menubar';
+import { useLaunch } from './composables/useLaunch';
 import { useSelectionIndicator } from './composables/useSelectionIndicator';
 
 const client = useClientStore();
 const route = useRoute();
+const { launching, canvas: launchMark } = useLaunch();
 const sidebar = useSelectionIndicator(() => route.name);
 const router = useRouter();
 const updates = useUpdates();
@@ -49,7 +51,7 @@ onBeforeUnmount(() => { systemTheme.removeEventListener('change', applyAppearanc
 </script>
 
 <template>
-  <div id="vesivo-ui" lang="zh-CN" aria-label="Vesivo macOS 客户端">
+  <div id="vesivo-ui" :class="{ 'vs-launching': launching }" lang="zh-CN" aria-label="Vesivo macOS 客户端">
     <main v-if="client.transitionRequired" class="vs-transition" aria-labelledby="transition-title" data-tauri-drag-region>
       <section>
         <img class="vs-brand-symbol" src="./assets/vesivo-mark.svg" alt="" draggable="false" />
@@ -63,7 +65,7 @@ onBeforeUnmount(() => { systemTheme.removeEventListener('change', applyAppearanc
         </div>
       </section>
     </main>
-    <div v-else class="vs-window">
+    <div v-else class="vs-window" :inert="launching">
       <aside ref="sidebar" class="vs-sidebar">
         <div class="vs-traffic" data-tauri-drag-region aria-hidden="true"></div>
         <div class="vs-brand" data-tauri-drag-region>
@@ -111,6 +113,7 @@ onBeforeUnmount(() => { systemTheme.removeEventListener('change', applyAppearanc
       <DiagnosticsDialog v-if="client.diagnostics" :target="client.diagnostics.id" @close="client.diagnostics=null" />
       <ConnectionDialog v-else />
     </div>
+    <canvas v-if="launching" ref="launchMark" class="vs-launch-mark" width="336" height="336" aria-hidden="true"></canvas>
   </div>
 </template>
 

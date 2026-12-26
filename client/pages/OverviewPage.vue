@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue';
+import { computed, inject, onMounted, ref, watch } from 'vue';
 import type { UpcomingTask } from '../../shared/agent';
 import { useClientStore } from '../stores/client';
+import { launchTime, launchDuration } from '../composables/useLaunch';
 import { useTurnClickGuard } from '../composables/useTurnClickGuard';
 import { type ConversationItem, progressLabel, reviewLabel, reviewIdentity, turnSize } from '../conversations';
 import { timeLabel } from '../conversation-history';
@@ -10,11 +11,14 @@ import MessageText from '../components/MessageText.vue';
 import ConversationAvatar from '../components/ConversationAvatar.vue';
 import ConversationReview from '../components/ConversationReview.vue';
 import IncomingTrend from '../components/IncomingTrend.vue';
+import LakeBirds from '../components/LakeBirds.vue';
 import OverviewControls from '../components/OverviewControls.vue';
 import Modal from '../components/Modal.vue';
 import Icon from '../components/Icon.vue';
 
 const client = useClientStore();
+// Snapshot once per mount so the normal page entrance cannot replay on handoff.
+const landing = (inject(launchTime, undefined)?.value ?? launchDuration) < launchDuration;
 const guardTurnClick = useTurnClickGuard();
 const date = computed(() => new Date(client.now));
 const greeting = computed(() => {
@@ -100,9 +104,9 @@ async function complete() {
 }
 </script>
 <template>
-  <div class="vo">
+  <div class="vo" :class="{ 'vo-landing': landing }">
     <header data-tauri-drag-region>
-      <div class="scene" aria-hidden="true"></div>
+      <div class="scene" aria-hidden="true"><LakeBirds /></div>
       <div class="hello">
         <div class="greeting" data-tauri-drag-region>
           <h1 data-tauri-drag-region><template v-if="name"><span data-tauri-drag-region :title="name">{{name}}</span>，</template>{{greeting}}</h1>
