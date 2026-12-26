@@ -601,15 +601,21 @@ impl WorkerChild {
     }
     fn stop(&mut self) -> NativeResult<()> {
         if !self.group_signalled {
+            let grace = Duration::from_millis(1200);
             #[cfg(unix)]
-            self.signal_group(libc::SIGTERM);
-            // Do not try_wait here: even an already-exited leader must retain
-            // its PID until the last group signal, including a resistant child.
-            thread::sleep(Duration::from_millis(1200));
-            #[cfg(unix)]
-            self.signal_group(libc::SIGKILL);
-            #[cfg(not(unix))]
-            if self.child.kill().is_err() {
+            {
+                self.signal_group(libc::SIGTERM);
+                // Keep the leader's PID until the last group signal,
+                // including when a resistant child outlives the leader.
+                thread::sleep(grace);
+                self.signal_group(libc::SIGKILL);
+            }
+            // On Windows the private input pipe has been closed. Let the
+            // worker release its database and owner records on EOF. Only a
+            // job that does not finish within the grace period needs a kill.
+            #[cfg(windows)]
+            if !matches!(self.child.wait_timeout(grace), Ok(Some(_))) && self.child.kill().is_err()
+            {
                 self.signal_failed = true;
             }
             self.group_signalled = true;
@@ -1819,6 +1825,13 @@ impl Worker {
             expected_revision,
         })
     }
+    fn close_input(&self) {
+        // A blocked writer must not make shutdown unbounded. Once the job
+        // has stopped we can retry taking the pipe without sending more data.
+        if let Ok(mut stdin) = self.stdin.try_lock() {
+            stdin.take();
+        }
+    }
     pub fn stop(&self) -> NativeResult<()> {
         self.end_manual_summary(None);
         self.stopped.store(true, Ordering::SeqCst);
@@ -1828,6 +1841,8 @@ impl Worker {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .clear();
+        #[cfg(windows)]
+        self.close_input();
         let helper_stopped = {
             let mut slot = self.child.lock().unwrap_or_else(|e| e.into_inner());
             match slot.as_mut() {
@@ -1842,9 +1857,7 @@ impl Worker {
                 None => Ok(()),
             }
         };
-        if let Ok(mut stdin) = self.stdin.try_lock() {
-            stdin.take();
-        }
+        self.close_input();
         codex_stopped.and(helper_stopped)
     }
     pub fn sync_model_metadata(&self) -> NativeResult<()> {

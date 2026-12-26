@@ -591,6 +591,11 @@ fn reader(host: Arc<Channel>, tx: SyncSender<Event>) {
     STOP.store(true, Ordering::Release);
 }
 fn run() -> Result<()> {
+    #[cfg(windows)]
+    if env::args_os().nth(1).is_some_and(|s| s == "--feishu-admin") {
+        // Installer only. Never open desktop databases or start the CLI.
+        return windows::admin(env::args_os().skip(2));
+    }
     let var = |name: &str| {
         env::var_os(name)
             .map(PathBuf::from)
@@ -628,6 +633,9 @@ fn run() -> Result<()> {
     #[cfg(all(windows, not(debug_assertions)))]
     {
         use vesivo_core::platform;
+        if platform::installation_active() {
+            return Err(safe_error("conflict"));
+        }
         let intended = platform::desktop_profile()?;
         if platform::path_id(&intended)? != platform::path_id(&host.root)? {
             return Err(safe_error("unsupported"));

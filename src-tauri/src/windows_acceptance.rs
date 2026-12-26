@@ -346,9 +346,14 @@ pub(super) fn run(app: tauri::App, mut events: impl FnMut(&AppHandle, RunEvent) 
     {
         probe.abort("shutdown");
     }
+    if !probe.profile.join("client.sqlite").is_file()
+        || !matches!(probe.profile.join("client.owner").try_exists(), Ok(false))
+    {
+        probe.abort("desktop_owner");
+    }
     if probe
         .write(json!({
-            "ok":true,"window":true,"snapshot":true,"home":true,"shutdown":true,
+            "ok":true,"window":true,"snapshot":true,"home":true,"shutdown":true,"owner_released":true,
             "auth_private":true,"auth_isolated":true,"auth_ipc_disabled":true,"auth_cleanup":true,
             "launch_animation":true,"launch_interactive":true,"launch_reduced_motion":true,
             "focus_notification":true,"power_lifecycle":true,"tray_panel":true

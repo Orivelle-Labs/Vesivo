@@ -22,6 +22,12 @@ export async function checkWindowsLaunch(page, server) {
   }
   await page.locator('a[href="#/settings"]').click();
   await page.getByText('收起到系统托盘', { exact: true }).waitFor();
+  const updates = page.getByRole('region', { name: '软件更新' });
+  await updates.getByText('Windows 工程版暂未开放在线更新。', { exact: true }).waitFor();
+  assert.doesNotMatch(await updates.innerText(), /DMG|自动检查并下载/);
+  assert.equal(await updates.locator('button').count(), 0);
+  await page.clock.fastForward(120 * 60_000);
+  assert.deepEqual(await page.evaluate(() => window.calls.filter(c => c.method.startsWith('update.'))), []);
   await page.locator('a[href="#/conversations"]').click();
   await page.locator('.searchbar').getByText('Ctrl+K', { exact: true }).waitFor();
   await page.keyboard.press('Control+k');
@@ -37,5 +43,5 @@ export async function checkWindowsLaunch(page, server) {
     assert.equal(await button('彻底清除').isDisabled(), blocked);
     assert.equal(await page.getByText(/飞书专用服务未就绪。清除配置/).count(), Number(blocked));
   }
-  console.log('Windows launch, reduced motion, tray preference, Ctrl+K and offline cleanup controls passed.');
+  console.log('Windows launch, reduced motion, disabled updates, tray preference, Ctrl+K and offline cleanup controls passed.');
 }

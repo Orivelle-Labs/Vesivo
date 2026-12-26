@@ -924,6 +924,13 @@ mod codex_publication_tests {
 }
 
 pub fn run() {
+    // Do not keep the executable mapped in a startup-error window when an
+    // administrator is switching or retiring this installation. A host which
+    // started earlier is protected by the installer's exclusive image probe.
+    #[cfg(all(windows, not(debug_assertions)))]
+    if vesivo_core::platform::installation_active() {
+        return;
+    }
     #[cfg(windows)]
     focus_notification::initialize();
     let builder = tauri::Builder::default()

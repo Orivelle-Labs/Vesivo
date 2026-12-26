@@ -14,9 +14,9 @@ const safePath = value => typeof value === 'string' && value.length > 0 && !isAb
 const safeText = value => typeof value === 'string' && value.length > 0 && !/[\r\n\u0000]/.test(value);
 const secureURL = value => { try { const url = new URL(value); return url.protocol === 'https:' && !url.username && !url.password && !url.hash; } catch { return false; } };
 const immutableURL = value => secureURL(value) && /^https:\/\/raw\.githubusercontent\.com\/[^/]+\/[^/]+\/[a-f0-9]{40}\//.test(value);
-const packageKey = item => `${item.name}@${item.version}|${item.source}`;
+export const packageKey = item => `${item.name}@${item.version}|${item.source}`;
 
-function regularFile(base, path) {
+export function regularFile(base, path) {
   if (!safePath(path)) throw Error('Unsafe license file path');
   let full = base;
   if (!lstatSync(base).isDirectory() || lstatSync(base).isSymbolicLink()) throw Error('License package directory must be real');
@@ -29,9 +29,9 @@ function regularFile(base, path) {
 }
 
 /** Include nested third-party notices, but never mistake copying.rs for a license. */
+const isNotice = name => /^(?:licen[sc]e|copying|notice|copyright)(?:$|[._-])/i.test(name) && !/\.(?:rs|c|cc|cpp|h|hpp|js|mjs|ts|py|sh|json)$/i.test(name);
 export function scanLicenseFiles(base) {
   const found = [];
-  const isNotice = name => /^(?:licen[sc]e|copying|notice|copyright)(?:$|[._-])/i.test(name) && !/\.(?:rs|c|cc|cpp|h|hpp|js|mjs|ts|py|sh|json)$/i.test(name);
   function walk(dir, prefix = '') {
     for (const entry of readdirSync(dir, { withFileTypes: true }).sort((a, b) => order(a.name, b.name))) {
       if (entry.name.startsWith('.') || ['node_modules', 'target'].includes(entry.name)) continue;
@@ -104,7 +104,32 @@ export function cargoMetadata(root = ROOT) {
   try { return JSON.parse(result.stdout); } catch { throw Error('Invalid Cargo metadata output'); }
 }
 
-export function cargoGraph(root, metadata) {
+// Both supported hosts ship bsdtar. Read members on stdout only; never extract
+// third-party paths into the checkout.
+const tar = process.platform === 'win32' ? join(process.env.SystemRoot, 'System32/tar.exe') : '/usr/bin/tar';
+function archiveMatches(archive, path, bytes, maxBuffer = 4 * 1024 * 1024) {
+  const result = spawnSync(tar, ['-xOf', archive, path], { timeout: 10000, maxBuffer, windowsHide: true });
+  return result.status === 0 && result.stdout.equals(bytes);
+}
+
+/** For crates without a reviewed file list, derive it from the locked archive,
+ * never from the installed tree alone. validatedFiles verifies both directions. */
+export function cargoArchiveNotices(item) {
+  const prefix = `${item.name}-${item.version}/`;
+  const result = spawnSync(tar, ['-tf', item.archive], { timeout: 10000, maxBuffer: 16 * 1024 * 1024, windowsHide: true });
+  if (result.status !== 0) throw Error(`Cannot inspect locked archive: ${item.name}@${item.version}`);
+  const entries = new TextDecoder('utf-8', { fatal: true }).decode(result.stdout).split(/\r?\n/).filter(path => path && !path.endsWith('/'));
+  const paths = entries.map(path => {
+    if (!path.startsWith(prefix) || !safePath(path.slice(prefix.length))) throw Error('Invalid crate member path');
+    return path.slice(prefix.length);
+  });
+  if (new Set(paths).size !== paths.length || paths.includes('.cargo_vcs_info.json') !== existsSync(join(item.directory, '.cargo_vcs_info.json'))) throw Error('Cargo archive inventory differs from installed package');
+  return paths.filter(path => isNotice(basename(path))).sort(order).map(path => ({
+    origin: 'package', path, sha256: sha256(readFileSync(regularFile(item.directory, path))),
+  }));
+}
+
+export function cargoGraph(root, metadata, cargoHome = join(root, '.local/cargo-home')) {
   if (!Array.isArray(metadata?.packages) || !Array.isArray(metadata?.resolve?.nodes) || !Array.isArray(metadata?.workspace_members)) throw Error('Cargo resolve graph unavailable');
   const packages = new Map(metadata.packages.map(item => [item.id, item])), nodes = new Map(metadata.resolve.nodes.map(item => [item.id, item]));
   const reached = new Set(), checksums = cargoChecksums(root);
@@ -112,19 +137,17 @@ export function cargoGraph(root, metadata) {
   if (!metadata.workspace_members.some(id => packages.get(id)?.manifest_path === join(root, 'src-tauri/Cargo.toml'))) throw Error('Cargo metadata does not own this project');
   for (const id of metadata.workspace_members) visit(id);
   return [...reached].map(id => packages.get(id)).filter(item => item.source).map(item => {
-    const directory = dirname(item.manifest_path), key = packageKey(item), checksum = checksums.get(key), cache = join(root, '.local/cargo-home/registry/src') + sep;
-    if (!item.source.startsWith('registry+') || !directory.startsWith(cache) || !/^[a-zA-Z0-9_-]+$/.test(item.name) || !safeText(item.version) || !safeText(item.license)) throw Error('Unsupported Cargo dependency identity or license');
-    const cacheRelative = relative(join(root, '.local/cargo-home/registry/src'), directory).split(sep).join('/');
-    const archive = regularFile(join(root, '.local/cargo-home/registry/cache'), `${cacheRelative}.crate`);
+    const directory = dirname(item.manifest_path), key = packageKey(item), checksum = checksums.get(key);
+    const cacheRelative = relative(join(cargoHome, 'registry/src'), directory).split(sep).join('/');
+    if (!item.source.startsWith('registry+') || !safePath(cacheRelative) || cacheRelative.split('/').length !== 2 || basename(directory) !== `${item.name}-${item.version}` || !/^[a-zA-Z0-9_-]+$/.test(item.name) || !safeText(item.version) || !safeText(item.license)) throw Error(`Unsupported Cargo dependency identity or license: ${item.name}@${item.version}`);
+    const archive = regularFile(join(cargoHome, 'registry/cache'), `${cacheRelative}.crate`);
     if (!checksum || sha256(readFileSync(archive)) !== checksum) throw Error('Cargo package archive checksum differs from Cargo.lock');
     const manifest = readFileSync(regularFile(directory, 'Cargo.toml'));
-    const originalManifest = spawnSync('/usr/bin/tar', ['-xOf', archive, `${item.name}-${item.version}/Cargo.toml`], { timeout: 10000, maxBuffer: 1024 * 1024 });
-    if (originalManifest.status !== 0 || !originalManifest.stdout.equals(manifest)) throw Error('Cached Cargo manifest differs from the locked package archive');
+    if (!archiveMatches(archive, `${item.name}-${item.version}/Cargo.toml`, manifest, 1024 * 1024)) throw Error(`Cached Cargo manifest differs from the locked package archive: ${item.name}@${item.version}`);
     let upstream = null;
     if (existsSync(join(directory, '.cargo_vcs_info.json'))) {
       const bytes = readFileSync(regularFile(directory, '.cargo_vcs_info.json'));
-      const original = spawnSync('/usr/bin/tar', ['-xOf', archive, `${item.name}-${item.version}/.cargo_vcs_info.json`], { timeout: 10000, maxBuffer: 1024 * 1024 });
-      if (original.status !== 0 || !original.stdout.equals(bytes)) throw Error('Cargo source revision differs from the locked archive');
+      if (!archiveMatches(archive, `${item.name}-${item.version}/.cargo_vcs_info.json`, bytes, 1024 * 1024)) throw Error('Cargo source revision differs from the locked archive');
       const vcs = JSON.parse(bytes);
       if (/^[a-f0-9]{40}$/.test(vcs.git?.sha1 ?? '') && (vcs.path_in_vcs === '' || safePath(vcs.path_in_vcs))) upstream = { revision: vcs.git.sha1, pathInVcs: vcs.path_in_vcs };
     }
@@ -147,15 +170,13 @@ function validatedFiles(item, locked, root) {
     const bytes = readFileSync(regularFile(file.origin === 'package' ? item.directory : root, file.path));
     if (sha256(bytes) !== file.sha256) throw Error(`License digest mismatch: ${item.name}@${item.version}`);
     if (file.origin === 'package' && item.archive) {
-      const original = spawnSync('/usr/bin/tar', ['-xOf', item.archive, `${item.name}-${item.version}/${file.path}`], { timeout: 10000, maxBuffer: 4 * 1024 * 1024 });
-      if (original.status !== 0 || !original.stdout.equals(bytes)) throw Error('Cargo notice differs from the locked package archive');
+      if (!archiveMatches(item.archive, `${item.name}-${item.version}/${file.path}`, bytes)) throw Error(`Cargo notice differs from the locked package archive: ${item.name}@${item.version}`);
     }
     if (file.role === 'upstream-notice-excerpt') {
       if (!item.archive || !safePath(file.packageSourcePath) || !/^[a-f0-9]{64}$/.test(file.sourceSha256 ?? '') || !Number.isSafeInteger(file.lineStart) || !Number.isSafeInteger(file.lineEnd) || file.lineStart < 1 || file.lineEnd < file.lineStart) throw Error('Invalid source notice excerpt');
       const source = readFileSync(regularFile(item.directory, file.packageSourcePath));
-      const original = spawnSync('/usr/bin/tar', ['-xOf', item.archive, `${item.name}-${item.version}/${file.packageSourcePath}`], { timeout: 10000, maxBuffer: 4 * 1024 * 1024 });
       const excerpt = Buffer.from(source.toString('utf8').split('\n').slice(file.lineStart - 1, file.lineEnd).join('\n') + '\n');
-      if (sha256(source) !== file.sourceSha256 || original.status !== 0 || !original.stdout.equals(source) || !excerpt.equals(bytes)) throw Error('Upstream notice excerpt differs from original source');
+      if (sha256(source) !== file.sourceSha256 || !archiveMatches(item.archive, `${item.name}-${item.version}/${file.packageSourcePath}`, source) || !excerpt.equals(bytes)) throw Error('Upstream notice excerpt differs from original source');
     }
     const text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
     if (!text.trim() || /\u0000/.test(text)) throw Error(`Empty or nontext license input: ${item.name}@${item.version}`);
@@ -177,6 +198,11 @@ function projectNotices(root) {
 export function generateNotices({ root = ROOT, metadata = cargoMetadata(root), licenseLock = json(join(root, 'config/third-party-license-lock.json')), bundledNode = false } = {}) {
   if (licenseLock.schemaVersion !== 1 || licenseLock.target !== 'aarch64-apple-darwin' || !Array.isArray(licenseLock.npm) || !Array.isArray(licenseLock.cargo)) throw Error('Unsupported third-party license lock');
   const npm = npmGraph(root), cargo = cargoGraph(root, metadata);
+  return assembleNotices({ root, npm, cargo, licenseLock, bundledNode });
+}
+
+/** Both platforms pass the exact set of entries expected for their graph. */
+export function assembleNotices({ root, npm, cargo, licenseLock, bundledNode = false, platform = 'macOS arm64', resources = 'Contents/Resources/resources', bundled = [] }) {
   const npmLocks = new Map(licenseLock.npm.map(item => [item.path, item])), cargoLocks = new Map(licenseLock.cargo.map(item => [packageKey(item), item]));
   if (npmLocks.size !== licenseLock.npm.length || cargoLocks.size !== licenseLock.cargo.length || !sameSet(new Set(npm.map(item => item.path)), new Set(npmLocks.keys())) || !sameSet(new Set(cargo.map(packageKey)), new Set(cargoLocks.keys()))) throw Error('Dependency graph differs from reviewed license lock');
   const records = [];
@@ -191,18 +217,21 @@ export function generateNotices({ root = ROOT, metadata = cargoMetadata(root), l
     'Vesivo — Third-party licenses and notices',
     '',
     'This file retains the declared licenses, original notices, and source references',
-    'for the locked npm production graph and the reachable macOS arm64 Cargo graph,',
+    `for the locked npm production graph and the reachable ${platform} Cargo graph,`,
     'including build dependencies. It is a provenance record, not a legal conclusion.',
     'Canonical license terms are labelled separately from upstream copyright notices;',
     'template copyright placeholders are not an attribution to the dependency.',
     bundledNode
       ? 'Node.js, the Lark CLI, and Lucide notices are also retained separately under'
       : 'The Lark CLI and Lucide notices are also retained separately under',
-    'Contents/Resources/resources/licenses/ in the application bundle.',
+    `${resources}/licenses/ in the application bundle.`,
     '',
     `Packages: npm ${npm.length}; Cargo ${cargo.length}.`,
     '',
   ];
+  for (const component of bundled) {
+    lines.push('='.repeat(78), ...component.details, `Notice SHA-256: ${component.sha256}`, '', component.text, '');
+  }
   for (const item of records) {
     lines.push('='.repeat(78), `${item.ecosystem}: ${item.name} ${item.version}`, `Declared license: ${item.declaredLicense}`);
     if (item.ecosystem === 'npm') lines.push(`Locked package: ${item.path.replace(/^node_modules\//, '')}`, `Source: ${item.source}`, `Integrity: ${item.integrity}`);
@@ -224,12 +253,12 @@ export function generateNotices({ root = ROOT, metadata = cargoMetadata(root), l
   }
   const text = lines.join('\n');
   if (/(?:\/Users\/|\/home\/|\/private\/(?:tmp|var)\/|file:\/\/|[A-Za-z]:\\|sk-[A-Za-z0-9_-]{16,}|-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----)/.test(text) || text.includes(root)) throw Error('Local path or credential marker in notices');
-  return { text, sha256: sha256(Buffer.from(text)), npmPackages: npm.length, cargoPackages: cargo.length, licenseFiles: records.reduce((sum, item) => sum + item.files.length, 0), supplementalReferences: records.reduce((sum, item) => sum + item.files.filter(file => file.origin === 'supplement').length, 0) };
+  return { text, sha256: sha256(Buffer.from(text)), npmPackages: npm.length, cargoPackages: cargo.length, licenseFiles: records.reduce((sum, item) => sum + item.files.length, bundled.length), supplementalReferences: records.reduce((sum, item) => sum + item.files.filter(file => file.origin === 'supplement').length, 0) };
 }
 
-export function writeNotices(out, options = {}) {
-  const root = realpathSync(options.root ?? ROOT), target = resolve(root, out), path = relative(root, target);
-  if (!safePath(path) || path.split('/').some(part => ['.git', '.agents', '.codex', '.aws'].includes(part))) throw Error('Notice output must be a project-owned file');
+export function writeNoticeFile(root, out, generate) {
+  const target = resolve(root, out), path = relative(root, target).split(sep).join('/');
+  if (!safePath(path) || path.includes(':') || path.split('/').some(part => ['.git', '.agents', '.codex', '.aws'].includes(part.toLowerCase()))) throw Error('Notice output must be a project-owned file');
   let parent = root;
   for (const part of path.split('/').slice(0, -1)) {
     parent = join(parent, part);
@@ -237,6 +266,19 @@ export function writeNotices(out, options = {}) {
     const stat = lstatSync(parent); if (!stat.isDirectory() || stat.isSymbolicLink()) throw Error('Unsafe notice output directory');
   }
   if (existsSync(target)) regularFile(root, path);
+  const result = generate(parent);
+  const pending = join(dirname(target), `.notices-${randomUUID()}.pending`);
+  try { writeFileSync(pending, result.text, { flag: 'wx', mode: 0o644 }); renameSync(pending, target); }
+  finally { rmSync(pending, { force: true }); }
+  return { ...result, out: path };
+}
+
+export function writeNotices(out, options = {}) {
+  const root = realpathSync(options.root ?? ROOT);
+  return writeNoticeFile(root, out, parent => generateNotices({ ...options, root, bundledNode: hasBundledNode(parent) }));
+}
+
+function hasBundledNode(parent) {
   // Historical archives retain their own notices when explicitly inspected.
   // Bind the statement to this app's payload, not to the build toolchain.
   let bundledNode = false;
@@ -253,11 +295,7 @@ export function writeNotices(out, options = {}) {
       throw Error('Unexpected legacy runtime or JavaScript worker resource in v5');
     for (const file of ['licenses/lark-cli-LICENSE', 'licenses/lucide-LICENSE']) regularFile(resources, file);
   }
-  const result = generateNotices({ ...options, root, bundledNode });
-  const pending = join(dirname(target), `.notices-${randomUUID()}.pending`);
-  try { writeFileSync(pending, result.text, { flag: 'wx', mode: 0o644 }); renameSync(pending, target); }
-  finally { rmSync(pending, { force: true }); }
-  return { ...result, out: path };
+  return bundledNode;
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
