@@ -140,11 +140,18 @@ try {
 
     # Force an interrupted shell update. Recovery still needs the locked
     # shortcut and must leave a resumable intent until the lock is released.
+    # The old image is already incomplete. After rollback its registration
+    # must remain disabled and a new repair must still be possible.
+    [IO.File]::Delete((Join-Path $app 'resources\worker\vesivo-worker.exe'))
     $busy = [IO.File]::Open($link,'Open','Read','ReadWrite')
     try { Invoke-Setup 'interrupted_shortcut' $Candidate $one 46 }
     finally { $busy.Dispose() }
     $state = Get-Content -LiteralPath (Join-Path $base 'Setup\installation.json') -Raw | ConvertFrom-Json
     if (!$state.change) { throw 'An interrupted update had no repair intent.' }
+    $name = Get-ServiceName $one
+    $service = Get-ItemProperty -LiteralPath "HKLM:\SYSTEM\CurrentControlSet\Services\$name"
+    if ($service.Start -ne 4) { throw 'An incomplete previous image must stay disabled.' }
+    $report.checks += 'damaged_predecessor_disabled'
     Invoke-Setup 'resume_previous' $Baseline $one
     Confirm-Install $Baseline @($one)
     Invoke-Profile $one 'reopen'

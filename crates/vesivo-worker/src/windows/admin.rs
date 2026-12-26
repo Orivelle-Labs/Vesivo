@@ -144,7 +144,9 @@ impl Manager {
                     return Err(denied());
                 }
                 let start = self.registry.inspect(&service, &id, creating)?;
-                if self.state.mode == Mode::Idle && start != SERVICE_DEMAND_START {
+                if (self.state.mode == Mode::Idle && start != SERVICE_DEMAND_START)
+                    || (self.state.mode == Mode::Repair && start != SERVICE_DISABLED)
+                {
                     return Err(denied());
                 }
                 items.push((id, service));
@@ -174,7 +176,7 @@ impl Manager {
     fn quiesce(&mut self) -> io::Result<()> {
         let items = self.preflight()?;
         if !self.pending() {
-            if self.state.mode != Mode::Idle {
+            if !matches!(self.state.mode, Mode::Idle | Mode::Repair) {
                 return Err(denied());
             }
             let mut next = self.state.clone();
@@ -329,14 +331,12 @@ impl Manager {
         self.finish()
     }
 
-    fn rollback(&mut self) -> io::Result<()> {
+    fn rollback(&mut self, restored_verified: bool) -> io::Result<()> {
         if !self.pending() {
             return Ok(());
         }
         self.quiesce()?;
-        if self.state.users.iter().any(|u| u.active) {
-            image::installed(&self.root, None)?;
-        }
+
         // Only retire a new registration. Never delete or grant access to
         // files inside the service-created profile, including on failure.
         if let Some(index) = self
@@ -369,6 +369,16 @@ impl Manager {
             self.publish(next)?;
         }
         self.prepare_all()?;
+        if self.state.users.iter().any(|u| u.active) {
+            if !restored_verified {
+                // Keep the committed user set and the disabled services.
+                // A new transaction may repair or uninstall it normally.
+                let mut next = self.state.clone();
+                next.mode = Mode::Repair;
+                return self.publish(next);
+            }
+            image::installed(&self.root, None)?;
+        }
         self.finish()
     }
 
@@ -377,7 +387,7 @@ impl Manager {
             return Err(denied());
         }
         let items = self.preflight()?;
-        if self.state.mode == Mode::Idle {
+        if matches!(self.state.mode, Mode::Idle | Mode::Repair) {
             if !self.state.users.iter().any(|u| u.active) {
                 return Ok(());
             }

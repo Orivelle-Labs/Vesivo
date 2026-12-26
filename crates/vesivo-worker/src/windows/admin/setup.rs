@@ -193,8 +193,20 @@ impl Layout {
                             rename(&self.previous, &self.root, false)?;
                         }
                     }
-                    self.integrate(j.current.as_ref().filter(|_| had_tree))?;
-                    m.rollback()?;
+                    let original = j.current.as_ref().filter(|_| had_tree);
+                    let verified =
+                        original.is_some_and(|old| files::verify(&self.root, old).is_ok());
+                    if verified {
+                        self.integrate(original)?;
+                    } else {
+                        // A damaged predecessor must stay offline. Keep its
+                        // uninstall registration but do not offer to launch it.
+                        phase(46);
+                        shortcut::update(&self.root, false)?;
+                        phase(47);
+                        registry::update(&self.root, original.map(Install::label).as_deref())?;
+                    }
+                    m.rollback(verified)?;
                 }
                 if exists(&self.previous)? {
                     return Err(denied());

@@ -97,6 +97,20 @@ fn interrupted_registration_preserves_the_former_owner_without_reactivating_reti
 }
 
 #[test]
+fn a_damaged_installation_preserves_only_the_committed_owners_for_repair() {
+    let mut state = two_users();
+    state.mode = Mode::Repair;
+    let bytes = serde_json::to_vec(&state).unwrap();
+    let recovered: Inventory = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(state, recovered);
+    recovered.validate().unwrap();
+    assert!(recovered.wanted(&recovered.users[0]));
+    assert!(!recovered.wanted(&recovered.users[1]));
+    assert!(recovered.requested().is_none());
+    assert!(!recovered.creating(A) && !recovered.creating(B));
+}
+
+#[test]
 fn duplicate_identities_cross_channel_and_incomplete_journals_are_rejected() {
     let mut state = two_users();
     state.users[1].owner = A.into();

@@ -74,7 +74,7 @@ pub(super) fn preflight(root: &Path, managed: bool) -> io::Result<()> {
     }
     let mut target = vec![0u16; 32768];
     let mut bytes = (target.len() * 2) as u32;
-    check(unsafe {
+    let status = unsafe {
         RegGetValueW(
             key.0,
             null(),
@@ -84,7 +84,33 @@ pub(super) fn preflight(root: &Path, managed: bool) -> io::Result<()> {
             target.as_mut_ptr().cast(),
             &mut bytes,
         )
-    })?;
+    };
+    if status == ERROR_FILE_NOT_FOUND {
+        // A known transaction may have stopped between creating the key
+        // and writing its first value. Never claim a populated foreign key.
+        let (mut children, mut values) = (0, 0);
+        check(unsafe {
+            RegQueryInfoKeyW(
+                key.0,
+                null_mut(),
+                null_mut(),
+                null(),
+                &mut children,
+                null_mut(),
+                null_mut(),
+                &mut values,
+                null_mut(),
+                null_mut(),
+                null_mut(),
+                null_mut(),
+            )
+        })?;
+        if children == 0 && values == 0 {
+            return Ok(());
+        }
+        return Err(denied());
+    }
+    check(status)?;
     let path = wide(root.to_str().ok_or_else(denied)?);
     if bytes as usize != path.len() * 2 || !target.starts_with(&path) {
         return Err(denied());

@@ -30,6 +30,9 @@ pub(super) struct User {
 #[serde(tag = "action", rename_all = "lowercase", deny_unknown_fields)]
 pub(super) enum Mode {
     Idle,
+    // The last committed registration set is retained but cannot start
+    // until a verified replacement has restored the damaged installation.
+    Repair,
     Install {
         requested: Option<String>,
         creating: Option<String>,
