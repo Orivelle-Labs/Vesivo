@@ -23,7 +23,7 @@ const server = createServer((request, response) => {
   if (!path.startsWith(dist + sep) && path !== dist) { response.writeHead(403); response.end(); return; }
   try {
     const target = path === dist ? join(dist, 'index.html') : path;
-    response.setHeader('Content-Type', ({ '.html': 'text/html', '.js': 'application/javascript', '.css': 'text/css', '.svg':'image/svg+xml' })[extname(target)] ?? 'application/octet-stream');
+    response.setHeader('Content-Type', ({ '.html': 'text/html', '.js': 'application/javascript', '.css': 'text/css', '.svg':'image/svg+xml', '.webp':'image/webp' })[extname(target)] ?? 'application/octet-stream');
     response.end(readFileSync(target));
   } catch { response.writeHead(404); response.end(); }
 });
@@ -122,6 +122,9 @@ try {
   const methods = async () => (await calls()).map(c=>c.method);
   await page.goto(origin + '/');
   await page.getByRole('button', { name: '开始连接' }).waitFor();
+  // The live controls mount beneath the intro before the overview is visible.
+  await page.locator('.vs-launch-mark').waitFor({ state: 'detached' });
+  assert.equal(await page.locator('.vs-window').getAttribute('inert'), null);
   assert.deepEqual(await calls(), startup);
   const layout = await page.evaluate(() => ({
     sidebar: document.querySelector('.vs-sidebar').getBoundingClientRect().width,

@@ -1,0 +1,41 @@
+/* Keep the live window laid out. Only the 168px mark moves across it. */
+#vesivo-ui.vs-launching .vs-window,
+#vesivo-ui.vs-launching .vs-content {background:#f5f7fa;overflow:hidden}
+:root[data-vs-theme="dark"] #vesivo-ui.vs-launching :is(.vs-window,.vs-content) {background:var(--vs-canvas)}
+#vesivo-ui.vs-launching::after {
+  content:"";
+  position:fixed;
+  inset:0;
+  z-index:1;
+  pointer-events:none;
+  opacity:var(--launch-wash,1);
+  background:radial-gradient(circle 485px at 50% calc(50% - 15px),#fff,#f8fafdea 58%,#f5f7fa00);
+}
+:root[data-vs-theme="dark"] #vesivo-ui.vs-launching::after {
+  background:radial-gradient(circle 485px at 50% calc(50% - 15px),#253444,#20293488 58%,#1b1e2200);
+}
+#vesivo-ui .vs-launch-mark {
+  position:fixed;
+  z-index:2;
+  top:0;
+  left:0;
+  width:168px;
+  height:168px;
+  pointer-events:none;
+}
+#vesivo-ui .vs-launch-mark.formed {background:url('./assets/vesivo-mark.svg') center / contain no-repeat}
+:root[data-vs-theme="dark"] #vesivo-ui .vs-launch-mark {filter:brightness(0) invert(1)}
+#vesivo-ui:has(>.vs-launch-mark:not([hidden])) .vs-brand-symbol {visibility:hidden}
+#vesivo-ui.vs-launching .vs-sidebar {opacity:var(--launch-rail,0)}
+#vesivo-ui.vs-launching .vs-brand span {opacity:var(--launch-word,0);translate:var(--launch-word-x,4px) 0}
+#vesivo-ui.vs-launching :is(.vs-nav,.vs-side-bottom),
+#vesivo-ui.vs-launching .vs-sidebar[data-indicator]::before {opacity:var(--launch-nav,0)}
+#vesivo-ui.vs-launching .vs-statusbar {opacity:var(--launch-footer,0)}
+#vesivo-ui .vs-content>.vo.vo-landing {animation:none}
+#vesivo-ui.vs-launching .vo .hello {opacity:var(--launch-hello,0)}
+#vesivo-ui.vs-launching .vo .scene {opacity:var(--launch-lake,0)}
+:root[data-vs-theme="dark"] #vesivo-ui.vs-launching .vo .scene {opacity:calc(.87 * var(--launch-lake,0))}
+#vesivo-ui.vs-launching .vo .inbox {opacity:var(--launch-card-0,0);translate:0 var(--launch-rise-0,8px)}
+#vesivo-ui.vs-launching .vo .trend {opacity:var(--launch-card-1,0);translate:0 var(--launch-rise-1,8px)}
+#vesivo-ui.vs-launching .vo .work {opacity:var(--launch-card-2,0);translate:0 var(--launch-rise-2,8px)}
+#vesivo-ui.vs-launching .vo .study {opacity:var(--launch-card-3,0);translate:0 var(--launch-rise-3,8px)}
