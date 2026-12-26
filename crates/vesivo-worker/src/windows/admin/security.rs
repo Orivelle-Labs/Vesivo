@@ -325,7 +325,7 @@ pub(super) fn create_shortcut(path: &Path) -> io::Result<File> {
     let raw = unsafe {
         CreateFileW(
             path_wide(path).as_ptr(),
-            GENERIC_WRITE | READ_CONTROL,
+            GENERIC_WRITE | READ_CONTROL | DELETE,
             0,
             &attrs,
             CREATE_NEW,
@@ -337,7 +337,20 @@ pub(super) fn create_shortcut(path: &Path) -> io::Result<File> {
         return Err(io::Error::last_os_error());
     }
     let file = unsafe { File::from_raw_handle(raw) };
-    check(file.as_raw_handle(), Scope::Image)?;
+    if let Err(error) = check(file.as_raw_handle(), Scope::Image) {
+        // Do not reopen a path whose descriptor we could not verify. Only
+        // retire the empty file that CREATE_NEW returned to this invocation.
+        let disposition = FILE_DISPOSITION_INFO { DeleteFile: true };
+        unsafe {
+            SetFileInformationByHandle(
+                file.as_raw_handle(),
+                FileDispositionInfo,
+                (&raw const disposition).cast(),
+                size_of_val(&disposition) as u32,
+            );
+        }
+        return Err(error);
+    }
     Ok(file)
 }
 

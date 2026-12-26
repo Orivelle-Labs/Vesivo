@@ -36,6 +36,8 @@ function Invoke-Setup([string]$Step, $Build, $User, [int]$Expected=0) {
         }
     } finally { $proc.Dispose() }
     if (Get-ChildItem -LiteralPath $programs -Filter 'Vesivo.Setup-*') { throw 'Temporary stage was left behind.' }
+    if (Get-ChildItem -LiteralPath ([IO.Path]::GetDirectoryName($link)) -File -Force |
+        Where-Object Name -Match '^Vesivo\.[a-f0-9-]{36}\.lnk$') { throw 'Temporary shortcut was left behind.' }
     $report.checks += $Step
     Write-Host "Verified $Step"
 }
