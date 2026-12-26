@@ -98,7 +98,7 @@ pub(crate) fn setup(app: &AppHandle) -> tauri::Result<()> {
         .minimizable(false)
         .skip_taskbar(true)
         .always_on_top(true)
-        .visible_on_all_workspaces(true)
+        .visible_on_all_workspaces(cfg!(target_os = "macos"))
         .disable_drag_drop_handler()
         .on_navigation(panel_url)
         .build()?;
@@ -256,13 +256,22 @@ mod tests {
 
     #[test]
     fn menu_has_a_separate_origin_boundary_and_a_closed_set_of_actions() {
-        let url = url::Url::parse("tauri://localhost/menubar.html").unwrap();
+        let origin = if cfg!(windows) {
+            "http://tauri.localhost"
+        } else {
+            "tauri://localhost"
+        };
+        let url = url::Url::parse(&format!("{origin}/menubar.html")).unwrap();
         assert!(panel_url(&url));
         assert!(!trusted_product_origin(LABEL, &url));
         for other in [
             "https://localhost/menubar.html",
             "tauri://localhost/index.html",
             "tauri://localhost/menubar.html?value=1",
+            "http://tauri.localhost/index.html",
+            "http://tauri.localhost/menubar.html?value=1",
+            "http://tauri.localhost/menubar.html#not-a-panel",
+            "http://tauri.localhost:1428/menubar.html",
         ] {
             assert!(!panel_url(&url::Url::parse(other).unwrap()));
         }

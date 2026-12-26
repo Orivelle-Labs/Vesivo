@@ -392,20 +392,73 @@ async fn listen(listener: TcpListener, c: Challenge) -> NativeResult<Grant> {
     grant
 }
 
+// Only the internally generated first-party authorization URL can be sent
+// to either system browser. The return address belongs to the live listener.
+fn browser_target(url: &Url) -> bool {
+    if url.origin().ascii_serialization() != ISSUER
+        || url.path() != "/api/accounts/authorize"
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.fragment().is_some()
+    {
+        return false;
+    }
+    let mut callbacks = url.query_pairs().filter(|(name, _)| name == "redirect_uri");
+    let Some((_, callback)) = callbacks.next() else {
+        return false;
+    };
+    let Ok(redirect) = Url::parse(&callback) else {
+        return false;
+    };
+    callbacks.next().is_none()
+        && redirect.port().is_some_and(|port| {
+            port > 0 && callback == format!("http://127.0.0.1:{port}/auth/callback")
+        })
+}
+
 fn open_browser(url: &Url) -> NativeResult<()> {
+    let failed = || NativeError::new("process", "无法打开浏览器，请重新登录。");
+    if !browser_target(url) {
+        return Err(failed());
+    }
     #[cfg(target_os = "macos")]
     {
         use objc2_app_kit::NSWorkspace;
         use objc2_foundation::{NSString, NSURL};
-        if url.origin().ascii_serialization() == ISSUER
-            && url.path() == "/api/accounts/authorize"
-            && let Some(target) = NSURL::URLWithString(&NSString::from_str(url.as_str()))
+        if let Some(target) = NSURL::URLWithString(&NSString::from_str(url.as_str()))
             && NSWorkspace::sharedWorkspace().openURL(&target)
         {
             return Ok(());
         }
     }
-    Err(NativeError::new("process", "无法打开浏览器，请重新登录。"))
+    #[cfg(windows)]
+    {
+        use std::ptr::{null, null_mut};
+        use windows_sys::{
+            Win32::UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL},
+            core::w,
+        };
+        let target = url
+            .as_str()
+            .encode_utf16()
+            .chain(Some(0))
+            .collect::<Vec<_>>();
+        // Pass a URI to the registered handler, never to a command shell.
+        let result = unsafe {
+            ShellExecuteW(
+                null_mut(),
+                w!("open"),
+                target.as_ptr(),
+                null(),
+                null(),
+                SW_SHOWNORMAL,
+            )
+        };
+        if result as isize > 32 {
+            return Ok(());
+        }
+    }
+    Err(failed())
 }
 
 struct Attempt {
@@ -754,7 +807,7 @@ mod tests {
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../.local/native-unit")
             .join(uuid());
-        std::fs::create_dir_all(&dir).unwrap();
+        vesivo_core::platform::create_private_dir_all(&dir).unwrap();
         let db = dir.join("native.sqlite");
         let vault = Arc::new(crate::model::tests::MemoryVault::default());
         let store = Arc::new(ModelStore::open_with_vault(&db, vault.clone()).unwrap());
@@ -839,6 +892,33 @@ mod tests {
         drop(store);
         std::fs::remove_dir_all(dir).unwrap();
     }
+    #[test]
+    fn only_the_internal_authorization_url_and_one_exact_loopback_target_can_open() {
+        let original = Challenge::new(54321, None).url(&uuid()).unwrap();
+        assert!(browser_target(&original));
+        let mut duplicate = original.clone();
+        duplicate
+            .query_pairs_mut()
+            .append_pair("redirect_uri", "http://127.0.0.1:54321/auth/callback");
+        assert!(!browser_target(&duplicate));
+        for (needle, bad) in [
+            ("https://", "http://"),
+            ("auth.openai.com", "auth.openai.com.invalid"),
+            ("auth.openai.com", "other@auth.openai.com"),
+            ("/api/accounts/authorize", "/api/accounts/authorize/extra"),
+            ("127.0.0.1", "localhost"),
+            ("127.0.0.1", "127.0.0.2"),
+            ("54321", "0"),
+            ("callback", "another-path"),
+        ] {
+            let changed = Url::parse(&original.as_str().replace(needle, bad)).unwrap();
+            assert!(!browser_target(&changed), "accepted unexpected {needle}");
+        }
+        let mut fragment = original;
+        fragment.set_fragment(Some("untrusted"));
+        assert!(!browser_target(&fragment));
+    }
+
     #[test]
     fn login_is_bound_to_app_host_nonce_authorization_code_and_redirect() {
         let host = Uuid::new_v4().urn().to_string();

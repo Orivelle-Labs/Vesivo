@@ -5,6 +5,7 @@ import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
+import { windowsIcon } from './windows.mjs';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const icons = join(root, 'src-tauri/icons');
@@ -136,11 +137,11 @@ try {
     copyFileSync(join(native, 'icon.ico'), join(folder, 'platform/icon.ico'));
     finishExport();
   }
-  // Only the three native inputs belong in the macOS project.
   writeFileSync(join(icons, 'Vesivo.icns'), icns);
   copyFileSync(join(folder, 'PNG/app-icon-light/256x256.png'), join(icons, 'icon.png'));
+  writeFileSync(join(icons, 'icon.ico'), windowsIcon(readFileSync(join(icons, 'icon.png'))));
   copyFileSync(template, join(icons, 'tray-template@2x.png'));
-  console.log('Updated Vesivo macOS icons', output ? `and exported ${output}` : '');
+  console.log('Updated Vesivo desktop icons', output ? `and exported ${output}` : '');
 } finally {
   rmSync(work, { recursive: true, force: true });
 }

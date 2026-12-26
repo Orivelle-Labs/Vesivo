@@ -2,7 +2,10 @@
 // The request pipe, worker parser, core service, SQLite ledgers, policy
 // snapshot, native consent checks and core result consumer are exercised.
 use super::*;
-use std::os::unix::{fs::DirBuilderExt, io::OwnedFd, net::UnixStream};
+#[cfg(windows)]
+use std::io::PipeReader as FixtureReader;
+#[cfg(unix)]
+use std::os::unix::{io::OwnedFd, net::UnixStream as FixtureReader};
 use vesivo_core::{Host, Service};
 
 const CHAT: &str = "oc_test_chat";
@@ -26,6 +29,8 @@ impl Drop for Local {
     }
 }
 struct Mock {
+    #[cfg(windows)]
+    profile_root: PathBuf,
     bearer: bool,
     worker: Arc<Worker>,
     now: AtomicU64,
@@ -63,6 +68,10 @@ impl Host for Mock {
         })
     }
     fn call(&self, kind: &str, arg: Value) -> vesivo_core::Result<Value> {
+        #[cfg(windows)]
+        if kind == "profile" {
+            return vesivo_core::feishu_profile_operation(&self.profile_root, &arg, |_| Ok(()));
+        }
         if kind == "model" {
             self.calls.fetch_add(1, Ordering::SeqCst);
             let event = json!({"event":"model","request":arg});
@@ -333,7 +342,7 @@ impl Host for Mock {
 struct Harness {
     core: Service,
     host: Arc<Mock>,
-    pipe: BufReader<UnixStream>,
+    pipe: BufReader<FixtureReader>,
     _root: Local,
 }
 impl Harness {
@@ -344,29 +353,38 @@ impl Harness {
         let path = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../.local/native-summary")
             .join(uuid::Uuid::new_v4().to_string());
-        fs::DirBuilder::new()
-            .recursive(true)
-            .mode(0o700)
-            .create(path.join("external/v1/feishu/config"))
+        vesivo_core::platform::create_private_dir_all(path.join("external/v1/feishu/config"))
             .unwrap();
         let root = Local(path.canonicalize().unwrap());
         let file = root.0.join("external/v1/feishu/config/config.json");
         fs::write(
             &file,
-            json!({"apps":[{"name":"vesivo","appId":"cli_fixture","dpopMode":if bearer {"preferred"} else {"required"}}]})
+            json!({"apps":[{"name":"vesivo","appId":"cli_fixture","brand":"feishu","users":[],"appSecret":{"source":"keychain","id":"appsecret:cli_fixture"},"dpopMode":if bearer {"preferred"} else {"required"}}]})
                 .to_string(),
         )
         .unwrap();
-        fs::set_permissions(file, fs::Permissions::from_mode(0o600)).unwrap();
+        vesivo_core::platform::set_private_file(file).unwrap();
         let model = Arc::new(
             ModelStore::open_with_vault(&root.0.join("native.sqlite"), Arc::new(DeniedVault))
                 .unwrap(),
         );
-        let (sender, rx) = UnixStream::pair().unwrap();
-        rx.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        #[cfg(unix)]
+        let (sender, rx) = {
+            let (sender, rx) = FixtureReader::pair().unwrap();
+            rx.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+            (ChildStdin::from(OwnedFd::from(sender)), rx)
+        };
+        #[cfg(windows)]
+        let (sender, rx) = {
+            let (rx, tx) = std::io::pipe().unwrap();
+            (
+                fs::File::from(std::os::windows::io::OwnedHandle::from(tx)),
+                rx,
+            )
+        };
         let worker = Arc::new(Worker {
             child: Mutex::new(None),
-            stdin: Mutex::new(Some(ChildStdin::from(OwnedFd::from(sender)))),
+            stdin: Mutex::new(Some(sender)),
             pending: Default::default(),
             revision: 0.into(),
             stopped: false.into(),
@@ -379,6 +397,8 @@ impl Harness {
             model,
         });
         let host = Arc::new(Mock {
+            #[cfg(windows)]
+            profile_root: root.0.clone(),
             bearer,
             worker,
             now: (now_ms() / 1000 * 1000).into(),

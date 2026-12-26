@@ -1,20 +1,32 @@
 //! Select the profile before opening update transactions or changing permissions.
 use crate::protocol::{NativeError, NativeResult};
+#[cfg(unix)]
+use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
 use std::{
     fs,
-    os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt},
     path::{Component, Path, PathBuf},
 };
+#[cfg(windows)]
+use vesivo_core::platform;
 
 fn invalid() -> NativeError {
     NativeError::new("storage", "请为当前构建选择独立的本机数据目录。")
 }
 
 // Resolve aliases in the existing prefix before creating a new leaf. Comparing
-// components also protects descendants on case-insensitive macOS volumes.
+// components also protects descendants on case-insensitive volumes.
 fn resolved(path: &Path) -> NativeResult<PathBuf> {
     if !path.is_absolute() || path.components().any(|c| c == Component::ParentDir) {
         return Err(invalid());
+    }
+    #[cfg(windows)]
+    {
+        use std::path::Prefix;
+        if !matches!(path.components().next(), Some(Component::Prefix(prefix))
+            if matches!(prefix.kind(), Prefix::Disk(_) | Prefix::VerbatimDisk(_)))
+        {
+            return Err(invalid());
+        }
     }
     for ancestor in path.ancestors() {
         match fs::symlink_metadata(ancestor) {
@@ -22,6 +34,10 @@ fn resolved(path: &Path) -> NativeResult<PathBuf> {
                 if ancestor == path && !meta.is_dir() {
                     return Err(invalid());
                 }
+                // Canonicalization can hide a redirected ancestor. Inspect
+                // the original Windows path before resolving its long name.
+                #[cfg(windows)]
+                platform::path_id(ancestor).map_err(|_| invalid())?;
                 let base = ancestor.canonicalize().map_err(|_| invalid())?;
                 return if path == ancestor {
                     Ok(base)
@@ -37,7 +53,7 @@ fn resolved(path: &Path) -> NativeResult<PathBuf> {
 }
 
 pub(super) fn open(
-    home: &Path,
+    base: &Path,
     configured: Option<PathBuf>,
     version: &str,
     engineering: bool,
@@ -50,7 +66,10 @@ pub(super) fn open(
     } else {
         0
     };
-    let support = resolved(&home.join("Library/Application Support"))?;
+    #[cfg(windows)]
+    let support = resolved(base)?;
+    #[cfg(unix)]
+    let support = resolved(&base.join("Library/Application Support"))?;
     let dir = resolved(&configured.unwrap_or_else(|| support.join(profiles[index])))?;
     for (i, name) in profiles.iter().enumerate() {
         if i == index {
@@ -65,20 +84,34 @@ pub(super) fn open(
             return Err(invalid());
         }
     }
+    create_profile(&dir)?;
+    Ok(dir)
+}
+
+#[cfg(windows)]
+fn create_profile(dir: &Path) -> NativeResult<()> {
+    platform::create_private_dir_all(dir).map_err(|_| invalid())?;
+    if dir.canonicalize().map_err(|_| invalid())? != dir {
+        return Err(invalid());
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
+fn create_profile(dir: &Path) -> NativeResult<()> {
     fs::DirBuilder::new()
         .recursive(true)
         .mode(0o700)
-        .create(&dir)
+        .create(dir)
         .map_err(|_| invalid())?;
-    let meta = fs::symlink_metadata(&dir).map_err(|_| invalid())?;
+    let meta = fs::symlink_metadata(dir).map_err(|_| invalid())?;
     if !meta.is_dir()
         || meta.uid() != unsafe { libc::geteuid() }
         || dir.canonicalize().map_err(|_| invalid())? != dir
     {
         return Err(invalid());
     }
-    fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)).map_err(|_| invalid())?;
-    Ok(dir)
+    fs::set_permissions(dir, fs::Permissions::from_mode(0o700)).map_err(|_| invalid())
 }
 
 #[cfg(test)]
@@ -93,17 +126,27 @@ mod tests {
             .join(".local")
             .join(uuid::Uuid::new_v4().to_string());
         let stable = open(&home, None, "1.1.0", false).unwrap();
+        #[cfg(unix)]
         assert!(stable.ends_with("Library/Application Support/Vesivo"));
+        #[cfg(windows)]
+        {
+            assert_eq!(stable, home.canonicalize().unwrap().join("Vesivo"));
+            platform::check_private_dir(&stable).unwrap();
+        }
         let dev = open(&home, None, "0.0.105", false).unwrap();
         assert!(dev.ends_with("Vesivo-Development"));
         let sample = open(&home, None, "1.1.0", true).unwrap();
         assert!(sample.ends_with("Vesivo-Engineering"));
+        #[cfg(unix)]
         let alias = home.join("alias");
+        #[cfg(unix)]
         std::os::unix::fs::symlink(&stable, &alias).unwrap();
         for path in [
             stable.clone(),
             stable.with_file_name("vesivo"),
+            #[cfg(unix)]
             alias.join("data"),
+            stable.join("data"),
             dev.join("../Vesivo"),
             home.clone(),
         ] {
@@ -115,7 +158,7 @@ mod tests {
         let custom = home.join("isolated");
         assert_eq!(
             open(&home, Some(custom.clone()), "0.0.105", false).unwrap(),
-            custom
+            custom.canonicalize().unwrap()
         );
         fs::remove_dir_all(home).unwrap();
     }

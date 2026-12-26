@@ -1,5 +1,7 @@
 pub(crate) mod api_vault;
 mod catalog;
+#[cfg(windows)]
+mod windows_vault;
 use crate::protocol::{ModelSave, NativeError, NativeResult};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::{Value, json};
@@ -15,6 +17,11 @@ use url::Url;
 use zeroize::Zeroizing;
 
 pub trait Vault: Send + Sync {
+    // The macOS keychain and the isolated in-memory test stores can also
+    // serve pending Feishu registrations. Windows desktop vaults cannot.
+    fn accepts_registration(&self) -> bool {
+        true
+    }
     fn set(&self, account: &str, key: &[u8]) -> NativeResult<()>;
     fn get(&self, account: &str) -> NativeResult<Vec<u8>>;
     // Never fall back to the interactive read for a background refresh.
@@ -34,11 +41,17 @@ fn refresh_unavailable() -> NativeError {
 }
 
 pub struct SystemVault {
+    #[cfg(not(windows))]
     service: String,
+    #[cfg(windows)]
+    directory: std::path::PathBuf,
 }
 impl SystemVault {
     pub fn for_directory(path: &Path) -> Self {
         Self {
+            #[cfg(windows)]
+            directory: path.join(api_vault::DIRECTORY),
+            #[cfg(not(windows))]
             service: format!(
                 "app.vesivo.client.{}",
                 &format!("{:x}", Sha256::digest(path.as_os_str().as_encoded_bytes()))[..24]
@@ -127,7 +140,7 @@ impl Vault for SystemVault {
         self.remove(account)
     }
 }
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(windows, target_os = "macos")))]
 impl Vault for SystemVault {
     fn set(&self, _: &str, _: &[u8]) -> NativeResult<()> {
         Err(NativeError::new(
@@ -158,8 +171,9 @@ pub struct ModelStore {
     pub(crate) calls: crate::agent_model::ModelCalls,
     pub(crate) login: crate::model_login::Login,
     pub(crate) refresh_gate: tokio::sync::Mutex<()>,
+    #[cfg(not(windows))]
     data_dir: std::path::PathBuf,
-    #[cfg(test)]
+    #[cfg(all(test, not(windows)))]
     pub(crate) codex: Arc<crate::codex::CodexRuntime>,
 }
 #[derive(serde::Deserialize)]
@@ -196,10 +210,28 @@ impl ModelStore {
         vault: Arc<dyn Vault>,
         api_vault: Arc<dyn Vault>,
     ) -> NativeResult<Self> {
+        #[cfg(windows)]
+        {
+            use vesivo_core::platform;
+            let parent = db_path.parent().ok_or_else(storage)?;
+            platform::check_private_dir(parent).map_err(|_| storage())?;
+            for suffix in ["", "-journal", "-wal", "-shm"] {
+                let mut name = db_path.as_os_str().to_os_string();
+                name.push(suffix);
+                match platform::check_private_file(Path::new(&name)) {
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
+                    checked => checked.map_err(|_| storage())?,
+                }
+            }
+        }
         if std::fs::symlink_metadata(db_path).is_ok_and(|m| m.file_type().is_symlink()) {
             return Err(storage());
         }
-        let mut db = Connection::open(db_path).map_err(|_| storage())?;
+        let mut db = Connection::open_with_flags(
+            db_path,
+            rusqlite::OpenFlags::default() | rusqlite::OpenFlags::SQLITE_OPEN_NOFOLLOW,
+        )
+        .map_err(|_| storage())?;
         db.busy_timeout(Duration::from_secs(3))
             .map_err(|_| storage())?;
         let version: u32 = db
@@ -214,6 +246,8 @@ impl ModelStore {
         #[cfg(unix)]
         std::fs::set_permissions(db_path, std::fs::Permissions::from_mode(0o600))
             .map_err(|_| storage())?;
+        #[cfg(windows)]
+        vesivo_core::platform::check_private_file(db_path).map_err(|_| storage())?;
         db.execute_batch("PRAGMA secure_delete=ON;")
             .map_err(|_| storage())?;
         let tx = db
@@ -252,6 +286,7 @@ impl ModelStore {
         )
         .map_err(|_| storage())?;
         tx.commit().map_err(|_| storage())?;
+        #[cfg(not(windows))]
         let data_dir = db_path.parent().ok_or_else(storage)?.to_path_buf();
         Ok(Self {
             db: Mutex::new(db),
@@ -260,8 +295,9 @@ impl ModelStore {
             secret_gate: Mutex::new(()),
             catalog_names: Default::default(),
             calls: Default::default(),
-            #[cfg(test)]
+            #[cfg(all(test, not(windows)))]
             codex: Arc::new(crate::codex::CodexRuntime::new(data_dir.clone())),
+            #[cfg(not(windows))]
             data_dir,
             login: Default::default(),
             refresh_gate: Default::default(),
@@ -315,7 +351,7 @@ impl ModelStore {
     }
     pub(crate) fn clear_contexts(&self) -> NativeResult<()> {
         self.login.clear();
-        #[cfg(test)]
+        #[cfg(all(test, not(windows)))]
         self.codex.clear_contexts()?;
         Ok(())
     }
@@ -341,11 +377,11 @@ impl ModelStore {
         let protocol = self.active_protocol()?;
         let models = self.routes()?;
         if protocol == "codex-app-server" {
-            #[cfg(not(test))]
+            #[cfg(any(not(test), windows))]
             return Ok(Value::Null);
-            #[cfg(test)]
+            #[cfg(all(test, not(windows)))]
             let ready = self.codex_ready(fingerprint.as_deref());
-            #[cfg(test)]
+            #[cfg(all(test, not(windows)))]
             return Ok(self.saved_codex()?.map(|s|json!({"protocol":protocol,"installationId":s.installation_id,"executablePath":s.executable_path,"version":s.version,"model":s.model,"models":models,"profile":if crate::codex::has_current_profile(&s) {crate::codex_owned::PROFILE} else {"reconnect-required"},"instructionSources":if crate::codex::has_current_profile(&s) {s.instruction_sources.clone()} else {vec![]},"authState":if ready {"chatgpt"} else {"needs_check"},"ready":ready,"fingerprint":fingerprint,"hardOutputTokenLimit":false,"requiresReportedUsage":true})).unwrap_or(Value::Null));
         }
         let plan = protocol == "chatgpt";
@@ -371,7 +407,7 @@ impl ModelStore {
             })
             .map_err(|_| storage())
     }
-    #[cfg(test)]
+    #[cfg(all(test, not(windows)))]
     fn codex_ready(&self, fingerprint: Option<&str>) -> bool {
         self.codex
             .accept(|| {
@@ -391,7 +427,7 @@ impl ModelStore {
             })
             .unwrap_or(false)
     }
-    #[cfg(test)]
+    #[cfg(all(test, not(windows)))]
     pub(crate) fn saved_codex(&self) -> NativeResult<Option<crate::codex::SavedCodex>> {
         let text: Option<String> = self
             .db
@@ -407,7 +443,7 @@ impl ModelStore {
         text.map(|s| serde_json::from_str(&s).map_err(|_| storage()))
             .transpose()
     }
-    #[cfg(test)]
+    #[cfg(all(test, not(windows)))]
     pub fn inspect_codex(&self, p: crate::protocol::CodexInspect) -> NativeResult<Value> {
         if !p.confirm_local_access || !crate::codex::known_installation(&p.installation_id) {
             return Err(NativeError::new("validation", "请先确认核对独立登录。"));
@@ -440,7 +476,7 @@ impl ModelStore {
         }
         result
     }
-    #[cfg(test)]
+    #[cfg(all(test, not(windows)))]
     pub fn save_codex(&self, p: crate::protocol::CodexSave) -> NativeResult<()> {
         if !p.accept_local_instructions || !p.models.valid() || !crate::codex::valid_model(&p.model)
         {
@@ -499,7 +535,7 @@ impl ModelStore {
         Ok(())
         })
     }
-    #[cfg(test)]
+    #[cfg(all(test, not(windows)))]
     pub(crate) fn invalidate_codex_configuration(&self) -> NativeResult<()> {
         if self.active_protocol()? == "codex-app-server"
             && self
@@ -525,9 +561,9 @@ impl ModelStore {
     pub fn fingerprint(&self) -> NativeResult<Option<String>> {
         let codex = self.active_protocol()? == "codex-app-server";
         let configuration = if codex {
-            #[cfg(not(test))]
+            #[cfg(any(not(test), windows))]
             return Ok(None);
-            #[cfg(test)]
+            #[cfg(all(test, not(windows)))]
             self.saved_codex()?
                 .map(|s| serde_json::to_value(s).map_err(|_| storage()))
                 .transpose()?
@@ -549,9 +585,9 @@ impl ModelStore {
             )
             .map_err(|_| storage())?;
         let mut bytes = if codex {
-            #[cfg(not(test))]
+            #[cfg(any(not(test), windows))]
             return Ok(None);
-            #[cfg(test)]
+            #[cfg(all(test, not(windows)))]
             serde_json::to_vec(&(
                 crate::codex_sandbox::PROFILE_VERSION,
                 crate::codex::INSTRUCTION_ID,
@@ -882,7 +918,7 @@ impl ModelStore {
             }
             return result;
         }
-        #[cfg(test)]
+        #[cfg(all(test, not(windows)))]
         self.codex.invalidate();
         if let Some(old) = old.filter(|s| s.account != account) {
             if self.remove_inactive(&old.account).is_err() && !old.account.starts_with("api-key-") {
@@ -907,20 +943,23 @@ impl ModelStore {
     }
     fn delete_unlocked(&self, include_pending: bool) -> NativeResult<bool> {
         *self.catalog_names.lock().unwrap_or_else(|e| e.into_inner()) = Default::default();
-        #[cfg(test)]
+        #[cfg(all(test, not(windows)))]
         self.codex.invalidate();
         self.clear_contexts()?;
         if include_pending {
-            #[cfg(test)]
+            #[cfg(all(test, not(windows)))]
             if self.codex.fixture.is_some() {
                 self.codex.clear_owned_profile()?;
             }
-            // Legacy releases stored isolated CLI files under this owned root.
-            let dir = crate::external_runtime::owned_root(
-                &self.data_dir,
-                crate::external_runtime::RuntimeKind::Codex,
-            )?;
-            std::fs::remove_dir_all(dir).map_err(|_| storage())?;
+            // No Windows release used this retired, isolated CLI profile.
+            #[cfg(not(windows))]
+            {
+                let dir = crate::external_runtime::owned_root(
+                    &self.data_dir,
+                    crate::external_runtime::RuntimeKind::Codex,
+                )?;
+                std::fs::remove_dir_all(dir).map_err(|_| storage())?;
+            }
             self.db
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
@@ -997,6 +1036,12 @@ impl ModelStore {
         is_current: impl FnOnce() -> bool,
     ) -> NativeResult<Option<String>> {
         let _gate = self.secret_gate.lock().unwrap_or_else(|e| e.into_inner());
+        if !self.vault.accepts_registration() {
+            return Err(NativeError::new(
+                "unsupported",
+                "飞书连接恢复由独立服务管理。",
+            ));
+        }
         if p.event != "credential"
             || uuid::Uuid::parse_str(&p.request_id).is_err()
             || uuid::Uuid::parse_str(&p.attempt_id).is_err()
@@ -1199,7 +1244,7 @@ pub(crate) mod tests {
             .unwrap()
             .join("../.local/native-unit")
             .join(uuid::Uuid::new_v4().to_string());
-        std::fs::create_dir_all(&p).unwrap();
+        vesivo_core::platform::create_private_dir_all(&p).unwrap();
         let vault = Arc::new(MemoryVault::default());
         let s = ModelStore::open_with_vault(&p.join("native.sqlite"), vault.clone()).unwrap();
         (p, s, vault)
@@ -1356,7 +1401,19 @@ pub(crate) mod tests {
             assert!(upgraded.metadata().unwrap().is_null());
             assert!(upgraded.fingerprint().unwrap().is_none());
             assert!(upgraded.saved().unwrap().is_some());
+            #[cfg(not(windows))]
             assert!(upgraded.saved_codex().unwrap().is_none());
+            #[cfg(windows)]
+            assert_eq!(
+                upgraded
+                    .db
+                    .lock()
+                    .unwrap()
+                    .query_row("SELECT count(*) FROM codex_config", [], |row| row
+                        .get::<_, i64>(0))
+                    .unwrap(),
+                0
+            );
         }
         std::fs::remove_dir_all(p).unwrap();
     }
@@ -1403,6 +1460,7 @@ pub(crate) mod tests {
         s.delete().unwrap();
         assert!(s.metadata().unwrap().is_null());
         assert!(s.routes().unwrap().iter().next().is_none());
+        drop(s);
         std::fs::remove_dir_all(p).unwrap();
     }
     #[test]
@@ -1500,7 +1558,7 @@ pub(crate) mod tests {
             let p = Path::new(env!("CARGO_MANIFEST_DIR"))
                 .join("../.local/phase4-test")
                 .join(format!("native-migration-{}", uuid::Uuid::new_v4()));
-            std::fs::create_dir_all(&p).unwrap();
+            vesivo_core::platform::create_private_dir_all(&p).unwrap();
             let path = p.join("native.sqlite");
             let db = Connection::open(&path).unwrap();
             // A malformed old table forces failure after the new tables are created.
@@ -1580,7 +1638,7 @@ pub(crate) mod tests {
         let p = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../.local/phase4-test")
             .join(format!("native-future-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&p).unwrap();
+        vesivo_core::platform::create_private_dir_all(&p).unwrap();
         let path = p.join("native.sqlite");
         let db = Connection::open(&path).unwrap();
         db.execute_batch("CREATE TABLE future_metadata(value TEXT); INSERT INTO future_metadata VALUES('retained'); PRAGMA user_version=7;").unwrap();

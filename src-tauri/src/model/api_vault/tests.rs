@@ -4,13 +4,13 @@ use crate::{
     protocol::ModelSave,
 };
 use rusqlite::params;
-use std::{
-    os::unix::fs::{PermissionsExt, symlink},
-    sync::{
-        Arc,
-        atomic::{AtomicBool, AtomicUsize, Ordering},
-    },
+#[cfg(unix)]
+use std::os::unix::fs::{PermissionsExt, symlink};
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, AtomicUsize, Ordering},
 };
+use vesivo_core::platform;
 
 const URL: &str = "https://fixture.invalid/v1";
 const SECRET: &str = "synthetic-api-key-never-in-metadata";
@@ -58,7 +58,7 @@ impl Fixture {
         let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../.local/native-unit")
             .join(uuid::Uuid::new_v4().to_string());
-        fs::create_dir_all(&dir).unwrap();
+        platform::create_private_dir_all(&dir).unwrap();
         Self {
             local: Arc::new(ApiVault(dir.join(DIRECTORY))),
             legacy: Default::default(),
@@ -123,9 +123,19 @@ async fn api_key_is_private_encrypted_reusable_and_rotated_without_system_access
     let before = store.metadata().unwrap();
     assert!(!before.to_string().contains(SECRET));
     let account = store.saved().unwrap().unwrap().account;
-    let (key, sealed) = f.local.paths(&account).unwrap();
-    assert_eq!(f.local.0.metadata().unwrap().mode() & 0o777, 0o700);
-    for path in [&key, &sealed, &f.dir.join("native.sqlite")] {
+    #[cfg(unix)]
+    let files = {
+        let (key, sealed) = f.local.paths(&account).unwrap();
+        assert_eq!(f.local.0.metadata().unwrap().mode() & 0o777, 0o700);
+        [key, sealed]
+    };
+    #[cfg(windows)]
+    let files = [f.local.0.join(format!("{account}.dpapi"))];
+    platform::check_private_dir(&f.local.0).unwrap();
+    let db = f.dir.join("native.sqlite");
+    for path in files.iter().chain([&db]) {
+        platform::check_private_file(path).unwrap();
+        #[cfg(unix)]
         assert_eq!(path.metadata().unwrap().mode() & 0o777, 0o600);
         assert!(
             !fs::read(path)
@@ -149,7 +159,7 @@ async fn api_key_is_private_encrypted_reusable_and_rotated_without_system_access
     store.save(config(None)).unwrap();
     assert_eq!(store.saved().unwrap().unwrap().account, account);
     store.save(config(Some("new-synthetic"))).unwrap();
-    assert!(!key.exists() && !sealed.exists());
+    assert!(files.iter().all(|path| !path.exists()));
     assert_eq!(read(&store).unwrap().as_slice(), b"new-synthetic");
     store.delete().unwrap();
     assert!(store.metadata().unwrap().is_null());
@@ -164,7 +174,10 @@ fn unavailable_or_tampered_records_never_fall_back_or_create_new_keys() {
     let store = f.open();
     store.save(config(Some(SECRET))).unwrap();
     let account = store.saved().unwrap().unwrap().account;
+    #[cfg(unix)]
     let (key, sealed) = f.local.paths(&account).unwrap();
+    #[cfg(windows)]
+    let sealed = f.local.0.join(format!("{account}.dpapi"));
     let original = fs::read(&sealed).unwrap();
     let mut tampered = original.clone();
     *tampered.last_mut().unwrap() ^= 1;
@@ -175,14 +188,23 @@ fn unavailable_or_tampered_records_never_fall_back_or_create_new_keys() {
     fs::hard_link(&sealed, &extra).unwrap();
     assert!(read(&store).is_err());
     fs::remove_file(&extra).unwrap();
-    fs::set_permissions(&key, fs::Permissions::from_mode(0o644)).unwrap();
-    assert!(read(&store).is_err());
-    fs::set_permissions(&key, fs::Permissions::from_mode(0o600)).unwrap();
-    fs::rename(&key, &extra).unwrap();
-    assert!(read(&store).is_err());
-    assert!(!key.exists());
-    symlink(&extra, &key).unwrap();
-    assert!(read(&store).is_err());
+    #[cfg(unix)]
+    {
+        fs::set_permissions(&key, fs::Permissions::from_mode(0o644)).unwrap();
+        assert!(read(&store).is_err());
+        fs::set_permissions(&key, fs::Permissions::from_mode(0o600)).unwrap();
+        fs::rename(&key, &extra).unwrap();
+        assert!(read(&store).is_err());
+        assert!(!key.exists());
+        symlink(&extra, &key).unwrap();
+        assert!(read(&store).is_err());
+    }
+    #[cfg(windows)]
+    {
+        fs::rename(&sealed, &extra).unwrap();
+        assert!(read(&store).is_err());
+        assert!(!sealed.exists());
+    }
     assert!(f.local.delete("api-v1-../linked").is_err());
     store.delete().unwrap();
     assert!(extra.exists());
