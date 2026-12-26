@@ -134,6 +134,10 @@ jobs:
             target/release/build
             target/release/deps
             target/release/.fingerprint
+            !target/release/deps/vesivo*
+            !target/release/deps/libvesivo*
+            !target/release/build/vesivo-*
+            !target/release/.fingerprint/vesivo-*
           key: vesivo-windows-x64-installer-v1-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
           restore-keys: |
             vesivo-windows-x64-installer-v1-
@@ -147,15 +151,18 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           npm ci --no-audit --no-fund --registry=https://registry.npmjs.org
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          node --test "test/windows/packaging/*.test.mjs"
-      - name: Build a versioned engineering candidate and verify the NSIS toolchain
-        run: |
-          . ./tools/windows/build.ps1
-          . ./tools/windows/signing.ps1
-          . ./tools/windows/nsis.ps1
-          $build = New-VesivoWindowsBuild '1.3.0' $null
-          $compiler = Get-VesivoNsis $build.directory
-          & $compiler /VERSION
+          node --test "test/windows/packaging/*.test.mjs" "test/windows/notices/*.test.mjs" "test/windows/release/*.test.mjs"
+      - name: Verify two NSIS builds, shared release.json, registration and recovery
+        run: ./test/windows/packaging/rehearse.ps1
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        if: always() && hashFiles('evidence/windows-p5/*.json') != ''
+        with:
+          name: windows-installer-receipt
+          path: |
+            evidence/windows-p5/installer.json
+            evidence/windows-p5/update.json
+          if-no-files-found: error
+          retention-days: 7
       - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         if: "!cancelled() && steps.package-cache.outputs.cache-hit != 'true' && hashFiles('target/release/deps/*.rlib') != ''"
         with:
@@ -164,4 +171,8 @@ jobs:
             target/release/build
             target/release/deps
             target/release/.fingerprint
+            !target/release/deps/vesivo*
+            !target/release/deps/libvesivo*
+            !target/release/build/vesivo-*
+            !target/release/.fingerprint/vesivo-*
           key: ${{ steps.package-cache.outputs.cache-primary-key }}
