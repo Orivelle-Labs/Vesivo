@@ -2,10 +2,11 @@
 import { computed, onBeforeUnmount, ref } from 'vue';
 import type { AgentMemory } from '../../shared/agent';
 import { dateLabel } from '../agent';
-import { canUseGlobal, category, groups, scopeLabel } from '../memory';
+import { canUseGlobal, category, scopeLabel } from '../memory';
 import { useClientStore } from '../stores/client';
 import Icon from './Icon.vue';
 import Modal from './Modal.vue';
+import MemoryTypeTag from './MemoryTypeTag.vue';
 import Toggle from './Toggle.vue';
 
 const props = defineProps<{ memory: AgentMemory; ready:boolean; latestItems:()=>Promise<AgentMemory[]|undefined> }>();
@@ -16,8 +17,6 @@ const actionError = ref<string|null>(null);
 const locked = computed(()=>client.busy || !props.ready);
 let closed = false;
 onBeforeUnmount(()=>{closed=true;});
-const groupIndex = computed(() => groups.findIndex(group => group.kind === category(props.memory)));
-const group = computed(() => groups[groupIndex.value]);
 const expired = computed(() => props.memory.expiresAtMs != null && props.memory.expiresAtMs <= client.now);
 const chatNames = computed(() => {
   const names = new Map(client.snapshot?.chats.map(c => [c.chatId,c.name]));
@@ -42,10 +41,10 @@ async function manage(action: 'disable'|'enable'|'global'|'chat') {
 
 <template>
   <Modal open surface title="记忆详情" @update:open="emit('close')">
-    <section class="memory-detail" :class="'color'+groupIndex">
+    <section class="memory-detail">
       <header class="dlg-title">
         <h2 aria-hidden="true">记忆详情</h2>
-        <span class="memory-tag"><Icon :name="group.icon"/>{{group.label}}</span>
+        <MemoryTypeTag :type="category(memory)"/>
         <button aria-label="关闭" class="cross" @click="emit('close')"><Icon name="x"/></button>
       </header>
       <p class="memory-body vs-preserve-text">{{memory.text}}</p>

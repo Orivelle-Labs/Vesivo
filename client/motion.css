@@ -62,7 +62,7 @@
   @media (width>800px) {
     /* Keep the returning card above the others until it reaches its cell. */
     #vesivo-ui .memory .group {
-      --panel-resize:width 240ms cubic-bezier(.32,0,.2,1),height 240ms cubic-bezier(.32,0,.2,1);
+      --panel-resize:width 240ms cubic-bezier(.32,0,.2,1);
       transition:var(--panel-resize),opacity 155ms var(--ease-out) 65ms,z-index 0s 240ms;
     }
     #vesivo-ui .memory .group.expanded {transition:var(--panel-resize)}

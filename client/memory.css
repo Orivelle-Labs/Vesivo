@@ -1,8 +1,7 @@
 /* Confirmed memories. */
 #vesivo-ui .vs-dialog.vx-modal:has(.memory-detail){width:min(488px,100%)}
 #vesivo-ui .vx .memory-detail .dlg-title{padding:23px 26px 0;gap:12px}
-#vesivo-ui .vx .memory-detail .memory-tag{font-size:12px;line-height:1.5;display:inline-flex;align-items:center;gap:4px;color:color-mix(in srgb,var(--shade2) 80%,var(--ink));background:color-mix(in srgb,var(--shade2) 11%,var(--paper));padding:3px 8px 3px 7px;border-radius:7px;font-weight:530}
-#vesivo-ui .vx .memory-detail .memory-tag .ic{width:14px;height:14px;stroke-width:1.8}
+#vesivo-ui .vx .memory-detail .memory-tag{font-size:12px;line-height:1.5;color:color-mix(in srgb,var(--shade2) 80%,var(--ink));background:color-mix(in srgb,var(--shade2) 11%,var(--paper));padding:3px 8px 3px 7px;border-radius:7px;font-weight:530}
 #vesivo-ui .vx .memory-detail p.memory-body{overflow-wrap:anywhere;line-height:1.8;font-size:16px;padding:18px 26px 23px;white-space:pre-wrap;color:var(--ink);user-select:text}
 #vesivo-ui .vx .memory-detail .memory-info{margin:0 24px;background:var(--soft);border-radius:13px;padding:2px 16px}
 #vesivo-ui .vx .memory-detail .memory-setting{font-size:13.5px;display:flex;gap:10px;align-items:center;min-height:46px;color:var(--sub)}
