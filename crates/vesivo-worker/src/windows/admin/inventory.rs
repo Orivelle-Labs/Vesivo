@@ -32,6 +32,7 @@ pub(super) enum Mode {
     Idle,
     // The last committed registration set is retained but cannot start
     // until a verified replacement has restored the damaged installation.
+    Disabling,
     Repair,
     Install {
         requested: Option<String>,

@@ -91,6 +91,9 @@ impl Manager {
         if manager.state.mode == Mode::Uninstall {
             manager.unregister().map_err(|_| 19)?;
         }
+        if manager.state.mode == Mode::Disabling {
+            manager.disable_for_repair().map_err(|_| 20)?;
+        }
         Ok(manager)
     }
 
@@ -171,6 +174,22 @@ impl Manager {
             }
         }
         Ok(())
+    }
+
+    fn disable_for_repair(&mut self) -> io::Result<()> {
+        if !matches!(self.state.mode, Mode::Idle | Mode::Disabling | Mode::Repair) {
+            return Err(denied());
+        }
+        let items = self.preflight()?;
+        if self.state.mode == Mode::Idle {
+            let mut next = self.state.clone();
+            next.mode = Mode::Disabling;
+            self.publish(next)?;
+        }
+        self.freeze(items)?;
+        let mut next = self.state.clone();
+        next.mode = Mode::Repair;
+        self.publish(next)
     }
 
     fn quiesce(&mut self) -> io::Result<()> {

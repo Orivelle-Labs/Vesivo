@@ -172,7 +172,11 @@ impl Layout {
             }) => {
                 if *ready && !m.pending() {
                     let next = next.as_ref().clone();
-                    files::verify(&self.root, &next)?;
+                    // The SCM commit won. Do not revive a superseded user set
+                    // even if a file disappeared before journal retirement.
+                    if !files::intact(&self.root, &next)? {
+                        m.disable_for_repair()?;
+                    }
                     return self.finish(j, next);
                 }
                 let had_tree = *had_tree;
@@ -194,8 +198,10 @@ impl Layout {
                         }
                     }
                     let original = j.current.as_ref().filter(|_| had_tree);
-                    let verified =
-                        original.is_some_and(|old| files::verify(&self.root, old).is_ok());
+                    let verified = original
+                        .map(|old| files::intact(&self.root, old))
+                        .transpose()?
+                        .unwrap_or(false);
                     if verified {
                         self.integrate(original)?;
                     } else {

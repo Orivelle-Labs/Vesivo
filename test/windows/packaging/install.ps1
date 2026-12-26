@@ -159,7 +159,30 @@ try {
     Invoke-Setup 'upgrade' $Candidate $one
     Confirm-Install $Candidate @($one)
     Invoke-Profile $one 'reopen'
+    # Simulate the exact protected journal left by a commit after SCM
+    # registration and previous-tree cleanup, before the last disk write.
+    $journalFile = Join-Path $base 'Setup\installation.json'
+    $record = Get-Content -LiteralPath $journalFile -Raw | ConvertFrom-Json
+    $record.change = @{ Switching = @{ next = $record.current; had_tree = $true; ready = $true } }
+    [IO.File]::WriteAllText($journalFile,($record | ConvertTo-Json -Depth 8))
+    [IO.File]::Delete((Join-Path $app 'resources\worker\vesivo-worker.exe'))
     Invoke-Setup 'reject_downgrade' $Baseline $one 33
+    if ((Get-ItemProperty -LiteralPath "HKLM:\SYSTEM\CurrentControlSet\Services\$name").Start -ne 4) {
+        throw 'Committed damaged service was re-enabled.'
+    }
+    # The key belongs to this disposable fixture. Model both an unknown
+    # nonempty key and an interruption before the first value was written.
+    $item = Get-Item -LiteralPath $key
+    foreach ($property in $item.GetValueNames()) {
+        Remove-ItemProperty -LiteralPath $key -Name $property
+    }
+    New-ItemProperty -LiteralPath $key -Name TestForeign -Value 'preserve' -PropertyType String | Out-Null
+    Invoke-Setup 'reject_unrelated_registry_entry' $Candidate $one 34
+    if ((Get-ItemPropertyValue -LiteralPath $key -Name TestForeign) -cne 'preserve') { throw 'Unknown registry entry changed.' }
+    Remove-ItemProperty -LiteralPath $key -Name TestForeign
+    Invoke-Setup 'repair_after_commit_with_empty_key' $Candidate $one
+    Confirm-Install $Candidate @($one)
+    Invoke-Profile $one 'reopen'
     Invoke-Setup 'register_second' $Candidate $two
     Confirm-Install $Candidate @($one,$two)
     Invoke-Profile $two 'fresh'

@@ -95,22 +95,30 @@ pub(super) fn staged(stage: &Path) -> io::Result<Install> {
     }
     // NSIS materializes its embedded uninstaller at installation time.
     record.hashes[FILES.len() - 1] = digest(&root.join("Uninstall.exe"))?;
-    verify_hashes(&root, &record)?;
+    if !hashes_match(&root, &record)? {
+        return Err(denied());
+    }
     Ok(record)
 }
 
-pub(super) fn verify(root: &Path, installed: &Install) -> io::Result<()> {
+// Missing or damaged known files allow repair. Untrusted ownership, links,
+// unknown entries and I/O failures are not evidence of a damaged product.
+pub(super) fn intact(root: &Path, installed: &Install) -> io::Result<bool> {
     inventory(root)?;
-    verify_hashes(root, installed)
+    hashes_match(root, installed)
 }
 
-fn verify_hashes(root: &Path, installed: &Install) -> io::Result<()> {
+fn hashes_match(root: &Path, installed: &Install) -> io::Result<bool> {
     for (name, expected) in FILES.iter().zip(&installed.hashes) {
-        if &digest(&root.join(name))? != expected {
-            return Err(denied());
+        let path = root.join(name);
+        if !exists(&path)?
+            || !(1..=512 * 1024 * 1024).contains(&path.metadata()?.len())
+            || &digest(&path)? != expected
+        {
+            return Ok(false);
         }
     }
-    Ok(())
+    Ok(true)
 }
 
 // A mapped executable cannot be opened for writing. Keep the host unavailable
