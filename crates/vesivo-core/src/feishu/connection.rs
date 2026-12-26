@@ -740,6 +740,7 @@ impl Service {
             if official_url(s(&login["url"])).is_none()
                 || !(1..=3600).contains(&n(&login["expiresIn"]))
                 || s(&login["deviceCode"]).is_empty()
+                || (cfg!(windows) && !uuid(&login["deviceCode"]))
             {
                 return self.login_failure(&denied("protocol"));
             }

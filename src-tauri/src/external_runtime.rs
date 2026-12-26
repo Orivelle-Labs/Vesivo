@@ -1,7 +1,7 @@
 //! Vesivo-owned external-process storage and inherited macOS isolation.
 //! This capability describes enforced OS policy, not a successful Feishu login.
 use crate::protocol::{NativeError, NativeResult};
-#[cfg(test)]
+#[cfg(all(test, unix))]
 use std::os::unix::fs::OpenOptionsExt;
 #[cfg(unix)]
 use std::os::unix::{
@@ -16,28 +16,37 @@ use std::{
 };
 
 pub(crate) const PROFILE_ID: &str = "vesivo-owned-v1";
+#[cfg(unix)]
 pub(crate) const MARKER: &str = "owned-seatbelt-v1";
+#[cfg(windows)]
+pub(crate) const MARKER: &str = "owned-desktop-v1";
 // The standalone signed-runtime probe compiles this policy without the model stack.
 pub(crate) const MODEL_KEYS_DIRECTORY: &str = "model-keys";
 // Any exception requires fixed primary-source evidence and a separate probe.
+#[cfg(unix)]
 const MACH_SERVICES: &[&str] = &["com.apple.trustd", "com.apple.trustd.agent"];
+#[cfg(unix)]
 const DNS_SOCKETS: &[&str] = &["/private/var/run/mDNSResponder", "/var/run/mDNSResponder"];
 
 #[derive(Clone, Copy)]
 pub(crate) enum RuntimeKind {
     Worker,
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     Node,
+    #[cfg(unix)]
     Feishu,
+    #[cfg(unix)]
     Codex,
 }
 impl RuntimeKind {
     fn name(self) -> &'static str {
         match self {
             Self::Worker => "worker",
-            #[cfg(test)]
+            #[cfg(all(test, unix))]
             Self::Node => "node",
+            #[cfg(unix)]
             Self::Feishu => "feishu",
+            #[cfg(unix)]
             Self::Codex => "codex",
         }
     }
@@ -48,6 +57,12 @@ fn unavailable() -> NativeError {
         "Vesivo 独立运行保护未就绪；不会使用其他程序的配置或登录。",
     )
 }
+#[cfg(windows)]
+fn directory(path: &Path) -> NativeResult<()> {
+    vesivo_core::platform::create_private_dir_all(path).map_err(|_| unavailable())?;
+    vesivo_core::platform::check_private_dir(path).map_err(|_| unavailable())
+}
+#[cfg(unix)]
 fn directory(path: &Path) -> NativeResult<()> {
     let mut builder = fs::DirBuilder::new();
     #[cfg(unix)]
@@ -110,7 +125,7 @@ impl OwnedPaths {
             root,
         };
         validate_tree(&value.root, &mut 0)?;
-        #[cfg(test)]
+        #[cfg(all(test, unix))]
         if matches!(kind, RuntimeKind::Node) {
             for name in ["openssl-modules", "openssl-engines"] {
                 directory(&value.config.join(name))?;
@@ -140,6 +155,7 @@ impl OwnedPaths {
             result.insert(key.into(), text(path)?);
         }
         for (key, value) in [
+            #[cfg(unix)]
             ("PATH", "/usr/bin:/bin"),
             ("LANG", "en_US.UTF-8"),
             ("LC_ALL", "en_US.UTF-8"),
@@ -148,7 +164,7 @@ impl OwnedPaths {
         ] {
             result.insert(key.into(), value.into());
         }
-        #[cfg(test)]
+        #[cfg(all(test, unix))]
         if self.root.ends_with("node") {
             for (key, path) in [
                 ("OPENSSL_CONF", self.config.join("openssl.cnf")),
@@ -162,7 +178,7 @@ impl OwnedPaths {
         Ok(result)
     }
 }
-#[cfg(test)]
+#[cfg(all(test, unix))]
 fn empty_openssl_configuration(path: &Path) -> NativeResult<()> {
     let mut options = fs::OpenOptions::new();
     options.write(true).create_new(true);
@@ -203,6 +219,15 @@ pub(crate) fn validate_tree(path: &Path, count: &mut usize) -> NativeResult<()> 
     {
         return Err(unavailable());
     }
+    #[cfg(windows)]
+    {
+        if metadata.is_dir() {
+            vesivo_core::platform::check_private_dir(path)
+        } else {
+            vesivo_core::platform::check_private_file(path)
+        }
+        .map_err(|_| unavailable())?;
+    }
     if metadata.is_dir() {
         for entry in fs::read_dir(path).map_err(|_| unavailable())? {
             validate_tree(&entry.map_err(|_| unavailable())?.path(), count)?;
@@ -210,6 +235,7 @@ pub(crate) fn validate_tree(path: &Path, count: &mut usize) -> NativeResult<()> 
     }
     Ok(())
 }
+#[cfg(unix)]
 fn quoted(path: &Path) -> NativeResult<String> {
     let text = path
         .to_str()
@@ -220,6 +246,7 @@ fn quoted(path: &Path) -> NativeResult<String> {
 pub(crate) struct ExternalRuntime {
     pub paths: OwnedPaths,
     pub environment: BTreeMap<String, String>,
+    #[cfg(unix)]
     pub sandbox: String,
 }
 impl ExternalRuntime {
@@ -236,11 +263,14 @@ impl ExternalRuntime {
             }
             Ok(command)
         }
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(windows)]
         {
-            let _ = executable;
-            Err(unavailable())
+            let mut cmd = Command::new(executable);
+            vesivo_core::windows_job::environment(&mut cmd).map_err(|_| unavailable())?;
+            Ok(cmd)
         }
+        #[cfg(not(any(target_os = "macos", windows)))]
+        Err(unavailable())
     }
     pub fn rust(data_dir: &Path, helper: &Path, cli: &Path) -> NativeResult<Self> {
         let data_dir = fs::canonicalize(data_dir).map_err(|_| unavailable())?;
@@ -248,6 +278,14 @@ impl ExternalRuntime {
             .parent()
             .and_then(Path::parent)
             .ok_or_else(unavailable)?;
+        #[cfg(windows)]
+        if !helper.is_absolute()
+            || cli != resources.join("cli/lark-cli.exe")
+            || helper != resources.join("worker/vesivo-worker.exe")
+        {
+            return Err(unavailable());
+        }
+        #[cfg(unix)]
         if cli != resources.join("cli/lark-cli")
             || !helper.ends_with("Helpers/vesivo-worker")
             || !helper.is_absolute()
@@ -255,6 +293,7 @@ impl ExternalRuntime {
             return Err(unavailable());
         }
         let paths = OwnedPaths::prepare(&data_dir, RuntimeKind::Worker)?;
+        #[cfg(unix)]
         OwnedPaths::prepare(&data_dir, RuntimeKind::Feishu)?;
         let mut environment = paths.environment()?;
         for (key, path) in [
@@ -263,14 +302,16 @@ impl ExternalRuntime {
         ] {
             environment.insert(key.into(), path.to_str().ok_or_else(unavailable)?.into());
         }
+        #[cfg(unix)]
         let sandbox = profile(&data_dir, helper, cli, resources)?;
         Ok(Self {
             paths,
             environment,
+            #[cfg(unix)]
             sandbox,
         })
     }
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     pub fn prepare(data_dir: &Path, node: &Path, cli: &Path, worker: &Path) -> NativeResult<Self> {
         let data_dir = fs::canonicalize(data_dir).map_err(|_| unavailable())?;
         let node_paths = OwnedPaths::prepare(&data_dir, RuntimeKind::Node)?;
@@ -304,6 +345,7 @@ impl ExternalRuntime {
 }
 /// Shared, exact platform transport rules. These do not allow replacing a
 /// socket, changing its mode, or writing any parent directory.
+#[cfg(unix)]
 pub(crate) fn platform_dns_rules() -> NativeResult<String> {
     let mut rules = String::new();
     for path in DNS_SOCKETS {
@@ -315,6 +357,7 @@ pub(crate) fn platform_dns_rules() -> NativeResult<String> {
     );
     Ok(rules)
 }
+#[cfg(unix)]
 fn profile(
     data_dir: &Path,
     executable: &Path,
@@ -327,7 +370,7 @@ fn profile(
         quoted(executable)?,
         quoted(cli)?
     );
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     if executable.ends_with("runtime/node") {
         reads.push_str(&format!("  (subpath {})\n", quoted(resources)?));
     }
@@ -427,7 +470,7 @@ fn profile(
     ))
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
     fn fixture() -> PathBuf {

@@ -73,7 +73,8 @@ export function stageBuild(cwd,directory,expected,updaterPublicKey) {
   mkdirSync(out,{mode:0o700});
   for(const path of ['crates','rust-toolchain.toml','client','shared','config',...frontendEntries,'vite.config.ts','tsconfig.json','tools/version.mjs','tools/version.d.mts',
     'src-tauri/src','src-tauri/build.rs','src-tauri/examples','src-tauri/icons','src-tauri/instructions',
-    'src-tauri/certificates','src-tauri/capabilities','src-tauri/entitlements','src-tauri/resources']){
+    'src-tauri/certificates','src-tauri/capabilities','src-tauri/permissions','src-tauri/tauri.windows.conf.json',
+    'src-tauri/entitlements','src-tauri/resources']){
     cpSync(join(cwd,path),join(out,path),{recursive:true,force:false,errorOnExist:true});
   }
   for(const [file,text] of Object.entries(files))writeFileSync(join(out,file),text);

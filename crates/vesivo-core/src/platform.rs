@@ -3,6 +3,8 @@
 //! filesystem ownership and object identity, not authorization to choose a path.
 use std::{fs::File, io, path::Path};
 
+#[cfg(windows)]
+pub mod dpapi;
 #[cfg(unix)]
 mod unix;
 #[cfg(unix)]
@@ -91,7 +93,8 @@ pub fn sync_dir(path: impl AsRef<Path>) -> io::Result<()> {
     native::sync_dir(path.as_ref())
 }
 
-pub(crate) fn canonical_storage_path(path: &Path) -> io::Result<bool> {
+/// Confirm a local storage directory resolves to itself, including every ancestor.
+pub fn canonical_storage_path(path: &Path) -> io::Result<bool> {
     #[cfg(unix)]
     {
         Ok(path.canonicalize()? == path)

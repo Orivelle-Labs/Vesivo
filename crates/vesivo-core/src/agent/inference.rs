@@ -153,6 +153,9 @@ fn diagnostic(error: &V) -> V {
                 _ if stage != "vault_call" => return V::Null,
                 "returned_item_not_found" => "未找到已保存的模型密钥，请在模型设置中重新保存。",
                 "returned_user_cancelled" => "模型凭据访问已取消。",
+                "returned_other" if cfg!(windows) => {
+                    "模型凭据读取失败，请检查本机存储权限和模型设置。"
+                }
                 "returned_interaction_not_allowed" => "系统未允许读取模型凭据，请核对钥匙串授权。",
                 "returned_auth_failed" => "模型凭据的系统授权未通过，请核对钥匙串授权。",
                 "returned_other" => "模型凭据读取失败，请核对系统钥匙串授权和模型设置。",

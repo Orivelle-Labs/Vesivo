@@ -1,0 +1,29 @@
+{
+  "app": {
+    "windows": [
+      {
+        "label": "main",
+        "title": "Vesivo",
+        "visible": true,
+        "decorations": true,
+        "width": 1248,
+        "height": 900,
+        "minWidth": 960,
+        "minHeight": 700,
+        "resizable": true,
+        "incognito": true,
+        "useHttpsScheme": false
+      }
+    ]
+  },
+  "bundle": {
+    "active": false,
+    "targets": ["nsis"],
+    "icon": ["icons/icon.ico", "icons/icon.png"],
+    "resources": {
+      "resources/cli/lark-cli": null,
+      "resources/cli/lark-cli.exe": "resources/cli/lark-cli.exe",
+      "resources/worker/vesivo-worker.exe": "resources/worker/vesivo-worker.exe"
+    }
+  }
+}

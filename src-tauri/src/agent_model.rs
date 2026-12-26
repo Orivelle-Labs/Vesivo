@@ -228,6 +228,7 @@ const RETURNED_CREDENTIAL_MESSAGES: [&str; 5] = [
     credential_message!("vault_call", "returned_other"),
 ];
 
+#[cfg(any(test, target_os = "macos"))]
 pub(crate) fn credential_security_error(status: i32) -> NativeError {
     // Public Apple SDK SecBase.h constants. Neither raw OSStatus nor error
     // text is retained. Unknown statuses remain a fixed failure bucket.
@@ -609,7 +610,7 @@ impl ModelStore {
     }
     /// Losing agent eligibility stops production inference without cancelling login.
     pub(crate) fn cancel_production(&self) {
-        #[cfg(test)]
+        #[cfg(all(test, not(windows)))]
         self.codex.cancel_production();
         self.calls.generation.fetch_add(1, Ordering::SeqCst);
         self.calls.freeze_api(None);
@@ -625,7 +626,7 @@ impl ModelStore {
     }
     pub fn cancel_all(&self) {
         self.login.cancel_waiting();
-        #[cfg(test)]
+        #[cfg(all(test, not(windows)))]
         self.codex.cancel();
         self.cancel_production();
     }
@@ -731,9 +732,9 @@ impl ModelStore {
         let mut api_registration;
         let mut deadline_reached = false;
         let result = if self.active_protocol()? == "codex-app-server" {
-            #[cfg(not(test))]
+            #[cfg(any(not(test), windows))]
             return Err(NativeError::new("auth", "请重新连接模型。"));
-            #[cfg(test)]
+            #[cfg(all(test, not(windows)))]
             {
                 api_registration = None;
                 self.infer_oauth(&r, &current, &cancel.cancelled, purpose)
@@ -818,7 +819,7 @@ impl ModelStore {
             (None, result) => result,
         }
     }
-    #[cfg(test)]
+    #[cfg(all(test, not(windows)))]
     pub(crate) async fn infer_codex(
         &self,
         r: &ModelRequest,
@@ -828,7 +829,7 @@ impl ModelStore {
         self.infer_oauth(r, current, cancelled, ModelPurpose::Default)
             .await
     }
-    #[cfg(test)]
+    #[cfg(all(test, not(windows)))]
     async fn infer_oauth(
         &self,
         r: &ModelRequest,
@@ -867,7 +868,7 @@ impl ModelStore {
         result
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, not(windows)))]
     async fn execute_cli(
         &self,
         r: &ModelRequest,
@@ -1146,7 +1147,7 @@ mod tests {
             .unwrap()
             .join("../.local/native-agent-unit")
             .join(uuid::Uuid::new_v4().to_string());
-        std::fs::create_dir_all(&dir).unwrap();
+        vesivo_core::platform::create_private_dir_all(&dir).unwrap();
         let s = Arc::new(
             ModelStore::open_with_vault(
                 &dir.join("native.sqlite"),
@@ -1342,7 +1343,7 @@ mod tests {
             let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
                 .join("../.local/api-local-diagnostic-unit")
                 .join(uuid::Uuid::new_v4().to_string());
-            std::fs::create_dir_all(&dir).unwrap();
+            vesivo_core::platform::create_private_dir_all(&dir).unwrap();
             let (entered_tx, entered_rx) = mpsc::channel();
             let (release_tx, release_rx) = mpsc::channel();
             let store = Arc::new(
@@ -1688,7 +1689,7 @@ mod tests {
             let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
                 .join("../.local/native-credential-result")
                 .join(uuid::Uuid::new_v4().to_string());
-            std::fs::create_dir_all(&dir).unwrap();
+            vesivo_core::platform::create_private_dir_all(&dir).unwrap();
             let vault = Arc::new(ResultVault {
                 returned_error,
                 reads: std::sync::atomic::AtomicUsize::new(0),
@@ -1790,7 +1791,7 @@ mod tests {
             let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
                 .join("../.local/native-api-credential-deadline")
                 .join(uuid::Uuid::new_v4().to_string());
-            std::fs::create_dir_all(&dir).unwrap();
+            vesivo_core::platform::create_private_dir_all(&dir).unwrap();
             let (entered_tx, entered_rx) = mpsc::channel();
             let (release_tx, release_rx) = mpsc::channel();
             let store = Arc::new(
@@ -1929,7 +1930,7 @@ mod tests {
             let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
                 .join("../.local/native-api-credential-lease")
                 .join(uuid::Uuid::new_v4().to_string());
-            std::fs::create_dir_all(&dir).unwrap();
+            vesivo_core::platform::create_private_dir_all(&dir).unwrap();
             let (entered_tx, entered_rx) = mpsc::channel();
             let (release_tx, release_rx) = mpsc::channel();
             let vault = Arc::new(LeaseVault {

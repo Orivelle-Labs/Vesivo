@@ -207,10 +207,11 @@ impl Service {
         }
         // Only after persisting the rollback, discard this abandoned, unique
         // candidate. Never log out or delete the application on Feishu.
-        let removed = self.host.call(
-            "credential",
-            json!({"operation":"delete","attemptId":attempt}),
-        );
+        #[cfg(windows)]
+        let request = json!({"operation":"delete","attemptId":attempt,"slot":id});
+        #[cfg(not(windows))]
+        let request = json!({"operation":"delete","attemptId":attempt});
+        let removed = self.host.call("credential", request);
         let discarded = self.profile_action(ProfileAction::DiscardSlot, Some(id));
         // On Windows the service also owns credentials outside the directory.
         // A failed cleanup cannot be reported as a successful cancellation.
@@ -282,6 +283,19 @@ impl Service {
         self.stop();
         self.confirm_store(&key, &b)?;
         self.running_connection()?;
+        // Make the slot non-disposable before publishing it. A failed SQLite
+        // transaction can retry this idempotent operation after a restart.
+        #[cfg(windows)]
+        {
+            if self.host.call(
+                "profile",
+                json!({"operation":"commitSlot","slot":self.cli_slot()?}),
+            )? != true
+            {
+                return Err(safe_error("storage"));
+            }
+            self.running_connection()?;
+        }
         self.atomic(|| {
             self.revoke_all(None)?;
             self.set("paused", &json!(true))?;

@@ -392,20 +392,73 @@ async fn listen(listener: TcpListener, c: Challenge) -> NativeResult<Grant> {
     grant
 }
 
+// Only the internally generated first-party authorization URL can be sent
+// to either system browser. The return address belongs to the live listener.
+fn browser_target(url: &Url) -> bool {
+    if url.origin().ascii_serialization() != ISSUER
+        || url.path() != "/api/accounts/authorize"
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.fragment().is_some()
+    {
+        return false;
+    }
+    let mut callbacks = url.query_pairs().filter(|(name, _)| name == "redirect_uri");
+    let Some((_, callback)) = callbacks.next() else {
+        return false;
+    };
+    let Ok(redirect) = Url::parse(&callback) else {
+        return false;
+    };
+    callbacks.next().is_none()
+        && redirect.port().is_some_and(|port| {
+            port > 0 && callback == format!("http://127.0.0.1:{port}/auth/callback")
+        })
+}
+
 fn open_browser(url: &Url) -> NativeResult<()> {
+    let failed = || NativeError::new("process", "无法打开浏览器，请重新登录。");
+    if !browser_target(url) {
+        return Err(failed());
+    }
     #[cfg(target_os = "macos")]
     {
         use objc2_app_kit::NSWorkspace;
         use objc2_foundation::{NSString, NSURL};
-        if url.origin().ascii_serialization() == ISSUER
-            && url.path() == "/api/accounts/authorize"
-            && let Some(target) = NSURL::URLWithString(&NSString::from_str(url.as_str()))
+        if let Some(target) = NSURL::URLWithString(&NSString::from_str(url.as_str()))
             && NSWorkspace::sharedWorkspace().openURL(&target)
         {
             return Ok(());
         }
     }
-    Err(NativeError::new("process", "无法打开浏览器，请重新登录。"))
+    #[cfg(windows)]
+    {
+        use std::ptr::{null, null_mut};
+        use windows_sys::{
+            Win32::UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL},
+            core::w,
+        };
+        let target = url
+            .as_str()
+            .encode_utf16()
+            .chain(Some(0))
+            .collect::<Vec<_>>();
+        // Pass a URI to the registered handler, never to a command shell.
+        let result = unsafe {
+            ShellExecuteW(
+                null_mut(),
+                w!("open"),
+                target.as_ptr(),
+                null(),
+                null(),
+                SW_SHOWNORMAL,
+            )
+        };
+        if result as isize > 32 {
+            return Ok(());
+        }
+    }
+    Err(failed())
 }
 
 struct Attempt {
@@ -725,24 +778,38 @@ impl ModelStore {
                 ("resource", RESOURCE),
             ])
             .await?;
-            g.access_token.zeroize();
-            g.access_token = token.access_token;
-            if let Some(refresh) = token.refresh_token {
-                g.refresh_token.zeroize();
-                g.refresh_token = refresh;
-            }
-            if let Some(scope) = token.scope {
-                g.scope = scope;
-            }
-            g.expires = now().checked_add(token.expires_in).ok_or_else(auth)?;
-            let (store, id, fp, updated) =
-                (self.clone(), account.to_owned(), fp.to_owned(), g.bytes()?);
-            tokio::task::spawn_blocking(move || store.update_grant(&fp, &id, &updated))
-                .await
-                .map_err(|_| auth())??;
+            g = self.commit_refresh(fp, account, g, token).await?;
         }
         g.verify()?;
         Ok(Zeroizing::new(g.access_token.as_bytes().to_vec()))
+    }
+
+    async fn commit_refresh(
+        self: &Arc<Self>,
+        fp: &str,
+        account: &str,
+        mut g: Grant,
+        token: Exchange,
+    ) -> NativeResult<Grant> {
+        g.access_token.zeroize();
+        g.access_token = token.access_token;
+        if let Some(refresh) = token.refresh_token {
+            g.refresh_token.zeroize();
+            g.refresh_token = refresh;
+        }
+        if let Some(scope) = token.scope {
+            g.scope = scope;
+        }
+        g.expires = now().checked_add(token.expires_in).ok_or_else(auth)?;
+        // An HTTP success can still contain an unusable grant. Validate the
+        // merged fields before replacing the last saved credential.
+        g.verify()?;
+        let (store, id, fp, updated) =
+            (self.clone(), account.to_owned(), fp.to_owned(), g.bytes()?);
+        tokio::task::spawn_blocking(move || store.update_grant(&fp, &id, &updated))
+            .await
+            .map_err(|_| auth())??;
+        Ok(g)
     }
 }
 
@@ -750,11 +817,137 @@ impl ModelStore {
 mod tests {
     use super::*;
     #[tokio::test]
+    async fn refresh_validates_before_rotation_and_rejects_a_stale_configuration() {
+        use crate::model::Vault;
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../.local/native-unit")
+            .join(uuid());
+        vesivo_core::platform::create_private_dir_all(&dir).unwrap();
+        // Exercise DPAPI on Windows without touching the macOS keychain.
+        #[cfg(windows)]
+        let vault = Arc::new(crate::model::SystemVault::for_directory(&dir));
+        #[cfg(not(windows))]
+        let vault = Arc::new(crate::model::tests::MemoryVault::default());
+        let open = || {
+            Arc::new(
+                ModelStore::open_with_vault(&dir.join("native.sqlite"), vault.clone()).unwrap(),
+            )
+        };
+        let store = open();
+        let config = |model: &str| ModelSave {
+            model: model.into(),
+            models: Default::default(),
+            protocol: "chatgpt".into(),
+            endpoint: RESOURCE.into(),
+            api_key: None,
+        };
+        let original = Grant {
+            client_id: "issued-app".into(),
+            subject: "fixture-user".into(),
+            access_token: "fixture-access".into(),
+            refresh_token: "fixture-refresh".into(),
+            expires: now() + 30,
+            scope: SCOPE.into(),
+        };
+        store
+            .persist(config("first"), Some(original.bytes().unwrap()), None, None)
+            .unwrap();
+        let fp = store.fingerprint().unwrap().unwrap();
+        let (account, bytes) = store.read_catalog_key(&fp, None, false).await.unwrap();
+        let saved = || Zeroizing::new(vault.get(&account).unwrap());
+        let response = || Exchange {
+            access_token: "fixture-new".into(),
+            refresh_token: None,
+            scope: None,
+            id_token: None,
+            expires_in: 3600,
+        };
+        for invalid in [
+            Exchange {
+                expires_in: 0,
+                ..response()
+            },
+            Exchange {
+                access_token: String::new(),
+                ..response()
+            },
+            Exchange {
+                refresh_token: Some(String::new()),
+                ..response()
+            },
+            Exchange {
+                scope: Some("openid".into()),
+                ..response()
+            },
+        ] {
+            let old = serde_json::from_slice(&bytes).unwrap();
+            assert!(
+                store
+                    .commit_refresh(&fp, &account, old, invalid)
+                    .await
+                    .is_err()
+            );
+            assert!(saved().as_slice() == bytes.as_slice());
+        }
+
+        let retained = store
+            .commit_refresh(&fp, &account, original, response())
+            .await
+            .unwrap();
+        assert!(retained.refresh_token == "fixture-refresh" && retained.scope == SCOPE);
+        assert!(retained.access_token == "fixture-new" && retained.expires > now() + 60);
+        assert!(saved().as_slice() == retained.bytes().unwrap().as_slice());
+        let rotation = Exchange {
+            access_token: "fixture-rotated".into(),
+            refresh_token: Some("fixture-renewed".into()),
+            scope: Some("chatgpt.tokens.use.direct".into()),
+            ..response()
+        };
+        store
+            .commit_refresh(&fp, &account, retained, rotation)
+            .await
+            .unwrap();
+        drop(store);
+        let store = open();
+        let (reopened, updated) = store.read_catalog_key(&fp, None, false).await.unwrap();
+        assert_eq!(reopened, account);
+        let grant: Grant = serde_json::from_slice(&updated).unwrap();
+        assert!(
+            grant.access_token == "fixture-rotated" && grant.refresh_token == "fixture-renewed"
+        );
+        assert_eq!(grant.scope, "chatgpt.tokens.use.direct");
+
+        // Selecting another model keeps the account but changes its fingerprint.
+        store
+            .persist(config("second"), None, Some(&fp), None)
+            .unwrap();
+        let current = store.fingerprint().unwrap().unwrap();
+        assert_ne!(current, fp);
+        assert_eq!(
+            store
+                .read_catalog_key(&current, None, false)
+                .await
+                .unwrap()
+                .0,
+            account
+        );
+        assert!(matches!(
+            store.commit_refresh(&fp, &account, grant, response()).await,
+            Err(e) if e.kind == "conflict"
+        ));
+        assert!(saved().as_slice() == updated.as_slice());
+        store.delete().unwrap();
+        assert!(vault.get(&account).is_err());
+        drop(store);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[tokio::test]
     async fn plan_requires_scope_and_explicit_catalog_save_and_cannot_be_reused_as_an_api_key() {
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../.local/native-unit")
             .join(uuid());
-        std::fs::create_dir_all(&dir).unwrap();
+        vesivo_core::platform::create_private_dir_all(&dir).unwrap();
         let db = dir.join("native.sqlite");
         let vault = Arc::new(crate::model::tests::MemoryVault::default());
         let store = Arc::new(ModelStore::open_with_vault(&db, vault.clone()).unwrap());
@@ -839,6 +1032,33 @@ mod tests {
         drop(store);
         std::fs::remove_dir_all(dir).unwrap();
     }
+    #[test]
+    fn only_the_internal_authorization_url_and_one_exact_loopback_target_can_open() {
+        let original = Challenge::new(54321, None).url(&uuid()).unwrap();
+        assert!(browser_target(&original));
+        let mut duplicate = original.clone();
+        duplicate
+            .query_pairs_mut()
+            .append_pair("redirect_uri", "http://127.0.0.1:54321/auth/callback");
+        assert!(!browser_target(&duplicate));
+        for (needle, bad) in [
+            ("https://", "http://"),
+            ("auth.openai.com", "auth.openai.com.invalid"),
+            ("auth.openai.com", "other@auth.openai.com"),
+            ("/api/accounts/authorize", "/api/accounts/authorize/extra"),
+            ("127.0.0.1", "localhost"),
+            ("127.0.0.1", "127.0.0.2"),
+            ("54321", "0"),
+            ("callback", "another-path"),
+        ] {
+            let changed = Url::parse(&original.as_str().replace(needle, bad)).unwrap();
+            assert!(!browser_target(&changed), "accepted unexpected {needle}");
+        }
+        let mut fragment = original;
+        fragment.set_fragment(Some("untrusted"));
+        assert!(!browser_target(&fragment));
+    }
+
     #[test]
     fn login_is_bound_to_app_host_nonce_authorization_code_and_redirect() {
         let host = Uuid::new_v4().urn().to_string();

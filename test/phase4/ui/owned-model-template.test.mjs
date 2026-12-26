@@ -71,6 +71,10 @@ test('a retained legacy item is reported separately from deleting the current mo
   f.ui.openDialog('delete');
   await f.ui.confirmDialog();
   assert.deepEqual(notices,['模型配置已删除，旧钥匙串条目未能清理。']);
+  f.client.isWindows = true;
+  f.ui.openDialog('delete');
+  await f.ui.confirmDialog();
+  assert.equal(notices[1], '模型配置已删除，旧版模型凭据未能清理。');
 });
 
 test('browser login gets its own models and requires explicit save of listed choices', async t=>{

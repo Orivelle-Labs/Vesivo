@@ -1,21 +1,23 @@
 mod agent_model;
 mod auth_navigation;
 mod data_directory;
+#[cfg(windows)]
+mod desktop_windows;
 mod diagnostic_export;
 mod model_login;
 mod responses;
 // The old CLI implementation is kept solely for offline regression fixtures.
-#[cfg(test)]
+#[cfg(all(test, not(windows)))]
 mod codex;
-#[cfg(test)]
+#[cfg(all(test, not(windows)))]
 mod codex_installation;
-#[cfg(test)]
+#[cfg(all(test, not(windows)))]
 mod codex_owned;
-#[cfg(test)]
+#[cfg(all(test, not(windows)))]
 mod codex_process;
-#[cfg(test)]
+#[cfg(all(test, not(windows)))]
 mod codex_sandbox;
-#[cfg(test)]
+#[cfg(all(test, not(windows)))]
 mod codex_tls;
 mod external_runtime;
 mod focus_notification;
@@ -25,8 +27,12 @@ mod local_cleanup;
 mod menubar;
 mod model;
 mod protocol;
+#[cfg(not(windows))]
 mod takeover;
+#[cfg_attr(windows, path = "updates_windows.rs")]
 mod updates;
+#[cfg(all(windows, feature = "windows-acceptance"))]
+mod windows_acceptance;
 mod worker;
 
 use protocol::{NativeError, NativeResult, ProductRequest, error_reply, validate_request};
@@ -170,13 +176,20 @@ pub(crate) fn emit_snapshot(app: &tauri::AppHandle, services: &Services) {
 }
 
 fn trusted_product_origin(label: &str, url: &reqwest::Url) -> bool {
-    label == "main" && local_origin(url)
+    // Vue routes are fragments. A panel document loaded in the main window
+    // must not inherit the main window's product commands.
+    label == "main" && local_origin(url) && matches!(url.path(), "" | "/" | "/index.html")
 }
 fn local_origin(url: &reqwest::Url) -> bool {
+    // Tauri serves the bundled protocol via WebView2's HTTP mapping on Windows.
+    #[cfg(windows)]
+    let bundled = ("http", "tauri.localhost");
+    #[cfg(not(windows))]
+    let bundled = ("tauri", "localhost");
     url.username().is_empty()
         && url.password().is_none()
-        && ((url.scheme() == "tauri"
-            && url.host_str() == Some("localhost")
+        && ((url.scheme() == bundled.0
+            && url.host_str() == Some(bundled.1)
             && url.port().is_none())
             || (cfg!(debug_assertions)
                 && url.scheme() == "http"
@@ -197,6 +210,14 @@ async fn vesivo_call(
             &request.request_id,
             0,
             NativeError::new("permission", "此窗口不能访问 Vesivo 本地数据或控制接口。"),
+        );
+    }
+    #[cfg(all(windows, feature = "windows-acceptance"))]
+    if !matches!(request.method.as_str(), "snapshot" | "update.check") {
+        return error_reply(
+            &request.request_id,
+            0,
+            windows_acceptance::unexpected_call(&app),
         );
     }
     let id = request.request_id.clone();
@@ -260,6 +281,21 @@ async fn vesivo_call(
     {
         s.model.cancel_all();
     }
+    // Registering the callback listener changes the login attempt. Serialize
+    // it with deletion and exit, but never hold the gate while a user signs in.
+    let _login_start = if request.method == "model.login.start" {
+        let guard = s.gate.lock().await;
+        if state.quit.exiting() {
+            return error_reply(
+                &id,
+                revision,
+                NativeError::new("process", "Vesivo 正在退出，新活动已关闭。"),
+            );
+        }
+        Some(guard)
+    } else {
+        None
+    };
     if s.sleeping.load(Ordering::SeqCst)
         && [
             "reading.inbox",
@@ -282,7 +318,7 @@ async fn vesivo_call(
             revision,
             NativeError::new(
                 "permission",
-                "Mac 休眠期间暂停活动，唤醒后仍须满足原许可与额度。",
+                "本机休眠期间暂停活动，唤醒后仍须满足原许可与额度。",
             ),
         );
     }
@@ -643,6 +679,10 @@ async fn vesivo_call(
     {
         emit_snapshot(&app, &s);
     }
+    #[cfg(all(windows, feature = "windows-acceptance"))]
+    if method == "snapshot" {
+        windows_acceptance::observe_snapshot(&app, &id, &reply);
+    }
     reply
 }
 
@@ -696,15 +736,20 @@ pub(crate) fn graceful_quit(app: tauri::AppHandle) {
     });
 }
 fn data_directory(app: &tauri::AppHandle) -> NativeResult<PathBuf> {
-    let home = app
-        .path()
-        .home_dir()
-        .map_err(|_| NativeError::new("storage", "无法定位本机用户目录。"))?;
+    #[cfg(windows)]
+    let base = app.path().local_data_dir();
+    #[cfg(not(windows))]
+    let base = app.path().home_dir();
+    let base = base.map_err(|_| NativeError::new("storage", "无法定位本机用户目录。"))?;
     let config: Value = serde_json::from_str(include_str!("../../config/release.json"))
         .map_err(|_| NativeError::new("validation", "无法核对当前构建类型。"))?;
+    #[cfg(all(windows, feature = "windows-acceptance"))]
+    let configured = Some(windows_acceptance::profile(app));
+    #[cfg(not(all(windows, feature = "windows-acceptance")))]
+    let configured = std::env::var_os("VESIVO_DATA_DIR").map(PathBuf::from);
     data_directory::open(
-        &home,
-        std::env::var_os("VESIVO_DATA_DIR").map(PathBuf::from),
+        &base,
+        configured,
         env!("CARGO_PKG_VERSION"),
         config["distribution"] == "engineering-only",
     )
@@ -786,12 +831,71 @@ fn model_metadata_changed(before: &Value, after: &Value) -> bool {
 mod codex_publication_tests {
     use super::*;
     #[test]
-    fn codex_auth_windows_and_remote_main_origins_cannot_use_product_ipc() {
-        let local = reqwest::Url::parse("tauri://localhost/index.html").unwrap();
-        assert!(trusted_product_origin("main", &local));
-        assert!(!trusted_product_origin("official-auth-codex", &local));
+    fn desktop_capabilities_grant_disjoint_local_commands() {
+        let permissions: toml::Value =
+            toml::from_str(include_str!("../permissions/desktop.toml")).unwrap();
+        let roles = permissions["permission"].as_array().unwrap();
+        assert_eq!(roles.len(), 2);
+        for (name, manifest, commands) in [
+            (
+                "main",
+                include_str!("../capabilities/main.json"),
+                vec!["vesivo_call", "vesivo_transition", "menubar_publish"],
+            ),
+            (
+                "menubar",
+                include_str!("../capabilities/menubar.json"),
+                vec!["menubar_action"],
+            ),
+        ] {
+            let capability: Value = serde_json::from_str(manifest).unwrap();
+            assert_eq!(capability["windows"], json!([name]));
+            assert!(capability.get("remote").is_none() && capability.get("webviews").is_none());
+            let ids: Vec<_> = capability["permissions"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|id| id.as_str().unwrap())
+                .filter(|id| !id.starts_with("core:"))
+                .collect();
+            assert_eq!(ids, [format!("{name}-commands")]);
+            let role = roles
+                .iter()
+                .find(|role| role["identifier"].as_str() == Some(ids[0]))
+                .unwrap();
+            let allowed: Vec<_> = role["commands"]["allow"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|command| command.as_str().unwrap())
+                .collect();
+            assert_eq!(allowed, commands);
+        }
+    }
+
+    #[test]
+    fn product_ipc_requires_the_main_window_and_the_platform_origin() {
+        for (url, allowed) in [
+            ("tauri://localhost/index.html", !cfg!(windows)),
+            ("http://tauri.localhost/", cfg!(windows)),
+            ("http://tauri.localhost/index.html#/overview", cfg!(windows)),
+            ("http://localhost:1428/", cfg!(debug_assertions)),
+        ] {
+            let local = reqwest::Url::parse(url).unwrap();
+            assert_eq!(trusted_product_origin("main", &local), allowed);
+            for label in ["menubar", "vesivo-auth-codex", "vesivo-auth-feishu"] {
+                assert!(!trusted_product_origin(label, &local));
+            }
+        }
         for url in [
             "https://auth.openai.com/",
+            "https://accounts.feishu.cn/",
+            "https://tauri.localhost/",
+            "http://tauri.localhost:1428/",
+            "http://tauri.localhost.example.org/",
+            "http://user@tauri.localhost/",
+            "http://tauri.localhost/menubar.html",
+            "tauri://localhost/menubar.html",
             "https://localhost/",
             "tauri://untrusted/",
             "http://localhost:1429/",
@@ -826,7 +930,16 @@ pub fn run() {
             menubar::menubar_publish
         ])
         .setup(|app| {
+            #[cfg(windows)]
+            let result = data_directory(app.handle()).and_then(|data| {
+                let _lock = desktop_windows::startup_lock(&data)?;
+                let services = setup_services(app.handle(), data)?;
+                desktop_windows::retire_abandoned(&services.data_dir);
+                Ok(services)
+            });
+            #[cfg(not(windows))]
             let mut restart = false;
+            #[cfg(not(windows))]
             let result = data_directory(app.handle()).and_then(|data| {
                 // Hold the directory lock across the handoff from legacy
                 // file locks to the worker's lifetime client.owner.
@@ -889,6 +1002,7 @@ pub fn run() {
                 updater: Default::default(),
                 activity: Default::default(),
             });
+            #[cfg(not(windows))]
             if restart {
                 let state = app.state::<HostState>();
                 state.quit.begin();
@@ -896,7 +1010,7 @@ pub fn run() {
                 app.handle().request_restart();
                 return Ok(());
             }
-            // A missing status item must leave the app reachable from the Dock.
+            // Leave the main window reachable if the tray is unavailable.
             if lifecycle::setup_tray(app.handle()).is_ok() {
                 let _ = menubar::setup(app.handle());
             }
@@ -906,8 +1020,12 @@ pub fn run() {
                 lifecycle::register_power_notifications(s);
                 // State events update the tray on the main thread before the reply.
                 let worker = s.worker.clone();
+                #[cfg(all(windows, feature = "windows-acceptance"))]
+                let verifier = app.handle().clone();
                 tauri::async_runtime::spawn_blocking(move || {
-                    let _ = worker.internal("runtime.startup", json!({}), None);
+                    let _startup = worker.internal("runtime.startup", json!({}), None);
+                    #[cfg(all(windows, feature = "windows-acceptance"))]
+                    windows_acceptance::observe_startup(&verifier, &_startup);
                 });
             }
             Ok(())
@@ -916,16 +1034,24 @@ pub fn run() {
             if window.label() == "main"
                 && let tauri::WindowEvent::CloseRequested { api, .. } = event
             {
-                if !window.app_handle().state::<HostState>().quit.confirmed() {
+                let Some(state) = window.app_handle().try_state::<HostState>() else {
+                    // Windows can deliver CloseRequested during native setup.
+                    api.prevent_close();
+                    return;
+                };
+                if !state.quit.confirmed() {
                     api.prevent_close();
                     lifecycle::close_main(window);
                 }
             }
         });
+    #[cfg(all(windows, feature = "windows-acceptance"))]
+    let builder = windows_acceptance::attach(builder);
     let app = builder
         .build(tauri::generate_context!())
         .expect("Vesivo native initialization failed");
-    app.run(|app, event| match event {
+    let events = |app: &tauri::AppHandle, event: tauri::RunEvent| match event {
+        #[cfg(target_os = "macos")]
         tauri::RunEvent::Reopen { .. } => lifecycle::show_window(app),
         tauri::RunEvent::ExitRequested { api, .. } => {
             if !app.state::<HostState>().quit.confirmed() {
@@ -939,5 +1065,9 @@ pub fn run() {
             }
         }
         _ => {}
-    });
+    };
+    #[cfg(all(windows, feature = "windows-acceptance"))]
+    windows_acceptance::run(app, events);
+    #[cfg(not(all(windows, feature = "windows-acceptance")))]
+    app.run(events);
 }

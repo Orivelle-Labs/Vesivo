@@ -242,9 +242,13 @@ pub fn setup_tray(app: &tauri::AppHandle) -> tauri::Result<()> {
         #[cfg(target_os = "macos")]
         pending: Mutex::default(),
     });
+    #[cfg(target_os = "macos")]
+    let icon = tauri::include_image!("icons/tray-template@2x.png");
+    #[cfg(not(target_os = "macos"))]
+    let icon = tauri::include_image!("icons/icon.png");
     TrayIconBuilder::with_id("vesivo")
-        .icon(tauri::include_image!("icons/tray-template@2x.png"))
-        .icon_as_template(true)
+        .icon(icon)
+        .icon_as_template(cfg!(target_os = "macos"))
         .tooltip("Vesivo · 个人代理")
         .menu(&menu)
         .show_menu_on_left_click(false)
@@ -492,8 +496,8 @@ fn auth_navigation_allowed(
 }
 /// Only call for the current native-owned authorization attempt. No URL is
 /// accepted from the renderer and the remote window has no product IPC access.
-/// Pinned Wry 0.57.3 selects a fresh nonPersistent WKWebsiteDataStore for
-/// incognito=true; no existing browser profile or shared WebView config is used.
+/// macOS uses Wry's nonPersistent WKWebsiteDataStore. On Windows verify a fresh
+/// WebView2 profile and disable its bridge before the first remote navigation.
 pub fn open_isolated_official_url(
     app: &tauri::AppHandle,
     input: &str,
@@ -529,37 +533,54 @@ pub fn open_isolated_official_url(
     }
     let on_navigation = app.clone();
     let navigation_binding = feishu.clone();
-    let built =
-        tauri::WebviewWindowBuilder::new(app, purpose.label(), tauri::WebviewUrl::External(url))
-            .title(purpose.title())
-            .inner_size(940.0, 720.0)
-            .incognito(true)
-            .browser_extensions_enabled(false)
-            .devtools(false)
-            .allow_link_preview(false)
-            .on_navigation(move |url| {
-                let allowed = auth_navigation_allowed(url, purpose, callback_port);
-                if !allowed {
-                    // Ignore late callbacks from an earlier authorization window.
-                    let current = navigation_binding
-                        .as_ref()
-                        .is_none_or(|(worker, generation)| {
-                            worker
-                                .upgrade()
-                                .is_some_and(|worker| worker.auth_navigation_current(generation))
-                        });
-                    if current
-                        && let Some(window) = on_navigation.get_webview_window(purpose.label())
-                    {
-                        let _ = window.set_title("Vesivo · 已阻止未支持的授权跳转，请取消本次连接");
-                    }
-                }
-                allowed
-            })
-            .on_new_window(|_, _| tauri::webview::NewWindowResponse::Deny)
-            .on_download(|_, _| false)
-            .on_permission_request(|_, _| tauri::webview::PermissionResponse::Deny)
-            .build();
+    #[cfg(windows)]
+    let initial_navigation = std::sync::atomic::AtomicBool::new(true);
+    #[cfg(windows)]
+    let initial = url::Url::parse("about:blank").expect("static blank URL");
+    #[cfg(not(windows))]
+    let initial = url;
+    let builder = tauri::WebviewWindowBuilder::new(
+        app,
+        purpose.label(),
+        tauri::WebviewUrl::External(initial),
+    )
+    .title(purpose.title())
+    .inner_size(940.0, 720.0)
+    .incognito(true)
+    .browser_extensions_enabled(false)
+    .devtools(false)
+    .on_navigation(move |url| {
+        // WebView2 is constructed hidden and blank for the privacy check.
+        // Never treat its own initial navigation as a blocked remote redirect.
+        #[cfg(windows)]
+        if initial_navigation.swap(false, Ordering::SeqCst) && url.as_str() == "about:blank" {
+            return true;
+        }
+        let allowed = auth_navigation_allowed(url, purpose, callback_port);
+        if !allowed {
+            // Ignore late callbacks from an earlier authorization window.
+            let current = navigation_binding
+                .as_ref()
+                .is_none_or(|(worker, generation)| {
+                    worker
+                        .upgrade()
+                        .is_some_and(|worker| worker.auth_navigation_current(generation))
+                });
+            if current && let Some(window) = on_navigation.get_webview_window(purpose.label()) {
+                let _ = window.set_title("Vesivo · 已阻止未支持的授权跳转，请取消本次连接");
+            }
+        }
+        allowed
+    })
+    .on_new_window(|_, _| tauri::webview::NewWindowResponse::Deny)
+    .on_download(|_, _| false)
+    .on_permission_request(|_, _| tauri::webview::PermissionResponse::Deny);
+    #[cfg(target_os = "macos")]
+    let builder = builder.allow_link_preview(false);
+    #[cfg(not(windows))]
+    let built = builder.build();
+    #[cfg(windows)]
+    let built = crate::desktop_windows::build_auth(app, builder, url);
     let window = match built {
         Ok(window) => window,
         Err(_) => {

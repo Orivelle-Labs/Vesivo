@@ -2,7 +2,7 @@
 // The renderer never supplies a URL, a key, a filename or an installer command.
 use crate::{
     HostState, Services,
-    protocol::{NativeError, NativeResult, ProductRequest},
+    protocol::{NativeResult, ProductRequest},
 };
 use base64::{Engine, engine::general_purpose::STANDARD};
 use minisign_verify::{PublicKey, Signature};
@@ -33,7 +33,10 @@ const TARGET: &str = "darwin-aarch64";
 const CURRENT: &str = env!("CARGO_PKG_VERSION");
 const CONFIG: &str = include_str!("../../config/release.json");
 const LIMIT: u64 = 512 * 1024 * 1024;
-const INVALID: &str = "更新包、签名或版本校验失败，已停止更新。";
+#[path = "update_manifest.rs"]
+mod manifest;
+pub(crate) use manifest::version;
+use manifest::{INVALID, error, valid};
 const BUSY: &str = "仍有活动或配置操作正在进行，请稍后再试。";
 const NETWORK: &str = "无法连接更新服务，请稍后重试。";
 const STORAGE: &str = "无法安全保存更新，请检查磁盘空间和应用目录权限。";
@@ -82,30 +85,8 @@ pub(crate) async fn vesivo_transition(
     }
 }
 
-fn error(message: &'static str) -> NativeError {
-    NativeError::new("process", message)
-}
-fn valid(b: bool) -> NativeResult<()> {
-    if b { Ok(()) } else { Err(error(INVALID)) }
-}
 fn io<T>(r: std::io::Result<T>) -> NativeResult<T> {
     r.map_err(|_| error(STORAGE))
-}
-pub(crate) fn version(raw: &str) -> NativeResult<[u64; 3]> {
-    let mut it = raw.split('.');
-    let mut parts = [0; 3];
-    for n in &mut parts {
-        let s = it.next().ok_or_else(|| error(INVALID))?;
-        valid(
-            !s.is_empty()
-                && s.len() <= 10
-                && (s == "0" || !s.starts_with('0'))
-                && s.bytes().all(|b| b.is_ascii_digit()),
-        )?;
-        *n = s.parse().map_err(|_| error(INVALID))?;
-    }
-    valid(it.next().is_none())?;
-    Ok(parts)
 }
 fn public_key(raw: &str) -> NativeResult<PublicKey> {
     let data = STANDARD.decode(raw).map_err(|_| error(INVALID))?;

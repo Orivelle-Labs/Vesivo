@@ -25,6 +25,8 @@ mod process;
 #[cfg(windows)]
 #[path = "adapter/process_windows.rs"]
 mod process;
+#[cfg(windows)]
+pub(crate) mod service_profile;
 use process::run;
 #[cfg(test)]
 mod tests;
@@ -81,6 +83,11 @@ fn transport_error(kind: &str) -> Error {
     Error::new(kind, "独立连接未完成。")
 }
 
+#[cfg(windows)]
+pub(crate) fn writes(request: &V) -> bool {
+    build::plan(s(&request["name"]), &request["params"]).is_some_and(|plan| plan.write && !plan.dry)
+}
+
 pub(crate) fn call(
     root: &Path,
     cli: &Path,
@@ -119,6 +126,8 @@ pub(crate) fn call(
                 .then(|| login_log::Attempt::start(&mut cmd, &base.join("logs")))
                 .flatten();
             let output = run(cmd, &plan, cancelled);
+            #[cfg(all(windows, feature = "windows-acceptance"))]
+            service_profile::diagnose(name, &output)?;
             let mut result = parse::handle(name, p, &plan, output);
             if let Some(log) = log {
                 log.attach(&mut result);

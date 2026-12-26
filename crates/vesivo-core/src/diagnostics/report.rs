@@ -102,7 +102,7 @@ impl Record {
                 "可将本次诊断摘要提供给飞书支持，核对凭据签发情况。",
             ),
             DpopRequired => (
-                "未能确认登录凭据已绑定这台 Mac。",
+                "未能确认登录凭据已绑定本机。",
                 "组件没有明确报告凭据类型。请保留本次摘要，核对失败阶段。",
             ),
             DpopReadback => (
@@ -112,7 +112,7 @@ impl Record {
             DpopUnbound => ("本机保存的登录没有绑定设备。", "请使用原飞书账号重新授权。"),
             DpopClockSyncFailed => (
                 "本机签名时间未能与飞书同步。",
-                "请检查 Mac 的日期、时间和网络。",
+                "请检查本机的日期、时间和网络。",
             ),
             Expired => ("授权在有效期内没有完成。", "可从飞书连接入口重新发起授权。"),
             Declined => ("本人未同意此次授权。", "本次连接已停止。"),
@@ -245,10 +245,11 @@ impl Record {
         } else {
             format!("{major}.{minor}.{fix}（构建 {}）", env.build)
         };
-        let os = env.mac.map_or_else(
-            || "系统版本未提供".to_owned(),
-            |[a, b]| format!("macOS {a}.{b}"),
-        );
+        let os = match (env.mac, env.windows_build) {
+            (Some([a, b]), None) => format!("macOS {a}.{b}"),
+            (None, Some(build)) => format!("Windows（内部版本 {build}）"),
+            _ => "系统版本未提供".to_owned(),
+        };
         let arch = if env.arm { "arm64" } else { "x86_64" };
         let mut fields = vec![("Vesivo", app), ("运行环境", format!("{os} · {arch}"))];
         let mut code = self.code.as_str();

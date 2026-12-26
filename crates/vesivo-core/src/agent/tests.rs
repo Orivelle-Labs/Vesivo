@@ -159,7 +159,7 @@ impl Host for Mock {
         let p = &params["params"];
         Ok(match s(&params["name"]) {
             "beginLogin" if self.bearer => json!({"ok":true,"type":"pending",
-                "deviceCode":"fixture","url":"https://accounts.feishu.cn/oauth/v1/authorize?user_code=fixture","expiresIn":60}),
+                "deviceCode":self.id(),"url":"https://accounts.feishu.cn/oauth/v1/authorize?user_code=fixture","expiresIn":60}),
             "completeLogin" if self.bearer => {
                 json!({"ok":true,"type":"complete","userOpenId":OWNER,
                 "granted":feishu::READ_SCOPES,"missing":[],"refreshIssued":true,"expiresAt":"2026-12-26T09:00:00Z"})

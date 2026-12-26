@@ -22,7 +22,11 @@ env:
 
 jobs:
   native:
-    name: Windows x64 native
+    name: Windows x64 ${{ matrix.suite }}
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [core, desktop, service]
     if: github.repository == 'Orivelle-Labs/Vesivo'
     runs-on: windows-2025
     timeout-minutes: 35
@@ -33,12 +37,16 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - id: cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.cargo/registry
             target/debug
-          key: vesivo-windows-x64-v1-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
+          key: vesivo-windows-x64-${{ matrix.suite }}-v3-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
+          restore-keys: |
+            vesivo-windows-x64-${{ matrix.suite }}-v2-
+            vesivo-windows-x64-core-v2-
       - name: Select pinned Rust toolchain
         run: |
           $rust = (Select-String '^channel = "(\d+\.\d+\.\d+)"$' rust-toolchain.toml).Matches.Groups[1].Value
@@ -47,4 +55,56 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           rustc -Vv
       - name: Test Windows storage, profiles and process lifetime
+        if: matrix.suite == 'core'
+        timeout-minutes: 15
         run: ./test/windows/native.ps1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        if: matrix.suite == 'desktop'
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+      - name: Build frontend and validate the Windows overlay
+        if: matrix.suite == 'desktop'
+        run: |
+          npm ci --no-audit --no-fund --registry=https://registry.npmjs.org
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          npm run build
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          node --test "test/windows/desktop/*.test.mjs"
+      - name: Build the Windows worker and verify the official CLI archive
+        if: matrix.suite != 'core'
+        run: |
+          cargo build --locked -p vesivo-worker
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          ./tools/windows/prepare-assets.ps1 -WorkerPath ./target/debug/vesivo-worker.exe
+      - name: Test the desktop host and private credentials
+        if: matrix.suite == 'desktop'
+        run: ./test/windows/native.ps1 -Desktop
+      - name: Verify the embedded home in a private WebView2 as an ordinary user
+        if: matrix.suite == 'desktop'
+        run: |
+          cargo build --locked -p vesivo --features 'tauri/custom-protocol,windows-acceptance'
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cargo build --locked -p vesivo-worker --features windows-acceptance
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          ./test/windows/service.ps1 -WorkerPath ./src-tauri/resources/worker/vesivo-worker.exe -ProbePath ./target/debug/vesivo-worker.exe -DesktopPath ./target/debug/vesivo.exe -CliPath ./src-tauri/resources/cli/lark-cli.exe
+      - name: Exercise the dedicated account and real worker lifetime
+        if: matrix.suite == 'service'
+        run: |
+          cargo build --locked -p vesivo-worker --features windows-acceptance
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          ./test/windows/service.ps1 -WorkerPath ./src-tauri/resources/worker/vesivo-worker.exe -ProbePath ./target/debug/vesivo-worker.exe -CliPath ./src-tauri/resources/cli/lark-cli.exe
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        if: always() && matrix.suite != 'core' && hashFiles('evidence/windows-p2/service.json') != ''
+        with:
+          name: windows-${{ matrix.suite }}-receipt
+          path: evidence/windows-p2/service.json
+          if-no-files-found: error
+          retention-days: 7
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: "!cancelled() && steps.cache.outputs.cache-hit != 'true' && hashFiles('target/debug/deps/*.rlib') != ''"
+        with:
+          path: |
+            ~/.cargo/registry
+            target/debug
+          key: ${{ steps.cache.outputs.cache-primary-key }}

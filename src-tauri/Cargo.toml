@@ -6,6 +6,10 @@ edition = "2024"
 rust-version = "1.97.1"
 publish = false
 
+[features]
+# Compiled only for an offline WebView2 acceptance run on the hosted VM.
+windows-acceptance = []
+
 [lib]
 name = "vesivo_desktop"
 crate-type = ["staticlib", "cdylib", "rlib"]
@@ -37,7 +41,7 @@ toml = "=1.2.2"
 [target.'cfg(windows)'.dependencies]
 webview2-com = "=0.39.1"
 windows = { version = "=0.62.2", features = ["Win32_Foundation", "Win32_System_Threading"] }
-windows-sys = { workspace = true, features = ["Win32_System_Services", "Win32_Security_Cryptography"] }
+windows-sys = { workspace = true, features = ["Win32_System_Services", "Win32_Security_Cryptography", "Win32_UI_Controls_Dialogs", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 security-framework = "=3.7.0"

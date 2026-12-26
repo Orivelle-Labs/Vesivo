@@ -113,6 +113,7 @@ fn awaiting(p: &V, now: i64) -> bool {
         &["stage", "deviceCode", "url", "expiresAtMs", "intervalSec"],
     ) || p["stage"] != "awaiting_browser"
         || !bounded(&p["deviceCode"], 8192)
+        || (cfg!(windows) && !uuid(&p["deviceCode"]))
         || has_controls(s(&p["deviceCode"]))
         || !bounded(&p["url"], 8192)
         || !(1..=now + 3_600_000).contains(&n(&p["expiresAtMs"]))
@@ -239,6 +240,10 @@ impl Service {
             return Err(safe_error("validation"));
         }
         let mut p = json!({"operation":op,"attemptId":attempt});
+        #[cfg(windows)]
+        {
+            p["slot"] = json!(self.cli_slot()?);
+        }
         if let Some(value) = v {
             let bytes = value.to_string();
             if bytes.len() > 16384 {
@@ -258,6 +263,17 @@ impl Service {
             return Err(safe_error("storage"));
         }
         Ok(serde_json::from_str(&raw).unwrap_or(V::Bool(false)))
+    }
+
+    fn registration(&self, request: V) -> Result<V> {
+        #[cfg(windows)]
+        let request = {
+            let mut p = request;
+            p["attemptId"] = self.connection["attemptId"].clone();
+            p["slot"] = json!(self.cli_slot()?);
+            p
+        };
+        self.host.call("registration", request)
     }
     pub(super) fn finalize_config(&self, id: &str) -> Result<()> {
         if !uuid(&self.connection["attemptId"]) {
@@ -284,41 +300,53 @@ impl Service {
                 Some(&json!({"stage":"begin_started","startedAtMs":self.now()})),
             )?;
             self.running_connection()?;
-            let r = self.host.call("registration", json!({"action":"begin"}))?;
-            if !r["error"].is_null() {
-                return Err(safe_error(if r["error"] == "access_denied" {
-                    "permission"
-                } else {
-                    "auth"
-                }));
-            }
-            if !bounded(&r["device_code"], 8192)
-                || has_controls(s(&r["device_code"]))
-                || !bounded(&r["user_code"], 512)
-                || has_controls(s(&r["user_code"]))
+            let r = self.registration(json!({"action":"begin"}))?;
+            #[cfg(windows)]
             {
-                return Err(safe_error("protocol"));
+                // The service persisted the browser metadata together with
+                // its private device code before returning this reference.
+                if !awaiting(&r, self.now()) {
+                    return Err(safe_error("protocol"));
+                }
+                p = r;
             }
-            let ttl = r["expire_in"]
-                .as_i64()
-                .or_else(|| r["expires_in"].as_i64())
-                .unwrap_or(600);
-            if !(1..=3600).contains(&ttl) {
-                return Err(safe_error("protocol"));
+            #[cfg(not(windows))]
+            {
+                if !r["error"].is_null() {
+                    return Err(safe_error(if r["error"] == "access_denied" {
+                        "permission"
+                    } else {
+                        "auth"
+                    }));
+                }
+                if !bounded(&r["device_code"], 8192)
+                    || has_controls(s(&r["device_code"]))
+                    || !bounded(&r["user_code"], 512)
+                    || has_controls(s(&r["user_code"]))
+                {
+                    return Err(safe_error("protocol"));
+                }
+                let ttl = r["expire_in"]
+                    .as_i64()
+                    .or_else(|| r["expires_in"].as_i64())
+                    .unwrap_or(600);
+                if !(1..=3600).contains(&ttl) {
+                    return Err(safe_error("protocol"));
+                }
+                let mut url = Url::parse("https://open.feishu.cn/page/cli").unwrap();
+                url.query_pairs_mut()
+                    .append_pair("user_code", s(&r["user_code"]))
+                    .append_pair("lpv", "1.0.100")
+                    .append_pair("ocv", "1.0.100")
+                    .append_pair("from", "cli");
+                let interval = r["interval"]
+                    .as_i64()
+                    .filter(|x| *x > 0)
+                    .unwrap_or(5)
+                    .min(60);
+                p = json!({"stage":"awaiting_browser","deviceCode":r["device_code"],"url":url.as_str(),"expiresAtMs":self.now()+ttl*1000,"intervalSec":interval});
+                self.credential("set", Some(&p))?;
             }
-            let mut url = Url::parse("https://open.feishu.cn/page/cli").unwrap();
-            url.query_pairs_mut()
-                .append_pair("user_code", s(&r["user_code"]))
-                .append_pair("lpv", "1.0.100")
-                .append_pair("ocv", "1.0.100")
-                .append_pair("from", "cli");
-            let interval = r["interval"]
-                .as_i64()
-                .filter(|x| *x > 0)
-                .unwrap_or(5)
-                .min(60);
-            p = json!({"stage":"awaiting_browser","deviceCode":r["device_code"],"url":url.as_str(),"expiresAtMs":self.now()+ttl*1000,"intervalSec":interval});
-            self.credential("set", Some(&p))?;
             self.running_connection()?;
         }
         match s(&p["stage"]) {
@@ -345,10 +373,8 @@ impl Service {
         if self.now() >= n(&pending["expiresAtMs"]) {
             return self.login_failure(&denied("expired"));
         }
-        let response = self.host.call(
-            "registration",
-            json!({"action":"poll","device_code":pending["deviceCode"]}),
-        );
+        let response =
+            self.registration(json!({"action":"poll","device_code":pending["deviceCode"]}));
         let interval = n(&pending["intervalSec"]);
         match response {
             Err(e) if e.kind == "network" => pending["intervalSec"] = json!((interval + 1).min(60)),
@@ -373,8 +399,15 @@ impl Service {
                         return self.login_failure(&denied("expired"));
                     }
                     "" if r["error"].is_null() || r["error"] == "" => {
-                        if !r["client_id"].is_null() && !r["client_secret"].is_null() {
-                            if !app_id(&r["client_id"]) || !secret(&r["client_secret"]) {
+                        #[cfg(windows)]
+                        let issued = r["storedByService"] == true
+                            && allowed_fields(&r, &["client_id", "storedByService"]);
+                        #[cfg(not(windows))]
+                        let issued = !r["client_secret"].is_null();
+                        if !r["client_id"].is_null() && issued {
+                            if !app_id(&r["client_id"])
+                                || (!cfg!(windows) && !secret(&r["client_secret"]))
+                            {
                                 return Err(safe_error("protocol"));
                             }
                             if self.replacing_app()
@@ -384,13 +417,19 @@ impl Service {
                                 self.running_connection()?;
                                 return self.return_to_original(SelectionEnd::SameApp);
                             }
+                            #[cfg(windows)]
+                            let created = json!({"stage":"created","appId":r["client_id"],"storedByService":true});
+                            #[cfg(not(windows))]
                             let created = json!({"stage":"created","appId":r["client_id"],"appSecret":r["client_secret"],"createdAtMs":self.now()});
                             // Preserve the result even when the user cancelled while this
                             // response was in flight. A cancelled operation must not invoke CLI.
+                            #[cfg(not(windows))]
                             self.credential("set", Some(&created))?;
                             self.running_connection()?;
                             return self.save_registration(&created);
                         }
+                        #[cfg(windows)]
+                        return Err(safe_error("protocol"));
                     }
                     _ => return Err(safe_error("auth")),
                 }
@@ -402,7 +441,15 @@ impl Service {
         Ok(())
     }
     fn save_registration(&mut self, pending: &V) -> Result<()> {
-        if !app_id(&pending["appId"]) || !secret(&pending["appSecret"]) {
+        #[cfg(windows)]
+        let valid = pending["storedByService"] == true
+            && allowed_fields(
+                pending,
+                &["stage", "appId", "storedByService", "createdAtMs"],
+            );
+        #[cfg(not(windows))]
+        let valid = secret(&pending["appSecret"]);
+        if !app_id(&pending["appId"]) || !valid {
             return Err(safe_error("protocol"));
         }
         self.running_connection()?;
@@ -424,10 +471,11 @@ impl Service {
         if self.has_config()? {
             return Err(safe_error("storage"));
         }
-        let saved = self.cli(
-            "configInit",
-            &json!({"appId":pending["appId"],"appSecret":pending["appSecret"]}),
-        )?;
+        #[cfg(windows)]
+        let init = json!({"appId":pending["appId"],"attemptId":self.connection["attemptId"]});
+        #[cfg(not(windows))]
+        let init = json!({"appId":pending["appId"],"appSecret":pending["appSecret"]});
+        let saved = self.cli("configInit", &init)?;
         self.running_connection()?;
         if saved["ok"] != true
             || !self
@@ -537,7 +585,9 @@ impl Service {
             } else {
                 &pending["appSecret"]
             };
-            if app_id(key) && secret(value) {
+            if app_id(key)
+                && (secret(value) || (cfg!(windows) && pending["storedByService"] == true))
+            {
                 return fail(
                     "permission",
                     "本次准备已取得应用凭据，请恢复同一准备；不会归档或重新创建。",
