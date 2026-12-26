@@ -42,6 +42,13 @@ try {
       data:{messageCount:0,bodyCount:0,operationCount:0,unknownCount:0,taskCount:0,memoryCount:0},model:null,
       agent:{enabled:false,status:'disabled',policies:[],tasks:[],memories:[],approvals:[]},
     };
+    if (location.search === '?cloud') {
+      Object.assign(snapshot.connection, { profile:'vesivo-owned-v1', independentStorageAccepted:true,
+        identityState:'verified', readReady:true, accountAlias:'synthetic-account' });
+      snapshot.agent.replySettings = {scope:'both',delivery:'auto',cloudDocuments:false};
+      snapshot.model = {protocol:'openai-responses',model:'synthetic-model',ready:true,fingerprint:'fixture'};
+      snapshot.preferences.automaticUpdates = false;
+    }
     const callbacks=[],listeners={};
     const calls=window.calls=[];
     let pending;
@@ -203,6 +210,20 @@ try {
     {method:'vesivo_transition',args:{action:'quit'}}
   ]);
   await checkWindowsLaunch(page,origin);
+  for (const host of [origin, 'http://tauri.localhost']) {
+    await page.goto(host+'/?cloud');
+    await page.getByTitle('自主代理设置').click();
+    const dialog = page.getByRole('dialog', { name: '自主代理' });
+    const option = dialog.getByRole('checkbox', { name:'自动阅读云文档' });
+    const help = dialog.locator('#cloud-help');
+    const text = '开启后，青雀会从符合回复或重点关注规则的新消息中识别飞书云文档链接，按权限读取内容并交给模型分析。';
+    assert.equal(await option.isChecked(), false);
+    assert.equal(await help.innerText(), text);
+    await option.check();
+    assert.equal(await help.innerText(), text+'涉及这些文档的回复仍需你确认。');
+    await dialog.getByRole('button',{name:'取消'}).click();
+  }
+  console.log('Cloud document scope, permissions and reply confirmation passed on both desktop surfaces.');
   assert.deepEqual(errors,[]);
   console.log('Settings navigation, two-hour check, download progress, cancel, manual install, busy refusal, opt-out manual check and offline transition prompt passed.');
 } catch (error) {
