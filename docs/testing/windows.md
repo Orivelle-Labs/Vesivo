@@ -13,7 +13,7 @@ Windows 版本尚未发布。目标是由本人在 Windows 11 x64 上完成安�
 | desktop | 构建前端和原生壳，验证模型凭据存储、登录回调、资源清单和普通用户启动。[调试验收](../../src-tauri/src/windows_acceptance.rs)通过真实 WebView2 核对首页，使用两次离线空白授权窗口检查独立目录、隐私模式、受限桥接和退出清理。还会核对动画、托盘、电源和通知。 |
 | installer | [安装演练](../../test/windows/packaging/rehearse.ps1)构建两个未启用验收入口的 NSIS 工程包，按下方步骤验证更新清单、普通账户使用和安装恢复。 |
 
-同一提交的四项任务都成功才算通过。服务、桌面和安装任务使用[回执校验](../../test/windows/receipts.mjs)检查提交、步骤顺序和清理结果。成功后才上传 `service.json`、`desktop.json`、`installer.json` 和 `update.json`，保留 7 天。任务摘要列出提交和验证结果。失败时先看失败步骤和错误码。不要上传安装包、原始配置或用户资料。
+同一提交的四项任务都成功才算通过。服务、桌面和安装任务使用[回执校验](../../test/windows/receipts.mjs)检查提交、步骤顺序和清理结果。成功后才上传 `service.json`、`desktop.json`、`installer.json` 和 `update.json`，保留 7 天。任务摘要列出提交和验证结果。失败时先看失败步骤和错误码。此工作流不上传安装包、原始配置或用户资料。本人实机验收用的[加密测试包](../development/windows.md#通过-actions-获取测试包)单独构建。
 
 工作进程中的 `windows-acceptance` 入口只用于合成数据，桌面验收入口只接受本机快照。正式构建禁止启用。受控构建会下载官方依赖，测试不需要提供飞书账号、模型密钥或签名证书。
 

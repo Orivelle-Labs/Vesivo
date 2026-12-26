@@ -1,6 +1,10 @@
 #Requires -Version 7.0
-[CmdletBinding()]
-param([Parameter(Mandatory)]$Baseline,[Parameter(Mandatory)]$Candidate)
+[CmdletBinding(DefaultParameterSetName='Rehearsal')]
+param(
+    [Parameter(ParameterSetName='Rehearsal', Mandatory)]$Baseline,
+    [Parameter(ParameterSetName='Engineering', Mandatory)][switch]$Engineering,
+    [Parameter(Mandatory)]$Candidate
+)
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\..\hosted.ps1"
 
@@ -16,7 +20,7 @@ $driver = Join-Path $root 'user.ps1'
 $users = [Collections.Generic.List[object]]::new()
 $report = [ordered]@{
     commit=$env:GITHUB_SHA; os=[Environment]::OSVersion.VersionString
-    previous=$Baseline.Receipt; candidate=$Candidate.Receipt
+    previous=($Engineering ? $null : $Baseline.Receipt); candidate=$Candidate.Receipt
     status='failed'; step='inputs'; checks=@(); cleanup_errors=@()
     live_login='not_tested'; interactive_uac='not_tested'; service_hives='windows_managed_on_disposable_runner'
 }
@@ -120,24 +124,7 @@ function Uninstall-Vesivo {
     $report.checks += 'uninstalled_preserving_profiles'
 }
 
-$created = $false
-try {
-    if ($Baseline.Receipt.version -cne '1.2.99' -or $Candidate.Receipt.version -cne '1.3.0' -or
-        !$Baseline.Receipt.rehearsal -or !$Candidate.Receipt.rehearsal -or
-        $Baseline.Receipt.commit -cne $env:GITHUB_SHA -or $Candidate.Receipt.commit -cne $env:GITHUB_SHA) {
-        throw 'Expected the two trusted local engineering builds.'
-    }
-    foreach ($path in $base,$app,$old,$link,$key) {
-        if (Test-Path -LiteralPath $path) { throw 'A pre-existing installation cannot be used for this test.' }
-    }
-    if ((Get-CimInstance Win32_Service -Filter "Name LIKE 'VesivoFeishu-%'") -or
-        (Get-ChildItem -LiteralPath $programs -Filter 'Vesivo.Setup-*')) { throw 'Expected a fresh machine.' }
-    New-TestDirectory $root '(A;OICI;0x1200a9;;;AU)'
-    $created = $true
-    Confirm-WebViewRuntime
-    Copy-Item -LiteralPath "$PSScriptRoot\user.ps1" -Destination $driver
-    $one = New-DesktopUser 'one' 'vsp5'
-    $two = New-DesktopUser 'two' 'vsp5'
+function Test-Upgrade {
     Invoke-Setup 'install' $Baseline $one
     Confirm-Install $Baseline @($one)
     # A concurrent ordinary launch must exit before mapping a lasting UI,
@@ -231,6 +218,52 @@ try {
     Invoke-Profile $two 'reopen'
     Invoke-Profile $one 'desktop'
     Uninstall-Vesivo
+}
+
+$created = $false
+try {
+    if ($PSCmdlet.ParameterSetName -eq 'Engineering') {
+        $number = git rev-list --count HEAD
+        $r = $Candidate.Receipt
+        if (!$Engineering -or $LASTEXITCODE -or $number -cnotmatch '^[1-9]\d*$' -or
+            $r.build -cne $number -or $r.version -cne "0.0.$number" -or $r.commit -cne $env:GITHUB_SHA -or
+            $r.installer -cne "Vesivo-v0.0.$number-windows-x86_64-setup.exe" -or
+            $r.platform -cne 'windows-x86_64' -or !$r.engineeringOnly -or $r.rehearsal -or
+            $r.authenticode -or $r.published -or $r.onlineUpdates -or
+            (Get-Item -LiteralPath $Candidate.Installer).VersionInfo.ProductVersion -cne $r.version) {
+            throw 'Expected the untagged, offline engineering installer from this checkout.'
+        }
+    } elseif ($Baseline.Receipt.version -cne '1.2.99' -or $Candidate.Receipt.version -cne '1.3.0' -or
+        !$Baseline.Receipt.rehearsal -or !$Candidate.Receipt.rehearsal -or
+        $Baseline.Receipt.commit -cne $env:GITHUB_SHA -or $Candidate.Receipt.commit -cne $env:GITHUB_SHA) {
+        throw 'Expected the two trusted local engineering builds.'
+    }
+    foreach ($path in $base,$app,$old,$link,$key) {
+        if (Test-Path -LiteralPath $path) { throw 'A pre-existing installation cannot be used for this test.' }
+    }
+    if ((Get-CimInstance Win32_Service -Filter "Name LIKE 'VesivoFeishu-%'") -or
+        (Get-ChildItem -LiteralPath $programs -Filter 'Vesivo.Setup-*')) { throw 'Expected a fresh machine.' }
+    New-TestDirectory $root '(A;OICI;0x1200a9;;;AU)'
+    $created = $true
+    Confirm-WebViewRuntime
+    Copy-Item -LiteralPath "$PSScriptRoot\user.ps1" -Destination $driver
+    $one = New-DesktopUser 'one' 'vsp5'
+    $two = New-DesktopUser 'two' 'vsp5'
+    if ($Engineering) {
+        Invoke-Setup 'install' $Candidate $one
+        Confirm-Install $Candidate @($one)
+        Invoke-Profile $one 'fresh'
+        Invoke-Profile $one 'desktop'
+        Invoke-Profile $one 'reopen'
+        Invoke-Profile $two 'blocked'
+        Invoke-Setup 'register_second' $Candidate $two
+        Confirm-Install $Candidate @($one,$two)
+        Invoke-Profile $two 'fresh'
+        Invoke-Profile $one 'foreign' $two
+        Uninstall-Vesivo
+    } else {
+        Test-Upgrade
+    }
 
     Invoke-Setup 'reinstall' $Candidate $one
     Confirm-Install $Candidate @($one)
