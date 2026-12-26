@@ -14,9 +14,49 @@ pub(super) fn bearer(v: &V) -> bool {
     s(&v["tokenType"]).eq_ignore_ascii_case("Bearer")
 }
 
+// Only the pinned CLI's exact provider/level pairs are usable. The isolated
+// Mac runtime intentionally accepts only its software-file signer.
+fn supported_provider(windows: bool, provider: &str, level: &str) -> bool {
+    matches!((provider, level), ("software-file", "L3"))
+        || windows
+            && matches!(
+                (provider, level),
+                ("windows-platform-ksp", "L1") | ("windows-software-ksp", "L2")
+            )
+}
+
+// A fresh grant can upgrade protection. An existing grant must continue
+// with its original provider, including after the userInfo refresh.
+pub(super) fn same_protection(previous: &V, next: &V) -> bool {
+    bearer(previous) == bearer(next)
+        && previous["dpopKeyProvider"] == next["dpopKeyProvider"]
+        && previous["dpopKeySecurityLevel"] == next["dpopKeySecurityLevel"]
+}
+
+pub(super) fn retain_protection_floor(receipt: &mut V, previous: &V) {
+    if cfg!(windows) {
+        let level = previous
+            .get("minimumDpopLevel")
+            .unwrap_or(&previous["dpopKeySecurityLevel"]);
+        if matches!(s(level), "L1" | "L2") {
+            receipt["minimumDpopLevel"] = level.clone();
+        }
+    }
+}
+
+fn maintains_protection(receipt: &V, next: &V) -> bool {
+    match receipt.get("minimumDpopLevel") {
+        Some(v) if v == "L1" => next["dpopKeySecurityLevel"] == "L1",
+        Some(v) if v == "L2" => matches!(s(&next["dpopKeySecurityLevel"]), "L1" | "L2"),
+        Some(_) => false,
+        None => true,
+    }
+}
+
 pub(super) fn pinned(c: &V) -> bool {
     let r = &c["refresh"];
     c["dpopPinned"] == true
+        || r.get("minimumDpopLevel").is_some()
         || s(&r["tokenType"]).eq_ignore_ascii_case("DPoP")
         // Before compatibility was added, an interrupted login could leave
         // an existing bound account with only a provisional receipt.
@@ -62,7 +102,11 @@ pub(super) fn protection_issue(v: &V, allow_bearer: bool) -> Option<&'static str
         || s(&v["dpopKeySecurityLevel"]).is_empty()
     {
         Some("dpop_metadata")
-    } else if v["dpopKeyProvider"] != "software-file" || v["dpopKeySecurityLevel"] != "L3" {
+    } else if !supported_provider(
+        cfg!(windows),
+        s(&v["dpopKeyProvider"]),
+        s(&v["dpopKeySecurityLevel"]),
+    ) {
         Some("dpop_provider")
     } else {
         None
@@ -73,6 +117,9 @@ pub(super) fn protection_issue(v: &V, allow_bearer: bool) -> Option<&'static str
 /// check profile isolation, identity, consent, scopes and task permissions.
 pub fn verified_feishu_protection(c: &V) -> bool {
     let r = &c["refresh"];
+    if !maintains_protection(r, r) {
+        return false;
+    }
     match c.get("dpopMode") {
         None => protection_issue(r, false).is_none(),
         Some(m) if m == "required" => protection_issue(r, false).is_none(),
@@ -107,6 +154,12 @@ impl Service {
             }
             return Some(issue);
         }
+        let previous = &c["refresh"];
+        if !maintains_protection(previous, data)
+            || (!fresh_login && established && !same_protection(previous, data))
+        {
+            return Some("dpop_binding_mismatch");
+        }
         if !fresh_login && preferred && (!established || !bearer(data)) {
             return Some("dpop_binding_mismatch");
         }
@@ -123,5 +176,70 @@ impl Service {
             }
         }
         None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_the_platforms_exact_dpop_provider_level_pairs_are_accepted() {
+        for (provider, allowed) in [
+            ("windows-platform-ksp", "L1"),
+            ("windows-software-ksp", "L2"),
+            ("software-file", "L3"),
+            ("macos-keychain", ""),
+            ("linux-tpm", ""),
+            ("windows-platform-ksp ", ""),
+            ("unknown", ""),
+        ] {
+            for level in ["L1", "L2", "L3", "L4"] {
+                assert_eq!(supported_provider(true, provider, level), level == allowed);
+                assert_eq!(
+                    supported_provider(false, provider, level),
+                    provider == "software-file" && level == "L3"
+                );
+                let c = json!({"dpopMode":"required","refresh":{
+                    "tokenType":"DPoP","dpopKeyStatus":"available",
+                    "dpopKeyProvider":provider,"dpopKeySecurityLevel":level}});
+                assert_eq!(
+                    verified_feishu_protection(&c),
+                    level == allowed && (cfg!(windows) || provider == "software-file")
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn refresh_preserves_the_provider_and_reauthorization_cannot_lower_its_level() {
+        let bound = |provider: &str, level: &str| {
+            json!({
+            "tokenType":"DPoP","dpopKeyStatus":"available","dpopKeyProvider":provider,
+            "dpopKeySecurityLevel":level})
+        };
+        let tpm = bound("windows-platform-ksp", "L1");
+        let software = bound("windows-software-ksp", "L2");
+        let file = bound("software-file", "L3");
+        assert!(same_protection(&tpm, &tpm));
+        assert!(!same_protection(&tpm, &software));
+        assert!(!same_protection(&software, &file));
+        let minimum = json!({"minimumDpopLevel":"L2"});
+        assert!(maintains_protection(&minimum, &tpm));
+        assert!(maintains_protection(&minimum, &software));
+        assert!(!maintains_protection(&minimum, &file));
+        assert!(!maintains_protection(
+            &minimum,
+            &json!({"tokenType":"Bearer"})
+        ));
+        let mut receipt = json!({"status":"reported"});
+        retain_protection_floor(&mut receipt, &tpm);
+        if cfg!(windows) {
+            assert!(maintains_protection(&receipt, &tpm));
+            assert!(!maintains_protection(&receipt, &software));
+            assert!(pinned(&json!({"refresh":receipt})));
+        } else {
+            assert!(receipt.get("minimumDpopLevel").is_none());
+        }
     }
 }

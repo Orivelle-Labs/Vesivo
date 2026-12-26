@@ -4,7 +4,6 @@ use super::*;
 use std::{
     collections::VecDeque,
     fs,
-    os::unix::fs::{DirBuilderExt, PermissionsExt},
     sync::{
         Mutex,
         atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering::SeqCst},
@@ -51,6 +50,8 @@ impl Drop for Dir {
 }
 #[derive(Default)]
 struct Mock {
+    #[cfg(windows)]
+    profile_root: std::sync::OnceLock<std::path::PathBuf>,
     second_group: bool,
     bearer: bool,
     time: AtomicI64,
@@ -119,6 +120,14 @@ impl Host for Mock {
         self.interrupted.lock().unwrap().push(before);
     }
     fn call(&self, kind: &str, params: V) -> Result<V> {
+        #[cfg(windows)]
+        if kind == "profile" {
+            return crate::feishu_profile_operation(
+                self.profile_root.get().expect("profile fixture"),
+                &params,
+                |_| Ok(()),
+            );
+        }
         if kind == "model" {
             self.requests.lock().unwrap().push(params.clone());
             let mut reply = self
@@ -349,19 +358,20 @@ fn setup_login(second_group: bool, now: i64, bearer: bool) -> (Dir, Arc<Mock>, S
         .join("../../.local")
         .join(format!("agent-fixture-{}", uuid::Uuid::new_v4()));
     let path = root.join("external/v1/feishu/config");
-    fs::DirBuilder::new()
-        .mode(0o700)
-        .recursive(true)
-        .create(&path)
-        .unwrap();
+    crate::platform::create_private_dir_all(&path).unwrap();
     let root = Dir(root.canonicalize().unwrap());
+    #[cfg(windows)]
+    host.profile_root.set(root.0.clone()).unwrap();
     let file = path.join("config.json");
     fs::write(
         &file,
-        json!({"apps":[{"name":"vesivo","appId":"cli_fixture","dpopMode":if bearer {"preferred"} else {"required"}}]}).to_string(),
+        json!({"apps":[{"name":"vesivo","appId":"cli_fixture","brand":"feishu","users":[],
+            "appSecret":{"source":"keychain","id":"appsecret:cli_fixture"},
+            "dpopMode":if bearer {"preferred"} else {"required"}}]})
+        .to_string(),
     )
     .unwrap();
-    fs::set_permissions(file, fs::Permissions::from_mode(0o600)).unwrap();
+    crate::platform::set_private_file(file).unwrap();
     let mut service = Service::open(&root.0, host.clone()).unwrap();
     call(
         &mut service,

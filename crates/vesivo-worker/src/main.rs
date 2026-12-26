@@ -20,6 +20,7 @@ const FRAME: usize = 262144;
 const REQUEST: usize = 65536;
 const OUTPUT: usize = vesivo_core::vision::FRAME_BYTES;
 static STOP: AtomicBool = AtomicBool::new(false);
+#[cfg(unix)]
 extern "C" fn interrupt(_: libc::c_int) {
     STOP.store(true, Ordering::Release)
 }
@@ -611,6 +612,7 @@ fn valid_images(value: &V) -> bool {
 }
 
 fn main() {
+    #[cfg(unix)]
     unsafe {
         libc::umask(0o077);
         for sig in [libc::SIGINT, libc::SIGTERM] {

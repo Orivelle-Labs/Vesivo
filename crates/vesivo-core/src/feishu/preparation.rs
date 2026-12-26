@@ -5,17 +5,8 @@ use super::*;
 use zeroize::Zeroizing;
 
 pub(super) fn managed(path: &Path) -> Result<V> {
-    let file = fs::OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-        .open(path)?;
-    let m = file.metadata()?;
-    if !m.is_file()
-        || m.nlink() != 1
-        || m.len() > 262144
-        || m.mode() & 0o077 != 0
-        || m.uid() != unsafe { libc::geteuid() }
-    {
+    let file = crate::platform::open_private_file(path)?;
+    if file.metadata()?.len() > 262144 {
         return Err(safe_error("storage"));
     }
     let mut bytes = Zeroizing::new(Vec::new());
@@ -39,7 +30,16 @@ pub(super) fn managed(path: &Path) -> Result<V> {
 fn allowed(v: &V, values: &[&str]) -> bool {
     v.as_str().is_some_and(|x| values.contains(&x))
 }
-fn proof(config: &V) -> Option<String> {
+pub(super) fn config_marker(id: &str) -> String {
+    digest(&json!([
+        "vesivo",
+        id,
+        "feishu",
+        "keychain",
+        format!("appsecret:{id}")
+    ]))
+}
+pub(super) fn proof(config: &V) -> Option<String> {
     let app = &config["apps"][0];
     let reference = &app["appSecret"];
     if !allowed_fields(
@@ -96,13 +96,7 @@ fn proof(config: &V) -> Option<String> {
     {
         return None;
     }
-    Some(digest(&json!([
-        app["name"],
-        app["appId"],
-        app["brand"],
-        reference["source"],
-        reference["id"]
-    ])))
+    Some(config_marker(s(&app["appId"])))
 }
 fn bounded(v: &V, max: usize) -> bool {
     !s(v).is_empty() && s(v).encode_utf16().count() <= max
@@ -153,19 +147,6 @@ fn awaiting(p: &V, now: i64) -> bool {
 }
 
 impl Service {
-    pub(super) fn config_path(&self) -> Result<PathBuf> {
-        Ok(self.selected_directory()?.join("config/config.json"))
-    }
-    pub(super) fn configured_app(&self) -> Result<String> {
-        Ok(s(&managed(&self.config_path()?)?["apps"][0]["appId"]).to_owned())
-    }
-    pub(super) fn has_config(&self) -> Result<bool> {
-        match fs::symlink_metadata(self.config_path()?) {
-            Ok(_) => Ok(true),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
-            Err(_) => fail("storage", "无法核对现有独立配置，未开始新的准备。"),
-        }
-    }
     pub(super) fn saved_auth(&self) -> bool {
         self.connection
             .get("savedConfigurationAuthorization")
@@ -177,17 +158,17 @@ impl Service {
         identity: Option<&str>,
     ) -> Result<()> {
         let revision = self.revision()?;
-        let c = managed(&self.config_path()?).ok();
+        let c = self.read_profile().ok();
         self.running_connection()?;
         if self.revision()? != revision {
             return fail("conflict", "核对期间状态已变化，未恢复内部配置或发起授权。");
         }
         let marker = c.as_ref().and_then(|config| {
-            let app = &config["apps"][0]["appId"];
-            proof(config).filter(|hash| {
+            let app = &config["appId"];
+            config["proof"].as_str().filter(|hash| {
                 self.connection
                     .get("savedConfigurationAuthorization")
-                    .is_none_or(|v| v == hash)
+                    .is_none_or(|v| v == *hash)
                     && identity.is_none_or(|id| app == id)
                     && (!self.replacing_app() || self.candidate_matches(app))
             })
@@ -221,16 +202,16 @@ impl Service {
             && (!self.replacing_app() || self.candidate_matches(app))
     }
     pub(super) fn ensure_dpop_mode(&mut self, check_only: bool) -> Result<bool> {
-        let Ok(c) = managed(&self.config_path()?) else {
+        let Ok(c) = self.read_profile() else {
             self.login_failure(&json!({"kind":"auth","subtype":"dpop_config"}))?;
             return Ok(false);
         };
-        if !self.matches_authorization_app(&c["apps"][0]["appId"]) {
+        if !self.matches_authorization_app(&c["appId"]) {
             self.login_failure(&json!({"kind":"auth","subtype":"dpop_config"}))?;
             return Ok(false);
         }
         let policy = dpop_mode(&self.connection);
-        if c["apps"][0]["dpopMode"] == policy {
+        if c["dpopMode"] == policy {
             return Ok(true);
         }
         if !check_only {
@@ -242,10 +223,9 @@ impl Service {
             let out = self.cli(command, &json!({}))?;
             self.running_connection()?;
             if out["ok"] == true
-                && managed(&self.config_path()?).is_ok_and(|v| {
-                    v["apps"][0]["dpopMode"] == policy
-                        && v["apps"][0]["appId"] == c["apps"][0]["appId"]
-                })
+                && self
+                    .read_profile()
+                    .is_ok_and(|v| v["dpopMode"] == policy && v["appId"] == c["appId"])
             {
                 return Ok(true);
             }
@@ -450,8 +430,9 @@ impl Service {
         )?;
         self.running_connection()?;
         if saved["ok"] != true
-            || !managed(&self.config_path()?)
-                .is_ok_and(|v| v["apps"][0]["appId"] == pending["appId"])
+            || !self
+                .read_profile()
+                .is_ok_and(|v| v["appId"] == pending["appId"])
         {
             self.connection["configState"] = json!("recovery_required");
             self.connection["oauthState"] = json!("needs_authorization");

@@ -4,7 +4,6 @@
 //! directory or copy credentials across profiles.
 use super::*;
 use connection::{binding, initial, refresh_metadata, tool_permissions};
-use preparation::managed;
 use uuid::Uuid;
 
 pub(super) enum SelectionEnd {
@@ -23,14 +22,6 @@ fn slot(c: &V) -> Result<Option<Uuid>> {
         return Err(safe_error("storage"));
     }
     Ok(Some(id))
-}
-
-fn private(path: &Path) -> Result<()> {
-    let m = fs::symlink_metadata(path)?;
-    if !m.is_dir() || m.uid() != unsafe { libc::geteuid() } || m.mode() & 0o777 != 0o700 {
-        return Err(safe_error("storage"));
-    }
-    Ok(())
 }
 
 // Also used by the interrupted account-creation journal, before the new
@@ -94,24 +85,6 @@ impl Service {
         }
         Ok(())
     }
-    fn checked_directory(&self, selection: Option<Uuid>) -> Result<PathBuf> {
-        for path in [
-            self.root.join("external"),
-            self.root.join("external/v1"),
-            self.feishu_root(),
-        ] {
-            private(&path)?;
-        }
-        let base = feishu_directory(&self.root, selection);
-        if selection.is_some() {
-            private(&base)?;
-        }
-        private(&base.join("config"))?;
-        Ok(base)
-    }
-    pub(super) fn selected_directory(&self) -> Result<PathBuf> {
-        self.checked_directory(self.cli_slot()?)
-    }
     pub(super) fn bearer_recovery(&self) -> Option<&'static str> {
         let c = &self.connection;
         if self.replacing_app()
@@ -138,19 +111,15 @@ impl Service {
             && app != &self.connection["previousConnection"]["authorizationApp"]
     }
     pub(super) fn candidate_configured(&self) -> bool {
-        self.config_path()
-            .and_then(|path| managed(&path))
-            .is_ok_and(|c| {
-                c["apps"][0]["dpopMode"] == dpop_mode(&self.connection)
-                    && self.candidate_matches(&c["apps"][0]["appId"])
-            })
+        self.read_profile().is_ok_and(|c| {
+            c["dpopMode"] == dpop_mode(&self.connection) && self.candidate_matches(&c["appId"])
+        })
     }
     fn original_matches(&self, c: &V) -> Result<bool> {
-        let dir = self.checked_directory(slot(c)?)?;
-        let config = managed(&dir.join("config/config.json"))?;
+        let config = self.profile_action(ProfileAction::ReadConfig, slot(c)?)?;
         let b = self.binding()?;
-        Ok(config["apps"][0]["appId"] == c["authorizationApp"]
-            && config["apps"][0]["dpopMode"] == dpop_mode(c)
+        Ok(config["appId"] == c["authorizationApp"]
+            && config["dpopMode"] == dpop_mode(c)
             && (b.is_null() || b["appId"] == c["authorizationApp"]))
     }
     pub(super) fn start_replacement(&mut self, strict: bool) -> Result<()> {
@@ -162,8 +131,7 @@ impl Service {
             return fail("conflict", "原应用或授权状态已变化，请核对当前连接。");
         }
         let id = Uuid::new_v4();
-        let dir = feishu_directory(&self.root, Some(id));
-        fs::DirBuilder::new().mode(0o700).create(&dir)?;
+        self.profile_action(ProfileAction::CreateSlot, Some(id))?;
         let mut next = initial(&self.profile_instance);
         select_login_policy(&mut next, strict);
         let mut original = self.connection.clone();
@@ -183,11 +151,6 @@ impl Service {
         next["oauthState"] = json!("polling");
         self.stop();
         let result = (|| {
-            for name in [
-                "home", "cwd", "tmp", "config", "cache", "data", "state", "logs",
-            ] {
-                fs::DirBuilder::new().mode(0o700).create(dir.join(name))?;
-            }
             self.running_connection()?;
             pending_instance(&next, &json!(self.config_instance))?;
             self.atomic(|| {
@@ -196,7 +159,7 @@ impl Service {
             })
         })();
         if let Err(e) = result {
-            let _ = fs::remove_dir_all(dir);
+            let _ = self.profile_action(ProfileAction::DiscardSlot, Some(id));
             return Err(e);
         }
         self.connection = next;
@@ -244,12 +207,19 @@ impl Service {
         }
         // Only after persisting the rollback, discard this abandoned, unique
         // candidate. Never log out or delete the application on Feishu.
-        let _ = self.host.call(
+        let removed = self.host.call(
             "credential",
             json!({"operation":"delete","attemptId":attempt}),
         );
-        if let Ok(dir) = self.checked_directory(Some(id)) {
-            let _ = fs::remove_dir_all(dir);
+        let discarded = self.profile_action(ProfileAction::DiscardSlot, Some(id));
+        // On Windows the service also owns credentials outside the directory.
+        // A failed cleanup cannot be reported as a successful cancellation.
+        if cfg!(windows) && (removed.is_err() || discarded.is_err()) {
+            let message =
+                "已返回原应用，但候选应用的本机清理未完成。请检查独立飞书服务和本机存储权限。";
+            self.connection["reason"] = json!(message);
+            self.changed()?;
+            return fail("storage", message);
         }
         self.host
             .emit(json!({"event":"state","snapshot":self.snapshot()?}));

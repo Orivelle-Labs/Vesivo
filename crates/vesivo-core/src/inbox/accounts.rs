@@ -12,7 +12,7 @@ use uuid::Uuid;
 
 const MARKER: &str = "accountChange.v1";
 const MAIN: &str = "messages.sqlite";
-type FileId = (u64, u64);
+use platform::{FileId, FileInfo};
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -41,22 +41,12 @@ impl Action {
     }
 }
 
-fn file(path: &Path) -> Result<Option<fs::Metadata>> {
-    match fs::symlink_metadata(path) {
-        Ok(m) if m.is_file() && m.nlink() == 1 && m.uid() == unsafe { libc::geteuid() } => {
-            Ok(Some(m))
-        }
+fn file(path: &Path) -> Result<Option<FileInfo>> {
+    match platform::owned_file(path) {
+        Ok(info) => Ok(Some(info)),
         Err(e) if e.kind() == ErrorKind::NotFound => Ok(None),
-        _ => Err(invalid_store()),
+        Err(_) => Err(invalid_store()),
     }
-}
-fn same(m: &fs::Metadata, node: FileId) -> bool {
-    (m.dev(), m.ino()) == node
-}
-
-fn sync(dir: &Path) -> Result<()> {
-    fs::File::open(dir)?.sync_all()?;
-    Ok(())
 }
 
 fn staging(root: &Path, id: Uuid) -> PathBuf {
@@ -90,11 +80,10 @@ impl Change {
             params![method, hash],
             |row| row.get(0),
         )?;
-        let m = fs::symlink_metadata(dir)?;
         let change = Self {
             key: key.into(),
             request,
-            directory: (m.dev(), m.ino()),
+            directory: platform::path_id(dir)?,
             file,
             action,
         };
@@ -162,12 +151,12 @@ impl Change {
 
     fn inspect(&self, root: &Path) -> Result<(bool, Option<PathBuf>)> {
         let dir = account_directory(root, &self.key, false)?;
-        if !same(&fs::symlink_metadata(&dir)?, self.directory) {
+        if platform::path_id(&dir)? != self.directory {
             return Err(invalid_store());
         }
         let main = file(&dir.join(MAIN))?;
         if let Some(m) = main.as_ref() {
-            if m.len() == 0 || !same(m, self.file) {
+            if m.len == 0 || m.id != self.file {
                 return Err(invalid_store());
             }
         } else {
@@ -180,7 +169,7 @@ impl Change {
         if let Action::Add { stage } = self.action {
             let temp = staging(root, stage);
             if let Some(m) = file(&temp)? {
-                if main.is_some() || !same(&m, self.file) || m.mode() & 0o077 != 0 {
+                if main.is_some() || m.id != self.file || !m.private {
                     return Err(invalid_store());
                 }
                 return Ok((false, Some(temp)));
@@ -254,7 +243,7 @@ impl Service {
                     && let Some(temp) = temp
                 {
                     fs::remove_file(temp)?;
-                    sync(&self.root)?;
+                    platform::sync_dir(&self.root)?;
                 }
             }
             Action::Erase => {
@@ -291,17 +280,12 @@ impl Service {
         }
         let stage = Uuid::new_v4();
         let temp = staging(&self.root, stage);
-        let handle = fs::OpenOptions::new()
-            .create_new(true)
-            .mode(0o600)
-            .write(true)
-            .open(&temp)?;
-        let info = handle.metadata()?;
+        let handle = platform::create_private_file(&temp)?;
         let change = Change::record(
             &self.db,
             key,
             &dir,
-            (info.dev(), info.ino()),
+            platform::file_id(&handle)?,
             Action::Add { stage },
         )?;
         let result = (|| {
@@ -322,12 +306,12 @@ impl Service {
             tx.commit()?;
             drop(db);
             handle.sync_all()?;
-            if !file(&temp)?.is_some_and(|m| same(&m, change.file)) {
+            if !file(&temp)?.is_some_and(|m| m.id == change.file) {
                 return Err(invalid_store());
             }
             crate::storage::publish_new(&temp, &dir.join(MAIN))?;
-            sync(&dir)?;
-            sync(&self.root)?;
+            platform::sync_dir(&dir)?;
+            platform::sync_dir(&self.root)?;
             let store = Store::open(&self.root, key, binding, self.now())?;
             self.atomic(|| change.finish(&self.db, true))?;
             self.inbox.stores.insert(key.into(), store);
@@ -348,7 +332,7 @@ impl Service {
             let path = dir.join(MAIN);
             let store = &self.inbox.stores[&key];
             let node = store.file_id;
-            if !file(&path)?.is_some_and(|m| same(&m, node))
+            if !file(&path)?.is_some_and(|m| m.id == node)
                 || store
                     .db
                     .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |r| {
@@ -368,17 +352,17 @@ impl Service {
             for ext in ["-wal", "-journal", "-shm"] {
                 let side = dir.join(format!("{MAIN}{ext}"));
                 if let Some(m) = file(&side)? {
-                    if ext != "-shm" && m.len() != 0 {
+                    if ext != "-shm" && m.len != 0 {
                         return Err(invalid_store());
                     }
                     fs::remove_file(side)?;
                 }
             }
-            if !file(&path)?.is_some_and(|m| same(&m, node)) {
+            if !file(&path)?.is_some_and(|m| m.id == node) {
                 return Err(invalid_store());
             }
             fs::remove_file(path)?;
-            sync(&dir)?;
+            platform::sync_dir(&dir)?;
             self.atomic(|| change.finish(&self.db, false))?;
             if let Err(e) = fs::remove_dir(&dir)
                 && !matches!(e.kind(), ErrorKind::NotFound | ErrorKind::DirectoryNotEmpty)

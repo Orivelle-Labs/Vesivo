@@ -951,6 +951,7 @@ fn a_selected_app_uses_one_private_home_for_credentials_downloads_and_logs() {
     }
 }
 
+#[cfg(unix)]
 #[test]
 fn child_isolation_input_bounds_and_cancellation() {
     let env = environment(

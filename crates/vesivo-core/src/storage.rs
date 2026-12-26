@@ -2,7 +2,6 @@ use super::*;
 use std::{
     fs,
     io::{Read, Write},
-    os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt},
 };
 
 /// Compatible with the legacy O_EXCL pid/token protocol. A native
@@ -12,7 +11,7 @@ use std::{
 pub struct Owner {
     path: PathBuf,
     token: String,
-    node: (u64, u64),
+    node: platform::FileId,
 }
 fn conflict() -> Error {
     Error::new(
@@ -20,36 +19,8 @@ fn conflict() -> Error {
         "数据目录正由另一个进程使用，或无法确认锁所有者。",
     )
 }
-fn node(m: &fs::Metadata) -> (u64, u64) {
-    (m.dev(), m.ino())
-}
+pub(crate) use platform::publish_new;
 
-/// Publish a fully written inode with the same exclusion guarantee as O_EXCL.
-/// A hard link followed by unlink would leave two links after a crash, which
-/// must be rejected by the lock validator.
-pub(crate) fn publish_new(from: &Path, to: &Path) -> std::io::Result<()> {
-    use std::{ffi::CString, io, os::unix::ffi::OsStrExt};
-    let from = CString::new(from.as_os_str().as_bytes())?;
-    let to = CString::new(to.as_os_str().as_bytes())?;
-    // SAFETY: both paths are NUL-terminated and live until the call returns.
-    #[cfg(target_vendor = "apple")]
-    let result = unsafe { libc::renamex_np(from.as_ptr(), to.as_ptr(), libc::RENAME_EXCL) };
-    #[cfg(target_os = "linux")]
-    let result = unsafe {
-        libc::renameat2(
-            libc::AT_FDCWD,
-            from.as_ptr(),
-            libc::AT_FDCWD,
-            to.as_ptr(),
-            libc::RENAME_NOREPLACE,
-        )
-    };
-    if result == 0 {
-        Ok(())
-    } else {
-        Err(io::Error::last_os_error())
-    }
-}
 impl Owner {
     pub fn acquire(path: PathBuf) -> Result<Self> {
         Self::claim(path, false)
@@ -58,18 +29,10 @@ impl Owner {
         Self::claim(path, true)
     }
     fn existing(path: &Path) -> Result<(fs::File, V)> {
-        let mut file = fs::OpenOptions::new()
-            .read(true)
-            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-            .open(path)?;
+        let mut file = platform::open_owner(path)?;
         file.try_lock().map_err(|_| conflict())?;
-        let meta = file.metadata()?;
-        if !meta.is_file()
-            || meta.uid() != unsafe { libc::geteuid() }
-            || meta.nlink() != 1
-            || meta.len() > 4096
-            || node(&meta) != node(&fs::symlink_metadata(path)?)
-        {
+        let info = platform::owned_file(path).map_err(|_| conflict())?;
+        if info.len > 4096 || platform::file_id(&file)? != info.id {
             return Err(conflict());
         }
         let mut raw = Vec::new();
@@ -81,13 +44,9 @@ impl Owner {
     }
     fn stage(destination: &Path, reserve: bool, previous: Option<&str>) -> Result<Self> {
         let path = destination.with_file_name(format!(".vesivo-lock-{}", uuid::Uuid::new_v4()));
-        let mut f = fs::OpenOptions::new()
-            .create_new(true)
-            .write(true)
-            .mode(0o600)
-            .open(&path)?;
+        let mut f = platform::create_private_file(&path)?;
         let token = uuid::Uuid::new_v4().to_string();
-        let node = node(&f.metadata()?);
+        let node = platform::file_id(&f)?;
         let mut body = json!({"pid":std::process::id(),"token":token});
         if reserve {
             body["handoff"] = json!(node)
@@ -99,7 +58,7 @@ impl Owner {
             .write_all(body.to_string().as_bytes())
             .and_then(|_| f.sync_all())
         {
-            if fs::symlink_metadata(&path).is_ok_and(|m| (m.dev(), m.ino()) == node) {
+            if platform::path_id(&path).is_ok_and(|id| id == node) {
                 let _ = fs::remove_file(&path);
             }
             return Err(e.into());
@@ -128,29 +87,22 @@ impl Owner {
         if token.is_empty() {
             return Err(conflict());
         }
-        let meta = old.metadata()?;
+        let id = platform::file_id(&old)?;
         let transfer = !reserve
-            && pid == unsafe { libc::getppid() }
-            && pid > 1
-            && meta.mode() & 0o077 == 0
-            && body["handoff"] == json!(node(&meta))
+            && platform::parent_is(pid)
+            && platform::check_private_file(&path).is_ok()
+            && body["handoff"] == json!(id)
             && uuid::Uuid::parse_str(token).is_ok();
-        if !transfer
-            && (unsafe { libc::kill(pid, 0) } == 0
-                || std::io::Error::last_os_error().raw_os_error() != Some(libc::ESRCH))
-        {
+        if !transfer && platform::process_alive(pid).map_err(|_| conflict())? {
             return Err(conflict());
         }
         let mut new = Self::stage(&path, reserve, transfer.then_some(token))?;
-        // Other claimants lock the old inode too. Never replace a new
-        // claimant or follow a link after a stale-owner check.
-        if node(&meta) != node(&fs::symlink_metadata(&path)?)
-            || meta.nlink() != old.metadata()?.nlink()
-            || transfer && pid != unsafe { libc::getppid() }
-        {
+        // The lock is on the old object. Revalidate its identity and link
+        // count immediately before replacing the directory entry.
+        if platform::owned_file(&path)?.id != id || transfer && !platform::parent_is(pid) {
             return Err(conflict());
         }
-        fs::rename(&new.path, &path)?;
+        platform::replace(&new.path, &path)?;
         new.path = path;
         Ok(new)
     }
@@ -165,8 +117,8 @@ impl Owner {
         if v["previousToken"] != self.token
             || v["token"] == self.token
             || uuid::Uuid::parse_str(s(&v["token"])).is_err()
-            || node(&file.metadata()?) == self.node
-            || unsafe { libc::kill(pid, 0) } != 0
+            || platform::file_id(&file)? == self.node
+            || !platform::process_alive(pid).map_err(|_| conflict())?
         {
             return Err(conflict());
         }
@@ -177,8 +129,8 @@ impl Drop for Owner {
     fn drop(&mut self) {
         if let Ok((file, v)) = Self::existing(&self.path)
             && v["token"] == self.token
-            && file.metadata().is_ok_and(|m| node(&m) == self.node)
-            && fs::symlink_metadata(&self.path).is_ok_and(|m| node(&m) == self.node)
+            && platform::file_id(&file).is_ok_and(|id| id == self.node)
+            && platform::path_id(&self.path).is_ok_and(|id| id == self.node)
         {
             let _ = fs::remove_file(&self.path);
         }
@@ -190,11 +142,70 @@ mod owner_tests {
     use super::*;
 
     #[test]
+    fn reservation_is_adopted_by_one_live_child_and_stale_files_can_be_reclaimed() {
+        use std::{
+            process::{Command, Stdio},
+            time::{Duration, Instant},
+        };
+        const CHILD: &str = "VESIVO_CORE_OWNER_TEST_ID";
+        let inherited = std::env::var(CHILD).ok();
+        let id = inherited
+            .as_ref()
+            .map(|v| uuid::Uuid::parse_str(v).unwrap())
+            .unwrap_or_else(uuid::Uuid::new_v4);
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../.local/owner-tests")
+            .join(id.to_string());
+        let paths = ["client.owner", "messages.sqlite.lock"].map(|name| root.join(name));
+        let ready = root.join("adopted");
+        if inherited.is_some() {
+            let owners = paths.map(|path| Owner::acquire(path).unwrap());
+            drop(platform::create_private_file(ready).unwrap());
+            let mut finish = [0u8];
+            std::io::stdin().read_exact(&mut finish).unwrap();
+            assert_eq!(finish, [1]);
+            // Simulate an interrupted process: do not unlink either live record.
+            std::mem::forget(owners);
+            return;
+        }
+        platform::create_private_dir_all(&root).unwrap();
+        let reservations = paths.clone().map(|path| Owner::reserve(path).unwrap());
+        let mut child = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "storage::owner_tests::reservation_is_adopted_by_one_live_child_and_stale_files_can_be_reclaimed"])
+            .env(CHILD, id.to_string()).stdin(Stdio::piped()).spawn().unwrap();
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while !ready.try_exists().unwrap() {
+            assert!(
+                child.try_wait().unwrap().is_none(),
+                "owner child exited before adoption"
+            );
+            assert!(Instant::now() < deadline, "owner adoption timed out");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        for r in &reservations {
+            assert_eq!(r.successor().unwrap() as u32, child.id());
+        }
+        drop(reservations);
+        for path in &paths {
+            assert!(path.is_file());
+            assert!(Owner::acquire(path.clone()).is_err());
+        }
+        child.stdin.take().unwrap().write_all(&[1]).unwrap();
+        assert!(child.wait().unwrap().success());
+        for path in paths {
+            assert!(path.is_file());
+            drop(Owner::acquire(path.clone()).unwrap());
+            assert!(!path.exists());
+        }
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn both_lock_names_are_published_complete_and_never_replace_a_racing_writer() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../.local/owner-tests")
             .join(uuid::Uuid::new_v4().to_string());
-        fs::create_dir_all(&root).unwrap();
+        platform::create_private_dir_all(&root).unwrap();
         for name in ["client.owner", "messages.sqlite.lock"] {
             let path = root.join(name);
             let candidate = Owner::stage(&path, true, None).unwrap();
@@ -239,9 +250,9 @@ impl Service {
                 .and_then(|s| s.strip_prefix(".takeover-check-"))
                 .is_some_and(|s| uuid::Uuid::parse_str(s).is_ok_and(|id| id.to_string() == s))
             || root != scratch.join("trial")
-            || root.canonicalize()? != root
-            || fs::symlink_metadata(root)?.mode() & 0o077 != 0
-            || fs::symlink_metadata(scratch)?.mode() & 0o077 != 0
+            || !platform::canonical_storage_path(root)?
+            || platform::check_private_dir(root).is_err()
+            || platform::check_private_dir(scratch).is_err()
         {
             return Err(safe_error("storage"));
         }
@@ -251,15 +262,22 @@ impl Service {
         if !root.is_absolute() {
             return Err(safe_error("storage"));
         }
-        fs::DirBuilder::new()
-            .recursive(true)
-            .mode(0o700)
-            .create(root)?;
-        if !fs::symlink_metadata(root)?.is_dir() {
-            return Err(safe_error("storage"));
-        }
+        platform::create_private_dir_all(root)?;
         let owner = Owner::acquire(root.join("client.owner"))?;
         let path = root.join("client.sqlite");
+        // Check pre-existing sidecars too. SQLITE_OPEN_NOFOLLOW cannot
+        // rule out hard links or a non-private Windows ACL.
+        for name in [
+            "client.sqlite",
+            "client.sqlite-wal",
+            "client.sqlite-shm",
+            "client.sqlite-journal",
+        ] {
+            match platform::check_owned_file(root.join(name)) {
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
+                result => result?,
+            }
+        }
         let db = Connection::open_with_flags(
             &path,
             rusqlite::OpenFlags::default() | rusqlite::OpenFlags::SQLITE_OPEN_NOFOLLOW,
@@ -268,7 +286,7 @@ impl Service {
         if !(0..=2).contains(&version) {
             return fail("unsupported", "本机数据版本较新。");
         }
-        fs::set_permissions(path, fs::Permissions::from_mode(0o600))?;
+        platform::set_private_file(&path)?;
         db.execute_batch("PRAGMA journal_mode=WAL; PRAGMA secure_delete=ON; PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000; BEGIN IMMEDIATE;")?;
         db.execute_batch(include_str!("client.sql"))?;
         db.execute_batch(
