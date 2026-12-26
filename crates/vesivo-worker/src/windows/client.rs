@@ -2,6 +2,7 @@ use super::*;
 use windows_sys::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_PIPE_BUSY};
 
 static IDENTITY: OnceLock<Identity> = OnceLock::new();
+const REQUEST_TOO_LARGE: &str = "request_too_large";
 
 async fn open(id: &Identity) -> io::Result<NamedPipeClient> {
     let service = scm::Service::open(id)?;
@@ -64,9 +65,16 @@ async fn exchange(
     mut pipe: NamedPipeClient,
     request: &Request,
     cancelled: &dyn Fn() -> bool,
-) -> io::Result<std::result::Result<V, String>> {
-    write_frame(&mut pipe, request, MAX_REQUEST).await?;
-    let mut response = Box::pin(receive(&mut pipe, MAX_REPLY));
+) -> io::Result<Reply> {
+    let data = match encode_frame(request, MAX_REQUEST) {
+        Err(error) if error.kind() == io::ErrorKind::FileTooLarge => {
+            return Ok(Err(REQUEST_TOO_LARGE.into()));
+        }
+        result => result?,
+    };
+    send_frame(&mut pipe, &data).await?;
+    drop(data);
+    let mut response = Box::pin(receive(&mut pipe, request.reply_limit()));
     let reply = loop {
         tokio::select! {
             result=&mut response => break result?,
@@ -83,6 +91,18 @@ async fn exchange(
     // The server retains the pipe until all bytes have been consumed.
     let _ = pipe.write_u8(ACK).await;
     Ok(reply)
+}
+
+fn oversized_reply(uncertain: bool) -> Result<V> {
+    if uncertain {
+        return Ok(
+            json!({"ok":false,"kind":"unknown","resultUnknown":true,"reason":REPLY_TOO_LARGE}),
+        );
+    }
+    Err(vesivo_core::Error::new(
+        "protocol",
+        "独立连接返回的数据超过本机传输上限，已停止读取。",
+    ))
 }
 
 pub(crate) fn available() -> bool {
@@ -151,13 +171,35 @@ pub(crate) fn call(kind: &str, params: V, cancelled: &dyn Fn() -> bool) -> Resul
             .await
             {
                 Ok(Ok(Ok(reply))) => Ok(reply),
+                Ok(Ok(Err(stage))) if stage == REPLY_TOO_LARGE => oversized_reply(uncertain),
+                Ok(Ok(Err(stage))) if stage == REQUEST_TOO_LARGE => Err(vesivo_core::Error::new(
+                    "validation",
+                    "独立连接请求超过本机传输上限，尚未发送。",
+                )),
                 #[cfg(feature = "windows-acceptance")]
                 Ok(Ok(Err(stage))) if kind == "acceptance" && stage.starts_with("fixture_") => {
                     Err(vesivo_core::Error::new(&stage, "离线验收失败。"))
                 }
                 Ok(Ok(Err(kind))) => Err(safe_error(&kind)),
                 _ if uncertain => Ok(json!({"ok":false,"kind":"unknown","resultUnknown":true})),
+                Ok(Err(e)) if e.kind() == io::ErrorKind::InvalidData => Err(safe_error("protocol")),
                 _ => Err(safe_error("process")),
             }
         })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn oversized_write_result_is_unknown_without_replay() {
+        let read = oversized_reply(false).unwrap_err();
+        assert_eq!(read.kind, "protocol");
+        assert!(read.message.contains("上限"));
+        let write = oversized_reply(true).unwrap();
+        assert_eq!(
+            write,
+            json!({"ok":false,"kind":"unknown","resultUnknown":true,"reason":"reply_too_large"})
+        );
+    }
 }

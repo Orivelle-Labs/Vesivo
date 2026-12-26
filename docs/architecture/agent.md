@@ -65,6 +65,10 @@
 
 [结构化正文](../../crates/vesivo-core/src/agent/cloud/blocks.rs)按版本分页重组块树。[表格](../../crates/vesivo-core/src/agent/cloud/tables.rs)保留行列位置、工作表与视图限制。云盘文件在私有临时目录中限量下载，[内存解析](../../crates/vesivo-worker/src/adapter/cloud/content.rs)只处理允许的内容类型。[分段阅读](../../crates/vesivo-core/src/agent/cloud/batches.rs)使用无工具的模型调用，最终结合消息、文档编号、阅读记录与未读提示起草。普通短文直接进入本轮输入。
 
+两端共用[正文选择和上限](../../crates/vesivo-worker/src/adapter/cloud/content/documents.rs)。单次下载最多 24 MiB。Word 只取正文和表格，PowerPoint 按幻灯片文件编号读取，均跳过批注、备注、嵌入对象和外部关系。PDF 最多 2048 页，优先读取文字，只有无文字页会生成图片。正文最多 8 MiB，PDF 附图按 Base64 编码后累计最多 12 MiB，部分页面未读时明确提示。
+
+Windows 工程版在飞书专用账户内用[内存读取器](../../crates/vesivo-worker/src/adapter/cloud/content/windows.rs)核对 PDF 页数并拒绝加密文档，包括可空密码打开的文件。[系统解码器](../../crates/vesivo-worker/src/adapter/images/image_io_windows.rs)重编码消息图片、文档插图和幻灯片截图，重新生成 JPEG。可读格式受本机编解码器限制。遇到不支持的内容时，沿用未读提示，不会启动关联应用或访问消息中的外部下载地址。
+
 任务保留来源、读取状态和版本摘要。原始文件、正文副本、图片和分段笔记不写入模型会话历史或记忆库。原来信、草稿和关注结果沿用各自的本机保留规则。涉及来信文档的回复必须由本人确认。派发前重新核对来信、知识库指向、正文、图片和权限，变化时停止发送并要求重新起草。结果未知的操作沿用原有回执核对流程。
 
 ## 执行与核验

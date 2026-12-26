@@ -16,7 +16,7 @@ mod build;
 mod cloud;
 mod images;
 mod login_log;
-#[cfg(target_os = "macos")]
+#[cfg(any(windows, target_os = "macos"))]
 pub(crate) use images::smaller_jpeg;
 mod parse;
 #[cfg(unix)]

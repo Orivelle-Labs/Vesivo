@@ -1,4 +1,10 @@
 use super::*;
+mod fixture;
+use fixture::Fixture;
+
+#[cfg(any(windows, target_os = "macos"))]
+const PNG: &[u8] = include_bytes!("../../../../../src-tauri/icons/icon.png");
+
 #[test]
 fn vision_download_arguments_are_fixed_and_only_allow_user_message_images() {
     let mut p = json!({"messageId":"om_fixture","imageKey":"img_v3_fixture"});
@@ -43,25 +49,30 @@ fn vision_scratch_has_exact_bounded_read_and_removal() {
     std::os::windows::fs::symlink_file(&source, &path).unwrap();
     assert!(dir.read(9).is_none());
     fs::remove_file(&path).unwrap();
+    fs::hard_link(&source, &path).unwrap();
+    assert!(dir.read(9).is_none());
+    fs::remove_file(&path).unwrap();
     fs::write(&path, b"synthetic").unwrap();
+    assert!(dir.read(0).is_none());
     assert!(dir.read(MAX_SOURCE + 1).is_none());
     assert!(dir.read(8).is_none());
     assert_eq!(dir.read(9).unwrap().as_slice(), b"synthetic");
     drop(dir);
     assert!(!path.exists() && source.is_file());
 }
-#[cfg(target_os = "macos")]
+#[cfg(any(windows, target_os = "macos"))]
 #[test]
 fn vision_converts_local_png_into_a_valid_jpeg_and_rejects_bad_inputs() {
-    let png = include_bytes!("../../../../../src-tauri/icons/icon.png");
-    let bytes = image_io::jpeg(png).expect("real PNG");
+    let bytes = jpeg(PNG).expect("real PNG");
     assert!(vision::jpeg(&STANDARD.encode(&bytes)));
     let sample = include_bytes!("../../../../../evidence/phase2/screenshots/overview-light.jpg");
-    let large = image_io::jpeg(sample).unwrap();
+    let large = jpeg(sample).unwrap();
     let compact = smaller_jpeg(&STANDARD.encode(&large)).expect("smaller in-memory JPEG");
     assert!(vision::jpeg(&compact));
     assert!(STANDARD.decode(compact).unwrap().len() <= large.len() / 2);
     assert!(smaller_jpeg("not a JPEG").is_none());
+    assert!(smaller_jpeg(&STANDARD.encode(b"not an image")).is_none());
+    assert!(smaller_jpeg(&"A".repeat(vision::MAX_ENCODED + 1)).is_none());
     let mut tagged = bytes;
     let private = b"private-camera-comment";
     let len = (private.len() + 2) as u8;
@@ -71,10 +82,12 @@ fn vision_converts_local_png_into_a_valid_jpeg_and_rejects_bad_inputs() {
             .into_iter()
             .chain(private.iter().copied()),
     );
-    let cleaned = image_io::jpeg(&tagged).unwrap();
+    let cleaned = jpeg(&tagged).unwrap();
+    assert!(vision::jpeg(&STANDARD.encode(&cleaned)));
     assert!(!cleaned.windows(private.len()).any(|w| w == private));
-    assert!(image_io::jpeg(b"not an image").is_none());
-    assert!(image_io::jpeg(&png[..18]).is_none());
+    assert!(jpeg(b"not an image").is_none());
+    assert!(jpeg(&PNG[..18]).is_none());
+    assert!(jpeg(&sample[..8]).is_none());
 }
 
 #[test]
@@ -97,75 +110,89 @@ fn vision_interrupted_download_cleanup_is_limited_to_our_own_output() {
     assert!(other.join(FILE).is_file() && link.is_symlink() && keep.0.join("other.txt").is_file());
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(windows, target_os = "macos"))]
 #[test]
 fn vision_cli_receipt_normalizes_pixels_checks_size_and_drops_each_file() {
-    use std::os::unix::fs::PermissionsExt;
-    let root = Scratch::create(&std::env::temp_dir()).unwrap();
-    let base = root.0.join("external/v1/feishu/cwd");
-    fs::create_dir_all(&base).unwrap();
-    let png = include_bytes!("../../../../../src-tauri/icons/icon.png");
-    fs::write(root.0.join("source.png"), png).unwrap();
-    let cli = root.0.join("fixture-cli");
-    let install = |len: usize| {
-        let receipt =
-            json!({"ok":true,"identity":"user","data":{"saved_path":FILE,"size_bytes":len}});
-        fs::write(&cli,format!("#!/bin/sh\nset -eu\n/bin/cp \"$VESIVO_DATA_DIR/source.png\" original.bin\nprintf '%s' '{receipt}'\n")).unwrap();
-        fs::set_permissions(&cli, fs::Permissions::from_mode(0o700)).unwrap();
+    let fixture = Fixture::new();
+    let command = |bytes: &[u8], len: usize| {
+        fixture.command(
+            "im +messages-resources-download --as user --message-id om_fixture --file-key img_local --type image --output original.bin --format json",
+            bytes, json!({"ok":true,"identity":"user","data":{"saved_path":FILE,"size_bytes":len}}),
+        )
     };
     let args = json!({"messageId":"om_fixture","imageKey":"img_local"});
-    install(png.len());
-    let command = || environment(&root.0, &cli, base.parent().unwrap());
-    let result = download(command(), &args, &|| false);
+    let result = download(command(PNG, PNG.len()), &args, &|| false);
     assert_eq!(result["kind"], "success");
     assert_eq!(result["data"]["messageId"], args["messageId"]);
     assert!(crate::valid_images(&json!([result["data"]])));
-    assert_eq!(fs::read_dir(&base).unwrap().count(), 0);
+    assert!(fixture.clean());
     let media = json!({"token":"DocImage01"});
+    let media_command = |token: &str| {
+        fixture.command(
+        "docs +media-download --as user --token DocImage01 --type media --output original.bin --format json",
+        PNG, json!({"ok":true,"identity":"user","data":{"file_token":token,"size_bytes":PNG.len()}}),
+    )
+    };
     assert!(vision::jpeg(s(&download_cloud(
-        command(),
+        media_command("DocImage01"),
         "cloudMedia",
         &media,
         &|| false
     )["data"]["jpeg"])));
-    assert_eq!(fs::read_dir(&base).unwrap().count(), 0);
+    assert!(fixture.clean());
+    assert_eq!(
+        download_cloud(media_command("WrongToken"), "cloudMedia", &media, &|| false),
+        stopped("protocol", false)
+    );
+    assert!(fixture.clean());
     assert_eq!(
         download_cloud(
-            command(),
+            media_command("DocImage01"),
             "cloudMedia",
             &json!({"token":"../evil"}),
             &|| false
         )["ok"],
         false
     );
-    install(png.len() + 1);
-    assert_eq!(download(command(), &args, &|| false)["kind"], "protocol");
-    assert_eq!(download(command(), &args, &|| true)["ok"], false);
-    assert_eq!(fs::read_dir(&base).unwrap().count(), 0);
+    assert_eq!(
+        download(command(PNG, PNG.len() + 1), &args, &|| false)["kind"],
+        "protocol"
+    );
+    assert!(fixture.clean());
+    assert_eq!(
+        download(command(&PNG[..18], 18), &args, &|| false),
+        fail("unsupported")
+    );
+    assert!(fixture.clean());
+    assert_eq!(
+        download(command(PNG, PNG.len()), &args, &|| true),
+        stopped("process", false)
+    );
+    assert!(fixture.clean());
+    // Cancellation can race native normalization after the source has gone.
+    assert_eq!(
+        download(command(PNG, PNG.len()), &args, &|| fixture.clean()),
+        fail("process")
+    );
+    assert!(fixture.clean());
 }
 
-#[cfg(unix)]
+const FILE_ARGS: &str =
+    "drive +download --as user --file-token FileFixture42 --output original.bin --format json";
+
 #[test]
 fn cloud_download_reads_only_scratch_file_and_never_uses_receipt_as_a_path() {
-    use std::os::unix::fs::PermissionsExt;
-    let root = Scratch::create(&std::env::temp_dir()).unwrap();
-    let base = root.0.join("external/v1/feishu/cwd");
-    fs::create_dir_all(&base).unwrap();
-    let cli = root.0.join("fixture-cli");
-    fs::write(&cli,r#"#!/bin/sh
-set -eu
-[ "$*" = 'drive +download --as user --file-token FileFixture42 --output original.bin --format json' ]
-printf 'cloud-data' > original.bin
-printf '%s' '{"ok":true,"identity":"user","data":{"file_token":"FileFixture42","size":10,"output":"../../secret"}}'
-"#).unwrap();
-    fs::set_permissions(&cli, fs::Permissions::from_mode(0o700)).unwrap();
+    let fixture = Fixture::new();
     let args = json!({"token":"FileFixture42"});
-    let command = || environment(&root.0, &cli, base.parent().unwrap());
+    let command = || {
+        fixture.command(FILE_ARGS, b"cloud-data",
+        json!({"ok":true,"identity":"user","data":{"file_token":"FileFixture42","size":10,"output":"../../secret"}}))
+    };
     let response = download_cloud(command(), "cloudFile", &args, &|| false);
     assert_eq!(response["data"]["text"], "cloud-data", "{response}");
     assert_eq!(s(&response["data"]["digest"]).len(), 64);
     assert!(!response.to_string().contains("secret"));
-    assert_eq!(fs::read_dir(&base).unwrap().count(), 0);
+    assert!(fixture.clean());
     assert_eq!(
         download_cloud(
             command(),
@@ -175,4 +202,79 @@ printf '%s' '{"ok":true,"identity":"user","data":{"file_token":"FileFixture42","
         )["kind"],
         "validation"
     );
+    assert!(fixture.clean());
+    let mut pending = command();
+    pending.env("VESIVO_WAIT", "1");
+    // Do not cancel until the child has actually written its partial result.
+    let observed = std::cell::Cell::new(false);
+    let response = download_cloud(pending, "cloudFile", &args, &|| {
+        observed.set(observed.get() || fixture.has_output());
+        observed.get()
+    });
+    assert!(observed.get());
+    assert_eq!(response, stopped("process", false));
+    assert!(fixture.clean());
+}
+
+#[cfg(windows)]
+#[test]
+fn cloud_download_stops_a_running_child_when_combined_output_exceeds_the_limit() {
+    let fixture = Fixture::new();
+    let args = json!({"token":"FileFixture42"});
+    let mut command = fixture.command(
+        FILE_ARGS,
+        b"x",
+        json!({"ok":true,"identity":"user","data":{"size":1}}),
+    );
+    // Neither file exceeds the limit on its own. The monitor must count both.
+    command
+        .env("VESIVO_EXTRA_SIZE", MAX_SOURCE.to_string())
+        .env("VESIVO_WAIT", "1");
+    let observed = std::cell::Cell::new(false);
+    let result = download_cloud(command, "cloudFile", &args, &|| {
+        observed.set(observed.get() || fixture.has_output());
+        false
+    });
+    assert!(observed.get());
+    assert_eq!(result, stopped("process", false));
+    assert!(fixture.clean());
+}
+
+#[cfg(any(windows, target_os = "macos"))]
+#[test]
+fn cloud_download_extracts_only_the_received_document_and_removes_the_source() {
+    use crate::adapter::cloud::content::fixtures::{docx_fixture, pdf_fixture, pptx_fixture};
+    use sha2::{Digest, Sha256};
+    let fixture = Fixture::new();
+    let args = json!({"token":"FileFixture42"});
+    let read = |bytes: &[u8]| {
+        // Without a size in a cloud receipt, the fixed local file is authoritative.
+        let receipt = json!({"ok":true,"identity":"user","data":{"file_token":"FileFixture42"}});
+        let result = download_cloud(
+            fixture.command(FILE_ARGS, bytes, receipt),
+            "cloudFile",
+            &args,
+            &|| false,
+        );
+        assert!(fixture.clean());
+        result
+    };
+    for (bytes, text) in [
+        (docx_fixture(), Some("正文合计")),
+        (pptx_fixture(), Some("第二页")),
+        (pdf_fixture(true), Some("Synthetic 42")),
+        (pdf_fixture(false), None),
+    ] {
+        let result = read(&bytes);
+        assert_eq!(result["kind"], "success");
+        let data = &result["data"];
+        assert_eq!(data["digest"], format!("{:x}", Sha256::digest(&bytes)));
+        if let Some(text) = text {
+            assert!(s(&data["text"]).contains(text));
+            assert!(!data.to_string().contains("PRIVATE"));
+        } else {
+            assert!(vision::jpeg(s(&data["pictures"][0])));
+        }
+    }
+    assert_eq!(read(b"PK\x03\x04not-a-document"), fail("unsupported"));
 }

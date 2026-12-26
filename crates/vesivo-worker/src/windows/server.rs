@@ -155,32 +155,12 @@ async fn handle(mut pipe: NamedPipeServer, paths: &'static (PathBuf, PathBuf)) -
     let cancelled = Arc::new(AtomicBool::new(false));
     let flag = cancelled.clone();
     let mut task = tokio::task::spawn_blocking(move || {
-        if request.kind == READY {
-            return Ok(V::Bool(true));
-        }
-        #[cfg(feature = "windows-acceptance")]
-        if request.kind == "acceptance" {
-            let action = s(&request.params["action"]);
-            if request.params != json!({"action":action}) {
-                return Err("validation".into());
-            }
-            return adapter::service_profile::acceptance(&paths.0, &paths.1, action, &|| {
-                stopping() || flag.load(Ordering::Acquire)
-            })
-            .map(|()| V::Bool(true))
-            .map_err(|e| e.kind);
-        }
-        adapter::service_profile::dispatch(
-            &paths.0,
-            &paths.1,
-            &request.kind,
-            request.params,
-            &|| stopping() || flag.load(Ordering::Acquire),
-        )
-        .map_err(|e| e.kind)
+        let limit = request.reply_limit();
+        let reply = dispatch(request, paths, &flag);
+        encode_reply(&reply, limit)
     });
     let reply = tokio::select! {
-        result=&mut task=>result.map_err(|_|denied())?,
+        result=&mut task=>result.map_err(|_|denied())??,
         // A disconnected owner, a cancellation record or any unexpected bytes
         // stop the in-flight CLI and wait for its recovery record to settle.
         _=pipe.read_u8()=>{
@@ -190,7 +170,7 @@ async fn handle(mut pipe: NamedPipeServer, paths: &'static (PathBuf, PathBuf)) -
         }
     };
     timeout(Duration::from_secs(10), async {
-        write_frame(&mut pipe, &reply, MAX_REPLY).await?;
+        send_frame(&mut pipe, &reply).await?;
         if pipe.read_u8().await? != ACK {
             return Err(bad_frame());
         }
@@ -198,4 +178,26 @@ async fn handle(mut pipe: NamedPipeServer, paths: &'static (PathBuf, PathBuf)) -
     })
     .await
     .map_err(|_| bad_frame())?
+}
+
+fn dispatch(request: Request, paths: &(PathBuf, PathBuf), flag: &AtomicBool) -> Reply {
+    if request.kind == READY {
+        return Ok(V::Bool(true));
+    }
+    #[cfg(feature = "windows-acceptance")]
+    if request.kind == "acceptance" {
+        let action = s(&request.params["action"]);
+        if request.params != json!({"action":action}) {
+            return Err("validation".into());
+        }
+        return adapter::service_profile::acceptance(&paths.0, &paths.1, action, &|| {
+            stopping() || flag.load(Ordering::Acquire)
+        })
+        .map(|()| V::Bool(true))
+        .map_err(|e| e.kind);
+    }
+    adapter::service_profile::dispatch(&paths.0, &paths.1, &request.kind, request.params, &|| {
+        stopping() || flag.load(Ordering::Acquire)
+    })
+    .map_err(|e| e.kind)
 }

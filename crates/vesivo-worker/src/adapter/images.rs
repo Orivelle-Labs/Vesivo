@@ -15,6 +15,11 @@ use vesivo_core::vision;
 mod image_io;
 #[cfg(target_os = "macos")]
 pub(super) use image_io::{jpeg, pdf_bitmap};
+#[cfg(windows)]
+#[path = "images/image_io_windows.rs"]
+mod image_io;
+#[cfg(windows)]
+pub(super) use image_io::{PdfRaster, jpeg};
 #[cfg(test)]
 mod tests;
 
@@ -217,9 +222,9 @@ fn downloaded(mut cmd: Command, name: &str, p: &V, plan: Plan, cancelled: &dyn F
         }
         return material.map(ok).unwrap_or_else(|| fail("unsupported"));
     }
-    #[cfg(target_os = "macos")]
+    #[cfg(any(windows, target_os = "macos"))]
     let image = image_io::jpeg(&data);
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(any(windows, target_os = "macos")))]
     let image: Option<Vec<u8>> = {
         drop(data);
         None
@@ -233,7 +238,7 @@ fn downloaded(mut cmd: Command, name: &str, p: &V, plan: Plan, cancelled: &dyn F
     ok(json!({"messageId":p["messageId"],"jpeg":STANDARD.encode(Zeroizing::new(bytes).as_slice())}))
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(windows, target_os = "macos"))]
 pub(crate) fn smaller_jpeg(encoded: &str) -> Option<String> {
     if encoded.len() > vision::MAX_ENCODED {
         return None;
