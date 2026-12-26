@@ -47,7 +47,8 @@ fn check() -> Option<()> {
     let expected = folder(&FOLDERID_ProgramFiles)?
         .join("Vesivo")
         .join("Vesivo.exe");
-    if path_id(&expected).ok()? != path_id(std::env::current_exe().ok()?).ok()? {
+    let installed = path_id(&expected).ok()?;
+    if installed != path_id(std::env::current_exe().ok()?).ok()? {
         return None;
     }
     let shortcut = folder(&FOLDERID_CommonPrograms)?.join("Vesivo.lnk");
@@ -71,13 +72,11 @@ fn check() -> Option<()> {
         PropVariantClear(&mut value).ok()?;
         converted.ok()?;
     }
-    valid(
-        expected.to_str()?,
-        &text(&target)?,
-        &text(&args)?,
-        &text(&app_id)?,
-    )
-    .then_some(())
+    let target = text(&target)?;
+    valid(expected.to_str()?, &target, &text(&args)?, &text(&app_id)?).then_some(())?;
+    // File identity remains authoritative even inside a directory explicitly
+    // configured for case-sensitive lookup.
+    (path_id(target).ok()? == installed).then_some(())
 }
 
 #[cfg(test)]

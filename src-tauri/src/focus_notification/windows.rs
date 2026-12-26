@@ -39,7 +39,10 @@ const GROUP: &str = "vesivo";
 const TTL: i64 = 120 * 10_000_000; // FILETIME and WinRT DateTime use 100 ns ticks.
 
 fn now() -> i64 {
-    let mut ft = FILETIME::default();
+    let mut ft = FILETIME {
+        dwLowDateTime: 0,
+        dwHighDateTime: 0,
+    };
     // SAFETY: ft is writable for the duration of the call.
     unsafe { GetSystemTimeAsFileTime(&mut ft) };
     ((ft.dwHighDateTime as i64) << 32) | ft.dwLowDateTime as i64
@@ -178,7 +181,9 @@ pub(crate) fn shutdown() {
         if let Ok(mut queue) = worker.queue.lock() {
             queue.stopping = true;
             queue.pending = None;
-            queue.clear = true;
+            // A second launch that exits before desktop admission must not
+            // remove a notification belonging to the running instance.
+            queue.clear = queue.clear || queue.account.is_some();
         }
         let _ = worker.wake.try_send(());
         if let Ok(done) = worker.done.lock() {
@@ -220,6 +225,12 @@ fn dispatch(queue: Arc<Mutex<Queue>>, rx: Receiver<()>) {
                 state.pending.take(),
             )
         };
+        if !clear && kind.is_none() {
+            if stop {
+                return;
+            }
+            continue;
+        }
         let installed = installation::matches();
         if clear
             && installed

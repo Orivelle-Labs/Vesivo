@@ -1,4 +1,4 @@
-//! Keep the unread mark and pause state independent. Only the system tooltip
+//! Keep the pending mark and pause state independent. Only the system tooltip
 //! has room for the count, so it must survive updates to either field.
 use super::{TrayState, badge};
 use tauri::{AppHandle, Manager, image::Image};
@@ -33,7 +33,7 @@ pub(super) enum Change {
 
 // Check Explorer's NIM_MODIFY result before hiding. Tauri can retain a tray
 // object without an icon in the shell, and overflow icons can lack a rectangle.
-pub(super) fn available(app: &AppHandle) -> bool {
+pub(crate) fn available(app: &AppHandle) -> bool {
     let Some(state) = app.try_state::<TrayState>() else {
         return false;
     };

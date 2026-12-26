@@ -17,6 +17,8 @@ use tauri::{
 
 #[cfg(windows)]
 mod tray_windows;
+#[cfg(windows)]
+pub(crate) use tray_windows::available as tray_available;
 
 struct TrayState {
     pause: CheckMenuItem<tauri::Wry>,
@@ -135,7 +137,7 @@ pub fn close_main(window: &tauri::Window) {
     }
     crate::menubar::hide(app);
     #[cfg(windows)]
-    let available = tray_windows::available(app);
+    let available = tray_available(app);
     #[cfg(not(windows))]
     let available = app.tray_by_id("vesivo").is_some();
     if !available {

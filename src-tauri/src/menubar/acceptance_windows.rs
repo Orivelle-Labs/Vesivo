@@ -140,11 +140,16 @@ pub(super) fn inspect(app: &AppHandle) -> Result<(), &'static str> {
     {
         return Err("tray_close_preference");
     }
-    main.close().map_err(|_| "tray_close")?;
     // Hosted runners may have no Explorer. A minimized window remains reachable.
-    wait("tray_close", || {
-        matches!(main.is_visible(), Ok(false)) || matches!(main.is_minimized(), Ok(true))
-    })?;
+    let available = crate::lifecycle::tray_available(app);
+    main.close().map_err(|_| "tray_close")?;
+    if available {
+        wait("tray_close", || matches!(main.is_visible(), Ok(false)))?;
+    } else {
+        wait("tray_fallback", || {
+            matches!(main.is_visible(), Ok(true)) && matches!(main.is_minimized(), Ok(true))
+        })?;
+    }
     open()?;
     if evaluate(&panel, OPEN)? != 1 {
         return Err("tray_open");
