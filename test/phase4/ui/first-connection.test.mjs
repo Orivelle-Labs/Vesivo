@@ -15,7 +15,7 @@ function node(kind, value = '') { return { kind, text: value, props: {}, childre
 function fixture(t, configState, options = {}) {
   const calls = [];
   const connection = Vue.reactive({ configState, profile: 'vesivo-owned-v1', independentStorageAccepted: true, identityState: 'unverified', assetState: 'verified', scopeMissing: [], oauthState: 'disconnected', refresh: {}, ...options.connection });
-  const client = Vue.reactive({ snapshot:{connection}, connectionOpen: true, selectedChats: [], nativeAvailable: true, externalProfileReady: options.externalReady !== false, get ownedFeishuProfile() { return this.externalProfileReady && connection.profile === 'vesivo-owned-v1' && connection.independentStorageAccepted; }, busy: !!options.busy, connectionLabel: '尚未连接', isPending: () => false, call: (...args) => calls.push(args) });
+  const client = Vue.reactive({ snapshot:{connection}, isWindows: !!options.isWindows, connectionOpen: true, selectedChats: [], nativeAvailable: true, externalProfileReady: options.externalReady !== false, get ownedFeishuProfile() { return this.externalProfileReady && connection.profile === 'vesivo-owned-v1' && connection.independentStorageAccepted; }, busy: !!options.busy, connectionLabel: '尚未连接', isPending: () => false, call: (...args) => calls.push(args) });
   const root = node('root');
   const renderer = Vue.createRenderer({
     createElement: kind => node(kind), createText: value => node('text', value), createComment: () => node('comment'),
@@ -109,4 +109,13 @@ test('blocked protection still renders local cancel for the current owned flow a
   f.connection.profile = 'reconnect-required'; await Vue.nextTick();
   assert.ok(!f.buttons().some(button => text(button) === '取消连接'));
   assert.equal(f.calls.length, 1);
+});
+
+test('Windows offers service recovery without attempting authorization under the desktop account', t => {
+  const f = fixture(t, 'missing', { isWindows: true, externalReady: false });
+  assert.match(f.text(), /飞书专用服务未就绪.*安装程序修复/);
+  assert.doesNotMatch(f.text(), /Mac|钥匙串/);
+  const authorize = f.buttons().find(b => text(b).includes('前往飞书授权'));
+  assert.ok(!authorize || authorize.props.disabled);
+  assert.deepEqual(f.calls, []);
 });

@@ -281,6 +281,21 @@ async fn vesivo_call(
     {
         s.model.cancel_all();
     }
+    // Registering the callback listener changes the login attempt. Serialize
+    // it with deletion and exit, but never hold the gate while a user signs in.
+    let _login_start = if request.method == "model.login.start" {
+        let guard = s.gate.lock().await;
+        if state.quit.exiting() {
+            return error_reply(
+                &id,
+                revision,
+                NativeError::new("process", "Vesivo 正在退出，新活动已关闭。"),
+            );
+        }
+        Some(guard)
+    } else {
+        None
+    };
     if s.sleeping.load(Ordering::SeqCst)
         && [
             "reading.inbox",
@@ -303,7 +318,7 @@ async fn vesivo_call(
             revision,
             NativeError::new(
                 "permission",
-                "Mac 休眠期间暂停活动，唤醒后仍须满足原许可与额度。",
+                "本机休眠期间暂停活动，唤醒后仍须满足原许可与额度。",
             ),
         );
     }

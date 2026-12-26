@@ -5,6 +5,7 @@ use crate::{
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
+#[cfg(any(test, not(windows)))]
 use sha2::{Digest, Sha256};
 #[cfg(all(test, unix))]
 use std::os::unix::fs::PermissionsExt;
@@ -35,8 +36,10 @@ mod model_tests;
 pub(crate) mod transition;
 const MAX_LINE: usize = vesivo_core::vision::FRAME_BYTES;
 const MANIFEST: &str = include_str!("../resources/manifest.json");
+#[cfg(any(test, not(windows)))]
 const RUNTIME_LOCK: &str = include_str!("../../config/runtime-lock.json");
 const CLI_LOCK: &str = include_str!("../../config/cli-lock.json");
+#[cfg(any(test, not(windows)))]
 const SOURCE_REVIEW: &str = include_str!("../../config/phase3-assets.json");
 const RELEASE_CONFIG: &str = include_str!("../../config/release.json");
 fn independent_profile(snapshot: &Value) -> bool {
@@ -49,6 +52,7 @@ fn independent_profile(snapshot: &Value) -> bool {
 fn verified_protection(snapshot: &Value) -> bool {
     vesivo_core::verified_feishu_protection(&snapshot["connection"])
 }
+#[cfg(any(test, not(windows)))]
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct Manifest {
@@ -61,6 +65,7 @@ struct Manifest {
     release: Option<ReleaseManifest>,
     files: Vec<Asset>,
 }
+#[cfg(any(test, not(windows)))]
 #[derive(Deserialize)]
 #[serde(untagged)]
 enum ReleaseManifest {
@@ -81,6 +86,7 @@ struct DeveloperIdRelease {
     signing_identity_sha1: String,
     upstream_binaries: UpstreamBinaries,
 }
+#[cfg(any(test, not(windows)))]
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct SelfSignedRelease {
@@ -92,6 +98,7 @@ struct SelfSignedRelease {
     signer: SelfSignedSigner,
     upstream_binaries: UpstreamBinaries,
 }
+#[cfg(any(test, not(windows)))]
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct SelfSignedSigner {
@@ -100,6 +107,7 @@ struct SelfSignedSigner {
     certificate_sha256: String,
     certificate_sha1: String,
 }
+#[cfg(any(test, not(windows)))]
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct UpstreamBinaries {
@@ -109,6 +117,7 @@ struct UpstreamBinaries {
     cli: String,
 }
 // Missing is allowed for historical protocols; an explicit null is not a release record.
+#[cfg(any(test, not(windows)))]
 fn release_if_present<'de, D>(deserializer: D) -> Result<Option<ReleaseManifest>, D::Error>
 where
     D: serde::Deserializer<'de>,
@@ -292,6 +301,7 @@ fn verify_compiled_resource(root: &Path, relative: &str, expected: &str) -> Nati
     }
     Ok(())
 }
+#[cfg(any(test, not(windows)))]
 fn distribution_files() -> NativeResult<std::collections::HashSet<String>> {
     let review: Value = serde_json::from_str(SOURCE_REVIEW).map_err(|_| resource_failure())?;
     let mut expected: std::collections::HashSet<String> = [

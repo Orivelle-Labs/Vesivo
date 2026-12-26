@@ -144,7 +144,9 @@ const heading = computed(()=>restoring.value?'正在登录飞书':stage.value===
  mismatch.value?'核对飞书账号':recovery.value?'恢复连接准备':stage.value==='restore'?'重新连接飞书':'连接飞书');
 const note = computed(()=>{
  if(connection.value?.profile==='reconnect-required')return '旧共享接入不会自动恢复，请重新连接。';
- if(!client.externalProfileReady)return '独立环境未就绪，暂时无法连接。';
+ if(!client.externalProfileReady)return client.isWindows
+   ? '飞书专用服务未就绪。请重启青雀，若仍无法连接，请使用安装程序修复。'
+   : '独立环境未就绪，暂时无法连接。';
  if(connection.value?.assetState!=='verified')return '连接组件校验失败，请重新安装。';
  if(restoring.value)return '正在核对已保存的飞书账号。';
  if(activeFlow.value)return '请在飞书窗口中完成授权，随后会自动返回。';
@@ -158,11 +160,11 @@ const note = computed(()=>{
  if(replacing.value)return recovery.value?'请恢复本次选择，或返回原应用。':'请继续完成飞书授权，核对账号后再切换。';
  if(mismatch.value)return '账号已更换，不迁移旧会话、读取进度和授权。';
  if(recovery.value)return '本次连接尚未完成，请恢复原配置。';
- if(dpopFailure.value==='issuance'&&connection.value?.diagnosticId)return '未能取得绑定这台 Mac 的登录凭据。\n本次连接已停止，配置已保留，无需反复授权。';
+ if(dpopFailure.value==='issuance'&&connection.value?.diagnosticId)return '未能取得绑定本机的登录凭据。\n本次连接已停止，配置已保留，无需反复授权。';
  if(dpopFailure.value||dpopRecheck.value)return connection.value?.reason || '飞书的 DPoP 请求保护检查未通过。';
  if(canRestoreLogin.value&&connection.value?.oauthState==='security_confirmation_required')return '请先在飞书完成安全确认，再重新连接。';
  if(canRestoreLogin.value&&connection.value?.oauthState==='network_error')return '网络暂时不可用，请检查网络后重试。';
- if(canRestoreLogin.value)return '已找到这台 Mac 上保存的登录配置。';
+ if(canRestoreLogin.value)return '已找到本机保存的登录配置。';
  if(connection.value?.oauthState==='expired')return '授权已过期';
  return '使用本人的飞书账号登录，连接后再开启收信。';
 });
