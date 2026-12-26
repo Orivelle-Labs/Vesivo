@@ -56,6 +56,7 @@ jobs:
           rustc -Vv
       - name: Test Windows storage, profiles and process lifetime
         if: matrix.suite == 'core'
+        timeout-minutes: 15
         run: ./test/windows/native.ps1
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         if: matrix.suite == 'desktop'

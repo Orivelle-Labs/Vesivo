@@ -178,24 +178,46 @@ function Remove-ProbeProfile([string]$Sid) {
     # Only profiles associated with these newly created SIDs are eligible.
     # Logon-with-profile can finish unloading just after process exit.
     $limit = [Diagnostics.Stopwatch]::StartNew()
+    $maxWait = if ($Sid -like 'S-1-5-80-*') { 90000 } else { 15000 }
     do {
         $entry = Get-CimInstance Win32_UserProfile -Filter "SID='$Sid'"
         if (!$entry -or $entry.Special) { return }
-        if (!$entry.Loaded) { $entry | Remove-CimInstance; return }
+        if (!$entry.Loaded) {
+            try { $entry | Remove-CimInstance; return }
+            catch {
+                if ($limit.ElapsedMilliseconds -ge $maxWait) { throw }
+            }
+        }
         Start-Sleep -Milliseconds 500
-    } while ($limit.ElapsedMilliseconds -lt 15000)
-    throw 'A temporary account profile is still loaded.'
+    } while ($limit.ElapsedMilliseconds -lt $maxWait)
+    throw [TimeoutException]::new('A temporary account profile is still loaded.')
 }
 
 function Remove-TestTree([string]$Path) {
     # The service and desktop each own protected, non-inheriting subtrees.
     # Reclaim only these newly created fixture trees, after every process has
     # exited. Do not follow links or emit private profile names in CI logs.
-    & takeown.exe /F $Path /A /R /D Y /SKIPSL *> $null
-    if ($LASTEXITCODE) { throw 'Could not reclaim fixture ownership.' }
-    & icacls.exe $Path /grant:r '*S-1-5-32-544:(OI)(CI)(F)' /T /L /Q *> $null
-    if ($LASTEXITCODE) { throw 'Could not reclaim the fixture ACL.' }
-    Remove-Item -LiteralPath $Path -Recurse -Force
+    if ($Path -notin @($root, $base)) { throw 'Unexpected fixture root.' }
+    function Remove-FixtureDirectory([IO.DirectoryInfo]$Directory) {
+        if ($Directory.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw [IO.InvalidDataException]::new('Unexpected link.') }
+        try { $children = $Directory.GetFileSystemInfos() }
+        catch [UnauthorizedAccessException] {
+            # Enumerate the parent first. A recursive grant cannot reach a
+            # protected child until the owner of that directory is changed.
+            & takeown.exe /F $Directory.FullName /A *> $null
+            if ($LASTEXITCODE) { throw [IO.IOException]::new('Fixture ownership failed.') }
+            & icacls.exe $Directory.FullName /grant:r '*S-1-5-32-544:F' /L /Q *> $null
+            if ($LASTEXITCODE) { throw [UnauthorizedAccessException]::new('Fixture ACL failed.') }
+            $children = $Directory.GetFileSystemInfos()
+        }
+        foreach ($child in $children) {
+            if ($child.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw [IO.InvalidDataException]::new('Unexpected link.') }
+            if ($child -is [IO.DirectoryInfo]) { Remove-FixtureDirectory $child }
+            else { $child.Delete() }
+        }
+        $Directory.Delete()
+    }
+    Remove-FixtureDirectory ([IO.DirectoryInfo]::new($Path))
 }
 
 $root = Join-Path $env:RUNNER_TEMP ('Vesivo service ' + [guid]::NewGuid().ToString('N'))
@@ -268,7 +290,9 @@ try {
     # protected DACLs, so this grant cannot propagate into either of them.
     & icacls.exe $root /grant:r ('*{0}:(OI)(CI)(RX)' -f $sid) ('*{0}:(OI)(CI)(RX)' -f $desktop.sid) | Out-Null
     if ($LASTEXITCODE) { throw 'Could not authorize read-only access to the installation.' }
-    New-TestDirectory $base "(A;;0x1200a0;;;$sid)"
+    # Go EvalSymlinks resolves the case of every component with FindFirstFile.
+    # Allow only this service to list the parent, with no write or inheritance.
+    New-TestDirectory $base "(A;;0x1200a1;;;$sid)"
     $createdBase = $true
     # Read/execute, add files/subdirectories and delete children on the
     # service parent only. The service creates "profile" with its own DACL.
@@ -304,17 +328,17 @@ try {
                 }
             } finally { $service.Dispose() }
         } catch { $report.cleanup_errors += 'stop' }
+        if ($sid -like 'S-1-5-80-*') {
+            try { Remove-ProbeProfile $sid } catch { $report.cleanup_errors += 'service_profile_' + $_.Exception.GetType().Name }
+        }
         & $sc delete $name | Out-Null
         if ($LASTEXITCODE) { $report.cleanup_errors += 'unregister' }
-        if ($sid -like 'S-1-5-80-*') {
-            try { Remove-ProbeProfile $sid } catch { $report.cleanup_errors += 'service_profile' }
-        }
     }
     if ($createdBase) {
-        try { Remove-TestTree $base } catch { $report.cleanup_errors += 'service_tree' }
+        try { Remove-TestTree $base } catch { $report.cleanup_errors += 'service_tree_' + $_.Exception.GetType().Name }
     }
     if ($createdRoot) {
-        try { Remove-TestTree $root } catch { $report.cleanup_errors += 'installation' }
+        try { Remove-TestTree $root } catch { $report.cleanup_errors += 'installation_' + $_.Exception.GetType().Name }
     }
     foreach ($user in $users) {
         try { Remove-ProbeProfile $user.SID.Value } catch { $report.cleanup_errors += 'desktop_profile' }
