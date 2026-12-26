@@ -1,9 +1,11 @@
 // P0 only. The caller creates a disposable local account with an empty profile.
-// No live login, arbitrary commands, host credentials or network capabilities.
+// No live login, arbitrary commands or host credentials. Only offline CLI operations.
 #define _WIN32_WINNT 0x0A00
 #define NOMINMAX
 #include <windows.h>
 #include <userenv.h>
+#include <ncrypt.h>
+#pragma comment(lib, "ncrypt.lib")
 #include <sddl.h>
 #include <shlobj.h>
 #include <filesystem>
@@ -96,6 +98,7 @@ wstring environment(const fs::path& dir) {
     check(size > 0 && size < MAX_PATH, "windows_directory");
     std::map<wstring, wstring> vars = {
         {L"APPDATA", dir}, {L"HOME", dir}, {L"LOCALAPPDATA", dir},
+        {L"LARKSUITE_CLI_DATA_DIR", dir / "data"},
         {L"LARKSUITE_CLI_CONFIG_DIR", dir / "config"}, {L"LARKSUITE_CLI_LOG_DIR", dir / "logs"},
         {L"LARKSUITE_CLI_NO_SKILLS_NOTIFIER", L"1"}, {L"LARKSUITE_CLI_NO_UPDATE_NOTIFIER", L"1"},
         {L"PATH", fs::path(windows) / "System32"}, {L"SYSTEMROOT", windows},
@@ -203,72 +206,151 @@ const char* reason(const fs::path& dir) {
     return "unclassified";
 }
 
-bool cli(const fs::path& dir, PSID sid, const fs::path& receipts, std::ostream& out) {
-    const std::string label = sid ? "container" : "ordinary";
-    fs::create_directories(dir / "config");
-    fs::create_directories(dir / "logs");
-    const auto fixture = dir / "fixture.in";
-    std::ofstream(fixture) << "vesivo-disposable-" << label << "-example\n";
-    const auto step = [&](const char* name, const wchar_t* args) {
-        const auto code = run(dir, sid, args);
-        out << ",\"" << label << "_" << name << "\":" << code;
-        if (code != 0) out << ",\"" << label << "_error\":\"" << reason(dir) << "\"";
-        return code == 0;
-    };
-    if (!step("profile", L"profile add --name vesivo --app-id cli_0000000000000000 --app-secret-stdin --brand feishu --use"))
-        return false;
-    // Profile creation must not leave the synthetic secret verbatim in config.
-    const auto config = dir / "config" / "config.json";
-    if (!fs::is_regular_file(config) || readOutput(config).find("vesivo-disposable-") != std::string::npos)
-        throw Error{"profile_storage", 0};
-    std::ofstream(fixture, std::ios::trunc).close();
-    if (!step("dpop", L"config set dpop required")) return false;
-    if (!step("readback", L"auth status --json")) return false; // local only, no --verify
-    fs::copy_file(dir / "out", receipts / (label + ".status"));
+// This is a positive control for user-scoped KSP persistence, separate
+// from the CLI's own DPoP self-test (which does not expose its provider).
+void userKey(const wstring& action) {
+    constexpr auto name = L"Vesivo.P0.DisposableUserKey";
+    NCRYPT_PROV_HANDLE provider = 0;
+    NCRYPT_KEY_HANDLE key = 0;
+    auto status = NCryptOpenStorageProvider(&provider, MS_KEY_STORAGE_PROVIDER, 0);
+    if (status != ERROR_SUCCESS) throw Error{"ksp_provider", static_cast<DWORD>(status)};
+    if (action == L"create") {
+        // Do not overwrite. Creating this same name in two different accounts
+        // should succeed even while the other account's key is live.
+        status = NCryptCreatePersistedKey(provider, &key, NCRYPT_ECDSA_P256_ALGORITHM, name, 0, 0);
+        if (status == ERROR_SUCCESS) status = NCryptFinalizeKey(key, NCRYPT_SILENT_FLAG);
+    } else {
+        status = NCryptOpenKey(provider, &key, name, 0, NCRYPT_SILENT_FLAG);
+        if (action == L"remove" && status == ERROR_SUCCESS) {
+            status = NCryptDeleteKey(key, 0);
+            if (status == ERROR_SUCCESS) key = 0;
+        } else if (action == L"empty") {
+            status = (status == NTE_BAD_KEYSET || status == NTE_NOT_FOUND) ? ERROR_SUCCESS : NTE_FAIL;
+        }
+    }
+    if (key) NCryptFreeObject(key);
+    NCryptFreeObject(provider);
+    if (status != ERROR_SUCCESS) throw Error{"user_ksp", static_cast<DWORD>(status)};
+}
+
+// Inspect the existence of the synthetic item only. The CLI may retain a
+// separate software signer unlock entry, so a key count is not sufficient.
+bool hasFixtureItem() {
+    DWORD bytes = 0;
+    const LSTATUS rc = RegGetValueW(HKEY_CURRENT_USER, L"Software\\LarkCli\\keychain\\lark-cli",
+        L"YXBwc2VjcmV0OmNsaV8wMDAwMDAwMDAwMDAwMDAw", RRF_RT_REG_SZ, nullptr, nullptr, &bytes);
+    if (rc == ERROR_FILE_NOT_FOUND || rc == ERROR_PATH_NOT_FOUND) return false;
+    if (rc != ERROR_SUCCESS || bytes <= sizeof(wchar_t)) throw Error{"fixture_item", static_cast<DWORD>(rc)};
     return true;
+}
+
+void requireAccount(const wstring& expected) {
+    wchar_t name[128] = {};
+    DWORD count = 128;
+    check(GetUserNameW(name, &count), "user");
+    if (wstring(name).rfind(L"Vesivo", 0) != 0 || wstring(name).size() != 18 || IsUserAnAdmin())
+        throw Error{"requires_test_account", 0};
+    HANDLE h = nullptr;
+    check(OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &h), "current_token");
+    auto token = handle(h, "token");
+    DWORD size = 0;
+    GetTokenInformation(token.get(), TokenUser, nullptr, 0, &size);
+    std::vector<BYTE> buffer(size);
+    check(GetTokenInformation(token.get(), TokenUser, buffer.data(), size, &size), "user_sid");
+    LPWSTR sid = nullptr;
+    check(ConvertSidToStringSidW(reinterpret_cast<TOKEN_USER*>(buffer.data())->User.Sid, &sid), "sid_text");
+    const bool equal = expected == sid;
+    LocalFree(sid);
+    if (!equal) throw Error{"wrong_account", 0};
+}
+
+void runCli(const fs::path& dir, const fs::path& receipts, const wstring& action, std::ostream& out) {
+    auto step = [&](const char* stage, const wchar_t* args) {
+        DWORD code = run(dir, nullptr, args);
+        if (code) {
+            out << ",\"cli_error\":\"" << reason(dir) << "\"";
+            throw Error{stage, code};
+        }
+    };
+    if (action == L"empty") {
+        step("empty_list", L"profile list");
+        if (hasFixtureItem()) throw Error{"residual_item", 0};
+        fs::copy_file(dir / "out", receipts / "list.json");
+        userKey(action);
+        return;
+    }
+    if (action == L"create") {
+        if (hasFixtureItem()) throw Error{"preexisting_item", 0};
+        std::ofstream(dir / "fixture.in") << "vesivo-disposable-" << GetCurrentProcessId() << "-example\n";
+        step("profile", L"profile add --name vesivo --app-id cli_0000000000000000 --app-secret-stdin --brand feishu --use");
+        std::ofstream(dir / "fixture.in", std::ios::trunc).close();
+        const auto config = dir / "config" / "config.json";
+        if (!fs::is_regular_file(config) || readOutput(config).find("vesivo-disposable-") != std::string::npos)
+            throw Error{"profile_storage", 0};
+        step("dpop_probe", L"config set dpop required");
+    }
+    if (!hasFixtureItem()) throw Error{"missing_item", 0};
+    step("readback", L"auth status --json");
+    fs::copy_file(dir / "out", receipts / "auth.json");
+    userKey(action);
+    if (action == L"remove") {
+        // The controlling script has just checked the sole synthetic profile.
+        step("remove", L"config remove");
+        if (hasFixtureItem()) throw Error{"delete_item", 0};
+    }
+    step("list", L"profile list");
+    fs::copy_file(dir / "out", receipts / "list.json");
+}
+
+void containerControl(const fs::path& normal, std::ostream& out) {
+    const auto guard = normal / "private.marker";
+    std::ofstream(guard) << "ordinary-user-only";
+    if (readOutput(guard) != "ordinary-user-only") throw Error{"marker_control", 0};
+    Profile profile;
+    const auto isolated = profile.directory();
+    if (!fs::create_directories(isolated)) throw Error{"fresh_profile", 0};
+    fs::copy_file("IsolationProbe.exe", isolated / "IsolationProbe.exe");
+    std::ofstream(isolated / "fixture.in").close();
+    run(isolated, profile.sid, L"--boundary \"" + guard.wstring() + L"\"", guard);
+    out << ",\"appcontainer_file_boundary\":true,\"job_kill_on_close\":true";
 }
 
 int wmain(int argc, wchar_t** argv) {
     if (argc == 3 && wstring(argv[1]) == L"--boundary") return boundary(argv[2]);
-    if (argc != 2) return 2;
+    if (argc != 6) return 2;
     const fs::path receipts(argv[1]);
-    if (!fs::is_empty(receipts)) return 2;
+    const wstring action(argv[3]);
+    if (!fs::is_empty(receipts) || (action != L"create" && action != L"verify" &&
+        action != L"remove" && action != L"empty")) return 2;
     std::ofstream out(receipts / "isolation.json");
-    out << "{\"scope\":\"synthetic_official_cli\"";
+    out << "{\"scope\":\"dedicated_account\"";
     bool ok = false;
     try {
-        wchar_t username[128] = {};
-        DWORD count = 128;
-        check(GetUserNameW(username, &count), "user");
-        if (wstring(username).rfind(L"Vesivo", 0) != 0 || IsUserAnAdmin() || hasHostStore())
-            throw Error{"requires_empty_test_account", 0};
-        out << ",\"elevated\":false";
+        requireAccount(argv[2]);
+        out << ",\"elevated\":false,\"expected_identity\":true";
+        for (DWORD access : {DWORD(GENERIC_READ), DWORD(GENERIC_WRITE)}) {
+            HANDLE other = CreateFileW(argv[4], access, FILE_SHARE_READ, nullptr,
+                                       OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+            if (other != INVALID_HANDLE_VALUE) { CloseHandle(other); throw Error{"cross_account_access", 0}; }
+            if (GetLastError() != ERROR_ACCESS_DENIED) throw Error{"cross_account_control", GetLastError()};
+        }
+        out << ",\"other_directory_denied\":true";
         PWSTR local = nullptr;
         verify(SHGetKnownFolderPath(FOLDERID_LocalAppData, KF_FLAG_CREATE, nullptr, &local), "user_folder");
-        const auto normal = fs::path(local) / "Vesivo-P0";
+        const auto dir = fs::path(local) / "Vesivo-P0";
         CoTaskMemFree(local);
-        if (!fs::create_directory(normal)) throw Error{"fresh_directory", 0};
-        const auto guard = normal / "private.marker";
-        std::ofstream(guard) << "ordinary-user-only";
-        if (readOutput(guard) != "ordinary-user-only") throw Error{"marker_control", 0};
-        Profile profile;
-        const auto isolated = profile.directory();
-        if (!fs::create_directories(isolated)) throw Error{"fresh_profile", 0};
-        for (const auto& dir : {normal, isolated}) fs::copy_file("lark-cli.exe", dir / "lark-cli.exe");
-        fs::copy_file("IsolationProbe.exe", isolated / "IsolationProbe.exe");
-        std::ofstream(isolated / "fixture.in").close();
-        run(isolated, profile.sid, L"--boundary \"" + guard.wstring() + L"\"", guard);
-        out << ",\"appcontainer_file_boundary\":true,\"job_kill_on_close\":true";
-
-        // The CLI must work inside the profile without creating the ordinary
-        // user's registry store. The unrestricted control must create that store.
-        const bool inBox = cli(isolated, profile.sid, receipts, out);
-        const bool separate = !hasHostStore();
-        out << ",\"host_registry_untouched\":" << std::boolalpha << separate;
-        const bool control = cli(normal, nullptr, receipts, out);
-        const bool stored = hasHostStore();
-        out << ",\"host_store_control\":" << stored;
-        ok = inBox && separate && control && stored;
+        if (wstring(argv[5]) == L"first") {
+            if (action != L"create" || hasHostStore() || !fs::create_directory(dir))
+                throw Error{"fresh_account", 0};
+            fs::create_directories(dir / "config");
+            fs::create_directories(dir / "logs");
+            fs::copy_file("lark-cli.exe", dir / "lark-cli.exe");
+            containerControl(dir, out);
+        } else if (wstring(argv[5]) != L"again" || !fs::exists(dir / "private.marker")) {
+            throw Error{"missing_user_profile", 0};
+        }
+        runCli(dir, receipts, action, out);
+        ok = true;
     } catch (const Error& e) {
         out << ",\"step\":\"" << e.step << "\",\"error_code\":" << e.code;
     } catch (const fs::filesystem_error& e) {
