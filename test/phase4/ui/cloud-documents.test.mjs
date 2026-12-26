@@ -36,10 +36,13 @@ test('agent setting is opt-in and keeps existing scope and delivery, opening per
     const f=mount(t,'AgentDialog',{},client);
     const html = await f.html();
     assert.match(html,/自动阅读云文档/);
+    assert.match(html,/id="cloud-help"[^>]*>.*开启后.*回复或重点关注规则.*新消息.*飞书云文档链接.*按权限读取.*交给模型分析/s);
     assert.equal(/type="checkbox"[^>]*checked/.test(html),enabled);
     assert.equal(calls.length,0);
     f.ui.settings.cloudDocuments = !enabled;
-    if (!enabled) assert.match(await f.html(), /回复需确认。.*保存并选择权限/s);
+    const updated = await f.html();
+    if (!enabled) assert.match(updated, /涉及这些文档的回复仍需你确认。.*保存并选择权限/s);
+    else assert.doesNotMatch(updated, /涉及这些文档的回复仍需你确认/);
     await f.ui.save();
     assert.deepEqual(calls[0],['agent.replies',{scope:'both',delivery:'auto',cloudDocuments:!enabled}]);
     assert.equal(calls[1],enabled ? undefined : 'permissions');
