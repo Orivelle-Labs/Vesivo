@@ -90,8 +90,9 @@
 #vesivo-ui .vc .row-summary b {color:var(--strong);font-weight:550}
 #vesivo-ui .vc .row.chosen .row-name,#vesivo-ui .vc .row.chosen time {color:var(--strong)}
 #vesivo-ui .vc .row.chosen .row-summary {color:var(--strong)}
-#vesivo-ui .vc .focus-warning {display:inline-flex;align-items:center;gap:5px;vertical-align:top;font-weight:550;color:var(--focus-warning)}
-#vesivo-ui .vc .focus-warning svg {width:15px;height:15px;stroke-width:2}
+#vesivo-ui .vc .focus-warning {display:flex;align-items:center;gap:5px;font-weight:550;color:var(--focus-warning)}
+/* The triangle's wide base sits low beside the 13px Chinese label. */
+#vesivo-ui .vc .focus-warning svg {width:15px;height:15px;stroke-width:2;transform:translateY(-1px)}
 #vesivo-ui .vc .list-foot {display:flex;align-items:center;justify-content:center;padding:14px 0 16px;gap:7px;color:var(--muted);font-size:11.5px}
 #vesivo-ui .vc .list-foot.focus-add {flex:none;padding:14px 19px 16px;border-top:1px solid var(--line)}
 #vesivo-ui .vc .focus-add .primary {width:100%;height:39px;border-radius:9px}
