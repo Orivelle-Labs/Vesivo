@@ -297,6 +297,12 @@ void runCli(const fs::path& dir, const fs::path& receipts, const wstring& action
         // The controlling script has just checked the sole synthetic profile.
         step("remove", L"config remove");
         if (hasFixtureItem()) throw Error{"delete_item", 0};
+        // 1.0.100 saves an empty Apps list, but LoadMultiAppConfig rejects
+        // that tombstone. Validate its exact contents, then complete the
+        // app-owned local reset before asking the CLI to reopen the slot.
+        const auto empty = dir / "config" / "config.json";
+        if (readOutput(empty) != "{\n  \"apps\": []\n}\n" || !fs::remove(empty))
+            throw Error{"empty_config", 0};
     }
     step("list", L"profile list");
     fs::copy_file(dir / "out", receipts / "list.json");
