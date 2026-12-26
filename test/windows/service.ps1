@@ -208,13 +208,18 @@ function Remove-ProbeProfile([string]$Sid) {
         if (!$entry) { return }
         if ($entry.Special -or $entry.SID -cne $Sid) { throw 'Unexpected system-owned profile.' }
         if ($isService) {
-            $report.service_profile = @{ loaded = [bool]$entry.Loaded; references = [int]$entry.RefCount }
+            $report.service_profile = @{
+                loaded = [bool]$entry.Loaded; references = $entry.RefCount
+                registered = Test-Path -LiteralPath ("Registry::HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList\" + $Sid)
+                hive = Test-Path -LiteralPath ("Registry::HKEY_USERS\" + $Sid)
+            }
         }
-        if (!$entry.Loaded) {
+        # CIM sometimes reports Loaded=true and zero references after SCM
+        # retires a virtual account. Ask Userenv to resolve that case. A busy
+        # profile must still fail and no hive is ever unloaded by this script.
+        if (!$entry.Loaded -or ($isService -and !$entry.RefCount)) {
             try {
                 if ($isService) {
-                    # Resolve the profile by its original SID, even after SCM
-                    # has released the account name. Never force an unload.
                     $report.service_profile.win32 = Remove-RetiredServiceProfile $Sid
                 } else { $entry | Remove-CimInstance -ErrorAction Stop }
                 if (!(Get-CimInstance Win32_UserProfile -Filter "SID='$Sid'")) { return }
@@ -229,7 +234,7 @@ function Remove-ProbeProfile([string]$Sid) {
             }
         }
         Start-Sleep -Milliseconds 500
-    } while ($limit.ElapsedMilliseconds -lt 45000)
+    } while ($limit.ElapsedMilliseconds -lt 30000)
     throw [TimeoutException]::new('A temporary account profile is still loaded.')
 }
 

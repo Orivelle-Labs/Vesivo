@@ -228,6 +228,7 @@ const RETURNED_CREDENTIAL_MESSAGES: [&str; 5] = [
     credential_message!("vault_call", "returned_other"),
 ];
 
+#[cfg(any(test, target_os = "macos"))]
 pub(crate) fn credential_security_error(status: i32) -> NativeError {
     // Public Apple SDK SecBase.h constants. Neither raw OSStatus nor error
     // text is retained. Unknown statuses remain a fixed failure bucket.

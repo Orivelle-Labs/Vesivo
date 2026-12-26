@@ -202,6 +202,7 @@ impl ModelStore {
             Arc::new(api_vault::ApiVault(data_dir.join(api_vault::DIRECTORY))),
         )
     }
+    #[cfg(any(test, not(windows)))]
     pub(crate) fn open_with_vault(db_path: &Path, vault: Arc<dyn Vault>) -> NativeResult<Self> {
         Self::open_with_vaults(db_path, vault.clone(), vault)
     }

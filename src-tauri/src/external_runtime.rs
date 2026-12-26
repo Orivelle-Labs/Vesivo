@@ -23,7 +23,9 @@ pub(crate) const MARKER: &str = "owned-desktop-v1";
 // The standalone signed-runtime probe compiles this policy without the model stack.
 pub(crate) const MODEL_KEYS_DIRECTORY: &str = "model-keys";
 // Any exception requires fixed primary-source evidence and a separate probe.
+#[cfg(unix)]
 const MACH_SERVICES: &[&str] = &["com.apple.trustd", "com.apple.trustd.agent"];
+#[cfg(unix)]
 const DNS_SOCKETS: &[&str] = &["/private/var/run/mDNSResponder", "/var/run/mDNSResponder"];
 
 #[derive(Clone, Copy)]
@@ -31,7 +33,9 @@ pub(crate) enum RuntimeKind {
     Worker,
     #[cfg(all(test, unix))]
     Node,
+    #[cfg(unix)]
     Feishu,
+    #[cfg(unix)]
     Codex,
 }
 impl RuntimeKind {
@@ -40,7 +44,9 @@ impl RuntimeKind {
             Self::Worker => "worker",
             #[cfg(all(test, unix))]
             Self::Node => "node",
+            #[cfg(unix)]
             Self::Feishu => "feishu",
+            #[cfg(unix)]
             Self::Codex => "codex",
         }
     }
@@ -229,6 +235,7 @@ pub(crate) fn validate_tree(path: &Path, count: &mut usize) -> NativeResult<()> 
     }
     Ok(())
 }
+#[cfg(unix)]
 fn quoted(path: &Path) -> NativeResult<String> {
     let text = path
         .to_str()
@@ -239,6 +246,7 @@ fn quoted(path: &Path) -> NativeResult<String> {
 pub(crate) struct ExternalRuntime {
     pub paths: OwnedPaths,
     pub environment: BTreeMap<String, String>,
+    #[cfg(unix)]
     pub sandbox: String,
 }
 impl ExternalRuntime {
@@ -294,13 +302,12 @@ impl ExternalRuntime {
         ] {
             environment.insert(key.into(), path.to_str().ok_or_else(unavailable)?.into());
         }
-        #[cfg(windows)]
-        let sandbox = String::new();
         #[cfg(unix)]
         let sandbox = profile(&data_dir, helper, cli, resources)?;
         Ok(Self {
             paths,
             environment,
+            #[cfg(unix)]
             sandbox,
         })
     }
@@ -338,6 +345,7 @@ impl ExternalRuntime {
 }
 /// Shared, exact platform transport rules. These do not allow replacing a
 /// socket, changing its mode, or writing any parent directory.
+#[cfg(unix)]
 pub(crate) fn platform_dns_rules() -> NativeResult<String> {
     let mut rules = String::new();
     for path in DNS_SOCKETS {
@@ -349,6 +357,7 @@ pub(crate) fn platform_dns_rules() -> NativeResult<String> {
     );
     Ok(rules)
 }
+#[cfg(unix)]
 fn profile(
     data_dir: &Path,
     executable: &Path,
