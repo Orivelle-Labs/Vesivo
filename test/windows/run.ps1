@@ -1,5 +1,5 @@
 # This script provisions an ordinary user on a fresh, GitHub-hosted VM only.
-param([Parameter(Mandatory)][ValidateSet('webview')][string]$Probe)
+param([Parameter(Mandatory)][ValidateSet('webview', 'isolation')][string]$Probe)
 $ErrorActionPreference = 'Stop'
 if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or $env:RUNNER_OS -ne 'Windows' -or
     $env:RUNNER_ARCH -ne 'X64' -or $env:GITHUB_REPOSITORY -ne 'Orivelle-Labs/Vesivo' -or
@@ -34,8 +34,8 @@ $name = 'Vesivo' + $id.Substring(0, 12)
 $user = $null
 New-Item -ItemType Directory -Path $root | Out-Null
 try {
-    Confirm-WebViewRuntime $root
-    $exe = Join-Path $bin 'WebViewProbe.exe'
+    if ($Probe -eq 'webview') { Confirm-WebViewRuntime $root }
+    $exe = Join-Path $bin "$($Probe)Probe.exe"
     & "$PSScriptRoot\$Probe\build.ps1" -OutputDir $bin
     New-Item -ItemType Directory -Path $output | Out-Null
 
@@ -60,6 +60,22 @@ try {
         throw "$Probe produced no receipt (exit $($child.ExitCode))."
     }
     $report = Get-Content -LiteralPath $receipt -Raw | ConvertFrom-Json
+    if ($Probe -eq 'isolation') {
+        $report | Add-Member -NotePropertyName cli_sha256 -NotePropertyValue (Get-FileHash (Join-Path $bin 'lark-cli.exe')).Hash
+        foreach ($case in @('ordinary', 'container')) {
+            $path = Join-Path $output "$case.status"
+            $ready = $false
+            if (Test-Path -LiteralPath $path -PathType Leaf) {
+                # auth status can exit successfully with missing credentials.
+                # Do not log or upload its raw JSON or any profile data.
+                $auth = Get-Content -LiteralPath $path -Raw | ConvertFrom-Json
+                $ready = $auth.appId -ceq 'cli_0000000000000000' -and $auth.dpopMode -ceq 'required' -and
+                    $auth.identities.bot.status -ceq 'ready'
+            }
+            $report | Add-Member -NotePropertyName "$($case)_ready" -NotePropertyValue $ready
+            if (-not $ready) { $report.status = 'failed' }
+        }
+    }
     $report | Add-Member -NotePropertyName commit -NotePropertyValue $env:GITHUB_SHA
     $report | Add-Member -NotePropertyName os -NotePropertyValue ([Environment]::OSVersion.VersionString)
     $directory = Join-Path $env:GITHUB_WORKSPACE 'evidence\windows-p0'
