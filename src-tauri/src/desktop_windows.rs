@@ -144,6 +144,15 @@ fn private_browser(view: tauri::webview::PlatformWebview, folder: &Path) -> Opti
         let autofill = settings.cast::<ICoreWebView2Settings4>().ok()?;
         autofill.SetIsPasswordAutosaveEnabled(false).ok()?;
         autofill.SetIsGeneralAutofillEnabled(false).ok()?;
+    }
+    verified_auth_process(&core)
+}
+
+fn verified_auth_process(core: &ICoreWebView2) -> Option<OwnedHandle> {
+    // SAFETY: read settings on the owning WebView2 thread. The wait handle
+    // refers to this browser process even if its numeric PID is later reused.
+    unsafe {
+        let settings = core.Settings().ok()?;
         let (mut messages, mut objects) = (BOOL::default(), BOOL::default());
         settings.IsWebMessageEnabled(&mut messages).ok()?;
         settings.AreHostObjectsAllowed(&mut objects).ok()?;
@@ -155,6 +164,11 @@ fn private_browser(view: tauri::webview::PlatformWebview, folder: &Path) -> Opti
         let process = OpenProcess(PROCESS_SYNCHRONIZE, false, pid).ok()?;
         Some(OwnedHandle::from_raw_handle(process.0))
     }
+}
+
+fn browser_exited(process: &OwnedHandle) -> bool {
+    // SAFETY: process owns a SYNCHRONIZE handle throughout the wait.
+    unsafe { WaitForSingleObject(HANDLE(process.as_raw_handle()), 15_000) == WAIT_OBJECT_0 }
 }
 
 // Wry can fall back to a controller without InPrivate on old runtimes. Start
@@ -196,10 +210,7 @@ pub(super) fn build_auth(
                     cleanup.lock().unwrap_or_else(|e| e.into_inner()).take()
             {
                 std::thread::spawn(move || {
-                    // SAFETY: process owns a SYNCHRONIZE handle throughout the wait.
-                    let result =
-                        unsafe { WaitForSingleObject(HANDLE(process.as_raw_handle()), 15_000) };
-                    if result == WAIT_OBJECT_0 {
+                    if browser_exited(&process) {
                         let _ = attempt.remove();
                     }
                 });
@@ -214,6 +225,71 @@ pub(super) fn build_auth(
         return Err(error);
     }
     Ok(window)
+}
+
+/// Independently read the live settings after navigation, then watch the
+/// product's close path. Never remove a directory to make the check pass.
+#[cfg(feature = "windows-acceptance")]
+pub(super) fn check_auth_release(
+    app: &AppHandle,
+    window: WebviewWindow,
+    main: platform::FileId,
+) -> Result<(PathBuf, platform::FileId), &'static str> {
+    use crate::lifecycle::{OfficialAuthPurpose, close_isolated_auth};
+    let state = app.state::<HostState>();
+    let root = state
+        .services
+        .as_ref()
+        .ok_or("services")?
+        .data_dir
+        .join(AUTH_ROOT);
+    let mut attempts = fs::read_dir(&root).map_err(|_| "auth_directory")?;
+    let attempt = attempts
+        .next()
+        .and_then(Result::ok)
+        .ok_or("auth_directory")?
+        .path();
+    if attempts.next().is_some() || platform::check_private_dir(&attempt).is_err() {
+        return Err("auth_directory");
+    }
+    drop(attempts);
+    let marker = platform::open_private_file(attempt.join(MARKER)).map_err(|_| "auth_lock")?;
+    if !matches!(marker.try_lock(), Err(fs::TryLockError::WouldBlock)) {
+        return Err("auth_lock");
+    }
+    drop(marker);
+    let folder = attempt.join("browser");
+    let id = platform::path_id(&folder).map_err(|_| "auth_directory")?;
+    if id == main {
+        return Err("auth_reuse");
+    }
+    let (tx, rx) = mpsc::sync_channel(1);
+    window
+        .with_webview(move |view| {
+            let result = private_core(&view, &folder)
+                .ok_or("auth_private")
+                .and_then(|core| verified_auth_process(&core).ok_or("auth_bridge"));
+            let _ = tx.send(result);
+        })
+        .map_err(|_| "auth_webview")?;
+    let browser = rx
+        .recv_timeout(Duration::from_secs(5))
+        .map_err(|_| "auth_webview")??;
+    drop(window);
+    close_isolated_auth(app, OfficialAuthPurpose::Feishu).map_err(|_| "auth_close")?;
+    if !browser_exited(&browser) {
+        return Err("auth_release");
+    }
+    let until = std::time::Instant::now() + Duration::from_secs(5);
+    while std::time::Instant::now() < until {
+        if matches!(attempt.try_exists(), Ok(false))
+            && fs::read_dir(&root).is_ok_and(|mut entries| entries.next().is_none())
+        {
+            return Ok((attempt, id));
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    Err("auth_cleanup")
 }
 
 #[cfg(test)]

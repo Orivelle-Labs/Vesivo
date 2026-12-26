@@ -124,7 +124,13 @@ pub(super) fn observe_snapshot(app: &AppHandle, id: &str, reply: &Value) {
     }
 }
 
+const AUTH_LABEL: &str = "vesivo-auth-feishu";
+const BLANK: &str = "about:blank";
+
 fn local(label: &str, url: &url::Url) -> bool {
+    if label == AUTH_LABEL {
+        return url.as_str() == BLANK;
+    }
     url.origin().ascii_serialization() == "http://tauri.localhost"
         && url.username().is_empty()
         && url.password().is_none()
@@ -141,12 +147,46 @@ fn local(label: &str, url: &url::Url) -> bool {
 
 // Record only whether an error occurred, never error messages or page data.
 const WATCH_ERRORS: &str = r#"(() => {
+  if (location.origin !== 'http://tauri.localhost') return;
   let failed = false;
   const fail = () => { failed = true; };
   addEventListener('error', fail, true);
   addEventListener('unhandledrejection', fail);
   Object.defineProperty(window, '__vesivoStartupOk', { value: () => !failed });
 })()"#;
+
+fn inspect_auth(app: &AppHandle, main: platform::FileId) -> Result<(), &'static str> {
+    // The fixture can only open about:blank. It never enters the product URL
+    // validator, registers a real login attempt or accepts input from JS.
+    let attempt = || {
+        let blank = url::Url::parse(BLANK).map_err(|_| "auth_url")?;
+        let builder = tauri::WebviewWindowBuilder::new(
+            app,
+            AUTH_LABEL,
+            tauri::WebviewUrl::External(blank.clone()),
+        )
+        .incognito(true)
+        .browser_extensions_enabled(false)
+        .devtools(false)
+        .on_navigation(|url| url.as_str() == BLANK)
+        .on_new_window(|_, _| tauri::webview::NewWindowResponse::Deny)
+        .on_download(|_, _| false)
+        .on_permission_request(|_, _| tauri::webview::PermissionResponse::Deny);
+        let window = desktop_windows::build_auth(app, builder, blank).map_err(|_| "auth_window")?;
+        if !window.is_visible().unwrap_or(false)
+            || !window.url().is_ok_and(|url| local(AUTH_LABEL, &url))
+        {
+            return Err("auth_blank");
+        }
+        desktop_windows::check_auth_release(app, window, main)
+    };
+    let (first, first_id) = attempt()?;
+    let (second, second_id) = attempt()?;
+    if first == second || first_id == second_id {
+        return Err("auth_reuse");
+    }
+    Ok(())
+}
 
 pub(super) fn attach(builder: tauri::Builder<Wry>) -> tauri::Builder<Wry> {
     let probe = Probe::open().unwrap_or_else(|_| process::exit(1));
@@ -217,6 +257,7 @@ fn inspect(app: &AppHandle, probe: &Probe) -> Result<(), &'static str> {
         .path()
         .app_local_data_dir()
         .map_err(|_| "browser_profile")?;
+    let main = platform::path_id(&folder).map_err(|_| "browser_profile")?;
     let (tx, rx) = mpsc::sync_channel(1);
     window
         .with_webview(move |view| {
@@ -236,6 +277,10 @@ fn inspect(app: &AppHandle, probe: &Probe) -> Result<(), &'static str> {
             && probe.startup.load(Ordering::Acquire)
             && probe.snapshot.load(Ordering::Acquire)
         {
+            inspect_auth(app, main)?;
+            if !window.url().is_ok_and(|url| local("main", &url)) || !rendered(&window)? {
+                return Err("home_after_auth");
+            }
             return Ok(());
         }
         thread::sleep(Duration::from_millis(200));
@@ -298,7 +343,10 @@ pub(super) fn run(app: tauri::App, mut events: impl FnMut(&AppHandle, RunEvent) 
         probe.abort("shutdown");
     }
     if probe
-        .write(json!({"ok":true,"window":true,"snapshot":true,"home":true,"shutdown":true}))
+        .write(json!({
+            "ok":true,"window":true,"snapshot":true,"home":true,"shutdown":true,
+            "auth_private":true,"auth_isolated":true,"auth_ipc_disabled":true,"auth_cleanup":true
+        }))
         .is_err()
     {
         process::exit(1);

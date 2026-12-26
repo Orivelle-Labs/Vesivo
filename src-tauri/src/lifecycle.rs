@@ -534,6 +534,8 @@ pub fn open_isolated_official_url(
     let on_navigation = app.clone();
     let navigation_binding = feishu.clone();
     #[cfg(windows)]
+    let initial_navigation = std::sync::atomic::AtomicBool::new(true);
+    #[cfg(windows)]
     let initial = url::Url::parse("about:blank").expect("static blank URL");
     #[cfg(not(windows))]
     let initial = url;
@@ -548,6 +550,12 @@ pub fn open_isolated_official_url(
     .browser_extensions_enabled(false)
     .devtools(false)
     .on_navigation(move |url| {
+        // WebView2 is constructed hidden and blank for the privacy check.
+        // Never treat its own initial navigation as a blocked remote redirect.
+        #[cfg(windows)]
+        if initial_navigation.swap(false, Ordering::SeqCst) && url.as_str() == "about:blank" {
+            return true;
+        }
         let allowed = auth_navigation_allowed(url, purpose, callback_port);
         if !allowed {
             // Ignore late callbacks from an earlier authorization window.
