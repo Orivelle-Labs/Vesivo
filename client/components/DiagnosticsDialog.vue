@@ -121,7 +121,9 @@ async function copy() {
     await navigator.clipboard.writeText(row.summary);
     if (mounted && page.value==='share') notice('已复制本次诊断摘要。');
   } catch {
-    if (mounted && page.value==='share') problem.value='无法自动复制，请选中上方摘要后按 ⌘C。';
+    if (mounted && page.value==='share') problem.value=client.isWindows
+      ? '无法自动复制，请选中上方摘要后按 Ctrl+C。'
+      : '无法自动复制，请选中上方摘要后按 ⌘C。';
   }
 }
 </script>

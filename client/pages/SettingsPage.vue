@@ -77,7 +77,7 @@ async function confirm() {
           <span class="name"><Icon name="mini"/>关闭窗口时</span>
           <ChoiceMenu label="关闭窗口时" :model-value="client.snapshot?.preferences.closeBehavior ?? 'keep_running'"
             :disabled="!client.snapshot || client.busy"
-            :options="[{value:'keep_running',label:'收起到菜单栏'},{value:'quit',label:'退出 Vesivo'}]"
+            :options="[{value:'keep_running',label:client.isWindows?'收起到系统托盘':'收起到菜单栏'},{value:'quit',label:'退出 Vesivo'}]"
             @update:model-value="saveCloseBehavior" />
         </div>
         <div class="pref">

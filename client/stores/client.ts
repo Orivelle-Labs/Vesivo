@@ -10,6 +10,7 @@ import { memoryListVersion } from '../memory';
 import { beforeClaim, conflictReason, recoverMutation, revisionMessage, sameLogin, type Mutation, type RevisionChecks } from '../revision';
 import { decodeCatalog, modelDisplayLabel, type ModelOption } from '../model-state';
 import * as external from '../external-state';
+import { isWindows } from '../platform';
 
 const errorMessages: Record<ErrorKind, string> = {
   validation: '请检查输入和配置。',
@@ -55,8 +56,6 @@ export const useClientStore = defineStore('client', () => {
         : '退出尚未确认，请稍后再次退出。';
     }
   }
-  // Presentation only. Each native host validates its own origin and access.
-  const isWindows = globalThis.location?.origin === 'http://tauri.localhost';
   const nativeAvailable = ref(isTauri());
   const initialized = ref(false);
   const pending = ref<ProductMethod[]>([]);
@@ -569,7 +568,7 @@ export const useClientStore = defineStore('client', () => {
           : '尚未确认继续活动。请在概览中核对后重试。';
       }, { target: { kind: 'WebviewWindow', label: 'main' } });
     } catch {
-      error.value = '无法接收菜单栏暂停反馈。';
+      error.value = isWindows ? '无法接收系统托盘暂停反馈。' : '无法接收菜单栏暂停反馈。';
     }
     await refresh();
   }

@@ -49,7 +49,7 @@ onBeforeUnmount(() => { systemTheme.removeEventListener('change', applyAppearanc
 </script>
 
 <template>
-  <div id="vesivo-ui" :class="{ 'vs-launching': launching }" lang="zh-CN" aria-label="Vesivo macOS 客户端">
+  <div id="vesivo-ui" :class="{ 'vs-launching': launching }" lang="zh-CN" :aria-label="client.isWindows ? 'Vesivo Windows 客户端' : 'Vesivo macOS 客户端'">
     <main v-if="client.transitionRequired" class="vs-transition" aria-labelledby="transition-title" data-tauri-drag-region>
       <section>
         <img class="vs-brand-symbol" src="./assets/vesivo-mark.svg" alt="" draggable="false" />
@@ -63,9 +63,9 @@ onBeforeUnmount(() => { systemTheme.removeEventListener('change', applyAppearanc
         </div>
       </section>
     </main>
-    <div v-else class="vs-window" :inert="launching">
+    <div v-else class="vs-window" :class="{ 'vs-windows': client.isWindows }" :inert="launching">
       <aside ref="sidebar" class="vs-sidebar">
-        <div class="vs-traffic" data-tauri-drag-region aria-hidden="true"></div>
+        <div v-if="!client.isWindows" class="vs-traffic" data-tauri-drag-region aria-hidden="true"></div>
         <div class="vs-brand" data-tauri-drag-region>
           <img class="vs-brand-symbol" src="./assets/vesivo-mark.svg" alt="" draggable="false" />
           <span>Vesivo</span>
@@ -111,6 +111,7 @@ onBeforeUnmount(() => { systemTheme.removeEventListener('change', applyAppearanc
 </template>
 
 <style scoped>
+#vesivo-ui .vs-window.vs-windows {border:0;border-radius:0;box-shadow:none}
 .vs-transition {height:100%;display:grid;place-items:center;background:var(--vs-canvas);overflow:auto}
 .vs-transition section {max-width:480px;padding:32px;display:grid;gap:16px}
 .vs-transition h1 {font-size:22px;font-weight:600}
