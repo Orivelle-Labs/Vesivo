@@ -174,11 +174,26 @@ fn descriptor(sddl: &str) -> io::Result<Allocation> {
 #[derive(Clone, Copy)]
 enum Scope<'a> {
     MachineRoot,
+    CommonPrograms,
     Image,
     Admin,
     Base(Option<&'a BTreeSet<String>>, bool),
     Parent(&'a str),
     Service(&'a str),
+}
+
+// A system-managed Start menu can grant DELETE and FILE_DELETE_CHILD
+// without granting creation rights. Require *all* non-machine principals to
+// lack creation and modification rights, including through other groups.
+// The installed link itself and every program image remain strictly RX.
+fn public_access(scope: Scope<'_>, mask: u32) -> bool {
+    let rx = FILE_GENERIC_READ | FILE_GENERIC_EXECUTE | GENERIC_READ | GENERIC_EXECUTE;
+    let allowed = match scope {
+        Scope::Image => rx,
+        Scope::CommonPrograms => rx | DELETE | FILE_DELETE_CHILD,
+        _ => return false,
+    };
+    mask & !allowed == 0
 }
 
 fn check(handle: HANDLE, scope: Scope<'_>) -> io::Result<()> {
@@ -204,7 +219,10 @@ fn check(handle: HANDLE, scope: Scope<'_>) -> io::Result<()> {
         let _free = Allocation(sd);
         let owner = sid_text(owner)?;
         if !(matches!(owner.as_str(), ADMIN | SYSTEM)
-            || (matches!(scope, Scope::Image | Scope::MachineRoot) && owner == INSTALLER))
+            || (matches!(
+                scope,
+                Scope::Image | Scope::MachineRoot | Scope::CommonPrograms
+            ) && owner == INSTALLER))
             || acl.is_null()
             || IsValidAcl(acl) == 0
         {
@@ -225,7 +243,7 @@ fn check(handle: HANDLE, scope: Scope<'_>) -> io::Result<()> {
                 return Err(denied());
             }
             let header = &*ptr.cast::<ACE_HEADER>();
-            if matches!(scope, Scope::MachineRoot)
+            if matches!(scope, Scope::MachineRoot | Scope::CommonPrograms)
                 && (header.AceType == 1 || u32::from(header.AceFlags) & INHERIT_ONLY_ACE != 0)
             {
                 continue;
@@ -246,9 +264,10 @@ fn check(handle: HANDLE, scope: Scope<'_>) -> io::Result<()> {
                 }
                 continue;
             }
-            if matches!(scope, Scope::Image) {
-                let rx = FILE_GENERIC_READ | FILE_GENERIC_EXECUTE | GENERIC_READ | GENERIC_EXECUTE;
-                if !matches!(who.as_str(), ADMIN | SYSTEM | INSTALLER) && mask & !rx != 0 {
+            if matches!(scope, Scope::Image | Scope::CommonPrograms) {
+                if !matches!(who.as_str(), ADMIN | SYSTEM | INSTALLER)
+                    && !public_access(scope, mask)
+                {
                     return Err(denied());
                 }
                 continue;
@@ -281,7 +300,10 @@ fn check(handle: HANDLE, scope: Scope<'_>) -> io::Result<()> {
                 _ => return Err(denied()),
             }
         }
-        if !matches!(scope, Scope::Image | Scope::MachineRoot) && full != 3
+        if !matches!(
+            scope,
+            Scope::Image | Scope::MachineRoot | Scope::CommonPrograms
+        ) && full != 3
             || matches!(scope, Scope::Base(Some(sids), true) if sids != &seen)
             || matches!(scope, Scope::Parent(_) | Scope::Service(_)) && seen.len() != 1
         {
@@ -351,6 +373,13 @@ pub(super) fn create_shortcut(path: &Path) -> io::Result<File> {
         }
         return Err(error);
     }
+    Ok(file)
+}
+
+/// Keep the system directory open without delete sharing while publishing.
+pub(super) fn hold_programs(path: &Path) -> io::Result<File> {
+    let file = open(path, true, FILE_LIST_DIRECTORY)?;
+    check(file.as_raw_handle(), Scope::CommonPrograms)?;
     Ok(file)
 }
 
@@ -475,4 +504,34 @@ pub(super) fn set_service(handle: SC_HANDLE, id: &Identity) -> io::Result<()> {
         return Err(io::Error::last_os_error());
     }
     check_service(handle, id)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn common_programs_only_tolerates_removal_without_creation() {
+        let cleanup = DELETE | FILE_DELETE_CHILD;
+        assert!(public_access(Scope::CommonPrograms, cleanup));
+        assert!(public_access(
+            Scope::CommonPrograms,
+            cleanup | FILE_GENERIC_READ
+        ));
+        assert!(!public_access(Scope::Image, cleanup));
+        assert!(!public_access(Scope::Image, DELETE));
+        for right in [
+            FILE_ADD_FILE,
+            FILE_ADD_SUBDIRECTORY,
+            FILE_WRITE_ATTRIBUTES,
+            FILE_WRITE_EA,
+            WRITE_OWNER,
+            WRITE_DAC,
+            GENERIC_WRITE,
+            GENERIC_ALL,
+        ] {
+            assert!(!public_access(Scope::CommonPrograms, cleanup | right));
+            assert!(!public_access(Scope::Image, right));
+        }
+    }
 }

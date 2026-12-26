@@ -21,43 +21,6 @@ env:
   CARGO_PROFILE_DEV_DEBUG: "0"
 
 jobs:
-  menu:
-    name: Check common Programs defaults
-    if: github.repository == 'Orivelle-Labs/Vesivo'
-    runs-on: windows-2025
-    timeout-minutes: 3
-    steps:
-      - name: Classify owner and inherited rights on the disposable runner
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted') { throw 'Hosted only.' }
-          function Get-PrincipalKind([string]$Sid) {
-            switch -Regex ($Sid) {
-              '^S-1-5-18$' { 'system';break }
-              '^S-1-5-32-544$' { 'administrators';break }
-              '^S-1-5-32-545$' { 'users';break }
-              '^S-1-5-32-547$' { 'power-users';break }
-              '^S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464$' { 'trusted-installer';break }
-              '^S-1-5-80-' { 'service';break }
-              '^S-1-15-2-' { 'app-packages';break }
-              '^S-1-5-11$' { 'authenticated';break }
-              '^S-1-5-21-' { 'user-or-group';break }
-              '^S-1-1-0$' { 'everyone';break }
-              '^S-1-3-0$' { 'creator';break }
-              default { 'other' }
-            }
-          }
-          foreach ($folder in 'CommonPrograms','CommonStartMenu','CommonApplicationData','ProgramFiles') {
-            $acl = Get-Acl -LiteralPath ([Environment]::GetFolderPath($folder))
-            $type = [System.Security.Principal.SecurityIdentifier]
-            Write-Host "Folder=$folder Owner=$(Get-PrincipalKind $acl.GetOwner($type).Value)"
-            foreach ($entry in $acl.GetAccessRules($true,$true,$type)) {
-              $subject = Get-PrincipalKind $entry.IdentityReference.Value
-              Write-Host ('Rule={0} {1} 0x{2:X8} {3} {4}' -f $subject,$entry.AccessControlType,[int]$entry.FileSystemRights,$entry.InheritanceFlags,$entry.PropagationFlags)
-            }
-          }
-
   native:
     name: Windows x64 ${{ matrix.suite }}
     strategy:

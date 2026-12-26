@@ -1,6 +1,6 @@
 //! Machine shortcut used by the standard user's taskbar and WinRT toasts.
 //! Check both the target and the product identity before updating or deleting.
-use super::security::{check_machine_root, create_shortcut, path_wide};
+use super::security::{create_shortcut, hold_programs, path_wide};
 use super::{denied, exists, rename, security::check_image};
 use ::windows::{
     Win32::{
@@ -20,7 +20,7 @@ use ::windows::{
     core::{Error as WinError, Interface, PCWSTR, Result as WinResult},
 };
 use std::{
-    fs,
+    fs::{self, File},
     io::{self, Write},
     path::{Path, PathBuf},
     ptr,
@@ -29,12 +29,6 @@ use vesivo_core::platform;
 use windows_sys::Win32::UI::Shell::FOLDERID_CommonPrograms;
 
 const ID: &str = "app.vesivo.client";
-
-fn path() -> io::Result<PathBuf> {
-    let folder = platform::known_folder(&FOLDERID_CommonPrograms)?;
-    check_machine_root(&folder)?;
-    Ok(folder.join("Vesivo.lnk"))
-}
 
 fn with_link<T>(run: impl FnOnce(&IShellLinkW, &IPropertyStore) -> WinResult<T>) -> WinResult<T> {
     // SAFETY: all shell interfaces are confined to this initialized thread,
@@ -113,8 +107,10 @@ fn matches_link(file: &Path, exe: &Path) -> WinResult<bool> {
     })
 }
 
-pub(super) fn preflight(root: &Path, managed: bool) -> io::Result<()> {
-    let file = path()?;
+fn checked_link(root: &Path, managed: bool) -> io::Result<(PathBuf, File)> {
+    let folder = platform::known_folder(&FOLDERID_CommonPrograms)?;
+    let guard = hold_programs(&folder)?;
+    let file = folder.join("Vesivo.lnk");
     if exists(&file)? {
         if !managed {
             return Err(denied());
@@ -124,11 +120,15 @@ pub(super) fn preflight(root: &Path, managed: bool) -> io::Result<()> {
             return Err(denied());
         }
     }
-    Ok(())
+    Ok((file, guard))
 }
+
+pub(super) fn preflight(root: &Path, managed: bool) -> io::Result<()> {
+    checked_link(root, managed).map(drop)
+}
+
 pub(super) fn update(root: &Path, install: bool) -> io::Result<()> {
-    preflight(root, true)?;
-    let file = path()?;
+    let (file, _guard) = checked_link(root, true)?;
     if !install {
         if exists(&file)? {
             fs::remove_file(file)?;
