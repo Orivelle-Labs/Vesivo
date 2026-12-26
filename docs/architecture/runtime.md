@@ -15,7 +15,7 @@
 
 ## 数据和凭据
 
-Windows 在当前用户的本地应用数据目录下按构建类型选用 `Vesivo-Development`、`Vesivo-Engineering` 或 `Vesivo`。开发版本号 `0.0.x` 使用第一个目录。桌面程序和工作进程共享业务数据，模型授权保留在桌面用户侧。[飞书专用服务](feishu.md#windows-专用账户)另有系统账户和目录。
+Windows 通过系统已知文件夹定位当前用户的本地应用数据目录。调试构建固定使用 `Vesivo-Development`，候选安装包固定使用 `Vesivo-Engineering`。两者都拒绝外部 `VESIVO_DATA_DIR` 覆盖。`Vesivo` 留给将来的正式版，届时需要单独授权，不自动迁移凭据。桌面程序和工作进程共享业务数据，模型授权保留在桌面用户侧。[飞书专用服务](feishu.md#windows-专用账户)另有系统账户和目录。
 
 macOS 正式版默认数据目录为 `~/Library/Application Support/Vesivo`。macOS 应用标识为 `app.vesivo.client`。开发版和工程样包使用[各自的数据目录](../development/build-and-release.md#本地开发)。
 

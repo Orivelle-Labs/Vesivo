@@ -301,7 +301,7 @@ try {
     $desktop = New-DesktopUser 'desktop'
     $other = New-DesktopUser 'other'
     if ($desktop.sid -eq $other.sid) { throw 'Expected two distinct desktop identities.' }
-    $sha = [Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($desktop.sid))
+    $sha = [Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes("Vesivo-Development|$($desktop.sid)"))
     $name = 'VesivoFeishu-' + [Convert]::ToHexString($sha).Substring(0, 24).ToLowerInvariant()
     $account = "NT SERVICE\$name"
     $parent = Join-Path $base $name

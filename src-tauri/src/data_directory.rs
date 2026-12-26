@@ -52,6 +52,17 @@ fn resolved(path: &Path) -> NativeResult<PathBuf> {
     Err(invalid())
 }
 
+#[cfg(windows)]
+pub(super) fn windows(target: &Path, redirected: bool) -> NativeResult<PathBuf> {
+    if redirected {
+        return Err(invalid());
+    }
+    let dir = resolved(target)?;
+    create_profile(&dir)?;
+    Ok(dir)
+}
+
+#[cfg(any(not(windows), test))]
 pub(super) fn open(
     base: &Path,
     configured: Option<PathBuf>,
@@ -125,6 +136,15 @@ mod tests {
             .unwrap()
             .join(".local")
             .join(uuid::Uuid::new_v4().to_string());
+        #[cfg(windows)]
+        {
+            let fixed = home.join(platform::WINDOWS_PROFILE);
+            assert!(windows(&fixed, true).is_err());
+            assert!(!home.exists());
+            let dir = windows(&fixed, false).unwrap();
+            assert_eq!(dir, fixed.canonicalize().unwrap());
+            platform::check_private_dir(&dir).unwrap();
+        }
         let stable = open(&home, None, "1.1.0", false).unwrap();
         #[cfg(unix)]
         assert!(stable.ends_with("Library/Application Support/Vesivo"));

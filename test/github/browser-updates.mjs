@@ -35,7 +35,7 @@ try {
   await context.addInitScript(()=>{
     const snapshot={
       schemaVersion:2,phase:3,revision:1,autonomousEnabled:false,writesEnabled:false,
-      runtime:{status:'paused',paused:true,sleeping:false,activeReads:0,externalProfile:{profile:'vesivo-owned-v1',state:'ready'}},
+      runtime:{status:'paused',paused:true,sleeping:false,activeReads:0,externalProfile:{profile:'vesivo-owned-v1',state:location.search==='?blocked'?'blocked':'ready'}},
       connection:{assetState:'verified',configState:'missing',oauthState:'disconnected',identityState:'unverified',
         scopeGranted:[],scopeMissing:[],refresh:{issued:false,status:'unconfigured'},readReady:false,sendAvailable:false},
       chats:[],readGrants:[],preferences:{appearance:'system',defaultMarker:false,automaticUpdates:sessionStorage.automatic!=='false'},

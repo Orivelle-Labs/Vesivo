@@ -736,17 +736,21 @@ pub(crate) fn graceful_quit(app: tauri::AppHandle) {
         }
     });
 }
+#[cfg(windows)]
+fn data_directory(_app: &tauri::AppHandle) -> NativeResult<PathBuf> {
+    #[cfg(feature = "windows-acceptance")]
+    let target = windows_acceptance::profile(_app);
+    #[cfg(not(feature = "windows-acceptance"))]
+    let target = vesivo_core::platform::desktop_profile()
+        .map_err(|_| NativeError::new("storage", "无法定位本机用户目录。"))?;
+    data_directory::windows(&target, std::env::var_os("VESIVO_DATA_DIR").is_some())
+}
+#[cfg(not(windows))]
 fn data_directory(app: &tauri::AppHandle) -> NativeResult<PathBuf> {
-    #[cfg(windows)]
-    let base = app.path().local_data_dir();
-    #[cfg(not(windows))]
     let base = app.path().home_dir();
     let base = base.map_err(|_| NativeError::new("storage", "无法定位本机用户目录。"))?;
     let config: Value = serde_json::from_str(include_str!("../../config/release.json"))
         .map_err(|_| NativeError::new("validation", "无法核对当前构建类型。"))?;
-    #[cfg(all(windows, feature = "windows-acceptance"))]
-    let configured = Some(windows_acceptance::profile(app));
-    #[cfg(not(all(windows, feature = "windows-acceptance")))]
     let configured = std::env::var_os("VESIVO_DATA_DIR").map(PathBuf::from);
     data_directory::open(
         &base,

@@ -33,6 +33,44 @@ pub use security::current_sid;
 mod process;
 pub(crate) use process::{parent_is, process_alive};
 
+/// Channel is a build decision, never an environment variable or a CLI
+/// argument. A future stable build must use its own desktop and service pair.
+pub const WINDOWS_PROFILE: &str = if cfg!(debug_assertions) {
+    "Vesivo-Development"
+} else {
+    "Vesivo-Engineering"
+};
+
+pub fn known_folder(id: &windows_sys::core::GUID) -> io::Result<PathBuf> {
+    use std::{ffi::OsString, os::windows::ffi::OsStringExt};
+    use windows_sys::Win32::{System::Com::CoTaskMemFree, UI::Shell::SHGetKnownFolderPath};
+    let mut ptr = null_mut();
+    // SAFETY: Windows returns a COM-allocated, NUL-terminated folder name
+    // for the process identity. The caller cannot supply a filesystem path.
+    unsafe {
+        let hr = SHGetKnownFolderPath(id, 0, null_mut(), &mut ptr);
+        if ptr.is_null() {
+            return Err(invalid());
+        }
+        if hr < 0 {
+            CoTaskMemFree(ptr.cast());
+            return Err(invalid());
+        }
+        let mut size = 0;
+        while *ptr.add(size) != 0 {
+            size += 1;
+        }
+        let path = OsString::from_wide(std::slice::from_raw_parts(ptr, size));
+        CoTaskMemFree(ptr.cast());
+        Ok(PathBuf::from(path))
+    }
+}
+
+pub fn desktop_profile() -> io::Result<PathBuf> {
+    use windows_sys::Win32::UI::Shell::FOLDERID_LocalAppData;
+    Ok(known_folder(&FOLDERID_LocalAppData)?.join(WINDOWS_PROFILE))
+}
+
 /// Use the full Windows 128-bit file identity, including on ReFS.
 pub type FileId = (u64, [u8; 16]);
 

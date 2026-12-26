@@ -26,5 +26,16 @@ export async function checkWindowsLaunch(page, server) {
   await page.locator('.searchbar').getByText('Ctrl+K', { exact: true }).waitFor();
   await page.keyboard.press('Control+k');
   assert.equal(await page.locator('.searchbar input').evaluate(el => document.activeElement === el), true);
-  console.log('Windows launch observer, reduced motion, tray preference and Ctrl+K passed with local assets.');
+  for (const blocked of [false, true]) {
+    await page.goto(origin + (blocked ? '/?blocked' : '/'));
+    await page.locator('a[href="#/settings"]').click();
+    const button = name => page.getByRole('button', { name, exact: true });
+    await button('管理数据').click();
+    await button('删除正文').waitFor();
+    assert.equal(await button('删除正文').isEnabled(), true);
+    assert.equal(await button('清除配置').isDisabled(), blocked);
+    assert.equal(await button('彻底清除').isDisabled(), blocked);
+    assert.equal(await page.getByText(/飞书专用服务未就绪。清除配置/).count(), Number(blocked));
+  }
+  console.log('Windows launch, reduced motion, tray preference, Ctrl+K and offline cleanup controls passed.');
 }

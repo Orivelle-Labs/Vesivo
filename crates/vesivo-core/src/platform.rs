@@ -14,9 +14,9 @@ mod windows;
 #[cfg(windows)]
 use windows as native;
 
-#[cfg(windows)]
-pub use native::current_sid;
 pub use native::{FileId, file_id};
+#[cfg(windows)]
+pub use native::{WINDOWS_PROFILE, current_sid, desktop_profile, known_folder};
 pub(crate) use native::{open_owner, owned_file, parent_is, process_alive};
 
 fn invalid() -> io::Error {

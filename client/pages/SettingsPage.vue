@@ -11,6 +11,9 @@ import { useClientStore } from '../stores/client';
 
 const client = useClientStore();
 const eraseAcknowledged = ref(false);
+const cleanupBlocked = computed(() => client.isWindows && !client.externalProfileReady);
+const unavailable = (id: string | null) => cleanupBlocked.value && (id === 'clear-config' || id === 'erase-all');
+const repairHint = '飞书专用服务未就绪。清除配置或彻底清除前，请先修复 Vesivo 安装并重新打开应用。';
 const dialog = ref<'manage' | 'delete-bodies' | 'clear-config' | 'erase-all' | null>(null);
 watch(() => client.snapshot?.connection.accountAlias, () => { dialog.value = null; });
 const counts = [
@@ -46,6 +49,7 @@ async function saveCloseBehavior(closeBehavior: CloseBehavior) {
 function openDialog(value: typeof dialog.value) { dialog.value = value; eraseAcknowledged.value = false; }
 function closeDialog(open: boolean) { if (!open) dialog.value = null; }
 async function confirm() {
+  if (unavailable(dialog.value)) return;
   let result: unknown;
   switch (dialog.value) {
     case 'delete-bodies': result = await client.call('data.deleteBodies', {}); if (result) client.notify('已删除本机正文和副本。'); break;
@@ -109,15 +113,17 @@ async function confirm() {
       </header>
       <div v-if="dialog === 'manage'" class="inside risk">
         <p>本机聊天记录保留 7 天。学习、待处理事项或未完成任务仍需使用的消息，会在处理结束后自动清理。</p>
+        <p v-if="cleanupBlocked" class="warning" role="status">{{repairHint}}</p>
         <div v-for="action in dataActions" :key="action.id" class="op">
           <div><b>{{ action.title }}</b><p>{{ action.detail }}</p></div>
           <button class="btn" :class="{danger: action.id === 'erase-all'}"
-            :disabled="client.busy || !client.snapshot" @click="openDialog(action.id)">{{ action.label }}</button>
+            :disabled="client.busy || !client.snapshot || unavailable(action.id)" @click="openDialog(action.id)">{{ action.label }}</button>
         </div>
       </div>
       <template v-else>
         <div class="inside">
           <p>{{ dialogInfo.description }}</p>
+          <p v-if="unavailable(dialog)" class="warning" role="status">{{repairHint}}</p>
           <template v-if="dialog === 'erase-all'">
             <p v-if="client.snapshot?.data.unknownCount" class="warning">{{ client.snapshot.data.unknownCount }} 条待核对结果将失去本机记录，远端操作不会撤销。</p>
             <label class="agree"><input v-model="eraseAcknowledged" type="checkbox">我了解本机数据和操作记录无法恢复。</label>
@@ -125,7 +131,7 @@ async function confirm() {
         </div>
         <div class="actions">
           <button class="btn" @click="openDialog('manage')">取消</button>
-          <button class="btn danger fill" :disabled="client.busy || !client.snapshot || (dialog === 'erase-all' && !eraseAcknowledged)" @click="confirm">确认执行</button>
+          <button class="btn danger fill" :disabled="client.busy || !client.snapshot || unavailable(dialog) || (dialog === 'erase-all' && !eraseAcknowledged)" @click="confirm">确认执行</button>
         </div>
       </template>
     </div>

@@ -381,6 +381,13 @@ export const useClientStore = defineStore('client', () => {
           reportError(message,'conflict');
           return undefined;
         }
+        if (isWindows && (method === 'data.clearConfiguration' || method === 'data.eraseAll')
+            && (reply.error.kind === 'unsupported' || reply.error.kind === 'storage')) {
+          reportError(reply.error.kind === 'unsupported'
+            ? '飞书专用服务未就绪，尚未开始清理。请修复 Vesivo 安装并重新打开应用。'
+            : '本地清理未完成。请检查飞书专用服务和本地目录，重新打开应用后核对清理结果。', reply.error.kind);
+          return undefined;
+        }
         const message = method === 'connection.archivePreparation' && reply.error.kind === 'permission' && archivePreparationRejections.has(reply.error.message)
           ? reply.error.message
           : method.startsWith('model.') && reply.error.kind === 'auth'

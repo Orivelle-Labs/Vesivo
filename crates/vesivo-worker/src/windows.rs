@@ -21,7 +21,7 @@ mod client;
 mod scm;
 mod security;
 mod server;
-pub(super) use client::{available, call, initialize};
+pub(super) use client::{available, call, initialize, live};
 #[cfg(feature = "windows-acceptance")]
 pub(super) fn acceptance(action: &str) -> Result<()> {
     if !matches!(action, "create" | "verify" | "clear" | "empty") {
@@ -81,11 +81,12 @@ impl Identity {
         {
             return Err(denied());
         }
-        let digest = format!("{:x}", Sha256::digest(owner.as_bytes()));
-        Ok(Self {
-            owner,
-            name: format!("VesivoFeishu-{}", &digest[..24]),
-        })
+        let name = Self::name_for(vesivo_core::platform::WINDOWS_PROFILE, &owner);
+        Ok(Self { owner, name })
+    }
+    fn name_for(channel: &str, owner: &str) -> String {
+        let digest = format!("{:x}", Sha256::digest(format!("{channel}|{owner}")));
+        format!("VesivoFeishu-{}", &digest[..24])
     }
     fn account(&self) -> String {
         format!("NT SERVICE\\{}", self.name)
@@ -343,6 +344,13 @@ mod tests {
         let a = Identity::new("S-1-5-21-1-2-3-1001".into()).unwrap();
         let b = Identity::new("S-1-5-21-1-2-3-1002".into()).unwrap();
         assert_ne!(a.pipe(), b.pipe());
+        let cases = ["Vesivo-Development", "Vesivo-Engineering", "Vesivo"];
+        let names: std::collections::HashSet<_> = cases
+            .iter()
+            .map(|c| Identity::name_for(c, &a.owner))
+            .collect();
+        assert_eq!(names.len(), cases.len());
+        assert!(names.contains(&a.name));
         assert_eq!(a.name, Identity::new(a.owner.clone()).unwrap().name);
         assert!(Identity::new("S-1-12-1-0-1-3-3124902000".into()).is_ok());
         for bad in [
