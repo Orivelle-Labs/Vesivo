@@ -4,7 +4,7 @@ use windows_sys::Win32::Foundation::{
     ERROR_CALL_NOT_IMPLEMENTED, ERROR_SERVICE_ALREADY_RUNNING, ERROR_SERVICE_SPECIFIC_ERROR,
 };
 
-struct Sc(SC_HANDLE);
+pub(super) struct Sc(pub(super) SC_HANDLE);
 impl Drop for Sc {
     fn drop(&mut self) {
         unsafe {
@@ -13,7 +13,7 @@ impl Drop for Sc {
     }
 }
 
-pub(super) struct Service(Sc);
+pub(super) struct Service(pub(super) Sc);
 impl Service {
     pub(super) fn open(identity: &Identity) -> io::Result<Self> {
         unsafe {
@@ -31,18 +31,20 @@ impl Service {
                 return Err(io::Error::last_os_error());
             }
             let service = Self(Sc(raw));
-            service.check(identity)?;
+            if service.configuration(identity, &identity.app()?)? != SERVICE_DEMAND_START {
+                return Err(denied());
+            }
             Ok(service)
         }
     }
-    fn check(&self, identity: &Identity) -> io::Result<()> {
+    pub(super) fn configuration(&self, identity: &Identity, command: &str) -> io::Result<u32> {
         // QueryServiceConfigW is bounded by the SCM at 8 KiB. The pointers
         // returned for both strings reference this live aligned buffer.
         let mut buf = [0usize; 8192 / size_of::<usize>()];
         let size = size_of_val(&buf) as u32;
         let mut needed = 0;
         let config = buf.as_mut_ptr().cast::<QUERY_SERVICE_CONFIGW>();
-        let binary = wide(&identity.app()?);
+        let binary = wide(command);
         let user = wide(&identity.account());
         unsafe {
             if QueryServiceConfigW(self.0.0, config, size, &mut needed) == 0 {
@@ -63,14 +65,14 @@ impl Service {
             };
             let config = &*config;
             if config.dwServiceType != SERVICE_WIN32_OWN_PROCESS
-                || config.dwStartType != SERVICE_DEMAND_START
+                || !matches!(config.dwStartType, SERVICE_DEMAND_START | SERVICE_DISABLED)
                 || !matches(config.lpBinaryPathName, &binary)
                 || !matches(config.lpServiceStartName, &user)
             {
                 return Err(denied());
             }
+            Ok(config.dwStartType)
         }
-        Ok(())
     }
     pub(super) fn state(&self) -> io::Result<SERVICE_STATUS_PROCESS> {
         let mut status = SERVICE_STATUS_PROCESS::default();

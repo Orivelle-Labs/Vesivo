@@ -17,10 +17,12 @@ use tokio::{
 };
 use windows_sys::Win32::System::Services::*;
 
+mod admin;
 mod client;
 mod scm;
 mod security;
 mod server;
+pub(super) use admin::admin;
 pub(super) use client::{available, call, initialize, live};
 #[cfg(feature = "windows-acceptance")]
 pub(super) fn acceptance(action: &str) -> Result<()> {
@@ -96,6 +98,9 @@ impl Identity {
     }
     fn app(&self) -> io::Result<String> {
         let path = env::current_exe()?.canonicalize()?;
+        self.command(&path)
+    }
+    fn command(&self, path: &Path) -> io::Result<String> {
         let path = path.to_str().ok_or_else(denied)?;
         let path = path.strip_prefix(r"\\?\").unwrap_or(path);
         if path.contains(['"', '\n', '\r'])

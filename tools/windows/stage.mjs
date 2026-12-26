@@ -49,7 +49,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   const base = join(root,'.local','windows');
   mkdirSync(base,{recursive:true});
   const directory = mkdtempSync(join(base, identity.version + '-'));
-  const source = stageSource(root,directory,candidateMetadata(identity),['test/github/updater-wire.json']);
+  const source = stageSource(root,directory,candidateMetadata(identity),['test/github/updater-wire.json','test/windows/release/dual-wire.json']);
   if (git('rev-parse','HEAD') !== identity.commit) throw Error('Source changed during staging');
   console.log(JSON.stringify({ ...identity, directory, source }));
 }

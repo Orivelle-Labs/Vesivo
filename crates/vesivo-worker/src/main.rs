@@ -591,6 +591,11 @@ fn reader(host: Arc<Channel>, tx: SyncSender<Event>) {
     STOP.store(true, Ordering::Release);
 }
 fn run() -> Result<()> {
+    #[cfg(windows)]
+    if env::args_os().nth(1).is_some_and(|s| s == "--feishu-admin") {
+        // Installer only. Never open desktop databases or start the CLI.
+        return windows::admin(env::args_os().skip(2));
+    }
     let var = |name: &str| {
         env::var_os(name)
             .map(PathBuf::from)
