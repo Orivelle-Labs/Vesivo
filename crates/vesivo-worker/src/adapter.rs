@@ -25,6 +25,8 @@ mod process;
 #[cfg(windows)]
 #[path = "adapter/process_windows.rs"]
 mod process;
+#[cfg(windows)]
+pub(crate) mod service_profile;
 use process::run;
 #[cfg(test)]
 mod tests;
@@ -79,6 +81,11 @@ fn ok(data: V) -> V {
 }
 fn transport_error(kind: &str) -> Error {
     Error::new(kind, "独立连接未完成。")
+}
+
+#[cfg(windows)]
+pub(crate) fn writes(request: &V) -> bool {
+    build::plan(s(&request["name"]), &request["params"]).is_some_and(|plan| plan.write && !plan.dry)
 }
 
 pub(crate) fn call(

@@ -6,6 +6,10 @@ use crate::{
 };
 use serde_json::{Value, json};
 
+#[path = "update_manifest.rs"]
+mod manifest;
+pub(crate) use manifest::version;
+
 #[derive(Default)]
 pub(crate) struct Updates;
 

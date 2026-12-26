@@ -75,6 +75,21 @@ struct Mock {
     secure: Mutex<HashMap<String, String>>,
 }
 impl Mock {
+    #[cfg(windows)]
+    fn issued(&self, request: &V, response: V) -> V {
+        assert!(uuid(&request["device_code"]));
+        if response["client_secret"].is_null() {
+            return response;
+        }
+        let app = &response["client_id"];
+        let record =
+            json!({"stage":"created","appId":app,"storedByService":true,"createdAtMs":self.now()});
+        self.secure
+            .lock()
+            .unwrap()
+            .insert(s(&request["attemptId"]).to_owned(), record.to_string());
+        json!({"client_id":app,"storedByService":true})
+    }
     fn respond(&self, name: &str, response: Result<V>) {
         self.responses
             .lock()
@@ -145,7 +160,19 @@ impl Host for Mock {
     fn call(&self, kind: &str, p: V) -> Result<V> {
         if kind == "profile" {
             self.profile_calls.lock().unwrap().push(p.clone());
+            #[cfg(windows)]
+            if p["operation"] == "commitSlot" {
+                assert!(uuid(&p["slot"]));
+                return Ok(V::Bool(true));
+            }
             return feishu_profile_operation(&self.root, &p, |_| Ok(()));
+        }
+        #[cfg(windows)]
+        {
+            assert!(!p.to_string().contains(SECRET));
+            if matches!(kind, "registration" | "credential") {
+                assert!(uuid(&p["attemptId"]) && p.get("slot").is_some());
+            }
         }
         let name = match kind {
             "credential" => s(&p["operation"]),
@@ -170,6 +197,10 @@ impl Host for Mock {
             .get_mut(name)
             .and_then(|v| v.pop_front())
         {
+            #[cfg(windows)]
+            if name == "poll" {
+                return r.map(|response| self.issued(&p, response));
+            }
             return r;
         }
         let a = &p["params"];
@@ -198,11 +229,35 @@ impl Host for Mock {
                 self.secure.lock().unwrap().remove(id);
                 V::Null
             }
+            #[cfg(windows)]
+            "begin" => {
+                let pending = json!({"stage":"awaiting_browser","deviceCode":self.id(),
+                    "url":"https://open.feishu.cn/page/cli?user_code=SYNTHETIC_USER_CODE&lpv=1.0.100&ocv=1.0.100&from=cli",
+                    "expiresAtMs":self.now()+600_000,"intervalSec":1});
+                self.secure
+                    .lock()
+                    .unwrap()
+                    .insert(id.to_owned(), pending.to_string());
+                pending
+            }
+            #[cfg(not(windows))]
             "begin" => {
                 json!({"device_code":"SYNTHETIC_CODE","user_code":"SYNTHETIC_USER_CODE","expire_in":600,"interval":1})
             }
+            #[cfg(windows)]
+            "poll" => self.issued(&p, json!({"client_id":APP,"client_secret":SECRET})),
+            #[cfg(not(windows))]
             "poll" => json!({"client_id":APP,"client_secret":SECRET}),
             "configInit" => {
+                #[cfg(windows)]
+                {
+                    assert!(uuid(&a["attemptId"]) && a.get("appSecret").is_none());
+                    let secure = self.secure.lock().unwrap();
+                    let record = parse(&secure[s(&a["attemptId"])]).unwrap();
+                    assert_eq!(record["appId"], a["appId"]);
+                    assert_eq!(record["storedByService"], true);
+                }
+                #[cfg(not(windows))]
                 assert_eq!(a["appSecret"], SECRET);
                 assert!(
                     self.secure
@@ -230,7 +285,12 @@ impl Host for Mock {
                 success(json!({}))
             }
             "beginLogin" => {
-                json!({"ok":true,"type":"pending","deviceCode":"synthetic-only","url":"https://accounts.feishu.cn/oauth/v1/authorize?user_code=mock","expiresIn":60})
+                let reference = if cfg!(windows) {
+                    self.id()
+                } else {
+                    "synthetic-only".to_owned()
+                };
+                json!({"ok":true,"type":"pending","deviceCode":reference,"url":"https://accounts.feishu.cn/oauth/v1/authorize?user_code=mock","expiresIn":60})
             }
             "completeLogin" => {
                 json!({"ok":true,"type":"complete","userOpenId":OWNER,"displayName":"本人","granted":scopes(),"missing":[],"refreshIssued":true,"expiresAt":LOGIN_EXPIRY})

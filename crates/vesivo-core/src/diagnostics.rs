@@ -144,6 +144,8 @@ struct Environment {
     version: [u32; 3],
     build: u32,
     mac: Option<[u32; 2]>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    windows_build: Option<u32>,
     arm: bool,
     cli: [u32; 3],
 }
@@ -174,6 +176,21 @@ fn os_version() -> Option<[u32; 2]> {
 fn os_version() -> Option<[u32; 2]> {
     None
 }
+#[cfg(windows)]
+fn windows_build() -> Option<u32> {
+    use windows_sys::{
+        Wdk::System::SystemServices::RtlGetVersion,
+        Win32::System::SystemInformation::OSVERSIONINFOW,
+    };
+    let mut info = OSVERSIONINFOW {
+        dwOSVersionInfoSize: size_of::<OSVERSIONINFOW>() as u32,
+        ..Default::default()
+    };
+    // Store only the public Windows build number. Product keys, machine and
+    // service account identifiers are never part of exported diagnostics.
+    (unsafe { RtlGetVersion(&mut info) } == 0 && info.dwBuildNumber > 0)
+        .then_some(info.dwBuildNumber)
+}
 static ENVIRONMENT: LazyLock<Environment> = LazyLock::new(|| {
     let package: V =
         serde_json::from_str(include_str!("../../../config/release.json")).unwrap_or_default();
@@ -189,6 +206,10 @@ static ENVIRONMENT: LazyLock<Environment> = LazyLock::new(|| {
         .map(|s| s.parse().unwrap_or(0)),
         build: s(&package["buildNumber"]).parse().unwrap_or_default(),
         mac: os_version(),
+        #[cfg(windows)]
+        windows_build: windows_build(),
+        #[cfg(not(windows))]
+        windows_build: None,
         arm: cfg!(target_arch = "aarch64"),
         cli: std::array::from_fn(|_| parts.next().and_then(|v| v.parse().ok()).unwrap_or(0)),
     }
