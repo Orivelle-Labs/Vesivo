@@ -1,42 +1,50 @@
 # 青雀验证指南
 
-按改动选择最少必要检查。源码测试、受控服务、原生实机、真实账号和分发包各自回答不同问题。报告应写明版本、环境、实际操作、通过项和仍未验证的范围。
-
-Rust 版先查阅[行为基线与测试映射](rust-baseline.md)、[接管演练](rust-transition.md)和[本地实测记录](rust-1.2.0.md)。依次执行 `npm run assets:prepare`、`npm run test:fixtures` 后使用 `cargo test --workspace --locked --offline` 检查 Rust 服务、工作进程和原生壳。历史 JavaScript 套件继续用于对照。
-
-首次启动原生开发版前，按[本地开发](../development/build-and-release.md#本地开发)指定项目内独立数据目录。不要让开发版接管日常账号的数据。
+按改动选择检查。报告记录版本、平台、实际操作、失败与复测、未测范围。源码回归、模拟服务、实机、真实账号和签名包的结论分别记录。
 
 ## 按改动选择检查
 
-| 改动范围 | 检查入口和重点 |
+以下命令从仓库根目录执行。macOS 原生开发先按[本地开发](../development/build-and-release.md#本地开发)准备工具链和独立数据目录，Windows x64 使用[专用验收流程](windows.md)。
+
+| 改动 | 检查入口 |
 | --- | --- |
-| README 或专题文档 | 核对本地链接、标题锚点、图片、脚本引用和 `git diff --check`。从[首页](../../README.md)检查用户、维护和历史资料能否到达。 |
-| 随包指南 | `node --test test/phase4/ui/settings-guide.test.mjs` 检查安装、签名、授权和恢复说明。指南应能单独阅读，实际打包时按[随包路径](../development/build-and-release.md#自签名-dmg)核对内容。 |
-| 阶段依据与诊断输入 | 保留验证器直接引用的路径、二期的三处条件标记和[固定诊断计划](../operations/diagnostics.md#旧版诊断工具)的原始字节。按下文运行相应的报告校验。 |
-| CLI、消息和存储 | `npm test` 覆盖 CLI 契约、消息状态和一期验证器。检查去重、身份和未知操作恢复。 |
-| 客户端、连接和 IPC | `npm run build` 包含类型检查，再运行 `npm run test:client`。按改动核对账号切换、取消、迟到请求和持久化。 |
-| 代理、任务和记忆 | `npm run test:agent` 重点检查会话范围、发送确认、用量、接管、学习授权和中断恢复。 |
-| 原生、凭据、升级和分发 | `npm run test:release` 以及受影响的 [Rust 测试](../development/build-and-release.md#本地开发)。系统钥匙串、实际签名、安装和物理睡眠另行实测。 |
-| GitHub Actions 与应用内更新 | `npm run test:all` 包含发布脚本、工作进程和界面回归。`npm run build` 后运行 `node test/github/browser-updates.mjs`，用隔离 Chrome 和模拟 IPC 检查下载、取消、延后和忙碌拒绝。Rust 库测试覆盖签名、缓存、解包、数据库快照和目录交换。仅正式封包后单独运行 `updates::install::tests::release_archive`。 |
-| 真实业务 | 确定本次获准的账号、会话、资料、模型、费用和停止条件。记录实际返回、工具回读与任务完成依据。保留失败、跳过和未知状态。 |
+| README 与专题 | 从[首页](../../README.md)检查文档可达性、链接、标题锚点和图片。移动前查脚本、测试及报告引用，提交前执行 `git diff --check`。 |
+| 随包指南 | `node --test test/phase4/ui/settings-guide.test.mjs` 检查安装、签名、授权与恢复说明。指南应能单独阅读，打包时按[随包路径](../development/build-and-release.md#自签名-dmg)比对。 |
+| Rust 业务、工作进程与原生壳 | `npm run assets:prepare` 和 `npm run test:fixtures` 准备资源后，执行 `cargo test --locked --offline --workspace`。按[业务对应表](rust-baseline.md)选择针对性测试。 |
+| 飞书、客户端和代理 | `npm test`、`npm run test:client` 和 `npm run test:agent` 分别覆盖 CLI 与存储、连接与 IPC、任务与记忆的旧版对照。现行实现另查 Rust 回归。[Web 授权试验](../architecture/feishu.md#web-授权与长连接试验)有独立的本机测试。 |
+| 界面与诊断 | `npm run build` 检查类型并构建前端。运行[浏览器检查](#浏览器检查)，结合 `npm run test:release` 核对设置、授权、会话和诊断显示。 |
+| 打包、更新与发布 | `npm run test:workflow` 检查 GitHub 工作流相关逻辑。`npm run test:all` 汇总 [5 组 Node 测试](../../package.json)。[工程包演练](rust-transition.md)与[正式签名包](#正式版的离线升级演练)分别核对。 |
+| 历史报告和固定输入 | [阶段报告校验](#阶段记录与原始回执)保留各项证据。若改动 Rust 契约或测试映射，执行[行为核对](rust-transition.md#行为核对)，不要手改生成的对应表。 |
+| 真实业务 | 先核对已有回执和本次获准的账号、会话、资料、模型、费用和停止条件。记录服务返回、操作回读和完成依据。结果未知时保留原操作。历史许可不延续。 |
 
-脚本覆盖范围以 [package.json](../../package.json) 为准。针对真实账号或远端写入的复核应先查原收据。历史许可已结束，不能凭旧计划重发或补做付费请求。
+### 浏览器检查
 
-### 正式版的离线升级演练
+完成构建后，用隔离的 Chrome 配置测试。可通过 `VESIVO_UI_CHROME` 指定已有浏览器。以下命令都未包含在 `npm run test:all` 中。
 
-[正式工作流](../../.github/workflows/release.yml)使用[原版安装器](../../tools/transition/verify-original.sh)验证三条升级路径，分别从 1.0.0 升至 1.1.0、从 1.1.0 升至待发版、从上一正式版升至待发版。每次从对应的固定提交编译安装器。上一正式版使用该提交的完整源码，保留编译时引用的前端资源。各版独立构建，核对签名归档，演练交换、中断、回滚与重试。
+- `node test/phase4/ui/feishu-browser-flow.mjs` 以合成账号和模拟回执核对连接、回复、会话与记忆。
+  - [关注中断](../../test/phase4/ui/focus-recovery-flow.mjs)核对明暗主题下警示图标与文字对齐，群名下只显示「分析中断」，免打扰状态在「关注设置」查看。另查诊断定位、清空日志后保留中断提示和手动重试只提交一次。失败消息与新批次的隔离、重启恢复见 [Rust 回归](../../crates/vesivo-core/src/agent/focus_diagnostic_tests.rs)。
+  - 「整理一次」检查合并和停用计数、未保存设置与重复点击。另查[过期请求](../../test/phase4/ui/conversation-sync.test.mjs)和[延迟响应](../../test/phase4/ui/memory-approval.test.mjs)。[业务测试](../../crates/vesivo-core/src/agent/learning_tests.rs)核对本机整理不调用模型，不更改已确认记忆、学习样本或下次自动整理时间。
+- `node test/github/browser-updates.mjs` 使用模拟 IPC 核对启动、下载、取消、延后和忙碌拒绝，以及 Windows 工程版的提示与更新开关。实际安装、系统钥匙串和物理睡眠需另做实机检查。
 
-待发版的原生更新器还会独立验证上一正式版到待发版的升级。随后在 GitHub 的 macOS 运行机上[隔离启动](../../tools/transition/signed-startup.mjs)各版应用，并用另一个空目录全新启动待发版。检查窗口、工作进程、数据库、重启、接管登记和退出。使用空账号，不登录飞书，不注销或重启操作系统。通过后才上传正式发布资产。
+## 正式版的离线升级演练
 
-在隔离的构建副本中，将前一个版本的完整发布文件放入 `.local/previous-release/`，待验版本放入 `.local/github-release/`。验证 v5 时从对应版本目录读取 `release.json`，保留指向 1.1.0 的 `latest.json`。使用相同的更新公钥和应用证书，设置 `VESIVO_RELEASE_UPDATER_PUBLIC_KEY` 及目标版本的 `VESIVO_RELEASE_TAG` 后运行下列命令。测试只在项目内解包和交换应用目录，用合成 SQLite 数据验证启动中断、旧应用回退及重试成功。它不会安装或运行应用。
+macOS [正式工作流](../../.github/workflows/release.yml)先准备签名资产，再分三步核验。
+
+1. [原版安装器](../../tools/transition/verify-original.sh)从各起点版本的源码编译，分别验证 1.0.0 → 1.1.0、1.1.0 → 待发版、上一正式版 → 待发版。原始 1.0.0 文件未预置时脚本会从 GitHub 下载，离线演练须提前备齐。
+2. 待发版的[原生更新器](../../src-tauri/src/update_install.rs)再核对上一正式版 → 待发版。它使用真实签名归档和合成 SQLite 数据，验证交换、中断、回滚与重试，不运行应用。
+3. 在托管 macOS 运行机上[隔离启动](../../tools/transition/signed-startup.mjs)各版应用，并从空目录全新启动待发版。核对窗口、工作进程、数据库、重启、接管登记与退出。使用空账号，不登录飞书，不注销或重启操作系统。
+
+**单独复核第 2 步。** 将上一正式版与待发版的完整文件分别放在 `.local/previous-release/` 和 `.local/github-release/`。两个 v5 目录各有自己的 `release.json`，两份 `latest.json` 均须与 [1.1.0 过渡版](../../tools/github/transition-receipt.json)一致。设置更新公钥 `VESIVO_RELEASE_UPDATER_PUBLIC_KEY`、目标标签 `VESIVO_RELEASE_TAG` 和上一正式标签 `VESIVO_PREVIOUS_TAG`，标签含 `v` 前缀。
 
 ```sh
 VESIVO_TEST_UPGRADE_PAIR=1 cargo test --locked --offline --manifest-path src-tauri/Cargo.toml --lib updates::install::tests::release_archive -- --ignored --exact --nocapture
 ```
 
+确认恰好一项测试通过，输出含 `Verified signed bundle swap, interrupted activation, rollback and retry`。这一步不覆盖原版安装器和实际启动。
+
 ## 阶段记录与原始回执
 
-下表数字来自各阶段已保存的报告。它们描述各自的版本和调整后的范围。原始 JSON 在 `evidence/` 下，历史阶段页保留校验工具所用的路径。
+各阶段的报告绑定当时的版本和验收范围。保留报告直接引用的路径、二期的三处条件标记和[旧版诊断计划](../operations/diagnostics.md#旧版诊断工具)的原始字节。Rust 过渡版和精简版见[工程验收](rust-acceptance.md)。
 
 | 阶段与报告 | 当时的结果 | 按主题追溯 |
 | --- | --- | --- |
@@ -46,22 +54,21 @@ VESIVO_TEST_UPGRADE_PAIR=1 cargo test --locked --offline --manifest-path src-tau
 | 三期旧版模型 | 早期工程观测与最终调用分开记录 | [接入决策](../phase3/adr-002-local-codex.md) · [环境复核](../phase3/local-codex-review.md) · [结束状态](../phase3/local-codex-handoff.md) |
 | [四期 · 分发](../../evidence/phase4/acceptance.json) | 14 项通过、2 项替换、1 项移除、1 项未运行 | [自签名决策](../phase4/adr-002-self-signed-distribution.md) · [1.0.0 build27 产物与限制](../phase4/release-candidate.md) |
 
-以下命令在仓库根目录执行。前三项校验已保存的阶段报告及其依据，不会重新执行当年的真实操作。
+以下命令校验前三期已保存的报告，不重新发起真实操作。一、二期同时检查公开文件是否存在。三期只校验路径格式和报告内容，移动文件前另查直接引用。
 
 ```sh
 node tools/acceptance.mjs --gate
 node tools/phase2/acceptance.mjs --gate
 node tools/phase3/acceptance.mjs --gate
-node tools/phase4/acceptance.mjs --check
 ```
 
 ## 1.0.0 首发验收
 
-[首发工具](../../tools/phase4/first-release.mjs)只核对 1.0.0 的全新安装及当时的更新能力。旧版证据按候选提交、版本、构建号和实际签名产物绑定。`--check` 检查已有清单和待完成项，`--gate` 还要求正式标签、更新公钥、原签名目录及完整发行文件。不要用首发报告判定后续版本是否可发布。
+[首发工具](../../tools/phase4/first-release.mjs)核对 1.0.0 的全新安装、飞书连接、模型、代理、签名和更新能力。旧版证据按候选提交、版本、构建号和实际签名产物绑定。`--check` 检查已有清单和待完成项，`--gate` 还要求正式标签、更新公钥、原签名目录及完整发行文件。不要用首发报告判定后续版本是否可发布。
 
 ## 四期版本核对
 
-[四期校验器](../../tools/phase4/acceptance.mjs)在 `--check` 时也会比较报告头与[当前发布配置](../../tools/phase4/integrity.mjs)。现存报告绑定 `1.0.0`、构建号 `27`。当前配置由[版本脚本](../../tools/version.mjs)根据 Git 标签和可达提交数生成。开发提交的版本通常为 `0.0.N`。
+运行 `node tools/phase4/acceptance.mjs --check` 时，[四期校验器](../../tools/phase4/acceptance.mjs)会核对各项证据路径，并将报告头与[当前发布配置](../../tools/phase4/integrity.mjs)比较。现存报告只覆盖[未公开发布的 1.0.0 构建 27](../phase4/release-candidate.md)，与之后的正式标签 `v1.0.0`（构建 89）分开核对。[版本脚本](../../tools/version.mjs)根据检出提交的标签和可达提交数生成版本，开发提交通常为 `0.0.N`。此命令没有指定历史版本的参数。
 
 遇到 `Invalid phase-four evidence header` 时，先比较这两组版本与构建号，再核对阶段、架构、最低系统和报告结构。若版本不同，检查不能通过。保留旧报告的原始版本和结果，新版本需要自己的产物与验收记录。
 

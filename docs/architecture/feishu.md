@@ -2,17 +2,19 @@
 
 青雀以本人身份在已有私聊和普通群中工作。一次操作要同时符合应用可申请的权限、本人实际授予的权限和青雀内的会话许可。[首次连接](../phase4/user/guide.md#第一次连接飞书)只解决账号和平台接入，收信与代理执行各自启用。
 
-桌面客户端继续使用官方 CLI。[Web 授权与长连接试验](feishu-web-trial.md)只在本机模拟环境验证只读路径，不读取现有登录，也不改变客户端的连接方式。
+桌面客户端使用随包的官方 CLI。[Web 授权与长连接试验](#web-授权与长连接试验)仅覆盖本机模拟的只读流程。
 
 ## 账号和凭据
 
 [连接服务](../../crates/vesivo-core/src/feishu/connection.rs)通过[锁定版本的官方 CLI](../../config/cli-lock.json)管理应用配置和本人登录。[首次配置](../../crates/vesivo-core/src/feishu/preparation.rs)与账号授权分步进行。受控窗口使用非持久会话，限制导航和外部跳转。组织审批尚未完成时，已建立的登录可以保留，缺少的权限仍不可用。
 
-macOS 飞书组件在 Vesivo 自有范围内保存文件主密钥、加密凭据和软件 DPoP 材料。目录权限为 `0700`，秘密文件为 `0600`。凭据与宿主 CLI、普通浏览器和[模型凭据](models-and-credentials.md#凭据和配置变更)分开。取消引导、归档未完成的准备、断开本机连接和撤销服务端授权的效果见[恢复飞书连接](../phase4/user/guide.md#恢复飞书连接)。
+macOS 飞书组件在 Vesivo 自有目录内保存文件主密钥、加密凭据和软件 DPoP 材料。[登记恢复凭据](../../src-tauri/src/model.rs)另存系统钥匙串。目录权限为 `0700`，秘密文件为 `0600`。凭据与宿主 CLI、普通浏览器和[模型凭据](models-and-credentials.md#凭据和配置变更)分开。取消引导、归档未完成的准备、断开本机连接和撤销服务端授权的效果见[恢复飞书连接](../phase4/user/guide.md#恢复飞书连接)。
 
 [登录保护](../../crates/vesivo-core/src/feishu/protection.rs)区分授权策略和实际凭据。新连接默认使用官方 CLI 的 `preferred`，优先申请 DPoP。本人可在授权前选择仅接受 DPoP。已有设备绑定的连接保持 `required`，包括重新授权与扩权。使用 Bearer 的连接下次授权仍优先申请 DPoP，一旦验证设备绑定就切换到 `required`。两类凭据共用身份、权限、会话和操作审批检查。
 
 扩权时，工作进程按已核对的账号锁定飞书应用。若本机应用或登录保护策略已变化，停止扩权，不改写配置，也不打开授权页。启动恢复只检查配置，不改写策略或发起网页授权。
+
+### 登录核验与应用切换
 
 CLI 报告授权成功后，工作进程核对本机配置、应用和账号，再核对本人身份。仅在 `preferred` 下接受本机明确报告的 Bearer，新登录还要匹配授权回执的到期时间和续期凭据状态。如果首次读取的同一应用 Bearer 记录不匹配，最多再读一次本机状态，不重放授权码。旧版未验证的 Bearer 需要本人重新授权。续期时凭据类型发生变化、DPoP 密钥不可用、签名失败或保护信息冲突都会中止使用。
 
@@ -20,7 +22,7 @@ CLI 报告授权成功后，工作进程核对本机配置、应用和账号，�
 
 切换前仍以原账号为本机绑定，未通过核验的连接无法执行收信或代理操作。本人确认时再次核对应用、凭据类型和保护状态、租户和账号，在同一事务内停用旧许可、暂停处理并切换当前配置和账号。新配置实例拥有独立的消息库和许可范围，原记录不迁移，模型配置不变。返回原应用不会在飞书端删除应用或撤销授权。
 
-[本机诊断](../../crates/vesivo-core/src/diagnostics.rs)按当前授权会话记录实际步骤。授权成功后读回失败使用 `dpop_readback`。本机编号独立生成，应用短码由本机独立环境标识和应用 ID 的摘要生成。每个换取凭据的进程使用[单独的日志目录](../../crates/vesivo-worker/src/adapter/login_log.rs)，仅提取该次换取凭据响应中符合格式的 `x-tt-logid`，无法核对时留空。摘要不含完整应用 ID、原始命令、响应正文或登录凭据。登录前记录与已核验账号的记录分开。导出时由原生窗口选择保存位置，工作进程按当前可见范围重新生成单条摘要。
+[本机诊断](../../crates/vesivo-core/src/diagnostics.rs)按授权会话记录步骤，授权成功后读回失败记为 `dpop_readback`。本机编号独立生成，应用短码取自独立环境标识和应用 ID 的摘要。每个换取凭据的进程使用[独立日志目录](../../crates/vesivo-worker/src/adapter/login_log.rs)，只提取本次响应中可核对的 `x-tt-logid`，否则留空。登录前记录与已核验账号分开。导出时按当前可见范围重建[单条摘要](../phase4/user/guide.md#组件与诊断)，不含完整应用 ID、原始命令、响应正文或凭据。
 
 ## Windows 专用账户
 
@@ -57,7 +59,7 @@ Windows 工程版使用[官方 CLI 原包](../../config/windows-assets.json)。W
 
 飞书回复的 `parent_id` 指向直接引用的消息，`root_id` 只标识话题根。会话按同账号、同会话查找原文，跨页也能显示。收信先完成全部分页，再用窗口内剩余的请求和消息额度按需补读缺失的直接引用。同一目标每轮只查一次，不递归读取。接口不能预先按时间过滤单条消息，返回后核对身份、会话、消息 ID、授权起点、本地保留期和先后顺序，不合格的结果直接丢弃。
 
-补读到的原文保存在独立的 `message_quotes` 表，只保留展示文字、提及和必要的身份、时间信息。它不进入普通消息列表、未读统计或新任务，不赋予附件、云文档或发送权限。正常分页收到原消息后，正式记录取代缓存。撤回或手动删除正文后只保留去重所需的信息，后到的分页和新回复不能恢复原文。旧消息缺少引用时，可用已有的 `reading.run` 提交本机这条回复的 ID，由后端从已保存的引用关系确定唯一目标。
+[补读原文](../../crates/vesivo-core/src/inbox/quotes.rs)保存在独立的 `message_quotes` 表，只保留展示文字、提及和必要的身份、时间信息。它不进入普通消息列表、未读统计或新任务，不赋予附件、云文档或发送权限。正常分页收到原消息后，正式记录取代缓存。撤回或手动删除正文后只保留去重所需的信息，后到的分页和新回复不能恢复原文。旧消息缺少引用时，可用已有的 `reading.run` 提交本机这条回复的 ID，由后端从已保存的引用关系确定唯一目标。
 
 [消息适配器](../../crates/vesivo-worker/src/adapter/parse.rs)保留普通文本原文，将富文本和卡片中的可读内容单独保存为 `richText`。展示时按提及键匹配姓名，旧消息在编号和标识一一对应时可以使用本机联系人名称。群聊按本人的标识、平台的全员提及记录和可见的富文本全员提及节点判断回复资格。文本中只有 `@_all` 占位符或 `<at user_id="all"></at>` 标记时也进入待处理，发送需逐条确认。全员提及和直接提及同时出现时只计一次。卡片按钮仅展示文字。消息列表和发送前复核使用相同的原始卡片格式。启用自动阅读后，附有飞书云文档的来信卡片可提供可见文字和链接。删除本机正文会一并清除卡片、富文本、文档链接和提及姓名映射。
 
@@ -71,7 +73,27 @@ Windows 工程版使用[官方 CLI 原包](../../config/windows-assets.json)。W
 | --- | --- |
 | 来信文档 | [自动阅读](agent.md#来信云文档)由当前账号、模型、会话授权和本轮来信共同限定。按需申请云文档、知识库、表格、文件和演示文稿的读取权限。文件下载、插图与幻灯片截图独立核对。 |
 | 固定资料 | 每份策略最多 10 份指定资料，其中知识库链接最多 1 个。解析节点、读取 docx 正文和对外分享分别授权。改动链接后重新勾选可分享资料。 |
-| 回复 | 群聊核对原消息是否 @本人或 @所有人。发送规则和逐条确认见[代理执行](agent.md#起草与发送)。 |
+| 回复 | 群内自动起草检查 @本人或 @所有人。本人也可从[关注事项](agent.md#重点关注)为原消息发起起草，发送必须逐条确认。详见[派发检查](agent.md#发送确认与派发)。 |
 | 日程 | 限本人主日历。查空闲、创建事件和邀请指定用户分别判断，邀请状态与对方实际答复分开记录。 |
 
 发送、回复、创建事件和邀请各有操作记录。结果不明时沿用原操作核对，见[执行与核验](agent.md#执行与核验)。
+
+## Web 授权与长连接试验
+
+[试验客户端](../../tools/feishu-web/read-only.mjs)只接受带端口的 `http://127.0.0.1`。应用、用户和密钥均为合成数据或临时生成。只请求目录、消息只读、本人私聊和本人群聊权限，不读取网页登录态、不持久化凭据与正文，不调用模型或发送消息。代码不进入桌面构建。
+
+[模拟服务](../../test/phase4/web/feishu-web.test.mjs)通过 HTTP 和 WebSocket 验证[授权码流程](https://open.feishu.cn/document/authentication-management/access-token/obtain-oauth-code)、[PKCE 与令牌交换](https://open.feishu.cn/document/authentication-management/access-token/get-user-access-token)和断线补读。浏览器完成跳转后清除授权参数。回调校验一次性状态、地址、签名、租户、身份和权限。试验单独要求 [DPoP](https://www.rfc-editor.org/rfc/rfc9449.html)，拒绝过期、重复和仅返回 Bearer 的授权。
+
+| 验证对象 | 本机结果与待核对事项 |
+| --- | --- |
+| 私聊与群目录 | [同一组样本](../../test/fixtures/feishu-web.json)的 10 个身份、目录、群免打扰、消息及已读请求与 [Rust 适配器](../../crates/vesivo-worker/src/adapter/parse/web_trial.rs)一致。缺少目标私聊即判覆盖不足。[群列表](https://open.feishu.cn/document/server-docs/group/chat/list)与 [CLI](https://github.com/larksuite/cli/blob/v1.0.100/shortcuts/im/im_chat_list.go) 的私聊范围仍需实测。 |
+| [长连接](https://open.feishu.cn/document/ukTMukTMukTM/uYDNxYjL2QTM24iN0EjN/event-subscription-configure-/request-url-configuration-case)与补读 | 5 帧[群事件](https://open.feishu.cn/document/server-docs/im-v1/message/events/receive)中只有 1 帧触发提前读取，忽略重复、私聊、其他租户和未选群。按[本人历史消息](https://open.feishu.cn/document/server-docs/im-v1/message/list)游标补读，去重后得 3 条私聊和 2 条群消息，保留引用、提及和三种已读状态。循环分页或混入其他会话时不推进游标，停止、撤权或过期后拒绝迟到结果和排队读取。 |
+| 线上适用范围 | 事件采用 SDK 解码后的模拟结构。未运行真实 CLI，未验证线上 SDK 鉴权、封包、心跳、重连或真实账号的令牌绑定、续期、撤销和密钥保管。[本人回复](https://open.feishu.cn/document/server-docs/im-v1/message/reply)另需授权、逐条确认和回执核验。 |
+
+在[开发环境](../development/build-and-release.md#本地开发)中复现。第二条用已有 Chrome 跟随模拟授权跳转，可用 `VESIVO_UI_CHROME` 指定路径。
+
+```sh
+node --test test/phase4/web/feishu-web.test.mjs
+VESIVO_WEB_BROWSER=1 node --test test/phase4/web/feishu-web.test.mjs
+cargo test --locked --offline -p vesivo-worker web_trial
+```
