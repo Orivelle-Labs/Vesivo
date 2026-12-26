@@ -413,7 +413,9 @@ pub(super) fn cli(
     }
     let login = matches!(name.as_str(), "beginLogin" | "completeLogin");
     let path = state(root, slot, "login");
-    ledger.invoke(root, slot, None, || {
+    #[cfg(feature = "windows-acceptance")]
+    let mut executed = false;
+    let result = ledger.invoke(root, slot, None, || {
         if login {
             let current: Option<Login> = vault::load(&path)?;
             if name == "completeLogin" {
@@ -431,13 +433,22 @@ pub(super) fn cli(
             // A new login supersedes its predecessor. Completion is one-shot.
             vault::delete(&path)?;
         }
+        #[cfg(feature = "windows-acceptance")]
+        {
+            executed = true;
+        }
         let result = super::super::call(root, cli, "cli", request, cancelled)?;
         if login {
             retain_login(result, |value| vault::save(&path, value))
         } else {
             Ok(result)
         }
-    })
+    });
+    #[cfg(feature = "windows-acceptance")]
+    if name == "requireDpop" {
+        return result.map_err(|error| policy_diagnostics::failure(error, executed));
+    }
+    result
 }
 
 #[cfg(test)]

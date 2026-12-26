@@ -2,14 +2,7 @@
 //! prevent a completed registration from being accepted for another attempt.
 use super::*;
 use serde::{Serialize, de::DeserializeOwned};
-use std::ptr::{null, null_mut};
-use windows_sys::Win32::{
-    Foundation::LocalFree,
-    Security::Cryptography::{
-        CRYPT_INTEGER_BLOB, CRYPTPROTECT_UI_FORBIDDEN, CryptProtectData, CryptUnprotectData,
-    },
-};
-use zeroize::Zeroize;
+use vesivo_core::platform::dpapi;
 
 const LIMIT: usize = 1024 * 1024;
 
@@ -19,50 +12,12 @@ fn protect(path: &Path, input: &[u8], seal: bool) -> Result<Zeroizing<Vec<u8>>> 
         .and_then(|v| v.to_str())
         .ok_or_else(storage)?;
     let entropy = format!("Vesivo.Feishu.v1/{purpose}");
-    let blob = |data: &[u8]| CRYPT_INTEGER_BLOB {
-        cbData: data.len() as u32,
-        pbData: data.as_ptr().cast_mut(),
-    };
-    if !(1..=LIMIT).contains(&input.len()) {
-        return Err(storage());
+    if seal {
+        dpapi::seal(entropy.as_bytes(), input, LIMIT)
+    } else {
+        dpapi::open(entropy.as_bytes(), input, LIMIT)
     }
-    let mut out = CRYPT_INTEGER_BLOB::default();
-    // SAFETY: input and entropy are borrowed read-only through this call.
-    // No machine key, UI, or alternate account is allowed.
-    let ok = unsafe {
-        if seal {
-            CryptProtectData(
-                &blob(input),
-                null(),
-                &blob(entropy.as_bytes()),
-                null_mut(),
-                null(),
-                CRYPTPROTECT_UI_FORBIDDEN,
-                &mut out,
-            )
-        } else {
-            CryptUnprotectData(
-                &blob(input),
-                null_mut(),
-                &blob(entropy.as_bytes()),
-                null_mut(),
-                null(),
-                CRYPTPROTECT_UI_FORBIDDEN,
-                &mut out,
-            )
-        }
-    };
-    if ok == 0 || out.pbData.is_null() {
-        return Err(storage());
-    }
-    // SAFETY: successful DPAPI calls transfer a LocalAlloc buffer to us.
-    let bytes = unsafe { std::slice::from_raw_parts_mut(out.pbData, out.cbData as usize) };
-    let result = (1..=LIMIT)
-        .contains(&bytes.len())
-        .then(|| Zeroizing::new(bytes.to_vec()));
-    bytes.zeroize();
-    unsafe { LocalFree(out.pbData.cast()) };
-    result.ok_or_else(storage)
+    .map_err(|_| storage())
 }
 
 fn stage(path: &Path) -> PathBuf {

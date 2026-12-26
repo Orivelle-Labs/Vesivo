@@ -126,6 +126,8 @@ pub(crate) fn call(
                 .then(|| login_log::Attempt::start(&mut cmd, &base.join("logs")))
                 .flatten();
             let output = run(cmd, &plan, cancelled);
+            #[cfg(all(windows, feature = "windows-acceptance"))]
+            service_profile::diagnose(name, &output)?;
             let mut result = parse::handle(name, p, &plan, output);
             if let Some(log) = log {
                 log.attach(&mut result);

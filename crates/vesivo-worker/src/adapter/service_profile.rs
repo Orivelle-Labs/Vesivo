@@ -15,9 +15,13 @@ mod acceptance;
 mod handoff;
 mod ledger;
 mod native;
+#[cfg(any(feature = "windows-acceptance", test))]
+mod policy_diagnostics;
 mod vault;
 #[cfg(feature = "windows-acceptance")]
 pub(crate) use acceptance::acceptance;
+#[cfg(feature = "windows-acceptance")]
+pub(super) use policy_diagnostics::diagnose;
 #[cfg(test)]
 mod tests;
 
@@ -229,8 +233,9 @@ pub(crate) fn call(
     }
     let mut ledger = Ledger::load(root)?;
     let op = s(&request["operation"]);
-    if !matches!(op, "reset" | "clear" | "discardSlot") {
-        ledger.ready()?;
+    let resumed = ledger.resume(root, cli, cancelled)?;
+    if op == "discardSlot" && resumed.is_some() && selected(request)? == resumed {
+        return Ok(V::Bool(true));
     }
     if op == "commitSlot" {
         ledger.commit(root, selected(request)?.ok_or_else(invalid)?)?;
@@ -259,7 +264,7 @@ pub(crate) fn dispatch(
     }
     let _guard = enter(root, cli, cancelled)?;
     let mut ledger = Ledger::load(root)?;
-    ledger.ready()?;
+    ledger.resume(root, cli, cancelled)?;
     let slot = selected(&params)?;
     if !private_profile(&feishu_directory(root, slot)) {
         return Err(storage());

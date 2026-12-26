@@ -36,6 +36,8 @@ pub(super) struct Ledger {
     shared_unlock: bool,
     pending: Option<String>,
     cleaning: Option<String>,
+    #[serde(default)]
+    native_removed: bool,
 }
 
 fn file(root: &Path) -> PathBuf {
@@ -59,7 +61,7 @@ impl Ledger {
     }
 
     pub(super) fn ready(&self) -> Result<()> {
-        if self.cleaning.is_some() || self.pending.is_some() {
+        if self.cleaning.is_some() || self.pending.is_some() || self.native_removed {
             Err(storage())
         } else {
             Ok(())
@@ -254,6 +256,59 @@ impl Ledger {
         Ok(key)
     }
 
+    fn interrupted_slot(&self, target: &str) -> Result<Option<Uuid>> {
+        let slot = if target == ALL {
+            None
+        } else {
+            Some(canonical(target)?)
+        };
+        if self.target(slot)? != target || self.pending.is_some() {
+            return Err(storage());
+        }
+        Ok(slot)
+    }
+
+    /// Rollback is published before abandoning a candidate. Its UUID may no
+    /// longer be available to the desktop after a crash, so a durable cleanup
+    /// intent must be independently resumable by the service.
+    pub(super) fn resume(
+        &mut self,
+        root: &Path,
+        cli: &Path,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<Option<Uuid>> {
+        let Some(target) = self.cleaning.clone() else {
+            self.ready()?;
+            return Ok(None);
+        };
+        let slot = self.interrupted_slot(&target)?;
+        if !self.native_removed {
+            self.cleanup(root, cli, slot, cancelled)?;
+        }
+        // A recursive removal may have already deleted config/ or the entire
+        // directory. Only the previously validated, journaled target is safe.
+        let remaining: BTreeSet<_> = self
+            .inventory(ALL)?
+            .difference(&self.inventory(&target)?)
+            .cloned()
+            .collect();
+        if self.observed()? != remaining {
+            return Err(storage());
+        }
+        check_cancel(cancelled)?;
+        let dir = feishu_directory(root, slot);
+        match platform::check_private_dir(&dir) {
+            Ok(()) => fs::remove_dir_all(&dir)?,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
+            Err(e) => return Err(e.into()),
+        }
+        self.finish_cleanup(root)?;
+        if slot.is_none() {
+            prepare(root)?;
+        }
+        Ok(slot)
+    }
+
     pub(super) fn cleanup(
         &mut self,
         root: &Path,
@@ -291,6 +346,7 @@ impl Ledger {
                 }
             }
         }
+        check_cancel(cancelled)?;
         self.cleaning = Some(target);
         self.save(root)?;
         for (id, app) in remove {
@@ -309,10 +365,15 @@ impl Ledger {
         if self.observed()? != remaining {
             return Err(storage());
         }
-        Ok(())
+        self.native_removed = true;
+        self.save(root)
     }
 
     pub(super) fn finish_cleanup(&mut self, root: &Path) -> Result<()> {
+        if !self.native_removed {
+            return Err(storage());
+        }
+        self.native_removed = false;
         let target = self.cleaning.take().ok_or_else(storage)?;
         if target == ALL {
             *self = Self::default();
@@ -334,6 +395,27 @@ fn collides(a: &str, b: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cleanup_recovery_rejects_committed_or_aliased_targets() {
+        let mut ledger = Ledger::default();
+        let id = Uuid::new_v4();
+        ledger.slots.insert(
+            id.to_string(),
+            Slot {
+                disposable: true,
+                ..Slot::default()
+            },
+        );
+        assert_eq!(ledger.interrupted_slot(&id.to_string()).unwrap(), Some(id));
+        assert_eq!(ledger.interrupted_slot(ALL).unwrap(), None);
+        assert!(ledger.interrupted_slot("default").is_err());
+        assert!(ledger.interrupted_slot("../").is_err());
+        ledger.slots.get_mut(&id.to_string()).unwrap().disposable = false;
+        assert!(ledger.interrupted_slot(&id.to_string()).is_err());
+        ledger.native_removed = true;
+        assert!(ledger.ready().is_err());
+    }
 
     #[test]
     fn a_candidate_cannot_claim_or_remove_an_active_application() {

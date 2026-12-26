@@ -26,12 +26,12 @@ function Set-WorkerEnvironment([Diagnostics.ProcessStartInfo]$Info) {
         # The data owner must be this user, not the provisioning administrator.
         $acl = [Security.AccessControl.DirectorySecurity]::new()
         $acl.SetSecurityDescriptorSddlForm("D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;$OwnerSid)")
-        [IO.FileSystemAclExtensions]::Create([IO.DirectoryInfo]::new($data), $acl)
+        $null = [IO.FileSystemAclExtensions]::Create([IO.DirectoryInfo]::new($data), $acl)
     } elseif (![IO.File]::Exists((Join-Path $data 'client.sqlite'))) {
         throw 'Reopening requires the previous worker database.'
     }
     # Rust canonicalize() uses verbatim DOS paths. Match external_runtime.rs,
-    # including the seven independent runtime locations and a cleared PATH.
+    # including the private runtime locations and the system-only PATH.
     $root = '\\?\' + $data
     $relative = 'external\v1\worker'
     $base = "$root\$relative"

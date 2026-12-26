@@ -16,7 +16,7 @@ use tauri::{AppHandle, Manager, WebviewWindow, WebviewWindowBuilder, WindowEvent
 use vesivo_core::platform;
 use webview2_com::{
     Microsoft::Web::WebView2::Win32::{
-        ICoreWebView2_13, ICoreWebView2Environment7, ICoreWebView2Settings4,
+        ICoreWebView2, ICoreWebView2_13, ICoreWebView2Environment7, ICoreWebView2Settings4,
     },
     take_pwstr,
 };
@@ -110,9 +110,11 @@ pub(super) fn retire_abandoned(data: &Path) {
     }
 }
 
-fn private_browser(view: tauri::webview::PlatformWebview, folder: &Path) -> Option<OwnedHandle> {
-    // SAFETY: called in with_webview on the WebView2 UI thread. All COM
-    // pointers stay on that thread. Only an owned wait handle leaves it.
+pub(super) fn private_core(
+    view: &tauri::webview::PlatformWebview,
+    folder: &Path,
+) -> Option<ICoreWebView2> {
+    // SAFETY: called in with_webview. All COM pointers stay on the UI thread.
     unsafe {
         let environment = view
             .environment()
@@ -128,9 +130,14 @@ fn private_browser(view: tauri::webview::PlatformWebview, folder: &Path) -> Opti
         let profile = core.cast::<ICoreWebView2_13>().ok()?.Profile().ok()?;
         let mut private = BOOL::default();
         profile.IsInPrivateModeEnabled(&mut private).ok()?;
-        if !private.as_bool() {
-            return None;
-        }
+        private.as_bool().then_some(core)
+    }
+}
+
+fn private_browser(view: tauri::webview::PlatformWebview, folder: &Path) -> Option<OwnedHandle> {
+    let core = private_core(&view, folder)?;
+    // SAFETY: still on the UI thread. Only an owned wait handle leaves it.
+    unsafe {
         let settings = core.Settings().ok()?;
         settings.SetIsWebMessageEnabled(false).ok()?;
         settings.SetAreHostObjectsAllowed(false).ok()?;

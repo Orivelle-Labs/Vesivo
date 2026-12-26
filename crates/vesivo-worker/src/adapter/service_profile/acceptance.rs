@@ -117,7 +117,13 @@ pub(crate) fn acceptance(
                     json!({"name":name,"params":params,"slot":null}),
                     cancelled,
                 )
-                .map_err(phase(stage))?;
+                .map_err(|error| {
+                    if name == "requireDpop" && error.kind.starts_with("fixture_dpop_") {
+                        error
+                    } else {
+                        transport_error(stage)
+                    }
+                })?;
                 if reply["ok"] != true {
                     return Err(transport_error(stage));
                 }

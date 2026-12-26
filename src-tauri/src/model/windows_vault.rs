@@ -12,17 +12,11 @@ use std::{
     fs,
     io::{ErrorKind, Read, Write},
     path::{Path, PathBuf},
-    ptr::{null, null_mut},
 };
 use uuid::Uuid;
 use vesivo_core::platform;
-use windows_sys::Win32::{
-    Foundation::LocalFree,
-    Security::Cryptography::{
-        CRYPT_INTEGER_BLOB, CRYPTPROTECT_UI_FORBIDDEN, CryptProtectData, CryptUnprotectData,
-    },
-};
-use zeroize::{Zeroize, Zeroizing};
+use vesivo_core::platform::dpapi;
+use zeroize::Zeroizing;
 
 // The exchange reads bounded 64 KiB replies. Allow both a rotated access
 // token and a retained refresh token plus their serialized metadata.
@@ -31,61 +25,6 @@ const MAX_RECORD: usize = MAX_GRANT + 64 * 1024;
 
 fn inaccessible() -> NativeError {
     NativeError::new("auth", "无法读取本机登录凭据，请重新登录。")
-}
-
-struct Output(CRYPT_INTEGER_BLOB);
-impl Drop for Output {
-    fn drop(&mut self) {
-        if !self.0.pbData.is_null() {
-            // DPAPI allocates both types of result with LocalAlloc.
-            unsafe {
-                std::slice::from_raw_parts_mut(self.0.pbData, self.0.cbData as usize).zeroize();
-                LocalFree(self.0.pbData.cast());
-            }
-        }
-    }
-}
-
-fn transform(seal: bool, scope: &[u8; 32], input: &[u8]) -> NativeResult<Zeroizing<Vec<u8>>> {
-    if input.is_empty() || input.len() > MAX_RECORD {
-        return Err(inaccessible());
-    }
-    let blob = |data: &[u8]| CRYPT_INTEGER_BLOB {
-        cbData: data.len() as u32,
-        pbData: data.as_ptr().cast_mut(),
-    };
-    let mut out = Output(CRYPT_INTEGER_BLOB::default());
-    // Both operations are synchronous. The API borrows the two input
-    // buffers and returns a fresh output allocation. No prompt is allowed.
-    let ok = unsafe {
-        if seal {
-            CryptProtectData(
-                &blob(input),
-                null(),
-                &blob(scope),
-                null(),
-                null(),
-                CRYPTPROTECT_UI_FORBIDDEN,
-                &mut out.0,
-            )
-        } else {
-            CryptUnprotectData(
-                &blob(input),
-                null_mut(),
-                &blob(scope),
-                null(),
-                null(),
-                CRYPTPROTECT_UI_FORBIDDEN,
-                &mut out.0,
-            )
-        }
-    };
-    let len = out.0.cbData as usize;
-    if ok == 0 || out.0.pbData.is_null() || !(1..=MAX_RECORD).contains(&len) {
-        return Err(inaccessible());
-    }
-    let bytes = unsafe { std::slice::from_raw_parts(out.0.pbData, len) };
-    Ok(Zeroizing::new(bytes.to_vec()))
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -176,7 +115,8 @@ impl<'a> Record<'a> {
         f.take(MAX_RECORD as u64 + 1)
             .read_to_end(&mut ciphertext)
             .map_err(|_| inaccessible())?;
-        let data = transform(false, &self.scope()?, &ciphertext)?;
+        let data =
+            dpapi::open(&self.scope()?, &ciphertext, MAX_RECORD).map_err(|_| inaccessible())?;
         if !self.valid(&data) {
             return Err(inaccessible());
         }
@@ -205,7 +145,7 @@ impl<'a> Record<'a> {
             Ok(()) if self.purpose == Purpose::ChatGpt => true,
             _ => return Err(storage()),
         };
-        let encrypted = transform(true, &self.scope()?, value).map_err(|_| storage())?;
+        let encrypted = dpapi::seal(&self.scope()?, value, MAX_RECORD).map_err(|_| storage())?;
         // ModelStore serializes writers through secret_gate. Never publish a
         // stale stage left by an interrupted refresh, even if it decrypts.
         remove_private(&stage)?;

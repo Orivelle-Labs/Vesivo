@@ -149,6 +149,29 @@ fn calendar_only_accepts_real_iana_timezones() {
 
 #[cfg(windows)]
 #[test]
+fn windows_rejects_a_raw_device_code_from_the_service() {
+    let (_root, host, mut me) = fixture();
+    host.respond(
+        "beginLogin",
+        Ok(
+            json!({"ok":true,"type":"pending","deviceCode":"raw-synthetic-value",
+            "url":"https://accounts.feishu.cn/oauth/v1/authorize?user_code=mock","expiresIn":60}),
+        ),
+    );
+    prepare(&mut me);
+    me.connection_tick().unwrap();
+    assert_ne!(me.connection["oauthState"], "waiting_browser");
+    assert!(
+        me.connection_handle("connection.openBrowser", &json!({}))
+            .is_err()
+    );
+    assert!(me.ephemeral["deviceCode"].is_null());
+    assert_eq!(host.count("beginLogin"), 1);
+    assert_eq!(host.count("completeLogin"), 0);
+}
+
+#[cfg(windows)]
+#[test]
 fn coordinator_uses_the_service_root_and_never_the_desktop_config() {
     let (desktop, local, mut me) = fixture();
     let (_service_root, owned, _service) = fixture();

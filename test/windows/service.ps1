@@ -3,9 +3,9 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][string]$WorkerPath,
-    [Parameter(Mandatory)][string]$ProbePath,
+    [Parameter(Mandatory, ParameterSetName="Worker")][string]$ProbePath,
     [Parameter(Mandatory)][string]$CliPath,
-    [string]$DesktopPath
+    [Parameter(Mandatory, ParameterSetName="Desktop")][string]$DesktopPath
 )
 $ErrorActionPreference = 'Stop'
 if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or $env:RUNNER_OS -ne 'Windows' -or
@@ -20,7 +20,7 @@ function New-TestDirectory([string]$Path, [string]$Additional = '') {
     if (Test-Path -LiteralPath $Path) { throw 'Expected a fresh fixture directory.' }
     $acl = [Security.AccessControl.DirectorySecurity]::new()
     $acl.SetSecurityDescriptorSddlForm("D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)$Additional")
-    [IO.FileSystemAclExtensions]::Create([IO.DirectoryInfo]::new($Path), $acl)
+    $null = [IO.FileSystemAclExtensions]::Create([IO.DirectoryInfo]::new($Path), $acl)
 }
 
 function New-DesktopUser([string]$Folder) {
@@ -64,7 +64,7 @@ function Wait-ForServiceExit {
         $service.WaitForStatus('Stopped', [TimeSpan]::FromSeconds(45))
     } finally { $service.Dispose() }
     $state = Get-CimInstance Win32_Service -Filter "Name='$name'"
-    if (!$state -or $state.ProcessId -ne 0 -or $state.ExitCode -ne 0) {
+    if (!$state -or $state.State -ne 'Stopped' -or $state.ExitCode -ne 0) {
         throw 'The service did not stop successfully on its own.'
     }
 }
@@ -174,6 +174,19 @@ function Invoke-DesktopStartup {
     $report.checks += 'desktop_window', 'desktop_snapshot', 'desktop_home', 'desktop_shutdown'
 }
 
+function Remove-ProbeProfile([string]$Sid) {
+    # Only profiles associated with these newly created SIDs are eligible.
+    # Logon-with-profile can finish unloading just after process exit.
+    $limit = [Diagnostics.Stopwatch]::StartNew()
+    do {
+        $entry = Get-CimInstance Win32_UserProfile -Filter "SID='$Sid'"
+        if (!$entry -or $entry.Special) { return }
+        if (!$entry.Loaded) { $entry | Remove-CimInstance; return }
+        Start-Sleep -Milliseconds 500
+    } while ($limit.ElapsedMilliseconds -lt 15000)
+    throw 'A temporary account profile is still loaded.'
+}
+
 function Remove-TestTree([string]$Path) {
     # The service and desktop each own protected, non-inheriting subtrees.
     # Reclaim only these newly created fixture trees, after every process has
@@ -199,12 +212,15 @@ $report = [ordered]@{
     live_login = 'not_tested'; installer = 'not_tested'
 }
 $createdRoot = $createdBase = $registered = $false
+$sid = $null
 try {
     $WorkerPath = (Get-Item -LiteralPath $WorkerPath).FullName
-    $ProbePath = (Get-Item -LiteralPath $ProbePath).FullName
     $CliPath = (Get-Item -LiteralPath $CliPath).FullName
     $report.worker_sha256 = Get-VesivoFileHash $WorkerPath
-    $report.probe_sha256 = Get-VesivoFileHash $ProbePath
+    if ($ProbePath) {
+        $ProbePath = (Get-Item -LiteralPath $ProbePath).FullName
+        $report.probe_sha256 = Get-VesivoFileHash $ProbePath
+    } else { $report.scope = 'offline_windows_desktop' }
     $report.cli_sha256 = (Get-VesivoCliLock).Pins.binarySha256
     if ($report.worker_sha256 -ceq $report.probe_sha256 -or (Get-VesivoFileHash $CliPath) -cne $report.cli_sha256) {
         throw 'Expected distinct release and test workers plus the pinned Windows CLI.'
@@ -232,7 +248,8 @@ try {
     Copy-Item -LiteralPath "$PSScriptRoot\service\desktop.ps1" -Destination $driver
     Copy-Item -LiteralPath $CliPath -Destination $cli
     if ((Get-VesivoFileHash $cli) -cne $report.cli_sha256) { throw 'CLI copy mismatch.' }
-    Install-Worker $ProbePath $report.probe_sha256
+    if ($ProbePath) { Install-Worker $ProbePath $report.probe_sha256 }
+    else { Install-Worker $WorkerPath $report.worker_sha256 }
 
     & $sc create $name type= own start= demand binPath= $command obj= $account | Out-Null
     if ($LASTEXITCODE) { throw 'Could not register the temporary service.' }
@@ -262,10 +279,11 @@ try {
     $report.step = 'other_start_denied'
     if ((Invoke-AsUser $other $sc "start $name") -ne 5) { throw 'Expected ERROR_ACCESS_DENIED for the other account.' }
     $report.checks += 'other_start_denied'
-    foreach ($action in 'create', 'verify', 'clear', 'empty') { Invoke-DesktopCheck $action }
-    $report.step = 'production_copy'
-    Install-Worker $WorkerPath $report.worker_sha256
-    if ($DesktopPath) { Install-DesktopFixture }
+    if ($ProbePath) {
+        foreach ($action in 'create', 'verify', 'clear', 'empty') { Invoke-DesktopCheck $action }
+        $report.step = 'production_copy'
+        Install-Worker $WorkerPath $report.worker_sha256
+    } else { Install-DesktopFixture }
     foreach ($action in 'shutdown', 'interrupt', 'reopen') { Invoke-DesktopCheck $action }
     if ($DesktopPath) { Invoke-DesktopStartup }
     if ((Get-VesivoFileHash $cli) -cne $report.cli_sha256 -or (Get-VesivoFileHash $worker) -cne $report.worker_sha256) {
@@ -288,6 +306,9 @@ try {
         } catch { $report.cleanup_errors += 'stop' }
         & $sc delete $name | Out-Null
         if ($LASTEXITCODE) { $report.cleanup_errors += 'unregister' }
+        if ($sid -like 'S-1-5-80-*') {
+            try { Remove-ProbeProfile $sid } catch { $report.cleanup_errors += 'service_profile' }
+        }
     }
     if ($createdBase) {
         try { Remove-TestTree $base } catch { $report.cleanup_errors += 'service_tree' }
@@ -296,10 +317,7 @@ try {
         try { Remove-TestTree $root } catch { $report.cleanup_errors += 'installation' }
     }
     foreach ($user in $users) {
-        try {
-            $userProfile = Get-CimInstance Win32_UserProfile -Filter "SID='$($user.SID.Value)'"
-            if ($userProfile -and !$userProfile.Special) { $userProfile | Remove-CimInstance }
-        } catch { $report.cleanup_errors += 'desktop_profile' }
+        try { Remove-ProbeProfile $user.SID.Value } catch { $report.cleanup_errors += 'desktop_profile' }
         try { Remove-LocalUser -SID $user.SID } catch { $report.cleanup_errors += 'desktop_user' }
     }
     if ($report.cleanup_errors.Count) { $report.status = 'failed' }

@@ -36,7 +36,12 @@ fn storage(identity: &Identity) -> io::Result<PathBuf> {
     }
     let root = parent.join("profile");
     platform::create_private_dir_all(&root)?;
-    root.canonicalize()
+    // Give the bundled CLI an ordinary local drive path, as in the native
+    // account probe. Verify its exact canonical form before passing it on.
+    if !platform::canonical_storage_path(&root)? {
+        return Err(denied());
+    }
+    Ok(root)
 }
 
 pub(super) struct Profile {

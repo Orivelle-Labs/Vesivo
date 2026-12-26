@@ -286,7 +286,7 @@ impl Host for Mock {
         let data = match arg["name"].as_str().unwrap() {
             "beginLogin" if self.bearer => {
                 return Ok(json!({"ok":true,"type":"pending",
-                "deviceCode":"fixture","url":"https://accounts.feishu.cn/oauth/v1/authorize?user_code=fixture","expiresIn":60}));
+                "deviceCode":self.id(),"url":"https://accounts.feishu.cn/oauth/v1/authorize?user_code=fixture","expiresIn":60}));
             }
             "completeLogin" if self.bearer => {
                 return Ok(json!({"ok":true,"type":"complete","userOpenId":OWNER,

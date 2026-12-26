@@ -31,6 +31,8 @@ mod protocol;
 mod takeover;
 #[cfg_attr(windows, path = "updates_windows.rs")]
 mod updates;
+#[cfg(all(windows, feature = "windows-acceptance"))]
+mod windows_acceptance;
 mod worker;
 
 use protocol::{NativeError, NativeResult, ProductRequest, error_reply, validate_request};
@@ -208,6 +210,14 @@ async fn vesivo_call(
             &request.request_id,
             0,
             NativeError::new("permission", "此窗口不能访问 Vesivo 本地数据或控制接口。"),
+        );
+    }
+    #[cfg(all(windows, feature = "windows-acceptance"))]
+    if !matches!(request.method.as_str(), "snapshot" | "update.check") {
+        return error_reply(
+            &request.request_id,
+            0,
+            windows_acceptance::unexpected_call(&app),
         );
     }
     let id = request.request_id.clone();
@@ -654,6 +664,10 @@ async fn vesivo_call(
     {
         emit_snapshot(&app, &s);
     }
+    #[cfg(all(windows, feature = "windows-acceptance"))]
+    if method == "snapshot" {
+        windows_acceptance::observe_snapshot(&app, &id, &reply);
+    }
     reply
 }
 
@@ -714,9 +728,13 @@ fn data_directory(app: &tauri::AppHandle) -> NativeResult<PathBuf> {
     let base = base.map_err(|_| NativeError::new("storage", "无法定位本机用户目录。"))?;
     let config: Value = serde_json::from_str(include_str!("../../config/release.json"))
         .map_err(|_| NativeError::new("validation", "无法核对当前构建类型。"))?;
+    #[cfg(all(windows, feature = "windows-acceptance"))]
+    let configured = Some(windows_acceptance::profile(app));
+    #[cfg(not(all(windows, feature = "windows-acceptance")))]
+    let configured = std::env::var_os("VESIVO_DATA_DIR").map(PathBuf::from);
     data_directory::open(
         &base,
-        std::env::var_os("VESIVO_DATA_DIR").map(PathBuf::from),
+        configured,
         env!("CARGO_PKG_VERSION"),
         config["distribution"] == "engineering-only",
     )
@@ -987,8 +1005,12 @@ pub fn run() {
                 lifecycle::register_power_notifications(s);
                 // State events update the tray on the main thread before the reply.
                 let worker = s.worker.clone();
+                #[cfg(all(windows, feature = "windows-acceptance"))]
+                let verifier = app.handle().clone();
                 tauri::async_runtime::spawn_blocking(move || {
-                    let _ = worker.internal("runtime.startup", json!({}), None);
+                    let _startup = worker.internal("runtime.startup", json!({}), None);
+                    #[cfg(all(windows, feature = "windows-acceptance"))]
+                    windows_acceptance::observe_startup(&verifier, &_startup);
                 });
             }
             Ok(())
@@ -1008,10 +1030,12 @@ pub fn run() {
                 }
             }
         });
+    #[cfg(all(windows, feature = "windows-acceptance"))]
+    let builder = windows_acceptance::attach(builder);
     let app = builder
         .build(tauri::generate_context!())
         .expect("Vesivo native initialization failed");
-    app.run(|app, event| match event {
+    let events = |app: &tauri::AppHandle, event: tauri::RunEvent| match event {
         #[cfg(target_os = "macos")]
         tauri::RunEvent::Reopen { .. } => lifecycle::show_window(app),
         tauri::RunEvent::ExitRequested { api, .. } => {
@@ -1026,5 +1050,9 @@ pub fn run() {
             }
         }
         _ => {}
-    });
+    };
+    #[cfg(all(windows, feature = "windows-acceptance"))]
+    windows_acceptance::run(app, events);
+    #[cfg(not(all(windows, feature = "windows-acceptance")))]
+    app.run(events);
 }

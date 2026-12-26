@@ -79,9 +79,12 @@ jobs:
       - name: Test the desktop host and private credentials
         if: matrix.suite == 'desktop'
         run: ./test/windows/native.ps1 -Desktop
-      - name: Link the desktop with the embedded frontend
+      - name: Verify the embedded home in a private WebView2 as an ordinary user
         if: matrix.suite == 'desktop'
-        run: cargo build --locked -p vesivo --features tauri/custom-protocol
+        run: |
+          cargo build --locked -p vesivo --features 'tauri/custom-protocol,windows-acceptance'
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          ./test/windows/service.ps1 -WorkerPath ./src-tauri/resources/worker/vesivo-worker.exe -DesktopPath ./target/debug/vesivo.exe -CliPath ./src-tauri/resources/cli/lark-cli.exe
       - name: Exercise the dedicated account and real worker lifetime
         if: matrix.suite == 'service'
         run: |
@@ -89,9 +92,9 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           ./test/windows/service.ps1 -WorkerPath ./src-tauri/resources/worker/vesivo-worker.exe -ProbePath ./target/debug/vesivo-worker.exe -CliPath ./src-tauri/resources/cli/lark-cli.exe
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
-        if: always() && matrix.suite == 'service' && hashFiles('evidence/windows-p2/service.json') != ''
+        if: always() && matrix.suite != 'core' && hashFiles('evidence/windows-p2/service.json') != ''
         with:
-          name: windows-service-receipt
+          name: windows-${{ matrix.suite }}-receipt
           path: evidence/windows-p2/service.json
           if-no-files-found: error
           retention-days: 7
