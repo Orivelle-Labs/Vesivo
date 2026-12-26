@@ -37,6 +37,7 @@ export function focusRecoveryFixture(page,work,initial) {
   }
   const button=name=>page.getByRole('button',{name,exact:true});
   const group=page.locator('.vc-rows .row').filter({hasText:'产品讨论群'});
+  const summary=group.locator('.row-summary');
   const warning=group.getByText('分析中断',{exact:true});
   const push=()=>page.evaluate(s=>globalThis.pushState(s),state);
   async function checkTone(selected) {
@@ -52,10 +53,16 @@ export function focusRecoveryFixture(page,work,initial) {
         return sum+[.2126,.7152,.0722][i]*(x<=.04045?x/12.92:((x+.055)/1.055)**2.4);
       },0);
       const a=luminance(color),b=luminance(getComputedStyle(bg).backgroundColor);
-      return {color,background:getComputedStyle(bg).backgroundColor,muted:getComputedStyle(el.nextElementSibling).color,
+      // Compare the icon with the text itself, not the taller line box.
+      const label=document.createRange();
+      label.selectNodeContents(el.lastChild);
+      const mid=rect=>rect.top+rect.height/2;
+      const offset=mid(el.querySelector('svg').getBoundingClientRect())-mid(label.getBoundingClientRect());
+      return {color,offset,background:getComputedStyle(bg).backgroundColor,normal:getComputedStyle(el.parentElement).color,
         contrast:(Math.max(a,b)+.05)/(Math.min(a,b)+.05)};
     });
-    assert.notEqual(tone.color,tone.muted);
+    assert.notEqual(tone.color,tone.normal);
+    assert.ok(Math.abs(tone.offset)<=.5,JSON.stringify(tone));
     assert.ok(tone.contrast>=4.5,JSON.stringify(tone));
     return tone.color;
   }
@@ -66,8 +73,12 @@ export function focusRecoveryFixture(page,work,initial) {
     await push();
     await banner.getByText('1 条消息未完成分析',{exact:true}).waitFor();
     assert.equal(await warning.locator('svg[aria-hidden=true]').count(),1);
-    assert.doesNotMatch(await group.innerText(),/查看详情/);
-    assert.match(await group.innerText(),/免打扰/);
+    assert.equal(await summary.innerText(),'分析中断');
+    assert.doesNotMatch(await group.innerText(),/查看详情|免打扰/);
+    await button('关注设置').click();
+    await dialog.getByText('免打扰',{exact:true}).waitFor();
+    await dialog.getByRole('button',{name:'关闭',exact:true}).click();
+    await dialog.waitFor({state:'hidden'});
     assert.equal(await banner.getByText(reason,{exact:true}).count(),1);
     assert.doesNotMatch(await page.locator('.focus-feed').innerText(),/未自动重试|暂无关注动态/);
     for (const theme of ['light','dark']) {
@@ -120,7 +131,11 @@ export function focusRecoveryFixture(page,work,initial) {
     await button('重试分析').click();
     await banner.waitFor({state:'hidden'});
     assert.deepEqual(attempts,[{chatId:rule.chatId,action:'retry'}]);
-    assert.match(await group.innerText(),/1 条待分析/);
+    assert.equal(await summary.innerText(),'有 1 条待分析');
+    assert.doesNotMatch(await group.innerText(),/免打扰/);
+    rule.pending=0;
+    await push();
+    assert.equal(await summary.innerText(),rule.instruction);
     await page.emulateMedia({colorScheme:'light'});
     await page.setViewportSize(viewport);
   }

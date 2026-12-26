@@ -312,7 +312,6 @@ async function saveTask() {
               <template v-else-if="r.until && r.until<=client.now">已到期</template>
               <span v-else-if="!r.active" class="focus-warning"><Icon name="warning"/>待核对授权</span>
               <template v-else>{{r.pending?'有 '+r.pending+' 条待分析':r.instruction || '综合关注'}}</template>
-              <span v-if="names.get(r.chatId)?.muted"> · 免打扰</span>
             </span>
           </span>
         </button>
