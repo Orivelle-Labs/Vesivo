@@ -1,8 +1,10 @@
 import { computed, onBeforeUnmount, onMounted, provide, ref, watchEffect, type InjectionKey, type Ref } from 'vue';
 import { useRoute } from 'vue-router';
 import { useClientStore } from '../stores/client';
-import { createMarkRenderer, ease, remaining } from '../launch-mark';
+import { createMarkRenderer, ease, markFormedAt, remaining } from '../launch-mark';
 
+// The hold adds wall time without advancing the animation clock.
+const logoHold = 250;
 export const launchDuration = 1400;
 export const launchTime: InjectionKey<Readonly<Ref<number>>> = Symbol('launchTime');
 
@@ -74,10 +76,13 @@ export function useLaunch() {
     const paintMark = createMarkRenderer(ctx, target);
     const start = performance.now();
     function paint(now: number) {
-      const ms = Math.max(0, now - start);
+      const elapsed = Math.max(0, now - start);
+      // Pause the shared timeline on the complete logo, including the backdrop
+      // and overview, then resume the flight at its original speed.
+      const ms = elapsed < markFormedAt ? elapsed : Math.max(markFormedAt, elapsed - logoHold);
       if (!root || ms >= launchDuration) return finish();
       paintMark(ms);
-      if (ms >= 630) root.style.setProperty('--launch-wash', String(1 - ease(ms, 630, 1015)));
+      if (ms > markFormedAt) root.style.setProperty('--launch-wash', String(1 - ease(ms, markFormedAt, 1015)));
       if (ms >= 921) {
         for (const [key, value] of Object.entries(reveal(ms))) root.style.setProperty(key, value);
       }
@@ -85,7 +90,7 @@ export function useLaunch() {
       frame = requestAnimationFrame(paint);
     }
     // The WebView can suspend animation frames while the app is occluded.
-    timeout = window.setTimeout(finish, launchDuration + 150);
+    timeout = window.setTimeout(finish, launchDuration + logoHold + 150);
     paint(start);
   });
   return { launching, canvas };

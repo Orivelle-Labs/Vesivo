@@ -17,7 +17,7 @@ export async function checkWindowsLaunch(page, server) {
     const root = page.locator('#vesivo-ui[aria-label="Vesivo Windows 客户端"]');
     await root.locator('.vs-window.vs-windows').waitFor();
     assert.equal(await root.locator('.vs-traffic').count(), 0);
-    await page.clock.runFor(1650);
+    await page.clock.runFor(1900);
     assert.equal(await page.evaluate(mode => window.__vesivoLaunch(mode), reduced), 1);
   }
   await page.locator('a[href="#/settings"]').click();

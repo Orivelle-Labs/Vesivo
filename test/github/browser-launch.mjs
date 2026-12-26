@@ -24,11 +24,19 @@ export async function checkLaunch(page, origin) {
     const ctx = el.getContext('2d');
     return ctx.getImageData(168, 192, 1, 1).data[3] > 0;
   }), true, 'the wings are visible during startup');
-  await page.clock.runFor(350);
+  await page.clock.runFor(340);
+  assert.equal(await mark.evaluate(el => el.classList.contains('formed')), false, 'wings are still folding at 640ms');
+  await page.clock.fastForward(30);
   assert.match(await mark.evaluate(el => getComputedStyle(el).backgroundImage), /vesivo-mark/);
+  const held = await mark.boundingBox();
+  await page.clock.fastForward(230);
+  assert.deepEqual(await mark.boundingBox(), held, 'the full logo stays in place before flight');
+  await page.clock.fastForward(50);
+  const flying = await mark.boundingBox();
+  assert.ok(flying.x < held.x && flying.width < held.width, 'the logo moves and shrinks after the hold');
   // Sample the final millisecond before the sidebar takes over, independent
   // of the synthetic 16ms frame grid.
-  await page.clock.fastForward(357);
+  await page.clock.fastForward(307);
   const offset = await page.evaluate(() => {
     const center = selector => {
       const b = document.querySelector(selector).getBoundingClientRect();
@@ -54,7 +62,7 @@ export async function checkLaunch(page, origin) {
   // A late account alias changes RouterView's key during the card reveal.
   await page.goto(origin + '/?late');
   await opening();
-  await page.clock.fastForward(1200);
+  await page.clock.fastForward(1450);
   const firstCard = page.locator('.panels .inbox');
   const opacity = () => firstCard.evaluate(el => getComputedStyle(el).opacity);
   const before = await opacity();
@@ -78,6 +86,8 @@ export async function checkLaunch(page, origin) {
 
   await page.goto(origin + '/?keyboard');
   await opening();
+  await page.clock.fastForward(800);
+  assert.equal(await page.locator('.vs-launch-mark.formed').isVisible(), true);
   await page.keyboard.press('Escape');
   await finished();
   await page.goto(origin + '/?menu');

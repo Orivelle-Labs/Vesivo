@@ -2,6 +2,8 @@
 type Point = [number, number];
 type Curve = [Point, Point, Point, Point];
 
+export const markFormedAt = 658;
+
 export function progress(ms: number, start: number, end: number) {
   return Math.max(0, Math.min(1, (ms - start) / (end - start)));
 }
@@ -88,17 +90,17 @@ function smoothJoint(left: Curve, right: Curve, weight: number) {
 
 function outline(ms: number) {
   const flap = ms < 153 ? ease(ms, -35, 153) : ease(ms, 153, 300);
-  const open = ease(ms, 254, 544);
+  const open = ease(ms, 254, 586);
   const curves = bubble.map((end, i) => {
     const pose = ms < 153 ? morph(low[i], high[i], flap) : morph(high[i], spread[i], flap);
     return morph(pose, end, open);
   });
-  const crown = ease(ms, 296, 474);
+  const crown = ease(ms, 302, 506);
   const joint = curves[0][3];
   joint[1] += .47 * crown * ((curves[0][0][1] + curves[1][3][1]) / 2 - joint[1]);
   curves[1][0] = joint;
   curves.forEach((curve, i) => smoothJoint(curves.at(i - 1)!, curve, i === 1 ? crown : 4 * open * (1 - open)));
-  const tip = ease(ms, 416, 607);
+  const tip = ease(ms, 439, markFormedAt);
   curves.splice(7, 1, ...thirds(curves[7]).map((c, i) => morph(c, tail[i], tip)));
   return curves;
 }
@@ -123,9 +125,9 @@ function drawLaunchMark(ctx: CanvasRenderingContext2D, ms: number) {
   ctx.moveTo(...curves[0][0]);
   for (const [, a, b, end] of curves) ctx.bezierCurveTo(...a, ...b, ...end);
   ctx.fill();
-  if (ms <= 284) return;
-  const opening = ease(ms, 284, 568);
-  const reach = .6 + .4 * ease(ms, 261, 408);
+  if (ms <= 288) return;
+  const opening = ease(ms, 288, 613);
+  const reach = .6 + .4 * ease(ms, 262, 430);
   const points = fold.map((p, i) => mix([154, 179], mix(p, check[i], opening), reach));
   ctx.globalCompositeOperation = 'destination-out';
   ctx.beginPath();
@@ -148,13 +150,13 @@ export function createMarkRenderer(ctx: CanvasRenderingContext2D, target: DOMRec
       mark.hidden = true;
       return;
     }
-    const u = ease(ms, 658, 1008);
+    const u = ease(ms, markFormedAt, 1008);
     const lift = 15 * remaining(ms, 0, 235) - 5 * Math.sin(ease(ms, 52, 330) * Math.PI);
     const top = y + dy * u - 59 * 4 * u * (1 - u) + lift;
     const width = size + (target.width - size) * u - 32 * remaining(ms, 0, 215);
     mark.style.transform = `translate3d(${x + dx * u - size / 2}px,${top - size / 2}px,0) scale(${width / size})`;
     mark.style.opacity = String(1 - .5 * remaining(ms, 0, 135));
-    if (ms < 607) drawLaunchMark(ctx, ms);
+    if (ms < markFormedAt) drawLaunchMark(ctx, ms);
     else if (!mark.classList.contains('formed')) {
       // Use the actual logo for the hold and flight, down to the last pixel.
       ctx.clearRect(0, 0, 320, 320);
