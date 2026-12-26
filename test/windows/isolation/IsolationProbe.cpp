@@ -244,11 +244,11 @@ bool hasFixtureItem() {
     return true;
 }
 
-void requireAccount(const wstring& expected) {
+void requireAccount(const wstring& expected, bool service) {
     wchar_t name[128] = {};
     DWORD count = 128;
     check(GetUserNameW(name, &count), "user");
-    if (wstring(name).rfind(L"Vesivo", 0) != 0 || wstring(name).size() != 18 || IsUserAnAdmin())
+    if (IsUserAnAdmin() || (!service && (wstring(name).rfind(L"Vesivo", 0) != 0 || wstring(name).size() != 18)))
         throw Error{"requires_test_account", 0};
     HANDLE h = nullptr;
     check(OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &h), "current_token");
@@ -321,21 +321,18 @@ void containerControl(const fs::path& normal, std::ostream& out) {
     out << ",\"appcontainer_file_boundary\":true,\"job_kill_on_close\":true";
 }
 
-int wmain(int argc, wchar_t** argv) {
-    if (argc == 3 && wstring(argv[1]) == L"--boundary") return boundary(argv[2]);
-    if (argc != 6) return 2;
-    const fs::path receipts(argv[1]);
-    const wstring action(argv[3]);
+int probe(const fs::path& receipts, const wstring& sid, const wstring& action,
+          const fs::path& marker, bool first, bool service) {
     if (!fs::is_empty(receipts) || (action != L"create" && action != L"verify" &&
         action != L"remove" && action != L"empty")) return 2;
     std::ofstream out(receipts / "isolation.json");
     out << "{\"scope\":\"dedicated_account\"";
     bool ok = false;
     try {
-        requireAccount(argv[2]);
+        requireAccount(sid, service);
         out << ",\"elevated\":false,\"expected_identity\":true";
         for (DWORD access : {DWORD(GENERIC_READ), DWORD(GENERIC_WRITE)}) {
-            HANDLE other = CreateFileW(argv[4], access, FILE_SHARE_READ, nullptr,
+            HANDLE other = CreateFileW(marker.c_str(), access, FILE_SHARE_READ, nullptr,
                                        OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
             if (other != INVALID_HANDLE_VALUE) { CloseHandle(other); throw Error{"cross_account_access", 0}; }
             if (GetLastError() != ERROR_ACCESS_DENIED) throw Error{"cross_account_control", GetLastError()};
@@ -345,14 +342,14 @@ int wmain(int argc, wchar_t** argv) {
         verify(SHGetKnownFolderPath(FOLDERID_LocalAppData, KF_FLAG_CREATE, nullptr, &local), "user_folder");
         const auto dir = fs::path(local) / "Vesivo-P0";
         CoTaskMemFree(local);
-        if (wstring(argv[5]) == L"first") {
+        if (first) {
             if (action != L"create" || hasHostStore() || !fs::create_directory(dir))
                 throw Error{"fresh_account", 0};
             fs::create_directories(dir / "config");
             fs::create_directories(dir / "logs");
             fs::copy_file("lark-cli.exe", dir / "lark-cli.exe");
-            containerControl(dir, out);
-        } else if (wstring(argv[5]) != L"again" || !fs::exists(dir / "private.marker")) {
+            if (!service) containerControl(dir, out);
+        } else if (!fs::is_regular_file(dir / "lark-cli.exe") || (!service && !fs::exists(dir / "private.marker"))) {
             throw Error{"missing_user_profile", 0};
         }
         runCli(dir, receipts, action, out);
@@ -364,4 +361,62 @@ int wmain(int argc, wchar_t** argv) {
     }
     out << ",\"status\":\"" << (ok ? "passed" : "failed") << "\"}";
     return ok ? 0 : 1;
+}
+
+// Feasibility check for a passwordless, on-demand service. The interactive
+// account can only request one of these four offline operations. Paths and
+// service identity come from the administrator's installation, never the client.
+namespace service {
+    wstring name, sid;
+    fs::path root;
+    void WINAPI control(DWORD) {}
+
+    void WINAPI main(DWORD count, wchar_t** params) {
+        auto reporter = RegisterServiceCtrlHandlerW(name.c_str(), control);
+        if (!reporter) return;
+        SERVICE_STATUS status{SERVICE_WIN32_OWN_PROCESS, SERVICE_RUNNING, 0, 0, 0, 0, 0};
+        if (!SetServiceStatus(reporter, &status)) return;
+        int code = 2;
+        if (count == 2) {
+            const wstring action(params[1]);
+            if (action == L"create" || action == L"verify" || action == L"remove" || action == L"empty") {
+                auto receipts = root / "service" / action;
+                auto marker = root / "desktop" / "private.marker";
+                code = probe(receipts, sid, action, marker, action == L"create", true);
+            }
+        }
+        status.dwCurrentState = SERVICE_STOPPED;
+        status.dwWin32ExitCode = code ? ERROR_SERVICE_SPECIFIC_ERROR : 0;
+        status.dwServiceSpecificExitCode = code;
+        SetServiceStatus(reporter, &status);
+    }
+
+    int start(const wstring& instance) {
+        if (instance.size() != 18 || instance.rfind(L"Vesivo", 0) != 0) return 2;
+        name = instance;
+        wchar_t binary[MAX_PATH] = {}, domain[256] = {};
+        const auto n = GetModuleFileNameW(nullptr, binary, MAX_PATH);
+        if (!n || n >= MAX_PATH) return 2;
+        auto bin = fs::path(binary).parent_path();
+        root = bin.parent_path();
+        if (!SetCurrentDirectoryW(bin.c_str())) return 2;
+        BYTE bytes[SECURITY_MAX_SID_SIZE] = {};
+        DWORD size = sizeof(bytes), length = 256;
+        SID_NAME_USE kind{};
+        LPWSTR text = nullptr;
+        if (!LookupAccountNameW(nullptr, (L"NT SERVICE\\" + name).c_str(), bytes, &size, domain, &length, &kind)
+            || !ConvertSidToStringSidW(bytes, &text)) return 2;
+        sid = text;
+        LocalFree(text);
+        if (sid.rfind(L"S-1-5-80-", 0) != 0) return 2;
+        SERVICE_TABLE_ENTRYW table[] = {{name.data(), main}, {nullptr, nullptr}};
+        return StartServiceCtrlDispatcherW(table) ? 0 : 2;
+    }
+}
+
+int wmain(int argc, wchar_t** argv) {
+    if (argc == 3 && wstring(argv[1]) == L"--boundary") return boundary(argv[2]);
+    if (argc == 3 && wstring(argv[1]) == L"--service") return service::start(argv[2]);
+    if (argc != 6 || (wstring(argv[5]) != L"first" && wstring(argv[5]) != L"again")) return 2;
+    return probe(argv[1], argv[2], argv[3], argv[4], wstring(argv[5]) == L"first", false);
 }

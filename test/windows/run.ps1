@@ -26,6 +26,11 @@ function Confirm-WebViewRuntime([string]$Root) {
     if ($install.ExitCode -ne 0) { throw "WebView2 setup failed ($($install.ExitCode))." }
 }
 
+function Set-AccountDirectory([string]$Directory, [string]$Sid) {
+    & icacls.exe $Directory /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)(F)' '*S-1-5-32-544:(OI)(CI)(F)' ('*{0}:(OI)(CI)(M)' -f $Sid) | Out-Null
+    if ($LASTEXITCODE) { throw 'Failed to isolate the account fixture.' }
+}
+
 function New-ProbeAccount([string]$Directory) {
     $name = 'Vesivo' + [guid]::NewGuid().ToString('N').Substring(0, 12)
     $password = ConvertTo-SecureString ('Aa9!' + [guid]::NewGuid().ToString('N')) -AsPlainText -Force
@@ -37,8 +42,7 @@ function New-ProbeAccount([string]$Directory) {
     }
     Grant-FixtureAccess $root $user.SID.Value 'RX'
     New-Item -ItemType Directory -Path $Directory | Out-Null
-    & icacls.exe $Directory /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)(F)' '*S-1-5-32-544:(OI)(CI)(F)' ('*{0}:(OI)(CI)(M)' -f $user.SID.Value) | Out-Null
-    if ($LASTEXITCODE) { throw 'Failed to isolate the account fixture.' }
+    Set-AccountDirectory $Directory $user.SID.Value
     return @{
         sid = $user.SID.Value
         credential = [pscredential]::new("$env:COMPUTERNAME\$name", $password)
@@ -79,6 +83,10 @@ function Invoke-IsolationCheck([string]$Role, [string]$Action, [switch]$First) {
     $record = Invoke-Probe $actor $output ('"{0}" {1} "{2}" {3}' -f $actor.sid, $Action, $marker, $stage)
     if (-not ($record.expected_identity -and $record.other_directory_denied)) { throw 'Missing identity or access control.' }
     if ($First -and -not ($record.job_kill_on_close -and $record.appcontainer_file_boundary)) { throw 'Missing job or file control.' }
+    Confirm-SyntheticProfile $output $Action
+}
+
+function Confirm-SyntheticProfile([string]$Output, [string]$Action) {
     # Only booleans and phase names are exported. Raw profile and status files
     # stay in this account's private directory on the disposable VM.
     $profiles = Get-Content -LiteralPath "$output\list.json" -Raw | ConvertFrom-Json -NoEnumerate
@@ -98,6 +106,58 @@ function Invoke-IsolationCheck([string]$Role, [string]$Action, [switch]$First) {
     $report.checks += $report.step
 }
 
+# Verify a real non-admin start via SCM as well as the two user fixtures.
+# The VM owns the virtual account. No desktop process has its credentials.
+function Test-DemandService {
+    $report.step = 'service.provision'
+    $name = 'Vesivo' + [guid]::NewGuid().ToString('N').Substring(0, 12)
+    $sc = Join-Path $env:WINDIR 'System32\sc.exe'
+    $account = "NT SERVICE\$name"
+    $command = '"{0}" --service {1}' -f $exe, $name
+    & $sc create $name type= own start= demand binPath= $command obj= $account
+    if ($LASTEXITCODE) { throw 'Could not create the temporary demand-start service.' }
+    try {
+        $sid = [Security.Principal.NTAccount]::new($account).Translate([Security.Principal.SecurityIdentifier]).Value
+        if (-not $sid.StartsWith('S-1-5-80-') -or $sid -in $desktop.sid, $worker.sid) { throw 'Expected a distinct service identity.' }
+        & $sc privs $name SeChangeNotifyPrivilege
+        if ($LASTEXITCODE) { throw 'Could not limit service privileges.' }
+        & $sc sdset $name ('D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;CCLCRP;;;{0})' -f $desktop.sid)
+        if ($LASTEXITCODE) { throw 'Could not authorize the desktop test user.' }
+        Grant-FixtureAccess $root $sid 'RX'
+        $serviceRoot = Join-Path $root 'service'
+        New-Item -ItemType Directory -Path $serviceRoot | Out-Null
+        Set-AccountDirectory $serviceRoot $sid
+
+        # Check a negative start control before the allowed account runs it.
+        $blocked = Start-Process -FilePath $sc -ArgumentList "start $name verify" -Credential $worker.credential -WorkingDirectory $bin -LoadUserProfile -UseNewEnvironment -PassThru -Wait
+        if ($blocked.ExitCode -ne 5) { throw 'The second desktop account was not explicitly denied.' }
+        foreach ($action in 'create', 'verify', 'remove', 'empty') {
+            $report.step = "service.$action"
+            $output = Join-Path $serviceRoot $action
+            New-Item -ItemType Directory -Path $output | Out-Null
+            Write-Host "Checking $($report.step)"
+            $started = Start-Process -FilePath $sc -ArgumentList "start $name $action" -Credential $desktop.credential -WorkingDirectory $bin -LoadUserProfile -UseNewEnvironment -PassThru -Wait
+            if ($started.ExitCode) { throw "Ordinary service start failed ($($started.ExitCode))." }
+            $instance = Get-Service -Name $name
+            $instance.WaitForStatus('Stopped', [TimeSpan]::FromSeconds(100))
+            $instance.Dispose()
+            $record = Get-Content -LiteralPath "$output\isolation.json" -Raw | ConvertFrom-Json
+            if ($record.status -ne 'passed' -or $record.elevated -ne $false -or
+                -not ($record.expected_identity -and $record.other_directory_denied)) {
+                Write-Host ($record | ConvertTo-Json)
+                throw 'Demand-start probe failed.'
+            }
+            Confirm-SyntheticProfile $output $action
+        }
+        $report.service_identity = 'per_user_virtual_account'
+        $report.service_owner_start = $true
+        $report.service_other_start_denied = $true
+    } finally {
+        & $sc delete $name
+        if ($LASTEXITCODE) { throw 'Could not remove disposable service.' }
+    }
+}
+
 $id = [guid]::NewGuid().ToString('N')
 $root = Join-Path $env:RUNNER_TEMP "vesivo-p0-$id"
 $bin = Join-Path $root 'bin'
@@ -107,6 +167,8 @@ New-Item -ItemType Directory -Path $root | Out-Null
 try {
     if ($Probe -eq 'webview') { Confirm-WebViewRuntime $root }
     $exe = Join-Path $bin "$($Probe)Probe.exe"
+    & icacls.exe $root /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)(F)' '*S-1-5-32-544:(OI)(CI)(F)' | Out-Null
+    if ($LASTEXITCODE) { throw 'Could not protect test binaries.' }
     & "$PSScriptRoot\$Probe\build.ps1" -OutputDir $bin
     $report.step = 'provision'
     $desktop = New-ProbeAccount (Join-Path $root 'desktop')
@@ -124,6 +186,7 @@ try {
         Invoke-IsolationCheck desktop create -First
         Invoke-IsolationCheck worker create -First
         Invoke-IsolationCheck worker verify
+        Test-DemandService
         Invoke-IsolationCheck desktop verify
         Invoke-IsolationCheck desktop remove
         Invoke-IsolationCheck desktop empty
