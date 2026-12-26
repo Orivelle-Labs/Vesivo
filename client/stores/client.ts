@@ -259,7 +259,7 @@ export const useClientStore = defineStore('client', () => {
   async function call<M extends ProductMethod>(method: M, params: MethodMap[M], options: RevisionChecks & {
     isCurrent?: () => boolean;
     onListError?: (message: string) => void;
-    onDeleteError?: (message: string) => void;
+    onMemoryError?: (message: string) => void;
     backgroundDiscovery?: boolean;
     retried?: boolean;
     memoryRetryOf?: string;
@@ -279,7 +279,7 @@ export const useClientStore = defineStore('client', () => {
     const reportError = (message: string, kind?: ErrorKind) => {
       if (discovery) return;
       else if (method === 'model.list' && options.onListError) options.onListError(message);
-      else if (method === 'memory.delete' && options.onDeleteError) options.onDeleteError(message);
+      else if (method.startsWith('memory.') && options.onMemoryError) options.onMemoryError(message);
       else if ((kind !== 'validation' && kind !== 'conflict') || page === feedbackPage) {
         error.value = message;
         if (kind === 'validation' || kind === 'conflict') {

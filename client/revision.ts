@@ -189,6 +189,7 @@ export function conflictReason(method:ProductMethod, message:string) {
 // effects, so tell the owner what must be reviewed before another click.
 export function revisionMessage(method:ProductMethod,params:MethodMap[ProductMethod],retried:boolean) {
   if (retried) return '仍有更新，本次操作未执行。请稍后重试。';
+  if (method==='memory.organize') return '本机状态已更新，本次未整理，请重试。';
   if (method==='memory.manage' && 'action' in params && ['confirm','dismiss'].includes(params.action))
     return '记忆建议或适用范围已更新，请重新核对。';
   if (method.startsWith('memory.')) return '记忆或适用范围已更新，请核对最新内容。';

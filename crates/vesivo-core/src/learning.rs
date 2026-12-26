@@ -523,21 +523,38 @@ impl Service {
         if week < n(&cfg["since"]) || week <= n(&self.aget(&key, V::Null)?["weekly"]) {
             return Ok(());
         }
-        let before = self.proposal_version.borrow().clone();
-        self.atomic(|| {
+        self.organize_proposals(a, Some(week))?;
+        Ok(())
+    }
+    // A manual pass never consumes a scheduled slot. Keep the weekly marker
+    // in the same transaction as the edits when a scheduled pass is due.
+    pub(crate) fn organize_proposals(
+        &self,
+        a: &str,
+        weekly_slot: Option<i64>,
+    ) -> Result<(usize, usize)> {
+        let now = self.now();
+        let (merged, disabled) = self.atomic(|| {
+            let (mut merged, mut disabled) = (0, 0);
             let mut seen = HashMap::<String, V>::new();
             for mut m in self.proposals(a, None)? {
                 if yes(&m["disabled"]) {
                     continue;
                 }
-                if !m["expiresAtMs"].is_null() && n(&m["expiresAtMs"]) <= self.now()
-                    || self.now() - n(&m["updatedAtMs"]) > 90 * 86_400_000
+                if !m["expiresAtMs"].is_null() && n(&m["expiresAtMs"]) <= now
+                    || now - n(&m["updatedAtMs"]) > 90 * 86_400_000
                 {
                     m["disabled"] = json!(true);
                     self.save_proposal(&m)?;
+                    disabled += 1;
                     continue;
                 }
-                let index = json!([m["chatId"], m["category"], terse(&m["text"])]).to_string();
+                // As in learning_proposal, a selected excerpt must keep its
+                // exact citations for the owner to be able to review it.
+                let selection = (m["source"]["type"] == "conversation_summary")
+                    .then_some(&m["source"]["messageIds"]);
+                let index =
+                    json!([m["chatId"], m["category"], terse(&m["text"]), selection]).to_string();
                 if let Some(prev) = seen.get_mut(&index) {
                     let ids = distinct(&prev["source"]["messageIds"], &m["source"]["messageIds"]);
                     prev["observations"] =
@@ -548,18 +565,21 @@ impl Service {
                     prev["updatedAtMs"] = json!(n(&prev["updatedAtMs"]).max(n(&m["updatedAtMs"])));
                     self.save_proposal(prev)?;
                     self.remove_proposal(a, s(&m["memoryId"]))?;
+                    merged += 1;
                 } else {
                     seen.insert(index, m);
                 }
             }
-            self.aset(&key, &json!({"weekly":week}))
+            if let Some(week) = weekly_slot {
+                self.aset(&format!("maintenance:{a}"), &json!({"weekly":week}))?;
+            }
+            Ok((merged, disabled))
         })?;
-        // Cleanup may be the only work this week. Invalidate an open review
-        // even when there is no subsequent learning job to publish a state.
-        if *self.proposal_version.borrow() != before {
+        // Invalidate an open review even when no learning job follows.
+        if merged > 0 || disabled > 0 {
             self.changed()?;
         }
-        Ok(())
+        Ok((merged, disabled))
     }
     fn learning_grant(&self, g: &V, c: &str) -> bool {
         g["decision"] == "allowed"

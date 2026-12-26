@@ -34,8 +34,9 @@ fn admission(method: &str, params: &V) -> Option<Admission> {
     let action = s(&params["action"]);
     Some(match method {
         "preferences.save" | "chats.discover" | "chats.markRead" | "memory.save"
-        | "tasks.local" | "tasks.capture" | "tasks.handled" | "tasks.inbox" | "tasks.create"
-        | "tasks.update" | "agent.focusSave" | "agent.focusAction" | "agent.learning" => Collector,
+        | "memory.organize" | "tasks.local" | "tasks.capture" | "tasks.handled" | "tasks.inbox"
+        | "tasks.create" | "tasks.update" | "agent.focusSave" | "agent.focusAction"
+        | "agent.learning" => Collector,
         "memory.manage" => match action {
             "confirm" | "dismiss" | "disable" => Collector,
             "global" | "chat" | "enable" if params.get("memoryVersion").is_some() => Collector,
@@ -442,6 +443,8 @@ impl Service {
                     let mut snapshot = self.snapshot()?;
                     if m == "tasks.local" || m == "tasks.create" {
                         snapshot["taskChange"] = v;
+                    } else if m == "memory.organize" {
+                        snapshot["memoryOrganization"] = v;
                     }
                     return Ok(snapshot);
                 }

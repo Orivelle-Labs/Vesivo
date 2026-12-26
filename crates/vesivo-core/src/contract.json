@@ -153,6 +153,7 @@
       "weekly",
       "weeklyHour"
     ],
+    "memory.organize": [],
     "memory.manage": [
       "memoryId",
       "action",

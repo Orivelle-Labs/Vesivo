@@ -469,6 +469,7 @@ fn validate_agent(method: &str, p: &Value) -> NativeResult<()> {
                     },
             )?;
         }
+        "memory.organize" => fields(p, &[])?,
         "memory.manage" => {
             let mut names = vec!["memoryId", "action"];
             if let Some(version) = p.get("memoryVersion") {
@@ -1309,6 +1310,22 @@ mod tests {
             method: method.into(),
             params,
             expected_revision: Some(1),
+        }
+    }
+    #[test]
+    fn manual_organization_is_a_revision_bound_write_without_settings_or_account_input() {
+        let mut r = request("memory.organize", json!({}));
+        assert!(validate_request(&r).is_ok());
+        r.expected_revision = None;
+        assert!(validate_request(&r).is_err());
+        for p in [
+            json!({"accountKey":"other"}),
+            json!({"weekly":true}),
+            json!({"modelFingerprint":"a".repeat(64)}),
+            json!({"memoryId":"p1"}),
+            json!(null),
+        ] {
+            assert!(validate_request(&request("memory.organize", p)).is_err());
         }
     }
     #[test]

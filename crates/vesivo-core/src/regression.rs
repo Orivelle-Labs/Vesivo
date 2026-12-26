@@ -103,9 +103,10 @@ fn every_method_on_empty_storage_matches_js_admission_and_revision() {
     );
     assert_eq!(
         fields["fields"].as_object().unwrap().len(),
-        results.len() + 7
+        results.len() + 8
     );
     for (m, parameters) in [
+        ("memory.organize", json!([])),
         ("diagnostics.list", json!([])),
         (
             "diagnostics.configure",
@@ -129,6 +130,16 @@ fn every_method_on_empty_storage_matches_js_admission_and_revision() {
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+#[test]
+fn organizing_without_a_local_owner_is_refused() {
+    let dir = Dir::new();
+    let host = Arc::new(Local::default());
+    let mut sv = dir.open(&host);
+    let r =
+        json!({"requestId":"organize","method":"memory.organize","params":{},"expectedRevision":0});
+    assert_eq!(sv.handle(&r, false)["error"]["kind"], "auth");
+    assert!(host.0.lock().unwrap().is_empty());
 }
 #[test]
 fn close_preference_survives_other_edits_and_restart() {

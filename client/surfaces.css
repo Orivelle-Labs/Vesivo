@@ -329,6 +329,13 @@
 #vesivo-ui .vx .vs-reka-switch[data-state=checked] {background:var(--primary)}
 #vesivo-ui .vx .vs-reka-switch[data-state=checked] .vs-reka-thumb {transform:translateX(14px)}
 #vesivo-ui .vx .dialog-config .weekly-row {border-top:var(--rule)}
+#vesivo-ui .vx .weekly-row .organize-once {flex:none;width:112px;padding:0 8px;color:var(--blue);font-size:13.5px;font-weight:580;background:var(--tint);border-color:color-mix(in srgb,var(--focus) 52%,var(--line))}
+#vesivo-ui .vx .weekly-row .organize-once.btn:hover:enabled {background:var(--highlight);border-color:var(--blue)}
+#vesivo-ui .vx .weekly-row .organize-once .ic {width:17px;height:17px;stroke-width:1.85}
+#vesivo-ui .vx .weekly-row .organize-note.done {display:flex;align-items:center;gap:5px;color:var(--good)}
+#vesivo-ui .vx .weekly-row .organize-note.failed {color:var(--red)}
+#vesivo-ui .vx .weekly-row .organize-note .ic {width:15px;height:15px;stroke-width:2}
+#vesivo-ui .vx .dialog-config .weekly-plan {min-height:36px;color:var(--sub)}
 #vesivo-ui .vx .dialog-config .setting:not(:last-child) {padding-bottom:17px}
 #vesivo-ui .vx .setting {display:flex;align-items:center;justify-content:space-between;gap:10px;font-size:13.5px}
 #vesivo-ui .vx .setting>label {margin-right:auto;color:var(--sub)}
