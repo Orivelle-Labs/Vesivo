@@ -7,6 +7,31 @@ import * as memory from '../../../client/memory.ts';
 import * as agent from '../../../client/agent.ts';
 import { componentScript } from './component-script-fixture.mjs';
 
+test('memory columns preserve category, source order and legacy rows while searching saved notes', () => {
+  const row = (id, category, kind = 'owner_preference', source = 'manual') => ({
+    memoryId:id, category, kind, source:{ type:source }, text:'note '+id, allowedChatIds:[id],
+  });
+  const rows = [
+    row('case', 'experience'), row('style', 'style'), row('old-rule', undefined, 'fact'),
+    row('old-case', undefined, 'owner_preference', 'reply_review'), row('old-habit'), row('rule', 'knowledge', 'fact'),
+  ];
+  const proposals = rows.map(r => ({ ...r, pending:true })).reverse();
+  const names = new Map([['case','Design'],['style','Design']]);
+  const ids = values => values.map(m => m.memoryId);
+  const [library, preferences] = memory.memorySections(rows, proposals, {}, '', names);
+  assert.deepEqual(ids(library.saved), ['case','old-rule','old-case','rule']);
+  assert.deepEqual(ids(preferences.saved), ['style','old-habit']);
+  const [left,right] = memory.memorySections(rows, proposals, {preferences:'habit'}, ' design ', names);
+  assert.deepEqual(ids(left.saved), ['case']);
+  assert.deepEqual(ids(right.saved), []);
+  assert.deepEqual([left.total,right.total], [4,2]);
+  assert.deepEqual(ids(left.pending), ['rule','old-case','old-rule','case']);
+  assert.deepEqual(ids(right.pending), ['old-habit','style']);
+  assert.deepEqual(ids(memory.memorySections(rows, proposals, {}, '处理经验', names)[0].saved), ['case','old-case']);
+  assert.equal(rows[3].category, undefined);
+  assert.deepEqual(memory.memoryOptions.map(o => o.value), ['knowledge','experience','habit','style']);
+});
+
 function setup(t, name, props, client, emit) {
   const scope = Vue.effectScope();
   t.after(() => scope.stop());
@@ -18,7 +43,7 @@ function setup(t, name, props, client, emit) {
     '../memory': memory, '../agent': agent,
     '../composables/useMemorySource': { useMemorySource: () => ({}) },
     './MemoryScopePicker.vue': stub, './ConversationAvatar.vue': stub, './MemoryExchange.vue': stub,
-    './Icon.vue': stub, './ChoiceMenu.vue': stub, './Modal.vue': stub,
+    './Icon.vue': stub, './ChoiceMenu.vue': stub, './Modal.vue': stub, './MemoryTypeTag.vue': stub,
   });
   return scope.run(() => component.setup(props, { expose() {}, emit }));
 }

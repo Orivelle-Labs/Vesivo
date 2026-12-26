@@ -1,4 +1,4 @@
-import type { AgentMemory } from '../shared/agent';
+import type { AgentMemory, MemoryCategory } from '../shared/agent';
 import type { Chat, ClientSnapshot } from '../shared/ipc';
 
 /** Only stored rows have independent versions. Quotes and learning samples
@@ -24,12 +24,40 @@ export function sameReviewContext(before: ClientSnapshot, after: ClientSnapshot)
   return context(before) === context(after);
 }
 
-export const groups = [
-  {kind:'knowledge',label:'知识',icon:'openbook'}, {kind:'experience',label:'经验',icon:'light'},
-  {kind:'habit',label:'习惯',icon:'repeat'}, {kind:'style',label:'交流风格',icon:'messages'},
+export const memoryTypes = {
+  knowledge: { label: '业务知识', icon: 'openbook' },
+  experience: { label: '处理经验', icon: 'light' },
+  habit: { label: '做事习惯', icon: 'repeat' },
+  style: { label: '交流风格', icon: 'messages' },
+} as const satisfies Record<MemoryCategory, { label: string; icon: string }>;
+
+// Columns are a view over the original categories. Save and review still use
+// the category of each record, including its own scope and source checks.
+const memoryGroups = [
+  { id: 'library', label: '知识库', icon: 'openbook', types: ['knowledge', 'experience'] },
+  { id: 'preferences', label: '个人偏好', icon: 'sliders', types: ['habit', 'style'] },
 ] as const;
-export const memoryOptions = groups.map(({kind:value,label}) => ({value,label}));
+export type MemoryGroup = typeof memoryGroups[number]['id'];
+export type MemoryFilters = Partial<Record<MemoryGroup, MemoryCategory>>;
+export const memoryOptions = memoryGroups.flatMap(group =>
+  group.types.map(value => ({ value, label: memoryTypes[value].label })));
 export const category=(m:AgentMemory)=>m.category??(m.kind==='owner_preference'?m.source.type==='reply_review'?'experience':'habit':'knowledge');
+
+export function memorySections(items: AgentMemory[], proposals: AgentMemory[], filters: MemoryFilters,
+  query: string, chatNames: ReadonlyMap<string, string>) {
+  const term = query.trim().toLocaleLowerCase();
+  return memoryGroups.map(group => {
+    const belongs = (m: AgentMemory) => group.types.some(type => type === category(m));
+    const all = items.filter(belongs);
+    const selected = filters[group.id];
+    const saved = all.filter(m => (!selected || category(m) === selected) && (
+      !term || m.text.toLocaleLowerCase().includes(term) || memoryTypes[category(m)].label.includes(term)
+      || m.allowedChatIds.some(id => chatNames.get(id)?.toLocaleLowerCase().includes(term))
+    ));
+    // Preserve the review queue's original order and count across saved-list filters.
+    return { ...group, total: all.length, saved, pending: proposals.filter(belongs) };
+  });
+}
 
 export interface MemoryScope {
   scope: 'chat' | 'global';

@@ -8,6 +8,7 @@ import { useClientStore } from '../stores/client';
 import { sourceDate, useMemorySource } from '../composables/useMemorySource';
 import ConversationAvatar from './ConversationAvatar.vue';
 import MemoryExchange from './MemoryExchange.vue';
+import MemoryTypeTag from './MemoryTypeTag.vue';
 import Icon from './Icon.vue';
 import ChoiceMenu from './ChoiceMenu.vue';
 import Modal from './Modal.vue';
@@ -29,7 +30,6 @@ const editChanged = computed(() => !!editId.value && original.value !== JSON.str
 const canDecide = computed(() => props.ready && !client.busy && !editChanged.value);
 const scope = ref(chatScope('')), editScope = ref(chatScope(''));
 const { chat, title, messages, time, missing, sourceOpen } = useMemorySource(current);
-const labels = {knowledge:'知识要点',experience:'经验总结',habit:'个人习惯',style:'交流风格'};
 function edit(m?:AgentMemory) {
   editScope.value = copyScope(scope.value);
   original.value=m ? JSON.stringify(m) : '';
@@ -90,19 +90,19 @@ async function decide(memoryId:string,action:'confirm'|'dismiss') {
       </button>
       <div v-else class="missing">{{missing}}</div>
       <div class="summarytitle">
-        <b>{{labels[category(current)]}}</b>
+        <b><MemoryTypeTag :type="category(current)"/></b>
         <button v-if="messages.length" class="peek" @click="sourceOpen=true">查看对话<Icon name="right"/></button>
       </div>
       <p class="learning-note vs-preserve-text">{{current.text}}</p>
     </div>
     <div class="btns">
-      <button class="text return-list" aria-label="返回记忆" title="返回记忆" @click="emit('close')"><Icon name="back"/></button>
       <MemoryScopePicker :key="current.memoryId" v-model="scope" compact :chat-id="current.chatId" :category="category(current)"/>
       <button class="text" :disabled="!canDecide" @click="decide(current.memoryId,'dismiss')">忽略</button>
       <button class="text" :disabled="!canDecide" @click="edit(current)">编辑</button>
       <button class="btn primary" :disabled="!canDecide" @click="decide(current.memoryId,'confirm')">确认写入</button>
     </div>
   </article>
+  <button v-if="current" class="text return-list" @click="emit('close')"><Icon name="back"/>返回记忆</button>
   <Modal v-if="current && messages.length" v-model:open="sourceOpen" title="对话片段" surface>
     <header class="dlg-title">
       <h2 aria-hidden="true">对话片段</h2>
