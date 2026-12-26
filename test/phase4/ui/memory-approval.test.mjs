@@ -41,12 +41,70 @@ function setup(t, name, props, client, emit) {
     vue: { ...Vue, onBeforeUnmount: Vue.onScopeDispose },
     '../stores/client': { useClientStore: () => client },
     '../memory': memory, '../agent': agent,
+    '../model-state': { savedModelName: () => 'fixture' },
+    './Toggle.vue': stub, '../assets/learning-book.svg': stub,
     '../composables/useMemorySource': { useMemorySource: () => ({}) },
     './MemoryScopePicker.vue': stub, './ConversationAvatar.vue': stub, './MemoryExchange.vue': stub,
     './Icon.vue': stub, './ChoiceMenu.vue': stub, './Modal.vue': stub, './MemoryTypeTag.vue': stub,
   });
   return scope.run(() => component.setup(props, { expose() {}, emit }));
 }
+
+test('manual organization keeps unsaved settings and confines delayed feedback to the original dialog', async t => {
+  t.mock.timers.enable({apis:['setTimeout']});
+  let respond;
+  const requests=[];
+  const client=Vue.reactive({
+    snapshot:{connection:{accountAlias:'owner',sessionId:'a',identityState:'verified'},
+      agent:{learning:{enabled:false,scheduled:true,weekly:false,hour:22,weekDay:0,weeklyHour:22}}},
+    busy:false,isPending:method=>method==='memory.organize'&&client.busy,
+    call(method,params,options){
+      requests.push([method,params]);
+      client.busy=true;
+      return new Promise(resolve=>{respond=(counts,error)=>{
+        client.busy=false;
+        if(error)options.onMemoryError(error);
+        resolve(counts?{memoryOrganization:counts}:undefined);
+      };});
+    },
+  });
+  const ui=setup(t,'LearningPanel',{},client);
+  ui.edit();
+  ui.weeklyHour.value=7;
+  const first=ui.organize();
+  assert.ok(ui.organizing.value);
+  await ui.organize();
+  assert.deepEqual(requests,[['memory.organize',{}]]);
+  ui.weekDay.value=4;
+  respond({merged:3,disabled:0});
+  await first;
+  assert.equal(ui.organization.value.message,'已合并 3 条重复建议。');
+  assert.equal(ui.weeklyHour.value,7);
+  assert.equal(ui.weekDay.value,4);
+  assert.equal(client.snapshot.agent.learning.weeklyHour,22);
+  t.mock.timers.tick(4000);
+  assert.equal(ui.organization.value,undefined);
+  const failed=ui.organize();
+  respond(null,'未能保存');
+  await failed;
+  assert.deepEqual(ui.organization.value,{message:'未能保存',failed:true});
+  const late=ui.organize();
+  ui.open.value=false;
+  ui.edit();
+  respond({merged:0,disabled:1});
+  await late;
+  assert.equal(ui.organization.value,undefined);
+  const switched=ui.organize();
+  client.snapshot.connection.sessionId='b';
+  assert.equal(ui.open.value,false);
+  respond(null,'属于旧会话的错误');
+  await switched;
+  assert.equal(ui.organization.value,undefined);
+  client.snapshot.connection.accountAlias=null;
+  ui.edit();
+  await ui.organize();
+  assert.equal(requests.length,4);
+});
 
 test('narrowing a global memory restores selected chats or save-only without adding its source', async t => {
   for (const allowedChatIds of [['b','c'], []]) {

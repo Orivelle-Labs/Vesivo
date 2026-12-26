@@ -110,7 +110,7 @@ async function remove() {
     return deleting.value === shown && sameRecord(rows?.find(m=>m.memoryId===shown.memoryId), shown);
   };
   const result = await client.call('memory.delete', { memoryId: shown.memoryId }, {
-    canRetryDelete, onDeleteError: message => { if (deleting.value===shown) deleteError.value = message; }
+    canRetryDelete, onMemoryError: message => { if (deleting.value===shown) deleteError.value = message; }
   });
   if (result && deleting.value===shown) {
     deleting.value = undefined;

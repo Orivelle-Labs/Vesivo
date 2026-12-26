@@ -21,6 +21,7 @@ pub(crate) enum Operation {
     SaveMemory,
     DeleteMemory,
     ManageMemory,
+    OrganizeMemory,
     Learn,
     Scheduled,
     Conversation,
@@ -279,6 +280,7 @@ impl Trace {
             "memory.save" => Operation::SaveMemory,
             "memory.delete" => Operation::DeleteMemory,
             "memory.manage" => Operation::ManageMemory,
+            "memory.organize" => Operation::OrganizeMemory,
             _ => return None,
         };
         let first = match (op, action) {

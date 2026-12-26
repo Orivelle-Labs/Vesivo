@@ -193,6 +193,8 @@ try {
     return route.fulfill({ path: join(dist, url.pathname === '/' ? 'index.html' : url.pathname) });
   });
   let conflictOnDiscovery = true, conflictOnLearning = true;
+  const organizationDelay=deferred();
+  const organizations=[];
   let conflictOnResume = false;
   let queuedDraft;
   let reauthorizations=0;
@@ -221,6 +223,17 @@ try {
     // Synthetic display only. The native pipe tests bind the actual selected
     // texts, check the single-use model call, and persist the proposal.
     const local=data=>({requestId:request.requestId,ok:true,revision:service.revision,data});
+    // The archived service has no manual action. Project the Rust reply only,
+    // leaving the saved learning configuration and the model fixture alone.
+    if(request.method==='memory.organize'){
+      assert.deepEqual(request.params,{});
+      assert.equal(request.expectedRevision,service.revision);
+      organizations.push(request);
+      if(organizations.length===1)await organizationDelay.promise;
+      service.bump();
+      const memoryOrganization=organizations.length===1?{merged:0,disabled:0}:{merged:2,disabled:1};
+      return local({...nativeView(service.snapshot()),memoryOrganization});
+    }
     // The archival worker cannot recheck. The original live approval
     // represents the new ID returned by the native recheck transaction.
     if (request.method==='approvals.decide' && request.params.approvalId==='timed-out-draft') {
@@ -1498,12 +1511,22 @@ try {
   conflictOnLearning=true;
   const learningSwitch=dialog.getByRole('switch',{name:'回复学习'});
   const schedule=dialog.getByRole('switch',{name:'定期总结'});
-  const weekly=dialog.getByRole('switch',{name:'定期整理'});
+  const weekly=dialog.getByRole('switch',{name:'每周自动整理'});
+  const organize=dialog.getByRole('button',{name:'整理一次'});
   const hour=dialog.getByRole('combobox',{name:'每日总结'});
   const weekday=dialog.getByRole('combobox',{name:'每周整理'});
   const weeklyHour=dialog.getByRole('combobox',{name:'整理时间'});
   assert.ok(!await learningSwitch.isChecked());
   assert.equal(await dialog.getByRole('combobox').count(),0);
+  const beforeOrganization=[modelRequests.length,sends.length,commands.filter(m=>m==='agent.learnNow').length];
+  assert.ok(await organize.isEnabled());
+  await organize.click();
+  await button('整理中…').waitFor();
+  assert.ok(await button('整理中…').isDisabled());
+  assert.ok(await button('保存').isDisabled());
+  organizationDelay.resolve();
+  await dialog.getByText('没有需要整理的建议。').waitFor();
+  assert.ok(!await learningSwitch.isChecked());
   await learningSwitch.click();assert.ok(await schedule.isChecked());
   assert.ok(await weekly.isChecked());
   await schedule.click();assert.equal(await hour.count(),0);
@@ -1511,6 +1534,14 @@ try {
   await screenshot('weekly-only');
   await weekly.click();assert.equal(await dialog.getByRole('combobox').count(),0);
   await screenshot('manual-only');
+  await organize.click();
+  await dialog.getByText('已合并 2 条重复建议，停用 1 条过期建议。').waitFor();
+  assert.equal(organizations.length,2);
+  assert.ok(await learningSwitch.isChecked()&&!await weekly.isChecked()&&!await schedule.isChecked());
+  assert.equal(service.snapshot().agent.learning.enabled,false);
+  assert.equal(commands.filter(m=>m==='agent.learning').length,previousSaves);
+  assert.deepEqual([modelRequests.length,sends.length,commands.filter(m=>m==='agent.learnNow').length],beforeOrganization);
+  await screenshot('organized');
   await schedule.click();assert.ok(await hour.isEnabled());
   assert.equal(await weeklyHour.count(),0);assert.equal(await weekday.count(),0);
   await schedule.click();await weekly.click();
@@ -1524,6 +1555,7 @@ try {
   await pick(hour,String(nextHour).padStart(2,'0')+':00');
   await click('同意并开启');await dialog.waitFor({state:'hidden'});
   assert.ok(service.snapshot().agent.learning.enabled);
+  assert.equal(await button('整理一次').count(),0);
   assert.deepEqual(weeklySettings,{weekly:true,weeklyHour:8});
   assert.equal(service.snapshot().agent.learning.weekDay,3);
   await page.getByText(/每周三 08:00 整理/).waitFor();

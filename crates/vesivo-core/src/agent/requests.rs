@@ -105,6 +105,12 @@ impl Service {
                 self.learning_end(Code::Cancelled);
                 self.agent.manual_batches.clear();
             }
+            "memory.organize" => {
+                self.local_owner()?;
+                let (merged, disabled) = self.organize_proposals(&account, None)?;
+                // Local maintenance must not kick the scheduler or start learning.
+                return Ok(json!({"merged": merged, "disabled": disabled}));
+            }
             "memory.manage" => {
                 self.local_owner()?;
                 self.agent_tx(|| {

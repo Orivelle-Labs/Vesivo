@@ -21,9 +21,22 @@ const model=computed(()=>client.snapshot?.model);
 const modelName=computed(()=>savedModelName(model.value,model.value?.models?.learning));
 const open=ref(false),enabled=ref(false),scheduled=ref(true),weekly=ref(true);
 const hour=ref(22),weekDay=ref(0),weeklyHour=ref(22);
-let formVersion=0;
+const organizing=computed(()=>client.isPending('memory.organize'));
+const canOrganize=computed(()=>!client.busy&&!!client.snapshot?.connection.accountAlias);
+const organization=ref<{message:string;failed:boolean}>();
+let formVersion=0,dialogSession=0;
+let feedbackTimer:ReturnType<typeof setTimeout>|undefined;
+function clearOrganization(){
+ clearTimeout(feedbackTimer);
+ organization.value=undefined;
+}
+function endSession(){
+ dialogSession++;
+ clearOrganization();
+}
 watch([open,enabled,scheduled,hour,weekly,weekDay,weeklyHour],()=>{formVersion++;},{flush:'sync'});
-onBeforeUnmount(()=>{formVersion++;});
+watch(open,endSession,{flush:'sync'});
+onBeforeUnmount(()=>{formVersion++;endSession();});
 const timeLabel=(n:number)=>String(n).padStart(2,'0')+':00';
 const hours=Array.from({length:24},(_,value)=>({value,label:timeLabel(value)}));
 const weekdays=['周一','周二','周三','周四','周五','周六','周日'].map((label,i)=>({label,value:(i+1)%7}));
@@ -44,9 +57,10 @@ const summary=computed(()=>{
  return [c.messages&&c.messages+' 条消息记录',c.outcomes&&c.outcomes+' 个任务结果'].filter(Boolean).join('、')+'待总结';
 });
 const mismatch=computed(()=>current.value?.enabled&&current.value.modelFingerprint!==model.value?.fingerprint);
-watch([()=>client.snapshot?.connection.accountAlias,()=>client.snapshot?.connection.sessionId,()=>model.value?.fingerprint],()=>{
+watch([()=>client.snapshot?.connection.accountAlias,()=>client.snapshot?.connection.sessionId,
+ ()=>client.snapshot?.connection.identityState,()=>model.value?.fingerprint],()=>{
  open.value=false;
-});
+},{flush:'sync'});
 const unavailable=computed(()=>{
  const c=current.value;
  if(!c?.enabled)return '学习未开启';
@@ -62,6 +76,27 @@ async function learnNow(confirmation?:string){
  if(unavailable.value||!fingerprint||client.busy)return;
  if(confirmation!==current.value?.confirmation)return;
  await client.call('agent.learnNow',{modelFingerprint:fingerprint,...(confirmation?{confirmation}:{})});
+}
+async function organize(){
+ if(!open.value||!canOrganize.value)return;
+ clearOrganization();
+ const session=dialogSession;
+ let error='';
+ // Let the store apply the new proposal list even if this dialog closes.
+ // Only the result line belongs to the dialog that started the action.
+ const result=await client.call('memory.organize',{},{
+  onMemoryError:message=>{error=message;},
+ }) as {memoryOrganization?:{merged:number;disabled:number}}|undefined;
+ if(session!==dialogSession)return;
+ const counts=result?.memoryOrganization;
+ if(!counts){
+  organization.value={message:error||'未能核对整理结果，请查看待确认建议。',failed:true};
+ }else{
+  const {merged,disabled}=counts;
+  const parts=[merged&&`合并 ${merged} 条重复建议`,disabled&&`停用 ${disabled} 条过期建议`].filter(Boolean);
+  organization.value={message:parts.length?'已'+parts.join('，')+'。':'没有需要整理的建议。',failed:false};
+ }
+ feedbackTimer=setTimeout(clearOrganization,4000);
 }
 function edit(){
  const cfg=current.value;if(!cfg)return;
@@ -128,13 +163,27 @@ async function save(){
           <ChoiceMenu id="daily" v-model="hour" label="每日总结" :options="hours"/>
         </div>
         <div class="switchrow weekly-row">
-          <div><h3>定期整理</h3><p>每周在本机合并重复的待确认建议，停用过期建议。</p></div>
-          <Toggle label="定期整理" :model-value="weekly&&enabled" :disabled="!enabled" @update:model-value="weekly=$event"/>
+          <div>
+            <h3>记忆整理</h3>
+            <p class="organize-note" :class="{done:organization&&!organization.failed,failed:organization?.failed}"
+              :role="organization?.failed?'alert':'status'">
+              <Icon v-if="organization&&!organization.failed" name="check"/>
+              {{organization?.message||'在本机合并重复的待确认建议，停用过期项。'}}
+            </p>
+          </div>
+          <button type="button" class="btn organize-once" :disabled="!canOrganize" :aria-busy="organizing"
+            :title="!client.snapshot?.connection.accountAlias?'请先连接本人账号':undefined" @click="organize">
+            <Icon name="stack"/>{{organizing?'整理中…':'整理一次'}}
+          </button>
         </div>
-        <div v-if="enabled&&weekly" class="setting">
-          <Icon name="calendar"/><label for="weekly">每周整理</label>
-          <ChoiceMenu id="weekly" v-model="weekDay" label="每周整理" :options="weekdays"/>
-          <ChoiceMenu id="weekly-hour" v-model="weeklyHour" label="整理时间" :options="hours"/>
+        <div class="setting weekly-plan">
+          <Icon name="calendar"/><span>每周自动整理</span>
+          <Toggle label="每周自动整理" :model-value="weekly&&enabled" :disabled="!enabled" @update:model-value="weekly=$event"/>
+          <div class="push"/>
+          <template v-if="enabled&&weekly">
+            <ChoiceMenu id="weekly" v-model="weekDay" label="每周整理" :options="weekdays"/>
+            <ChoiceMenu id="weekly-hour" v-model="weeklyHour" label="整理时间" :options="hours"/>
+          </template>
         </div>
         <p v-if="enabled&&mismatch" class="vs-inline-notice">学习模型已变更，仅总结确认后的新样本。</p>
         <p v-if="!enabled&&current?.enabled" class="vs-inline-notice">关闭后停止积累，清除待总结样本，保留已有记忆。</p>

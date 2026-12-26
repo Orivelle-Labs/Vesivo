@@ -580,6 +580,26 @@ test('collector refresh cannot block a learning save or silently override a chan
   }
 });
 
+test('manual organization refreshes a stale state without retrying or leaking dialog errors',async t=>{
+  const client=reviewFixture(t);
+  const next={...client.snapshot,revision:2};
+  const requests=[],errors=[];
+  mockIPC((_,{request})=>{
+    requests.push(request);
+    const result={requestId:request.requestId,revision:2};
+    if(request.method==='snapshot')return {...result,ok:true,data:next};
+    return {...result,ok:false,error:{kind:'conflict',code:'stale_revision'}};
+  });
+  const reply=await client.call('memory.organize',{},{onMemoryError:message=>errors.push(message)});
+  assert.equal(reply,undefined);
+  assert.deepEqual(requests.map(r=>r.method),['memory.organize','snapshot']);
+  assert.equal(requests[0].expectedRevision,1);
+  assert.deepEqual(requests[0].params,{});
+  assert.equal(client.snapshot.revision,2);
+  assert.deepEqual(errors,['本机状态已更新，本次未整理，请重试。']);
+  assert.equal(client.error,null);
+});
+
 test('one deletion confirmation survives an unrelated revision only before the worker claims it',async t=>{
   const client=reviewFixture(t);
   const initial=structuredClone(client.snapshot);
@@ -625,7 +645,7 @@ test('one deletion confirmation survives an unrelated revision only before the w
     };
     const errors=[];
     const ok=await client.call('memory.delete',{memoryId:row.memoryId},mode==='unguarded'?{}:{
-      canRetryDelete,onDeleteError:message=>errors.push(message),
+      canRetryDelete,onMemoryError:message=>errors.push(message),
     });
     assert.deepEqual(attempts.map(a=>a.expectedRevision),['read','again'].includes(mode)?[1,2]:[1],mode);
     assert.equal(new Set(attempts.map(a=>a.requestId)).size,attempts.length);

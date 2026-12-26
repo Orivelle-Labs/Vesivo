@@ -10,6 +10,7 @@ impl Operation {
             Self::Check => ("飞书连接", "核对飞书登录"),
             Self::SaveMemory => ("记忆", "保存记忆"),
             Self::ManageMemory => ("记忆", "更新记忆"),
+            Self::OrganizeMemory => ("记忆", "整理待确认建议"),
             Self::DeleteMemory => ("记忆", "删除记忆"),
             Self::Learn => ("学习", "立即学习"),
             Self::Scheduled => ("学习", "定期总结"),
