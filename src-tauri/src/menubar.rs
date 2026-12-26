@@ -10,19 +10,45 @@ use std::{
     time::{Duration, Instant},
 };
 use tauri::{
-    AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, WebviewUrl, WebviewWindow,
-    WebviewWindowBuilder, WindowEvent,
+    AppHandle, Emitter, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent,
+    tray::{MouseButton, MouseButtonState, TrayIconEvent},
 };
+#[cfg(not(windows))]
+use tauri::{LogicalPosition, LogicalSize};
+
+#[cfg(any(windows, test))]
+mod placement_windows;
+
+#[cfg(all(windows, feature = "windows-acceptance"))]
+mod acceptance_windows;
+
+#[cfg(all(windows, feature = "windows-acceptance"))]
+pub(crate) fn acceptance(app: &tauri::AppHandle) -> Result<(), &'static str> {
+    acceptance_windows::inspect(app)
+}
 
 const LABEL: &str = "menubar";
 const PATH: &str = "menubar.html";
 const WIDTH: f64 = 366.0;
 const HEIGHT: f64 = 438.0;
+const BLUR_GUARD: Duration = Duration::from_millis(180);
 
 #[derive(Default)]
 struct Panel {
     ready: AtomicBool,
     blurred: Mutex<Option<Instant>>,
+    #[cfg(windows)]
+    ignore_release: AtomicBool,
+}
+
+impl Panel {
+    fn just_blurred(&self) -> bool {
+        self.blurred
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take()
+            .is_some_and(|when| when.elapsed() < BLUR_GUARD)
+    }
 }
 
 #[derive(Clone, Copy, Deserialize, Serialize)]
@@ -126,6 +152,7 @@ pub(crate) fn hide(app: &AppHandle) {
 
 // All coordinates are logical points on the clicked display, including screens
 // left of or above the primary screen and displays with a different scale.
+#[cfg(any(not(windows), test))]
 fn placement(
     anchor_x: f64,
     bottom: f64,
@@ -148,6 +175,40 @@ fn show(panel: &WebviewWindow, rect: tauri::Rect) -> tauri::Result<()> {
         .monitor_from_point(p.x + s.width / 2., p.y + s.height / 2.)?
         .or(panel.app_handle().primary_monitor()?)
         .ok_or_else(|| std::io::Error::other("No tray display"))?;
+    position(panel, rect, &monitor)?;
+    panel.show()?;
+    panel.set_focus()?;
+    panel.emit_to(LABEL, "vesivo://menubar-opened", ())?;
+    panel.emit_to("main", "vesivo://menubar", Action::Ready)
+}
+
+#[cfg(windows)]
+fn position(
+    panel: &WebviewWindow,
+    rect: tauri::Rect,
+    monitor: &tauri::Monitor,
+) -> tauri::Result<()> {
+    let scale = monitor.scale_factor();
+    let icon = tauri::PhysicalRect {
+        position: rect.position.to_physical::<i32>(scale),
+        size: rect.size.to_physical::<u32>(scale),
+    };
+    let screen = tauri::PhysicalRect {
+        position: *monitor.position(),
+        size: *monitor.size(),
+    };
+    let bounds = placement_windows::place(icon, screen, *monitor.work_area(), scale);
+    // Move first, then size in target-display pixels after the DPI transition.
+    panel.set_position(bounds.position)?;
+    panel.set_size(bounds.size)
+}
+
+#[cfg(not(windows))]
+fn position(
+    panel: &WebviewWindow,
+    rect: tauri::Rect,
+    monitor: &tauri::Monitor,
+) -> tauri::Result<()> {
     let scale = monitor.scale_factor();
     let p = rect.position.to_logical::<f64>(scale);
     let s = rect.size.to_logical::<f64>(scale);
@@ -161,14 +222,69 @@ fn show(panel: &WebviewWindow, rect: tauri::Rect) -> tauri::Result<()> {
         (size.width, size.height),
     );
     panel.set_size(LogicalSize::new(w, h))?;
-    panel.set_position(LogicalPosition::new(x, y))?;
-    panel.show()?;
-    panel.set_focus()?;
-    panel.emit_to(LABEL, "vesivo://menubar-opened", ())?;
-    panel.emit_to("main", "vesivo://menubar", Action::Ready)
+    panel.set_position(LogicalPosition::new(x, y))
 }
 
-pub(crate) fn toggle(app: &AppHandle, rect: tauri::Rect) {
+pub(crate) fn tray_event(app: &AppHandle, event: TrayIconEvent) {
+    use MouseButton::Left;
+    use MouseButtonState::Up;
+    match event {
+        #[cfg(windows)]
+        TrayIconEvent::Click {
+            button: Left,
+            button_state: MouseButtonState::Down,
+            ..
+        } => {
+            if let Some(state) = app.try_state::<Panel>() {
+                // The shell can blur the panel before delivering the press.
+                // Consume this gesture even when the user holds the button.
+                let dismiss = state.just_blurred()
+                    || app
+                        .get_webview_window(LABEL)
+                        .is_some_and(|panel| panel.is_visible().unwrap_or(false));
+                state.ignore_release.store(dismiss, Ordering::SeqCst);
+                if dismiss {
+                    hide(app);
+                }
+            }
+        }
+        #[cfg(windows)]
+        TrayIconEvent::DoubleClick { button: Left, .. } => {
+            // WM_LBUTTONDBLCLK replaces the second down, but still has an up.
+            if let Some(state) = app.try_state::<Panel>() {
+                state.ignore_release.store(true, Ordering::SeqCst);
+            }
+            lifecycle::show_window(app);
+        }
+        #[cfg(windows)]
+        TrayIconEvent::Click {
+            button: MouseButton::Right,
+            button_state: MouseButtonState::Down,
+            ..
+        } => {
+            // The tray already owns the native right-click menu.
+            hide(app);
+        }
+        TrayIconEvent::Click {
+            button: Left,
+            button_state: Up,
+            rect,
+            ..
+        } => {
+            #[cfg(windows)]
+            if app
+                .try_state::<Panel>()
+                .is_some_and(|state| state.ignore_release.swap(false, Ordering::SeqCst))
+            {
+                return;
+            }
+            toggle(app, rect);
+        }
+        _ => {}
+    }
+}
+
+fn toggle(app: &AppHandle, rect: tauri::Rect) {
     let Some(panel) = app.get_webview_window(LABEL) else {
         return lifecycle::show_window(app);
     };
@@ -177,13 +293,7 @@ pub(crate) fn toggle(app: &AppHandle, rect: tauri::Rect) {
     }
     let state = app.state::<Panel>();
     // A status-item press can blur the panel before the mouse-up arrives.
-    if state
-        .blurred
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .take()
-        .is_some_and(|when| when.elapsed() < Duration::from_millis(180))
-    {
+    if state.just_blurred() {
         return;
     }
     if !state.ready.load(Ordering::SeqCst) || show(&panel, rect).is_err() {
@@ -204,7 +314,7 @@ pub(crate) fn menubar_publish(
     {
         return Err(());
     }
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", windows))]
     lifecycle::show_pending(&app, summary.pending);
     app.emit_to(LABEL, "vesivo://menubar-summary", summary)
         .map_err(|_| ())

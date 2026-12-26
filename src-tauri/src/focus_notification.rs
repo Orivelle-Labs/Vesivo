@@ -2,12 +2,26 @@
 //! message text or model output in lock-screen notifications.
 use serde_json::Value;
 
+#[cfg(windows)]
+mod windows;
+#[cfg(all(windows, feature = "windows-acceptance"))]
+pub(crate) use windows::acceptance;
+#[cfg(windows)]
+pub(crate) use windows::{initialize, shutdown};
+
+#[cfg(any(windows, target_os = "macos"))]
+const TITLE: &str = "Vesivo · 重点关注";
+#[cfg(any(windows, target_os = "macos"))]
+const BODY: &str = "关注的群有紧急进展，请打开会话查看。";
+
 pub(crate) fn observe(snapshot: &Value) {
     #[cfg(target_os = "macos")]
     if let Some(kind) = event(snapshot) {
         macos::deliver(kind);
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(windows)]
+    windows::observe(snapshot);
+    #[cfg(not(any(windows, target_os = "macos")))]
     let _ = snapshot;
 }
 
@@ -17,26 +31,26 @@ enum Event {
     Urgent,
 }
 
+fn running(s: &Value) -> bool {
+    s["runtime"]["paused"] == false
+        && s["runtime"]["sleeping"] == false
+        && s["agent"]["enabled"] == true
+}
+
 fn event(s: &Value) -> Option<Event> {
     if s["connection"]["identityState"] != "verified" {
         return None;
     }
     match s["agent"]["focus"]["alert"].as_str()? {
         "request" => Some(Event::Request),
-        "urgent"
-            if s["runtime"]["paused"] == false
-                && s["runtime"]["sleeping"] == false
-                && s["agent"]["enabled"] == true =>
-        {
-            Some(Event::Urgent)
-        }
+        "urgent" if running(s) => Some(Event::Urgent),
         _ => None,
     }
 }
 
 #[cfg(target_os = "macos")]
 mod macos {
-    use super::Event;
+    use super::{BODY, Event, TITLE};
     use block2::RcBlock;
     use objc2::{
         class, msg_send,
@@ -68,8 +82,8 @@ mod macos {
                 return;
             }
             let content: Retained<AnyObject> = msg_send![class!(UNMutableNotificationContent), new];
-            let _: () = msg_send![&*content, setTitle: &*NSString::from_str("Vesivo · 重点关注")];
-            let _: () = msg_send![&*content, setBody: &*NSString::from_str("关注的群有紧急进展，请打开会话查看。")];
+            let _: () = msg_send![&*content, setTitle: &*NSString::from_str(TITLE)];
+            let _: () = msg_send![&*content, setBody: &*NSString::from_str(BODY)];
             let sound: Retained<AnyObject> = msg_send![class!(UNNotificationSound), defaultSound];
             let _: () = msg_send![&*content, setSound: &*sound];
             let identifier = NSString::from_str(&uuid::Uuid::new_v4().to_string());

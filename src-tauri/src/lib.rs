@@ -26,6 +26,7 @@ mod lifecycle;
 mod local_cleanup;
 mod menubar;
 mod model;
+mod power;
 mod protocol;
 #[cfg(not(windows))]
 mod takeover;
@@ -919,6 +920,8 @@ mod codex_publication_tests {
 }
 
 pub fn run() {
+    #[cfg(windows)]
+    focus_notification::initialize();
     let builder = tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
             lifecycle::show_window(app);
@@ -934,6 +937,10 @@ pub fn run() {
             let result = data_directory(app.handle()).and_then(|data| {
                 let _lock = desktop_windows::startup_lock(&data)?;
                 let services = setup_services(app.handle(), data)?;
+                if let Err(error) = power::install(&services) {
+                    stop_services_for_exit(&services)?;
+                    return Err(error);
+                }
                 desktop_windows::retire_abandoned(&services.data_dir);
                 Ok(services)
             });
@@ -1017,7 +1024,8 @@ pub fn run() {
             // Only a completed launch may use a saved Feishu login. In particular,
             // model publication and update activation must both finish first.
             if let Some(s) = &app.state::<HostState>().services {
-                lifecycle::register_power_notifications(s);
+                #[cfg(target_os = "macos")]
+                power::install(s);
                 // State events update the tray on the main thread before the reply.
                 let worker = s.worker.clone();
                 #[cfg(all(windows, feature = "windows-acceptance"))]
@@ -1060,6 +1068,11 @@ pub fn run() {
             }
         }
         tauri::RunEvent::Exit => {
+            #[cfg(windows)]
+            {
+                power::shutdown();
+                focus_notification::shutdown();
+            }
             if let Some(s) = &app.state::<HostState>().services {
                 let _ = s.worker.stop();
             }
