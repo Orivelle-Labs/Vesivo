@@ -3,7 +3,7 @@
 # switch, service command, login operation or renderer injection is involved.
 param(
     [Parameter(Mandatory)][string]$OwnerSid,
-    [Parameter(Mandatory)][ValidateSet('fresh','reopen','blocked','foreign','redirect','desktop')][string]$Action,
+    [Parameter(Mandatory)][ValidateSet('fresh','reopen','blocked','foreign','redirect','desktop','installing')][string]$Action,
     [Parameter(Mandatory)][string]$ServiceName
 )
 $ErrorActionPreference = 'Stop'
@@ -344,6 +344,20 @@ function Assert-InstalledPayload {
         $item.ExtendedProperty('System.AppUserModel.ID') -cne 'app.vesivo.client') { throw 'link' }
 }
 
+function Test-BlockedStartup {
+    $script:step = 'maintenance_admission'
+    $job = [VesivoPackageJob]::new()
+    $app = $null
+    try {
+        $app = $job.Start($exe,$install)
+        if (!$app.WaitForExit(10000) -or $app.ExitCode -ne 0) { throw 'admission' }
+        if ([IO.Directory]::Exists($data)) { throw 'created_state' }
+    } finally {
+        if ($app) { $app.Dispose() }
+        $job.Dispose()
+    }
+}
+
 function Test-Desktop {
     Assert-InstalledPayload
     $script:step = 'desktop_launch'
@@ -408,11 +422,13 @@ try {
     $database = Join-Path $data 'client.sqlite'
     Assert-File $worker
     Assert-File $cli
-    if ($Action -in 'foreign', 'blocked', 'desktop') {
+    if ($Action -in 'foreign', 'blocked', 'desktop', 'installing') {
         $step = 'native_checks'
         Initialize-NativeChecks
     }
-    if ($Action -ceq 'foreign') {
+    if ($Action -ceq 'installing') {
+        Test-BlockedStartup
+    } elseif ($Action -ceq 'foreign') {
         $step = 'foreign_scm'
         # Both SERVICE_START and SERVICE_QUERY_STATUS must fail with access
         # denied. Missing registrations do not prove user isolation.

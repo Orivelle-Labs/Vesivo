@@ -123,6 +123,13 @@ try {
     $two = New-DesktopUser 'two' 'vsp5'
     Invoke-Setup 'install' $Baseline $one
     Confirm-Install $Baseline @($one)
+    # A concurrent ordinary launch must exit before mapping a lasting UI,
+    # creating a profile or starting any background work.
+    $gate = [IO.FileStream]::new((Join-Path $programs 'Vesivo.Setup-lock'),
+        [IO.FileMode]::CreateNew,[IO.FileAccess]::ReadWrite,[IO.FileShare]::None,
+        4096,[IO.FileOptions]::DeleteOnClose)
+    try { Invoke-Profile $one 'installing' }
+    finally { $gate.Dispose() }
     Invoke-Profile $one 'fresh'
     Invoke-Profile $one 'redirect'
     Invoke-Profile $two 'foreign' $one
