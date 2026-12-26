@@ -176,22 +176,60 @@ function Invoke-DesktopStartup {
     $report.checks += 'auth_private', 'auth_isolated', 'auth_ipc_disabled', 'auth_cleanup'
 }
 
+function Remove-RetiredServiceProfile([string]$Sid) {
+    if ($Sid -cne $reportServiceSid -or $Sid -notlike 'S-1-5-80-*') { throw 'Expected the retired test service SID.' }
+    if (!('VesivoFixtureProfile' -as [type])) {
+        Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+public static class VesivoFixtureProfile {
+    [DllImport("userenv.dll", ExactSpelling=true, CharSet=CharSet.Unicode, SetLastError=true)]
+    static extern bool DeleteProfileW(string sid, string path, string computer);
+    public static int Remove(string sid) {
+        return DeleteProfileW(sid, null, null) ? 0 : Marshal.GetLastWin32Error();
+    }
+}
+'@
+    }
+    return [VesivoFixtureProfile]::Remove($Sid)
+}
+
 function Remove-ProbeProfile([string]$Sid) {
-    # Only profiles associated with these newly created SIDs are eligible.
-    # Logon-with-profile can finish unloading just after process exit.
+    # Only the fresh accounts created and recorded on this disposable VM.
+    $isService = $Sid -like 'S-1-5-80-*'
+    if ($isService) {
+        if ($Sid -cne $reportServiceSid -or !$registered -or (Get-Service -Name $name -ErrorAction SilentlyContinue)) {
+            throw 'Refusing to remove a profile without verified service retirement.'
+        }
+    } elseif ($Sid -notin $users.SID.Value) { throw 'Unrecognized test user.' }
     $limit = [Diagnostics.Stopwatch]::StartNew()
-    $maxWait = if ($Sid -like 'S-1-5-80-*') { 90000 } else { 15000 }
     do {
         $entry = Get-CimInstance Win32_UserProfile -Filter "SID='$Sid'"
-        if (!$entry -or $entry.Special) { return }
+        if (!$entry) { return }
+        if ($entry.Special -or $entry.SID -cne $Sid) { throw 'Unexpected system-owned profile.' }
+        if ($isService) {
+            $report.service_profile = @{ loaded = [bool]$entry.Loaded; references = [int]$entry.RefCount }
+        }
         if (!$entry.Loaded) {
-            try { $entry | Remove-CimInstance; return }
-            catch {
-                if ($limit.ElapsedMilliseconds -ge $maxWait) { throw }
+            try {
+                if ($isService) {
+                    # Resolve the profile by its original SID, even after SCM
+                    # has released the account name. Never force an unload.
+                    $report.service_profile.win32 = Remove-RetiredServiceProfile $Sid
+                } else { $entry | Remove-CimInstance -ErrorAction Stop }
+                if (!(Get-CimInstance Win32_UserProfile -Filter "SID='$Sid'")) { return }
+            } catch {
+                # A just-stopped user can be absent on the next pass. No
+                # profile paths, error messages or user names go in receipts.
+                if ($isService) {
+                    $report.service_profile.code = [int]$_.Exception.HResult
+                    $report.service_profile.cim = [int]$_.Exception.StatusCode
+                }
+                if ($limit.ElapsedMilliseconds -ge 10000) { throw }
             }
         }
         Start-Sleep -Milliseconds 500
-    } while ($limit.ElapsedMilliseconds -lt $maxWait)
+    } while ($limit.ElapsedMilliseconds -lt 45000)
     throw [TimeoutException]::new('A temporary account profile is still loaded.')
 }
 
@@ -236,7 +274,7 @@ $report = [ordered]@{
     live_login = 'not_tested'; installer = 'not_tested'
 }
 $createdRoot = $createdBase = $registered = $false
-$sid = $null
+$sid = $reportServiceSid = $null
 try {
     $WorkerPath = (Get-Item -LiteralPath $WorkerPath).FullName
     $CliPath = (Get-Item -LiteralPath $CliPath).FullName
@@ -280,6 +318,7 @@ try {
     $registered = $true
     $sid = [Security.Principal.NTAccount]::new($account).Translate([Security.Principal.SecurityIdentifier]).Value
     if (!$sid.StartsWith('S-1-5-80-') -or $sid -in $desktop.sid, $other.sid) { throw 'Invalid virtual account.' }
+    $reportServiceSid = $sid
     & $sc privs $name SeChangeNotifyPrivilege | Out-Null
     if ($LASTEXITCODE) { throw 'Could not restrict service privileges.' }
     $config = Get-ItemProperty -LiteralPath "HKLM:\SYSTEM\CurrentControlSet\Services\$name"
@@ -330,11 +369,14 @@ try {
                 }
             } finally { $service.Dispose() }
         } catch { $report.cleanup_errors += 'stop' }
-        if ($sid -like 'S-1-5-80-*') {
-            try { Remove-ProbeProfile $sid } catch { $report.cleanup_errors += 'service_profile_' + $_.Exception.GetType().Name }
-        }
         & $sc delete $name | Out-Null
         if ($LASTEXITCODE) { $report.cleanup_errors += 'unregister' }
+        elseif ($reportServiceSid) {
+            try {
+                Remove-ProbeProfile $reportServiceSid
+                $report.checks += 'service_profile_removed'
+            } catch { $report.cleanup_errors += 'service_profile_' + $_.Exception.GetType().Name }
+        }
     }
     if ($createdBase) {
         try { Remove-TestTree $base } catch { $report.cleanup_errors += 'service_tree_' + $_.Exception.GetType().Name }
