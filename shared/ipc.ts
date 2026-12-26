@@ -42,7 +42,7 @@ export type LocalTaskChange =
   | {action:'undo'; changeId:string};
 export type DiagnosticSettings = { enabled:boolean; days:1|3|7 };
 export type DiagnosticRecord = {
-  id:string; number:string; module:'飞书连接'|'记忆'|'学习'|'任务'; task:string; title:string;
+  id:string; number:string; module:'飞书连接'|'记忆'|'学习'|'任务'|'关注'; task:string; title:string;
   lead:string; text:string; result:string; warn:boolean; temporary?:true;
   code:string; date:string; at:string; zone:string; cost:string;
   fields:[string,string][]; trail:[string,string,string,'ok'|'warn'|'off'][]; summary:string;
