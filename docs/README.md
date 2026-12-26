@@ -20,5 +20,6 @@
 | 组件职责与本机数据 | [运行架构](architecture/runtime.md) · [飞书接入与权限](architecture/feishu.md) · [模型与凭据](architecture/models-and-credentials.md) |
 | 回复、任务执行和学习 | [代理、任务与记忆](architecture/agent.md) |
 | 本地运行与维护 | [开发与发布](development/build-and-release.md) · [故障诊断](operations/diagnostics.md) · [验证指南](testing/validation.md) |
+| Windows x64 工程验证 | [自动验收与实机清单](testing/windows.md) · [飞书专用账户](architecture/feishu.md#windows-专用账户) |
 | Rust 版与升级 | [1.2.0 构建、升级与回退](testing/rust-transition.md) · [1.2.0 工程验收](testing/rust-1.2.0.md) |
 | 1.1.0 过渡版 | [业务对应表](testing/rust-baseline.md) · [独立验收结果](testing/rust-acceptance.md#第二轮独立复核) |
