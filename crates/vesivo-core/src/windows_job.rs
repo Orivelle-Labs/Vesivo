@@ -301,6 +301,11 @@ impl JobChild {
     pub fn try_wait(&self) -> io::Result<Option<ExitStatus>> {
         self.status(0)
     }
+    /// Observe the original process handle for a bounded shutdown interval.
+    /// The caller owns and closes any pipe it has already taken from us.
+    pub fn wait_timeout(&self, timeout: std::time::Duration) -> io::Result<Option<ExitStatus>> {
+        self.status(timeout.as_millis().min(u128::from(INFINITE - 1)) as u32)
+    }
     pub fn wait(&mut self) -> io::Result<ExitStatus> {
         drop(self.stdin.take());
         self.status(INFINITE)?

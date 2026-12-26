@@ -401,8 +401,11 @@ function Test-Desktop {
         }
         $script:step = 'desktop_close'
         if (!$app.CloseMainWindow() -or !$app.WaitForExit(30000) -or $app.ExitCode -ne 0) { throw 'close' }
-        $script:step = 'desktop_exit'
-        if (!$job.WaitEmpty(25000) -or [IO.File]::Exists((Join-Path $data 'client.owner'))) { throw 'children' }
+        $script:step = 'desktop_children'
+        if (!$job.WaitEmpty(25000)) { throw 'children' }
+        $script:step = 'desktop_owner'
+        if ([IO.File]::Exists((Join-Path $data 'client.owner'))) { throw 'owner' }
+        $script:step = 'desktop_database'
         Assert-File $database
     } finally {
         $service.Dispose()

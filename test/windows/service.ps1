@@ -96,13 +96,13 @@ function Invoke-DesktopStartup {
         if ($result.stage -is [string] -and $result.stage -cmatch '\A[a-z_]{1,48}\z') { $report.step = "desktop.$($result.stage)" }
         throw "Desktop startup failed ($($report.step), exit $code)."
     }
-    foreach ($check in 'ok', 'window', 'snapshot', 'home', 'shutdown',
+    foreach ($check in 'ok', 'window', 'snapshot', 'home', 'shutdown', 'owner_released',
             'auth_private', 'auth_isolated', 'auth_ipc_disabled', 'auth_cleanup',
             'launch_animation', 'launch_interactive', 'launch_reduced_motion', 'power_lifecycle', 'tray_panel', 'focus_notification') {
         if ($result[$check] -isnot [bool] -or !$result[$check]) { throw "Missing desktop check ($check)." }
     }
     Wait-ForServiceExit
-    $report.checks += 'desktop_window', 'desktop_snapshot', 'desktop_home', 'desktop_shutdown'
+    $report.checks += 'desktop_window', 'desktop_snapshot', 'desktop_home', 'desktop_shutdown', 'owner_released'
     $report.checks += 'auth_private', 'auth_isolated', 'auth_ipc_disabled', 'auth_cleanup'
     $report.checks += 'launch_animation', 'launch_interactive', 'launch_reduced_motion', 'power_lifecycle', 'tray_panel', 'focus_notification'
 }

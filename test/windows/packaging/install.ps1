@@ -34,10 +34,13 @@ function Invoke-Setup([string]$Step, $Build, $User, [int]$Expected=0) {
         if ($proc.ExitCode -ne $Expected) {
             throw "Unexpected installer result $($proc.ExitCode) at $Step (expected $Expected)."
         }
-    } finally { $proc.Dispose() }
-    if (Get-ChildItem -LiteralPath $programs -Filter 'Vesivo.Setup-*') { throw 'Temporary stage was left behind.' }
-    if (Get-ChildItem -LiteralPath ([IO.Path]::GetDirectoryName($link)) -File -Force |
-        Where-Object Name -Match '^Vesivo\.[a-f0-9-]{36}\.lnk$') { throw 'Temporary shortcut was left behind.' }
+    } finally {
+        $proc.Dispose()
+        if (Get-ChildItem -LiteralPath $programs -Filter 'Vesivo.Setup-*') { $report.cleanup_errors += 'setup_stage' }
+        if (Get-ChildItem -LiteralPath ([IO.Path]::GetDirectoryName($link)) -File -Force |
+            Where-Object Name -Match '^Vesivo\.[a-f0-9-]{36}\.lnk$') { $report.cleanup_errors += 'temporary_link' }
+    }
+    if ($report.cleanup_errors.Count) { throw 'Temporary setup files were left behind.' }
     $report.checks += $Step
     Write-Host "Verified $Step"
 }
