@@ -1,10 +1,22 @@
 # Windows x64 候选安装包
 
-当前仅供 Windows 11 x64 [工程验收](../testing/windows.md)。安装包和应用内更新都未开放下载。候选版使用独立的桌面目录和[飞书专用服务](../architecture/feishu.md#windows-专用账户)。同一台电脑上共用一份程序，每个获准用户有自己的服务和凭据。
+当前仅供 Windows 11 x64 [工程验收](../testing/windows.md)。未提供公开安装包或应用内更新。候选版使用独立的桌面目录和[飞书专用服务](../architecture/feishu.md#windows-专用账户)。同一台电脑上共用一份程序，每个获准用户有自己的服务和凭据。
 
-## 准备候选包
+## 通过 Actions 获取测试包
 
-在专用的 Windows x64 工作树中使用完整 Git 历史、无正式标签的干净提交、PowerShell 7、[项目 Node](../../.node-version)、[Rust MSVC 工具链](../../rust-toolchain.toml)、Visual Studio C++ 构建工具和 Windows SDK。运行目标需要系统级 [WebView2 Evergreen Runtime](https://learn.microsoft.com/microsoft-edge/webview2/concepts/distribution)。电脑已经安装的飞书 CLI 和 Node 都不参与日常运行。
+测试电脑只需系统级 [WebView2 Evergreen Runtime](https://learn.microsoft.com/microsoft-edge/webview2/concepts/distribution)。可直接使用核验过的 `.exe`。若从 [Actions](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/download-workflow-artifacts) 下载，先解开外层压缩包，再用 [7-Zip](https://www.7-zip.org/) 和单独收到的密码解开 `Vesivo-Windows-x64.zip`。对照 `candidate.json` 及构建任务摘要中的 SHA-256 核对安装包。不要公开转发安装包或密码。
+
+[独立测试工作流](../../.github/workflows/windows-test-installer.yml)只生成未签名的 `0.0.N` 工程版。在一次性 Windows 主机上验证同一份安装包的普通账户启动、第二用户登记、卸载和重装后，仅保留加密压缩包、加密的密码和无路径的构建回执 7 天。不会创建正式标签、Release 或修改更新清单。
+
+维护者在专用工作树中执行以下操作，测试电脑无需执行这些命令。
+
+1. 运行 `node test/windows/packaging/share.mjs request`，保留本机 `.local/windows/recipient.pem`。私钥和解密后的密码都不得提交或填写到 Actions。
+2. 在 `develop` 上手动运行 Windows test installer，向 `recipient` 传入上一步输出的公钥。开发此工作流时也可向 `feature/windows-test-installer` 推送带有 `Vesivo-Test-Recipient: <公钥>` 尾注的提交。
+3. 下载并解开外层附件，用 `node test/windows/packaging/share.mjs password <password.enc 的路径>` 生成本机 `.local/windows/password.txt`，经私下渠道交付。已有私钥或密码不会被覆盖。
+
+## 在 Windows 本地构建
+
+在专用的 Windows x64 工作树中使用完整 Git 历史、无正式标签的干净提交、PowerShell 7、[项目 Node](../../.node-version)、[Rust MSVC 工具链](../../rust-toolchain.toml)、Visual Studio C++ 构建工具和 Windows SDK。电脑已经安装的飞书 CLI 和 Node 都不参与日常运行。
 
 在仓库根目录运行以下命令。生成未签名的本地工程包必须显式选择 `-UnsignedEngineering`。不要把未签名候选包提供给公众。
 
