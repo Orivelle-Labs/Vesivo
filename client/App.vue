@@ -17,6 +17,8 @@ const route = useRoute();
 const sidebar = useSelectionIndicator(() => route.name);
 const router = useRouter();
 const updates = useUpdates();
+const updateLabel = computed(() => updates.operation === 'download' ? '下载中' : updates.ready ? '可安装' : '有新版本');
+const updateHint = computed(() => updates.offered ? `${updateLabel.value} · v${updates.target}` : undefined);
 const conversations = computed(() => route.name === 'conversations');
 const routes = [
   { name: 'overview', path: '/overview', label: '概览', icon: 'overview' },
@@ -72,7 +74,14 @@ onBeforeUnmount(() => { systemTheme.removeEventListener('change', applyAppearanc
           <RouterLink v-for="item in routes" :key="item.name" :to="item.path" class="vs-nav-item" :class="{ 'is-active': route.name === item.name }" :aria-current="route.name === item.name ? 'page' : undefined"><Icon :name="item.icon" /><span>{{ item.label }}</span><span v-if="item.name === 'conversations' && client.queue.count" class="vs-nav-count">{{ client.queue.count }}</span><span v-if="item.name === 'tasks'" class="vs-nav-count">{{ client.snapshot?.agent.overview?.openCount ?? client.snapshot?.data.workCount ?? 0 }}</span></RouterLink>
         </nav>
         <div class="vs-side-bottom">
-          <RouterLink to="/settings" class="vs-nav-item" :class="{ 'is-active': route.name === 'settings' }" :aria-current="route.name === 'settings' ? 'page' : undefined"><Icon name="settings" /><span>设置</span></RouterLink>
+          <RouterLink to="/settings" class="vs-nav-item" :class="{ 'is-active': route.name === 'settings' }"
+            :aria-current="route.name === 'settings' ? 'page' : undefined" :title="updateHint" :aria-description="updateHint">
+            <span class="vs-settings-icon" aria-hidden="true">
+              <Icon name="settings" />
+              <i v-if="updates.offered" class="vs-update-badge"></i>
+            </span>
+            <span>设置</span>
+          </RouterLink>
           <button class="vs-connection vc-self" type="button" @click="client.connectionOpen = true">
             <ConversationAvatar seed="owner" :size="34"/>
             <span><strong>{{ client.feishuReady ? displayName : '飞书' }}</strong><small>{{ client.feishuReady ? '飞书' : client.connectionLabel }}</small></span>
@@ -91,7 +100,7 @@ onBeforeUnmount(() => { systemTheme.removeEventListener('change', applyAppearanc
         <footer class="vs-statusbar">
           <button class="vs-version-link" type="button" aria-label="软件更新" @click="goToUpdates">
             <span class="vs-version">{{ updates.version }}</span>
-            <strong v-if="route.name !== 'settings' && updates.offered">{{ updates.operation === 'download' ? '下载中' : updates.ready ? '可安装' : '有新版本' }}</strong>
+            <strong v-if="route.name !== 'settings' && updates.offered">{{ updateLabel }}</strong>
           </button>
           <div class="vs-runtime-states" role="status" aria-label="运行状态">
             <span :title="client.runtimeLabel"><i class="vs-dot" :class="{ 'is-inactive': !client.snapshot?.autonomousEnabled }"></i>自主代理 <strong>{{ client.agentState }}</strong></span>
@@ -108,6 +117,8 @@ onBeforeUnmount(() => { systemTheme.removeEventListener('change', applyAppearanc
 </template>
 
 <style scoped>
+.vs-settings-icon {position:relative;display:inline-flex}
+.vs-update-badge {position:absolute;top:-3px;right:-3px;width:8px;height:8px;border-radius:50%;background:#c94543;box-shadow:0 0 0 2px var(--vs-sidebar)}
 .vs-transition {height:100%;display:grid;place-items:center;background:var(--vs-canvas);overflow:auto}
 .vs-transition section {max-width:480px;padding:32px;display:grid;gap:16px}
 .vs-transition h1 {font-size:22px;font-weight:600}
