@@ -4,8 +4,7 @@ use crate::{
     HostState, Services,
     protocol::{NativeResult, ProductRequest},
 };
-use base64::{Engine, engine::general_purpose::STANDARD};
-use minisign_verify::{PublicKey, Signature};
+use minisign_verify::PublicKey;
 use reqwest::{Client, Url, redirect::Policy};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -27,18 +26,23 @@ pub(crate) use install::Activation;
 pub(crate) const BRIDGE_REQUIRED: &str =
     "请先安装并打开 Vesivo 1.1.0，完成数据接管后再安装当前版本。";
 const BRIDGE_PAGE: &str = "https://github.com/Orivelle-Labs/Vesivo/releases/tag/v1.1.0";
-const RELEASES: &str = "https://api.github.com/repos/Orivelle-Labs/Vesivo/releases";
-const ASSETS: &str = "/Orivelle-Labs/Vesivo/releases/download/";
-const TARGET: &str = "darwin-aarch64";
 const CURRENT: &str = env!("CARGO_PKG_VERSION");
 const CONFIG: &str = include_str!("../../config/release.json");
-const LIMIT: u64 = 512 * 1024 * 1024;
 #[path = "update_manifest.rs"]
 mod manifest;
+#[cfg(test)]
+use manifest::channel::{MANIFEST_LIMIT, PAGE_LIMIT, PAGE_SIZE, RELEASES};
 pub(crate) use manifest::version;
-use manifest::{INVALID, error, valid};
+use manifest::{
+    INVALID,
+    channel::{
+        ASSETS, Candidate, Fetched, LIMIT, NETWORK, Target, discover, manifest_name, public_key,
+    },
+    error, valid,
+};
+#[cfg(test)]
+const TARGET: &str = "darwin-aarch64";
 const BUSY: &str = "仍有活动或配置操作正在进行，请稍后再试。";
-const NETWORK: &str = "无法连接更新服务，请稍后重试。";
 const STORAGE: &str = "无法安全保存更新，请检查磁盘空间和应用目录权限。";
 const CANCELLED: &str = "下载已取消。";
 
@@ -88,11 +92,6 @@ pub(crate) async fn vesivo_transition(
 fn io<T>(r: std::io::Result<T>) -> NativeResult<T> {
     r.map_err(|_| error(STORAGE))
 }
-fn public_key(raw: &str) -> NativeResult<PublicKey> {
-    let data = STANDARD.decode(raw).map_err(|_| error(INVALID))?;
-    PublicKey::decode(std::str::from_utf8(&data).map_err(|_| error(INVALID))?)
-        .map_err(|_| error(INVALID))
-}
 fn trust() -> NativeResult<Option<PublicKey>> {
     if !cfg!(all(target_os = "macos", target_arch = "aarch64")) {
         return Ok(None);
@@ -109,62 +108,7 @@ fn trust() -> NativeResult<Option<PublicKey>> {
     )?;
     public_key(config["updaterPublicKey"].as_str().unwrap_or("")).map(Some)
 }
-fn signature(encoded: &str, expected: &str) -> NativeResult<Signature> {
-    valid(encoded.len() <= 16384)?;
-    let raw = STANDARD.decode(encoded).map_err(|_| error(INVALID))?;
-    let text = std::str::from_utf8(&raw).map_err(|_| error(INVALID))?;
-    let signature = Signature::decode(text).map_err(|_| error(INVALID))?;
-    let fields = signature
-        .trusted_comment()
-        .split('\t')
-        .filter_map(|s| s.strip_prefix("version:"))
-        .collect::<Vec<_>>();
-    valid(fields == [expected])?;
-    Ok(signature)
-}
-struct Candidate {
-    version: String,
-    url: String,
-    sig: Signature,
-    advertised: Option<Fingerprint>,
-    digest: Option<[u8; 32]>,
-}
 impl Candidate {
-    fn parse(bytes: &[u8], current: &str) -> NativeResult<Option<Self>> {
-        let doc: Value = serde_json::from_slice(bytes).map_err(|_| error(INVALID))?;
-        let target = doc["version"].as_str().ok_or_else(|| error(INVALID))?;
-        if version(target)? <= version(current)? {
-            return Ok(None);
-        }
-        let platform = &doc["platforms"][TARGET];
-        let url =
-            format!("https://github.com{ASSETS}v{target}/Vesivo-v{target}-macos-arm64.app.tar.gz");
-        valid(
-            doc["platforms"].as_object().is_some_and(|p| p.len() == 1) && platform["url"] == url,
-        )?;
-        let sig = signature(platform["signature"].as_str().unwrap_or(""), target)?;
-        Ok(Some(Self {
-            version: target.into(),
-            url,
-            sig,
-            advertised: None,
-            digest: None,
-        }))
-    }
-    fn verify(&self, key: &PublicKey, bytes: &[u8]) -> NativeResult<[u8; 32]> {
-        valid(!bytes.is_empty() && bytes.len() as u64 <= LIMIT)?;
-        key.verify(bytes, &self.sig, false)
-            .map_err(|_| error(INVALID))?;
-        let digest: [u8; 32] = Sha256::digest(bytes).into();
-        valid(
-            self.digest.is_none_or(|d| d == digest)
-                && self
-                    .advertised
-                    .as_ref()
-                    .is_none_or(|a| a.matches(bytes.len(), digest)),
-        )?;
-        Ok(digest)
-    }
     fn cached(&self, dir: &Path, key: &PublicKey) -> NativeResult<Vec<u8>> {
         let file = io(fs::OpenOptions::new()
             .read(true)
@@ -211,159 +155,6 @@ fn private_dir(path: &Path) -> NativeResult<()> {
     )
 }
 
-const PAGE_SIZE: usize = 100;
-const MAX_PAGES: usize = 100;
-const PAGE_LIMIT: u64 = 16 * 1024 * 1024;
-const MANIFEST_LIMIT: u64 = 65536;
-type Version = [u64; 3];
-
-#[derive(serde::Deserialize)]
-struct Release {
-    tag_name: String,
-    draft: bool,
-    prerelease: bool,
-    #[serde(default)]
-    assets: Vec<PublishedAsset>,
-}
-
-#[derive(serde::Deserialize)]
-struct PublishedAsset {
-    name: String,
-    state: String,
-    size: u64,
-    digest: Option<String>,
-    browser_download_url: String,
-}
-
-struct Fingerprint {
-    bytes: u64,
-    sha256: [u8; 32],
-}
-
-impl Fingerprint {
-    fn matches(&self, len: usize, digest: [u8; 32]) -> bool {
-        self.bytes == len as u64 && self.sha256 == digest
-    }
-}
-
-impl Release {
-    fn fingerprint(&self, name: &str, max: u64) -> NativeResult<Fingerprint> {
-        let mut matches = self.assets.iter().filter(|a| a.name == name);
-        let hit = matches.next().ok_or_else(|| error(INVALID))?;
-        valid(
-            matches.next().is_none()
-                && hit.state == "uploaded"
-                && hit.browser_download_url
-                    == format!("https://github.com{ASSETS}{}/{name}", self.tag_name)
-                && (1..=max).contains(&hit.size),
-        )?;
-        let hex = hit
-            .digest
-            .as_deref()
-            .and_then(|s| s.strip_prefix("sha256:"))
-            .ok_or_else(|| error(INVALID))?;
-        valid(hex.len() == 64 && hex.bytes().all(|b| b.is_ascii_hexdigit()))?;
-        let mut sha256 = [0; 32];
-        for (i, byte) in sha256.iter_mut().enumerate() {
-            *byte = u8::from_str_radix(&hex[2 * i..2 * i + 2], 16).map_err(|_| error(INVALID))?;
-        }
-        Ok(Fingerprint {
-            bytes: hit.size,
-            sha256,
-        })
-    }
-}
-
-struct Fetched {
-    bytes: Vec<u8>,
-    more: bool,
-}
-
-fn manifest_name(target: Version) -> &'static str {
-    if target >= [1, 2, 0] {
-        "release.json"
-    } else {
-        "latest.json"
-    }
-}
-
-// Never trust pagination links, release redirects or asset names as destinations.
-// A short page with a next link, an interrupted traversal or a missing hop is a
-// failed check, not evidence that the local installation is up to date.
-async fn discover<F, Fut>(current: &str, mut fetch: F) -> NativeResult<Option<Candidate>>
-where
-    F: FnMut(String, u64) -> Fut,
-    Fut: std::future::Future<Output = NativeResult<Fetched>>,
-{
-    let here = version(current)?;
-    let mut releases = std::collections::BTreeMap::new();
-    let mut expected_next = false;
-    for page in 1..=MAX_PAGES {
-        let url = format!("{RELEASES}?per_page={PAGE_SIZE}&page={page}");
-        let result = fetch(url, PAGE_LIMIT).await?;
-        let entries: Vec<Release> =
-            serde_json::from_slice(&result.bytes).map_err(|_| error(NETWORK))?;
-        let count = entries.len();
-        if count > PAGE_SIZE
-            || (expected_next && count == 0)
-            || (count < PAGE_SIZE && result.more)
-            || (count == PAGE_SIZE && page == MAX_PAGES)
-        {
-            return Err(error(NETWORK));
-        }
-        for release in entries {
-            if release.draft || release.prerelease {
-                continue;
-            }
-            let Some(target) = release
-                .tag_name
-                .strip_prefix('v')
-                .and_then(|v| version(v).ok())
-            else {
-                continue;
-            };
-            if releases.insert(target, release).is_some() {
-                return Err(error(NETWORK));
-            }
-        }
-        if count < PAGE_SIZE {
-            break;
-        }
-        expected_next = result.more;
-    }
-    if !releases.contains_key(&here) {
-        return Err(error(NETWORK));
-    }
-    let selected = [here[1], here[1] + 1].into_iter().find_map(|minor| {
-        releases
-            .iter()
-            .rev()
-            .find(|&(&v, _)| v > here && v[0] == here[0] && v[1] == minor)
-    });
-    let Some((&target, release)) = selected else {
-        if releases.keys().any(|&v| v > here) {
-            return Err(error(NETWORK));
-        }
-        return Ok(None);
-    };
-    let name = manifest_name(target);
-    let tag = &release.tag_name;
-    let manifest = release.fingerprint(name, MANIFEST_LIMIT)?;
-    let archive = release.fingerprint(&format!("Vesivo-{tag}-macos-arm64.app.tar.gz"), LIMIT)?;
-    let result = fetch(
-        format!("https://github.com{ASSETS}{tag}/{name}"),
-        MANIFEST_LIMIT,
-    )
-    .await?;
-    valid(
-        !result.more && manifest.matches(result.bytes.len(), Sha256::digest(&result.bytes).into()),
-    )?;
-    let mut candidate = Candidate::parse(&result.bytes, current)?.ok_or_else(|| error(INVALID))?;
-    valid(candidate.version == tag[1..])?;
-    candidate.advertised = Some(archive);
-    Ok(Some(candidate))
-}
-
 fn allowed_redirect(from: &Url, to: &Url) -> bool {
     let Some((tag, name)) = from
         .as_str()
@@ -376,7 +167,7 @@ fn allowed_redirect(from: &Url, to: &Url) -> bool {
     let Some(target) = tag.strip_prefix('v').and_then(|v| version(v).ok()) else {
         return false;
     };
-    (name == manifest_name(target) || name == format!("Vesivo-{tag}-macos-arm64.app.tar.gz"))
+    (name == manifest_name(target) || name == Target::Mac.filename(tag))
         && to.scheme() == "https"
         && to.port().is_none()
         && to.username().is_empty()
@@ -510,7 +301,7 @@ impl Updates {
         private_dir(&root)?;
         if r.method == "update.check" {
             *slot = None;
-            let lookup = discover(CURRENT, |url, limit| async move {
+            let lookup = discover(CURRENT, Target::Mac, |url, limit| async move {
                 get(&url, limit, 20, |_, _| {}).await
             });
             let Some(mut candidate) = tokio::time::timeout(Duration::from_secs(40), lookup)
@@ -713,7 +504,7 @@ mod tests {
     ) -> (NativeResult<Option<Candidate>>, Vec<String>) {
         let mut requests = Vec::new();
         let mut entries = pages.into_iter();
-        let result = discover(current, |url, limit| {
+        let result = discover(current, Target::Mac, |url, limit| {
             if url.starts_with(RELEASES) {
                 assert_eq!(
                     url,
