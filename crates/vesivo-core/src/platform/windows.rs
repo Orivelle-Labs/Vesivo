@@ -66,6 +66,19 @@ pub fn known_folder(id: &windows_sys::core::GUID) -> io::Result<PathBuf> {
     }
 }
 
+/// Sibling of the two program trees. An installer must not hold any files
+/// inside a tree it is about to rename on Windows.
+pub fn installation_lock() -> io::Result<PathBuf> {
+    use windows_sys::Win32::UI::Shell::FOLDERID_ProgramFiles;
+    Ok(known_folder(&FOLDERID_ProgramFiles)?.join("Vesivo.Setup-lock"))
+}
+
+pub fn installation_active() -> bool {
+    // The installer opens the file without sharing, with delete-on-close.
+    // Only an absent marker admits a new instance.
+    !matches!(installation_lock().and_then(File::open),Err(e) if e.kind()==io::ErrorKind::NotFound)
+}
+
 pub fn desktop_profile() -> io::Result<PathBuf> {
     use windows_sys::Win32::UI::Shell::FOLDERID_LocalAppData;
     Ok(known_folder(&FOLDERID_LocalAppData)?.join(WINDOWS_PROFILE))

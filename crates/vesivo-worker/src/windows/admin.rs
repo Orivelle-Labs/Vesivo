@@ -213,7 +213,9 @@ impl Manager {
         if !self.pending() || self.state.requested().is_some_and(|v| v != owner) {
             return Err(denied());
         }
+        setup::phase(60);
         image::installed(&self.root, Some(&self.stage))?;
+        setup::phase(48);
         if self.state.requested().is_none() {
             let mut next = self.state.clone();
             let assigned = next.users.iter().find(|u| u.owner == owner);
@@ -267,11 +269,14 @@ impl Manager {
             *creating = Some(id.owner.clone());
             self.publish(next)?;
         }
+        setup::phase(61);
         let service = match existing {
             Some(service) => service,
             None => self.registry.create(&id)?,
         };
+        setup::phase(62);
         self.registry.inspect(&service, &id, true)?;
+        setup::phase(63);
         let sid = security::service_sid(&id)?;
         if let Some(recorded) = &user.sid {
             if recorded != &sid {
@@ -282,7 +287,9 @@ impl Manager {
             next.users[index].sid = Some(sid.clone());
             self.publish(next)?;
         }
+        setup::phase(64);
         security::parent(&self.base.join(&id.name), &sid, !user.active)?;
+        setup::phase(65);
         self.registry.configure(&service, &id)?;
         let mut next = self.state.clone();
         let Mode::Install { creating, .. } = &mut next.mode else {
@@ -308,6 +315,7 @@ impl Manager {
                 sids.insert(self.state.users[i].sid.clone().ok_or_else(denied)?);
             }
         }
+        setup::phase(66);
         security::set_base(&self.base, &sids)
     }
 

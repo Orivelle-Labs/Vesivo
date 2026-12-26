@@ -738,6 +738,13 @@ pub(crate) fn graceful_quit(app: tauri::AppHandle) {
 }
 #[cfg(windows)]
 fn data_directory(_app: &tauri::AppHandle) -> NativeResult<PathBuf> {
+    #[cfg(not(debug_assertions))]
+    if vesivo_core::platform::installation_active() {
+        return Err(NativeError::new(
+            "conflict",
+            "安装或修复正在进行，请结束后再打开 Vesivo。",
+        ));
+    }
     #[cfg(feature = "windows-acceptance")]
     let target = windows_acceptance::profile(_app);
     #[cfg(not(feature = "windows-acceptance"))]

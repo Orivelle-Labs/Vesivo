@@ -106,11 +106,15 @@ pub(super) fn update(root: &Path, install: bool) -> io::Result<()> {
     }
     let result = (|| {
         let exe = root.join("Vesivo.exe");
+        super::phase(56);
         shell_link(&stage, &exe, true).map_err(|_| denied())?;
+        super::phase(57);
         check_image(&stage, false)?;
+        super::phase(58);
         if !shell_link(&stage, &exe, false).map_err(|_| denied())? {
             return Err(denied());
         }
+        super::phase(46);
         rename(&stage, &file, true)
     })();
     if result.is_err() && check_image(&stage, false).is_ok() {

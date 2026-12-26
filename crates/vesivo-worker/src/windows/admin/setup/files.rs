@@ -8,7 +8,9 @@ use std::{
     os::windows::fs::OpenOptionsExt,
     path::Path,
 };
-use windows_sys::Win32::Storage::FileSystem::{FILE_FLAG_OPEN_REPARSE_POINT, FILE_SHARE_DELETE};
+use windows_sys::Win32::Storage::FileSystem::{
+    FILE_FLAG_DELETE_ON_CLOSE, FILE_FLAG_OPEN_REPARSE_POINT,
+};
 
 const HOST: &str = "Vesivo.exe";
 const DIRS: [&str; 4] = [
@@ -121,25 +123,37 @@ fn hashes_match(root: &Path, installed: &Install) -> io::Result<bool> {
     Ok(true)
 }
 
-// A mapped executable cannot be opened for writing. Keep the host unavailable
-// through the switch, including from other interactive Windows sessions.
-// FILE_SHARE_DELETE permits renaming its containing directory.
-pub(super) fn hold(root: &Path) -> io::Result<Option<File>> {
-    if !exists(root)? {
-        return Ok(None);
-    }
-    inventory(root)?;
-    let exe = root.join(HOST);
-    if !exists(&exe)? {
-        return Ok(None);
-    }
+// A new instance checks this protected sibling before opening storage.
+// The separate administrative lock serializes concurrent installers.
+pub(super) fn admission() -> io::Result<File> {
+    let path = vesivo_core::platform::installation_lock()?;
     OpenOptions::new()
         .read(true)
         .write(true)
-        .share_mode(FILE_SHARE_DELETE)
-        .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
-        .open(exe)
-        .map(Some)
+        .create_new(true)
+        .share_mode(0)
+        .custom_flags(FILE_FLAG_DELETE_ON_CLOSE | FILE_FLAG_OPEN_REPARSE_POINT)
+        .open(path)
+}
+
+// A mapped executable cannot be opened for writing. Release the probe
+// immediately: NTFS rejects renaming a directory while a file below it has
+// open handles, including a handle opened with delete sharing.
+pub(super) fn idle(root: &Path) -> io::Result<()> {
+    if exists(root)? {
+        inventory(root)?;
+        let exe = root.join(HOST);
+        if exists(&exe)? {
+            drop(
+                OpenOptions::new()
+                    .write(true)
+                    .share_mode(0)
+                    .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+                    .open(exe)?,
+            );
+        }
+    }
+    Ok(())
 }
 
 // A repair may replace missing or corrupt known files. Unknown files, writable

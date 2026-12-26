@@ -25,7 +25,7 @@ static STEP: AtomicI32 = AtomicI32::new(30);
 pub(super) fn failure_code() -> i32 {
     STEP.load(Ordering::Relaxed)
 }
-fn phase(n: i32) {
+pub(super) fn phase(n: i32) {
     STEP.store(n, Ordering::Relaxed);
 }
 
@@ -141,7 +141,7 @@ impl Layout {
             return Err(denied());
         }
         phase(53);
-        let hold = files::hold(&self.root)?;
+        files::idle(&self.root)?;
         j.change = Some(Change::Removing);
         self.write(j)?;
         registry::preflight(&self.root, true)?;
@@ -150,7 +150,6 @@ impl Layout {
         m.unregister()?;
         self.integrate(None)?;
         phase(55);
-        drop(hold);
         files::remove(&self.root)?;
         *j = Journal::default();
         self.write(j)
@@ -191,7 +190,7 @@ impl Layout {
                         return Err(denied());
                     }
                     if previous || !had_tree {
-                        drop(files::hold(&self.root)?);
+                        files::idle(&self.root)?;
                         files::remove(&self.root)?;
                         if previous {
                             rename(&self.previous, &self.root, false)?;
@@ -240,10 +239,8 @@ impl Layout {
         phase(35);
         shortcut::preflight(&self.root, j.current.is_some())?;
         phase(36);
-        let old = files::hold(&self.root)?;
+        files::idle(&self.root)?;
         let payload = m.stage().join("app");
-        phase(37);
-        let new = files::hold(&payload)?.ok_or_else(denied)?;
         phase(38);
         j.change = Some(Change::Switching {
             next: Box::new(next.clone()),
@@ -273,8 +270,6 @@ impl Layout {
             phase(50);
             m.commit()
         })();
-        drop(new);
-        drop(old);
         if let Err(error) = result {
             let failed = failure_code();
             phase(52);
@@ -287,6 +282,9 @@ impl Layout {
 }
 
 pub(super) fn run(m: &mut Manager, owner: Option<&str>) -> io::Result<()> {
+    phase(29);
+    let _admission = files::admission()?;
+    phase(30);
     let layout = Layout::new(m);
     let mut journal = layout.read()?;
     phase(31);

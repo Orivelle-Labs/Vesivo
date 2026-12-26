@@ -633,6 +633,9 @@ fn run() -> Result<()> {
     #[cfg(all(windows, not(debug_assertions)))]
     {
         use vesivo_core::platform;
+        if platform::installation_active() {
+            return Err(safe_error("conflict"));
+        }
         let intended = platform::desktop_profile()?;
         if platform::path_id(&intended)? != platform::path_id(&host.root)? {
             return Err(safe_error("unsupported"));

@@ -16,7 +16,10 @@ use windows as native;
 
 pub use native::{FileId, file_id};
 #[cfg(windows)]
-pub use native::{WINDOWS_PROFILE, current_sid, desktop_profile, known_folder};
+pub use native::{
+    WINDOWS_PROFILE, current_sid, desktop_profile, installation_active, installation_lock,
+    known_folder,
+};
 pub(crate) use native::{open_owner, owned_file, parent_is, process_alive};
 
 fn invalid() -> io::Error {

@@ -128,6 +128,13 @@ try {
     Invoke-Profile $two 'foreign' $one
     Invoke-Profile $two 'blocked'
 
+    # Do not swap while another session is reading the installed executable.
+    $active = [IO.File]::Open((Join-Path $app 'Vesivo.exe'),'Open','Read','Read')
+    try { Invoke-Setup 'refuse_busy_image' $Candidate $one 36 }
+    finally { $active.Dispose() }
+    Confirm-Install $Baseline @($one)
+    Invoke-Profile $one 'reopen'
+
     # An existing, unregistered per-user directory must not be adopted.
     # This fails after files switch and proves immediate rollback.
     $sentinel = Join-Path $base (Get-ServiceName $two)
