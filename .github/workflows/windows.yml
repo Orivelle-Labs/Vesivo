@@ -152,8 +152,16 @@ jobs:
           npm ci --no-audit --no-fund --registry=https://registry.npmjs.org
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           node --test "test/windows/packaging/*.test.mjs" "test/windows/notices/*.test.mjs" "test/windows/release/*.test.mjs"
-      - name: Verify two NSIS builds, shared release.json, registration and recovery
-        run: ./test/windows/packaging/rehearse.ps1
+      - name: Build the Windows engineering installer
+        id: candidate
+        run: ./test/windows/packaging/rehearse.ps1 -Phase candidate
+      - name: Build the preceding engineering installer
+        run: ./test/windows/packaging/rehearse.ps1 -Phase baseline
+      - name: Verify real installation, rollback, retained profiles and removal
+        run: ./test/windows/packaging/rehearse.ps1 -Phase install
+      - name: Verify both platforms with the same signed release.json
+        if: "!cancelled() && steps.candidate.outcome == 'success'"
+        run: ./test/windows/packaging/rehearse.ps1 -Phase signature
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         if: always() && hashFiles('evidence/windows-p5/*.json') != ''
         with:

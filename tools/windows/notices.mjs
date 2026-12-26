@@ -74,6 +74,31 @@ function bundledLicenses(root) {
   return retained;
 }
 
+// These three crates omit the workspace license. Both exact source commits
+// carry identical text. Recheck the Cargo.lock digest and archived VCS record
+// before associating the single retained upstream copy with any of them.
+const webview = new Map([
+  ['webview2-com@0.39.1', ['edc2caf886175ccaebe86078c9cfe1ae2a187328', 'crates/webview2-com',
+    '3f89fca7a704cee10dcb3654c1dbb8941d1783132f1917358af75bec37a7d7e6']],
+  ['webview2-com-macros@0.8.1', ['dffa41a8a46d3f5565eefbff2de57d38d399f158', 'crates/callback-macros',
+    '67a921c1b6914c367b2b823cd4cde6f96beec77d30a939c8199bb377cf9b9b54']],
+  ['webview2-com-sys@0.39.1', ['edc2caf886175ccaebe86078c9cfe1ae2a187328', 'crates/bindings',
+    'b3a07132775117d6065853d9d1178157b8c90e228de47129d6bce2c7edebedfb']],
+]);
+
+export function webviewLicense(item) {
+  const source = webview.get(item.name+'@'+item.version);
+  if (!source) return null;
+  const [revision, path, checksum] = source;
+  if (item.repository !== 'https://github.com/wravery/webview2-rs' || item.declaredLicense !== 'MIT' ||
+      item.checksum !== checksum || item.upstream?.revision !== revision || item.upstream.pathInVcs !== path) {
+    throw Error('Unexpected WebView2 dependency provenance');
+  }
+  return {origin:'supplement', role:'upstream-license', path:'config/licenses/webview2-rs-0.39.1-LICENSE.txt',
+    sha256:'0dcf41516e608bbcb6cdc5229feb7b86fe4a643b85e7df251133c93408fdac73',
+    sourceUrl:'https://raw.githubusercontent.com/wravery/webview2-rs/'+revision+'/LICENSE'};
+}
+
 function windowsCargoLocks(cargo, reviewed) {
   const shared = new Map(reviewed.map(item => [packageKey(item), item]));
   if (shared.size !== reviewed.length) throw Error('Duplicate reviewed Cargo license entry');
@@ -83,6 +108,8 @@ function windowsCargoLocks(cargo, reviewed) {
     const locked = shared.get(packageKey(item));
     if (locked) return locked;
     const files = cargoArchiveNotices(item);
+    const license = webviewLicense(item);
+    if (!files.length && license) files.push(license);
     // lopdf uses the older alloc-stdlib via brotli-decompressor. Its package
     // omits the repository license. Reuse the reviewed Dropbox license only
     // when its exact bytes also ship in that version's sibling dependency.

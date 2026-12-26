@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { sha256 } from '../../../tools/phase4/notices.mjs';
-import { generateWindowsNotices, writeWindowsNotices } from '../../../tools/windows/notices.mjs';
+import { generateWindowsNotices, writeWindowsNotices, webviewLicense } from '../../../tools/windows/notices.mjs';
 
 const tar = process.platform === 'win32' ? join(process.env.SystemRoot, 'System32/tar.exe') : '/usr/bin/tar';
 const source = 'registry+https://github.com/rust-lang/crates.io-index';
@@ -145,4 +145,23 @@ test('the resource manifest cannot independently re-pin CLI and Lucide bytes or 
   assert.throws(() => generateWindowsNotices(f.options), /Windows desktop resources/);
   f.put('config/cli-lock.json', { version: '1.0.0' });
   assert.throws(() => generateWindowsNotices(f.options), /CLI source lock/);
+});
+
+test('the WebView2 workspace supplement is bound to each archived source revision', () => {
+  const lock = readFileSync('Cargo.lock','utf8').split('[[package]]');
+  for (const [name, version, pathInVcs, revision] of [
+    ['webview2-com','0.39.1','crates/webview2-com','edc2caf886175ccaebe86078c9cfe1ae2a187328'],
+    ['webview2-com-macros','0.8.1','crates/callback-macros','dffa41a8a46d3f5565eefbff2de57d38d399f158'],
+    ['webview2-com-sys','0.39.1','crates/bindings','edc2caf886175ccaebe86078c9cfe1ae2a187328'],
+  ]) {
+    const checksum = lock.find(p=>p.includes('name = "'+name+'"')).match(/checksum = "([a-f0-9]+)"/)[1];
+    const pkg = {name, version, upstream:{pathInVcs,revision}, declaredLicense:'MIT', checksum,
+      repository:'https://github.com/wravery/webview2-rs'};
+    const file=webviewLicense(pkg);
+    assert.equal(sha256(readFileSync(file.path)),file.sha256);
+    assert.equal(file.sourceUrl, 'https://raw.githubusercontent.com/wravery/webview2-rs/'+revision+'/LICENSE');
+    assert.throws(()=>webviewLicense({...pkg,upstream:null}),/provenance/);
+    assert.throws(()=>webviewLicense({...pkg,checksum:'0'.repeat(64)}),/provenance/);
+    assert.equal(webviewLicense({...pkg,version:'0.0.0'}),null);
+  }
 });
