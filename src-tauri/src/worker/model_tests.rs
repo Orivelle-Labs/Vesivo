@@ -32,6 +32,7 @@ struct Mock {
     #[cfg(windows)]
     profile_root: PathBuf,
     bearer: bool,
+    chat: Value,
     worker: Arc<Worker>,
     now: AtomicU64,
     calls: AtomicUsize,
@@ -80,6 +81,43 @@ impl Host for Mock {
             let request: ModelRequest = serde_json::from_value(decoded["request"].clone()).unwrap();
             request.validate().unwrap();
             let context = self.worker.model_context.lock().unwrap().clone();
+            let task = &context["agent"]["tasks"][0];
+            if task["focusAnalysis"].is_string() || task["focusDraft"].is_object() {
+                use crate::protocol::ModelPurpose;
+                let rule = &context["agent"]["focus"]["rules"][0];
+                assert!(rule.get("confirm").is_none());
+                assert!(self.worker.claim_summary_if_manual(&request));
+                assert!(self.worker.model_allowed(&request));
+                let purpose = self.worker.model_purpose(&request);
+                assert_eq!(request.tools.len(), 1);
+                let content = if task["focusAnalysis"].is_string() {
+                    assert_eq!(task["focusAnalysis"], rule["ruleId"]);
+                    assert_eq!(purpose, Some(ModelPurpose::Task));
+                    assert_eq!(request.tools[0].name, "memory_search");
+                    let input: Value =
+                        serde_json::from_str(request.messages[1].content.as_deref().unwrap())
+                            .unwrap();
+                    assert_eq!(input["incoming"][0]["id"], "om_focus");
+                    if self.calls.load(Ordering::SeqCst) == 1 {
+                        return Ok(json!({"ok":false,"callId":request.call_id,
+                            "modelFingerprint":request.model_fingerprint,
+                            "error":{"kind":"network","message":"模型服务返回 HTTP 503，本轮请求未完成。"}}));
+                    }
+                    json!({"items":[{"topic":"发布进展","key":"","title":"发布延期",
+                        "level":"important","status":"open","summary":"发布延至明天",
+                        "reason":"关注延期","suggestion":"核对发布时间","sources":["om_focus"]}]})
+                    .to_string()
+                } else {
+                    assert_eq!(task["focusDraft"]["ruleId"], rule["ruleId"]);
+                    assert_eq!(purpose, Some(ModelPurpose::Reply));
+                    assert_eq!(request.tools[0].name, "messages_reply");
+                    "我来核对发布时间。".to_owned()
+                };
+                return Ok(json!({"ok":true,"callId":request.call_id,
+                    "modelFingerprint":request.model_fingerprint,
+                    "message":{"role":"assistant","content":content},
+                    "usage":{"promptTokens":19,"completionTokens":5,"totalTokens":24}}));
+            }
             if request.is_task_extraction() {
                 assert_eq!(
                     self.worker.model_purpose(&request),
@@ -308,10 +346,7 @@ impl Host for Mock {
                 status
             }
             "userInfo" => json!({"userOpenId":OWNER,"tenantId":"tenant_fixture"}),
-            "listChats" => {
-                json!({"items":[{"chatId":CHAT,"chatType":"p2p","chatMode":"p2p","name":"本地测试",
-                "p2pTargetType":"user","p2pTargetId":"ou_peer"}],"hasMore":false,"nextPageToken":null})
-            }
+            "listChats" => json!({"items":[self.chat],"hasMore":false,"nextPageToken":null}),
             "listMessages" => {
                 json!({"items":self.messages.lock().unwrap().clone(),"hasMore":false,"nextPageToken":null})
             }
@@ -350,6 +385,13 @@ impl Harness {
         Self::with_bearer(false)
     }
     fn with_bearer(bearer: bool) -> Self {
+        Self::with_chat(
+            bearer,
+            json!({"chatId":CHAT,"chatType":"p2p","chatMode":"p2p","name":"本地测试",
+                "p2pTargetType":"user","p2pTargetId":"ou_peer"}),
+        )
+    }
+    fn with_chat(bearer: bool, chat: Value) -> Self {
         let path = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../.local/native-summary")
             .join(uuid::Uuid::new_v4().to_string());
@@ -400,6 +442,7 @@ impl Harness {
             #[cfg(windows)]
             profile_root: root.0.clone(),
             bearer,
+            chat,
             worker,
             now: (now_ms() / 1000 * 1000).into(),
             calls: 0.into(),
@@ -516,6 +559,79 @@ impl Harness {
         }
         params
     }
+}
+#[test]
+fn real_core_focus_analysis_retries_and_draft_require_current_authority() {
+    let mut h = Harness::with_chat(
+        false,
+        json!({"chatId":CHAT,"chatType":"group","chatMode":"group","name":"合成关注群"}),
+    );
+    let grant = h.prepare_inbox(true);
+    let saved = h.send(
+        "agent.focusSave",
+        json!({"chatId":CHAT,"instruction":"留意延期","role":"","notify":false,
+            "link":false,"until":null,"modelFingerprint":"f".repeat(64)}),
+    );
+    let rule = &saved["agent"]["focus"]["rules"][0];
+    assert_eq!(rule["active"], true);
+    assert!(rule.get("confirm").is_none());
+    h.host.now.fetch_add(31_000, Ordering::SeqCst);
+    h.host.messages.lock().unwrap().push(
+        json!({"messageId":"om_focus","chatId":CHAT,"msgType":"text","text":"紧急，发布延至明天",
+            "sender":{"type":"user","id":"ou_peer"},"createTimeMs":h.host.now()-100}),
+    );
+    h.send("reading.run", json!({"grantId":grant,"chatId":CHAT}));
+    h.core.tick().unwrap();
+    let failed = h.core.snapshot().unwrap();
+    assert_eq!(failed["agent"]["focus"]["rules"][0]["failed"], 1);
+    let failure = &failed["agent"]["focus"]["rules"][0]["failure"];
+    assert!(failure["diagnosticId"].is_string());
+    assert!(failure.get("reference").is_none());
+    assert_eq!(failure["reason"], "模型服务暂时不可用，请稍后重试。");
+    let mut list = h.req("diagnostics.list", json!({}));
+    list.expected_revision = None;
+    let logs = h.send_request(list);
+    let record = vesivo_core::items(&logs["records"])
+        .iter()
+        .find(|r| r["id"] == failure["diagnosticId"])
+        .unwrap();
+    assert_eq!(record["module"], "关注");
+    assert_eq!(record["task"], "关注分析");
+    assert_eq!(record["code"], "model_service");
+    assert!(record["summary"].as_str().unwrap().contains("HTTP 503"));
+    assert!(!record.to_string().contains("om_focus"));
+    assert_eq!(failed["agent"]["approvals"], json!([]));
+    h.host.now.fetch_add(300_000, Ordering::SeqCst);
+    h.core.tick().unwrap();
+    assert_eq!(h.host.calls.load(Ordering::SeqCst), 1);
+
+    h.send("agent.focusManage", json!({"chatId":CHAT,"action":"retry"}));
+    h.core.tick().unwrap();
+    assert_eq!(h.host.calls.load(Ordering::SeqCst), 2);
+    let done = h.core.snapshot().unwrap();
+    assert_eq!(done["agent"]["focus"]["rules"][0]["failed"], 0);
+    assert!(done["agent"]["focus"]["rules"][0].get("failure").is_none());
+    assert_eq!(done["agent"]["focus"]["rules"][0]["pending"], 0);
+    assert_eq!(done["agent"]["approvals"], json!([]));
+    let page = h.send(
+        "agent.focusList",
+        json!({"chatId":CHAT,"day":"","offset":0}),
+    );
+    let item = &page["items"][0];
+    assert_eq!(item["sources"], json!(["om_focus"]));
+
+    h.send(
+        "agent.focusAction",
+        json!({"itemId":item["itemId"],"version":item["version"],"action":"draft"}),
+    );
+    h.core.tick().unwrap();
+    assert_eq!(h.host.calls.load(Ordering::SeqCst), 3);
+    let snapshot = h.core.snapshot().unwrap();
+    let approvals = &snapshot["agent"]["approvals"];
+    assert_eq!(vesivo_core::items(approvals).len(), 1);
+    assert_eq!(approvals[0]["status"], "pending");
+    assert_eq!(approvals[0]["arguments"]["parentMessageId"], "om_focus");
+    assert_eq!(approvals[0]["arguments"]["text"], "我来核对发布时间。");
 }
 #[test]
 fn real_core_task_extraction_uses_task_route_and_never_a_reply_or_learning_ticket() {
@@ -930,7 +1046,7 @@ fn scheduled_learning_and_focus_never_inherit_a_manual_exception() {
     s["agent"]["policies"][0]["takenOver"] = json!(false);
     s["chats"][0]["takenOver"] = json!(false);
     s["chats"][0]["chatType"] = json!("group");
-    s["agent"]["focus"]["rules"] = json!([{"chatId":CHAT,"ruleId":"rule-1","confirm":true,"active":true,
+    s["agent"]["focus"]["rules"] = json!([{"chatId":CHAT,"ruleId":"rule-1","active":true,
         "modelFingerprint":r.model_fingerprint,"until":null}]);
     assert!(allowed(&s, &r));
     assert!(!allowed(&s, &write));
@@ -960,8 +1076,13 @@ fn scheduled_learning_and_focus_never_inherit_a_manual_exception() {
     delegated["agent"]["tasks"][i]["review"] = json!({"messageId":"om_example"});
     assert!(allowed(&delegated, &r));
     assert!(!allowed(&delegated, &write));
+    let mut refused = s.clone();
+    refused["agent"]["focus"]["rules"][0]["confirm"] = json!(false);
+    assert!(!allowed(&refused, &r));
     for (pointer, value) in [
-        ("/agent/focus/rules/0/confirm", json!(false)),
+        ("/runtime/paused", json!(true)),
+        ("/agent/policies/0/modelConsent", json!(false)),
+        ("/agent/focus/rules/0/modelFingerprint", json!("other")),
         ("/agent/focus/rules/0/active", json!(false)),
         ("/agent/focus/rules/0/until", json!(1)),
         ("/agent/focus/rules/0/ruleId", json!("other")),

@@ -91,7 +91,14 @@ impl Service {
         )?;
         Ok(())
     }
-    fn clear_call_diagnostics(&self, through: i64) -> Result<()> {
+    fn clear_linked_diagnostics(&self, through: i64) -> Result<()> {
+        // Keep the queue's typed reason. Only the optional log pointer has
+        // the same retention period as the report itself.
+        self.db.execute(
+            "UPDATE focus_rules SET data=json_remove(data,'$.failure.reference')
+             WHERE json_valid(data) AND json_extract(data,'$.failure.reference[0]')<=?",
+            [through],
+        )?;
         // Model errors may also be attached to an unreported usage record.
         // Remove only the diagnostic fields, preserving its accounting data.
         self.db.execute(
@@ -113,7 +120,8 @@ impl Service {
             .set(self.now().saturating_add(3_600_000));
         if let Ok(prefs) = self.diagnostic_preferences() {
             let _ = self.prune_diagnostics(prefs.days);
-            let _ = self.clear_call_diagnostics(self.now().saturating_sub(prefs.days as i64 * DAY));
+            let _ =
+                self.clear_linked_diagnostics(self.now().saturating_sub(prefs.days as i64 * DAY));
             self.expire_temporary(prefs.days);
             if self.diagnostics.current.borrow().is_none()
                 && self.diagnostics.auth.borrow().is_none()
@@ -158,6 +166,92 @@ impl Service {
         };
         self.atomic(save).unwrap_or(false)
     }
+    pub(crate) fn focus_analysis_error(&self, trace: &mut Trace, job: &V, error: &Error) -> Code {
+        let stage = trace.record.steps.last().map(|s| s.0);
+        let kind = error.kind.as_str();
+        if stage == Some(Stage::Validate) {
+            return match kind {
+                "protocol" => Code::InvalidFocus,
+                "conflict" => Code::ScopeChanged,
+                _ => Code::error(kind),
+            };
+        }
+        // Model accounting already validated the provider's diagnostic. Read
+        // only this analysis job's final call. Never copy arbitrary error text.
+        if stage == Some(Stage::Model)
+            && let Some(task) = job["taskId"].as_str()
+            && let Ok((status, known, code)) = self.db.query_row(
+                "SELECT status,json_extract(usage_json,'$.known'),json_extract(usage_json,'$.diagnosticCode')
+                 FROM agent_calls WHERE task_id=? ORDER BY rowid DESC LIMIT 1",
+                [task], |r| Ok((r.get::<_, String>(0)?, r.get::<_, Option<bool>>(1)?, r.get::<_, Option<String>>(2)?)),
+            )
+        {
+            if kind == "permission" && status == "completed" && known == Some(false) {
+                return Code::ModelUsage;
+            }
+            if status == "failed"
+                && let Some(raw) = code.as_deref().and_then(|c| c.strip_prefix("model_http_"))
+                && raw.len() == 3
+                && let Ok(http @ 300..=599) = raw.parse::<u16>()
+            {
+                trace.record.model_status = Some(http);
+                if http >= 500 && kind == "network" {
+                    return Code::ModelService;
+                }
+            }
+        }
+        if kind == "unsupported" {
+            Code::Unsupported
+        } else {
+            Code::error(kind)
+        }
+    }
+
+    // The queue owns the failure state even when logging is off. Only a
+    // successfully saved report can add a link. The log contains no group,
+    // message, rule or task identifiers.
+    pub(crate) fn finish_focus_trace(&self, owner: &str, trace: Trace, code: Code) -> V {
+        let record = trace.finish(code, self.now());
+        let mut failure = json!({"code":code});
+        if !owner.is_empty() && self.save_diagnostic(&record, owner, None) {
+            failure["reference"] = json!([record.start_ms, record.id]);
+        }
+        failure
+    }
+
+    pub(crate) fn focus_failure_view(&self, owner: &str, failure: &V) -> V {
+        let code: Code = serde_json::from_value(failure["code"].clone()).unwrap_or(Code::Unknown);
+        let mut view = json!({"reason":code.focus_reason()});
+        // A reference may outlive a cleared, expired, evicted or damaged log.
+        // Match the same owner and typed envelope as diagnostics.list.
+        let link =
+            || -> Option<Uuid> {
+                let at = failure["reference"][0].as_i64()?;
+                let id: Uuid = serde_json::from_value(failure["reference"][1].clone()).ok()?;
+                let days = self.diagnostic_preferences().ok()?.days;
+                if at <= self.now().saturating_sub(days as i64 * DAY) {
+                    return None;
+                }
+                let scope = self.diagnostic_scope(Some(owner)).ok()?;
+                let key = format!("{PREFIX}{at:016}:{scope}:{id}");
+                let text: String = self.db.query_row(
+                "SELECT value FROM settings WHERE key=? AND length(CAST(value AS BLOB))<=8192",
+                [key], |row| row.get(0),
+            ).ok()?;
+                let r: Record = serde_json::from_str(&text).ok()?;
+                (r.id == id
+                    && r.start_ms == at
+                    && r.code == code
+                    && matches!(r.operation, Operation::Focus | Operation::FocusRetry)
+                    && (1..=16).contains(&r.steps.len()))
+                .then_some(id)
+            };
+        if let Some(id) = link() {
+            view["diagnosticId"] = json!(id);
+        }
+        view
+    }
+
     fn diagnostic_records(&self, scope: &str, days: u8) -> Result<Vec<Record>> {
         let mut query = self.db.prepare(
             "SELECT key,value FROM settings WHERE key GLOB ? AND key>=?
@@ -187,7 +281,7 @@ impl Service {
     }
     pub(crate) fn clear_diagnostics(&self, reset: bool) -> Result<()> {
         self.db.execute("DELETE FROM settings WHERE key GLOB 'diagnostics.record:*' OR key='diagnostics.failure'",[])?;
-        self.clear_call_diagnostics(i64::MAX)?;
+        self.clear_linked_diagnostics(i64::MAX)?;
         if reset {
             self.db
                 .execute("DELETE FROM settings WHERE key=?", [PREFS])?;
@@ -261,7 +355,7 @@ impl Service {
                 self.set(PREFS, &json!({"enabled":p["enabled"],"days":p["days"]}))?;
                 let days = n(&p["days"]);
                 self.prune_diagnostics(days as u8)?;
-                self.clear_call_diagnostics(self.now().saturating_sub(days * DAY))?;
+                self.clear_linked_diagnostics(self.now().saturating_sub(days * DAY))?;
             }
             // Replaying a successful clear cannot erase records added later,
             // even if the local settings are identical.

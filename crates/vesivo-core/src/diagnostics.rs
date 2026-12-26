@@ -25,6 +25,8 @@ pub(crate) enum Operation {
     Scheduled,
     Conversation,
     Extract,
+    Focus,
+    FocusRetry,
 }
 #[derive(Debug, Copy, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) enum Stage {
@@ -48,6 +50,8 @@ pub(crate) enum Stage {
     Retry,
     Save,
     Scope,
+    FocusRead,
+    FocusRecovery,
     Model,
     Validate,
     Commit,
@@ -83,6 +87,10 @@ pub(crate) enum Code {
     MemoryChanged,
     InvalidSummary,
     InvalidTasks,
+    InvalidFocus,
+    ModelService,
+    ModelUsage,
+    Unsupported,
     ScopeChanged,
     Network,
     Permission,
@@ -234,6 +242,8 @@ struct Record {
     code: Code,
     initial: Option<Code>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    model_status: Option<u16>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     app_tag: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     feishu_log_id: Option<String>,
@@ -249,6 +259,18 @@ pub(crate) struct Trace {
     clock: Instant,
 }
 impl Trace {
+    pub(crate) fn focus(retry: bool, first: Stage, at: i64) -> Self {
+        Self::new(
+            if retry {
+                Operation::FocusRetry
+            } else {
+                Operation::Focus
+            },
+            first,
+            at,
+        )
+    }
+
     pub(crate) fn new(operation: Operation, first: Stage, at: i64) -> Self {
         let offset = Local
             .timestamp_millis_opt(at)
@@ -265,6 +287,7 @@ impl Trace {
                 steps: vec![(first, at)],
                 code: Code::Unknown,
                 initial: None,
+                model_status: None,
                 app_tag: None,
                 feishu_log_id: None,
                 preferred: false,
