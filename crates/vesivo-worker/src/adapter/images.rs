@@ -180,7 +180,7 @@ fn downloaded(mut cmd: Command, name: &str, p: &V, plan: Plan, cancelled: &dyn F
         });
     }
     #[cfg(windows)]
-    let cancelled = &|| {
+    let monitor = &|| {
         cancelled()
             || fs::read_dir(&dir.0).map_or(true, |mut entries| {
                 entries
@@ -192,7 +192,9 @@ fn downloaded(mut cmd: Command, name: &str, p: &V, plan: Plan, cancelled: &dyn F
                     .is_none_or(|bytes| bytes > MAX_SOURCE)
             })
     };
-    let receipt = parse::handle(name, p, &plan, run(cmd, &plan, cancelled));
+    #[cfg(unix)]
+    let monitor = cancelled;
+    let receipt = parse::handle(name, p, &plan, run(cmd, &plan, monitor));
     if receipt["ok"] != true {
         return receipt;
     }
