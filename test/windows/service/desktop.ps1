@@ -4,7 +4,7 @@
 param(
     [Parameter(Mandatory)][string]$OwnerSid,
     [Parameter(Mandatory)][string]$ServiceName,
-    [Parameter(Mandatory)][ValidateSet('create', 'verify', 'clear', 'empty', 'shutdown', 'interrupt', 'reopen')]
+    [Parameter(Mandatory)][ValidateSet('create', 'verify', 'clear', 'empty', 'shutdown', 'interrupt', 'reopen', 'unregistered')]
     [string]$Action
 )
 $ErrorActionPreference = 'Stop'
@@ -54,17 +54,28 @@ function Set-WorkerEnvironment([Diagnostics.ProcessStartInfo]$Info) {
 
 function Invoke-WorkerRequest([string]$Method) {
     $id = 'native-' + [guid]::NewGuid().ToString('D')
-    $packet = @{ method = $Method; requestId = $id; params = @{} } | ConvertTo-Json -Compress
+    $request = @{ method = $Method; requestId = $id; params = @{} }
+    if ($Method -ceq 'connection.prepare') {
+        $request.expectedRevision = $snapshot.revision
+        $request.params.acceptIndependentStorage = $true
+    }
+    $packet = $request | ConvertTo-Json -Compress
     $child.StandardInput.WriteLine($packet)
     $child.StandardInput.Flush()
     $timer = [Diagnostics.Stopwatch]::StartNew()
-    while ($timer.ElapsedMilliseconds -lt 60000) {
+    while ($timer.ElapsedMilliseconds -lt 125000) {
         $read = $child.StandardOutput.ReadLineAsync()
-        if (!$read.Wait(60000)) { throw 'Worker request timed out.' }
+        if (!$read.Wait(125000)) { throw 'Worker request timed out.' }
         $line = $read.GetAwaiter().GetResult()
         if (!$line) { throw 'Worker closed its response pipe.' }
         $reply = ConvertFrom-Json -InputObject $line -AsHashtable
         if ($reply.event -ceq 'state') { continue }
+        if ($Method -ceq 'connection.prepare') {
+            if ($reply.requestId -cne $id -or $reply.ok -isnot [bool] -or $reply.ok -or $reply.error.kind -cne 'unsupported') {
+                throw 'The worker must refuse the request when the service is missing.'
+            }
+            return
+        }
         if ($reply.requestId -cne $id -or $reply.ok -isnot [bool] -or !$reply.ok) {
             throw 'Unexpected worker response.'
         }
@@ -77,17 +88,30 @@ function Test-Lifecycle {
     $script:step = 'snapshot'
     $snapshot = Invoke-WorkerRequest 'snapshot'
     $runtime = $snapshot.runtime
-    if ($runtime.engine -cne 'rust' -or $runtime.externalProfile.state -cne 'ready' -or
+    $expected = if ($Action -eq 'unregistered') { 'blocked' } else { 'ready' }
+    if ($runtime.externalProfile.state -cne $expected) {
+        $script:step = 'profile_state'
+        throw 'Unexpected service availability.'
+    }
+    if ($runtime.engine -cne 'rust' -or
         $runtime.externalProfile.profile -cne 'vesivo-owned-v1' -or $runtime.paused -ne $true -or
         $runtime.activeReads -ne 0 -or $snapshot.writesEnabled -ne $false -or
         $snapshot.autonomousEnabled -ne $false -or $snapshot.chats.Count -ne 0) {
         throw 'The ready, paused, empty desktop snapshot was not returned.'
     }
-    $script:step = 'live_service'
-    $service = [ServiceProcess.ServiceController]::new($ServiceName)
-    try {
-        if ($service.Status -ne 'Running' -or $child.HasExited) { throw 'Service or worker not running.' }
-    } finally { $service.Dispose() }
+    if ($Action -eq 'unregistered') {
+        $script:step = 'no_fallback'
+        Invoke-WorkerRequest 'connection.prepare'
+        if ([IO.Directory]::Exists((Join-Path $desktop 'local\external\v1\feishu'))) {
+            throw 'A desktop Feishu profile was created.'
+        }
+    } else {
+        $script:step = 'live_service'
+        $service = [ServiceProcess.ServiceController]::new($ServiceName)
+        try {
+            if ($service.Status -ne 'Running' -or $child.HasExited) { throw 'Service or worker not running.' }
+        } finally { $service.Dispose() }
+    }
 
     $script:step = $Action
     if ($Action -eq 'interrupt') {

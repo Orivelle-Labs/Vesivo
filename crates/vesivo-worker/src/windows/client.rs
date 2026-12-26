@@ -5,14 +5,32 @@ static IDENTITY: OnceLock<Identity> = OnceLock::new();
 
 async fn open(id: &Identity) -> io::Result<NamedPipeClient> {
     let service = scm::Service::open(id)?;
-    let start = Instant::now();
+    let mut wait = Instant::now();
     let mut requested = false;
-    while start.elapsed() < Duration::from_secs(20) {
+    // Creating the first virtual-account profile can block StartServiceW
+    // longer than the readiness interval. Always inspect the resulting state.
+    while wait.elapsed() < Duration::from_secs(20) {
         let status = service.state()?;
         match status.dwCurrentState {
             SERVICE_STOPPED if !requested => {
-                service.start()?;
+                let started = service.start();
+                wait = Instant::now();
                 requested = true;
+                if let Err(error) = started {
+                    // SCM may time out while the new service is entering
+                    // ServiceMain. Only follow the already requested process.
+                    if error.raw_os_error()
+                        != Some(
+                            windows_sys::Win32::Foundation::ERROR_SERVICE_REQUEST_TIMEOUT as i32,
+                        )
+                        || !matches!(
+                            service.state()?.dwCurrentState,
+                            SERVICE_START_PENDING | SERVICE_RUNNING
+                        )
+                    {
+                        return Err(error);
+                    }
+                }
             }
             SERVICE_START_PENDING | SERVICE_STOP_PENDING => (),
             SERVICE_RUNNING if status.dwProcessId != 0 => {
@@ -85,7 +103,7 @@ pub(crate) fn initialize() -> Result<()> {
         let start = Instant::now();
         // Retry only this read-only readiness handshake while the previous
         // instance exits. No business request is ever retried by transport.
-        while start.elapsed() < Duration::from_secs(22) {
+        while start.elapsed() < Duration::from_secs(55) {
             let pipe = open(&id).await.map_err(|_| safe_error("unsupported"))?;
             if matches!(
                 timeout(Duration::from_secs(5), exchange(pipe, &ready, &|| false)).await,

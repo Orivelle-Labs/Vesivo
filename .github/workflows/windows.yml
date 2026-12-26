@@ -85,7 +85,9 @@ jobs:
         run: |
           cargo build --locked -p vesivo --features 'tauri/custom-protocol,windows-acceptance'
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          ./test/windows/service.ps1 -WorkerPath ./src-tauri/resources/worker/vesivo-worker.exe -DesktopPath ./target/debug/vesivo.exe -CliPath ./src-tauri/resources/cli/lark-cli.exe
+          cargo build --locked -p vesivo-worker --features windows-acceptance
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          ./test/windows/service.ps1 -WorkerPath ./src-tauri/resources/worker/vesivo-worker.exe -ProbePath ./target/debug/vesivo-worker.exe -DesktopPath ./target/debug/vesivo.exe -CliPath ./src-tauri/resources/cli/lark-cli.exe
       - name: Exercise the dedicated account and real worker lifetime
         if: matrix.suite == 'service'
         run: |

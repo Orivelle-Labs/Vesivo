@@ -3,9 +3,9 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][string]$WorkerPath,
-    [Parameter(Mandatory, ParameterSetName="Worker")][string]$ProbePath,
+    [Parameter(Mandatory)][string]$ProbePath,
     [Parameter(Mandatory)][string]$CliPath,
-    [Parameter(Mandatory, ParameterSetName="Desktop")][string]$DesktopPath
+    [string]$DesktopPath
 )
 $ErrorActionPreference = 'Stop'
 if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or $env:RUNNER_OS -ne 'Windows' -or
@@ -80,6 +80,10 @@ function Invoke-DesktopCheck([string]$Action) {
     if ($code -ne 0 -or $result -cne "passed $Action") {
         if ($result -cmatch '\Afailed ([a-z_]{1,48})\z') { $report.step = "$Action.$($Matches[1])" }
         throw "Desktop service check failed ($($report.step), exit $code)."
+    }
+    if ($Action -ceq 'unregistered') {
+        $report.checks += 'unregistered_local_only'
+        return
     }
     # Never stop the service to make an assertion pass. The client process
     # has exited, so the service's own peer-lifetime monitor must stop it.
@@ -176,66 +180,58 @@ function Invoke-DesktopStartup {
     $report.checks += 'auth_private', 'auth_isolated', 'auth_ipc_disabled', 'auth_cleanup'
 }
 
-function Remove-RetiredServiceProfile([string]$Sid) {
-    if ($Sid -cne $reportServiceSid -or $Sid -notlike 'S-1-5-80-*') { throw 'Expected the retired test service SID.' }
-    if (!('VesivoFixtureProfile' -as [type])) {
-        Add-Type -TypeDefinition @'
-using System;
-using System.Runtime.InteropServices;
-public static class VesivoFixtureProfile {
-    [DllImport("userenv.dll", ExactSpelling=true, CharSet=CharSet.Unicode, SetLastError=true)]
-    static extern bool DeleteProfileW(string sid, string path, string computer);
-    public static int Remove(string sid) {
-        return DeleteProfileW(sid, null, null) ? 0 : Marshal.GetLastWin32Error();
-    }
-}
-'@
-    }
-    return [VesivoFixtureProfile]::Remove($Sid)
-}
-
 function Remove-ProbeProfile([string]$Sid) {
-    # Only the fresh accounts created and recorded on this disposable VM.
-    $isService = $Sid -like 'S-1-5-80-*'
-    if ($isService) {
-        if ($Sid -cne $reportServiceSid -or !$registered -or (Get-Service -Name $name -ErrorAction SilentlyContinue)) {
-            throw 'Refusing to remove a profile without verified service retirement.'
-        }
-    } elseif ($Sid -notin $users.SID.Value) { throw 'Unrecognized test user.' }
+    if ($Sid -notin $users.SID.Value) { throw 'Unrecognized test user.' }
     $limit = [Diagnostics.Stopwatch]::StartNew()
     do {
         $entry = Get-CimInstance Win32_UserProfile -Filter "SID='$Sid'"
         if (!$entry) { return }
         if ($entry.Special -or $entry.SID -cne $Sid) { throw 'Unexpected system-owned profile.' }
-        if ($isService) {
-            $report.service_profile = @{
-                loaded = [bool]$entry.Loaded; references = $entry.RefCount
-                registered = Test-Path -LiteralPath ("Registry::HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList\" + $Sid)
-                hive = Test-Path -LiteralPath ("Registry::HKEY_USERS\" + $Sid)
-            }
-        }
-        # CIM sometimes reports Loaded=true and zero references after SCM
-        # retires a virtual account. Ask Userenv to resolve that case. A busy
-        # profile must still fail and no hive is ever unloaded by this script.
-        if (!$entry.Loaded -or ($isService -and !$entry.RefCount)) {
-            try {
-                if ($isService) {
-                    $report.service_profile.win32 = Remove-RetiredServiceProfile $Sid
-                } else { $entry | Remove-CimInstance -ErrorAction Stop }
-                if (!(Get-CimInstance Win32_UserProfile -Filter "SID='$Sid'")) { return }
-            } catch {
-                # A just-stopped user can be absent on the next pass. No
-                # profile paths, error messages or user names go in receipts.
-                if ($isService) {
-                    $report.service_profile.code = [int]$_.Exception.HResult
-                    $report.service_profile.cim = [int]$_.Exception.StatusCode
-                }
-                if ($limit.ElapsedMilliseconds -ge 10000) { throw }
-            }
+        if (!$entry.Loaded) {
+            $entry | Remove-CimInstance -ErrorAction Stop
+            if (!(Get-CimInstance Win32_UserProfile -Filter "SID='$Sid'")) { return }
         }
         Start-Sleep -Milliseconds 500
     } while ($limit.ElapsedMilliseconds -lt 30000)
-    throw [TimeoutException]::new('A temporary account profile is still loaded.')
+    throw 'A temporary desktop profile is still loaded.'
+}
+
+function Confirm-RetiredService {
+    if (!$registered -or !$reportServiceSid -or $reportServiceSid -notlike 'S-1-5-80-*') {
+        throw 'Unverified service identity.'
+    }
+    $limit = [Diagnostics.Stopwatch]::StartNew()
+    do {
+        $service = Get-CimInstance Win32_Service -Filter "Name='$name'"
+        $processes = @(Get-CimInstance Win32_Process -Filter "Name='vesivo-worker.exe' OR Name='lark-cli.exe' OR Name='vesivo.exe'")
+        if (!$service -and !$processes.Count) { break }
+        if ($limit.ElapsedMilliseconds -gt 30000) { throw 'Service registration or owned processes remain.' }
+        Start-Sleep -Milliseconds 250
+    } while ($true)
+    $report.checks += 'service_unregistered', 'processes_exited'
+    $entry = Get-CimInstance Win32_UserProfile -Filter "SID='$reportServiceSid'"
+    if (!$entry) {
+        $report.system_profile = 'absent'
+        return
+    }
+    if ($entry.SID -cne $reportServiceSid) { throw 'Unexpected service profile identity.' }
+    # SCM creates the virtual account profile. On Windows Server 2025 its
+    # registry hive can stay loaded after all processes and the service are
+    # gone. Do not unload an OS-owned hive or confuse it with application
+    # credential deletion. Only this disposable VM owns the residual profile.
+    if ($entry.Loaded -or $entry.Special) {
+        if ($report.checks -cnotcontains 'final_inventory_empty' -or
+            $env:RUNNER_ENVIRONMENT -cne 'github-hosted' -or
+            ($entry.Loaded -and !(Test-Path -LiteralPath ("Registry::HKEY_USERS\" + $reportServiceSid)))) {
+            throw 'Retained system profile without verified empty application state.'
+        }
+        $report.system_profile = 'retained_by_windows_until_vm_disposal'
+        Write-Host 'The OS owns the retired virtual profile. Its application credential inventory is empty.'
+        return
+    }
+    $entry | Remove-CimInstance -ErrorAction Stop
+    if (Get-CimInstance Win32_UserProfile -Filter "SID='$reportServiceSid'") { throw 'Unloaded profile not removed.' }
+    $report.system_profile = 'removed'
 }
 
 function Remove-TestTree([string]$Path) {
@@ -284,10 +280,9 @@ try {
     $WorkerPath = (Get-Item -LiteralPath $WorkerPath).FullName
     $CliPath = (Get-Item -LiteralPath $CliPath).FullName
     $report.worker_sha256 = Get-VesivoFileHash $WorkerPath
-    if ($ProbePath) {
-        $ProbePath = (Get-Item -LiteralPath $ProbePath).FullName
-        $report.probe_sha256 = Get-VesivoFileHash $ProbePath
-    } else { $report.scope = 'offline_windows_desktop' }
+    $ProbePath = (Get-Item -LiteralPath $ProbePath).FullName
+    $report.probe_sha256 = Get-VesivoFileHash $ProbePath
+    if ($DesktopPath) { $report.scope = 'offline_windows_desktop' }
     $report.cli_sha256 = (Get-VesivoCliLock).Pins.binarySha256
     if ($report.worker_sha256 -ceq $report.probe_sha256 -or (Get-VesivoFileHash $CliPath) -cne $report.cli_sha256) {
         throw 'Expected distinct release and test workers plus the pinned Windows CLI.'
@@ -315,8 +310,8 @@ try {
     Copy-Item -LiteralPath "$PSScriptRoot\service\desktop.ps1" -Destination $driver
     Copy-Item -LiteralPath $CliPath -Destination $cli
     if ((Get-VesivoFileHash $cli) -cne $report.cli_sha256) { throw 'CLI copy mismatch.' }
-    if ($ProbePath) { Install-Worker $ProbePath $report.probe_sha256 }
-    else { Install-Worker $WorkerPath $report.worker_sha256 }
+    if ($DesktopPath) { Install-Worker $WorkerPath $report.worker_sha256 }
+    else { Install-Worker $ProbePath $report.probe_sha256 }
 
     & $sc create $name type= own start= demand binPath= $command obj= $account | Out-Null
     if ($LASTEXITCODE) { throw 'Could not register the temporary service.' }
@@ -349,7 +344,7 @@ try {
     $report.step = 'other_start_denied'
     if ((Invoke-AsUser $other $sc "start $name") -ne 5) { throw 'Expected ERROR_ACCESS_DENIED for the other account.' }
     $report.checks += 'other_start_denied'
-    if ($ProbePath) {
+    if (!$DesktopPath) {
         foreach ($action in 'create', 'verify', 'clear', 'empty') { Invoke-DesktopCheck $action }
         $report.step = 'production_copy'
         Install-Worker $WorkerPath $report.worker_sha256
@@ -360,16 +355,23 @@ try {
         throw 'The installed worker or CLI changed during acceptance.'
     }
     $report.checks += 'desktop_profile_denied', 'service_self_stop', 'production_profile_ready'
-    $report.step = 'complete'
-    $report.status = 'passed'
+    $report.step = 'inventory'
+    Install-Worker $ProbePath $report.probe_sha256
+    Invoke-DesktopCheck 'empty'
+    $report.checks += 'final_inventory_empty'
+    Install-Worker $WorkerPath $report.worker_sha256
+    $report.step = 'retire'
 } finally {
     # Continue independent cleanups and retain a sanitized report on failure.
     if ($registered) {
         try {
             $service = Get-Service -Name $name
             try {
+                if ($service.Status -eq 'StartPending') {
+                    $service.WaitForStatus('Running', [TimeSpan]::FromSeconds(45))
+                }
                 if ($service.Status -ne 'Stopped') {
-                    Stop-Service -InputObject $service -NoWait
+                    if ($service.Status -ne 'StopPending') { Stop-Service -InputObject $service -NoWait }
                     $service.WaitForStatus('Stopped', [TimeSpan]::FromSeconds(45))
                 }
             } finally { $service.Dispose() }
@@ -378,8 +380,12 @@ try {
         if ($LASTEXITCODE) { $report.cleanup_errors += 'unregister' }
         elseif ($reportServiceSid) {
             try {
-                Remove-ProbeProfile $reportServiceSid
-                $report.checks += 'service_profile_removed'
+                Confirm-RetiredService
+                if ($report.step -ceq 'retire') {
+                    Invoke-DesktopCheck 'unregistered'
+                    $report.step = 'complete'
+                    $report.status = 'passed'
+                }
             } catch { $report.cleanup_errors += 'service_profile_' + $_.Exception.GetType().Name }
         }
     }
@@ -393,7 +399,12 @@ try {
         try { Remove-ProbeProfile $user.SID.Value } catch { $report.cleanup_errors += 'desktop_profile' }
         try { Remove-LocalUser -SID $user.SID } catch { $report.cleanup_errors += 'desktop_user' }
     }
+    if ($createdBase -and (Test-Path -LiteralPath $base)) { $report.cleanup_errors += 'service_tree_remaining' }
+    if ($createdRoot -and (Test-Path -LiteralPath $root)) { $report.cleanup_errors += 'installation_remaining' }
     if ($report.cleanup_errors.Count) { $report.status = 'failed' }
+    elseif ($createdRoot -and $createdBase -and $users.Count -eq 2) {
+        $report.checks += 'fixture_files_removed', 'desktop_accounts_removed'
+    }
     $directory = Join-Path $env:GITHUB_WORKSPACE 'evidence\windows-p2'
     New-Item -ItemType Directory -Path $directory -Force | Out-Null
     $json = $report | ConvertTo-Json -Depth 4
