@@ -172,12 +172,14 @@ function Invoke-DesktopStartup {
         throw "Desktop startup failed ($($report.step), exit $code)."
     }
     foreach ($check in 'ok', 'window', 'snapshot', 'home', 'shutdown',
-            'auth_private', 'auth_isolated', 'auth_ipc_disabled', 'auth_cleanup') {
+            'auth_private', 'auth_isolated', 'auth_ipc_disabled', 'auth_cleanup',
+            'launch_animation', 'launch_interactive', 'launch_reduced_motion', 'power_lifecycle', 'tray_panel', 'focus_notification') {
         if ($result[$check] -isnot [bool] -or !$result[$check]) { throw "Missing desktop check ($check)." }
     }
     Wait-ForServiceExit
     $report.checks += 'desktop_window', 'desktop_snapshot', 'desktop_home', 'desktop_shutdown'
     $report.checks += 'auth_private', 'auth_isolated', 'auth_ipc_disabled', 'auth_cleanup'
+    $report.checks += 'launch_animation', 'launch_interactive', 'launch_reduced_motion', 'power_lifecycle', 'tray_panel', 'focus_notification'
 }
 
 function Remove-ProbeProfile([string]$Sid) {

@@ -5,6 +5,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { resolve, join, extname, sep } from 'node:path';
 import { chromium } from '@playwright/test';
 import { checkLaunch } from './browser-launch.mjs';
+import { checkWindowsLaunch } from '../windows/desktop/browser-launch.mjs';
 
 const dist = resolve('dist');
 const output = resolve('.local/test-results');
@@ -78,6 +79,7 @@ try {
         calls.push(args.request);
         const version='2.3.4';
         if(method==='update.check'){
+          if(location.origin==='http://tauri.localhost')return reply({status:'disabled'});
           if(location.search==='?schedule' && calls.length===1)return reply({status:'current'});
           return reply({status:'available',version});
         }
@@ -200,6 +202,7 @@ try {
     {method:'vesivo_transition',args:{action:'open'}},
     {method:'vesivo_transition',args:{action:'quit'}}
   ]);
+  await checkWindowsLaunch(page,origin);
   assert.deepEqual(errors,[]);
   console.log('Settings navigation, two-hour check, download progress, cancel, manual install, busy refusal, opt-out manual check and offline transition prompt passed.');
 } catch (error) {
