@@ -18,7 +18,7 @@ pub fn learning_hints(memories: &[V], chat: &str, now: i64) -> Vec<String> {
     hints
 }
 
-pub(super) fn normalize(text: &str) -> String {
+pub(crate) fn normalize(text: &str) -> String {
     let text = text.to_lowercase();
     let mut folded = String::new();
     let mut chars = text.chars().peekable();

@@ -107,9 +107,12 @@ impl Service {
             }
             "memory.organize" => {
                 self.local_owner()?;
-                let (merged, disabled) = self.organize_proposals(&account, None)?;
-                // Local maintenance must not kick the scheduler or start learning.
-                return Ok(json!({"merged": merged, "disabled": disabled}));
+                let groups = self.organize_memories(&account, None)?;
+                return Ok(json!({"groups": groups}));
+            }
+            "memory.resolve" => {
+                self.local_owner()?;
+                return self.resolve_memory_group(&account, p);
             }
             "memory.manage" => {
                 self.local_owner()?;
@@ -501,16 +504,12 @@ impl Service {
                             self.now()
                         ],
                     )?;
-                    for source in items(&m["source"]["messageIds"]) {
-                        self.db.execute(
-                            "INSERT OR IGNORE INTO agent_memory_source_tombstones VALUES (?,?,?)",
-                            params![account, s(&m["chatId"]), s(source)],
-                        )?;
-                    }
+                    self.forget_memory_origins(&account, &m)?;
                     self.db.execute(
                         "UPDATE agent_memories SET memory_json='{}',deleted=1 WHERE memory_id=?",
                         [s(&m["memoryId"])],
                     )?;
+                    self.agent.memory_change.take();
                     self.memory_version.replace(self.id());
                     self.clear_memory_refs(&account)
                 })?;
@@ -895,6 +894,10 @@ impl Service {
             &mut mem,
             json!({"kind":kind,"category":category,"memoryId":old["memoryId"].as_str().map(str::to_owned).unwrap_or_else(||self.id()),"accountKey":account,"trust":"owner","source":{"type":"owner_gui","messageIds":[]},"createdAtMs":old["createdAtMs"].as_i64().unwrap_or_else(||self.now()),"updatedAtMs":self.now()}),
         );
+        // Editing a merged note must not lose its original source bindings.
+        if old["source"]["type"] == "merged" {
+            mem["source"] = old["source"].clone();
+        }
         // Only an explicit enable action may reactivate a disabled memory.
         if yes(&old["disabled"]) {
             mem["disabled"] = json!(true);
@@ -902,7 +905,7 @@ impl Service {
         self.save_memory(&mem)?;
         self.clear_memory_refs(&account)
     }
-    fn clear_memory_refs(&self, account: &str) -> Result<()> {
+    pub(super) fn clear_memory_refs(&self, account: &str) -> Result<()> {
         for mut t in self.agent_tasks(account, None)? {
             self.save_context(s(&t["taskId"]), &json!([]))?;
             // Personal rows have no model plan to invalidate. Bumping their

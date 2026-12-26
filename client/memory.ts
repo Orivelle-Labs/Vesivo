@@ -1,4 +1,4 @@
-import type { AgentMemory, MemoryCategory } from '../shared/agent';
+import type { AgentMemory, MemoryCategory, MemorySuggestion } from '../shared/agent';
 import type { Chat, ClientSnapshot } from '../shared/ipc';
 
 /** Only stored rows have independent versions. Quotes and learning samples
@@ -43,6 +43,13 @@ export const memoryOptions = memoryGroups.flatMap(group =>
   group.types.map(value => ({ value, label: memoryTypes[value].label })));
 export const category=(m:AgentMemory)=>m.category??(m.kind==='owner_preference'?m.source.type==='reply_review'?'experience':'habit':'knowledge');
 
+const sourceTypes: Record<string,string> = {
+  owner_gui:'手动记录', scheduled:'回复学习', reply_review:'回复复盘', conversation_summary:'会话总结', merged:'合并记忆',
+};
+export function memorySourceLabel(origin:{chatId:string;type:string}, chats:ReadonlyMap<string,string>) {
+  return (chats.get(origin.chatId) || '不可用会话')+' · '+(sourceTypes[origin.type] || '已确认记忆');
+}
+
 export function memorySections(items: AgentMemory[], proposals: AgentMemory[], filters: MemoryFilters,
   query: string, chatNames: ReadonlyMap<string, string>) {
   const term = query.trim().toLocaleLowerCase();
@@ -85,4 +92,43 @@ export function scopeLabel(value: Pick<AgentMemory,'scope'|'allowedChatIds'>, ch
   if (!ids.length) return '仅保存';
   if (ids.length === 1 && ids[0] === chatId) return '仅此会话';
   return ids.length + ' 个会话';
+}
+
+export const suggestionKinds = [
+  {kind:'duplicate', label:'内容重复', icon:'copy'},
+  {kind:'complement', label:'内容互补', icon:'merge'},
+  {kind:'conflict', label:'内容冲突', icon:'warning'},
+] as const;
+export type SuggestionPair = MemorySuggestion & { rows:[AgentMemory, AgentMemory] };
+
+// The snapshot only contains the first page of confirmed notes. Join to the
+// full saved list, never the filtered columns or the pending learning queue.
+export function suggestionPairs(suggestions: MemorySuggestion[], rows: AgentMemory[], now: number): SuggestionPair[] {
+  if (!suggestions.length) return [];
+  const byId = new Map(rows.filter(m => m.trust==='owner' && !m.disabled && !m.pending && m.text.trim()
+    && (m.expiresAtMs==null || m.expiresAtMs>now)).map(m => [m.memoryId,m]));
+  const scopeKey = (m: AgentMemory) => m.scope==='global' ? 'global' : JSON.stringify([...new Set(m.allowedChatIds)].sort());
+  const pairs: SuggestionPair[] = [];
+  for (const suggestion of suggestions) {
+    const a=byId.get(suggestion.memoryIds[0]), b=byId.get(suggestion.memoryIds[1]);
+    if (!a || !b || a===b || a.accountKey!==b.accountKey || a.kind!==b.kind || category(a)!==category(b)
+        || a.expiresAtMs!==b.expiresAtMs || scopeKey(a)!==scopeKey(b)) continue;
+    pairs.push({...suggestion,rows:[a,b]});
+  }
+  return pairs;
+}
+
+export function suggestedMerge(pair: SuggestionPair) {
+  if (pair.kind==='conflict') return '';
+  if (pair.kind==='duplicate') return pair.rows[0].text;
+  // Keep the original wording and line breaks. Only drop repeated sentences,
+  // never clip a long result or infer that two differently worded facts agree.
+  const seen = new Set<string>();
+  return pair.rows.map(row => row.text.split(/(?<=[。！？\n])|(?<=[.!?])(?=\s)/u).filter(part => {
+    const key = part.trim().replace(/[。.]$/u,'');
+    if (!key) return true;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  }).join('').trim()).filter(Boolean).join('\n');
 }

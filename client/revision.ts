@@ -169,6 +169,7 @@ const conflictReasons: Partial<Record<ProductMethod, readonly string[]>> = {
   'tasks.capture': captureConflicts,
   'approvals.decide': ['原来信已变化或无法核对，请查看最新消息后重新起草。'],
   'memory.manage': ['这条建议已处理。', '已有相同记忆。'],
+  'memory.resolve': ['这组记忆已变化，请重新核对。', '记忆已变化，无法撤销。'],
   'tasks.local': ['这条待办已变化，请重新核对。', '待办状态已变化。', '此次撤销已失效。', '待办已变化，无法撤销。'],
   'tasks.handled': ['已处理列表已更改。'],
   'tasks.inbox': [...captureConflicts, '来信已更新，请重新查看。', '这条消息已处理。', '没有可更新的草稿。'],
@@ -190,6 +191,7 @@ export function conflictReason(method:ProductMethod, message:string) {
 export function revisionMessage(method:ProductMethod,params:MethodMap[ProductMethod],retried:boolean) {
   if (retried) return '仍有更新，本次操作未执行。请稍后重试。';
   if (method==='memory.organize') return '本机状态已更新，本次未整理，请重试。';
+  if (method==='memory.resolve') return '本机状态已更新，请重新核对这组记忆。';
   if (method==='memory.manage' && 'action' in params && ['confirm','dismiss'].includes(params.action))
     return '记忆建议或适用范围已更新，请重新核对。';
   if (method.startsWith('memory.')) return '记忆或适用范围已更新，请核对最新内容。';

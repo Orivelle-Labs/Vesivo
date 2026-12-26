@@ -600,6 +600,25 @@ test('manual organization refreshes a stale state without retrying or leaking di
   assert.equal(client.error,null);
 });
 
+test('stale organization decisions are never replayed after refreshing the originals',async t=>{
+  const client=reviewFixture(t);
+  const requests=[],errors=[];
+  const params={action:'merge',groupId:'d'.repeat(64),text:'核对过的合并内容'};
+  mockIPC((_,{request})=>{
+    requests.push(request);
+    const result={requestId:request.requestId,revision:2};
+    if(request.method==='snapshot')return {...result,ok:true,data:{...client.snapshot,revision:2}};
+    return {...result,ok:false,error:{kind:'conflict',code:'stale_revision'}};
+  });
+  const reply=await client.call('memory.resolve',params,{onMemoryError:message=>errors.push(message)});
+  assert.equal(reply,undefined);
+  assert.deepEqual(requests.map(r=>r.method),['memory.resolve','snapshot']);
+  assert.deepEqual(requests[0].params,params);
+  assert.equal(client.snapshot.revision,2);
+  assert.deepEqual(errors,['本机状态已更新，请重新核对这组记忆。']);
+  assert.equal(client.error,null);
+});
+
 test('one deletion confirmation survives an unrelated revision only before the worker claims it',async t=>{
   const client=reviewFixture(t);
   const initial=structuredClone(client.snapshot);

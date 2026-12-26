@@ -470,6 +470,7 @@ fn validate_agent(method: &str, p: &Value) -> NativeResult<()> {
             )?;
         }
         "memory.organize" => fields(p, &[])?,
+        "memory.resolve" => ensure(vesivo_core::valid_memory_resolution(p))?,
         "memory.manage" => {
             let mut names = vec!["memoryId", "action"];
             if let Some(version) = p.get("memoryVersion") {
@@ -1326,6 +1327,35 @@ mod tests {
             json!(null),
         ] {
             assert!(validate_request(&request("memory.organize", p)).is_err());
+        }
+    }
+    #[test]
+    fn memory_resolution_is_one_bound_owner_decision() {
+        let id = "a".repeat(64);
+        for p in [
+            json!({"action":"merge","groupId":id,"text":"核对正文"}),
+            json!({"action":"keep","groupId":id}),
+            json!({"action":"choose","groupId":id,"memoryId":"note1"}),
+            json!({"action":"undo","changeId":"latest"}),
+        ] {
+            let mut r = request("memory.resolve", p);
+            assert!(validate_request(&r).is_ok());
+            r.expected_revision = None;
+            assert!(validate_request(&r).is_err());
+        }
+        for p in [
+            json!({"action":"merge","groupId":id,"text":" "}),
+            json!({"action":"merge","groupId":id,"text":"智".repeat(667)}),
+            json!({"action":"merge","groupId":id,"text":"a","scope":"global"}),
+            json!({"action":"merge","groupId":id,"text":"a","memoryId":"unrelated"}),
+            json!({"action":"choose","groupId":id}),
+            json!({"action":"keep","groupId":"short"}),
+            json!({"action":"keep","groupId":id,"accountKey":"other"}),
+            json!({"action":"undo","groupId":id,"changeId":"ok"}),
+            json!({"action":"undo","changeId":""}),
+            json!({"action":"all","groupId":id}),
+        ] {
+            assert!(validate_request(&request("memory.resolve", p)).is_err());
         }
     }
     #[test]

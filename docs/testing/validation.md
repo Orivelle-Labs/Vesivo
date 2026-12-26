@@ -23,7 +23,7 @@
 
 - `node test/phase4/ui/feishu-browser-flow.mjs` 以合成账号和模拟回执核对连接、回复、会话与记忆。
   - [关注中断](../../test/phase4/ui/focus-recovery-flow.mjs)核对明暗主题下警示图标与文字对齐，群名下只显示「分析中断」，免打扰状态在「关注设置」查看。另查诊断定位、清空日志后保留中断提示和手动重试只提交一次。失败消息与新批次的隔离、重启恢复见 [Rust 回归](../../crates/vesivo-core/src/agent/focus_diagnostic_tests.rs)。
-  - 「整理一次」检查合并和停用计数、未保存设置与重复点击。另查[过期请求](../../test/phase4/ui/conversation-sync.test.mjs)和[延迟响应](../../test/phase4/ui/memory-approval.test.mjs)。[业务测试](../../crates/vesivo-core/src/agent/learning_tests.rs)核对本机整理不调用模型，不更改已确认记忆、学习样本或下次自动整理时间。
+  - 「整理一次」检查分组数量、未保存设置与重复点击。用[模拟回执](../../test/phase4/ui/memory-suggestions-flow.mjs)核对跳过、编辑合并、保留两条、处理冲突和撤销。另查[过期请求](../../test/phase4/ui/conversation-sync.test.mjs)和[延迟响应](../../test/phase4/ui/memory-approval.test.mjs)。[匹配规则](../../crates/vesivo-core/src/agent/organization/matching.rs)和[业务测试](../../crates/vesivo-core/src/agent/learning_tests.rs)核对本机整理只扫描已确认记忆，不调用模型，不更改待确认建议、学习样本或下次自动整理时间。
 - `node test/github/browser-updates.mjs` 使用模拟 IPC 核对启动、下载、取消、延后和忙碌拒绝，以及 Windows 工程版的提示与更新开关。实际安装、系统钥匙串和物理睡眠需另做实机检查。
 
 ## 正式版的离线升级演练

@@ -255,6 +255,7 @@ impl Service {
         }
         let work = all.iter().rev().filter(|t| is_work(t)).collect::<Vec<_>>();
         let mut memories = self.memories(&account)?;
+        let suggestions = self.memory_suggestions(&account, &memories)?;
         let overview = overview(&work, &memories, self.now());
         memories.truncate(100);
         let enabled = yes(&self.aget("enabled", json!(false))?);
@@ -278,6 +279,9 @@ impl Service {
         let mut snapshot = json!({"focus":self.focus_view(&policies)?,"replySettings":selected(&rule,&["scope","delivery"]),"learning":learning,"overview":overview,
             "workCount":work.len(),"defaultPolicy":self.default_policy(&account)?,"enabled":enabled,"status":status,"modelFingerprint":self.model["fingerprint"],
             "policies":policies,"tasks":tasks,"memories":memories,"approvals":approvals});
+        if !suggestions.is_empty() {
+            snapshot["memorySuggestions"] = V::Array(suggestions);
+        }
         if !self.cloud_reading(&account)?.is_null() {
             snapshot["replySettings"]["cloudDocuments"] = json!(true);
         }
@@ -301,6 +305,7 @@ impl Service {
         Ok(snapshot)
     }
     pub(crate) fn agent_stop(&mut self) {
+        self.agent.memory_change.take();
         self.agent.images.get_mut().clear();
         self.agent.image_request.take();
         self.agent.focus_due.set(None);
@@ -909,6 +914,9 @@ impl Service {
                 [],
             )?;
             for note in notes {
+                if note["source"]["type"] == "merged" {
+                    self.forget_memory_origins(s(&note["accountKey"]), &note)?;
+                }
                 self.db.execute(
                     "INSERT OR IGNORE INTO agent_memory_tombstones VALUES (?,?,?)",
                     params![s(&note["accountKey"]),digest(&selected(&note,&["chatId","text"])),self.now()],
@@ -916,6 +924,7 @@ impl Service {
             }
             self.db.execute_batch(
                 "DELETE FROM agent_samples;
+                 DELETE FROM agent_settings WHERE key LIKE 'organization:%';
                  DELETE FROM agent_memory_proposals;
                  DELETE FROM agent_contexts;
                  UPDATE agent_memories SET memory_json='{}',deleted=1;

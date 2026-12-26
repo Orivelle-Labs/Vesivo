@@ -10,7 +10,7 @@ use std::{
     sync::Arc,
 };
 mod agent;
-pub use agent::{TASK_EXTRACTION_PROMPT, valid_local_task_change};
+pub use agent::{TASK_EXTRACTION_PROMPT, valid_local_task_change, valid_memory_resolution};
 mod diagnostics;
 pub use diagnostics::valid_diagnostic_request;
 pub mod cloud;

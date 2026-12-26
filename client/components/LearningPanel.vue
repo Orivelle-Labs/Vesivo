@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { savedModelName } from '../model-state';
-import { computed, onBeforeUnmount, ref, watch } from 'vue';
+import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, ref, watch } from 'vue';
+import type { AgentMemory } from '../../shared/agent';
+import { suggestionKinds, suggestionPairs } from '../memory';
 import ChoiceMenu from './ChoiceMenu.vue';
 import Icon from './Icon.vue';
 import Toggle from './Toggle.vue';
@@ -10,6 +12,7 @@ import { useClientStore } from '../stores/client';
 import { dateLabel } from '../agent';
 
 const client=useClientStore();
+const props=defineProps<{memories:AgentMemory[]; ready:boolean}>();
 const current=computed(()=>client.snapshot?.agent.learning);
 const batchChats=computed(()=>{
  const ids=current.value?.manualChatIds??(current.value?.manualChatId?[current.value.manualChatId]:[]);
@@ -23,7 +26,33 @@ const open=ref(false),enabled=ref(false),scheduled=ref(true),weekly=ref(true);
 const hour=ref(22),weekDay=ref(0),weeklyHour=ref(22);
 const organizing=computed(()=>client.isPending('memory.organize'));
 const canOrganize=computed(()=>!client.busy&&!!client.snapshot?.connection.accountAlias);
-const organization=ref<{message:string;failed:boolean}>();
+const organization=ref<{message:string;failed:boolean;groups?:number}>();
+const viewing=ref(false);
+const configButton=ref<HTMLButtonElement>(),suggestionsButton=ref<HTMLButtonElement>();
+const MemoryOrganization=defineAsyncComponent({
+ loader:()=>import('./MemoryOrganization.vue'),
+ onError(_error,_retry,fail){
+  if(viewing.value){
+   viewing.value=false;
+   client.notify('无法加载整理建议，请重新打开记忆页。');
+  }
+  fail();
+ },
+});
+const pairs=computed(()=>suggestionPairs(client.snapshot?.agent.memorySuggestions??[],props.memories,client.now));
+const breakdown=computed(()=>suggestionKinds.map(({kind,label})=>{
+ const count=pairs.value.filter(group=>group.kind===kind).length;
+ return count?count+' 组'+label.slice(2):'';
+}).filter(Boolean).join(' · '));
+function viewSuggestions(){
+ if(!props.ready||!pairs.value.length||client.busy)return;
+ clearOrganization();
+ viewing.value=true;
+}
+function closeSuggestions(){
+ viewing.value=false;
+ if(!open.value)void nextTick(()=>(suggestionsButton.value??configButton.value)?.focus({preventScroll:true}));
+}
 let formVersion=0,dialogSession=0;
 let feedbackTimer:ReturnType<typeof setTimeout>|undefined;
 function clearOrganization(){
@@ -59,7 +88,7 @@ const summary=computed(()=>{
 const mismatch=computed(()=>current.value?.enabled&&current.value.modelFingerprint!==model.value?.fingerprint);
 watch([()=>client.snapshot?.connection.accountAlias,()=>client.snapshot?.connection.sessionId,
  ()=>client.snapshot?.connection.identityState,()=>model.value?.fingerprint],()=>{
- open.value=false;
+ open.value=viewing.value=false;
 },{flush:'sync'});
 const unavailable=computed(()=>{
  const c=current.value;
@@ -78,23 +107,22 @@ async function learnNow(confirmation?:string){
  await client.call('agent.learnNow',{modelFingerprint:fingerprint,...(confirmation?{confirmation}:{})});
 }
 async function organize(){
- if(!open.value||!canOrganize.value)return;
+ if(!open.value||viewing.value||!canOrganize.value)return;
  clearOrganization();
  const session=dialogSession;
  let error='';
- // Let the store apply the new proposal list even if this dialog closes.
+ // Let the store apply the new suggestion list even if this dialog closes.
  // Only the result line belongs to the dialog that started the action.
  const result=await client.call('memory.organize',{},{
   onMemoryError:message=>{error=message;},
- }) as {memoryOrganization?:{merged:number;disabled:number}}|undefined;
+ }) as {memoryOrganization?:{groups:number}}|undefined;
  if(session!==dialogSession)return;
- const counts=result?.memoryOrganization;
- if(!counts){
-  organization.value={message:error||'未能核对整理结果，请查看待确认建议。',failed:true};
+ const groups=result?.memoryOrganization?.groups;
+ if(typeof groups!=='number'){
+  organization.value={message:error||'未能核对整理结果，请刷新后查看。',failed:true};
  }else{
-  const {merged,disabled}=counts;
-  const parts=[merged&&`合并 ${merged} 条重复建议`,disabled&&`停用 ${disabled} 条过期建议`].filter(Boolean);
-  organization.value={message:parts.length?'已'+parts.join('，')+'。':'没有需要整理的建议。',failed:false};
+  organization.value={message:groups?'发现 '+groups+' 组整理建议。':'已确认记忆暂无新的整理建议。',failed:false,groups};
+  if(groups)return; // Do not time out the link while the user is reading.
  }
  feedbackTimer=setTimeout(clearOrganization,4000);
 }
@@ -117,10 +145,10 @@ async function save(){
 <template>
   <div class="between head">
     <h1>记忆</h1>
-    <div class="btns"><button class="btn" :disabled="!current" @click="edit"><Icon name="config"/>配置</button><slot/></div>
+    <div class="btns"><button ref="configButton" class="btn" :disabled="!current" @click="edit"><Icon name="config"/>配置</button><slot/></div>
   </div>
   <template v-if="current">
-    <section class="study">
+    <section class="study" :class="{'has-suggestions':pairs.length}">
       <div class="bookbox"><img :src="book" class="journal" alt=""/></div>
       <div class="learning" aria-live="polite">
         <h2>{{summary}}</h2>
@@ -138,11 +166,20 @@ async function save(){
         <Icon name="wand"/>{{current.running?'学习中…':'立即学习'}}
       </button>
     </section>
+    <section v-if="pairs.length" class="memory-signal" aria-label="已确认记忆的整理提示">
+      <i><Icon name="stack"/></i>
+      <div>
+        <strong aria-live="polite">{{pairs.length}} 组已确认记忆可整理</strong>
+        <span>{{breakdown}}</span>
+      </div>
+      <button ref="suggestionsButton" class="btn" aria-haspopup="dialog" :disabled="!ready||client.busy" @click="viewSuggestions">查看建议<Icon name="right"/></button>
+    </section>
     <div v-if="current.error&&!current.running&&current.enabled" class="study-error" role="alert">
       <Icon name="info"/><strong>学习未完成</strong><span>{{current.error}}</span>
     </div>
   </template>
-  <Modal :open="open" surface title="学习配置" @update:open="open=$event">
+  <MemoryOrganization v-if="viewing" :pairs="pairs" :ready="ready" @close="closeSuggestions"/>
+  <Modal :open="open&&!viewing" surface title="学习配置" @update:open="open=$event">
     <div class="dialog-config">
       <header class="dlg-title"><h2>学习配置</h2><button aria-label="关闭" class="cross" @click="open=false"><Icon name="x"/></button></header>
       <div class="pad config">
@@ -168,7 +205,9 @@ async function save(){
             <p class="organize-note" :class="{done:organization&&!organization.failed,failed:organization?.failed}"
               :role="organization?.failed?'alert':'status'">
               <Icon v-if="organization&&!organization.failed" name="check"/>
-              {{organization?.message||'在本机合并重复的待确认建议，停用过期项。'}}
+              {{organization?.message||'只整理已确认的记忆，逐组确认后生效。'}}
+              <button v-if="organization?.groups" class="text" aria-haspopup="dialog"
+                :disabled="!ready||client.busy||!pairs.length" @click="viewSuggestions">查看建议</button>
             </p>
           </div>
           <button type="button" class="btn organize-once" :disabled="!canOrganize" :aria-busy="organizing"
