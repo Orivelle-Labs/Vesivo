@@ -103,10 +103,14 @@ fn every_method_on_empty_storage_matches_js_admission_and_revision() {
     );
     assert_eq!(
         fields["fields"].as_object().unwrap().len(),
-        results.len() + 8
+        results.len() + 9
     );
     for (m, parameters) in [
         ("memory.organize", json!([])),
+        (
+            "memory.resolve",
+            json!(["action", "groupId", "text", "memoryId", "changeId"]),
+        ),
         ("diagnostics.list", json!([])),
         (
             "diagnostics.configure",

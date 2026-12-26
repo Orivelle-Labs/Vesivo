@@ -74,6 +74,18 @@
 #vesivo-ui .vx .learning p i {width:1px;height:12px;background:var(--border)}
 #vesivo-ui .vx .study .btn {height:36px;padding:0 15px}
 #vesivo-ui .vx .study .ic {width:18px;height:18px}
+#vesivo-ui .vx .study.has-suggestions {border-radius:var(--radius) var(--radius) 0 0}
+#vesivo-ui .vx .memory-signal {display:flex;gap:11px;align-items:center;padding:10px clamp(12px,1.92vw,24px);background:var(--paper);border:var(--rule);border-top:0;border-radius:0 0 var(--radius) var(--radius);flex:none}
+#vesivo-ui .vx .memory-signal i {display:grid;place-items:center;width:29px;height:29px;flex:none;background:var(--tint);border-radius:8px;color:var(--blue)}
+#vesivo-ui .vx .memory-signal>div {display:flex;align-items:center;gap:1px 14px;flex-wrap:wrap}
+#vesivo-ui .vx .memory-signal strong {font-size:14px;font-weight:560}
+#vesivo-ui .vx .memory-signal span {font-size:13px;color:var(--muted);padding-left:14px;border-left:var(--rule)}
+#vesivo-ui .vx .memory-signal .btn {margin-left:auto;height:31px;padding:0 9px 0 13px;gap:4px;color:var(--blue);border-color:color-mix(in srgb,var(--focus) 52%,var(--line));font-weight:550;flex:none;box-shadow:none}
+#vesivo-ui .vx .memory-signal .btn .ic {width:14px;height:14px}
+#vesivo-ui .vx .memory-signal+.sbar {margin-top:15px}
+@media(max-width:760px){
+  #vesivo-ui .vx .memory-signal span {padding:0;border:0;width:100%}
+}
 #vesivo-ui .vx .study-error {display:flex;align-items:flex-start;gap:8px;flex:none;color:var(--vs-amber);background:var(--vs-amber-tint);border:1px solid color-mix(in srgb,var(--vs-amber) 24%,transparent);border-radius:10px;margin-top:10px;padding:10px 14px;font-size:13px;line-height:1.55}
 #vesivo-ui .vx .study-error .ic {width:16px;height:16px;flex:none;margin-top:2px}
 #vesivo-ui .vx .study-error strong {flex:none;font-weight:600}
@@ -332,7 +344,8 @@
 #vesivo-ui .vx .weekly-row .organize-once {flex:none;width:112px;padding:0 8px;color:var(--blue);font-size:13.5px;font-weight:580;background:var(--tint);border-color:color-mix(in srgb,var(--focus) 52%,var(--line))}
 #vesivo-ui .vx .weekly-row .organize-once.btn:hover:enabled {background:var(--highlight);border-color:var(--blue)}
 #vesivo-ui .vx .weekly-row .organize-once .ic {width:17px;height:17px;stroke-width:1.85}
-#vesivo-ui .vx .weekly-row .organize-note.done {display:flex;align-items:center;gap:5px;color:var(--good)}
+#vesivo-ui .vx .weekly-row .organize-note.done {display:flex;align-items:center;flex-wrap:wrap;gap:5px;color:var(--good)}
+#vesivo-ui .vx .weekly-row .organize-note .text {padding:0}
 #vesivo-ui .vx .weekly-row .organize-note.failed {color:var(--red)}
 #vesivo-ui .vx .weekly-row .organize-note .ic {width:15px;height:15px;stroke-width:2}
 #vesivo-ui .vx .dialog-config .weekly-plan {min-height:36px;color:var(--sub)}

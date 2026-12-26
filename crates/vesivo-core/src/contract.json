@@ -154,6 +154,13 @@
       "weeklyHour"
     ],
     "memory.organize": [],
+    "memory.resolve": [
+      "action",
+      "groupId",
+      "text",
+      "memoryId",
+      "changeId"
+    ],
     "memory.manage": [
       "memoryId",
       "action",

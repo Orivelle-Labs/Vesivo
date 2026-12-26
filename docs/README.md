@@ -10,7 +10,7 @@
 | 管理收信和回复 | [会话范围](phase4/user/guide.md#收信与会话范围) · [重点关注](phase4/user/guide.md#重点关注) · [起草与发送](phase4/user/guide.md#起草与发送) · [接管与暂停](phase4/user/guide.md#接管与暂停) |
 | 结合资料回复 | [看图回复](phase4/user/guide.md#看图回复) · [自动阅读云文档](phase4/user/guide.md#自动阅读云文档) · [指定资料](phase4/user/guide.md#资料任务与日历) |
 | 跟进事项 | [任务与日历](phase4/user/guide.md#资料任务与日历) · [核对用量和结果](phase4/user/guide.md#用量与结果核对) |
-| 管理记忆 | [会话总结](phase4/user/guide.md#在会话里立即总结) · [回复学习](phase4/user/guide.md#回复学习与记忆管理) · [确认与引用](phase4/user/guide.md#确认与管理记忆) · [整理建议](phase4/user/guide.md#整理建议与安排学习) |
+| 管理记忆 | [会话总结](phase4/user/guide.md#在会话里立即总结) · [回复学习](phase4/user/guide.md#回复学习与记忆管理) · [确认与引用](phase4/user/guide.md#确认与管理记忆) · [整理已确认记忆](phase4/user/guide.md#整理建议与安排学习) |
 | 解决连接或运行问题 | [重新连接飞书](phase4/user/guide.md#恢复飞书连接) · [诊断日志](phase4/user/guide.md#组件与诊断) · [按现象排障](operations/diagnostics.md#按现象定位) |
 | 升级与管理数据 | [应用内更新](phase4/user/guide.md#应用内更新) · [手动备份](phase4/user/guide.md#手动升级与备份) · [升级失败](phase4/user/guide.md#升级失败与恢复) · [清理数据](phase4/user/guide.md#数据卸载与清除) |
 

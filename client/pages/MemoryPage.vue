@@ -1,9 +1,8 @@
 <script setup lang="ts">
 import ChoiceMenu from '../components/ChoiceMenu.vue';
-import { computed, ref, shallowRef, watch } from 'vue';
+import { computed, defineAsyncComponent, ref, shallowRef, watch } from 'vue';
 import LearningPanel from '../components/LearningPanel.vue';
 import MemoryReview from '../components/MemoryReview.vue';
-import MemoryDetail from '../components/MemoryDetail.vue';
 import MemoryScopePicker from '../components/MemoryScopePicker.vue';
 import MemoryTypeTag from '../components/MemoryTypeTag.vue';
 import { availableMemoryChats, memorySections, memoryTypes, memoryOptions, category, chatScope, copyScope, scopeParams, scopeLabel } from '../memory';
@@ -17,6 +16,16 @@ import { useLocalPage } from '../composables/useLocalPage';
 const client = useClientStore();
 const query = ref(''), editorOpen = ref(false), editingId = ref(''), text = ref(''), chatId = ref(''), editCategory = ref<MemoryCategory>('knowledge');
 const expires = ref(''), scope = ref(chatScope('')), detailId = ref('');
+const MemoryDetail = defineAsyncComponent({
+  loader: () => import('../components/MemoryDetail.vue'),
+  onError(_error, _retry, fail) {
+    if (detailId.value) {
+      detailId.value = '';
+      client.notify('无法加载记忆详情，请重新打开记忆页。');
+    }
+    fail();
+  },
+});
 const sourceChats = computed(() => availableMemoryChats(client.selectedChats, client.now));
 const { items, loaded, loading, latestItems } = useLocalPage<AgentMemory>('memory.list','memories','memoryCount',100);
 const { items: proposals, loaded: reviewsLoaded, loading: reviewsLoading, latestItems: latestProposals } = useLocalPage<AgentMemory>('memory.list','memories','proposalCount',100,'proposals');
@@ -120,7 +129,7 @@ async function remove() {
 </script>
 <template>
   <div class="vx memory">
-    <LearningPanel>
+    <LearningPanel :memories="items" :ready="ready">
       <button class="btn primary" :disabled="!sourceChats.length" @click="edit()"><Icon name="plus"/>添加记忆</button>
     </LearningPanel>
     <div class="sbar"><label><Icon name="search"/><input v-model="query" type="search" aria-label="搜索记忆" placeholder="搜索记忆"/></label></div>

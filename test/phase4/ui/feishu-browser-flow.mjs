@@ -12,6 +12,7 @@ import { FeishuCli } from '../../../src/cli/adapter.js';
 import { syntheticRuntimeEnvironment } from '../backend/owned-runtime-fixture.mjs';
 import { deferred, syntheticScopes, syntheticMessage, ok } from '../../phase2/fixtures.mjs';
 import { focusRecoveryFixture } from './focus-recovery-flow.mjs';
+import { memorySuggestionsFixture } from './memory-suggestions-flow.mjs';
 
 const scratch = resolve('.local/phase4-test');
 mkdirSync(scratch, { recursive: true, mode: 0o700 });
@@ -98,6 +99,7 @@ const fixtureModel = { protocol: 'openai-responses', ready: true, keyConfigured:
 let handledRevision;
 let reviewVersions;
 let weeklySettings;
+let organizationCase;
 const closedTurns=new Map();
 const withMarker=t=>{
   // The sealed JS service predates renewedAtMs on owner-requested drafts.
@@ -107,11 +109,15 @@ const withMarker=t=>{
 const unread = new Map();
 let showRichMessages = false, restoredCard = false, restoredQuote = false;
 let heldIncoming = '';
-const nativeView = snapshot => ({ ...snapshot, model: fixtureModel,
-  data:{...snapshot.data,...reviewVersions,bodyCount:snapshot.data.bodyCount+Number(showRichMessages && restoredCard)+Number(showRichMessages && restoredQuote)},
-  agent:{...snapshot.agent,handledRevision,tasks:snapshot.agent.tasks.map(withMarker),
-    learning:{...snapshot.agent.learning,...weeklySettings}},chats:snapshot.chats.map(c=>
-  c.activity?.kind==='message' ? {...c,activity:{...c.activity,unreadCount:unread.get(c.activity.id)??1}} : c) });
+const nativeView = snapshot => {
+  const view={...snapshot,model:fixtureModel,
+    data:{...snapshot.data,...reviewVersions,bodyCount:snapshot.data.bodyCount+Number(showRichMessages && restoredCard)+Number(showRichMessages && restoredQuote)},
+    agent:{...snapshot.agent,handledRevision,tasks:snapshot.agent.tasks.map(withMarker),
+      learning:{...snapshot.agent.learning,...weeklySettings}},chats:snapshot.chats.map(c=>
+    c.activity?.kind==='message' ? {...c,activity:{...c.activity,unreadCount:unread.get(c.activity.id)??1}} : c)};
+  organizationCase?.project(view);
+  return view;
+};
 const messages = [], sends = [], modelRequests = [];
 const draftDelay = deferred(), redraftDelay = deferred();
 const deleteDelay = deferred();
@@ -227,16 +233,26 @@ try {
     const local=data=>({requestId:request.requestId,ok:true,revision:service.revision,data});
     const focusData=focusRecovery?.reply(request);
     if (focusData!==undefined) return local(focusData);
-    // The archived service has no manual action. Project the Rust reply only,
-    // leaving the saved learning configuration and the model fixture alone.
+    // The archived service has no organizer. Project the Rust replies without
+    // changing the archived memory store, learning configuration or model.
+    if(organizationCase&&request.method==='memory.list'&&(!request.params.section||request.params.section==='proposals')){
+      assert.equal(request.expectedRevision,undefined);
+      return local(organizationCase.list(request.params));
+    }
     if(request.method==='memory.organize'){
       assert.deepEqual(request.params,{});
       assert.equal(request.expectedRevision,service.revision);
       organizations.push(request);
       if(organizations.length===1)await organizationDelay.promise;
       service.bump();
-      const memoryOrganization=organizations.length===1?{merged:0,disabled:0}:{merged:2,disabled:1};
+      const memoryOrganization={groups:organizationCase?.organize()??0};
       return local({...nativeView(service.snapshot()),memoryOrganization});
+    }
+    if(request.method==='memory.resolve'){
+      assert.equal(request.expectedRevision,service.revision);
+      const memoryResolution=organizationCase.resolve(request.params);
+      service.bump();
+      return local({...nativeView(service.snapshot()),memoryResolution});
     }
     // The archival worker cannot recheck. The original live approval
     // represents the new ID returned by the native recheck transaction.
@@ -1523,13 +1539,16 @@ try {
   assert.ok(!await learningSwitch.isChecked());
   assert.equal(await dialog.getByRole('combobox').count(),0);
   const beforeOrganization=[modelRequests.length,sends.length,commands.filter(m=>m==='agent.learnNow').length];
+  const unrelatedWrites=()=>commands.filter(method=>['memory.manage','memory.delete','memory.save'].includes(method)).length;
+  const writesBeforeScan=unrelatedWrites();
   assert.ok(await organize.isEnabled());
   await organize.click();
   await button('整理中…').waitFor();
   assert.ok(await button('整理中…').isDisabled());
   assert.ok(await button('保存').isDisabled());
   organizationDelay.resolve();
-  await dialog.getByText('没有需要整理的建议。').waitFor();
+  await dialog.getByText('已确认记忆暂无新的整理建议。').waitFor();
+  assert.equal(await dialog.getByRole('button',{name:'查看建议'}).count(),0);
   assert.ok(!await learningSwitch.isChecked());
   await learningSwitch.click();assert.ok(await schedule.isChecked());
   assert.ok(await weekly.isChecked());
@@ -1538,14 +1557,17 @@ try {
   await screenshot('weekly-only');
   await weekly.click();assert.equal(await dialog.getByRole('combobox').count(),0);
   await screenshot('manual-only');
+  organizationCase=memorySuggestionsFixture(page,work,service.activeKey,clock);
+  service.changed();await events;
   await organize.click();
-  await dialog.getByText('已合并 2 条重复建议，停用 1 条过期建议。').waitFor();
+  await dialog.getByText('发现 3 组整理建议。').waitFor();
   assert.equal(organizations.length,2);
+  await screenshot('organized');
+  await organizationCase.fromConfig(page.getByRole('dialog',{name:'学习配置',exact:true}));
   assert.ok(await learningSwitch.isChecked()&&!await weekly.isChecked()&&!await schedule.isChecked());
   assert.equal(service.snapshot().agent.learning.enabled,false);
   assert.equal(commands.filter(m=>m==='agent.learning').length,previousSaves);
   assert.deepEqual([modelRequests.length,sends.length,commands.filter(m=>m==='agent.learnNow').length],beforeOrganization);
-  await screenshot('organized');
   await schedule.click();assert.ok(await hour.isEnabled());
   assert.equal(await weeklyHour.count(),0);assert.equal(await weekday.count(),0);
   await schedule.click();await weekly.click();
@@ -1565,6 +1587,11 @@ try {
   await page.getByText(/每周三 08:00 整理/).waitFor();
   assert.equal(commands.filter(m=>m==='agent.learning').length,previousSaves+2,'a single click retries the interrupted save once');
   assert.ok(!('limit' in service.snapshot().agent.learning)&&!('monthDay' in service.snapshot().agent.learning));
+  await organizationCase.fromPage();
+  assert.equal(unrelatedWrites(),writesBeforeScan);
+  assert.deepEqual([modelRequests.length,sends.length,commands.filter(m=>m==='agent.learnNow').length],beforeOrganization);
+  organizationCase=undefined;
+  service.changed();await events;
   const stored=service.agent.journal.config(service.activeKey);
   service.agent.storage.set('learning:'+service.activeKey,{...stored,modelFingerprint:'b'.repeat(64)});
   service.changed();await events;

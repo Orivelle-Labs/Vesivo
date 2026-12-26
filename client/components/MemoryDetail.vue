@@ -2,7 +2,7 @@
 import { computed, onBeforeUnmount, ref } from 'vue';
 import type { AgentMemory } from '../../shared/agent';
 import { dateLabel } from '../agent';
-import { canUseGlobal, category, scopeLabel } from '../memory';
+import { canUseGlobal, category, memorySourceLabel, scopeLabel } from '../memory';
 import { useClientStore } from '../stores/client';
 import Icon from './Icon.vue';
 import Modal from './Modal.vue';
@@ -13,15 +13,18 @@ const props = defineProps<{ memory: AgentMemory; ready:boolean; latestItems:()=>
 const emit = defineEmits<{close: []; edit: []; remove: []}>();
 const client = useClientStore();
 const openRange = ref(false);
+const openSources = ref(false);
 const actionError = ref<string|null>(null);
 const locked = computed(()=>client.busy || !props.ready);
 let closed = false;
 onBeforeUnmount(()=>{closed=true;});
 const expired = computed(() => props.memory.expiresAtMs != null && props.memory.expiresAtMs <= client.now);
-const chatNames = computed(() => {
-  const names = new Map(client.snapshot?.chats.map(c => [c.chatId,c.name]));
-  return props.memory.allowedChatIds.map(id => names.get(id) || '不可用会话').join('、');
-});
+const names = computed(() => new Map(client.snapshot?.chats.map(c => [c.chatId,c.name])));
+const chatNames = computed(() => props.memory.allowedChatIds.map(id => names.value.get(id) || '不可用会话').join('、'));
+const sources = computed(() => props.memory.source.origins?.map(origin => {
+  const label=memorySourceLabel(origin,names.value);
+  return origin.updatedAtMs ? label+' · '+dateLabel(origin.updatedAtMs)+' 更新' : label;
+}) ?? []);
 async function manage(action: 'disable'|'enable'|'global'|'chat') {
   if (locked.value) return;
   const shown = props.memory;
@@ -73,6 +76,19 @@ async function manage(action: 'disable'|'enable'|'global'|'chat') {
           <Icon name="calendar"/><span>有效期</span>
           <b :class="{expired}">{{!memory.expiresAtMs?'长期有效':expired?'已过期':dateLabel(memory.expiresAtMs)+' 到期'}}</b>
         </div>
+        <template v-if="sources.length">
+          <div class="memory-setting">
+            <Icon name="merge"/><span>合并来源</span>
+            <button class="memory-range" aria-label="查看合并来源" :aria-expanded="openSources" @click="openSources=!openSources">
+              {{sources.length}} 条记忆<Icon name="down"/>
+            </button>
+          </div>
+          <div class="memory-expand" :class="{open:openSources}" :inert="!openSources">
+            <div><section v-if="openSources">
+              <p v-for="(label,index) in sources" :key="index">{{index+1}}. {{label}}</p>
+            </section></div>
+          </div>
+        </template>
       </section>
       <p v-if="actionError && actionError===client.error" role="alert" class="vs-inline-notice">{{actionError}}</p>
       <footer>

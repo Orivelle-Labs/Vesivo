@@ -11,6 +11,7 @@ mod experience;
 pub use batches::LEARNING_BATCH_LIMIT;
 pub use batches::plan_binding;
 pub use dedup::learning_hints;
+pub(crate) use dedup::normalize;
 mod review;
 
 pub(crate) fn memory_kind(category: &str) -> &'static str {
@@ -32,6 +33,13 @@ pub(crate) fn applicable(mut memories: Vec<V>, chat: &str, at: i64) -> Vec<V> {
             && (items(&m["allowedChatIds"]).iter().any(|v| v == chat)
                 || m["scope"] == "global" && m["kind"] == "owner_preference")
     });
+    // Merged provenance may refer to other source chats. It is for the
+    // owner's local review and deletion only, never model or tool context.
+    for m in &mut memories {
+        if let Some(source) = m["source"].as_object_mut() {
+            source.remove("origins");
+        }
+    }
     memories.sort_by_key(|m| {
         (
             if m["scope"] == "global" {
@@ -43,9 +51,6 @@ pub(crate) fn applicable(mut memories: Vec<V>, chat: &str, at: i64) -> Vec<V> {
         )
     });
     memories
-}
-fn terse(v: &V) -> String {
-    dedup::normalize(s(v))
 }
 fn body(v: &V) -> &str {
     let t = s(v).trim();
@@ -399,9 +404,20 @@ impl Service {
         if value.is_empty() || !valid_category(category) || !refs.is_array() {
             return Ok(None);
         }
-        if self.db.exists("SELECT 1 FROM agent_memory_tombstones WHERE account_key=? AND content_digest=?",params![a,digest(&json!({"chatId":c,"text":value}))])?||
+        let content = digest(&json!({"chatId":c,"text":value}));
+        if self.db.exists("SELECT 1 FROM agent_memory_tombstones WHERE account_key=? AND content_digest=?",params![a,content])?||
            self.db.exists("SELECT 1 FROM agent_memory_source_tombstones WHERE account_key=? AND chat_id=? AND message_id IN (SELECT value FROM json_each(?))",params![a,c,refs.to_string()])?{return Ok(None)}
-        if dedup::saved_duplicate(self.memories(a)?, arg, self.now()) {
+        // The owner may have rewritten both inputs when merging. A later
+        // learning run must not re-propose either verbatim original. Existing
+        // pending proposals still use their usual confirmation path.
+        let saved = self.memories(a)?;
+        if saved.iter().any(|m| {
+            m["source"]["type"] == "merged"
+                && items(&m["source"]["origins"])
+                    .iter()
+                    .any(|o| o["contentDigest"] == content)
+        }) || dedup::saved_duplicate(saved, arg, self.now())
+        {
             return Ok(None);
         }
         let mut note = self.proposals(a,Some(c))?.into_iter()
@@ -523,63 +539,8 @@ impl Service {
         if week < n(&cfg["since"]) || week <= n(&self.aget(&key, V::Null)?["weekly"]) {
             return Ok(());
         }
-        self.organize_proposals(a, Some(week))?;
+        self.organize_memories(a, Some(week))?;
         Ok(())
-    }
-    // A manual pass never consumes a scheduled slot. Keep the weekly marker
-    // in the same transaction as the edits when a scheduled pass is due.
-    pub(crate) fn organize_proposals(
-        &self,
-        a: &str,
-        weekly_slot: Option<i64>,
-    ) -> Result<(usize, usize)> {
-        let now = self.now();
-        let (merged, disabled) = self.atomic(|| {
-            let (mut merged, mut disabled) = (0, 0);
-            let mut seen = HashMap::<String, V>::new();
-            for mut m in self.proposals(a, None)? {
-                if yes(&m["disabled"]) {
-                    continue;
-                }
-                if !m["expiresAtMs"].is_null() && n(&m["expiresAtMs"]) <= now
-                    || now - n(&m["updatedAtMs"]) > 90 * 86_400_000
-                {
-                    m["disabled"] = json!(true);
-                    self.save_proposal(&m)?;
-                    disabled += 1;
-                    continue;
-                }
-                // As in learning_proposal, a selected excerpt must keep its
-                // exact citations for the owner to be able to review it.
-                let selection = (m["source"]["type"] == "conversation_summary")
-                    .then_some(&m["source"]["messageIds"]);
-                let index =
-                    json!([m["chatId"], m["category"], terse(&m["text"]), selection]).to_string();
-                if let Some(prev) = seen.get_mut(&index) {
-                    let ids = distinct(&prev["source"]["messageIds"], &m["source"]["messageIds"]);
-                    prev["observations"] =
-                        json!(n(&prev["observations"]).max(1).max(ids.len() as i64));
-                    prev["source"]["messageIds"] = json!(ids);
-                    experience::merge_feedback(&mut prev["source"], &m["source"]);
-                    prev["conflict"] = json!(yes(&prev["conflict"]) || yes(&m["conflict"]));
-                    prev["updatedAtMs"] = json!(n(&prev["updatedAtMs"]).max(n(&m["updatedAtMs"])));
-                    self.save_proposal(prev)?;
-                    self.remove_proposal(a, s(&m["memoryId"]))?;
-                    merged += 1;
-                } else {
-                    seen.insert(index, m);
-                }
-            }
-            if let Some(week) = weekly_slot {
-                self.aset(&format!("maintenance:{a}"), &json!({"weekly":week}))?;
-            }
-            Ok((merged, disabled))
-        })?;
-        // Invalidate an open review even when no learning job follows.
-        if merged > 0 || disabled > 0 {
-            self.changed()?;
-        }
-        Ok((merged, disabled))
     }
     fn learning_grant(&self, g: &V, c: &str) -> bool {
         g["decision"] == "allowed"

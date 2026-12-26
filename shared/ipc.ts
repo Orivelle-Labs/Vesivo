@@ -107,6 +107,10 @@ export interface MethodMap {
   'agent.learnNow': {modelFingerprint:string;confirmation?:string;selection?:never} | {modelFingerprint:string;selection:SummarySelection;confirmation?:never};
   'agent.learning': {enabled:boolean;scheduled?:boolean;hour:number;weekly?:boolean;weekDay:number;weeklyHour?:number;modelFingerprint:string|null};
   'memory.organize': Record<string,never>;
+  'memory.resolve': {groupId:string;action:'merge';text:string}
+    | {groupId:string;action:'choose';memoryId:string}
+    | {groupId:string;action:'keep'}
+    | {action:'undo';changeId:string};
   'memory.manage': {memoryId:string;memoryVersion?:string;action:'confirm'|'dismiss'|'enable'|'disable'|'global'|'chat';text?:string;category?:MemoryCategory;scope?:'chat'|'global';allowedChatIds?:string[]};
   'agent.configure': {enabled:boolean};
   'agent.policy.save': AgentPolicyInput;
