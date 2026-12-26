@@ -87,22 +87,7 @@ pub(super) fn page(params: &mut V, p: &V, max: u64) -> Option<()> {
 }
 fn zone(value: &V) -> bool {
     let t = s(value);
-    if t.is_empty()
-        || t.len() > 80
-        || t.split('/').any(|part| {
-            part.is_empty()
-                || !part
-                    .bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || b"_+-".contains(&b))
-        })
-    {
-        return false;
-    }
-    let mut magic = [0; 4];
-    fs::File::open(Path::new("/usr/share/zoneinfo").join(t))
-        .and_then(|mut f| f.read_exact(&mut magic))
-        .is_ok()
-        && &magic == b"TZif"
+    t.len() <= 80 && vesivo_core::valid_timezone(t)
 }
 
 pub(super) fn plan(name: &str, p: &V) -> Option<Plan> {

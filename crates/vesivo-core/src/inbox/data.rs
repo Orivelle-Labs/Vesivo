@@ -429,7 +429,7 @@ impl Service {
         for segment in ["external", "v1", "node"] {
             dir.push(segment);
             match fs::symlink_metadata(&dir) {
-                Ok(meta) if meta.is_dir() => (),
+                Ok(meta) if meta.is_dir() => platform::check_owned_dir(&dir)?,
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
                 _ => return Err(safe_error("storage")),
             }

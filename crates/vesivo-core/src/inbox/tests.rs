@@ -15,11 +15,7 @@ impl Scratch {
         let root = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../.local")
             .join(format!("inbox-test-{}", uuid::Uuid::new_v4()));
-        fs::DirBuilder::new()
-            .mode(0o700)
-            .recursive(true)
-            .create(&root)
-            .unwrap();
+        platform::create_private_dir_all(&root).unwrap();
         Self(root.canonicalize().unwrap())
     }
 }
@@ -40,6 +36,8 @@ fn page(messages: V) -> V {
 }
 #[derive(Default)]
 struct Mock {
+    #[cfg(windows)]
+    root: Mutex<PathBuf>,
     at: AtomicI64,
     seq: AtomicU64,
     cancelled: AtomicBool,
@@ -109,6 +107,14 @@ impl Host for Mock {
             .store(n(&event["snapshot"]["revision"]), SeqCst);
     }
     fn call(&self, kind: &str, params: V) -> Result<V> {
+        #[cfg(windows)]
+        if kind == "profile" {
+            return crate::feishu_profile_operation(
+                &self.root.lock().unwrap(),
+                &params,
+                |_| Ok(()),
+            );
+        }
         assert_eq!(
             kind, "cli",
             "no model or credential operation in inbox fixtures"
@@ -163,19 +169,19 @@ mod quotes;
 mod read_status;
 mod retention;
 fn connected(root: &Scratch, host: &Arc<Mock>) -> Service {
+    #[cfg(windows)]
+    {
+        *host.root.lock().unwrap() = root.0.clone();
+    }
     let path = root.0.join("external/v1/feishu/config");
-    fs::DirBuilder::new()
-        .mode(0o700)
-        .recursive(true)
-        .create(&path)
-        .unwrap();
+    platform::create_private_dir_all(&path).unwrap();
     let config = path.join("config.json");
     fs::write(
         &config,
-        json!({"apps":[{"name":"vesivo","appId":"cli_fixture","dpopMode":"required"}]}).to_string(),
+        json!({"apps":[{"name":"vesivo","appId":"cli_fixture","dpopMode":"required","brand":"feishu","users":[],"appSecret":{"source":"keychain","id":"appsecret:cli_fixture"}}]}).to_string(),
     )
     .unwrap();
-    fs::set_permissions(config, fs::Permissions::from_mode(0o600)).unwrap();
+    platform::set_private_file(&config).unwrap();
     let mut service = Service::open(&root.0, host.clone()).unwrap();
     call(
         &mut service,

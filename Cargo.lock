@@ -4662,6 +4662,9 @@ dependencies = [
  "url",
  "uuid",
  "vesivo-core",
+ "webview2-com",
+ "windows",
+ "windows-sys 0.61.2",
  "zeroize",
 ]
 
@@ -4672,6 +4675,7 @@ dependencies = [
  "base64 0.22.1",
  "chrono",
  "icu_normalizer",
+ "jiff-tzdb 0.1.10",
  "libc",
  "regex",
  "rusqlite",
@@ -4680,6 +4684,7 @@ dependencies = [
  "sha2 0.10.9",
  "url",
  "uuid",
+ "windows-sys 0.61.2",
  "zeroize",
 ]
 
@@ -4702,6 +4707,7 @@ dependencies = [
  "url",
  "uuid",
  "vesivo-core",
+ "windows-sys 0.61.2",
  "zeroize",
 ]
 

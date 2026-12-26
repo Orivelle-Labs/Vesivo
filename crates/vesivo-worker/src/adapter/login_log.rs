@@ -1,8 +1,8 @@
 //! A private log directory for one --device-code process. A shared daily
 //! file (or just a timestamp) cannot distinguish simultaneous authorizations.
 use super::*;
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::PathBuf;
+use vesivo_core::platform;
 
 const MAX: u64 = 256 * 1024;
 
@@ -18,7 +18,7 @@ impl Attempt {
             return None;
         }
         let dir = logs.join(format!("exchange-{}", uuid::Uuid::new_v4()));
-        fs::DirBuilder::new().mode(0o700).create(&dir).ok()?;
+        platform::create_private_dir(&dir).ok()?;
         cmd.env("LARKSUITE_CLI_LOG_DIR", &dir);
         Some(Self { dir, command })
     }
@@ -53,18 +53,8 @@ impl Attempt {
         {
             return None;
         }
-        let file = fs::OpenOptions::new()
-            .read(true)
-            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-            .open(path)
-            .ok()?;
-        let m = file.metadata().ok()?;
-        if !m.is_file()
-            || m.nlink() != 1
-            || m.uid() != unsafe { libc::geteuid() }
-            || m.mode() & 0o077 != 0
-            || m.len() > MAX
-        {
+        let file = platform::open_private_file(path).ok()?;
+        if file.metadata().ok()?.len() > MAX {
             return None;
         }
         let mut data = Zeroizing::new(String::new());
@@ -127,7 +117,10 @@ pub(super) fn cleanup(logs: &Path) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(unix)]
     use std::os::unix::fs::{PermissionsExt, symlink};
+    #[cfg(windows)]
+    use std::os::windows::fs::symlink_file as symlink;
 
     const CLI: &str = "/Application Support/青雀/cli/lark-cli";
     const FILE: &str = "auth-2026-12-25.log";
@@ -142,7 +135,7 @@ mod tests {
     }
     fn logs() -> Logs {
         let root = std::env::temp_dir().join(format!("log-test-{}", uuid::Uuid::new_v4()));
-        fs::DirBuilder::new().mode(0o700).create(&root).unwrap();
+        platform::create_private_dir(&root).unwrap();
         Logs(root)
     }
     fn line(status: &str, id: &str) -> String {
@@ -151,15 +144,8 @@ mod tests {
         )
     }
     fn write(path: &Path, data: &str) {
-        fs::OpenOptions::new()
-            .write(true)
-            .create(true)
-            .truncate(true)
-            .mode(0o600)
-            .open(path)
-            .unwrap()
-            .write_all(data.as_bytes())
-            .unwrap();
+        fs::write(path, data).unwrap();
+        platform::set_private_file(path).unwrap();
     }
 
     #[test]
@@ -226,9 +212,12 @@ mod tests {
         assert!(a.read_id().is_none());
         fs::remove_file(&file).unwrap();
         write(&file, &line("200", ID));
-        fs::set_permissions(&file, fs::Permissions::from_mode(0o644)).unwrap();
-        assert!(a.read_id().is_none());
-        fs::set_permissions(&file, fs::Permissions::from_mode(0o600)).unwrap();
+        #[cfg(unix)]
+        {
+            fs::set_permissions(&file, fs::Permissions::from_mode(0o644)).unwrap();
+            assert!(a.read_id().is_none());
+            platform::set_private_file(&file).unwrap();
+        }
         assert_eq!(a.read_id().as_deref(), Some(ID));
         write(&file, &("x".repeat(MAX as usize) + "\n" + &line("200", ID)));
         assert!(a.read_id().is_none());

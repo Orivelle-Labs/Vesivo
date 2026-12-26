@@ -939,6 +939,12 @@ fn a_selected_app_uses_one_private_home_for_credentials_downloads_and_logs() {
         .collect();
     for (key, sub) in [
         ("HOME", "home"),
+        #[cfg(windows)]
+        ("USERPROFILE", "home"),
+        #[cfg(windows)]
+        ("APPDATA", "config"),
+        #[cfg(windows)]
+        ("LARKSUITE_CLI_DATA_DIR", "data"),
         ("TMPDIR", "tmp"),
         ("XDG_CONFIG_HOME", "config"),
         ("XDG_CACHE_HOME", "cache"),
@@ -949,8 +955,19 @@ fn a_selected_app_uses_one_private_home_for_credentials_downloads_and_logs() {
     ] {
         assert_eq!(env[key], dir.join(sub));
     }
+    #[cfg(windows)]
+    {
+        assert_eq!(
+            env["LOCALAPPDATA"],
+            vesivo_core::feishu_directory(root, None).join("cache")
+        );
+        assert_eq!(env["PATH"], vesivo_core::windows_job::system_dir().unwrap());
+        assert!(env.get("LARKSUITE_CLI_PROFILE").is_none());
+        assert!(env.get("FEISHU_APP_ID").is_none());
+    }
 }
 
+#[cfg(unix)]
 #[test]
 fn child_isolation_input_bounds_and_cancellation() {
     let env = environment(

@@ -1,6 +1,7 @@
 //! End-to-end synthetic Host tests: no external login, network, vault or CLI.
 use super::*;
 mod preferred;
+mod profile;
 mod replacement;
 use std::collections::{HashMap, VecDeque};
 use std::sync::{
@@ -61,7 +62,9 @@ impl Drop for Temp {
 #[derive(Default)]
 struct Mock {
     unbound: AtomicBool,
+    root: PathBuf,
     config: PathBuf,
+    profile_calls: Mutex<Vec<V>>,
     counter: AtomicU64,
     now: AtomicI64,
     cancelled: AtomicBool,
@@ -93,13 +96,15 @@ impl Mock {
     }
     fn write_config(path: &Path, v: &V) {
         use std::io::Write;
-        let mut file = fs::OpenOptions::new()
-            .mode(0o600)
-            .create(true)
-            .truncate(true)
-            .write(true)
-            .open(path)
-            .unwrap();
+        let mut file = if path.try_exists().unwrap() {
+            fs::OpenOptions::new()
+                .truncate(true)
+                .write(true)
+                .open(path)
+                .unwrap()
+        } else {
+            crate::platform::create_private_file(path).unwrap()
+        };
         file.write_all(v.to_string().as_bytes()).unwrap();
     }
 }
@@ -138,6 +143,10 @@ impl Host for Mock {
         }
     }
     fn call(&self, kind: &str, p: V) -> Result<V> {
+        if kind == "profile" {
+            self.profile_calls.lock().unwrap().push(p.clone());
+            return feishu_profile_operation(&self.root, &p, |_| Ok(()));
+        }
         let name = match kind {
             "credential" => s(&p["operation"]),
             "cli" => s(&p["name"]),
@@ -277,13 +286,10 @@ fn fixture() -> (Temp, Arc<Mock>, Service) {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../.local")
         .join(format!("feishu-test-{}", uuid::Uuid::new_v4()));
-    fs::DirBuilder::new()
-        .mode(0o700)
-        .recursive(true)
-        .create(root.join("external/v1/feishu/config"))
-        .unwrap();
+    crate::platform::create_private_dir_all(root.join("external/v1/feishu/config")).unwrap();
     let root = root.canonicalize().unwrap();
     let host = Arc::new(Mock {
+        root: root.clone(),
         config: root.join("external/v1/feishu/config/config.json"),
         ..Default::default()
     });
@@ -528,6 +534,7 @@ fn interrupted_local_save_requires_separate_verified_authorization() {
 }
 #[test]
 fn saved_configuration_rejects_symlinks_hardlinks_unsafe_modes_and_extensions() {
+    #[cfg(unix)]
     use std::os::unix::fs::{PermissionsExt, symlink};
     let (dir, h, mut me) = fixture();
     prepare(&mut me);
@@ -552,12 +559,15 @@ fn saved_configuration_rejects_symlinks_hardlinks_unsafe_modes_and_extensions() 
         );
     }
     h.write(&config());
-    fs::set_permissions(&h.config, fs::Permissions::from_mode(0o644)).unwrap();
-    assert!(
-        me.connection_handle("connection.start", &json!({"mode":"restore"}))
-            .is_err()
-    );
-    fs::set_permissions(&h.config, fs::Permissions::from_mode(0o600)).unwrap();
+    #[cfg(unix)]
+    {
+        fs::set_permissions(&h.config, fs::Permissions::from_mode(0o644)).unwrap();
+        assert!(
+            me.connection_handle("connection.start", &json!({"mode":"restore"}))
+                .is_err()
+        );
+        fs::set_permissions(&h.config, fs::Permissions::from_mode(0o600)).unwrap();
+    }
     let alias = dir.0.join("copy");
     fs::hard_link(&h.config, &alias).unwrap();
     assert!(
@@ -565,7 +575,10 @@ fn saved_configuration_rejects_symlinks_hardlinks_unsafe_modes_and_extensions() 
             .is_err()
     );
     fs::remove_file(&h.config).unwrap();
+    #[cfg(unix)]
     symlink(&alias, &h.config).unwrap();
+    #[cfg(windows)]
+    crate::platform::create_private_dir(&h.config).unwrap();
     assert!(
         me.connection_handle("connection.start", &json!({"mode":"restore"}))
             .is_err()

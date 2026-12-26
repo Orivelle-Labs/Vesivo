@@ -37,7 +37,10 @@ fn vision_scratch_has_exact_bounded_read_and_removal() {
     let path = dir.0.join(FILE);
     let source = base.0.join("x");
     fs::write(&source, b"synthetic").unwrap();
+    #[cfg(unix)]
     std::os::unix::fs::symlink(&source, &path).unwrap();
+    #[cfg(windows)]
+    std::os::windows::fs::symlink_file(&source, &path).unwrap();
     assert!(dir.read(9).is_none());
     fs::remove_file(&path).unwrap();
     fs::write(&path, b"synthetic").unwrap();
@@ -81,7 +84,10 @@ fn vision_interrupted_download_cleanup_is_limited_to_our_own_output() {
     fs::create_dir(&other).unwrap();
     fs::write(other.join(FILE), b"unrelated").unwrap();
     let link = base.0.join(format!("vision-{}", uuid::Uuid::new_v4()));
+    #[cfg(unix)]
     std::os::unix::fs::symlink(&other, &link).unwrap();
+    #[cfg(windows)]
+    std::os::windows::fs::symlink_dir(&other, &link).unwrap();
     let dir = Scratch::create(&base.0).unwrap();
     let keep = Scratch::create(&base.0).unwrap();
     fs::write(dir.0.join(FILE), b"partial").unwrap();
@@ -138,6 +144,7 @@ fn vision_cli_receipt_normalizes_pixels_checks_size_and_drops_each_file() {
     assert_eq!(fs::read_dir(&base).unwrap().count(), 0);
 }
 
+#[cfg(unix)]
 #[test]
 fn cloud_download_reads_only_scratch_file_and_never_uses_receipt_as_a_path() {
     use std::os::unix::fs::PermissionsExt;

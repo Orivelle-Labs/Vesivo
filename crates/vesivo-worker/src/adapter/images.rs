@@ -2,13 +2,13 @@
 //! response can supply a path, command, URL, or account.
 use super::*;
 use base64::{Engine, engine::general_purpose::STANDARD};
-use std::{
-    os::unix::{
-        fs::{DirBuilderExt, OpenOptionsExt},
-        process::CommandExt,
-    },
-    path::PathBuf,
+#[cfg(unix)]
+use std::os::unix::{
+    fs::{MetadataExt, OpenOptionsExt},
+    process::CommandExt,
 };
+use std::path::PathBuf;
+use vesivo_core::platform;
 use vesivo_core::vision;
 
 #[cfg(target_os = "macos")]
@@ -24,24 +24,27 @@ struct Scratch(PathBuf);
 impl Scratch {
     fn create(base: &Path) -> std::io::Result<Self> {
         let path = base.join(format!("vision-{}", uuid::Uuid::new_v4()));
-        fs::DirBuilder::new().mode(0o700).create(&path)?;
+        platform::create_private_dir(&path)?;
         Ok(Self(path))
     }
     fn read(&self, size: u64) -> Option<Zeroizing<Vec<u8>>> {
         if !(1..=MAX_SOURCE).contains(&size) {
             return None;
         }
+        #[cfg(windows)]
+        let f = platform::open_private_file(self.0.join(FILE)).ok()?;
+        #[cfg(unix)]
         let f = fs::OpenOptions::new()
             .read(true)
             .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
             .open(self.0.join(FILE))
             .ok()?;
         let meta = f.metadata().ok()?;
-        if !meta.is_file()
-            || meta.len() != size
-            || meta.nlink() != 1
-            || meta.uid() != unsafe { libc::geteuid() }
-        {
+        if !meta.is_file() || meta.len() != size {
+            return None;
+        }
+        #[cfg(unix)]
+        if meta.nlink() != 1 || meta.uid() != unsafe { libc::geteuid() } {
             return None;
         }
         let mut data = Zeroizing::new(Vec::with_capacity(size as usize));
@@ -68,9 +71,7 @@ pub(super) fn cleanup(base: &Path) {
         };
         if !uuid::Uuid::parse_str(uuid)
             .is_ok_and(|id| id.to_string() == uuid && id.get_version_num() == 4)
-            || !entry.metadata().is_ok_and(|m| {
-                m.is_dir() && m.uid() == unsafe { libc::geteuid() } && m.mode() & 0o777 == 0o700
-            })
+            || platform::check_private_dir(entry.path()).is_err()
         {
             continue;
         }
@@ -165,6 +166,7 @@ fn downloaded(mut cmd: Command, name: &str, p: &V, plan: Plan, cancelled: &dyn F
     };
     cmd.current_dir(&dir.0);
     // Limit only the child performing this read, including temporary output.
+    #[cfg(unix)]
     unsafe {
         cmd.pre_exec(|| {
             let bound = libc::rlimit {
@@ -177,7 +179,22 @@ fn downloaded(mut cmd: Command, name: &str, p: &V, plan: Plan, cancelled: &dyn F
             Ok(())
         });
     }
-    let receipt = parse::handle(name, p, &plan, run(cmd, &plan, cancelled));
+    #[cfg(windows)]
+    let monitor = &|| {
+        cancelled()
+            || fs::read_dir(&dir.0).map_or(true, |mut entries| {
+                entries
+                    .try_fold(0u64, |sum, entry| {
+                        let meta = entry.ok()?.metadata().ok()?;
+                        meta.is_file().then_some(())?;
+                        sum.checked_add(meta.len())
+                    })
+                    .is_none_or(|bytes| bytes > MAX_SOURCE)
+            })
+    };
+    #[cfg(unix)]
+    let monitor = cancelled;
+    let receipt = parse::handle(name, p, &plan, run(cmd, &plan, monitor));
     if receipt["ok"] != true {
         return receipt;
     }
