@@ -8,6 +8,7 @@ import Modal from './Modal.vue';
 import Toggle from './Toggle.vue';
 
 const client = useClientStore();
+const busy = computed(() => client.busyFor('controls'));
 const mode = client.conversationPanel?.kind;
 const settings = reactive<ReplySettings>({ ...client.replies });
 const askOnBroadcast = computed(() => settings.scope!=='direct' && settings.delivery==='auto' && client.snapshot?.agent.broadcastNeedsDecision);
@@ -37,7 +38,7 @@ watch([() => client.globalRead?.grantId, () => client.snapshot?.model?.fingerpri
   close();
 });
 async function save() {
-  if (client.busy || !client.feishuReady) return;
+  if (busy.value || !client.feishuReady) return;
   const configure = needsPermissions.value;
   const changed = !!settings.cloudDocuments !== !!client.snapshot?.agent.replySettings.cloudDocuments;
   const result = await client.call('agent.replies', {
@@ -51,7 +52,7 @@ async function save() {
   }
 }
 async function start() {
-  if (legacy || client.busy || !client.feishuReady || (bind && (!model || !client.canRunAgent))) return;
+  if (legacy || busy.value || !client.feishuReady || (bind && (!model || !client.canRunAgent))) return;
   const result = grant && bind && model
     ? await client.call('agent.drafts', { confirm:true, grantId:grant.grantId, modelFingerprint:model.fingerprint })
     : await client.call('reading.inbox', { confirm:true, drafts:bind, modelFingerprint:bind && model ? model.fingerprint : null });
@@ -81,7 +82,7 @@ async function start() {
         <label for="cloud-documents">自动阅读云文档</label>
         <Toggle id="cloud-documents" label="自动阅读云文档" aria-describedby="cloud-help"
           :model-value="!!settings.cloudDocuments" @update:model-value="settings.cloudDocuments=$event"
-          :disabled="client.busy || (!model?.fingerprint && !settings.cloudDocuments)"/>
+          :disabled="busy || (!model?.fingerprint && !settings.cloudDocuments)"/>
       </div>
       <p id="cloud-help" class="vs-field-help">
         <template v-if="!model?.fingerprint">请先连接模型。</template>
@@ -93,7 +94,7 @@ async function start() {
       <p v-if="client.error" class="vs-inline-notice" role="alert">{{ client.error }}</p>
       <div class="vs-form-actions">
         <button class="vs-button" type="button" @click="close">取消</button>
-        <button class="vs-button vs-primary" type="submit" :disabled="client.busy || !client.feishuReady">{{settings.delivery==='auto' && client.replies.delivery!=='auto' ? '保存并启用自动发送' : needsPermissions ? '保存并选择权限' : '保存'}}</button>
+        <button class="vs-button vs-primary" type="submit" :disabled="busy || !client.feishuReady">{{settings.delivery==='auto' && client.replies.delivery!=='auto' ? '保存并启用自动发送' : needsPermissions ? '保存并选择权限' : '保存'}}</button>
       </div>
     </form>
   </Modal>
@@ -101,7 +102,7 @@ async function start() {
     <p v-if="client.error" class="vs-inline-notice" role="alert">{{ client.error }}</p>
     <div class="vs-form-actions">
       <button v-if="legacy" class="vs-button" @click="close(); client.connectionOpen=true">飞书账号</button>
-      <button v-else class="vs-button vs-primary" :disabled="client.busy || !client.feishuReady || (bind && !client.canRunAgent)" @click="start">{{ action }}</button>
+      <button v-else class="vs-button vs-primary" :disabled="busy || !client.feishuReady || (bind && !client.canRunAgent)" @click="start">{{ action }}</button>
     </div>
   </Modal>
 </template>

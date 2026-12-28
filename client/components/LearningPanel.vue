@@ -13,6 +13,7 @@ import { useClientStore } from '../stores/client';
 import { dateLabel } from '../agent';
 
 const client=useClientStore();
+const busy = computed(() => client.busyFor('memory'));
 const props=defineProps<{memories:AgentMemory[]; ready:boolean}>();
 const current=computed(()=>client.snapshot?.agent.learning);
 const batchChats=computed(()=>{
@@ -29,7 +30,7 @@ const run=computed(()=>client.snapshot?.agent.memoryOrganization);
 const manualRunId=ref('');
 const organizing=computed(()=>client.isPending('memory.organize')||!!run.value?.running);
 const organizationBlock=computed(()=>memoryOrganizationBlock(client.snapshot));
-const canOrganize=computed(()=>!client.busy&&!organizing.value&&!organizationBlock.value);
+const canOrganize=computed(()=>!busy.value&&!organizing.value&&!organizationBlock.value);
 const weeklyError=computed(()=>run.value&&!run.value.manual&&!run.value.running?run.value.error:undefined);
 const organization=ref<{message:string;failed:boolean;groups?:number}>();
 const viewing=ref(false);
@@ -50,7 +51,7 @@ const breakdown=computed(()=>suggestionKinds.map(({kind,label})=>{
  return count?count+' 组'+label.slice(2):'';
 }).filter(Boolean).join(' · '));
 function viewSuggestions(){
- if(!props.ready||!pairs.value.length||client.busy)return;
+ if(!props.ready||!pairs.value.length||busy.value)return;
  clearOrganization();
  viewing.value=true;
 }
@@ -126,7 +127,7 @@ const unavailable=computed(()=>{
 });
 async function learnNow(confirmation?:string){
  const fingerprint=model.value?.fingerprint;
- if(unavailable.value||!fingerprint||client.busy)return;
+ if(unavailable.value||!fingerprint||busy.value)return;
  if(confirmation!==current.value?.confirmation)return;
  await client.call('agent.learnNow',{modelFingerprint:fingerprint,...(confirmation?{confirmation}:{})});
 }
@@ -158,7 +159,7 @@ function edit(){
 }
 async function save(){
  const cfg=current.value,version=formVersion;
- if(!cfg||client.busy||enabled.value&&(!client.canRunAgent||!model.value?.fingerprint))return;
+ if(!cfg||busy.value||enabled.value&&(!client.canRunAgent||!model.value?.fingerprint))return;
  const result=await client.saveLearning({
   enabled:enabled.value,scheduled:scheduled.value,hour:hour.value,weekly:weekly.value,weekDay:weekDay.value,weeklyHour:weeklyHour.value,
   modelFingerprint:enabled.value?model.value!.fingerprint:null,
@@ -185,7 +186,7 @@ async function save(){
         <p v-else>可在配置中开启</p>
       </div>
       <div class="push"/>
-      <button :key="current.confirmation" class="btn primary" :disabled="client.busy||!!unavailable"
+      <button :key="current.confirmation" class="btn primary" :disabled="busy||!!unavailable"
         :title="unavailable||'分会话学习当前全部可用记录'" @click="learnNow(current.confirmation)">
         <Icon name="wand"/>{{current.running?'学习中…':'立即学习'}}
       </button>
@@ -196,7 +197,7 @@ async function save(){
         <strong aria-live="polite">{{pairs.length}} 组已确认记忆可整理</strong>
         <span>{{breakdown}}</span>
       </div>
-      <button ref="suggestionsButton" class="btn" aria-haspopup="dialog" :disabled="!ready||client.busy" @click="viewSuggestions">查看建议<Icon name="right"/></button>
+      <button ref="suggestionsButton" class="btn" aria-haspopup="dialog" :disabled="!ready||busy" @click="viewSuggestions">查看建议<Icon name="right"/></button>
     </section>
     <div v-if="current.error&&!current.running&&current.enabled" class="study-error" role="alert">
       <Icon name="info"/><strong>学习未完成</strong><span>{{current.error}}</span>
@@ -237,7 +238,7 @@ async function save(){
               <template v-else-if="modelName">使用 {{modelName}}（定期学习模型）整理已确认的记忆，不发送原始对话。逐组确认后生效。</template>
               <template v-else>请先配置定期学习模型。只整理已确认的记忆，不发送原始对话，逐组确认后生效。</template>
               <button v-if="organization?.groups" class="text" aria-haspopup="dialog"
-                :disabled="!ready||client.busy||!pairs.length" @click="viewSuggestions">查看建议</button>
+                :disabled="!ready||busy||!pairs.length" @click="viewSuggestions">查看建议</button>
             </p>
           </div>
           <button type="button" class="btn organize-once" :disabled="!canOrganize" :aria-busy="organizing"
@@ -261,7 +262,7 @@ async function save(){
       </div>
       <div class="actions">
         <button class="btn" @click="open=false">取消</button>
-        <button class="btn primary" :disabled="client.busy||(enabled&&!client.canRunAgent)" @click="save">{{enabled&&mismatch?'确认并启用':enabled&&!current?.enabled?'同意并开启':'保存'}}</button>
+        <button class="btn primary" :disabled="busy||(enabled&&!client.canRunAgent)" @click="save">{{enabled&&mismatch?'确认并启用':enabled&&!current?.enabled?'同意并开启':'保存'}}</button>
       </div>
     </div>
   </Modal>

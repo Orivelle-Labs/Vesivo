@@ -202,6 +202,7 @@ try {
   });
   let conflictOnDiscovery = true, conflictOnLearning = true;
   const organizationDelay=deferred();
+  const dismissDelay=deferred();
   const organizations=[];
   let conflictOnResume = false;
   let queuedDraft;
@@ -231,6 +232,8 @@ try {
   }));
   await page.exposeFunction('callService', async request => {
     commands.push(request.method);
+    if (request.method==='tasks.inbox' && request.params.taskId==='skip-current'
+      && request.params.action==='dismiss') await dismissDelay.promise;
     // Synthetic display only. The native pipe tests bind the actual selected
     // texts, check the single-use model call, and persist the proposal.
     const local=data=>({requestId:request.requestId,ok:true,revision:service.revision,data});
@@ -2740,7 +2743,20 @@ try {
   await page.waitForFunction(()=>document.documentElement.dataset.vsTheme==='light');
   assert.ok(await suggestion.evaluate(el=>[el,...el.querySelectorAll('p,button,.cap')].every(n=>n.scrollWidth<=n.clientWidth+1)));
   await page.locator('.vo .inbox').screenshot({path:join(work,'quick-no-reply-compact.png'),animations:'disabled'});
+  const switchState=()=>page.locator('.vo .controls [role=switch]').evaluateAll(buttons=>buttons.map(b=>({
+    checked:b.getAttribute('aria-checked'),disabled:b.disabled,opacity:getComputedStyle(b).opacity,
+    thumb:getComputedStyle(b.querySelector('i'),'::after').transform,
+  })));
+  const beforeDismiss=await switchState();
+  assert.equal(beforeDismiss.length,2);
+  assert.ok(await collector.isEnabled());
   await quick.click();
+  try {
+    await until(()=>quickCounts()[0]===writesBefore+1);
+    assert.ok(await quick.isDisabled());
+    await quick.evaluate(el=>el.click());
+    assert.deepEqual(await switchState(),beforeDismiss);
+  } finally { dismissDelay.resolve(); }
   await page.getByText('已标记为无需回复。',{exact:true}).waitFor();
   await page.locator('.vo .inbox').getByText(separate.incoming,{exact:true}).waitFor();
   assert.equal(await dialog.count(),0);

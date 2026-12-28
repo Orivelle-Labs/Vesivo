@@ -12,6 +12,7 @@ import MemoryTypeTag from './MemoryTypeTag.vue';
 const props = defineProps<{ pairs:SuggestionPair[]; ready:boolean }>();
 const emit = defineEmits<{ close:[] }>();
 const client = useClientStore();
+const busy = computed(() => client.busyFor('memory'));
 const groups = computed(() => !props.ready ? [] : suggestionKinds.map(kind => ({
   ...kind, items:props.pairs.filter(pair => pair.kind===kind.kind),
 })).filter(group => group.items.length));
@@ -19,7 +20,7 @@ const list = computed(() => groups.value.flatMap(group => group.items));
 const selected = ref('');
 const writing = ref(false);
 const error = ref('');
-const locked = computed(() => !props.ready || client.busy || writing.value);
+const locked = computed(() => !props.ready || busy.value || writing.value);
 const panel = ref<HTMLElement>();
 const editor = ref<HTMLTextAreaElement>();
 const drafts = reactive(new Map<string,{ version:string; text?:string; choice?:string }>());

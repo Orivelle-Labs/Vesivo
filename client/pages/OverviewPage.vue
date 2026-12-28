@@ -95,13 +95,13 @@ function reviewAction(row:ConversationItem) {
   return '查看详情';
 }
 function canComplete(t:UpcomingTask) {
-  return !['unknown','completed','cancelled'].includes(t.status);
+  return !client.busyFor('task', t) && !['unknown','completed','cancelled'].includes(t.status);
 }
 async function complete() {
   const t = task.value;
-  if (!t || client.busy || !canComplete(t)) return;
+  if (!t || !canComplete(t)) return;
   if (await client.call('tasks.control',{taskId:t.taskId,action:'complete'})) {
-    completeId.value='';
+    if (completeId.value===t.taskId) completeId.value='';
     client.notify('任务已完成。');
   }
 }
@@ -154,7 +154,7 @@ async function complete() {
                     </div>
                     <div v-if="noReply" :key="r.key" class="no-reply-actions" @click.capture="guardTurnClick($event,r.key)">
                       <button class="more" @click="showReview(r)">查看详情</button>
-                      <button class="btn primary" title="结束本轮处理，不发送消息" :disabled="client.busy" @click="r===expanded && client.confirmNoReply(r)">
+                      <button class="btn primary" title="结束本轮处理，不发送消息" :disabled="client.reviewBusy(r)" @click="r===expanded && client.confirmNoReply(r)">
                         <Icon name="check"/>确认无需回复
                       </button>
                     </div>
@@ -176,7 +176,7 @@ async function complete() {
         </div>
         <div class="upcoming">
           <div v-for="t in tasks" :key="t.taskId" class="job">
-            <button class="todo" :aria-label="'完成'+t.title" :disabled="client.busy || !canComplete(t)" @click="completeId=t.taskId"><i/></button>
+            <button class="todo" :aria-label="'完成'+t.title" :disabled="!canComplete(t)" @click="completeId=t.taskId"><i/></button>
             <RouterLink class="jobinfo" :to="{name:'tasks',query:{task:t.taskId}}">
               <div><strong>{{t.title}}</strong><small class="source">{{chatName(t.chatId)}}</small></div>
               <span :class="{today:dueLabel(t,client.now).startsWith('今天')}">{{dueLabel(t,client.now) || (t.status==='unknown'?'待核对':'待跟进')}}</span>
@@ -216,7 +216,7 @@ async function complete() {
     <p v-if="client.error" class="vs-inline-notice" role="alert">{{client.error}}</p>
     <div class="vs-form-actions">
       <button class="vs-button" @click="completeId=''">取消</button>
-      <button class="vs-button vs-primary" :disabled="client.busy || !canComplete(task)" @click="complete">标记完成</button>
+      <button class="vs-button vs-primary" :disabled="!canComplete(task)" @click="complete">标记完成</button>
     </div>
   </Modal>
   <Modal v-if="note" :open="true" :title="noteLabel(note)" @update:open="noteId=''">

@@ -11,6 +11,7 @@ import { createModelLoginFlow } from '../model-login';
 import { apiAddress, apiModelDraftIdentity, createModelDraftGuard, decodeCatalog, modelName, savedModelName, modelDraftIdentity, modelMode, modelStatusLabel, type ModelMode, type ModelOption } from '../model-state';
 
 const client = useClientStore();
+const busy = computed(() => client.busyFor('model'));
 const saved = computed(() => client.snapshot?.model ?? null);
 const apiConfig = computed(() => saved.value && (saved.value.protocol === 'openai-responses' || saved.value.protocol === 'openai-chat-completions') ? saved.value : null);
 const planConfig = computed(() => saved.value?.protocol === 'chatgpt' ? saved.value : null);
@@ -222,7 +223,7 @@ async function startLogin(newAccount=false) {
   if(guard.accepts(generation)&&loginWaiting.value) await login.open();
 }
 async function saveApi() {
-  if(!allowSave.value||client.busy) return;
+  if(!allowSave.value||busy.value) return;
   const tested = mode.value === 'api' ? { endpoint:base.value, models:catalog.value,
     model:apiModel.value.trim(), alias:client.snapshot?.connection.accountAlias } : null;
   const result=mode.value==='api'
@@ -293,11 +294,11 @@ async function confirmDialog() {
         <DropdownMenuRoot v-if="saved" :modal="false">
           <DropdownMenuTrigger class="btn square" aria-label="更多操作" title="管理已保存的连接"><Icon name="moreh"/></DropdownMenuTrigger>
           <DropdownMenuContent class="model-tools" align="end" :side-offset="6">
-            <DropdownMenuItem as-child :disabled="client.busy || !client.modelReady || loginBlocked">
-              <button :disabled="client.busy || !client.modelReady || loginBlocked" @click="openDialog('test')"><Icon name="send"/>发送测试文本</button>
+            <DropdownMenuItem as-child :disabled="busy || !client.modelReady || loginBlocked">
+              <button :disabled="busy || !client.modelReady || loginBlocked" @click="openDialog('test')"><Icon name="send"/>发送测试文本</button>
             </DropdownMenuItem>
-            <DropdownMenuItem as-child :disabled="client.busy">
-              <button class="danger" :disabled="client.busy" @click="openDialog('delete')"><Icon name="trash"/>删除模型配置</button>
+            <DropdownMenuItem as-child :disabled="busy">
+              <button class="danger" :disabled="busy" @click="openDialog('delete')"><Icon name="trash"/>删除模型配置</button>
             </DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenuRoot>
@@ -329,7 +330,7 @@ async function confirmDialog() {
       <small><Icon name="info"/>{{ !catalog.length && !loading ? '请先刷新模型列表' : '保存不会调用模型' }}</small>
       <div class="btns">
         <button class="text" :disabled="savingModel" @click="revertChoices">取消</button>
-        <button class="btn primary" :disabled="client.busy || !allowSave" @click="saveApi">保存修改</button>
+        <button class="btn primary" :disabled="busy || !allowSave" @click="saveApi">保存修改</button>
       </div>
     </div>
   </section>
@@ -406,7 +407,7 @@ async function confirmDialog() {
         <div class="actions">
           <small v-if="showModels">保存不会调用模型</small><div class="push"/>
           <button type="button" class="btn" :disabled="savingModel || loginStopping" @click="cancelEditor">{{ loginWaiting ? '取消登录' : '取消' }}</button>
-          <button v-if="showModels" type="submit" class="btn primary" :disabled="client.busy || !allowSave">保存连接</button>
+          <button v-if="showModels" type="submit" class="btn primary" :disabled="busy || !allowSave">保存连接</button>
           <button v-else-if="mode==='api'" type="button" class="btn primary" :disabled="!source || loading || !client.nativeAvailable || savingModel" @click="refreshModels">{{ loading ? '测试中…' : '测试连接' }}</button>
           <button v-else-if="loginWaiting" type="button" class="btn primary" :disabled="loginPending || !loginAttempt?.canOpen" @click="login.open()">重新打开浏览器</button>
           <button v-else-if="loginAttempt?.status==='complete'" type="button" class="btn primary" :disabled="loading || !source || !client.nativeAvailable" @click="refreshModels">{{ loading ? '获取中…' : '获取模型' }}</button>
@@ -431,7 +432,7 @@ async function confirmDialog() {
       </div>
       <div class="actions">
         <button class="btn" @click="closeDialog(false)">取消</button>
-        <button class="btn" :class="dialog === 'test' ? 'primary' : 'danger fill'" :disabled="client.busy || (dialog === 'test' && (!testConsent || !client.modelReady || testFingerprint !== saved?.fingerprint))" @click="confirmDialog">{{ dialog === 'test' ? '发送测试' : '删除配置' }}</button>
+        <button class="btn" :class="dialog === 'test' ? 'primary' : 'danger fill'" :disabled="busy || (dialog === 'test' && (!testConsent || !client.modelReady || testFingerprint !== saved?.fingerprint))" @click="confirmDialog">{{ dialog === 'test' ? '发送测试' : '删除配置' }}</button>
       </div>
     </div>
   </Modal>

@@ -11,6 +11,7 @@ import { approvalFields, dateLabel, toolLabels } from '../agent';
 const props = defineProps<{ approval: AgentApproval; inline?: boolean; inCard?: boolean; taskView?: boolean; edit?: ReplyEdit; recipient?: string; messageCount?:number; redraft?: boolean; canClose?:boolean }>();
 const emit = defineEmits<{ 'update:edit': [edit: ReplyEdit]; redraft: []; dismiss: []; takeover: []; track: [] }>();
 const client = useClientStore();
+const busy = computed(() => client.busyFor('chat', props.approval));
 const open = ref(false), reviewed = ref(false), now = ref(Date.now());
 const editing = ref(false), declining = ref(false), buffer = ref('');
 const isReply = computed(() => props.approval.toolName === 'messages_reply');
@@ -52,7 +53,7 @@ const instructionEditor = ref<HTMLTextAreaElement>();
 const rewriteButton = ref<HTMLButtonElement>();
 const tooLong = computed(() => new TextEncoder().encode(instruction.value.trim()).length > 1000);
 function show() {
-  if (isReaction.value || revising.value || submitting.value) return;
+  if (isReaction.value || busy.value || revising.value || submitting.value) return;
   if (!props.inline && !props.taskView) body.value = original.value.slice(0, original.value.length - suffix.value.length);
   if (!props.inline && !props.taskView) learn.value = true;
   reviewed.value = false; open.value = true;
@@ -78,7 +79,7 @@ watch([() => props.approval.approvalId, () => props.approval.digest, () => props
 watch(() => client.snapshot?.connection.accountAlias, () => { open.value = false; reviewed.value = false; });
 const enabled = computed(() => client.canRunAgent && client.snapshot?.agent.enabled && !client.snapshot.runtime.paused && !client.snapshot.runtime.sleeping);
 const canRewrite = computed(() => !!props.redraft && props.inline && isReply.value && enabled.value
-  && canDecide.value && !client.busy && !submitting.value && !invalid.value && !open.value);
+  && canDecide.value && !busy.value && !submitting.value && !invalid.value && !open.value);
 const readyToRewrite = computed(() => canRewrite.value && revising.value && !!instruction.value.trim() && !tooLong.value);
 function resetRewrite() {
   instruction.value = '';
@@ -124,7 +125,7 @@ function rewriteKey(event:KeyboardEvent) {
   }
 }
 function restoreDraft() {
-  if (!props.approval.previousDraft || !canDecide.value || client.busy || submitting.value) return;
+  if (!props.approval.previousDraft || !canDecide.value || busy.value || submitting.value) return;
   const target = redo.value ?? {body:props.approval.previousDraft, learn:false};
   redo.value = redo.value ? undefined : {body:body.value,learn:learn.value};
   learn.value = target.learn;
@@ -134,13 +135,13 @@ const simple = computed(() => props.inline && isReply.value && !(props.approval.
 const recipientName = computed(()=>chatName(String(props.approval.arguments.chatId || props.approval.chatId)));
 const bufferError = computed(() => replyBodyError(buffer.value));
 function saveDraft() {
-  if (bufferError.value || !canDecide.value || client.busy) return;
+  if (bufferError.value || !canDecide.value || busy.value) return;
   body.value = buffer.value; editing.value = false;
 }
 function decline() { declining.value = true; }
 defineExpose({simple,show,decline,enabled,canDecide});
 async function decide(decision: 'approve' | 'reject', direct = false) {
-  if (isReaction.value || revising.value || submitting.value) return;
+  if (isReaction.value || busy.value || revising.value || submitting.value) return;
   if (decision === 'approve' && !enabled.value) return;
   if (direct && simple.value && !open.value) reviewed.value = true;
   if (!canDecide.value || (decision === 'approve' && (!reviewed.value || invalid.value))) return;
@@ -153,7 +154,7 @@ async function decide(decision: 'approve' | 'reject', direct = false) {
   <template v-else-if="taskView && isReply">
     <div class="quote-head">
       <h3>准备以你的身份发送</h3>
-      <button type="button" class="textbtn" :disabled="!canDecide || client.busy" @click="buffer=body;editing=true"><Icon name="edit"/>编辑草稿</button>
+      <button type="button" class="textbtn" :disabled="!canDecide || busy" @click="buffer=body;editing=true"><Icon name="edit"/>编辑草稿</button>
     </div>
     <CloudSources :documents="task?.cloudDocuments"/>
     <div class="agent-draft"><b>发到 {{recipientName}}</b><p>{{finalText}}</p></div>
@@ -164,7 +165,7 @@ async function decide(decision: 'approve' | 'reject', direct = false) {
         <p v-if="bufferError" role="alert">{{ bufferError }}</p>
         <div class="vs-form-actions">
           <button type="button" class="vs-button" @click="editing=false">取消</button>
-          <button type="submit" class="vs-button vs-primary" :disabled="!!bufferError || !canDecide || client.busy">保存草稿</button>
+          <button type="submit" class="vs-button vs-primary" :disabled="!!bufferError || !canDecide || busy">保存草稿</button>
         </div>
       </form>
     </Modal>
@@ -173,7 +174,7 @@ async function decide(decision: 'approve' | 'reject', direct = false) {
       <p v-if="client.error" role="alert">{{client.error}}</p>
       <div class="vs-form-actions">
         <button type="button" class="vs-button" @click="declining=false">返回</button>
-        <button type="button" class="vs-button vs-primary" :disabled="client.busy || !canDecide" @click="decide('reject')">确认不发送</button>
+        <button type="button" class="vs-button vs-primary" :disabled="busy || !canDecide" @click="decide('reject')">确认不发送</button>
       </div>
     </Modal>
   </template>
@@ -185,16 +186,16 @@ async function decide(decision: 'approve' | 'reject', direct = false) {
         <template v-if="imageCount">{{inCard?'':' · '}}起草参考 {{ imageCount }} 张图片</template>
       </small>
       <span class="spacer"></span>
-      <button v-if="canClose && !revising" type="button" class="plain" :disabled="client.busy || !client.feishuReady || !canDecide" @click="emit('track')"><Icon name="addTask"/>转为任务</button>
-      <button v-if="redraft && !revising" class="plain" :disabled="client.busy || !enabled || !canDecide" @click="emit('redraft')"><Icon name="refresh"/>重新起草</button>
+      <button v-if="canClose && !revising" type="button" class="plain" :disabled="busy || !client.feishuReady || !canDecide" @click="emit('track')"><Icon name="addTask"/>转为任务</button>
+      <button v-if="redraft && !revising" class="plain" :disabled="busy || !enabled || !canDecide" @click="emit('redraft')"><Icon name="refresh"/>重新起草</button>
     </div>
-    <textarea v-if="simple" aria-label="回复草稿" rows="3" v-model="body" :disabled="!canDecide || client.busy"/>
+    <textarea v-if="simple" aria-label="回复草稿" rows="3" v-model="body" :disabled="!canDecide || busy"/>
     <p v-else class="vs-preserve-text vc-review">{{ body }}</p>
     <p v-if="suffix" class="vs-field-help">{{ suffix }}</p>
     <p v-if="invalid" class="vs-field-help">{{ bodyError }}</p>
     <div v-if="!revising && approval.previousDraft" class="revision-result" role="status">
       <span>{{redo ? '已恢复原稿' : '已按要求改写'}}</span>
-      <button class="plain" type="button" :disabled="client.busy || !canDecide" @click="restoreDraft">{{redo ? '恢复改写稿' : '恢复原稿'}}</button>
+      <button class="plain" type="button" :disabled="busy || !canDecide" @click="restoreDraft">{{redo ? '恢复改写稿' : '恢复原稿'}}</button>
     </div>
     <p v-else-if="!revising && approval.rewriteFailed" role="status" class="vs-field-help">改写未完成，已恢复原稿。你可以继续编辑或重试。</p>
     <label v-if="simple && edited && !revising" class="vs-consent"><input v-model="learn" type="checkbox">核验后复盘修改稿</label>
@@ -202,7 +203,7 @@ async function decide(decision: 'approve' | 'reject', direct = false) {
       <label>
         <span>修改要求</span>
         <textarea ref="instructionEditor" v-model="instruction" rows="2" aria-label="修改要求" autocomplete="off"
-          placeholder="例如，补充我下周安排复测，或说明这句话指的是谁" :disabled="client.busy || submitting || !canDecide" @keydown.stop="rewriteKey"/>
+          placeholder="例如，补充我下周安排复测，或说明这句话指的是谁" :disabled="busy || submitting || !canDecide" @keydown.stop="rewriteKey"/>
       </label>
       <div class="draft-actions">
         <span v-if="tooLong" role="alert">修改要求最多 1000 字节</span>
@@ -213,12 +214,12 @@ async function decide(decision: 'approve' | 'reject', direct = false) {
       </div>
     </form>
     <div v-else class="draft-actions">
-      <button v-if="canClose" class="plain" type="button" title="本轮由你自行回复，不影响后续来信" :disabled="client.busy || !canDecide" @click="emit('takeover')"><Icon name="hand"/>这次我回复</button>
-      <button v-if="canClose" class="plain" type="button" title="结束本轮处理，不发消息" :disabled="client.busy || !canDecide" @click="emit('dismiss')">无需回复</button>
-      <button v-if="!canClose" class="plain" type="button" :disabled="client.busy || !canDecide" @click="decide('reject')">放弃草稿</button>
+      <button v-if="canClose" class="plain" type="button" title="本轮由你自行回复，不影响后续来信" :disabled="busy || !canDecide" @click="emit('takeover')"><Icon name="hand"/>这次我回复</button>
+      <button v-if="canClose" class="plain" type="button" title="结束本轮处理，不发消息" :disabled="busy || !canDecide" @click="emit('dismiss')">无需回复</button>
+      <button v-if="!canClose" class="plain" type="button" :disabled="busy || !canDecide" @click="decide('reject')">放弃草稿</button>
       <span class="spacer"></span>
       <button v-if="redraft" ref="rewriteButton" class="plain rewrite-action" type="button" :disabled="!canRewrite" @click="startRewrite"><Icon name="edit"/>按要求改写</button>
-      <button v-if="simple && !open" class="primary" type="button" :disabled="client.busy || !enabled || invalid || !canDecide" @click="decide('approve',true)"><Icon name="plane"/>确认发送</button>
+      <button v-if="simple && !open" class="primary" type="button" :disabled="busy || !enabled || invalid || !canDecide" @click="decide('approve',true)"><Icon name="plane"/>确认发送</button>
       <button v-else-if="!simple" class="primary" @click="show">核对详情</button>
     </div>
   </article>
@@ -240,7 +241,7 @@ async function decide(decision: 'approve' | 'reject', direct = false) {
         </template>
         <dt>{{ field.label }}</dt>
         <dd v-if="isReply && field.label === '最终发送正文'">
-          <textarea v-model="body" aria-label="最终发送正文" class="vs-input" rows="5" :disabled="!canDecide || client.busy" />
+          <textarea v-model="body" aria-label="最终发送正文" class="vs-input" rows="5" :disabled="!canDecide || busy" />
           <span v-if="suffix" class="vs-preserve-text">{{ suffix }}</span>
           <p v-if="invalid" class="vs-field-help">{{ bodyError }}</p>
         </dd>
@@ -251,12 +252,12 @@ async function decide(decision: 'approve' | 'reject', direct = false) {
     </dl>
     <div v-if="approval.toolName === 'calendar_create'" class="vs-inline-notice">参会人可能收到通知。日程创建后仍需对方接受邀请。</div>
     <p v-if="!canDecide" class="vs-inline-notice">审批已失效，请查看最新任务状态。</p>
-    <label v-if="edited" class="vs-consent vs-gap-top"><input v-model="learn" type="checkbox" :disabled="!canDecide || client.busy"><span>核验后用模型复盘修改稿，仅限本会话。</span></label>
-    <label class="vs-consent vs-gap-top"><input v-model="reviewed" type="checkbox" :disabled="!canDecide || client.busy || invalid"><span>{{ isReply ? '我已核对收件人、正文和引用。' : '我已核对目标、内容、来源和对外影响。' }}</span></label>
+    <label v-if="edited" class="vs-consent vs-gap-top"><input v-model="learn" type="checkbox" :disabled="!canDecide || busy"><span>核验后用模型复盘修改稿，仅限本会话。</span></label>
+    <label class="vs-consent vs-gap-top"><input v-model="reviewed" type="checkbox" :disabled="!canDecide || busy || invalid"><span>{{ isReply ? '我已核对收件人、正文和引用。' : '我已核对目标、内容、来源和对外影响。' }}</span></label>
     <p v-if="client.error" role="alert" class="vs-inline-notice">{{ client.error }}</p>
     <div class="vs-form-actions">
-      <button class="vs-button vs-primary" type="button" :disabled="!canDecide || !reviewed || invalid || client.busy || !enabled" @click="decide('approve')">{{ isReply ? '确认发送' : '批准这一次' }}</button>
-      <button class="vs-button" type="button" :title="isReply && canClose?'保留本轮来信，移除草稿':undefined" :disabled="!canDecide || client.busy" @click="decide('reject')">{{ isReply ? canClose?'仅放弃草稿':'不发送' : '拒绝这一次' }}</button>
+      <button class="vs-button vs-primary" type="button" :disabled="!canDecide || !reviewed || invalid || busy || !enabled" @click="decide('approve')">{{ isReply ? '确认发送' : '批准这一次' }}</button>
+      <button class="vs-button" type="button" :title="isReply && canClose?'保留本轮来信，移除草稿':undefined" :disabled="!canDecide || busy" @click="decide('reject')">{{ isReply ? canClose?'仅放弃草稿':'不发送' : '拒绝这一次' }}</button>
       <button class="vs-button vs-ghost" type="button" @click="open = false">稍后决定</button>
     </div>
   </Modal>

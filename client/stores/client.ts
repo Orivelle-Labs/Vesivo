@@ -11,6 +11,7 @@ import { beforeClaim, conflictReason, recoverMutation, revisionMessage, sameLogi
 import { decodeCatalog, modelDisplayLabel, type ModelOption } from '../model-state';
 import * as external from '../external-state';
 import { isWindows } from '../platform';
+import { blocks, operationFor, type Operation, type OperationTarget } from '../operations';
 
 const errorMessages: Record<ErrorKind, string> = {
   validation: '请检查输入和配置。',
@@ -58,7 +59,8 @@ export const useClientStore = defineStore('client', () => {
   }
   const nativeAvailable = ref(isTauri());
   const initialized = ref(false);
-  const pending = ref<ProductMethod[]>([]);
+  const operations = shallowRef<Operation[]>([]);
+  const pending = computed(() => operations.value.map(op => op.method));
   const error = ref<string | null>(null);
   const notice = ref<string | null>(null);
   let feedbackPage = 0;
@@ -93,7 +95,17 @@ export const useClientStore = defineStore('client', () => {
   let unlistenQuit: UnlistenFn | undefined;
   let unlistenPause: UnlistenFn | undefined;
   let refreshing: Promise<unknown> | undefined;
-  const busy = computed(() => pending.value.length > 0);
+  // Aggregate only for maintenance, account changes and background scheduling.
+  const busy = computed(() => operations.value.length > 0);
+  function busyFor(area: Operation['area'], target?: OperationTarget) {
+    return operations.value.some(op => blocks(op, area, target));
+  }
+  function reviewBusy(item: ConversationItem) {
+    const approval = item.approval ?? item.heldDraft;
+    return busyFor('chat', {
+      chatId:item.chatId, taskId:item.task?.taskId ?? approval?.taskId, approvalId:approval?.approvalId,
+    });
+  }
   const selectedChats = computed(() => snapshot.value?.chats.filter(chat => chat.selectable && chat.selected) ?? []);
   const pendingApprovals = computed(() => (snapshot.value?.agent?.approvals ?? []).filter(approval => pendingApproval(approval,now.value)));
   const feishuReady = computed(() => external.feishuReady(snapshot.value));
@@ -126,7 +138,7 @@ export const useClientStore = defineStore('client', () => {
   }
   async function confirmNoReply(item: ConversationItem) {
     const decision = quickNoReply(item);
-    if (!decision || busy.value || !queue.value.all.includes(item)) return;
+    if (!decision || reviewBusy(item) || !queue.value.all.includes(item)) return;
     if (await call('tasks.inbox',decision)) notify('已标记为无需回复。');
   }
   watch([queue, () => snapshot.value?.connection, feishuReady], ([items, login, verified], [, previous]) => {
@@ -279,6 +291,7 @@ export const useClientStore = defineStore('client', () => {
     onListError?: (message: string) => void;
     onMemoryError?: (message: string) => void;
     backgroundDiscovery?: boolean;
+    focusChatId?: string;
     retried?: boolean;
     memoryRetryOf?: string;
   } = {}): Promise<unknown | undefined> {
@@ -294,7 +307,6 @@ export const useClientStore = defineStore('client', () => {
     }
     const discovery = method === 'chats.discover' && options.backgroundDiscovery;
     const startsConnection = method === 'connection.start' || method === 'connection.authorizeTools';
-    if (startsConnection || method === 'connection.cancel' || method === 'connection.disconnect') guidedSession.value = null;
     const requestId = options.memoryRetryOf && method.startsWith('memory.')
       ? options.memoryRetryOf + '.retry' : crypto.randomUUID();
     const page = feedbackPage;
@@ -328,8 +340,14 @@ export const useClientStore = defineStore('client', () => {
     // These queries rerun on every collector revision. They have their own
     // loading state and must not disable a dialog or clear a save error.
     const background = (readsOnly && (method !== 'snapshot' || !!before)) || method === 'chats.markRead' || !!discovery;
-    if (!background) {
-      pending.value = [...pending.value, method];
+    // A pre-registration retry is still the same click. Keep its original
+    // reservation until the outer call settles, including the refresh.
+    const operation = background || options.retried ? null : operationFor({method,params} as Mutation, before, options.focusChatId);
+    if (operation) {
+      // Cancelling an in-flight login must remain possible.
+      if (method === 'connection.cancel' ? isPending(method) : busyFor(operation.area, operation)) return;
+      if (startsConnection || method === 'connection.cancel' || method === 'connection.disconnect') guidedSession.value = null;
+      operations.value = [...operations.value, operation];
       error.value = null;
     }
     try {
@@ -431,8 +449,7 @@ export const useClientStore = defineStore('client', () => {
       reportError('本机服务不可用，请刷新状态或重启客户端。');
       return undefined;
     } finally {
-      const index = background ? -1 : pending.value.indexOf(method);
-      if (index >= 0) pending.value = pending.value.filter((_, i) => i !== index);
+      if (operation) operations.value = operations.value.filter(op => op !== operation);
     }
   }
 
@@ -618,7 +635,7 @@ export const useClientStore = defineStore('client', () => {
   }
   function isPending(method: ProductMethod) { return pending.value.includes(method); }
 
-  return { snapshot, isWindows, transitionRequired, transitionAction, queue, reviewKey, replyEdits, decisionNotes, quickNoReply, confirmNoReply, replies, inReplyScope, globalRead, collecting, conversationPanel, nativeAvailable, initialized, pending, busy, error, notice, clearPageFeedback, connectionOpen, showDocumentPermissions, openDocumentPermissions, diagnostics, openFeishuWindow, now,
+  return { snapshot, isWindows, transitionRequired, transitionAction, queue, reviewKey, replyEdits, decisionNotes, quickNoReply, confirmNoReply, replies, inReplyScope, globalRead, collecting, conversationPanel, nativeAvailable, initialized, pending, busy, busyFor, reviewBusy, error, notice, clearPageFeedback, connectionOpen, showDocumentPermissions, openDocumentPermissions, diagnostics, openFeishuWindow, now,
     canSyncChats, syncChats, syncingChats, chatSyncError, conversationTarget, missingFeishuPermissions,
     selectedChats, newChats, unread, recentChats, hasOlderChats, pendingApprovals, externalProfileReady, ownedFeishuProfile, feishuReady, modelReady, canRunAgent, canResumeTask, modelLabel, connectionPrompt, connectionInterrupted, connectionLabel, runtimeLabel, agentState, collectionState, apiCatalog, rememberApiCatalog, call, saveLearning, refresh, initialize, dispose, notify, isPending };
 });

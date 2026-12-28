@@ -23,7 +23,7 @@ const sourceOpen = ref(false), messages = shallowRef<TaskMessage[]>([]);
 const group = computed(()=>client.snapshot?.chats.find(c=>c.chatId===props.selected.chatId)?.chatType==='group');
 const rows = computed(()=>taskSources(props.selected,messages.value,props.room,group.value));
 const preview = computed(()=>rows.value.length<=3 ? rows.value : [rows.value[0],...rows.value.slice(-2)]);
-const locked = computed(()=>props.locked || client.busy);
+const locked = computed(()=>props.locked || !!reply.value && client.busyFor('chat',reply.value));
 const t = computed(()=>props.selected);
 const done = computed(()=>t.value.status==='completed');
 const paused = computed(()=>t.value.status==='paused');
