@@ -759,7 +759,22 @@ impl Service {
             if draft || is_inbox(&t) && t["trigger"] == "message" && items(&messages).len() == 2 {
                 let choice = reply_choice(&message)?;
                 if !choice.is_null() {
-                    if yes(&choice["skip"]) {
+                    if t["renewedAtMs"].is_i64() {
+                        // A decision cannot replace an explicitly requested draft.
+                        // Keep the request and note even if the model suggests
+                        // skipping, so a later reaction poll cannot dismiss it.
+                        let reason = if yes(&choice["skip"]) {
+                            "未生成回复。来信已保留，可重新起草。"
+                        } else {
+                            "模型只返回了提问，没有生成回复。来信已保留。"
+                        };
+                        extend(
+                            &mut t,
+                            json!({"status":"waiting_owner","ownerReview":"draft_failed","reason":reason}),
+                        );
+                        remove(&mut t, &["question", "suggestions", "autoRuleId"]);
+                        self.save_context(id, &json!([]))?;
+                    } else if yes(&choice["skip"]) {
                         let resolved = yes(&choice["reactionResolved"])
                             && match self.verify_reply_reactions(&mut t, &p, true)? {
                                 reactions::Check::Confirmed => true,
@@ -781,18 +796,6 @@ impl Service {
                                 self.now(),
                             );
                         }
-                        self.save_context(id, &json!([]))?;
-                    } else if t["renewedAtMs"].is_i64() {
-                        // The owner has already requested a draft. A provider
-                        // that returns its decision envelope again has not
-                        // supplied a reply. Preserve the owner's note and
-                        // allow a deliberate retry, without a second call.
-                        extend(
-                            &mut t,
-                            json!({"status":"waiting_owner","ownerReview":"draft_failed",
-                            "reason":"模型只返回了提问，没有生成回复。来信已保留。"}),
-                        );
-                        remove(&mut t, &["question", "suggestions", "autoRuleId"]);
                         self.save_context(id, &json!([]))?;
                     } else {
                         extend(
