@@ -54,6 +54,26 @@ test('agent setting is opt-in and keeps existing scope and delivery, opening per
   }
 });
 
+test('automatic delivery explains missing reaction access without making it a setting', async t => {
+  const client=Vue.reactive({
+    replies:{scope:'both',delivery:'auto'}, conversationPanel:{kind:'agent'},
+    missingFeishuPermissions:{reactions:true},
+    snapshot:{model:{fingerprint:'fixture'},connection:{scopeGranted:[]},agent:{replySettings:{}}},
+  });
+  const f=mount(t,'AgentDialog',{},client);
+  assert.match(await f.html(), /补充表情回应权限后，才能自动发送/);
+  assert.doesNotMatch(await f.html(), /aria-label="[^"]*表情回应|im:message/);
+  client.missingFeishuPermissions.reactions=false;
+  assert.doesNotMatch(await f.html(), /补充表情回应权限/);
+  client.conversationPanel={kind:'drafts'};
+  const start=mount(t,'AgentDialog',{},client);
+  assert.match(start.ui.description.value, /你的表情回应/);
+  assert.match(start.ui.description.value, /新消息将按回复范围自动发送/);
+  client.missingFeishuPermissions.reactions=true;
+  assert.match(start.ui.description.value, /补充表情回应权限后，才能自动发送/);
+  assert.doesNotMatch(start.ui.description.value, /新消息将按回复范围自动发送/);
+});
+
 test('cloud reading cannot be enabled without a model but can still be turned off unless busy', async t => {
   const client = Vue.reactive({
     replies:{scope:'both',delivery:'review'}, conversationPanel:{kind:'agent'}, busy:false,

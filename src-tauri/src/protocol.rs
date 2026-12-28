@@ -885,8 +885,9 @@ pub fn validate_request(r: &ProductRequest) -> NativeResult<()> {
             fields(&r.params, &["capabilities", "confirm"])?;
             ensure(
                 r.params["confirm"] == true
-                    && ids(&r.params["capabilities"], 13, |s| {
+                    && ids(&r.params["capabilities"], 14, |s| {
                         [
+                            "reactions",
                             "documents",
                             "document_media",
                             "legacy_docs",
@@ -1874,6 +1875,7 @@ mod tests {
             );
         }
         let mut capabilities = json!([
+            "reactions",
             "documents",
             "document_media",
             "legacy_docs",
@@ -2180,6 +2182,7 @@ mod tests {
             .is_ok()
         );
         for capabilities in [
+            json!(["reactions"]),
             json!(["wiki_nodes"]),
             json!([
                 "documents",
@@ -2205,6 +2208,8 @@ mod tests {
             json!({"capabilities":["admin"],"confirm":true}),
             json!({"capabilities":["documents"],"confirm":true,"scopes":["*"]}),
             json!({"capabilities":["wiki_nodes","wiki_nodes"],"confirm":true}),
+            json!({"capabilities":["reactions","reactions"],"confirm":true}),
+            json!({"capabilities":["im:message.reactions:read"],"confirm":true}),
             json!({"capabilities":["documents","wiki_nodes","reply","calendar_read","calendar_create","calendar_invite","admin"],"confirm":true}),
         ] {
             assert!(validate_request(&request("connection.authorizeTools", p)).is_err());

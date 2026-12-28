@@ -314,6 +314,7 @@ impl Service {
         self.agent.organization = Default::default();
         self.agent.memory_change.take();
         self.agent.images.get_mut().clear();
+        self.agent.reaction_cursor.clear();
         self.agent.image_request.take();
         self.agent.focus_due.set(None);
         self.agent.stopped = true;
@@ -759,14 +760,29 @@ impl Service {
                 let choice = reply_choice(&message)?;
                 if !choice.is_null() {
                     if yes(&choice["skip"]) {
-                        hold_for_owner(
-                            &mut t,
-                            "skip",
-                            "模型建议无需回复，请确认是否结束此事项。",
-                            self.now(),
-                        );
+                        let resolved = yes(&choice["reactionResolved"])
+                            && match self.verify_reply_reactions(&mut t, &p, true)? {
+                                reactions::Check::Confirmed => true,
+                                reactions::Check::Requeued => return self.changed(),
+                                reactions::Check::Unknown => false,
+                            };
+                        if resolved {
+                            extend(
+                                &mut t,
+                                json!({"status":"cancelled","reactionResolved":true,
+                                "reason":"已用表情回应，本轮无需再回复。","pendingCalls":[]}),
+                            );
+                            inc(&mut t, "informationVersion", 1);
+                        } else {
+                            hold_for_owner(
+                                &mut t,
+                                "skip",
+                                "模型建议无需回复，请确认是否结束此事项。",
+                                self.now(),
+                            );
+                        }
                         self.save_context(id, &json!([]))?;
-                    } else if draft_for_review(&t) {
+                    } else if t["renewedAtMs"].is_i64() {
                         // The owner has already requested a draft. A provider
                         // that returns its decision envelope again has not
                         // supplied a reply. Preserve the owner's note and
@@ -886,6 +902,8 @@ impl Service {
                     &mut t,
                     &[
                         "review",
+                        "ownerReactions",
+                        "reactionResolved",
                         "focusDraft",
                         "imageSources",
                         "imageFollowUps",

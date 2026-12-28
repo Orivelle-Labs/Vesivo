@@ -3,6 +3,7 @@ use super::*;
 // The private edit and directions are needed by the scheduler only. All
 // client projections expose progress without echoing either value.
 pub(super) fn present_rewrite(t: &mut V) {
+    remove(t, &["ownerReactions", "reactionResolved"]);
     if t.get("rewrite").is_some() {
         remove(t, &["rewrite"]);
         t["rewriting"] = json!(true);

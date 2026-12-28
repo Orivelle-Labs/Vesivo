@@ -25,6 +25,7 @@ mod execution;
 mod extraction;
 pub use extraction::TASK_EXTRACTION_PROMPT;
 mod inbox_queue;
+mod reactions;
 use inbox_queue::hold_for_owner;
 mod cloud;
 mod image_batches;
@@ -67,6 +68,7 @@ pub(crate) struct Agent {
     manual_run: V,
     // Pixel buffers and intermediate observations must never reach SQLite.
     images: RefCell<HashMap<String, ImageJob>>,
+    reaction_cursor: HashMap<String, String>,
     image_request: RefCell<V>,
     active: bool,
     last_read: String,

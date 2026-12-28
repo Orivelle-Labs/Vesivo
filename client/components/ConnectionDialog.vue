@@ -72,6 +72,7 @@ watch([() => client.connectionOpen, connectionContext], ([open]) => {
 }, { flush: 'sync' });
 const preparationDone = computed(() => client.ownedFeishuProfile && connection.value?.assetState === 'verified');
 const identityDone = computed(() => preparationDone.value && connection.value?.identityState === 'verified');
+const needsReactions = computed(() => client.missingFeishuPermissions?.reactions);
 const restoring = computed(() => connection.value?.identityState === 'restoring');
 const dpopFailure = computed(() => {
   const c = connection.value;
@@ -195,10 +196,14 @@ async function start(mode:MethodMap['connection.start']['mode']){
       if(canRestoreLogin.value||recovery.value)return;
     }
     const result=await client.call('connection.start', {mode});
-    if(mode==='restore'&&result&&client.feishuReady&&client.connectionOpen){
+    if(mode==='restore'&&result&&client.feishuReady&&!needsReactions.value&&client.connectionOpen){
       client.connectionOpen=false;client.notify('飞书已连接。');
     }
   }finally{preparing.value=false;}
+}
+async function authorizeReactions() {
+  if (!client.connectionOpen || blocked.value || !needsReactions.value) return;
+  await client.call('connection.authorizeTools', { capabilities: ['reactions'], confirm: true });
 }
 async function authorizeTools() {
   if (!identityDone.value || !toolsConsent.value || !toolCapabilities.value.length || activeFlow.value) return;
@@ -215,7 +220,7 @@ async function archivePreparation() {
 async function confirmAccount() {
   const session = connection.value?.sessionId;
   const result = await client.call('connection.confirmIdentity', {});
-  if (result && client.connectionOpen && client.feishuReady && connection.value?.sessionId === session) {
+  if (result && client.connectionOpen && client.feishuReady && !needsReactions.value && connection.value?.sessionId === session) {
     client.connectionOpen=false;client.notify('飞书已连接。');void router.push('/overview');
   }
 }
@@ -305,8 +310,9 @@ function formatCredentialTime(value: string | null | undefined) {
           <div><b>{{connection?.displayName||'飞书账号'}}</b><small><i class="status" :class="{on:client.feishuReady}"/>{{client.feishuReady?'已连接':'权限受限'}}</small></div>
           <span v-if="alias" class="idnum" :title="connection?.accountAlias || undefined">ID {{alias}}</span>
         </div>
-        <details v-if="connection?.scopeMissing.length" class="vs-storage-details">
-          <summary>部分权限未获批</summary><ul><li v-for="scope in connection.scopeMissing" :key="scope">{{scope}}</li></ul>
+        <p v-if="needsReactions" class="vs-inline-notice" role="status">补充授权后，青雀就能识别你在消息下的表情回应。</p>
+        <details v-if="client.missingFeishuPermissions?.other.length" class="vs-storage-details">
+          <summary>部分权限未获批</summary><ul><li v-for="scope in client.missingFeishuPermissions.other" :key="scope">{{scope}}</li></ul>
         </details>
         <div class="account-rows">
           <button class="line" :disabled="!client.feishuReady" @click="panel='read'"><Icon name="inbox"/>收信授权<em>{{readLabel}}</em><Icon name="right"/></button>
@@ -320,8 +326,9 @@ function formatCredentialTime(value: string | null | undefined) {
         <div v-else class="actions">
           <button class="text danger" :disabled="client.busy" @click="disconnecting=true">断开连接</button>
           <div class="push"/>
-          <button v-if="client.feishuReady" class="btn primary" @click="manageChats">查看会话</button>
+          <button v-if="client.feishuReady" class="btn" :class="{primary:!needsReactions}" @click="manageChats">查看会话</button>
           <button v-else class="btn primary" :disabled="client.busy" @click="start('create')">补充读取权限</button>
+          <button v-if="needsReactions" class="btn primary" :disabled="blocked" @click="authorizeReactions">前往飞书授权 <Icon name="external"/></button>
         </div>
       </template>
       <template v-else-if="panel==='read'">
@@ -351,7 +358,7 @@ function formatCredentialTime(value: string | null | undefined) {
             <span>{{choice.label}}<small v-if="toolCapabilities.includes(choice.key)">{{choice.effect}}</small></span>
           </label>
           </div>
-          <p>只申请勾选的权限，不会开启自主代理。</p>
+          <p>{{needsReactions ? '会同时申请读取表情回应，不会开启自主代理。' : '只申请勾选的权限，不会开启自主代理。'}}</p>
           <label v-if="toolCapabilities.length" class="vs-consent"><input v-model="toolsConsent" type="checkbox" :disabled="client.busy"/>我同意为当前账号申请所选权限</label>
         </div>
         <div class="actions"><button class="btn" @click="back">返回</button><button class="btn primary" :disabled="!toolsConsent||!toolCapabilities.length||client.busy" @click="authorizeTools">前往飞书授权<Icon name="external"/></button></div>

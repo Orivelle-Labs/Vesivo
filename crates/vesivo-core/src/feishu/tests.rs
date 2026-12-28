@@ -2,6 +2,7 @@
 use super::*;
 mod preferred;
 mod profile;
+mod reactions;
 mod replacement;
 use std::collections::{HashMap, VecDeque};
 use std::sync::{
@@ -71,6 +72,7 @@ struct Mock {
     cancel_after: Mutex<String>,
     ops: Mutex<Vec<String>>,
     cli_slots: Mutex<Vec<(String, V)>>,
+    login_scopes: Mutex<Vec<V>>,
     responses: Mutex<HashMap<String, VecDeque<Result<V>>>>,
     secure: Mutex<HashMap<String, String>>,
 }
@@ -186,6 +188,12 @@ impl Host for Mock {
                 .lock()
                 .unwrap()
                 .push((name.to_owned(), p["slot"].clone()));
+            if name == "beginLogin" {
+                self.login_scopes
+                    .lock()
+                    .unwrap()
+                    .push(p["params"]["scopes"].clone());
+            }
         }
         if *self.cancel_after.lock().unwrap() == name {
             self.cancelled.store(true, SeqCst);

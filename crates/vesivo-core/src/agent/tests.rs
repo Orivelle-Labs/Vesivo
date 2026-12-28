@@ -64,6 +64,11 @@ struct Mock {
     incoming: Mutex<Vec<V>>,
     direct_reads: Mutex<HashMap<String, V>>,
     read_status: Mutex<V>,
+    reaction_reads: Mutex<Vec<V>>,
+    reaction_pages: Mutex<VecDeque<V>>,
+    reactions: Mutex<V>,
+    reaction_failure: Mutex<V>,
+    missing_reaction_scope: AtomicBool,
     sent: Mutex<Vec<V>>,
     cloud_calls: Mutex<Vec<V>>,
     cloud_replies: Mutex<HashMap<String, V>>,
@@ -168,6 +173,12 @@ impl Host for Mock {
             "authStatus" => {
                 assert_eq!(p["preferred"] == true, self.bearer);
                 let mut scopes = json!(feishu::READ_SCOPES);
+                if self.missing_reaction_scope.load(SeqCst) {
+                    scopes
+                        .as_array_mut()
+                        .unwrap()
+                        .retain(|x| x != feishu::REACTION_READ);
+                }
                 scopes.as_array_mut().unwrap().extend(
                     [
                         "im:message.send_as_user",
@@ -247,6 +258,24 @@ impl Host for Mock {
                 )
             }
             "messageReadStatus" => ok(self.read_status.lock().unwrap().clone()),
+            "messageReactions" => {
+                assert_eq!(p["userOpenId"], OWNER);
+                assert!((1..=20).contains(&items(&p["messageIds"]).len()));
+                self.reaction_reads.lock().unwrap().push(p.clone());
+                if let Some(page) = self.reaction_pages.lock().unwrap().pop_front() {
+                    return Ok(page);
+                }
+                let failure = self.reaction_failure.lock().unwrap();
+                if !failure.is_null() {
+                    return Ok(failure.clone());
+                }
+                let reactions = self.reactions.lock().unwrap();
+                let mut data = json!({});
+                for id in items(&p["messageIds"]) {
+                    data[s(id)] = reactions.get(s(id)).cloned().unwrap_or_else(|| json!([]));
+                }
+                ok(data)
+            }
             "listMessages" => ok(
                 json!({"items":self.incoming.lock().unwrap().iter().filter(|m|m["chatId"]==p["chatId"]).cloned().collect::<Vec<_>>(),"hasMore":false,"nextPageToken":null}),
             ),
@@ -748,6 +777,7 @@ fn fresh_followups_after_owner_speech_get_a_draft_without_sending_or_asking_agai
         let requests = h.requests.lock().unwrap();
         let prompt = s(&requests[0]["messages"][0]["content"]);
         assert!(prompt.contains("发送由用户另行确认") && !prompt.contains("decision"));
+        assert!(prompt.contains(r#"{"skip":true}"#) && prompt.contains("仍需回复"));
         assert_eq!(items(&requests[0]["tools"]).len(), 1);
     }
 }
@@ -2215,6 +2245,8 @@ mod cloud_tests;
 mod focus_tests;
 #[path = "inbox_tests.rs"]
 mod inbox_tests;
+#[path = "reaction_tests.rs"]
+mod reaction_tests;
 #[path = "rewrite_tests.rs"]
 mod rewrite_tests;
 #[path = "vision_tests.rs"]

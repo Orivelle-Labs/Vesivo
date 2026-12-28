@@ -3,7 +3,7 @@
 //! Persist the selection and its rollback target together, never move a CLI
 //! directory or copy credentials across profiles.
 use super::*;
-use connection::{binding, initial, refresh_metadata, tool_permissions};
+use connection::{binding, initial, refresh_metadata, sync_read_permissions};
 use uuid::Uuid;
 
 pub(super) enum SelectionEnd {
@@ -273,12 +273,7 @@ impl Service {
         next["accountAlias"] = json!(format!("account-{}", &key[..12]));
         next["refresh"] = refresh_metadata(data);
         next["scopeGranted"] = data["scopes"].clone();
-        next["scopeMissing"] = tool_permissions(&next["scopeGranted"]);
-        next["oauthState"] = json!(if items(&next["scopeMissing"]).is_empty() {
-            "complete"
-        } else {
-            "partial"
-        });
+        sync_read_permissions(&mut next);
         next["reason"] = V::Null;
         self.stop();
         self.confirm_store(&key, &b)?;

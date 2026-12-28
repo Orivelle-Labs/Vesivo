@@ -343,6 +343,262 @@ fn read_status_is_user_only_bounded_and_keeps_unknown_ids_unknown() {
     );
 }
 #[test]
+fn reactions_are_one_fixed_read_only_batch_without_an_operator_or_emoji_filter() {
+    let name = "messageReactions";
+    let p = json!({"messageIds":["om_a","om_b"],"userOpenId":"ou_owner"});
+    let plan = cli(name, &p);
+    assert!(!plan.write && !plan.dry);
+    assert_eq!(plan.timeout, Duration::from_secs(5));
+    assert_eq!(
+        &plan.args[..7],
+        [
+            "api",
+            "POST",
+            "/open-apis/im/v1/messages/reactions/batch_query",
+            "--as",
+            "user",
+            "--format",
+            "json"
+        ]
+    );
+    assert_eq!(query(&plan), json!({"user_id_type":"open_id"}));
+    assert_eq!(&plan.args[9..], ["--data", "-"]);
+    assert_eq!(
+        body(&plan),
+        json!({"queries":[{"message_id":"om_a"},{"message_id":"om_b"}],"page_size_per_message":10})
+    );
+    let ids: Vec<_> = (0..21).map(|n| format!("om_{n}")).collect();
+    assert!(build::plan(name, &json!({"messageIds":ids[..20],"userOpenId":"ou_a"})).is_some());
+    for params in [
+        json!({"messageIds":[],"userOpenId":"ou_owner"}),
+        json!({"messageIds":ids,"userOpenId":"ou_owner"}),
+        json!({"messageIds":["om_a","om_a"],"userOpenId":"ou_owner"}),
+        json!({"messageIds":["oc_a"],"userOpenId":"ou_owner"}),
+        json!({"messageIds":["om_a/.."],"userOpenId":"ou_owner"}),
+        json!({"messageIds":["om_a"]}),
+        json!({"messageIds":["om_a"],"userOpenId":"cli_app"}),
+        json!({"messageIds":["om_a"],"userOpenId":"ou_owner","pageToken":"arbitrary"}),
+        json!({"messageIds":["om_a"],"userOpenId":"ou_owner","pageTokens":null}),
+        json!({"messageIds":["om_a"],"userOpenId":"ou_owner","pageTokens":{}}),
+        json!({"messageIds":["om_a"],"userOpenId":"ou_owner","pageTokens":{"om_b":"b"}}),
+        json!({"messageIds":["om_a"],"userOpenId":"ou_owner","pageTokens":{"om_a":"a","om_b":"b"}}),
+        json!({"messageIds":["om_a","om_b"],"userOpenId":"ou_owner","pageTokens":{"om_b":"b"}}),
+    ] {
+        assert!(build::plan(name, &params).is_none(), "{params}");
+    }
+}
+
+#[test]
+fn reactions_keep_only_the_owners_emoji_and_time_for_complete_messages() {
+    let name = "messageReactions";
+    let p = json!({"messageIds":["om_a","om_b","om_empty","om_more","om_failed","om_missing","om_counts"],"userOpenId":"ou_me"});
+    let mine = json!({"operator":{"operator_type":"user","operator_id":"ou_me"},"action_time":"1730000000123","emoji_type":"OK","reaction_id":"PRIVATE"});
+    let other = json!({"operator":{"operator_type":"user","operator_id":"ou_other"},"action_time":"1730000000124","emoji_type":"LAUGH"});
+    let app = json!({"operator":{"operator_type":"app","operator_id":"ou_me"},"action_time":"1730000000125","emoji_type":"SECRET"});
+    let mut extra = mine.clone();
+    extra["emoji_type"] = json!("Status_PrivateMessage");
+    extra["action_time"] = json!(1730000000126_u64);
+    let raw = json!({
+        "success_msg_reaction_details":[
+            {"message_id":"om_a","has_more":false,"message_reaction_items":[mine,other,extra]},
+            {"message_id":"om_b","has_more":false,"message_reaction_items":[app,other]},
+            {"message_id":"om_empty","has_more":false,"message_reaction_items":[]},
+            {"message_id":"om_more","has_more":true,"page_token":"cursor","message_reaction_items":[mine,other]},
+            {"message_id":"om_failed","has_more":false,"message_reaction_items":[mine]},
+            {"message_id":"om_other","has_more":false,"message_reaction_items":[mine]}
+        ],
+        "success_msg_reaction_counts":[
+            {"message_id":"om_a","reaction_count":[{"count":"1"},{"count":2}]},
+            {"message_id":"om_counts","reaction_count":[{"count":"1"}]}
+        ],
+        "fail_msg_reaction_details":[{"message_id":"om_failed","fail_reason":"no_permission"}]
+    });
+    assert_eq!(
+        envelope(name, &p, raw.clone()),
+        ok(json!({
+            "om_a":[{"emojiType":"OK","actionTimeMs":1730000000123_u64},
+                    {"emojiType":"Status_PrivateMessage","actionTimeMs":1730000000126_u64}],
+            "om_b":[], "om_empty":[],
+            "om_more":{"items":[{"emojiType":"OK","actionTimeMs":1730000000123_u64}],
+                       "count":2,"total":null,"nextPageToken":"cursor"}
+        }))
+    );
+    assert_eq!(
+        parse(
+            name,
+            &p,
+            json!({"ok":true,"identity":"bot","data":raw}),
+            "",
+            0
+        )["kind"],
+        "protocol"
+    );
+    let err = json!({"ok":false,"error":{"type":"authorization","missing_scopes":["im:message.reactions:read"],"message":"SECRET"}});
+    let failed = parse(name, &p, err, "", 1);
+    assert_eq!(failed["kind"], "permission");
+    assert_eq!(
+        failed["missingScopes"],
+        json!(["im:message.reactions:read"])
+    );
+    assert!(!failed.to_string().contains("SECRET") && failed.get("data").is_none());
+}
+
+#[test]
+fn reactions_continue_only_with_each_messages_own_cursor_and_keep_page_counts() {
+    let name = "messageReactions";
+    let p = json!({"messageIds":["om_b","om_a","om_c"],"userOpenId":"ou_me",
+        "pageTokens":{"om_a":"a/+==","om_b":"b-_","om_c":"c"}});
+    let plan = cli(name, &p);
+    assert!(!plan.write && !plan.dry);
+    assert_eq!(
+        body(&plan),
+        json!({"queries":[
+        {"message_id":"om_b","page_token":"b-_"},
+        {"message_id":"om_a","page_token":"a/+=="},
+        {"message_id":"om_c","page_token":"c"}
+    ],"page_size_per_message":10})
+    );
+    let mine = json!({"operator":{"operator_type":"user","operator_id":"ou_me"},
+        "action_time":"1730000000123","emoji_type":"OK","reaction_id":"PRIVATE"});
+    let other = json!({"operator":{"operator_type":"user","operator_id":"ou_other"},
+        "action_time":"1730000000124","emoji_type":"PRIVATE"});
+    let data = json!({
+        "success_msg_reaction_details":[
+            {"message_id":"om_a","has_more":true,"page_token":"a_next","message_reaction_items":[mine,other]},
+            {"message_id":"om_b","has_more":false,"message_reaction_items":[other]},
+            {"message_id":"om_c","has_more":false,"message_reaction_items":[mine]}
+        ],
+        "success_msg_reaction_counts":[
+            {"message_id":"om_a","reaction_count":[{"count":"10"},{"count":"4"}]},
+            {"message_id":"om_b","reaction_count":[{"count":11}]}
+        ]
+    });
+    let item = json!({"emojiType":"OK","actionTimeMs":1730000000123_u64});
+    assert_eq!(
+        envelope(name, &p, data),
+        ok(json!({
+            "om_a":{"items":[item],"count":2,"total":14,"nextPageToken":"a_next"},
+            "om_b":{"items":[],"count":1,"total":11,"nextPageToken":null},
+            "om_c":{"items":[item],"count":1,"total":null,"nextPageToken":null}
+        }))
+    );
+}
+
+#[test]
+fn reactions_reject_invalid_tokens_and_inconsistent_pagination() {
+    let name = "messageReactions";
+    let p = json!({"messageIds":["om_a"],"userOpenId":"ou_me","pageTokens":{"om_a":"cursor"}});
+    let item = json!({"operator":{"operator_type":"user","operator_id":"ou_me"},
+        "action_time":"1730000000123","emoji_type":"OK"});
+    let row = json!({"message_id":"om_a","has_more":true,"message_reaction_items":[item]});
+    for bad in [
+        V::Null,
+        json!(false),
+        json!(""),
+        json!(" "),
+        json!("a\nb"),
+        json!("a".repeat(4097)),
+    ] {
+        let mut params = p.clone();
+        params["pageTokens"]["om_a"] = bad.clone();
+        assert!(build::plan(name, &params).is_none());
+        let mut response = row.clone();
+        response["page_token"] = bad;
+        assert_eq!(
+            envelope(name, &p, json!({"success_msg_reaction_details":[response]})),
+            ok(json!({}))
+        );
+    }
+    for bad in [
+        row.clone(),
+        json!({"message_id":"om_a","has_more":true,"page_token":"cursor","message_reaction_items":[item]}),
+        json!({"message_id":"om_a","has_more":true,"page_token":"next","message_reaction_items":[]}),
+        json!({"message_id":"om_a","has_more":false,"page_token":"next","message_reaction_items":[item]}),
+    ] {
+        assert_eq!(
+            envelope(name, &p, json!({"success_msg_reaction_details":[bad]})),
+            ok(json!({}))
+        );
+    }
+    let mut next = row;
+    next["page_token"] = json!("next");
+    assert_eq!(
+        envelope(
+            name,
+            &p,
+            json!({"success_msg_reaction_details":[next],
+       "fail_msg_reaction_details":[{"message_id":"om_a","fail_reason":"invalid_page_token"}]})
+        ),
+        ok(json!({}))
+    );
+    assert_eq!(
+        envelope(
+            name,
+            &p,
+            json!({"success_msg_reaction_details":[next],
+       "success_msg_reaction_counts":[{"message_id":"om_a","reaction_count":[{"count":"1"}]}]})
+        ),
+        ok(json!({}))
+    );
+}
+
+#[test]
+fn reactions_never_turn_malformed_or_incomplete_results_into_empty_lists() {
+    let p = json!({"messageIds":["om_a"],"userOpenId":"ou_me"});
+    let read = |data| envelope("messageReactions", &p, data);
+    let item = json!({"operator":{"operator_type":"user","operator_id":"ou_me"},"action_time":"1730000000123","emoji_type":"OK"});
+    let row = json!({"message_id":"om_a","has_more":false,"message_reaction_items":[item]});
+    for bad in [
+        json!({"message_id":"om_a","has_more":false}),
+        json!({"message_id":"om_a","message_reaction_items":[]}),
+        json!({"message_id":"om_a","has_more":true,"message_reaction_items":[]}),
+        json!({"message_id":"om_a","has_more":false,"page_token":"more","message_reaction_items":[]}),
+        json!({"message_id":"om_a","has_more":false,"message_reaction_items":vec![item;11]}),
+    ] {
+        assert_eq!(
+            read(json!({"success_msg_reaction_details":[bad]}))["data"],
+            json!({})
+        );
+    }
+    for (key, value) in [
+        ("emoji_type", json!("")),
+        ("emoji_type", json!("OK\nother")),
+        ("emoji_type", json!("x".repeat(65))),
+        ("action_time", json!("0")),
+        ("action_time", json!(-1)),
+        ("action_time", json!("9007199254740992")),
+        ("operator", V::Null),
+        (
+            "operator",
+            json!({"operator_type":"user","operator_id":"owner"}),
+        ),
+    ] {
+        let mut bad = row.clone();
+        bad["message_reaction_items"][0][key] = value;
+        assert_eq!(
+            read(json!({"success_msg_reaction_details":[bad]}))["data"],
+            json!({})
+        );
+    }
+    assert_eq!(
+        read(json!({"success_msg_reaction_details":[row,row]}))["data"],
+        json!({})
+    );
+    assert_eq!(
+        read(
+            json!({"success_msg_reaction_details":[row],"success_msg_reaction_counts":[
+                {"message_id":"om_a","reaction_count":[{"count":"2"}]}
+            ]})
+        )["data"],
+        json!({})
+    );
+    assert_eq!(
+        read(json!({"success_msg_reaction_details":"invalid"}))["kind"],
+        "protocol"
+    );
+}
+
+#[test]
 fn messages_preserve_milliseconds_parent_and_real_mentions_only() {
     let plan = cli("listMessages", &history());
     assert_eq!(
@@ -685,7 +941,8 @@ fn oauth_parsing_is_separate_from_api_and_never_passes_through_diagnostics() {
         "im:chat:read",
         "im:message",
         "im:message.p2p_msg:get_as_user",
-        "im:message.group_msg:get_as_user"
+        "im:message.group_msg:get_as_user",
+        "im:message.reactions:read"
     ]);
     let p = json!({"scopes":scopes});
     assert_eq!(
@@ -696,7 +953,7 @@ fn oauth_parsing_is_separate_from_api_and_never_passes_through_diagnostics() {
             "--no-wait",
             "--json",
             "--scope",
-            "im:chat:read im:message im:message.p2p_msg:get_as_user im:message.group_msg:get_as_user"
+            "im:chat:read im:message im:message.p2p_msg:get_as_user im:message.group_msg:get_as_user im:message.reactions:read"
         ]
     );
     assert!(build::plan("beginLogin", &json!({"scopes":["im:message --as bot"]})).is_none());

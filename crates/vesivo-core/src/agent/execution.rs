@@ -201,6 +201,22 @@ impl Service {
         let id = s(&call["id"]);
         validate_tool(name, args, self.now())?;
         let grant = self.authorize_tool(t, name, args, p)?;
+        if name == "messages_reply" && !grant["automatic"].is_null() {
+            match self.verify_reply_reactions(t, p, false)? {
+                reactions::Check::Confirmed => {}
+                reactions::Check::Requeued => {
+                    self.changed()?;
+                    return Ok(true);
+                }
+                reactions::Check::Unknown => {
+                    self.agent_tx(|| {
+                        self.request_approval(t, p, name, args, "请核对并确认这条回复。")
+                    })?;
+                    self.changed()?;
+                    return Ok(true);
+                }
+            }
+        }
         if let Some(reason) = grant["needsApproval"].as_str() {
             self.agent_tx(|| self.request_approval(t, p, name, args, reason))?;
             self.changed()?;

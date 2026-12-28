@@ -17,13 +17,15 @@ const grant = client.globalRead;
 const model = client.snapshot?.model;
 const bind = mode === 'drafts';
 const legacy = grant && !grant.automatic;
+const needsReactionGrant = computed(() => settings.delivery === 'auto' && client.missingFeishuPermissions?.reactions);
+const reactionHint = '在飞书账号补充表情回应权限后，才能自动发送。';
 const action = computed(() => bind ? grant ? '开启自主代理' : '开启收信和起草' : '开启收信');
 const description = computed(() => {
   if (legacy) return '当前按需读取。请先在飞书账号中撤销原读取许可。';
   const collect = grant ? '' : '持续收集未排除的私聊和普通群新消息。';
   if (!bind) return collect;
-  return collect + '将相关文字、图片和必要上下文交给 ' + savedModelName(model,model?.models?.reply) +
-    ' 起草。' + (settings.delivery === 'auto' ? '新消息将按回复范围自动发送。' : '发送前逐条确认。') +
+  return collect + '将消息、图片和你的表情回应等必要上下文交给 ' + savedModelName(model,model?.models?.reply) +
+    ' 起草。' + (needsReactionGrant.value ? reactionHint : settings.delivery === 'auto' ? '新消息将按回复范围自动发送。' : '发送前逐条确认。') +
     '任务模型会从你的新发言中识别本机待办。';
 });
 client.error = null;
@@ -67,7 +69,8 @@ async function start() {
       </div>
       <p v-if="askOnBroadcast" class="vs-field-help">群里直接 @你时自动回复。@所有人的消息会留在「待处理」，由你决定是否交给青雀。</p>
       <p v-else-if="settings.scope!=='direct'" class="vs-field-help">群内 @我 包括 @所有人。仅提到昵称不会触发回复。</p>
-      <p v-if="settings.delivery==='auto' && !askOnBroadcast" class="vs-field-help">自动回复范围内的新消息，包括图片。已有草稿仍需确认。</p>
+      <p v-if="needsReactionGrant" class="vs-field-help">{{reactionHint}}</p>
+      <p v-else-if="settings.delivery==='auto' && !askOnBroadcast" class="vs-field-help">自动回复范围内的新消息，包括图片。已有草稿仍需确认。</p>
       <div class="vo-cloud-option vx">
         <label for="cloud-documents">自动阅读云文档</label>
         <Toggle id="cloud-documents" label="自动阅读云文档" aria-describedby="cloud-help"

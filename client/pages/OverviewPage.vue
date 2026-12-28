@@ -112,7 +112,8 @@ async function complete() {
           <h1 data-tauri-drag-region><template v-if="name"><span data-tauri-drag-region :title="name">{{name}}</span>，</template>{{greeting}}</h1>
           <div class="date">{{date.getMonth()+1}} 月 {{date.getDate()}} 日<span>星期{{'日一二三四五六'[date.getDay()]}}</span></div>
         </div>
-        <p class="digest">{{digest}}</p>
+        <p class="digest">{{digest}}<button v-if="client.missingFeishuPermissions.reactions" class="reaction-access" aria-haspopup="dialog"
+          @click="client.connectionOpen=true">补充表情回应权限 <Icon name="chevron"/></button></p>
         <OverviewControls/>
       </div>
     </header>

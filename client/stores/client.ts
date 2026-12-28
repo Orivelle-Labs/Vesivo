@@ -97,6 +97,16 @@ export const useClientStore = defineStore('client', () => {
   const selectedChats = computed(() => snapshot.value?.chats.filter(chat => chat.selectable && chat.selected) ?? []);
   const pendingApprovals = computed(() => (snapshot.value?.agent?.approvals ?? []).filter(approval => pendingApproval(approval,now.value)));
   const feishuReady = computed(() => external.feishuReady(snapshot.value));
+  const missingFeishuPermissions = computed(() => {
+    const c = snapshot.value?.connection;
+    const missing = c?.scopeMissing ?? [];
+    const reactions = 'im:message.reactions:read';
+    return {
+      reactions: feishuReady.value && c?.assetState === 'verified' && c.configState === 'ready'
+        && c.oauthState === 'partial' && !c.replacingApp && missing.includes(reactions) && !c.scopeGranted?.includes(reactions),
+      other: missing.filter(scope => scope !== reactions),
+    };
+  });
   const queue = computed(() => {
     const agent = snapshot.value?.agent;
     const tasks = agent?.tasks ?? [];
@@ -601,6 +611,6 @@ export const useClientStore = defineStore('client', () => {
   function isPending(method: ProductMethod) { return pending.value.includes(method); }
 
   return { snapshot, isWindows, transitionRequired, transitionAction, queue, reviewKey, replyEdits, decisionNotes, quickNoReply, confirmNoReply, replies, inReplyScope, globalRead, collecting, conversationPanel, nativeAvailable, initialized, pending, busy, error, notice, clearPageFeedback, connectionOpen, showDocumentPermissions, openDocumentPermissions, diagnostics, openFeishuWindow, now,
-    canSyncChats, syncChats, syncingChats, chatSyncError, conversationTarget,
+    canSyncChats, syncChats, syncingChats, chatSyncError, conversationTarget, missingFeishuPermissions,
     selectedChats, newChats, unread, recentChats, hasOlderChats, pendingApprovals, externalProfileReady, ownedFeishuProfile, feishuReady, modelReady, canRunAgent, canResumeTask, modelLabel, connectionPrompt, connectionLabel, runtimeLabel, agentState, collectionState, apiCatalog, rememberApiCatalog, call, saveLearning, refresh, initialize, dispose, notify, isPending };
 });

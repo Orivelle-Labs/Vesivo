@@ -207,6 +207,7 @@ try {
   let queuedDraft;
   let focusRecovery;
   let reauthorizations=0;
+  const reactionScope='im:message.reactions:read';
   const dismissals = [];
   const confirmations = [];
   const broadcastActions = [];
@@ -232,6 +233,14 @@ try {
     // Synthetic display only. The native pipe tests bind the actual selected
     // texts, check the single-use model call, and persist the proposal.
     const local=data=>({requestId:request.requestId,ok:true,revision:service.revision,data});
+    // The archived JS service predates reactions. Project the native grant
+    // without changing its saved scopes or opening a real authorization URL.
+    if (request.method==='connection.authorizeTools' && request.params.capabilities.includes('reactions')) {
+      assert.deepEqual(request.params,{capabilities:['reactions'],confirm:true});
+      const granted=structuredClone(nativeView(service.snapshot()));
+      granted.connection.scopeGranted.push(reactionScope);
+      return local(granted);
+    }
     const focusData=focusRecovery?.reply(request);
     if (focusData!==undefined) return local(focusData);
     // The archived service has no organizer. Project the native model job
@@ -646,6 +655,25 @@ try {
   }
   const syncCount = () => commands.filter(command => command === 'chats.discover').length;
   await until(() => syncCount() === 2 && service.snapshot().chats.length === 2);
+  await events;
+  await dialog.getByRole('button',{name:'关闭',exact:true}).click();
+  await dialog.waitFor({state:'hidden'});
+  const missingReactions=structuredClone(nativeView(service.snapshot()));
+  Object.assign(missingReactions.connection,{oauthState:'partial',scopeMissing:[reactionScope]});
+  await page.evaluate(s=>globalThis.pushState(s),missingReactions);
+  await click('补充表情回应权限');
+  await button('前往飞书授权').waitFor();
+  assert.match(await dialog.innerText(),/识别你在消息下的表情回应/);
+  assert.doesNotMatch(await dialog.innerText(),/im:message|部分权限未获批/);
+  assert.equal(await button('查看会话').isEnabled(),true);
+  assert.equal(await dialog.getByRole('checkbox').count(),0);
+  assert.equal(commands.includes('connection.authorizeTools'),false);
+  await screenshot('reaction-permission');
+  await click('前往飞书授权');
+  await button('前往飞书授权').waitFor({state:'hidden'});
+  assert.equal(commands.filter(c=>c==='connection.authorizeTools').length,1);
+  assert.doesNotMatch(await dialog.innerText(),/表情回应/);
+  assert.equal(await page.locator('.reaction-access').count(),0);
   await click('查看会话');
   assert.equal(polls, 4); assert.equal(registrations, 1); assert.equal(configured, 1);
   await page.getByRole('heading', { name: '会话', exact: true }).waitFor();

@@ -322,6 +322,7 @@
 #vesivo-ui .vx .connect .vs-inline-notice,
 #vesivo-ui .vx .account>.vs-inline-notice,
 #vesivo-ui .vx .config .vs-inline-notice {margin:10px 24px;color:var(--vs-amber);font-size:13px}
+#vesivo-ui .vx .account>.vs-inline-notice {padding:9px 12px;line-height:20px}
 
 /* Learning configuration */
 

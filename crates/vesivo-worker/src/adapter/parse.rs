@@ -273,6 +273,93 @@ fn millis(raw: &V) -> Option<u64> {
         uint(raw)
     }
 }
+
+// A missing key means unknown. Only a complete first page can establish
+// that the owner has no reaction. Counts alone never identify an operator.
+fn owner_reactions(row: &V, owner: &V, counts: Option<&V>, cursor: Option<&V>) -> Option<V> {
+    let next = match row["has_more"].as_bool()? {
+        true if cursor != Some(&row["page_token"]) => {
+            Some(build::reaction_token(&row["page_token"])?)
+        }
+        false if row["page_token"].is_null() || row["page_token"] == "" => None,
+        _ => return None,
+    };
+    let items = row["message_reaction_items"].as_array()?;
+    if items.len() > 10 || items.is_empty() && next.is_some() {
+        return None;
+    }
+    let paged = cursor.is_some() || next.is_some();
+    let total = if let Some(counts) = counts {
+        let total = counts["reaction_count"]
+            .as_array()?
+            .iter()
+            .try_fold(0_u64, |sum, item| sum.checked_add(millis(&item["count"])?))?;
+        let minimum = items.len() as u64 + u64::from(cursor.is_some()) + u64::from(next.is_some());
+        if total < minimum || !paged && total != minimum {
+            return None;
+        }
+        Some(total)
+    } else {
+        None
+    };
+    let mut mine = Vec::new();
+    for item in items {
+        let operator = &item["operator"];
+        let who = &operator["operator_id"];
+        match s(&operator["operator_type"]) {
+            "app" => continue,
+            "user" if id(who, "ou_") && s(who).len() <= 160 => {
+                if who != owner {
+                    continue;
+                }
+            }
+            _ => return None,
+        }
+        let emoji = s(&item["emoji_type"]);
+        let at = millis(&item["action_time"])?;
+        if !token(emoji, 1, 64) || at == 0 {
+            return None;
+        }
+        mine.push(json!({"emojiType":emoji,"actionTimeMs":at}));
+    }
+    if paged {
+        // Count every operator for cross-page completeness. Keep only the
+        // owner's emoji and timestamps in the items sent to the coordinator.
+        Some(json!({"items":mine,"count":items.len(),"total":total,"nextPageToken":next}))
+    } else {
+        Some(V::Array(mine))
+    }
+}
+
+fn message_reactions(p: &V, data: &V) -> Option<V> {
+    let rows = |key: &str| match &data[key] {
+        V::Null => Some(&[][..]),
+        V::Array(a) if a.len() <= 20 => Some(a.as_slice()),
+        _ => None,
+    };
+    let details = rows("success_msg_reaction_details")?;
+    let counts = rows("success_msg_reaction_counts")?;
+    let failures = rows("fail_msg_reaction_details")?;
+    let mut out = json!({});
+    for mid in p["messageIds"].as_array()? {
+        if failures.iter().any(|row| row["message_id"] == *mid) {
+            continue;
+        }
+        let mut pages = details.iter().filter(|row| row["message_id"] == *mid);
+        let mut totals = counts.iter().filter(|row| row["message_id"] == *mid);
+        let Some(page) = pages.next() else { continue };
+        let total = totals.next();
+        if pages.next().is_none()
+            && totals.next().is_none()
+            && let Some(mine) =
+                owner_reactions(page, &p["userOpenId"], total, p["pageTokens"].get(s(mid)))
+        {
+            out[s(mid)] = mine;
+        }
+    }
+    Some(out)
+}
+
 fn message(raw: &V, fallback: &V) -> Option<V> {
     let chat = if raw["chat_id"].is_null() {
         fallback
@@ -525,6 +612,7 @@ fn normalize(name: &str, p: &V, d: &V) -> Option<V> {
             }
             out
         }
+        "messageReactions" => message_reactions(p, d)?,
         "messageReadStatus" => {
             let requested = p["messageIds"].as_array()?;
             let mut status = json!({});

@@ -26,7 +26,7 @@ pub(super) fn hold_for_owner(t: &mut V, kind: &str, reason: &str, at: i64) {
 
 // A new message may finish the thought that prompted a model question.
 // Preserve owner instructions, explicit decisions and independent tool work.
-fn reply_only(t: &V) -> bool {
+pub(super) fn reply_only(t: &V) -> bool {
     is_inbox(t)
         && t["ownerNote"].is_null()
         && t["pauseSource"].is_null()
@@ -509,6 +509,7 @@ impl Service {
         remove(
             &mut task,
             &[
+                "ownerReactions",
                 "imageSources",
                 "question",
                 "suggestions",
@@ -609,6 +610,7 @@ impl Service {
             &mut t,
             &[
                 "ownerNote",
+                "ownerReactions",
                 "rewrite",
                 "question",
                 "suggestions",
@@ -626,6 +628,7 @@ impl Service {
             t["reviewFollowUp"] = json!(true);
         } else if is_inbox(&t)
             && rule["delivery"] == "auto"
+            && contains(&self.connection["scopeGranted"], feishu::REACTION_READ)
             && n(&m["createTimeMs"]) > n(&rule["afterMs"])
             && group_owner.is_none_or(|owner| confirmed_mention(m, owner, rule))
         {
@@ -740,7 +743,13 @@ impl Service {
                     inc(&mut next, "informationVersion", 1);
                     remove(
                         &mut next,
-                        &["autoRuleId", "question", "suggestions", "imageSources"],
+                        &[
+                            "autoRuleId",
+                            "question",
+                            "suggestions",
+                            "imageSources",
+                            "ownerReactions",
+                        ],
                     );
                     if next["ownerReview"].is_null() {
                         next["reason"] = json!("这些来信可以一起回复。");

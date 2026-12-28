@@ -104,18 +104,8 @@ impl Service {
             inserted: false,
         };
         window.allowed(self)?;
-        let last=self.db.query_row(
-            "SELECT run_id,requests,status,started_ms FROM runs WHERE grant_id=? AND chat_id=? AND account_key=? ORDER BY started_ms DESC,rowid DESC LIMIT 1",
-            params![window.grant_id(),chat,window.account],|r|Ok((r.get::<_,String>(0)?,r.get::<_,i64>(1)?,r.get::<_,String>(2)?,r.get::<_,i64>(3)?))
-        ).optional()?;
         let mut started = self.now();
-        let reuse = if let Some((id, requests, status, at)) = last
-            && status == "complete"
-            && requests >= 0
-            && requests < cap
-        {
-            window.id = id;
-            window.requests = requests;
+        let reuse = if let Some(at) = window.reuse_completed(self)? {
             started = at;
             true
         } else {

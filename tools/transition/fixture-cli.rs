@@ -46,7 +46,7 @@ fn main() {
     assert!(matches!(id.as_str(), "ou_fixture_owner" | "ou_changed"));
     if args == ["auth", "status", "--json"] {
         writeln!(log, "status").unwrap();
-        let status = r#"{"appId":"cli_fixture","brand":"feishu","identities":{"user":{"available":true,"status":"ready","openId":"OWNER","scope":"im:chat:read im:message im:message.p2p_msg:get_as_user im:message.group_msg:get_as_user offline_access","refreshExpiresAt":"2035-01-01T00:00:00Z","accessToken":"MUST_STAY_PRIVATE"}},"tokenType":"DPoP","dpopKeyStatus":"available","dpopKeyProvider":"software-file","dpopKeySecurityLevel":"L3"}"#;
+        let status = r#"{"appId":"cli_fixture","brand":"feishu","identities":{"user":{"available":true,"status":"ready","openId":"OWNER","scope":"im:chat:read im:message im:message.p2p_msg:get_as_user im:message.group_msg:get_as_user im:message.reactions:read offline_access","refreshExpiresAt":"2035-01-01T00:00:00Z","accessToken":"MUST_STAY_PRIVATE"}},"tokenType":"DPoP","dpopKeyStatus":"available","dpopKeyProvider":"software-file","dpopKeySecurityLevel":"L3"}"#;
         println!("{}", status.replace("OWNER", &id));
     } else if args
         == [

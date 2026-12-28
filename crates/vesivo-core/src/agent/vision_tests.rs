@@ -47,6 +47,44 @@ fn seen(h: &Mock) -> Vec<V> {
 }
 
 #[test]
+fn unquoted_answer_keeps_the_owners_caption_but_never_opens_an_old_image() {
+    for two_polls in [false, true] {
+        let (_dir, h, mut v) = setup();
+        let question = "这个按我们之前聊的，就放行了？";
+        let owner = json!({"type":"user","id":OWNER});
+        let mut turn = vec![
+            incoming(PERSON, "om_older", "另一个话题"),
+            json!({"messageId":"om_ask","chatId":PERSON,"msgType":"post",
+                "richText":format!("[图片] {question}"),"imageKeys":["img_note"],"sender":owner}),
+        ];
+        if two_polls {
+            batch(&h, &mut v, std::mem::take(&mut turn));
+        }
+        turn.push(incoming(PERSON, "om_answer", "可以呀"));
+        h.push(answer(r#"{"skip":true}"#));
+        batch(&h, &mut v, turn);
+        let data = transcript(&h);
+        let lines = items(&data["messages"]);
+        assert_eq!(lines.len(), 3, "{data}");
+        assert_eq!(lines[1]["speaker"], "me");
+        assert_eq!(lines[1]["current"], false);
+        assert!(s(&lines[1]["text"]).contains(question));
+        assert_eq!(lines[2]["current"], true);
+        assert_eq!(lines[2]["text"], "可以呀");
+        assert!(lines[2]["replyTo"].is_null());
+        let req = observed(&h);
+        let prompt = s(&req["messages"][0]["content"]);
+        assert!(prompt.contains("判断本轮是否需要") && prompt.contains("skip"));
+        assert!(prompt.contains("历史图文里的[图片]只是占位"));
+        assert!(!prompt.contains("本人已要求起草"));
+        assert_eq!(first(&v)["ownerReview"], "skip");
+        assert!(!req.to_string().contains("img_note"));
+        assert!(h.image_reads.lock().unwrap().is_empty() && seen(&h).is_empty());
+        assert_eq!((h.count(), h.writes()), (1, 0));
+    }
+}
+
+#[test]
 fn a_group_result_keeps_the_original_problem_and_the_owners_check_across_other_discussions() {
     for quoted in [true, false] {
         let (_dir, h, mut v) = setup();
