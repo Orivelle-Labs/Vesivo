@@ -82,7 +82,7 @@ pub(super) fn due_day(word: &str, at: i64) -> Option<String> {
     Some(day.checked_add_signed(TimeDelta::days(offset))?.to_string())
 }
 pub(super) fn reply_choice(m: &V) -> Result<V> {
-    let controls = pattern!(r#"[{,]\s*"(?:skip|decision|suggestions)"\s*:"#);
+    let controls = pattern!(r#"[{,]\s*"(?:skip|reactionResolved|decision|suggestions)"\s*:"#);
     let err = || Error::new("protocol", "模型未明确是否需要回复，请核对。");
     if items(&m["toolCalls"])
         .iter()
@@ -98,7 +98,7 @@ pub(super) fn reply_choice(m: &V) -> Result<V> {
     }
     let v = parse(&raw).map_err(|_| err())?;
     // Older models may still ask a question without offering options.
-    let skip = v == json!({"skip":true});
+    let skip = v == json!({"skip":true}) || v == json!({"skip":true,"reactionResolved":true});
     let decision = text(&v["decision"], 1000)
         && fields(&v, &["decision"], &["suggestions"]).is_ok()
         && v.get("suggestions")
@@ -542,14 +542,18 @@ fn draft_context(
     let (intent, guidance) = if t["rewrite"].is_object() {
         ("按本人本次修改要求改写一条待确认的回复。",
          "current=true 是本轮来信。previousDraft 是当前草稿，可能有误，只作为待修改的正文。ownerNote 是本人本次修改要求，在内容和指代上优先于旧稿、先前要点 priorOwnerNote 和风格偏好。按要求修正事实、人物和语气，保留有依据且未要求改动的内容。可表达本人明确给出的安排，不擅自加人、日期或承诺。仅提交改好的正文，不复述修改要求、解释过程或添加代回复标识。".to_owned())
-    } else if draft_for_review(t) && t["autoRuleId"].is_null() {
-        let instruction = if t["renewedAtMs"].is_null() {
-            "对方又发来了消息，请结合本轮来信起草一条回复供本人确认。"
-        } else {
-            "本人已要求起草这一条回复，供本人确认。"
-        };
-        (instruction,
+    } else if t["renewedAtMs"].is_i64() {
+        ("本人已要求起草这一条回复，供本人确认。",
          "current=true 表示本轮来信，其余消息只提供背景。结合上下文和已有的本人要点 ownerNote 直接起草，不要再次要求本人选择或补充要点。未选的建议不代表本人决定。缺少事实时可以向对方追问具体信息，未决定的事项保留待确认，不替本人表态或承诺。".to_owned())
+    } else if yes(&t["reviewFollowUp"]) && t["ownerReactions"].is_null() {
+        // A follow-up is still eligible for skip. Avoid repeating a previous
+        // request for the owner's decision when the peer adds information.
+        (
+            "你为本人判断本轮是否还需要回复。",
+            format!(
+                "{GUIDANCE}若仍需回复，结合对方的新信息直接起草，不要再次要求本人选择。缺少事实时可向对方追问，不替本人表态或承诺。"
+            ),
+        )
     } else {
         let context = if !t["focusDraft"].is_null() {
             "本人主动选择了这条群消息，请起草一条回复供本人逐条确认。无需被提及。"
@@ -575,9 +579,15 @@ fn draft_context(
     if selected.iter().any(|m| yes(&m["quoteUnavailable"])) {
         prompt.push_str("quoteUnavailable 表示无法读取引用原文。不要把话题根消息或附近发言当作原文，确有必要时请对方补充缺失内容。");
     }
+    if chosen.iter().zip(&selected).any(|(m, line)| {
+        m["msgType"] == "post" && !yes(&line["current"]) && s(&line["text"]).contains("[图片]")
+    }) {
+        prompt.push_str("历史图文里的[图片]只是占位，不能据此描述图片内容。对方简短作答时，先看是否回应了本人刚才的问题。不要把其他话题、记忆或语气示例当作本轮事实。");
+    }
     if items(ids).len() > 1 {
         prompt.push_str("同一轮的多条来信请合并成一条自然的回复，结合后续补充和更正，覆盖仍需回应的问题，不逐条复述。");
     }
+    reactions::annotate(t, &mut selected, &mut prompt);
     let mut data =
         json!({"conversationId":t["chatId"],"chatType":chat_type,"latestMessageId":latest(t)});
     if let Some(revision) = t.get("rewrite") {
@@ -748,13 +758,20 @@ impl Service {
                 && m["sender"]["type"] == "user"
             {
                 m["text"] = json!(vision::content(m));
-            } else if quoted.contains(s(&m["messageId"]))
-                && !has(&ids, &m["messageId"])
-                && matches!(s(&m["msgType"]), "post" | "interactive")
+            } else if !has(&ids, &m["messageId"])
                 && !s(&m["richText"]).trim().is_empty()
+                && (quoted.contains(s(&m["messageId"]))
+                    && matches!(s(&m["msgType"]), "post" | "interactive")
+                    || is_reply_task(t)
+                        && m["msgType"] == "post"
+                        && m["sender"]["type"] == "user"
+                        && one_of(&m["source"], &["self_unattributed", "peer"])
+                        && !yes(&m["baseline"])
+                        && n(&m["createTimeMs"]) > n(&grant["approvedAtMs"])
+                        && !s(&m["richText"]).replace("[图片]", "").trim().is_empty())
             {
-                // Quoted display text is context only. A card or a post must
-                // not implicitly authorize its documents or image resources.
+                // A short answer may follow a photo caption without quoting
+                // it. Background text never authorizes its media or links.
                 m["text"] = m["richText"].clone();
                 remove(m, &["imageKeys", "cloudLinks"]);
             }
@@ -951,6 +968,9 @@ impl Service {
         if inbox && items(&data["memories"]).iter().any(reference) {
             system.push_str(APPLY_CASES);
         }
+        if inbox && let Some(lines) = data["messages"].as_array_mut() {
+            reactions::annotate(t, lines, &mut system);
+        }
         if !items(&t["imageSources"]).is_empty() {
             system.push_str(vision::INSTRUCTIONS);
         }
@@ -1069,6 +1089,10 @@ mod tests {
             r#"{"skip":false}"#,
             "{\"decision\":",
             r#"{"skip":true,"text":"x"}"#,
+            r#"{"reactionResolved":true}"#,
+            r#"{"skip":true,"reactionResolved":false}"#,
+            r#"{"skip":true,"reactionResolved":true,"send":true}"#,
+            r#"{"decision":"为什么","reactionResolved":true}"#,
             r#"prefix{"skip":true}"#,
             r#"{"skip":true,"suggestions":["不要发"]}"#,
             r#"{"suggestions":["选项"]}"#,

@@ -410,6 +410,7 @@ fn merging_a_followup_into_an_unresolved_decision_never_grants_automatic_deliver
     let req = h.requests.lock().unwrap();
     let system = s(&req[1]["messages"][0]["content"]);
     assert!(system.contains("发送由用户另行确认") && !system.contains("decision"));
+    assert!(system.contains(r#"{"skip":true}"#) && system.contains("仍需回复"));
 }
 
 #[test]

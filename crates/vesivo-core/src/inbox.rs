@@ -29,6 +29,7 @@ pub(crate) struct Inbox {
     stores: HashMap<String, Store>,
     monitor: Monitor,
     mute_cursor: usize,
+    reaction_retry_at: i64,
     reading: bool,
     next_cleanup: i64,
     // Empty cycles can publish several revisions while a click is in flight.
@@ -50,7 +51,7 @@ fn integer(v: &V, min: i64, max: i64) -> bool {
     v.as_i64()
         .is_some_and(|i| i >= min && i <= max.min(9_007_199_254_740_991))
 }
-fn platform_id(value: &V, prefix: &str) -> bool {
+pub(crate) fn platform_id(value: &V, prefix: &str) -> bool {
     s(value).strip_prefix(prefix).is_some_and(|v| {
         !v.is_empty()
             && v.bytes()

@@ -36,6 +36,7 @@ fn allowed(scope: &str) -> bool {
             | "im:message"
             | "im:message.p2p_msg:get_as_user"
             | "im:message.group_msg:get_as_user"
+            | "im:message.reactions:read"
             | "docx:document:readonly"
             | "docs:doc:readonly"
             | "sheets:spreadsheet:readonly"
@@ -85,6 +86,12 @@ pub(super) fn page(params: &mut V, p: &V, max: u64) -> Option<()> {
     }
     Some(())
 }
+
+pub(super) fn reaction_token(value: &V) -> Option<&str> {
+    let raw = value.as_str()?;
+    ((1..=4096).contains(&raw.len()) && raw.bytes().all(|b| b.is_ascii_graphic())).then_some(raw)
+}
+
 fn zone(value: &V) -> bool {
     let t = s(value);
     t.len() <= 80 && vesivo_core::valid_timezone(t)
@@ -190,6 +197,42 @@ pub(super) fn plan(name: &str, p: &V) -> Option<Plan> {
                 json!({"chat_ids":unique}),
                 false,
             )
+        }
+        "messageReactions" => {
+            let ids = p["messageIds"].as_array()?;
+            let tokens = p.get("pageTokens");
+            if p.as_object()?.len() != 2 + usize::from(tokens.is_some())
+                || !id(&p["userOpenId"], "ou_")
+                || s(&p["userOpenId"]).len() > 160
+                || !(1..=20).contains(&ids.len())
+                || tokens.is_some_and(|v| v.as_object().is_none_or(|o| o.len() != ids.len()))
+            {
+                return None;
+            }
+            // The coordinator budgets each page. One invocation issues one
+            // lookup, with a cursor for every requested message or none.
+            let mut seen = HashSet::new();
+            let mut queries = Vec::with_capacity(ids.len());
+            for mid in ids {
+                if !id(mid, "om_") || s(mid).len() > 160 || !seen.insert(s(mid)) {
+                    return None;
+                }
+                let mut query = json!({"message_id":mid});
+                if let Some(tokens) = tokens {
+                    query["page_token"] = json!(reaction_token(&tokens[s(mid)])?);
+                }
+                queries.push(query);
+            }
+            let mut plan = Plan::api(
+                "POST",
+                "/open-apis/im/v1/messages/reactions/batch_query",
+                user,
+                json!({"queries":queries,"page_size_per_message":10}),
+                false,
+            );
+            plan.timeout = Duration::from_secs(5);
+            plan.cap = 256 * 1024;
+            plan
         }
         "messageReadStatus" => {
             let ids = p["messageIds"].as_array()?;

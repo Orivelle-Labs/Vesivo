@@ -810,7 +810,13 @@ impl Service {
         inc(&mut t, "informationVersion", 1);
         remove(
             &mut t,
-            &["question", "suggestions", "autoRuleId", "rewrite"],
+            &[
+                "question",
+                "suggestions",
+                "autoRuleId",
+                "rewrite",
+                "ownerReactions",
+            ],
         );
         self.invalidate(s(&t["accountKey"]), s(&t["chatId"]), Some(id))?;
         self.save_context(id, &json!([]))?;

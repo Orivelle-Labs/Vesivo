@@ -351,6 +351,7 @@ impl Service {
                     && rule["delivery"] == "auto"
                     && stable_id(&rule["id"])
                     && t["autoRuleId"] == rule["id"]
+                    && contains(&self.connection["scopeGranted"], feishu::REACTION_READ)
                     && !draft_for_review(t)
                     && confirmed_recipient
                     && can_reply

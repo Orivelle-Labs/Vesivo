@@ -58,7 +58,7 @@ function fixture(t) {
   });
   const app = renderer.createApp({ components: { Modal, Icon, ConnectionArt:Icon, ConversationAvatar:Icon }, setup: () => ({ ...ui }), render });
   app.config.warnHandler = message => warnings.push(message); app.mount(root);
-  const button = label => descendants(root).find(target => target.kind === 'button' && text(target) === label);
+  const button = label => descendants(root).find(target => target.kind === 'button' && text(target).trim() === label);
   t.after(() => { app.unmount(); scope.stop(); client.dispose(); clearMocks(); if (oldWindow === undefined) delete globalThis.window; else globalThis.window = oldWindow; assert.deepEqual(warnings, []); });
   return { client, ui, port, calls, initial, text: () => text(root), button };
 }
@@ -96,6 +96,85 @@ test('preparation still requires explicit consent and sends only the approved re
   assert.deepEqual(f.calls.map(({ method, params, expectedRevision }) => ({ method, params, expectedRevision })), [
     { method: 'connection.prepare', params: { acceptIndependentStorage: true }, expectedRevision: 7 },
   ]);
+});
+
+const reactionScope = 'im:message.reactions:read';
+function partialLogin(f, patch = {}) {
+  return { ...f.initial, connection: { ...f.initial.connection, configState:'ready', identityState:'verified',
+    oauthState:'partial', readReady:true, scopeGranted:['im:chat:read'], scopeMissing:[reactionScope], ...patch } };
+}
+
+test('a verified account can add reaction access without interrupting ordinary reading or selecting tools', async t => {
+  const f = fixture(t);
+  f.client.snapshot = partialLogin(f, { identityState:'awaiting_confirmation', readReady:false });
+  await Vue.nextTick();
+  assert.doesNotMatch(f.text(), /表情回应|im:message/);
+  f.port.respond = async () => ({ ok:true, data:partialLogin(f) });
+  await f.button('确认并连接').props.onClick();
+  await Vue.nextTick();
+  assert.equal(f.client.feishuReady, true);
+  assert.equal(f.client.connectionOpen, true);
+  assert.match(f.text(), /识别你在消息下的表情回应/);
+  assert.doesNotMatch(f.text(), /部分权限未获批|im:message/);
+  assert.ok(f.button('查看会话'));
+  assert.deepEqual(f.calls.map(c => c.method), ['connection.confirmIdentity']);
+  const grant = f.button('前往飞书授权');
+  f.port.respond = async () => ({ ok:true, data:partialLogin(f, {
+    oauthState:'complete', scopeGranted:['im:chat:read',reactionScope], scopeMissing:[],
+  }) });
+  await grant.props.onClick();
+  await Vue.nextTick();
+  assert.equal(f.client.feishuReady, true);
+  assert.doesNotMatch(f.text(), /表情回应|前往飞书授权/);
+  await grant.props.onClick();
+  assert.deepEqual(f.calls.map(({method,params}) => [method,params]), [
+    ['connection.confirmIdentity',{}], ['connection.authorizeTools',{capabilities:['reactions'],confirm:true}],
+  ]);
+});
+
+test('only a verified partial grant needs reaction access, distinct from repair or other missing scopes', async t => {
+  const f = fixture(t);
+  for (const patch of [
+    {identityState:'restoring'}, {identityState:'mismatch'}, {identityState:'unverified'},
+    {oauthState:'waiting_browser'}, {oauthState:'expired'}, {oauthState:'network_error'},
+    {replacingApp:true}, {assetState:'blocked'}, {configState:'missing'},
+    {scopeGranted:[reactionScope],scopeMissing:['calendar:calendar:read']},
+  ]) {
+    f.client.snapshot = partialLogin(f, patch);
+    await Vue.nextTick();
+    assert.doesNotMatch(f.text(), /表情回应|im:message\.reactions/);
+    await f.ui.authorizeReactions();
+  }
+  assert.match(f.text(), /calendar:calendar:read/);
+  f.client.snapshot = partialLogin(f, {readReady:false,scopeMissing:[reactionScope,'im:chat:read']});
+  await Vue.nextTick();
+  assert.match(f.text(), /补充读取权限/);
+  assert.doesNotMatch(f.text(), /表情回应|im:message\.reactions/);
+  assert.deepEqual(f.calls, []);
+});
+
+test('restoring an old login leaves the grant in the owner’s hands and reuses the existing browser handoff', async t => {
+  const f = fixture(t);
+  f.client.snapshot = partialLogin(f, {identityState:'unverified',readReady:false});
+  const pending = partialLogin(f, {sessionId:'new-session',identityState:'unverified',oauthState:'waiting_browser',
+    readReady:false,canOpenBrowser:true});
+  const complete = partialLogin(f, {sessionId:'new-session',oauthState:'complete',
+    scopeGranted:['im:chat:read',reactionScope],scopeMissing:[]});
+  f.port.respond = async ({method}) => ({ok:true,data:method==='connection.start' ? partialLogin(f)
+    : method==='connection.complete' ? complete : pending});
+  await Vue.nextTick();
+  await f.button('重新连接').props.onClick();
+  await Vue.nextTick();
+  assert.equal(f.client.connectionOpen,true);
+  assert.match(f.text(),/表情回应/);
+  assert.deepEqual(f.calls.map(({method,params})=>[method,params]),[['connection.start',{mode:'restore'}]]);
+  await f.button('前往飞书授权').props.onClick();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(f.calls.map(c=>c.method),[
+    'connection.start','connection.authorizeTools','connection.openBrowser','connection.complete',
+  ]);
+  assert.ok(f.button('查看会话'));
+  assert.doesNotMatch(f.text(),/表情回应|前往飞书授权/);
 });
 
 test('closing a pending authorization sends just the original local cancellation', async t => {

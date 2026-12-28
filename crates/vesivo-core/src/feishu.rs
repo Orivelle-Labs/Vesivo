@@ -38,13 +38,23 @@ pub fn valid_feishu_log_id(value: &str) -> bool {
         && value.as_bytes()[..14].iter().all(u8::is_ascii_digit)
         && value.bytes().all(|b| b.is_ascii_alphanumeric())
 }
+const CHAT_READ: &str = "im:chat:read";
+const MESSAGE_READ: &str = "im:message";
+const DIRECT_READ: &str = "im:message.p2p_msg:get_as_user";
+const GROUP_READ: &str = "im:message.group_msg:get_as_user";
+pub(crate) const REACTION_READ: &str = "im:message.reactions:read";
+// Sign-in always asks for reaction access. Existing message collection can
+// still work when an older grant is missing only that context.
+pub(crate) const INBOX_SCOPES: &[&str] = &[CHAT_READ, MESSAGE_READ, DIRECT_READ, GROUP_READ];
 pub(crate) const READ_SCOPES: &[&str] = &[
-    "im:chat:read",
-    "im:message",
-    "im:message.p2p_msg:get_as_user",
-    "im:message.group_msg:get_as_user",
+    CHAT_READ,
+    MESSAGE_READ,
+    DIRECT_READ,
+    GROUP_READ,
+    REACTION_READ,
 ];
 const TOOL_SCOPES: &[(&str, &[&str])] = &[
+    ("reactions", &[REACTION_READ]),
     ("documents", &["docx:document:readonly"]),
     (
         "document_media",
@@ -192,7 +202,7 @@ fn eligible_scope(granted: &V, scope: &str) -> bool {
                 | "calendar:calendar.event:read"
         ) && contains(granted, "calendar:calendar:readonly")
 }
-fn tool_scopes(granted: &V, capabilities: &V) -> Result<Vec<String>> {
+fn retained_scopes(granted: &V) -> Vec<String> {
     let mut out = READ_SCOPES
         .iter()
         .map(|x| x.to_string())
@@ -205,6 +215,10 @@ fn tool_scopes(granted: &V, capabilities: &V) -> Result<Vec<String>> {
             out.push(scope.to_string());
         }
     }
+    out
+}
+fn tool_scopes(granted: &V, capabilities: &V) -> Result<Vec<String>> {
+    let mut out = retained_scopes(granted);
     let mut seen = HashSet::new();
     if !(1..=TOOL_SCOPES.len()).contains(&items(capabilities).len()) {
         return Err(safe_error("validation"));
@@ -318,12 +332,11 @@ impl Service {
             "identify" => self.identify(),
             "groupMuteStatus" if p["chatIds"] == json!([]) => Ok(success(json!({}))),
             "listChats" | "listMessages" | "groupMuteStatus" | "messageReadStatus"
-            | "cloudLegacy" | "cloudSheets" | "cloudValues" | "cloudTables" | "cloudFields"
-            | "cloudRecords" | "cloudView" | "cloudSlides" | "cloudSlidePicture" | "cloudFile"
-            | "cloudBlocks" | "cloudMedia" | "cloudWiki" | "documentMeta" | "documentBody"
-            | "getMessage" | "messageImage" | "sendText" | "replyText" | "authStatus" => {
-                self.cli(name, p)
-            }
+            | "messageReactions" | "cloudLegacy" | "cloudSheets" | "cloudValues"
+            | "cloudTables" | "cloudFields" | "cloudRecords" | "cloudView" | "cloudSlides"
+            | "cloudSlidePicture" | "cloudFile" | "cloudBlocks" | "cloudMedia" | "cloudWiki"
+            | "documentMeta" | "documentBody" | "getMessage" | "messageImage" | "sendText"
+            | "replyText" | "authStatus" => self.cli(name, p),
             _ => Err(safe_error("unsupported")),
         }?;
         if result["ok"] != true && s(&result["subtype"]).starts_with("dpop_") {

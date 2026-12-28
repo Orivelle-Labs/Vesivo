@@ -79,13 +79,29 @@ fn problem(r: &V) -> (&'static str, String) {
 pub(super) fn binding(data: &V, instance: &str) -> V {
     json!({"platform":"feishu","tenantId":data["tenantId"],"appId":data["appId"],"userOpenId":data["userOpenId"],"configInstance":instance})
 }
-pub(super) fn tool_permissions(granted: &V) -> V {
-    json!(
+pub(super) fn sync_read_permissions(c: &mut V) {
+    c["scopeMissing"] = json!(
         READ_SCOPES
             .iter()
-            .filter(|scope| !contains(granted, scope))
+            .filter(|scope| !contains(&c["scopeGranted"], scope))
             .collect::<Vec<_>>()
-    )
+    );
+    c["oauthState"] = json!(if items(&c["scopeMissing"]).is_empty() {
+        "complete"
+    } else {
+        "partial"
+    });
+}
+// A scope explicitly rejected by the endpoint can still appear in the
+// CLI's cached login metadata. Only a new grant clears that mismatch.
+fn effective_scopes(c: &V, account: &str, scopes: &V) -> V {
+    let mut granted = scopes.clone();
+    if c["reactionDeniedFor"] == account
+        && let Some(list) = granted.as_array_mut()
+    {
+        list.retain(|s| s != REACTION_READ);
+    }
+    granted
 }
 pub(super) fn refresh_metadata(data: &V) -> V {
     json!({"issued":yes(&data["refreshTokenPresent"]),"expiresAt":data["refreshExpiresAt"],"status":"local_metadata",
@@ -121,6 +137,13 @@ impl Service {
         c["profileInstance"] = json!(self.profile_instance);
         c["sharedStorageAccepted"] = json!(false);
         c["canOpenBrowser"] = json!(false);
+        // An older release may have saved a complete grant before reaction
+        // access became part of sign-in. Never turn a failed login into one.
+        if c["configState"] == "ready"
+            && matches!(s(&c["oauthState"]), "ready" | "complete" | "partial")
+        {
+            sync_read_permissions(c);
+        }
         if matches!(s(&c["oauthState"]), "waiting_browser" | "polling") {
             c["oauthState"] = json!("needs_authorization");
             c["reason"] = json!("上次确认已中断。请先恢复已有登录，核对结果后再决定是否重新授权。");
@@ -249,11 +272,9 @@ impl Service {
         let granted = &c["scopeGranted"];
         c["readReady"] = json!(
             self.verified_connection()
-                && contains(granted, READ_SCOPES[0])
-                && contains(granted, READ_SCOPES[1])
-                && READ_SCOPES[2..]
-                    .iter()
-                    .any(|scope| contains(granted, scope))
+                && contains(granted, CHAT_READ)
+                && contains(granted, MESSAGE_READ)
+                && (contains(granted, DIRECT_READ) || contains(granted, GROUP_READ))
         );
         c
     }
@@ -507,7 +528,12 @@ impl Service {
                 if p["confirm"] != true || scopes.is_err() {
                     return fail("validation", "请选择明确的工具能力并确认申请范围。");
                 }
-                if self.feishu.job.is_some() {
+                if p["capabilities"] == json!(["reactions"])
+                    && contains(&self.connection["scopeGranted"], REACTION_READ)
+                {
+                    return fail("conflict", "已获得表情读取权限，请刷新连接状态。");
+                }
+                if self.connection_busy() {
                     return fail("conflict", "当前连接确认仍在进行。");
                 }
                 // The owner approved more scopes for the current application.
@@ -729,8 +755,18 @@ impl Service {
         }
         self.connection["authorizationApp"] = app;
         self.auth_app(s(&self.connection["authorizationApp"]));
-        let scopes =
-            extension.unwrap_or_else(|| READ_SCOPES.iter().map(|x| x.to_string()).collect());
+        // A fresh app must not inherit any optional capabilities from a
+        // previous account. A renewed grant for the same app keeps them.
+        let scopes = match extension {
+            Some(scopes) => scopes,
+            None if !self.replacing_app()
+                && self.connection["pendingBinding"].is_null()
+                && self.binding()?["appId"] == self.connection["authorizationApp"] =>
+            {
+                retained_scopes(&self.connection["scopeGranted"])
+            }
+            None => READ_SCOPES.iter().map(|x| x.to_string()).collect(),
+        };
         let login = self.cli("beginLogin", &json!({"scopes":scopes}))?;
         self.running_connection()?;
         if login["ok"] != true {
@@ -811,6 +847,7 @@ impl Service {
             "partial"
         });
         c["displayName"] = r["displayName"].clone();
+        remove(c, "reactionDeniedFor");
         c["scopeGranted"] = r["granted"].clone();
         c["scopeMissing"] = r["missing"].clone();
         // The device code is single-use. Keep a private, short-lived
@@ -876,8 +913,8 @@ impl Service {
             let c = &mut self.connection;
             c["configState"] = json!("ready");
             remove(c, "savedConfigurationAuthorization");
-            c["scopeGranted"] = data["scopes"].clone();
-            c["scopeMissing"] = tool_permissions(&c["scopeGranted"]);
+            c["scopeGranted"] = effective_scopes(c, &key, &data["scopes"]);
+            sync_read_permissions(c);
             c["refresh"] = refresh_metadata(data);
             remove(c, "canRecheckDpop");
             remove(c, "dpopFailure");
@@ -890,11 +927,6 @@ impl Service {
             } else if old != key && expected.is_none() {
                 c["displayName"] = V::Null;
             }
-            c["oauthState"] = json!(if items(&c["scopeMissing"]).is_empty() {
-                "complete"
-            } else {
-                "partial"
-            });
             c["reason"] = V::Null;
         }
         // The login check has completed. Keep its record with the identified
@@ -926,6 +958,14 @@ impl Service {
         }
         Ok(())
     }
+    pub(crate) fn reaction_scope_denied(&mut self) -> Result<()> {
+        self.connection["reactionDeniedFor"] = json!(self.active_key()?);
+        if let Some(scopes) = self.connection["scopeGranted"].as_array_mut() {
+            scopes.retain(|scope| scope != REACTION_READ);
+        }
+        sync_read_permissions(&mut self.connection);
+        self.changed()
+    }
     pub(crate) fn assert_current_binding(&mut self) -> Result<()> {
         self.require_identity()?;
         let expected = self.active_key()?;
@@ -955,18 +995,12 @@ impl Service {
         // A successful userInfo call can rotate an expiring token. Even if
         // the grants are unchanged the previous expiry must not stay cached.
         let refresh = refresh_metadata(&r["data"]);
-        if r["data"]["scopes"] != self.connection["scopeGranted"]
-            || refresh != self.connection["refresh"]
-        {
+        let granted = effective_scopes(&self.connection, &expected, &r["data"]["scopes"]);
+        if granted != self.connection["scopeGranted"] || refresh != self.connection["refresh"] {
             let c = &mut self.connection;
             c["refresh"] = refresh;
-            c["scopeGranted"] = r["data"]["scopes"].clone();
-            c["scopeMissing"] = tool_permissions(&c["scopeGranted"]);
-            c["oauthState"] = json!(if items(&c["scopeMissing"]).is_empty() {
-                "complete"
-            } else {
-                "partial"
-            });
+            c["scopeGranted"] = granted;
+            sync_read_permissions(c);
             self.changed()?;
         }
         Ok(())

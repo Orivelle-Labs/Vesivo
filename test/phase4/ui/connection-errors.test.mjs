@@ -61,6 +61,29 @@ function fixture(t) {
   return { client, ui, calls, port, html };
 }
 
+test('reaction access stays out of optional tools and a refused grant leaves other scope details intact', async t => {
+  const f = fixture(t);
+  f.client.snapshot = { ...f.client.snapshot, connection: { ...f.client.snapshot.connection,
+    configState:'ready', identityState:'verified', oauthState:'partial', readReady:true,
+    scopeMissing:['im:message.reactions:read','calendar:calendar:read'], scopeGranted:['im:chat:read'],
+  } };
+  f.ui.panel.value = 'tools';
+  const tools = await f.html();
+  assert.match(tools, /会同时申请读取表情回应/);
+  assert.doesNotMatch(tools, /value="reactions"|im:message\.reactions/);
+  assert.deepEqual(f.ui.toolCapabilities.value, []);
+  f.ui.back();
+  f.port.respond = async () => ({ kind:'permission', message:privateMessage });
+  await f.ui.authorizeReactions();
+  const account = await f.html();
+  assert.ok(account.includes(permissionMessage));
+  assert.match(account, /calendar:calendar:read/);
+  assert.match(account, /前往飞书授权/);
+  assert.doesNotMatch(account, /im:message\.reactions|synthetic-secret/);
+  assert.equal(f.client.feishuReady, true);
+  assert.equal(f.calls.length, 1);
+});
+
 test('a mismatched receipt offers a fresh explicit login even with a saved account alias', async t => {
   const f = fixture(t);
   const connection = { ...f.client.snapshot.connection, accountAlias:'account-123456789012',

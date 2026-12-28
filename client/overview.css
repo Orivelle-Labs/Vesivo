@@ -32,6 +32,8 @@
 #vesivo-ui .vo .hello p {font-size:14px;color:var(--secondary);letter-spacing:.15px}
 #vesivo-ui .vo .at {flex:none}
 #vesivo-ui .vo .digest {margin:4px 0 15px 1px}
+#vesivo-ui .vo .digest .reaction-access {margin-left:5px;color:var(--blue);font-weight:500;gap:2px;vertical-align:top}
+#vesivo-ui .vo .reaction-access svg {width:14px;height:14px}
 #vesivo-ui .vo .controls {display:inline-flex;align-items:center;vertical-align:top;background:color-mix(in srgb,var(--paper) 90%,transparent);border:1px solid var(--line);border-radius:11px;padding:3px;box-shadow:0 1px 3px #26496906;backdrop-filter:blur(10px)}
 #vesivo-ui .vo .controls button {position:relative;gap:7px;height:32px;padding:0 13px;font-size:13px;font-weight:510;color:var(--ink)}
 #vesivo-ui .vo .controls button+button {margin-left:3px}
