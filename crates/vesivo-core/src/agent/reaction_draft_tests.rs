@@ -462,6 +462,39 @@ fn a_follow_up_or_an_explicit_text_request_cannot_receive_a_single_reaction_inst
 }
 
 #[test]
+fn a_second_precision_receipt_survives_restart_and_cannot_verify_a_later_reaction() {
+    let (dir, h, mut v) = setup();
+    let a = propose(&h, &mut v);
+    let id = s(&a["taskId"]);
+    let at = h.now();
+    h.advance(456);
+    let action = json!({"emojiType":SYMBOL,"actionTimeMs":at,"actionTimeMaxMs":at+999});
+    *h.reaction_result.lock().unwrap() = ok(merged(action.clone(), &json!({"messageId":MSG})));
+    approve(&mut v, &a["approvalId"]);
+    let op = &v.known_ops(id).unwrap()[0];
+    assert_eq!(op["status"], "accepted");
+    assert_eq!(op["result"]["data"]["actionTimeMs"], at);
+    assert_eq!(op["result"]["data"]["actionTimeMaxMs"], at + 456);
+    drop(v);
+    let mut v = restore(&dir, &h);
+    h.advance(1000);
+    let resume = json!({"taskId":id,"action":"resume"});
+    for later in [
+        json!({"emojiType":SYMBOL,"actionTimeMs":at+457}),
+        json!({"emojiType":SYMBOL,"actionTimeMs":at+1000,"actionTimeMaxMs":at+1999}),
+    ] {
+        h.reactions.lock().unwrap()[MSG] = json!([later]);
+        call(&mut v, "tasks.control", resume.clone());
+        assert_eq!(v.agent_task(id).unwrap()["status"], "unknown");
+    }
+    h.reactions.lock().unwrap()[MSG] = json!([action]);
+    call(&mut v, "tasks.control", resume);
+    assert_eq!(v.agent_task(id).unwrap()["status"], "completed");
+    assert_eq!(h.reaction_writes.lock().unwrap().len(), 1);
+    assert_eq!(h.writes(), 0);
+}
+
+#[test]
 fn a_failed_or_unconfirmed_platform_write_does_not_count_as_a_verified_reaction() {
     for rejected in [false, true] {
         let (dir, h, mut v) = setup();
