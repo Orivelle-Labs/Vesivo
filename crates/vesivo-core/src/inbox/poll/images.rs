@@ -7,7 +7,7 @@ const READ_FAILED: &str = "未能读取这轮消息的图片。请核对原图�
 
 fn rejected(service: &Service, trace: Trace, failure: ImageFailure) -> Error {
     use ImageFailure::*;
-    let (kind, code) = if failure == ImageReceipt {
+    let (kind, code) = if failure == Receipt {
         ("protocol", Code::Protocol)
     } else {
         ("unsupported", Code::Unsupported)
@@ -16,13 +16,13 @@ fn rejected(service: &Service, trace: Trace, failure: ImageFailure) -> Error {
     Error::new(
         kind,
         match failure {
-            ImageKey => "消息缺少图片信息，请在飞书查看原图。",
-            ImageFormat => "暂不支持这种图片格式，请在飞书查看原图。",
-            ImageFrames => "暂不支持多帧图片，请在飞书查看原图。",
-            ImageDimensions => "图片尺寸过大，请在飞书查看原图。",
-            ImageEncodeSize => "图片压缩后仍然过大，请在飞书查看原图。",
-            ImageDecode => "未能打开图片，请在飞书查看原图。",
-            ImageReceipt => "未能核对这条消息的图片，请稍后重试。",
+            Key => "消息缺少图片信息，请在飞书查看原图。",
+            Format => "暂不支持这种图片格式，请在飞书查看原图。",
+            Frames => "暂不支持多帧图片，请在飞书查看原图。",
+            Dimensions => "图片尺寸过大，请在飞书查看原图。",
+            EncodeSize => "图片压缩后仍然过大，请在飞书查看原图。",
+            Decode => "未能打开图片，请在飞书查看原图。",
+            Receipt => "未能核对这条消息的图片，请稍后重试。",
         },
     )
 }
@@ -84,7 +84,7 @@ impl Service {
                 || m["msgType"] == "image" && attached.len() != 1
                 || attached.iter().any(|k| !vision::key(s(k)))
             {
-                return Err(rejected(self, trace, ImageFailure::ImageKey));
+                return Err(rejected(self, trace, ImageFailure::Key));
             }
             for key in attached {
                 keys.push((mid, key));
@@ -179,16 +179,16 @@ impl Service {
                     let kind = s(&r["kind"]);
                     if kind == "unsupported" {
                         let cause = match s(&r["subtype"]) {
-                            "image_dimensions" => ImageFailure::ImageDimensions,
-                            "image_encode_size" => ImageFailure::ImageEncodeSize,
-                            "image_format" => ImageFailure::ImageFormat,
-                            "image_frames" => ImageFailure::ImageFrames,
-                            _ => ImageFailure::ImageDecode,
+                            "image_dimensions" => ImageFailure::Dimensions,
+                            "image_encode_size" => ImageFailure::EncodeSize,
+                            "image_format" => ImageFailure::Format,
+                            "image_frames" => ImageFailure::Frames,
+                            _ => ImageFailure::Decode,
                         };
                         return Err(rejected(self, trace, cause));
                     }
                     if kind == "protocol" {
-                        return Err(rejected(self, trace, ImageFailure::ImageReceipt));
+                        return Err(rejected(self, trace, ImageFailure::Receipt));
                     }
                     return fail(kind, READ_FAILED);
                 }
@@ -197,7 +197,7 @@ impl Service {
                 }
                 let data = &mut r["data"];
                 if data["messageId"] != *mid || !vision::jpeg(s(&data["jpeg"])) {
-                    return Err(rejected(self, trace, ImageFailure::ImageReceipt));
+                    return Err(rejected(self, trace, ImageFailure::Receipt));
                 }
                 bytes += vision::part_cost(data);
                 buffer.parts.push(data.take());

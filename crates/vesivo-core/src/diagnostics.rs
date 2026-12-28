@@ -29,15 +29,21 @@ pub enum ModelProtocolDiagnostic {
 // Private decoding metadata. A failed image never produces a model call.
 // Do not retain file names, identifiers, source bytes or decoder messages.
 #[derive(Debug, Copy, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
 pub(crate) enum ImageFailure {
-    ImageKey,
-    ImageFormat,
-    ImageFrames,
-    ImageDimensions,
-    ImageEncodeSize,
-    ImageDecode,
-    ImageReceipt,
+    #[serde(rename = "image_key")]
+    Key,
+    #[serde(rename = "image_format")]
+    Format,
+    #[serde(rename = "image_frames")]
+    Frames,
+    #[serde(rename = "image_dimensions")]
+    Dimensions,
+    #[serde(rename = "image_encode_size")]
+    EncodeSize,
+    #[serde(rename = "image_decode")]
+    Decode,
+    #[serde(rename = "image_receipt")]
+    Receipt,
 }
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq, Serialize, Deserialize)]
