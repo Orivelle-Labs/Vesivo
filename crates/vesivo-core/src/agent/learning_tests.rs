@@ -388,7 +388,8 @@ fn immediate_and_scheduled_learning_review_both_categories_from_one_reply_indepe
         }
         let messages = h.requests.lock().unwrap()[before]["messages"].clone();
         let instruction = s(&messages[0]["content"]);
-        assert!(instruction.contains("同一条样本") && instruction.contains("两类"));
+        assert!(instruction.contains("同一条样本可以同时提炼知识库和个人偏好"));
+        assert!(instruction.contains("每批两类合计最多六条"));
         let samples = parse(s(&messages[1]["content"])).unwrap();
         assert_eq!(items(&samples).len(), 1);
         assert_eq!(samples[0]["index"], 0);
@@ -1542,6 +1543,40 @@ fn scheduled_learning_has_a_bounded_batch_and_failed_head_waits_until_next_civil
     assert_eq!(v.learning_view().unwrap()["ready"], 0);
     assert_eq!(v.learning_view().unwrap()["last"]["count"], 31);
     assert_eq!((h.count(), h.writes()), (62 + 3, 0));
+}
+
+#[test]
+fn learning_task_results_cannot_substitute_for_the_owners_own_words() {
+    let (_dir, h, mut v) = setup();
+    enable(&mut v);
+    let account = v.active_key().unwrap();
+    let policy = v.policy(&account, PERSON).unwrap();
+    let mut task = v
+        .new_task(&json!({
+            "chatId":PERSON,"title":"检查导入","businessKey":"owner:import",
+            "source":{"type":"owner_gui","messageIds":[]}
+        }))
+        .unwrap();
+    task["status"] = json!("completed");
+    task["result"] = json!({"summary":"修正列名后导入成功"});
+    v.save_task(&task).unwrap();
+    v.learning_add(&policy, "outcome", s(&task["taskId"]), NOW, None)
+        .unwrap();
+    next(
+        &mut v,
+        &h,
+        &json!({"notes":[
+            {"category":"knowledge","text":"本次修正列名后导入成功","indices":[0],"conflict":false},
+            {"category":"preference","text":"本人偏好手动改列名","indices":[0],"conflict":false}
+        ]})
+        .to_string(),
+    );
+    let pending = v.proposals(&account, None).unwrap();
+    assert_eq!(pending.len(), 1);
+    assert_eq!(pending[0]["category"], "knowledge");
+    assert_eq!(pending[0]["allowedChatIds"], json!([PERSON]));
+    assert!(v.memories(&account).unwrap().is_empty());
+    assert_eq!((h.count(), h.writes()), (1, 0));
 }
 
 #[test]
