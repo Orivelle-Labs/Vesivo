@@ -319,7 +319,7 @@ export function inboxSections(queue:ReturnType<typeof conversationQueue>, chats:
   const activity = activityGroups(chats,recent,search,openedKey)[0];
   const others = activity.rows.filter(r=>!pending.has(r.chatId));
   return [
-    {title:'待处理会话',icon:'reply',rows:queue.conversations},
+    {title:'',rows:queue.conversations},
     {title:search?'其他会话':activity.title || '其他未读与新会话',icon:'messages',rows:others,collapsible:!search},
   ];
 }

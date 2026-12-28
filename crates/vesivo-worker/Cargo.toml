@@ -26,6 +26,9 @@ reqwest.workspace = true
 tokio.workspace = true
 vesivo-core = { path = "../vesivo-core" }
 
+[target.'cfg(any(windows, target_os = "macos"))'.dependencies]
+png = "=0.18.1"
+
 [target.'cfg(windows)'.dependencies]
 windows = { version = "=0.62.2", features = [
   "Data_Pdf", "Graphics_Imaging", "Storage_Streams", "Foundation_Collections", "Win32_System_WinRT",

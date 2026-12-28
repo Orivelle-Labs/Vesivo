@@ -19,6 +19,7 @@ impl Operation {
             Self::Extract => ("任务", "提取任务"),
             Self::Focus => ("关注", "关注分析"),
             Self::FocusRetry => ("关注", "重试关注分析"),
+            Self::MessageImage => ("任务", "处理消息图片"),
         }
     }
 }
@@ -47,6 +48,7 @@ impl Stage {
             Self::Scope => ("检查处理范围", "已通过"),
             Self::FocusRead => ("读取关注消息", "已读取"),
             Self::FocusRecovery => ("启动时核对关注队列", "已核对"),
+            Self::ReadImage => ("读取消息图片", "已读取"),
             Self::Model => ("请求模型", "已返回"),
             Self::Validate => ("校验模型结果", "已通过"),
             Self::Commit => ("更新本机记录", "已完成"),
@@ -126,6 +128,15 @@ impl Code {
 impl Record {
     fn explanation(&self) -> (&'static str, &'static str) {
         use Code::*;
+        if self.operation == Operation::MessageImage {
+            return ("未能处理消息中的图片。", "请在飞书查看原图，来信已保留。");
+        }
+        if self.operation == Operation::Check && self.code == Auth {
+            return (
+                "飞书登录暂时不可用。",
+                "请重新连接飞书，核对本人账号后继续。",
+            );
+        }
         if matches!(self.operation, Operation::Focus | Operation::FocusRetry) {
             return match self.code {
                 Ok => ("已更新关注动态。", "可在会话的「关注」中查看进展。"),

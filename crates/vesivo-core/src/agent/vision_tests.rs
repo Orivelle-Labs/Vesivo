@@ -415,6 +415,55 @@ fn inline_post_uses_its_own_ordered_pictures_and_the_existing_delivery_setting()
     assert_eq!(first(&v)["result"]["summary"], "已自动发送并核验。");
 }
 #[test]
+fn image_failures_keep_a_private_cause_without_creating_model_usage_or_sending() {
+    for code in [
+        "image_key",
+        "image_format",
+        "image_frames",
+        "image_dimensions",
+        "image_encode_size",
+        "image_decode",
+        "image_receipt",
+    ] {
+        let (_dir, h, mut v) = setup();
+        let mut post = merged(
+            photo(GROUP, "om_design"),
+            &json!({"msgType":"post","mentionsAll":true,"richText":"@_all 同步一个设计变更[图片]"}),
+        );
+        match code {
+            "image_key" => post["imageKeys"] = json!([]),
+            "image_receipt" => {
+                *h.image_error.lock().unwrap() =
+                    ok(json!({"messageId":"om_other","jpeg":payload()}))
+            }
+            _ => {
+                *h.image_error.lock().unwrap() = json!({"ok":false,"kind":"unsupported",
+                "subtype":if code=="image_decode" {"untrusted_detail"} else {code},"detail":"sensitive-log"})
+            }
+        }
+        h.feed(&mut v, post);
+        let task = first(&v);
+        assert_eq!(task["status"], "waiting_owner");
+        assert!(s(&task["reason"]).contains("图片"));
+        assert!(!s(&task["reason"]).contains("失效"));
+        assert_eq!((h.count(), h.writes()), (0, 0));
+        let value:String=v.db.query_row("SELECT value FROM settings WHERE key GLOB 'diagnostics.record:*' AND json_extract(value,'$.operation')='MessageImage'",[],|row|row.get(0)).unwrap();
+        assert_eq!(parse(&value).unwrap()["image_failure"], code);
+        let public = call(&mut v, "diagnostics.list", json!({})).to_string();
+        for forbidden in [
+            "sensitive-log",
+            "untrusted_detail",
+            "om_design",
+            "img_private",
+            "设计变更",
+        ] {
+            assert!(!value.contains(forbidden) && !public.contains(forbidden))
+        }
+        assert!(!public.contains(code) && !task.to_string().contains(code));
+    }
+}
+
+#[test]
 fn missing_corrupt_or_unreadable_photos_cannot_fall_back_to_uninformed_auto_replies() {
     for mode in 0..5 {
         let (_dir, h, mut v) = setup();

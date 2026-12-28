@@ -26,6 +26,26 @@ pub enum ModelProtocolDiagnostic {
     UsageInconsistent,
 }
 
+// Private decoding metadata. A failed image never produces a model call.
+// Do not retain file names, identifiers, source bytes or decoder messages.
+#[derive(Debug, Copy, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) enum ImageFailure {
+    #[serde(rename = "image_key")]
+    Key,
+    #[serde(rename = "image_format")]
+    Format,
+    #[serde(rename = "image_frames")]
+    Frames,
+    #[serde(rename = "image_dimensions")]
+    Dimensions,
+    #[serde(rename = "image_encode_size")]
+    EncodeSize,
+    #[serde(rename = "image_decode")]
+    Decode,
+    #[serde(rename = "image_receipt")]
+    Receipt,
+}
+
 #[derive(Debug, Copy, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) enum Operation {
     Authorize,
@@ -43,6 +63,7 @@ pub(crate) enum Operation {
     Extract,
     Focus,
     FocusRetry,
+    MessageImage,
 }
 #[derive(Debug, Copy, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) enum Stage {
@@ -68,6 +89,7 @@ pub(crate) enum Stage {
     Scope,
     FocusRead,
     FocusRecovery,
+    ReadImage,
     Model,
     Validate,
     Commit,
@@ -260,6 +282,8 @@ struct Record {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     model_status: Option<u16>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    image_failure: Option<ImageFailure>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     app_tag: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     feishu_log_id: Option<String>,
@@ -304,6 +328,7 @@ impl Trace {
                 code: Code::Unknown,
                 initial: None,
                 model_status: None,
+                image_failure: None,
                 app_tag: None,
                 feishu_log_id: None,
                 preferred: false,
@@ -368,6 +393,7 @@ impl Trace {
 #[derive(Default)]
 pub(crate) struct Diagnostics {
     auth: RefCell<Option<Trace>>,
+    check_stage: Cell<Option<Stage>>,
     // A closed/replaced attempt must never pick a different failure by recency.
     current: RefCell<Option<(String, Record, bool)>>,
     learning: RefCell<Option<Trace>>,
@@ -376,6 +402,24 @@ pub(crate) struct Diagnostics {
     generation: Cell<Option<Uuid>>,
 }
 impl Service {
+    pub(crate) fn report_image_failure(&self, mut trace: Trace, failure: ImageFailure, code: Code) {
+        trace.record.image_failure = Some(failure);
+        self.diagnostic_end(trace, code);
+    }
+    // Routine login checks happen on every poll. Only create a trace on
+    // failure and keep the stage, never the CLI's response or account data.
+    pub(crate) fn report_binding_failure(&self, r: &V) {
+        if self.diagnostics.auth.borrow().is_none() {
+            let stage = self
+                .diagnostics
+                .check_stage
+                .take()
+                .unwrap_or(Stage::Readback);
+            let trace = Trace::new(Operation::Check, stage, self.now());
+            self.diagnostics.auth.replace(Some(trace));
+        }
+        self.auth_end(Code::login(r), None);
+    }
     pub(crate) fn forget_diagnostic_context(&self) {
         self.diagnostics.retry.take();
         self.diagnostics.current.take();
@@ -409,6 +453,8 @@ impl Service {
     pub(crate) fn auth_step(&self, step: Stage) {
         if let Some(t) = self.diagnostics.auth.borrow_mut().as_mut() {
             t.step(step, self.now());
+        } else {
+            self.diagnostics.check_stage.set(Some(step));
         }
     }
     pub(crate) fn auth_app(&self, app: &str) {

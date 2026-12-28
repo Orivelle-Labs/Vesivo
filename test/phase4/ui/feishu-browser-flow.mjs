@@ -1318,6 +1318,46 @@ try {
   await dialog.waitFor({state:'hidden'});
   assert.equal(modelRequests.length,6);
   assert.equal(sends.length,1);
+  // An existing login still needs an identity check. Keep the expired
+  // approval visible, separate from a fifth chat that is only unread.
+  const reconnect=structuredClone(staged);
+  reconnect.agent.approvals=timed.agent.approvals;
+  Object.assign(reconnect.connection,{identityState:'unverified',oauthState:'complete',readReady:false});
+  reconnect.chats=reconnect.chats.filter(c=>c.chatId===notice.chatId || c.chatId.startsWith('oc_switch_'));
+  reconnect.chats.push({...reconnect.chats[0],chatId:'oc_unread',name:'项目交流',muted:false,
+    activity:{kind:'message',id:'om_unread',atMs:clock,preview:'文档已更新',unreadCount:1}});
+  await page.evaluate(s=>globalThis.pushState(s),reconnect);
+  await nav('会话');
+  await button('重新连接飞书').waitFor();
+  assert.equal(await button('待处理').locator('.vs-nav-count').innerText(),'4');
+  const pendingGroup=page.getByRole('group',{name:'待处理会话 4',exact:true});
+  assert.equal(await pendingGroup.locator('.row').count(),4);
+  assert.doesNotMatch(await page.locator('.vc-rows').innerText(),/待处理会话/);
+  const unreadGroup=page.locator('.vc-rows .section-name.fold');
+  assert.equal(await unreadGroup.textContent(),'其他未读与新会话1');
+  assert.equal(await unreadGroup.getAttribute('aria-expanded'),'true');
+  assert.equal(await page.locator('.vs-connection small').innerText(),'待重新连接');
+  assert.deepEqual(await page.locator('.vs-runtime-states strong').allInnerTexts(),['待连接','待连接']);
+  assert.match(await page.locator('.vc-thread .idle-note').innerText(),/飞书账号待核验/);
+  assert.match(await page.locator('.vc-thread .review-status').innerText(),/已保留草稿/);
+  assert.equal(await button('重新起草').isDisabled(),true);
+  assert.equal(await button('重新核对').isDisabled(),true);
+  assert.equal(await button('确认发送').count(),0);
+  await page.mouse.move(0,0);
+  await page.screenshot({path:join(work,'review-reconnect.png'),animations:'disabled'});
+  await unreadGroup.click();
+  assert.equal(await unreadGroup.getAttribute('aria-expanded'),'false');
+  assert.equal(await pendingGroup.locator('.row').count(),4);
+  const beforeReconnect=commands.filter(c=>c.startsWith('connection.')).length;
+  await click('重新连接飞书');
+  await dialog.getByRole('button',{name:'重新连接',exact:true}).waitFor();
+  await dialog.getByRole('button',{name:'关闭',exact:true}).click();
+  await dialog.waitFor({state:'hidden'});
+  assert.equal(commands.filter(c=>c.startsWith('connection.')).length,beforeReconnect);
+  assert.equal(modelRequests.length,6);
+  assert.equal(sends.length,1);
+  await nav('概览');
+  await page.locator('.vo').waitFor();
   viewAttached=true;
   await page.evaluate(s=>globalThis.pushState(s),nativeView(service.snapshot()));
   await click('近 7 天');assert.equal(await page.locator('.vo .bin').count(),7);

@@ -263,6 +263,46 @@ fn a_plain_model_skip_never_closes_a_reacted_turn_or_overrides_a_manual_redraft(
 }
 
 #[test]
+fn skipping_a_requested_draft_preserves_the_owner_request_across_reaction_polls() {
+    for skip in [r#"{"skip":true}"#, RESOLVED] {
+        for (action, note) in [("redraft", ""), ("answer", "先问具体时间")] {
+            let (_dir, h, mut v) = setup();
+            react(&h, "om_requested", "OK");
+            h.push(answer(r#"{"decision":"哪天合适？"}"#));
+            h.feed(&mut v, incoming(PERSON, "om_requested", "周二方便吗？"));
+            let t = first(&v);
+            call(
+                &mut v,
+                "tasks.inbox",
+                json!({"taskId":t["taskId"],"version":t["informationVersion"],"action":action,"note":note}),
+            );
+            h.push(answer(skip));
+            v.agent_tick().unwrap();
+            let failed = first(&v);
+            assert_eq!(failed["ownerReview"], "draft_failed", "{action} {skip}");
+            assert_eq!(failed["status"], "waiting_owner");
+            assert!(failed["renewedAtMs"].is_i64());
+            poll(&h, &mut v, PERSON);
+            assert_eq!(first(&v), failed);
+            assert_eq!(h.reaction_reads.lock().unwrap().len(), 1);
+            assert!(items(&v.agent_snapshot().unwrap()["approvals"]).is_empty());
+            assert_eq!((h.count(), h.writes()), (2, 0));
+
+            call(
+                &mut v,
+                "tasks.inbox",
+                json!({"taskId":failed["taskId"],"version":failed["informationVersion"],"action":"redraft","note":""}),
+            );
+            h.push(answer("周二几点？"));
+            v.agent_tick().unwrap();
+            assert_eq!(s(&context(&h)["ownerNote"]), note);
+            assert_eq!(approval(&v)["arguments"]["text"], "周二几点？");
+            assert_eq!((h.count(), h.writes()), (3, 0));
+        }
+    }
+}
+
+#[test]
 fn a_removed_reaction_between_decision_and_readback_does_not_discard_the_question() {
     let (_dir, h, mut v) = setup();
     react(&h, "om_question", "OK");

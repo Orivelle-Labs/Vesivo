@@ -327,7 +327,8 @@ async function saveTask() {
             <Icon v-if="section.icon" :name="section.icon"/>{{section.title}}<span class="digit">{{section.rows.length}}</span>
             <button v-if="tab==='已处理'&&!keyword" class="plain manage clear" :disabled="client.busy||loadingRecords||recordsFailed" @click="clearing=true">清理全部</button>
           </h3>
-          <TransitionGroup v-if="!section.collapsible || !collapsed" tag="div" :name="inbox?'vc-activity':'vc-static'" :css="inbox" class="vc-items" @before-leave="leaveActivity">
+          <TransitionGroup v-if="!section.collapsible || !collapsed" tag="div" :name="inbox?'vc-activity':'vc-static'" :css="inbox" class="vc-items"
+            :role="section.title ? undefined : 'group'" :aria-label="section.title ? undefined : '待处理会话 '+section.rows.length" @before-leave="leaveActivity">
             <button v-for="r in section.rows.slice(0,visibleLimit)" :key="r.key" class="row" :class="{chosen:r.key===activeRow?.key}" :aria-pressed="r.key===activeRow?.key" @click="openRow(r.key)">
               <span class="avatar-wrap">
                 <ConversationAvatar :seed="r.chatId" :group="names.get(r.chatId)?.chatType==='group'" :size="42"/>
