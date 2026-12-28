@@ -37,6 +37,7 @@ fn allowed(scope: &str) -> bool {
             | "im:message.p2p_msg:get_as_user"
             | "im:message.group_msg:get_as_user"
             | "im:message.reactions:read"
+            | "im:message.reactions:write_only"
             | "docx:document:readonly"
             | "docs:doc:readonly"
             | "sheets:spreadsheet:readonly"
@@ -90,6 +91,13 @@ pub(super) fn page(params: &mut V, p: &V, max: u64) -> Option<()> {
 pub(super) fn reaction_token(value: &V) -> Option<&str> {
     let raw = value.as_str()?;
     ((1..=4096).contains(&raw.len()) && raw.bytes().all(|b| b.is_ascii_graphic())).then_some(raw)
+}
+
+pub(super) fn reaction_request(p: &V) -> (String, V) {
+    (
+        format!("/open-apis/im/v1/messages/{}/reactions", s(&p["messageId"])),
+        json!({"reaction_type":{"emoji_type":p["emojiType"]}}),
+    )
 }
 
 fn zone(value: &V) -> bool {
@@ -232,6 +240,27 @@ pub(super) fn plan(name: &str, p: &V) -> Option<Plan> {
             );
             plan.timeout = Duration::from_secs(5);
             plan.cap = 256 * 1024;
+            plan
+        }
+        "addMessageReaction" => {
+            let dry_run = p["dryRun"].as_bool()?;
+            if p.as_object()?.len() != 4
+                || !id(&p["messageId"], "om_")
+                || s(&p["messageId"]).len() > 160
+                || !id(&p["userOpenId"], "ou_")
+                || s(&p["userOpenId"]).len() > 160
+                || !token(s(&p["emojiType"]), 1, 64)
+            {
+                return None;
+            }
+            // The CLI supplies the user identity. The expected owner stays
+            // local and is used only to verify the returned operator.
+            let (url, body) = reaction_request(p);
+            let mut plan = Plan::api("POST", &url, none, body, true);
+            if dry_run {
+                plan.dry = true;
+                plan.args.push("--dry-run".into());
+            }
             plan
         }
         "messageReadStatus" => {

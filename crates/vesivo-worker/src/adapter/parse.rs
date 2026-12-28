@@ -89,7 +89,25 @@ pub(super) fn handle(
         return stopped("protocol", write);
     }
     if plan.dry {
-        return json!({"ok":true,"kind":"success","identity":"user","data":{"preview":raw["data"]},"meta":{"dryRun":true}});
+        let mut verified;
+        let preview = if name == "addMessageReaction" {
+            let (url, body) = build::reaction_request(p);
+            verified = json!({"api":[{"method":"POST","url":url,"body":body}]});
+            if raw["data"]["api"] != verified["api"] {
+                return stopped("protocol", false);
+            }
+            let app = &raw["data"]["context"]["app_id"];
+            if id(app, "cli_") && s(app).len() <= 124 {
+                verified["context"] = json!({"app_id":app});
+            }
+            &verified
+        } else {
+            &raw["data"]
+        };
+        return json!({"ok":true,"kind":"success","identity":"user","data":{"preview":preview},"meta":{"dryRun":true}});
+    }
+    if name == "addMessageReaction" && raw.get("dry_run").is_some_and(|v| v != false) {
+        return stopped("protocol", true);
     }
     let data = &raw["data"];
     normalize(name, p, data).unwrap_or_else(|| {
@@ -613,6 +631,19 @@ fn normalize(name: &str, p: &V, d: &V) -> Option<V> {
             out
         }
         "messageReactions" => message_reactions(p, d)?,
+        "addMessageReaction" => {
+            build::reaction_token(&d["reaction_id"])?;
+            let at = millis(&d["action_time"])?;
+            if at == 0
+                || d["operator"]["operator_type"] != "user"
+                || d["operator"]["operator_id"] != p["userOpenId"]
+                || d["reaction_type"]["emoji_type"] != p["emojiType"]
+                || d.get("message_id").is_some_and(|v| v != &p["messageId"])
+            {
+                return None;
+            }
+            json!({"messageId":p["messageId"],"emojiType":p["emojiType"],"actionTimeMs":at})
+        }
         "messageReadStatus" => {
             let requested = p["messageIds"].as_array()?;
             let mut status = json!({});
