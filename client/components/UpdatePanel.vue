@@ -76,7 +76,7 @@ async function saveAutomatic(automaticUpdates: boolean) {
             <div :class="{ indeterminate: updates.percent === undefined }"
               :style="updates.percent !== undefined ? { width: updates.percent + '%' } : undefined" />
           </div>
-          <span>{{ updates.percent === undefined ? updates.downloadedMB + ' MB' : updates.percent + '%' }}</span>
+          <span>{{ updates.progressLabel }}</span>
         </div>
         <button type="button" class="btn" :disabled="updates.cancelling || updates.percent === 100"
           @click="updates.cancel()">取消下载</button>

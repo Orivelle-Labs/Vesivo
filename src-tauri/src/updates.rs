@@ -187,7 +187,7 @@ async fn get(
     url: &str,
     limit: u64,
     seconds: u64,
-    mut progress: impl FnMut(u64, Option<u64>),
+    progress: impl FnMut(u64, Option<u64>),
 ) -> NativeResult<Fetched> {
     let client = Client::builder()
         .https_only(true)
@@ -207,7 +207,15 @@ async fn get(
         }))
         .build()
         .map_err(|_| error(NETWORK))?;
-    let mut response = client.get(url).send().await.map_err(|_| error(NETWORK))?;
+    let response = client.get(url).send().await.map_err(|_| error(NETWORK))?;
+    read_response(response, limit, progress).await
+}
+
+async fn read_response(
+    mut response: reqwest::Response,
+    limit: u64,
+    mut progress: impl FnMut(u64, Option<u64>),
+) -> NativeResult<Fetched> {
     if response.status() != 200 {
         return Err(error(NETWORK));
     }
@@ -232,8 +240,10 @@ async fn get(
             next = data.len() + 256 * 1024;
         }
     }
-    valid(!data.is_empty() && total.is_none_or(|n| n == data.len() as u64))?;
-    progress(data.len() as u64, total);
+    let received = data.len() as u64;
+    valid(received > 0 && total.is_none_or(|n| n == received))?;
+    // At EOF the size is known even without a Content-Length header.
+    progress(received, Some(received));
     Ok(Fetched { bytes: data, more })
 }
 
@@ -410,6 +420,20 @@ impl Updates {
 mod tests {
     use super::*;
     use crate::protocol::validate_request;
+
+    #[tokio::test]
+    async fn streamed_download_reports_a_total_only_at_eof() {
+        let source = reqwest::Response::from(tauri::http::Response::new("test"));
+        let body = reqwest::Body::wrap_stream(source.bytes_stream());
+        let response = reqwest::Response::from(tauri::http::Response::new(body));
+        assert_eq!(response.content_length(), None);
+        let mut events = Vec::new();
+        let fetched = read_response(response, 4, |n, total| events.push((n, total)))
+            .await
+            .unwrap();
+        assert_eq!(fetched.bytes, b"test");
+        assert_eq!(events, [(4, None), (4, Some(4))]);
+    }
 
     fn fixture() -> (Value, Value) {
         let sample: Value =
