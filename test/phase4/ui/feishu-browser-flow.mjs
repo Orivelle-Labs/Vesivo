@@ -2359,6 +2359,8 @@ try {
   await click('收起');assert.deepEqual(await dimensions(),geometry);
   await page.emulateMedia({reducedMotion:'no-preference'});
   await page.setViewportSize({width:960,height:700});await page.emulateMedia({colorScheme:'dark'});
+  // Re-enabling motion restarts vs-arrive. Measure the card once its parent stops translating.
+  await page.locator('.vs-content > .memory').evaluate(el=>Promise.all(el.getAnimations().map(a=>a.finished)));
   await toggleGroup(preferences,true);
   await toggleGroup(preferences,false);
   await page.getByRole('searchbox',{name:'搜索记忆'}).fill('知识记录 0');
