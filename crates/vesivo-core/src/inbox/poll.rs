@@ -1,8 +1,10 @@
 use super::*;
 use std::time::{Duration, Instant};
 mod images;
+mod pagination;
 mod quotes_read;
 mod reactions;
+pub(super) use pagination::Pending;
 
 enum RestoreTarget {
     Details(V),
@@ -117,7 +119,9 @@ impl Window<'_> {
                 params![self.received, self.id],
             )?;
             if self.received > max_messages
-                || yes(&page["hasMore"]) && self.received >= max_messages
+                || yes(&page["hasMore"])
+                    && self.received == max_messages
+                    && !continuous_inbox(&self.grant)
             {
                 return Err(safe_error("permission"));
             }
@@ -273,20 +277,17 @@ impl Window<'_> {
         if end < checkpoint || start > end {
             return fail("validation", "读取时间范围无效。");
         }
-        let mut summary = json!({"baseline":baseline,"startTimeSec":start,"endTimeSec":end,"requestCount":0,"pageCount":0,"retryCount":0,
-            "duplicateCount":0,"insertedCount":0,"observedLatencyMs":[],"startedAtMs":service.now(),"completedAtMs":null});
-        let mut seen_tokens = HashSet::new();
-        let mut by_id = HashMap::<String, V>::new();
-        let mut token = V::Null;
-        let mut retries = 0;
-        for index in 0..n(&self.grant["maxRequestsPerWindow"]) {
-            let mut result = self.fetch(service, start, end, &token)?;
+        let (end, mut pages) = self.begin_pages(service, start, end, checkpoint)?;
+        let max_requests = n(&self.grant["maxRequestsPerWindow"]);
+        while self.requests < max_requests {
+            let mut result = self.fetch(service, start, end, &pages.token)?;
             let delay = result["retryAfterMs"].as_f64().unwrap_or(0.);
             if !yes(&result["ok"])
                 && matches!(s(&result["kind"]), "network" | "rate_limit")
                 && delay <= 1_000.
+                && self.requests < max_requests
             {
-                retries += 1;
+                pages.retries += 1;
                 let wait = Duration::from_millis(delay.ceil().max(100.) as u64);
                 let until = Instant::now() + wait;
                 while Instant::now() < until {
@@ -299,7 +300,7 @@ impl Window<'_> {
                             .min(Duration::from_millis(20)),
                     );
                 }
-                result = self.fetch(service, start, end, &token)?;
+                result = self.fetch(service, start, end, &pages.token)?;
             }
             if !yes(&result["ok"]) {
                 return Err(safe_error(result["kind"].as_str().unwrap_or("protocol")));
@@ -318,28 +319,29 @@ impl Window<'_> {
                     continue;
                 }
                 let mid = s(&message["messageId"]);
-                if let Some(known) = by_id.get_mut(mid) {
+                if let Some(known) = pages.by_id.get_mut(mid) {
                     // A recall supersedes the body in either pagination order.
                     if yes(&message["deleted"]) && known["createTimeMs"] == message["createTimeMs"]
                     {
                         known["deleted"] = json!(true);
                     }
-                    summary["duplicateCount"] = json!(n(&summary["duplicateCount"]) + 1);
+                    pages.duplicates += 1;
                 } else {
-                    by_id.insert(mid.to_owned(), message.clone());
+                    pages.by_id.insert(mid.to_owned(), message.clone());
                 }
             }
             if !yes(&page["hasMore"]) {
-                let mut messages: Vec<_> = by_id.into_values().collect();
+                let mut messages: Vec<_> = pages.by_id.into_values().collect();
                 messages.sort_by(|a, b| {
                     n(&a["createTimeMs"])
                         .cmp(&n(&b["createTimeMs"]))
                         .then_with(|| s(&a["messageId"]).cmp(s(&b["messageId"])))
                 });
                 let quotes = self.fetch_quotes(service, &messages, history)?;
-                summary["requestCount"] = json!(self.requests);
-                summary["pageCount"] = json!(index + 1);
-                summary["retryCount"] = json!(retries);
+                let mut summary = json!({"baseline":baseline,"startTimeSec":start,"endTimeSec":end,
+                    "requestCount":pages.requests + self.requests,"pageCount":pages.seen_tokens.len() + 1,
+                    "retryCount":pages.retries,"duplicateCount":pages.duplicates,"insertedCount":0,
+                    "observedLatencyMs":[],"startedAtMs":pages.started_ms,"completedAtMs":null});
                 self.allowed(service)?;
                 let fresh = service.current_store()?.commit_window(
                     chat,
@@ -370,9 +372,19 @@ impl Window<'_> {
                 }
                 return Ok(());
             }
-            token = page["nextPageToken"].clone();
-            if s(&token).is_empty() || !seen_tokens.insert(s(&token).to_owned()) {
+            let token = s(&page["nextPageToken"]);
+            if token.is_empty()
+                || token.encode_utf16().count() > 8192
+                || !pages.seen_tokens.insert(token.to_owned())
+            {
                 return Err(safe_error("protocol"));
+            }
+            pages.token = page["nextPageToken"].clone();
+            if continuous_inbox(&self.grant)
+                && (self.requests == max_requests
+                    || self.received == n(&self.grant["maxMessagesPerWindow"]))
+            {
+                return self.defer_pages(service, pages, start, end, checkpoint);
             }
         }
         Err(safe_error("protocol"))
@@ -427,7 +439,14 @@ impl Window<'_> {
             // Persist reminders before waiting on the network. Reconcile
             // before publishing the window, without filtering agent inputs.
             if continuous_inbox(&self.grant) && !yes(&view["muted"]) {
-                for page in incoming.chunks(unread::BATCH) {
+                // A multi-window catch-up must not fan out into an unbounded
+                // burst of status lookups. Directory refresh rotates the rest.
+                let limit = n(&self.grant["maxMessagesPerWindow"]) as usize;
+                if incoming.len() > limit {
+                    incoming.sort_by_key(|(_, at)| *at);
+                }
+                let recent = &incoming[incoming.len().saturating_sub(limit)..];
+                for page in recent.chunks(unread::BATCH) {
                     let batch: Vec<_> = page.iter().map(|(id, _)| (view, id.as_str())).collect();
                     service.reconcile_unread(&self.grant, &self.account, &batch)?;
                 }
