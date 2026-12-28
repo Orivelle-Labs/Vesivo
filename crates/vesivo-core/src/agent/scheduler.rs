@@ -706,7 +706,7 @@ impl Service {
                 self.rewrite_source(&t, &p)?;
             }
         }
-        if fresh || self.refresh_memory_context(&t, &mut messages)? {
+        if fresh || self.refresh_memory_context(&mut t, &mut messages)? {
             self.agent_tx(|| {
                 self.save_context(id, &messages)?;
                 self.save_task(&t)

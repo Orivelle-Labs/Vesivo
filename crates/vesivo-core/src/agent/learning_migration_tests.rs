@@ -109,7 +109,7 @@ fn resumed_task_rechecks_legacy_context_and_preserves_receipts_without_replaying
         {"role":"tool","toolCallId":"call_memory_search","content":json!({"ok":true,"data":{"memories":rows}}).to_string()},
         tool("documents_search", json!({"query":"报表"})),
         {"role":"tool","toolCallId":"call_documents_search","content":other_result},
-        tool("memory_remember", json!({"text":"核对日期","sourceMessageIds":["om_1"],"expiresAtMs":null})),
+        tool("memory_remember", json!({"kind":"fact","text":"核对日期","sourceMessageIds":["om_1"],"expiresAtMs":null})),
         {"role":"tool","toolCallId":"call_memory_remember","content":json!({"ok":true,"data":{"saved":false,"pending":true}}).to_string()}
     ]);
     v.save_context(s(&id), &messages).unwrap();
@@ -131,6 +131,13 @@ fn resumed_task_rechecks_legacy_context_and_preserves_receipts_without_replaying
     assert_eq!(refreshed[3]["toolCallId"], "call_memory_search");
     assert_eq!(refreshed[5]["content"], other_result);
     assert_eq!(
+        refreshed[6],
+        tool(
+            "memory_remember",
+            json!({"text":"核对日期","sourceMessageIds":["om_1"],"expiresAtMs":null})
+        )
+    );
+    assert_eq!(
         parse(s(&refreshed[7]["content"])).unwrap()["data"],
         json!({"saved":false,"pending":true,"category":"knowledge"})
     );
@@ -142,13 +149,13 @@ fn resumed_task_rechecks_legacy_context_and_preserves_receipts_without_replaying
     assert!(!refreshed.to_string().contains("allowedChatIds"));
     assert!(!refreshed.to_string().contains("简短回复"));
     assert!(!refreshed.to_string().contains("本地备忘"));
-    let task = v.agent_task(s(&id)).unwrap();
-    assert!(!v.refresh_memory_context(&task, &mut refreshed).unwrap());
+    let mut task = v.agent_task(s(&id)).unwrap();
+    assert!(!v.refresh_memory_context(&mut task, &mut refreshed).unwrap());
 
     // Older drafts kept strings for preferences and separate case objects.
     let draft = json!({"preferences":["先给结论","只在群里简短回复"],"references":[{"text":"核对报表日期","category":"experience"}]});
     let mut history = json!([messages[0],{"role":"user","content":draft.to_string()}]);
-    assert!(v.refresh_memory_context(&task, &mut history).unwrap());
+    assert!(v.refresh_memory_context(&mut task, &mut history).unwrap());
     assert_eq!(
         parse(s(&history[1]["content"])).unwrap(),
         json!({
@@ -156,6 +163,105 @@ fn resumed_task_rechecks_legacy_context_and_preserves_receipts_without_replaying
             "references":[{"category":"knowledge","text":"核对报表日期"}]
         })
     );
+}
+
+#[test]
+fn legacy_pending_memory_call_resumes_once_with_its_matching_history() {
+    for kind in ["fact", "relationship"] {
+        let (root, h, mut v) = setup();
+        let p = policy(&v);
+        call(&mut v, "agent.policy.save", p);
+        let account = v.active_key().unwrap();
+        let policy = v.policy(&account, PERSON).unwrap();
+        h.advance(31_000);
+        let mut m = incoming(PERSON, "om_report", "请按报表日期核对。");
+        m["createTimeMs"] = json!(h.now() - 100);
+        h.incoming.lock().unwrap().push(m);
+        v.read_window(s(&policy["readGrantId"]), PERSON).unwrap();
+        v.ingest(Some(PERSON)).unwrap();
+
+        // Simulate termination just after v1.2.11 committed its tool plan.
+        let mut task = v.agent_tasks(&account, Some(PERSON)).unwrap().remove(0);
+        let id = s(&task["taskId"]).to_owned();
+        let mut history = v.initial_context(&mut task, &policy).unwrap();
+        history[0]["content"] = json!("Use the supplied tools to advance the actual task.");
+        let args =
+            json!({"text":"按报表日期核对","sourceMessageIds":["om_report"],"expiresAtMs":null});
+        let mut legacy = tool("memory_remember", args.clone());
+        legacy["toolCalls"][0]["arguments"]["kind"] = json!(kind);
+        task["status"] = json!("running");
+        task["pendingCalls"] = legacy["toolCalls"].clone();
+        push(&mut history, legacy).unwrap();
+        v.save_context(&id, &history).unwrap();
+        v.save_task(&task).unwrap();
+        drop(v);
+
+        let mut v = restore(&root, &h);
+        assert!(v.proposals(&account, None).unwrap().is_empty());
+        h.push(tool(
+            "tasks_wait",
+            json!({"reason":"等待补充","dueAtMs":null}),
+        ));
+        v.agent_tick().unwrap();
+        let resumed = v.agent_task(&id).unwrap();
+        assert_eq!(resumed["status"], "waiting_information", "{resumed}");
+        assert_eq!(resumed["pendingCalls"], json!([]));
+        let notes = v.proposals(&account, None).unwrap();
+        assert_eq!(notes.len(), 1);
+        assert_eq!(notes[0]["category"], "knowledge");
+        assert_eq!(notes[0]["source"]["messageIds"], json!(["om_report"]));
+        assert_eq!(notes[0]["pending"], true);
+        assert!(v.memories(&account).unwrap().is_empty());
+        let sent = h.requests.lock().unwrap()[0]["messages"].clone();
+        assert_eq!(sent[2], tool("memory_remember", args));
+        assert_eq!(sent[3]["toolCallId"], sent[2]["toolCalls"][0]["id"]);
+        assert_eq!(
+            parse(s(&sent[3]["content"])).unwrap()["data"]["pending"],
+            true
+        );
+        drop(v);
+        let mut v = restore(&root, &h);
+        v.agent_tick().unwrap();
+        assert_eq!(v.proposals(&account, None).unwrap(), notes);
+        assert_eq!((h.count(), h.writes()), (1, 0));
+    }
+}
+
+#[test]
+fn legacy_pending_memory_call_requires_an_exact_unfinished_history_entry() {
+    let (_root, h, v) = setup();
+    let account = v.active_key().unwrap();
+    let plan = tool(
+        "memory_remember",
+        json!({"kind":"fact","text":"核对日期","sourceMessageIds":["om_1"],"expiresAtMs":null}),
+    );
+    for state in ["missing", "changed", "finished"] {
+        let mut task =
+            json!({"accountKey":account,"chatId":PERSON,"pendingCalls":plan["toolCalls"]});
+        let mut history = json!([
+            {"role":"system","content":"Use the supplied tools."},
+            {"role":"user","content":"{}"}
+        ]);
+        if state != "missing" {
+            push(&mut history, plan.clone()).unwrap();
+        }
+        if state == "changed" {
+            history[2]["toolCalls"][0]["arguments"]["text"] = json!("其他内容");
+        } else if state == "finished" {
+            push(
+                &mut history,
+                json!({"role":"tool","toolCallId":"call_memory_remember",
+                "content":json!({"ok":true,"data":{"saved":false,"pending":true}}).to_string()}),
+            )
+            .unwrap();
+        }
+        assert!(
+            v.refresh_memory_context(&mut task, &mut history).is_err(),
+            "{state}"
+        );
+    }
+    assert!(v.proposals(&account, None).unwrap().is_empty());
+    assert_eq!((h.count(), h.writes()), (0, 0));
 }
 
 #[test]

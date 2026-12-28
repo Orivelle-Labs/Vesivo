@@ -471,6 +471,84 @@ fn the_writer_may_stop_and_the_controls_cannot_be_sent_as_a_tool_body() {
 }
 
 #[test]
+fn a_reply_after_calendar_creation_can_cite_only_the_live_scoped_receipt() {
+    const CAL: &str = "fixture@group.calendar.feishu.cn";
+    const START: &str = "2026-11-24T10:00:00+08:00";
+    for (calendar, at, status, visible) in [
+        (CAL, NOW + 1000, "verified", true),
+        (
+            "other@group.calendar.feishu.cn",
+            NOW + 1000,
+            "verified",
+            false,
+        ),
+        (CAL, NOW - 1000, "verified", false),
+        (CAL, NOW + 1000, "accepted", false),
+    ] {
+        let (_dir, h, mut v) = setup();
+        let mut p = policy(&v);
+        p["calendarId"] = json!(CAL);
+        p["actions"] = json!(["calendar_read", "calendar_create", "reply"]);
+        call(&mut v, "agent.policy.save", p);
+        let mut task = owner_task();
+        task["instruction"] = json!("创建会议后告诉对方。");
+        let id = call(&mut v, "tasks.create", task)["taskChange"]["taskId"].clone();
+        let mut t = v.agent_task(s(&id)).unwrap();
+        let p = v.policy(s(&t["accountKey"]), PERSON).unwrap();
+        let mut history = v.initial_context(&mut t, &p).unwrap();
+        assert_eq!(
+            parse(s(&history[1]["content"])).unwrap()["knownOperations"],
+            json!([])
+        );
+
+        // Resume just after the tool returned. The initial model input predates
+        // the write. Neither the raw tool text nor a cached prompt can prove it.
+        h.advance(1000);
+        let args = json!({"calendarId":calendar,"summary":"私密会议标题","startTime":START,
+            "endTime":"2026-11-24T10:30:00+08:00","timeZone":"Asia/Shanghai","attendeeIds":[]});
+        let result = json!({"ok":status=="verified","status":status,
+            "data":{"operationId":"op_event","eventId":"event_1","summary":"私密会议标题"}});
+        v.db.execute(
+            "INSERT INTO agent_operations VALUES('op_event',?,?,?,'calendar','calendar_create',?,?,?,?,?,?,?,?)",
+            params![s(&id),s(&t["accountKey"]),PERSON,call_digest("calendar_create",&args),
+                args.to_string(),status,result.to_string(),s(&p["policyId"]),n(&p["version"]),at,at],
+        ).unwrap();
+        push(&mut history, tool("calendar_create", args)).unwrap();
+        push(
+            &mut history,
+            json!({"role":"tool","toolCallId":"call_calendar_create",
+            "content":result.to_string()}),
+        )
+        .unwrap();
+        v.save_context(s(&id), &history).unwrap();
+        v.save_task(&t).unwrap();
+        h.push(tool(
+            "messages_reply",
+            json!({"chatId":PERSON,"parentMessageId":null,
+            "sourceDocumentIds":[],"text":"已创建日程。"}),
+        ));
+        let quote = format!("已创建日程，开始时间为 {START}");
+        let evidence = proof("op_event", &quote);
+        audit(
+            &h,
+            answer(&json!({"facts":[{"claim":"已创建日程","evidence":evidence}]}).to_string()),
+        );
+        v.agent_tick().unwrap();
+        let review = input(&h.fact_requests.lock().unwrap()[0]);
+        assert!(!review.to_string().contains("私密会议标题"));
+        assert_eq!(h.writes(), 0);
+        if visible {
+            assert_eq!(review["verifiedActions"][0]["text"], quote);
+            assert_eq!(approval(&v)["arguments"]["text"], "已创建日程。");
+        } else {
+            assert!(review.get("verifiedActions").is_none());
+            assert_eq!(first(&v)["questionKind"], "fact");
+            assert!(items(&v.agent_snapshot().unwrap()["approvals"]).is_empty());
+        }
+    }
+}
+
+#[test]
 fn only_scoped_verified_action_metadata_is_available_and_an_echo_cannot_certify_itself() {
     let (_dir, _, v) = setup();
     let mut data = json!({"messages":[{"source":"agent_echo","speaker":"me","text":"刚见到了。","messageId":"om_echo",
