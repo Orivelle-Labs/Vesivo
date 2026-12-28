@@ -29,7 +29,7 @@ export type SummaryFilter = {mode:'topic';anchorId?:string} | ({mode:'topic';anc
   | {mode:'search';query:string} | ({mode:'search';query:string} & SummaryPeriod);
 export interface SummaryRow {messageId:string;senderName:string;createTimeMs:number;text:string;hash:string;bytes:number}
 export interface SummaryPreview {chatId:string;grantId:string;scope:string;modelFingerprint:string;messages:SummaryRow[];total:number;maxBytes:number}
-export interface SummarySelection {id:string;chatId:string;grantId:string;scope:string;category:'knowledge';samples:{id:string;hash:string}[]}
+export interface SummarySelection {id:string;chatId:string;grantId:string;scope:string;samples:{id:string;hash:string}[]}
 export interface WikiDocumentResolution {documentId:string;sourceUrl:string;sourceType:'wiki';nodeToken:string;title:string}
 export type TaskReference = { taskId:string; version:string };
 export type PersonalTaskFields = { title:string; note:string; dueAtMs:number|null; dueDay:string|null };

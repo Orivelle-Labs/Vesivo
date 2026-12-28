@@ -1498,6 +1498,31 @@ mod tests {
         json!({"chatId":"oc_fixture","enabled":true,"expiresAtMs":1800000000000u64,"readGrantId":"grant-1","modelConsent":true,"actions":["reply","search_documents"],"documentIds":["docFixture"],"documentSources":{"docFixture":"https://fixture.feishu.cn/docx/docFixture"},"disclosureDocumentIds":["docFixture"],"calendarId":null,"attendeeIds":[]})
     }
     #[test]
+    fn selected_summary_accepts_only_evidence_and_no_category_override() {
+        let params = json!({"modelFingerprint":"f".repeat(64),"selection":{
+            "id":"one-shot","chatId":"oc_chat","grantId":"grant-1","scope":"b".repeat(64),
+            "samples":[{"id":"om_one","hash":"a".repeat(64)}]
+        }});
+        let valid = |p| validate_request(&request("agent.learnNow", p)).is_ok();
+        assert!(valid(params.clone()));
+        for category in ["knowledge", "preference", "experience", "auto"] {
+            let mut bad = params.clone();
+            bad["selection"]["category"] = json!(category);
+            assert!(!valid(bad));
+        }
+        for key in ["text", "speaker", "index", "category"] {
+            let mut bad = params.clone();
+            bad["selection"]["samples"][0][key] = json!("unreviewed");
+            assert!(!valid(bad));
+        }
+        let mut bad = params.clone();
+        bad["selection"]["samples"]
+            .as_array_mut()
+            .unwrap()
+            .push(params["selection"]["samples"][0].clone());
+        assert!(!valid(bad));
+    }
+    #[test]
     fn reply_review_and_conversation_activity_reject_forged_fields() {
         let valid =
             |method: &str, params: Value| validate_request(&request(method, params)).is_ok();

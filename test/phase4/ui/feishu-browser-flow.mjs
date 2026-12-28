@@ -238,11 +238,11 @@ try {
   const sourceReads = [];
   const transfers = [];
   const slowSource = deferred(), sourceReturned = deferred();
-  let recap, recapSaved;
-  const summaryReads=[];
+  let recap;
+  const recapSaved=[], recapReads=[], summaryReads=[];
   const period={fromMs:reviewTime,toMs:reviewTime+179999};
-  const transcript = ['先核对文档的<b>适用范围</b>。','中午一起吃饭吗？','能帮我看一下文档吗？'].map((text,i)=>({
-    text,messageId:['om_scope','om_unrelated','om_auto'][i],senderName:['周航','林悦','周航'][i],
+  const transcript = ['分享文档前要核对<b>适用范围</b>。我习惯回复时先说结论，再列依据。','中午一起吃饭吗？','能帮我看一下文档吗？'].map((text,i)=>({
+    text,messageId:['om_scope','om_unrelated','om_auto'][i],senderName:['我','林悦','周航'][i],
     createTimeMs:reviewTime+60_000*i,bytes:120,hash:String(i).repeat(64)
   }));
   await page.exposeFunction('callService', async request => {
@@ -329,25 +329,49 @@ try {
     }
     if(request.method==='agent.learnNow' && request.params.selection){
       const p=request.params.selection;
-      assert.equal(p.category,'knowledge');
+      assert.deepEqual(Object.keys(p).sort(),['chatId','grantId','id','samples','scope']);
       assert.equal(p.chatId,'oc_group');
+      assert.equal(p.grantId,service.globalRead().grantId);
+      assert.equal(p.scope,'d'.repeat(64));
       assert.equal(request.params.modelFingerprint,fixtureModel.fingerprint);
       assert.deepEqual(p.samples,[0,2].map(i=>({id:transcript[i].messageId,hash:transcript[i].hash})));
       assert.ok(!JSON.stringify(p).includes('文档'));
+      if(recapSaved.length===2){
+        // A separate, explicit summary of the same text can yield no new proposals.
+        service.bump();
+        const view=nativeView(service.snapshot());
+        view.agent.learning={...view.agent.learning,running:false,conversation:{id:p.id,chatId:p.chatId,
+          status:'completed',reason:'已有相似记忆，或这段来源已被忽略或删除。',proposals:[]}};
+        return local(view);
+      }
       assert.equal(recap,undefined);
-      recap={memoryId:'tmp-summary',category:'knowledge',scope:'chat',allowedChatIds:[p.chatId],pending:true,text:'分享文档前核对适用范围。',chatId:p.chatId,
-        source:{type:'conversation_summary',messageIds:p.samples.map(r=>r.id)}};
+      const proposals=[
+        {memoryId:'tmp-summary',category:'knowledge',indices:[0,1]},
+        {memoryId:'tmp-pref',category:'preference',indices:[0]},
+      ];
+      recap=proposals.map(({memoryId,category,indices})=>({
+        memoryId,category,scope:'chat',allowedChatIds:[p.chatId],pending:true,chatId:p.chatId,
+        text:category==='knowledge'?'分享文档前核对适用范围。':'回复先说结论，再列依据。',
+        source:{type:'conversation_summary',messageIds:indices.map(i=>p.samples[i].id)}
+      }));
+      reviewVersions={proposalVersion:'recap-0',memoryVersion:'summary-base'};
       service.bump();
       const view=nativeView(service.snapshot());
-      view.agent.learning={...view.agent.learning,running:false,conversation:{id:p.id,chatId:p.chatId,status:'completed',memoryId:recap.memoryId}};
+      view.agent.learning={...view.agent.learning,running:false,conversation:{id:p.id,chatId:p.chatId,status:'completed',proposals}};
       return local(view);
     }
     if(request.method==='memory.list' && request.params.section==='proposal'){
-      assert.equal(request.params.memoryId,recap.memoryId);
-      return local(recap);
+      const row=recap.find(item=>item.memoryId===request.params.memoryId);
+      assert.ok(row);
+      assert.ok(!recapSaved.some(item=>item.memoryId===row.memoryId));
+      recapReads.push(row.memoryId);
+      return local({...row,version:reviewVersions.proposalVersion});
     }
-    if(request.method==='memory.manage' && request.params.memoryId==='tmp-summary'){
-      recapSaved=request.params;
+    if(request.method==='memory.manage' && recap?.some(item=>item.memoryId===request.params.memoryId)){
+      assert.equal(request.expectedRevision,service.revision);
+      assert.ok(!recapSaved.some(item=>item.memoryId===request.params.memoryId));
+      recapSaved.push(request.params);
+      reviewVersions=recapSaved.length===1?{proposalVersion:'recap-1',memoryVersion:'summary-1'}:undefined;
       service.bump();
       return local(nativeView(service.snapshot()));
     }
@@ -1604,7 +1628,12 @@ try {
   assert.equal(await dialog.locator('.summary-rows strong.message-run').innerText(),'适用范围');
   await screenshot('conversation-summary');
   await click('生成总结');
+  const recapTabs=dialog.getByRole('group',{name:'待核对建议'});
+  const recapKnowledge=recapTabs.getByRole('button',{name:'1 · 知识库'});
+  const recapPreference=recapTabs.getByRole('button',{name:'2 · 个人偏好'});
   const editRecap=dialog.getByRole('textbox',{name:'记忆内容'});
+  assert.equal(await recapKnowledge.getAttribute('aria-pressed'),'true');
+  assert.equal(await recapPreference.getAttribute('aria-pressed'),'false');
   assert.equal(await editRecap.inputValue(),'分享文档前核对适用范围。');
   const recapType=dialog.getByRole('combobox',{name:'记忆类型'});
   assert.equal(await recapType.innerText(),'知识库');
@@ -1621,14 +1650,56 @@ try {
   assert.equal(await picker(dialog).innerText(),'仅此会话');
   assert.equal(await editRecap.inputValue(),'分享文档前核对适用范围。');
   await editRecap.fill('分享文档前先核对适用范围和接收方。');
-  await dialog.getByText('查看选中的 2 条原文').click();
+  await dialog.getByText('查看本条引用的 2 条原文').click();
   assert.equal(await dialog.locator('.summary-rows strong.message-run').innerText(),'适用范围');
+  assert.match(await dialog.innerText(),/能帮我看一下文档吗/);
   assert.doesNotMatch(await dialog.innerText(),/中午一起吃饭/);
   await screenshot('conversation-summary-review');
+  await recapPreference.click();
+  assert.equal(await recapPreference.getAttribute('aria-pressed'),'true');
+  assert.equal(await recapType.innerText(),'个人偏好');
+  assert.equal(await editRecap.inputValue(),'回复先说结论，再列依据。');
+  assert.equal(await picker(dialog).innerText(),'仅此会话');
+  await editRecap.fill('回复先说结论，接着说明理由。');
+  await picker(dialog).click();
+  await scopeDialog.getByText('全部会话',{exact:true}).click();
+  await scopeDialog.getByText('确定',{exact:true}).click();
+  await dialog.getByText('查看本条引用的 1 条原文').click();
+  assert.match(await dialog.innerText(),/我习惯回复时先说结论/);
+  assert.doesNotMatch(await dialog.innerText(),/能帮我看一下文档吗|中午一起吃饭/);
+  await screenshot('conversation-summary-preference');
+  await recapKnowledge.focus();
+  await page.keyboard.press('Enter');
+  assert.equal(await recapType.innerText(),'知识库');
+  assert.equal(await editRecap.inputValue(),'分享文档前先核对适用范围和接收方。');
+  assert.equal(await picker(dialog).innerText(),'仅此会话');
+  await click('确认写入');
+  await recapTabs.waitFor({state:'hidden'});
+  assert.deepEqual(recapSaved,[{memoryId:'tmp-summary',action:'confirm',category:'knowledge',text:'分享文档前先核对适用范围和接收方。',scope:'chat',allowedChatIds:['oc_group']}]);
+  assert.equal(await recapType.innerText(),'个人偏好');
+  assert.equal(await editRecap.inputValue(),'回复先说结论，接着说明理由。');
+  assert.equal(await picker(dialog).innerText(),'全部会话');
+  assert.ok(await editRecap.evaluate(el=>el===document.activeElement));
+  await screenshot('conversation-summary-remaining');
   await click('确认写入');
   await dialog.waitFor({state:'hidden'});
-  assert.deepEqual(recapSaved,{memoryId:'tmp-summary',action:'confirm',category:'knowledge',text:'分享文档前先核对适用范围和接收方。',scope:'chat',allowedChatIds:['oc_group']});
+  assert.equal(recapSaved.length,2);
+  assert.deepEqual(recapSaved[1],{memoryId:'tmp-pref',action:'confirm',category:'preference',text:'回复先说结论，接着说明理由。',scope:'global',allowedChatIds:[]});
+  assert.deepEqual(recapReads,['tmp-summary','tmp-pref','tmp-pref']);
   assert.equal(commands.filter(c=>c==='agent.learnNow').length,priorLearningCalls+1);
+  await click('总结会话');
+  await dialog.getByText('已选 3 条').waitFor();
+  await dialog.getByRole('checkbox').nth(1).uncheck();
+  await click('生成总结');
+  await dialog.getByRole('status').filter({hasText:'已有相似记忆，或这段来源已被忽略或删除。'}).waitFor();
+  assert.equal(await editRecap.count(),0);
+  assert.equal(await dialog.getByRole('button',{name:'确认写入'}).count(),0);
+  assert.equal(recapSaved.length,2);
+  assert.equal(recapReads.length,3);
+  assert.equal(commands.filter(c=>c==='agent.learnNow').length,priorLearningCalls+2);
+  await screenshot('conversation-summary-empty');
+  await dialog.getByRole('button',{name:'完成',exact:true}).click();
+  await dialog.waitFor({state:'hidden'});
   assert.equal(await inline.inputValue(),'请把链接发来。');
   assert.equal(modelRequests.length,6);assert.equal(sends.length,1);
   await chat('产品讨论群').focus();await page.keyboard.press('Enter');

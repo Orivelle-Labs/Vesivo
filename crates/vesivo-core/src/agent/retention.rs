@@ -28,6 +28,11 @@ impl Retained {
 
     fn task(&mut self, task: &V) {
         add(&mut self.tasks, &task["taskId"]);
+        // A completed summary no longer needs the whole input. Pending
+        // proposals already keep their own citations and the task receipt.
+        if task["status"] == "completed" && task["learning"]["selection"].is_object() {
+            return;
+        }
         for ids in [
             &task["source"]["messageIds"],
             &task["contextMessageIds"],

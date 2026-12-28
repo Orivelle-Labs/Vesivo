@@ -969,7 +969,10 @@ impl ManualSummary {
                 .and_then(|data| serde_json::from_str::<Value>(data).ok())
                 .is_some_and(|data| {
                     if let Some(selection) = &self.selection {
-                        return vesivo_core::matches_summary_prompt(selection, &data);
+                        // The model sees the original string. A duplicate JSON key can
+                        // hide unselected text when parsed, so require the core's wire form.
+                        return vesivo_core::matches_summary_prompt(selection, &data)
+                            && r.messages[1].content.as_deref() == Some(data.to_string().as_str());
                     }
                     let rows = if data.is_array() {
                         &data

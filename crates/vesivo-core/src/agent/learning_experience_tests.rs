@@ -519,7 +519,7 @@ fn case_selection_can_include_only_the_cached_rich_text_without_adding_the_reply
     assert_eq!(items(&child["messages"]).len(), 1);
     assert!(!child.to_string().contains("业务主体"));
     let chosen = chosen(&page, &[0]);
-    h.push(answer(r#"{"problem":"ERP 导入","conditions":"导入前","action":"按原文要求核对业务主体","result":"未说明"}"#));
+    h.push(knowledge_summary(&json!({"problem":"ERP 导入","conditions":"导入前","action":"按原文要求核对业务主体","result":"未说明"}), &[0]));
     call(&mut v, "agent.learnNow", chosen.clone());
     v.agent_tick().unwrap();
     let req = h.requests.lock().unwrap()[0].clone();
@@ -769,11 +769,13 @@ fn conversation_summary_uses_one_knowledge_format_and_allows_owner_reclassificat
             json!({"chatId":GROUP,"summary":{"mode":"topic"}}),
         );
         let selection = chosen(&page, &[0]);
-        h.push(answer(&answer_body.to_string()));
-        call(&mut v, "agent.learnNow", selection);
+        h.push(knowledge_summary(&answer_body, &[0]));
+        call(&mut v, "agent.learnNow", selection.clone());
         v.agent_tick().unwrap();
         let payload = parse(s(&h.requests.lock().unwrap()[0]["messages"][1]["content"])).unwrap();
-        assert_eq!(payload["category"], "knowledge");
+        assert!(matches_summary_prompt(&selection["selection"], &payload));
+        assert!(payload.get("category").is_none());
+        assert_eq!(payload["messages"][0]["index"], 0);
         assert_eq!(items(&payload["messages"]).len(), 1);
         let account = v.active_key().unwrap();
         assert!(v.memories(&account).unwrap().is_empty());
@@ -805,7 +807,7 @@ fn conversation_summary_uses_one_knowledge_format_and_allows_owner_reclassificat
 }
 
 #[test]
-fn conversation_summary_does_not_accept_selected_speech_as_preference_evidence() {
+fn conversation_summary_rejects_caller_imposed_categories() {
     let (_dir, h, mut v) = setup();
     h.feed(&mut v, incoming(GROUP, "om_source", "对方的偏好"));
     let page = call(
@@ -813,21 +815,31 @@ fn conversation_summary_does_not_accept_selected_speech_as_preference_evidence()
         "data.messages",
         json!({"chatId":GROUP,"summary":{"mode":"topic"}}),
     );
-    let mut req = chosen(&page, &[0]);
-    let mut data = v.conversation_payload(&req["selection"]).unwrap();
+    let req = chosen(&page, &[0]);
+    let data = v.conversation_payload(&req["selection"]).unwrap();
     assert!(matches_summary_prompt(&req["selection"], &data));
-    for category in ["auto", "experience", "habit", "style", "preference"] {
-        req["selection"]["category"] = json!(category);
-        data["category"] = json!(category);
-        assert!(!matches_summary_prompt(&req["selection"], &data));
-        assert!(v.conversation_payload(&req["selection"]).is_err());
-        assert_eq!(request(&mut v, "agent.learnNow", req.clone())["ok"], false);
+    for category in [
+        "auto",
+        "experience",
+        "habit",
+        "style",
+        "preference",
+        "knowledge",
+    ] {
+        let mut bad = req.clone();
+        bad["selection"]["category"] = json!(category);
+        let injected = merged(data.clone(), &json!({"category":category}));
+        assert!(!matches_summary_prompt(&req["selection"], &injected));
+        assert!(!matches_summary_prompt(&bad["selection"], &data));
+        assert!(!matches_summary_prompt(&bad["selection"], &injected));
+        assert!(v.conversation_payload(&bad["selection"]).is_err());
+        assert_eq!(request(&mut v, "agent.learnNow", bad)["ok"], false);
     }
     assert_eq!((h.count(), h.writes()), (0, 0));
 }
 
 #[test]
-fn conversation_summary_rejects_invalid_shapes_and_model_supplied_categories() {
+fn conversation_summary_rejects_invalid_knowledge_cases_and_nested_categories() {
     for reply in [
         json!({"problem":"一次处理","rule":"变成规则","action":"处理","result":"结果"}),
         json!({"problem":"问题","conditions":"条件","action":"做法","result":"结果","category":"preference"}),
@@ -844,7 +856,7 @@ fn conversation_summary_rejects_invalid_shapes_and_model_supplied_categories() {
             json!({"chatId":GROUP,"summary":{"mode":"topic"}}),
         );
         let selection = chosen(&page, &[0]);
-        h.push(answer(&reply.to_string()));
+        h.push(knowledge_summary(&reply, &[0]));
         call(&mut v, "agent.learnNow", selection);
         v.agent_tick().unwrap();
         let state = v.agent_snapshot().unwrap();
@@ -854,7 +866,7 @@ fn conversation_summary_rejects_invalid_shapes_and_model_supplied_categories() {
             result["reason"],
             "模型未返回可核对的会话总结，请调整选择后重试。"
         );
-        assert!(result["memoryId"].is_null());
+        assert_eq!(result["proposals"], json!([]));
         assert_eq!(state["learning"]["running"], false);
         let account = v.active_key().unwrap();
         assert!(v.memories(&account).unwrap().is_empty());

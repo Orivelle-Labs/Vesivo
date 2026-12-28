@@ -239,7 +239,11 @@ impl Service {
             .rev()
             .find(|t| t["learning"]["selection"].is_object() && !yes(&t["bodyDeleted"]))
         {
-            learning["conversation"] = json!({"id":t["learning"]["selection"]["id"], "chatId":t["chatId"],"status":t["status"],"reason":t["reason"],"memoryId":t["result"]["memoryId"]});
+            learning["conversation"] = json!({
+                "id":t["learning"]["selection"]["id"], "chatId":t["chatId"],
+                "status":t["status"], "reason":t["reason"],
+                "proposals":learning::conversation::summary_proposals(t)
+            });
         }
         if let Some(t) = all
             .iter()
