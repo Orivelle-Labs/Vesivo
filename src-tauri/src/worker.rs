@@ -961,7 +961,7 @@ impl ManualSummary {
                 != Some(if self.selection.is_some() {
                     vesivo_core::SUMMARY_PROMPT
                 } else {
-                    include_str!("../../crates/vesivo-core/src/learning.txt")
+                    vesivo_core::LEARNING_PROMPT
                 })
             || !r.messages[1]
                 .content

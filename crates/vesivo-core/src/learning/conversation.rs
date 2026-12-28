@@ -2,7 +2,10 @@
 //! stores references and digests only. It never creates ongoing learning samples.
 use super::*;
 
-pub const SUMMARY_PROMPT: &str = include_str!("conversation.txt");
+pub const SUMMARY_PROMPT: &str = concat!(
+    include_str!("principles.txt"),
+    include_str!("conversation.txt")
+);
 
 // After replacing global auto-drafting with read-only collection, an inactive
 // inherited row remains for audit. It grants no authority for the new request.

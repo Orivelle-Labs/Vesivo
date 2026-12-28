@@ -30,6 +30,8 @@
 
 ### 回复和待办的业务回归
 
+调整[记忆分类原则](../../crates/vesivo-core/src/learning/principles.txt)时，核对[立即学习与定期学习](../../crates/vesivo-core/src/agent/learning_tests.rs)、[单次复盘](../../crates/vesivo-core/src/agent/tests.rs)和[会话总结](../../crates/vesivo-core/src/agent/learning_summary_tests.rs)实际发送的提示词。用同一条本人回复生成两类建议，检查逐条确认和忽略、来源与会话范围、上下文不足时的限制，以及任务结果不能单独证明个人偏好。批量学习还需验证两类合计六条可接受，七条整批拒绝且保留样本。
+
 记忆分类变更时，运行[旧库迁移测试](../../crates/vesivo-core/src/agent/learning_migration_tests.rs)和[原生升级测试](../../src-tauri/src/takeover/tests.rs)中的 `memory_upgrade_matches_the_trial_and_rolls_back_to_the_exact_old_rows`。前者按会话核对实际可引用的记忆、待确认队列、整理绑定和重复启动，后者核对升级预演、回滚和再次升级。
 
 调整会话总结时，运行[核心回归](../../crates/vesivo-core/src/agent/learning_summary_tests.rs)、[原生授权测试](../../src-tauri/src/worker/model_tests.rs)和[核对窗口测试](../../test/phase4/ui/conversation-summary.test.mjs)。覆盖一次调用返回零条、单类或两类建议，拒绝重复类别和越界引用，核对本人发言归属、分别确认与忽略、旧版单条建议和独立的会话范围。[浏览器流程](../../test/phase4/ui/feishu-browser-flow.mjs)使用模拟结果检查切换时保留编辑和逐条提交。

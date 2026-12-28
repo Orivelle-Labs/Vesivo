@@ -13,6 +13,10 @@ pub use batches::plan_binding;
 pub use dedup::learning_hints;
 mod review;
 
+pub const LEARNING_PROMPT: &str = concat!(
+    include_str!("learning/principles.txt"),
+    include_str!("learning.txt")
+);
 pub(crate) const MEMORY_CATEGORIES: [&str; 2] = ["preference", "knowledge"];
 // Both portions share one inference frame with the prompt and tool schema.
 pub(crate) const SAMPLE_BYTES: usize = 18_500;
@@ -1144,9 +1148,7 @@ impl Service {
         } else {
             json!({"samples":samples,"existing":existing}).to_string()
         };
-        Ok(
-            json!([{"role":"system","content":include_str!("learning.txt")},{"role":"user","content":data}]),
-        )
+        Ok(json!([{"role":"system","content":LEARNING_PROMPT},{"role":"user","content":data}]))
     }
     pub(crate) fn learning_finish(&self, job: &V, examples: &V, message: &V) -> Result<()> {
         let count = items(examples).len();
@@ -1208,7 +1210,14 @@ impl Service {
                         .as_u64()
                         .and_then(|x| items(examples).get(x as usize))
                         .ok_or_else(|| invalid("记忆建议引用的编号与本批样本不符。"))?;
-                    skip |= category != "preference" && yes(&item["sample"]["preferenceOnly"]);
+                    // A task outcome can support knowledge but has no owner
+                    // reply. A context-free reply can support only preferences.
+                    let sample = &item["sample"];
+                    skip |= if category == "preference" {
+                        s(&sample["actual"]).trim().is_empty()
+                    } else {
+                        yes(&sample["preferenceOnly"])
+                    };
                     outcome |= item["source"]=="outcome" && !s(&item["sample"]["outcome"]).trim().is_empty();
                     if !items(&item["feedbackSources"]).is_empty() && n(&item["at"])>=n(&feedback["at"]) {
                         feedback=json!({"ref":item["ref"], "rows":item["feedbackSources"],"at":item["at"],"through":job["learning"]["slot"]});

@@ -76,6 +76,48 @@ fn quotes(v: &mut Service, id: &V) -> V {
 }
 
 #[test]
+fn conversation_summary_can_cite_the_same_owner_message_for_both_categories() {
+    let (_dir, h, mut v) = setup();
+    let account = v.active_key().unwrap();
+    let mut choice = excerpt(&mut v, &h);
+    choice["selection"]["samples"] = json!([choice["selection"]["samples"][1]]);
+    let k = json!({"category":"knowledge","indices":[0],"case":{
+        "problem":"草稿占用","conditions":"未说明","action":"先释放草稿占用","result":"未说明"}});
+    let p = merged(preference(), &json!({"indices":[0]}));
+    let entries = summarize(&mut v, &h, &choice, json!({"notes":[k,p]}));
+    let messages = h.requests.lock().unwrap()[0]["messages"].clone();
+    let prompt = s(&messages[0]["content"]);
+    assert!(prompt.contains("同一条样本可以同时提炼知识库和个人偏好"));
+    assert!(prompt.contains("每类最多一条"));
+    assert_eq!(
+        items(&parse(s(&messages[1]["content"])).unwrap()["messages"]).len(),
+        1
+    );
+    assert_eq!(items(&entries).len(), 2);
+    assert!(v.memories(&account).unwrap().is_empty());
+    for (i, category) in ["knowledge", "preference"].iter().enumerate() {
+        let id = &entries[i]["memoryId"];
+        assert_eq!(entries[i]["category"], *category);
+        assert_eq!(entries[i]["indices"], json!([0]));
+        assert_eq!(quotes(&mut v, id), json!([ORIGINAL]));
+        call(
+            &mut v,
+            "memory.manage",
+            json!({"action":"confirm","memoryId":id}),
+        );
+        let saved = v.memories(&account).unwrap();
+        assert_eq!(saved.len(), i + 1);
+        let note = saved.iter().find(|m| m["memoryId"] == *id).unwrap();
+        assert_eq!(note["category"], *category);
+        assert_eq!(note["scope"], "chat");
+        assert_eq!(note["allowedChatIds"], json!([GROUP]));
+        assert_eq!(note["source"]["messageIds"], json!(["om_owner"]));
+    }
+    assert!(v.proposals(&account, None).unwrap().is_empty());
+    assert_eq!((h.count(), h.writes()), (1, 0));
+}
+
+#[test]
 fn conversation_summary_reviews_each_category_with_only_its_own_selected_evidence() {
     for first in [0usize, 1] {
         let (_dir, h, mut v) = setup();

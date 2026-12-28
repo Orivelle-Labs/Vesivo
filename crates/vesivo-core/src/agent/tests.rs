@@ -2199,6 +2199,8 @@ fn edited_reply_requires_verified_receipt_before_private_review_and_memory_confi
         let model = h.requests.lock().unwrap()[1].clone();
         let instruction = s(&model["messages"][0]["content"]);
         assert!(instruction.contains("本人纠正的业务判断"));
+        assert!(instruction.contains("同一条样本可以同时提炼知识库和个人偏好"));
+        assert!(instruction.contains("每类最多一条"));
         assert!(instruction.contains("knowledge（知识库）"));
         assert!(instruction.contains("preference（个人偏好）"));
         assert_eq!(
@@ -2207,6 +2209,19 @@ fn edited_reply_requires_verified_receipt_before_private_review_and_memory_confi
         );
         assert_eq!(page["total"], 2);
         let notes = &page["memories"];
+        assert_ne!(notes[0]["memoryId"], notes[1]["memoryId"]);
+        let account = v.active_key().unwrap();
+        let pending = v.proposals(&account, None).unwrap();
+        for category in ["knowledge", "preference"] {
+            let row = pending.iter().find(|m| m["category"] == category).unwrap();
+            assert_eq!(row["pending"], true);
+            assert_eq!(row["scope"], "chat");
+            assert_eq!(row["allowedChatIds"], json!([PERSON]));
+        }
+        assert_eq!(
+            pending[0]["source"]["taskId"],
+            pending[1]["source"]["taskId"]
+        );
         let query = json!({"section":"source","memoryId":notes[0]["memoryId"]});
         let revision = v.revision().unwrap();
         let source = call(&mut v, "memory.list", query.clone());
@@ -2221,6 +2236,9 @@ fn edited_reply_requires_verified_receipt_before_private_review_and_memory_confi
             "memory.manage",
             json!({"memoryId":notes[0]["memoryId"],"action":"confirm"}),
         );
+        let remaining = v.proposals(&account, None).unwrap();
+        assert_eq!(remaining.len(), 1);
+        assert_eq!(remaining[0]["memoryId"], notes[1]["memoryId"]);
         call(
             &mut v,
             "memory.manage",
@@ -2496,10 +2514,10 @@ fn archived_js_matches_direct_learning_and_group_watch_prompts_and_results() {
     // Keep the archived fixture intact. Pin the new case-review contract
     // separately and still compare the complete tool and user payload.
     let mut expected = learn["request"].clone();
-    let prompt = include_str!("../learning.txt");
+    let prompt = LEARNING_PROMPT;
     assert_eq!(
         sha256(prompt),
-        "708b946eb06c601e618f46aa2b0ef04b4fc3c81ebed280d5e42173c90eddc232"
+        "a0ffb8b26f268c89398a8d3f240bdf42bf0ef9bf8dc94e3305bc6c05be41e049"
     );
     expected["messages"][0]["content"] = json!(prompt);
     assert_eq!(
