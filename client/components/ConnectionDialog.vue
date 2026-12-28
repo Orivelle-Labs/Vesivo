@@ -57,10 +57,6 @@ function toggleDocuments() {
   toolCapabilities.value = allDocuments.value ? rest : [...documentChoices, ...rest];
 }
 const connection = computed(() => client.snapshot?.connection);
-const requireDpop = ref(false);
-watch([() => client.connectionOpen, () => connection.value?.sessionId, () => connection.value?.dpopMode, () => connection.value?.dpopPinned],
-  () => { requireDpop.value = connection.value?.dpopMode === 'required' && !connection.value.dpopPinned; },
-  { immediate: true, flush: 'sync' });
 const tokenType = computed(() => {
   switch (connection.value?.refresh?.tokenType?.toLowerCase()) {
     case 'dpop': return 'DPoP';
@@ -86,8 +82,9 @@ const dpopFailure = computed(() => {
 const replacing = computed(() => connection.value?.replacingApp === true);
 const bearerRecovery = computed(() => dpopFailure.value === 'issuance' && !replacing.value
   ? connection.value?.bearerRecovery : undefined);
-const canReplace = computed(() => ['single', 'same', 'failed'].includes(bearerRecovery.value ?? ''));
-const compatibleRetry = computed(() => !!bearerRecovery.value && !connection.value?.dpopPinned && !requireDpop.value);
+// The worker selects the login policy. Only a pinned connection needs app recovery.
+const compatibleRetry = computed(() => !!bearerRecovery.value && !connection.value?.dpopPinned);
+const canReplace = computed(() => connection.value?.dpopPinned && ['single', 'same', 'failed'].includes(bearerRecovery.value ?? ''));
 const blocked = computed(() => preparing.value || client.busy || !client.nativeAvailable
   || !client.externalProfileReady || connection.value?.assetState !== 'verified');
 const dpopRecheck = computed(()=>connection.value?.canRecheckDpop===true && connection.value.configState==='ready'
@@ -136,8 +133,9 @@ const recovery = computed(()=>['remote_created_local_pending','recovery_required
 const stage = computed(()=>restoring.value||activeFlow.value?'wait':pending.value?'confirm':canRestoreLogin.value||recovery.value||mismatch.value?'restore':'start');
 const alias = computed(()=>connection.value?.accountAlias?.replace(/^account-/,'').slice(-6).toUpperCase());
 const heading = computed(()=>restoring.value?'正在登录飞书':stage.value==='wait'?'等待飞书授权':stage.value==='confirm'?connection.value?.displayName||'确认飞书账号':
+ compatibleRetry.value?'飞书授权未完成':
  bearerRecovery.value==='same'?'选中了原飞书应用':bearerRecovery.value==='failed'?'未能切换飞书应用':
- compatibleRetry.value?'重新授权飞书':bearerRecovery.value==='multiple'?'飞书未能完成设备绑定':
+ bearerRecovery.value==='multiple'?'飞书未能完成设备绑定':
  bearerRecovery.value==='single'?'当前飞书应用未能完成安全登录':
  replacing.value?'继续切换飞书应用':
  dpopFailure.value==='issuance'?'飞书授权未完成':dpopFailure.value==='readback'?'未能验证本机登录':dpopFailure.value?'飞书登录需要更新':
@@ -152,7 +150,7 @@ const note = computed(()=>{
  if(activeFlow.value)return '请在飞书窗口中完成授权，随后会自动返回。';
  if(pending.value&&replacing.value)return '飞书账号 · ID '+(alias.value||'待确认')+'\n切换后，收信、发送和代理权限需重新设置。';
  if(pending.value)return (connection.value?.reason?'检测到不同账号，请核对':'飞书账号')+' · ID '+(alias.value||'待确认');
- if(compatibleRetry.value)return '沿用原应用，优先申请设备绑定。\n飞书只提供普通凭据时也能连接。';
+ if(compatibleRetry.value)return '请重新授权以连接飞书。';
  if(bearerRecovery.value==='single')return '飞书本次返回的登录凭据未绑定这台设备。\n你可以重新选择飞书应用，建议为青雀创建一个专用应用。';
  if(bearerRecovery.value==='same')return '这次选择的应用与原应用相同。\n你可以选择其他应用，或使用原应用重试。';
  if(bearerRecovery.value==='multiple')return '两个不同的应用都未能完成设备绑定。\n无需再创建应用，请联系飞书支持核对凭据签发情况。';
@@ -188,7 +186,6 @@ async function start(mode:MethodMap['connection.start']['mode']){
   if(blocked.value||!client.connectionOpen)return;
   if(mode==='reauthorize'&&!dpopFailure.value)return;
   if(mode==='replaceApp'&&!canReplace.value)return;
-  const strict = mode !== 'restore' && requireDpop.value;
   preparing.value=true;
   try{
     if(!preparationDone.value){
@@ -197,7 +194,7 @@ async function start(mode:MethodMap['connection.start']['mode']){
       // Do not create a second app if preparation discovered a saved login.
       if(canRestoreLogin.value||recovery.value)return;
     }
-    const result=await client.call('connection.start', strict ? {mode, requireDpop:true} : {mode});
+    const result=await client.call('connection.start', {mode});
     if(mode==='restore'&&result&&client.feishuReady&&client.connectionOpen){
       client.connectionOpen=false;client.notify('飞书已连接。');
     }
@@ -260,41 +257,30 @@ function formatCredentialTime(value: string | null | undefined) {
             <button class="text" :disabled="client.busy" @click="start('create')">{{dpopRecheck?'重新授权':'切换账号'}}</button>
           </div>
           <template v-if="compatibleRetry">
-            <button class="btn primary broad" :disabled="blocked" @click="start('reauthorize')">使用原应用重试 <Icon name="external"/></button>
+            <button class="btn primary broad" :disabled="blocked" @click="start('reauthorize')">前往飞书授权 <Icon name="external"/></button>
             <div class="connection-links">
-              <button v-if="canReplace" class="text" :disabled="blocked" @click="start('replaceApp')">重新选择飞书应用</button>
-              <button v-if="connection?.diagnosticId" class="text" @click="client.diagnostics={id:connection.diagnosticId}">查看诊断</button>
-              <button class="text" @click="close(false)">稍后处理</button>
+              <button class="text" @click="close(false)">稍后再说</button>
             </div>
           </template>
           <template v-else-if="bearerRecovery">
             <button v-if="canReplace" class="btn primary broad" :disabled="blocked" @click="start('replaceApp')">重新选择飞书应用 <Icon name="external"/></button>
-            <button v-else-if="connection?.diagnosticId" class="btn primary broad" @click="client.diagnostics={id:connection.diagnosticId}">查看诊断</button>
             <button v-else class="btn primary broad" @click="close(false)">稍后处理</button>
             <div class="connection-links">
               <button class="text" :disabled="blocked" @click="start('reauthorize')">使用原应用重试</button>
-              <button v-if="canReplace && connection?.diagnosticId" class="text" @click="client.diagnostics={id:connection.diagnosticId}">查看诊断</button>
-              <button v-if="canReplace || connection?.diagnosticId" class="text" @click="close(false)">稍后处理</button>
+              <button v-if="canReplace" class="text" @click="close(false)">稍后处理</button>
             </div>
           </template>
           <template v-else-if="dpopFailure==='issuance'">
             <button class="btn primary broad" @click="close(false)">知道了</button>
             <div class="connection-links">
-              <button v-if="connection?.diagnosticId" class="text" @click="client.diagnostics={id:connection.diagnosticId}">查看本次诊断</button>
-              <button class="text" :disabled="preparing||!client.nativeAvailable||!client.externalProfileReady||client.busy" @click="start(startMode)">重新申请授权 <Icon name="external"/></button>
+              <button class="text" :disabled="blocked" @click="start(startMode)">重新申请授权 <Icon name="external"/></button>
             </div>
           </template>
           <button v-else class="btn primary broad" :disabled="blocked"
             @click="start(startMode)">{{primary}}<Icon v-if="stage==='start'" name="external"/></button>
-          <button v-if="connection?.diagnosticId && dpopFailure!=='issuance'" class="text stop" @click="client.diagnostics={id:connection.diagnosticId}">查看本次诊断</button>
           <button v-if="replacing" class="text stop" :disabled="client.busy" @click="client.call('connection.cancel',{})">返回原应用</button>
           <button v-else-if="connection?.configState==='ready'&&(mismatch||(canRestoreLogin&&!alias))" class="text stop" :disabled="blocked" @click="start('create')">重新授权</button>
           <button v-if="cancellableFlow" class="text stop" @click="client.call('connection.cancel',{})">取消连接</button>
-          <details v-if="stage==='start'&&!connection?.dpopPinned" class="login-security">
-            <summary>登录保护 · {{requireDpop?'仅设备绑定':'优先设备绑定'}}</summary>
-            <p>默认优先使用 DPoP。无法绑定时可使用 Bearer，凭据泄露后可能被他人使用。</p>
-            <label class="vs-consent"><input v-model="requireDpop" type="checkbox" :disabled="blocked"/>本次仅接受设备绑定（DPoP）</label>
-          </details>
           <small v-if="stage==='start'&&!dpopFailure&&!replacing" class="private"><Icon name="lock"/>继续即同意在本机独立保存飞书登录凭据</small>
           <details v-if="archivablePreparation" class="vs-storage-details">
             <summary>归档这次未完成的本地准备</summary>
@@ -376,7 +362,6 @@ function formatCredentialTime(value: string | null | undefined) {
           <div class="line">续期凭据到期<em>{{formatCredentialTime(connection.refresh.expiresAt)}}</em></div>
           <div class="line">令牌类型<em>{{tokenType}}</em></div>
           <div class="line">登录保护<em>{{bearer?'普通凭据 · 未绑定设备':connection.dpopPinned?'已绑定设备':'未确认'}}</em></div>
-          <label v-if="bearer" class="vs-consent"><input type="checkbox" v-model="requireDpop" :disabled="blocked"/>重新授权时仅接受设备绑定（DPoP）</label>
         </div>
         <div class="actions"><button class="btn" @click="back">返回</button><button class="btn primary" :disabled="client.busy" @click="start('create')">重新授权</button></div>
       </template>

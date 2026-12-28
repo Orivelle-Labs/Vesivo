@@ -55,7 +55,7 @@ test('Feishu account keeps only its three authorization pages and hides device k
   assert.deepEqual(f.calls, []);
 });
 
-test('the account row shows the token type even when refresh credentials are unavailable', async t => {
+test('account details report Bearer without a policy selector and reauthorize with the default policy', async t => {
   const f = fixture(t, { connection: { identityState:'verified', configState:'ready', oauthState:'complete',
     dpopMode:'preferred', refresh:{issued:false,tokenType:'Bearer',status:'local_metadata'} } });
   const account = await f.html();
@@ -64,11 +64,12 @@ test('the account row shows the token type even when refresh credentials are una
   f.ui.panel.value='tools';
   assert.match(await f.html(),/读取文档内容.*以本人身份发送与回复.*创建日程.*邀请参会人/s);
   f.ui.panel.value='expiry';
-  assert.match(await f.html(),/令牌类型.*Bearer.*普通凭据 · 未绑定设备.*仅接受设备绑定/s);
+  const details=await f.html();
+  assert.match(details,/令牌类型.*Bearer.*普通凭据 · 未绑定设备.*重新授权/s);
+  assert.doesNotMatch(details,/仅接受设备绑定|<input|<details/);
   assert.deepEqual(f.calls,[]);
-  f.ui.requireDpop.value=true;
   await f.ui.start('create');
-  assert.deepEqual(f.calls,[{method:'connection.start',params:{mode:'create',requireDpop:true}}]);
+  assert.deepEqual(f.calls,[{method:'connection.start',params:{mode:'create'}}]);
 });
 
 test('a refresh receipt alone does not establish a token type or promise renewal', async t => {

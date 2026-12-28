@@ -1,9 +1,9 @@
 /* Diagnostic surfaces share the native dialog, toggles and choice menus. */
 #vesivo-ui .vs-settings .btn.diagnostics-entry {height:33px;padding:0 13px;gap:7px;color:var(--blue)}
-#vesivo-ui .vx .start .cbody:has(.connection-links) {padding-bottom:23px}
+#vesivo-ui .vx .start .cbody:has(.connection-links) {padding-bottom:21px}
 #vesivo-ui .vx .cbody:has(.connection-links)>p[role="alert"] {white-space:pre-line;text-wrap:balance}
 #vesivo-ui .vx .cbody:has(.connection-links) .broad {margin-top:23px}
-#vesivo-ui .vx .connection-links {margin-top:10px;display:flex;align-items:center;gap:10px;justify-content:center}
+#vesivo-ui .vx .connection-links {margin-top:11px;display:flex;align-items:center;gap:10px;justify-content:center}
 #vesivo-ui .vx .connection-links button+button {position:relative;margin-left:9px}
 #vesivo-ui .vx .connection-links button+button:before {content:'';position:absolute;width:1px;height:13px;background:var(--border);left:-10px}
 #vesivo-ui .vx .connection-links button:first-child:not(:only-child) {color:var(--sub)}
