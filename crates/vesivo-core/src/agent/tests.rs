@@ -685,15 +685,37 @@ fn unanswered_turn_survives_expiry_restart_rejection_and_model_skip_until_dismis
     h.push(answer(r#"{"skip":true}"#));
     call(&mut v, "tasks.inbox", action(&declined, "redraft"));
     v.agent_tick().unwrap();
-    let skip = first(&v);
-    assert_eq!(skip["status"], "waiting_owner");
-    assert_eq!(skip["ownerReview"], "skip");
+    let retry = first(&v);
+    assert_eq!(retry["status"], "waiting_owner");
+    assert_eq!(retry["ownerReview"], "draft_failed");
+    assert_eq!(retry["renewedAtMs"], h.now());
+    assert!(retry["pendingCalls"].as_array().unwrap().is_empty());
+    assert!(items(&v.agent_snapshot().unwrap()["approvals"]).is_empty());
     assert_eq!(
         request(&mut v, "tasks.inbox", action(&declined, "dismiss"))["ok"],
         false
     );
-    call(&mut v, "tasks.inbox", action(&skip, "dismiss"));
+    call(&mut v, "tasks.inbox", action(&retry, "dismiss"));
     assert_eq!(first(&v)["reason"], "本人确认无需处理");
+    // An independent, unsolicited turn can still suggest no reply. It
+    // needs its own decision and never inherits the owner's prior request.
+    h.advance(31_000);
+    h.push(answer(r#"{"skip":true}"#));
+    h.feed(&mut v, incoming(PERSON, "om_done", "已处理好了，谢谢。"));
+    let skip = first(&v);
+    assert_ne!(skip["taskId"], *id);
+    assert_eq!(skip["status"], "waiting_owner");
+    assert_eq!(skip["ownerReview"], "skip");
+    assert!(skip["renewedAtMs"].is_null());
+    call(
+        &mut v,
+        "tasks.inbox",
+        json!({"taskId":skip["taskId"],"version":skip["informationVersion"],"action":"dismiss","note":""}),
+    );
+    assert_eq!(
+        v.agent_task(s(&skip["taskId"])).unwrap()["reason"],
+        "本人确认无需处理"
+    );
     assert_eq!(h.writes(), 0);
 }
 
